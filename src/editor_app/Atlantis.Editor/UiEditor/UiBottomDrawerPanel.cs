@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Atlantis.Editor.Model.UiEditor;
 using Atlantis.Ui.Authoring;
@@ -10,52 +13,88 @@ using Atlantis.Ui.Core;
 
 namespace Atlantis.Editor.UiEditor;
 
-// Bottom tabbed drawer showing clickable diagnostics, mock preview data/actions, and session history.
-public sealed class UiBottomDrawerPanel : TabControl
+// Collapsible studio bottom drawer with count badges, inline editable mock data pills, Human/Ai history, and clickable diagnostics (Spec 0250 R6).
+public sealed class UiBottomDrawerPanel : Border
 {
+    private enum DrawerTab { Mock, History, Diagnostics }
+
+    private const double ExpandedHeight = 164.0;
+    private const double CollapsedHeight = 32.0;
+
     private readonly UiEditorWorkspaceModel _workspace;
-    private readonly ListBox _diagnosticsList = new() { FontSize = 11 };
-    private readonly ListBox _actionsList = new() { FontSize = 11 };
-    private readonly ListBox _historyList = new() { FontSize = 11 };
-    private readonly TextBlock _sessionSummary = new() { FontSize = 11, Margin = new Thickness(4) };
-    private IReadOnlyList<UiDiagnostic> _diags = Array.Empty<UiDiagnostic>();
+    private readonly Button _tabMock = MakeTabButton();
+    private readonly Button _tabHistory = MakeTabButton();
+    private readonly Button _tabDiag = MakeTabButton();
+    private readonly TextBlock _actCount = MakeBadgeText(UiEditorTheme.SuccessText);
+    private readonly TextBlock _histCount = MakeBadgeText(UiEditorTheme.ComponentText);
+    private readonly TextBlock _diagCount = MakeBadgeText(UiEditorTheme.SuccessText);
+    private readonly Border _diagBadge = new() { CornerRadius = new CornerRadius(999), Padding = new Thickness(5, 0.5), VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button _collapseBtn = new()
+    {
+        Content = "▾",
+        Width = 22,
+        Height = 22,
+        MinHeight = 22,
+        Padding = new Thickness(0),
+        Background = Brushes.Transparent,
+        BorderBrush = Brushes.Transparent,
+        Foreground = UiEditorTheme.Subtle,
+        HorizontalContentAlignment = HorizontalAlignment.Center,
+        VerticalContentAlignment = VerticalAlignment.Center,
+    };
+    private readonly ScrollViewer _bodyScroll = new() { Padding = new Thickness(12, 8) };
+    private readonly StackPanel _bodyContent = new() { Spacing = 6 };
+
+    private DrawerTab _activeTab = DrawerTab.Mock;
+    private bool _collapsed;
 
     public UiBottomDrawerPanel(UiEditorWorkspaceModel workspace)
     {
         _workspace = workspace;
-        Height = 160;
+        Height = ExpandedHeight;
+        Background = UiEditorTheme.DrawerBg;
+        BorderBrush = UiEditorTheme.Line;
+        BorderThickness = new Thickness(0, 1, 0, 0);
 
-        _diagnosticsList.SelectionChanged += (_, _) =>
+        _diagBadge.Background = UiEditorTheme.SuccessSoft;
+        _diagBadge.Child = _diagCount;
+
+        _tabMock.Content = BuildTabLabel("Mock Data & Actions", WrapBadge(_actCount, UiEditorTheme.SuccessSoft));
+        _tabHistory.Content = BuildTabLabel("Session & History", WrapBadge(_histCount, UiEditorTheme.ComponentSoft));
+        _tabDiag.Content = BuildTabLabel("Diagnostics", _diagBadge);
+
+        _tabMock.Click += (_, _) => SelectTab(DrawerTab.Mock);
+        _tabHistory.Click += (_, _) => SelectTab(DrawerTab.History);
+        _tabDiag.Click += (_, _) => SelectTab(DrawerTab.Diagnostics);
+        _collapseBtn.Click += (_, _) => ToggleCollapse();
+
+        var tabRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        tabRow.Children.Add(_tabMock);
+        tabRow.Children.Add(_tabHistory);
+        tabRow.Children.Add(_tabDiag);
+
+        var headerDock = new DockPanel();
+        DockPanel.SetDock(_collapseBtn, Dock.Right);
+        headerDock.Children.Add(_collapseBtn);
+        headerDock.Children.Add(tabRow);
+
+        var headerBar = new Border
         {
-            int idx = _diagnosticsList.SelectedIndex;
-            if (idx >= 0 && idx < _diags.Count && !string.IsNullOrEmpty(_diags[idx].NodeId))
-                _workspace.SelectNode(_diags[idx].NodeId);
+            Height = CollapsedHeight,
+            Padding = new Thickness(10, 0),
+            Background = UiEditorTheme.PaneHeaderBg,
+            BorderBrush = UiEditorTheme.Line,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = headerDock,
         };
 
-        var mockDock = new DockPanel();
-        var mockRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(4) };
-        var kBox = new TextBox { PlaceholderText = "data port", Width = 140, FontSize = 11 };
-        var vBox = new TextBox { PlaceholderText = "mock value", Width = 180, FontSize = 11 };
-        var setBtn = new Button { Content = "Set Mock", Padding = new Thickness(8, 2), FontSize = 11 };
-        setBtn.Click += (_, _) =>
-        {
-            if (!string.IsNullOrWhiteSpace(kBox.Text)) _workspace.SetMockData(kBox.Text.Trim(), vBox.Text ?? "");
-        };
-        mockRow.Children.Add(kBox);
-        mockRow.Children.Add(vBox);
-        mockRow.Children.Add(setBtn);
-        DockPanel.SetDock(mockRow, Dock.Top);
-        mockDock.Children.Add(mockRow);
-        mockDock.Children.Add(_actionsList);
+        _bodyScroll.Content = _bodyContent;
 
-        var sessionDock = new DockPanel();
-        DockPanel.SetDock(_sessionSummary, Dock.Top);
-        sessionDock.Children.Add(_sessionSummary);
-        sessionDock.Children.Add(_historyList);
-
-        Items.Add(new TabItem { Header = "Diagnostics", Content = _diagnosticsList });
-        Items.Add(new TabItem { Header = "Mock Data & Actions", Content = mockDock });
-        Items.Add(new TabItem { Header = "Session & History", Content = sessionDock });
+        var dock = new DockPanel();
+        DockPanel.SetDock(headerBar, Dock.Top);
+        dock.Children.Add(headerBar);
+        dock.Children.Add(_bodyScroll);
+        Child = dock;
 
         _workspace.StateChanged += OnWorkspaceStateChanged;
         Refresh();
@@ -67,29 +106,253 @@ public sealed class UiBottomDrawerPanel : TabControl
         else Dispatcher.UIThread.Post(Refresh);
     }
 
+    private void SelectTab(DrawerTab tab)
+    {
+        _activeTab = tab;
+        if (_collapsed) ToggleCollapse();
+        else Refresh();
+    }
+
+    private void ToggleCollapse()
+    {
+        _collapsed = !_collapsed;
+        Height = _collapsed ? CollapsedHeight : ExpandedHeight;
+        _bodyScroll.IsVisible = !_collapsed;
+        _collapseBtn.Content = _collapsed ? "▴" : "▾";
+        if (!_collapsed) Refresh();
+    }
+
     public void Refresh()
     {
-        _diags = _workspace.Diagnostics;
-        var diagRows = new List<string>(_diags.Count);
-        foreach (UiDiagnostic d in _diags)
-            diagRows.Add($"[{d.Severity}] {d.Code} {(d.NodeId ?? "")}: {d.Message}");
-        _diagnosticsList.ItemsSource = diagRows;
-
-        var actRows = new List<string>(_workspace.PreviewActions.Count);
-        foreach (UiPreviewActionEntry a in _workspace.PreviewActions)
-            actRows.Add($"frame {a.Frame}: {a.Action} (from {a.NodeId})");
-        _actionsList.ItemsSource = actRows;
-
-        string listen = _workspace.LoopbackServer is { } srv ? $"127.0.0.1:{srv.Port}" : "offline";
-        _sessionSummary.Text = $"Doc={_workspace.DocumentId ?? "(none)"} | Rev=r{_workspace.Revision} | LastGood=r{_workspace.LastGoodRevision} | Loopback={listen}";
-
+        IReadOnlyList<UiDiagnostic> diags = _workspace.Diagnostics;
         IReadOnlyList<UiTransactionRecord> hist = _workspace.GetHistory();
-        var histRows = new List<string>(hist.Count);
+        int errCount = diags.Count(static d => d.Severity == UiDiagnosticSeverity.Error);
+
+        _actCount.Text = _workspace.PreviewActions.Count.ToString();
+        _histCount.Text = hist.Count.ToString();
+        _diagCount.Text = diags.Count.ToString();
+        _diagBadge.Background = errCount > 0 ? UiEditorTheme.ErrorSoft : UiEditorTheme.SuccessSoft;
+        _diagCount.Foreground = errCount > 0 ? UiEditorTheme.ErrorText : UiEditorTheme.SuccessText;
+
+        StyleTab(_tabMock, _activeTab == DrawerTab.Mock);
+        StyleTab(_tabHistory, _activeTab == DrawerTab.History);
+        StyleTab(_tabDiag, _activeTab == DrawerTab.Diagnostics);
+
+        if (_collapsed) return;
+        _bodyContent.Children.Clear();
+
+        switch (_activeTab)
+        {
+            case DrawerTab.Mock:
+                RenderMockTab();
+                break;
+            case DrawerTab.History:
+                RenderHistoryTab(hist);
+                break;
+            case DrawerTab.Diagnostics:
+                RenderDiagnosticsTab(diags);
+                break;
+        }
+    }
+
+    private void RenderMockTab()
+    {
+        var mockWrap = new WrapPanel { Orientation = Orientation.Horizontal };
+        foreach (var kv in _workspace.MockData.OrderBy(static p => p.Key, StringComparer.Ordinal))
+        {
+            string portKey = kv.Key;
+            var valBox = new TextBox
+            {
+                Text = kv.Value,
+                Width = 86,
+                MinHeight = 22,
+                Height = 22,
+                FontSize = 11,
+                FontFamily = UiEditorTheme.MonoFont,
+                Foreground = UiEditorTheme.SuccessText,
+                Background = UiEditorTheme.InsetBg,
+                BorderBrush = UiEditorTheme.LineStrong,
+                Padding = new Thickness(5, 1),
+                CornerRadius = new CornerRadius(4),
+                VerticalContentAlignment = VerticalAlignment.Center,
+            };
+            valBox.LostFocus += (_, _) => _workspace.SetMockData(portKey, valBox.Text ?? "");
+            valBox.KeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Enter) { _workspace.SetMockData(portKey, valBox.Text ?? ""); e.Handled = true; }
+            };
+
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            row.Children.Add(new TextBlock { Text = portKey, FontSize = 11, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.AccentLight, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(valBox);
+
+            mockWrap.Children.Add(new Border
+            {
+                Background = UiEditorTheme.CardHeaderBg,
+                BorderBrush = UiEditorTheme.Line,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(7, 3),
+                Margin = new Thickness(0, 0, 7, 6),
+                Child = row,
+            });
+        }
+
+        // Compact inline form to add any custom mock data port.
+        var addKey = new TextBox { PlaceholderText = "+ data port", Width = 110, MinHeight = 22, Height = 22, FontSize = 11, FontFamily = UiEditorTheme.MonoFont, Background = UiEditorTheme.InsetBg, BorderBrush = UiEditorTheme.Line, Padding = new Thickness(5, 1) };
+        var addVal = new TextBox { PlaceholderText = "value", Width = 80, MinHeight = 22, Height = 22, FontSize = 11, FontFamily = UiEditorTheme.MonoFont, Background = UiEditorTheme.InsetBg, BorderBrush = UiEditorTheme.Line, Padding = new Thickness(5, 1) };
+        var addBtn = new Button { Content = "Set", Height = 22, MinHeight = 22, Padding = new Thickness(7, 0), FontSize = 10.5, Background = UiEditorTheme.RaisedBg, BorderBrush = UiEditorTheme.LineStrong, CornerRadius = new CornerRadius(4) };
+        addBtn.Click += (_, _) =>
+        {
+            if (!string.IsNullOrWhiteSpace(addKey.Text)) _workspace.SetMockData(addKey.Text.Trim(), addVal.Text ?? "");
+        };
+        var addRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(0, 0, 0, 6), VerticalAlignment = VerticalAlignment.Center };
+        addRow.Children.Add(addKey);
+        addRow.Children.Add(addVal);
+        addRow.Children.Add(addBtn);
+        mockWrap.Children.Add(addRow);
+        _bodyContent.Children.Add(mockWrap);
+
+        if (_workspace.PreviewActions.Count == 0)
+        {
+            _bodyContent.Children.Add(new TextBlock
+            {
+                Text = "Switch to Preview mode and click interactive widgets to inspect emitted actions here.",
+                FontSize = 11.5,
+                Foreground = UiEditorTheme.Dim,
+            });
+            return;
+        }
+
+        for (int i = _workspace.PreviewActions.Count - 1; i >= 0; --i)
+        {
+            UiPreviewActionEntry act = _workspace.PreviewActions[i];
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            line.Children.Add(UiEditorTheme.CreatePill("ACTION", UiEditorTheme.AccentSoft, UiEditorTheme.AccentBorder, UiEditorTheme.AccentLight, 9.5));
+            line.Children.Add(new TextBlock { Text = $"frame {act.Frame}", FontSize = 11, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.Subtle, VerticalAlignment = VerticalAlignment.Center });
+            line.Children.Add(new TextBlock { Text = act.Action, FontSize = 11.5, FontFamily = UiEditorTheme.MonoFont, FontWeight = FontWeight.SemiBold, Foreground = UiEditorTheme.SuccessText, VerticalAlignment = VerticalAlignment.Center });
+            line.Children.Add(new TextBlock { Text = $"← {act.NodeId}", FontSize = 11, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.Dim, VerticalAlignment = VerticalAlignment.Center });
+            _bodyContent.Children.Add(line);
+        }
+    }
+
+    private void RenderHistoryTab(IReadOnlyList<UiTransactionRecord> hist)
+    {
+        string listen = _workspace.LoopbackServer is { } srv ? $"127.0.0.1:{srv.Port}" : "offline";
+        _bodyContent.Children.Add(new TextBlock
+        {
+            Text = $"Doc={_workspace.DocumentId ?? "(none)"} · Rev=r{_workspace.Revision} · LastGood=r{_workspace.LastGoodRevision} · Loopback={listen}",
+            FontSize = 11,
+            FontFamily = UiEditorTheme.MonoFont,
+            Foreground = UiEditorTheme.Subtle,
+            Margin = new Thickness(0, 0, 0, 2),
+        });
+
         for (int i = hist.Count - 1; i >= 0; --i)
         {
             UiTransactionRecord h = hist[i];
-            histRows.Add($"r{h.Revision} [{h.Actor}] {h.Summary}{(h.IsUndone ? " (undone)" : "")}");
+            bool isAi = h.Actor == UiActorKind.Ai;
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            row.Children.Add(new TextBlock { Text = $"r{h.Revision}", Width = 34, FontSize = 11, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.AccentLight, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(UiEditorTheme.CreatePill(
+                isAi ? "AI" : "HUMAN",
+                isAi ? UiEditorTheme.ComponentSoft : UiEditorTheme.AccentSoft,
+                isAi ? UiEditorTheme.ComponentBorder : UiEditorTheme.AccentBorder,
+                isAi ? UiEditorTheme.ComponentText : UiEditorTheme.AccentLight,
+                9.5));
+            row.Children.Add(new TextBlock
+            {
+                Text = h.Summary + (h.IsUndone ? " (undone)" : ""),
+                FontSize = 11.5,
+                Foreground = h.IsUndone ? UiEditorTheme.Dim : UiEditorTheme.Ink,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            _bodyContent.Children.Add(row);
         }
-        _historyList.ItemsSource = histRows;
     }
+
+    private void RenderDiagnosticsTab(IReadOnlyList<UiDiagnostic> diags)
+    {
+        if (diags.Count == 0)
+        {
+            var okRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            okRow.Children.Add(new TextBlock { Text = "✓ 0 Errors · 0 Warnings", FontSize = 11.5, FontFamily = UiEditorTheme.MonoFont, FontWeight = FontWeight.SemiBold, Foreground = UiEditorTheme.SuccessText });
+            okRow.Children.Add(new TextBlock { Text = "UiDocumentValidator expanded validation clean.", FontSize = 11.5, Foreground = UiEditorTheme.Subtle });
+            _bodyContent.Children.Add(okRow);
+            return;
+        }
+
+        foreach (UiDiagnostic d in diags)
+        {
+            bool isErr = d.Severity == UiDiagnosticSeverity.Error;
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            row.Children.Add(UiEditorTheme.CreatePill(
+                d.Code.ToString(),
+                isErr ? UiEditorTheme.ErrorSoft : UiEditorTheme.WarningSoft,
+                isErr ? UiEditorTheme.ErrorBorder : UiEditorTheme.WarningBorder,
+                isErr ? UiEditorTheme.ErrorText : UiEditorTheme.WarningText,
+                10));
+            if (!string.IsNullOrEmpty(d.NodeId))
+                row.Children.Add(new TextBlock { Text = d.NodeId, FontSize = 11, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.AccentLight, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text = d.Message, FontSize = 11.5, Foreground = UiEditorTheme.Ink, VerticalAlignment = VerticalAlignment.Center });
+
+            string? targetNode = d.NodeId;
+            var btn = new Button
+            {
+                Content = row,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                MinHeight = 24,
+                Padding = new Thickness(6, 2),
+                Background = Brushes.Transparent,
+                BorderBrush = Brushes.Transparent,
+                CornerRadius = new CornerRadius(5),
+            };
+            btn.Click += (_, _) => { if (!string.IsNullOrEmpty(targetNode)) _workspace.SelectNode(targetNode); };
+            _bodyContent.Children.Add(btn);
+        }
+    }
+
+    private static Button MakeTabButton() => new()
+    {
+        Height = 24,
+        MinHeight = 24,
+        Padding = new Thickness(10, 0),
+        CornerRadius = new CornerRadius(5),
+        BorderThickness = new Thickness(1),
+    };
+
+    private static void StyleTab(Button btn, bool active)
+    {
+        btn.Background = active ? UiEditorTheme.RaisedBg : Brushes.Transparent;
+        btn.BorderBrush = active ? UiEditorTheme.LineStrong : Brushes.Transparent;
+        btn.Foreground = active ? UiEditorTheme.Ink : UiEditorTheme.Subtle;
+    }
+
+    private static StackPanel BuildTabLabel(string title, Border badge)
+    {
+        var sp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        sp.Children.Add(new TextBlock { Text = title, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
+        sp.Children.Add(badge);
+        return sp;
+    }
+
+    private static Border WrapBadge(TextBlock text, IBrush bg) => new()
+    {
+        Background = bg,
+        CornerRadius = new CornerRadius(999),
+        Padding = new Thickness(5, 0.5),
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = text,
+    };
+
+    private static TextBlock MakeBadgeText(IBrush fg) => new()
+    {
+        Text = "0",
+        FontSize = 10,
+        FontFamily = UiEditorTheme.MonoFont,
+        FontWeight = FontWeight.SemiBold,
+        Foreground = fg,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
 }

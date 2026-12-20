@@ -17,19 +17,35 @@ using Atlantis.Ui.Core.Runtime;
 
 namespace Atlantis.Editor.UiEditor;
 
-// Custom Avalonia canvas rendering exact Atlantis.Ui.Core UiBatchFrame solid & textured atlas quads, snap guides, and safe-area overlays (Spec 0249 R7).
+// Studio Avalonia canvas rendering dot grid, pixel rulers, exact UiBatchFrame textured atlases, corner selection handles, and snap guides (Spec 0250 R3).
 public sealed class UiCanvasControl : Control
 {
-    private static readonly IBrush BackdropBrush = new SolidColorBrush(Color.FromRgb(22, 25, 30));
-    private static readonly IBrush CanvasFrameBrush = new SolidColorBrush(Color.FromRgb(30, 34, 42));
-    private static readonly Pen CanvasBorderPen = new(new SolidColorBrush(Color.FromRgb(82, 92, 110)), 1);
-    private static readonly Pen SafeAreaPen = new(new SolidColorBrush(Color.FromArgb(180, 96, 200, 255)), 1, new DashStyle(new double[] { 4, 4 }, 0));
-    private static readonly Pen SelectionPen = new(new SolidColorBrush(Color.FromRgb(64, 172, 255)), 2);
-    private static readonly Pen DragPreviewPen = new(new SolidColorBrush(Color.FromRgb(255, 198, 64)), 2, new DashStyle(new double[] { 4, 3 }, 0));
-    private static readonly Pen SnapGuidePen = new(new SolidColorBrush(Color.FromRgb(255, 110, 199)), 1);
-    private static readonly IBrush BannerBgBrush = new SolidColorBrush(Color.FromArgb(220, 148, 74, 12));
-    private static readonly IBrush HudBgBrush = new SolidColorBrush(Color.FromArgb(200, 18, 22, 28));
-    private static readonly Typeface DefaultTypeface = new(FontFamily.Default);
+    private const double RulerSize = 22.0;
+
+    private static readonly IBrush DotBrush = UiEditorTheme.Alpha(0x2A, 0x94A3B8);
+    private static readonly IBrush ArtboardBg = UiEditorTheme.Solid(0x131823);
+    private static readonly IBrush ShadowBrush = UiEditorTheme.Alpha(0x55, 0x000000);
+    private static readonly IBrush HandleFill = UiEditorTheme.Ink;
+    private static readonly IBrush HudBg = UiEditorTheme.Alpha(0xE0, 0x14161C);
+    private static readonly IBrush BannerErrBg = UiEditorTheme.Alpha(0xE6, 0x7A2424);
+    private static readonly IBrush SafeTagBg = UiEditorTheme.Alpha(0xC0, 0x0F1014);
+    private static readonly IBrush DragBadgeBg = UiEditorTheme.Alpha(0xEB, 0x111216);
+
+    private static readonly Pen RulerLinePen = new(UiEditorTheme.Solid(0x252833), 1);
+    private static readonly Pen RulerTickPen = new(UiEditorTheme.Solid(0x3E4456), 1);
+    private static readonly Pen ArtboardBorderPen = new(UiEditorTheme.Solid(0x3B4254), 1);
+    private static readonly Pen SafeAreaPen = new(UiEditorTheme.Alpha(0xB8, 0x60C8FF), 1, new DashStyle(new double[] { 4, 4 }, 0));
+    private static readonly Pen SelectionPen = new(UiEditorTheme.Solid(0x4C8BF5), 2);
+    private static readonly Pen HandleBorderPen = new(UiEditorTheme.Primary, 1.5);
+    private static readonly Pen DragPreviewPen = new(UiEditorTheme.Warning, 2, new DashStyle(new double[] { 4, 3 }, 0));
+    private static readonly Pen SnapGuidePen = new(UiEditorTheme.Solid(0xFF6EC7), 1);
+    private static readonly Pen HudBorderPen = new(UiEditorTheme.LineStrong, 1);
+    private static readonly Pen DragBadgePen = new(UiEditorTheme.Warning, 1);
+    private static readonly Pen AtlasOkBorderPen = new(UiEditorTheme.SuccessBorder, 1);
+    private static readonly Pen PlayBorderPen = new(UiEditorTheme.WarningBorder, 1);
+
+    private static readonly Typeface UiTypeface = new(UiEditorTheme.UiFont);
+    private static readonly Typeface MonoTypeface = new(UiEditorTheme.MonoFont);
 
     private readonly record struct RawAtlas(int Width, int Height, byte[] Bgra, bool IsPremul, string Path);
 
@@ -57,14 +73,24 @@ public sealed class UiCanvasControl : Control
     {
         base.Render(context);
         Rect bounds = new(0, 0, Bounds.Width, Bounds.Height);
-        context.FillRectangle(BackdropBrush, bounds);
-        if (bounds.Width < 4 || bounds.Height < 4 || _workspace.PreviewInstance is not { } instance) return;
+        context.FillRectangle(UiEditorTheme.StageBg, bounds);
+        if (bounds.Width < 32 || bounds.Height < 32) return;
+
+        if (_workspace.ShowGrid) DrawDotGrid(context, bounds);
+
+        if (_workspace.PreviewInstance is not { } instance)
+        {
+            DrawRulers(context, bounds, 0, 0, 1, 1280, 720);
+            return;
+        }
 
         UiViewportTransform vt = instance.ViewportTransform;
         (double ox, double oy, double scale) = ComputeFit(bounds, vt.ViewportWidth, vt.ViewportHeight);
         Rect vpRect = new(ox, oy, vt.ViewportWidth * scale, vt.ViewportHeight * scale);
-        context.FillRectangle(CanvasFrameBrush, vpRect);
-        context.DrawRectangle(null, CanvasBorderPen, vpRect);
+
+        // Soft drop shadow + studio artboard surface.
+        context.FillRectangle(ShadowBrush, new Rect(vpRect.X + 4, vpRect.Y + 8, vpRect.Width, vpRect.Height), 4);
+        context.FillRectangle(ArtboardBg, vpRect);
 
         bool drewTexturedGlyphs = false;
         if (_workspace.LastGoodBatches is { } batches)
@@ -99,7 +125,6 @@ public sealed class UiCanvasControl : Control
                         }
                         else if (v0.U == 0f && v0.V == 0f && v2.U == 0f && v2.V == 0f)
                         {
-                            // Render solid quads (panels, borders, progress bars) while skipping untextured synthetic glyph blocks.
                             context.FillRectangle(new SolidColorBrush(Color.FromArgb(a, r, g, bl)), q);
                         }
                     }
@@ -107,9 +132,10 @@ public sealed class UiCanvasControl : Control
             }
         }
 
-        // Fallback text drawing only for blank unsaved docs without baked .afont atlases (never duplicates real atlas glyphs).
         if (!drewTexturedGlyphs && _workspace.ProjectCatalog?.HasBakedFonts != true)
             DrawFallbackTexts(context, instance.Root, ox, oy, scale);
+
+        context.DrawRectangle(null, ArtboardBorderPen, vpRect);
 
         if (_workspace.ShowSafeAreaOverlay)
         {
@@ -120,12 +146,20 @@ public sealed class UiCanvasControl : Control
                 Math.Max(0, (vt.ViewportWidth - sa.Left - sa.Right) * scale),
                 Math.Max(0, (vt.ViewportHeight - sa.Top - sa.Bottom) * scale));
             context.DrawRectangle(null, SafeAreaPen, safeRect);
+            var safeFt = new FormattedText("Safe Area", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, MonoTypeface, 9.5, UiEditorTheme.CyanText);
+            Rect tagRect = new(safeRect.Right - safeFt.Width - 10, safeRect.Bottom - safeFt.Height - 6, safeFt.Width + 8, safeFt.Height + 3);
+            if (tagRect.Width > 0 && tagRect.X >= safeRect.X)
+            {
+                context.FillRectangle(SafeTagBg, tagRect, 3);
+                context.DrawText(safeFt, new Point(tagRect.X + 4, tagRect.Y + 1.5));
+            }
         }
 
         if (_workspace.Mode == UiEditorMode.Edit && _workspace.SelectedNodeId is { } selId && instance.FindNode(selId) is { } selNode)
         {
             Rect sr = ToControlRect(selNode.ScreenRect, ox, oy, scale);
             context.DrawRectangle(null, SelectionPen, sr);
+            DrawSelectionChrome(context, sr, selNode);
         }
 
         if (_workspace.Drag.Current is { } drag)
@@ -146,13 +180,130 @@ public sealed class UiCanvasControl : Control
                     context.DrawLine(SnapGuidePen, new Point(ox + line.X * scale, oy + line.Y * scale), new Point(ox + line.Right * scale, oy + line.Y * scale));
                 }
             }
-            DrawBadge(context, new Point(dr.X, Math.Max(4, dr.Y - 22)), drag.ConstraintSummary, HudBgBrush);
+            DrawHudPill(context, new Point(Math.Max(RulerSize + 8, dr.X), Math.Max(RulerSize + 36, dr.Y - 24)),
+                drag.ConstraintSummary, DragBadgeBg, DragBadgePen, UiEditorTheme.WarningText);
         }
+
+        DrawRulers(context, bounds, ox, oy, scale, vt.ViewportWidth, vt.ViewportHeight);
+        DrawTopHud(context, vt, scale);
 
         if (_workspace.PreviewError is { } err)
         {
-            DrawBadge(context, new Point(10, 10), $"Last good preview: r{_workspace.LastGoodRevision} | Error: {err}", BannerBgBrush);
+            DrawHudPill(context, new Point(RulerSize + 12, bounds.Height - 36),
+                $"Last good preview: r{_workspace.LastGoodRevision} | Error: {err}",
+                BannerErrBg, new Pen(UiEditorTheme.Error, 1), UiEditorTheme.Ink);
         }
+    }
+
+    private static void DrawDotGrid(DrawingContext ctx, Rect bounds)
+    {
+        const double step = 18.0;
+        for (double y = RulerSize + 10; y < bounds.Height; y += step)
+            for (double x = RulerSize + 10; x < bounds.Width; x += step)
+                ctx.FillRectangle(DotBrush, new Rect(x, y, 1.5, 1.5));
+    }
+
+    private static void DrawRulers(DrawingContext ctx, Rect bounds, double ox, double oy, double scale, float vw, float vh)
+    {
+        // Top X ruler strip.
+        Rect rx = new(RulerSize, 0, Math.Max(0, bounds.Width - RulerSize), RulerSize);
+        ctx.FillRectangle(UiEditorTheme.RulerBg, rx);
+        ctx.DrawLine(RulerLinePen, new Point(RulerSize, RulerSize - 0.5), new Point(bounds.Width, RulerSize - 0.5));
+
+        // Left Y ruler strip.
+        Rect ry = new(0, RulerSize, RulerSize, Math.Max(0, bounds.Height - RulerSize));
+        ctx.FillRectangle(UiEditorTheme.RulerBg, ry);
+        ctx.DrawLine(RulerLinePen, new Point(RulerSize - 0.5, RulerSize), new Point(RulerSize - 0.5, bounds.Height));
+
+        double step = scale < 0.45 ? 200 : 100;
+        using (ctx.PushClip(rx))
+        {
+            for (double px = 0; px <= vw + 0.5; px += step)
+            {
+                double sx = Math.Round(ox + px * scale) + 0.5;
+                if (sx < RulerSize || sx > bounds.Width) continue;
+                ctx.DrawLine(RulerTickPen, new Point(sx, 12), new Point(sx, RulerSize));
+                var ft = new FormattedText(((int)px).ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, MonoTypeface, 9.5, UiEditorTheme.Subtle);
+                ctx.DrawText(ft, new Point(sx + 3, 2));
+            }
+        }
+
+        using (ctx.PushClip(ry))
+        {
+            for (double py = 0; py <= vh + 0.5; py += step)
+            {
+                double sy = Math.Round(oy + py * scale) + 0.5;
+                if (sy < RulerSize || sy > bounds.Height) continue;
+                ctx.DrawLine(RulerTickPen, new Point(12, sy), new Point(RulerSize, sy));
+                var ft = new FormattedText(((int)py).ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, MonoTypeface, 9, UiEditorTheme.Subtle);
+                ctx.DrawText(ft, new Point(2, sy + 2));
+            }
+        }
+
+        // Top-left corner square.
+        Rect corner = new(0, 0, RulerSize, RulerSize);
+        ctx.FillRectangle(UiEditorTheme.RulerBg, corner);
+        ctx.DrawRectangle(null, RulerLinePen, corner);
+        var pxLabel = new FormattedText("px", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, MonoTypeface, 9, UiEditorTheme.Dim);
+        ctx.DrawText(pxLabel, new Point((RulerSize - pxLabel.Width) * 0.5, (RulerSize - pxLabel.Height) * 0.5));
+    }
+
+    private void DrawTopHud(DrawingContext ctx, UiViewportTransform vt, double scale)
+    {
+        double x = RulerSize + 12;
+        double y = RulerSize + 10;
+        bool hasBaked = _workspace.ProjectCatalog?.HasBakedFonts == true;
+        string atlasText = hasBaked ? "● OFL .afont · GPU Parity" : "● Fallback Font";
+        x += DrawHudPill(ctx, new Point(x, y), atlasText, HudBg, hasBaked ? AtlasOkBorderPen : HudBorderPen,
+            hasBaked ? UiEditorTheme.SuccessText : UiEditorTheme.Muted) + 6;
+
+        string vpText = $"{(int)vt.ViewportWidth}×{(int)vt.ViewportHeight} · {_workspace.Locale} · {(int)Math.Round(scale * 100)}%";
+        x += DrawHudPill(ctx, new Point(x, y), vpText, HudBg, HudBorderPen, UiEditorTheme.Muted) + 6;
+
+        if (_workspace.IsPlaytestActive)
+        {
+            DrawHudPill(ctx, new Point(x, y), $"▶ Playtest · Draft r{_workspace.Revision} Preserved",
+                UiEditorTheme.Alpha(0xEB, 0x2E2310), PlayBorderPen, UiEditorTheme.WarningText);
+        }
+    }
+
+    private static void DrawSelectionChrome(DrawingContext ctx, Rect sr, UiRuntimeNode selNode)
+    {
+        const double hs = 7.0;
+        double half = hs * 0.5;
+        Point[] corners =
+        {
+            new(sr.Left - half, sr.Top - half),
+            new(sr.Right - half, sr.Top - half),
+            new(sr.Left - half, sr.Bottom - half),
+            new(sr.Right - half, sr.Bottom - half),
+        };
+        foreach (Point c in corners)
+        {
+            Rect hr = new(c.X, c.Y, hs, hs);
+            ctx.FillRectangle(HandleFill, hr, 1.5f);
+            ctx.DrawRectangle(null, HandleBorderPen, hr, 1.5f);
+        }
+
+        string anchor = selNode.TryGetProp("anchor", out UiPropValue? ap) && ap is not null && ap.Kind == UiPropKind.String
+            ? ap.AsString()
+            : "topLeft";
+        var ft = new FormattedText($"{selNode.Id} · {anchor}", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, MonoTypeface, 10, Brushes.White);
+        double ly = sr.Top - ft.Height - 6;
+        if (ly < RulerSize + 36) ly = sr.Top + 4;
+        Rect pill = new(sr.Left, ly, ft.Width + 10, ft.Height + 4);
+        ctx.FillRectangle(UiEditorTheme.Primary, pill, 3);
+        ctx.DrawText(ft, new Point(pill.X + 5, pill.Y + 2));
+    }
+
+    private static double DrawHudPill(DrawingContext ctx, Point origin, string text, IBrush bg, Pen border, IBrush fg)
+    {
+        var ft = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, MonoTypeface, 10.5, fg);
+        Rect rect = new(origin.X, origin.Y, ft.Width + 16, ft.Height + 7);
+        ctx.FillRectangle(bg, rect, 6f);
+        ctx.DrawRectangle(null, border, rect, 6f);
+        ctx.DrawText(ft, new Point(origin.X + 8, origin.Y + 3.5));
+        return rect.Width;
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -292,7 +443,7 @@ public sealed class UiCanvasControl : Control
             double fontSize = node.TryGetProp("fontSize", out UiPropValue? fs) && fs is not null ? fs.AsDouble() : 18.0;
             using (ctx.PushClip(clip))
             {
-                var ft = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, DefaultTypeface,
+                var ft = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, UiTypeface,
                     Math.Max(8.0, fontSize * scale * (_workspace.PreviewInstance?.ViewportTransform.ScaleY ?? 1f)), Brushes.White)
                 {
                     MaxTextWidth = Math.Max(8.0, box.Width - 6),
@@ -315,25 +466,21 @@ public sealed class UiCanvasControl : Control
         return true;
     }
 
-    private static (double OffsetX, double OffsetY, double Scale) ComputeFit(Rect bounds, float vw, float vh)
+    private (double OffsetX, double OffsetY, double Scale) ComputeFit(Rect bounds, float vw, float vh)
     {
-        double pad = 16;
-        double aw = Math.Max(1, bounds.Width - pad * 2);
-        double ah = Math.Max(1, bounds.Height - pad * 2);
-        double scale = Math.Min(aw / Math.Max(1f, vw), ah / Math.Max(1f, vh));
-        double ox = (bounds.Width - vw * scale) * 0.5;
-        double oy = (bounds.Height - vh * scale) * 0.5;
+        double leftPad = RulerSize + 24;
+        double topPad = RulerSize + 44;
+        double rightPad = 24;
+        double bottomPad = 42;
+        double aw = Math.Max(1, bounds.Width - leftPad - rightPad);
+        double ah = Math.Max(1, bounds.Height - topPad - bottomPad);
+        double fitScale = Math.Min(aw / Math.Max(1f, vw), ah / Math.Max(1f, vh));
+        double scale = _workspace.ZoomFactor ?? fitScale;
+        double ox = leftPad + (aw - vw * scale) * 0.5;
+        double oy = topPad + (ah - vh * scale) * 0.5;
         return (ox, oy, scale);
     }
 
     private static Rect ToControlRect(UiRect r, double ox, double oy, double scale) =>
         new(ox + r.X * scale, oy + r.Y * scale, Math.Max(1, r.Width * scale), Math.Max(1, r.Height * scale));
-
-    private static void DrawBadge(DrawingContext ctx, Point origin, string text, IBrush bg)
-    {
-        var ft = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, DefaultTypeface, 12, Brushes.White);
-        Rect rect = new(origin.X, origin.Y, ft.Width + 12, ft.Height + 6);
-        ctx.FillRectangle(bg, rect, 3);
-        ctx.DrawText(ft, new Point(origin.X + 6, origin.Y + 3));
-    }
 }
