@@ -102,6 +102,8 @@ public interface IGameContext
     IEventBus Events => EmptyEventBus.Instance;
     // Asynchronous background asset loader pumped between frames/ticks (Spec 0232 R2).
     IAssetLoader Assets => EmptyAssetLoader.Instance;
+    // Structured Phase 02 playtest trace recorder (no-op singleton when disabled, Spec 0233 R1).
+    IPlaytestTrace Trace => EmptyPlaytestTrace.Instance;
     ulong TickCount { get; }
     double ElapsedFixedTime { get; }
     float InterpolationAlpha { get; }

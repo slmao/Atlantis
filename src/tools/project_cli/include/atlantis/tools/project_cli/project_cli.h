@@ -36,10 +36,13 @@ struct ParsedCommand {
   std::optional<std::filesystem::path> replayPath;
   std::optional<std::filesystem::path> recordReplayPath;
   std::optional<std::filesystem::path> timingJsonPath;
+  std::optional<std::filesystem::path> profileJsonPath;
+  std::optional<std::filesystem::path> traceJsonPath;
   std::optional<std::filesystem::path> iterationTimingJsonPath;
   std::optional<std::filesystem::path> saveDir;
   std::optional<std::string> impactQuery;
   bool noValidation = false;
+  bool failOnAssertion = false;
   bool skipBuild = false;
   bool forceCook = false;
   bool json = false;

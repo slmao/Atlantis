@@ -90,6 +90,18 @@ public static class Program
             {
                 options.TimingReportPath = args[++i];
             }
+            else if (arg == "--profile-json" && i + 1 < args.Length)
+            {
+                options.ProfileReportPath = args[++i];
+            }
+            else if (arg == "--trace-json" && i + 1 < args.Length)
+            {
+                options.PlaytestTracePath = args[++i];
+            }
+            else if (arg == "--fail-on-assertion")
+            {
+                options.FailOnAssertionFailure = true;
+            }
             else if (arg == "--save-dir" && i + 1 < args.Length)
             {
                 options.SaveDirectory = args[++i];

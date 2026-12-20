@@ -154,9 +154,9 @@ flowchart TD
 
 22. **[Spec 0232](specs/0232-m5-animation-state-machine-and-async-assets.md) (M5-4, Merged)** — Reflection-free `AnimationGraph`/`AnimatorHost` (`0 B/tick`) emitting zero-alloc `AnimationEvent`s onto `EventBus`, plus lazy two-stage `AsyncAssetLoader` (`Mesh`/`Material`/`Scene` CPU worker + budgeted frame-thread commit, cancel, scene-switch auto-cancel, ref-counted release) via additive C ABI v1.7 and `IGameContext.Assets`.
 
-23. **[Spec 0233](specs/0233-m5-sdk-polish-and-phase02-readiness.md) (M5-5, Proposed)** — Structured Phase 02 `IPlaytestTrace` (`atlantis.playtest_trace/1`) & automatic `GameHost` profile/trace export, `atlantis_project` `--profile-json`/`--trace-json`/`--fail-on-assertion`, `atlantis_doctor` `runtime_capi` ABI check, modernized `templates/blank_csharp/`, and refreshed `docs/sdk-quickstart.md` (zero C++ runtime/renderer changes).
+23. **[Spec 0233](specs/0233-m5-sdk-polish-and-phase02-readiness.md) (M5-5, Implementing)** — Structured Phase 02 `IPlaytestTrace` (`atlantis.playtest_trace/1`) & automatic `GameHost` profile/trace export, `atlantis_project` `--profile-json`/`--trace-json`/`--fail-on-assertion`, `atlantis_doctor` `runtime_capi` ABI check, modernized `templates/blank_csharp/`, and refreshed `docs/sdk-quickstart.md` (zero C++ runtime/renderer changes).
 
-Next up for **M5**: [Spec 0233](specs/0233-m5-sdk-polish-and-phase02-readiness.md) (M5-5) → M5-6 (Android C# Host & APK).
+Next up for **M5**: M5-6 (Android C# Host & APK).
 
 ---
 
