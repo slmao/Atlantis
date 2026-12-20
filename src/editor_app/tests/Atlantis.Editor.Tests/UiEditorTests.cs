@@ -8,6 +8,7 @@ using Atlantis.Editor.Model.UiEditor;
 using Atlantis.Ui.Authoring;
 using Atlantis.Ui.Core;
 using Atlantis.Ui.Core.Animations;
+using Atlantis.Ui.Core.Bindings;
 using Atlantis.Ui.Core.Layout;
 using Atlantis.Ui.Core.Runtime;
 
@@ -820,6 +821,60 @@ public static partial class Program
                 using var reopenM86 = new UiEditorWorkspaceModel();
                 Check(reopenM86.OpenFile(m86DocPath, out _) && reopenM86.Save().Ok, "ui-0264(M8.6): reopen & re-save succeeds");
                 Check(m86Saved.AsSpan().SequenceEqual(File.ReadAllBytes(m86DocPath)), "ui-0264(M8.6): M8.6 document round-trips byte-identically");
+            }
+
+            // Spec 0267 (UI-M9-1): Official RpgInventory Editor authoring, ItemSlot@1.0.0 overrides/digest, 0/1/1000 live snapshot switch without JSON edits & T01 round-trip.
+            {
+                string srcM9Ui = Path.Combine(repo, "examples", "csharp", "RpgInventory", "assets", "ui");
+                string m9Dir = Path.Combine(tempDir, "m9_editor_proj");
+                Directory.CreateDirectory(Path.Combine(m9Dir, "components"));
+                Directory.CreateDirectory(Path.Combine(m9Dir, "themes"));
+                Directory.CreateDirectory(Path.Combine(m9Dir, "fonts"));
+                File.Copy(Path.Combine(srcM9Ui, "ui_catalog.json"), Path.Combine(m9Dir, "ui_catalog.json"));
+                string m9DocPath = Path.Combine(m9Dir, "inventory_screen.ui.json");
+                File.Copy(Path.Combine(srcM9Ui, "inventory_screen.ui.json"), m9DocPath);
+                foreach (string f in Directory.GetFiles(Path.Combine(srcM9Ui, "components")))
+                    File.Copy(f, Path.Combine(m9Dir, "components", Path.GetFileName(f)));
+                foreach (string f in Directory.GetFiles(Path.Combine(srcM9Ui, "themes")))
+                    File.Copy(f, Path.Combine(m9Dir, "themes", Path.GetFileName(f)));
+                foreach (string f in Directory.GetFiles(Path.Combine(srcM9Ui, "fonts")))
+                    File.Copy(f, Path.Combine(m9Dir, "fonts", Path.GetFileName(f)));
+
+                using var m9Ws = new UiEditorWorkspaceModel();
+                Check(m9Ws.OpenFile(m9DocPath, out _), "ui-0267(M9-1): Editor opens official RpgInventory InventoryScreen cleanly");
+
+                m9Ws.SelectNode("equipWeaponSlot");
+                UiInspectorSnapshot? eqSnap = m9Ws.GetSelectedInspector();
+                Check(eqSnap is not null && eqSnap.IsComponentInstance &&
+                      eqSnap.ComponentDigest is not null && eqSnap.ComponentDigest.StartsWith("sha256:", StringComparison.Ordinal) &&
+                      eqSnap.PartOverrides is { Count: > 0 },
+                    "ui-0267(M9-1): equipWeaponSlot exposes ItemSlot@1.0.0 digest & part overrides in Editor Inspector");
+
+                // Switch 0 -> 1 -> 1000 items live on PreviewInstance without touching JSON!
+                UiInstance pv = m9Ws.PreviewInstance!;
+                UiVirtualGrid vg = pv.GetVirtualCollection("InventoryGrid")!;
+                pv.Data.SetItems("inventory.items", Array.Empty<UiCollectionItem>());
+                pv.SyncBindings();
+                Check(vg.ItemCount == 0, "ui-0267(M9-1): Empty (0) snapshot binds without JSON edit");
+
+                pv.Data.SetItems("inventory.items", new[] { new UiCollectionItem("rpg_0000", "Sunforged Greatsword") });
+                pv.SyncBindings();
+                Check(vg.ItemCount == 1, "ui-0267(M9-1): Single (1) snapshot binds without JSON edit");
+
+                var full1000 = Enumerable.Range(0, 1000).Select(static i => new UiCollectionItem($"rpg_{i:D4}", $"Sword #{i}")).ToList();
+                pv.Data.SetItems("inventory.items", full1000);
+                pv.SyncBindings();
+                Check(vg.ItemCount == 1000 && vg.PoolCapacity < 64 && vg.FocusKey("rpg_0500"),
+                    "ui-0267(M9-1): Full1000 snapshot keeps O(visible) pool and tracks business key rpg_0500");
+
+                // Designer adjusts detail panel property with Undo/Redo & verifies T01 byte-identical round-trip.
+                Check(m9Ws.SetProperty("detailHeading", "fontSize", UiPropValue.FromDouble(16)).Ok, "ui-0267(M9-1): Designer edits detailHeading fontSize");
+                Check(m9Ws.Undo(out _), "ui-0267(M9-1): Designer Undo restores detailHeading fontSize");
+                Check(m9Ws.Save().Ok, "ui-0267(M9-1): Save official InventoryScreen succeeds");
+                byte[] m9Saved = File.ReadAllBytes(m9DocPath);
+                using var reopenM9 = new UiEditorWorkspaceModel();
+                Check(reopenM9.OpenFile(m9DocPath, out _) && reopenM9.Save().Ok, "ui-0267(M9-1): Reopen & re-save succeeds");
+                Check(m9Saved.AsSpan().SequenceEqual(File.ReadAllBytes(m9DocPath)), "ui-0267(M9-1): Official InventoryScreen round-trips byte-identically (T01)");
             }
         }
         finally

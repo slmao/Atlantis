@@ -1,0 +1,70 @@
+{
+  "schema": "atlantis.ui_m9_baseline/1",
+  "spec": "0267",
+  "adr": "0304",
+  "milestone": "UI-M9",
+  "projectPath": "examples/csharp/RpgInventory",
+  "screenDocument": "assets/ui/inventory_screen.ui.json",
+  "componentLibrary": {
+    "ItemSlot@1.0.0": {
+      "path": "assets/ui/components/ItemSlot.ui_component.json",
+      "canonicalDigest": "sha256:113b08e684dcfcbebef6370968d99c845d87188104d2830bf1305d2489c04c87",
+      "instanceCount": 3
+    }
+  },
+  "datasets": {
+    "seed": 20261221,
+    "presets": {
+      "Empty": {
+        "itemCount": 0,
+        "digest": "sha256:b228d7674c3a5dfa47bac4abae4b851112c404a0b893f37bfd4baf037689a64f"
+      },
+      "Single": {
+        "itemCount": 1,
+        "digest": "sha256:e678403229a9af62754ab0e3626a63fb85d10d88d426a5dfb8e8c2c54a0af169"
+      },
+      "Full1000": {
+        "itemCount": 1000,
+        "digest": "sha256:8e7e78e054f8526dba0a8534affbfec0d9d6c27e56a978bf5c694b751f423f13",
+        "edgeCases": [
+          "starterEquippedWeapon:rpg_0000",
+          "duplicateNameDistinctIds:rpg_0001,rpg_0002",
+          "disabledItem:rpg_0003",
+          "ultraLongBilingualName:rpg_0004"
+        ]
+      }
+    }
+  },
+  "mcpCollaborationBaseline": {
+    "closedToolTierCount": 9,
+    "workflow": "Editor authoring -> locked CurrencyBar/EquipmentPanel + ItemDetailPanel AiScopeCeiling -> AI #1 rarity/compare -> Human tweak -> AI #2 narrow-screen polish -> StaleRevision 0-write -> selective ui.undo(targetRevision=5) preserving AI #1 + Human tweak",
+    "aiCommitsInHandoffScenario": 2,
+    "humanInterleavedEdits": 1,
+    "protectedNodeMutations": 0,
+    "staleRevisionWrites": 0,
+    "selectiveUndoPreservedHumanAndFirstAi": true
+  },
+  "runtimePerformanceBaseline": {
+    "viewportReference": [1280, 720],
+    "responsiveViewportsVerified": [
+      "800x600",
+      "1280x720",
+      "1920x1080",
+      "2340x1080+safeArea(96,24,96,24)"
+    ],
+    "inventoryGridPoolCapacityAt1000Items": 36,
+    "steadyStateManagedBytesPerFrame600Frames": 0,
+    "reloadCyclesVerified": 200,
+    "liveGpuTexturesDuringReloads": 1,
+    "liveGpuTexturesAfterShutdown": 0,
+    "sourceVsCookedPackageReplayParity": true,
+    "vulkanValidationErrors": 0
+  },
+  "acceptanceMatrix": {
+    "M9-1_editorAuthoringAndDatasetSwitch": "PASS",
+    "M9-2_scopedAiExtensionAndLocks": "PASS",
+    "M9-3_humanAiHandoffAndSelectiveUndo": "PASS",
+    "M9-4_threeDeviceGameplayAndAntiMisEquip": "PASS",
+    "M9-5_standalonePackageParityAndLiveVulkan": "PASS"
+  }
+}

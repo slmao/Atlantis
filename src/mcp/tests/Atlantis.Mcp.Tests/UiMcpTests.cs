@@ -47,6 +47,7 @@ internal static class UiMcpTests
             await TestM84OverlaysDescribeQueryAndHandoff(hostDll, Check);
             await TestM85TransitionsSharedTrackAndHandoff(hostDll, repoRoot, Check);
             await TestM86ComplexInputDescribeLockAndHandoff(hostDll, repoRoot, Check);
+            await TestM9RpgInventoryEndToEndHandoff(hostDll, repoRoot, Check);
             Console.WriteLine($"UI MCP: {passed} checks passed, 0 failed");
             return 0;
         }
@@ -1071,6 +1072,141 @@ internal static class UiMcpTests
                   rt.Actions.TryDequeue(out UiActionEvent dropEv) && dropEv.ActionId == "equipment.equipWeapon" && dropEv.ItemKey == "potion_quick_1" &&
                   rt.Actions.Count == 0 && rt.LastInputDeviceName == "Mcp-Gamepad",
                 "M8.6: reopened handoff screen accepts AI-added 'potion' drop via Gamepad and records device name");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { }
+        }
+    }
+
+    // Spec 0267 (UI-M9-2 & M9-3): Locked CurrencyBar/EquipmentPanel, scoped ItemDetailPanel AI extension, human handoff, 2nd AI narrow pass, stale request 0-write & selective undo.
+    private static async Task TestM9RpgInventoryEndToEndHandoff(string hostDll, string repoRoot, Action<bool, string> check)
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_mcp_m9_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(tmpDir, "components"));
+        Directory.CreateDirectory(Path.Combine(tmpDir, "themes"));
+        Directory.CreateDirectory(Path.Combine(tmpDir, "fonts"));
+        try
+        {
+            string srcM9 = Path.Combine(repoRoot, "examples", "csharp", "RpgInventory", "assets", "ui");
+            File.Copy(Path.Combine(srcM9, "ui_catalog.json"), Path.Combine(tmpDir, "ui_catalog.json"));
+            string docPath = Path.Combine(tmpDir, "inventory_screen.ui.json");
+            File.Copy(Path.Combine(srcM9, "inventory_screen.ui.json"), docPath);
+            foreach (string f in Directory.GetFiles(Path.Combine(srcM9, "components"))) File.Copy(f, Path.Combine(tmpDir, "components", Path.GetFileName(f)));
+            foreach (string f in Directory.GetFiles(Path.Combine(srcM9, "themes"))) File.Copy(f, Path.Combine(tmpDir, "themes", Path.GetFileName(f)));
+            foreach (string f in Directory.GetFiles(Path.Combine(srcM9, "fonts"))) File.Copy(f, Path.Combine(tmpDir, "fonts", Path.GetFileName(f)));
+
+            var (cat, _) = UiProjectCatalog.LoadFromDirectory(tmpDir);
+            var detailScope = new UiEditScope(AllowedNodeIds: new HashSet<string>(StringComparer.Ordinal) { "ItemDetailPanel" });
+            var session = new UiAuthoringSession(policy: new UiSessionPolicy(
+                AllowAiDraftWrites: true,
+                AllowAiDiskSave: true,
+                AllowAiUndoHuman: false,
+                AiScopeCeiling: detailScope,
+                AuthorizedDocumentId: "rpg-inventory-screen"));
+            session.AttachProjectCatalog(cat!);
+            session.OpenFile(docPath);
+
+            // M9-2 setup: Human locks CurrencyBar and EquipmentPanel (Subtree) while authorizing ItemDetailPanel only.
+            UiCommitReceipt lockRec = session.Commit(new UiCommitRequest("rpg-inventory-screen", 1, "m9-locks", new[]
+            {
+                new UiOperation { Op = UiOpKind.SetLock, Target = "CurrencyBar", LockScope = UiLockScope.Subtree, Locked = true },
+                new UiOperation { Op = UiOpKind.SetLock, Target = "EquipmentPanel", LockScope = UiLockScope.Subtree, Locked = true },
+            }, UiActorKind.Human, "Lock CurrencyBar & EquipmentPanel"));
+            check(lockRec.Ok && lockRec.Revision == 2, "M9-2: locked CurrencyBar and EquipmentPanel cleanly");
+
+            string sessionFile = Path.Combine(tmpDir, "ui-session.json");
+            using var server = new UiAuthoringServer(session, tmpDir, sessionFile);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await using McpClient client = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
+            {
+                Name = "Atlantis UI MCP M9",
+                Command = "dotnet",
+                Arguments = [hostDll, "--ui-session", sessionFile],
+            }), cancellationToken: cts.Token);
+
+            // 1. Closed 9-tool tier preserved; snapshot protected CurrencyBar & EquipmentPanel layout before AI edits.
+            var tools = await client.ListToolsAsync(cancellationToken: cts.Token);
+            check(tools.Count == 9, "M9-2: closed 9-tool ui.* MCP tier preserved");
+            JsonElement layoutBefore = await CallJson(client, "ui.query_layout", """{"document":"rpg-inventory-screen"}""", expectError: false, cts.Token);
+            float currencyXBefore = FindNodeRectX(layoutBefore, "CurrencyBar");
+            float equipXBefore = FindNodeRectX(layoutBefore, "EquipmentPanel");
+
+            // 2. M9-2 protection check: AI attempting to touch CurrencyBar or EquipmentPanel is refused with 0 writes!
+            JsonElement badCurr = await CallJson(client, "ui.commit", """{"document":"rpg-inventory-screen","expectedRevision":2,"requestId":"m9-bad-curr","operations":[{"op":"setProp","target":"goldLabel","property":"fontSize","value":22}]}""", expectError: true, cts.Token);
+            JsonElement badEq = await CallJson(client, "ui.commit", """{"document":"rpg-inventory-screen","expectedRevision":2,"requestId":"m9-bad-eq","operations":[{"op":"setProp","target":"equipWeaponSlot","property":"slotLabel","value":"Hacked"}]}""", expectError: true, cts.Token);
+            check(!badCurr.GetProperty("ok").GetBoolean() && !badEq.GetProperty("ok").GetBoolean(),
+                "M9-2: AI refused atomically when attempting writes to locked CurrencyBar or EquipmentPanel");
+
+            // 3. M9-2 AI extends authorized ItemDetailPanel with rarity badge + stat comparison + wrapped long-text layout (r3).
+            const string ai1Ops = """
+            [
+              {"op":"insert","parent":"ItemDetailPanel","type":"Text","ref":"$rarity","props":{"anchor":"topLeft","inset":[14,96],"size":[284,22],"text":"Rare","fontSize":13,"color":[0.96,0.78,0.24,1]}},
+              {"op":"bindData","target":"$rarity","port":"text","source":"detail.rarity"},
+              {"op":"insert","parent":"ItemDetailPanel","type":"Text","ref":"$cmp","props":{"anchor":"topLeft","inset":[14,122],"size":[284,22],"text":"vs Weapon: +0","fontSize":12,"color":[0.24,0.88,0.54,1]}},
+              {"op":"bindData","target":"$cmp","port":"text","source":"detail.compare"},
+              {"op":"setProp","target":"detailDescription","property":"inset","value":[14,154]},
+              {"op":"setProp","target":"detailDescription","property":"wrap","value":"word"}
+            ]
+            """;
+            JsonElement prevAi1 = await CallJson(client, "ui.preview_diff", $$$"""{"document":"rpg-inventory-screen","expectedRevision":2,"operations":{{{ai1Ops}}}}""", expectError: false, cts.Token);
+            check(prevAi1.GetProperty("ok").GetBoolean() && prevAi1.GetProperty("projectedRevision").GetUInt64() == 3, "M9-2: ui.preview_diff previews ItemDetailPanel extension cleanly");
+            JsonElement ai1Res = await CallJson(client, "ui.commit", $$$"""{"document":"rpg-inventory-screen","expectedRevision":2,"requestId":"m9-ai-1","operations":{{{ai1Ops}}}}""", expectError: false, cts.Token);
+            check(ai1Res.GetProperty("ok").GetBoolean() && ai1Res.GetProperty("revision").GetUInt64() == 3, "M9-2: AI committed ItemDetailPanel rarity & compare extension (r3)");
+            string rarityNodeId = ai1Res.GetProperty("mintedRefs").GetProperty("$rarity").GetString()!;
+            string compareNodeId = ai1Res.GetProperty("mintedRefs").GetProperty("$cmp").GetString()!;
+
+            // Verify CurrencyBar & EquipmentPanel positions remained identical after AI commit.
+            JsonElement layoutAfter = await CallJson(client, "ui.query_layout", """{"document":"rpg-inventory-screen"}""", expectError: false, cts.Token);
+            check(MathF.Abs(FindNodeRectX(layoutAfter, "CurrencyBar") - currencyXBefore) < 0.01f &&
+                  MathF.Abs(FindNodeRectX(layoutAfter, "EquipmentPanel") - equipXBefore) < 0.01f,
+                "M9-2: protected CurrencyBar and EquipmentPanel layout untouched after AI commit");
+
+            // 4. M9-3 Human handoff tweaks AI's rarity badge (r4).
+            UiCommitReceipt humanTweak = server.RunExclusive(s => s.Commit(new UiCommitRequest("rpg-inventory-screen", 3, "m9-human-tweak", new[]
+            {
+                new UiOperation { Op = UiOpKind.SetProperty, Target = rarityNodeId, Property = "fontSize", Value = UiPropValue.FromDouble(15) },
+            }, UiActorKind.Human, "Human tweaks AI rarity fontSize")));
+            check(humanTweak.Ok && humanTweak.Revision == 4, "M9-3: human handoff tweaked AI-created rarity badge (r4)");
+
+            // 5. M9-3 Second AI pass adapts detailDescription for narrow screen (r5).
+            const string ai2Ops = """[{"op":"setProp","target":"detailDescription","property":"size","value":[260,120]}]""";
+            JsonElement ai2Res = await CallJson(client, "ui.commit", $$$"""{"document":"rpg-inventory-screen","expectedRevision":4,"requestId":"m9-ai-2","operations":{{{ai2Ops}}}}""", expectError: false, cts.Token);
+            check(ai2Res.GetProperty("ok").GetBoolean() && ai2Res.GetProperty("revision").GetUInt64() == 5, "M9-3: 2nd AI narrow-screen pass committed (r5)");
+
+            // 6. M9-3 Replay expired/stale expectedRevision request -> 0 writes (StaleRevision)!
+            JsonElement staleRes = await CallJson(client, "ui.commit", """{"document":"rpg-inventory-screen","expectedRevision":3,"requestId":"m9-stale","operations":[{"op":"setProp","target":"detailDescription","property":"fontSize","value":18}]}""", expectError: true, cts.Token);
+            check(!staleRes.GetProperty("ok").GetBoolean() && HasDiag(staleRes, "StaleRevision") && staleRes.GetProperty("revision").GetUInt64() == 5,
+                "M9-3: expired expectedRevision replay produced StaleRevision with 0 writes");
+
+            // 7. M9-3 Selectively undo ONLY the 2nd AI commit (targetRevision=5) -> r6; 1st AI work + human tweak survive intact!
+            JsonElement undoAi2 = await CallJson(client, "ui.undo", """{"document":"rpg-inventory-screen","expectedRevision":5,"requestId":"m9-undo-ai2","targetRevision":5}""", expectError: false, cts.Token);
+            check(undoAi2.GetProperty("ok").GetBoolean() && undoAi2.GetProperty("revision").GetUInt64() == 6,
+                "M9-3: selectively undid ONLY 2nd AI commit via forward revision (r6)");
+
+            // Save & reopen cleanly; verify 1st AI nodes + human tweak preserved, 2nd AI size reverted, and component/instance still editable!
+            JsonElement saved = await CallJson(client, "ui.save", """{"document":"rpg-inventory-screen"}""", expectError: false, cts.Token);
+            check(saved.GetProperty("ok").GetBoolean(), "M9-3: handoff InventoryScreen saved atomically");
+
+            UiDocument reopened = UiDocumentCodec.Parse(File.ReadAllText(docPath, Encoding.UTF8)).Document!;
+            UiNode? rarityAfter = reopened.Root.FindNode(rarityNodeId);
+            UiNode? compareAfter = reopened.Root.FindNode(compareNodeId);
+            UiNode? descAfter = reopened.Root.FindNode("detailDescription");
+            check(rarityAfter is not null && Math.Abs(rarityAfter.Props["fontSize"].AsDouble() - 15.0) < 1e-4 &&
+                  compareAfter is not null && compareAfter.Bindings["text"] == "detail.compare" &&
+                  descAfter is not null && Math.Abs(descAfter.Props["size"].AsVec2()[0] - 284.0) < 1e-4,
+                "M9-3: 1st AI extension & human tweak preserved while 2nd AI narrow-screen size cleanly reverted");
+
+            // Verify reopened document remains cleanly editable on both component instance & detail panel!
+            var reopenSession = new UiAuthoringSession();
+            reopenSession.AttachProjectCatalog(cat!);
+            var (reopenDoc, reopenRev, reopenDiags) = reopenSession.OpenFile(docPath);
+            check(reopenDoc is not null && reopenDiags.Count == 0, "M9-3: reopened handoff screen opens with 0 diagnostics");
+            UiCommitReceipt postReopenEdit = reopenSession.Commit(new UiCommitRequest("rpg-inventory-screen", reopenRev, "m9-post-reopen", new[]
+            {
+                new UiOperation { Op = UiOpKind.SetProperty, Target = "equipWeaponSlot", Property = "slotLabel", Value = UiPropValue.FromString("Main Weapon") },
+            }, UiActorKind.Human, "Edit component instance after reopen"));
+            check(postReopenEdit.Ok, "M9-3: component instance remains editable after save/reopen");
         }
         finally
         {

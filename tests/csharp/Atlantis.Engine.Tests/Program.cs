@@ -15,6 +15,7 @@ using Atlantis.Gameplay.Remote;
 using BlankProject.GameLogic;
 using RuinsAdventure.GameLogic;
 using RuinsPrototype.GameLogic;
+using RpgInventory.GameLogic;
 using TimedRacing.GameLogic;
 
 namespace Atlantis.Engine.Tests;
@@ -7254,11 +7255,50 @@ internal static class Program
                     context.Ui.Submit(fM86);
                 }
 
+                // Spec 0267 (UI-M9): render official RPG InventoryScreen with 1,000 items, ItemSlot@1.0.0 instances, tooltip & modal on real Vulkan (VVL=0).
+                string? m9UiDir = TryFindRpgInventoryUiDir();
+                Assert(m9UiDir is not null, "M9 live Vulkan test requires examples/csharp/RpgInventory/assets/ui");
+                var m9Mod = new RpgInventoryModule(m9UiDir, RpgDatasetPreset.Full1000);
+                m9Mod.OnStart(context);
+                try
+                {
+                    Assert(m9Mod.ActiveUiInstance is not null && m9Mod.State.AllItems.Count == 1000, "M9 live module must mount 1,000-item InventoryScreen");
+                    m9Mod.ActiveUiInstance!.ShowTooltip("ItemTooltip", text: "Astral Blade (Legendary)");
+                    m9Mod.ActiveUiInstance.OpenOverlay("ConfirmDialog");
+                    m9Mod.ActiveUiInstance.AdvanceAnimations(0.12f);
+                    var fM9 = m9Mod.ActiveUiInstance.BuildBatches();
+                    Assert(fM9.VertexCount > 0 && fM9.IndexCount > 0, "M9 live Vulkan InventoryScreen frame must emit vertices and indices");
+                    context.Ui.Submit(fM9);
+                }
+                finally
+                {
+                    m9Mod.OnShutdown(context);
+                }
+
                 context.Ui.Clear();
                 context.Ui.SetSafeAreaOverride(null);
                 Completed = true;
                 context.RequestExit();
             }
+        }
+
+        private static string? TryFindRpgInventoryUiDir()
+        {
+            string? dir = Directory.GetCurrentDirectory();
+            for (int depth = 0; depth < 8 && dir is not null; ++depth)
+            {
+                string cand = Path.Combine(dir, "examples", "csharp", "RpgInventory", "assets", "ui");
+                if (Directory.Exists(cand)) return cand;
+                dir = Directory.GetParent(dir)?.FullName;
+            }
+            dir = AppContext.BaseDirectory;
+            for (int depth = 0; depth < 8 && dir is not null; ++depth)
+            {
+                string cand = Path.Combine(dir, "examples", "csharp", "RpgInventory", "assets", "ui");
+                if (Directory.Exists(cand)) return cand;
+                dir = Directory.GetParent(dir)?.FullName;
+            }
+            return null;
         }
 
         public void OnShutdown(IGameContext context)
@@ -7614,7 +7654,268 @@ internal static class Program
             Assert(m86Alloc == 0, $"Spec 0264 M8.6: 600 frames of steady-state drag + UiInputAdapter + BuildBatches allocated {m86Alloc} B (expected 0 B).");
         }
 
+        // 10. Spec 0267 (UI-M9): Official RPG Inventory & Equipment project — 0/1/1000 datasets, source vs cooked/ui_package parity replay, 0 B/frame, 200-reload X-2.
+        TestRpgInventoryM9RuntimeAndPackage(repo);
+
         Console.WriteLine("Atlantis.Engine.Tests [ui-m7-runtime]: PASS");
+    }
+
+    private static void TestRpgInventoryM9RuntimeAndPackage(string repo)
+    {
+        string uiDir = Path.Combine(repo, "examples", "csharp", "RpgInventory", "assets", "ui");
+        Assert(Directory.Exists(uiDir), $"Spec 0267 M9: missing {uiDir}");
+
+        // Deterministic 0 / 1 / 1,000 dataset verification & SHA-256 digests.
+        var emptyA = RpgInventoryDataset.CreateSnapshot(RpgDatasetPreset.Empty);
+        var emptyB = RpgInventoryDataset.CreateSnapshot(RpgDatasetPreset.Empty);
+        var singleA = RpgInventoryDataset.CreateSnapshot(RpgDatasetPreset.Single);
+        var fullA = RpgInventoryDataset.CreateSnapshot(RpgDatasetPreset.Full1000);
+        var fullB = RpgInventoryDataset.CreateSnapshot(RpgDatasetPreset.Full1000);
+        Assert(emptyA.Items.Count == 0 && emptyA.Digest == emptyB.Digest, "M9 Empty dataset must be deterministic with 0 items.");
+        Assert(singleA.Items.Count == 1 && !string.IsNullOrEmpty(singleA.Digest), "M9 Single dataset must have 1 item.");
+        Assert(fullA.Items.Count == 1000 && fullA.Digest == fullB.Digest, "M9 Full1000 dataset must be deterministic with 1,000 items.");
+        Assert(fullA.Items[1].Name == fullA.Items[2].Name && fullA.Items[1].Id != fullA.Items[2].Id, "M9 must include duplicate-name distinct-ID items.");
+        Assert(fullA.Items[3].Disabled, "M9 must include a disabled item (rpg_0003).");
+        Assert(fullA.Items[4].Name.Length > 40, "M9 must include an ultra-long bilingual item name (rpg_0004).");
+
+        // Build standalone cooked/ui_package via Atlantis.Ui.Cli without referencing Atlantis.Ui.Authoring from Atlantis.Engine.Tests (ADR 0278).
+        string? uiCliDll = FindUiCliDll(repo);
+        Assert(uiCliDll is not null, "Spec 0267 M9-5: Atlantis.Ui.Cli.dll not found for build-package.");
+        string pkgDir = Path.Combine(Path.GetTempPath(), $"atlantis_m9_pkg_{Environment.ProcessId}_{Guid.NewGuid():N}");
+        try
+        {
+            var psi = new ProcessStartInfo("dotnet")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            psi.ArgumentList.Add(uiCliDll!);
+            psi.ArgumentList.Add("build-package");
+            psi.ArgumentList.Add("--ui-dir");
+            psi.ArgumentList.Add(uiDir);
+            psi.ArgumentList.Add("--out");
+            psi.ArgumentList.Add(pkgDir);
+            using var proc = Process.Start(psi)!;
+            string stdout = proc.StandardOutput.ReadToEnd();
+            string stderr = proc.StandardError.ReadToEnd();
+            Assert(proc.WaitForExit(30000) && proc.ExitCode == 0, $"M9 build-package failed (exit={proc.ExitCode}): {stdout} {stderr}");
+            Assert(File.Exists(Path.Combine(pkgDir, "ui_package_manifest.json")), "M9 cooked/ui_package must emit ui_package_manifest.json.");
+
+            // Run identical multi-device M9-4 gameplay replay against source assets/ui and standalone cooked/ui_package.
+            var srcTrace = RunRpgInventoryGameplayReplay(uiDir, expectPackaged: false);
+            var pkgTrace = RunRpgInventoryGameplayReplay(pkgDir, expectPackaged: true);
+            Assert(srcTrace == pkgTrace, $"Spec 0267 M9-5 parity mismatch:\n  source:  {srcTrace}\n  package: {pkgTrace}");
+
+            // Steady-state 0 B/frame over 600 OnFixedTick + OnUpdate cycles on 1,000-item packaged UI + 200-reload X-2 leak check.
+            var view = new CountingMockUiView();
+            var ctx = new RpgHeadlessContext(view);
+            var steadyMod = new RpgInventoryModule(pkgDir, RpgDatasetPreset.Full1000, recordActionHistory: false);
+            steadyMod.OnStart(ctx);
+            Assert(steadyMod.LoadedFromPackage && view.LiveTextures == 1, $"M9 packaged startup expected 1 live atlas texture (got {view.LiveTextures}).");
+            int poolCap = steadyMod.ActiveUiInstance!.GetVirtualCollection("InventoryGrid")!.PoolCapacity;
+            Assert(poolCap > 0 && poolCap < 40, $"M9 1,000-item Grid pool must stay O(visible) < 40 (got {poolCap}).");
+
+            for (int w = 0; w < 120; ++w)
+            {
+                steadyMod.OnFixedTick(ctx, 1f / 60f);
+                steadyMod.OnUpdate(ctx, 1f / 60f);
+            }
+            long beforeSteady = GC.GetAllocatedBytesForCurrentThread();
+            for (int f = 0; f < 600; ++f)
+            {
+                steadyMod.OnFixedTick(ctx, 1f / 60f);
+                steadyMod.OnUpdate(ctx, 1f / 60f);
+            }
+            long steadyAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeSteady;
+            Assert(steadyAlloc == 0, $"Spec 0267 M9-5: 600 steady frames on 1,000-item InventoryScreen allocated {steadyAlloc} B (expected 0 B).");
+
+            for (int r = 0; r < 200; ++r)
+            {
+                steadyMod.ReloadUi(ctx);
+                Assert(view.LiveTextures == 1, $"Spec 0267 X-2: reload #{r + 1} expected 1 live texture (got {view.LiveTextures}).");
+            }
+            Assert(steadyMod.UiReloadCount == 200, "M9 reload counter must reach 200.");
+            steadyMod.OnShutdown(ctx);
+            Assert(view.LiveTextures == 0, $"Spec 0267 X-2: shutdown leaked {view.LiveTextures} GPU textures.");
+
+            Console.WriteLine($"Atlantis.Engine.Tests [ui-m9-rpg-inventory]: PASS (empty={emptyA.Digest} single={singleA.Digest} full1000={fullA.Digest} poolCap={poolCap} steadyAlloc={steadyAlloc}B reloads=200)");
+        }
+        finally
+        {
+            try { if (Directory.Exists(pkgDir)) Directory.Delete(pkgDir, recursive: true); } catch { }
+        }
+    }
+
+    private static string RunRpgInventoryGameplayReplay(string uiDir, bool expectPackaged)
+    {
+        var view = new CountingMockUiView();
+        var ctx = new RpgHeadlessContext(view);
+        var mod = new RpgInventoryModule(uiDir, RpgDatasetPreset.Empty, recordActionHistory: true);
+        mod.OnStart(ctx);
+        try
+        {
+            Assert(mod.LoadedFromPackage == expectPackaged, $"Expected LoadedFromPackage={expectPackaged}, got {mod.LoadedFromPackage}");
+            var ui = mod.ActiveUiInstance!;
+            Assert(mod.State.AllItems.Count == 0 && ui.GetVirtualCollection("InventoryGrid")!.ItemCount == 0, "Empty state must render 0 bag items.");
+
+            // Switch live 0 -> 1 -> 1,000 items without recreating UI document.
+            mod.SwitchDatasetPreset(RpgDatasetPreset.Single);
+            Assert(mod.State.AllItems.Count == 1 && ui.GetVirtualCollection("InventoryGrid")!.ItemCount == 1, "Single state must render 1 bag item.");
+            mod.SwitchDatasetPreset(RpgDatasetPreset.Full1000);
+            Assert(mod.State.AllItems.Count == 1000 && ui.GetVirtualCollection("InventoryGrid")!.ItemCount == 1000, "Full1000 state must render 1,000 bag items.");
+            int poolCap = ui.GetVirtualCollection("InventoryGrid")!.PoolCapacity;
+            Assert(poolCap < 40, $"1,000-item grid pool must stay O(visible) (got {poolCap}).");
+
+            // Disabled item cannot be equipped.
+            Assert(!mod.State.RequestEquip("rpg_0003", RpgEquipSlot.Weapon, out _) && mod.State.EquipMutationCount == 0, "Disabled item rpg_0003 must reject equip.");
+
+            // Click Weapons category tab via MouseKeyboard.
+            var tabWeapon = ui.FindNode("tabWeapon")!;
+            float twx = tabWeapon.ScreenRect.X + 20f, twy = tabWeapon.ScreenRect.Y + 14f;
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(twx, twy, true, true));
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(twx, twy, false, true));
+            Assert(mod.State.ActiveCategory == RpgItemCategory.Weapon, "tabWeapon click must filter Weapons.");
+
+            // Select ultra-long item rpg_0004 -> tooltip visible, then drag to occupied Weapon slot -> ConfirmDialog opens -> Cancel restores focus with 0 equips.
+            var grid = ui.GetVirtualCollection("InventoryGrid")!;
+            var cell4 = grid.FindVisibleItemByKey("rpg_0004")!;
+            float c4x = cell4.ScreenRect.X + 20f, c4y = cell4.ScreenRect.Y + 20f;
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(c4x, c4y, true, true));
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(c4x, c4y, false, true));
+            Assert(mod.State.SelectedItemId == "rpg_0004" && ui.IsOverlayOpen("ItemTooltip"), "Selecting rpg_0004 must update detail & tooltip.");
+
+            var weaponFrame = ui.FindNode("equipWeaponSlot/frame")!;
+            float wfx = weaponFrame.ScreenRect.X + 40f, wfy = weaponFrame.ScreenRect.Y + 28f;
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(c4x, c4y, true, true));
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(wfx, wfy, true, true));
+            Assert(ui.DragState.IsActive && ui.DragState.ItemKey == "rpg_0004", "Mouse drag of rpg_0004 must activate.");
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(wfx, wfy, false, true));
+            Assert(ui.IsOverlayOpen("ConfirmDialog") && mod.State.PendingReplace is { ItemId: "rpg_0004" }, "Dropping over occupied Weapon slot must open ConfirmDialog.");
+
+            var cancelBtn = ui.FindNode("confirmCancelBtn")!;
+            float cbx = cancelBtn.ScreenRect.X + 24f, cby = cancelBtn.ScreenRect.Y + 14f;
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(cbx, cby, true, true));
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(cbx, cby, false, true));
+            Assert(!ui.IsOverlayOpen("ConfirmDialog") && mod.State.EquipMutationCount == 0 && mod.State.GetEquippedItemId(RpgEquipSlot.Weapon) == "rpg_0000",
+                "Cancel ConfirmDialog must leave starter weapon equipped with 0 mutations.");
+
+            // Drag rpg_0004 again and Accept Replace -> 1 equip mutation.
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(c4x, c4y, true, true));
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(wfx, wfy, true, true));
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(wfx, wfy, false, true));
+            Assert(ui.IsOverlayOpen("ConfirmDialog"), "Second weapon drop must open ConfirmDialog.");
+            var acceptBtn = ui.FindNode("confirmOkBtn")!;
+            float abx = acceptBtn.ScreenRect.X + 24f, aby = acceptBtn.ScreenRect.Y + 14f;
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(abx, aby, true, true));
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(abx, aby, false, true));
+            Assert(!ui.IsOverlayOpen("ConfirmDialog") && mod.State.EquipMutationCount == 1 && mod.State.GetEquippedItemId(RpgEquipSlot.Weapon) == "rpg_0004",
+                "ConfirmDialog accept must equip rpg_0004.");
+
+            // Anti-mis-equip 1: remove rpg_0001 live mid-drag -> drag cancels cleanly with 0 mis-equips.
+            var cell1 = grid.FindVisibleItemByKey("rpg_0001")!;
+            float c1x = cell1.ScreenRect.X + 20f, c1y = cell1.ScreenRect.Y + 20f;
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(c1x, c1y, true, true));
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(wfx, wfy, true, true));
+            Assert(ui.DragState.IsActive && ui.DragState.ItemKey == "rpg_0001", "Drag of rpg_0001 must start.");
+            Assert(mod.State.RemoveItemLive("rpg_0001"), "RemoveItemLive(rpg_0001) must succeed.");
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(wfx, wfy, false, true));
+            Assert(mod.State.EquipMutationCount == 1 && mod.State.GetEquippedItemId(RpgEquipSlot.Weapon) == "rpg_0004",
+                "Mid-drag item removal must never mis-equip.");
+
+            // Anti-mis-equip 2: swap business key of rpg_0002 mid-drag -> 0 mis-equips.
+            var cell2 = grid.FindVisibleItemByKey("rpg_0002")!;
+            float c2x = cell2.ScreenRect.X + 20f, c2y = cell2.ScreenRect.Y + 20f;
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(c2x, c2y, true, true));
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(wfx, wfy, true, true));
+            Assert(ui.DragState.IsActive && ui.DragState.ItemKey == "rpg_0002", "Drag of rpg_0002 must start.");
+            Assert(mod.State.ReplaceItemKeyLive("rpg_0002", new RpgItemRecord("rpg_swapped", "Swapped Blade", RpgItemCategory.Weapon, RpgItemRarity.Rare, 70, 5, 1, false, "Swapped key")),
+                "ReplaceItemKeyLive(rpg_0002) must succeed.");
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(wfx, wfy, false, true));
+            Assert(mod.State.EquipMutationCount == 1 && mod.State.GetEquippedItemId(RpgEquipSlot.Weapon) == "rpg_0004",
+                "Mid-drag business-key swap must never mis-equip.");
+
+            // Switch back to All via Touch tap, then Touch drag Armor (rpg_0006) onto empty Armor slot (immediate equip, no modal).
+            var tabAll = ui.FindNode("tabAll")!;
+            float tax = tabAll.ScreenRect.X + 20f, tay = tabAll.ScreenRect.Y + 14f;
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(-1f, -1f, false, true, Touches: new[] { new Atlantis.Ui.Core.Runtime.UiTouchSample(1, Atlantis.Ui.Core.Runtime.UiTouchPhase.Began, tax, tay) }));
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(-1f, -1f, false, true, Touches: new[] { new Atlantis.Ui.Core.Runtime.UiTouchSample(1, Atlantis.Ui.Core.Runtime.UiTouchPhase.Ended, tax, tay) }));
+            Assert(mod.State.ActiveCategory == RpgItemCategory.All && ui.ActiveInputDevice == Atlantis.Ui.Core.Runtime.UiInputDeviceKind.Touch,
+                "Touch tap on tabAll must switch category and ActiveInputDevice=Touch.");
+
+            var cell6 = grid.FindVisibleItemByKey("rpg_0006")!;
+            var armorFrame = ui.FindNode("equipArmorSlot/frame")!;
+            float c6x = cell6.ScreenRect.X + 20f, c6y = cell6.ScreenRect.Y + 20f;
+            float afx = armorFrame.ScreenRect.X + 40f, afy = armorFrame.ScreenRect.Y + 28f;
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(-1f, -1f, false, true, Touches: new[] { new Atlantis.Ui.Core.Runtime.UiTouchSample(2, Atlantis.Ui.Core.Runtime.UiTouchPhase.Began, c6x, c6y) }));
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(-1f, -1f, false, true, Touches: new[] { new Atlantis.Ui.Core.Runtime.UiTouchSample(2, Atlantis.Ui.Core.Runtime.UiTouchPhase.Moved, c6x + 36f, c6y) }));
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(-1f, -1f, false, true, Touches: new[] { new Atlantis.Ui.Core.Runtime.UiTouchSample(2, Atlantis.Ui.Core.Runtime.UiTouchPhase.Moved, afx, afy) }));
+            Assert(ui.DragState.IsActive && ui.DragState.ItemKey == "rpg_0006", "Touch horizontal drag of rpg_0006 must enter drag mode.");
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(-1f, -1f, false, true, Touches: new[] { new Atlantis.Ui.Core.Runtime.UiTouchSample(2, Atlantis.Ui.Core.Runtime.UiTouchPhase.Ended, afx, afy) }));
+            Assert(mod.State.EquipMutationCount == 2 && mod.State.GetEquippedItemId(RpgEquipSlot.Armor) == "rpg_0006",
+                "Touch drop of rpg_0006 on empty Armor slot must equip immediately.");
+
+            // Gamepad navigation + North pick-and-South drop Accessory (rpg_0007) onto empty Accessory slot.
+            Assert(grid.FocusKey("rpg_0007"), "Gamepad test must focus rpg_0007 in InventoryGrid.");
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(-1f, -1f, false, true, Gamepad: new Atlantis.Ui.Core.Runtime.UiGamepadState(NorthPressed: true, DeviceName: "M9-Xbox-Pad")));
+            Assert(ui.ActiveInputDevice == Atlantis.Ui.Core.Runtime.UiInputDeviceKind.Gamepad && ui.DragState.IsActive && ui.DragState.ItemKey == "rpg_0007",
+                "Gamepad North must pick up rpg_0007.");
+            for (int step = 0; step < 5 && ui.FocusedNodeId != "equipWeaponSlot/frame"; ++step)
+                mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(-1f, -1f, false, true, Gamepad: new Atlantis.Ui.Core.Runtime.UiGamepadState(DpadRight: true, DeviceName: "M9-Xbox-Pad")));
+            Assert(ui.FocusedNodeId == "equipWeaponSlot/frame", $"Gamepad DpadRight across grid edge must reach equipWeaponSlot/frame (got {ui.FocusedNodeId}).");
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(-1f, -1f, false, true, Gamepad: new Atlantis.Ui.Core.Runtime.UiGamepadState(DpadDown: true, DeviceName: "M9-Xbox-Pad")));
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(-1f, -1f, false, true, Gamepad: new Atlantis.Ui.Core.Runtime.UiGamepadState(DpadDown: true, DeviceName: "M9-Xbox-Pad")));
+            Assert(ui.FocusedNodeId == "equipAccessorySlot/frame", $"Gamepad DpadDown x2 must reach equipAccessorySlot/frame (got {ui.FocusedNodeId}).");
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(-1f, -1f, false, true, Gamepad: new Atlantis.Ui.Core.Runtime.UiGamepadState(SouthPressed: true, DeviceName: "M9-Xbox-Pad")));
+            Assert(mod.State.EquipMutationCount == 3 && mod.State.GetEquippedItemId(RpgEquipSlot.Accessory) == "rpg_0007",
+                "Gamepad pick-and-drop must equip rpg_0007 into Accessory slot.");
+
+            return $"eq={mod.State.EquipMutationCount}|w={mod.State.GetEquippedItemId(RpgEquipSlot.Weapon)}|a={mod.State.GetEquippedItemId(RpgEquipSlot.Armor)}|c={mod.State.GetEquippedItemId(RpgEquipSlot.Accessory)}|pool={poolCap}|dev={ui.ActiveInputDevice}|actions={string.Join(",", mod.ActionHistory)}";
+        }
+        finally
+        {
+            mod.OnShutdown(ctx);
+            Assert(view.LiveTextures == 0, "Replay shutdown must release all GPU UI textures.");
+        }
+    }
+
+    private static string? FindUiCliDll(string repo)
+    {
+        string? parent = Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))?.FullName;
+        if (parent is not null)
+        {
+            string sibling = Path.Combine(parent, "Atlantis.Ui.Cli", "Atlantis.Ui.Cli.dll");
+            if (File.Exists(sibling)) return sibling;
+        }
+        string dbg = Path.Combine(repo, "build", "csharp", "Debug", "Atlantis.Ui.Cli", "Atlantis.Ui.Cli.dll");
+        if (File.Exists(dbg)) return dbg;
+        string rel = Path.Combine(repo, "build", "csharp", "Release", "Atlantis.Ui.Cli", "Atlantis.Ui.Cli.dll");
+        return File.Exists(rel) ? rel : null;
+    }
+
+    private sealed class RpgHeadlessContext : IGameContext
+    {
+        private readonly IUiView _ui;
+        private readonly ZeroAllocInputStateStub _input = new();
+        public RpgHeadlessContext(IUiView ui) => _ui = ui;
+        public IWorldView World => null!;
+        public IEntityCommands Commands => null!;
+        public IAnimationView Animations => null!;
+        public IHudView Hud => null!;
+        public IUiView Ui => _ui;
+        public IAudioView Audio => null!;
+        public ISceneManager Scenes => null!;
+        public ISaveStore Saves => null!;
+        public IInputState Input => _input;
+        public IInputActions Actions => null!;
+        public ComponentStore Components => null!;
+        public ulong TickCount => 0;
+        public double ElapsedFixedTime => 0;
+        public float InterpolationAlpha => 0;
+        public void RequestExit() { }
+        public void LogInfo(string message) { }
+        public void LogError(string message) { }
     }
 
     private sealed class ZeroAllocInputStateStub : IInputState

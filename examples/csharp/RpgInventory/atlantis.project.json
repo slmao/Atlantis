@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "name": "RpgInventory",
+  "engineVersion": "0.1.0",
+  "entryScene": "assets/scenes/inventory_stage.scene.txt",
+  "entrySceneGuid": "26700000-0000-4000-8000-000000000001",
+  "assetsRoot": "assets",
+  "catalogSource": "assets/asset_catalog.txt",
+  "cookedDir": ".atlantis/cooked",
+  "gameplay": {
+    "launcherProject": "src/Launcher/Launcher.csproj",
+    "logicProject": "src/GameLogic/GameLogic.csproj",
+    "logicAssembly": "GameLogic"
+  }
+}
