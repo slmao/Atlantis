@@ -31,6 +31,7 @@
 #include "validation.h"
 #include "vulkan_buffer.h"
 #include "vulkan_command_list.h"
+#include "vulkan_compute_pipeline.h"
 #include "vulkan_hdr_color_target.h"
 #include "vulkan_instance.h"
 #include "vulkan_memory.h"
@@ -155,23 +156,13 @@ constexpr const char* kDynamicRenderingExtension = "VK_KHR_dynamic_rendering";
   const std::vector<VkQueueFamilyProperties> families = queryQueueFamilies(physicalDevice);
   for (std::uint32_t index = 0; index < families.size(); ++index) {
     const bool hasGraphics = (families[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0;
+    const bool hasCompute = (families[index].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
 #if defined(_WIN32)
-    if (hasGraphics && win32PresentationSupported(physicalDevice, index)) {
+    if (hasGraphics && hasCompute && win32PresentationSupported(physicalDevice, index)) {
       return index;
     }
 #elif defined(__ANDROID__)
-    // Plan 0034 Milestone 3: Vulkan's VK_KHR_android_surface extension
-    // declares no vkGetPhysicalDeviceAndroidPresentationSupportKHR-
-    // equivalent early query (confirmed absent from the NDK's own
-    // <vulkan/vulkan_android.h> and <vulkan/vulkan_core.h>) -- per the
-    // Vulkan specification, any queue family supporting
-    // VK_QUEUE_GRAPHICS_BIT on Android implicitly supports presentation
-    // to any native window. The later, platform-agnostic
-    // vkGetPhysicalDeviceSurfaceSupportKHR check against a real
-    // VkSurfaceKHR (this function's own "necessary but not sufficient"
-    // caveat below still applies) remains the authoritative check on
-    // every platform, Android included.
-    if (hasGraphics) {
+    if (hasGraphics && hasCompute) {
       return index;
     }
 #endif
@@ -483,9 +474,9 @@ class DescriptorPoolGuard {
   // slot, binding 6.
   // ADR-0159: the full IBL combination adds packed G/B and AO.
   poolSizes[1].descriptorCount = samplersPerSet * maxSets;
-  // Spec 0251 / ADR 0291 D2: optional read-only vertex-stage storage buffer at set 0, binding 9.
+  // Spec 0251 + Spec 0256: up to 1 vertex SSBO + 4 fragment RO SSBOs per graphics descriptor set.
   poolSizes[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-  poolSizes[2].descriptorCount = maxSets;
+  poolSizes[2].descriptorCount = 5U * maxSets;
 
   VkDescriptorPoolCreateInfo createInfo{};
   createInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -818,6 +809,36 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::SubmissionSignal>, atlantis::rhi
   return ResultT::Ok(std::make_unique<VulkanSubmissionSignal>(signalSemaphore));
 }
 
+atlantis::Result<std::monostate, atlantis::rhi::SubmitError> VulkanDevice::submitCompute(
+    std::unique_ptr<atlantis::rhi::CommandList> commandList) {
+  using ResultT = atlantis::Result<std::monostate, atlantis::rhi::SubmitError>;
+  auto& vulkanCommandList = static_cast<VulkanCommandList&>(*commandList);
+  if (!vulkanCommandList.recordingValid()) {
+    return ResultT::Err(atlantis::rhi::SubmitError::QueueSubmitFailed);
+  }
+  const VkResult endResult = vkEndCommandBuffer(vulkanCommandList.commandBuffer());
+  if (endResult != VK_SUCCESS) {
+    return ResultT::Err(toSubmitError(endResult));
+  }
+  const auto drainResult = waitAndReleaseRetainedSubmission();
+  if (drainResult.isErr()) {
+    return ResultT::Err(drainResult.error());
+  }
+  const VkCommandBuffer commandBuffer = vulkanCommandList.commandBuffer();
+  VkSubmitInfo submitInfo{};
+  submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+  submitInfo.commandBufferCount = 1;
+  submitInfo.pCommandBuffers = &commandBuffer;
+  const VkResult submitResult = vkQueueSubmit(queue_, 1, &submitInfo, submissionFence_);
+  if (submitResult != VK_SUCCESS) {
+    return ResultT::Err(toSubmitError(submitResult));
+  }
+  pendingFrameTimestamp_ = false;
+  retainedSubmission_ = std::move(commandList);
+  hasRetainedSubmission_ = true;
+  return ResultT::Ok(std::monostate{});
+}
+
 atlantis::Result<std::monostate, atlantis::rhi::SubmitError> VulkanDevice::waitIdle() {
   using ResultT = atlantis::Result<std::monostate, atlantis::rhi::SubmitError>;
 
@@ -1008,6 +1029,9 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Buffer>, atlantis::rhi::BufferCr
     case atlantis::rhi::BufferPurpose::Storage:
       usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
       break;
+    case atlantis::rhi::BufferPurpose::StorageReadWrite:
+      usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+      break;
   }
 
   VkBufferCreateInfo bufferCreateInfo{};
@@ -1030,9 +1054,12 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Buffer>, atlantis::rhi::BufferCr
     return ResultT::Err(atlantis::rhi::BufferCreateError::BudgetExceeded);
   }
 
-  const std::optional<std::uint32_t> memoryTypeIndex = selectMemoryTypeIndexForDevice(
-      physicalDevice_, requirements.memoryTypeBits,
-      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+  const bool deviceLocal = params.memoryUsage == atlantis::rhi::BufferMemoryUsage::DeviceLocal;
+  const VkMemoryPropertyFlags requiredMemFlags =
+      deviceLocal ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+                  : (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+  const std::optional<std::uint32_t> memoryTypeIndex =
+      selectMemoryTypeIndexForDevice(physicalDevice_, requirements.memoryTypeBits, requiredMemFlags);
   if (!memoryTypeIndex.has_value()) {
     vkDestroyBuffer(device_, buffer, nullptr);
     return ResultT::Err(atlantis::rhi::BufferCreateError::AllocationFailed);
@@ -1058,18 +1085,19 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Buffer>, atlantis::rhi::BufferCr
   }
 
   void* mappedData = nullptr;
-  const VkResult mapResult = vkMapMemory(device_, memory, 0, VK_WHOLE_SIZE, 0, &mappedData);
-  if (mapResult != VK_SUCCESS) {
-    vkFreeMemory(device_, memory, nullptr);
-    vkDestroyBuffer(device_, buffer, nullptr);
-    return ResultT::Err(toBufferCreateError(mapResult));
+  if (!deviceLocal) {
+    const VkResult mapResult = vkMapMemory(device_, memory, 0, VK_WHOLE_SIZE, 0, &mappedData);
+    if (mapResult != VK_SUCCESS) {
+      vkFreeMemory(device_, memory, nullptr);
+      vkDestroyBuffer(device_, buffer, nullptr);
+      return ResultT::Err(toBufferCreateError(mapResult));
+    }
   }
 
   nameBufferObjects(debugUtils_, device_, buffer, memory, params.debugName);
   if (params.allocation) params.allocation->committedBytes = requirements.size;
-  return ResultT::Ok(
-      std::make_unique<VulkanBuffer>(device_, buffer, memory, mappedData, params.purpose, params.sizeBytes,
-                                      params.indexType));
+  return ResultT::Ok(std::make_unique<VulkanBuffer>(device_, buffer, memory, mappedData, params.purpose,
+                                                    params.sizeBytes, params.indexType, params.memoryUsage));
 }
 
 atlantis::Result<std::unique_ptr<atlantis::rhi::Texture>, atlantis::rhi::TextureCreateError>
@@ -1354,6 +1382,16 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
     storageBinding.descriptorCount = 1;
     storageBinding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
     setLayoutBindings.push_back(storageBinding);
+  }
+  // Spec 0256 / ADR 0294 D2: optional read-only fragment-stage storage buffers at sparse slots 10..13.
+  ATLANTIS_CHECK(params.fragmentStorageBufferCount <= atlantis::rhi::kMaxFragmentStorageBuffers);
+  for (std::uint32_t i = 0; i < params.fragmentStorageBufferCount; ++i) {
+    VkDescriptorSetLayoutBinding fragStorage{};
+    fragStorage.binding = atlantis::rhi::kFragmentStorageBufferBaseBinding + i;
+    fragStorage.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    fragStorage.descriptorCount = 1;
+    fragStorage.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    setLayoutBindings.push_back(fragStorage);
   }
 
   VkDescriptorSetLayoutCreateInfo setLayoutCreateInfo{};
@@ -1722,7 +1760,138 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
                                                         descriptorSetLayout, descriptorSet,
                                                         sampledTextureFirstBinding,
                                                         params.sampledTextureBindingCount, threeColors,
-                                                        params.hasVertexStorageBuffer));
+                                                        params.hasVertexStorageBuffer,
+                                                        params.fragmentStorageBufferCount));
+}
+
+atlantis::Result<std::unique_ptr<atlantis::rhi::ComputePipeline>, atlantis::rhi::ComputePipelineCreateError>
+VulkanDevice::createComputePipeline(const atlantis::rhi::ComputePipelineCreateParams& params) {
+  using Err = atlantis::rhi::ComputePipelineCreateError;
+  using ResultT = atlantis::Result<std::unique_ptr<atlantis::rhi::ComputePipeline>, Err>;
+
+  if (!computeCapabilities_.supported) return ResultT::Err(Err::Unsupported);
+  if (params.computeShader.spirvWords == nullptr || params.computeShader.wordCount == 0 ||
+      params.bindings.size() > atlantis::rhi::kMaxComputeBindings ||
+      params.pushConstantSizeBytes > computeCapabilities_.maxPushConstantsSize) {
+    return ResultT::Err(Err::InvalidLayout);
+  }
+
+  std::uint32_t ssboCount = 0;
+  std::uint32_t samplerCount = 0;
+  std::vector<VkDescriptorSetLayoutBinding> vkBindings;
+  vkBindings.reserve(params.bindings.size());
+  for (std::size_t i = 0; i < params.bindings.size(); ++i) {
+    const auto& desc = params.bindings[i];
+    for (std::size_t j = 0; j < i; ++j) {
+      if (params.bindings[j].binding == desc.binding) return ResultT::Err(Err::InvalidLayout);
+    }
+    VkDescriptorSetLayoutBinding b{};
+    b.binding = desc.binding;
+    b.descriptorCount = 1;
+    b.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    switch (desc.type) {
+      case atlantis::rhi::ComputeDescriptorType::UniformBuffer:
+        b.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        break;
+      case atlantis::rhi::ComputeDescriptorType::SampledTexture:
+        b.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        ++samplerCount;
+        break;
+      case atlantis::rhi::ComputeDescriptorType::StorageBuffer:
+        b.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        ++ssboCount;
+        break;
+    }
+    vkBindings.push_back(b);
+  }
+  if (ssboCount > computeCapabilities_.maxPerStageDescriptorStorageBuffers ||
+      samplerCount > computeCapabilities_.maxPerStageDescriptorSampledImages) {
+    return ResultT::Err(Err::InvalidLayout);
+  }
+
+  VkShaderModuleCreateInfo moduleInfo{};
+  moduleInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+  moduleInfo.codeSize = params.computeShader.wordCount * sizeof(std::uint32_t);
+  moduleInfo.pCode = params.computeShader.spirvWords;
+  VkShaderModule computeModule = VK_NULL_HANDLE;
+  if (vkCreateShaderModule(device_, &moduleInfo, nullptr, &computeModule) != VK_SUCCESS) {
+    return ResultT::Err(Err::ShaderModuleCreationFailed);
+  }
+
+  VkDescriptorSetLayoutCreateInfo setLayoutInfo{};
+  setLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+  setLayoutInfo.bindingCount = static_cast<std::uint32_t>(vkBindings.size());
+  setLayoutInfo.pBindings = vkBindings.data();
+  VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
+  if (vkCreateDescriptorSetLayout(device_, &setLayoutInfo, nullptr, &setLayout) != VK_SUCCESS) {
+    vkDestroyShaderModule(device_, computeModule, nullptr);
+    return ResultT::Err(Err::DescriptorSetLayoutCreationFailed);
+  }
+
+  VkPushConstantRange pushRange{};
+  pushRange.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+  pushRange.offset = 0;
+  pushRange.size = static_cast<std::uint32_t>(params.pushConstantSizeBytes);
+  VkPipelineLayoutCreateInfo layoutInfo{};
+  layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+  layoutInfo.setLayoutCount = 1;
+  layoutInfo.pSetLayouts = &setLayout;
+  layoutInfo.pushConstantRangeCount = params.pushConstantSizeBytes > 0 ? 1U : 0U;
+  layoutInfo.pPushConstantRanges = params.pushConstantSizeBytes > 0 ? &pushRange : nullptr;
+  VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
+  if (vkCreatePipelineLayout(device_, &layoutInfo, nullptr, &pipelineLayout) != VK_SUCCESS) {
+    vkDestroyDescriptorSetLayout(device_, setLayout, nullptr);
+    vkDestroyShaderModule(device_, computeModule, nullptr);
+    return ResultT::Err(Err::PipelineLayoutCreationFailed);
+  }
+
+  std::vector<VkSpecializationMapEntry> specEntries;
+  std::vector<std::uint32_t> specData;
+  VkSpecializationInfo specInfo{};
+  if (!params.specializationConstants.empty()) {
+    specEntries.reserve(params.specializationConstants.size());
+    specData.reserve(params.specializationConstants.size());
+    for (const auto& sc : params.specializationConstants) {
+      specEntries.push_back(VkSpecializationMapEntry{
+          .constantID = sc.constantId,
+          .offset = static_cast<std::uint32_t>(specData.size() * sizeof(std::uint32_t)),
+          .size = sizeof(std::uint32_t),
+      });
+      specData.push_back(sc.value);
+    }
+    specInfo.mapEntryCount = static_cast<std::uint32_t>(specEntries.size());
+    specInfo.pMapEntries = specEntries.data();
+    specInfo.dataSize = specData.size() * sizeof(std::uint32_t);
+    specInfo.pData = specData.data();
+  }
+
+  VkPipelineShaderStageCreateInfo stageInfo{};
+  stageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+  stageInfo.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+  stageInfo.module = computeModule;
+  stageInfo.pName = "main";
+  stageInfo.pSpecializationInfo = specEntries.empty() ? nullptr : &specInfo;
+
+  VkComputePipelineCreateInfo pipeInfo{};
+  pipeInfo.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+  pipeInfo.stage = stageInfo;
+  pipeInfo.layout = pipelineLayout;
+  VkPipeline pipeline = VK_NULL_HANDLE;
+  const VkResult pipeResult = vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &pipeInfo, nullptr, &pipeline);
+  vkDestroyShaderModule(device_, computeModule, nullptr);
+  if (pipeResult != VK_SUCCESS) {
+    vkDestroyPipelineLayout(device_, pipelineLayout, nullptr);
+    vkDestroyDescriptorSetLayout(device_, setLayout, nullptr);
+    return ResultT::Err(Err::PipelineCreationFailed);
+  }
+
+  debugUtils_.name(device_, VK_OBJECT_TYPE_PIPELINE, handleValue(pipeline), params.debugName);
+  debugUtils_.name(device_, VK_OBJECT_TYPE_PIPELINE_LAYOUT, handleValue(pipelineLayout), params.debugName, "/layout");
+  debugUtils_.name(device_, VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT, handleValue(setLayout), params.debugName,
+                   "/set_layout");
+  std::vector<atlantis::rhi::ComputeBindingDesc> ownedBindings(params.bindings.begin(), params.bindings.end());
+  return ResultT::Ok(std::make_unique<VulkanComputePipeline>(device_, pipeline, pipelineLayout, setLayout,
+                                                             std::move(ownedBindings), params.pushConstantSizeBytes));
 }
 
 atlantis::Result<std::unique_ptr<atlantis::rhi::OffscreenTarget>, atlantis::rhi::OffscreenTargetCreateError>
@@ -2440,6 +2609,24 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Device>, DeviceCreateError> crea
         selection->queueFamilyIndex < familyCount ? families[selection->queueFamilyIndex].timestampValidBits : 0;
     const double periodNs = static_cast<double>(properties.limits.timestampPeriod);
     static_cast<detail::VulkanDevice&>(*vulkanDevice).setFrameTimestampProperties(validBits, periodNs);
+
+    const bool hasComputeQueue =
+        selection->queueFamilyIndex < familyCount &&
+        (families[selection->queueFamilyIndex].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
+    const auto& lim = properties.limits;
+    atlantis::rhi::ComputeCapabilities computeCaps{};
+    computeCaps.supported = hasComputeQueue;
+    computeCaps.maxWorkGroupCount = {lim.maxComputeWorkGroupCount[0], lim.maxComputeWorkGroupCount[1],
+                                     lim.maxComputeWorkGroupCount[2]};
+    computeCaps.maxWorkGroupSize = {lim.maxComputeWorkGroupSize[0], lim.maxComputeWorkGroupSize[1],
+                                    lim.maxComputeWorkGroupSize[2]};
+    computeCaps.maxWorkGroupInvocations = lim.maxComputeWorkGroupInvocations;
+    computeCaps.maxComputeSharedMemorySize = lim.maxComputeSharedMemorySize;
+    computeCaps.maxStorageBufferRange = lim.maxStorageBufferRange;
+    computeCaps.maxPerStageDescriptorStorageBuffers = lim.maxPerStageDescriptorStorageBuffers;
+    computeCaps.maxPerStageDescriptorSampledImages = lim.maxPerStageDescriptorSampledImages;
+    computeCaps.maxPushConstantsSize = lim.maxPushConstantsSize;
+    static_cast<detail::VulkanDevice&>(*vulkanDevice).setComputeCapabilities(computeCaps);
 
 #if defined(ATLANTIS_PROFILING)
     auto timing = detail::GpuTimingPool::create(deviceGuard.get(), validBits, periodNs, pipelineStatisticsEnabled);

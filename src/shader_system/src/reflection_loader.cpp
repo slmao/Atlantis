@@ -29,6 +29,7 @@ using LoadResult = atlantis::Result<ReflectionMetadata, ReflectionLoadError>;
 [[nodiscard]] std::optional<ShaderStage> parseStage(const std::string& text) {
   if (text == "vertex") return ShaderStage::Vertex;
   if (text == "fragment") return ShaderStage::Fragment;
+  if (text == "compute") return ShaderStage::Compute;
   return std::nullopt;
 }
 
@@ -38,6 +39,8 @@ using LoadResult = atlantis::Result<ReflectionMetadata, ReflectionLoadError>;
       return "vertex";
     case ShaderStage::Fragment:
       return "fragment";
+    case ShaderStage::Compute:
+      return "compute";
   }
   return "vertex";
 }
@@ -46,6 +49,7 @@ using LoadResult = atlantis::Result<ReflectionMetadata, ReflectionLoadError>;
   if (text == "uniformBuffer") return DescriptorType::UniformBuffer;
   if (text == "sampler") return DescriptorType::Sampler;              // Spec 0016/D6
   if (text == "storageBuffer") return DescriptorType::StorageBuffer;  // Spec 0251/ADR 0291
+  if (text == "readWriteStorageBuffer") return DescriptorType::ReadWriteStorageBuffer;  // Spec 0256/ADR 0294
   return std::nullopt;
 }
 
@@ -57,6 +61,8 @@ using LoadResult = atlantis::Result<ReflectionMetadata, ReflectionLoadError>;
       return "sampler";
     case DescriptorType::StorageBuffer:
       return "storageBuffer";
+    case DescriptorType::ReadWriteStorageBuffer:
+      return "readWriteStorageBuffer";
   }
   return "uniformBuffer";
 }
@@ -288,6 +294,16 @@ atlantis::Result<ReflectionMetadata, ReflectionLoadError> loadReflectionMetadata
                          readSpecializationConstant)) {
     return LoadResult::Err(ReflectionLoadError::MalformedJson);
   }
+  if (const JsonValue* groupField = root.find("threadGroupSize"); groupField != nullptr) {
+    if (!groupField->isArray() || groupField->asArray().size() != 3) {
+      return LoadResult::Err(ReflectionLoadError::MalformedJson);
+    }
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      const auto dim = readUint32(groupField->asArray()[axis]);
+      if (!dim.has_value()) return LoadResult::Err(ReflectionLoadError::MalformedJson);
+      metadata.threadGroupSize[axis] = *dim;
+    }
+  }
 
   if (const JsonValue* provenanceField = root.find("sdkProvenance");
       provenanceField != nullptr && provenanceField->isString()) {
@@ -357,6 +373,11 @@ atlantis::Result<std::monostate, ReflectionSaveError> saveReflectionMetadata(con
     out << ", \"type\": \"" << specializationConstantTypeToString(constant.type) << "\"}";
   }
   out << (metadata.specializationConstants.empty() ? "],\n" : "\n  ],\n");
+
+  if (metadata.stage == ShaderStage::Compute) {
+    out << "  \"threadGroupSize\": [" << metadata.threadGroupSize[0] << ", " << metadata.threadGroupSize[1] << ", "
+        << metadata.threadGroupSize[2] << "],\n";
+  }
 
   out << "  \"sdkProvenance\": ";
   writeJsonString(out, metadata.sdkProvenance);

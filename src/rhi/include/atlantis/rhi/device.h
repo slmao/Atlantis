@@ -7,6 +7,7 @@
 #include <atlantis/result.h>
 #include <atlantis/rhi/buffer.h>
 #include <atlantis/rhi/command_list.h>
+#include <atlantis/rhi/compute_pipeline.h>
 #include <atlantis/rhi/hdr_color_target.h>
 #include <atlantis/rhi/offscreen_target.h>
 #include <atlantis/rhi/pipeline.h>
@@ -122,6 +123,20 @@ class Device {
   [[nodiscard]] virtual bool supportsFrameGpuTiming() const noexcept { return false; }
   virtual void setFrameGpuTimingEnabled(bool enabled) noexcept { static_cast<void>(enabled); }
   [[nodiscard]] virtual std::optional<double> lastCompletedGpuFrameMs() const noexcept { return std::nullopt; }
+
+  // Spec 0256 / ADR 0294: single-queue compute capabilities, pipeline factory, and target-free submit.
+  [[nodiscard]] virtual ComputeCapabilities computeCapabilities() const noexcept { return {}; }
+  [[nodiscard]] virtual atlantis::Result<std::unique_ptr<ComputePipeline>, ComputePipelineCreateError>
+  createComputePipeline(const ComputePipelineCreateParams& params) {
+    static_cast<void>(params);
+    return atlantis::Result<std::unique_ptr<ComputePipeline>, ComputePipelineCreateError>::Err(
+        ComputePipelineCreateError::Unsupported);
+  }
+  [[nodiscard]] virtual atlantis::Result<std::monostate, SubmitError> submitCompute(
+      std::unique_ptr<CommandList> commandList) {
+    static_cast<void>(commandList);
+    return atlantis::Result<std::monostate, SubmitError>::Err(SubmitError::QueueSubmitFailed);
+  }
 };
 
 }  // namespace atlantis::rhi

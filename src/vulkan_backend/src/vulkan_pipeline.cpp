@@ -13,7 +13,7 @@ VulkanPipeline::VulkanPipeline(VkDevice device, VkDescriptorPool descriptorPool,
                                 VkPipelineLayout pipelineLayout, VkDescriptorSetLayout descriptorSetLayout,
                                 VkDescriptorSet descriptorSet, std::uint32_t sampledTextureFirstBinding,
                                 std::uint32_t sampledTextureBindingCount, bool hasThreeColorAttachments,
-                                bool hasVertexStorageBuffer)
+                                bool hasVertexStorageBuffer, std::uint32_t fragmentStorageBufferCount)
     : device_(device),
       descriptorPool_(descriptorPool),
       pipeline_(pipeline),
@@ -23,7 +23,8 @@ VulkanPipeline::VulkanPipeline(VkDevice device, VkDescriptorPool descriptorPool,
       sampledTextureFirstBinding_(sampledTextureFirstBinding),
       sampledTextureBindingCount_(sampledTextureBindingCount),
       hasThreeColorAttachments_(hasThreeColorAttachments),
-      hasVertexStorageBuffer_(hasVertexStorageBuffer) {}
+      hasVertexStorageBuffer_(hasVertexStorageBuffer),
+      fragmentStorageBufferCount_(fragmentStorageBufferCount) {}
 
 VulkanPipeline::~VulkanPipeline() {
   // Destruction order (Plan 0007 Section 10): vkDestroyPipeline ->

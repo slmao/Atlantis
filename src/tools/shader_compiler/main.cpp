@@ -38,18 +38,56 @@ namespace {
   return std::nullopt;
 }
 
+[[nodiscard]] bool parseComputeBindings(std::string_view text,
+                                        std::vector<atlantis::shader_system::DescriptorBinding>& out) {
+  out.clear();
+  if (text.empty() || text == "none") return true;
+  using atlantis::shader_system::DescriptorBinding;
+  using atlantis::shader_system::DescriptorType;
+  using atlantis::shader_system::ShaderStage;
+  std::size_t pos = 0;
+  while (pos < text.size()) {
+    const std::size_t comma = text.find(',', pos);
+    const std::string_view item = comma == std::string_view::npos ? text.substr(pos) : text.substr(pos, comma - pos);
+    const std::size_t colon = item.find(':');
+    if (colon == std::string_view::npos) return false;
+    const auto binding = parseUint32(item.substr(0, colon));
+    const std::string_view kind = item.substr(colon + 1);
+    if (!binding.has_value()) return false;
+    DescriptorType type = DescriptorType::StorageBuffer;
+    if (kind == "ubo") {
+      type = DescriptorType::UniformBuffer;
+    } else if (kind == "sampler") {
+      type = DescriptorType::Sampler;
+    } else if (kind == "ro_ssbo") {
+      type = DescriptorType::StorageBuffer;
+    } else if (kind == "rw_ssbo") {
+      type = DescriptorType::ReadWriteStorageBuffer;
+    } else {
+      return false;
+    }
+    out.push_back(DescriptorBinding{.set = 0, .binding = *binding, .type = type, .stage = ShaderStage::Compute});
+    if (comma == std::string_view::npos) break;
+    pos = comma + 1;
+  }
+  return true;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   using atlantis::tools::shader_compiler::CompileAndValidateRequest;
+  using atlantis::tools::shader_compiler::ComputeExplicitContract;
   using atlantis::tools::shader_compiler::ExplicitShaderContract;
 
   CompileAndValidateRequest request;
   ExplicitShaderContract explicitContract{};
+  ComputeExplicitContract computeContract{};
   bool sawAllRequiredFlags = true;
   bool sawSlangcPath = false, sawSpirvValPath = false, sawSource = false, sawVertexEntry = false,
-       sawVertexReflection = false, sawFragmentEntry = false, sawFragmentReflection = false, sawOutputDir = false,
-       sawExpectedContract = false, sawExplicitContract = false, sawStamp = false;
+       sawVertexReflection = false, sawFragmentEntry = false, sawFragmentReflection = false, sawComputeEntry = false,
+       sawComputeBindings = false, sawOutputDir = false, sawExpectedContract = false, sawExplicitContract = false,
+       sawStamp = false;
 
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg = argv[i];
@@ -127,6 +165,35 @@ int main(int argc, char** argv) {
     } else if (arg == "--vertex-storage-buffer") {
       explicitContract.hasVertexStorageBuffer = true;
       sawExplicitContract = true;
+    } else if (auto fragSsboValue = valueAfterEquals(arg, "--fragment-storage-buffer-count=")) {
+      const auto parsed = parseUint32(*fragSsboValue);
+      if (!parsed.has_value() || *parsed > 4U) {
+        std::cerr << "atlantis_shader_compiler: invalid --fragment-storage-buffer-count value: " << *fragSsboValue
+                  << "\n";
+        sawAllRequiredFlags = false;
+      } else {
+        explicitContract.fragmentStorageBufferCount = *parsed;
+        sawExplicitContract = true;
+      }
+    } else if (auto computeEntryValue = valueAfterEquals(arg, "--compute-entry=")) {
+      request.computeEntry = *computeEntryValue;
+      sawComputeEntry = !request.computeEntry.empty();
+      if (!sawComputeEntry) sawAllRequiredFlags = false;
+    } else if (auto computePushValue = valueAfterEquals(arg, "--compute-push-bytes=")) {
+      const auto parsed = parseUint32(*computePushValue);
+      if (!parsed.has_value()) {
+        std::cerr << "atlantis_shader_compiler: invalid --compute-push-bytes value: " << *computePushValue << "\n";
+        sawAllRequiredFlags = false;
+      } else {
+        computeContract.pushConstantBytes = *parsed;
+      }
+    } else if (auto computeBindingsValue = valueAfterEquals(arg, "--compute-bindings=")) {
+      if (!parseComputeBindings(*computeBindingsValue, computeContract.bindings)) {
+        std::cerr << "atlantis_shader_compiler: invalid --compute-bindings value: " << *computeBindingsValue << "\n";
+        sawAllRequiredFlags = false;
+      } else {
+        sawComputeBindings = true;
+      }
     } else if (auto stampValue = valueAfterEquals(arg, "--stamp=")) {
       request.stampPath = *stampValue;
       sawStamp = true;
@@ -136,14 +203,22 @@ int main(int argc, char** argv) {
     }
   }
 
-  if (sawExplicitContract) request.explicitContract = explicitContract;
-
-  const bool validVertexMode = (sawVertexEntry != sawVertexReflection);
-  const bool validFragmentMode = (sawFragmentEntry != sawFragmentReflection);
-  const bool validStageCombo = !(sawVertexReflection && sawFragmentReflection);
-  const bool validContractMode = (sawExpectedContract != sawExplicitContract);
-  sawAllRequiredFlags = sawAllRequiredFlags && sawSlangcPath && sawSpirvValPath && sawSource && validVertexMode &&
-                        validFragmentMode && validStageCombo && sawOutputDir && validContractMode && sawStamp;
+  if (sawComputeEntry) {
+    request.computeContract = computeContract;
+    const bool anyGraphicsFlag = sawVertexEntry || sawVertexReflection || sawFragmentEntry || sawFragmentReflection ||
+                                 sawExpectedContract || sawExplicitContract;
+    sawAllRequiredFlags = sawAllRequiredFlags && sawSlangcPath && sawSpirvValPath && sawSource && sawComputeBindings &&
+                          !anyGraphicsFlag && sawOutputDir && sawStamp;
+  } else {
+    if (sawExplicitContract) request.explicitContract = explicitContract;
+    const bool validVertexMode = (sawVertexEntry != sawVertexReflection);
+    const bool validFragmentMode = (sawFragmentEntry != sawFragmentReflection);
+    const bool validStageCombo = !(sawVertexReflection && sawFragmentReflection);
+    const bool validContractMode = (sawExpectedContract != sawExplicitContract);
+    sawAllRequiredFlags = sawAllRequiredFlags && sawSlangcPath && sawSpirvValPath && sawSource && validVertexMode &&
+                          validFragmentMode && validStageCombo && sawOutputDir && validContractMode &&
+                          !sawComputeBindings && sawStamp;
+  }
   if (!sawAllRequiredFlags) {
     std::cerr << "usage: atlantis_shader_compiler --slangc-path=<path> --spirv-val-path=<path> --source=<path> "
                  "(--vertex-entry=<name> | --vertex-reflection=<path>) "

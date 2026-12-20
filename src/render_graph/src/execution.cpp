@@ -21,7 +21,11 @@ using atlantis::rhi::ResourceState;
 [[nodiscard]] int bindingObjectCount(const ResourceBinding& binding) {
   return (binding.target != nullptr) + (binding.depthTexture != nullptr) +
          (binding.sampledTexture != nullptr) + (binding.hdrColorTarget != nullptr) +
-         (binding.shadowMap != nullptr);
+         (binding.shadowMap != nullptr) + (binding.buffer != nullptr);
+}
+
+[[nodiscard]] bool isBufferWriteState(ResourceState state) noexcept {
+  return state == ResourceState::ComputeShaderWrite || state == ResourceState::TransferDestination;
 }
 [[nodiscard]] const ResourceBinding* findBinding(const std::vector<ResourceBinding>& bindings,
                                                    CompiledResourceId resource) {
@@ -57,7 +61,9 @@ using atlantis::rhi::ResourceState;
         writes = true;
         colorProducer |= usage.state == ResourceState::ColorAttachmentOutput;
       } else {
-        if (usage.state != ResourceState::ShaderRead) return false;
+        if (usage.state != ResourceState::ShaderRead && usage.state != ResourceState::ComputeShaderSampledRead) {
+          return false;
+        }
         reads = true;
       }
     }
@@ -172,7 +178,7 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
     const int boundCount = bindingObjectCount(binding);
     ATLANTIS_CHECK_MSG(
         boundCount == 1,
-        "ResourceBinding must bind exactly one of target/depthTexture/sampledTexture/hdrColorTarget/shadowMap");
+        "ResourceBinding must bind exactly one of target/depthTexture/sampledTexture/hdrColorTarget/shadowMap/buffer");
     const auto [it, inserted] = seenBindingResources.insert(binding.resource.index());
     (void)it;
     ATLANTIS_CHECK_MSG(inserted, "ResourceBinding must not bind the same resource twice");
@@ -192,7 +198,8 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
   // sampled from a previous frame when entering in ShaderRead.
   for (const ResourceBinding& binding : bindings) {
     if (binding.target == nullptr || !hasReadUsage(graph, binding.resource)) continue;
-    const bool preProduced = binding.incomingState == ResourceState::ShaderRead;
+    const bool preProduced = binding.incomingState == ResourceState::ShaderRead ||
+                             binding.incomingState == ResourceState::ComputeShaderSampledRead;
     ATLANTIS_CHECK_MSG(binding.target->isSampleable() &&
                            hasOnlySubsequentShaderReads(graph, binding.resource, preProduced),
                       "execute(): a color target read must sample a color attachment written by a prior pass");
@@ -212,6 +219,7 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
   // incomingState (Undefined by default) -- this map is entirely local to
   // this call, and holds every resource some pass used.
   std::unordered_map<std::size_t, ResourceState> currentState;
+  std::unordered_map<const atlantis::rhi::Buffer*, ResourceState> physicalBufferState;
   const auto currentStates = [&] {
     std::vector<ResourceState> endStates;
     endStates.reserve(bindings.size());
@@ -273,15 +281,33 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
 
       atlantis::rhi::RenderTarget* targetPtr = binding->target;
       atlantis::rhi::Texture* depthPtr = binding->depthTexture;
-      if (depthPtr && *usage.state == ResourceState::ShaderRead) {
+      if (depthPtr && (*usage.state == ResourceState::ShaderRead ||
+                       *usage.state == ResourceState::ComputeShaderSampledRead)) {
         ATLANTIS_CHECK_MSG(!usage.isWrite && depthPtr->isSampleable() && graph.hasProducer(usage.resource),
                            "depth shader reads require a produced, sampleable depth texture");
       }
       atlantis::rhi::SampledTexture* sampledTexturePtr = binding->sampledTexture;
       atlantis::rhi::HdrColorTarget* hdrColorTargetPtr = binding->hdrColorTarget;
       atlantis::rhi::ShadowMap* shadowMapPtr = binding->shadowMap;
+      atlantis::rhi::Buffer* bufferPtr = binding->buffer;
 
       const std::size_t key = usage.resource.index();
+      if (bufferPtr != nullptr) {
+        const auto physIt = physicalBufferState.find(bufferPtr);
+        const ResourceState previous =
+            physIt != physicalBufferState.end()
+                ? physIt->second
+                : (currentState.count(key) ? currentState[key] : binding->incomingState);
+        const bool sameStateHazard = previous == *usage.state &&
+                                     (isBufferWriteState(previous) || isBufferWriteState(*usage.state));
+        if (previous != *usage.state || sameStateHazard) {
+          commandList.transitionResource(*bufferPtr, previous, *usage.state);
+        }
+        currentState[key] = *usage.state;
+        physicalBufferState[bufferPtr] = *usage.state;
+        continue;
+      }
+
       const ResourceState previous = currentState.count(key) ? currentState[key] : binding->incomingState;
       // Plan 0066 P3 (ADR-0133 D3): a draw pass loading an attachment it
       // already holds in this state still needs the earlier writes made
@@ -420,13 +446,24 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
   // pass therefore declares only the TransferDestination usage, and
   // ShaderRead is reached here, once, after every pass has executed.
   for (const ResourceBinding& binding : bindings) {
-    if (binding.target == nullptr && binding.sampledTexture == nullptr && binding.hdrColorTarget == nullptr) {
+    if (binding.target == nullptr && binding.sampledTexture == nullptr && binding.hdrColorTarget == nullptr &&
+        binding.buffer == nullptr) {
       continue;
     }
     if (!binding.finalState.has_value()) continue;
     const std::size_t key = binding.resource.index();
     const auto it = currentState.find(key);
     if (it == currentState.end()) continue;
+    if (binding.buffer != nullptr) {
+      const auto physIt = physicalBufferState.find(binding.buffer);
+      const ResourceState last = physIt != physicalBufferState.end() ? physIt->second : it->second;
+      if (last != *binding.finalState) {
+        commandList.transitionResource(*binding.buffer, last, *binding.finalState);
+        it->second = *binding.finalState;
+        physicalBufferState[binding.buffer] = *binding.finalState;
+      }
+      continue;
+    }
     if (it->second != *binding.finalState) {
       if (binding.target != nullptr) {
         commandList.transitionResource(*binding.target, it->second, *binding.finalState);

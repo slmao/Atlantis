@@ -17,6 +17,7 @@ set(_atlantis_deferred_records "${_atlantis_shader_src_root}/deferred_opaque_pro
 set(_atlantis_all_shader_targets "")
 set(_atlantis_runtime_shader_targets "")
 set(_atlantis_manifest_json_entries "")
+set(_atlantis_manifest_compute_json_entries "")
 
 # Records one shader entry into the generated shader_manifest.json and aggregate targets.
 macro(_atlantis_register_manifest_entry id target_name v_spv v_refl f_spv f_refl groups_list)
@@ -48,6 +49,81 @@ macro(_atlantis_register_manifest_entry id target_name v_spv v_refl f_spv f_refl
   endif()
   string(APPEND _atlantis_manifest_json_entries "${_entry_json}")
 endmacro()
+
+# Spec 0256 / ADR 0294: declares a standalone compute shader in shader_manifest.json's "computeEntries".
+function(atlantis_declare_compute_shader)
+  set(options EXCLUDE_FROM_ALL)
+  set(oneValueArgs ID NAME SUBDIR SOURCE COMPUTE_ENTRY COMPUTE_BINDINGS COMPUTE_PUSH_BYTES)
+  set(multiValueArgs DEFINES SOURCE_DEPENDENCY GROUPS)
+  cmake_parse_arguments(ARG "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
+
+  if(NOT DEFINED ARG_COMPUTE_ENTRY)
+    set(ARG_COMPUTE_ENTRY "computeMain")
+  endif()
+  if(NOT DEFINED ARG_COMPUTE_BINDINGS)
+    set(ARG_COMPUTE_BINDINGS "none")
+  endif()
+
+  set(out_dir "${_atlantis_shader_out_root}/${ARG_SUBDIR}")
+  set(call_args
+    NAME "${ARG_NAME}"
+    SOURCE "${ARG_SOURCE}"
+    COMPUTE_ENTRY "${ARG_COMPUTE_ENTRY}"
+    OUTPUT_DIR "${out_dir}"
+    COMPUTE_BINDINGS "${ARG_COMPUTE_BINDINGS}"
+  )
+  if(ARG_EXCLUDE_FROM_ALL)
+    list(APPEND call_args EXCLUDE_FROM_ALL)
+  endif()
+  if(DEFINED ARG_COMPUTE_PUSH_BYTES)
+    list(APPEND call_args COMPUTE_PUSH_BYTES "${ARG_COMPUTE_PUSH_BYTES}")
+  endif()
+  if(ARG_DEFINES)
+    list(APPEND call_args DEFINES ${ARG_DEFINES})
+  endif()
+  if(ARG_SOURCE_DEPENDENCY)
+    list(APPEND call_args SOURCE_DEPENDENCY ${ARG_SOURCE_DEPENDENCY})
+  endif()
+
+  atlantis_add_slang_compute_shader(${call_args})
+
+  set(c_spv_rel "${ARG_SUBDIR}/${ARG_NAME}.comp.spv")
+  set(c_refl_rel "${ARG_SUBDIR}/${ARG_NAME}.comp.refl.json")
+
+  set(_all "${_atlantis_all_shader_targets}")
+  set(_rt "${_atlantis_runtime_shader_targets}")
+  set(_cjson "${_atlantis_manifest_compute_json_entries}")
+  list(APPEND _all "${ARG_NAME}_shaders")
+  list(FIND ARG_GROUPS "runtime" _in_runtime)
+  if(NOT _in_runtime EQUAL -1)
+    list(APPEND _rt "${ARG_NAME}_shaders")
+  endif()
+  set(_groups_json "")
+  foreach(_g IN LISTS ARG_GROUPS)
+    if(_groups_json)
+      string(APPEND _groups_json ", ")
+    endif()
+    string(APPEND _groups_json "\"${_g}\"")
+  endforeach()
+  set(_entry_json
+    "    {\n"
+    "      \"id\": \"${ARG_ID}\",\n"
+    "      \"computeSpirv\": \"${c_spv_rel}\",\n"
+    "      \"computeReflection\": \"${c_refl_rel}\",\n"
+    "      \"groups\": [${_groups_json}]\n"
+    "    }"
+  )
+  string(CONCAT _entry_json ${_entry_json})
+  if(_cjson)
+    string(APPEND _cjson ",\n")
+  endif()
+  string(APPEND _cjson "${_entry_json}")
+
+  set(_atlantis_all_shader_targets "${_all}" PARENT_SCOPE)
+  set(_atlantis_runtime_shader_targets "${_rt}" PARENT_SCOPE)
+  set(_atlantis_manifest_compute_json_entries "${_cjson}" PARENT_SCOPE)
+  set(ATLANTIS_${ARG_NAME}_SHADER_OUTPUT_DIR "${out_dir}" PARENT_SCOPE)
+endfunction()
 
 # Declares a base shader pair (owns its compiled vertex + fragment SPIR-V).
 function(atlantis_declare_base_shader)
@@ -1208,6 +1284,16 @@ if(WIN32)
       GROUPS windows_deferred runtime
     )
   endforeach()
+
+  # Spec 0256 / ADR 0294: minimal Windows compute verification shader.
+  atlantis_declare_compute_shader(
+    ID "compute/smoke_buffer_add" NAME "compute_smoke_buffer_add"
+    SUBDIR compute_smoke
+    SOURCE "${_atlantis_shader_src_root}/compute_smoke/buffer_add.comp.slang"
+    COMPUTE_BINDINGS "0:ro_ssbo,1:rw_ssbo"
+    COMPUTE_PUSH_BYTES 8
+    GROUPS windows_compute
+  )
 endif()
 
 # =============================================================================
@@ -1216,14 +1302,29 @@ endif()
 
 set(_atlantis_manifest_path "${_atlantis_shader_out_root}/shader_manifest.json")
 file(MAKE_DIRECTORY "${_atlantis_shader_out_root}")
-file(WRITE "${_atlantis_manifest_path}"
-  "{\n"
-  "  \"schemaVersion\": 1,\n"
-  "  \"entries\": [\n"
-  "${_atlantis_manifest_json_entries}\n"
-  "  ]\n"
-  "}\n"
-)
+if(_atlantis_manifest_compute_json_entries)
+  file(WRITE "${_atlantis_manifest_path}"
+    "{\n"
+    "  \"schemaVersion\": 1,\n"
+    "  \"entries\": [\n"
+    "${_atlantis_manifest_json_entries}\n"
+    "  ],\n"
+    "  \"computeEntries\": [\n"
+    "${_atlantis_manifest_compute_json_entries}\n"
+    "  ]\n"
+    "}\n"
+  )
+else()
+  file(WRITE "${_atlantis_manifest_path}"
+    "{\n"
+    "  \"schemaVersion\": 1,\n"
+    "  \"entries\": [\n"
+    "${_atlantis_manifest_json_entries}\n"
+    "  ],\n"
+    "  \"computeEntries\": []\n"
+    "}\n"
+  )
+endif()
 
 add_custom_target(atlantis_all_shaders DEPENDS ${_atlantis_all_shader_targets})
 add_custom_target(atlantis_runtime_shaders DEPENDS ${_atlantis_runtime_shader_targets})

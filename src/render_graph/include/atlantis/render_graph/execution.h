@@ -103,6 +103,8 @@ struct ResourceBinding {
   std::optional<atlantis::rhi::ResourceState> finalState;
   // Last, so every designated initializer written before it still compiles.
   atlantis::rhi::AttachmentLoad load = atlantis::rhi::AttachmentLoad::Clear;
+  // Spec 0256 / ADR 0294: tracked RHI storage/transfer buffer (mutually exclusive with image pointers).
+  atlantis::rhi::Buffer* buffer = nullptr;
 };
 
 // ADR-0220: an ordered triple uses three distinct cleared RGBA16F images

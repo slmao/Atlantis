@@ -95,9 +95,12 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
                                                         const std::filesystem::path& tempDir,
                                                         const std::string& entryPointName, ShaderStage stage,
                                                         const std::string& sdkProvenance) {
-  const std::string stageFileTag = stage == ShaderStage::Vertex ? "vert" : "frag";
+  const std::string stageFileTag =
+      stage == ShaderStage::Vertex ? "vert" : (stage == ShaderStage::Fragment ? "frag" : "comp");
   const SlangShaderStageArg stageArg =
-      stage == ShaderStage::Vertex ? SlangShaderStageArg::Vertex : SlangShaderStageArg::Fragment;
+      stage == ShaderStage::Vertex
+          ? SlangShaderStageArg::Vertex
+          : (stage == ShaderStage::Fragment ? SlangShaderStageArg::Fragment : SlangShaderStageArg::Compute);
 
   SlangCompileRequest compileRequest;
   compileRequest.sourcePath = request.sourcePath;
@@ -336,6 +339,12 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
                             .binding = 9U,
                             .type = atlantis::shader_system::DescriptorType::StorageBuffer,
                             .stage = ShaderStage::Vertex});
+  }
+  for (std::uint32_t i = 0; i < contract.fragmentStorageBufferCount; ++i) {
+    fullContract.push_back({.set = 0,
+                            .binding = 10U + i,
+                            .type = atlantis::shader_system::DescriptorType::StorageBuffer,
+                            .stage = ShaderStage::Fragment});
   }
   std::vector<DescriptorBinding> scoped;
   std::copy_if(fullContract.begin(), fullContract.end(), std::back_inserter(scoped),
@@ -714,6 +723,55 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
   return !stampRenameError;
 }
 
+[[nodiscard]] bool publishComputeOnlyArtifacts(const CompileAndValidateRequest& request,
+                                               const std::filesystem::path& tempDir,
+                                               const StageResult& computeResult) {
+  const std::string name = request.stampPath.filename().stem().string();
+  const std::filesystem::path compSpirvFinal = request.outputDir / (name + ".comp.spv");
+  const std::filesystem::path compReflFinal = request.outputDir / (name + ".comp.refl.json");
+
+  const std::filesystem::path tempCompRefl = tempDir / "comp.refl.json";
+  if (saveReflectionMetadata(computeResult.metadata, tempCompRefl).isErr()) {
+    std::cerr << "atlantis_shader_compiler: failed to write compute reflection metadata to temp dir\n";
+    std::filesystem::remove_all(tempDir);
+    return false;
+  }
+
+  const std::vector<std::pair<std::filesystem::path, std::filesystem::path>> renames = {
+      {computeResult.tempSpirvPath, compSpirvFinal},
+      {tempCompRefl, compReflFinal},
+  };
+  std::vector<std::filesystem::path> published;
+  for (const auto& [from, to] : renames) {
+    std::error_code renameError;
+    std::filesystem::rename(from, to, renameError);
+    if (renameError) {
+      std::cerr << "atlantis_shader_compiler: failed to publish artifact " << to.string() << "\n";
+      for (const auto& alreadyPublished : published) {
+        std::error_code removeError;
+        std::filesystem::remove(alreadyPublished, removeError);
+      }
+      std::filesystem::remove_all(tempDir);
+      return false;
+    }
+    published.push_back(to);
+  }
+
+  const std::filesystem::path tempStamp = tempDir / "stamp.tmp";
+  {
+    std::ofstream stampFile(tempStamp, std::ios::binary | std::ios::trunc);
+    stampFile << "sdkProvenance: " << computeResult.metadata.sdkProvenance << "\n";
+    if (!stampFile.good()) {
+      std::filesystem::remove_all(tempDir);
+      return false;
+    }
+  }
+  std::error_code stampRenameError;
+  std::filesystem::rename(tempStamp, request.stampPath, stampRenameError);
+  std::filesystem::remove_all(tempDir);
+  return !stampRenameError;
+}
+
 }  // namespace
 
 int compileAndValidate(const CompileAndValidateRequest& request) {
@@ -725,6 +783,32 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
 
   const auto sdkProvenance = atlantis::shader_system::describeSdkProvenance(request.slangcPath);
   const std::string sdkProvenanceText = sdkProvenance.value_or(std::string("unknown"));
+
+  if (!request.computeEntry.empty()) {
+    if (!request.computeContract.has_value()) {
+      std::cerr << "atlantis_shader_compiler: compute mode requires explicit compute contract\n";
+      std::filesystem::remove_all(tempDir);
+      return 1;
+    }
+    auto computeResult = compileStage(request, tempDir, request.computeEntry, ShaderStage::Compute, sdkProvenanceText);
+    if (!computeResult.has_value()) {
+      std::filesystem::remove_all(tempDir);
+      return 1;
+    }
+    const auto& contract = *request.computeContract;
+    const auto descResult = validateDescriptorContract(computeResult->metadata, contract.bindings);
+    if (descResult.isErr()) {
+      std::cerr << "atlantis_shader_compiler: compute descriptor contract validation failed for entry point '"
+                << computeResult->metadata.entryPointName << "'\n";
+      std::filesystem::remove_all(tempDir);
+      return 1;
+    }
+    if (!validateExplicitPushConstants(computeResult->metadata, ShaderStage::Compute, contract.pushConstantBytes)) {
+      std::filesystem::remove_all(tempDir);
+      return 1;
+    }
+    return publishComputeOnlyArtifacts(request, tempDir, *computeResult) ? 0 : 1;
+  }
 
   const bool fragmentOnly = !request.vertexReflectionPath.empty();
   const bool vertexOnly = !request.fragmentReflectionPath.empty();

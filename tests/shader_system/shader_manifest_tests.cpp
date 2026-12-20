@@ -77,8 +77,49 @@ TEST_CASE("loadShaderManifest() parses valid entries, resolves relative paths, a
   const auto deferredEntries = manifest.entriesInGroup("windows_deferred");
   REQUIRE(deferredEntries.size() == 1);
   CHECK(deferredEntries[0]->id == "deferred/resolve_0");
+  CHECK(manifest.computeEntries.empty());
 
   std::filesystem::remove(path);
+}
+
+TEST_CASE("loadShaderManifest() parses optional computeEntries and rejects invalid compute entries",
+          "[shader_system][shader_manifest][compute]") {
+  const auto path = writeManifestFixture("valid_compute_manifest", R"({
+    "schemaVersion": 1,
+    "entries": [],
+    "computeEntries": [
+      {
+        "id": "compute/smoke_buffer_add",
+        "computeSpirv": "compute_smoke/compute_smoke_buffer_add.comp.spv",
+        "computeReflection": "compute_smoke/compute_smoke_buffer_add.comp.refl.json",
+        "groups": ["windows_compute"]
+      }
+    ]
+  })");
+  const auto loaded = loadShaderManifest(path);
+  REQUIRE(loaded.isOk());
+  const auto& manifest = loaded.value();
+  REQUIRE(manifest.computeEntries.size() == 1);
+  CHECK(manifest.findCompute("compute/smoke_buffer_add") != nullptr);
+  CHECK(manifest.resolveComputeSpirv("compute/smoke_buffer_add") ==
+        path.parent_path() / "compute_smoke/compute_smoke_buffer_add.comp.spv");
+  CHECK(manifest.resolveComputeReflection("compute/smoke_buffer_add") ==
+        path.parent_path() / "compute_smoke/compute_smoke_buffer_add.comp.refl.json");
+  CHECK(manifest.computeEntriesInGroup("windows_compute").size() == 1);
+  std::filesystem::remove(path);
+
+  const auto dupPath = writeManifestFixture("dup_compute_id", R"({
+    "schemaVersion": 1,
+    "entries": [],
+    "computeEntries": [
+      {"id": "c/a", "computeSpirv": "a/a.comp.spv", "computeReflection": "a/a.comp.refl.json"},
+      {"id": "c/a", "computeSpirv": "a/b.comp.spv", "computeReflection": "a/b.comp.refl.json"}
+    ]
+  })");
+  const auto dupRes = loadShaderManifest(dupPath);
+  REQUIRE(dupRes.isErr());
+  CHECK(dupRes.error() == ShaderManifestLoadError::DuplicateEntryId);
+  std::filesystem::remove(dupPath);
 }
 
 TEST_CASE("loadShaderManifest() rejects invalid manifests, duplicate IDs, and unsafe paths",
@@ -206,5 +247,22 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
     CHECK(entry->id.find("deferred/") == std::string::npos);
     CHECK(entry->id.find("diagnostic/") == std::string::npos);
   }
+
+  // Spec 0256 / ADR 0294: audit additive computeEntries (Windows-only, zero Android impact).
+  std::set<std::string> uniqueComputeSpirv;
+  for (const auto& entry : manifest.computeEntries) {
+    const auto cSpv = manifest.resolveComputeSpirv(entry.id);
+    const auto cRefl = manifest.resolveComputeReflection(entry.id);
+    REQUIRE(cSpv.has_value());
+    REQUIRE(cRefl.has_value());
+    CHECK(std::filesystem::exists(*cSpv));
+    CHECK(std::filesystem::exists(*cRefl));
+    uniqueComputeSpirv.insert(entry.computeSpirv);
+  }
+  CHECK(manifest.computeEntriesInGroup("android").empty());
+  CHECK(uniqueComputeSpirv.size() <= 1);
+#ifdef _WIN32
+  CHECK(manifest.findCompute("compute/smoke_buffer_add") != nullptr);
+#endif
 }
 #endif

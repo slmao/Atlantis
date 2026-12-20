@@ -98,3 +98,18 @@ TEST_CASE("buildSlangcArgv() forwards preprocessor defines via -D before sourceP
   REQUIRE(std::next(secondD) != argv.end());
   CHECK(*std::next(secondD) == "ATLANTIS_SCREEN_AO=1");
 }
+
+TEST_CASE("buildSlangcArgv() selects the compute stage argument", "[shader_system][command_line][compute]") {
+  const SlangCompileRequest request{
+      .sourcePath = "buffer_add.comp.slang",
+      .entryPointName = "computeMain",
+      .stage = SlangShaderStageArg::Compute,
+      .spirvOutputPath = "out.comp.spv",
+      .reflectionJsonOutputPath = "out.comp.refl.json",
+  };
+  const auto argv = buildSlangcArgv("slangc.exe", request);
+  REQUIRE(contains(argv, "-stage"));
+  REQUIRE(contains(argv, "compute"));
+  REQUIRE(contains(argv, "spirv_1_0"));
+  REQUIRE_FALSE(contains(argv, "-fvk-use-entrypoint-name"));
+}

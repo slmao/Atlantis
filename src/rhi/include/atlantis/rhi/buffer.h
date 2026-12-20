@@ -30,6 +30,7 @@ class Buffer {
   // a silently meaningful default -- the same treatment bindIndexBuffer()
   // already gives a wrong purpose (Spec 0039 ruling O2).
   [[nodiscard]] virtual IndexType indexType() const = 0;
+  [[nodiscard]] virtual BufferMemoryUsage memoryUsage() const { return BufferMemoryUsage::HostVisible; }
 
   // A pointer to this Buffer's host-visible, host-coherent memory, valid
   // for this Buffer's whole lifetime (mapped once, at construction --

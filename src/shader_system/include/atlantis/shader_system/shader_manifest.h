@@ -34,12 +34,22 @@ enum class ShaderManifestLoadError {
   InvalidRelativePath,
 };
 
+struct ComputeShaderManifestEntry {
+  std::string id;
+  std::string computeSpirv;
+  std::string computeReflection;
+  std::vector<std::string> groups;
+};
+
+[[nodiscard]] bool operator==(const ComputeShaderManifestEntry& lhs, const ComputeShaderManifestEntry& rhs);
+
 struct ShaderManifest {
   static constexpr int kCurrentSchemaVersion = 1;
 
   int schemaVersion = kCurrentSchemaVersion;
   std::filesystem::path rootDirectory;
   std::vector<ShaderManifestEntry> entries;
+  std::vector<ComputeShaderManifestEntry> computeEntries;
 
   [[nodiscard]] const ShaderManifestEntry* find(std::string_view id) const noexcept;
   [[nodiscard]] std::optional<std::filesystem::path> resolveVertexSpirv(std::string_view id) const;
@@ -47,6 +57,11 @@ struct ShaderManifest {
   [[nodiscard]] std::optional<std::filesystem::path> resolveFragmentSpirv(std::string_view id) const;
   [[nodiscard]] std::optional<std::filesystem::path> resolveFragmentReflection(std::string_view id) const;
   [[nodiscard]] std::vector<const ShaderManifestEntry*> entriesInGroup(std::string_view group) const;
+
+  [[nodiscard]] const ComputeShaderManifestEntry* findCompute(std::string_view id) const noexcept;
+  [[nodiscard]] std::optional<std::filesystem::path> resolveComputeSpirv(std::string_view id) const;
+  [[nodiscard]] std::optional<std::filesystem::path> resolveComputeReflection(std::string_view id) const;
+  [[nodiscard]] std::vector<const ComputeShaderManifestEntry*> computeEntriesInGroup(std::string_view group) const;
 };
 
 [[nodiscard]] atlantis::Result<ShaderManifest, ShaderManifestLoadError> loadShaderManifest(

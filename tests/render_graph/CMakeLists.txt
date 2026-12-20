@@ -14,6 +14,8 @@ add_executable(atlantis_render_graph_tests
   region_execution_tests.cpp
   # Plan 0066 M3a (ADR-0133 D3): loading an attachment.
   attachment_load_tests.cpp
+  # Spec 0256 / ADR 0294: tracked buffers and compute sampled reads.
+  buffer_compute_execution_tests.cpp
 )
 
 # PRIVATE to this test target only -- needed once compile_algorithm_tests.cpp

@@ -18,6 +18,13 @@ struct ImageBarrierPlan {
   VkPipelineStageFlags dstStage;
 };
 
+struct BufferBarrierPlan {
+  VkAccessFlags srcAccessMask;
+  VkAccessFlags dstAccessMask;
+  VkPipelineStageFlags srcStage;
+  VkPipelineStageFlags dstStage;
+};
+
 // before must not equal after, except for the two same-state entries
 // (ColorAttachmentOutput and DepthAttachmentReadWrite, ADR-0133 D2) that
 // render_graph::execute() records before a pass on a loaded attachment --
@@ -35,6 +42,10 @@ struct ImageBarrierPlan {
 // execute()'s own algorithm can ever generate is covered (Plan 0006
 // Section 8).
 [[nodiscard]] ImageBarrierPlan planTransition(atlantis::rhi::ResourceState before, atlantis::rhi::ResourceState after);
+
+// Spec 0256 / ADR 0294: pure buffer memory barrier mapping (core Vulkan 1.0 Sync1).
+[[nodiscard]] BufferBarrierPlan planBufferTransition(atlantis::rhi::ResourceState before,
+                                                     atlantis::rhi::ResourceState after);
 
 // The stage at which submit() waits on a swapchain image's acquire
 // semaphore. The Undefined -> X transitions (the first barrier on an

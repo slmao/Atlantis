@@ -275,3 +275,43 @@ TEST_CASE("TAA barriers reuse color history and preserve current depth for blend
   CHECK(pingPong.srcAccessMask == VK_ACCESS_SHADER_READ_BIT);
   CHECK(pingPong.dstAccessMask == VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
 }
+
+TEST_CASE("Spec 0256 compute sampled-image transitions and buffer barriers",
+          "[vulkan_backend][resource_state_mapping][compute]") {
+  using atlantis::vulkan_backend::detail::planBufferTransition;
+  std::vector<RecordedFailure> failures;
+  ScopedFailureHandler handler(failures);
+
+  const auto colorToCs = planTransition(ResourceState::ColorAttachmentOutput, ResourceState::ComputeShaderSampledRead);
+  CHECK(colorToCs.newLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  CHECK(colorToCs.dstStage == VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+
+  const auto csToFs = planTransition(ResourceState::ComputeShaderSampledRead, ResourceState::ShaderRead);
+  CHECK(csToFs.oldLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  CHECK(csToFs.newLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  CHECK(csToFs.srcStage == VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+  CHECK(csToFs.dstStage == VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+
+  const auto upToCs = planBufferTransition(ResourceState::TransferDestination, ResourceState::ComputeShaderRead);
+  CHECK(upToCs.srcStage == VK_PIPELINE_STAGE_TRANSFER_BIT);
+  CHECK(upToCs.srcAccessMask == VK_ACCESS_TRANSFER_WRITE_BIT);
+  CHECK(upToCs.dstStage == VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+  CHECK(upToCs.dstAccessMask == VK_ACCESS_SHADER_READ_BIT);
+
+  const auto csWaw = planBufferTransition(ResourceState::ComputeShaderWrite, ResourceState::ComputeShaderWrite);
+  CHECK(csWaw.srcAccessMask == VK_ACCESS_SHADER_WRITE_BIT);
+  CHECK(csWaw.dstAccessMask == (VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT));
+
+  const auto csToFrag = planBufferTransition(ResourceState::ComputeShaderWrite, ResourceState::FragmentStorageRead);
+  CHECK(csToFrag.srcStage == VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+  CHECK(csToFrag.dstStage == VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+
+  const auto fragToCsW = planBufferTransition(ResourceState::FragmentStorageRead, ResourceState::ComputeShaderWrite);
+  CHECK(fragToCsW.srcStage == VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+  CHECK(fragToCsW.srcAccessMask == 0);
+  CHECK(fragToCsW.dstStage == VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+  REQUIRE(failures.empty());
+
+  static_cast<void>(planBufferTransition(ResourceState::Undefined, ResourceState::TransferSource));
+  REQUIRE_FALSE(failures.empty());
+}

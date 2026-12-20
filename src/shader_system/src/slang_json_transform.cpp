@@ -235,15 +235,20 @@ atlantis::Result<ReflectionMetadata, TransformError> transformSlangReflectionJso
           if (baseShape.has_value() && (*baseShape == "texture2D" || *baseShape == "textureCube") && isCombined) {
             metadata.descriptorBindings.push_back(
                 DescriptorBinding{.set = space.value_or(0), .binding = *index, .type = DescriptorType::Sampler, .stage = stage});
-          } else if (baseShape.has_value() && *baseShape == "structuredBuffer") {
-            // Spec 0251 / ADR 0291 D2: read-only StructuredBuffer (JSON-verified against slangc 1.4.357:
-            // type.kind == "resource", type.baseShape == "structuredBuffer", access absent or "read").
+          } else if (baseShape.has_value() &&
+                     (*baseShape == "structuredBuffer" || *baseShape == "byteAddressBuffer")) {
             const auto access = readStringField(*moduleType, "access");
-            if (access.has_value() && *access != "read") {
+            DescriptorType descType = DescriptorType::StorageBuffer;
+            if (access.has_value() && *access == "readWrite") {
+              if (stage != ShaderStage::Compute) {
+                return TransformResult::Err(TransformError::UnexpectedStructure);
+              }
+              descType = DescriptorType::ReadWriteStorageBuffer;
+            } else if (access.has_value() && *access != "read") {
               return TransformResult::Err(TransformError::UnexpectedStructure);
             }
-            metadata.descriptorBindings.push_back(DescriptorBinding{
-                .set = space.value_or(0), .binding = *index, .type = DescriptorType::StorageBuffer, .stage = stage});
+            metadata.descriptorBindings.push_back(
+                DescriptorBinding{.set = space.value_or(0), .binding = *index, .type = descType, .stage = stage});
           } else {
             // A resource binding shape this module does not model (e.g.
             // a separate, non-combined SamplerState/Texture pair, or a
@@ -369,6 +374,23 @@ atlantis::Result<ReflectionMetadata, TransformError> transformSlangReflectionJso
       std::vector<VaryingLeaf> leaves;
       for (const JsonValue& parameter : parameters->asArray()) collectVaryingLeaves(parameter, "varyingInput", leaves);
       for (const VaryingLeaf& leaf : leaves) metadata.varyingInputLocations.push_back(leaf.location);
+    }
+  }
+
+  if (stage == ShaderStage::Compute) {
+    const JsonValue* groupSize = entryPointNode->find("threadGroupSize");
+    if (groupSize == nullptr || !groupSize->isArray() || groupSize->asArray().size() != 3) {
+      return TransformResult::Err(TransformError::UnexpectedStructure);
+    }
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      const JsonValue& elem = groupSize->asArray()[axis];
+      if (!elem.isNumber()) return TransformResult::Err(TransformError::UnexpectedStructure);
+      const double raw = elem.asNumber();
+      if (raw < 1.0 || std::floor(raw) != raw ||
+          raw > static_cast<double>(std::numeric_limits<std::uint32_t>::max())) {
+        return TransformResult::Err(TransformError::UnexpectedStructure);
+      }
+      metadata.threadGroupSize[axis] = static_cast<std::uint32_t>(raw);
     }
   }
 

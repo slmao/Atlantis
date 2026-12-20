@@ -63,6 +63,11 @@ bool operator==(const ShaderManifestEntry& lhs, const ShaderManifestEntry& rhs) 
          lhs.groups == rhs.groups;
 }
 
+bool operator==(const ComputeShaderManifestEntry& lhs, const ComputeShaderManifestEntry& rhs) {
+  return lhs.id == rhs.id && lhs.computeSpirv == rhs.computeSpirv && lhs.computeReflection == rhs.computeReflection &&
+         lhs.groups == rhs.groups;
+}
+
 const ShaderManifestEntry* ShaderManifest::find(std::string_view id) const noexcept {
   for (const auto& entry : entries) {
     if (entry.id == id) return &entry;
@@ -97,6 +102,35 @@ std::optional<std::filesystem::path> ShaderManifest::resolveFragmentReflection(s
 std::vector<const ShaderManifestEntry*> ShaderManifest::entriesInGroup(std::string_view group) const {
   std::vector<const ShaderManifestEntry*> matched;
   for (const auto& entry : entries) {
+    if (std::find(entry.groups.begin(), entry.groups.end(), group) != entry.groups.end()) {
+      matched.push_back(&entry);
+    }
+  }
+  return matched;
+}
+
+const ComputeShaderManifestEntry* ShaderManifest::findCompute(std::string_view id) const noexcept {
+  for (const auto& entry : computeEntries) {
+    if (entry.id == id) return &entry;
+  }
+  return nullptr;
+}
+
+std::optional<std::filesystem::path> ShaderManifest::resolveComputeSpirv(std::string_view id) const {
+  const auto* entry = findCompute(id);
+  if (entry == nullptr) return std::nullopt;
+  return rootDirectory / std::filesystem::path(entry->computeSpirv);
+}
+
+std::optional<std::filesystem::path> ShaderManifest::resolveComputeReflection(std::string_view id) const {
+  const auto* entry = findCompute(id);
+  if (entry == nullptr) return std::nullopt;
+  return rootDirectory / std::filesystem::path(entry->computeReflection);
+}
+
+std::vector<const ComputeShaderManifestEntry*> ShaderManifest::computeEntriesInGroup(std::string_view group) const {
+  std::vector<const ComputeShaderManifestEntry*> matched;
+  for (const auto& entry : computeEntries) {
     if (std::find(entry.groups.begin(), entry.groups.end(), group) != entry.groups.end()) {
       matched.push_back(&entry);
     }
@@ -173,6 +207,42 @@ atlantis::Result<ShaderManifest, ShaderManifestLoadError> loadShaderManifest(
       }
     }
     manifest.entries.push_back(std::move(entry));
+  }
+
+  if (const JsonValue* computeField = root.find("computeEntries"); computeField != nullptr) {
+    if (!computeField->isArray()) return LoadResult::Err(ShaderManifestLoadError::MalformedJson);
+    std::unordered_set<std::string> seenComputeIds;
+    for (const JsonValue& item : computeField->asArray()) {
+      if (!item.isObject()) return LoadResult::Err(ShaderManifestLoadError::MalformedJson);
+      bool missing = false;
+      auto id = readRequiredString(item, "id", missing);
+      auto computeSpirv = readRequiredString(item, "computeSpirv", missing);
+      auto computeReflection = readRequiredString(item, "computeReflection", missing);
+      if (missing) return LoadResult::Err(ShaderManifestLoadError::MissingRequiredField);
+      if (!id || !computeSpirv || !computeReflection || id->empty()) {
+        return LoadResult::Err(ShaderManifestLoadError::MalformedJson);
+      }
+      if (!seenComputeIds.insert(*id).second) {
+        return LoadResult::Err(ShaderManifestLoadError::DuplicateEntryId);
+      }
+      if (!isSafeRelativeManifestPath(*computeSpirv) || !isSafeRelativeManifestPath(*computeReflection)) {
+        return LoadResult::Err(ShaderManifestLoadError::InvalidRelativePath);
+      }
+      ComputeShaderManifestEntry entry;
+      entry.id = std::move(*id);
+      entry.computeSpirv = std::move(*computeSpirv);
+      entry.computeReflection = std::move(*computeReflection);
+      if (const JsonValue* groupsField = item.find("groups"); groupsField != nullptr) {
+        if (!groupsField->isArray()) return LoadResult::Err(ShaderManifestLoadError::MalformedJson);
+        for (const JsonValue& groupVal : groupsField->asArray()) {
+          if (!groupVal.isString() || groupVal.asString().empty()) {
+            return LoadResult::Err(ShaderManifestLoadError::MalformedJson);
+          }
+          entry.groups.push_back(groupVal.asString());
+        }
+      }
+      manifest.computeEntries.push_back(std::move(entry));
+    }
   }
 
   return LoadResult::Ok(std::move(manifest));

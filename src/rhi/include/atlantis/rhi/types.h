@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -99,6 +100,10 @@ enum class ResourceState {
   TransferDestination,         // new (Spec 0016) -- CPU-to-GPU upload copy destination state (ADR-0056)
   DepthAttachmentReadOnly,     // Loaded depth tests without depth writes (ADR-0213).
   ShaderRead,                  // new (Spec 0016) -- sampled-texture shader-read-only state (ADR-0056)
+  ComputeShaderRead,           // Spec 0256 / ADR 0294 -- compute storage-buffer read
+  ComputeShaderWrite,          // Spec 0256 / ADR 0294 -- compute storage-buffer write/read-write
+  ComputeShaderSampledRead,    // Spec 0256 / ADR 0294 -- compute sampled-image read
+  FragmentStorageRead,         // Spec 0256 / ADR 0294 -- fragment read-only storage buffer
 };
 
 // Spec 0007's one depth format. A single-variant enum, not a bare
@@ -146,7 +151,13 @@ enum class BufferPurpose {
   Uniform,
   Readback,  // new (Spec 0010) -- host-visible destination for CommandList::copyRenderTargetToBuffer() (ADR-0040)
   Staging,   // new (Spec 0016) -- host-visible source for CommandList::copyBufferToTexture() (ADR-0056)
-  Storage,   // new (Spec 0251/ADR 0291) -- host-visible read-only vertex-stage storage buffer
+  Storage,           // new (Spec 0251/ADR 0291) -- host-visible read-only vertex-stage storage buffer
+  StorageReadWrite,  // Spec 0256 / ADR 0294 -- STORAGE | TRANSFER_DST | TRANSFER_SRC
+};
+
+enum class BufferMemoryUsage : std::uint8_t {
+  HostVisible,  // Host-visible, host-coherent, persistently mapped (default)
+  DeviceLocal,  // Device-local VRAM; mappedData() returns nullptr (ADR 0294)
 };
 
 // Spec 0039/ADR-0086: the width of one element of a BufferPurpose::Index
@@ -225,6 +236,7 @@ struct BufferCreateParams {
   // a designated initializer that names only purpose/sizeBytes -- every
   // such site written before Spec 0039 -- still means 16-bit indices.
   IndexType indexType = IndexType::Uint16;
+  BufferMemoryUsage memoryUsage = BufferMemoryUsage::HostVisible;
   // Spec 0059 / ADR-0115 D5: a human-readable name for debuggers (RenderDoc) and
   // validation messages. Diagnostic only: copied by the backend at creation, ignored
   // when empty or when the backend has no debug naming, and not part of operator==
@@ -363,6 +375,10 @@ struct VertexInputLayout {
 
 // Spec 0251 / ADR 0291 D2: fixed sparse descriptor slot on set 0 for optional read-only vertex storage buffer.
 inline constexpr std::uint32_t kVertexStorageBufferBinding = 9U;
+// Spec 0256 / ADR 0294 D2: sparse fragment-stage read-only storage buffer slots on set 0 (bindings 10..13).
+inline constexpr std::uint32_t kFragmentStorageBufferBaseBinding = 10U;
+inline constexpr std::uint32_t kMaxFragmentStorageBuffers = 4U;
+inline constexpr std::uint32_t kMaxComputeBindings = 16U;
 
 [[nodiscard]] bool operator==(const VertexInputLayout& lhs, const VertexInputLayout& rhs);
 
@@ -501,6 +517,8 @@ struct PipelineCreateParams {
   std::span<const SpecializationConstant> fragmentSpecializationConstants{};
   // Spec 0251 / ADR 0291 D2: optional read-only vertex-stage storage buffer at set 0, binding 9.
   bool hasVertexStorageBuffer = false;
+  // Spec 0256 / ADR 0294 D2: optional read-only fragment-stage storage buffers at bindings 10..10+count-1 (0..4).
+  std::uint32_t fragmentStorageBufferCount = 0;
   // Spec 0059 / ADR-0115 D5: a human-readable name for debuggers (RenderDoc) and
   // validation messages. Diagnostic only: copied by the backend at creation, ignored
   // when empty or when the backend has no debug naming, and not part of operator==
@@ -607,6 +625,48 @@ enum class PipelineCreateError {
   DescriptorSetAllocationFailed,  // vkAllocateDescriptorSets against VulkanDevice's fixed-capacity
                                    // pool -- see the Plan's camera-uniform-binding design for why
                                    // this is a distinct enumerator, not folded into PipelineCreationFailed
+  PipelineLayoutCreationFailed,
+  PipelineCreationFailed,
+};
+
+enum class ComputeDescriptorType : std::uint8_t {
+  UniformBuffer,
+  SampledTexture,
+  StorageBuffer,
+};
+
+struct ComputeBindingDesc {
+  std::uint32_t binding = 0;
+  ComputeDescriptorType type = ComputeDescriptorType::StorageBuffer;
+  friend bool operator==(const ComputeBindingDesc&, const ComputeBindingDesc&) = default;
+};
+
+struct ComputeCapabilities {
+  bool supported = false;
+  std::array<std::uint32_t, 3> maxWorkGroupCount{};
+  std::array<std::uint32_t, 3> maxWorkGroupSize{};
+  std::uint32_t maxWorkGroupInvocations = 0;
+  std::uint32_t maxComputeSharedMemorySize = 0;
+  std::uint32_t maxStorageBufferRange = 0;
+  std::uint32_t maxPerStageDescriptorStorageBuffers = 0;
+  std::uint32_t maxPerStageDescriptorSampledImages = 0;
+  std::uint32_t maxPushConstantsSize = 0;
+  friend bool operator==(const ComputeCapabilities&, const ComputeCapabilities&) = default;
+};
+
+struct ComputePipelineCreateParams {
+  ShaderStageBytecode computeShader;
+  std::span<const ComputeBindingDesc> bindings{};
+  std::size_t pushConstantSizeBytes = 0;
+  std::span<const SpecializationConstant> specializationConstants{};
+  std::string_view debugName{};
+};
+
+enum class ComputePipelineCreateError {
+  Unsupported,
+  InvalidLayout,
+  ShaderModuleCreationFailed,
+  DescriptorSetLayoutCreationFailed,
   PipelineLayoutCreationFailed,
   PipelineCreationFailed,
 };

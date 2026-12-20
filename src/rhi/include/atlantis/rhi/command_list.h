@@ -8,6 +8,7 @@
 
 #include <atlantis/assert.h>
 #include <atlantis/rhi/buffer.h>
+#include <atlantis/rhi/compute_pipeline.h>
 #include <atlantis/rhi/hdr_color_target.h>
 #include <atlantis/rhi/pipeline.h>
 #include <atlantis/rhi/render_target.h>
@@ -244,6 +245,84 @@ class CommandList {
   virtual void bindStorageBuffer(Buffer& buffer) {
     static_cast<void>(buffer);
     ATLANTIS_CHECK_MSG(false, "bindStorageBuffer() is unsupported by this command list");
+  }
+
+  // Spec 0256 / ADR 0294: buffer barriers, transfers, fragment RO SSBOs, and compute dispatch.
+  virtual void transitionResource(Buffer& target, ResourceState before, ResourceState after) {
+    static_cast<void>(target);
+    static_cast<void>(before);
+    static_cast<void>(after);
+    ATLANTIS_CHECK_MSG(false, "transitionResource(Buffer&) is unsupported by this command list");
+  }
+  virtual void copyBuffer(Buffer& source, Buffer& destination, std::size_t sizeBytes, std::size_t sourceOffset = 0,
+                          std::size_t destinationOffset = 0) {
+    static_cast<void>(source);
+    static_cast<void>(destination);
+    static_cast<void>(sizeBytes);
+    static_cast<void>(sourceOffset);
+    static_cast<void>(destinationOffset);
+    ATLANTIS_CHECK_MSG(false, "copyBuffer() is unsupported by this command list");
+  }
+  virtual void fillBuffer(Buffer& destination, std::size_t offsetBytes, std::size_t sizeBytes, std::uint32_t value) {
+    static_cast<void>(destination);
+    static_cast<void>(offsetBytes);
+    static_cast<void>(sizeBytes);
+    static_cast<void>(value);
+    ATLANTIS_CHECK_MSG(false, "fillBuffer() is unsupported by this command list");
+  }
+  virtual void bindFragmentStorageBuffer(std::uint32_t binding, Buffer& buffer) {
+    static_cast<void>(binding);
+    static_cast<void>(buffer);
+    ATLANTIS_CHECK_MSG(false, "bindFragmentStorageBuffer() is unsupported by this command list");
+  }
+  virtual void bindComputePipeline(ComputePipeline& pipeline) {
+    static_cast<void>(pipeline);
+    ATLANTIS_CHECK_MSG(false, "bindComputePipeline() is unsupported by this command list");
+  }
+  virtual void bindComputeUniformBuffer(std::uint32_t binding, Buffer& buffer) {
+    static_cast<void>(binding);
+    static_cast<void>(buffer);
+    ATLANTIS_CHECK_MSG(false, "bindComputeUniformBuffer() is unsupported by this command list");
+  }
+  virtual void bindComputeStorageBuffer(std::uint32_t binding, Buffer& buffer) {
+    static_cast<void>(binding);
+    static_cast<void>(buffer);
+    ATLANTIS_CHECK_MSG(false, "bindComputeStorageBuffer() is unsupported by this command list");
+  }
+  virtual void bindComputeTexture(std::uint32_t binding, const SampledTexture& texture, const Sampler& sampler) {
+    static_cast<void>(binding);
+    static_cast<void>(texture);
+    static_cast<void>(sampler);
+    ATLANTIS_CHECK_MSG(false, "bindComputeTexture(SampledTexture) is unsupported by this command list");
+  }
+  virtual void bindComputeTexture(std::uint32_t binding, const HdrColorTarget& texture, const Sampler& sampler) {
+    static_cast<void>(binding);
+    static_cast<void>(texture);
+    static_cast<void>(sampler);
+    ATLANTIS_CHECK_MSG(false, "bindComputeTexture(HdrColorTarget) is unsupported by this command list");
+  }
+  virtual void bindComputeTexture(std::uint32_t binding, const ShadowMap& texture, const Sampler& sampler) {
+    static_cast<void>(binding);
+    static_cast<void>(texture);
+    static_cast<void>(sampler);
+    ATLANTIS_CHECK_MSG(false, "bindComputeTexture(ShadowMap) is unsupported by this command list");
+  }
+  virtual void bindComputeDepthTexture(std::uint32_t binding, const Texture& texture, const Sampler& sampler) {
+    static_cast<void>(binding);
+    static_cast<void>(texture);
+    static_cast<void>(sampler);
+    ATLANTIS_CHECK_MSG(false, "bindComputeDepthTexture() is unsupported by this command list");
+  }
+  virtual void pushComputeConstant(const void* data, std::size_t sizeBytes) {
+    static_cast<void>(data);
+    static_cast<void>(sizeBytes);
+    ATLANTIS_CHECK_MSG(false, "pushComputeConstant() is unsupported by this command list");
+  }
+  virtual void dispatch(std::uint32_t groupCountX, std::uint32_t groupCountY, std::uint32_t groupCountZ) {
+    static_cast<void>(groupCountX);
+    static_cast<void>(groupCountY);
+    static_cast<void>(groupCountZ);
+    ATLANTIS_CHECK_MSG(false, "dispatch() is unsupported by this command list");
   }
 
   // Spec 0247 / ADR 0288 D2: indexed instanced draw starting at firstInstance.
