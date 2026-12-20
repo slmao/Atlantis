@@ -1,0 +1,4 @@
+atlantis_asset_catalog_source_version: 1
+entry_count: 2
+asset: guid=26700000-0000-4000-8000-000000000002 type=mesh root=assets path=meshes/pedestal.mesh.txt
+asset: guid=26700000-0000-4000-8000-000000000001 type=scene root=assets path=scenes/inventory_stage.scene.txt

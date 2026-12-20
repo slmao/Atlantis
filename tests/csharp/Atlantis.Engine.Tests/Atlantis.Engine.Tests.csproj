@@ -23,6 +23,9 @@
     <Compile Include="../../../examples/csharp/TimedRacing/src/GameLogic/TimedRacingComponents.cs" Link="TimedRacingComponents.cs" />
     <Compile Include="../../../examples/csharp/TimedRacing/src/GameLogic/TimedRacingLevel.cs" Link="TimedRacingLevel.cs" />
     <Compile Include="../../../examples/csharp/TimedRacing/src/GameLogic/TimedRacingModule.cs" Link="TimedRacingModule.cs" />
+    <Compile Include="../../../examples/csharp/RpgInventory/src/GameLogic/RpgInventoryDataset.cs" Link="RpgInventoryDataset.cs" />
+    <Compile Include="../../../examples/csharp/RpgInventory/src/GameLogic/RpgInventoryState.cs" Link="RpgInventoryState.cs" />
+    <Compile Include="../../../examples/csharp/RpgInventory/src/GameLogic/RpgInventoryModule.cs" Link="RpgInventoryModule.cs" />
   </ItemGroup>
 
 </Project>

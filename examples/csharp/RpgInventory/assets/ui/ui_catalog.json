@@ -1,0 +1,80 @@
+{
+  "schema": "atlantis.ui_catalog/1",
+  "components": [
+    "components/ItemSlot.ui_component.json"
+  ],
+  "themes": [
+    "themes/RpgDark.ui_theme.json"
+  ],
+  "fonts": [
+    "fonts/noto_sans_sc_ui.afont.json"
+  ],
+  "dataPorts": [
+    { "name": "currency.goldText", "type": "String", "sampleValue": "Gold: 12,500" },
+    { "name": "currency.gemsText", "type": "String", "sampleValue": "Gems: 240" },
+    { "name": "inventory.summaryText", "type": "String", "sampleValue": "Bag 1000 / 1000" },
+    { "name": "inventory.items", "type": "StringList", "sampleValue": "[]" },
+    { "name": "equip.weapon.label", "type": "String", "sampleValue": "Weapon: Empty" },
+    { "name": "equip.weapon.state", "type": "String", "sampleValue": "empty" },
+    { "name": "equip.armor.label", "type": "String", "sampleValue": "Armor: Empty" },
+    { "name": "equip.armor.state", "type": "String", "sampleValue": "empty" },
+    { "name": "equip.accessory.label", "type": "String", "sampleValue": "Accessory: Empty" },
+    { "name": "equip.accessory.state", "type": "String", "sampleValue": "empty" },
+    { "name": "detail.title", "type": "String", "sampleValue": "Select an item" },
+    { "name": "detail.rarity", "type": "String", "sampleValue": "Common" },
+    { "name": "detail.stats", "type": "String", "sampleValue": "ATK +0 | DEF +0" },
+    { "name": "detail.compare", "type": "String", "sampleValue": "Equipped delta: +0" },
+    { "name": "detail.description", "type": "String", "sampleValue": "Inspect items in the bag to compare stats." },
+    { "name": "detail.actionDisabled", "type": "Bool", "sampleValue": "true" },
+    { "name": "tooltip.text", "type": "String", "sampleValue": "" },
+    { "name": "confirm.message", "type": "String", "sampleValue": "Replace equipped item?" },
+    { "name": "status.feedback", "type": "String", "sampleValue": "Ready" }
+  ],
+  "actions": [
+    { "name": "category.all", "description": "Show all inventory items" },
+    { "name": "category.weapon", "description": "Filter weapons" },
+    { "name": "category.armor", "description": "Filter armor" },
+    { "name": "category.consumable", "description": "Filter consumables" },
+    { "name": "inventory.select", "description": "Select inventory item(s) by business key" },
+    { "name": "inventory.dragStart", "description": "Begin dragging inventory item" },
+    { "name": "inventory.dragCancel", "description": "Cancel dragging inventory item" },
+    { "name": "equipment.dropWeapon", "description": "Request equipping dragged item into Weapon slot" },
+    { "name": "equipment.dropArmor", "description": "Request equipping dragged item into Armor slot" },
+    { "name": "equipment.dropAccessory", "description": "Request equipping dragged item into Accessory slot" },
+    { "name": "equipment.selectWeapon", "description": "Inspect equipped Weapon" },
+    { "name": "equipment.selectArmor", "description": "Inspect equipped Armor" },
+    { "name": "equipment.selectAccessory", "description": "Inspect equipped Accessory" },
+    { "name": "detail.equipOrUse", "description": "Equip or consume currently selected item" },
+    { "name": "confirm.accept", "description": "Confirm replacing occupied equipment slot" },
+    { "name": "confirm.cancel", "description": "Cancel equipment replacement modal" },
+    { "name": "anim.modalDone", "description": "Confirm modal entrance animation completed" }
+  ],
+  "localization": {
+    "en": {
+      "rpg.title": "ADVENTURER INVENTORY & EQUIPMENT",
+      "rpg.tab.all": "All",
+      "rpg.tab.weapon": "Weapons",
+      "rpg.tab.armor": "Armor",
+      "rpg.tab.consumable": "Consumables",
+      "rpg.equip.heading": "EQUIPMENT",
+      "rpg.detail.heading": "ITEM DETAILS",
+      "rpg.detail.action": "Equip / Use",
+      "rpg.confirm.title": "Confirm Equipment Replacement",
+      "rpg.confirm.ok": "Replace",
+      "rpg.confirm.cancel": "Cancel"
+    },
+    "zh-CN": {
+      "rpg.title": "冒险者背包与装备",
+      "rpg.tab.all": "全部",
+      "rpg.tab.weapon": "武器",
+      "rpg.tab.armor": "护甲",
+      "rpg.tab.consumable": "消耗品",
+      "rpg.equip.heading": "装备栏",
+      "rpg.detail.heading": "物品详情",
+      "rpg.detail.action": "装备 / 使用",
+      "rpg.confirm.title": "确认替换装备",
+      "rpg.confirm.ok": "确认替换",
+      "rpg.confirm.cancel": "取消"
+    }
+  }
+}

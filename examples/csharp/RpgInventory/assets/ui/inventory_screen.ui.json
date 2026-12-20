@@ -1,0 +1,551 @@
+{
+  "schema": "atlantis.ui/1",
+  "id": "rpg-inventory-screen",
+  "canvas": {
+    "reference": [1280, 720],
+    "fit": "responsive",
+    "respectSafeArea": true
+  },
+  "theme": "RpgDark@1.0.0",
+  "breakpoints": [
+    {
+      "id": "narrow",
+      "maxWidth": 900,
+      "overrides": {
+        "InventoryGrid": {
+          "size": [440, 420]
+        },
+        "EquipmentPanel": {
+          "inset": [472, 112],
+          "size": [300, 224]
+        },
+        "ItemDetailPanel": {
+          "inset": [472, 344],
+          "size": [300, 188]
+        }
+      }
+    }
+  ],
+  "controllers": [
+    {
+      "name": "category",
+      "pages": ["all", "weapon", "armor", "consumable"],
+      "defaultPage": "all",
+      "gears": [
+        { "target": "tabAll", "property": "borderWidth", "values": { "all": 2.5, "weapon": 1, "armor": 1, "consumable": 1 } },
+        { "target": "tabWeapon", "property": "borderWidth", "values": { "all": 1, "weapon": 2.5, "armor": 1, "consumable": 1 } },
+        { "target": "tabArmor", "property": "borderWidth", "values": { "all": 1, "weapon": 1, "armor": 2.5, "consumable": 1 } },
+        { "target": "tabConsumable", "property": "borderWidth", "values": { "all": 1, "weapon": 1, "armor": 1, "consumable": 2.5 } }
+      ]
+    }
+  ],
+  "animations": {
+    "modalPop": {
+      "duration": 0.25,
+      "interrupt": "reset",
+      "onComplete": "anim.modalDone",
+      "tracks": [
+        {
+          "trackId": "modal-op",
+          "target": "ConfirmDialog",
+          "property": "opacity",
+          "easing": "easeOutCubic",
+          "keyframes": [
+            { "time": 0, "value": 0 },
+            { "time": 0.12, "value": 0.85, "easing": "easeOutQuad" },
+            { "time": 0.25, "value": 1, "easing": "easeOutCubic" }
+          ]
+        },
+        {
+          "trackId": "modal-scale",
+          "target": "ConfirmDialog",
+          "property": "scale",
+          "easing": "easeOutBack",
+          "keyframes": [
+            { "time": 0, "value": 0.9 },
+            { "time": 0.25, "value": 1, "easing": "easeOutBack" }
+          ]
+        }
+      ]
+    }
+  },
+  "transitions": [
+    {
+      "name": "confirmOpen",
+      "trigger": "overlay",
+      "source": "ConfirmDialog",
+      "from": "closed",
+      "to": "open",
+      "animation": "modalPop",
+      "interrupt": "reset",
+      "resetOnReopen": true
+    }
+  ],
+  "root": {
+    "id": "InventoryScreen",
+    "type": "Panel",
+    "props": {
+      "anchor": "stretch",
+      "backgroundColor": "$token:Panel.Backdrop"
+    },
+    "children": [
+      {
+        "id": "CurrencyBar",
+        "type": "Panel",
+        "props": {
+          "anchor": "stretchTop",
+          "inset": [16, 12, 16, 0],
+          "size": [0, 48],
+          "backgroundColor": "$token:Panel.Surface",
+          "borderColor": "$token:Panel.Border",
+          "borderWidth": 1
+        },
+        "children": [
+          {
+            "id": "screenTitle",
+            "type": "Text",
+            "props": {
+              "anchor": "centerLeft",
+              "inset": [14, 0],
+              "size": [420, 28],
+              "textKey": "rpg.title",
+              "fontSize": "$token:Text.Title",
+              "color": "$token:Text.Primary"
+            }
+          },
+          {
+            "id": "goldLabel",
+            "type": "Text",
+            "props": {
+              "anchor": "centerRight",
+              "inset": [180, 0],
+              "size": [150, 24],
+              "text": "Gold: 12,500",
+              "fontSize": "$token:Text.Body",
+              "color": "$token:Accent.Gold"
+            },
+            "bindings": { "text": "currency.goldText" }
+          },
+          {
+            "id": "gemsLabel",
+            "type": "Text",
+            "props": {
+              "anchor": "centerRight",
+              "inset": [16, 0],
+              "size": [140, 24],
+              "text": "Gems: 240",
+              "fontSize": "$token:Text.Body",
+              "color": "$token:Accent.Cyan"
+            },
+            "bindings": { "text": "currency.gemsText" }
+          }
+        ]
+      },
+      {
+        "id": "CategoryTabs",
+        "type": "Stack",
+        "props": {
+          "anchor": "topLeft",
+          "inset": [16, 68],
+          "size": [640, 36],
+          "direction": "horizontal",
+          "gap": 8
+        },
+        "children": [
+          {
+            "id": "tabAll",
+            "type": "Button",
+            "props": {
+              "size": [110, 34],
+              "labelKey": "rpg.tab.all",
+              "backgroundColor": "$token:Button.Normal",
+              "borderColor": "$token:Accent.Cyan",
+              "borderWidth": 2.5,
+              "navDown": "InventoryGrid"
+            },
+            "events": { "click": { "action": "category.all" } }
+          },
+          {
+            "id": "tabWeapon",
+            "type": "Button",
+            "props": {
+              "size": [120, 34],
+              "labelKey": "rpg.tab.weapon",
+              "backgroundColor": "$token:Button.Normal",
+              "borderColor": "$token:Panel.Border",
+              "borderWidth": 1,
+              "navDown": "InventoryGrid"
+            },
+            "events": { "click": { "action": "category.weapon" } }
+          },
+          {
+            "id": "tabArmor",
+            "type": "Button",
+            "props": {
+              "size": [120, 34],
+              "labelKey": "rpg.tab.armor",
+              "backgroundColor": "$token:Button.Normal",
+              "borderColor": "$token:Panel.Border",
+              "borderWidth": 1,
+              "navDown": "InventoryGrid"
+            },
+            "events": { "click": { "action": "category.armor" } }
+          },
+          {
+            "id": "tabConsumable",
+            "type": "Button",
+            "props": {
+              "size": [136, 34],
+              "labelKey": "rpg.tab.consumable",
+              "backgroundColor": "$token:Button.Normal",
+              "borderColor": "$token:Panel.Border",
+              "borderWidth": 1,
+              "navDown": "InventoryGrid"
+            },
+            "events": { "click": { "action": "category.consumable" } }
+          },
+          {
+            "id": "bagSummaryLabel",
+            "type": "Text",
+            "props": {
+              "size": [120, 34],
+              "text": "Bag 0 / 1000",
+              "fontSize": "$token:Text.Small",
+              "color": "$token:Text.Muted"
+            },
+            "bindings": { "text": "inventory.summaryText" }
+          }
+        ]
+      },
+      {
+        "id": "InventoryGrid",
+        "type": "Grid",
+        "props": {
+          "anchor": "topLeft",
+          "inset": [16, 112],
+          "size": [640, 520],
+          "columns": 4,
+          "autoColumns": true,
+          "minCellWidth": 146,
+          "maxColumns": 6,
+          "cellSize": [148, 72],
+          "columnGap": 8,
+          "rowGap": 8,
+          "padding": [8, 8, 8, 8],
+          "dataSource": "inventory.items",
+          "selectionMode": "multiple",
+          "draggable": true,
+          "dragPayloadType": "item",
+          "dragThreshold": 8,
+          "dragPreviewNode": "DragPreview",
+          "touchScrollArbitration": "auto",
+          "navUp": "tabAll",
+          "navRight": "equipWeaponSlot/frame",
+          "backgroundColor": "$token:Panel.Surface",
+          "borderColor": "$token:Panel.Border",
+          "borderWidth": 1
+        },
+        "events": {
+          "select": { "action": "inventory.select" },
+          "dragStart": { "action": "inventory.dragStart" },
+          "dragCancel": { "action": "inventory.dragCancel" }
+        }
+      },
+      {
+        "id": "EquipmentPanel",
+        "type": "Panel",
+        "props": {
+          "anchor": "topLeft",
+          "inset": [672, 112],
+          "size": [264, 286],
+          "backgroundColor": "$token:Panel.Surface",
+          "borderColor": "$token:Panel.Border",
+          "borderWidth": 1
+        },
+        "children": [
+          {
+            "id": "equipHeading",
+            "type": "Text",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [12, 10],
+              "size": [220, 22],
+              "textKey": "rpg.equip.heading",
+              "fontSize": "$token:Text.Body",
+              "color": "$token:Accent.Gold"
+            }
+          },
+          {
+            "id": "equipSlotList",
+            "type": "Stack",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [16, 40],
+              "size": [232, 236],
+              "direction": "vertical",
+              "gap": 8
+            },
+            "children": [
+              {
+                "id": "equipWeaponSlot",
+                "component": "ItemSlot@1.0.0",
+                "props": {
+                  "slotKind": "equipment",
+                  "slotLabel": "Weapon: Empty",
+                  "badgeText": "EQP",
+                  "slotState": "empty"
+                },
+                "overrides": {
+                  "frame": {
+                    "dropAcceptTypes": ["item", "weapon"],
+                    "navLeft": "InventoryGrid",
+                    "navDown": "equipArmorSlot/frame"
+                  }
+                },
+                "bindings": {
+                  "title.text": "equip.weapon.label",
+                  "controller.slotState": "equip.weapon.state"
+                },
+                "events": {
+                  "frame.drop": { "action": "equipment.dropWeapon" },
+                  "frame.click": { "action": "equipment.selectWeapon" }
+                }
+              },
+              {
+                "id": "equipArmorSlot",
+                "component": "ItemSlot@1.0.0",
+                "props": {
+                  "slotKind": "equipment",
+                  "slotLabel": "Armor: Empty",
+                  "badgeText": "EQP",
+                  "slotState": "empty"
+                },
+                "overrides": {
+                  "frame": {
+                    "dropAcceptTypes": ["item", "armor"],
+                    "navLeft": "InventoryGrid",
+                    "navUp": "equipWeaponSlot/frame",
+                    "navDown": "equipAccessorySlot/frame"
+                  }
+                },
+                "bindings": {
+                  "title.text": "equip.armor.label",
+                  "controller.slotState": "equip.armor.state"
+                },
+                "events": {
+                  "frame.drop": { "action": "equipment.dropArmor" },
+                  "frame.click": { "action": "equipment.selectArmor" }
+                }
+              },
+              {
+                "id": "equipAccessorySlot",
+                "component": "ItemSlot@1.0.0",
+                "props": {
+                  "slotKind": "equipment",
+                  "slotLabel": "Accessory: Empty",
+                  "badgeText": "EQP",
+                  "slotState": "empty"
+                },
+                "overrides": {
+                  "frame": {
+                    "dropAcceptTypes": ["item", "accessory"],
+                    "navLeft": "InventoryGrid",
+                    "navUp": "equipArmorSlot/frame"
+                  }
+                },
+                "bindings": {
+                  "title.text": "equip.accessory.label",
+                  "controller.slotState": "equip.accessory.state"
+                },
+                "events": {
+                  "frame.drop": { "action": "equipment.dropAccessory" },
+                  "frame.click": { "action": "equipment.selectAccessory" }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "ItemDetailPanel",
+        "type": "Panel",
+        "props": {
+          "anchor": "topLeft",
+          "inset": [952, 112],
+          "size": [312, 520],
+          "backgroundColor": "$token:Panel.Surface",
+          "borderColor": "$token:Panel.Border",
+          "borderWidth": 1
+        },
+        "children": [
+          {
+            "id": "detailHeading",
+            "type": "Text",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [14, 12],
+              "size": [284, 22],
+              "textKey": "rpg.detail.heading",
+              "fontSize": "$token:Text.Body",
+              "color": "$token:Accent.Cyan"
+            }
+          },
+          {
+            "id": "detailTitle",
+            "type": "Text",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [14, 42],
+              "size": [284, 54],
+              "text": "Select an item",
+              "fontSize": 16,
+              "wrap": "word",
+              "color": "$token:Text.Primary"
+            },
+            "bindings": { "text": "detail.title" }
+          },
+          {
+            "id": "detailStats",
+            "type": "Text",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [14, 104],
+              "size": [284, 34],
+              "text": "ATK +0 | DEF +0",
+              "fontSize": "$token:Text.Body",
+              "wrap": "word",
+              "color": "$token:Accent.Gold"
+            },
+            "bindings": { "text": "detail.stats" }
+          },
+          {
+            "id": "detailDescription",
+            "type": "Text",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [14, 148],
+              "size": [284, 160],
+              "text": "Inspect items in the bag to compare stats.",
+              "fontSize": "$token:Text.Small",
+              "wrap": "word",
+              "color": "$token:Text.Muted"
+            },
+            "bindings": { "text": "detail.description" }
+          },
+          {
+            "id": "detailActionBtn",
+            "type": "Button",
+            "props": {
+              "anchor": "bottomLeft",
+              "inset": [14, 16],
+              "size": [284, 42],
+              "labelKey": "rpg.detail.action",
+              "backgroundColor": "$token:Button.Normal",
+              "hoverColor": "$token:Button.Hover",
+              "pressedColor": "$token:Button.Pressed",
+              "navLeft": "equipWeaponSlot/frame"
+            },
+            "bindings": { "disabled": "detail.actionDisabled" },
+            "events": { "click": { "action": "detail.equipOrUse" } }
+          }
+        ]
+      },
+      {
+        "id": "statusFooter",
+        "type": "Text",
+        "props": {
+          "anchor": "bottomLeft",
+          "inset": [16, 14],
+          "size": [640, 24],
+          "text": "Ready",
+          "fontSize": "$token:Text.Small",
+          "color": "$token:Text.Muted"
+        },
+        "bindings": { "text": "status.feedback" }
+      },
+      {
+        "id": "ItemTooltip",
+        "type": "Tooltip",
+        "props": {
+          "anchorTarget": "InventoryGrid",
+          "placement": "top",
+          "size": [280, 44],
+          "open": false,
+          "text": ""
+        },
+        "bindings": { "text": "tooltip.text" }
+      },
+      {
+        "id": "DragPreview",
+        "type": "Panel",
+        "props": {
+          "anchor": "topLeft",
+          "inset": [0, 0],
+          "size": [68, 68],
+          "visible": false,
+          "interactable": false,
+          "focusable": false,
+          "backgroundColor": [0.18, 0.42, 0.68, 0.82],
+          "borderColor": [0.24, 0.74, 0.98, 1],
+          "borderWidth": 2
+        }
+      },
+      {
+        "id": "ConfirmDialog",
+        "type": "Modal",
+        "props": {
+          "anchor": "center",
+          "size": [440, 200],
+          "titleKey": "rpg.confirm.title",
+          "open": false,
+          "dismissOnEscape": true,
+          "trapFocus": true,
+          "backdropColor": [0.02, 0.03, 0.06, 0.74]
+        },
+        "events": { "cancel": { "action": "confirm.cancel" } },
+        "children": [
+          {
+            "id": "confirmMessage",
+            "type": "Text",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [16, 52],
+              "size": [408, 64],
+              "text": "Replace equipped item?",
+              "fontSize": "$token:Text.Body",
+              "wrap": "word",
+              "color": "$token:Text.Primary"
+            },
+            "bindings": { "text": "confirm.message" }
+          },
+          {
+            "id": "confirmCancelBtn",
+            "type": "Button",
+            "props": {
+              "anchor": "bottomRight",
+              "inset": [148, 16],
+              "size": [116, 38],
+              "labelKey": "rpg.confirm.cancel",
+              "backgroundColor": "$token:Button.Normal",
+              "navRight": "confirmOkBtn"
+            },
+            "events": { "click": { "action": "confirm.cancel" } }
+          },
+          {
+            "id": "confirmOkBtn",
+            "type": "Button",
+            "props": {
+              "anchor": "bottomRight",
+              "inset": [16, 16],
+              "size": [120, 38],
+              "labelKey": "rpg.confirm.ok",
+              "backgroundColor": [0.22, 0.56, 0.36, 0.98],
+              "navLeft": "confirmCancelBtn"
+            },
+            "events": { "click": { "action": "confirm.accept" } }
+          }
+        ]
+      }
+    ]
+  }
+}
