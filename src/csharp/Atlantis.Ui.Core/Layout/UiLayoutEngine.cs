@@ -82,6 +82,8 @@ public sealed class UiRuntimeNode
     public bool? RuntimeDisabledOverride { get; internal set; }
     public UiPropValue? RuntimeColorOverride { get; internal set; }
     public UiPropValue? RuntimeBackgroundColorOverride { get; internal set; }
+    public UiPropValue? RuntimeBorderColorOverride { get; internal set; }
+    public float? RuntimeBorderWidthOverride { get; internal set; }
 
     // M8.1 control state: Dropdown popup, InputField IME composition, and List/Grid business-key selection (Spec 0255 R2/R3).
     public bool IsDropdownOpen { get; internal set; }

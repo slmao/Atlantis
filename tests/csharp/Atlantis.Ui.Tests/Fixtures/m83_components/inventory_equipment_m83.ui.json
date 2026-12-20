@@ -1,0 +1,137 @@
+{
+  "schema": "atlantis.ui/1",
+  "id": "inventory-equipment-m83",
+  "canvas": {
+    "reference": [1280, 720],
+    "fit": "contain",
+    "respectSafeArea": true
+  },
+  "root": {
+    "id": "root",
+    "type": "Panel",
+    "props": {
+      "anchor": "stretch",
+      "backgroundColor": [0.06, 0.07, 0.1, 0.95]
+    },
+    "children": [
+      {
+        "id": "inventoryBar",
+        "type": "Stack",
+        "props": {
+          "anchor": "topLeft",
+          "inset": [32, 32],
+          "size": [520, 140],
+          "direction": "horizontal",
+          "gap": 16,
+          "padding": [16, 20, 16, 20],
+          "backgroundColor": [0.1, 0.12, 0.16, 0.96]
+        },
+        "children": [
+          {
+            "id": "invSlot0",
+            "component": "ItemSlot@1.0.0",
+            "props": {
+              "slotKind": "inventory",
+              "slotLabel": "Iron Sword",
+              "slotState": "selected"
+            },
+            "overrides": {
+              "badge": {
+                "color": [0.38, 0.85, 1, 1]
+              },
+              "title": {
+                "color": [0.95, 0.98, 1, 1]
+              }
+            },
+            "slots": {
+              "overlay": [
+                {
+                  "id": "invSlot0Qty",
+                  "type": "Text",
+                  "props": {
+                    "anchor": "bottomRight",
+                    "inset": [6, 6],
+                    "size": [48, 18],
+                    "text": "x3",
+                    "fontSize": 12
+                  }
+                }
+              ]
+            },
+            "bindings": {
+              "controller.slotState": "bag.slot0State"
+            },
+            "events": {
+              "frame.click": { "action": "slot.activate" }
+            }
+          },
+          {
+            "id": "invSlot1",
+            "component": "ItemSlot@1.0.0",
+            "props": {
+              "slotKind": "inventory",
+              "slotLabel": "Broken Shield",
+              "slotState": "disabled"
+            },
+            "bindings": {
+              "controller.slotState": "bag.slot1State"
+            },
+            "events": {
+              "frame.click": { "action": "slot.activate" }
+            }
+          }
+        ]
+      },
+      {
+        "id": "equipmentBar",
+        "type": "Stack",
+        "props": {
+          "anchor": "topLeft",
+          "inset": [32, 200],
+          "size": [520, 140],
+          "direction": "horizontal",
+          "gap": 16,
+          "padding": [16, 20, 16, 20],
+          "backgroundColor": [0.12, 0.11, 0.15, 0.96]
+        },
+        "children": [
+          {
+            "id": "equipWeapon",
+            "component": "ItemSlot@1.0.0",
+            "props": {
+              "slotKind": "equipment",
+              "slotLabel": "Sunblade",
+              "slotState": "equipped"
+            },
+            "overrides": {
+              "frame": {
+                "backgroundColor": [0.18, 0.16, 0.1, 0.96]
+              }
+            },
+            "bindings": {
+              "controller.slotState": "equip.weaponState"
+            },
+            "events": {
+              "frame.click": { "action": "slot.activate" }
+            }
+          },
+          {
+            "id": "equipArmor",
+            "component": "ItemSlot@1.0.0",
+            "props": {
+              "slotKind": "equipment",
+              "slotLabel": "Empty Slot",
+              "slotState": "empty"
+            },
+            "bindings": {
+              "controller.slotState": "equip.armorState"
+            },
+            "events": {
+              "frame.click": { "action": "slot.activate" }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

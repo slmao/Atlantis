@@ -998,6 +998,47 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         catch { }
     }
 
+    // Adds or updates a document state controller via an undoable single-writer authoring transaction (Spec 0259 R2).
+    public UiCommitReceipt SetControllerOperation(UiControllerDefinition controller) =>
+        CommitOperations(new[] { new UiOperation { Op = UiOpKind.SetController, Controller = controller.DeepClone() } }, $"Controller {controller.Name}");
+
+    public UiCommitReceipt RemoveControllerOperation(string controllerName) =>
+        CommitOperations(new[] { new UiOperation { Op = UiOpKind.RemoveController, ControllerName = controllerName } }, $"Remove controller {controllerName}");
+
+    public UiUpgradeReport PreviewComponentUpgrade(string instanceNodeId, string targetSpecifier, string? expectedDigest = null) =>
+        _documentId is null
+            ? new(false, instanceNodeId, "", targetSpecifier, Array.Empty<string>(), new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, "No active UI document.") })
+            : RunSession(s => s.PreviewComponentUpgrade(_documentId, instanceNodeId, targetSpecifier, expectedDigest));
+
+    // Upgrades a component instance as a dedicated undoable transaction separate from template edits (Spec 0259 R3).
+    public UiCommitReceipt UpgradeComponentInstance(string instanceNodeId, string targetSpecifier, string? expectedDigest = null) =>
+        CommitOperations(new[] { new UiOperation { Op = UiOpKind.UpgradeComponent, Target = instanceNodeId, Component = targetSpecifier, Digest = expectedDigest } }, $"Upgrade {instanceNodeId} -> {targetSpecifier}");
+
+    public UiCommitReceipt InsertIntoSlot(string instanceNodeId, string slotName, string widgetType, Dictionary<string, UiPropValue>? props = null) =>
+        CommitOperations(new[] { new UiOperation { Op = UiOpKind.Insert, Parent = instanceNodeId, Slot = slotName, NodeType = widgetType, Ref = "$new", Props = props ?? DefaultInsertProps(widgetType) } }, $"Insert {widgetType} in {instanceNodeId}.{slotName}");
+
+    // Persists a shared component template separately from document instance edits without mutating pinned instances (Spec 0259 R3).
+    public bool SaveComponentTemplate(UiComponentDefinition definition, out string? savedPath, out IReadOnlyList<UiDiagnostic> diagnostics)
+    {
+        savedPath = null;
+        string? baseDir = _loadedCatalogDir ?? (BackingPath is not null ? Path.GetDirectoryName(BackingPath) : null);
+        if (string.IsNullOrEmpty(baseDir))
+        {
+            diagnostics = new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, "Load a project catalog or save the document before saving a component template.") };
+            return false;
+        }
+        definition.Digest = definition.ComputeCanonicalDigest();
+        string compDir = Path.Combine(baseDir, "components");
+        Directory.CreateDirectory(compDir);
+        string safeVer = definition.Version.Replace('.', '_');
+        string fileName = $"{definition.Id}_{safeVer}.ui_component.json";
+        string filePath = Path.Combine(compDir, fileName);
+        File.WriteAllText(filePath, UiComponentResolver.SerializeComponent(definition), new System.Text.UTF8Encoding(false));
+        RegisterCatalogArrayEntry(baseDir, "components", $"components/{fileName}");
+        savedPath = filePath;
+        return LoadProjectCatalog(baseDir, out diagnostics);
+    }
+
     // Adds or updates a document state controller (e.g., saveState with noSave/hasSave) inside the single-writer session (Spec 0254 R4).
     public bool SetControllerDefinition(UiControllerDefinition controller)
     {
@@ -1385,7 +1426,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         _cachedDocument is null ? Array.Empty<UiHierarchyItem>() : UiInspectorProjection.BuildHierarchy(_cachedDocument, _cachedLocks, _diagnostics, _projectCatalog?.Components);
 
     public UiInspectorSnapshot? GetSelectedInspector() =>
-        _cachedDocument is null ? null : UiInspectorProjection.BuildInspector(_cachedDocument, _cachedLocks, _session.Catalog, SelectedNodeId, _projectCatalog?.Components);
+        _cachedDocument is null ? null : UiInspectorProjection.BuildInspector(_cachedDocument, _cachedLocks, _session.Catalog, SelectedNodeId, _projectCatalog?.Components, _previewInstance?.Controllers.ActivePages);
 
     public UiResolvedLayoutInfo? GetSelectedLayoutInfo() =>
         SelectedNodeId is not null && _previewInstance?.FindNode(SelectedNodeId) is { } rn ? rn.LayoutInfo : null;

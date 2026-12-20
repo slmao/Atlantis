@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using Atlantis.Ui.Core.Bindings;
 using Atlantis.Ui.Core.Components;
 using Atlantis.Ui.Core.Layout;
@@ -12,6 +13,8 @@ public static class UiDocumentValidator
 {
     private static readonly HashSet<string> KnownEvents = new(StringComparer.Ordinal)
         { "click", "hover", "focus", "blur", "submit", "change", "select" };
+    private static readonly HashSet<string> KnownControllerProps = new(StringComparer.Ordinal)
+        { "visible", "disabled", "opacity", "color", "textColor", "backgroundColor", "borderColor", "borderWidth", "text", "label" };
 
     public static IReadOnlyList<UiDiagnostic> Validate(
         UiDocument document,
@@ -33,8 +36,9 @@ public static class UiDocumentValidator
                 ValidateComponentTemplateConstraints(def, widgets, diags);
         }
 
-        // 3. Validate bindings/events and static layout conflicts on authoring nodes.
-        ValidateAuthoringBindingsRecursive(document.Root, null, null, widgets, projectCatalog, effectivePorts, diags);
+        // 3. Validate bindings/events, controllers, and static layout conflicts on authoring nodes.
+        ValidateControllers(document.Controllers, document.Root, diags);
+        ValidateAuthoringBindingsRecursive(document.Root, null, null, document, widgets, projectCatalog, effectivePorts, diags);
 
         // 4. Expand components & themes and validate expanded part targets, bindings, events, and parent layout constraints.
         if (projectCatalog is not null)
@@ -86,7 +90,7 @@ public static class UiDocumentValidator
     }
 
     private static void ValidateAuthoringBindingsRecursive(
-        UiNode node, UiNode? parent, UiNode? grandParent, UiWidgetCatalog widgets, UiProjectCatalog? projectCatalog, UiPortCatalog? ports, List<UiDiagnostic> diags)
+        UiNode node, UiNode? parent, UiNode? grandParent, UiDocument document, UiWidgetCatalog widgets, UiProjectCatalog? projectCatalog, UiPortCatalog? ports, List<UiDiagnostic> diags)
     {
         if (node.Component is not null)
         {
@@ -100,6 +104,17 @@ public static class UiDocumentValidator
             {
                 foreach (var b in node.Bindings)
                 {
+                    if (b.Key.StartsWith("controller.", StringComparison.Ordinal) && b.Key.Length > "controller.".Length)
+                    {
+                        string ctrlName = b.Key.Substring("controller.".Length);
+                        bool hasCtrl = document.Controllers.Any(c => string.Equals(c.Name, ctrlName, StringComparison.Ordinal));
+                        if (!hasCtrl && projectCatalog is not null && projectCatalog.Components.TryGet(node.Component.Specifier, out UiComponentDefinition? tplDef) && tplDef is not null)
+                            hasCtrl = tplDef.Controllers.Any(c => string.Equals(c.Name, ctrlName, StringComparison.Ordinal));
+                        if (hasTemplate && !hasCtrl)
+                            diags.Add(UiDiagnostic.Error(UiErrorCode.UnknownProperty, $"Controller '{ctrlName}' not found on '{node.Component.Specifier}' or document.", nodeId: node.Id, property: b.Key));
+                        ValidateBindingPortAndType(node.Id, null, "Panel", b.Key, b.Value, projectCatalog, ports, diags);
+                        continue;
+                    }
                     int dot = b.Key.IndexOf('.');
                     if (dot > 0)
                     {
@@ -155,10 +170,38 @@ public static class UiDocumentValidator
         }
 
         foreach (UiNode child in node.Children)
-            ValidateAuthoringBindingsRecursive(child, node, parent, widgets, projectCatalog, ports, diags);
+            ValidateAuthoringBindingsRecursive(child, node, parent, document, widgets, projectCatalog, ports, diags);
         foreach (var list in node.Slots.Values)
             foreach (UiNode child in list)
-                ValidateAuthoringBindingsRecursive(child, node, parent, widgets, projectCatalog, ports, diags);
+                ValidateAuthoringBindingsRecursive(child, node, parent, document, widgets, projectCatalog, ports, diags);
+    }
+
+    private static void ValidateControllers(IReadOnlyList<Controllers.UiControllerDefinition> controllers, UiNode root, List<UiDiagnostic> diags)
+    {
+        var seenNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var ctrl in controllers)
+        {
+            if (string.IsNullOrWhiteSpace(ctrl.Name))
+                diags.Add(UiDiagnostic.Error(UiErrorCode.InvalidDocument, "Controller name must be non-empty.", property: "controllers"));
+            else if (!seenNames.Add(ctrl.Name))
+                diags.Add(UiDiagnostic.Error(UiErrorCode.DuplicateNodeId, $"Duplicate controller '{ctrl.Name}'.", property: ctrl.Name));
+
+            if (ctrl.Pages.Count == 0)
+                diags.Add(UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"Controller '{ctrl.Name}' must define at least one page.", property: ctrl.Name));
+            else if (!string.IsNullOrEmpty(ctrl.DefaultPage) && !ctrl.Pages.Contains(ctrl.DefaultPage, StringComparer.Ordinal))
+                diags.Add(UiDiagnostic.Error(UiErrorCode.PropertyOutOfRange, $"Controller '{ctrl.Name}' defaultPage '{ctrl.DefaultPage}' is not in pages.", property: ctrl.Name));
+
+            foreach (var gear in ctrl.Gears)
+            {
+                if (!string.IsNullOrEmpty(gear.Property) && !KnownControllerProps.Contains(gear.Property))
+                    diags.Add(UiDiagnostic.Error(UiErrorCode.UnknownProperty, $"Controller '{ctrl.Name}' gear uses unsupported property '{gear.Property}'.", nodeId: gear.Target, property: gear.Property));
+                foreach (string pageKey in gear.PageValues.Keys)
+                {
+                    if (ctrl.Pages.Count > 0 && !ctrl.Pages.Contains(pageKey, StringComparer.Ordinal))
+                        diags.Add(UiDiagnostic.Error(UiErrorCode.PropertyOutOfRange, $"Controller '{ctrl.Name}' gear references unknown page '{pageKey}'.", nodeId: gear.Target, property: gear.Property));
+                }
+            }
+        }
     }
 
     private static void ValidateExpandedTreeRecursive(

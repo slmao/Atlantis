@@ -11,6 +11,7 @@ using Avalonia.Threading;
 using Atlantis.Editor.Model.UiEditor;
 using Atlantis.Ui.Authoring;
 using Atlantis.Ui.Core;
+using Atlantis.Ui.Core.Components;
 
 namespace Atlantis.Editor.UiEditor;
 
@@ -83,14 +84,33 @@ public sealed class UiInspectorPanel : Border
 
         _content.Children.Add(BuildHeroCard(snap));
 
-        var layoutFields = snap.Properties.Where(static f => LayoutProps.Contains(f.Name)).ToList();
-        if (layoutFields.Count > 0)
-            _content.Children.Add(BuildLayoutCard(snap, layoutFields));
+        if (snap.IsComponentInstance)
+        {
+            if (snap.Properties.Count > 0)
+                _content.Children.Add(BuildComponentParamsCard(snap));
+            if (snap.Slots is { Count: > 0 })
+                _content.Children.Add(BuildSlotsCard(snap));
+            if (snap.PartOverrides is { Count: > 0 })
+                _content.Children.Add(BuildPartOverridesCard(snap));
+            if (snap.Controllers is { Count: > 0 })
+                _content.Children.Add(BuildControllersCard(snap));
+            if (snap.UpgradePreviews is { Count: > 0 } || snap.ComponentDigest is not null)
+                _content.Children.Add(BuildUpgradeCard(snap));
+        }
+        else
+        {
+            var layoutFields = snap.Properties.Where(static f => LayoutProps.Contains(f.Name)).ToList();
+            if (layoutFields.Count > 0)
+                _content.Children.Add(BuildLayoutCard(snap, layoutFields));
 
-        var appearFields = snap.Properties.Where(static f => AppearanceProps.Contains(f.Name)).ToList();
-        var otherFields = snap.Properties.Where(static f => !LayoutProps.Contains(f.Name) && !AppearanceProps.Contains(f.Name)).ToList();
-        if (appearFields.Count > 0 || otherFields.Count > 0)
-            _content.Children.Add(BuildAppearanceCard(snap, appearFields, otherFields));
+            var appearFields = snap.Properties.Where(static f => AppearanceProps.Contains(f.Name)).ToList();
+            var otherFields = snap.Properties.Where(static f => !LayoutProps.Contains(f.Name) && !AppearanceProps.Contains(f.Name)).ToList();
+            if (appearFields.Count > 0 || otherFields.Count > 0)
+                _content.Children.Add(BuildAppearanceCard(snap, appearFields, otherFields));
+
+            if (snap.Controllers is { Count: > 0 })
+                _content.Children.Add(BuildControllersCard(snap));
+        }
 
         _content.Children.Add(BuildBindingsEventsCard(snap));
     }
@@ -343,6 +363,190 @@ public sealed class UiInspectorPanel : Border
         body.Children.Add(BuildAddPairRow("Action", "click", "actionId", (k, v) => _workspace.SetAction(snap.NodeId, k, v)));
 
         return UiEditorTheme.CreateCard("BINDINGS & EVENTS", $"{snap.Bindings.Count}B · {snap.Events.Count}E", UiEditorTheme.Subtle, body);
+    }
+
+    private Border BuildComponentParamsCard(UiInspectorSnapshot snap)
+    {
+        var body = new StackPanel { Spacing = 7 };
+        foreach (UiInspectorFieldRow field in snap.Properties) body.Children.Add(BuildPropertyRow(snap.NodeId, field));
+        return UiEditorTheme.CreateCard("COMPONENT PARAMETERS", $"{snap.Properties.Count} param", UiEditorTheme.ComponentText, body);
+    }
+
+    private Border BuildSlotsCard(UiInspectorSnapshot snap)
+    {
+        var body = new StackPanel { Spacing = 6 };
+        foreach (UiInspectorSlotInfo sl in snap.Slots!)
+        {
+            string cap = sl.MaxCount == int.MaxValue ? "∞" : sl.MaxCount.ToString(CultureInfo.InvariantCulture);
+            string slotName = sl.Name;
+            string insertType = sl.AllowedTypes is { Count: > 0 } ? sl.AllowedTypes[0] : "Text";
+            var row = new DockPanel();
+            var addBtn = new Button
+            {
+                Content = $"+ {insertType}",
+                Height = 22,
+                MinHeight = 22,
+                Padding = new Thickness(7, 0),
+                FontSize = 10.5,
+                IsEnabled = sl.ChildIds.Count < sl.MaxCount,
+                Background = UiEditorTheme.RaisedBg,
+                BorderBrush = UiEditorTheme.LineStrong,
+                CornerRadius = new CornerRadius(4),
+            };
+            addBtn.Click += (_, _) => _workspace.InsertIntoSlot(snap.NodeId, slotName, insertType);
+            DockPanel.SetDock(addBtn, Dock.Right);
+            row.Children.Add(addBtn);
+            row.Children.Add(new TextBlock
+            {
+                Text = $"{sl.Name} ({sl.ChildIds.Count}/{cap})" + (sl.ChildIds.Count > 0 ? $" · {string.Join(", ", sl.ChildIds)}" : ""),
+                FontSize = 11,
+                FontFamily = UiEditorTheme.MonoFont,
+                Foreground = UiEditorTheme.Ink,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            body.Children.Add(row);
+        }
+        return UiEditorTheme.CreateCard("SLOTS", $"{snap.Slots.Count}", UiEditorTheme.CyanText, body);
+    }
+
+    private Border BuildPartOverridesCard(UiInspectorSnapshot snap)
+    {
+        var body = new StackPanel { Spacing = 5 };
+        foreach (UiInspectorPartOverrideInfo ov in snap.PartOverrides!)
+        {
+            string partId = ov.PartId;
+            string prop = ov.Property;
+            var row = new DockPanel();
+            var reset = new Button
+            {
+                Content = "↺",
+                Width = 22,
+                Height = 22,
+                MinHeight = 22,
+                Padding = new Thickness(0),
+                FontSize = 11,
+                Background = UiEditorTheme.RaisedBg,
+                BorderBrush = UiEditorTheme.LineStrong,
+                CornerRadius = new CornerRadius(4),
+            };
+            ToolTip.SetTip(reset, $"Reset {partId}.{prop} override");
+            reset.Click += (_, _) => _workspace.ResetProperty(snap.NodeId, prop, partId);
+            DockPanel.SetDock(reset, Dock.Right);
+            row.Children.Add(reset);
+            row.Children.Add(new TextBlock
+            {
+                Text = $"{partId}.{prop} = {FormatValue(ov.Value)}",
+                FontSize = 11,
+                FontFamily = UiEditorTheme.MonoFont,
+                Foreground = UiEditorTheme.AccentLight,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            body.Children.Add(row);
+        }
+        return UiEditorTheme.CreateCard("INSTANCE OVERRIDES", $"{snap.PartOverrides.Count}", UiEditorTheme.AccentLight, body);
+    }
+
+    private Border BuildControllersCard(UiInspectorSnapshot snap)
+    {
+        var body = new StackPanel { Spacing = 7 };
+        foreach (UiInspectorControllerInfo ctrl in snap.Controllers!)
+        {
+            string fullName = ctrl.FullName;
+            body.Children.Add(new TextBlock
+            {
+                Text = $"{ctrl.DisplayName} ({ctrl.GearCount} gears)",
+                FontSize = 11,
+                FontFamily = UiEditorTheme.MonoFont,
+                Foreground = UiEditorTheme.Subtle,
+            });
+            var pills = new WrapPanel { Orientation = Orientation.Horizontal };
+            foreach (string page in ctrl.Pages)
+            {
+                string pg = page;
+                bool active = string.Equals(pg, ctrl.ActivePage, StringComparison.Ordinal);
+                var btn = new Button
+                {
+                    Content = pg,
+                    Height = 23,
+                    MinHeight = 23,
+                    Margin = new Thickness(0, 0, 4, 4),
+                    Padding = new Thickness(8, 0),
+                    FontSize = 10.5,
+                    Background = active ? UiEditorTheme.Primary : UiEditorTheme.TitleBarBg,
+                    BorderBrush = active ? UiEditorTheme.AccentLight : UiEditorTheme.LineStrong,
+                    Foreground = active ? Brushes.White : UiEditorTheme.Ink,
+                    CornerRadius = new CornerRadius(5),
+                };
+                btn.Click += (_, _) => _workspace.SetPreviewControllerPage(fullName, pg);
+                pills.Children.Add(btn);
+            }
+            body.Children.Add(pills);
+        }
+        return UiEditorTheme.CreateCard("STATE CONTROLLERS", $"{snap.Controllers.Count}", UiEditorTheme.SuccessText, body);
+    }
+
+    private Border BuildUpgradeCard(UiInspectorSnapshot snap)
+    {
+        var body = new StackPanel { Spacing = 6 };
+        string shortDig = snap.ComponentDigest is { Length: > 16 } ? snap.ComponentDigest.Substring(0, 16) + "…" : (snap.ComponentDigest ?? "unpinned");
+        body.Children.Add(new TextBlock
+        {
+            Text = $"Pinned: {snap.ComponentSpecifier} ({shortDig})",
+            FontSize = 10.5,
+            FontFamily = UiEditorTheme.MonoFont,
+            Foreground = UiEditorTheme.Subtle,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        if (snap.UpgradePreviews is not null)
+        {
+            foreach (UiUpgradeReport rep in snap.UpgradePreviews)
+            {
+                string targetSpec = rep.ToSpecifier;
+                var box = new StackPanel { Spacing = 4 };
+                string statusText = rep.CanUpgrade
+                    ? $"Safe -> {rep.ToSpecifier} (preserves {rep.PreservedOverrides.Count} override(s), {rep.PreservedParameters?.Count ?? 0} param(s))"
+                    : $"Breaking -> {rep.ToSpecifier} ({rep.Conflicts.Count} conflict(s); keeps {rep.FromSpecifier})";
+                box.Children.Add(new TextBlock
+                {
+                    Text = statusText,
+                    FontSize = 10.5,
+                    Foreground = rep.CanUpgrade ? UiEditorTheme.SuccessText : UiEditorTheme.ErrorText,
+                    TextWrapping = TextWrapping.Wrap,
+                });
+                foreach (UiDiagnostic c in rep.Conflicts)
+                    box.Children.Add(new TextBlock { Text = $"• {c.Code}: {c.Message}", FontSize = 10, Foreground = UiEditorTheme.ErrorText, TextWrapping = TextWrapping.Wrap });
+                if (rep.CanUpgrade)
+                {
+                    var upBtn = new Button
+                    {
+                        Content = $"Upgrade -> {targetSpec}",
+                        Height = 24,
+                        MinHeight = 24,
+                        Padding = new Thickness(8, 0),
+                        FontSize = 10.5,
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        Background = UiEditorTheme.SuccessSoft,
+                        BorderBrush = UiEditorTheme.SuccessBorder,
+                        Foreground = UiEditorTheme.SuccessText,
+                        CornerRadius = new CornerRadius(5),
+                    };
+                    upBtn.Click += (_, _) => _workspace.UpgradeComponentInstance(snap.NodeId, targetSpec, rep.ToDigest);
+                    box.Children.Add(upBtn);
+                }
+                body.Children.Add(new Border
+                {
+                    Background = UiEditorTheme.InsetBg,
+                    BorderBrush = rep.CanUpgrade ? UiEditorTheme.SuccessBorder : UiEditorTheme.ErrorBorder,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(7, 5),
+                    Child = box,
+                });
+            }
+        }
+        return UiEditorTheme.CreateCard("COMPONENT UPGRADE", snap.ComponentSpecifier ?? "component", UiEditorTheme.ComponentText, body);
     }
 
     private Grid BuildVec2AxisRow(string nodeId, UiInspectorFieldRow field, string tagA, IBrush brushA, string tagB, IBrush brushB)

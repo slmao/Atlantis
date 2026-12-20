@@ -134,7 +134,13 @@ public sealed class UiControllerState
     public string? GetPage(string controllerName) =>
         _activePages.TryGetValue(controllerName, out string? page) ? page : null;
 
-    public bool TrySetPage(string controllerName, string pageName, Func<string, UiRuntimeNode?> findNode, out bool layoutChanged, out bool visualChanged)
+    public bool TrySetPage(
+        string controllerName,
+        string pageName,
+        Func<string, UiRuntimeNode?> findNode,
+        out bool layoutChanged,
+        out bool visualChanged,
+        Action<string, bool>? setDisabled = null)
     {
         layoutChanged = false;
         visualChanged = false;
@@ -144,22 +150,28 @@ public sealed class UiControllerState
             return true;
 
         _activePages[controllerName] = pageName;
-        ApplyDefinition(def, pageName, findNode, ref layoutChanged, ref visualChanged);
+        ApplyDefinition(def, pageName, findNode, ref layoutChanged, ref visualChanged, setDisabled);
         return true;
     }
 
-    public void ApplyAll(Func<string, UiRuntimeNode?> findNode, out bool layoutChanged, out bool visualChanged)
+    public void ApplyAll(Func<string, UiRuntimeNode?> findNode, out bool layoutChanged, out bool visualChanged, Action<string, bool>? setDisabled = null)
     {
         layoutChanged = false;
         visualChanged = false;
         foreach (var kv in _defs)
         {
             if (_activePages.TryGetValue(kv.Key, out string? page))
-                ApplyDefinition(kv.Value, page, findNode, ref layoutChanged, ref visualChanged);
+                ApplyDefinition(kv.Value, page, findNode, ref layoutChanged, ref visualChanged, setDisabled);
         }
     }
 
-    private static void ApplyDefinition(UiControllerDefinition def, string pageName, Func<string, UiRuntimeNode?> findNode, ref bool layoutChanged, ref bool visualChanged)
+    private static void ApplyDefinition(
+        UiControllerDefinition def,
+        string pageName,
+        Func<string, UiRuntimeNode?> findNode,
+        ref bool layoutChanged,
+        ref bool visualChanged,
+        Action<string, bool>? setDisabled)
     {
         foreach (UiControllerGear g in def.Gears)
         {
@@ -174,13 +186,41 @@ public sealed class UiControllerState
                     break;
                 case "disabled" when val.Kind == UiPropKind.Bool:
                     bool dis = val.AsBool();
-                    if (node.RuntimeDisabledOverride != dis) { node.RuntimeDisabledOverride = dis; visualChanged = true; }
+                    if (setDisabled is not null)
+                    {
+                        if (node.RuntimeDisabledOverride != dis) { setDisabled(node.Id, dis); visualChanged = true; }
+                    }
+                    else if (node.RuntimeDisabledOverride != dis)
+                    {
+                        node.RuntimeDisabledOverride = dis;
+                        node.IsDisabled = dis;
+                        visualChanged = true;
+                    }
+                    break;
+                case "opacity" when val.Kind is UiPropKind.Double or UiPropKind.Int:
+                    float op = Math.Clamp((float)val.AsDouble(), 0f, 1f);
+                    if (!node.RuntimeOpacityOverride.HasValue || MathF.Abs(node.RuntimeOpacityOverride.Value - op) > 1e-4f)
+                    {
+                        node.RuntimeOpacityOverride = op;
+                        visualChanged = true;
+                    }
                     break;
                 case "color" or "textColor" when val.Kind == UiPropKind.Vec4:
                     if (!val.Equals(node.RuntimeColorOverride)) { node.RuntimeColorOverride = val; visualChanged = true; }
                     break;
                 case "backgroundColor" when val.Kind == UiPropKind.Vec4:
                     if (!val.Equals(node.RuntimeBackgroundColorOverride)) { node.RuntimeBackgroundColorOverride = val; visualChanged = true; }
+                    break;
+                case "borderColor" when val.Kind == UiPropKind.Vec4:
+                    if (!val.Equals(node.RuntimeBorderColorOverride)) { node.RuntimeBorderColorOverride = val; visualChanged = true; }
+                    break;
+                case "borderWidth" when val.Kind is UiPropKind.Double or UiPropKind.Int:
+                    float bw = MathF.Max(0f, (float)val.AsDouble());
+                    if (!node.RuntimeBorderWidthOverride.HasValue || MathF.Abs(node.RuntimeBorderWidthOverride.Value - bw) > 1e-4f)
+                    {
+                        node.RuntimeBorderWidthOverride = bw;
+                        visualChanged = true;
+                    }
                     break;
                 case "text" or "label" when val.Kind == UiPropKind.String:
                     string txt = val.AsString();

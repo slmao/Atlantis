@@ -41,6 +41,7 @@ internal static class UiMcpTests
             await TestM72LiveAuthDescribeOcclusionAndRepair(hostDll, repoRoot, Check);
             await TestM81WidgetsDescribeCreateAndHandoff(hostDll, Check);
             await TestM82ResponsiveLayoutConstraintsAndHandoff(hostDll, Check);
+            await TestM83ComponentsControllersAndUpgradeHandoff(hostDll, repoRoot, Check);
             Console.WriteLine($"UI MCP: {passed} checks passed, 0 failed");
             return 0;
         }
@@ -667,6 +668,93 @@ internal static class UiMcpTests
             rt.UpdateLayout();
             int cWide = rt.GetVirtualCollection(gridId)!.Columns;
             check(cNarrow < cWide && cWide <= 8, $"M8.2: reopened handoff virtual Grid reflows cleanly ({cNarrow} -> {cWide} cols)");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { }
+        }
+    }
+
+    // Spec 0259 (UI-M8.3): AI inspects ItemSlot component schema/digests/upgrades, authors Inventory/Equipment + controller, previews/applies safe v1->v2 upgrade, rejects breaking v2->v3, hands off to human.
+    private static async Task TestM83ComponentsControllersAndUpgradeHandoff(string hostDll, string repoRoot, Action<bool, string> check)
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_mcp_m83_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(tmpDir, "components"));
+        try
+        {
+            string srcM83 = Path.Combine(repoRoot, "tests", "csharp", "Atlantis.Ui.Tests", "Fixtures", "m83_components");
+            File.Copy(Path.Combine(srcM83, "ui_catalog.json"), Path.Combine(tmpDir, "ui_catalog.json"));
+            string docPath = Path.Combine(tmpDir, "inventory_equipment_m83.ui.json");
+            File.Copy(Path.Combine(srcM83, "inventory_equipment_m83.ui.json"), docPath);
+            foreach (string cf in Directory.GetFiles(Path.Combine(srcM83, "components"), "*.ui_component.json"))
+                File.Copy(cf, Path.Combine(tmpDir, "components", Path.GetFileName(cf)));
+
+            var (cat, _) = UiProjectCatalog.LoadFromDirectory(tmpDir);
+            var session = new UiAuthoringSession(policy: new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: true));
+            session.AttachProjectCatalog(cat!);
+            session.OpenFile(docPath);
+
+            string sessionFile = Path.Combine(tmpDir, "ui-session.json");
+            using var server = new UiAuthoringServer(session, tmpDir, sessionFile);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await using McpClient client = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
+            {
+                Name = "Atlantis UI MCP M8.3",
+                Command = "dotnet",
+                Arguments = [hostDll, "--ui-session", sessionFile],
+            }), cancellationToken: cts.Token);
+
+            // 1. Closed 9-tool tier preserved; ui.describe exposes ItemSlot version, digest, parameters, controllers & availableUpgrades!
+            var tools = await client.ListToolsAsync(cancellationToken: cts.Token);
+            check(tools.Count == 9, "M8.3: closed 9-tool ui.* MCP surface preserved");
+            JsonElement desc = await CallJson(client, "ui.describe", """{}""", expectError: false, cts.Token);
+            JsonElement slotV1 = desc.GetProperty("componentDetails").GetProperty("ItemSlot@1.0.0");
+            check(slotV1.GetProperty("version").GetString() == "1.0.0" &&
+                  slotV1.GetProperty("digest").GetString()!.StartsWith("sha256:", StringComparison.Ordinal) &&
+                  slotV1.GetProperty("parameters").TryGetProperty("slotState", out _) &&
+                  slotV1.GetProperty("controllers")[0].GetProperty("name").GetString() == "slotState" &&
+                  slotV1.GetProperty("availableUpgrades").GetArrayLength() == 2,
+                "M8.3: ui.describe projects component version, digest, parameters, controllers, and availableUpgrades");
+
+            // 2. Dry-run preview of safe upgrade v1 -> v2 via ui.preview_diff does NOT advance revision!
+            JsonElement prevV2 = await CallJson(client, "ui.preview_diff", """{"document":"inventory-equipment-m83","expectedRevision":1,"operations":[{"op":"upgradeComponent","target":"invSlot0","component":"ItemSlot@2.0.0"}]}""", expectError: false, cts.Token);
+            check(prevV2.GetProperty("ok").GetBoolean() && prevV2.GetProperty("projectedRevision").GetUInt64() == 2 &&
+                  prevV2.GetProperty("diff")[0].GetProperty("kind").GetString() == "upgradeComponent",
+                "M8.3: ui.preview_diff previews safe component upgrade without mutating session");
+
+            // 3. AI commits safe upgrade v1 -> v2 on invSlot0; preserves overrides & slots!
+            JsonElement upV2 = await CallJson(client, "ui.commit", """{"document":"inventory-equipment-m83","expectedRevision":1,"requestId":"m83-up-v2","operations":[{"op":"upgradeComponent","target":"invSlot0","component":"ItemSlot@2.0.0"}]}""", expectError: false, cts.Token);
+            check(upV2.GetProperty("ok").GetBoolean() && upV2.GetProperty("revision").GetUInt64() == 2,
+                "M8.3: AI committed safe ItemSlot@1.0.0 -> 2.0.0 upgrade over MCP");
+
+            // 4. AI attempts breaking upgrade v2 -> v3 -> refused with exact conflict codes/fields and keeps v2!
+            JsonElement badV3 = await CallJson(client, "ui.commit", """{"document":"inventory-equipment-m83","expectedRevision":2,"requestId":"m83-up-v3","operations":[{"op":"upgradeComponent","target":"invSlot0","component":"ItemSlot@3.0.0"}]}""", expectError: true, cts.Token);
+            check(!badV3.GetProperty("ok").GetBoolean() &&
+                  HasDiag(badV3, "UpgradePartRemoved") &&
+                  HasDiag(badV3, "UpgradeSlotRemoved") &&
+                  HasDiag(badV3, "UpgradePropTypeChanged"),
+                "M8.3: breaking upgrade v2->v3 refused over MCP with exact conflict diagnostics");
+
+            // 5. AI adds document controller via undoable setController op & human handoff saves + reopens cleanly!
+            const string ctrlOp = """{"document":"inventory-equipment-m83","expectedRevision":2,"requestId":"m83-ctrl","operations":[{"op":"setController","controller":{"name":"panelMode","pages":["bag","equip"],"defaultPage":"bag","gears":[{"target":"equipmentBar","property":"opacity","values":{"bag":0.6,"equip":1.0}}]}}]}""";
+            JsonElement ctrlRes = await CallJson(client, "ui.commit", ctrlOp, expectError: false, cts.Token);
+            check(ctrlRes.GetProperty("ok").GetBoolean() && ctrlRes.GetProperty("revision").GetUInt64() == 3,
+                "M8.3: AI committed undoable setController op over MCP");
+
+            UiCommitReceipt humanEdit = server.RunExclusive(s => s.Commit(new UiCommitRequest("inventory-equipment-m83", 3, "human-param", new[]
+            {
+                new UiOperation { Op = UiOpKind.SetProperty, Target = "invSlot0", Property = "slotLabel", Value = UiPropValue.FromString("Mythril Sword") },
+            }, UiActorKind.Human, "Human handoff param edit")));
+            check(humanEdit.Ok && humanEdit.Revision == 4, "M8.3: human handoff edited AI-upgraded instance cleanly");
+
+            JsonElement saved = await CallJson(client, "ui.save", """{"document":"inventory-equipment-m83"}""", expectError: false, cts.Token);
+            check(saved.GetProperty("ok").GetBoolean(), "M8.3: handoff document saved atomically");
+            UiDocument reopened = UiDocumentCodec.Parse(File.ReadAllText(docPath, Encoding.UTF8)).Document!;
+            check(reopened.Root.FindNode("invSlot0")!.Component!.Specifier == "ItemSlot@2.0.0" &&
+                  reopened.Root.FindNode("invSlot0")!.Props["slotLabel"].AsString() == "Mythril Sword" &&
+                  reopened.Root.FindNode("invSlot0")!.Overrides.ContainsKey("badge") &&
+                  reopened.Controllers.Any(static c => c.Name == "panelMode"),
+                "M8.3: reopened handoff screen preserves v2 upgrade, overrides, human edits, and controller");
         }
         finally
         {

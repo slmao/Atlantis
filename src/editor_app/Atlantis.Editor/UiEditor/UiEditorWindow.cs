@@ -657,7 +657,7 @@ public sealed class UiEditorWindow : Window
                 string cname = c.Name;
                 var row = new DockPanel();
                 var rm = new Button { Content = "Remove", Height = 22, MinHeight = 22, Padding = new Thickness(7, 0), FontSize = 10.5, Background = UiEditorTheme.ErrorSoft, BorderBrush = UiEditorTheme.ErrorBorder, Foreground = UiEditorTheme.ErrorText, CornerRadius = new CornerRadius(4) };
-                rm.Click += (_, _) => { _workspace.RemoveController(cname); RefreshExisting(); };
+                rm.Click += (_, _) => { _workspace.RemoveControllerOperation(cname); RefreshExisting(); };
                 DockPanel.SetDock(rm, Dock.Right);
                 row.Children.Add(rm);
                 row.Children.Add(new TextBlock { Text = $"{c.Name} [{string.Join(", ", c.Pages)}] ({c.Gears.Count} gear(s))", FontSize = 11.5, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.Ink, VerticalAlignment = VerticalAlignment.Center });
@@ -672,7 +672,7 @@ public sealed class UiEditorWindow : Window
         var nameBox = new TextBox { Text = "saveState", PlaceholderText = "Controller name (e.g. saveState)", Background = UiEditorTheme.InsetBg, BorderBrush = UiEditorTheme.Line };
         var pagesBox = new TextBox { Text = "noSave, hasSave", PlaceholderText = "Pages comma-separated", Background = UiEditorTheme.InsetBg, BorderBrush = UiEditorTheme.Line };
         var targetBox = new TextBox { Text = _workspace.SelectedNodeId ?? _workspace.Document.Root.Id, PlaceholderText = "Target node ID", Background = UiEditorTheme.InsetBg, BorderBrush = UiEditorTheme.Line };
-        var propCombo = new ComboBox { ItemsSource = new[] { "disabled", "visible", "text", "label", "opacity" }, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var propCombo = new ComboBox { ItemsSource = new[] { "disabled", "visible", "opacity", "text", "label", "color", "backgroundColor", "borderColor", "borderWidth" }, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
         var valsBox = new TextBox { Text = "noSave=true, hasSave=false", PlaceholderText = "page=value pairs (e.g. noSave=true, hasSave=false)", Background = UiEditorTheme.InsetBg, BorderBrush = UiEditorTheme.Line };
 
         root.Children.Add(new TextBlock { Text = "ADD / UPDATE CONTROLLER", FontSize = 10.5, FontWeight = FontWeight.Bold, Foreground = UiEditorTheme.Muted });
@@ -691,8 +691,12 @@ public sealed class UiEditorWindow : Window
             string cname = (nameBox.Text ?? "").Trim();
             string[] pages = (pagesBox.Text ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (string.IsNullOrEmpty(cname) || pages.Length == 0) return;
-            var def = new UiControllerDefinition { Name = cname, DefaultPage = pages[0] };
+            // Merge into existing controller gears (or create new) and commit via undoable SetController op (Spec 0259 R2).
+            UiControllerDefinition? existing = _workspace.Document?.Controllers.FirstOrDefault(c => string.Equals(c.Name, cname, StringComparison.Ordinal));
+            UiControllerDefinition def = existing is not null ? existing.DeepClone() : new UiControllerDefinition { Name = cname, DefaultPage = pages[0] };
+            def.Pages.Clear();
             def.Pages.AddRange(pages);
+            if (!def.Pages.Contains(def.DefaultPage, StringComparer.Ordinal)) def.DefaultPage = pages[0];
             string target = (targetBox.Text ?? "").Trim();
             string prop = propCombo.SelectedItem as string ?? "visible";
             if (!string.IsNullOrEmpty(target))
@@ -704,15 +708,26 @@ public sealed class UiEditorWindow : Window
                     if (eq <= 0) continue;
                     string page = entry[..eq].Trim();
                     string rawVal = entry[(eq + 1)..].Trim();
-                    gear.PageValues[page] = prop is "visible" or "disabled"
-                        ? UiPropValue.FromBool(bool.TryParse(rawVal, out bool bv) && bv)
-                        : prop == "opacity" && double.TryParse(rawVal, NumberStyles.Float, CultureInfo.InvariantCulture, out double dv)
-                            ? UiPropValue.FromDouble(dv)
-                            : UiPropValue.FromString(rawVal);
+                    if (prop is "visible" or "disabled")
+                        gear.PageValues[page] = UiPropValue.FromBool(bool.TryParse(rawVal, out bool bv) && bv);
+                    else if (prop is "opacity" or "borderWidth" && double.TryParse(rawVal, NumberStyles.Float, CultureInfo.InvariantCulture, out double dv))
+                        gear.PageValues[page] = UiPropValue.FromDouble(dv);
+                    else if (prop is "color" or "backgroundColor" or "borderColor" && rawVal.Split(';', StringSplitOptions.TrimEntries) is { Length: 4 } ch &&
+                             double.TryParse(ch[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double cr) &&
+                             double.TryParse(ch[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double cg) &&
+                             double.TryParse(ch[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double cb) &&
+                             double.TryParse(ch[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double ca))
+                        gear.PageValues[page] = UiPropValue.FromVec4(cr, cg, cb, ca);
+                    else
+                        gear.PageValues[page] = UiPropValue.FromString(rawVal);
                 }
-                if (gear.PageValues.Count > 0) def.Gears.Add(gear);
+                if (gear.PageValues.Count > 0)
+                {
+                    def.Gears.RemoveAll(g => string.Equals(g.Target, target, StringComparison.Ordinal) && string.Equals(g.Property, prop, StringComparison.Ordinal));
+                    def.Gears.Add(gear);
+                }
             }
-            _workspace.SetControllerDefinition(def);
+            _workspace.SetControllerOperation(def);
             RefreshExisting();
         };
         buttons.Children.Add(cancelBtn);

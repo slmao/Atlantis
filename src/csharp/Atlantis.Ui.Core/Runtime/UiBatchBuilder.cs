@@ -186,9 +186,12 @@ public static class UiBatchBuilder
             else if (type == "InputField")
                 EmitInputFieldDecor(node, r, clip, transform, frame, opacity);
 
-            // Border outline (4 edges; focused/selected controls receive clear accent border).
-            float borderW = (float)UiLayoutEngine.GetDouble(node, "borderWidth", 0.0) * MathF.Min(transform.ScaleX, transform.ScaleY);
-            (float cr, float cg, float cb, float ca) = UiLayoutEngine.GetVec4(node, "borderColor");
+            // Border outline (4 edges; supports transient controller overrides and focused/selected accent).
+            float baseBorderW = node.RuntimeBorderWidthOverride ?? (float)UiLayoutEngine.GetDouble(node, "borderWidth", 0.0);
+            float borderW = baseBorderW * MathF.Min(transform.ScaleX, transform.ScaleY);
+            (float cr, float cg, float cb, float ca) = node.RuntimeBorderColorOverride is { } rbc
+                ? ToColor(rbc, 0f, 0f, 0f, 0f)
+                : UiLayoutEngine.GetVec4(node, "borderColor");
             if (node.IsSelected)
             {
                 borderW = MathF.Max(borderW, 2f * MathF.Min(transform.ScaleX, transform.ScaleY));

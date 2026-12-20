@@ -626,6 +626,57 @@ public static partial class Program
                 Check(afterSave1.AsSpan().SequenceEqual(File.ReadAllBytes(m82Copy)) && beforeSave.Length > 0,
                     "ui-0258(M8.2): responsive_inventory round-trips byte-identically");
             }
+
+            // Spec 0259 (UI-M8.3): Editor component params, slots, overrides, 4-state controller switching, safe v1->v2 & breaking v2->v3 upgrade preview/commit.
+            {
+                string srcM83 = Path.Combine(repo, "tests", "csharp", "Atlantis.Ui.Tests", "Fixtures", "m83_components");
+                string m83Dir = Path.Combine(tempDir, "m83_editor_proj");
+                Directory.CreateDirectory(Path.Combine(m83Dir, "components"));
+                File.Copy(Path.Combine(srcM83, "ui_catalog.json"), Path.Combine(m83Dir, "ui_catalog.json"));
+                File.Copy(Path.Combine(srcM83, "inventory_equipment_m83.ui.json"), Path.Combine(m83Dir, "inventory_equipment_m83.ui.json"));
+                foreach (string cf in Directory.GetFiles(Path.Combine(srcM83, "components"), "*.ui_component.json"))
+                    File.Copy(cf, Path.Combine(m83Dir, "components", Path.GetFileName(cf)));
+
+                using var m83Ws = new UiEditorWorkspaceModel();
+                Check(m83Ws.OpenFile(Path.Combine(m83Dir, "inventory_equipment_m83.ui.json"), out _),
+                    "ui-0259(M8.3): Editor opens M8.3 Inventory/Equipment component screen cleanly");
+                m83Ws.SelectNode("invSlot0");
+                UiInspectorSnapshot? invSnap = m83Ws.GetSelectedInspector();
+                Check(invSnap is not null && invSnap.IsComponentInstance &&
+                      invSnap.ComponentSpecifier == "ItemSlot@1.0.0" &&
+                      invSnap.Properties.Count == 4 &&
+                      invSnap.Slots is { Count: 1 } && invSnap.Slots[0].ChildIds.Contains("invSlot0Qty") &&
+                      invSnap.PartOverrides is { Count: 2 } &&
+                      invSnap.Controllers is { Count: 1 } && invSnap.Controllers[0].Pages.Count == 4 &&
+                      invSnap.UpgradePreviews is { Count: 2 },
+                    "ui-0259(M8.3): Inspector projects component params, slots, part overrides, 4-page controller, and v2/v3 upgrade previews");
+
+                // Live controller page switching across all 4 states without copying component!
+                Check(m83Ws.SetPreviewControllerPage("invSlot0/slotState", "disabled") &&
+                      m83Ws.PreviewInstance!.FindNode("invSlot0/frame")!.IsDisabled,
+                    "ui-0259(M8.3): switching invSlot0/slotState -> disabled disables frame interactively");
+                Check(m83Ws.SetPreviewControllerPage("invSlot0/slotState", "equipped") &&
+                      m83Ws.PreviewInstance!.FindNode("invSlot0/badge")!.GetEffectiveText() == "EQP",
+                    "ui-0259(M8.3): switching invSlot0/slotState -> equipped displays EQP badge");
+
+                // Editing single instance parameter leaves sibling equipWeapon & template untouched!
+                Check(m83Ws.SetProperty("invSlot0", "slotLabel", UiPropValue.FromString("Steel Blade")).Ok &&
+                      m83Ws.PreviewInstance!.FindNode("invSlot0/title")!.GetEffectiveText() == "Steel Blade" &&
+                      m83Ws.PreviewInstance!.FindNode("equipWeapon/title")!.GetEffectiveText() == "Sunblade",
+                    "ui-0259(M8.3): editing single instance parameter preserves template and sibling instances");
+
+                // Safe upgrade v1 -> v2 preserves overrides & slots; breaking v2 -> v3 refused keeping v2!
+                Check(m83Ws.UpgradeComponentInstance("invSlot0", "ItemSlot@2.0.0").Ok &&
+                      m83Ws.Document!.Root.FindNode("invSlot0")!.Component!.Specifier == "ItemSlot@2.0.0" &&
+                      m83Ws.Document!.Root.FindNode("invSlot0")!.Overrides.ContainsKey("badge"),
+                    "ui-0259(M8.3): Editor safe upgrade v1->v2 commits separately and preserves overrides");
+                UiCommitReceipt badV3 = m83Ws.UpgradeComponentInstance("invSlot0", "ItemSlot@3.0.0");
+                Check(!badV3.Ok &&
+                      badV3.Diagnostics.Any(d => d.Code == UiErrorCode.UpgradePartRemoved && d.PartId == "badge") &&
+                      badV3.Diagnostics.Any(d => d.Code == UiErrorCode.UpgradeSlotRemoved && d.Slot == "overlay") &&
+                      m83Ws.Document!.Root.FindNode("invSlot0")!.Component!.Specifier == "ItemSlot@2.0.0",
+                    "ui-0259(M8.3): Editor breaking upgrade v2->v3 lists conflicts and keeps ItemSlot@2.0.0");
+            }
         }
         finally
         {

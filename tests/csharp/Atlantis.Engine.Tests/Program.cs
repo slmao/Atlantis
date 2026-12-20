@@ -7127,6 +7127,46 @@ internal static class Program
                     context.Ui.Submit(fWide);
                 }
 
+                // Spec 0259 (UI-M8.3): render multi-state ItemSlot component instances (selected/disabled/equipped/empty gears) on real Vulkan (VVL=0).
+                var (m83Tpl, _) = Atlantis.Ui.Core.Components.UiComponentDefinition.Parse("""
+                {
+                  "schema":"atlantis.ui_component/1","id":"ItemSlot","version":"1.0.0",
+                  "params":{"slotLabel":{"kind":"String","default":"Empty"},"slotState":{"kind":"String","default":"empty"}},
+                  "parts":{"frame":{"widgetType":"Button","exposedProps":["backgroundColor","borderColor","borderWidth"]},"title":{"widgetType":"Text","exposedProps":["text"]}},
+                  "controllers":[{"name":"slotState","pages":["empty","selected","disabled","equipped"],"defaultPage":"empty","gears":[
+                    {"target":"frame","property":"borderColor","values":{"empty":[0.2,0.2,0.3,1],"selected":[0.2,0.7,1,1],"disabled":[0.3,0.3,0.3,0.5],"equipped":[0.95,0.78,0.24,1]}},
+                    {"target":"frame","property":"borderWidth","values":{"empty":1,"selected":3,"disabled":1,"equipped":2.5}},
+                    {"target":"frame","property":"opacity","values":{"empty":0.6,"selected":1,"disabled":0.35,"equipped":1}},
+                    {"target":"frame","property":"disabled","values":{"empty":false,"selected":false,"disabled":true,"equipped":false}}
+                  ]}],
+                  "root":{"id":"slotRoot","type":"Panel","props":{"size":[140,72]},"children":[
+                    {"id":"frame","type":"Button","props":{"anchor":"stretch","backgroundColor":[0.14,0.16,0.22,0.96]}},
+                    {"id":"title","type":"Text","props":{"anchor":"topLeft","inset":[8,8],"size":[124,24],"text":"$param:slotLabel"}}
+                  ]}
+                }
+                """);
+                var m83Cat = new Atlantis.Ui.Core.Bindings.UiProjectCatalog();
+                m83Cat.Components.Register(m83Tpl!);
+                var m83Doc = Atlantis.Ui.Core.UiDocumentCodec.Parse("""
+                {
+                  "schema":"atlantis.ui/1","id":"live-m83",
+                  "canvas":{"reference":[1280,720],"fit":"contain","respectSafeArea":false},
+                  "root":{"id":"root","type":"Stack","props":{"anchor":"topLeft","inset":[24,24],"direction":"horizontal","gap":12},"children":[
+                    {"id":"s0","component":"ItemSlot@1.0.0","props":{"slotLabel":"Sword","slotState":"selected"}},
+                    {"id":"s1","component":"ItemSlot@1.0.0","props":{"slotLabel":"Shield","slotState":"disabled"}},
+                    {"id":"s2","component":"ItemSlot@1.0.0","props":{"slotLabel":"Helm","slotState":"equipped"}}
+                  ]}
+                }
+                """).Document!;
+                using (var m83Ui = new Atlantis.Ui.Core.Runtime.UiInstance(m83Doc, catalog: m83Cat))
+                {
+                    m83Ui.AttachViewport(context.Ui.ViewportWidth, context.Ui.ViewportHeight, context.Ui.SafeArea);
+                    m83Ui.UpdateLayout();
+                    var fM83 = m83Ui.BuildBatches();
+                    Assert(fM83.VertexCount > 0, "M8.3 live Vulkan multi-state ItemSlot frame must emit vertices");
+                    context.Ui.Submit(fM83);
+                }
+
                 context.Ui.Clear();
                 context.Ui.SetSafeAreaOverride(null);
                 Completed = true;
@@ -7374,6 +7414,30 @@ internal static class Program
                 Atlantis.Ui.Core.Runtime.UiBatchBuilder.Build(m82Inst.Root, m82Inst.ViewportTransform, Atlantis.Ui.Core.Runtime.NullUiTextureResolver.Instance, m82Frame);
             long m82Alloc = GC.GetAllocatedBytesForCurrentThread() - beforeM82;
             Assert(m82Alloc == 0, $"Spec 0258 M8.2: 1000 forced batch rebuilds on responsive_inventory.ui.json allocated {m82Alloc} B (expected 0 B).");
+        }
+
+        // 7. Spec 0259 (UI-M8.3): steady-state 0 B/rebuild on inventory_equipment_m83.ui.json with expanded ItemSlot components & active state controllers.
+        string m83Dir = Path.Combine(repo, "tests", "csharp", "Atlantis.Ui.Tests", "Fixtures", "m83_components");
+        if (Directory.Exists(m83Dir))
+        {
+            var (m83Cat, _) = Atlantis.Ui.Core.Bindings.UiProjectCatalog.LoadFromDirectory(m83Dir);
+            var m83Doc = Atlantis.Ui.Core.UiDocumentCodec.Parse(File.ReadAllText(Path.Combine(m83Dir, "inventory_equipment_m83.ui.json"))).Document!;
+            var m83Data = new Atlantis.Ui.Core.Bindings.UiDataContext();
+            m83Data.SetString("bag.slot0State", "selected");
+            m83Data.SetString("bag.slot1State", "disabled");
+            m83Data.SetString("equip.weaponState", "equipped");
+            m83Data.SetString("equip.armorState", "empty");
+            using var m83Inst = new Atlantis.Ui.Core.Runtime.UiInstance(m83Doc, catalog: m83Cat, data: m83Data);
+            m83Inst.AttachViewport(1280, 720);
+            m83Inst.UpdateLayout();
+            var m83Frame = new Atlantis.Ui.Core.Runtime.UiBatchFrame();
+            for (int w = 0; w < 200; ++w)
+                Atlantis.Ui.Core.Runtime.UiBatchBuilder.Build(m83Inst.Root, m83Inst.ViewportTransform, Atlantis.Ui.Core.Runtime.NullUiTextureResolver.Instance, m83Frame);
+            long beforeM83 = GC.GetAllocatedBytesForCurrentThread();
+            for (int rep = 0; rep < 1000; ++rep)
+                Atlantis.Ui.Core.Runtime.UiBatchBuilder.Build(m83Inst.Root, m83Inst.ViewportTransform, Atlantis.Ui.Core.Runtime.NullUiTextureResolver.Instance, m83Frame);
+            long m83Alloc = GC.GetAllocatedBytesForCurrentThread() - beforeM83;
+            Assert(m83Alloc == 0, $"Spec 0259 M8.3: 1000 forced batch rebuilds on inventory_equipment_m83.ui.json allocated {m83Alloc} B (expected 0 B).");
         }
 
         Console.WriteLine("Atlantis.Engine.Tests [ui-m7-runtime]: PASS");
