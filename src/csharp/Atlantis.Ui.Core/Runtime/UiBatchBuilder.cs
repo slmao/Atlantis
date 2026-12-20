@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Atlantis.Ui.Core.Layout;
 using Atlantis.Ui.Core.Text;
 
@@ -130,13 +131,19 @@ public sealed class NullUiTextureResolver : IUiTextureResolver
 
 public static class UiBatchBuilder
 {
-    public static void Build(UiRuntimeNode root, UiViewportTransform transform, IUiTextureResolver textures, UiBatchFrame frame)
+    [ThreadStatic]
+    private static UiTextLayoutResult? s_dropdownOptionLayoutScratch;
+
+    public static void Build(UiRuntimeNode root, UiViewportTransform transform, IUiTextureResolver textures, UiBatchFrame frame, UiFontRegistry? fonts = null)
     {
         frame.Clear((uint)MathF.Round(transform.ViewportWidth), (uint)MathF.Round(transform.ViewportHeight));
-        EmitRecursive(root, transform, textures, frame, 1f);
+        bool anyOpenDropdown = false;
+        EmitRecursive(root, transform, textures, frame, 1f, ref anyOpenDropdown);
+        if (anyOpenDropdown)
+            EmitOpenDropdownsRecursive(root, transform, textures, frame, 1f, fonts ?? new UiFontRegistry());
     }
 
-    private static void EmitRecursive(UiRuntimeNode node, UiViewportTransform transform, IUiTextureResolver textures, UiBatchFrame frame, float parentOpacity)
+    private static void EmitRecursive(UiRuntimeNode node, UiViewportTransform transform, IUiTextureResolver textures, UiBatchFrame frame, float parentOpacity, ref bool anyOpenDropdown)
     {
         if (!node.IsVisible || node.ScreenRect.IsEmpty || node.ClipRect.IsEmpty) return;
 
@@ -157,10 +164,11 @@ public static class UiBatchBuilder
         // Skip geometry emission for nodes completely outside clip bounds (O(visible) scroll culling).
         bool outsideClip = r.Right <= clip.X || r.X >= clip.Right || r.Bottom <= clip.Y || r.Y >= clip.Bottom;
         string type = node.Source.Type ?? "Panel";
+        if (type == "Dropdown" && node.IsDropdownOpen) anyOpenDropdown = true;
 
         if (!outsideClip)
         {
-            // Background color (with button state & visual animation overrides).
+            // Background color (with button/control state & visual animation overrides).
             (float br, float bg, float bb, float ba) = ResolveBackground(node, type);
             if (ba > 0f)
                 frame.AddQuad(r.X, r.Y, r.Width, r.Height, 0f, 0f, 0f, 0f, br, bg, bb, ba * opacity, 0u, UiBlendMode.AlphaBlend, clip);
@@ -169,28 +177,43 @@ public static class UiBatchBuilder
                 EmitImage(node, r, clip, transform, textures, frame, opacity);
             else if (type == "ProgressBar")
                 EmitProgressBar(node, r, clip, frame, opacity);
+            else if (type == "Toggle")
+                EmitToggle(node, r, clip, transform, frame, opacity);
+            else if (type == "Slider")
+                EmitSlider(node, r, clip, transform, frame, opacity);
+            else if (type == "Dropdown")
+                EmitDropdownHeaderDecor(r, clip, transform, frame, opacity);
+            else if (type == "InputField")
+                EmitInputFieldDecor(node, r, clip, transform, frame, opacity);
 
-            // Border outline (4 edges).
+            // Border outline (4 edges; focused/selected controls receive clear accent border).
             float borderW = (float)UiLayoutEngine.GetDouble(node, "borderWidth", 0.0) * MathF.Min(transform.ScaleX, transform.ScaleY);
-            if (borderW > 0f)
+            (float cr, float cg, float cb, float ca) = UiLayoutEngine.GetVec4(node, "borderColor");
+            if (node.IsSelected)
             {
-                (float cr, float cg, float cb, float ca) = UiLayoutEngine.GetVec4(node, "borderColor");
-                if (ca > 0f)
-                {
-                    float a = ca * opacity;
-                    frame.AddQuad(r.X, r.Y, r.Width, borderW, 0f, 0f, 0f, 0f, cr, cg, cb, a, 0u, UiBlendMode.AlphaBlend, clip);
-                    frame.AddQuad(r.X, r.Bottom - borderW, r.Width, borderW, 0f, 0f, 0f, 0f, cr, cg, cb, a, 0u, UiBlendMode.AlphaBlend, clip);
-                    frame.AddQuad(r.X, r.Y + borderW, borderW, MathF.Max(0f, r.Height - borderW * 2f), 0f, 0f, 0f, 0f, cr, cg, cb, a, 0u, UiBlendMode.AlphaBlend, clip);
-                    frame.AddQuad(r.Right - borderW, r.Y + borderW, borderW, MathF.Max(0f, r.Height - borderW * 2f), 0f, 0f, 0f, 0f, cr, cg, cb, a, 0u, UiBlendMode.AlphaBlend, clip);
-                }
+                borderW = MathF.Max(borderW, 2f * MathF.Min(transform.ScaleX, transform.ScaleY));
+                (cr, cg, cb, ca) = (0.24f, 0.72f, 0.98f, 1f);
+            }
+            else if (node.IsFocused && type is "InputField" or "Dropdown" or "Slider" or "Toggle")
+            {
+                borderW = MathF.Max(borderW, 1.5f * MathF.Min(transform.ScaleX, transform.ScaleY));
+                (cr, cg, cb, ca) = (0.35f, 0.65f, 1f, 0.95f);
+            }
+            if (borderW > 0f && ca > 0f)
+            {
+                float a = ca * opacity;
+                frame.AddQuad(r.X, r.Y, r.Width, borderW, 0f, 0f, 0f, 0f, cr, cg, cb, a, 0u, UiBlendMode.AlphaBlend, clip);
+                frame.AddQuad(r.X, r.Bottom - borderW, r.Width, borderW, 0f, 0f, 0f, 0f, cr, cg, cb, a, 0u, UiBlendMode.AlphaBlend, clip);
+                frame.AddQuad(r.X, r.Y + borderW, borderW, MathF.Max(0f, r.Height - borderW * 2f), 0f, 0f, 0f, 0f, cr, cg, cb, a, 0u, UiBlendMode.AlphaBlend, clip);
+                frame.AddQuad(r.Right - borderW, r.Y + borderW, borderW, MathF.Max(0f, r.Height - borderW * 2f), 0f, 0f, 0f, 0f, cr, cg, cb, a, 0u, UiBlendMode.AlphaBlend, clip);
             }
 
-            if ((type == "Text" || type == "Button") && node.TextLayout.Glyphs.Count > 0)
+            if (type is "Text" or "Button" or "Toggle" or "Dropdown" or "InputField" && node.TextLayout.Glyphs.Count > 0)
                 EmitText(node, type, r, clip, transform, textures, frame, opacity);
         }
 
         for (int i = 0; i < node.Children.Count; ++i)
-            EmitRecursive(node.Children[i], transform, textures, frame, opacity);
+            EmitRecursive(node.Children[i], transform, textures, frame, opacity, ref anyOpenDropdown);
 
         node.Dirty &= ~UiDirtyFlags.Visual;
     }
@@ -205,8 +228,18 @@ public static class UiBatchBuilder
                 return ToColor(dc, 0.2f, 0.2f, 0.2f, 0.6f);
             if (node.IsPressed && node.TryGetProp("pressedColor", out UiPropValue? pc) && pc is not null)
                 return ToColor(pc, 0.15f, 0.20f, 0.28f, 1f);
+            if (node.IsSelected)
+                return (0.18f, 0.34f, 0.56f, 0.96f);
             if ((node.IsHovered || node.IsFocused) && node.TryGetProp("hoverColor", out UiPropValue? hc) && hc is not null)
                 return ToColor(hc, 0.25f, 0.30f, 0.38f, 1f);
+        }
+        if (type is "Dropdown" or "InputField")
+        {
+            if (node.IsDisabled && node.TryGetProp("disabledColor", out UiPropValue? dc) && dc is not null)
+                return ToColor(dc, 0.2f, 0.2f, 0.2f, 0.6f);
+            var bg = UiLayoutEngine.GetVec4(node, "backgroundColor");
+            if (bg.W > 0f) return bg;
+            return (0.10f, 0.12f, 0.16f, 0.96f);
         }
         if (node.RuntimeBackgroundColorOverride is not null)
             return ToColor(node.RuntimeBackgroundColorOverride, 0f, 0f, 0f, 0f);
@@ -276,17 +309,151 @@ public static class UiBatchBuilder
         }
     }
 
+    private static void EmitToggle(UiRuntimeNode node, UiRect r, UiRect clip, UiViewportTransform transform, UiBatchFrame frame, float opacity)
+    {
+        float scale = MathF.Min(transform.ScaleX, transform.ScaleY);
+        float trackW = MathF.Min(r.Width * 0.5f, 40f * scale);
+        float trackH = MathF.Min(r.Height * 0.72f, 22f * scale);
+        float tx = r.X + 4f * scale;
+        float ty = r.Y + (r.Height - trackH) * 0.5f;
+        bool isOn = node.GetEffectiveChecked();
+        (float cr, float cg, float cb, float ca) = node.IsDisabled
+            ? (node.TryGetProp("disabledColor", out UiPropValue? dc) && dc is not null ? ToColor(dc, 0.2f, 0.2f, 0.2f, 0.6f) : (0.2f, 0.2f, 0.2f, 0.6f))
+            : isOn
+                ? (node.TryGetProp("onColor", out UiPropValue? oc) && oc is not null ? ToColor(oc, 0.22f, 0.72f, 0.46f, 1f) : (0.22f, 0.72f, 0.46f, 1f))
+                : (node.TryGetProp("offColor", out UiPropValue? fc) && fc is not null ? ToColor(fc, 0.20f, 0.23f, 0.30f, 1f) : (0.20f, 0.23f, 0.30f, 1f));
+        frame.AddQuad(tx, ty, trackW, trackH, 0f, 0f, 0f, 0f, cr, cg, cb, ca * opacity, 0u, UiBlendMode.AlphaBlend, clip);
+
+        float pad = 3f * scale;
+        float knob = MathF.Max(4f, trackH - pad * 2f);
+        float kx = isOn ? (tx + trackW - pad - knob) : (tx + pad);
+        (float kr, float kg, float kb, float ka) = node.TryGetProp("knobColor", out UiPropValue? kc) && kc is not null ? ToColor(kc, 0.96f, 0.98f, 1f, 1f) : (0.96f, 0.98f, 1f, 1f);
+        frame.AddQuad(kx, ty + pad, knob, knob, 0f, 0f, 0f, 0f, kr, kg, kb, ka * opacity, 0u, UiBlendMode.AlphaBlend, clip);
+    }
+
+    private static void EmitSlider(UiRuntimeNode node, UiRect r, UiRect clip, UiViewportTransform transform, UiBatchFrame frame, float opacity)
+    {
+        float scale = MathF.Min(transform.ScaleX, transform.ScaleY);
+        double min = UiLayoutEngine.GetDouble(node, "min", 0.0);
+        double max = UiLayoutEngine.GetDouble(node, "max", 1.0);
+        double val = node.GetEffectiveSliderValue();
+        float frac = max > min ? (float)Math.Clamp((val - min) / (max - min), 0.0, 1.0) : 0f;
+
+        float trackH = MathF.Max(4f, MathF.Min(r.Height * 0.35f, 8f * scale));
+        float ty = r.Y + (r.Height - trackH) * 0.5f;
+        (float tr, float tg, float tb, float ta) = node.TryGetProp("trackColor", out UiPropValue? tc) && tc is not null ? ToColor(tc, 0.14f, 0.16f, 0.22f, 1f) : (0.14f, 0.16f, 0.22f, 1f);
+        (float fr, float fg, float fb, float fa) = node.IsDisabled
+            ? (0.35f, 0.38f, 0.44f, 0.7f)
+            : (node.TryGetProp("fillColor", out UiPropValue? fc) && fc is not null ? ToColor(fc, 0.24f, 0.60f, 0.96f, 1f) : (0.24f, 0.60f, 0.96f, 1f));
+        frame.AddQuad(r.X, ty, r.Width, trackH, 0f, 0f, 0f, 0f, tr, tg, tb, ta * opacity, 0u, UiBlendMode.AlphaBlend, clip);
+        if (frac > 0f)
+            frame.AddQuad(r.X, ty, r.Width * frac, trackH, 0f, 0f, 0f, 0f, fr, fg, fb, fa * opacity, 0u, UiBlendMode.AlphaBlend, clip);
+
+        float thumbW = MathF.Max(8f, 14f * scale);
+        float thumbH = MathF.Max(12f, MathF.Min(r.Height * 0.85f, 20f * scale));
+        float thumbX = Math.Clamp(r.X + r.Width * frac - thumbW * 0.5f, r.X, MathF.Max(r.X, r.Right - thumbW));
+        float thumbY = r.Y + (r.Height - thumbH) * 0.5f;
+        (float hr, float hg, float hb, float ha) = node.TryGetProp("thumbColor", out UiPropValue? hc) && hc is not null ? ToColor(hc, 0.95f, 0.97f, 1f, 1f) : (0.95f, 0.97f, 1f, 1f);
+        frame.AddQuad(thumbX, thumbY, thumbW, thumbH, 0f, 0f, 0f, 0f, hr, hg, hb, ha * opacity, 0u, UiBlendMode.AlphaBlend, clip);
+    }
+
+    private static void EmitDropdownHeaderDecor(UiRect r, UiRect clip, UiViewportTransform transform, UiBatchFrame frame, float opacity)
+    {
+        float scale = MathF.Min(transform.ScaleX, transform.ScaleY);
+        float cw = 8f * scale;
+        float ch = 4f * scale;
+        frame.AddQuad(r.Right - 14f * scale - cw * 0.5f, r.Y + (r.Height - ch) * 0.5f, cw, ch, 0f, 0f, 0f, 0f, 0.72f, 0.78f, 0.88f, 0.95f * opacity, 0u, UiBlendMode.AlphaBlend, clip);
+    }
+
+    private static void EmitInputFieldDecor(UiRuntimeNode node, UiRect r, UiRect clip, UiViewportTransform transform, UiBatchFrame frame, float opacity)
+    {
+        float scale = MathF.Min(transform.ScaleX, transform.ScaleY);
+        bool readOnly = UiLayoutEngine.GetBool(node, "readOnly", false);
+        if (!string.IsNullOrEmpty(node.ImePreeditText))
+        {
+            // Highlight active IME composition underline below text.
+            float ulW = MathF.Min(r.Width - 16f * scale, MathF.Max(18f * scale, node.TextLayout.Width * transform.ScaleX));
+            frame.AddQuad(r.X + 10f * scale, r.Bottom - 5f * scale, ulW, 2f * scale, 0f, 0f, 0f, 0f, 0.96f, 0.76f, 0.28f, 0.95f * opacity, 0u, UiBlendMode.AlphaBlend, clip);
+        }
+        if (node.IsFocused && !node.IsDisabled && !readOnly)
+        {
+            float textW = node.GetEffectiveText().Length > 0 || !string.IsNullOrEmpty(node.ImePreeditText)
+                ? node.TextLayout.Width * transform.ScaleX
+                : 0f;
+            float cx = MathF.Min(r.Right - 8f * scale, r.X + 10f * scale + textW + 2f * scale);
+            float ch = MathF.Max(12f * scale, r.Height - 12f * scale);
+            (float cr, float cg, float cb, float ca) = node.TryGetProp("caretColor", out UiPropValue? cc) && cc is not null ? ToColor(cc, 0.36f, 0.76f, 1f, 1f) : (0.36f, 0.76f, 1f, 1f);
+            frame.AddQuad(cx, r.Y + (r.Height - ch) * 0.5f, 2f * scale, ch, 0f, 0f, 0f, 0f, cr, cg, cb, ca * opacity, 0u, UiBlendMode.AlphaBlend, clip);
+        }
+    }
+
+    // Renders open Dropdown option popups in a late pass clipped to screen bounds so options never clip under parents (ADR 0293 D4).
+    private static void EmitOpenDropdownsRecursive(UiRuntimeNode node, UiViewportTransform transform, IUiTextureResolver textures, UiBatchFrame frame, float parentOpacity, UiFontRegistry fonts)
+    {
+        if (!node.IsVisible) return;
+        float baseOpacity = node.RuntimeOpacityOverride ?? (float)UiLayoutEngine.GetDouble(node, "opacity", 1.0);
+        float opacity = parentOpacity * (node.AnimOpacity ?? baseOpacity);
+        if (opacity <= 0f) return;
+
+        if (string.Equals(node.Source.Type, "Dropdown", StringComparison.Ordinal) && node.IsDropdownOpen)
+        {
+            IReadOnlyList<string> opts = node.GetEffectiveOptions();
+            if (opts.Count > 0)
+            {
+                UiRect screenClip = new(0f, 0f, transform.ViewportWidth, transform.ViewportHeight);
+                UiRect r = node.ScreenRect;
+                float itemH = MathF.Max(26f * transform.ScaleY, r.Height);
+                float popupH = itemH * opts.Count;
+                float popupY = r.Bottom + popupH <= transform.ViewportHeight ? r.Bottom : MathF.Max(0f, r.Y - popupH);
+
+                (float pr, float pg, float pb, float pa) = node.TryGetProp("popupBackgroundColor", out UiPropValue? pc) && pc is not null ? ToColor(pc, 0.12f, 0.14f, 0.20f, 0.98f) : (0.12f, 0.14f, 0.20f, 0.98f);
+                (float hr, float hg, float hb, float ha) = node.TryGetProp("hoverColor", out UiPropValue? hc) && hc is not null ? ToColor(hc, 0.24f, 0.34f, 0.50f, 1f) : (0.24f, 0.34f, 0.50f, 1f);
+                (float tr, float tg, float tb, float ta) = node.TryGetProp("textColor", out UiPropValue? tc) && tc is not null ? ToColor(tc, 1f, 1f, 1f, 1f) : (1f, 1f, 1f, 1f);
+                frame.AddQuad(r.X, popupY, r.Width, popupH, 0f, 0f, 0f, 0f, pr, pg, pb, pa * opacity, 0u, UiBlendMode.AlphaBlend, screenClip);
+
+                int selIdx = node.GetEffectiveSelectedIndex();
+                float fontSize = (float)UiLayoutEngine.GetDouble(node, "fontSize", 16.0);
+                UiFontAsset font = fonts.Resolve(UiLayoutEngine.GetString(node, "font", "default"));
+                for (int i = 0; i < opts.Count; ++i)
+                {
+                    float iy = popupY + i * itemH;
+                    if (i == node.DropdownHighlightIndex || i == selIdx)
+                        frame.AddQuad(r.X, iy, r.Width, itemH, 0f, 0f, 0f, 0f, hr, hg, hb, (i == node.DropdownHighlightIndex ? ha : ha * 0.6f) * opacity, 0u, UiBlendMode.AlphaBlend, screenClip);
+                    UiTextLayoutResult scratch = s_dropdownOptionLayoutScratch ??= new UiTextLayoutResult();
+                    UiTextLayout.Layout(opts[i], fonts, font, fontSize, MathF.Max(8f, node.CanvasRect.Width - 20f), UiWrapMode.None, UiTextAlign.Left, 1.2f, node.Id, scratch);
+                    float ox = r.X + 10f * transform.ScaleX;
+                    float oy = iy + MathF.Max(0f, (itemH - scratch.Height * transform.ScaleY) * 0.5f);
+                    for (int g = 0; g < scratch.Glyphs.Count; ++g)
+                    {
+                        UiTextGlyphPlacement gp = scratch.Glyphs[g];
+                        uint tex = textures.ResolveFontPage(gp.Font, gp.Glyph.Page);
+                        frame.AddQuad(ox + gp.X * transform.ScaleX, oy + gp.Y * transform.ScaleY, gp.Glyph.Width * gp.Scale * transform.ScaleX, gp.Glyph.Height * gp.Scale * transform.ScaleY,
+                            gp.Glyph.U0, gp.Glyph.V0, gp.Glyph.U1, gp.Glyph.V1, tr, tg, tb, ta * opacity, tex, UiBlendMode.AlphaBlend, screenClip);
+                    }
+                }
+            }
+        }
+
+        for (int i = 0; i < node.Children.Count; ++i)
+            EmitOpenDropdownsRecursive(node.Children[i], transform, textures, frame, opacity, fonts);
+    }
+
     private static void EmitText(UiRuntimeNode node, string type, UiRect r, UiRect clip, UiViewportTransform transform, IUiTextureResolver textures, UiBatchFrame frame, float opacity)
     {
-        string colorProp = type == "Button" ? "textColor" : "color";
+        bool showingPlaceholder = (type == "InputField" && node.GetEffectiveText().Length == 0 && string.IsNullOrEmpty(node.ImePreeditText)) ||
+                                  (type == "Dropdown" && node.GetEffectiveSelectedIndex() < 0);
+        string colorProp = showingPlaceholder ? "placeholderColor" : (type == "Text" ? "color" : "textColor");
         (float cr, float cg, float cb, float ca) = node.HasAnimColor && type == "Text"
             ? (node.AnimColorR, node.AnimColorG, node.AnimColorB, node.AnimColorA)
             : node.RuntimeColorOverride is not null && type == "Text"
                 ? ToColor(node.RuntimeColorOverride, 1f, 1f, 1f, 1f)
-                : (node.TryGetProp(colorProp, out UiPropValue? cv) && cv is not null ? ToColor(cv, 1f, 1f, 1f, 1f) : (1f, 1f, 1f, 1f));
+                : (node.TryGetProp(colorProp, out UiPropValue? cv) && cv is not null
+                    ? ToColor(cv, showingPlaceholder ? 0.58f : 1f, showingPlaceholder ? 0.63f : 1f, showingPlaceholder ? 0.72f : 1f, 1f)
+                    : (showingPlaceholder ? (0.58f, 0.63f, 0.72f, 1f) : (1f, 1f, 1f, 1f)));
 
-        float ox = r.X + (type == "Button" ? 8f * transform.ScaleX : 0f);
-        float oy = r.Y + (type == "Button" ? MathF.Max(0f, (r.Height - node.TextLayout.Height * transform.ScaleY) * 0.5f) : 0f);
+        float offsetX = type switch { "Button" => 8f, "Toggle" => 50f, "Dropdown" or "InputField" => 10f, _ => 0f };
+        float ox = r.X + offsetX * transform.ScaleX;
+        float oy = r.Y + (type == "Text" ? 0f : MathF.Max(0f, (r.Height - node.TextLayout.Height * transform.ScaleY) * 0.5f));
 
         var glyphs = node.TextLayout.Glyphs;
         for (int i = 0; i < glyphs.Count; ++i)

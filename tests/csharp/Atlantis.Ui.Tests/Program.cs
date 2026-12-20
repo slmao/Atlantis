@@ -46,6 +46,10 @@ internal static class Program
                     break;
                 case "ui-m7-stability":
                     M7ProductionStabilityTests.Run(fixturesDir, cliDll);
+                    UiM81WidgetsTests.Run(fixturesDir);
+                    break;
+                case "ui-m81-widgets":
+                    UiM81WidgetsTests.Run(fixturesDir);
                     break;
                 default:
                     Console.Error.WriteLine($"Unknown suite '{suite}'.");

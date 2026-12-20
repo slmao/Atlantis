@@ -1491,6 +1491,15 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
                     _previewData.SetFloat(pid, dv); break;
                 case UiPropKind.Bool when bool.TryParse(kv.Value, out bool bv):
                     _previewData.SetBool(pid, bv); break;
+                case UiPropKind.StringList:
+                {
+                    string[] rawItems = kv.Value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                    var items = new List<UiCollectionItem>(rawItems.Length);
+                    for (int idx = 0; idx < rawItems.Length; ++idx)
+                        items.Add(new UiCollectionItem($"item_{idx}", rawItems[idx]));
+                    _previewData.SetItems(pid, items);
+                    break;
+                }
                 default:
                     _previewData.SetString(pid, kv.Value); break;
             }
@@ -1535,6 +1544,12 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         "ProgressBar" => new() { ["size"] = UiPropValue.FromVec2(260, 20), ["value"] = UiPropValue.FromDouble(0.5) },
         "Stack" => new() { ["size"] = UiPropValue.FromVec2(320, 220), ["direction"] = UiPropValue.FromString("vertical"), ["gap"] = UiPropValue.FromDouble(12) },
         "Image" => new() { ["size"] = UiPropValue.FromVec2(128, 128) },
+        "Toggle" => new() { ["size"] = UiPropValue.FromVec2(220, 36), ["label"] = UiPropValue.FromString("Toggle Option"), ["checked"] = UiPropValue.FromBool(true) },
+        "Slider" => new() { ["size"] = UiPropValue.FromVec2(240, 32), ["min"] = UiPropValue.FromDouble(0), ["max"] = UiPropValue.FromDouble(100), ["step"] = UiPropValue.FromDouble(5), ["value"] = UiPropValue.FromDouble(65) },
+        "Dropdown" => new() { ["size"] = UiPropValue.FromVec2(220, 36), ["options"] = UiPropValue.FromStringList(new[] { "Low", "Medium", "High" }), ["selectedIndex"] = UiPropValue.FromInt(1) },
+        "InputField" => new() { ["size"] = UiPropValue.FromVec2(260, 36), ["placeholder"] = UiPropValue.FromString("Search...") },
+        "List" => new() { ["size"] = UiPropValue.FromVec2(300, 240), ["itemHeight"] = UiPropValue.FromDouble(44), ["gap"] = UiPropValue.FromDouble(4) },
+        "Grid" => new() { ["size"] = UiPropValue.FromVec2(420, 320), ["columns"] = UiPropValue.FromInt(4), ["cellSize"] = UiPropValue.FromVec2(92, 92), ["columnGap"] = UiPropValue.FromDouble(8), ["rowGap"] = UiPropValue.FromDouble(8) },
         _ => new() { ["size"] = UiPropValue.FromVec2(320, 180) },
     };
 

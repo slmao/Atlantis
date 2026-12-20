@@ -14,6 +14,7 @@ namespace Atlantis.Ui.Core.Runtime;
 public sealed class UiInstance : IDisposable
 {
     private readonly Dictionary<string, UiRuntimeNode> _nodesById = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, UiVirtualGrid> _virtualCollections = new(StringComparer.Ordinal);
     private readonly List<UiDiagnostic> _resolveDiagnostics = new();
     private readonly List<UiDiagnostic> _diagnostics = new();
     private readonly Func<string, UiRuntimeNode?> _findNode;
@@ -192,6 +193,33 @@ public sealed class UiInstance : IDisposable
     internal void ClearFocusIfNode(UiRuntimeNode node) { _inputRouter.ClearFocusIfMatches(node); _visualDirty = true; }
 
     public UiRuntimeNode? FindNode(string id) => _nodesById.TryGetValue(id, out UiRuntimeNode? n) ? n : null;
+    public UiVirtualGrid? GetVirtualCollection(string nodeId) => _virtualCollections.TryGetValue(nodeId, out UiVirtualGrid? g) ? g : null;
+
+    public void SetChecked(string nodeId, bool value)
+    {
+        ThrowIfDisposed();
+        if (!_nodesById.TryGetValue(nodeId, out UiRuntimeNode? n)) return;
+        if (n.RuntimeBoolOverride == value) return;
+        n.RuntimeBoolOverride = value;
+        MarkVisualDirty(n);
+    }
+
+    public void SetSelectedIndex(string nodeId, int index)
+    {
+        ThrowIfDisposed();
+        if (!_nodesById.TryGetValue(nodeId, out UiRuntimeNode? n)) return;
+        if (n.RuntimeIntOverride == index) return;
+        n.RuntimeIntOverride = index;
+        MarkLayoutDirty(n);
+    }
+
+    public void SetSelectedKey(string nodeId, string? itemKey)
+    {
+        ThrowIfDisposed();
+        if (!_nodesById.TryGetValue(nodeId, out UiRuntimeNode? n)) return;
+        if (_virtualCollections.TryGetValue(nodeId, out UiVirtualGrid? vg)) vg.SetSelectedKey(itemKey);
+        else { n.SelectedItemKey = itemKey; MarkVisualDirty(n); }
+    }
 
     public void SetText(string nodeId, string text)
     {
@@ -227,10 +255,10 @@ public sealed class UiInstance : IDisposable
         if (n.RuntimeDisabledOverride == disabled) return;
         n.RuntimeDisabledOverride = disabled;
         n.IsDisabled = disabled;
-        bool defaultInteractive = string.Equals(n.Source.Type, "Button", StringComparison.Ordinal);
+        bool defaultInteractive = n.Source.Type is "Button" or "Toggle" or "Slider" or "Dropdown" or "InputField";
         n.IsInteractable = !disabled && UiLayoutEngine.GetBool(n, "interactable", defaultInteractive);
         n.IsFocusable = !disabled && UiLayoutEngine.GetBool(n, "focusable", defaultInteractive);
-        if (disabled) _inputRouter.HandleNodeDisabled(n, Root);
+        if (disabled) { n.IsDropdownOpen = false; _inputRouter.HandleNodeDisabled(n, Root); }
         MarkVisualDirty(n);
     }
 
@@ -313,7 +341,9 @@ public sealed class UiInstance : IDisposable
 
     private static bool HasDirtyScrollLayout(UiRuntimeNode node)
     {
-        if ((node.Dirty & UiDirtyFlags.Layout) != 0 && !node.IsVirtualManaged && string.Equals(node.Source.Type, "ScrollView", StringComparison.Ordinal))
+        if ((node.Dirty & UiDirtyFlags.Layout) != 0 &&
+            (node.Source.Type is "Dropdown" or "InputField" ||
+             (!node.IsVirtualManaged && node.Source.Type is "ScrollView" or "List" or "Grid")))
             return true;
         for (int i = 0; i < node.Children.Count; ++i)
             if (HasDirtyScrollLayout(node.Children[i])) return true;
@@ -327,7 +357,7 @@ public sealed class UiInstance : IDisposable
         if (_layoutDirty) UpdateLayout();
         if (_visualDirty)
         {
-            UiBatchBuilder.Build(Root, _transform, _textures, _cachedBatches);
+            UiBatchBuilder.Build(Root, _transform, _textures, _cachedBatches, _fonts);
             _visualDirty = false;
             BatchRebuildCount++;
         }
@@ -344,7 +374,25 @@ public sealed class UiInstance : IDisposable
         _resolveDiagnostics.Clear();
         _diagnostics.Clear();
         _nodesById.Clear();
+        _virtualCollections.Clear();
         _cachedBatches.Clear(0, 0);
+    }
+
+    private void AttachVirtualCollectionsRecursive(UiRuntimeNode node)
+    {
+        if (node.Source.Type is "List" or "Grid")
+        {
+            bool hasDataSource = node.Source.Bindings.ContainsKey("items") ||
+                                 node.Source.Bindings.ContainsKey("dataSource") ||
+                                 (node.Source.Props.TryGetValue("dataSource", out UiPropValue? ds) && ds.Kind == UiPropKind.String && !string.IsNullOrWhiteSpace(ds.AsString()));
+            if (hasDataSource)
+            {
+                _virtualCollections[node.Id] = new UiVirtualGrid(this, node, _fonts);
+                return;
+            }
+        }
+        for (int i = 0; i < node.Children.Count; ++i)
+            AttachVirtualCollectionsRecursive(node.Children[i]);
     }
 
     private void RebuildResolvedTree()
@@ -358,7 +406,9 @@ public sealed class UiInstance : IDisposable
         _resolveDiagnostics.AddRange(resolved.Diagnostics);
 
         _nodesById.Clear();
+        _virtualCollections.Clear();
         Root = BuildTree(_resolvedDocument.Root, null);
+        AttachVirtualCollectionsRecursive(Root);
         foreach (UiControllerDefinition ctrl in resolved.EffectiveControllers)
             _controllers.Register(ctrl);
         _controllers.ApplyAll(_findNode, out _, out _);

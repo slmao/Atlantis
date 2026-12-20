@@ -354,6 +354,81 @@ public sealed class UiWidgetCatalog
         progress["direction"] = new("direction", UiPropKind.String, UiPropValue.FromString("leftToRight"), AllowedEnums: ProgressDirValues);
         cat._widgets["ProgressBar"] = new("ProgressBar", false, progress, EmptySet, EmptySet);
 
+        // Spec 0255 (UI-M8.1): inventory & settings controls (Toggle, Slider, Dropdown, InputField, List, Grid).
+        var toggle = BaseProps(defaultInteractable: true);
+        toggle["checked"] = new("checked", UiPropKind.Bool, UiPropValue.FromBool(false));
+        toggle["label"] = new("label", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        toggle["labelKey"] = new("labelKey", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        toggle["font"] = new("font", UiPropKind.String, UiPropValue.FromString("default"));
+        toggle["fontSize"] = new("fontSize", UiPropKind.Double, UiPropValue.FromDouble(16), Min: 1);
+        toggle["textColor"] = new("textColor", UiPropKind.Vec4, UiPropValue.FromVec4(1, 1, 1, 1));
+        toggle["onColor"] = new("onColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.22, 0.72, 0.46, 1));
+        toggle["offColor"] = new("offColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.20, 0.23, 0.30, 1));
+        toggle["knobColor"] = new("knobColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.96, 0.98, 1, 1));
+        toggle["disabledColor"] = new("disabledColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.2, 0.2, 0.2, 0.6));
+        toggle["disabled"] = new("disabled", UiPropKind.Bool, UiPropValue.FromBool(false));
+        cat._widgets["Toggle"] = new("Toggle", false, toggle, new HashSet<string>(StringComparer.Ordinal) { "change", "click", "focus", "blur" }, EmptySet);
+
+        var slider = BaseProps(defaultInteractable: true);
+        slider["value"] = new("value", UiPropKind.Double, UiPropValue.FromDouble(0.5));
+        slider["min"] = new("min", UiPropKind.Double, UiPropValue.FromDouble(0));
+        slider["max"] = new("max", UiPropKind.Double, UiPropValue.FromDouble(1));
+        slider["step"] = new("step", UiPropKind.Double, UiPropValue.FromDouble(0), Min: 0);
+        slider["fillColor"] = new("fillColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.24, 0.60, 0.96, 1));
+        slider["trackColor"] = new("trackColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.14, 0.16, 0.22, 1));
+        slider["thumbColor"] = new("thumbColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.95, 0.97, 1, 1));
+        slider["disabledColor"] = new("disabledColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.2, 0.2, 0.2, 0.6));
+        slider["disabled"] = new("disabled", UiPropKind.Bool, UiPropValue.FromBool(false));
+        cat._widgets["Slider"] = new("Slider", false, slider, new HashSet<string>(StringComparer.Ordinal) { "change", "focus", "blur" }, EmptySet);
+
+        var dropdown = BaseProps(defaultInteractable: true);
+        dropdown["options"] = new("options", UiPropKind.StringList, UiPropValue.FromStringList(Array.Empty<string>()));
+        dropdown["selectedIndex"] = new("selectedIndex", UiPropKind.Int, UiPropValue.FromInt(0), Min: 0);
+        dropdown["placeholder"] = new("placeholder", UiPropKind.String, UiPropValue.FromString("Select..."));
+        dropdown["font"] = new("font", UiPropKind.String, UiPropValue.FromString("default"));
+        dropdown["fontSize"] = new("fontSize", UiPropKind.Double, UiPropValue.FromDouble(16), Min: 1);
+        dropdown["textColor"] = new("textColor", UiPropKind.Vec4, UiPropValue.FromVec4(1, 1, 1, 1));
+        dropdown["hoverColor"] = new("hoverColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.24, 0.34, 0.50, 1));
+        dropdown["popupBackgroundColor"] = new("popupBackgroundColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.12, 0.14, 0.20, 0.98));
+        dropdown["disabledColor"] = new("disabledColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.2, 0.2, 0.2, 0.6));
+        dropdown["disabled"] = new("disabled", UiPropKind.Bool, UiPropValue.FromBool(false));
+        cat._widgets["Dropdown"] = new("Dropdown", false, dropdown, new HashSet<string>(StringComparer.Ordinal) { "change", "focus", "blur" }, EmptySet);
+
+        var inputField = BaseProps(defaultInteractable: true);
+        inputField["text"] = new("text", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        inputField["placeholder"] = new("placeholder", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        inputField["placeholderKey"] = new("placeholderKey", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        inputField["maxLength"] = new("maxLength", UiPropKind.Int, UiPropValue.FromInt(0), Min: 0);
+        inputField["readOnly"] = new("readOnly", UiPropKind.Bool, UiPropValue.FromBool(false));
+        inputField["font"] = new("font", UiPropKind.String, UiPropValue.FromString("default"));
+        inputField["fontSize"] = new("fontSize", UiPropKind.Double, UiPropValue.FromDouble(16), Min: 1);
+        inputField["textColor"] = new("textColor", UiPropKind.Vec4, UiPropValue.FromVec4(1, 1, 1, 1));
+        inputField["placeholderColor"] = new("placeholderColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.58, 0.63, 0.72, 1));
+        inputField["caretColor"] = new("caretColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.36, 0.76, 1, 1));
+        inputField["disabledColor"] = new("disabledColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.2, 0.2, 0.2, 0.6));
+        inputField["disabled"] = new("disabled", UiPropKind.Bool, UiPropValue.FromBool(false));
+        cat._widgets["InputField"] = new("InputField", false, inputField, new HashSet<string>(StringComparer.Ordinal) { "change", "submit", "focus", "blur" }, EmptySet);
+
+        var list = BaseProps(defaultClip: true);
+        list["itemHeight"] = new("itemHeight", UiPropKind.Double, UiPropValue.FromDouble(44), Min: 8);
+        list["gap"] = new("gap", UiPropKind.Double, UiPropValue.FromDouble(4), Min: 0);
+        list["padding"] = new("padding", UiPropKind.Vec4, UiPropValue.FromVec4(0, 0, 0, 0));
+        list["itemTemplate"] = new("itemTemplate", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        list["dataSource"] = new("dataSource", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        list["selectedKey"] = new("selectedKey", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        cat._widgets["List"] = new("List", true, list, new HashSet<string>(StringComparer.Ordinal) { "select", "click" }, StackControlledProps);
+
+        var grid = BaseProps(defaultClip: true);
+        grid["columns"] = new("columns", UiPropKind.Int, UiPropValue.FromInt(4), Min: 1);
+        grid["cellSize"] = new("cellSize", UiPropKind.Vec2, UiPropValue.FromVec2(96, 96));
+        grid["columnGap"] = new("columnGap", UiPropKind.Double, UiPropValue.FromDouble(8), Min: 0);
+        grid["rowGap"] = new("rowGap", UiPropKind.Double, UiPropValue.FromDouble(8), Min: 0);
+        grid["padding"] = new("padding", UiPropKind.Vec4, UiPropValue.FromVec4(0, 0, 0, 0));
+        grid["itemTemplate"] = new("itemTemplate", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        grid["dataSource"] = new("dataSource", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        grid["selectedKey"] = new("selectedKey", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        cat._widgets["Grid"] = new("Grid", true, grid, new HashSet<string>(StringComparer.Ordinal) { "select", "click" }, StackControlledProps);
+
         return cat;
     }
 }

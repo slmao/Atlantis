@@ -9,7 +9,16 @@ public readonly record struct UiPortId(int Index)
     public static readonly UiPortId Invalid = new(-1);
 }
 
-// Handle-keyed zero-allocation typed data context for gameplay-to-UI bindings (Spec 0240 R3).
+// Stable business-key collection record for virtualized List and Grid data sources (Spec 0255 R2).
+public sealed record UiCollectionItem(
+    string Key,
+    string Label,
+    string? Subtitle = null,
+    string? Icon = null,
+    bool Disabled = false,
+    string? Badge = null);
+
+// Handle-keyed zero-allocation typed data context for gameplay-to-UI bindings (Spec 0240 R3, Spec 0255 R2).
 public sealed class UiDataContext
 {
     private struct PortSlot
@@ -20,6 +29,7 @@ public sealed class UiDataContext
         public double FloatValue;
         public bool BoolValue;
         public string? StringValue;
+        public IReadOnlyList<UiCollectionItem>? ItemsValue;
         public bool HasValue;
         public ulong Version;
     }
@@ -85,10 +95,20 @@ public sealed class UiDataContext
         s.Version++;
     }
 
+    public void SetItems(UiPortId id, IReadOnlyList<UiCollectionItem> items)
+    {
+        if (!IsValidSlot(id)) return;
+        ref PortSlot s = ref _slots[id.Index];
+        s.ItemsValue = items ?? Array.Empty<UiCollectionItem>();
+        s.HasValue = true;
+        s.Version++;
+    }
+
     public void SetInt(string name, long value) => SetInt(RegisterPort(name, UiPropKind.Int), value);
     public void SetFloat(string name, double value) => SetFloat(RegisterPort(name, UiPropKind.Double), value);
     public void SetBool(string name, bool value) => SetBool(RegisterPort(name, UiPropKind.Bool), value);
     public void SetString(string name, string value) => SetString(RegisterPort(name, UiPropKind.String), value);
+    public void SetItems(string name, IReadOnlyList<UiCollectionItem> items) => SetItems(RegisterPort(name, UiPropKind.StringList), items);
 
     public ulong GetVersion(UiPortId id) => IsValidSlot(id) ? _slots[id.Index].Version : 0;
     public bool HasValue(UiPortId id) => IsValidSlot(id) && _slots[id.Index].HasValue;
@@ -97,12 +117,14 @@ public sealed class UiDataContext
     public double GetFloat(UiPortId id) => IsValidSlot(id) ? _slots[id.Index].FloatValue : 0.0;
     public bool GetBool(UiPortId id) => IsValidSlot(id) && _slots[id.Index].BoolValue;
     public string GetString(UiPortId id) => IsValidSlot(id) ? (_slots[id.Index].StringValue ?? string.Empty) : string.Empty;
+    public IReadOnlyList<UiCollectionItem> GetItems(UiPortId id) => IsValidSlot(id) ? (_slots[id.Index].ItemsValue ?? Array.Empty<UiCollectionItem>()) : Array.Empty<UiCollectionItem>();
 
     public void ClearValues()
     {
         for (int i = 0; i < _count; ++i)
         {
             _slots[i].HasValue = false;
+            _slots[i].ItemsValue = null;
             _slots[i].Version++;
         }
     }

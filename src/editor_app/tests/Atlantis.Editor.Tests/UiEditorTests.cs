@@ -512,6 +512,52 @@ public static partial class Program
                       !partWs.ProjectCatalog!.Components.TryGet("RaceHUD@1.2.0", out _),
                     "ui-0252(C3): after fixing catalog, switch loads target catalog cleanly with zero leakage from previous project");
             }
+
+            // Spec 0255 (UI-M8.1): manual Editor creation of Toggle, Slider, Dropdown, InputField, List & Grid + Inspector + Preview + T01 round-trip.
+            {
+                using var m81Ws = new UiEditorWorkspaceModel();
+                m81Ws.NewDocument("m81-editor-settings", 1280, 720);
+                UiCommitReceipt togRec = m81Ws.InsertWidget("root", "Toggle");
+                UiCommitReceipt sldRec = m81Ws.InsertWidget("root", "Slider");
+                UiCommitReceipt ddRec = m81Ws.InsertWidget("root", "Dropdown");
+                UiCommitReceipt inpRec = m81Ws.InsertWidget("root", "InputField");
+                UiCommitReceipt lstRec = m81Ws.InsertWidget("root", "List");
+                UiCommitReceipt grdRec = m81Ws.InsertWidget("root", "Grid");
+                Check(togRec.Ok && sldRec.Ok && ddRec.Ok && inpRec.Ok && lstRec.Ok && grdRec.Ok,
+                    "ui-0255(M8.1): Editor inserts all 6 M8.1 widgets cleanly");
+
+                string ddId = ddRec.MintedRefs["$new"];
+                string inpId = inpRec.MintedRefs["$new"];
+                string grdId = grdRec.MintedRefs["$new"];
+                Check(m81Ws.SetProperty(ddId, "options", UiPropValue.FromStringList(new[] { "Low", "High", "Ultra" })).Ok,
+                    "ui-0255(M8.1): Editor edits Dropdown StringList options");
+                Check(m81Ws.SetAction(inpId, "change", "settings.search").Ok &&
+                      m81Ws.SetAction(grdId, "select", "inv.select").Ok,
+                    "ui-0255(M8.1): Editor binds InputField change and Grid select actions");
+
+                m81Ws.SelectNode(ddId);
+                UiInspectorSnapshot? ddSnap = m81Ws.GetSelectedInspector();
+                Check(ddSnap is not null && ddSnap.Properties.Any(p => p.Name == "options" && p.Kind == UiPropKind.StringList),
+                    "ui-0255(M8.1): Inspector projects Dropdown options as StringList");
+
+                // Interactive preview drives InputField Chinese IME commit cleanly.
+                m81Ws.SetMode(UiEditorMode.InteractivePreview);
+                m81Ws.PreviewInstance!.SetFocus(inpId);
+                m81Ws.DispatchPreviewInput(new UiInputSnapshot(0, 0, LeftDown: false, WindowFocused: true, ImePreedit: "beibao"));
+                Check(m81Ws.PreviewActions.Count == 0, "ui-0255(M8.1): Editor preview IME preedit emits 0 actions");
+                m81Ws.DispatchPreviewInput(new UiInputSnapshot(0, 0, LeftDown: false, WindowFocused: true, ImeCommit: "背包"));
+                Check(m81Ws.PreviewActions.Count == 1 && m81Ws.PreviewInstance!.FindNode(inpId)!.GetEffectiveText() == "背包",
+                    "ui-0255(M8.1): Editor preview IME commit emits 1 action with Chinese text");
+
+                // Save -> reopen -> save byte-identical round-trip (T01).
+                string m81Path = Path.Combine(tempDir, "m81_settings.ui.json");
+                Check(m81Ws.Save(m81Path).Ok, "ui-0255(M8.1): save M8.1 screen");
+                byte[] m81Bytes1 = File.ReadAllBytes(m81Path);
+                using var m81Reopen = new UiEditorWorkspaceModel();
+                Check(m81Reopen.OpenFile(m81Path, out _) && m81Reopen.Save().Ok, "ui-0255(M8.1): reopen and re-save succeeds");
+                Check(m81Bytes1.AsSpan().SequenceEqual(File.ReadAllBytes(m81Path)),
+                    "ui-0255(M8.1): M8.1 screen round-trips byte-identically");
+            }
         }
         finally
         {

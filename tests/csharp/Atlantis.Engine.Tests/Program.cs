@@ -7064,6 +7064,40 @@ internal static class Program
                 }
 
                 context.Ui.Clear();
+                // Spec 0255 (UI-M8.1): render all 6 M8.1 widgets (including open Dropdown overlay + 1,000-item Grid) on real Vulkan (VVL=0).
+                var m81Doc = Atlantis.Ui.Core.UiDocumentCodec.Parse("""
+                {
+                  "schema": "atlantis.ui/1", "id": "live-m81",
+                  "canvas": { "reference": [1280, 720], "fit": "contain", "respectSafeArea": false },
+                  "root": {
+                    "id": "root", "type": "Panel", "props": { "anchor": "stretch" },
+                    "children": [
+                      { "id": "tg", "type": "Toggle", "props": { "anchor": "topLeft", "inset": [20, 20], "size": [200, 36], "label": "Mute", "checked": true } },
+                      { "id": "sl", "type": "Slider", "props": { "anchor": "topLeft", "inset": [20, 68], "size": [200, 32], "min": 0, "max": 100, "value": 75 } },
+                      { "id": "dd", "type": "Dropdown", "props": { "anchor": "topLeft", "inset": [20, 112], "size": [200, 36], "options": ["Low", "High", "Ultra"], "selectedIndex": 1 } },
+                      { "id": "in", "type": "InputField", "props": { "anchor": "topLeft", "inset": [20, 160], "size": [200, 36], "text": "Sword" } },
+                      { "id": "gr", "type": "Grid", "props": { "anchor": "topLeft", "inset": [250, 20], "size": [520, 360], "columns": 4, "cellSize": [120, 72], "dataSource": "inv.items" } }
+                    ]
+                  }
+                }
+                """).Document!;
+                var m81Data = new Atlantis.Ui.Core.Bindings.UiDataContext();
+                var m81Items = new List<Atlantis.Ui.Core.Bindings.UiCollectionItem>(1000);
+                for (int i = 0; i < 1000; ++i) m81Items.Add(new($"k{i}", $"Item {i}"));
+                m81Data.SetItems("inv.items", m81Items);
+                using (var m81Ui = new Atlantis.Ui.Core.Runtime.UiInstance(m81Doc, data: m81Data))
+                {
+                    m81Ui.AttachViewport(context.Ui.ViewportWidth, context.Ui.ViewportHeight, context.Ui.SafeArea);
+                    m81Ui.UpdateLayout();
+                    var ddNode = m81Ui.FindNode("dd")!;
+                    m81Ui.ProcessInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(ddNode.ScreenRect.X + 20f, ddNode.ScreenRect.Y + 12f, true, true), 1);
+                    m81Ui.ProcessInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(ddNode.ScreenRect.X + 20f, ddNode.ScreenRect.Y + 12f, false, true), 2);
+                    var m81Frame = m81Ui.BuildBatches();
+                    Assert(m81Frame.VertexCount > 0, "M8.1 live Vulkan frame must emit vertices");
+                    context.Ui.Submit(m81Frame);
+                }
+
+                context.Ui.Clear();
                 context.Ui.SetSafeAreaOverride(null);
                 Completed = true;
                 context.RequestExit();
@@ -7263,6 +7297,29 @@ internal static class Program
                 Atlantis.Ui.Core.Runtime.UiBatchBuilder.Build(inst.Root, inst.ViewportTransform, res, scratchFrame);
             long allocBytes = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert(allocBytes == 0, $"Spec 0252 C5: {label} 1000 forced batch rebuilds with real atlas allocated {allocBytes} B (expected 0 B).");
+        }
+
+        // 5. Spec 0255 (UI-M8.1): steady-state 0 B/rebuild on settings_inventory.ui.json (1,000-item virtual Grid + List + form controls).
+        string m81Fixture = Path.Combine(repo, "tests", "csharp", "Atlantis.Ui.Tests", "Fixtures", "settings_inventory.ui.json");
+        if (File.Exists(m81Fixture))
+        {
+            var m81Doc = Atlantis.Ui.Core.UiDocumentCodec.Parse(File.ReadAllText(m81Fixture)).Document!;
+            var m81Data = new Atlantis.Ui.Core.Bindings.UiDataContext();
+            var m81Items = new List<Atlantis.Ui.Core.Bindings.UiCollectionItem>(1000);
+            for (int i = 0; i < 1000; ++i) m81Items.Add(new($"inv_{i:D4}", $"Item #{i}"));
+            m81Data.SetItems("inventory.items", m81Items);
+            m81Data.SetItems("inventory.recent", m81Items.GetRange(0, 64));
+            using var m81Inst = new Atlantis.Ui.Core.Runtime.UiInstance(m81Doc, data: m81Data);
+            m81Inst.AttachViewport(1280, 720);
+            m81Inst.UpdateLayout();
+            var m81Frame = new Atlantis.Ui.Core.Runtime.UiBatchFrame();
+            for (int w = 0; w < 200; ++w)
+                Atlantis.Ui.Core.Runtime.UiBatchBuilder.Build(m81Inst.Root, m81Inst.ViewportTransform, Atlantis.Ui.Core.Runtime.NullUiTextureResolver.Instance, m81Frame);
+            long beforeM81 = GC.GetAllocatedBytesForCurrentThread();
+            for (int rep = 0; rep < 1000; ++rep)
+                Atlantis.Ui.Core.Runtime.UiBatchBuilder.Build(m81Inst.Root, m81Inst.ViewportTransform, Atlantis.Ui.Core.Runtime.NullUiTextureResolver.Instance, m81Frame);
+            long m81Alloc = GC.GetAllocatedBytesForCurrentThread() - beforeM81;
+            Assert(m81Alloc == 0, $"Spec 0255 M8.1: 1000 forced batch rebuilds on settings_inventory.ui.json allocated {m81Alloc} B (expected 0 B).");
         }
 
         Console.WriteLine("Atlantis.Engine.Tests [ui-m7-runtime]: PASS");

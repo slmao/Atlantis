@@ -1,0 +1,135 @@
+{
+  "schema": "atlantis.ui/1",
+  "id": "settings-inventory-m81",
+  "canvas": {
+    "reference": [1280, 720],
+    "fit": "contain",
+    "respectSafeArea": true
+  },
+  "root": {
+    "id": "root",
+    "type": "Panel",
+    "props": {
+      "anchor": "stretch",
+      "backgroundColor": [0.06, 0.07, 0.1, 0.94]
+    },
+    "children": [
+      {
+        "id": "settingsPanel",
+        "type": "Stack",
+        "props": {
+          "anchor": "topLeft",
+          "inset": [24, 24],
+          "size": [360, 660],
+          "direction": "vertical",
+          "gap": 14,
+          "padding": [16, 16, 16, 16],
+          "backgroundColor": [0.1, 0.12, 0.16, 0.96]
+        },
+        "children": [
+          {
+            "id": "settingsTitle",
+            "type": "Text",
+            "props": {
+              "size": [320, 32],
+              "text": "SETTINGS & SEARCH",
+              "fontSize": 22
+            }
+          },
+          {
+            "id": "muteToggle",
+            "type": "Toggle",
+            "props": {
+              "size": [320, 36],
+              "label": "Mute Audio",
+              "checked": false
+            },
+            "bindings": {
+              "checked": "settings.muted"
+            },
+            "events": {
+              "change": { "action": "settings.muteChanged" }
+            }
+          },
+          {
+            "id": "volumeSlider",
+            "type": "Slider",
+            "props": {
+              "size": [320, 32],
+              "min": 0,
+              "max": 100,
+              "step": 5,
+              "value": 75
+            },
+            "bindings": {
+              "value": "settings.volume"
+            },
+            "events": {
+              "change": { "action": "settings.volumeChanged" }
+            }
+          },
+          {
+            "id": "qualityDropdown",
+            "type": "Dropdown",
+            "props": {
+              "size": [320, 36],
+              "options": ["Low", "Medium", "High", "Ultra"],
+              "selectedIndex": 2
+            },
+            "bindings": {
+              "selectedIndex": "settings.quality"
+            },
+            "events": {
+              "change": { "action": "settings.qualityChanged" }
+            }
+          },
+          {
+            "id": "searchInput",
+            "type": "InputField",
+            "props": {
+              "size": [320, 36],
+              "placeholder": "Search items...",
+              "maxLength": 32
+            },
+            "events": {
+              "change": { "action": "inventory.searchChanged" },
+              "submit": { "action": "inventory.searchSubmit" }
+            }
+          },
+          {
+            "id": "recentList",
+            "type": "List",
+            "props": {
+              "size": [320, 260],
+              "itemHeight": 40,
+              "gap": 4,
+              "dataSource": "inventory.recent"
+            },
+            "events": {
+              "select": { "action": "inventory.recentSelect" }
+            }
+          }
+        ]
+      },
+      {
+        "id": "inventoryGrid",
+        "type": "Grid",
+        "props": {
+          "anchor": "topLeft",
+          "inset": [408, 24],
+          "size": [848, 660],
+          "columns": 4,
+          "cellSize": [196, 88],
+          "columnGap": 10,
+          "rowGap": 10,
+          "padding": [12, 12, 12, 12],
+          "dataSource": "inventory.items",
+          "backgroundColor": [0.09, 0.11, 0.15, 0.96]
+        },
+        "events": {
+          "select": { "action": "inventory.gridSelect" }
+        }
+      }
+    ]
+  }
+}
