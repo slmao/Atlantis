@@ -21,6 +21,8 @@ public sealed class UiInstance : IDisposable
     private readonly Action<string, bool> _setDisabled;
     private readonly Func<string, string, bool> _focusVirtualKey;
     private readonly Action<UiAnimationCompletedEvent> _onAnimationEnded;
+    private readonly Action<UiInputDeviceChangedEvent> _onInputDeviceChanged;
+    private readonly Func<string, string, (bool Exists, string? Text)> _resolveVirtualItem;
     private readonly UiFontRegistry _fonts;
     private readonly IUiTextureResolver _textures;
     private readonly UiProjectCatalog? _catalog;
@@ -53,6 +55,8 @@ public sealed class UiInstance : IDisposable
         _setDisabled = SetDisabled;
         _focusVirtualKey = TryFocusVirtualKey;
         _onAnimationEnded = RaiseAnimationEnded;
+        _onInputDeviceChanged = RaiseInputDeviceChanged;
+        _resolveVirtualItem = ResolveVirtualItemSnapshot;
         _fonts = fonts ?? new UiFontRegistry();
         _textures = textures ?? NullUiTextureResolver.Instance;
         _catalog = catalog;
@@ -85,6 +89,10 @@ public sealed class UiInstance : IDisposable
     public int ActiveOverlayCount => _inputRouter.ActiveOverlayCount;
     public IReadOnlyList<string> ActiveOverlayStack => _inputRouter.ActiveOverlayStack;
     public string? ActiveFocusScopeRootId => _inputRouter.ActiveFocusScopeRootId;
+    public UiInputDeviceKind ActiveInputDevice => _inputRouter.ActiveInputDevice;
+    public string LastInputDeviceName => _inputRouter.LastInputDeviceName;
+    public UiDragState DragState => _inputRouter.DragState;
+    public IReadOnlyList<string> DraggedItemKeys => _inputRouter.DraggedItemKeys;
     public bool ReducedMotion
     {
         get => _animations.ReducedMotion;
@@ -92,10 +100,45 @@ public sealed class UiInstance : IDisposable
     }
 
     public event Action<UiAnimationCompletedEvent>? AnimationEnded;
+    public event Action<UiInputDeviceChangedEvent>? InputDeviceChanged;
 
     private void RaiseAnimationEnded(UiAnimationCompletedEvent ev)
     {
         if (!_disposed) AnimationEnded?.Invoke(ev);
+    }
+
+    private void RaiseInputDeviceChanged(UiInputDeviceChangedEvent ev)
+    {
+        if (!_disposed) InputDeviceChanged?.Invoke(ev);
+    }
+
+    private (bool Exists, string? Text) ResolveVirtualItemSnapshot(string containerId, string itemKey)
+    {
+        if (!_virtualCollections.TryGetValue(containerId, out UiVirtualGrid? vg) || !vg.TryGetItemSnapshot(itemKey, out UiCollectionItem? item) || item is null || item.Disabled)
+            return (false, null);
+        string text = string.IsNullOrEmpty(item.Badge) ? item.Label : $"{item.Label} [{item.Badge}]";
+        return (true, text);
+    }
+
+    internal void NotifyCollectionItemsChanged(string containerId)
+    {
+        if (_inputRouter.NotifyCollectionItemsChanged(containerId, _resolveVirtualItem, Actions, _lastFrameIndex))
+            _visualDirty = true;
+    }
+
+    public bool CancelActiveDrag()
+    {
+        ThrowIfDisposed();
+        bool cancelled = _inputRouter.CancelActiveDrag(Actions, _lastFrameIndex);
+        if (cancelled) _visualDirty = true;
+        return cancelled;
+    }
+
+    public void SetActiveInputDevice(UiInputDeviceKind device, string? deviceName = null)
+    {
+        ThrowIfDisposed();
+        _inputRouter.SetActiveInputDevice(device, deviceName);
+        _visualDirty = true;
     }
 
     public bool PlayAnimation(string animationName, UiInterruptPolicy? interruptOverride = null)
@@ -269,7 +312,40 @@ public sealed class UiInstance : IDisposable
         ThrowIfDisposed();
         if (!_nodesById.TryGetValue(nodeId, out UiRuntimeNode? n)) return;
         if (_virtualCollections.TryGetValue(nodeId, out UiVirtualGrid? vg)) vg.SetSelectedKey(itemKey);
-        else { n.SelectedItemKey = itemKey; MarkVisualDirty(n); }
+        else
+        {
+            n.SelectedItemKey = itemKey;
+            n.SelectedItemKeys.Clear();
+            if (!string.IsNullOrEmpty(itemKey)) n.SelectedItemKeys.Add(itemKey);
+            MarkVisualDirty(n);
+        }
+    }
+
+    public IReadOnlyList<string> GetSelectedKeys(string nodeId)
+    {
+        ThrowIfDisposed();
+        if (_virtualCollections.TryGetValue(nodeId, out UiVirtualGrid? vg)) return vg.SelectedItemKeys;
+        return _nodesById.TryGetValue(nodeId, out UiRuntimeNode? n) ? n.SelectedItemKeys : Array.Empty<string>();
+    }
+
+    public void SetSelectedKeys(string nodeId, IReadOnlyList<string>? itemKeys)
+    {
+        ThrowIfDisposed();
+        if (!_nodesById.TryGetValue(nodeId, out UiRuntimeNode? n)) return;
+        if (_virtualCollections.TryGetValue(nodeId, out UiVirtualGrid? vg))
+        {
+            vg.SetSelectedKeys(itemKeys);
+            return;
+        }
+        n.SelectedItemKeys.Clear();
+        if (itemKeys is not null)
+        {
+            for (int i = 0; i < itemKeys.Count; ++i)
+                if (!string.IsNullOrEmpty(itemKeys[i]) && !n.SelectedItemKeys.Contains(itemKeys[i]))
+                    n.SelectedItemKeys.Add(itemKeys[i]);
+        }
+        n.SelectedItemKey = n.SelectedItemKeys.Count > 0 ? n.SelectedItemKeys[^1] : null;
+        MarkVisualDirty(n);
     }
 
     public void SetText(string nodeId, string text)
@@ -486,7 +562,7 @@ public sealed class UiInstance : IDisposable
         _lastFrameIndex = frameIndex;
         SyncBindings();
         if (_layoutDirty) UpdateLayout();
-        UiInputResult result = _inputRouter.Route(Root, _transform, in input, Actions, frameIndex, out bool visChanged, _focusVirtualKey);
+        UiInputResult result = _inputRouter.Route(Root, _transform, in input, Actions, frameIndex, out bool visChanged, _focusVirtualKey, _onInputDeviceChanged);
         if (_animations.StopHiddenTargets(Actions, frameIndex, _onAnimationEnded)) visChanged = true;
         if (HasDirtyScrollLayout(Root)) _layoutDirty = true;
         if (visChanged) _visualDirty = true;
@@ -519,7 +595,9 @@ public sealed class UiInstance : IDisposable
         if (_layoutDirty) UpdateLayout();
         if (_visualDirty)
         {
-            UiBatchBuilder.Build(Root, _transform, _textures, _cachedBatches, _fonts);
+            UiDragState ds = _inputRouter.DragState;
+            var dragVis = new UiDragVisualState(ds.IsActive, ds.CurrentScreenX, ds.CurrentScreenY, ds.DraggedItemCount, ds.IsHoverTargetValid);
+            UiBatchBuilder.Build(Root, _transform, _textures, _cachedBatches, _fonts, in dragVis);
             _visualDirty = false;
             BatchRebuildCount++;
         }
@@ -531,6 +609,7 @@ public sealed class UiInstance : IDisposable
         if (_disposed) return;
         _disposed = true;
         AnimationEnded = null;
+        InputDeviceChanged = null;
         _animations.ClearDefinitions(suppressCallbacks: true);
         _inputRouter.CancelAllCaptures();
         Actions.Clear();
@@ -560,14 +639,19 @@ public sealed class UiInstance : IDisposable
 
     private void RebuildResolvedTree()
     {
-        // Snapshot focus & virtual collection state so crossing a breakpoint preserves focus/selection/scroll (Spec 0258 R2).
+        // Snapshot focus & virtual collection state so crossing a breakpoint preserves focus/multi-select/scroll (Spec 0258 R2, Spec 0264 R2).
         string? prevFocusedId = _inputRouter.FocusedNodeId;
-        List<(string Id, IReadOnlyList<UiCollectionItem> Items, string? SelectedKey, string? FocusedKey, float ScrollY)>? prevVirtualState = null;
+        List<(string Id, IReadOnlyList<UiCollectionItem> Items, string? SelectedKey, string[]? SelectedKeys, string? FocusedKey, float ScrollY)>? prevVirtualState = null;
         if (_virtualCollections.Count > 0)
         {
-            prevVirtualState = new List<(string, IReadOnlyList<UiCollectionItem>, string?, string?, float)>(_virtualCollections.Count);
+            prevVirtualState = new List<(string, IReadOnlyList<UiCollectionItem>, string?, string[]?, string?, float)>(_virtualCollections.Count);
             foreach (var kv in _virtualCollections)
-                prevVirtualState.Add((kv.Key, kv.Value.CurrentItems, kv.Value.SelectedItemKey, kv.Value.FocusedItemKey, kv.Value.ScrollOffsetY));
+            {
+                string[]? selSnapshot = kv.Value.SelectedItemKeys.Count > 0 ? new string[kv.Value.SelectedItemKeys.Count] : null;
+                if (selSnapshot is not null)
+                    for (int i = 0; i < selSnapshot.Length; ++i) selSnapshot[i] = kv.Value.SelectedItemKeys[i];
+                prevVirtualState.Add((kv.Key, kv.Value.CurrentItems, kv.Value.SelectedItemKey, selSnapshot, kv.Value.FocusedItemKey, kv.Value.ScrollOffsetY));
+            }
         }
 
         _activeBreakpointSignature = ComputeBreakpointSignature(_transform.ViewportWidth);
@@ -603,11 +687,12 @@ public sealed class UiInstance : IDisposable
             bool restoredVirtualFocus = false;
             if (prevVirtualState is not null)
             {
-                foreach (var (vgId, prevItems, selKey, focKey, scrollY) in prevVirtualState)
+                foreach (var (vgId, prevItems, selKey, selKeys, focKey, scrollY) in prevVirtualState)
                 {
                     if (!_virtualCollections.TryGetValue(vgId, out UiVirtualGrid? vg)) continue;
                     if (vg.ItemCount == 0 && prevItems.Count > 0) vg.SetItems(prevItems);
-                    if (selKey is not null) vg.SetSelectedKey(selKey);
+                    if (selKeys is { Length: > 0 }) vg.SetSelectedKeys(selKeys);
+                    else if (selKey is not null) vg.SetSelectedKey(selKey);
                     if (scrollY > 0f) vg.SetScrollOffset(scrollY);
                     if (focKey is not null && vg.FocusKey(focKey)) restoredVirtualFocus = true;
                 }

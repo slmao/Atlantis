@@ -84,7 +84,11 @@ public sealed class UiInputAdapter
 {
     private readonly UiTouchSample[] _touchScratch = new UiTouchSample[TouchPoint.MaxTouches];
 
-    public UiInputSnapshot Capture(IInputState input, bool includeWasdNavigation = false)
+    public UiInputSnapshot Capture(
+        IInputState input,
+        bool includeWasdNavigation = false,
+        UiGamepadState gamepad = default,
+        float deltaTimeSeconds = 0f)
     {
         ReadOnlySpan<TouchPoint> srcTouches = input.Touches;
         int n = Math.Min(srcTouches.Length, _touchScratch.Length);
@@ -101,7 +105,11 @@ public sealed class UiInputAdapter
             RightPressed: input.WasKeyPressed(KeyCode.RightArrow) || (includeWasdNavigation && input.WasKeyPressed(KeyCode.D)),
             TabPressed: input.WasKeyPressed(KeyCode.Tab),
             SubmitPressed: input.WasKeyPressed(KeyCode.Enter) || input.WasKeyPressed(KeyCode.Space),
-            CancelPressed: input.WasKeyPressed(KeyCode.Escape));
+            CancelPressed: input.WasKeyPressed(KeyCode.Escape),
+            ShiftPressed: input.IsKeyDown(KeyCode.LeftShift) || input.IsKeyDown(KeyCode.RightShift),
+            CtrlPressed: input.IsKeyDown(KeyCode.LeftCtrl) || input.IsKeyDown(KeyCode.RightCtrl),
+            PagePrevPressed: input.WasKeyPressed(KeyCode.PageUp),
+            PageNextPressed: input.WasKeyPressed(KeyCode.PageDown));
 
         return new UiInputSnapshot(
             input.PointerPosition.X,
@@ -110,6 +118,9 @@ public sealed class UiInputAdapter
             input.IsWindowFocused,
             nav,
             n > 0 ? _touchScratch.AsMemory(0, n) : ReadOnlyMemory<UiTouchSample>.Empty,
-            input.WheelDelta.Y);
+            input.WheelDelta.Y,
+            RightDown: input.IsPointerDown(PointerButton.Right),
+            DeltaTimeSeconds: deltaTimeSeconds,
+            Gamepad: gamepad);
     }
 }

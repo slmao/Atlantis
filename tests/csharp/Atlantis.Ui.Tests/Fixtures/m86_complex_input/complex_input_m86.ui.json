@@ -1,0 +1,163 @@
+{
+  "schema": "atlantis.ui/1",
+  "id": "complex-input-m86",
+  "canvas": {
+    "reference": [1280, 720],
+    "fit": "contain",
+    "respectSafeArea": false
+  },
+  "root": {
+    "id": "root",
+    "type": "Panel",
+    "props": {
+      "anchor": "stretch",
+      "backgroundColor": [0.06, 0.08, 0.12, 1]
+    },
+    "children": [
+      {
+        "id": "bagGrid",
+        "type": "Grid",
+        "props": {
+          "anchor": "topLeft",
+          "inset": [32, 32],
+          "size": [620, 420],
+          "columns": 4,
+          "cellSize": [140, 72],
+          "columnGap": 8,
+          "rowGap": 8,
+          "padding": [8, 8, 8, 8],
+          "dataSource": "inventory.items",
+          "selectionMode": "multiple",
+          "draggable": true,
+          "dragPayloadType": "item",
+          "dragThreshold": 8,
+          "dragPreviewNode": "dragPreview",
+          "touchScrollArbitration": "auto",
+          "navRight": "equipWeaponSlot",
+          "backgroundColor": [0.1, 0.12, 0.17, 0.96]
+        },
+        "events": {
+          "select": { "action": "inventory.select" },
+          "dragStart": { "action": "inventory.dragStart" },
+          "dragCancel": { "action": "inventory.dragCancel" }
+        }
+      },
+      {
+        "id": "equipWeaponSlot",
+        "type": "Button",
+        "props": {
+          "anchor": "topLeft",
+          "inset": [700, 32],
+          "size": [220, 88],
+          "label": "Weapon Slot",
+          "dropAcceptTypes": ["item", "weapon"],
+          "navLeft": "bagGrid",
+          "navDown": "equipPotionSlot",
+          "backgroundColor": [0.14, 0.18, 0.26, 0.96],
+          "borderColor": [0.3, 0.42, 0.62, 1],
+          "borderWidth": 2
+        },
+        "events": {
+          "drop": { "action": "equipment.equipWeapon" },
+          "click": { "action": "equipment.inspectWeapon" }
+        }
+      },
+      {
+        "id": "equipPotionSlot",
+        "type": "Button",
+        "props": {
+          "anchor": "topLeft",
+          "inset": [700, 144],
+          "size": [220, 88],
+          "label": "Potion Slot",
+          "dropAcceptTypes": ["potion"],
+          "navLeft": "bagGrid",
+          "navUp": "equipWeaponSlot",
+          "navDown": "disabledSlot",
+          "backgroundColor": [0.14, 0.2, 0.18, 0.96],
+          "borderColor": [0.24, 0.56, 0.44, 1],
+          "borderWidth": 2
+        },
+        "events": {
+          "drop": { "action": "equipment.equipPotion" }
+        }
+      },
+      {
+        "id": "disabledSlot",
+        "type": "Button",
+        "props": {
+          "anchor": "topLeft",
+          "inset": [700, 256],
+          "size": [220, 88],
+          "label": "Locked Slot",
+          "disabled": true,
+          "dropAcceptTypes": ["item"],
+          "navLeft": "bagGrid",
+          "navUp": "equipPotionSlot",
+          "backgroundColor": [0.16, 0.16, 0.18, 0.7]
+        },
+        "events": {
+          "drop": { "action": "equipment.equipDisabled" }
+        }
+      },
+      {
+        "id": "quickItemBtn",
+        "type": "Button",
+        "itemKey": "potion_quick_1",
+        "props": {
+          "anchor": "topLeft",
+          "inset": [32, 480],
+          "size": [180, 56],
+          "label": "Health Potion",
+          "draggable": true,
+          "dragPayloadType": "potion",
+          "dragThreshold": 8,
+          "navUp": "bagGrid",
+          "navRight": "equipPotionSlot",
+          "backgroundColor": [0.2, 0.34, 0.26, 0.96]
+        },
+        "events": {
+          "click": { "action": "quick.use" },
+          "dragStart": { "action": "quick.dragStart" },
+          "dragCancel": { "action": "quick.dragCancel" }
+        }
+      },
+      {
+        "id": "dragPreview",
+        "type": "Panel",
+        "props": {
+          "anchor": "topLeft",
+          "inset": [0, 0],
+          "size": [64, 64],
+          "visible": false,
+          "interactable": false,
+          "focusable": false,
+          "backgroundColor": [0.22, 0.62, 0.92, 0.75]
+        }
+      },
+      {
+        "id": "confirmModal",
+        "type": "Modal",
+        "props": {
+          "anchor": "center",
+          "size": [420, 200],
+          "title": "Confirm Equip",
+          "open": false,
+          "backdropColor": [0.02, 0.03, 0.06, 0.7]
+        },
+        "children": [
+          {
+            "id": "confirmOkBtn",
+            "type": "Button",
+            "props": {
+              "anchor": "bottomRight",
+              "inset": [16, 16],
+              "size": [120, 40],
+              "label": "Confirm"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

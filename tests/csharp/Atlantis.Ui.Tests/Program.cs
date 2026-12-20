@@ -51,6 +51,7 @@ internal static class Program
                     UiM83ComponentsAndStatesTests.Run(fixturesDir);
                     UiM84OverlaysAndFocusTests.Run(fixturesDir);
                     UiM85TransitionsAndTimelinesTests.Run(fixturesDir);
+                    UiM86ComplexInputTests.Run(fixturesDir);
                     break;
                 case "ui-m81-widgets":
                     UiM81WidgetsTests.Run(fixturesDir);
@@ -66,6 +67,9 @@ internal static class Program
                     break;
                 case "ui-m85-transitions":
                     UiM85TransitionsAndTimelinesTests.Run(fixturesDir);
+                    break;
+                case "ui-m86-complex-input":
+                    UiM86ComplexInputTests.Run(fixturesDir);
                     break;
                 default:
                     Console.Error.WriteLine($"Unknown suite '{suite}'.");

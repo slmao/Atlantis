@@ -16,6 +16,47 @@ public enum UiTouchPhase : byte
 
 public readonly record struct UiTouchSample(int Id, UiTouchPhase Phase, float X, float Y);
 
+public enum UiInputDeviceKind : byte
+{
+    MouseKeyboard = 0,
+    Touch = 1,
+    Gamepad = 2,
+}
+
+public readonly record struct UiInputDeviceChangedEvent(
+    UiInputDeviceKind PreviousDevice,
+    UiInputDeviceKind ActiveDevice,
+    string DeviceName,
+    ulong FrameIndex);
+
+public readonly record struct UiGamepadState(
+    float LeftStickX = 0f,
+    float LeftStickY = 0f,
+    bool DpadUp = false,
+    bool DpadDown = false,
+    bool DpadLeft = false,
+    bool DpadRight = false,
+    bool SouthPressed = false,
+    bool EastPressed = false,
+    bool WestPressed = false,
+    bool NorthPressed = false,
+    bool LeftShoulderPressed = false,
+    bool RightShoulderPressed = false,
+    string? DeviceName = null);
+
+public readonly record struct UiDragState(
+    bool IsActive,
+    string? SourceNodeId,
+    string? SourceContainerId,
+    string? ItemKey,
+    string? PayloadType,
+    UiInputDeviceKind InputDevice,
+    string? HoverDropTargetId,
+    bool IsHoverTargetValid,
+    int DraggedItemCount,
+    float CurrentScreenX,
+    float CurrentScreenY);
+
 public readonly record struct UiNavKeys(
     bool UpPressed = false,
     bool DownPressed = false,
@@ -24,7 +65,13 @@ public readonly record struct UiNavKeys(
     bool TabPressed = false,
     bool SubmitPressed = false,
     bool CancelPressed = false,
-    bool ShiftPressed = false);
+    bool ShiftPressed = false,
+    bool CtrlPressed = false,
+    bool ToggleSelectPressed = false,
+    bool DragTogglePressed = false,
+    bool PagePrevPressed = false,
+    bool PageNextPressed = false,
+    bool FromGamepad = false);
 
 public readonly record struct UiInputSnapshot(
     float PointerX,
@@ -37,23 +84,45 @@ public readonly record struct UiInputSnapshot(
     string? TextInput = null,
     bool BackspacePressed = false,
     string? ImePreedit = null,
-    string? ImeCommit = null);
+    string? ImeCommit = null,
+    bool RightDown = false,
+    float DeltaTimeSeconds = 0f,
+    UiGamepadState Gamepad = default);
 
 public readonly record struct UiInputResult(
     bool ConsumedPointer,
     bool ConsumedKeyboard,
     string? HitNodeId,
-    string? FocusedNodeId);
+    string? FocusedNodeId,
+    UiInputDeviceKind ActiveDevice = UiInputDeviceKind.MouseKeyboard,
+    bool IsDragging = false);
 
 public sealed class UiInputRouter
 {
     private const int MaxTouchSlots = 10;
+    private const float LongPressDragSeconds = 0.30f;
+    private const float StickDeadZone = 0.50f;
+
+    private enum TouchGestureMode : byte
+    {
+        Undecided = 0,
+        Scrolling = 1,
+        Dragging = 2,
+        SliderDragging = 3,
+        Cancelled = 4,
+    }
 
     private struct TouchScrollSlot
     {
+        public bool Active;
         public int TouchId;
         public UiRuntimeNode? ScrollView;
+        public float StartScreenX;
+        public float StartScreenY;
+        public float LastScreenX;
         public float LastScreenY;
+        public float HoldSeconds;
+        public TouchGestureMode Mode;
         public bool Dragged;
     }
 
@@ -76,15 +145,37 @@ public sealed class UiInputRouter
     private readonly (int TouchId, UiRuntimeNode? Node, string? ItemKey, int VirtualIndex)[] _touchCaptures = new (int, UiRuntimeNode?, string?, int)[MaxTouchSlots];
     private readonly TouchScrollSlot[] _touchScrolls = new TouchScrollSlot[MaxTouchSlots];
     private readonly HashSet<string> _emittedActionsThisFrame = new(StringComparer.Ordinal);
+    private readonly List<string> _dragSelectedKeys = new(8);
 
     private UiRuntimeNode? _hovered;
     private UiRuntimeNode? _pressed;
     private string? _pressedItemKey;
+    private string? _pressedItemText;
     private int _pressedVirtualIndex = -1;
+    private float _pressedStartX;
+    private float _pressedStartY;
     private UiRuntimeNode? _focused;
     private UiRuntimeNode? _openDropdown;
     private ulong _nextOpenSequence = 1;
     private bool _prevLeftDown;
+    private bool _prevRightDown;
+    private bool _hasPrevPointer;
+    private float _prevPointerX;
+    private float _prevPointerY;
+    private int _prevStickDirX;
+    private int _prevStickDirY;
+    private UiInputDeviceKind _activeDevice = UiInputDeviceKind.MouseKeyboard;
+    private string _lastDeviceName = "MouseKeyboard";
+
+    // Unified M8.6 zero-alloc drag-and-drop runtime state shared across Mouse, Touch, and Gamepad (Spec 0264 R1).
+    private UiDragState _dragState;
+    private UiRuntimeNode? _dragSourceNode;
+    private UiRuntimeNode? _dragSourceContainer;
+    private UiRuntimeNode? _dragHoverTarget;
+    private UiRuntimeNode? _dragPreviewNode;
+    private string? _dragSourceTextSnapshot;
+    private int _dragTouchId = -1;
+    private bool _dragDataInvalidated;
 
     public string? FocusedNodeId => _focused?.Id;
     public string? HoveredNodeId => _hovered?.Id;
@@ -92,6 +183,58 @@ public sealed class UiInputRouter
     public int ActiveOverlayCount => _overlayStack.Count;
     public IReadOnlyList<string> ActiveOverlayStack => _activeOverlayIdsView;
     public string? ActiveFocusScopeRootId => _overlayStack.Count > 0 ? _overlayStack[^1].NodeId : null;
+    public UiInputDeviceKind ActiveInputDevice => _activeDevice;
+    public string LastInputDeviceName => _lastDeviceName;
+    public UiDragState DragState => _dragState;
+    public IReadOnlyList<string> DraggedItemKeys => _dragSelectedKeys;
+
+    internal void SetActiveInputDevice(UiInputDeviceKind device, string? deviceName = null)
+    {
+        _activeDevice = device;
+        _lastDeviceName = !string.IsNullOrWhiteSpace(deviceName) ? deviceName : device.ToString();
+    }
+
+    // Cancels active drag immediately if its source virtual collection removes, disables, or mutates the dragged business key (Spec 0264 R1).
+    public bool NotifyCollectionItemsChanged(string containerId, Func<string, string, (bool Exists, string? Text)>? resolveLiveItem = null, UiActionQueue? actions = null, ulong frameIndex = 0)
+    {
+        if (!_dragState.IsActive || !string.Equals(_dragState.SourceContainerId, containerId, StringComparison.Ordinal))
+            return false;
+
+        bool invalid = false;
+        string? primaryKey = _dragState.ItemKey;
+        if (!string.IsNullOrEmpty(primaryKey))
+        {
+            if (resolveLiveItem is not null)
+            {
+                (bool exists, string? text) = resolveLiveItem(containerId, primaryKey);
+                if (!exists || (_dragSourceTextSnapshot is not null && !string.Equals(text, _dragSourceTextSnapshot, StringComparison.Ordinal)))
+                    invalid = true;
+            }
+            else if (_dragSourceContainer?.OnVirtualContainsKey is { } containsKey && !containsKey(primaryKey))
+            {
+                invalid = true;
+            }
+        }
+        if (!invalid && _dragSelectedKeys.Count > 1 && _dragSourceContainer?.OnVirtualContainsKey is { } contains)
+        {
+            for (int i = 0; i < _dragSelectedKeys.Count; ++i)
+                if (!contains(_dragSelectedKeys[i])) { invalid = true; break; }
+        }
+        if (!invalid) return false;
+
+        _dragDataInvalidated = true;
+        bool unused = false;
+        CancelDrag(actions, frameIndex, ref unused);
+        return true;
+    }
+
+    public bool CancelActiveDrag(UiActionQueue? actions = null, ulong frameIndex = 0)
+    {
+        if (!_dragState.IsActive) return false;
+        bool unused = false;
+        CancelDrag(actions, frameIndex, ref unused);
+        return true;
+    }
 
     internal ulong NextOpenSequence() => ++_nextOpenSequence;
 
@@ -353,14 +496,21 @@ public sealed class UiInputRouter
     {
         PurgeCapturesForOverlayTransition();
         _prevLeftDown = false;
+        _prevRightDown = false;
     }
 
     private void PurgeCapturesForOverlayTransition()
     {
+        if (_dragState.IsActive)
+        {
+            bool unused = false;
+            CancelDrag(null, 0, ref unused);
+        }
         if (_hovered is not null) { _hovered.IsHovered = false; _hovered = null; }
         if (_pressed is not null) { _pressed.IsPressed = false; _pressed = null; }
         if (_openDropdown is not null) { _openDropdown.IsDropdownOpen = false; _openDropdown = null; }
         _pressedItemKey = null;
+        _pressedItemText = null;
         _pressedVirtualIndex = -1;
         for (int i = 0; i < _touchCaptures.Length; ++i)
         {
@@ -372,8 +522,14 @@ public sealed class UiInputRouter
 
     private void PurgeSubtreeCaptures(UiRuntimeNode subtreeRoot)
     {
+        if (_dragState.IsActive && ((_dragSourceNode is not null && IsDescendantOrSelf(subtreeRoot, _dragSourceNode)) ||
+                                    (_dragSourceContainer is not null && IsDescendantOrSelf(subtreeRoot, _dragSourceContainer))))
+        {
+            bool unused = false;
+            CancelDrag(null, 0, ref unused);
+        }
         if (_hovered is not null && IsDescendantOrSelf(subtreeRoot, _hovered)) { _hovered.IsHovered = false; _hovered = null; }
-        if (_pressed is not null && IsDescendantOrSelf(subtreeRoot, _pressed)) { _pressed.IsPressed = false; _pressed = null; _pressedItemKey = null; _pressedVirtualIndex = -1; }
+        if (_pressed is not null && IsDescendantOrSelf(subtreeRoot, _pressed)) { _pressed.IsPressed = false; _pressed = null; _pressedItemKey = null; _pressedItemText = null; _pressedVirtualIndex = -1; }
         if (_openDropdown is not null && IsDescendantOrSelf(subtreeRoot, _openDropdown)) { _openDropdown.IsDropdownOpen = false; _openDropdown = null; }
         for (int i = 0; i < _touchCaptures.Length; ++i)
         {
@@ -393,7 +549,12 @@ public sealed class UiInputRouter
         node.IsHovered = false;
         node.IsPressed = false;
         if (ReferenceEquals(_hovered, node)) _hovered = null;
-        if (ReferenceEquals(_pressed, node)) { _pressed = null; _pressedItemKey = null; _pressedVirtualIndex = -1; }
+        if (ReferenceEquals(_pressed, node)) { _pressed = null; _pressedItemKey = null; _pressedItemText = null; _pressedVirtualIndex = -1; }
+        if (_dragState.IsActive && _dragSourceContainer is null && ReferenceEquals(_dragSourceNode, node))
+        {
+            bool unused = false;
+            CancelDrag(null, 0, ref unused);
+        }
         for (int i = 0; i < _touchCaptures.Length; ++i)
             if (ReferenceEquals(_touchCaptures[i].Node, node)) _touchCaptures[i] = default;
     }
@@ -409,13 +570,18 @@ public sealed class UiInputRouter
         if (ReferenceEquals(_focused, node)) ClearFocus();
     }
 
-    // Immediately clears hover, press, touch capture, and migrates focus when a node becomes disabled (Spec 0249 R8).
+    // Immediately clears hover, press, drag, touch capture, and migrates focus when a node becomes disabled (Spec 0249 R8, Spec 0264 R1).
     public void HandleNodeDisabled(UiRuntimeNode node, UiRuntimeNode root)
     {
         node.IsHovered = false;
         node.IsPressed = false;
         if (ReferenceEquals(_hovered, node)) _hovered = null;
-        if (ReferenceEquals(_pressed, node)) { _pressed = null; _pressedItemKey = null; _pressedVirtualIndex = -1; }
+        if (ReferenceEquals(_pressed, node)) { _pressed = null; _pressedItemKey = null; _pressedItemText = null; _pressedVirtualIndex = -1; }
+        if (_dragState.IsActive && (ReferenceEquals(_dragSourceNode, node) || ReferenceEquals(_dragSourceContainer, node) || ReferenceEquals(_dragHoverTarget, node)))
+        {
+            if (ReferenceEquals(_dragHoverTarget, node)) { node.DropHighlight = UiDropHighlightKind.None; _dragHoverTarget = null; _dragState = _dragState with { HoverDropTargetId = null, IsHoverTargetValid = false }; }
+            else { bool unused = false; CancelDrag(null, 0, ref unused); }
+        }
         if (ReferenceEquals(_openDropdown, node)) { _openDropdown.IsDropdownOpen = false; _openDropdown = null; }
         for (int i = 0; i < _touchCaptures.Length; ++i)
             if (ReferenceEquals(_touchCaptures[i].Node, node)) _touchCaptures[i] = default;
@@ -473,19 +639,27 @@ public sealed class UiInputRouter
         return null;
     }
 
-    public UiInputResult Route(UiRuntimeNode root, UiViewportTransform transform, in UiInputSnapshot input, UiActionQueue actions, ulong frameIndex, out bool visualChanged, Func<string, string, bool>? focusVirtualKey = null)
+    public UiInputResult Route(
+        UiRuntimeNode root,
+        UiViewportTransform transform,
+        in UiInputSnapshot input,
+        UiActionQueue actions,
+        ulong frameIndex,
+        out bool visualChanged,
+        Func<string, string, bool>? focusVirtualKey = null,
+        Action<UiInputDeviceChangedEvent>? onDeviceChanged = null)
     {
         visualChanged = false;
         _emittedActionsThisFrame.Clear();
 
         if (!input.WindowFocused)
         {
-            if (_pressed is not null || _hovered is not null || ActiveTouchCaptureCount > 0)
+            if (_pressed is not null || _hovered is not null || ActiveTouchCaptureCount > 0 || _dragState.IsActive)
             {
                 CancelAllCaptures();
                 visualChanged = true;
             }
-            return new(false, false, null, _focused?.Id);
+            return new(false, false, null, _focused?.Id, _activeDevice, false);
         }
 
         SyncOverlayScopes(root, actions, frameIndex, focusVirtualKey, ref visualChanged);
@@ -518,8 +692,54 @@ public sealed class UiInputRouter
             _openDropdown = null;
         }
 
-        // Multi-touch per-touchId capture and ScrollView/List/Grid touch-drag routing.
+        // Merge Gamepad stick/button inputs with keyboard navigation and update tracked input device (Spec 0264 R4).
+        UiNavKeys nav = MergeGamepadNavigation(input.Nav, input.Gamepad, out bool anyGamepadInput);
+        bool justPressed = input.LeftDown && !_prevLeftDown;
+        bool justReleased = !input.LeftDown && _prevLeftDown;
+        bool justRightPressed = input.RightDown && !_prevRightDown;
+        _prevLeftDown = input.LeftDown;
+        _prevRightDown = input.RightDown;
+
         ReadOnlySpan<UiTouchSample> touches = input.Touches.Span;
+        bool pointerMoved = _hasPrevPointer && (MathF.Abs(input.PointerX - _prevPointerX) > 2f || MathF.Abs(input.PointerY - _prevPointerY) > 2f);
+        _prevPointerX = input.PointerX;
+        _prevPointerY = input.PointerY;
+        _hasPrevPointer = true;
+
+        bool anyKeyboardInput = !anyGamepadInput && (
+            input.Nav.UpPressed || input.Nav.DownPressed || input.Nav.LeftPressed || input.Nav.RightPressed ||
+            input.Nav.TabPressed || input.Nav.SubmitPressed || input.Nav.CancelPressed ||
+            input.Nav.ToggleSelectPressed || input.Nav.DragTogglePressed ||
+            !string.IsNullOrEmpty(input.TextInput) || input.BackspacePressed || !string.IsNullOrEmpty(input.ImeCommit));
+        bool anyMouseInput = justPressed || justReleased || justRightPressed || MathF.Abs(input.WheelDeltaY) > 1e-4f || (pointerMoved && transform.TryScreenToCanvas(input.PointerX, input.PointerY, out _, out _));
+
+        if (touches.Length > 0)
+        {
+            SwitchInputDevice(UiInputDeviceKind.Touch, "Touch", frameIndex, onDeviceChanged, ref visualChanged);
+            if (_hovered is not null) { _hovered.IsHovered = false; _hovered = null; visualChanged = true; }
+        }
+        else if (anyGamepadInput)
+        {
+            string gpName = !string.IsNullOrWhiteSpace(input.Gamepad.DeviceName) ? input.Gamepad.DeviceName! : "Gamepad";
+            SwitchInputDevice(UiInputDeviceKind.Gamepad, gpName, frameIndex, onDeviceChanged, ref visualChanged);
+            if (_hovered is not null) { _hovered.IsHovered = false; _hovered = null; visualChanged = true; }
+            if (_focused is null && _focusOrder.Count > 0) { SetFocus(_focusOrder[0]); visualChanged = true; }
+        }
+        else if (anyMouseInput || anyKeyboardInput)
+        {
+            SwitchInputDevice(UiInputDeviceKind.MouseKeyboard, "MouseKeyboard", frameIndex, onDeviceChanged, ref visualChanged);
+        }
+
+        // Cancel active drag immediately on right-click or Cancel key/button before normal dispatch (Spec 0264 R1).
+        if (_dragState.IsActive && (justRightPressed || nav.CancelPressed))
+        {
+            CancelDrag(actions, frameIndex, ref visualChanged);
+            if (justRightPressed) consumedPointer = true;
+            if (nav.CancelPressed) consumedKeyboard = true;
+        }
+
+        // Multi-touch per-touchId capture, axis-aware scroll/tap/drag arbitration, and multi-touch isolation (Spec 0264 R3).
+        float dt = MathF.Max(0f, input.DeltaTimeSeconds);
         for (int ti = 0; ti < touches.Length; ++ti)
         {
             UiTouchSample t = touches[ti];
@@ -560,8 +780,8 @@ public sealed class UiInputRouter
                 }
 
                 UiRuntimeNode? scrollHost = FindScrollViewAt(transform, t.X, t.Y);
-                if (scrollHost is not null)
-                    SetTouchScroll(t.Id, scrollHost, t.Y);
+                if (scrollHost is not null || target is not null)
+                    SetTouchSlot(t.Id, scrollHost, t.X, t.Y, target is not null && string.Equals(target.Source.Type, "Slider", StringComparison.Ordinal) ? TouchGestureMode.SliderDragging : TouchGestureMode.Undecided);
 
                 if (target is not null)
                 {
@@ -580,47 +800,37 @@ public sealed class UiInputRouter
                     consumedPointer = true;
                 }
             }
-            else if (t.Phase == UiTouchPhase.Moved)
+            else if (t.Phase == UiTouchPhase.Moved || t.Phase == UiTouchPhase.Stationary)
             {
-                UiRuntimeNode? touchCap = GetTouchCaptureNode(t.Id);
-                if (touchCap is not null && string.Equals(touchCap.Source.Type, "Slider", StringComparison.Ordinal))
-                {
-                    UpdateSliderFromPointer(touchCap, t.X, actions, frameIndex, ref visualChanged);
+                if (TryUpdateTouchGesture(root, transform, t, dt, actions, frameIndex, ref visualChanged))
                     consumedPointer = true;
-                }
-                else if (TryUpdateTouchScroll(t.Id, t.Y, transform, out bool scrolled))
-                {
-                    if (scrolled)
-                    {
-                        var (cancelled, _, _) = ReleaseTouchCapture(t.Id);
-                        if (cancelled is not null) cancelled.IsPressed = false;
-                        visualChanged = true;
-                    }
-                    consumedPointer = true;
-                }
                 else if (HasTouchCapture(t.Id))
-                {
                     consumedPointer = true;
-                }
             }
             else if (t.Phase == UiTouchPhase.Ended)
             {
-                bool didScroll = ReleaseTouchScroll(t.Id);
+                TouchGestureMode endMode = ReleaseTouchSlot(t.Id, out bool didScroll);
                 var (captured, capturedKey, capturedVirt) = ReleaseTouchCapture(t.Id);
-                if (captured is not null)
+                if (endMode == TouchGestureMode.Dragging && _dragState.IsActive && _dragTouchId == t.Id)
+                {
+                    if (captured is not null) captured.IsPressed = false;
+                    CompleteDrag(root, transform, t.X, t.Y, actions, frameIndex, ref visualChanged);
+                    consumedPointer = true;
+                }
+                else if (captured is not null)
                 {
                     captured.IsPressed = false;
                     consumedPointer = true;
                     visualChanged = true;
                     UiRuntimeNode? releaseHit = HitTest(transform, t.X, t.Y, out _, out _);
                     string? currentKey = captured.RuntimeItemKey ?? captured.Source.ItemKey;
-                    if (!didScroll && ReferenceEquals(releaseHit, captured) &&
+                    if (endMode == TouchGestureMode.Undecided && !didScroll && ReferenceEquals(releaseHit, captured) &&
                         !string.Equals(captured.Source.Type, "Slider", StringComparison.Ordinal) &&
                         string.Equals(currentKey, capturedKey, StringComparison.Ordinal) &&
                         captured.BoundVirtualIndex == capturedVirt)
                     {
                         hitId ??= captured.Id;
-                        ActivateControl(captured, actions, frameIndex, ref visualChanged);
+                        ActivateControl(captured, actions, frameIndex, toggleMulti: false, rangeSelect: false, ref visualChanged);
                     }
                 }
                 else if (didScroll)
@@ -630,7 +840,9 @@ public sealed class UiInputRouter
             }
             else if (t.Phase == UiTouchPhase.Cancelled)
             {
-                ReleaseTouchScroll(t.Id);
+                TouchGestureMode cancelMode = ReleaseTouchSlot(t.Id, out _);
+                if ((cancelMode == TouchGestureMode.Dragging || _dragTouchId == t.Id) && _dragState.IsActive)
+                    CancelDrag(actions, frameIndex, ref visualChanged);
                 var (captured, _, _) = ReleaseTouchCapture(t.Id);
                 if (captured is not null)
                 {
@@ -638,16 +850,7 @@ public sealed class UiInputRouter
                     visualChanged = true;
                 }
             }
-            else
-            {
-                if (HasTouchCapture(t.Id)) consumedPointer = true;
-            }
         }
-
-        // Mouse pointer routing (strictly ignored outside active content rect).
-        bool justPressed = input.LeftDown && !_prevLeftDown;
-        bool justReleased = !input.LeftDown && _prevLeftDown;
-        _prevLeftDown = input.LeftDown;
 
         // Open Dropdown overlay gets top-most mouse hover/click priority (ADR 0293 D4).
         bool handledByDropdown = false;
@@ -689,7 +892,7 @@ public sealed class UiInputRouter
             }
         }
 
-        if (!ReferenceEquals(_hovered, hit))
+        if (_activeDevice == UiInputDeviceKind.MouseKeyboard && !ReferenceEquals(_hovered, hit))
         {
             if (_hovered is not null) _hovered.IsHovered = false;
             _hovered = hit;
@@ -726,7 +929,10 @@ public sealed class UiInputRouter
                 BringContainingWindowToFront(hit);
                 _pressed = hit;
                 _pressedItemKey = hit.RuntimeItemKey ?? hit.Source.ItemKey;
+                _pressedItemText = hit.GetEffectiveText();
                 _pressedVirtualIndex = hit.BoundVirtualIndex;
+                _pressedStartX = input.PointerX;
+                _pressedStartY = input.PointerY;
                 _pressed.IsPressed = true;
                 if (hit.IsFocusable) SetFocus(hit);
                 if (string.Equals(hit.Source.Type, "Slider", StringComparison.Ordinal))
@@ -739,9 +945,45 @@ public sealed class UiInputRouter
                 consumedPointer = true;
             }
         }
-        else if (!handledByDropdown && input.LeftDown && _pressed is not null && string.Equals(_pressed.Source.Type, "Slider", StringComparison.Ordinal))
+        else if (!handledByDropdown && input.LeftDown && _dragState.IsActive && _dragState.InputDevice == UiInputDeviceKind.MouseKeyboard)
         {
-            UpdateSliderFromPointer(_pressed, input.PointerX, actions, frameIndex, ref visualChanged);
+            UpdateDragPosition(root, transform, input.PointerX, input.PointerY, ref visualChanged);
+            consumedPointer = true;
+        }
+        else if (!handledByDropdown && input.LeftDown && _pressed is not null)
+        {
+            if (string.Equals(_pressed.Source.Type, "Slider", StringComparison.Ordinal))
+            {
+                UpdateSliderFromPointer(_pressed, input.PointerX, actions, frameIndex, ref visualChanged);
+                consumedPointer = true;
+            }
+            else if (IsNodeOrContainerDraggable(_pressed))
+            {
+                float dx = input.PointerX - _pressedStartX;
+                float dy = input.PointerY - _pressedStartY;
+                float thresh = GetDragThreshold(_pressed, null);
+                if (dx * dx + dy * dy >= thresh * thresh)
+                {
+                    UiRuntimeNode src = _pressed;
+                    string? srcText = _pressedItemText;
+                    src.IsPressed = false;
+                    _pressed = null;
+                    _pressedItemKey = null;
+                    _pressedItemText = null;
+                    _pressedVirtualIndex = -1;
+                    BeginDrag(root, src, srcText, UiInputDeviceKind.MouseKeyboard, -1, input.PointerX, input.PointerY, actions, frameIndex, ref visualChanged);
+                    UpdateDragPosition(root, transform, input.PointerX, input.PointerY, ref visualChanged);
+                }
+                consumedPointer = true;
+            }
+            else
+            {
+                consumedPointer = true;
+            }
+        }
+        else if (justReleased && _dragState.IsActive && _dragState.InputDevice == UiInputDeviceKind.MouseKeyboard)
+        {
+            CompleteDrag(root, transform, input.PointerX, input.PointerY, actions, frameIndex, ref visualChanged);
             consumedPointer = true;
         }
         else if (justReleased && _pressed is not null)
@@ -752,6 +994,7 @@ public sealed class UiInputRouter
             prev.IsPressed = false;
             _pressed = null;
             _pressedItemKey = null;
+            _pressedItemText = null;
             _pressedVirtualIndex = -1;
             consumedPointer = true;
             visualChanged = true;
@@ -760,7 +1003,7 @@ public sealed class UiInputRouter
                 !string.Equals(prev.Source.Type, "Slider", StringComparison.Ordinal) &&
                 string.Equals(currentKey, prevKey, StringComparison.Ordinal) &&
                 prev.BoundVirtualIndex == prevVirt)
-                ActivateControl(prev, actions, frameIndex, ref visualChanged);
+                ActivateControl(prev, actions, frameIndex, nav.CtrlPressed, nav.ShiftPressed, ref visualChanged);
         }
         else if ((hit is not null || blockedByOverlayBody) && input.LeftDown)
         {
@@ -768,7 +1011,6 @@ public sealed class UiInputRouter
         }
 
         // Focused InputField text & Chinese IME routing (Spec 0255 R3 / ADR 0293 D3).
-        UiNavKeys nav = input.Nav;
         bool focusedIsInput = _focused is { IsVisible: true, IsDisabled: false } && string.Equals(_focused.Source.Type, "InputField", StringComparison.Ordinal);
         bool focusedIsSlider = _focused is { IsVisible: true, IsDisabled: false } && string.Equals(_focused.Source.Type, "Slider", StringComparison.Ordinal);
         bool inputConsumedSubmit = false;
@@ -777,11 +1019,11 @@ public sealed class UiInputRouter
             HandleInputFieldTextAndIme(_focused!, in input, actions, frameIndex, ref consumedKeyboard, ref visualChanged, out inputConsumedSubmit);
         }
 
-        // Open Dropdown keyboard navigation/commit/cancel.
+        // Open Dropdown keyboard/gamepad navigation/commit/cancel.
         if (_openDropdown is not null)
         {
             IReadOnlyList<string> opts = _openDropdown.GetEffectiveOptions();
-            if (nav.CancelPressed)
+            if (nav.CancelPressed && !consumedKeyboard)
             {
                 _openDropdown.IsDropdownOpen = false;
                 _openDropdown = null;
@@ -809,26 +1051,70 @@ public sealed class UiInputRouter
         }
         else if (_focusOrder.Count > 0)
         {
-            int curIdx = _focused is not null ? _focusOrder.IndexOf(_focused) : -1;
-            bool moveNext = (nav.TabPressed && !nav.ShiftPressed) || nav.DownPressed || (!focusedIsInput && nav.RightPressed);
-            bool movePrev = (nav.TabPressed && nav.ShiftPressed) || nav.UpPressed || (!focusedIsInput && nav.LeftPressed);
-            if (moveNext)
+            // Gamepad/keyboard shoulder paging inside focused scroll container (Spec 0264 R4).
+            if ((nav.PagePrevPressed || nav.PageNextPressed) && _focused is not null)
             {
-                SetFocus(_focusOrder[(curIdx + 1 + _focusOrder.Count) % _focusOrder.Count]);
+                UiRuntimeNode? scrollAnc = FindAncestorScrollHost(_focused);
+                if (scrollAnc is not null && ApplyScrollDelta(scrollAnc, (nav.PageNextPressed ? 1f : -1f) * MathF.Max(64f, scrollAnc.CanvasRect.Height * 0.8f)))
+                {
+                    consumedKeyboard = true;
+                    visualChanged = true;
+                }
+            }
+
+            // Tab cycles linearly; Arrow/D-pad/Stick uses explicit nav* -> virtual 2D grid -> geometric spatial scoring (Spec 0264 R4).
+            bool focusMoved = false;
+            if (nav.TabPressed)
+            {
+                int curIdx = _focused is not null ? _focusOrder.IndexOf(_focused) : -1;
+                int nextIdx = nav.ShiftPressed ? (curIdx <= 0 ? _focusOrder.Count - 1 : curIdx - 1) : (curIdx + 1 + _focusOrder.Count) % _focusOrder.Count;
+                SetFocus(_focusOrder[nextIdx]);
+                focusMoved = true;
+            }
+            else if (nav.UpPressed || nav.DownPressed || (!focusedIsInput && (nav.LeftPressed || nav.RightPressed)))
+            {
+                int dirX = (!focusedIsInput && nav.RightPressed) ? 1 : ((!focusedIsInput && nav.LeftPressed) ? -1 : 0);
+                int dirY = nav.DownPressed ? 1 : (nav.UpPressed ? -1 : 0);
+                focusMoved = MoveFocusDirectional(root, dirX, dirY);
+                consumedKeyboard = true;
+            }
+            if (focusMoved)
+            {
                 consumedKeyboard = true;
                 visualChanged = true;
+                if (_dragState.IsActive && _dragState.InputDevice != UiInputDeviceKind.Touch)
+                    UpdateGamepadDragHover(_focused, ref visualChanged);
             }
-            else if (movePrev)
+
+            // Gamepad/keyboard pick-and-drop mode toggle (North / DragTogglePressed) (Spec 0264 R1/R4).
+            if (nav.DragTogglePressed && _focused is not null && !focusedIsInput)
             {
-                int next = curIdx <= 0 ? _focusOrder.Count - 1 : curIdx - 1;
-                SetFocus(_focusOrder[next]);
+                if (_dragState.IsActive)
+                {
+                    CompleteGamepadDrag(_focused, actions, frameIndex, ref visualChanged);
+                }
+                else if (IsNodeOrContainerDraggable(_focused))
+                {
+                    float fx = _focused.ScreenRect.X + _focused.ScreenRect.Width * 0.5f;
+                    float fy = _focused.ScreenRect.Y + _focused.ScreenRect.Height * 0.5f;
+                    BeginDrag(root, _focused, _focused.GetEffectiveText(), _activeDevice, -1, fx, fy, actions, frameIndex, ref visualChanged);
+                    UpdateGamepadDragHover(_focused, ref visualChanged);
+                }
                 consumedKeyboard = true;
-                visualChanged = true;
             }
-            if (nav.SubmitPressed && !inputConsumedSubmit && _focused is not null)
+            else if (nav.ToggleSelectPressed && _focused is not null && !focusedIsInput && !_dragState.IsActive)
             {
                 hitId ??= _focused.Id;
-                ActivateControl(_focused, actions, frameIndex, ref visualChanged);
+                ActivateControl(_focused, actions, frameIndex, toggleMulti: true, rangeSelect: false, ref visualChanged);
+                consumedKeyboard = true;
+            }
+            else if (nav.SubmitPressed && !inputConsumedSubmit && _focused is not null)
+            {
+                hitId ??= _focused.Id;
+                if (_dragState.IsActive && _dragState.InputDevice != UiInputDeviceKind.Touch)
+                    CompleteGamepadDrag(_focused, actions, frameIndex, ref visualChanged);
+                else
+                    ActivateControl(_focused, actions, frameIndex, nav.CtrlPressed, nav.ShiftPressed, ref visualChanged);
                 consumedKeyboard = true;
             }
         }
@@ -852,11 +1138,11 @@ public sealed class UiInputRouter
         if (activeModalBarrier is not null)
         {
             if (justPressed || input.LeftDown) consumedPointer = true;
-            if (nav.UpPressed || nav.DownPressed || nav.LeftPressed || nav.RightPressed || nav.TabPressed || nav.SubmitPressed || nav.CancelPressed)
+            if (nav.UpPressed || nav.DownPressed || nav.LeftPressed || nav.RightPressed || nav.TabPressed || nav.SubmitPressed || nav.CancelPressed || nav.DragTogglePressed || nav.ToggleSelectPressed)
                 consumedKeyboard = true;
         }
 
-        return new(consumedPointer, consumedKeyboard, hitId, _focused?.Id);
+        return new(consumedPointer, consumedKeyboard, hitId, _focused?.Id, _activeDevice, _dragState.IsActive);
     }
 
     private UiRuntimeNode? HitTest(UiViewportTransform transform, float screenX, float screenY, out UiRuntimeNode? closeTarget, out bool blockedByOverlayBody)
@@ -867,7 +1153,7 @@ public sealed class UiInputRouter
         for (int i = _paintOrder.Count - 1; i >= 0; --i)
         {
             UiRuntimeNode n = _paintOrder[i];
-            if (n.IsTooltipSubtree) continue;
+            if (n.IsTooltipSubtree || (_dragPreviewNode is not null && IsDescendantOrSelf(_dragPreviewNode, n))) continue;
             if (!n.CloseButtonScreenRect.IsEmpty && n.CloseButtonScreenRect.Contains(screenX, screenY))
             {
                 closeTarget = n;
@@ -880,6 +1166,22 @@ public sealed class UiInputRouter
                 blockedByOverlayBody = true;
                 return null;
             }
+        }
+        return null;
+    }
+
+    // Drop-target hit-test honoring z-layers, modal barrier, Tooltip/DragPreview click-through, and Panel/Button drop zones (Spec 0264 R1).
+    private UiRuntimeNode? HitTestDropTarget(UiViewportTransform transform, float screenX, float screenY)
+    {
+        if (!transform.TryScreenToCanvas(screenX, screenY, out _, out _)) return null;
+        for (int i = _paintOrder.Count - 1; i >= 0; --i)
+        {
+            UiRuntimeNode n = _paintOrder[i];
+            if (n.IsTooltipSubtree || !n.IsVisible || (_dragPreviewNode is not null && IsDescendantOrSelf(_dragPreviewNode, n))) continue;
+            if (!n.ClipRect.Contains(screenX, screenY) || !n.ScreenRect.Contains(screenX, screenY)) continue;
+            if (HasDropAcceptTypes(n)) return n;
+            if (n.IsInteractable) return n;
+            if (IsOpaqueBlocker(n)) return null;
         }
         return null;
     }
@@ -917,51 +1219,181 @@ public sealed class UiInputRouter
         return true;
     }
 
-    private void SetTouchScroll(int touchId, UiRuntimeNode scrollView, float screenY)
+    private void SetTouchSlot(int touchId, UiRuntimeNode? scrollView, float screenX, float screenY, TouchGestureMode mode)
     {
         for (int i = 0; i < _touchScrolls.Length; ++i)
         {
-            if (_touchScrolls[i].ScrollView is null || _touchScrolls[i].TouchId == touchId)
+            if (!_touchScrolls[i].Active || _touchScrolls[i].TouchId == touchId)
             {
-                _touchScrolls[i] = new TouchScrollSlot { TouchId = touchId, ScrollView = scrollView, LastScreenY = screenY, Dragged = false };
+                _touchScrolls[i] = new TouchScrollSlot
+                {
+                    Active = true,
+                    TouchId = touchId,
+                    ScrollView = scrollView,
+                    StartScreenX = screenX,
+                    StartScreenY = screenY,
+                    LastScreenX = screenX,
+                    LastScreenY = screenY,
+                    HoldSeconds = 0f,
+                    Mode = mode,
+                    Dragged = false,
+                };
                 return;
             }
         }
     }
 
-    private bool TryUpdateTouchScroll(int touchId, float screenY, UiViewportTransform transform, out bool scrolled)
+    // Sticky per-touchId axis-aware arbitration between tap, scroll, slider, and drag-and-drop (Spec 0264 R3).
+    private bool TryUpdateTouchGesture(
+        UiRuntimeNode root,
+        UiViewportTransform transform,
+        UiTouchSample sample,
+        float dtSeconds,
+        UiActionQueue actions,
+        ulong frameIndex,
+        ref bool visualChanged)
     {
-        scrolled = false;
         for (int i = 0; i < _touchScrolls.Length; ++i)
         {
             ref TouchScrollSlot slot = ref _touchScrolls[i];
-            if (slot.ScrollView is null || slot.TouchId != touchId) continue;
-            float dyScreen = screenY - slot.LastScreenY;
-            if (!slot.Dragged && MathF.Abs(dyScreen) < 6f) return true;
-            slot.LastScreenY = screenY;
-            slot.Dragged = true;
-            float scaleY = MathF.Max(0.001f, transform.ScaleY);
-            scrolled = ApplyScrollDelta(slot.ScrollView, -dyScreen / scaleY);
-            return true;
+            if (!slot.Active || slot.TouchId != sample.Id) continue;
+
+            slot.HoldSeconds += dtSeconds;
+            UiRuntimeNode? touchCap = GetTouchCaptureNode(sample.Id);
+
+            if (slot.Mode == TouchGestureMode.SliderDragging)
+            {
+                if (touchCap is not null) UpdateSliderFromPointer(touchCap, sample.X, actions, frameIndex, ref visualChanged);
+                slot.LastScreenX = sample.X;
+                slot.LastScreenY = sample.Y;
+                return true;
+            }
+
+            if (slot.Mode == TouchGestureMode.Dragging)
+            {
+                if (_dragState.IsActive && _dragTouchId == sample.Id)
+                    UpdateDragPosition(root, transform, sample.X, sample.Y, ref visualChanged);
+                slot.LastScreenX = sample.X;
+                slot.LastScreenY = sample.Y;
+                return true;
+            }
+
+            if (slot.Mode == TouchGestureMode.Scrolling)
+            {
+                if (slot.ScrollView is not null)
+                {
+                    float dy = sample.Y - slot.LastScreenY;
+                    float scaleY = MathF.Max(0.001f, transform.ScaleY);
+                    if (ApplyScrollDelta(slot.ScrollView, -dy / scaleY)) visualChanged = true;
+                }
+                slot.LastScreenX = sample.X;
+                slot.LastScreenY = sample.Y;
+                return true;
+            }
+
+            if (slot.Mode == TouchGestureMode.Cancelled) return false;
+
+            // Undecided: check long-press hold or slop crossing to commit sticky mode once per touch gesture.
+            bool canDrag = touchCap is not null && IsNodeOrContainerDraggable(touchCap);
+            bool canScroll = slot.ScrollView is not null;
+            float dxTotal = sample.X - slot.StartScreenX;
+            float dyTotal = sample.Y - slot.StartScreenY;
+            float absDx = MathF.Abs(dxTotal);
+            float absDy = MathF.Abs(dyTotal);
+            float thresh = GetDragThreshold(touchCap, slot.ScrollView);
+
+            if (canDrag && slot.HoldSeconds >= LongPressDragSeconds && dxTotal * dxTotal + dyTotal * dyTotal < thresh * thresh)
+            {
+                slot.Mode = TouchGestureMode.Dragging;
+                StartTouchDrag(root, transform, touchCap!, sample.Id, sample.X, sample.Y, actions, frameIndex, ref visualChanged);
+                slot.LastScreenX = sample.X;
+                slot.LastScreenY = sample.Y;
+                return true;
+            }
+
+            if (dxTotal * dxTotal + dyTotal * dyTotal < thresh * thresh)
+                return canScroll || touchCap is not null;
+
+            if (canScroll)
+            {
+                string arb = UiLayoutEngine.GetString(slot.ScrollView!, "touchScrollArbitration", "auto");
+                bool scrollY = slot.ScrollView!.Source.Type is "List" or "Grid" || UiLayoutEngine.GetBool(slot.ScrollView!, "scrollY", true);
+                bool scrollX = slot.ScrollView!.Source.Type == "ScrollView" && UiLayoutEngine.GetBool(slot.ScrollView!, "scrollX", false);
+                bool crossAxisDrag = (scrollY && !scrollX && absDx > absDy * 1.15f) || (scrollX && !scrollY && absDy > absDx * 1.15f);
+                bool dragWins = canDrag && (
+                    string.Equals(arb, "dragFirst", StringComparison.Ordinal) ||
+                    (string.Equals(arb, "auto", StringComparison.Ordinal) && (crossAxisDrag || slot.HoldSeconds >= LongPressDragSeconds)) ||
+                    (string.Equals(arb, "scrollFirst", StringComparison.Ordinal) && slot.HoldSeconds >= LongPressDragSeconds));
+
+                if (dragWins)
+                {
+                    slot.Mode = TouchGestureMode.Dragging;
+                    StartTouchDrag(root, transform, touchCap!, sample.Id, sample.X, sample.Y, actions, frameIndex, ref visualChanged);
+                }
+                else
+                {
+                    slot.Mode = TouchGestureMode.Scrolling;
+                    slot.Dragged = true;
+                    var (cancelled, _, _) = ReleaseTouchCapture(sample.Id);
+                    if (cancelled is not null) cancelled.IsPressed = false;
+                    float scaleY = MathF.Max(0.001f, transform.ScaleY);
+                    ApplyScrollDelta(slot.ScrollView!, -(sample.Y - slot.LastScreenY) / scaleY);
+                    visualChanged = true;
+                }
+                slot.LastScreenX = sample.X;
+                slot.LastScreenY = sample.Y;
+                return true;
+            }
+
+            if (canDrag)
+            {
+                slot.Mode = TouchGestureMode.Dragging;
+                StartTouchDrag(root, transform, touchCap!, sample.Id, sample.X, sample.Y, actions, frameIndex, ref visualChanged);
+                slot.LastScreenX = sample.X;
+                slot.LastScreenY = sample.Y;
+                return true;
+            }
+
+            slot.LastScreenX = sample.X;
+            slot.LastScreenY = sample.Y;
+            return touchCap is not null;
         }
         return false;
     }
 
-    private bool ReleaseTouchScroll(int touchId)
+    private void StartTouchDrag(
+        UiRuntimeNode root,
+        UiViewportTransform transform,
+        UiRuntimeNode target,
+        int touchId,
+        float screenX,
+        float screenY,
+        UiActionQueue actions,
+        ulong frameIndex,
+        ref bool visualChanged)
     {
+        target.IsPressed = false;
+        BeginDrag(root, target, target.GetEffectiveText(), UiInputDeviceKind.Touch, touchId, screenX, screenY, actions, frameIndex, ref visualChanged);
+        UpdateDragPosition(root, transform, screenX, screenY, ref visualChanged);
+    }
+
+    private TouchGestureMode ReleaseTouchSlot(int touchId, out bool draggedScroll)
+    {
+        draggedScroll = false;
         for (int i = 0; i < _touchScrolls.Length; ++i)
         {
-            if (_touchScrolls[i].ScrollView is not null && _touchScrolls[i].TouchId == touchId)
+            if (_touchScrolls[i].Active && _touchScrolls[i].TouchId == touchId)
             {
-                bool dragged = _touchScrolls[i].Dragged;
+                TouchGestureMode mode = _touchScrolls[i].Mode;
+                draggedScroll = _touchScrolls[i].Dragged || mode == TouchGestureMode.Scrolling;
                 _touchScrolls[i] = default;
-                return dragged;
+                return mode;
             }
         }
-        return false;
+        return TouchGestureMode.Undecided;
     }
 
-    private void ActivateControl(UiRuntimeNode target, UiActionQueue actions, ulong frameIndex, ref bool visualChanged)
+    private void ActivateControl(UiRuntimeNode target, UiActionQueue actions, ulong frameIndex, bool toggleMulti, bool rangeSelect, ref bool visualChanged)
     {
         if (target.IsDisabled || !target.IsInteractable || !target.IsVisible) return;
         string type = target.Source.Type ?? string.Empty;
@@ -991,15 +1423,69 @@ public sealed class UiInputRouter
 
         if (type == "InputField") return;
 
-        // Propagate selection by business ItemKey for virtual or static List/Grid items (Spec 0255 R2).
+        // Propagate single/multi selection by business ItemKey for virtual or static List/Grid items (Spec 0255 R2, Spec 0264 R2).
         string? itemKey = target.RuntimeItemKey ?? target.Source.ItemKey;
         if (target.Parent is { Source.Type: "List" or "Grid" } listParent && !string.IsNullOrEmpty(itemKey))
         {
-            listParent.SelectedItemKey = itemKey;
-            listParent.OnSelectedKeyChanged?.Invoke(itemKey);
+            if (listParent.OnVirtualSelectionGesture is { } virtSel)
+                virtSel(itemKey, toggleMulti, rangeSelect);
+            else
+                ApplyStaticListSelection(listParent, itemKey, toggleMulti, rangeSelect);
             visualChanged = true;
         }
         DispatchBubbleClick(target, actions, frameIndex);
+    }
+
+    private static void ApplyStaticListSelection(UiRuntimeNode listParent, string itemKey, bool toggleMulti, bool rangeSelect)
+    {
+        UiSelectionMode mode = UiLayoutEngine.ParseSelectionMode(UiLayoutEngine.GetString(listParent, "selectionMode", "single"));
+        if (mode == UiSelectionMode.None) return;
+
+        if (mode == UiSelectionMode.Single || (!toggleMulti && !rangeSelect))
+        {
+            listParent.SelectedItemKeys.Clear();
+            listParent.SelectedItemKeys.Add(itemKey);
+            listParent.SelectedItemKey = itemKey;
+        }
+        else if (rangeSelect)
+        {
+            int anchorIdx = -1, targetIdx = -1;
+            string? anchorKey = listParent.SelectedItemKey;
+            for (int i = 0; i < listParent.Children.Count; ++i)
+            {
+                string? ck = listParent.Children[i].RuntimeItemKey ?? listParent.Children[i].Source.ItemKey;
+                if (anchorIdx < 0 && anchorKey is not null && string.Equals(ck, anchorKey, StringComparison.Ordinal)) anchorIdx = i;
+                if (targetIdx < 0 && string.Equals(ck, itemKey, StringComparison.Ordinal)) targetIdx = i;
+            }
+            if (targetIdx >= 0)
+            {
+                if (anchorIdx < 0) anchorIdx = targetIdx;
+                if (!toggleMulti) listParent.SelectedItemKeys.Clear();
+                int lo = Math.Min(anchorIdx, targetIdx), hi = Math.Max(anchorIdx, targetIdx);
+                for (int i = lo; i <= hi; ++i)
+                {
+                    UiRuntimeNode ch = listParent.Children[i];
+                    if (ch.IsDisabled || !ch.IsVisible) continue;
+                    string? ck = ch.RuntimeItemKey ?? ch.Source.ItemKey;
+                    if (!string.IsNullOrEmpty(ck) && !listParent.SelectedItemKeys.Contains(ck))
+                        listParent.SelectedItemKeys.Add(ck);
+                }
+                listParent.SelectedItemKey = itemKey;
+            }
+        }
+        else
+        {
+            int idx = listParent.SelectedItemKeys.IndexOf(itemKey);
+            if (idx >= 0) listParent.SelectedItemKeys.RemoveAt(idx);
+            else listParent.SelectedItemKeys.Add(itemKey);
+            listParent.SelectedItemKey = listParent.SelectedItemKeys.Count > 0 ? listParent.SelectedItemKeys[^1] : null;
+        }
+
+        for (int i = 0; i < listParent.Children.Count; ++i)
+        {
+            string? ck = listParent.Children[i].RuntimeItemKey ?? listParent.Children[i].Source.ItemKey;
+            listParent.Children[i].IsSelected = !string.IsNullOrEmpty(ck) && listParent.SelectedItemKeys.Contains(ck);
+        }
     }
 
     private void UpdateSliderFromPointer(UiRuntimeNode slider, float screenX, UiActionQueue actions, ulong frameIndex, ref bool visualChanged)
@@ -1182,19 +1668,412 @@ public sealed class UiInputRouter
             if (cur.Source.Events.TryGetValue("select", out UiEventAction? selEv))
             {
                 string? key = itemKey ?? cur.RuntimeItemKey ?? cur.Source.ItemKey;
+                string? val = cur.SelectedItemKeys.Count > 1 ? string.Join(',', cur.SelectedItemKeys) : key;
                 if (_emittedActionsThisFrame.Add(selEv.Action))
-                    actions.Enqueue(selEv.Action, cur.Id, frameIndex, key, key);
+                    actions.Enqueue(selEv.Action, cur.Id, frameIndex, key, val);
                 return;
             }
             if (cur.Source.Events.TryGetValue("click", out UiEventAction? ev))
             {
                 string? key = itemKey ?? cur.RuntimeItemKey ?? cur.Source.ItemKey;
+                string? val = cur.SelectedItemKeys.Count > 1 ? string.Join(',', cur.SelectedItemKeys) : key;
                 if (_emittedActionsThisFrame.Add(ev.Action))
-                    actions.Enqueue(ev.Action, cur.Id, frameIndex, key, key);
+                    actions.Enqueue(ev.Action, cur.Id, frameIndex, key, val);
                 return;
             }
             cur = cur.Parent;
         }
+    }
+
+    // Merges Gamepad D-pad, analog stick edges (+Y up matching InputActionMap), and face/shoulder buttons into UiNavKeys (Spec 0264 R4).
+    private UiNavKeys MergeGamepadNavigation(UiNavKeys nav, in UiGamepadState gp, out bool anyGamepadInput)
+    {
+        int stickX = gp.LeftStickX >= StickDeadZone ? 1 : (gp.LeftStickX <= -StickDeadZone ? -1 : 0);
+        int stickY = gp.LeftStickY >= StickDeadZone ? 1 : (gp.LeftStickY <= -StickDeadZone ? -1 : 0);
+        bool stickRight = stickX > 0 && _prevStickDirX <= 0;
+        bool stickLeft = stickX < 0 && _prevStickDirX >= 0;
+        bool stickUp = stickY > 0 && _prevStickDirY <= 0;
+        bool stickDown = stickY < 0 && _prevStickDirY >= 0;
+        _prevStickDirX = stickX;
+        _prevStickDirY = stickY;
+
+        anyGamepadInput = nav.FromGamepad || stickX != 0 || stickY != 0 ||
+            gp.DpadUp || gp.DpadDown || gp.DpadLeft || gp.DpadRight ||
+            gp.SouthPressed || gp.EastPressed || gp.WestPressed || gp.NorthPressed ||
+            gp.LeftShoulderPressed || gp.RightShoulderPressed;
+
+        return nav with
+        {
+            UpPressed = nav.UpPressed || gp.DpadUp || stickUp,
+            DownPressed = nav.DownPressed || gp.DpadDown || stickDown,
+            LeftPressed = nav.LeftPressed || gp.DpadLeft || stickLeft,
+            RightPressed = nav.RightPressed || gp.DpadRight || stickRight,
+            SubmitPressed = nav.SubmitPressed || gp.SouthPressed,
+            CancelPressed = nav.CancelPressed || gp.EastPressed,
+            ToggleSelectPressed = nav.ToggleSelectPressed || gp.WestPressed,
+            DragTogglePressed = nav.DragTogglePressed || gp.NorthPressed,
+            PagePrevPressed = nav.PagePrevPressed || gp.LeftShoulderPressed,
+            PageNextPressed = nav.PageNextPressed || gp.RightShoulderPressed,
+            FromGamepad = anyGamepadInput,
+        };
+    }
+
+    private void SwitchInputDevice(UiInputDeviceKind nextDevice, string deviceName, ulong frameIndex, Action<UiInputDeviceChangedEvent>? onDeviceChanged, ref bool visualChanged)
+    {
+        if (_activeDevice == nextDevice && string.Equals(_lastDeviceName, deviceName, StringComparison.Ordinal)) return;
+        UiInputDeviceKind prev = _activeDevice;
+        _activeDevice = nextDevice;
+        _lastDeviceName = deviceName;
+        visualChanged = true;
+        onDeviceChanged?.Invoke(new UiInputDeviceChangedEvent(prev, nextDevice, deviceName, frameIndex));
+    }
+
+    // Resolves 2D directional focus: virtual grid step -> explicit nav* link -> 2D half-plane geometric scoring (Spec 0264 R4).
+    private bool MoveFocusDirectional(UiRuntimeNode root, int dirX, int dirY)
+    {
+        if (_focusOrder.Count == 0) return false;
+        if (_focused is null)
+        {
+            SetFocus(_focusOrder[0]);
+            return true;
+        }
+
+        if (_focused.Parent is { OnVirtualNavigateDelta: { } navDelta } && navDelta(dirX, dirY))
+            return true;
+
+        string navProp = dirY < 0 ? "navUp" : (dirY > 0 ? "navDown" : (dirX < 0 ? "navLeft" : "navRight"));
+        string explicitId = UiLayoutEngine.GetString(_focused, navProp, string.Empty);
+        if (string.IsNullOrEmpty(explicitId) && _focused.Parent is { Source.Type: "List" or "Grid" } listHost)
+            explicitId = UiLayoutEngine.GetString(listHost, navProp, string.Empty);
+
+        if (!string.IsNullOrEmpty(explicitId))
+        {
+            UiRuntimeNode? target = ResolveExplicitFocusTarget(root, explicitId);
+            if (target is not null && !ReferenceEquals(target, _focused))
+            {
+                SetFocus(target);
+                return true;
+            }
+        }
+
+        UiRect cur = _focused.ScreenRect;
+        float curCx = cur.X + cur.Width * 0.5f;
+        float curCy = cur.Y + cur.Height * 0.5f;
+        UiRuntimeNode? best = null;
+        float bestScore = float.MaxValue;
+
+        for (int i = 0; i < _focusOrder.Count; ++i)
+        {
+            UiRuntimeNode cand = _focusOrder[i];
+            if (ReferenceEquals(cand, _focused) || cand.ScreenRect.IsEmpty) continue;
+            UiRect r = cand.ScreenRect;
+            float dx = (r.X + r.Width * 0.5f) - curCx;
+            float dy = (r.Y + r.Height * 0.5f) - curCy;
+            float primary = dx * dirX + dy * dirY;
+            if (primary <= 1f) continue;
+
+            float ortho;
+            if (dirX != 0)
+            {
+                bool overlapY = r.Bottom > cur.Y && r.Y < cur.Bottom;
+                ortho = overlapY ? MathF.Abs(dy) * 0.25f : MathF.Abs(dy);
+            }
+            else
+            {
+                bool overlapX = r.Right > cur.X && r.X < cur.Right;
+                ortho = overlapX ? MathF.Abs(dx) * 0.25f : MathF.Abs(dx);
+            }
+            float score = primary + 2.5f * ortho;
+            if (score < bestScore)
+            {
+                bestScore = score;
+                best = cand;
+            }
+        }
+
+        if (best is not null)
+        {
+            SetFocus(best);
+            return true;
+        }
+        return false;
+    }
+
+    private UiRuntimeNode? ResolveExplicitFocusTarget(UiRuntimeNode root, string targetId)
+    {
+        UiRuntimeNode? target = FindNode(root, targetId);
+        if (target is null || !target.IsVisible || target.IsDisabled) return null;
+        if (_focusOrder.Contains(target)) return target;
+        // If explicit link targets a List/Grid container, focus its selected or first visible focusable child.
+        UiRuntimeNode? firstChild = null;
+        for (int i = 0; i < _focusOrder.Count; ++i)
+        {
+            UiRuntimeNode cand = _focusOrder[i];
+            if (!IsDescendantOrSelf(target, cand)) continue;
+            if (cand.IsSelected) return cand;
+            firstChild ??= cand;
+        }
+        return firstChild;
+    }
+
+    private static UiRuntimeNode? FindAncestorScrollHost(UiRuntimeNode node)
+    {
+        UiRuntimeNode? cur = node.Parent;
+        while (cur is not null)
+        {
+            if (cur.Source.Type is "ScrollView" or "List" or "Grid") return cur;
+            cur = cur.Parent;
+        }
+        return null;
+    }
+
+    private static bool IsNodeOrContainerDraggable(UiRuntimeNode node)
+    {
+        if (node.IsDisabled || !node.IsVisible) return false;
+        if (UiLayoutEngine.GetBool(node, "draggable", false)) return true;
+        return node.Parent is { Source.Type: "List" or "Grid", IsDisabled: false } p && UiLayoutEngine.GetBool(p, "draggable", false);
+    }
+
+    private static float GetDragThreshold(UiRuntimeNode? target, UiRuntimeNode? scrollHost)
+    {
+        if (target is not null && target.TryGetProp("dragThreshold", out UiPropValue? tv) && tv is not null && tv.Kind is UiPropKind.Double or UiPropKind.Int)
+            return MathF.Max(2f, (float)tv.AsDouble());
+        if (target?.Parent is { Source.Type: "List" or "Grid" } p && p.TryGetProp("dragThreshold", out UiPropValue? pv) && pv is not null && pv.Kind is UiPropKind.Double or UiPropKind.Int)
+            return MathF.Max(2f, (float)pv.AsDouble());
+        if (scrollHost is not null && scrollHost.TryGetProp("dragThreshold", out UiPropValue? sv) && sv is not null && sv.Kind is UiPropKind.Double or UiPropKind.Int)
+            return MathF.Max(2f, (float)sv.AsDouble());
+        return 8f;
+    }
+
+    private static string ResolveDragPayloadType(UiRuntimeNode source)
+    {
+        string direct = UiLayoutEngine.GetString(source, "dragPayloadType", string.Empty);
+        if (!string.IsNullOrEmpty(direct)) return direct;
+        if (source.Parent is { Source.Type: "List" or "Grid" } p)
+        {
+            string parentType = UiLayoutEngine.GetString(p, "dragPayloadType", string.Empty);
+            if (!string.IsNullOrEmpty(parentType)) return parentType;
+        }
+        return "item";
+    }
+
+    private static string ResolveDragPreviewNodeId(UiRuntimeNode source)
+    {
+        string direct = UiLayoutEngine.GetString(source, "dragPreviewNode", string.Empty);
+        if (!string.IsNullOrEmpty(direct)) return direct;
+        if (source.Parent is { Source.Type: "List" or "Grid" } p)
+            return UiLayoutEngine.GetString(p, "dragPreviewNode", string.Empty);
+        return string.Empty;
+    }
+
+    private static bool HasDropAcceptTypes(UiRuntimeNode node) =>
+        UiLayoutEngine.GetStringList(node, "dropAcceptTypes").Count > 0;
+
+    private bool CanAcceptDrop(UiRuntimeNode? candidate)
+    {
+        if (candidate is null || !_dragState.IsActive || !candidate.IsVisible || candidate.IsDisabled || candidate.IsTooltipSubtree)
+            return false;
+        if (ReferenceEquals(candidate, _dragSourceNode)) return false;
+        if (_dragSourceContainer is not null && ReferenceEquals(candidate, _dragSourceContainer)) return false;
+        IReadOnlyList<string> accept = UiLayoutEngine.GetStringList(candidate, "dropAcceptTypes");
+        if (accept.Count == 0) return false;
+        string payload = _dragState.PayloadType ?? string.Empty;
+        for (int i = 0; i < accept.Count; ++i)
+            if (string.Equals(accept[i], "*", StringComparison.Ordinal) || string.Equals(accept[i], payload, StringComparison.Ordinal))
+                return true;
+        return false;
+    }
+
+    private void BeginDrag(
+        UiRuntimeNode root,
+        UiRuntimeNode source,
+        string? sourceTextSnapshot,
+        UiInputDeviceKind device,
+        int touchId,
+        float screenX,
+        float screenY,
+        UiActionQueue actions,
+        ulong frameIndex,
+        ref bool visualChanged)
+    {
+        if (_dragState.IsActive) CancelDrag(null, frameIndex, ref visualChanged);
+
+        UiRuntimeNode? sourceContainer = source.Parent is { Source.Type: "List" or "Grid" } lp ? lp : null;
+        string? itemKey = source.RuntimeItemKey ?? source.Source.ItemKey;
+        string payloadType = ResolveDragPayloadType(source);
+
+        _dragSelectedKeys.Clear();
+        if (sourceContainer is not null && !string.IsNullOrEmpty(itemKey) && sourceContainer.SelectedItemKeys.Contains(itemKey))
+        {
+            for (int i = 0; i < sourceContainer.SelectedItemKeys.Count; ++i)
+                _dragSelectedKeys.Add(sourceContainer.SelectedItemKeys[i]);
+        }
+        else if (!string.IsNullOrEmpty(itemKey))
+        {
+            _dragSelectedKeys.Add(itemKey);
+        }
+
+        _dragSourceNode = source;
+        _dragSourceContainer = sourceContainer;
+        _dragSourceTextSnapshot = sourceTextSnapshot;
+        _dragTouchId = touchId;
+        _dragDataInvalidated = false;
+        source.IsDraggingSource = true;
+
+        string previewId = ResolveDragPreviewNodeId(source);
+        _dragPreviewNode = !string.IsNullOrEmpty(previewId) ? FindNode(root, previewId) : null;
+        if (_dragPreviewNode is not null)
+        {
+            _dragPreviewNode.IsDragPreviewActive = true;
+            _dragPreviewNode.DragPreviewScreenX = screenX;
+            _dragPreviewNode.DragPreviewScreenY = screenY;
+        }
+
+        _dragState = new UiDragState(
+            IsActive: true,
+            SourceNodeId: source.Id,
+            SourceContainerId: sourceContainer?.Id,
+            ItemKey: itemKey,
+            PayloadType: payloadType,
+            InputDevice: device,
+            HoverDropTargetId: null,
+            IsHoverTargetValid: false,
+            DraggedItemCount: Math.Max(1, _dragSelectedKeys.Count),
+            CurrentScreenX: screenX,
+            CurrentScreenY: screenY);
+
+        UiRuntimeNode eventHost = source.Source.Events.ContainsKey("dragStart") ? source : (sourceContainer ?? source);
+        EmitDirectEvent(eventHost, "dragStart", actions, frameIndex, itemKey: itemKey, value: payloadType);
+        visualChanged = true;
+    }
+
+    private void UpdateDragPosition(UiRuntimeNode root, UiViewportTransform transform, float screenX, float screenY, ref bool visualChanged)
+    {
+        if (!_dragState.IsActive) return;
+        if (_dragPreviewNode is not null)
+        {
+            _dragPreviewNode.DragPreviewScreenX = screenX;
+            _dragPreviewNode.DragPreviewScreenY = screenY;
+        }
+
+        UiRuntimeNode? cand = HitTestDropTarget(transform, screenX, screenY);
+        UpdateDragHoverTarget(cand, screenX, screenY, ref visualChanged);
+    }
+
+    private void UpdateGamepadDragHover(UiRuntimeNode? focused, ref bool visualChanged)
+    {
+        if (!_dragState.IsActive) return;
+        float sx = focused is not null ? focused.ScreenRect.X + focused.ScreenRect.Width * 0.5f : _dragState.CurrentScreenX;
+        float sy = focused is not null ? focused.ScreenRect.Y + focused.ScreenRect.Height * 0.5f : _dragState.CurrentScreenY;
+        if (_dragPreviewNode is not null)
+        {
+            _dragPreviewNode.DragPreviewScreenX = sx;
+            _dragPreviewNode.DragPreviewScreenY = sy;
+        }
+        UpdateDragHoverTarget(focused, sx, sy, ref visualChanged);
+    }
+
+    private void UpdateDragHoverTarget(UiRuntimeNode? cand, float screenX, float screenY, ref bool visualChanged)
+    {
+        bool valid = CanAcceptDrop(cand);
+        UiDropHighlightKind nextHl = valid
+            ? UiDropHighlightKind.Valid
+            : (cand is not null && HasDropAcceptTypes(cand) && !ReferenceEquals(cand, _dragSourceNode) ? UiDropHighlightKind.Invalid : UiDropHighlightKind.None);
+
+        if (!ReferenceEquals(_dragHoverTarget, cand))
+        {
+            if (_dragHoverTarget is not null) _dragHoverTarget.DropHighlight = UiDropHighlightKind.None;
+            _dragHoverTarget = cand;
+        }
+        if (_dragHoverTarget is not null) _dragHoverTarget.DropHighlight = nextHl;
+
+        _dragState = _dragState with
+        {
+            HoverDropTargetId = cand?.Id,
+            IsHoverTargetValid = valid,
+            CurrentScreenX = screenX,
+            CurrentScreenY = screenY,
+        };
+        visualChanged = true;
+    }
+
+    private void CompleteDrag(UiRuntimeNode root, UiViewportTransform transform, float screenX, float screenY, UiActionQueue actions, ulong frameIndex, ref bool visualChanged)
+    {
+        if (!_dragState.IsActive) return;
+        UiRuntimeNode? target = HitTestDropTarget(transform, screenX, screenY);
+        CommitOrCancelDrag(target, actions, frameIndex, ref visualChanged);
+    }
+
+    private void CompleteGamepadDrag(UiRuntimeNode? focusedTarget, UiActionQueue actions, ulong frameIndex, ref bool visualChanged)
+    {
+        if (!_dragState.IsActive) return;
+        UiRuntimeNode? target = focusedTarget is not null && _focusOrder.Contains(focusedTarget) ? focusedTarget : null;
+        CommitOrCancelDrag(target, actions, frameIndex, ref visualChanged);
+    }
+
+    // Single commit gate across Mouse, Touch, and Gamepad: verifies live source key + valid target or cancels with 0 drops (Spec 0264 R1).
+    private void CommitOrCancelDrag(UiRuntimeNode? target, UiActionQueue actions, ulong frameIndex, ref bool visualChanged)
+    {
+        bool sourceStillValid = !_dragDataInvalidated;
+        if (sourceStillValid)
+        {
+            if (_dragSourceContainer is not null)
+            {
+                if (!_dragSourceContainer.IsVisible || _dragSourceContainer.IsDisabled)
+                    sourceStillValid = false;
+                else if (!string.IsNullOrEmpty(_dragState.ItemKey) && _dragSourceContainer.OnVirtualContainsKey is { } containsKey && !containsKey(_dragState.ItemKey))
+                    sourceStillValid = false;
+            }
+            else if (_dragSourceNode is null || !_dragSourceNode.IsVisible || _dragSourceNode.IsDisabled)
+            {
+                sourceStillValid = false;
+            }
+            else if (!string.Equals(_dragSourceNode.RuntimeItemKey ?? _dragSourceNode.Source.ItemKey, _dragState.ItemKey, StringComparison.Ordinal))
+            {
+                sourceStillValid = false;
+            }
+        }
+
+        if (!sourceStillValid || !CanAcceptDrop(target))
+        {
+            CancelDrag(actions, frameIndex, ref visualChanged);
+            return;
+        }
+
+        string? itemKey = _dragState.ItemKey;
+        string? dropVal = _dragSelectedKeys.Count > 1 ? string.Join(',', _dragSelectedKeys) : (itemKey ?? _dragState.SourceNodeId);
+        ClearDragRuntimeState();
+        visualChanged = true;
+        EmitDirectEvent(target!, "drop", actions, frameIndex, itemKey: itemKey, value: dropVal);
+    }
+
+    private void CancelDrag(UiActionQueue? actions, ulong frameIndex, ref bool visualChanged)
+    {
+        if (!_dragState.IsActive) return;
+        UiRuntimeNode? eventHost = _dragSourceNode is not null && _dragSourceNode.Source.Events.ContainsKey("dragCancel")
+            ? _dragSourceNode
+            : (_dragSourceContainer ?? _dragSourceNode);
+        string? itemKey = _dragState.ItemKey;
+        ClearDragRuntimeState();
+        visualChanged = true;
+        if (actions is not null && eventHost is not null)
+            EmitDirectEvent(eventHost, "dragCancel", actions, frameIndex, itemKey: itemKey, value: itemKey);
+    }
+
+    private void ClearDragRuntimeState()
+    {
+        if (_dragSourceNode is not null) _dragSourceNode.IsDraggingSource = false;
+        if (_dragHoverTarget is not null) _dragHoverTarget.DropHighlight = UiDropHighlightKind.None;
+        if (_dragPreviewNode is not null) _dragPreviewNode.IsDragPreviewActive = false;
+        _dragSourceNode = null;
+        _dragSourceContainer = null;
+        _dragHoverTarget = null;
+        _dragPreviewNode = null;
+        _dragSourceTextSnapshot = null;
+        _dragTouchId = -1;
+        _dragDataInvalidated = false;
+        _dragSelectedKeys.Clear();
+        _dragState = default;
     }
 
     private bool TryDispatchCancel(UiRuntimeNode root, UiActionQueue actions, ulong frameIndex)

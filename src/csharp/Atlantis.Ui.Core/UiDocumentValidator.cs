@@ -12,7 +12,8 @@ namespace Atlantis.Ui.Core;
 public static class UiDocumentValidator
 {
     private static readonly HashSet<string> KnownEvents = new(StringComparer.Ordinal)
-        { "click", "hover", "focus", "blur", "submit", "change", "select", "open", "close", "cancel" };
+        { "click", "hover", "focus", "blur", "submit", "change", "select", "open", "close", "cancel", "dragStart", "dragCancel", "drop" };
+    private static readonly string[] NavLinkProps = { "navUp", "navDown", "navLeft", "navRight" };
     private static readonly HashSet<string> KnownControllerProps = new(StringComparer.Ordinal)
         { "visible", "open", "disabled", "opacity", "color", "textColor", "backgroundColor", "borderColor", "borderWidth", "text", "label" };
 
@@ -323,11 +324,12 @@ public static class UiDocumentValidator
             ValidateExpandedTreeRecursive(child, node, widgets, projectCatalog, ports, diags);
     }
 
-    // Validates cross-property, M8.1 control, M8.2 layout conflict, and M8.4 overlay constraints (Spec 0255/0258/0260).
+    // Validates cross-property, M8.1 control, M8.2 layout conflict, M8.4 overlay, and M8.6 drag/nav constraints (Spec 0255/0258/0260/0264).
     private static void ValidateWidgetConstraints(
         UiNode node, UiNode? parent, UiNode? grandParent, UiDocument document, UiWidgetCatalog widgets, UiProjectCatalog? projectCatalog, UiPortCatalog? ports, List<UiDiagnostic> diags)
     {
         ValidateNodeLayoutConflicts(node, parent, grandParent, diags);
+        ValidateDragAndNavLinks(node, document, projectCatalog, diags);
         if (node.Type == "Slider")
         {
             double min = node.Props.TryGetValue("min", out UiPropValue? mn) && mn.Kind is UiPropKind.Double or UiPropKind.Int ? mn.AsDouble() : 0.0;
@@ -381,6 +383,28 @@ public static class UiDocumentValidator
                 {
                     diags.Add(UiDiagnostic.Warning(UiErrorCode.NodeNotFound, $"{node.Type} '{node.Id}' anchorTarget '{targetId}' was not found in document.", nodeId: node.Id, property: "anchorTarget"));
                 }
+            }
+        }
+    }
+
+    // Validates M8.6 dragPreviewNode and explicit navUp/Down/Left/Right node references (Spec 0264 R1/R4).
+    private static void ValidateDragAndNavLinks(UiNode node, UiDocument document, UiProjectCatalog? projectCatalog, List<UiDiagnostic> diags)
+    {
+        if (node.Props.TryGetValue("dragPreviewNode", out UiPropValue? dp) && dp.Kind == UiPropKind.String && !string.IsNullOrWhiteSpace(dp.AsString()))
+        {
+            string id = dp.AsString().Trim();
+            if (document.Root.FindNode(id) is null &&
+                !(projectCatalog is not null && UiComponentResolver.TryResolveExpandedPart(document, projectCatalog.Components, id, out _)))
+                diags.Add(UiDiagnostic.Warning(UiErrorCode.NodeNotFound, $"Node '{node.Id}' dragPreviewNode '{id}' was not found in document.", nodeId: node.Id, property: "dragPreviewNode"));
+        }
+        foreach (string navProp in NavLinkProps)
+        {
+            if (node.Props.TryGetValue(navProp, out UiPropValue? np) && np.Kind == UiPropKind.String && !string.IsNullOrWhiteSpace(np.AsString()))
+            {
+                string id = np.AsString().Trim();
+                if (document.Root.FindNode(id) is null &&
+                    !(projectCatalog is not null && UiComponentResolver.TryResolveExpandedPart(document, projectCatalog.Components, id, out _)))
+                    diags.Add(UiDiagnostic.Warning(UiErrorCode.NodeNotFound, $"Node '{node.Id}' {navProp} target '{id}' was not found in document.", nodeId: node.Id, property: navProp));
             }
         }
     }
