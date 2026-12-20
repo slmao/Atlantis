@@ -242,7 +242,7 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     float3 irradiance = max(evaluateIrradianceSH(N), float3(0.0, 0.0, 0.0));
     float3 diffuseIbl = kD * baseColor * irradiance / kPi;
     float3 R = reflect(-V, N);
-    float lod = roughness * (kSpecularMipCount - 1.0);
+    float lod = roughness * (1.7 - 0.7 * roughness) * (kSpecularMipCount - 1.0);
     float3 prefiltered = environmentSampler.SampleLevel(R, lod).rgb;
     float2 dfg = dfgLutSampler.Sample(float2(NdotV, roughness)).rg;
     float3 specularIbl = prefiltered * (F0 * dfg.x + dfg.y);
@@ -262,7 +262,8 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     float clearcoatPerceptualRoughness =
         clamp(pushConstants.clearcoatRoughness, kMinClearcoatPerceptualRoughness, 1.0);
     float clearcoatRoughnessAlpha = clearcoatPerceptualRoughness * clearcoatPerceptualRoughness;
-    float clearcoatLod = clearcoatRoughnessAlpha * (kSpecularMipCount - 1.0);
+    float clearcoatLod =
+        clearcoatRoughnessAlpha * (1.7 - 0.7 * clearcoatRoughnessAlpha) * (kSpecularMipCount - 1.0);
     float3 clearcoatPrefiltered = environmentSampler.SampleLevel(R, clearcoatLod).rgb;
     float2 clearcoatDfg = dfgLutSampler.Sample(float2(NdotV, clearcoatRoughnessAlpha)).rg;
     float3 clearcoatSpecularIbl = clearcoatPrefiltered * (kClearcoatF0 * clearcoatDfg.x + clearcoatDfg.y);

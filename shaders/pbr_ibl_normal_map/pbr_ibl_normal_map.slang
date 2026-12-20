@@ -385,7 +385,7 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFa
     float3 specularIbl = float3(0.0, 0.0, 0.0);
     if (!kOmitEnvironmentSpecular) {
         float3 dominantDir = evaluatePbrSpecularDominantDirection(N, V, surface.roughness);
-        float lod = surface.roughness * (kSpecularMipCount - 1.0);
+        float lod = evaluatePbrEnvironmentMipLevel(surface.roughness, kSpecularMipCount - 1.0);
         float3 prefiltered = environmentSampler.SampleLevel(dominantDir, lod).rgb;
 #ifdef ATLANTIS_PLANAR_REFLECTION
         prefiltered = planarReflection(input.position.xy, prefiltered);

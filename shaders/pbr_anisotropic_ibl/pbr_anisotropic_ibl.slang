@@ -312,7 +312,8 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
 
     float3 R = reflect(-V, bentNormal);
     float samplingPerceptualRoughness = sqrt(sqrt(at * ab));
-    float lod = samplingPerceptualRoughness * (kSpecularMipCount - 1.0);
+    float clampedSamplingRoughness = clamp(samplingPerceptualRoughness, 0.0, 1.0);
+    float lod = clampedSamplingRoughness * (1.7 - 0.7 * clampedSamplingRoughness) * (kSpecularMipCount - 1.0);
     float3 prefiltered = environmentSampler.SampleLevel(R, lod).rgb;
     float2 dfg = dfgLutSampler.Sample(float2(NdotV, samplingPerceptualRoughness)).rg;
     float3 specularIbl = prefiltered * (F0 * dfg.x + dfg.y);

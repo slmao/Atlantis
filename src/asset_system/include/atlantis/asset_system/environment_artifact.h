@@ -11,8 +11,9 @@
 
 namespace atlantis::asset_system {
 
-// Schema 2 embeds the height-correlated Smith-GGX DFG LUT (ADR 0253 D2).
-inline constexpr std::uint32_t kEnvironmentArtifactSchemaVersion = 2;
+// Schema 3 adds Smith-Joint G + cubemap-pyramid PIS specular prefiltering on the
+// HDRP perceptual-roughness mip curve alongside the schema 2 correlated DFG LUT (ADR 0277).
+inline constexpr std::uint32_t kEnvironmentArtifactSchemaVersion = 3;
 inline constexpr std::size_t kEnvironmentArtifactHeaderSizeBytes = 60;
 inline constexpr std::size_t kEnvironmentShPayloadSizeBytes = 9 * 4 * sizeof(float);
 inline constexpr std::uint32_t kMaxEnvironmentDimension = 4096;

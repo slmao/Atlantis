@@ -177,3 +177,72 @@ TEST_CASE("height-correlated Smith-GGX DFG satisfies white-furnace energy conser
       0.04 * binary16ToFloat(data.dfgRg16Float[grazingIdx]) + binary16ToFloat(data.dfgRg16Float[grazingIdx + 1]);
   CHECK(grazingDielSpec > 0.14);
 }
+
+TEST_CASE("HDRP perceptual-roughness mip curve is an exact monotonic inverse pair", "[asset_system]") {
+  for (int i = 0; i <= 100; ++i) {
+    const double r = static_cast<double>(i) / 100.0;
+    const double m = r * (1.7 - 0.7 * r);
+    const double recovered = (1.7 - std::sqrt(std::max(0.0, 2.89 - 2.8 * m))) / 1.4;
+    CHECK(m >= 0.0);
+    CHECK(m <= 1.0);
+    CHECK(recovered == Catch::Approx(r).margin(1.0e-12));
+  }
+}
+
+TEST_CASE("Smith-Joint GGX PIS prefiltering captures horizon energy monotonically without overshoot", "[asset_system]") {
+  constexpr std::uint32_t width = 64;
+  constexpr std::uint32_t height = 32;
+  constexpr double pi = 3.14159265358979323846;
+  std::vector<float> source(static_cast<std::size_t>(width) * height * 4);
+  for (std::uint32_t y = 0; y < height; ++y) {
+    const double theta = pi * (static_cast<double>(y) + 0.5) / height;
+    const double dirY = std::cos(theta);
+    const bool warmHorizon = dirY <= 0.25;
+    for (std::uint32_t x = 0; x < width; ++x) {
+      const std::size_t idx = (static_cast<std::size_t>(y) * width + x) * 4;
+      source[idx + 0] = warmHorizon ? 4.0F : 0.2F;
+      source[idx + 1] = warmHorizon ? 1.5F : 0.4F;
+      source[idx + 2] = warmHorizon ? 0.5F : 2.0F;
+      source[idx + 3] = 1.0F;
+    }
+  }
+
+  const EnvironmentAssetData data = detail::preprocessEnvironment(source.data(), width, height, {16, 4, 256});
+  REQUIRE(data.mipCount == 5);
+
+  std::size_t offset = 0;
+  std::uint32_t mipSize = 16;
+  double prevPlusYRed = 0.0;
+  double prevPlusYRatio = 0.0;
+  for (std::uint32_t mip = 0; mip < data.mipCount; ++mip) {
+    const std::size_t faceTexels = static_cast<std::size_t>(mipSize) * mipSize;
+    const std::size_t plusYStart = offset + 2U * faceTexels * 4U;
+    double sumR = 0.0;
+    double sumB = 0.0;
+    for (std::size_t t = 0; t < faceTexels; ++t) {
+      const float r = binary16ToFloat(data.specularRgba16Float[plusYStart + t * 4U + 0U]);
+      const float g = binary16ToFloat(data.specularRgba16Float[plusYStart + t * 4U + 1U]);
+      const float b = binary16ToFloat(data.specularRgba16Float[plusYStart + t * 4U + 2U]);
+      CHECK(std::isfinite(r));
+      CHECK(std::isfinite(g));
+      CHECK(std::isfinite(b));
+      CHECK(r >= 0.19F);
+      CHECK(r <= 4.01F);
+      sumR += r;
+      sumB += b;
+    }
+    const double meanR = sumR / static_cast<double>(faceTexels);
+    const double ratio = sumR / std::max(sumB, 1.0e-6);
+    if (mip > 0) {
+      CHECK(meanR > prevPlusYRed);
+      CHECK(ratio > prevPlusYRatio);
+    }
+    prevPlusYRed = meanR;
+    prevPlusYRatio = ratio;
+    offset += 6U * faceTexels * 4U;
+    mipSize = std::max(1U, mipSize / 2U);
+  }
+  // Rough +Y lobe must gather substantial warm horizon radiance under Smith-Joint G (vs pure 0.2 zenith red).
+  CHECK(prevPlusYRed > 0.75);
+  CHECK(prevPlusYRatio > 0.45);
+}

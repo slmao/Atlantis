@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <vector>
 
 namespace atlantis::asset_system::detail {
 
@@ -146,21 +147,216 @@ void projectIrradianceSh(const float* pixels, std::uint32_t width, std::uint32_t
   return normalize(tangent * tangentH.x + bitangent * tangentH.y + normal * tangentH.z);
 }
 
-[[nodiscard]] std::array<double, 3> prefilterDirection(const float* pixels, std::uint32_t width,
-                                                       std::uint32_t height, Vec3 direction, double roughness,
-                                                       std::uint32_t sampleCount) {
-  if (roughness == 0.0) return sampleEquirectangular(pixels, width, height, direction);
+struct CubeMip {
+  std::uint32_t size = 0;
+  std::vector<std::array<double, 3>> texels;
+};
+
+[[nodiscard]] std::vector<CubeMip> buildCubemapPyramid(const float* pixels, std::uint32_t width, std::uint32_t height,
+                                                       std::uint32_t faceSize, std::uint32_t mipCount) {
+  std::vector<CubeMip> pyramid;
+  pyramid.reserve(mipCount);
+
+  CubeMip base;
+  base.size = faceSize;
+  base.texels.resize(static_cast<std::size_t>(6U) * faceSize * faceSize);
+  for (std::uint32_t face = 0; face < 6; ++face) {
+    const std::size_t faceOffset = static_cast<std::size_t>(face) * faceSize * faceSize;
+    for (std::uint32_t y = 0; y < faceSize; ++y) {
+      for (std::uint32_t x = 0; x < faceSize; ++x) {
+        base.texels[faceOffset + static_cast<std::size_t>(y) * faceSize + x] =
+            sampleEquirectangular(pixels, width, height, cubeDirection(face, x, y, faceSize));
+      }
+    }
+  }
+  pyramid.push_back(std::move(base));
+
+  for (std::uint32_t mip = 1; mip < mipCount; ++mip) {
+    const CubeMip& prev = pyramid.back();
+    const std::uint32_t prevSize = prev.size;
+    const std::uint32_t nextSize = std::max(1U, prevSize / 2U);
+    CubeMip next;
+    next.size = nextSize;
+    next.texels.resize(static_cast<std::size_t>(6U) * nextSize * nextSize);
+    for (std::uint32_t face = 0; face < 6; ++face) {
+      const std::size_t prevFace = static_cast<std::size_t>(face) * prevSize * prevSize;
+      const std::size_t nextFace = static_cast<std::size_t>(face) * nextSize * nextSize;
+      for (std::uint32_t y = 0; y < nextSize; ++y) {
+        const std::uint32_t py0 = std::min(y * 2U, prevSize - 1U);
+        const std::uint32_t py1 = std::min(py0 + 1U, prevSize - 1U);
+        for (std::uint32_t x = 0; x < nextSize; ++x) {
+          const std::uint32_t px0 = std::min(x * 2U, prevSize - 1U);
+          const std::uint32_t px1 = std::min(px0 + 1U, prevSize - 1U);
+          const auto& c00 = prev.texels[prevFace + static_cast<std::size_t>(py0) * prevSize + px0];
+          const auto& c10 = prev.texels[prevFace + static_cast<std::size_t>(py0) * prevSize + px1];
+          const auto& c01 = prev.texels[prevFace + static_cast<std::size_t>(py1) * prevSize + px0];
+          const auto& c11 = prev.texels[prevFace + static_cast<std::size_t>(py1) * prevSize + px1];
+          auto& dst = next.texels[nextFace + static_cast<std::size_t>(y) * nextSize + x];
+          for (std::size_t channel = 0; channel < 3; ++channel) {
+            dst[channel] = 0.25 * (c00[channel] + c10[channel] + c01[channel] + c11[channel]);
+          }
+        }
+      }
+    }
+    pyramid.push_back(std::move(next));
+  }
+  return pyramid;
+}
+
+[[nodiscard]] std::array<double, 3> sampleCubemapLevel(const CubeMip& level, Vec3 direction) {
+  const double ax = std::abs(direction.x);
+  const double ay = std::abs(direction.y);
+  const double az = std::abs(direction.z);
+  std::uint32_t face = 0;
+  double u = 0.0;
+  double v = 0.0;
+  if (ax >= ay && ax >= az) {
+    const double inv = 1.0 / std::max(ax, 1.0e-12);
+    if (direction.x >= 0.0) {
+      face = 0;
+      u = -direction.z * inv;
+      v = -direction.y * inv;
+    } else {
+      face = 1;
+      u = direction.z * inv;
+      v = -direction.y * inv;
+    }
+  } else if (ay >= az) {
+    const double inv = 1.0 / std::max(ay, 1.0e-12);
+    if (direction.y >= 0.0) {
+      face = 2;
+      u = direction.x * inv;
+      v = direction.z * inv;
+    } else {
+      face = 3;
+      u = direction.x * inv;
+      v = -direction.z * inv;
+    }
+  } else {
+    const double inv = 1.0 / std::max(az, 1.0e-12);
+    if (direction.z >= 0.0) {
+      face = 4;
+      u = direction.x * inv;
+      v = -direction.y * inv;
+    } else {
+      face = 5;
+      u = -direction.x * inv;
+      v = -direction.y * inv;
+    }
+  }
+
+  const std::uint32_t size = level.size;
+  const std::size_t faceOffset = static_cast<std::size_t>(face) * size * size;
+  if (size <= 1U) return level.texels[faceOffset];
+
+  const double u01 = std::clamp(u * 0.5 + 0.5, 0.0, 1.0);
+  const double v01 = std::clamp(v * 0.5 + 0.5, 0.0, 1.0);
+  const double maxCoord = static_cast<double>(size - 1U);
+  const double fx = std::clamp(u01 * static_cast<double>(size) - 0.5, 0.0, maxCoord);
+  const double fy = std::clamp(v01 * static_cast<double>(size) - 0.5, 0.0, maxCoord);
+  const std::uint32_t x0 = static_cast<std::uint32_t>(std::floor(fx));
+  const std::uint32_t y0 = static_cast<std::uint32_t>(std::floor(fy));
+  const std::uint32_t x1 = std::min(x0 + 1U, size - 1U);
+  const std::uint32_t y1 = std::min(y0 + 1U, size - 1U);
+  const double tx = fx - static_cast<double>(x0);
+  const double ty = fy - static_cast<double>(y0);
+
+  const auto& c00 = level.texels[faceOffset + static_cast<std::size_t>(y0) * size + x0];
+  const auto& c10 = level.texels[faceOffset + static_cast<std::size_t>(y0) * size + x1];
+  const auto& c01 = level.texels[faceOffset + static_cast<std::size_t>(y1) * size + x0];
+  const auto& c11 = level.texels[faceOffset + static_cast<std::size_t>(y1) * size + x1];
+  const double w00 = (1.0 - tx) * (1.0 - ty);
+  const double w10 = tx * (1.0 - ty);
+  const double w01 = (1.0 - tx) * ty;
+  const double w11 = tx * ty;
+  return {
+      c00[0] * w00 + c10[0] * w10 + c01[0] * w01 + c11[0] * w11,
+      c00[1] * w00 + c10[1] * w10 + c01[1] * w01 + c11[1] * w11,
+      c00[2] * w00 + c10[2] * w10 + c01[2] * w01 + c11[2] * w11,
+  };
+}
+
+[[nodiscard]] std::array<double, 3> sampleCubemapTrilinear(const std::vector<CubeMip>& pyramid, Vec3 direction,
+                                                           double lod) {
+  const std::uint32_t maxMip = static_cast<std::uint32_t>(pyramid.size() - 1U);
+  const double clampedLod = std::clamp(lod, 0.0, static_cast<double>(maxMip));
+  const std::uint32_t m0 = static_cast<std::uint32_t>(std::floor(clampedLod));
+  const std::uint32_t m1 = std::min(m0 + 1U, maxMip);
+  const double frac = clampedLod - static_cast<double>(m0);
+  const auto c0 = sampleCubemapLevel(pyramid[m0], direction);
+  if (m0 == m1 || frac <= 0.0) return c0;
+  const auto c1 = sampleCubemapLevel(pyramid[m1], direction);
+  return {
+      c0[0] * (1.0 - frac) + c1[0] * frac,
+      c0[1] * (1.0 - frac) + c1[1] * frac,
+      c0[2] * (1.0 - frac) + c1[2] * frac,
+  };
+}
+
+// Inverse of evaluatePbrEnvironmentMipLevel: r * (1.7 - 0.7 * r) * maxMip (ADR 0277 D2).
+[[nodiscard]] double mipmapLevelToPerceptualRoughness(std::uint32_t mip, std::uint32_t mipCount) {
+  if (mipCount <= 1U || mip == 0U) return 0.0;
+  const double m = std::clamp(static_cast<double>(mip) / static_cast<double>(mipCount - 1U), 0.0, 1.0);
+  return std::clamp((1.7 - std::sqrt(std::max(0.0, 2.89 - 2.8 * m))) / 1.4, 0.0, 1.0);
+}
+
+struct PrefilterTap {
+  Vec3 localLight;
+  double weight;
+  double sampleLod;
+};
+
+[[nodiscard]] std::vector<PrefilterTap> buildPrefilterTaps(double roughness, std::uint32_t sampleCount,
+                                                           std::uint32_t faceSize, std::uint32_t mipCount) {
   const double alpha = std::max(roughness * roughness, 1.0e-3);
+  const double a2 = alpha * alpha;
+  const double invOmegaP = (6.0 * static_cast<double>(faceSize) * static_cast<double>(faceSize)) / (4.0 * kPi);
+  const double maxMip = static_cast<double>(mipCount > 0U ? mipCount - 1U : 0U);
+  std::vector<PrefilterTap> taps;
+  taps.reserve(sampleCount);
+  for (std::uint32_t sample = 0; sample < sampleCount; ++sample) {
+    const double xiX = static_cast<double>(sample) / static_cast<double>(sampleCount);
+    const double xiY = radicalInverse(sample);
+    const double phi = 2.0 * kPi * xiX;
+    const double cosTheta = std::sqrt((1.0 - xiY) / (1.0 + (a2 - 1.0) * xiY));
+    const double sinTheta = std::sqrt(std::max(0.0, 1.0 - cosTheta * cosTheta));
+    const double hx = std::cos(phi) * sinTheta;
+    const double hy = std::sin(phi) * sinTheta;
+    const double hz = cosTheta;
+    // For V == N == (0, 0, 1), L = 2 * (N.H) * H - N.
+    const double lx = 2.0 * hz * hx;
+    const double ly = 2.0 * hz * hy;
+    const double lz = 2.0 * hz * hz - 1.0;
+    if (lz <= 0.0) continue;
+
+    // Height-correlated Smith-Joint GGX visibility weight for V == N (ADR 0277 D2).
+    const double lambdaL = std::sqrt(a2 + (1.0 - a2) * lz * lz);
+    const double weight = (0.5 * lz) / (lz + lambdaL);
+
+    // GPU Gems 3 Prefiltered Importance Sampling mip level (ImageBasedLighting.hlsl).
+    const double denomD = hz * hz * (a2 - 1.0) + 1.0;
+    const double ndf = a2 / (kPi * denomD * denomD);
+    const double pdf = std::max(0.25 * ndf, 1.0e-12);
+    const double omegaS = 1.0 / (static_cast<double>(sampleCount) * pdf);
+    const double sampleLod = std::clamp(0.5 * std::log2(omegaS * invOmegaP) + alpha, 0.0, maxMip);
+    taps.push_back({{lx, ly, lz}, weight, sampleLod});
+  }
+  return taps;
+}
+
+[[nodiscard]] std::array<double, 3> prefilterDirection(const std::vector<CubeMip>& pyramid, Vec3 direction,
+                                                       const std::vector<PrefilterTap>& taps) {
+  const Vec3 up = std::abs(direction.z) < 0.999 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0};
+  const Vec3 tangent = normalize(cross(up, direction));
+  const Vec3 bitangent = cross(direction, tangent);
   std::array<double, 3> sum{};
   double weightSum = 0.0;
-  for (std::uint32_t sample = 0; sample < sampleCount; ++sample) {
-    const Vec3 halfVector = importanceSampleGgx(sample, sampleCount, alpha, direction);
-    const Vec3 light = normalize(halfVector * (2.0 * dot(direction, halfVector)) + direction * -1.0);
-    const double nDotL = std::max(dot(direction, light), 0.0);
-    if (nDotL <= 0.0) continue;
-    const auto radiance = sampleEquirectangular(pixels, width, height, light);
-    for (std::size_t channel = 0; channel < 3; ++channel) sum[channel] += radiance[channel] * nDotL;
-    weightSum += nDotL;
+  for (const PrefilterTap& tap : taps) {
+    const Vec3 light =
+        tangent * tap.localLight.x + bitangent * tap.localLight.y + direction * tap.localLight.z;
+    const auto radiance = sampleCubemapTrilinear(pyramid, light, tap.sampleLod);
+    for (std::size_t channel = 0; channel < 3; ++channel) sum[channel] += radiance[channel] * tap.weight;
+    weightSum += tap.weight;
   }
   if (weightSum > 0.0) {
     for (double& channel : sum) channel /= weightSum;
@@ -238,16 +434,23 @@ EnvironmentAssetData preprocessEnvironment(const float* rgbaPixels, std::uint32_
   data.dfgHeight = settings.dfgSize;
   projectIrradianceSh(rgbaPixels, width, height, data.irradianceSh);
 
-  for (std::uint32_t mip = 0, mipSize = settings.faceSize; mip < data.mipCount;
+  const std::vector<CubeMip> sourcePyramid =
+      buildCubemapPyramid(rgbaPixels, width, height, settings.faceSize, data.mipCount);
+
+  for (const auto& radiance : sourcePyramid[0].texels) {
+    for (double channel : radiance) data.specularRgba16Float.push_back(floatToBinary16(static_cast<float>(channel)));
+    data.specularRgba16Float.push_back(floatToBinary16(1.0F));
+  }
+
+  for (std::uint32_t mip = 1, mipSize = std::max(1U, settings.faceSize / 2U); mip < data.mipCount;
        ++mip, mipSize = std::max(1U, mipSize / 2U)) {
-    const double roughness = data.mipCount > 1U
-                                 ? static_cast<double>(mip) / static_cast<double>(data.mipCount - 1U)
-                                 : 0.0;
+    const double roughness = mipmapLevelToPerceptualRoughness(mip, data.mipCount);
+    const std::vector<PrefilterTap> taps =
+        buildPrefilterTaps(roughness, settings.sampleCount, settings.faceSize, data.mipCount);
     for (std::uint32_t face = 0; face < 6; ++face) {
       for (std::uint32_t y = 0; y < mipSize; ++y) {
         for (std::uint32_t x = 0; x < mipSize; ++x) {
-          const auto radiance = prefilterDirection(rgbaPixels, width, height, cubeDirection(face, x, y, mipSize),
-                                                   roughness, settings.sampleCount);
+          const auto radiance = prefilterDirection(sourcePyramid, cubeDirection(face, x, y, mipSize), taps);
           for (double channel : radiance) data.specularRgba16Float.push_back(floatToBinary16(static_cast<float>(channel)));
           data.specularRgba16Float.push_back(floatToBinary16(1.0F));
         }

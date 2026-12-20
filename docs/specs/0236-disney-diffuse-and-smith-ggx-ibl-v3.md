@@ -1,10 +1,11 @@
 # Spec 0236 — Burley Disney Diffuse, `N·V`-Aware Dominant Direction, and `.aenv` v3 Smith-Joint GGX Prefiltering
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity
 - **Created:** 2026-12-20
 - **Related Plan(s):** [Plan 0236](../plans/0236-disney-diffuse-and-smith-ggx-ibl-v3.md)
-- **Related ADR(s):** [ADR 0277](../adr/0277-disney-diffuse-dominant-direction-and-smith-ggx-ibl-v3.md) (Proposed)
+- **Approval:** Approved in PR #644 (`003aee68`)
+- **Related ADR(s):** [ADR 0277](../adr/0277-disney-diffuse-dominant-direction-and-smith-ggx-ibl-v3.md) (Accepted)
 
 ## Summary
 
