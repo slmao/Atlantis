@@ -129,3 +129,41 @@ TEST_CASE("supportsClearColorImageUsage is false when transfer-dst usage is not 
 
   REQUIRE_FALSE(supportsClearColorImageUsage(capabilities));
 }
+
+TEST_CASE("selectPresentMode implements deterministic Fifo/Mailbox/Immediate fallback (Spec 0243 R1)",
+          "[vulkan_backend][presentation_logic]") {
+  using atlantis::rhi::PresentMode;
+  using atlantis::vulkan_backend::detail::selectPresentMode;
+
+  const VkPresentModeKHR fifoOnly[] = {VK_PRESENT_MODE_FIFO_KHR};
+  const VkPresentModeKHR fifoAndMailbox[] = {VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_MAILBOX_KHR};
+  const VkPresentModeKHR allThree[] = {VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_MAILBOX_KHR,
+                                       VK_PRESENT_MODE_IMMEDIATE_KHR};
+
+  // Fifo always resolves to FIFO regardless of advertised list.
+  auto sel = selectPresentMode(PresentMode::Fifo, allThree);
+  CHECK(sel.vkMode == VK_PRESENT_MODE_FIFO_KHR);
+  CHECK(sel.rhiMode == PresentMode::Fifo);
+  sel = selectPresentMode(PresentMode::Fifo, {});
+  CHECK(sel.vkMode == VK_PRESENT_MODE_FIFO_KHR);
+  CHECK(sel.rhiMode == PresentMode::Fifo);
+
+  // Mailbox prefers MAILBOX and falls back to FIFO.
+  sel = selectPresentMode(PresentMode::Mailbox, allThree);
+  CHECK(sel.vkMode == VK_PRESENT_MODE_MAILBOX_KHR);
+  CHECK(sel.rhiMode == PresentMode::Mailbox);
+  sel = selectPresentMode(PresentMode::Mailbox, fifoOnly);
+  CHECK(sel.vkMode == VK_PRESENT_MODE_FIFO_KHR);
+  CHECK(sel.rhiMode == PresentMode::Fifo);
+
+  // Immediate prefers IMMEDIATE -> MAILBOX -> FIFO.
+  sel = selectPresentMode(PresentMode::Immediate, allThree);
+  CHECK(sel.vkMode == VK_PRESENT_MODE_IMMEDIATE_KHR);
+  CHECK(sel.rhiMode == PresentMode::Immediate);
+  sel = selectPresentMode(PresentMode::Immediate, fifoAndMailbox);
+  CHECK(sel.vkMode == VK_PRESENT_MODE_MAILBOX_KHR);
+  CHECK(sel.rhiMode == PresentMode::Mailbox);
+  sel = selectPresentMode(PresentMode::Immediate, fifoOnly);
+  CHECK(sel.vkMode == VK_PRESENT_MODE_FIFO_KHR);
+  CHECK(sel.rhiMode == PresentMode::Fifo);
+}

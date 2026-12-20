@@ -164,6 +164,19 @@ class VulkanDevice final : public atlantis::rhi::Device {
   [[nodiscard]] atlantis::Result<std::unique_ptr<atlantis::rhi::ShadowMap>, atlantis::rhi::ShadowMapCreateError>
   createShadowMap(const atlantis::rhi::ShadowMapCreateParams& params) override;
 
+  // Spec 0243 R2 / ADR 0284: opt-in lightweight 2-timestamp frame GPU timer.
+  void setFrameTimestampProperties(std::uint32_t validBits, double periodNs) noexcept {
+    timestampValidBits_ = validBits;
+    timestampPeriodNs_ = periodNs;
+  }
+  [[nodiscard]] bool supportsFrameGpuTiming() const noexcept override {
+    return timestampValidBits_ > 0 && timestampPeriodNs_ > 0.0;
+  }
+  void setFrameGpuTimingEnabled(bool enabled) noexcept override;
+  [[nodiscard]] std::optional<double> lastCompletedGpuFrameMs() const noexcept override {
+    return lastCompletedGpuFrameMs_;
+  }
+
   [[nodiscard]] VkInstance instance() const noexcept { return instance_; }
   [[nodiscard]] VkPhysicalDevice physicalDevice() const noexcept { return physicalDevice_; }
   [[nodiscard]] VkDevice device() const noexcept { return device_; }
@@ -218,6 +231,13 @@ class VulkanDevice final : public atlantis::rhi::Device {
   std::unique_ptr<GpuTimingPool> gpuTiming_;
   std::unique_ptr<TracyGpuContext> tracyGpu_;
   PendingGpuFrame pendingGpu_;  // the retained submission's regions, read back when its fence is waited
+  // Spec 0243 R2 / ADR 0284: dedicated 2-query frame GPU timer, independent of ATLANTIS_PROFILING.
+  std::uint32_t timestampValidBits_ = 0;
+  double timestampPeriodNs_ = 0.0;
+  VkQueryPool frameTimestampPool_ = VK_NULL_HANDLE;
+  bool frameGpuTimingEnabled_ = false;
+  bool pendingFrameTimestamp_ = false;
+  std::optional<double> lastCompletedGpuFrameMs_;
   // Spec 0021/ADR-0064: scans descriptorPools_[0, descriptorPoolCount_)
   // in creation order, allocating one VkDescriptorSet of the given
   // layout from the first pool with capacity -- naturally reusing

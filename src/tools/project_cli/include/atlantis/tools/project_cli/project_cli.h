@@ -41,6 +41,7 @@ struct ParsedCommand {
   std::optional<std::filesystem::path> traceJsonPath;
   std::optional<std::filesystem::path> iterationTimingJsonPath;
   std::optional<std::filesystem::path> saveDir;
+  std::optional<std::string> presentMode;
   std::optional<std::string> impactQuery;
   bool noValidation = false;
   bool failOnAssertion = false;

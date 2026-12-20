@@ -79,6 +79,25 @@ class SwapchainGuard {
 };
 
 using FormatsResultT = atlantis::Result<std::vector<VkSurfaceFormatKHR>, atlantis::rhi::PresentationError>;
+using PresentModesResultT = atlantis::Result<std::vector<VkPresentModeKHR>, atlantis::rhi::PresentationError>;
+
+[[nodiscard]] PresentModesResultT querySurfacePresentModes(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface) {
+  std::uint32_t count = 0;
+  const VkResult countResult = vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, &count, nullptr);
+  if (countResult != VK_SUCCESS) {
+    return PresentModesResultT::Err(toSwapchainCreationError(countResult));
+  }
+  if (count == 0) {
+    return PresentModesResultT::Ok(std::vector<VkPresentModeKHR>{});
+  }
+  std::vector<VkPresentModeKHR> modes(count);
+  const VkResult fillResult = vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, &count, modes.data());
+  if (fillResult != VK_SUCCESS) {
+    return PresentModesResultT::Err(toSwapchainCreationError(fillResult));
+  }
+  modes.resize(count);
+  return PresentModesResultT::Ok(std::move(modes));
+}
 
 // Two-call idiom for vkGetPhysicalDeviceSurfaceFormatsKHR. Same
 // VK_INCOMPLETE/failure handling and final-count-resize rationale
@@ -168,6 +187,41 @@ constexpr FormatSelection kApprovedFormatsInPreferenceOrder[] = {
   return (capabilities.supportedUsageFlags & static_cast<VkFlags>(VK_IMAGE_USAGE_TRANSFER_DST_BIT)) != 0;
 }
 
+PresentModeSelection selectPresentMode(atlantis::rhi::PresentMode requested,
+                                       std::span<const VkPresentModeKHR> available) noexcept {
+  using atlantis::rhi::PresentMode;
+  const auto has = [&](VkPresentModeKHR mode) noexcept {
+    return std::find(available.begin(), available.end(), mode) != available.end();
+  };
+  switch (requested) {
+    case PresentMode::Immediate:
+      if (has(VK_PRESENT_MODE_IMMEDIATE_KHR)) {
+        return PresentModeSelection{VK_PRESENT_MODE_IMMEDIATE_KHR, PresentMode::Immediate};
+      }
+      if (has(VK_PRESENT_MODE_MAILBOX_KHR)) {
+        return PresentModeSelection{VK_PRESENT_MODE_MAILBOX_KHR, PresentMode::Mailbox};
+      }
+      return PresentModeSelection{VK_PRESENT_MODE_FIFO_KHR, PresentMode::Fifo};
+    case PresentMode::Mailbox:
+      if (has(VK_PRESENT_MODE_MAILBOX_KHR)) {
+        return PresentModeSelection{VK_PRESENT_MODE_MAILBOX_KHR, PresentMode::Mailbox};
+      }
+      return PresentModeSelection{VK_PRESENT_MODE_FIFO_KHR, PresentMode::Fifo};
+    case PresentMode::Fifo:
+    default:
+      return PresentModeSelection{VK_PRESENT_MODE_FIFO_KHR, PresentMode::Fifo};
+  }
+}
+
+const char* presentModeLabel(atlantis::rhi::PresentMode mode) noexcept {
+  switch (mode) {
+    case atlantis::rhi::PresentMode::Mailbox: return "MAILBOX";
+    case atlantis::rhi::PresentMode::Immediate: return "IMMEDIATE";
+    case atlantis::rhi::PresentMode::Fifo:
+    default: return "FIFO";
+  }
+}
+
 namespace {
 
 // capabilities.currentExtent.width != UINT32_MAX means the surface
@@ -244,9 +298,11 @@ namespace {
 
 }  // namespace
 
-VulkanPresentation::VulkanPresentation(VulkanDevice& device, VkSurfaceKHR surface)
+VulkanPresentation::VulkanPresentation(VulkanDevice& device, VkSurfaceKHR surface,
+                                       atlantis::rhi::PresentMode preferredPresentMode)
     : device_(device),
       surface_(surface),
+      preferredPresentMode_(preferredPresentMode),
       acquireCompleteSemaphore_(
           createSemaphore(device.device(), "vkCreateSemaphore() failed for the acquire-complete semaphore")) {}
 
@@ -277,6 +333,12 @@ VulkanPresentation::~VulkanPresentation() {
 
 void VulkanPresentation::notifyResized(atlantis::rhi::Extent2D extent) {
   trackedExtent_ = extent;
+  recreationNeeded_ = true;
+}
+
+void VulkanPresentation::setPreferredPresentMode(atlantis::rhi::PresentMode mode) {
+  if (preferredPresentMode_ == mode) return;
+  preferredPresentMode_ = mode;
   recreationNeeded_ = true;
 }
 
@@ -424,11 +486,18 @@ atlantis::Result<std::monostate, atlantis::rhi::PresentationError> VulkanPresent
   createInfo.pQueueFamilyIndices = nullptr;
   createInfo.preTransform = capabilities.currentTransform;
   createInfo.compositeAlpha = *compositeAlpha;
-  // VK_PRESENT_MODE_FIFO_KHR is required to be supported by every
-  // conformant Vulkan implementation for every surface, so no
-  // vkGetPhysicalDeviceSurfacePresentModesKHR query is needed to confirm
-  // it -- fixed, not configurable (per this round's explicit scope).
-  createInfo.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+  // Spec 0243 R1 / ADR 0284: Fifo stays unconditional with zero extra surface
+  // present-mode queries; Mailbox/Immediate query advertised modes and degrade
+  // deterministically to Fifo if unsupported.
+  PresentModeSelection presentModeSelection{VK_PRESENT_MODE_FIFO_KHR, atlantis::rhi::PresentMode::Fifo};
+  if (preferredPresentMode_ != atlantis::rhi::PresentMode::Fifo) {
+    const PresentModesResultT modesResult = querySurfacePresentModes(device_.physicalDevice(), surface_);
+    if (modesResult.isErr()) {
+      return ResultT::Err(modesResult.error());
+    }
+    presentModeSelection = selectPresentMode(preferredPresentMode_, modesResult.value());
+  }
+  createInfo.presentMode = presentModeSelection.vkMode;
   createInfo.clipped = VK_TRUE;
   // The previous swapchain was already destroyed above (ADR-0016's
   // approved ordering), so there is no live handle to hand off here.
@@ -500,7 +569,15 @@ atlantis::Result<std::monostate, atlantis::rhi::PresentationError> VulkanPresent
   metadata_.imageCount = actualImageCount;
   metadata_.format = formatSelection->approvedFormat;
   metadata_.extent = atlantis::rhi::Extent2D{swapchainExtent.width, swapchainExtent.height};
+  metadata_.presentMode = presentModeSelection.rhiMode;
   recreationNeeded_ = false;
+#if defined(ATLANTIS_PROFILING)
+  {
+    atlantis::profile::DeviceInfo info = atlantis::profile::deviceInfo();
+    info.presentMode = presentModeLabel(metadata_.presentMode);
+    atlantis::profile::setDeviceInfo(info);
+  }
+#endif
 
   // Plan 0006 (found via GPU testing): one render-finished semaphore per
   // swapchain image, indexed by acquired image index at present() time --
@@ -646,7 +723,8 @@ atlantis::Result<atlantis::rhi::PresentOutcome, atlantis::rhi::PresentationError
 namespace atlantis::vulkan_backend {
 
 atlantis::Result<std::unique_ptr<atlantis::rhi::Presentation>, PresentationCreateError> createPresentation(
-    atlantis::rhi::Device& device, atlantis::platform::NativeWindowHandle windowHandle) {
+    atlantis::rhi::Device& device, atlantis::platform::NativeWindowHandle windowHandle,
+    atlantis::rhi::PresentMode preferredPresentMode) {
   using ResultT = atlantis::Result<std::unique_ptr<atlantis::rhi::Presentation>, PresentationCreateError>;
 
   // Per ADR-0014: a Device not produced by this module's own
@@ -703,16 +781,16 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Presentation>, PresentationCreat
   // successfully does the guard release ownership -- never inside the
   // constructor's own argument list.
   std::unique_ptr<atlantis::rhi::Presentation> presentation =
-      std::make_unique<detail::VulkanPresentation>(*vulkanDevice, surfaceGuard.get());
+      std::make_unique<detail::VulkanPresentation>(*vulkanDevice, surfaceGuard.get(), preferredPresentMode);
 
   (void)surfaceGuard.release();
 
 #if defined(ATLANTIS_PROFILING)
   {
-    // Spec 0059 (ADR-0117 D6): the present mode is fixed (FIFO, vsync); the
-    // benchmark records it beside the display's refresh rate.
+    // Spec 0059 (ADR-0117 D6) & Spec 0243 R1: initial expected mode; updated to
+    // the exact negotiated mode whenever recreateIfNeeded() creates a swapchain.
     atlantis::profile::DeviceInfo info = atlantis::profile::deviceInfo();
-    info.presentMode = "FIFO";
+    info.presentMode = detail::presentModeLabel(preferredPresentMode);
     atlantis::profile::setDeviceInfo(info);
   }
 #endif

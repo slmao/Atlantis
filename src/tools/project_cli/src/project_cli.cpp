@@ -1087,12 +1087,12 @@ std::string usageText() {
          "      [--record-replay <path> | --replay <path>] [--timing-json <path>]\n"
          "      [--profile-json <path>] [--trace-json <path>] [--fail-on-assertion]\n"
          "      [--iteration-timing-json <path>] [--save-dir <dir>] [--no-validation]\n"
-         "      [--skip-build] [--force-cook]\n"
+         "      [--present-mode fifo|mailbox|immediate] [--skip-build] [--force-cook]\n"
          "  test [--project <dir>] [--config Debug|Release] [--sdk <dir>]\n"
          "       [--frames <n> | --replay <path>] [--timing-json <path>]\n"
          "       [--profile-json <path>] [--trace-json <path>] [--fail-on-assertion]\n"
          "       [--iteration-timing-json <path>] [--save-dir <dir>] [--no-validation]\n"
-         "       [--force-cook] [--json]\n"
+         "       [--present-mode fifo|mailbox|immediate] [--force-cook] [--json]\n"
          "  publish [--project <dir>] [--out <dir>] [--target windows|android] [--config Release|Debug]\n"
          "          [--sdk <dir>] [--self-contained]\n"
          "  import-gltf <file.gltf|file.glb> [--project <dir>] [--name <slug>] [--reimport] [--sdk <dir>] [--json]\n"
@@ -1229,6 +1229,16 @@ atlantis::Result<ParsedCommand, std::string> parseProjectCliArgs(std::span<const
       cmd.saveDir = fs::path(std::string(v.value()));
     } else if (a == "--no-validation" && (cmd.kind == CommandKind::Run || cmd.kind == CommandKind::Test)) {
       cmd.noValidation = true;
+    } else if (a == "--present-mode" && (cmd.kind == CommandKind::Run || cmd.kind == CommandKind::Test)) {
+      auto v = needValue(idx, a);
+      if (v.isErr()) return R::Err(v.error());
+      std::string lower;
+      lower.reserve(v.value().size());
+      for (char c : v.value()) lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+      if (lower != "fifo" && lower != "mailbox" && lower != "immediate") {
+        return R::Err("--present-mode must be fifo, mailbox, or immediate");
+      }
+      cmd.presentMode = std::move(lower);
     } else if (a == "--skip-build" && cmd.kind == CommandKind::Run) {
       cmd.skipBuild = true;
     } else if (a == "--force-cook" &&
@@ -1955,6 +1965,10 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       runArgs.push_back(fs::absolute(*command.saveDir, ec).generic_string());
     }
     if (command.noValidation) runArgs.push_back("--no-validation");
+    if (command.presentMode.has_value()) {
+      runArgs.push_back("--present-mode");
+      runArgs.push_back(*command.presentMode);
+    }
 
     const std::vector<std::pair<std::string, std::string>> env = {{"ATLANTIS_SDK_ROOT", ctx.sdkRoot.string()}};
     const auto launchStart = Clock::now();
@@ -2139,6 +2153,10 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       smokeArgs.push_back(fs::absolute(*command.saveDir, absEc).generic_string());
     }
     if (command.noValidation) smokeArgs.push_back("--no-validation");
+    if (command.presentMode.has_value()) {
+      smokeArgs.push_back("--present-mode");
+      smokeArgs.push_back(*command.presentMode);
+    }
     const std::vector<std::pair<std::string, std::string>> env = {{"ATLANTIS_SDK_ROOT", ctx.sdkRoot.string()}};
     const auto launchStart = Clock::now();
     const auto smokeProc = detail::runChildProcess(exe, smokeArgs, ctx.projectRoot, env, true);

@@ -10,7 +10,7 @@ internal static unsafe partial class NativeMethods
 {
     internal const string LibraryName = "atlantis_runtime_capi";
     internal const uint ExpectedAbiMajor = 1u;
-    internal const uint ExpectedAbiMinor = 9u;
+    internal const uint ExpectedAbiMinor = 10u;
 
     private static readonly object s_resolverLock = new();
     private static bool s_resolverRegistered;
@@ -256,4 +256,17 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_set_safe_area_insets_override(nint runtime, byte enabled,
                                                                           NativeSafeAreaInsets* insets);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_present_mode(nint runtime, uint presentMode);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_gpu_timing_enabled(nint runtime, byte enabled);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_get_render_stats(nint runtime, ref NativeRenderStats outStats);
+
+    [LibraryImport(LibraryName, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int atlantis_rt_capture_frame_png(nint runtime, string pathUtf8,
+                                                              out uint outWidth, out uint outHeight);
 }

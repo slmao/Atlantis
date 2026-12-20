@@ -926,6 +926,67 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
             throw new InvalidOperationException($"SetSafeAreaInsetsOverride failed ({(NativeResult)rc}): {LastError()}");
     }
 
+    internal void SetPresentMode(PresentMode mode)
+    {
+        int rc = NativeMethods.atlantis_rt_set_present_mode(_handle, (uint)mode);
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetPresentMode({mode}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void SetGpuTimingEnabled(bool enabled)
+    {
+        int rc = NativeMethods.atlantis_rt_set_gpu_timing_enabled(_handle, enabled ? (byte)1 : (byte)0);
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetGpuTimingEnabled({enabled}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal RenderFrameStats GetRenderStats()
+    {
+        var native = new NativeRenderStats { StructSize = (uint)sizeof(NativeRenderStats) };
+        int rc = NativeMethods.atlantis_rt_get_render_stats(_handle, ref native);
+        if (rc != (int)NativeResult.Ok) return RenderFrameStats.Empty;
+        PresentMode mode = native.ActivePresentMode switch
+        {
+            1u => PresentMode.Mailbox,
+            2u => PresentMode.Immediate,
+            _ => PresentMode.Fifo,
+        };
+        bool gpuValid = native.GpuTimingValid != 0;
+        return new RenderFrameStats(
+            FrameIndex: native.FrameIndex,
+            ViewportWidth: native.ViewportWidth,
+            ViewportHeight: native.ViewportHeight,
+            ActivePresentMode: mode,
+            SubmittedDrawItems: native.SubmittedDrawItems,
+            MainPassDraws: native.MainPassDraws,
+            MainPassCulled: native.MainPassCulled,
+            ShadowPassDraws: native.ShadowPassDraws,
+            ShadowPassCulled: native.ShadowPassCulled,
+            UiBatchCount: native.UiBatchCount,
+            HudCommandCount: native.HudCommandCount,
+            ActiveDirectionalLights: native.ActiveDirectionalLights,
+            ActivePointLights: native.ActivePointLights,
+            GpuTimingSupported: native.GpuTimingSupported != 0,
+            GpuTimingValid: gpuValid,
+            CpuFrameMs: native.CpuFrameMs,
+            CpuRecordSubmitMs: native.CpuRecordSubmitMs,
+            PresentWaitMs: native.PresentWaitMs,
+            GpuFrameMs: gpuValid ? native.GpuFrameMs : null);
+    }
+
+    internal bool TryCaptureFramePng(string outputPath, out uint width, out uint height)
+    {
+        if (string.IsNullOrWhiteSpace(outputPath))
+            throw new ArgumentException("Capture output path must not be null or empty.", nameof(outputPath));
+        int rc = NativeMethods.atlantis_rt_capture_frame_png(_handle, outputPath, out width, out height);
+        if (rc == (int)NativeResult.Ok) return true;
+        width = 0u;
+        height = 0u;
+        if (rc == (int)NativeResult.Refused) return false;
+        Log(NativeLogLevel.Warn, $"[Atlantis.GameHost] CaptureFramePng('{outputPath}') failed ({(NativeResult)rc}): {LastError()}");
+        return false;
+    }
+
     private static TransformData ToManaged(in NativeTransform tr) =>
         new(new Vector3(tr.PosX, tr.PosY, tr.PosZ),
             new Vector3(tr.EulerX, tr.EulerY, tr.EulerZ),
