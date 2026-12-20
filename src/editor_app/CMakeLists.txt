@@ -54,7 +54,7 @@ function(atlantis_add_editor_app_project)
   set(${ARG_NAME}_DLL "${_dll}" PARENT_SCOPE)
 endfunction()
 
-# Plan 0068 M1 (J5) & Spec 0239 R1: editor models, headless library with no Avalonia reference.
+# Plan 0068 M1 (J5) & Spec 0240 R1: editor models, headless library with no Avalonia reference.
 atlantis_add_editor_app_project(
   NAME atlantis_editor_model
   PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Editor.Model/Atlantis.Editor.Model.csproj"

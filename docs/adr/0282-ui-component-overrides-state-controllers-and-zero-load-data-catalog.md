@@ -1,10 +1,10 @@
-# ADR 0281: Component Override Precedence, Visual State Controllers & Zero-Load `atlantis.ui_catalog/1`
+# ADR 0282: Component Override Precedence, Visual State Controllers & Zero-Load `atlantis.ui_catalog/1`
 
 - **Status:** Accepted
 - **Date:** 2026-12-20
 - **Deciders:** slmao
-- **Acceptance:** slmao, 2026-12-20 (joint M3+M4 human sign-off)
-- **Related Spec:** [Spec 0240](../specs/0240-ui-components-themes-controllers-bindings-and-samples.md)
+- **Acceptance:** slmao, 2026-12-20 (joint M3+M4 human sign-off; renumbered `0281→0282` after PR #648)
+- **Related Spec:** [Spec 0241](../specs/0241-ui-components-themes-controllers-bindings-and-samples.md)
 - **Amends:** [ADR 0251](0251-editor-project-workflow-zero-load-schema-and-isolated-playtest.md), [ADR 0278](0278-ui-managed-assembly-boundary-and-single-writer-session.md), [ADR 0279](0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md)
 
 Follow [ADR lifecycle](README.md); after acceptance, changes require a superseding ADR.

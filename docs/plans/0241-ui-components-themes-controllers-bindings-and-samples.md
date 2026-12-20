@@ -1,15 +1,15 @@
-# Plan 0240: Reusable UI Components, Themes, State Controllers, Typed Data Bindings & Sample Migrations (UI-M4)
+# Plan 0241: Reusable UI Components, Themes, State Controllers, Typed Data Bindings & Sample Migrations (UI-M4)
 
-- **Spec:** [Spec 0240](../specs/0240-ui-components-themes-controllers-bindings-and-samples.md)
+- **Spec:** [Spec 0241](../specs/0241-ui-components-themes-controllers-bindings-and-samples.md)
 - **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
-- **Joint Human Review:** slmao, 2026-12-20 (approved Spec 0239 + Plan 0239 + ADR 0280 and Spec 0240 + Plan 0240 + ADR 0281 jointly for continuous M3+M4 implementation)
+- **Joint Human Review:** slmao, 2026-12-20 (approved Spec 0240 + Plan 0240 + ADR 0281 and Spec 0241 + Plan 0241 + ADR 0282 jointly for continuous M3+M4 implementation; renumbered `+1` after PR #648)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
 ## Objective
 
-Implement [Spec 0240](../specs/0240-ui-components-themes-controllers-bindings-and-samples.md) across five ordered pure-managed milestones: components/overrides/upgrade, themes/breakpoints/controllers, zero-load `ui_catalog.json` + zero-alloc bindings, Authoring/Editor wiring, and `RuinsAdventure` + `TimedRacing` migration & verification (`T02`, `T03`, `T05` manual, `T08`).
+Implement [Spec 0241](../specs/0241-ui-components-themes-controllers-bindings-and-samples.md) across five ordered pure-managed milestones: components/overrides/upgrade, themes/breakpoints/controllers, zero-load `ui_catalog.json` + zero-alloc bindings, Authoring/Editor wiring, and `RuinsAdventure` + `TimedRacing` migration & verification (`T02`, `T03`, `T05` manual, `T08`).
 
 ## Milestones
 
@@ -35,14 +35,14 @@ Zero changes to C++ modules, `shaders/`, `src/runtime/capi/`, `src/mcp/`, `NuGet
 
 ## Sequencing
 
-Requires [Spec 0239](0239-ui-desktop-editor-workspace-and-preview.md) (M3) for Editor catalog wiring; M1 → M2 → M3 → M4 → M5.
+Requires [Spec 0240](../specs/0240-ui-desktop-editor-workspace-and-preview.md) (M3) for Editor catalog wiring; M1 → M2 → M3 → M4 → M5.
 
 ## Verification Checklist
 
-- [ ] `csharp: ui-components-themes-bindings`: component resolution, cycle/digest/slot errors, override precedence/reset, upgrade conflicts, theme tokens, breakpoints, controller focus recovery, `0 B/frame` data binding updates, and `T05` manual-vs-programmatic equivalence.
-- [ ] `Atlantis.Editor.Tests`: zero-load `ui_catalog.json` inspection, `RaceHUD@1.2.0` `stats` slot editing, and runtime layout parity.
-- [ ] `Atlantis.Engine.Tests`: `ruins-adventure-headless/live` (`T02` EN/CJK wrap, `hasSave`/`noSave` reflow & focus), `timed-racing-headless/live` (`T03` `4 → 2 → 0`, restart/scene-switch teardown, pause de-dup), `live-hud-audio` intact, `ctest -L csharp` 100% green, `VVL_HITS=0`.
-- [ ] `csharp: rules` & `editor_app: package policy` pass 100%; performance gate N/A (zero C++/shader/runtime paths touched).
+- [x] `csharp: ui-components-themes-bindings`: component resolution, cycle/digest/slot errors, override precedence/reset, upgrade conflicts, theme tokens, breakpoints, controller focus recovery, `0 B/frame` data binding updates, and `T05` manual-vs-programmatic equivalence.
+- [x] `Atlantis.Editor.Tests`: zero-load `ui_catalog.json` inspection, `RaceHUD@1.2.0` `stats` slot editing, and runtime layout parity.
+- [x] `Atlantis.Engine.Tests`: `ruins-adventure-headless/live` (`T02` EN/CJK wrap, `hasSave`/`noSave` reflow & focus), `timed-racing-headless/live` (`T03` `4 → 2 → 0`, restart/scene-switch teardown, pause de-dup), `live-hud-audio` intact, `ctest -L csharp` 100% green (`70/70`), `VVL_HITS=0`.
+- [x] `csharp: rules` & `editor_app: package policy` pass 100%; performance gate N/A (zero C++/shader/runtime paths touched).
 
 ## Rollback & Definition of Done
 

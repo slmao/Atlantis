@@ -1,15 +1,15 @@
-# Plan 0239: Official Desktop UI Editor Workspace, Interactive Preview & Playtest Integration (UI-M3)
+# Plan 0240: Official Desktop UI Editor Workspace, Interactive Preview & Playtest Integration (UI-M3)
 
-- **Spec:** [Spec 0239](../specs/0239-ui-desktop-editor-workspace-and-preview.md)
+- **Spec:** [Spec 0240](../specs/0240-ui-desktop-editor-workspace-and-preview.md)
 - **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
-- **Joint Human Review:** slmao, 2026-12-20 (approved Spec 0239 + Plan 0239 + ADR 0280 and Spec 0240 + Plan 0240 + ADR 0281 jointly for continuous M3+M4 implementation)
+- **Joint Human Review:** slmao, 2026-12-20 (approved Spec 0240 + Plan 0240 + ADR 0281 and Spec 0241 + Plan 0241 + ADR 0282 jointly for continuous M3+M4 implementation; renumbered `+1` after PR #648)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
 ## Objective
 
-Implement [Spec 0239](../specs/0239-ui-desktop-editor-workspace-and-preview.md) across four ordered milestones inside `src/editor_app/`: project/undo wiring, headless `UiEditorWorkspaceModel`, Avalonia `UiEditorWindow` + `UiCanvasControl`, and headless + smoke verification (`T04`, `T01`, `T08` parity).
+Implement [Spec 0240](../specs/0240-ui-desktop-editor-workspace-and-preview.md) across four ordered milestones inside `src/editor_app/`: project/undo wiring, headless `UiEditorWorkspaceModel`, Avalonia `UiEditorWindow` + `UiCanvasControl`, and headless + smoke verification (`T04`, `T01`, `T08` parity).
 
 ## Milestones
 
@@ -35,11 +35,11 @@ M1 → M2 → M3 → M4.
 
 ## Verification Checklist
 
-- [ ] `editor_app: package policy` & negative policy test pass 100% (zero new NuGet packages).
-- [ ] `csharp: rules` passes 100% (`Atlantis.Ui.Authoring` remains excluded from Engine/Android/examples/templates).
-- [ ] `Atlantis.Editor.Tests` (`UiEditorTests.cs`): blank canvas menu build, snap-drag 1-gesture=1-tx, `CombinedUndoRouter` interleaving, save/reopen byte-identity (`T01`), loopback CLI co-edit, Interactive Preview layout/hit-test parity across `1280×720`/`1920×1080`/`2340×1080` safe area (`T08`), `lastGoodRevision` fallback, and Playtest snapshot preserving unsaved draft (`T04`).
-- [ ] `Atlantis.Editor --ui-smoke` exits `0` cleanly.
-- [ ] Performance gate: N/A (zero paths matched by `tests/performance/applicability.txt`).
+- [x] `editor_app: package policy` & negative policy test pass 100% (zero new NuGet packages).
+- [x] `csharp: rules` passes 100% (`Atlantis.Ui.Authoring` remains excluded from Engine/Android/examples/templates).
+- [x] `Atlantis.Editor.Tests` (`UiEditorTests.cs`): blank canvas menu build, snap-drag 1-gesture=1-tx, `CombinedUndoRouter` interleaving, save/reopen byte-identity (`T01`), loopback CLI co-edit, Interactive Preview layout/hit-test parity across `1280×720`/`1920×1080`/`2340×1080` safe area (`T08`), `lastGoodRevision` fallback, and Playtest snapshot preserving unsaved draft (`T04`).
+- [x] `Atlantis.Editor --ui-smoke` exits `0` cleanly.
+- [x] Performance gate: N/A (zero paths matched by `tests/performance/applicability.txt`).
 
 ## Rollback & Definition of Done
 

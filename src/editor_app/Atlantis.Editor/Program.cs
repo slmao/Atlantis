@@ -422,7 +422,7 @@ public sealed class EditorApplication : Application
     }
 }
 
-// Standalone Avalonia entry for --ui and --ui-smoke without requiring a 3D Vulkan runtime (Spec 0239 R4).
+// Standalone Avalonia entry for --ui and --ui-smoke without requiring a 3D Vulkan runtime (Spec 0240 R4).
 public sealed class UiEditorApplication : Application
 {
     private readonly string? _filePath;

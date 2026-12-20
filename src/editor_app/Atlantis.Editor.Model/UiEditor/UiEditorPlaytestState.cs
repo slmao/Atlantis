@@ -18,7 +18,7 @@ public readonly record struct UiViewportPreset(string Name, float Width, float H
     public static IReadOnlyList<UiViewportPreset> BuiltIn { get; } = new[] { Hd720, Fhd1080, MobileSafe2340 };
 }
 
-// Preserves unsaved UI draft revision, selection, viewport, and history across isolated Playtest (Spec 0239 R4).
+// Preserves unsaved UI draft revision, selection, viewport, and history across isolated Playtest (Spec 0240 R4).
 public sealed record UiEditorPlaytestSnapshot(
     string? DocumentId,
     ulong DraftRevision,
