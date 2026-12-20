@@ -1,0 +1,16 @@
+{
+  "schema": "atlantis.ui_catalog/1",
+  "dataPorts": [
+    { "name": "page.active", "type": "String", "sample": "bag" }
+  ],
+  "actions": [
+    { "name": "page.bag" },
+    { "name": "page.equip" },
+    { "name": "anim.bagEnterDone" },
+    { "name": "anim.bagEnterCancelled" },
+    { "name": "anim.equipEnterDone" },
+    { "name": "anim.equipEnterCancelled" },
+    { "name": "anim.modalOpenDone" },
+    { "name": "anim.modalOpenCancelled" }
+  ]
+}

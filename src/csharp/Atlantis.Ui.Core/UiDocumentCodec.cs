@@ -105,6 +105,7 @@ public static class UiDocumentCodec
             ParseBreakpoints(rootEl, doc.Breakpoints, diagnostics);
             ParseControllers(rootEl, doc.Controllers, diagnostics);
             ParseAnimations(rootEl, doc.Animations, diagnostics);
+            ParseTransitions(rootEl, doc.Transitions, diagnostics);
             if (diagnostics.Any(d => d.Severity == UiDiagnosticSeverity.Error))
                 return new(null, diagnostics);
             return new(doc, diagnostics);
@@ -133,6 +134,7 @@ public static class UiDocumentCodec
             if (doc.Breakpoints.Count > 0) WriteBreakpoints(writer, doc.Breakpoints);
             if (doc.Controllers.Count > 0) WriteControllers(writer, doc.Controllers);
             if (doc.Animations.Count > 0) WriteAnimations(writer, doc.Animations);
+            if (doc.Transitions.Count > 0) WriteTransitions(writer, doc.Transitions);
             writer.WritePropertyName("root");
             WriteNode(writer, doc.Root);
             writer.WriteEndObject();
@@ -560,30 +562,7 @@ public static class UiDocumentCodec
         foreach (JsonProperty p in animsEl.EnumerateObject())
         {
             if (p.Value.ValueKind != JsonValueKind.Object) continue;
-            var def = new UiAnimationDefinition
-            {
-                Name = p.Name,
-                DurationSeconds = p.Value.TryGetProperty("duration", out JsonElement dEl) && dEl.ValueKind == JsonValueKind.Number ? dEl.GetSingle() : 0.25f,
-                Loop = p.Value.TryGetProperty("loop", out JsonElement lEl) && lEl.ValueKind == JsonValueKind.True,
-            };
-            if (p.Value.TryGetProperty("tracks", out JsonElement tracksEl) && tracksEl.ValueKind == JsonValueKind.Array)
-            {
-                foreach (JsonElement t in tracksEl.EnumerateArray())
-                {
-                    if (t.ValueKind != JsonValueKind.Object) continue;
-                    string tgt = t.TryGetProperty("target", out JsonElement te) && te.ValueKind == JsonValueKind.String ? (te.GetString() ?? "") : "";
-                    string propStr = t.TryGetProperty("property", out JsonElement pe) && pe.ValueKind == JsonValueKind.String ? (pe.GetString() ?? "opacity") : "opacity";
-                    Enum.TryParse<UiAnimProperty>(propStr, ignoreCase: true, out UiAnimProperty prop);
-                    string easeStr = t.TryGetProperty("easing", out JsonElement ee) && ee.ValueKind == JsonValueKind.String ? (ee.GetString() ?? "easeOutCubic") : "easeOutCubic";
-                    Enum.TryParse<UiEasingKind>(easeStr, ignoreCase: true, out UiEasingKind ease);
-                    UiPropValue from = t.TryGetProperty("from", out JsonElement fe) && UiPropValue.TryFromJson(fe, out UiPropValue? fv, out _) && fv is not null ? fv : UiPropValue.FromDouble(0);
-                    UiPropValue to = t.TryGetProperty("to", out JsonElement toe) && UiPropValue.TryFromJson(toe, out UiPropValue? tv, out _) && tv is not null ? tv : UiPropValue.FromDouble(1);
-                    float delay = t.TryGetProperty("delay", out JsonElement dl) && dl.ValueKind == JsonValueKind.Number ? dl.GetSingle() : 0f;
-                    float dur = t.TryGetProperty("duration", out JsonElement td) && td.ValueKind == JsonValueKind.Number ? td.GetSingle() : def.DurationSeconds;
-                    def.Tracks.Add(new UiTweenTrack { Target = tgt, Property = prop, From = from, To = to, Easing = ease, DelaySeconds = delay, DurationSeconds = dur });
-                }
-            }
-            target[p.Name] = def;
+            target[p.Name] = UiAnimationDefinition.ParseJson(p.Name, p.Value, diagnostics);
         }
     }
 
@@ -593,28 +572,26 @@ public static class UiDocumentCodec
         writer.WriteStartObject();
         foreach (var kv in animations.OrderBy(static k => k.Key, StringComparer.Ordinal))
         {
-            UiAnimationDefinition a = kv.Value;
             writer.WritePropertyName(kv.Key);
-            writer.WriteStartObject();
-            writer.WritePropertyName("duration"); UiPropValue.WriteCanonicalNumber(writer, a.DurationSeconds);
-            if (a.Loop) writer.WriteBoolean("loop", true);
-            writer.WritePropertyName("tracks");
-            writer.WriteStartArray();
-            foreach (UiTweenTrack tr in a.Tracks)
-            {
-                writer.WriteStartObject();
-                writer.WriteString("target", tr.Target);
-                writer.WriteString("property", char.ToLowerInvariant(tr.Property.ToString()[0]) + tr.Property.ToString().Substring(1));
-                writer.WritePropertyName("from"); tr.From.WriteJson(writer);
-                writer.WritePropertyName("to"); tr.To.WriteJson(writer);
-                writer.WriteString("easing", char.ToLowerInvariant(tr.Easing.ToString()[0]) + tr.Easing.ToString().Substring(1));
-                if (tr.DelaySeconds > 0f) { writer.WritePropertyName("delay"); UiPropValue.WriteCanonicalNumber(writer, tr.DelaySeconds); }
-                if (MathF.Abs(tr.DurationSeconds - a.DurationSeconds) > 1e-4f) { writer.WritePropertyName("duration"); UiPropValue.WriteCanonicalNumber(writer, tr.DurationSeconds); }
-                writer.WriteEndObject();
-            }
-            writer.WriteEndArray();
-            writer.WriteEndObject();
+            kv.Value.WriteJson(writer);
         }
         writer.WriteEndObject();
+    }
+
+    private static void ParseTransitions(JsonElement rootEl, List<UiTransitionDefinition> target, List<UiDiagnostic> diagnostics)
+    {
+        if (!rootEl.TryGetProperty("transitions", out JsonElement trEl) || trEl.ValueKind != JsonValueKind.Array) return;
+        foreach (JsonElement item in trEl.EnumerateArray())
+            if (item.ValueKind == JsonValueKind.Object)
+                target.Add(UiTransitionDefinition.ParseJson(item, diagnostics));
+    }
+
+    private static void WriteTransitions(Utf8JsonWriter writer, List<UiTransitionDefinition> transitions)
+    {
+        writer.WritePropertyName("transitions");
+        writer.WriteStartArray();
+        foreach (UiTransitionDefinition tr in transitions.OrderBy(static t => t.Name, StringComparer.Ordinal))
+            tr.WriteJson(writer);
+        writer.WriteEndArray();
     }
 }

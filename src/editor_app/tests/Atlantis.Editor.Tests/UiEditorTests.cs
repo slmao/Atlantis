@@ -7,6 +7,7 @@ using Atlantis.Editor.Model;
 using Atlantis.Editor.Model.UiEditor;
 using Atlantis.Ui.Authoring;
 using Atlantis.Ui.Core;
+using Atlantis.Ui.Core.Animations;
 using Atlantis.Ui.Core.Layout;
 using Atlantis.Ui.Core.Runtime;
 
@@ -723,6 +724,62 @@ public static partial class Program
                 using var reopenM84 = new UiEditorWorkspaceModel();
                 Check(reopenM84.OpenFile(m84DocPath, out _) && reopenM84.Save().Ok, "ui-0260(M8.4): reopen & re-save succeeds");
                 Check(savedBytes.AsSpan().SequenceEqual(File.ReadAllBytes(m84DocPath)), "ui-0260(M8.4): M8.4 overlay document round-trips byte-identically");
+            }
+
+            // Spec 0262 (UI-M8.5): Editor Timeline scrubbing parity (start/mid/end vs runtime), undoable SetAnimation/SetTransition & T01 round-trip.
+            {
+                string srcM85 = Path.Combine(repo, "tests", "csharp", "Atlantis.Ui.Tests", "Fixtures", "m85_transitions");
+                string m85Dir = Path.Combine(tempDir, "m85_editor_proj");
+                Directory.CreateDirectory(m85Dir);
+                File.Copy(Path.Combine(srcM85, "ui_catalog.json"), Path.Combine(m85Dir, "ui_catalog.json"));
+                string m85DocPath = Path.Combine(m85Dir, "transitions_timeline_m85.ui.json");
+                File.Copy(Path.Combine(srcM85, "transitions_timeline_m85.ui.json"), m85DocPath);
+
+                using var m85Ws = new UiEditorWorkspaceModel();
+                Check(m85Ws.OpenFile(m85DocPath, out _), "ui-0262(M8.5): Editor opens M8.5 transitions screen cleanly");
+
+                using var liveRt = new UiInstance(m85Ws.Document!, catalog: m85Ws.ProjectCatalog);
+                liveRt.AttachViewport(m85Ws.ViewportPreset.Width, m85Ws.ViewportPreset.Height, m85Ws.ViewportPreset.SafeArea);
+                liveRt.UpdateLayout();
+
+                // Verify exact start (0s), midpoint (0.2s), and end (0.4s) scrub parity vs live runtime!
+                UiRuntimeNode edBag = m85Ws.PreviewInstance!.FindNode("bagPanel")!;
+                UiRuntimeNode rtBag = liveRt.FindNode("bagPanel")!;
+
+                Check(m85Ws.ScrubAnimation("bagEnter", 0f) && liveRt.PlayAnimation("bagEnter"), "ui-0262(M8.5): start scrub & play");
+                Check(MathF.Abs((edBag.AnimOpacity ?? -1f) - (rtBag.AnimOpacity ?? -2f)) < 1e-3f &&
+                      MathF.Abs(edBag.AnimOffsetY - rtBag.AnimOffsetY) < 1e-3f,
+                    "ui-0262(M8.5): Editor preview and runtime match at start (t=0)");
+
+                Check(m85Ws.ScrubAnimation("bagEnter", 0.2f) && liveRt.AdvanceAnimations(0.2f), "ui-0262(M8.5): midpoint scrub & advance");
+                Check(MathF.Abs((edBag.AnimOpacity ?? -1f) - (rtBag.AnimOpacity ?? -2f)) < 1e-3f &&
+                      MathF.Abs(edBag.AnimScale - rtBag.AnimScale) < 1e-3f,
+                    "ui-0262(M8.5): Editor preview and runtime match at midpoint (t=0.2s)");
+
+                Check(m85Ws.ScrubAnimation("bagEnter", 0.4f) && liveRt.AdvanceAnimations(0.2f), "ui-0262(M8.5): end scrub & advance");
+                Check(MathF.Abs((edBag.AnimOpacity ?? -1f) - (rtBag.AnimOpacity ?? -2f)) < 1e-3f &&
+                      MathF.Abs(edBag.AnimOffsetY - rtBag.AnimOffsetY) < 1e-3f,
+                    "ui-0262(M8.5): Editor preview and runtime match at end (t=0.4s)");
+
+                m85Ws.StopPreviewAnimation();
+                Check(edBag.AnimOpacity is null && edBag.AnimOffsetY == 0f, "ui-0262(M8.5): StopPreviewAnimation resets preview cleanly");
+
+                // Designer edits animation track & adds transition via undoable authoring transactions!
+                UiAnimationDefinition edited = m85Ws.Document!.Animations["bagEnter"].DeepClone();
+                edited.Tracks[0].Keyframes[1].Value = UiPropValue.FromDouble(0.7);
+                Check(m85Ws.SetAnimation(edited).Ok &&
+                      Math.Abs(m85Ws.Document!.Animations["bagEnter"].Tracks[0].Keyframes[1].Value.AsDouble() - 0.7) < 1e-4,
+                    "ui-0262(M8.5): Editor SetAnimation commits undoable track edit");
+                Check(m85Ws.Undo(out _) &&
+                      Math.Abs(m85Ws.Document!.Animations["bagEnter"].Tracks[0].Keyframes[1].Value.AsDouble() - 0.85) < 1e-4,
+                    "ui-0262(M8.5): Editor Undo restores prior keyframe value cleanly");
+
+                // Save -> reopen round-trip (T01).
+                Check(m85Ws.Save().Ok, "ui-0262(M8.5): save transitions_timeline_m85 succeeds");
+                byte[] m85Saved = File.ReadAllBytes(m85DocPath);
+                using var reopenM85 = new UiEditorWorkspaceModel();
+                Check(reopenM85.OpenFile(m85DocPath, out _) && reopenM85.Save().Ok, "ui-0262(M8.5): reopen & re-save succeeds");
+                Check(m85Saved.AsSpan().SequenceEqual(File.ReadAllBytes(m85DocPath)), "ui-0262(M8.5): M8.5 document round-trips byte-identically");
             }
         }
         finally

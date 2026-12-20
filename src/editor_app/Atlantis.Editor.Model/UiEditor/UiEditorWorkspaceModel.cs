@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Atlantis.Ui.Authoring;
 using Atlantis.Ui.Core;
+using Atlantis.Ui.Core.Animations;
 using Atlantis.Ui.Core.Bindings;
 using Atlantis.Ui.Core.Components;
 using Atlantis.Ui.Core.Controllers;
@@ -131,6 +132,9 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     public IReadOnlyList<UiDiagnostic> Diagnostics => _diagnostics;
     public IReadOnlyDictionary<string, string> MockData => _mockData;
     public IReadOnlyList<UiPreviewActionEntry> PreviewActions => _previewActions;
+    public string? ActivePreviewAnimation { get; private set; }
+    public float PreviewAnimationTime { get; private set; }
+    public float PreviewAnimationDuration { get; private set; }
 
     // Test hook allowing deterministic simulation of a failing preview evaluation while retaining LastGoodBatches.
     public Func<UiDocument, string?>? PreviewValidatorOverride { get; set; }
@@ -1004,6 +1008,69 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
 
     public UiCommitReceipt RemoveControllerOperation(string controllerName) =>
         CommitOperations(new[] { new UiOperation { Op = UiOpKind.RemoveController, ControllerName = controllerName } }, $"Remove controller {controllerName}");
+
+    // Adds or updates a keyframe animation timeline via an undoable single-writer transaction (Spec 0262 R3).
+    public UiCommitReceipt SetAnimation(UiAnimationDefinition animation) =>
+        CommitOperations(new[] { new UiOperation { Op = UiOpKind.SetAnimation, Animation = animation.DeepClone() } }, $"Animation {animation.Name}");
+
+    public UiCommitReceipt RemoveAnimation(string animationName) =>
+        CommitOperations(new[] { new UiOperation { Op = UiOpKind.RemoveAnimation, AnimationName = animationName } }, $"Remove animation {animationName}");
+
+    public UiCommitReceipt SetTransition(UiTransitionDefinition transition) =>
+        CommitOperations(new[] { new UiOperation { Op = UiOpKind.SetTransition, Transition = transition.DeepClone() } }, $"Transition {transition.Name}");
+
+    public UiCommitReceipt RemoveTransition(string transitionName) =>
+        CommitOperations(new[] { new UiOperation { Op = UiOpKind.RemoveTransition, TransitionName = transitionName } }, $"Remove transition {transitionName}");
+
+    // Scrubs preview to exact animation timestamp using Core UiInstance.SampleAnimation for start/mid/end parity (Spec 0262 R4).
+    public bool ScrubAnimation(string animationName, float timeSeconds)
+    {
+        if (_previewInstance is null || !_previewInstance.TryGetAnimationDuration(animationName, out float dur)) return false;
+        float clamped = Math.Clamp(timeSeconds, 0f, dur);
+        if (!_previewInstance.SampleAnimation(animationName, clamped)) return false;
+        ActivePreviewAnimation = animationName;
+        PreviewAnimationTime = clamped;
+        PreviewAnimationDuration = dur;
+        RebuildPreviewBatchesOnly();
+        NotifyChanged();
+        return true;
+    }
+
+    public bool PlayPreviewAnimation(string animationName)
+    {
+        if (_previewInstance is null || !_previewInstance.TryGetAnimationDuration(animationName, out float dur)) return false;
+        if (!_previewInstance.PlayAnimation(animationName)) return false;
+        ActivePreviewAnimation = animationName;
+        PreviewAnimationTime = 0f;
+        PreviewAnimationDuration = dur;
+        RebuildPreviewBatchesOnly();
+        NotifyChanged();
+        return true;
+    }
+
+    public bool AdvancePreviewAnimation(float dtSeconds)
+    {
+        if (_previewInstance is null || dtSeconds <= 0f) return false;
+        bool changed = _previewInstance.AdvanceAnimations(dtSeconds);
+        if (changed)
+        {
+            PreviewAnimationTime = Math.Clamp(PreviewAnimationTime + dtSeconds, 0f, MathF.Max(PreviewAnimationDuration, 0.0001f));
+            RebuildPreviewBatchesOnly();
+            NotifyChanged();
+        }
+        return changed;
+    }
+
+    public void StopPreviewAnimation()
+    {
+        if (_previewInstance is null) return;
+        _previewInstance.StopAllAnimations();
+        ActivePreviewAnimation = null;
+        PreviewAnimationTime = 0f;
+        PreviewAnimationDuration = 0f;
+        RebuildPreviewBatchesOnly();
+        NotifyChanged();
+    }
 
     public UiUpgradeReport PreviewComponentUpgrade(string instanceNodeId, string targetSpecifier, string? expectedDigest = null) =>
         _documentId is null

@@ -7190,6 +7190,30 @@ internal static class Program
                     context.Ui.Submit(fM84);
                 }
 
+                // Spec 0262 (UI-M8.5): render multi-keyframe eased animation mid-flight on real Vulkan (VVL=0).
+                var m85Doc = Atlantis.Ui.Core.UiDocumentCodec.Parse("""
+                {
+                  "schema":"atlantis.ui/1","id":"live-m85",
+                  "canvas":{"reference":[1280,720],"fit":"contain","respectSafeArea":false},
+                  "animations":{"popIn":{"duration":0.4,"tracks":[
+                    {"target":"card","property":"opacity","easing":"easeOutQuad","keyframes":[{"time":0,"value":0},{"time":0.2,"value":0.85},{"time":0.4,"value":1}]},
+                    {"target":"card","property":"scale","easing":"easeOutBack","keyframes":[{"time":0,"value":0.85},{"time":0.2,"value":1.04},{"time":0.4,"value":1}]}
+                  ]}},
+                  "root":{"id":"root","type":"Panel","props":{"anchor":"stretch","backgroundColor":[0.06,0.07,0.10,1]},"children":[
+                    {"id":"card","type":"Window","props":{"anchor":"center","size":[420,220],"title":"Animated Card","open":true}}
+                  ]}
+                }
+                """).Document!;
+                using (var m85Ui = new Atlantis.Ui.Core.Runtime.UiInstance(m85Doc))
+                {
+                    m85Ui.AttachViewport(context.Ui.ViewportWidth, context.Ui.ViewportHeight, context.Ui.SafeArea);
+                    m85Ui.UpdateLayout();
+                    Assert(m85Ui.PlayAnimation("popIn") && m85Ui.AdvanceAnimations(0.2f), "M8.5 live animation must advance to midpoint");
+                    var fM85 = m85Ui.BuildBatches();
+                    Assert(fM85.VertexCount > 0, "M8.5 live Vulkan multi-keyframe frame must emit vertices");
+                    context.Ui.Submit(fM85);
+                }
+
                 context.Ui.Clear();
                 context.Ui.SetSafeAreaOverride(null);
                 Completed = true;
@@ -7482,6 +7506,32 @@ internal static class Program
                 Atlantis.Ui.Core.Runtime.UiBatchBuilder.Build(m84Inst.Root, m84Inst.ViewportTransform, Atlantis.Ui.Core.Runtime.NullUiTextureResolver.Instance, m84Frame);
             long m84Alloc = GC.GetAllocatedBytesForCurrentThread() - beforeM84;
             Assert(m84Alloc == 0, $"Spec 0260 M8.4: 1000 forced batch rebuilds on item_detail_modal_m84.ui.json allocated {m84Alloc} B (expected 0 B).");
+        }
+
+        // 9. Spec 0262 (UI-M8.5): steady-state 0 B/frame AdvanceAnimations + BuildBatches on multi-keyframe looping timeline.
+        string m85Dir = Path.Combine(repo, "tests", "csharp", "Atlantis.Ui.Tests", "Fixtures", "m85_transitions");
+        if (Directory.Exists(m85Dir))
+        {
+            var (m85Cat, _) = Atlantis.Ui.Core.Bindings.UiProjectCatalog.LoadFromDirectory(m85Dir);
+            var m85Doc = Atlantis.Ui.Core.UiDocumentCodec.Parse(File.ReadAllText(Path.Combine(m85Dir, "transitions_timeline_m85.ui.json"))).Document!;
+            using var m85Inst = new Atlantis.Ui.Core.Runtime.UiInstance(m85Doc, catalog: m85Cat);
+            m85Inst.AttachViewport(1280, 720);
+            m85Inst.UpdateLayout();
+            Assert(m85Inst.PlayAnimation("pulseLoop"), "Spec 0262 M8.5: pulseLoop must start");
+            var m85Frame = new Atlantis.Ui.Core.Runtime.UiBatchFrame();
+            for (int w = 0; w < 120; ++w)
+            {
+                m85Inst.AdvanceAnimations(1f / 60f);
+                Atlantis.Ui.Core.Runtime.UiBatchBuilder.Build(m85Inst.Root, m85Inst.ViewportTransform, Atlantis.Ui.Core.Runtime.NullUiTextureResolver.Instance, m85Frame);
+            }
+            long beforeM85 = GC.GetAllocatedBytesForCurrentThread();
+            for (int rep = 0; rep < 600; ++rep)
+            {
+                m85Inst.AdvanceAnimations(1f / 60f);
+                Atlantis.Ui.Core.Runtime.UiBatchBuilder.Build(m85Inst.Root, m85Inst.ViewportTransform, Atlantis.Ui.Core.Runtime.NullUiTextureResolver.Instance, m85Frame);
+            }
+            long m85Alloc = GC.GetAllocatedBytesForCurrentThread() - beforeM85;
+            Assert(m85Alloc == 0, $"Spec 0262 M8.5: 600 frames of multi-keyframe AdvanceAnimations + BuildBatches allocated {m85Alloc} B (expected 0 B).");
         }
 
         Console.WriteLine("Atlantis.Engine.Tests [ui-m7-runtime]: PASS");

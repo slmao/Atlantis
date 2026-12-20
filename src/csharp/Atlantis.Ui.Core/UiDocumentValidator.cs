@@ -36,8 +36,9 @@ public static class UiDocumentValidator
                 ValidateComponentTemplateConstraints(def, widgets, diags);
         }
 
-        // 3. Validate bindings/events, controllers, and static layout conflicts on authoring nodes.
+        // 3. Validate bindings/events, controllers, animations/transitions, and static layout conflicts on authoring nodes.
         ValidateControllers(document.Controllers, document.Root, diags);
+        ValidateAnimationsAndTransitions(document, projectCatalog, effectivePorts, diags);
         ValidateAuthoringBindingsRecursive(document.Root, null, null, document, widgets, projectCatalog, effectivePorts, diags);
 
         // 4. Expand components & themes and validate expanded part targets, bindings, events, and parent layout constraints.
@@ -202,6 +203,91 @@ public static class UiDocumentValidator
                 }
             }
         }
+    }
+
+    // Validates M8.5 keyframe timeline tracks, value types, action callbacks, and transition bindings (Spec 0262 R1).
+    private static void ValidateAnimationsAndTransitions(
+        UiDocument document, UiProjectCatalog? projectCatalog, UiPortCatalog? ports, List<UiDiagnostic> diags)
+    {
+        foreach (var kv in document.Animations)
+        {
+            Animations.UiAnimationDefinition anim = kv.Value;
+            string name = string.IsNullOrEmpty(anim.Name) ? kv.Key : anim.Name;
+            if (anim.DurationSeconds <= 0f)
+                diags.Add(UiDiagnostic.Error(UiErrorCode.PropertyOutOfRange, $"Animation '{name}' duration must be > 0.", property: name));
+            if (anim.Tracks.Count == 0)
+                diags.Add(UiDiagnostic.Warning(UiErrorCode.InvalidDocument, $"Animation '{name}' has no tracks.", property: name));
+            if (ports is not null)
+            {
+                if (!string.IsNullOrEmpty(anim.OnCompleteAction) && !ports.ActionPorts.ContainsKey(anim.OnCompleteAction))
+                    diags.Add(UiDiagnostic.Error(UiErrorCode.UnknownPort, $"Animation '{name}' onComplete action '{anim.OnCompleteAction}' is not declared.", property: "onComplete"));
+                if (!string.IsNullOrEmpty(anim.OnCancelAction) && !ports.ActionPorts.ContainsKey(anim.OnCancelAction))
+                    diags.Add(UiDiagnostic.Error(UiErrorCode.UnknownPort, $"Animation '{name}' onCancel action '{anim.OnCancelAction}' is not declared.", property: "onCancel"));
+            }
+
+            foreach (var tr in anim.Tracks)
+            {
+                if (string.IsNullOrWhiteSpace(tr.Target) ||
+                    (document.Root.FindNode(tr.Target) is null &&
+                     !(projectCatalog is not null && UiComponentResolver.TryResolveExpandedPart(document, projectCatalog.Components, tr.Target, out _))))
+                {
+                    diags.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Animation '{name}' track target '{tr.Target}' was not found.", nodeId: tr.Target, property: name));
+                }
+
+                bool expectsVec4 = tr.Property == Animations.UiAnimProperty.Color;
+                if (tr.Keyframes.Count == 1)
+                {
+                    diags.Add(UiDiagnostic.Error(UiErrorCode.PropertyOutOfRange, $"Animation '{name}' track on '{tr.Target}' keyframes must have at least 2 entries.", nodeId: tr.Target, property: "keyframes"));
+                }
+                else if (tr.Keyframes.Count >= 2)
+                {
+                    float prevT = -1f;
+                    for (int k = 0; k < tr.Keyframes.Count; ++k)
+                    {
+                        var kf = tr.Keyframes[k];
+                        if (kf.TimeSeconds < 0f)
+                            diags.Add(UiDiagnostic.Error(UiErrorCode.PropertyOutOfRange, $"Animation '{name}' keyframe time {kf.TimeSeconds} must be >= 0.", nodeId: tr.Target, property: "keyframes"));
+                        if (prevT >= 0f && kf.TimeSeconds < prevT)
+                            diags.Add(UiDiagnostic.Error(UiErrorCode.PropertyOutOfRange, $"Animation '{name}' keyframe times must be monotonic non-decreasing.", nodeId: tr.Target, property: "keyframes"));
+                        prevT = kf.TimeSeconds;
+                        ValidateAnimValueKind(name, tr.Target, expectsVec4, kf.Value, diags);
+                    }
+                }
+                else
+                {
+                    if (tr.DelaySeconds < 0f || tr.DurationSeconds <= 0f)
+                        diags.Add(UiDiagnostic.Error(UiErrorCode.PropertyOutOfRange, $"Animation '{name}' track delay must be >= 0 and duration > 0.", nodeId: tr.Target, property: name));
+                    ValidateAnimValueKind(name, tr.Target, expectsVec4, tr.From, diags);
+                    ValidateAnimValueKind(name, tr.Target, expectsVec4, tr.To, diags);
+                }
+            }
+        }
+
+        var seenTrans = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var tr in document.Transitions)
+        {
+            if (string.IsNullOrWhiteSpace(tr.Name))
+                diags.Add(UiDiagnostic.Error(UiErrorCode.InvalidDocument, "Transition name must be non-empty.", property: "transitions"));
+            else if (!seenTrans.Add(tr.Name))
+                diags.Add(UiDiagnostic.Error(UiErrorCode.DuplicateNodeId, $"Duplicate transition '{tr.Name}'.", property: tr.Name));
+
+            if (tr.Trigger is not ("controller" or "overlay" or "manual"))
+                diags.Add(UiDiagnostic.Error(UiErrorCode.PropertyOutOfRange, $"Transition '{tr.Name}' trigger '{tr.Trigger}' must be controller, overlay, or manual.", property: "trigger"));
+            if (string.IsNullOrWhiteSpace(tr.Animation) || !document.Animations.ContainsKey(tr.Animation))
+                diags.Add(UiDiagnostic.Error(UiErrorCode.PropertyOutOfRange, $"Transition '{tr.Name}' references unknown animation '{tr.Animation}'.", property: "animation"));
+
+            if (tr.Trigger == "controller" && !document.Controllers.Any(c => string.Equals(c.Name, tr.Source, StringComparison.Ordinal)))
+                diags.Add(UiDiagnostic.Warning(UiErrorCode.UnknownProperty, $"Transition '{tr.Name}' references controller '{tr.Source}' not declared on document.", property: "source"));
+            else if (tr.Trigger == "overlay" && document.Root.FindNode(tr.Source) is null)
+                diags.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Transition '{tr.Name}' references overlay node '{tr.Source}' not found in document.", nodeId: tr.Source, property: "source"));
+        }
+    }
+
+    private static void ValidateAnimValueKind(string animName, string target, bool expectsVec4, UiPropValue val, List<UiDiagnostic> diags)
+    {
+        bool ok = expectsVec4 ? val.Kind == UiPropKind.Vec4 : val.Kind is UiPropKind.Double or UiPropKind.Int;
+        if (!ok)
+            diags.Add(UiDiagnostic.Error(UiErrorCode.InvalidPropertyType, $"Animation '{animName}' value on '{target}' expects {(expectsVec4 ? "Vec4" : "number")}, got {val.Kind}.", nodeId: target, property: animName));
     }
 
     private static void ValidateExpandedTreeRecursive(

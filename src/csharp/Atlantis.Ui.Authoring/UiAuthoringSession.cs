@@ -5,6 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using Atlantis.Ui.Core;
+using Atlantis.Ui.Core.Animations;
 using Atlantis.Ui.Core.Components;
 using Atlantis.Ui.Core.Controllers;
 
@@ -931,6 +932,109 @@ public sealed class UiAuthoringSession
                     diff.Add(new("removeController", cName, "removed"));
                     resolvedForward.Add(op with { ControllerName = cName });
                     inverse.Add(new UiOperation { Op = UiOpKind.SetController, Controller = prevCtrl });
+                    break;
+                }
+
+                case UiOpKind.SetAnimation:
+                {
+                    if (op.Animation is null || string.IsNullOrWhiteSpace(op.Animation.Name))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.InvalidDocument, "SetAnimation requires a named animation definition.", currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && !UiEditScope.AllowsStructure(callerScope, ceilingScope))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"SetAnimation '{op.Animation.Name}' is outside allowed scope.", property: op.Animation.Name, currentRevision: state.Revision)); break; }
+
+                    UiAnimationDefinition nextAnim = op.Animation.DeepClone();
+                    bool blocked = false;
+                    for (int ti = 0; ti < nextAnim.Tracks.Count; ++ti)
+                    {
+                        nextAnim.Tracks[ti].Target = ResolveId(nextAnim.Tracks[ti].Target);
+                        string tgt = nextAnim.Tracks[ti].Target;
+                        if (!isUndoOrRedo && !string.IsNullOrEmpty(tgt))
+                        {
+                            if (!UiEditScope.IsNodeAllowed(draft, tgt, callerScope, ceilingScope))
+                            { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Animation track target '{tgt}' is outside allowed scope.", nodeId: tgt, property: nextAnim.Name, currentRevision: state.Revision)); blocked = true; break; }
+                            if (locks.IsLockedForProperty(draft, tgt, "opacity", out string? lOwner))
+                            { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Animation track target '{tgt}' is locked by '{lOwner}'.", nodeId: tgt, property: nextAnim.Name, currentRevision: state.Revision)); blocked = true; break; }
+                        }
+                    }
+                    if (blocked) break;
+
+                    UiAnimationDefinition? prevAnim = draft.Animations.TryGetValue(nextAnim.Name, out UiAnimationDefinition? exAnim) ? exAnim.DeepClone() : null;
+                    draft.Animations[nextAnim.Name] = nextAnim;
+
+                    touched.Add(new(draft.Root.Id, null, "animation", nextAnim.Name));
+                    diff.Add(new("setAnimation", nextAnim.Name, $"{nextAnim.Tracks.Count} track(s), {nextAnim.EffectiveDurationSeconds:0.###}s"));
+                    resolvedForward.Add(op with { Animation = nextAnim.DeepClone() });
+                    inverse.Add(prevAnim is not null
+                        ? new UiOperation { Op = UiOpKind.SetAnimation, Animation = prevAnim }
+                        : new UiOperation { Op = UiOpKind.RemoveAnimation, AnimationName = nextAnim.Name });
+                    break;
+                }
+
+                case UiOpKind.RemoveAnimation:
+                {
+                    string aName = op.AnimationName ?? op.Target ?? string.Empty;
+                    if (string.IsNullOrWhiteSpace(aName))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.InvalidDocument, "RemoveAnimation requires 'animationName'.", currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && !UiEditScope.AllowsStructure(callerScope, ceilingScope))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"RemoveAnimation '{aName}' is outside allowed scope.", property: aName, currentRevision: state.Revision)); break; }
+                    if (!draft.Animations.TryGetValue(aName, out UiAnimationDefinition? prevAnim))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Animation '{aName}' not found.", property: aName, currentRevision: state.Revision)); break; }
+
+                    UiAnimationDefinition snapshot = prevAnim.DeepClone();
+                    draft.Animations.Remove(aName);
+                    touched.Add(new(draft.Root.Id, null, "animation", aName));
+                    diff.Add(new("removeAnimation", aName, "removed"));
+                    resolvedForward.Add(op with { AnimationName = aName });
+                    inverse.Add(new UiOperation { Op = UiOpKind.SetAnimation, Animation = snapshot });
+                    break;
+                }
+
+                case UiOpKind.SetTransition:
+                {
+                    if (op.Transition is null || string.IsNullOrWhiteSpace(op.Transition.Name))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.InvalidDocument, "SetTransition requires a named transition definition.", currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && !UiEditScope.AllowsStructure(callerScope, ceilingScope))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"SetTransition '{op.Transition.Name}' is outside allowed scope.", property: op.Transition.Name, currentRevision: state.Revision)); break; }
+
+                    UiTransitionDefinition nextTr = op.Transition.DeepClone();
+                    if (string.Equals(nextTr.Trigger, "overlay", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(nextTr.Source))
+                    {
+                        nextTr.Source = ResolveId(nextTr.Source);
+                        if (!isUndoOrRedo && !UiEditScope.IsNodeAllowed(draft, nextTr.Source, callerScope, ceilingScope))
+                        { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Transition overlay source '{nextTr.Source}' is outside allowed scope.", nodeId: nextTr.Source, property: nextTr.Name, currentRevision: state.Revision)); break; }
+                    }
+
+                    int existingIdx = draft.Transitions.FindIndex(t => string.Equals(t.Name, nextTr.Name, StringComparison.Ordinal));
+                    UiTransitionDefinition? prevTr = existingIdx >= 0 ? draft.Transitions[existingIdx].DeepClone() : null;
+                    if (existingIdx >= 0) draft.Transitions[existingIdx] = nextTr;
+                    else draft.Transitions.Add(nextTr);
+
+                    touched.Add(new(draft.Root.Id, null, "transition", nextTr.Name));
+                    diff.Add(new("setTransition", nextTr.Name, $"{nextTr.Trigger}:{nextTr.Source}->{nextTr.ToState} ({nextTr.Animation})"));
+                    resolvedForward.Add(op with { Transition = nextTr.DeepClone() });
+                    inverse.Add(prevTr is not null
+                        ? new UiOperation { Op = UiOpKind.SetTransition, Transition = prevTr }
+                        : new UiOperation { Op = UiOpKind.RemoveTransition, TransitionName = nextTr.Name });
+                    break;
+                }
+
+                case UiOpKind.RemoveTransition:
+                {
+                    string tName = op.TransitionName ?? op.Target ?? string.Empty;
+                    if (string.IsNullOrWhiteSpace(tName))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.InvalidDocument, "RemoveTransition requires 'transitionName'.", currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && !UiEditScope.AllowsStructure(callerScope, ceilingScope))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"RemoveTransition '{tName}' is outside allowed scope.", property: tName, currentRevision: state.Revision)); break; }
+                    int idx = draft.Transitions.FindIndex(t => string.Equals(t.Name, tName, StringComparison.Ordinal));
+                    if (idx < 0)
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Transition '{tName}' not found.", property: tName, currentRevision: state.Revision)); break; }
+
+                    UiTransitionDefinition prevTr = draft.Transitions[idx].DeepClone();
+                    draft.Transitions.RemoveAt(idx);
+                    touched.Add(new(draft.Root.Id, null, "transition", tName));
+                    diff.Add(new("removeTransition", tName, "removed"));
+                    resolvedForward.Add(op with { TransitionName = tName });
+                    inverse.Add(new UiOperation { Op = UiOpKind.SetTransition, Transition = prevTr });
                     break;
                 }
             }
