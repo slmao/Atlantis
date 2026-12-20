@@ -46,11 +46,21 @@ float3 evaluatePbrDiffuseIblWeight(float3 specularAlbedo, float metallic) {
     return max(float3(1.0, 1.0, 1.0) - specularAlbedo, float3(0.0, 0.0, 0.0)) * (1.0 - metallic);
 }
 
+// Frostbite/HDRP NdotV-aware specular dominant direction (ADR 0277 D3).
 float3 evaluatePbrSpecularDominantDirection(float3 normal, float3 view, float roughness) {
     float3 reflection = reflect(-view, normal);
-    float smoothness = 1.0 - roughness;
-    float lerpFactor = smoothness * (sqrt(max(smoothness, 0.0)) + roughness);
+    float ndotv = clamp(dot(normal, view), 0.0, 1.0);
+    float r2 = roughness * roughness;
+    float a = 1.0 - r2;
+    float s = sqrt(max(a, 0.0));
+    float lerpFactor = (s + r2) * clamp(a * a + a * ndotv * ndotv, 0.0, 1.0);
     return normalize(lerp(normal, reflection, lerpFactor));
+}
+
+// Exact inverse of .aenv v3 MipmapLevelToPerceptualRoughness (ADR 0277 D2/D3).
+float evaluatePbrEnvironmentMipLevel(float roughness, float maxMipLevel) {
+    float r = clamp(roughness, 0.0, 1.0);
+    return r * (1.7 - 0.7 * r) * maxMipLevel;
 }
 
 float evaluatePbrSpecularOcclusion(float normalDotView, float aoVisibility, float roughness) {
@@ -87,11 +97,15 @@ PbrDirectTerms evaluatePbrDirectSplit(PbrSurface surface, float3 view, float3 li
     float ggxV = normalDotLight * sqrt(normalDotView * normalDotView * (1.0 - a2) + a2);
     float ggxL = normalDotView * sqrt(normalDotLight * normalDotLight * (1.0 - a2) + a2);
     float visibility = 0.5 / max(ggxV + ggxL, kMinDot);
-    float3 fresnel = f0 + (float3(1.0, 1.0, 1.0) - f0) * pow(1.0 - viewDotHalfway, 5.0);
+    float3 fresnel = f0 + (float3(1.0, 1.0, 1.0) - f0) * pow(clamp(1.0 - viewDotHalfway, 0.0, 1.0), 5.0);
     float3 specular = distribution * visibility * fresnel * specularEnergyCompensation;
-    float3 diffuseWeight = (float3(1.0, 1.0, 1.0) - fresnel) * (1.0 - surface.metallic);
+    // Energy-normalized Burley DisneyDiffuse (1 / 1.03571); diffuseColor already carries (1 - metallic) (ADR 0277 D1).
+    float lightDotView = dot(light, view);
+    float fd90 = 0.5 + surface.roughness * (1.0 + lightDotView);
+    float lightScatter = 1.0 + (fd90 - 1.0) * pow(clamp(1.0 - normalDotLight, 0.0, 1.0), 5.0);
+    float viewScatter = 1.0 + (fd90 - 1.0) * pow(clamp(1.0 - normalDotView, 0.0, 1.0), 5.0);
     PbrDirectTerms terms;
-    terms.diffuse = diffuseWeight * diffuseColor / kPi;
+    terms.diffuse = diffuseColor * ((lightScatter * viewScatter) / (1.03571 * kPi));
     terms.specular = specular;
     return terms;
 }

@@ -238,7 +238,7 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     float3 irradiance = max(evaluateIrradianceSH(N), float3(0.0, 0.0, 0.0));
     float3 diffuseIbl = kD * baseColor * irradiance / kPi;
     float3 R = reflect(-V, N);
-    float lod = roughness * (kSpecularMipCount - 1.0);
+    float lod = roughness * (1.7 - 0.7 * roughness) * (kSpecularMipCount - 1.0);
     float3 prefiltered = environmentSampler.SampleLevel(R, lod).rgb;
     float2 dfg = dfgLutSampler.Sample(float2(NdotV, roughness)).rg;
     float3 specularIbl = prefiltered * (F0 * dfg.x + dfg.y);
@@ -247,7 +247,8 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     // Sheen layer -- uses the SAME normal-mapped N/R as the base layer
     // (this file's own top comment).
     float sheenRoughnessClamped = clamp(pushConstants.sheenRoughness, 0.0, 1.0);
-    float sheenLod = sheenRoughnessClamped * (kSpecularMipCount - 1.0);
+    float sheenLod =
+        sheenRoughnessClamped * (1.7 - 0.7 * sheenRoughnessClamped) * (kSpecularMipCount - 1.0);
     float3 sheenPrefiltered = environmentSampler.SampleLevel(R, sheenLod).rgb;
     float sheenGrazing = pow(1.0 - NdotV, 5.0);
     float3 sheenLayer = pushConstants.sheenColor * sheenPrefiltered * sheenGrazing;

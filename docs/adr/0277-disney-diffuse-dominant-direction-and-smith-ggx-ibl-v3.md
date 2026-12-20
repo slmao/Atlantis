@@ -1,8 +1,9 @@
 # ADR 0277: Burley Disney Diffuse, `N·V`-Aware Dominant Direction, and `.aenv` v3 Smith-Joint GGX Prefiltering
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
-- **Deciders:** Pending joint human review
+- **Deciders:** slmao
+- **Acceptance:** Accepted in PR #644 (`003aee68`)
 - **Related Spec:** [Spec 0236](../specs/0236-disney-diffuse-and-smith-ggx-ibl-v3.md)
 - **Amends:** [ADR 0253](0253-unified-correlated-ggx-brdf-dfg-and-specular-ao.md) Decisions D1, D2, and D3 (direct diffuse BRDF, `.aenv` specular cubemap prefiltering & schema `2 → 3`, specular dominant direction, and specular mip curve; DFG integration, multi-scatter compensation, `kD` diffuse IBL energy conservation, Lagarde specular AO, and Deferred SSGI DFG binding remain unchanged)
 

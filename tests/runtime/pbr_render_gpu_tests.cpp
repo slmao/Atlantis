@@ -1832,3 +1832,87 @@ TEST_CASE("Spec 0220: output_transform kApplyLens vignette, chromatic aberration
   CHECK(maxRbOff == 0);
   CHECK(maxRbCa > 20);
 }
+
+TEST_CASE("Spec 0236 Burley DisneyDiffuse fixes partial-metallic double attenuation and matches analytic BRDF",
+          "[runtime][gpu][pbr][spec0236]") {
+  auto rigOpt = setUpPbrTestRig("Atlantis Spec 0236 DisneyDiffuse GPU Tests");
+  REQUIRE(rigOpt.has_value());
+  PbrTestRig& rig = *rigOpt;
+
+  auto whiteTex = uploadRgba8Texture(*rig.device, 1, 1, {255, 255, 255, 255});
+  auto blackTex = uploadRgba8Texture(*rig.device, 1, 1, {0, 0, 0, 255});
+  REQUIRE((whiteTex != nullptr && blackTex != nullptr));
+
+  auto makeMat = [&](float metallic, float roughness) {
+    auto res = createMaterial(
+        *rig.device,
+        {.vertexShader = {rig.pbrVertexSpirv.data(), rig.pbrVertexSpirv.size()},
+         .fragmentShader = {rig.pbrFragmentSpirv.data(), rig.pbrFragmentSpirv.size()},
+         .vertexInputLayout = rig.pbrLayout,
+         .colorFormat = HdrFormat::Rgba16Float,
+         .depthFormat = DepthFormat::D32Sfloat,
+         .pushConstantSizeBytes = sizeof(atlantis::renderer::PbrPushConstants),
+         .sampledTextureBindingCount = 3},
+        whiteTex.get(), rig.sampler.get(), MaterialPushConstantLayout::PbrDirectLit,
+        std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f}, metallic, roughness,
+        atlantis::renderer::MaterialEnvironmentBinding::None, nullptr, 0.0f, 0.0f, {}, 0.0f, 0.0f, 0.0f,
+        std::array<float, 3>{0.0f, 0.0f, 0.0f}, atlantis::renderer::MaterialAlphaMode::Opaque, 0.0f, blackTex.get());
+    REQUIRE(res.isOk());
+    return std::move(res.value());
+  };
+
+  auto cameraBufferRes = rig.device->createBuffer(
+      {.purpose = BufferPurpose::Uniform, .sizeBytes = atlantis::runtime::kCameraUniformBufferSizeBytes});
+  REQUIRE(cameraBufferRes.isOk());
+  auto& cameraBuffer = *cameraBufferRes.value();
+
+  const auto toSrgb8 = [](float hdr) {
+    const float tm = hdr / (hdr + 1.0f);
+    const float s = tm <= 0.0031308f ? tm * 12.92f : 1.055f * std::pow(tm, 1.0f / 2.4f) - 0.055f;
+    return static_cast<int>(std::lround(std::clamp(s, 0.0f, 1.0f) * 255.0f));
+  };
+
+  // Normal incidence (N = V = L = (0,0,1)), r = 1.0 (alpha = 1.0), m = 0.5, intensity = 3.0.
+  // Exact DisneyDiffuse: (1 - m) / (1.03571 * pi); GGX spec: f0 / (4 * pi) with f0 = 0.52.
+  // Legacy double-(1-m) bug would produce sRGB8 ~121 instead of ~163.
+  const FrameLightingData normalLight = oneDirectionalLight(3.0f);
+  writeCameraBuffer(cameraBuffer, kIdentityMatrix, kIdentityMatrix, normalLight, CameraWorldPositionData{0, 0, 5, 0});
+  auto halfMetal = makeMat(0.5f, 1.0f);
+  DrawItem item{.mesh = &rig.mesh, .material = &halfMetal, .objectToWorld = kIdentityMatrix};
+  auto halfPx = renderOneFrame(*rig.device, cameraBuffer, {item});
+  REQUIRE(halfPx.has_value());
+  const auto centerHalf = readCenterPixel(*halfPx, kExtent.width, kExtent.height);
+  constexpr float kPiF = 3.14159265358979323846f;
+  const float expectedHalfHdr = 3.0f * (0.5f / (1.03571f * kPiF) + 0.52f / (4.0f * kPiF));
+  const int expectedHalfSrgb = toSrgb8(expectedHalfHdr);
+  INFO("halfMetal center=" << int(centerHalf[0]) << " expected=" << expectedHalfSrgb);
+  CHECK(std::abs(int(centerHalf[0]) - expectedHalfSrgb) <= 2);
+
+  // Oblique light (N=(0,0,1), V=(0,0,1), L=(0.95, 0, 0.31225)): rough dielectric retro-reflection
+  // under DisneyDiffuse exceeds smooth dielectric diffuse (fd90(r=0.95) > 1.0 vs fd90(r=0.05) < 1.0).
+  FrameLightingData obliqueLight = oneDirectionalLight(4.0f);
+  obliqueLight.directionalLights[0].direction[0] = -0.95f;
+  obliqueLight.directionalLights[0].direction[1] = 0.0f;
+  obliqueLight.directionalLights[0].direction[2] = -0.3122499f;
+  writeCameraBuffer(cameraBuffer, kIdentityMatrix, kIdentityMatrix, obliqueLight, CameraWorldPositionData{0, 0, 5, 0});
+  auto roughDiel = makeMat(0.0f, 0.95f);
+  auto smoothDiel = makeMat(0.0f, 0.05f);
+  item.material = &roughDiel;
+  auto roughPx = renderOneFrame(*rig.device, cameraBuffer, {item});
+  item.material = &smoothDiel;
+  auto smoothPx = renderOneFrame(*rig.device, cameraBuffer, {item});
+  REQUIRE((roughPx.has_value() && smoothPx.has_value()));
+  const auto cRough = readCenterPixel(*roughPx, kExtent.width, kExtent.height);
+  const auto cSmooth = readCenterPixel(*smoothPx, kExtent.width, kExtent.height);
+  const float ndotl = 0.3122499f;
+  const float fd90Rough = 0.5f + 0.95f * (1.0f + ndotl);
+  const float fd90Smooth = 0.5f + 0.05f * (1.0f + ndotl);
+  const float oneMinusL5 = std::pow(1.0f - ndotl, 5.0f);
+  const float smoothDiffHdr = 4.0f * ndotl * ((1.0f + (fd90Smooth - 1.0f) * oneMinusL5) / (1.03571f * kPiF));
+  const float roughDiffMinHdr = 4.0f * ndotl * ((1.0f + (fd90Rough - 1.0f) * oneMinusL5) / (1.03571f * kPiF));
+  INFO("oblique rough=" << int(cRough[0]) << " (minExp=" << toSrgb8(roughDiffMinHdr)
+                        << ") smooth=" << int(cSmooth[0]) << " (exp=" << toSrgb8(smoothDiffHdr) << ")");
+  CHECK(std::abs(int(cSmooth[0]) - toSrgb8(smoothDiffHdr)) <= 2);
+  CHECK(int(cRough[0]) >= toSrgb8(roughDiffMinHdr) - 2);
+  CHECK(int(cRough[0]) > int(cSmooth[0]) + 5);
+}

@@ -127,7 +127,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     if (hasIbl) {
         float3 specAlbedo = evaluatePbrSpecularAlbedo(f0, dfg, energyComp);
         DEFERRED_DIFFUSE_IBL_TERMS(specAlbedo, surface.metallic, surface.baseColor, normal);
-        float lod = surface.roughness * 8.0;
+        float lod = evaluatePbrEnvironmentMipLevel(surface.roughness, 8.0);
         float3 dominantDir = evaluatePbrSpecularDominantDirection(normal, view, surface.roughness);
         float3 prefiltered = environmentSampler.SampleLevel(dominantDir, lod).rgb;
         float3 specIbl = prefiltered * specAlbedo;
