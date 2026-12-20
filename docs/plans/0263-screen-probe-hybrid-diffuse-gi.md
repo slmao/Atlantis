@@ -46,10 +46,10 @@ Implement `16×16`-tile Screen Probe selection, `8`/`16`-ray ROMA tracing, tempo
 
 ## Verification Checklist
 
-- [ ] `R1`: `Legacy` allocates `0 B`; `ProbeWorld` allocates `0 B` of Screen Probe resources; `ProbeHybrid` suppresses legacy SSGI and fits inside `kDeferredGiBudget = 26 MiB`; CLI `--diffuse-gi probe-hybrid` parses cleanly.
-- [ ] `R2`: `screen_probe_update` builds clean Vulkan 1.0 SPIR-V (`0` `Int16`/`Float16` caps), selects real G-buffer surface pixels, traces `8`/`16` ROMA rays, passes constant-field (`< 1%` FP16) & black-field (`0.0`, `0` NaN/Inf) invariants, and resets Screen history on camera cuts without discarding World history.
-- [ ] `R3`: Cornell thin-partition (`2h`) contact/edge linear MAE improves by `>= 15%` under `ProbeHybrid` vs. `ProbeWorld` without inflating total brightness; `CamOffscreenRed` stays stable (`< 5%`); light-step reaches `>= 90%` within `<= 8` frames.
-- [ ] `R4`: Mode switches (`Legacy ↔ ProbeWorld ↔ ProbeHybrid`), resize, `BudgetExceeded` refusal, Windows Debug/Release, Android `arm64-v8a`, `tests/vulkan_backend -L gpu`, `tests/runtime -L gpu`, and `tests/image_regression` (`163/163`, `0` pixel diffs) all pass cleanly under Fatal VVL.
+- [x] `R1`: `Legacy` allocates `0 B`; `ProbeWorld` allocates `0 B` of Screen Probe resources; `ProbeHybrid` suppresses legacy SSGI and fits inside `kDeferredGiBudget = 26 MiB`; CLI `--diffuse-gi probe-hybrid` parses cleanly.
+- [x] `R2`: `screen_probe_update` builds clean Vulkan 1.0 SPIR-V (`0` `Int16`/`Float16` caps), selects real G-buffer surface pixels, traces `8`/`16` ROMA rays, passes constant-field (`< 1%` FP16) & black-field (`0.0`, `0` NaN/Inf) invariants, and resets Screen history on camera cuts without discarding World history.
+- [x] `R3`: Cornell thin-partition (`2h`) contact/edge linear MAE improves by `>= 15%` under `ProbeHybrid` vs. `ProbeWorld` without inflating total brightness; `CamOffscreenRed` stays stable (`< 5%`); light-step reaches `>= 90%` within `<= 8` frames.
+- [x] `R4`: Mode switches (`Legacy ↔ ProbeWorld ↔ ProbeHybrid`), resize, `BudgetExceeded` refusal, Windows Debug/Release, Android `arm64-v8a`, `tests/vulkan_backend -L gpu`, `tests/runtime -L gpu`, and `tests/image_regression` (`163/163`, `0` pixel diffs) all pass cleanly under Fatal VVL.
 
 ## Rollback Plan
 
