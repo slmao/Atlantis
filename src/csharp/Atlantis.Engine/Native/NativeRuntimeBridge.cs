@@ -11,6 +11,8 @@ namespace Atlantis.Engine.Native;
 internal sealed unsafe class NativeRuntimeBridge : IDisposable
 {
     private nint _handle;
+    private static readonly object s_activeHandleLock = new();
+    private static nint s_activeHandle;
     private NativeGuid[] _guidScratch = Array.Empty<NativeGuid>();
     private NativeTransform[] _transformScratch = Array.Empty<NativeTransform>();
     private byte[] _flagScratch = Array.Empty<byte>();
@@ -20,7 +22,16 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     private long _boundaryTicks;
     private long _boundaryCrossings;
 
-    private NativeRuntimeBridge(nint handle) => _handle = handle;
+    private NativeRuntimeBridge(nint handle)
+    {
+        _handle = handle;
+        lock (s_activeHandleLock) s_activeHandle = handle;
+    }
+
+    internal static nint ActiveHandle
+    {
+        get { lock (s_activeHandleLock) return s_activeHandle; }
+    }
 
     internal long BoundaryTicks => _boundaryTicks;
     internal long BoundaryCrossings => _boundaryCrossings;
@@ -245,6 +256,39 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         int rc = NativeMethods.atlantis_rt_inject_key(_handle, (ushort)key, down ? (byte)1 : (byte)0);
         if (rc != (int)NativeResult.Ok)
             throw new InvalidOperationException($"InjectKey failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal int PollTouches(bool consumeEdges, Span<TouchPoint> destination)
+    {
+        var snap = new NativeTouchSnapshot { StructSize = (uint)sizeof(NativeTouchSnapshot) };
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_poll_touches(_handle, consumeEdges ? (byte)1 : (byte)0, ref snap);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"PollTouches failed ({(NativeResult)rc}): {LastError()}");
+        int count = (int)Math.Min(snap.Count, (uint)Math.Min(NativeTouchSnapshot.MaxTouches, destination.Length));
+        if (count == 0) return 0;
+        NativeTouchPoint* ptr = &snap.T0;
+        for (int i = 0; i < count; ++i)
+        {
+            NativeTouchPoint p = ptr[i];
+            destination[i] = new TouchPoint(
+                p.TouchId,
+                (TouchPhase)p.Phase,
+                new Vector2(p.X, p.Y),
+                new Vector2(p.Dx, p.Dy),
+                p.Pressure);
+        }
+        return count;
+    }
+
+    internal NativeLifecycleFlags GetLifecycleState()
+    {
+        int rc = NativeMethods.atlantis_rt_get_lifecycle_state(_handle, out uint flags);
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"GetLifecycleState failed ({(NativeResult)rc}): {LastError()}");
+        return (NativeLifecycleFlags)flags;
     }
 
     internal uint GetAnimationClipCount(EntityGuid entity)
@@ -724,6 +768,10 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         if (_handle == nint.Zero) return;
         nint handle = _handle;
         _handle = nint.Zero;
+        lock (s_activeHandleLock)
+        {
+            if (s_activeHandle == handle) s_activeHandle = nint.Zero;
+        }
         _ = NativeMethods.atlantis_rt_shutdown(handle);
         NativeMethods.atlantis_rt_destroy(handle);
     }
@@ -768,4 +816,29 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
             ScaleY = t.Scale.Y,
             ScaleZ = t.Scale.Z,
         };
+}
+
+// Quarantined safe managed bridge for Android Activity/SurfaceView and host lifecycle/touch injection (Spec 0235 R1/R3).
+public static class AndroidRuntimeHostBridge
+{
+    public static bool AttachSurface(nint jniEnv, nint javaSurface) =>
+        NativeMethods.atlantis_rt_android_attach_surface(jniEnv, javaSurface) == (int)NativeResult.Ok;
+
+    public static bool NotifySurfaceChanged(uint width, uint height) =>
+        NativeMethods.atlantis_rt_android_surface_changed(width, height) == (int)NativeResult.Ok;
+
+    public static bool DetachSurface() =>
+        NativeMethods.atlantis_rt_android_detach_surface() == (int)NativeResult.Ok;
+
+    public static bool NotifyLifecycle(HostLifecycleEvent kind)
+    {
+        nint rt = OperatingSystem.IsAndroid() ? nint.Zero : NativeRuntimeBridge.ActiveHandle;
+        return NativeMethods.atlantis_rt_notify_lifecycle(rt, (uint)kind) == (int)NativeResult.Ok;
+    }
+
+    public static bool InjectTouch(int touchId, TouchPhase phase, float x, float y, float pressure = 1.0f)
+    {
+        nint rt = OperatingSystem.IsAndroid() ? nint.Zero : NativeRuntimeBridge.ActiveHandle;
+        return NativeMethods.atlantis_rt_inject_touch(rt, touchId, (byte)phase, x, y, pressure) == (int)NativeResult.Ok;
+    }
 }

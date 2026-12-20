@@ -44,7 +44,19 @@ struct RuntimeAudioStatus {
   float bgmVolume = 1.0f;
 };
 
+// Pure-C++ voice state mixed into interleaved stereo float PCM for Android AAudio and host tests (Spec 0235 R2).
+struct SoftwareAudioVoice {
+  const WavPcmData* wav = nullptr;
+  double frameCursor = 0.0;
+  double frameStep = 1.0;
+  float gain = 1.0f;
+  bool loop = false;
+  bool finished = false;
+};
+
 [[nodiscard]] atlantis::Result<WavPcmData, WavDecodeError> decodeWavPcm(std::span<const std::byte> bytes);
+void mixSoftwareVoicesStereo(std::span<SoftwareAudioVoice> voices, float masterGain,
+                             float* outStereoInterleaved, std::uint32_t frameCount) noexcept;
 
 class AudioHost {
  public:
@@ -68,6 +80,8 @@ class AudioHost {
   [[nodiscard]] bool playSfx(std::uint32_t clipId, float volume = 1.0f, float pitch = 1.0f);
   [[nodiscard]] bool playBgm(std::uint32_t clipId, bool loop = true, float volume = 1.0f);
   void stopBgm();
+  void setPaused(bool paused);
+  [[nodiscard]] bool isPaused() const noexcept;
   [[nodiscard]] bool setBusVolume(AudioBus bus, float volume);
   [[nodiscard]] RuntimeAudioStatus status() const noexcept;
 

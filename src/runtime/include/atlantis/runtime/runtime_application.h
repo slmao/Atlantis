@@ -453,6 +453,7 @@ class RuntimeApplication {
   [[nodiscard]] bool playAudioSfx(std::uint32_t clipId, float volume, float pitch);
   [[nodiscard]] bool playAudioBgm(std::uint32_t clipId, bool loop, float volume);
   void stopAudioBgm();
+  void setAudioPaused(bool paused);
   [[nodiscard]] bool setAudioBusVolume(AudioBus bus, float volume);
   [[nodiscard]] RuntimeAudioStatus audioStatus() const noexcept;
 

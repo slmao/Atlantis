@@ -26,6 +26,7 @@ struct ParsedCommand {
   std::string name;
   std::string templateName = "blank_csharp";
   std::string config;
+  std::string publishTarget = "windows";
   std::filesystem::path projectDir = ".";
   std::filesystem::path outputDir;
   std::filesystem::path sourcePath;

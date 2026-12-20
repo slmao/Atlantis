@@ -72,6 +72,26 @@ endif()
 file(COPY_FILE "${SDK_PROPS}" "${DIST_ROOT}/sdk/dotnet/Atlantis.Sdk.props")
 file(COPY "${TEMPLATE_DIR}" DESTINATION "${DIST_ROOT}/templates")
 
+# Optional Android C# host activity and prebuilt arm64-v8a native libraries (Spec 0235 R4).
+set(_android_activity_json "null")
+if(DEFINED ANDROID_HOST_ACTIVITY_CS AND NOT "${ANDROID_HOST_ACTIVITY_CS}" STREQUAL "" AND EXISTS "${ANDROID_HOST_ACTIVITY_CS}")
+  file(MAKE_DIRECTORY "${DIST_ROOT}/sdk/android")
+  file(COPY_FILE "${ANDROID_HOST_ACTIVITY_CS}" "${DIST_ROOT}/sdk/android/AtlantisGameActivity.cs")
+  set(_android_activity_json "\"sdk/android/AtlantisGameActivity.cs\"")
+endif()
+set(_android_capi_json "null")
+if(DEFINED ANDROID_CAPI_SO AND NOT "${ANDROID_CAPI_SO}" STREQUAL "" AND EXISTS "${ANDROID_CAPI_SO}")
+  file(MAKE_DIRECTORY "${DIST_ROOT}/android/arm64-v8a")
+  file(COPY_FILE "${ANDROID_CAPI_SO}" "${DIST_ROOT}/android/arm64-v8a/libatlantis_runtime_capi.so")
+  set(_android_capi_json "\"android/arm64-v8a/libatlantis_runtime_capi.so\"")
+endif()
+set(_android_vvl_json "null")
+if(DEFINED ANDROID_VVL_SO AND NOT "${ANDROID_VVL_SO}" STREQUAL "" AND EXISTS "${ANDROID_VVL_SO}")
+  file(MAKE_DIRECTORY "${DIST_ROOT}/android/arm64-v8a")
+  file(COPY_FILE "${ANDROID_VVL_SO}" "${DIST_ROOT}/android/arm64-v8a/libVkLayer_khronos_validation.so")
+  set(_android_vvl_json "\"android/arm64-v8a/libVkLayer_khronos_validation.so\"")
+endif()
+
 string(CONCAT _manifest_content "{\n"
   "  \"schemaVersion\": 1,\n"
   "  \"engineVersion\": \"${ENGINE_VERSION}\",\n"
@@ -104,6 +124,11 @@ string(CONCAT _manifest_content "{\n"
   "  },\n"
   "  \"templates\": {\n"
   "    \"blankCsharp\": \"templates/blank_csharp\"\n"
+  "  },\n"
+  "  \"android\": {\n"
+  "    \"runtimeCapiArm64\": ${_android_capi_json},\n"
+  "    \"validationLayerArm64\": ${_android_vvl_json},\n"
+  "    \"hostActivitySource\": ${_android_activity_json}\n"
   "  }\n"
   "}\n")
 file(WRITE "${DIST_ROOT}/sdk_manifest.json" "${_manifest_content}")

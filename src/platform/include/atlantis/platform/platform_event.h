@@ -109,12 +109,22 @@ struct TextEntered {
   std::uint8_t size = 0;
 };
 
+// Multi-touch pointer lifecycle and event payload (Spec 0235 / ADR 0276).
+enum class TouchPhase : std::uint8_t { Began = 0, Moved = 1, Stationary = 2, Ended = 3, Cancelled = 4 };
+struct TouchChanged {
+  std::int32_t touchId = 0;
+  TouchPhase phase = TouchPhase::Began;
+  float x = 0.0f;
+  float y = 0.0f;
+  float pressure = 1.0f;
+};
+
 // std::variant chosen over a polymorphic event base, consistent with
 // atlantis::Result's existing value-type style — see ADR-0011's Open
 // Questions and docs/plans/0002-platform-foundation.md Section 2.
 using PlatformEvent = std::variant<WindowResize, WindowCloseRequested, FocusGained, FocusLost,
                                     ApplicationPause, ApplicationResume, SurfaceCreated,
                                     SurfaceDestroyed, Quit, PointerMoved, PointerButtonChanged,
-                                    WheelScrolled, KeyChanged, TextEntered>;
+                                    WheelScrolled, KeyChanged, TextEntered, TouchChanged>;
 
 }  // namespace atlantis::platform

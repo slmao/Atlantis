@@ -94,12 +94,18 @@ TEST_CASE("PlatformEvent input alternatives are plain values", "[platform][platf
   REQUIRE(std::holds_alternative<TextEntered>(typed));
   CHECK(std::get<TextEntered>(typed).size == 2);
 
+  const PlatformEvent touch = atlantis::platform::TouchChanged{1, atlantis::platform::TouchPhase::Began, 10.0f, 20.0f, 0.75f};
+  REQUIRE(std::holds_alternative<atlantis::platform::TouchChanged>(touch));
+  CHECK(std::get<atlantis::platform::TouchChanged>(touch).touchId == 1);
+  CHECK(std::get<atlantis::platform::TouchChanged>(touch).phase == atlantis::platform::TouchPhase::Began);
+
   // The window and lifecycle alternatives keep their indices (0..8).
   CHECK(PlatformEvent{WindowResize{}}.index() == 0);
   CHECK(PlatformEvent{Quit{}}.index() == 8);
   CHECK(moved.index() == 9);
   CHECK(typed.index() == 13);
-  CHECK(std::variant_size_v<PlatformEvent> == 14);
+  CHECK(touch.index() == 14);
+  CHECK(std::variant_size_v<PlatformEvent> == 15);
 }
 
 TEST_CASE("the Key set is closed and contiguous", "[platform][platform_event][input]") {

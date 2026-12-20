@@ -294,8 +294,10 @@ std::optional<PlanarView> SceneRenderPipeline::preparePlanarReflection(
   };
 
   if (!resources.receiverPipeline || resources.receiverMaterial != receiver->material) {
-    resources.receiverPipeline = buildMaterialVariantPipeline(
-        *receiver->material, MaterialVariantRequest{.planarReceiver = true, .isolated = isolated}, resources.binding);
+    MaterialVariantRequest receiverReq{};
+    receiverReq.planarReceiver = true;
+    receiverReq.isolated = isolated;
+    resources.receiverPipeline = buildMaterialVariantPipeline(*receiver->material, receiverReq, resources.binding);
     if (!resources.receiverPipeline) return decline("variant-receiver");
     resources.receiverMaterial = receiver->material;
   }
@@ -369,8 +371,10 @@ std::optional<PlanarView> SceneRenderPipeline::preparePlanarReflection(
     auto& pipeline = resources.producerPipelines[item.material];
     if (!pipeline) {
       std::uint32_t unused = 0;
-      pipeline = buildMaterialVariantPipeline(
-          *item.material, MaterialVariantRequest{.planarReceiver = false, .isolated = isolated}, unused);
+      MaterialVariantRequest producerReq{};
+      producerReq.planarReceiver = false;
+      producerReq.isolated = isolated;
+      pipeline = buildMaterialVariantPipeline(*item.material, producerReq, unused);
       if (!pipeline) return decline("variant-producer");
     }
     auto& reflected = resources.reflectedItems.emplace_back(item);
@@ -594,6 +598,7 @@ std::optional<ScreenSpaceDiffuseGiInput> SceneRenderPipeline::prepareDiffuseGi(
   const auto shader = [&](std::string_view shaderId, std::string_view name, rhi::VertexInputLayout layout,
                           std::uint32_t textures, std::uint32_t push, bool depthAttachment,
                           bool sky) -> std::unique_ptr<rhi::Pipeline> {
+    (void)name;
     const auto* artifact = shaders_.findArtifact(shaderId);
     if (!artifact) return {};
     const auto vertex = readSpirvFile(artifact->vertexSpirv);

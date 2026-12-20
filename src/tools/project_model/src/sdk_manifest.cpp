@@ -174,6 +174,23 @@ ResultType parseSdkManifest(std::string_view jsonText) {
   if (templates == nullptr) return ResultType::Err(err);
   if (!readRequiredSafePath(*templates, "blankCsharp", manifest.templates.blankCsharp, err)) return ResultType::Err(err);
 
+  if (const JsonValue* androidObj = root.find("android"); androidObj != nullptr && !androidObj->isNull()) {
+    if (!androidObj->isObject()) {
+      return ResultType::Err(makeError(SdkManifestErrorCode::InvalidField, "field must be a JSON object: android"));
+    }
+    SdkAndroidPaths androidPaths;
+    if (!readOptionalSafePath(*androidObj, "runtimeCapiArm64", androidPaths.runtimeCapiArm64, err)) {
+      return ResultType::Err(err);
+    }
+    if (!readOptionalSafePath(*androidObj, "validationLayerArm64", androidPaths.validationLayerArm64, err)) {
+      return ResultType::Err(err);
+    }
+    if (!readOptionalSafePath(*androidObj, "hostActivitySource", androidPaths.hostActivitySource, err)) {
+      return ResultType::Err(err);
+    }
+    manifest.android = std::move(androidPaths);
+  }
+
   return ResultType::Ok(std::move(manifest));
 }
 
@@ -228,6 +245,17 @@ DiskResult validateSdkOnDisk(const std::filesystem::path& sdkRoot, const SdkMani
   if (auto e = checkPath(manifest.managed.gameplayAssembly, false)) return DiskResult::Err(*e);
   if (auto e = checkPath(manifest.managed.msbuildProps, false)) return DiskResult::Err(*e);
   if (auto e = checkPath(manifest.templates.blankCsharp, true)) return DiskResult::Err(*e);
+  if (manifest.android.has_value()) {
+    if (manifest.android->runtimeCapiArm64.has_value()) {
+      if (auto e = checkPath(*manifest.android->runtimeCapiArm64, false)) return DiskResult::Err(*e);
+    }
+    if (manifest.android->validationLayerArm64.has_value()) {
+      if (auto e = checkPath(*manifest.android->validationLayerArm64, false)) return DiskResult::Err(*e);
+    }
+    if (manifest.android->hostActivitySource.has_value()) {
+      if (auto e = checkPath(*manifest.android->hostActivitySource, false)) return DiskResult::Err(*e);
+    }
+  }
 
   auto shaders = atlantis::shader_system::loadShaderManifest(sdkRoot / std::filesystem::path(manifest.shaderManifest));
   if (shaders.isErr()) {

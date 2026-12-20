@@ -301,11 +301,15 @@ if(ANDROID)
       log
       android
   )
+  target_link_libraries(atlantis_runtime_host PRIVATE aaudio)
 endif()
 
 if(WIN32)
   target_compile_definitions(atlantis_runtime_host PUBLIC ATLANTIS_DEFERRED_FRAME)
-  # Spec 0205 / ADR 0246: pure-C11 shared library entry point inside Atlantis Runtime.
+endif()
+
+if(WIN32 OR ANDROID)
+  # Spec 0205 / Spec 0235 / ADR 0246 / ADR 0276: pure-C11 shared library entry point inside Atlantis Runtime.
   add_subdirectory(capi)
 endif()
 

@@ -75,6 +75,10 @@ public interface IInputState
     Vector2 WheelDelta { get; }
     bool IsPointerDown(PointerButton button);
     bool IsWindowFocused { get; }
+    // Multi-touch state in viewport pixel coordinates (0 B/tick steady state, Spec 0235 R3).
+    int TouchCount => 0;
+    ReadOnlySpan<TouchPoint> Touches => ReadOnlySpan<TouchPoint>.Empty;
+    Vector2 TouchViewportSize => new(1280.0f, 720.0f);
 }
 
 public interface IInputActions
@@ -120,5 +124,8 @@ public interface IGameModule
     void OnUpdate(IGameContext context, float deltaTime) { }
     // Optional hook invoked at a safe frame boundary right after a catalog scene switch or clean restart (Spec 0215 R4).
     void OnSceneLoaded(IGameContext context, SceneTransitionInfo transition) { }
+    // Optional hooks invoked when the host enters or exits background pause (Spec 0235 R3).
+    void OnPause(IGameContext context) { }
+    void OnResume(IGameContext context) { }
     void OnShutdown(IGameContext context);
 }

@@ -142,3 +142,20 @@ Add `--self-contained` to bundle the .NET runtime too. The output folder runs co
 ```powershell
 C:\dist\MyGame-win-x64\MyGame.exe
 ```
+
+## 9. Publishing an Android APK (`arm64-v8a`, API 29+)
+
+With Android SDK (`platforms;android-36`, `build-tools;36.0.0`), NDK `29.0.14206865`, the `.NET 10` `android` workload (`dotnet workload install android`), and an SDK containing `android/arm64-v8a/libatlantis_runtime_capi.so`, the **exact same unmodified `GameLogic`** packages into an installable `arm64-v8a` Android APK (Vulkan Forward + NDK AAudio + multi-touch & virtual controls + background pause/resume):
+
+```powershell
+# Verify Android prerequisites and staged arm64-v8a runtime library
+& "$env:ATLANTIS_SDK_ROOT\bin\atlantis_doctor.exe" --android --json
+
+# Build and sign an arm64-v8a APK (Debug includes Vulkan Validation Layers; Release omits them)
+& "$env:ATLANTIS_SDK_ROOT\bin\atlantis_project.exe" publish --project C:\work\MyGame --target android --config Debug --out C:\dist\MyGame-android-arm64
+
+# Install and launch on a connected device or emulator
+adb install -r C:\dist\MyGame-android-arm64\MyGame-android-arm64.apk
+```
+
+Use `InputActionMap.BindTouchStick2D(...)` and `BindTouchAction(...)` (normalized `[0..1]` screen regions) or inspect `context.Input.Touches` (`0 B/tick`) alongside `IGameModule.OnPause` / `OnResume` for mobile-friendly controls and background suspension.

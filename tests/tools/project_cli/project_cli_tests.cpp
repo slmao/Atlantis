@@ -160,7 +160,17 @@ TEST_CASE("CLI argument parsing matrix and error cases", "[project_cli]") {
   auto pub = parse({"publish", "--out", "D:/ship", "--self-contained"});
   REQUIRE(pub.isOk());
   CHECK(pub.value().config == "Release");
+  CHECK(pub.value().publishTarget == "windows");
   CHECK(pub.value().selfContained);
+
+  auto pubAndroid = parse({"publish", "--target", "android", "--out", "D:/ship-apk", "--config", "Debug"});
+  REQUIRE(pubAndroid.isOk());
+  CHECK(pubAndroid.value().publishTarget == "android");
+  CHECK(pubAndroid.value().config == "Debug");
+  CHECK(pubAndroid.value().outputDir == fs::path("D:/ship-apk"));
+  CHECK(parse({"publish", "--target", "ios"}).isErr());
+  CHECK(parse({"build", "--target", "android"}).isErr());
+  CHECK(pcli::usageText().find("--target windows|android") != std::string::npos);
 
   auto imp = parse({"import-gltf", "D:/models/ruin.gltf", "--project", "D:/p", "--name", "ruin_pillar", "--reimport", "--json"});
   REQUIRE(imp.isOk());

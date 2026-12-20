@@ -27,12 +27,14 @@ public sealed class GameModule : SystemGameModule
     public static string Describe() =>
         $"BlankProject GameLogic targeting entity {CubeEntity}";
 
-    // Default declarative bindings used by Launcher and headless ReplayRunner tests (Spec 0207 R3).
+    // Default declarative bindings used by Launcher, Android touch host, and ReplayRunner tests (Specs 0207/0235).
     public static InputActionMap CreateDefaultInputActions() =>
         new InputActionMap()
             .BindAction("Exit", KeyCode.Escape)
+            .BindTouchAction("Exit", 0.85f, 0.0f, 1.0f, 0.15f)
             .BindAxis2D("Move", KeyCode.A, KeyCode.D, KeyCode.S, KeyCode.W)
-            .BindAxis2D("Move", KeyCode.LeftArrow, KeyCode.RightArrow, KeyCode.DownArrow, KeyCode.UpArrow);
+            .BindAxis2D("Move", KeyCode.LeftArrow, KeyCode.RightArrow, KeyCode.DownArrow, KeyCode.UpArrow)
+            .BindTouchStick2D("Move", 0.2f, 0.78f, 0.15f, 0.1f);
 
     protected override void ConfigureSystems(SystemScheduler scheduler) =>
         scheduler.Add(_cubeControl).Add(_updateCounter);

@@ -156,7 +156,7 @@ flowchart TD
 
 23. **[Spec 0233](specs/0233-m5-sdk-polish-and-phase02-readiness.md) (M5-5, Merged)** — Structured Phase 02 `IPlaytestTrace` (`atlantis.playtest_trace/1`) & automatic `GameHost` profile/trace export, `atlantis_project` `--profile-json`/`--trace-json`/`--fail-on-assertion`, `atlantis_doctor` `runtime_capi` ABI check, modernized `templates/blank_csharp/`, and refreshed `docs/sdk-quickstart.md` (zero C++ runtime/renderer changes).
 
-24. **[Spec 0235](specs/0235-m5-android-csharp-host-and-apk.md) (M5-6, Proposed)** — Managed `.NET for Android` (`net10.0-android`) host + `libatlantis_runtime_capi.so` (`arm64-v8a`, C ABI v1.8), multi-touch & virtual controls, `OnPause`/`OnResume` suspension, NDK AAudio backend, `atlantis_doctor --android`, and `atlantis_project publish --target android`.
+24. **[Spec 0235](specs/0235-m5-android-csharp-host-and-apk.md) (M5-6, Implementing)** — Managed `.NET for Android` (`net10.0-android`) host + `libatlantis_runtime_capi.so` (`arm64-v8a`, C ABI v1.8), multi-touch & virtual controls, `OnPause`/`OnResume` suspension, NDK AAudio backend, `atlantis_doctor --android`, and `atlantis_project publish --target android`.
 
 Next up for **M5**: [Spec 0235](specs/0235-m5-android-csharp-host-and-apk.md) (M5-6, completing M5).
 

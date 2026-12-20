@@ -27,6 +27,8 @@ if(WIN32 AND NOT ANDROID AND ATLANTIS_CSHARP_ENABLED)
   set(_atlantis_generators_dll "${ATLANTIS_CSHARP_ENGINE_GENERATORS_DLL}")
   set(_atlantis_components_cli_dll "${ATLANTIS_CSHARP_COMPONENTS_CLI_DLL}")
   set(_atlantis_editor_dir "")
+  set(ATLANTIS_ANDROID_CAPI_SO "" CACHE FILEPATH "Optional prebuilt arm64-v8a libatlantis_runtime_capi.so to stage into the SDK")
+  set(_atlantis_android_vvl_so "${CMAKE_SOURCE_DIR}/android/app/src/main/jniLibs/arm64-v8a/libVkLayer_khronos_validation.so")
   set(_atlantis_dist_deps
     atlantis_runtime
     atlantis_runtime_capi
@@ -74,6 +76,9 @@ if(WIN32 AND NOT ANDROID AND ATLANTIS_CSHARP_ENABLED)
       "-DCOMPONENTS_CLI_DLL=${_atlantis_components_cli_dll}"
       "-DSDK_PROPS=${_atlantis_sdk_props}"
       "-DTEMPLATE_DIR=${CMAKE_SOURCE_DIR}/templates/blank_csharp"
+      "-DANDROID_HOST_ACTIVITY_CS=${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Android/AtlantisGameActivity.cs"
+      "-DANDROID_CAPI_SO=${ATLANTIS_ANDROID_CAPI_SO}"
+      "-DANDROID_VVL_SO=${_atlantis_android_vvl_so}"
       -P "${CMAKE_SOURCE_DIR}/cmake/stage_windows_sdk.cmake"
     DEPENDS ${_atlantis_dist_deps}
     COMMENT "Staging precompiled Windows SDK distribution -> ${_atlantis_dist_root}"

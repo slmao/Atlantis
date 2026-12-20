@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Threading;
 using Atlantis.Engine.Native;
 using Atlantis.Gameplay;
 
@@ -199,6 +200,7 @@ public static class GameHost
             double invFreq = 1.0 / Stopwatch.Frequency;
             double ticksToMsLoop = 1000.0 * invFreq;
             ulong playbackTick = 0;
+            bool hostPaused = false;
 
             while (exitCode == ExitOk && !context.ExitRequested && bridge.ShouldContinue)
             {
@@ -207,6 +209,62 @@ public static class GameHost
                 {
                     bridge.RequestClose();
                     break;
+                }
+
+                // Observe native pause/resume and Android surface availability (Spec 0235 R3).
+                NativeLifecycleFlags lcFlags = bridge.GetLifecycleState();
+                bool isPaused = (lcFlags & NativeLifecycleFlags.Paused) != 0;
+                bool isSurfaceReady = (lcFlags & NativeLifecycleFlags.SurfaceReady) != 0;
+                if (isPaused && !hostPaused)
+                {
+                    hostPaused = true;
+                    input.ClearTouches();
+                    try
+                    {
+                        context.SyncTraceClock();
+                        module.OnPause(context);
+                    }
+                    catch (Exception ex)
+                    {
+                        ReportException("OnPause", ex, err);
+                        exitCode = ExitGameplayError;
+                        bridge.RequestClose();
+                        break;
+                    }
+                }
+                else if (!isPaused && hostPaused)
+                {
+                    hostPaused = false;
+                    loop.ResetAccumulator();
+                    previousTimestamp = Stopwatch.GetTimestamp();
+                    try
+                    {
+                        context.SyncTraceClock();
+                        module.OnResume(context);
+                    }
+                    catch (Exception ex)
+                    {
+                        ReportException("OnResume", ex, err);
+                        exitCode = ExitGameplayError;
+                        bridge.RequestClose();
+                        break;
+                    }
+                }
+
+                if (hostPaused || (!isSurfaceReady && replayReader is null))
+                {
+                    try
+                    {
+                        nativeFrameTicks += bridge.RunFrameTimed();
+                    }
+                    catch (Exception ex)
+                    {
+                        ReportException("RunFrame", ex, err);
+                        exitCode = ExitGameplayError;
+                        break;
+                    }
+                    Thread.Sleep(16);
+                    continue;
                 }
 
                 // Budgeted between-frame async asset commit (0 P/Invoke crossings when no loads are in flight, Spec 0232 R2).
@@ -222,6 +280,12 @@ public static class GameHost
 
                     ulong currentTick = playbackTick++;
                     InputSnapshot snap = replayReader.SampleTick(currentTick);
+                    input.UpdateTouchesFromReader(replayReader);
+                    if (input.TouchCount > 0)
+                    {
+                        (uint vw, uint vh) = bridge.GetViewportExtent();
+                        input.SetViewportSize(vw, vh);
+                    }
                     context.SetInterpolationAlpha(0.0f);
 
                     RunFixedTickPhase(module, context, bridge, world, commands, scenes, components, events, input, loop, in snap, ref managedTickTicks, err, ref exitCode);
@@ -293,6 +357,11 @@ public static class GameHost
                 {
                     hud.FlushIfDirty();
                     nativeFrameTicks += bridge.RunFrameTimed();
+                    if (framesRun == 0)
+                    {
+                        (uint vw, uint vh) = bridge.GetViewportExtent();
+                        input.SetViewportSize(vw, vh);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -468,6 +537,13 @@ public static class GameHost
         try
         {
             InputSnapshot snap = bridge.PollInput(consumeEdges);
+            int touchCount = bridge.PollTouches(consumeEdges, input.TouchBuffer);
+            input.SetTouchCount(touchCount);
+            if (touchCount > 0)
+            {
+                (uint vw, uint vh) = bridge.GetViewportExtent();
+                input.SetViewportSize(vw, vh);
+            }
             replayWriter?.RecordTick(tickIndex, in snap);
             input.Update(in snap);
             events.AdvanceTick();
