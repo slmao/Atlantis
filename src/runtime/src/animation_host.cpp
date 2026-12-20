@@ -70,7 +70,9 @@ void AnimationHost::clear() noexcept {
   meshResources_.clear();
   staticPaletteHost_.clear();
   staticPaletteDirty_ = false;
+  staticPaletteNeedsCompaction_ = false;
   paletteDirty_ = false;
+  crowdBakeCount_ = 0;
   jointPaletteBuffer_.reset();
   jointPaletteCapacityJoints_ = 0;
 }
@@ -85,6 +87,11 @@ void AnimationHost::registerMeshResource(AssetId meshAsset, std::optional<SkinAs
                                          std::optional<StaticMeshAssetData> bindPoseMesh, AnimationClipSet clips) {
   static_cast<void>(bindPoseMesh);
   if (!skin.has_value() && clips.clips.empty()) return;
+  if (const auto existing = meshResources_.find(meshAsset);
+      existing != meshResources_.end() && existing->second.crowdCache.baked) {
+    staticPaletteNeedsCompaction_ = true;
+    paletteDirty_ = true;
+  }
   MeshAnimationResource res;
   res.skin = std::move(skin);
   res.clips = std::move(clips);
@@ -93,8 +100,18 @@ void AnimationHost::registerMeshResource(AssetId meshAsset, std::optional<SkinAs
 
 void AnimationHost::unregisterMeshResource(AssetId meshAsset) noexcept {
   std::erase_if(animators_, [meshAsset](const auto& kv) { return kv.second.meshAsset == meshAsset; });
-  meshResources_.erase(meshAsset);
+  if (const auto it = meshResources_.find(meshAsset); it != meshResources_.end()) {
+    if (it->second.crowdCache.baked) staticPaletteNeedsCompaction_ = true;
+    meshResources_.erase(it);
+  }
   paletteDirty_ = true;
+}
+
+bool AnimationHost::hasSkinnedAnimators() const noexcept {
+  for (const auto& [entity, anim] : animators_) {
+    if (anim.hasSkinBuffer) return true;
+  }
+  return false;
 }
 
 std::size_t AnimationHost::crowdCachedMeshCount() const noexcept {
@@ -218,6 +235,41 @@ bool AnimationHost::ensureMeshSkinBuffer(MeshAnimationResource& res, atlantis::r
   return true;
 }
 
+bool AnimationHost::shouldUseStaticCrowdCache(const MeshAnimationResource& res, const EntityAnimator& anim,
+                                              const MeshAnimatorCounts& counts) noexcept {
+  if (!res.crowdCache.baked || anim.hasPrevClip || anim.clipIndex >= res.crowdCache.clips.size()) return false;
+  if (anim.playing) return counts.playing > kCrowdPoseCacheThreshold;
+  return counts.playing > kCrowdPoseCacheThreshold || counts.stopped > kCrowdPoseCacheThreshold;
+}
+
+void AnimationHost::compactStaticPalette() {
+  if (!staticPaletteNeedsCompaction_) return;
+  staticPaletteNeedsCompaction_ = false;
+  std::size_t totalJoints = 0;
+  for (const auto& [assetId, res] : meshResources_) {
+    if (!res.crowdCache.baked) continue;
+    for (const CrowdClipRange& range : res.crowdCache.clips) {
+      totalJoints += static_cast<std::size_t>(range.frameCount) * res.crowdCache.jointCount;
+    }
+  }
+  std::vector<SkinMatrix3x4> compacted;
+  compacted.reserve(totalJoints);
+  for (auto& [assetId, res] : meshResources_) {
+    if (!res.crowdCache.baked) continue;
+    for (CrowdClipRange& range : res.crowdCache.clips) {
+      const std::size_t count = static_cast<std::size_t>(range.frameCount) * res.crowdCache.jointCount;
+      const std::uint32_t newBase = static_cast<std::uint32_t>(compacted.size());
+      if (count > 0) {
+        const SkinMatrix3x4* src = staticPaletteHost_.data() + range.baseJointOffset;
+        compacted.insert(compacted.end(), src, src + count);
+      }
+      range.baseJointOffset = newBase;
+    }
+  }
+  staticPaletteHost_ = std::move(compacted);
+  staticPaletteDirty_ = true;
+}
+
 void AnimationHost::bakeCrowdClipCache(MeshAnimationResource& res) {
   if (res.crowdCache.baked || !res.skin.has_value() || res.skin->joints.empty()) return;
   const std::uint32_t jointCount = static_cast<std::uint32_t>(res.skin->joints.size());
@@ -249,6 +301,7 @@ void AnimationHost::bakeCrowdClipCache(MeshAnimationResource& res) {
     res.crowdCache.clips.push_back(CrowdClipRange{baseOffset, frameCount, clip.durationSeconds});
   }
   res.crowdCache.baked = true;
+  ++crowdBakeCount_;
   staticPaletteDirty_ = true;
 }
 
@@ -417,6 +470,9 @@ void AnimationHost::stepAnimations(atlantis::world::BakedScene& scene, float del
     } else if (!anim.looping && anim.timeSeconds >= clip.durationSeconds) {
       anim.timeSeconds = clip.durationSeconds;
       anim.playing = false;
+      anim.hasPrevClip = false;
+      anim.blendElapsed = 0.0f;
+      anim.blendDuration = 0.0f;
     }
     if (anim.hasPrevClip) {
       anim.prevTimeSeconds += deltaSeconds * anim.speed;
@@ -433,6 +489,7 @@ void AnimationHost::stepAnimations(atlantis::world::BakedScene& scene, float del
 }
 
 atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& device) {
+  if (staticPaletteNeedsCompaction_) compactStaticPalette();
   if (animators_.empty()) return nullptr;
   if (!paletteDirty_ && jointPaletteBuffer_ != nullptr) return jointPaletteBuffer_.get();
 
@@ -441,15 +498,20 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
   for (const auto& [entity, anim] : animators_) {
     if (!anim.hasSkinBuffer) continue;
     ++skinnedAnimatorCount;
-    ++scratchMeshCounts_[anim.meshAsset];
+    MeshAnimatorCounts& counts = scratchMeshCounts_[anim.meshAsset];
+    if (anim.playing) {
+      ++counts.playing;
+    } else {
+      ++counts.stopped;
+    }
   }
   if (skinnedAnimatorCount == 0) {
     paletteDirty_ = false;
     return nullptr;
   }
 
-  for (const auto& [meshAsset, count] : scratchMeshCounts_) {
-    if (count <= kCrowdPoseCacheThreshold) continue;
+  for (const auto& [meshAsset, counts] : scratchMeshCounts_) {
+    if (counts.playing <= kCrowdPoseCacheThreshold && counts.stopped <= kCrowdPoseCacheThreshold) continue;
     if (auto it = meshResources_.find(meshAsset); it != meshResources_.end() && !it->second.crowdCache.baked) {
       bakeCrowdClipCache(it->second);
     }
@@ -461,9 +523,8 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
     const auto resIt = meshResources_.find(anim.meshAsset);
     if (resIt == meshResources_.end() || !resIt->second.skin.has_value()) continue;
     const MeshAnimationResource& res = resIt->second;
-    const bool useStaticCrowdCache = res.crowdCache.baked && !anim.hasPrevClip &&
-                                     anim.clipIndex < res.crowdCache.clips.size();
-    if (!useStaticCrowdCache) {
+    const MeshAnimatorCounts& counts = scratchMeshCounts_[anim.meshAsset];
+    if (!shouldUseStaticCrowdCache(res, anim, counts)) {
       dynamicJointsNeeded += static_cast<std::uint32_t>(res.skin->joints.size());
     }
   }
@@ -505,7 +566,8 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
       continue;
     }
     const MeshAnimationResource& res = resIt->second;
-    if (res.crowdCache.baked && !anim.hasPrevClip && anim.clipIndex < res.crowdCache.clips.size()) {
+    const MeshAnimatorCounts& counts = scratchMeshCounts_[anim.meshAsset];
+    if (shouldUseStaticCrowdCache(res, anim, counts)) {
       const CrowdClipRange& range = res.crowdCache.clips[anim.clipIndex];
       const float wrapped = wrapAnimationTime(anim.timeSeconds, range.durationSeconds, anim.looping);
       const float u = (range.durationSeconds > 0.0f) ? std::clamp(wrapped / range.durationSeconds, 0.0f, 1.0f) : 0.0f;

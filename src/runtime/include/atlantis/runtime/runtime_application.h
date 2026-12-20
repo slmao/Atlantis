@@ -956,6 +956,7 @@ class RuntimeApplication {
       const atlantis::asset_system::AssetGuid& materialGuid);
   std::unordered_map<atlantis::asset_system::EntityGuid, EntityLifecycleRecord, EntityGuidHash> entityLifecycle_;
   std::unordered_set<atlantis::world::ecs::EntityId, EntityIdHash> inactiveEntities_;
+  std::vector<std::optional<atlantis::world::ecs::EntityId>> playAnimationBatchResolvedScratch_;
   std::uint64_t nextEntityGeneration_ = 1;
   std::size_t lastDrawItemCount_ = 0;
   std::optional<atlantis::world::ecs::EntityId> activeCameraEntity_;  // cached for logging only; scene_ is the source of truth

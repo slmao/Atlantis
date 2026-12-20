@@ -134,8 +134,11 @@ class AnimationHost {
     return {resIt->second.skinBuffer.get(), it->second.resolvedJointBase};
   }
 
+  [[nodiscard]] bool hasSkinnedAnimators() const noexcept;
   [[nodiscard]] atlantis::rhi::Buffer* jointPaletteBuffer() const noexcept { return jointPaletteBuffer_.get(); }
   [[nodiscard]] std::uint32_t jointPaletteCapacityJoints() const noexcept { return jointPaletteCapacityJoints_; }
+  [[nodiscard]] std::size_t staticPaletteJointCount() const noexcept { return staticPaletteHost_.size(); }
+  [[nodiscard]] std::uint64_t crowdBakeCount() const noexcept { return crowdBakeCount_; }
   [[nodiscard]] std::size_t crowdCachedMeshCount() const noexcept;
 
  private:
@@ -195,7 +198,15 @@ class AnimationHost {
       atlantis::world::ecs::EntityId* outEntity = nullptr,
       atlantis::asset_system::AssetId* outMeshAsset = nullptr) const noexcept;
 
+  struct MeshAnimatorCounts {
+    std::uint32_t playing = 0;
+    std::uint32_t stopped = 0;
+  };
+
+  [[nodiscard]] static bool shouldUseStaticCrowdCache(const MeshAnimationResource& res, const EntityAnimator& anim,
+                                                      const MeshAnimatorCounts& counts) noexcept;
   [[nodiscard]] bool ensureMeshSkinBuffer(MeshAnimationResource& res, atlantis::rhi::Device& device);
+  void compactStaticPalette();
   void bakeCrowdClipCache(MeshAnimationResource& res);
   void evaluateRigidAnimator(atlantis::world::BakedScene& scene, const MeshAnimationResource& res,
                              const EntityAnimator& anim);
@@ -204,11 +215,13 @@ class AnimationHost {
 
   std::unordered_map<atlantis::asset_system::AssetId, MeshAnimationResource> meshResources_;
   std::unordered_map<atlantis::world::ecs::EntityId, EntityAnimator, EntityIdHash> animators_;
-  std::unordered_map<atlantis::asset_system::AssetId, std::uint32_t> scratchMeshCounts_;
+  std::unordered_map<atlantis::asset_system::AssetId, MeshAnimatorCounts> scratchMeshCounts_;
 
   std::vector<SkinMatrix3x4> staticPaletteHost_;
   bool staticPaletteDirty_ = false;
+  bool staticPaletteNeedsCompaction_ = false;
   bool paletteDirty_ = false;
+  std::uint64_t crowdBakeCount_ = 0;
   std::unique_ptr<atlantis::rhi::Buffer> jointPaletteBuffer_;
   std::uint32_t jointPaletteCapacityJoints_ = 0;
 

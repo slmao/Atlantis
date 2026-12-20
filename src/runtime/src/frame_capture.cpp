@@ -468,7 +468,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
   };
   if (sceneScreenshot) {
     ATLANTIS_CHECK(variants.size() == 1);
-    if (device_->waitIdle().isErr()) return E::CaptureFailed;
+    // captureImage() already drained the device via waitIdle() before writing GPU skin palettes.
     auto uniform = device_->createBuffer({.purpose = rhi::BufferPurpose::Uniform, .sizeBytes = kCameraUniformBufferSizeBytes,
                                           .debugName = ATL_DEBUG_NAME("deferred_capture_camera"), .allocation = limit});
     if (uniform.isErr()) return scratchFailure("capture-camera");
@@ -711,8 +711,13 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
   if (std::ranges::any_of(variants, [](const auto& variant) { return variant.camera.camera.depthOfField.active(); })) {
     preparedDof.resize(variants.size());
   }
+#ifdef ATLANTIS_DEFERRED_FRAME
+  const bool screenshotAlreadyWaitedIdle = sceneScreenshot;
+#else
+  constexpr bool screenshotAlreadyWaitedIdle = false;
+#endif
   if (std::ranges::any_of(variants, [](const auto& variant) { return variant.camera.camera.ambientOcclusion; })) {
-    if (device_->waitIdle().isErr()) return E::CaptureFailed;
+    if (!screenshotAlreadyWaitedIdle && device_->waitIdle().isErr()) return E::CaptureFailed;
     preparedAo.resize(variants.size());
   }
   for (auto& variant : variants) {
@@ -1002,7 +1007,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       return checked.error() == rhi::CommandListCreateError::IsolatedBindingBudgetExceeded
                         ? E::BudgetExceeded : E::CaptureFailed;
   }
-  if (device_->waitIdle().isErr()) {
+  if (!screenshotAlreadyWaitedIdle && device_->waitIdle().isErr()) {
     lifecycle_.markFailed();
     return E::CaptureFailed;
   }
@@ -1990,9 +1995,17 @@ atlantis::Result<connection::FrameData, connection::ControlError> RuntimeApplica
       extent.height != 0 ? static_cast<float>(extent.width) / static_cast<float>(extent.height) : 1.0f;
   const auto camera = extractCameraMatrices(activeCamera->worldMatrix, activeCamera->camera.fovYRadians,
                                             activeCamera->camera.nearZ, activeCamera->camera.farZ, aspect);
-  const auto lighting = extractFrameLightingData(collectLights(*scene_, localShadowLight_));
+  const auto lightInputs =
+      inactiveEntities_.empty()
+          ? collectLights(*scene_, localShadowLight_)
+          : collectLights(*scene_, localShadowLight_, [this](auto entity) { return !isEntityInactive(entity); });
+  const auto lighting = extractFrameLightingData(lightInputs);
   if (camera.isErr() || lighting.isErr()) return ResultT::Err(connection::ControlError::NotRendering);
-  const auto drawItems = assembleCaptureDrawItems(collectRenderables(*scene_));
+  const auto activeRenderables =
+      inactiveEntities_.empty()
+          ? collectRenderables(*scene_)
+          : collectVisibleRenderables(*scene_, [this](auto entity) { return !isEntityInactive(entity); });
+  const auto drawItems = assembleCaptureDrawItems(activeRenderables);
   return ResultT::Ok(detail::toFrameData(lighting.value(), camera.value(), drawItems.size(),
                                         activeCamera->camera.exposureCompensationEv));
 }
@@ -2049,20 +2062,36 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   float shadowDepthOffset = 0.0f;
   float shadowWidth = 16.0f;
   float shadowCascadeDistance = 0.0f;
-  auto lighting = extractFrameLightingData(collectLights(*scene_, localShadowLight_), &shadowDepthOffset, &shadowWidth,
+  const auto lightInputs =
+      inactiveEntities_.empty()
+          ? collectLights(*scene_, localShadowLight_)
+          : collectLights(*scene_, localShadowLight_, [this](auto entity) { return !isEntityInactive(entity); });
+  auto lighting = extractFrameLightingData(lightInputs, &shadowDepthOffset, &shadowWidth,
                                            &shadowCascadeDistance);
   if (camera.isErr() || lighting.isErr()) return ResultT::Err(connection::ControlError::NotRendering);
+  const auto collectActiveSceneRenderables = [&]() {
+    return inactiveEntities_.empty()
+               ? collectRenderables(*scene_)
+               : collectVisibleRenderables(*scene_, [this](auto entity) { return !isEntityInactive(entity); });
+  };
 
 #ifdef ATLANTIS_DEFERRED_FRAME
   if (renderPathRequest_ == RenderPath::Deferred) {
+    if (device_->waitIdle().isErr()) {
+      lifecycle_.markFailed();
+      return ResultT::Err(connection::ControlError::CaptureFailed);
+    }
+    const bool hasSkinnedAnimators = animationHost_.hasSkinnedAnimators();
+    if (animationHost_.prepareGpuPalette(*device_) == nullptr && hasSkinnedAnimators) {
+      return ResultT::Err(connection::ControlError::CaptureFailed);
+    }
     detail::CaptureVariant variant;
     variant.camera = *activeCamera;
     variant.lighting = lighting.value();
     variant.shadowDepthOffset = shadowDepthOffset;
     variant.shadowWidth = shadowWidth;
     variant.shadowCascadeDistance = shadowCascadeDistance;
-    static_cast<void>(animationHost_.prepareGpuPalette(*device_));
-    variant.items = assembleCaptureDrawItems(collectRenderables(*scene_));
+    variant.items = assembleCaptureDrawItems(collectActiveSceneRenderables());
     const auto overlayList = overlay ? viewportOverlayDrawList(*overlay, *lastSeenFormat_) : std::nullopt;
     std::vector<std::uint8_t> png;
     const BootstrapConfig config;
@@ -2094,9 +2123,16 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   }
 #endif
 
-  if (device_->waitIdle().isErr()) return ResultT::Err(connection::ControlError::CaptureFailed);
+  if (device_->waitIdle().isErr()) {
+    lifecycle_.markFailed();
+    return ResultT::Err(connection::ControlError::CaptureFailed);
+  }
+  const bool hasSkinnedAnimators = animationHost_.hasSkinnedAnimators();
   atlantis::rhi::Buffer* skinJointPaletteBuffer = animationHost_.prepareGpuPalette(*device_);
-  auto drawItems = assembleCaptureDrawItems(collectRenderables(*scene_));
+  if (skinJointPaletteBuffer == nullptr && hasSkinnedAnimators) {
+    return ResultT::Err(connection::ControlError::CaptureFailed);
+  }
+  auto drawItems = assembleCaptureDrawItems(collectActiveSceneRenderables());
   std::unique_ptr<rhi::ShadowMap> localShadowAtlas;
   std::optional<renderer::LocalShadowInput> localShadow;
   if (const auto localLight = toRendererLocalShadowLight(lighting.value())) {
