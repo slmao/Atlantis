@@ -236,7 +236,7 @@ atlantis::Result<ReflectionMetadata, TransformError> transformSlangReflectionJso
             metadata.descriptorBindings.push_back(
                 DescriptorBinding{.set = space.value_or(0), .binding = *index, .type = DescriptorType::Sampler, .stage = stage});
           } else if (baseShape.has_value() && *baseShape == "structuredBuffer") {
-            // Spec 0249 / ADR 0290 D2: read-only StructuredBuffer (JSON-verified against slangc 1.4.357:
+            // Spec 0251 / ADR 0291 D2: read-only StructuredBuffer (JSON-verified against slangc 1.4.357:
             // type.kind == "resource", type.baseShape == "structuredBuffer", access absent or "read").
             const auto access = readStringField(*moduleType, "access");
             if (access.has_value() && *access != "read") {

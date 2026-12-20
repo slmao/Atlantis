@@ -801,7 +801,7 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
   cmd.drawIndexed(item.mesh->indexCount());
 }
 
-// Spec 0247 / ADR 0288 D4 & Spec 0249 / ADR 0290: binds shared material/environment/shadow/AO
+// Spec 0247 / ADR 0288 D4 & Spec 0251 / ADR 0291: binds shared material/environment/shadow/AO
 // (and optional GPU skinning) state and issues one hardware-instanced draw.
 template <DrawView view, class... AoBinding>
 void drawInstancedBatch(rhi::CommandList& cmd, rhi::Pipeline& instancedPipeline, rhi::Buffer& instanceBuffer,

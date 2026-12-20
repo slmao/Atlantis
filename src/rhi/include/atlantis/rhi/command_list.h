@@ -234,13 +234,13 @@ class CommandList {
     ATLANTIS_CHECK_MSG(false, "bindInstanceBuffer() is unsupported by this command list");
   }
 
-  // Spec 0249 / ADR 0290 D1: binds a BufferPurpose::Vertex secondary per-vertex stream at binding 2.
+  // Spec 0251 / ADR 0291 D1: binds a BufferPurpose::Vertex secondary per-vertex stream at binding 2.
   virtual void bindSecondaryVertexBuffer(Buffer& buffer) {
     static_cast<void>(buffer);
     ATLANTIS_CHECK_MSG(false, "bindSecondaryVertexBuffer() is unsupported by this command list");
   }
 
-  // Spec 0249 / ADR 0290 D2: binds a BufferPurpose::Storage read-only vertex-stage buffer at set 0, binding 9.
+  // Spec 0251 / ADR 0291 D2: binds a BufferPurpose::Storage read-only vertex-stage buffer at set 0, binding 9.
   virtual void bindStorageBuffer(Buffer& buffer) {
     static_cast<void>(buffer);
     ATLANTIS_CHECK_MSG(false, "bindStorageBuffer() is unsupported by this command list");

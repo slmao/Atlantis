@@ -764,7 +764,7 @@ internal static class Program
         st = anims.GetState(hero);
         Assert(!st.Playing && MathF.Abs(st.TimeSeconds - 0.5f) < 1e-4f, $"non-loop clamp failed: {st}");
 
-        // Spec 0249 R5: HeadlessAnimationView.PlayBatch (phase offset, restart flag, atomic validation, 0 B steady-state).
+        // Spec 0251 R5: HeadlessAnimationView.PlayBatch (phase offset, restart flag, atomic validation, 0 B steady-state).
         EntityGuid soldierA = EntityGuid.Parse("249a0000-0000-4000-8000-000000000001");
         EntityGuid soldierB = EntityGuid.Parse("249a0000-0000-4000-8000-000000000002");
         anims.RegisterClip(soldierA, new AnimationClipInfo("Run", 1.0f, true, 13u));
@@ -1673,7 +1673,7 @@ internal static class Program
 
                 context.Animations.Play(_hero, "Idle", loop: true, speed: 1.0f, blendDurationSeconds: 0.25f);
                 context.Animations.Step(0.1f);
-                // Spec 0249 R5: exercise live P/Invoke PlayBatch with phase offset and restart_if_same_clip.
+                // Spec 0251 R5: exercise live P/Invoke PlayBatch with phase offset and restart_if_same_clip.
                 Span<AnimationPlayCommand> liveBatch = stackalloc AnimationPlayCommand[1];
                 liveBatch[0] = new AnimationPlayCommand(_hero, 0u, StartTimeSeconds: 0.3f, Speed: 1.0f,
                     BlendDurationSeconds: 0.0f, Loop: true, RestartIfSameClip: true);

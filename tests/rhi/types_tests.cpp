@@ -311,7 +311,7 @@ TEST_CASE("VertexInputLayout defaults instance stream empty and compares instanc
   REQUIRE_FALSE(instanced == differentAttr);
 }
 
-TEST_CASE("Spec 0249 RHI types: Storage purpose, Uint/Uint16x4 attributes, secondary vertex stream, and vertex SSBO default",
+TEST_CASE("Spec 0251 RHI types: Storage purpose, Uint/Uint16x4 attributes, secondary vertex stream, and vertex SSBO default",
           "[rhi][skinning]") {
   using atlantis::rhi::BufferCreateParams;
   using atlantis::rhi::BufferPurpose;

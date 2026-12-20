@@ -481,7 +481,7 @@ atlantis_declare_vertex_variant(
   GROUPS core runtime android
 )
 
-# Spec 0249 / ADR 0290 D3: 7 canonical GPU-skinned instanced vertex-only variants
+# Spec 0251 / ADR 0291 D3: 7 canonical GPU-skinned instanced vertex-only variants
 # reusing unmodified canonical fragment shaders (zero .frag.spv duplication).
 set(_atlantis_skinned_geometry_src "${_atlantis_shader_src_root}/skinned/skinned_geometry.slang")
 set(_atlantis_skinned_shadow_src "${_atlantis_shader_src_root}/skinned/skinned_shadow.slang")

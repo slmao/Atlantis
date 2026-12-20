@@ -24,7 +24,7 @@
 namespace atlantis::runtime {
 
 // Manages companion .askin/.aanim assets, per-entity animators, per-mesh GPU skin buffers,
-// and the dual-tier GPU joint palette SSBO (Spec 0211 / Spec 0249 / ADR 0290).
+// and the dual-tier GPU joint palette SSBO (Spec 0211 / Spec 0251 / ADR 0291).
 struct RuntimeAnimationClipInfo {
   std::string name;
   float durationSeconds = 0.0f;
@@ -41,14 +41,14 @@ struct RuntimeAnimationState {
   float speed = 1.0f;
 };
 
-// Spec 0249 / ADR 0290 D1: 24-byte immutable per-vertex skin attribute record (binding 2).
+// Spec 0251 / ADR 0291 D1: 24-byte immutable per-vertex skin attribute record (binding 2).
 struct GpuSkinVertex {
   std::uint16_t joints[4]{0, 0, 0, 0};
   float weights[4]{1.0f, 0.0f, 0.0f, 0.0f};
 };
 static_assert(sizeof(GpuSkinVertex) == 24);
 
-// Spec 0249 / ADR 0290 D1: 48-byte row-major 3x4 affine skinning matrix stored in jointPaletteBuffer (set 0, binding 9).
+// Spec 0251 / ADR 0291 D1: 48-byte row-major 3x4 affine skinning matrix stored in jointPaletteBuffer (set 0, binding 9).
 struct SkinMatrix3x4 {
   float row0[4]{1.0f, 0.0f, 0.0f, 0.0f};
   float row1[4]{0.0f, 1.0f, 0.0f, 0.0f};
@@ -61,7 +61,7 @@ struct EntitySkinBinding {
   std::uint32_t jointPaletteOffset = 0;
 };
 
-// Spec 0249 R5 / ADR 0290 D5: batched animation playback item (C ABI v1.11).
+// Spec 0251 R5 / ADR 0291 D5: batched animation playback item (C ABI v1.11).
 struct PlayAnimationBatchItem {
   atlantis::asset_system::EntityGuid entity{};
   std::uint32_t clipIndex = 0;
@@ -75,7 +75,7 @@ struct PlayAnimationBatchItem {
 class AnimationHost {
  public:
   // Above this active animator count on a single skinned mesh, steady non-blending poses share a
-  // lazily baked 60 Hz clip table in the static prefix of jointPaletteBuffer_ (ADR 0290 D4).
+  // lazily baked 60 Hz clip table in the static prefix of jointPaletteBuffer_ (ADR 0291 D4).
   static constexpr std::uint32_t kCrowdPoseCacheThreshold = 16U;
   static constexpr float kCrowdPoseSampleRateHz = 60.0f;
 
@@ -104,7 +104,7 @@ class AnimationHost {
                                    std::string_view clipName, bool loop, float speed, float blendDurationSeconds,
                                    std::optional<atlantis::world::ecs::EntityId> resolvedEntity = {});
 
-  // Spec 0249 R5: applies a batch of playback commands in one pass with optional phase offset.
+  // Spec 0251 R5: applies a batch of playback commands in one pass with optional phase offset.
   [[nodiscard]] bool playAnimationBatch(
       atlantis::world::BakedScene& scene, atlantis::rhi::Device& device,
       std::span<const PlayAnimationBatchItem> items,

@@ -457,7 +457,7 @@ class RuntimeApplication {
       std::span<const LifecycleBatchOp> ops, std::span<std::uint8_t> outApplied);
   [[nodiscard]] std::size_t lastDrawItemCount() const noexcept { return lastDrawItemCount_; }
 
-  // Skeletal skinning & scene-node animation controls (Spec 0211 R3 / Spec 0249 R5).
+  // Skeletal skinning & scene-node animation controls (Spec 0211 R3 / Spec 0251 R5).
   [[nodiscard]] std::uint32_t animationClipCount(const atlantis::asset_system::EntityGuid& entityGuid) const noexcept;
   [[nodiscard]] std::optional<RuntimeAnimationClipInfo> animationClipInfo(
       const atlantis::asset_system::EntityGuid& entityGuid, std::uint32_t clipIndex) const;

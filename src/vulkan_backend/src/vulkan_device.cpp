@@ -483,7 +483,7 @@ class DescriptorPoolGuard {
   // slot, binding 6.
   // ADR-0159: the full IBL combination adds packed G/B and AO.
   poolSizes[1].descriptorCount = samplersPerSet * maxSets;
-  // Spec 0249 / ADR 0290 D2: optional read-only vertex-stage storage buffer at set 0, binding 9.
+  // Spec 0251 / ADR 0291 D2: optional read-only vertex-stage storage buffer at set 0, binding 9.
   poolSizes[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
   poolSizes[2].descriptorCount = maxSets;
 
@@ -1346,7 +1346,7 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
     binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     setLayoutBindings.push_back(binding);
   }
-  // Spec 0249 / ADR 0290 D2: optional read-only vertex-stage storage buffer at fixed sparse slot binding 9.
+  // Spec 0251 / ADR 0291 D2: optional read-only vertex-stage storage buffer at fixed sparse slot binding 9.
   if (params.hasVertexStorageBuffer) {
     VkDescriptorSetLayoutBinding storageBinding{};
     storageBinding.binding = atlantis::rhi::kVertexStorageBufferBinding;

@@ -239,7 +239,7 @@ struct InstancingInput {
   std::span<rhi::Pipeline* const> cascadeMaskPipelinesByDrawItem{};
 };
 
-// Spec 0249 / ADR 0290 D1: 80-byte per-instance record for GPU-skinned draws (binding 1, locations 4..8).
+// Spec 0251 / ADR 0291 D1: 80-byte per-instance record for GPU-skinned draws (binding 1, locations 4..8).
 struct SkinningInstanceRecord {
   std::array<float, 16> objectToWorld{};
   std::uint32_t jointBase = 0;
@@ -247,7 +247,7 @@ struct SkinningInstanceRecord {
 };
 static_assert(sizeof(SkinningInstanceRecord) == 80);
 
-// Spec 0249 / ADR 0290: optional per-frame GPU skeletal skinning bindings.
+// Spec 0251 / ADR 0291: optional per-frame GPU skeletal skinning bindings.
 // Borrowed for a single Renderer::drawFrame() call; nullptr leaves skinned items on the bind-pose static path.
 struct SkinningInput {
   // Caller-owned BufferPurpose::Vertex host-visible buffer receiving 80-byte SkinningInstanceRecord entries.
@@ -313,7 +313,7 @@ struct FrameRenderParams {
   const DirectionalShadowCascadeInput* directionalCascades = nullptr;
   // Spec 0247 / ADR 0288: optional hardware instancing stream and pre-selected instanced pipelines.
   const InstancingInput* instancing = nullptr;
-  // Spec 0249 / ADR 0290: optional GPU skeletal skinning stream, joint palette SSBO, and skinned pipelines.
+  // Spec 0251 / ADR 0291: optional GPU skeletal skinning stream, joint palette SSBO, and skinned pipelines.
   const SkinningInput* skinning = nullptr;
 };
 

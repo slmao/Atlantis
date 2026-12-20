@@ -1,4 +1,4 @@
-// Spec 0249 / ADR 0290 D1-D3: canonical GPU-skinned instanced vertex shaders
+// Spec 0251 / ADR 0291 D1-D3: canonical GPU-skinned instanced vertex shaders
 // reading 60B static mesh attributes from binding 0 (locations 0..3),
 // 80B per-instance objectToWorld + jointBase from binding 1 (locations 4..8),
 // 24B per-vertex uint16x4 joints + float4 weights from binding 2 (locations 9..10),

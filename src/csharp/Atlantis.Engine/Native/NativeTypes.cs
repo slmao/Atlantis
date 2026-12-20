@@ -140,7 +140,7 @@ internal struct NativeAnimationState
     public float Speed;
 }
 
-// Blittable 36-byte match for AtlantisAnimationPlayBatchItem (C ABI v1.11, Spec 0249 R5).
+// Blittable 36-byte match for AtlantisAnimationPlayBatchItem (C ABI v1.11, Spec 0251 R5).
 [StructLayout(LayoutKind.Sequential)]
 internal struct NativeAnimationPlayBatchItem
 {

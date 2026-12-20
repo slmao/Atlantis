@@ -521,7 +521,7 @@ TEST_CASE("live Vulkan runtime C ABI v1.2 skinned and rigid scene-node animation
   REQUIRE(atlantis_rt_get_animation_state(rt, &heroGuid, &state) == ATLANTIS_RESULT_OK);
   CHECK(state.playing == 0u);
 
-  // Spec 0249 R5: C ABI v1.11 PlayBatch validation, phase offset, restart_if_same_clip, and 24-entity crowd instancing.
+  // Spec 0251 R5: C ABI v1.11 PlayBatch validation, phase offset, restart_if_same_clip, and 24-entity crowd instancing.
   CHECK(atlantis_rt_play_animation_batch(rt, nullptr, 0u) == ATLANTIS_RESULT_OK);
   CHECK(atlantis_rt_play_animation_batch(rt, nullptr, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   AtlantisAnimationPlayBatchItem badBatchItem{heroGuid, 0u, -0.1f, 1.0f, 0.0f, 1u, 0u, {0u, 0u}};

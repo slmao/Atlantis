@@ -14,7 +14,7 @@ public readonly record struct AnimationState(
     float DurationSeconds,
     float Speed);
 
-// Batched animation playback command with initial phase offset (Spec 0249 R5).
+// Batched animation playback command with initial phase offset (Spec 0251 R5).
 public readonly record struct AnimationPlayCommand(
     EntityGuid Entity,
     uint ClipIndex,
@@ -24,7 +24,7 @@ public readonly record struct AnimationPlayCommand(
     bool Loop = true,
     bool RestartIfSameClip = false);
 
-// Managed animation playback interface exposed on IGameContext (Spec 0211 R4 / Spec 0249 R5).
+// Managed animation playback interface exposed on IGameContext (Spec 0211 R4 / Spec 0251 R5).
 public interface IAnimationView
 {
     uint GetClipCount(EntityGuid entity);

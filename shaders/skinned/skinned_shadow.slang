@@ -1,4 +1,4 @@
-// Spec 0249 / ADR 0290 D1-D3: GPU-skinned instanced directional shadow caster
+// Spec 0251 / ADR 0291 D1-D3: GPU-skinned instanced directional shadow caster
 // vertex variants reading 80B objectToWorld + jointBase from binding 1 (locations 4..8),
 // 24B per-vertex uint16x4 joints + float4 weights from binding 2 (locations 9..10),
 // and 48B SkinMatrix3x4 rows from read-only set 0, binding 9.

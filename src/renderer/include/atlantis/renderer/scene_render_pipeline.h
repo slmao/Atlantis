@@ -498,7 +498,7 @@ struct SceneRenderView {
   std::vector<BatchCountSlot> instancingCountScratch;
   std::uint32_t instancingCountStamp = 0;
 
-  // Spec 0249 / ADR 0290: lazily allocated per-view GPU skinning instance buffer (80 B/inst) & pipeline caches.
+  // Spec 0251 / ADR 0291: lazily allocated per-view GPU skinning instance buffer (80 B/inst) & pipeline caches.
   std::unique_ptr<rhi::Buffer> skinnedInstanceBuffer;
   std::uint32_t skinnedInstanceCapacity = 0;
   InstancedMaterialPipelineCache skinnedMaterialPipelines;
@@ -633,7 +633,7 @@ struct LiveViewRecordBindings {
   bool opaqueOnly = false;
   std::optional<std::array<float, 16>> shadowFrustumClip = std::nullopt;
   const DirectionalShadowCascadeInput* directionalCascades = nullptr;
-  // Spec 0249 / ADR 0290: optional caller-owned joint palette SSBO (BufferPurpose::Storage, 48 B/joint).
+  // Spec 0251 / ADR 0291: optional caller-owned joint palette SSBO (BufferPurpose::Storage, 48 B/joint).
   rhi::Buffer* skinJointPaletteBuffer = nullptr;
 };
 
@@ -875,7 +875,7 @@ class SceneRenderPipeline {
   bool instancedShadowCastAttempted_ = false;
   bool instancedCascadeOpaqueAttempted_ = false;
 
-  // Spec 0249 / ADR 0290: lazily loaded GPU-skinned vertex SPIR-V blobs and shared shadow pipelines.
+  // Spec 0251 / ADR 0291: lazily loaded GPU-skinned vertex SPIR-V blobs and shared shadow pipelines.
   std::vector<std::uint32_t> skinnedMinimalMeshVertSpirv_;
   std::vector<std::uint32_t> skinnedUnlitTexturedVertSpirv_;
   std::vector<std::uint32_t> skinnedLitPbrVertSpirv_;

@@ -91,7 +91,7 @@ typedef struct AtlantisAnimationState {
   float speed;
 } AtlantisAnimationState;
 
-/* Batched animation playback item with phase offset (v1.11, Spec 0249 R5, 36 bytes). */
+/* Batched animation playback item with phase offset (v1.11, Spec 0251 R5, 36 bytes). */
 typedef struct AtlantisAnimationPlayBatchItem {
   AtlantisGuid entity;
   uint32_t clip_index;
@@ -462,7 +462,7 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_get_render_stats(const AtlantisRuntime* rt
 ATLANTIS_CAPI_API int32_t atlantis_rt_capture_frame_png(AtlantisRuntime* rt, const char* path_utf8,
                                                         uint32_t* out_width, uint32_t* out_height);
 
-/* Batched crowd animation playback with initial phase offset C ABI v1.11 hook (Spec 0249 R5). */
+/* Batched crowd animation playback with initial phase offset C ABI v1.11 hook (Spec 0251 R5). */
 ATLANTIS_CAPI_API int32_t atlantis_rt_play_animation_batch(AtlantisRuntime* rt,
                                                            const AtlantisAnimationPlayBatchItem* items,
                                                            uint32_t count);

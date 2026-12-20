@@ -1,4 +1,4 @@
-// Spec 0249 / ADR 0290: real-GPU verification of vertex-shader skeletal skinning & instanced crowd animation
+// Spec 0251 / ADR 0291: real-GPU verification of vertex-shader skeletal skinning & instanced crowd animation
 // (invalid binding-2/SSBO layout rejection, GPU-vs-CPU evaluateLinearBlendSkinning pixel parity across Forward PBR +
 // normal map + single-map shadow, Deferred OpaqueRecords, and 4-cascade CSM Opaque + Mask for single hero & 64-entity
 // crowd with cross-fade & non-uniform scales, profiling counters, and 0 B lazy allocation under Fatal VVL).

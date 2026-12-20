@@ -547,8 +547,8 @@ class FakeCommandList final : public atlantis::rhi::CommandList {
     SetScissor,               // Plan 0056 P4
     DrawIndexedRange,         // Plan 0056 P4
     BindInstanceBuffer,         // Spec 0247
-    BindSecondaryVertexBuffer,  // Spec 0249
-    BindStorageBuffer,          // Spec 0249
+    BindSecondaryVertexBuffer,  // Spec 0251
+    BindStorageBuffer,          // Spec 0251
     DrawIndexedInstanced,       // Spec 0247
   };
 
