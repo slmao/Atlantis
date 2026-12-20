@@ -1,7 +1,8 @@
 // Spec 0247 / ADR 0288: real-GPU verification of static-mesh hardware GPU instancing
-// (invalid layout rejection, Forward PBR+normal-map+shadow pixel parity under non-uniform
-// scales, and SceneRenderPipeline lazy allocation / CSM Opaque+Mask parity under Fatal VVL).
+// (invalid layout rejection, Forward/Deferred/single-map-shadow/CSM-opaque/CSM-mask pixel parity
+// under non-uniform scales, profiling counters, and SceneRenderPipeline lazy allocation under Fatal VVL).
 
+#include <atlantis/profile.h>
 #include <atlantis/render_graph/execution.h>
 #include <atlantis/render_graph/render_graph_builder.h>
 #include <atlantis/renderer/draw_item.h>
@@ -498,7 +499,20 @@ TEST_CASE("Hardware GPU instancing matches single-draw push-constant pixels for 
   const std::vector<atlantis::rhi::Pipeline*> instMainPipes(items.size(), instPbrPipe.value().get());
 
   Renderer renderer;
-  const auto renderOne = [&](const InstancingInput* instancing, atlantis::renderer::FrameDrawStats& outStats) {
+#if ATLANTIS_PROFILING
+  struct RecordingGuard {
+    RecordingGuard() { atlantis::profile::startRecording(); }
+    ~RecordingGuard() { atlantis::profile::stopRecording(); }
+  } recordingGuard;
+#endif
+  const auto renderOne = [&](const InstancingInput* instancing, atlantis::renderer::FrameDrawStats& outStats,
+                             std::uint64_t* outFrameId) {
+#if ATLANTIS_PROFILING
+    atlantis::profile::beginFrame();
+    if (outFrameId != nullptr) *outFrameId = atlantis::profile::currentFrameId();
+#else
+    static_cast<void>(outFrameId);
+#endif
     auto target = offscreen.value()->acquireTarget();
     REQUIRE(target.isOk());
     auto cmd = device->createCommandList();
@@ -530,7 +544,8 @@ TEST_CASE("Hardware GPU instancing matches single-draw push-constant pixels for 
   };
 
   atlantis::renderer::FrameDrawStats refStats{};
-  const auto refPixels = renderOne(nullptr, refStats);
+  std::uint64_t refFrameId = 0;
+  const auto refPixels = renderOne(nullptr, refStats, &refFrameId);
 
   const InstancingInput instInput{
       .instanceBuffer = instBuf.value().get(),
@@ -539,7 +554,8 @@ TEST_CASE("Hardware GPU instancing matches single-draw push-constant pixels for 
       .shadowCastPipeline = instShadowPipe.value().get(),
   };
   atlantis::renderer::FrameDrawStats instStats{};
-  const auto instPixels = renderOne(&instInput, instStats);
+  std::uint64_t instFrameId = 0;
+  const auto instPixels = renderOne(&instInput, instStats, &instFrameId);
 
   CHECK(refStats.primaryDrawn == 6U);
   CHECK(refStats.mainPassDrawCalls == 6U);
@@ -547,6 +563,25 @@ TEST_CASE("Hardware GPU instancing matches single-draw push-constant pixels for 
   CHECK(instStats.primaryDrawn == 6U);
   CHECK(instStats.mainPassDrawCalls == 1U);
   CHECK(instStats.shadowPassDrawCalls == 1U);
+
+#if ATLANTIS_PROFILING
+  atlantis::profile::FrameRecord refRec{};
+  atlantis::profile::FrameRecord instRec{};
+  REQUIRE(atlantis::profile::readFrame(refFrameId, refRec));
+  REQUIRE(atlantis::profile::readFrame(instFrameId, instRec));
+  const auto drawCallsIdx = atlantis::profile::internName("draw_calls");
+  const auto trianglesIdx = atlantis::profile::internName("triangles");
+  const auto instBindIdx = atlantis::profile::internName("instance_buffer_binds");
+  // Single-draw: 6 shadow + 6 main + 1 output transform = 13 draws. Instanced: 1 + 1 + 1 = 3 draws.
+  CHECK(refRec.counter[drawCallsIdx] == 13.0);
+  CHECK(instRec.counter[drawCallsIdx] == 3.0);
+  // Both paths submit the exact same triangle count (6 instances * 4 tris * 2 passes + 1 fullscreen tri = 49).
+  CHECK(refRec.counter[trianglesIdx] == 49.0);
+  CHECK(instRec.counter[trianglesIdx] == 49.0);
+  CHECK(refRec.counter[instBindIdx] == 0.0);
+  // Bound once in the shadow pass and once in the main pass (reset across pass boundaries).
+  CHECK(instRec.counter[instBindIdx] == 2.0);
+#endif
 
   REQUIRE(refPixels.size() == instPixels.size());
   int maxChannelDiff = 0;
@@ -781,6 +816,206 @@ TEST_CASE("SceneRenderPipeline lazily allocates instancing resources only on rep
   for (std::size_t i = 0; i < refPixels.size(); ++i) {
     maxChannelDiff = std::max(maxChannelDiff, std::abs(static_cast<int>(refPixels[i]) - static_cast<int>(instPixels[i])));
   }
+  CHECK(maxChannelDiff <= 1);
+
+  view.retire();
+  pipeline.shutdown();
+  REQUIRE(device->waitIdle().isOk());
+}
+
+TEST_CASE("Deferred OpaqueRecords hardware GPU instancing matches single-draw pixels via SceneRenderPipeline",
+          "[vulkan_backend][gpu][instancing][deferred]") {
+  auto manifestRes = loadShaderManifest(ATLANTIS_TEST_SHADER_MANIFEST_PATH);
+  REQUIRE(manifestRes.isOk());
+  const ShaderManifest& manifest = manifestRes.value();
+
+  auto deviceRes = atlantis::vulkan_backend::createDevice(
+      {.applicationName = "Atlantis Deferred Instancing Parity GPU Test", .enableValidationLayers = true});
+  REQUIRE(deviceRes.isOk());
+  std::unique_ptr<Device> device = std::move(deviceRes.value());
+
+  RenderPipelineShaderSet shaders{};
+  for (const auto& entry : manifest.entries) {
+    shaders.artifacts[entry.id] = {manifest.rootDirectory / entry.vertexSpirv,
+                                   manifest.rootDirectory / entry.fragmentSpirv};
+  }
+  const auto loadPair = [&](const char* id, const VertexInputLayout& layout) -> ShaderPairBlob {
+    return {layout, readSpirv(*manifest.resolveVertexSpirv(id)), readSpirv(*manifest.resolveFragmentSpirv(id))};
+  };
+  shaders.pbrDirectLitNormalMap = loadPair("pbr_direct_lit_normal_map", pbrNormalMapLayout());
+  shaders.unlitTextured = loadPair("textured_quad", unlitUvLayout());
+  shaders.shadowCast = loadPair("shadow_cast", shadowPosLayout());
+  shaders.outputTransformUnorm = loadPair("output_transform_unorm", fullscreenLayout());
+  shaders.outputTransformSrgb = loadPair("output_transform_srgb", fullscreenLayout());
+  shaders.cameraUniformBufferBytes = kCameraUniformBytes;
+
+  auto pipelineRes = SceneRenderPipeline::create(*device, std::move(shaders), false);
+  REQUIRE(pipelineRes.isOk());
+  SceneRenderPipeline pipeline = std::move(pipelineRes.value());
+  auto outPipe = pipeline.createOutputTransformPipeline(Format::Rgba8Unorm);
+  REQUIRE(outPipe != nullptr);
+  pipeline.commitOutputTransformPipeline(Format::Rgba8Unorm, std::move(outPipe));
+
+  constexpr Extent2D kExtent{256, 256};
+  SceneRenderView view;
+  pipeline.ensureLiveAttachments(view, kExtent, false, std::nullopt, false);
+  auto offscreen = device->createOffscreenTarget({.extent = kExtent, .format = Format::Rgba8Unorm});
+  REQUIRE(offscreen.isOk());
+  auto matSampler = device->createSampler({.filter = Filter::Linear, .addressMode = AddressMode::Repeat});
+  REQUIRE(matSampler.isOk());
+
+  std::array<std::uint8_t, 64> albedoBytes{};
+  std::array<std::uint8_t, 64> normalBytes{};
+  std::array<std::uint8_t, 64> emissiveBytes{};
+  for (std::size_t i = 0; i < 16; ++i) {
+    const bool checker = ((i / 4) + (i % 4)) % 2 == 0;
+    albedoBytes[i * 4 + 0] = checker ? 210 : 85;
+    albedoBytes[i * 4 + 1] = checker ? 135 : 190;
+    albedoBytes[i * 4 + 2] = checker ? 75 : 215;
+    albedoBytes[i * 4 + 3] = 255;
+    normalBytes[i * 4 + 0] = 160;
+    normalBytes[i * 4 + 1] = 150;
+    normalBytes[i * 4 + 2] = 248;
+    normalBytes[i * 4 + 3] = 255;
+    emissiveBytes[i * 4 + 0] = 255;
+    emissiveBytes[i * 4 + 1] = 255;
+    emissiveBytes[i * 4 + 2] = 255;
+    emissiveBytes[i * 4 + 3] = 255;
+  }
+  auto albedoTex = uploadTexture4x4(*device, SampledTextureFormat::Rgba8Srgb, albedoBytes);
+  auto normalTex = uploadTexture4x4(*device, SampledTextureFormat::Rgba8Unorm, normalBytes);
+  auto emissiveTex = uploadTexture4x4(*device, SampledTextureFormat::Rgba8Srgb, emissiveBytes);
+
+  auto basePipe = device->createPipeline({
+      .vertexShader = {pipeline.shaders().pbrDirectLitNormalMap.vertexSpirv.data(),
+                       pipeline.shaders().pbrDirectLitNormalMap.vertexSpirv.size()},
+      .fragmentShader = {pipeline.shaders().pbrDirectLitNormalMap.fragmentSpirv.data(),
+                         pipeline.shaders().pbrDirectLitNormalMap.fragmentSpirv.size()},
+      .vertexInputLayout = pbrNormalMapLayout(),
+      .colorFormat = HdrFormat::Rgba16Float,
+      .depthFormat = DepthFormat::D32Sfloat,
+      .pushConstantSizeBytes = 112,
+      .sampledTextureBindingCount = 4,
+  });
+  REQUIRE(basePipe.isOk());
+  Material opaqueMat(std::move(basePipe.value()), MaterialPushConstantLayout::PbrDirectLit, albedoTex.get(),
+                     matSampler.value().get(), {1, 1, 1, 1}, 0.25f, 0.45f, MaterialEnvironmentBinding::None,
+                     normalTex.get(), 0, 0, {0, 0, 0}, 0, 0, 0, {0, 0, 0}, MaterialAlphaMode::Opaque, 0.0f,
+                     emissiveTex.get());
+
+  Mesh mesh = createBoxMesh(*device);
+  auto camBuf = device->createBuffer({.purpose = BufferPurpose::Uniform, .sizeBytes = kCameraUniformBytes});
+  REQUIRE(camBuf.isOk());
+  const auto viewMat = makeTranslation(0.0f, -1.5f, -8.0f);
+  const auto projMat = makePerspective(0.95f, 1.0f, 0.2f, 40.0f);
+  const auto worldCam = makeTranslation(0.0f, 1.5f, 8.0f);
+  const auto lightView = makeTranslation(0.0f, 0.0f, -10.0f);
+  const auto lightProj = makeOrtho(8.0f, 8.0f, 1.0f, 25.0f);
+  writeCameraAndLightUniform(*camBuf.value(), pipeline.shadowLightSpaceBuffer(), viewMat, projMat, lightView, lightProj);
+
+  std::vector<DrawItem> items{
+      {.mesh = &mesh, .material = &opaqueMat, .objectToWorld = makeTrs(-2.6f, 0.2f, -1.0f, 0.2f, 0.4f, 1.4f, 0.7f, 1.1f)},
+      {.mesh = &mesh, .material = &opaqueMat, .objectToWorld = makeTrs(-0.9f, 0.4f, -0.5f, -0.3f, 0.8f, 0.8f, 1.5f, 0.9f)},
+      {.mesh = &mesh, .material = &opaqueMat, .objectToWorld = makeTrs(0.9f, 0.1f, -1.5f, 0.4f, -0.6f, 1.2f, 1.1f, 0.6f)},
+      {.mesh = &mesh, .material = &opaqueMat, .objectToWorld = makeTrs(2.6f, 0.3f, -0.8f, -0.2f, -0.5f, -1.1f, 1.2f, 1.0f)},
+      {.mesh = &mesh, .material = &opaqueMat, .objectToWorld = makeTrs(-1.5f, 1.9f, -2.2f, 0.5f, 0.2f, 1.6f, 0.6f, 1.3f)},
+      {.mesh = &mesh, .material = &opaqueMat, .objectToWorld = makeTrs(1.6f, 1.8f, -2.0f, -0.4f, 0.7f, 0.7f, 1.4f, 1.2f)},
+  };
+
+  const PreparedLiveView prepared = pipeline.prepareLiveView(
+      view,
+      atlantis::renderer::LiveViewPrepareInput{
+          .extent = kExtent,
+          .targetFormat = Format::Rgba8Unorm,
+          .renderPathRequest = atlantis::renderer::RenderPath::Deferred,
+          .camera = {.view = viewMat, .projection = projMat, .worldMatrix = worldCam, .worldPosition = {0.0f, 1.5f, 8.0f}},
+          .hasDirectionalLight = true,
+          .drawItems = items,
+          .materialsAddedThisFrame = true,
+          .sceneGeneration = 1,
+          .enableDeferredPath = true,
+      });
+  REQUIRE(prepared.deferredActive);
+  REQUIRE(view.deferredLive.resolve != nullptr);
+
+  // 1) Instanced Deferred OpaqueRecords via SceneRenderPipeline::recordLiveView():
+  std::vector<std::uint8_t> instPixels;
+  {
+    auto target = offscreen.value()->acquireTarget();
+    REQUIRE(target.isOk());
+    auto cmd = device->createCommandList();
+    REQUIRE(cmd.isOk());
+    const auto end = pipeline.recordLiveView(
+        view, prepared, *cmd.value(), *target.value(),
+        LiveViewRecordBindings{
+            .cameraUniformBuffer = *camBuf.value(),
+            .outputTransformPipeline = *pipeline.outputTransformPipelineFor(Format::Rgba8Unorm),
+            .drawItems = items,
+            .shadowCasterDrawItems = items,
+            .finalColorState = ResourceState::TransferSource,
+        });
+    REQUIRE(device->submit(std::move(cmd.value()), *target.value()).isOk());
+    REQUIRE(device->waitIdle().isOk());
+    CHECK(end.stats.primaryDrawn == 6U);
+    CHECK(end.stats.mainPassDrawCalls == 1U);
+    CHECK(end.stats.shadowPassDrawCalls == 1U);
+    instPixels = readbackTarget(*device, *target.value(), kExtent);
+  }
+
+  // 2) Non-instanced Deferred OpaqueRecords reference via Renderer::drawFrame(..., .instancing = nullptr):
+  std::array<atlantis::rhi::HdrColorTarget*, 3> records{
+      view.deferredLive.records[0].get(),
+      view.deferredLive.records[1].get(),
+      view.deferredLive.records[2].get(),
+  };
+  const atlantis::renderer::DeferredFrameInput deferredRef{
+      records, *view.deferredLive.resolve, *view.deferredLive.sampler, prepared.deferredConstants,
+      view.deferredLive.blend.get(), view.deferredLive.copy.get(), true};
+  std::vector<std::uint8_t> refPixels;
+  {
+    auto target = offscreen.value()->acquireTarget();
+    REQUIRE(target.isOk());
+    auto cmd = device->createCommandList();
+    REQUIRE(cmd.isOk());
+    const auto end = pipeline.renderer().drawFrame(*cmd.value(), FrameRenderParams{
+        .colorTarget = *target.value(),
+        .depthTarget = *view.depthTexture,
+        .cameraUniformBuffer = *camBuf.value(),
+        .drawItems = items,
+        .finalColorState = ResourceState::TransferSource,
+        .hdrColorTarget = *view.hdrColorTarget,
+        .fullscreenTriangleVertexBuffer = pipeline.fullscreenTriangleVertexBuffer(),
+        .fullscreenTriangleIndexBuffer = pipeline.fullscreenTriangleIndexBuffer(),
+        .outputTransformPipeline = *pipeline.outputTransformPipelineFor(Format::Rgba8Unorm),
+        .outputTransformSampler = pipeline.outputTransformSampler(),
+        .shadowMap = pipeline.shadowMap(),
+        .shadowMapSampler = pipeline.shadowMapSampler(),
+        .shadowCastPipeline = pipeline.shadowCastPipeline(),
+        .shadowLightSpaceBuffer = pipeline.shadowLightSpaceBuffer(),
+        .shadowCasterDrawItems = items,
+        .cameraWorldPosition = prepared.unjitteredCamera.worldPosition,
+        .deferred = &deferredRef,
+        .instancing = nullptr,
+    });
+    REQUIRE(device->submit(std::move(cmd.value()), *target.value()).isOk());
+    REQUIRE(device->waitIdle().isOk());
+    CHECK(end.stats.primaryDrawn == 6U);
+    CHECK(end.stats.mainPassDrawCalls == 6U);
+    CHECK(end.stats.shadowPassDrawCalls == 6U);
+    refPixels = readbackTarget(*device, *target.value(), kExtent);
+  }
+
+  REQUIRE(refPixels.size() == instPixels.size());
+  int maxChannelDiff = 0;
+  std::size_t nonBgPixels = 0;
+  for (std::size_t i = 0; i < refPixels.size(); i += 4) {
+    if (refPixels[i] > 40 || refPixels[i + 1] > 40 || refPixels[i + 2] > 40) ++nonBgPixels;
+    for (std::size_t c = 0; c < 4; ++c) {
+      maxChannelDiff = std::max(maxChannelDiff,
+                                std::abs(static_cast<int>(refPixels[i + c]) - static_cast<int>(instPixels[i + c])));
+    }
+  }
+  CHECK(nonBgPixels > 2000U);
   CHECK(maxChannelDiff <= 1);
 
   view.retire();
