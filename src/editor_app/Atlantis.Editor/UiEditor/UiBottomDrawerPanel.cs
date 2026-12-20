@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Threading;
 using Atlantis.Editor.Model.UiEditor;
 using Atlantis.Ui.Authoring;
 using Atlantis.Ui.Core;
@@ -56,8 +57,14 @@ public sealed class UiBottomDrawerPanel : TabControl
         Items.Add(new TabItem { Header = "Mock Data & Actions", Content = mockDock });
         Items.Add(new TabItem { Header = "Session & History", Content = sessionDock });
 
-        _workspace.StateChanged += Refresh;
+        _workspace.StateChanged += OnWorkspaceStateChanged;
         Refresh();
+    }
+
+    private void OnWorkspaceStateChanged()
+    {
+        if (Dispatcher.UIThread.CheckAccess()) Refresh();
+        else Dispatcher.UIThread.Post(Refresh);
     }
 
     public void Refresh()

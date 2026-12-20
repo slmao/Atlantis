@@ -29,7 +29,8 @@ public sealed class UiVirtualList
         Action<UiRuntimeNode, int> bindRow,
         UiFontRegistry? fonts = null,
         float gap = 0f,
-        string rowWidgetType = "Button")
+        string rowWidgetType = "Button",
+        string? rowClickAction = null)
     {
         _instance = instance ?? throw new ArgumentNullException(nameof(instance));
         _container = scrollContainer ?? throw new ArgumentNullException(nameof(scrollContainer));
@@ -40,6 +41,8 @@ public sealed class UiVirtualList
         _fonts = fonts ?? new UiFontRegistry();
 
         _container.IsVirtualManaged = true;
+        _container.OnScrollOffsetChanged = SetScrollOffset;
+        _container.OnVirtualLayoutSync = () => SyncVisibleWindow(forceRebind: false);
         _container.Children.Clear();
 
         _instance.UpdateLayout();
@@ -54,6 +57,8 @@ public sealed class UiVirtualList
                 Id = $"{_container.Id}/row_{i}",
                 Type = rowWidgetType,
             };
+            if (!string.IsNullOrEmpty(rowClickAction))
+                src.Events["click"] = new UiEventAction(rowClickAction);
             src.Props["size"] = UiPropValue.FromVec2(MathF.Max(32f, _container.CanvasRect.Width), _itemHeight);
             src.Props["backgroundColor"] = UiPropValue.FromVec4(0.14, 0.18, 0.25, 0.92);
             src.Props["hoverColor"] = UiPropValue.FromVec4(0.24, 0.34, 0.48, 0.96);
@@ -118,8 +123,14 @@ public sealed class UiVirtualList
         _container.ScrollOffsetY = _scrollOffsetY;
         SyncVisibleWindow(forceRebind: false);
 
+        UiRuntimeNode? focusedRow = null;
         for (int i = 0; i < _pool.Length; ++i)
-            _pool[i].IsFocused = _pool[i].IsVisible && _pool[i].BoundVirtualIndex == _focusedIndex;
+        {
+            bool match = _pool[i].IsVisible && _pool[i].BoundVirtualIndex == _focusedIndex;
+            _pool[i].IsFocused = match;
+            if (match) focusedRow = _pool[i];
+        }
+        if (focusedRow is not null) _instance.SetFocus(focusedRow.Id);
         _instance.NotifyExternalVisualChange();
         return true;
     }

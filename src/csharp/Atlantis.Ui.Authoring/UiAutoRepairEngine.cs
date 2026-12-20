@@ -5,11 +5,12 @@ using Atlantis.Ui.Core;
 
 namespace Atlantis.Ui.Authoring;
 
+// Explicit edit authorization grant; defaults to preview-only (AutoCommit=false) per Spec 0249 R5.
 public sealed record UiEditGrant(
     UiEditScope? Scope = null,
     int MaxAttempts = 4,
     int MaxOperations = 16,
-    bool AutoCommit = true);
+    bool AutoCommit = false);
 
 public sealed record UiAutoRepairResult(
     bool Ok,
@@ -19,7 +20,9 @@ public sealed record UiAutoRepairResult(
     UiCommitReceipt? Receipt,
     UiPreviewDiffResult Preview,
     IReadOnlyList<string> AppliedRepairs,
-    IReadOnlyList<UiDiagnostic> Diagnostics);
+    IReadOnlyList<UiDiagnostic> Diagnostics,
+    int RemainingAttempts = 0,
+    bool ReplayedFromCache = false);
 
 // Bounded deterministic dry-run -> diagnose -> repair -> verify loop respecting locks, scope, and budgets.
 public static class UiAutoRepairEngine
@@ -31,21 +34,41 @@ public static class UiAutoRepairEngine
         IReadOnlyList<UiViewportSpec>? viewports = null,
         string locale = "en")
     {
-        UiEditGrant g = grant ?? new UiEditGrant(request.Scope);
-        UiEditScope? effectiveScope = g.Scope ?? request.Scope;
-        int maxAttempts = Math.Clamp(g.MaxAttempts, 1, 4);
-        int maxOps = Math.Clamp(g.MaxOperations, 1, 64);
+        UiEditGrant g = grant ?? new UiEditGrant(request.Scope, AutoCommit: false);
+        UiEditScope? effectiveScope = UiEditScope.Intersect(g.Scope ?? request.Scope, session.Policy.AiScopeCeiling);
+        int maxAttempts = Math.Clamp(Math.Min(g.MaxAttempts, session.Policy.MaxAiRepairAttempts), 1, 4);
+        int maxOps = Math.Clamp(Math.Min(g.MaxOperations, session.Policy.MaxAiOperations), 1, 64);
 
         if (!session.TryRead(request.DocumentId, out UiDocument? baseDoc, out ulong currentRev, out UiLockSet? locks) || baseDoc is null || locks is null)
         {
             var err = new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"Document '{request.DocumentId}' is not open.") };
-            return new(false, false, 0, 0, null, new(false, 0, 0, Array.Empty<UiDiffEntry>(), new Dictionary<string, string>(), err, Array.Empty<UiViewportProbeResult>()), Array.Empty<string>(), err);
+            return new(false, false, 0, 0, null, new(false, 0, 0, Array.Empty<UiDiffEntry>(), new Dictionary<string, string>(), err, Array.Empty<UiViewportProbeResult>()), Array.Empty<string>(), err, maxAttempts);
+        }
+
+        // Check requestId + payload hash cache BEFORE revision comparison for persistent session idempotency (Spec 0249 R9).
+        string cacheHash = session.ComputeAutoRepairHash(request, g, viewports, locale);
+        if (!string.IsNullOrWhiteSpace(request.RequestId) &&
+            session.TryGetCachedAutoRepair(request.DocumentId, request.RequestId, cacheHash, out UiAutoRepairResult? cachedRes, out bool idConflict))
+        {
+            if (idConflict)
+            {
+                var err = new[] { UiDiagnostic.Error(UiErrorCode.RequestIdConflict, $"requestId '{request.RequestId}' was already used with a different payload.", currentRevision: currentRev) };
+                return new(false, false, 0, currentRev, null, new(false, currentRev, currentRev, Array.Empty<UiDiffEntry>(), new Dictionary<string, string>(), err, Array.Empty<UiViewportProbeResult>()), Array.Empty<string>(), err, maxAttempts);
+            }
+            if (cachedRes is not null)
+                return cachedRes with { ReplayedFromCache = true, Receipt = cachedRes.Receipt is { } r ? r with { ReplayedFromCache = true } : null };
+        }
+
+        if (g.AutoCommit && !session.Policy.AllowAiDraftWrites)
+        {
+            var err = new[] { UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, "Session policy forbids AI draft writes; preview-only mode active.", currentRevision: currentRev) };
+            return new(false, false, 0, currentRev, null, new(false, currentRev, currentRev, Array.Empty<UiDiffEntry>(), new Dictionary<string, string>(), err, Array.Empty<UiViewportProbeResult>()), Array.Empty<string>(), err, maxAttempts);
         }
 
         if (request.Operations.Count > maxOps)
         {
             var err = new[] { UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Operation count {request.Operations.Count} exceeds grant MaxOperations={maxOps}.", currentRevision: currentRev) };
-            return new(false, false, 0, currentRev, null, new(false, currentRev, currentRev, Array.Empty<UiDiffEntry>(), new Dictionary<string, string>(), err, Array.Empty<UiViewportProbeResult>()), Array.Empty<string>(), err);
+            return new(false, false, 0, currentRev, null, new(false, currentRev, currentRev, Array.Empty<UiDiffEntry>(), new Dictionary<string, string>(), err, Array.Empty<UiViewportProbeResult>()), Array.Empty<string>(), err, maxAttempts);
         }
 
         var workingOps = new List<UiOperation>(request.Operations);
@@ -59,18 +82,21 @@ public static class UiAutoRepairEngine
 
             if (!lastPreview.Ok)
             {
-                // Unrecoverable conflicts (stale, lock, scope, missing required binding, slot errors) abort with zero writes.
-                return new(false, false, attempt, currentRev, null, lastPreview, appliedRepairs, lastPreview.Diagnostics);
+                // Unrecoverable semantic/schema/lock/scope/stale errors abort immediately with zero writes.
+                return new(false, false, attempt, currentRev, null, lastPreview, appliedRepairs, lastPreview.Diagnostics, maxAttempts - attempt);
             }
 
             bool clean = lastPreview.Viewports.All(static v => !v.HasOverflow && !v.HasClippedInteractive);
             if (clean)
             {
                 if (!g.AutoCommit)
-                    return new(true, false, attempt, currentRev, null, lastPreview, appliedRepairs, lastPreview.Diagnostics);
+                    return new(true, false, attempt, currentRev, null, lastPreview, appliedRepairs, lastPreview.Diagnostics, maxAttempts - attempt);
 
                 UiCommitReceipt receipt = session.Commit(candidateReq);
-                return new(receipt.Ok, receipt.Ok, attempt, receipt.Revision, receipt, lastPreview, appliedRepairs, receipt.Diagnostics);
+                var result = new UiAutoRepairResult(receipt.Ok, receipt.Ok, attempt, receipt.Revision, receipt, lastPreview, appliedRepairs, receipt.Diagnostics, maxAttempts - attempt);
+                if (receipt.Ok && !string.IsNullOrWhiteSpace(request.RequestId))
+                    session.StoreCachedAutoRepair(request.DocumentId, request.RequestId, cacheHash, result);
+                return result;
             }
 
             if (attempt == maxAttempts) break;
@@ -80,7 +106,7 @@ public static class UiAutoRepairEngine
             {
                 var diags = new List<UiDiagnostic>(lastPreview.Diagnostics);
                 if (refusal is not null) diags.Add(refusal);
-                return new(false, false, attempt, currentRev, null, lastPreview, appliedRepairs, diags);
+                return new(false, false, attempt, currentRev, null, lastPreview, appliedRepairs, diags, maxAttempts - attempt);
             }
         }
 
@@ -88,7 +114,7 @@ public static class UiAutoRepairEngine
         {
             UiDiagnostic.Error(UiErrorCode.PropertyOutOfRange, $"Overflow persisted after {maxAttempts} bounded repair attempt(s).", currentRevision: currentRev)
         };
-        return new(false, false, maxAttempts, currentRev, null, lastPreview, appliedRepairs, budgetDiag);
+        return new(false, false, maxAttempts, currentRev, null, lastPreview, appliedRepairs, budgetDiag, 0);
     }
 
     private static bool TryAppendLayoutRepairs(

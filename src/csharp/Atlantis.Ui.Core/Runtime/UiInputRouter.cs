@@ -43,10 +43,19 @@ public sealed class UiInputRouter
 {
     private const int MaxTouchSlots = 10;
 
+    private struct TouchScrollSlot
+    {
+        public int TouchId;
+        public UiRuntimeNode? ScrollView;
+        public float LastScreenY;
+        public bool Dragged;
+    }
+
     private readonly List<UiRuntimeNode> _paintOrder = new(64);
     private readonly List<UiRuntimeNode> _focusOrder = new(32);
     private readonly List<(string ModalRootId, string? PreviousFocusId)> _modalStack = new(4);
     private readonly (int TouchId, UiRuntimeNode? Node)[] _touchCaptures = new (int, UiRuntimeNode?)[MaxTouchSlots];
+    private readonly TouchScrollSlot[] _touchScrolls = new TouchScrollSlot[MaxTouchSlots];
     private readonly HashSet<string> _emittedActionsThisFrame = new(StringComparer.Ordinal);
 
     private UiRuntimeNode? _hovered;
@@ -94,8 +103,25 @@ public sealed class UiInputRouter
         {
             if (_touchCaptures[i].Node is not null) _touchCaptures[i].Node!.IsPressed = false;
             _touchCaptures[i] = default;
+            _touchScrolls[i] = default;
         }
         _prevLeftDown = false;
+    }
+
+    // Immediately clears hover, press, touch capture, and migrates focus when a node becomes disabled (Spec 0249 R8).
+    public void HandleNodeDisabled(UiRuntimeNode node, UiRuntimeNode root)
+    {
+        node.IsHovered = false;
+        node.IsPressed = false;
+        if (ReferenceEquals(_hovered, node)) _hovered = null;
+        if (ReferenceEquals(_pressed, node)) _pressed = null;
+        for (int i = 0; i < _touchCaptures.Length; ++i)
+            if (ReferenceEquals(_touchCaptures[i].Node, node)) _touchCaptures[i] = default;
+        if (ReferenceEquals(_focused, node))
+        {
+            ClearFocus();
+            EnsureValidFocus(root);
+        }
     }
 
     // Moves focus to the next visible focusable node (preferring matching ItemKey) when focused node hides/disables.
@@ -157,13 +183,17 @@ public sealed class UiInputRouter
         bool consumedKeyboard = false;
         string? hitId = null;
 
-        // Multi-touch per-touchId capture routing.
+        // Multi-touch per-touchId capture and ScrollView touch-drag routing.
         ReadOnlySpan<UiTouchSample> touches = input.Touches.Span;
         for (int ti = 0; ti < touches.Length; ++ti)
         {
             UiTouchSample t = touches[ti];
             if (t.Phase == UiTouchPhase.Began)
             {
+                UiRuntimeNode? scrollHost = FindScrollViewAt(transform, t.X, t.Y);
+                if (scrollHost is not null)
+                    SetTouchScroll(t.Id, scrollHost, t.Y);
+
                 UiRuntimeNode? target = HitTest(transform, t.X, t.Y);
                 if (target is not null)
                 {
@@ -175,8 +205,26 @@ public sealed class UiInputRouter
                     visualChanged = true;
                 }
             }
+            else if (t.Phase == UiTouchPhase.Moved)
+            {
+                if (TryUpdateTouchScroll(t.Id, t.Y, transform, out bool scrolled))
+                {
+                    if (scrolled)
+                    {
+                        UiRuntimeNode? cancelled = ReleaseTouchCapture(t.Id);
+                        if (cancelled is not null) cancelled.IsPressed = false;
+                        visualChanged = true;
+                    }
+                    consumedPointer = true;
+                }
+                else if (HasTouchCapture(t.Id))
+                {
+                    consumedPointer = true;
+                }
+            }
             else if (t.Phase == UiTouchPhase.Ended)
             {
+                bool didScroll = ReleaseTouchScroll(t.Id);
                 UiRuntimeNode? captured = ReleaseTouchCapture(t.Id);
                 if (captured is not null)
                 {
@@ -184,15 +232,20 @@ public sealed class UiInputRouter
                     consumedPointer = true;
                     visualChanged = true;
                     UiRuntimeNode? releaseHit = HitTest(transform, t.X, t.Y);
-                    if (ReferenceEquals(releaseHit, captured))
+                    if (!didScroll && ReferenceEquals(releaseHit, captured))
                     {
                         hitId ??= captured.Id;
                         DispatchBubbleClick(captured, actions, frameIndex);
                     }
                 }
+                else if (didScroll)
+                {
+                    consumedPointer = true;
+                }
             }
             else if (t.Phase == UiTouchPhase.Cancelled)
             {
+                ReleaseTouchScroll(t.Id);
                 UiRuntimeNode? captured = ReleaseTouchCapture(t.Id);
                 if (captured is not null)
                 {
@@ -212,20 +265,12 @@ public sealed class UiInputRouter
 
         if (MathF.Abs(input.WheelDeltaY) > 1e-4f && transform.TryScreenToCanvas(input.PointerX, input.PointerY, out _, out _))
         {
-            for (int i = _paintOrder.Count - 1; i >= 0; --i)
+            UiRuntimeNode? cand = FindScrollViewAt(transform, input.PointerX, input.PointerY);
+            if (cand is not null)
             {
-                UiRuntimeNode cand = _paintOrder[i];
-                if (!cand.IsVisible || !string.Equals(cand.Source.Type, "ScrollView", StringComparison.Ordinal)) continue;
-                if (!cand.ScreenRect.Contains(input.PointerX, input.PointerY)) continue;
-                float maxS = MathF.Max(0f, cand.ContentHeight - cand.CanvasRect.Height);
-                float nextS = Math.Clamp(cand.ScrollOffsetY - input.WheelDeltaY * 40f, 0f, maxS);
-                if (MathF.Abs(nextS - cand.ScrollOffsetY) > 0.01f)
-                {
-                    cand.ScrollOffsetY = nextS;
+                if (ApplyScrollDelta(cand, -input.WheelDeltaY * 40f))
                     visualChanged = true;
-                }
                 consumedPointer = true;
-                break;
             }
         }
 
@@ -319,15 +364,91 @@ public sealed class UiInputRouter
         return null;
     }
 
+    private UiRuntimeNode? FindScrollViewAt(UiViewportTransform transform, float screenX, float screenY)
+    {
+        if (!transform.TryScreenToCanvas(screenX, screenY, out _, out _)) return null;
+        for (int i = _paintOrder.Count - 1; i >= 0; --i)
+        {
+            UiRuntimeNode cand = _paintOrder[i];
+            if (!cand.IsVisible || !string.Equals(cand.Source.Type, "ScrollView", StringComparison.Ordinal)) continue;
+            if (cand.ClipRect.Contains(screenX, screenY) && cand.ScreenRect.Contains(screenX, screenY))
+                return cand;
+        }
+        return null;
+    }
+
+    private static bool ApplyScrollDelta(UiRuntimeNode cand, float deltaCanvasY)
+    {
+        float maxS = MathF.Max(0f, cand.ContentHeight - cand.CanvasRect.Height);
+        float nextS = Math.Clamp(cand.ScrollOffsetY + deltaCanvasY, 0f, maxS);
+        if (MathF.Abs(nextS - cand.ScrollOffsetY) <= 0.01f) return false;
+        if (cand.OnScrollOffsetChanged is { } cb)
+        {
+            cb(nextS);
+        }
+        else
+        {
+            cand.ScrollOffsetY = nextS;
+            cand.Dirty |= UiDirtyFlags.Layout;
+        }
+        return true;
+    }
+
+    private void SetTouchScroll(int touchId, UiRuntimeNode scrollView, float screenY)
+    {
+        for (int i = 0; i < _touchScrolls.Length; ++i)
+        {
+            if (_touchScrolls[i].ScrollView is null || _touchScrolls[i].TouchId == touchId)
+            {
+                _touchScrolls[i] = new TouchScrollSlot { TouchId = touchId, ScrollView = scrollView, LastScreenY = screenY, Dragged = false };
+                return;
+            }
+        }
+    }
+
+    private bool TryUpdateTouchScroll(int touchId, float screenY, UiViewportTransform transform, out bool scrolled)
+    {
+        scrolled = false;
+        for (int i = 0; i < _touchScrolls.Length; ++i)
+        {
+            ref TouchScrollSlot slot = ref _touchScrolls[i];
+            if (slot.ScrollView is null || slot.TouchId != touchId) continue;
+            float dyScreen = screenY - slot.LastScreenY;
+            if (!slot.Dragged && MathF.Abs(dyScreen) < 6f) return true;
+            slot.LastScreenY = screenY;
+            slot.Dragged = true;
+            float scaleY = MathF.Max(0.001f, transform.ScaleY);
+            scrolled = ApplyScrollDelta(slot.ScrollView, -dyScreen / scaleY);
+            return true;
+        }
+        return false;
+    }
+
+    private bool ReleaseTouchScroll(int touchId)
+    {
+        for (int i = 0; i < _touchScrolls.Length; ++i)
+        {
+            if (_touchScrolls[i].ScrollView is not null && _touchScrolls[i].TouchId == touchId)
+            {
+                bool dragged = _touchScrolls[i].Dragged;
+                _touchScrolls[i] = default;
+                return dragged;
+            }
+        }
+        return false;
+    }
+
     private void DispatchBubbleClick(UiRuntimeNode target, UiActionQueue actions, ulong frameIndex)
     {
+        if (target.IsDisabled || !target.IsInteractable || !target.IsVisible) return;
+        string? itemKey = target.RuntimeItemKey ?? target.Source.ItemKey;
         UiRuntimeNode? cur = target;
         while (cur is not null)
         {
             if (cur.Source.Events.TryGetValue("click", out UiEventAction? ev))
             {
                 if (_emittedActionsThisFrame.Add(ev.Action))
-                    actions.Enqueue(ev.Action, cur.Id, frameIndex);
+                    actions.Enqueue(ev.Action, cur.Id, frameIndex, itemKey ?? cur.RuntimeItemKey ?? cur.Source.ItemKey);
                 return;
             }
             cur = cur.Parent;

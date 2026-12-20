@@ -36,6 +36,8 @@ internal static class Program
     {
         var session = new UiAuthoringSession();
         string? uiDir = GetOption(args, "--ui-dir");
+        if (string.IsNullOrWhiteSpace(uiDir))
+            uiDir = UiProjectDiscovery.TryFindCatalogDirectory(GetOption(args, "--file"));
         if (!string.IsNullOrWhiteSpace(uiDir) && Directory.Exists(uiDir))
         {
             var (cat, _) = Atlantis.Ui.Core.Bindings.UiProjectCatalog.LoadFromDirectory(uiDir);
@@ -43,6 +45,34 @@ internal static class Program
         }
         switch (cmd)
         {
+            case "undo":
+            case "redo":
+            case "lock":
+            {
+                var diag = UiDiagnostic.Error(
+                    UiErrorCode.SessionRequired,
+                    $"Command '{cmd}' requires a persistent authoring session (--session <ui-session.json>).");
+                Console.WriteLine(SerializeDiagnostics(false, 0, new[] { diag }));
+                return 1;
+            }
+            case "read":
+            {
+                string path = GetRequired(args, "--file");
+                var (doc, rev, openDiags) = session.OpenFile(path);
+                if (doc is null) { Console.WriteLine(SerializeDiagnostics(false, 0, openDiags)); return 1; }
+                string digest = ComputeFileSha256(path);
+                Console.WriteLine(WriteJson(w =>
+                {
+                    w.WriteStartObject();
+                    w.WriteBoolean("ok", true);
+                    w.WriteString("document", doc.Id);
+                    w.WriteNumber("revision", rev);
+                    w.WriteString("fileDigest", digest);
+                    w.WriteString("json", UiDocumentCodec.Serialize(doc));
+                    w.WriteEndObject();
+                }));
+                return 0;
+            }
             case "check-project":
             {
                 string dir = GetRequired(args, "--ui-dir");
@@ -76,8 +106,8 @@ internal static class Program
                     Console.WriteLine(SerializeDiagnostics(false, rev, diags));
                     return 1;
                 }
-                var schemaDiags = session.Catalog.ValidateDocument(doc, session.Ports);
-                bool ok = schemaDiags.Count == 0;
+                var schemaDiags = UiDocumentValidator.Validate(doc, session.Catalog, session.ProjectCatalog, session.Ports);
+                bool ok = !System.Linq.Enumerable.Any(schemaDiags, static d => d.Severity == UiDiagnosticSeverity.Error);
                 Console.WriteLine(SerializeDiagnostics(ok, rev, schemaDiags));
                 return ok ? 0 : 1;
             }
@@ -115,27 +145,86 @@ internal static class Program
             {
                 string path = GetRequired(args, "--file");
                 string txPath = GetRequired(args, "--tx");
-                var (doc, _, openDiags) = session.OpenFile(path);
-                if (doc is null) { Console.WriteLine(SerializeDiagnostics(false, 0, openDiags)); return 1; }
-                UiCommitRequest req = LoadTxRequest(doc.Id, txPath, args);
-                UiAutoRepairResult rep = UiAutoRepairEngine.ValidateAndRepair(session, req, new UiEditGrant(req.Scope, AutoCommit: true));
-                if (rep.Committed && HasFlag(args, "--save"))
-                    _ = session.Save(doc.Id, path);
-                Console.WriteLine(WriteJson(w => UiAuthoringProtocol.WriteAutoRepairResult(w, rep)));
-                return rep.Ok ? 0 : 1;
+                bool saveToDisk = HasFlag(args, "--save");
+                string? expectedDigest = GetOption(args, "--file-digest");
+                if (saveToDisk && string.IsNullOrWhiteSpace(expectedDigest))
+                {
+                    Console.WriteLine(SerializeDiagnostics(false, 0, new[] { UiDiagnostic.Error(UiErrorCode.ExternalFileModified, "File-mode write requires --file-digest <sha256> CAS token.") }));
+                    return 1;
+                }
+                return ExecuteWithFileLock(path, saveToDisk, () =>
+                {
+                    if (saveToDisk && !string.Equals(ComputeFileSha256(path), expectedDigest, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Console.WriteLine(SerializeDiagnostics(false, 0, new[] { UiDiagnostic.Error(UiErrorCode.ExternalFileModified, "File changed on disk; re-read document and retry with updated --file-digest.") }));
+                        return 1;
+                    }
+                    var (doc, _, openDiags) = session.OpenFile(path);
+                    if (doc is null) { Console.WriteLine(SerializeDiagnostics(false, 0, openDiags)); return 1; }
+                    UiCommitRequest req = LoadTxRequest(doc.Id, txPath, args);
+                    bool autoCommit = HasFlag(args, "--auto-commit") || saveToDisk;
+                    UiAutoRepairResult rep = UiAutoRepairEngine.ValidateAndRepair(session, req, new UiEditGrant(req.Scope, AutoCommit: autoCommit));
+                    UiSaveResult? saved = rep.Committed && saveToDisk ? session.Save(doc.Id, path) : null;
+                    Console.WriteLine(WriteJson(w =>
+                    {
+                        w.WriteStartObject();
+                        w.WriteBoolean("ok", rep.Ok && (saved is null || saved.Ok));
+                        w.WriteBoolean("committed", rep.Committed);
+                        w.WriteBoolean("saved", saved is { Ok: true });
+                        if (saved?.Sha256 is not null) w.WriteString("fileDigest", saved.Sha256);
+                        w.WriteNumber("attemptsUsed", rep.AttemptsUsed);
+                        w.WriteNumber("remainingAttempts", rep.RemainingAttempts);
+                        w.WriteNumber("revision", rep.Revision);
+                        w.WritePropertyName("diagnostics");
+                        UiAuthoringProtocol.WriteDiagnostics(w, saved is { Ok: false } ? saved.Diagnostics : rep.Diagnostics);
+                        w.WriteEndObject();
+                    }));
+                    return rep.Ok && (saved is null || saved.Ok) ? 0 : 1;
+                });
             }
             case "commit":
             {
                 string path = GetRequired(args, "--file");
                 string txPath = GetRequired(args, "--tx");
-                var (doc, _, openDiags) = session.OpenFile(path);
-                if (doc is null) { Console.WriteLine(SerializeDiagnostics(false, 0, openDiags)); return 1; }
-                UiCommitRequest req = LoadTxRequest(doc.Id, txPath, args);
-                UiCommitReceipt receipt = session.Commit(req);
-                if (receipt.Ok && HasFlag(args, "--save"))
-                    _ = session.Save(doc.Id, path);
-                Console.WriteLine(SerializeReceipt(receipt));
-                return receipt.Ok ? 0 : 1;
+                bool saveToDisk = HasFlag(args, "--save");
+                string? expectedDigest = GetOption(args, "--file-digest");
+                if (saveToDisk && string.IsNullOrWhiteSpace(expectedDigest))
+                {
+                    Console.WriteLine(SerializeDiagnostics(false, 0, new[] { UiDiagnostic.Error(UiErrorCode.ExternalFileModified, "File-mode commit --save requires --file-digest <sha256> CAS token.") }));
+                    return 1;
+                }
+                return ExecuteWithFileLock(path, saveToDisk, () =>
+                {
+                    if (saveToDisk && !string.Equals(ComputeFileSha256(path), expectedDigest, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Console.WriteLine(SerializeDiagnostics(false, 0, new[] { UiDiagnostic.Error(UiErrorCode.ExternalFileModified, "File changed on disk; re-read document and retry with updated --file-digest.") }));
+                        return 1;
+                    }
+                    var (doc, _, openDiags) = session.OpenFile(path);
+                    if (doc is null) { Console.WriteLine(SerializeDiagnostics(false, 0, openDiags)); return 1; }
+                    UiCommitRequest req = LoadTxRequest(doc.Id, txPath, args);
+                    UiCommitReceipt receipt = session.Commit(req);
+                    UiSaveResult? saved = receipt.Ok && saveToDisk ? session.Save(doc.Id, path) : null;
+                    Console.WriteLine(WriteJson(w =>
+                    {
+                        w.WriteStartObject();
+                        w.WriteBoolean("ok", receipt.Ok && (saved is null || saved.Ok));
+                        w.WriteString("document", receipt.DocumentId);
+                        w.WriteString("requestId", receipt.RequestId);
+                        w.WriteNumber("revision", receipt.Revision);
+                        w.WriteBoolean("draftCommitted", receipt.Ok);
+                        w.WriteBoolean("diskSaved", saved is { Ok: true });
+                        if (saved?.Sha256 is not null) w.WriteString("fileDigest", saved.Sha256);
+                        w.WritePropertyName("mintedRefs");
+                        w.WriteStartObject();
+                        foreach (var kv in receipt.MintedRefs) w.WriteString(kv.Key, kv.Value);
+                        w.WriteEndObject();
+                        w.WritePropertyName("diagnostics");
+                        UiAuthoringProtocol.WriteDiagnostics(w, saved is { Ok: false } ? saved.Diagnostics : receipt.Diagnostics);
+                        w.WriteEndObject();
+                    }));
+                    return receipt.Ok && (saved is null || saved.Ok) ? 0 : 1;
+                });
             }
             default:
                 Console.Error.WriteLine($"Unknown local command '{cmd}'.");
@@ -161,6 +250,33 @@ internal static class Program
             scope = new UiEditScope(nodes, props);
         }
         return new UiCommitRequest(docId, expected, reqId, ops, UiActorKind.Ai, Scope: scope);
+    }
+
+    private static string ComputeFileSha256(string path)
+    {
+        if (!File.Exists(path)) return string.Empty;
+        byte[] bytes = Encoding.UTF8.GetBytes(File.ReadAllText(path, Encoding.UTF8));
+        byte[] hash = System.Security.Cryptography.SHA256.HashData(bytes);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    private static int ExecuteWithFileLock(string targetPath, bool exclusive, Func<int> body)
+    {
+        if (!exclusive) return body();
+        string full = Path.GetFullPath(targetPath);
+        string lockName = "Local\\AtlantisUiCas_" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(full.ToLowerInvariant()))).Substring(0, 24);
+        using var mutex = new System.Threading.Mutex(false, lockName);
+        bool acquired = false;
+        try
+        {
+            acquired = mutex.WaitOne(TimeSpan.FromSeconds(10));
+            if (!acquired) throw new TimeoutException($"Timed out waiting for file CAS lock on '{targetPath}'.");
+            return body();
+        }
+        finally
+        {
+            if (acquired) mutex.ReleaseMutex();
+        }
     }
 
     private static string WriteJson(Action<Utf8JsonWriter> write)

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using Atlantis.Ui.Authoring;
 using Atlantis.Ui.Core;
@@ -24,8 +25,11 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     private readonly List<UiPreviewActionEntry> _previewActions = new();
     private readonly List<UiDiagnostic> _diagnostics = new();
     private readonly UiDataContext _previewData = new();
+    private readonly UiEditorTextureRegistry _textureRegistry = new();
 
     private UiProjectCatalog? _projectCatalog;
+    private string? _loadedCatalogDir;
+    private Action<Action>? _uiDispatcher;
     private UiAuthoringServer? _server;
     private string? _documentId;
     private UiDocument? _cachedDocument;
@@ -91,12 +95,20 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     public string UndoLabel => _documentId is not null ? RunSession(s => s.GetUndoRedoState(_documentId).UndoLabel) : "";
     public string RedoLabel => _documentId is not null ? RunSession(s => s.GetUndoRedoState(_documentId).RedoLabel) : "";
 
+    public bool TryGetTexturePath(uint handle, out string path) => _textureRegistry.TryGetPath(handle, out path);
+
+    // Installs host UI-thread dispatcher so background loopback events marshal safely without Avalonia coupling in Model (Spec 0249 R2).
+    public void SetUiThreadDispatcher(Action<Action>? dispatcher) => _uiDispatcher = dispatcher;
+
     public bool LoadProjectCatalog(string uiDir, out IReadOnlyList<UiDiagnostic> diagnostics)
     {
-        var (cat, diags) = UiProjectCatalog.LoadFromDirectory(uiDir);
+        string fullDir = Path.GetFullPath(uiDir);
+        var (cat, diags) = UiProjectCatalog.LoadFromDirectory(fullDir);
         diagnostics = diags;
         if (cat is null) return false;
         _projectCatalog = cat;
+        _loadedCatalogDir = fullDir;
+        _mockData.Clear();
         RunSession(s =>
         {
             s.AttachProjectCatalog(cat);
@@ -108,6 +120,14 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         RebuildPreview();
         NotifyChanged();
         return true;
+    }
+
+    public void ClearProjectCatalog()
+    {
+        _projectCatalog = null;
+        _loadedCatalogDir = null;
+        _mockData.Clear();
+        RunSession(s => { s.ClearProjectCatalog(); return true; });
     }
 
     public void StartLoopbackServer(string? projectRoot = null, string? discoveryFilePath = null)
@@ -124,7 +144,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         _server.DocumentChanged -= OnExternalDocumentChanged;
         _server.Dispose();
         _server = null;
-        NotifyChanged();
+        if (!_disposed) NotifyChanged();
     }
 
     public void NewDocument(string documentId, double referenceWidth = 1920, double referenceHeight = 1080, UiThemeRef? theme = null)
@@ -146,12 +166,38 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     public bool OpenFile(string path, out IReadOnlyList<UiDiagnostic> diagnostics)
     {
         _drag.Cancel();
+        // Auto-discover project ui_catalog.json before opening so cold-start opens resolve components/themes/fonts (Spec 0249 R7).
+        string? discoveredDir = UiProjectDiscovery.TryFindCatalogDirectory(path);
+        var catalogDiags = new List<UiDiagnostic>();
+        if (discoveredDir is not null)
+        {
+            if (!string.Equals(_loadedCatalogDir, discoveredDir, StringComparison.OrdinalIgnoreCase))
+            {
+                LoadProjectCatalog(discoveredDir, out IReadOnlyList<UiDiagnostic> cDiags);
+                catalogDiags.AddRange(cDiags);
+            }
+        }
+        else if (_loadedCatalogDir is not null)
+        {
+            ClearProjectCatalog();
+        }
+
         var (doc, rev, diags) = RunSession(s => s.OpenFile(path));
-        diagnostics = diags;
+        if (catalogDiags.Count > 0)
+        {
+            var merged = new List<UiDiagnostic>(catalogDiags.Count + diags.Count);
+            merged.AddRange(catalogDiags);
+            merged.AddRange(diags);
+            diagnostics = merged;
+        }
+        else
+        {
+            diagnostics = diags;
+        }
         if (doc is null)
         {
             _diagnostics.Clear();
-            _diagnostics.AddRange(diags);
+            _diagnostics.AddRange(diagnostics);
             NotifyChanged();
             return false;
         }
@@ -162,7 +208,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         _lastSavedRevision = rev;
         SelectedNodeId = doc.Root.Id;
         _diagnostics.Clear();
-        _diagnostics.AddRange(diags);
+        _diagnostics.AddRange(diagnostics);
         _previewActions.Clear();
         RebuildPreview();
         NotifyChanged();
@@ -200,12 +246,19 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         if (_documentId is null)
             return new(false, "", "", 0, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, "No active UI document.") }, new Dictionary<string, string>());
 
+        ulong curRev = RunSession(s => { s.TryRead(_documentId, out _, out ulong r, out _); return r; });
+        return CommitOperationsAtRevision(curRev, ops, summary);
+    }
+
+    // Commits strictly against an explicit baseline revision (used by canvas drag OCC per Spec 0249 R4).
+    public UiCommitReceipt CommitOperationsAtRevision(ulong expectedRevision, IReadOnlyList<UiOperation> ops, string summary)
+    {
+        if (_documentId is null)
+            return new(false, "", "", 0, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, "No active UI document.") }, new Dictionary<string, string>());
+
         string reqId = $"editor-{++_reqCounter}";
         UiCommitReceipt receipt = RunSession(s =>
-        {
-            s.TryRead(_documentId, out _, out ulong curRev, out _);
-            return s.Commit(new UiCommitRequest(_documentId, curRev, reqId, ops, UiActorKind.Human, summary));
-        });
+            s.Commit(new UiCommitRequest(_documentId, expectedRevision, reqId, ops, UiActorKind.Human, summary)));
         ApplyReceipt(receipt, recordUndoLane: true);
         return receipt;
     }
@@ -255,7 +308,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
             refusalReason = "Canvas drag is only available in Edit mode with an open document.";
             return false;
         }
-        bool ok = _drag.TryBeginDrag(_cachedDocument, _previewInstance, _session.Catalog, _cachedLocks, nodeId, pointerScreenX, pointerScreenY, out refusalReason);
+        bool ok = _drag.TryBeginDrag(_cachedDocument, _previewInstance, _session.Catalog, _cachedLocks, nodeId, pointerScreenX, pointerScreenY, out refusalReason, _revision);
         if (!ok && refusalReason is not null)
         {
             _diagnostics.Clear();
@@ -277,6 +330,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     {
         if (!_drag.IsDragging) return null;
         string nodeId = _drag.Current?.NodeId ?? "";
+        ulong baseRev = _drag.BaseRevision;
         IReadOnlyList<UiOperation> ops = _drag.BuildCommitOperations();
         _drag.Cancel();
         if (ops.Count == 0)
@@ -284,7 +338,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
             NotifyChanged();
             return null;
         }
-        return CommitOperations(ops, $"Move {nodeId}");
+        return CommitOperationsAtRevision(baseRev > 0 ? baseRev : _revision, ops, $"Move {nodeId}");
     }
 
     public void CancelCanvasDrag()
@@ -415,12 +469,13 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         return snap;
     }
 
-    public void SyncFromSession()
+    public void SyncFromSession(ulong minRevision = 0)
     {
-        if (_documentId is null) return;
+        if (_documentId is null || _disposed) return;
         bool ok = RunSession(s =>
         {
             if (!s.TryRead(_documentId, out UiDocument? doc, out ulong rev, out UiLockSet? locks) || doc is null) return false;
+            if (minRevision > 0 && rev < _revision) return false;
             _cachedDocument = doc;
             _revision = rev;
             _cachedLocks = locks ?? new UiLockSet();
@@ -451,23 +506,31 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         _previewInstance = null;
     }
 
-    private void OnExternalDocumentChanged(string docId, ulong _)
+    private void OnExternalDocumentChanged(string docId, ulong rev)
     {
-        if (string.Equals(docId, _documentId, StringComparison.Ordinal))
-            SyncFromSession();
+        if (!string.Equals(docId, _documentId, StringComparison.Ordinal) || _disposed) return;
+        if (_uiDispatcher is { } dispatch)
+            dispatch(() => SyncFromSession(rev));
+        else
+            SyncFromSession(rev);
     }
 
     private void ApplyReceipt(UiCommitReceipt receipt, bool recordUndoLane)
     {
-        _diagnostics.Clear();
-        _diagnostics.AddRange(receipt.Diagnostics);
         if (receipt.Ok)
         {
+            _diagnostics.Clear();
+            _diagnostics.AddRange(receipt.Diagnostics);
             if (recordUndoLane) _undoRouter?.RecordUiEdit();
             SyncFromSession();
         }
         else
         {
+            // Resync view on StaleRevision so designer sees concurrent edits while keeping refusal diagnostics visible.
+            if (receipt.Diagnostics.Any(static d => d.Code == UiErrorCode.StaleRevision))
+                SyncFromSession();
+            _diagnostics.Clear();
+            _diagnostics.AddRange(receipt.Diagnostics);
             NotifyChanged();
         }
     }
@@ -485,8 +548,10 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
 
         try
         {
+            UiFontRegistry activeFonts = _projectCatalog is { HasBakedFonts: true } ? _projectCatalog.Fonts : _fonts;
+            _textureRegistry.SetCatalog(_projectCatalog);
             _previewInstance?.Dispose();
-            _previewInstance = new UiInstance(_cachedDocument, _fonts, null, _projectCatalog, _previewData);
+            _previewInstance = new UiInstance(_cachedDocument, activeFonts, _textureRegistry, _projectCatalog, _previewData);
             _previewInstance.AttachViewport(ViewportPreset.Width, ViewportPreset.Height, ViewportPreset.SafeArea);
             ApplyMockDataToPreview();
             _previewInstance.UpdateLayout();
@@ -578,4 +643,71 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         _server is not null ? _server.RunExclusive(action) : action(_session);
 
     private void NotifyChanged() => StateChanged?.Invoke();
+
+    // Pure-managed texture path registry assigning deterministic handles for Editor Canvas atlas parity (Spec 0249 R7).
+    private sealed class UiEditorTextureRegistry : IUiTextureResolver
+    {
+        private readonly Dictionary<string, (uint Handle, float Width, float Height)> _byKey = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<uint, string> _paths = new();
+        private UiProjectCatalog? _catalog;
+        private uint _nextHandle = 1u;
+
+        public void SetCatalog(UiProjectCatalog? catalog)
+        {
+            if (ReferenceEquals(_catalog, catalog)) return;
+            _catalog = catalog;
+            _byKey.Clear();
+            _paths.Clear();
+            _nextHandle = 1u;
+        }
+
+        public bool TryGetPath(uint handle, out string path) => _paths.TryGetValue(handle, out path!);
+
+        public uint ResolveFontPage(UiFontAsset font, int pageIndex)
+        {
+            string? path = _catalog?.ResolveFontPagePath(font, pageIndex);
+            if (path is null) return 0u;
+            return Register(path, font.AtlasWidth, font.AtlasHeight).Handle;
+        }
+
+        public uint ResolveImage(string imageSource, out float width, out float height)
+        {
+            width = 1f; height = 1f;
+            string? path = _catalog?.ResolveAssetPath(imageSource);
+            if (path is null) return 0u;
+            (int w, int h) = ReadPngDimensions(path);
+            var entry = Register(path, w, h);
+            width = entry.Width;
+            height = entry.Height;
+            return entry.Handle;
+        }
+
+        private (uint Handle, float Width, float Height) Register(string path, float w, float h)
+        {
+            string full = Path.GetFullPath(path);
+            if (_byKey.TryGetValue(full, out var existing)) return existing;
+            uint id = _nextHandle++;
+            var entry = (id, w > 0f ? w : 1f, h > 0f ? h : 1f);
+            _byKey[full] = entry;
+            _paths[id] = full;
+            return entry;
+        }
+
+        private static (int Width, int Height) ReadPngDimensions(string path)
+        {
+            try
+            {
+                using FileStream fs = File.OpenRead(path);
+                Span<byte> hdr = stackalloc byte[24];
+                if (fs.Read(hdr) == 24 && hdr[0] == 137 && hdr[1] == 80 && hdr[2] == 78 && hdr[3] == 71)
+                {
+                    int w = (hdr[16] << 24) | (hdr[17] << 16) | (hdr[18] << 8) | hdr[19];
+                    int h = (hdr[20] << 24) | (hdr[21] << 16) | (hdr[22] << 8) | hdr[23];
+                    return (w, h);
+                }
+            }
+            catch { }
+            return (1, 1);
+        }
+    }
 }

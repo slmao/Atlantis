@@ -451,6 +451,8 @@ public sealed class UiEditorApplication : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var workspace = new UiEditorWorkspaceModel();
+            if (Atlantis.Ui.Core.UiProjectDiscovery.TryFindCatalogDirectory(_filePath, _projectRoot) is { } uiDir)
+                workspace.LoadProjectCatalog(uiDir, out _);
             if (!string.IsNullOrWhiteSpace(_filePath) && File.Exists(_filePath))
                 workspace.OpenFile(_filePath, out _);
             else

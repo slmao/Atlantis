@@ -108,6 +108,8 @@ public sealed class UiAuthoringServer : IDisposable
 
     private string DispatchLine(string line)
     {
+        string response;
+        (string Doc, ulong Rev)? changed = null;
         try
         {
             using JsonDocument jdoc = JsonDocument.Parse(line);
@@ -119,8 +121,6 @@ public sealed class UiAuthoringServer : IDisposable
             string method = UiAuthoringProtocol.GetString(req, "method") ?? string.Empty;
             JsonElement p = req.TryGetProperty("params", out JsonElement pe) && pe.ValueKind == JsonValueKind.Object ? pe : req;
 
-            string response;
-            (string Doc, ulong Rev)? changed = null;
             lock (_writerLock)
             {
                 response = method switch
@@ -142,13 +142,19 @@ public sealed class UiAuthoringServer : IDisposable
                     _ => MakeSimpleError("UnknownMethod", $"Unsupported method '{method}'."),
                 };
             }
-            if (changed is { } c) DocumentChanged?.Invoke(c.Doc, c.Rev);
-            return response;
         }
         catch (Exception ex)
         {
             return MakeSimpleError("InvalidRequest", ex.Message);
         }
+
+        // Notify subscribers outside request error boundary so UI-thread or listener faults never corrupt a committed receipt (Spec 0249 R2).
+        if (changed is { } c)
+        {
+            try { DocumentChanged?.Invoke(c.Doc, c.Rev); }
+            catch { }
+        }
+        return response;
     }
 
     private string HandleNew(JsonElement p)
@@ -270,10 +276,11 @@ public sealed class UiAuthoringServer : IDisposable
         string locale = UiAuthoringProtocol.GetString(p, "locale") ?? "en";
         int maxAttempts = p.TryGetProperty("maxAttempts", out JsonElement ma) && ma.ValueKind == JsonValueKind.Number ? ma.GetInt32() : 4;
         int maxOps = p.TryGetProperty("maxOperations", out JsonElement mo) && mo.ValueKind == JsonValueKind.Number ? mo.GetInt32() : 16;
-        bool autoCommit = !p.TryGetProperty("autoCommit", out JsonElement ac) || ac.ValueKind != JsonValueKind.False;
+        // AutoCommit defaults to false (preview-only) unless explicitly authorized by caller and session policy (Spec 0249 R5).
+        bool autoCommit = p.TryGetProperty("autoCommit", out JsonElement ac) && ac.ValueKind == JsonValueKind.True;
         var grant = new UiEditGrant(req.Scope, maxAttempts, maxOps, autoCommit);
         UiAutoRepairResult res = UiAutoRepairEngine.ValidateAndRepair(_session, req, grant, UiAuthoringProtocol.ParseViewports(p), locale);
-        changed = res.Committed && res.Receipt is { ReplayedFromCache: false } ? (req.DocumentId, res.Revision) : null;
+        changed = res.Committed && !res.ReplayedFromCache && res.Receipt is { ReplayedFromCache: false } ? (req.DocumentId, res.Revision) : null;
         return WriteJson(w => UiAuthoringProtocol.WriteAutoRepairResult(w, res));
     }
 
@@ -332,7 +339,8 @@ public sealed class UiAuthoringServer : IDisposable
         string reqId = UiAuthoringProtocol.GetString(p, "requestId") ?? string.Empty;
         ulong? targetRev = p.TryGetProperty("targetRevision", out JsonElement tr) && tr.ValueKind == JsonValueKind.Number ? tr.GetUInt64() : null;
         bool cascade = p.TryGetProperty("confirmCascade", out JsonElement cc) && cc.ValueKind == JsonValueKind.True;
-        UiCommitReceipt receipt = _session.Undo(id, expected, reqId, targetRev, cascade);
+        UiActorKind actor = ParseActor(p);
+        UiCommitReceipt receipt = _session.Undo(id, expected, reqId, targetRev, cascade, actor);
         changed = receipt.Ok && !receipt.ReplayedFromCache ? (receipt.DocumentId, receipt.Revision) : null;
         return WriteJson(w => UiAuthoringProtocol.WriteReceipt(w, receipt));
     }
@@ -343,7 +351,8 @@ public sealed class UiAuthoringServer : IDisposable
         ulong expected = p.GetProperty("expectedRevision").GetUInt64();
         string reqId = UiAuthoringProtocol.GetString(p, "requestId") ?? string.Empty;
         ulong? targetRev = p.TryGetProperty("targetRevision", out JsonElement tr) && tr.ValueKind == JsonValueKind.Number ? tr.GetUInt64() : null;
-        UiCommitReceipt receipt = _session.Redo(id, expected, reqId, targetRev);
+        UiActorKind actor = ParseActor(p);
+        UiCommitReceipt receipt = _session.Redo(id, expected, reqId, targetRev, actor);
         changed = receipt.Ok && !receipt.ReplayedFromCache ? (receipt.DocumentId, receipt.Revision) : null;
         return WriteJson(w => UiAuthoringProtocol.WriteReceipt(w, receipt));
     }
@@ -353,7 +362,8 @@ public sealed class UiAuthoringServer : IDisposable
         string id = UiAuthoringProtocol.GetString(p, "document") ?? string.Empty;
         string? path = UiAuthoringProtocol.GetString(p, "path");
         bool force = p.TryGetProperty("forceOverwrite", out JsonElement fo) && fo.ValueKind == JsonValueKind.True;
-        UiSaveResult res = _session.Save(id, path, force);
+        UiActorKind actor = ParseActor(p);
+        UiSaveResult res = _session.Save(id, path, force, actor);
         return WriteJson(w =>
         {
             w.WriteStartObject();
@@ -366,6 +376,12 @@ public sealed class UiAuthoringServer : IDisposable
             UiAuthoringProtocol.WriteDiagnostics(w, res.Diagnostics);
             w.WriteEndObject();
         });
+    }
+
+    private static UiActorKind ParseActor(JsonElement p)
+    {
+        string? actorStr = UiAuthoringProtocol.GetString(p, "actor");
+        return Enum.TryParse<UiActorKind>(actorStr, ignoreCase: true, out UiActorKind a) ? a : UiActorKind.Human;
     }
 
     private static UiCommitRequest ParseCommitReq(JsonElement p)

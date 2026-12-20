@@ -233,6 +233,9 @@ internal static class Program
                 case "ui-samples-t02-t03":
                     TestUiSamplesT02T03(opts);
                     break;
+                case "ui-m7-runtime":
+                    TestUiM7Runtime(opts);
+                    break;
                 case "timed-racing-live-tuned":
                     TestTimedRacingLiveTunedChild(opts);
                     break;
@@ -1505,9 +1508,9 @@ internal static class Program
         public bool IsKeyDown(KeyCode key) => DownKeys.Contains(key);
         public bool WasKeyPressed(KeyCode key) => PressedKeys.Contains(key);
         public bool WasKeyReleased(KeyCode key) => ReleasedKeys.Contains(key);
-        public Vector2 PointerPosition => Vector2.Zero;
+        public Vector2 PointerPosition { get; set; } = Vector2.Zero;
         public Vector2 PointerDelta => Vector2.Zero;
-        public Vector2 WheelDelta => Vector2.Zero;
+        public Vector2 WheelDelta { get; set; } = Vector2.Zero;
         public bool IsPointerDown(PointerButton button) => (PointerButtons & button) != 0;
         public bool IsWindowFocused => true;
     }
@@ -6620,9 +6623,9 @@ internal static class Program
         public bool IsKeyDown(KeyCode key) => false;
         public bool WasKeyPressed(KeyCode key) => false;
         public bool WasKeyReleased(KeyCode key) => false;
-        public Vector2 PointerPosition => Vector2.Zero;
+        public Vector2 PointerPosition { get; set; } = Vector2.Zero;
         public Vector2 PointerDelta => Vector2.Zero;
-        public Vector2 WheelDelta => Vector2.Zero;
+        public Vector2 WheelDelta { get; set; } = Vector2.Zero;
         public bool IsPointerDown(PointerButton button) => false;
         public bool IsWindowFocused => true;
         public int TouchCount => _touches.Length;
@@ -7065,6 +7068,113 @@ internal static class Program
             "Pause button emits exactly one race.pause action.");
 
         Console.WriteLine("Atlantis.Engine.Tests [ui-samples-t02-t03]: PASS");
+    }
+
+    // Spec 0249 M7 (P0-01, P1-07, T09): real OFL .afont TextureHandle>0, MissingGlyph=0, 200-reload zero texture leaks, and UiInputAdapter wheel->UiVirtualList.
+    private static void TestUiM7Runtime(Dictionary<string, string> opts)
+    {
+        string repo = opts.TryGetValue("--repo", out string? r) ? r : Directory.GetCurrentDirectory();
+        string ruinsUiDir = Path.Combine(repo, "examples", "csharp", "RuinsAdventure", "assets", "ui");
+        string raceUiDir = Path.Combine(repo, "examples", "csharp", "TimedRacing", "assets", "ui");
+
+        // 1. P0-01: Verify both RuinsAdventure & TimedRacing load baked SIL OFL 1.1 .afont atlases with TextureHandle > 0 and 0 MissingGlyph on EN & zh-CN.
+        var countingUi = new CountingMockUiView();
+        foreach (var (name, uiDir, screenFile) in new[]
+        {
+            ("RuinsAdventure", ruinsUiDir, "title_menu.ui.json"),
+            ("TimedRacing", raceUiDir, "title_menu.ui.json"),
+        })
+        {
+            var (cat, catDiags) = Atlantis.Ui.Core.Bindings.UiProjectCatalog.LoadFromDirectory(uiDir);
+            bool catHasError = false;
+            foreach (var d in catDiags) if (d.Severity == Atlantis.Ui.Core.UiDiagnosticSeverity.Error) catHasError = true;
+            Assert(cat is not null && cat.HasBakedFonts && !catHasError,
+                $"{name} must load baked OFL .afont catalog cleanly.");
+            var doc = Atlantis.Ui.Core.UiDocumentCodec.Parse(File.ReadAllText(Path.Combine(uiDir, screenFile))).Document!;
+            using var resolver = new UiAssetTextureResolver(countingUi, cat!, uiDir);
+            foreach (string locale in new[] { "en", "zh-CN" })
+            {
+                using var inst = new Atlantis.Ui.Core.Runtime.UiInstance(doc, cat!.Fonts, resolver, cat, locale: locale);
+                inst.AttachViewport(1280, 720);
+                inst.UpdateLayout();
+                bool hasMissingGlyph = false;
+                foreach (var d in inst.Diagnostics) if (d.Code == Atlantis.Ui.Core.UiErrorCode.MissingGlyph) hasMissingGlyph = true;
+                Assert(!hasMissingGlyph, $"{name} ({locale}) reported MissingGlyph.");
+                var frame = inst.BuildBatches();
+                bool hasTexturedGlyphBatch = false;
+                foreach (var b in frame.Batches)
+                {
+                    if (b.TextureHandle > 0u) hasTexturedGlyphBatch = true;
+                }
+                Assert(hasTexturedGlyphBatch, $"{name} ({locale}) must emit glyph batches with TextureHandle > 0.");
+                Assert(resolver.ActiveTextureCount >= 1, $"{name} resolver must cache uploaded glyph atlas.");
+            }
+            resolver.Dispose();
+            Assert(resolver.ActiveTextureCount == 0 && countingUi.LiveTextures == 0, $"{name} resolver must release all GPU textures on dispose.");
+        }
+
+        // 2. T09 200-reload stability: 200 consecutive create -> update -> build -> dispose cycles leak zero GPU texture handles.
+        var (ruinsCat, _) = Atlantis.Ui.Core.Bindings.UiProjectCatalog.LoadFromDirectory(ruinsUiDir);
+        var ruinsTitleDoc = Atlantis.Ui.Core.UiDocumentCodec.Parse(File.ReadAllText(Path.Combine(ruinsUiDir, "title_menu.ui.json"))).Document!;
+        for (int iter = 0; iter < 200; ++iter)
+        {
+            using var res = new UiAssetTextureResolver(countingUi, ruinsCat, ruinsUiDir);
+            using var inst = new Atlantis.Ui.Core.Runtime.UiInstance(ruinsTitleDoc, ruinsCat!.Fonts, res, ruinsCat, locale: (iter & 1) == 0 ? "en" : "zh-CN");
+            inst.AttachViewport(1280, 720);
+            inst.UpdateLayout();
+            _ = inst.BuildBatches();
+        }
+        Assert(countingUi.LiveTextures == 0, $"200 reload cycles leaked {countingUi.LiveTextures} GPU textures.");
+
+        // 3. P1-07: UiInputAdapter forwards IInputState.WheelDelta (-3 -> 120px) into 1000-row UiVirtualList (40px height, 0 gap -> FirstVisibleIndex 0 -> 3).
+        var listDoc = new Atlantis.Ui.Core.UiDocument
+        {
+            Id = "m7-wheel",
+            Canvas = new Atlantis.Ui.Core.UiCanvas(1280, 720, Atlantis.Ui.Core.UiCanvasFit.Contain, false),
+            Root = new Atlantis.Ui.Core.UiNode
+            {
+                Id = "root", Type = "Panel", Props = { ["anchor"] = Atlantis.Ui.Core.UiPropValue.FromString("stretch") },
+                Children =
+                {
+                    new Atlantis.Ui.Core.UiNode { Id = "sv", Type = "ScrollView", Props = { ["anchor"] = Atlantis.Ui.Core.UiPropValue.FromString("topLeft"), ["inset"] = Atlantis.Ui.Core.UiPropValue.FromVec2(50, 50), ["size"] = Atlantis.Ui.Core.UiPropValue.FromVec2(320, 200), ["clipContent"] = Atlantis.Ui.Core.UiPropValue.FromBool(true) } },
+                },
+            },
+        };
+        using var listUi = new Atlantis.Ui.Core.Runtime.UiInstance(listDoc);
+        listUi.AttachViewport(1280, 720);
+        listUi.UpdateLayout();
+        var vlist = new Atlantis.Ui.Core.Layout.UiVirtualList(listUi, listUi.FindNode("sv")!, 40f, 1000,
+            (row, idx) => row.SetVirtualRowContent($"Item {idx}", $"k_{idx}"), gap: 0f);
+        var adapter = new UiInputAdapter();
+        var mockIn = new MockInput { PointerPosition = new Vector2(120f, 120f), WheelDelta = new Vector2(0f, -3f) };
+        var snap = adapter.Capture(mockIn);
+        Assert(MathF.Abs(snap.WheelDeltaY - (-3f)) < 1e-4f, "UiInputAdapter must forward WheelDelta.Y.");
+        listUi.ProcessInput(in snap, 1);
+        Assert(vlist.FirstVisibleIndex == 3 && MathF.Abs(vlist.ScrollOffsetY - 120f) < 0.1f,
+            $"Wheel scroll 120px must set FirstVisibleIndex=3 (got {vlist.FirstVisibleIndex}, offset={vlist.ScrollOffsetY}).");
+
+        Console.WriteLine("Atlantis.Engine.Tests [ui-m7-runtime]: PASS");
+    }
+
+    private sealed class CountingMockUiView : IUiView
+    {
+        private uint _nextId = 1u;
+        private readonly HashSet<uint> _live = new();
+        public int LiveTextures => _live.Count;
+        public uint ViewportWidth => 1280u;
+        public uint ViewportHeight => 720u;
+        public Atlantis.Ui.Core.Layout.SafeAreaInsets SafeArea => Atlantis.Ui.Core.Layout.SafeAreaInsets.Zero;
+        public uint UploadTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter = false)
+        {
+            Assert(width > 0 && height > 0 && rgbaPixels.Length == (int)(width * height * 4), "Invalid RGBA8 upload dimensions.");
+            uint id = _nextId++;
+            _live.Add(id);
+            return id;
+        }
+        public bool ReleaseTexture(uint handle) => _live.Remove(handle);
+        public void Submit(Atlantis.Ui.Core.Runtime.UiBatchFrame frame) { }
+        public void Clear() { }
+        public void SetSafeAreaOverride(Atlantis.Ui.Core.Layout.SafeAreaInsets? insets) { }
     }
 
     private static void TestRenderDiagnosticsHeadless()

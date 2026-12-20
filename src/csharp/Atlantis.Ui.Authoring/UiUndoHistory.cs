@@ -40,22 +40,24 @@ public sealed class UiUndoHistory
         while (_records.Count > _maxDepth) _records.RemoveAt(0);
     }
 
-    public UiTransactionRecord? FindLatestUndoable()
+    public UiTransactionRecord? FindLatestUndoable(UiActorKind? actorFilter = null)
     {
         for (int i = _records.Count - 1; i >= 0; --i)
         {
             UiTransactionRecord r = _records[i];
-            if (!r.IsUndone && !r.UndoOfRevision.HasValue) return r;
+            if (!r.IsUndone && !r.UndoOfRevision.HasValue && (!actorFilter.HasValue || r.Actor == actorFilter.Value))
+                return r;
         }
         return null;
     }
 
-    public UiTransactionRecord? FindLatestRedoable()
+    public UiTransactionRecord? FindLatestRedoable(UiActorKind? actorFilter = null)
     {
         for (int i = _records.Count - 1; i >= 0; --i)
         {
             UiTransactionRecord r = _records[i];
-            if (r.IsUndone && !r.UndoOfRevision.HasValue) return r;
+            if (r.IsUndone && !r.UndoOfRevision.HasValue && (!actorFilter.HasValue || r.Actor == actorFilter.Value))
+                return r;
         }
         return null;
     }
@@ -73,6 +75,34 @@ public sealed class UiUndoHistory
         foreach (UiTransactionRecord later in _records)
         {
             if (later.Revision <= target.Revision || later.IsUndone || later.UndoOfRevision.HasValue) continue;
+            foreach (UiTargetPath p in later.TouchedPaths)
+            {
+                if (target.CreatedNodeIds.Contains(p.NodeId) ||
+                    target.DeletedNodeIds.Contains(p.NodeId) ||
+                    target.TouchedPaths.Contains(p))
+                {
+                    conflictingTx = later;
+                    conflictingPath = p;
+                    return true;
+                }
+            }
+        }
+        conflictingTx = null;
+        conflictingPath = default;
+        return false;
+    }
+
+    // Detects later active transactions overlapping a target transaction before redo to prevent silent overwrite (Spec 0249 R5).
+    public bool TryFindRedoConflict(UiTransactionRecord target, out UiTransactionRecord? conflictingTx, out UiTargetPath conflictingPath)
+    {
+        ulong afterRev = target.Revision;
+        foreach (UiTransactionRecord rec in _records)
+            if (rec.UndoOfRevision == target.Revision && rec.Revision > afterRev)
+                afterRev = rec.Revision;
+
+        foreach (UiTransactionRecord later in _records)
+        {
+            if (later.Revision <= afterRev || later.IsUndone || later.UndoOfRevision.HasValue) continue;
             foreach (UiTargetPath p in later.TouchedPaths)
             {
                 if (target.CreatedNodeIds.Contains(p.NodeId) ||

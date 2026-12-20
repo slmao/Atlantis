@@ -25,7 +25,7 @@ internal sealed record UiProjectCheckResult(
 // Offline project UI validator and atomic atlantis.ui_package/1 packager invoked by atlantis_project (Spec 0245 R3).
 internal static class UiProjectPackager
 {
-    private static readonly string[] RuntimeExtensions = { ".json", ".afont", ".png" };
+    private static readonly string[] RuntimeExtensions = { ".json", ".afont", ".png", ".txt" };
 
     public static UiProjectCheckResult CheckProject(string uiDir)
     {
@@ -67,15 +67,12 @@ internal static class UiProjectPackager
             if (parsed.Document is null || parsed.HasErrors) continue;
 
             UiDocument doc = parsed.Document;
-            foreach (UiDiagnostic d in widgetCatalog.ValidateDocument(doc, ports))
+            foreach (UiDiagnostic d in UiDocumentValidator.Validate(doc, widgetCatalog, catalog, ports))
                 diagnostics.Add(new(rel, d));
 
             UiResolvedDocument resolved = UiComponentResolver.Resolve(
                 doc, catalog?.Components, catalog?.Themes, (float)doc.Canvas.ReferenceWidth);
-            foreach (UiDiagnostic d in resolved.Diagnostics)
-                diagnostics.Add(new(rel, d));
-
-            CheckAssetReferences(resolved.Resolved.Root, uiDir, rel, diagnostics);
+            CheckAssetReferences(resolved.Resolved.Root, uiDir, rel, catalog, diagnostics);
         }
 
         bool ok = !diagnostics.Any(static d => d.Diagnostic.Severity == UiDiagnosticSeverity.Error);
@@ -207,7 +204,7 @@ internal static class UiProjectPackager
         w.WriteEndObject();
     });
 
-    private static void CheckAssetReferences(UiNode node, string uiDir, string relFile, List<UiProjectDiagnostic> diagnostics)
+    private static void CheckAssetReferences(UiNode node, string uiDir, string relFile, UiProjectCatalog? catalog, List<UiProjectDiagnostic> diagnostics)
     {
         if (string.Equals(node.Type, "Image", StringComparison.Ordinal) &&
             node.Props.TryGetValue("source", out UiPropValue? srcProp) && srcProp.Kind == UiPropKind.String)
@@ -220,16 +217,18 @@ internal static class UiProjectPackager
         if (node.Props.TryGetValue("font", out UiPropValue? fontProp) && fontProp.Kind == UiPropKind.String)
         {
             string font = fontProp.AsString();
+            bool isCatalogFont = catalog is not null && string.Equals(catalog.Fonts.Resolve(font).Name, font, StringComparison.Ordinal);
             if (!string.IsNullOrWhiteSpace(font) &&
                 !string.Equals(font, "default", StringComparison.OrdinalIgnoreCase) &&
                 !font.StartsWith("$token:", StringComparison.Ordinal) &&
+                !isCatalogFont &&
                 !ResolveAssetExists(uiDir, font))
                 diagnostics.Add(new(relFile, UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"Missing font asset '{font}'.", nodeId: node.Id, property: "font")));
         }
 
-        foreach (UiNode child in node.Children) CheckAssetReferences(child, uiDir, relFile, diagnostics);
+        foreach (UiNode child in node.Children) CheckAssetReferences(child, uiDir, relFile, catalog, diagnostics);
         foreach (var slot in node.Slots.Values)
-            foreach (UiNode child in slot) CheckAssetReferences(child, uiDir, relFile, diagnostics);
+            foreach (UiNode child in slot) CheckAssetReferences(child, uiDir, relFile, catalog, diagnostics);
     }
 
     private static bool ResolveAssetExists(string uiDir, string relOrPath)

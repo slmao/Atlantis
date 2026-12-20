@@ -44,6 +44,9 @@ internal static class Program
                 case "ui-animations-virtual-list":
                     AnimationsAndVirtualListTests.Run();
                     break;
+                case "ui-m7-stability":
+                    M7ProductionStabilityTests.Run(fixturesDir, cliDll);
+                    break;
                 default:
                     Console.Error.WriteLine($"Unknown suite '{suite}'.");
                     return 2;

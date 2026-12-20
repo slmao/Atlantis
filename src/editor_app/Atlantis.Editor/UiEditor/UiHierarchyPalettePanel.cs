@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Atlantis.Editor.Model.UiEditor;
 
 namespace Atlantis.Editor.UiEditor;
@@ -64,8 +65,14 @@ public sealed class UiHierarchyPalettePanel : DockPanel
         };
         Children.Add(_hierarchyList);
 
-        _workspace.StateChanged += Refresh;
+        _workspace.StateChanged += OnWorkspaceStateChanged;
         Refresh();
+    }
+
+    private void OnWorkspaceStateChanged()
+    {
+        if (Dispatcher.UIThread.CheckAccess()) Refresh();
+        else Dispatcher.UIThread.Post(Refresh);
     }
 
     public void Refresh()

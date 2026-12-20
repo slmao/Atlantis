@@ -109,6 +109,7 @@ public sealed class UiInputAdapter
             input.IsPointerDown(PointerButton.Left),
             input.IsWindowFocused,
             nav,
-            n > 0 ? _touchScratch.AsMemory(0, n) : ReadOnlyMemory<UiTouchSample>.Empty);
+            n > 0 ? _touchScratch.AsMemory(0, n) : ReadOnlyMemory<UiTouchSample>.Empty,
+            input.WheelDelta.Y);
     }
 }

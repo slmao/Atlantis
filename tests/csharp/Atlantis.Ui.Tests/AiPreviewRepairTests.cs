@@ -225,7 +225,11 @@ internal static class AiPreviewRepairTests
             using (JsonDocument qJson = JsonDocument.Parse(qOut))
                 TestAssert.True(qJson.RootElement.GetProperty("viewports")[0].GetProperty("hasOverflow").GetBoolean(), "CLI query-layout detects overflow");
 
-            var (rCode, rOut) = RunDotnet(cliDll, $"validate-repair --file \"{docPath}\" --tx \"{txPath}\" --save");
+            var (rdCode, rdOut) = RunDotnet(cliDll, $"read --file \"{docPath}\"");
+            TestAssert.Equal(0, rdCode, $"CLI read failed: {rdOut}");
+            string digest = JsonDocument.Parse(rdOut).RootElement.GetProperty("fileDigest").GetString()!;
+
+            var (rCode, rOut) = RunDotnet(cliDll, $"validate-repair --file \"{docPath}\" --tx \"{txPath}\" --save --file-digest \"{digest}\"");
             TestAssert.Equal(0, rCode, $"CLI validate-repair failed: {rOut}");
             using (JsonDocument rJson = JsonDocument.Parse(rOut))
                 TestAssert.True(rJson.RootElement.GetProperty("committed").GetBoolean(), "CLI validate-repair committed fix");

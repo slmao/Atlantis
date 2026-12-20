@@ -22,6 +22,7 @@ public sealed class UiDragSnapController
     public const float DefaultSnapThreshold = 8.0f;
 
     private string? _nodeId;
+    private ulong _baseRevision;
     private string _anchor = "topLeft";
     private float _startCanvasX;
     private float _startCanvasY;
@@ -33,6 +34,7 @@ public sealed class UiDragSnapController
     private UiDragPreviewState? _current;
 
     public bool IsDragging => _nodeId is not null;
+    public ulong BaseRevision => _baseRevision;
     public UiDragPreviewState? Current => _current;
 
     public bool TryBeginDrag(
@@ -43,7 +45,8 @@ public sealed class UiDragSnapController
         string nodeId,
         float pointerScreenX,
         float pointerScreenY,
-        out string? refusalReason)
+        out string? refusalReason,
+        ulong baseRevision = 0)
     {
         Cancel();
         refusalReason = null;
@@ -69,6 +72,7 @@ public sealed class UiDragSnapController
 
         UnclampedScreenToCanvas(instance.ViewportTransform, pointerScreenX, pointerScreenY, out _startCanvasX, out _startCanvasY);
         _nodeId = nodeId;
+        _baseRevision = baseRevision;
         _anchor = authored.Props.TryGetValue("anchor", out UiPropValue? a) && a.Kind == UiPropKind.String
             ? a.AsString()
             : "topLeft";
