@@ -36,6 +36,8 @@ public sealed class UiCanvasControl : Control
     private static readonly Pen ArtboardBorderPen = new(UiEditorTheme.Solid(0x3B4254), 1);
     private static readonly Pen SafeAreaPen = new(UiEditorTheme.Alpha(0xB8, 0x60C8FF), 1, new DashStyle(new double[] { 4, 4 }, 0));
     private static readonly Pen SelectionPen = new(UiEditorTheme.Solid(0x4C8BF5), 2);
+    private static readonly Pen ConflictPen = new(UiEditorTheme.Error, 2, new DashStyle(new double[] { 4, 2 }, 0));
+    private static readonly Pen StretchAxisPen = new(UiEditorTheme.Alpha(0xCC, 0x38BDF8), 1.5, new DashStyle(new double[] { 3, 2 }, 0));
     private static readonly Pen HandleBorderPen = new(UiEditorTheme.Primary, 1.5);
     private static readonly Pen DragPreviewPen = new(UiEditorTheme.Warning, 2, new DashStyle(new double[] { 4, 3 }, 0));
     private static readonly Pen SnapGuidePen = new(UiEditorTheme.Solid(0xFF6EC7), 1);
@@ -165,7 +167,7 @@ public sealed class UiCanvasControl : Control
         if (_workspace.Mode == UiEditorMode.Edit && _workspace.SelectedNodeId is { } selId && instance.FindNode(selId) is { } selNode)
         {
             Rect sr = ToControlRect(selNode.ScreenRect, ox, oy, scale);
-            context.DrawRectangle(null, SelectionPen, sr);
+            context.DrawRectangle(null, selNode.LayoutInfo.HasConflict ? ConflictPen : SelectionPen, sr);
             DrawSelectionChrome(context, sr, selNode);
         }
 
@@ -292,14 +294,28 @@ public sealed class UiCanvasControl : Control
             ctx.DrawRectangle(null, HandleBorderPen, hr, 1.5f);
         }
 
+        // Show subtle stretch indicators along stretched/filled axes and display live per-axis size sources (Spec 0258 R4).
+        UiResolvedLayoutInfo li = selNode.LayoutInfo;
+        if (li.WidthSource is UiSizeSource.AnchorStretch or UiSizeSource.ParentFill or UiSizeSource.StackGrow or UiSizeSource.GridAutoColumn && sr.Width > 16)
+        {
+            double cy = sr.Top + sr.Height * 0.5;
+            ctx.DrawLine(StretchAxisPen, new Point(sr.Left + 4, cy), new Point(sr.Right - 4, cy));
+        }
+        if (li.HeightSource is UiSizeSource.AnchorStretch or UiSizeSource.ParentFill or UiSizeSource.StackGrow && sr.Height > 16)
+        {
+            double cx = sr.Left + sr.Width * 0.5;
+            ctx.DrawLine(StretchAxisPen, new Point(cx, sr.Top + 4), new Point(cx, sr.Bottom - 4));
+        }
+
         string anchor = selNode.TryGetProp("anchor", out UiPropValue? ap) && ap is not null && ap.Kind == UiPropKind.String
             ? ap.AsString()
             : "topLeft";
-        var ft = new FormattedText($"{selNode.Id} · {anchor}", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, MonoTypeface, 10, Brushes.White);
+        string summary = UiEditorWorkspaceModel.FormatLayoutSummary(selNode);
+        var ft = new FormattedText($"{selNode.Id} · {anchor} · {summary}", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, MonoTypeface, 10, Brushes.White);
         double ly = sr.Top - ft.Height - 6;
         if (ly < RulerSize + 36) ly = sr.Top + 4;
         Rect pill = new(sr.Left, ly, ft.Width + 10, ft.Height + 4);
-        ctx.FillRectangle(UiEditorTheme.Primary, pill, 3);
+        ctx.FillRectangle(li.HasConflict ? BannerErrBg : UiEditorTheme.Primary, pill, 3);
         ctx.DrawText(ft, new Point(pill.X + 5, pill.Y + 2));
     }
 

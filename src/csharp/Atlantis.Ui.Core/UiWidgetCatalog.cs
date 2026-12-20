@@ -62,7 +62,15 @@ public sealed class UiPortCatalog
 public sealed class UiWidgetCatalog
 {
     private static readonly string[] AnchorValues =
-        { "topLeft", "topCenter", "topRight", "centerLeft", "center", "centerRight", "bottomLeft", "bottomCenter", "bottomRight", "stretch" };
+    {
+        "topLeft", "topCenter", "topRight",
+        "centerLeft", "center", "centerRight",
+        "bottomLeft", "bottomCenter", "bottomRight",
+        "stretch",
+        "stretchTop", "stretchBottom", "stretchCenterX",
+        "stretchLeft", "stretchRight", "stretchCenterY",
+    };
+    private static readonly string[] SizeModeValues = { "auto", "fixed", "content", "fill" };
     private static readonly string[] DirectionValues = { "horizontal", "vertical" };
     private static readonly string[] AlignItemsValues = { "start", "center", "end", "stretch" };
     private static readonly string[] JustifyValues = { "start", "center", "end", "spaceBetween" };
@@ -135,11 +143,11 @@ public sealed class UiWidgetCatalog
                 suggestion: $"Use one of: {string.Join(", ", schema.AllowedEnums)}."));
         }
 
-        if (schema.Name == "size" && value.Kind == UiPropKind.Vec2)
+        if (schema.Name is "size" or "minSize" or "maxSize" && value.Kind == UiPropKind.Vec2)
         {
             var v = value.AsVec2();
             if (v[0] < 0 || v[1] < 0)
-                diagnostics.Add(UiDiagnostic.Error(UiErrorCode.PropertyOutOfRange, "size components must be >= 0.", nodeId: nodeId, partId: partId, property: schema.Name));
+                diagnostics.Add(UiDiagnostic.Error(UiErrorCode.PropertyOutOfRange, $"{schema.Name} components must be >= 0.", nodeId: nodeId, partId: partId, property: schema.Name));
         }
     }
 
@@ -277,6 +285,8 @@ public sealed class UiWidgetCatalog
         Add(new("anchor", UiPropKind.String, UiPropValue.FromString("topLeft"), AllowedEnums: AnchorValues));
         Add(new("inset", UiPropKind.Vec2, UiPropValue.FromVec2(0, 0), AllowVec2OrVec4: true));
         Add(new("size", UiPropKind.Vec2, UiPropValue.FromVec2(0, 0)));
+        Add(new("widthMode", UiPropKind.String, UiPropValue.FromString("auto"), AllowedEnums: SizeModeValues));
+        Add(new("heightMode", UiPropKind.String, UiPropValue.FromString("auto"), AllowedEnums: SizeModeValues));
         Add(new("minSize", UiPropKind.Vec2, UiPropValue.FromVec2(0, 0)));
         Add(new("maxSize", UiPropKind.Vec2, UiPropValue.FromVec2(0, 0)));
         Add(new("margin", UiPropKind.Vec4, UiPropValue.FromVec4(0, 0, 0, 0)));
@@ -300,6 +310,7 @@ public sealed class UiWidgetCatalog
         var cat = new UiWidgetCatalog();
 
         var panel = BaseProps();
+        panel["padding"] = new("padding", UiPropKind.Vec4, UiPropValue.FromVec4(0, 0, 0, 0));
         cat._widgets["Panel"] = new("Panel", true, panel, new HashSet<string>(StringComparer.Ordinal) { "click", "hover" }, EmptySet);
 
         var stack = BaseProps();
@@ -420,6 +431,9 @@ public sealed class UiWidgetCatalog
 
         var grid = BaseProps(defaultClip: true);
         grid["columns"] = new("columns", UiPropKind.Int, UiPropValue.FromInt(4), Min: 1);
+        grid["autoColumns"] = new("autoColumns", UiPropKind.Bool, UiPropValue.FromBool(false));
+        grid["minCellWidth"] = new("minCellWidth", UiPropKind.Double, UiPropValue.FromDouble(0), Min: 0);
+        grid["maxColumns"] = new("maxColumns", UiPropKind.Int, UiPropValue.FromInt(0), Min: 0);
         grid["cellSize"] = new("cellSize", UiPropKind.Vec2, UiPropValue.FromVec2(96, 96));
         grid["columnGap"] = new("columnGap", UiPropKind.Double, UiPropValue.FromDouble(8), Min: 0);
         grid["rowGap"] = new("rowGap", UiPropKind.Double, UiPropValue.FromDouble(8), Min: 0);

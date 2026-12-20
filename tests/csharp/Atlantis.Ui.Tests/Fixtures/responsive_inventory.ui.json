@@ -1,0 +1,160 @@
+{
+  "schema": "atlantis.ui/1",
+  "id": "responsive-inventory-m82",
+  "canvas": {
+    "reference": [1280, 720],
+    "fit": "responsive",
+    "respectSafeArea": true
+  },
+  "breakpoints": [
+    {
+      "id": "compact",
+      "maxWidth": 900,
+      "overrides": {
+        "headerBar": {
+          "padding": [12, 10, 12, 10]
+        },
+        "screenTitle": {
+          "fontSize": 20
+        },
+        "inventoryGrid": {
+          "minCellWidth": 150
+        }
+      }
+    }
+  ],
+  "root": {
+    "id": "root",
+    "type": "Panel",
+    "props": {
+      "anchor": "stretch",
+      "backgroundColor": [0.06, 0.07, 0.1, 0.95]
+    },
+    "children": [
+      {
+        "id": "pageStack",
+        "type": "Stack",
+        "props": {
+          "anchor": "stretch",
+          "inset": [20, 16, 20, 16],
+          "direction": "vertical",
+          "gap": 12,
+          "alignItems": "stretch"
+        },
+        "children": [
+          {
+            "id": "headerBar",
+            "type": "Stack",
+            "props": {
+              "widthMode": "fill",
+              "heightMode": "content",
+              "direction": "vertical",
+              "gap": 6,
+              "padding": [16, 12, 16, 12],
+              "alignItems": "stretch",
+              "backgroundColor": [0.1, 0.13, 0.19, 0.96]
+            },
+            "children": [
+              {
+                "id": "screenTitle",
+                "type": "Text",
+                "props": {
+                  "widthMode": "fill",
+                  "heightMode": "content",
+                  "text": "ROYAL EXPEDITION ARMORY & RESPONSIVE INVENTORY ARCHIVE — MULTI-VIEWPORT TITLE",
+                  "fontSize": 24,
+                  "wrap": "word",
+                  "color": [0.95, 0.97, 1, 1]
+                }
+              },
+              {
+                "id": "filterBar",
+                "type": "Stack",
+                "props": {
+                  "widthMode": "fill",
+                  "heightMode": "content",
+                  "direction": "horizontal",
+                  "gap": 10,
+                  "alignItems": "center"
+                },
+                "children": [
+                  {
+                    "id": "searchInput",
+                    "type": "InputField",
+                    "props": {
+                      "grow": 1,
+                      "minSize": [180, 36],
+                      "maxSize": [520, 40],
+                      "placeholder": "Search relics..."
+                    },
+                    "events": {
+                      "change": { "action": "inventory.filter" }
+                    }
+                  },
+                  {
+                    "id": "compactToggle",
+                    "type": "Toggle",
+                    "props": {
+                      "size": [150, 36],
+                      "label": "Equipped",
+                      "checked": false
+                    },
+                    "events": {
+                      "change": { "action": "inventory.toggleEquipped" }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "inventoryGrid",
+            "type": "Grid",
+            "props": {
+              "grow": 1,
+              "widthMode": "fill",
+              "minSize": [240, 180],
+              "autoColumns": true,
+              "minCellWidth": 180,
+              "maxColumns": 8,
+              "cellSize": [180, 82],
+              "columnGap": 10,
+              "rowGap": 10,
+              "padding": [10, 10, 10, 10],
+              "dataSource": "inventory.items",
+              "backgroundColor": [0.09, 0.11, 0.15, 0.94]
+            },
+            "events": {
+              "select": { "action": "inventory.selectItem" }
+            }
+          },
+          {
+            "id": "footerBar",
+            "type": "Panel",
+            "props": {
+              "widthMode": "fill",
+              "size": [0, 48],
+              "padding": [12, 6, 12, 6],
+              "backgroundColor": [0.1, 0.12, 0.17, 0.96]
+            },
+            "children": [
+              {
+                "id": "confirmBtn",
+                "type": "Button",
+                "props": {
+                  "anchor": "centerRight",
+                  "inset": [0, 0, 8, 0],
+                  "size": [160, 34],
+                  "label": "Equip Selected"
+                },
+                "events": {
+                  "click": { "action": "inventory.equip" }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

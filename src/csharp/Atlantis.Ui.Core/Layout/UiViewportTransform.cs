@@ -86,6 +86,12 @@ public readonly struct UiViewportTransform
                 cx = saL + (innerW - cw) * 0.5f;
                 cy = saT + (innerH - ch) * 0.5f;
                 break;
+            case UiCanvasFit.Responsive:
+                // Logical canvas matches safe-area inner viewport 1:1 for continuous multi-size reflow (Spec 0258 R2).
+                sx = 1f; sy = 1f;
+                refW = innerW; refH = innerH;
+                cx = saL; cy = saT; cw = innerW; ch = innerH;
+                break;
             default: // Contain
                 float s = MathF.Min(innerW / refW, innerH / refH);
                 sx = s; sy = s;

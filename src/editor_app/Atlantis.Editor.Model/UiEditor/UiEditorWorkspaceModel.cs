@@ -1387,6 +1387,28 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     public UiInspectorSnapshot? GetSelectedInspector() =>
         _cachedDocument is null ? null : UiInspectorProjection.BuildInspector(_cachedDocument, _cachedLocks, _session.Catalog, SelectedNodeId, _projectCatalog?.Components);
 
+    public UiResolvedLayoutInfo? GetSelectedLayoutInfo() =>
+        SelectedNodeId is not null && _previewInstance?.FindNode(SelectedNodeId) is { } rn ? rn.LayoutInfo : null;
+
+    public string? GetSelectedLayoutSummary() =>
+        SelectedNodeId is not null && _previewInstance?.FindNode(SelectedNodeId) is { } rn ? FormatLayoutSummary(rn) : null;
+
+    // Formats concise per-axis size source, clamp flags, grid column count, and conflict marker for canvas/inspector (Spec 0258 R4).
+    public static string FormatLayoutSummary(UiRuntimeNode node)
+    {
+        UiResolvedLayoutInfo li = node.LayoutInfo;
+        string wClamp = li.WidthClampedMin ? "↑min" : (li.WidthClampedMax ? "↓max" : string.Empty);
+        string hClamp = li.HeightClampedMin ? "↑min" : (li.HeightClampedMax ? "↓max" : string.Empty);
+        string text = string.Format(
+            CultureInfo.InvariantCulture,
+            "W:{0}{1}({2:0}) H:{3}{4}({5:0})",
+            li.WidthSource, wClamp, node.CanvasRect.Width,
+            li.HeightSource, hClamp, node.CanvasRect.Height);
+        if (li.EffectiveGridColumns > 0) text += $" · {li.EffectiveGridColumns} cols";
+        if (li.HasConflict) text += " · CONFLICT";
+        return text;
+    }
+
     public IReadOnlyList<UiTransactionRecord> GetHistory() =>
         _documentId is null ? Array.Empty<UiTransactionRecord>() : RunSession(s => s.GetHistory(_documentId).ToList());
 

@@ -248,9 +248,14 @@ public sealed class UiDragSnapController
         ReadOnlySpan<double> s = vec4 ? start.AsVec4() : start.AsVec2();
         double sx = s[0];
         double sy = s[1];
-        double nx = anchor is "topRight" or "centerRight" or "bottomRight" ? sx - dx : sx + dx;
-        double ny = anchor is "bottomLeft" or "bottomCenter" or "bottomRight" ? sy - dy : sy + dy;
-        if (vec4) return UiPropValue.FromVec4(nx, ny, s[2], s[3]);
+        double nx = anchor is "topRight" or "centerRight" or "bottomRight" or "stretchRight" ? sx - dx : sx + dx;
+        double ny = anchor is "bottomLeft" or "bottomCenter" or "bottomRight" or "stretchBottom" ? sy - dy : sy + dy;
+        if (vec4)
+        {
+            double sr = anchor is "stretch" or "stretchTop" or "stretchBottom" or "stretchCenterX" ? s[2] - dx : s[2];
+            double sb = anchor is "stretch" or "stretchLeft" or "stretchRight" or "stretchCenterY" ? s[3] - dy : s[3];
+            return UiPropValue.FromVec4(nx, ny, sr, sb);
+        }
         return UiPropValue.FromVec2(nx, ny);
     }
 

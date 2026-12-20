@@ -26,8 +26,10 @@ public sealed class UiInspectorPanel : Border
 
     private static readonly HashSet<string> LayoutProps = new(StringComparer.Ordinal)
     {
-        "anchor", "inset", "size", "direction", "gap", "columnGap", "rowGap", "columns", "cellSize", "itemHeight",
-        "padding", "align", "justify", "clipContent", "visible", "opacity", "zIndex",
+        "anchor", "inset", "size", "widthMode", "heightMode", "minSize", "maxSize", "margin", "grow",
+        "direction", "gap", "columnGap", "rowGap", "columns", "autoColumns", "minCellWidth", "maxColumns",
+        "cellSize", "itemHeight", "padding", "alignItems", "justifyContent", "align", "justify",
+        "clipContent", "visible", "opacity", "zIndex",
     };
 
     private static readonly HashSet<string> AppearanceProps = new(StringComparer.Ordinal)
@@ -182,6 +184,28 @@ public sealed class UiInspectorPanel : Border
                     Text = $"Controlled by {controlledRow.ConstraintOwner} (read-only)",
                     FontSize = 11,
                     Foreground = UiEditorTheme.WarningText,
+                    TextWrapping = TextWrapping.Wrap,
+                },
+            });
+        }
+
+        // Display live per-axis size source & conflict summary from Core layout solver (Spec 0258 R4).
+        if (_workspace.GetSelectedLayoutSummary() is { Length: > 0 } layoutSummary)
+        {
+            bool conflict = _workspace.GetSelectedLayoutInfo()?.HasConflict == true;
+            body.Children.Add(new Border
+            {
+                Background = conflict ? UiEditorTheme.ErrorSoft : UiEditorTheme.InsetBg,
+                BorderBrush = conflict ? UiEditorTheme.Error : UiEditorTheme.LineStrong,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8, 5),
+                Child = new TextBlock
+                {
+                    Text = layoutSummary,
+                    FontSize = 10.5,
+                    FontFamily = UiEditorTheme.MonoFont,
+                    Foreground = conflict ? UiEditorTheme.Error : UiEditorTheme.CyanText,
                     TextWrapping = TextWrapping.Wrap,
                 },
             });

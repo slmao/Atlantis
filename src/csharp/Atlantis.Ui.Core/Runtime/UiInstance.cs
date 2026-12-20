@@ -68,6 +68,7 @@ public sealed class UiInstance : IDisposable
     public IReadOnlyDictionary<string, UiPropProvenance> Provenance { get; private set; } = new Dictionary<string, UiPropProvenance>();
     public UiActionQueue Actions { get; } = new();
     public UiViewportTransform ViewportTransform => _transform;
+    public string ActiveBreakpointSignature => _activeBreakpointSignature;
     public IReadOnlyList<UiDiagnostic> Diagnostics => _diagnostics;
     public bool IsDisposed => _disposed;
     public int LayoutRebuildCount { get; private set; }
@@ -293,7 +294,7 @@ public sealed class UiInstance : IDisposable
         if (!_layoutDirty) return;
         _diagnostics.Clear();
         for (int i = 0; i < _resolveDiagnostics.Count; ++i) _diagnostics.Add(_resolveDiagnostics[i]);
-        UiLayoutEngine.ComputeLayout(Root, _transform, _fonts, _diagnostics);
+        UiLayoutEngine.ComputeLayout(Root, _transform, _fonts, _diagnostics, _activeBreakpointSignature);
         SyncVirtualContainers(Root);
         _inputRouter.EnsureValidFocus(Root);
         _layoutDirty = false;
@@ -397,6 +398,16 @@ public sealed class UiInstance : IDisposable
 
     private void RebuildResolvedTree()
     {
+        // Snapshot focus & virtual collection state so crossing a breakpoint preserves focus/selection/scroll (Spec 0258 R2).
+        string? prevFocusedId = _inputRouter.FocusedNodeId;
+        List<(string Id, IReadOnlyList<UiCollectionItem> Items, string? SelectedKey, string? FocusedKey, float ScrollY)>? prevVirtualState = null;
+        if (_virtualCollections.Count > 0)
+        {
+            prevVirtualState = new List<(string, IReadOnlyList<UiCollectionItem>, string?, string?, float)>(_virtualCollections.Count);
+            foreach (var kv in _virtualCollections)
+                prevVirtualState.Add((kv.Key, kv.Value.CurrentItems, kv.Value.SelectedItemKey, kv.Value.FocusedItemKey, kv.Value.ScrollOffsetY));
+        }
+
         _activeBreakpointSignature = ComputeBreakpointSignature(_transform.ViewportWidth);
         _resolveDiagnostics.Clear();
         _diagnostics.Clear();
@@ -423,6 +434,25 @@ public sealed class UiInstance : IDisposable
         _bindings.ApplyStaticLocalization(ref ld);
         _layoutDirty = true;
         _visualDirty = true;
+
+        if (prevVirtualState is not null || prevFocusedId is not null)
+        {
+            UpdateLayout();
+            bool restoredVirtualFocus = false;
+            if (prevVirtualState is not null)
+            {
+                foreach (var (vgId, prevItems, selKey, focKey, scrollY) in prevVirtualState)
+                {
+                    if (!_virtualCollections.TryGetValue(vgId, out UiVirtualGrid? vg)) continue;
+                    if (vg.ItemCount == 0 && prevItems.Count > 0) vg.SetItems(prevItems);
+                    if (selKey is not null) vg.SetSelectedKey(selKey);
+                    if (scrollY > 0f) vg.SetScrollOffset(scrollY);
+                    if (focKey is not null && vg.FocusKey(focKey)) restoredVirtualFocus = true;
+                }
+            }
+            if (!restoredVirtualFocus && prevFocusedId is not null)
+                _inputRouter.TrySetFocus(Root, prevFocusedId);
+        }
     }
 
     private string ComputeBreakpointSignature(float width)

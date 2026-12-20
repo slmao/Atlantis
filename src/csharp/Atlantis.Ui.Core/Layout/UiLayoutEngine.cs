@@ -15,6 +15,33 @@ public enum UiDirtyFlags : byte
     All = Layout | Visual | Input,
 }
 
+public enum UiSizeSource : byte
+{
+    Fixed = 0,
+    Content = 1,
+    AnchorStretch = 2,
+    ParentFill = 3,
+    StackGrow = 4,
+    GridAutoColumn = 5,
+    Viewport = 6,
+}
+
+// Allocation-free per-node layout provenance recorded on every layout pass (Spec 0258 R3).
+public readonly record struct UiResolvedLayoutInfo(
+    UiSizeSource WidthSource,
+    UiSizeSource HeightSource,
+    bool WidthClampedMin,
+    bool WidthClampedMax,
+    bool HeightClampedMin,
+    bool HeightClampedMax,
+    float EffectiveMinWidth,
+    float EffectiveMaxWidth,
+    float EffectiveMinHeight,
+    float EffectiveMaxHeight,
+    int EffectiveGridColumns,
+    bool HasConflict,
+    string? ActiveBreakpoints);
+
 public sealed class UiRuntimeNode
 {
     public UiRuntimeNode(UiNode source, UiRuntimeNode? parent)
@@ -32,6 +59,7 @@ public sealed class UiRuntimeNode
     public UiRect ClipRect { get; internal set; }
     public float MeasuredWidth { get; internal set; }
     public float MeasuredHeight { get; internal set; }
+    public UiResolvedLayoutInfo LayoutInfo { get; internal set; }
     public UiDirtyFlags Dirty { get; internal set; } = UiDirtyFlags.All;
     public UiTextLayoutResult TextLayout { get; }
 
@@ -169,19 +197,55 @@ public sealed class UiRuntimeNode
 
 public static class UiLayoutEngine
 {
+    public static bool StretchesHorizontal(string anchor) =>
+        anchor is "stretch" or "stretchTop" or "stretchBottom" or "stretchCenterX";
+
+    public static bool StretchesVertical(string anchor) =>
+        anchor is "stretch" or "stretchLeft" or "stretchRight" or "stretchCenterY";
+
+    // Shared responsive Grid column calculation used identically by static layout and UiVirtualGrid (Spec 0258 R2).
+    public static (int Columns, float EffectiveCellWidth) ComputeEffectiveGridColumns(UiRuntimeNode grid, float containerWidth)
+    {
+        (float pl, _, float pr, _) = GetVec4(grid, "padding");
+        float innerW = MathF.Max(0f, containerWidth - pl - pr);
+        (float cellW, _) = GetVec2(grid, "cellSize");
+        float baseCellW = MathF.Max(16f, cellW > 0f ? cellW : 96f);
+        float colGap = MathF.Max(0f, (float)GetDouble(grid, "columnGap", 8.0));
+        if (!GetBool(grid, "autoColumns", false))
+            return (Math.Max(1, (int)GetDouble(grid, "columns", 4.0)), baseCellW);
+
+        float minCellW = (float)GetDouble(grid, "minCellWidth", 0.0);
+        float targetMinW = MathF.Max(16f, minCellW > 0f ? minCellW : baseCellW);
+        int maxCols = Math.Max(0, (int)GetDouble(grid, "maxColumns", 0.0));
+        int cols = Math.Max(1, (int)MathF.Floor((innerW + colGap) / (targetMinW + colGap)));
+        if (maxCols > 0 && cols > maxCols) cols = maxCols;
+        float availCellW = MathF.Max(16f, (innerW - colGap * (cols - 1)) / cols);
+        return (cols, availCellW);
+    }
+
     public static void ComputeLayout(
         UiRuntimeNode root,
         UiViewportTransform transform,
         UiFontRegistry fonts,
-        List<UiDiagnostic> diagnostics)
+        List<UiDiagnostic> diagnostics,
+        string? activeBreakpoints = null)
     {
         var canvasBounds = new UiRect(0f, 0f, transform.ReferenceWidth, transform.ReferenceHeight);
         var fullScreenClip = new UiRect(0f, 0f, transform.ViewportWidth, transform.ViewportHeight);
-        MeasureRecursive(root, canvasBounds.Width, canvasBounds.Height, fonts, diagnostics);
-        ArrangeRecursive(root, canvasBounds, fullScreenClip, transform, fonts, diagnostics);
+        MeasureRecursive(root, canvasBounds.Width, canvasBounds.Height, parentContentW: false, parentContentH: false, fonts, diagnostics, activeBreakpoints);
+        ArrangeRecursive(root, canvasBounds, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints,
+            UiSizeSource.Viewport, UiSizeSource.Viewport, false, false, false, false);
     }
 
-    private static void MeasureRecursive(UiRuntimeNode node, float availW, float availH, UiFontRegistry fonts, List<UiDiagnostic> diagnostics)
+    private static void MeasureRecursive(
+        UiRuntimeNode node,
+        float availW,
+        float availH,
+        bool parentContentW,
+        bool parentContentH,
+        UiFontRegistry fonts,
+        List<UiDiagnostic> diagnostics,
+        string? activeBreakpoints)
     {
         node.IsVisible = node.RuntimeVisibleOverride ?? GetBool(node, "visible", true);
         node.IsDisabled = node.RuntimeDisabledOverride ?? GetBool(node, "disabled", false);
@@ -194,20 +258,120 @@ public static class UiLayoutEngine
         {
             node.MeasuredWidth = 0f;
             node.MeasuredHeight = 0f;
+            node.LayoutInfo = new UiResolvedLayoutInfo(UiSizeSource.Fixed, UiSizeSource.Fixed, false, false, false, false, 0f, 0f, 0f, 0f, 0, false, activeBreakpoints);
             return;
         }
 
         (float explicitW, float explicitH) = GetVec2(node, "size");
         (float minW, float minH) = GetVec2(node, "minSize");
         (float maxW, float maxH) = GetVec2(node, "maxSize");
+        string wMode = GetString(node, "widthMode", "auto");
+        string hMode = GetString(node, "heightMode", "auto");
+        string anchor = GetString(node, "anchor", "topLeft");
+        string? parentType = node.Parent?.Source.Type;
+        bool isFreeChild = node.Parent is not null && parentType is not ("Stack" or "List" or "Grid");
+        bool freeStretchX = isFreeChild && StretchesHorizontal(anchor);
+        bool freeStretchY = isFreeChild && StretchesVertical(anchor);
+        bool parentIsHorizStack = parentType == "Stack" && GetString(node.Parent!, "direction", "vertical") == "horizontal";
+        bool parentIsVertStack = parentType == "Stack" && GetString(node.Parent!, "direction", "vertical") != "horizontal";
+        float grow = (float)GetDouble(node, "grow", 0.0);
+        bool hasConflict = false;
+
+        if (minW > 0f && maxW > 0f && minW > maxW)
+        {
+            hasConflict = true;
+            diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LayoutConflict,
+                $"Node '{node.Id}' has contradictory width bounds minSize ({minW:F0}) > maxSize ({maxW:F0}).",
+                nodeId: node.Id, property: "minSize", suggestion: "Ensure minSize[0] <= maxSize[0]."));
+            maxW = minW;
+        }
+        if (minH > 0f && maxH > 0f && minH > maxH)
+        {
+            hasConflict = true;
+            diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LayoutConflict,
+                $"Node '{node.Id}' has contradictory height bounds minSize ({minH:F0}) > maxSize ({maxH:F0}).",
+                nodeId: node.Id, property: "minSize", suggestion: "Ensure minSize[1] <= maxSize[1]."));
+            maxH = minH;
+        }
+        if (isFreeChild && wMode == "fixed" && freeStretchX)
+        {
+            hasConflict = true;
+            diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LayoutConflict,
+                $"Node '{node.Id}' combines widthMode='fixed' with horizontal-stretch anchor '{anchor}'.",
+                nodeId: node.Id, property: "widthMode", suggestion: "Use widthMode='auto' or a non-stretching horizontal anchor."));
+        }
+        if (isFreeChild && hMode == "fixed" && freeStretchY)
+        {
+            hasConflict = true;
+            diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LayoutConflict,
+                $"Node '{node.Id}' combines heightMode='fixed' with vertical-stretch anchor '{anchor}'.",
+                nodeId: node.Id, property: "heightMode", suggestion: "Use heightMode='auto' or a non-stretching vertical anchor."));
+        }
+        if (type == "Grid" && GetBool(node, "autoColumns", false) && maxW > 0f)
+        {
+            float mcw = (float)GetDouble(node, "minCellWidth", 0.0);
+            if (mcw > maxW)
+            {
+                hasConflict = true;
+                diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LayoutConflict,
+                    $"Grid '{node.Id}' minCellWidth ({mcw:F0}) exceeds maxSize width ({maxW:F0}).",
+                    nodeId: node.Id, property: "minCellWidth", suggestion: "Reduce minCellWidth or increase maxSize[0]."));
+            }
+        }
+
+        // Detect parent-child mutual circular sizing dependencies (content-sized parent + fill/stretch/grow child).
+        bool wantsParentW = wMode == "fill" || freeStretchX || (parentIsHorizStack && grow > 0f);
+        if (parentContentW && wantsParentW && node.Parent is not null)
+        {
+            hasConflict = true;
+            node.Parent.LayoutInfo = node.Parent.LayoutInfo with { HasConflict = true };
+            string prop = wMode == "fill" ? "widthMode" : (freeStretchX ? "anchor" : "grow");
+            diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LayoutConflict,
+                $"Mutual width dependency between content-sized parent '{node.Parent.Id}' and child '{node.Id}' ({prop}).",
+                nodeId: node.Id, property: prop,
+                suggestion: $"Give parent '{node.Parent.Id}' a fixed/fill width or set '{node.Id}' widthMode to 'fixed'/'content'."));
+            wantsParentW = false;
+            freeStretchX = false;
+        }
+        bool wantsParentH = hMode == "fill" || freeStretchY || (parentIsVertStack && grow > 0f);
+        if (parentContentH && wantsParentH && node.Parent is not null)
+        {
+            hasConflict = true;
+            node.Parent.LayoutInfo = node.Parent.LayoutInfo with { HasConflict = true };
+            string prop = hMode == "fill" ? "heightMode" : (freeStretchY ? "anchor" : "grow");
+            diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LayoutConflict,
+                $"Mutual height dependency between content-sized parent '{node.Parent.Id}' and child '{node.Id}' ({prop}).",
+                nodeId: node.Id, property: prop,
+                suggestion: $"Give parent '{node.Parent.Id}' a fixed/fill height or set '{node.Id}' heightMode to 'fixed'/'content'."));
+            wantsParentH = false;
+            freeStretchY = false;
+        }
+
+        (float inL, float inT, float inR, float inB) = GetInset(node);
+        float stretchAvailW = freeStretchX ? MathF.Max(0f, availW - inL - inR) : availW;
+        float stretchAvailH = freeStretchY ? MathF.Max(0f, availH - inT - inB) : availH;
+        bool useExplicitW = wMode == "fixed" || (wMode == "auto" && explicitW > 0f && !freeStretchX);
+        bool useExplicitH = hMode == "fixed" || (hMode == "auto" && explicitH > 0f && !freeStretchY);
+        bool useFillW = !useExplicitW && (freeStretchX || (wMode == "fill" && wantsParentW));
+        bool useFillH = !useExplicitH && (freeStretchY || (hMode == "fill" && wantsParentH));
+
+        float effectiveAvailW = useExplicitW
+            ? ClampSize(explicitW, minW, maxW)
+            : (useFillW ? ClampSize(stretchAvailW, minW, maxW) : (maxW > 0f ? MathF.Min(availW, maxW) : availW));
+        float effectiveAvailH = useExplicitH
+            ? ClampSize(explicitH, minH, maxH)
+            : (useFillH ? ClampSize(stretchAvailH, minH, maxH) : (maxH > 0f ? MathF.Min(availH, maxH) : availH));
 
         if (type == "Stack")
         {
             bool horizontal = GetString(node, "direction", "vertical") == "horizontal";
+            string alignItems = GetString(node, "alignItems", "start");
             (float pl, float pt, float pr, float pb) = GetVec4(node, "padding");
             float gap = (float)GetDouble(node, "gap", 0.0);
-            float innerAvailW = MathF.Max(0f, (explicitW > 0f ? explicitW : availW) - pl - pr);
-            float innerAvailH = MathF.Max(0f, (explicitH > 0f ? explicitH : availH) - pt - pb);
+            bool stackContentW = wMode == "content" || (!useExplicitW && !useFillW && node.Parent is not null);
+            bool stackContentH = hMode == "content" || (!useExplicitH && !useFillH && node.Parent is not null);
+            float innerAvailW = MathF.Max(0f, effectiveAvailW - pl - pr);
+            float innerAvailH = MathF.Max(0f, effectiveAvailH - pt - pb);
 
             float mainSum = 0f;
             float crossMax = 0f;
@@ -215,9 +379,11 @@ public static class UiLayoutEngine
             foreach (UiRuntimeNode child in node.Children)
             {
                 CheckStackChildConstraints(node, child, diagnostics);
-                MeasureRecursive(child, innerAvailW, innerAvailH, fonts, diagnostics);
-                if (!child.IsVisible) continue;
                 (float ml, float mt, float mr, float mb) = GetVec4(child, "margin");
+                float childAvailW = MathF.Max(0f, innerAvailW - ml - mr);
+                float childAvailH = MathF.Max(0f, innerAvailH - mt - mb);
+                MeasureRecursive(child, childAvailW, childAvailH, stackContentW, stackContentH, fonts, diagnostics, activeBreakpoints);
+                if (!child.IsVisible) continue;
                 float cw = child.MeasuredWidth + ml + mr;
                 float ch = child.MeasuredHeight + mt + mb;
                 if (horizontal)
@@ -235,8 +401,14 @@ public static class UiLayoutEngine
             if (visCount > 1) mainSum += gap * (visCount - 1);
             float contentW = (horizontal ? mainSum : crossMax) + pl + pr;
             float contentH = (horizontal ? crossMax : mainSum) + pt + pb;
-            node.MeasuredWidth = ClampSize(explicitW > 0f ? explicitW : contentW, minW, maxW);
-            node.MeasuredHeight = ClampSize(explicitH > 0f ? explicitH : contentH, minH, maxH);
+            // Honor explicit fixed/fill/stretch width before content measure so children receive tight cross bounds.
+            float rawW = useExplicitW ? explicitW : (useFillW ? stretchAvailW : (node.Parent is null && wMode == "auto" ? availW : contentW));
+            float rawH = useExplicitH ? explicitH : (useFillH ? stretchAvailH : (node.Parent is null && hMode == "auto" ? availH : contentH));
+            UiSizeSource wSrc = useExplicitW ? UiSizeSource.Fixed : (freeStretchX ? UiSizeSource.AnchorStretch : (useFillW ? UiSizeSource.ParentFill : (node.Parent is null && wMode == "auto" ? UiSizeSource.Viewport : UiSizeSource.Content)));
+            UiSizeSource hSrc = useExplicitH ? UiSizeSource.Fixed : (freeStretchY ? UiSizeSource.AnchorStretch : (useFillH ? UiSizeSource.ParentFill : (node.Parent is null && hMode == "auto" ? UiSizeSource.Viewport : UiSizeSource.Content)));
+            node.MeasuredWidth = ClampSizeWithFlags(rawW, minW, maxW, out bool wMinC, out bool wMaxC);
+            node.MeasuredHeight = ClampSizeWithFlags(rawH, minH, maxH, out bool hMinC, out bool hMaxC);
+            node.LayoutInfo = new UiResolvedLayoutInfo(wSrc, hSrc, wMinC, wMaxC, hMinC, hMaxC, minW, maxW, minH, maxH, 0, hasConflict || node.LayoutInfo.HasConflict, activeBreakpoints);
             return;
         }
 
@@ -251,33 +423,65 @@ public static class UiLayoutEngine
 
             float padX = type switch { "Button" => 24f, "Toggle" => 52f, "Dropdown" => 36f, "InputField" => 20f, _ => 0f };
             float padY = type == "Text" ? 0f : 12f;
-            float wrapWidth = explicitW > 0f ? MathF.Max(1f, explicitW - padX) : MathF.Max(1f, availW - padX);
+            float wrapWidth = MathF.Max(1f, effectiveAvailW - padX);
             UiTextLayout.Layout(text, fonts, font, fontSize, wrapWidth, wrap, align, lineHeight, node.Id, node.TextLayout);
             foreach (UiDiagnostic d in node.TextLayout.Diagnostics) diagnostics.Add(d);
 
             float defaultMinH = type is "Toggle" or "Dropdown" or "InputField" ? 36f : 0f;
-            float w = explicitW > 0f ? explicitW : (node.TextLayout.Width + padX);
-            float h = explicitH > 0f ? explicitH : MathF.Max(defaultMinH, node.TextLayout.Height + padY);
-            node.MeasuredWidth = ClampSize(w, minW, maxW);
-            node.MeasuredHeight = ClampSize(h, minH, maxH);
+            float contentW = node.TextLayout.Width + padX;
+            float contentH = MathF.Max(defaultMinH, node.TextLayout.Height + padY);
+            float rawW = useExplicitW ? explicitW : (useFillW ? stretchAvailW : contentW);
+            float rawH = useExplicitH ? explicitH : (useFillH ? stretchAvailH : contentH);
+            UiSizeSource wSrc = useExplicitW ? UiSizeSource.Fixed : (freeStretchX ? UiSizeSource.AnchorStretch : (useFillW ? UiSizeSource.ParentFill : UiSizeSource.Content));
+            UiSizeSource hSrc = useExplicitH ? UiSizeSource.Fixed : (freeStretchY ? UiSizeSource.AnchorStretch : (useFillH ? UiSizeSource.ParentFill : UiSizeSource.Content));
+            node.MeasuredWidth = ClampSizeWithFlags(rawW, minW, maxW, out bool wMinC, out bool wMaxC);
+            node.MeasuredHeight = ClampSizeWithFlags(rawH, minH, maxH, out bool hMinC, out bool hMaxC);
+            node.LayoutInfo = new UiResolvedLayoutInfo(wSrc, hSrc, wMinC, wMaxC, hMinC, hMaxC, minW, maxW, minH, maxH, 0, hasConflict, activeBreakpoints);
             foreach (UiRuntimeNode child in node.Children)
-                MeasureRecursive(child, node.MeasuredWidth, node.MeasuredHeight, fonts, diagnostics);
+                MeasureRecursive(child, node.MeasuredWidth, node.MeasuredHeight, false, false, fonts, diagnostics, activeBreakpoints);
             return;
         }
 
         if (type == "Slider")
         {
-            node.MeasuredWidth = ClampSize(explicitW > 0f ? explicitW : 220f, minW, maxW);
-            node.MeasuredHeight = ClampSize(explicitH > 0f ? explicitH : 28f, minH, maxH);
+            float rawW = useExplicitW ? explicitW : (useFillW ? stretchAvailW : 220f);
+            float rawH = useExplicitH ? explicitH : (useFillH ? stretchAvailH : 28f);
+            UiSizeSource wSrc = useExplicitW ? UiSizeSource.Fixed : (freeStretchX ? UiSizeSource.AnchorStretch : (useFillW ? UiSizeSource.ParentFill : UiSizeSource.Content));
+            UiSizeSource hSrc = useExplicitH ? UiSizeSource.Fixed : (freeStretchY ? UiSizeSource.AnchorStretch : (useFillH ? UiSizeSource.ParentFill : UiSizeSource.Content));
+            node.MeasuredWidth = ClampSizeWithFlags(rawW, minW, maxW, out bool wMinC, out bool wMaxC);
+            node.MeasuredHeight = ClampSizeWithFlags(rawH, minH, maxH, out bool hMinC, out bool hMaxC);
+            node.LayoutInfo = new UiResolvedLayoutInfo(wSrc, hSrc, wMinC, wMaxC, hMinC, hMaxC, minW, maxW, minH, maxH, 0, hasConflict, activeBreakpoints);
             return;
         }
 
-        float wDefault = explicitW > 0f ? explicitW : (node.Parent is null ? availW : 0f);
-        float hDefault = explicitH > 0f ? explicitH : (node.Parent is null ? availH : 0f);
-        node.MeasuredWidth = ClampSize(wDefault, minW, maxW);
-        node.MeasuredHeight = ClampSize(hDefault, minH, maxH);
+        // Panel / ScrollView / List / Grid / Image / ProgressBar.
+        (float padL, float padT, float padR, float padB) = GetVec4(node, "padding");
+        bool contentSizeW = wMode == "content";
+        bool contentSizeH = hMode == "content";
+        float childSpaceW = MathF.Max(0f, (useExplicitW || useFillW || node.Parent is null ? effectiveAvailW : availW) - padL - padR);
+        float childSpaceH = MathF.Max(0f, (useExplicitH || useFillH || node.Parent is null ? effectiveAvailH : availH) - padT - padB);
+        float maxChildW = 0f;
+        float maxChildH = 0f;
         foreach (UiRuntimeNode child in node.Children)
-            MeasureRecursive(child, node.MeasuredWidth > 0f ? node.MeasuredWidth : availW, node.MeasuredHeight > 0f ? node.MeasuredHeight : availH, fonts, diagnostics);
+        {
+            MeasureRecursive(child, childSpaceW, childSpaceH, contentSizeW, contentSizeH, fonts, diagnostics, activeBreakpoints);
+            if (!child.IsVisible) continue;
+            (float cl, float ct, float cr, float cb) = GetInset(child);
+            maxChildW = MathF.Max(maxChildW, child.MeasuredWidth + cl + cr);
+            maxChildH = MathF.Max(maxChildH, child.MeasuredHeight + ct + cb);
+        }
+
+        float wDefault = useExplicitW
+            ? explicitW
+            : (useFillW ? stretchAvailW : (contentSizeW ? maxChildW + padL + padR : (node.Parent is null ? availW : 0f)));
+        float hDefault = useExplicitH
+            ? explicitH
+            : (useFillH ? stretchAvailH : (contentSizeH ? maxChildH + padT + padB : (node.Parent is null ? availH : 0f)));
+        UiSizeSource defWSrc = useExplicitW ? UiSizeSource.Fixed : (freeStretchX ? UiSizeSource.AnchorStretch : (useFillW ? UiSizeSource.ParentFill : (contentSizeW ? UiSizeSource.Content : (node.Parent is null ? UiSizeSource.Viewport : UiSizeSource.Fixed))));
+        UiSizeSource defHSrc = useExplicitH ? UiSizeSource.Fixed : (freeStretchY ? UiSizeSource.AnchorStretch : (useFillH ? UiSizeSource.ParentFill : (contentSizeH ? UiSizeSource.Content : (node.Parent is null ? UiSizeSource.Viewport : UiSizeSource.Fixed))));
+        node.MeasuredWidth = ClampSizeWithFlags(wDefault, minW, maxW, out bool dWMinC, out bool dWMaxC);
+        node.MeasuredHeight = ClampSizeWithFlags(hDefault, minH, maxH, out bool dHMinC, out bool dHMaxC);
+        node.LayoutInfo = new UiResolvedLayoutInfo(defWSrc, defHSrc, dWMinC, dWMaxC, dHMinC, dHMaxC, minW, maxW, minH, maxH, 0, hasConflict || node.LayoutInfo.HasConflict, activeBreakpoints);
     }
 
     private static void ArrangeRecursive(
@@ -286,7 +490,14 @@ public static class UiLayoutEngine
         UiRect parentScreenClip,
         UiViewportTransform transform,
         UiFontRegistry fonts,
-        List<UiDiagnostic> diagnostics)
+        List<UiDiagnostic> diagnostics,
+        string? activeBreakpoints,
+        UiSizeSource wSource,
+        UiSizeSource hSource,
+        bool wClampedMin,
+        bool wClampedMax,
+        bool hClampedMin,
+        bool hClampedMax)
     {
         if (!node.IsVisible)
         {
@@ -302,6 +513,18 @@ public static class UiLayoutEngine
         string type = node.Source.Type ?? "Panel";
         bool clip = GetBool(node, "clipContent", type is "ScrollView" or "List" or "Grid");
         node.ClipRect = clip ? parentScreenClip.Intersect(node.ScreenRect) : parentScreenClip;
+        int effCols = type == "Grid" ? ComputeEffectiveGridColumns(node, assignedCanvasRect.Width).Columns : 0;
+        node.LayoutInfo = node.LayoutInfo with
+        {
+            WidthSource = wSource,
+            HeightSource = hSource,
+            WidthClampedMin = wClampedMin || node.LayoutInfo.WidthClampedMin,
+            WidthClampedMax = wClampedMax || node.LayoutInfo.WidthClampedMax,
+            HeightClampedMin = hClampedMin || node.LayoutInfo.HeightClampedMin,
+            HeightClampedMax = hClampedMax || node.LayoutInfo.HeightClampedMax,
+            EffectiveGridColumns = effCols,
+            ActiveBreakpoints = activeBreakpoints,
+        };
 
         if (type is "Text" or "Button" or "Toggle" or "Dropdown" or "InputField")
         {
@@ -318,29 +541,36 @@ public static class UiLayoutEngine
 
         if (type == "Stack")
         {
-            ArrangeStackChildren(node, assignedCanvasRect, node.ClipRect, transform, fonts, diagnostics);
+            ArrangeStackChildren(node, assignedCanvasRect, node.ClipRect, transform, fonts, diagnostics, activeBreakpoints);
         }
         else if (type == "ScrollView")
         {
             if (!node.IsVirtualManaged)
-                ArrangeScrollChildren(node, assignedCanvasRect, node.ClipRect, transform, fonts, diagnostics);
+                ArrangeScrollChildren(node, assignedCanvasRect, node.ClipRect, transform, fonts, diagnostics, activeBreakpoints);
         }
         else if (type == "List")
         {
             if (!node.IsVirtualManaged)
-                ArrangeListChildren(node, assignedCanvasRect, node.ClipRect, transform, fonts, diagnostics);
+                ArrangeListChildren(node, assignedCanvasRect, node.ClipRect, transform, fonts, diagnostics, activeBreakpoints);
         }
         else if (type == "Grid")
         {
             if (!node.IsVirtualManaged)
-                ArrangeGridChildren(node, assignedCanvasRect, node.ClipRect, transform, fonts, diagnostics);
+                ArrangeGridChildren(node, assignedCanvasRect, node.ClipRect, transform, fonts, diagnostics, activeBreakpoints);
         }
         else
         {
+            (float pl, float pt, float pr, float pb) = GetVec4(node, "padding");
+            var innerParent = new UiRect(
+                assignedCanvasRect.X + pl,
+                assignedCanvasRect.Y + pt,
+                MathF.Max(0f, assignedCanvasRect.Width - pl - pr),
+                MathF.Max(0f, assignedCanvasRect.Height - pt - pb));
             foreach (UiRuntimeNode child in node.Children)
             {
-                UiRect childRect = ComputeFreeChildRect(child, assignedCanvasRect);
-                ArrangeRecursive(child, childRect, node.ClipRect, transform, fonts, diagnostics);
+                UiRect childRect = ComputeFreeChildRect(child, innerParent, diagnostics,
+                    out UiSizeSource cwSrc, out UiSizeSource chSrc, out bool cwMin, out bool cwMax, out bool chMin, out bool chMax);
+                ArrangeRecursive(child, childRect, node.ClipRect, transform, fonts, diagnostics, activeBreakpoints, cwSrc, chSrc, cwMin, cwMax, chMin, chMax);
             }
         }
 
@@ -353,7 +583,8 @@ public static class UiLayoutEngine
         UiRect clipRect,
         UiViewportTransform transform,
         UiFontRegistry fonts,
-        List<UiDiagnostic> diagnostics)
+        List<UiDiagnostic> diagnostics,
+        string? activeBreakpoints)
     {
         bool horizontal = GetString(stack, "direction", "vertical") == "horizontal";
         (float pl, float pt, float pr, float pb) = GetVec4(stack, "padding");
@@ -375,7 +606,8 @@ public static class UiLayoutEngine
         {
             if (!child.IsVisible)
             {
-                ArrangeRecursive(child, UiRect.Empty, clipRect, transform, fonts, diagnostics);
+                ArrangeRecursive(child, UiRect.Empty, clipRect, transform, fonts, diagnostics, activeBreakpoints,
+                    UiSizeSource.Fixed, UiSizeSource.Fixed, false, false, false, false);
                 continue;
             }
             visibleChildren.Add(child);
@@ -404,13 +636,27 @@ public static class UiLayoutEngine
         foreach (UiRuntimeNode child in visibleChildren)
         {
             (float ml, float mt, float mr, float mb) = GetVec4(child, "margin");
+            (float minW, float minH) = GetVec2(child, "minSize");
+            (float maxW, float maxH) = GetVec2(child, "maxSize");
+            string wMode = GetString(child, "widthMode", "auto");
+            string hMode = GetString(child, "heightMode", "auto");
             float grow = (float)GetDouble(child, "grow", 0.0);
             float growShare = (totalGrow > 0f && grow > 0f) ? (extraMain * (grow / totalGrow)) : 0f;
 
-            float childMain = (horizontal ? child.MeasuredWidth : child.MeasuredHeight) + growShare;
+            float mainMin = horizontal ? minW : minH;
+            float mainMax = horizontal ? maxW : maxH;
+            float crossMin = horizontal ? minH : minW;
+            float crossMax = horizontal ? maxH : maxW;
+            float baseMain = horizontal ? child.MeasuredWidth : child.MeasuredHeight;
+            bool childFillMain = (horizontal ? wMode : hMode) == "fill";
+            float rawMain = childFillMain && totalGrow <= 0f ? MathF.Max(baseMain, availMain - (horizontal ? ml + mr : mt + mb)) : (baseMain + growShare);
+            float childMain = ClampSizeWithFlags(rawMain, mainMin, mainMax, out bool mMinC, out bool mMaxC);
+
             float childCrossBase = horizontal ? child.MeasuredHeight : child.MeasuredWidth;
             float crossMargin = horizontal ? (mt + mb) : (ml + mr);
-            float childCross = alignItems == "stretch" ? MathF.Max(0f, availCross - crossMargin) : childCrossBase;
+            bool childFillCross = alignItems == "stretch" || (horizontal ? hMode : wMode) == "fill";
+            float rawCross = childFillCross ? MathF.Max(0f, availCross - crossMargin) : childCrossBase;
+            float childCross = ClampSizeWithFlags(rawCross, crossMin, crossMax, out bool cMinC, out bool cMaxC);
             float crossOffset = alignItems switch
             {
                 "center" => MathF.Max(0f, (availCross - childCross - crossMargin) * 0.5f),
@@ -418,10 +664,15 @@ public static class UiLayoutEngine
                 _ => 0f,
             };
 
+            UiSizeSource mainSrc = growShare > 0.01f ? UiSizeSource.StackGrow : (childFillMain ? UiSizeSource.ParentFill : (horizontal ? child.LayoutInfo.WidthSource : child.LayoutInfo.HeightSource));
+            UiSizeSource crossSrc = childFillCross ? UiSizeSource.ParentFill : (horizontal ? child.LayoutInfo.HeightSource : child.LayoutInfo.WidthSource);
             UiRect rect = horizontal
                 ? new UiRect(innerX + cursor + ml, innerY + crossOffset + mt, childMain, childCross)
                 : new UiRect(innerX + crossOffset + ml, innerY + cursor + mt, childCross, childMain);
-            ArrangeRecursive(child, rect, clipRect, transform, fonts, diagnostics);
+            ArrangeRecursive(child, rect, clipRect, transform, fonts, diagnostics, activeBreakpoints,
+                horizontal ? mainSrc : crossSrc, horizontal ? crossSrc : mainSrc,
+                horizontal ? mMinC : cMinC, horizontal ? mMaxC : cMaxC,
+                horizontal ? cMinC : mMinC, horizontal ? cMaxC : mMaxC);
             cursor += childMain + (horizontal ? (ml + mr) : (mt + mb)) + effectiveGap;
         }
     }
@@ -432,7 +683,8 @@ public static class UiLayoutEngine
         UiRect clipRect,
         UiViewportTransform transform,
         UiFontRegistry fonts,
-        List<UiDiagnostic> diagnostics)
+        List<UiDiagnostic> diagnostics,
+        string? activeBreakpoints)
     {
         (float pl, float pt, float pr, float pb) = GetVec4(scroll, "padding");
         float innerW = MathF.Max(0f, scrollRect.Width - pl - pr);
@@ -449,12 +701,16 @@ public static class UiLayoutEngine
             UiRuntimeNode child = scroll.Children[i];
             if (!child.IsVisible)
             {
-                ArrangeRecursive(child, UiRect.Empty, clipRect, transform, fonts, diagnostics);
+                ArrangeRecursive(child, UiRect.Empty, clipRect, transform, fonts, diagnostics, activeBreakpoints,
+                    UiSizeSource.Fixed, UiSizeSource.Fixed, false, false, false, false);
                 continue;
             }
-            float w = child.MeasuredWidth > 0f ? MathF.Min(child.MeasuredWidth, innerW) : innerW;
+            bool filled = child.MeasuredWidth <= 0f || GetString(child, "widthMode", "auto") == "fill";
+            float w = filled ? innerW : MathF.Min(child.MeasuredWidth, innerW);
             var rect = new UiRect(scrollRect.X + pl, cursorY, w, child.MeasuredHeight);
-            ArrangeRecursive(child, rect, clipRect, transform, fonts, diagnostics);
+            ArrangeRecursive(child, rect, clipRect, transform, fonts, diagnostics, activeBreakpoints,
+                filled ? UiSizeSource.ParentFill : child.LayoutInfo.WidthSource, child.LayoutInfo.HeightSource,
+                false, false, false, false);
             cursorY += child.MeasuredHeight;
         }
     }
@@ -465,7 +721,8 @@ public static class UiLayoutEngine
         UiRect clipRect,
         UiViewportTransform transform,
         UiFontRegistry fonts,
-        List<UiDiagnostic> diagnostics)
+        List<UiDiagnostic> diagnostics,
+        string? activeBreakpoints)
     {
         (float pl, float pt, float pr, float pb) = GetVec4(list, "padding");
         float gap = MathF.Max(0f, (float)GetDouble(list, "gap", 4.0));
@@ -491,11 +748,14 @@ public static class UiLayoutEngine
             UiRuntimeNode child = list.Children[i];
             if (!child.IsVisible)
             {
-                ArrangeRecursive(child, UiRect.Empty, clipRect, transform, fonts, diagnostics);
+                ArrangeRecursive(child, UiRect.Empty, clipRect, transform, fonts, diagnostics, activeBreakpoints,
+                    UiSizeSource.Fixed, UiSizeSource.Fixed, false, false, false, false);
                 continue;
             }
             float h = child.MeasuredHeight > 0f ? child.MeasuredHeight : defaultH;
-            ArrangeRecursive(child, new UiRect(listRect.X + pl, cursorY, innerW, h), clipRect, transform, fonts, diagnostics);
+            ArrangeRecursive(child, new UiRect(listRect.X + pl, cursorY, innerW, h), clipRect, transform, fonts, diagnostics, activeBreakpoints,
+                UiSizeSource.ParentFill, child.MeasuredHeight > 0f ? child.LayoutInfo.HeightSource : UiSizeSource.Fixed,
+                false, false, false, false);
             cursorY += h + gap;
         }
     }
@@ -506,11 +766,12 @@ public static class UiLayoutEngine
         UiRect clipRect,
         UiViewportTransform transform,
         UiFontRegistry fonts,
-        List<UiDiagnostic> diagnostics)
+        List<UiDiagnostic> diagnostics,
+        string? activeBreakpoints)
     {
-        int cols = Math.Max(1, (int)GetDouble(grid, "columns", 4.0));
-        (float cellW, float cellH) = GetVec2(grid, "cellSize");
-        if (cellW <= 0f) cellW = 96f;
+        (int cols, float cellW) = ComputeEffectiveGridColumns(grid, gridRect.Width);
+        bool autoCols = GetBool(grid, "autoColumns", false);
+        (_, float cellH) = GetVec2(grid, "cellSize");
         if (cellH <= 0f) cellH = 96f;
         float colGap = MathF.Max(0f, (float)GetDouble(grid, "columnGap", 8.0));
         float rowGap = MathF.Max(0f, (float)GetDouble(grid, "rowGap", 8.0));
@@ -530,55 +791,122 @@ public static class UiLayoutEngine
             UiRuntimeNode child = grid.Children[i];
             if (!child.IsVisible)
             {
-                ArrangeRecursive(child, UiRect.Empty, clipRect, transform, fonts, diagnostics);
+                ArrangeRecursive(child, UiRect.Empty, clipRect, transform, fonts, diagnostics, activeBreakpoints,
+                    UiSizeSource.Fixed, UiSizeSource.Fixed, false, false, false, false);
                 continue;
             }
             int r = slot / cols;
             int c = slot % cols;
             float x = gridRect.X + pl + c * (cellW + colGap);
             float y = gridRect.Y + pt + r * (cellH + rowGap) - grid.ScrollOffsetY;
-            ArrangeRecursive(child, new UiRect(x, y, cellW, cellH), clipRect, transform, fonts, diagnostics);
+            ArrangeRecursive(child, new UiRect(x, y, cellW, cellH), clipRect, transform, fonts, diagnostics, activeBreakpoints,
+                autoCols ? UiSizeSource.GridAutoColumn : UiSizeSource.Fixed, UiSizeSource.Fixed,
+                false, false, false, false);
             slot++;
         }
     }
 
-    private static UiRect ComputeFreeChildRect(UiRuntimeNode child, UiRect parentRect)
+    private static UiRect ComputeFreeChildRect(
+        UiRuntimeNode child,
+        UiRect parentRect,
+        List<UiDiagnostic> diagnostics,
+        out UiSizeSource wSource,
+        out UiSizeSource hSource,
+        out bool wClampedMin,
+        out bool wClampedMax,
+        out bool hClampedMin,
+        out bool hClampedMax)
     {
         string anchor = GetString(child, "anchor", "topLeft");
-        float w = child.MeasuredWidth;
-        float h = child.MeasuredHeight;
+        string wMode = GetString(child, "widthMode", "auto");
+        string hMode = GetString(child, "heightMode", "auto");
+        (float minW, float minH) = GetVec2(child, "minSize");
+        (float maxW, float maxH) = GetVec2(child, "maxSize");
+        (float inL, float inT, float inR, float inB) = GetInset(child);
 
-        float inL = 0f, inT = 0f, inR = 0f, inB = 0f;
-        if (child.TryGetProp("inset", out UiPropValue? ins) && ins is not null)
+        bool stretchX = StretchesHorizontal(anchor);
+        bool stretchY = StretchesVertical(anchor);
+        bool fillX = !stretchX && wMode == "fill";
+        bool fillY = !stretchY && hMode == "fill";
+
+        wClampedMin = false; wClampedMax = false;
+        hClampedMin = false; hClampedMax = false;
+
+        float w;
+        if (stretchX || fillX)
+        {
+            float rawW = MathF.Max(0f, parentRect.Width - inL - inR);
+            if (stretchX && minW > 0f && inL + inR + minW > parentRect.Width + 0.5f)
+            {
+                child.LayoutInfo = child.LayoutInfo with { HasConflict = true };
+                diagnostics.Add(UiDiagnostic.Warning(UiErrorCode.LayoutConflict,
+                    $"Stretched node '{child.Id}' inset ({inL + inR:F0}) + minSize.x ({minW:F0}) exceeds parent width ({parentRect.Width:F0}).",
+                    nodeId: child.Id, property: "minSize", suggestion: "Reduce horizontal inset or minSize[0] for narrow viewports."));
+            }
+            w = ClampSizeWithFlags(rawW, minW, maxW, out wClampedMin, out wClampedMax);
+            wSource = stretchX ? UiSizeSource.AnchorStretch : UiSizeSource.ParentFill;
+        }
+        else
+        {
+            w = child.MeasuredWidth;
+            wSource = child.LayoutInfo.WidthSource;
+        }
+
+        float h;
+        if (stretchY || fillY)
+        {
+            float rawH = MathF.Max(0f, parentRect.Height - inT - inB);
+            if (stretchY && minH > 0f && inT + inB + minH > parentRect.Height + 0.5f)
+            {
+                child.LayoutInfo = child.LayoutInfo with { HasConflict = true };
+                diagnostics.Add(UiDiagnostic.Warning(UiErrorCode.LayoutConflict,
+                    $"Stretched node '{child.Id}' inset ({inT + inB:F0}) + minSize.y ({minH:F0}) exceeds parent height ({parentRect.Height:F0}).",
+                    nodeId: child.Id, property: "minSize", suggestion: "Reduce vertical inset or minSize[1] for short viewports."));
+            }
+            h = ClampSizeWithFlags(rawH, minH, maxH, out hClampedMin, out hClampedMax);
+            hSource = stretchY ? UiSizeSource.AnchorStretch : UiSizeSource.ParentFill;
+        }
+        else
+        {
+            h = child.MeasuredHeight;
+            hSource = child.LayoutInfo.HeightSource;
+        }
+
+        float x = stretchX
+            ? parentRect.X + inL
+            : anchor switch
+            {
+                "topCenter" or "center" or "bottomCenter" or "stretchCenterY" => parentRect.X + (parentRect.Width - w) * 0.5f + inL,
+                "topRight" or "centerRight" or "bottomRight" or "stretchRight" => parentRect.Right - w - inR,
+                _ => parentRect.X + inL,
+            };
+        float y = stretchY
+            ? parentRect.Y + inT
+            : anchor switch
+            {
+                "centerLeft" or "center" or "centerRight" or "stretchCenterX" => parentRect.Y + (parentRect.Height - h) * 0.5f + inT,
+                "bottomLeft" or "bottomCenter" or "bottomRight" or "stretchBottom" => parentRect.Bottom - h - inB,
+                _ => parentRect.Y + inT,
+            };
+        return new UiRect(x, y, w, h);
+    }
+
+    private static (float L, float T, float R, float B) GetInset(UiRuntimeNode node)
+    {
+        if (node.TryGetProp("inset", out UiPropValue? ins) && ins is not null)
         {
             if (ins.Kind == UiPropKind.Vec2)
             {
                 var v = ins.AsVec2();
-                inL = (float)v[0]; inT = (float)v[1]; inR = (float)v[0]; inB = (float)v[1];
+                return ((float)v[0], (float)v[1], (float)v[0], (float)v[1]);
             }
-            else if (ins.Kind == UiPropKind.Vec4)
+            if (ins.Kind == UiPropKind.Vec4)
             {
                 var v = ins.AsVec4();
-                inL = (float)v[0]; inT = (float)v[1]; inR = (float)v[2]; inB = (float)v[3];
+                return ((float)v[0], (float)v[1], (float)v[2], (float)v[3]);
             }
         }
-
-        if (anchor == "stretch")
-            return new UiRect(parentRect.X + inL, parentRect.Y + inT, MathF.Max(0f, parentRect.Width - inL - inR), MathF.Max(0f, parentRect.Height - inT - inB));
-
-        float x = anchor switch
-        {
-            "topCenter" or "center" or "bottomCenter" => parentRect.X + (parentRect.Width - w) * 0.5f + inL,
-            "topRight" or "centerRight" or "bottomRight" => parentRect.Right - w - inR,
-            _ => parentRect.X + inL,
-        };
-        float y = anchor switch
-        {
-            "centerLeft" or "center" or "centerRight" => parentRect.Y + (parentRect.Height - h) * 0.5f + inT,
-            "bottomLeft" or "bottomCenter" or "bottomRight" => parentRect.Bottom - h - inB,
-            _ => parentRect.Y + inT,
-        };
-        return new UiRect(x, y, w, h);
+        return (0f, 0f, 0f, 0f);
     }
 
     private static void CheckStackChildConstraints(UiRuntimeNode stack, UiRuntimeNode child, List<UiDiagnostic> diagnostics)
@@ -591,10 +919,15 @@ public static class UiLayoutEngine
                 $"Child '{child.Id}' inside Stack '{stack.Id}' cannot set 'inset'.", nodeId: child.Id, property: "inset"));
     }
 
-    private static float ClampSize(float value, float min, float max)
+    private static float ClampSize(float value, float min, float max) =>
+        ClampSizeWithFlags(value, min, max, out _, out _);
+
+    private static float ClampSizeWithFlags(float value, float min, float max, out bool clampedMin, out bool clampedMax)
     {
-        if (min > 0f && value < min) value = min;
-        if (max > 0f && value > max) value = max;
+        clampedMin = false;
+        clampedMax = false;
+        if (min > 0f && value < min) { value = min; clampedMin = true; }
+        if (max > 0f && value > max) { value = max; clampedMax = true; }
         return MathF.Max(0f, value);
     }
 

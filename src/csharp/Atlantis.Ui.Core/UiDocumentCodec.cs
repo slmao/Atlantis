@@ -193,6 +193,7 @@ public static class UiDocumentCodec
                 "contain" => UiCanvasFit.Contain,
                 "stretch" => UiCanvasFit.Stretch,
                 "none" => UiCanvasFit.None,
+                "responsive" => UiCanvasFit.Responsive,
                 _ => InvalidFit(fitStr, diagnostics),
             };
         }
@@ -383,6 +384,7 @@ public static class UiDocumentCodec
             UiCanvasFit.Contain => "contain",
             UiCanvasFit.Stretch => "stretch",
             UiCanvasFit.None => "none",
+            UiCanvasFit.Responsive => "responsive",
             _ => "contain",
         });
         writer.WriteBoolean("respectSafeArea", canvas.RespectSafeArea);

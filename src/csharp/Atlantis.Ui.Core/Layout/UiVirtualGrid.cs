@@ -12,8 +12,10 @@ public sealed class UiVirtualGrid
     private readonly UiInstance _instance;
     private readonly UiRuntimeNode _container;
     private readonly UiFontRegistry _fonts;
-    private readonly int _columns;
-    private readonly float _cellWidth;
+    private readonly bool _isGrid;
+    private readonly bool _autoColumns;
+    private int _columns;
+    private float _cellWidth;
     private readonly float _cellHeight;
     private readonly float _columnGap;
     private readonly float _rowGap;
@@ -24,6 +26,7 @@ public sealed class UiVirtualGrid
     private readonly bool _stretchSingleColumn;
     private readonly string _rowWidgetType;
     private readonly string? _selectAction;
+    private float _lastLayoutCellWidth = -1f;
     private UiRuntimeNode[] _pool = Array.Empty<UiRuntimeNode>();
     private IReadOnlyList<UiCollectionItem> _items = Array.Empty<UiCollectionItem>();
     private float _scrollOffsetY;
@@ -39,10 +42,11 @@ public sealed class UiVirtualGrid
         _container = container ?? throw new ArgumentNullException(nameof(container));
         _fonts = fonts ?? new UiFontRegistry();
 
-        bool isGrid = string.Equals(container.Source.Type, "Grid", StringComparison.Ordinal);
-        _columns = isGrid ? Math.Max(1, (int)UiLayoutEngine.GetDouble(container, "columns", 4.0)) : 1;
+        _isGrid = string.Equals(container.Source.Type, "Grid", StringComparison.Ordinal);
+        _autoColumns = _isGrid && UiLayoutEngine.GetBool(container, "autoColumns", false);
+        _columns = _isGrid ? Math.Max(1, (int)UiLayoutEngine.GetDouble(container, "columns", 4.0)) : 1;
         (_padLeft, _padTop, _padRight, _padBottom) = UiLayoutEngine.GetVec4(container, "padding");
-        if (isGrid)
+        if (_isGrid)
         {
             (float cw, float ch) = UiLayoutEngine.GetVec2(container, "cellSize");
             _cellWidth = MathF.Max(16f, cw > 0f ? cw : 96f);
@@ -80,6 +84,7 @@ public sealed class UiVirtualGrid
     }
 
     public int ItemCount => _items.Count;
+    internal IReadOnlyList<UiCollectionItem> CurrentItems => _items;
     public int Columns => _columns;
     public int PoolCapacity => _pool.Length;
     public float ScrollOffsetY => _scrollOffsetY;
@@ -203,11 +208,25 @@ public sealed class UiVirtualGrid
 
     public void SyncVisibleWindow(bool forceRebind, bool captureRouterFocus)
     {
-        EnsurePoolForViewport();
         UiRect cr = _container.CanvasRect;
         UiRect clip = _container.ClipRect;
         UiViewportTransform transform = _instance.ViewportTransform;
         float rowStride = _cellHeight + _rowGap;
+
+        // Recompute responsive Grid column count & cell width whenever viewport/container width changes (Spec 0258 R2).
+        bool colsChanged = false;
+        if (_isGrid && cr.Width > 0f)
+        {
+            (int nextCols, float nextCellW) = UiLayoutEngine.ComputeEffectiveGridColumns(_container, cr.Width);
+            if (nextCols != _columns || MathF.Abs(nextCellW - _cellWidth) > 0.5f)
+            {
+                _columns = nextCols;
+                _cellWidth = nextCellW;
+                colsChanged = true;
+            }
+            _container.LayoutInfo = _container.LayoutInfo with { EffectiveGridColumns = _columns };
+        }
+        EnsurePoolForViewport();
 
         bool hadPoolFocus = false;
         string? routerFocusId = _instance.FocusedNodeId;
@@ -263,6 +282,22 @@ public sealed class UiVirtualGrid
         float effectiveCellW = _stretchSingleColumn
             ? MathF.Max(16f, cr.Width - _padLeft - _padRight)
             : _cellWidth;
+        bool widthChanged = colsChanged || MathF.Abs(effectiveCellW - _lastLayoutCellWidth) > 0.5f;
+        _lastLayoutCellWidth = effectiveCellW;
+        if (colsChanged && _focusedIndex >= 0 && _focusedIndex < _items.Count)
+        {
+            // Keep focused item scrolled into view when responsive column count reflows.
+            int focusRow = _focusedIndex / _columns;
+            float rowTop = _padTop + focusRow * rowStride;
+            float rowBot = rowTop + _cellHeight;
+            if (rowTop < _scrollOffsetY) _scrollOffsetY = Math.Clamp(rowTop, 0f, MaxScrollY);
+            else if (rowBot > _scrollOffsetY + cr.Height) _scrollOffsetY = Math.Clamp(rowBot - cr.Height, 0f, MaxScrollY);
+            _container.ScrollOffsetY = _scrollOffsetY;
+            firstRow = Math.Clamp((int)MathF.Floor(MathF.Max(0f, _scrollOffsetY - _padTop) / rowStride), 0, Math.Max(0, totalRows - 1));
+            lastRow = Math.Min(totalRows - 1, firstRow + visibleRows);
+            _firstVisibleIndex = firstRow * _columns;
+            _lastVisibleIndex = Math.Min(_items.Count - 1, (lastRow + 1) * _columns - 1);
+        }
 
         int slot = 0;
         UiRuntimeNode? focusedTarget = null;
@@ -272,7 +307,7 @@ public sealed class UiVirtualGrid
             UiCollectionItem item = _items[idx];
             int prevIdx = cell.BoundVirtualIndex;
             string? prevKey = cell.RuntimeItemKey;
-            bool rebind = forceRebind || prevIdx != idx || !string.Equals(prevKey, item.Key, StringComparison.Ordinal);
+            bool rebind = forceRebind || widthChanged || prevIdx != idx || !string.Equals(prevKey, item.Key, StringComparison.Ordinal);
 
             if (prevIdx != idx || !string.Equals(prevKey, item.Key, StringComparison.Ordinal))
                 _instance.CancelNodeInteraction(cell);
@@ -291,6 +326,9 @@ public sealed class UiVirtualGrid
             cell.CanvasRect = new UiRect(x, y, effectiveCellW, _cellHeight);
             cell.ScreenRect = transform.CanvasRectToScreen(cell.CanvasRect);
             cell.ClipRect = clip;
+            cell.LayoutInfo = new UiResolvedLayoutInfo(
+                _stretchSingleColumn ? UiSizeSource.ParentFill : (_autoColumns ? UiSizeSource.GridAutoColumn : UiSizeSource.Fixed),
+                UiSizeSource.Fixed, false, false, false, false, 0f, 0f, 0f, 0f, 0, false, _container.LayoutInfo.ActiveBreakpoints);
 
             if (rebind)
             {
