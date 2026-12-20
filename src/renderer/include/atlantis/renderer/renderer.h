@@ -68,6 +68,21 @@ struct AmbientOcclusionPassConstants {
 };
 static_assert(sizeof(AmbientOcclusionPassConstants) == 48);
 
+struct DeferredAmbientOcclusionConstants {
+  std::array<float, 16> previousClipFromCurrentView{};
+  std::array<float, 4> projection{};
+  std::array<std::uint32_t, 2> extent{};
+  std::array<float, 2> projectionOffset{};
+  float worldRadius = 2.5f;
+  float intensity = 1.0f;
+  float maxRadiusPixels = 80.0f;
+  std::uint32_t frameIndex = 0;
+  std::uint32_t historyValid = 0;
+  std::uint32_t useGbufferNormal = 1;
+  std::array<std::uint32_t, 2> padding{};
+};
+static_assert(sizeof(DeferredAmbientOcclusionConstants) == 128);
+
 struct AmbientOcclusionInput {
   // A null filtered depth selects the frame's sampleable main depth.
   rhi::ShadowMap* depth;
@@ -80,6 +95,11 @@ struct AmbientOcclusionInput {
   AmbientOcclusionPassConstants constants;
   std::span<const AmbientOcclusionReceiver> receivers;
   std::span<const std::uint32_t> depthCasters;
+  bool deferredFullRes = false;
+  rhi::RenderTarget* previousVisibility = nullptr;
+  rhi::Sampler* linearSampler = nullptr;
+  rhi::ResourceState visibilityIncoming = rhi::ResourceState::Undefined;
+  DeferredAmbientOcclusionConstants deferredConstants{};
 };
 
 struct TemporalResolveConstants {

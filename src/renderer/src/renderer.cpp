@@ -1082,26 +1082,52 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
 
     const auto evaluate = builder.declarePass("ao_evaluate");
     const auto resolve = builder.declarePass("ao_resolve");
+    std::optional<render_graph::ResourceHandle> aoPrevHistory;
+    if (ao.deferredFullRes && ao.previousVisibility) {
+      aoPrevHistory = builder.declareResource("ao_history_previous");
+    }
     builder.reads(evaluate, aoDepth, rhi::ResourceState::ShaderRead);
+    if (ao.deferredFullRes && opaqueProbe) {
+      builder.reads(evaluate, deferredRecords[1], rhi::ResourceState::ShaderRead);
+    }
     builder.writes(evaluate, aoHalf, rhi::ResourceState::ColorAttachmentOutput);
     builder.reads(resolve, aoDepth, rhi::ResourceState::ShaderRead);
     builder.reads(resolve, aoHalf, rhi::ResourceState::ShaderRead);
+    if (aoPrevHistory) {
+      builder.reads(resolve, *aoPrevHistory, rhi::ResourceState::ShaderRead);
+    }
     builder.writes(resolve, aoVisibility, rhi::ResourceState::ColorAttachmentOutput);
     builder.reads(aoConsumer, aoVisibility, rhi::ResourceState::ShaderRead);
-    const auto drawAo = [&ao, &depthTarget, &fullscreenTriangleVertexBuffer, &fullscreenTriangleIndexBuffer]
-        (rhi::CommandList& cmd, bool resolving) {
+    const auto drawAo = [&ao, &depthTarget, &cameraUniformBuffer, opaqueProbe, &fullscreenTriangleVertexBuffer,
+                         &fullscreenTriangleIndexBuffer](rhi::CommandList& cmd, bool resolving) {
       cmd.bindPipeline(resolving ? ao.resolve : ao.evaluate);
       cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
       cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
-      if (ao.depth) cmd.bindTexture(0, *ao.depth, ao.sampler);
-      else cmd.bindDepthTexture(0, depthTarget, ao.sampler);
-      if (resolving) cmd.bindTexture(1, ao.halfVisibility, ao.sampler);
-      cmd.pushConstant(&ao.constants, sizeof(ao.constants));
+      if (ao.deferredFullRes && opaqueProbe) {
+        if (resolving) {
+          if (ao.depth) cmd.bindTexture(0, *ao.depth, ao.sampler);
+          else cmd.bindDepthTexture(0, depthTarget, ao.sampler);
+          cmd.bindTexture(1, ao.halfVisibility, ao.sampler);
+          auto& lin = ao.linearSampler ? *ao.linearSampler : ao.sampler;
+          cmd.bindTexture(2, ao.previousVisibility ? *ao.previousVisibility : ao.halfVisibility, lin);
+        } else {
+          cmd.bindUniformBuffer(cameraUniformBuffer);
+          if (ao.depth) cmd.bindTexture(1, *ao.depth, ao.sampler);
+          else cmd.bindDepthTexture(1, depthTarget, ao.sampler);
+          cmd.bindTexture(2, *opaqueProbe->records[1], opaqueProbe->recordSampler);
+        }
+        cmd.pushConstant(&ao.deferredConstants, sizeof(ao.deferredConstants));
+      } else {
+        if (ao.depth) cmd.bindTexture(0, *ao.depth, ao.sampler);
+        else cmd.bindDepthTexture(0, depthTarget, ao.sampler);
+        if (resolving) cmd.bindTexture(1, ao.halfVisibility, ao.sampler);
+        cmd.pushConstant(&ao.constants, sizeof(ao.constants));
+      }
       cmd.drawIndexed(3);
     };
     builder.setExecute(evaluate, [drawAo](rhi::CommandList& cmd) { drawAo(cmd, false); });
     builder.setExecute(resolve, [drawAo](rhi::CommandList& cmd) { drawAo(cmd, true); });
-    bloomResourceBase += ao.depth ? 3 : 2;
+    bloomResourceBase += (ao.depth ? 3 : 2) + (aoPrevHistory ? 1 : 0);
   }
   const auto recordScene = [&cameraUniformBuffer, drawItems, &drawOrder,
                                 environmentLighting, skyPipeline, blackSkyBackground, &fullscreenTriangleVertexBuffer,
@@ -1780,8 +1806,19 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                           .depthClear = 1.0f, .shadowMap = ambientOcclusion->depth, .finalState = std::nullopt});
     bindings.push_back({.resource = compileResult.value().resourceAt(resource++),
                         .target = &ambientOcclusion->halfVisibility, .finalState = std::nullopt});
-    bindings.push_back({.resource = compileResult.value().resourceAt(resource),
-                        .target = &ambientOcclusion->visibility, .finalState = std::nullopt});
+    bindings.push_back({.resource = compileResult.value().resourceAt(resource++),
+                        .target = &ambientOcclusion->visibility,
+                        .incomingState = ambientOcclusion->deferredFullRes ? ambientOcclusion->visibilityIncoming
+                                                                           : rhi::ResourceState::Undefined,
+                        .finalState = ambientOcclusion->deferredFullRes
+                                          ? std::optional<rhi::ResourceState>{rhi::ResourceState::ShaderRead}
+                                          : std::nullopt});
+    if (ambientOcclusion->deferredFullRes && ambientOcclusion->previousVisibility) {
+      bindings.push_back({.resource = compileResult.value().resourceAt(resource++),
+                          .target = ambientOcclusion->previousVisibility,
+                          .incomingState = rhi::ResourceState::ShaderRead,
+                          .finalState = std::nullopt});
+    }
   }
   if (opaqueProbe && opaqueProbe->blendTarget) {
     bindings.push_back({.resource = compileResult.value().resourceAt(deferredBlendResource),

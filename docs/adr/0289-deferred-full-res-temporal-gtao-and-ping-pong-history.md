@@ -1,6 +1,7 @@
 # ADR 0289: Deferred Full-Resolution Temporal GTAO and Ping-Pong History Lifetime
 
-- **Status:** Proposed
+- **Status:** Accepted
+- **Acceptance:** Accepted in Design PR #657 (`6dfe89dc`)
 - **Date:** 2026-12-20
 - **Deciders:** slmao
 - **Related Spec:** [Spec 0248](../specs/0248-deferred-full-res-temporal-gtao.md)

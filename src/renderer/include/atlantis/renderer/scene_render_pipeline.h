@@ -44,7 +44,7 @@ inline constexpr std::uint64_t kDeferredPeakBudget = 144ULL * 1024 * 1024;
 inline constexpr std::uint64_t kDeferredTemporalBudget = 34ULL * 1024 * 1024;
 inline constexpr std::uint64_t kDeferredDofBudget = 17ULL * 1024 * 1024;
 inline constexpr std::uint64_t kDeferredGiBudget = 26ULL * 1024 * 1024;
-inline constexpr std::uint64_t kDeferredExtendedPeakBudget = 152ULL * 1024 * 1024;
+inline constexpr std::uint64_t kDeferredExtendedPeakBudget = 168ULL * 1024 * 1024;
 inline constexpr std::uint64_t kPlanarContextBudget = 8ULL * 1024 * 1024;
 
 // Caller-supplied compiled SPIR-V + reflected vertex input layout.
@@ -215,8 +215,23 @@ struct AmbientOcclusionResources {
   std::unique_ptr<rhi::ShadowMap> depth;
   std::unique_ptr<rhi::OffscreenTarget> halfImage;
   std::unique_ptr<rhi::OffscreenTarget> fullImage;
+  std::unique_ptr<rhi::OffscreenTarget> historyImage;
   std::unique_ptr<rhi::RenderTarget> halfTarget;
   std::unique_ptr<rhi::RenderTarget> fullTarget;
+  std::unique_ptr<rhi::RenderTarget> historyTarget;
+  std::unique_ptr<rhi::Pipeline> deferredEvaluatePipeline;
+  std::unique_ptr<rhi::Pipeline> deferredResolvePipeline;
+  std::unique_ptr<rhi::Sampler> linearSampler;
+  std::array<bool, 2> initialized{};
+  std::uint32_t next = 0;
+  std::uint32_t frameIndex = 0;
+  bool valid = false;
+  bool deferredFullRes = false;
+  std::array<float, 16> previousClip{};
+  std::uint64_t scene = 0;
+  std::uint64_t cameraIdentity = 0;
+  float lastRadius = 0.0f;
+  float lastMaxRadiusPixels = 0.0f;
   std::array<std::unordered_map<const Material*, std::unique_ptr<rhi::Pipeline>>, 4> pipelines;
   std::uint64_t allocationBytes = 0;
   bool unavailable = false;
@@ -224,6 +239,7 @@ struct AmbientOcclusionResources {
   void retire() {
     halfTarget.reset();
     fullTarget.reset();
+    historyTarget.reset();
     *this = {};
   }
 };
@@ -719,11 +735,14 @@ class SceneRenderPipeline {
   [[nodiscard]] std::string_view prepareAmbientOcclusionTargets(AmbientOcclusionResources& resources,
                                                                 rhi::Extent2D extent, bool filteredDepth,
                                                                 const std::uint64_t* room);
-  [[nodiscard]] AmbientOcclusionInput ambientOcclusionInput(AmbientOcclusionResources& resources,
-                                                            const ViewCameraState& camera, rhi::Extent2D extent,
-                                                            std::span<const AmbientOcclusionReceiver> receivers,
-                                                            std::span<const std::uint32_t> casters,
-                                                            const ViewAmbientOcclusionSettings& params = {});
+  [[nodiscard]] std::string_view prepareDeferredAmbientOcclusionTargets(AmbientOcclusionResources& resources,
+                                                                        rhi::Extent2D extent, bool filteredDepth,
+                                                                        bool isolated, const std::uint64_t* room);
+  [[nodiscard]] AmbientOcclusionInput ambientOcclusionInput(
+      AmbientOcclusionResources& resources, const ViewCameraState& camera, rhi::Extent2D extent,
+      std::span<const AmbientOcclusionReceiver> receivers, std::span<const std::uint32_t> casters,
+      const ViewAmbientOcclusionSettings& params = {},
+      const std::array<float, 16>& previousClipFromCurrentView = {}, bool historyValid = false);
   [[nodiscard]] std::optional<AmbientOcclusionInput> prepareAmbientOcclusion(
       AmbientOcclusionResources& resources, AmbientOcclusionDraws& draws, std::span<const DrawItem> items,
       const ViewCameraState& camera, rhi::Extent2D extent, bool localShadow, bool isolated,

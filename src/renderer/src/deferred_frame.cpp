@@ -296,7 +296,7 @@ std::string_view SceneRenderPipeline::buildDeferredTargets(DeferredTargets& targ
                                                            unsigned lighting, std::uint64_t room, bool isolated,
                                                            DeferredAoDepth ao, std::uint64_t ordinaryDepthBytes) {
   const auto aoBudget =
-      (ao == DeferredAoDepth::Filtered ? 22ULL : ao == DeferredAoDepth::Main ? 12ULL : 0ULL) * 1024 * 1024;
+      (ao == DeferredAoDepth::Filtered ? 38ULL : ao == DeferredAoDepth::Main ? 27ULL : 0ULL) * 1024 * 1024;
   rhi::AllocationLimit budget{isolated ? room : std::min(room, kDeferredSettledBudget + ordinaryDepthBytes)};
   const auto charge = [&]() {
     target.imageBytes += budget.committedBytes;
@@ -335,7 +335,8 @@ std::string_view SceneRenderPipeline::buildDeferredTargets(DeferredTargets& targ
 
   if (ao != DeferredAoDepth::None) {
     const auto aoRoom = std::min<std::uint64_t>(aoBudget, room - target.imageBytes);
-    const auto refusal = prepareAmbientOcclusionTargets(target.ao, extent, ao == DeferredAoDepth::Filtered, &aoRoom);
+    const auto refusal =
+        prepareDeferredAmbientOcclusionTargets(target.ao, extent, ao == DeferredAoDepth::Filtered, isolated, &aoRoom);
     target.imageBytes += target.ao.allocationBytes;
     if (!refusal.empty()) return refusal;
   }
