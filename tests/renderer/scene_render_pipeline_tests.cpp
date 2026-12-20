@@ -298,6 +298,9 @@ TEST_CASE("Spec 0228 R1/R2: classifyDeferredAo includes Mask PbrDirectLit+Ibl on
   Material blendIbl(std::make_unique<FakePipeline>(), MaterialPushConstantLayout::PbrDirectLit, &tex, &sampler,
                     {1, 1, 1, 0.5f}, 0.0f, 0.5f, MaterialEnvironmentBinding::Ibl, nullptr, 0, 0, {0, 0, 0}, 0, 0, 0,
                     {0, 0, 0}, MaterialAlphaMode::Blend, 0.0f);
+  Material additiveIbl(std::make_unique<FakePipeline>(), MaterialPushConstantLayout::PbrDirectLit, &tex, &sampler,
+                       {0, 0, 0, 0.8f}, 0.0f, 0.5f, MaterialEnvironmentBinding::Ibl, nullptr, 0, 0, {0, 0, 0}, 0, 0, 0,
+                       {4, 2, 1}, MaterialAlphaMode::Additive, 0.0f);
   Material clearcoat(std::make_unique<FakePipeline>(), MaterialPushConstantLayout::PbrClearcoat, &tex, &sampler,
                      {1, 1, 1, 1}, 0.0f, 0.5f, MaterialEnvironmentBinding::Ibl, nullptr, 1.0f, 0.1f, {0, 0, 0}, 0, 0,
                      0, {0, 0, 0}, MaterialAlphaMode::Opaque, 0.0f);
@@ -309,16 +312,21 @@ TEST_CASE("Spec 0228 R1/R2: classifyDeferredAo includes Mask PbrDirectLit+Ibl on
 
   atlantis::renderer::DeferredAoDraws draws;
 
-  // 1. Opaque + Mask + Blend PbrDirectLit+Ibl: Opaque and Mask receive AO; Blend does not; Main depth reused.
-  const std::array<DrawItem, 3> opaqueMaskBlend{{
+  // 1. Opaque + Mask + Blend + Additive PbrDirectLit+Ibl: Opaque and Mask receive AO; Blend/Additive do not; Main depth reused.
+  const std::array<DrawItem, 4> opaqueMaskBlendAdditive{{
       {.mesh = &mesh, .material = &opaqueIbl, .objectToWorld = kIdentity},
       {.mesh = &mesh, .material = &maskIbl, .objectToWorld = kIdentity},
       {.mesh = &mesh, .material = &blendIbl, .objectToWorld = kIdentity},
+      {.mesh = &mesh, .material = &additiveIbl, .objectToWorld = kIdentity},
   }};
-  SceneRenderPipeline::classifyDeferredAo(draws, opaqueMaskBlend, camera, false);
-  CHECK(draws.receivers == std::vector<std::uint8_t>{1, 1, 0});
+  SceneRenderPipeline::classifyDeferredAo(draws, opaqueMaskBlendAdditive, camera, false);
+  CHECK(draws.receivers == std::vector<std::uint8_t>{1, 1, 0, 0});
   CHECK(draws.depthMode == atlantis::renderer::DeferredAoDepth::Main);
   CHECK(draws.depthCasters.empty());
+  const std::array<DrawItem, 1> additiveOnly{{
+      {.mesh = &mesh, .material = &additiveIbl, .objectToWorld = kIdentity},
+  }};
+  CHECK_FALSE(SceneRenderPipeline::supportsDeferredGi(additiveOnly));
 
   // 2. Mask-only PbrDirectLit+Ibl scene still receives AO on Main depth.
   const std::array<DrawItem, 1> maskOnly{{

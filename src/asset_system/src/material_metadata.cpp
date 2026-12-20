@@ -53,6 +53,7 @@ constexpr std::string_view kEmissiveTexturePrefix = "emissive_texture: ";
 constexpr std::string_view kAlphaModeOpaque = "opaque";
 constexpr std::string_view kAlphaModeMask = "mask";
 constexpr std::string_view kAlphaModeBlend = "blend";
+constexpr std::string_view kAlphaModeAdditive = "additive";
 // Plan 0023 Milestone 1: widened from 5 to 8. Plan 0029 Section P6/
 // ADR-0074 Section 1: widened again to 9 -- the normal-map-texture
 // field is always present, unconditionally (`0000000000000000` when
@@ -298,6 +299,8 @@ atlantis::Result<MaterialMetadata, MetadataParseError> parseMaterialMetadata(std
     metadata.alphaMode = MaterialAlphaMode::Mask;
   } else if (value == kAlphaModeBlend) {
     metadata.alphaMode = MaterialAlphaMode::Blend;
+  } else if (value == kAlphaModeAdditive) {
+    metadata.alphaMode = MaterialAlphaMode::Additive;
   } else {
     return ResultT::Err(MetadataParseError::MalformedValue);
   }
@@ -408,8 +411,10 @@ std::string serializeMaterialMetadata(const MaterialMetadata& metadata) {
     out += kAlphaModeOpaque;
   } else if (metadata.alphaMode == MaterialAlphaMode::Mask) {
     out += kAlphaModeMask;
-  } else {
+  } else if (metadata.alphaMode == MaterialAlphaMode::Blend) {
     out += kAlphaModeBlend;
+  } else {
+    out += kAlphaModeAdditive;
   }
   out += '\n';
   out += kAlphaCutoffPrefix;

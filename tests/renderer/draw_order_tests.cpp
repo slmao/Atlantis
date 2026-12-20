@@ -775,3 +775,147 @@ TEST_CASE("drawFrame(): GPU skeletal skinning coalesces single-hero and crowd ru
   CHECK(recs[3].jointBase == 39U);
   CHECK(recs[3].objectToWorld[12] == 4.0f);
 }
+
+TEST_CASE("computeDrawOrder(): 3-phase ordering places state-sorted Additive after back-to-front Blend",
+          "[renderer][draw_order][transparency][spec0261]") {
+  const std::vector<DrawSortInput> items{
+      {.blended = false, .visible = true, .pipelineRank = 1, .materialRank = 2, .meshRank = 0, .additive = true},
+      {.blended = true, .worldSortPoint = {0, 0, -2}, .visible = true},
+      {.blended = false, .visible = true, .alphaMasked = true, .pipelineRank = 0, .materialRank = 0, .meshRank = 0},
+      {.blended = false, .visible = true, .pipelineRank = 0, .materialRank = 1, .meshRank = 1, .additive = true},
+      {.blended = false, .visible = true, .alphaMasked = false, .pipelineRank = 0, .materialRank = 0, .meshRank = 0},
+      {.blended = true, .worldSortPoint = {0, 0, -9}, .visible = true},
+      {.blended = false, .visible = true, .pipelineRank = 1, .materialRank = 2, .meshRank = 0, .additive = true},
+      {.blended = false, .visible = false, .pipelineRank = 0, .materialRank = 0, .meshRank = 0, .additive = true},
+  };
+  // Phase 1: Opaque (4), Mask (2)
+  // Phase 2: Blend back-to-front: 5 (z -9), 1 (z -2)
+  // Phase 3: Additive state-sorted: 3 (pipe 0, mat 1), 0 (pipe 1, mat 2), 6 (pipe 1, mat 2, stable tie)
+  CHECK(computeDrawOrder(items, kCameraAtOrigin) == Order{4, 2, 5, 1, 3, 0, 6});
+
+  // Additive-only items do not require cameraWorldPosition.
+  const std::vector<DrawSortInput> additiveOnly{
+      {.visible = true, .pipelineRank = 0, .materialRank = 1, .meshRank = 0, .additive = true},
+      {.visible = true, .pipelineRank = 0, .materialRank = 0, .meshRank = 0, .additive = true},
+      {.visible = true, .pipelineRank = 0, .materialRank = 1, .meshRank = 0, .additive = true},
+  };
+  CountingFailureHandler handler;
+  CHECK(computeDrawOrder(additiveOnly, std::nullopt) == Order{1, 0, 2});
+  CHECK(handler.failures == 0);
+}
+
+TEST_CASE("drawFrame(): transparent hardware instancing coalesces Blend runs and Additive batches in Forward and DeferredBlend",
+          "[renderer][instancing][transparency][spec0261]") {
+  const Mesh mesh = fakeMesh();
+  const Material opaqueMat = fakePbrMaterial(MaterialAlphaMode::Opaque);
+  const Material blendA = fakePbrMaterial(MaterialAlphaMode::Blend);
+  const Material blendB = fakePbrMaterial(MaterialAlphaMode::Blend);
+  const Material addA = fakePbrMaterial(MaterialAlphaMode::Additive);
+  const Material addB = fakePbrMaterial(MaterialAlphaMode::Additive);
+
+  // Depth layout for Blend: blendA(-10), blendA(-9) [contiguous run of 2], blendB(-5) [singleton], blendA(-2) [singleton].
+  // Additive items interleaved across addA/addB at arbitrary depths collapse to 2 state-sorted batches (3x addA, 2x addB).
+  const std::vector<DrawItem> drawItems{
+      {.mesh = &mesh, .material = &opaqueMat, .objectToWorld = translation(1, 0, -4)},
+      {.mesh = &mesh, .material = &addA, .objectToWorld = translation(2, 0, -3)},
+      {.mesh = &mesh, .material = &blendA, .objectToWorld = translation(3, 0, -2)},
+      {.mesh = &mesh, .material = &addB, .objectToWorld = translation(4, 0, -7)},
+      {.mesh = &mesh, .material = &blendA, .objectToWorld = translation(5, 0, -10)},
+      {.mesh = &mesh, .material = &addA, .objectToWorld = translation(6, 0, -12)},
+      {.mesh = &mesh, .material = &blendB, .objectToWorld = translation(7, 0, -5)},
+      {.mesh = &mesh, .material = &addB, .objectToWorld = translation(8, 0, -1)},
+      {.mesh = &mesh, .material = &blendA, .objectToWorld = translation(9, 0, -9)},
+      {.mesh = &mesh, .material = &addA, .objectToWorld = translation(10, 0, -6)},
+  };
+
+  FakeBuffer instBuf(atlantis::rhi::BufferPurpose::Vertex, sizeof(float) * 16U * 32U);
+  FakePipeline instBlendA, instAddA, instAddB;
+  const std::vector<atlantis::rhi::Pipeline*> mainPipes{
+      nullptr, &instAddA, &instBlendA, &instAddB, &instBlendA, &instAddA, nullptr, &instAddB, &instBlendA, &instAddA};
+  const atlantis::renderer::InstancingInput instancing{
+      .instanceBuffer = &instBuf,
+      .maxInstances = 32U,
+      .mainPipelinesByDrawItem = mainPipes,
+  };
+
+  // 1. Forward pass: 1 opaque draw + 1 instanced BlendA(2) + 1 single BlendB + 1 single BlendA +
+  //    1 instanced AddA(3) + 1 instanced AddB(2) = 6 main draws for 10 visible items; 1 opaque shadow caster only.
+  {
+    FakeCommandList cmd;
+    FrameResources resources;
+    Renderer renderer;
+    const auto end = renderer.drawFrame(cmd, atlantis::renderer::FrameRenderParams{
+        .colorTarget = resources.colorTarget,
+        .depthTarget = resources.depthTarget,
+        .cameraUniformBuffer = resources.cameraBuffer,
+        .drawItems = drawItems,
+        .finalColorState = atlantis::rhi::ResourceState::PresentSource,
+        .hdrColorTarget = resources.hdrColorTarget,
+        .fullscreenTriangleVertexBuffer = resources.fullscreenVertexBuffer,
+        .fullscreenTriangleIndexBuffer = resources.fullscreenIndexBuffer,
+        .outputTransformPipeline = resources.outputTransformPipeline,
+        .outputTransformSampler = resources.outputTransformSampler,
+        .shadowMap = resources.shadowMap,
+        .shadowMapSampler = resources.shadowMapSampler,
+        .shadowCastPipeline = resources.shadowCastPipeline,
+        .shadowLightSpaceBuffer = resources.shadowLightSpaceBuffer,
+        .shadowCasterDrawItems = drawItems,
+        .cameraWorldPosition = kCameraAtOrigin,
+        .instancing = &instancing,
+    });
+    CHECK(end.stats.primaryDrawn == 10U);
+    CHECK(end.stats.mainPassDrawCalls == 6U);
+    CHECK(end.stats.shadowCasterDrawn == 1U);
+    CHECK(end.stats.shadowPassDrawCalls == 1U);
+    REQUIRE(cmd.instancedDraws.size() == 3U);
+    CHECK(cmd.instancedDraws[0].instanceCount == 2U);  // BlendA (-10, -9)
+    CHECK(cmd.instancedDraws[1].instanceCount == 3U);  // AddA (3 instances)
+    CHECK(cmd.instancedDraws[2].instanceCount == 2U);  // AddB (2 instances)
+  }
+
+  // 2. DeferredBlend (drawBlends): exact same transparent coalescing after DeferredResolve.
+  {
+    FakeCommandList cmd;
+    FrameResources resources;
+    FakeTexture sampledDepth("sampled_depth", true);
+    FakeHdrColorTarget rec0("r0"), rec1("r1"), rec2("r2"), blendHdr("deferred_blend_hdr");
+    FakePipeline resolve, blendCopy;
+    FakeSampler recSampler("rec_sampler");
+    atlantis::renderer::DeferredFrameInput deferred{
+        .records = {&rec0, &rec1, &rec2},
+        .resolve = resolve,
+        .recordSampler = recSampler,
+        .constants = atlantis::renderer::DeferredFrameConstants{},
+        .blendTarget = &blendHdr,
+        .blendCopy = &blendCopy,
+        .mixedMaterials = true,
+    };
+    Renderer renderer;
+    const auto end = renderer.drawFrame(cmd, atlantis::renderer::FrameRenderParams{
+        .colorTarget = resources.colorTarget,
+        .depthTarget = sampledDepth,
+        .cameraUniformBuffer = resources.cameraBuffer,
+        .drawItems = drawItems,
+        .finalColorState = atlantis::rhi::ResourceState::PresentSource,
+        .hdrColorTarget = resources.hdrColorTarget,
+        .fullscreenTriangleVertexBuffer = resources.fullscreenVertexBuffer,
+        .fullscreenTriangleIndexBuffer = resources.fullscreenIndexBuffer,
+        .outputTransformPipeline = resources.outputTransformPipeline,
+        .outputTransformSampler = resources.outputTransformSampler,
+        .shadowMap = resources.shadowMap,
+        .shadowMapSampler = resources.shadowMapSampler,
+        .shadowCastPipeline = resources.shadowCastPipeline,
+        .shadowLightSpaceBuffer = resources.shadowLightSpaceBuffer,
+        .shadowCasterDrawItems = {},
+        .cameraWorldPosition = kCameraAtOrigin,
+        .deferred = &deferred,
+        .instancing = &instancing,
+    });
+    CHECK(end.stats.primaryDrawn == 10U);
+    CHECK(end.stats.mainPassDrawCalls == 6U);
+    REQUIRE(cmd.instancedDraws.size() == 3U);
+    CHECK(cmd.instancedDraws[0].instanceCount == 2U);
+    CHECK(cmd.instancedDraws[1].instanceCount == 3U);
+    CHECK(cmd.instancedDraws[2].instanceCount == 2U);
+  }
+}

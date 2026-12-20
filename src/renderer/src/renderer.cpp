@@ -100,7 +100,9 @@ bool canIntersectFace(const MeshLocalBounds& bounds, const ShadowMatrix& clip) {
   return overlapsClipBox(clip, bounds);
 }
 
-[[nodiscard]] bool isBlended(const DrawItem& item) { return item.material->alphaMode() == MaterialAlphaMode::Blend; }
+[[nodiscard]] bool isBlended(const DrawItem& item) {
+  return isTransparentAlphaMode(item.material->alphaMode());
+}
 
 template <class Map, class Key>
 [[nodiscard]] std::uint32_t firstSeenRank(Map& ranks, const Key& key) {
@@ -552,9 +554,19 @@ constexpr atlantis::rhi::ClearColorValue kBackgroundClearColor{0.05f, 0.05f, 0.0
       continue;
     }
     ++stats.primaryDrawn;
-    if (isBlended(item)) {
+    if (item.material->alphaMode() == MaterialAlphaMode::Blend) {
       sortInputs[i].blended = true;
       sortInputs[i].worldSortPoint = transformPoint(item.objectToWorld, item.mesh->localBoundsCentre());
+      continue;
+    }
+    if (item.material->alphaMode() == MaterialAlphaMode::Additive) {
+      sortInputs[i].additive = true;
+      const rhi::Pipeline* pipeline =
+          (localShadow != nullptr && item.localShadowPipeline != nullptr) ? item.localShadowPipeline
+                                                                          : &item.material->pipeline();
+      sortInputs[i].pipelineRank = firstSeenRank(pipelineRanks, pipeline);
+      sortInputs[i].materialRank = firstSeenRank(materialRanks, item.material);
+      sortInputs[i].meshRank = firstSeenRank(meshRanks, MeshSkinKey{item.mesh, item.skinBuffer});
       continue;
     }
     sortInputs[i].alphaMasked = item.material->alphaMode() == MaterialAlphaMode::Mask;
@@ -1374,7 +1386,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
           }
         }
         rhi::Pipeline* instPipeline =
-            (!blended && !receivesPlanar && !withGi && item.skinBuffer == nullptr && instancing &&
+            (!receivesPlanar && !withGi && item.skinBuffer == nullptr && instancing &&
              index < instancing->mainPipelinesByDrawItem.size())
                 ? instancing->mainPipelinesByDrawItem[index]
                 : nullptr;
@@ -1383,7 +1395,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
           while (runEnd < drawOrder.size()) {
             const std::uint32_t nextIdx = drawOrder[runEnd];
             const DrawItem& nextItem = drawItems[nextIdx];
-            if (isBlended(nextItem) || nextItem.skinBuffer != nullptr) break;
+            if (nextItem.skinBuffer != nullptr) break;
             if constexpr (view == DrawView::MainWithPlanar) {
               if (nextItem.planarReceiver) break;
             }
@@ -1601,8 +1613,49 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   auto* postColor = &hdrColorTarget;
   const auto drawBlends = [&, planar, localShadow](rhi::CommandList& cmd) {
     const auto begin = std::ranges::find_if(drawOrder, [&](auto index) { return isBlended(drawItems[index]); });
-    for (auto it = begin; it != drawOrder.end(); ++it) {
-      const auto& item = drawItems[*it];
+    std::size_t cursor = static_cast<std::size_t>(begin - drawOrder.begin());
+    while (cursor < drawOrder.size()) {
+      const std::uint32_t index = drawOrder[cursor];
+      const DrawItem& item = drawItems[index];
+      const bool receivesPlanar = (planar != nullptr) && item.planarReceiver;
+      rhi::Pipeline* instPipeline =
+          (!receivesPlanar && item.skinBuffer == nullptr && instancing &&
+           index < instancing->mainPipelinesByDrawItem.size())
+              ? instancing->mainPipelinesByDrawItem[index]
+              : nullptr;
+      if (instPipeline != nullptr) {
+        std::size_t runEnd = cursor + 1;
+        while (runEnd < drawOrder.size()) {
+          const std::uint32_t nextIdx = drawOrder[runEnd];
+          const DrawItem& nextItem = drawItems[nextIdx];
+          if (nextItem.skinBuffer != nullptr) break;
+          if (planar != nullptr && nextItem.planarReceiver) break;
+          if (nextIdx >= instancing->mainPipelinesByDrawItem.size() ||
+              instancing->mainPipelinesByDrawItem[nextIdx] != instPipeline) {
+            break;
+          }
+          if (nextItem.material != item.material || nextItem.mesh != item.mesh) break;
+          if (localShadow && nextItem.localShadowPipeline != item.localShadowPipeline) break;
+          ++runEnd;
+        }
+        const std::span<const std::uint32_t> run{drawOrder.data() + cursor, runEnd - cursor};
+        if (const auto firstInstance = writeInstanceMatrices(instancing, instanceCursor, drawItems, run)) {
+          if (planar) {
+            drawInstancedBatch<DrawView::MainWithPlanar>(
+                cmd, *instPipeline, *instancing->instanceBuffer, item, static_cast<std::uint32_t>(run.size()),
+                *firstInstance, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler, localShadow,
+                nullptr, nullptr);
+          } else {
+            drawInstancedBatch<DrawView::Main>(cmd, *instPipeline, *instancing->instanceBuffer, item,
+                                               static_cast<std::uint32_t>(run.size()), *firstInstance,
+                                               cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
+                                               localShadow, nullptr, nullptr);
+          }
+          ++drawStats.mainPassDrawCalls;
+          cursor = runEnd;
+          continue;
+        }
+      }
       if (planar)
         drawOne<DrawView::MainWithPlanar>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
                                           shadowMapSampler, localShadow, planar, nullptr);
@@ -1610,6 +1663,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         drawOne<DrawView::Main>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
                                 shadowMapSampler, localShadow, nullptr, nullptr);
       ++drawStats.mainPassDrawCalls;
+      ++cursor;
     }
   };
   const auto diffuseGiResourceBase = bloomResourceBase;

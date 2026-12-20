@@ -1661,6 +1661,17 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
       colorBlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
       colorBlendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
       break;
+    case atlantis::rhi::ColorBlendMode::Additive:
+      // Commutative linear HDR light addition (Spec 0261 R1, ADR 0298 D1):
+      // colour src * srcA + dst * 1, alpha preserved (dst * 1).
+      colorBlendAttachment.blendEnable = VK_TRUE;
+      colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+      colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+      colorBlendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
+      colorBlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+      colorBlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+      colorBlendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
+      break;
   }
 
   VkPipelineColorBlendStateCreateInfo colorBlendState{};

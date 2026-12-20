@@ -538,7 +538,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     if (captureReason.empty()) {
       renderer::DeferredTargets candidate;
       const bool blend = std::ranges::any_of(view.items, [](const auto& item) {
-        return item.material->alphaMode() == renderer::MaterialAlphaMode::Blend;
+        return renderer::isTransparentAlphaMode(item.material->alphaMode());
       });
       const unsigned key = (environmentLightingResources_ ? 1U : 0U) | (view.lighting.localShadowPointSlot ? 2U : 0U);
       if (view.camera.camera.ambientOcclusion && (key & 1U))
@@ -599,7 +599,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       const bool localShadow = variant.lighting.localShadowPointSlot != 0;
       const bool compatibleLit = !deferred || !material.isLitTextured() ||
           (liveView_.deferredKey && ((liveView_.deferredKey->lighting & 2U) != 0) == localShadow);
-      if (material.alphaMode() == renderer::MaterialAlphaMode::Blend ||
+      if (renderer::isTransparentAlphaMode(material.alphaMode()) ||
           (material.deferredPipeline() == deferred && compatibleLit)) continue;
       auto [entry, inserted] = scratch->captureMaterials.try_emplace(&material);
       if (inserted) {
@@ -748,7 +748,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     const bool temporalReady = temporalResolveNeeded(variant.camera.camera) &&
         renderPipeline_->prepareTemporalResources(captureTemporal, captureTemporalDepth,
           extent, std::ranges::any_of(variant.items, [](const auto& item) {
-            return item.material->alphaMode() == renderer::MaterialAlphaMode::Blend;
+            return renderer::isTransparentAlphaMode(item.material->alphaMode());
           }));
     if (temporalReady) {
       add(renderPipeline_->temporalResolvePipeline());
@@ -865,13 +865,13 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     }
     for (std::size_t index = 0; index < variant.items.size(); ++index) {
       const auto& item = variant.items[index];
-      if (gi && item.material->alphaMode() != renderer::MaterialAlphaMode::Blend) {
+      if (gi && !renderer::isTransparentAlphaMode(item.material->alphaMode())) {
         add(gi->draws[index]);
         continue;
       }
       auto* material = &item.material->pipeline();
 #ifdef ATLANTIS_DEFERRED_FRAME
-      if (scratch->deferred.resolve && item.material->alphaMode() != renderer::MaterialAlphaMode::Blend) {
+      if (scratch->deferred.resolve && !renderer::isTransparentAlphaMode(item.material->alphaMode())) {
         add(material);
         continue;
       }
@@ -1169,7 +1169,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     if (temporalResolveNeeded(active.camera) && renderPipeline_->prepareTemporalResources(
         captureTemporal, captureTemporalDepth, extent,
         std::ranges::any_of(variant.items, [](const auto& item) {
-          return item.material->alphaMode() == renderer::MaterialAlphaMode::Blend;
+          return renderer::isTransparentAlphaMode(item.material->alphaMode());
         }))) {
       temporal.emplace(renderPipeline_->temporalInput(
           captureTemporal, activeCam, std::exp2(activeEffects.exposureCompensationEv)));
@@ -2262,7 +2262,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   if (activeCamera->camera.temporalAntialiasing && renderPipeline_->prepareTemporalResources(
       captureTemporal, captureTemporalDepth, extent,
       std::ranges::any_of(drawItems, [](const auto& item) {
-        return item.material->alphaMode() == renderer::MaterialAlphaMode::Blend;
+        return renderer::isTransparentAlphaMode(item.material->alphaMode());
       }))) {
     temporal.emplace(renderPipeline_->temporalInput(
           captureTemporal, activeCam, std::exp2(activeEffects.exposureCompensationEv)));

@@ -115,14 +115,17 @@ enum class DepthFormat {
               // per the Vulkan spec's mandatory format support table; no capability query needed.
 };
 
-// Closed colour-blend expression (ADR-0090 D1; ADR 0258 D1).
+// Closed colour-blend expression (ADR-0090 D1; ADR 0258 D1; ADR 0298 D1).
 // AlphaBlend is straight-alpha "over" (UI/HUD/overlays). PremultipliedAlpha
 // expects RGB already premultiplied by alpha (PBR transparent materials):
 // colour src * 1 + dst * (1 - srcAlpha), alpha src * 1 + dst * (1 - srcAlpha).
+// Additive accumulates commutative HDR radiance while preserving destination alpha:
+// colour src * srcAlpha + dst * 1, alpha src * 0 + dst * 1.
 enum class ColorBlendMode {
   Disabled,
   AlphaBlend,
   PremultipliedAlpha,
+  Additive,
 };
 
 // Closed triangle face-culling mode (ADR 0258 D1). None preserves legacy
