@@ -1101,6 +1101,24 @@ int32_t atlantis_rt_audio_play_sfx(AtlantisRuntime* rt, uint32_t clip_id, float 
   }
 }
 
+int32_t atlantis_rt_audio_play_sfx_panned(AtlantisRuntime* rt, uint32_t clip_id, float volume, float pitch, float pan) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (!std::isfinite(volume) || !std::isfinite(pitch) || !std::isfinite(pan) || volume < 0.0f || pitch <= 0.0f) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid SFX volume, pitch, or pan");
+    }
+    if (!rt->app->playAudioSfx(clip_id, volume, pitch, pan)) {
+      return failWith(ATLANTIS_RESULT_NOT_FOUND, "SFX clip not found");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_audio_play_sfx_panned");
+  }
+}
+
 int32_t atlantis_rt_audio_play_bgm(AtlantisRuntime* rt, uint32_t clip_id, uint8_t loop, float volume) {
   clearLastError();
   try {

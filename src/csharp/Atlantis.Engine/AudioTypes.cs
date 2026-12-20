@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace Atlantis.Engine;
 
@@ -29,6 +30,7 @@ public interface IAudioView
     AudioClipId LoadWav(string path);
     void Unload(AudioClipId clip);
     void PlaySfx(AudioClipId clip, float volume = 1.0f, float pitch = 1.0f);
+    void PlaySfx(AudioClipId clip, float volume, float pitch, float pan) => PlaySfx(clip, volume, pitch);
     void PlayBgm(AudioClipId clip, bool loop = true, float volume = 1.0f);
     void StopBgm();
     void SetBusVolume(AudioBus bus, float volume);
@@ -72,10 +74,20 @@ public sealed class HeadlessAudioView : IAudioView
 
     public void PlaySfx(AudioClipId clip, float volume = 1.0f, float pitch = 1.0f)
     {
+        PlaySfx(clip, volume, pitch, 0.0f);
+    }
+
+    public void PlaySfx(AudioClipId clip, float volume, float pitch, float pan)
+    {
+        if (!float.IsFinite(volume) || !float.IsFinite(pitch) || !float.IsFinite(pan) || volume < 0.0f || pitch <= 0.0f)
+            throw new ArgumentOutOfRangeException(nameof(pan), "SFX volume, pitch, and pan must be finite with volume >= 0 and pitch > 0.");
         if (!_clips.TryGetValue(clip.Value, out string? path))
             throw new KeyNotFoundException($"Audio clip {clip.Value} not found.");
+        float clampedPan = Math.Clamp(pan, -1.0f, 1.0f);
         _sfxCount = Math.Min(_sfxCount + 1u, 16u);
-        _events.Add($"sfx:{path}");
+        _events.Add(clampedPan == 0.0f
+            ? $"sfx:{path}"
+            : string.Create(CultureInfo.InvariantCulture, $"sfx:{path}:pan={clampedPan:F2}"));
     }
 
     public void PlayBgm(AudioClipId clip, bool loop = true, float volume = 1.0f)

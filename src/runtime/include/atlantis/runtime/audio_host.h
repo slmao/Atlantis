@@ -44,6 +44,14 @@ struct RuntimeAudioStatus {
   float bgmVolume = 1.0f;
 };
 
+// Pure stereo pan gain pair produced by computeStereoPanGains() (Spec 0265 R1 / ADR 0302 D1).
+struct StereoPanGains {
+  float left = 1.0f;
+  float right = 1.0f;
+};
+
+[[nodiscard]] StereoPanGains computeStereoPanGains(float pan) noexcept;
+
 // Pure-C++ voice state mixed into interleaved stereo float PCM for Android AAudio and host tests (Spec 0235 R2).
 struct SoftwareAudioVoice {
   const WavPcmData* wav = nullptr;
@@ -52,6 +60,7 @@ struct SoftwareAudioVoice {
   float gain = 1.0f;
   bool loop = false;
   bool finished = false;
+  float pan = 0.0f;
 };
 
 [[nodiscard]] atlantis::Result<WavPcmData, WavDecodeError> decodeWavPcm(std::span<const std::byte> bytes);
@@ -77,7 +86,7 @@ class AudioHost {
   [[nodiscard]] std::optional<std::uint32_t> loadWavBytes(std::span<const std::byte> bytes);
   [[nodiscard]] bool unloadClip(std::uint32_t clipId);
 
-  [[nodiscard]] bool playSfx(std::uint32_t clipId, float volume = 1.0f, float pitch = 1.0f);
+  [[nodiscard]] bool playSfx(std::uint32_t clipId, float volume = 1.0f, float pitch = 1.0f, float pan = 0.0f);
   [[nodiscard]] bool playBgm(std::uint32_t clipId, bool loop = true, float volume = 1.0f);
   void stopBgm();
   void setPaused(bool paused);

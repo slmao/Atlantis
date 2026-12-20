@@ -16,6 +16,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <thread>
 
@@ -98,6 +99,7 @@ TEST_CASE("C11 header conformance and ABI validation errors", "[runtime_capi]") 
   CHECK(atlantis_rt_audio_load_wav(nullptr, "a.wav", &clipId) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_audio_unload(nullptr, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_audio_play_sfx(nullptr, 1u, 1.0f, 1.0f) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_audio_play_sfx_panned(nullptr, 1u, 1.0f, 1.0f, -0.5f) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_audio_play_bgm(nullptr, 1u, 1u, 1.0f) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_audio_stop_bgm(nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_audio_set_bus_volume(nullptr, ATLANTIS_AUDIO_BUS_MASTER, 0.5f) == ATLANTIS_RESULT_INVALID_ARGUMENT);
@@ -697,6 +699,11 @@ TEST_CASE("live Vulkan runtime C ABI v1.3 HUD overlay and WAV audio playback", "
   REQUIRE(atlantis_rt_audio_set_bus_volume(rt, ATLANTIS_AUDIO_BUS_SFX, 0.5f) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_audio_set_bus_volume(rt, ATLANTIS_AUDIO_BUS_BGM, 0.4f) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_audio_play_sfx(rt, clipId, 0.8f, 1.0f) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_audio_play_sfx_panned(rt, clipId, 0.8f, 1.0f, -0.6f) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_audio_play_sfx_panned(rt, clipId, 0.8f, 1.0f, 0.6f) == ATLANTIS_RESULT_OK);
+  CHECK(atlantis_rt_audio_play_sfx_panned(rt, clipId, 0.8f, 1.0f, std::numeric_limits<float>::quiet_NaN()) ==
+        ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_audio_play_sfx_panned(rt, 999999u, 0.8f, 1.0f, 0.5f) == ATLANTIS_RESULT_NOT_FOUND);
   REQUIRE(atlantis_rt_audio_play_bgm(rt, clipId, 1u, 0.5f) == ATLANTIS_RESULT_OK);
 
   AtlantisAudioStatus st{};

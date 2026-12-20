@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 11u
+#define ATLANTIS_CAPI_VERSION_MINOR 12u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -466,6 +466,10 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_capture_frame_png(AtlantisRuntime* rt, con
 ATLANTIS_CAPI_API int32_t atlantis_rt_play_animation_batch(AtlantisRuntime* rt,
                                                            const AtlantisAnimationPlayBatchItem* items,
                                                            uint32_t count);
+
+/* Stereo-panned one-shot SFX playback C ABI v1.12 hook (Spec 0265 R3 / ADR 0302 D3). */
+ATLANTIS_CAPI_API int32_t atlantis_rt_audio_play_sfx_panned(AtlantisRuntime* rt, uint32_t clip_id, float volume,
+                                                            float pitch, float pan);
 
 #ifdef __cplusplus
 }
