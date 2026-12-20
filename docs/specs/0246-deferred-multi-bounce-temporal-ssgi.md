@@ -1,10 +1,11 @@
 # Spec 0246 — Deferred Multi-Bounce Temporal SSGI
 
-- **Status:** Draft
+- **Status:** Approved
+- **Approval:** Joint Spec + Plan + ADR approval; Design PR #654 merged as `02812380`
 - **Author:** Antigravity
 - **Created:** 2026-12-20
 - **Related Plan(s):** [Plan 0246](../plans/0246-deferred-multi-bounce-temporal-ssgi.md)
-- **Related ADR(s):** [ADR 0287](../adr/0287-deferred-multi-bounce-temporal-ssgi-and-ping-pong-history.md) (Proposed)
+- **Related ADR(s):** [ADR 0287](../adr/0287-deferred-multi-bounce-temporal-ssgi-and-ping-pong-history.md) (Accepted)
 
 ## Summary
 

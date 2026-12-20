@@ -335,7 +335,7 @@ std::uint64_t SceneRenderPipeline::prepareDeferredGi(DeferredGiResources& target
         .fragmentShader = {fragment.data(), fragment.size()},
         .vertexInputLayout = {sizeof(float) * 2, {{0, 0, rhi::VertexAttributeFormat::Float2}}},
         .colorFormat = rhi::HdrFormat::Rgba16Float,
-        .pushConstantSizeBytes = sizeof(ScreenSpaceDiffuseGiConstants),
+        .pushConstantSizeBytes = sizeof(DeferredDiffuseGiConstants),
         .sampledTextureBindingCount = bindings,
         .hasCameraUniformBinding = true,
         .hasDepthAttachment = false,
@@ -346,15 +346,18 @@ std::uint64_t SceneRenderPipeline::prepareDeferredGi(DeferredGiResources& target
     });
     return pipeline.isOk() ? std::move(pipeline.value()) : nullptr;
   };
-  target.tracePipeline = fullscreen("deferred/ssgi_trace", "deferred_ssgi_trace", 4);
+  target.tracePipeline = fullscreen("deferred/ssgi_trace", "deferred_ssgi_trace", 6);
   target.compositionPipeline =
       fullscreen(ao ? "deferred/ssgi_compose_ao" : "deferred/ssgi_compose",
                  ao ? "deferred_ssgi_compose_ao" : "deferred_ssgi_compose", ao ? 8 : 7);
-  if (!target.tracePipeline || !target.compositionPipeline) {
+  auto linearSampler =
+      device_->createSampler({.filter = rhi::Filter::Linear, .debugName = ATL_DEBUG_NAME("deferred_ssgi_linear")});
+  if (!target.tracePipeline || !target.compositionPipeline || linearSampler.isErr()) {
     target = {};
     target.refusal = "ssgi-pipeline";
     return 0;
   }
+  target.linearSampler = std::move(linearSampler.value());
   rhi::AllocationLimit budget{std::min(kDeferredGiBudget, room)};
   const auto create = [&](std::unique_ptr<rhi::HdrColorTarget>& owner, rhi::Extent2D size,
                           std::string_view name) -> std::string_view {
@@ -369,8 +372,11 @@ std::uint64_t SceneRenderPipeline::prepareDeferredGi(DeferredGiResources& target
     owner = std::move(result.value());
     return {};
   };
-  auto refused = create(target.trace, {(extent.width + 1U) / 2U, (extent.height + 1U) / 2U},
-                        "deferred_ssgi_half_radiance");
+  const rhi::Extent2D halfExtent{(extent.width + 1U) / 2U, (extent.height + 1U) / 2U};
+  auto refused = create(target.trace[0], halfExtent, "deferred_ssgi_half_radiance_0");
+  if (refused.empty() && !isolated) {
+    refused = create(target.trace[1], halfExtent, "deferred_ssgi_half_radiance_1");
+  }
   if (refused.empty()) refused = create(target.composition, extent, "deferred_ssgi_composition");
   const auto peak = target.bytes;
   if (!refused.empty()) {

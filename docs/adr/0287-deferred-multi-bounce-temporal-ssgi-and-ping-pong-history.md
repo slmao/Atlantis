@@ -1,6 +1,7 @@
 # ADR 0287: Deferred Multi-Bounce Temporal SSGI and Ping-Pong History Lifetime
 
-- **Status:** Proposed
+- **Status:** Accepted
+- **Acceptance:** Accepted in Design PR #654 (`02812380`)
 - **Date:** 2026-12-20
 - **Deciders:** slmao
 - **Related Spec:** [Spec 0246](../specs/0246-deferred-multi-bounce-temporal-ssgi.md)

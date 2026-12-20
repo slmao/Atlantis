@@ -569,7 +569,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
               candidate.gi, extent, renderer::kDeferredExtendedPeakBudget - occupied,
               deferredAoDraws.depthMode != renderer::DeferredAoDepth::None, true);
           peakObservedBytes = std::max(peakObservedBytes, occupied + giPeak);
-          if (candidate.gi.trace) {
+          if (candidate.gi.trace[0]) {
             reserveExtendedPeak();
             candidate.imageBytes += candidate.gi.bytes;
           }
@@ -923,7 +923,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       variant.pipelines.clear();
       restoreCaptureItems(variant);
       const bool retryWithoutPlanar = planarView.has_value();
-      const bool retryWithoutGi = !retryWithoutPlanar && scratch->deferred.gi.trace != nullptr;
+      const bool retryWithoutGi = !retryWithoutPlanar && scratch->deferred.gi.trace[0] != nullptr;
       scratch.reset();
       return captureNormalFrames(extent, camera, variants, pngs, config, {}, true, screenshotOverlay,
           retryWithoutPlanar ? captureForwardReason : retryWithoutGi ? std::string_view{} : "variant-capture-bindings",
@@ -1011,7 +1011,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       variants[i].pipelines.clear();
       restoreCaptureItems(variants[i]);
       const bool retryWithoutPlanar = planarView.has_value();
-      const bool retryWithoutGi = !retryWithoutPlanar && scratch->deferred.gi.trace != nullptr;
+      const bool retryWithoutGi = !retryWithoutPlanar && scratch->deferred.gi.trace[0] != nullptr;
       scratch.reset();
       return captureNormalFrames(extent, camera, variants, pngs, config, {}, true, screenshotOverlay,
           retryWithoutPlanar ? captureForwardReason : retryWithoutGi ? std::string_view{} : "allocation-capture-bindings",
@@ -1048,7 +1048,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       if (active.camera.screenSpaceDiffuseGi) {
         const auto& forward = preparedGi[i];
         const auto& gi = scratch->deferred.gi;
-        const bool activeGi = gi.trace || forward.input;
+        const bool activeGi = static_cast<bool>(gi.trace[0]) || forward.input.has_value();
         ATLANTIS_LOG_INFO("SSGI path view=capture route={} requested=on effective={} reason={} gi_bytes={}",
             scratch->deferred.resolve ? "deferred" : "forward", activeGi ? "active" : "off",
             activeGi ? std::string_view{"active"} : scratch->deferred.resolve ? gi.refusal : forward.resources.refusal,
@@ -1107,13 +1107,23 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
 #ifdef ATLANTIS_DEFERRED_FRAME
     std::optional<renderer::DeferredFrameInput> deferred;
     std::optional<renderer::DeferredDiffuseGiInput> deferredGi;
-    renderer::ScreenSpaceDiffuseGiConstants deferredGiConstants{};
+    renderer::DeferredDiffuseGiConstants deferredGiConstants{};
     if (scratch->deferred.resolve) {
       auto& resources = scratch->deferred;
-      if (resources.gi.trace) {
-        deferredGiConstants = renderer::SceneRenderPipeline::diffuseGiConstants(activeCam, extent);
-        deferredGi.emplace(renderer::DeferredDiffuseGiInput{*resources.gi.trace, *resources.gi.composition,
-            *resources.gi.tracePipeline, *resources.gi.compositionPipeline, deferredGiConstants});
+      if (resources.gi.trace[0]) {
+        deferredGiConstants = renderer::SceneRenderPipeline::deferredDiffuseGiConstants(
+            activeCam, extent, {}, std::exp2(activeEffects.exposureCompensationEv), 0U, false, false);
+        deferredGi.emplace(renderer::DeferredDiffuseGiInput{
+            .trace = *resources.gi.trace[0],
+            .previousTrace = nullptr,
+            .previousColor = nullptr,
+            .composition = *resources.gi.composition,
+            .tracePipeline = *resources.gi.tracePipeline,
+            .compositionPipeline = *resources.gi.compositionPipeline,
+            .linearSampler = resources.gi.linearSampler.get(),
+            .traceIncoming = rhi::ResourceState::Undefined,
+            .constants = deferredGiConstants,
+        });
       }
       const renderer::DeferredFrameConstants constants{
           renderer::inverseRelativeProjection(camera.view, camera.projection),

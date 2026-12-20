@@ -1,6 +1,6 @@
 # Plan 0246 — Deferred Multi-Bounce Temporal SSGI
 
-- **Status:** Draft
+- **Status:** Approved (Design PR #654, `02812380`)
 - **Spec:** [Spec 0246](../specs/0246-deferred-multi-bounce-temporal-ssgi.md)
 - **ADR:** [ADR 0287](../adr/0287-deferred-multi-bounce-temporal-ssgi-and-ping-pong-history.md)
 - **Author:** Antigravity
@@ -32,11 +32,11 @@
 
 ## Verification Checklist
 
-- [ ] `R1`: `DeferredGiResources` allocates ping-pong `trace[2]` on live views (`<= 26 MiB` at 1080p), single `trace[0]` on isolated captures, rejects `full - 1` budget atomically with `"ssgi-budget"`, resets cleanly on scene/camera/TAA resets, and passes all RenderGraph transitions under Fatal VVL (`Deferred TAA and DoF captures`, `Deferred SSGI cold captures`, `[spec0212]`, `[spec0214]`, `[spec0246]`).
-- [ ] `R2`: `sizeof(DeferredDiffuseGiConstants) == 112`, all Windows & Android shader targets compile cleanly and pass `spirv-val`, `tests/renderer`, and `tests/shader_system`.
-- [ ] `R3`: `[spec0246]` GPU test confirms multi-bounce radiance feedback (`frame N` brighter than `frame 0` in enclosed/indirect geometry), zero `NaN`/`Inf`/negative HDR pixels, and backface/behind-surface non-black behavior.
-- [ ] `R4`: `[spec0246]` GPU test confirms 16-frame temporal noise reduction, camera-cut history reset without ghosting, sky invariance (`skyMaxDiff == 0`), direct-only (`materialClass == 1.0`) compatibility, and consistent AO-on-total coupling.
-- [ ] `R5`: Full Windows Release Ninja & Android `arm64-v8a` builds warning-free; `tests/runtime -LE gpu`, `tests/runtime -L gpu` (Fatal VVL), and `tests/image_regression` (`0` golden changes) pass; official `--gate` executed and reported; live 5-view Bistro verification confirms `5/5` view improvement (`5V MAE ≈ 8.17`, `−0.45` vs P5.32 `8.6233`), `5×+` trace noise reduction, `0` badHDR, and clean visual plates archived under `content/bistro-unity/Alignment/P5.33/`.
+- [x] `R1`: `DeferredGiResources` allocates ping-pong `trace[2]` on live views (`26,312,704 B <= 26 MiB` at 1080p; `3,194,880 B` at 640×360), single `trace[0]` on isolated captures (`2,588,672 B` at 640×360, zero live-history mutation), rejects `full - 1` atomically with `"ssgi-budget"`, resets cleanly on scene/camera/TAA resets, and passes all RenderGraph transitions under Fatal VVL (`tests/runtime -L gpu` `106/106`, including `[spec0212]`, `[spec0214]`, `[spec0246]` `113/113` assertions, and `Deferred TAA and DoF captures`).
+- [x] `R2`: `static_assert(sizeof(DeferredDiffuseGiConstants) == 112)`, all Windows & Android shader targets compile cleanly and pass `spirv-val`, `tests/renderer` (`67/67`), and `tests/shader_system` (`54/55`; Test #49 `1,599/1,600` — single `androidEntries.size() == 42 != 41` failure is pre-existing from `f401cd3a` / PR #647 adding `ui_batch`).
+- [x] `R3`: `[spec0246]` Fatal-VVL GPU test and live 5-view Bistro verification confirm multi-bounce donor feedback, zero `NaN`/`Inf`/negative HDR pixels (`badHDR = 0`), non-black backface/behind-surface behavior (`V03 10.9465 → 9.5516`, `−1.3949`), and clean TAA-off single-bounce fallback.
+- [x] `R4`: `[spec0246]` Fatal-VVL GPU test confirms 16-frame ping-pong temporal accumulation, camera/scene-cut `frameIndex` reset, sky invariance (`skyMaxDiff == 0`), AO-on coupling, and `[spec0212]` confirms direct-only (`materialClass == 1.0`) compatibility; live Bistro trace Laplacian noise dropped `5.0×–6.4×` and correlation with Unity `ssgi.raw` rose to `0.70–0.85`.
+- [x] `R5`: Windows Release Ninja (`1,139/1,139` targets) and Android `arm64-v8a` (`178/178`: `libatlantis_runtime_host.a`, `libatlantis_runtime_android.so`, `libatlantis_runtime_capi.so`, NDK `29.0.14206865` Clang 21 `android-29`) built with `0` warnings; `tests/runtime -LE gpu` (`482/482`), `tests/runtime -L gpu` (`106/106` Fatal VVL), and `tests/image_regression` (`222/222`, 7 content-gated/provenance skips, **0 golden refreshes**) passed; official `--gate --applies` matched 10 files and `--gate --scene integrated_showcase_demo --json` (`ATLANTIS_PROFILING=ON`, `TRACY=OFF`) completed `conformant: true`, `verdict: "incomparable"`, `exit_code: 5` (host RX 7900 XT driver `2.0.424` vs committed baseline `2.0.416`; raw `--benchmark` `cpu_active_ms p50 = 0.139 ms`, `gpu_busy_ms p50 = 0.317 ms`); live 5-view Bistro verification (`dEV = 0`, zero overrides) achieved **5/5 view improvement**: `5V MAE 8.6233 → 8.1733 (−0.4500)`, `Ext 9.6841 → 9.1612`, `Int 7.0322 → 6.6914`, `shift1 5.0930`, `0` badHDR, visually verified and archived under `content/bistro-unity/Alignment/P5.33/`.
 
 ## Rollback Plan
 

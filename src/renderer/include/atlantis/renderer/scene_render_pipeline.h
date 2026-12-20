@@ -43,7 +43,7 @@ inline constexpr std::uint64_t kDeferredSettledBudget = 72ULL * 1024 * 1024;
 inline constexpr std::uint64_t kDeferredPeakBudget = 144ULL * 1024 * 1024;
 inline constexpr std::uint64_t kDeferredTemporalBudget = 34ULL * 1024 * 1024;
 inline constexpr std::uint64_t kDeferredDofBudget = 17ULL * 1024 * 1024;
-inline constexpr std::uint64_t kDeferredGiBudget = 22ULL * 1024 * 1024;
+inline constexpr std::uint64_t kDeferredGiBudget = 26ULL * 1024 * 1024;
 inline constexpr std::uint64_t kDeferredExtendedPeakBudget = 152ULL * 1024 * 1024;
 inline constexpr std::uint64_t kPlanarContextBudget = 8ULL * 1024 * 1024;
 
@@ -253,10 +253,18 @@ using MaskShadowCasterCache =
     std::unordered_map<MaskShadowCasterKey, std::unique_ptr<rhi::Pipeline>, MaskShadowCasterKeyHash>;
 
 struct DeferredGiResources {
-  std::unique_ptr<rhi::HdrColorTarget> trace;
+  std::array<std::unique_ptr<rhi::HdrColorTarget>, 2> trace;
+  std::array<bool, 2> initialized{};
+  std::uint32_t next = 0;
+  std::uint32_t frameIndex = 0;
+  bool valid = false;
+  std::array<float, 16> previousClip{};
+  std::uint64_t scene = 0;
+  std::uint64_t cameraIdentity = 0;
   std::unique_ptr<rhi::HdrColorTarget> composition;
   std::unique_ptr<rhi::Pipeline> tracePipeline;
   std::unique_ptr<rhi::Pipeline> compositionPipeline;
+  std::unique_ptr<rhi::Sampler> linearSampler;
   std::uint64_t bytes = 0;
   std::string_view refusal;
 };
@@ -524,7 +532,7 @@ struct PreparedLiveView {
   std::optional<LensOutput> lens;
   rhi::Pipeline* lensOutputPipeline = nullptr;
   DeferredFrameConstants deferredConstants{};
-  ScreenSpaceDiffuseGiConstants deferredGiConstants{};
+  DeferredDiffuseGiConstants deferredGiConstants{};
   bool deferredHasGi = false;
   std::optional<std::array<float, 16>> primaryFrustumClip;
 };
@@ -570,6 +578,10 @@ class SceneRenderPipeline {
   [[nodiscard]] static std::string_view describeAo(bool requested, const AmbientOcclusionInput* input) noexcept;
   [[nodiscard]] static ScreenSpaceDiffuseGiConstants diffuseGiConstants(const ViewCameraState& camera,
                                                                         rhi::Extent2D extent) noexcept;
+  [[nodiscard]] static DeferredDiffuseGiConstants deferredDiffuseGiConstants(
+      const ViewCameraState& camera, rhi::Extent2D extent,
+      const std::array<float, 16>& previousClipFromCurrentView, float exposureScale, std::uint32_t frameIndex,
+      bool historyValid, bool colorHistoryValid) noexcept;
   static void reportRenderPath(std::string_view view, rhi::Extent2D extent, RenderPath request, bool deferred,
                                std::string_view reason, std::uint64_t bytes);
   static void reportPlanarPath(std::string_view view, bool deferred, bool active, const PlanarResources& resources,

@@ -5,12 +5,25 @@ float4 vertexMain(VertexInput input) : SV_Position {
     return float4(input.position, 0.0, 1.0);
 }
 
+#ifdef ATLANTIS_DEFERRED_SSGI
+struct Constants {
+    float4 projection;
+    uint2 extent;
+    float2 projectionOffset;
+    float4x4 previousClipFromCurrentView;
+    float exposureScale;
+    uint frameIndex;
+    uint historyValid;
+    uint colorHistoryValid;
+};
+#else
 struct Constants {
     float4 projection;
     uint2 extent;
     float2 projectionOffset;
     float4 viewDown;
 };
+#endif
 
 [[vk::push_constant]] ConstantBuffer<Constants> settings;
 
@@ -48,4 +61,14 @@ float3 facingNormal(float3 position, float3 dx, float3 dy) {
 
 float luminance(float3 color) {
     return dot(color, float3(0.2126, 0.7152, 0.0722));
+}
+
+// Exposure-normalized HSV Value clamp preserving chromaticity (matches HDRP SSGI_CLAMP_VALUE = 7.0).
+float3 clampRadianceHsv(float3 color, float maxVal) {
+    float3 c = max(color, float3(0.0));
+    float v = max(c.r, max(c.g, c.b));
+    if (v > maxVal && v > 1e-6) {
+        c *= maxVal / v;
+    }
+    return c;
 }

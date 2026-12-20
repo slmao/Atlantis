@@ -840,7 +840,7 @@ if(WIN32)
     SOURCE "${_gi_src}/ssgi_trace.slang"
     VERTEX_ID ambient_occlusion/ao
     DEFINES ATLANTIS_DEFERRED_SSGI=1 DEFERRED_SSGI_AO=0 ATLANTIS_SCREEN_AO_STRENGTH=1.0
-    UNIFORM_STAGES fragment SAMPLER_COUNT 4 FRAGMENT_PUSH_BYTES 48
+    UNIFORM_STAGES fragment SAMPLER_COUNT 6 FRAGMENT_PUSH_BYTES 112
     SOURCE_DEPENDENCY ${_deferred_ssgi_deps}
     GROUPS windows_deferred runtime
   )
@@ -849,7 +849,7 @@ if(WIN32)
     SOURCE "${_gi_src}/ssgi_compose.slang"
     VERTEX_ID ambient_occlusion/ao
     DEFINES ATLANTIS_DEFERRED_SSGI=1 DEFERRED_SSGI_AO=0 ATLANTIS_SCREEN_AO_STRENGTH=1.0
-    UNIFORM_STAGES fragment SAMPLER_COUNT 7 FRAGMENT_PUSH_BYTES 48
+    UNIFORM_STAGES fragment SAMPLER_COUNT 7 FRAGMENT_PUSH_BYTES 112
     SOURCE_DEPENDENCY ${_deferred_ssgi_deps}
     GROUPS windows_deferred runtime
   )
@@ -858,7 +858,7 @@ if(WIN32)
     SOURCE "${_gi_src}/ssgi_compose.slang"
     VERTEX_ID ambient_occlusion/ao
     DEFINES ATLANTIS_DEFERRED_SSGI=1 DEFERRED_SSGI_AO=1 ATLANTIS_SCREEN_AO_STRENGTH=1.0
-    UNIFORM_STAGES fragment SAMPLER_COUNT 8 FRAGMENT_PUSH_BYTES 48
+    UNIFORM_STAGES fragment SAMPLER_COUNT 8 FRAGMENT_PUSH_BYTES 112
     SOURCE_DEPENDENCY ${_deferred_ssgi_deps}
     GROUPS windows_deferred runtime
   )

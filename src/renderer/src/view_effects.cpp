@@ -576,6 +576,25 @@ ScreenSpaceDiffuseGiConstants SceneRenderPipeline::diffuseGiConstants(const View
           {-camera.view[4], -camera.view[5], -camera.view[6], 0.0f}};
 }
 
+DeferredDiffuseGiConstants SceneRenderPipeline::deferredDiffuseGiConstants(
+    const ViewCameraState& camera, rhi::Extent2D extent,
+    const std::array<float, 16>& previousClipFromCurrentView, float exposureScale, std::uint32_t frameIndex,
+    bool historyValid, bool colorHistoryValid) noexcept {
+  const auto& p = camera.projection;
+  const float safeExposureScale =
+      std::isfinite(exposureScale) ? std::clamp(exposureScale, 1e-4f, 1e6f) : 1.0f;
+  return DeferredDiffuseGiConstants{
+      .projection = {1.0f / p[0], 1.0f / p[5], p[10], p[14]},
+      .extent = {extent.width, extent.height},
+      .projectionOffset = {p[8], p[9]},
+      .previousClipFromCurrentView = previousClipFromCurrentView,
+      .exposureScale = safeExposureScale,
+      .frameIndex = frameIndex,
+      .historyValid = historyValid ? 1U : 0U,
+      .colorHistoryValid = colorHistoryValid ? 1U : 0U,
+  };
+}
+
 std::optional<ScreenSpaceDiffuseGiInput> SceneRenderPipeline::prepareDiffuseGi(
     DiffuseGiResources& resources, std::vector<rhi::Pipeline*>& draws, std::unique_ptr<rhi::Texture>& depth,
     std::span<const DrawItem> items, const ViewCameraState& camera, rhi::Extent2D extent,

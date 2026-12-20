@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atlantis/rhi/types.h>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -26,12 +28,28 @@ struct DeferredFrameConstants {
 static_assert(sizeof(DeferredFrameConstants) == 80);
 static_assert(offsetof(DeferredFrameConstants, blackSkyBackground) == 72);
 
+struct DeferredDiffuseGiConstants {
+  std::array<float, 4> projection{};
+  std::array<std::uint32_t, 2> extent{};
+  std::array<float, 2> projectionOffset{};
+  std::array<float, 16> previousClipFromCurrentView{};
+  float exposureScale = 1.0f;
+  std::uint32_t frameIndex = 0;
+  std::uint32_t historyValid = 0;
+  std::uint32_t colorHistoryValid = 0;
+};
+static_assert(sizeof(DeferredDiffuseGiConstants) == 112);
+
 struct DeferredDiffuseGiInput {
   rhi::HdrColorTarget& trace;
+  rhi::HdrColorTarget* previousTrace = nullptr;
+  rhi::HdrColorTarget* previousColor = nullptr;
   rhi::HdrColorTarget& composition;
   rhi::Pipeline& tracePipeline;
   rhi::Pipeline& compositionPipeline;
-  const ScreenSpaceDiffuseGiConstants& constants;
+  rhi::Sampler* linearSampler = nullptr;
+  rhi::ResourceState traceIncoming{};
+  const DeferredDiffuseGiConstants& constants;
 };
 
 // Borrowed per-frame view into a prepared Deferred G-buffer and resolve state.
