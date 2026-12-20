@@ -84,8 +84,8 @@ Editing values in `.components.json` updates gameplay behavior with **zero C# re
 & "$env:ATLANTIS_SDK_ROOT\bin\atlantis_project.exe" run --project C:\work\MyGame `
   --replay replays\complete_lap.atlantis-replay.jsonl --timing-json out\timing.json
 
-# Automated replay or frame-budget smoke test
-& "$env:ATLANTIS_SDK_ROOT\bin\atlantis_project.exe" test --project C:\work\MyGame --frames 60 --json
+# Automated replay or uncapped benchmark smoke test (--present-mode fifo|mailbox|immediate)
+& "$env:ATLANTIS_SDK_ROOT\bin\atlantis_project.exe" test --project C:\work\MyGame --frames 60 --present-mode immediate --timing-json out\timing.json --json
 ```
 
 When C# compilation or sidecar validation fails, `build --json` exits `1` and returns structured `diagnostics[]` entries with exact `file`, `line`, `column`, `code`, and `message`.
@@ -132,6 +132,11 @@ Run one command to capture frame timing (`atlantis.game_timing/1`), per-system C
 ```
 
 With `--fail-on-assertion`, `GameHost` exits `1` if any `context.Trace.AssertRule(...)` evaluated to `false` while still writing the full trace JSON for inspection. Because `OnFixedTick` runs at a fixed `60 Hz` step against `InputActionMap`, identical replays produce bit-identical `atlantis.playtest_trace/1` entries across headless tests (`ReplayRunner.RunHeadless(..., trace: trace)`), live Vulkan runs, and published packages.
+
+For live renderer telemetry, runtime present-mode switching, and in-process visual QA screenshots (zero external runtime daemon needed), use `context.Diagnostics` (`IRenderDiagnostics`):
+- `context.Diagnostics.LastFrameStats` returns the zero-allocation `RenderFrameStats` snapshot (`MainPassDraws`, `MainPassCulled`, `ShadowPassDraws`, `UiBatchCount`, `ActivePresentMode`, `CpuRecordSubmitMs`, `PresentWaitMs`, and nullable `GpuFrameMs`).
+- `context.Diagnostics.SetPresentMode(PresentMode.Immediate)` toggles `Fifo` (VSync default), `Mailbox`, or uncapped `Immediate` (with deterministic fallback) at runtime or via `--present-mode`.
+- `context.Diagnostics.CaptureFramePng(path, out width, out height)` flushes pending world commands and writes an atomic UTF-8 PNG capture including active UI/HUD overlays. `atlantis.game_timing/1` also appends `presentMode`, `gpuFrameMeanMs`/`P50`/`P95` (`null` when unsupported), `cpuRecordSubmitMeanMs`, `presentWaitMeanMs`, and `last*`/`peak*` draw counts.
 
 ## 8. Publishing a Zero-SDK Standalone Package
 

@@ -179,6 +179,12 @@ internal static class Program
                 case "live-ui-batches":
                     TestLiveUiBatches(opts);
                     break;
+                case "render-diagnostics":
+                    TestRenderDiagnosticsHeadless();
+                    break;
+                case "live-render-diagnostics":
+                    TestLiveRenderDiagnostics(opts);
+                    break;
                 case "live-hud-audio":
                     TestLiveHudAndAudio(opts);
                     break;
@@ -7059,5 +7065,160 @@ internal static class Program
             "Pause button emits exactly one race.pause action.");
 
         Console.WriteLine("Atlantis.Engine.Tests [ui-samples-t02-t03]: PASS");
+    }
+
+    private static void TestRenderDiagnosticsHeadless()
+    {
+        // Spec 0241 R4: EmptyRenderDiagnostics defaults and additive atlantis.game_timing/1 JSON formatting (null GPU fields when invalid).
+        IRenderDiagnostics empty = EmptyRenderDiagnostics.Instance;
+        Assert(empty.LastFrameStats == RenderFrameStats.Empty, "expected empty render stats");
+        Assert(empty.PreferredPresentMode == PresentMode.Fifo, "expected default Fifo present mode");
+        empty.SetPresentMode(PresentMode.Immediate);
+        Assert(!empty.CaptureFramePng("unused.png", out uint w, out uint h) && w == 0u && h == 0u,
+            "EmptyRenderDiagnostics.CaptureFramePng must return false");
+
+        var noGpuSummary = new FrameTimingSummary(10, 10, 1.0, 0.5, 0.2, 20, 5.0, 0)
+        {
+            PresentMode = "immediate",
+            LastMainPassDraws = 42,
+            PeakMainPassDraws = 45,
+            LastSubmittedDrawItems = 50,
+            PeakSubmittedDrawItems = 50,
+        };
+        using (var doc = JsonDocument.Parse(noGpuSummary.ToJson()))
+        {
+            var root = doc.RootElement;
+            Assert(root.GetProperty("schema").GetString() == FrameTimingSummary.SchemaId, "bad timing schema");
+            Assert(root.GetProperty("presentMode").GetString() == "immediate", "bad presentMode");
+            Assert(root.GetProperty("gpuFrameMeanMs").ValueKind == JsonValueKind.Null, "expected null gpuFrameMeanMs");
+            Assert(root.GetProperty("gpuFrameP50Ms").ValueKind == JsonValueKind.Null, "expected null gpuFrameP50Ms");
+            Assert(root.GetProperty("gpuFrameP95Ms").ValueKind == JsonValueKind.Null, "expected null gpuFrameP95Ms");
+            Assert(root.GetProperty("lastMainPassDraws").GetUInt32() == 42u, "bad lastMainPassDraws");
+            Assert(root.GetProperty("peakMainPassDraws").GetUInt32() == 45u, "bad peakMainPassDraws");
+        }
+
+        var withGpuSummary = noGpuSummary with { GpuFrameMeanMs = 1.25, GpuFrameP50Ms = 1.20, GpuFrameP95Ms = 1.80 };
+        using (var doc = JsonDocument.Parse(withGpuSummary.ToJson()))
+        {
+            var root = doc.RootElement;
+            Assert(Math.Abs(root.GetProperty("gpuFrameMeanMs").GetDouble() - 1.25) < 1e-3, "bad numeric gpuFrameMeanMs");
+            Assert(Math.Abs(root.GetProperty("gpuFrameP95Ms").GetDouble() - 1.80) < 1e-3, "bad numeric gpuFrameP95Ms");
+        }
+        Console.WriteLine("PASS engine render-diagnostics");
+    }
+
+    private static void TestLiveRenderDiagnostics(Dictionary<string, string> opts)
+    {
+        // Spec 0241 R1-R4: live Vulkan uncapped Immediate mode, GPU+draw telemetry, direct in-process CaptureFramePng, and atlantis.game_timing/1.
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_render_diag_live_{Environment.ProcessId}_{Guid.NewGuid():N}");
+        string timingPath = Path.Combine(tmpDir, "timing.json");
+        string capBasePath = Path.Combine(tmpDir, "captures", "base.png");
+        string capHudPath = Path.Combine(tmpDir, "captures", "hud.png");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            var mod = new LiveRenderDiagnosticsModule(capBasePath, capHudPath);
+            var liveOpts = BuildLiveOptions(opts, "Atlantis Live Render Diagnostics Test", 40);
+            liveOpts.PresentMode = PresentMode.Immediate;
+            liveOpts.EnableGpuTiming = true;
+            liveOpts.TimingReportPath = timingPath;
+
+            using var err = new StringWriter();
+            int rc = GameHost.Run(mod, liveOpts, out FrameTimingSummary timing, err);
+            Assert(rc == GameHost.ExitOk, $"live-render-diagnostics failed rc={rc}: {err}");
+            Assert(mod.Completed, "LiveRenderDiagnosticsModule did not complete all checks.");
+            Assert(timing.LastMainPassDraws > 0u, $"expected LastMainPassDraws > 0, got {timing.LastMainPassDraws}");
+            Assert(timing.PeakSubmittedDrawItems >= timing.LastMainPassDraws, "PeakSubmittedDrawItems < LastMainPassDraws");
+            Assert(File.Exists(timingPath), "timing.json not written");
+
+            using (var doc = JsonDocument.Parse(File.ReadAllText(timingPath)))
+            {
+                var root = doc.RootElement;
+                Assert(root.GetProperty("schema").GetString() == FrameTimingSummary.SchemaId, "bad timing schema");
+                Assert(root.GetProperty("lastMainPassDraws").GetUInt32() > 0u, "missing lastMainPassDraws");
+                Assert(root.GetProperty("presentMode").GetString() == "fifo", $"expected final fifo presentMode after switch, got {root.GetProperty("presentMode")}");
+                if (mod.ObservedGpuTimingSupported)
+                {
+                    Assert(root.GetProperty("gpuFrameMeanMs").ValueKind == JsonValueKind.Number, "expected numeric gpuFrameMeanMs");
+                    Assert(root.GetProperty("gpuFrameP50Ms").GetDouble() >= 0.0, "negative gpuFrameP50Ms");
+                }
+            }
+
+            byte[] baseBytes = File.ReadAllBytes(capBasePath);
+            byte[] hudBytes = File.ReadAllBytes(capHudPath);
+            Assert(baseBytes.Length > 100 && hudBytes.Length > 100, "captured PNGs too small");
+            Assert(baseBytes[0] == 0x89 && baseBytes[1] == (byte)'P' && baseBytes[2] == (byte)'N' && baseBytes[3] == (byte)'G', "invalid PNG header");
+            Assert(!baseBytes.AsSpan().SequenceEqual(hudBytes), "HUD capture pixels must differ from clean capture");
+            Console.WriteLine("PASS engine live-render-diagnostics");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class LiveRenderDiagnosticsModule : IGameModule
+    {
+        private readonly string _capBasePath;
+        private readonly string _capHudPath;
+        private int _updates;
+        private bool _capturedBase;
+        private bool _capturedHud;
+        public bool ObservedGpuTimingSupported { get; private set; }
+        public bool Completed { get; private set; }
+
+        public LiveRenderDiagnosticsModule(string capBasePath, string capHudPath)
+        {
+            _capBasePath = capBasePath;
+            _capHudPath = capHudPath;
+        }
+
+        public void OnStart(IGameContext context)
+        {
+            Assert(context.Diagnostics.PreferredPresentMode == PresentMode.Immediate, "expected initial PreferredPresentMode == Immediate");
+            Assert(!context.Diagnostics.CaptureFramePng(_capBasePath, out _, out _), "capture before frame 0 must return false");
+        }
+
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime) { }
+
+        public void OnUpdate(IGameContext context, float deltaTime)
+        {
+            _updates++;
+            RenderFrameStats s = context.Diagnostics.LastFrameStats;
+            if (s.GpuTimingSupported) ObservedGpuTimingSupported = true;
+            if (!_capturedBase && s.FrameIndex >= 3)
+            {
+                Assert(s.MainPassDraws > 0u && s.SubmittedDrawItems > 0u, $"expected draws > 0, got {s}");
+                Assert(s.ViewportWidth > 0u && s.ViewportHeight > 0u, "expected positive viewport size");
+                Assert(context.Diagnostics.CaptureFramePng(_capBasePath, out uint w, out uint h), "base CaptureFramePng failed");
+                Assert(w == s.ViewportWidth && h == s.ViewportHeight, "base capture size mismatch");
+                _capturedBase = true;
+                context.Hud.Clear();
+                context.Hud.DrawRect(40f, 40f, 300f, 120f, new HudColor(0.95f, 0.25f, 0.15f, 1.0f));
+                return;
+            }
+            if (_capturedBase && !_capturedHud && s.FrameIndex >= 5)
+            {
+                Assert(s.HudCommandCount >= 1u, $"expected HudCommandCount >= 1, got {s.HudCommandCount}");
+                Assert(context.Diagnostics.CaptureFramePng(_capHudPath, out uint w, out uint h), "hud CaptureFramePng failed");
+                Assert(w == s.ViewportWidth && h == s.ViewportHeight, "hud capture size mismatch");
+                _capturedHud = true;
+                context.Hud.Clear();
+                context.Diagnostics.SetPresentMode(PresentMode.Fifo);
+                return;
+            }
+            if (_capturedHud && s.FrameIndex >= 8)
+            {
+                Assert(s.ActivePresentMode == PresentMode.Fifo, $"expected active Fifo after switch, got {s.ActivePresentMode}");
+                if (s.GpuTimingSupported)
+                {
+                    Assert(s.GpuTimingValid && s.GpuFrameMs.HasValue && s.GpuFrameMs.Value >= 0.0f, $"expected valid GPU time, got {s}");
+                }
+                Completed = true;
+                context.RequestExit();
+            }
+        }
+
+        public void OnShutdown(IGameContext context) { }
     }
 }

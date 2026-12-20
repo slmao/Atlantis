@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <span>
 #include <variant>
 #include <vector>
 
@@ -110,6 +111,19 @@ struct FormatSelection {
 // spec, but TRANSFER_DST_BIT support is not. GPU-independent and pure.
 [[nodiscard]] bool supportsClearColorImageUsage(const VkSurfaceCapabilitiesKHR& capabilities);
 
+struct PresentModeSelection {
+  VkPresentModeKHR vkMode = VK_PRESENT_MODE_FIFO_KHR;
+  atlantis::rhi::PresentMode rhiMode = atlantis::rhi::PresentMode::Fifo;
+};
+
+// Pure-CPU swapchain present-mode fallback selector (Spec 0241 R1 / ADR 0282):
+// Fifo -> FIFO unconditionally; Mailbox -> MAILBOX else FIFO;
+// Immediate -> IMMEDIATE else MAILBOX else FIFO.
+[[nodiscard]] PresentModeSelection selectPresentMode(atlantis::rhi::PresentMode requested,
+                                                     std::span<const VkPresentModeKHR> available) noexcept;
+
+[[nodiscard]] const char* presentModeLabel(atlantis::rhi::PresentMode mode) noexcept;
+
 // Concrete Vulkan implementation of atlantis::rhi::Presentation
 // (ADR-0014). Non-frame lifecycle per ADR-0016; frame lifecycle
 // (acquireNextTarget()/present()) added by Plan 0006 per ADR-0019. See
@@ -138,7 +152,8 @@ class VulkanPresentation final : public atlantis::rhi::Presentation {
   // Otherwise makes no Vulkan call itself -- surface must already be a
   // valid VkSurfaceKHR the caller created and is transferring ownership
   // of.
-  VulkanPresentation(VulkanDevice& device, VkSurfaceKHR surface);
+  VulkanPresentation(VulkanDevice& device, VkSurfaceKHR surface,
+                     atlantis::rhi::PresentMode preferredPresentMode = atlantis::rhi::PresentMode::Fifo);
   ~VulkanPresentation() override;
 
   VulkanPresentation(const VulkanPresentation&) = delete;
@@ -147,6 +162,7 @@ class VulkanPresentation final : public atlantis::rhi::Presentation {
   VulkanPresentation& operator=(VulkanPresentation&&) = delete;
 
   void notifyResized(atlantis::rhi::Extent2D extent) override;
+  void setPreferredPresentMode(atlantis::rhi::PresentMode mode) override;
   [[nodiscard]] atlantis::Result<std::monostate, atlantis::rhi::PresentationError> recreateIfNeeded() override;
   [[nodiscard]] atlantis::rhi::SwapchainMetadata metadata() const override;
 
@@ -161,6 +177,7 @@ class VulkanPresentation final : public atlantis::rhi::Presentation {
   VkSurfaceKHR surface_;
   VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
   atlantis::rhi::Extent2D trackedExtent_;
+  atlantis::rhi::PresentMode preferredPresentMode_ = atlantis::rhi::PresentMode::Fifo;
   bool recreationNeeded_ = true;
   atlantis::rhi::SwapchainMetadata metadata_;
   std::vector<VkImage> images_;  // populated by recreateIfNeeded()'s Recreate branch; non-owning (swapchain owns them)

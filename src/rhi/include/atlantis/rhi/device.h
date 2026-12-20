@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <span>
 
 #include <atlantis/result.h>
@@ -116,6 +117,11 @@ class Device {
   // an ATLANTIS_CHECK.
   [[nodiscard]] virtual atlantis::Result<std::unique_ptr<ShadowMap>, ShadowMapCreateError> createShadowMap(
       const ShadowMapCreateParams& params) = 0;
+  // Spec 0241 R2 / ADR 0282: opt-in lightweight 2-timestamp frame GPU timer
+  // decoupled from ATLANTIS_PROFILING. Defaults to disabled (zero GPU work).
+  [[nodiscard]] virtual bool supportsFrameGpuTiming() const noexcept { return false; }
+  virtual void setFrameGpuTimingEnabled(bool enabled) noexcept { static_cast<void>(enabled); }
+  [[nodiscard]] virtual std::optional<double> lastCompletedGpuFrameMs() const noexcept { return std::nullopt; }
 };
 
 }  // namespace atlantis::rhi

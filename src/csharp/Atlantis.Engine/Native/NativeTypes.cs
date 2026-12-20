@@ -297,3 +297,31 @@ internal unsafe struct NativeUiBatchSubmission
     public uint* Indices;
     public NativeUiBatchCommand* Batches;
 }
+
+// 80-byte sequential layout matching AtlantisRenderStats in atlantis_runtime_capi.h (Spec 0241 R3).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeRenderStats
+{
+    public uint StructSize;
+    public uint ActivePresentMode;
+    public ulong FrameIndex;
+    public uint ViewportWidth;
+    public uint ViewportHeight;
+    public uint SubmittedDrawItems;
+    public uint MainPassDraws;
+    public uint MainPassCulled;
+    public uint ShadowPassDraws;
+    public uint ShadowPassCulled;
+    public uint UiBatchCount;
+    public uint HudCommandCount;
+    public uint ActiveDirectionalLights;
+    public uint ActivePointLights;
+    public byte GpuTimingSupported;
+    public byte GpuTimingValid;
+    public byte Reserved0;
+    public byte Reserved1;
+    public float CpuFrameMs;
+    public float CpuRecordSubmitMs;
+    public float PresentWaitMs;
+    public float GpuFrameMs;
+}

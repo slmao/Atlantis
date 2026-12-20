@@ -56,10 +56,21 @@ enum class HdrFormat {
   Rgba16Float,  // VK_FORMAT_R16G16B16A16_SFLOAT
 };
 
+// Backend-agnostic swapchain presentation policy (Spec 0241 R1 / ADR 0282).
+// Fifo (VSync) is mandatory on every conformant Vulkan surface and remains the
+// default across all callers. Mailbox and Immediate degrade deterministically
+// when unsupported by a surface.
+enum class PresentMode : std::uint8_t {
+  Fifo,
+  Mailbox,
+  Immediate,
+};
+
 struct SwapchainMetadata {
   unsigned int imageCount = 0;
   Format format = Format::Unknown;
   Extent2D extent;
+  PresentMode presentMode = PresentMode::Fifo;
 };
 
 enum class PresentationError {

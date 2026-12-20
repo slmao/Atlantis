@@ -119,6 +119,21 @@ public static class Program
             {
                 options.EnableValidationLayers = false;
             }
+            else if (arg == "--present-mode" && i + 1 < args.Length)
+            {
+                string modeArg = args[++i];
+                if (string.Equals(modeArg, "fifo", StringComparison.OrdinalIgnoreCase))
+                    options.PresentMode = PresentMode.Fifo;
+                else if (string.Equals(modeArg, "mailbox", StringComparison.OrdinalIgnoreCase))
+                    options.PresentMode = PresentMode.Mailbox;
+                else if (string.Equals(modeArg, "immediate", StringComparison.OrdinalIgnoreCase))
+                    options.PresentMode = PresentMode.Immediate;
+                else
+                {
+                    Console.Error.WriteLine($"Invalid --present-mode '{modeArg}' (expected fifo, mailbox, or immediate).");
+                    return GameHost.ExitInitOrConfigError;
+                }
+            }
             else
             {
                 Console.Error.WriteLine($"Unknown or incomplete option: '{arg}'");

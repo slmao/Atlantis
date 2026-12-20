@@ -563,6 +563,16 @@ TEST_CASE("live Vulkan runtime C ABI v1.3 HUD overlay and WAV audio playback", "
   AtlantisRuntime* rt = nullptr;
   REQUIRE(atlantis_rt_create(&cfg, &rt) == ATLANTIS_RESULT_OK);
 
+  // Spec 0241 R2/R3: before frame 0 renders, stats report frame_index == 0 and capture returns REFUSED.
+  {
+    AtlantisRenderStats preStats{};
+    preStats.struct_size = sizeof(AtlantisRenderStats);
+    REQUIRE(atlantis_rt_get_render_stats(rt, &preStats) == ATLANTIS_RESULT_OK);
+    CHECK(preStats.frame_index == 0u);
+    CHECK(preStats.active_present_mode == ATLANTIS_PRESENT_MODE_FIFO);
+    CHECK(atlantis_rt_capture_frame_png(rt, "pre_frame.png", nullptr, nullptr) == ATLANTIS_RESULT_REFUSED);
+  }
+
   uint32_t vw = 0, vh = 0;
   REQUIRE(atlantis_rt_get_viewport_extent(rt, &vw, &vh) == ATLANTIS_RESULT_OK);
   CHECK(vw > 0u);
@@ -635,6 +645,16 @@ TEST_CASE("live Vulkan runtime C ABI v1.4 catalog scene switch and clean restart
 
   AtlantisRuntime* rt = nullptr;
   REQUIRE(atlantis_rt_create(&cfg, &rt) == ATLANTIS_RESULT_OK);
+
+  // Spec 0241 R2/R3: before frame 0 renders, stats report frame_index == 0 and capture returns REFUSED.
+  {
+    AtlantisRenderStats preStats{};
+    preStats.struct_size = sizeof(AtlantisRenderStats);
+    REQUIRE(atlantis_rt_get_render_stats(rt, &preStats) == ATLANTIS_RESULT_OK);
+    CHECK(preStats.frame_index == 0u);
+    CHECK(preStats.active_present_mode == ATLANTIS_PRESENT_MODE_FIFO);
+    CHECK(atlantis_rt_capture_frame_png(rt, "pre_frame.png", nullptr, nullptr) == ATLANTIS_RESULT_REFUSED);
+  }
 
   AtlantisSceneState st{};
   st.struct_size = sizeof(AtlantisSceneState);
@@ -740,6 +760,16 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
 
   AtlantisRuntime* rt = nullptr;
   REQUIRE(atlantis_rt_create(&cfg, &rt) == ATLANTIS_RESULT_OK);
+
+  // Spec 0241 R2/R3: before frame 0 renders, stats report frame_index == 0 and capture returns REFUSED.
+  {
+    AtlantisRenderStats preStats{};
+    preStats.struct_size = sizeof(AtlantisRenderStats);
+    REQUIRE(atlantis_rt_get_render_stats(rt, &preStats) == ATLANTIS_RESULT_OK);
+    CHECK(preStats.frame_index == 0u);
+    CHECK(preStats.active_present_mode == ATLANTIS_PRESENT_MODE_FIFO);
+    CHECK(atlantis_rt_capture_frame_png(rt, "pre_frame.png", nullptr, nullptr) == ATLANTIS_RESULT_REFUSED);
+  }
 
   // Initial seeded entity has generation >= 1 and active == 1; unknown entity is not alive.
   uint8_t alive = 0u, active = 0u;
@@ -975,6 +1005,59 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
                                            &uiBatch};
   REQUIRE(atlantis_rt_ui_submit_batches(rt, &uiSub) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  // Spec 0241 R1-R3: C ABI v1.10 present mode, frame GPU timing, render stats, and atomic PNG capture.
+  CHECK(atlantis_rt_set_present_mode(rt, 99u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_capture_frame_png(rt, "", nullptr, nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  REQUIRE(atlantis_rt_set_gpu_timing_enabled(rt, 1u) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_set_present_mode(rt, ATLANTIS_PRESENT_MODE_IMMEDIATE) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  AtlantisRenderStats renderStats{};
+  renderStats.struct_size = sizeof(AtlantisRenderStats);
+  REQUIRE(atlantis_rt_get_render_stats(rt, &renderStats) == ATLANTIS_RESULT_OK);
+  CHECK(renderStats.frame_index >= 2u);
+  CHECK(renderStats.viewport_width > 0u);
+  CHECK(renderStats.viewport_height > 0u);
+  CHECK(renderStats.submitted_draw_items > 0u);
+  CHECK(renderStats.main_pass_draws > 0u);
+  CHECK(renderStats.ui_batch_count == 1u);
+  CHECK(renderStats.cpu_frame_ms >= 0.0f);
+  CHECK(renderStats.cpu_record_submit_ms >= 0.0f);
+  CHECK(renderStats.present_wait_ms >= 0.0f);
+  CHECK((renderStats.active_present_mode == ATLANTIS_PRESENT_MODE_IMMEDIATE ||
+         renderStats.active_present_mode == ATLANTIS_PRESENT_MODE_MAILBOX ||
+         renderStats.active_present_mode == ATLANTIS_PRESENT_MODE_FIFO));
+  if (renderStats.gpu_timing_supported != 0u) {
+    CHECK(renderStats.gpu_timing_valid == 1u);
+    CHECK(renderStats.gpu_frame_ms >= 0.0f);
+  }
+
+  const std::filesystem::path capDir =
+      std::filesystem::temp_directory_path() / "atlantis_capi_spec0241_capture";
+  std::error_code capEc;
+  std::filesystem::remove_all(capDir, capEc);
+  const std::filesystem::path capPng = capDir / "sub" / "frame_ui.png";
+  uint32_t capW = 0u, capH = 0u;
+  REQUIRE(atlantis_rt_capture_frame_png(rt, capPng.generic_string().c_str(), &capW, &capH) == ATLANTIS_RESULT_OK);
+  CHECK(capW == renderStats.viewport_width);
+  CHECK(capH == renderStats.viewport_height);
+  {
+    std::ifstream in(capPng, std::ios::binary);
+    REQUIRE(in.good());
+    std::array<unsigned char, 8> sig{};
+    in.read(reinterpret_cast<char*>(sig.data()), static_cast<std::streamsize>(sig.size()));
+    const std::array<unsigned char, 8> kPngSig{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    CHECK(sig == kPngSig);
+  }
+  std::filesystem::remove_all(capDir, capEc);
+
+  REQUIRE(atlantis_rt_set_present_mode(rt, ATLANTIS_PRESENT_MODE_FIFO) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_render_stats(rt, &renderStats) == ATLANTIS_RESULT_OK);
+  CHECK(renderStats.active_present_mode == ATLANTIS_PRESENT_MODE_FIFO);
+
   REQUIRE(atlantis_rt_ui_submit_batches(rt, nullptr) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_ui_release_texture(rt, uiTex) == ATLANTIS_RESULT_OK);
 

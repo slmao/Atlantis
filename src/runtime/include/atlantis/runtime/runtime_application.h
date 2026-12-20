@@ -147,6 +147,30 @@ struct ViewportOverlayShaderPaths {
 
 struct RenderableExtractionInput;  // scene_extraction.h
 
+// Spec 0241 R2 / ADR 0282: plain-data per-frame render telemetry snapshot updated
+// at the end of each presented frame (zero heap allocations on query).
+struct RenderFrameStats {
+  std::uint64_t frameIndex = 0;
+  std::uint32_t viewportWidth = 0;
+  std::uint32_t viewportHeight = 0;
+  atlantis::rhi::PresentMode activePresentMode = atlantis::rhi::PresentMode::Fifo;
+  std::uint32_t submittedDrawItems = 0;
+  std::uint32_t mainPassDraws = 0;
+  std::uint32_t mainPassCulled = 0;
+  std::uint32_t shadowPassDraws = 0;
+  std::uint32_t shadowPassCulled = 0;
+  std::uint32_t uiBatchCount = 0;
+  std::uint32_t hudCommandCount = 0;
+  std::uint32_t activeDirectionalLights = 0;
+  std::uint32_t activePointLights = 0;
+  bool gpuTimingSupported = false;
+  bool gpuTimingValid = false;
+  float cpuFrameMs = 0.0f;
+  float cpuRecordSubmitMs = 0.0f;
+  float presentWaitMs = 0.0f;
+  float gpuFrameMs = 0.0f;
+};
+
 // See Plan 0013 Section D4/D6/D7/D8. The composition object: owns
 // Platform, Device, Presentation, Mesh, camera Buffer, depth Texture,
 // and Material for their whole lifetime, and drives the fixed
@@ -271,6 +295,13 @@ class RuntimeApplication {
   [[nodiscard]] atlantis::Result<atlantis::connection::CapturedImage, atlantis::connection::ControlError>
   captureImage(const std::string& path,
                const std::optional<atlantis::connection::ViewportOverlay>& overlay = std::nullopt);
+
+  // Spec 0241 R1/R2 / ADR 0282: configurable swapchain present mode, opt-in
+  // frame GPU timer, and cached zero-alloc per-frame telemetry. Frame thread only.
+  void setPreferredPresentMode(atlantis::rhi::PresentMode mode);
+  [[nodiscard]] atlantis::rhi::PresentMode activePresentMode() const noexcept;
+  void setFrameGpuTimingEnabled(bool enabled) noexcept;
+  [[nodiscard]] RenderFrameStats lastRenderStats() const noexcept;
   // Frame thread, between frames. Borrows the active catalog and uses only capture-owned render targets.
   [[nodiscard]] connection::DirectionalShadowDiagnosticResult captureDirectionalShadowDiagnostic(
       const connection::DirectionalShadowDiagnosticRequest& request, asset_system::EntityGuid activeCamera,
@@ -632,6 +663,8 @@ class RuntimeApplication {
   };
   std::optional<LookLutUpload> incompleteLookLutUpload_;
   std::unique_ptr<atlantis::rhi::Presentation> presentation_;  // lazy: constructed on first SurfaceCreated
+  atlantis::rhi::PresentMode preferredPresentMode_ = atlantis::rhi::PresentMode::Fifo;
+  RenderFrameStats lastRenderStats_{};
   // Plan 0025/M7: declared before borrowing Materials so reverse destruction
   // releases all Materials first, then environment resources, then Device.
   std::optional<EnvironmentLightingResources> environmentLightingResources_;

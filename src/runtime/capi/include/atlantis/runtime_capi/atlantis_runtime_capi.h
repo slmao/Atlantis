@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 9u
+#define ATLANTIS_CAPI_VERSION_MINOR 10u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -283,6 +283,37 @@ typedef struct AtlantisUiBatchSubmission {
   const AtlantisUiBatchCommand* batches;
 } AtlantisUiBatchSubmission;
 
+/* Present mode, main-view render telemetry, and frame capture C ABI v1.10 types (Spec 0241 / ADR 0282). */
+typedef enum AtlantisPresentMode {
+  ATLANTIS_PRESENT_MODE_FIFO = 0,
+  ATLANTIS_PRESENT_MODE_MAILBOX = 1,
+  ATLANTIS_PRESENT_MODE_IMMEDIATE = 2
+} AtlantisPresentMode;
+
+typedef struct AtlantisRenderStats {
+  uint32_t struct_size;
+  uint32_t active_present_mode;
+  uint64_t frame_index;
+  uint32_t viewport_width;
+  uint32_t viewport_height;
+  uint32_t submitted_draw_items;
+  uint32_t main_pass_draws;
+  uint32_t main_pass_culled;
+  uint32_t shadow_pass_draws;
+  uint32_t shadow_pass_culled;
+  uint32_t ui_batch_count;
+  uint32_t hud_command_count;
+  uint32_t active_directional_lights;
+  uint32_t active_point_lights;
+  uint8_t gpu_timing_supported;
+  uint8_t gpu_timing_valid;
+  uint8_t reserved[2];
+  float cpu_frame_ms;
+  float cpu_record_submit_ms;
+  float present_wait_ms;
+  float gpu_frame_ms;
+} AtlantisRenderStats;
+
 typedef struct AtlantisRuntimeConfig {
   uint32_t struct_size;
   const char* application_name;
@@ -411,6 +442,13 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_get_safe_area_insets(const AtlantisRuntime
                                                            AtlantisSafeAreaInsets* out_insets);
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_safe_area_insets_override(AtlantisRuntime* rt, uint8_t enabled,
                                                                     const AtlantisSafeAreaInsets* insets);
+
+/* Present mode, main-view render telemetry, and PNG frame capture C ABI v1.10 hooks (Spec 0241 R3). */
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_present_mode(AtlantisRuntime* rt, uint32_t present_mode);
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_gpu_timing_enabled(AtlantisRuntime* rt, uint8_t enabled);
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_render_stats(const AtlantisRuntime* rt, AtlantisRenderStats* out_stats);
+ATLANTIS_CAPI_API int32_t atlantis_rt_capture_frame_png(AtlantisRuntime* rt, const char* path_utf8,
+                                                        uint32_t* out_width, uint32_t* out_height);
 
 #ifdef __cplusplus
 }

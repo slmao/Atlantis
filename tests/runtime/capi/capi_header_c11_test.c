@@ -28,6 +28,10 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (sizeof(AtlantisUiVertex) != 32u) return 52;
   if (sizeof(AtlantisUiBatchCommand) != 32u) return 53;
   if (offsetof(AtlantisUiBatchSubmission, struct_size) != 0u) return 54;
+  if (offsetof(AtlantisRenderStats, struct_size) != 0u) return 60;
+  if (sizeof(AtlantisRenderStats) != 80u) return 61;
+  if (offsetof(AtlantisRenderStats, frame_index) != 8u) return 62;
+  if (offsetof(AtlantisRenderStats, gpu_frame_ms) != 76u) return 63;
   /* Reference v1.1-v1.8 function pointers for C11 linkage verification. */
   if (&atlantis_rt_get_entity_transforms == NULL) return 7;
   if (&atlantis_rt_set_entity_transforms == NULL) return 8;
@@ -66,5 +70,9 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (&atlantis_rt_ui_submit_batches == NULL) return 57;
   if (&atlantis_rt_get_safe_area_insets == NULL) return 58;
   if (&atlantis_rt_set_safe_area_insets_override == NULL) return 59;
+  if (&atlantis_rt_set_present_mode == NULL) return 64;
+  if (&atlantis_rt_set_gpu_timing_enabled == NULL) return 65;
+  if (&atlantis_rt_get_render_stats == NULL) return 66;
+  if (&atlantis_rt_capture_frame_png == NULL) return 67;
   return 0;
 }

@@ -1865,4 +1865,111 @@ int32_t atlantis_rt_set_safe_area_insets_override(AtlantisRuntime* rt, uint8_t e
   return ATLANTIS_RESULT_OK;
 }
 
+int32_t atlantis_rt_set_present_mode(AtlantisRuntime* rt, uint32_t present_mode) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    atlantis::rhi::PresentMode mode = atlantis::rhi::PresentMode::Fifo;
+    switch (present_mode) {
+      case ATLANTIS_PRESENT_MODE_FIFO: mode = atlantis::rhi::PresentMode::Fifo; break;
+      case ATLANTIS_PRESENT_MODE_MAILBOX: mode = atlantis::rhi::PresentMode::Mailbox; break;
+      case ATLANTIS_PRESENT_MODE_IMMEDIATE: mode = atlantis::rhi::PresentMode::Immediate; break;
+      default:
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid AtlantisPresentMode value");
+    }
+    rt->app->setPreferredPresentMode(mode);
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_present_mode");
+  }
+}
+
+int32_t atlantis_rt_set_gpu_timing_enabled(AtlantisRuntime* rt, uint8_t enabled) {
+  clearLastError();
+  if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+  rt->app->setFrameGpuTimingEnabled(enabled != 0u);
+  return ATLANTIS_RESULT_OK;
+}
+
+int32_t atlantis_rt_get_render_stats(const AtlantisRuntime* rt, AtlantisRenderStats* out_stats) {
+  clearLastError();
+  if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+  static_assert(sizeof(AtlantisRenderStats) == 80u);
+  if (out_stats == nullptr || out_stats->struct_size != sizeof(AtlantisRenderStats)) {
+    return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_stats is null or struct_size mismatch");
+  }
+  const atlantis::runtime::RenderFrameStats stats = rt->app->lastRenderStats();
+  uint32_t mode = ATLANTIS_PRESENT_MODE_FIFO;
+  switch (stats.activePresentMode) {
+    case atlantis::rhi::PresentMode::Mailbox: mode = ATLANTIS_PRESENT_MODE_MAILBOX; break;
+    case atlantis::rhi::PresentMode::Immediate: mode = ATLANTIS_PRESENT_MODE_IMMEDIATE; break;
+    case atlantis::rhi::PresentMode::Fifo:
+    default: mode = ATLANTIS_PRESENT_MODE_FIFO; break;
+  }
+  out_stats->active_present_mode = mode;
+  out_stats->frame_index = stats.frameIndex;
+  out_stats->viewport_width = stats.viewportWidth;
+  out_stats->viewport_height = stats.viewportHeight;
+  out_stats->submitted_draw_items = stats.submittedDrawItems;
+  out_stats->main_pass_draws = stats.mainPassDraws;
+  out_stats->main_pass_culled = stats.mainPassCulled;
+  out_stats->shadow_pass_draws = stats.shadowPassDraws;
+  out_stats->shadow_pass_culled = stats.shadowPassCulled;
+  out_stats->ui_batch_count = stats.uiBatchCount;
+  out_stats->hud_command_count = stats.hudCommandCount;
+  out_stats->active_directional_lights = stats.activeDirectionalLights;
+  out_stats->active_point_lights = stats.activePointLights;
+  out_stats->gpu_timing_supported = stats.gpuTimingSupported ? 1u : 0u;
+  out_stats->gpu_timing_valid = stats.gpuTimingValid ? 1u : 0u;
+  out_stats->reserved[0] = 0u;
+  out_stats->reserved[1] = 0u;
+  out_stats->cpu_frame_ms = stats.cpuFrameMs;
+  out_stats->cpu_record_submit_ms = stats.cpuRecordSubmitMs;
+  out_stats->present_wait_ms = stats.presentWaitMs;
+  out_stats->gpu_frame_ms = stats.gpuFrameMs;
+  return ATLANTIS_RESULT_OK;
+}
+
+int32_t atlantis_rt_capture_frame_png(AtlantisRuntime* rt, const char* path_utf8,
+                                      uint32_t* out_width, uint32_t* out_height) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (!isNonEmpty(path_utf8)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "path_utf8 is null or empty");
+    }
+    const std::string_view pathView(path_utf8);
+    if (pathView.size() > 2048u) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "path_utf8 exceeds 2048 bytes");
+    }
+    const std::filesystem::path target = utf8Path(pathView);
+    if (target.empty() || target.filename().empty()) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "path_utf8 must specify a file name");
+    }
+    if (target.has_parent_path()) {
+      std::error_code ec;
+      std::filesystem::create_directories(target.parent_path(), ec);
+      if (ec) {
+        return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "failed to create capture directory: " + ec.message());
+      }
+    }
+    const auto captured = rt->app->captureImage(std::string(pathView));
+    if (captured.isErr()) {
+      if (captured.error() == atlantis::connection::ControlError::NotRendering) {
+        return failWith(ATLANTIS_RESULT_REFUSED, "cannot capture frame before rendering has started");
+      }
+      return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "frame capture failed");
+    }
+    if (out_width != nullptr) *out_width = captured.value().width;
+    if (out_height != nullptr) *out_height = captured.value().height;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_capture_frame_png");
+  }
+}
+
 }  // extern "C"

@@ -28,6 +28,8 @@ class VulkanShadowMap;
 struct GpuProfilingResources {
   const GpuTimingPool* timing = nullptr;
   TracyGpuContext* tracy = nullptr;
+  // Spec 0241 R2 / ADR 0282: optional 2-query frame timestamp pool (null when disabled).
+  VkQueryPool frameTimestampPool = VK_NULL_HANDLE;
 };
 
 // Owns its VkCommandBuffer's allocation from device/commandPool (frees it
@@ -156,10 +158,13 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   // profiling build, a GPU timestamp pair (Plan 0059 M6).
   void beginRegion(std::string_view name) override;
   void endRegion() override;
+  void beginFrameTiming() override;
+  void endFrameTiming() override;
   void setDebugName(std::string_view name) override;
 
   // Spec 0059 M6: the regions this list timed, handed to the Device at submit().
   [[nodiscard]] PendingGpuFrame takeGpuRegions() noexcept { return gpuRegions_.take(); }
+  [[nodiscard]] bool hasCompletedFrameTiming() const noexcept { return frameTimingBegun_ && frameTimingEnded_; }
 
   // Exists solely for VulkanDevice::submit() (vkEndCommandBuffer,
   // vkQueueSubmit) -- never reached from RHI's public surface.
@@ -185,6 +190,8 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   GpuRegionRecorder gpuRegions_;
   bool threeColorRendering_ = false;
   bool renderingActive_ = false;  // between beginRendering() and endRendering()
+  bool frameTimingBegun_ = false;
+  bool frameTimingEnded_ = false;
 
   // Set by bindPipeline(), read by bindUniformBuffer()/pushConstant() --
   // the currently-bound Pipeline's own VkPipelineLayout/VkDescriptorSet

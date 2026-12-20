@@ -27,10 +27,26 @@ public readonly record struct FrameTimingSummary(
     public int GcGen0 { get; init; }
     public int GcGen1 { get; init; }
     public int GcGen2 { get; init; }
+    // Additive Spec 0241 R4 render telemetry & present-mode fields (JSON null when GPU timing had 0 valid samples).
+    public string PresentMode { get; init; } = "fifo";
+    public double? GpuFrameMeanMs { get; init; }
+    public double? GpuFrameP50Ms { get; init; }
+    public double? GpuFrameP95Ms { get; init; }
+    public double CpuRecordSubmitMeanMs { get; init; }
+    public double PresentWaitMeanMs { get; init; }
+    public uint LastMainPassDraws { get; init; }
+    public uint LastMainPassCulled { get; init; }
+    public uint LastShadowPassDraws { get; init; }
+    public uint LastSubmittedDrawItems { get; init; }
+    public uint LastUiBatchCount { get; init; }
+    public uint PeakMainPassDraws { get; init; }
+    public uint PeakSubmittedDrawItems { get; init; }
 
     public string ToJson()
     {
         static string F(double v) => v.ToString("F4", CultureInfo.InvariantCulture);
+        static string Fn(double? v) => v.HasValue ? F(v.Value) : "null";
+        string mode = string.IsNullOrEmpty(PresentMode) ? "fifo" : PresentMode;
         return $"{{\"schema\":\"{SchemaId}\",\"frames\":{Frames},\"fixedTicks\":{FixedTicks}," +
                $"\"managedTickMs\":{F(ManagedTickMs)},\"managedUpdateMs\":{F(ManagedUpdateMs)}," +
                $"\"boundaryMs\":{F(BoundaryMs)},\"boundaryCrossings\":{BoundaryCrossings}," +
@@ -38,7 +54,14 @@ public readonly record struct FrameTimingSummary(
                $"\"startupMs\":{F(StartupMs)},\"frameP50Ms\":{F(FrameP50Ms)}," +
                $"\"frameP95Ms\":{F(FrameP95Ms)},\"frameP99Ms\":{F(FrameP99Ms)}," +
                $"\"frameMaxMs\":{F(FrameMaxMs)},\"peakWorkingSetBytes\":{PeakWorkingSetBytes}," +
-               $"\"gcGen0Collections\":{GcGen0},\"gcGen1Collections\":{GcGen1},\"gcGen2Collections\":{GcGen2}}}\n";
+               $"\"gcGen0Collections\":{GcGen0},\"gcGen1Collections\":{GcGen1},\"gcGen2Collections\":{GcGen2}," +
+               $"\"presentMode\":\"{mode}\",\"gpuFrameMeanMs\":{Fn(GpuFrameMeanMs)}," +
+               $"\"gpuFrameP50Ms\":{Fn(GpuFrameP50Ms)},\"gpuFrameP95Ms\":{Fn(GpuFrameP95Ms)}," +
+               $"\"cpuRecordSubmitMeanMs\":{F(CpuRecordSubmitMeanMs)},\"presentWaitMeanMs\":{F(PresentWaitMeanMs)}," +
+               $"\"lastMainPassDraws\":{LastMainPassDraws},\"lastMainPassCulled\":{LastMainPassCulled}," +
+               $"\"lastShadowPassDraws\":{LastShadowPassDraws},\"lastSubmittedDrawItems\":{LastSubmittedDrawItems}," +
+               $"\"lastUiBatchCount\":{LastUiBatchCount},\"peakMainPassDraws\":{PeakMainPassDraws}," +
+               $"\"peakSubmittedDrawItems\":{PeakSubmittedDrawItems}}}\n";
     }
 
     public void Save(string path)

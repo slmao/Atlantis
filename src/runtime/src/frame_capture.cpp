@@ -41,6 +41,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -149,8 +150,32 @@ bool writePng(const std::string& path, std::uint32_t width, std::uint32_t height
     for (std::size_t i = 0; i + 3 < rgba.size(); i += 4) std::swap(rgba[i], rgba[i + 2]);
   }
   for (std::size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 0xFF;  // the swapchain's alpha is not meaningful
-  return stbi_write_png(path.c_str(), static_cast<int>(width), static_cast<int>(height), 4, rgba.data(),
-                        static_cast<int>(width) * 4) != 0;
+  const std::size_t cap = std::max<std::size_t>(rgba.size() * 2 + 65536, 4 * 1024 * 1024);
+  const auto encoded = encodeCapturePng(width, height, rgba, cap);
+  if (!encoded) return false;
+  const std::filesystem::path target(std::u8string(path.begin(), path.end()));
+  std::error_code ec;
+  const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+  std::filesystem::path tmp = target;
+  tmp += ".tmp." + std::to_string(nonce);
+  {
+    std::ofstream stream(tmp, std::ios::binary | std::ios::trunc);
+    if (!stream) return false;
+    stream.write(reinterpret_cast<const char*>(encoded->data()), static_cast<std::streamsize>(encoded->size()));
+    stream.flush();
+    if (!stream) {
+      stream.close();
+      std::filesystem::remove(tmp, ec);
+      return false;
+    }
+  }
+  std::filesystem::rename(tmp, target, ec);
+  if (ec) {
+    std::error_code rmEc;
+    std::filesystem::remove(tmp, rmEc);
+    return false;
+  }
+  return true;
 }
 
 std::optional<std::vector<std::uint8_t>> encodeCapturePng(
@@ -1121,7 +1146,12 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       });
     }
 #ifdef ATLANTIS_DEFERRED_FRAME
-    const auto finalState = screenshotOverlay ? rhi::ResourceState::ColorAttachmentOutput : rhi::ResourceState::TransferSource;
+    const bool drawUi =
+        sceneScreenshot && uiRenderHost_.hasBatches() && uiRenderHost_.prepareForFormat(*device_, *lastSeenFormat_);
+    const bool drawHud =
+        sceneScreenshot && hudHost_.hasCommands() && hudHost_.prepareForFormat(*device_, *lastSeenFormat_);
+    const auto finalState =
+        (screenshotOverlay || drawUi || drawHud) ? rhi::ResourceState::ColorAttachmentOutput : rhi::ResourceState::TransferSource;
     const auto sceneEnd =
 #else
     const auto finalState = rhi::ResourceState::TransferSource;
@@ -1172,20 +1202,57 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
           renderPipeline_->fullscreenTriangleIndexBuffer(), *scratch->overlayMaskTarget, *selectionMaskSampler_,
           renderer::SceneRenderPipeline::isSrgbFormat(scratch->target->format())};
       static_cast<void>(renderPipeline_->renderer().drawViewportOverlay(*commands.value(), *scratch->target, captureDepth,
-          sceneEnd, rhi::ResourceState::TransferSource, {camera.view, camera.projection}, *screenshotOverlay, resources));
+          sceneEnd, (drawUi || drawHud) ? rhi::ResourceState::ColorAttachmentOutput : rhi::ResourceState::TransferSource,
+          {camera.view, camera.projection}, *screenshotOverlay, resources));
     }
+    if (drawUi || drawHud) {
+      const auto submitted = device_->submit(std::move(commands.value()), *scratch->target);
+      if (submitted.isErr()) {
+        if (submitted.error() == rhi::SubmitError::DeviceLost) lifecycle_.markFailed();
+        return E::CaptureFailed;
+      }
+      if (device_->waitIdle().isErr()) {
+        incompleteRenderLook_ = std::move(scratch);
+        lifecycle_.markFailed();
+        return E::CaptureFailed;
+      }
+      auto overlayCmd = device_->createCommandList();
+      if (overlayCmd.isErr()) return E::CaptureFailed;
+      if (drawUi) {
+        uiRenderHost_.drawInto(renderPipeline_->renderer(), *device_, *overlayCmd.value(), *scratch->target,
+                               rhi::ResourceState::ColorAttachmentOutput,
+                               drawHud ? rhi::ResourceState::ColorAttachmentOutput : rhi::ResourceState::TransferSource);
+      }
+      if (drawHud) {
+        hudHost_.drawInto(renderPipeline_->renderer(), *device_, *overlayCmd.value(), *scratch->target,
+                          rhi::ResourceState::ColorAttachmentOutput, rhi::ResourceState::TransferSource);
+      }
+      if (!recordLookReadback(*overlayCmd.value(), *scratch->target, *scratch->readback)) return E::CaptureFailed;
+      const auto overlaySubmitted = device_->submit(std::move(overlayCmd.value()), *scratch->target);
+      if (overlaySubmitted.isErr()) {
+        if (overlaySubmitted.error() == rhi::SubmitError::DeviceLost) lifecycle_.markFailed();
+        return E::CaptureFailed;
+      }
+      if (device_->waitIdle().isErr()) {
+        incompleteRenderLook_ = std::move(scratch);
+        lifecycle_.markFailed();
+        return E::CaptureFailed;
+      }
+    } else
 #endif
-    if (!recordLookReadback(*commands.value(), *scratch->target, *scratch->readback))
-      return E::CaptureFailed;
-    const auto submitted = device_->submit(std::move(commands.value()), *scratch->target);
-    if (submitted.isErr()) {
-      if (submitted.error() == rhi::SubmitError::DeviceLost) lifecycle_.markFailed();
-      return E::CaptureFailed;
-    }
-    if (device_->waitIdle().isErr()) {
-      incompleteRenderLook_ = std::move(scratch);
-      lifecycle_.markFailed();
-      return E::CaptureFailed;
+    {
+      if (!recordLookReadback(*commands.value(), *scratch->target, *scratch->readback))
+        return E::CaptureFailed;
+      const auto submitted = device_->submit(std::move(commands.value()), *scratch->target);
+      if (submitted.isErr()) {
+        if (submitted.error() == rhi::SubmitError::DeviceLost) lifecycle_.markFailed();
+        return E::CaptureFailed;
+      }
+      if (device_->waitIdle().isErr()) {
+        incompleteRenderLook_ = std::move(scratch);
+        lifecycle_.markFailed();
+        return E::CaptureFailed;
+      }
     }
     const auto* pixels = static_cast<const std::uint8_t*>(scratch->readback->mappedData());
     std::vector<std::uint8_t> rgba(pixels, pixels + bytes);
@@ -1917,10 +1984,27 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     if (captureNormalFrames(extent, camera.value(), std::span(&variant, 1), std::span(&png, 1), config, {}, true,
                             overlayList ? &*overlayList : nullptr))
       return ResultT::Err(connection::ControlError::CaptureFailed);
-    std::ofstream stream(std::filesystem::path(path), std::ios::binary);
-    stream.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
-    stream.close();
-    if (!stream) return ResultT::Err(connection::ControlError::CaptureFailed);
+    const std::filesystem::path targetPath(std::u8string(path.begin(), path.end()));
+    std::error_code ec;
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    std::filesystem::path tmpPath = targetPath;
+    tmpPath += ".tmp." + std::to_string(nonce);
+    {
+      std::ofstream stream(tmpPath, std::ios::binary | std::ios::trunc);
+      stream.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+      stream.flush();
+      if (!stream) {
+        stream.close();
+        std::filesystem::remove(tmpPath, ec);
+        return ResultT::Err(connection::ControlError::CaptureFailed);
+      }
+    }
+    std::filesystem::rename(tmpPath, targetPath, ec);
+    if (ec) {
+      std::error_code rmEc;
+      std::filesystem::remove(tmpPath, rmEc);
+      return ResultT::Err(connection::ControlError::CaptureFailed);
+    }
     return ResultT::Ok(connection::CapturedImage{path, extent.width, extent.height});
   }
 #endif

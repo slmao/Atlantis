@@ -62,6 +62,7 @@ TEST_CASE("SwapchainMetadata defaults to the pre-recreation state", "[rhi][swapc
   REQUIRE(metadata.imageCount == 0);
   REQUIRE(metadata.format == Format::Unknown);
   REQUIRE(metadata.extent.isZero());
+  REQUIRE(metadata.presentMode == atlantis::rhi::PresentMode::Fifo);
 }
 
 TEST_CASE("SwapchainMetadata stores and returns image count, format, and extent", "[rhi][swapchain_metadata]") {

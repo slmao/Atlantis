@@ -113,6 +113,11 @@ public static class GameHost
             err.WriteLine($"[Atlantis.GameHost] {createError}");
             return ExitInitOrConfigError;
         }
+        if (options.PresentMode != PresentMode.Fifo)
+        {
+            bridge.SetPresentMode(options.PresentMode);
+        }
+        bridge.SetGpuTimingEnabled(options.EnableGpuTiming);
 
         if (replayReader is not null && replayReader.SceneGuid != options.SceneGuid)
         {
@@ -144,7 +149,8 @@ public static class GameHost
         PlaytestTrace? activeTrace = !string.IsNullOrWhiteSpace(options.PlaytestTracePath) || options.FailOnAssertionFailure
             ? new PlaytestTrace() : null;
         IPlaytestTrace traceView = activeTrace is not null ? activeTrace : EmptyPlaytestTrace.Instance;
-        var context = new LiveGameContext(bridge, world, commands, animations, hud, ui, audio, scenes, saves, input, actions, components, events, assets, traceView, loop);
+        var diagnostics = new LiveRenderDiagnostics(bridge, options.PresentMode);
+        var context = new LiveGameContext(bridge, world, commands, animations, hud, ui, audio, scenes, saves, input, actions, components, events, assets, traceView, diagnostics, loop);
         InputReplayWriter? replayWriter = hasRecord ? new InputReplayWriter(options.SceneGuid, loop.FixedDeltaTime) : null;
 
         int exitCode = ExitOk;
@@ -159,6 +165,15 @@ public static class GameHost
         int gc1Delta = 0;
         int gc2Delta = 0;
         var frameHistogram = new FrameTimeHistogram();
+        var gpuHistogram = new FrameTimeHistogram();
+        double gpuFrameSumMs = 0.0;
+        ulong gpuFrameSamples = 0;
+        double cpuRecordSubmitSumMs = 0.0;
+        double presentWaitSumMs = 0.0;
+        ulong renderStatsSamples = 0;
+        RenderFrameStats lastRenderStats = RenderFrameStats.Empty;
+        uint peakMainPassDraws = 0;
+        uint peakSubmittedDrawItems = 0;
         double preLoopProcessAgeMs = 0.0;
         try
         {
@@ -358,6 +373,24 @@ public static class GameHost
                 {
                     hud.FlushIfDirty();
                     nativeFrameTicks += bridge.RunFrameTimed();
+                    RenderFrameStats frameStats = bridge.GetRenderStats();
+                    diagnostics.UpdateCachedStats(in frameStats);
+                    if (frameStats.FrameIndex > lastRenderStats.FrameIndex)
+                    {
+                        renderStatsSamples++;
+                        cpuRecordSubmitSumMs += frameStats.CpuRecordSubmitMs;
+                        presentWaitSumMs += frameStats.PresentWaitMs;
+                        if (frameStats.MainPassDraws > peakMainPassDraws) peakMainPassDraws = frameStats.MainPassDraws;
+                        if (frameStats.SubmittedDrawItems > peakSubmittedDrawItems) peakSubmittedDrawItems = frameStats.SubmittedDrawItems;
+                        if (frameStats.GpuTimingValid && frameStats.GpuFrameMs.HasValue)
+                        {
+                            double gpuMs = frameStats.GpuFrameMs.Value;
+                            gpuHistogram.Record(gpuMs);
+                            gpuFrameSumMs += gpuMs;
+                            gpuFrameSamples++;
+                        }
+                        lastRenderStats = frameStats;
+                    }
                     if (framesRun == 0)
                     {
                         (uint vw, uint vh) = bridge.GetViewportExtent();
@@ -396,6 +429,12 @@ public static class GameHost
                 peakWorkingSetBytes = proc.PeakWorkingSet64;
             }
             catch { }
+            string activeModeLabel = lastRenderStats.ActivePresentMode switch
+            {
+                PresentMode.Mailbox => "mailbox",
+                PresentMode.Immediate => "immediate",
+                _ => "fifo",
+            };
             timing = new FrameTimingSummary(
                 Frames: framesRun,
                 FixedTicks: loop.TickCount,
@@ -415,6 +454,19 @@ public static class GameHost
                 GcGen0 = gc0Delta,
                 GcGen1 = gc1Delta,
                 GcGen2 = gc2Delta,
+                PresentMode = activeModeLabel,
+                GpuFrameMeanMs = gpuFrameSamples > 0 ? gpuFrameSumMs / gpuFrameSamples : null,
+                GpuFrameP50Ms = gpuFrameSamples > 0 ? gpuHistogram.Percentile(0.50) : null,
+                GpuFrameP95Ms = gpuFrameSamples > 0 ? gpuHistogram.Percentile(0.95) : null,
+                CpuRecordSubmitMeanMs = renderStatsSamples > 0 ? cpuRecordSubmitSumMs / renderStatsSamples : 0.0,
+                PresentWaitMeanMs = renderStatsSamples > 0 ? presentWaitSumMs / renderStatsSamples : 0.0,
+                LastMainPassDraws = lastRenderStats.MainPassDraws,
+                LastMainPassCulled = lastRenderStats.MainPassCulled,
+                LastShadowPassDraws = lastRenderStats.ShadowPassDraws,
+                LastSubmittedDrawItems = lastRenderStats.SubmittedDrawItems,
+                LastUiBatchCount = lastRenderStats.UiBatchCount,
+                PeakMainPassDraws = peakMainPassDraws,
+                PeakSubmittedDrawItems = peakSubmittedDrawItems,
             };
 
             if (started && !inShutdown)
@@ -973,7 +1025,7 @@ public static class GameHost
         private readonly NativeRuntimeBridge _bridge;
         private readonly FixedStepLoop _loop;
 
-        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IUiView ui, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader assets, IPlaytestTrace trace, FixedStepLoop loop)
+        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IUiView ui, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader assets, IPlaytestTrace trace, IRenderDiagnostics diagnostics, FixedStepLoop loop)
         {
             _bridge = bridge;
             World = world;
@@ -990,6 +1042,7 @@ public static class GameHost
             Events = events;
             Assets = assets;
             Trace = trace;
+            Diagnostics = diagnostics;
             _loop = loop;
         }
 
@@ -1008,6 +1061,7 @@ public static class GameHost
         public IEventBus Events { get; }
         public IAssetLoader Assets { get; }
         public IPlaytestTrace Trace { get; }
+        public IRenderDiagnostics Diagnostics { get; }
         internal void SyncTraceClock() { if (Trace is PlaytestTrace pt) pt.SetClock(_loop.TickCount, _loop.ElapsedFixedTime); }
         public ulong TickCount => _loop.TickCount;
         public double ElapsedFixedTime => _loop.ElapsedFixedTime;
@@ -1040,5 +1094,35 @@ public static class GameHost
         public void Submit(Atlantis.Ui.Core.Runtime.UiBatchFrame frame) => _bridge.SubmitUiBatches(frame);
         public void Clear() => _bridge.SubmitUiBatches(null);
         public void SetSafeAreaOverride(Atlantis.Ui.Core.Layout.SafeAreaInsets? insets) => _bridge.SetSafeAreaInsetsOverride(insets);
+    }
+
+    private sealed class LiveRenderDiagnostics : IRenderDiagnostics
+    {
+        private readonly NativeRuntimeBridge _bridge;
+        private RenderFrameStats _lastStats = RenderFrameStats.Empty;
+        private PresentMode _preferredMode;
+
+        public LiveRenderDiagnostics(NativeRuntimeBridge bridge, PresentMode initialMode)
+        {
+            _bridge = bridge;
+            _preferredMode = initialMode;
+        }
+
+        public RenderFrameStats LastFrameStats => _lastStats;
+        public PresentMode PreferredPresentMode => _preferredMode;
+
+        internal void UpdateCachedStats(in RenderFrameStats stats) => _lastStats = stats;
+
+        public void SetPresentMode(PresentMode mode)
+        {
+            _preferredMode = mode;
+            _bridge.SetPresentMode(mode);
+        }
+
+        public bool CaptureFramePng(string outputPath, out uint width, out uint height)
+        {
+            _bridge.ApplyWorldCommands();
+            return _bridge.TryCaptureFramePng(outputPath, out width, out height);
+        }
     }
 }

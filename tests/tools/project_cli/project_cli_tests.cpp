@@ -99,7 +99,8 @@ TEST_CASE("CLI argument parsing matrix and error cases", "[project_cli]") {
                     "--timing-json", "out/timing.json", "--profile-json", "out/profile.json",
                     "--trace-json", "out/trace.json", "--fail-on-assertion",
                     "--iteration-timing-json", "out/iter_run.json",
-                    "--save-dir", "out/saves", "--no-validation", "--skip-build", "--force-cook"});
+                    "--save-dir", "out/saves", "--no-validation", "--present-mode", "Immediate",
+                    "--skip-build", "--force-cook"});
   REQUIRE(run.isOk());
   CHECK(run.value().maxFrames == 12);
   CHECK(run.value().remotePort == std::uint16_t{0});
@@ -111,8 +112,14 @@ TEST_CASE("CLI argument parsing matrix and error cases", "[project_cli]") {
   CHECK(run.value().iterationTimingJsonPath == fs::path("out/iter_run.json"));
   CHECK(run.value().saveDir == fs::path("out/saves"));
   CHECK(run.value().noValidation);
+  CHECK(run.value().presentMode == std::optional<std::string>("immediate"));
   CHECK(run.value().skipBuild);
   CHECK(run.value().forceCook);
+  auto testPm = parse({"test", "--present-mode", "MAILBOX"});
+  REQUIRE(testPm.isOk());
+  CHECK(testPm.value().presentMode == std::optional<std::string>("mailbox"));
+  CHECK(parse({"run", "--present-mode", "vsync"}).isErr());
+  CHECK(parse({"build", "--present-mode", "immediate"}).isErr());
   CHECK(parse({"run", "--max-frames", "-1"}).isErr());
   CHECK(parse({"run", "--replay", "a.jsonl", "--record-replay", "b.jsonl"}).isErr());
   CHECK(parse({"build", "--save-dir", "out/saves"}).isErr());

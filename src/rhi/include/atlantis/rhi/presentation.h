@@ -31,6 +31,10 @@ class Presentation {
   // Vulkan call.
   virtual void notifyResized(Extent2D extent) = 0;
 
+  // Updates the preferred swapchain present mode and marks recreation needed
+  // on change (Spec 0241 R1 / ADR 0282). Makes no Vulkan call.
+  virtual void setPreferredPresentMode(PresentMode mode) { static_cast<void>(mode); }
+
   // The only operation that ever creates, recreates, or destroys the
   // backing VkSwapchainKHR. See ADR-0016 for the exact 4-step contract.
   // Issues zero Vulkan swapchain calls whenever the tracked extent is

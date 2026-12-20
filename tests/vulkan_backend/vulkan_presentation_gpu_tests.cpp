@@ -390,6 +390,61 @@ TEST_CASE(
     // cycle.
   }
 
+  // --- Spec 0241 R1/R2: PresentMode runtime switch + opt-in 2-timestamp frame GPU timer ---
+  {
+    using atlantis::rhi::PresentMode;
+    auto presentationResult = createPresentation(*device, windowHandle, PresentMode::Immediate);
+    REQUIRE(presentationResult.isOk());
+    std::unique_ptr<Presentation> presentation = std::move(presentationResult.value());
+
+    const Extent2D fbExtent = resizeWindowAndReadFramebufferExtent(hwnd, 480, 320);
+    presentation->notifyResized(fbExtent);
+    REQUIRE(presentation->recreateIfNeeded().isOk());
+    const PresentMode initialNegotiated = presentation->metadata().presentMode;
+    CHECK((initialNegotiated == PresentMode::Immediate || initialNegotiated == PresentMode::Mailbox ||
+           initialNegotiated == PresentMode::Fifo));
+
+    // Switch at runtime to Mailbox, then back to Fifo, exercising deferred recreation & VVL cleanliness.
+    presentation->setPreferredPresentMode(PresentMode::Mailbox);
+    REQUIRE(presentation->recreateIfNeeded().isOk());
+    CHECK((presentation->metadata().presentMode == PresentMode::Mailbox ||
+           presentation->metadata().presentMode == PresentMode::Fifo));
+
+    presentation->setPreferredPresentMode(PresentMode::Fifo);
+    REQUIRE(presentation->recreateIfNeeded().isOk());
+    CHECK(presentation->metadata().presentMode == PresentMode::Fifo);
+
+    // Default frame GPU timer is off; enabling collects a valid finite sample across presented frames.
+    CHECK_FALSE(device->lastCompletedGpuFrameMs().has_value());
+    device->setFrameGpuTimingEnabled(true);
+    for (int f = 0; f < 3; ++f) {
+      auto targetRes = presentation->acquireNextTarget();
+      REQUIRE(targetRes.isOk());
+      REQUIRE(targetRes.value() != nullptr);
+      auto cmdRes = device->createCommandList();
+      REQUIRE(cmdRes.isOk());
+      auto& cmd = *cmdRes.value();
+      cmd.beginFrameTiming();
+      cmd.transitionResource(*targetRes.value(), atlantis::rhi::ResourceState::Undefined,
+                             atlantis::rhi::ResourceState::ColorAttachmentWrite);
+      cmd.clearColor(*targetRes.value(), atlantis::rhi::ClearColorValue{0.1f, 0.2f, 0.3f, 1.0f});
+      cmd.transitionResource(*targetRes.value(), atlantis::rhi::ResourceState::ColorAttachmentWrite,
+                             atlantis::rhi::ResourceState::PresentSource);
+      cmd.endFrameTiming();
+      auto submitRes = device->submit(std::move(cmdRes.value()), *targetRes.value());
+      REQUIRE(submitRes.isOk());
+      auto presentRes = presentation->present(std::move(targetRes.value()), std::move(submitRes.value()));
+      REQUIRE(presentRes.isOk());
+    }
+    REQUIRE(device->waitIdle().isOk());
+    if (device->supportsFrameGpuTiming()) {
+      REQUIRE(device->lastCompletedGpuFrameMs().has_value());
+      CHECK(*device->lastCompletedGpuFrameMs() >= 0.0);
+    }
+    device->setFrameGpuTimingEnabled(false);
+    CHECK_FALSE(device->lastCompletedGpuFrameMs().has_value());
+  }
+
   // Device destroyed explicitly, before Platform shutdown -- Presentation
   // must outlive nothing here (all four already destroyed above), and
   // Device must outlive every Presentation built from it (already true:

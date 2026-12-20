@@ -93,6 +93,23 @@ void VulkanCommandList::endRegion() {
 #endif
 }
 
+void VulkanCommandList::beginFrameTiming() {
+  if (profiling_.frameTimestampPool == VK_NULL_HANDLE || isolated() || renderingActive_ || frameTimingBegun_) {
+    return;
+  }
+  vkCmdResetQueryPool(commandBuffer_, profiling_.frameTimestampPool, 0, 2);
+  vkCmdWriteTimestamp(commandBuffer_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, profiling_.frameTimestampPool, 0);
+  frameTimingBegun_ = true;
+}
+
+void VulkanCommandList::endFrameTiming() {
+  if (!frameTimingBegun_ || frameTimingEnded_ || profiling_.frameTimestampPool == VK_NULL_HANDLE || renderingActive_) {
+    return;
+  }
+  vkCmdWriteTimestamp(commandBuffer_, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, profiling_.frameTimestampPool, 1);
+  frameTimingEnded_ = true;
+}
+
 void VulkanCommandList::setDebugName(std::string_view name) {
 #if defined(ATLANTIS_GPU_MARKERS)
   debugUtils_.name(device_, VK_OBJECT_TYPE_COMMAND_BUFFER, handleValue(commandBuffer_), name);
