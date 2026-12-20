@@ -832,10 +832,140 @@ std::string_view SceneRenderPipeline::prepareAmbientOcclusionTargets(AmbientOccl
   return {};
 }
 
+std::string_view SceneRenderPipeline::prepareDeferredAmbientOcclusionTargets(AmbientOcclusionResources& resources,
+                                                                             rhi::Extent2D extent, bool filteredDepth,
+                                                                             bool isolated, const std::uint64_t* room) {
+  if (filteredDepth && !ambientOcclusionDepthPipeline_) {
+    if (!shaders_.shadowCast.populated()) return "ao-variant";
+    auto pipeline = device_->createPipeline({
+        .vertexShader = {shaders_.shadowCast.vertexSpirv.data(), shaders_.shadowCast.vertexSpirv.size()},
+        .fragmentShader = {shaders_.shadowCast.fragmentSpirv.data(), shaders_.shadowCast.fragmentSpirv.size()},
+        .vertexInputLayout = shaders_.shadowCast.layout,
+        .depthFormat = rhi::DepthFormat::D32Sfloat,
+        .pushConstantSizeBytes = sizeof(float) * 16,
+        .hasColorAttachment = false,
+        .debugName = ATL_DEBUG_NAME("pipeline:ao_camera_depth"),
+    });
+    if (pipeline.isErr()) return "ao-variant";
+    ambientOcclusionDepthPipeline_ = std::move(pipeline.value());
+  }
+
+  const auto makePipeline = [&](std::string_view logicalId, std::string_view debugName,
+                                std::uint32_t bindings, bool hasCameraUniform) -> std::unique_ptr<rhi::Pipeline> {
+    (void)debugName;
+    const auto* artifact = shaders_.findArtifact(logicalId);
+    if (!artifact) return {};
+    const auto vertex = readSpirvFile(artifact->vertexSpirv);
+    const auto fragment = readSpirvFile(artifact->fragmentSpirv);
+    if (!vertex || !fragment) return {};
+    auto pipeline = device_->createPipeline({
+        .vertexShader = {vertex->data(), vertex->size()},
+        .fragmentShader = {fragment->data(), fragment->size()},
+        .vertexInputLayout = {sizeof(float) * 2, {{0, 0, rhi::VertexAttributeFormat::Float2}}},
+        .colorFormat = rhi::Format::Rgba8Unorm,
+        .pushConstantSizeBytes = sizeof(DeferredAmbientOcclusionConstants),
+        .sampledTextureBindingCount = bindings,
+        .hasCameraUniformBinding = hasCameraUniform,
+        .hasDepthAttachment = false,
+        .isolatedBindingsOnly = isolated,
+        .debugName = ATL_DEBUG_NAME(debugName),
+    });
+    return pipeline.isOk() ? std::move(pipeline.value()) : nullptr;
+  };
+
+  auto evalPipe = makePipeline("deferred/ao_evaluate", "deferred_ao_evaluate", 2, true);
+  auto resolvePipe = makePipeline("deferred/ao_resolve", "deferred_ao_resolve", 3, false);
+  auto linearSampler =
+      device_->createSampler({.filter = rhi::Filter::Linear, .debugName = ATL_DEBUG_NAME("deferred_ao_linear")});
+  if (!evalPipe || !resolvePipe || linearSampler.isErr()) return "ao-variant";
+
+  rhi::AllocationLimit limit{room ? *room : 0};
+  auto* const allocation = room ? &limit : nullptr;
+  const auto charge = [&] {
+    if (allocation) {
+      resources.allocationBytes += limit.committedBytes;
+      limit.maxBytes -= limit.committedBytes;
+    }
+  };
+  std::unique_ptr<rhi::ShadowMap> depth;
+  if (filteredDepth) {
+    auto created = device_->createShadowMap(
+        {.extent = extent, .debugName = ATL_DEBUG_NAME("ao_camera_depth"), .allocation = allocation});
+    if (created.isErr()) {
+      return created.error() == rhi::ShadowMapCreateError::BudgetExceeded ? "ao-budget" : "ao-allocation";
+    }
+    charge();
+    depth = std::move(created.value());
+  }
+  auto raw = device_->createOffscreenTarget({
+      .extent = extent,
+      .format = rhi::Format::Rgba8Unorm,
+      .sampled = true,
+      .debugName = ATL_DEBUG_NAME("ao_raw_visibility"),
+      .allocation = allocation,
+  });
+  if (raw.isErr()) {
+    return raw.error() == rhi::OffscreenTargetCreateError::BudgetExceeded ? "ao-budget" : "ao-allocation";
+  }
+  charge();
+  auto full0 = device_->createOffscreenTarget({
+      .extent = extent,
+      .format = rhi::Format::Rgba8Unorm,
+      .sampled = true,
+      .debugName = ATL_DEBUG_NAME("ao_visibility_0"),
+      .allocation = allocation,
+  });
+  if (full0.isErr()) {
+    return full0.error() == rhi::OffscreenTargetCreateError::BudgetExceeded ? "ao-budget" : "ao-allocation";
+  }
+  charge();
+  std::unique_ptr<rhi::OffscreenTarget> full1;
+  std::unique_ptr<rhi::RenderTarget> full1Target;
+  if (!isolated) {
+    auto created = device_->createOffscreenTarget({
+        .extent = extent,
+        .format = rhi::Format::Rgba8Unorm,
+        .sampled = true,
+        .debugName = ATL_DEBUG_NAME("ao_visibility_1"),
+        .allocation = allocation,
+    });
+    if (created.isErr()) {
+      return created.error() == rhi::OffscreenTargetCreateError::BudgetExceeded ? "ao-budget" : "ao-allocation";
+    }
+    charge();
+    auto target = created.value()->acquireTarget();
+    if (target.isErr()) return "ao-allocation";
+    full1 = std::move(created.value());
+    full1Target = std::move(target.value());
+  }
+  auto rawTarget = raw.value()->acquireTarget();
+  auto full0Target = full0.value()->acquireTarget();
+  if (rawTarget.isErr() || full0Target.isErr()) return "ao-allocation";
+
+  resources.extent = extent;
+  resources.depth = std::move(depth);
+  resources.halfImage = std::move(raw.value());
+  resources.fullImage = std::move(full0.value());
+  resources.historyImage = std::move(full1);
+  resources.halfTarget = std::move(rawTarget.value());
+  resources.fullTarget = std::move(full0Target.value());
+  resources.historyTarget = std::move(full1Target);
+  resources.deferredEvaluatePipeline = std::move(evalPipe);
+  resources.deferredResolvePipeline = std::move(resolvePipe);
+  resources.linearSampler = std::move(linearSampler.value());
+  resources.initialized = {};
+  resources.next = 0;
+  resources.frameIndex = 0;
+  resources.valid = false;
+  resources.deferredFullRes = true;
+  return {};
+}
+
 AmbientOcclusionInput SceneRenderPipeline::ambientOcclusionInput(
     AmbientOcclusionResources& resources, const ViewCameraState& camera, rhi::Extent2D extent,
     std::span<const AmbientOcclusionReceiver> receivers, std::span<const std::uint32_t> casters,
-    const ViewAmbientOcclusionSettings& params) {
+    const ViewAmbientOcclusionSettings& params, const std::array<float, 16>& previousClipFromCurrentView,
+    bool historyValid) {
   const auto& p = camera.projection;
   const AmbientOcclusionPassConstants constants{
       {{1.0f / p[0], 1.0f / p[5], p[10], p[14]}, {extent.width, extent.height}, {p[8], p[9]}},
@@ -844,6 +974,43 @@ AmbientOcclusionInput SceneRenderPipeline::ambientOcclusionInput(
       params.maxRadiusPixels,
       0.0f,
   };
+  if (resources.deferredFullRes && resources.deferredEvaluatePipeline && resources.deferredResolvePipeline) {
+    const std::uint32_t curr = resources.historyTarget ? resources.next : 0U;
+    const std::uint32_t prev = 1U - curr;
+    auto& currTarget = (curr == 0U || !resources.historyTarget) ? *resources.fullTarget : *resources.historyTarget;
+    rhi::RenderTarget* prevTarget = nullptr;
+    if (historyValid && resources.historyTarget && resources.initialized[prev]) {
+      prevTarget = (prev == 0U) ? resources.fullTarget.get() : resources.historyTarget.get();
+    }
+    const bool prevReady = prevTarget != nullptr;
+    const DeferredAmbientOcclusionConstants defConstants{
+        .previousClipFromCurrentView = previousClipFromCurrentView,
+        .projection = {1.0f / p[0], 1.0f / p[5], p[10], p[14]},
+        .extent = {extent.width, extent.height},
+        .projectionOffset = {p[8], p[9]},
+        .worldRadius = params.radius,
+        .intensity = params.intensity,
+        .maxRadiusPixels = params.maxRadiusPixels,
+        .frameIndex = resources.frameIndex,
+        .historyValid = prevReady ? 1U : 0U,
+        .useGbufferNormal = resources.depth ? 0U : 1U,
+    };
+    return {resources.depth.get(),
+            *resources.halfTarget,
+            currTarget,
+            resources.depth ? ambientOcclusionDepthPipeline_.get() : nullptr,
+            *resources.deferredEvaluatePipeline,
+            *resources.deferredResolvePipeline,
+            *shadowMapSampler_,
+            constants,
+            receivers,
+            casters,
+            true,
+            prevTarget,
+            resources.linearSampler.get(),
+            resources.initialized[curr] ? rhi::ResourceState::ShaderRead : rhi::ResourceState::Undefined,
+            defConstants};
+  }
   return {resources.depth.get(),
           *resources.halfTarget,
           *resources.fullTarget,

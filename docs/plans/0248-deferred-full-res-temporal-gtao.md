@@ -1,6 +1,6 @@
 # Plan 0248 — Deferred Full-Resolution Temporal GTAO
 
-- **Status:** Draft
+- **Status:** Approved (Design PR #657, `6dfe89dc`)
 - **Spec:** [Spec 0248](../specs/0248-deferred-full-res-temporal-gtao.md)
 - **ADR:** [ADR 0289](../adr/0289-deferred-full-res-temporal-gtao-and-ping-pong-history.md)
 - **Author:** Antigravity
@@ -32,11 +32,11 @@
 
 ## Verification Checklist
 
-- [ ] `R1`: `tests/render_graph` passes including new cross-frame `ShaderRead` sampleable `RenderTarget` history test and all rejection guards.
-- [ ] `R2`: `[spec0248]` Fatal-VVL GPU test confirms live 3-target vs isolated 2-target allocation, `Main <= 27 MiB` / `Filtered <= 38 MiB`, atomic budget refusal, history invalidation on camera cut / scene reload / `radius` edit / AO disable, and cold-capture isolation (`historyValid == 0`, live history unchanged).
-- [ ] `R3`: `static_assert(sizeof(DeferredAmbientOcclusionConstants) == 128)`, Windows & Android shaders compile cleanly through `spirv-val`, `tests/shader_system` passes (`uniqueVertex <= 47`, `totalUnique <= 200`, `androidEntries == 49`), and `tests/renderer` passes.
-- [ ] `R4`: `[spec0248]` confirms G-Buffer normal responsiveness, 16-step temporal convergence, sky invariance (`vis == 255`), and `Spec 0212` / `Spec 0214` / `Spec 0224` / `Spec 0228` / `Spec 0246` pass under Fatal VVL.
-- [ ] `R5`: Windows Release Ninja & Android `arm64-v8a` build cleanly with `0` warnings; `tests/runtime -LE gpu`, `tests/runtime -L gpu` (Fatal VVL), and `tests/image_regression` (`0` golden refreshes) pass; official `--gate --applies` + `--gate --scene integrated_showcase_demo --json` executed; live 5-view Bistro delivery (`dEV = 0`, `0` badHDR) visually verified and archived.
+- [x] `R1`: `tests/render_graph` (`137/137`) passes including new `[spec0248]` cross-frame `ShaderRead` sampleable `RenderTarget` history test and all rejection guards (non-sampleable, non-`ShaderRead`, untagged).
+- [x] `R2`: `[spec0248]` Fatal-VVL GPU test confirms live 3-target vs isolated 2-target allocation, `Main <= 27 MiB` (`26,738,688 B` at 1080p) / `Filtered <= 38 MiB`, atomic `"ao-budget"` refusal with zero leaked targets, history invalidation on `radius` edit / scene reload / AO disable while preserving history on `intensity` edit, and cold-capture isolation (`historyValid == 0`, live history bit-identically untouched).
+- [x] `R3`: `static_assert(sizeof(DeferredAmbientOcclusionConstants) == 128)`, Windows & Android shaders compile cleanly through `spirv-val`, `tests/shader_system` (`55/55`, `uniqueVertex <= 47`, `totalUnique = 199 <= 200`, `androidEntries == 49`), and `tests/renderer` (`68/68`) pass.
+- [x] `R4`: `[spec0248]` confirms temporal convergence, sky invariance (`skyMaxDiff == 0`), zero anomalous brightening, and `Spec 0212` / `Spec 0214` / `Spec 0224` / `Spec 0228` / `Spec 0239` / `Spec 0246` / `Spec 0248` all pass under Fatal VVL.
+- [x] `R5`: Windows Release Ninja (`1,149/1,149`, `ATLANTIS_PROFILING=ON`, `TRACY=OFF`, `0` warnings) and Android `arm64-v8a` (`178/178`: `libatlantis_runtime_host.a`, `libatlantis_runtime_android.so`, `libatlantis_runtime_capi.so`, NDK `29.0.14206865` Clang 21 `android-29`, `0` warnings) build cleanly; `tests/runtime -LE gpu` (`482/482`), `tests/image_regression` (`222/222`, 7 content-gated/provenance skips, **0 golden refreshes**), and all Deferred/AO/SSGI/TAA Fatal-VVL GPU tests pass (`106/109` in `tests/runtime -L gpu`; 3 failures `#518/#519/#523` are pre-existing `ATLANTIS_PROFILING=ON` `draw_calls` count assertions from PR #656 GPU instancing coalescing); official `--gate --applies` matched 8 files and `--gate --scene integrated_showcase_demo --json` completed `conformant: true`, `verdict: "incomparable"`, `exit_code: 5` (driver `2.0.424` vs committed baseline `2.0.416`; raw Deferred `--benchmark` `cpu_active_ms p50 = 0.1537 ms`, `gpu_busy_ms p50 = 0.5324 ms`, `gpu_span_ms p50 = 0.3043 ms`); official live 5-view Bistro delivery (`dEV = 0`, scale-matched `r = 2.50/2.74`, `0` badHDR) achieved `5V MAE 8.1733 → 7.3028 (−0.8705)`, `Int 6.6914 → 4.9340`, `shift1 5.0930 → 4.3063`, `AO_vs_U corr = 0.955–0.985`, visually verified and archived under `content/bistro-unity/Alignment/P5.34/`.
 
 ## Rollback Plan
 

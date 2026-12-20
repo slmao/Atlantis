@@ -1,10 +1,11 @@
 # Spec 0248 — Deferred Full-Resolution Temporal GTAO
 
-- **Status:** Draft
+- **Status:** Approved
+- **Approval:** Joint Spec + Plan + ADR approval; Design PR #657 merged as `6dfe89dc`
 - **Author:** Antigravity
 - **Created:** 2026-12-20
 - **Related Plan(s):** [Plan 0248](../plans/0248-deferred-full-res-temporal-gtao.md)
-- **Related ADR(s):** [ADR 0289](../adr/0289-deferred-full-res-temporal-gtao-and-ping-pong-history.md) (Proposed)
+- **Related ADR(s):** [ADR 0289](../adr/0289-deferred-full-res-temporal-gtao-and-ping-pong-history.md) (Accepted)
 
 ## Summary
 

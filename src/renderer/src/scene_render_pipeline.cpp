@@ -853,7 +853,10 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     out.temporal.emplace(
           temporalInput(view.temporal, out.beautyCamera, std::exp2(input.effects.exposureCompensationEv)));
     const std::array offset{out.beautyCamera.projection[8], out.beautyCamera.projection[9]};
-    if (out.ambientOcclusion) out.ambientOcclusion->constants.base.projectionOffset = offset;
+    if (out.ambientOcclusion) {
+      out.ambientOcclusion->constants.base.projectionOffset = offset;
+      out.ambientOcclusion->deferredConstants.projectionOffset = offset;
+    }
     if (out.diffuseGi) out.diffuseGi->constants.projection.projectionOffset = offset;
   }
 
@@ -976,6 +979,28 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
   }
 
   if (input.enableDeferredPath && deferredFrame) {
+    if (view.deferredLive.ao.deferredFullRes && view.deferredLive.ao.halfImage) {
+      auto& ao = view.deferredLive.ao;
+      if (ao.scene != input.sceneGeneration || ao.cameraIdentity != input.cameraIdentity ||
+          ao.lastRadius != input.effects.ambientOcclusionParams.radius ||
+          ao.lastMaxRadiusPixels != input.effects.ambientOcclusionParams.maxRadiusPixels ||
+          (out.temporal && !view.temporal.valid)) {
+        ao.valid = false;
+        ao.frameIndex = 0;
+      }
+      const bool hasPrevAo = ao.valid && ao.historyTarget != nullptr && ao.initialized[1U - ao.next];
+      const bool hasPrevColor = out.temporal && out.temporal->previous != nullptr;
+      const std::array<float, 16> prevClipFromView =
+          hasPrevColor ? out.temporal->constants.previousClipFromCurrentView
+                       : (hasPrevAo ? previousClipFromView(ao.previousClip, out.beautyCamera.view,
+                                                           out.beautyCamera.worldPosition)
+                                    : std::array<float, 16>{});
+      ao.lastRadius = input.effects.ambientOcclusionParams.radius;
+      ao.lastMaxRadiusPixels = input.effects.ambientOcclusionParams.maxRadiusPixels;
+      out.ambientOcclusion.emplace(ambientOcclusionInput(
+          ao, out.beautyCamera, input.extent, {}, view.deferredAoDraws.depthCasters,
+          input.effects.ambientOcclusionParams, prevClipFromView, hasPrevAo));
+    }
     if (view.deferredLive.gi.trace[0]) {
       auto& gi = view.deferredLive.gi;
       if (gi.scene != input.sceneGeneration || gi.cameraIdentity != input.cameraIdentity ||
@@ -1095,9 +1120,24 @@ void SceneRenderPipeline::commitLiveView(SceneRenderView& view, const PreparedLi
                                          bool submitSucceeded) noexcept {
   if (!submitSucceeded) {
     view.temporal.valid = false;
+    view.deferredLive.ao.valid = false;
+    view.deferredLive.ao.frameIndex = 0;
     view.deferredLive.gi.valid = false;
     view.deferredLive.gi.frameIndex = 0;
     return;
+  }
+  if (prepared.deferredActive && view.deferredLive.ao.deferredFullRes && view.deferredLive.ao.halfImage) {
+    auto& ao = view.deferredLive.ao;
+    ao.initialized[ao.next] = true;
+    if (ao.historyTarget) ao.next = 1U - ao.next;
+    ++ao.frameIndex;
+    ao.previousClip = cameraViewProjection(prepared.unjitteredCamera.view, prepared.unjitteredCamera.projection);
+    ao.scene = prepared.sceneGeneration;
+    ao.cameraIdentity = prepared.cameraIdentity;
+    ao.valid = true;
+  } else {
+    view.deferredLive.ao.valid = false;
+    view.deferredLive.ao.frameIndex = 0;
   }
   if (prepared.deferredHasGi && view.deferredLive.gi.trace[0]) {
     auto& gi = view.deferredLive.gi;

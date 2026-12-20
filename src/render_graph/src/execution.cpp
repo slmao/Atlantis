@@ -42,8 +42,9 @@ using atlantis::rhi::ResourceState;
   return false;
 }
 
-[[nodiscard]] bool hasOnlySubsequentShaderReads(const CompiledGraph& graph, CompiledResourceId resource) {
-  bool produced = false;
+[[nodiscard]] bool hasOnlySubsequentShaderReads(const CompiledGraph& graph, CompiledResourceId resource,
+                                                bool preProduced = false) {
+  bool produced = preProduced;
   for (std::size_t position = 0; position < graph.passCount(); ++position) {
     const auto pass = graph.passOrder(position);
     bool reads = false;
@@ -187,10 +188,13 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
     ATLANTIS_CHECK_MSG(bound, "execute(): a ResourceState-tagged usage has no supplied binding");
   }
 
-  // ADR-0212: sampleable color attachments can be read by a later pass.
+  // ADR-0212: sampleable color attachments can be read by a later pass, or
+  // sampled from a previous frame when entering in ShaderRead.
   for (const ResourceBinding& binding : bindings) {
     if (binding.target == nullptr || !hasReadUsage(graph, binding.resource)) continue;
-    ATLANTIS_CHECK_MSG(binding.target->isSampleable() && hasOnlySubsequentShaderReads(graph, binding.resource),
+    const bool preProduced = binding.incomingState == ResourceState::ShaderRead;
+    ATLANTIS_CHECK_MSG(binding.target->isSampleable() &&
+                           hasOnlySubsequentShaderReads(graph, binding.resource, preProduced),
                       "execute(): a color target read must sample a color attachment written by a prior pass");
   }
 

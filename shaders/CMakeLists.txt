@@ -1050,6 +1050,30 @@ if(WIN32)
     GROUPS windows_deferred runtime
   )
 
+  # 5f. Deferred full-resolution temporal GTAO (2 fragment-only variants sharing ambient_occlusion/ao vertex)
+  set(_deferred_ao_src "${_atlantis_shader_src_root}/ambient_occlusion/deferred_ambient_occlusion.slang")
+  set(_deferred_ao_deps
+    "${_deferred_src}/records.slang"
+    "${_deferred_src}/camera.slang"
+  )
+  atlantis_declare_fragment_variant(
+    ID deferred/ao_evaluate NAME deferred_ao_evaluate SUBDIR deferred_opaque_probe
+    SOURCE "${_deferred_ao_src}"
+    VERTEX_ID ambient_occlusion/ao
+    UNIFORM_STAGES fragment SAMPLER_COUNT 2 FRAGMENT_PUSH_BYTES 128
+    SOURCE_DEPENDENCY ${_deferred_ao_deps}
+    GROUPS windows_deferred runtime
+  )
+  atlantis_declare_fragment_variant(
+    ID deferred/ao_resolve NAME deferred_ao_resolve SUBDIR deferred_opaque_probe
+    SOURCE "${_deferred_ao_src}"
+    VERTEX_ID ambient_occlusion/ao
+    DEFINES ATLANTIS_AO_RESOLVE=1
+    UNIFORM_STAGES none SAMPLER_COUNT 3 FRAGMENT_PUSH_BYTES 128
+    SOURCE_DEPENDENCY ${_deferred_ao_deps}
+    GROUPS windows_deferred runtime
+  )
+
   # 5e. Deferred passthrough materials (10 fragment-only variants sharing their base vertex)
   atlantis_declare_fragment_variant(
     ID deferred/passthrough/minimal_mesh NAME deferred_passthrough_minimal_mesh SUBDIR deferred_opaque_probe
