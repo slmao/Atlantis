@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -11,17 +14,46 @@ using Atlantis.Ui.Core;
 
 namespace Atlantis.Editor.UiEditor;
 
-// Schema-driven right inspector panel displaying locks, properties with reset, bindings, and action events.
-public sealed class UiInspectorPanel : ScrollViewer
+// Right studio dock hosting grouped schema-driven cards: Hero+Locks, 3x3 Anchor Layout, Appearance/Swatches, and Bindings/Events (Spec 0250 R5).
+public sealed class UiInspectorPanel : Border
 {
+    private static readonly string[] AnchorGridNames =
+    {
+        "topLeft", "topCenter", "topRight",
+        "centerLeft", "center", "centerRight",
+        "bottomLeft", "bottomCenter", "bottomRight",
+    };
+
+    private static readonly HashSet<string> LayoutProps = new(StringComparer.Ordinal)
+    {
+        "anchor", "inset", "size", "direction", "gap", "padding", "align", "justify", "clipContent", "visible", "opacity", "zIndex",
+    };
+
+    private static readonly HashSet<string> AppearanceProps = new(StringComparer.Ordinal)
+    {
+        "text", "label", "labelKey", "textKey", "fontSize", "font", "wrap", "textAlign",
+        "color", "textColor", "backgroundColor", "borderColor", "borderWidth", "cornerRadius",
+        "fillColor", "trackColor", "value", "source", "sliceMargins",
+    };
+
     private readonly UiEditorWorkspaceModel _workspace;
-    private readonly StackPanel _content = new() { Spacing = 6, Margin = new Thickness(8) };
+    private readonly TextBlock _revTag = new() { FontSize = 10.5, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.AccentLight, VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel _content = new() { Spacing = 10, Margin = new Thickness(10) };
 
     public UiInspectorPanel(UiEditorWorkspaceModel workspace)
     {
         _workspace = workspace;
-        Width = 310;
-        Content = _content;
+        Background = UiEditorTheme.DockBg;
+        BorderBrush = UiEditorTheme.Line;
+        BorderThickness = new Thickness(1, 0, 0, 0);
+
+        var dock = new DockPanel();
+        Control head = UiEditorTheme.CreatePaneHeader("INSPECTOR", _revTag);
+        DockPanel.SetDock(head, Dock.Top);
+        dock.Children.Add(head);
+        dock.Children.Add(new ScrollViewer { Content = _content });
+        Child = dock;
+
         _workspace.StateChanged += OnWorkspaceStateChanged;
         Refresh();
     }
@@ -34,113 +66,429 @@ public sealed class UiInspectorPanel : ScrollViewer
 
     public void Refresh()
     {
+        _revTag.Text = $"r{_workspace.Revision}";
         _content.Children.Clear();
+
         UiInspectorSnapshot? snap = _workspace.GetSelectedInspector();
         if (snap is null)
         {
-            _content.Children.Add(new TextBlock { Text = "No node selected.", Opacity = 0.7 });
+            _content.Children.Add(new TextBlock { Text = "No node selected.", Foreground = UiEditorTheme.Subtle, Margin = new Thickness(4) });
             return;
         }
 
-        _content.Children.Add(new TextBlock { Text = $"{snap.NodeId} · {snap.TypeOrComponent}", FontWeight = FontWeight.Bold });
+        _content.Children.Add(BuildHeroCard(snap));
 
-        // Lock toggles.
-        var lockRow = new WrapPanel { Orientation = Orientation.Horizontal };
+        var layoutFields = snap.Properties.Where(static f => LayoutProps.Contains(f.Name)).ToList();
+        if (layoutFields.Count > 0)
+            _content.Children.Add(BuildLayoutCard(snap, layoutFields));
+
+        var appearFields = snap.Properties.Where(static f => AppearanceProps.Contains(f.Name)).ToList();
+        var otherFields = snap.Properties.Where(static f => !LayoutProps.Contains(f.Name) && !AppearanceProps.Contains(f.Name)).ToList();
+        if (appearFields.Count > 0 || otherFields.Count > 0)
+            _content.Children.Add(BuildAppearanceCard(snap, appearFields, otherFields));
+
+        _content.Children.Add(BuildBindingsEventsCard(snap));
+    }
+
+    private Border BuildHeroCard(UiInspectorSnapshot snap)
+    {
+        var stack = new StackPanel { Spacing = 8 };
+        var top = new DockPanel();
+        var typePill = UiEditorTheme.CreatePill(snap.TypeOrComponent, UiEditorTheme.ComponentSoft, UiEditorTheme.ComponentBorder, UiEditorTheme.ComponentText, 10.5);
+        DockPanel.SetDock(typePill, Dock.Right);
+        top.Children.Add(typePill);
+        top.Children.Add(new TextBlock
+        {
+            Text = snap.NodeId,
+            FontSize = 13,
+            FontWeight = FontWeight.Bold,
+            Foreground = Brushes.White,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+        });
+        stack.Children.Add(top);
+
+        var lockGrid = new UniformGrid { Columns = 4 };
         foreach (UiLockScope scope in new[] { UiLockScope.Position, UiLockScope.Content, UiLockScope.Style, UiLockScope.Subtree })
         {
             UiLockScope captured = scope;
             bool isOn = snap.ActiveLocks.Contains(captured);
-            var cb = new CheckBox { Content = captured.ToString(), IsChecked = isOn, Margin = new Thickness(0, 0, 8, 0), FontSize = 11 };
-            cb.IsCheckedChanged += (_, _) => _workspace.SetLock(snap.NodeId, captured, cb.IsChecked == true);
-            lockRow.Children.Add(cb);
-        }
-        _content.Children.Add(lockRow);
-        _content.Children.Add(new Separator());
-
-        // Properties generated from UiWidgetCatalog schema.
-        foreach (UiInspectorFieldRow field in snap.Properties)
-        {
-            var row = new DockPanel { Margin = new Thickness(0, 1) };
-            var label = new TextBlock
+            var btn = new Button
             {
-                Text = field.Name + (field.IsLocalOverride ? " *" : ""),
-                Width = 96,
-                VerticalAlignment = VerticalAlignment.Center,
-                FontSize = 11,
+                Content = captured.ToString(),
+                Height = 24,
+                MinHeight = 24,
+                Margin = new Thickness(2, 0),
+                Padding = new Thickness(4, 0),
+                FontSize = 10.5,
+                FontWeight = FontWeight.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                Background = isOn ? UiEditorTheme.WarningSoft : UiEditorTheme.TitleBarBg,
+                BorderBrush = isOn ? UiEditorTheme.WarningBorder : UiEditorTheme.LineStrong,
+                Foreground = isOn ? UiEditorTheme.WarningText : UiEditorTheme.Subtle,
+                CornerRadius = new CornerRadius(5),
             };
-            DockPanel.SetDock(label, Dock.Left);
-            row.Children.Add(label);
+            btn.Click += (_, _) => _workspace.SetLock(snap.NodeId, captured, !isOn);
+            lockGrid.Children.Add(btn);
+        }
+        stack.Children.Add(lockGrid);
 
-            if (field.IsLocalOverride && !field.IsLocked && !field.IsLayoutControlled)
+        return new Border
+        {
+            Background = UiEditorTheme.ToolbarBg,
+            BorderBrush = UiEditorTheme.LineStrong,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10),
+            Child = stack,
+        };
+    }
+
+    private Border BuildLayoutCard(UiInspectorSnapshot snap, List<UiInspectorFieldRow> layoutFields)
+    {
+        var body = new StackPanel { Spacing = 8 };
+        UiInspectorFieldRow? anchorField = layoutFields.FirstOrDefault(static f => f.Name == "anchor");
+        UiInspectorFieldRow? insetField = layoutFields.FirstOrDefault(static f => f.Name == "inset");
+        UiInspectorFieldRow? sizeField = layoutFields.FirstOrDefault(static f => f.Name == "size");
+
+        UiInspectorFieldRow? controlledRow = layoutFields.FirstOrDefault(static f => f.IsLayoutControlled);
+        if (controlledRow is not null)
+        {
+            body.Children.Add(new Border
             {
-                string propName = field.Name;
-                var resetBtn = new Button { Content = "↺", Padding = new Thickness(4, 1), Margin = new Thickness(4, 0, 0, 0), FontSize = 11 };
-                ToolTip.SetTip(resetBtn, "Reset local value to default");
-                resetBtn.Click += (_, _) => _workspace.ResetProperty(snap.NodeId, propName);
-                DockPanel.SetDock(resetBtn, Dock.Right);
-                row.Children.Add(resetBtn);
-            }
-
-            Control editor = BuildPropertyEditor(snap.NodeId, field);
-            editor.IsEnabled = !field.IsLayoutControlled && !field.IsLocked;
-            if (field.IsLayoutControlled) ToolTip.SetTip(editor, $"Controlled by {field.ConstraintOwner}");
-            row.Children.Add(editor);
-            _content.Children.Add(row);
+                Background = UiEditorTheme.WarningSoft,
+                BorderBrush = UiEditorTheme.WarningBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8, 5),
+                Child = new TextBlock
+                {
+                    Text = $"Controlled by {controlledRow.ConstraintOwner} (read-only)",
+                    FontSize = 11,
+                    Foreground = UiEditorTheme.WarningText,
+                    TextWrapping = TextWrapping.Wrap,
+                },
+            });
         }
 
-        _content.Children.Add(new Separator());
-        _content.Children.Add(new TextBlock { Text = "Bindings & Events", FontWeight = FontWeight.SemiBold, FontSize = 12 });
-        AddKeyValueEditor("Bind", "port", "source", (k, v) => _workspace.SetBinding(snap.NodeId, k, v));
-        foreach (var kv in snap.Bindings)
-            _content.Children.Add(new TextBlock { Text = $"  {kv.Key} ← {kv.Value}", FontSize = 11, Opacity = 0.85 });
+        if (anchorField is not null || insetField is not null || sizeField is not null)
+        {
+            var topGrid = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("74,10,*"),
+            };
 
-        AddKeyValueEditor("Action", "click", "actionId", (k, v) => _workspace.SetAction(snap.NodeId, k, v));
+            // 3x3 Visual Anchor Picker.
+            string curAnchor = anchorField?.Value.Kind == UiPropKind.String ? anchorField.Value.AsString() : "topLeft";
+            bool anchorEditable = anchorField is not null && !anchorField.IsLocked && !anchorField.IsLayoutControlled;
+            var pickerGrid = new UniformGrid { Columns = 3, Rows = 3 };
+            foreach (string anchorName in AnchorGridNames)
+            {
+                string capturedAnchor = anchorName;
+                bool active = string.Equals(curAnchor, capturedAnchor, StringComparison.OrdinalIgnoreCase);
+                var cell = new Button
+                {
+                    Width = 18,
+                    Height = 18,
+                    MinHeight = 18,
+                    Margin = new Thickness(2),
+                    Padding = new Thickness(0),
+                    IsEnabled = anchorEditable,
+                    Background = active ? UiEditorTheme.Primary : UiEditorTheme.CardHeaderBg,
+                    BorderBrush = active ? UiEditorTheme.AccentLight : UiEditorTheme.LineStrong,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(3),
+                };
+                ToolTip.SetTip(cell, $"anchor: {capturedAnchor}");
+                cell.Click += (_, _) => _workspace.SetProperty(snap.NodeId, "anchor", UiPropValue.FromString(capturedAnchor));
+                pickerGrid.Children.Add(cell);
+            }
+            var pickerBorder = new Border
+            {
+                Width = 74,
+                Height = 74,
+                Padding = new Thickness(4),
+                Background = UiEditorTheme.InsetBg,
+                BorderBrush = UiEditorTheme.LineStrong,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(7),
+                Child = pickerGrid,
+            };
+            Grid.SetColumn(pickerBorder, 0);
+            topGrid.Children.Add(pickerBorder);
+
+            // Color-coded X / Y and W / H Vec2 axis fields.
+            var xywh = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            if (insetField is not null) xywh.Children.Add(BuildVec2AxisRow(snap.NodeId, insetField, "X", UiEditorTheme.AxisX, "Y", UiEditorTheme.AxisY));
+            if (sizeField is not null) xywh.Children.Add(BuildVec2AxisRow(snap.NodeId, sizeField, "W", UiEditorTheme.AxisW, "H", UiEditorTheme.AxisH));
+            if (anchorField is not null && anchorField.AllowedEnums is { Count: > 0 })
+                xywh.Children.Add(BuildEnumCompact(snap.NodeId, anchorField));
+            Grid.SetColumn(xywh, 2);
+            topGrid.Children.Add(xywh);
+            body.Children.Add(topGrid);
+        }
+
+        foreach (UiInspectorFieldRow field in layoutFields)
+        {
+            if (field.Name is "anchor" or "inset" or "size") continue;
+            body.Children.Add(BuildPropertyRow(snap.NodeId, field));
+        }
+
+        string rightBadge = anchorField?.Value.Kind == UiPropKind.String ? anchorField.Value.AsString() : "layout";
+        return UiEditorTheme.CreateCard("LAYOUT & TRANSFORM", rightBadge, UiEditorTheme.CyanText, body);
+    }
+
+    private Border BuildAppearanceCard(UiInspectorSnapshot snap, List<UiInspectorFieldRow> appear, List<UiInspectorFieldRow> other)
+    {
+        var body = new StackPanel { Spacing = 7 };
+        foreach (UiInspectorFieldRow field in appear) body.Children.Add(BuildPropertyRow(snap.NodeId, field));
+        foreach (UiInspectorFieldRow field in other) body.Children.Add(BuildPropertyRow(snap.NodeId, field));
+        string themeTag = _workspace.Document?.Theme?.Specifier ?? "Theme";
+        return UiEditorTheme.CreateCard("APPEARANCE & TYPOGRAPHY", themeTag, UiEditorTheme.SuccessText, body);
+    }
+
+    private Border BuildBindingsEventsCard(UiInspectorSnapshot snap)
+    {
+        var body = new StackPanel { Spacing = 6 };
+
+        foreach (var kv in snap.Bindings)
+            body.Children.Add(BuildChipRow(kv.Key, "←", kv.Value, UiEditorTheme.SuccessText));
+        if (snap.Bindings.Count == 0)
+            body.Children.Add(new TextBlock { Text = "No data bindings", FontSize = 11, Foreground = UiEditorTheme.Dim });
+        body.Children.Add(BuildAddPairRow("Bind", "port", "source", (k, v) => _workspace.SetBinding(snap.NodeId, k, v)));
+
+        body.Children.Add(new Border { Height = 1, Background = UiEditorTheme.LineSubtle, Margin = new Thickness(0, 3) });
+
         foreach (var kv in snap.Events)
-            _content.Children.Add(new TextBlock { Text = $"  on {kv.Key} → {kv.Value}", FontSize = 11, Opacity = 0.85 });
+            body.Children.Add(BuildChipRow("on " + kv.Key, "→", kv.Value, UiEditorTheme.WarningText));
+        if (snap.Events.Count == 0)
+            body.Children.Add(new TextBlock { Text = "No action events", FontSize = 11, Foreground = UiEditorTheme.Dim });
+        body.Children.Add(BuildAddPairRow("Action", "click", "actionId", (k, v) => _workspace.SetAction(snap.NodeId, k, v)));
+
+        return UiEditorTheme.CreateCard("BINDINGS & EVENTS", $"{snap.Bindings.Count}B · {snap.Events.Count}E", UiEditorTheme.Subtle, body);
+    }
+
+    private Grid BuildVec2AxisRow(string nodeId, UiInspectorFieldRow field, string tagA, IBrush brushA, string tagB, IBrush brushB)
+    {
+        double v0 = field.Value.Kind == UiPropKind.Vec2 ? field.Value.AsVec2()[0] : 0;
+        double v1 = field.Value.Kind == UiPropKind.Vec2 ? field.Value.AsVec2()[1] : 0;
+        bool enabled = !field.IsLocked && !field.IsLayoutControlled;
+
+        var boxA = new TextBox { Text = v0.ToString("G", CultureInfo.InvariantCulture), IsEnabled = enabled };
+        var boxB = new TextBox { Text = v1.ToString("G", CultureInfo.InvariantCulture), IsEnabled = enabled };
+        void Commit()
+        {
+            if (double.TryParse((boxA.Text ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double nx) &&
+                double.TryParse((boxB.Text ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double ny) &&
+                (Math.Abs(nx - v0) > 1e-6 || Math.Abs(ny - v1) > 1e-6))
+            {
+                _workspace.SetProperty(nodeId, field.Name, UiPropValue.FromVec2(nx, ny));
+            }
+        }
+        boxA.LostFocus += (_, _) => Commit();
+        boxB.LostFocus += (_, _) => Commit();
+
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,5,*") };
+        Control fa = UiEditorTheme.CreateAxisField(tagA, brushA, boxA);
+        Control fb = UiEditorTheme.CreateAxisField(tagB, brushB, boxB);
+        Grid.SetColumn(fa, 0);
+        Grid.SetColumn(fb, 2);
+        grid.Children.Add(fa);
+        grid.Children.Add(fb);
+        return grid;
+    }
+
+    private Control BuildEnumCompact(string nodeId, UiInspectorFieldRow field)
+    {
+        string current = field.Value.Kind == UiPropKind.String ? field.Value.AsString() : FormatValue(field.Value);
+        var combo = new ComboBox
+        {
+            ItemsSource = field.AllowedEnums,
+            SelectedItem = current,
+            FontSize = 11,
+            MinHeight = 24,
+            Height = 24,
+            Padding = new Thickness(6, 1),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            IsEnabled = !field.IsLocked && !field.IsLayoutControlled,
+        };
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (combo.SelectedItem is string s && !string.Equals(s, current, StringComparison.Ordinal))
+                _workspace.SetProperty(nodeId, field.Name, UiPropValue.FromString(s));
+        };
+        return combo;
+    }
+
+    private Control BuildPropertyRow(string nodeId, UiInspectorFieldRow field)
+    {
+        var row = new DockPanel { LastChildFill = true };
+        var label = new TextBlock
+        {
+            Text = field.Name + (field.IsLocalOverride ? " *" : ""),
+            Width = 88,
+            FontSize = 11.5,
+            FontWeight = field.IsLocalOverride ? FontWeight.SemiBold : FontWeight.Normal,
+            Foreground = field.IsLocalOverride ? UiEditorTheme.AccentLight : UiEditorTheme.Muted,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        DockPanel.SetDock(label, Dock.Left);
+        row.Children.Add(label);
+
+        if (field.IsLocalOverride && !field.IsLocked && !field.IsLayoutControlled)
+        {
+            string propName = field.Name;
+            var resetBtn = new Button
+            {
+                Content = "↺",
+                Width = 22,
+                Height = 24,
+                MinHeight = 24,
+                Padding = new Thickness(0),
+                Margin = new Thickness(4, 0, 0, 0),
+                FontSize = 11,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Background = UiEditorTheme.RaisedBg,
+                BorderBrush = UiEditorTheme.LineStrong,
+                CornerRadius = new CornerRadius(4),
+            };
+            ToolTip.SetTip(resetBtn, "Reset local override");
+            resetBtn.Click += (_, _) => _workspace.ResetProperty(nodeId, propName);
+            DockPanel.SetDock(resetBtn, Dock.Right);
+            row.Children.Add(resetBtn);
+        }
+
+        Control editor = BuildPropertyEditor(nodeId, field);
+        editor.IsEnabled = !field.IsLayoutControlled && !field.IsLocked;
+        if (field.IsLayoutControlled) ToolTip.SetTip(editor, $"Controlled by {field.ConstraintOwner}");
+        row.Children.Add(editor);
+        return row;
     }
 
     private Control BuildPropertyEditor(string nodeId, UiInspectorFieldRow field)
     {
-        if (field.Kind == UiPropKind.Bool)
+        if (field.Kind == UiPropKind.Bool && field.Value.Kind == UiPropKind.Bool)
         {
             var cb = new CheckBox { IsChecked = field.Value.AsBool() };
             cb.IsCheckedChanged += (_, _) => _workspace.SetProperty(nodeId, field.Name, UiPropValue.FromBool(cb.IsChecked == true));
             return cb;
         }
-        if (field.AllowedEnums is { Count: > 0 } enums)
-        {
-            var combo = new ComboBox { ItemsSource = enums, SelectedItem = field.Value.AsString(), FontSize = 11 };
-            combo.SelectionChanged += (_, _) =>
-            {
-                if (combo.SelectedItem is string s) _workspace.SetProperty(nodeId, field.Name, UiPropValue.FromString(s));
-            };
-            return combo;
-        }
+        if (field.AllowedEnums is { Count: > 0 })
+            return BuildEnumCompact(nodeId, field);
 
-        var box = new TextBox { Text = FormatValue(field.Value), FontSize = 11, Padding = new Thickness(4, 2) };
+        string formatted = FormatValue(field.Value);
+        var box = new TextBox
+        {
+            Text = formatted,
+            FontSize = 11.5,
+            FontFamily = field.Kind is UiPropKind.Int or UiPropKind.Double or UiPropKind.Vec2 or UiPropKind.Vec4 ? UiEditorTheme.MonoFont : UiEditorTheme.UiFont,
+            MinHeight = 25,
+            Height = 25,
+            Padding = new Thickness(6, 2),
+            Background = UiEditorTheme.InsetBg,
+            BorderBrush = UiEditorTheme.Line,
+            CornerRadius = new CornerRadius(5),
+            VerticalContentAlignment = VerticalAlignment.Center,
+        };
         box.LostFocus += (_, _) =>
         {
             if (TryParseValue(field.Kind, box.Text ?? "", out UiPropValue? parsed) && parsed is not null && !parsed.Equals(field.Value))
                 _workspace.SetProperty(nodeId, field.Name, parsed);
         };
+
+        IBrush? swatchBrush = null;
+        if (field.Value.Kind == UiPropKind.String && UiEditorTheme.TryResolveSwatch(formatted, out IBrush strBrush))
+            swatchBrush = strBrush;
+        else if (field.Value.Kind == UiPropKind.Vec4 && field.Name.Contains("Color", StringComparison.OrdinalIgnoreCase))
+        {
+            var v4 = field.Value.AsVec4();
+            byte r = (byte)Math.Clamp((int)Math.Round(v4[0] * 255.0), 0, 255);
+            byte g = (byte)Math.Clamp((int)Math.Round(v4[1] * 255.0), 0, 255);
+            byte b = (byte)Math.Clamp((int)Math.Round(v4[2] * 255.0), 0, 255);
+            byte a = (byte)Math.Clamp((int)Math.Round(v4[3] * 255.0), 0, 255);
+            swatchBrush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+        }
+
+        if (swatchBrush is not null)
+        {
+            var dock = new DockPanel { LastChildFill = true };
+            var swatch = new Border
+            {
+                Width = 18,
+                Height = 18,
+                CornerRadius = new CornerRadius(4),
+                Background = swatchBrush,
+                BorderBrush = UiEditorTheme.Edge,
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            DockPanel.SetDock(swatch, Dock.Left);
+            dock.Children.Add(swatch);
+            if (formatted.StartsWith("$token:", StringComparison.Ordinal))
+                box.Foreground = UiEditorTheme.CyanText;
+            dock.Children.Add(box);
+            return dock;
+        }
+
         return box;
     }
 
-    private void AddKeyValueEditor(string btnLabel, string keyHint, string valHint, Action<string, string> onApply)
+    private static Border BuildChipRow(string left, string arrow, string right, IBrush rightBrush)
     {
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        var kBox = new TextBox { PlaceholderText = keyHint, Width = 78, FontSize = 11 };
-        var vBox = new TextBox { PlaceholderText = valHint, Width = 128, FontSize = 11 };
-        var btn = new Button { Content = btnLabel, Padding = new Thickness(6, 2), FontSize = 11 };
+        var dock = new DockPanel();
+        var rText = new TextBlock { Text = right, FontSize = 11, FontFamily = UiEditorTheme.MonoFont, Foreground = rightBrush, VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(rText, Dock.Right);
+        dock.Children.Add(rText);
+
+        var leftGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        leftGroup.Children.Add(new TextBlock { Text = left, FontSize = 11, FontFamily = UiEditorTheme.MonoFont, FontWeight = FontWeight.SemiBold, Foreground = UiEditorTheme.AccentLight });
+        leftGroup.Children.Add(new TextBlock { Text = arrow, FontSize = 11, Foreground = UiEditorTheme.Dim });
+        dock.Children.Add(leftGroup);
+
+        return new Border
+        {
+            Background = UiEditorTheme.ChipDarkBg,
+            BorderBrush = UiEditorTheme.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(8, 5),
+            Child = dock,
+        };
+    }
+
+    private static Control BuildAddPairRow(string btnLabel, string keyHint, string valHint, Action<string, string> onApply)
+    {
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,4,*,4,Auto"), Margin = new Thickness(0, 2, 0, 0) };
+        var kBox = new TextBox { PlaceholderText = keyHint, FontSize = 11, MinHeight = 25, Height = 25, Padding = new Thickness(6, 2), Background = UiEditorTheme.InsetBg, BorderBrush = UiEditorTheme.Line };
+        var vBox = new TextBox { PlaceholderText = valHint, FontSize = 11, MinHeight = 25, Height = 25, Padding = new Thickness(6, 2), Background = UiEditorTheme.InsetBg, BorderBrush = UiEditorTheme.Line };
+        var btn = new Button
+        {
+            Content = btnLabel,
+            Height = 25,
+            MinHeight = 25,
+            Padding = new Thickness(8, 0),
+            FontSize = 11,
+            Background = UiEditorTheme.RaisedBg,
+            BorderBrush = UiEditorTheme.LineStrong,
+            CornerRadius = new CornerRadius(5),
+        };
         btn.Click += (_, _) =>
         {
             if (!string.IsNullOrWhiteSpace(kBox.Text) && !string.IsNullOrWhiteSpace(vBox.Text))
                 onApply(kBox.Text.Trim(), vBox.Text.Trim());
         };
-        panel.Children.Add(kBox);
-        panel.Children.Add(vBox);
-        panel.Children.Add(btn);
-        _content.Children.Add(panel);
+        Grid.SetColumn(kBox, 0);
+        Grid.SetColumn(vBox, 2);
+        Grid.SetColumn(btn, 4);
+        grid.Children.Add(kBox);
+        grid.Children.Add(vBox);
+        grid.Children.Add(btn);
+        return grid;
     }
 
     private static string FormatValue(UiPropValue v) => v.Kind switch
@@ -156,6 +504,11 @@ public sealed class UiInspectorPanel : ScrollViewer
     private static bool TryParseValue(UiPropKind kind, string raw, out UiPropValue? result)
     {
         result = null;
+        if (raw.Trim().StartsWith("$token:", StringComparison.Ordinal))
+        {
+            result = UiPropValue.FromString(raw.Trim());
+            return true;
+        }
         switch (kind)
         {
             case UiPropKind.String:

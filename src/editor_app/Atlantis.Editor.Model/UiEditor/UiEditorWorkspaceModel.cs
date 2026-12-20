@@ -29,6 +29,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
 
     private UiProjectCatalog? _projectCatalog;
     private string? _loadedCatalogDir;
+    private readonly List<string> _projectScreenFiles = new();
     private Action<Action>? _uiDispatcher;
     private UiAuthoringServer? _server;
     private string? _documentId;
@@ -75,6 +76,10 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     public UiViewportPreset ViewportPreset { get; private set; } = UiViewportPreset.Hd720;
     public bool ShowSafeAreaOverlay { get; private set; } = true;
     public bool SnapEnabled { get; private set; } = true;
+    public bool ShowGrid { get; private set; } = true;
+    public double? ZoomFactor { get; private set; }
+    public string Locale { get; private set; } = "en";
+    public IReadOnlyList<string> ProjectScreenFiles => _projectScreenFiles;
     public bool IsPlaytestActive => _playtestSnapshot is not null;
 
     public UiInstance? PreviewInstance => _previewInstance;
@@ -108,6 +113,12 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         if (cat is null) return false;
         _projectCatalog = cat;
         _loadedCatalogDir = fullDir;
+        _projectScreenFiles.Clear();
+        if (Directory.Exists(fullDir))
+        {
+            foreach (string f in Directory.GetFiles(fullDir, "*.ui.json", SearchOption.TopDirectoryOnly).OrderBy(static p => p, StringComparer.OrdinalIgnoreCase))
+                _projectScreenFiles.Add(f);
+        }
         _mockData.Clear();
         RunSession(s =>
         {
@@ -126,6 +137,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     {
         _projectCatalog = null;
         _loadedCatalogDir = null;
+        _projectScreenFiles.Clear();
         _mockData.Clear();
         RunSession(s => { s.ClearProjectCatalog(); return true; });
     }
@@ -269,6 +281,50 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         UiCommitReceipt receipt = CommitOperations(
             new[] { new UiOperation { Op = UiOpKind.Insert, Parent = parentId, NodeType = widgetType, Ref = "$new", Props = defaultProps, Slot = slot } },
             $"Insert {widgetType}");
+        if (receipt.Ok && receipt.MintedRefs.TryGetValue("$new", out string? mintedId)) SelectedNodeId = mintedId;
+        NotifyChanged();
+        return receipt;
+    }
+
+    // Inserts a reusable project component instance into a container or slot, supplying required catalog bindings atomically (Spec 0250 R1).
+    public UiCommitReceipt InsertComponent(
+        string parentId,
+        string componentSpecifier,
+        Dictionary<string, UiPropValue>? props = null,
+        string? slot = null,
+        IReadOnlyDictionary<string, string>? bindings = null)
+    {
+        var ops = new List<UiOperation>
+        {
+            new UiOperation { Op = UiOpKind.Insert, Parent = parentId, Component = componentSpecifier, Ref = "$new", Props = props, Slot = slot },
+        };
+        var boundPorts = new HashSet<string>(StringComparer.Ordinal);
+        if (bindings is not null)
+        {
+            foreach (var kv in bindings)
+            {
+                ops.Add(new UiOperation { Op = UiOpKind.BindData, Target = "$new", Port = kv.Key, Source = kv.Value });
+                boundPorts.Add(kv.Key);
+            }
+        }
+        if (_projectCatalog is not null &&
+            _projectCatalog.Components.TryGet(componentSpecifier, out var def) && def is not null &&
+            def.RequiredBindings.Count > 0 && _projectCatalog.DataPorts.Count > 0)
+        {
+            string? fallbackPort = _projectCatalog.DataPorts.Values
+                .OrderBy(static p => p.Name, StringComparer.Ordinal)
+                .FirstOrDefault()?.Name;
+            foreach (string reqPort in def.RequiredBindings)
+            {
+                if (boundPorts.Contains(reqPort) || fallbackPort is null) continue;
+                string chosen = _projectCatalog.DataPorts.Values
+                    .OrderBy(static p => p.Name, StringComparer.Ordinal)
+                    .FirstOrDefault(p => p.Kind is UiPropKind.Int or UiPropKind.Double)?.Name ?? fallbackPort;
+                ops.Add(new UiOperation { Op = UiOpKind.BindData, Target = "$new", Port = reqPort, Source = chosen });
+            }
+        }
+
+        UiCommitReceipt receipt = CommitOperations(ops, $"Insert {componentSpecifier}");
         if (receipt.Ok && receipt.MintedRefs.TryGetValue("$new", out string? mintedId)) SelectedNodeId = mintedId;
         NotifyChanged();
         return receipt;
@@ -426,6 +482,30 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         NotifyChanged();
     }
 
+    public void SetShowGrid(bool show)
+    {
+        if (ShowGrid == show) return;
+        ShowGrid = show;
+        NotifyChanged();
+    }
+
+    public void SetZoomFactor(double? zoom)
+    {
+        double? clamped = zoom.HasValue ? Math.Clamp(zoom.Value, 0.25, 2.0) : null;
+        if (ZoomFactor == clamped) return;
+        ZoomFactor = clamped;
+        NotifyChanged();
+    }
+
+    public void SetLocale(string locale)
+    {
+        string normalized = string.IsNullOrWhiteSpace(locale) ? "en" : locale.Trim();
+        if (string.Equals(Locale, normalized, StringComparison.Ordinal)) return;
+        Locale = normalized;
+        RebuildPreview();
+        NotifyChanged();
+    }
+
     public void SetMockData(string key, string value)
     {
         _mockData[key] = value;
@@ -551,7 +631,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
             UiFontRegistry activeFonts = _projectCatalog is { HasBakedFonts: true } ? _projectCatalog.Fonts : _fonts;
             _textureRegistry.SetCatalog(_projectCatalog);
             _previewInstance?.Dispose();
-            _previewInstance = new UiInstance(_cachedDocument, activeFonts, _textureRegistry, _projectCatalog, _previewData);
+            _previewInstance = new UiInstance(_cachedDocument, activeFonts, _textureRegistry, _projectCatalog, _previewData, Locale);
             _previewInstance.AttachViewport(ViewportPreset.Width, ViewportPreset.Height, ViewportPreset.SafeArea);
             ApplyMockDataToPreview();
             _previewInstance.UpdateLayout();

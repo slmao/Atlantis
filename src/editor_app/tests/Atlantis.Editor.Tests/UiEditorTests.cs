@@ -276,6 +276,34 @@ public static partial class Program
                 asyncWs.StateChanged -= faultHandler;
                 asyncWs.StopLoopbackServer();
             }
+
+            // Spec 0250 R1: studio workspace state (Locale, ShowGrid, ZoomFactor, ProjectScreenFiles, InsertComponent).
+            if (Directory.Exists(timedRacingUiDir) && File.Exists(raceHudPath))
+            {
+                using var studioWs = new UiEditorWorkspaceModel();
+                Check(studioWs.OpenFile(raceHudPath, out _), "ui-0250: opens TimedRacing race_hud.ui.json");
+                Check(studioWs.ProjectScreenFiles.Count >= 4 &&
+                      studioWs.ProjectScreenFiles.Any(static p => p.EndsWith("race_hud.ui.json", StringComparison.OrdinalIgnoreCase)),
+                    "ui-0250: ProjectScreenFiles lists discovered project *.ui.json tabs");
+                string pauseEn = studioWs.PreviewInstance!.FindNode("race/pause")!.GetEffectiveText();
+                studioWs.SetLocale("zh-CN");
+                string pauseZh = studioWs.PreviewInstance!.FindNode("race/pause")!.GetEffectiveText();
+                Check(studioWs.Locale == "zh-CN" && pauseZh != pauseEn,
+                    "ui-0250: SetLocale switches live preview localization cleanly");
+                studioWs.SetShowGrid(false);
+                studioWs.SetZoomFactor(5.0);
+                Check(!studioWs.ShowGrid && studioWs.ZoomFactor == 2.0, "ui-0250: ShowGrid and ZoomFactor clamp correctly");
+                studioWs.SetZoomFactor(null);
+                Check(studioWs.ZoomFactor is null, "ui-0250: ZoomFactor resets to Fit (null)");
+
+                studioWs.NewDocument("comp-insert-test", 1280, 720);
+                UiCommitReceipt menuBtnRec = studioWs.InsertComponent("root", "MenuButton@1.0.0");
+                Check(menuBtnRec.Ok && menuBtnRec.MintedRefs.ContainsKey("$new") && studioWs.SelectedNodeId == menuBtnRec.MintedRefs["$new"],
+                    "ui-0250: InsertComponent creates and selects MenuButton@1.0.0");
+                UiCommitReceipt counterRec = studioWs.InsertComponent("root", "Counter@1.0.0");
+                Check(counterRec.Ok && counterRec.MintedRefs.ContainsKey("$new") && studioWs.SelectedNodeId == counterRec.MintedRefs["$new"],
+                    "ui-0250: InsertComponent auto-binds required Counter@1.0.0 port atomically");
+            }
         }
         finally
         {

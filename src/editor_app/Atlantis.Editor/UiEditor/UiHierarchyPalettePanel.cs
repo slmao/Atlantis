@@ -1,69 +1,113 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Atlantis.Editor.Model.UiEditor;
+using Atlantis.Ui.Core.Components;
 
 namespace Atlantis.Editor.UiEditor;
 
-// Left dock pane hosting base widget palette buttons and the interactive node hierarchy tree.
-public sealed class UiHierarchyPalettePanel : DockPanel
+// Left studio dock hosting 2-column color-coded widget palette, project components, and searchable rich hierarchy (Spec 0250 R4).
+public sealed class UiHierarchyPalettePanel : Border
 {
     private static readonly string[] PaletteTypes = { "Panel", "Stack", "Text", "Button", "Image", "ProgressBar", "ScrollView" };
 
     private readonly UiEditorWorkspaceModel _workspace;
-    private readonly ListBox _hierarchyList = new() { Margin = new Thickness(4) };
-    private IReadOnlyList<UiHierarchyItem> _items = Array.Empty<UiHierarchyItem>();
-    private bool _syncing;
+    private readonly TextBlock _catalogBadge = new() { FontSize = 10, FontFamily = UiEditorTheme.MonoFont, VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel _componentsSection = new() { Spacing = 4, Margin = new Thickness(0, 8, 0, 0) };
+    private readonly TextBox _searchBox = new()
+    {
+        PlaceholderText = "Filter node ID / type / slot...",
+        FontSize = 11.5,
+        MinHeight = 26,
+        Height = 26,
+        Padding = new Thickness(8, 3),
+        Background = UiEditorTheme.InsetBg,
+        BorderBrush = UiEditorTheme.Line,
+        CornerRadius = new CornerRadius(6),
+    };
+    private readonly StackPanel _treeRows = new() { Spacing = 2, Margin = new Thickness(6, 5) };
+    private IReadOnlyList<UiHierarchyItem> _allItems = Array.Empty<UiHierarchyItem>();
 
     public UiHierarchyPalettePanel(UiEditorWorkspaceModel workspace)
     {
         _workspace = workspace;
-        Width = 240;
+        Background = UiEditorTheme.DockBg;
+        BorderBrush = UiEditorTheme.Line;
+        BorderThickness = new Thickness(0, 0, 1, 0);
 
-        var paletteWrap = new WrapPanel { Margin = new Thickness(4) };
+        var root = new DockPanel();
+
+        // Top palette + dynamic project components block.
+        var topBlock = new StackPanel();
+        topBlock.Children.Add(UiEditorTheme.CreatePaneHeader("WIDGETS & COMPONENTS", _catalogBadge));
+
+        var paletteWrap = new Border
+        {
+            Padding = new Thickness(10, 8, 10, 10),
+            BorderBrush = UiEditorTheme.Line,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+        };
+        var paletteStack = new StackPanel();
+        var grid = new UniformGrid { Columns = 2 };
         foreach (string wType in PaletteTypes)
         {
             string captured = wType;
-            var btn = new Button { Content = "+ " + captured, Margin = new Thickness(2), Padding = new Thickness(6, 2), FontSize = 11 };
-            btn.Click += (_, _) =>
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+            row.Children.Add(UiEditorTheme.CreateDot(UiEditorTheme.WidgetAccent(captured)));
+            row.Children.Add(new TextBlock { Text = captured, FontSize = 11.5, Foreground = UiEditorTheme.Ink, VerticalAlignment = VerticalAlignment.Center });
+            var btn = new Button
             {
-                string parentId = ResolveInsertParentId();
-                _workspace.InsertWidget(parentId, captured);
+                Content = row,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Height = 28,
+                MinHeight = 28,
+                Margin = new Thickness(2.5),
+                Padding = new Thickness(8, 0),
+                Background = UiEditorTheme.ToolbarBg,
+                BorderBrush = UiEditorTheme.Line,
+                CornerRadius = new CornerRadius(6),
             };
-            paletteWrap.Children.Add(btn);
+            btn.Click += (_, _) => _workspace.InsertWidget(ResolveInsertParentId(), captured);
+            grid.Children.Add(btn);
         }
+        paletteStack.Children.Add(grid);
+        paletteStack.Children.Add(_componentsSection);
+        paletteWrap.Child = paletteStack;
+        topBlock.Children.Add(paletteWrap);
 
-        var paletteHeader = new TextBlock { Text = "Widget Palette", FontWeight = FontWeight.SemiBold, Margin = new Thickness(6, 6, 6, 2) };
-        var hierarchyHeader = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(6, 6, 6, 2) };
-        var upBtn = new Button { Content = "Up", Padding = new Thickness(6, 1), FontSize = 11 };
-        var downBtn = new Button { Content = "Down", Padding = new Thickness(6, 1), FontSize = 11 };
-        var delBtn = new Button { Content = "Del", Padding = new Thickness(6, 1), FontSize = 11 };
-        upBtn.Click += (_, _) => MoveSelected(-1);
-        downBtn.Click += (_, _) => MoveSelected(1);
-        delBtn.Click += (_, _) => { if (_workspace.SelectedNodeId is { } id && id != _workspace.Document?.Root.Id) _workspace.DeleteNode(id); };
-        hierarchyHeader.Children.Add(new TextBlock { Text = "Hierarchy", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-        hierarchyHeader.Children.Add(upBtn);
-        hierarchyHeader.Children.Add(downBtn);
-        hierarchyHeader.Children.Add(delBtn);
-
-        var top = new StackPanel();
-        top.Children.Add(paletteHeader);
-        top.Children.Add(paletteWrap);
-        top.Children.Add(new Separator());
-        top.Children.Add(hierarchyHeader);
-        SetDock(top, Dock.Top);
-        Children.Add(top);
-
-        _hierarchyList.SelectionChanged += (_, _) =>
+        // Hierarchy header with compact reorder/delete actions.
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
+        actions.Children.Add(MakeMiniTool("↑", "Move node up", () => MoveSelected(-1)));
+        actions.Children.Add(MakeMiniTool("↓", "Move node down", () => MoveSelected(1)));
+        actions.Children.Add(MakeMiniTool("✕", "Delete selected node", () =>
         {
-            if (_syncing || _hierarchyList.SelectedIndex < 0 || _hierarchyList.SelectedIndex >= _items.Count) return;
-            _workspace.SelectNode(_items[_hierarchyList.SelectedIndex].NodeId);
+            if (_workspace.SelectedNodeId is { } id && id != _workspace.Document?.Root.Id)
+                _workspace.DeleteNode(id);
+        }, danger: true));
+        topBlock.Children.Add(UiEditorTheme.CreatePaneHeader("HIERARCHY", actions));
+
+        var searchWrap = new Border
+        {
+            Padding = new Thickness(10, 7),
+            BorderBrush = UiEditorTheme.LineSubtle,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = _searchBox,
         };
-        Children.Add(_hierarchyList);
+        _searchBox.TextChanged += (_, _) => RebuildTreeRows();
+        topBlock.Children.Add(searchWrap);
+
+        DockPanel.SetDock(topBlock, Dock.Top);
+        root.Children.Add(topBlock);
+
+        root.Children.Add(new ScrollViewer { Content = _treeRows });
+        Child = root;
 
         _workspace.StateChanged += OnWorkspaceStateChanged;
         Refresh();
@@ -77,21 +121,173 @@ public sealed class UiHierarchyPalettePanel : DockPanel
 
     public void Refresh()
     {
-        _syncing = true;
-        _items = _workspace.GetHierarchy();
-        var display = new List<string>(_items.Count);
-        int selectedIdx = -1;
-        for (int i = 0; i < _items.Count; ++i)
+        bool hasCatalog = _workspace.ProjectCatalog is not null;
+        _catalogBadge.Text = hasCatalog ? "ui_catalog ✓" : "standalone";
+        _catalogBadge.Foreground = hasCatalog ? UiEditorTheme.SuccessText : UiEditorTheme.Dim;
+
+        RebuildProjectComponents();
+        _allItems = _workspace.GetHierarchy();
+        RebuildTreeRows();
+    }
+
+    private void RebuildProjectComponents()
+    {
+        _componentsSection.Children.Clear();
+        if (_workspace.ProjectCatalog is not { } cat || cat.Components.Components.Count == 0)
         {
-            UiHierarchyItem it = _items[i];
-            string indent = new(' ', it.Depth * 2);
-            string badges = (it.IsLocked ? " [L]" : "") + (it.IsHidden ? " [H]" : "") + (it.HasDiagnostics ? " [!]" : "");
-            display.Add($"{indent}{it.Label}{badges}");
-            if (string.Equals(it.NodeId, _workspace.SelectedNodeId, StringComparison.Ordinal)) selectedIdx = i;
+            _componentsSection.IsVisible = false;
+            return;
         }
-        _hierarchyList.ItemsSource = display;
-        _hierarchyList.SelectedIndex = selectedIdx;
-        _syncing = false;
+        _componentsSection.IsVisible = true;
+
+        var subHead = new DockPanel { Margin = new Thickness(2, 0, 2, 2) };
+        string themeText = _workspace.Document?.Theme?.Specifier ?? "";
+        if (!string.IsNullOrEmpty(themeText))
+        {
+            var tLbl = new TextBlock { Text = themeText, FontSize = 10, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.Dim };
+            DockPanel.SetDock(tLbl, Dock.Right);
+            subHead.Children.Add(tLbl);
+        }
+        subHead.Children.Add(new TextBlock { Text = "PROJECT COMPONENTS", FontSize = 10, FontWeight = FontWeight.SemiBold, Foreground = UiEditorTheme.Dim });
+        _componentsSection.Children.Add(subHead);
+
+        foreach (UiComponentDefinition comp in cat.Components.Components.Values.OrderBy(static c => c.Id, StringComparer.Ordinal))
+        {
+            string spec = $"{comp.Id}@{comp.Version}";
+            var row = new DockPanel { LastChildFill = true };
+            var ver = new Border
+            {
+                Background = UiEditorTheme.InsetBg,
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(5, 1),
+                Child = new TextBlock { Text = "@" + comp.Version, FontSize = 10, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.ComponentAccent },
+            };
+            DockPanel.SetDock(ver, Dock.Right);
+            row.Children.Add(ver);
+            row.Children.Add(new TextBlock { Text = "+ " + comp.Id, FontSize = 11.5, Foreground = UiEditorTheme.ComponentText, VerticalAlignment = VerticalAlignment.Center });
+
+            var btn = new Button
+            {
+                Content = row,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Height = 26,
+                MinHeight = 26,
+                Padding = new Thickness(8, 0),
+                Background = UiEditorTheme.ComponentSoft,
+                BorderBrush = UiEditorTheme.ComponentBorder,
+                CornerRadius = new CornerRadius(6),
+            };
+            btn.Click += (_, _) => _workspace.InsertComponent(ResolveInsertParentId(), spec);
+            _componentsSection.Children.Add(btn);
+        }
+    }
+
+    private void RebuildTreeRows()
+    {
+        _treeRows.Children.Clear();
+        string filter = (_searchBox.Text ?? "").Trim();
+
+        foreach (UiHierarchyItem item in _allItems)
+        {
+            if (filter.Length > 0 &&
+                !item.NodeId.Contains(filter, StringComparison.OrdinalIgnoreCase) &&
+                !item.TypeOrComponent.Contains(filter, StringComparison.OrdinalIgnoreCase) &&
+                !(item.SlotName?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false))
+                continue;
+
+            bool isSelected = string.Equals(item.NodeId, _workspace.SelectedNodeId, StringComparison.Ordinal);
+            var rowDock = new DockPanel { LastChildFill = true };
+
+            // Right badges: lock/diag + muted mono type.
+            var rightBadges = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            if (item.HasDiagnostics)
+                rightBadges.Children.Add(UiEditorTheme.CreatePill("!", UiEditorTheme.ErrorSoft, UiEditorTheme.ErrorBorder, UiEditorTheme.ErrorText, 9.5));
+            if (item.IsLocked)
+                rightBadges.Children.Add(UiEditorTheme.CreatePill("L", UiEditorTheme.WarningSoft, UiEditorTheme.WarningBorder, UiEditorTheme.WarningText, 9.5));
+            if (item.IsHidden)
+                rightBadges.Children.Add(UiEditorTheme.CreatePill("H", UiEditorTheme.RaisedBg, UiEditorTheme.LineStrong, UiEditorTheme.Subtle, 9.5));
+            rightBadges.Children.Add(new TextBlock
+            {
+                Text = item.TypeOrComponent,
+                FontSize = 10,
+                FontFamily = UiEditorTheme.MonoFont,
+                Foreground = isSelected ? UiEditorTheme.AccentLight : UiEditorTheme.Dim,
+                MaxWidth = 88,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            DockPanel.SetDock(rightBadges, Dock.Right);
+            rowDock.Children.Add(rightBadges);
+
+            // Left indented dot + optional [slot] + ellipsis-trimmed node ID (DockPanel prevents right-badge overlap).
+            var leftContent = new DockPanel
+            {
+                LastChildFill = true,
+                Margin = new Thickness(item.Depth * 14, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Border dot = UiEditorTheme.CreateDot(UiEditorTheme.WidgetAccent(item.TypeOrComponent));
+            dot.Margin = new Thickness(0, 0, 6, 0);
+            DockPanel.SetDock(dot, Dock.Left);
+            leftContent.Children.Add(dot);
+            if (!string.IsNullOrEmpty(item.SlotName))
+            {
+                Border slotPill = UiEditorTheme.CreatePill($"[{item.SlotName}]", UiEditorTheme.CyanSoft, UiEditorTheme.CyanBorder, UiEditorTheme.CyanText, 9.5);
+                slotPill.Margin = new Thickness(0, 0, 5, 0);
+                DockPanel.SetDock(slotPill, Dock.Left);
+                leftContent.Children.Add(slotPill);
+            }
+            leftContent.Children.Add(new TextBlock
+            {
+                Text = item.NodeId,
+                FontSize = 12,
+                FontWeight = isSelected ? FontWeight.SemiBold : FontWeight.Normal,
+                Foreground = isSelected ? Brushes.White : UiEditorTheme.Ink,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            rowDock.Children.Add(leftContent);
+
+            string capturedId = item.NodeId;
+            var btn = new Button
+            {
+                Content = rowDock,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Height = 27,
+                MinHeight = 27,
+                Padding = new Thickness(7, 0),
+                Background = isSelected ? UiEditorTheme.AccentSoft : Brushes.Transparent,
+                BorderBrush = isSelected ? UiEditorTheme.AccentBorder : Brushes.Transparent,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+            };
+            btn.Click += (_, _) => _workspace.SelectNode(capturedId);
+            _treeRows.Children.Add(btn);
+        }
+    }
+
+    private static Button MakeMiniTool(string glyph, string tip, Action onClick, bool danger = false)
+    {
+        var btn = new Button
+        {
+            Content = glyph,
+            Width = 22,
+            Height = 22,
+            MinHeight = 22,
+            Padding = new Thickness(0),
+            FontSize = 11,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Background = Brushes.Transparent,
+            BorderBrush = Brushes.Transparent,
+            Foreground = danger ? UiEditorTheme.ErrorText : UiEditorTheme.Subtle,
+            CornerRadius = new CornerRadius(4),
+        };
+        ToolTip.SetTip(btn, tip);
+        btn.Click += (_, _) => onClick();
+        return btn;
     }
 
     private string ResolveInsertParentId()
@@ -105,9 +301,9 @@ public sealed class UiHierarchyPalettePanel : DockPanel
 
     private void MoveSelected(int delta)
     {
-        int idx = _hierarchyList.SelectedIndex;
-        if (idx < 0 || idx >= _items.Count) return;
-        UiHierarchyItem it = _items[idx];
+        if (_workspace.SelectedNodeId is not { } selId) return;
+        UiHierarchyItem? it = _allItems.FirstOrDefault(x => string.Equals(x.NodeId, selId, StringComparison.Ordinal));
+        if (it is null) return;
         int target = Math.Clamp(it.ChildIndex + delta, 0, Math.Max(0, it.SiblingCount - 1));
         if (target != it.ChildIndex) _workspace.ReorderNode(it.NodeId, target);
     }
