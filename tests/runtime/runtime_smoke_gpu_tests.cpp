@@ -474,6 +474,36 @@ struct RuntimeSmokeTestAccess {
     ++app.sceneGeneration_;
   }
 
+  static void setDirectionalLightShadowPcf(RuntimeApplication& app, bool enabled) {
+    bool found = false;
+    for (const auto& [guid, entity] : app.scene_->entities.entries()) {
+      auto light = app.scene_->world.get<world::Light>(entity);
+      if (!light.isOk() || light.value().kind != world::LightKind::Directional) continue;
+      auto updated = light.value();
+      updated.shadowPcf = enabled;
+      REQUIRE(app.scene_->world.set(entity, updated).isOk());
+      found = true;
+    }
+    REQUIRE(found);
+    ++app.sceneGeneration_;
+  }
+
+  static void setDirectionalLightEulerRotation(RuntimeApplication& app, float pitch, float yaw, float roll) {
+    bool found = false;
+    for (const auto& [guid, entity] : app.scene_->entities.entries()) {
+      auto light = app.scene_->world.get<world::Light>(entity);
+      if (!light.isOk() || light.value().kind != world::LightKind::Directional) continue;
+      auto tf = app.scene_->world.get<world::Transform>(entity);
+      REQUIRE(tf.isOk());
+      auto updated = tf.value();
+      updated.localEulerAnglesRadians = {pitch, yaw, roll};
+      REQUIRE(app.scene_->world.set(entity, updated).isOk());
+      found = true;
+    }
+    REQUIRE(found);
+    ++app.sceneGeneration_;
+  }
+
   static void translateAllEntities(RuntimeApplication& app, float dx, float dy, float dz) {
     for (const auto& [guid, entity] : app.scene_->entities.entries()) {
       if (auto tf = app.scene_->world.get<world::Transform>(entity); tf.isOk()) {
@@ -2636,6 +2666,129 @@ TEST_CASE("Spec 0230 R3/R4: Cascaded directional shadows cover >32 m receivers, 
        << " shadowLiftedPixels: " << shadowLiftedPixels);
   CHECK(maskDiscardedShadowed * 2 < maskOpaqueShadowed);
   CHECK(shadowLiftedPixels > 2000);
+
+  REQUIRE(app.shutdown() == RuntimeExitReason::Success);
+}
+
+TEST_CASE("Spec 0239 R1-R5: CSM 5x5 Tent GatherRed PCF and uniform-flow RPB deliver smooth penumbras, "
+          "grazing-angle acne immunity, Forward/Deferred parity, and hard-shadow fallback under Fatal VVL",
+          "[runtime][gpu][deferred][forward][shadow][spec0239]") {
+  namespace fs = std::filesystem;
+  auto config = buildSmokeConfig();
+  config.renderPath = atlantis::runtime::RenderPath::Deferred;
+  config.deferredShaderDirectory =
+      (fs::path(ATLANTIS_RUNTIME_SHADER_DIR).parent_path() / "deferred_opaque_probe").string();
+
+  auto result = createRuntimeApplication(config);
+  REQUIRE(result.isOk());
+  auto app = std::move(result.value());
+  FakeOverlay overlay;
+  overlay.extent = {640, 360};
+  REQUIRE(app.attachOverlay(overlay, overlayShaders()).isOk());
+
+  // Shift +50 m along X so legacy distance=0 gives an exact unshadowed reference while distance=150 uses 4-cascade CSM.
+  RuntimeSmokeTestAccess::translateAllEntities(app, 50.0f, 0.0f, 0.0f);
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, false);
+  RuntimeSmokeTestAccess::setDiffuseGiCamera(app, false);
+
+  auto rgbSum = [](const RuntimeSmokeTestAccess::Readback& rb, std::uint32_t x, std::uint32_t y) -> int {
+    const std::size_t idx = (static_cast<std::size_t>(y) * 640 + x) * 4;
+    return int{rb.pixels[idx]} + int{rb.pixels[idx + 1]} + int{rb.pixels[idx + 2]};
+  };
+
+  auto countPenumbra = [&](const RuntimeSmokeTestAccess::Readback& unshadowed,
+                           const RuntimeSmokeTestAccess::Readback& candidate) {
+    // Count ground pixels darkened strictly in the intermediate penumbra band (15%..85% of local drop).
+    std::size_t penumbra = 0;
+    std::size_t deepShadow = 0;
+    for (std::uint32_t y = 180; y < 360; ++y) {
+      for (std::uint32_t x = 0; x < 640; ++x) {
+        const int u = rgbSum(unshadowed, x, y);
+        const int c = rgbSum(candidate, x, y);
+        const int drop = u - c;
+        if (drop > 6 && drop < 45) ++penumbra;
+        if (drop >= 45) ++deepShadow;
+      }
+    }
+    return std::pair{penumbra, deepShadow};
+  };
+
+  auto renderMode = [&](atlantis::runtime::RenderPath path, float dist, bool pcf) {
+    RuntimeSmokeTestAccess::setRenderPath(app, path);
+    RuntimeSmokeTestAccess::setDirectionalLightCascadeDistance(app, dist);
+    RuntimeSmokeTestAccess::setDirectionalLightShadowPcf(app, pcf);
+    app.runFrame();
+    app.runFrame();
+    REQUIRE(app.shouldContinue());
+    if (path == atlantis::runtime::RenderPath::Deferred) {
+      REQUIRE(RuntimeSmokeTestAccess::hasActiveDeferredResolve(app));
+    }
+    return RuntimeSmokeTestAccess::readViewport(app);
+  };
+
+  // 1. Forward then Deferred 5x5 Tent CSM vs hard CSM (shadowPcf=false) & unshadowed baseline.
+  const auto fwdUnshadowed = renderMode(atlantis::runtime::RenderPath::Forward, 0.0f, true);
+  const auto fwdHard = renderMode(atlantis::runtime::RenderPath::Forward, 150.0f, false);
+  const auto fwdSoft = renderMode(atlantis::runtime::RenderPath::Forward, 150.0f, true);
+  const auto defUnshadowed = renderMode(atlantis::runtime::RenderPath::Deferred, 0.0f, true);
+  const auto defHard = renderMode(atlantis::runtime::RenderPath::Deferred, 150.0f, false);
+  const auto defSoft = renderMode(atlantis::runtime::RenderPath::Deferred, 150.0f, true);
+
+  const auto [defHardPen, defHardDeep] = countPenumbra(defUnshadowed, defHard);
+  const auto [defSoftPen, defSoftDeep] = countPenumbra(defUnshadowed, defSoft);
+  const auto [fwdHardPen, fwdHardDeep] = countPenumbra(fwdUnshadowed, fwdHard);
+  const auto [fwdSoftPen, fwdSoftDeep] = countPenumbra(fwdUnshadowed, fwdSoft);
+
+  INFO("Spec 0239 Deferred penumbra/deep: hard=" << defHardPen << "/" << defHardDeep
+       << " soft=" << defSoftPen << "/" << defSoftDeep);
+  INFO("Spec 0239 Forward  penumbra/deep: hard=" << fwdHardPen << "/" << fwdHardDeep
+       << " soft=" << fwdSoftPen << "/" << fwdSoftDeep);
+  CHECK(defSoftDeep > 300);
+  CHECK(fwdSoftDeep > 300);
+  // 5x5 Tent PCF produces a noticeably wider smooth penumbra transition than hard shadowPcf=false.
+  CHECK(defSoftPen > defHardPen + 80);
+  CHECK(fwdSoftPen > fwdHardPen + 80);
+
+  // Forward vs Deferred soft CSM parity.
+  double fwdDefMae = 0.0;
+  for (std::size_t i = 0; i < defSoft.pixels.size(); i += 4) {
+    fwdDefMae += std::abs(int{defSoft.pixels[i]} - int{fwdSoft.pixels[i]}) +
+                 std::abs(int{defSoft.pixels[i + 1]} - int{fwdSoft.pixels[i + 1]}) +
+                 std::abs(int{defSoft.pixels[i + 2]} - int{fwdSoft.pixels[i + 2]});
+  }
+  fwdDefMae /= static_cast<double>(defSoft.pixels.size() / 4 * 3);
+  INFO("Spec 0239 Forward vs Deferred soft CSM MAE: " << fwdDefMae);
+  CHECK(fwdDefMae < 2.5);
+
+  // 2. Grazing-angle light (~20 deg elevation, high sinTheta) where wide flat 5x5 PCF without RPB suffers severe acne:
+  //    verify unoccluded ground pixels outside caster shadow match unshadowed reference (acne-free).
+  RuntimeSmokeTestAccess::setDirectionalLightEulerRotation(app, -0.35f, 0.55f, 0.0f);
+  const auto grazeUnshadowed = renderMode(atlantis::runtime::RenderPath::Deferred, 0.0f, true);
+  const auto grazeSoft = renderMode(atlantis::runtime::RenderPath::Deferred, 150.0f, true);
+  std::size_t grazeShadowed = 0;
+  std::size_t grazeOpenLit = 0;
+  std::size_t grazeAcne = 0;
+  // Far-left ground strip (x < 90, y in [220, 340]) sits in open sunlight away from the centered casters.
+  for (std::uint32_t y = 220; y < 340; ++y) {
+    for (std::uint32_t x = 10; x < 90; ++x) {
+      const int u = rgbSum(grazeUnshadowed, x, y);
+      const int c = rgbSum(grazeSoft, x, y);
+      if (u > 60) {
+        ++grazeOpenLit;
+        if (u - c > 9) ++grazeAcne;
+      }
+    }
+  }
+  for (std::uint32_t y = 180; y < 360; ++y) {
+    for (std::uint32_t x = 0; x < 640; ++x) {
+      if (rgbSum(grazeUnshadowed, x, y) - rgbSum(grazeSoft, x, y) > 18) ++grazeShadowed;
+    }
+  }
+  INFO("Spec 0239 Grazing-angle openLit=" << grazeOpenLit << " acne=" << grazeAcne
+       << " totalShadowed=" << grazeShadowed);
+  CHECK(grazeOpenLit > 1000);
+  CHECK(grazeAcne * 50 < grazeOpenLit);  // < 2% deviation on open lit grazing ground
+  CHECK(grazeShadowed > 500);
 
   REQUIRE(app.shutdown() == RuntimeExitReason::Success);
 }

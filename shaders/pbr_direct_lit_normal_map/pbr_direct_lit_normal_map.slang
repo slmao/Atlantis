@@ -238,6 +238,8 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFa
     // work. The cutoff is 0 unless the material is Mask, and alpha >= 0,
     // so Opaque/Blend materials never discard.
     if (surface.coverageAlpha < pushConstants.alphaCutoff) discard;
+    float3 dWorldDx = ddx(input.worldPosition);
+    float3 dWorldDy = ddy(input.worldPosition);
 
     float2 factors = evaluatePbrFactors(pushConstants.metallicFactor, pushConstants.roughnessFactor);
     surface.metallic = factors.x;
@@ -283,7 +285,7 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFa
                 evaluatePbrDirectSplit(surface, V, L, NdotL, alpha, F0, diffuseColor, float3(1.0));
             float3 brdf = brdfTerms.diffuse + brdfTerms.specular;
 
-            float shadowFactor = computeShadowFactor(input.worldPosition, N, NdotL);
+            float shadowFactor = computeShadowFactor(input.worldPosition, N, NdotL, dWorldDx, dWorldDy);
             accumulated += shadowFactor * brdf * radiance * NdotL;
             if (kPremultiplyDiffuseAlpha) {
                 premultDiffuse += shadowFactor * brdfTerms.diffuse * radiance * NdotL;

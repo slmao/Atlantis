@@ -1,6 +1,7 @@
 # ADR 0280: Cascaded Directional Shadow 5×5 Tent PCF via `GatherRed` and Uniform-Flow Geometric Receiver-Plane Depth Bias
 
-- **Status:** Proposed
+- **Status:** Accepted
+- **Acceptance:** Accepted in Design PR #648 (`b8a5afb1`)
 - **Date:** 2026-12-20
 - **Deciders:** slmao
 - **Related Spec:** [Spec 0239](../specs/0239-csm-5x5-tent-pcf-and-receiver-plane-bias.md)

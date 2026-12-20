@@ -59,6 +59,8 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     float viewDistance = camera.projection[2][3] / (depth + camera.projection[2][2]);
     float3 relativePosition = mul(resolve.inverseRelativeProjection, float4(ndc, 0.0, 1.0)).xyz * viewDistance;
     float3 worldPosition = camera.cameraWorldPosition + relativePosition;
+    float3 dWorldDx = ddx(worldPosition);
+    float3 dWorldDy = ddy(worldPosition);
     float4 base = surfaceImage.Load(address);
     float4 shading = shadingImage.Load(address);
     PbrSurface surface;
@@ -94,7 +96,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
         if (ndotl > 0.0) {
             float3 radiance = camera.directionalLights[i].color * camera.directionalLights[i].intensity;
             float3 brdf = evaluatePbrDirect(surface, view, light, ndotl, alpha, f0, diffuseColor, energyComp);
-            accumulated += computeShadowFactor(worldPosition, normal, ndotl) * brdf * radiance * ndotl;
+            accumulated += computeShadowFactor(worldPosition, normal, ndotl, dWorldDx, dWorldDy) * brdf * radiance * ndotl;
         }
     }
 
