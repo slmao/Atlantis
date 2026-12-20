@@ -66,7 +66,7 @@ public sealed class UiRuntimeNode
     public bool IsVirtualManaged { get; internal set; }
     public int BoundVirtualIndex { get; internal set; } = -1;
     public string? RuntimeItemKey { get; set; }
-    // Unified scroll sync hooks attached by UiVirtualList so wheel/touch/resize/programmatic scroll share one state (Spec 0248 R8).
+    // Unified scroll sync hooks attached by UiVirtualList so wheel/touch/resize/programmatic scroll share one state (Spec 0249 R8).
     internal Action<float>? OnScrollOffsetChanged { get; set; }
     internal Action? OnVirtualLayoutSync { get; set; }
 

@@ -135,6 +135,14 @@ TEST_CASE("Each lit shader's cofactorNormal copy is byte-identical to the refere
           std::string::npos);
     CHECK(text.find("mul((float3x3)pushConstants.objectToWorld, input.normal)") == std::string::npos);
   }
+  {
+    // Spec 0247 / ADR 0288 D3: instanced geometry vertex shaders share the exact cofactorNormal helper.
+    const std::filesystem::path instancedPath =
+        std::filesystem::path(ATLANTIS_SHADER_SOURCE_DIR) / "instanced" / "instanced_geometry.slang";
+    const std::string text = readText(instancedPath);
+    CHECK(markedBlock(text) == reference);
+    CHECK(text.find("output.worldNormal = cofactorNormal(objectToWorld, input.normal);") != std::string::npos);
+  }
 }
 
 TEST_CASE("material diagnostic shading inputs match their ordinary PBR expressions",

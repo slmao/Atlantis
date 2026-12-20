@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <numeric>
 #include <unordered_map>
 #include <vector>
@@ -166,8 +168,32 @@ struct CascadeCasterBatch {
   return batches;
 }
 
-void drawDirectionalCascades(const DirectionalShadowCascadeInput& cascades, std::span<const DrawItem> items,
-                             const std::array<CascadeCasterBatch, 4>& batches, rhi::CommandList& cmd) {
+constexpr std::uint32_t kMinInstancedBatchSize = 2;
+constexpr std::size_t kInstanceMatrixBytes = sizeof(float) * 16;
+
+[[nodiscard]] std::optional<std::uint32_t> writeInstanceMatrices(const InstancingInput* instancing,
+                                                                 std::uint32_t& instanceCursor,
+                                                                 std::span<const DrawItem> items,
+                                                                 std::span<const std::uint32_t> indices) noexcept {
+  if (!instancing || !instancing->instanceBuffer || !instancing->instanceBuffer->mappedData()) return std::nullopt;
+  if (indices.size() < kMinInstancedBatchSize) return std::nullopt;
+  const auto count = static_cast<std::uint32_t>(indices.size());
+  if (count > instancing->maxInstances || instanceCursor > instancing->maxInstances - count) return std::nullopt;
+  const std::uint32_t firstInstance = instanceCursor;
+  auto* dst = static_cast<std::byte*>(instancing->instanceBuffer->mappedData()) +
+              static_cast<std::size_t>(firstInstance) * kInstanceMatrixBytes;
+  for (std::size_t i = 0; i < indices.size(); ++i) {
+    std::memcpy(dst + i * kInstanceMatrixBytes, items[indices[i]].objectToWorld.data(), kInstanceMatrixBytes);
+  }
+  instanceCursor += count;
+  return firstInstance;
+}
+
+std::uint32_t drawDirectionalCascades(const DirectionalShadowCascadeInput& cascades, std::span<const DrawItem> items,
+                                      const std::array<CascadeCasterBatch, 4>& batches,
+                                      const InstancingInput* instancing, std::uint32_t& instanceCursor,
+                                      rhi::CommandList& cmd) {
+  std::uint32_t drawCalls = 0;
   const std::uint32_t tileSize = cascades.tileSize;
   for (std::uint32_t c = 0; c < 4; ++c) {
     const rhi::Rect2D tile{static_cast<std::int32_t>((c & 1U) * tileSize),
@@ -178,20 +204,92 @@ void drawDirectionalCascades(const DirectionalShadowCascadeInput& cascades, std:
     const auto& viewProj = cascades.cascadeViewProjections[c];
     const auto& batch = batches[c];
     if (!batch.opaqueOrder.empty()) {
-      cmd.bindPipeline(cascades.opaquePipeline);
-      for (const std::uint32_t index : batch.opaqueOrder) {
+      const rhi::Pipeline* boundOpaque = nullptr;
+      std::size_t cursor = 0;
+      while (cursor < batch.opaqueOrder.size()) {
+        const std::uint32_t index = batch.opaqueOrder[cursor];
         const DrawItem& item = items[index];
+        if (instancing && instancing->cascadeOpaquePipeline) {
+          std::size_t runEnd = cursor + 1;
+          while (runEnd < batch.opaqueOrder.size() && items[batch.opaqueOrder[runEnd]].mesh == item.mesh) {
+            ++runEnd;
+          }
+          const std::span<const std::uint32_t> run{batch.opaqueOrder.data() + cursor, runEnd - cursor};
+          if (const auto firstInstance = writeInstanceMatrices(instancing, instanceCursor, items, run)) {
+            if (boundOpaque != instancing->cascadeOpaquePipeline) {
+              cmd.bindPipeline(*instancing->cascadeOpaquePipeline);
+              boundOpaque = instancing->cascadeOpaquePipeline;
+            }
+            cmd.bindVertexBuffer(item.mesh->vertexBuffer());
+            cmd.bindInstanceBuffer(*instancing->instanceBuffer);
+            cmd.bindIndexBuffer(item.mesh->indexBuffer());
+            cmd.pushConstant(viewProj.data(), sizeof(viewProj));
+            cmd.drawIndexedInstanced(item.mesh->indexCount(), static_cast<std::uint32_t>(run.size()), 0, 0,
+                                     *firstInstance);
+            ++drawCalls;
+            cursor = runEnd;
+            continue;
+          }
+        }
+        if (boundOpaque != &cascades.opaquePipeline) {
+          cmd.bindPipeline(cascades.opaquePipeline);
+          boundOpaque = &cascades.opaquePipeline;
+        }
         const auto objectToClip = multiplyShadowMatrix(viewProj, item.objectToWorld);
         cmd.bindVertexBuffer(item.mesh->vertexBuffer());
         cmd.bindIndexBuffer(item.mesh->indexBuffer());
         cmd.pushConstant(objectToClip.data(), sizeof(objectToClip));
         cmd.drawIndexed(item.mesh->indexCount());
+        ++drawCalls;
+        ++cursor;
       }
     }
     if (!batch.maskOrder.empty()) {
       const rhi::Pipeline* boundPipeline = nullptr;
-      for (const std::uint32_t index : batch.maskOrder) {
+      std::size_t cursor = 0;
+      while (cursor < batch.maskOrder.size()) {
+        const std::uint32_t index = batch.maskOrder[cursor];
         const DrawItem& item = items[index];
+        rhi::Pipeline* instMaskPipeline =
+            (instancing && index < instancing->cascadeMaskPipelinesByDrawItem.size())
+                ? instancing->cascadeMaskPipelinesByDrawItem[index]
+                : nullptr;
+        if (instMaskPipeline != nullptr) {
+          const float cutoff = item.material->alphaCutoff();
+          const float baseAlpha = item.material->baseColorFactor()[3];
+          std::size_t runEnd = cursor + 1;
+          while (runEnd < batch.maskOrder.size()) {
+            const std::uint32_t nextIdx = batch.maskOrder[runEnd];
+            const DrawItem& nextItem = items[nextIdx];
+            if (nextIdx >= instancing->cascadeMaskPipelinesByDrawItem.size() ||
+                instancing->cascadeMaskPipelinesByDrawItem[nextIdx] != instMaskPipeline) {
+              break;
+            }
+            if (nextItem.mesh != item.mesh || nextItem.material->alphaCutoff() != cutoff ||
+                nextItem.material->baseColorFactor()[3] != baseAlpha) {
+              break;
+            }
+            ++runEnd;
+          }
+          const std::span<const std::uint32_t> run{batch.maskOrder.data() + cursor, runEnd - cursor};
+          if (const auto firstInstance = writeInstanceMatrices(instancing, instanceCursor, items, run)) {
+            if (instMaskPipeline != boundPipeline) {
+              cmd.bindPipeline(*instMaskPipeline);
+              cmd.bindTexture(0, *item.material->sampledTexture(), *item.material->sampler());
+              boundPipeline = instMaskPipeline;
+            }
+            const MaskShadowPushConstants push{viewProj, cutoff, baseAlpha, {0.0f, 0.0f}};
+            cmd.bindVertexBuffer(item.mesh->vertexBuffer());
+            cmd.bindInstanceBuffer(*instancing->instanceBuffer);
+            cmd.bindIndexBuffer(item.mesh->indexBuffer());
+            cmd.pushConstant(&push, sizeof(push));
+            cmd.drawIndexedInstanced(item.mesh->indexCount(), static_cast<std::uint32_t>(run.size()), 0, 0,
+                                     *firstInstance);
+            ++drawCalls;
+            cursor = runEnd;
+            continue;
+          }
+        }
         rhi::Pipeline* pipeline = cascades.maskPipelinesByDrawItem[index];
         if (pipeline != boundPipeline) {
           cmd.bindPipeline(*pipeline);
@@ -205,9 +303,12 @@ void drawDirectionalCascades(const DirectionalShadowCascadeInput& cascades, std:
         cmd.bindIndexBuffer(item.mesh->indexBuffer());
         cmd.pushConstant(&push, sizeof(push));
         cmd.drawIndexed(item.mesh->indexCount());
+        ++drawCalls;
+        ++cursor;
       }
     }
   }
+  return drawCalls;
 }
 
 void drawLocalShadow(const LocalShadowInput& light, rhi::CommandList& cmd) {
@@ -593,6 +694,150 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
   cmd.drawIndexed(item.mesh->indexCount());
 }
 
+// Spec 0247 / ADR 0288 D4: binds shared material/environment/shadow/AO state and
+// issues one hardware-instanced draw for a contiguous batch of >= 2 items.
+template <DrawView view, class... AoBinding>
+void drawInstancedBatch(rhi::CommandList& cmd, rhi::Pipeline& instancedPipeline, rhi::Buffer& instanceBuffer,
+                        const DrawItem& item, std::uint32_t instanceCount, std::uint32_t firstInstance,
+                        rhi::Buffer& cameraUniformBuffer, const EnvironmentLighting* environmentLighting,
+                        rhi::ShadowMap& shadowMap, rhi::Sampler& shadowMapSampler, const LocalShadowInput* localShadow,
+                        const AoBinding&... aoBinding) {
+  static_assert(sizeof...(AoBinding) <= 1);
+  const bool receivesLocalShadow = localShadow &&
+      (view == DrawView::DeferredPassthrough ? item.material->isLitTextured() : item.localShadowPipeline != nullptr);
+  cmd.bindPipeline(instancedPipeline);
+  cmd.bindVertexBuffer(item.mesh->vertexBuffer());
+  cmd.bindInstanceBuffer(instanceBuffer);
+  cmd.bindIndexBuffer(item.mesh->indexBuffer());
+  cmd.bindUniformBuffer(cameraUniformBuffer);
+  if (receivesLocalShadow)
+    cmd.bindTexture(view == DrawView::DeferredPassthrough ? 2U : item.localShadowBinding, localShadow->atlas,
+                    localShadow->sampler);
+  if constexpr (sizeof...(AoBinding) != 0) {
+    const auto& ao = (aoBinding, ...);
+    if (ao.receiver.pipeline) {
+      cmd.bindTexture(ao.receiver.binding, ao.input.visibility, ao.input.sampler);
+    }
+  }
+  if (item.material->sampledTexture() != nullptr) {
+    cmd.bindTexture(1, *item.material->sampledTexture(), *item.material->sampler());
+  }
+  switch (item.material->environmentBinding()) {
+    case MaterialEnvironmentBinding::None:
+      break;
+    case MaterialEnvironmentBinding::Ibl:
+      if (environmentLighting == nullptr) {
+        ATLANTIS_CHECK_MSG(false, "an IBL Material requires frame-scoped EnvironmentLighting");
+      } else {
+        cmd.bindTexture(2, environmentLighting->prefilteredEnvironment, environmentLighting->environmentSampler);
+        cmd.bindTexture(3, environmentLighting->dfgLut, environmentLighting->dfgSampler);
+      }
+      break;
+  }
+  if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit) {
+    const std::uint32_t shadowBinding =
+        item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 4U : 2U;
+    cmd.bindTexture(shadowBinding, shadowMap, shadowMapSampler);
+  }
+  if (item.material->normalMapTexture() != nullptr) {
+    std::uint32_t normalMapBinding = 0;
+    if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrClearcoat ||
+        item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrSheen ||
+        item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrAnisotropic) {
+      normalMapBinding = 4U;
+    } else {
+      normalMapBinding = item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 5U : 3U;
+    }
+    cmd.bindTexture(normalMapBinding, *item.material->normalMapTexture(), *item.material->sampler());
+  }
+  if (item.material->emissiveTexture() != nullptr) {
+    std::uint32_t emissiveBinding = 0;
+    if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrClearcoat ||
+        item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrSheen ||
+        item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrAnisotropic) {
+      emissiveBinding = 4U;
+    } else {
+      emissiveBinding = item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 5U : 3U;
+    }
+    if (item.material->normalMapTexture() != nullptr) ++emissiveBinding;
+    cmd.bindTexture(emissiveBinding, *item.material->emissiveTexture(), *item.material->sampler());
+  }
+  if (item.material->metallicRoughnessMap() || item.material->occlusionMap()) {
+    auto binding = item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 6u : 4u;
+    if (item.material->normalMapTexture()) ++binding;
+    if (const auto* packed = item.material->metallicRoughnessMap())
+      cmd.bindTexture(binding++, *packed, *item.material->sampler());
+    if (const auto* occlusion = item.material->occlusionMap())
+      cmd.bindTexture(binding, *occlusion, *item.material->sampler());
+  }
+  switch (item.material->pushConstantLayout()) {
+    case MaterialPushConstantLayout::ObjectToWorldOnly:
+      // Instanced vertex shader reads objectToWorld from binding 1; fragment needs no push constants.
+      break;
+    case MaterialPushConstantLayout::PbrDirectLit: {
+      PbrPushConstants payload;
+      std::copy(item.objectToWorld.begin(), item.objectToWorld.end(), std::begin(payload.objectToWorld));
+      const auto& baseColorFactor = item.material->baseColorFactor();
+      std::copy(baseColorFactor.begin(), baseColorFactor.end(), std::begin(payload.baseColorFactor));
+      payload.metallicFactor = item.material->metallicFactor();
+      payload.roughnessFactor = item.material->roughnessFactor();
+      const auto& emissiveFactor = item.material->emissiveFactor();
+      std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
+      payload.alphaCutoff = item.material->alphaCutoff();
+      payload.mirrorBackfaceNormal = item.material->mirrorBackfaceNormal() ? 1.0f : 0.0f;
+      cmd.pushConstant(&payload, sizeof(payload));
+      break;
+    }
+    case MaterialPushConstantLayout::PbrClearcoat: {
+      PbrClearcoatPushConstants payload;
+      std::copy(item.objectToWorld.begin(), item.objectToWorld.end(), std::begin(payload.objectToWorld));
+      const auto& baseColorFactor = item.material->baseColorFactor();
+      std::copy(baseColorFactor.begin(), baseColorFactor.end(), std::begin(payload.baseColorFactor));
+      payload.metallicFactor = item.material->metallicFactor();
+      payload.roughnessFactor = item.material->roughnessFactor();
+      payload.clearcoatFactor = item.material->clearcoatFactor();
+      payload.clearcoatRoughness = item.material->clearcoatRoughness();
+      const auto& emissiveFactor = item.material->emissiveFactor();
+      std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
+      payload.alphaCutoff = item.material->alphaCutoff();
+      cmd.pushConstant(&payload, sizeof(payload));
+      break;
+    }
+    case MaterialPushConstantLayout::PbrSheen: {
+      PbrSheenPushConstants payload;
+      std::copy(item.objectToWorld.begin(), item.objectToWorld.end(), std::begin(payload.objectToWorld));
+      const auto& baseColorFactor = item.material->baseColorFactor();
+      std::copy(baseColorFactor.begin(), baseColorFactor.end(), std::begin(payload.baseColorFactor));
+      payload.metallicFactor = item.material->metallicFactor();
+      payload.roughnessFactor = item.material->roughnessFactor();
+      const auto& sheenColor = item.material->sheenColor();
+      std::copy(sheenColor.begin(), sheenColor.end(), std::begin(payload.sheenColor));
+      payload.sheenRoughness = item.material->sheenRoughness();
+      const auto& emissiveFactor = item.material->emissiveFactor();
+      std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
+      payload.alphaCutoff = item.material->alphaCutoff();
+      cmd.pushConstant(&payload, sizeof(payload));
+      break;
+    }
+    case MaterialPushConstantLayout::PbrAnisotropic: {
+      PbrAnisotropicPushConstants payload;
+      std::copy(item.objectToWorld.begin(), item.objectToWorld.end(), std::begin(payload.objectToWorld));
+      const auto& baseColorFactor = item.material->baseColorFactor();
+      std::copy(baseColorFactor.begin(), baseColorFactor.end(), std::begin(payload.baseColorFactor));
+      payload.metallicFactor = item.material->metallicFactor();
+      payload.roughnessFactor = item.material->roughnessFactor();
+      payload.anisotropyFactor = item.material->anisotropyFactor();
+      payload.anisotropyRotation = item.material->anisotropyRotation();
+      const auto& emissiveFactor = item.material->emissiveFactor();
+      std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
+      payload.alphaCutoff = item.material->alphaCutoff();
+      cmd.pushConstant(&payload, sizeof(payload));
+      break;
+    }
+  }
+  cmd.drawIndexedInstanced(item.mesh->indexCount(), instanceCount, 0, 0, firstInstance);
+}
+
 }  // namespace
 
 FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, const FrameRenderParams& params) {
@@ -627,6 +872,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   const DepthOfFieldInput* depthOfField = params.depthOfField;
   const DeferredFrameInput* opaqueProbe = params.deferred;
   const LensOutput* lens = params.lens;
+  const InstancingInput* instancing = params.instancing;
   const bool blackSkyBackground = params.blackSkyBackground;
   const bool opaqueOnly = params.opaqueOnly;
   ATL_PROFILE_SCOPE("Renderer");
@@ -655,6 +901,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   }
   const bool bloomOn = bloom != nullptr && bloom->strength > 0.0f;
   FrameDrawStats drawStats{};
+  std::uint32_t instanceCursor = 0;
   std::vector<std::uint32_t> drawOrder =
       drawOrderFor(drawItems, cameraWorldPosition, params.primaryFrustumClip, localShadow, planar, ambientOcclusion,
                    diffuseGi, opaqueProbe, drawStats);
@@ -691,20 +938,57 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   const auto shadowPass = builder.declarePass("shadow");
   builder.writes(shadowPass, shadowMapResource, atlantis::rhi::ResourceState::DepthAttachmentReadWrite);
   builder.setExecute(shadowPass, [directionalCascades, &shadowCastPipeline, &shadowLightSpaceBuffer,
-                                  shadowCasterDrawItems, &shadowOrder,
-                                  &cascadeBatches](atlantis::rhi::CommandList& cmd) {
+                                  shadowCasterDrawItems, &shadowOrder, &cascadeBatches, instancing, &instanceCursor,
+                                  &drawStats](atlantis::rhi::CommandList& cmd) {
     if (directionalCascades) {
-      drawDirectionalCascades(*directionalCascades, shadowCasterDrawItems, cascadeBatches, cmd);
+      drawStats.shadowPassDrawCalls +=
+          drawDirectionalCascades(*directionalCascades, shadowCasterDrawItems, cascadeBatches, instancing,
+                                  instanceCursor, cmd);
       return;
     }
-    cmd.bindPipeline(shadowCastPipeline);
-    cmd.bindUniformBuffer(shadowLightSpaceBuffer);
-    for (const std::uint32_t index : shadowOrder) {
+    if (shadowOrder.empty()) {
+      cmd.bindPipeline(shadowCastPipeline);
+      cmd.bindUniformBuffer(shadowLightSpaceBuffer);
+      return;
+    }
+    const rhi::Pipeline* boundShadow = nullptr;
+    std::size_t cursor = 0;
+    while (cursor < shadowOrder.size()) {
+      const std::uint32_t index = shadowOrder[cursor];
       const DrawItem& item = shadowCasterDrawItems[index];
+      if (instancing && instancing->shadowCastPipeline) {
+        std::size_t runEnd = cursor + 1;
+        while (runEnd < shadowOrder.size() && shadowCasterDrawItems[shadowOrder[runEnd]].mesh == item.mesh) {
+          ++runEnd;
+        }
+        const std::span<const std::uint32_t> run{shadowOrder.data() + cursor, runEnd - cursor};
+        if (const auto firstInstance = writeInstanceMatrices(instancing, instanceCursor, shadowCasterDrawItems, run)) {
+          if (boundShadow != instancing->shadowCastPipeline) {
+            cmd.bindPipeline(*instancing->shadowCastPipeline);
+            cmd.bindUniformBuffer(shadowLightSpaceBuffer);
+            boundShadow = instancing->shadowCastPipeline;
+          }
+          cmd.bindVertexBuffer(item.mesh->vertexBuffer());
+          cmd.bindInstanceBuffer(*instancing->instanceBuffer);
+          cmd.bindIndexBuffer(item.mesh->indexBuffer());
+          cmd.drawIndexedInstanced(item.mesh->indexCount(), static_cast<std::uint32_t>(run.size()), 0, 0,
+                                   *firstInstance);
+          ++drawStats.shadowPassDrawCalls;
+          cursor = runEnd;
+          continue;
+        }
+      }
+      if (boundShadow != &shadowCastPipeline) {
+        cmd.bindPipeline(shadowCastPipeline);
+        cmd.bindUniformBuffer(shadowLightSpaceBuffer);
+        boundShadow = &shadowCastPipeline;
+      }
       cmd.bindVertexBuffer(item.mesh->vertexBuffer());
       cmd.bindIndexBuffer(item.mesh->indexBuffer());
       cmd.pushConstant(item.objectToWorld.data(), item.objectToWorld.size() * sizeof(float));
       cmd.drawIndexed(item.mesh->indexCount());
+      ++drawStats.shadowPassDrawCalls;
+      ++cursor;
     }
   });
 
@@ -798,31 +1082,58 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
 
     const auto evaluate = builder.declarePass("ao_evaluate");
     const auto resolve = builder.declarePass("ao_resolve");
+    std::optional<render_graph::ResourceHandle> aoPrevHistory;
+    if (ao.deferredFullRes && ao.previousVisibility) {
+      aoPrevHistory = builder.declareResource("ao_history_previous");
+    }
     builder.reads(evaluate, aoDepth, rhi::ResourceState::ShaderRead);
+    if (ao.deferredFullRes && opaqueProbe) {
+      builder.reads(evaluate, deferredRecords[1], rhi::ResourceState::ShaderRead);
+    }
     builder.writes(evaluate, aoHalf, rhi::ResourceState::ColorAttachmentOutput);
     builder.reads(resolve, aoDepth, rhi::ResourceState::ShaderRead);
     builder.reads(resolve, aoHalf, rhi::ResourceState::ShaderRead);
+    if (aoPrevHistory) {
+      builder.reads(resolve, *aoPrevHistory, rhi::ResourceState::ShaderRead);
+    }
     builder.writes(resolve, aoVisibility, rhi::ResourceState::ColorAttachmentOutput);
     builder.reads(aoConsumer, aoVisibility, rhi::ResourceState::ShaderRead);
-    const auto drawAo = [&ao, &depthTarget, &fullscreenTriangleVertexBuffer, &fullscreenTriangleIndexBuffer]
-        (rhi::CommandList& cmd, bool resolving) {
+    const auto drawAo = [&ao, &depthTarget, &cameraUniformBuffer, opaqueProbe, &fullscreenTriangleVertexBuffer,
+                         &fullscreenTriangleIndexBuffer](rhi::CommandList& cmd, bool resolving) {
       cmd.bindPipeline(resolving ? ao.resolve : ao.evaluate);
       cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
       cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
-      if (ao.depth) cmd.bindTexture(0, *ao.depth, ao.sampler);
-      else cmd.bindDepthTexture(0, depthTarget, ao.sampler);
-      if (resolving) cmd.bindTexture(1, ao.halfVisibility, ao.sampler);
-      cmd.pushConstant(&ao.constants, sizeof(ao.constants));
+      if (ao.deferredFullRes && opaqueProbe) {
+        if (resolving) {
+          if (ao.depth) cmd.bindTexture(0, *ao.depth, ao.sampler);
+          else cmd.bindDepthTexture(0, depthTarget, ao.sampler);
+          cmd.bindTexture(1, ao.halfVisibility, ao.sampler);
+          auto& lin = ao.linearSampler ? *ao.linearSampler : ao.sampler;
+          cmd.bindTexture(2, ao.previousVisibility ? *ao.previousVisibility : ao.halfVisibility, lin);
+        } else {
+          cmd.bindUniformBuffer(cameraUniformBuffer);
+          if (ao.depth) cmd.bindTexture(1, *ao.depth, ao.sampler);
+          else cmd.bindDepthTexture(1, depthTarget, ao.sampler);
+          cmd.bindTexture(2, *opaqueProbe->records[1], opaqueProbe->recordSampler);
+        }
+        cmd.pushConstant(&ao.deferredConstants, sizeof(ao.deferredConstants));
+      } else {
+        if (ao.depth) cmd.bindTexture(0, *ao.depth, ao.sampler);
+        else cmd.bindDepthTexture(0, depthTarget, ao.sampler);
+        if (resolving) cmd.bindTexture(1, ao.halfVisibility, ao.sampler);
+        cmd.pushConstant(&ao.constants, sizeof(ao.constants));
+      }
       cmd.drawIndexed(3);
     };
     builder.setExecute(evaluate, [drawAo](rhi::CommandList& cmd) { drawAo(cmd, false); });
     builder.setExecute(resolve, [drawAo](rhi::CommandList& cmd) { drawAo(cmd, true); });
-    bloomResourceBase += ao.depth ? 3 : 2;
+    bloomResourceBase += (ao.depth ? 3 : 2) + (aoPrevHistory ? 1 : 0);
   }
   const auto recordScene = [&cameraUniformBuffer, drawItems, &drawOrder,
                                 environmentLighting, skyPipeline, blackSkyBackground, &fullscreenTriangleVertexBuffer,
                                 &fullscreenTriangleIndexBuffer, &shadowMap,
-                                &shadowMapSampler, localShadow, planar, ambientOcclusion, diffuseGi]
+                                &shadowMapSampler, localShadow, planar, ambientOcclusion, diffuseGi, instancing,
+                                &instanceCursor, &drawStats]
       <bool opaqueOnly, bool withGi = false>(atlantis::rhi::CommandList& cmd) {
     // Plan 0026 Milestone 2 (ADR-0071 P5, Proposed Correction): the sky
     // draws strictly before every DrawItem below -- a correctness
@@ -852,17 +1163,69 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
 #endif
     // Select the recording path once so ordinary draws do not inspect planar state.
     const auto record = [&]<DrawView view, bool useAo>(const PlanarReflectionInput* reflection) {
-      for (const std::uint32_t index : drawOrder) {
+      std::size_t cursor = 0;
+      while (cursor < drawOrder.size()) {
+        const std::uint32_t index = drawOrder[cursor];
         const DrawItem& item = drawItems[index];
+        const bool blended = isBlended(item);
         if constexpr (opaqueOnly) {
-          if (isBlended(item)) break;
+          if (blended) break;
         }
         if constexpr (withGi) {
-          if (!diffuseGi->materialPipelines[index]) continue;
+          if (!diffuseGi->materialPipelines[index]) {
+            ++cursor;
+            continue;
+          }
         }
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
-        drawRegions.onItem(isBlended(item));
+        drawRegions.onItem(blended);
 #endif
+        const bool receivesPlanar = (view == DrawView::MainWithPlanar) && item.planarReceiver;
+        rhi::Pipeline* instPipeline =
+            (!blended && !receivesPlanar && !withGi && instancing &&
+             index < instancing->mainPipelinesByDrawItem.size())
+                ? instancing->mainPipelinesByDrawItem[index]
+                : nullptr;
+        if (instPipeline != nullptr) {
+          std::size_t runEnd = cursor + 1;
+          while (runEnd < drawOrder.size()) {
+            const std::uint32_t nextIdx = drawOrder[runEnd];
+            const DrawItem& nextItem = drawItems[nextIdx];
+            if (isBlended(nextItem)) break;
+            if constexpr (view == DrawView::MainWithPlanar) {
+              if (nextItem.planarReceiver) break;
+            }
+            if (nextIdx >= instancing->mainPipelinesByDrawItem.size() ||
+                instancing->mainPipelinesByDrawItem[nextIdx] != instPipeline) {
+              break;
+            }
+            if (nextItem.material != item.material || nextItem.mesh != item.mesh) break;
+            if (localShadow && nextItem.localShadowPipeline != item.localShadowPipeline) break;
+            if constexpr (useAo) {
+              if (ambientOcclusion->receivers[nextIdx].pipeline != ambientOcclusion->receivers[index].pipeline ||
+                  ambientOcclusion->receivers[nextIdx].binding != ambientOcclusion->receivers[index].binding) {
+                break;
+              }
+            }
+            ++runEnd;
+          }
+          const std::span<const std::uint32_t> run{drawOrder.data() + cursor, runEnd - cursor};
+          if (const auto firstInstance = writeInstanceMatrices(instancing, instanceCursor, drawItems, run)) {
+            if constexpr (useAo) {
+              drawInstancedBatch<view>(cmd, *instPipeline, *instancing->instanceBuffer, item,
+                                       static_cast<std::uint32_t>(run.size()), *firstInstance, cameraUniformBuffer,
+                                       environmentLighting, shadowMap, shadowMapSampler, localShadow,
+                                       AmbientOcclusionDrawBinding{*ambientOcclusion, ambientOcclusion->receivers[index]});
+            } else {
+              drawInstancedBatch<view>(cmd, *instPipeline, *instancing->instanceBuffer, item,
+                                       static_cast<std::uint32_t>(run.size()), *firstInstance, cameraUniformBuffer,
+                                       environmentLighting, shadowMap, shadowMapSampler, localShadow);
+            }
+            ++drawStats.mainPassDrawCalls;
+            cursor = runEnd;
+            continue;
+          }
+        }
         auto* giPipeline = withGi ? diffuseGi->materialPipelines[index] : nullptr;
         if constexpr (useAo) {
           drawOne<view, withGi>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
@@ -872,6 +1235,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
           drawOne<view, withGi>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
                                localShadow, reflection, giPipeline);
         }
+        ++drawStats.mainPassDrawCalls;
+        ++cursor;
       }
     };
     if (ambientOcclusion) {
@@ -885,18 +1250,82 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   if (opaqueProbe) {
     builder.setExecute(drawPass, [&](rhi::CommandList& cmd) {
       if (!opaqueProbe->mixedMaterials) {
-        recordOpaqueMaterials(cmd, cameraUniformBuffer, drawItems, drawOrder);
+        drawStats.mainPassDrawCalls +=
+            recordOpaqueMaterials(cmd, cameraUniformBuffer, drawItems, drawOrder, instancing, &instanceCursor);
         return;
       }
-      for (const auto index : drawOrder) {
+      std::size_t cursor = 0;
+      while (cursor < drawOrder.size()) {
+        const auto index = drawOrder[cursor];
         const auto& item = drawItems[index];
         if (isBlended(item)) break;
         if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit) {
           const bool excluded = !opaqueProbe->aoReceivers.empty() && !opaqueProbe->aoReceivers[index];
+          rhi::Pipeline* instPipeline =
+              (instancing && index < instancing->mainPipelinesByDrawItem.size())
+                  ? instancing->mainPipelinesByDrawItem[index]
+                  : nullptr;
+          if (instPipeline != nullptr) {
+            std::size_t runEnd = cursor + 1;
+            while (runEnd < drawOrder.size()) {
+              const auto nextIdx = drawOrder[runEnd];
+              const auto& nextItem = drawItems[nextIdx];
+              if (isBlended(nextItem)) break;
+              if (nextItem.material->pushConstantLayout() != MaterialPushConstantLayout::PbrDirectLit) break;
+              const bool nextExcluded = !opaqueProbe->aoReceivers.empty() && !opaqueProbe->aoReceivers[nextIdx];
+              if (nextExcluded != excluded) break;
+              if (nextIdx >= instancing->mainPipelinesByDrawItem.size() ||
+                  instancing->mainPipelinesByDrawItem[nextIdx] != instPipeline) {
+                break;
+              }
+              if (nextItem.material != item.material || nextItem.mesh != item.mesh) break;
+              ++runEnd;
+            }
+            const std::span<const std::uint32_t> run{drawOrder.data() + cursor, runEnd - cursor};
+            if (const auto firstInstance = writeInstanceMatrices(instancing, instanceCursor, drawItems, run)) {
+              recordOpaqueMaterialBatch(cmd, cameraUniformBuffer, *instPipeline, *instancing->instanceBuffer, item,
+                                        static_cast<std::uint32_t>(run.size()), *firstInstance, excluded);
+              ++drawStats.mainPassDrawCalls;
+              cursor = runEnd;
+              continue;
+            }
+          }
           recordOpaqueMaterial(cmd, cameraUniformBuffer, item, excluded);
+          ++drawStats.mainPassDrawCalls;
+          ++cursor;
         } else {
+          rhi::Pipeline* instPipeline =
+              (instancing && index < instancing->mainPipelinesByDrawItem.size())
+                  ? instancing->mainPipelinesByDrawItem[index]
+                  : nullptr;
+          if (instPipeline != nullptr) {
+            std::size_t runEnd = cursor + 1;
+            while (runEnd < drawOrder.size()) {
+              const auto nextIdx = drawOrder[runEnd];
+              const auto& nextItem = drawItems[nextIdx];
+              if (isBlended(nextItem)) break;
+              if (nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit) break;
+              if (nextIdx >= instancing->mainPipelinesByDrawItem.size() ||
+                  instancing->mainPipelinesByDrawItem[nextIdx] != instPipeline) {
+                break;
+              }
+              if (nextItem.material != item.material || nextItem.mesh != item.mesh) break;
+              ++runEnd;
+            }
+            const std::span<const std::uint32_t> run{drawOrder.data() + cursor, runEnd - cursor};
+            if (const auto firstInstance = writeInstanceMatrices(instancing, instanceCursor, drawItems, run)) {
+              drawInstancedBatch<DrawView::DeferredPassthrough>(
+                  cmd, *instPipeline, *instancing->instanceBuffer, item, static_cast<std::uint32_t>(run.size()),
+                  *firstInstance, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler, localShadow);
+              ++drawStats.mainPassDrawCalls;
+              cursor = runEnd;
+              continue;
+            }
+          }
           drawOne<DrawView::DeferredPassthrough>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
                                                 shadowMapSampler, localShadow, nullptr, nullptr);
+          ++drawStats.mainPassDrawCalls;
+          ++cursor;
         }
       }
     });
@@ -920,6 +1349,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       else
         drawOne<DrawView::Main>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
                                 shadowMapSampler, localShadow, nullptr, nullptr);
+      ++drawStats.mainPassDrawCalls;
     }
   };
   const auto diffuseGiResourceBase = bloomResourceBase;
@@ -1376,8 +1806,19 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                           .depthClear = 1.0f, .shadowMap = ambientOcclusion->depth, .finalState = std::nullopt});
     bindings.push_back({.resource = compileResult.value().resourceAt(resource++),
                         .target = &ambientOcclusion->halfVisibility, .finalState = std::nullopt});
-    bindings.push_back({.resource = compileResult.value().resourceAt(resource),
-                        .target = &ambientOcclusion->visibility, .finalState = std::nullopt});
+    bindings.push_back({.resource = compileResult.value().resourceAt(resource++),
+                        .target = &ambientOcclusion->visibility,
+                        .incomingState = ambientOcclusion->deferredFullRes ? ambientOcclusion->visibilityIncoming
+                                                                           : rhi::ResourceState::Undefined,
+                        .finalState = ambientOcclusion->deferredFullRes
+                                          ? std::optional<rhi::ResourceState>{rhi::ResourceState::ShaderRead}
+                                          : std::nullopt});
+    if (ambientOcclusion->deferredFullRes && ambientOcclusion->previousVisibility) {
+      bindings.push_back({.resource = compileResult.value().resourceAt(resource++),
+                          .target = ambientOcclusion->previousVisibility,
+                          .incomingState = rhi::ResourceState::ShaderRead,
+                          .finalState = std::nullopt});
+    }
   }
   if (opaqueProbe && opaqueProbe->blendTarget) {
     bindings.push_back({.resource = compileResult.value().resourceAt(deferredBlendResource),

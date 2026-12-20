@@ -197,7 +197,7 @@ public static partial class Program
                     "ui-m4: Editor mock data formats RaceHUD remaining counter via ui_catalog.json");
             }
 
-            // Spec 0248 M7 P1-04 & P1-05: cold-start OpenFile auto-discovers ui_catalog.json and emits real textured .afont atlas handles.
+            // Spec 0249 M7 P1-04 & P1-05: cold-start OpenFile auto-discovers ui_catalog.json and emits real textured .afont atlas handles.
             if (Directory.Exists(timedRacingUiDir) && File.Exists(raceHudPath))
             {
                 using var coldWs = new UiEditorWorkspaceModel();
@@ -222,7 +222,7 @@ public static partial class Program
                     "ui-m7(P1-04): opening standalone document outside project clears stale project catalog");
             }
 
-            // Spec 0248 M7 P1-01: drag baseline OCC refuses stale release without overwriting concurrent AI edit.
+            // Spec 0249 M7 P1-01: drag baseline OCC refuses stale release without overwriting concurrent AI edit.
             {
                 using var occWs = new UiEditorWorkspaceModel();
                 occWs.NewDocument("occ-drag", 1280, 720);
@@ -254,7 +254,7 @@ public static partial class Program
                     "ui-m7(P1-01): concurrent AI position (400, 200) preserved intact");
             }
 
-            // Spec 0248 M7 P0-02: UI-thread dispatcher marshals background loopback commits and isolates subscriber errors.
+            // Spec 0249 M7 P0-02: UI-thread dispatcher marshals background loopback commits and isolates subscriber errors.
             {
                 using var asyncWs = new UiEditorWorkspaceModel();
                 asyncWs.NewDocument("async-notify", 1280, 720);

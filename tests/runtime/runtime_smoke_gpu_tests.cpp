@@ -448,8 +448,77 @@ struct RuntimeSmokeTestAccess {
   }
 
   [[nodiscard]] static Readback readDeferredAoFull(RuntimeApplication& app) {
-    REQUIRE(app.liveView_.deferredLive.ao.fullTarget != nullptr);
-    return readTarget(app, *app.liveView_.deferredLive.ao.fullTarget);
+    auto& ao = app.liveView_.deferredLive.ao;
+    REQUIRE(ao.fullTarget != nullptr);
+    const std::uint32_t lastSlot = (ao.deferredFullRes && ao.historyTarget) ? (1U - ao.next) : 0U;
+    auto& target = (lastSlot == 1U && ao.historyTarget) ? *ao.historyTarget : *ao.fullTarget;
+    auto out = readTarget(app, target);
+    ao.initialized[lastSlot] = false;
+    ao.valid = false;
+    ao.frameIndex = 0;
+    return out;
+  }
+
+  [[nodiscard]] static auto deferredAoStamp(const RuntimeApplication& app) {
+    const auto& ao = app.liveView_.deferredLive.ao;
+    return std::tuple{ao.fullTarget.get(), ao.historyTarget.get(), ao.next, ao.frameIndex, ao.valid,
+                      ao.deferredFullRes, ao.allocationBytes};
+  }
+
+  static void checkDeferredAoBudgetAndIsolation(RuntimeApplication& app) {
+    constexpr rhi::Extent2D aoExtent{320, 180};
+    constexpr std::uint64_t kMainBudget = 27ULL * 1024 * 1024;
+    constexpr std::uint64_t kFilteredBudget = 38ULL * 1024 * 1024;
+
+    renderer::AmbientOcclusionResources liveAo;
+    const auto liveRefusal = app.renderPipeline_->prepareDeferredAmbientOcclusionTargets(
+        liveAo, aoExtent, false, false, &kMainBudget);
+    CHECK(liveRefusal.empty());
+    REQUIRE(liveAo.halfTarget);
+    REQUIRE(liveAo.fullTarget);
+    REQUIRE(liveAo.historyTarget);
+    REQUIRE(liveAo.deferredEvaluatePipeline);
+    REQUIRE(liveAo.deferredResolvePipeline);
+    REQUIRE(liveAo.linearSampler);
+    CHECK(liveAo.deferredFullRes);
+    CHECK(liveAo.allocationBytes > 0);
+    CHECK(liveAo.allocationBytes <= kMainBudget);
+    const std::uint64_t fullBytes = liveAo.allocationBytes;
+    liveAo.retire();
+
+    renderer::AmbientOcclusionResources isolatedAo;
+    const auto isoRefusal = app.renderPipeline_->prepareDeferredAmbientOcclusionTargets(
+        isolatedAo, aoExtent, false, true, &kMainBudget);
+    CHECK(isoRefusal.empty());
+    REQUIRE(isolatedAo.halfTarget);
+    REQUIRE(isolatedAo.fullTarget);
+    CHECK_FALSE(isolatedAo.historyTarget);
+    CHECK(isolatedAo.deferredFullRes);
+    CHECK(isolatedAo.allocationBytes > 0);
+    CHECK(isolatedAo.allocationBytes < fullBytes);
+    isolatedAo.retire();
+
+    renderer::AmbientOcclusionResources filteredAo;
+    const auto filtRefusal = app.renderPipeline_->prepareDeferredAmbientOcclusionTargets(
+        filteredAo, aoExtent, true, false, &kFilteredBudget);
+    CHECK(filtRefusal.empty());
+    REQUIRE(filteredAo.depth);
+    REQUIRE(filteredAo.historyTarget);
+    CHECK(filteredAo.allocationBytes > fullBytes);
+    CHECK(filteredAo.allocationBytes <= kFilteredBudget);
+    filteredAo.retire();
+
+    renderer::AmbientOcclusionResources refusedAo;
+    const std::uint64_t tooSmall = fullBytes - 1;
+    const auto budgetRefusal = app.renderPipeline_->prepareDeferredAmbientOcclusionTargets(
+        refusedAo, aoExtent, false, false, &tooSmall);
+    CHECK(budgetRefusal == "ao-budget");
+    CHECK_FALSE(refusedAo.halfImage);
+    CHECK_FALSE(refusedAo.fullImage);
+    CHECK_FALSE(refusedAo.historyImage);
+    CHECK_FALSE(refusedAo.halfTarget);
+    CHECK_FALSE(refusedAo.fullTarget);
+    CHECK_FALSE(refusedAo.historyTarget);
   }
 
   [[nodiscard]] static renderer::DeferredAoDepth deferredAoDepthMode(const RuntimeApplication& app) {
@@ -2500,6 +2569,7 @@ TEST_CASE("Spec 0228 R1/R2/R3: Deferred Mask surfaces reuse Main depth and recei
 
   int minVis = 255;
   std::size_t solidOccluded = 0;
+  std::size_t solidRightOccluded = 0;
   std::size_t vpDarkened = 0;
   std::size_t vpBrightened = 0;
   for (std::uint32_t y = 180; y < 360; ++y) {
@@ -2507,7 +2577,10 @@ TEST_CASE("Spec 0228 R1/R2/R3: Deferred Mask surfaces reuse Main depth and recei
       const std::size_t idx = (static_cast<std::size_t>(y) * 640 + x) * 4;
       const int vis = aoSolid.pixels[idx];
       minVis = std::min(minVis, vis);
-      if (vis <= 210) ++solidOccluded;
+      if (vis <= 210) {
+        ++solidOccluded;
+        if (x >= 320) ++solidRightOccluded;
+      }
       const int sOff = int{aoOff.pixels[idx]} + int{aoOff.pixels[idx + 1]} + int{aoOff.pixels[idx + 2]};
       const int sOn = int{vpSolid.pixels[idx]} + int{vpSolid.pixels[idx + 1]} + int{vpSolid.pixels[idx + 2]};
       if (sOn + 6 < sOff) ++vpDarkened;
@@ -2541,14 +2614,23 @@ TEST_CASE("Spec 0228 R1/R2/R3: Deferred Mask surfaces reuse Main depth and recei
   CHECK_FALSE(RuntimeSmokeTestAccess::hasDeferredAoFilteredDepth(app));
   const auto aoDiscarded = RuntimeSmokeTestAccess::readDeferredAoFull(app);
   std::size_t discardedOccluded = 0;
+  std::size_t discardedRightOccluded = 0;
   for (std::uint32_t y = 180; y < 360; ++y) {
     for (std::uint32_t x = 0; x < 640; ++x) {
       const std::size_t idx = (static_cast<std::size_t>(y) * 640 + x) * 4;
-      if (aoDiscarded.pixels[idx] <= 210) ++discardedOccluded;
+      if (aoDiscarded.pixels[idx] <= 210) {
+        ++discardedOccluded;
+        if (x >= 320) ++discardedRightOccluded;
+      }
     }
   }
-  INFO("Spec 0228 Discarded Mask AO: solidOccluded=" << solidOccluded << " discardedOccluded=" << discardedOccluded);
-  CHECK(discardedOccluded * 2 < solidOccluded);
+  // node_id=2 (closest front-left sphere, x < 320) shares groundMat and remains solid;
+  // discarding the 4 other spheres removes almost all right-half occlusion and >40% total occlusion.
+  INFO("Spec 0228 Discarded Mask AO: solidOccluded=" << solidOccluded << " discardedOccluded=" << discardedOccluded
+       << " solidRight=" << solidRightOccluded << " discardedRight=" << discardedRightOccluded);
+  CHECK(discardedOccluded * 5 < solidOccluded * 3);
+  CHECK(solidRightOccluded > 500);
+  CHECK(discardedRightOccluded * 4 < solidRightOccluded);
 
   REQUIRE(app.shutdown() == RuntimeExitReason::Success);
 }
@@ -3075,6 +3157,153 @@ TEST_CASE("Spec 0246 R1-R5: Deferred multi-bounce temporal SSGI ping-pong, conve
   const auto noTaaStamp = RuntimeSmokeTestAccess::deferredGiStamp(app);
   CHECK(std::get<3>(noTaaStamp) >= 4U);
   CHECK(std::get<4>(noTaaStamp));
+
+  REQUIRE(app.shutdown() == RuntimeExitReason::Success);
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+}
+
+TEST_CASE("Spec 0248 R1-R5: Deferred full-res temporal GTAO ping-pong, convergence, invalidation, capture isolation, "
+          "and budget under Fatal VVL",
+          "[runtime][gpu][deferred][ao][spec0248]") {
+  namespace fs = std::filesystem;
+  auto config = buildSmokeConfig();
+  config.renderPath = atlantis::runtime::RenderPath::Deferred;
+  config.deferredShaderDirectory =
+      (fs::path(ATLANTIS_RUNTIME_SHADER_DIR).parent_path() / "deferred_opaque_probe").string();
+  const auto dir = fs::temp_directory_path() / "atlantis_spec0248_gtao" / std::to_string(std::random_device{}());
+  fs::create_directories(dir);
+
+  auto result = createRuntimeApplication(config);
+  REQUIRE(result.isOk());
+  auto app = std::move(result.value());
+  FakeOverlay overlay;
+  overlay.extent = {640, 360};
+  REQUIRE(app.attachOverlay(overlay, overlayShaders()).isOk());
+
+  // 1. Live 3-target vs isolated 2-target allocation, Filtered budget, and atomic refusal (R2).
+  RuntimeSmokeTestAccess::checkDeferredAoBudgetAndIsolation(app);
+
+  auto frameMeanDiff = [](const RuntimeSmokeTestAccess::Readback& a, const RuntimeSmokeTestAccess::Readback& b) {
+    REQUIRE(a.pixels.size() == b.pixels.size());
+    double sum = 0.0;
+    for (std::size_t i = 0; i < a.pixels.size(); i += 4) {
+      for (std::size_t c = 0; c < 3; ++c) {
+        sum += std::abs(int{a.pixels[i + c]} - int{b.pixels[i + c]});
+      }
+    }
+    return sum / static_cast<double>((a.pixels.size() / 4) * 3);
+  };
+
+  // 2. Baseline Deferred AO Off.
+  RuntimeSmokeTestAccess::setRenderPath(app, atlantis::runtime::RenderPath::Deferred);
+  RuntimeSmokeTestAccess::setDiffuseGiCamera(app, false);
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, false);
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto offImg = RuntimeSmokeTestAccess::readViewport(app);
+
+  // 3. Enable Deferred full-res temporal GTAO: verify ping-pong flip, convergence, and sky invariance (R1-R4).
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, true, {1.63f, 2.5f, 80.0f});
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto stamp1 = RuntimeSmokeTestAccess::deferredAoStamp(app);
+  REQUIRE(std::get<0>(stamp1) != nullptr);
+  REQUIRE(std::get<1>(stamp1) != nullptr);
+  CHECK(std::get<2>(stamp1) == 1U);
+  CHECK(std::get<3>(stamp1) == 1U);
+  CHECK(std::get<4>(stamp1));
+  CHECK(std::get<5>(stamp1));
+  CHECK(std::get<6>(stamp1) <= 27ULL * 1024 * 1024);
+  const auto frame1 = RuntimeSmokeTestAccess::readViewport(app);
+
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto stamp2 = RuntimeSmokeTestAccess::deferredAoStamp(app);
+  CHECK(std::get<2>(stamp2) == 0U);
+  CHECK(std::get<3>(stamp2) == 2U);
+  const auto frame2 = RuntimeSmokeTestAccess::readViewport(app);
+
+  for (int i = 2; i < 7; ++i) app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto frame7 = RuntimeSmokeTestAccess::readViewport(app);
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto stamp8 = RuntimeSmokeTestAccess::deferredAoStamp(app);
+  CHECK(std::get<3>(stamp8) == 8U);
+  CHECK(std::get<4>(stamp8));
+  const auto frame8 = RuntimeSmokeTestAccess::readViewport(app);
+
+  const double earlyDelta = frameMeanDiff(frame1, frame2);
+  const double lateDelta = frameMeanDiff(frame7, frame8);
+  int skyMaxDiff = 0;
+  std::size_t darkened = 0;
+  std::size_t brightened = 0;
+  for (std::uint32_t y = 0; y < 360; ++y) {
+    for (std::uint32_t x = 0; x < 640; ++x) {
+      const std::size_t idx = (static_cast<std::size_t>(y) * 640 + x) * 4;
+      if (y < 20) {
+        for (std::size_t c = 0; c < 3; ++c) {
+          skyMaxDiff = std::max(skyMaxDiff, std::abs(int{offImg.pixels[idx + c]} - int{frame8.pixels[idx + c]}));
+        }
+      } else if (y >= 180) {
+        const int sOff = int{offImg.pixels[idx]} + int{offImg.pixels[idx + 1]} + int{offImg.pixels[idx + 2]};
+        const int sOn = int{frame8.pixels[idx]} + int{frame8.pixels[idx + 1]} + int{frame8.pixels[idx + 2]};
+        if (sOn + 6 < sOff) ++darkened;
+        if (sOn > sOff + 6) ++brightened;
+      }
+    }
+  }
+  INFO("Spec 0248 temporal GTAO: earlyDelta=" << earlyDelta << " lateDelta=" << lateDelta
+       << " skyMaxDiff=" << skyMaxDiff << " darkened=" << darkened << " brightened=" << brightened);
+  CHECK(skyMaxDiff == 0);
+  CHECK(darkened > 500);
+  CHECK(brightened == 0);
+  CHECK(lateDelta <= earlyDelta + 0.15);
+
+  // 4. Cold capture leaves live ping-pong AO history bit-identically untouched (R2).
+  const auto captureResult = app.captureImage((dir / "cold_gtao.png").string());
+  REQUIRE(captureResult.isOk());
+  CHECK(RuntimeSmokeTestAccess::deferredAoStamp(app) == stamp8);
+
+  // 5. Intensity edit preserves history while taking immediate effect; radius edit and scene cut reset history (R2, R4).
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, true, {2.5f, 2.5f, 80.0f});
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto afterIntensity = RuntimeSmokeTestAccess::deferredAoStamp(app);
+  CHECK(std::get<3>(afterIntensity) == 9U);
+  CHECK(std::get<4>(afterIntensity));
+
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, true, {1.63f, 0.8f, 80.0f});
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto afterRadius = RuntimeSmokeTestAccess::deferredAoStamp(app);
+  CHECK(std::get<3>(afterRadius) == 1U);
+  CHECK(std::get<4>(afterRadius));
+
+  RuntimeSmokeTestAccess::bumpSceneGeneration(app);
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto afterSceneCut = RuntimeSmokeTestAccess::deferredAoStamp(app);
+  CHECK(std::get<3>(afterSceneCut) == 1U);
+  CHECK(std::get<4>(afterSceneCut));
+
+  // 6. Disabling AO invalidates history; Forward AO stays clean under Fatal VVL (R2, R5).
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, false);
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto afterDisable = RuntimeSmokeTestAccess::deferredAoStamp(app);
+  CHECK_FALSE(std::get<4>(afterDisable));
+  CHECK(std::get<3>(afterDisable) == 0U);
+
+  RuntimeSmokeTestAccess::setRenderPath(app, atlantis::runtime::RenderPath::Forward);
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, true, {1.63f, 2.5f, 80.0f});
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto forwardImg = RuntimeSmokeTestAccess::readViewport(app);
+  CHECK(forwardImg.pixels.size() == offImg.pixels.size());
 
   REQUIRE(app.shutdown() == RuntimeExitReason::Success);
   std::error_code ec;

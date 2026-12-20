@@ -97,7 +97,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
 
     public bool TryGetTexturePath(uint handle, out string path) => _textureRegistry.TryGetPath(handle, out path);
 
-    // Installs host UI-thread dispatcher so background loopback events marshal safely without Avalonia coupling in Model (Spec 0248 R2).
+    // Installs host UI-thread dispatcher so background loopback events marshal safely without Avalonia coupling in Model (Spec 0249 R2).
     public void SetUiThreadDispatcher(Action<Action>? dispatcher) => _uiDispatcher = dispatcher;
 
     public bool LoadProjectCatalog(string uiDir, out IReadOnlyList<UiDiagnostic> diagnostics)
@@ -166,7 +166,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     public bool OpenFile(string path, out IReadOnlyList<UiDiagnostic> diagnostics)
     {
         _drag.Cancel();
-        // Auto-discover project ui_catalog.json before opening so cold-start opens resolve components/themes/fonts (Spec 0248 R7).
+        // Auto-discover project ui_catalog.json before opening so cold-start opens resolve components/themes/fonts (Spec 0249 R7).
         string? discoveredDir = UiProjectDiscovery.TryFindCatalogDirectory(path);
         var catalogDiags = new List<UiDiagnostic>();
         if (discoveredDir is not null)
@@ -250,7 +250,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         return CommitOperationsAtRevision(curRev, ops, summary);
     }
 
-    // Commits strictly against an explicit baseline revision (used by canvas drag OCC per Spec 0248 R4).
+    // Commits strictly against an explicit baseline revision (used by canvas drag OCC per Spec 0249 R4).
     public UiCommitReceipt CommitOperationsAtRevision(ulong expectedRevision, IReadOnlyList<UiOperation> ops, string summary)
     {
         if (_documentId is null)
@@ -644,7 +644,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
 
     private void NotifyChanged() => StateChanged?.Invoke();
 
-    // Pure-managed texture path registry assigning deterministic handles for Editor Canvas atlas parity (Spec 0248 R7).
+    // Pure-managed texture path registry assigning deterministic handles for Editor Canvas atlas parity (Spec 0249 R7).
     private sealed class UiEditorTextureRegistry : IUiTextureResolver
     {
         private readonly Dictionary<string, (uint Handle, float Width, float Height)> _byKey = new(StringComparer.OrdinalIgnoreCase);

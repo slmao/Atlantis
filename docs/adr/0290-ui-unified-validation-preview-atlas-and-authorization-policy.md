@@ -1,10 +1,10 @@
-# ADR 0289: Unified UI Expanded Validation, Real Atlas Parity & Preview-By-Default Authorization
+# ADR 0290: Unified UI Expanded Validation, Real Atlas Parity & Preview-By-Default Authorization
 
 - **Status:** Accepted
 - **Date:** 2026-12-20
 - **Deciders:** slmao
 - **Acceptance:** slmao, 2026-12-20 (joint UI-M7 human sign-off)
-- **Related Spec:** [Spec 0248](../specs/0248-ui-production-stability-and-e2e-acceptance.md)
+- **Related Spec:** [Spec 0249](../specs/0249-ui-production-stability-and-e2e-acceptance.md)
 - **Amends:** [ADR 0278](0278-ui-managed-assembly-boundary-and-single-writer-session.md), [ADR 0282](0282-ui-editor-model-boundary-combined-undo-and-preview-parity.md), [ADR 0283](0283-ui-component-overrides-state-controllers-and-zero-load-data-catalog.md), [ADR 0285](0285-ui-mcp-tool-tier-scoped-auto-commit-and-bounded-repair.md)
 
 Follow [ADR lifecycle](README.md); after acceptance, changes require a superseding ADR.

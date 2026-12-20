@@ -6,7 +6,7 @@ using Atlantis.Ui.Core.Components;
 
 namespace Atlantis.Ui.Core;
 
-// Single shared post-expansion validator for authoring commit, preview diff, auto-repair, and CLI packaging (Spec 0248 R3).
+// Single shared post-expansion validator for authoring commit, preview diff, auto-repair, and CLI packaging (Spec 0249 R3).
 public static class UiDocumentValidator
 {
     private static readonly HashSet<string> KnownEvents = new(StringComparer.Ordinal)

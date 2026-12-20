@@ -13,7 +13,7 @@ using Atlantis.Ui.Core.Runtime;
 
 namespace Atlantis.Ui.Tests;
 
-// Spec 0248 (UI-M7): regressions covering P0-02, P0-03, P1-02, P1-03, P1-06, P1-07, P1-08, and P2-01.
+// Spec 0249 (UI-M7): regressions covering P0-02, P0-03, P1-02, P1-03, P1-06, P1-07, P1-08, and P2-01.
 internal static class M7ProductionStabilityTests
 {
     public static void Run(string fixturesDir, string? cliDll)

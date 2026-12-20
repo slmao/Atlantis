@@ -67,9 +67,28 @@ TEST_CASE("SceneRenderPipeline and SceneRenderView enforce move-only ownership s
   view.planarResources.colorBytes = 2048;
   CHECK(view.hasExtendedPeakResidency());
   CHECK(view.liveDeferredOccupiedBytes() == 3072);
+  view.instanceCapacity = 1024;
   view.retire();
   CHECK_FALSE(view.hasExtendedPeakResidency());
   CHECK(view.liveDeferredOccupiedBytes() == 0);
+  CHECK(view.instanceBuffer == nullptr);
+  CHECK(view.instanceCapacity == 0);
+
+  // Spec 0247 / ADR 0288 D1: withInstanceStream appends 64B column-major matrix at locations 4..7.
+  const atlantis::rhi::VertexInputLayout base{32,
+                                              {{0, 0, atlantis::rhi::VertexAttributeFormat::Float3},
+                                               {1, 12, atlantis::rhi::VertexAttributeFormat::Float2},
+                                               {2, 20, atlantis::rhi::VertexAttributeFormat::Float3}}};
+  const auto instancedLayout = SceneRenderPipeline::withInstanceStream(base);
+  CHECK(instancedLayout.strideBytes == 32);
+  CHECK(instancedLayout.attributes == base.attributes);
+  CHECK(instancedLayout.instanceStrideBytes == 64);
+  REQUIRE(instancedLayout.instanceAttributes.size() == 4);
+  for (std::uint32_t i = 0; i < 4; ++i) {
+    CHECK(instancedLayout.instanceAttributes[i].location == 4U + i);
+    CHECK(instancedLayout.instanceAttributes[i].offsetBytes == i * 16U);
+    CHECK(instancedLayout.instanceAttributes[i].format == atlantis::rhi::VertexAttributeFormat::Float4);
+  }
 }
 
 TEST_CASE("SceneRenderPipeline deferred refusal, shader selection, and AO disposition rules", "[renderer][pipeline]") {

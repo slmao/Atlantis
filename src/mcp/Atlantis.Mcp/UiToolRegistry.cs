@@ -206,7 +206,7 @@ internal sealed class UiToolRegistry
             {
                 foreach (var kv in arguments)
                 {
-                    // MCP callers are unconditionally bound to Ai actor and cannot spoof Human privilege (Spec 0248 R5).
+                    // MCP callers are unconditionally bound to Ai actor and cannot spoof Human privilege (Spec 0249 R5).
                     if (forceAiActor && string.Equals(kv.Key, "actor", StringComparison.Ordinal)) continue;
                     w.WritePropertyName(kv.Key);
                     kv.Value.WriteTo(w);

@@ -248,7 +248,7 @@ internal static class UiMcpTests
         check(desc.GetProperty("documents").EnumerateArray().Any(static e => e.GetString() == "ruins-title-menu"), "ruins-title-menu loaded from --ui-dir");
     }
 
-    // Spec 0248 Scenario C: suggest-only default, MissingComponent/bad-binding/lock refusal, authorized generation, and save policy.
+    // Spec 0249 Scenario C: suggest-only default, MissingComponent/bad-binding/lock refusal, authorized generation, and save policy.
     private static async Task TestScenarioCScopedAiAuthoringAndPolicy(string hostDll, string repoRoot, Action<bool, string> check)
     {
         string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_ui_scenC_{Guid.NewGuid():N}");

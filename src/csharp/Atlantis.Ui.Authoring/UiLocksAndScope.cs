@@ -173,7 +173,7 @@ public sealed record UiEditScope(
     public bool IsPropertyAllowed(string propertyName) =>
         AllowedProperties is null || AllowedProperties.Count == 0 || AllowedProperties.Contains(propertyName);
 
-    // Narrows a caller scope against a session ceiling so AI requests can never widen permissions (Spec 0248 R5).
+    // Narrows a caller scope against a session ceiling so AI requests can never widen permissions (Spec 0249 R5).
     public static UiEditScope? Intersect(UiEditScope? caller, UiEditScope? ceiling)
     {
         if (ceiling is null) return caller;
@@ -197,7 +197,7 @@ public sealed record UiEditScope(
     }
 }
 
-// Session-owned authorization ceiling governing AI draft writes, disk saves, and repair budgets (Spec 0248 R5).
+// Session-owned authorization ceiling governing AI draft writes, disk saves, and repair budgets (Spec 0249 R5).
 public sealed record UiSessionPolicy(
     bool AllowAiDraftWrites = true,
     bool AllowAiDiskSave = true,

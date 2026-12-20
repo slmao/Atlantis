@@ -17,7 +17,7 @@ using Atlantis.Ui.Core.Runtime;
 
 namespace Atlantis.Editor.UiEditor;
 
-// Custom Avalonia canvas rendering exact Atlantis.Ui.Core UiBatchFrame solid & textured atlas quads, snap guides, and safe-area overlays (Spec 0248 R7).
+// Custom Avalonia canvas rendering exact Atlantis.Ui.Core UiBatchFrame solid & textured atlas quads, snap guides, and safe-area overlays (Spec 0249 R7).
 public sealed class UiCanvasControl : Control
 {
     private static readonly IBrush BackdropBrush = new SolidColorBrush(Color.FromRgb(22, 25, 30));

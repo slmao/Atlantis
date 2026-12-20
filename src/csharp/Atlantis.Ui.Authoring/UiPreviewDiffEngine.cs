@@ -95,7 +95,7 @@ public static class UiPreviewDiffEngine
             foreach (UiDiagnostic d in p.Diagnostics)
                 if (d.Severity == UiDiagnosticSeverity.Error) allDiags.Add(d);
 
-        // Verify locked nodes did not shift screen rect or lose interactivity due to indirect parent/theme edits (Spec 0248 R5).
+        // Verify locked nodes did not shift screen rect or lose interactivity due to indirect parent/theme edits (Spec 0249 R5).
         if (session.TryRead(request.DocumentId, out UiDocument? baseDoc, out ulong baseRev, out UiLockSet? locks) &&
             baseDoc is not null && locks is not null && locks.All.Count > 0)
         {

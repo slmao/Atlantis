@@ -153,6 +153,9 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   void setScissor(atlantis::rhi::Rect2D rect) override;
   void setViewport(atlantis::rhi::Rect2D rect) override;
   void drawIndexed(std::uint32_t indexCount, std::uint32_t firstIndex, std::int32_t vertexOffset) override;
+  void bindInstanceBuffer(atlantis::rhi::Buffer& buffer) override;
+  void drawIndexedInstanced(std::uint32_t indexCount, std::uint32_t instanceCount, std::uint32_t firstIndex,
+                            std::int32_t vertexOffset, std::uint32_t firstInstance) override;
 
   // Spec 0059 / ADR-0115 D1-D2: a region is a debug label (debug utils) and, in a
   // profiling build, a GPU timestamp pair (Plan 0059 M6).
@@ -206,6 +209,7 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   // every beginRendering*() and endRendering().
   VkPipeline activeVkPipeline_ = VK_NULL_HANDLE;
   VkBuffer activeVertexBuffer_ = VK_NULL_HANDLE;
+  VkBuffer activeInstanceBuffer_ = VK_NULL_HANDLE;
   VkBuffer activeIndexBuffer_ = VK_NULL_HANDLE;
   VkIndexType activeIndexType_ = VK_INDEX_TYPE_UINT16;
   bool hasActiveIndexBuffer_ = false;

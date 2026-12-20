@@ -5,7 +5,7 @@ using Atlantis.Ui.Core.Bindings;
 
 namespace Atlantis.Ui.Core;
 
-// Shared zero-load project ui_catalog.json discovery for Editor, CLI, and MCP without loading GameLogic (Spec 0248 R7).
+// Shared zero-load project ui_catalog.json discovery for Editor, CLI, and MCP without loading GameLogic (Spec 0249 R7).
 public static class UiProjectDiscovery
 {
     public static string? TryFindCatalogDirectory(string? fileOrDirectoryPath, string? projectRoot = null)

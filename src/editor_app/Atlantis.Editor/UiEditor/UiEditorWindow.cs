@@ -56,7 +56,7 @@ public sealed class UiEditorWindow : Window
         Content = root;
 
         KeyDown += OnShortcutKeyDown;
-        // Marshal background loopback syncs onto the Avalonia UI thread without coupling Model to Avalonia (Spec 0248 R2).
+        // Marshal background loopback syncs onto the Avalonia UI thread without coupling Model to Avalonia (Spec 0249 R2).
         _workspace.SetUiThreadDispatcher(PostToUi);
         _workspace.StateChanged += OnWorkspaceStateChanged;
         Closed += (_, _) =>

@@ -131,7 +131,7 @@ public static class UiPngDecoder
     }
 }
 
-// Version-keyed GPU texture cache resolving baked .afont pages and UI images with deterministic release (Spec 0248 R1).
+// Version-keyed GPU texture cache resolving baked .afont pages and UI images with deterministic release (Spec 0249 R1).
 public sealed class UiAssetTextureResolver : IUiTextureResolver, IDisposable
 {
     private readonly record struct CachedTexture(uint Handle, float Width, float Height);

@@ -1,15 +1,15 @@
-# Plan 0248: UI Production Stability, Validation Parity & End-to-End Acceptance (UI-M7)
+# Plan 0249: UI Production Stability, Validation Parity & End-to-End Acceptance (UI-M7)
 
-- **Spec:** [Spec 0248](../specs/0248-ui-production-stability-and-e2e-acceptance.md)
+- **Spec:** [Spec 0249](../specs/0249-ui-production-stability-and-e2e-acceptance.md)
 - **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
-- **Joint Human Review:** slmao, 2026-12-20 (approved Spec 0248 + Plan 0248 + ADR 0289 for UI-M7 implementation, verification, and PR)
+- **Joint Human Review:** slmao, 2026-12-20 (approved Spec 0249 + Plan 0249 + ADR 0290 for UI-M7 implementation, verification, and PR)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
 ## Objective
 
-Execute [Spec 0248](../specs/0248-ui-production-stability-and-e2e-acceptance.md) cleanly in two ordered implementation waves (`M7-1` core runtime/validation/fonts, `M7-2` concurrency/editor/MCP/CLI/E2E acceptance) inside isolated worktree `D:\Atlantis-UI-M7`, preserving all existing assembly boundaries and zero-NuGet rules.
+Execute [Spec 0249](../specs/0249-ui-production-stability-and-e2e-acceptance.md) cleanly in two ordered implementation waves (`M7-1` core runtime/validation/fonts, `M7-2` concurrency/editor/MCP/CLI/E2E acceptance) inside isolated worktree `D:\Atlantis-UI-M7`, preserving all existing assembly boundaries and zero-NuGet rules.
 
 ## Milestones
 

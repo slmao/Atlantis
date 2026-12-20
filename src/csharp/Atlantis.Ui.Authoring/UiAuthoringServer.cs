@@ -148,7 +148,7 @@ public sealed class UiAuthoringServer : IDisposable
             return MakeSimpleError("InvalidRequest", ex.Message);
         }
 
-        // Notify subscribers outside request error boundary so UI-thread or listener faults never corrupt a committed receipt (Spec 0248 R2).
+        // Notify subscribers outside request error boundary so UI-thread or listener faults never corrupt a committed receipt (Spec 0249 R2).
         if (changed is { } c)
         {
             try { DocumentChanged?.Invoke(c.Doc, c.Rev); }
@@ -276,7 +276,7 @@ public sealed class UiAuthoringServer : IDisposable
         string locale = UiAuthoringProtocol.GetString(p, "locale") ?? "en";
         int maxAttempts = p.TryGetProperty("maxAttempts", out JsonElement ma) && ma.ValueKind == JsonValueKind.Number ? ma.GetInt32() : 4;
         int maxOps = p.TryGetProperty("maxOperations", out JsonElement mo) && mo.ValueKind == JsonValueKind.Number ? mo.GetInt32() : 16;
-        // AutoCommit defaults to false (preview-only) unless explicitly authorized by caller and session policy (Spec 0248 R5).
+        // AutoCommit defaults to false (preview-only) unless explicitly authorized by caller and session policy (Spec 0249 R5).
         bool autoCommit = p.TryGetProperty("autoCommit", out JsonElement ac) && ac.ValueKind == JsonValueKind.True;
         var grant = new UiEditGrant(req.Scope, maxAttempts, maxOps, autoCommit);
         UiAutoRepairResult res = UiAutoRepairEngine.ValidateAndRepair(_session, req, grant, UiAuthoringProtocol.ParseViewports(p), locale);

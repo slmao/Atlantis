@@ -101,6 +101,10 @@ function(atlantis_declare_base_shader)
   set_property(GLOBAL PROPERTY "ATLANTIS_SHADER_VREFL_${ARG_ID}" "${v_refl_rel}")
   set_property(GLOBAL PROPERTY "ATLANTIS_SHADER_VTARGET_${ARG_ID}" "${ARG_NAME}_shaders")
   set_property(GLOBAL PROPERTY "ATLANTIS_SHADER_VSOURCE_${ARG_ID}" "${ARG_SOURCE}")
+  set_property(GLOBAL PROPERTY "ATLANTIS_SHADER_FSPV_${ARG_ID}" "${f_spv_rel}")
+  set_property(GLOBAL PROPERTY "ATLANTIS_SHADER_FREFL_${ARG_ID}" "${f_refl_rel}")
+  set_property(GLOBAL PROPERTY "ATLANTIS_SHADER_FTARGET_${ARG_ID}" "${ARG_NAME}_shaders")
+  set_property(GLOBAL PROPERTY "ATLANTIS_SHADER_FSOURCE_${ARG_ID}" "${ARG_SOURCE}")
 
   set(_all "${_atlantis_all_shader_targets}")
   set(_rt "${_atlantis_runtime_shader_targets}")
@@ -108,6 +112,66 @@ function(atlantis_declare_base_shader)
   set(_atlantis_all_shader_targets "${_all}")
   set(_atlantis_runtime_shader_targets "${_rt}")
   set(_atlantis_manifest_json_entries "${_json}")
+  _atlantis_register_manifest_entry(
+    "${ARG_ID}" "${ARG_NAME}_shaders"
+    "${v_spv_rel}" "${v_refl_rel}" "${f_spv_rel}" "${f_refl_rel}" ARG_GROUPS)
+
+  set(_atlantis_all_shader_targets "${_atlantis_all_shader_targets}" PARENT_SCOPE)
+  set(_atlantis_runtime_shader_targets "${_atlantis_runtime_shader_targets}" PARENT_SCOPE)
+  set(_atlantis_manifest_json_entries "${_atlantis_manifest_json_entries}" PARENT_SCOPE)
+  set(ATLANTIS_${ARG_NAME}_SHADER_OUTPUT_DIR "${out_dir}" PARENT_SCOPE)
+endfunction()
+
+# Spec 0247 / ADR 0288 D3: declares a vertex-only variant sharing an already-declared base fragment shader.
+function(atlantis_declare_vertex_variant)
+  set(options EXCLUDE_FROM_ALL)
+  set(oneValueArgs ID NAME SUBDIR SOURCE FRAGMENT_ID VERTEX_ENTRY
+                   UNIFORM_STAGES SAMPLER_COUNT VERTEX_PUSH_BYTES)
+  set(multiValueArgs DEFINES SOURCE_DEPENDENCY GROUPS)
+  cmake_parse_arguments(ARG "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
+
+  if(NOT DEFINED ARG_VERTEX_ENTRY)
+    set(ARG_VERTEX_ENTRY "vertexMain")
+  endif()
+
+  get_property(f_spv_rel GLOBAL PROPERTY "ATLANTIS_SHADER_FSPV_${ARG_FRAGMENT_ID}")
+  get_property(f_refl_rel GLOBAL PROPERTY "ATLANTIS_SHADER_FREFL_${ARG_FRAGMENT_ID}")
+  get_property(f_target GLOBAL PROPERTY "ATLANTIS_SHADER_FTARGET_${ARG_FRAGMENT_ID}")
+  get_property(f_source GLOBAL PROPERTY "ATLANTIS_SHADER_FSOURCE_${ARG_FRAGMENT_ID}")
+  if(NOT f_spv_rel OR NOT f_refl_rel OR NOT f_target)
+    message(FATAL_ERROR "atlantis_declare_vertex_variant(${ARG_ID}): unknown FRAGMENT_ID '${ARG_FRAGMENT_ID}'")
+  endif()
+
+  set(out_dir "${_atlantis_shader_out_root}/${ARG_SUBDIR}")
+  set(call_args
+    NAME "${ARG_NAME}"
+    SOURCE "${ARG_SOURCE}"
+    VERTEX_ENTRY "${ARG_VERTEX_ENTRY}"
+    FRAGMENT_REFLECTION "${_atlantis_shader_out_root}/${f_refl_rel}"
+    FRAGMENT_TARGET "${f_target}"
+    FRAGMENT_SOURCE "${f_source}"
+    OUTPUT_DIR "${out_dir}"
+    UNIFORM_STAGES "${ARG_UNIFORM_STAGES}"
+    SAMPLER_COUNT "${ARG_SAMPLER_COUNT}"
+  )
+  if(ARG_EXCLUDE_FROM_ALL)
+    list(APPEND call_args EXCLUDE_FROM_ALL)
+  endif()
+  if(DEFINED ARG_VERTEX_PUSH_BYTES)
+    list(APPEND call_args VERTEX_PUSH_BYTES "${ARG_VERTEX_PUSH_BYTES}")
+  endif()
+  if(ARG_DEFINES)
+    list(APPEND call_args DEFINES ${ARG_DEFINES})
+  endif()
+  if(ARG_SOURCE_DEPENDENCY)
+    list(APPEND call_args SOURCE_DEPENDENCY ${ARG_SOURCE_DEPENDENCY})
+  endif()
+
+  atlantis_add_slang_vertex_variant(${call_args})
+
+  set(v_spv_rel "${ARG_SUBDIR}/${ARG_NAME}.vert.spv")
+  set(v_refl_rel "${ARG_SUBDIR}/${ARG_NAME}.vert.refl.json")
+
   _atlantis_register_manifest_entry(
     "${ARG_ID}" "${ARG_NAME}_shaders"
     "${v_spv_rel}" "${v_refl_rel}" "${f_spv_rel}" "${f_refl_rel}" ARG_GROUPS)
@@ -167,6 +231,66 @@ function(atlantis_declare_fragment_variant)
 
   set(f_spv_rel "${ARG_SUBDIR}/${ARG_NAME}.frag.spv")
   set(f_refl_rel "${ARG_SUBDIR}/${ARG_NAME}.frag.refl.json")
+
+  _atlantis_register_manifest_entry(
+    "${ARG_ID}" "${ARG_NAME}_shaders"
+    "${v_spv_rel}" "${v_refl_rel}" "${f_spv_rel}" "${f_refl_rel}" ARG_GROUPS)
+
+  set(_atlantis_all_shader_targets "${_atlantis_all_shader_targets}" PARENT_SCOPE)
+  set(_atlantis_runtime_shader_targets "${_atlantis_runtime_shader_targets}" PARENT_SCOPE)
+  set(_atlantis_manifest_json_entries "${_atlantis_manifest_json_entries}" PARENT_SCOPE)
+  set(ATLANTIS_${ARG_NAME}_SHADER_OUTPUT_DIR "${out_dir}" PARENT_SCOPE)
+endfunction()
+
+# Spec 0247 / ADR 0288 D3: declares a vertex-only variant sharing an already-declared base fragment shader.
+function(atlantis_declare_vertex_variant)
+  set(options EXCLUDE_FROM_ALL)
+  set(oneValueArgs ID NAME SUBDIR SOURCE FRAGMENT_ID VERTEX_ENTRY
+                   UNIFORM_STAGES SAMPLER_COUNT VERTEX_PUSH_BYTES)
+  set(multiValueArgs DEFINES SOURCE_DEPENDENCY GROUPS)
+  cmake_parse_arguments(ARG "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
+
+  if(NOT DEFINED ARG_VERTEX_ENTRY)
+    set(ARG_VERTEX_ENTRY "vertexMain")
+  endif()
+
+  get_property(f_spv_rel GLOBAL PROPERTY "ATLANTIS_SHADER_FSPV_${ARG_FRAGMENT_ID}")
+  get_property(f_refl_rel GLOBAL PROPERTY "ATLANTIS_SHADER_FREFL_${ARG_FRAGMENT_ID}")
+  get_property(f_target GLOBAL PROPERTY "ATLANTIS_SHADER_FTARGET_${ARG_FRAGMENT_ID}")
+  get_property(f_source GLOBAL PROPERTY "ATLANTIS_SHADER_FSOURCE_${ARG_FRAGMENT_ID}")
+  if(NOT f_spv_rel OR NOT f_refl_rel OR NOT f_target)
+    message(FATAL_ERROR "atlantis_declare_vertex_variant(${ARG_ID}): unknown FRAGMENT_ID '${ARG_FRAGMENT_ID}'")
+  endif()
+
+  set(out_dir "${_atlantis_shader_out_root}/${ARG_SUBDIR}")
+  set(call_args
+    NAME "${ARG_NAME}"
+    SOURCE "${ARG_SOURCE}"
+    VERTEX_ENTRY "${ARG_VERTEX_ENTRY}"
+    FRAGMENT_REFLECTION "${_atlantis_shader_out_root}/${f_refl_rel}"
+    FRAGMENT_TARGET "${f_target}"
+    FRAGMENT_SOURCE "${f_source}"
+    OUTPUT_DIR "${out_dir}"
+    UNIFORM_STAGES "${ARG_UNIFORM_STAGES}"
+    SAMPLER_COUNT "${ARG_SAMPLER_COUNT}"
+  )
+  if(ARG_EXCLUDE_FROM_ALL)
+    list(APPEND call_args EXCLUDE_FROM_ALL)
+  endif()
+  if(DEFINED ARG_VERTEX_PUSH_BYTES)
+    list(APPEND call_args VERTEX_PUSH_BYTES "${ARG_VERTEX_PUSH_BYTES}")
+  endif()
+  if(ARG_DEFINES)
+    list(APPEND call_args DEFINES ${ARG_DEFINES})
+  endif()
+  if(ARG_SOURCE_DEPENDENCY)
+    list(APPEND call_args SOURCE_DEPENDENCY ${ARG_SOURCE_DEPENDENCY})
+  endif()
+
+  atlantis_add_slang_vertex_variant(${call_args})
+
+  set(v_spv_rel "${ARG_SUBDIR}/${ARG_NAME}.vert.spv")
+  set(v_refl_rel "${ARG_SUBDIR}/${ARG_NAME}.vert.refl.json")
 
   _atlantis_register_manifest_entry(
     "${ARG_ID}" "${ARG_NAME}_shaders"
@@ -285,6 +409,69 @@ atlantis_declare_base_shader(
   ID shadow_cast/mask NAME shadow_cast_mask SUBDIR shadow_cast
   SOURCE "${_atlantis_shader_src_root}/shadow_cast/shadow_cast_mask.slang"
   UNIFORM_STAGES none SAMPLER_COUNT 1 VERTEX_PUSH_BYTES 80 FRAGMENT_PUSH_BYTES 80
+  GROUPS core runtime android
+)
+
+# Spec 0247 / ADR 0288 D3: 7 canonical vertex-only hardware-instanced static-mesh shaders.
+set(_atlantis_instanced_geometry_src "${_atlantis_shader_src_root}/instanced/instanced_geometry.slang")
+set(_atlantis_instanced_shadow_src "${_atlantis_shader_src_root}/instanced/instanced_shadow.slang")
+
+atlantis_declare_vertex_variant(
+  ID instanced/minimal_mesh NAME instanced_minimal_mesh SUBDIR instanced
+  SOURCE "${_atlantis_instanced_geometry_src}" VERTEX_ENTRY minimalMeshVertexMain
+  FRAGMENT_ID minimal_mesh
+  UNIFORM_STAGES vertex SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 0
+  GROUPS core runtime android
+)
+
+atlantis_declare_vertex_variant(
+  ID instanced/unlit_textured NAME instanced_unlit_textured SUBDIR instanced
+  SOURCE "${_atlantis_instanced_geometry_src}" VERTEX_ENTRY unlitTexturedVertexMain
+  FRAGMENT_ID textured_quad
+  UNIFORM_STAGES vertex SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 0
+  GROUPS core runtime android
+)
+
+atlantis_declare_vertex_variant(
+  ID instanced/lit_pbr NAME instanced_lit_pbr SUBDIR instanced
+  SOURCE "${_atlantis_instanced_geometry_src}" VERTEX_ENTRY litPbrVertexMain
+  FRAGMENT_ID pbr_ibl
+  UNIFORM_STAGES vertex SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 0
+  GROUPS core runtime android
+)
+
+atlantis_declare_vertex_variant(
+  ID instanced/lit_pbr_normal_map NAME instanced_lit_pbr_normal_map SUBDIR instanced
+  SOURCE "${_atlantis_instanced_geometry_src}" VERTEX_ENTRY litPbrNormalMapVertexMain
+  FRAGMENT_ID pbr_ibl_normal_map
+  UNIFORM_STAGES vertex SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 0
+  GROUPS core runtime android
+)
+
+atlantis_declare_vertex_variant(
+  ID instanced/shadow_cast NAME instanced_shadow_cast SUBDIR instanced
+  SOURCE "${_atlantis_instanced_shadow_src}"
+  FRAGMENT_ID shadow_cast
+  DEFINES ATLANTIS_INSTANCED_SHADOW_UBO=1
+  UNIFORM_STAGES vertex SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 0
+  GROUPS core runtime android
+)
+
+atlantis_declare_vertex_variant(
+  ID instanced/shadow_cast_clip NAME instanced_shadow_cast_clip SUBDIR instanced
+  SOURCE "${_atlantis_instanced_shadow_src}"
+  FRAGMENT_ID local_shadow/cast
+  DEFINES ATLANTIS_INSTANCED_SHADOW_CLIP=1
+  UNIFORM_STAGES none SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 64
+  GROUPS core runtime android
+)
+
+atlantis_declare_vertex_variant(
+  ID instanced/shadow_cast_mask NAME instanced_shadow_cast_mask SUBDIR instanced
+  SOURCE "${_atlantis_instanced_shadow_src}"
+  FRAGMENT_ID shadow_cast/mask
+  DEFINES ATLANTIS_INSTANCED_SHADOW_MASK=1
+  UNIFORM_STAGES none SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 80
   GROUPS core runtime android
 )
 
@@ -860,6 +1047,30 @@ if(WIN32)
     DEFINES ATLANTIS_DEFERRED_SSGI=1 DEFERRED_SSGI_AO=1 ATLANTIS_SCREEN_AO_STRENGTH=1.0
     UNIFORM_STAGES fragment SAMPLER_COUNT 8 FRAGMENT_PUSH_BYTES 112
     SOURCE_DEPENDENCY ${_deferred_ssgi_deps}
+    GROUPS windows_deferred runtime
+  )
+
+  # 5f. Deferred full-resolution temporal GTAO (2 fragment-only variants sharing ambient_occlusion/ao vertex)
+  set(_deferred_ao_src "${_atlantis_shader_src_root}/ambient_occlusion/deferred_ambient_occlusion.slang")
+  set(_deferred_ao_deps
+    "${_deferred_src}/records.slang"
+    "${_deferred_src}/camera.slang"
+  )
+  atlantis_declare_fragment_variant(
+    ID deferred/ao_evaluate NAME deferred_ao_evaluate SUBDIR deferred_opaque_probe
+    SOURCE "${_deferred_ao_src}"
+    VERTEX_ID ambient_occlusion/ao
+    UNIFORM_STAGES fragment SAMPLER_COUNT 2 FRAGMENT_PUSH_BYTES 128
+    SOURCE_DEPENDENCY ${_deferred_ao_deps}
+    GROUPS windows_deferred runtime
+  )
+  atlantis_declare_fragment_variant(
+    ID deferred/ao_resolve NAME deferred_ao_resolve SUBDIR deferred_opaque_probe
+    SOURCE "${_deferred_ao_src}"
+    VERTEX_ID ambient_occlusion/ao
+    DEFINES ATLANTIS_AO_RESOLVE=1
+    UNIFORM_STAGES none SAMPLER_COUNT 3 FRAGMENT_PUSH_BYTES 128
+    SOURCE_DEPENDENCY ${_deferred_ao_deps}
     GROUPS windows_deferred runtime
   )
 

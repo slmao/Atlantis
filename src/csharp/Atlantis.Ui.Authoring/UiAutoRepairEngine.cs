@@ -5,7 +5,7 @@ using Atlantis.Ui.Core;
 
 namespace Atlantis.Ui.Authoring;
 
-// Explicit edit authorization grant; defaults to preview-only (AutoCommit=false) per Spec 0248 R5.
+// Explicit edit authorization grant; defaults to preview-only (AutoCommit=false) per Spec 0249 R5.
 public sealed record UiEditGrant(
     UiEditScope? Scope = null,
     int MaxAttempts = 4,
@@ -45,7 +45,7 @@ public static class UiAutoRepairEngine
             return new(false, false, 0, 0, null, new(false, 0, 0, Array.Empty<UiDiffEntry>(), new Dictionary<string, string>(), err, Array.Empty<UiViewportProbeResult>()), Array.Empty<string>(), err, maxAttempts);
         }
 
-        // Check requestId + payload hash cache BEFORE revision comparison for persistent session idempotency (Spec 0248 R9).
+        // Check requestId + payload hash cache BEFORE revision comparison for persistent session idempotency (Spec 0249 R9).
         string cacheHash = session.ComputeAutoRepairHash(request, g, viewports, locale);
         if (!string.IsNullOrWhiteSpace(request.RequestId) &&
             session.TryGetCachedAutoRepair(request.DocumentId, request.RequestId, cacheHash, out UiAutoRepairResult? cachedRes, out bool idConflict))

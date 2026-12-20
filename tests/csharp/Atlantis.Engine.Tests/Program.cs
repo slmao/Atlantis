@@ -7070,7 +7070,7 @@ internal static class Program
         Console.WriteLine("Atlantis.Engine.Tests [ui-samples-t02-t03]: PASS");
     }
 
-    // Spec 0248 M7 (P0-01, P1-07, T09): real OFL .afont TextureHandle>0, MissingGlyph=0, 200-reload zero texture leaks, and UiInputAdapter wheel->UiVirtualList.
+    // Spec 0249 M7 (P0-01, P1-07, T09): real OFL .afont TextureHandle>0, MissingGlyph=0, 200-reload zero texture leaks, and UiInputAdapter wheel->UiVirtualList.
     private static void TestUiM7Runtime(Dictionary<string, string> opts)
     {
         string repo = opts.TryGetValue("--repo", out string? r) ? r : Directory.GetCurrentDirectory();

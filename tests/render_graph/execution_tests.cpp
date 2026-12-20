@@ -297,3 +297,74 @@ TEST_CASE("execute() keeps sampleable color target reads constrained", "[render_
   execute(compiled.value(), {{compiled.value().resourceAt(0), &sampled}}, commands);
   REQUIRE_FALSE(failures.empty());
 }
+
+TEST_CASE("execute() allows cross-frame sampleable color target history in ShaderRead",
+          "[render_graph][execution][spec0248]") {
+  SECTION("sampleable history entering in ShaderRead passes with zero extra transition") {
+    RenderGraphBuilder builder;
+    const auto history = builder.declareResource("ao_history_previous");
+    const auto output = builder.declareResource("ao_visibility");
+    const auto resolve = builder.declarePass("ao_resolve");
+    builder.reads(resolve, history, ResourceState::ShaderRead);
+    builder.writes(resolve, output, ResourceState::ColorAttachmentOutput);
+    const auto compiled = builder.compile();
+    REQUIRE(compiled.isOk());
+
+    FakeRenderTarget historyTarget("ao_history_previous", true);
+    FakeRenderTarget outputTarget("ao_visibility", true);
+    FakeCommandList commands;
+    std::vector<RecordedFailure> failures;
+    ScopedFailureHandler handler(failures);
+    const auto endStates = execute(
+        compiled.value(),
+        {
+            {.resource = compiled.value().resourceAt(0),
+             .target = &historyTarget,
+             .incomingState = ResourceState::ShaderRead},
+            {.resource = compiled.value().resourceAt(1),
+             .target = &outputTarget,
+             .finalState = ResourceState::ShaderRead},
+        },
+        commands);
+    CHECK(failures.empty());
+    REQUIRE(endStates.size() == 2);
+    CHECK(endStates[0] == ResourceState::ShaderRead);
+    CHECK(endStates[1] == ResourceState::ShaderRead);
+    REQUIRE(commands.transitions.size() == 2);
+    CHECK(commands.transitions[0].target == &outputTarget);
+    CHECK(commands.transitions[0].before == ResourceState::Undefined);
+    CHECK(commands.transitions[0].after == ResourceState::ColorAttachmentOutput);
+    CHECK(commands.transitions[1].target == &outputTarget);
+    CHECK(commands.transitions[1].before == ResourceState::ColorAttachmentOutput);
+    CHECK(commands.transitions[1].after == ResourceState::ShaderRead);
+  }
+
+  SECTION("non-sampleable, non-ShaderRead, or untagged history read stays rejected") {
+    RenderGraphBuilder builder;
+    const auto history = builder.declareResource("history");
+    const auto pass = builder.declarePass("resolve");
+    bool sampleable = true;
+    SECTION("non-sampleable") {
+      builder.reads(pass, history, ResourceState::ShaderRead);
+      sampleable = false;
+    }
+    SECTION("non-ShaderRead usage") {
+      builder.reads(pass, history, ResourceState::TransferSource);
+    }
+    SECTION("untagged read") {
+      builder.reads(pass, history);
+    }
+    const auto compiled = builder.compile();
+    REQUIRE(compiled.isOk());
+    FakeRenderTarget target("history", sampleable);
+    FakeCommandList commands;
+    std::vector<RecordedFailure> failures;
+    ScopedFailureHandler handler(failures);
+    execute(compiled.value(),
+            {{.resource = compiled.value().resourceAt(0),
+              .target = &target,
+              .incomingState = ResourceState::ShaderRead}},
+            commands);
+    REQUIRE_FALSE(failures.empty());
+  }
+}

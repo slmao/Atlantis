@@ -1,11 +1,11 @@
-# Spec 0248: UI Production Stability, Validation Parity & End-to-End Acceptance (UI-M7)
+# Spec 0249: UI Production Stability, Validation Parity & End-to-End Acceptance (UI-M7)
 
 - **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
 - **Created:** 2026-12-20
 - **Approval:** slmao, 2026-12-20 (joint sign-off authorizing UI-M7 implementation, verification, and PR)
-- **Related Plan(s):** [Plan 0248](../plans/0248-ui-production-stability-and-e2e-acceptance.md)
-- **Related ADR(s):** [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md), [ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md), [ADR 0282](../adr/0282-ui-editor-model-boundary-combined-undo-and-preview-parity.md), [ADR 0283](../adr/0283-ui-component-overrides-state-controllers-and-zero-load-data-catalog.md), [ADR 0285](../adr/0285-ui-mcp-tool-tier-scoped-auto-commit-and-bounded-repair.md), [ADR 0286](../adr/0286-ui-visual-animations-virtual-scroll-and-sdk-ui-tool-pipeline.md), [ADR 0289](../adr/0289-ui-unified-validation-preview-atlas-and-authorization-policy.md) (Accepted)
+- **Related Plan(s):** [Plan 0249](../plans/0249-ui-production-stability-and-e2e-acceptance.md)
+- **Related ADR(s):** [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md), [ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md), [ADR 0282](../adr/0282-ui-editor-model-boundary-combined-undo-and-preview-parity.md), [ADR 0283](../adr/0283-ui-component-overrides-state-controllers-and-zero-load-data-catalog.md), [ADR 0285](../adr/0285-ui-mcp-tool-tier-scoped-auto-commit-and-bounded-repair.md), [ADR 0286](../adr/0286-ui-visual-animations-virtual-scroll-and-sdk-ui-tool-pipeline.md), [ADR 0290](../adr/0290-ui-unified-validation-preview-atlas-and-authorization-policy.md) (Accepted)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
@@ -64,7 +64,7 @@ Deliver **UI-M7** against review baseline `4a5b6652`: close all 12 production-st
 
 ## Architectural Impact
 
-**Yes** — [ADR 0289](../adr/0289-ui-unified-validation-preview-atlas-and-authorization-policy.md) (Accepted): unified expanded-tree validation across authoring/preview/packaging, real OFL `.afont` runtime/editor atlas parity, session-enforced preview-by-default AI authorization ceiling, and request-hash-first idempotency with CLI file-digest CAS.
+**Yes** — [ADR 0290](../adr/0290-ui-unified-validation-preview-atlas-and-authorization-policy.md) (Accepted): unified expanded-tree validation across authoring/preview/packaging, real OFL `.afont` runtime/editor atlas parity, session-enforced preview-by-default AI authorization ceiling, and request-hash-first idempotency with CLI file-digest CAS.
 
 ## Verification Plan
 

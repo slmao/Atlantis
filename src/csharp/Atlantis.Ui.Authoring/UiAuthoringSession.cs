@@ -309,7 +309,7 @@ public sealed class UiAuthoringSession
         if (!_docs.TryGetValue(documentId, out DocumentState? state))
             return new(false, documentId, requestId, 0, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"Document '{documentId}' is not open.") }, new Dictionary<string, string>());
 
-        // Check requestId + payload hash BEFORE revision check for persistent session retry idempotency (Spec 0248 R9).
+        // Check requestId + payload hash BEFORE revision check for persistent session retry idempotency (Spec 0249 R9).
         string payloadHash = ComputeSha256($"redo|{documentId}|{expectedRevision}|{targetRevision}|{actor}");
         if (!string.IsNullOrWhiteSpace(requestId) && state.Receipts.TryGetValue(requestId, out var cached))
             return string.Equals(cached.PayloadHash, payloadHash, StringComparison.Ordinal)
@@ -329,7 +329,7 @@ public sealed class UiAuthoringSession
         if (actor == UiActorKind.Ai && !Policy.AllowAiUndoHuman && target.Actor != UiActorKind.Ai)
             return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"AI actor cannot redo {target.Actor}-authored transaction r{target.Revision}.", currentRevision: state.Revision) }, new Dictionary<string, string>());
 
-        // Block redo if a later active transaction modified any overlapping target path (Spec 0248 R5).
+        // Block redo if a later active transaction modified any overlapping target path (Spec 0249 R5).
         if (state.History.TryFindRedoConflict(target, out UiTransactionRecord? conflictTx, out UiTargetPath conflictPath) && conflictTx is not null)
             return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(),
                 new[] { UiDiagnostic.Error(UiErrorCode.RedoConflict, $"Redoing r{target.Revision} conflicts with later edit r{conflictTx.Revision} on '{conflictPath.NodeId}'.", nodeId: conflictPath.NodeId, partId: conflictPath.PartId, property: conflictPath.Key, currentRevision: state.Revision) },

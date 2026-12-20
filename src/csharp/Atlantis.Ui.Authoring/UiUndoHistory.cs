@@ -92,7 +92,7 @@ public sealed class UiUndoHistory
         return false;
     }
 
-    // Detects later active transactions overlapping a target transaction before redo to prevent silent overwrite (Spec 0248 R5).
+    // Detects later active transactions overlapping a target transaction before redo to prevent silent overwrite (Spec 0249 R5).
     public bool TryFindRedoConflict(UiTransactionRecord target, out UiTransactionRecord? conflictingTx, out UiTargetPath conflictingPath)
     {
         ulong afterRev = target.Revision;

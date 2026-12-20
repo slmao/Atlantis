@@ -108,7 +108,7 @@ public sealed class UiInputRouter
         _prevLeftDown = false;
     }
 
-    // Immediately clears hover, press, touch capture, and migrates focus when a node becomes disabled (Spec 0248 R8).
+    // Immediately clears hover, press, touch capture, and migrates focus when a node becomes disabled (Spec 0249 R8).
     public void HandleNodeDisabled(UiRuntimeNode node, UiRuntimeNode root)
     {
         node.IsHovered = false;
