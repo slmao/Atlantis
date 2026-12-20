@@ -1,11 +1,11 @@
-# Spec 0244: UI Animations, Virtualized Scroll Lists, Incremental Project Pipeline & Standalone Publish (UI-M6)
+# Spec 0245: UI Animations, Virtualized Scroll Lists, Incremental Project Pipeline & Standalone Publish (UI-M6)
 
 - **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
 - **Created:** 2026-12-20
-- **Related Plan(s):** [Plan 0244](../plans/0244-ui-animations-scroll-lists-incremental-build-and-publish.md)
-- **Approval:** slmao, 2026-12-20 (joint M5+M6 human sign-off authorizing implementation)
-- **Related ADR(s):** [ADR 0259](../adr/0259-scene-component-sidecar-and-prepare-commit-binding.md), [ADR 0264](../adr/0264-incremental-project-cache-and-structured-iteration-diagnostics.md), [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md), [ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md), [ADR 0283](../adr/0283-ui-component-overrides-state-controllers-and-zero-load-data-catalog.md), [ADR 0285](../adr/0285-ui-visual-animations-virtual-scroll-and-sdk-ui-tool-pipeline.md) (Accepted)
+- **Related Plan(s):** [Plan 0245](../plans/0245-ui-animations-scroll-lists-incremental-build-and-publish.md)
+- **Approval:** slmao, 2026-12-20 (joint M5+M6 human sign-off authorizing implementation; renumbered `0244→0245` / `ADR 0285→0286` after PR #652 claimed `0243`/`0284`)
+- **Related ADR(s):** [ADR 0259](../adr/0259-scene-component-sidecar-and-prepare-commit-binding.md), [ADR 0264](../adr/0264-incremental-project-cache-and-structured-iteration-diagnostics.md), [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md), [ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md), [ADR 0283](../adr/0283-ui-component-overrides-state-controllers-and-zero-load-data-catalog.md), [ADR 0286](../adr/0286-ui-visual-animations-virtual-scroll-and-sdk-ui-tool-pipeline.md) (Accepted)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
@@ -34,7 +34,7 @@ Deliver **UI-M6** (production readiness): visual-channel UI animations with `Red
   - `ScrollView` runtime scrolling (`scrollOffsetY`, `contentHeight`, pointer wheel/drag scroll, keyboard focus auto-scroll) + `UiVirtualList` (`itemHeight`, `itemCount`, visible window `[firstIndex..lastIndex]` culling, stable `ItemKey` recycling): a 1,000-row list lays out, clips, hit-tests, and emits draw batches strictly proportional to visible rows (`O(visible)`), allocating `0 B/frame` during steady-state scrolling.
   - `T09` compatibility & stability: empty UI skips Vulkan pass with zero cost, legacy `IHudView`/`MenuScreen` remain intact, and 200-cycle UI create/update/reload/dispose retains zero residual callbacks/subscriptions or unbounded heap growth.
 
-- **R3 — Offline `Atlantis.Ui.Cli` Package Builder & SDK Staging (`ADR 0285`):**
+- **R3 — Offline `Atlantis.Ui.Cli` Package Builder & SDK Staging (`ADR 0286`):**
   - Add offline `check-project --ui-dir <dir> [--json]` (validates `ui_catalog.json`, all `.ui.json`, `.ui_component.json`, `.ui_theme.json`, cycles/digests/slots, required ports, and font/image file refs; read-only) and `build-package --ui-dir <dir> --out <outDir> [--json]` (validates and writes deterministic `ui_package_manifest.json` `atlantis.ui_package/1` recording tool/schema/component/asset SHA-256 hashes + runtime-only `assets/ui/` payload; zero authoring history/locks/AI prompts; atomic swap preserving previous valid package on failure).
   - Stage `Atlantis.Ui.Cli` (and its required `Atlantis.Ui.Authoring.dll`/`Atlantis.Ui.Core.dll` dependencies) under isolated `sdk/dotnet/ui_tool/` in `stage_windows_sdk.cmake` and expose optional `"uiTool": "sdk/dotnet/ui_tool/Atlantis.Ui.Cli.dll"` in `sdk_manifest.json` (`SdkToolsPaths::uiTool`, backward-compatible). `sdk/dotnet/` stays runtime-only (`Atlantis.Ui.Core.dll`).
 
@@ -47,7 +47,7 @@ Deliver **UI-M6** (production readiness): visual-channel UI animations with `Red
 
 ## Architectural Impact
 
-**Yes** — [ADR 0285](../adr/0285-ui-visual-animations-virtual-scroll-and-sdk-ui-tool-pipeline.md) (Accepted): visual-channel animation & virtual scroll contracts in `Atlantis.Ui.Core`, isolated `sdk/dotnet/ui_tool/` staging (`sdk_manifest.json` optional `tools.uiTool`), and `atlantis_project` incremental UI caching + zero-authoring standalone publish.
+**Yes** — [ADR 0286](../adr/0286-ui-visual-animations-virtual-scroll-and-sdk-ui-tool-pipeline.md) (Accepted): visual-channel animation & virtual scroll contracts in `Atlantis.Ui.Core`, isolated `sdk/dotnet/ui_tool/` staging (`sdk_manifest.json` optional `tools.uiTool`), and `atlantis_project` incremental UI caching + zero-authoring standalone publish.
 
 ## Alternatives Considered
 

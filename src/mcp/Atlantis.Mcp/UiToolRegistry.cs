@@ -85,7 +85,7 @@ internal sealed class LocalDirectoryUiMcpBackend : IUiMcpBackend
     }
 }
 
-// Closed 9-tool ui.* MCP tier (Spec 0243 R3; ADR 0284): mode-gated beside ToolRegistry without altering 3D tools.
+// Closed 9-tool ui.* MCP tier (Spec 0244 R3; ADR 0285): mode-gated beside ToolRegistry without altering 3D tools.
 internal sealed class UiToolRegistry
 {
     private readonly IUiMcpBackend _backend;

@@ -675,7 +675,7 @@ TEST_CASE("src/tools/project_cli respects Atlantis Tools module boundaries", "[p
   CHECK(violations.empty());
 }
 
-TEST_CASE("computeUiCacheStamp, isUiCacheFresh, and iteration_report ui fields (Spec 0244 R4)", "[project_cli]") {
+TEST_CASE("computeUiCacheStamp, isUiCacheFresh, and iteration_report ui fields (Spec 0245 R4)", "[project_cli]") {
   TempDir tmp("ui_stamp_test");
   const fs::path sdkRoot = tmp.path / "sdk";
   const fs::path projRoot = tmp.path / "proj";

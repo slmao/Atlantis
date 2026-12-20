@@ -1,11 +1,11 @@
-# Spec 0243: AI UI Auto-Editing via CLI & MCP (Scoped Preview, Auto-Repair & Co-Editing) (UI-M5)
+# Spec 0244: AI UI Auto-Editing via CLI & MCP (Scoped Preview, Auto-Repair & Co-Editing) (UI-M5)
 
 - **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
 - **Created:** 2026-12-20
-- **Related Plan(s):** [Plan 0243](../plans/0243-ui-ai-authoring-cli-and-mcp.md)
-- **Approval:** slmao, 2026-12-20 (joint M5+M6 human sign-off authorizing implementation)
-- **Related ADR(s):** [ADR 0138](../adr/0138-agent-tool-layer-host.md), [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md), [ADR 0282](../adr/0282-ui-editor-model-boundary-combined-undo-and-preview-parity.md), [ADR 0283](../adr/0283-ui-component-overrides-state-controllers-and-zero-load-data-catalog.md), [ADR 0284](../adr/0284-ui-mcp-tool-tier-scoped-auto-commit-and-bounded-repair.md) (Accepted)
+- **Related Plan(s):** [Plan 0244](../plans/0244-ui-ai-authoring-cli-and-mcp.md)
+- **Approval:** slmao, 2026-12-20 (joint M5+M6 human sign-off authorizing implementation; renumbered `0243→0244` / `ADR 0284→0285` after PR #652 claimed `0243`/`0284`)
+- **Related ADR(s):** [ADR 0138](../adr/0138-agent-tool-layer-host.md), [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md), [ADR 0282](../adr/0282-ui-editor-model-boundary-combined-undo-and-preview-parity.md), [ADR 0283](../adr/0283-ui-component-overrides-state-controllers-and-zero-load-data-catalog.md), [ADR 0285](../adr/0285-ui-mcp-tool-tier-scoped-auto-commit-and-bounded-repair.md) (Accepted)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
@@ -21,7 +21,7 @@ Deliver **UI-M5**: unified AI UI authoring across `Atlantis.Ui.Authoring`, `Atla
 ## Non-Goals
 
 - No embedded LLM runtime, cloud prompts, model credentials, or player-facing AI assistants.
-- No UI animations, virtualized scroll lists, or `atlantis_project` build/publish steps (UI-M6, [Spec 0244](0244-ui-animations-scroll-lists-incremental-build-and-publish.md)).
+- No UI animations, virtualized scroll lists, or `atlantis_project` build/publish steps (UI-M6, [Spec 0245](0245-ui-animations-scroll-lists-incremental-build-and-publish.md)).
 - No C++, shader, RHI, C ABI, or `src/mcp/allowed_packages.txt` changes.
 
 ## Requirements
@@ -34,7 +34,7 @@ Deliver **UI-M5**: unified AI UI authoring across `Atlantis.Ui.Authoring`, `Atla
 - **R2 — CLI Parity (`Atlantis.Ui.Cli`):**
   - Add `preview-diff`, `query-layout`, `validate-repair`, `redo`, and `lock` subcommands (both local `--file` + optional `--ui-dir` and remote `--session <ui-session.json>`), accepting explicit `--scope <nodeId>` / `--allow-props <csv>` / `--expected-revision <rev>` / `--request-id <id>` and emitting deterministic JSON receipts, diffs, and diagnostics.
 
-- **R3 — Closed Mode-Gated `ui.*` Tool Tier in `Atlantis.Mcp` (`ADR 0284`):**
+- **R3 — Closed Mode-Gated `ui.*` Tool Tier in `Atlantis.Mcp` (`ADR 0285`):**
   - `Atlantis.Mcp.csproj` adds pure-managed zero-NuGet `<ProjectReference>` to `Atlantis.Ui.Core` & `Atlantis.Ui.Authoring` (`src/mcp/allowed_packages.txt` stays strictly `ModelContextProtocol` only; `packages.lock.json` updated).
   - Launch modes in `src/mcp/Atlantis.Mcp/Program.cs`:
     - `--session <runtime-session>` only: **100% unchanged** existing 3D MCP tool set (`tools/list` byte-identical).
@@ -57,7 +57,7 @@ Deliver **UI-M5**: unified AI UI authoring across `Atlantis.Ui.Authoring`, `Atla
 
 ## Architectural Impact
 
-**Yes** — [ADR 0284](../adr/0284-ui-mcp-tool-tier-scoped-auto-commit-and-bounded-repair.md) (Accepted): mode-gated `ui.*` tool tier in `Atlantis.Mcp` (zero new NuGet), single-writer loopback/local UI bridge, and bounded deterministic `UiEditGrant` auto-repair.
+**Yes** — [ADR 0285](../adr/0285-ui-mcp-tool-tier-scoped-auto-commit-and-bounded-repair.md) (Accepted): mode-gated `ui.*` tool tier in `Atlantis.Mcp` (zero new NuGet), single-writer loopback/local UI bridge, and bounded deterministic `UiEditGrant` auto-repair.
 
 ## Alternatives Considered
 

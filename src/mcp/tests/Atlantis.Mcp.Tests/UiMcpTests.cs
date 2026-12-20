@@ -15,7 +15,7 @@ using ModelContextProtocol.Protocol;
 
 namespace Atlantis.Mcp.Tests;
 
-// Spec 0243 M4: real stdio MCP client tests covering all 9 ui.* tools, T05, T06, T07, and live co-editing.
+// Spec 0244 M4: real stdio MCP client tests covering all 9 ui.* tools, T05, T06, T07, and live co-editing.
 internal static class UiMcpTests
 {
     private static readonly string[] ExpectedUiTools =

@@ -1,10 +1,10 @@
-# ADR 0284: Mode-Gated `ui.*` MCP Tool Tier, Scoped Auto-Commit & Bounded Auto-Repair
+# ADR 0285: Mode-Gated `ui.*` MCP Tool Tier, Scoped Auto-Commit & Bounded Auto-Repair
 
 - **Status:** Accepted
 - **Date:** 2026-12-20
 - **Deciders:** slmao
-- **Acceptance:** slmao, 2026-12-20 (joint M5+M6 human sign-off)
-- **Related Spec:** [Spec 0243](../specs/0243-ui-ai-authoring-cli-and-mcp.md)
+- **Acceptance:** slmao, 2026-12-20 (joint M5+M6 human sign-off; renumbered `0284→0285` after PR #652)
+- **Related Spec:** [Spec 0244](../specs/0244-ui-ai-authoring-cli-and-mcp.md)
 - **Amends:** [ADR 0138](0138-agent-tool-layer-host.md), [ADR 0278](0278-ui-managed-assembly-boundary-and-single-writer-session.md)
 
 Follow [ADR lifecycle](README.md); after acceptance, changes require a superseding ADR.

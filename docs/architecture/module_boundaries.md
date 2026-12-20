@@ -1565,6 +1565,15 @@ controllers with focus recovery, and zero-load `atlantis.ui_catalog/1` + handle-
 `UiDataContext` bindings; both `RuinsAdventure` and `TimedRacing` migrate onto `IGameContext.Ui`
 with `context.Hud.Clear()` single-renderer discipline while keeping legacy `IHudView`/`MenuScreen`
 intact.
+Since [Spec 0244](../specs/0244-ui-ai-authoring-cli-and-mcp.md)
+([ADR 0285](../adr/0285-ui-mcp-tool-tier-scoped-auto-commit-and-bounded-repair.md)) and
+[Spec 0245](../specs/0245-ui-animations-scroll-lists-incremental-build-and-publish.md)
+([ADR 0286](../adr/0286-ui-visual-animations-virtual-scroll-and-sdk-ui-tool-pipeline.md)),
+`Atlantis.Ui.Core` adds visual-channel animations (`ReducedMotion`, `0 B/frame`) and `O(visible)`
+virtualized `ScrollView`/`UiVirtualList`, while `Atlantis.Ui.Authoring` adds dry-run semantic/layout
+preview diffs (`UiPreviewDiffEngine`) and bounded deterministic scoped auto-repair (`UiAutoRepairEngine`),
+shared by `Atlantis.Ui.Cli` (extended with offline `check-project` and atomic `atlantis.ui_package/1`
+`build-package`) and `Atlantis.Mcp`.
 
 ---
 
@@ -1811,6 +1820,13 @@ events make target invalidation sticky; local request tokens distinguish closed
 browser callbacks from an already submitted confirmation. No new wire/SDK call,
 metadata, compatibility check, native dependency, worker or history model.
 See [Spec 0082](../specs/0082-generic-asset-reference-picker.md).
+Since [Spec 0244](../specs/0244-ui-ai-authoring-cli-and-mcp.md) and
+[ADR 0285](../adr/0285-ui-mcp-tool-tier-scoped-auto-commit-and-bounded-repair.md),
+`Atlantis.Mcp` adds zero-NuGet `<ProjectReference>` to `Atlantis.Ui.Core` and `Atlantis.Ui.Authoring`
+(`src/mcp/allowed_packages.txt` stays strictly `ModelContextProtocol` only) and exposes a mode-gated
+closed 9-tool `ui.*` tier (`describe`, `read`, `query_layout`, `preview_diff`, `commit`, `undo`, `redo`,
+`save`, `validate_and_repair`) when invoked with `--ui-session <ui-session.json>` or `--ui-dir <assets/ui>`
+(optionally alongside `--session`), leaving existing `--session`-only 3D MCP tools byte-identical.
 
 ---
 
@@ -2377,3 +2393,11 @@ Since [Spec 0238](../specs/0238-ui-runtime-layout-cjk-input-and-batched-renderin
 Tools also owns offline `atlantis_font_baker` (`src/tools/font_baker/`, linking existing `Stb::Stb`
 only) baking deterministic `.afont` JSON metrics + RGBA8 PNG atlases (`--charset-file`, `--size`,
 `--padding`, `--atlas-size`).
+Since [Spec 0245](../specs/0245-ui-animations-scroll-lists-incremental-build-and-publish.md) and
+[ADR 0286](../adr/0286-ui-visual-animations-virtual-scroll-and-sdk-ui-tool-pipeline.md),
+Windows SDK staging isolates `Atlantis.Ui.Cli` and its authoring dependencies under `sdk/dotnet/ui_tool/`
+(exposing optional `sdk_manifest.json` `tools.uiTool`, separated from runtime `sdk/dotnet/Atlantis.Ui.Core.dll`),
+and `atlantis_project check|build|run|test|publish` delegates optional `<project>/assets/ui/` validation
+and atomic `atlantis.ui_package/1` packaging with `.atlantis_ui_stamp` UI-only caching (skipping `GameLogic`
+rebuilds on UI-only edits, skipping non-UI projects, and verifying zero `Atlantis.Ui.Authoring`/`Cli`
+binaries in standalone published packages).

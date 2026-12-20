@@ -1628,7 +1628,7 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       return kExitCommandFailed;
     }
 
-    // Validate optional assets/ui/ project documents via SDK-staged Atlantis.Ui.Cli (Spec 0244 R4).
+    // Validate optional assets/ui/ project documents via SDK-staged Atlantis.Ui.Cli (Spec 0245 R4).
     bool uiHealthy = true;
     std::string uiDiagArr = "[]";
     std::string uiRawOutput;
@@ -2687,7 +2687,7 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
                            (uiRes.isErr() ? uiRes.error() : uiRes.value().diagnosticsArray));
       }
     }
-    // Enforce ADR 0278/0285: published standalone games never ship Atlantis.Ui.Authoring or Atlantis.Ui.Cli.
+    // Enforce ADR 0278/0286: published standalone games never ship Atlantis.Ui.Authoring or Atlantis.Ui.Cli.
     for (const auto& entry : fs::recursive_directory_iterator(stagingDir, ec)) {
       if (!entry.is_regular_file(ec)) continue;
       const std::string fname = entry.path().filename().string();

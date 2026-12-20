@@ -1,15 +1,15 @@
-# Plan 0243: AI UI Auto-Editing via CLI & MCP (Scoped Preview, Auto-Repair & Co-Editing) (UI-M5)
+# Plan 0244: AI UI Auto-Editing via CLI & MCP (Scoped Preview, Auto-Repair & Co-Editing) (UI-M5)
 
-- **Spec:** [Spec 0243](../specs/0243-ui-ai-authoring-cli-and-mcp.md)
+- **Spec:** [Spec 0244](../specs/0244-ui-ai-authoring-cli-and-mcp.md)
 - **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
-- **Joint Human Review:** slmao, 2026-12-20 (approved Spec 0243 + Plan 0243 + ADR 0284 and Spec 0244 + Plan 0244 + ADR 0285 jointly for continuous M5+M6 implementation)
+- **Joint Human Review:** slmao, 2026-12-20 (approved Spec 0244 + Plan 0244 + ADR 0285 and Spec 0245 + Plan 0245 + ADR 0286 jointly for continuous M5+M6 implementation; renumbered `+1` after PR #652)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
 ## Objective
 
-Implement [Spec 0243](../specs/0243-ui-ai-authoring-cli-and-mcp.md) across four ordered pure-managed milestones: `Atlantis.Ui.Authoring` preview-diff & bounded auto-repair engine, loopback protocol & `Atlantis.Ui.Cli` extensions, mode-gated `ui.*` tools in `Atlantis.Mcp`, and full stdio + Editor co-editing `T05`–`T07` verification.
+Implement [Spec 0244](../specs/0244-ui-ai-authoring-cli-and-mcp.md) across four ordered pure-managed milestones: `Atlantis.Ui.Authoring` preview-diff & bounded auto-repair engine, loopback protocol & `Atlantis.Ui.Cli` extensions, mode-gated `ui.*` tools in `Atlantis.Mcp`, and full stdio + Editor co-editing `T05`–`T07` verification.
 
 ## Milestones
 
@@ -34,11 +34,11 @@ M1 → M2 → M3 → M4.
 
 ## Verification Checklist
 
-- [ ] `mcp: package policy` & negative policy test pass 100% (`ModelContextProtocol` only).
-- [ ] `csharp: rules` passes 100% (`Atlantis.Ui.Authoring` stays excluded from Engine/Android/examples/templates).
-- [ ] Existing `mcp: tool mappings, composition, events and captures` passes 100% unchanged.
-- [ ] `mcp: ui authoring tools` & `csharp: ui-ai-preview-repair` pass 100%: `T05` (manual vs. AI counter parity + post-AI manual edit), `T06` (`r42 → r45` stale/slot/layout conflicts + selective undo keeping human move), `T07` (missing binding, lock refusal, duplicate `requestId`, narrow-screen overflow auto-repair), and live Editor `ui-session.json` co-editing.
-- [ ] Performance gate: N/A (zero C++/shader/runtime paths touched).
+- [x] `mcp: package policy` & negative policy test pass 100% (`ModelContextProtocol` only).
+- [x] `csharp: rules` passes 100% (`Atlantis.Ui.Authoring` stays excluded from Engine/Android/examples/templates).
+- [x] Existing `mcp: tool mappings, composition, events and captures` passes 100% unchanged.
+- [x] `mcp: ui authoring tools` & `csharp: ui-ai-preview-repair` pass 100%: `T05` (manual vs. AI counter parity + post-AI manual edit), `T06` (`r42 → r45` stale/slot/layout conflicts + selective undo keeping human move), `T07` (missing binding, lock refusal, duplicate `requestId`, narrow-screen overflow auto-repair), and live Editor `ui-session.json` co-editing.
+- [x] Performance gate: N/A (zero C++/shader/runtime paths touched).
 
 ## Rollback & Definition of Done
 

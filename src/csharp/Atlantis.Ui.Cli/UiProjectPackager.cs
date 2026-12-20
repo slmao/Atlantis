@@ -22,7 +22,7 @@ internal sealed record UiProjectCheckResult(
     int ThemeCount,
     IReadOnlyList<UiProjectDiagnostic> Diagnostics);
 
-// Offline project UI validator and atomic atlantis.ui_package/1 packager invoked by atlantis_project (Spec 0244 R3).
+// Offline project UI validator and atomic atlantis.ui_package/1 packager invoked by atlantis_project (Spec 0245 R3).
 internal static class UiProjectPackager
 {
     private static readonly string[] RuntimeExtensions = { ".json", ".afont", ".png" };

@@ -1,10 +1,10 @@
-# ADR 0285: Visual-Channel UI Animations, `O(visible)` Virtual Scroll & Isolated SDK `ui_tool/` Pipeline
+# ADR 0286: Visual-Channel UI Animations, `O(visible)` Virtual Scroll & Isolated SDK `ui_tool/` Pipeline
 
 - **Status:** Accepted
 - **Date:** 2026-12-20
 - **Deciders:** slmao
-- **Acceptance:** slmao, 2026-12-20 (joint M5+M6 human sign-off)
-- **Related Spec:** [Spec 0244](../specs/0244-ui-animations-scroll-lists-incremental-build-and-publish.md)
+- **Acceptance:** slmao, 2026-12-20 (joint M5+M6 human sign-off; renumbered `0285→0286` after PR #652)
+- **Related Spec:** [Spec 0245](../specs/0245-ui-animations-scroll-lists-incremental-build-and-publish.md)
 - **Amends:** [ADR 0259](0259-scene-component-sidecar-and-prepare-commit-binding.md), [ADR 0264](0264-incremental-project-cache-and-structured-iteration-diagnostics.md), [ADR 0278](0278-ui-managed-assembly-boundary-and-single-writer-session.md)
 
 Follow [ADR lifecycle](README.md); after acceptance, changes require a superseding ADR.

@@ -5,7 +5,7 @@ using Atlantis.Ui.Core.Runtime;
 
 namespace Atlantis.Ui.Tests;
 
-// Verifies Spec 0244 M1/M2: visual-channel animations (ReducedMotion, 0 B/frame), O(visible) virtual scroll list, and T09 reload stability.
+// Verifies Spec 0245 M1/M2: visual-channel animations (ReducedMotion, 0 B/frame), O(visible) virtual scroll list, and T09 reload stability.
 internal static class AnimationsAndVirtualListTests
 {
     public static void Run()

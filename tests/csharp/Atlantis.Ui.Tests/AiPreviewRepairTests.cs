@@ -11,7 +11,7 @@ using Atlantis.Ui.Core.Bindings;
 
 namespace Atlantis.Ui.Tests;
 
-// Verifies Spec 0243 M1/M2: preview-diff, multi-viewport layout probe, bounded auto-repair, and CLI parity (T06/T07).
+// Verifies Spec 0244 M1/M2: preview-diff, multi-viewport layout probe, bounded auto-repair, and CLI parity (T06/T07).
 internal static class AiPreviewRepairTests
 {
     public static void Run(string fixturesDir, string? cliDll)

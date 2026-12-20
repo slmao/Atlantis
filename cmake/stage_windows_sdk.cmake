@@ -72,7 +72,7 @@ if(DEFINED COMPONENTS_CLI_DLL AND NOT "${COMPONENTS_CLI_DLL}" STREQUAL "" AND EX
   endif()
   set(_components_tool_json "\"sdk/dotnet/Atlantis.ComponentsCli.dll\"")
 endif()
-# Stage Atlantis.Ui.Cli + authoring deps in isolated sdk/dotnet/ui_tool/ (Spec 0244 / ADR 0285).
+# Stage Atlantis.Ui.Cli + authoring deps in isolated sdk/dotnet/ui_tool/ (Spec 0245 / ADR 0286).
 set(_ui_tool_json "null")
 if(DEFINED UI_CLI_DLL AND NOT "${UI_CLI_DLL}" STREQUAL "" AND EXISTS "${UI_CLI_DLL}")
   get_filename_component(_uicli_dir "${UI_CLI_DLL}" DIRECTORY)

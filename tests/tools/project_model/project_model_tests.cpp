@@ -482,7 +482,7 @@ TEST_CASE("atlantis_doctor reports usage error (exit 2), missing SDK (exit 1), a
 }
 #endif
 
-TEST_CASE("sdk_manifest parses optional tools.uiTool cleanly (Spec 0244 R3)", "[project_model]") {
+TEST_CASE("sdk_manifest parses optional tools.uiTool cleanly (Spec 0245 R3)", "[project_model]") {
   const std::string json = R"({
     "schemaVersion": 1,
     "engineVersion": "0.1.0",
