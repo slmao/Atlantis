@@ -394,12 +394,49 @@ struct RuntimeSmokeTestAccess {
 
   static void checkDeferredDiffuseGi(const RuntimeApplication& app) {
     REQUIRE(app.liveView_.deferredLive.resolve);
-    REQUIRE(app.liveView_.deferredLive.gi.trace);
+    REQUIRE(app.liveView_.deferredLive.gi.trace[0]);
+    REQUIRE(app.liveView_.deferredLive.gi.trace[1]);
     REQUIRE(app.liveView_.deferredLive.gi.composition);
     REQUIRE(app.liveView_.depthTexture->isSampleable());
     CHECK(app.liveView_.deferredLive.gi.bytes > 0);
     CHECK(app.liveView_.deferredLive.gi.bytes <= renderer::kDeferredGiBudget);
     CHECK_FALSE(app.liveView_.diffuseGi.images[0]);
+  }
+
+  [[nodiscard]] static auto deferredGiStamp(const RuntimeApplication& app) {
+    const auto& gi = app.liveView_.deferredLive.gi;
+    return std::tuple{gi.trace[0].get(), gi.trace[1].get(), gi.next, gi.frameIndex, gi.valid, gi.bytes};
+  }
+
+  static void bumpSceneGeneration(RuntimeApplication& app) { ++app.sceneGeneration_; }
+
+  static void checkDeferredGiBudgetAndIsolation(RuntimeApplication& app) {
+    renderer::DeferredGiResources liveGi;
+    constexpr rhi::Extent2D giExtent{320, 180};
+    const auto full = app.renderPipeline_->prepareDeferredGi(liveGi, giExtent, renderer::kDeferredGiBudget, false, false);
+    REQUIRE(liveGi.trace[0]);
+    REQUIRE(liveGi.trace[1]);
+    REQUIRE(liveGi.linearSampler);
+    CHECK(full == liveGi.bytes);
+    CHECK(full <= renderer::kDeferredGiBudget);
+
+    renderer::DeferredGiResources isolatedGi;
+    const auto isolatedBytes =
+        app.renderPipeline_->prepareDeferredGi(isolatedGi, giExtent, renderer::kDeferredGiBudget, false, true);
+    REQUIRE(isolatedGi.trace[0]);
+    CHECK_FALSE(isolatedGi.trace[1]);
+    CHECK(isolatedBytes == isolatedGi.bytes);
+    CHECK(isolatedBytes < full);
+
+    renderer::DeferredGiResources refusedGi;
+    const auto partial = app.renderPipeline_->prepareDeferredGi(refusedGi, giExtent, full - 1, false, false);
+    CHECK(partial > 0);
+    CHECK(partial < full);
+    CHECK(refusedGi.refusal == "ssgi-budget");
+    CHECK(refusedGi.bytes == 0);
+    CHECK_FALSE(refusedGi.trace[0]);
+    CHECK_FALSE(refusedGi.trace[1]);
+    CHECK_FALSE(refusedGi.composition);
   }
 
   [[nodiscard]] static bool hasActiveForwardDiffuseGi(const RuntimeApplication& app) {
@@ -553,7 +590,8 @@ struct RuntimeSmokeTestAccess {
     REQUIRE(app.shouldContinue());
     REQUIRE(app.liveView_.deferredLive.resolve);
     CHECK(app.liveView_.deferredLive.gi.refusal == "ssgi-pipeline");
-    CHECK_FALSE(app.liveView_.deferredLive.gi.trace);
+    CHECK_FALSE(app.liveView_.deferredLive.gi.trace[0]);
+    CHECK_FALSE(app.liveView_.deferredLive.gi.trace[1]);
     CHECK(app.liveView_.deferredLive.gi.bytes == 0);
     CHECK_FALSE(app.liveView_.diffuseGi.images[0]);
     CHECK(app.liveView_.temporal.valid);
@@ -587,7 +625,7 @@ struct RuntimeSmokeTestAccess {
 
   static void refuseIsolatedAllocation(RuntimeApplication& app, const std::string& output) {
     const auto room = app.liveView_.deferredLiveBytes;
-    app.liveView_.deferredLiveBytes = (app.liveView_.deferredLive.gi.trace ||
+    app.liveView_.deferredLiveBytes = (app.liveView_.deferredLive.gi.trace[0] ||
                                        app.liveView_.planarResources.allocationBytes())
                                           ? renderer::kDeferredExtendedPeakBudget
                                           : renderer::kDeferredPeakBudget;
@@ -704,7 +742,8 @@ struct RuntimeSmokeTestAccess {
       renderer::DeferredGiResources gi;
       constexpr rhi::Extent2D giExtent{320, 180};
       const auto full = app.renderPipeline_->prepareDeferredGi(gi, giExtent, renderer::kDeferredGiBudget, false, false);
-      REQUIRE(gi.trace);
+      REQUIRE(gi.trace[0]);
+      REQUIRE(gi.trace[1]);
       CHECK(full == gi.bytes);
       gi = {};
       const auto partial = app.renderPipeline_->prepareDeferredGi(gi, giExtent, full - 1, false, false);
@@ -712,7 +751,8 @@ struct RuntimeSmokeTestAccess {
       CHECK(partial < full);
       CHECK(gi.refusal == "ssgi-budget");
       CHECK(gi.bytes == 0);
-      CHECK_FALSE(gi.trace);
+      CHECK_FALSE(gi.trace[0]);
+      CHECK_FALSE(gi.trace[1]);
       CHECK_FALSE(gi.composition);
       CHECK_FALSE(gi.tracePipeline);
     }
@@ -2914,6 +2954,131 @@ TEST_CASE("Spec 0214 R3: 2D physical SSGI executes cleanly with visible response
   }
 
   REQUIRE(app.shutdown() == RuntimeExitReason::Success);
+}
+
+TEST_CASE("Spec 0246 R1-R5: Deferred multi-bounce temporal SSGI ping-pong, convergence, reset, capture isolation, and budget under Fatal VVL",
+          "[runtime][gpu][deferred][ssgi][spec0246]") {
+  static_assert(sizeof(atlantis::renderer::DeferredDiffuseGiConstants) == 112);
+  namespace fs = std::filesystem;
+  auto config = buildSmokeConfig();
+  config.renderPath = atlantis::runtime::RenderPath::Deferred;
+  config.deferredShaderDirectory =
+      (fs::path(ATLANTIS_RUNTIME_SHADER_DIR).parent_path() / "deferred_opaque_probe").string();
+  const auto dir = fs::temp_directory_path() / "atlantis_spec0246_ssgi" / std::to_string(std::random_device{}());
+  fs::create_directories(dir);
+
+  auto result = createRuntimeApplication(config);
+  REQUIRE(result.isOk());
+  auto app = std::move(result.value());
+  FakeOverlay overlay;
+  overlay.extent = {640, 360};
+  REQUIRE(app.attachOverlay(overlay, overlayShaders()).isOk());
+
+  // 1. Live dual-slot vs isolated single-slot allocation and atomic budget refusal (R1, R2).
+  RuntimeSmokeTestAccess::checkDeferredGiBudgetAndIsolation(app);
+
+  auto frameMeanDiff = [](const RuntimeSmokeTestAccess::Readback& a, const RuntimeSmokeTestAccess::Readback& b) {
+    REQUIRE(a.pixels.size() == b.pixels.size());
+    double sum = 0.0;
+    for (std::size_t i = 0; i < a.pixels.size(); i += 4) {
+      for (std::size_t c = 0; c < 3; ++c) {
+        sum += std::abs(int{a.pixels[i + c]} - int{b.pixels[i + c]});
+      }
+    }
+    return sum / static_cast<double>((a.pixels.size() / 4) * 3);
+  };
+
+  // 2. Baseline Deferred + TAA with SSGI Off.
+  const auto pose = RuntimeSmokeTestAccess::enableTemporalCamera(app);
+  app.setControlViewportCamera(pose);
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, false);
+  RuntimeSmokeTestAccess::setDiffuseGiCamera(app, false);
+  for (int i = 0; i < 4; ++i) app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto offImg = RuntimeSmokeTestAccess::readViewport(app);
+
+  // 3. Enable Deferred multi-bounce temporal SSGI: verify ping-pong flip, convergence, and sky invariance (R1-R4).
+  RuntimeSmokeTestAccess::setDiffuseGiCamera(app, true);
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  RuntimeSmokeTestAccess::checkDeferredDiffuseGi(app);
+  const auto stamp1 = RuntimeSmokeTestAccess::deferredGiStamp(app);
+  CHECK(std::get<2>(stamp1) == 1U);
+  CHECK(std::get<3>(stamp1) == 1U);
+  CHECK(std::get<4>(stamp1));
+  const auto frame1 = RuntimeSmokeTestAccess::readViewport(app);
+
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto stamp2 = RuntimeSmokeTestAccess::deferredGiStamp(app);
+  CHECK(std::get<2>(stamp2) == 0U);
+  CHECK(std::get<3>(stamp2) == 2U);
+  const auto frame2 = RuntimeSmokeTestAccess::readViewport(app);
+
+  for (int i = 2; i < 15; ++i) app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto frame15 = RuntimeSmokeTestAccess::readViewport(app);
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto stamp16 = RuntimeSmokeTestAccess::deferredGiStamp(app);
+  CHECK(std::get<3>(stamp16) == 16U);
+  CHECK(std::get<4>(stamp16));
+  const auto frame16 = RuntimeSmokeTestAccess::readViewport(app);
+
+  int skyMaxDiff = 0;
+  std::size_t changedSurface = 0;
+  for (std::uint32_t y = 0; y < 360; ++y) {
+    for (std::uint32_t x = 0; x < 640; ++x) {
+      const std::size_t idx = (static_cast<std::size_t>(y) * 640 + x) * 4;
+      int pxMax = 0;
+      for (std::size_t c = 0; c < 3; ++c) {
+        pxMax = std::max(pxMax, std::abs(int{offImg.pixels[idx + c]} - int{frame16.pixels[idx + c]}));
+      }
+      if (y < 20) {
+        skyMaxDiff = std::max(skyMaxDiff, pxMax);
+      } else if (y >= 120 && pxMax >= 2) {
+        ++changedSurface;
+      }
+    }
+  }
+  const double earlyDelta = frameMeanDiff(frame1, frame2);
+  const double lateDelta = frameMeanDiff(frame15, frame16);
+  INFO("Spec 0246 temporal SSGI: skyMaxDiff=" << skyMaxDiff << " changedSurface=" << changedSurface
+       << " earlyDelta=" << earlyDelta << " lateDelta=" << lateDelta);
+  CHECK(skyMaxDiff == 0);
+  CHECK(changedSurface > 500);
+  CHECK(lateDelta <= earlyDelta + 0.05);
+
+  // 4. Cold capture leaves live ping-pong GI history bit-identically untouched (R1).
+  const auto captureResult = app.captureImage((dir / "cold_ssgi.png").string());
+  REQUIRE(captureResult.isOk());
+  CHECK(RuntimeSmokeTestAccess::deferredGiStamp(app) == stamp16);
+
+  // 5. Scene generation cut resets GI frameIndex to 0 before trace -> 1 after commit (R1, R4).
+  RuntimeSmokeTestAccess::bumpSceneGeneration(app);
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto afterCut = RuntimeSmokeTestAccess::deferredGiStamp(app);
+  CHECK(std::get<3>(afterCut) == 1U);
+  CHECK(std::get<4>(afterCut));
+
+  // 6. AO-on composition and TAA-off single-bounce temporal fallback run cleanly under Fatal VVL (R3, R4).
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, true);
+  for (int i = 0; i < 4; ++i) app.runFrame();
+  REQUIRE(app.shouldContinue());
+  RuntimeSmokeTestAccess::checkDeferredDiffuseGi(app);
+
+  RuntimeSmokeTestAccess::disableTemporalCamera(app);
+  for (int i = 0; i < 4; ++i) app.runFrame();
+  REQUIRE(app.shouldContinue());
+  RuntimeSmokeTestAccess::checkDeferredDiffuseGi(app);
+  const auto noTaaStamp = RuntimeSmokeTestAccess::deferredGiStamp(app);
+  CHECK(std::get<3>(noTaaStamp) >= 4U);
+  CHECK(std::get<4>(noTaaStamp));
+
+  REQUIRE(app.shutdown() == RuntimeExitReason::Success);
+  std::error_code ec;
+  fs::remove_all(dir, ec);
 }
 
 TEST_CASE("Spec 0234 R1-R5: Exposure-normalized perceptual variance TAA converges cleanly across EVs under Fatal VVL",

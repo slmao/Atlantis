@@ -57,7 +57,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     uint2 halfExtent = (settings.extent + 1) / 2;
     int2 halfPixel = pixel / 2;
 
-    // 5x5 half-resolution plane- and normal-aware bilateral filter (ADR 0255 D4).
+    // 5x5 half-resolution plane- and normal-aware bilateral filter.
     float4 sum = 0.0;
     float total = 0.0;
     [unroll]
@@ -75,9 +75,9 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
             if (sDepth == 0.0) continue;
             float3 samplePos = viewPosition(samplePixel, sDepth);
             float planeOffset = abs(dot(samplePos - here, viewN));
-            float planeTol = max(0.02, 0.008 * depth);
+            float planeTol = max(0.025, 0.012 * depth);
             float zRel = abs(sDepth - depth) / max(depth, 0.1);
-            if (planeOffset > planeTol || zRel > 0.08) continue;
+            if (planeOffset > planeTol || zRel > 0.10) continue;
 
 #ifdef ATLANTIS_DEFERRED_SSGI
             float3 sWorldN = decodeOctahedralNormal(sceneShading.Load(int3(samplePixel, 0)).xy);
@@ -86,11 +86,11 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
             float3 sViewN = normalAt(samplePixel, samplePos);
             float nDot = dot(viewN, sViewN);
 #endif
-            if (nDot < 0.72) continue;
+            if (nDot < 0.65) continue;
 
-            float spatial = exp(-0.22 * float(dx * dx + dy * dy));
+            float spatial = exp(-0.18 * float(dx * dx + dy * dy));
             float planeW = saturate(1.0 - planeOffset / planeTol);
-            float normW = saturate((nDot - 0.72) / 0.28);
+            float normW = saturate((nDot - 0.65) / 0.35);
             float kernel = spatial * planeW * normW;
             sum += traceResult.Load(int3(tap, 0)) * kernel;
             total += kernel;
@@ -98,16 +98,15 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     }
     if (total <= 1e-5) return base;
 
-    float3 hitIrradiance = sum.rgb / total;
-    float hitCoverage = saturate(sum.a / total);
-
 #ifdef ATLANTIS_DEFERRED_SSGI
+    // Deferred trace stores total unbiased indirect radiance (E / pi) with sample count in alpha.
+    float3 indirectIrradiance = (sum.rgb / total) * kPi;
     float materialClass = scenePayload.Load(address).a;
     float4 surface = sceneSurface.Load(address);
     float transmittance = worldTransmittance(pixel, -here.z);
     if (materialClass == 1.0) {
         float3 directResp = surface.rgb * (1.0 - shading.w) / kPi * transmittance;
-        return float4(max(base.rgb + hitIrradiance * directResp, 0.0), base.a);
+        return float4(max(base.rgb + indirectIrradiance * directResp, 0.0), base.a);
     }
 
     float3 view = mul(transpose((float3x3)camera.view), normalize(-here));
@@ -127,9 +126,12 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
 #endif
     float3 albedoBrdf = kd * surface.rgb / kPi;
     float3 diffuseInBase = diffuseVisInBase * diffuse;
-    float3 diffuseNew = albedoBrdf * (float3(matVis) * hitIrradiance + diffuseVisInBase * (1.0 - hitCoverage) * irradiance);
+    // HDRP-aligned AO coupling (Lit.hlsl:2064): apply multi-bounce AO consistently to total indirect diffuse.
+    float3 diffuseNew = albedoBrdf * diffuseVisInBase * indirectIrradiance;
     return float4(max(base.rgb + (diffuseNew - diffuseInBase) * transmittance, 0.0), base.a);
 #else
+    float3 hitIrradiance = sum.rgb / total;
+    float hitCoverage = saturate(sum.a / total);
     float3 delta = hitIrradiance * response.Load(address).rgb - hitCoverage * fallback.rgb;
     return float4(max(base.rgb + delta, 0.0), base.a);
 #endif

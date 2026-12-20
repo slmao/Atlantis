@@ -823,7 +823,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     if (giLimit) {
       view.deferredFallbackDepthBytes = std::max(view.deferredFallbackDepthBytes, view.diffuseGi.depthBytes);
     }
-    out.effectiveDiffuseGi |= deferredFrame && view.deferredLive.gi.trace != nullptr;
+    out.effectiveDiffuseGi |= deferredFrame && view.deferredLive.gi.trace[0] != nullptr;
     if (input.renderPathRequest == RenderPath::Deferred) {
       const auto disposition = out.effectiveDiffuseGi ? std::string_view{"active"}
                                                       : (!input.effects.screenSpaceDiffuseGi
@@ -976,8 +976,23 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
   }
 
   if (input.enableDeferredPath && deferredFrame) {
-    if (view.deferredLive.gi.trace) {
-      out.deferredGiConstants = diffuseGiConstants(out.beautyCamera, input.extent);
+    if (view.deferredLive.gi.trace[0]) {
+      auto& gi = view.deferredLive.gi;
+      if (gi.scene != input.sceneGeneration || gi.cameraIdentity != input.cameraIdentity ||
+          (out.temporal && !view.temporal.valid)) {
+        gi.valid = false;
+        gi.frameIndex = 0;
+      }
+      const bool hasPrevGi = gi.valid && gi.trace[1U - gi.next] != nullptr && gi.initialized[1U - gi.next];
+      const bool hasPrevColor = out.temporal && out.temporal->previous != nullptr;
+      const std::array<float, 16> prevClipFromView =
+          hasPrevColor ? out.temporal->constants.previousClipFromCurrentView
+                       : (hasPrevGi ? previousClipFromView(gi.previousClip, out.beautyCamera.view,
+                                                           out.beautyCamera.worldPosition)
+                                    : std::array<float, 16>{});
+      out.deferredGiConstants = deferredDiffuseGiConstants(
+          out.beautyCamera, input.extent, prevClipFromView, std::exp2(input.effects.exposureCompensationEv),
+          gi.frameIndex, hasPrevGi, hasPrevColor);
       out.deferredHasGi = true;
     }
     auto inverseProjection = inverseRelativeProjection(out.beautyCamera.view, out.beautyCamera.projection);
@@ -1004,10 +1019,24 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
   std::optional<DeferredDiffuseGiInput> deferredGi;
   std::optional<DeferredFrameInput> deferredBuilt;
   if (!bindings.deferredOverride && prepared.deferredActive && view.deferredLive.resolve) {
-    if (prepared.deferredHasGi && view.deferredLive.gi.trace) {
+    if (prepared.deferredHasGi && view.deferredLive.gi.trace[0]) {
       auto& gi = view.deferredLive.gi;
-      deferredGi.emplace(DeferredDiffuseGiInput{*gi.trace, *gi.composition, *gi.tracePipeline,
-                                                *gi.compositionPipeline, prepared.deferredGiConstants});
+      const std::uint32_t curr = gi.next;
+      const std::uint32_t prev = 1U - curr;
+      const bool hasPrevGi = gi.valid && gi.trace[prev] != nullptr && gi.initialized[prev];
+      rhi::HdrColorTarget* prevColor =
+          (prepared.temporal && prepared.temporal->previous) ? prepared.temporal->previous : nullptr;
+      deferredGi.emplace(DeferredDiffuseGiInput{
+          .trace = *gi.trace[curr],
+          .previousTrace = hasPrevGi ? gi.trace[prev].get() : nullptr,
+          .previousColor = prevColor,
+          .composition = *gi.composition,
+          .tracePipeline = *gi.tracePipeline,
+          .compositionPipeline = *gi.compositionPipeline,
+          .linearSampler = gi.linearSampler.get(),
+          .traceIncoming = gi.initialized[curr] ? rhi::ResourceState::ShaderRead : rhi::ResourceState::Undefined,
+          .constants = prepared.deferredGiConstants,
+      });
     }
     std::array<rhi::HdrColorTarget*, 3> records{};
     std::ranges::transform(view.deferredLive.records, records.begin(), [](const auto& ptr) { return ptr.get(); });
@@ -1064,7 +1093,19 @@ void SceneRenderPipeline::commitLiveView(SceneRenderView& view, const PreparedLi
                                          bool submitSucceeded) noexcept {
   if (!submitSucceeded) {
     view.temporal.valid = false;
+    view.deferredLive.gi.valid = false;
+    view.deferredLive.gi.frameIndex = 0;
     return;
+  }
+  if (prepared.deferredHasGi && view.deferredLive.gi.trace[0]) {
+    auto& gi = view.deferredLive.gi;
+    gi.initialized[gi.next] = true;
+    if (gi.trace[1]) gi.next = 1U - gi.next;
+    ++gi.frameIndex;
+    gi.previousClip = cameraViewProjection(prepared.unjitteredCamera.view, prepared.unjitteredCamera.projection);
+    gi.scene = prepared.sceneGeneration;
+    gi.cameraIdentity = prepared.cameraIdentity;
+    gi.valid = true;
   }
   if (prepared.temporal) {
     view.temporal.initialized[view.temporal.next] = true;

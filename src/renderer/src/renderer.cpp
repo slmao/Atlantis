@@ -979,11 +979,21 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     postColor = &diffuseGi->composition;
     bloomResourceBase += 4;
   }
+  std::optional<render_graph::ResourceHandle> sharedTemporalPrevious;
+  std::size_t sharedTemporalPreviousIndex = 0;
+  if (temporal && temporal->previous) {
+    sharedTemporalPreviousIndex = bloomResourceBase++;
+    sharedTemporalPrevious = builder.declareResource("taa_history_previous");
+  }
   const auto deferredGiResourceBase = bloomResourceBase;
   if (opaqueProbe && opaqueProbe->diffuseGi) {
     const auto& gi = *opaqueProbe->diffuseGi;
     const auto traceTarget = builder.declareResource("deferred_ssgi_half_radiance");
     const auto composeTarget = builder.declareResource("deferred_ssgi_composition");
+    std::optional<render_graph::ResourceHandle> prevTraceTarget;
+    if (gi.previousTrace) {
+      prevTraceTarget = builder.declareResource("deferred_ssgi_history_previous");
+    }
     const auto tracePass = builder.declarePass("ssgi_trace");
     const auto compose = builder.declarePass("ssgi_diffuse_composition");
     for (auto pass : {tracePass, compose}) {
@@ -991,6 +1001,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       builder.reads(pass, hdrResource, rhi::ResourceState::ShaderRead);
       builder.reads(pass, deferredRecords[1], rhi::ResourceState::ShaderRead);
       builder.reads(pass, deferredRecords[2], rhi::ResourceState::ShaderRead);
+    }
+    if (gi.previousColor && sharedTemporalPrevious) {
+      builder.reads(tracePass, *sharedTemporalPrevious, rhi::ResourceState::ShaderRead);
+    }
+    if (prevTraceTarget) {
+      builder.reads(tracePass, *prevTraceTarget, rhi::ResourceState::ShaderRead);
     }
     builder.reads(compose, deferredRecords[0], rhi::ResourceState::ShaderRead);
     if (deferredGiVisibility) builder.reads(compose, *deferredGiVisibility, rhi::ResourceState::ShaderRead);
@@ -1000,6 +1016,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     const auto drawGi = [&, opaqueProbe, ambientOcclusion, environmentLighting](rhi::CommandList& cmd, bool composing) {
       const auto& input = *opaqueProbe->diffuseGi;
       auto& sampler = opaqueProbe->recordSampler;
+      auto& linear = input.linearSampler ? *input.linearSampler : sampler;
       cmd.bindPipeline(composing ? input.compositionPipeline : input.tracePipeline);
       cmd.bindUniformBuffer(cameraUniformBuffer);
       cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
@@ -1019,6 +1036,9 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         } else {
           cmd.bindTexture(next, *opaqueProbe->records[0], sampler);
         }
+      } else {
+        cmd.bindTexture(5, (input.previousColor && sharedTemporalPrevious) ? *input.previousColor : hdrColorTarget, linear);
+        cmd.bindTexture(6, input.previousTrace ? *input.previousTrace : hdrColorTarget, linear);
       }
       cmd.pushConstant(&input.constants, sizeof(input.constants));
       cmd.drawIndexed(3);
@@ -1027,7 +1047,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.setExecute(compose, [drawGi](rhi::CommandList& cmd) { drawGi(cmd, true); });
     postResource = composeTarget;
     postColor = &gi.composition;
-    bloomResourceBase += 2;
+    bloomResourceBase += gi.previousTrace ? 3 : 2;
   }
   const auto temporalResourceBase = bloomResourceBase;
   if (temporal) {
@@ -1035,9 +1055,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     const auto resolve = builder.declarePass("taa_resolve");
     builder.reads(resolve, postResource, rhi::ResourceState::ShaderRead);
     builder.reads(resolve, depthResource, rhi::ResourceState::ShaderRead);
-    if (temporal->previous) {
-      const auto previous = builder.declareResource("taa_history_previous");
-      builder.reads(resolve, previous, rhi::ResourceState::ShaderRead);
+    if (sharedTemporalPrevious) {
+      builder.reads(resolve, *sharedTemporalPrevious, rhi::ResourceState::ShaderRead);
     }
     builder.writes(resolve, next, rhi::ResourceState::ColorAttachmentOutput);
     builder.setExecute(resolve, [&, temporal, input = postColor](rhi::CommandList& cmd) {
@@ -1050,7 +1069,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       cmd.pushConstant(&temporal->constants, sizeof(temporal->constants));
       cmd.drawIndexed(3);
     });
-    bloomResourceBase += temporal->previous ? 2 : 1;
+    ++bloomResourceBase;
     postResource = next;
     postColor = &temporal->next;
   }
@@ -1371,22 +1390,28 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                           .colorClear = {0, 0, 0, 0}, .hdrColorTarget = images[i], .finalState = std::nullopt});
     }
   }
+  if (sharedTemporalPrevious) {
+    bindings.push_back({.resource = compileResult.value().resourceAt(sharedTemporalPreviousIndex),
+                        .hdrColorTarget = temporal->previous, .incomingState = rhi::ResourceState::ShaderRead,
+                        .finalState = std::nullopt});
+  }
   if (opaqueProbe && opaqueProbe->diffuseGi) {
     const auto& gi = *opaqueProbe->diffuseGi;
     bindings.push_back({.resource = compileResult.value().resourceAt(deferredGiResourceBase),
-                        .hdrColorTarget = &gi.trace, .finalState = std::nullopt});
+                        .hdrColorTarget = &gi.trace, .incomingState = gi.traceIncoming,
+                        .finalState = rhi::ResourceState::ShaderRead});
     bindings.push_back({.resource = compileResult.value().resourceAt(deferredGiResourceBase + 1),
                         .hdrColorTarget = &gi.composition, .finalState = std::nullopt});
+    if (gi.previousTrace) {
+      bindings.push_back({.resource = compileResult.value().resourceAt(deferredGiResourceBase + 2),
+                          .hdrColorTarget = gi.previousTrace, .incomingState = rhi::ResourceState::ShaderRead,
+                          .finalState = std::nullopt});
+    }
   }
   if (temporal) {
-    auto resource = temporalResourceBase;
-    bindings.push_back({.resource = compileResult.value().resourceAt(resource++),
+    bindings.push_back({.resource = compileResult.value().resourceAt(temporalResourceBase),
                         .hdrColorTarget = &temporal->next, .incomingState = temporal->nextIncoming,
                         .finalState = rhi::ResourceState::ShaderRead});
-    if (temporal->previous)
-      bindings.push_back({.resource = compileResult.value().resourceAt(resource++),
-                          .hdrColorTarget = temporal->previous, .incomingState = rhi::ResourceState::ShaderRead,
-                          .finalState = std::nullopt});
   }
   if (depthOfField)
     bindings.push_back({.resource = compileResult.value().resourceAt(depthOfFieldResource),
