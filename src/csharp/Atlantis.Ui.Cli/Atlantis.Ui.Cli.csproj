@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Zero-NuGet headless CLI for UI document validation, transactions, and loopback attach (Spec 0237). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Atlantis.Ui.Cli</RootNamespace>
+    <AssemblyName>Atlantis.Ui.Cli</AssemblyName>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <DebugType>portable</DebugType>
+    <DebugSymbols>true</DebugSymbols>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Atlantis.Ui.Authoring/Atlantis.Ui.Authoring.csproj" />
+    <ProjectReference Include="../Atlantis.Ui.Core/Atlantis.Ui.Core.csproj" />
+  </ItemGroup>
+
+</Project>

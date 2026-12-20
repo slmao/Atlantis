@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Pure-managed zero-NuGet UI core shared by Engine, Authoring, and Editor (Spec 0237 / ADR 0278). -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>Atlantis.Ui.Core</RootNamespace>
+    <AssemblyName>Atlantis.Ui.Core</AssemblyName>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <DebugType>portable</DebugType>
+    <DebugSymbols>true</DebugSymbols>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+</Project>

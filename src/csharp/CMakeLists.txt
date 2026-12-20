@@ -8,13 +8,38 @@ atlantis_add_dotnet_project(
   SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Gameplay")
 set(ATLANTIS_CSHARP_GAMEPLAY_DLL "${atlantis_csharp_gameplay_DLL}" PARENT_SCOPE)
 
+# Spec 0237 / ADR 0278: pure-managed zero-NuGet UI Core and Authoring split.
+atlantis_add_dotnet_project(
+  NAME atlantis_csharp_ui_core
+  PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Ui.Core/Atlantis.Ui.Core.csproj"
+  SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Ui.Core")
+set(ATLANTIS_CSHARP_UI_CORE_DLL "${atlantis_csharp_ui_core_DLL}" PARENT_SCOPE)
+
+atlantis_add_dotnet_project(
+  NAME atlantis_csharp_ui_authoring
+  PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Ui.Authoring/Atlantis.Ui.Authoring.csproj"
+  SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Ui.Authoring"
+              "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Ui.Core"
+  DEPENDS atlantis_csharp_ui_core)
+set(ATLANTIS_CSHARP_UI_AUTHORING_DLL "${atlantis_csharp_ui_authoring_DLL}" PARENT_SCOPE)
+
+atlantis_add_dotnet_project(
+  NAME atlantis_csharp_ui_cli
+  PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Ui.Cli/Atlantis.Ui.Cli.csproj"
+  SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Ui.Cli"
+              "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Ui.Authoring"
+              "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Ui.Core"
+  DEPENDS atlantis_csharp_ui_authoring)
+set(ATLANTIS_CSHARP_UI_CLI_DLL "${atlantis_csharp_ui_cli_DLL}" PARENT_SCOPE)
+
 # Spec 0205 / ADR 0246: AOT/trim-safe local managed host assembly (sole assembly allowed native interop under Native/).
 atlantis_add_dotnet_project(
   NAME atlantis_csharp_engine
   PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Engine/Atlantis.Engine.csproj"
   SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Engine"
               "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Gameplay"
-  DEPENDS atlantis_csharp_gameplay)
+              "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Ui.Core"
+  DEPENDS atlantis_csharp_gameplay atlantis_csharp_ui_core)
 set(ATLANTIS_CSHARP_ENGINE_DLL "${atlantis_csharp_engine_DLL}" PARENT_SCOPE)
 
 # Spec 0208 / ADR 0249: zero-NuGet Roslyn IIncrementalGenerator for [AtlantisComponent] layout & schema.

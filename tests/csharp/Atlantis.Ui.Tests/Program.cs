@@ -1,0 +1,54 @@
+using System;
+using System.IO;
+
+namespace Atlantis.Ui.Tests;
+
+internal static class Program
+{
+    public static int Main(string[] args)
+    {
+        if (args.Length < 1)
+        {
+            Console.Error.WriteLine("Usage: Atlantis.Ui.Tests <ui-codec-schema|ui-session-concurrency|ui-session-atomicity|ui-loopback-cli> [--fixtures <dir>] [--cli-dll <path>]");
+            return 2;
+        }
+
+        string suite = args[0];
+        string fixturesDir = GetOption(args, "--fixtures") ?? Path.Combine(AppContext.BaseDirectory, "Fixtures");
+        string? cliDll = GetOption(args, "--cli-dll");
+        try
+        {
+            switch (suite)
+            {
+                case "ui-codec-schema":
+                    CodecAndSchemaTests.Run(fixturesDir);
+                    break;
+                case "ui-session-concurrency":
+                    SessionConcurrencyTests.RunConcurrencyAndUndo(fixturesDir);
+                    break;
+                case "ui-session-atomicity":
+                    SessionConcurrencyTests.RunAtomicityLocksAndSave(fixturesDir);
+                    break;
+                case "ui-loopback-cli":
+                    LoopbackAndCliTests.Run(fixturesDir, cliDll);
+                    break;
+                default:
+                    Console.Error.WriteLine($"Unknown suite '{suite}'.");
+                    return 2;
+            }
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"FAIL {suite}: {ex}");
+            return 1;
+        }
+    }
+
+    private static string? GetOption(string[] args, string name)
+    {
+        for (int i = 1; i + 1 < args.Length; ++i)
+            if (args[i] == name) return args[i + 1];
+        return null;
+    }
+}

@@ -170,6 +170,9 @@ internal static class Program
                 case "hud-audio-headless":
                     TestHudAndAudioHeadless();
                     break;
+                case "ui-hud-probe":
+                    TestUiDocumentHudProbe();
+                    break;
                 case "live-hud-audio":
                     TestLiveHudAndAudio(opts);
                     break;
@@ -6721,6 +6724,49 @@ internal static class Program
                     context.RequestExit();
                 }
             }
+        }
+    }
+
+    private static void TestUiDocumentHudProbe()
+    {
+        // Spec 0237 R4: minimal M1 tracer loading a saved atlantis.ui/1 timer HUD into legacy IHudView.
+        string tempPath = Path.Combine(Path.GetTempPath(), $"atlantis_ui_probe_{Guid.NewGuid():N}.ui.json");
+        try
+        {
+            const string json = """
+                {
+                  "schema": "atlantis.ui/1",
+                  "id": "race-timer-probe",
+                  "canvas": { "reference": [1920, 1080], "fit": "contain", "respectSafeArea": true },
+                  "root": {
+                    "id": "root",
+                    "type": "Panel",
+                    "children": [
+                      {
+                        "id": "timer_text",
+                        "type": "Text",
+                        "props": { "anchor": "topRight", "inset": [24, 24], "size": [180, 32], "text": "00.00S", "fontSize": 16 },
+                        "bindings": { "text": "race.lapSeconds" }
+                      }
+                    ]
+                  }
+                }
+                """;
+            File.WriteAllText(tempPath, json, new UTF8Encoding(false));
+            var probe = UiDocumentHudProbe.LoadFromFile(tempPath);
+            var hud = new HeadlessHudView(1280, 720);
+            probe.Draw(hud, port => port == "race.lapSeconds" ? "TIME 12.35S" : null);
+
+            if (hud.Commands.Count != 1)
+                throw new InvalidOperationException($"Expected 1 HUD command, got {hud.Commands.Count}.");
+            HudCommand cmd = hud.Commands[0];
+            if (cmd.Kind != HudCommandKind.Text || cmd.Text != "TIME 12.35S" || MathF.Abs(cmd.X - (1280f - 180f - 24f)) > 0.01f)
+                throw new InvalidOperationException($"Unexpected probe command: {cmd}");
+            Console.WriteLine("PASS engine ui-hud-probe");
+        }
+        finally
+        {
+            if (File.Exists(tempPath)) File.Delete(tempPath);
         }
     }
 }

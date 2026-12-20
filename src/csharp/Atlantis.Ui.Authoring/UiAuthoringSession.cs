@@ -1,0 +1,668 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using Atlantis.Ui.Core;
+
+namespace Atlantis.Ui.Authoring;
+
+// Single-writer UI document authoring session (not thread-safe; serialize externally via UiAuthoringServer).
+public sealed class UiAuthoringSession
+{
+    public const int DefaultReceiptCapacity = 256;
+
+    private sealed class DocumentState
+    {
+        public required UiDocument Document { get; set; }
+        public required ulong Revision { get; set; }
+        public required UiLockSet Locks { get; set; }
+        public required UiUndoHistory History { get; init; }
+        public string? BackingPath { get; set; }
+        public string? LastSavedSha256 { get; set; }
+        public ulong NextIdCounter { get; set; } = 1;
+        public Dictionary<string, (string PayloadHash, UiCommitReceipt Receipt)> Receipts { get; } = new(StringComparer.Ordinal);
+        public Queue<string> ReceiptOrder { get; } = new();
+    }
+
+    private readonly Dictionary<string, DocumentState> _docs = new(StringComparer.Ordinal);
+    private readonly int _receiptCapacity;
+
+    public UiAuthoringSession(UiWidgetCatalog? catalog = null, UiPortCatalog? ports = null, int receiptCapacity = DefaultReceiptCapacity)
+    {
+        Catalog = catalog ?? UiWidgetCatalog.Default;
+        Ports = ports;
+        _receiptCapacity = Math.Max(16, receiptCapacity);
+    }
+
+    public UiWidgetCatalog Catalog { get; }
+    public UiPortCatalog? Ports { get; set; }
+
+    public (UiDocument Document, ulong Revision) NewDocument(string documentId, UiCanvas? canvas = null, UiThemeRef? theme = null, string rootType = "Panel")
+    {
+        if (!UiDocumentCodec.IsValidDocId(documentId))
+            throw new ArgumentException($"Invalid document id '{documentId}'.", nameof(documentId));
+        var doc = new UiDocument
+        {
+            Schema = UiDocument.CurrentSchema,
+            SchemaVersion = UiDocument.CurrentSchemaVersion,
+            Id = documentId,
+            Canvas = canvas ?? new UiCanvas(1920, 1080, UiCanvasFit.Contain, true),
+            Theme = theme,
+            Root = new UiNode { Id = "root", Type = rootType },
+        };
+        _docs[documentId] = new DocumentState
+        {
+            Document = doc,
+            Revision = 1,
+            Locks = new UiLockSet(),
+            History = new UiUndoHistory(),
+        };
+        return (doc.DeepClone(), 1);
+    }
+
+    public (UiDocument? Document, ulong Revision, IReadOnlyList<UiDiagnostic> Diagnostics) OpenFile(string path, ulong initialRevision = 1)
+    {
+        if (!File.Exists(path))
+            return (null, 0, new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"UI document not found: {path}") });
+        string text = File.ReadAllText(path, Encoding.UTF8);
+        return OpenJson(text, path, ComputeSha256(text), initialRevision);
+    }
+
+    public (UiDocument? Document, ulong Revision, IReadOnlyList<UiDiagnostic> Diagnostics) OpenJson(
+        string json, string? backingPath = null, string? fileSha256 = null, ulong initialRevision = 1)
+    {
+        UiParseResult parsed = UiDocumentCodec.Parse(json);
+        if (parsed.Document is null || parsed.HasErrors)
+            return (null, 0, parsed.Diagnostics);
+
+        UiDocument doc = parsed.Document;
+        ulong rev = Math.Max(1UL, initialRevision);
+        _docs[doc.Id] = new DocumentState
+        {
+            Document = doc,
+            Revision = rev,
+            Locks = new UiLockSet(),
+            History = new UiUndoHistory(),
+            BackingPath = backingPath,
+            LastSavedSha256 = fileSha256 ?? (backingPath is not null ? ComputeSha256(json) : null),
+        };
+        return (doc.DeepClone(), rev, parsed.Diagnostics);
+    }
+
+    public bool TryRead(string documentId, out UiDocument? document, out ulong revision, out UiLockSet? locks)
+    {
+        if (!_docs.TryGetValue(documentId, out DocumentState? state))
+        {
+            document = null; revision = 0; locks = null;
+            return false;
+        }
+        document = state.Document.DeepClone();
+        revision = state.Revision;
+        locks = state.Locks.DeepClone();
+        return true;
+    }
+
+    public UiCommitReceipt? GetReceipt(string documentId, string requestId) =>
+        _docs.TryGetValue(documentId, out DocumentState? state) && state.Receipts.TryGetValue(requestId, out var entry)
+            ? entry.Receipt
+            : null;
+
+    public UiProposalResult Propose(UiCommitRequest request)
+    {
+        if (!_docs.TryGetValue(request.DocumentId, out DocumentState? state))
+            return new(false, 0, 0, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"Document '{request.DocumentId}' is not open.") }, new Dictionary<string, string>());
+
+        if (state.Document.IsReadOnlyFutureVersion)
+            return new(false, state.Revision, state.Revision, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.ReadOnlyDocument, "Future-version UI document is read-only.", currentRevision: state.Revision) }, new Dictionary<string, string>());
+
+        if (request.ExpectedRevision != state.Revision)
+            return new(false, state.Revision, state.Revision, Array.Empty<UiDiffEntry>(),
+                new[] { UiDiagnostic.Error(UiErrorCode.StaleRevision, $"Expected revision {request.ExpectedRevision}, current is {state.Revision}.", currentRevision: state.Revision, suggestion: "Re-read the document and recompute operations.") },
+                new Dictionary<string, string>());
+
+        var outcome = ApplyOnCopy(state, request.Operations, request.Scope, request.Actor, isUndoOrRedo: false);
+        return new(outcome.Ok, state.Revision, outcome.Ok ? state.Revision + 1 : state.Revision, outcome.Diff, outcome.Diagnostics, outcome.Ok ? outcome.MintedRefs : new Dictionary<string, string>());
+    }
+
+    public UiCommitReceipt Commit(UiCommitRequest request)
+    {
+        if (!_docs.TryGetValue(request.DocumentId, out DocumentState? state))
+            return FailedReceipt(request, 0, UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"Document '{request.DocumentId}' is not open."));
+
+        if (string.IsNullOrWhiteSpace(request.RequestId))
+            return FailedReceipt(request, state.Revision, UiDiagnostic.Error(UiErrorCode.InvalidDocument, "requestId must be non-empty.", currentRevision: state.Revision));
+
+        string payloadHash = ComputePayloadHash(request);
+        if (state.Receipts.TryGetValue(request.RequestId, out var cached))
+        {
+            if (string.Equals(cached.PayloadHash, payloadHash, StringComparison.Ordinal))
+                return cached.Receipt with { ReplayedFromCache = true };
+            return FailedReceipt(request, state.Revision,
+                UiDiagnostic.Error(UiErrorCode.RequestIdConflict, $"requestId '{request.RequestId}' was already used with a different payload.", currentRevision: state.Revision));
+        }
+
+        if (state.Document.IsReadOnlyFutureVersion)
+            return FailedReceipt(request, state.Revision, UiDiagnostic.Error(UiErrorCode.ReadOnlyDocument, "Future-version UI document is read-only.", currentRevision: state.Revision));
+
+        if (request.ExpectedRevision != state.Revision)
+            return FailedReceipt(request, state.Revision,
+                UiDiagnostic.Error(UiErrorCode.StaleRevision, $"Expected revision {request.ExpectedRevision}, current is {state.Revision}.", currentRevision: state.Revision, suggestion: "Re-read document at currentRevision and re-propose."));
+
+        var outcome = ApplyOnCopy(state, request.Operations, request.Scope, request.Actor, isUndoOrRedo: false);
+        if (!outcome.Ok)
+            return new(false, request.DocumentId, request.RequestId, state.Revision, false, Array.Empty<UiDiffEntry>(), outcome.Diagnostics, new Dictionary<string, string>());
+
+        // Re-check revision right before atomic swap.
+        if (request.ExpectedRevision != state.Revision)
+            return FailedReceipt(request, state.Revision, UiDiagnostic.Error(UiErrorCode.StaleRevision, "Revision changed concurrently before swap.", currentRevision: state.Revision));
+
+        state.Document = outcome.NextDocument;
+        state.Locks = outcome.NextLocks;
+        state.NextIdCounter = outcome.NextIdCounter;
+        state.Revision += 1;
+
+        state.History.Append(new UiTransactionRecord
+        {
+            Revision = state.Revision,
+            RequestId = request.RequestId,
+            Actor = request.Actor,
+            Summary = request.Summary ?? $"{request.Actor}:{request.RequestId}",
+            ForwardOps = outcome.ResolvedForwardOps,
+            InverseOps = outcome.InverseOps,
+            TouchedPaths = outcome.TouchedPaths,
+            CreatedNodeIds = outcome.CreatedNodeIds,
+            DeletedNodeIds = outcome.DeletedNodeIds,
+        });
+
+        var receipt = new UiCommitReceipt(true, request.DocumentId, request.RequestId, state.Revision, false, outcome.Diff, outcome.Diagnostics, outcome.MintedRefs);
+        StoreReceipt(state, request.RequestId, payloadHash, receipt);
+        return receipt;
+    }
+
+    public UiCommitReceipt Undo(string documentId, ulong expectedRevision, string requestId, ulong? targetRevision = null, bool confirmCascade = false, UiActorKind actor = UiActorKind.Human)
+    {
+        if (!_docs.TryGetValue(documentId, out DocumentState? state))
+            return new(false, documentId, requestId, 0, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"Document '{documentId}' is not open.") }, new Dictionary<string, string>());
+
+        string payloadHash = ComputeSha256($"undo|{documentId}|{expectedRevision}|{targetRevision}|{confirmCascade}");
+        if (state.Receipts.TryGetValue(requestId, out var cached))
+            return string.Equals(cached.PayloadHash, payloadHash, StringComparison.Ordinal)
+                ? cached.Receipt with { ReplayedFromCache = true }
+                : new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.RequestIdConflict, $"requestId '{requestId}' conflict.", currentRevision: state.Revision) }, new Dictionary<string, string>());
+
+        if (expectedRevision != state.Revision)
+            return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.StaleRevision, $"Expected revision {expectedRevision}, current is {state.Revision}.", currentRevision: state.Revision) }, new Dictionary<string, string>());
+
+        UiTransactionRecord? target = targetRevision.HasValue ? state.History.FindByRevision(targetRevision.Value) : state.History.FindLatestUndoable();
+        if (target is null || target.IsUndone || target.UndoOfRevision.HasValue)
+            return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.UndoUnavailable, "No matching active transaction to undo.", currentRevision: state.Revision) }, new Dictionary<string, string>());
+
+        if (!confirmCascade && state.History.TryFindUndoConflict(target, out UiTransactionRecord? conflictTx, out UiTargetPath path) && conflictTx is not null)
+            return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(),
+                new[] { UiDiagnostic.Error(UiErrorCode.UndoDependencyConflict, $"Undoing r{target.Revision} conflicts with later edit r{conflictTx.Revision} on '{path.NodeId}'.", nodeId: path.NodeId, partId: path.PartId, property: path.Key, currentRevision: state.Revision, suggestion: "Keep later changes or confirm cascade undo.") },
+                new Dictionary<string, string>());
+
+        var outcome = ApplyOnCopy(state, target.InverseOps, scope: null, actor: actor, isUndoOrRedo: true);
+        if (!outcome.Ok)
+            return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), outcome.Diagnostics, new Dictionary<string, string>());
+
+        state.Document = outcome.NextDocument;
+        state.Locks = outcome.NextLocks;
+        state.Revision += 1;
+        target.IsUndone = true;
+
+        state.History.Append(new UiTransactionRecord
+        {
+            Revision = state.Revision,
+            RequestId = requestId,
+            Actor = actor,
+            Summary = $"undo:r{target.Revision}",
+            ForwardOps = target.InverseOps,
+            InverseOps = target.ForwardOps,
+            TouchedPaths = outcome.TouchedPaths,
+            UndoOfRevision = target.Revision,
+        });
+
+        var receipt = new UiCommitReceipt(true, documentId, requestId, state.Revision, false, outcome.Diff, outcome.Diagnostics, new Dictionary<string, string>());
+        StoreReceipt(state, requestId, payloadHash, receipt);
+        return receipt;
+    }
+
+    public UiCommitReceipt Redo(string documentId, ulong expectedRevision, string requestId, ulong? targetRevision = null, UiActorKind actor = UiActorKind.Human)
+    {
+        if (!_docs.TryGetValue(documentId, out DocumentState? state))
+            return new(false, documentId, requestId, 0, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"Document '{documentId}' is not open.") }, new Dictionary<string, string>());
+
+        if (expectedRevision != state.Revision)
+            return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.StaleRevision, $"Expected revision {expectedRevision}, current is {state.Revision}.", currentRevision: state.Revision) }, new Dictionary<string, string>());
+
+        UiTransactionRecord? target = targetRevision.HasValue ? state.History.FindByRevision(targetRevision.Value) : state.History.FindLatestRedoable();
+        if (target is null || !target.IsUndone || target.UndoOfRevision.HasValue)
+            return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.RedoUnavailable, "No matching undone transaction to redo.", currentRevision: state.Revision) }, new Dictionary<string, string>());
+
+        var outcome = ApplyOnCopy(state, target.ForwardOps, scope: null, actor: actor, isUndoOrRedo: true);
+        if (!outcome.Ok)
+            return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), outcome.Diagnostics, new Dictionary<string, string>());
+
+        state.Document = outcome.NextDocument;
+        state.Locks = outcome.NextLocks;
+        state.Revision += 1;
+        target.IsUndone = false;
+
+        var receipt = new UiCommitReceipt(true, documentId, requestId, state.Revision, false, outcome.Diff, outcome.Diagnostics, new Dictionary<string, string>());
+        StoreReceipt(state, requestId, ComputeSha256($"redo|{documentId}|{expectedRevision}|{target.Revision}"), receipt);
+        return receipt;
+    }
+
+    public UiSaveResult Save(string documentId, string? path = null, bool forceOverwrite = false)
+    {
+        if (!_docs.TryGetValue(documentId, out DocumentState? state))
+            return new(false, documentId, 0, null, null, new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"Document '{documentId}' is not open.") });
+
+        if (state.Document.IsReadOnlyFutureVersion)
+            return new(false, documentId, state.Revision, path ?? state.BackingPath, null, new[] { UiDiagnostic.Error(UiErrorCode.ReadOnlyDocument, "Cannot save read-only future-version UI document.", currentRevision: state.Revision) });
+
+        string? targetPath = string.IsNullOrWhiteSpace(path) ? state.BackingPath : path;
+        if (string.IsNullOrWhiteSpace(targetPath))
+            return new(false, documentId, state.Revision, null, null, new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, "No target file path specified for save.", currentRevision: state.Revision) });
+
+        bool samePath = state.BackingPath is not null && string.Equals(Path.GetFullPath(targetPath), Path.GetFullPath(state.BackingPath), StringComparison.OrdinalIgnoreCase);
+        if (!forceOverwrite && samePath && state.LastSavedSha256 is not null && File.Exists(targetPath))
+        {
+            string diskSha = ComputeSha256(File.ReadAllText(targetPath, Encoding.UTF8));
+            if (!string.Equals(diskSha, state.LastSavedSha256, StringComparison.Ordinal))
+                return new(false, documentId, state.Revision, targetPath, null,
+                    new[] { UiDiagnostic.Error(UiErrorCode.ExternalFileModified, "File on disk changed externally since open/last save.", currentRevision: state.Revision, suggestion: "Reload from disk or save as a new copy.") });
+        }
+
+        string serialized = UiDocumentCodec.Serialize(state.Document);
+        string sha = ComputeSha256(serialized);
+        string? dir = Path.GetDirectoryName(targetPath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        string tmp = $"{targetPath}.tmp.{Environment.ProcessId}.{Guid.NewGuid():N}";
+        File.WriteAllText(tmp, serialized, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        File.Move(tmp, targetPath, overwrite: true);
+
+        state.BackingPath = targetPath;
+        state.LastSavedSha256 = sha;
+        return new(true, documentId, state.Revision, targetPath, sha, Array.Empty<UiDiagnostic>());
+    }
+
+    private sealed class ApplyOutcome
+    {
+        public required bool Ok { get; init; }
+        public required UiDocument NextDocument { get; init; }
+        public required UiLockSet NextLocks { get; init; }
+        public required ulong NextIdCounter { get; init; }
+        public required List<UiDiffEntry> Diff { get; init; }
+        public required List<UiDiagnostic> Diagnostics { get; init; }
+        public required Dictionary<string, string> MintedRefs { get; init; }
+        public required List<UiOperation> ResolvedForwardOps { get; init; }
+        public required List<UiOperation> InverseOps { get; init; }
+        public required HashSet<UiTargetPath> TouchedPaths { get; init; }
+        public required HashSet<string> CreatedNodeIds { get; init; }
+        public required HashSet<string> DeletedNodeIds { get; init; }
+    }
+
+    private ApplyOutcome ApplyOnCopy(DocumentState state, IReadOnlyList<UiOperation> operations, UiEditScope? scope, UiActorKind actor, bool isUndoOrRedo)
+    {
+        UiDocument draft = state.Document.DeepClone();
+        UiLockSet locks = state.Locks.DeepClone();
+        ulong idCounter = state.NextIdCounter;
+        var diff = new List<UiDiffEntry>();
+        var diagnostics = new List<UiDiagnostic>();
+        var refMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        var resolvedForward = new List<UiOperation>(operations.Count);
+        var inverse = new List<UiOperation>(operations.Count);
+        var touched = new HashSet<UiTargetPath>();
+        var created = new HashSet<string>(StringComparer.Ordinal);
+        var deleted = new HashSet<string>(StringComparer.Ordinal);
+
+        string ResolveId(string? raw) => raw is not null && raw.StartsWith('$') && refMap.TryGetValue(raw, out string? minted) ? minted : (raw ?? string.Empty);
+
+        string MintId()
+        {
+            while (true)
+            {
+                string candidate = $"n_{idCounter++:x6}";
+                if (draft.Root.FindNode(candidate) is null) return candidate;
+            }
+        }
+
+        foreach (UiOperation op in operations)
+        {
+            switch (op.Op)
+            {
+                case UiOpKind.Insert:
+                {
+                    string parentId = ResolveId(op.Parent);
+                    UiNode? parent = draft.Root.FindNode(parentId);
+                    if (parent is null) { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Parent '{parentId}' not found.", nodeId: parentId, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && scope is not null && (!scope.AllowStructure || !scope.IsNodeAllowed(draft, parentId)))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Insert under '{parentId}' is outside allowed scope.", nodeId: parentId, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && locks.IsLockedForStructure(draft, parentId, out string? lockOwner))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Parent '{parentId}' is locked by '{lockOwner}'.", nodeId: parentId, currentRevision: state.Revision)); break; }
+
+                    UiNode newNode;
+                    if (op.RestoreSnapshot is not null)
+                    {
+                        newNode = op.RestoreSnapshot.DeepClone();
+                    }
+                    else
+                    {
+                        string newId = !string.IsNullOrEmpty(op.ExplicitId) ? op.ExplicitId : MintId();
+                        if (!string.IsNullOrEmpty(op.Ref)) refMap[op.Ref] = newId;
+                        newNode = new UiNode { Id = newId };
+                        if (!string.IsNullOrEmpty(op.NodeType))
+                            newNode.Type = op.NodeType;
+                        else if (!string.IsNullOrEmpty(op.Component) && UiComponentRef.TryParse(op.Component, op.Digest, out UiComponentRef? compRef))
+                            newNode.Component = compRef;
+                        else
+                        { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.InvalidDocument, "Insert requires valid 'type' or 'component'.", nodeId: newId, currentRevision: state.Revision)); break; }
+
+                        if (op.Props is not null) foreach (var kv in op.Props) newNode.Props[kv.Key] = kv.Value.DeepClone();
+                        if (op.Bindings is not null) foreach (var kv in op.Bindings) newNode.Bindings[kv.Key] = kv.Value;
+                        if (op.Events is not null) foreach (var kv in op.Events) newNode.Events[kv.Key] = new UiEventAction(kv.Value);
+                    }
+
+                    List<UiNode> container;
+                    if (!string.IsNullOrEmpty(op.Slot))
+                    {
+                        if (!parent.Slots.TryGetValue(op.Slot, out List<UiNode>? slotList))
+                        {
+                            slotList = new List<UiNode>();
+                            parent.Slots[op.Slot] = slotList;
+                        }
+                        container = slotList;
+                        touched.Add(new(parentId, null, "slot", op.Slot));
+                    }
+                    else
+                    {
+                        if (parent.IsComponentInstance)
+                        { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.InvalidHierarchy, $"Component instance '{parentId}' requires a slot.", nodeId: parentId, currentRevision: state.Revision)); break; }
+                        container = parent.Children;
+                        touched.Add(new(parentId, null, "children", string.Empty));
+                    }
+
+                    int insertIdx = op.Index.HasValue ? Math.Clamp(op.Index.Value, 0, container.Count) : container.Count;
+                    container.Insert(insertIdx, newNode);
+                    created.Add(newNode.Id);
+                    touched.Add(new(newNode.Id, null, "node", string.Empty));
+                    diff.Add(new("insert", newNode.Id, op.Slot is null ? parentId : $"{parentId}.{op.Slot}"));
+                    resolvedForward.Add(op with { Parent = parentId, ExplicitId = newNode.Id, Ref = null, Index = insertIdx, RestoreSnapshot = newNode.DeepClone() });
+                    inverse.Add(new UiOperation { Op = UiOpKind.Delete, Target = newNode.Id });
+                    break;
+                }
+
+                case UiOpKind.Delete:
+                {
+                    string targetId = ResolveId(op.Target);
+                    if (string.Equals(targetId, draft.Root.Id, StringComparison.Ordinal))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.InvalidHierarchy, "Cannot delete document root.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    if (!draft.Root.TryFindParent(targetId, out UiNode? parent, out string? slotName, out int oldIdx) || parent is null)
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Node '{targetId}' not found.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && scope is not null && (!scope.AllowStructure || !scope.IsNodeAllowed(draft, targetId)))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Delete '{targetId}' is outside allowed scope.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && locks.IsLockedForStructure(draft, targetId, out string? lockOwner))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Node '{targetId}' is locked by '{lockOwner}'.", nodeId: targetId, currentRevision: state.Revision)); break; }
+
+                    List<UiNode> container = slotName is null ? parent.Children : parent.Slots[slotName];
+                    UiNode snapshot = container[oldIdx].DeepClone();
+                    container.RemoveAt(oldIdx);
+                    deleted.Add(targetId);
+                    touched.Add(new(targetId, null, "node", string.Empty));
+                    touched.Add(new(parent.Id, null, slotName is null ? "children" : "slot", slotName ?? string.Empty));
+                    diff.Add(new("delete", targetId, parent.Id));
+                    resolvedForward.Add(new UiOperation { Op = UiOpKind.Delete, Target = targetId });
+                    inverse.Add(new UiOperation { Op = UiOpKind.Insert, Parent = parent.Id, Slot = slotName, Index = oldIdx, ExplicitId = targetId, RestoreSnapshot = snapshot });
+                    break;
+                }
+
+                case UiOpKind.Move:
+                {
+                    string targetId = ResolveId(op.Target);
+                    string newParentId = ResolveId(op.Parent);
+                    if (!draft.Root.TryFindParent(targetId, out UiNode? oldParent, out string? oldSlot, out int oldIdx) || oldParent is null)
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Node '{targetId}' not found.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    UiNode? newParent = draft.Root.FindNode(newParentId);
+                    if (newParent is null)
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"New parent '{newParentId}' not found.", nodeId: newParentId, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && scope is not null && (!scope.AllowStructure || !scope.IsNodeAllowed(draft, targetId) || !scope.IsNodeAllowed(draft, newParentId)))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Move '{targetId}' is outside allowed scope.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && (locks.IsLockedForStructure(draft, targetId, out string? l1) || locks.IsLockedForStructure(draft, newParentId, out l1)))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Move blocked by lock on '{l1}'.", nodeId: targetId, currentRevision: state.Revision)); break; }
+
+                    List<UiNode> oldList = oldSlot is null ? oldParent.Children : oldParent.Slots[oldSlot];
+                    UiNode moving = oldList[oldIdx];
+                    if (moving.FindNode(newParentId) is not null)
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.InvalidHierarchy, "Cannot move a node into its own subtree.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    oldList.RemoveAt(oldIdx);
+
+                    List<UiNode> newList = op.Slot is null ? newParent.Children : (newParent.Slots.TryGetValue(op.Slot, out var sl) ? sl : newParent.Slots[op.Slot] = new List<UiNode>());
+                    int newIdx = op.Index.HasValue ? Math.Clamp(op.Index.Value, 0, newList.Count) : newList.Count;
+                    newList.Insert(newIdx, moving);
+                    touched.Add(new(targetId, null, "move", string.Empty));
+                    touched.Add(new(oldParent.Id, null, oldSlot is null ? "children" : "slot", oldSlot ?? string.Empty));
+                    touched.Add(new(newParentId, null, op.Slot is null ? "children" : "slot", op.Slot ?? string.Empty));
+                    diff.Add(new("move", targetId, newParentId));
+                    resolvedForward.Add(new UiOperation { Op = UiOpKind.Move, Target = targetId, Parent = newParentId, Slot = op.Slot, Index = newIdx });
+                    inverse.Add(new UiOperation { Op = UiOpKind.Move, Target = targetId, Parent = oldParent.Id, Slot = oldSlot, Index = oldIdx });
+                    break;
+                }
+
+                case UiOpKind.Reorder:
+                {
+                    string targetId = ResolveId(op.Target);
+                    if (!draft.Root.TryFindParent(targetId, out UiNode? parent, out string? slotName, out int oldIdx) || parent is null)
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Node '{targetId}' not found.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && scope is not null && (!scope.AllowStructure || !scope.IsNodeAllowed(draft, targetId)))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Reorder '{targetId}' is outside allowed scope.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && locks.IsLockedForStructure(draft, targetId, out string? lockOwner))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Reorder blocked by lock on '{lockOwner}'.", nodeId: targetId, currentRevision: state.Revision)); break; }
+
+                    List<UiNode> list = slotName is null ? parent.Children : parent.Slots[slotName];
+                    UiNode item = list[oldIdx];
+                    list.RemoveAt(oldIdx);
+                    int newIdx = Math.Clamp(op.Index ?? list.Count, 0, list.Count);
+                    list.Insert(newIdx, item);
+                    touched.Add(new(parent.Id, null, slotName is null ? "children" : "slot", slotName ?? string.Empty));
+                    diff.Add(new("reorder", targetId, $"{oldIdx}->{newIdx}"));
+                    resolvedForward.Add(new UiOperation { Op = UiOpKind.Reorder, Target = targetId, Index = newIdx });
+                    inverse.Add(new UiOperation { Op = UiOpKind.Reorder, Target = targetId, Index = oldIdx });
+                    break;
+                }
+
+                case UiOpKind.SetProperty:
+                {
+                    string targetId = ResolveId(op.Target);
+                    UiNode? node = draft.Root.FindNode(targetId);
+                    if (node is null) { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Node '{targetId}' not found.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    if (string.IsNullOrEmpty(op.Property) || op.Value is null) { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.InvalidDocument, "SetProperty requires property and value.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && scope is not null && (!scope.IsNodeAllowed(draft, targetId) || !scope.IsPropertyAllowed(op.Property)))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Property '{op.Property}' on '{targetId}' is outside allowed scope.", nodeId: targetId, partId: op.PartId, property: op.Property, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && locks.IsLockedForProperty(draft, targetId, op.Property, out string? lockOwner))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Property '{op.Property}' on '{targetId}' is locked by '{lockOwner}'.", nodeId: targetId, partId: op.PartId, property: op.Property, currentRevision: state.Revision)); break; }
+
+                    Dictionary<string, UiPropValue> map = op.PartId is null
+                        ? node.Props
+                        : (node.Overrides.TryGetValue(op.PartId, out var om) ? om : node.Overrides[op.PartId] = new Dictionary<string, UiPropValue>(StringComparer.Ordinal));
+
+                    bool hadPrev = map.TryGetValue(op.Property, out UiPropValue? prevVal);
+                    map[op.Property] = op.Value.DeepClone();
+                    touched.Add(new(targetId, op.PartId, "prop", op.Property));
+                    diff.Add(new("setProp", targetId, op.PartId is null ? op.Property : $"{op.PartId}.{op.Property}"));
+                    resolvedForward.Add(op with { Target = targetId, Value = op.Value.DeepClone() });
+                    inverse.Add(hadPrev && prevVal is not null
+                        ? new UiOperation { Op = UiOpKind.SetProperty, Target = targetId, PartId = op.PartId, Property = op.Property, Value = prevVal.DeepClone() }
+                        : new UiOperation { Op = UiOpKind.ClearOverride, Target = targetId, PartId = op.PartId, Property = op.Property });
+                    break;
+                }
+
+                case UiOpKind.ClearOverride:
+                {
+                    string targetId = ResolveId(op.Target);
+                    UiNode? node = draft.Root.FindNode(targetId);
+                    if (node is null) { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Node '{targetId}' not found.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    if (string.IsNullOrEmpty(op.Property)) { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.InvalidDocument, "ClearOverride requires property.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && scope is not null && (!scope.IsNodeAllowed(draft, targetId) || !scope.IsPropertyAllowed(op.Property)))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"ClearOverride '{op.Property}' on '{targetId}' is outside allowed scope.", nodeId: targetId, partId: op.PartId, property: op.Property, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && locks.IsLockedForProperty(draft, targetId, op.Property, out string? lockOwner))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Property '{op.Property}' on '{targetId}' is locked by '{lockOwner}'.", nodeId: targetId, partId: op.PartId, property: op.Property, currentRevision: state.Revision)); break; }
+
+                    Dictionary<string, UiPropValue>? map = op.PartId is null ? node.Props : (node.Overrides.TryGetValue(op.PartId, out var om) ? om : null);
+                    if (map is not null && map.TryGetValue(op.Property, out UiPropValue? prevVal))
+                    {
+                        map.Remove(op.Property);
+                        if (op.PartId is not null && map.Count == 0) node.Overrides.Remove(op.PartId);
+                        touched.Add(new(targetId, op.PartId, "prop", op.Property));
+                        diff.Add(new("clearOverride", targetId, op.PartId is null ? op.Property : $"{op.PartId}.{op.Property}"));
+                        resolvedForward.Add(op with { Target = targetId });
+                        inverse.Add(new UiOperation { Op = UiOpKind.SetProperty, Target = targetId, PartId = op.PartId, Property = op.Property, Value = prevVal.DeepClone() });
+                    }
+                    break;
+                }
+
+                case UiOpKind.BindData:
+                {
+                    string targetId = ResolveId(op.Target);
+                    UiNode? node = draft.Root.FindNode(targetId);
+                    if (node is null) { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Node '{targetId}' not found.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    if (string.IsNullOrWhiteSpace(op.Port) || string.IsNullOrWhiteSpace(op.Source))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.MissingBinding, "BindData requires non-empty port and source.", nodeId: targetId, property: op.Port, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && scope is not null && (!scope.AllowBindings || !scope.IsNodeAllowed(draft, targetId)))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"BindData on '{targetId}' is outside allowed scope.", nodeId: targetId, property: op.Port, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && locks.IsLockedForContent(draft, targetId, out string? lockOwner))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Bindings on '{targetId}' are locked by '{lockOwner}'.", nodeId: targetId, property: op.Port, currentRevision: state.Revision)); break; }
+
+                    bool hadPrev = node.Bindings.TryGetValue(op.Port, out string? prevSrc);
+                    node.Bindings[op.Port] = op.Source;
+                    touched.Add(new(targetId, null, "bindData", op.Port));
+                    diff.Add(new("bindData", targetId, $"{op.Port}={op.Source}"));
+                    resolvedForward.Add(op with { Target = targetId });
+                    inverse.Add(hadPrev && prevSrc is not null
+                        ? new UiOperation { Op = UiOpKind.BindData, Target = targetId, Port = op.Port, Source = prevSrc }
+                        : new UiOperation { Op = UiOpKind.Unbind, Target = targetId, UnbindKind = "data", UnbindKey = op.Port });
+                    break;
+                }
+
+                case UiOpKind.BindAction:
+                {
+                    string targetId = ResolveId(op.Target);
+                    UiNode? node = draft.Root.FindNode(targetId);
+                    if (node is null) { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Node '{targetId}' not found.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    if (string.IsNullOrWhiteSpace(op.Event) || string.IsNullOrWhiteSpace(op.Action))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.MissingBinding, "BindAction requires non-empty event and action.", nodeId: targetId, property: op.Event, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && scope is not null && (!scope.AllowBindings || !scope.IsNodeAllowed(draft, targetId)))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"BindAction on '{targetId}' is outside allowed scope.", nodeId: targetId, property: op.Event, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && locks.IsLockedForContent(draft, targetId, out string? lockOwner))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Events on '{targetId}' are locked by '{lockOwner}'.", nodeId: targetId, property: op.Event, currentRevision: state.Revision)); break; }
+
+                    bool hadPrev = node.Events.TryGetValue(op.Event, out UiEventAction? prevAct);
+                    node.Events[op.Event] = new UiEventAction(op.Action);
+                    touched.Add(new(targetId, null, "bindAction", op.Event));
+                    diff.Add(new("bindAction", targetId, $"{op.Event}->{op.Action}"));
+                    resolvedForward.Add(op with { Target = targetId });
+                    inverse.Add(hadPrev && prevAct is not null
+                        ? new UiOperation { Op = UiOpKind.BindAction, Target = targetId, Event = op.Event, Action = prevAct.Action }
+                        : new UiOperation { Op = UiOpKind.Unbind, Target = targetId, UnbindKind = "action", UnbindKey = op.Event });
+                    break;
+                }
+
+                case UiOpKind.Unbind:
+                {
+                    string targetId = ResolveId(op.Target);
+                    UiNode? node = draft.Root.FindNode(targetId);
+                    if (node is null) { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Node '{targetId}' not found.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && scope is not null && (!scope.AllowBindings || !scope.IsNodeAllowed(draft, targetId)))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Unbind on '{targetId}' is outside allowed scope.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && locks.IsLockedForContent(draft, targetId, out string? lockOwner))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Unbind on '{targetId}' blocked by '{lockOwner}'.", nodeId: targetId, currentRevision: state.Revision)); break; }
+
+                    if (op.UnbindKind == "data" && op.UnbindKey is not null && node.Bindings.TryGetValue(op.UnbindKey, out string? oldSrc))
+                    {
+                        node.Bindings.Remove(op.UnbindKey);
+                        touched.Add(new(targetId, null, "bindData", op.UnbindKey));
+                        diff.Add(new("unbindData", targetId, op.UnbindKey));
+                        resolvedForward.Add(op with { Target = targetId });
+                        inverse.Add(new UiOperation { Op = UiOpKind.BindData, Target = targetId, Port = op.UnbindKey, Source = oldSrc });
+                    }
+                    else if (op.UnbindKind == "action" && op.UnbindKey is not null && node.Events.TryGetValue(op.UnbindKey, out UiEventAction? oldAct))
+                    {
+                        node.Events.Remove(op.UnbindKey);
+                        touched.Add(new(targetId, null, "bindAction", op.UnbindKey));
+                        diff.Add(new("unbindAction", targetId, op.UnbindKey));
+                        resolvedForward.Add(op with { Target = targetId });
+                        inverse.Add(new UiOperation { Op = UiOpKind.BindAction, Target = targetId, Event = op.UnbindKey, Action = oldAct.Action });
+                    }
+                    break;
+                }
+
+                case UiOpKind.SetLock:
+                {
+                    string targetId = ResolveId(op.Target);
+                    if (draft.Root.FindNode(targetId) is null) { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Node '{targetId}' not found.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    if (actor == UiActorKind.Ai && op.Locked == false)
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, "AI actor cannot unlock author locks.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    UiLockScope ls = op.LockScope ?? UiLockScope.Subtree;
+                    bool prevLocked = locks.HasLock(targetId, ls);
+                    bool nextLocked = op.Locked ?? true;
+                    locks.SetLock(targetId, ls, nextLocked);
+                    touched.Add(new(targetId, null, "lock", ls.ToString()));
+                    diff.Add(new("setLock", targetId, $"{ls}={nextLocked}"));
+                    resolvedForward.Add(op with { Target = targetId, LockScope = ls, Locked = nextLocked });
+                    inverse.Add(new UiOperation { Op = UiOpKind.SetLock, Target = targetId, LockScope = ls, Locked = prevLocked });
+                    break;
+                }
+            }
+        }
+
+        if (!diagnostics.Any(d => d.Severity == UiDiagnosticSeverity.Error))
+        {
+            foreach (UiDiagnostic d in Catalog.ValidateDocument(draft, Ports))
+                diagnostics.Add(d with { CurrentRevision = state.Revision });
+        }
+
+        inverse.Reverse();
+        bool ok = !diagnostics.Any(d => d.Severity == UiDiagnosticSeverity.Error);
+        return new ApplyOutcome
+        {
+            Ok = ok,
+            NextDocument = draft,
+            NextLocks = locks,
+            NextIdCounter = idCounter,
+            Diff = diff,
+            Diagnostics = diagnostics,
+            MintedRefs = refMap,
+            ResolvedForwardOps = resolvedForward,
+            InverseOps = inverse,
+            TouchedPaths = touched,
+            CreatedNodeIds = created,
+            DeletedNodeIds = deleted,
+        };
+    }
+
+    private void StoreReceipt(DocumentState state, string requestId, string payloadHash, UiCommitReceipt receipt)
+    {
+        state.Receipts[requestId] = (payloadHash, receipt);
+        state.ReceiptOrder.Enqueue(requestId);
+        while (state.ReceiptOrder.Count > _receiptCapacity)
+            state.Receipts.Remove(state.ReceiptOrder.Dequeue());
+    }
+
+    private static UiCommitReceipt FailedReceipt(UiCommitRequest req, ulong rev, UiDiagnostic diag) =>
+        new(false, req.DocumentId, req.RequestId, rev, false, Array.Empty<UiDiffEntry>(), new[] { diag }, new Dictionary<string, string>());
+
+    private static string ComputePayloadHash(UiCommitRequest request)
+    {
+        string canonical = UiAuthoringProtocol.SerializeCommitRequestPayload(request);
+        return ComputeSha256(canonical);
+    }
+
+    internal static string ComputeSha256(string text)
+    {
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(text));
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+}

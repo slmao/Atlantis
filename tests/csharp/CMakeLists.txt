@@ -71,6 +71,7 @@ if(ATLANTIS_CSHARP_ENABLED)
     PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Engine.Tests/Atlantis.Engine.Tests.csproj"
     SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Engine.Tests"
                 "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Engine"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Ui.Core"
                 "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Engine.Generators"
                 "${CMAKE_SOURCE_DIR}/templates/blank_csharp/src/GameLogic"
                 "${CMAKE_SOURCE_DIR}/examples/csharp/RuinsPrototype/src/GameLogic"
@@ -104,7 +105,23 @@ if(ATLANTIS_CSHARP_ENABLED)
     set_tests_properties("csharp: component probe ${_clower}" PROPERTIES LABELS csharp RUN_SERIAL TRUE TIMEOUT 300)
   endforeach()
 
-  foreach(suite IN ITEMS fixed-step game-module actions-replay components-physics scene-components scene-physics-headless entity-lifecycle-headless query-scheduler-events behaviour-profiler anim-sm-async-assets playtest-trace-polish touch-lifecycle-headless animation-headless hud-audio-headless save-scene-headless)
+  # Spec 0237/0238: zero-NuGet UI Core, Authoring, and CLI test suite.
+  atlantis_add_dotnet_project(
+    NAME atlantis_csharp_ui_tests
+    PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Ui.Tests/Atlantis.Ui.Tests.csproj"
+    SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Ui.Tests"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Ui.Core"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Ui.Authoring"
+    DEPENDS atlantis_csharp_ui_authoring atlantis_csharp_ui_cli)
+  foreach(suite IN ITEMS ui-codec-schema ui-session-concurrency ui-session-atomicity ui-loopback-cli)
+    add_test(NAME "csharp: ${suite}"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_ui_tests_DLL}" ${suite}
+              --fixtures "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Ui.Tests/Fixtures"
+              --cli-dll "${ATLANTIS_CSHARP_UI_CLI_DLL}")
+    set_tests_properties("csharp: ${suite}" PROPERTIES LABELS csharp TIMEOUT 120)
+  endforeach()
+
+  foreach(suite IN ITEMS fixed-step game-module actions-replay components-physics scene-components scene-physics-headless entity-lifecycle-headless query-scheduler-events behaviour-profiler anim-sm-async-assets playtest-trace-polish touch-lifecycle-headless animation-headless hud-audio-headless ui-hud-probe save-scene-headless)
     add_test(NAME "csharp: engine ${suite}"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ${suite})
     set_tests_properties("csharp: engine ${suite}" PROPERTIES LABELS csharp TIMEOUT 300)

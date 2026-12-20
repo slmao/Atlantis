@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Zero-NuGet headless test runner for Atlantis.Ui.Core, Atlantis.Ui.Authoring, and Atlantis.Ui.Cli (Spec 0237/0238). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Atlantis.Ui.Tests</RootNamespace>
+    <AssemblyName>Atlantis.Ui.Tests</AssemblyName>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <DebugType>portable</DebugType>
+    <DebugSymbols>true</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../src/csharp/Atlantis.Ui.Core/Atlantis.Ui.Core.csproj" />
+    <ProjectReference Include="../../../src/csharp/Atlantis.Ui.Authoring/Atlantis.Ui.Authoring.csproj" />
+  </ItemGroup>
+
+</Project>
