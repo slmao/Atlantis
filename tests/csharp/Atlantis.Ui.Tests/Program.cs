@@ -38,6 +38,9 @@ internal static class Program
                 case "ui-components-themes-bindings":
                     ComponentsThemesBindingsTests.Run();
                     break;
+                case "ui-ai-preview-repair":
+                    AiPreviewRepairTests.Run(fixturesDir, cliDll);
+                    break;
                 default:
                     Console.Error.WriteLine($"Unknown suite '{suite}'.");
                     return 2;

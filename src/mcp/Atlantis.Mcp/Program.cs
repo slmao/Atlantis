@@ -12,6 +12,7 @@
 using System;
 using System.Threading.Tasks;
 using Atlantis.Gameplay.Remote;
+using Atlantis.Ui.Authoring;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -23,61 +24,92 @@ internal static class Program
     private static async Task<int> Main(string[] args)
     {
         string? path = null;
+        string? uiSessionPath = null;
+        string? uiDirPath = null;
         for (int i = 0; i + 1 < args.Length; ++i)
         {
             if (args[i] == "--session") path = args[i + 1];
-        }
-        SessionInfo info;
-        try
-        {
-            info = SessionFile.Read(SessionFile.Resolve(path));
-        }
-        catch (SessionFileException e)
-        {
-            Console.Error.WriteLine("atlantis-mcp: no Runtime session: " + e.Message);
-            return 3;
+            else if (args[i] == "--ui-session") uiSessionPath = args[i + 1];
+            else if (args[i] == "--ui-dir") uiDirPath = args[i + 1];
         }
 
-        RemoteSession session;
-        try
-        {
-            session = RemoteSession.Connect(info);
-        }
-        catch (Exception e)
-        {
-            Console.Error.WriteLine("atlantis-mcp: connect failed: " + e.Message);
-            return 3;
-        }
-        using RemoteSession connection = session;
-        IAtlantisSession atlantis = new AtlantisSession(connection);
-        var registry = new ToolRegistry(atlantis);
-        try
-        {
-            registry.InitializeSubscriptions();
-        }
-        catch (Exception e)
-        {
-            Console.Error.WriteLine("atlantis-mcp: subscriptions failed: " + e.Message);
-            return 3;
-        }
+        bool hasUiMode = !string.IsNullOrWhiteSpace(uiSessionPath) || !string.IsNullOrWhiteSpace(uiDirPath);
+        bool hasRuntimeMode = !string.IsNullOrWhiteSpace(path) || !hasUiMode;
 
-        // The session watcher: a Runtime that goes away ends the host (Spec R1). The wire's calls
-        // are answered at frame boundaries, so a status unanswered after seconds is a dead session.
-        _ = Task.Run(async () =>
+        IUiMcpBackend? uiBackend = null;
+        UiToolRegistry? uiRegistry = null;
+        if (hasUiMode)
         {
-            while (true)
+            try
             {
-                await Task.Delay(TimeSpan.FromSeconds(5));
-                try
-                {
-                    _ = atlantis.Request("control.status", JsonValue.NewObject());
-                }
-                catch (Exception)
-                {
-                    Environment.Exit(0);
-                }
+                uiBackend = !string.IsNullOrWhiteSpace(uiSessionPath)
+                    ? new LoopbackUiMcpBackend(UiAuthoringServer.LoadDiscoveryFile(uiSessionPath))
+                    : new LocalDirectoryUiMcpBackend(uiDirPath!);
+                uiRegistry = new UiToolRegistry(uiBackend);
             }
-        });
+            catch (Exception e)
+            {
+                Console.Error.WriteLine("atlantis-mcp: UI session failed: " + e.Message);
+                return 3;
+            }
+        }
+        using IUiMcpBackend? ownedUiBackend = uiBackend;
+
+        RemoteSession? connection = null;
+        ToolRegistry? registry = null;
+        if (hasRuntimeMode)
+        {
+            SessionInfo info;
+            try
+            {
+                info = SessionFile.Read(SessionFile.Resolve(path));
+            }
+            catch (SessionFileException e)
+            {
+                Console.Error.WriteLine("atlantis-mcp: no Runtime session: " + e.Message);
+                return 3;
+            }
+
+            try
+            {
+                connection = RemoteSession.Connect(info);
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine("atlantis-mcp: connect failed: " + e.Message);
+                return 3;
+            }
+            IAtlantisSession atlantis = new AtlantisSession(connection);
+            registry = new ToolRegistry(atlantis);
+            try
+            {
+                registry.InitializeSubscriptions();
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine("atlantis-mcp: subscriptions failed: " + e.Message);
+                return 3;
+            }
+
+            // The session watcher: a Runtime that goes away ends the host (Spec R1). The wire's calls
+            // are answered at frame boundaries, so a status unanswered after seconds is a dead session.
+            _ = Task.Run(async () =>
+            {
+                while (true)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(5));
+                    try
+                    {
+                        _ = atlantis.Request("control.status", JsonValue.NewObject());
+                    }
+                    catch (Exception)
+                    {
+                        Environment.Exit(0);
+                    }
+                }
+            });
+        }
+        using RemoteSession? ownedConnection = connection;
 
         using StderrLoggerFactory logs = new();
 
@@ -86,7 +118,11 @@ internal static class Program
             ServerInfo = new Implementation { Name = "atlantis-mcp", Version = "0.1.0" },
             Capabilities = new ServerCapabilities { Tools = new ToolsCapability() },
         };
-        registry.Wire(options);
+        if (uiRegistry is not null)
+            uiRegistry.Wire(options, registry);
+        else
+            registry!.Wire(options);
+
         await using McpServer server = McpServer.Create(new StdioServerTransport("atlantis-mcp", logs), options, logs);
         await server.RunAsync();
         return 0;

@@ -101,6 +101,15 @@
       },
       "atlantis.gameplay": {
         "type": "Project"
+      },
+      "atlantis.ui.authoring": {
+        "type": "Project",
+        "dependencies": {
+          "Atlantis.Ui.Core": "[1.0.0, )"
+        }
+      },
+      "atlantis.ui.core": {
+        "type": "Project"
       }
     }
   }

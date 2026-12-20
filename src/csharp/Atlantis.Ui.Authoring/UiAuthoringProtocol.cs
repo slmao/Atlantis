@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using Atlantis.Ui.Core;
+using Atlantis.Ui.Core.Layout;
 
 namespace Atlantis.Ui.Authoring;
 
@@ -281,6 +282,165 @@ public static class UiAuthoringProtocol
         return diags;
     }
 
-    internal static string? GetString(JsonElement obj, string prop) =>
+    public static UiEditScope? ParseScope(JsonElement parent)
+    {
+        if (!parent.TryGetProperty("scope", out JsonElement s) || s.ValueKind != JsonValueKind.Object) return null;
+        HashSet<string>? nodes = null;
+        if (s.TryGetProperty("allowedNodeIds", out JsonElement nEl) && nEl.ValueKind == JsonValueKind.Array)
+        {
+            nodes = new HashSet<string>(StringComparer.Ordinal);
+            foreach (JsonElement item in nEl.EnumerateArray())
+                if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } id) nodes.Add(id);
+        }
+        HashSet<string>? props = null;
+        if (s.TryGetProperty("allowedProperties", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.Array)
+        {
+            props = new HashSet<string>(StringComparer.Ordinal);
+            foreach (JsonElement item in pEl.EnumerateArray())
+                if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } prop) props.Add(prop);
+        }
+        bool allowBindings = !s.TryGetProperty("allowBindings", out JsonElement ab) || ab.ValueKind != JsonValueKind.False;
+        bool allowStructure = !s.TryGetProperty("allowStructure", out JsonElement aSt) || aSt.ValueKind != JsonValueKind.False;
+        return new UiEditScope(nodes, props, allowBindings, allowStructure);
+    }
+
+    public static void WriteScope(Utf8JsonWriter w, UiEditScope scope)
+    {
+        w.WriteStartObject();
+        if (scope.AllowedNodeIds is { Count: > 0 })
+        {
+            w.WritePropertyName("allowedNodeIds");
+            w.WriteStartArray();
+            foreach (string id in scope.AllowedNodeIds.OrderBy(static k => k, StringComparer.Ordinal)) w.WriteStringValue(id);
+            w.WriteEndArray();
+        }
+        if (scope.AllowedProperties is { Count: > 0 })
+        {
+            w.WritePropertyName("allowedProperties");
+            w.WriteStartArray();
+            foreach (string prop in scope.AllowedProperties.OrderBy(static k => k, StringComparer.Ordinal)) w.WriteStringValue(prop);
+            w.WriteEndArray();
+        }
+        w.WriteBoolean("allowBindings", scope.AllowBindings);
+        w.WriteBoolean("allowStructure", scope.AllowStructure);
+        w.WriteEndObject();
+    }
+
+    public static List<UiViewportSpec>? ParseViewports(JsonElement parent)
+    {
+        if (!parent.TryGetProperty("viewports", out JsonElement arr) || arr.ValueKind != JsonValueKind.Array) return null;
+        var list = new List<UiViewportSpec>();
+        foreach (JsonElement v in arr.EnumerateArray())
+        {
+            if (v.ValueKind != JsonValueKind.Object) continue;
+            float width = v.TryGetProperty("width", out JsonElement wEl) ? wEl.GetSingle() : 1280f;
+            float height = v.TryGetProperty("height", out JsonElement hEl) ? hEl.GetSingle() : 720f;
+            string name = GetString(v, "name") ?? $"{width:F0}x{height:F0}";
+            SafeAreaInsets safe = SafeAreaInsets.Zero;
+            if (v.TryGetProperty("safeArea", out JsonElement sa) && sa.ValueKind == JsonValueKind.Array && sa.GetArrayLength() == 4)
+                safe = new SafeAreaInsets(sa[0].GetSingle(), sa[1].GetSingle(), sa[2].GetSingle(), sa[3].GetSingle());
+            list.Add(new UiViewportSpec(name, width, height, safe));
+        }
+        return list.Count > 0 ? list : null;
+    }
+
+    public static void WriteLocks(Utf8JsonWriter w, UiLockSet locks)
+    {
+        w.WriteStartObject();
+        foreach (var kv in locks.All.OrderBy(static p => p.Key, StringComparer.Ordinal))
+        {
+            w.WritePropertyName(kv.Key);
+            w.WriteStartArray();
+            foreach (UiLockScope sc in kv.Value.OrderBy(static s => s)) w.WriteStringValue(sc.ToString().ToLowerInvariant());
+            w.WriteEndArray();
+        }
+        w.WriteEndObject();
+    }
+
+    public static void WriteViewportProbes(Utf8JsonWriter w, IReadOnlyList<UiViewportProbeResult> probes)
+    {
+        w.WriteStartArray();
+        foreach (UiViewportProbeResult vp in probes)
+        {
+            w.WriteStartObject();
+            w.WriteString("viewport", vp.Viewport);
+            w.WriteNumber("width", vp.Width);
+            w.WriteNumber("height", vp.Height);
+            w.WriteBoolean("hasOverflow", vp.HasOverflow);
+            w.WriteBoolean("hasClippedInteractive", vp.HasClippedInteractive);
+            w.WriteNumber("focusableCount", vp.FocusableCount);
+            w.WritePropertyName("nodes");
+            w.WriteStartArray();
+            foreach (UiLayoutNodeReport n in vp.Nodes)
+            {
+                w.WriteStartObject();
+                w.WriteString("id", n.Id);
+                w.WriteString("type", n.Type);
+                w.WritePropertyName("screenRect");
+                w.WriteStartArray(); w.WriteNumberValue(n.ScreenRect.X); w.WriteNumberValue(n.ScreenRect.Y); w.WriteNumberValue(n.ScreenRect.Width); w.WriteNumberValue(n.ScreenRect.Height); w.WriteEndArray();
+                w.WritePropertyName("canvasRect");
+                w.WriteStartArray(); w.WriteNumberValue(n.CanvasRect.X); w.WriteNumberValue(n.CanvasRect.Y); w.WriteNumberValue(n.CanvasRect.Width); w.WriteNumberValue(n.CanvasRect.Height); w.WriteEndArray();
+                w.WriteBoolean("visible", n.Visible);
+                w.WriteBoolean("focusable", n.Focusable);
+                w.WriteBoolean("clipped", n.Clipped);
+                w.WriteBoolean("textOverflow", n.TextOverflow);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            w.WritePropertyName("diagnostics");
+            WriteDiagnostics(w, vp.Diagnostics);
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+    }
+
+    public static void WritePreviewDiff(Utf8JsonWriter w, UiPreviewDiffResult r)
+    {
+        w.WriteStartObject();
+        w.WriteBoolean("ok", r.Ok);
+        w.WriteNumber("baseRevision", r.BaseRevision);
+        w.WriteNumber("projectedRevision", r.ProjectedRevision);
+        w.WritePropertyName("diff");
+        w.WriteStartArray();
+        foreach (UiDiffEntry d in r.Diff)
+        {
+            w.WriteStartObject();
+            w.WriteString("kind", d.Kind);
+            w.WriteString("nodeId", d.NodeId);
+            if (d.Detail is not null) w.WriteString("detail", d.Detail);
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+        w.WritePropertyName("mintedRefs");
+        w.WriteStartObject();
+        foreach (var kv in r.MintedRefs.OrderBy(static p => p.Key, StringComparer.Ordinal)) w.WriteString(kv.Key, kv.Value);
+        w.WriteEndObject();
+        w.WritePropertyName("viewports");
+        WriteViewportProbes(w, r.Viewports);
+        w.WritePropertyName("diagnostics");
+        WriteDiagnostics(w, r.Diagnostics);
+        w.WriteEndObject();
+    }
+
+    public static void WriteAutoRepairResult(Utf8JsonWriter w, UiAutoRepairResult r)
+    {
+        w.WriteStartObject();
+        w.WriteBoolean("ok", r.Ok);
+        w.WriteBoolean("committed", r.Committed);
+        w.WriteNumber("attemptsUsed", r.AttemptsUsed);
+        w.WriteNumber("revision", r.Revision);
+        w.WritePropertyName("appliedRepairs");
+        w.WriteStartArray();
+        foreach (string s in r.AppliedRepairs) w.WriteStringValue(s);
+        w.WriteEndArray();
+        if (r.Receipt is not null) { w.WritePropertyName("receipt"); WriteReceipt(w, r.Receipt); }
+        w.WritePropertyName("preview");
+        WritePreviewDiff(w, r.Preview);
+        w.WritePropertyName("diagnostics");
+        WriteDiagnostics(w, r.Diagnostics);
+        w.WriteEndObject();
+    }
+
+    public static string? GetString(JsonElement obj, string prop) =>
         obj.TryGetProperty(prop, out JsonElement el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
 }

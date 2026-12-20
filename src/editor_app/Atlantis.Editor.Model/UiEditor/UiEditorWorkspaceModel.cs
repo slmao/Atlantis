@@ -99,8 +99,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         _projectCatalog = cat;
         RunSession(s =>
         {
-            cat.Components.RegisterAllInto(s.Catalog);
-            s.Ports = cat.BuildPortCatalog();
+            s.AttachProjectCatalog(cat);
             return true;
         });
         foreach (UiCatalogDataPort dp in cat.DataPorts.Values)

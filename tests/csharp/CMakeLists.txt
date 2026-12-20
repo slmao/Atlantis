@@ -113,7 +113,7 @@ if(ATLANTIS_CSHARP_ENABLED)
                 "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Ui.Core"
                 "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Ui.Authoring"
     DEPENDS atlantis_csharp_ui_authoring atlantis_csharp_ui_cli)
-  foreach(suite IN ITEMS ui-codec-schema ui-session-concurrency ui-session-atomicity ui-loopback-cli ui-layout-cjk-input ui-components-themes-bindings)
+  foreach(suite IN ITEMS ui-codec-schema ui-session-concurrency ui-session-atomicity ui-loopback-cli ui-layout-cjk-input ui-components-themes-bindings ui-ai-preview-repair)
     add_test(NAME "csharp: ${suite}"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_ui_tests_DLL}" ${suite}
               --fixtures "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Ui.Tests/Fixtures"

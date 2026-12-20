@@ -38,7 +38,7 @@ add_custom_command(
           "-p:AtlantisCSharpBuildRoot=${_mcp_root}" -p:BuildProjectReferences=false ${_atlantis_mcp_restore}
           --nologo -nodeReuse:false -v:minimal
   COMMAND ${CMAKE_COMMAND} -E touch "${atlantis_mcp_DLL}"
-  DEPENDS ${_mcp_sources} atlantis_csharp_gameplay
+  DEPENDS ${_mcp_sources} atlantis_csharp_gameplay atlantis_csharp_ui_core atlantis_csharp_ui_authoring
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
   COMMENT "dotnet build Atlantis.Mcp ($<CONFIG>)"
   VERBATIM)
@@ -77,6 +77,10 @@ if(ATLANTIS_BUILD_TESTS)
   add_test(NAME "mcp: tool mappings, composition, events and captures"
     COMMAND "${ATLANTIS_DOTNET}" "${_mcp_test_dll}" --repo "${CMAKE_SOURCE_DIR}")
   set_tests_properties("mcp: tool mappings, composition, events and captures" PROPERTIES LABELS mcp TIMEOUT 120)
+
+  add_test(NAME "mcp: ui authoring tools"
+    COMMAND "${ATLANTIS_DOTNET}" "${_mcp_test_dll}" --ui-mcp --host "${atlantis_mcp_DLL}" --repo "${CMAKE_SOURCE_DIR}")
+  set_tests_properties("mcp: ui authoring tools" PROPERTIES LABELS mcp TIMEOUT 120)
 
   # Plan 0070 M4 / Plan 0071 S4: real Runtime + real stdio hosts on both scenes.
   # The test target owns the executable dependency; the MCP host's dependencies stay unchanged.

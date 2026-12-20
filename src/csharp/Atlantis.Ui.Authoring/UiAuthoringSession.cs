@@ -36,8 +36,21 @@ public sealed class UiAuthoringSession
         _receiptCapacity = Math.Max(16, receiptCapacity);
     }
 
-    public UiWidgetCatalog Catalog { get; }
+    public UiWidgetCatalog Catalog { get; private set; }
     public UiPortCatalog? Ports { get; set; }
+    public Atlantis.Ui.Core.Bindings.UiProjectCatalog? ProjectCatalog { get; private set; }
+
+    // Attaches a zero-load ui_catalog.json without mutating UiWidgetCatalog.Default.
+    public void AttachProjectCatalog(Atlantis.Ui.Core.Bindings.UiProjectCatalog projectCatalog)
+    {
+        ProjectCatalog = projectCatalog;
+        UiWidgetCatalog extended = UiWidgetCatalog.Default.CloneWithExtensions();
+        projectCatalog.Components.RegisterAllInto(extended);
+        Catalog = extended;
+        Ports = projectCatalog.BuildPortCatalog();
+    }
+
+    public IReadOnlyList<string> ListDocumentIds() => _docs.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToArray();
 
     public (UiDocument Document, ulong Revision) NewDocument(string documentId, UiCanvas? canvas = null, UiThemeRef? theme = null, string rootType = "Panel")
     {
@@ -131,19 +144,37 @@ public sealed class UiAuthoringSession
 
     public UiProposalResult Propose(UiCommitRequest request)
     {
+        TryProposeClone(request, out _, out UiProposalResult result);
+        return result;
+    }
+
+    public bool TryProposeClone(UiCommitRequest request, out UiDocument? projectedDocument, out UiProposalResult result)
+    {
+        projectedDocument = null;
         if (!_docs.TryGetValue(request.DocumentId, out DocumentState? state))
-            return new(false, 0, 0, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"Document '{request.DocumentId}' is not open.") }, new Dictionary<string, string>());
+        {
+            result = new(false, 0, 0, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"Document '{request.DocumentId}' is not open.") }, new Dictionary<string, string>());
+            return false;
+        }
 
         if (state.Document.IsReadOnlyFutureVersion)
-            return new(false, state.Revision, state.Revision, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.ReadOnlyDocument, "Future-version UI document is read-only.", currentRevision: state.Revision) }, new Dictionary<string, string>());
+        {
+            result = new(false, state.Revision, state.Revision, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.ReadOnlyDocument, "Future-version UI document is read-only.", currentRevision: state.Revision) }, new Dictionary<string, string>());
+            return false;
+        }
 
         if (request.ExpectedRevision != state.Revision)
-            return new(false, state.Revision, state.Revision, Array.Empty<UiDiffEntry>(),
+        {
+            result = new(false, state.Revision, state.Revision, Array.Empty<UiDiffEntry>(),
                 new[] { UiDiagnostic.Error(UiErrorCode.StaleRevision, $"Expected revision {request.ExpectedRevision}, current is {state.Revision}.", currentRevision: state.Revision, suggestion: "Re-read the document and recompute operations.") },
                 new Dictionary<string, string>());
+            return false;
+        }
 
         var outcome = ApplyOnCopy(state, request.Operations, request.Scope, request.Actor, isUndoOrRedo: false);
-        return new(outcome.Ok, state.Revision, outcome.Ok ? state.Revision + 1 : state.Revision, outcome.Diff, outcome.Diagnostics, outcome.Ok ? outcome.MintedRefs : new Dictionary<string, string>());
+        result = new(outcome.Ok, state.Revision, outcome.Ok ? state.Revision + 1 : state.Revision, outcome.Diff, outcome.Diagnostics, outcome.Ok ? outcome.MintedRefs : new Dictionary<string, string>());
+        if (outcome.Ok) projectedDocument = outcome.NextDocument;
+        return outcome.Ok;
     }
 
     public UiCommitReceipt Commit(UiCommitRequest request)
