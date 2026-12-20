@@ -67,6 +67,7 @@ public sealed class UiDocument
     public List<UiBreakpointRule> Breakpoints { get; } = new();
     public List<UiControllerDefinition> Controllers { get; } = new();
     public Dictionary<string, UiAnimationDefinition> Animations { get; } = new(StringComparer.Ordinal);
+    public List<UiTransitionDefinition> Transitions { get; } = new();
     public UiNode Root { get; set; } = new() { Id = "root", Type = "Panel" };
 
     public UiDocument DeepClone()
@@ -85,6 +86,7 @@ public sealed class UiDocument
         foreach (UiBreakpointRule bp in Breakpoints) copy.Breakpoints.Add(bp.DeepClone());
         foreach (UiControllerDefinition ctrl in Controllers) copy.Controllers.Add(ctrl.DeepClone());
         foreach (var kv in Animations) copy.Animations[kv.Key] = kv.Value.DeepClone();
+        foreach (UiTransitionDefinition tr in Transitions) copy.Transitions.Add(tr.DeepClone());
         return copy;
     }
 }

@@ -10,22 +10,25 @@ using Avalonia.Threading;
 using Atlantis.Editor.Model.UiEditor;
 using Atlantis.Ui.Authoring;
 using Atlantis.Ui.Core;
+using Atlantis.Ui.Core.Animations;
 
 namespace Atlantis.Editor.UiEditor;
 
 // Collapsible studio bottom drawer with count badges, inline editable mock data pills, Human/Ai history, and clickable diagnostics (Spec 0250 R6).
 public sealed class UiBottomDrawerPanel : Border
 {
-    private enum DrawerTab { Mock, History, Diagnostics }
+    private enum DrawerTab { Mock, Timeline, History, Diagnostics }
 
     private const double ExpandedHeight = 164.0;
     private const double CollapsedHeight = 32.0;
 
     private readonly UiEditorWorkspaceModel _workspace;
     private readonly Button _tabMock = MakeTabButton();
+    private readonly Button _tabTimeline = MakeTabButton();
     private readonly Button _tabHistory = MakeTabButton();
     private readonly Button _tabDiag = MakeTabButton();
     private readonly TextBlock _actCount = MakeBadgeText(UiEditorTheme.SuccessText);
+    private readonly TextBlock _animCount = MakeBadgeText(UiEditorTheme.CyanText);
     private readonly TextBlock _histCount = MakeBadgeText(UiEditorTheme.ComponentText);
     private readonly TextBlock _diagCount = MakeBadgeText(UiEditorTheme.SuccessText);
     private readonly Border _diagBadge = new() { CornerRadius = new CornerRadius(999), Padding = new Thickness(5, 0.5), VerticalAlignment = VerticalAlignment.Center };
@@ -60,16 +63,19 @@ public sealed class UiBottomDrawerPanel : Border
         _diagBadge.Child = _diagCount;
 
         _tabMock.Content = BuildTabLabel("Mock Data & Actions", WrapBadge(_actCount, UiEditorTheme.SuccessSoft));
+        _tabTimeline.Content = BuildTabLabel("Timeline", WrapBadge(_animCount, UiEditorTheme.CyanSoft));
         _tabHistory.Content = BuildTabLabel("Session & History", WrapBadge(_histCount, UiEditorTheme.ComponentSoft));
         _tabDiag.Content = BuildTabLabel("Diagnostics", _diagBadge);
 
         _tabMock.Click += (_, _) => SelectTab(DrawerTab.Mock);
+        _tabTimeline.Click += (_, _) => SelectTab(DrawerTab.Timeline);
         _tabHistory.Click += (_, _) => SelectTab(DrawerTab.History);
         _tabDiag.Click += (_, _) => SelectTab(DrawerTab.Diagnostics);
         _collapseBtn.Click += (_, _) => ToggleCollapse();
 
         var tabRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         tabRow.Children.Add(_tabMock);
+        tabRow.Children.Add(_tabTimeline);
         tabRow.Children.Add(_tabHistory);
         tabRow.Children.Add(_tabDiag);
 
@@ -129,12 +135,14 @@ public sealed class UiBottomDrawerPanel : Border
         int errCount = diags.Count(static d => d.Severity == UiDiagnosticSeverity.Error);
 
         _actCount.Text = _workspace.PreviewActions.Count.ToString();
+        _animCount.Text = ((_workspace.Document?.Animations.Count ?? 0) + (_workspace.Document?.Transitions.Count ?? 0)).ToString();
         _histCount.Text = hist.Count.ToString();
         _diagCount.Text = diags.Count.ToString();
         _diagBadge.Background = errCount > 0 ? UiEditorTheme.ErrorSoft : UiEditorTheme.SuccessSoft;
         _diagCount.Foreground = errCount > 0 ? UiEditorTheme.ErrorText : UiEditorTheme.SuccessText;
 
         StyleTab(_tabMock, _activeTab == DrawerTab.Mock);
+        StyleTab(_tabTimeline, _activeTab == DrawerTab.Timeline);
         StyleTab(_tabHistory, _activeTab == DrawerTab.History);
         StyleTab(_tabDiag, _activeTab == DrawerTab.Diagnostics);
 
@@ -146,6 +154,9 @@ public sealed class UiBottomDrawerPanel : Border
             case DrawerTab.Mock:
                 RenderMockTab();
                 break;
+            case DrawerTab.Timeline:
+                RenderTimelineTab();
+                break;
             case DrawerTab.History:
                 RenderHistoryTab(hist);
                 break;
@@ -153,6 +164,71 @@ public sealed class UiBottomDrawerPanel : Border
                 RenderDiagnosticsTab(diags);
                 break;
         }
+    }
+
+    // Visual M8.5 animation timeline scrubber (0%/50%/100% + Play/Stop) and transitions list (Spec 0262 R4).
+    private void RenderTimelineTab()
+    {
+        UiDocument? doc = _workspace.Document;
+        if (doc is null || (doc.Animations.Count == 0 && doc.Transitions.Count == 0))
+        {
+            _bodyContent.Children.Add(new TextBlock
+            {
+                Text = "No animations or transitions defined in this document yet.",
+                FontSize = 11.5,
+                Foreground = UiEditorTheme.Dim,
+            });
+            return;
+        }
+
+        foreach (var kv in doc.Animations.OrderBy(static p => p.Key, StringComparer.Ordinal))
+        {
+            UiAnimationDefinition anim = kv.Value;
+            string name = kv.Key;
+            float dur = anim.EffectiveDurationSeconds;
+            bool isActive = string.Equals(_workspace.ActivePreviewAnimation, name, StringComparison.Ordinal);
+
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            row.Children.Add(UiEditorTheme.CreatePill("ANIM", UiEditorTheme.CyanSoft, UiEditorTheme.CyanBorder, UiEditorTheme.CyanText, 9.5));
+            row.Children.Add(new TextBlock { Text = name, FontSize = 11.5, FontFamily = UiEditorTheme.MonoFont, FontWeight = FontWeight.SemiBold, Foreground = isActive ? UiEditorTheme.AccentLight : UiEditorTheme.Ink, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text = $"{dur:0.##}s · {anim.Tracks.Count} trk · {anim.InterruptPolicy}", FontSize = 10.5, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.Subtle, VerticalAlignment = VerticalAlignment.Center });
+
+            row.Children.Add(MakeScrubBtn("0%", () => _workspace.ScrubAnimation(name, 0f)));
+            row.Children.Add(MakeScrubBtn("50%", () => _workspace.ScrubAnimation(name, dur * 0.5f)));
+            row.Children.Add(MakeScrubBtn("100%", () => _workspace.ScrubAnimation(name, dur)));
+            row.Children.Add(MakeScrubBtn("▶", () => _workspace.PlayPreviewAnimation(name)));
+            row.Children.Add(MakeScrubBtn("■", () => _workspace.StopPreviewAnimation()));
+            if (isActive)
+                row.Children.Add(new TextBlock { Text = $"t={_workspace.PreviewAnimationTime:0.##}s", FontSize = 10.5, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.SuccessText, VerticalAlignment = VerticalAlignment.Center });
+
+            _bodyContent.Children.Add(row);
+        }
+
+        foreach (UiTransitionDefinition tr in doc.Transitions.OrderBy(static t => t.Name, StringComparer.Ordinal))
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            row.Children.Add(UiEditorTheme.CreatePill("TRANS", UiEditorTheme.ComponentSoft, UiEditorTheme.ComponentBorder, UiEditorTheme.ComponentText, 9.5));
+            row.Children.Add(new TextBlock { Text = $"{tr.Name}: {tr.Trigger}:{tr.Source} ({tr.FromState ?? "*"} → {tr.ToState}) ⇒ {tr.Animation}", FontSize = 11, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.Ink, VerticalAlignment = VerticalAlignment.Center });
+            _bodyContent.Children.Add(row);
+        }
+    }
+
+    private static Button MakeScrubBtn(string label, Action onClick)
+    {
+        var btn = new Button
+        {
+            Content = label,
+            Height = 20,
+            MinHeight = 20,
+            Padding = new Thickness(6, 0),
+            FontSize = 10,
+            FontFamily = UiEditorTheme.MonoFont,
+            Background = UiEditorTheme.RaisedBg,
+            BorderBrush = UiEditorTheme.LineStrong,
+            CornerRadius = new CornerRadius(4),
+        };
+        btn.Click += (_, _) => onClick();
+        return btn;
     }
 
     private void RenderMockTab()

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Atlantis.Ui.Core;
+using Atlantis.Ui.Core.Animations;
 using Atlantis.Ui.Core.Controllers;
 
 namespace Atlantis.Ui.Authoring;
@@ -20,6 +21,10 @@ public enum UiOpKind
     UpgradeComponent,
     SetController,
     RemoveController,
+    SetAnimation,
+    RemoveAnimation,
+    SetTransition,
+    RemoveTransition,
 }
 
 public enum UiActorKind
@@ -62,6 +67,10 @@ public sealed record UiOperation
     public bool? Locked { get; init; }
     public string? ControllerName { get; init; }
     public UiControllerDefinition? Controller { get; init; }
+    public string? AnimationName { get; init; }
+    public UiAnimationDefinition? Animation { get; init; }
+    public string? TransitionName { get; init; }
+    public UiTransitionDefinition? Transition { get; init; }
     public IReadOnlyDictionary<string, UiPropValue>? Props { get; init; }
     public IReadOnlyDictionary<string, string>? Bindings { get; init; }
     public IReadOnlyDictionary<string, string>? Events { get; init; }

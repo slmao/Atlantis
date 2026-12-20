@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Atlantis.Ui.Authoring;
 using Atlantis.Ui.Core;
+using Atlantis.Ui.Core.Animations;
 using Atlantis.Ui.Core.Bindings;
 using Atlantis.Ui.Core.Layout;
 using Atlantis.Ui.Core.Runtime;
@@ -44,6 +45,7 @@ internal static class UiMcpTests
             await TestM82ResponsiveLayoutConstraintsAndHandoff(hostDll, Check);
             await TestM83ComponentsControllersAndUpgradeHandoff(hostDll, repoRoot, Check);
             await TestM84OverlaysDescribeQueryAndHandoff(hostDll, Check);
+            await TestM85TransitionsSharedTrackAndHandoff(hostDll, repoRoot, Check);
             Console.WriteLine($"UI MCP: {passed} checks passed, 0 failed");
             return 0;
         }
@@ -876,6 +878,109 @@ internal static class UiMcpTests
                   rt.CloseOverlay(modalId, cancelled: true) &&
                   rt.FocusedNodeId == "btn_locked_item",
                 "M8.4: reopened handoff screen passes Tooltip click-through, Modal blocking, and focus restore");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { }
+        }
+    }
+
+    // Spec 0262 (UI-M8.5): MCP animation/easing/interrupt schema projection, AI + Human editing same track, lock protection & handoff parity.
+    private static async Task TestM85TransitionsSharedTrackAndHandoff(string hostDll, string repoRoot, Action<bool, string> check)
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), "atlantis_mcp_m85_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            string srcDir = Path.Combine(repoRoot, "tests", "csharp", "Atlantis.Ui.Tests", "Fixtures", "m85_transitions");
+            File.Copy(Path.Combine(srcDir, "ui_catalog.json"), Path.Combine(tmpDir, "ui_catalog.json"));
+            string docPath = Path.Combine(tmpDir, "transitions_timeline_m85.ui.json");
+            File.Copy(Path.Combine(srcDir, "transitions_timeline_m85.ui.json"), docPath);
+
+            var (cat, _) = UiProjectCatalog.LoadFromDirectory(tmpDir);
+            var session = new UiAuthoringSession(policy: new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: true));
+            session.AttachProjectCatalog(cat!);
+            session.OpenFile(docPath);
+            // Lock equipPanel Style so AI cannot touch equipEnter, while bagPanel remains unlocked for co-editing!
+            session.Commit(new UiCommitRequest("transitions-timeline-m85", 1, "lk-m85", new[]
+            {
+                new UiOperation { Op = UiOpKind.SetLock, Target = "equipPanel", LockScope = UiLockScope.Style, Locked = true },
+            }, UiActorKind.Human, "Lock equipPanel"));
+
+            string sessionFile = Path.Combine(tmpDir, "ui-session.json");
+            using var server = new UiAuthoringServer(session, tmpDir, sessionFile);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await using McpClient client = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
+            {
+                Name = "Atlantis UI MCP M8.5",
+                Command = "dotnet",
+                Arguments = [hostDll, "--ui-session", sessionFile],
+            }), cancellationToken: cts.Token);
+
+            // 1. Closed 9-tool tier preserved; ui.describe exposes animationProperties, easingKinds, interruptPolicies, transitionTriggers!
+            var tools = await client.ListToolsAsync(cancellationToken: cts.Token);
+            check(tools.Count == 9, "M8.5: closed 9-tool ui.* MCP surface preserved");
+            JsonElement desc = await CallJson(client, "ui.describe", """{}""", expectError: false, cts.Token);
+            check(desc.GetProperty("animationProperties").GetArrayLength() == 5 &&
+                  desc.GetProperty("easingKinds").GetArrayLength() == 8 &&
+                  desc.GetProperty("interruptPolicies").GetArrayLength() == 4 &&
+                  desc.GetProperty("transitionTriggers").GetArrayLength() == 3,
+                "M8.5: ui.describe projects animationProperties, 8 easingKinds, 4 interruptPolicies, and 3 transitionTriggers");
+
+            // 2. AI attempting to edit animation targeting locked equipPanel is refused atomically with LockedTarget!
+            const string badEquipAnim = """{"document":"transitions-timeline-m85","expectedRevision":2,"requestId":"m85-bad","operations":[{"op":"setAnimation","animationName":"equipEnter","animation":{"duration":0.5,"tracks":[{"target":"equipPanel","property":"opacity","from":0,"to":1,"easing":"linear"}]}}]}""";
+            JsonElement badRes = await CallJson(client, "ui.commit", badEquipAnim, expectError: true, cts.Token);
+            check(!badRes.GetProperty("ok").GetBoolean() && HasDiag(badRes, "LockedTarget"),
+                "M8.5: AI editing track on locked node refused atomically over MCP");
+
+            // 3. AI modifies unlocked bagEnter track keyframes & adds a manual transition via ui.preview_diff -> ui.commit!
+            const string aiTrackOp = """
+            [
+              {"op":"setAnimation","animationName":"bagEnter","animation":{
+                "duration":0.4,"interrupt":"blendFromCurrent","onComplete":"anim.bagEnterDone","onCancel":"anim.bagEnterCancelled",
+                "tracks":[
+                  {"trackId":"bag-opacity","target":"bagPanel","property":"opacity","easing":"easeOutCubic","keyframes":[
+                    {"time":0,"value":0},{"time":0.2,"value":0.75,"easing":"easeOutQuad"},{"time":0.4,"value":1,"easing":"easeOutCubic"}
+                  ]},
+                  {"trackId":"bag-offsetY","target":"bagPanel","property":"offsetY","easing":"easeOutBack","keyframes":[
+                    {"time":0,"value":24},{"time":0.4,"value":0,"easing":"easeOutBack"}
+                  ]}
+                ]
+              }},
+              {"op":"setTransition","transition":{"name":"manualBag","trigger":"manual","source":"bagPanel","to":"open","animation":"bagEnter","interrupt":"blendFromCurrent"}}
+            ]
+            """;
+            JsonElement prevDiff = await CallJson(client, "ui.preview_diff", $$$"""{"document":"transitions-timeline-m85","expectedRevision":2,"operations":{{{aiTrackOp}}}}""", expectError: false, cts.Token);
+            check(prevDiff.GetProperty("ok").GetBoolean() && prevDiff.GetProperty("projectedRevision").GetUInt64() == 3,
+                "M8.5: ui.preview_diff previews setAnimation + setTransition cleanly");
+
+            JsonElement aiCommit = await CallJson(client, "ui.commit", $$$"""{"document":"transitions-timeline-m85","expectedRevision":2,"requestId":"m85-ai-track","operations":{{{aiTrackOp}}}}""", expectError: false, cts.Token);
+            check(aiCommit.GetProperty("ok").GetBoolean() && aiCommit.GetProperty("revision").GetUInt64() == 3,
+                "M8.5: AI committed shared bagEnter track edit & transition over MCP");
+
+            // 4. Human handoff edits the EXACT SAME bagEnter track (mid keyframe 0.75 -> 0.8), saves, reopens, and verifies runtime parity!
+            UiCommitReceipt humanEdit = server.RunExclusive(s =>
+            {
+                s.TryRead("transitions-timeline-m85", out UiDocument? cur, out _, out _);
+                UiAnimationDefinition next = cur!.Animations["bagEnter"].DeepClone();
+                next.Tracks[0].Keyframes[1].Value = UiPropValue.FromDouble(0.8);
+                return s.Commit(new UiCommitRequest("transitions-timeline-m85", 3, "human-track", new[]
+                {
+                    new UiOperation { Op = UiOpKind.SetAnimation, Animation = next },
+                }, UiActorKind.Human, "Human handoff edit same track"));
+            });
+            check(humanEdit.Ok && humanEdit.Revision == 4, "M8.5: human handoff edited AI-modified bagEnter track cleanly");
+
+            JsonElement saved = await CallJson(client, "ui.save", """{"document":"transitions-timeline-m85"}""", expectError: false, cts.Token);
+            check(saved.GetProperty("ok").GetBoolean(), "M8.5: handoff document saved atomically");
+
+            UiDocument reopened = UiDocumentCodec.Parse(File.ReadAllText(docPath, Encoding.UTF8)).Document!;
+            using var rt = new UiInstance(reopened, catalog: cat);
+            rt.AttachViewport(1280f, 720f);
+            rt.UpdateLayout();
+            check(rt.TriggerTransition("manualBag") && rt.AdvanceAnimations(0.2f) &&
+                  MathF.Abs((rt.FindNode("bagPanel")!.AnimOpacity ?? 0f) - 0.8f) < 1e-3f,
+                "M8.5: reopened handoff screen plays human+AI co-edited track identically at midpoint (0.8)");
         }
         finally
         {

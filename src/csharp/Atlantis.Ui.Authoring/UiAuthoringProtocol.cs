@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using Atlantis.Ui.Core;
+using Atlantis.Ui.Core.Animations;
 using Atlantis.Ui.Core.Controllers;
 using Atlantis.Ui.Core.Layout;
 
@@ -56,6 +57,10 @@ public static class UiAuthoringProtocol
                 UiOpKind.UpgradeComponent => "upgradeComponent",
                 UiOpKind.SetController => "setController",
                 UiOpKind.RemoveController => "removeController",
+                UiOpKind.SetAnimation => "setAnimation",
+                UiOpKind.RemoveAnimation => "removeAnimation",
+                UiOpKind.SetTransition => "setTransition",
+                UiOpKind.RemoveTransition => "removeTransition",
                 _ => "unknown",
             });
             if (op.Parent is not null) w.WriteString("parent", op.Parent);
@@ -79,6 +84,10 @@ public static class UiAuthoringProtocol
             if (op.Locked.HasValue) w.WriteBoolean("locked", op.Locked.Value);
             if (op.ControllerName is not null) w.WriteString("controllerName", op.ControllerName);
             if (op.Controller is not null) { w.WritePropertyName("controller"); op.Controller.WriteJson(w); }
+            if (op.AnimationName is not null) w.WriteString("animationName", op.AnimationName);
+            if (op.Animation is not null) { w.WritePropertyName("animation"); op.Animation.WriteJson(w, includeName: true); }
+            if (op.TransitionName is not null) w.WriteString("transitionName", op.TransitionName);
+            if (op.Transition is not null) { w.WritePropertyName("transition"); op.Transition.WriteJson(w); }
             if (op.Props is { Count: > 0 })
             {
                 w.WritePropertyName("props");
@@ -133,6 +142,10 @@ public static class UiAuthoringProtocol
                 "upgradeComponent" => UiOpKind.UpgradeComponent,
                 "setController" => UiOpKind.SetController,
                 "removeController" => UiOpKind.RemoveController,
+                "setAnimation" => UiOpKind.SetAnimation,
+                "removeAnimation" => UiOpKind.RemoveAnimation,
+                "setTransition" => UiOpKind.SetTransition,
+                "removeTransition" => UiOpKind.RemoveTransition,
                 _ => throw new FormatException($"Unknown UI operation '{opStr}'."),
             };
 
@@ -182,6 +195,16 @@ public static class UiAuthoringProtocol
             if (el.TryGetProperty("controller", out JsonElement ctrlEl) && ctrlEl.ValueKind == JsonValueKind.Object)
                 ctrlDef = UiControllerDefinition.ParseJson(ctrlEl, new List<UiDiagnostic>());
 
+            string? animName = GetString(el, "animationName");
+            UiAnimationDefinition? animDef = null;
+            if (el.TryGetProperty("animation", out JsonElement animEl) && animEl.ValueKind == JsonValueKind.Object)
+                animDef = UiAnimationDefinition.ParseJson(animName ?? string.Empty, animEl, new List<UiDiagnostic>());
+
+            string? transName = GetString(el, "transitionName");
+            UiTransitionDefinition? transDef = null;
+            if (el.TryGetProperty("transition", out JsonElement trEl) && trEl.ValueKind == JsonValueKind.Object)
+                transDef = UiTransitionDefinition.ParseJson(trEl, new List<UiDiagnostic>());
+
             list.Add(new UiOperation
             {
                 Op = kind,
@@ -206,6 +229,10 @@ public static class UiAuthoringProtocol
                 Locked = el.TryGetProperty("locked", out JsonElement lkEl) && lkEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? lkEl.GetBoolean() : null,
                 ControllerName = GetString(el, "controllerName"),
                 Controller = ctrlDef,
+                AnimationName = animName,
+                Animation = animDef,
+                TransitionName = transName,
+                Transition = transDef,
                 Props = props,
                 Bindings = bindings,
                 Events = events,

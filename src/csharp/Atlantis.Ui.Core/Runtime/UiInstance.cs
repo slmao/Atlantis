@@ -20,6 +20,7 @@ public sealed class UiInstance : IDisposable
     private readonly Func<string, UiRuntimeNode?> _findNode;
     private readonly Action<string, bool> _setDisabled;
     private readonly Func<string, string, bool> _focusVirtualKey;
+    private readonly Action<UiAnimationCompletedEvent> _onAnimationEnded;
     private readonly UiFontRegistry _fonts;
     private readonly IUiTextureResolver _textures;
     private readonly UiProjectCatalog? _catalog;
@@ -51,6 +52,7 @@ public sealed class UiInstance : IDisposable
         _findNode = FindNode;
         _setDisabled = SetDisabled;
         _focusVirtualKey = TryFocusVirtualKey;
+        _onAnimationEnded = RaiseAnimationEnded;
         _fonts = fonts ?? new UiFontRegistry();
         _textures = textures ?? NullUiTextureResolver.Instance;
         _catalog = catalog;
@@ -89,19 +91,26 @@ public sealed class UiInstance : IDisposable
         set => _animations.ReducedMotion = value;
     }
 
-    public bool PlayAnimation(string animationName)
+    public event Action<UiAnimationCompletedEvent>? AnimationEnded;
+
+    private void RaiseAnimationEnded(UiAnimationCompletedEvent ev)
+    {
+        if (!_disposed) AnimationEnded?.Invoke(ev);
+    }
+
+    public bool PlayAnimation(string animationName, UiInterruptPolicy? interruptOverride = null)
     {
         ThrowIfDisposed();
         if (_layoutDirty) UpdateLayout();
-        bool started = _animations.Play(animationName, _findNode);
+        bool started = _animations.Play(animationName, _findNode, interruptOverride, Actions, _lastFrameIndex, _onAnimationEnded);
         if (started) _visualDirty = true;
         return started;
     }
 
-    public bool StopAnimation(string animationName)
+    public bool StopAnimation(string animationName, UiInterruptPolicy? interruptOverride = null)
     {
         ThrowIfDisposed();
-        bool stopped = _animations.Stop(animationName);
+        bool stopped = _animations.Stop(animationName, interruptOverride, Actions, _lastFrameIndex, _onAnimationEnded);
         if (stopped) _visualDirty = true;
         return stopped;
     }
@@ -109,7 +118,34 @@ public sealed class UiInstance : IDisposable
     public void StopAllAnimations()
     {
         ThrowIfDisposed();
-        if (_animations.StopAll()) _visualDirty = true;
+        _animations.StopAll(Actions, _lastFrameIndex, _onAnimationEnded);
+        ResetSubtreeAnimationOverrides(Root);
+        _visualDirty = true;
+    }
+
+    public bool SampleAnimation(string animationName, float timeSeconds)
+    {
+        ThrowIfDisposed();
+        if (_layoutDirty) UpdateLayout();
+        bool sampled = _animations.SampleAt(animationName, timeSeconds, _findNode);
+        if (sampled) _visualDirty = true;
+        return sampled;
+    }
+
+    public bool TryGetAnimationDuration(string animationName, out float durationSeconds) =>
+        _animations.TryGetDuration(animationName, out durationSeconds);
+
+    public bool TriggerTransition(string transitionName)
+    {
+        ThrowIfDisposed();
+        for (int i = 0; i < Document.Transitions.Count; ++i)
+        {
+            UiTransitionDefinition tr = Document.Transitions[i];
+            if (!string.Equals(tr.Name, transitionName, StringComparison.Ordinal)) continue;
+            if (tr.ResetOnReopen) ResetAnimationTargets(tr.Animation);
+            return PlayAnimation(tr.Animation, tr.InterruptPolicy);
+        }
+        return false;
     }
 
     public bool IsAnimationPlaying(string animationName) => _animations.IsPlaying(animationName);
@@ -117,7 +153,7 @@ public sealed class UiInstance : IDisposable
     public bool AdvanceAnimations(float dtSeconds)
     {
         ThrowIfDisposed();
-        bool changed = _animations.Advance(dtSeconds);
+        bool changed = _animations.Advance(dtSeconds, Actions, _lastFrameIndex, _onAnimationEnded);
         if (changed) _visualDirty = true;
         return changed;
     }
@@ -160,10 +196,16 @@ public sealed class UiInstance : IDisposable
     public bool SetControllerPage(string controllerName, string pageName)
     {
         ThrowIfDisposed();
+        string? prevPage = _controllers.GetPage(controllerName);
         if (!_controllers.TrySetPage(controllerName, pageName, _findNode, out bool lc, out bool vc, _setDisabled)) return false;
         if (lc) { MarkLayoutDirty(Root); UpdateLayout(); }
         if (vc) _visualDirty = true;
         if (_inputRouter.EnsureValidFocus(Root)) _visualDirty = true;
+        if (!string.Equals(prevPage, pageName, StringComparison.Ordinal))
+        {
+            if (_animations.StopHiddenTargets(Actions, _lastFrameIndex, _onAnimationEnded)) _visualDirty = true;
+            TriggerMatchingTransitions("controller", controllerName, prevPage, pageName);
+        }
         return true;
     }
 
@@ -295,11 +337,13 @@ public sealed class UiInstance : IDisposable
         _visualDirty = true;
     }
 
-    // Opens a Window, Popup, Modal, or Tooltip overlay and enters its focus scope if applicable (Spec 0260 R4).
+    // Opens a Window, Popup, Modal, or Tooltip overlay and enters its focus scope if applicable (Spec 0260 R4, Spec 0262 R2).
     public bool OpenOverlay(string nodeId, string? returnFocusNodeId = null)
     {
         ThrowIfDisposed();
         if (!_nodesById.TryGetValue(nodeId, out UiRuntimeNode? n) || !n.IsOverlayWidget) return false;
+        bool wasOpen = n.IsVisible && n.IsOpen;
+        ResetSubtreeAnimationOverrides(n);
         n.RuntimeOpenOverride = true;
         n.IsOpen = true;
         n.IsVisible = n.RuntimeVisibleOverride ?? UiLayoutEngine.GetBool(n, "visible", true);
@@ -307,15 +351,18 @@ public sealed class UiInstance : IDisposable
         if (_layoutDirty) UpdateLayoutWithoutOverlaySync();
         bool vis = false;
         _inputRouter.NotifyOverlayOpened(Root, n, returnFocusNodeId, Actions, _lastFrameIndex, ref vis);
+        if (!wasOpen) TriggerMatchingTransitions("overlay", nodeId, "closed", "open");
         if (vis) _visualDirty = true;
         return true;
     }
 
-    // Closes a Window, Popup, Modal, or Tooltip overlay, purging captures and restoring focus (Spec 0260 R4).
+    // Closes a Window, Popup, Modal, or Tooltip overlay, purging captures, interrupting animations cleanly, and restoring focus (Spec 0260 R4, Spec 0262 R2).
     public bool CloseOverlay(string nodeId, bool cancelled = false)
     {
         ThrowIfDisposed();
         if (!_nodesById.TryGetValue(nodeId, out UiRuntimeNode? n) || !n.IsOverlayWidget) return false;
+        if (_animations.StopTargetsInSubtree(n, Actions, _lastFrameIndex, _onAnimationEnded)) _visualDirty = true;
+        ResetSubtreeAnimationOverrides(n);
         bool vis = false;
         bool closed = _inputRouter.CloseOverlayNode(Root, n, cancelled, Actions, _lastFrameIndex, _focusVirtualKey, ref vis);
         if (closed)
@@ -324,6 +371,32 @@ public sealed class UiInstance : IDisposable
             UpdateLayout();
         }
         return closed;
+    }
+
+    private void TriggerMatchingTransitions(string trigger, string source, string? fromState, string toState)
+    {
+        for (int i = 0; i < Document.Transitions.Count; ++i)
+        {
+            UiTransitionDefinition tr = Document.Transitions[i];
+            if (!tr.Matches(trigger, source, fromState, toState)) continue;
+            if (tr.ResetOnReopen) ResetAnimationTargets(tr.Animation);
+            PlayAnimation(tr.Animation, tr.InterruptPolicy);
+        }
+    }
+
+    private void ResetAnimationTargets(string animationName)
+    {
+        if (!Document.Animations.TryGetValue(animationName, out UiAnimationDefinition? def)) return;
+        for (int i = 0; i < def.Tracks.Count; ++i)
+            if (_nodesById.TryGetValue(def.Tracks[i].Target, out UiRuntimeNode? node))
+                node.ClearAnimationOverrides();
+    }
+
+    private static void ResetSubtreeAnimationOverrides(UiRuntimeNode node)
+    {
+        node.ClearAnimationOverrides();
+        for (int i = 0; i < node.Children.Count; ++i)
+            ResetSubtreeAnimationOverrides(node.Children[i]);
     }
 
     // Closes the topmost active overlay on the stack (or topmost open Window if stack is empty) (Spec 0260 R4).
@@ -384,6 +457,7 @@ public sealed class UiInstance : IDisposable
         UpdateLayoutWithoutOverlaySync();
         bool vis = false;
         _inputRouter.SyncOverlayScopes(Root, Actions, _lastFrameIndex, _focusVirtualKey, ref vis);
+        if (_animations.StopHiddenTargets(Actions, _lastFrameIndex, _onAnimationEnded)) vis = true;
         if (vis) _visualDirty = true;
         _inputRouter.EnsureValidFocus(Root);
     }
@@ -413,6 +487,7 @@ public sealed class UiInstance : IDisposable
         SyncBindings();
         if (_layoutDirty) UpdateLayout();
         UiInputResult result = _inputRouter.Route(Root, _transform, in input, Actions, frameIndex, out bool visChanged, _focusVirtualKey);
+        if (_animations.StopHiddenTargets(Actions, frameIndex, _onAnimationEnded)) visChanged = true;
         if (HasDirtyScrollLayout(Root)) _layoutDirty = true;
         if (visChanged) _visualDirty = true;
         return result;
@@ -455,7 +530,8 @@ public sealed class UiInstance : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        _animations.ClearDefinitions();
+        AnimationEnded = null;
+        _animations.ClearDefinitions(suppressCallbacks: true);
         _inputRouter.CancelAllCaptures();
         Actions.Clear();
         _resolveDiagnostics.Clear();

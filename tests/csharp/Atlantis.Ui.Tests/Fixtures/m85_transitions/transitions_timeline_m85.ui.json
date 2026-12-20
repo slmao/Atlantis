@@ -1,0 +1,240 @@
+{
+  "schema": "atlantis.ui/1",
+  "id": "transitions-timeline-m85",
+  "canvas": {
+    "reference": [1280, 720],
+    "fit": "contain",
+    "respectSafeArea": false
+  },
+  "controllers": [
+    {
+      "name": "panelPage",
+      "pages": ["bag", "equip"],
+      "defaultPage": "bag",
+      "gears": [
+        { "target": "bagPanel", "property": "visible", "values": { "bag": true, "equip": false } },
+        { "target": "equipPanel", "property": "visible", "values": { "bag": false, "equip": true } }
+      ]
+    }
+  ],
+  "animations": {
+    "bagEnter": {
+      "duration": 0.4,
+      "onComplete": "anim.bagEnterDone",
+      "onCancel": "anim.bagEnterCancelled",
+      "tracks": [
+        {
+          "trackId": "bag-opacity",
+          "target": "bagPanel",
+          "property": "opacity",
+          "easing": "easeOutCubic",
+          "keyframes": [
+            { "time": 0, "value": 0 },
+            { "time": 0.2, "value": 0.85, "easing": "easeOutQuad" },
+            { "time": 0.4, "value": 1, "easing": "easeOutCubic" }
+          ]
+        },
+        {
+          "trackId": "bag-offsetY",
+          "target": "bagPanel",
+          "property": "offsetY",
+          "easing": "easeOutBack",
+          "keyframes": [
+            { "time": 0, "value": 28 },
+            { "time": 0.25, "value": -4, "easing": "easeOutBack" },
+            { "time": 0.4, "value": 0, "easing": "easeInOutCubic" }
+          ]
+        },
+        {
+          "trackId": "bag-scale",
+          "target": "bagPanel",
+          "property": "scale",
+          "easing": "easeOutCubic",
+          "keyframes": [
+            { "time": 0, "value": 0.9 },
+            { "time": 0.2, "value": 1.03, "easing": "easeOutQuad" },
+            { "time": 0.4, "value": 1, "easing": "linear" }
+          ]
+        }
+      ]
+    },
+    "equipEnter": {
+      "duration": 0.4,
+      "onComplete": "anim.equipEnterDone",
+      "onCancel": "anim.equipEnterCancelled",
+      "tracks": [
+        {
+          "trackId": "equip-opacity",
+          "target": "equipPanel",
+          "property": "opacity",
+          "easing": "easeInOutCubic",
+          "keyframes": [
+            { "time": 0, "value": 0 },
+            { "time": 0.2, "value": 0.6, "easing": "easeInQuad" },
+            { "time": 0.4, "value": 1, "easing": "easeOutCubic" }
+          ]
+        },
+        {
+          "trackId": "equip-offsetX",
+          "target": "equipPanel",
+          "property": "offsetX",
+          "easing": "easeOutCubic",
+          "keyframes": [
+            { "time": 0, "value": -36 },
+            { "time": 0.4, "value": 0, "easing": "easeOutCubic" }
+          ]
+        }
+      ]
+    },
+    "modalPopIn": {
+      "duration": 0.3,
+      "onComplete": "anim.modalOpenDone",
+      "onCancel": "anim.modalOpenCancelled",
+      "tracks": [
+        {
+          "trackId": "modal-opacity",
+          "target": "dlg_confirm",
+          "property": "opacity",
+          "easing": "easeOutQuad",
+          "keyframes": [
+            { "time": 0, "value": 0 },
+            { "time": 0.15, "value": 0.9, "easing": "easeOutQuad" },
+            { "time": 0.3, "value": 1, "easing": "linear" }
+          ]
+        },
+        {
+          "trackId": "modal-scale",
+          "target": "dlg_confirm",
+          "property": "scale",
+          "easing": "easeOutBack",
+          "keyframes": [
+            { "time": 0, "value": 0.8 },
+            { "time": 0.2, "value": 1.04, "easing": "easeOutBack" },
+            { "time": 0.3, "value": 1, "easing": "easeOutCubic" }
+          ]
+        }
+      ]
+    },
+    "pulseLoop": {
+      "duration": 0.6,
+      "loop": true,
+      "tracks": [
+        {
+          "trackId": "pulse-opacity",
+          "target": "bagPanel",
+          "property": "opacity",
+          "easing": "easeInOutCubic",
+          "keyframes": [
+            { "time": 0, "value": 0.65 },
+            { "time": 0.3, "value": 1, "easing": "easeInOutCubic" },
+            { "time": 0.6, "value": 0.65, "easing": "easeInOutCubic" }
+          ]
+        }
+      ]
+    }
+  },
+  "transitions": [
+    {
+      "name": "modalOpen",
+      "trigger": "overlay",
+      "source": "dlg_confirm",
+      "from": "closed",
+      "to": "open",
+      "animation": "modalPopIn"
+    },
+    {
+      "name": "toBag",
+      "trigger": "controller",
+      "source": "panelPage",
+      "from": "equip",
+      "to": "bag",
+      "animation": "bagEnter"
+    },
+    {
+      "name": "toEquip",
+      "trigger": "controller",
+      "source": "panelPage",
+      "from": "bag",
+      "to": "equip",
+      "animation": "equipEnter"
+    }
+  ],
+  "root": {
+    "id": "root",
+    "type": "Panel",
+    "props": {
+      "anchor": "stretch",
+      "backgroundColor": [0.06, 0.07, 0.1, 1]
+    },
+    "children": [
+      {
+        "id": "bagPanel",
+        "type": "Panel",
+        "props": {
+          "anchor": "topLeft",
+          "inset": [40, 60],
+          "size": [480, 320],
+          "backgroundColor": [0.11, 0.14, 0.2, 0.96]
+        },
+        "children": [
+          {
+            "id": "bagTitle",
+            "type": "Text",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [16, 16],
+              "size": [300, 32],
+              "text": "Inventory Bag"
+            }
+          }
+        ]
+      },
+      {
+        "id": "equipPanel",
+        "type": "Panel",
+        "props": {
+          "anchor": "topLeft",
+          "inset": [40, 60],
+          "size": [480, 320],
+          "visible": false,
+          "backgroundColor": [0.14, 0.12, 0.2, 0.96]
+        },
+        "children": [
+          {
+            "id": "equipTitle",
+            "type": "Text",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [16, 16],
+              "size": [300, 32],
+              "text": "Equipment Loadout"
+            }
+          }
+        ]
+      },
+      {
+        "id": "dlg_confirm",
+        "type": "Modal",
+        "props": {
+          "anchor": "center",
+          "size": [400, 200],
+          "title": "Confirm Upgrade",
+          "open": false,
+          "dismissOnEscape": true
+        },
+        "children": [
+          {
+            "id": "btn_ok",
+            "type": "Button",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [16, 68],
+              "size": [140, 40],
+              "label": "Confirm"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}
