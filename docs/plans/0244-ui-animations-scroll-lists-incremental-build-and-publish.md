@@ -1,8 +1,9 @@
 # Plan 0244: UI Animations, Virtualized Scroll Lists, Incremental Project Pipeline & Standalone Publish (UI-M6)
 
 - **Spec:** [Spec 0244](../specs/0244-ui-animations-scroll-lists-incremental-build-and-publish.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
+- **Joint Human Review:** slmao, 2026-12-20 (approved Spec 0243 + Plan 0243 + ADR 0284 and Spec 0244 + Plan 0244 + ADR 0285 jointly for continuous M5+M6 implementation)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 

@@ -1,10 +1,11 @@
 # Spec 0243: AI UI Auto-Editing via CLI & MCP (Scoped Preview, Auto-Repair & Co-Editing) (UI-M5)
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
 - **Created:** 2026-12-20
 - **Related Plan(s):** [Plan 0243](../plans/0243-ui-ai-authoring-cli-and-mcp.md)
-- **Related ADR(s):** [ADR 0138](../adr/0138-agent-tool-layer-host.md), [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md), [ADR 0282](../adr/0282-ui-editor-model-boundary-combined-undo-and-preview-parity.md), [ADR 0283](../adr/0283-ui-component-overrides-state-controllers-and-zero-load-data-catalog.md), [ADR 0284](../adr/0284-ui-mcp-tool-tier-scoped-auto-commit-and-bounded-repair.md) (Proposed)
+- **Approval:** slmao, 2026-12-20 (joint M5+M6 human sign-off authorizing implementation)
+- **Related ADR(s):** [ADR 0138](../adr/0138-agent-tool-layer-host.md), [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md), [ADR 0282](../adr/0282-ui-editor-model-boundary-combined-undo-and-preview-parity.md), [ADR 0283](../adr/0283-ui-component-overrides-state-controllers-and-zero-load-data-catalog.md), [ADR 0284](../adr/0284-ui-mcp-tool-tier-scoped-auto-commit-and-bounded-repair.md) (Accepted)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
@@ -56,7 +57,7 @@ Deliver **UI-M5**: unified AI UI authoring across `Atlantis.Ui.Authoring`, `Atla
 
 ## Architectural Impact
 
-**Yes** — [ADR 0284](../adr/0284-ui-mcp-tool-tier-scoped-auto-commit-and-bounded-repair.md) (Proposed): mode-gated `ui.*` tool tier in `Atlantis.Mcp` (zero new NuGet), single-writer loopback/local UI bridge, and bounded deterministic `UiEditGrant` auto-repair.
+**Yes** — [ADR 0284](../adr/0284-ui-mcp-tool-tier-scoped-auto-commit-and-bounded-repair.md) (Accepted): mode-gated `ui.*` tool tier in `Atlantis.Mcp` (zero new NuGet), single-writer loopback/local UI bridge, and bounded deterministic `UiEditGrant` auto-repair.
 
 ## Alternatives Considered
 

@@ -1,8 +1,9 @@
 # Plan 0243: AI UI Auto-Editing via CLI & MCP (Scoped Preview, Auto-Repair & Co-Editing) (UI-M5)
 
 - **Spec:** [Spec 0243](../specs/0243-ui-ai-authoring-cli-and-mcp.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
+- **Joint Human Review:** slmao, 2026-12-20 (approved Spec 0243 + Plan 0243 + ADR 0284 and Spec 0244 + Plan 0244 + ADR 0285 jointly for continuous M5+M6 implementation)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
