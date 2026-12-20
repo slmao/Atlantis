@@ -44,7 +44,7 @@ Follow the [ADR lifecycle](README.md); after acceptance, changes require a super
   - Zero runtime or memory overhead on static scenes (`Bistro`, Editor scenes); zero changes to `.amesh`/`.askin`/`.aanim`/`asset_catalog.txt` or fragment shaders.
   - Core Vulkan 1.0 portable across Windows and Android `arm64-v8a` with no optional extensions or compute queues.
 - **Trade-offs / Deferred:**
-  - Adds `7` vertex-only `.vert.spv` artifacts (`uniqueVertexSpirv` rises by `7`, `android` manifest group rises from `49` to `56`, and total unique SPIR-Vs rise from `197` to `204` with `0` duplicated fragment SPIR-Vs).
+  - Adds `7` vertex-only `.vert.spv` artifacts (`uniqueVertexSpirv` rises from `46` to `53`, `android` manifest group rises from `49` to `56`, and total unique SPIR-Vs rise from `199` to `206` on `origin/main` `f3b94a73` with `0` duplicated fragment SPIR-Vs).
   - Crowd entities on the 60 Hz static clip cache snap to 16.67 ms pose frames when not cross-fading (visually indistinguishable at 60 Hz; close-up heroes on meshes with `<= 16` entities and all active cross-fades remain continuously interpolated).
   - Planar mirror reflections and viewport selection outlines do not bind skinned vertex shaders in this spec and fall back cleanly to the immutable bind pose when `skinning == nullptr`.
 

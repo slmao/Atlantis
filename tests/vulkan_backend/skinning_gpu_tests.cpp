@@ -854,13 +854,18 @@ TEST_CASE(
 
     std::vector<std::uint8_t> gpuPixels;
     {
+#if ATLANTIS_PROFILING
+      struct RecordingGuard {
+        RecordingGuard() { atlantis::profile::startRecording(); }
+        ~RecordingGuard() { atlantis::profile::stopRecording(); }
+      } recordingGuard;
+      atlantis::profile::beginFrame();
+      const std::uint64_t skinFrameId = atlantis::profile::currentFrameId();
+#endif
       auto target = offscreen.value()->acquireTarget();
       REQUIRE(target.isOk());
       auto cmd = device->createCommandList();
       REQUIRE(cmd.isOk());
-#if ATLANTIS_PROFILING
-      atlantis::profile::beginFrame(100);
-#endif
       const auto end = pipeline.recordLiveView(
           view, prepared, *cmd.value(), *target.value(),
           LiveViewRecordBindings{
@@ -874,22 +879,17 @@ TEST_CASE(
       REQUIRE(device->submit(std::move(cmd.value()), *target.value()).isOk());
       REQUIRE(device->waitIdle().isOk());
 #if ATLANTIS_PROFILING
-      atlantis::profile::endFrame();
-      const auto& snap = atlantis::profile::lastCompletedFrame();
-      std::int64_t drawCalls = 0;
-      std::int64_t triangles = 0;
-      std::int64_t secVbBinds = 0;
-      for (const auto& c : snap.counters) {
-        if (std::string_view(c.name) == "draw_calls") drawCalls = c.value;
-        if (std::string_view(c.name) == "triangles") triangles = c.value;
-        if (std::string_view(c.name) == "secondary_vertex_buffer_binds") secVbBinds = c.value;
-      }
+      atlantis::profile::FrameRecord skinRec{};
+      REQUIRE(atlantis::profile::readFrame(skinFrameId, skinRec));
+      const auto drawCallsIdx = atlantis::profile::internName("draw_calls");
+      const auto trianglesIdx = atlantis::profile::internName("triangles");
+      const auto secVbIdx = atlantis::profile::internName("secondary_vertex_buffer_binds");
       // 2 shadow draws + 2 main draws + 1 output-transform fullscreen draw = 5 total draw calls.
-      CHECK(drawCalls == 5);
+      CHECK(skinRec.counter[drawCallsIdx] == 5.0);
       // 64 * 6 tris + 2 floor tris in shadow AND main + 1 fullscreen tri = 773 tris.
-      CHECK(triangles == 773);
+      CHECK(skinRec.counter[trianglesIdx] == 773.0);
       // 1 secondary VB bind in shadow pass + 1 in main pass = 2.
-      CHECK(secVbBinds == 2);
+      CHECK(skinRec.counter[secVbIdx] == 2.0);
 #endif
       CHECK(end.stats.primaryDrawn == kCrowd + 1U);
       CHECK(end.stats.mainPassDrawCalls == 2U);
