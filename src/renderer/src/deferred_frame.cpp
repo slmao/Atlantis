@@ -218,7 +218,8 @@ void resolveOpaqueMaterials(rhi::CommandList& commands, const DeferredFrameInput
                             const EnvironmentLighting* environment, rhi::Buffer& triangleVertices,
                             rhi::Buffer& triangleIndices, const AmbientOcclusionInput* ambientOcclusion,
                             bool blackSkyBackground) {
-  commands.bindPipeline(deferred.resolve);
+  const auto* pw = deferred.probeWorldGi;
+  commands.bindPipeline(pw ? pw->resolvePipeline : deferred.resolve);
   commands.bindUniformBuffer(camera);
   commands.bindVertexBuffer(triangleVertices);
   commands.bindIndexBuffer(triangleIndices);
@@ -234,8 +235,22 @@ void resolveOpaqueMaterials(rhi::CommandList& commands, const DeferredFrameInput
     commands.bindTexture(next++, environment->dfgLut, environment->dfgSampler);
   }
   if (ambientOcclusion) commands.bindTexture(next, ambientOcclusion->visibility, ambientOcclusion->sampler);
+  if (pw) {
+    const bool hasScreen = pw->screenProbeUpdatePipeline != nullptr && pw->screenParamsBuffer != nullptr &&
+                           pw->currScreenProbeBuffer != nullptr && pw->screenTilesX > 0U && pw->screenTilesY > 0U;
+    rhi::Buffer& screenAnchors =
+        (hasScreen && pw->screenProbeFilterPipeline != nullptr && pw->filteredScreenProbeBuffer != nullptr)
+            ? *pw->filteredScreenProbeBuffer
+            : (hasScreen ? *pw->currScreenProbeBuffer : pw->paramsBuffer);
+    commands.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding, pw->paramsBuffer);
+    commands.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding + 1U, pw->currProbeBuffer);
+    commands.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding + 2U,
+                                       hasScreen ? *pw->screenParamsBuffer : pw->paramsBuffer);
+    commands.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding + 3U, screenAnchors);
+  }
   auto constants = deferred.constants;
   constants.blackSkyBackground = blackSkyBackground ? 1U : 0U;
+  if (pw) constants.padding = static_cast<std::uint32_t>(pw->debugMode);
   commands.pushConstant(&constants, sizeof(constants));
   commands.drawIndexed(3);
 }
@@ -638,7 +653,7 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
       view.deferredFallbackDepthBytes = 0;
       const auto room = sharedBytes < kDeferredExtendedPeakBudget ? (kDeferredExtendedPeakBudget - sharedBytes) : 0ULL;
       const WorldProbeGridConfig cfg = hasSurfaceCache ? diffuseGiSurfaceCache->config : WorldProbeGridConfig{};
-      if (candidate.probeWorld.prepare(*device_, shaders_, extent, cfg, ao != DeferredAoDepth::None, room,
+      if (candidate.probeWorld.prepare(*device_, shaders_, extent, cfg, lighting, ao != DeferredAoDepth::None, room,
                                        wantsProbeHybrid)) {
         preparationPeak = std::max(preparationPeak, sharedBytes + candidate.probeWorld.bytes);
       }

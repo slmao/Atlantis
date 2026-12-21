@@ -71,6 +71,24 @@ struct LocalBounds {
   friend bool operator==(const LocalBounds&, const LocalBounds&) = default;
 };
 
+// Spec 0269 / ADR 0306 D3: CPU static scene cache for AABB-culled camera-following local volume scrolling.
+struct StaticVoxelInstance {
+  atlantis::asset_system::AssetId meshAsset = 0;
+  std::array<float, 16> worldMatrix{};
+  std::array<float, 3> worldMin{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> worldMax{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> linearAlbedo{0.73f, 0.73f, 0.73f};
+  std::array<float, 3> linearEmissive{0.0f, 0.0f, 0.0f};
+  bool pureMetal = false;
+};
+
+struct StaticVoxelSceneCache {
+  std::unordered_map<atlantis::asset_system::AssetId, PickMeshGeometry> meshes;
+  std::vector<StaticVoxelInstance> instances;
+  atlantis::renderer::WorldProbeGridConfig baseConfig{};
+  bool scrollable = false;
+};
+
 struct SceneLoadOutcome {
   atlantis::world::BakedScene scene;
   std::unordered_map<atlantis::asset_system::AssetId, atlantis::renderer::Mesh> meshResourceMap;
@@ -83,8 +101,9 @@ struct SceneLoadOutcome {
   std::unordered_map<atlantis::asset_system::AssetId, PickMeshGeometry> pickGeometry;
   std::optional<atlantis::world::ecs::EntityId> localShadowLight;
   std::optional<PlanarReceiver> planarReceiver;
-  // Spec 0265 / ADR 0302: populated only when BootstrapConfig::diffuseGiMode != Legacy.
+  // Spec 0265 / ADR 0302 & Spec 0269 / ADR 0306: populated only when BootstrapConfig::diffuseGiMode != Legacy.
   std::optional<atlantis::renderer::SceneSurfaceCacheUpload> diffuseGiSurfaceCache;
+  std::optional<StaticVoxelSceneCache> diffuseGiVoxelCache;
 };
 
 // Plan 0015 Section D10, steps (a)-(g) -- factored out of

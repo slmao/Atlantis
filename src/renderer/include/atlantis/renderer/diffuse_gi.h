@@ -3,7 +3,6 @@
 #include <atlantis/rhi/buffer.h>
 #include <atlantis/rhi/compute_pipeline.h>
 #include <atlantis/rhi/device.h>
-#include <atlantis/rhi/hdr_color_target.h>
 #include <atlantis/rhi/pipeline.h>
 #include <atlantis/rhi/sampled_texture.h>
 #include <atlantis/rhi/sampler.h>
@@ -37,7 +36,7 @@ enum class WorldProbeDebugMode : std::uint32_t {
   ScreenOnlyGi = 4,
 };
 
-// GPU layouts mirrored verbatim in shaders/diffuse_gi/roma_common.slang & world_probe_compose.frag.slang.
+// GPU layouts mirrored verbatim in shaders/diffuse_gi/roma_common.slang & deferred_opaque_probe/resolve.slang.
 struct RomaAxisGpu {
   std::array<float, 4> uAndDu{};
   std::array<float, 4> vAndDv{};
@@ -97,17 +96,6 @@ struct SurfaceVoxelStaticGpu {
 };
 static_assert(sizeof(SurfaceVoxelStaticGpu) == 16);
 
-struct WorldProbeComposePush {
-  std::array<float, 4> projection{};
-  std::array<std::uint32_t, 2> extent{};
-  std::array<float, 2> projectionOffset{};
-  std::uint32_t debugMode = 0;
-  std::uint32_t blackEnvironment = 0;
-  float exposureScale = 1.0f;
-  std::uint32_t pad = 0;
-};
-static_assert(sizeof(WorldProbeComposePush) == 48);
-
 // Spec 0263 / ADR 0300: 48-byte Screen Probe anchor and 224-byte params buffer.
 struct ScreenProbeAnchorGpu {
   std::array<float, 4> worldPosAndDepth{};
@@ -150,6 +138,26 @@ struct WorldProbeGridConfig {
   float normalBias = 0.08f;
   float viewBias = 0.04f;
   float temporalTauSeconds = 0.15f;
+
+  [[nodiscard]] static WorldProbeGridConfig bistroLocal128() noexcept {
+    WorldProbeGridConfig c{};
+    c.gridDims = {16, 8, 16};
+    c.spacing = 1.0f;
+    c.gridOrigin = {-7.5f, -3.5f, -7.5f};
+    c.volumeCenter = {0.0f, 0.0f, 0.0f};
+    c.volumeHalfExtent = 8.0f;
+    c.volumeHalfExtents = {8.0f, 4.0f, 8.0f};
+    c.romaResolution = 128U;
+    c.maxSurfaceRects = 0U;
+    c.surfaceAtlasRes = 0U;
+    c.surfaceCount = 0U;
+    c.useSurfaceCache = true;
+    c.maxSurfaceRecords = 196608U;
+    c.dMax = 2.0f;
+    c.normalBias = 0.12f;
+    c.viewBias = 0.06f;
+    return c;
+  }
 
   [[nodiscard]] static WorldProbeGridConfig bistroLocal96() noexcept {
     WorldProbeGridConfig c{};
@@ -214,6 +222,7 @@ struct SceneSurfaceCacheUpload {
   std::vector<SurfaceVoxelStaticGpu> surfaceStatic;
   std::vector<WorldProbeSlotGpu> initialSlots;
   std::uint64_t sceneGeneration = 0;
+  std::uint64_t uploadRevision = 0;
   std::string_view refusal;
 };
 
@@ -221,7 +230,7 @@ struct SceneSurfaceCacheUpload {
 struct DeferredProbeWorldGiInput {
   rhi::ComputePipeline* romaRotatePipeline = nullptr;  // nullptr or rotatePush.axisMask==0 skips rotation
   rhi::ComputePipeline& worldProbeUpdatePipeline;
-  rhi::Pipeline& compositionPipeline;
+  rhi::Pipeline& resolvePipeline;
   rhi::Buffer& bomBuffer;
   rhi::Buffer& axisBuffer;
   rhi::Buffer& romaBuffer;
@@ -230,21 +239,23 @@ struct DeferredProbeWorldGiInput {
   rhi::Buffer& paramsBuffer;
   rhi::Buffer& prevProbeBuffer;
   rhi::Buffer& currProbeBuffer;
-  rhi::HdrColorTarget& composition;
   rhi::ResourceState bomIncoming = rhi::ResourceState::ComputeShaderRead;
   rhi::ResourceState romaIncoming = rhi::ResourceState::Undefined;
   rhi::ResourceState prevProbeIncoming = rhi::ResourceState::ComputeShaderRead;
   rhi::ResourceState currProbeIncoming = rhi::ResourceState::Undefined;
   RomaRotatePush rotatePush{};
   std::uint32_t probeSlotCount = 0;
-  WorldProbeComposePush composePush{};
-  // Spec 0263 / ADR 0300: optional Screen Probe resources (null in ProbeWorld).
+  WorldProbeDebugMode debugMode = WorldProbeDebugMode::Final;
+  // Spec 0263 / ADR 0300 & Spec 0269 / ADR 0306: optional Screen Probe + filter resources (null in ProbeWorld).
   rhi::ComputePipeline* screenProbeUpdatePipeline = nullptr;
+  rhi::ComputePipeline* screenProbeFilterPipeline = nullptr;
   rhi::Buffer* screenParamsBuffer = nullptr;
   rhi::Buffer* prevScreenProbeBuffer = nullptr;
   rhi::Buffer* currScreenProbeBuffer = nullptr;
+  rhi::Buffer* filteredScreenProbeBuffer = nullptr;
   rhi::ResourceState prevScreenIncoming = rhi::ResourceState::ComputeShaderRead;
   rhi::ResourceState currScreenIncoming = rhi::ResourceState::Undefined;
+  rhi::ResourceState filteredScreenIncoming = rhi::ResourceState::Undefined;
   std::uint32_t screenTilesX = 0;
   std::uint32_t screenTilesY = 0;
   // Spec 0265 / ADR 0302: optional real-scene surface-cache & sky escape resources.
@@ -275,12 +286,12 @@ struct ProbeWorldGiResources {
   float multiBounceBeta = 0.0f;       // 0.0 = single-bounce default, [0, 1] optional WorldPrev multi-bounce
   std::uint32_t screenTilesX = 0;
   std::uint32_t screenTilesY = 0;
-  std::unique_ptr<rhi::HdrColorTarget> composition;
   std::unique_ptr<rhi::ComputePipeline> romaRotatePipeline;
   std::unique_ptr<rhi::ComputePipeline> lightSurfacesPipeline;
   std::unique_ptr<rhi::ComputePipeline> worldProbeUpdatePipeline;
   std::unique_ptr<rhi::ComputePipeline> screenProbeUpdatePipeline;
-  std::unique_ptr<rhi::Pipeline> compositionPipeline;
+  std::unique_ptr<rhi::ComputePipeline> screenProbeFilterPipeline;
+  std::unique_ptr<rhi::Pipeline> resolvePipeline;
   std::unique_ptr<rhi::Buffer> bomBuffer;
   std::unique_ptr<rhi::Buffer> axisBuffer;
   std::unique_ptr<rhi::Buffer> romaBuffer;
@@ -295,16 +306,19 @@ struct ProbeWorldGiResources {
   std::unique_ptr<rhi::Buffer> screenParamsBuffer;
   std::array<std::unique_ptr<rhi::Buffer>, 2> probeBuffers;
   std::array<std::unique_ptr<rhi::Buffer>, 2> screenProbeBuffers;
+  std::unique_ptr<rhi::Buffer> filteredScreenProbeBuffer;
   bool bomUploaded = false;
   bool romaInitialized = false;
   bool surfaceLitInitialized = false;
   std::array<bool, 2> probeInitialized{};
   std::array<bool, 2> screenProbeInitialized{};
+  bool filteredScreenInitialized = false;
   std::array<float, 16> previousViewProj{};
   std::array<float, 16> previousView{};
   std::array<float, 16> previousCameraWorld{};
   bool hasPreviousViewProj = false;
   std::uint64_t uploadedSceneGeneration = 0;
+  std::uint64_t uploadedRevision = 0;
   std::uint64_t lastSceneGeneration = 0;
   std::uint64_t lastCameraIdentity = 0;
   std::uint32_t next = 0;
@@ -315,7 +329,7 @@ struct ProbeWorldGiResources {
   std::string_view refusal;
 
   [[nodiscard]] bool ready() const noexcept {
-    const bool base = composition && romaRotatePipeline && worldProbeUpdatePipeline && compositionPipeline &&
+    const bool base = romaRotatePipeline && worldProbeUpdatePipeline && resolvePipeline &&
                       bomBuffer && axisBuffer && romaBuffer && paramsBuffer && probeBuffers[0] && probeBuffers[1];
     if (!base) return false;
     const bool surfOk = useSurfaceCache
@@ -324,15 +338,16 @@ struct ProbeWorldGiResources {
                             : (surfaceRectBuffer && surfaceAtlasBuffer);
     if (!surfOk) return false;
     return !screenProbeEnabled ||
-           (screenProbeUpdatePipeline && screenParamsBuffer && screenProbeBuffers[0] && screenProbeBuffers[1]);
+           (screenProbeUpdatePipeline && screenProbeFilterPipeline && screenParamsBuffer &&
+            screenProbeBuffers[0] && screenProbeBuffers[1] && filteredScreenProbeBuffer);
   }
 
   void retire() { *this = {}; }
 
   // Allocates all GPU objects under maxBudgetBytes. On failure, leaves empty with refusal set.
   [[nodiscard]] bool prepare(rhi::Device& device, const RenderPipelineShaderSet& shaders, rhi::Extent2D extent,
-                             const WorldProbeGridConfig& cfg, bool withAo, std::uint64_t maxBudgetBytes,
-                             bool enableScreenProbe = false);
+                             const WorldProbeGridConfig& cfg, unsigned lighting, bool withAo,
+                             std::uint64_t maxBudgetBytes, bool enableScreenProbe = false, bool isolated = false);
 
   // Cornell analytical path upload (Wave 2/3).
   [[nodiscard]] bool uploadInitialState(rhi::Device& device, std::span<const std::uint32_t> bomWords,
@@ -367,7 +382,8 @@ struct ProbeWorldGiResources {
                                                       float constantOverride = -1.0f,
                                                       float screenBlendScale = 1.0f) const noexcept;
 
-  [[nodiscard]] DeferredProbeWorldGiInput makeFrameInput(const WorldProbeComposePush& composePush) noexcept;
+  [[nodiscard]] DeferredProbeWorldGiInput makeFrameInput(
+      WorldProbeDebugMode debugMode = WorldProbeDebugMode::Final) noexcept;
 
   void advanceFrame() noexcept;
 };

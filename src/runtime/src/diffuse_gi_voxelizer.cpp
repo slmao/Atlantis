@@ -277,9 +277,14 @@ std::vector<RomaAxisGpu> generateBoxProjectedRomaAxes(std::uint32_t resolution, 
   return axes;
 }
 
+std::array<float, 3> computeDiffuseGiFocus(const std::array<float, 16>& m) noexcept {
+  const Vec3f fwd = normalize({-m[8], -m[9], -m[10]});
+  return {m[12] + 3.0f * fwd.x, m[13] + 0.5f, m[14] + 3.0f * fwd.z};
+}
+
 SceneSurfaceCacheUpload voxelizeStaticScene(std::span<const VoxelMeshInstance> instances,
                                             const WorldProbeGridConfig& inputCfg, std::uint64_t sceneGeneration,
-                                            bool allowDowngrade64) {
+                                            bool allowDowngrade, std::uint64_t uploadRevision) {
   ATL_PROFILE_SCOPE("DiffuseGiVoxelizeStatic");
   WorldProbeGridConfig cfg = inputCfg;
   cfg.useSurfaceCache = true;
@@ -306,22 +311,29 @@ SceneSurfaceCacheUpload voxelizeStaticScene(std::span<const VoxelMeshInstance> i
         inst.geometry->indices.size() < 3U) {
       continue;
     }
-    // Coarse transformed AABB reject before touching triangles.
-    Vec3f instMin{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
-                  std::numeric_limits<float>::max()};
-    Vec3f instMax{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(),
-                  std::numeric_limits<float>::lowest()};
-    for (int corner = 0; corner < 8; ++corner) {
-      const std::array<float, 3> p{(corner & 1) ? inst.geometry->localMax[0] : inst.geometry->localMin[0],
-                                   (corner & 2) ? inst.geometry->localMax[1] : inst.geometry->localMin[1],
-                                   (corner & 4) ? inst.geometry->localMax[2] : inst.geometry->localMin[2]};
-      const Vec3f wp = transformPoint(inst.worldMatrix, p);
-      instMin.x = std::min(instMin.x, wp.x);
-      instMin.y = std::min(instMin.y, wp.y);
-      instMin.z = std::min(instMin.z, wp.z);
-      instMax.x = std::max(instMax.x, wp.x);
-      instMax.y = std::max(instMax.y, wp.y);
-      instMax.z = std::max(instMax.z, wp.z);
+    // Coarse world AABB reject before touching triangles (reuses precomputed bounds when available).
+    Vec3f instMin{};
+    Vec3f instMax{};
+    if (inst.hasWorldBounds) {
+      instMin = {inst.worldMin[0], inst.worldMin[1], inst.worldMin[2]};
+      instMax = {inst.worldMax[0], inst.worldMax[1], inst.worldMax[2]};
+    } else {
+      instMin = {std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
+                 std::numeric_limits<float>::max()};
+      instMax = {std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(),
+                 std::numeric_limits<float>::lowest()};
+      for (int corner = 0; corner < 8; ++corner) {
+        const std::array<float, 3> p{(corner & 1) ? inst.geometry->localMax[0] : inst.geometry->localMin[0],
+                                     (corner & 2) ? inst.geometry->localMax[1] : inst.geometry->localMin[1],
+                                     (corner & 4) ? inst.geometry->localMax[2] : inst.geometry->localMin[2]};
+        const Vec3f wp = transformPoint(inst.worldMatrix, p);
+        instMin.x = std::min(instMin.x, wp.x);
+        instMin.y = std::min(instMin.y, wp.y);
+        instMin.z = std::min(instMin.z, wp.z);
+        instMax.x = std::max(instMax.x, wp.x);
+        instMax.y = std::max(instMax.y, wp.y);
+        instMax.z = std::max(instMax.z, wp.z);
+      }
     }
     if (instMax.x < volMin.x || instMin.x > volMax.x || instMax.y < volMin.y || instMin.y > volMax.y ||
         instMax.z < volMin.z || instMin.z > volMax.z) {
@@ -398,16 +410,18 @@ SceneSurfaceCacheUpload voxelizeStaticScene(std::span<const VoxelMeshInstance> i
   }
 
   if (accums.size() > cfg.maxSurfaceRecords) {
-    if (allowDowngrade64 && cfg.romaResolution > 64U) {
+    if (allowDowngrade && cfg.romaResolution > 64U) {
       WorldProbeGridConfig downgraded = cfg;
-      downgraded.romaResolution = 64U;
-      ATLANTIS_LOG_WARN("Diffuse GI voxelizer occupied={} exceeds maxSurfaceRecords={} at {}^3; downgrading to 64^3",
-                        accums.size(), cfg.maxSurfaceRecords, cfg.romaResolution);
-      return voxelizeStaticScene(instances, downgraded, sceneGeneration, false);
+      downgraded.romaResolution = (cfg.romaResolution == 128U) ? 96U : 64U;
+      ATLANTIS_LOG_WARN("Diffuse GI voxelizer occupied={} exceeds maxSurfaceRecords={} at {}^3; downgrading to {}^3",
+                        accums.size(), cfg.maxSurfaceRecords, cfg.romaResolution, downgraded.romaResolution);
+      return voxelizeStaticScene(instances, downgraded, sceneGeneration, downgraded.romaResolution > 64U,
+                                 uploadRevision);
     }
     SceneSurfaceCacheUpload refused{};
     refused.config = cfg;
     refused.sceneGeneration = sceneGeneration;
+    refused.uploadRevision = uploadRevision;
     refused.refusal = "probe-gi-surface-overflow";
     return refused;
   }
@@ -491,7 +505,54 @@ SceneSurfaceCacheUpload voxelizeStaticScene(std::span<const VoxelMeshInstance> i
   out.surfaceStatic = std::move(surfaceStatic);
   out.initialSlots = std::move(slots);
   out.sceneGeneration = sceneGeneration;
+  out.uploadRevision = uploadRevision;
   return out;
+}
+
+SceneSurfaceCacheUpload recenterVoxelScene(const StaticVoxelSceneCache& cache, const std::array<float, 3>& focus,
+                                           std::uint64_t sceneGeneration, std::uint64_t uploadRevision) {
+  WorldProbeGridConfig cfg = cache.baseConfig;
+  const float spacing = std::max(cfg.spacing, 1e-3f);
+  const auto snap = [spacing](float v) { return std::round(v / spacing) * spacing; };
+  cfg.volumeCenter = {snap(focus[0]), snap(focus[1]), snap(focus[2])};
+  cfg.gridOrigin = {
+      cfg.volumeCenter[0] - 0.5f * static_cast<float>(cfg.gridDims[0] - 1U) * cfg.spacing,
+      cfg.volumeCenter[1] - 0.5f * static_cast<float>(cfg.gridDims[1] - 1U) * cfg.spacing,
+      cfg.volumeCenter[2] - 0.5f * static_cast<float>(cfg.gridDims[2] - 1U) * cfg.spacing,
+  };
+  const auto he = cfg.effectiveHalfExtents();
+  const std::array<float, 3> volMin{cfg.volumeCenter[0] - he[0], cfg.volumeCenter[1] - he[1],
+                                    cfg.volumeCenter[2] - he[2]};
+  const std::array<float, 3> volMax{cfg.volumeCenter[0] + he[0], cfg.volumeCenter[1] + he[1],
+                                    cfg.volumeCenter[2] + he[2]};
+
+  std::vector<VoxelMeshInstance> active;
+  active.reserve(cache.instances.size());
+  for (const auto& inst : cache.instances) {
+    if (inst.worldMax[0] < volMin[0] || inst.worldMin[0] > volMax[0] ||
+        inst.worldMax[1] < volMin[1] || inst.worldMin[1] > volMax[1] ||
+        inst.worldMax[2] < volMin[2] || inst.worldMin[2] > volMax[2]) {
+      continue;
+    }
+    const auto git = cache.meshes.find(inst.meshAsset);
+    if (git == cache.meshes.end() || git->second.positions.empty()) continue;
+    active.push_back(VoxelMeshInstance{
+        .geometry = &git->second,
+        .worldMatrix = inst.worldMatrix,
+        .linearAlbedo = inst.linearAlbedo,
+        .linearEmissive = inst.linearEmissive,
+        .worldMin = inst.worldMin,
+        .worldMax = inst.worldMax,
+        .hasWorldBounds = true,
+        .pureMetal = inst.pureMetal,
+    });
+  }
+  auto result = voxelizeStaticScene(active, cfg, sceneGeneration, true, uploadRevision);
+  ATLANTIS_LOG_INFO("Diffuse GI volume scroll resolution={}^3 active_instances={}/{} records={} center=({:.2f},{:.2f},{:.2f}) refusal={}",
+                    result.config.romaResolution, active.size(), cache.instances.size(), result.surfaceStatic.size(),
+                    result.config.volumeCenter[0], result.config.volumeCenter[1], result.config.volumeCenter[2],
+                    result.refusal.empty() ? "none" : result.refusal);
+  return result;
 }
 
 SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
@@ -499,7 +560,8 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
     const std::unordered_map<atlantis::asset_system::AssetId, PickMeshGeometry>& geometries,
     const std::unordered_map<atlantis::asset_system::AssetId, MaterialAssetData>& materials,
     const std::unordered_map<atlantis::asset_system::AssetId, TextureAssetData>& textures,
-    std::uint64_t sceneGeneration, std::optional<WorldProbeGridConfig> explicitConfig) {
+    std::uint64_t sceneGeneration, std::optional<WorldProbeGridConfig> explicitConfig,
+    StaticVoxelSceneCache* outScrollCache, std::uint64_t uploadRevision) {
   std::unordered_map<atlantis::asset_system::AssetId, std::array<float, 3>> texColorCache;
   auto resolveTexColor = [&](atlantis::asset_system::AssetId texId) -> std::array<float, 3> {
     if (texId == 0) return {1.0f, 1.0f, 1.0f};
@@ -513,6 +575,8 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
   const auto renderables = collectRenderables(baked);
   std::vector<VoxelMeshInstance> instances;
   instances.reserve(renderables.size());
+  std::vector<StaticVoxelInstance> cachedInstances;
+  if (outScrollCache != nullptr) cachedInstances.reserve(renderables.size());
   Vec3f sceneMin{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
                  std::numeric_limits<float>::max()};
   Vec3f sceneMax{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(),
@@ -541,11 +605,21 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
         inst.linearEmissive = {m.emissiveFactor[0], m.emissiveFactor[1], m.emissiveFactor[2]};
       }
     }
+    Vec3f iMin{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
+               std::numeric_limits<float>::max()};
+    Vec3f iMax{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(),
+               std::numeric_limits<float>::lowest()};
     for (int corner = 0; corner < 8; ++corner) {
       const std::array<float, 3> p{(corner & 1) ? git->second.localMax[0] : git->second.localMin[0],
                                    (corner & 2) ? git->second.localMax[1] : git->second.localMin[1],
                                    (corner & 4) ? git->second.localMax[2] : git->second.localMin[2]};
       const Vec3f wp = transformPoint(item.worldMatrix, p);
+      iMin.x = std::min(iMin.x, wp.x);
+      iMin.y = std::min(iMin.y, wp.y);
+      iMin.z = std::min(iMin.z, wp.z);
+      iMax.x = std::max(iMax.x, wp.x);
+      iMax.y = std::max(iMax.y, wp.y);
+      iMax.z = std::max(iMax.z, wp.z);
       sceneMin.x = std::min(sceneMin.x, wp.x);
       sceneMin.y = std::min(sceneMin.y, wp.y);
       sceneMin.z = std::min(sceneMin.z, wp.z);
@@ -554,14 +628,30 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
       sceneMax.z = std::max(sceneMax.z, wp.z);
       hasBounds = true;
     }
+    inst.worldMin = {iMin.x, iMin.y, iMin.z};
+    inst.worldMax = {iMax.x, iMax.y, iMax.z};
+    inst.hasWorldBounds = true;
+    if (outScrollCache != nullptr) {
+      cachedInstances.push_back(StaticVoxelInstance{
+          .meshAsset = item.renderable.meshAsset,
+          .worldMatrix = inst.worldMatrix,
+          .worldMin = inst.worldMin,
+          .worldMax = inst.worldMax,
+          .linearAlbedo = inst.linearAlbedo,
+          .linearEmissive = inst.linearEmissive,
+          .pureMetal = inst.pureMetal,
+      });
+    }
     instances.push_back(inst);
   }
 
-  WorldProbeGridConfig cfg = explicitConfig.value_or(WorldProbeGridConfig::bistroLocal96());
+  WorldProbeGridConfig cfg = explicitConfig.value_or(WorldProbeGridConfig::bistroLocal128());
+  bool scrollable = false;
   if (!explicitConfig.has_value()) {
-    const Vec3f span = hasBounds ? (sceneMax - sceneMin) : Vec3f{12.0f, 6.0f, 12.0f};
+    const Vec3f span = hasBounds ? (sceneMax - sceneMin) : Vec3f{16.0f, 8.0f, 16.0f};
     if (hasBounds && span.x <= 12.0f && span.y <= 8.0f && span.z <= 12.0f) {
-      // Small scene: tightly clamp local box around scene bounds.
+      // Small scene: tightly clamp local box around scene bounds (no scrolling needed).
+      cfg = WorldProbeGridConfig::bistroLocal96();
       const Vec3f c = (sceneMin + sceneMax) * 0.5f;
       const Vec3f he{std::max(0.5f * span.x + 0.5f, 2.0f), std::max(0.5f * span.y + 0.5f, 2.0f),
                      std::max(0.5f * span.z + 0.5f, 2.0f)};
@@ -573,28 +663,34 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
       cfg.gridOrigin = {c.x - 5.5f * cfg.spacing, c.y - 5.5f * cfg.spacing, c.z - 5.5f * cfg.spacing};
       cfg.dMax = 2.0f * cfg.spacing;
     } else {
-      // Large scene (e.g. Bistro): center 12x6x12m local 96^3 box on initial active camera look region.
-      Vec3f focus{0.0f, 2.0f, 0.0f};
+      // Large scene (e.g. Bistro): 16x8x16m 128^3 scrollable volume snapped to exact WorldProbe spacing.
+      scrollable = true;
+      std::array<float, 3> focus{0.0f, 2.0f, 0.0f};
       if (const auto cam = collectActiveCamera(baked); cam.has_value()) {
-        const auto& m = cam->worldMatrix;
-        const Vec3f eye{m[12], m[13], m[14]};
-        const Vec3f fwd = normalize({-m[8], -m[9], -m[10]});
-        focus = {eye.x + 3.0f * fwd.x, eye.y + 0.5f, eye.z + 3.0f * fwd.z};
+        focus = computeDiffuseGiFocus(cam->worldMatrix);
       }
-      const auto snap = [](float v) { return std::round(v * 4.0f) * 0.25f; };
-      cfg.volumeCenter = {snap(focus.x), snap(focus.y), snap(focus.z)};
+      const float spacing = std::max(cfg.spacing, 1e-3f);
+      const auto snap = [spacing](float v) { return std::round(v / spacing) * spacing; };
+      cfg.volumeCenter = {snap(focus[0]), snap(focus[1]), snap(focus[2])};
       cfg.gridOrigin = {cfg.volumeCenter[0] - 0.5f * static_cast<float>(cfg.gridDims[0] - 1U) * cfg.spacing,
                         cfg.volumeCenter[1] - 0.5f * static_cast<float>(cfg.gridDims[1] - 1U) * cfg.spacing,
                         cfg.volumeCenter[2] - 0.5f * static_cast<float>(cfg.gridDims[2] - 1U) * cfg.spacing};
     }
   }
 
-  auto result = voxelizeStaticScene(instances, cfg, sceneGeneration, true);
-  ATLANTIS_LOG_INFO("Diffuse GI static voxelization resolution={}^3 records={} active_volume=({:.2f},{:.2f},{:.2f}) half=({:.2f},{:.2f},{:.2f}) refusal={}",
+  if (outScrollCache != nullptr) {
+    outScrollCache->scrollable = scrollable;
+    outScrollCache->baseConfig = cfg;
+    outScrollCache->instances = scrollable ? std::move(cachedInstances) : std::vector<StaticVoxelInstance>{};
+  }
+
+  auto result = voxelizeStaticScene(instances, cfg, sceneGeneration, true, uploadRevision);
+  ATLANTIS_LOG_INFO("Diffuse GI static voxelization resolution={}^3 records={} active_volume=({:.2f},{:.2f},{:.2f}) half=({:.2f},{:.2f},{:.2f}) scrollable={} refusal={}",
                     result.config.romaResolution, result.surfaceStatic.size(), result.config.volumeCenter[0],
                     result.config.volumeCenter[1], result.config.volumeCenter[2],
                     result.config.effectiveHalfExtents()[0], result.config.effectiveHalfExtents()[1],
-                    result.config.effectiveHalfExtents()[2], result.refusal.empty() ? "none" : result.refusal);
+                    result.config.effectiveHalfExtents()[2], scrollable ? "on" : "off",
+                    result.refusal.empty() ? "none" : result.refusal);
   return result;
 }
 

@@ -2076,6 +2076,197 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   };
 
 #ifdef ATLANTIS_DEFERRED_FRAME
+  if (renderPathRequest_ == RenderPath::Deferred && diffuseGiMode_ != DiffuseGiMode::Legacy) {
+    // Spec 0269 / ADR 0306 D4: reuse liveView_'s Deferred + Probe GI resources directly (0 B duplicate G-buffer).
+    if (device_->waitIdle().isErr()) {
+      lifecycle_.markFailed();
+      return ResultT::Err(connection::ControlError::CaptureFailed);
+    }
+    maybeScrollDiffuseGiVolume(activeCamera->worldMatrix);
+    const bool hasSkinnedAnimators = animationHost_.hasSkinnedAnimators();
+    atlantis::rhi::Buffer* skinJointPaletteBuffer = animationHost_.prepareGpuPalette(*device_);
+    if (skinJointPaletteBuffer == nullptr && hasSkinnedAnimators) {
+      return ResultT::Err(connection::ControlError::CaptureFailed);
+    }
+    auto drawItems = assembleCaptureDrawItems(collectActiveSceneRenderables());
+    const bool hasDirectionalLight = lighting.value().directionalLightCount > 0;
+    std::uint64_t cameraIdentity = 0;
+    if (activeCameraEntity_) {
+      cameraIdentity = 14695981039346656037ULL;
+      cameraIdentity = (cameraIdentity ^ activeCameraEntity_->index()) * 1099511628211ULL;
+      cameraIdentity = (cameraIdentity ^ activeCameraEntity_->generation()) * 1099511628211ULL;
+      if (cameraIdentity == 0) cameraIdentity = 1;
+    }
+    const auto camWorldPos = extractCameraWorldPosition(activeCamera->worldMatrix);
+    std::optional<renderer::PlanarSurface> planarSurface;
+    if (planarReceiver_) planarSurface = toRendererPlanarSurface(planarReceiver_->surface);
+    const renderer::LiveViewPrepareInput prepInput{
+        .extent = extent,
+        .targetFormat = *lastSeenFormat_,
+        .renderPathRequest = RenderPath::Deferred,
+        .camera = toRendererCameraState(camera.value(), activeCamera->worldMatrix, camWorldPos),
+        .effects = toRendererEffects(activeCamera->camera, lookLutTexture_.get(), blackSkyBackground_, diffuseGiMode_),
+        .hasEnvironment = environmentLightingResources_.has_value(),
+        .hasDirectionalLight = hasDirectionalLight,
+        .localShadowLight = toRendererLocalShadowLight(lighting.value()),
+        .planarSurface = planarSurface ? &*planarSurface : nullptr,
+        .drawItems = drawItems,
+        .sceneGeneration = sceneGeneration_,
+        .cameraIdentity = cameraIdentity,
+        .enableDeferredPath = true,
+        .allowPlanar = true,
+        .diffuseGiSurfaceCache = (diffuseGiSurfaceCache_ && !diffuseGiSurfaceCache_->bomWords.empty())
+                                     ? &*diffuseGiSurfaceCache_
+                                     : nullptr,
+    };
+    const renderer::PreparedLiveView prepared = renderPipeline_->prepareLiveView(liveView_, prepInput);
+    if (prepared.fatalMaterialRestoreFailure || prepared.shadowGradeFailed) {
+      if (prepared.fatalMaterialRestoreFailure) lifecycle_.markFailed();
+      return ResultT::Err(connection::ControlError::CaptureFailed);
+    }
+    if (!prepared.localShadowActive) lighting.value().localShadowPointSlot = 0;
+
+    std::unique_ptr<rhi::ShadowMap> cascadeShadowAtlas;
+    std::uint32_t cascadeTileSize = 0;
+    renderer::MaskShadowCasterCache captureMaskCasters;
+    std::vector<rhi::Pipeline*> captureMaskPipelines;
+    std::optional<renderer::DirectionalShadowCascadeInput> directionalCascades;
+    DirectionalShadowCascadeData cascadeData{};
+    if (hasDirectionalLight && shadowCascadeDistance > 0.0f) {
+      auto [atlas, tileSize] = renderPipeline_->createDirectionalCascadeAtlas("deferred-gi-capture-cascade");
+      cascadeShadowAtlas = std::move(atlas);
+      cascadeTileSize = tileSize;
+      if (cascadeShadowAtlas && cascadeTileSize > 0 &&
+          renderPipeline_->prepareDirectionalCascadePipelines(captureMaskCasters, drawItems, captureMaskPipelines)) {
+        const auto& gpuDir = lighting.value().directionalLights[0].direction;
+        cascadeData = computeDirectionalShadowCascades(
+            camera.value(), Vec3{gpuDir[0], gpuDir[1], gpuDir[2]}, shadowCascadeDistance, cascadeTileSize);
+        lighting.value().directionalShadowCascadeCount = kDirectionalShadowCascadeCount;
+        directionalCascades.emplace(renderer::DirectionalShadowCascadeInput{
+            .atlas = *cascadeShadowAtlas,
+            .opaquePipeline = *renderPipeline_->localShadowCaster(),
+            .cascadeViewProjections = {cascadeData.viewProjection[0], cascadeData.viewProjection[1],
+                                       cascadeData.viewProjection[2], cascadeData.viewProjection[3]},
+            .tileSize = cascadeTileSize,
+            .maskPipelinesByDrawItem = captureMaskPipelines,
+        });
+      } else {
+        lighting.value().directionalShadowCascadeCount = 0;
+      }
+    }
+
+    auto* cameraData = static_cast<float*>(cameraBuffer_->mappedData());
+    std::memcpy(cameraData + 0, prepared.beautyCamera.view.data(), sizeof(float) * 16);
+    std::memcpy(cameraData + 16, prepared.beautyCamera.projection.data(), sizeof(float) * 16);
+    *reinterpret_cast<FrameLightingData*>(cameraData + 32) = lighting.value();
+    *reinterpret_cast<CameraWorldPositionData*>(cameraData + kCameraUniformWorldPositionOffsetBytes / sizeof(float)) =
+        camWorldPos;
+    std::memcpy(cameraData + kCameraUniformShadowCascadeOffsetBytes / sizeof(float), &cascadeData, sizeof(cascadeData));
+    Mat4 lightSpaceView = identityMatrix();
+    Mat4 lightSpaceProjection = identityMatrix();
+    if (hasDirectionalLight) {
+      const auto& gpuDir = lighting.value().directionalLights[0].direction;
+      const CameraMatrices ls =
+          computeShadowLightSpaceMatrices(Vec3{gpuDir[0], gpuDir[1], gpuDir[2]}, shadowDepthOffset, shadowWidth);
+      lightSpaceView = ls.view;
+      lightSpaceProjection = ls.projection;
+    }
+    float* lsTail = cameraData + kCameraUniformLightSpaceOffsetBytes / sizeof(float);
+    std::memcpy(lsTail, lightSpaceView.data(), sizeof(float) * 16);
+    std::memcpy(lsTail + 16, lightSpaceProjection.data(), sizeof(float) * 16);
+    auto* shadowLs = static_cast<float*>(renderPipeline_->shadowLightSpaceBuffer().mappedData());
+    std::memcpy(shadowLs, lightSpaceView.data(), sizeof(float) * 16);
+    std::memcpy(shadowLs + 16, lightSpaceProjection.data(), sizeof(float) * 16);
+    *reinterpret_cast<FogData*>(cameraData + kCameraUniformFogOffsetBytes / sizeof(float)) =
+        extractFogData(activeCamera->camera.fog);
+    const ClusterLightData clusterLight = buildClusterLightData(lighting.value(), camera.value());
+    std::memcpy(cameraData + kCameraUniformClusterOffsetBytes / sizeof(float), &clusterLight, sizeof(clusterLight));
+
+    std::optional<atlantis::renderer::EnvironmentLighting> envView;
+    if (environmentLightingResources_.has_value()) envView.emplace(environmentLightingResources_->borrowedView());
+    auto offscreen = device_->createOffscreenTarget(
+        {.extent = extent, .format = *lastSeenFormat_, .debugName = ATL_DEBUG_NAME("capture_gi_target")});
+    auto readback = device_->createBuffer({.purpose = atlantis::rhi::BufferPurpose::Readback,
+                                           .sizeBytes = static_cast<std::size_t>(extent.width) * extent.height * 4,
+                                           .debugName = ATL_DEBUG_NAME("capture_gi_readback")});
+    auto commandList = device_->createCommandList();
+    if (offscreen.isErr() || readback.isErr() || commandList.isErr()) {
+      return ResultT::Err(connection::ControlError::CaptureFailed);
+    }
+    auto acquired = offscreen.value()->acquireTarget();
+    if (acquired.isErr()) return ResultT::Err(connection::ControlError::CaptureFailed);
+    std::unique_ptr<atlantis::rhi::RenderTarget> target = std::move(acquired.value());
+
+    const std::optional<atlantis::renderer::ViewportOverlayDrawList> overlayList =
+        overlay.has_value() ? viewportOverlayDrawList(*overlay, *lastSeenFormat_) : std::nullopt;
+    const bool drawUi = uiRenderHost_.hasBatches() && uiRenderHost_.prepareForFormat(*device_, *lastSeenFormat_);
+    const bool drawHud = hudHost_.hasCommands() && hudHost_.prepareForFormat(*device_, *lastSeenFormat_);
+    const auto sceneEnd = renderPipeline_->recordLiveView(
+        liveView_, prepared, *commandList.value(), *target,
+        renderer::LiveViewRecordBindings{
+            .cameraUniformBuffer = *cameraBuffer_,
+            .outputTransformPipeline = *outputTransformPipeline,
+            .drawItems = drawItems,
+            .shadowCasterDrawItems = hasDirectionalLight ? std::span<const DrawItem>(drawItems) : std::span<const DrawItem>(),
+            .environmentLighting = envView ? &*envView : nullptr,
+            .finalColorState = (overlayList || drawUi || drawHud) ? ResourceState::ColorAttachmentOutput
+                                                                  : ResourceState::TransferSource,
+            .exposureCompensationEv = activeCamera->camera.exposureCompensationEv,
+            .blackSkyBackground = blackSkyBackground_,
+            .shadowFrustumClip = hasDirectionalLight
+                                     ? std::optional(renderer::cameraViewProjection(lightSpaceView, lightSpaceProjection))
+                                     : std::nullopt,
+            .directionalCascades = directionalCascades ? &*directionalCascades : nullptr,
+            .skinJointPaletteBuffer = skinJointPaletteBuffer,
+        });
+    if (overlayList) {
+      static_cast<void>(drawViewportOverlayInto(
+          *commandList.value(), *target, sceneEnd,
+          (drawUi || drawHud) ? ResourceState::ColorAttachmentOutput : ResourceState::TransferSource,
+          camera.value(), *overlayList, liveView_.depthTexture.get()));
+    }
+    if (drawUi) {
+      uiRenderHost_.drawInto(renderPipeline_->renderer(), *device_, *commandList.value(), *target,
+                             ResourceState::ColorAttachmentOutput,
+                             drawHud ? ResourceState::ColorAttachmentOutput : ResourceState::TransferSource);
+    }
+    if (drawHud) {
+      hudHost_.drawInto(renderPipeline_->renderer(), *device_, *commandList.value(), *target,
+                        ResourceState::ColorAttachmentOutput, ResourceState::TransferSource);
+    }
+
+    atlantis::render_graph::RenderGraphBuilder copyBuilder;
+    const auto copyRes = copyBuilder.declareResource("capture-gi-color");
+    const auto copyPass = copyBuilder.declarePass("capture-gi-copy");
+    copyBuilder.writes(copyPass, copyRes, ResourceState::TransferSource);
+    atlantis::rhi::Buffer& rb = *readback.value();
+    copyBuilder.setExecute(copyPass, [&target, &rb](atlantis::rhi::CommandList& cmd) {
+      cmd.copyRenderTargetToBuffer(*target, rb);
+    });
+    auto compiled = copyBuilder.compile();
+    if (compiled.isErr()) return ResultT::Err(connection::ControlError::CaptureFailed);
+    atlantis::render_graph::execute(compiled.value(),
+                                    {{.resource = compiled.value().resourceAt(0),
+                                      .target = target.get(),
+                                      .incomingState = ResourceState::TransferSource,
+                                      .finalState = std::nullopt}},
+                                    *commandList.value());
+    auto submitted = device_->submit(std::move(commandList.value()), *target);
+    const bool ok = submitted.isOk() && device_->waitIdle().isOk();
+    renderPipeline_->commitLiveView(liveView_, prepared, ok);
+    target.reset();
+    if (!ok) return ResultT::Err(connection::ControlError::CaptureFailed);
+
+    const auto* pixels = static_cast<const std::uint8_t*>(rb.mappedData());
+    const bool bgra = *lastSeenFormat_ == atlantis::rhi::Format::Bgra8Unorm ||
+                      *lastSeenFormat_ == atlantis::rhi::Format::Bgra8Srgb;
+    if (!detail::writePng(path, extent.width, extent.height,
+                          std::span<const std::uint8_t>(pixels, static_cast<std::size_t>(extent.width) * extent.height * 4),
+                          bgra)) {
+      return ResultT::Err(connection::ControlError::CaptureFailed);
+    }
+    return ResultT::Ok(connection::CapturedImage{path, extent.width, extent.height});
+  }
   if (renderPathRequest_ == RenderPath::Deferred) {
     if (device_->waitIdle().isErr()) {
       lifecycle_.markFailed();

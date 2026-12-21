@@ -1065,6 +1065,8 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   textureDataMap_ = std::move(outcome.textureDataMap);
   pickGeometry_ = std::move(outcome.pickGeometry);  // Plan 0062 P5
   diffuseGiSurfaceCache_ = std::move(outcome.diffuseGiSurfaceCache);
+  diffuseGiVoxelCache_ = std::move(outcome.diffuseGiVoxelCache);
+  diffuseGiUploadRevision_ = 1U;
   pickGeometryRetained_ = config.retainPickGeometry;
   preferredPresentMode_ = config.presentMode;
   lastRenderStats_.activePresentMode = preferredPresentMode_;
@@ -1452,11 +1454,25 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
   if (newSceneGuid) sceneGuid_ = *newSceneGuid;
   ++sceneGeneration_;
   if (diffuseGiMode_ != DiffuseGiMode::Legacy && scene_) {
+    StaticVoxelSceneCache scrollCache{};
     diffuseGiSurfaceCache_.emplace(detail::buildSceneSurfaceCacheUpload(
-        *scene_, pickGeometry_, materialDataMap_, textureDataMap_, sceneGeneration_ + 1U));
-    if (!pickGeometryRetained_) pickGeometry_.clear();
+        *scene_, pickGeometry_, materialDataMap_, textureDataMap_, sceneGeneration_ + 1U, std::nullopt, &scrollCache,
+        ++diffuseGiUploadRevision_));
+    if (scrollCache.scrollable) {
+      if (pickGeometryRetained_) {
+        scrollCache.meshes = pickGeometry_;
+      } else {
+        scrollCache.meshes = std::move(pickGeometry_);
+        pickGeometry_.clear();
+      }
+      diffuseGiVoxelCache_.emplace(std::move(scrollCache));
+    } else {
+      diffuseGiVoxelCache_.reset();
+      if (!pickGeometryRetained_) pickGeometry_.clear();
+    }
   } else {
     diffuseGiSurfaceCache_.reset();
+    diffuseGiVoxelCache_.reset();
   }
   if (applyId) {
     reloadResult_.emplace(*applyId, Result<std::uint64_t, connection::authoring::ReloadError>::Ok(sceneGeneration_));
@@ -1474,6 +1490,26 @@ bool RuntimeApplication::isPlanarReceiver(const RenderableExtractionInput& input
   return planarReceiver_ && input.entity == planarReceiver_->entity &&
       input.renderable.meshAsset == planarReceiver_->mesh &&
       input.renderable.materialAsset == planarReceiver_->material;
+}
+
+void RuntimeApplication::maybeScrollDiffuseGiVolume(const std::array<float, 16>& cameraWorldMatrix) {
+  if (diffuseGiMode_ == DiffuseGiMode::Legacy || !diffuseGiVoxelCache_ || !diffuseGiVoxelCache_->scrollable ||
+      !diffuseGiSurfaceCache_) {
+    return;
+  }
+  const auto focus = detail::computeDiffuseGiFocus(cameraWorldMatrix);
+  const auto& cur = diffuseGiSurfaceCache_->config.volumeCenter;
+  const float threshold = 3.0f * std::max(diffuseGiVoxelCache_->baseConfig.spacing, 0.25f);
+  const float dx = focus[0] - cur[0];
+  const float dy = focus[1] - cur[1];
+  const float dz = focus[2] - cur[2];
+  if (dx * dx + dy * dy + dz * dz < threshold * threshold) return;
+
+  auto scrolled = detail::recenterVoxelScene(*diffuseGiVoxelCache_, focus, sceneGeneration_ + 1U,
+                                             ++diffuseGiUploadRevision_);
+  if (scrolled.refusal.empty() && !scrolled.bomWords.empty()) {
+    diffuseGiSurfaceCache_.emplace(std::move(scrolled));
+  }
 }
 
 renderer::ViewCameraState RuntimeApplication::toRendererCameraState(
@@ -2307,6 +2343,7 @@ void RuntimeApplication::runFrame() {
     cameraIdentity = (cameraIdentity ^ activeCameraEntity_->generation()) * 1099511628211ULL;
     if (cameraIdentity == 0) cameraIdentity = 1;
   }
+  maybeScrollDiffuseGiVolume(cameraWorldMatrix);
   renderer::LiveViewPrepareInput prepareInput{
       .extent = currentExtent,
       .targetFormat = currentFormat,

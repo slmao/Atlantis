@@ -164,17 +164,38 @@ std::vector<RomaAxisGpu> buildBoxProjectedAxes(std::uint32_t n, std::array<float
   return axes;
 }
 
+std::uint32_t packRgb9e5Cpu(std::array<float, 3> rgb) noexcept {
+  const float r = std::clamp(std::max(rgb[0], 0.0f), 0.0f, 65408.0f);
+  const float g = std::clamp(std::max(rgb[1], 0.0f), 0.0f, 65408.0f);
+  const float b = std::clamp(std::max(rgb[2], 0.0f), 0.0f, 65408.0f);
+  const float maxC = std::max({r, g, b});
+  if (maxC <= 1e-7f) return 0U;
+  int expShared = std::clamp(std::max(-16, static_cast<int>(std::floor(std::log2(maxC)))) + 16, 0, 31);
+  float denom = std::exp2(static_cast<float>(expShared - 24));
+  if (static_cast<int>(std::floor(maxC / denom + 0.5f)) == 512 && expShared < 31) {
+    ++expShared;
+    denom *= 2.0f;
+  }
+  const std::uint32_t rm = std::min<std::uint32_t>(static_cast<std::uint32_t>(std::floor(r / denom + 0.5f)), 511U);
+  const std::uint32_t gm = std::min<std::uint32_t>(static_cast<std::uint32_t>(std::floor(g / denom + 0.5f)), 511U);
+  const std::uint32_t bm = std::min<std::uint32_t>(static_cast<std::uint32_t>(std::floor(b / denom + 0.5f)), 511U);
+  return rm | (gm << 9U) | (bm << 18U) | (static_cast<std::uint32_t>(expShared) << 27U);
+}
+
 struct RoomBox {
   std::array<float, 3> bmin;
   std::array<float, 3> bmax;
   std::array<float, 3> normal;
   std::array<float, 3> albedo;
+  std::array<float, 3> emissive{0.0f, 0.0f, 0.0f};
 };
 
-SceneSurfaceCacheUpload buildRoomSurfaceCache(const WorldProbeGridConfig& cfg, std::span<const RoomBox> slabs) {
+SceneSurfaceCacheUpload buildRoomSurfaceCache(const WorldProbeGridConfig& cfg, std::span<const RoomBox> slabs,
+                                              std::uint64_t sceneGen = 1U, std::uint64_t uploadRev = 1U) {
   SceneSurfaceCacheUpload up{};
   up.config = cfg;
-  up.sceneGeneration = 1U;
+  up.sceneGeneration = sceneGen;
+  up.uploadRevision = uploadRev;
   const std::uint32_t n = cfg.romaResolution;
   const std::uint32_t wpc = cfg.wordsPerColumn();
   const auto he = cfg.effectiveHalfExtents();
@@ -216,7 +237,7 @@ SceneSurfaceCacheUpload buildRoomSurfaceCache(const WorldProbeGridConfig& cfg, s
         up.surfaceStatic.push_back(SurfaceVoxelStaticGpu{
             .octNormal = packOctNormal16(s.normal),
             .albedoAndFlags = packRgb8Flags(s.albedo, 0U),
-            .emissiveRgb9e5 = 0U,
+            .emissiveRgb9e5 = packRgb9e5Cpu(s.emissive),
             .packedVoxelCoord = (x & 0xFFU) | ((y & 0xFFU) << 8U) | ((z & 0xFFU) << 16U),
         });
         ++running;
@@ -476,11 +497,11 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
   REQUIRE(deviceRes.isOk());
   Device& gpu = *deviceRes.value();
 
-  // 1. 1080p 96^3 non-cubic ProbeHybrid budget guard & overflow refusal.
+  // 1. 1080p 96^3 & 128^3 non-cubic ProbeHybrid budget guards (Option B: < 14 MiB @ 128^3) & overflow refusal.
   {
     const auto cfg96 = WorldProbeGridConfig::bistroLocal96();
     ProbeWorldGiResources gi;
-    REQUIRE(gi.prepare(gpu, shaders, {1920, 1080}, cfg96, false, kDeferredGiBudget, true));
+    REQUIRE(gi.prepare(gpu, shaders, {1920, 1080}, cfg96, 0U, false, kDeferredGiBudget, true));
     CHECK(gi.ready());
     CHECK(gi.bytes <= kDeferredGiBudget);
 
@@ -490,8 +511,16 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
     CHECK_FALSE(gi.uploadSceneSurfaceCache(gpu, overflow));
     gi.retire();
 
+    const auto cfg128 = WorldProbeGridConfig::bistroLocal128();
+    ProbeWorldGiResources gi128;
+    REQUIRE(gi128.prepare(gpu, shaders, {1920, 1080}, cfg128, 1U, true, kDeferredGiBudget, true));
+    CHECK(gi128.ready());
+    CHECK(gi128.bytes < 14ULL * 1024ULL * 1024ULL);
+    CHECK(gi128.bytes <= kDeferredGiBudget);
+    gi128.retire();
+
     ProbeWorldGiResources tight;
-    CHECK_FALSE(tight.prepare(gpu, shaders, {1920, 1080}, cfg96, false, 4ULL * 1024ULL * 1024ULL, true));
+    CHECK_FALSE(tight.prepare(gpu, shaders, {1920, 1080}, cfg128, 0U, false, 4ULL * 1024ULL * 1024ULL, true));
     CHECK(tight.refusal == "probe-world-budget");
     CHECK_FALSE(tight.ready());
   }
@@ -588,8 +617,10 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
   pipeline.ensureLiveAttachments(view, kExt, false, RenderPath::Deferred, true);
   bool materialsAdded = true;
 
-  auto renderFrames = [&](int count, const LightSetup& lights, bool useEnv, bool castBlocker, float temporalBlend,
-                          std::uint32_t traceMode, std::uint32_t staggeredStride, float beta) {
+  auto renderFramesWith = [&](const SceneSurfaceCacheUpload& activeUpload, std::uint64_t sceneGen, int count,
+                              const LightSetup& lights, bool useEnv, bool castBlocker, float temporalBlend,
+                              std::uint32_t traceMode, std::uint32_t staggeredStride, float beta,
+                              WorldProbeDebugMode debugMode = WorldProbeDebugMode::GiOnly) {
     writeCameraAndLights(*camBuf.value(), pipeline.shadowLightSpaceBuffer(), cam, aspect, lights);
     for (int f = 0; f < count; ++f) {
       ViewEffectsSettings fx{};
@@ -605,9 +636,9 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
                                                      .hasDirectionalLight = lights.dirEnabled,
                                                      .drawItems = sceneDraws,
                                                      .materialsAddedThisFrame = materialsAdded,
-                                                     .sceneGeneration = 1,
+                                                     .sceneGeneration = sceneGen,
                                                      .cameraIdentity = 1,
-                                                     .diffuseGiSurfaceCache = &upload,
+                                                     .diffuseGiSurfaceCache = &activeUpload,
                                                  });
       materialsAdded = false;
       REQUIRE((prep.deferredActive && prep.deferredHasProbeWorldGi));
@@ -619,8 +650,7 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
       pw.writeParams(pw.makeSceneParams(useEnv, f == 0 ? 0.0f : temporalBlend, -1.0f));
       pw.writeScreenParams(pw.makeScreenParams(viewM, projM, camState.worldPosition, f > 0, 8U,
                                                f == 0 ? 0.0f : 0.70f, -1.0f, 1.0f));
-      prep.probeWorldComposePush.debugMode = static_cast<std::uint32_t>(WorldProbeDebugMode::GiOnly);
-      prep.probeWorldComposePush.blackEnvironment = useEnv ? 0U : 1U;
+      prep.probeWorldDebugMode = debugMode;
 
       auto target = offscreen.value()->acquireTarget();
       auto cmd = gpu.createCommandList();
@@ -639,7 +669,12 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
       REQUIRE((gpu.submit(std::move(cmd.value()), *target.value()).isOk() && gpu.waitIdle().isOk()));
       pipeline.commitLiveView(view, prep, true);
     }
-    return readbackLinearHdr(gpu, *rbPipe.value(), *view.deferredLive.probeWorld.composition, *matSampler.value(), kExt);
+    return readbackLinearHdr(gpu, *rbPipe.value(), *view.hdrColorTarget, *matSampler.value(), kExt);
+  };
+  auto renderFrames = [&](int count, const LightSetup& lights, bool useEnv, bool castBlocker, float temporalBlend,
+                          std::uint32_t traceMode, std::uint32_t staggeredStride, float beta) {
+    return renderFramesWith(upload, 1U, count, lights, useEnv, castBlocker, temporalBlend, traceMode, staggeredStride,
+                            beta);
   };
 
   auto whiteCrop = [&](const std::vector<std::array<float, 4>>& img) {
@@ -703,6 +738,58 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
   CHECK(staggered.nonFinite == 0U);
   CHECK(staggered.r > 1.35 * staggered.g);
   CHECK(std::abs(staggered.lum - romaStats.lum) / std::max(romaStats.lum, 1e-4) < 0.15);
+
+  // Sub-check F (Spec 0269 R2): isolated bright emissive bulb firefly suppression & spatial smoothing.
+  {
+    const std::array<RoomBox, 4> hotLampSlabs{{
+        roomSlabs[0],
+        roomSlabs[1],
+        roomSlabs[2],
+        {.bmin = {-0.20f, -1.20f, -2.30f},
+         .bmax = {0.20f, -0.80f, -1.90f},
+         .normal = {0, 0, 1},
+         .albedo = {0.0f, 0.0f, 0.0f},
+         .emissive = {48.0f, 18.0f, 2.0f}},
+    }};
+    const auto hotUpload = buildRoomSurfaceCache(cfg, hotLampSlabs, 1U, 2U);
+    const auto screenOnlyImg = renderFramesWith(hotUpload, 1U, 4, noLight, false, false, 0.0f, 0U, 1U, 0.0f,
+                                                WorldProbeDebugMode::ScreenOnlyGi);
+    const auto lampStats = whiteCrop(screenOnlyImg);
+    CHECK(lampStats.nonFinite == 0U);
+    CHECK(lampStats.r > 0.005);
+    CHECK(lampStats.r > 1.5 * lampStats.b);
+    double maxWallLum = 0.0;
+    for (std::uint32_t y = 48; y < 108; ++y) {
+      for (std::uint32_t x = 56; x < 120; ++x) {
+        const auto& p = screenOnlyImg[std::size_t(y) * kExt.width + x];
+        maxWallLum = std::max(maxWallLum, 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]);
+      }
+    }
+    // Unsuppressed 48.0 emissive hit on 1 of 8 rays would spike > 10.0; two-stage filter keeps wall clean (< 2.5).
+    CHECK(maxWallLum < 2.5);
+  }
+
+  // Sub-check G (Spec 0269 R3): mid-run 128^3 scrolling volume re-center (uploadRevision bump without teardown).
+  {
+    WorldProbeGridConfig cfg128 = WorldProbeGridConfig::bistroLocal128();
+    const auto up128A = buildRoomSurfaceCache(cfg128, roomSlabs, 1U, 10U);
+    const auto statsA = whiteCrop(renderFramesWith(up128A, 1U, 2, ptLight, false, false, 0.0f, 0U, 1U, 0.0f));
+    CHECK(statsA.nonFinite == 0U);
+    CHECK(view.deferredLive.probeWorld.uploadedRevision == 10U);
+    CHECK(statsA.r > 1.35 * statsA.g);
+
+    // Shift local volume center by +4.0 m on X (exact 4 * spacing), swap left wall albedo to bright green.
+    cfg128.volumeCenter = {4.0f, 0.0f, 0.0f};
+    cfg128.gridOrigin = {-3.5f, -3.5f, -7.5f};
+    std::array<RoomBox, 3> greenSlabs = roomSlabs;
+    greenSlabs[2].albedo = {0.04f, 0.90f, 0.04f};
+    const auto up128B = buildRoomSurfaceCache(cfg128, greenSlabs, 1U, 11U);
+    const auto statsB = whiteCrop(renderFramesWith(up128B, 1U, 2, ptLight, false, false, 0.0f, 0U, 1U, 0.0f));
+    CHECK(statsB.nonFinite == 0U);
+    CHECK(view.deferredLive.probeWorld.uploadedRevision == 11U);
+    CHECK(statsB.g > 0.015);
+    CHECK(statsB.g > 1.35 * statsB.r);
+  }
 
   pipeline.retireView(view);
   pipeline.shutdown();

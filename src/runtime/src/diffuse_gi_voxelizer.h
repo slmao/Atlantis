@@ -20,6 +20,9 @@ struct VoxelMeshInstance {
   std::array<float, 16> worldMatrix{};
   std::array<float, 3> linearAlbedo{0.73f, 0.73f, 0.73f};
   std::array<float, 3> linearEmissive{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> worldMin{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> worldMax{0.0f, 0.0f, 0.0f};
+  bool hasWorldBounds = false;
   bool pureMetal = false;
   bool blendTransparent = false;
 };
@@ -33,19 +36,29 @@ struct VoxelMeshInstance {
     std::uint32_t resolution, const std::array<float, 3>& center,
     const std::array<float, 3>& halfExtents, std::uint32_t seed = 20261220U);
 
+// Computes the camera-ahead local GI focus point from a column-major camera world matrix.
+[[nodiscard]] std::array<float, 3> computeDiffuseGiFocus(const std::array<float, 16>& cameraWorldMatrix) noexcept;
+
 // Pure CPU conservative SAT voxelizer: builds BOM, columnOffsets, 16 B SurfaceVoxelStaticGpu, and WorldProbe slots.
-// Retries once at 64^3 on surface overflow before returning refusal="probe-gi-surface-overflow" (never truncates).
+// Downgrades 128^3 -> 96^3 -> 64^3 on surface overflow before returning refusal="probe-gi-surface-overflow".
 [[nodiscard]] atlantis::renderer::SceneSurfaceCacheUpload voxelizeStaticScene(
     std::span<const VoxelMeshInstance> instances, const atlantis::renderer::WorldProbeGridConfig& config,
-    std::uint64_t sceneGeneration, bool allowDowngrade64 = true);
+    std::uint64_t sceneGeneration, bool allowDowngrade = true, std::uint64_t uploadRevision = 1U);
 
-// Collects opaque/mask renderables from a BakedScene and builds an auto-placed local volume surface cache.
+// Re-voxelizes only AABB-overlapping instances around `focus` snapped to exact WorldProbe grid spacing (Spec 0269 R3).
+[[nodiscard]] atlantis::renderer::SceneSurfaceCacheUpload recenterVoxelScene(
+    const StaticVoxelSceneCache& cache, const std::array<float, 3>& focus, std::uint64_t sceneGeneration,
+    std::uint64_t uploadRevision);
+
+// Collects opaque/mask renderables from a BakedScene and builds an auto-placed local volume surface cache
+// plus an optional scrollable StaticVoxelSceneCache (populated for large scenes only).
 [[nodiscard]] atlantis::renderer::SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
     atlantis::world::BakedScene& baked,
     const std::unordered_map<atlantis::asset_system::AssetId, PickMeshGeometry>& geometries,
     const std::unordered_map<atlantis::asset_system::AssetId, atlantis::asset_system::MaterialAssetData>& materials,
     const std::unordered_map<atlantis::asset_system::AssetId, atlantis::asset_system::TextureAssetData>& textures,
     std::uint64_t sceneGeneration,
-    std::optional<atlantis::renderer::WorldProbeGridConfig> explicitConfig = std::nullopt);
+    std::optional<atlantis::renderer::WorldProbeGridConfig> explicitConfig = std::nullopt,
+    StaticVoxelSceneCache* outScrollCache = nullptr, std::uint64_t uploadRevision = 1U);
 
 }  // namespace atlantis::runtime::detail

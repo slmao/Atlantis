@@ -565,16 +565,28 @@ atlantis::Result<SceneLoadOutcome, RuntimeInitError> loadAndBakeScene(
   const auto receiver = resolvePlanarReceiver(parts.scene, baked, parts.planarSurface);
 
   std::optional<atlantis::renderer::SceneSurfaceCacheUpload> giCache;
+  std::optional<StaticVoxelSceneCache> voxelCache;
   if (config.diffuseGiMode != DiffuseGiMode::Legacy) {
+    StaticVoxelSceneCache scrollCache{};
     giCache.emplace(detail::buildSceneSurfaceCacheUpload(baked, parts.pickGeometry, parts.materialDataMap,
-                                                         parts.textureDataMap, 1U));
-    if (!config.retainPickGeometry) parts.pickGeometry.clear();
+                                                         parts.textureDataMap, 1U, std::nullopt, &scrollCache, 1U));
+    if (scrollCache.scrollable) {
+      if (config.retainPickGeometry) {
+        scrollCache.meshes = parts.pickGeometry;
+      } else {
+        scrollCache.meshes = std::move(parts.pickGeometry);
+        parts.pickGeometry.clear();
+      }
+      voxelCache.emplace(std::move(scrollCache));
+    } else if (!config.retainPickGeometry) {
+      parts.pickGeometry.clear();
+    }
   }
 
   return ResultT::Ok(SceneLoadOutcome{std::move(baked), std::move(parts.meshResourceMap),
                                        std::move(parts.materialDataMap), std::move(parts.textureDataMap),
                                        config.sceneAsset, std::move(parts.pickGeometry), localShadowLight, receiver,
-                                       std::move(giCache)});
+                                       std::move(giCache), std::move(voxelCache)});
 }
 
 atlantis::Result<SceneReloadOutcome, RuntimeInitError> loadSceneForReload(

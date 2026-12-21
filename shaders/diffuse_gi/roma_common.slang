@@ -44,7 +44,7 @@ struct WorldProbeParams {
     float4 biasAndTemporal;           // x = normalBias, y = viewBias, z = temporalBlend, w = constantOverride (<0 off)
     uint4 frameState;                 // x = frameIndex, y = lightingVersion, z = updateStride, w = updatePhase
     float4 volumeHalfExtentsAndBeta;  // xyz = volumeHalfExtents, w = multiBounceBeta (0 = single-bounce)
-    uint4 surfaceCacheInfo;           // x = surfaceRecordCount, y = hasSkyEnv, z = traceMode (0=ROMA,1=DDA), w = pad
+    uint4 surfaceCacheInfo;           // x = surfaceRecordCount, y = hasSkyEnv, z = traceMode (0=ROMA,1=DDA), w = flags (bit0=screenProbe)
 };
 
 // Spec 0265 / ADR 0302 D2: 16-byte static occupied-voxel record paired with 4-byte RGB9E5 lit exitant radiance.
@@ -75,36 +75,27 @@ struct ScreenProbeParams {
     float4 projectionOffsetAndPad;  // {p[8], p[9], screenBlendScale, pad}
 };
 
-// Core Vulkan 1.0 FP16 pack/unpack using pure 32-bit uint ops (no Int16/Float16 SPIR-V capability).
+// Core Vulkan 1.0 branchless FP16 pack/unpack using pure 32-bit uint ops (OpCapability Shader only).
 uint floatToHalfBits(float value) {
-    uint bits = asuint(value);
+    float clamped = clamp(value, -65504.0, 65504.0);
+    uint bits = asuint(clamped);
     uint sign = (bits >> 16u) & 0x8000u;
-    uint exp = (bits >> 23u) & 0xFFu;
+    int exp = int((bits >> 23u) & 0xFFu) - 127 + 15;
     uint mant = bits & 0x7FFFFFu;
-    if (exp == 0xFFu) return sign | 0x7C00u | (mant != 0u ? 1u : 0u);
-    int newExp = int(exp) - 127 + 15;
-    if (newExp >= 31) return sign | 0x7BFFu;
-    if (newExp <= 0) {
-        if (newExp < -10) return sign;
-        uint shift = uint(1 - newExp + 13);
-        return sign | ((mant | 0x800000u) >> shift);
-    }
-    uint rounded = (mant + 0x1000u) >> 13u;
-    if (rounded == 0x400u) return sign | (uint(newExp + 1) << 10u);
-    return sign | (uint(newExp) << 10u) | rounded;
+    uint norm = ((uint(clamp(exp, 1, 30)) << 10u) + ((mant + 0x1000u) >> 13u));
+    uint subShift = uint(clamp(14 - exp, 14, 24));
+    uint sub = (exp > -10) ? ((mant | 0x800000u) >> subShift) : 0u;
+    return sign | ((exp <= 0) ? sub : norm);
 }
 
 float halfBitsToFloat(uint h) {
     uint sign = (h & 0x8000u) << 16u;
     uint exp = (h >> 10u) & 0x1Fu;
     uint mant = h & 0x3FFu;
-    if (exp == 0u) {
-        if (mant == 0u) return asfloat(sign);
-        float sub = float(mant) * 5.9604644775390625e-8;
-        return sign != 0u ? -sub : sub;
-    }
-    if (exp == 31u) return asfloat(sign | 0x7F800000u | (mant << 13u));
-    return asfloat(sign | ((exp + 112u) << 23u) | (mant << 13u));
+    float norm = asfloat(sign | ((exp + 112u) << 23u) | (mant << 13u));
+    float sub = float(mant) * 5.9604644775390625e-8;
+    float zeroOrSub = (sign != 0u) ? -sub : sub;
+    return (exp == 0u) ? zeroOrSub : norm;
 }
 
 uint packHalf2(float2 v) {
@@ -156,17 +147,14 @@ float3 octDecode(float2 uv) {
 }
 
 int2 wrapOctCoord(int2 p, int dim) {
+    int last = dim - 1;
     bool outX = (p.x < 0 || p.x >= dim);
     bool outY = (p.y < 0 || p.y >= dim);
-    if (outX && outY) return int2(p.x < 0 ? dim - 1 : 0, p.y < 0 ? dim - 1 : 0);
-    if (outX) {
-        p.x = clamp(p.x, 0, dim - 1);
-        p.y = dim - 1 - clamp(p.y, 0, dim - 1);
-    } else if (outY) {
-        p.y = clamp(p.y, 0, dim - 1);
-        p.x = dim - 1 - clamp(p.x, 0, dim - 1);
-    }
-    return p;
+    int cx = clamp(p.x, 0, last);
+    int cy = clamp(p.y, 0, last);
+    int rx = outY ? (outX ? (p.x < 0 ? last : 0) : (last - cx)) : cx;
+    int ry = outX ? (outY ? (p.y < 0 ? last : 0) : (last - cy)) : cy;
+    return int2(rx, ry);
 }
 
 float4 sampleProbeIrradiance(StructuredBuffer<WorldProbeSlot> slots, uint slotIndex, float3 dir) {
@@ -252,24 +240,36 @@ float4 evaluateWorldProbeIrradiance(StructuredBuffer<WorldProbeSlot> probeSlots,
     float gamma = max(params.probeTuning.z, 0.5);
     float varianceFloor = max(params.probeTuning.w, 1e-5);
 
+    float2 irrUv = octEncode(worldN);
+    float2 irrCoord = irrUv * 6.0 - 0.5;
+    int2 irrI0 = int2(floor(irrCoord));
+    float2 irrFrac = irrCoord - float2(irrI0);
+    int2 ic00 = wrapOctCoord(irrI0, 6);
+    int2 ic10 = wrapOctCoord(irrI0 + int2(1, 0), 6);
+    int2 ic01 = wrapOctCoord(irrI0 + int2(0, 1), 6);
+    int2 ic11 = wrapOctCoord(irrI0 + int2(1, 1), 6);
+    uint iIdx00 = uint(ic00.y * 6 + ic00.x);
+    uint iIdx10 = uint(ic10.y * 6 + ic10.x);
+    uint iIdx01 = uint(ic01.y * 6 + ic01.x);
+    uint iIdx11 = uint(ic11.y * 6 + ic11.x);
+
     float3 sumIrr = float3(0.0);
     float sumWeight = 0.0;
     float sumValidSlotWeight = 0.0;
 
-    [unroll]
     for (int i = 0; i < 8; ++i) {
         int3 off = int3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
         int3 cell = clamp(baseCell + off, int3(0), dims - 1);
         uint slotIdx = uint(cell.x + dims.x * (cell.y + dims.y * cell.z));
-        WorldProbeSlot slot = probeSlots[slotIdx];
-        uint flags = asuint(slot.posAndFlags.w);
+        float4 posAndFlags = probeSlots[slotIdx].posAndFlags;
+        uint flags = asuint(posAndFlags.w);
         if ((flags & 3u) != 3u) continue;
 
         float3 trilin3 = lerp(1.0 - alpha, alpha, float3(off));
         float trilin = trilin3.x * trilin3.y * trilin3.z;
         if (trilin <= 1e-6) continue;
 
-        float3 probePos = slot.posAndFlags.xyz;
+        float3 probePos = posAndFlags.xyz;
         float3 toPoint = biasedPos - probePos;
         float dist = length(toPoint);
         float3 probeToPoint = dist > 1e-5 ? (toPoint / dist) : -worldN;
@@ -287,7 +287,11 @@ float4 evaluateWorldProbeIrradiance(StructuredBuffer<WorldProbeSlot> probeSlots,
         }
         float visW = pow(saturate(vis), gamma);
 
-        float4 irrAndConf = sampleProbeIrradiance(probeSlots, slotIdx, worldN);
+        float4 v00 = unpackHalf4(probeSlots[slotIdx].irradiance[iIdx00]);
+        float4 v10 = unpackHalf4(probeSlots[slotIdx].irradiance[iIdx10]);
+        float4 v01 = unpackHalf4(probeSlots[slotIdx].irradiance[iIdx01]);
+        float4 v11 = unpackHalf4(probeSlots[slotIdx].irradiance[iIdx11]);
+        float4 irrAndConf = lerp(lerp(v00, v10, irrFrac.x), lerp(v01, v11, irrFrac.x), irrFrac.y);
         float w = trilin * normalFacing * visW * saturate(irrAndConf.a);
         sumIrr += irrAndConf.rgb * w;
         sumWeight += w;
@@ -296,4 +300,87 @@ float4 evaluateWorldProbeIrradiance(StructuredBuffer<WorldProbeSlot> probeSlots,
 
     if (sumWeight <= 1e-6) return float4(0.0);
     return float4(max(sumIrr / sumWeight, float3(0.0)), saturate(sumValidSlotWeight * domainFade));
+}
+
+float4 evaluateScreenProbeIrradiance(StructuredBuffer<ScreenProbeAnchor> screenAnchors, ScreenProbeParams sp,
+                                     int2 pixel, float3 worldPos, float3 worldN, float depth) {
+    int2 tiles = int2(sp.screenAndTiles.zw);
+    if (tiles.x <= 0 || tiles.y <= 0) return float4(0.0);
+
+    float2 tileF = (float2(pixel) + 0.5) / 16.0 - 0.5;
+    int2 baseTile = int2(floor(tileF));
+    float planeTol = max(sp.temporalAndFilter.y, 0.005 * depth);
+    float normalCosMin = sp.temporalAndFilter.z;
+
+    float3 sumIrr = float3(0.0);
+    float sumW = 0.0;
+    float sumConfW = 0.0;
+
+    for (int dy = 0; dy <= 1; ++dy) {
+        for (int dx = 0; dx <= 1; ++dx) {
+            int2 t = baseTile + int2(dx, dy);
+            if (t.x < 0 || t.y < 0 || t.x >= tiles.x || t.y >= tiles.y) continue;
+            uint idx = uint(t.y) * sp.screenAndTiles.z + uint(t.x);
+            uint2 normSurf = screenAnchors[idx].normalAndSurface;
+            if ((normSurf.y & 0x10000u) == 0u) continue;
+            float4 posDepth = screenAnchors[idx].worldPosAndDepth;
+            if (posDepth.w <= 0.0) continue;
+            float3 aN = unpackOctNormal16(normSurf.x);
+            float nDot = dot(aN, worldN);
+            if (nDot < normalCosMin) continue;
+            float planeOff = abs(dot(posDepth.xyz - worldPos, worldN));
+            if (planeOff > planeTol) continue;
+            float zRel = abs(posDepth.w - depth) / max(depth, 0.1);
+            if (zRel > 0.10) continue;
+
+            uint localOff = (normSurf.y >> 8u) & 0xFFu;
+            float2 aPx = float2(t * 16 + int2(localOff & 0xFu, localOff >> 4u)) + 0.5;
+            float2 dPx = (float2(pixel) + 0.5 - aPx) / 16.0;
+            float spatialW = exp(-1.5 * dot(dPx, dPx));
+            float planeW = saturate(1.0 - planeOff / planeTol);
+            float normW = saturate((nDot - normalCosMin) / max(1.0 - normalCosMin, 1e-3));
+            float4 irrC = unpackHalf4(screenAnchors[idx].irradianceAndConf);
+            float w = spatialW * planeW * normW * saturate(irrC.a);
+            sumIrr += irrC.rgb * w;
+            sumW += w;
+            sumConfW += 1.5 * w;
+        }
+    }
+
+    if (sumW < 1e-4) {
+        int2 centerTile = clamp(pixel / 16, int2(0), tiles - 1);
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                int2 t = centerTile + int2(dx, dy);
+                if (t.x < 0 || t.y < 0 || t.x >= tiles.x || t.y >= tiles.y) continue;
+                uint idx = uint(t.y) * sp.screenAndTiles.z + uint(t.x);
+                uint2 normSurf = screenAnchors[idx].normalAndSurface;
+                if ((normSurf.y & 0x10000u) == 0u) continue;
+                float4 posDepth = screenAnchors[idx].worldPosAndDepth;
+                if (posDepth.w <= 0.0) continue;
+                float3 aN = unpackOctNormal16(normSurf.x);
+                float nDot = dot(aN, worldN);
+                if (nDot < normalCosMin) continue;
+                float planeOff = abs(dot(posDepth.xyz - worldPos, worldN));
+                if (planeOff > planeTol) continue;
+                float zRel = abs(posDepth.w - depth) / max(depth, 0.1);
+                if (zRel > 0.10) continue;
+
+                uint localOff = (normSurf.y >> 8u) & 0xFFu;
+                float2 aPx = float2(t * 16 + int2(localOff & 0xFu, localOff >> 4u)) + 0.5;
+                float2 dPx = (float2(pixel) + 0.5 - aPx) / 16.0;
+                float spatialW = exp(-0.85 * dot(dPx, dPx));
+                float planeW = saturate(1.0 - planeOff / planeTol);
+                float normW = saturate((nDot - normalCosMin) / max(1.0 - normalCosMin, 1e-3));
+                float4 irrC = unpackHalf4(screenAnchors[idx].irradianceAndConf);
+                float w = spatialW * planeW * normW * saturate(irrC.a);
+                sumIrr += irrC.rgb * w;
+                sumW += w;
+                sumConfW += 1.5 * w;
+            }
+        }
+    }
+
+    if (sumW <= 1e-6) return float4(0.0);
+    return float4(max(sumIrr / sumW, float3(0.0)), saturate(sumConfW));
 }

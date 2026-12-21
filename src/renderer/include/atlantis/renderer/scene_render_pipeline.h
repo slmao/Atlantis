@@ -566,7 +566,8 @@ struct SceneRenderView {
   }
 
   [[nodiscard]] bool hasExtendedPeakResidency() const noexcept {
-    return deferredLive.gi.bytes != 0 || diffuseGi.imageBytes != 0 || planarResources.allocationBytes() != 0;
+    return deferredLive.gi.bytes != 0 || deferredLive.probeWorld.bytes != 0 || diffuseGi.imageBytes != 0 ||
+           planarResources.allocationBytes() != 0;
   }
 
   [[nodiscard]] std::uint64_t liveDeferredOccupiedBytes() const noexcept {
@@ -632,7 +633,7 @@ struct PreparedLiveView {
   DeferredFrameConstants deferredConstants{};
   DeferredDiffuseGiConstants deferredGiConstants{};
   bool deferredHasGi = false;
-  WorldProbeComposePush probeWorldComposePush{};
+  WorldProbeDebugMode probeWorldDebugMode = WorldProbeDebugMode::Final;
   bool deferredHasProbeWorldGi = false;
   std::optional<std::array<float, 16>> primaryFrustumClip;
 };
