@@ -98,6 +98,8 @@ public interface IGameContext
     IHudView Hud { get; }
     // Batched 2D UI overlay & safe-area surface alongside legacy IHudView (Spec 0238 R4).
     IUiView Ui => EmptyUiView.Instance;
+    // World-space depth-projected ground decals (Spec 0271 R6 / ADR 0308 D5).
+    IDecalView Decals => EmptyDecalView.Instance;
     IAudioView Audio { get; }
     ISceneManager Scenes { get; }
     ISaveStore Saves { get; }

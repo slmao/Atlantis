@@ -466,7 +466,7 @@ TEST_CASE("atlantis_doctor reports usage error (exit 2), missing SDK (exit 1), a
     REQUIRE_FALSE(ec);
     std::string liveJson;
     (void)runCapture("--sdk \"" + liveSdk.string() + "\" --json", liveSdk / "doctor_live.json", liveJson);
-    CHECK(liveJson.find("\"name\":\"runtime_capi\",\"passed\":true,\"detail\":\"atlantis_runtime_capi 1.12.") !=
+    CHECK(liveJson.find("\"name\":\"runtime_capi\",\"passed\":true,\"detail\":\"atlantis_runtime_capi 1.13.") !=
           std::string::npos);
     std::string androidJson;
     (void)runCapture("--sdk \"" + liveSdk.string() + "\" --android --json", liveSdk / "doctor_android.json", androidJson);

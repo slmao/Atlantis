@@ -1131,6 +1131,55 @@ internal static class Program
         bool threwNan = false;
         try { audio.PlaySfx(panClip, 0.8f, 1.0f, float.NaN); } catch (ArgumentOutOfRangeException) { threwNan = true; }
         Assert(threwNan, "HeadlessAudioView.PlaySfx must reject NaN pan");
+
+        // Spec 0271 R6: IDecalView, DecalColor.FromSrgb, EmptyDecalView, HeadlessDecalView, and 0 B steady-state alloc.
+        DecalColor lin = DecalColor.FromSrgb(0.5f, 1.0f, 0.0f, 0.8f, intensity: 2.0f);
+        Assert(lin.R > 0.41f && lin.R < 0.45f, $"unexpected FromSrgb linear R: {lin.R}");
+        Assert(MathF.Abs(lin.G - 2.0f) < 1e-4f && MathF.Abs(lin.B) < 1e-6f && MathF.Abs(lin.A - 0.8f) < 1e-6f,
+            $"unexpected FromSrgb color: {lin}");
+
+        Assert(EmptyDecalView.Instance.Count == 0, "EmptyDecalView.Count must be 0");
+        EmptyDecalView.Instance.DrawRing(Vector3.Zero, 3.0f, 0.8f, DecalColor.White);
+        Assert(EmptyDecalView.Instance.Count == 0, "EmptyDecalView.DrawRing must be a no-op");
+        Assert(!EmptyDecalView.Instance.ReleaseTexture(new DecalTextureHandle(1u)), "EmptyDecalView.ReleaseTexture must return false");
+
+        var decals = new HeadlessDecalView();
+        byte[] rgba2x2 = new byte[16];
+        DecalTextureHandle tex = decals.UploadTextureRgba8(2u, 2u, rgba2x2);
+        Assert(tex.IsValid, "HeadlessDecalView texture handle must be valid");
+        decals.DrawRing(new Vector3(1f, 0f, 2f), 4.0f, 0.8f, lin, height: 3.0f, sortOrder: 1);
+        decals.DrawDashedRing(new Vector3(5f, 0f, -2f), 6.0f, 0.85f, 24f, 0.25f, lin, sortOrder: 2);
+        decals.DrawSoftDisc(new Vector3(-3f, 0f, 1f), 2.5f, lin, falloff: 1.5f, sortOrder: -1);
+        decals.DrawDashedStrip(new Vector3(0f, 0f, 0f), new Vector3(0f, 0f, -10f), 2.0f, 5.0f, 0.6f, 0.1f, lin);
+        decals.DrawTexturedQuad(new Vector3(2f, 0f, 3f), new Vector3(1.5f, 1.0f, 1.5f), 0.5f, tex, DecalColor.White);
+        Assert(decals.Count == 5 && decals.Decals.Count == 5, $"expected 5 decals, got {decals.Count}");
+        Assert(decals.Decals[0].Shape == DecalShape.Ring && MathF.Abs(decals.Decals[0].ShapeParams.X - 0.4f) < 1e-5f,
+            "DrawRing inner radius fraction should map to local [0..0.5]");
+        Assert(decals.Decals[1].Shape == DecalShape.DashedRing && decals.Decals[1].ShapeParams.Y == 24f,
+            "DrawDashedRing dash count mismatch");
+        Assert(decals.Decals[3].Shape == DecalShape.DashedStrip && MathF.Abs(decals.Decals[3].EulerRadians.Y - (MathF.PI * 0.5f)) < 1e-4f,
+            $"DrawDashedStrip along -Z should have yaw=+pi/2, got {decals.Decals[3].EulerRadians.Y}");
+        Assert(decals.Decals[4].Texture == tex, "DrawTexturedQuad texture handle mismatch");
+
+        // Steady-state 0 B managed allocation across repeated Clear + Draw cycles.
+        decals.Clear();
+        long allocDecalBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int iter = 0; iter < 50; ++iter)
+        {
+            decals.Clear();
+            decals.DrawRing(Vector3.Zero, 3.0f, 0.8f, lin);
+            decals.DrawDashedRing(Vector3.One, 5.0f, 0.85f, 16f, 0.1f, lin);
+            decals.DrawSoftDisc(Vector3.Zero, 2.0f, lin);
+            decals.DrawDashedStrip(Vector3.Zero, new Vector3(10f, 0f, 0f), 2.0f, 5f, 0.6f, 0f, lin);
+        }
+        long allocDecalAfter = GC.GetAllocatedBytesForCurrentThread();
+        Assert(allocDecalAfter - allocDecalBefore == 0, $"HeadlessDecalView allocated {allocDecalAfter - allocDecalBefore} B in steady state");
+
+        Assert(decals.ReleaseTexture(tex), "ReleaseTexture should succeed for live handle");
+        Assert(!decals.ReleaseTexture(tex), "Double ReleaseTexture must return false");
+        bool threwStaleTex = false;
+        try { decals.DrawTexturedQuad(Vector3.Zero, Vector3.One, 0f, tex, DecalColor.White); } catch (ArgumentException) { threwStaleTex = true; }
+        Assert(threwStaleTex, "DrawTexturedQuad with released texture handle must throw ArgumentException");
     }
 
     private static void TestLiveHudAndAudio(Dictionary<string, string> opts)

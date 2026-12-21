@@ -2032,4 +2032,98 @@ int32_t atlantis_rt_capture_frame_png(AtlantisRuntime* rt, const char* path_utf8
   }
 }
 
+int32_t atlantis_rt_decal_upload_texture_rgba8(AtlantisRuntime* rt, uint32_t width, uint32_t height,
+                                               const uint8_t* rgba_pixels, uint32_t byte_count, uint32_t filter,
+                                               uint32_t* out_handle) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (rgba_pixels == nullptr || out_handle == nullptr || byte_count == 0u) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid decal texture upload argument");
+    }
+    if (filter != ATLANTIS_UI_FILTER_LINEAR && filter != ATLANTIS_UI_FILTER_NEAREST) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid decal texture filter");
+    }
+    const auto handle = rt->app->registerDecalTextureRgba8(
+        width, height, std::span<const std::uint8_t>(rgba_pixels, byte_count), filter == ATLANTIS_UI_FILTER_NEAREST);
+    if (!handle.has_value()) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "decal texture registration failed (bounds or capacity)");
+    }
+    *out_handle = *handle;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_decal_upload_texture_rgba8");
+  }
+}
+
+int32_t atlantis_rt_decal_release_texture(AtlantisRuntime* rt, uint32_t handle) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (handle == 0u || !rt->app->releaseDecalTexture(handle)) {
+      return failWith(ATLANTIS_RESULT_NOT_FOUND, "invalid or already released decal texture handle");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_decal_release_texture");
+  }
+}
+
+int32_t atlantis_rt_set_projected_decals(AtlantisRuntime* rt, const AtlantisProjectedDecal* decals, uint32_t count) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisProjectedDecal) == 100u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (count == 0u) {
+      rt->app->clearProjectedDecals();
+      return ATLANTIS_RESULT_OK;
+    }
+    if (decals == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "decals pointer is null");
+    }
+    if (count > atlantis::runtime::DecalHost::kMaxDecals) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "projected decal count exceeds limit");
+    }
+    std::vector<atlantis::runtime::ProjectedDecalCommand> converted;
+    converted.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+      const AtlantisProjectedDecal& src = decals[i];
+      if (src.struct_size != sizeof(AtlantisProjectedDecal)) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisProjectedDecal struct_size mismatch");
+      }
+      if (src.shape > static_cast<uint32_t>(ATLANTIS_DECAL_SHAPE_DASHED_STRIP) ||
+          src.blend_mode > static_cast<uint32_t>(ATLANTIS_DECAL_BLEND_ADDITIVE)) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid decal shape or blend mode");
+      }
+      converted.push_back(atlantis::runtime::ProjectedDecalCommand{
+          .position = {src.position[0], src.position[1], src.position[2]},
+          .eulerRadians = {src.euler_radians[0], src.euler_radians[1], src.euler_radians[2]},
+          .halfExtents = {src.half_extents[0], src.half_extents[1], src.half_extents[2]},
+          .color = {src.color[0], src.color[1], src.color[2], src.color[3]},
+          .shapeParams = {src.shape_params[0], src.shape_params[1], src.shape_params[2]},
+          .normalFadeMin = src.normal_fade_min,
+          .verticalFade = src.vertical_fade,
+          .uvScale = {src.uv_scale[0], src.uv_scale[1]},
+          .shape = static_cast<atlantis::renderer::DecalShape>(src.shape),
+          .blendMode = static_cast<atlantis::renderer::DecalBlendMode>(src.blend_mode),
+          .textureHandle = src.texture_handle,
+          .sortOrder = src.sort_order,
+      });
+    }
+    if (!rt->app->setProjectedDecals(converted)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                      "projected decal contains non-finite field, non-positive extents, bad alpha, or invalid texture");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_projected_decals");
+  }
+}
+
 }  // extern "C"

@@ -127,9 +127,9 @@ endfunction()
 
 # Declares a base shader pair (owns its compiled vertex + fragment SPIR-V).
 function(atlantis_declare_base_shader)
-  set(options EXCLUDE_FROM_ALL)
+  set(options EXCLUDE_FROM_ALL VERTEX_STORAGE_BUFFER)
   set(oneValueArgs ID NAME SUBDIR SOURCE VERTEX_ENTRY FRAGMENT_ENTRY
-                   UNIFORM_STAGES SAMPLER_COUNT VERTEX_PUSH_BYTES FRAGMENT_PUSH_BYTES)
+                   UNIFORM_STAGES SAMPLER_COUNT VERTEX_PUSH_BYTES FRAGMENT_PUSH_BYTES FRAGMENT_STORAGE_BUFFER_COUNT)
   set(multiValueArgs DEFINES SOURCE_DEPENDENCY GROUPS)
   cmake_parse_arguments(ARG "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
@@ -153,11 +153,17 @@ function(atlantis_declare_base_shader)
   if(ARG_EXCLUDE_FROM_ALL)
     list(APPEND call_args EXCLUDE_FROM_ALL)
   endif()
+  if(ARG_VERTEX_STORAGE_BUFFER)
+    list(APPEND call_args VERTEX_STORAGE_BUFFER)
+  endif()
   if(DEFINED ARG_VERTEX_PUSH_BYTES)
     list(APPEND call_args VERTEX_PUSH_BYTES "${ARG_VERTEX_PUSH_BYTES}")
   endif()
   if(DEFINED ARG_FRAGMENT_PUSH_BYTES)
     list(APPEND call_args FRAGMENT_PUSH_BYTES "${ARG_FRAGMENT_PUSH_BYTES}")
+  endif()
+  if(DEFINED ARG_FRAGMENT_STORAGE_BUFFER_COUNT)
+    list(APPEND call_args FRAGMENT_STORAGE_BUFFER_COUNT "${ARG_FRAGMENT_STORAGE_BUFFER_COUNT}")
   endif()
   if(ARG_DEFINES)
     list(APPEND call_args DEFINES ${ARG_DEFINES})
@@ -494,6 +500,17 @@ atlantis_declare_base_shader(
   ID shadow_cast/mask NAME shadow_cast_mask SUBDIR shadow_cast
   SOURCE "${_atlantis_shader_src_root}/shadow_cast/shadow_cast_mask.slang"
   UNIFORM_STAGES none SAMPLER_COUNT 1 VERTEX_PUSH_BYTES 80 FRAGMENT_PUSH_BYTES 80
+  GROUPS core runtime android
+)
+
+# Spec 0271 / ADR 0308 D1: depth-projected ground decals (OBB back-face instanced pass).
+atlantis_declare_base_shader(
+  ID projected_decal NAME projected_decal SUBDIR projected_decal
+  SOURCE "${_atlantis_shader_src_root}/projected_decal/projected_decal.slang"
+  UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 2
+  VERTEX_PUSH_BYTES 80 FRAGMENT_PUSH_BYTES 80
+  VERTEX_STORAGE_BUFFER FRAGMENT_STORAGE_BUFFER_COUNT 1
+  SOURCE_DEPENDENCY "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
   GROUPS core runtime android
 )
 

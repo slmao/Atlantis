@@ -1033,6 +1033,56 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         return false;
     }
 
+    internal DecalTextureHandle UploadDecalTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter)
+    {
+        if (width == 0u || height == 0u || rgbaPixels.IsEmpty)
+            throw new ArgumentException("Decal texture dimensions and pixel buffer must be non-empty.");
+        uint handle = 0u;
+        int rc;
+        fixed (byte* ptr = rgbaPixels)
+        {
+            long t0 = Stopwatch.GetTimestamp();
+            rc = NativeMethods.atlantis_rt_decal_upload_texture_rgba8(
+                _handle, width, height, ptr, (uint)rgbaPixels.Length, nearestFilter ? 1u : 0u, out handle);
+            _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+            _boundaryCrossings++;
+        }
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"UploadDecalTextureRgba8({width}x{height}) failed ({(NativeResult)rc}): {LastError()}");
+        return new DecalTextureHandle(handle);
+    }
+
+    internal bool ReleaseDecalTexture(DecalTextureHandle handle)
+    {
+        if (handle.Value == 0u) return false;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_decal_release_texture(_handle, handle.Value);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        return rc == (int)NativeResult.Ok;
+    }
+
+    internal void SetProjectedDecals(ReadOnlySpan<NativeProjectedDecal> decals)
+    {
+        int rc;
+        long t0 = Stopwatch.GetTimestamp();
+        if (decals.IsEmpty)
+        {
+            rc = NativeMethods.atlantis_rt_set_projected_decals(_handle, null, 0u);
+        }
+        else
+        {
+            fixed (NativeProjectedDecal* ptr = decals)
+            {
+                rc = NativeMethods.atlantis_rt_set_projected_decals(_handle, ptr, (uint)decals.Length);
+            }
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetProjectedDecals(count={decals.Length}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
     private static TransformData ToManaged(in NativeTransform tr) =>
         new(new Vector3(tr.PosX, tr.PosY, tr.PosZ),
             new Vector3(tr.EulerX, tr.EulerY, tr.EulerZ),

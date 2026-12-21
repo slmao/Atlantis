@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 12u
+#define ATLANTIS_CAPI_VERSION_MINOR 13u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -326,6 +326,36 @@ typedef struct AtlantisRenderStats {
   float gpu_frame_ms;
 } AtlantisRenderStats;
 
+/* Projected ground decals C ABI v1.13 types (Spec 0271 R5 / ADR 0308 D4). */
+typedef enum AtlantisDecalShape {
+  ATLANTIS_DECAL_SHAPE_QUAD = 0,
+  ATLANTIS_DECAL_SHAPE_RING = 1,
+  ATLANTIS_DECAL_SHAPE_DASHED_RING = 2,
+  ATLANTIS_DECAL_SHAPE_SOFT_DISC = 3,
+  ATLANTIS_DECAL_SHAPE_DASHED_STRIP = 4
+} AtlantisDecalShape;
+
+typedef enum AtlantisDecalBlendMode {
+  ATLANTIS_DECAL_BLEND_ALPHA = 0,
+  ATLANTIS_DECAL_BLEND_ADDITIVE = 1
+} AtlantisDecalBlendMode;
+
+typedef struct AtlantisProjectedDecal {
+  uint32_t struct_size;
+  float position[3];
+  float euler_radians[3];
+  float half_extents[3];
+  float color[4];
+  float shape_params[3];
+  float normal_fade_min;
+  float vertical_fade;
+  float uv_scale[2];
+  uint32_t shape;
+  uint32_t blend_mode;
+  uint32_t texture_handle;
+  int32_t sort_order;
+} AtlantisProjectedDecal;
+
 typedef struct AtlantisRuntimeConfig {
   uint32_t struct_size;
   const char* application_name;
@@ -470,6 +500,14 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_play_animation_batch(AtlantisRuntime* rt,
 /* Stereo-panned one-shot SFX playback C ABI v1.12 hook (Spec 0265 R3 / ADR 0302 D3). */
 ATLANTIS_CAPI_API int32_t atlantis_rt_audio_play_sfx_panned(AtlantisRuntime* rt, uint32_t clip_id, float volume,
                                                             float pitch, float pan);
+
+/* Projected ground decals C ABI v1.13 hooks (Spec 0271 R5 / ADR 0308 D4). */
+ATLANTIS_CAPI_API int32_t atlantis_rt_decal_upload_texture_rgba8(AtlantisRuntime* rt, uint32_t width, uint32_t height,
+                                                                 const uint8_t* rgba_pixels, uint32_t byte_count,
+                                                                 uint32_t filter, uint32_t* out_handle);
+ATLANTIS_CAPI_API int32_t atlantis_rt_decal_release_texture(AtlantisRuntime* rt, uint32_t handle);
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_projected_decals(AtlantisRuntime* rt, const AtlantisProjectedDecal* decals,
+                                                           uint32_t count);
 
 #ifdef __cplusplus
 }

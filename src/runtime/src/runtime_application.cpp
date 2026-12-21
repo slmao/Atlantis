@@ -1102,6 +1102,20 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
       const auto uiVs = manifest.value().resolveVertexSpirv("ui_batch");
       const auto uiFs = manifest.value().resolveFragmentSpirv("ui_batch");
       if (uiVs.has_value() && uiFs.has_value()) uiRenderHost_.setShaderPaths(uiVs->string(), uiFs->string());
+      const auto decalVs = manifest.value().resolveVertexSpirv("projected_decal");
+      const auto decalFs = manifest.value().resolveFragmentSpirv("projected_decal");
+      const auto copyVs = manifest.value().resolveVertexSpirv("temporal_antialiasing/composite");
+      const auto copyFs = manifest.value().resolveFragmentSpirv("temporal_antialiasing/composite");
+      if (decalVs.has_value() && decalFs.has_value() && copyVs.has_value() && copyFs.has_value()) {
+        decalHost_.setShaderPaths(decalVs->string(), decalFs->string(), copyVs->string(), copyFs->string());
+      }
+    }
+  } else {
+    const auto* decalArt = renderPipeline_->shaders().findArtifact("projected_decal");
+    const auto* copyArt = renderPipeline_->shaders().findArtifact("temporal_antialiasing/composite");
+    if (decalArt != nullptr && copyArt != nullptr) {
+      decalHost_.setShaderPaths(decalArt->vertexSpirv.string(), decalArt->fragmentSpirv.string(),
+                                copyArt->vertexSpirv.string(), copyArt->fragmentSpirv.string());
     }
   }
 
@@ -1434,6 +1448,7 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
   if (clearHud) {
     hudHost_.setCommands({});
     uiRenderHost_.clearBatches();
+    decalHost_.clearDecals();
   }
   std::erase_if(meshResourceMap_, unreferenced(meshes));
   std::erase_if(pickGeometry_, unreferenced(meshes));
@@ -2422,10 +2437,10 @@ void RuntimeApplication::runFrame() {
       .enableDeferredPath = kEnableDeferredPath,
 #ifdef ATLANTIS_OPAQUE_PROBE
       .allowPlanar = false,
-      .preserveSampleableDepth = probeDeferred_,
+      .preserveSampleableDepth = probeDeferred_ || decalHost_.hasDecals(),
 #else
       .allowPlanar = true,
-      .preserveSampleableDepth = false,
+      .preserveSampleableDepth = decalHost_.hasDecals(),
 #endif
       .diffuseGiSurfaceCache = (diffuseGiSurfaceCache_ && !diffuseGiSurfaceCache_->bomWords.empty())
                                    ? &*diffuseGiSurfaceCache_
@@ -2510,6 +2525,20 @@ void RuntimeApplication::runFrame() {
           : std::nullopt;
   const bool drawUi = !overlay_ && uiRenderHost_.hasBatches() && uiRenderHost_.prepareForFormat(*device_, currentFormat);
   const bool drawHud = !overlay_ && hudHost_.hasCommands() && hudHost_.prepareForFormat(*device_, currentFormat);
+  std::optional<renderer::ProjectedDecalsInput> preparedDecals;
+  if (decalHost_.hasDecals() && liveView_.depthTexture && liveView_.depthTexture->isSampleable()) {
+    const bool hasTransparentDraw = std::ranges::any_of(drawItems, [](const DrawItem& item) {
+      return renderer::isTransparentAlphaMode(item.material->alphaMode());
+    });
+    const bool needBlendContinuation = !prepared.deferredActive && hasTransparentDraw &&
+                                       !(prepared.temporal && prepared.temporal->composition) &&
+                                       !(prepared.depthOfField && prepared.depthOfField->continuation);
+    if (auto d = decalHost_.prepareForFrame(*device_, currentExtent, prepared.beautyCamera.view,
+                                            prepared.beautyCamera.projection, prepared.primaryFrustumClip,
+                                            needBlendContinuation)) {
+      preparedDecals.emplace(*d);
+    }
+  }
 #ifdef ATLANTIS_OPAQUE_PROBE
   std::optional<renderer::DeferredFrameInput> opaqueProbe;
   if (probeDeferred_) {
@@ -2555,6 +2584,7 @@ void RuntimeApplication::runFrame() {
                                   : std::nullopt,
           .directionalCascades = directionalCascades ? &*directionalCascades : nullptr,
           .skinJointPaletteBuffer = skinJointPaletteBuffer,
+          .projectedDecals = preparedDecals ? &*preparedDecals : nullptr,
       });
   ATL_PROFILE_VALUE("renderables_drawn", sceneEnd.stats.primaryDrawn);
   ATL_PROFILE_VALUE("renderables_culled", sceneEnd.stats.primaryCulled);
@@ -3693,6 +3723,7 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   sampledTextureResourceMap_.clear();
   cameraBuffer_.reset();
   audioHost_.shutdown();
+  decalHost_.releaseGpuResources(device_.get());
   uiRenderHost_.releaseGpuResources(device_.get());
   hudHost_.releaseGpuResources();
   animationHost_.clear();
@@ -3797,6 +3828,24 @@ SafeAreaInsets RuntimeApplication::safeAreaInsets() const noexcept { return uiRe
 void RuntimeApplication::setSafeAreaInsetsOverride(std::optional<SafeAreaInsets> insets) noexcept {
   uiRenderHost_.setSafeAreaInsetsOverride(insets);
 }
+
+std::optional<std::uint32_t> RuntimeApplication::registerDecalTextureRgba8(std::uint32_t width, std::uint32_t height,
+                                                                           std::span<const std::uint8_t> rgbaPixels,
+                                                                           bool nearestFilter) {
+  return decalHost_.registerTextureRgba8(width, height, rgbaPixels, nearestFilter);
+}
+
+bool RuntimeApplication::releaseDecalTexture(std::uint32_t handle) {
+  return decalHost_.releaseTexture(handle, device_.get());
+}
+
+bool RuntimeApplication::setProjectedDecals(std::span<const ProjectedDecalCommand> decals) {
+  return decalHost_.setDecals(decals);
+}
+
+void RuntimeApplication::clearProjectedDecals() noexcept { decalHost_.clearDecals(); }
+
+std::size_t RuntimeApplication::projectedDecalCount() const noexcept { return decalHost_.decalCount(); }
 
 std::optional<std::uint32_t> RuntimeApplication::loadAudioWav(const std::string& utf8Path) {
   return audioHost_.loadWavFile(utf8Path);

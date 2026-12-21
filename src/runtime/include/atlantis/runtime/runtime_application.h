@@ -33,6 +33,7 @@
 #include <atlantis/runtime/async_asset_loader.h>
 #include <atlantis/runtime/audio_host.h>
 #include <atlantis/runtime/bootstrap_config.h>
+#include <atlantis/runtime/decal_host.h>
 #include <atlantis/runtime/hud_host.h>
 #include <atlantis/runtime/ui_render_host.h>
 #include <atlantis/runtime/environment_realization.h>
@@ -496,6 +497,14 @@ class RuntimeApplication {
                                      std::span<const UiSubmittedBatch> batches);
   [[nodiscard]] SafeAreaInsets safeAreaInsets() const noexcept;
   void setSafeAreaInsetsOverride(std::optional<SafeAreaInsets> insets) noexcept;
+  // Projected ground decals (Spec 0271 R4 / ADR 0308 D3).
+  [[nodiscard]] std::optional<std::uint32_t> registerDecalTextureRgba8(std::uint32_t width, std::uint32_t height,
+                                                                       std::span<const std::uint8_t> rgbaPixels,
+                                                                       bool nearestFilter = false);
+  [[nodiscard]] bool releaseDecalTexture(std::uint32_t handle);
+  [[nodiscard]] bool setProjectedDecals(std::span<const ProjectedDecalCommand> decals);
+  void clearProjectedDecals() noexcept;
+  [[nodiscard]] std::size_t projectedDecalCount() const noexcept;
   [[nodiscard]] std::optional<std::uint32_t> loadAudioWav(const std::string& utf8Path);
   [[nodiscard]] bool unloadAudioClip(std::uint32_t clipId);
   [[nodiscard]] bool playAudioSfx(std::uint32_t clipId, float volume, float pitch, float pan = 0.0f);
@@ -691,6 +700,7 @@ class RuntimeApplication {
   AnimationHost animationHost_;
   HudHost hudHost_;
   UiRenderHost uiRenderHost_;
+  DecalHost decalHost_;
   AudioHost audioHost_;
   std::unique_ptr<atlantis::rhi::Buffer> cameraBuffer_;
 

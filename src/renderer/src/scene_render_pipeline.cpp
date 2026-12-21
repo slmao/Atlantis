@@ -900,8 +900,15 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
   if (!wantsDof && (view.depthOfField.color || view.depthOfField.unavailable)) {
     view.depthOfField = {};
   }
-  if (!out.temporal && !out.diffuseGi && !out.depthOfField && view.depthTexture && view.depthTexture->isSampleable() &&
-      !(input.enableDeferredPath && deferredFrame) && !input.preserveSampleableDepth) {
+  if (input.preserveSampleableDepth && (!view.depthTexture || !view.depthTexture->isSampleable())) {
+    auto sampled = device_->createTexture(
+        {.extent = input.extent, .sampled = true, .debugName = ATL_DEBUG_NAME("scene_depth_sampled")});
+    if (sampled.isOk()) {
+      view.depthTexture = std::move(sampled.value());
+    }
+  } else if (!out.temporal && !out.diffuseGi && !out.depthOfField && view.depthTexture &&
+             view.depthTexture->isSampleable() && !(input.enableDeferredPath && deferredFrame) &&
+             !input.preserveSampleableDepth) {
     auto ordinary = device_->createTexture({.extent = input.extent, .debugName = ATL_DEBUG_NAME("scene_depth")});
     if (ordinary.isOk()) {
       view.depthTexture = std::move(ordinary.value());
@@ -1147,6 +1154,7 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
       .directionalCascades = bindings.directionalCascades,
       .instancing = instancing ? &*instancing : nullptr,
       .skinning = skinning ? &*skinning : nullptr,
+      .projectedDecals = bindings.projectedDecals,
   });
 }
 

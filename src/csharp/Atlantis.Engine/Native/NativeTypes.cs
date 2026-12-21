@@ -340,3 +340,22 @@ internal struct NativeRenderStats
     public float PresentWaitMs;
     public float GpuFrameMs;
 }
+
+// 100-byte sequential layout matching AtlantisProjectedDecal in atlantis_runtime_capi.h (Spec 0271 R5).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeProjectedDecal
+{
+    public uint StructSize;
+    public float PosX, PosY, PosZ;
+    public float EulerX, EulerY, EulerZ;
+    public float HalfExtentX, HalfExtentY, HalfExtentZ;
+    public float ColorR, ColorG, ColorB, ColorA;
+    public float ShapeParam0, ShapeParam1, ShapeParam2;
+    public float NormalFadeMin;
+    public float VerticalFade;
+    public float UvScaleX, UvScaleY;
+    public uint Shape;
+    public uint BlendMode;
+    public uint TextureHandle;
+    public int SortOrder;
+}
