@@ -12,6 +12,14 @@ public sealed record UiEditGrant(
     int MaxOperations = 16,
     bool AutoCommit = false);
 
+public sealed record UiRepairFailureHandoff(
+    string FailureStage,
+    IReadOnlyList<string> LocalizedNodeIds,
+    string Explanation,
+    string SuggestedNextAction,
+    bool DraftPreserved,
+    int RemainingBudget);
+
 public sealed record UiAutoRepairResult(
     bool Ok,
     bool Committed,
@@ -22,7 +30,8 @@ public sealed record UiAutoRepairResult(
     IReadOnlyList<string> AppliedRepairs,
     IReadOnlyList<UiDiagnostic> Diagnostics,
     int RemainingAttempts = 0,
-    bool ReplayedFromCache = false);
+    bool ReplayedFromCache = false,
+    UiRepairFailureHandoff? FailureHandoff = null);
 
 // Bounded deterministic dry-run -> diagnose -> repair -> verify loop respecting locks, scope, and budgets.
 public static class UiAutoRepairEngine
@@ -43,7 +52,8 @@ public static class UiAutoRepairEngine
         if (!session.TryRead(request.DocumentId, out UiDocument? baseDoc, out ulong currentRev, out UiLockSet? locks) || baseDoc is null || locks is null)
         {
             var err = new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"Document '{request.DocumentId}' is not open.") };
-            return new(false, false, 0, 0, null, new(false, 0, 0, Array.Empty<UiDiffEntry>(), new Dictionary<string, string>(), err, Array.Empty<UiViewportProbeResult>()), Array.Empty<string>(), err, maxAttempts);
+            return new(false, false, 0, 0, null, new(false, 0, 0, Array.Empty<UiDiffEntry>(), new Dictionary<string, string>(), err, Array.Empty<UiViewportProbeResult>()), Array.Empty<string>(), err, maxAttempts, false,
+                BuildHandoff("Precheck", err, maxAttempts));
         }
 
         // Check requestId + payload hash cache BEFORE revision comparison for persistent session idempotency (Spec 0249 R9).
@@ -54,7 +64,8 @@ public static class UiAutoRepairEngine
             if (idConflict)
             {
                 var err = new[] { UiDiagnostic.Error(UiErrorCode.RequestIdConflict, $"requestId '{request.RequestId}' was already used with a different payload.", currentRevision: currentRev) };
-                return new(false, false, 0, currentRev, null, new(false, currentRev, currentRev, Array.Empty<UiDiffEntry>(), new Dictionary<string, string>(), err, Array.Empty<UiViewportProbeResult>()), Array.Empty<string>(), err, maxAttempts);
+                return new(false, false, 0, currentRev, null, new(false, currentRev, currentRev, Array.Empty<UiDiffEntry>(), new Dictionary<string, string>(), err, Array.Empty<UiViewportProbeResult>()), Array.Empty<string>(), err, maxAttempts, false,
+                    BuildHandoff("Precheck", err, maxAttempts));
             }
             if (cachedRes is not null)
                 return cachedRes with { ReplayedFromCache = true, Receipt = cachedRes.Receipt is { } r ? r with { ReplayedFromCache = true } : null };
@@ -64,13 +75,15 @@ public static class UiAutoRepairEngine
         if (g.AutoCommit && (!session.Policy.AllowAiDraftWrites || !session.Policy.IsDocumentAuthorizedForAi(request.DocumentId, session.ProjectRoot, out authErr)))
         {
             var err = new[] { UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, authErr ?? "Session policy forbids AI draft writes; preview-only mode active.", currentRevision: currentRev) };
-            return new(false, false, 0, currentRev, null, new(false, currentRev, currentRev, Array.Empty<UiDiffEntry>(), new Dictionary<string, string>(), err, Array.Empty<UiViewportProbeResult>()), Array.Empty<string>(), err, maxAttempts);
+            return new(false, false, 0, currentRev, null, new(false, currentRev, currentRev, Array.Empty<UiDiffEntry>(), new Dictionary<string, string>(), err, Array.Empty<UiViewportProbeResult>()), Array.Empty<string>(), err, maxAttempts, false,
+                BuildHandoff("Authorization", err, maxAttempts));
         }
 
         if (request.Operations.Count > maxOps)
         {
             var err = new[] { UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Operation count {request.Operations.Count} exceeds grant MaxOperations={maxOps}.", currentRevision: currentRev) };
-            return new(false, false, 0, currentRev, null, new(false, currentRev, currentRev, Array.Empty<UiDiffEntry>(), new Dictionary<string, string>(), err, Array.Empty<UiViewportProbeResult>()), Array.Empty<string>(), err, maxAttempts);
+            return new(false, false, 0, currentRev, null, new(false, currentRev, currentRev, Array.Empty<UiDiffEntry>(), new Dictionary<string, string>(), err, Array.Empty<UiViewportProbeResult>()), Array.Empty<string>(), err, maxAttempts, false,
+                BuildHandoff("LockOrScope", err, maxAttempts));
         }
 
         // Ensure every Insert op carries a ref so newly inserted overflowing Text nodes map back cleanly in the same tx (Spec 0254 R8).
@@ -94,8 +107,11 @@ public static class UiAutoRepairEngine
 
             if (!lastPreview.Ok)
             {
-                // Unrecoverable semantic/schema/lock/scope/stale errors abort immediately with zero writes.
-                return new(false, false, attempt, currentRev, null, lastPreview, appliedRepairs, lastPreview.Diagnostics, maxAttempts - attempt);
+                // Unrecoverable semantic/schema/lock/scope/stale errors abort immediately with zero writes and structured handoff.
+                string stage = lastPreview.Diagnostics.Any(static d => d.Code is UiErrorCode.LockedTarget or UiErrorCode.ScopeViolation)
+                    ? "LockOrScope" : "Validation";
+                return new(false, false, attempt, currentRev, null, lastPreview, appliedRepairs, lastPreview.Diagnostics, maxAttempts - attempt, false,
+                    BuildHandoff(stage, lastPreview.Diagnostics, maxAttempts - attempt));
             }
 
             bool clean = lastPreview.Viewports.All(static v => !v.HasOverflow && !v.HasClippedInteractive);
@@ -105,7 +121,8 @@ public static class UiAutoRepairEngine
                     return new(true, false, attempt, currentRev, null, lastPreview, appliedRepairs, lastPreview.Diagnostics, maxAttempts - attempt);
 
                 UiCommitReceipt receipt = session.Commit(candidateReq);
-                var result = new UiAutoRepairResult(receipt.Ok, receipt.Ok, attempt, receipt.Revision, receipt, lastPreview, appliedRepairs, receipt.Diagnostics, maxAttempts - attempt);
+                UiRepairFailureHandoff? commitHandoff = receipt.Ok ? null : BuildHandoff("Commit", receipt.Diagnostics, maxAttempts - attempt);
+                var result = new UiAutoRepairResult(receipt.Ok, receipt.Ok, attempt, receipt.Revision, receipt, lastPreview, appliedRepairs, receipt.Diagnostics, maxAttempts - attempt, false, commitHandoff);
                 if (receipt.Ok && !string.IsNullOrWhiteSpace(request.RequestId))
                     session.StoreCachedAutoRepair(request.DocumentId, request.RequestId, cacheHash, result);
                 return result;
@@ -113,7 +130,7 @@ public static class UiAutoRepairEngine
 
             if (attempt == maxAttempts) break;
 
-            // Attempt deterministic layout overflow repair across existing nodes, newly inserted nodes, and exposed parts (Spec 0254 R8).
+            // Attempt deterministic layout overflow & narrow-screen clip repair across unlocked authorized nodes (Spec 0254 R8, Spec 0268 R2).
             if (!TryAppendLayoutRepairs(session, baseDoc, projectedDoc ?? baseDoc, locks, callerScope, ceilingScope, lastPreview, workingOps, maxOps, appliedRepairs, out UiDiagnostic? refusal))
             {
                 var diags = new List<UiDiagnostic>(lastPreview.Diagnostics);
@@ -121,7 +138,9 @@ public static class UiAutoRepairEngine
                     diags.Add(refusal);
                 else
                     diags.Add(UiDiagnostic.Error(UiErrorCode.PropertyOutOfRange, $"Auto-repair could not resolve remaining overflow/clipping (attempt {attempt}/{maxAttempts}, remaining {maxAttempts - attempt}).", currentRevision: currentRev));
-                return new(false, false, attempt, currentRev, null, lastPreview, appliedRepairs, diags, maxAttempts - attempt);
+                string failStage = refusal?.Code is UiErrorCode.LockedTarget or UiErrorCode.ScopeViolation ? "LockOrScope" : "LayoutRepair";
+                return new(false, false, attempt, currentRev, null, lastPreview, appliedRepairs, diags, maxAttempts - attempt, false,
+                    BuildHandoff(failStage, diags, maxAttempts - attempt));
             }
         }
 
@@ -129,7 +148,8 @@ public static class UiAutoRepairEngine
         {
             UiDiagnostic.Error(UiErrorCode.PropertyOutOfRange, $"Overflow persisted after {maxAttempts} bounded repair attempt(s) (remaining 0).", currentRevision: currentRev)
         };
-        return new(false, false, maxAttempts, currentRev, null, lastPreview, appliedRepairs, budgetDiag, 0);
+        return new(false, false, maxAttempts, currentRev, null, lastPreview, appliedRepairs, budgetDiag, 0, false,
+            BuildHandoff("BudgetExhausted", budgetDiag, 0));
     }
 
     private static bool TryAppendLayoutRepairs(
@@ -162,9 +182,7 @@ public static class UiAutoRepairEngine
             {
                 if (!nodeRep.TextOverflow) continue;
                 firstVpReport.TryAdd(nodeRep.Id, (vp, nodeRep));
-                float reqH = MathF.Ceiling(MathF.Max(nodeRep.CanvasRect.Height, nodeRep.RequiredHeight + 4f));
-                if (!maxReqHByNode.TryGetValue(nodeRep.Id, out float prevH) || reqH > prevH) maxReqHByNode[nodeRep.Id] = reqH;
-
+                float maxInnerH = float.PositiveInfinity;
                 float targetW = nodeRep.CanvasRect.Width;
                 if (projectedDoc.Root.TryFindParent(nodeRep.Id, out UiNode? pNode, out _, out _) && pNode is not null)
                 {
@@ -173,8 +191,16 @@ public static class UiAutoRepairEngine
                     {
                         float maxInnerW = MathF.Max(40f, parentRep.CanvasRect.Right - nodeRep.CanvasRect.X - 8f);
                         if (targetW > maxInnerW) targetW = maxInnerW;
+                        if (parentRep.CanvasRect.Height > 16f)
+                            maxInnerH = MathF.Max(20f, parentRep.CanvasRect.Bottom - nodeRep.CanvasRect.Y - 8f);
                     }
                 }
+                // M10.2: shrink overly tall clipped Text boxes to fit narrow containers when actual text fits cleanly.
+                float reqH = nodeRep.Clipped && nodeRep.RequiredHeight + 4f <= maxInnerH
+                    ? MathF.Ceiling(MathF.Min(maxInnerH, MathF.Max(20f, nodeRep.RequiredHeight + 4f)))
+                    : MathF.Ceiling(MathF.Max(nodeRep.CanvasRect.Height, nodeRep.RequiredHeight + 4f));
+                if (!maxReqHByNode.TryGetValue(nodeRep.Id, out float prevH) || (nodeRep.Clipped ? reqH < prevH : reqH > prevH))
+                    maxReqHByNode[nodeRep.Id] = reqH;
                 if (!minTargetWByNode.TryGetValue(nodeRep.Id, out float prevW) || targetW < prevW) minTargetWByNode[nodeRep.Id] = targetW;
             }
         }
@@ -295,42 +321,74 @@ public static class UiAutoRepairEngine
             return false;
         }
 
-        // Also handle clipped interactive nodes inside a Panel by expanding parent container height if unlocked & in scope.
-        if (!addedAny)
+        // Also handle clipped interactive/button nodes inside containers (shrink width for narrow screens, or expand unlocked parent height).
+        foreach (UiViewportProbeResult vp in preview.Viewports)
         {
-            foreach (UiViewportProbeResult vp in preview.Viewports)
+            foreach (UiLayoutNodeReport nodeRep in vp.Nodes)
             {
-                foreach (UiLayoutNodeReport nodeRep in vp.Nodes)
+                if (!nodeRep.Clipped || (!nodeRep.Focusable && !string.Equals(nodeRep.Type, "Button", StringComparison.Ordinal))) continue;
+                if (!projectedDoc.Root.TryFindParent(nodeRep.Id, out UiNode? container, out _, out _) || container is null) continue;
+                UiLayoutNodeReport? parentRep = vp.Nodes.FirstOrDefault(n => n.Id == container.Id);
+                if (parentRep is null) continue;
+                // M10.2: if a clipped child exceeds narrow parent width, clamp the child width inside parent first without disturbing parent/siblings.
+                float maxChildW = MathF.Max(48f, MathF.Floor(parentRep.CanvasRect.Right - nodeRep.CanvasRect.X - 8f));
+                if (nodeRep.CanvasRect.Right > parentRep.CanvasRect.Right + 0.5f &&
+                    !locks.IsLockedForProperty(projectedDoc, nodeRep.Id, "size", out _) &&
+                    UiEditScope.IsNodeAllowed(projectedDoc, nodeRep.Id, callerScope, ceilingScope) &&
+                    UiEditScope.IsPropertyAllowed("size", callerScope, ceilingScope))
                 {
-                    if (!nodeRep.Clipped || !nodeRep.Focusable) continue;
-                    if (!projectedDoc.Root.TryFindParent(nodeRep.Id, out UiNode? container, out _, out _) || container is null) continue;
-                    if (locks.IsLockedForProperty(projectedDoc, container.Id, "size", out string? lockedBy))
+                    if (ApplyContainerSize(nodeRep.Id, baseDoc, mintedToRef, maxChildW, nodeRep.CanvasRect.Height, ops, maxOps))
                     {
-                        refusal = UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Cannot expand locked container '{container.Id}' (locked by '{lockedBy}').", nodeId: container.Id, property: "size");
-                        return false;
+                        appliedRepairs.Add($"repair:{nodeRep.Id}:narrowWidth=[{maxChildW:F0},{nodeRep.CanvasRect.Height:F0}]");
+                        addedAny = true;
+                        continue;
                     }
-                    if (!UiEditScope.IsNodeAllowed(projectedDoc, container.Id, callerScope, ceilingScope) ||
-                        !UiEditScope.IsPropertyAllowed("size", callerScope, ceilingScope))
+                }
+                if (!nodeRep.Focusable) continue;
+                if (locks.IsLockedForProperty(projectedDoc, container.Id, "size", out string? lockedBy))
+                {
+                    refusal = UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Cannot expand locked container '{container.Id}' (locked by '{lockedBy}').", nodeId: container.Id, property: "size");
+                    return false;
+                }
+                if (!UiEditScope.IsNodeAllowed(projectedDoc, container.Id, callerScope, ceilingScope) ||
+                    !UiEditScope.IsPropertyAllowed("size", callerScope, ceilingScope))
+                {
+                    refusal = UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Cannot expand out-of-scope container '{container.Id}'.", nodeId: container.Id, property: "size");
+                    return false;
+                }
+                float neededH = MathF.Ceiling((nodeRep.CanvasRect.Bottom - parentRep.CanvasRect.Y) + 16f);
+                if (neededH > parentRep.CanvasRect.Height + 0.5f)
+                {
+                    if (ApplyContainerSize(container.Id, baseDoc, mintedToRef, parentRep.CanvasRect.Width, neededH, ops, maxOps))
                     {
-                        refusal = UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Cannot expand out-of-scope container '{container.Id}'.", nodeId: container.Id, property: "size");
-                        return false;
-                    }
-                    UiLayoutNodeReport? parentRep = vp.Nodes.FirstOrDefault(n => n.Id == container.Id);
-                    if (parentRep is null) continue;
-                    float neededH = MathF.Ceiling((nodeRep.CanvasRect.Bottom - parentRep.CanvasRect.Y) + 16f);
-                    if (neededH > parentRep.CanvasRect.Height + 0.5f)
-                    {
-                        if (ApplyContainerSize(container.Id, baseDoc, mintedToRef, parentRep.CanvasRect.Width, neededH, ops, maxOps))
-                        {
-                            appliedRepairs.Add($"repair:{container.Id}:size=[{parentRep.CanvasRect.Width:F0},{neededH:F0}]");
-                            addedAny = true;
-                        }
+                        appliedRepairs.Add($"repair:{container.Id}:size=[{parentRep.CanvasRect.Width:F0},{neededH:F0}]");
+                        addedAny = true;
                     }
                 }
             }
         }
 
         return addedAny;
+    }
+
+    private static UiRepairFailureHandoff BuildHandoff(string stage, IReadOnlyList<UiDiagnostic> diags, int remainingBudget)
+    {
+        var nodes = diags
+            .Where(static d => !string.IsNullOrWhiteSpace(d.NodeId))
+            .Select(static d => d.NodeId!)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        string explanation = diags.Count > 0
+            ? string.Join(" | ", diags.Where(static d => d.Severity == UiDiagnosticSeverity.Error).DefaultIfEmpty(diags[0]).Take(3).Select(static d => d.Message))
+            : $"Repair stopped at stage '{stage}'.";
+        string next = stage switch
+        {
+            "Authorization" => "Grant AI draft write authorization in Editor or review preview diff manually.",
+            "LockOrScope" => "Respect locked regions / scope ceiling or request designer handoff for protected nodes.",
+            "BudgetExhausted" => "Hand draft back to designer or increase repair budget after adjusting layout constraints.",
+            _ => "Inspect localized diagnostics and revise candidate transaction before retrying.",
+        };
+        return new UiRepairFailureHandoff(stage, nodes, explanation, next, DraftPreserved: true, RemainingBudget: remainingBudget);
     }
 
     private static void TryExpandParentContainer(

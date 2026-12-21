@@ -50,6 +50,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         public string? BackingPath { get; set; }
         public ulong LastSavedRevision { get; set; }
         public string? SelectedNodeId { get; set; }
+        public List<string> SelectedNodeIds { get; } = new();
         public ulong LastGoodRevision { get; set; }
     }
 
@@ -64,6 +65,9 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     private readonly UiEditorTextureRegistry _textureRegistry = new();
     private readonly Dictionary<string, TabState> _tabs = new(StringComparer.Ordinal);
     private readonly List<string> _tabOrder = new();
+    private readonly List<string> _selectedNodeIds = new();
+    private readonly UiReviewHandoffQueue _reviewQueue = new();
+    private int _diagnosticCursor = -1;
 
     private UiProjectCatalog? _projectCatalog;
     private string? _loadedCatalogDir;
@@ -98,6 +102,8 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     public event Action? StateChanged;
 
     public UiAuthoringSession Session => _session;
+    public UiReviewHandoffQueue ReviewQueue => _reviewQueue;
+    public bool SharedTemplateWritesAuthorized => RunSession(s => s.Policy.AllowSharedTemplateWrites);
     public UiProjectCatalog? ProjectCatalog => _projectCatalog;
     public UiFontRegistry Fonts => _fonts;
     public UiDragSnapController Drag => _drag;
@@ -111,6 +117,8 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     public bool HasUnsavedChanges => _documentId is not null && _revision != _lastSavedRevision;
     public bool HasAnyUnsavedChanges => GetOpenTabs().Any(static t => t.HasUnsavedChanges);
     public string? SelectedNodeId { get; private set; }
+    public IReadOnlyList<string> SelectedNodeIds => _selectedNodeIds;
+    public string? HighlightedDiagnosticProperty { get; private set; }
     public UiAiAuthorizationMode AiAuthorizationMode { get; private set; } = UiAiAuthorizationMode.PreviewOnly;
     public bool AiDiskSaveAuthorized => RunSession(s => s.Policy.AllowAiDiskSave);
     public string? AiAuthorizedDocumentId => RunSession(s => s.Policy.AuthorizedDocumentId);
@@ -346,6 +354,8 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         if (_documentId is not null && _tabs.TryGetValue(_documentId, out TabState? cur))
         {
             cur.SelectedNodeId = SelectedNodeId;
+            cur.SelectedNodeIds.Clear();
+            cur.SelectedNodeIds.AddRange(_selectedNodeIds);
             cur.LastSavedRevision = _lastSavedRevision;
             cur.LastGoodRevision = _lastGoodRevision;
         }
@@ -366,6 +376,9 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         _revision = rev;
         _lastSavedRevision = 0;
         SelectedNodeId = doc.Root.Id;
+        _selectedNodeIds.Clear();
+        _selectedNodeIds.Add(doc.Root.Id);
+        HighlightedDiagnosticProperty = null;
         var tab = new TabState
         {
             DocumentId = doc.Id,
@@ -410,6 +423,15 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
             _cachedDocument.Root.FindNode(SelectedNodeId) is null &&
             !UiComponentResolver.TryResolveExpandedPart(_cachedDocument, _projectCatalog?.Components, SelectedNodeId, out _))
             SelectedNodeId = _cachedDocument.Root.Id;
+        _selectedNodeIds.Clear();
+        foreach (string sid in targetTab.SelectedNodeIds)
+        {
+            if (_cachedDocument.Root.FindNode(sid) is not null ||
+                UiComponentResolver.TryResolveExpandedPart(_cachedDocument, _projectCatalog?.Components, sid, out _))
+                _selectedNodeIds.Add(sid);
+        }
+        if (_selectedNodeIds.Count == 0 && SelectedNodeId is not null) _selectedNodeIds.Add(SelectedNodeId);
+        HighlightedDiagnosticProperty = null;
 
         _diagnostics.Clear();
         _previewActions.Clear();
@@ -591,6 +613,9 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         _revision = rev;
         _lastSavedRevision = rev;
         SelectedNodeId = doc.Root.Id;
+        _selectedNodeIds.Clear();
+        _selectedNodeIds.Add(doc.Root.Id);
+        HighlightedDiagnosticProperty = null;
         var newTab = new TabState
         {
             DocumentId = doc.Id,
@@ -1362,11 +1387,171 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
 
     public void SelectNode(string? nodeId)
     {
-        if (string.Equals(SelectedNodeId, nodeId, StringComparison.Ordinal)) return;
+        if (string.Equals(SelectedNodeId, nodeId, StringComparison.Ordinal) &&
+            (_selectedNodeIds.Count == (nodeId is null ? 0 : 1))) return;
         SelectedNodeId = nodeId;
+        _selectedNodeIds.Clear();
+        if (!string.IsNullOrEmpty(nodeId)) _selectedNodeIds.Add(nodeId);
+        HighlightedDiagnosticProperty = null;
         SaveActiveTabCursor();
         NotifyChanged();
     }
+
+    // Replaces multi-selection with a deduplicated ordered node list (Spec 0268 R1).
+    public void SelectNodes(IEnumerable<string> nodeIds)
+    {
+        _selectedNodeIds.Clear();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string id in nodeIds)
+            if (!string.IsNullOrWhiteSpace(id) && seen.Add(id)) _selectedNodeIds.Add(id);
+        SelectedNodeId = _selectedNodeIds.Count > 0 ? _selectedNodeIds[0] : null;
+        HighlightedDiagnosticProperty = null;
+        SaveActiveTabCursor();
+        NotifyChanged();
+    }
+
+    public void ToggleSelectNode(string nodeId)
+    {
+        if (string.IsNullOrWhiteSpace(nodeId)) return;
+        int idx = _selectedNodeIds.FindIndex(id => string.Equals(id, nodeId, StringComparison.Ordinal));
+        if (idx >= 0) _selectedNodeIds.RemoveAt(idx);
+        else _selectedNodeIds.Add(nodeId);
+        SelectedNodeId = _selectedNodeIds.Count > 0 ? _selectedNodeIds[0] : null;
+        HighlightedDiagnosticProperty = null;
+        SaveActiveTabCursor();
+        NotifyChanged();
+    }
+
+    public void ClearSelection()
+    {
+        _selectedNodeIds.Clear();
+        SelectedNodeId = null;
+        HighlightedDiagnosticProperty = null;
+        SaveActiveTabCursor();
+        NotifyChanged();
+    }
+
+    // M10.1 atomic batch authoring operations: 1 atomic transaction & 1 Undo per document (Spec 0268 R1).
+    public UiCommitReceipt AlignSelected(UiAlignMode mode, IReadOnlyList<string>? targetNodeIds = null)
+    {
+        if (_cachedDocument is null || _previewInstance is null)
+            return FailBatch("Align", "No active UI document.");
+        _previewInstance.UpdateLayout();
+        IReadOnlyList<string> ids = targetNodeIds ?? _selectedNodeIds;
+        UiBatchBuildResult built = UiBatchEditOperations.BuildAlign(_cachedDocument, _previewInstance, _session.Catalog, _cachedLocks, ids, mode);
+        return CommitBatchResult(built);
+    }
+
+    public UiCommitReceipt DistributeSelected(UiDistributeAxis axis, IReadOnlyList<string>? targetNodeIds = null)
+    {
+        if (_cachedDocument is null || _previewInstance is null)
+            return FailBatch("Distribute", "No active UI document.");
+        _previewInstance.UpdateLayout();
+        IReadOnlyList<string> ids = targetNodeIds ?? _selectedNodeIds;
+        UiBatchBuildResult built = UiBatchEditOperations.BuildDistribute(_cachedDocument, _previewInstance, _session.Catalog, _cachedLocks, ids, axis);
+        return CommitBatchResult(built);
+    }
+
+    public UiCommitReceipt BatchSetProperty(string property, UiPropValue value, string? partId = null, IReadOnlyList<string>? targetNodeIds = null)
+    {
+        if (_cachedDocument is null) return FailBatch("BatchSetProperty", "No active UI document.");
+        IReadOnlyList<string> ids = targetNodeIds ?? _selectedNodeIds;
+        UiBatchBuildResult built = UiBatchEditOperations.BuildBatchSetProperty(_cachedDocument, _cachedLocks, ids, property, value, partId);
+        return CommitBatchResult(built);
+    }
+
+    public UiCommitReceipt BatchResetProperty(string property, string? partId = null, IReadOnlyList<string>? targetNodeIds = null)
+    {
+        if (_cachedDocument is null) return FailBatch("BatchResetProperty", "No active UI document.");
+        IReadOnlyList<string> ids = targetNodeIds ?? _selectedNodeIds;
+        UiBatchBuildResult built = UiBatchEditOperations.BuildBatchClearOverride(_cachedDocument, _cachedLocks, ids, property, partId);
+        return CommitBatchResult(built);
+    }
+
+    public UiCommitReceipt BatchBindData(string port, string dataSource, string? partId = null, IReadOnlyList<string>? targetNodeIds = null)
+    {
+        if (_cachedDocument is null) return FailBatch("BatchBindData", "No active UI document.");
+        IReadOnlyList<string> ids = targetNodeIds ?? _selectedNodeIds;
+        UiBatchBuildResult built = UiBatchEditOperations.BuildBatchBindData(_cachedDocument, _cachedLocks, ids, port, dataSource, partId);
+        return CommitBatchResult(built);
+    }
+
+    public IReadOnlyList<UiComponentInstanceMatch> FindComponentInstances(string componentIdOrSpecifier, bool allOpenDocuments = false)
+    {
+        if (!allOpenDocuments)
+            return _cachedDocument is null ? Array.Empty<UiComponentInstanceMatch>() : UiBatchEditOperations.FindComponentInstances(_cachedDocument, componentIdOrSpecifier);
+        var all = new List<UiComponentInstanceMatch>();
+        foreach (string tabId in _tabOrder)
+        {
+            UiDocument? doc = null;
+            if (RunSession(s => s.TryRead(tabId, out doc, out _, out _)) && doc is not null)
+                all.AddRange(UiBatchEditOperations.FindComponentInstances(doc, componentIdOrSpecifier));
+        }
+        return all;
+    }
+
+    public UiCommitReceipt BatchReplaceComponent(string targetSpecifier, IReadOnlyList<string>? instanceNodeIds = null, string? expectedDigest = null)
+    {
+        if (_cachedDocument is null) return FailBatch("BatchReplaceComponent", "No active UI document.");
+        IReadOnlyList<string> ids = instanceNodeIds ?? _selectedNodeIds;
+        UiBatchBuildResult built = UiBatchEditOperations.BuildBatchReplaceComponent(_cachedDocument, _cachedLocks, _projectCatalog, ids, targetSpecifier, expectedDigest);
+        return CommitBatchResult(built);
+    }
+
+    // Jumps editor selection & property highlight directly to a diagnostic target across open tabs (Spec 0268 R1).
+    public bool JumpToDiagnostic(UiDiagnostic diagnostic, string? documentId = null)
+    {
+        if (!string.IsNullOrWhiteSpace(documentId) && !string.Equals(documentId, _documentId, StringComparison.Ordinal))
+            if (!SwitchToDocument(documentId)) return false;
+        if (string.IsNullOrWhiteSpace(diagnostic.NodeId)) return false;
+        SelectedNodeId = diagnostic.NodeId;
+        _selectedNodeIds.Clear();
+        _selectedNodeIds.Add(diagnostic.NodeId);
+        HighlightedDiagnosticProperty = diagnostic.Property;
+        SaveActiveTabCursor();
+        NotifyChanged();
+        return true;
+    }
+
+    public bool JumpToDiagnostic(int index)
+    {
+        if (index < 0 || index >= _diagnostics.Count) return false;
+        _diagnosticCursor = index;
+        return JumpToDiagnostic(_diagnostics[index]);
+    }
+
+    public bool JumpToNextDiagnostic()
+    {
+        if (_diagnostics.Count == 0) return false;
+        for (int offset = 1; offset <= _diagnostics.Count; ++offset)
+        {
+            int idx = (_diagnosticCursor + offset) % _diagnostics.Count;
+            if (!string.IsNullOrWhiteSpace(_diagnostics[idx].NodeId))
+            {
+                _diagnosticCursor = idx;
+                return JumpToDiagnostic(_diagnostics[idx]);
+            }
+        }
+        return false;
+    }
+
+    private UiCommitReceipt CommitBatchResult(UiBatchBuildResult built)
+    {
+        if (!built.Ok)
+        {
+            var fail = new UiCommitReceipt(false, _documentId ?? "", "", _revision, false, Array.Empty<UiDiffEntry>(), built.Diagnostics, new Dictionary<string, string>());
+            ApplyReceipt(fail, recordUndoLane: false);
+            return fail;
+        }
+        if (built.Operations.Count == 0)
+            return new UiCommitReceipt(true, _documentId ?? "", "", _revision, false, Array.Empty<UiDiffEntry>(), Array.Empty<UiDiagnostic>(), new Dictionary<string, string>());
+        return CommitOperations(built.Operations, built.Summary);
+    }
+
+    private UiCommitReceipt FailBatch(string summary, string message) =>
+        new(false, _documentId ?? "", "", _revision, false, Array.Empty<UiDiffEntry>(),
+            new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"{summary}: {message}") },
+            new Dictionary<string, string>());
 
     public string? PickNodeAtScreenPoint(float screenX, float screenY)
     {
@@ -1507,6 +1692,9 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     public UiInspectorSnapshot? GetSelectedInspector() =>
         _cachedDocument is null ? null : UiInspectorProjection.BuildInspector(_cachedDocument, _cachedLocks, _session.Catalog, SelectedNodeId, _projectCatalog?.Components, _previewInstance?.Controllers.ActivePages);
 
+    public UiBatchInspectorSnapshot? GetBatchInspector(IReadOnlyList<string>? nodeIds = null) =>
+        _cachedDocument is null ? null : UiInspectorProjection.BuildBatchInspector(_cachedDocument, _cachedLocks, _session.Catalog, nodeIds ?? _selectedNodeIds, _projectCatalog?.Components, _previewInstance?.Controllers.ActivePages);
+
     public UiResolvedLayoutInfo? GetSelectedLayoutInfo() =>
         SelectedNodeId is not null && _previewInstance?.FindNode(SelectedNodeId) is { } rn ? rn.LayoutInfo : null;
 
@@ -1531,6 +1719,77 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
 
     public IReadOnlyList<UiTransactionRecord> GetHistory() =>
         _documentId is null ? Array.Empty<UiTransactionRecord>() : RunSession(s => s.GetHistory(_documentId).ToList());
+
+    // M10.3 per-document/group review queue & separate shared-template authorization controls (Spec 0268 R3).
+    public void SetSharedTemplateWriteAuthorization(bool allow)
+    {
+        RunSession(s => { s.Policy = s.Policy with { AllowSharedTemplateWrites = allow }; return true; });
+        NotifyChanged();
+    }
+
+    public UiReviewProposal StageReviewProposal(
+        string groupId,
+        IReadOnlyList<UiOperation> operations,
+        string? documentId = null,
+        UiActorKind actor = UiActorKind.Ai,
+        string? summary = null,
+        bool touchesSharedTemplate = false,
+        UiEditScope? scope = null)
+    {
+        string docId = documentId ?? _documentId ?? string.Empty;
+        UiReviewProposal prop = RunSession(s =>
+        {
+            s.TryRead(docId, out _, out ulong rev, out _);
+            var req = new UiCommitRequest(docId, rev, $"stage_{groupId}_{++_reqCounter}", operations, actor, summary ?? groupId, scope);
+            return _reviewQueue.Stage(s, groupId, req, touchesSharedTemplate, locale: Locale);
+        });
+        NotifyChanged();
+        return prop;
+    }
+
+    public UiCommitReceipt AcceptReviewProposal(string proposalId)
+    {
+        UiCommitReceipt receipt = RunSession(s => _reviewQueue.Accept(s, proposalId));
+        if (string.Equals(receipt.DocumentId, _documentId, StringComparison.Ordinal))
+            ApplyReceipt(receipt, recordUndoLane: true);
+        else
+            NotifyChanged();
+        return receipt;
+    }
+
+    public bool RejectReviewProposal(string proposalId)
+    {
+        bool ok = _reviewQueue.Reject(proposalId);
+        if (ok) NotifyChanged();
+        return ok;
+    }
+
+    public UiCommitReceipt UndoReviewProposal(string proposalId)
+    {
+        UiCommitReceipt receipt = RunSession(s => _reviewQueue.UndoAccepted(s, proposalId));
+        if (string.Equals(receipt.DocumentId, _documentId, StringComparison.Ordinal))
+            ApplyReceipt(receipt, recordUndoLane: false);
+        else
+            NotifyChanged();
+        return receipt;
+    }
+
+    public UiCommitReceipt RedoReviewProposal(string proposalId)
+    {
+        UiCommitReceipt receipt = RunSession(s => _reviewQueue.Redo(s, proposalId));
+        if (string.Equals(receipt.DocumentId, _documentId, StringComparison.Ordinal))
+            ApplyReceipt(receipt, recordUndoLane: false);
+        else
+            NotifyChanged();
+        return receipt;
+    }
+
+    public UiReviewProposal? RebaseReviewProposal(string proposalId)
+    {
+        UiReviewProposal? rebased = RunSession(s => _reviewQueue.RebaseProposal(s, proposalId, locale: Locale));
+        if (rebased is not null) NotifyChanged();
+        return rebased;
+    }
 
     public void Dispose()
     {

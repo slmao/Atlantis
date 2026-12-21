@@ -48,6 +48,7 @@ internal static class UiMcpTests
             await TestM85TransitionsSharedTrackAndHandoff(hostDll, repoRoot, Check);
             await TestM86ComplexInputDescribeLockAndHandoff(hostDll, repoRoot, Check);
             await TestM9RpgInventoryEndToEndHandoff(hostDll, repoRoot, Check);
+            await TestM10ScopedContextAndRepairHandoff(hostDll, repoRoot, Check);
             Console.WriteLine($"UI MCP: {passed} checks passed, 0 failed");
             return 0;
         }
@@ -1207,6 +1208,96 @@ internal static class UiMcpTests
                 new UiOperation { Op = UiOpKind.SetProperty, Target = "equipWeaponSlot", Property = "slotLabel", Value = UiPropValue.FromString("Main Weapon") },
             }, UiActorKind.Human, "Edit component instance after reopen"));
             check(postReopenEdit.Ok, "M9-3: component instance remains editable after save/reopen");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { }
+        }
+    }
+
+    // Spec 0268 (UI-M10.2): real stdio MCP closed 9-tool tier, task-scoped ui.describe payload reduction, narrow-screen repair, failureHandoff & idempotent dedup.
+    private static async Task TestM10ScopedContextAndRepairHandoff(string hostDll, string repoRoot, Action<bool, string> check)
+    {
+        string srcUiDir = Path.Combine(repoRoot, "examples", "csharp", "RpgInventory", "assets", "ui");
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_mcp_m10_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(tmpDir, "components"));
+        Directory.CreateDirectory(Path.Combine(tmpDir, "themes"));
+        Directory.CreateDirectory(Path.Combine(tmpDir, "fonts"));
+        try
+        {
+            foreach (string f in Directory.GetFiles(srcUiDir, "*.json"))
+                File.Copy(f, Path.Combine(tmpDir, Path.GetFileName(f)));
+            foreach (string sub in new[] { "components", "themes", "fonts" })
+                foreach (string f in Directory.GetFiles(Path.Combine(srcUiDir, sub)))
+                    File.Copy(f, Path.Combine(tmpDir, sub, Path.GetFileName(f)));
+
+            var (cat, _) = UiProjectCatalog.LoadFromDirectory(tmpDir);
+            var policy = new UiSessionPolicy(
+                AllowAiDraftWrites: true,
+                AllowAiDiskSave: false,
+                AiScopeCeiling: new UiEditScope(AllowedNodeIds: new HashSet<string>(StringComparer.Ordinal) { "ItemDetailPanel" }));
+            var session = new UiAuthoringSession(policy: policy);
+            session.AttachProjectCatalog(cat!);
+            string docPath = Path.Combine(tmpDir, "inventory_screen.ui.json");
+            var (doc, rev, _) = session.OpenFile(docPath);
+            check(doc is not null && rev == 1, "M10.2 MCP: official InventoryScreen loaded");
+
+            UiCommitReceipt lk = session.Commit(new UiCommitRequest(doc!.Id, rev, "m10-mcp-locks", new[]
+            {
+                new UiOperation { Op = UiOpKind.SetLock, Target = "CurrencyBar", LockScope = UiLockScope.Subtree, Locked = true },
+                new UiOperation { Op = UiOpKind.SetLock, Target = "EquipmentPanel", LockScope = UiLockScope.Subtree, Locked = true },
+            }, UiActorKind.Human));
+            check(lk.Ok && lk.Revision == 2, "M10.2 MCP: CurrencyBar & EquipmentPanel locked");
+
+            using var server = new UiAuthoringServer(session, projectRoot: tmpDir);
+            string sessionFile = Path.Combine(tmpDir, "ui-session.json");
+            File.WriteAllText(sessionFile, JsonSerializer.Serialize(new
+            {
+                protocol = server.Discovery.Protocol,
+                port = server.Discovery.Port,
+                token = server.Discovery.Token,
+                pid = server.Discovery.Pid,
+                projectRoot = server.Discovery.ProjectRoot,
+            }));
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            await using McpClient client = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
+            {
+                Name = "atlantis-ui-mcp-m10-test",
+                Command = "dotnet",
+                Arguments = [hostDll, "--ui-session", sessionFile],
+            }), cancellationToken: cts.Token);
+
+            var tools = await client.ListToolsAsync(cancellationToken: cts.Token);
+            check(tools.Count == 9, "M10.2 MCP: closed 9-tool ui.* MCP tier strictly preserved");
+
+            JsonElement fullDesc = await CallJson(client, "ui.describe", "{}", expectError: false, cts.Token);
+            JsonElement scopedDesc = await CallJson(client, "ui.describe",
+                """{"document":"rpg-inventory-screen","focusNodes":["ItemDetailPanel"],"taskGoal":"retheme_narrow"}""",
+                expectError: false, cts.Token);
+            int fullLen = fullDesc.GetRawText().Length;
+            int scopedLen = scopedDesc.GetRawText().Length;
+            check(scopedDesc.GetProperty("scoped").GetBoolean() && scopedLen < fullLen &&
+                  scopedDesc.GetProperty("taskContext").GetProperty("layout").GetArrayLength() == 4,
+                $"M10.2 MCP: scoped ui.describe shrinks payload ({scopedLen} < {fullLen}) with 4 responsive viewports");
+
+            // Scoped narrow-screen repair on ItemDetailPanel + duplicate requestId 0-write dedup.
+            const string repairArgs = """{"document":"rpg-inventory-screen","expectedRevision":2,"requestId":"m10-mcp-rep","autoCommit":true,"operations":[{"op":"setProp","target":"ItemDetailPanel","property":"borderColor","value":[0.3,0.75,0.98,1]},{"op":"setProp","target":"detailActionBtn","property":"size","value":[360,42]}],"viewports":[{"name":"800x600","width":800,"height":600},{"name":"1280x720","width":1280,"height":720}]}""";
+            JsonElement rep1 = await CallJson(client, "ui.validate_and_repair", repairArgs, expectError: false, cts.Token);
+            check(rep1.GetProperty("ok").GetBoolean() && rep1.GetProperty("committed").GetBoolean() && rep1.GetProperty("revision").GetUInt64() == 3,
+                "M10.2 MCP: narrow-screen ItemDetailPanel repair succeeded and committed (r3)");
+            JsonElement repDup = await CallJson(client, "ui.validate_and_repair", repairArgs, expectError: false, cts.Token);
+            check(repDup.GetProperty("replayedFromCache").GetBoolean() && repDup.GetProperty("revision").GetUInt64() == 3,
+                "M10.2 MCP: repeated requestId replayed from cache with 0 duplicate writes");
+
+            // Locked CurrencyBar repair fails with structured failureHandoff & 0 writes.
+            JsonElement badRep = await CallJson(client, "ui.validate_and_repair",
+                """{"document":"rpg-inventory-screen","expectedRevision":3,"requestId":"m10-mcp-bad","autoCommit":true,"operations":[{"op":"setProp","target":"goldLabel","property":"fontSize","value":26}]}""",
+                expectError: true, cts.Token);
+            check(!badRep.GetProperty("ok").GetBoolean() && badRep.GetProperty("revision").GetUInt64() == 3 &&
+                  badRep.GetProperty("failureHandoff").GetProperty("draftPreserved").GetBoolean() &&
+                  badRep.GetProperty("failureHandoff").GetProperty("failureStage").GetString() == "LockOrScope",
+                "M10.2 MCP: failed repair returns localized failureHandoff with draftPreserved=true and 0 writes");
         }
         finally
         {

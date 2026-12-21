@@ -779,7 +779,20 @@ public sealed class UiEditorWindow : Window
 
     private void OnShortcutKeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.F8)
+        {
+            _workspace.JumpToNextDiagnostic();
+            e.Handled = true;
+            return;
+        }
         if (!e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+        {
+            if (e.Key == Key.L) { _workspace.AlignSelected(Atlantis.Ui.Authoring.UiAlignMode.Left); e.Handled = true; return; }
+            if (e.Key == Key.R) { _workspace.AlignSelected(Atlantis.Ui.Authoring.UiAlignMode.Right); e.Handled = true; return; }
+            if (e.Key == Key.T) { _workspace.AlignSelected(Atlantis.Ui.Authoring.UiAlignMode.Top); e.Handled = true; return; }
+            if (e.Key == Key.B) { _workspace.AlignSelected(Atlantis.Ui.Authoring.UiAlignMode.Bottom); e.Handled = true; return; }
+        }
         if (e.Key == Key.Z) { _workspace.Undo(out _); e.Handled = true; }
         else if (e.Key == Key.Y) { _workspace.Redo(out _); e.Handled = true; }
         else if (e.Key == Key.S) { _ = SaveDocumentAsync(); e.Handled = true; }

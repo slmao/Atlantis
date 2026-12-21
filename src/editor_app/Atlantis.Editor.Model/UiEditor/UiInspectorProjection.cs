@@ -69,7 +69,25 @@ public sealed record UiInspectorSnapshot(
     IReadOnlyList<UiInspectorControllerInfo>? Controllers = null,
     IReadOnlyList<UiUpgradeReport>? UpgradePreviews = null);
 
-// Pure headless projections of hierarchy rows and schema-driven inspector fields (supporting expanded component parts per Spec 0252 R3).
+public sealed record UiBatchInspectorFieldRow(
+    string Name,
+    UiPropKind Kind,
+    UiPropValue? CommonValue,
+    UiPropValue? InheritedValue,
+    bool IsMixed,
+    int OverrideCount,
+    int InheritedCount,
+    bool IsLockedAny,
+    bool IsLayoutControlledAny);
+
+public sealed record UiBatchInspectorSnapshot(
+    IReadOnlyList<string> NodeIds,
+    IReadOnlyList<string> TypesOrComponents,
+    int ComponentInstanceCount,
+    IReadOnlyList<UiBatchInspectorFieldRow> CommonProperties,
+    IReadOnlyDictionary<string, string?> CommonBindings);
+
+// Pure headless projections of hierarchy rows and schema-driven inspector fields (supporting expanded component parts per Spec 0252 R3 and multi-select batch projection per Spec 0268 R1).
 public static class UiInspectorProjection
 {
     public static IReadOnlyList<UiHierarchyItem> BuildHierarchy(
@@ -286,6 +304,70 @@ public static class UiInspectorProjection
             events,
             part.InstanceNode.Id,
             part.PartId);
+    }
+
+    // Projects inherited vs overridden values and mixed states across multi-selected nodes/instances (Spec 0268 R1).
+    public static UiBatchInspectorSnapshot? BuildBatchInspector(
+        UiDocument document,
+        UiLockSet locks,
+        UiWidgetCatalog catalog,
+        IReadOnlyList<string> nodeIds,
+        UiComponentRegistry? components = null,
+        IReadOnlyDictionary<string, string>? activeControllerPages = null)
+    {
+        var snaps = new List<UiInspectorSnapshot>();
+        foreach (string id in nodeIds)
+        {
+            UiInspectorSnapshot? s = BuildInspector(document, locks, catalog, id, components, activeControllerPages);
+            if (s is not null) snaps.Add(s);
+        }
+        if (snaps.Count == 0) return null;
+
+        var commonPropNames = new HashSet<string>(snaps[0].Properties.Select(static p => p.Name), StringComparer.Ordinal);
+        for (int i = 1; i < snaps.Count; ++i)
+            commonPropNames.IntersectWith(snaps[i].Properties.Select(static p => p.Name));
+
+        var rows = new List<UiBatchInspectorFieldRow>(commonPropNames.Count);
+        foreach (string propName in commonPropNames.OrderBy(static n => n, StringComparer.Ordinal))
+        {
+            UiInspectorFieldRow first = snaps[0].Properties.First(p => string.Equals(p.Name, propName, StringComparison.Ordinal));
+            bool mixed = false;
+            int ovCount = 0;
+            int inhCount = 0;
+            bool lockedAny = false;
+            bool controlledAny = false;
+            UiPropValue? inheritedVal = first.DefaultValue;
+
+            foreach (UiInspectorSnapshot snap in snaps)
+            {
+                UiInspectorFieldRow r = snap.Properties.First(p => string.Equals(p.Name, propName, StringComparison.Ordinal));
+                if (!r.Value.Equals(first.Value)) mixed = true;
+                if (r.IsLocalOverride) ovCount++; else inhCount++;
+                if (r.IsLocked) lockedAny = true;
+                if (r.IsLayoutControlled) controlledAny = true;
+                if (inheritedVal is not null && (r.DefaultValue is null || !r.DefaultValue.Equals(inheritedVal)))
+                    inheritedVal = null;
+            }
+            rows.Add(new UiBatchInspectorFieldRow(
+                propName, first.Kind, mixed ? null : first.Value, inheritedVal, mixed, ovCount, inhCount, lockedAny, controlledAny));
+        }
+
+        var bindingKeys = new HashSet<string>(snaps[0].Bindings.Keys, StringComparer.Ordinal);
+        foreach (UiInspectorSnapshot snap in snaps) bindingKeys.UnionWith(snap.Bindings.Keys);
+        var commonBindings = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (string bk in bindingKeys.OrderBy(static k => k, StringComparer.Ordinal))
+        {
+            string? firstVal = snaps[0].Bindings.TryGetValue(bk, out string? v0) ? v0 : null;
+            bool allSame = snaps.All(s => string.Equals(s.Bindings.TryGetValue(bk, out string? vi) ? vi : null, firstVal, StringComparison.Ordinal));
+            commonBindings[bk] = allSame ? firstVal : null;
+        }
+
+        return new UiBatchInspectorSnapshot(
+            snaps.Select(static s => s.NodeId).ToList(),
+            snaps.Select(static s => s.TypeOrComponent).Distinct(StringComparer.Ordinal).ToList(),
+            snaps.Count(static s => s.IsComponentInstance),
+            rows,
+            commonBindings);
     }
 
     private static void AppendNode(

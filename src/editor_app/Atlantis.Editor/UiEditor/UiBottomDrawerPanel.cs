@@ -17,7 +17,7 @@ namespace Atlantis.Editor.UiEditor;
 // Collapsible studio bottom drawer with count badges, inline editable mock data pills, Human/Ai history, and clickable diagnostics (Spec 0250 R6).
 public sealed class UiBottomDrawerPanel : Border
 {
-    private enum DrawerTab { Mock, Timeline, History, Diagnostics }
+    private enum DrawerTab { Mock, Timeline, History, Review, Diagnostics }
 
     private const double ExpandedHeight = 164.0;
     private const double CollapsedHeight = 32.0;
@@ -26,10 +26,12 @@ public sealed class UiBottomDrawerPanel : Border
     private readonly Button _tabMock = MakeTabButton();
     private readonly Button _tabTimeline = MakeTabButton();
     private readonly Button _tabHistory = MakeTabButton();
+    private readonly Button _tabReview = MakeTabButton();
     private readonly Button _tabDiag = MakeTabButton();
     private readonly TextBlock _actCount = MakeBadgeText(UiEditorTheme.SuccessText);
     private readonly TextBlock _animCount = MakeBadgeText(UiEditorTheme.CyanText);
     private readonly TextBlock _histCount = MakeBadgeText(UiEditorTheme.ComponentText);
+    private readonly TextBlock _revCount = MakeBadgeText(UiEditorTheme.AccentLight);
     private readonly TextBlock _diagCount = MakeBadgeText(UiEditorTheme.SuccessText);
     private readonly Border _diagBadge = new() { CornerRadius = new CornerRadius(999), Padding = new Thickness(5, 0.5), VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _collapseBtn = new()
@@ -65,11 +67,13 @@ public sealed class UiBottomDrawerPanel : Border
         _tabMock.Content = BuildTabLabel("Mock Data & Actions", WrapBadge(_actCount, UiEditorTheme.SuccessSoft));
         _tabTimeline.Content = BuildTabLabel("Timeline", WrapBadge(_animCount, UiEditorTheme.CyanSoft));
         _tabHistory.Content = BuildTabLabel("Session & History", WrapBadge(_histCount, UiEditorTheme.ComponentSoft));
+        _tabReview.Content = BuildTabLabel("Review", WrapBadge(_revCount, UiEditorTheme.AccentSoft));
         _tabDiag.Content = BuildTabLabel("Diagnostics", _diagBadge);
 
         _tabMock.Click += (_, _) => SelectTab(DrawerTab.Mock);
         _tabTimeline.Click += (_, _) => SelectTab(DrawerTab.Timeline);
         _tabHistory.Click += (_, _) => SelectTab(DrawerTab.History);
+        _tabReview.Click += (_, _) => SelectTab(DrawerTab.Review);
         _tabDiag.Click += (_, _) => SelectTab(DrawerTab.Diagnostics);
         _collapseBtn.Click += (_, _) => ToggleCollapse();
 
@@ -77,6 +81,7 @@ public sealed class UiBottomDrawerPanel : Border
         tabRow.Children.Add(_tabMock);
         tabRow.Children.Add(_tabTimeline);
         tabRow.Children.Add(_tabHistory);
+        tabRow.Children.Add(_tabReview);
         tabRow.Children.Add(_tabDiag);
 
         var headerDock = new DockPanel();
@@ -137,6 +142,7 @@ public sealed class UiBottomDrawerPanel : Border
         _actCount.Text = _workspace.PreviewActions.Count.ToString();
         _animCount.Text = ((_workspace.Document?.Animations.Count ?? 0) + (_workspace.Document?.Transitions.Count ?? 0)).ToString();
         _histCount.Text = hist.Count.ToString();
+        _revCount.Text = _workspace.ReviewQueue.Proposals.Count.ToString();
         _diagCount.Text = diags.Count.ToString();
         _diagBadge.Background = errCount > 0 ? UiEditorTheme.ErrorSoft : UiEditorTheme.SuccessSoft;
         _diagCount.Foreground = errCount > 0 ? UiEditorTheme.ErrorText : UiEditorTheme.SuccessText;
@@ -144,6 +150,7 @@ public sealed class UiBottomDrawerPanel : Border
         StyleTab(_tabMock, _activeTab == DrawerTab.Mock);
         StyleTab(_tabTimeline, _activeTab == DrawerTab.Timeline);
         StyleTab(_tabHistory, _activeTab == DrawerTab.History);
+        StyleTab(_tabReview, _activeTab == DrawerTab.Review);
         StyleTab(_tabDiag, _activeTab == DrawerTab.Diagnostics);
 
         if (_collapsed) return;
@@ -159,6 +166,9 @@ public sealed class UiBottomDrawerPanel : Border
                 break;
             case DrawerTab.History:
                 RenderHistoryTab(hist);
+                break;
+            case DrawerTab.Review:
+                RenderReviewTab(_workspace.ReviewQueue.Proposals);
                 break;
             case DrawerTab.Diagnostics:
                 RenderDiagnosticsTab(diags);
@@ -384,8 +394,46 @@ public sealed class UiBottomDrawerPanel : Border
                 BorderBrush = Brushes.Transparent,
                 CornerRadius = new CornerRadius(5),
             };
-            btn.Click += (_, _) => { if (!string.IsNullOrEmpty(targetNode)) _workspace.SelectNode(targetNode); };
+            btn.Click += (_, _) => _workspace.JumpToDiagnostic(d);
             _bodyContent.Children.Add(btn);
+        }
+    }
+
+    private void RenderReviewTab(IReadOnlyList<UiReviewProposal> proposals)
+    {
+        if (proposals.Count == 0)
+        {
+            _bodyContent.Children.Add(new TextBlock { Text = "No staged review proposals.", FontSize = 11.5, Foreground = UiEditorTheme.Subtle });
+            return;
+        }
+        foreach (UiReviewProposal p in proposals)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            row.Children.Add(UiEditorTheme.CreatePill(p.Status.ToString().ToUpperInvariant(), UiEditorTheme.AccentSoft, UiEditorTheme.AccentBorder, UiEditorTheme.AccentLight, 9.5));
+            row.Children.Add(new TextBlock { Text = $"[{p.DocumentId}] {p.GroupId}: {p.Summary} ({p.Diff.Count} diff)", FontSize = 11.5, Foreground = UiEditorTheme.Ink, VerticalAlignment = VerticalAlignment.Center });
+            string pid = p.ProposalId;
+            if (p.Status == UiReviewStatus.Pending)
+            {
+                var acc = new Button { Content = "Accept", Height = 22, MinHeight = 22, Padding = new Thickness(8, 0), FontSize = 10.5 };
+                acc.Click += (_, _) => _workspace.AcceptReviewProposal(pid);
+                var rej = new Button { Content = "Reject", Height = 22, MinHeight = 22, Padding = new Thickness(8, 0), FontSize = 10.5 };
+                rej.Click += (_, _) => _workspace.RejectReviewProposal(pid);
+                row.Children.Add(acc);
+                row.Children.Add(rej);
+            }
+            else if (p.Status == UiReviewStatus.Accepted)
+            {
+                var undo = new Button { Content = "Undo", Height = 22, MinHeight = 22, Padding = new Thickness(8, 0), FontSize = 10.5 };
+                undo.Click += (_, _) => _workspace.UndoReviewProposal(pid);
+                row.Children.Add(undo);
+            }
+            else if (p.Status == UiReviewStatus.Undone)
+            {
+                var redo = new Button { Content = "Redo", Height = 22, MinHeight = 22, Padding = new Thickness(8, 0), FontSize = 10.5 };
+                redo.Click += (_, _) => _workspace.RedoReviewProposal(pid);
+                row.Children.Add(redo);
+            }
+            _bodyContent.Children.Add(row);
         }
     }
 

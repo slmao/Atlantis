@@ -534,6 +534,21 @@ public static class UiAuthoringProtocol
         WritePreviewDiff(w, r.Preview);
         w.WritePropertyName("diagnostics");
         WriteDiagnostics(w, r.Diagnostics);
+        if (r.FailureHandoff is { } fh)
+        {
+            w.WritePropertyName("failureHandoff");
+            w.WriteStartObject();
+            w.WriteString("failureStage", fh.FailureStage);
+            w.WritePropertyName("localizedNodeIds");
+            w.WriteStartArray();
+            foreach (string nid in fh.LocalizedNodeIds) w.WriteStringValue(nid);
+            w.WriteEndArray();
+            w.WriteString("explanation", fh.Explanation);
+            w.WriteString("suggestedNextAction", fh.SuggestedNextAction);
+            w.WriteBoolean("draftPreserved", fh.DraftPreserved);
+            w.WriteNumber("remainingBudget", fh.RemainingBudget);
+            w.WriteEndObject();
+        }
         w.WriteEndObject();
     }
 

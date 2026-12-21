@@ -235,7 +235,7 @@ public sealed record UiEditScope(
     }
 }
 
-// Session-owned authorization ceiling; preview-only by default, draft writes & disk saves granted separately (Spec 0252 R1, Spec 0254 R2).
+// Session-owned authorization ceiling; preview-only by default, draft writes, disk saves, and shared templates granted separately (Spec 0252 R1, Spec 0254 R2, Spec 0268 R3).
 public sealed record UiSessionPolicy(
     bool AllowAiDraftWrites = false,
     bool AllowAiDiskSave = false,
@@ -245,7 +245,8 @@ public sealed record UiSessionPolicy(
     int MaxAiOperations = 64,
     string? AuthorizedProjectRoot = null,
     string? AuthorizedDocumentId = null,
-    IReadOnlySet<UiOpKind>? AllowedOperations = null)
+    IReadOnlySet<UiOpKind>? AllowedOperations = null,
+    bool AllowSharedTemplateWrites = false)
 {
     public bool IsDocumentAuthorizedForAi(string documentId, string? projectRoot, out string? reason)
     {
