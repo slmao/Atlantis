@@ -49,10 +49,10 @@ Execute Wave 6 of Atlantis's ROMA-2Z real-time diffuse GI pipeline: eliminate ma
 
 ## Verification Checklist
 
-- [ ] `R1`: `AsyncDiffuseGiScroller` runs off main thread (`< 0.05 ms` dispatch, `0` threads / `0 B` on `Legacy`), coalesces rapid camera moves, discards stale `sceneGeneration`, joins cleanly, and drains deterministically in `captureImage()`.
-- [ ] `R2`: Packed `scrollShift` preserves overlapping `WorldProbe` radiance & moments on frame 1 after scroll (`0` new shaders, `0 B` extra VRAM, `0` VVL errors, `0` NaN/Inf) with smooth `1.5`-cell `domainFade`.
-- [ ] `R3`: Real-scene GI runs with `β = 0.5` (`albedo <= 0.85` bounce clamp, monotonic & finite) and 16-ray `ScreenProbe` tracing; pure `OpCapability Shader` SPIR-V verified; `bistro-unity/unity_interior` shows richer indoor bounce & smoother post-scroll visuals.
-- [ ] `R4`: Moving an opaque renderable (`>= 0.25 m`) inside the active volume triggers non-blocking async re-voxelization and updates GI bounce/occlusion; Bistro 1080p `build-prof`, Windows Debug/Release, Android `arm64-v8a` (`atlantis_runtime_host`), `tests/vulkan_backend -L gpu`, `tests/runtime`, and `tests/image_regression -L gpu` (`163/163`) all pass under Fatal VVL.
+- [x] `R1`: `AsyncDiffuseGiScroller` runs off main thread (`< 0.05 ms` dispatch, `0` threads / `0 B` on `Legacy`), coalesces rapid camera moves, discards stale `sceneGeneration`, joins cleanly, and drains deterministically in `captureImage()` (`atlantis_runtime_tests "[voxelizer],[cli]"`: `12,087` assertions in 63 cases).
+- [x] `R2`: Packed `scrollShift` preserves overlapping `WorldProbe` radiance & moments on frame 1 after scroll (`0` new shaders, `0 B` extra VRAM, `0` VVL errors, `0` NaN/Inf; Sub-check H retains `> 35%` red bounce on lights-off transition frame) with smooth `1.5`-cell `domainFade`.
+- [x] `R3`: Real-scene GI runs with `β = 0.5` (`albedo <= 0.85` bounce clamp, monotonic & finite) and 16-ray `ScreenProbe` tracing (+ high-res coplanar filter tune in `screen_probe_filter.comp.slang`); pure `OpCapability Shader` SPIR-V verified across all 13 GI SPIR-Vs; `bistro-unity/unity_interior` shows richer multi-bounce & smoother post-scroll visuals.
+- [x] `R4`: Moving an opaque renderable (`>= 0.25 m`) inside the active volume triggers non-blocking async re-voxelization and updates GI bounce/occlusion (Sub-check I blocker test); Bistro 1080p `build-prof` (`ProbeWorld`: `+0.984 ms` / `10.31 MiB`, `ProbeHybrid` `β=0.5` + 16-ray: `+1.324 ms` / `11.43 MiB`, ROMA-2Z `3.98×` faster than BOM-DDA on `screen_probe_update`); Windows Debug/Release, Android `arm64-v8a` (`atlantis_runtime_host`), `tests/vulkan_backend -L gpu` (`56/56`), `tests/runtime -L gpu` (`113/113`), and `tests/image_regression -L gpu` (`163/163`) all pass under Fatal VVL.
 
 ## Rollback Plan
 

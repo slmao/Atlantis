@@ -1024,8 +1024,9 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
                          out.unjitteredCamera.view))) {
           pw.resetScreenHistory();
         }
+        const std::uint32_t screenRays = pw.useSurfaceCache ? 16U : 8U;
         pw.writeScreenParams(pw.makeScreenParams(out.beautyCamera.view, out.beautyCamera.projection,
-                                                 out.beautyCamera.worldPosition, true));
+                                                 out.beautyCamera.worldPosition, true, screenRays));
       }
       out.deferredHasProbeWorldGi = true;
     } else if (view.deferredLive.gi.trace[0]) {

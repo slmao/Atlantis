@@ -1,4 +1,6 @@
+#include "../../src/runtime/src/diffuse_gi_scroller.h"
 #include "../../src/runtime/src/diffuse_gi_voxelizer.h"
+#include <atlantis/world/ecs/world.h>
 
 #include <bit>
 #include <catch2/catch_approx.hpp>
@@ -148,12 +150,18 @@ TEST_CASE("Spec 0269 R3: 128^3 local volume, 128->96->64 overflow chain, and AAB
   CHECK(downgraded96.config.romaResolution == 96U);
 
   // Scrolling recenter snaps volumeCenter to exact spacing (1.0 m) and AABB-culls non-overlapping instances.
+  atlantis::world::ecs::World testWorld;
+  const auto e1 = testWorld.createEntity();
+  const auto e2 = testWorld.createEntity();
   StaticVoxelSceneCache cache{};
   cache.scrollable = true;
   cache.baseConfig = WorldProbeGridConfig::bistroLocal128();
-  cache.meshes.emplace(1U, nearWall);
-  cache.meshes.emplace(2U, farWall);
+  auto meshMap = std::make_shared<StaticVoxelMeshMap>();
+  meshMap->emplace(1U, nearWall);
+  meshMap->emplace(2U, farWall);
+  cache.meshes = meshMap;
   cache.instances.push_back(StaticVoxelInstance{
+      .entity = e1,
       .meshAsset = 1U,
       .worldMatrix = kIdentity,
       .worldMin = nearWall.localMin,
@@ -161,12 +169,15 @@ TEST_CASE("Spec 0269 R3: 128^3 local volume, 128->96->64 overflow chain, and AAB
       .linearAlbedo = {0.8f, 0.1f, 0.1f},
   });
   cache.instances.push_back(StaticVoxelInstance{
+      .entity = e2,
       .meshAsset = 2U,
       .worldMatrix = kIdentity,
       .worldMin = farWall.localMin,
       .worldMax = farWall.localMax,
       .linearAlbedo = {0.1f, 0.8f, 0.1f},
   });
+  cache.entityToIndex.emplace((static_cast<std::uint64_t>(e1.generation()) << 32U) | e1.index(), 0U);
+  cache.entityToIndex.emplace((static_cast<std::uint64_t>(e2.generation()) << 32U) | e2.index(), 1U);
 
   const auto centeredFar = recenterVoxelScene(cache, {20.4f, 0.3f, -0.2f}, 3U, 5U);
   REQUIRE(centeredFar.refusal.empty());
@@ -182,4 +193,66 @@ TEST_CASE("Spec 0269 R3: 128^3 local volume, 128->96->64 overflow chain, and AAB
     const std::uint32_t g8 = (s.albedoAndFlags >> 8U) & 0xFFU;
     CHECK(g8 > r8);
   }
+}
+
+TEST_CASE("Spec 0270 R1/R4: AsyncDiffuseGiScroller coalescing, generation discard, and dynamic transform sync",
+          "[runtime][diffuse_gi][voxelizer]") {
+  const std::array<float, 16> kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  const auto nearWall = makeQuadMesh({-2.0f, -1.0f, -2.0f}, {-2.0f, -1.0f, 2.0f}, {-2.0f, 2.0f, 2.0f}, {-2.0f, 2.0f, -2.0f});
+  const auto farWall = makeQuadMesh({22.0f, -1.0f, -2.0f}, {22.0f, -1.0f, 2.0f}, {22.0f, 2.0f, 2.0f}, {22.0f, 2.0f, -2.0f});
+
+  auto cache = std::make_shared<StaticVoxelSceneCache>();
+  cache->scrollable = true;
+  cache->baseConfig = WorldProbeGridConfig::bistroLocal128();
+  auto meshMap = std::make_shared<StaticVoxelMeshMap>();
+  meshMap->emplace(1U, nearWall);
+  meshMap->emplace(2U, farWall);
+  cache->meshes = meshMap;
+  atlantis::world::ecs::World dynWorld;
+  const auto eNear = dynWorld.createEntity();
+  const auto eFar = dynWorld.createEntity();
+  cache->instances.push_back(StaticVoxelInstance{
+      .entity = eNear, .meshAsset = 1U, .worldMatrix = kIdentity, .worldMin = nearWall.localMin,
+      .worldMax = nearWall.localMax, .linearAlbedo = {0.8f, 0.1f, 0.1f}});
+  cache->instances.push_back(StaticVoxelInstance{
+      .entity = eFar, .meshAsset = 2U, .worldMatrix = kIdentity, .worldMin = farWall.localMin,
+      .worldMax = farWall.localMax, .linearAlbedo = {0.1f, 0.8f, 0.1f}});
+  cache->entityToIndex.emplace((static_cast<std::uint64_t>(eNear.generation()) << 32U) | eNear.index(), 0U);
+  cache->entityToIndex.emplace((static_cast<std::uint64_t>(eFar.generation()) << 32U) | eFar.index(), 1U);
+
+  // R4: tiny move (< 0.25 m) and out-of-volume move return nullptr (zero allocation); in-volume >= 0.25 m shares meshes.
+  const std::array<float, 3> center{0.0f, 0.0f, 0.0f};
+  const std::array<float, 3> halfExt{8.0f, 4.0f, 8.0f};
+  auto smallMove = kIdentity;
+  smallMove[12] = 0.10f;
+  auto farMove = kIdentity;
+  farMove[12] = 5.0f;  // eFar moves from x=22 to x=27, still outside [-8, 8].
+  const std::vector<DynamicVoxelTransformUpdate> noTrigger = {{eNear, smallMove}, {eFar, farMove}};
+  CHECK(updateDynamicVoxelInstances(*cache, noTrigger, center, halfExt) == nullptr);
+
+  auto bigNearMove = kIdentity;
+  bigNearMove[12] = 1.5f;  // eNear moves from x=-2 to x=-0.5 inside [-8, 8].
+  const std::vector<DynamicVoxelTransformUpdate> trigger = {{eNear, bigNearMove}};
+  const auto updated = updateDynamicVoxelInstances(*cache, trigger, center, halfExt);
+  REQUIRE(updated != nullptr);
+  CHECK(updated->meshes.get() == cache->meshes.get());  // Shared immutable mesh map (0 mesh copy).
+  CHECK(updated->instances[0].worldMatrix[12] == Catch::Approx(1.5f));
+  CHECK(updated->instances[0].worldMin[0] == Catch::Approx(-0.5f));
+
+  // R1: AsyncDiffuseGiScroller starts lazily, coalesces rapid requests, and discards stale scene generations.
+  AsyncDiffuseGiScroller scroller;
+  CHECK_FALSE(scroller.workerStarted());
+  scroller.request(cache, {0.0f, 0.0f, 0.0f}, true, 1U, 2U);
+  CHECK(scroller.workerStarted());
+  scroller.request(cache, {20.2f, 0.0f, 0.0f}, true, 1U, 3U);
+  const auto done = scroller.waitAndTake(1U);
+  REQUIRE(done.has_value());
+  CHECK(done->sceneGeneration == 1U);
+  CHECK(done->uploadRevision == 3U);
+  CHECK(done->config.volumeCenter[0] == Catch::Approx(20.0f));
+
+  // Stale generation is discarded when invalidated to gen 2.
+  scroller.request(cache, {0.0f, 0.0f, 0.0f}, true, 1U, 4U);
+  scroller.invalidate(2U);
+  CHECK_FALSE(scroller.waitAndTake(2U).has_value());
 }

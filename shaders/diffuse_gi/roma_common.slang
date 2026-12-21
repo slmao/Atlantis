@@ -44,8 +44,20 @@ struct WorldProbeParams {
     float4 biasAndTemporal;           // x = normalBias, y = viewBias, z = temporalBlend, w = constantOverride (<0 off)
     uint4 frameState;                 // x = frameIndex, y = lightingVersion, z = updateStride, w = updatePhase
     float4 volumeHalfExtentsAndBeta;  // xyz = volumeHalfExtents, w = multiBounceBeta (0 = single-bounce)
-    uint4 surfaceCacheInfo;           // x = surfaceRecordCount, y = hasSkyEnv, z = traceMode (0=ROMA,1=DDA), w = flags (bit0=screenProbe)
+    uint4 surfaceCacheInfo;           // x = surfaceRecordCount, y = hasSkyEnv, z = traceMode (0=ROMA,1=DDA),
+                                      // w = flags: bit0=screenProbe, bit1=carryOverRefresh, bits[8..31]=int8x3 scrollShift
 };
+
+int decodeSignedByte(uint byteVal) {
+    int v = int(byteVal & 0xFFu);
+    return (v >= 128) ? (v - 256) : v;
+}
+
+int3 decodeProbeScrollShift(uint surfaceCacheFlags) {
+    return int3(decodeSignedByte(surfaceCacheFlags >> 8u),
+                decodeSignedByte(surfaceCacheFlags >> 16u),
+                decodeSignedByte(surfaceCacheFlags >> 24u));
+}
 
 // Spec 0265 / ADR 0302 D2: 16-byte static occupied-voxel record paired with 4-byte RGB9E5 lit exitant radiance.
 struct SurfaceVoxelStatic {
@@ -229,7 +241,7 @@ float4 evaluateWorldProbeIrradiance(StructuredBuffer<WorldProbeSlot> probeSlots,
 
     float3 over = max(max(-gridCoord, gridCoord - maxGrid), float3(0.0));
     float maxOver = max(over.x, max(over.y, over.z));
-    float domainFade = saturate(1.0 - max(maxOver - 0.75, 0.0) / 0.5);
+    float domainFade = saturate(1.0 - max(maxOver - 0.5, 0.0) / 1.5);
     if (domainFade <= 0.0) return float4(0.0);
 
     float3 clampedCoord = clamp(gridCoord, float3(0.0), maxGrid - 1e-4);

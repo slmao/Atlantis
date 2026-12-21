@@ -1,4 +1,4 @@
-// Spec 0268 / ADR 0305 D2: 5x5 edge-stopping joint-bilateral Screen Probe anchor filter + 3x3 firefly clamp.
+// Spec 0269 / ADR 0306 D2 & Spec 0270 R3: 5x5 edge-stopping joint-bilateral Screen Probe filter + 3x3 firefly clamp.
 #include "roma_common.slang"
 
 [[vk::binding(0, 0)]] StructuredBuffer<ScreenProbeParams> screenParamsBuf;
@@ -37,8 +37,10 @@ void computeMain(uint3 dispatchId : SV_DispatchThreadID) {
     int2 cTile = int2(dispatchId.xy);
 
     // 1. 3x3 same-plane neighbor statistics for isolated tile firefly clamping.
-    float maxWorldDist = 0.85;
-    float invWorldSigma2 = 1.0 / (0.45 * 0.45);
+    bool highRes = (tilesX >= 32u);
+    float maxWorldDist = highRes ? 1.6 : 0.85;
+    float sigma = highRes ? 0.85 : 0.45;
+    float invWorldSigma2 = 1.0 / (sigma * sigma);
     float nbLums[8];
     uint nbCount = 0u;
     float nbLumSum = 0.0;
@@ -84,7 +86,7 @@ void computeMain(uint3 dispatchId : SV_DispatchThreadID) {
     float neighborClamp = min(nbCap, max(clampedCenterLum * 2.5 + 0.15, 0.25));
 
     // 2. 5x5 edge-stopping joint-bilateral spatial filter across coplanar nearby tiles.
-    float centerW = (sp.rayAndHistory.x >= 16u ? 3.0 : 1.0) * max(centerIrrC.a, 0.25);
+    float centerW = ((!highRes && sp.rayAndHistory.x >= 16u) ? 3.0 : 1.0) * max(centerIrrC.a, 0.25);
     float3 sumIrr = clampedCenter * centerW;
     float sumW = centerW;
     for (int dy = -2; dy <= 2; ++dy) {
@@ -114,7 +116,7 @@ void computeMain(uint3 dispatchId : SV_DispatchThreadID) {
             }
 
             float dist2 = float(dx * dx + dy * dy);
-            float spatialW = exp(-0.25 * dist2) * exp(-worldDist2 * invWorldSigma2);
+            float spatialW = exp((highRes ? -0.14 : -0.25) * dist2) * exp(-worldDist2 * invWorldSigma2);
             float planeW = saturate(1.0 - planeOff / planeTol);
             float normW = saturate((nDot - normalCosMin) / max(1.0 - normalCosMin, 1e-3));
             float w = spatialW * planeW * normW * saturate(nIrrC.a);

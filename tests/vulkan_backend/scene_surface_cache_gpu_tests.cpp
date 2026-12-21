@@ -620,7 +620,9 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
   auto renderFramesWith = [&](const SceneSurfaceCacheUpload& activeUpload, std::uint64_t sceneGen, int count,
                               const LightSetup& lights, bool useEnv, bool castBlocker, float temporalBlend,
                               std::uint32_t traceMode, std::uint32_t staggeredStride, float beta,
-                              WorldProbeDebugMode debugMode = WorldProbeDebugMode::GiOnly) {
+                              WorldProbeDebugMode debugMode = WorldProbeDebugMode::GiOnly,
+                              bool preserveFirstFrameTemporal = false, float screenBlendScale = 1.0f,
+                              std::uint32_t screenRays = 8U) {
     writeCameraAndLights(*camBuf.value(), pipeline.shadowLightSpaceBuffer(), cam, aspect, lights);
     for (int f = 0; f < count; ++f) {
       ViewEffectsSettings fx{};
@@ -647,9 +649,12 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
       pw.traceMode = traceMode;
       pw.staggeredStride = staggeredStride;
       pw.multiBounceBeta = beta;
-      pw.writeParams(pw.makeSceneParams(useEnv, f == 0 ? 0.0f : temporalBlend, -1.0f));
-      pw.writeScreenParams(pw.makeScreenParams(viewM, projM, camState.worldPosition, f > 0, 8U,
-                                               f == 0 ? 0.0f : 0.70f, -1.0f, 1.0f));
+      const float worldBlend = (f == 0 && !preserveFirstFrameTemporal) ? 0.0f : temporalBlend;
+      pw.writeParams(pw.makeSceneParams(useEnv, worldBlend, -1.0f));
+      pw.writeScreenParams(pw.makeScreenParams(viewM, projM, camState.worldPosition,
+                                               f > 0 || preserveFirstFrameTemporal, screenRays,
+                                               (f == 0 && !preserveFirstFrameTemporal) ? 0.0f : 0.70f, -1.0f,
+                                               screenBlendScale));
       prep.probeWorldDebugMode = debugMode;
 
       auto target = offscreen.value()->acquireTarget();
@@ -789,6 +794,66 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
     CHECK(view.deferredLive.probeWorld.uploadedRevision == 11U);
     CHECK(statsB.g > 0.015);
     CHECK(statsB.g > 1.35 * statsB.r);
+  }
+
+  // Sub-check H (Spec 0270 R2/R3): zero-pop WorldProbe temporal carry-over across 128^3 scroll & beta=0.5 + 16-ray.
+  {
+    WorldProbeGridConfig cfgCarry = WorldProbeGridConfig::bistroLocal128();
+    const auto upBase = buildRoomSurfaceCache(cfgCarry, roomSlabs, 2U, 20U);
+    // Converge World Probes with multi-bounce beta = 0.5 and 16-ray Screen Probes on scene generation 2.
+    const auto preStats = whiteCrop(renderFramesWith(upBase, 2U, 4, ptLight, false, false, 0.70f, 0U, 1U, 0.5f,
+                                                     WorldProbeDebugMode::GiOnly, false, 0.0f, 16U));
+    CHECK(preStats.nonFinite == 0U);
+    CHECK(preStats.r > 0.02);
+    CHECK(preStats.r > 1.35 * preStats.g);
+    CHECK_FALSE(view.deferredLive.probeWorld.pendingCarryOverRefresh);
+
+    // Scroll by exact +2.0 m on X (dCell = {2, 0, 0}): upload keeps prevProbeBuffer intact and stamps shift.
+    cfgCarry.volumeCenter = {2.0f, 0.0f, 0.0f};
+    cfgCarry.gridOrigin = {-5.5f, -3.5f, -7.5f};
+    const auto upShift = buildRoomSurfaceCache(cfgCarry, roomSlabs, 2U, 21U);
+    auto& pw = view.deferredLive.probeWorld;
+    REQUIRE(pw.uploadSceneSurfaceCache(gpu, upShift));
+    CHECK(pw.pendingCarryOverRefresh);
+    CHECK(pw.pendingScrollShift == std::array<std::int32_t, 3>{2, 0, 0});
+
+    // Render 1 frame with lights OFF & temporalBlend = 0.75 (World-only via screenBlendScale = 0):
+    // if probes were wiped, GI would be 0; carry-over from prevSlots[g + {2,0,0}] retains pre-scroll red bounce.
+    const auto carryStats = whiteCrop(renderFramesWith(upShift, 2U, 1, noLight, false, false, 0.75f, 0U, 1U, 0.5f,
+                                                       WorldProbeDebugMode::GiOnly, true, 0.0f, 16U));
+    CHECK_FALSE(pw.pendingCarryOverRefresh);
+    CHECK(carryStats.nonFinite == 0U);
+    CHECK(carryStats.r > 0.35 * preStats.r);
+    CHECK(carryStats.r > 1.35 * carryStats.g);
+  }
+
+  // Sub-check I (Spec 0270 R4): dynamic opaque blocker move triggers in-place carry-over refresh (dCell = 0) & darkens GI.
+  {
+    WorldProbeGridConfig cfgDyn = WorldProbeGridConfig::bistroLocal128();
+    const auto upOpen = buildRoomSurfaceCache(cfgDyn, roomSlabs, 3U, 30U);
+    const auto openStats = whiteCrop(renderFramesWith(upOpen, 3U, 4, ptLight, false, false, 0.65f, 0U, 1U, 0.5f,
+                                                      WorldProbeDebugMode::GiOnly, false, 1.0f, 16U));
+    CHECK(openStats.nonFinite == 0U);
+    CHECK(openStats.r > 0.02);
+
+    // Move a dark opaque partition directly in front of the red wall (x = -1.5), blocking red bounce.
+    const std::array<RoomBox, 4> blockedSlabs{{
+        roomSlabs[0],
+        roomSlabs[1],
+        roomSlabs[2],
+        {.bmin = {-1.70f, -2.5f, -2.8f},
+         .bmax = {-1.40f, 2.5f, 2.5f},
+         .normal = {1, 0, 0},
+         .albedo = {0.05f, 0.05f, 0.05f}},
+    }};
+    const auto upBlocked = buildRoomSurfaceCache(cfgDyn, blockedSlabs, 3U, 31U);
+    REQUIRE(view.deferredLive.probeWorld.uploadSceneSurfaceCache(gpu, upBlocked));
+    CHECK(view.deferredLive.probeWorld.pendingCarryOverRefresh);
+    CHECK(view.deferredLive.probeWorld.pendingScrollShift == std::array<std::int32_t, 3>{0, 0, 0});
+    const auto blockedStats = whiteCrop(renderFramesWith(upBlocked, 3U, 8, ptLight, false, false, 0.65f, 0U, 1U, 0.5f,
+                                                         WorldProbeDebugMode::GiOnly, true, 1.0f, 16U));
+    CHECK(blockedStats.nonFinite == 0U);
+    CHECK(blockedStats.r < 0.70 * openStats.r);
   }
 
   pipeline.retireView(view);

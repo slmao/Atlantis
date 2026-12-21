@@ -30,6 +30,7 @@ add_library(atlantis_runtime_host STATIC
   # Plan 0062 P6 (ADR-0123 D2): the editor's pick services, CPU only.
   src/scene_picking.cpp
   # Spec 0265 / ADR 0302: real-scene CPU static voxelizer for ProbeWorld/ProbeHybrid GI.
+  src/diffuse_gi_scroller.cpp
   src/diffuse_gi_voxelizer.cpp
 )
 add_library(Atlantis::RuntimeHost ALIAS atlantis_runtime_host)

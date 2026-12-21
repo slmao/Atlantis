@@ -72,12 +72,18 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         directIrr += pt.color * (pt.intensity * atten * ndotl);
     }
 
-    // 3. Single-bounce diffuse exitant radiance + optional WorldPrev multi-bounce beta.
+    // 3. Single-bounce diffuse exitant radiance + energy-conserving WorldPrev multi-bounce beta.
     float3 rad = emissive + (albedo / kRomaPi) * directIrr;
     float beta = saturate(params.volumeHalfExtentsAndBeta.w);
     if (beta > 0.0) {
-        float4 prevIrr = evaluateWorldProbeIrradiance(prevSlots, params, worldPos, surfN, surfN);
-        rad += beta * (albedo / kRomaPi) * (prevIrr.rgb * prevIrr.a);
+        WorldProbeParams prevParams = params;
+        if ((params.surfaceCacheInfo.w & 2u) != 0u) {
+            int3 dCell = decodeProbeScrollShift(params.surfaceCacheInfo.w);
+            prevParams.gridOriginAndSpacing.xyz -= float3(dCell) * max(params.gridOriginAndSpacing.w, 1e-4);
+        }
+        float4 prevIrr = evaluateWorldProbeIrradiance(prevSlots, prevParams, worldPos, surfN, surfN);
+        float3 bounceAlbedo = min(albedo, float3(0.85));
+        rad += beta * (bounceAlbedo / kRomaPi) * (prevIrr.rgb * prevIrr.a);
     }
 
     if (!all(isfinite(rad))) rad = float3(0.0);

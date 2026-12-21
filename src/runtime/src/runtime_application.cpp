@@ -54,6 +54,7 @@
 #include <variant>
 #include <vector>
 
+#include "diffuse_gi_scroller.h"
 #include "diffuse_gi_voxelizer.h"
 #include "scene_picking.h"
 #include "shader_manifest_bootstrap.h"
@@ -1065,7 +1066,11 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   textureDataMap_ = std::move(outcome.textureDataMap);
   pickGeometry_ = std::move(outcome.pickGeometry);  // Plan 0062 P5
   diffuseGiSurfaceCache_ = std::move(outcome.diffuseGiSurfaceCache);
-  diffuseGiVoxelCache_ = std::move(outcome.diffuseGiVoxelCache);
+  diffuseGiVoxelCache_ = outcome.diffuseGiVoxelCache
+                             ? std::make_shared<const StaticVoxelSceneCache>(std::move(*outcome.diffuseGiVoxelCache))
+                             : nullptr;
+  if (diffuseGiScroller_) diffuseGiScroller_->invalidate(sceneGeneration_ + 1U);
+  hasDiffuseGiRequestedCenter_ = false;
   diffuseGiUploadRevision_ = 1U;
   pickGeometryRetained_ = config.retainPickGeometry;
   preferredPresentMode_ = config.presentMode;
@@ -1458,21 +1463,25 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
     diffuseGiSurfaceCache_.emplace(detail::buildSceneSurfaceCacheUpload(
         *scene_, pickGeometry_, materialDataMap_, textureDataMap_, sceneGeneration_ + 1U, std::nullopt, &scrollCache,
         ++diffuseGiUploadRevision_));
-    if (scrollCache.scrollable) {
+    if (!scrollCache.instances.empty()) {
       if (pickGeometryRetained_) {
-        scrollCache.meshes = pickGeometry_;
+        scrollCache.meshes = std::make_shared<StaticVoxelMeshMap>(pickGeometry_);
       } else {
-        scrollCache.meshes = std::move(pickGeometry_);
+        scrollCache.meshes = std::make_shared<StaticVoxelMeshMap>(std::move(pickGeometry_));
         pickGeometry_.clear();
       }
-      diffuseGiVoxelCache_.emplace(std::move(scrollCache));
+      diffuseGiVoxelCache_ = std::make_shared<const StaticVoxelSceneCache>(std::move(scrollCache));
     } else {
       diffuseGiVoxelCache_.reset();
       if (!pickGeometryRetained_) pickGeometry_.clear();
     }
+    if (diffuseGiScroller_) diffuseGiScroller_->invalidate(sceneGeneration_ + 1U);
+    hasDiffuseGiRequestedCenter_ = false;
   } else {
     diffuseGiSurfaceCache_.reset();
     diffuseGiVoxelCache_.reset();
+    if (diffuseGiScroller_) diffuseGiScroller_->invalidate(sceneGeneration_ + 1U);
+    hasDiffuseGiRequestedCenter_ = false;
   }
   if (applyId) {
     reloadResult_.emplace(*applyId, Result<std::uint64_t, connection::authoring::ReloadError>::Ok(sceneGeneration_));
@@ -1492,23 +1501,72 @@ bool RuntimeApplication::isPlanarReceiver(const RenderableExtractionInput& input
       input.renderable.materialAsset == planarReceiver_->material;
 }
 
-void RuntimeApplication::maybeScrollDiffuseGiVolume(const std::array<float, 16>& cameraWorldMatrix) {
+void RuntimeApplication::pollCompletedDiffuseGiUpload() {
+  if (!diffuseGiScroller_) return;
+  if (auto done = diffuseGiScroller_->pollCompleted(sceneGeneration_ + 1U); done.has_value()) {
+    diffuseGiSurfaceCache_.emplace(std::move(*done));
+    hasDiffuseGiRequestedCenter_ = false;
+  }
+}
+
+void RuntimeApplication::syncDynamicDiffuseGi(std::span<const RenderableExtractionInput> renderables,
+                                              bool waitForCompletion) {
+  if (diffuseGiMode_ == DiffuseGiMode::Legacy || !diffuseGiVoxelCache_ || !diffuseGiSurfaceCache_) return;
+  pollCompletedDiffuseGiUpload();
+
+  std::vector<detail::DynamicVoxelTransformUpdate> updates;
+  updates.reserve(renderables.size());
+  for (const auto& r : renderables) {
+    updates.push_back(detail::DynamicVoxelTransformUpdate{.entity = r.entity, .worldMatrix = r.worldMatrix});
+  }
+  const auto activeCenter = hasDiffuseGiRequestedCenter_ ? diffuseGiRequestedCenter_
+                                                         : diffuseGiSurfaceCache_->config.volumeCenter;
+  const auto activeHe = diffuseGiSurfaceCache_->config.effectiveHalfExtents();
+  auto updatedCache = detail::updateDynamicVoxelInstances(*diffuseGiVoxelCache_, updates, activeCenter, activeHe);
+  if (updatedCache) {
+    diffuseGiVoxelCache_ = std::move(updatedCache);
+    if (!diffuseGiScroller_) diffuseGiScroller_ = std::make_shared<detail::AsyncDiffuseGiScroller>();
+    diffuseGiScroller_->request(diffuseGiVoxelCache_, activeCenter, /*snapCenter=*/false, sceneGeneration_ + 1U,
+                                ++diffuseGiUploadRevision_);
+  }
+  if (waitForCompletion && diffuseGiScroller_) {
+    if (auto done = diffuseGiScroller_->waitAndTake(sceneGeneration_ + 1U); done.has_value()) {
+      diffuseGiSurfaceCache_.emplace(std::move(*done));
+      hasDiffuseGiRequestedCenter_ = false;
+    }
+  }
+}
+
+void RuntimeApplication::maybeScrollDiffuseGiVolume(const std::array<float, 16>& cameraWorldMatrix,
+                                                    bool waitForCompletion) {
   if (diffuseGiMode_ == DiffuseGiMode::Legacy || !diffuseGiVoxelCache_ || !diffuseGiVoxelCache_->scrollable ||
       !diffuseGiSurfaceCache_) {
     return;
   }
-  const auto focus = detail::computeDiffuseGiFocus(cameraWorldMatrix);
-  const auto& cur = diffuseGiSurfaceCache_->config.volumeCenter;
-  const float threshold = 3.0f * std::max(diffuseGiVoxelCache_->baseConfig.spacing, 0.25f);
-  const float dx = focus[0] - cur[0];
-  const float dy = focus[1] - cur[1];
-  const float dz = focus[2] - cur[2];
-  if (dx * dx + dy * dy + dz * dz < threshold * threshold) return;
+  pollCompletedDiffuseGiUpload();
 
-  auto scrolled = detail::recenterVoxelScene(*diffuseGiVoxelCache_, focus, sceneGeneration_ + 1U,
-                                             ++diffuseGiUploadRevision_);
-  if (scrolled.refusal.empty() && !scrolled.bomWords.empty()) {
-    diffuseGiSurfaceCache_.emplace(std::move(scrolled));
+  const auto focus = detail::computeDiffuseGiFocus(cameraWorldMatrix);
+  const float spacing = std::max(diffuseGiVoxelCache_->baseConfig.spacing, 0.25f);
+  const auto& refCenter = hasDiffuseGiRequestedCenter_ ? diffuseGiRequestedCenter_
+                                                       : diffuseGiSurfaceCache_->config.volumeCenter;
+  const float threshold = 3.0f * spacing;
+  const float dx = focus[0] - refCenter[0];
+  const float dy = focus[1] - refCenter[1];
+  const float dz = focus[2] - refCenter[2];
+  if (dx * dx + dy * dy + dz * dz >= threshold * threshold) {
+    const auto snap = [spacing](float v) { return std::round(v / spacing) * spacing; };
+    const std::array<float, 3> snapped{snap(focus[0]), snap(focus[1]), snap(focus[2])};
+    if (!diffuseGiScroller_) diffuseGiScroller_ = std::make_shared<detail::AsyncDiffuseGiScroller>();
+    diffuseGiRequestedCenter_ = snapped;
+    hasDiffuseGiRequestedCenter_ = true;
+    diffuseGiScroller_->request(diffuseGiVoxelCache_, snapped, /*snapCenter=*/true, sceneGeneration_ + 1U,
+                                ++diffuseGiUploadRevision_);
+  }
+  if (waitForCompletion && diffuseGiScroller_) {
+    if (auto done = diffuseGiScroller_->waitAndTake(sceneGeneration_ + 1U); done.has_value()) {
+      diffuseGiSurfaceCache_.emplace(std::move(*done));
+      hasDiffuseGiRequestedCenter_ = false;
+    }
   }
 }
 
@@ -2343,7 +2401,8 @@ void RuntimeApplication::runFrame() {
     cameraIdentity = (cameraIdentity ^ activeCameraEntity_->generation()) * 1099511628211ULL;
     if (cameraIdentity == 0) cameraIdentity = 1;
   }
-  maybeScrollDiffuseGiVolume(cameraWorldMatrix);
+  syncDynamicDiffuseGi(visible ? *visible : renderables, /*waitForCompletion=*/false);
+  maybeScrollDiffuseGiVolume(cameraWorldMatrix, /*waitForCompletion=*/false);
   renderer::LiveViewPrepareInput prepareInput{
       .extent = currentExtent,
       .targetFormat = currentFormat,
@@ -3568,7 +3627,8 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   bool hadFailure = (lifecycle_.state() == RuntimeLifecycleState::Failed);
   lifecycle_.beginShutdown();
 
-  // Join background async asset decode worker before waitIdle() and GPU teardown (Spec 0232 R2).
+  // Join background async asset decode & GI scroller workers before waitIdle() and GPU teardown (Spec 0232 / 0270).
+  diffuseGiScroller_.reset();
   if (asyncAssetLoader_) {
     asyncAssetLoader_->stop();
     asyncAssetLoader_.reset();

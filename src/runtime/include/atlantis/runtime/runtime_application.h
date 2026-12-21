@@ -67,6 +67,10 @@ class StaticMeshAssetData;
 namespace atlantis::runtime {
 
 namespace detail {
+class AsyncDiffuseGiScroller;
+}
+
+namespace detail {
 struct MaterialDiagnosticBasis;
 struct MeshPreviewResources;
 struct RenderLookResources;
@@ -760,9 +764,14 @@ class RuntimeApplication {
   std::optional<RenderPath> renderPathRequest_;
   DiffuseGiMode diffuseGiMode_ = DiffuseGiMode::Legacy;
   std::optional<atlantis::renderer::SceneSurfaceCacheUpload> diffuseGiSurfaceCache_;
-  std::optional<StaticVoxelSceneCache> diffuseGiVoxelCache_;
+  std::shared_ptr<const StaticVoxelSceneCache> diffuseGiVoxelCache_;
+  std::shared_ptr<detail::AsyncDiffuseGiScroller> diffuseGiScroller_;
+  std::array<float, 3> diffuseGiRequestedCenter_{0.0f, 0.0f, 0.0f};
+  bool hasDiffuseGiRequestedCenter_ = false;
   std::uint64_t diffuseGiUploadRevision_ = 1;
-  void maybeScrollDiffuseGiVolume(const std::array<float, 16>& cameraWorldMatrix);
+  void pollCompletedDiffuseGiUpload();
+  void syncDynamicDiffuseGi(std::span<const RenderableExtractionInput> renderables, bool waitForCompletion = false);
+  void maybeScrollDiffuseGiVolume(const std::array<float, 16>& cameraWorldMatrix, bool waitForCompletion = false);
   std::optional<PlanarReceiver> planarReceiver_;
   bool sceneWantsBloom_ = false;
   friend struct detail::RenderLookResources;
