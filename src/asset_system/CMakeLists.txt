@@ -42,6 +42,7 @@ add_library(atlantis_asset_system STATIC
   src/guid_mint.cpp
   src/animation_artifact.cpp
   src/animation_eval.cpp
+  src/skeleton_library.cpp
 )
 add_library(Atlantis::AssetSystem ALIAS atlantis_asset_system)
 

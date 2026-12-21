@@ -4,6 +4,7 @@
 #include <atlantis/asset_system/animation_eval.h>
 #include <atlantis/asset_system/asset_guid.h>
 #include <atlantis/asset_system/asset_id.h>
+#include <atlantis/asset_system/skeleton_library.h>
 #include <atlantis/asset_system/static_mesh_asset_data.h>
 #include <atlantis/renderer/mesh.h>
 #include <atlantis/rhi/buffer.h>
@@ -72,6 +73,11 @@ struct PlayAnimationBatchItem {
   bool restartIfSameClip = false;
 };
 
+struct SceneRigCandidate {
+  atlantis::asset_system::EntityGuid rootGuid{};
+  std::vector<atlantis::asset_system::EntityGuid> partGuids;
+};
+
 class AnimationHost {
  public:
   // Above this active animator count on a single skinned mesh, steady non-blending poses share a
@@ -85,9 +91,21 @@ class AnimationHost {
                             std::optional<atlantis::asset_system::SkinAssetData> skin,
                             std::optional<atlantis::asset_system::StaticMeshAssetData> bindPoseMesh,
                             atlantis::asset_system::AnimationClipSet clips);
+  void registerClipIds(atlantis::asset_system::AssetId meshAsset, std::vector<std::string> clipIds);
   void unregisterMeshResource(atlantis::asset_system::AssetId meshAsset) noexcept;
 
-  // Opportunistically loads sibling .askin/.aanim files for meshes in loadedMeshes (fast no-op for static scenes).
+  // Spec 0273 A1 R4: binds a (possibly non-Renderable) character root to compatible skinned child part entities.
+  [[nodiscard]] bool bindCharacterRig(const atlantis::world::BakedScene& scene,
+                                      atlantis::world::ecs::EntityId rootEntity,
+                                      std::span<const atlantis::world::ecs::EntityId> partEntities);
+  [[nodiscard]] bool addCharacterRigPart(const atlantis::world::BakedScene& scene,
+                                         atlantis::world::ecs::EntityId rootEntity,
+                                         atlantis::world::ecs::EntityId partEntity);
+  void unbindCharacterRig(atlantis::world::ecs::EntityId rootEntity) noexcept;
+  void autoBindSceneCharacterRigs(const atlantis::world::BakedScene& scene,
+                                  std::span<const SceneRigCandidate> candidates);
+
+  // Opportunistically loads sibling .askin/.aanim/.animlib.json files for meshes in loadedMeshes (fast no-op for static scenes).
   void loadForScene(const std::string& assetCatalogPath,
                     const std::unordered_map<atlantis::asset_system::AssetId, atlantis::renderer::Mesh>& loadedMeshes);
 
@@ -99,10 +117,20 @@ class AnimationHost {
       const atlantis::world::BakedScene& scene, const atlantis::asset_system::EntityGuid& entityGuid,
       std::uint32_t clipIndex, std::optional<atlantis::world::ecs::EntityId> resolvedEntity = {}) const;
 
+  [[nodiscard]] std::string clipIdForEntity(
+      const atlantis::world::BakedScene& scene, const atlantis::asset_system::EntityGuid& entityGuid,
+      std::uint32_t clipIndex, std::optional<atlantis::world::ecs::EntityId> resolvedEntity = {}) const;
+
   [[nodiscard]] bool playAnimation(atlantis::world::BakedScene& scene, atlantis::rhi::Device& device,
                                    const atlantis::asset_system::EntityGuid& entityGuid,
                                    std::string_view clipName, bool loop, float speed, float blendDurationSeconds,
                                    std::optional<atlantis::world::ecs::EntityId> resolvedEntity = {});
+
+  // Resolves persistent ClipId independent of source clip array order (Spec 0273 R4).
+  [[nodiscard]] bool playAnimationByClipId(atlantis::world::BakedScene& scene, atlantis::rhi::Device& device,
+                                           const atlantis::asset_system::EntityGuid& entityGuid,
+                                           std::string_view clipId, bool loop, float speed, float blendDurationSeconds,
+                                           std::optional<atlantis::world::ecs::EntityId> resolvedEntity = {});
 
   // Spec 0251 R5: applies a batch of playback commands in one pass with optional phase offset.
   [[nodiscard]] bool playAnimationBatch(
@@ -130,6 +158,14 @@ class AnimationHost {
 
   // O(1) hot-path check returning shared mesh skinBuffer + resolved palette offset (null when unskinned/static).
   [[nodiscard]] EntitySkinBinding skinBindingForEntity(atlantis::world::ecs::EntityId entity) const noexcept {
+    if (!partSkinBindings_.empty()) {
+      if (const auto pit = partSkinBindings_.find(entity); pit != partSkinBindings_.end()) {
+        const auto resIt = meshResources_.find(pit->second.meshAsset);
+        if (resIt != meshResources_.end() && resIt->second.skinBuffer) {
+          return {resIt->second.skinBuffer.get(), pit->second.resolvedJointBase};
+        }
+      }
+    }
     if (animators_.empty()) return {};
     const auto it = animators_.find(entity);
     if (it == animators_.end() || !it->second.hasSkinBuffer) return {};
@@ -144,6 +180,9 @@ class AnimationHost {
   [[nodiscard]] std::size_t staticPaletteJointCount() const noexcept { return staticPaletteHost_.size(); }
   [[nodiscard]] std::uint64_t crowdBakeCount() const noexcept { return crowdBakeCount_; }
   [[nodiscard]] std::size_t crowdCachedMeshCount() const noexcept;
+  [[nodiscard]] std::uint32_t lastEvaluatedPoseCount() const noexcept { return lastEvaluatedPoseCount_; }
+  [[nodiscard]] std::uint32_t lastSharedPalettePartCount() const noexcept { return lastSharedPalettePartCount_; }
+  [[nodiscard]] std::size_t characterRigCount() const noexcept { return characterRigs_.size(); }
 
  private:
   struct EntityIdHash {
@@ -169,7 +208,28 @@ class AnimationHost {
     std::optional<atlantis::asset_system::SkinAssetData> skin;
     std::unique_ptr<atlantis::rhi::Buffer> skinBuffer;
     atlantis::asset_system::AnimationClipSet clips;
+    std::vector<std::string> clipIds;
     CrowdClipCache crowdCache;
+  };
+
+  struct CharacterRigPart {
+    atlantis::world::ecs::EntityId entity{};
+    atlantis::asset_system::AssetId meshAsset = 0;
+    bool sharePrimaryPalette = false;
+    std::vector<std::int32_t> partToPrimaryJoint;
+    std::uint32_t resolvedJointBase = 0;
+  };
+
+  struct CharacterRig {
+    atlantis::world::ecs::EntityId rootEntity{};
+    atlantis::asset_system::AssetId primaryMeshAsset = 0;
+    atlantis::asset_system::SkeletonDescriptor primarySkeleton;
+    std::vector<CharacterRigPart> parts;
+  };
+
+  struct PartSkinBindingEntry {
+    atlantis::asset_system::AssetId meshAsset = 0;
+    std::uint32_t resolvedJointBase = 0;
   };
 
   struct EntityAnimator {
@@ -224,11 +284,20 @@ class AnimationHost {
                                             atlantis::asset_system::NodePoseSample& outNode);
   void evaluateRigidAnimator(atlantis::world::BakedScene& scene, const MeshAnimationResource& res,
                              const EntityAnimator& anim);
+  [[nodiscard]] bool playAnimationAtClipIndex(atlantis::world::BakedScene& scene, atlantis::rhi::Device& device,
+                                              atlantis::world::ecs::EntityId entity,
+                                              atlantis::asset_system::AssetId meshAsset,
+                                              MeshAnimationResource& res, std::uint32_t clipIndex,
+                                              bool loop, float speed, float blendDurationSeconds);
+  [[nodiscard]] bool ensureRigSkinBuffers(const CharacterRig& rig, atlantis::rhi::Device& device);
   void evaluateSkinnedPoseToPalette(const MeshAnimationResource& res, const EntityAnimator& anim,
                                     SkinMatrix3x4* outJoints);
 
   std::unordered_map<atlantis::asset_system::AssetId, MeshAnimationResource> meshResources_;
   std::unordered_map<atlantis::world::ecs::EntityId, EntityAnimator, EntityIdHash> animators_;
+  std::unordered_map<atlantis::world::ecs::EntityId, CharacterRig, EntityIdHash> characterRigs_;
+  std::unordered_map<atlantis::world::ecs::EntityId, atlantis::world::ecs::EntityId, EntityIdHash> partToRigRoot_;
+  std::unordered_map<atlantis::world::ecs::EntityId, PartSkinBindingEntry, EntityIdHash> partSkinBindings_;
   std::unordered_map<atlantis::asset_system::AssetId, MeshAnimatorCounts> scratchMeshCounts_;
 
   std::vector<SkinMatrix3x4> staticPaletteHost_;
@@ -236,6 +305,8 @@ class AnimationHost {
   bool staticPaletteNeedsCompaction_ = false;
   bool paletteDirty_ = false;
   std::uint64_t crowdBakeCount_ = 0;
+  std::uint32_t lastEvaluatedPoseCount_ = 0;
+  std::uint32_t lastSharedPalettePartCount_ = 0;
   std::unique_ptr<atlantis::rhi::Buffer> jointPaletteBuffer_;
   std::uint32_t jointPaletteCapacityJoints_ = 0;
 

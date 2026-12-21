@@ -52,6 +52,7 @@ add_executable(atlantis_asset_system_tests
   scene_property_address_tests.cpp
   scene_conformance_tests.cpp
   animation_artifact_tests.cpp
+  skeleton_library_tests.cpp
 )
 
 target_link_libraries(atlantis_asset_system_tests

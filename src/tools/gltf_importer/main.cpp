@@ -58,9 +58,28 @@ int main(int argc, char** argv) {
   std::string textured;
   const bool texturedGroup = parseArgumentValue(argc, argv, "managed-textured", textured);
   if (texturedGroup && (!stableKeys || textured != "on")) return 2;
+  std::string existingLib;
+  std::optional<fs::path> existingLibPath;
+  if (parseArgumentValue(argc, argv, "existing-library", existingLib)) existingLibPath = fs::path(existingLib);
+
+  std::string appendLib;
+  if (parseArgumentValue(argc, argv, "append-to-library", appendLib)) {
+    const auto appendRes = atlantis::gltf_importer::importAnimationOnlyGltf(
+        fs::path(input), fs::path(contentRoot), fs::path(appendLib), fs::path(outputDir), name, importRoot.value());
+    if (appendRes.isErr()) {
+      std::cerr << "atlantis_gltf_importer: " << atlantis::gltf_importer::gltfImportErrorMessage(appendRes.error())
+                << "\n";
+      return 1;
+    }
+    std::cout << "atlantis_gltf_importer: animation-only append (" << appendRes.value().animationClipCount
+              << " clips, skeleton=" << appendRes.value().skeletonSignature << ") -> " << outputDir << "\n";
+    return 0;
+  }
+
   const auto result = atlantis::gltf_importer::importGltf(fs::path(input), fs::path(contentRoot),
                                                                 fs::path(outputDir), name, importRoot.value(),
-                                                                overlayPath, managedStaticMesh, stableKeys, texturedGroup);
+                                                                overlayPath, managedStaticMesh, stableKeys, texturedGroup,
+                                                                existingLibPath);
   if (result.isErr()) {
     std::cerr << "atlantis_gltf_importer: " << atlantis::gltf_importer::gltfImportErrorMessage(result.error())
               << "\n";

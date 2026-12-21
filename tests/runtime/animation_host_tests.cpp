@@ -158,3 +158,48 @@ TEST_CASE("AnimationHost A0 R5: blend advances prev clip at prevSpeed and interr
   host.stepAnimations(scene, 0.5f);
   CHECK(scene.world.get<world::Transform>(entity).value().localPosition.x == Catch::Approx(-9.0f).margin(1e-4f));
 }
+
+TEST_CASE("AnimationHost A1 R4: playAnimationByClipId ignores clip array order swaps", "[runtime][animation][a1]") {
+  constexpr as::AssetId kMeshV1 = 27201u;
+  constexpr as::AssetId kMeshV2 = 27202u;
+  const as::EntityGuid g1 = makeGuid(11u);
+  const as::EntityGuid g2 = makeGuid(12u);
+
+  world::BakedScene scene;
+  const ecs::EntityId e1 = scene.world.createEntity();
+  REQUIRE(scene.world.add<world::Transform>(e1, world::Transform{}).isOk());
+  REQUIRE(scene.world.add<world::WorldMatrix>(e1, world::WorldMatrix{}).isOk());
+  REQUIRE(scene.world.add<world::Renderable>(e1, world::Renderable{kMeshV1, std::nullopt}).isOk());
+
+  const ecs::EntityId e2 = scene.world.createEntity();
+  REQUIRE(scene.world.add<world::Transform>(e2, world::Transform{}).isOk());
+  REQUIRE(scene.world.add<world::WorldMatrix>(e2, world::WorldMatrix{}).isOk());
+  REQUIRE(scene.world.add<world::Renderable>(e2, world::Renderable{kMeshV2, std::nullopt}).isOk());
+
+  // Asset V1 has [Idle, Walk]; Asset V2 swaps array order to [Walk, Idle] while keeping ClipIds stable.
+  as::AnimationClipSet setV1;
+  setV1.clips.push_back(makeRigidMoveXClip("Idle", 1.0f, 0.0f, 1.0f));
+  setV1.clips.push_back(makeRigidMoveXClip("Walk", 1.0f, 10.0f, 20.0f));
+
+  as::AnimationClipSet setV2;
+  setV2.clips.push_back(makeRigidMoveXClip("Walk", 1.0f, 10.0f, 20.0f));
+  setV2.clips.push_back(makeRigidMoveXClip("Idle", 1.0f, 0.0f, 1.0f));
+
+  rt::AnimationHost host;
+  host.registerMeshResource(kMeshV1, std::nullopt, std::nullopt, std::move(setV1));
+  host.registerClipIds(kMeshV1, {"clip_idle", "clip_walk"});
+  host.registerMeshResource(kMeshV2, std::nullopt, std::nullopt, std::move(setV2));
+  host.registerClipIds(kMeshV2, {"clip_walk", "clip_idle"});
+
+  CHECK(host.clipIdForEntity(scene, g1, 1u, e1) == "clip_walk");
+  CHECK(host.clipIdForEntity(scene, g2, 0u, e2) == "clip_walk");
+
+  auto* unusedDevice = reinterpret_cast<atlantis::rhi::Device*>(0x10);
+  REQUIRE(host.playAnimationByClipId(scene, *unusedDevice, g1, "clip_walk", true, 1.0f, 0.0f, e1));
+  REQUIRE(host.playAnimationByClipId(scene, *unusedDevice, g2, "clip_walk", true, 1.0f, 0.0f, e2));
+  CHECK_FALSE(host.playAnimationByClipId(scene, *unusedDevice, g1, "clip_missing", true, 1.0f, 0.0f, e1));
+
+  host.stepAnimations(scene, 0.5f);
+  CHECK(scene.world.get<world::Transform>(e1).value().localPosition.x == Catch::Approx(15.0f).margin(1e-4f));
+  CHECK(scene.world.get<world::Transform>(e2).value().localPosition.x == Catch::Approx(15.0f).margin(1e-4f));
+}

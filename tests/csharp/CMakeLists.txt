@@ -130,7 +130,7 @@ if(ATLANTIS_CSHARP_ENABLED)
                 "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Engine"
                 "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Gameplay"
     DEPENDS atlantis_csharp_animation_authoring atlantis_csharp_engine)
-  foreach(suite IN ITEMS anim-a0-clock-events anim-a0-authoring)
+  foreach(suite IN ITEMS anim-a0-clock-events anim-a0-authoring anim-a1-library)
     add_test(NAME "csharp: ${suite}"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_animation_tests_DLL}" ${suite})
     set_tests_properties("csharp: ${suite}" PROPERTIES LABELS csharp TIMEOUT 120)

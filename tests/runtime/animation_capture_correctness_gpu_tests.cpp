@@ -648,6 +648,116 @@ TEST_CASE("AnimationHost A0 R5 (GPU): skinned prevSpeed and A->B->C zero-pop int
   (void)device->waitIdle();
 }
 
+TEST_CASE("AnimationHost A1 R4 (GPU): two-stage multi-part sharing, Tier-1 reuse, Tier-2 remap, dynamic attach/detach, and ClipId",
+          "[runtime][gpu][animation][a1]") {
+  auto device = createTestVulkanDevice();
+  constexpr as::AssetId kBodyMesh = 27210u;
+  constexpr as::AssetId kArmorMesh = 27211u;
+  constexpr as::AssetId kCapeMesh = 27212u;
+  constexpr as::AssetId kCloakMesh = 27213u;
+
+  const auto bodySkin = makeTwoJointSkin(kBodyMesh);
+  const auto armorSkin = makeTwoJointSkin(kArmorMesh);
+  const auto cloakSkin = makeTwoJointSkin(kCloakMesh);
+
+  // Tier-2 skin: reversed joint order [Tip (parent 1), Root (parent -1)] + distinct IBM X offset (-0.5).
+  as::SkinAssetData capeSkin;
+  capeSkin.meshAssetId = kCapeMesh;
+  as::SkinJoint capeTip{.name = "Tip", .parentIndex = 1, .bindTranslation = {0.0f, 1.0f, 0.0f}};
+  capeTip.inverseBindMatrix[12] = -0.5f;
+  capeTip.inverseBindMatrix[13] = -1.0f;
+  as::SkinJoint capeRoot{.name = "Root", .parentIndex = -1};
+  capeSkin.joints = {capeTip, capeRoot};
+  capeSkin.vertices = bodySkin.vertices;
+
+  as::AnimationClipSet set;
+  set.clips.push_back(makeLinearTipXClip("Idle", 4.0f, 0.0f, 0.0f));
+  set.clips.push_back(makeLinearTipXClip("Walk", 4.0f, 0.0f, 4.0f));
+
+  rt::AnimationHost host;
+  host.registerMeshResource(kBodyMesh, bodySkin, std::nullopt, set);
+  host.registerClipIds(kBodyMesh, {"clip_idle", "clip_walk"});
+  host.registerMeshResource(kArmorMesh, armorSkin, std::nullopt, {});
+  host.registerMeshResource(kCapeMesh, capeSkin, std::nullopt, {});
+  host.registerMeshResource(kCloakMesh, cloakSkin, std::nullopt, {});
+
+  world::BakedScene scene;
+  auto makeEntity = [&](std::optional<as::AssetId> mesh) {
+    const ecs::EntityId e = scene.world.createEntity();
+    REQUIRE(scene.world.add<world::Transform>(e, world::Transform{}).isOk());
+    REQUIRE(scene.world.add<world::WorldMatrix>(e, world::WorldMatrix{}).isOk());
+    if (mesh.has_value()) {
+      REQUIRE(scene.world.add<world::Renderable>(e, world::Renderable{*mesh, std::nullopt}).isOk());
+    }
+    return e;
+  };
+
+  // Two independent character instances, each driven by a non-Renderable root driving 3 parts.
+  const ecs::EntityId root1 = makeEntity(std::nullopt);
+  const ecs::EntityId body1 = makeEntity(kBodyMesh);
+  const ecs::EntityId armor1 = makeEntity(kArmorMesh);
+  const ecs::EntityId cape1 = makeEntity(kCapeMesh);
+  const ecs::EntityId cloak1 = makeEntity(kCloakMesh);
+
+  const ecs::EntityId root2 = makeEntity(std::nullopt);
+  const ecs::EntityId body2 = makeEntity(kBodyMesh);
+  const ecs::EntityId armor2 = makeEntity(kArmorMesh);
+  const ecs::EntityId cape2 = makeEntity(kCapeMesh);
+
+  const std::array<ecs::EntityId, 3> parts1{body1, armor1, cape1};
+  const std::array<ecs::EntityId, 3> parts2{body2, armor2, cape2};
+  REQUIRE(host.bindCharacterRig(scene, root1, parts1));
+  REQUIRE(host.bindCharacterRig(scene, root2, parts2));
+  CHECK(host.characterRigCount() == 2u);
+
+  const as::EntityGuid gRoot1 = makeGuid(272u, 1u);
+  const as::EntityGuid gRoot2 = makeGuid(272u, 2u);
+  REQUIRE(host.playAnimationByClipId(scene, *device, gRoot1, "clip_walk", true, 1.0f, 0.0f, root1));
+  REQUIRE(host.playAnimationByClipId(scene, *device, gRoot2, "clip_walk", true, 2.0f, 0.0f, root2));
+
+  host.stepAnimations(scene, 1.0f);
+  REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+
+  // Stage 1 evaluates skeleton pose ONCE per character (2 total, not 6 for 6 parts!).
+  CHECK(host.lastEvaluatedPoseCount() == 2u);
+  // Tier-1 identical skins (Body + Armor on both characters) share GPU palette slices (4 parts).
+  CHECK(host.lastSharedPalettePartCount() == 4u);
+
+  const auto bBody1 = host.skinBindingForEntity(body1);
+  const auto bArmor1 = host.skinBindingForEntity(armor1);
+  const auto bCape1 = host.skinBindingForEntity(cape1);
+  REQUIRE(bBody1.skinBuffer != nullptr);
+  REQUIRE(bArmor1.skinBuffer != nullptr);
+  REQUIRE(bCape1.skinBuffer != nullptr);
+  CHECK(bBody1.jointPaletteOffset == bArmor1.jointPaletteOffset);
+  CHECK(bCape1.jointPaletteOffset != bBody1.jointPaletteOffset);
+
+  // Character 1 at t=1.0s (1x speed) -> Tip X = 1.0; Character 2 at t=2.0s (2x speed) -> Tip X = 2.0.
+  CHECK(readJoint1TranslationX(host, body1) == Catch::Approx(1.0f).margin(1e-4f));
+  CHECK(readJoint1TranslationX(host, armor1) == Catch::Approx(1.0f).margin(1e-4f));
+  CHECK(readJoint1TranslationX(host, body2) == Catch::Approx(2.0f).margin(1e-4f));
+
+  // Tier-2 Cape joint 0 is Tip with IBM tx = -0.5, so global(1.0) * IBM(-0.5) => tx = 0.5!
+  const auto* mapped = static_cast<const rt::SkinMatrix3x4*>(host.jointPaletteBuffer()->mappedData());
+  REQUIRE(mapped != nullptr);
+  CHECK(mapped[bCape1.jointPaletteOffset + 0u].row0[3] == Catch::Approx(0.5f).margin(1e-4f));
+
+  // Dynamic part detach + attach must not restart Character 1's animator clock.
+  host.removeEntity(armor1);
+  CHECK(host.skinBindingForEntity(armor1).skinBuffer == nullptr);
+  REQUIRE(host.addCharacterRigPart(scene, root1, cloak1));
+  host.stepAnimations(scene, 0.5f);
+  REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+  const auto st1 = host.animationStateForEntity(scene, gRoot1, root1);
+  REQUIRE(st1.has_value());
+  CHECK(st1->timeSeconds == Catch::Approx(1.5f).margin(1e-4f));
+  CHECK(host.skinBindingForEntity(cloak1).jointPaletteOffset == host.skinBindingForEntity(body1).jointPaletteOffset);
+  CHECK(readJoint1TranslationX(host, cloak1) == Catch::Approx(1.5f).margin(1e-4f));
+
+  host.clear();
+  (void)device->waitIdle();
+}
+
 TEST_CASE("RuntimeApplication A1+A2 (Forward): capture drains GPU before skin palette and filters inactive entities",
           "[runtime][gpu][capture][animation]") {
   runCaptureCorrectnessCheck(rt::RenderPath::Forward);

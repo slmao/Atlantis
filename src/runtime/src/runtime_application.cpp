@@ -1081,6 +1081,9 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   assetCatalogPath_ = config.assetCatalogPath;  // Plan 0065 P4: a reload resolves through it
   environmentData_ = std::move(loadedEnvironment);
   animationHost_.loadForScene(assetCatalogPath_, meshResourceMap_);
+  if (!outcome.rigCandidates.empty()) {
+    animationHost_.autoBindSceneCharacterRigs(*scene_, outcome.rigCandidates);
+  }
 
   // Plan 0044 P9 (ruling O2): a scene whose active camera turns bloom on
   // needs the bloom Pipelines; without them, fail by name rather than
@@ -1447,6 +1450,9 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
   for (auto& [id, material] : outcome.newMaterials) materialDataMap_.emplace(id, std::move(material));
   for (auto& [id, texture] : outcome.newTextures) textureDataMap_.emplace(id, std::move(texture));
   animationHost_.loadForScene(assetCatalogPath_, meshResourceMap_);
+  if (const auto rigCandidates = collectSceneRigCandidates(scene); !rigCandidates.empty()) {
+    animationHost_.autoBindSceneCharacterRigs(*scene_, rigCandidates);
+  }
 
   if (newEnvironment) {
     environmentData_.reset();
