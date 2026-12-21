@@ -119,3 +119,67 @@ TEST_CASE("Spec 0265 R1: CPU static voxelizer SAT overlap, popcount offsets, pur
   CHECK(cBc7[1] == Catch::Approx(32.0f / 127.0f).margin(1e-3f));
   CHECK(cBc7[2] == Catch::Approx(1.0f).margin(1e-3f));
 }
+
+TEST_CASE("Spec 0269 R3: 128^3 local volume, 128->96->64 overflow chain, and AABB-culled scrolling recenter",
+          "[runtime][diffuse_gi][voxelizer]") {
+  const std::array<float, 16> kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  const auto nearWall = makeQuadMesh({-2.0f, -1.0f, -2.0f}, {-2.0f, -1.0f, 2.0f}, {-2.0f, 2.0f, 2.0f}, {-2.0f, 2.0f, -2.0f});
+  const auto farWall = makeQuadMesh({22.0f, -1.0f, -2.0f}, {22.0f, -1.0f, 2.0f}, {22.0f, 2.0f, 2.0f}, {22.0f, 2.0f, -2.0f});
+
+  // 128^3 -> 96^3 downgrade when occupied voxels exceed a tight cap at 128^3 but fit at 96^3.
+  const std::vector<VoxelMeshInstance> dense = {
+      {.geometry = &nearWall, .worldMatrix = kIdentity, .linearAlbedo = {0.8f, 0.2f, 0.2f}},
+  };
+  const auto full128 = voxelizeStaticScene(dense, WorldProbeGridConfig::bistroLocal128(), 1U, false);
+  REQUIRE(full128.refusal.empty());
+  CHECK(full128.config.romaResolution == 128U);
+  const auto full96 = voxelizeStaticScene(dense, [] {
+    auto c = WorldProbeGridConfig::bistroLocal128();
+    c.romaResolution = 96U;
+    return c;
+  }(), 1U, false);
+  REQUIRE(full96.refusal.empty());
+  REQUIRE(full128.surfaceStatic.size() > full96.surfaceStatic.size());
+
+  WorldProbeGridConfig midCap = WorldProbeGridConfig::bistroLocal128();
+  midCap.maxSurfaceRecords = static_cast<std::uint32_t>(full96.surfaceStatic.size() + 1U);
+  const auto downgraded96 = voxelizeStaticScene(dense, midCap, 2U, true);
+  CHECK(downgraded96.refusal.empty());
+  CHECK(downgraded96.config.romaResolution == 96U);
+
+  // Scrolling recenter snaps volumeCenter to exact spacing (1.0 m) and AABB-culls non-overlapping instances.
+  StaticVoxelSceneCache cache{};
+  cache.scrollable = true;
+  cache.baseConfig = WorldProbeGridConfig::bistroLocal128();
+  cache.meshes.emplace(1U, nearWall);
+  cache.meshes.emplace(2U, farWall);
+  cache.instances.push_back(StaticVoxelInstance{
+      .meshAsset = 1U,
+      .worldMatrix = kIdentity,
+      .worldMin = nearWall.localMin,
+      .worldMax = nearWall.localMax,
+      .linearAlbedo = {0.8f, 0.1f, 0.1f},
+  });
+  cache.instances.push_back(StaticVoxelInstance{
+      .meshAsset = 2U,
+      .worldMatrix = kIdentity,
+      .worldMin = farWall.localMin,
+      .worldMax = farWall.localMax,
+      .linearAlbedo = {0.1f, 0.8f, 0.1f},
+  });
+
+  const auto centeredFar = recenterVoxelScene(cache, {20.4f, 0.3f, -0.2f}, 3U, 5U);
+  REQUIRE(centeredFar.refusal.empty());
+  CHECK(centeredFar.uploadRevision == 5U);
+  CHECK(centeredFar.config.romaResolution == 128U);
+  CHECK(centeredFar.config.volumeCenter[0] == Catch::Approx(20.0f));
+  CHECK(centeredFar.config.volumeCenter[1] == Catch::Approx(0.0f));
+  CHECK(centeredFar.config.volumeCenter[2] == Catch::Approx(0.0f));
+  REQUIRE(!centeredFar.surfaceStatic.empty());
+  // Only farWall (green) overlaps [12, 28]; nearWall (red at x=-2) must be culled.
+  for (const auto& s : centeredFar.surfaceStatic) {
+    const std::uint32_t r8 = s.albedoAndFlags & 0xFFU;
+    const std::uint32_t g8 = (s.albedoAndFlags >> 8U) & 0xFFU;
+    CHECK(g8 > r8);
+  }
+}

@@ -190,9 +190,44 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         float3 sumRad = float3(0.0);
         float sumW = 0.0;
         float sumTotalW = 0.0;
+#if WORLD_PROBE_SURFACE_CACHE
+        float rayKnee = 1e30;
+        if (sp.temporalAndFilter.w < 0.0) {
+            float lums[16];
+            uint nValid = 0u;
+            for (uint r = 0u; r < 16u; ++r) {
+                if (gRayRadAndWeight[r].w > 1e-6) {
+                    float l = dot(gRayRadAndWeight[r].rgb, float3(0.2126, 0.7152, 0.0722));
+                    uint j = nValid;
+                    while (j > 0u && lums[j - 1u] > l) {
+                        lums[j] = lums[j - 1u];
+                        --j;
+                    }
+                    lums[j] = l;
+                    ++nValid;
+                }
+            }
+            if (nValid >= 4u) {
+                float refLum = lums[(nValid * 3u) / 4u - 1u];
+                rayKnee = max(refLum * 3.5, 0.75);
+            }
+        }
+#endif
         for (uint r = 0u; r < 16u; ++r) {
-            sumRad += gRayRadAndWeight[r].rgb * gRayRadAndWeight[r].w;
-            sumW += gRayRadAndWeight[r].w;
+            float3 rRad = gRayRadAndWeight[r].rgb;
+            float rW = gRayRadAndWeight[r].w;
+#if WORLD_PROBE_SURFACE_CACHE
+            if (rW > 1e-6 && rayKnee < 1e20) {
+                float rLum = dot(rRad, float3(0.2126, 0.7152, 0.0722));
+                if (rLum > rayKnee) {
+                    float excess = rLum - rayKnee;
+                    float compLum = rayKnee + excess / (1.0 + excess / max(rayKnee, 1e-3));
+                    rRad *= (compLum / rLum);
+                }
+            }
+#endif
+            sumRad += rRad * rW;
+            sumW += rW;
             sumTotalW += gRayTotalWeight[r];
         }
 
@@ -258,6 +293,16 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                         float3 histIrr = histIrrSum / histWeightSum;
                         float2 histLum = histLumSum / histWeightSum;
                         float prevAge = histAgeSum / histWeightSum;
+#if WORLD_PROBE_SURFACE_CACHE
+                        if (prevAge >= 3.0 && currLum > 1e-5) {
+                            float sigma = sqrt(max(histLum.y - histLum.x * histLum.x, 0.0));
+                            float maxCurrLum = max(histLum.x + 3.0 * sigma + 0.15, histLum.x * 2.5 + 0.25);
+                            if (currLum > maxCurrLum) {
+                                currIrr *= (maxCurrLum / currLum);
+                                currLum = maxCurrLum;
+                            }
+                        }
+#endif
                         float maxHistW = saturate(sp.temporalAndFilter.x);
                         float ageCap = prevAge / (prevAge + 1.0);
                         float hHist = min(maxHistW, ageCap);

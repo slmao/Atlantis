@@ -1006,7 +1006,8 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
       auto& pw = view.deferredLive.probeWorld;
       if (pw.useSurfaceCache && input.diffuseGiSurfaceCache != nullptr &&
           !input.diffuseGiSurfaceCache->bomWords.empty() &&
-          pw.uploadedSceneGeneration != input.diffuseGiSurfaceCache->sceneGeneration) {
+          (pw.uploadedSceneGeneration != input.diffuseGiSurfaceCache->sceneGeneration ||
+           pw.uploadedRevision != input.diffuseGiSurfaceCache->uploadRevision)) {
         if (!pw.uploadSceneSurfaceCache(*device_, *input.diffuseGiSurfaceCache)) {
           ATLANTIS_LOG_WARN("ProbeWorld surface-cache upload failed for scene generation {}",
                             input.diffuseGiSurfaceCache->sceneGeneration);
@@ -1026,16 +1027,6 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
         pw.writeScreenParams(pw.makeScreenParams(out.beautyCamera.view, out.beautyCamera.projection,
                                                  out.beautyCamera.worldPosition, true));
       }
-      const auto& proj = out.beautyCamera.projection;
-      out.probeWorldComposePush = WorldProbeComposePush{
-          .projection = {1.0f / proj[0], 1.0f / proj[5], proj[10], proj[14]},
-          .extent = {input.extent.width, input.extent.height},
-          .projectionOffset = {proj[8], proj[9]},
-          .debugMode = static_cast<std::uint32_t>(WorldProbeDebugMode::Final),
-          .blackEnvironment = input.effects.blackSkyBackground ? 1U : 0U,
-          .exposureScale = std::exp2(input.effects.exposureCompensationEv),
-          .pad = 0,
-      };
       out.deferredHasProbeWorldGi = true;
     } else if (view.deferredLive.gi.trace[0]) {
       auto& gi = view.deferredLive.gi;
@@ -1082,7 +1073,7 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
   std::optional<DeferredFrameInput> deferredBuilt;
   if (!bindings.deferredOverride && prepared.deferredActive && view.deferredLive.resolve) {
     if (prepared.deferredHasProbeWorldGi && view.deferredLive.probeWorld.ready()) {
-      deferredProbeWorldGi.emplace(view.deferredLive.probeWorld.makeFrameInput(prepared.probeWorldComposePush));
+      deferredProbeWorldGi.emplace(view.deferredLive.probeWorld.makeFrameInput(prepared.probeWorldDebugMode));
     } else if (prepared.deferredHasGi && view.deferredLive.gi.trace[0]) {
       auto& gi = view.deferredLive.gi;
       const std::uint32_t curr = gi.next;

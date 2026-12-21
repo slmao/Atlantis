@@ -26,14 +26,14 @@ TEST_CASE("Spec 0260 R1/R5: DiffuseGiMode defaults, GPU struct layouts, and 26 M
   const std::uint64_t est1080p = estimateProbeWorldBudgetBytes({1920, 1080}, cornell128);
   CHECK(est1080p < kDeferredGiBudget);  // Must fit comfortably inside 26 MiB ceiling.
 
-  // Spec 0263 R1/R2: Screen Probe anchor/params sizes and ProbeHybrid 1080p budget (< 26 MiB).
+  // Spec 0263 / Spec 0269: Screen Probe anchor/params sizes (2 ping-pong + 1 filtered) and 1080p budget (< 26 MiB).
   static_assert(sizeof(ScreenProbeAnchorGpu) == 48);
   static_assert(sizeof(ScreenProbeParamsGpu) == 224);
   const std::uint64_t estHybrid1080p = estimateProbeWorldBudgetBytes({1920, 1080}, cornell128, true);
-  CHECK(estHybrid1080p - est1080p == 2ULL * 120ULL * 68ULL * 48ULL + 224ULL);
+  CHECK(estHybrid1080p - est1080p == 3ULL * 120ULL * 68ULL * 48ULL + 224ULL);
   CHECK(estHybrid1080p < kDeferredGiBudget);
 
-  // Spec 0265 R1/R4: SurfaceVoxelStaticGpu (16 B), RomaRotatePush (32 B), and Bistro 96^3 1080p ProbeHybrid < 26 MiB.
+  // Spec 0265 / Spec 0269: Bistro 96^3 & 128^3 1080p ProbeHybrid fit far under 26 MiB without standalone compose target.
   static_assert(sizeof(SurfaceVoxelStaticGpu) == 16);
   static_assert(sizeof(RomaRotatePush) == 32);
   static_assert(sizeof(WorldProbeParamsGpu) == 192);
@@ -45,8 +45,17 @@ TEST_CASE("Spec 0260 R1/R5: DiffuseGiMode defaults, GPU struct layouts, and 26 M
   CHECK(bistro96.columnOffsetsBytes() == 36864U);   // 0.035 MiB
   CHECK(bistro96.surfaceStaticBytes() == 2097152U); // 2.000 MiB
   CHECK(bistro96.surfaceLitBytes() == 524288U);     // 0.500 MiB
-  const std::uint64_t estBistroHybrid = estimateProbeWorldBudgetBytes({1920, 1080}, bistro96, true);
-  CHECK(estBistroHybrid < kDeferredGiBudget);
+  const std::uint64_t estBistroHybrid96 = estimateProbeWorldBudgetBytes({1920, 1080}, bistro96, true);
+  CHECK(estBistroHybrid96 < 10ULL * 1024ULL * 1024ULL);
+
+  const WorldProbeGridConfig bistro128 = WorldProbeGridConfig::bistroLocal128();
+  CHECK(bistro128.useSurfaceCache);
+  CHECK(bistro128.romaResolution == 128U);
+  CHECK(bistro128.totalSlots() == 2048U);
+  CHECK(bistro128.maxSurfaceRecords == 196608U);
+  const std::uint64_t estBistroHybrid128 = estimateProbeWorldBudgetBytes({1920, 1080}, bistro128, true);
+  CHECK(estBistroHybrid128 < 14ULL * 1024ULL * 1024ULL);
+  CHECK(estBistroHybrid128 < kDeferredGiBudget);
 
   RenderPipelineShaderSet shaders{};
   shaders.computeArtifacts.emplace("diffuse_gi/roma_rotate", "diffuse_gi/diffuse_gi_roma_rotate.comp.spv");

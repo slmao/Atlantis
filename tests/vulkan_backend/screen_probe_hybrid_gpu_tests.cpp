@@ -354,7 +354,8 @@ TEST_CASE("Spec 0263 GPU R1-R4: ProbeHybrid Screen Probe invariants, thin-partit
   // R4 budget refusal: 4 MiB < 1080p ProbeHybrid footprint -> clean BudgetExceeded refusal.
   {
     ProbeWorldGiResources overBudget;
-    CHECK_FALSE(overBudget.prepare(gpu, shaders, {1920, 1080}, WorldProbeGridConfig{}, false, 4ULL * 1024 * 1024, true));
+    CHECK_FALSE(
+        overBudget.prepare(gpu, shaders, {1920, 1080}, WorldProbeGridConfig{}, 0U, false, 4ULL * 1024 * 1024, true));
     CHECK(overBudget.refusal == "probe-world-budget");
     CHECK(overBudget.bytes == 0);
   }
@@ -503,14 +504,18 @@ TEST_CASE("Spec 0263 GPU R1-R4: ProbeHybrid Screen Probe invariants, thin-partit
     if (opts.mode == DiffuseGiMode::ProbeWorld) {
       CHECK_FALSE(pw.screenProbeEnabled);
       CHECK(pw.screenProbeUpdatePipeline == nullptr);
+      CHECK(pw.screenProbeFilterPipeline == nullptr);
       CHECK(pw.screenProbeBuffers[0] == nullptr);
       CHECK(pw.screenProbeBuffers[1] == nullptr);
+      CHECK(pw.filteredScreenProbeBuffer == nullptr);
       CHECK(pw.screenParamsBuffer == nullptr);
     } else {
       CHECK(pw.screenProbeEnabled);
       REQUIRE(pw.screenProbeUpdatePipeline != nullptr);
+      REQUIRE(pw.screenProbeFilterPipeline != nullptr);
       REQUIRE(pw.screenProbeBuffers[0] != nullptr);
       REQUIRE(pw.screenProbeBuffers[1] != nullptr);
+      REQUIRE(pw.filteredScreenProbeBuffer != nullptr);
     }
 
     if (opts.uploadScene) {
@@ -525,7 +530,7 @@ TEST_CASE("Spec 0263 GPU R1-R4: ProbeHybrid Screen Probe invariants, thin-partit
       pw.writeScreenParams(pw.makeScreenParams(vMat, pMat, camState.worldPosition, true, opts.rayCount,
                                                opts.screenTemporal, opts.constOverride, opts.screenBlendScale));
     }
-    prep.probeWorldComposePush.debugMode = static_cast<std::uint32_t>(opts.debugMode);
+    prep.probeWorldDebugMode = opts.debugMode;
 
     auto target = offscreen.value()->acquireTarget();
     REQUIRE(target.isOk());
@@ -543,7 +548,7 @@ TEST_CASE("Spec 0263 GPU R1-R4: ProbeHybrid Screen Probe invariants, thin-partit
     REQUIRE(gpu.submit(std::move(cmd.value()), *target.value()).isOk());
     REQUIRE(gpu.waitIdle().isOk());
     pipeline.commitLiveView(view, prep, true);
-    return readbackLinearHdr(gpu, *rbPipe.value(), *pw.composition, *matSampler.value(), kExtent);
+    return readbackLinearHdr(gpu, *rbPipe.value(), *view.hdrColorTarget, *matSampler.value(), kExtent);
   };
 
   // 1. ProbeWorld baseline on thin-partition CamFront (also verifies 0 B Screen Probe allocation).

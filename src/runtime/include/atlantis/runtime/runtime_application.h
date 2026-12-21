@@ -760,6 +760,9 @@ class RuntimeApplication {
   std::optional<RenderPath> renderPathRequest_;
   DiffuseGiMode diffuseGiMode_ = DiffuseGiMode::Legacy;
   std::optional<atlantis::renderer::SceneSurfaceCacheUpload> diffuseGiSurfaceCache_;
+  std::optional<StaticVoxelSceneCache> diffuseGiVoxelCache_;
+  std::uint64_t diffuseGiUploadRevision_ = 1;
+  void maybeScrollDiffuseGiVolume(const std::array<float, 16>& cameraWorldMatrix);
   std::optional<PlanarReceiver> planarReceiver_;
   bool sceneWantsBloom_ = false;
   friend struct detail::RenderLookResources;

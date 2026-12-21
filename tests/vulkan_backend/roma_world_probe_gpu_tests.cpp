@@ -429,7 +429,7 @@ TEST_CASE("Spec 0260 GPU R3: constant-field L0 and black-field World Probe invar
   WorldProbeGridConfig cfg{};
   cfg.romaResolution = 64;
   ProbeWorldGiResources pw;
-  REQUIRE(pw.prepare(gpu, shaders, {64, 48}, cfg, false, kDeferredGiBudget));
+  REQUIRE(pw.prepare(gpu, shaders, {64, 48}, cfg, 0U, false, kDeferredGiBudget));
 
   const BomGrid bom(64, scene);
   const auto axes = generateStratifiedAxes(64, 20261220u, 1);
@@ -440,7 +440,7 @@ TEST_CASE("Spec 0260 GPU R3: constant-field L0 and black-field World Probe invar
 
   auto runAndReadback = [&](float overrideVal, std::uint32_t lightVer) {
     pw.writeParams(makeCornellParamsGpu(scene, cfg, 1.0f, 0.0f, overrideVal, pw.frameIndex, lightVer));
-    auto input = pw.makeFrameInput({});
+    auto input = pw.makeFrameInput();
     const std::size_t bytes = cfg.probeBufferBytes();
     auto readback = gpu.createBuffer({.purpose = BufferPurpose::Readback, .sizeBytes = bytes});
     auto cmd = gpu.createCommandList();
@@ -540,7 +540,7 @@ TEST_CASE("Spec 0260 GPU R1/R4/R5: Cornell Deferred World Probe GI, off-screen r
   // Budget refusal check (R5): 4 MiB < Cornell ProbeWorld footprint -> clean BudgetExceeded refusal.
   {
     ProbeWorldGiResources overBudget;
-    CHECK_FALSE(overBudget.prepare(gpu, shaders, {1920, 1080}, WorldProbeGridConfig{}, false, 4ULL * 1024 * 1024));
+    CHECK_FALSE(overBudget.prepare(gpu, shaders, {1920, 1080}, WorldProbeGridConfig{}, 0U, false, 4ULL * 1024 * 1024));
     CHECK(overBudget.refusal == "probe-world-budget");
     CHECK(overBudget.bytes == 0);
   }
@@ -685,7 +685,7 @@ TEST_CASE("Spec 0260 GPU R1/R4/R5: Cornell Deferred World Probe GI, off-screen r
     view.deferredLive.probeWorld.writeParams(makeCornellParamsGpu(
         scene, view.deferredLive.probeWorld.config, lightScale, 0.0f, -1.0f,
         view.deferredLive.probeWorld.frameIndex, lightVer));
-    prep.probeWorldComposePush.debugMode = static_cast<std::uint32_t>(debugMode);
+    prep.probeWorldDebugMode = debugMode;
 
     auto target = offscreen.value()->acquireTarget();
     REQUIRE(target.isOk());
@@ -703,8 +703,7 @@ TEST_CASE("Spec 0260 GPU R1/R4/R5: Cornell Deferred World Probe GI, off-screen r
     REQUIRE(gpu.submit(std::move(cmd.value()), *target.value()).isOk());
     REQUIRE(gpu.waitIdle().isOk());
     pipeline.commitLiveView(view, prep, true);
-    return readbackLinearHdr(gpu, *rbPipe.value(), *view.deferredLive.probeWorld.composition, *matSampler.value(),
-                             kExtent);
+    return readbackLinearHdr(gpu, *rbPipe.value(), *view.hdrColorTarget, *matSampler.value(), kExtent);
   };
 
   // Compute Spec 0257 analytical reference for exact pixel-to-surface masks and region-mean reference.

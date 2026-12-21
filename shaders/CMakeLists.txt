@@ -1160,6 +1160,27 @@ if(WIN32)
       GROUPS windows_deferred runtime
     )
   endforeach()
+  # Spec 0269 / ADR 0306 D1: Option B merged DeferredResolve + Probe GI variants (b10..b13 RO SSBOs).
+  set(_deferred_resolve_gi_deps
+    ${_deferred_resolve_deps}
+    "${_atlantis_shader_src_root}/diffuse_gi/roma_common.slang"
+  )
+  foreach(key IN ITEMS 0 1 2 3 5 7)
+    math(EXPR has_env "${key} & 1")
+    math(EXPR has_ls "(${key} >> 1) & 1")
+    math(EXPR has_ao "(${key} >> 2) & 1")
+    math(EXPR sampled "5 + 2 * ${has_env} + ${has_ls} + ${has_ao}")
+    atlantis_declare_fragment_variant(
+      ID "deferred/resolve_gi_${key}" NAME "deferred_resolve_gi_${key}" SUBDIR deferred_opaque_probe
+      SOURCE "${_deferred_src}/resolve.slang"
+      VERTEX_ID ambient_occlusion/ao
+      DEFINES "PROBE_ENVIRONMENT=${has_env}" "PROBE_LOCAL_SHADOW=${has_ls}" "PROBE_SCREEN_AO=${has_ao}"
+              PROBE_DIFFUSE_GI=1 ATLANTIS_SCREEN_AO_STRENGTH=1.0
+      UNIFORM_STAGES fragment SAMPLER_COUNT ${sampled} FRAGMENT_PUSH_BYTES 80 FRAGMENT_STORAGE_BUFFER_COUNT 4
+      SOURCE_DEPENDENCY ${_deferred_resolve_gi_deps}
+      GROUPS windows_deferred runtime
+    )
+  endforeach()
 
   # 5d. Deferred SSGI (3 fragment-only variants sharing ambient_occlusion/ao vertex)
   set(_gi_src "${_atlantis_shader_src_root}/screen_space_diffuse_gi")
@@ -1321,32 +1342,7 @@ if(WIN32)
       "${_diffuse_gi_src}/surface_radiance_cornell.slang"
     GROUPS windows_compute runtime
   )
-  set(_world_probe_compose_deps
-    "${_diffuse_gi_src}/roma_common.slang"
-    "${_atlantis_common_pbr}"
-    "${_deferred_src}/camera.slang"
-    "${_deferred_src}/records.slang"
-    "${_deferred_src}/diffuse_lighting.slang"
-  )
-  atlantis_declare_fragment_variant(
-    ID deferred/world_probe_compose NAME deferred_world_probe_compose SUBDIR diffuse_gi
-    SOURCE "${_diffuse_gi_src}/world_probe_compose.frag.slang"
-    VERTEX_ID ambient_occlusion/ao
-    DEFINES WORLD_PROBE_AO=0 WORLD_PROBE_HYBRID=0 ATLANTIS_SCREEN_AO_STRENGTH=1.0
-    UNIFORM_STAGES fragment SAMPLER_COUNT 6 FRAGMENT_PUSH_BYTES 48 FRAGMENT_STORAGE_BUFFER_COUNT 2
-    SOURCE_DEPENDENCY ${_world_probe_compose_deps}
-    GROUPS windows_deferred runtime
-  )
-  atlantis_declare_fragment_variant(
-    ID deferred/world_probe_compose_ao NAME deferred_world_probe_compose_ao SUBDIR diffuse_gi
-    SOURCE "${_diffuse_gi_src}/world_probe_compose.frag.slang"
-    VERTEX_ID ambient_occlusion/ao
-    DEFINES WORLD_PROBE_AO=1 WORLD_PROBE_HYBRID=0 ATLANTIS_SCREEN_AO_STRENGTH=1.0
-    UNIFORM_STAGES fragment SAMPLER_COUNT 7 FRAGMENT_PUSH_BYTES 48 FRAGMENT_STORAGE_BUFFER_COUNT 2
-    SOURCE_DEPENDENCY ${_world_probe_compose_deps}
-    GROUPS windows_deferred runtime
-  )
-  # Spec 0263 / ADR 0300: Screen Probe tile update + Hybrid Deferred composition variants.
+  # Spec 0263 / ADR 0300: Screen Probe tile update compute shader.
   atlantis_declare_compute_shader(
     ID "diffuse_gi/screen_probe_update" NAME "diffuse_gi_screen_probe_update"
     SUBDIR diffuse_gi
@@ -1396,23 +1392,14 @@ if(WIN32)
       "${_deferred_src}/records.slang"
     GROUPS windows_compute runtime
   )
-  atlantis_declare_fragment_variant(
-    ID deferred/hybrid_probe_compose NAME deferred_hybrid_probe_compose SUBDIR diffuse_gi
-    SOURCE "${_diffuse_gi_src}/world_probe_compose.frag.slang"
-    VERTEX_ID ambient_occlusion/ao
-    DEFINES WORLD_PROBE_AO=0 WORLD_PROBE_HYBRID=1 ATLANTIS_SCREEN_AO_STRENGTH=1.0
-    UNIFORM_STAGES fragment SAMPLER_COUNT 6 FRAGMENT_PUSH_BYTES 48 FRAGMENT_STORAGE_BUFFER_COUNT 4
-    SOURCE_DEPENDENCY ${_world_probe_compose_deps}
-    GROUPS windows_deferred runtime
-  )
-  atlantis_declare_fragment_variant(
-    ID deferred/hybrid_probe_compose_ao NAME deferred_hybrid_probe_compose_ao SUBDIR diffuse_gi
-    SOURCE "${_diffuse_gi_src}/world_probe_compose.frag.slang"
-    VERTEX_ID ambient_occlusion/ao
-    DEFINES WORLD_PROBE_AO=1 WORLD_PROBE_HYBRID=1 ATLANTIS_SCREEN_AO_STRENGTH=1.0
-    UNIFORM_STAGES fragment SAMPLER_COUNT 7 FRAGMENT_PUSH_BYTES 48 FRAGMENT_STORAGE_BUFFER_COUNT 4
-    SOURCE_DEPENDENCY ${_world_probe_compose_deps}
-    GROUPS windows_deferred runtime
+  # Spec 0269 / ADR 0306 D2: 5x5 edge-stopping Screen Probe spatial anchor filter.
+  atlantis_declare_compute_shader(
+    ID "diffuse_gi/screen_probe_filter" NAME "diffuse_gi_screen_probe_filter"
+    SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/screen_probe_filter.comp.slang"
+    COMPUTE_BINDINGS "0:ro_ssbo,1:ro_ssbo,2:rw_ssbo"
+    SOURCE_DEPENDENCY "${_diffuse_gi_src}/roma_common.slang"
+    GROUPS windows_compute runtime
   )
 endif()
 

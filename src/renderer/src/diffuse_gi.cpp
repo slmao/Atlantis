@@ -45,7 +45,6 @@ std::array<float, 16> multiply4x4(const std::array<float, 16>& a, const std::arr
 
 std::uint64_t estimateProbeWorldBudgetBytes(rhi::Extent2D extent, const WorldProbeGridConfig& config,
                                             bool enableScreenProbe) noexcept {
-  const std::uint64_t hdrComposeBytes = std::uint64_t{extent.width} * extent.height * 8ULL;
   const std::uint64_t axisBytes = 16ULL * sizeof(RomaAxisGpu);
   const std::uint64_t paramsBytes = sizeof(WorldProbeParamsGpu);
   std::uint64_t surfaceBytes = 0;
@@ -54,19 +53,19 @@ std::uint64_t estimateProbeWorldBudgetBytes(rhi::Extent2D extent, const WorldPro
   } else {
     surfaceBytes = std::uint64_t{config.maxSurfaceRects} * sizeof(CornellRectGpu) + config.surfaceAtlasBytes();
   }
-  std::uint64_t total = hdrComposeBytes + config.bomBytes() + config.romaBytes() + 2ULL * config.probeBufferBytes() +
-                        axisBytes + surfaceBytes + paramsBytes;
+  std::uint64_t total = config.bomBytes() + config.romaBytes() + 2ULL * config.probeBufferBytes() + axisBytes +
+                        surfaceBytes + paramsBytes;
   if (enableScreenProbe) {
     const std::uint64_t tilesX = (std::uint64_t{extent.width} + 15ULL) / 16ULL;
     const std::uint64_t tilesY = (std::uint64_t{extent.height} + 15ULL) / 16ULL;
-    total += 2ULL * tilesX * tilesY * sizeof(ScreenProbeAnchorGpu) + sizeof(ScreenProbeParamsGpu);
+    total += 3ULL * tilesX * tilesY * sizeof(ScreenProbeAnchorGpu) + sizeof(ScreenProbeParamsGpu);
   }
   return total;
 }
 
 bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineShaderSet& shaders, rhi::Extent2D ext,
-                                    const WorldProbeGridConfig& cfg, bool withAo, std::uint64_t maxBudgetBytes,
-                                    bool enableScreenProbe) {
+                                    const WorldProbeGridConfig& cfg, unsigned lighting, bool withAo,
+                                    std::uint64_t maxBudgetBytes, bool enableScreenProbe, bool isolated) {
   retire();
   config = cfg;
   extent = ext;
@@ -101,12 +100,14 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
                                ? shaders.findComputeArtifact(useSurfaceCache ? "diffuse_gi/screen_probe_update_scene"
                                                                              : "diffuse_gi/screen_probe_update")
                                : nullptr;
-  const char* composeId = enableScreenProbe
-                              ? (withAo ? "deferred/hybrid_probe_compose_ao" : "deferred/hybrid_probe_compose")
-                              : (withAo ? "deferred/world_probe_compose_ao" : "deferred/world_probe_compose");
-  const auto* composeArt = shaders.findArtifact(composeId);
-  if (!rotatePath || (useSurfaceCache && !lightPath) || !updatePath || (enableScreenProbe && !screenPath) ||
-      !composeArt) {
+  const auto* filterPath = enableScreenProbe ? shaders.findComputeArtifact("diffuse_gi/screen_probe_filter") : nullptr;
+  const unsigned maskedLighting = lighting & 3U;
+  const bool effectiveAo = withAo && ((maskedLighting & 1U) != 0U);
+  const unsigned resolveKey = maskedLighting | (effectiveAo ? 4U : 0U);
+  const std::string resolveId = "deferred/resolve_gi_" + std::to_string(resolveKey);
+  const auto* resolveArt = shaders.findArtifact(resolveId);
+  if (!rotatePath || (useSurfaceCache && !lightPath) || !updatePath ||
+      (enableScreenProbe && (!screenPath || !filterPath)) || !resolveArt) {
     refusal = enableScreenProbe ? "probe-hybrid-shader" : "probe-world-shader";
     return false;
   }
@@ -115,10 +116,12 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   const auto lightWords = useSurfaceCache ? readSpirvWords(*lightPath) : std::vector<std::uint32_t>{};
   const auto updateWords = readSpirvWords(*updatePath);
   const auto screenWords = enableScreenProbe ? readSpirvWords(*screenPath) : std::vector<std::uint32_t>{};
-  const auto composeVertWords = readSpirvWords(composeArt->vertexSpirv);
-  const auto composeFragWords = readSpirvWords(composeArt->fragmentSpirv);
+  const auto filterWords = enableScreenProbe ? readSpirvWords(*filterPath) : std::vector<std::uint32_t>{};
+  const auto resolveVertWords = readSpirvWords(resolveArt->vertexSpirv);
+  const auto resolveFragWords = readSpirvWords(resolveArt->fragmentSpirv);
   if (rotateWords.empty() || (useSurfaceCache && lightWords.empty()) || updateWords.empty() ||
-      (enableScreenProbe && screenWords.empty()) || composeVertWords.empty() || composeFragWords.empty()) {
+      (enableScreenProbe && (screenWords.empty() || filterWords.empty())) || resolveVertWords.empty() ||
+      resolveFragWords.empty()) {
     refusal = enableScreenProbe ? "probe-hybrid-shader" : "probe-world-shader";
     return false;
   }
@@ -192,6 +195,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   });
 
   std::unique_ptr<rhi::ComputePipeline> scrPipe;
+  std::unique_ptr<rhi::ComputePipeline> fltPipe;
   if (enableScreenProbe) {
     std::vector<rhi::ComputeBindingDesc> screenBindings;
     if (useSurfaceCache) {
@@ -232,30 +236,45 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
         .pushConstantSizeBytes = 0,
         .debugName = ATL_DEBUG_NAME(useSurfaceCache ? "diffuse_gi_screen_probe_update_scene" : "diffuse_gi_screen_probe_update"),
     });
-    if (spRes.isErr()) {
+    const std::array<rhi::ComputeBindingDesc, 3> filterBindings = {{
+        {.binding = 0, .type = rhi::ComputeDescriptorType::StorageBuffer},
+        {.binding = 1, .type = rhi::ComputeDescriptorType::StorageBuffer},
+        {.binding = 2, .type = rhi::ComputeDescriptorType::StorageBuffer},
+    }};
+    auto fltRes = device.createComputePipeline({
+        .computeShader = {.spirvWords = filterWords.data(), .wordCount = filterWords.size()},
+        .bindings = filterBindings,
+        .pushConstantSizeBytes = 0,
+        .debugName = ATL_DEBUG_NAME("diffuse_gi_screen_probe_filter"),
+    });
+    if (spRes.isErr() || fltRes.isErr()) {
       refusal = "probe-hybrid-pipeline";
       return false;
     }
     scrPipe = std::move(spRes.value());
+    fltPipe = std::move(fltRes.value());
   }
 
-  auto cmpPipe = device.createPipeline({
-      .vertexShader = {.spirvWords = composeVertWords.data(), .wordCount = composeVertWords.size()},
-      .fragmentShader = {.spirvWords = composeFragWords.data(), .wordCount = composeFragWords.size()},
+  const std::uint32_t resolveSamplers =
+      5U + 2U * (maskedLighting & 1U) + ((maskedLighting >> 1U) & 1U) + (effectiveAo ? 1U : 0U);
+  auto resPipe = device.createPipeline({
+      .vertexShader = {.spirvWords = resolveVertWords.data(), .wordCount = resolveVertWords.size()},
+      .fragmentShader = {.spirvWords = resolveFragWords.data(), .wordCount = resolveFragWords.size()},
       .vertexInputLayout = {.strideBytes = 2 * sizeof(float),
                             .attributes = {{.location = 0, .offsetBytes = 0, .format = rhi::VertexAttributeFormat::Float2}}},
       .colorFormat = rhi::HdrFormat::Rgba16Float,
-      .pushConstantSizeBytes = sizeof(WorldProbeComposePush),
-      .sampledTextureBindingCount = withAo ? 7U : 6U,
+      .pushConstantSizeBytes = sizeof(DeferredFrameConstants),
+      .sampledTextureBindingCount = resolveSamplers,
       .hasCameraUniformBinding = true,
       .hasDepthAttachment = false,
       .depthWriteEnabled = false,
       .depthTestEnabled = false,
-      .fragmentStorageBufferCount = enableScreenProbe ? 4U : 2U,
-      .debugName = ATL_DEBUG_NAME(composeId),
+      .isolatedBindingsOnly = isolated,
+      .fragmentStorageBufferCount = 4U,
+      .debugName = ATL_DEBUG_NAME(resolveId),
   });
 
-  if (rotPipe.isErr() || updPipe.isErr() || cmpPipe.isErr()) {
+  if (rotPipe.isErr() || updPipe.isErr() || resPipe.isErr()) {
     refusal = enableScreenProbe ? "probe-hybrid-pipeline" : "probe-world-pipeline";
     return false;
   }
@@ -263,22 +282,10 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   lightSurfacesPipeline = std::move(lgtPipe);
   worldProbeUpdatePipeline = std::move(updPipe.value());
   screenProbeUpdatePipeline = std::move(scrPipe);
-  compositionPipeline = std::move(cmpPipe.value());
+  screenProbeFilterPipeline = std::move(fltPipe);
+  resolvePipeline = std::move(resPipe.value());
 
   rhi::AllocationLimit budget{std::min(kDeferredGiBudget, maxBudgetBytes)};
-  auto allocHdr = [&](std::unique_ptr<rhi::HdrColorTarget>& out, std::string_view name) -> std::string_view {
-    (void)name;
-    auto res = device.createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME(name), .allocation = &budget});
-    if (res.isErr()) {
-      return res.error() == rhi::HdrColorTargetCreateError::BudgetExceeded ? "probe-world-budget"
-                                                                           : "probe-world-allocation";
-    }
-    budget.maxBytes -= budget.committedBytes;
-    bytes += budget.committedBytes;
-    out = std::move(res.value());
-    return {};
-  };
-
   auto allocBuf = [&](std::unique_ptr<rhi::Buffer>& out, rhi::BufferPurpose purpose, rhi::BufferMemoryUsage mem,
                       std::size_t sizeBytes, std::string_view name) -> std::string_view {
     (void)name;
@@ -296,11 +303,8 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
     return {};
   };
 
-  std::string_view err = allocHdr(composition, "probe_world_composition");
-  if (err.empty()) {
-    err = allocBuf(bomBuffer, rhi::BufferPurpose::StorageReadWrite, rhi::BufferMemoryUsage::DeviceLocal, cfg.bomBytes(),
-                   "probe_world_bom");
-  }
+  std::string_view err = allocBuf(bomBuffer, rhi::BufferPurpose::StorageReadWrite, rhi::BufferMemoryUsage::DeviceLocal,
+                                  cfg.bomBytes(), "probe_world_bom");
   if (err.empty()) {
     err = allocBuf(romaBuffer, rhi::BufferPurpose::StorageReadWrite, rhi::BufferMemoryUsage::DeviceLocal,
                    cfg.romaBytes(), "probe_world_roma");
@@ -367,6 +371,10 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
                      screenAnchorBytes, "screen_probe_anchors_1");
     }
     if (err.empty()) {
+      err = allocBuf(filteredScreenProbeBuffer, rhi::BufferPurpose::StorageReadWrite,
+                     rhi::BufferMemoryUsage::DeviceLocal, screenAnchorBytes, "screen_probe_anchors_filtered");
+    }
+    if (err.empty()) {
       err = allocBuf(screenParamsBuffer, rhi::BufferPurpose::Storage, rhi::BufferMemoryUsage::HostVisible,
                      sizeof(ScreenProbeParamsGpu), "screen_probe_params");
     }
@@ -412,7 +420,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   const auto rBom = g.declareResource("init_bom");
   const auto rP0 = g.declareResource("init_probe0");
   const auto rP1 = g.declareResource("init_probe1");
-  std::optional<render_graph::ResourceHandle> rCol, rStat, rLit, rCube, rS0, rS1;
+  std::optional<render_graph::ResourceHandle> rCol, rStat, rLit, rCube, rS0, rS1, rSF;
   if (useSurfaceCache) {
     rCol = g.declareResource("init_col");
     rStat = g.declareResource("init_stat");
@@ -422,6 +430,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   if (enableScreenProbe) {
     rS0 = g.declareResource("init_screen0");
     rS1 = g.declareResource("init_screen1");
+    rSF = g.declareResource("init_screen_filtered");
   }
   const auto pClear = g.declarePass("probe_world_clear");
   g.writes(pClear, rBom, rhi::ResourceState::TransferDestination);
@@ -436,6 +445,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   if (enableScreenProbe) {
     g.writes(pClear, *rS0, rhi::ResourceState::TransferDestination);
     g.writes(pClear, *rS1, rhi::ResourceState::TransferDestination);
+    g.writes(pClear, *rSF, rhi::ResourceState::TransferDestination);
   }
   g.setExecute(pClear, [&](rhi::CommandList& c) {
     c.fillBuffer(*bomBuffer, 0, bomBuffer->sizeBytes(), 0U);
@@ -457,6 +467,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
     if (enableScreenProbe) {
       c.fillBuffer(*screenProbeBuffers[0], 0, screenProbeBuffers[0]->sizeBytes(), 0U);
       c.fillBuffer(*screenProbeBuffers[1], 0, screenProbeBuffers[1]->sizeBytes(), 0U);
+      c.fillBuffer(*filteredScreenProbeBuffer, 0, filteredScreenProbeBuffer->sizeBytes(), 0U);
     }
   });
   const auto compiled = g.compile();
@@ -498,6 +509,9 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
     bindings.push_back({.resource = compiled.value().resourceAt(idx++),
                         .finalState = rhi::ResourceState::ComputeShaderRead,
                         .buffer = screenProbeBuffers[1].get()});
+    bindings.push_back({.resource = compiled.value().resourceAt(idx++),
+                        .finalState = rhi::ResourceState::ComputeShaderRead,
+                        .buffer = filteredScreenProbeBuffer.get()});
   }
   render_graph::execute(compiled.value(), bindings, *cmd.value());
   if (device.submitCompute(std::move(cmd.value())).isErr() || device.waitIdle().isErr()) {
@@ -508,7 +522,10 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   bomUploaded = true;
   probeInitialized = {true, true};
   if (useSurfaceCache) surfaceLitInitialized = true;
-  if (enableScreenProbe) screenProbeInitialized = {true, true};
+  if (enableScreenProbe) {
+    screenProbeInitialized = {true, true};
+    filteredScreenInitialized = true;
+  }
   dirtyAxisMask = 0xFFFFU;
 #if defined(ATLANTIS_PROFILING)
   {
@@ -619,6 +636,7 @@ bool ProbeWorldGiResources::uploadSceneSurfaceCache(rhi::Device& device, const S
     return false;
   }
 
+  if (bomUploaded && device.waitIdle().isErr()) return false;
   std::memcpy(axisBuffer->mappedData(), upload.axes.data(), upload.axes.size() * sizeof(RomaAxisGpu));
 
   auto stBom = device.createBuffer({.purpose = rhi::BufferPurpose::Staging, .sizeBytes = bomBytes});
@@ -684,6 +702,7 @@ bool ProbeWorldGiResources::uploadSceneSurfaceCache(rhi::Device& device, const S
   config = upload.config;
   surfaceRecordCount = static_cast<std::uint32_t>(upload.surfaceStatic.size());
   uploadedSceneGeneration = upload.sceneGeneration;
+  uploadedRevision = upload.uploadRevision;
   bomUploaded = true;
   probeInitialized = {true, true};
   surfaceLitInitialized = true;
@@ -697,7 +716,10 @@ bool ProbeWorldGiResources::uploadSceneSurfaceCache(rhi::Device& device, const S
 
 void ProbeWorldGiResources::writeParams(const WorldProbeParamsGpu& params) noexcept {
   if (paramsBuffer && paramsBuffer->mappedData() != nullptr) {
-    std::memcpy(paramsBuffer->mappedData(), &params, sizeof(params));
+    WorldProbeParamsGpu stamped = params;
+    if (screenProbeEnabled) stamped.surfaceCacheInfo[3] |= 1U;
+    else stamped.surfaceCacheInfo[3] &= ~1U;
+    std::memcpy(paramsBuffer->mappedData(), &stamped, sizeof(stamped));
   }
 }
 
@@ -721,7 +743,7 @@ WorldProbeParamsGpu ProbeWorldGiResources::makeSceneParams(bool hasSkyEnv, float
   p.biasAndTemporal = {config.normalBias, config.viewBias, temporalBlend, constantOverride};
   p.frameState = {frameIndex, lightingVersion, stride, frameIndex % stride};
   p.volumeHalfExtentsAndBeta = {he[0], he[1], he[2], multiBounceBeta};
-  p.surfaceCacheInfo = {surfaceRecordCount, hasSkyEnv ? 1U : 0U, traceMode, 0U};
+  p.surfaceCacheInfo = {surfaceRecordCount, hasSkyEnv ? 1U : 0U, traceMode, screenProbeEnabled ? 1U : 0U};
   return p;
 }
 
@@ -744,14 +766,14 @@ ScreenProbeParamsGpu ProbeWorldGiResources::makeScreenParams(const std::array<fl
   };
 }
 
-DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(const WorldProbeComposePush& composePush) noexcept {
+DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(WorldProbeDebugMode debugMode) noexcept {
   const std::uint32_t curr = next;
   const std::uint32_t prev = 1U - curr;
   const auto he = config.effectiveHalfExtents();
   return DeferredProbeWorldGiInput{
       .romaRotatePipeline = dirtyAxisMask != 0U ? romaRotatePipeline.get() : nullptr,
       .worldProbeUpdatePipeline = *worldProbeUpdatePipeline,
-      .compositionPipeline = *compositionPipeline,
+      .resolvePipeline = *resolvePipeline,
       .bomBuffer = *bomBuffer,
       .axisBuffer = *axisBuffer,
       .romaBuffer = *romaBuffer,
@@ -760,7 +782,6 @@ DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(const WorldProbe
       .paramsBuffer = *paramsBuffer,
       .prevProbeBuffer = *probeBuffers[prev],
       .currProbeBuffer = *probeBuffers[curr],
-      .composition = *composition,
       .bomIncoming = rhi::ResourceState::ComputeShaderRead,
       .romaIncoming = romaInitialized ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined,
       .prevProbeIncoming = probeInitialized[prev] ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined,
@@ -768,15 +789,19 @@ DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(const WorldProbe
       .rotatePush = RomaRotatePush{config.romaResolution, config.wordsPerColumn(), dirtyAxisMask, 1U,
                                    {he[0], he[1], he[2], 0.0f}},
       .probeSlotCount = config.totalSlots(),
-      .composePush = composePush,
+      .debugMode = debugMode,
       .screenProbeUpdatePipeline = screenProbeEnabled ? screenProbeUpdatePipeline.get() : nullptr,
+      .screenProbeFilterPipeline = screenProbeEnabled ? screenProbeFilterPipeline.get() : nullptr,
       .screenParamsBuffer = screenProbeEnabled ? screenParamsBuffer.get() : nullptr,
       .prevScreenProbeBuffer = screenProbeEnabled ? screenProbeBuffers[prev].get() : nullptr,
       .currScreenProbeBuffer = screenProbeEnabled ? screenProbeBuffers[curr].get() : nullptr,
+      .filteredScreenProbeBuffer = screenProbeEnabled ? filteredScreenProbeBuffer.get() : nullptr,
       .prevScreenIncoming =
           screenProbeInitialized[prev] ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined,
       .currScreenIncoming =
           screenProbeInitialized[curr] ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined,
+      .filteredScreenIncoming =
+          filteredScreenInitialized ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined,
       .screenTilesX = screenProbeEnabled ? screenTilesX : 0U,
       .screenTilesY = screenProbeEnabled ? screenTilesY : 0U,
       .useSurfaceCache = useSurfaceCache,
@@ -798,7 +823,10 @@ void ProbeWorldGiResources::advanceFrame() noexcept {
   }
   if (useSurfaceCache) surfaceLitInitialized = true;
   probeInitialized[next] = true;
-  if (screenProbeEnabled) screenProbeInitialized[next] = true;
+  if (screenProbeEnabled) {
+    screenProbeInitialized[next] = true;
+    filteredScreenInitialized = true;
+  }
   next = 1U - next;
   ++frameIndex;
 }
