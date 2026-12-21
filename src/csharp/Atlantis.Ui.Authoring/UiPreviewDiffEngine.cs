@@ -414,7 +414,9 @@ public static class UiPreviewDiffEngine
             }
         }
 
-        if (clipped && (focusable || node.IsInteractable))
+        bool isInteractiveControl = focusable || node.IsInteractable ||
+            node.Source.Type is "Button" or "Toggle" or "Slider" or "Dropdown" or "InputField";
+        if (clipped && isInteractiveControl)
         {
             hasClippedInteractive = true;
             diags.Add(UiDiagnostic.Warning(

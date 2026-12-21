@@ -13,15 +13,67 @@
       "maxWidth": 900,
       "overrides": {
         "InventoryGrid": {
-          "size": [440, 420]
+          "size": [440, 444]
         },
         "EquipmentPanel": {
           "inset": [472, 112],
-          "size": [300, 224]
+          "size": [312, 224],
+          "clipContent": true
+        },
+        "equipHeading": {
+          "inset": [12, 8],
+          "size": [288, 20]
+        },
+        "equipSlotList": {
+          "inset": [12, 32],
+          "size": [288, 184],
+          "gap": 6
+        },
+        "equipWeaponSlot": {
+          "size": [288, 56]
+        },
+        "equipWeaponSlot/title": {
+          "inset": [10, 6],
+          "size": [268, 28]
+        },
+        "equipArmorSlot": {
+          "size": [288, 56]
+        },
+        "equipArmorSlot/title": {
+          "inset": [10, 6],
+          "size": [268, 28]
+        },
+        "equipAccessorySlot": {
+          "size": [288, 56]
+        },
+        "equipAccessorySlot/title": {
+          "inset": [10, 6],
+          "size": [268, 28]
         },
         "ItemDetailPanel": {
           "inset": [472, 344],
-          "size": [300, 188]
+          "size": [312, 212],
+          "clipContent": true
+        },
+        "detailHeading": {
+          "inset": [12, 6],
+          "size": [288, 18]
+        },
+        "detailTitle": {
+          "inset": [12, 26],
+          "size": [288, 36]
+        },
+        "detailStats": {
+          "inset": [12, 64],
+          "size": [288, 24]
+        },
+        "detailDescription": {
+          "inset": [12, 90],
+          "size": [288, 66]
+        },
+        "detailActionBtn": {
+          "inset": [12, 10],
+          "size": [288, 38]
         }
       }
     }
@@ -232,6 +284,7 @@
           "columnGap": 8,
           "rowGap": 8,
           "padding": [8, 8, 8, 8],
+          "itemTemplate": "ItemSlot@1.0.0",
           "dataSource": "inventory.items",
           "selectionMode": "multiple",
           "draggable": true,
@@ -258,6 +311,7 @@
           "anchor": "topLeft",
           "inset": [672, 112],
           "size": [264, 286],
+          "clipContent": true,
           "backgroundColor": "$token:Panel.Surface",
           "borderColor": "$token:Panel.Border",
           "borderWidth": 1
@@ -373,6 +427,7 @@
           "anchor": "topLeft",
           "inset": [952, 112],
           "size": [312, 520],
+          "clipContent": true,
           "backgroundColor": "$token:Panel.Surface",
           "borderColor": "$token:Panel.Border",
           "borderWidth": 1

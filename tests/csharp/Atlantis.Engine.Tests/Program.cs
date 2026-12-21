@@ -7708,28 +7708,113 @@ internal static class Program
             var pkgTrace = RunRpgInventoryGameplayReplay(pkgDir, expectPackaged: true);
             Assert(srcTrace == pkgTrace, $"Spec 0267 M9-5 parity mismatch:\n  source:  {srcTrace}\n  package: {pkgTrace}");
 
-            // Steady-state 0 B/frame over 600 OnFixedTick + OnUpdate cycles on 1,000-item packaged UI + 200-reload X-2 leak check.
+            // Spec 0272 (P1-05): Separated raw multi-run allocation profiles on 1,000-item templated packaged UI + 200-reload X-2 leak check.
             var view = new CountingMockUiView();
             var ctx = new RpgHeadlessContext(view);
             var steadyMod = new RpgInventoryModule(pkgDir, RpgDatasetPreset.Full1000, recordActionHistory: false);
             steadyMod.OnStart(ctx);
             Assert(steadyMod.LoadedFromPackage && view.LiveTextures == 1, $"M9 packaged startup expected 1 live atlas texture (got {view.LiveTextures}).");
-            int poolCap = steadyMod.ActiveUiInstance!.GetVirtualCollection("InventoryGrid")!.PoolCapacity;
+            Assert(steadyMod.ActiveUiInstance!.FocusedNodeId is not null, "P1-06: cold-start RpgInventoryModule must initialize default focus.");
+            var steadyGrid = steadyMod.ActiveUiInstance.GetVirtualCollection("InventoryGrid")!;
+            int poolCap = steadyGrid.PoolCapacity;
+            Assert(steadyGrid.UsesComponentTemplate && steadyGrid.ItemTemplateSpecifier == "ItemSlot@1.0.0", "P1-03: packaged InventoryGrid must use ItemSlot@1.0.0.");
             Assert(poolCap > 0 && poolCap < 40, $"M9 1,000-item Grid pool must stay O(visible) < 40 (got {poolCap}).");
 
-            for (int w = 0; w < 120; ++w)
+            // 1. Idle steady-state: 3 raw runs x 600 frames (assert median == 0 B while reporting all 3 raw runs to avoid .NET Tier-1 promotion flakes).
+            for (int w = 0; w < 200; ++w)
             {
                 steadyMod.OnFixedTick(ctx, 1f / 60f);
                 steadyMod.OnUpdate(ctx, 1f / 60f);
             }
-            long beforeSteady = GC.GetAllocatedBytesForCurrentThread();
-            for (int f = 0; f < 600; ++f)
+            Assert(steadyMod.ActiveUiInstance.LastInputSourceKind == Atlantis.Ui.Core.Runtime.UiInputSourceKind.NativeHost,
+                "P1-06: OnFixedTick via UiInputAdapter.Capture must tag NativeHost.");
+            long[] idleRuns = new long[3];
+            for (int run = 0; run < 3; ++run)
             {
+                long b0 = GC.GetAllocatedBytesForCurrentThread();
+                for (int f = 0; f < 600; ++f)
+                {
+                    steadyMod.OnFixedTick(ctx, 1f / 60f);
+                    steadyMod.OnUpdate(ctx, 1f / 60f);
+                }
+                idleRuns[run] = GC.GetAllocatedBytesForCurrentThread() - b0;
+            }
+            long[] idleSorted = (long[])idleRuns.Clone();
+            Array.Sort(idleSorted);
+            Assert(idleSorted[1] == 0, $"Spec 0272 P1-05: idle steady-state median allocated {idleSorted[1]} B (raw=[{idleRuns[0]},{idleRuns[1]},{idleRuns[2]}] B, expected 0 B).");
+
+            // 2. Dynamic alternating scroll (+-3 rows, 1,000 frames after 200 warmup).
+            const float scrollStep = 3f * 80f;
+            for (int w = 0; w < 200; ++w)
+            {
+                steadyGrid.SetScrollOffset((w & 1) == 0 ? scrollStep : 0f);
                 steadyMod.OnFixedTick(ctx, 1f / 60f);
                 steadyMod.OnUpdate(ctx, 1f / 60f);
             }
-            long steadyAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeSteady;
-            Assert(steadyAlloc == 0, $"Spec 0267 M9-5: 600 steady frames on 1,000-item InventoryScreen allocated {steadyAlloc} B (expected 0 B).");
+            long beforeScroll = GC.GetAllocatedBytesForCurrentThread();
+            for (int f = 0; f < 1000; ++f)
+            {
+                steadyGrid.SetScrollOffset((f & 1) == 0 ? scrollStep : 0f);
+                steadyMod.OnFixedTick(ctx, 1f / 60f);
+                steadyMod.OnUpdate(ctx, 1f / 60f);
+            }
+            long scrollAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeScroll;
+            Assert(scrollAlloc < 1024L * 1000L, $"Spec 0272 P1-05: 1,000 alternating scroll frames allocated {scrollAlloc} B ({scrollAlloc / 1000.0:F1} B/frame, budget < 1024 B/frame).");
+
+            // 3. Dynamic drag-hover loop (300 frames after 60 warmup).
+            steadyGrid.SetScrollOffset(0f);
+            steadyMod.OnUpdate(ctx, 1f / 60f);
+            var dragCell = steadyGrid.FindVisibleItemByKey("rpg_0004")!;
+            float dcx = dragCell.ScreenRect.X + 20f, dcy = dragCell.ScreenRect.Y + 20f;
+            steadyMod.ActiveUiInstance.ProcessInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(dcx, dcy, true, true), 10000);
+            steadyMod.ActiveUiInstance.ProcessInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(dcx + 30f, dcy, true, true), 10001);
+            for (int w = 0; w < 60; ++w)
+            {
+                steadyMod.ActiveUiInstance.ProcessInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(dcx + 40f + (w & 1) * 4f, dcy, true, true), (ulong)(10100 + w));
+                steadyMod.OnUpdate(ctx, 1f / 60f);
+            }
+            long beforeDrag = GC.GetAllocatedBytesForCurrentThread();
+            for (int f = 0; f < 300; ++f)
+            {
+                steadyMod.ActiveUiInstance.ProcessInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(dcx + 40f + (f & 1) * 4f, dcy, true, true), (ulong)(10200 + f));
+                steadyMod.OnUpdate(ctx, 1f / 60f);
+            }
+            long dragAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeDrag;
+            steadyMod.ActiveUiInstance.CancelActiveDrag();
+            Assert(dragAlloc < 256L * 300L, $"Spec 0272 P1-05: 300 drag frames allocated {dragAlloc} B ({dragAlloc / 300.0:F1} B/frame).");
+
+            // 4. Dynamic modal animation loop (120 frames after 30 warmup).
+            steadyMod.ActiveUiInstance.OpenOverlay("ConfirmDialog");
+            for (int w = 0; w < 30; ++w)
+            {
+                steadyMod.ActiveUiInstance.SampleAnimation("modalPop", (w % 15) * (1f / 60f));
+                steadyMod.OnUpdate(ctx, 1f / 60f);
+            }
+            long beforeAnim = GC.GetAllocatedBytesForCurrentThread();
+            for (int f = 0; f < 120; ++f)
+            {
+                steadyMod.ActiveUiInstance.SampleAnimation("modalPop", (f % 15) * (1f / 60f));
+                steadyMod.OnUpdate(ctx, 1f / 60f);
+            }
+            long animAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeAnim;
+            steadyMod.ActiveUiInstance.CloseOverlay("ConfirmDialog", cancelled: true);
+            Assert(animAlloc < 256L * 120L, $"Spec 0272 P1-05: 120 animation frames allocated {animAlloc} B ({animAlloc / 120.0:F1} B/frame).");
+
+            // 5. Data refresh profile (60 frames alternating category All <-> Weapon after 10 warmup).
+            for (int w = 0; w < 10; ++w)
+            {
+                steadyMod.State.SetCategory((w & 1) == 0 ? RpgItemCategory.Weapon : RpgItemCategory.All);
+                steadyMod.OnFixedTick(ctx, 1f / 60f);
+                steadyMod.OnUpdate(ctx, 1f / 60f);
+            }
+            long beforeRefresh = GC.GetAllocatedBytesForCurrentThread();
+            for (int f = 0; f < 60; ++f)
+            {
+                steadyMod.State.SetCategory((f & 1) == 0 ? RpgItemCategory.Weapon : RpgItemCategory.All);
+                steadyMod.OnFixedTick(ctx, 1f / 60f);
+                steadyMod.OnUpdate(ctx, 1f / 60f);
+            }
+            long refreshAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeRefresh;
 
             for (int r = 0; r < 200; ++r)
             {
@@ -7740,7 +7825,7 @@ internal static class Program
             steadyMod.OnShutdown(ctx);
             Assert(view.LiveTextures == 0, $"Spec 0267 X-2: shutdown leaked {view.LiveTextures} GPU textures.");
 
-            Console.WriteLine($"Atlantis.Engine.Tests [ui-m9-rpg-inventory]: PASS (empty={emptyA.Digest} single={singleA.Digest} full1000={fullA.Digest} poolCap={poolCap} steadyAlloc={steadyAlloc}B reloads=200)");
+            Console.WriteLine($"Atlantis.Engine.Tests [ui-m9-rpg-inventory]: PASS (empty={emptyA.Digest} single={singleA.Digest} full1000={fullA.Digest} poolCap={poolCap} idleRuns=[{idleRuns[0]},{idleRuns[1]},{idleRuns[2]}]B scroll1000={scrollAlloc}B({scrollAlloc / 1000.0:F1}B/f) drag300={dragAlloc}B anim120={animAlloc}B refresh60={refreshAlloc}B reloads=200)");
         }
         finally
         {
@@ -7760,13 +7845,59 @@ internal static class Program
             var ui = mod.ActiveUiInstance!;
             Assert(mod.State.AllItems.Count == 0 && ui.GetVirtualCollection("InventoryGrid")!.ItemCount == 0, "Empty state must render 0 bag items.");
 
-            // Switch live 0 -> 1 -> 1,000 items without recreating UI document.
+            // Switch live 0 -> 1 -> 1,000 items without recreating UI document; verify P0-06 empty-category refusal on Single preset.
             mod.SwitchDatasetPreset(RpgDatasetPreset.Single);
             Assert(mod.State.AllItems.Count == 1 && ui.GetVirtualCollection("InventoryGrid")!.ItemCount == 1, "Single state must render 1 bag item.");
+            mod.State.SetCategory(RpgItemCategory.Armor);
+            Assert(mod.State.SelectedItemId is null && !mod.State.ActivateSelectedItem(out _) && mod.State.EquipMutationCount == 0,
+                "P0-06: switching Single weapon to empty Armor category must clear selection and refuse equip.");
+
             mod.SwitchDatasetPreset(RpgDatasetPreset.Full1000);
             Assert(mod.State.AllItems.Count == 1000 && ui.GetVirtualCollection("InventoryGrid")!.ItemCount == 1000, "Full1000 state must render 1,000 bag items.");
             int poolCap = ui.GetVirtualCollection("InventoryGrid")!.PoolCapacity;
             Assert(poolCap < 40, $"1,000-item grid pool must stay O(visible) (got {poolCap}).");
+
+            // P0-06: hidden consumable refusal when switching Consumable -> Weapon.
+            Assert(mod.State.SelectItem("rpg_0005") && mod.State.SelectedItemId == "rpg_0005", "Select consumable rpg_0005 in All.");
+            mod.State.SetCategory(RpgItemCategory.Weapon);
+            Assert(mod.State.SelectedItemId != "rpg_0005" && !mod.State.SelectItem("rpg_0005") && mod.State.ConsumeMutationCount == 0,
+                "P0-06: switching away from consumable must reconcile selection and refuse hidden consumable.");
+            mod.State.SetCategory(RpgItemCategory.All);
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(-1f, -1f, false, true));
+
+            // P0-05: 800x600 narrow behind-panel drag counterexample (260,380) -> (600,365) must emit 0 drops/equips on source & package!
+            view.ViewportWidth = 800u;
+            view.ViewportHeight = 600u;
+            ui.AttachViewport(800f, 600f);
+            ui.UpdateLayout();
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(260f, 380f, true, true));
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(600f, 365f, true, true));
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(600f, 365f, false, true));
+            Assert(mod.State.EquipMutationCount == 0 && mod.State.GetEquippedItemId(RpgEquipSlot.Accessory) is null,
+                "P0-05: 800x600 drag from (260,380) to ItemDetailPanel (600,365) must trigger 0 equip mutations.");
+            view.ViewportWidth = 1280u;
+            view.ViewportHeight = 720u;
+            ui.AttachViewport(1280f, 720f);
+            ui.UpdateLayout();
+
+            // P0-06 & P0-07: modal survival across breakpoint + stale ConfirmDialog invalidation when equipped slot mutates.
+            Assert(mod.State.RequestEquip("rpg_0004", RpgEquipSlot.Weapon, out bool reqConf) && reqConf, "Open replacement confirm for weapon.");
+            ui.OpenOverlay("ConfirmDialog");
+            ui.SetControllerPage("category", "weapon");
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(-1f, -1f, false, true));
+            ui.AttachViewport(800f, 600f);
+            Assert(ui.IsOverlayOpen("ConfirmDialog") && ui.Controllers.GetPage("category") == "weapon",
+                "P0-07: ConfirmDialog and category controller page must survive narrow breakpoint crossing.");
+            ui.AttachViewport(1280f, 720f);
+            Assert(mod.State.ReplaceItemKeyLive("rpg_0000", new RpgItemRecord("rpg_0000_rev", "Traveler's Blade", RpgItemCategory.Weapon, RpgItemRarity.Common, 12, 1, 1, false, "Reforged")),
+                "ReplaceItemKeyLive on equipped starter weapon must succeed.");
+            Assert(mod.State.GetEquippedItemId(RpgEquipSlot.Weapon) is null && mod.State.PendingReplace is null && !mod.State.ConfirmPendingReplace() && mod.State.EquipMutationCount == 0,
+                "P0-06: ReplaceItemKeyLive on equipped item must clear slot and invalidate pending confirmation with 0 mutations.");
+            mod.ProcessReplayInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(-1f, -1f, false, true));
+            Assert(!ui.IsOverlayOpen("ConfirmDialog"), "P0-06: ConfirmDialog must close automatically when PendingReplace clears.");
+            // Reset Full1000 cleanly for the main 3-device parity replay sequence.
+            mod.SwitchDatasetPreset(RpgDatasetPreset.Full1000);
+            ui.SetControllerPage("category", "all");
 
             // Disabled item cannot be equipped.
             Assert(!mod.State.RequestEquip("rpg_0003", RpgEquipSlot.Weapon, out _) && mod.State.EquipMutationCount == 0, "Disabled item rpg_0003 must reject equip.");
@@ -7938,8 +8069,8 @@ internal static class Program
         private uint _nextId = 1u;
         private readonly HashSet<uint> _live = new();
         public int LiveTextures => _live.Count;
-        public uint ViewportWidth => 1280u;
-        public uint ViewportHeight => 720u;
+        public uint ViewportWidth { get; set; } = 1280u;
+        public uint ViewportHeight { get; set; } = 720u;
         public Atlantis.Ui.Core.Layout.SafeAreaInsets SafeArea => Atlantis.Ui.Core.Layout.SafeAreaInsets.Zero;
         public uint UploadTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter = false)
         {

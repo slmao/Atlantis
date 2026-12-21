@@ -9,6 +9,7 @@ using Atlantis.Ui.Authoring;
 using Atlantis.Ui.Core;
 using Atlantis.Ui.Core.Bindings;
 using Atlantis.Ui.Core.Components;
+using Atlantis.Ui.Core.Text;
 
 namespace Atlantis.Ui.Cli;
 
@@ -52,6 +53,13 @@ internal static class UiProjectPackager
         {
             catalog.Components.RegisterAllInto(widgetCatalog);
             ports = catalog.BuildPortCatalog();
+            if (catalog.HasBakedFonts)
+            {
+                var covDiags = new List<UiDiagnostic>();
+                UiGlyphCoverageChecker.CheckCatalog(catalog, covDiags);
+                foreach (UiDiagnostic d in covDiags)
+                    diagnostics.Add(new(RelativePath(uiDir, catalogPath), d));
+            }
         }
 
         string[] screenFiles = Directory.GetFiles(uiDir, "*.ui.json", SearchOption.AllDirectories)
@@ -73,6 +81,13 @@ internal static class UiProjectPackager
             UiResolvedDocument resolved = UiComponentResolver.Resolve(
                 doc, catalog?.Components, catalog?.Themes, (float)doc.Canvas.ReferenceWidth);
             CheckAssetReferences(resolved.Resolved.Root, uiDir, rel, catalog, diagnostics);
+            if (catalog is { HasBakedFonts: true })
+            {
+                var glyphDiags = new List<UiDiagnostic>();
+                UiGlyphCoverageChecker.CheckDocument(resolved.Resolved.Root, catalog.Fonts, glyphDiags);
+                foreach (UiDiagnostic d in glyphDiags)
+                    diagnostics.Add(new(rel, d));
+            }
         }
 
         bool ok = !diagnostics.Any(static d => d.Diagnostic.Severity == UiDiagnosticSeverity.Error);
