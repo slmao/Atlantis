@@ -5,15 +5,16 @@ using Atlantis.Ui.Core.Bindings;
 
 namespace RpgInventory.GameLogic;
 
-public readonly record struct RpgPendingEquip(string ItemId, RpgEquipSlot TargetSlot, string ReplacedItemId);
+public readonly record struct RpgPendingEquip(string ItemId, RpgEquipSlot TargetSlot, string ReplacedItemId, ulong ConfirmToken = 0);
 
-// Authoritative RPG inventory & equipment state machine; UI widgets never mutate items directly (Spec 0267 R2, ADR 0304).
+// Authoritative RPG inventory & equipment state machine; UI widgets never mutate items directly (Spec 0267 R2, ADR 0304, Spec 0272 R2).
 public sealed class RpgInventoryState
 {
     private readonly List<RpgItemRecord> _items = new(1024);
     private readonly Dictionary<string, int> _indexById = new(StringComparer.Ordinal);
     private readonly List<UiCollectionItem> _filteredView = new(1024);
     private readonly string?[] _equippedIds = new string?[3];
+    private ulong _equipStateVersion;
 
     public RpgDatasetPreset Preset { get; private set; }
     public int Seed { get; private set; } = RpgInventoryDataset.DefaultSeed;
@@ -46,6 +47,7 @@ public sealed class RpgInventoryState
         _equippedIds[0] = null;
         _equippedIds[1] = null;
         _equippedIds[2] = null;
+        _equipStateVersion++;
         _items.Clear();
         _indexById.Clear();
         for (int i = 0; i < snap.Items.Count; ++i)
@@ -72,18 +74,25 @@ public sealed class RpgInventoryState
         return false;
     }
 
+    public bool IsVisibleInCurrentCategory(RpgItemRecord item) =>
+        ActiveCategory == RpgItemCategory.All || item.Category == ActiveCategory;
+
+    public bool IsItemVisibleInActiveFilter(string? itemId) =>
+        TryGetItem(itemId, out RpgItemRecord? item) && item is not null && IsVisibleInCurrentCategory(item);
+
     public void SetCategory(RpgItemCategory category)
     {
         if (ActiveCategory == category) return;
         ActiveCategory = category;
         LastFeedback = $"Filter: {category}";
         RebuildFilteredView();
+        ReconcileSelectionToFilteredView();
         Version++;
     }
 
     public bool SelectItem(string? itemId)
     {
-        if (string.IsNullOrEmpty(itemId) || !_indexById.ContainsKey(itemId)) return false;
+        if (string.IsNullOrEmpty(itemId) || !IsItemVisibleInActiveFilter(itemId)) return false;
         if (string.Equals(SelectedItemId, itemId, StringComparison.Ordinal)) return true;
         SelectedItemId = itemId;
         Version++;
@@ -97,27 +106,46 @@ public sealed class RpgInventoryState
         _items.RemoveAt(idx);
         RebuildIndex();
         for (int s = 0; s < _equippedIds.Length; ++s)
-            if (string.Equals(_equippedIds[s], itemId, StringComparison.Ordinal)) _equippedIds[s] = null;
-        if (string.Equals(SelectedItemId, itemId, StringComparison.Ordinal))
-            SelectedItemId = _items.Count > 0 ? _items[0].Id : null;
-        if (PendingReplace is { } pr && string.Equals(pr.ItemId, itemId, StringComparison.Ordinal))
+        {
+            if (string.Equals(_equippedIds[s], itemId, StringComparison.Ordinal))
+            {
+                _equippedIds[s] = null;
+                _equipStateVersion++;
+            }
+        }
+        if (PendingReplace is { } pr &&
+            (string.Equals(pr.ItemId, itemId, StringComparison.Ordinal) ||
+             string.Equals(pr.ReplacedItemId, itemId, StringComparison.Ordinal)))
             PendingReplace = null;
         LastFeedback = $"Item removed: {itemId}";
         RebuildFilteredView();
+        ReconcileSelectionToFilteredView();
         Version++;
         return true;
     }
 
-    // Swaps an existing item slot to a new business ID in-place (verifies key-swap anti-mis-equip protection).
+    // Swaps an existing item slot to a new business ID in-place and clears stale equipped/pending references (Spec 0272 R2).
     public bool ReplaceItemKeyLive(string oldItemId, RpgItemRecord replacement)
     {
         if (!_indexById.TryGetValue(oldItemId, out int idx)) return false;
         _items[idx] = replacement;
         RebuildIndex();
+        for (int s = 0; s < _equippedIds.Length; ++s)
+        {
+            if (string.Equals(_equippedIds[s], oldItemId, StringComparison.Ordinal))
+            {
+                _equippedIds[s] = null;
+                _equipStateVersion++;
+            }
+        }
         if (string.Equals(SelectedItemId, oldItemId, StringComparison.Ordinal)) SelectedItemId = replacement.Id;
-        if (PendingReplace is { } pr && string.Equals(pr.ItemId, oldItemId, StringComparison.Ordinal)) PendingReplace = null;
+        if (PendingReplace is { } pr &&
+            (string.Equals(pr.ItemId, oldItemId, StringComparison.Ordinal) ||
+             string.Equals(pr.ReplacedItemId, oldItemId, StringComparison.Ordinal)))
+            PendingReplace = null;
         LastFeedback = $"Item key swapped: {oldItemId} -> {replacement.Id}";
         RebuildFilteredView();
+        ReconcileSelectionToFilteredView();
         Version++;
         return true;
     }
@@ -157,7 +185,7 @@ public sealed class RpgInventoryState
 
         if (!string.IsNullOrEmpty(current))
         {
-            PendingReplace = new RpgPendingEquip(item.Id, targetSlot, current);
+            PendingReplace = new RpgPendingEquip(item.Id, targetSlot, current, _equipStateVersion);
             requiresConfirm = true;
             LastFeedback = $"Confirm replacing {current} with {item.Id}?";
             Version++;
@@ -165,6 +193,7 @@ public sealed class RpgInventoryState
         }
 
         _equippedIds[(int)targetSlot] = item.Id;
+        _equipStateVersion++;
         EquipMutationCount++;
         LastFeedback = $"Equipped {item.Name} -> {targetSlot}.";
         RebuildFilteredView();
@@ -187,7 +216,16 @@ public sealed class RpgInventoryState
             Version++;
             return false;
         }
+        string? liveEquipped = _equippedIds[(int)pending.TargetSlot];
+        if (pending.ConfirmToken != _equipStateVersion || !string.Equals(liveEquipped, pending.ReplacedItemId, StringComparison.Ordinal))
+        {
+            RejectedRequestCount++;
+            LastFeedback = "Replace aborted: target slot changed while confirmation was open.";
+            Version++;
+            return false;
+        }
         _equippedIds[(int)pending.TargetSlot] = item.Id;
+        _equipStateVersion++;
         EquipMutationCount++;
         LastFeedback = $"Replaced {pending.TargetSlot} with {item.Name}.";
         RebuildFilteredView();
@@ -206,10 +244,10 @@ public sealed class RpgInventoryState
     public bool ActivateSelectedItem(out bool requiresConfirm)
     {
         requiresConfirm = false;
-        if (!TryGetItem(SelectedItemId, out RpgItemRecord? item) || item is null || item.Disabled)
+        if (!TryGetItem(SelectedItemId, out RpgItemRecord? item) || item is null || item.Disabled || !IsVisibleInCurrentCategory(item))
         {
             RejectedRequestCount++;
-            LastFeedback = "Cannot activate disabled or missing item.";
+            LastFeedback = "Cannot activate disabled, missing, or filtered-out item.";
             Version++;
             return false;
         }
@@ -220,15 +258,16 @@ public sealed class RpgInventoryState
             {
                 _items.RemoveAt(idx);
                 RebuildIndex();
-                SelectedItemId = _items.Count > 0 ? _items[0].Id : null;
+                RebuildFilteredView();
+                SelectedItemId = _filteredView.Count > 0 ? _filteredView[0].Key : null;
             }
             else
             {
                 _items[idx] = item with { Quantity = item.Quantity - 1 };
+                RebuildFilteredView();
             }
             ConsumeMutationCount++;
             LastFeedback = $"Consumed {item.Name}.";
-            RebuildFilteredView();
             Version++;
             return true;
         }
@@ -275,6 +314,13 @@ public sealed class RpgInventoryState
     {
         _indexById.Clear();
         for (int i = 0; i < _items.Count; ++i) _indexById[_items[i].Id] = i;
+    }
+
+    private void ReconcileSelectionToFilteredView()
+    {
+        if (!string.IsNullOrEmpty(SelectedItemId) && IsItemVisibleInActiveFilter(SelectedItemId))
+            return;
+        SelectedItemId = _filteredView.Count > 0 ? _filteredView[0].Key : null;
     }
 
     private void RebuildFilteredView()

@@ -121,6 +121,7 @@ public sealed class UiInputAdapter
             input.WheelDelta.Y,
             RightDown: input.IsPointerDown(PointerButton.Right),
             DeltaTimeSeconds: deltaTimeSeconds,
-            Gamepad: gamepad);
+            Gamepad: gamepad,
+            SourceKind: UiInputSourceKind.NativeHost);
     }
 }

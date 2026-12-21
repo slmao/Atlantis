@@ -146,8 +146,10 @@ public sealed class UiRuntimeNode
     public float ScrollOffsetY { get; internal set; }
     public float ContentHeight { get; internal set; }
     public bool IsVirtualManaged { get; internal set; }
+    public bool HasBoundItems { get; internal set; }
     public int BoundVirtualIndex { get; internal set; } = -1;
     public string? RuntimeItemKey { get; set; }
+    internal string? VirtualItemLabelSnapshot { get; set; }
     // Unified scroll, collection, selection, and 2D navigation hooks attached by UiVirtualList / UiVirtualGrid (Spec 0249/0255/0264).
     internal Action<float>? OnScrollOffsetChanged { get; set; }
     internal Action? OnVirtualLayoutSync { get; set; }
@@ -330,6 +332,116 @@ public static class UiLayoutEngine
         ArrangeRecursive(root, canvasBounds, fullScreenClip, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints,
             UiSizeSource.Viewport, UiSizeSource.Viewport, false, false, false, false);
         ResolveAnchoredOverlaysRecursive(root, root, canvasBounds, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints);
+    }
+
+    // Zero-allocation arrangement for pooled component-templated virtual cell subtrees (Spec 0272 R4/R6).
+    internal static void LayoutVirtualCellSubtree(
+        UiRuntimeNode cellRoot,
+        UiRect cellCanvasRect,
+        UiRect containerScreenClip,
+        UiViewportTransform transform,
+        UiFontRegistry fonts,
+        bool remeasureText)
+    {
+        cellRoot.CanvasRect = cellCanvasRect;
+        cellRoot.ScreenRect = transform.CanvasRectToScreen(cellCanvasRect);
+        cellRoot.ClipRect = containerScreenClip.Intersect(cellRoot.ScreenRect);
+        cellRoot.Dirty &= ~UiDirtyFlags.Layout;
+
+        (float pl, float pt, float pr, float pb) = GetOverlayAwarePadding(cellRoot, cellRoot.Source.Type ?? "Panel");
+        var inner = new UiRect(
+            cellCanvasRect.X + pl,
+            cellCanvasRect.Y + pt,
+            MathF.Max(0f, cellCanvasRect.Width - pl - pr),
+            MathF.Max(0f, cellCanvasRect.Height - pt - pb));
+
+        for (int i = 0; i < cellRoot.Children.Count; ++i)
+            ArrangeVirtualCellChildRecursive(cellRoot.Children[i], inner, cellRoot.ClipRect, transform, fonts, remeasureText);
+    }
+
+    private static void ArrangeVirtualCellChildRecursive(
+        UiRuntimeNode node,
+        UiRect parentCanvasRect,
+        UiRect parentScreenClip,
+        UiViewportTransform transform,
+        UiFontRegistry fonts,
+        bool remeasureText)
+    {
+        bool visible = node.RuntimeVisibleOverride ?? GetBool(node, "visible", true);
+        node.IsVisible = visible;
+        if (!visible)
+        {
+            node.CanvasRect = UiRect.Empty;
+            node.ScreenRect = UiRect.Empty;
+            node.ClipRect = UiRect.Empty;
+            node.Dirty &= ~UiDirtyFlags.Layout;
+            for (int i = 0; i < node.Children.Count; ++i)
+                ArrangeVirtualCellChildRecursive(node.Children[i], UiRect.Empty, UiRect.Empty, transform, fonts, false);
+            return;
+        }
+
+        string type = node.Source.Type ?? "Panel";
+        string anchor = GetString(node, "anchor", "topLeft");
+        (float inL, float inT, float inR, float inB) = GetInset(node);
+        (float expW, float expH) = GetVec2(node, "size");
+        bool stretchX = StretchesHorizontal(anchor);
+        bool stretchY = StretchesVertical(anchor);
+
+        float maxW = MathF.Max(0f, parentCanvasRect.Width - inL - inR);
+        float maxH = MathF.Max(0f, parentCanvasRect.Height - inT - inB);
+        float w = stretchX ? maxW : (expW > 0f ? MathF.Min(expW, maxW) : maxW);
+        float h = stretchY ? maxH : (expH > 0f ? MathF.Min(expH, maxH) : maxH);
+
+        float x = stretchX
+            ? parentCanvasRect.X + inL
+            : anchor switch
+            {
+                "topCenter" or "center" or "bottomCenter" or "stretchCenterY" => parentCanvasRect.X + (parentCanvasRect.Width - w) * 0.5f + inL,
+                "topRight" or "centerRight" or "bottomRight" or "stretchRight" => parentCanvasRect.Right - w - inR,
+                _ => parentCanvasRect.X + inL,
+            };
+        float y = stretchY
+            ? parentCanvasRect.Y + inT
+            : anchor switch
+            {
+                "centerLeft" or "center" or "centerRight" or "stretchCenterX" => parentCanvasRect.Y + (parentCanvasRect.Height - h) * 0.5f + inT,
+                "bottomLeft" or "bottomCenter" or "bottomRight" or "stretchBottom" => parentCanvasRect.Bottom - h - inB,
+                _ => parentCanvasRect.Y + inT,
+            };
+
+        var rect = new UiRect(x, y, w, h);
+        node.CanvasRect = rect;
+        node.ScreenRect = transform.CanvasRectToScreen(rect);
+        bool clip = GetBool(node, "clipContent", false) || GetBool(node, "clipChildren", false);
+        node.ClipRect = clip ? parentScreenClip.Intersect(node.ScreenRect) : parentScreenClip;
+        node.Dirty &= ~UiDirtyFlags.Layout;
+
+        if (remeasureText && type is "Text" or "Button")
+        {
+            string text = node.GetEffectiveDisplayText();
+            if (text.Length > 0 || node.TextLayout.Glyphs.Count > 0)
+            {
+                float fontSize = (float)GetDouble(node, "fontSize", 14.0);
+                float lineHeight = (float)GetDouble(node, "lineHeight", 1.2);
+                UiFontAsset font = fonts.Resolve(GetString(node, "font", "default"));
+                UiWrapMode wrap = ParseWrap(GetString(node, "wrap", type == "Text" ? "word" : "none"));
+                UiTextAlign align = ParseAlign(GetString(node, "align", type == "Button" ? "center" : "left"));
+                float padX = type == "Button" ? 16f : 0f;
+                UiTextLayout.Layout(text, fonts, font, fontSize, MathF.Max(1f, rect.Width - padX), wrap, align, lineHeight, node.Id, node.TextLayout);
+            }
+        }
+
+        if (node.Children.Count > 0)
+        {
+            (float pl, float pt, float pr, float pb) = GetOverlayAwarePadding(node, type);
+            var childInner = new UiRect(
+                rect.X + pl,
+                rect.Y + pt,
+                MathF.Max(0f, rect.Width - pl - pr),
+                MathF.Max(0f, rect.Height - pt - pb));
+            for (int i = 0; i < node.Children.Count; ++i)
+                ArrangeVirtualCellChildRecursive(node.Children[i], childInner, node.ClipRect, transform, fonts, remeasureText);
+        }
     }
 
     private static void ClearHiddenSubtree(UiRuntimeNode node, string? activeBreakpoints)
@@ -664,7 +776,7 @@ public static class UiLayoutEngine
         string type = node.Source.Type ?? "Panel";
         // Overlay roots escape ancestor clipContent to viewport bounds (Spec 0260 R2 / ADR 0297 D1).
         UiRect baseClip = node.IsOverlayRoot ? fullScreenClip : parentScreenClip;
-        bool clip = GetBool(node, "clipContent", type is "ScrollView" or "List" or "Grid");
+        bool clip = GetBool(node, "clipContent", type is "ScrollView" or "List" or "Grid") || GetBool(node, "clipChildren", false);
         node.ClipRect = clip ? baseClip.Intersect(node.ScreenRect) : baseClip;
         node.CloseButtonScreenRect = UiRect.Empty;
         int effCols = type == "Grid" ? ComputeEffectiveGridColumns(node, assignedCanvasRect.Width).Columns : 0;

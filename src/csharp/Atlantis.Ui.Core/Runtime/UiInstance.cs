@@ -90,7 +90,9 @@ public sealed class UiInstance : IDisposable
     public IReadOnlyList<string> ActiveOverlayStack => _inputRouter.ActiveOverlayStack;
     public string? ActiveFocusScopeRootId => _inputRouter.ActiveFocusScopeRootId;
     public UiInputDeviceKind ActiveInputDevice => _inputRouter.ActiveInputDevice;
+    public UiInputSourceKind LastInputSourceKind => _inputRouter.LastInputSourceKind;
     public string LastInputDeviceName => _inputRouter.LastInputDeviceName;
+    internal UiProjectCatalog? Catalog => _catalog;
     public UiDragState DragState => _inputRouter.DragState;
     public IReadOnlyList<string> DraggedItemKeys => _inputRouter.DraggedItemKeys;
     public bool ReducedMotion
@@ -116,8 +118,13 @@ public sealed class UiInstance : IDisposable
     {
         if (!_virtualCollections.TryGetValue(containerId, out UiVirtualGrid? vg) || !vg.TryGetItemSnapshot(itemKey, out UiCollectionItem? item) || item is null || item.Disabled)
             return (false, null);
-        string text = string.IsNullOrEmpty(item.Badge) ? item.Label : $"{item.Label} [{item.Badge}]";
-        return (true, text);
+        return (true, item.Label);
+    }
+
+    internal void AddResolveDiagnostic(UiDiagnostic diagnostic)
+    {
+        _resolveDiagnostics.Add(diagnostic);
+        _diagnostics.Add(diagnostic);
     }
 
     internal void NotifyCollectionItemsChanged(string containerId)
@@ -269,6 +276,16 @@ public sealed class UiInstance : IDisposable
         ThrowIfDisposed();
         if (_layoutDirty) UpdateLayout();
         bool changed = _inputRouter.TrySetFocus(Root, nodeId);
+        if (changed) _visualDirty = true;
+        return changed;
+    }
+
+    // Acquires initial valid focus in the active scope when no control is focused (Spec 0272 R7).
+    public bool EnsureInitialFocus()
+    {
+        ThrowIfDisposed();
+        if (_layoutDirty) UpdateLayout();
+        bool changed = _inputRouter.EnsureValidFocus(Root);
         if (changed) _visualDirty = true;
         return changed;
     }
@@ -535,7 +552,7 @@ public sealed class UiInstance : IDisposable
         _inputRouter.SyncOverlayScopes(Root, Actions, _lastFrameIndex, _focusVirtualKey, ref vis);
         if (_animations.StopHiddenTargets(Actions, _lastFrameIndex, _onAnimationEnded)) vis = true;
         if (vis) _visualDirty = true;
-        _inputRouter.EnsureValidFocus(Root);
+        _inputRouter.EnsureValidFocus(Root, acquireIfNull: _inputRouter.ActiveOverlayCount > 0);
     }
 
     private void UpdateLayoutWithoutOverlaySync()
@@ -639,20 +656,42 @@ public sealed class UiInstance : IDisposable
 
     private void RebuildResolvedTree()
     {
-        // Snapshot focus & virtual collection state so crossing a breakpoint preserves focus/multi-select/scroll (Spec 0258 R2, Spec 0264 R2).
+        // Snapshot focus, controller pages, overlays, and virtual collection state across breakpoint rebuilds (Spec 0258 R2, Spec 0264 R2, Spec 0272 R3).
         string? prevFocusedId = _inputRouter.FocusedNodeId;
+        bool prevFocusedWasVirtual = false;
+        Dictionary<string, string>? prevControllerPages = _controllers.ActivePages.Count > 0 ? _controllers.SnapshotActivePages() : null;
+        List<UiInputRouter.OverlayStackSnapshotEntry>? prevOverlayStack = _inputRouter.SnapshotOverlayStack();
+        List<(string Id, bool? OpenOverride, ulong OpenSequence, string? AnchorTarget, string? TooltipText)>? prevOverlayStates = null;
+        Dictionary<string, string>? prevOverlayCancelActions = null;
+        foreach (UiRuntimeNode n in _nodesById.Values)
+        {
+            if (!n.IsOverlayWidget) continue;
+            if (n.Source.Events.TryGetValue("cancel", out UiEventAction? cev) && !string.IsNullOrEmpty(cev.Action))
+                (prevOverlayCancelActions ??= new Dictionary<string, string>(StringComparer.Ordinal))[n.Id] = cev.Action;
+            if (n.RuntimeOpenOverride.HasValue || n.OpenSequence > 0 || n.RuntimeAnchorTargetOverride is not null)
+            {
+                string? tipText = string.Equals(n.Source.Type, "Tooltip", StringComparison.Ordinal) ? n.RuntimeTextOverride : null;
+                (prevOverlayStates ??= new()).Add((n.Id, n.RuntimeOpenOverride, n.OpenSequence, n.RuntimeAnchorTargetOverride, tipText));
+            }
+        }
+
         List<(string Id, IReadOnlyList<UiCollectionItem> Items, string? SelectedKey, string[]? SelectedKeys, string? FocusedKey, float ScrollY)>? prevVirtualState = null;
         if (_virtualCollections.Count > 0)
         {
             prevVirtualState = new List<(string, IReadOnlyList<UiCollectionItem>, string?, string[]?, string?, float)>(_virtualCollections.Count);
             foreach (var kv in _virtualCollections)
             {
+                if (prevFocusedId is not null && prevFocusedId.StartsWith(kv.Key + "/", StringComparison.Ordinal))
+                    prevFocusedWasVirtual = true;
                 string[]? selSnapshot = kv.Value.SelectedItemKeys.Count > 0 ? new string[kv.Value.SelectedItemKeys.Count] : null;
                 if (selSnapshot is not null)
                     for (int i = 0; i < selSnapshot.Length; ++i) selSnapshot[i] = kv.Value.SelectedItemKeys[i];
                 prevVirtualState.Add((kv.Key, kv.Value.CurrentItems, kv.Value.SelectedItemKey, selSnapshot, kv.Value.FocusedItemKey, kv.Value.ScrollOffsetY));
             }
         }
+
+        _inputRouter.CancelAllCaptures();
+        _inputRouter.SetFocusedNodeDirect(null);
 
         _activeBreakpointSignature = ComputeBreakpointSignature(_transform.ViewportWidth);
         _resolveDiagnostics.Clear();
@@ -666,9 +705,29 @@ public sealed class UiInstance : IDisposable
         _virtualCollections.Clear();
         Root = BuildTree(_resolvedDocument.Root, null);
         AttachVirtualCollectionsRecursive(Root);
+
+        _controllers.Clear();
         foreach (UiControllerDefinition ctrl in resolved.EffectiveControllers)
             _controllers.Register(ctrl);
+        _controllers.RestoreActivePages(prevControllerPages);
         _controllers.ApplyAll(_findNode, out _, out _, _setDisabled);
+
+        if (prevOverlayStates is not null)
+        {
+            for (int i = 0; i < prevOverlayStates.Count; ++i)
+            {
+                var ov = prevOverlayStates[i];
+                if (!_nodesById.TryGetValue(ov.Id, out UiRuntimeNode? nextOv) || !nextOv.IsOverlayWidget) continue;
+                nextOv.RuntimeOpenOverride = ov.OpenOverride;
+                nextOv.OpenSequence = ov.OpenSequence;
+                nextOv.RuntimeAnchorTargetOverride = ov.AnchorTarget;
+                if (ov.TooltipText is not null && string.Equals(nextOv.Source.Type, "Tooltip", StringComparison.Ordinal))
+                    nextOv.RuntimeTextOverride = ov.TooltipText;
+            }
+        }
+
+        bool overlayVis = false;
+        _inputRouter.RestoreOverlayStack(Root, prevOverlayStack, prevOverlayCancelActions, Actions, _lastFrameIndex, ref overlayVis);
 
         _animations.ClearDefinitions();
         foreach (UiAnimationDefinition anim in Document.Animations.Values)
@@ -681,24 +740,57 @@ public sealed class UiInstance : IDisposable
         _layoutDirty = true;
         _visualDirty = true;
 
-        if (prevVirtualState is not null || prevFocusedId is not null)
+        bool hasStateToRestore = prevVirtualState is not null || prevFocusedId is not null || prevOverlayStack is not null || prevOverlayStates is not null;
+        if (hasStateToRestore)
         {
-            UpdateLayout();
+            // Sync live UiDataContext bindings before imperative prevItems fallback so bound-empty collections never resurrect stale rows (Spec 0272 R3).
+            SyncBindings();
+            UpdateLayoutWithoutOverlaySync();
+            bool syncVis = false;
+            _inputRouter.SyncOverlayScopes(Root, Actions, _lastFrameIndex, _focusVirtualKey, ref syncVis);
+            if (syncVis || overlayVis) _visualDirty = true;
+
             bool restoredVirtualFocus = false;
+            bool virtualFocusTargetEmptied = false;
             if (prevVirtualState is not null)
             {
                 foreach (var (vgId, prevItems, selKey, selKeys, focKey, scrollY) in prevVirtualState)
                 {
                     if (!_virtualCollections.TryGetValue(vgId, out UiVirtualGrid? vg)) continue;
-                    if (vg.ItemCount == 0 && prevItems.Count > 0) vg.SetItems(prevItems);
+                    if (!vg.HasBoundItems && vg.ItemCount == 0 && prevItems.Count > 0)
+                        vg.SetItems(prevItems);
+                    if (vg.ItemCount == 0)
+                    {
+                        if (prevFocusedWasVirtual && prevFocusedId is not null && prevFocusedId.StartsWith(vgId + "/", StringComparison.Ordinal))
+                            virtualFocusTargetEmptied = true;
+                        continue;
+                    }
                     if (selKeys is { Length: > 0 }) vg.SetSelectedKeys(selKeys);
                     else if (selKey is not null) vg.SetSelectedKey(selKey);
                     if (scrollY > 0f) vg.SetScrollOffset(scrollY);
                     if (focKey is not null && vg.FocusKey(focKey)) restoredVirtualFocus = true;
                 }
             }
-            if (!restoredVirtualFocus && prevFocusedId is not null)
-                _inputRouter.TrySetFocus(Root, prevFocusedId);
+
+            if (restoredVirtualFocus)
+            {
+                if (_inputRouter.ActiveOverlayCount > 0)
+                    _inputRouter.EnsureValidFocus(Root);
+            }
+            else if (_inputRouter.ActiveOverlayCount > 0)
+            {
+                if (prevFocusedId is null || !_inputRouter.TrySetFocus(Root, prevFocusedId))
+                    _inputRouter.EnsureValidFocus(Root);
+            }
+            else if (virtualFocusTargetEmptied)
+            {
+                _inputRouter.SetFocusedNodeDirect(null);
+            }
+            else if (prevFocusedId is not null)
+            {
+                if (!_inputRouter.TrySetFocus(Root, prevFocusedId))
+                    _inputRouter.EnsureValidFocus(Root);
+            }
         }
     }
 

@@ -172,6 +172,7 @@ public sealed class UiBindingEvaluator
                 }
                 case BindingTargetKind.CollectionItems:
                 {
+                    b.Node.HasBoundItems = hasVal;
                     IReadOnlyList<UiCollectionItem> items = hasVal ? data.GetItems(b.PortId) : Array.Empty<UiCollectionItem>();
                     b.Node.RuntimeItemsOverride = items;
                     b.Node.OnCollectionItemsChanged?.Invoke(items);
