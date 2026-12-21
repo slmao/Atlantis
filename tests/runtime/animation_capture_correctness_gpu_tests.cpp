@@ -580,7 +580,72 @@ void runCaptureCorrectnessCheck(rt::RenderPath renderPath) {
   const auto imgRestored = capturePng("restored_all");
   CHECK(maxRgbDiff(imgActiveAll, imgRestored) == 0u);
 
+  // Spec 0271 A0 R4: stepping 60 ticks while hero is inactive must freeze its animation time and visual pose.
+  const auto heroStateBeforePause = app.animationState(heroGuid);
+  REQUIRE(heroStateBeforePause.has_value());
+  REQUIRE(app.setEntityActive(heroGuid, false, 0u).isOk());
+  for (int i = 0; i < 60; ++i) app.stepAnimations(1.0f / 60.0f);
+  const auto heroStatePaused = app.animationState(heroGuid);
+  REQUIRE(heroStatePaused.has_value());
+  CHECK(heroStatePaused->timeSeconds == Catch::Approx(heroStateBeforePause->timeSeconds).margin(1e-5f));
+  REQUIRE(app.setEntityActive(heroGuid, true, 0u).isOk());
+  const auto imgAfterPauseResume = capturePng("after_pause_resume");
+  CHECK(maxRgbDiff(imgActiveAll, imgAfterPauseResume) == 0u);
+
   REQUIRE(app.shutdown() == rt::RuntimeExitReason::Success);
+}
+
+TEST_CASE("AnimationHost A0 R5 (GPU): skinned prevSpeed and A->B->C zero-pop interrupt blend",
+          "[runtime][gpu][animation][a0]") {
+  auto device = createTestVulkanDevice();
+  constexpr as::AssetId kMesh = 27105u;
+  const as::EntityGuid guid = makeGuid(271u, 5u);
+
+  world::BakedScene scene;
+  const ecs::EntityId entity = scene.world.createEntity();
+  REQUIRE(scene.world.add<world::Transform>(entity, world::Transform{}).isOk());
+  REQUIRE(scene.world.add<world::WorldMatrix>(entity, world::WorldMatrix{}).isOk());
+  REQUIRE(scene.world.add<world::Renderable>(entity, world::Renderable{kMesh, std::nullopt}).isOk());
+
+  as::AnimationClipSet set;
+  set.clips.push_back(makeLinearTipXClip("A", 4.0f, 0.0f, 4.0f));      // X(t) = t
+  set.clips.push_back(makeLinearTipXClip("B", 4.0f, 10.0f, 14.0f));    // X(t) = 10 + t
+  set.clips.push_back(makeLinearTipXClip("C", 4.0f, -10.0f, -6.0f));   // X(t) = -10 + t
+
+  rt::AnimationHost host;
+  host.registerMeshResource(kMesh, makeTwoJointSkin(kMesh), std::nullopt, std::move(set));
+
+  // A at 0.5x for 2.0s -> A.time = 1.0s (X = 1.0).
+  REQUIRE(host.playAnimation(scene, *device, guid, "A", true, 0.5f, 0.0f, entity));
+  host.stepAnimations(scene, 2.0f);
+  REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+  CHECK(readJoint1TranslationX(host, entity) == Catch::Approx(1.0f).margin(1e-4f));
+
+  // Blend A (0.5x) -> B (2.0x) over 1.0s; advance 0.5s (alpha = 0.5):
+  // A advances 0.25s -> 1.25s (X = 1.25), B advances 1.0s (X = 11.0) -> midpoint = 6.125.
+  REQUIRE(host.playAnimation(scene, *device, guid, "B", true, 2.0f, 1.0f, entity));
+  host.stepAnimations(scene, 0.5f);
+  REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+  const float xBeforeInterrupt = readJoint1TranslationX(host, entity);
+  CHECK(xBeforeInterrupt == Catch::Approx(6.125f).margin(1e-4f));
+
+  // Interrupt A->B mid-blend into C (1.0x) over 1.0s: zero pop at interrupt instant.
+  REQUIRE(host.playAnimation(scene, *device, guid, "C", true, 1.0f, 1.0f, entity));
+  REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+  CHECK(readJoint1TranslationX(host, entity) == Catch::Approx(xBeforeInterrupt).margin(1e-4f));
+
+  // Midpoint of frozen -> C: lerp(6.125, C(0.5)=-9.5, 0.5) = -1.6875.
+  host.stepAnimations(scene, 0.5f);
+  REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+  CHECK(readJoint1TranslationX(host, entity) == Catch::Approx(-1.6875f).margin(1e-4f));
+
+  // End of blend: pure C(1.0) = -9.0.
+  host.stepAnimations(scene, 0.5f);
+  REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+  CHECK(readJoint1TranslationX(host, entity) == Catch::Approx(-9.0f).margin(1e-4f));
+
+  host.clear();
+  (void)device->waitIdle();
 }
 
 TEST_CASE("RuntimeApplication A1+A2 (Forward): capture drains GPU before skin palette and filters inactive entities",

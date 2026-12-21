@@ -1,0 +1,818 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using Atlantis.Animation.Authoring;
+using Atlantis.Engine;
+using Atlantis.Gameplay;
+
+namespace Atlantis.Animation.Tests;
+
+internal static class Program
+{
+    private static readonly AssetGuid TestScene = AssetGuid.Parse("27100000-0000-4000-8000-000000000001");
+
+    public static int Main(string[] args)
+    {
+        if (args.Length == 0)
+        {
+            Console.Error.WriteLine("Usage: Atlantis.Animation.Tests <anim-a0-clock-events|anim-a0-authoring|all>");
+            return 2;
+        }
+
+        try
+        {
+            switch (args[0])
+            {
+                case "anim-a0-clock-events":
+                    RunClockEventsSuite();
+                    break;
+                case "anim-a0-authoring":
+                    RunAuthoringSuite();
+                    break;
+                case "all":
+                    RunClockEventsSuite();
+                    RunAuthoringSuite();
+                    break;
+                default:
+                    Console.Error.WriteLine($"Unknown suite '{args[0]}'.");
+                    return 2;
+            }
+            Console.WriteLine($"[PASS] {args[0]}");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[FAIL] {args[0]}: {ex}");
+            return 1;
+        }
+    }
+
+    private static void Assert(bool cond, string msg)
+    {
+        if (!cond) throw new InvalidOperationException(msg);
+    }
+
+    // -------------------------------------------------------------------------
+    // Suite 1: Spec 0271 A0 R1-R6 (binding, multi-loop, exit time, single-step, deactivation, blend speed, trace)
+    // -------------------------------------------------------------------------
+    private static void RunClockEventsSuite()
+    {
+        TestClipBindingDiagnosticsAndLateArrival();
+        TestMultiLoopEventsAndStableOrder();
+        TestExitTimeLoopBoundaries();
+        TestSingleStepMultiHostAndManualMixDiagnostic();
+        TestDeactivation60TickFreezeParity();
+        TestHeadlessBlendPrevSpeedAndAmbiguity();
+        TestOptInDecisionTraceAndZeroAllocWhenDisabled();
+    }
+
+    private static void TestClipBindingDiagnosticsAndLateArrival()
+    {
+        var gb = new AnimationGraphBuilder();
+        AnimationStateId stDup = gb.AddState("Dup", "Walk", loop: true, speed: 1.0f,
+            events: new[] { new AnimationTimelineEventDef(0.5f, 1) }, isDefault: true);
+        AnimationStateId stMiss = gb.AddState("Miss", "NoSuchClip", loop: true, speed: 1.0f,
+            events: new[] { new AnimationTimelineEventDef(0.5f, 2) });
+        AnimationGraph graph = gb.Build();
+
+        // Duplicate clip names and missing clip must emit diagnostics and dispatch 0 fake events.
+        EntityGuid e1 = EntityGuid.Parse("27100001-0000-4000-8000-000000000001");
+        var world = new HeadlessWorldView();
+        world.SeedEntity(e1, TransformData.Identity, active: true);
+        var anims = new HeadlessAnimationView();
+        anims.RegisterClip(e1, new AnimationClipInfo("Walk", 1.0f, true, 2u));
+        anims.RegisterClip(e1, new AnimationClipInfo("Walk", 2.5f, true, 2u));
+
+        var host = new AnimatorHost();
+        int observedEvents = 0;
+        var mod = new DelegateModule(
+            onStart: ctx => host.Attach(e1, graph),
+            onFixed: (ctx, dt) =>
+            {
+                host.Step(ctx, dt);
+                observedEvents += ctx.Events.Read<AnimationEvent>().Length;
+            });
+
+        ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.25f, 10, Array.Empty<InputReplayEvent>()), animations: anims);
+        Assert(observedEvents == 0, $"Ambiguous/missing clips must not emit fake events, got {observedEvents}");
+        Assert(host.TryGetBindingStatus(e1, stDup.Index, out var dupSt) && dupSt == AnimationClipBindingStatus.Ambiguous, $"Expected Ambiguous, got {dupSt}");
+        Assert(host.TryGetBindingStatus(e1, stMiss.Index, out var missSt) && missSt == AnimationClipBindingStatus.Missing, $"Expected Missing, got {missSt}");
+        AnimDiagCheck(host.BindingDiagnostics, AnimationClipBindingStatus.Ambiguous, expectedMatches: 2);
+        AnimDiagCheck(host.BindingDiagnostics, AnimationClipBindingStatus.Missing, expectedMatches: 0);
+
+        // Late async clip arrival: 0 clips for ticks 0..4 (no fake events), then register on tick 5 -> binds cleanly.
+        var gbLate = new AnimationGraphBuilder();
+        gbLate.AddState("Idle", "Idle", loop: true, speed: 1.0f,
+            events: new[] { new AnimationTimelineEventDef(0.0f, 77), new AnimationTimelineEventDef(0.5f, 78) }, isDefault: true);
+        AnimationGraph lateGraph = gbLate.Build();
+
+        EntityGuid eLate = EntityGuid.Parse("27100001-0000-4000-8000-000000000002");
+        var worldLate = new HeadlessWorldView();
+        worldLate.SeedEntity(eLate, TransformData.Identity, active: true);
+        var animsLate = new HeadlessAnimationView();
+        var hostLate = new AnimatorHost();
+        var lateEvents = new List<(ulong Tick, int Id)>();
+
+        var lateMod = new DelegateModule(
+            onStart: ctx => hostLate.Attach(eLate, lateGraph),
+            onFixed: (ctx, dt) =>
+            {
+                if (ctx.TickCount == 5UL)
+                    animsLate.RegisterClip(eLate, new AnimationClipInfo("Idle", 1.0f, true, 2u));
+                hostLate.Step(ctx, dt);
+                foreach (AnimationEvent ev in ctx.Events.Read<AnimationEvent>())
+                    lateEvents.Add((ctx.TickCount, ev.EventId));
+            });
+
+        ReplayRunner.RunHeadless(lateMod, worldLate, new InputReplay(TestScene, 0.5f, 8, Array.Empty<InputReplayEvent>()), animations: animsLate);
+        Assert(hostLate.TryGetBindingStatus(eLate, 0, out var lateSt) && lateSt == AnimationClipBindingStatus.Bound, "Late clip did not bind");
+        Assert(lateEvents.All(x => x.Tick >= 5UL) && lateEvents.Count >= 2, $"Expected events only after tick 5, got {lateEvents.Count}");
+    }
+
+    private static void AnimDiagCheck(IReadOnlyList<AnimationBindingDiagnostic> diags, AnimationClipBindingStatus status, int expectedMatches)
+    {
+        AnimationBindingDiagnostic? found = diags.FirstOrDefault(d => d.Status == status);
+        Assert(found is not null && found.MatchCount == expectedMatches, $"Missing binding diagnostic {status} (matches={expectedMatches})");
+        if (status == AnimationClipBindingStatus.Ambiguous)
+            Assert(found!.CandidateDurations is { Count: 2 }, "Ambiguous diagnostic must report candidate durations");
+    }
+
+    private static void TestMultiLoopEventsAndStableOrder()
+    {
+        // 1s loop, events at 0.25 and 0.75: start at 0.9s, advance 2.4s -> exactly 5 events [1,2,1,2,1], 3 completed loops, t=0.3s.
+        var gb = new AnimationGraphBuilder();
+        gb.AddState("Loop", "Loop", loop: true, speed: 1.0f, events: new[]
+        {
+            new AnimationTimelineEventDef(0.25f, 1),
+            new AnimationTimelineEventDef(0.75f, 2),
+        }, isDefault: true);
+        AnimationGraph graph = gb.Build();
+
+        EntityGuid e = EntityGuid.Parse("27100002-0000-4000-8000-000000000001");
+        var world = new HeadlessWorldView();
+        world.SeedEntity(e, TransformData.Identity, active: true);
+        var anims = new HeadlessAnimationView();
+        anims.RegisterClip(e, new AnimationClipInfo("Loop", 1.0f, true, 2u));
+
+        var host = new AnimatorHost();
+        var firedAfter09 = new List<int>();
+        var mod = new DelegateModule(
+            onStart: ctx => host.Attach(e, graph),
+            onFixed: (ctx, _) =>
+            {
+                if (ctx.TickCount == 0UL)
+                {
+                    host.Step(ctx, 0.9f); // advance from 0.0 -> 0.9 (fires 1, 2)
+                }
+                else if (ctx.TickCount == 1UL)
+                {
+                    host.Step(ctx, 2.4f); // advance from 0.9 -> 3.3 (must fire 5 times: 1, 2, 1, 2, 1)
+                    foreach (AnimationEvent ev in ctx.Events.Read<AnimationEvent>()) firedAfter09.Add(ev.EventId);
+                }
+            });
+
+        ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.1f, 2, Array.Empty<InputReplayEvent>()), animations: anims);
+        Assert(firedAfter09.SequenceEqual(new[] { 1, 2, 1, 2, 1 }),
+            $"Expected 5 multi-loop events [1,2,1,2,1], got [{string.Join(",", firedAfter09)}]");
+        Assert(host.TryGetStateProgress(e, out AnimatorSnapshot snap, out int loops), "TryGetStateProgress failed");
+        Assert(loops == 3 && MathF.Abs(snap.StateTimeSeconds - 0.3f) < 1e-4f,
+            $"Expected loops=3 and time=0.3, got loops={loops} time={snap.StateTimeSeconds}");
+
+        // Stable simultaneous event ordering: 3 events at exact same NormalizedTime preserve definition order.
+        var gbStable = new AnimationGraphBuilder();
+        gbStable.AddState("Sim", "Sim", loop: false, speed: 1.0f, events: new[]
+        {
+            new AnimationTimelineEventDef(0.5f, 101),
+            new AnimationTimelineEventDef(0.5f, 102),
+            new AnimationTimelineEventDef(0.5f, 103),
+        }, isDefault: true);
+        AnimationGraph stableGraph = gbStable.Build();
+        Assert(stableGraph.States[0].Events.Select(static x => x.EventId).SequenceEqual(new[] { 101, 102, 103 }),
+            "Simultaneous timeline events did not preserve definition order");
+    }
+
+    private static void TestExitTimeLoopBoundaries()
+    {
+        // Case 1: ExitTime == 1.0 on a looping state exits cleanly once one full loop completes.
+        var gb = new AnimationGraphBuilder();
+        AnimationStateId stLoop = gb.AddState("Loop", "Loop", loop: true, speed: 1.0f, isDefault: true);
+        AnimationStateId stDone = gb.AddState("Done", "Done", loop: false, speed: 1.0f);
+        gb.AddTransition(stLoop, stDone, hasExitTime: true, exitTimeNormalized: 1.0f);
+        AnimationGraph graph = gb.Build();
+
+        EntityGuid e = EntityGuid.Parse("27100003-0000-4000-8000-000000000001");
+        var world = new HeadlessWorldView();
+        world.SeedEntity(e, TransformData.Identity, active: true);
+        var anims = new HeadlessAnimationView();
+        anims.RegisterClip(e, new AnimationClipInfo("Loop", 1.0f, true, 2u));
+        anims.RegisterClip(e, new AnimationClipInfo("Done", 1.0f, true, 2u));
+
+        var host = new AnimatorHost();
+        ulong exitTick = ulong.MaxValue;
+        var mod = new DelegateModule(
+            onStart: ctx => host.Attach(e, graph),
+            onFixed: (ctx, dt) =>
+            {
+                host.Step(ctx, dt);
+                foreach (AnimationStateChangedEvent sc in ctx.Events.Read<AnimationStateChangedEvent>())
+                    if (sc.ToStateIndex == stDone.Index) exitTick = ctx.TickCount;
+            });
+
+        // dt = 0.3s: t = 0.3 (tick 0), 0.6 (tick 1), 0.9 (tick 2), 1.2->wrap loop=1 (tick 3), exit evaluated on tick 4!
+        ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.3f, 6, Array.Empty<InputReplayEvent>()), animations: anims);
+        Assert(exitTick == 4UL, $"ExitTime=1.0 looping state should exit at tick 4 after wrap, got tick {exitTick}");
+
+        // Case 2: Near-1 threshold (0.95) crossed via wrap in a single step (0.8 -> 1.05) must still exit.
+        var gbNear = new AnimationGraphBuilder();
+        AnimationStateId sA = gbNear.AddState("A", "Loop", loop: true, speed: 1.0f, isDefault: true);
+        AnimationStateId sB = gbNear.AddState("B", "Done", loop: false, speed: 1.0f);
+        gbNear.AddTransition(sA, sB, hasExitTime: true, exitTimeNormalized: 0.95f);
+        AnimationGraph nearGraph = gbNear.Build();
+
+        var hostNear = new AnimatorHost();
+        bool nearExited = false;
+        var nearMod = new DelegateModule(
+            onStart: ctx => hostNear.Attach(e, nearGraph),
+            onFixed: (ctx, dt) =>
+            {
+                hostNear.Step(ctx, dt);
+                if (hostNear.TryGetState(e, out var snap) && snap.StateIndex == sB.Index) nearExited = true;
+            });
+        // dt = 0.27s: 0.27, 0.54, 0.81, 1.08 (wraps over 0.95 -> phase 0.08, loop=1), next tick exits!
+        ReplayRunner.RunHeadless(nearMod, world, new InputReplay(TestScene, 0.27f, 6, Array.Empty<InputReplayEvent>()), animations: anims);
+        Assert(nearExited, "Near-1 ExitTime (0.95) missed when single step wrapped past 1.0");
+    }
+
+    private static void TestSingleStepMultiHostAndManualMixDiagnostic()
+    {
+        var gb = new AnimationGraphBuilder();
+        gb.AddState("Idle", "Idle", loop: true, speed: 1.0f, isDefault: true);
+        AnimationGraph graph = gb.Build();
+
+        EntityGuid eHost1 = EntityGuid.Parse("27100004-0000-4000-8000-000000000001");
+        EntityGuid eHost2 = EntityGuid.Parse("27100004-0000-4000-8000-000000000002");
+        EntityGuid eDirect = EntityGuid.Parse("27100004-0000-4000-8000-000000000003");
+
+        var world = new HeadlessWorldView();
+        world.SeedEntity(eHost1, TransformData.Identity, active: true);
+        world.SeedEntity(eHost2, TransformData.Identity, active: true);
+        world.SeedEntity(eDirect, TransformData.Identity, active: true);
+
+        var anims = new HeadlessAnimationView();
+        anims.RegisterClip(eHost1, new AnimationClipInfo("Idle", 10.0f, true, 2u));
+        anims.RegisterClip(eHost2, new AnimationClipInfo("Idle", 10.0f, true, 2u));
+        anims.RegisterClip(eDirect, new AnimationClipInfo("Idle", 10.0f, false, 0u));
+
+        var host1 = new AnimatorHost();
+        var host2 = new AnimatorHost();
+        var mod = new MultiHostAndManualMixModule(host1, host2, graph, eHost1, eHost2, eDirect);
+        ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.1f, 10, Array.Empty<InputReplayEvent>()), animations: anims);
+
+        // 10 ticks * 0.1s = 1.0s on ALL three entities despite 2 AddAnimators(stepAnimationView: true) + manual Step()!
+        Assert(mod.DuplicateAutoStepCount == 1, $"Expected DuplicateAutoStepRegistrations == 1, got {mod.DuplicateAutoStepCount}");
+        Assert(anims.DuplicateStepCount == 10, $"Expected 10 suppressed manual duplicate steps, got {anims.DuplicateStepCount}");
+        Assert(anims.LastStepDiagnostic is { Kind: AnimationStepDiagnosticKind.DuplicateStepInTick }, "Missing DuplicateStepInTick diagnostic");
+        Assert(MathF.Abs(anims.GetState(eHost1).TimeSeconds - 1.0f) < 1e-4f, $"Host1 time drifted: {anims.GetState(eHost1).TimeSeconds}");
+        Assert(MathF.Abs(anims.GetState(eHost2).TimeSeconds - 1.0f) < 1e-4f, $"Host2 time drifted: {anims.GetState(eHost2).TimeSeconds}");
+        Assert(MathF.Abs(anims.GetState(eDirect).TimeSeconds - 1.0f) < 1e-4f, $"Direct time drifted: {anims.GetState(eDirect).TimeSeconds}");
+    }
+
+    private static void TestDeactivation60TickFreezeParity()
+    {
+        var gb = new AnimationGraphBuilder();
+        gb.AddState("Run", "Run", loop: true, speed: 1.0f, isDefault: true);
+        AnimationGraph graph = gb.Build();
+
+        EntityGuid e = EntityGuid.Parse("27100005-0000-4000-8000-000000000001");
+        var world = new HeadlessWorldView();
+        world.SeedEntity(e, TransformData.Identity, active: true);
+        var anims = new HeadlessAnimationView();
+        anims.RegisterClip(e, new AnimationClipInfo("Run", 10.0f, true, 2u));
+
+        var host = new AnimatorHost();
+        float logicAtPause = -1f, viewAtPause = -1f;
+        float logicAfter60 = -1f, viewAfter60 = -1f;
+
+        var mod = new DelegateModule(
+            onStart: ctx => host.Attach(e, graph),
+            onFixed: (ctx, dt) =>
+            {
+                if (ctx.TickCount == 10UL)
+                {
+                    host.TryGetState(e, out var s);
+                    logicAtPause = s.StateTimeSeconds;
+                    viewAtPause = ctx.Animations.GetState(e).TimeSeconds;
+                    ctx.Commands.SetActive(e, false);
+                }
+                else if (ctx.TickCount == 71UL)
+                {
+                    host.TryGetState(e, out var s);
+                    logicAfter60 = s.StateTimeSeconds;
+                    viewAfter60 = ctx.Animations.GetState(e).TimeSeconds;
+                    ctx.Commands.SetActive(e, true);
+                }
+                host.Step(ctx, dt);
+                ctx.Animations.Step(dt);
+            });
+
+        ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.1f, 75, Array.Empty<InputReplayEvent>()), animations: anims);
+        // Deactivation flushes after tick 10, so ticks 11..70 (60 ticks) stay frozen at 1.1s on both AnimatorHost and HeadlessAnimationView!
+        Assert(MathF.Abs(logicAfter60 - (logicAtPause + 0.1f)) < 1e-4f, $"Logic time drifted during 60 inactive ticks: {logicAtPause} -> {logicAfter60}");
+        Assert(MathF.Abs(viewAfter60 - (viewAtPause + 0.1f)) < 1e-4f, $"View time drifted during 60 inactive ticks: {viewAtPause} -> {viewAfter60}");
+        host.TryGetState(e, out var finalSnap);
+        Assert(MathF.Abs(finalSnap.StateTimeSeconds - anims.GetState(e).TimeSeconds) < 1e-4f,
+            $"Resumed logic ({finalSnap.StateTimeSeconds}) != view ({anims.GetState(e).TimeSeconds})");
+    }
+
+    private static void TestHeadlessBlendPrevSpeedAndAmbiguity()
+    {
+        EntityGuid e = EntityGuid.Parse("27100006-0000-4000-8000-000000000001");
+        var anims = new HeadlessAnimationView();
+        anims.RegisterClip(e, new AnimationClipInfo("A", 10.0f, true, 2u));
+        anims.RegisterClip(e, new AnimationClipInfo("B", 10.0f, true, 2u));
+        anims.RegisterClip(e, new AnimationClipInfo("Dup", 1.0f, true, 2u));
+        anims.RegisterClip(e, new AnimationClipInfo("Dup", 2.0f, true, 2u));
+
+        bool threwAmbiguous = false;
+        try { anims.Play(e, "Dup"); }
+        catch (InvalidOperationException) { threwAmbiguous = true; }
+        Assert(threwAmbiguous, "HeadlessAnimationView.Play must reject ambiguous duplicate clip names");
+
+        anims.Play(e, "A", loop: true, speed: 0.5f, blendDurationSeconds: 0.0f);
+        anims.Step(2.0f); // A.time = 1.0s
+        anims.Play(e, "B", loop: true, speed: 2.0f, blendDurationSeconds: 1.0f);
+        anims.Step(0.5f); // B.time = 1.0s, A.prevTime must be 1.0 + 0.5 * 0.5 = 1.25s (not 2.0s)
+        Assert(anims.GetState(e).TimeSeconds is > 0.999f and < 1.001f, "Target clip B time mismatch");
+    }
+
+    private static void TestOptInDecisionTraceAndZeroAllocWhenDisabled()
+    {
+        var gb = new AnimationGraphBuilder();
+        AnimationParamId pSpeed = gb.AddFloat("Speed", 0.0f);
+        AnimationParamId pHit = gb.AddTrigger("Hit");
+        AnimationStateId stIdle = gb.AddState("Idle", "Idle", loop: true, speed: 1.0f,
+            events: new[] { new AnimationTimelineEventDef(0.5f, 10) }, isDefault: true);
+        AnimationStateId stMove = gb.AddState("Move", "Move", loop: true, speed: 1.0f);
+        AnimationStateId stHit = gb.AddState("Hit", "Hit", loop: false, speed: 1.0f);
+        gb.AddAnyStateTransition(stHit, blendDurationSeconds: 0.04f, priority: -10, canTransitionToSelf: false,
+            AnimationCondition.Triggered(pHit));
+        gb.AddTransition(stIdle, stMove, blendDurationSeconds: 0.12f, priority: 0,
+            conditions: AnimationCondition.Greater(pSpeed, 0.10f));
+        AnimationGraph graph = gb.Build();
+
+        EntityGuid hero = EntityGuid.Parse("27100007-0000-4000-8000-000000000001");
+        var world = new HeadlessWorldView();
+        world.SeedEntity(hero, TransformData.Identity, active: true);
+        var anims = new HeadlessAnimationView();
+        anims.RegisterClip(hero, new AnimationClipInfo("Idle", 1.0f, true, 2u));
+        anims.RegisterClip(hero, new AnimationClipInfo("Move", 1.0f, true, 2u));
+        anims.RegisterClip(hero, new AnimationClipInfo("Hit", 0.5f, true, 2u));
+
+        var recorder = new AnimatorTraceRecorder(capacity: 300);
+        var host = new AnimatorHost { TraceRecorder = recorder };
+        var mod = new DelegateModule(
+            onStart: ctx => host.Attach(hero, graph),
+            onFixed: (ctx, dt) =>
+            {
+                if (ctx.TickCount == 1UL) host.SetFloat(hero, pSpeed, 0.08f); // fails > 0.10
+                if (ctx.TickCount == 2UL) { host.SetFloat(hero, pSpeed, 0.50f); host.SetTrigger(hero, pHit); } // Hit preempts Move
+                host.Step(ctx, dt);
+                ctx.Animations.Step(dt);
+            });
+
+        ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.25f, 4, Array.Empty<InputReplayEvent>()), animations: anims);
+        AnimatorTickTraceEntry[] entries = recorder.Snapshot();
+        Assert(entries.Length == 4, $"Expected 4 trace entries, got {entries.Length}");
+
+        // Tick 1: Speed = 0.08 fails Idle->Move condition (> 0.10).
+        AnimationCandidateEval moveFail = entries[1].Candidates.Single(c => c.ToStateIndex == stMove.Index);
+        Assert(moveFail.RejectReason == AnimationTransitionRejectReason.ConditionFailed, $"Expected ConditionFailed, got {moveFail.RejectReason}");
+        Assert(MathF.Abs(moveFail.Conditions[0].ActualFloat - 0.08f) < 1e-5f && !moveFail.Conditions[0].Passed, "Condition actual float mismatch");
+
+        // Tick 2: AnyState->Hit wins, Idle->Move is marked PreemptedByHigherPriority.
+        Assert(entries[2].Transitioned && entries[2].ToStateIndex == stHit.Index, "Expected Hit transition on tick 2");
+        AnimationCandidateEval movePreempt = entries[2].Candidates.Single(c => c.ToStateIndex == stMove.Index);
+        Assert(movePreempt.RejectReason == AnimationTransitionRejectReason.PreemptedByHigherPriority,
+            $"Expected PreemptedByHigherPriority, got {movePreempt.RejectReason}");
+
+        // With TraceRecorder = null, steady state allocates strictly 0 B/tick.
+        host.TraceRecorder = null;
+        var hostZero = new AnimatorHost();
+        long steadyAlloc = -1L;
+        var zeroMod = new DelegateModule(
+            onStart: ctx => hostZero.Attach(hero, graph),
+            onFixed: (ctx, dt) =>
+            {
+                long b0 = ctx.TickCount >= 5UL ? GC.GetAllocatedBytesForCurrentThread() : 0L;
+                hostZero.Step(ctx, dt);
+                ctx.Animations.Step(dt);
+                if (ctx.TickCount >= 5UL) steadyAlloc = Math.Max(steadyAlloc, GC.GetAllocatedBytesForCurrentThread() - b0);
+            });
+        ReplayRunner.RunHeadless(zeroMod, world, new InputReplay(TestScene, 0.1f, 20, Array.Empty<InputReplayEvent>()), animations: anims);
+        Assert(steadyAlloc == 0L, $"Expected 0 B/tick with trace disabled, got {steadyAlloc} B");
+    }
+
+    // -------------------------------------------------------------------------
+    // Suite 2: Spec 0271 A0 R7 (Atlantis.Animation.Authoring co-authoring core)
+    // -------------------------------------------------------------------------
+    private static void RunAuthoringSuite()
+    {
+        TestTransitionPreviewCommitRetryConflictAndSelectiveUndo();
+        TestDependencyBlockedUndoLocksScopeAndDiskSave();
+        TestInputScriptRoundTripAndEngineParity();
+    }
+
+    private static AnimationControllerDocument MakeSoldierController() => new()
+    {
+        DocumentId = "soldier.controller",
+        Revision = 42UL,
+        DefaultStateId = "state_idle",
+        Parameters =
+        {
+            new AnimParameterDoc { Id = "param_speed", Name = "Speed", Kind = AnimParamKind.Float, Unit = "m/s", DefaultFloat = 0.0f },
+            new AnimParameterDoc { Id = "param_grounded", Name = "Grounded", Kind = AnimParamKind.Bool, DefaultBool = true },
+            new AnimParameterDoc { Id = "param_hit", Name = "Hit", Kind = AnimParamKind.Trigger },
+        },
+        States =
+        {
+            new AnimStateDoc { Id = "state_idle", Name = "Idle", ClipRef = "clip_idle", Loop = true, Speed = 1.0f },
+            new AnimStateDoc
+            {
+                Id = "state_walk", Name = "Walk", ClipRef = "clip_walk", Loop = true, Speed = 1.0f,
+                Events = { new AnimStateEventDoc { Id = "ev_foot_l", NormalizedTime = 0.25f, EventId = 100, Payload = 1, TrackName = "Footsteps" } },
+            },
+        },
+        Transitions =
+        {
+            new AnimTransitionDoc
+            {
+                Id = "edge_idle_move",
+                FromStateId = "state_idle",
+                ToStateId = "state_walk",
+                BlendDurationSeconds = 0.12f,
+                Priority = 0,
+                Conditions = { new AnimConditionDoc { ParamId = "param_speed", Op = AnimConditionOp.Greater, ThresholdFloat = 0.10f } },
+            },
+        },
+        Layout =
+        {
+            new AnimNodeLayout { StateId = "state_idle", X = 0.0f, Y = 0.0f },
+            new AnimNodeLayout { StateId = "state_walk", X = 220.0f, Y = 0.0f },
+        },
+    };
+
+    private static void TestTransitionPreviewCommitRetryConflictAndSelectiveUndo()
+    {
+        var session = new AnimationAuthoringSession();
+        AnimationControllerDocument initial = MakeSoldierController();
+        string baseHash = initial.ComputeSemanticHash();
+        session.Open(initial);
+
+        // Moving node layout preserves semantic hash verbatim.
+        AnimCommitResult layoutMove = session.Commit(new AnimCommitRequest
+        {
+            DocumentId = "soldier.controller", ExpectedRevision = 42UL, RequestId = "layout-1", Actor = AnimActorKind.Human,
+            Operations = new[] { AnimOperation.SetNodeLayout("state_walk", 480.0f, 120.0f) },
+        });
+        Assert(layoutMove.Ok && layoutMove.Revision == 43UL && layoutMove.SemanticHash == baseHash, "Layout change must not alter semantic hash");
+
+        // AI preview of edge_idle_move.blendDurationSeconds: 0.12 -> 0.08 within narrowed scope leaves rev untouched.
+        var scope = new AnimScope { TransitionIds = new[] { "edge_idle_move" }, Fields = new[] { "blendDurationSeconds" } };
+        AnimOperation fadeOp = AnimOperation.SetTransitionField("edge_idle_move", "blendDurationSeconds", "0.08", expectedValue: "0.12");
+
+        AnimPreviewResult preview = session.PreviewDiff(new AnimPreviewRequest
+        {
+            DocumentId = "soldier.controller", ExpectedRevision = 43UL, RequestId = "start-fade-preview-01",
+            Actor = AnimActorKind.Ai, Scope = scope, Operations = new[] { fadeOp },
+        });
+        Assert(preview.Ok && preview.CurrentRevision == 43UL && preview.Diffs.Count == 1, "PreviewDiff failed");
+        Assert(preview.Diffs[0].OldValue == "0.12" && preview.Diffs[0].NewValue == "0.08", "Preview diff mismatch");
+        Assert(session.Read("soldier.controller")!.Revision == 43UL, "Preview must not mutate document revision");
+
+        // AI commit with idempotent requestId.
+        AnimCommitRequest commitReq = new()
+        {
+            DocumentId = "soldier.controller", ExpectedRevision = 43UL, RequestId = "start-fade-commit-01",
+            Actor = AnimActorKind.Ai, Summary = "Shorten start fade to 80 ms", Scope = scope, Operations = new[] { fadeOp },
+        };
+        AnimCommitResult committed = session.Commit(commitReq);
+        Assert(committed.Ok && !committed.Replayed && committed.Revision == 44UL, "Commit failed");
+
+        // Retry identical requestId -> returns cached receipt without bumping revision.
+        AnimCommitResult replayed = session.Commit(commitReq);
+        Assert(replayed.Ok && replayed.Replayed && replayed.Revision == 44UL, "Idempotent retry failed");
+
+        // Reuse same requestId with modified payload -> RequestIdConflict.
+        AnimCommitResult conflictId = session.Commit(new AnimCommitRequest
+        {
+            DocumentId = "soldier.controller", ExpectedRevision = 44UL, RequestId = "start-fade-commit-01",
+            Actor = AnimActorKind.Ai, Scope = scope,
+            Operations = new[] { AnimOperation.SetTransitionField("edge_idle_move", "blendDurationSeconds", "0.05") },
+        });
+        Assert(!conflictId.Ok && conflictId.Diagnostics[0].Code == AnimErrorCode.RequestIdConflict, "Expected RequestIdConflict");
+
+        // Human edits an unrelated footstep marker -> rev 45.
+        AnimCommitResult humanFoot = session.Commit(new AnimCommitRequest
+        {
+            DocumentId = "soldier.controller", ExpectedRevision = 44UL, RequestId = "human-foot-01",
+            Actor = AnimActorKind.Human,
+            Operations = new[] { AnimOperation.SetStateEventField("state_walk", "ev_foot_l", "normalizedTime", "0.30", expectedValue: "0.25") },
+        });
+        Assert(humanFoot.Ok && humanFoot.Revision == 45UL, "Human footstep edit failed");
+
+        // Stale AI commit against rev 43 returns StaleRevision with changed paths.
+        AnimCommitResult stale = session.Commit(new AnimCommitRequest
+        {
+            DocumentId = "soldier.controller", ExpectedRevision = 43UL, RequestId = "stale-01",
+            Actor = AnimActorKind.Ai, Scope = scope, Operations = new[] { fadeOp },
+        });
+        Assert(!stale.Ok && stale.Diagnostics[0].Code == AnimErrorCode.StaleRevision && stale.ChangedSinceExpected.Count > 0,
+            "Expected StaleRevision with changed paths");
+
+        // Selective Undo of AI rev 44 restores blendDurationSeconds=0.12 while PRESERVING human footstep at 0.30!
+        AnimCommitResult undoAi = session.Undo(new AnimUndoRequest
+        {
+            DocumentId = "soldier.controller", ExpectedRevision = 45UL, RequestId = "undo-ai-01",
+            Actor = AnimActorKind.Human, ActorFilter = AnimActorKind.Ai,
+        });
+        Assert(undoAi.Ok && undoAi.Revision == 46UL, $"Selective AI undo failed: {undoAi.Diagnostics.FirstOrDefault()?.Message}");
+        AnimationControllerDocument afterUndo = session.Read("soldier.controller")!;
+        Assert(MathF.Abs(afterUndo.Transitions[0].BlendDurationSeconds - 0.12f) < 1e-5f, "AI transition edit was not reverted");
+        Assert(MathF.Abs(afterUndo.States[1].Events[0].NormalizedTime - 0.30f) < 1e-5f, "Independent human footstep edit was lost on AI undo");
+
+        // Redo restores AI blendDurationSeconds=0.08 while still keeping human footstep=0.30.
+        AnimCommitResult redoAi = session.Redo(new AnimUndoRequest
+        {
+            DocumentId = "soldier.controller", ExpectedRevision = 46UL, RequestId = "redo-ai-01",
+            Actor = AnimActorKind.Human, ActorFilter = AnimActorKind.Ai,
+        });
+        Assert(redoAi.Ok && redoAi.Revision == 47UL, "Redo failed");
+        AnimationControllerDocument afterRedo = session.Read("soldier.controller")!;
+        Assert(MathF.Abs(afterRedo.Transitions[0].BlendDurationSeconds - 0.08f) < 1e-5f &&
+               MathF.Abs(afterRedo.States[1].Events[0].NormalizedTime - 0.30f) < 1e-5f, "Redo state mismatch");
+    }
+
+    private static void TestDependencyBlockedUndoLocksScopeAndDiskSave()
+    {
+        string tmpFile = Path.Combine(Path.GetTempPath(), $"atlantis_anim_a0_{Environment.ProcessId}.anim.json");
+        try
+        {
+            var session = new AnimationAuthoringSession();
+            AnimationControllerDocument doc = MakeSoldierController();
+            doc.Locks.Add(new AnimLockEntry
+            {
+                TargetKind = AnimLockTargetKind.EventTrack, TargetId = "state_walk", TrackName = "Footsteps",
+                Owner = "Animator", Reason = "Hand-tuned footsteps",
+            });
+            session.Open(doc);
+
+            // AI cannot edit locked Footsteps track; batch fails atomically (0 partial writes).
+            AnimCommitResult lockedFail = session.Commit(new AnimCommitRequest
+            {
+                DocumentId = "soldier.controller", ExpectedRevision = 42UL, RequestId = "ai-locked-01",
+                Actor = AnimActorKind.Ai,
+                Operations = new[]
+                {
+                    AnimOperation.SetTransitionField("edge_idle_move", "blendDurationSeconds", "0.09"),
+                    AnimOperation.SetStateEventField("state_walk", "ev_foot_l", "normalizedTime", "0.40"),
+                },
+            });
+            Assert(!lockedFail.Ok && lockedFail.Diagnostics[0].Code == AnimErrorCode.TargetLocked, "Expected TargetLocked");
+            Assert(MathF.Abs(session.Read("soldier.controller")!.Transitions[0].BlendDurationSeconds - 0.12f) < 1e-5f,
+                "Failed batch must be atomic with 0 partial writes");
+
+            // Host policy ceiling cannot be widened by caller scope.
+            session.Policy = new AnimSessionPolicy
+            {
+                Mode = AnimPolicyMode.ScopedAutoApply,
+                AllowedScope = new AnimScope { TransitionIds = new[] { "edge_idle_move" }, Fields = new[] { "blendDurationSeconds" } },
+            };
+            AnimCommitResult scopeFail = session.Commit(new AnimCommitRequest
+            {
+                DocumentId = "soldier.controller", ExpectedRevision = 42UL, RequestId = "ai-scope-01",
+                Actor = AnimActorKind.Ai,
+                Scope = new AnimScope { StateIds = new[] { "state_idle" }, Fields = new[] { "speed" } },
+                Operations = new[] { AnimOperation.SetStateField("state_idle", "speed", "2.0") },
+            });
+            Assert(!scopeFail.Ok && scopeFail.Diagnostics[0].Code == AnimErrorCode.ScopeDenied, "Expected ScopeDenied");
+
+            // ProposeOnly mode allows PreviewDiff but rejects AI Commit.
+            session.Policy = new AnimSessionPolicy { Mode = AnimPolicyMode.ProposeOnly };
+            AnimCommitResult proposeDeny = session.Commit(new AnimCommitRequest
+            {
+                DocumentId = "soldier.controller", ExpectedRevision = 42UL, RequestId = "ai-propose-01",
+                Actor = AnimActorKind.Ai,
+                Operations = new[] { AnimOperation.SetTransitionField("edge_idle_move", "blendDurationSeconds", "0.10") },
+            });
+            Assert(!proposeDeny.Ok && proposeDeny.Diagnostics[0].Code == AnimErrorCode.ScopeDenied, "ProposeOnly must deny AI commit");
+
+            // Dependency-blocked undo: AI creates state_run, Human links transition edge_walk_run -> state_run.
+            session.Policy = new AnimSessionPolicy { Mode = AnimPolicyMode.ScopedAutoApply };
+            AnimCommitResult aiAddState = session.Commit(new AnimCommitRequest
+            {
+                DocumentId = "soldier.controller", ExpectedRevision = 42UL, RequestId = "ai-add-run",
+                Actor = AnimActorKind.Ai,
+                Operations = new[] { AnimOperation.AddState(new AnimStateDoc { Id = "state_run", Name = "Run", ClipRef = "clip_run" }) },
+            });
+            Assert(aiAddState.Ok && aiAddState.Revision == 43UL, "AI AddState failed");
+
+            AnimCommitResult humanLink = session.Commit(new AnimCommitRequest
+            {
+                DocumentId = "soldier.controller", ExpectedRevision = 43UL, RequestId = "human-link-run",
+                Actor = AnimActorKind.Human,
+                Operations = new[]
+                {
+                    AnimOperation.AddTransition(new AnimTransitionDoc
+                    {
+                        Id = "edge_walk_run", FromStateId = "state_walk", ToStateId = "state_run",
+                        BlendDurationSeconds = 0.15f,
+                    }),
+                },
+            });
+            Assert(humanLink.Ok && humanLink.Revision == 44UL, "Human AddTransition failed");
+
+            AnimCommitResult blockedUndo = session.Undo(new AnimUndoRequest
+            {
+                DocumentId = "soldier.controller", ExpectedRevision = 44UL, RequestId = "undo-ai-blocked",
+                Actor = AnimActorKind.Human, ActorFilter = AnimActorKind.Ai,
+            });
+            Assert(!blockedUndo.Ok && blockedUndo.Diagnostics[0].Code == AnimErrorCode.UndoDependencyBlocked,
+                $"Expected UndoDependencyBlocked, got {blockedUndo.Diagnostics.FirstOrDefault()?.Code}");
+
+            // Atomic Save + external disk modification detection + round-trip reload.
+            AnimSaveResult saved = session.Save("soldier.controller", tmpFile);
+            Assert(saved.Ok && File.Exists(tmpFile), "Save failed");
+
+            File.AppendAllText(tmpFile, "\n ", new UTF8Encoding(false));
+            AnimSaveResult extFail = session.Save("soldier.controller");
+            Assert(!extFail.Ok && extFail.Diagnostics[0].Code == AnimErrorCode.DiskModifiedExternally,
+                "Expected DiskModifiedExternally");
+
+            AnimSaveResult forced = session.Save("soldier.controller", forceOverwrite: true);
+            Assert(forced.Ok, "Forced overwrite save failed");
+            var reloadSession = new AnimationAuthoringSession();
+            AnimationControllerDocument reloaded = reloadSession.OpenFile(tmpFile);
+            Assert(reloaded.ComputeSemanticHash() == session.Read("soldier.controller")!.ComputeSemanticHash(),
+                "Reloaded document semantic hash mismatch");
+        }
+        finally
+        {
+            if (File.Exists(tmpFile)) File.Delete(tmpFile);
+        }
+    }
+
+    private static void TestInputScriptRoundTripAndEngineParity()
+    {
+        var script = new AnimationInputScript
+        {
+            ScriptId = "soldier_start_walk",
+            FixedDeltaSeconds = 0.1f,
+            TickCount = 6,
+            InitialFloats = { ["Speed"] = 0.0f },
+            InitialBools = { ["Grounded"] = true },
+            Events =
+            {
+                new AnimInputEvent { Tick = 1, Action = AnimInputActionKind.SetFloat, TargetName = "Speed", FloatValue = 0.08f },
+                new AnimInputEvent { Tick = 2, Action = AnimInputActionKind.SetFloat, TargetName = "Speed", FloatValue = 1.50f },
+            },
+        };
+        Assert(script.Validate().Count == 0, "Valid input script reported diagnostics");
+        AnimationInputScript roundTripped = AnimationInputScript.Deserialize(script.Serialize());
+        Assert(roundTripped.Events.Count == 2 && roundTripped.TickCount == 6UL, "InputScript round-trip mismatch");
+
+        // Compile AnimationControllerDocument -> AnimationGraph and execute script through AnimatorHost + TraceRecorder.
+        AnimationControllerDocument doc = MakeSoldierController();
+        AnimationGraph graph = CompileToRuntimeGraph(doc);
+        EntityGuid soldier = EntityGuid.Parse("27100008-0000-4000-8000-000000000001");
+        var world = new HeadlessWorldView();
+        world.SeedEntity(soldier, TransformData.Identity, active: true);
+        var anims = new HeadlessAnimationView();
+        anims.RegisterClip(soldier, new AnimationClipInfo("clip_idle", 1.0f, true, 2u));
+        anims.RegisterClip(soldier, new AnimationClipInfo("clip_walk", 1.0f, true, 2u));
+
+        var recorder = new AnimatorTraceRecorder();
+        var host = new AnimatorHost { TraceRecorder = recorder };
+        var mod = new DelegateModule(
+            onStart: ctx => host.Attach(soldier, graph),
+            onFixed: (ctx, dt) =>
+            {
+                foreach (AnimInputEvent ev in roundTripped.Events)
+                {
+                    if (ev.Tick != ctx.TickCount) continue;
+                    if (ev.Action == AnimInputActionKind.SetFloat) host.SetFloat(soldier, ev.TargetName, ev.FloatValue);
+                }
+                host.Step(ctx, dt);
+                ctx.Animations.Step(dt);
+            });
+
+        ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, roundTripped.FixedDeltaSeconds, roundTripped.TickCount, Array.Empty<InputReplayEvent>()), animations: anims);
+        AnimatorTickTraceEntry[] trace = recorder.Snapshot();
+        Assert(!trace[1].Transitioned && trace[2].Transitioned && trace[2].ToStateIndex == 1,
+            "Compiled authoring document did not transition to Walk on tick 2 as scripted");
+        Assert(trace[4].EmittedEvents.Any(e => e.EventId == 100 && e.Payload == 1),
+            "Walk footstep event (0.25 normalized -> 0.25s, crossed on tick 4) did not fire");
+    }
+
+    private static AnimationGraph CompileToRuntimeGraph(AnimationControllerDocument doc)
+    {
+        var gb = new AnimationGraphBuilder();
+        var paramIds = new Dictionary<string, AnimationParamId>(StringComparer.Ordinal);
+        foreach (AnimParameterDoc p in doc.Parameters)
+        {
+            paramIds[p.Id] = p.Kind switch
+            {
+                AnimParamKind.Bool => gb.AddBool(p.Name, p.DefaultBool),
+                AnimParamKind.Int => gb.AddInt(p.Name, p.DefaultInt),
+                AnimParamKind.Float => gb.AddFloat(p.Name, p.DefaultFloat),
+                AnimParamKind.Trigger => gb.AddTrigger(p.Name),
+                _ => throw new InvalidOperationException(),
+            };
+        }
+
+        var stateIds = new Dictionary<string, AnimationStateId>(StringComparer.Ordinal);
+        foreach (AnimStateDoc s in doc.States)
+        {
+            AnimationTimelineEventDef[] evs = s.Events
+                .Select(static e => new AnimationTimelineEventDef(e.NormalizedTime, e.EventId, e.Payload))
+                .ToArray();
+            stateIds[s.Id] = gb.AddState(s.Name, s.ClipRef, s.Loop, s.Speed, evs,
+                isDefault: string.Equals(s.Id, doc.DefaultStateId, StringComparison.Ordinal));
+        }
+
+        foreach (AnimTransitionDoc t in doc.Transitions)
+        {
+            AnimationCondition[] conds = t.Conditions
+                .Select(c => new AnimationCondition(paramIds[c.ParamId], (AnimationConditionOp)c.Op, c.ThresholdFloat, c.ThresholdInt))
+                .ToArray();
+            if (t.IsAnyState)
+                gb.AddAnyStateTransition(stateIds[t.ToStateId], t.BlendDurationSeconds, t.Priority, t.CanTransitionToSelf, conds);
+            else
+                gb.AddTransition(stateIds[t.FromStateId], stateIds[t.ToStateId], t.BlendDurationSeconds, t.HasExitTime,
+                    t.ExitTimeNormalized, t.Priority, t.CanTransitionToSelf, conds);
+        }
+        return gb.Build();
+    }
+
+    private sealed class DelegateModule : IGameModule
+    {
+        private readonly Action<IGameContext> _onStart;
+        private readonly Action<IGameContext, float> _onFixed;
+        public DelegateModule(Action<IGameContext> onStart, Action<IGameContext, float> onFixed)
+        {
+            _onStart = onStart;
+            _onFixed = onFixed;
+        }
+        public void OnStart(IGameContext context) => _onStart(context);
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime) => _onFixed(context, fixedDeltaTime);
+        public void OnUpdate(IGameContext context, float deltaTime) { }
+        public void OnShutdown(IGameContext context) { }
+    }
+
+    private sealed class MultiHostAndManualMixModule : SystemGameModule
+    {
+        private readonly AnimatorHost _host1;
+        private readonly AnimatorHost _host2;
+        private readonly AnimationGraph _graph;
+        private readonly EntityGuid _e1;
+        private readonly EntityGuid _e2;
+        private readonly EntityGuid _eDirect;
+        public int DuplicateAutoStepCount { get; private set; }
+
+        public MultiHostAndManualMixModule(
+            AnimatorHost host1, AnimatorHost host2, AnimationGraph graph, EntityGuid e1, EntityGuid e2, EntityGuid eDirect)
+        {
+            _host1 = host1;
+            _host2 = host2;
+            _graph = graph;
+            _e1 = e1;
+            _e2 = e2;
+            _eDirect = eDirect;
+        }
+
+        protected override void ConfigureSystems(SystemScheduler scheduler)
+        {
+            scheduler.AddAnimators(_host1, order: 0, stepAnimationView: true);
+            scheduler.AddAnimators(_host2, order: 0, stepAnimationView: true);
+            scheduler.Add(new ManualStepper());
+            DuplicateAutoStepCount = scheduler.DuplicateAutoStepRegistrations;
+        }
+
+        public override void OnStart(IGameContext context)
+        {
+            base.OnStart(context);
+            _host1.Attach(_e1, _graph);
+            _host2.Attach(_e2, _graph);
+            context.Animations.Play(_eDirect, "Idle", loop: true, speed: 1.0f);
+        }
+
+        private sealed class ManualStepper : IGameSystem
+        {
+            public string Name => "ManualStepper";
+            public SystemPhase Phase => SystemPhase.FixedPostPhysics;
+            public int Order => 50;
+            public void OnTick(IGameContext context, float deltaTime) => context.Animations.Step(deltaTime);
+        }
+    }
+}

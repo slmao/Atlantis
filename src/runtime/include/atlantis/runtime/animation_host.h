@@ -114,7 +114,11 @@ class AnimationHost {
                                    const atlantis::asset_system::EntityGuid& entityGuid,
                                    std::optional<atlantis::world::ecs::EntityId> resolvedEntity = {}) noexcept;
 
-  void stepAnimations(atlantis::world::BakedScene& scene, float deltaSeconds);
+  // Optional zero-alloc predicate returning false for inactive entities to freeze playback (Spec 0271 R4).
+  using EntityActivePredicate = bool (*)(atlantis::world::ecs::EntityId, const void*) noexcept;
+
+  void stepAnimations(atlantis::world::BakedScene& scene, float deltaSeconds,
+                      EntityActivePredicate isActive = nullptr, const void* userData = nullptr);
 
   [[nodiscard]] std::optional<RuntimeAnimationState> animationStateForEntity(
       const atlantis::world::BakedScene& scene, const atlantis::asset_system::EntityGuid& entityGuid,
@@ -181,7 +185,12 @@ class AnimationHost {
     bool hasPrevClip = false;
     std::uint32_t prevClipIndex = 0;
     float prevTimeSeconds = 0.0f;
+    float prevSpeed = 1.0f;
     bool prevLooping = true;
+    bool hasFrozenFromPose = false;
+    std::vector<atlantis::asset_system::JointPoseTrs> frozenFromPose;
+    bool hasFrozenFromNode = false;
+    atlantis::asset_system::NodePoseSample frozenFromNode{};
     float blendElapsed = 0.0f;
     float blendDuration = 0.0f;
   };
@@ -208,6 +217,11 @@ class AnimationHost {
   [[nodiscard]] bool ensureMeshSkinBuffer(MeshAnimationResource& res, atlantis::rhi::Device& device);
   void compactStaticPalette();
   void bakeCrowdClipCache(MeshAnimationResource& res);
+  void captureBlendSource(const MeshAnimationResource& res, EntityAnimator& anim, float blendDurationSeconds);
+  void sampleCurrentSkinnedPose(const MeshAnimationResource& res, const EntityAnimator& anim,
+                                std::vector<atlantis::asset_system::JointPoseTrs>& outPose);
+  [[nodiscard]] bool sampleCurrentRigidPose(const MeshAnimationResource& res, const EntityAnimator& anim,
+                                            atlantis::asset_system::NodePoseSample& outNode);
   void evaluateRigidAnimator(atlantis::world::BakedScene& scene, const MeshAnimationResource& res,
                              const EntityAnimator& anim);
   void evaluateSkinnedPoseToPalette(const MeshAnimationResource& res, const EntityAnimator& anim,

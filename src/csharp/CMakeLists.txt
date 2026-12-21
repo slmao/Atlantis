@@ -32,6 +32,13 @@ atlantis_add_dotnet_project(
   DEPENDS atlantis_csharp_ui_authoring)
 set(ATLANTIS_CSHARP_UI_CLI_DLL "${atlantis_csharp_ui_cli_DLL}" PARENT_SCOPE)
 
+# Spec 0271 / ADR 0308: pure-managed zero-NuGet animation co-authoring library (never referenced by runtime/game projects).
+atlantis_add_dotnet_project(
+  NAME atlantis_csharp_animation_authoring
+  PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Animation.Authoring/Atlantis.Animation.Authoring.csproj"
+  SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Animation.Authoring")
+set(ATLANTIS_CSHARP_ANIMATION_AUTHORING_DLL "${atlantis_csharp_animation_authoring_DLL}" PARENT_SCOPE)
+
 # Spec 0205 / ADR 0246: AOT/trim-safe local managed host assembly (sole assembly allowed native interop under Native/).
 atlantis_add_dotnet_project(
   NAME atlantis_csharp_engine

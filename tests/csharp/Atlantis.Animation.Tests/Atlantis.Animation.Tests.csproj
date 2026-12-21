@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Zero-NuGet headless test runner for Animation V1 A0 runtime hardening and Atlantis.Animation.Authoring (Spec 0271). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Atlantis.Animation.Tests</RootNamespace>
+    <AssemblyName>Atlantis.Animation.Tests</AssemblyName>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <DebugType>portable</DebugType>
+    <DebugSymbols>true</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../src/csharp/Atlantis.Gameplay/Atlantis.Gameplay.csproj" />
+    <ProjectReference Include="../../../src/csharp/Atlantis.Engine/Atlantis.Engine.csproj" />
+    <ProjectReference Include="../../../src/csharp/Atlantis.Animation.Authoring/Atlantis.Animation.Authoring.csproj" />
+  </ItemGroup>
+
+</Project>

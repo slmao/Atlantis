@@ -237,7 +237,10 @@ bool AnimationHost::ensureMeshSkinBuffer(MeshAnimationResource& res, atlantis::r
 
 bool AnimationHost::shouldUseStaticCrowdCache(const MeshAnimationResource& res, const EntityAnimator& anim,
                                               const MeshAnimatorCounts& counts) noexcept {
-  if (!res.crowdCache.baked || anim.hasPrevClip || anim.clipIndex >= res.crowdCache.clips.size()) return false;
+  if (!res.crowdCache.baked || anim.hasPrevClip || anim.hasFrozenFromPose ||
+      anim.clipIndex >= res.crowdCache.clips.size()) {
+    return false;
+  }
   if (anim.playing) return counts.playing > kCrowdPoseCacheThreshold;
   return counts.playing > kCrowdPoseCacheThreshold || counts.stopped > kCrowdPoseCacheThreshold;
 }
@@ -337,25 +340,28 @@ bool AnimationHost::playAnimation(atlantis::world::BakedScene& scene, atlantis::
   if (res == nullptr || res->clips.clips.empty()) return false;
 
   std::optional<std::uint32_t> clipIndex;
+  std::uint32_t matchCount = 0;
   for (std::uint32_t i = 0; i < res->clips.clips.size(); ++i) {
     if (res->clips.clips[i].name == clipName) {
-      clipIndex = i;
-      break;
+      if (!clipIndex.has_value()) clipIndex = i;
+      ++matchCount;
     }
   }
-  if (!clipIndex.has_value()) return false;
+  if (matchCount == 0) return false;
+  if (matchCount > 1) {
+    ATLANTIS_LOG_WARN("AnimationHost: ambiguous clip name '{}' ({} matches) on mesh asset {}",
+                      clipName, matchCount, meshAsset);
+    return false;
+  }
   if (res->skin.has_value() && !ensureMeshSkinBuffer(*res, device)) return false;
 
   EntityAnimator& anim = animators_[entity];
   if (anim.playing && anim.meshAsset == meshAsset && blendDurationSeconds > 0.0f) {
-    anim.hasPrevClip = true;
-    anim.prevClipIndex = anim.clipIndex;
-    anim.prevTimeSeconds = anim.timeSeconds;
-    anim.prevLooping = anim.looping;
-    anim.blendElapsed = 0.0f;
-    anim.blendDuration = blendDurationSeconds;
+    captureBlendSource(*res, anim, blendDurationSeconds);
   } else {
     anim.hasPrevClip = false;
+    anim.hasFrozenFromPose = false;
+    anim.hasFrozenFromNode = false;
     anim.blendElapsed = 0.0f;
     anim.blendDuration = 0.0f;
   }
@@ -415,14 +421,11 @@ bool AnimationHost::playAnimationBatch(
 
     if (anim.playing && anim.meshAsset == meshAsset && item.blendDurationSeconds > 0.0f &&
         anim.clipIndex != item.clipIndex) {
-      anim.hasPrevClip = true;
-      anim.prevClipIndex = anim.clipIndex;
-      anim.prevTimeSeconds = anim.timeSeconds;
-      anim.prevLooping = anim.looping;
-      anim.blendElapsed = 0.0f;
-      anim.blendDuration = item.blendDurationSeconds;
+      captureBlendSource(*res, anim, item.blendDurationSeconds);
     } else {
       anim.hasPrevClip = false;
+      anim.hasFrozenFromPose = false;
+      anim.hasFrozenFromNode = false;
       anim.blendElapsed = 0.0f;
       anim.blendDuration = 0.0f;
     }
@@ -452,15 +455,21 @@ bool AnimationHost::stopAnimation(const atlantis::world::BakedScene& scene, cons
   if (it == animators_.end()) return false;
   it->second.playing = false;
   it->second.hasPrevClip = false;
+  it->second.hasFrozenFromPose = false;
+  it->second.hasFrozenFromNode = false;
+  it->second.blendElapsed = 0.0f;
+  it->second.blendDuration = 0.0f;
   if (it->second.hasSkinBuffer) paletteDirty_ = true;
   return true;
 }
 
-void AnimationHost::stepAnimations(atlantis::world::BakedScene& scene, float deltaSeconds) {
+void AnimationHost::stepAnimations(atlantis::world::BakedScene& scene, float deltaSeconds,
+                                   EntityActivePredicate isActive, const void* userData) {
   if (animators_.empty() || !std::isfinite(deltaSeconds) || deltaSeconds < 0.0f) return;
   bool anySkinnedStepped = false;
   for (auto& [key, anim] : animators_) {
     if (!anim.playing || !scene.world.isValid(anim.entity)) continue;
+    if (isActive != nullptr && !isActive(anim.entity, userData)) continue;
     const auto resIt = meshResources_.find(anim.meshAsset);
     if (resIt == meshResources_.end() || anim.clipIndex >= resIt->second.clips.clips.size()) continue;
     const AnimationClip& clip = resIt->second.clips.clips[anim.clipIndex];
@@ -471,13 +480,27 @@ void AnimationHost::stepAnimations(atlantis::world::BakedScene& scene, float del
       anim.timeSeconds = clip.durationSeconds;
       anim.playing = false;
       anim.hasPrevClip = false;
+      anim.hasFrozenFromPose = false;
+      anim.hasFrozenFromNode = false;
       anim.blendElapsed = 0.0f;
       anim.blendDuration = 0.0f;
     }
     if (anim.hasPrevClip) {
-      anim.prevTimeSeconds += deltaSeconds * anim.speed;
+      if (!anim.hasFrozenFromPose && !anim.hasFrozenFromNode) {
+        anim.prevTimeSeconds += deltaSeconds * anim.prevSpeed;
+        if (anim.prevClipIndex < resIt->second.clips.clips.size()) {
+          const AnimationClip& prevClip = resIt->second.clips.clips[anim.prevClipIndex];
+          anim.prevTimeSeconds = wrapAnimationTime(anim.prevTimeSeconds, prevClip.durationSeconds, anim.prevLooping);
+        }
+      }
       anim.blendElapsed += deltaSeconds;
-      if (anim.blendElapsed >= anim.blendDuration) anim.hasPrevClip = false;
+      if (anim.blendElapsed >= anim.blendDuration) {
+        anim.hasPrevClip = false;
+        anim.hasFrozenFromPose = false;
+        anim.hasFrozenFromNode = false;
+        anim.blendElapsed = 0.0f;
+        anim.blendDuration = 0.0f;
+      }
     }
     if (anim.hasSkinBuffer) {
       anySkinnedStepped = true;
@@ -588,20 +611,98 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
   return jointPaletteBuffer_.get();
 }
 
-void AnimationHost::evaluateSkinnedPoseToPalette(const MeshAnimationResource& res, const EntityAnimator& anim,
-                                                 SkinMatrix3x4* outJoints) {
+void AnimationHost::captureBlendSource(const MeshAnimationResource& res, EntityAnimator& anim,
+                                       float blendDurationSeconds) {
+  const bool midActiveBlend =
+      anim.hasPrevClip && anim.blendDuration > 0.0f && anim.blendElapsed < anim.blendDuration &&
+      anim.clipIndex < res.clips.clips.size();
+  if (midActiveBlend) {
+    // Freeze the current blended pose once so A -> B -> C interrupts stay continuous at O(1) cost (Spec 0271 R5).
+    if (res.skin.has_value()) {
+      sampleCurrentSkinnedPose(res, anim, scratchBlendedPose_);
+      anim.frozenFromPose = scratchBlendedPose_;
+      anim.hasFrozenFromPose = !anim.frozenFromPose.empty();
+      anim.hasFrozenFromNode = false;
+    } else {
+      NodePoseSample frozen{};
+      anim.hasFrozenFromNode = sampleCurrentRigidPose(res, anim, frozen);
+      if (anim.hasFrozenFromNode) anim.frozenFromNode = std::move(frozen);
+      anim.hasFrozenFromPose = false;
+    }
+    anim.hasPrevClip = true;
+    anim.blendElapsed = 0.0f;
+    anim.blendDuration = blendDurationSeconds;
+    return;
+  }
+
+  anim.hasPrevClip = true;
+  anim.prevClipIndex = anim.clipIndex;
+  anim.prevTimeSeconds = anim.timeSeconds;
+  anim.prevSpeed = anim.speed;
+  anim.prevLooping = anim.looping;
+  anim.hasFrozenFromPose = false;
+  anim.hasFrozenFromNode = false;
+  anim.blendElapsed = 0.0f;
+  anim.blendDuration = blendDurationSeconds;
+}
+
+void AnimationHost::sampleCurrentSkinnedPose(const MeshAnimationResource& res, const EntityAnimator& anim,
+                                             std::vector<JointPoseTrs>& outPose) {
   const AnimationClip& clip = res.clips.clips[anim.clipIndex];
   initializeBindPose(*res.skin, scratchPose_);
   sampleSkinClip(clip, anim.timeSeconds, anim.looping, scratchPose_);
-  std::span<const JointPoseTrs> finalPose = scratchPose_;
-  if (anim.hasPrevClip && anim.blendDuration > 0.0f && anim.prevClipIndex < res.clips.clips.size()) {
-    initializeBindPose(*res.skin, scratchPrevPose_);
-    sampleSkinClip(res.clips.clips[anim.prevClipIndex], anim.prevTimeSeconds, anim.prevLooping, scratchPrevPose_);
+  if (anim.hasPrevClip && anim.blendDuration > 0.0f) {
     const float alpha = std::clamp(anim.blendElapsed / anim.blendDuration, 0.0f, 1.0f);
-    blendSkinPoses(scratchPrevPose_, scratchPose_, alpha, scratchBlendedPose_);
-    finalPose = scratchBlendedPose_;
+    if (anim.hasFrozenFromPose && anim.frozenFromPose.size() == scratchPose_.size()) {
+      blendSkinPoses(anim.frozenFromPose, scratchPose_, alpha, outPose);
+      return;
+    }
+    if (anim.prevClipIndex < res.clips.clips.size()) {
+      initializeBindPose(*res.skin, scratchPrevPose_);
+      sampleSkinClip(res.clips.clips[anim.prevClipIndex], anim.prevTimeSeconds, anim.prevLooping, scratchPrevPose_);
+      blendSkinPoses(scratchPrevPose_, scratchPose_, alpha, outPose);
+      return;
+    }
   }
-  computeSkinMatrices(*res.skin, finalPose, scratchGlobals_, scratchSkinMatrices_);
+  outPose = scratchPose_;
+}
+
+bool AnimationHost::sampleCurrentRigidPose(const MeshAnimationResource& res, const EntityAnimator& anim,
+                                           NodePoseSample& outNode) {
+  const AnimationClip& clip = res.clips.clips[anim.clipIndex];
+  sampleSceneNodeClip(clip, anim.timeSeconds, anim.looping, scratchNodeSamples_);
+  if (scratchNodeSamples_.empty()) return false;
+  outNode = scratchNodeSamples_.front();
+  if (anim.hasPrevClip && anim.blendDuration > 0.0f) {
+    const float alpha = std::clamp(anim.blendElapsed / anim.blendDuration, 0.0f, 1.0f);
+    if (anim.hasFrozenFromNode) {
+      const JointPoseTrs fromArr[1] = {anim.frozenFromNode.trs};
+      const JointPoseTrs toArr[1] = {outNode.trs};
+      blendSkinPoses(fromArr, toArr, alpha, scratchBlendedPose_);
+      if (!scratchBlendedPose_.empty()) outNode.trs = scratchBlendedPose_[0];
+      outNode.hasTranslation |= anim.frozenFromNode.hasTranslation;
+      outNode.hasRotation |= anim.frozenFromNode.hasRotation;
+      outNode.hasScale |= anim.frozenFromNode.hasScale;
+      return true;
+    }
+    if (anim.prevClipIndex < res.clips.clips.size()) {
+      sampleSceneNodeClip(res.clips.clips[anim.prevClipIndex], anim.prevTimeSeconds, anim.prevLooping,
+                          scratchPrevNodeSamples_);
+      if (!scratchPrevNodeSamples_.empty()) {
+        const JointPoseTrs fromArr[1] = {scratchPrevNodeSamples_.front().trs};
+        const JointPoseTrs toArr[1] = {outNode.trs};
+        blendSkinPoses(fromArr, toArr, alpha, scratchBlendedPose_);
+        if (!scratchBlendedPose_.empty()) outNode.trs = scratchBlendedPose_[0];
+      }
+    }
+  }
+  return true;
+}
+
+void AnimationHost::evaluateSkinnedPoseToPalette(const MeshAnimationResource& res, const EntityAnimator& anim,
+                                                 SkinMatrix3x4* outJoints) {
+  sampleCurrentSkinnedPose(res, anim, scratchBlendedPose_);
+  computeSkinMatrices(*res.skin, scratchBlendedPose_, scratchGlobals_, scratchSkinMatrices_);
   for (std::size_t j = 0; j < scratchSkinMatrices_.size(); ++j) {
     outJoints[j] = packSkinMatrix3x4(scratchSkinMatrices_[j]);
   }
@@ -609,21 +710,8 @@ void AnimationHost::evaluateSkinnedPoseToPalette(const MeshAnimationResource& re
 
 void AnimationHost::evaluateRigidAnimator(atlantis::world::BakedScene& scene, const MeshAnimationResource& res,
                                           const EntityAnimator& anim) {
-  const AnimationClip& clip = res.clips.clips[anim.clipIndex];
-  sampleSceneNodeClip(clip, anim.timeSeconds, anim.looping, scratchNodeSamples_);
-  if (scratchNodeSamples_.empty()) return;
-  NodePoseSample sample = scratchNodeSamples_.front();
-  if (anim.hasPrevClip && anim.blendDuration > 0.0f && anim.prevClipIndex < res.clips.clips.size()) {
-    sampleSceneNodeClip(res.clips.clips[anim.prevClipIndex], anim.prevTimeSeconds, anim.prevLooping,
-                        scratchPrevNodeSamples_);
-    if (!scratchPrevNodeSamples_.empty()) {
-      const float alpha = std::clamp(anim.blendElapsed / anim.blendDuration, 0.0f, 1.0f);
-      const JointPoseTrs fromArr[1] = {scratchPrevNodeSamples_.front().trs};
-      const JointPoseTrs toArr[1] = {sample.trs};
-      blendSkinPoses(fromArr, toArr, alpha, scratchBlendedPose_);
-      if (!scratchBlendedPose_.empty()) sample.trs = scratchBlendedPose_[0];
-    }
-  }
+  NodePoseSample sample{};
+  if (!sampleCurrentRigidPose(res, anim, sample)) return;
   if (auto cur = scene.world.get<atlantis::world::Transform>(anim.entity); cur.isOk()) {
     atlantis::world::Transform t = cur.value();
     if (sample.hasTranslation) {
