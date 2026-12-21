@@ -43,6 +43,8 @@ public sealed class UiAuthoringServer : IDisposable
     public int Port { get; }
     public UiSessionDiscovery Discovery { get; }
     public event Action<string, ulong>? DocumentChanged;
+    // Fired outside the writer lock after a successful ui.save so attached editors sync dirty state (Spec 0269 R3).
+    public event Action<string, ulong, string?, string?>? DocumentSaved;
     // Optional callback exposing live editor active document & selection to ui.describe (Spec 0254 R2).
     public Func<(string? ActiveDocumentId, string? SelectedNodeId)>? EditorContextProvider { get; set; }
 
@@ -112,6 +114,7 @@ public sealed class UiAuthoringServer : IDisposable
     {
         string response;
         (string Doc, ulong Rev)? changed = null;
+        (string Doc, ulong Rev, string? Path, string? Sha)? saved = null;
         try
         {
             using JsonDocument jdoc = JsonDocument.Parse(line);
@@ -140,7 +143,7 @@ public sealed class UiAuthoringServer : IDisposable
                     "ui.receipt" => HandleReceipt(p),
                     "ui.undo" => HandleUndo(p, out changed),
                     "ui.redo" => HandleRedo(p, out changed),
-                    "ui.save" => HandleSave(p),
+                    "ui.save" => HandleSave(p, out saved),
                     _ => MakeSimpleError("UnknownMethod", $"Unsupported method '{method}'."),
                 };
             }
@@ -154,6 +157,11 @@ public sealed class UiAuthoringServer : IDisposable
         if (changed is { } c)
         {
             try { DocumentChanged?.Invoke(c.Doc, c.Rev); }
+            catch { }
+        }
+        if (saved is { } sv)
+        {
+            try { DocumentSaved?.Invoke(sv.Doc, sv.Rev, sv.Path, sv.Sha); }
             catch { }
         }
         return response;
@@ -366,6 +374,7 @@ public sealed class UiAuthoringServer : IDisposable
         w.WriteNumber("maxAiOperations", pol.MaxAiOperations);
         if (!string.IsNullOrWhiteSpace(pol.AuthorizedProjectRoot)) w.WriteString("authorizedProjectRoot", pol.AuthorizedProjectRoot);
         if (!string.IsNullOrWhiteSpace(pol.AuthorizedDocumentId)) w.WriteString("authorizedDocumentId", pol.AuthorizedDocumentId);
+        if (!string.IsNullOrWhiteSpace(pol.AuthorizedDocumentPath)) w.WriteString("authorizedDocumentPath", pol.AuthorizedDocumentPath);
         if (pol.AllowedOperations is not null)
         {
             w.WritePropertyName("allowedOperations");
@@ -453,6 +462,34 @@ public sealed class UiAuthoringServer : IDisposable
                     }
                     w.WriteEndArray();
                 }
+                var reqCands = UiBindingCandidateResolver.ResolveRequiredCandidates(pc, def.Specifier);
+                if (reqCands.Count > 0)
+                {
+                    w.WritePropertyName("requiredBindingCandidates");
+                    w.WriteStartObject();
+                    foreach (UiRequiredBindingCandidateInfo rc in reqCands)
+                    {
+                        w.WritePropertyName(rc.BindingPort);
+                        w.WriteStartObject();
+                        w.WriteString("semantic", rc.Semantic.ToString());
+                        w.WriteBoolean("requiresExplicitChoice", rc.RequiresExplicitChoice);
+                        if (rc.UniqueDefaultPort is not null) w.WriteString("uniqueDefaultPort", rc.UniqueDefaultPort);
+                        w.WritePropertyName("compatiblePorts");
+                        w.WriteStartArray();
+                        foreach (var cp in rc.CompatiblePorts)
+                        {
+                            w.WriteStartObject();
+                            w.WriteString("name", cp.Name);
+                            w.WriteString("kind", cp.Kind.ToString());
+                            if (cp.SampleValue is not null) w.WriteString("sampleValue", cp.SampleValue);
+                            if (cp.Description is not null) w.WriteString("description", cp.Description);
+                            w.WriteEndObject();
+                        }
+                        w.WriteEndArray();
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndObject();
+                }
                 w.WriteEndObject();
             }
             w.WriteEndObject();
@@ -466,6 +503,7 @@ public sealed class UiAuthoringServer : IDisposable
                 w.WriteString("kind", kv.Value.Kind.ToString());
                 if (kv.Value.SampleValue is not null) w.WriteString("sampleValue", kv.Value.SampleValue);
                 if (kv.Value.Format is not null) w.WriteString("format", kv.Value.Format);
+                if (kv.Value.Description is not null) w.WriteString("description", kv.Value.Description);
                 w.WriteEndObject();
             }
             w.WriteEndObject();
@@ -844,13 +882,15 @@ public sealed class UiAuthoringServer : IDisposable
         return WriteJson(w => UiAuthoringProtocol.WriteReceipt(w, receipt));
     }
 
-    private string HandleSave(JsonElement p)
+    private string HandleSave(JsonElement p, out (string Doc, ulong Rev, string? Path, string? Sha)? saved)
     {
+        saved = null;
         string id = UiAuthoringProtocol.GetString(p, "document") ?? string.Empty;
         string? path = UiAuthoringProtocol.GetString(p, "path");
         bool force = p.TryGetProperty("forceOverwrite", out JsonElement fo) && fo.ValueKind == JsonValueKind.True;
         UiActorKind actor = ParseActor(p);
         UiSaveResult res = _session.Save(id, path, force, actor);
+        if (res.Ok) saved = (res.DocumentId, res.Revision, res.Path, res.Sha256);
         return WriteJson(w =>
         {
             w.WriteStartObject();

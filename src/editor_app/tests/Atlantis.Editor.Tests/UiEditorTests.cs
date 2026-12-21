@@ -508,9 +508,9 @@ public static partial class Program
                       partWs.ProjectCatalog.Components.TryGet("RaceHUD@1.2.0", out _),
                     "ui-0252(C3): failed project switch preserves previous TimedRacing document and catalog intact");
 
-                // Fixing malformed catalog allows clean switch to target project with target's own catalog.
+                // Fixing malformed catalog allows explicit cross-project switch (discarding dirty test draft) with zero leakage.
                 File.WriteAllText(Path.Combine(brokenDir, "ui_catalog.json"), """{"schema":"atlantis.ui_catalog/1","dataPorts":[],"actions":[]}""");
-                Check(partWs.OpenFile(brokenScreen, out _) && partWs.DocumentId == "broken" &&
+                Check(partWs.OpenFileWithResolution(brokenScreen, allowDiscardDirtyOnProjectSwitch: true, allowReplaceSameDocumentId: false, out _) && partWs.DocumentId == "broken" &&
                       !partWs.ProjectCatalog!.Components.TryGet("RaceHUD@1.2.0", out _),
                     "ui-0252(C3): after fixing catalog, switch loads target catalog cleanly with zero leakage from previous project");
             }
@@ -913,10 +913,211 @@ public static partial class Program
                 Check(m9Ws.UndoReviewProposal(pA.ProposalId).Ok && m9Ws.RedoReviewProposal(pA.ProposalId).Ok,
                     "ui-0268(M10.3): Undo & Redo accepted review proposal cleanly");
             }
+
+            // Spec 0269 / ADR 0306 (M10-R Batch A): P0-01..P0-04, P1-01, P1-02 regressions.
+            string? batchARepoRoot = null;
+            for (string? d = Directory.GetCurrentDirectory(); d is not null; d = Directory.GetParent(d)?.FullName)
+                if (Directory.Exists(Path.Combine(d, "examples", "csharp", "TimedRacing", "assets", "ui"))) { batchARepoRoot = d; break; }
+            RunM10RBatchAEditorChecks(tempDir, batchARepoRoot, Check);
         }
         finally
         {
             try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private static void RunM10RBatchAEditorChecks(string tempDir, string? repoRoot, Action<bool, string> Check)
+    {
+        // P0-01: Dirty project switch refused, same-ID copy refused/isolated with zero inherited AI auth, DiscardAll clears tabs.
+        string projA = Path.Combine(tempDir, "m10r_proj_a");
+        string projB = Path.Combine(tempDir, "m10r_proj_b");
+        Directory.CreateDirectory(projA);
+        Directory.CreateDirectory(projB);
+        const string emptyCat = """{"schema":"atlantis.ui_catalog/1","fonts":[],"components":[],"themes":[],"dataPorts":{},"actions":{},"localization":{"en":{"btn.play":"Play","btn.cont":"Continue"},"zh-CN":{"btn.play":"开始","btn.cont":"继续"}}}""";
+        File.WriteAllText(Path.Combine(projA, "ui_catalog.json"), emptyCat, new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(projB, "ui_catalog.json"), emptyCat, new UTF8Encoding(false));
+
+        string hudPath = Path.Combine(projA, "hud.ui.json");
+        string hudCopyPath = Path.Combine(projA, "hud_copy.ui.json");
+        string otherProjDoc = Path.Combine(projB, "menu.ui.json");
+        const string hudJson = """{"schema":"atlantis.ui/1","id":"race-hud","canvas":{"reference":[1280,720],"fit":"contain","respectSafeArea":false},"root":{"id":"root","type":"Panel","props":{"anchor":"stretch"},"children":[{"id":"timer","type":"Text","props":{"inset":[20,20],"size":[160,32],"text":"00:00"}}]}}""";
+        const string menuJson = """{"schema":"atlantis.ui/1","id":"other-menu","canvas":{"reference":[1280,720],"fit":"contain","respectSafeArea":false},"root":{"id":"root","type":"Panel","props":{"anchor":"stretch"}}}""";
+        File.WriteAllText(hudPath, hudJson, new UTF8Encoding(false));
+        File.WriteAllText(hudCopyPath, hudJson, new UTF8Encoding(false));
+        File.WriteAllText(otherProjDoc, menuJson, new UTF8Encoding(false));
+
+        using (var ws = new UiEditorWorkspaceModel())
+        {
+            ws.StartLoopbackServer(projA);
+            Check(ws.OpenFile(hudPath, out _), "ui-0269(P0-01): open hud.ui.json");
+            ws.SelectNode("timer");
+            Check(ws.SetProperty("timer", "text", UiPropValue.FromString("01:23")).Ok && ws.Revision == 2 && ws.HasUnsavedChanges,
+                "ui-0269(P0-01): edit HUD to dirty r2");
+            Check(ws.SetAiAuthorization(UiAiAuthorizationMode.SelectedTarget, allowDiskSave: false),
+                "ui-0269(P0-01): authorize AI on timer");
+
+            // Switching to another project with dirty draft must be refused and keep r2 + 1 Undo intact!
+            UiOpenFileImpact projImpact = ws.InspectOpenFileImpact(otherProjDoc);
+            Check(projImpact.ConflictKind == UiOpenFileConflictKind.DirtyProjectSwitch && projImpact.DirtyTabCount == 1,
+                "ui-0269(P0-01): InspectOpenFileImpact detects DirtyProjectSwitch");
+            Check(!ws.OpenFile(otherProjDoc, out _) && ws.DocumentId == "race-hud" && ws.Revision == 2 && ws.UndoDepth == 1,
+                "ui-0269(P0-01): cross-project open refused when dirty, preserving r2 and 1 Undo");
+
+            // Opening same-ID copy at different path must report DuplicateDocumentId and refuse silent clobber!
+            UiOpenFileImpact dupImpact = ws.InspectOpenFileImpact(hudCopyPath);
+            Check(dupImpact.ConflictKind == UiOpenFileConflictKind.DuplicateDocumentId && dupImpact.CandidateDocumentId == "race-hud",
+                "ui-0269(P0-01): InspectOpenFileImpact detects same-ID file at different path");
+            Check(!ws.OpenFile(hudCopyPath, out _) && ws.Revision == 2 && ws.IsAiAuthorizedOnActiveDocument,
+                "ui-0269(P0-01): same-ID copy refused without losing r2 or corrupting original auth");
+
+            // Explicit OpenFileAsUniqueCopy opens copy with unique ID and ZERO inherited AI authorization!
+            Check(ws.OpenFileAsUniqueCopy(hudCopyPath, out _) && ws.DocumentId != "race-hud" && !ws.IsAiAuthorizedOnActiveDocument,
+                "ui-0269(P0-01): OpenFileAsUniqueCopy allocates distinct ID with zero inherited AI auth");
+            Check(ws.SwitchToDocument("race-hud") && ws.Revision == 2 && ws.UndoDepth == 1 && ws.IsAiAuthorizedOnActiveDocument,
+                "ui-0269(P0-01): original HUD tab still at r2 with 1 Undo and original auth");
+
+            // P0-03: Selecting root and toggling SetAiDiskSaveAllowed MUST NOT widen scope from timer to root!
+            ws.SelectNode("root");
+            Check(ws.SetAiDiskSaveAllowed(true), "ui-0269(P0-03): toggle AI disk save on after selecting root");
+            Check(ws.AiDiskSaveAuthorized && ws.AiAuthorizedTargetSummary == "timer" &&
+                  ws.Session.Policy.AiScopeCeiling?.AllowedNodeIds?.Contains("timer") == true &&
+                  ws.Session.Policy.AiScopeCeiling?.AllowedNodeIds?.Contains("root") != true,
+                "ui-0269(P0-03): toggling AllowAiDiskSave keeps AiScopeCeiling pinned to timer");
+
+            // P0-03: Loopback ui.save updates tab saved revision and clears HasUnsavedChanges cleanly; newer edit re-dirties!
+            using (var client = new UiAuthoringClient(ws.LoopbackServer!.Discovery))
+            {
+                string saveResp = client.CallRaw("ui.save", w => { w.WriteString("document", "race-hud"); w.WriteString("actor", "Ai"); });
+                Check(saveResp.Contains("\"ok\":true", StringComparison.Ordinal) && !ws.HasUnsavedChanges,
+                    "ui-0269(P0-03): loopback ui.save synchronizes tab and clears HasUnsavedChanges");
+            }
+            Check(ws.SetProperty("timer", "text", UiPropValue.FromString("02:00")).Ok && ws.HasUnsavedChanges,
+                "ui-0269(P0-03): newer edit after loopback ui.save marks tab dirty again");
+
+            // P1-01: Save to directory returns recoverable error (no IOException) and preserves draft; DiscardAll clears all tabs!
+            string badDir = Path.Combine(projA, "dir_as_file");
+            Directory.CreateDirectory(badDir);
+            Check(!ws.Save(badDir).Ok && ws.HasUnsavedChanges && ws.Revision == 3,
+                "ui-0269(P1-01): Save to directory fails with recoverable diagnostic and preserves draft");
+            ws.DiscardAllOpenDocuments();
+            Check(ws.GetOpenTabs().Count == 0 && !ws.HasAnyUnsavedChanges && !ws.Session.Policy.AllowAiDraftWrites,
+                "ui-0269(P1-01): DiscardAllOpenDocuments clears all dirty tabs and revokes AI auth");
+        }
+
+        // P0-02 + P1-02: Two +C extractions on default-named n000001 nodes produce distinct files; extracted Button exposes labelKey & click!
+        using (var ws = new UiEditorWorkspaceModel())
+        {
+            string doc1Path = Path.Combine(projA, "extract_doc1.ui.json");
+            string doc2Path = Path.Combine(projA, "extract_doc2.ui.json");
+            ws.LoadProjectCatalog(projA, out _);
+            ws.NewDocument("extract-doc-1");
+            ws.Save(doc1Path);
+            UiCommitReceipt b1 = ws.InsertWidget("root", "Button");
+            string b1Id = b1.MintedRefs["$new"];
+            ws.CommitOperations(new[] { new UiOperation { Op = UiOpKind.BindAction, Target = b1Id, Event = "click", Action = "menu.play" } }, "Bind click");
+            string comp1Id = ws.SuggestUniqueComponentId(b1Id);
+            Check(ws.ExtractSelectionToComponent(b1Id, comp1Id, "1.0.0", replaceWithInstance: true, out string? comp1Path, out _),
+                "ui-0269(P0-02): first +C extracts Button cleanly");
+            string comp1Digest = File.ReadAllText(comp1Path!, Encoding.UTF8);
+
+            ws.NewDocument("extract-doc-2");
+            ws.Save(doc2Path);
+            UiCommitReceipt t2 = ws.InsertWidget("root", "Text");
+            string t2Id = t2.MintedRefs["$new"];
+            // Explicit collision on comp1Id must be refused with zero disk mutation!
+            Check(!ws.ExtractSelectionToComponent(t2Id, comp1Id, "1.0.0", replaceWithInstance: true, out _, out IReadOnlyList<UiDiagnostic> colDiags) &&
+                  colDiags.Any(static d => d.Code == UiErrorCode.DuplicateNodeId) &&
+                  File.ReadAllText(comp1Path!, Encoding.UTF8) == comp1Digest,
+                "ui-0269(P0-02): explicit extraction collision refused with zero overwrite of existing template");
+
+            // SuggestUniqueComponentId allocates a distinct name so both documents keep independent components!
+            string comp2Id = ws.SuggestUniqueComponentId(t2Id);
+            Check(!string.Equals(comp1Id, comp2Id, StringComparison.OrdinalIgnoreCase) &&
+                  ws.ExtractSelectionToComponent(t2Id, comp2Id, "1.0.0", replaceWithInstance: true, out string? comp2Path, out _) &&
+                  comp2Path != comp1Path &&
+                  File.ReadAllText(comp1Path!, Encoding.UTF8) == comp1Digest,
+                "ui-0269(P0-02): second +C allocates unique component file leaving first template untouched");
+
+            // P1-02: Two instances of extracted Button support distinct labelKey, locale switch, click, and independent Undo!
+            ws.SwitchToDocument("extract-doc-1");
+            string inst1Id = ws.SelectedNodeId!;
+            Check(ws.SetProperty(inst1Id, "labelKey", UiPropValue.FromString("btn.play")).Ok,
+                "ui-0269(P1-02): extracted Button instance accepts labelKey parameter without Unknown parameter");
+            UiCommitReceipt inst2Rec = ws.InsertComponent("root", $"{comp1Id}@1.0.0",
+                props: new Dictionary<string, UiPropValue> { ["labelKey"] = UiPropValue.FromString("btn.cont"), ["inset"] = UiPropValue.FromVec2(0, 64) });
+            Check(inst2Rec.Ok, "ui-0269(P1-02): second instance of extracted Button commits with distinct labelKey");
+            string inst2Id = inst2Rec.MintedRefs["$new"];
+            ws.SetLocale("zh-CN");
+            Check(ws.PreviewInstance!.FindNode(inst1Id)!.GetEffectiveText() == "开始" &&
+                  ws.PreviewInstance.FindNode(inst2Id)!.GetEffectiveText() == "继续",
+                "ui-0269(P1-02): both extracted Button instances render distinct localized zh-CN labels");
+            Check(ws.Undo(out _) && ws.Document!.Root.FindNode(inst2Id) is null && ws.Document.Root.FindNode(inst1Id) is not null,
+                "ui-0269(P1-02): independent Undo removes second instance while preserving first");
+
+            // P1-01: Theme change commits to unified history so 1 Undo reverts ONLY theme and preserves prior Button!
+            ws.NewDocument("theme-playtest-doc");
+            UiCommitReceipt btnR = ws.InsertWidget("root", "Button");
+            string keepBtn = btnR.MintedRefs["$new"];
+            Check(ws.SetDocumentTheme("FakeTheme@1.0.0") && ws.Document!.Theme?.Specifier == "FakeTheme@1.0.0",
+                "ui-0269(P1-01): SetDocumentTheme commits through unified history");
+            Check(ws.Undo(out _) && ws.Document!.Theme is null && ws.Document.Root.FindNode(keepBtn) is not null,
+                "ui-0269(P1-01): 1 Undo reverts theme only while preserving previously inserted Button");
+
+            // P1-01: Switching tabs during Playtest and ending Playtest restores original tab & valid selection!
+            ws.SelectNode(keepBtn);
+            ws.BeginPlaytest();
+            ws.SwitchToDocument("extract-doc-2");
+            ws.EndPlaytest();
+            Check(ws.DocumentId == "theme-playtest-doc" && ws.SelectedNodeId == keepBtn,
+                "ui-0269(P1-01): EndPlaytest restores active tab and valid per-document selection");
+        }
+
+        // P1-02: New project without ui_catalog.json imports .afont transactionally (creates catalog on success, rolls back cleanly on failure).
+        if (repoRoot is not null)
+        {
+            string freshProj = Path.Combine(tempDir, "m10r_fresh_nocatalog");
+            Directory.CreateDirectory(freshProj);
+            string freshDoc = Path.Combine(freshProj, "fresh.ui.json");
+            File.WriteAllText(freshDoc, menuJson, new UTF8Encoding(false));
+            string srcFont = Path.Combine(repoRoot, "examples", "csharp", "TimedRacing", "assets", "ui", "fonts", "noto_sans_sc_ui.afont.json");
+            if (File.Exists(srcFont))
+            {
+                using var ws = new UiEditorWorkspaceModel();
+                Check(ws.OpenFile(freshDoc, out _) && !File.Exists(Path.Combine(freshProj, "ui_catalog.json")),
+                    "ui-0269(P1-02): open document in fresh project without ui_catalog.json");
+                Check(ws.ImportAssetFile(srcFont, "fonts", out _, out _) &&
+                      File.Exists(Path.Combine(freshProj, "ui_catalog.json")) &&
+                      ws.ProjectCatalog is { HasBakedFonts: true },
+                    "ui-0269(P1-02): importing .afont into catalog-less project initializes and validates ui_catalog.json");
+
+                // Verify rollback on corrupt font leaves zero leftover files & catalog in a brand-new folder!
+                string badProj = Path.Combine(tempDir, "m10r_fresh_rollback");
+                Directory.CreateDirectory(badProj);
+                string badDoc = Path.Combine(badProj, "bad.ui.json");
+                File.WriteAllText(badDoc, menuJson, new UTF8Encoding(false));
+                string badFont = Path.Combine(tempDir, "broken.afont.json");
+                File.WriteAllText(badFont, """{"schema":"atlantis.afont/1","name":"broken","pages":["missing_page.png"],"glyphs":[]}""", new UTF8Encoding(false));
+                ws.OpenFileWithResolution(badDoc, allowDiscardDirtyOnProjectSwitch: true, allowReplaceSameDocumentId: false, out _);
+                Check(!ws.ImportAssetFile(badFont, "fonts", out _, out _) &&
+                      !File.Exists(Path.Combine(badProj, "ui_catalog.json")) &&
+                      !Directory.Exists(Path.Combine(badProj, "fonts")),
+                    "ui-0269(P1-02): failed font import in fresh project leaves zero leftover catalog or font files");
+            }
+
+            // P0-04: TimedRacing Counter@1.0.0 reports ambiguous multi-candidate ports and refuses implicit binding!
+            string racingHud = Path.Combine(repoRoot, "examples", "csharp", "TimedRacing", "assets", "ui", "race_hud.ui.json");
+            if (File.Exists(racingHud))
+            {
+                using var ws = new UiEditorWorkspaceModel();
+                Check(ws.OpenFile(racingHud, out _), "ui-0269(P0-04): open TimedRacing race_hud.ui.json");
+                IReadOnlyList<UiRequiredBindingCandidate> cands = ws.GetRequiredBindingCandidates("Counter@1.0.0");
+                Check(cands.Count == 1 && cands[0].RequiresExplicitChoice && cands[0].UniqueDefaultPort is null && cands[0].CompatiblePorts.Count > 1,
+                    "ui-0269(P0-04): Counter@1.0.0 has multiple compatible ports and RequiresExplicitChoice=true");
+                ulong beforeRev = ws.Revision;
+                UiCommitReceipt implicitFail = ws.InsertComponent("race", "Counter@1.0.0", slot: "stats");
+                Check(!implicitFail.Ok && implicitFail.Diagnostics.Any(static d => d.Code == UiErrorCode.MissingBinding) && ws.Revision == beforeRev,
+                    "ui-0269(P0-04): inserting Counter without explicit binding fails cleanly with 0 nodes and 0 history");
+            }
         }
     }
 }

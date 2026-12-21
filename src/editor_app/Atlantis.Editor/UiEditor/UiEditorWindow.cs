@@ -426,12 +426,65 @@ public sealed class UiEditorWindow : Window
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Open UI Document", AllowMultiple = false });
         if (files.FirstOrDefault()?.TryGetLocalPath() is { } path)
+            await OpenFilePathSafeAsync(path);
+    }
+
+    // Guards cross-project dirty drafts and same-ID copies before opening a file from disk (Spec 0269 R1).
+    internal async Task<bool> OpenFilePathSafeAsync(string path)
+    {
+        if (_workspace.TryGetOpenTabByPath(path, out UiOpenDocumentTab? existing) && existing is not null)
         {
-            if (_workspace.TryGetOpenTabByPath(path, out UiOpenDocumentTab? existing) && existing is not null)
-                await ActivateOpenTabAsync(existing);
-            else
-                _workspace.OpenOrActivateFile(path, out _);
+            await ActivateOpenTabAsync(existing);
+            return true;
         }
+
+        UiOpenFileImpact impact = _workspace.InspectOpenFileImpact(path);
+        if (impact.ConflictKind == UiOpenFileConflictKind.DirtyProjectSwitch)
+        {
+            string choice = await ShowChoiceDialogAsync(
+                "Switch UI Project",
+                $"{impact.DirtyTabCount} open UI document(s) have unsaved changes. Save or discard before switching projects?",
+                new[] { ("save", "Save All", true), ("discard", "Discard All", false), ("cancel", "Cancel", false) },
+                cancelChoiceId: "cancel");
+            if (choice == "save")
+            {
+                foreach (UiOpenDocumentTab tab in _workspace.GetOpenTabs().Where(static t => t.HasUnsavedChanges).ToArray())
+                {
+                    _workspace.SwitchToDocument(tab.DocumentId);
+                    if (!await SaveDocumentAsync() || _workspace.HasUnsavedChanges) return false;
+                }
+                return _workspace.OpenFileWithResolution(path, allowDiscardDirtyOnProjectSwitch: false, allowReplaceSameDocumentId: false, out _);
+            }
+            if (choice == "discard")
+                return _workspace.OpenFileWithResolution(path, allowDiscardDirtyOnProjectSwitch: true, allowReplaceSameDocumentId: false, out _);
+            return false;
+        }
+        if (impact.ConflictKind == UiOpenFileConflictKind.DuplicateDocumentId)
+        {
+            string choice = await ShowChoiceDialogAsync(
+                "Duplicate Document ID",
+                $"Document ID '{impact.CandidateDocumentId}' is already open from '{impact.ExistingPath ?? "(unsaved)"}'. Keep current draft, open as a separate copy, or replace?",
+                new[] { ("keep", "Keep Current", true), ("copy", "Open as Copy", false), ("replace", "Replace Current", false) },
+                cancelChoiceId: "keep");
+            if (choice == "copy") return _workspace.OpenFileAsUniqueCopy(path, out _);
+            if (choice == "replace")
+            {
+                bool ok = _workspace.OpenFileWithResolution(path, allowDiscardDirtyOnProjectSwitch: false, allowReplaceSameDocumentId: true, out _);
+                if (!ok)
+                {
+                    string confirm = await ShowChoiceDialogAsync(
+                        "Unsaved Changes on Existing Tab",
+                        $"Discard unsaved edits in '{impact.CandidateDocumentId}' and open '{Path.GetFileName(path)}'?",
+                        new[] { ("cancel", "Keep Current", true), ("discard", "Discard & Replace", false) },
+                        cancelChoiceId: "cancel");
+                    if (confirm == "discard")
+                        return _workspace.OpenFileWithResolution(path, allowDiscardDirtyOnProjectSwitch: true, allowReplaceSameDocumentId: true, out _);
+                }
+                return ok;
+            }
+            return false;
+        }
+        return _workspace.OpenOrActivateFile(path, out _);
     }
 
     private async Task ImportAssetAsync()
@@ -481,7 +534,8 @@ public sealed class UiEditorWindow : Window
             string choice = await ShowChoiceDialogAsync(
                 "External Disk Change",
                 $"'{tab.DisplayName}' changed on disk since it was opened. Keep your in-memory draft or reload from disk?",
-                new[] { ("keep", "Keep Draft", true), ("reload", "Reload from Disk", false) });
+                new[] { ("keep", "Keep Draft", true), ("reload", "Reload from Disk", false) },
+                cancelChoiceId: "keep");
             if (choice == "reload") _workspace.ReloadFromDisk(out _);
         }
     }
@@ -530,6 +584,7 @@ public sealed class UiEditorWindow : Window
         }
         else if (choice == "discard")
         {
+            _workspace.DiscardAllOpenDocuments();
             _allowCloseWithoutPrompt = true;
             Close();
         }
@@ -542,9 +597,7 @@ public sealed class UiEditorWindow : Window
         string docText = _workspace.DocumentId ?? "(none)";
         string selText = _workspace.SelectedNodeId ?? "(none)";
         string summary = _workspace.GetAiAuthorizationSummary();
-        bool activeOnDoc = hasServer && _workspace.Session.Policy.AllowAiDraftWrites &&
-                           (string.IsNullOrEmpty(_workspace.AiAuthorizedDocumentId) ||
-                            string.Equals(_workspace.AiAuthorizedDocumentId, _workspace.DocumentId, StringComparison.Ordinal));
+        bool activeOnDoc = hasServer && _workspace.IsAiAuthorizedOnActiveDocument;
 
         _authFlyoutBody.Children.Add(new TextBlock { Text = "AI AUTHORIZATION", FontSize = 11, FontWeight = FontWeight.Bold, Foreground = UiEditorTheme.Muted });
         _authFlyoutBody.Children.Add(new TextBlock
@@ -566,9 +619,10 @@ public sealed class UiEditorWindow : Window
         };
         saveCheck.IsCheckedChanged += (_, _) =>
         {
+            // Toggle only AllowAiDiskSave without re-reading current selection or widening scope (Spec 0269 R3).
             if (_workspace.AiAuthorizationMode != UiAiAuthorizationMode.PreviewOnly)
             {
-                _workspace.SetAiAuthorization(_workspace.AiAuthorizationMode, allowDiskSave: saveCheck.IsChecked == true);
+                _workspace.SetAiDiskSaveAllowed(saveCheck.IsChecked == true);
                 RebuildAuthFlyoutContent();
             }
         };
@@ -737,9 +791,14 @@ public sealed class UiEditorWindow : Window
         await dlg.ShowDialog(this);
     }
 
-    private async Task<string> ShowChoiceDialogAsync(string title, string message, IReadOnlyList<(string Id, string Label, bool Primary)> choices)
+    private async Task<string> ShowChoiceDialogAsync(
+        string title,
+        string message,
+        IReadOnlyList<(string Id, string Label, bool Primary)> choices,
+        string? cancelChoiceId = null)
     {
-        string result = choices.Count > 0 ? choices[^1].Id : "cancel";
+        // Closing via X/Esc always falls back to the explicit safe cancelChoiceId (never the last destructive button) (Spec 0269 R1).
+        string result = cancelChoiceId ?? "cancel";
         var dlg = new Window
         {
             Title = title,
@@ -817,9 +876,7 @@ public sealed class UiEditorWindow : Window
         if (_workspace.LoopbackServer is { } srv)
         {
             string authSummary = _workspace.GetAiAuthorizationSummary();
-            bool aiGrantedHere = _workspace.Session.Policy.AllowAiDraftWrites &&
-                                 (string.IsNullOrEmpty(_workspace.AiAuthorizedDocumentId) ||
-                                  string.Equals(_workspace.AiAuthorizedDocumentId, _workspace.DocumentId, StringComparison.Ordinal));
+            bool aiGrantedHere = _workspace.IsAiAuthorizedOnActiveDocument;
             _loopbackBtn.Background = aiGrantedHere ? UiEditorTheme.WarningSoft : UiEditorTheme.SuccessSoft;
             _loopbackBtn.BorderBrush = aiGrantedHere ? UiEditorTheme.WarningBorder : UiEditorTheme.SuccessBorder;
             _loopbackDot.Background = aiGrantedHere ? UiEditorTheme.Warning : UiEditorTheme.Success;
@@ -926,7 +983,7 @@ public sealed class UiEditorWindow : Window
                 active: false,
                 dirty: false,
                 revText: null,
-                onClick: () => _workspace.OpenOrActivateFile(captured, out _),
+                onClick: () => _ = OpenFilePathSafeAsync(captured),
                 onClose: null));
         }
     }

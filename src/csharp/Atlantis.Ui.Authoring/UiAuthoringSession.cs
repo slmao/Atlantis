@@ -203,6 +203,19 @@ public sealed class UiAuthoringSession
 
     public bool CloseDocument(string documentId) => _docs.Remove(documentId);
 
+    // Checks whether an already-open document uses documentId with a different canonical backing file path (Spec 0269 R1).
+    public bool HasOpenDocumentIdAtDifferentPath(string documentId, string candidatePath, out string? existingBackingPath)
+    {
+        if (_docs.TryGetValue(documentId, out DocumentState? state))
+        {
+            existingBackingPath = state.BackingPath;
+            if (string.IsNullOrWhiteSpace(state.BackingPath)) return true;
+            return !string.Equals(Path.GetFullPath(state.BackingPath), Path.GetFullPath(candidatePath), StringComparison.OrdinalIgnoreCase);
+        }
+        existingBackingPath = null;
+        return false;
+    }
+
     // Allocates an unused document ID so repeated New commands never clobber open drafts (Spec 0254 R1).
     public string NextUniqueDocumentId(string baseId)
     {
@@ -240,7 +253,7 @@ public sealed class UiAuthoringSession
         return true;
     }
 
-    // Updates the active document's theme specifier inside the single-writer session (Spec 0252 R4).
+    // Updates active document theme via unified single-writer transaction history so 1 Undo reverts only the theme (Spec 0269 R5).
     public bool SetDocumentTheme(string documentId, UiThemeRef? theme, out ulong newRevision)
     {
         newRevision = 0;
@@ -250,10 +263,10 @@ public sealed class UiAuthoringSession
             newRevision = state.Revision;
             return false;
         }
-        state.Document.Theme = theme;
-        state.Revision += 1;
-        newRevision = state.Revision;
-        return true;
+        var op = new UiOperation { Op = UiOpKind.SetTheme, Theme = theme?.Specifier ?? string.Empty };
+        UiCommitReceipt rec = Commit(new UiCommitRequest(documentId, state.Revision, $"set-theme-{state.Revision + 1}-{Guid.NewGuid():N}", new[] { op }, UiActorKind.Human, $"Theme {theme?.Specifier ?? "(none)"}"));
+        newRevision = rec.Revision;
+        return rec.Ok;
     }
 
     public UiUpgradeReport PreviewComponentUpgrade(string documentId, string instanceNodeId, string targetSpecifier, string? expectedDigest = null)
@@ -325,7 +338,7 @@ public sealed class UiAuthoringSession
 
         if (request.Actor == UiActorKind.Ai && !Policy.AllowAiDraftWrites)
             return FailedReceipt(request, state.Revision, UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, "Session policy forbids AI draft writes.", currentRevision: state.Revision));
-        if (request.Actor == UiActorKind.Ai && !Policy.IsDocumentAuthorizedForAi(request.DocumentId, ProjectRoot, out string? docAuthErr))
+        if (request.Actor == UiActorKind.Ai && !Policy.IsDocumentAuthorizedForAi(request.DocumentId, ProjectRoot, out string? docAuthErr, state.BackingPath))
             return FailedReceipt(request, state.Revision, UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, docAuthErr ?? "AI write not authorized for target document.", currentRevision: state.Revision));
 
         UiEditScope? ceiling = request.Actor == UiActorKind.Ai ? Policy.AiScopeCeiling : null;
@@ -380,7 +393,7 @@ public sealed class UiAuthoringSession
 
         if (actor == UiActorKind.Ai && !Policy.AllowAiDraftWrites)
             return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, "Session policy forbids AI undo writes.", currentRevision: state.Revision) }, new Dictionary<string, string>());
-        if (actor == UiActorKind.Ai && !Policy.IsDocumentAuthorizedForAi(documentId, ProjectRoot, out string? undoDocErr))
+        if (actor == UiActorKind.Ai && !Policy.IsDocumentAuthorizedForAi(documentId, ProjectRoot, out string? undoDocErr, state.BackingPath))
             return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, undoDocErr ?? "AI undo not authorized for target document.", currentRevision: state.Revision) }, new Dictionary<string, string>());
 
         if (expectedRevision != state.Revision)
@@ -438,7 +451,7 @@ public sealed class UiAuthoringSession
 
         if (actor == UiActorKind.Ai && !Policy.AllowAiDraftWrites)
             return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, "Session policy forbids AI redo writes.", currentRevision: state.Revision) }, new Dictionary<string, string>());
-        if (actor == UiActorKind.Ai && !Policy.IsDocumentAuthorizedForAi(documentId, ProjectRoot, out string? redoDocErr))
+        if (actor == UiActorKind.Ai && !Policy.IsDocumentAuthorizedForAi(documentId, ProjectRoot, out string? redoDocErr, state.BackingPath))
             return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, redoDocErr ?? "AI redo not authorized for target document.", currentRevision: state.Revision) }, new Dictionary<string, string>());
 
         if (expectedRevision != state.Revision)
@@ -478,7 +491,7 @@ public sealed class UiAuthoringSession
 
         if (actor == UiActorKind.Ai && !Policy.AllowAiDiskSave)
             return new(false, documentId, state.Revision, path ?? state.BackingPath, null, new[] { UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, "Session policy forbids AI disk saves.", currentRevision: state.Revision) });
-        if (actor == UiActorKind.Ai && !Policy.IsDocumentAuthorizedForAi(documentId, ProjectRoot, out string? saveDocErr))
+        if (actor == UiActorKind.Ai && !Policy.IsDocumentAuthorizedForAi(documentId, ProjectRoot, out string? saveDocErr, state.BackingPath))
             return new(false, documentId, state.Revision, path ?? state.BackingPath, null, new[] { UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, saveDocErr ?? "AI save not authorized for target document.", currentRevision: state.Revision) });
 
         if (state.Document.IsReadOnlyFutureVersion)
@@ -488,26 +501,41 @@ public sealed class UiAuthoringSession
         if (string.IsNullOrWhiteSpace(targetPath))
             return new(false, documentId, state.Revision, null, null, new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, "No target file path specified for save.", currentRevision: state.Revision) });
 
-        bool samePath = state.BackingPath is not null && string.Equals(Path.GetFullPath(targetPath), Path.GetFullPath(state.BackingPath), StringComparison.OrdinalIgnoreCase);
-        if (!forceOverwrite && samePath && state.LastSavedSha256 is not null && File.Exists(targetPath))
+        string? tmp = null;
+        try
         {
-            string diskSha = ComputeSha256(File.ReadAllText(targetPath, Encoding.UTF8));
-            if (!string.Equals(diskSha, state.LastSavedSha256, StringComparison.Ordinal))
-                return new(false, documentId, state.Revision, targetPath, null,
-                    new[] { UiDiagnostic.Error(UiErrorCode.ExternalFileModified, "File on disk changed externally since open/last save.", currentRevision: state.Revision, suggestion: "Reload from disk or save as a new copy.") });
+            if (Directory.Exists(targetPath))
+                return new(false, documentId, state.Revision, targetPath, null, new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"Save path '{targetPath}' is a directory.", currentRevision: state.Revision, suggestion: "Choose a file path ending in .ui.json.") });
+
+            string fullTarget = Path.GetFullPath(targetPath);
+            bool samePath = state.BackingPath is not null && string.Equals(fullTarget, Path.GetFullPath(state.BackingPath), StringComparison.OrdinalIgnoreCase);
+            if (!forceOverwrite && samePath && state.LastSavedSha256 is not null && File.Exists(fullTarget))
+            {
+                string diskSha = ComputeSha256(File.ReadAllText(fullTarget, Encoding.UTF8));
+                if (!string.Equals(diskSha, state.LastSavedSha256, StringComparison.Ordinal))
+                    return new(false, documentId, state.Revision, targetPath, null,
+                        new[] { UiDiagnostic.Error(UiErrorCode.ExternalFileModified, "File on disk changed externally since open/last save.", currentRevision: state.Revision, suggestion: "Reload from disk or save as a new copy.") });
+            }
+
+            string serialized = UiDocumentCodec.Serialize(state.Document);
+            string sha = ComputeSha256(serialized);
+            string? dir = Path.GetDirectoryName(fullTarget);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            tmp = $"{fullTarget}.tmp.{Environment.ProcessId}.{Guid.NewGuid():N}";
+            File.WriteAllText(tmp, serialized, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.Move(tmp, fullTarget, overwrite: true);
+            tmp = null;
+
+            state.BackingPath = targetPath;
+            state.LastSavedSha256 = sha;
+            return new(true, documentId, state.Revision, targetPath, sha, Array.Empty<UiDiagnostic>());
         }
-
-        string serialized = UiDocumentCodec.Serialize(state.Document);
-        string sha = ComputeSha256(serialized);
-        string? dir = Path.GetDirectoryName(targetPath);
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        string tmp = $"{targetPath}.tmp.{Environment.ProcessId}.{Guid.NewGuid():N}";
-        File.WriteAllText(tmp, serialized, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        File.Move(tmp, targetPath, overwrite: true);
-
-        state.BackingPath = targetPath;
-        state.LastSavedSha256 = sha;
-        return new(true, documentId, state.Revision, targetPath, sha, Array.Empty<UiDiagnostic>());
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            if (tmp is not null && File.Exists(tmp)) try { File.Delete(tmp); } catch { }
+            return new(false, documentId, state.Revision, targetPath, null,
+                new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"Save failed for '{targetPath}': {ex.Message}", currentRevision: state.Revision, suggestion: "Verify path permissions or choose another file path and retry.") });
+        }
     }
 
     private sealed class ApplyOutcome
@@ -1035,6 +1063,29 @@ public sealed class UiAuthoringSession
                     diff.Add(new("removeTransition", tName, "removed"));
                     resolvedForward.Add(op with { TransitionName = tName });
                     inverse.Add(new UiOperation { Op = UiOpKind.SetTransition, Transition = prevTr });
+                    break;
+                }
+
+                case UiOpKind.SetTheme:
+                {
+                    if (!isUndoOrRedo && !UiEditScope.AllowsStructure(callerScope, ceilingScope))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, "SetTheme is outside allowed scope.", nodeId: draft.Root.Id, property: "theme", currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && locks.IsLockedForProperty(draft, draft.Root.Id, "styleToken", out string? lockOwner))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Theme change on '{draft.Root.Id}' is locked by '{lockOwner}'.", nodeId: draft.Root.Id, property: "theme", currentRevision: state.Revision)); break; }
+
+                    UiThemeRef? nextTheme = null;
+                    if (!string.IsNullOrWhiteSpace(op.Theme))
+                    {
+                        if (!UiThemeRef.TryParse(op.Theme.Trim(), null, out nextTheme))
+                        { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"Invalid theme specifier '{op.Theme}'.", nodeId: draft.Root.Id, property: "theme", currentRevision: state.Revision)); break; }
+                    }
+                    string prevSpec = draft.Theme?.Specifier ?? string.Empty;
+                    string nextSpec = nextTheme?.Specifier ?? string.Empty;
+                    draft.Theme = nextTheme;
+                    touched.Add(new(draft.Root.Id, null, "theme", "theme"));
+                    diff.Add(new("setTheme", draft.Root.Id, $"{prevSpec}->{nextSpec}"));
+                    resolvedForward.Add(op with { Theme = nextSpec });
+                    inverse.Add(new UiOperation { Op = UiOpKind.SetTheme, Theme = prevSpec });
                     break;
                 }
             }
