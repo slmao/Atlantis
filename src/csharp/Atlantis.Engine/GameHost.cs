@@ -563,7 +563,16 @@ public static class GameHost
             input.Update(in snap);
             events.AdvanceTick();
             context.SyncTraceClock();
-            module.OnFixedTick(context, loop.FixedDeltaTime);
+            var scopedAnim = context.Animations as IAnimationTickScopedView;
+            scopedAnim?.BeginFixedTick(loop.TickCount);
+            try
+            {
+                module.OnFixedTick(context, loop.FixedDeltaTime);
+            }
+            finally
+            {
+                scopedAnim?.EndFixedTick();
+            }
             loop.RecordCompletedTick();
             bridge.ApplyWorldCommands();
             if (!scenes.HasPendingTransition) commands.Flush(world, components);
@@ -601,7 +610,16 @@ public static class GameHost
             input.Update(in snap);
             events.AdvanceTick();
             context.SyncTraceClock();
-            module.OnFixedTick(context, loop.FixedDeltaTime);
+            var scopedAnim = context.Animations as IAnimationTickScopedView;
+            scopedAnim?.BeginFixedTick(loop.TickCount);
+            try
+            {
+                module.OnFixedTick(context, loop.FixedDeltaTime);
+            }
+            finally
+            {
+                scopedAnim?.EndFixedTick();
+            }
             loop.RecordCompletedTick();
             bridge.ApplyWorldCommands();
             if (!scenes.HasPendingTransition) commands.Flush(world, components);
@@ -818,10 +836,17 @@ public static class GameHost
             _bridge.TryDestroyEntity(entity, expectedGeneration);
     }
 
-    private sealed class LiveAnimationView : IAnimationView
+    private sealed class LiveAnimationView : IAnimationView, IAnimationTickScopedView
     {
         private readonly NativeRuntimeBridge _bridge;
+        private bool _inFixedTick;
+        private ulong _currentTick;
+        private bool _steppedInCurrentTick;
+        private int _duplicateStepCount;
+
         public LiveAnimationView(NativeRuntimeBridge bridge) => _bridge = bridge;
+        void IAnimationTickScopedView.BeginFixedTick(ulong tick) { _inFixedTick = true; _currentTick = tick; _steppedInCurrentTick = false; }
+        void IAnimationTickScopedView.EndFixedTick() => _inFixedTick = false;
         public uint GetClipCount(EntityGuid entity) => _bridge.GetAnimationClipCount(entity);
         public AnimationClipInfo GetClipInfo(EntityGuid entity, uint clipIndex) => _bridge.GetAnimationClipInfo(entity, clipIndex);
         public void Play(EntityGuid entity, string clipName, bool loop = true, float speed = 1.0f, float blendDurationSeconds = 0.0f) =>
@@ -829,7 +854,21 @@ public static class GameHost
         public void PlayBatch(ReadOnlySpan<AnimationPlayCommand> commands) =>
             _bridge.PlayAnimationBatch(commands);
         public void Stop(EntityGuid entity) => _bridge.StopAnimation(entity);
-        public void Step(float deltaSeconds) => _bridge.StepAnimations(deltaSeconds);
+        public void Step(float deltaSeconds)
+        {
+            if (_inFixedTick)
+            {
+                if (_steppedInCurrentTick)
+                {
+                    _duplicateStepCount++;
+                    NativeRuntimeBridge.Log(NativeLogLevel.Warn,
+                        $"[Atlantis.Animation] Duplicate IAnimationView.Step({deltaSeconds}) suppressed on tick {_currentTick} (count={_duplicateStepCount}).");
+                    return;
+                }
+                _steppedInCurrentTick = true;
+            }
+            _bridge.StepAnimations(deltaSeconds);
+        }
         public AnimationState GetState(EntityGuid entity) => _bridge.GetAnimationState(entity);
     }
 

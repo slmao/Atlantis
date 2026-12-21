@@ -121,12 +121,16 @@ public sealed class SystemScheduler
     private static readonly double s_ticksToMs = 1000.0 / Stopwatch.Frequency;
 
     private readonly List<IGameSystem> _registered = new();
+    private readonly List<string> _animatorSystemNames = new();
+    private readonly List<int> _animatorSystemOrders = new();
+    private AnimationViewStepSystem? _animationStepSystem;
     private readonly IGameSystem[][] _phaseSystems = new IGameSystem[PhaseCount][];
     private readonly int[][] _phaseExecutionIndices = new int[PhaseCount][];
     private IGameSystem[] _allOrdered = Array.Empty<IGameSystem>();
     private SystemExecutionPlan? _plan;
 
     public bool IsBuilt => _plan is not null;
+    public int DuplicateAutoStepRegistrations { get; private set; }
     public GameplayProfiler? Profiler { get; set; }
 
     public SystemExecutionPlan Plan =>
@@ -153,7 +157,24 @@ public sealed class SystemScheduler
     public SystemScheduler AddAnimators(AnimatorHost host, int order = 0, bool stepAnimationView = true)
     {
         if (host is null) throw new ArgumentNullException(nameof(host));
-        Add(new AnimatorSystem(host, order, stepAnimationView));
+        int index = _animatorSystemNames.Count + 1;
+        string sysName = index == 1 ? "Atlantis.Animator" : $"Atlantis.Animator#{index}";
+        Add(new AnimatorSystem(host, order, sysName));
+        _animatorSystemNames.Add(sysName);
+        _animatorSystemOrders.Add(order);
+
+        if (_animationStepSystem is not null)
+        {
+            _animationStepSystem.DependOn(sysName, order);
+            if (stepAnimationView) DuplicateAutoStepRegistrations++;
+        }
+        else if (stepAnimationView)
+        {
+            _animationStepSystem = new AnimationViewStepSystem();
+            for (int i = 0; i < _animatorSystemNames.Count; ++i)
+                _animationStepSystem.DependOn(_animatorSystemNames[i], _animatorSystemOrders[i]);
+            Add(_animationStepSystem);
+        }
         return this;
     }
 

@@ -1,0 +1,160 @@
+// GPU-free AnimationHost unit tests for Spec 0271 A0 (R1, R4, R5):
+// ambiguous clip rejection, inactive entity pause/resume sync, independent prevSpeed, and A -> B -> C interrupt snapshot.
+
+#include <atlantis/asset_system/animation_artifact.h>
+#include <atlantis/asset_system/asset_guid.h>
+#include <atlantis/rhi/device.h>
+#include <atlantis/runtime/animation_host.h>
+#include <atlantis/world/ecs/world_components.h>
+#include <atlantis/world/renderable.h>
+#include <atlantis/world/scene_instantiation.h>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <string>
+
+namespace {
+
+namespace as = atlantis::asset_system;
+namespace rt = atlantis::runtime;
+namespace world = atlantis::world;
+namespace ecs = atlantis::world::ecs;
+
+[[nodiscard]] as::EntityGuid makeGuid(std::uint32_t seq) {
+  char text[40];
+  std::snprintf(text, sizeof(text), "271a0000-0000-4000-8000-%012u", seq);
+  const auto parsed = as::parseEntityGuid(text);
+  REQUIRE(parsed.isOk());
+  return parsed.value();
+}
+
+[[nodiscard]] as::AnimationClip makeRigidMoveXClip(std::string name, float duration, float startX, float endX) {
+  return as::AnimationClip{
+      .name = std::move(name),
+      .durationSeconds = duration,
+      .channels = {as::AnimationChannel{
+          .targetKind = as::AnimationTargetKind::SceneNode,
+          .targetNodeName = "Door",
+          .property = as::AnimationProperty::Translation,
+          .interpolation = as::AnimationInterpolation::Linear,
+          .times = {0.0f, duration},
+          .values = {startX, 0.0f, 0.0f, endX, 0.0f, 0.0f},
+      }},
+  };
+}
+
+// Rigid animators never dereference Device; helper builds a single-entity BakedScene for CPU-only testing.
+[[nodiscard]] world::BakedScene makeSingleEntityScene(as::AssetId meshAsset, ecs::EntityId& outId) {
+  world::BakedScene scene;
+  outId = scene.world.createEntity();
+  REQUIRE(scene.world.add<world::Transform>(outId, world::Transform{}).isOk());
+  REQUIRE(scene.world.add<world::WorldMatrix>(outId, world::WorldMatrix{}).isOk());
+  REQUIRE(scene.world.add<world::Renderable>(outId, world::Renderable{meshAsset, std::nullopt}).isOk());
+  return scene;
+}
+
+}  // namespace
+
+TEST_CASE("AnimationHost A0 R1: playAnimation rejects ambiguous duplicate clip names", "[runtime][animation][a0]") {
+  constexpr as::AssetId kMesh = 27101u;
+  const as::EntityGuid guid = makeGuid(1u);
+  ecs::EntityId entity{};
+  world::BakedScene scene = makeSingleEntityScene(kMesh, entity);
+
+  as::AnimationClipSet set;
+  set.clips.push_back(makeRigidMoveXClip("Door", 1.0f, 0.0f, 2.0f));
+  set.clips.push_back(makeRigidMoveXClip("Door", 2.0f, 0.0f, 4.0f));
+  set.clips.push_back(makeRigidMoveXClip("Unique", 1.0f, 0.0f, 5.0f));
+
+  rt::AnimationHost host;
+  host.registerMeshResource(kMesh, std::nullopt, std::nullopt, std::move(set));
+
+  // Rigid meshes never touch Device (skin is nullopt), so a dummy reference is never dereferenced.
+  auto* unusedDevice = reinterpret_cast<atlantis::rhi::Device*>(0x10);
+  CHECK_FALSE(host.playAnimation(scene, *unusedDevice, guid, "Door", true, 1.0f, 0.0f, entity));
+  CHECK_FALSE(host.playAnimation(scene, *unusedDevice, guid, "Missing", true, 1.0f, 0.0f, entity));
+  CHECK(host.playAnimation(scene, *unusedDevice, guid, "Unique", true, 1.0f, 0.0f, entity));
+}
+
+TEST_CASE("AnimationHost A0 R4: inactive entity freezes across 60 ticks and resumes without jump", "[runtime][animation][a0]") {
+  constexpr as::AssetId kMesh = 27102u;
+  const as::EntityGuid guid = makeGuid(2u);
+  ecs::EntityId entity{};
+  world::BakedScene scene = makeSingleEntityScene(kMesh, entity);
+
+  as::AnimationClipSet set;
+  set.clips.push_back(makeRigidMoveXClip("Slide", 10.0f, 0.0f, 10.0f));
+
+  rt::AnimationHost host;
+  host.registerMeshResource(kMesh, std::nullopt, std::nullopt, std::move(set));
+  auto* unusedDevice = reinterpret_cast<atlantis::rhi::Device*>(0x10);
+  REQUIRE(host.playAnimation(scene, *unusedDevice, guid, "Slide", true, 1.0f, 0.0f, entity));
+
+  bool active = true;
+  auto pred = [](ecs::EntityId, const void* ctx) noexcept { return *static_cast<const bool*>(ctx); };
+
+  for (int i = 0; i < 10; ++i) host.stepAnimations(scene, 0.1f, pred, &active);
+  const auto stBefore = host.animationStateForEntity(scene, guid, entity);
+  REQUIRE(stBefore.has_value());
+  CHECK(stBefore->timeSeconds == Catch::Approx(1.0f).margin(1e-4f));
+  CHECK(scene.world.get<world::Transform>(entity).value().localPosition.x == Catch::Approx(1.0f).margin(1e-4f));
+
+  // Freeze for 60 ticks while inactive.
+  active = false;
+  for (int i = 0; i < 60; ++i) host.stepAnimations(scene, 0.1f, pred, &active);
+  const auto stPaused = host.animationStateForEntity(scene, guid, entity);
+  REQUIRE(stPaused.has_value());
+  CHECK(stPaused->timeSeconds == Catch::Approx(1.0f).margin(1e-4f));
+  CHECK(scene.world.get<world::Transform>(entity).value().localPosition.x == Catch::Approx(1.0f).margin(1e-4f));
+
+  // Resume smoothly from exact frozen time.
+  active = true;
+  host.stepAnimations(scene, 0.1f, pred, &active);
+  const auto stResumed = host.animationStateForEntity(scene, guid, entity);
+  REQUIRE(stResumed.has_value());
+  CHECK(stResumed->timeSeconds == Catch::Approx(1.1f).margin(1e-4f));
+  CHECK(scene.world.get<world::Transform>(entity).value().localPosition.x == Catch::Approx(1.1f).margin(1e-4f));
+}
+
+TEST_CASE("AnimationHost A0 R5: blend advances prev clip at prevSpeed and interrupts A->B->C without pop",
+          "[runtime][animation][a0]") {
+  constexpr as::AssetId kMesh = 27103u;
+  const as::EntityGuid guid = makeGuid(3u);
+  ecs::EntityId entity{};
+  world::BakedScene scene = makeSingleEntityScene(kMesh, entity);
+
+  as::AnimationClipSet set;
+  set.clips.push_back(makeRigidMoveXClip("A", 10.0f, 0.0f, 10.0f));     // X(t) = t
+  set.clips.push_back(makeRigidMoveXClip("B", 10.0f, 20.0f, 30.0f));    // X(t) = 20 + t
+  set.clips.push_back(makeRigidMoveXClip("C", 10.0f, -10.0f, 0.0f));    // X(t) = -10 + t
+
+  rt::AnimationHost host;
+  host.registerMeshResource(kMesh, std::nullopt, std::nullopt, std::move(set));
+  auto* unusedDevice = reinterpret_cast<atlantis::rhi::Device*>(0x10);
+
+  // Start A at 0.5x speed, advance 2.0s -> A.time = 1.0s (X = 1.0).
+  REQUIRE(host.playAnimation(scene, *unusedDevice, guid, "A", true, 0.5f, 0.0f, entity));
+  host.stepAnimations(scene, 2.0f);
+  CHECK(scene.world.get<world::Transform>(entity).value().localPosition.x == Catch::Approx(1.0f).margin(1e-4f));
+
+  // Cross-fade A (0.5x) -> B (2.0x) over 1.0s; advance 0.5s (alpha = 0.5).
+  // A advances 0.5 * 0.5 = 0.25s -> 1.25s (X = 1.25); B advances 0.5 * 2.0 = 1.0s (X = 21.0).
+  // Midpoint = 0.5 * (1.25 + 21.0) = 11.125 (old bug using B's 2.0x speed gave A=2.0 -> 11.5).
+  REQUIRE(host.playAnimation(scene, *unusedDevice, guid, "B", true, 2.0f, 1.0f, entity));
+  host.stepAnimations(scene, 0.5f);
+  const float xBeforeInterrupt = scene.world.get<world::Transform>(entity).value().localPosition.x;
+  CHECK(xBeforeInterrupt == Catch::Approx(11.125f).margin(1e-4f));
+
+  // Interrupt mid-blend into C (1.0x) over 1.0s: instant pose at alpha=0 must match 11.125 (no pop to B=21.0).
+  REQUIRE(host.playAnimation(scene, *unusedDevice, guid, "C", true, 1.0f, 1.0f, entity));
+  const float xAtInterrupt = scene.world.get<world::Transform>(entity).value().localPosition.x;
+  CHECK(xAtInterrupt == Catch::Approx(xBeforeInterrupt).margin(1e-4f));
+
+  // Step 0.5s into C blend: lerp(11.125, C(0.5)=-9.5, 0.5) = 0.8125.
+  host.stepAnimations(scene, 0.5f);
+  CHECK(scene.world.get<world::Transform>(entity).value().localPosition.x == Catch::Approx(0.8125f).margin(1e-4f));
+
+  // Step another 0.5s: blend completes cleanly to pure C(1.0) = -9.0.
+  host.stepAnimations(scene, 0.5f);
+  CHECK(scene.world.get<world::Transform>(entity).value().localPosition.x == Catch::Approx(-9.0f).margin(1e-4f));
+}

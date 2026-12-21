@@ -3762,7 +3762,12 @@ bool RuntimeApplication::stopAnimation(const atlantis::asset_system::EntityGuid&
 
 void RuntimeApplication::stepAnimations(float deltaSeconds) {
   if (!scene_) return;
-  animationHost_.stepAnimations(*scene_, deltaSeconds);
+  animationHost_.stepAnimations(
+      *scene_, deltaSeconds,
+      [](world::ecs::EntityId id, const void* ctx) noexcept {
+        return !static_cast<const RuntimeApplication*>(ctx)->isEntityInactive(id);
+      },
+      this);
 }
 
 std::optional<RuntimeAnimationState> RuntimeApplication::animationState(

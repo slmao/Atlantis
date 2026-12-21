@@ -36,11 +36,22 @@ public interface IAnimationView
     AnimationState GetState(EntityGuid entity);
 }
 
-// Pure-managed deterministic animation simulator for ReplayRunner and GPU-free unit tests (Spec 0211 R4).
-public sealed class HeadlessAnimationView : IAnimationView
+// Internal fixed-tick single-step scope implemented by HeadlessAnimationView and LiveAnimationView (Spec 0271 R3).
+internal interface IAnimationTickScopedView
+{
+    void BeginFixedTick(ulong tick);
+    void EndFixedTick();
+}
+
+// Pure-managed deterministic animation simulator for ReplayRunner and GPU-free unit tests (Spec 0211 R4 / Spec 0271).
+public sealed class HeadlessAnimationView : IAnimationView, IAnimationTickScopedView
 {
     private readonly Dictionary<EntityGuid, List<AnimationClipInfo>> _clips = new();
     private readonly Dictionary<EntityGuid, AnimatorEntry> _animators = new();
+    private HeadlessWorldView? _activeWorld;
+    private bool _inFixedTick;
+    private ulong _currentTick;
+    private bool _steppedInCurrentTick;
 
     private sealed class AnimatorEntry
     {
@@ -50,8 +61,30 @@ public sealed class HeadlessAnimationView : IAnimationView
         public float TimeSeconds;
         public float DurationSeconds;
         public float Speed = 1.0f;
+        public bool HasPrevClip;
+        public uint PrevClipIndex;
+        public float PrevTimeSeconds;
+        public float PrevDurationSeconds;
+        public float PrevSpeed = 1.0f;
+        public bool PrevLooping;
         public float BlendRemainingSeconds;
+        public float BlendDurationSeconds;
     }
+
+    public int DuplicateStepCount { get; private set; }
+    public AnimationStepDiagnostic? LastStepDiagnostic { get; private set; }
+    public Action<AnimationStepDiagnostic>? OnStepDiagnostic { get; set; }
+
+    internal void AttachWorld(HeadlessWorldView? world) => _activeWorld = world;
+
+    void IAnimationTickScopedView.BeginFixedTick(ulong tick)
+    {
+        _inFixedTick = true;
+        _currentTick = tick;
+        _steppedInCurrentTick = false;
+    }
+
+    void IAnimationTickScopedView.EndFixedTick() => _inFixedTick = false;
 
     public void RegisterClip(EntityGuid entity, AnimationClipInfo clip)
     {
@@ -83,12 +116,19 @@ public sealed class HeadlessAnimationView : IAnimationView
             throw new KeyNotFoundException($"No animation clips registered for entity {entity}.");
 
         int idx = -1;
+        int matches = 0;
         for (int i = 0; i < list.Count; ++i)
         {
-            if (string.Equals(list[i].Name, clipName, StringComparison.Ordinal)) { idx = i; break; }
+            if (string.Equals(list[i].Name, clipName, StringComparison.Ordinal))
+            {
+                if (idx < 0) idx = i;
+                matches++;
+            }
         }
-        if (idx < 0)
+        if (matches == 0)
             throw new KeyNotFoundException($"Animation clip '{clipName}' not found for entity {entity}.");
+        if (matches > 1)
+            throw new InvalidOperationException($"Ambiguous animation clip name '{clipName}' ({matches} matches) for entity {entity}.");
 
         // Reuse AnimatorEntry in place for zero-allocation steady-state clip transitions (Spec 0232 R1).
         if (!_animators.TryGetValue(entity, out AnimatorEntry? entry))
@@ -96,14 +136,27 @@ public sealed class HeadlessAnimationView : IAnimationView
             entry = new AnimatorEntry();
             _animators[entity] = entry;
         }
-        bool wasPlaying = entry.Playing;
+        if (entry.Playing && blendDurationSeconds > 0.0f)
+        {
+            entry.HasPrevClip = true;
+            entry.PrevClipIndex = entry.ClipIndex;
+            entry.PrevTimeSeconds = entry.TimeSeconds;
+            entry.PrevDurationSeconds = entry.DurationSeconds;
+            entry.PrevSpeed = entry.Speed;
+            entry.PrevLooping = entry.Looping;
+            entry.BlendDurationSeconds = blendDurationSeconds;
+            entry.BlendRemainingSeconds = blendDurationSeconds;
+        }
+        else
+        {
+            ClearBlend(entry);
+        }
         entry.Playing = true;
         entry.Looping = loop;
         entry.ClipIndex = (uint)idx;
         entry.TimeSeconds = 0.0f;
         entry.DurationSeconds = list[idx].DurationSeconds;
         entry.Speed = speed;
-        entry.BlendRemainingSeconds = wasPlaying && blendDurationSeconds > 0.0f ? blendDurationSeconds : 0.0f;
     }
 
     public void PlayBatch(ReadOnlySpan<AnimationPlayCommand> commands)
@@ -147,31 +200,28 @@ public sealed class HeadlessAnimationView : IAnimationView
             }
 
             bool wasPlayingDifferentClip = entry.Playing && entry.ClipIndex != cmd.ClipIndex;
-            float timeSeconds = cmd.StartTimeSeconds;
-            if (clip.DurationSeconds > 0.0f)
+            if (wasPlayingDifferentClip && cmd.BlendDurationSeconds > 0.0f)
             {
-                if (cmd.Loop)
-                {
-                    float wrapped = timeSeconds % clip.DurationSeconds;
-                    timeSeconds = wrapped < 0.0f ? wrapped + clip.DurationSeconds : wrapped;
-                }
-                else if (timeSeconds > clip.DurationSeconds)
-                {
-                    timeSeconds = clip.DurationSeconds;
-                }
+                entry.HasPrevClip = true;
+                entry.PrevClipIndex = entry.ClipIndex;
+                entry.PrevTimeSeconds = entry.TimeSeconds;
+                entry.PrevDurationSeconds = entry.DurationSeconds;
+                entry.PrevSpeed = entry.Speed;
+                entry.PrevLooping = entry.Looping;
+                entry.BlendDurationSeconds = cmd.BlendDurationSeconds;
+                entry.BlendRemainingSeconds = cmd.BlendDurationSeconds;
             }
             else
             {
-                timeSeconds = 0.0f;
+                ClearBlend(entry);
             }
 
             entry.Playing = true;
             entry.Looping = cmd.Loop;
             entry.ClipIndex = cmd.ClipIndex;
-            entry.TimeSeconds = timeSeconds;
+            entry.TimeSeconds = WrapTime(cmd.StartTimeSeconds, clip.DurationSeconds, cmd.Loop);
             entry.DurationSeconds = clip.DurationSeconds;
             entry.Speed = cmd.Speed;
-            entry.BlendRemainingSeconds = wasPlayingDifferentClip && cmd.BlendDurationSeconds > 0.0f ? cmd.BlendDurationSeconds : 0.0f;
         }
     }
 
@@ -180,7 +230,7 @@ public sealed class HeadlessAnimationView : IAnimationView
         if (_animators.TryGetValue(entity, out AnimatorEntry? entry))
         {
             entry.Playing = false;
-            entry.BlendRemainingSeconds = 0.0f;
+            ClearBlend(entry);
         }
     }
 
@@ -188,21 +238,50 @@ public sealed class HeadlessAnimationView : IAnimationView
     {
         if (!float.IsFinite(deltaSeconds) || deltaSeconds < 0.0f)
             throw new ArgumentOutOfRangeException(nameof(deltaSeconds));
-        foreach (AnimatorEntry entry in _animators.Values)
+        if (_inFixedTick)
         {
+            if (_steppedInCurrentTick)
+            {
+                DuplicateStepCount++;
+                var diag = new AnimationStepDiagnostic(
+                    AnimationStepDiagnosticKind.DuplicateStepInTick,
+                    _currentTick,
+                    DuplicateStepCount,
+                    deltaSeconds,
+                    $"Duplicate IAnimationView.Step({deltaSeconds}) suppressed on tick {_currentTick}.");
+                LastStepDiagnostic = diag;
+                OnStepDiagnostic?.Invoke(diag);
+                return;
+            }
+            _steppedInCurrentTick = true;
+        }
+
+        foreach (KeyValuePair<EntityGuid, AnimatorEntry> kv in _animators)
+        {
+            AnimatorEntry entry = kv.Value;
             if (!entry.Playing) continue;
+            if (_activeWorld is not null && _activeWorld.IsExplicitlyInactive(kv.Key)) continue;
+
             entry.TimeSeconds += deltaSeconds * entry.Speed;
-            if (entry.BlendRemainingSeconds > 0.0f)
-                entry.BlendRemainingSeconds = MathF.Max(0.0f, entry.BlendRemainingSeconds - deltaSeconds);
             if (entry.Looping && entry.DurationSeconds > 0.0f)
             {
-                float wrapped = entry.TimeSeconds % entry.DurationSeconds;
-                entry.TimeSeconds = wrapped < 0.0f ? wrapped + entry.DurationSeconds : wrapped;
+                entry.TimeSeconds = WrapTime(entry.TimeSeconds, entry.DurationSeconds, looping: true);
             }
             else if (!entry.Looping && entry.TimeSeconds >= entry.DurationSeconds)
             {
                 entry.TimeSeconds = entry.DurationSeconds;
                 entry.Playing = false;
+                ClearBlend(entry);
+            }
+
+            if (entry.HasPrevClip)
+            {
+                entry.PrevTimeSeconds = WrapTime(
+                    entry.PrevTimeSeconds + deltaSeconds * entry.PrevSpeed,
+                    entry.PrevDurationSeconds,
+                    entry.PrevLooping);
+                entry.BlendRemainingSeconds = MathF.Max(0.0f, entry.BlendRemainingSeconds - deltaSeconds);
+                if (entry.BlendRemainingSeconds <= 0.0f) ClearBlend(entry);
             }
         }
     }
@@ -212,5 +291,37 @@ public sealed class HeadlessAnimationView : IAnimationView
         if (!_animators.TryGetValue(entity, out AnimatorEntry? entry))
             return new AnimationState(false, false, 0u, 0.0f, 0.0f, 1.0f);
         return new AnimationState(entry.Playing, entry.Looping, entry.ClipIndex, entry.TimeSeconds, entry.DurationSeconds, entry.Speed);
+    }
+
+    internal bool TryGetBlendSource(EntityGuid entity, out uint prevClipIndex, out float prevTimeSeconds, out float prevSpeed, out float blendRemainingSeconds)
+    {
+        if (_animators.TryGetValue(entity, out AnimatorEntry? entry) && entry.HasPrevClip)
+        {
+            prevClipIndex = entry.PrevClipIndex;
+            prevTimeSeconds = entry.PrevTimeSeconds;
+            prevSpeed = entry.PrevSpeed;
+            blendRemainingSeconds = entry.BlendRemainingSeconds;
+            return true;
+        }
+        prevClipIndex = 0u;
+        prevTimeSeconds = 0.0f;
+        prevSpeed = 0.0f;
+        blendRemainingSeconds = 0.0f;
+        return false;
+    }
+
+    private static void ClearBlend(AnimatorEntry entry)
+    {
+        entry.HasPrevClip = false;
+        entry.BlendRemainingSeconds = 0.0f;
+        entry.BlendDurationSeconds = 0.0f;
+    }
+
+    private static float WrapTime(float timeSeconds, float durationSeconds, bool looping)
+    {
+        if (!float.IsFinite(timeSeconds) || !float.IsFinite(durationSeconds) || durationSeconds <= 0.0f) return 0.0f;
+        if (!looping) return Math.Clamp(timeSeconds, 0.0f, durationSeconds);
+        float wrapped = timeSeconds % durationSeconds;
+        return wrapped < 0.0f ? wrapped + durationSeconds : wrapped;
     }
 }

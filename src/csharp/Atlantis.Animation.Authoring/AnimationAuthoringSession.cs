@@ -1,0 +1,1101 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace Atlantis.Animation.Authoring;
+
+public sealed class AnimPreviewRequest
+{
+    public string DocumentId { get; init; } = string.Empty;
+    public ulong ExpectedRevision { get; init; }
+    public string RequestId { get; init; } = string.Empty;
+    public AnimActorKind Actor { get; init; } = AnimActorKind.Human;
+    public AnimScope? Scope { get; init; }
+    public IReadOnlyList<AnimOperation> Operations { get; init; } = Array.Empty<AnimOperation>();
+}
+
+public sealed class AnimCommitRequest
+{
+    public string DocumentId { get; init; } = string.Empty;
+    public ulong ExpectedRevision { get; init; }
+    public string RequestId { get; init; } = string.Empty;
+    public AnimActorKind Actor { get; init; } = AnimActorKind.Human;
+    public string Summary { get; init; } = string.Empty;
+    public AnimScope? Scope { get; init; }
+    public IReadOnlyList<AnimOperation> Operations { get; init; } = Array.Empty<AnimOperation>();
+}
+
+public sealed class AnimUndoRequest
+{
+    public string DocumentId { get; init; } = string.Empty;
+    public ulong ExpectedRevision { get; init; }
+    public string RequestId { get; init; } = string.Empty;
+    public AnimActorKind Actor { get; init; } = AnimActorKind.Human;
+    public ulong? TargetRevision { get; init; }
+    public AnimActorKind? ActorFilter { get; init; }
+}
+
+public sealed class AnimPreviewResult
+{
+    public bool Ok { get; init; }
+    public ulong CurrentRevision { get; init; }
+    public string CandidateSemanticHash { get; init; } = string.Empty;
+    public IReadOnlyList<AnimDiffEntry> Diffs { get; init; } = Array.Empty<AnimDiffEntry>();
+    public IReadOnlyList<AnimDiagnostic> Diagnostics { get; init; } = Array.Empty<AnimDiagnostic>();
+    public IReadOnlyList<AnimTargetPath> ChangedSinceExpected { get; init; } = Array.Empty<AnimTargetPath>();
+}
+
+public sealed class AnimCommitResult
+{
+    public bool Ok { get; init; }
+    public bool Replayed { get; init; }
+    public ulong Revision { get; init; }
+    public string RequestId { get; init; } = string.Empty;
+    public AnimActorKind Actor { get; init; }
+    public string SemanticHash { get; init; } = string.Empty;
+    public IReadOnlyList<AnimDiffEntry> Diffs { get; init; } = Array.Empty<AnimDiffEntry>();
+    public IReadOnlyList<AnimDiagnostic> Diagnostics { get; init; } = Array.Empty<AnimDiagnostic>();
+    public IReadOnlyList<AnimTargetPath> ChangedSinceExpected { get; init; } = Array.Empty<AnimTargetPath>();
+}
+
+public sealed class AnimSaveResult
+{
+    public bool Ok { get; init; }
+    public string Path { get; init; } = string.Empty;
+    public ulong SavedRevision { get; init; }
+    public string FileDigest { get; init; } = string.Empty;
+    public IReadOnlyList<AnimDiagnostic> Diagnostics { get; init; } = Array.Empty<AnimDiagnostic>();
+}
+
+// Single-writer animation co-authoring session shared by Editor, CLI, and MCP (Spec 0271 R7, ADR 0308).
+public sealed class AnimationAuthoringSession
+{
+    private sealed class DocumentEntry
+    {
+        public AnimationControllerDocument Document;
+        public string? FilePath;
+        public string? LastSavedDigest;
+        public readonly AnimationUndoHistory History = new();
+        public readonly Dictionary<string, (string PayloadHash, AnimCommitResult Receipt)> Receipts = new(StringComparer.Ordinal);
+
+        public DocumentEntry(AnimationControllerDocument document, string? filePath, string? lastSavedDigest)
+        {
+            Document = document;
+            FilePath = filePath;
+            LastSavedDigest = lastSavedDigest;
+        }
+    }
+
+    private sealed class ApplyOutcome
+    {
+        public AnimationControllerDocument? Candidate;
+        public List<AnimDiffEntry> Diffs = new();
+        public List<AnimDiagnostic> Diagnostics = new();
+        public List<AnimOperation> InverseOps = new();
+        public HashSet<AnimTargetPath> TouchedPaths = new();
+        public HashSet<string> CreatedIds = new(StringComparer.Ordinal);
+        public HashSet<string> DeletedIds = new(StringComparer.Ordinal);
+        public HashSet<string> ReferencedIds = new(StringComparer.Ordinal);
+    }
+
+    private readonly Dictionary<string, DocumentEntry> _documents = new(StringComparer.Ordinal);
+
+    public AnimSessionPolicy Policy { get; set; } = new();
+
+    public void Open(AnimationControllerDocument document, string? filePath = null)
+    {
+        if (document is null) throw new ArgumentNullException(nameof(document));
+        if (string.IsNullOrWhiteSpace(document.DocumentId))
+            throw new ArgumentException("DocumentId is required.", nameof(document));
+        string? digest = (filePath is not null && File.Exists(filePath)) ? ComputeFileDigest(filePath) : null;
+        _documents[document.DocumentId] = new DocumentEntry(document.Clone(), filePath, digest);
+    }
+
+    public AnimationControllerDocument OpenFile(string filePath)
+    {
+        string text = File.ReadAllText(filePath, Encoding.UTF8);
+        AnimationControllerDocument doc = AnimationControllerDocument.Deserialize(text);
+        if (string.IsNullOrWhiteSpace(doc.DocumentId))
+            doc.DocumentId = Path.GetFileName(filePath);
+        _documents[doc.DocumentId] = new DocumentEntry(doc, filePath, ComputeStringDigest(text));
+        return doc.Clone();
+    }
+
+    public AnimationControllerDocument? Read(string documentId) =>
+        _documents.TryGetValue(documentId, out DocumentEntry? entry) ? entry.Document.Clone() : null;
+
+    public IReadOnlyList<AnimTransactionRecord> GetHistory(string documentId) =>
+        _documents.TryGetValue(documentId, out DocumentEntry? entry) ? entry.History.Records : Array.Empty<AnimTransactionRecord>();
+
+    public IReadOnlyList<AnimDiagnostic> Validate(string documentId)
+    {
+        if (!_documents.TryGetValue(documentId, out DocumentEntry? entry))
+            return new[] { new AnimDiagnostic(AnimErrorCode.DocumentNotFound, documentId, Message: $"Document '{documentId}' is not open.") };
+        return AnimationControllerDocument.Validate(entry.Document);
+    }
+
+    public AnimPreviewResult PreviewDiff(AnimPreviewRequest request)
+    {
+        if (!_documents.TryGetValue(request.DocumentId, out DocumentEntry? entry))
+        {
+            return new AnimPreviewResult
+            {
+                Ok = false,
+                Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.DocumentNotFound, request.DocumentId, Message: $"Document '{request.DocumentId}' is not open.") },
+            };
+        }
+
+        if (request.ExpectedRevision != entry.Document.Revision)
+        {
+            List<AnimTargetPath> changed = entry.History.GetChangedPathsSince(request.ExpectedRevision);
+            return new AnimPreviewResult
+            {
+                Ok = false,
+                CurrentRevision = entry.Document.Revision,
+                ChangedSinceExpected = changed,
+                Diagnostics = new[]
+                {
+                    new AnimDiagnostic(AnimErrorCode.StaleRevision, request.DocumentId, "revision",
+                        Expected: request.ExpectedRevision.ToString(CultureInfo.InvariantCulture),
+                        Actual: entry.Document.Revision.ToString(CultureInfo.InvariantCulture),
+                        Suggestion: "Re-read document and replay preview on current revision.",
+                        Message: $"Expected revision {request.ExpectedRevision}, current is {entry.Document.Revision}."),
+                },
+            };
+        }
+
+        AnimScope effectiveScope = request.Actor == AnimActorKind.Ai
+            ? AnimScope.Intersect(Policy.AllowedScope, request.Scope)
+            : (request.Scope ?? AnimScope.Unrestricted);
+
+        ApplyOutcome outcome = ApplyOperationsToClone(entry.Document, request.Operations, request.Actor, effectiveScope);
+        return new AnimPreviewResult
+        {
+            Ok = outcome.Diagnostics.Count == 0,
+            CurrentRevision = entry.Document.Revision,
+            CandidateSemanticHash = outcome.Candidate?.ComputeSemanticHash() ?? string.Empty,
+            Diffs = outcome.Diffs,
+            Diagnostics = outcome.Diagnostics,
+        };
+    }
+
+    public AnimCommitResult Commit(AnimCommitRequest request)
+    {
+        if (!_documents.TryGetValue(request.DocumentId, out DocumentEntry? entry))
+        {
+            return new AnimCommitResult
+            {
+                Ok = false, RequestId = request.RequestId, Actor = request.Actor,
+                Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.DocumentNotFound, request.DocumentId, Message: $"Document '{request.DocumentId}' is not open.") },
+            };
+        }
+
+        if (string.IsNullOrWhiteSpace(request.RequestId))
+        {
+            return new AnimCommitResult
+            {
+                Ok = false, Revision = entry.Document.Revision, Actor = request.Actor,
+                Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.ValidationFailed, request.DocumentId, "requestId", Message: "requestId is required for commit.") },
+            };
+        }
+
+        string payloadHash = ComputeCommitPayloadHash(request);
+        if (entry.Receipts.TryGetValue(request.RequestId, out var existing))
+        {
+            if (string.Equals(existing.PayloadHash, payloadHash, StringComparison.Ordinal))
+            {
+                return new AnimCommitResult
+                {
+                    Ok = existing.Receipt.Ok,
+                    Replayed = true,
+                    Revision = existing.Receipt.Revision,
+                    RequestId = existing.Receipt.RequestId,
+                    Actor = existing.Receipt.Actor,
+                    SemanticHash = existing.Receipt.SemanticHash,
+                    Diffs = existing.Receipt.Diffs,
+                    Diagnostics = existing.Receipt.Diagnostics,
+                };
+            }
+            return new AnimCommitResult
+            {
+                Ok = false, Revision = entry.Document.Revision, RequestId = request.RequestId, Actor = request.Actor,
+                Diagnostics = new[]
+                {
+                    new AnimDiagnostic(AnimErrorCode.RequestIdConflict, request.DocumentId, "requestId",
+                        Actual: request.RequestId, Suggestion: "Use a new requestId for modified operations.",
+                        Message: $"requestId '{request.RequestId}' was already used with different operations."),
+                },
+            };
+        }
+
+        if (request.Actor == AnimActorKind.Ai && Policy.Mode != AnimPolicyMode.ScopedAutoApply)
+        {
+            return new AnimCommitResult
+            {
+                Ok = false, Revision = entry.Document.Revision, RequestId = request.RequestId, Actor = request.Actor,
+                Diagnostics = new[]
+                {
+                    new AnimDiagnostic(AnimErrorCode.ScopeDenied, request.DocumentId, "policy",
+                        Expected: nameof(AnimPolicyMode.ScopedAutoApply), Actual: Policy.Mode.ToString(),
+                        Suggestion: "Use preview_diff in ReadOnly/ProposeOnly mode or grant ScopedAutoApply.",
+                        Message: $"AI commit denied under policy mode {Policy.Mode}."),
+                },
+            };
+        }
+
+        if (request.ExpectedRevision != entry.Document.Revision)
+        {
+            List<AnimTargetPath> changed = entry.History.GetChangedPathsSince(request.ExpectedRevision);
+            return new AnimCommitResult
+            {
+                Ok = false, Revision = entry.Document.Revision, RequestId = request.RequestId, Actor = request.Actor,
+                ChangedSinceExpected = changed,
+                Diagnostics = new[]
+                {
+                    new AnimDiagnostic(AnimErrorCode.StaleRevision, request.DocumentId, "revision",
+                        Expected: request.ExpectedRevision.ToString(CultureInfo.InvariantCulture),
+                        Actual: entry.Document.Revision.ToString(CultureInfo.InvariantCulture),
+                        Suggestion: "Re-read current document revision before committing.",
+                        Message: $"Expected revision {request.ExpectedRevision}, current is {entry.Document.Revision}."),
+                },
+            };
+        }
+
+        AnimScope effectiveScope = request.Actor == AnimActorKind.Ai
+            ? AnimScope.Intersect(Policy.AllowedScope, request.Scope)
+            : (request.Scope ?? AnimScope.Unrestricted);
+
+        ApplyOutcome outcome = ApplyOperationsToClone(entry.Document, request.Operations, request.Actor, effectiveScope);
+        if (outcome.Diagnostics.Count > 0 || outcome.Candidate is null)
+        {
+            return new AnimCommitResult
+            {
+                Ok = false, Revision = entry.Document.Revision, RequestId = request.RequestId, Actor = request.Actor,
+                Diagnostics = outcome.Diagnostics,
+            };
+        }
+
+        outcome.Candidate.Revision = entry.Document.Revision + 1UL;
+        entry.Document = outcome.Candidate;
+
+        outcome.InverseOps.Reverse();
+        var record = new AnimTransactionRecord
+        {
+            Revision = entry.Document.Revision,
+            RequestId = request.RequestId,
+            Actor = request.Actor,
+            Summary = request.Summary,
+            ForwardOps = request.Operations.ToArray(),
+            InverseOps = outcome.InverseOps.ToArray(),
+            TouchedPaths = outcome.TouchedPaths,
+            CreatedIds = outcome.CreatedIds,
+            DeletedIds = outcome.DeletedIds,
+            ReferencedIds = outcome.ReferencedIds,
+        };
+        entry.History.Append(record);
+
+        var receipt = new AnimCommitResult
+        {
+            Ok = true,
+            Replayed = false,
+            Revision = entry.Document.Revision,
+            RequestId = request.RequestId,
+            Actor = request.Actor,
+            SemanticHash = entry.Document.ComputeSemanticHash(),
+            Diffs = outcome.Diffs,
+        };
+        entry.Receipts[request.RequestId] = (payloadHash, receipt);
+        return receipt;
+    }
+
+    public AnimCommitResult Undo(AnimUndoRequest request)
+    {
+        if (!_documents.TryGetValue(request.DocumentId, out DocumentEntry? entry))
+        {
+            return new AnimCommitResult
+            {
+                Ok = false, RequestId = request.RequestId, Actor = request.Actor,
+                Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.DocumentNotFound, request.DocumentId, Message: $"Document '{request.DocumentId}' is not open.") },
+            };
+        }
+
+        string payloadHash = ComputeStringDigest($"undo:{request.DocumentId}:{request.ExpectedRevision}:{request.TargetRevision}:{request.ActorFilter}");
+        if (!string.IsNullOrWhiteSpace(request.RequestId) && entry.Receipts.TryGetValue(request.RequestId, out var existing))
+        {
+            if (string.Equals(existing.PayloadHash, payloadHash, StringComparison.Ordinal))
+            {
+                return new AnimCommitResult
+                {
+                    Ok = existing.Receipt.Ok, Replayed = true, Revision = existing.Receipt.Revision,
+                    RequestId = existing.Receipt.RequestId, Actor = existing.Receipt.Actor,
+                    SemanticHash = existing.Receipt.SemanticHash, Diffs = existing.Receipt.Diffs,
+                };
+            }
+            return new AnimCommitResult
+            {
+                Ok = false, Revision = entry.Document.Revision, RequestId = request.RequestId, Actor = request.Actor,
+                Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.RequestIdConflict, request.DocumentId, "requestId", Message: $"requestId '{request.RequestId}' conflicts with prior request.") },
+            };
+        }
+
+        if (request.ExpectedRevision != entry.Document.Revision)
+        {
+            return new AnimCommitResult
+            {
+                Ok = false, Revision = entry.Document.Revision, RequestId = request.RequestId, Actor = request.Actor,
+                ChangedSinceExpected = entry.History.GetChangedPathsSince(request.ExpectedRevision),
+                Diagnostics = new[]
+                {
+                    new AnimDiagnostic(AnimErrorCode.StaleRevision, request.DocumentId, "revision",
+                        Expected: request.ExpectedRevision.ToString(CultureInfo.InvariantCulture),
+                        Actual: entry.Document.Revision.ToString(CultureInfo.InvariantCulture),
+                        Message: $"Expected revision {request.ExpectedRevision}, current is {entry.Document.Revision}."),
+                },
+            };
+        }
+
+        AnimTransactionRecord? target = request.TargetRevision.HasValue
+            ? entry.History.FindByRevision(request.TargetRevision.Value)
+            : entry.History.FindLatestUndoable(request.ActorFilter);
+        if (target is null || target.IsUndone || target.UndoOfRevision.HasValue)
+        {
+            return new AnimCommitResult
+            {
+                Ok = false, Revision = entry.Document.Revision, RequestId = request.RequestId, Actor = request.Actor,
+                Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.NothingToUndo, request.DocumentId, Message: "No undoable transaction matches request.") },
+            };
+        }
+
+        if (entry.History.TryFindUndoConflict(target, out AnimTransactionRecord? conflictTx, out AnimTargetPath conflictPath, out bool isDep))
+        {
+            AnimErrorCode code = isDep ? AnimErrorCode.UndoDependencyBlocked : AnimErrorCode.UndoConflict;
+            return new AnimCommitResult
+            {
+                Ok = false, Revision = entry.Document.Revision, RequestId = request.RequestId, Actor = request.Actor,
+                Diagnostics = new[]
+                {
+                    new AnimDiagnostic(code, conflictPath.ObjectId, conflictPath.Field,
+                        Actual: $"rev {conflictTx!.Revision} ({conflictTx.Actor})",
+                        Suggestion: isDep
+                            ? $"Remove or undo dependent changes in rev {conflictTx.Revision} first."
+                            : $"Undo or reconcile conflicting edit in rev {conflictTx.Revision} first.",
+                        Message: $"Cannot selectively undo rev {target.Revision}: later rev {conflictTx.Revision} depends on or modified '{conflictPath.ObjectId}.{conflictPath.Field}'."),
+                },
+            };
+        }
+
+        // Also check structural dependencies in the live document (e.g., human added a transition to an AI-created state).
+        List<string> liveDeps = FindLiveDependents(entry.Document, target.CreatedIds);
+        if (liveDeps.Count > 0)
+        {
+            return new AnimCommitResult
+            {
+                Ok = false, Revision = entry.Document.Revision, RequestId = request.RequestId, Actor = request.Actor,
+                Diagnostics = new[]
+                {
+                    new AnimDiagnostic(AnimErrorCode.UndoDependencyBlocked, liveDeps[0], "dependencies",
+                        Actual: string.Join(",", liveDeps),
+                        Suggestion: "Remove dependent transitions/defaultState references before undoing.",
+                        Message: $"Cannot undo rev {target.Revision}: objects [{string.Join(", ", liveDeps)}] depend on created targets."),
+                },
+            };
+        }
+
+        ApplyOutcome outcome = ApplyOperationsToClone(entry.Document, target.InverseOps, AnimActorKind.Human, AnimScope.Unrestricted);
+        if (outcome.Diagnostics.Count > 0 || outcome.Candidate is null)
+        {
+            return new AnimCommitResult
+            {
+                Ok = false, Revision = entry.Document.Revision, RequestId = request.RequestId, Actor = request.Actor,
+                Diagnostics = outcome.Diagnostics,
+            };
+        }
+
+        target.IsUndone = true;
+        outcome.Candidate.Revision = entry.Document.Revision + 1UL;
+        entry.Document = outcome.Candidate;
+        entry.History.Append(new AnimTransactionRecord
+        {
+            Revision = entry.Document.Revision,
+            RequestId = request.RequestId,
+            Actor = request.Actor,
+            Summary = $"Undo rev {target.Revision}",
+            ForwardOps = target.InverseOps,
+            InverseOps = target.ForwardOps,
+            TouchedPaths = outcome.TouchedPaths,
+            UndoOfRevision = target.Revision,
+        });
+
+        var receipt = new AnimCommitResult
+        {
+            Ok = true, Revision = entry.Document.Revision, RequestId = request.RequestId,
+            Actor = request.Actor, SemanticHash = entry.Document.ComputeSemanticHash(), Diffs = outcome.Diffs,
+        };
+        if (!string.IsNullOrWhiteSpace(request.RequestId)) entry.Receipts[request.RequestId] = (payloadHash, receipt);
+        return receipt;
+    }
+
+    public AnimCommitResult Redo(AnimUndoRequest request)
+    {
+        if (!_documents.TryGetValue(request.DocumentId, out DocumentEntry? entry))
+        {
+            return new AnimCommitResult
+            {
+                Ok = false, RequestId = request.RequestId, Actor = request.Actor,
+                Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.DocumentNotFound, request.DocumentId, Message: $"Document '{request.DocumentId}' is not open.") },
+            };
+        }
+
+        if (request.ExpectedRevision != entry.Document.Revision)
+        {
+            return new AnimCommitResult
+            {
+                Ok = false, Revision = entry.Document.Revision, RequestId = request.RequestId, Actor = request.Actor,
+                ChangedSinceExpected = entry.History.GetChangedPathsSince(request.ExpectedRevision),
+                Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.StaleRevision, request.DocumentId, "revision", Message: $"Expected revision {request.ExpectedRevision}, current is {entry.Document.Revision}.") },
+            };
+        }
+
+        AnimTransactionRecord? target = request.TargetRevision.HasValue
+            ? entry.History.FindByRevision(request.TargetRevision.Value)
+            : entry.History.FindLatestRedoable(request.ActorFilter);
+        if (target is null || !target.IsUndone || target.UndoOfRevision.HasValue)
+        {
+            return new AnimCommitResult
+            {
+                Ok = false, Revision = entry.Document.Revision, RequestId = request.RequestId, Actor = request.Actor,
+                Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.NothingToRedo, request.DocumentId, Message: "No redoable transaction matches request.") },
+            };
+        }
+
+        if (entry.History.TryFindRedoConflict(target, out AnimTransactionRecord? conflictTx, out AnimTargetPath conflictPath))
+        {
+            return new AnimCommitResult
+            {
+                Ok = false, Revision = entry.Document.Revision, RequestId = request.RequestId, Actor = request.Actor,
+                Diagnostics = new[]
+                {
+                    new AnimDiagnostic(AnimErrorCode.UndoConflict, conflictPath.ObjectId, conflictPath.Field,
+                        Actual: $"rev {conflictTx!.Revision}",
+                        Message: $"Cannot redo rev {target.Revision}: later rev {conflictTx.Revision} modified '{conflictPath.ObjectId}.{conflictPath.Field}'."),
+                },
+            };
+        }
+
+        ApplyOutcome outcome = ApplyOperationsToClone(entry.Document, target.ForwardOps, AnimActorKind.Human, AnimScope.Unrestricted);
+        if (outcome.Diagnostics.Count > 0 || outcome.Candidate is null)
+        {
+            return new AnimCommitResult
+            {
+                Ok = false, Revision = entry.Document.Revision, RequestId = request.RequestId, Actor = request.Actor,
+                Diagnostics = outcome.Diagnostics,
+            };
+        }
+
+        target.IsUndone = false;
+        outcome.Candidate.Revision = entry.Document.Revision + 1UL;
+        entry.Document = outcome.Candidate;
+        entry.History.Append(new AnimTransactionRecord
+        {
+            Revision = entry.Document.Revision,
+            RequestId = request.RequestId,
+            Actor = request.Actor,
+            Summary = $"Redo rev {target.Revision}",
+            ForwardOps = target.ForwardOps,
+            InverseOps = target.InverseOps,
+            TouchedPaths = outcome.TouchedPaths,
+        });
+
+        return new AnimCommitResult
+        {
+            Ok = true, Revision = entry.Document.Revision, RequestId = request.RequestId,
+            Actor = request.Actor, SemanticHash = entry.Document.ComputeSemanticHash(), Diffs = outcome.Diffs,
+        };
+    }
+
+    public AnimSaveResult Save(string documentId, string? path = null, bool forceOverwrite = false)
+    {
+        if (!_documents.TryGetValue(documentId, out DocumentEntry? entry))
+        {
+            return new AnimSaveResult
+            {
+                Ok = false,
+                Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.DocumentNotFound, documentId, Message: $"Document '{documentId}' is not open.") },
+            };
+        }
+
+        string? targetPath = string.IsNullOrWhiteSpace(path) ? entry.FilePath : path;
+        if (string.IsNullOrWhiteSpace(targetPath))
+        {
+            return new AnimSaveResult
+            {
+                Ok = false,
+                Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.IoError, documentId, "path", Message: "Save path is required.") },
+            };
+        }
+
+        List<AnimDiagnostic> validation = AnimationControllerDocument.Validate(entry.Document);
+        if (validation.Count > 0)
+            return new AnimSaveResult { Ok = false, Path = targetPath, Diagnostics = validation };
+
+        if (!forceOverwrite && File.Exists(targetPath) && entry.LastSavedDigest is not null)
+        {
+            string diskDigest = ComputeFileDigest(targetPath);
+            if (!string.Equals(diskDigest, entry.LastSavedDigest, StringComparison.Ordinal))
+            {
+                return new AnimSaveResult
+                {
+                    Ok = false,
+                    Path = targetPath,
+                    Diagnostics = new[]
+                    {
+                        new AnimDiagnostic(AnimErrorCode.DiskModifiedExternally, documentId, "file",
+                            Expected: entry.LastSavedDigest, Actual: diskDigest,
+                            Suggestion: "Reload from disk or pass forceOverwrite=true after reviewing differences.",
+                            Message: $"File '{targetPath}' was modified externally since last open/save."),
+                    },
+                };
+            }
+        }
+
+        string serialized = entry.Document.Serialize();
+        string? dir = Path.GetDirectoryName(Path.GetFullPath(targetPath));
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        string tmp = targetPath + ".tmp." + Guid.NewGuid().ToString("N");
+        File.WriteAllText(tmp, serialized, new UTF8Encoding(false));
+        File.Move(tmp, targetPath, overwrite: true);
+
+        string savedDigest = ComputeStringDigest(serialized);
+        entry.FilePath = targetPath;
+        entry.LastSavedDigest = savedDigest;
+        return new AnimSaveResult { Ok = true, Path = targetPath, SavedRevision = entry.Document.Revision, FileDigest = savedDigest };
+    }
+
+    private static ApplyOutcome ApplyOperationsToClone(
+        AnimationControllerDocument source, IReadOnlyList<AnimOperation> ops, AnimActorKind actor, AnimScope scope)
+    {
+        var outcome = new ApplyOutcome();
+        if (ops.Count == 0)
+        {
+            outcome.Candidate = source.Clone();
+            return outcome;
+        }
+
+        AnimationControllerDocument clone = source.Clone();
+        foreach (AnimOperation op in ops)
+        {
+            if (!ApplyOne(clone, op, actor, scope, outcome))
+                return outcome;
+        }
+
+        List<AnimDiagnostic> validation = AnimationControllerDocument.Validate(clone);
+        if (validation.Count > 0)
+        {
+            outcome.Diagnostics.AddRange(validation);
+            return outcome;
+        }
+
+        outcome.Candidate = clone;
+        return outcome;
+    }
+
+    private static bool ApplyOne(
+        AnimationControllerDocument doc, AnimOperation op, AnimActorKind actor, AnimScope scope, ApplyOutcome o)
+    {
+        switch (op.Kind)
+        {
+            case AnimOperationKind.AddParameter:
+            {
+                if (op.Parameter is null || string.IsNullOrWhiteSpace(op.Parameter.Id))
+                    return Fail(o, AnimErrorCode.ValidationFailed, op.TargetId, "parameter", "Parameter definition is required.");
+                if (!CheckScope(scope, "parameter", op.Parameter.Id, "add", o)) return false;
+                if (doc.Parameters.Any(p => string.Equals(p.Id, op.Parameter.Id, StringComparison.Ordinal)))
+                    return Fail(o, AnimErrorCode.DuplicateId, op.Parameter.Id, "id", $"Parameter '{op.Parameter.Id}' already exists.");
+                doc.Parameters.Add(op.Parameter.Clone());
+                o.Diffs.Add(new AnimDiffEntry(op.Parameter.Id, "parameter", "add", null, op.Parameter.Name));
+                o.TouchedPaths.Add(new AnimTargetPath(op.Parameter.Id, "parameter", "add"));
+                o.CreatedIds.Add(op.Parameter.Id);
+                o.InverseOps.Add(AnimOperation.RemoveParameter(op.Parameter.Id));
+                return true;
+            }
+            case AnimOperationKind.RemoveParameter:
+            {
+                if (!CheckScope(scope, "parameter", op.TargetId, "remove", o)) return false;
+                int idx = doc.Parameters.FindIndex(p => string.Equals(p.Id, op.TargetId, StringComparison.Ordinal));
+                if (idx < 0) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, "parameter", $"Parameter '{op.TargetId}' not found.");
+                AnimParameterDoc removed = doc.Parameters[idx];
+                doc.Parameters.RemoveAt(idx);
+                o.Diffs.Add(new AnimDiffEntry(removed.Id, "parameter", "remove", removed.Name, null));
+                o.TouchedPaths.Add(new AnimTargetPath(removed.Id, "parameter", "remove"));
+                o.DeletedIds.Add(removed.Id);
+                o.InverseOps.Add(AnimOperation.AddParameter(removed));
+                return true;
+            }
+            case AnimOperationKind.SetParameterField:
+            {
+                if (!CheckScope(scope, "parameter", op.TargetId, op.Field, o)) return false;
+                AnimParameterDoc? p = doc.Parameters.Find(x => string.Equals(x.Id, op.TargetId, StringComparison.Ordinal));
+                if (p is null) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, op.Field, $"Parameter '{op.TargetId}' not found.");
+                return SetParameterFieldCore(p, op, o);
+            }
+            case AnimOperationKind.AddState:
+            {
+                if (op.State is null || string.IsNullOrWhiteSpace(op.State.Id))
+                    return Fail(o, AnimErrorCode.ValidationFailed, op.TargetId, "state", "State definition is required.");
+                if (!CheckScope(scope, "state", op.State.Id, "add", o)) return false;
+                if (doc.States.Any(s => string.Equals(s.Id, op.State.Id, StringComparison.Ordinal)))
+                    return Fail(o, AnimErrorCode.DuplicateId, op.State.Id, "id", $"State '{op.State.Id}' already exists.");
+                doc.States.Add(op.State.Clone());
+                o.Diffs.Add(new AnimDiffEntry(op.State.Id, "state", "add", null, op.State.Name));
+                o.TouchedPaths.Add(new AnimTargetPath(op.State.Id, "state", "add"));
+                o.CreatedIds.Add(op.State.Id);
+                o.InverseOps.Add(AnimOperation.RemoveState(op.State.Id));
+                return true;
+            }
+            case AnimOperationKind.RemoveState:
+            {
+                if (!CheckScope(scope, "state", op.TargetId, "remove", o)) return false;
+                if (!CheckLock(doc, actor, AnimLockTargetKind.State, op.TargetId, null, o)) return false;
+                int idx = doc.States.FindIndex(s => string.Equals(s.Id, op.TargetId, StringComparison.Ordinal));
+                if (idx < 0) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, "state", $"State '{op.TargetId}' not found.");
+                AnimStateDoc removed = doc.States[idx];
+                doc.States.RemoveAt(idx);
+                o.Diffs.Add(new AnimDiffEntry(removed.Id, "state", "remove", removed.Name, null));
+                o.TouchedPaths.Add(new AnimTargetPath(removed.Id, "state", "remove"));
+                o.DeletedIds.Add(removed.Id);
+                o.InverseOps.Add(AnimOperation.AddState(removed));
+                return true;
+            }
+            case AnimOperationKind.SetStateField:
+            {
+                if (!CheckScope(scope, "state", op.TargetId, op.Field, o)) return false;
+                if (!CheckLock(doc, actor, AnimLockTargetKind.State, op.TargetId, null, o)) return false;
+                AnimStateDoc? s = doc.States.Find(x => string.Equals(x.Id, op.TargetId, StringComparison.Ordinal));
+                if (s is null) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, op.Field, $"State '{op.TargetId}' not found.");
+                return SetStateFieldCore(s, op, o);
+            }
+            case AnimOperationKind.AddTransition:
+            {
+                if (op.Transition is null || string.IsNullOrWhiteSpace(op.Transition.Id))
+                    return Fail(o, AnimErrorCode.ValidationFailed, op.TargetId, "transition", "Transition definition is required.");
+                if (!CheckScope(scope, "transition", op.Transition.Id, "add", o)) return false;
+                if (doc.Transitions.Any(t => string.Equals(t.Id, op.Transition.Id, StringComparison.Ordinal)))
+                    return Fail(o, AnimErrorCode.DuplicateId, op.Transition.Id, "id", $"Transition '{op.Transition.Id}' already exists.");
+                doc.Transitions.Add(op.Transition.Clone());
+                if (!op.Transition.IsAnyState) o.ReferencedIds.Add(op.Transition.FromStateId);
+                o.ReferencedIds.Add(op.Transition.ToStateId);
+                foreach (AnimConditionDoc c in op.Transition.Conditions) o.ReferencedIds.Add(c.ParamId);
+                o.Diffs.Add(new AnimDiffEntry(op.Transition.Id, "transition", "add", null, $"{op.Transition.FromStateId}->{op.Transition.ToStateId}"));
+                o.TouchedPaths.Add(new AnimTargetPath(op.Transition.Id, "transition", "add"));
+                o.CreatedIds.Add(op.Transition.Id);
+                o.InverseOps.Add(AnimOperation.RemoveTransition(op.Transition.Id));
+                return true;
+            }
+            case AnimOperationKind.RemoveTransition:
+            {
+                if (!CheckScope(scope, "transition", op.TargetId, "remove", o)) return false;
+                if (!CheckLock(doc, actor, AnimLockTargetKind.Transition, op.TargetId, null, o)) return false;
+                int idx = doc.Transitions.FindIndex(t => string.Equals(t.Id, op.TargetId, StringComparison.Ordinal));
+                if (idx < 0) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, "transition", $"Transition '{op.TargetId}' not found.");
+                AnimTransitionDoc removed = doc.Transitions[idx];
+                doc.Transitions.RemoveAt(idx);
+                o.Diffs.Add(new AnimDiffEntry(removed.Id, "transition", "remove", $"{removed.FromStateId}->{removed.ToStateId}", null));
+                o.TouchedPaths.Add(new AnimTargetPath(removed.Id, "transition", "remove"));
+                o.DeletedIds.Add(removed.Id);
+                o.InverseOps.Add(AnimOperation.AddTransition(removed));
+                return true;
+            }
+            case AnimOperationKind.SetTransitionField:
+            {
+                if (!CheckScope(scope, "transition", op.TargetId, op.Field, o)) return false;
+                if (!CheckLock(doc, actor, AnimLockTargetKind.Transition, op.TargetId, null, o)) return false;
+                AnimTransitionDoc? t = doc.Transitions.Find(x => string.Equals(x.Id, op.TargetId, StringComparison.Ordinal));
+                if (t is null) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, op.Field, $"Transition '{op.TargetId}' not found.");
+                return SetTransitionFieldCore(t, op, o);
+            }
+            case AnimOperationKind.AddStateEvent:
+            {
+                if (op.StateEvent is null || string.IsNullOrWhiteSpace(op.StateEvent.Id))
+                    return Fail(o, AnimErrorCode.ValidationFailed, op.TargetId, "event", "Event definition is required.");
+                if (!CheckScope(scope, "event", op.StateEvent.Id, "add", o)) return false;
+                if (!CheckLock(doc, actor, AnimLockTargetKind.State, op.ParentId, null, o)) return false;
+                if (!CheckLock(doc, actor, AnimLockTargetKind.EventTrack, op.ParentId, op.StateEvent.TrackName, o)) return false;
+                AnimStateDoc? s = doc.States.Find(x => string.Equals(x.Id, op.ParentId, StringComparison.Ordinal));
+                if (s is null) return Fail(o, AnimErrorCode.ObjectNotFound, op.ParentId, "state", $"State '{op.ParentId}' not found.");
+                s.Events.Add(op.StateEvent.Clone());
+                o.ReferencedIds.Add(op.ParentId);
+                o.Diffs.Add(new AnimDiffEntry(op.StateEvent.Id, "event", "add", null, FormatFloat(op.StateEvent.NormalizedTime)));
+                o.TouchedPaths.Add(new AnimTargetPath(op.StateEvent.Id, "event", "add"));
+                o.CreatedIds.Add(op.StateEvent.Id);
+                o.InverseOps.Add(AnimOperation.RemoveStateEvent(op.ParentId, op.StateEvent.Id));
+                return true;
+            }
+            case AnimOperationKind.RemoveStateEvent:
+            {
+                if (!CheckScope(scope, "event", op.TargetId, "remove", o)) return false;
+                AnimStateDoc? s = doc.States.Find(x => string.Equals(x.Id, op.ParentId, StringComparison.Ordinal));
+                if (s is null) return Fail(o, AnimErrorCode.ObjectNotFound, op.ParentId, "state", $"State '{op.ParentId}' not found.");
+                int idx = s.Events.FindIndex(e => string.Equals(e.Id, op.TargetId, StringComparison.Ordinal));
+                if (idx < 0) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, "event", $"Event '{op.TargetId}' not found in '{op.ParentId}'.");
+                AnimStateEventDoc removed = s.Events[idx];
+                if (!CheckLock(doc, actor, AnimLockTargetKind.State, op.ParentId, null, o)) return false;
+                if (!CheckLock(doc, actor, AnimLockTargetKind.EventTrack, op.ParentId, removed.TrackName, o)) return false;
+                s.Events.RemoveAt(idx);
+                o.Diffs.Add(new AnimDiffEntry(removed.Id, "event", "remove", FormatFloat(removed.NormalizedTime), null));
+                o.TouchedPaths.Add(new AnimTargetPath(removed.Id, "event", "remove"));
+                o.DeletedIds.Add(removed.Id);
+                o.InverseOps.Add(AnimOperation.AddStateEvent(op.ParentId, removed));
+                return true;
+            }
+            case AnimOperationKind.SetStateEventField:
+            {
+                if (!CheckScope(scope, "event", op.TargetId, op.Field, o)) return false;
+                AnimStateDoc? s = doc.States.Find(x => string.Equals(x.Id, op.ParentId, StringComparison.Ordinal));
+                if (s is null) return Fail(o, AnimErrorCode.ObjectNotFound, op.ParentId, "state", $"State '{op.ParentId}' not found.");
+                AnimStateEventDoc? ev = s.Events.Find(e => string.Equals(e.Id, op.TargetId, StringComparison.Ordinal));
+                if (ev is null) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, op.Field, $"Event '{op.TargetId}' not found.");
+                if (!CheckLock(doc, actor, AnimLockTargetKind.State, op.ParentId, null, o)) return false;
+                if (!CheckLock(doc, actor, AnimLockTargetKind.EventTrack, op.ParentId, ev.TrackName, o)) return false;
+                return SetStateEventFieldCore(op.ParentId, ev, op, o);
+            }
+            case AnimOperationKind.SetLock:
+            {
+                if (actor == AnimActorKind.Ai)
+                    return Fail(o, AnimErrorCode.ScopeDenied, op.TargetId, "locks", "AI actors cannot modify locks.");
+                if (op.Lock is null) return Fail(o, AnimErrorCode.ValidationFailed, op.TargetId, "locks", "Lock entry required.");
+                int idx = doc.Locks.FindIndex(l => l.TargetKind == op.Lock.TargetKind &&
+                    string.Equals(l.TargetId, op.Lock.TargetId, StringComparison.Ordinal) &&
+                    string.Equals(l.TrackName, op.Lock.TrackName, StringComparison.Ordinal));
+                if (op.Unlock)
+                {
+                    if (idx >= 0)
+                    {
+                        AnimLockEntry prev = doc.Locks[idx];
+                        doc.Locks.RemoveAt(idx);
+                        o.Diffs.Add(new AnimDiffEntry(prev.TargetId, "lock", prev.TargetKind.ToString(), "locked", "unlocked"));
+                        o.InverseOps.Add(AnimOperation.SetLock(prev, unlock: false));
+                    }
+                }
+                else
+                {
+                    if (idx < 0)
+                    {
+                        doc.Locks.Add(op.Lock.Clone());
+                        o.Diffs.Add(new AnimDiffEntry(op.Lock.TargetId, "lock", op.Lock.TargetKind.ToString(), "unlocked", "locked"));
+                        o.InverseOps.Add(AnimOperation.SetLock(op.Lock, unlock: true));
+                    }
+                }
+                o.TouchedPaths.Add(new AnimTargetPath(op.Lock.TargetId, "lock", op.Lock.TrackName ?? op.Lock.TargetKind.ToString()));
+                return true;
+            }
+            case AnimOperationKind.SetDefaultState:
+            {
+                if (!CheckScope(scope, "document", doc.DocumentId, "defaultStateId", o)) return false;
+                string oldVal = doc.DefaultStateId;
+                if (op.ExpectedValue is not null && !string.Equals(oldVal, op.ExpectedValue, StringComparison.Ordinal))
+                    return FailPrecondition(o, doc.DocumentId, "defaultStateId", op.ExpectedValue, oldVal);
+                doc.DefaultStateId = op.Value ?? op.TargetId;
+                o.ReferencedIds.Add(doc.DefaultStateId);
+                o.Diffs.Add(new AnimDiffEntry(doc.DocumentId, "document", "defaultStateId", oldVal, doc.DefaultStateId));
+                o.TouchedPaths.Add(new AnimTargetPath(doc.DocumentId, "document", "defaultStateId"));
+                o.InverseOps.Add(AnimOperation.SetDefaultState(oldVal));
+                return true;
+            }
+            case AnimOperationKind.SetNodeLayout:
+            {
+                AnimNodeLayout? existing = doc.Layout.Find(l => string.Equals(l.StateId, op.TargetId, StringComparison.Ordinal));
+                float oldX = existing?.X ?? 0.0f;
+                float oldY = existing?.Y ?? 0.0f;
+                if (existing is null)
+                    doc.Layout.Add(new AnimNodeLayout { StateId = op.TargetId, X = op.LayoutX, Y = op.LayoutY });
+                else
+                {
+                    existing.X = op.LayoutX;
+                    existing.Y = op.LayoutY;
+                }
+                o.Diffs.Add(new AnimDiffEntry(op.TargetId, "layout", "position", $"{FormatFloat(oldX)},{FormatFloat(oldY)}", $"{FormatFloat(op.LayoutX)},{FormatFloat(op.LayoutY)}"));
+                o.TouchedPaths.Add(new AnimTargetPath(op.TargetId, "layout", "position"));
+                o.InverseOps.Add(AnimOperation.SetNodeLayout(op.TargetId, oldX, oldY));
+                return true;
+            }
+            default:
+                return Fail(o, AnimErrorCode.ValidationFailed, op.TargetId, op.Field, $"Unsupported operation '{op.Kind}'.");
+        }
+    }
+
+    private static bool SetParameterFieldCore(AnimParameterDoc p, AnimOperation op, ApplyOutcome o)
+    {
+        string? newVal = op.Value;
+        string oldVal;
+        switch (op.Field)
+        {
+            case "name":
+                oldVal = p.Name;
+                if (!CheckExpected(op.ExpectedValue, oldVal, p.Id, op.Field, o)) return false;
+                p.Name = newVal ?? string.Empty;
+                break;
+            case "unit":
+                oldVal = p.Unit;
+                if (!CheckExpected(op.ExpectedValue, oldVal, p.Id, op.Field, o)) return false;
+                p.Unit = newVal ?? string.Empty;
+                break;
+            case "defaultFloat":
+                oldVal = FormatFloat(p.DefaultFloat);
+                if (!CheckExpectedFloat(op.ExpectedValue, p.DefaultFloat, p.Id, op.Field, o)) return false;
+                if (!float.TryParse(newVal, NumberStyles.Float, CultureInfo.InvariantCulture, out float f))
+                    return Fail(o, AnimErrorCode.ValidationFailed, p.Id, op.Field, $"Invalid float '{newVal}'.");
+                p.DefaultFloat = f;
+                break;
+            case "defaultInt":
+                oldVal = p.DefaultInt.ToString(CultureInfo.InvariantCulture);
+                if (!CheckExpected(op.ExpectedValue, oldVal, p.Id, op.Field, o)) return false;
+                if (!int.TryParse(newVal, NumberStyles.Integer, CultureInfo.InvariantCulture, out int iv))
+                    return Fail(o, AnimErrorCode.ValidationFailed, p.Id, op.Field, $"Invalid int '{newVal}'.");
+                p.DefaultInt = iv;
+                break;
+            case "defaultBool":
+                oldVal = p.DefaultBool ? "true" : "false";
+                if (!CheckExpected(op.ExpectedValue, oldVal, p.Id, op.Field, o)) return false;
+                if (!bool.TryParse(newVal, out bool bv))
+                    return Fail(o, AnimErrorCode.ValidationFailed, p.Id, op.Field, $"Invalid bool '{newVal}'.");
+                p.DefaultBool = bv;
+                break;
+            default:
+                return Fail(o, AnimErrorCode.ValidationFailed, p.Id, op.Field, $"Unknown parameter field '{op.Field}'.");
+        }
+        o.Diffs.Add(new AnimDiffEntry(p.Id, "parameter", op.Field, oldVal, newVal));
+        o.TouchedPaths.Add(new AnimTargetPath(p.Id, "parameter", op.Field));
+        o.InverseOps.Add(AnimOperation.SetParameterField(p.Id, op.Field, oldVal));
+        return true;
+    }
+
+    private static bool SetStateFieldCore(AnimStateDoc s, AnimOperation op, ApplyOutcome o)
+    {
+        string? newVal = op.Value;
+        string oldVal;
+        switch (op.Field)
+        {
+            case "name":
+                oldVal = s.Name;
+                if (!CheckExpected(op.ExpectedValue, oldVal, s.Id, op.Field, o)) return false;
+                s.Name = newVal ?? string.Empty;
+                break;
+            case "clipRef":
+                oldVal = s.ClipRef;
+                if (!CheckExpected(op.ExpectedValue, oldVal, s.Id, op.Field, o)) return false;
+                s.ClipRef = newVal ?? string.Empty;
+                break;
+            case "loop":
+                oldVal = s.Loop ? "true" : "false";
+                if (!CheckExpected(op.ExpectedValue, oldVal, s.Id, op.Field, o)) return false;
+                if (!bool.TryParse(newVal, out bool b))
+                    return Fail(o, AnimErrorCode.ValidationFailed, s.Id, op.Field, $"Invalid bool '{newVal}'.");
+                s.Loop = b;
+                break;
+            case "speed":
+                oldVal = FormatFloat(s.Speed);
+                if (!CheckExpectedFloat(op.ExpectedValue, s.Speed, s.Id, op.Field, o)) return false;
+                if (!float.TryParse(newVal, NumberStyles.Float, CultureInfo.InvariantCulture, out float f))
+                    return Fail(o, AnimErrorCode.ValidationFailed, s.Id, op.Field, $"Invalid float '{newVal}'.");
+                s.Speed = f;
+                break;
+            default:
+                return Fail(o, AnimErrorCode.ValidationFailed, s.Id, op.Field, $"Unknown state field '{op.Field}'.");
+        }
+        o.Diffs.Add(new AnimDiffEntry(s.Id, "state", op.Field, oldVal, newVal));
+        o.TouchedPaths.Add(new AnimTargetPath(s.Id, "state", op.Field));
+        o.InverseOps.Add(AnimOperation.SetStateField(s.Id, op.Field, oldVal));
+        return true;
+    }
+
+    private static bool SetTransitionFieldCore(AnimTransitionDoc t, AnimOperation op, ApplyOutcome o)
+    {
+        string? newVal = op.Value;
+        string oldVal;
+        switch (op.Field)
+        {
+            case "blendDurationSeconds":
+                oldVal = FormatFloat(t.BlendDurationSeconds);
+                if (!CheckExpectedFloat(op.ExpectedValue, t.BlendDurationSeconds, t.Id, op.Field, o)) return false;
+                if (!float.TryParse(newVal, NumberStyles.Float, CultureInfo.InvariantCulture, out float blend))
+                    return Fail(o, AnimErrorCode.ValidationFailed, t.Id, op.Field, $"Invalid float '{newVal}'.");
+                t.BlendDurationSeconds = blend;
+                break;
+            case "hasExitTime":
+                oldVal = t.HasExitTime ? "true" : "false";
+                if (!CheckExpected(op.ExpectedValue, oldVal, t.Id, op.Field, o)) return false;
+                if (!bool.TryParse(newVal, out bool het))
+                    return Fail(o, AnimErrorCode.ValidationFailed, t.Id, op.Field, $"Invalid bool '{newVal}'.");
+                t.HasExitTime = het;
+                break;
+            case "exitTimeNormalized":
+                oldVal = FormatFloat(t.ExitTimeNormalized);
+                if (!CheckExpectedFloat(op.ExpectedValue, t.ExitTimeNormalized, t.Id, op.Field, o)) return false;
+                if (!float.TryParse(newVal, NumberStyles.Float, CultureInfo.InvariantCulture, out float et))
+                    return Fail(o, AnimErrorCode.ValidationFailed, t.Id, op.Field, $"Invalid float '{newVal}'.");
+                t.ExitTimeNormalized = et;
+                break;
+            case "priority":
+                oldVal = t.Priority.ToString(CultureInfo.InvariantCulture);
+                if (!CheckExpected(op.ExpectedValue, oldVal, t.Id, op.Field, o)) return false;
+                if (!int.TryParse(newVal, NumberStyles.Integer, CultureInfo.InvariantCulture, out int pr))
+                    return Fail(o, AnimErrorCode.ValidationFailed, t.Id, op.Field, $"Invalid int '{newVal}'.");
+                t.Priority = pr;
+                break;
+            case "canTransitionToSelf":
+                oldVal = t.CanTransitionToSelf ? "true" : "false";
+                if (!CheckExpected(op.ExpectedValue, oldVal, t.Id, op.Field, o)) return false;
+                if (!bool.TryParse(newVal, out bool self))
+                    return Fail(o, AnimErrorCode.ValidationFailed, t.Id, op.Field, $"Invalid bool '{newVal}'.");
+                t.CanTransitionToSelf = self;
+                break;
+            default:
+                return Fail(o, AnimErrorCode.ValidationFailed, t.Id, op.Field, $"Unknown transition field '{op.Field}'.");
+        }
+        o.Diffs.Add(new AnimDiffEntry(t.Id, "transition", op.Field, oldVal, newVal));
+        o.TouchedPaths.Add(new AnimTargetPath(t.Id, "transition", op.Field));
+        o.InverseOps.Add(AnimOperation.SetTransitionField(t.Id, op.Field, oldVal));
+        return true;
+    }
+
+    private static bool SetStateEventFieldCore(string stateId, AnimStateEventDoc ev, AnimOperation op, ApplyOutcome o)
+    {
+        string? newVal = op.Value;
+        string oldVal;
+        switch (op.Field)
+        {
+            case "normalizedTime":
+                oldVal = FormatFloat(ev.NormalizedTime);
+                if (!CheckExpectedFloat(op.ExpectedValue, ev.NormalizedTime, ev.Id, op.Field, o)) return false;
+                if (!float.TryParse(newVal, NumberStyles.Float, CultureInfo.InvariantCulture, out float nt))
+                    return Fail(o, AnimErrorCode.ValidationFailed, ev.Id, op.Field, $"Invalid float '{newVal}'.");
+                ev.NormalizedTime = nt;
+                break;
+            case "eventId":
+                oldVal = ev.EventId.ToString(CultureInfo.InvariantCulture);
+                if (!CheckExpected(op.ExpectedValue, oldVal, ev.Id, op.Field, o)) return false;
+                if (!int.TryParse(newVal, NumberStyles.Integer, CultureInfo.InvariantCulture, out int eid))
+                    return Fail(o, AnimErrorCode.ValidationFailed, ev.Id, op.Field, $"Invalid int '{newVal}'.");
+                ev.EventId = eid;
+                break;
+            case "payload":
+                oldVal = ev.Payload.ToString(CultureInfo.InvariantCulture);
+                if (!CheckExpected(op.ExpectedValue, oldVal, ev.Id, op.Field, o)) return false;
+                if (!int.TryParse(newVal, NumberStyles.Integer, CultureInfo.InvariantCulture, out int pl))
+                    return Fail(o, AnimErrorCode.ValidationFailed, ev.Id, op.Field, $"Invalid int '{newVal}'.");
+                ev.Payload = pl;
+                break;
+            default:
+                return Fail(o, AnimErrorCode.ValidationFailed, ev.Id, op.Field, $"Unknown event field '{op.Field}'.");
+        }
+        o.Diffs.Add(new AnimDiffEntry(ev.Id, "event", op.Field, oldVal, newVal));
+        o.TouchedPaths.Add(new AnimTargetPath(ev.Id, "event", op.Field));
+        o.InverseOps.Add(AnimOperation.SetStateEventField(stateId, ev.Id, op.Field, oldVal));
+        return true;
+    }
+
+    private static bool CheckScope(AnimScope scope, string aspect, string objectId, string field, ApplyOutcome o)
+    {
+        if (scope.Allows(aspect, objectId, field)) return true;
+        o.Diagnostics.Add(new AnimDiagnostic(AnimErrorCode.ScopeDenied, objectId, field,
+            Suggestion: "Stay within authorized scope or request expanded scope from host.",
+            Message: $"Operation on {aspect} '{objectId}.{field}' is outside authorized scope."));
+        return false;
+    }
+
+    private static bool CheckLock(
+        AnimationControllerDocument doc, AnimActorKind actor, AnimLockTargetKind kind, string targetId, string? trackName, ApplyOutcome o)
+    {
+        if (actor == AnimActorKind.Human) return true;
+        foreach (AnimLockEntry l in doc.Locks)
+        {
+            if (l.TargetKind != kind || !string.Equals(l.TargetId, targetId, StringComparison.Ordinal)) continue;
+            if (kind == AnimLockTargetKind.EventTrack &&
+                l.TrackName is not null &&
+                !string.Equals(l.TrackName, trackName, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            o.Diagnostics.Add(new AnimDiagnostic(AnimErrorCode.TargetLocked, targetId, trackName ?? kind.ToString(),
+                Suggestion: "Do not modify locked region or ask human to unlock it.",
+                Message: $"Target '{targetId}' ({kind}) is locked by {l.Owner}: {l.Reason}"));
+            return false;
+        }
+        return true;
+    }
+
+    private static bool CheckExpected(string? expected, string actual, string objectId, string field, ApplyOutcome o)
+    {
+        if (expected is null || string.Equals(expected, actual, StringComparison.Ordinal)) return true;
+        return FailPrecondition(o, objectId, field, expected, actual);
+    }
+
+    private static bool CheckExpectedFloat(string? expected, float actual, string objectId, string field, ApplyOutcome o)
+    {
+        if (expected is null) return true;
+        if (float.TryParse(expected, NumberStyles.Float, CultureInfo.InvariantCulture, out float expF) &&
+            MathF.Abs(expF - actual) <= 1e-5f)
+        {
+            return true;
+        }
+        return FailPrecondition(o, objectId, field, expected, FormatFloat(actual));
+    }
+
+    private static bool FailPrecondition(ApplyOutcome o, string objectId, string field, string expected, string actual)
+    {
+        o.Diagnostics.Add(new AnimDiagnostic(AnimErrorCode.PreconditionMismatch, objectId, field,
+            Expected: expected, Actual: actual, Suggestion: "Re-read field value before retrying.",
+            Message: $"Precondition mismatch on '{objectId}.{field}': expected '{expected}', actual '{actual}'."));
+        return false;
+    }
+
+    private static bool Fail(ApplyOutcome o, AnimErrorCode code, string objectId, string field, string message)
+    {
+        o.Diagnostics.Add(new AnimDiagnostic(code, objectId, field, Message: message));
+        return false;
+    }
+
+    private static List<string> FindLiveDependents(AnimationControllerDocument doc, IReadOnlySet<string> createdIds)
+    {
+        var deps = new List<string>();
+        if (createdIds.Count == 0) return deps;
+        if (createdIds.Contains(doc.DefaultStateId)) deps.Add("document.defaultStateId");
+        foreach (AnimTransitionDoc t in doc.Transitions)
+        {
+            if (createdIds.Contains(t.Id)) continue;
+            if ((!t.IsAnyState && createdIds.Contains(t.FromStateId)) ||
+                createdIds.Contains(t.ToStateId) ||
+                t.Conditions.Any(c => createdIds.Contains(c.ParamId)))
+            {
+                deps.Add(t.Id);
+            }
+        }
+        return deps;
+    }
+
+    private static string FormatFloat(float v) => v.ToString(CultureInfo.InvariantCulture);
+
+    private static string ComputeCommitPayloadHash(AnimCommitRequest req)
+    {
+        string json = JsonSerializer.Serialize(new
+        {
+            req.DocumentId,
+            req.Actor,
+            req.Summary,
+            req.Scope,
+            req.Operations,
+        }, AnimationControllerDocument.JsonOptions);
+        return ComputeStringDigest(json);
+    }
+
+    private static string ComputeFileDigest(string path) =>
+        Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)));
+
+    private static string ComputeStringDigest(string text) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+}
