@@ -27,6 +27,8 @@
 
 groupshared float4 gRayRadianceAndValid[32];  // rgb = Lhit, w = valid (1 valid, 0 invalid/outside)
 groupshared float4 gRayDirAndDist[32];        // xyz = rayDir, w = normalized distance s in [0, 1]
+groupshared float4 gSlotPosAndFlags;
+groupshared uint4 gSlotMeta;  // x = srcSlotIndex, y = prevFlags, z = isActive, w = hasHistory
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -36,26 +38,77 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     if (slotIndex >= params.gridDimsAndTotal.w) return;
 
     uint tid = localId.x;
-    WorldProbeSlot prev = prevSlots[slotIndex];
-    uint prevFlags = asuint(prev.posAndFlags.w);
-    bool isActive = (prevFlags & 1u) != 0u;
-    bool hasHistory = (prevFlags & 2u) != 0u && (prev.state.y == params.frameState.y);
+    bool carryOverRefresh = (params.surfaceCacheInfo.w & 2u) != 0u;
+    if (tid == 0u) {
+        uint srcIdx = slotIndex;
+        float4 posFlags = prevSlots[slotIndex].posAndFlags;
+        uint pFlags = asuint(posFlags.w);
+        bool active = (pFlags & 1u) != 0u;
+        bool hist = (pFlags & 2u) != 0u && (prevSlots[slotIndex].state.y == params.frameState.y);
+
+        if (carryOverRefresh) {
+            // Spec 0270 / ADR 0307 D2: fresh slot positions reside in currSlots; carry over converged prevSlots[g + dCell].
+            posFlags = currSlots[slotIndex].posAndFlags;
+            pFlags = asuint(posFlags.w);
+            active = (pFlags & 1u) != 0u;
+            hist = false;
+            int3 dims = int3(params.gridDimsAndTotal.xyz);
+            if (active && dims.x > 0 && dims.y > 0 && dims.z > 0) {
+                int gx = int(slotIndex % uint(dims.x));
+                int gy = int((slotIndex / uint(dims.x)) % uint(dims.y));
+                int gz = int(slotIndex / uint(dims.x * dims.y));
+                int3 oldG = int3(gx, gy, gz) + decodeProbeScrollShift(params.surfaceCacheInfo.w);
+                if (oldG.x >= 0 && oldG.y >= 0 && oldG.z >= 0 &&
+                    oldG.x < dims.x && oldG.y < dims.y && oldG.z < dims.z) {
+                    uint candIdx = uint(oldG.x + dims.x * (oldG.y + dims.y * oldG.z));
+                    float4 oldPosFlags = prevSlots[candIdx].posAndFlags;
+                    uint oldFlags = asuint(oldPosFlags.w);
+                    float spacing = max(params.gridOriginAndSpacing.w, 1e-4);
+                    if ((oldFlags & 3u) == 3u && prevSlots[candIdx].state.y == params.frameState.y &&
+                        length(oldPosFlags.xyz - posFlags.xyz) < 0.35 * spacing) {
+                        srcIdx = candIdx;
+                        hist = true;
+                    }
+                }
+            }
+        }
+        gSlotPosAndFlags = posFlags;
+        gSlotMeta = uint4(srcIdx, pFlags, active ? 1u : 0u, hist ? 1u : 0u);
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    uint srcSlotIndex = gSlotMeta.x;
+    uint prevFlags = gSlotMeta.y;
+    bool isActive = gSlotMeta.z != 0u;
+    bool hasHistory = gSlotMeta.w != 0u;
+    float4 slotPosAndFlags = gSlotPosAndFlags;
 
     uint stride = max(params.frameState.z, 1u);
-    bool shouldUpdate = isActive && ((slotIndex % stride) == (params.frameState.w % stride));
+    bool shouldUpdate = isActive && (carryOverRefresh || ((slotIndex % stride) == (params.frameState.w % stride)));
 
     if (!shouldUpdate) {
-        // Preserve untouched slots across ping-pong swap.
-        if (tid < 36u) currSlots[slotIndex].irradiance[tid] = prev.irradiance[tid];
-        currSlots[slotIndex].distanceMoments[tid] = prev.distanceMoments[tid];
-        if (tid == 0u) {
-            currSlots[slotIndex].posAndFlags = prev.posAndFlags;
-            currSlots[slotIndex].state = prev.state;
+        if (carryOverRefresh) {
+            // Inactive slot on refresh/scroll: zero irradiance/moments so stale history never leaks.
+            if (tid < 36u) currSlots[slotIndex].irradiance[tid] = uint2(0u, 0u);
+            currSlots[slotIndex].distanceMoments[tid] = packHalf2(float2(1.0, 1.0));
+            if (tid == 0u) {
+                currSlots[slotIndex].posAndFlags = float4(slotPosAndFlags.xyz, asfloat(prevFlags & ~2u));
+                currSlots[slotIndex].state = uint4(params.frameState.x, params.frameState.y, 0u, 0u);
+            }
+        } else {
+            // Preserve untouched slots across ping-pong swap.
+            if (tid < 36u) currSlots[slotIndex].irradiance[tid] = prevSlots[slotIndex].irradiance[tid];
+            currSlots[slotIndex].distanceMoments[tid] = prevSlots[slotIndex].distanceMoments[tid];
+            if (tid == 0u) {
+                currSlots[slotIndex].posAndFlags = slotPosAndFlags;
+                currSlots[slotIndex].state = prevSlots[slotIndex].state;
+            }
         }
         return;
     }
 
-    float3 probePos = prev.posAndFlags.xyz;
+    float3 probePos = slotPosAndFlags.xyz;
     float dMax = max(params.probeTuning.x, 1e-3);
     float constOverride = params.biasAndTemporal.w;
 
@@ -148,7 +201,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
 
         float coverage = sumTotalW > 1e-6 ? saturate(sumW / sumTotalW) : 0.0;
         float3 newIrr = sumW > 1e-6 ? (kRomaPi * sumRad / sumW) : float3(0.0);
-        float4 oldVal = unpackHalf4(prev.irradiance[tid]);
+        float4 oldVal = hasHistory ? unpackHalf4(prevSlots[srcSlotIndex].irradiance[tid]) : float4(0.0);
         float3 blendedIrr = lerp(newIrr, oldVal.rgb, hHist);
         float blendedConf = lerp(coverage, oldVal.a, hHist);
         if (!all(isfinite(blendedIrr))) blendedIrr = float3(0.0);
@@ -177,7 +230,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             sumW += w;
         }
 
-        float2 oldMom = unpackHalf2(prev.distanceMoments[tid]);
+        float2 oldMom = hasHistory ? unpackHalf2(prevSlots[srcSlotIndex].distanceMoments[tid]) : float2(1.0, 1.0);
         float2 newMom = sumW > 1e-6 ? float2(sumS / sumW, sumS2 / sumW) : (hasHistory ? oldMom : float2(1.0, 1.0));
         float2 blendedMom = lerp(newMom, oldMom, hHist);
         if (!all(isfinite(blendedMom))) blendedMom = float2(1.0, 1.0);

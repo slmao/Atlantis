@@ -636,6 +636,30 @@ bool ProbeWorldGiResources::uploadSceneSurfaceCache(rhi::Device& device, const S
     return false;
   }
 
+  const bool sameGrid = bomUploaded && frameIndex > 0U && upload.sceneGeneration == uploadedSceneGeneration &&
+                        upload.config.gridDims == config.gridDims &&
+                        std::abs(upload.config.spacing - config.spacing) <= 1e-4f && probeInitialized[1U - next];
+  bool carryOver = false;
+  std::array<std::int32_t, 3> scrollShift{0, 0, 0};
+  if (sameGrid) {
+    const float invSp = 1.0f / std::max(config.spacing, 1e-4f);
+    const float dxF = (upload.config.gridOrigin[0] - config.gridOrigin[0]) * invSp;
+    const float dyF = (upload.config.gridOrigin[1] - config.gridOrigin[1]) * invSp;
+    const float dzF = (upload.config.gridOrigin[2] - config.gridOrigin[2]) * invSp;
+    const std::int32_t dx = static_cast<std::int32_t>(std::lround(dxF));
+    const std::int32_t dy = static_cast<std::int32_t>(std::lround(dyF));
+    const std::int32_t dz = static_cast<std::int32_t>(std::lround(dzF));
+    if (std::abs(dxF - static_cast<float>(dx)) <= 0.05f && std::abs(dyF - static_cast<float>(dy)) <= 0.05f &&
+        std::abs(dzF - static_cast<float>(dz)) <= 0.05f &&
+        std::abs(dx) < static_cast<std::int32_t>(config.gridDims[0]) &&
+        std::abs(dy) < static_cast<std::int32_t>(config.gridDims[1]) &&
+        std::abs(dz) < static_cast<std::int32_t>(config.gridDims[2]) &&
+        std::abs(dx) <= 127 && std::abs(dy) <= 127 && std::abs(dz) <= 127) {
+      carryOver = true;
+      scrollShift = {dx, dy, dz};
+    }
+  }
+
   if (bomUploaded && device.waitIdle().isErr()) return false;
   std::memcpy(axisBuffer->mappedData(), upload.axes.data(), upload.axes.size() * sizeof(RomaAxisGpu));
 
@@ -657,20 +681,27 @@ bool ProbeWorldGiResources::uploadSceneSurfaceCache(rhi::Device& device, const S
   const auto rStat = g.declareResource("sc_stat");
   const auto rLit = g.declareResource("sc_lit");
   const auto rP0 = g.declareResource("sc_p0");
-  const auto rP1 = g.declareResource("sc_p1");
+  std::optional<render_graph::ResourceHandle> rP1;
+  if (!carryOver) rP1 = g.declareResource("sc_p1");
   const auto pCopy = g.declarePass("scene_surface_cache_upload");
-  for (auto r : {rBom, rCol, rStat, rLit, rP0, rP1}) g.writes(pCopy, r, rhi::ResourceState::TransferDestination);
+  for (auto r : {rBom, rCol, rStat, rLit, rP0}) g.writes(pCopy, r, rhi::ResourceState::TransferDestination);
+  if (rP1) g.writes(pCopy, *rP1, rhi::ResourceState::TransferDestination);
   g.setExecute(pCopy, [&](rhi::CommandList& c) {
     c.copyBuffer(*stBom.value(), *bomBuffer, bomBytes);
     c.copyBuffer(*stCol.value(), *columnOffsetsBuffer, colBytes);
     if (statBytes > 0) c.copyBuffer(*stStat.value(), *surfaceStaticBuffer, statBytes);
     c.fillBuffer(*surfaceLitBuffer, 0, surfaceLitBuffer->sizeBytes(), 0U);
-    c.copyBuffer(*stSlots.value(), *probeBuffers[0], slotsBytes);
-    c.copyBuffer(*stSlots.value(), *probeBuffers[1], slotsBytes);
+    if (carryOver) {
+      // Spec 0270 D2: keep prevProbeBuffer (1-next) converged; write fresh slot positions into currProbeBuffer (next).
+      c.copyBuffer(*stSlots.value(), *probeBuffers[next], slotsBytes);
+    } else {
+      c.copyBuffer(*stSlots.value(), *probeBuffers[0], slotsBytes);
+      c.copyBuffer(*stSlots.value(), *probeBuffers[1], slotsBytes);
+    }
   });
   const auto compiled = g.compile();
   if (compiled.isErr()) return false;
-  const std::vector<render_graph::ResourceBinding> bindings = {
+  std::vector<render_graph::ResourceBinding> bindings = {
       {.resource = compiled.value().resourceAt(0),
        .incomingState = rhi::ResourceState::ComputeShaderRead,
        .finalState = rhi::ResourceState::ComputeShaderRead,
@@ -690,12 +721,14 @@ bool ProbeWorldGiResources::uploadSceneSurfaceCache(rhi::Device& device, const S
       {.resource = compiled.value().resourceAt(4),
        .incomingState = rhi::ResourceState::ComputeShaderRead,
        .finalState = rhi::ResourceState::ComputeShaderRead,
-       .buffer = probeBuffers[0].get()},
-      {.resource = compiled.value().resourceAt(5),
-       .incomingState = rhi::ResourceState::ComputeShaderRead,
-       .finalState = rhi::ResourceState::ComputeShaderRead,
-       .buffer = probeBuffers[1].get()},
+       .buffer = carryOver ? probeBuffers[next].get() : probeBuffers[0].get()},
   };
+  if (!carryOver) {
+    bindings.push_back({.resource = compiled.value().resourceAt(5),
+                        .incomingState = rhi::ResourceState::ComputeShaderRead,
+                        .finalState = rhi::ResourceState::ComputeShaderRead,
+                        .buffer = probeBuffers[1].get()});
+  }
   render_graph::execute(compiled.value(), bindings, *cmd.value());
   if (device.submitCompute(std::move(cmd.value())).isErr() || device.waitIdle().isErr()) return false;
 
@@ -708,17 +741,25 @@ bool ProbeWorldGiResources::uploadSceneSurfaceCache(rhi::Device& device, const S
   surfaceLitInitialized = true;
   romaInitialized = false;
   dirtyAxisMask = 0xFFFFU;
-  next = 0;
-  frameIndex = 0;
-  resetScreenHistory();
+  if (carryOver) {
+    pendingCarryOverRefresh = true;
+    pendingScrollShift = scrollShift;
+  } else {
+    pendingCarryOverRefresh = false;
+    pendingScrollShift = {0, 0, 0};
+    next = 0;
+    frameIndex = 0;
+    resetScreenHistory();
+  }
   return true;
 }
 
 void ProbeWorldGiResources::writeParams(const WorldProbeParamsGpu& params) noexcept {
   if (paramsBuffer && paramsBuffer->mappedData() != nullptr) {
     WorldProbeParamsGpu stamped = params;
-    if (screenProbeEnabled) stamped.surfaceCacheInfo[3] |= 1U;
-    else stamped.surfaceCacheInfo[3] &= ~1U;
+    std::uint32_t flags = screenProbeEnabled ? 1U : 0U;
+    if (pendingCarryOverRefresh) flags |= 2U | packProbeScrollShift(pendingScrollShift);
+    stamped.surfaceCacheInfo[3] = flags;
     std::memcpy(paramsBuffer->mappedData(), &stamped, sizeof(stamped));
   }
 }
@@ -732,7 +773,10 @@ void ProbeWorldGiResources::writeScreenParams(const ScreenProbeParamsGpu& params
 WorldProbeParamsGpu ProbeWorldGiResources::makeSceneParams(bool hasSkyEnv, float temporalBlend,
                                                            float constantOverride) const noexcept {
   const auto he = config.effectiveHalfExtents();
-  const std::uint32_t stride = (frameIndex < 2U || staggeredStride <= 1U) ? 1U : staggeredStride;
+  const std::uint32_t stride =
+      (pendingCarryOverRefresh || frameIndex < 2U || staggeredStride <= 1U) ? 1U : staggeredStride;
+  std::uint32_t cacheFlags = screenProbeEnabled ? 1U : 0U;
+  if (pendingCarryOverRefresh) cacheFlags |= 2U | packProbeScrollShift(pendingScrollShift);
   WorldProbeParamsGpu p{};
   p.gridOriginAndSpacing = {config.gridOrigin[0], config.gridOrigin[1], config.gridOrigin[2], config.spacing};
   p.gridDimsAndTotal = {config.gridDims[0], config.gridDims[1], config.gridDims[2], config.totalSlots()};
@@ -743,7 +787,7 @@ WorldProbeParamsGpu ProbeWorldGiResources::makeSceneParams(bool hasSkyEnv, float
   p.biasAndTemporal = {config.normalBias, config.viewBias, temporalBlend, constantOverride};
   p.frameState = {frameIndex, lightingVersion, stride, frameIndex % stride};
   p.volumeHalfExtentsAndBeta = {he[0], he[1], he[2], multiBounceBeta};
-  p.surfaceCacheInfo = {surfaceRecordCount, hasSkyEnv ? 1U : 0U, traceMode, screenProbeEnabled ? 1U : 0U};
+  p.surfaceCacheInfo = {surfaceRecordCount, hasSkyEnv ? 1U : 0U, traceMode, cacheFlags};
   return p;
 }
 
@@ -823,6 +867,8 @@ void ProbeWorldGiResources::advanceFrame() noexcept {
   }
   if (useSurfaceCache) surfaceLitInitialized = true;
   probeInitialized[next] = true;
+  pendingCarryOverRefresh = false;
+  pendingScrollShift = {0, 0, 0};
   if (screenProbeEnabled) {
     screenProbeInitialized[next] = true;
     filteredScreenInitialized = true;

@@ -57,6 +57,14 @@ TEST_CASE("Spec 0260 R1/R5: DiffuseGiMode defaults, GPU struct layouts, and 26 M
   CHECK(estBistroHybrid128 < 14ULL * 1024ULL * 1024ULL);
   CHECK(estBistroHybrid128 < kDeferredGiBudget);
 
+  // Spec 0270 R2/R3: signed int8x3 scroll-shift packing & multi-bounce beta default (0 B extra VRAM).
+  CHECK(empty.multiBounceBeta == 0.5f);
+  const std::uint32_t packedPos = 3U | packProbeScrollShift({3, -1, 2});
+  CHECK((packedPos & 3U) == 3U);
+  CHECK(unpackProbeScrollShift(packedPos) == std::array<std::int32_t, 3>{3, -1, 2});
+  const std::uint32_t packedNeg = 2U | packProbeScrollShift({-15, 0, -127});
+  CHECK(unpackProbeScrollShift(packedNeg) == std::array<std::int32_t, 3>{-15, 0, -127});
+
   RenderPipelineShaderSet shaders{};
   shaders.computeArtifacts.emplace("diffuse_gi/roma_rotate", "diffuse_gi/diffuse_gi_roma_rotate.comp.spv");
   shaders.computeArtifacts.emplace("diffuse_gi/screen_probe_update",

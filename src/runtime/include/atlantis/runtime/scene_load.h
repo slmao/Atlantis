@@ -71,8 +71,11 @@ struct LocalBounds {
   friend bool operator==(const LocalBounds&, const LocalBounds&) = default;
 };
 
-// Spec 0269 / ADR 0306 D3: CPU static scene cache for AABB-culled camera-following local volume scrolling.
+// Spec 0269 / ADR 0306 D3 & Spec 0270 / ADR 0307 D1/D4: CPU scene cache for async scrolling & dynamic transform GI.
+using StaticVoxelMeshMap = std::unordered_map<atlantis::asset_system::AssetId, PickMeshGeometry>;
+
 struct StaticVoxelInstance {
+  atlantis::world::ecs::EntityId entity{};
   atlantis::asset_system::AssetId meshAsset = 0;
   std::array<float, 16> worldMatrix{};
   std::array<float, 3> worldMin{0.0f, 0.0f, 0.0f};
@@ -83,8 +86,9 @@ struct StaticVoxelInstance {
 };
 
 struct StaticVoxelSceneCache {
-  std::unordered_map<atlantis::asset_system::AssetId, PickMeshGeometry> meshes;
+  std::shared_ptr<const StaticVoxelMeshMap> meshes;
   std::vector<StaticVoxelInstance> instances;
+  std::unordered_map<std::uint64_t, std::size_t> entityToIndex;
   atlantis::renderer::WorldProbeGridConfig baseConfig{};
   bool scrollable = false;
 };

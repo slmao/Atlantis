@@ -270,6 +270,22 @@ struct DeferredProbeWorldGiInput {
   std::uint32_t surfaceRecordCount = 0;
 };
 
+// Spec 0270 / ADR 0307 D2: pack/unpack signed int8 probe-grid shift (dx, dy, dz) in surfaceCacheInfo.w bits [8..31].
+[[nodiscard]] constexpr std::uint32_t packProbeScrollShift(std::array<std::int32_t, 3> shift) noexcept {
+  const auto byteOf = [](std::int32_t v) noexcept -> std::uint32_t {
+    return static_cast<std::uint32_t>(static_cast<std::uint8_t>(v));
+  };
+  return (byteOf(shift[0]) << 8U) | (byteOf(shift[1]) << 16U) | (byteOf(shift[2]) << 24U);
+}
+
+[[nodiscard]] constexpr std::array<std::int32_t, 3> unpackProbeScrollShift(std::uint32_t flags) noexcept {
+  const auto sbyte = [](std::uint32_t b) noexcept -> std::int32_t {
+    const std::int32_t v = static_cast<std::int32_t>(b & 0xFFU);
+    return v >= 128 ? (v - 256) : v;
+  };
+  return {sbyte(flags >> 8U), sbyte(flags >> 16U), sbyte(flags >> 24U)};
+}
+
 // Logical VRAM footprint estimate (excluding device alignment) used by budget guards and CPU tests.
 [[nodiscard]] std::uint64_t estimateProbeWorldBudgetBytes(rhi::Extent2D extent, const WorldProbeGridConfig& config,
                                                           bool enableScreenProbe = false) noexcept;
@@ -283,7 +299,9 @@ struct ProbeWorldGiResources {
   std::uint32_t surfaceRecordCount = 0;
   std::uint32_t traceMode = 0;        // 0 = ROMA-2Z, 1 = BOM-DDA ablation
   std::uint32_t staggeredStride = 4;  // steady-state World Probe rotation stride (1 = full, 4 = 1/4)
-  float multiBounceBeta = 0.0f;       // 0.0 = single-bounce default, [0, 1] optional WorldPrev multi-bounce
+  float multiBounceBeta = 0.5f;       // Spec 0270 D3: energy-conserving multi-bounce default (0 = single-bounce)
+  bool pendingCarryOverRefresh = false;
+  std::array<std::int32_t, 3> pendingScrollShift{0, 0, 0};
   std::uint32_t screenTilesX = 0;
   std::uint32_t screenTilesY = 0;
   std::unique_ptr<rhi::ComputePipeline> romaRotatePipeline;

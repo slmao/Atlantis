@@ -509,12 +509,51 @@ SceneSurfaceCacheUpload voxelizeStaticScene(std::span<const VoxelMeshInstance> i
   return out;
 }
 
-SceneSurfaceCacheUpload recenterVoxelScene(const StaticVoxelSceneCache& cache, const std::array<float, 3>& focus,
-                                           std::uint64_t sceneGeneration, std::uint64_t uploadRevision) {
+namespace {
+[[nodiscard]] std::uint64_t voxelEntityKey(atlantis::world::ecs::EntityId e) noexcept {
+  return (static_cast<std::uint64_t>(e.generation()) << 32U) | static_cast<std::uint64_t>(e.index());
+}
+
+[[nodiscard]] bool aabbOverlaps(const std::array<float, 3>& aMin, const std::array<float, 3>& aMax,
+                                const std::array<float, 3>& bMin, const std::array<float, 3>& bMax) noexcept {
+  return !(aMax[0] < bMin[0] || aMin[0] > bMax[0] || aMax[1] < bMin[1] || aMin[1] > bMax[1] ||
+           aMax[2] < bMin[2] || aMin[2] > bMax[2]);
+}
+
+void computeTransformedBounds(const PickMeshGeometry& geom, const std::array<float, 16>& worldMatrix,
+                              std::array<float, 3>& outMin, std::array<float, 3>& outMax) noexcept {
+  Vec3f iMin{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
+             std::numeric_limits<float>::max()};
+  Vec3f iMax{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(),
+             std::numeric_limits<float>::lowest()};
+  for (int corner = 0; corner < 8; ++corner) {
+    const std::array<float, 3> p{(corner & 1) ? geom.localMax[0] : geom.localMin[0],
+                                 (corner & 2) ? geom.localMax[1] : geom.localMin[1],
+                                 (corner & 4) ? geom.localMax[2] : geom.localMin[2]};
+    const Vec3f wp = transformPoint(worldMatrix, p);
+    iMin.x = std::min(iMin.x, wp.x);
+    iMin.y = std::min(iMin.y, wp.y);
+    iMin.z = std::min(iMin.z, wp.z);
+    iMax.x = std::max(iMax.x, wp.x);
+    iMax.y = std::max(iMax.y, wp.y);
+    iMax.z = std::max(iMax.z, wp.z);
+  }
+  outMin = {iMin.x, iMin.y, iMin.z};
+  outMax = {iMax.x, iMax.y, iMax.z};
+}
+}  // namespace
+
+SceneSurfaceCacheUpload recenterVoxelScene(const StaticVoxelSceneCache& cache, const std::array<float, 3>& targetCenter,
+                                           std::uint64_t sceneGeneration, std::uint64_t uploadRevision,
+                                           bool snapCenter) {
   WorldProbeGridConfig cfg = cache.baseConfig;
   const float spacing = std::max(cfg.spacing, 1e-3f);
-  const auto snap = [spacing](float v) { return std::round(v / spacing) * spacing; };
-  cfg.volumeCenter = {snap(focus[0]), snap(focus[1]), snap(focus[2])};
+  if (snapCenter && cache.scrollable) {
+    const auto snap = [spacing](float v) { return std::round(v / spacing) * spacing; };
+    cfg.volumeCenter = {snap(targetCenter[0]), snap(targetCenter[1]), snap(targetCenter[2])};
+  } else {
+    cfg.volumeCenter = targetCenter;
+  }
   cfg.gridOrigin = {
       cfg.volumeCenter[0] - 0.5f * static_cast<float>(cfg.gridDims[0] - 1U) * cfg.spacing,
       cfg.volumeCenter[1] - 0.5f * static_cast<float>(cfg.gridDims[1] - 1U) * cfg.spacing,
@@ -527,32 +566,76 @@ SceneSurfaceCacheUpload recenterVoxelScene(const StaticVoxelSceneCache& cache, c
                                     cfg.volumeCenter[2] + he[2]};
 
   std::vector<VoxelMeshInstance> active;
-  active.reserve(cache.instances.size());
-  for (const auto& inst : cache.instances) {
-    if (inst.worldMax[0] < volMin[0] || inst.worldMin[0] > volMax[0] ||
-        inst.worldMax[1] < volMin[1] || inst.worldMin[1] > volMax[1] ||
-        inst.worldMax[2] < volMin[2] || inst.worldMin[2] > volMax[2]) {
-      continue;
+  if (cache.meshes) {
+    active.reserve(cache.instances.size());
+    for (const auto& inst : cache.instances) {
+      if (!aabbOverlaps(inst.worldMin, inst.worldMax, volMin, volMax)) continue;
+      const auto git = cache.meshes->find(inst.meshAsset);
+      if (git == cache.meshes->end() || git->second.positions.empty()) continue;
+      active.push_back(VoxelMeshInstance{
+          .geometry = &git->second,
+          .worldMatrix = inst.worldMatrix,
+          .linearAlbedo = inst.linearAlbedo,
+          .linearEmissive = inst.linearEmissive,
+          .worldMin = inst.worldMin,
+          .worldMax = inst.worldMax,
+          .hasWorldBounds = true,
+          .pureMetal = inst.pureMetal,
+      });
     }
-    const auto git = cache.meshes.find(inst.meshAsset);
-    if (git == cache.meshes.end() || git->second.positions.empty()) continue;
-    active.push_back(VoxelMeshInstance{
-        .geometry = &git->second,
-        .worldMatrix = inst.worldMatrix,
-        .linearAlbedo = inst.linearAlbedo,
-        .linearEmissive = inst.linearEmissive,
-        .worldMin = inst.worldMin,
-        .worldMax = inst.worldMax,
-        .hasWorldBounds = true,
-        .pureMetal = inst.pureMetal,
-    });
   }
   auto result = voxelizeStaticScene(active, cfg, sceneGeneration, true, uploadRevision);
-  ATLANTIS_LOG_INFO("Diffuse GI volume scroll resolution={}^3 active_instances={}/{} records={} center=({:.2f},{:.2f},{:.2f}) refusal={}",
-                    result.config.romaResolution, active.size(), cache.instances.size(), result.surfaceStatic.size(),
-                    result.config.volumeCenter[0], result.config.volumeCenter[1], result.config.volumeCenter[2],
+  ATLANTIS_LOG_INFO("Diffuse GI volume {} resolution={}^3 active_instances={}/{} records={} center=({:.2f},{:.2f},{:.2f}) refusal={}",
+                    snapCenter ? "scroll" : "refresh", result.config.romaResolution, active.size(),
+                    cache.instances.size(), result.surfaceStatic.size(), result.config.volumeCenter[0],
+                    result.config.volumeCenter[1], result.config.volumeCenter[2],
                     result.refusal.empty() ? "none" : result.refusal);
   return result;
+}
+
+std::shared_ptr<StaticVoxelSceneCache> updateDynamicVoxelInstances(
+    const StaticVoxelSceneCache& current, std::span<const DynamicVoxelTransformUpdate> updates,
+    const std::array<float, 3>& activeCenter, const std::array<float, 3>& activeHalfExtents) {
+  if (!current.meshes || current.instances.empty() || updates.empty()) return nullptr;
+  const std::array<float, 3> volMin{activeCenter[0] - activeHalfExtents[0], activeCenter[1] - activeHalfExtents[1],
+                                    activeCenter[2] - activeHalfExtents[2]};
+  const std::array<float, 3> volMax{activeCenter[0] + activeHalfExtents[0], activeCenter[1] + activeHalfExtents[1],
+                                    activeCenter[2] + activeHalfExtents[2]};
+
+  std::shared_ptr<StaticVoxelSceneCache> next;
+  for (const auto& upd : updates) {
+    const auto idxIt = current.entityToIndex.find(voxelEntityKey(upd.entity));
+    if (idxIt == current.entityToIndex.end() || idxIt->second >= current.instances.size()) continue;
+    const auto& curInst = current.instances[idxIt->second];
+    const float dx = upd.worldMatrix[12] - curInst.worldMatrix[12];
+    const float dy = upd.worldMatrix[13] - curInst.worldMatrix[13];
+    const float dz = upd.worldMatrix[14] - curInst.worldMatrix[14];
+    const bool transMoved = (dx * dx + dy * dy + dz * dz) >= (0.25f * 0.25f);
+    bool matChanged = transMoved;
+    if (!matChanged) {
+      for (std::size_t k = 0; k < 12U; ++k) {
+        if (std::abs(upd.worldMatrix[k] - curInst.worldMatrix[k]) >= 0.05f) {
+          matChanged = true;
+          break;
+        }
+      }
+    }
+    if (!matChanged) continue;
+    const auto meshIt = current.meshes->find(curInst.meshAsset);
+    if (meshIt == current.meshes->end()) continue;
+    std::array<float, 3> newMin{}, newMax{};
+    computeTransformedBounds(meshIt->second, upd.worldMatrix, newMin, newMax);
+    if (!aabbOverlaps(curInst.worldMin, curInst.worldMax, volMin, volMax) &&
+        !aabbOverlaps(newMin, newMax, volMin, volMax)) {
+      continue;
+    }
+    if (!next) next = std::make_shared<StaticVoxelSceneCache>(current);
+    auto& dst = next->instances[idxIt->second];
+    dst.worldMatrix = upd.worldMatrix;
+    dst.worldMin = newMin;
+    dst.worldMax = newMax;
+  }
+  return next;
 }
 
 SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
@@ -633,6 +716,7 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
     inst.hasWorldBounds = true;
     if (outScrollCache != nullptr) {
       cachedInstances.push_back(StaticVoxelInstance{
+          .entity = item.entity,
           .meshAsset = item.renderable.meshAsset,
           .worldMatrix = inst.worldMatrix,
           .worldMin = inst.worldMin,
@@ -681,7 +765,12 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
   if (outScrollCache != nullptr) {
     outScrollCache->scrollable = scrollable;
     outScrollCache->baseConfig = cfg;
-    outScrollCache->instances = scrollable ? std::move(cachedInstances) : std::vector<StaticVoxelInstance>{};
+    outScrollCache->instances = std::move(cachedInstances);
+    outScrollCache->entityToIndex.clear();
+    outScrollCache->entityToIndex.reserve(outScrollCache->instances.size());
+    for (std::size_t idx = 0; idx < outScrollCache->instances.size(); ++idx) {
+      outScrollCache->entityToIndex.emplace(voxelEntityKey(outScrollCache->instances[idx].entity), idx);
+    }
   }
 
   auto result = voxelizeStaticScene(instances, cfg, sceneGeneration, true, uploadRevision);

@@ -2082,13 +2082,15 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       lifecycle_.markFailed();
       return ResultT::Err(connection::ControlError::CaptureFailed);
     }
-    maybeScrollDiffuseGiVolume(activeCamera->worldMatrix);
+    const auto activeSceneRenderables = collectActiveSceneRenderables();
+    syncDynamicDiffuseGi(activeSceneRenderables, /*waitForCompletion=*/true);
+    maybeScrollDiffuseGiVolume(activeCamera->worldMatrix, /*waitForCompletion=*/true);
     const bool hasSkinnedAnimators = animationHost_.hasSkinnedAnimators();
     atlantis::rhi::Buffer* skinJointPaletteBuffer = animationHost_.prepareGpuPalette(*device_);
     if (skinJointPaletteBuffer == nullptr && hasSkinnedAnimators) {
       return ResultT::Err(connection::ControlError::CaptureFailed);
     }
-    auto drawItems = assembleCaptureDrawItems(collectActiveSceneRenderables());
+    auto drawItems = assembleCaptureDrawItems(activeSceneRenderables);
     const bool hasDirectionalLight = lighting.value().directionalLightCount > 0;
     std::uint64_t cameraIdentity = 0;
     if (activeCameraEntity_) {

@@ -570,11 +570,11 @@ atlantis::Result<SceneLoadOutcome, RuntimeInitError> loadAndBakeScene(
     StaticVoxelSceneCache scrollCache{};
     giCache.emplace(detail::buildSceneSurfaceCacheUpload(baked, parts.pickGeometry, parts.materialDataMap,
                                                          parts.textureDataMap, 1U, std::nullopt, &scrollCache, 1U));
-    if (scrollCache.scrollable) {
+    if (!scrollCache.instances.empty()) {
       if (config.retainPickGeometry) {
-        scrollCache.meshes = parts.pickGeometry;
+        scrollCache.meshes = std::make_shared<StaticVoxelMeshMap>(parts.pickGeometry);
       } else {
-        scrollCache.meshes = std::move(parts.pickGeometry);
+        scrollCache.meshes = std::make_shared<StaticVoxelMeshMap>(std::move(parts.pickGeometry));
         parts.pickGeometry.clear();
       }
       voxelCache.emplace(std::move(scrollCache));
