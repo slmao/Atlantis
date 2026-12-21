@@ -246,15 +246,25 @@ public sealed record UiSessionPolicy(
     string? AuthorizedProjectRoot = null,
     string? AuthorizedDocumentId = null,
     IReadOnlySet<UiOpKind>? AllowedOperations = null,
-    bool AllowSharedTemplateWrites = false)
+    bool AllowSharedTemplateWrites = false,
+    string? AuthorizedDocumentPath = null)
 {
-    public bool IsDocumentAuthorizedForAi(string documentId, string? projectRoot, out string? reason)
+    public bool IsDocumentAuthorizedForAi(string documentId, string? projectRoot, out string? reason, string? documentPath = null)
     {
         if (!string.IsNullOrWhiteSpace(AuthorizedDocumentId) &&
             !string.Equals(AuthorizedDocumentId, documentId, StringComparison.Ordinal))
         {
             reason = $"AI authorization is bound to document '{AuthorizedDocumentId}', not '{documentId}'.";
             return false;
+        }
+        if (!string.IsNullOrWhiteSpace(AuthorizedDocumentPath))
+        {
+            if (string.IsNullOrWhiteSpace(documentPath) ||
+                !string.Equals(System.IO.Path.GetFullPath(AuthorizedDocumentPath), System.IO.Path.GetFullPath(documentPath), StringComparison.OrdinalIgnoreCase))
+            {
+                reason = $"AI authorization is bound to file '{AuthorizedDocumentPath}', not '{documentPath ?? "(unsaved)"}'.";
+                return false;
+            }
         }
         if (!string.IsNullOrWhiteSpace(AuthorizedProjectRoot) &&
             !string.IsNullOrWhiteSpace(projectRoot) &&

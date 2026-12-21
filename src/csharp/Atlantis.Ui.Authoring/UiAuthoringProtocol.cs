@@ -61,6 +61,7 @@ public static class UiAuthoringProtocol
                 UiOpKind.RemoveAnimation => "removeAnimation",
                 UiOpKind.SetTransition => "setTransition",
                 UiOpKind.RemoveTransition => "removeTransition",
+                UiOpKind.SetTheme => "setTheme",
                 _ => "unknown",
             });
             if (op.Parent is not null) w.WriteString("parent", op.Parent);
@@ -88,6 +89,7 @@ public static class UiAuthoringProtocol
             if (op.Animation is not null) { w.WritePropertyName("animation"); op.Animation.WriteJson(w, includeName: true); }
             if (op.TransitionName is not null) w.WriteString("transitionName", op.TransitionName);
             if (op.Transition is not null) { w.WritePropertyName("transition"); op.Transition.WriteJson(w); }
+            if (op.Theme is not null) w.WriteString("theme", op.Theme);
             if (op.Props is { Count: > 0 })
             {
                 w.WritePropertyName("props");
@@ -146,6 +148,7 @@ public static class UiAuthoringProtocol
                 "removeAnimation" => UiOpKind.RemoveAnimation,
                 "setTransition" => UiOpKind.SetTransition,
                 "removeTransition" => UiOpKind.RemoveTransition,
+                "setTheme" => UiOpKind.SetTheme,
                 _ => throw new FormatException($"Unknown UI operation '{opStr}'."),
             };
 
@@ -233,6 +236,7 @@ public static class UiAuthoringProtocol
                 Animation = animDef,
                 TransitionName = transName,
                 Transition = transDef,
+                Theme = GetString(el, "theme"),
                 Props = props,
                 Bindings = bindings,
                 Events = events,

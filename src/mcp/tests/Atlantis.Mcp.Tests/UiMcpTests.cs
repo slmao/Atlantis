@@ -49,6 +49,7 @@ internal static class UiMcpTests
             await TestM86ComplexInputDescribeLockAndHandoff(hostDll, repoRoot, Check);
             await TestM9RpgInventoryEndToEndHandoff(hostDll, repoRoot, Check);
             await TestM10ScopedContextAndRepairHandoff(hostDll, repoRoot, Check);
+            await TestM10RBatchAAuthSaveAndCandidates(hostDll, repoRoot, Check);
             Console.WriteLine($"UI MCP: {passed} checks passed, 0 failed");
             return 0;
         }
@@ -1298,6 +1299,97 @@ internal static class UiMcpTests
                   badRep.GetProperty("failureHandoff").GetProperty("draftPreserved").GetBoolean() &&
                   badRep.GetProperty("failureHandoff").GetProperty("failureStage").GetString() == "LockOrScope",
                 "M10.2 MCP: failed repair returns localized failureHandoff with draftPreserved=true and 0 writes");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { }
+        }
+    }
+
+    // Spec 0269 (M10-R Batch A): real stdio MCP check for AuthorizedDocumentPath, DocumentSaved event, and shared requiredBindingCandidates.
+    private static async Task TestM10RBatchAAuthSaveAndCandidates(string hostDll, string repoRoot, Action<bool, string> check)
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), "atlantis_mcp_m10r_a_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            string srcUiDir = Path.Combine(repoRoot, "examples", "csharp", "TimedRacing", "assets", "ui");
+            static void CopyTree(string src, string dst)
+            {
+                Directory.CreateDirectory(dst);
+                foreach (string f in Directory.GetFiles(src)) File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), overwrite: true);
+                foreach (string d in Directory.GetDirectories(src)) CopyTree(d, Path.Combine(dst, Path.GetFileName(d)));
+            }
+            CopyTree(srcUiDir, tmpDir);
+            string hudPath = Path.Combine(tmpDir, "race_hud.ui.json");
+            string copyPath = Path.Combine(tmpDir, "race_hud_copy.ui.json");
+            File.Copy(hudPath, copyPath, overwrite: true);
+
+            var (cat, _) = UiProjectCatalog.LoadFromDirectory(tmpDir);
+            var session = new UiAuthoringSession { ProjectRoot = tmpDir };
+            session.AttachProjectCatalog(cat!);
+            var (doc, rev, _) = session.OpenFile(hudPath);
+            check(doc is not null && rev == 1, "M10-R Batch A MCP: opened TimedRacing HUD");
+            string hudId = doc!.Id;
+            session.Policy = new UiSessionPolicy(
+                AllowAiDraftWrites: true,
+                AllowAiDiskSave: true,
+                AiScopeCeiling: new UiEditScope(AllowedNodeIds: new HashSet<string>(StringComparer.Ordinal) { "race/timer" }),
+                AuthorizedProjectRoot: tmpDir,
+                AuthorizedDocumentId: hudId,
+                AuthorizedDocumentPath: hudPath);
+
+            ulong savedRev = 0;
+            string? savedDoc = null;
+            using var server = new UiAuthoringServer(session, tmpDir);
+            server.DocumentSaved += (d, r, _, _) => { savedDoc = d; savedRev = r; };
+            string sessionFile = Path.Combine(tmpDir, "ui-session.json");
+            File.WriteAllText(sessionFile, JsonSerializer.Serialize(new
+            {
+                protocol = server.Discovery.Protocol,
+                port = server.Discovery.Port,
+                token = server.Discovery.Token,
+                pid = server.Discovery.Pid,
+                projectRoot = server.Discovery.ProjectRoot,
+            }));
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            await using McpClient client = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
+            {
+                Name = "atlantis-ui-mcp-m10r-a",
+                Command = "dotnet",
+                Arguments = [hostDll, "--ui-session", sessionFile],
+            }), cancellationToken: cts.Token);
+
+            var tools = await client.ListToolsAsync(cancellationToken: cts.Token);
+            check(tools.Count == 9, "M10-R Batch A MCP: closed 9-tool ui.* tier preserved");
+
+            // ui.describe exposes shared requiredBindingCandidates (requiresExplicitChoice=true for Counter@1.0.0) & authorizedDocumentPath!
+            JsonElement desc = await CallJson(client, "ui.describe", "{}", expectError: false, cts.Token);
+            JsonElement counterCands = desc.GetProperty("componentDetails").GetProperty("Counter@1.0.0").GetProperty("requiredBindingCandidates").GetProperty("value");
+            check(counterCands.GetProperty("requiresExplicitChoice").GetBoolean() &&
+                  counterCands.GetProperty("compatiblePorts").GetArrayLength() > 1 &&
+                  desc.GetProperty("policy").GetProperty("authorizedDocumentPath").GetString() == hudPath,
+                "M10-R Batch A MCP: ui.describe projects requiredBindingCandidates and authorizedDocumentPath");
+
+            // Scoped write to race/timer succeeds and ui.save triggers DocumentSaved callback!
+            JsonElement okCommit = await CallJson(client, "ui.commit",
+                $$"""{"document":"{{hudId}}","expectedRevision":1,"requestId":"m10ra-timer","operations":[{"op":"setProp","target":"race","partId":"timer","property":"inset","value":[540,24]}]}""",
+                expectError: false, cts.Token);
+            check(okCommit.GetProperty("ok").GetBoolean() && okCommit.GetProperty("revision").GetUInt64() == 2,
+                "M10-R Batch A MCP: scoped part write to race/timer succeeds at r2");
+
+            JsonElement saveRes = await CallJson(client, "ui.save", $$"""{"document":"{{hudId}}"}""", expectError: false, cts.Token);
+            check(saveRes.GetProperty("ok").GetBoolean() && savedDoc == hudId && savedRev == 2,
+                "M10-R Batch A MCP: ui.save succeeds and fires DocumentSaved(r2)");
+
+            // Same-ID file opened at copyPath must fail AI write & save with AuthorizationRequired!
+            server.RunExclusive(s => s.OpenFile(copyPath));
+            JsonElement copyDeny = await CallJson(client, "ui.commit",
+                $$"""{"document":"{{hudId}}","expectedRevision":1,"requestId":"m10ra-copy","operations":[{"op":"setProp","target":"race","partId":"timer","property":"inset","value":[500,24]}]}""",
+                expectError: true, cts.Token);
+            check(!copyDeny.GetProperty("ok").GetBoolean() && HasDiag(copyDeny, "AuthorizationRequired"),
+                "M10-R Batch A MCP: same-ID copy at different path rejected with AuthorizationRequired");
         }
         finally
         {

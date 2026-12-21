@@ -25,6 +25,7 @@ public enum UiOpKind
     RemoveAnimation,
     SetTransition,
     RemoveTransition,
+    SetTheme,
 }
 
 public enum UiActorKind
@@ -71,6 +72,7 @@ public sealed record UiOperation
     public UiAnimationDefinition? Animation { get; init; }
     public string? TransitionName { get; init; }
     public UiTransitionDefinition? Transition { get; init; }
+    public string? Theme { get; init; }
     public IReadOnlyDictionary<string, UiPropValue>? Props { get; init; }
     public IReadOnlyDictionary<string, string>? Bindings { get; init; }
     public IReadOnlyDictionary<string, string>? Events { get; init; }

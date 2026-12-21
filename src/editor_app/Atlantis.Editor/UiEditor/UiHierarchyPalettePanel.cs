@@ -399,6 +399,13 @@ public sealed class UiHierarchyPalettePanel : Border
         });
 
         var pickers = new List<(string Port, Func<string?> ReadChoice)>();
+        Button? insertBtn = null;
+        void UpdateInsertEnabled()
+        {
+            if (insertBtn is null) return;
+            insertBtn.IsEnabled = pickers.All(static p => !string.IsNullOrEmpty(p.ReadChoice()));
+        }
+
         foreach (UiRequiredBindingCandidate cand in candidates)
         {
             root.Children.Add(new TextBlock
@@ -412,12 +419,21 @@ public sealed class UiHierarchyPalettePanel : Border
             if (cand.CompatiblePorts.Count > 0)
             {
                 var items = cand.CompatiblePorts
-                    .Select(static p => p.SampleValue is not null ? $"{p.Name} ({p.Kind} · {p.SampleValue})" : $"{p.Name} ({p.Kind})")
+                    .Select(static p =>
+                    {
+                        string meta = p.SampleValue is not null ? $"{p.Kind} · {p.SampleValue}" : p.Kind.ToString();
+                        return !string.IsNullOrWhiteSpace(p.Description) ? $"{p.Name} ({meta} — {p.Description})" : $"{p.Name} ({meta})";
+                    })
                     .ToList();
+                // Leave ambiguous multi-candidate ports unselected until user picks explicitly (Spec 0269 R4).
+                int initialIdx = cand.UniqueDefaultPort is not null
+                    ? cand.CompatiblePorts.ToList().FindIndex(p => string.Equals(p.Name, cand.UniqueDefaultPort, StringComparison.Ordinal))
+                    : -1;
                 var combo = new ComboBox
                 {
                     ItemsSource = items,
-                    SelectedIndex = 0,
+                    SelectedIndex = initialIdx,
+                    PlaceholderText = "Select compatible data port...",
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     FontSize = 11.5,
                     FontFamily = UiEditorTheme.MonoFont,
@@ -426,6 +442,7 @@ public sealed class UiHierarchyPalettePanel : Border
                 };
                 var portsRef = cand.CompatiblePorts;
                 pickers.Add((cand.BindingPort, () => combo.SelectedIndex >= 0 && combo.SelectedIndex < portsRef.Count ? portsRef[combo.SelectedIndex].Name : null));
+                combo.SelectionChanged += (_, _) => UpdateInsertEnabled();
                 root.Children.Add(combo);
             }
             else
@@ -439,6 +456,7 @@ public sealed class UiHierarchyPalettePanel : Border
                     BorderBrush = UiEditorTheme.LineStrong,
                 };
                 pickers.Add((cand.BindingPort, () => string.IsNullOrWhiteSpace(manual.Text) ? null : manual.Text.Trim()));
+                manual.TextChanged += (_, _) => UpdateInsertEnabled();
                 root.Children.Add(manual);
             }
         }
@@ -447,7 +465,8 @@ public sealed class UiHierarchyPalettePanel : Border
         var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, 0, 0) };
         var cancelBtn = new Button { Content = "Cancel", Height = 28, MinHeight = 28, Padding = new Thickness(12, 0), Background = UiEditorTheme.RaisedBg, BorderBrush = UiEditorTheme.LineStrong, CornerRadius = new CornerRadius(6) };
         cancelBtn.Click += (_, _) => dlg.Close();
-        var insertBtn = new Button { Content = "Insert", Height = 28, MinHeight = 28, Padding = new Thickness(12, 0), Background = UiEditorTheme.Primary, BorderBrush = UiEditorTheme.PrimaryBorder, Foreground = Brushes.White, CornerRadius = new CornerRadius(6) };
+        insertBtn = new Button { Content = "Insert", Height = 28, MinHeight = 28, Padding = new Thickness(12, 0), Background = UiEditorTheme.Primary, BorderBrush = UiEditorTheme.PrimaryBorder, Foreground = Brushes.White, CornerRadius = new CornerRadius(6) };
+        UpdateInsertEnabled();
         insertBtn.Click += (_, _) =>
         {
             var map = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -473,9 +492,7 @@ public sealed class UiHierarchyPalettePanel : Border
     private void ExtractSelectedToComponent()
     {
         if (_workspace.SelectedNodeId is not { } selId || selId.Contains('/')) return;
-        string cleanName = new string(selId.Where(char.IsLetterOrDigit).ToArray());
-        if (string.IsNullOrEmpty(cleanName)) cleanName = "CustomComponent";
-        string compId = char.ToUpperInvariant(cleanName[0]) + cleanName.Substring(1);
+        string compId = _workspace.SuggestUniqueComponentId(selId);
         _workspace.ExtractSelectionToComponent(selId, compId, "1.0.0", replaceWithInstance: true, out _, out _);
     }
 
