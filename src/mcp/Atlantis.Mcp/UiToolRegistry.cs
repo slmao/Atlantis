@@ -95,8 +95,8 @@ internal sealed class UiToolRegistry
     private static readonly (string Name, string WireMethod, string Description, string SchemaJson)[] Specs =
     [
         ("ui.describe", "ui.describe",
-            "List open UI documents, widget/component/theme schemas, and zero-load data/action ports.",
-            """{"type":"object","properties":{},"additionalProperties":false}"""),
+            "List open UI documents, widget/component/theme schemas, and zero-load data/action ports; supports optional task-scoped context filtering.",
+            """{"type":"object","properties":{"document":{"type":"string"},"focusNodes":{"type":"array","items":{"type":"string"}},"taskGoal":{"type":"string"},"includeLayout":{"type":"boolean"},"viewports":{"type":"array"}},"additionalProperties":false}"""),
         ("ui.read", "ui.read",
             "Read one UI document's canonical JSON, current revision, and active locks.",
             """{"type":"object","properties":{"document":{"type":"string"}},"required":["document"],"additionalProperties":false}"""),

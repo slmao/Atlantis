@@ -13,7 +13,7 @@ internal static class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: Atlantis.Ui.Cli <validate|new|commit|read|describe|undo|redo|save|preview-diff|query-layout|validate-repair|lock|check-project|build-package> [options]");
+            Console.Error.WriteLine("Usage: Atlantis.Ui.Cli <validate|new|commit|read|describe|undo|redo|save|preview-diff|query-layout|validate-repair|lock|check-project|build-package|benchmark> [options]");
             return 2;
         }
 
@@ -87,6 +87,21 @@ internal static class Program
                 var (ok, json) = UiProjectPackager.BuildPackage(dir, outDir);
                 Console.WriteLine(json);
                 return ok ? 0 : 1;
+            }
+            case "benchmark":
+            {
+                string repoRoot = GetOption(args, "--repo") ?? Directory.GetCurrentDirectory();
+                string? outPath = GetOption(args, "--out");
+                UiM10BenchmarkReport report = UiEfficiencyBenchmark.RunAll(repoRoot);
+                string json = UiEfficiencyBenchmark.SerializeJson(report);
+                if (!string.IsNullOrWhiteSpace(outPath))
+                {
+                    string? parent = Path.GetDirectoryName(Path.GetFullPath(outPath));
+                    if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                    File.WriteAllText(outPath, json, new UTF8Encoding(false));
+                }
+                Console.WriteLine(json);
+                return report.AggregateProtection.TotalViolations == 0 ? 0 : 1;
             }
             case "new":
             {

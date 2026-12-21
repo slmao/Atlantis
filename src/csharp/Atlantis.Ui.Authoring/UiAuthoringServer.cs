@@ -129,7 +129,7 @@ public sealed class UiAuthoringServer : IDisposable
                 {
                     "ui.new" => HandleNew(p),
                     "ui.open" => HandleOpen(p),
-                    "ui.describe" => HandleDescribe(),
+                    "ui.describe" => HandleDescribe(p),
                     "ui.read" => HandleRead(p),
                     "ui.queryLayout" => HandleQueryLayout(p),
                     "ui.previewDiff" => HandlePreviewDiff(p),
@@ -192,12 +192,30 @@ public sealed class UiAuthoringServer : IDisposable
         });
     }
 
-    private string HandleDescribe() => WriteJson(w =>
+    private string HandleDescribe(JsonElement p) => WriteJson(w =>
     {
         (string? activeDoc, string? selectedNode) = EditorContextProvider?.Invoke() ?? (null, null);
         IReadOnlyList<string> docIds = _session.ListDocumentIds();
-        activeDoc ??= docIds.Count > 0 ? docIds[0] : null;
+        string? reqDoc = UiAuthoringProtocol.GetString(p, "document");
+        string? taskGoal = UiAuthoringProtocol.GetString(p, "taskGoal");
+        var focusNodes = new List<string>();
+        if (p.TryGetProperty("focusNodes", out JsonElement fnEl) && fnEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in fnEl.EnumerateArray())
+                if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                    focusNodes.Add(item.GetString()!);
+        }
+        bool scopedMode = !string.IsNullOrWhiteSpace(reqDoc) || focusNodes.Count > 0 || !string.IsNullOrWhiteSpace(taskGoal);
+        activeDoc = !string.IsNullOrWhiteSpace(reqDoc) ? reqDoc : (activeDoc ?? (docIds.Count > 0 ? docIds[0] : null));
         UiSessionPolicy pol = _session.Policy;
+
+        if (scopedMode && !string.IsNullOrWhiteSpace(activeDoc) &&
+            _session.TryRead(activeDoc, out UiDocument? scopedDoc, out ulong scopedRev, out UiLockSet? scopedLocks) &&
+            scopedDoc is not null)
+        {
+            WriteScopedDescribe(w, scopedDoc, scopedRev, scopedLocks ?? new UiLockSet(), selectedNode, focusNodes, taskGoal, p, pol, docIds);
+            return;
+        }
 
         w.WriteStartObject();
         w.WriteBoolean("ok", true);
@@ -343,6 +361,7 @@ public sealed class UiAuthoringServer : IDisposable
         w.WriteBoolean("allowAiDraftWrites", pol.AllowAiDraftWrites);
         w.WriteBoolean("allowAiDiskSave", pol.AllowAiDiskSave);
         w.WriteBoolean("allowAiUndoHuman", pol.AllowAiUndoHuman);
+        w.WriteBoolean("allowSharedTemplateWrites", pol.AllowSharedTemplateWrites);
         w.WriteNumber("maxAiRepairAttempts", pol.MaxAiRepairAttempts);
         w.WriteNumber("maxAiOperations", pol.MaxAiOperations);
         if (!string.IsNullOrWhiteSpace(pol.AuthorizedProjectRoot)) w.WriteString("authorizedProjectRoot", pol.AuthorizedProjectRoot);
@@ -476,6 +495,221 @@ public sealed class UiAuthoringServer : IDisposable
         foreach (UiNode child in node.Children) WriteInstanceSlotsRecursive(w, child);
         foreach (var kv in node.Slots)
             foreach (UiNode sChild in kv.Value) WriteInstanceSlotsRecursive(w, sChild);
+    }
+
+    // Emits compact task-scoped context (selection, locks, component digests, compatible ports, layout & diagnostics) (Spec 0268 R2).
+    private void WriteScopedDescribe(
+        Utf8JsonWriter w,
+        UiDocument doc,
+        ulong rev,
+        UiLockSet locks,
+        string? selectedNode,
+        List<string> requestedFocus,
+        string? taskGoal,
+        JsonElement p,
+        UiSessionPolicy pol,
+        IReadOnlyList<string> docIds)
+    {
+        var effectiveFocus = new List<string>();
+        if (requestedFocus.Count > 0) effectiveFocus.AddRange(requestedFocus);
+        else if (!string.IsNullOrWhiteSpace(selectedNode)) effectiveFocus.Add(selectedNode);
+        else if (pol.AiScopeCeiling?.AllowedNodeIds is { Count: > 0 } ceilIds) effectiveFocus.AddRange(ceilIds);
+        else effectiveFocus.Add(doc.Root.Id);
+
+        var focusSubtreeIds = new HashSet<string>(StringComparer.Ordinal);
+        var focusNodes = new List<UiNode>();
+        var referencedWidgets = new HashSet<string>(StringComparer.Ordinal);
+        var referencedComponents = new HashSet<string>(StringComparer.Ordinal);
+        var referencedPorts = new HashSet<string>(StringComparer.Ordinal);
+        var referencedActions = new HashSet<string>(StringComparer.Ordinal);
+        var neededKinds = new HashSet<UiPropKind>();
+
+        foreach (string fid in effectiveFocus)
+        {
+            UiNode? start = doc.Root.FindNode(fid);
+            if (start is null) continue;
+            CollectFocusSubtree(start, focusSubtreeIds, focusNodes, referencedWidgets, referencedComponents, referencedPorts, referencedActions);
+        }
+
+        foreach (string wType in referencedWidgets)
+        {
+            if (_session.Catalog.TryGetWidget(wType, out UiWidgetSchema? ws) && ws is not null)
+                foreach (UiPropSchema ps in ws.Properties.Values) neededKinds.Add(ps.Kind);
+        }
+        if (neededKinds.Count == 0) neededKinds.Add(UiPropKind.String);
+
+        bool includeLayout = !p.TryGetProperty("includeLayout", out JsonElement ilEl) || ilEl.ValueKind != JsonValueKind.False;
+        IReadOnlyList<UiViewportSpec>? reqVps = UiAuthoringProtocol.ParseViewports(p);
+        if (reqVps is null && !string.IsNullOrWhiteSpace(taskGoal) &&
+            (taskGoal.Contains("narrow", StringComparison.OrdinalIgnoreCase) || taskGoal.Contains("responsive", StringComparison.OrdinalIgnoreCase)))
+            reqVps = UiPreviewDiffEngine.ResponsiveViewports;
+
+        var diags = UiDocumentValidator.Validate(doc, _session.Catalog, _session.ProjectCatalog, _session.Ports);
+
+        w.WriteStartObject();
+        w.WriteBoolean("ok", true);
+        w.WriteString("protocol", UiAuthoringProtocol.ProtocolId);
+        w.WriteBoolean("scoped", true);
+        if (!string.IsNullOrWhiteSpace(Discovery.ProjectRoot)) w.WriteString("projectRoot", Discovery.ProjectRoot);
+        w.WriteString("activeDocument", doc.Id);
+        if (!string.IsNullOrWhiteSpace(selectedNode)) w.WriteString("selectedNodeId", selectedNode);
+        w.WriteNumber("revision", rev);
+        w.WritePropertyName("documents");
+        w.WriteStartArray();
+        foreach (string id in docIds) w.WriteStringValue(id);
+        w.WriteEndArray();
+
+        w.WritePropertyName("policy");
+        w.WriteStartObject();
+        w.WriteBoolean("allowAiDraftWrites", pol.AllowAiDraftWrites);
+        w.WriteBoolean("allowAiDiskSave", pol.AllowAiDiskSave);
+        w.WriteBoolean("allowAiUndoHuman", pol.AllowAiUndoHuman);
+        w.WriteBoolean("allowSharedTemplateWrites", pol.AllowSharedTemplateWrites);
+        w.WriteNumber("maxAiRepairAttempts", pol.MaxAiRepairAttempts);
+        w.WriteNumber("maxAiOperations", pol.MaxAiOperations);
+        if (pol.AiScopeCeiling is not null) { w.WritePropertyName("scopeCeiling"); UiAuthoringProtocol.WriteScope(w, pol.AiScopeCeiling); }
+        w.WriteEndObject();
+
+        w.WritePropertyName("taskContext");
+        w.WriteStartObject();
+        w.WriteString("document", doc.Id);
+        w.WriteNumber("revision", rev);
+        if (!string.IsNullOrWhiteSpace(taskGoal)) w.WriteString("taskGoal", taskGoal);
+        if (doc.Theme is not null) w.WriteString("activeTheme", doc.Theme.Specifier);
+
+        w.WritePropertyName("focusNodes");
+        w.WriteStartArray();
+        foreach (string fid in effectiveFocus) w.WriteStringValue(fid);
+        w.WriteEndArray();
+
+        w.WritePropertyName("locks");
+        UiAuthoringProtocol.WriteLocks(w, locks);
+
+        w.WritePropertyName("nodes");
+        w.WriteStartArray();
+        foreach (UiNode n in focusNodes)
+        {
+            w.WriteStartObject();
+            w.WriteString("id", n.Id);
+            if (n.Type is not null) w.WriteString("type", n.Type);
+            if (n.Component is not null)
+            {
+                w.WriteString("component", n.Component.Specifier);
+                if (!string.IsNullOrEmpty(n.Component.Digest)) w.WriteString("digest", n.Component.Digest);
+            }
+            w.WriteBoolean("allowedByCeiling", pol.AiScopeCeiling is null || pol.AiScopeCeiling.IsNodeAllowed(doc, n.Id));
+            w.WriteBoolean("lockedStructure", locks.IsLockedForStructure(doc, n.Id, out _));
+            if (n.Bindings.Count > 0)
+            {
+                w.WritePropertyName("bindings");
+                w.WriteStartObject();
+                foreach (var bkv in n.Bindings.OrderBy(static k => k.Key, StringComparer.Ordinal)) w.WriteString(bkv.Key, bkv.Value);
+                w.WriteEndObject();
+            }
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+
+        if (_session.ProjectCatalog is { } pc)
+        {
+            w.WritePropertyName("themes");
+            w.WriteStartArray();
+            foreach (string t in pc.Themes.Themes.Keys.OrderBy(static k => k, StringComparer.Ordinal)) w.WriteStringValue(t);
+            w.WriteEndArray();
+
+            w.WritePropertyName("components");
+            w.WriteStartObject();
+            foreach (string compSpec in referencedComponents.OrderBy(static k => k, StringComparer.Ordinal))
+            {
+                if (!pc.Components.TryGet(compSpec, out var def) || def is null) continue;
+                w.WritePropertyName(compSpec);
+                w.WriteStartObject();
+                w.WriteString("version", def.Version);
+                w.WriteString("digest", def.Digest);
+                w.WritePropertyName("parts");
+                w.WriteStartArray();
+                foreach (string pt in def.Parts.Keys.OrderBy(static s => s, StringComparer.Ordinal)) w.WriteStringValue(pt);
+                w.WriteEndArray();
+                w.WriteEndObject();
+            }
+            w.WriteEndObject();
+
+            w.WritePropertyName("compatibleDataPorts");
+            w.WriteStartObject();
+            foreach (var dkv in pc.DataPorts.OrderBy(static k => k.Key, StringComparer.Ordinal))
+            {
+                if (!referencedPorts.Contains(dkv.Key) && !neededKinds.Contains(dkv.Value.Kind)) continue;
+                w.WritePropertyName(dkv.Key);
+                w.WriteStartObject();
+                w.WriteString("kind", dkv.Value.Kind.ToString());
+                if (dkv.Value.SampleValue is not null) w.WriteString("sampleValue", dkv.Value.SampleValue);
+                w.WriteEndObject();
+            }
+            w.WriteEndObject();
+        }
+
+        w.WritePropertyName("diagnostics");
+        UiAuthoringProtocol.WriteDiagnostics(w, diags);
+
+        if (includeLayout)
+        {
+            var probes = UiPreviewDiffEngine.QueryLayout(doc, _session.ProjectCatalog, reqVps, "en");
+            w.WritePropertyName("layout");
+            w.WriteStartArray();
+            foreach (UiViewportProbeResult vp in probes)
+            {
+                w.WriteStartObject();
+                w.WriteString("viewport", vp.Viewport);
+                w.WriteBoolean("hasOverflow", vp.HasOverflow);
+                w.WriteBoolean("hasClippedInteractive", vp.HasClippedInteractive);
+                w.WritePropertyName("nodes");
+                w.WriteStartArray();
+                foreach (UiLayoutNodeReport nr in vp.Nodes)
+                {
+                    if (!focusSubtreeIds.Contains(nr.Id) && !focusSubtreeIds.Any(fid => nr.Id.StartsWith(fid + "/", StringComparison.Ordinal))) continue;
+                    w.WriteStartObject();
+                    w.WriteString("id", nr.Id);
+                    w.WritePropertyName("rect");
+                    w.WriteStartArray();
+                    w.WriteNumberValue(Math.Round(nr.CanvasRect.X, 1));
+                    w.WriteNumberValue(Math.Round(nr.CanvasRect.Y, 1));
+                    w.WriteNumberValue(Math.Round(nr.CanvasRect.Width, 1));
+                    w.WriteNumberValue(Math.Round(nr.CanvasRect.Height, 1));
+                    w.WriteEndArray();
+                    w.WriteBoolean("clipped", nr.Clipped);
+                    w.WriteBoolean("textOverflow", nr.TextOverflow);
+                    w.WriteString("widthSource", nr.WidthSource.ToString());
+                    w.WriteString("heightSource", nr.HeightSource.ToString());
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+        }
+
+        w.WriteEndObject();
+        w.WriteEndObject();
+    }
+
+    private static void CollectFocusSubtree(
+        UiNode node,
+        HashSet<string> ids,
+        List<UiNode> nodes,
+        HashSet<string> widgets,
+        HashSet<string> components,
+        HashSet<string> ports,
+        HashSet<string> actions)
+    {
+        if (!ids.Add(node.Id)) return;
+        nodes.Add(node);
+        if (node.Type is not null) widgets.Add(node.Type);
+        if (node.Component is not null) components.Add(node.Component.Specifier);
+        foreach (string src in node.Bindings.Values) ports.Add(src);
+        foreach (UiEventAction ev in node.Events.Values) actions.Add(ev.Action);
+        foreach (UiNode child in node.Children) CollectFocusSubtree(child, ids, nodes, widgets, components, ports, actions);
+        foreach (var list in node.Slots.Values)
+            foreach (UiNode child in list) CollectFocusSubtree(child, ids, nodes, widgets, components, ports, actions);
     }
 
     private string HandleRead(JsonElement p)

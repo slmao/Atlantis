@@ -875,6 +875,43 @@ public static partial class Program
                 using var reopenM9 = new UiEditorWorkspaceModel();
                 Check(reopenM9.OpenFile(m9DocPath, out _) && reopenM9.Save().Ok, "ui-0267(M9-1): Reopen & re-save succeeds");
                 Check(m9Saved.AsSpan().SequenceEqual(File.ReadAllBytes(m9DocPath)), "ui-0267(M9-1): Official InventoryScreen round-trips byte-identically (T01)");
+
+                // Spec 0268 (UI-M10.1 & M10.3): multi-select batch ItemSlot style edit (selected-only, inherited vs overridden, 1 Undo), diagnostic jump & 2-doc review queue!
+                string m10OrigJson = UiDocumentCodec.Serialize(m9Ws.Document!);
+                var itemSlots = m9Ws.FindComponentInstances("ItemSlot");
+                Check(itemSlots.Count == 3, "ui-0268(M10.1): FindComponentInstances finds all 3 ItemSlot@1.0.0 instances");
+                m9Ws.SelectNodes(new[] { "equipWeaponSlot", "equipArmorSlot" });
+                Check(m9Ws.SelectedNodeIds.Count == 2 && m9Ws.SelectedNodeId == "equipWeaponSlot", "ui-0268(M10.1): Multi-select tracks 2 selected instances");
+                UiBatchInspectorSnapshot? batchSnap = m9Ws.GetBatchInspector();
+                Check(batchSnap is not null && batchSnap.ComponentInstanceCount == 2 &&
+                      batchSnap.CommonProperties.Any(static p => p.Name == "badgeText" && p.OverrideCount == 2 && p.InheritedValue is not null),
+                    "ui-0268(M10.1): Batch Inspector projects inherited default vs local override counts");
+                Check(m9Ws.BatchSetProperty("badgeText", UiPropValue.FromString("M10")).Ok, "ui-0268(M10.1): Batch style update commits in 1 atomic tx");
+                Check(m9Ws.Document!.Root.FindNode("equipWeaponSlot")!.Props["badgeText"].AsString() == "M10" &&
+                      m9Ws.Document.Root.FindNode("equipArmorSlot")!.Props["badgeText"].AsString() == "M10" &&
+                      m9Ws.Document.Root.FindNode("equipAccessorySlot")!.Props["badgeText"].AsString() == "EQP",
+                    "ui-0268(M10.1): Batch update touches ONLY selected instances and leaves equipAccessorySlot unchanged");
+                Check(m9Ws.Undo(out _) && string.Equals(m10OrigJson, UiDocumentCodec.Serialize(m9Ws.Document!), StringComparison.Ordinal),
+                    "ui-0268(M10.1): Single Undo restores exact original draft after batch edit");
+
+                Check(m9Ws.JumpToDiagnostic(UiDiagnostic.Error(UiErrorCode.PropertyOutOfRange, "test jump", nodeId: "detailDescription", property: "size")) &&
+                      m9Ws.SelectedNodeId == "detailDescription" && m9Ws.HighlightedDiagnosticProperty == "size",
+                    "ui-0268(M10.1): JumpToDiagnostic selects target node and highlights property");
+
+                // M10.3: 2 open documents in workspace -> Accept doc A, Reject doc B, Undo/Redo A, refuse unapproved shared template!
+                string m10DocBPath = Path.Combine(m9Dir, "inventory_screen_b.ui.json");
+                File.WriteAllText(m10DocBPath, File.ReadAllText(m9DocPath, Encoding.UTF8).Replace("\"id\": \"rpg-inventory-screen\"", "\"id\": \"rpg-inventory-b\""), new UTF8Encoding(false));
+                Check(m9Ws.OpenFile(m10DocBPath, out _), "ui-0268(M10.3): Open 2nd document tab cleanly");
+                Check(m9Ws.SwitchToDocument("rpg-inventory-screen"), "ui-0268(M10.3): Switch back to 1st document tab");
+                UiReviewProposal pA = m9Ws.StageReviewProposal("grp-m103", new[] { new UiOperation { Op = UiOpKind.SetProperty, Target = "equipWeaponSlot", Property = "badgeText", Value = UiPropValue.FromString("REV-A") } }, documentId: "rpg-inventory-screen", actor: UiActorKind.Human);
+                UiReviewProposal pB = m9Ws.StageReviewProposal("grp-m103", new[] { new UiOperation { Op = UiOpKind.SetProperty, Target = "equipWeaponSlot", Property = "badgeText", Value = UiPropValue.FromString("REV-B") } }, documentId: "rpg-inventory-b", actor: UiActorKind.Human);
+                UiReviewProposal pTpl = m9Ws.StageReviewProposal("grp-tpl", new[] { new UiOperation { Op = UiOpKind.SetProperty, Target = "equipArmorSlot", Property = "badgeText", Value = UiPropValue.FromString("TPL") } }, documentId: "rpg-inventory-screen", actor: UiActorKind.Human, touchesSharedTemplate: true);
+                Check(pA.Status == UiReviewStatus.Pending && pB.Status == UiReviewStatus.Pending && pTpl.Status == UiReviewStatus.Conflict,
+                    "ui-0268(M10.3): Review queue stages per-document proposals and gates shared template separately");
+                Check(m9Ws.AcceptReviewProposal(pA.ProposalId).Ok && m9Ws.RejectReviewProposal(pB.ProposalId) && !m9Ws.AcceptReviewProposal(pTpl.ProposalId).Ok,
+                    "ui-0268(M10.3): Accept doc A, reject doc B, refuse unapproved shared template");
+                Check(m9Ws.UndoReviewProposal(pA.ProposalId).Ok && m9Ws.RedoReviewProposal(pA.ProposalId).Ok,
+                    "ui-0268(M10.3): Undo & Redo accepted review proposal cleanly");
             }
         }
         finally
