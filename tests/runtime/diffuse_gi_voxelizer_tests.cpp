@@ -2,6 +2,7 @@
 #include "../../src/runtime/src/diffuse_gi_voxelizer.h"
 #include <atlantis/world/ecs/world.h>
 
+#include <algorithm>
 #include <bit>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -255,4 +256,294 @@ TEST_CASE("Spec 0270 R1/R4: AsyncDiffuseGiScroller coalescing, generation discar
   scroller.request(cache, {0.0f, 0.0f, 0.0f}, true, 1U, 4U);
   scroller.invalidate(2U);
   CHECK_FALSE(scroller.waitAndTake(2U).has_value());
+}
+
+TEST_CASE("Spec 0278 R3: fixed-point surface-cache attribution (16-axis ROMA vs 16-dir DDA vs 128-ray DDA + ablations)",
+          "[runtime][diffuse_gi][voxelizer]") {
+  // Build a 128^3 interior test box with a bright emissive sconce, warm point light, red wall, and open skylight gap.
+  const std::array<float, 16> kId{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  WorldProbeGridConfig cfg = WorldProbeGridConfig::bistroLocal128();
+  const auto floorQ = makeQuadMesh({-4, 0, -4}, {4, 0, -4}, {4, 0, 4}, {-4, 0, 4});
+  const auto backQ = makeQuadMesh({-4, 0, -4}, {4, 0, -4}, {4, 3.5f, -4}, {-4, 3.5f, -4});
+  const auto leftQ = makeQuadMesh({-4, 0, 4}, {-4, 0, -4}, {-4, 3.5f, -4}, {-4, 3.5f, 4});
+  const auto sconceQ = makeQuadMesh({-3.7f, 2.0f, -1.2f}, {-3.7f, 2.0f, -0.8f}, {-3.7f, 2.4f, -0.8f}, {-3.7f, 2.4f, -1.2f});
+  const std::vector<VoxelMeshInstance> instances = {
+      {.geometry = &floorQ, .worldMatrix = kId, .linearAlbedo = {0.45f, 0.45f, 0.45f}},
+      {.geometry = &backQ, .worldMatrix = kId, .linearAlbedo = {0.75f, 0.72f, 0.68f}},
+      {.geometry = &leftQ, .worldMatrix = kId, .linearAlbedo = {0.80f, 0.18f, 0.12f}},
+      {.geometry = &sconceQ, .worldMatrix = kId, .linearAlbedo = {0.2f, 0.2f, 0.2f}, .linearEmissive = {12.0f, 8.0f, 4.0f}},
+  };
+  const auto upload = voxelizeStaticScene(instances, cfg, 1U);
+  REQUIRE(upload.refusal.empty());
+  const int n = static_cast<int>(cfg.romaResolution);
+  const int wpc = n / 32;
+  const std::array<float, 3> center = cfg.volumeCenter;
+  const std::array<float, 3> half = cfg.volumeHalfExtents;
+
+  auto bomOccupied = [&](int vx, int vy, int vz) -> bool {
+    if (vx < 0 || vy < 0 || vz < 0 || vx >= n || vy >= n || vz >= n) return false;
+    const std::size_t base = (std::size_t(vx) + std::size_t(n) * vy) * wpc;
+    return ((upload.bomWords[base + (vz >> 5)] >> (vz & 31)) & 1U) != 0U;
+  };
+  auto bomAtPoint = [&](std::array<float, 3> p, std::array<int, 3>& vOut) -> bool {
+    for (int k = 0; k < 3; ++k) {
+      const float q = p[k] - center[k];
+      if (std::abs(q) >= half[k]) return false;
+      vOut[k] = std::clamp(static_cast<int>((q + half[k]) / (2.0f * half[k]) * n), 0, n - 1);
+    }
+    return bomOccupied(vOut[0], vOut[1], vOut[2]);
+  };
+
+  auto unpackRgb9e5 = [](std::uint32_t u) -> std::array<float, 3> {
+    const int exp = static_cast<int>((u >> 27U) & 31U) - 15 - 9;
+    const float sc = std::ldexp(1.0f, exp);
+    return {static_cast<float>(u & 0x1FFU) * sc, static_cast<float>((u >> 9U) & 0x1FFU) * sc,
+            static_cast<float>((u >> 18U) & 0x1FFU) * sc};
+  };
+
+  // Pre-build CPU 16-axis ROMA-2Z columns matching roma_rotate.comp.slang.
+  const std::size_t axisStride = std::size_t(n) * n * wpc;
+  std::vector<std::uint32_t> romaWords(16U * axisStride, 0U);
+  for (std::size_t a = 0; a < 16U; ++a) {
+    const auto& ax = upload.axes[a];
+    const float halfN = 0.5f * n;
+    for (int y = 0; y < n; ++y) {
+      for (int x = 0; x < n; ++x) {
+        const float px = center[0] + ax.uAndDu[0] * ((x + 0.5f - halfN) * ax.uAndDu[3]) +
+                         ax.vAndDv[0] * ((y + 0.5f - halfN) * ax.vAndDv[3]);
+        const float py = center[1] + ax.uAndDu[1] * ((x + 0.5f - halfN) * ax.uAndDu[3]) +
+                         ax.vAndDv[1] * ((y + 0.5f - halfN) * ax.vAndDv[3]);
+        const float pz = center[2] + ax.uAndDu[2] * ((x + 0.5f - halfN) * ax.uAndDu[3]) +
+                         ax.vAndDv[2] * ((y + 0.5f - halfN) * ax.vAndDv[3]);
+        const std::size_t colBase = a * axisStride + (std::size_t(x) + std::size_t(n) * y) * wpc;
+        for (int z = 0; z < n; ++z) {
+          const float wStep = (z + 0.5f - halfN) * ax.wAndDw[3];
+          const float cx = px + ax.wAndDw[0] * wStep;
+          const float cy = py + ax.wAndDw[1] * wStep;
+          const float cz = pz + ax.wAndDw[2] * wStep;
+          std::array<int, 3> tmp{};
+          const float qStep = 0.25f * ax.wAndDw[3];
+          const bool occ = bomAtPoint({cx - ax.wAndDw[0] * qStep, cy - ax.wAndDw[1] * qStep, cz - ax.wAndDw[2] * qStep}, tmp) ||
+                           bomAtPoint({cx + ax.wAndDw[0] * qStep, cy + ax.wAndDw[1] * qStep, cz + ax.wAndDw[2] * qStep}, tmp);
+          if (occ) romaWords[colBase + (z >> 5)] |= (1U << (z & 31));
+        }
+      }
+    }
+  }
+
+  struct Ablation {
+    bool emissive = true;
+    bool pointLight = true;
+    bool skyEscape = true;
+  };
+  auto buildLit = [&](Ablation ab) {
+    std::vector<std::array<float, 3>> lit(upload.surfaceStatic.size(), {0, 0, 0});
+    const std::array<float, 3> ptPos{-1.0f, 2.6f, -1.5f};
+    constexpr float kPtRange = 8.0f;
+    constexpr float kAttrPi = 3.14159265358979323846f;
+    for (std::size_t i = 0; i < upload.surfaceStatic.size(); ++i) {
+      const auto& st = upload.surfaceStatic[i];
+      const int vx = static_cast<int>(st.packedVoxelCoord & 0xFFU);
+      const int vy = static_cast<int>((st.packedVoxelCoord >> 8U) & 0xFFU);
+      const int vz = static_cast<int>((st.packedVoxelCoord >> 16U) & 0xFFU);
+      const float wx = center[0] - half[0] + (vx + 0.5f) / n * (2.0f * half[0]);
+      const float wy = center[1] - half[1] + (vy + 0.5f) / n * (2.0f * half[1]);
+      const float wz = center[2] - half[2] + (vz + 0.5f) / n * (2.0f * half[2]);
+      const float alb[3] = {(st.albedoAndFlags & 0xFFU) / 255.0f, ((st.albedoAndFlags >> 8U) & 0xFFU) / 255.0f,
+                            ((st.albedoAndFlags >> 16U) & 0xFFU) / 255.0f};
+      const auto em = ab.emissive ? unpackRgb9e5(st.emissiveRgb9e5) : std::array<float, 3>{0, 0, 0};
+      float direct = 0.0f;
+      if (ab.pointLight) {
+        const float dx = ptPos[0] - wx, dy = ptPos[1] - wy, dz = ptPos[2] - wz;
+        const float dist = std::max(std::sqrt(dx * dx + dy * dy + dz * dz), 1e-4f);
+        if (dist < kPtRange) direct = 2.0f * std::clamp(1.0f - dist / kPtRange, 0.0f, 1.0f);
+      }
+      lit[i] = {em[0] + (alb[0] / kAttrPi) * direct * 1.0f, em[1] + (alb[1] / kAttrPi) * direct * 0.75f,
+                em[2] + (alb[2] / kAttrPi) * direct * 0.50f};
+    }
+    return lit;
+  };
+
+  auto lookupVoxelRad = [&](const std::vector<std::array<float, 3>>& lit, std::array<int, 3> v) -> std::array<float, 3> {
+    if (!bomOccupied(v[0], v[1], v[2])) return {0, 0, 0};
+    const std::size_t colIdx = std::size_t(v[0]) + std::size_t(n) * v[1];
+    const std::size_t base = colIdx * wpc;
+    const int zw = v[2] >> 5, zb = v[2] & 31;
+    std::uint32_t rank = 0;
+    for (int w = 0; w < zw; ++w) rank += static_cast<std::uint32_t>(std::popcount(upload.bomWords[base + w]));
+    if (zb > 0) rank += static_cast<std::uint32_t>(std::popcount(upload.bomWords[base + zw] & ((1U << zb) - 1U)));
+    const std::size_t rec = upload.columnOffsets[colIdx] + rank;
+    return rec < lit.size() ? lit[rec] : std::array<float, 3>{0, 0, 0};
+  };
+
+  auto traceDda = [&](std::array<float, 3> o, std::array<float, 3> d, std::array<int, 3>& hitV) -> bool {
+    float tEnter = 0.0f, tExit = 1e30f;
+    for (int k = 0; k < 3; ++k) {
+      const float b0 = center[k] - half[k], b1 = center[k] + half[k];
+      const float inv = std::abs(d[k]) > 1e-7f ? 1.0f / d[k] : 1e20f;
+      const float ta = (b0 - o[k]) * inv, tb = (b1 - o[k]) * inv;
+      tEnter = std::max(tEnter, std::min(ta, tb));
+      tExit = std::min(tExit, std::max(ta, tb));
+    }
+    if (tExit <= tEnter) return false;
+    std::array<float, 3> h{2.0f * half[0] / n, 2.0f * half[1] / n, 2.0f * half[2] / n};
+    std::array<int, 3> v{}, step{};
+    std::array<float, 3> tMax{}, tDelta{};
+    for (int k = 0; k < 3; ++k) {
+      const float b0 = center[k] - half[k];
+      const float ps = o[k] + d[k] * (tEnter + 1e-4f);
+      v[k] = std::clamp(static_cast<int>((ps - b0) / h[k]), 0, n - 1);
+      step[k] = d[k] >= 0.0f ? 1 : -1;
+      const float nb = b0 + (v[k] + (step[k] > 0 ? 1 : 0)) * h[k];
+      tMax[k] = std::abs(d[k]) > 1e-7f ? (nb - o[k]) / d[k] : 1e30f;
+      tDelta[k] = std::abs(h[k] / (std::abs(d[k]) > 1e-7f ? d[k] : 1e-7f));
+    }
+    for (int s = 0; s < n * 3; ++s) {
+      if (bomOccupied(v[0], v[1], v[2])) {
+        hitV = v;
+        return true;
+      }
+      int axis = (tMax[0] < tMax[1] && tMax[0] < tMax[2]) ? 0 : (tMax[1] < tMax[2] ? 1 : 2);
+      if (tMax[axis] > tExit) break;
+      tMax[axis] += tDelta[axis];
+      v[axis] += step[axis];
+      if (v[axis] < 0 || v[axis] >= n) break;
+    }
+    return false;
+  };
+
+  auto traceRoma = [&](std::size_t a, std::array<float, 3> o, int signDir, std::array<int, 3>& hitV) -> bool {
+    const auto& ax = upload.axes[a];
+    const float halfN = 0.5f * n;
+    const float rx = o[0] - center[0], ry = o[1] - center[1], rz = o[2] - center[2];
+    const int x = static_cast<int>(std::floor((rx * ax.uAndDu[0] + ry * ax.uAndDu[1] + rz * ax.uAndDu[2]) / ax.uAndDu[3] + halfN));
+    const int y = static_cast<int>(std::floor((rx * ax.vAndDv[0] + ry * ax.vAndDv[1] + rz * ax.vAndDv[2]) / ax.vAndDv[3] + halfN));
+    if (x < 0 || y < 0 || x >= n || y >= n) return false;
+    const float z = (rx * ax.wAndDw[0] + ry * ax.wAndDw[1] + rz * ax.wAndDw[2]) / ax.wAndDw[3] + halfN;
+    int start = signDir > 0 ? static_cast<int>(std::ceil(z - 0.5f)) : static_cast<int>(std::floor(z - 0.5f));
+    if (signDir > 0) {
+      if (start >= n) return false;
+      start = std::max(start, 0);
+    } else {
+      if (start < 0) return false;
+      start = std::min(start, n - 1);
+    }
+    const std::size_t colBase = a * axisStride + (std::size_t(x) + std::size_t(n) * y) * wpc;
+    int word = start >> 5;
+    int bit = start & 31;
+    std::uint32_t mask = signDir > 0 ? (0xFFFFFFFFU << bit) : (0xFFFFFFFFU >> (31 - bit));
+    for (int s = 0; s < wpc && word >= 0 && word < wpc; ++s) {
+      const std::uint32_t q = romaWords[colBase + word] & mask;
+      if (q != 0U) {
+        const int lb = signDir > 0 ? std::countr_zero(q) : (31 - std::countl_zero(q));
+        const int hz = word * 32 + lb;
+        const float px = center[0] + ax.uAndDu[0] * ((x + 0.5f - halfN) * ax.uAndDu[3]) +
+                         ax.vAndDv[0] * ((y + 0.5f - halfN) * ax.vAndDv[3]) +
+                         ax.wAndDw[0] * ((hz + 0.5f - halfN) * ax.wAndDw[3]);
+        const float py = center[1] + ax.uAndDu[1] * ((x + 0.5f - halfN) * ax.uAndDu[3]) +
+                         ax.vAndDv[1] * ((y + 0.5f - halfN) * ax.vAndDv[3]) +
+                         ax.wAndDw[1] * ((hz + 0.5f - halfN) * ax.wAndDw[3]);
+        const float pz = center[2] + ax.uAndDu[2] * ((x + 0.5f - halfN) * ax.uAndDu[3]) +
+                         ax.vAndDv[2] * ((y + 0.5f - halfN) * ax.vAndDv[3]) +
+                         ax.wAndDw[2] * ((hz + 0.5f - halfN) * ax.wAndDw[3]);
+        const float qStep = 0.25f * ax.wAndDw[3] * static_cast<float>(signDir);
+        if (bomAtPoint({px - ax.wAndDw[0] * qStep, py - ax.wAndDw[1] * qStep, pz - ax.wAndDw[2] * qStep}, hitV)) return true;
+        if (bomAtPoint({px + ax.wAndDw[0] * qStep, py + ax.wAndDw[1] * qStep, pz + ax.wAndDw[2] * qStep}, hitV)) return true;
+        return false;
+      }
+      word += signDir;
+      mask = 0xFFFFFFFFU;
+    }
+    return false;
+  };
+
+  // Sample 64 fixed wall/lintel points facing +Z on back wall (z = -3.82).
+  std::vector<std::array<float, 3>> samplePts;
+  for (int ix = 0; ix < 8; ++ix) {
+    for (int iy = 0; iy < 8; ++iy) {
+      samplePts.push_back({-3.2f + ix * 0.85f, 0.4f + iy * 0.36f, -3.82f});
+    }
+  }
+  auto lum3 = [](std::array<float, 3> c) { return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+
+  auto evalMode = [&](const std::vector<std::array<float, 3>>& lit, bool skyOn, int mode) {
+    // mode: 0 = 16-axis ROMA-2Z, 1 = 16-dir BOM-DDA, 2 = 128-ray cosine BOM-DDA
+    const std::array<float, 3> skyRgb = skyOn ? std::array<float, 3>{0.08f, 0.12f, 0.20f} : std::array<float, 3>{0, 0, 0};
+    std::vector<double> lums;
+    lums.reserve(samplePts.size());
+    constexpr float kAttrPi = 3.14159265358979323846f;
+    for (const auto& o : samplePts) {
+      std::array<double, 3> sum{0, 0, 0};
+      double sumW = 0.0;
+      if (mode < 2) {
+        for (std::size_t a = 0; a < 16U; ++a) {
+          const auto& ax = upload.axes[a];
+          const int sgn = ax.wAndDw[2] >= 0.0f ? 1 : -1;
+          const std::array<float, 3> d{ax.wAndDw[0] * sgn, ax.wAndDw[1] * sgn, ax.wAndDw[2] * sgn};
+          const double ndw = std::max(0.0, double(d[2]));
+          if (ndw <= 0.0) continue;
+          std::array<int, 3> hv{};
+          const bool hit = (mode == 0) ? traceRoma(a, o, sgn, hv) : traceDda(o, d, hv);
+          const auto r = hit ? lookupVoxelRad(lit, hv) : skyRgb;
+          for (int k = 0; k < 3; ++k) sum[k] += r[k] * ndw;
+          sumW += ndw;
+        }
+        const double inv = sumW > 1e-6 ? (kAttrPi / sumW) : 0.0;
+        lums.push_back(lum3({float(sum[0] * inv), float(sum[1] * inv), float(sum[2] * inv)}));
+      } else {
+        // Fibonacci cosine-weighted hemisphere (128 rays, deterministic).
+        constexpr int kRays = 128;
+        constexpr double kGolden = 2.39996322972865332;
+        for (int i = 0; i < kRays; ++i) {
+          const double u = (i + 0.5) / kRays;
+          const double r = std::sqrt(u);
+          const double phi = i * kGolden;
+          const std::array<float, 3> d{float(r * std::cos(phi)), float(r * std::sin(phi)), float(std::sqrt(1.0 - u))};
+          std::array<int, 3> hv{};
+          const bool hit = traceDda(o, d, hv);
+          const auto rad = hit ? lookupVoxelRad(lit, hv) : skyRgb;
+          for (int k = 0; k < 3; ++k) sum[k] += rad[k];
+        }
+        const double inv = kAttrPi / kRays;
+        lums.push_back(lum3({float(sum[0] * inv), float(sum[1] * inv), float(sum[2] * inv)}));
+      }
+    }
+    return lums;
+  };
+
+  auto posErrP95 = [](const std::vector<double>& a, const std::vector<double>& b) {
+    std::vector<double> e;
+    e.reserve(a.size());
+    for (std::size_t i = 0; i < a.size(); ++i) e.push_back(std::max(0.0, a[i] - b[i]));
+    std::sort(e.begin(), e.end());
+    return e[std::min(e.size() - 1, (e.size() * 95) / 100)];
+  };
+  auto meanOf = [](const std::vector<double>& v) {
+    double s = 0.0;
+    for (double x : v) s += x;
+    return s / static_cast<double>(std::max<std::size_t>(v.size(), 1));
+  };
+
+  const auto litFull = buildLit({true, true, true});
+  const auto litNoEm = buildLit({false, true, true});
+  const auto litNoPt = buildLit({true, false, true});
+
+  const auto roma16 = evalMode(litFull, true, 0);
+  const auto dda16 = evalMode(litFull, true, 1);
+  const auto dda128 = evalMode(litFull, true, 2);
+  const auto dda128NoEm = evalMode(litNoEm, true, 2);
+  const auto dda128NoPt = evalMode(litNoPt, true, 2);
+  const auto dda128NoSky = evalMode(litFull, false, 2);
+
+  INFO("Attribution meanLum: roma16=" << meanOf(roma16) << " dda16=" << meanOf(dda16)
+       << " dda128=" << meanOf(dda128) << " noEm=" << meanOf(dda128NoEm) << " noPt=" << meanOf(dda128NoPt)
+       << " noSky=" << meanOf(dda128NoSky) << " posP95(roma16-dda16)=" << posErrP95(roma16, dda16)
+       << " posP95(dda16-dda128)=" << posErrP95(dda16, dda128));
+  CHECK(meanOf(dda128) > 0.15);
+  CHECK(meanOf(dda128) > meanOf(dda128NoEm));
+  CHECK(meanOf(dda128) > meanOf(dda128NoPt));
+  CHECK(meanOf(dda128) > meanOf(dda128NoSky));
+  CHECK(std::abs(meanOf(roma16) - meanOf(dda16)) / std::max(meanOf(dda16), 1e-4) < 0.25);
+  CHECK(std::isfinite(posErrP95(roma16, dda16)));
+  CHECK(std::isfinite(posErrP95(dda16, dda128)));
 }

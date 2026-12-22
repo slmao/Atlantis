@@ -856,6 +856,43 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
     CHECK(blockedStats.r < 0.70 * openStats.r);
   }
 
+  // Sub-check J (Spec 0278 R2): 128^3 thin-partition BOM-checked safe origin blocks back-side bright emitter.
+  {
+    WorldProbeGridConfig cfgThin = WorldProbeGridConfig::bistroLocal128();
+    // Receiver back wall occupies voxels <= -3.001 (voxel 40 [-3.0, -2.875) is free gap);
+    // thin 1-voxel dark partition sits at voxel 41 [-2.874, -2.751], bright red emitter at [-2.749, -2.50].
+    const std::array<RoomBox, 4> openThinSlabs{{
+        roomSlabs[0],
+        {.bmin = {-3.0f, -2.0f, -3.20f}, .bmax = {3.0f, 2.0f, -3.001f}, .normal = {0, 0, 1}, .albedo = {0.75f, 0.75f, 0.75f}},
+        roomSlabs[2],
+        {.bmin = {-2.8f, -1.8f, -2.749f},
+         .bmax = {2.8f, 1.8f, -2.50f},
+         .normal = {0, 0, -1},
+         .albedo = {0.0f, 0.0f, 0.0f},
+         .emissive = {24.0f, 0.0f, 0.0f}},
+    }};
+    const std::array<RoomBox, 5> shieldedThinSlabs{{
+        openThinSlabs[0],
+        openThinSlabs[1],
+        openThinSlabs[2],
+        openThinSlabs[3],
+        {.bmin = {-2.9f, -1.9f, -2.874f},
+         .bmax = {2.9f, 1.9f, -2.751f},
+         .normal = {0, 0, -1},
+         .albedo = {0.02f, 0.02f, 0.02f}},
+    }};
+    const auto upOpenThin = buildRoomSurfaceCache(cfgThin, openThinSlabs, 4U, 40U);
+    const auto openThinStats = whiteCrop(renderFramesWith(upOpenThin, 4U, 3, noLight, false, false, 0.0f, 0U, 1U, 0.0f,
+                                                          WorldProbeDebugMode::ScreenOnlyGi, false, 1.0f, 16U));
+    const auto upShieldedThin = buildRoomSurfaceCache(cfgThin, shieldedThinSlabs, 5U, 41U);
+    const auto shieldedThinStats = whiteCrop(renderFramesWith(upShieldedThin, 5U, 3, noLight, false, false, 0.0f, 0U, 1U,
+                                                              0.0f, WorldProbeDebugMode::ScreenOnlyGi, false, 1.0f, 16U));
+    INFO("Spec 0278 R2 thin-partition openR=" << openThinStats.r << " shieldedR=" << shieldedThinStats.r);
+    CHECK((openThinStats.nonFinite == 0U && shieldedThinStats.nonFinite == 0U));
+    CHECK(openThinStats.r > 0.25);
+    CHECK(shieldedThinStats.r < 0.20 * openThinStats.r);
+  }
+
   pipeline.retireView(view);
   pipeline.shutdown();
   REQUIRE(gpu.waitIdle().isOk());

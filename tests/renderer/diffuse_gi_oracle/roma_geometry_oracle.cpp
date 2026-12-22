@@ -1,5 +1,7 @@
 #include "roma_geometry_oracle.h"
 
+#include "cornell_lighting_reference.h"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -307,6 +309,140 @@ RomaOracleReport runCornellRomaOracle(const CornellScene& scene, int resolution,
   report.roma2zVolume = twoVol.finalize();
   report.roma2zWall15h = twoWall.finalize();
   return report;
+}
+
+FixedPointAttributionStats runCornellFixedPointAttribution(const CornellScene& scene, int resolution,
+                                                           std::uint32_t seed) {
+  const BomGrid grid(resolution, scene);
+  const SurfaceRadianceAtlas atlas = buildCornellSurfaceRadianceAtlas(scene, 32);
+  const auto axes = generateStratifiedAxes(resolution, seed, 1);
+  std::vector<std::vector<std::uint32_t>> axisCols;
+  axisCols.reserve(axes.size());
+  for (const auto& ax : axes) axisCols.push_back(buildAxisPackedColumns(grid, ax, true));
+
+  struct SamplePt {
+    Vec3 p;
+    Vec3 n;
+  };
+  std::vector<SamplePt> pts;
+  constexpr Vec3 kZ{0.0, 0.0, 1.0};
+  constexpr Vec3 kX{1.0, 0.0, 0.0};
+  constexpr Vec3 kY{0.0, 1.0, 0.0};
+  const double bias = 1.5 * grid.voxelSize();
+  // Fixed wall & partition-adjacent surface points on back, left, right, floor.
+  for (int i = -4; i <= 4; ++i) {
+    for (int j = -4; j <= 4; ++j) {
+      const Vec3 bp{i * 0.5, j * 0.5, -kRoomHalf + bias};
+      if (!scene.inBoxGuardBand(bp)) pts.push_back({bp, kZ});
+      const Vec3 fp{i * 0.5, -kRoomHalf + bias, j * 0.5};
+      if (!scene.inBoxGuardBand(fp)) pts.push_back({fp, kY});
+    }
+  }
+  auto lum = [](Vec3 c) { return 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z; };
+  auto evalHit = [&](Vec3 o, Vec3 d, double tHit) -> Vec3 {
+    if (!std::isfinite(tHit)) return {};
+    const RayHit exact = scene.intersect(o, d, 0.0);
+    if (!exact.hit()) return {};
+    if (std::abs(exact.t - tHit) > 2.5 * grid.voxelSize()) {
+      const Vec3 pHit = o + d * tHit;
+      double bestD = 1e30;
+      int bestId = -1;
+      for (const auto& r : scene.rects) {
+        const double dist = std::abs((pHit - r.center).dot(r.normal));
+        if (dist < bestD) {
+          bestD = dist;
+          bestId = r.surfaceId;
+        }
+      }
+      if (bestId < 0 || bestId >= atlas.surfaceCount) return {};
+      const auto& r = scene.rects[static_cast<std::size_t>(bestId)];
+      const double u = ((pHit - r.center).dot(r.u) / r.halfU) * 0.5 + 0.5;
+      const double v = ((pHit - r.center).dot(r.v) / r.halfV) * 0.5 + 0.5;
+      return atlas.sample(bestId, std::clamp(u, 0.0, 1.0), std::clamp(v, 0.0, 1.0));
+    }
+    if (exact.surfaceId == scene.ceilingId && scene.light.containsCeilingPoint(o + d * exact.t)) {
+      return scene.light.radiance;
+    }
+    return exact.surfaceId < atlas.surfaceCount ? atlas.sample(exact.surfaceId, exact.localU, exact.localV) : Vec3{};
+  };
+
+  auto percentile = [](std::vector<double> v, int pct) {
+    if (v.empty()) return 0.0;
+    std::sort(v.begin(), v.end());
+    return v[std::min(v.size() - 1, (v.size() * static_cast<std::size_t>(pct)) / 100)];
+  };
+
+  FixedPointAttributionStats out{};
+  out.sampleCount = static_cast<int>(pts.size());
+  std::vector<double> eRomaDda16, eDda16Dda128, eRomaRef, eDda128Ref;
+  constexpr double kGolden = 2.39996322972865332;
+  constexpr int kHighRays = 128;
+
+  for (const auto& sp : pts) {
+    Vec3 sumR{}, sumD16{}, sumD128{}, sumRef{};
+    double w16 = 0.0;
+    for (std::size_t a = 0; a < axes.size(); ++a) {
+      const int sgn = axes[a].w.dot(sp.n) >= 0.0 ? 1 : -1;
+      const Vec3 d = axes[a].w * static_cast<double>(sgn);
+      const double ndw = std::max(0.0, d.dot(sp.n));
+      if (ndw <= 0.0) continue;
+      const double tR = traceAxisPackedColumns(axisCols[a], resolution, axes[a], sp.p, sgn);
+      const double tD = grid.dda(sp.p, d);
+      sumR = sumR + evalHit(sp.p, d, tR) * ndw;
+      sumD16 = sumD16 + evalHit(sp.p, d, tD) * ndw;
+      w16 += ndw;
+    }
+    const double inv16 = w16 > 1e-6 ? (kPi / w16) : 0.0;
+    const double lR = lum(sumR * inv16);
+    const double lD16 = lum(sumD16 * inv16);
+
+    // Orthonormal basis around sp.n for 128-ray cosine-weighted hemisphere.
+    const Vec3 up = std::abs(sp.n.y) < 0.9 ? kY : kX;
+    const Vec3 t1 = up.cross(sp.n).normalized();
+    const Vec3 t2 = sp.n.cross(t1);
+    for (int i = 0; i < kHighRays; ++i) {
+      const double u = (i + 0.5) / kHighRays;
+      const double r = std::sqrt(u);
+      const double phi = i * kGolden;
+      const Vec3 d = (t1 * (r * std::cos(phi)) + t2 * (r * std::sin(phi)) + sp.n * std::sqrt(1.0 - u)).normalized();
+      const double tD = grid.dda(sp.p, d);
+      sumD128 = sumD128 + evalHit(sp.p, d, tD);
+      const RayHit exact = scene.intersect(sp.p, d, 0.0);
+      if (exact.hit()) {
+        const Vec3 rad = (exact.surfaceId == scene.ceilingId && scene.light.containsCeilingPoint(sp.p + d * exact.t))
+                             ? scene.light.radiance
+                             : (exact.surfaceId < atlas.surfaceCount
+                                    ? atlas.sample(exact.surfaceId, exact.localU, exact.localV)
+                                    : Vec3{});
+        sumRef = sumRef + rad;
+      }
+    }
+    const double lD128 = lum(sumD128 * (kPi / kHighRays));
+    const double lRef = lum(sumRef * (kPi / kHighRays));
+
+    out.roma16MeanLum += lR;
+    out.dda16MeanLum += lD16;
+    out.dda128MeanLum += lD128;
+    out.refMeanLum += lRef;
+    eRomaDda16.push_back(std::max(0.0, lR - lD16));
+    eDda16Dda128.push_back(std::max(0.0, lD16 - lD128));
+    eRomaRef.push_back(std::max(0.0, lR - lRef));
+    eDda128Ref.push_back(std::max(0.0, lD128 - lRef));
+  }
+  const double invN = 1.0 / std::max(out.sampleCount, 1);
+  out.roma16MeanLum *= invN;
+  out.dda16MeanLum *= invN;
+  out.dda128MeanLum *= invN;
+  out.refMeanLum *= invN;
+  out.romaVsDda16PosP50 = percentile(eRomaDda16, 50);
+  out.romaVsDda16PosP95 = percentile(eRomaDda16, 95);
+  out.romaVsDda16PosP99 = percentile(eRomaDda16, 99);
+  out.dda16Vs128PosP50 = percentile(eDda16Dda128, 50);
+  out.dda16Vs128PosP95 = percentile(eDda16Dda128, 95);
+  out.dda16Vs128PosP99 = percentile(eDda16Dda128, 99);
+  out.romaVsRefPosP95 = percentile(eRomaRef, 95);
+  out.dda128VsRefPosP95 = percentile(eDda128Ref, 95);
+  return out;
 }
 
 }  // namespace atlantis::diffuse_gi_oracle

@@ -867,6 +867,65 @@ TEST_CASE("Spec 0263 GPU R1-R4: ProbeHybrid Screen Probe invariants, thin-partit
     CHECK(afterOn >= 0.90 * steady1x);
   }
 
+  // 5b. Spec 0278 R1: continuous zero-boundary 2x2 reconstruction (16 px seam continuity + smooth ScreenWeight).
+  {
+    const auto screenOnly = runFrame(scene.camFront, {.mode = DiffuseGiMode::ProbeHybrid,
+                                                      .camId = 35,
+                                                      .worldTemporal = 0.0f,
+                                                      .screenTemporal = 0.0f,
+                                                      .lightVer = 35U,
+                                                      .rayCount = 16U,
+                                                      .debugMode = WorldProbeDebugMode::ScreenOnlyGi});
+    double seamSum = 0.0;
+    double innerSum = 0.0;
+    int seamCnt = 0;
+    int innerCnt = 0;
+    for (std::uint32_t y = 16; y + 16 < kExtent.height; ++y) {
+      for (std::uint32_t x = 18; x + 18 < kExtent.width; ++x) {
+        const std::size_t idx = std::size_t(y) * kExtent.width + x;
+        const int sid = refFront.surfaceId[idx];
+        if (sid < 0 || refFront.surfaceId[idx - 1] != sid || refFront.surfaceId[idx - 2] != sid ||
+            refFront.surfaceId[idx + 1] != sid) {
+          continue;
+        }
+        const double l0 = lum({screenOnly[idx - 1][0], screenOnly[idx - 1][1], screenOnly[idx - 1][2]});
+        const double l1 = lum({screenOnly[idx][0], screenOnly[idx][1], screenOnly[idx][2]});
+        REQUIRE((std::isfinite(l0) && std::isfinite(l1)));
+        const double d = std::abs(l1 - l0);
+        if ((x % 16U) == 8U) {
+          seamSum += d;
+          ++seamCnt;
+        } else if ((x % 16U) != 0U) {
+          innerSum += d;
+          ++innerCnt;
+        }
+      }
+    }
+    REQUIRE((seamCnt > 20 && innerCnt > 100));
+    const double seamRatio = (seamSum / seamCnt) / std::max(innerSum / innerCnt, 1e-6);
+    INFO("Spec 0278 R1 16px seamRatio=" << seamRatio << " seamCnt=" << seamCnt << " innerCnt=" << innerCnt);
+    CHECK(seamRatio <= 1.25);
+
+    const auto screenWeights = runFrame(scene.camFront, {.mode = DiffuseGiMode::ProbeHybrid,
+                                                         .camId = 35,
+                                                         .worldTemporal = 0.0f,
+                                                         .screenTemporal = 0.0f,
+                                                         .lightVer = 35U,
+                                                         .rayCount = 16U,
+                                                         .debugMode = WorldProbeDebugMode::ScreenWeight});
+    double swSum = 0.0;
+    int swCnt = 0;
+    for (std::size_t i = 0; i < screenWeights.size(); ++i) {
+      if (refFront.surfaceId[i] < 0) continue;
+      const float w = screenWeights[i][0];
+      REQUIRE((std::isfinite(w) && w >= -1e-4f && w <= 1.0001f));
+      swSum += w;
+      ++swCnt;
+    }
+    REQUIRE(swCnt > 100);
+    CHECK((swSum / swCnt) > 0.70);
+  }
+
   // 6. Final compose, Legacy <-> ProbeWorld <-> ProbeHybrid toggle, resize, and clean teardown under Fatal VVL.
   static_cast<void>(runFrame(scene.camFront, {.mode = DiffuseGiMode::ProbeHybrid,
                                               .camId = 40,

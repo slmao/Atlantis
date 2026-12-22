@@ -70,6 +70,22 @@ struct RomaOracleReport {
   int wallOriginCount = 0;
 };
 
+struct FixedPointAttributionStats {
+  int sampleCount = 0;
+  double roma16MeanLum = 0.0;
+  double dda16MeanLum = 0.0;
+  double dda128MeanLum = 0.0;
+  double refMeanLum = 0.0;
+  double romaVsDda16PosP50 = 0.0;
+  double romaVsDda16PosP95 = 0.0;
+  double romaVsDda16PosP99 = 0.0;
+  double dda16Vs128PosP50 = 0.0;
+  double dda16Vs128PosP95 = 0.0;
+  double dda16Vs128PosP99 = 0.0;
+  double romaVsRefPosP95 = 0.0;
+  double dda128VsRefPosP95 = 0.0;
+};
+
 [[nodiscard]] bool runBitScanSelfTest() noexcept;
 [[nodiscard]] std::vector<RomaAxis> generateStratifiedAxes(int resolution, std::uint32_t seed = 20261220u,
                                                            int phases = 4);
@@ -78,5 +94,7 @@ struct RomaOracleReport {
                                             const RomaAxis& axis, Vec3 origin, int sign) noexcept;
 [[nodiscard]] RomaOracleReport runCornellRomaOracle(const CornellScene& scene, int resolution,
                                                     std::uint32_t seed = 20261220u);
+[[nodiscard]] FixedPointAttributionStats runCornellFixedPointAttribution(const CornellScene& scene, int resolution,
+                                                                         std::uint32_t seed = 20261220u);
 
 }  // namespace atlantis::diffuse_gi_oracle

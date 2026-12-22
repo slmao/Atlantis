@@ -319,80 +319,51 @@ float4 evaluateScreenProbeIrradiance(StructuredBuffer<ScreenProbeAnchor> screenA
     int2 tiles = int2(sp.screenAndTiles.zw);
     if (tiles.x <= 0 || tiles.y <= 0) return float4(0.0);
 
-    float2 tileF = (float2(pixel) + 0.5) / 16.0 - 0.5;
+    // Spec 0278 / ADR 0315 D1: zero-at-boundary 2x2 bilinear tent; low support smoothly falls back to WorldProbe via Cs.
+    float2 tileF = (float2(pixel) + 0.5) * (1.0 / 16.0) - 0.5;
     int2 baseTile = int2(floor(tileF));
+    float2 frac = saturate(tileF - float2(baseTile));
     float planeTol = max(sp.temporalAndFilter.y, 0.005 * depth);
     float normalCosMin = sp.temporalAndFilter.z;
 
     float3 sumIrr = float3(0.0);
     float sumW = 0.0;
-    float sumConfW = 0.0;
+    float sumSupport = 0.0;
 
     for (int dy = 0; dy <= 1; ++dy) {
+        int ty = baseTile.y + dy;
+        if (ty < 0 || ty >= tiles.y) continue;
+        float by = (dy == 0) ? (1.0 - frac.y) : frac.y;
         for (int dx = 0; dx <= 1; ++dx) {
-            int2 t = baseTile + int2(dx, dy);
-            if (t.x < 0 || t.y < 0 || t.x >= tiles.x || t.y >= tiles.y) continue;
-            uint idx = uint(t.y) * sp.screenAndTiles.z + uint(t.x);
+            int tx = baseTile.x + dx;
+            if (tx < 0 || tx >= tiles.x) continue;
+            float bw = ((dx == 0) ? (1.0 - frac.x) : frac.x) * by;
+            if (bw <= 0.0) continue;
+            uint idx = uint(ty) * sp.screenAndTiles.z + uint(tx);
             uint2 normSurf = screenAnchors[idx].normalAndSurface;
             if ((normSurf.y & 0x10000u) == 0u) continue;
             float4 posDepth = screenAnchors[idx].worldPosAndDepth;
             if (posDepth.w <= 0.0) continue;
             float3 aN = unpackOctNormal16(normSurf.x);
             float nDot = dot(aN, worldN);
-            if (nDot < normalCosMin) continue;
+            if (nDot <= normalCosMin) continue;
             float planeOff = abs(dot(posDepth.xyz - worldPos, worldN));
-            if (planeOff > planeTol) continue;
+            if (planeOff >= planeTol) continue;
             float zRel = abs(posDepth.w - depth) / max(depth, 0.1);
-            if (zRel > 0.10) continue;
+            if (zRel >= 0.12) continue;
 
-            uint localOff = (normSurf.y >> 8u) & 0xFFu;
-            float2 aPx = float2(t * 16 + int2(localOff & 0xFu, localOff >> 4u)) + 0.5;
-            float2 dPx = (float2(pixel) + 0.5 - aPx) / 16.0;
-            float spatialW = exp(-1.5 * dot(dPx, dPx));
             float planeW = saturate(1.0 - planeOff / planeTol);
             float normW = saturate((nDot - normalCosMin) / max(1.0 - normalCosMin, 1e-3));
+            float depthW = saturate((0.12 - zRel) * 40.0);
             float4 irrC = unpackHalf4(screenAnchors[idx].irradianceAndConf);
-            float w = spatialW * planeW * normW * saturate(irrC.a);
+            float quality = planeW * normW * depthW * saturate(irrC.a);
+            float w = bw * quality;
             sumIrr += irrC.rgb * w;
             sumW += w;
-            sumConfW += 1.5 * w;
+            sumSupport += saturate(bw * 4.0) * quality;
         }
     }
 
-    if (sumW < 1e-4) {
-        int2 centerTile = clamp(pixel / 16, int2(0), tiles - 1);
-        for (int dy = -1; dy <= 1; ++dy) {
-            for (int dx = -1; dx <= 1; ++dx) {
-                int2 t = centerTile + int2(dx, dy);
-                if (t.x < 0 || t.y < 0 || t.x >= tiles.x || t.y >= tiles.y) continue;
-                uint idx = uint(t.y) * sp.screenAndTiles.z + uint(t.x);
-                uint2 normSurf = screenAnchors[idx].normalAndSurface;
-                if ((normSurf.y & 0x10000u) == 0u) continue;
-                float4 posDepth = screenAnchors[idx].worldPosAndDepth;
-                if (posDepth.w <= 0.0) continue;
-                float3 aN = unpackOctNormal16(normSurf.x);
-                float nDot = dot(aN, worldN);
-                if (nDot < normalCosMin) continue;
-                float planeOff = abs(dot(posDepth.xyz - worldPos, worldN));
-                if (planeOff > planeTol) continue;
-                float zRel = abs(posDepth.w - depth) / max(depth, 0.1);
-                if (zRel > 0.10) continue;
-
-                uint localOff = (normSurf.y >> 8u) & 0xFFu;
-                float2 aPx = float2(t * 16 + int2(localOff & 0xFu, localOff >> 4u)) + 0.5;
-                float2 dPx = (float2(pixel) + 0.5 - aPx) / 16.0;
-                float spatialW = exp(-0.85 * dot(dPx, dPx));
-                float planeW = saturate(1.0 - planeOff / planeTol);
-                float normW = saturate((nDot - normalCosMin) / max(1.0 - normalCosMin, 1e-3));
-                float4 irrC = unpackHalf4(screenAnchors[idx].irradianceAndConf);
-                float w = spatialW * planeW * normW * saturate(irrC.a);
-                sumIrr += irrC.rgb * w;
-                sumW += w;
-                sumConfW += 1.5 * w;
-            }
-        }
-    }
-
-    if (sumW <= 1e-6) return float4(0.0);
-    return float4(max(sumIrr / sumW, float3(0.0)), saturate(sumConfW));
+    if (sumW <= 1e-6 || sumSupport <= 1e-6) return float4(0.0);
+    return float4(max(sumIrr / sumW, float3(0.0)), saturate(sumSupport));
 }
