@@ -72,13 +72,14 @@ public sealed class AnimStateDoc
     public string Id { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string ClipRef { get; set; } = string.Empty;
+    public string ClipId { get; set; } = string.Empty;
     public bool Loop { get; set; } = true;
     public float Speed { get; set; } = 1.0f;
     public List<AnimStateEventDoc> Events { get; set; } = new();
 
     public AnimStateDoc Clone() => new()
     {
-        Id = Id, Name = Name, ClipRef = ClipRef, Loop = Loop, Speed = Speed,
+        Id = Id, Name = Name, ClipRef = ClipRef, ClipId = ClipId, Loop = Loop, Speed = Speed,
         Events = Events.Select(static e => e.Clone()).ToList(),
     };
 }
@@ -159,6 +160,7 @@ public sealed class AnimationControllerDocument
 
     public string SchemaVersion { get; set; } = CurrentSchemaVersion;
     public string DocumentId { get; set; } = string.Empty;
+    public string SkeletonSignature { get; set; } = string.Empty;
     public ulong Revision { get; set; } = 1UL;
     public string DefaultStateId { get; set; } = string.Empty;
     public List<AnimParameterDoc> Parameters { get; set; } = new();
@@ -171,6 +173,7 @@ public sealed class AnimationControllerDocument
     {
         SchemaVersion = SchemaVersion,
         DocumentId = DocumentId,
+        SkeletonSignature = SkeletonSignature,
         Revision = Revision,
         DefaultStateId = DefaultStateId,
         Parameters = Parameters.Select(static p => p.Clone()).ToList(),
@@ -200,6 +203,7 @@ public sealed class AnimationControllerDocument
         var semantic = new
         {
             SchemaVersion,
+            SkeletonSignature,
             DefaultStateId,
             Parameters,
             States,
@@ -241,8 +245,8 @@ public sealed class AnimationControllerDocument
                 diags.Add(new AnimDiagnostic(AnimErrorCode.DuplicateId, s.Id, "id", Message: $"Invalid or duplicate state id '{s.Id}'."));
             if (string.IsNullOrWhiteSpace(s.Name) || !stateNames.Add(s.Name))
                 diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, s.Id, "name", Message: $"Invalid or duplicate state name '{s.Name}'."));
-            if (string.IsNullOrWhiteSpace(s.ClipRef))
-                diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, s.Id, "clipRef", Suggestion: "Assign a valid clip reference.", Message: $"State '{s.Id}' is missing clipRef."));
+            if (string.IsNullOrWhiteSpace(s.ClipRef) && string.IsNullOrWhiteSpace(s.ClipId))
+                diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, s.Id, "clipRef", Suggestion: "Assign a valid clipId or clipRef.", Message: $"State '{s.Id}' is missing clipId/clipRef."));
             if (!float.IsFinite(s.Speed) || s.Speed < 0.0f)
                 diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, s.Id, "speed", Expected: ">= 0", Actual: s.Speed.ToString(), Message: $"State '{s.Id}' has invalid speed."));
 

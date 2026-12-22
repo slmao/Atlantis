@@ -13,6 +13,7 @@ add_executable(atlantis_gltf_importer_tests
   # Plan 0047 M3: derived identity, the import-root lookup, and the real
   # importer run twice.
   import_identity_tests.cpp
+  gltf_animation_library_tests.cpp
   module_boundary_tests.cpp
 )
 

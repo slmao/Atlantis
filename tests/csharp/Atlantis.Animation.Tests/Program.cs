@@ -31,9 +31,13 @@ internal static class Program
                 case "anim-a0-authoring":
                     RunAuthoringSuite();
                     break;
+                case "anim-a1-library":
+                    RunA1LibrarySuite();
+                    break;
                 case "all":
                     RunClockEventsSuite();
                     RunAuthoringSuite();
+                    RunA1LibrarySuite();
                     break;
                 default:
                     Console.Error.WriteLine($"Unknown suite '{args[0]}'.");
@@ -814,5 +818,224 @@ internal static class Program
             public int Order => 50;
             public void OnTick(IGameContext context, float deltaTime) => context.Animations.Step(deltaTime);
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // Suite 3: Spec 0273 A1 R1/R5/R6 (skeleton signatures, library manifest, legacy adapter, queries & reimport repair)
+    // -------------------------------------------------------------------------
+    private static void RunA1LibrarySuite()
+    {
+        TestSkeletonSignatureAndRemap();
+        TestLibraryJsonAndReadOnlyLegacyView();
+        TestCompatibleClipsAndDependencyQueries();
+        TestReimportDiffAndExplicitRemapRepair();
+    }
+
+    private static SkeletonDescriptorDoc MakeHeroSkeleton(bool reverseOrder = false)
+    {
+        var hips = new SkeletonBoneDoc
+        {
+            Name = "Hips",
+            ParentIndex = -1,
+            BindTranslation = new[] { 0.0f, 1.0f, 0.0f },
+            BindRotation = new[] { 0.0f, 0.0f, 0.0f, 1.0f },
+            BindScale = new[] { 1.0f, 1.0f, 1.0f },
+        };
+        var spine = new SkeletonBoneDoc
+        {
+            Name = "Spine",
+            ParentIndex = reverseOrder ? 1 : 0,
+            BindTranslation = new[] { 0.0f, 0.5f, 0.0f },
+            BindRotation = new[] { 0.0f, 0.70710678f, 0.0f, 0.70710678f },
+            BindScale = new[] { 1.0f, 1.0f, 1.0f },
+        };
+        return AnimationLibraryDocument.BuildSkeletonDescriptor(
+            reverseOrder ? "hero_rev" : "hero",
+            reverseOrder ? new[] { spine, hips } : new[] { hips, spine });
+    }
+
+    private static void TestSkeletonSignatureAndRemap()
+    {
+        SkeletonDescriptorDoc a = MakeHeroSkeleton(reverseOrder: false);
+        SkeletonDescriptorDoc b = MakeHeroSkeleton(reverseOrder: true);
+        SkeletonDescriptorDoc neg = a.Clone();
+        neg.Bones[1].BindRotation = new[] { 0.0f, -0.70710678f, 0.0f, -0.70710678f };
+        string negSig = AnimationLibraryDocument.ComputeSkeletonSignature(neg.Bones);
+
+        Assert(a.Signature.StartsWith("skel_", StringComparison.Ordinal) && a.Signature.Length == 21, $"Bad signature '{a.Signature}'");
+        Assert(string.Equals(a.Signature, "skel_f89754c5f158a6c7", StringComparison.Ordinal), $"C++/C# parity mismatch: got '{a.Signature}'");
+        Assert(string.Equals(a.Signature, b.Signature, StringComparison.Ordinal), "Reordered bones must yield identical skeleton signature");
+        Assert(string.Equals(a.Signature, negSig, StringComparison.Ordinal), "Quaternion sign flip must yield identical skeleton signature");
+
+        SkeletonRemapResult ok = AnimationLibraryDocument.ComputeSkeletonRemap(b, a);
+        Assert(ok.Compatible && ok.SourceToTarget.SequenceEqual(new[] { 1, 0 }), "Expected valid remap [1, 0]");
+
+        SkeletonDescriptorDoc badBind = a.Clone();
+        badBind.Bones[1].BindTranslation = new[] { 0.0f, 0.9f, 0.0f };
+        SkeletonRemapResult bad = AnimationLibraryDocument.ComputeSkeletonRemap(badBind, a);
+        Assert(!bad.Compatible && bad.Diagnostics.Any(d => d.Status == SkeletonRemapStatus.BindPoseMismatch && d.BonePath == "Hips/Spine"),
+            "Bind pose mismatch must report Hips/Spine");
+
+        string cid = AnimationLibraryDocument.MintPersistentClipId("0047eeee-0000-4000-8000-000000000001", "Idle");
+        Assert(string.Equals(cid, "clip_a0367517fc58f343", StringComparison.Ordinal), $"C++/C# ClipId parity mismatch: got '{cid}'");
+    }
+
+    private static void TestLibraryJsonAndReadOnlyLegacyView()
+    {
+        SkeletonDescriptorDoc skel = MakeHeroSkeleton();
+        var lib = new AnimationLibraryDocument
+        {
+            SourceGuid = "src-hero",
+            Skeleton = skel,
+            Parts = { new AnimationLibraryPartDoc { MeshAssetGuid = "mesh-1", BaseName = "hero_mesh_0_0", PaletteShareGroup = 0, Compatible = true, JointRemap = { 0, 1 } } },
+            Clips = { new AnimationLibraryClipDoc { ClipId = AnimationLibraryDocument.MintPersistentClipId("src-hero", "Idle"), SourceKey = "Idle", Name = "Idle", DurationSeconds = 1.25f, SkeletonSignature = skel.Signature, SourceClipIndex = 0 } },
+        };
+        AnimationLibraryDocument roundTrip = AnimationLibraryDocument.Deserialize(lib.Serialize());
+        Assert(roundTrip.SchemaVersion == AnimationLibraryDocument.CurrentSchemaVersion, "Schema mismatch");
+        Assert(roundTrip.Skeleton.Signature == skel.Signature, "Signature mismatch");
+        Assert(roundTrip.Clips.Count == 1 && roundTrip.Clips[0].ClipId == lib.Clips[0].ClipId, "Clip round-trip mismatch");
+
+        // Legacy adapter builds read-only view in memory without touching filesystem.
+        string tempDir = Path.Combine(Path.GetTempPath(), "atlantis_a1_legacy_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            AnimationLibraryDocument legacy = AnimationLibraryDocument.BuildReadOnlyLegacyView(
+                Path.Combine(tempDir, "old_hero.gltf"),
+                skel,
+                new[] { ("Idle", 1.0f, 2u, "skinned"), ("Walk", 0.8f, 2u, "skinned") });
+            Assert(legacy.IsReadOnlyLegacyView, "Legacy view must be marked read-only");
+            Assert(legacy.Clips.Count == 2 && legacy.Clips[0].SkeletonSignature == skel.Signature, "Legacy clips missing");
+            Assert(Directory.GetFiles(tempDir).Length == 0, "Legacy adapter must never write files to disk");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    private static void TestCompatibleClipsAndDependencyQueries()
+    {
+        SkeletonDescriptorDoc heroSkel = MakeHeroSkeleton();
+        var otherBones = new[] { new SkeletonBoneDoc { Name = "QuadrupedRoot", ParentIndex = -1 } };
+        SkeletonDescriptorDoc otherSkel = AnimationLibraryDocument.BuildSkeletonDescriptor("dog", otherBones);
+
+        var heroLib = new AnimationLibraryDocument
+        {
+            SourceGuid = "src-hero",
+            Skeleton = heroSkel,
+            Clips =
+            {
+                new AnimationLibraryClipDoc { ClipId = "clip_idle", SourceKey = "Idle", Name = "Idle", DurationSeconds = 1.0f, SkeletonSignature = heroSkel.Signature, SourceClipIndex = 0 },
+                new AnimationLibraryClipDoc { ClipId = "clip_walk", SourceKey = "Walk", Name = "Walk", DurationSeconds = 1.0f, SkeletonSignature = heroSkel.Signature, SourceClipIndex = 1 },
+            },
+        };
+        var dogLib = new AnimationLibraryDocument
+        {
+            SourceGuid = "src-dog",
+            Skeleton = otherSkel,
+            Clips =
+            {
+                new AnimationLibraryClipDoc { ClipId = "clip_bark", SourceKey = "Bark", Name = "Bark", DurationSeconds = 0.5f, SkeletonSignature = otherSkel.Signature, SourceClipIndex = 0 },
+            },
+        };
+
+        CompatibleClipQueryResult q = AnimationLibraryService.QueryCompatibleClips(new[] { heroLib, dogLib }, heroSkel.Signature);
+        Assert(q.CompatibleClips.Count == 2, $"Expected 2 compatible clips, got {q.CompatibleClips.Count}");
+        Assert(q.IncompatibilityDiagnostics.Count == 1 && q.IncompatibilityDiagnostics[0].ObjectId == "clip_bark", "Expected incompatible diagnostic for clip_bark");
+
+        var ctrl = new AnimationControllerDocument
+        {
+            DocumentId = "hero.animctrl",
+            SkeletonSignature = heroSkel.Signature,
+            DefaultStateId = "st_idle",
+            States =
+            {
+                new AnimStateDoc { Id = "st_idle", Name = "Idle", ClipId = "clip_idle", ClipRef = "Idle" },
+                new AnimStateDoc { Id = "st_walk", Name = "Walk", ClipId = "clip_missing", ClipRef = "Walk" },
+            },
+        };
+        CharacterDependencyReport blocked = AnimationLibraryService.QueryCharacterDependencies(ctrl, new[] { heroLib, dogLib }, "Hero");
+        Assert(!blocked.CanPublish && blocked.Blockers.Count == 1 && blocked.Blockers[0].ObjectId == "st_walk", "Missing ClipId must block publish");
+
+        // Repair via AnimationAuthoringSession SetStateField("clipId") with undo/redo support.
+        var session = new AnimationAuthoringSession();
+        session.Open(ctrl);
+        AnimCommitResult fix = session.Commit(new AnimCommitRequest
+        {
+            DocumentId = "hero.animctrl",
+            ExpectedRevision = 1UL,
+            RequestId = "fix-clip-id",
+            Operations = new[] { AnimOperation.SetStateField("st_walk", "clipId", "clip_walk", expectedValue: "clip_missing") },
+        });
+        Assert(fix.Ok, "Expected SetStateField(clipId) commit to succeed");
+        CharacterDependencyReport repaired = AnimationLibraryService.QueryCharacterDependencies(session.Read("hero.animctrl")!, new[] { heroLib, dogLib }, "Hero");
+        Assert(repaired.CanPublish && repaired.ResolvedStates.Count == 2, "Repaired controller must be publishable");
+    }
+
+    private static void TestReimportDiffAndExplicitRemapRepair()
+    {
+        SkeletonDescriptorDoc skel = MakeHeroSkeleton();
+        var prev = new AnimationLibraryDocument
+        {
+            SourceGuid = "src-hero",
+            Skeleton = skel,
+            Clips =
+            {
+                new AnimationLibraryClipDoc { ClipId = "clip_idle_1", SourceKey = "Idle", Name = "Idle", SkeletonSignature = skel.Signature, SourceClipIndex = 0 },
+                new AnimationLibraryClipDoc { ClipId = "clip_walk_2", SourceKey = "Walk", Name = "Walk", SkeletonSignature = skel.Signature, SourceClipIndex = 1 },
+            },
+        };
+
+        // Reorder preserves ClipId without blocking publish.
+        var reordered = new AnimationLibraryDocument
+        {
+            SourceGuid = "src-hero",
+            Skeleton = skel,
+            Clips =
+            {
+                new AnimationLibraryClipDoc { SourceKey = "Walk", Name = "Walk", SkeletonSignature = skel.Signature, SourceClipIndex = 0 },
+                new AnimationLibraryClipDoc { SourceKey = "Idle", Name = "Idle", SkeletonSignature = skel.Signature, SourceClipIndex = 1 },
+            },
+        };
+        ReimportApplyResult reorderRes = AnimationLibraryService.ApplyReimportMapping(prev, reordered);
+        Assert(reorderRes.CanPublish, "Reorder should not block publish");
+        Assert(reorderRes.UpdatedLibrary.Clips[0].ClipId == "clip_walk_2" && reorderRes.UpdatedLibrary.Clips[1].ClipId == "clip_idle_1",
+            "ClipIds must survive reorder");
+
+        // Renamed clip blocks publish until explicit manual mapping repairs it.
+        var renamed = new AnimationLibraryDocument
+        {
+            SourceGuid = "src-hero",
+            Skeleton = skel,
+            Clips =
+            {
+                new AnimationLibraryClipDoc { SourceKey = "Idle", Name = "Idle", SkeletonSignature = skel.Signature, SourceClipIndex = 0 },
+                new AnimationLibraryClipDoc { SourceKey = "Walk_v2", Name = "Walk_v2", SkeletonSignature = skel.Signature, SourceClipIndex = 1 },
+            },
+        };
+        ReimportDiffReport blocked = AnimationLibraryService.ComputeReimportDiff(prev, renamed);
+        Assert(blocked.BlocksPublish && blocked.Entries.Any(e => e.Status == ClipReimportStatus.Missing && e.ClipId == "clip_walk_2"),
+            "Renamed clip must report Missing and block publish");
+
+        ReimportApplyResult repaired = AnimationLibraryService.ApplyReimportMapping(
+            prev, renamed, new Dictionary<string, string> { ["clip_walk_2"] = "Walk_v2" });
+        Assert(repaired.CanPublish, "Explicit manual remap must unblock publish");
+        Assert(repaired.UpdatedLibrary.Clips[1].ClipId == "clip_walk_2", "Manual remap must preserve ClipId");
+
+        // Duplicate clip names with changed sourceKeys trigger Ambiguous (never guessed by array order).
+        var dup = new AnimationLibraryDocument
+        {
+            SourceGuid = "src-hero",
+            Skeleton = skel,
+            Clips =
+            {
+                new AnimationLibraryClipDoc { SourceKey = "Take0", Name = "Idle", SkeletonSignature = skel.Signature, SourceClipIndex = 0 },
+                new AnimationLibraryClipDoc { SourceKey = "Take1", Name = "Idle", SkeletonSignature = skel.Signature, SourceClipIndex = 1 },
+            },
+        };
+        ReimportDiffReport ambDiff = AnimationLibraryService.ComputeReimportDiff(prev, dup);
+        Assert(ambDiff.BlocksPublish && ambDiff.Entries.Any(e => e.Status == ClipReimportStatus.Ambiguous),
+            "Duplicate clip names must flag Ambiguous");
     }
 }

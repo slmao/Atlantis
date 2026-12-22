@@ -64,6 +64,8 @@ enum class GltfImportError {
   CatalogTypeMismatch,      // that entry is not a gltf_import
   InvalidAssetSubKey,       // a derivation sub-key is empty or not ASCII after normalization
   InvalidNodeName,          // Spec 0069: invalid UTF-8/domain or over 255 encoded bytes
+  LibraryManifestInvalid,   // Spec 0273 A1: --existing-library or --append-to-library unreadable/malformed
+  IncompatibleSkeleton,     // Spec 0273 A1: animation-only glTF skeleton does not match target library
 };
 
 struct GltfImportSummary {
@@ -104,6 +106,8 @@ struct GltfImportSummary {
   std::uint32_t overlayNodeLines = 0;  // Plan 0046 Milestone 2: appended by --overlay
   std::uint32_t skinnedMeshCount = 0;
   std::uint32_t animationClipCount = 0;
+  std::string skeletonSignature;
+  std::uint32_t paletteShareGroupCount = 0;
   std::vector<std::string> reportLines;  // import_report.txt body
 };
 
@@ -138,7 +142,14 @@ struct GltfImportSummary {
     const std::filesystem::path& outputDir, const std::string& name,
     const atlantis::asset_system::AssetGuid& importRoot,
     const std::optional<std::filesystem::path>& overlayPath = std::nullopt,
-           bool managedStaticMesh = false, bool stableKeys = false, bool textured = false);
+    bool managedStaticMesh = false, bool stableKeys = false, bool textured = false,
+    const std::optional<std::filesystem::path>& existingLibraryPath = std::nullopt);
+
+// Spec 0273 A1: imports clips from a (possibly meshless) animation-only glTF onto an existing library's skeleton.
+[[nodiscard]] atlantis::Result<GltfImportSummary, GltfImportError> importAnimationOnlyGltf(
+    const std::filesystem::path& inputPath, const std::filesystem::path& contentRoot,
+    const std::filesystem::path& targetLibraryPath, const std::filesystem::path& outputDir,
+    const std::string& name, const atlantis::asset_system::AssetGuid& sourceGuid);
 
 // Plan 0047 P7: the import root's GUID, looked up in the catalog source as
 // content:<content-root name>/<glTF file name>, which must be a gltf_import

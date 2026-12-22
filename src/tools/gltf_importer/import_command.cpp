@@ -6,6 +6,7 @@
 #include "scene_import.h"
 
 #include <atlantis/asset_system/animation_artifact.h>
+#include <atlantis/asset_system/skeleton_library.h>
 #include <atlantis/asset_system/asset_catalog.h>
 #include <atlantis/asset_system/asset_catalog_source.h>
 #include <atlantis/asset_system/asset_guid.h>
@@ -371,6 +372,10 @@ const char* gltfImportErrorMessage(GltfImportError error) noexcept {
       return "CatalogTypeMismatch: the glTF's catalog-source entry is not a gltf_import";
     case GltfImportError::InvalidAssetSubKey:
       return "a derivation sub-key is empty or not ASCII (Plan 0047 ruling I2)";
+    case GltfImportError::LibraryManifestInvalid:
+      return "existing or target animation library manifest is unreadable or invalid (Spec 0273)";
+    case GltfImportError::IncompatibleSkeleton:
+      return "incoming animation-only skeleton is incompatible with target library skeleton (Spec 0273)";
   }
   return "unknown gltf import error";
 }
@@ -646,11 +651,10 @@ atlantis::Result<std::vector<atlantis::asset_system::AssetGuid>, GltfImportError
   return ResultT::Ok(std::move(guids));
 }
 
-atlantis::Result<GltfImportSummary, GltfImportError> importGltf(const fs::path& inputPath, const fs::path& contentRoot,
-                                                                 const fs::path& outputDir, const std::string& name,
-                                                                 const atlantis::asset_system::AssetGuid& importRoot,
-                                                                 const std::optional<fs::path>& overlayPath,
-                                                                 bool managedStaticMesh, bool stableKeys, bool textured) {
+atlantis::Result<GltfImportSummary, GltfImportError> importGltf(
+    const fs::path& inputPath, const fs::path& contentRoot, const fs::path& outputDir, const std::string& name,
+    const atlantis::asset_system::AssetGuid& importRoot, const std::optional<fs::path>& overlayPath,
+    bool managedStaticMesh, bool stableKeys, bool textured, const std::optional<fs::path>& existingLibraryPath) {
   using ResultT = atlantis::Result<GltfImportSummary, GltfImportError>;
   if ((stableKeys && !managedStaticMesh) || (textured && !stableKeys)) return ResultT::Err(GltfImportError::InvalidAssetSubKey);
   if (managedStaticMesh) {
@@ -727,6 +731,23 @@ atlantis::Result<GltfImportSummary, GltfImportError> importGltf(const fs::path& 
   const std::string rootPath = detail::importRootPath(inputPath, contentRoot);
   const std::string importRootId = "content:" + rootPath;
   reportLines.push_back("gltf_import: " + name);
+
+  std::optional<atlantis::asset_system::AnimationLibraryManifest> previousLibrary;
+  if (existingLibraryPath) {
+    std::ifstream libIn(*existingLibraryPath, std::ios::binary);
+    if (!libIn.is_open()) return ResultT::Err(GltfImportError::LibraryManifestInvalid);
+    const std::string libText((std::istreambuf_iterator<char>(libIn)), {});
+    auto parsedLib = atlantis::asset_system::parseAnimationLibraryManifest(libText);
+    if (parsedLib.isErr()) return ResultT::Err(GltfImportError::LibraryManifestInvalid);
+    previousLibrary = std::move(parsedLib.value());
+  }
+
+  // Track primary skeleton, palette-sharing groups, and diagnostics across all skinned parts (Spec 0273 A1).
+  std::optional<atlantis::asset_system::SkeletonDescriptor> primarySkeleton;
+  std::vector<atlantis::asset_system::SkinAssetData> paletteGroupSkins;
+  std::vector<atlantis::asset_system::AnimationLibraryPart> libraryParts;
+  std::vector<atlantis::asset_system::AnimationImportDiagnostic> animDiagnostics;
+  std::optional<atlantis::asset_system::AnimationClipSet> primarySkinnedClips;
 
   for (cgltf_size meshIndex = 0; meshIndex < guard.data->meshes_count; ++meshIndex) {
     const cgltf_mesh& mesh = guard.data->meshes[meshIndex];
@@ -821,7 +842,7 @@ atlantis::Result<GltfImportSummary, GltfImportError> importGltf(const fs::path& 
         indices.push_back(static_cast<std::uint32_t>(cgltf_accessor_read_index(primitive.indices, i)));
       }
 
-      const cgltf_skin* meshSkin = detail::findSkinForMesh(*guard.data, meshIndex);
+      const cgltf_skin* meshSkin = detail::findSkinForMesh(*guard.data, meshIndex, &animDiagnostics);
       std::vector<atlantis::asset_system::SkinVertexInfluence> skinInfluences;
       if (meshSkin != nullptr) {
         auto infRes = detail::readPrimitiveSkinInfluences(primitive, meshSkin->joints_count);
@@ -894,10 +915,10 @@ atlantis::Result<GltfImportSummary, GltfImportError> importGltf(const fs::path& 
         return ResultT::Err(GltfImportError::OutputWriteFailed);
       }
 
-      // Emit optional companion .askin and .aanim beside .amesh when skin/animation data exist (Spec 0211 R2).
+      // Emit optional companion .askin and .aanim beside .amesh when skin/animation data exist (Spec 0211 / Spec 0273).
       const bool hasSkin = (meshSkin != nullptr && !skinInfluences.empty());
       if (hasSkin) {
-        auto skinData = detail::buildSkinAssetData(*guard.data, *meshSkin, assetId, std::move(skinInfluences));
+        auto skinData = detail::buildSkinAssetData(*guard.data, *meshSkin, assetId, std::move(skinInfluences), &animDiagnostics);
         if (skinData.isErr()) return ResultT::Err(skinData.error());
         auto encodedSkin = atlantis::asset_system::encodeSkinArtifact(skinData.value());
         if (encodedSkin.isErr()) return ResultT::Err(GltfImportError::MalformedGltf);
@@ -905,12 +926,57 @@ atlantis::Result<GltfImportSummary, GltfImportError> importGltf(const fs::path& 
                         reinterpret_cast<const char*>(encodedSkin.value().data()), encodedSkin.value().size())) {
           return ResultT::Err(GltfImportError::OutputWriteFailed);
         }
+
+        // Register part against primary skeleton and assign Tier-1 GPU palette share group.
+        auto partSkel = atlantis::asset_system::buildSkeletonDescriptor(name + "_skeleton", skinData.value().joints);
+        atlantis::asset_system::AnimationLibraryPart partEntry;
+        partEntry.meshAssetGuid = atlantis::asset_system::toString(meshGuid.value());
+        partEntry.baseName = base;
+        if (!primarySkeleton.has_value()) {
+          primarySkeleton = std::move(partSkel);
+          paletteGroupSkins.push_back(skinData.value());
+          partEntry.paletteShareGroup = 0u;
+          partEntry.compatible = true;
+          partEntry.jointRemap.resize(primarySkeleton->bones.size());
+          for (std::size_t j = 0; j < primarySkeleton->bones.size(); ++j) {
+            partEntry.jointRemap[j] = static_cast<std::int32_t>(j);
+          }
+        } else {
+          const auto remap = atlantis::asset_system::computeSkeletonRemap(partSkel, *primarySkeleton);
+          partEntry.compatible = remap.compatible;
+          partEntry.jointRemap = remap.sourceToTarget;
+          if (!remap.compatible && !remap.diagnostics.empty()) {
+            partEntry.diagnostic = remap.diagnostics.front().message;
+            animDiagnostics.push_back({
+                .code = "IncompatiblePartSkeleton",
+                .severity = "warning",
+                .nodePath = base,
+                .message = partEntry.diagnostic,
+                .suggestion = "Ensure all character mesh parts share the same bone hierarchy and bind pose.",
+            });
+          }
+          std::optional<std::uint32_t> matchedGroup;
+          for (std::uint32_t g = 0; g < paletteGroupSkins.size(); ++g) {
+            if (atlantis::asset_system::areSkinsPaletteCompatible(paletteGroupSkins[g], skinData.value())) {
+              matchedGroup = g;
+              break;
+            }
+          }
+          if (matchedGroup.has_value()) {
+            partEntry.paletteShareGroup = *matchedGroup;
+          } else {
+            partEntry.paletteShareGroup = static_cast<std::uint32_t>(paletteGroupSkins.size());
+            paletteGroupSkins.push_back(skinData.value());
+          }
+        }
+        libraryParts.push_back(std::move(partEntry));
         summary.skinnedMeshCount += 1;
       }
       if (guard.data->animations_count > 0) {
         auto clips = detail::extractAnimationClipSet(*guard.data, hasSkin ? meshSkin : nullptr, hasSkin ? nullptr : &mesh);
         if (clips.isErr()) return ResultT::Err(clips.error());
         if (!clips.value().clips.empty()) {
+          if (hasSkin && !primarySkinnedClips.has_value()) primarySkinnedClips = clips.value();
           auto encodedAnim = atlantis::asset_system::encodeAnimationArtifact(clips.value());
           if (encodedAnim.isErr()) return ResultT::Err(GltfImportError::MalformedGltf);
           if (!writeBytes(staging.path / (base + ".amesh.aanim"),
@@ -948,6 +1014,7 @@ atlantis::Result<GltfImportSummary, GltfImportError> importGltf(const fs::path& 
       detail::writeScene(*guard.data, staging.path, name, importRoot, importRootId, summary, reportLines,
                          manifestLines, overlayPtr, keyed);
   if (scene.isErr()) return ResultT::Err(scene.error());
+  std::optional<atlantis::asset_system::AnimationClipSet> sceneClipsOpt;
   if (guard.data->animations_count > 0) {
     auto sceneClips = detail::extractAnimationClipSet(*guard.data, nullptr);
     if (sceneClips.isErr()) return ResultT::Err(sceneClips.error());
@@ -960,6 +1027,63 @@ atlantis::Result<GltfImportSummary, GltfImportError> importGltf(const fs::path& 
                       encodedSceneAnim.value().size())) {
         return ResultT::Err(GltfImportError::OutputWriteFailed);
       }
+      sceneClipsOpt = std::move(sceneClips.value());
+    }
+  }
+
+  // Emit <name>.animlib.json (atlantis.anim_library/1) and animation diagnostics in import_report.txt (Spec 0273 A1).
+  if (primarySkeleton.has_value() || sceneClipsOpt.has_value() || primarySkinnedClips.has_value()) {
+    atlantis::asset_system::AnimationLibraryManifest lib;
+    lib.sourceGuid = atlantis::asset_system::toString(importRoot);
+    if (primarySkeleton.has_value()) {
+      lib.skeleton = *primarySkeleton;
+      summary.skeletonSignature = lib.skeleton.signature;
+      summary.paletteShareGroupCount = static_cast<std::uint32_t>(paletteGroupSkins.size());
+    }
+    lib.parts = std::move(libraryParts);
+    if (primarySkinnedClips.has_value()) {
+      lib.clips = detail::buildLibraryClipEntries(lib.sourceGuid, lib.skeleton.signature, *primarySkinnedClips, true);
+    } else if (sceneClipsOpt.has_value()) {
+      lib.clips = detail::buildLibraryClipEntries(lib.sourceGuid, "", *sceneClipsOpt, false);
+    }
+    if (guard.data->animations_count > atlantis::asset_system::kMaxAnimationClips) {
+      animDiagnostics.push_back({
+          .code = "ClipLimitExceeded",
+          .severity = "error",
+          .nodePath = name,
+          .message = "Source contains " + std::to_string(guard.data->animations_count) + " clips (limit " +
+                     std::to_string(atlantis::asset_system::kMaxAnimationClips) + ").",
+          .suggestion = "Split clips across animation-only glTF files and append via --append-to-library.",
+      });
+    }
+    lib.diagnostics = animDiagnostics;
+
+    if (previousLibrary.has_value()) {
+      const auto diff = atlantis::asset_system::reconcileAnimationLibraryReimport(*previousLibrary, lib);
+      const std::string diffJson = atlantis::asset_system::serializeAnimationReimportDiff(diff);
+      if (!writeBytes(staging.path / (name + ".reimport_diff.json"), diffJson.data(), diffJson.size())) {
+        return ResultT::Err(GltfImportError::OutputWriteFailed);
+      }
+      reportLines.push_back("animation_reimport: skeleton_compatible=" +
+                            std::string(diff.skeletonCompatible ? "true" : "false") +
+                            ", blocks_publish=" + std::string(diff.blocksPublish ? "true" : "false") +
+                            ", diff_entries=" + std::to_string(diff.entries.size()));
+    }
+
+    const std::string libJson = atlantis::asset_system::serializeAnimationLibraryManifest(lib);
+    if (!writeBytes(staging.path / (name + ".animlib.json"), libJson.data(), libJson.size())) {
+      return ResultT::Err(GltfImportError::OutputWriteFailed);
+    }
+    reportLines.push_back("animation_library: skeleton_signature=" +
+                          (lib.skeleton.signature.empty() ? "none" : lib.skeleton.signature) +
+                          ", joints=" + std::to_string(lib.skeleton.bones.size()) + "/" +
+                          std::to_string(atlantis::asset_system::kMaxSkinJoints) +
+                          ", max_influences=4, clips=" + std::to_string(lib.clips.size()) + "/" +
+                          std::to_string(atlantis::asset_system::kMaxAnimationClips) +
+                          ", skinned_parts=" + std::to_string(lib.parts.size()) +
+                          ", palette_share_groups=" + std::to_string(summary.paletteShareGroupCount));
+    for (const auto& d : animDiagnostics) {
+      reportLines.push_back("animation_diag [" + d.severity + "] " + d.code + " (" + d.nodePath + "): " + d.message);
     }
   }
   std::string manifest =
@@ -987,6 +1111,129 @@ atlantis::Result<GltfImportSummary, GltfImportError> importGltf(const fs::path& 
   if (ec) return ResultT::Err(GltfImportError::OutputWriteFailed);
   staging.committed = true;
 
+  summary.reportLines = std::move(reportLines);
+  return ResultT::Ok(std::move(summary));
+}
+
+atlantis::Result<GltfImportSummary, GltfImportError> importAnimationOnlyGltf(
+    const fs::path& inputPath, const fs::path& contentRoot, const fs::path& targetLibraryPath,
+    const fs::path& outputDir, const std::string& name, const atlantis::asset_system::AssetGuid& sourceGuid) {
+  using ResultT = atlantis::Result<GltfImportSummary, GltfImportError>;
+  std::ifstream targetIn(targetLibraryPath, std::ios::binary);
+  if (!targetIn.is_open()) return ResultT::Err(GltfImportError::LibraryManifestInvalid);
+  const std::string targetText((std::istreambuf_iterator<char>(targetIn)), {});
+  auto targetParsed = atlantis::asset_system::parseAnimationLibraryManifest(targetText);
+  if (targetParsed.isErr() || targetParsed.value().skeleton.bones.empty()) {
+    return ResultT::Err(GltfImportError::LibraryManifestInvalid);
+  }
+  atlantis::asset_system::AnimationLibraryManifest merged = std::move(targetParsed.value());
+
+  CgltfDataGuard guard;
+  cgltf_options options{};
+  const cgltf_result parseResult = cgltf_parse_file(&options, inputPath.string().c_str(), &guard.data);
+  if (parseResult == cgltf_result_file_not_found || parseResult == cgltf_result_io_error) {
+    return ResultT::Err(GltfImportError::InputUnreadable);
+  }
+  if (parseResult != cgltf_result_success || guard.data == nullptr) {
+    return ResultT::Err(GltfImportError::MalformedGltf);
+  }
+  std::string contentDir = contentRoot.string();
+  if (!contentDir.empty() && contentDir.back() != '/' && contentDir.back() != '\\') contentDir += '/';
+  if (cgltf_load_buffers(&options, guard.data, contentDir.c_str()) != cgltf_result_success) {
+    return ResultT::Err(GltfImportError::BufferUnreadable);
+  }
+  if (cgltf_validate(guard.data) != cgltf_result_success) return ResultT::Err(GltfImportError::MalformedGltf);
+
+  std::vector<const cgltf_node*> jointNodes;
+  std::vector<atlantis::asset_system::AnimationImportDiagnostic> diags;
+  const auto incomingSkel = detail::extractSkeletonForAnimationOnly(*guard.data, name + "_skeleton", jointNodes, &diags);
+  const auto remap = atlantis::asset_system::computeSkeletonRemap(incomingSkel, merged.skeleton);
+  if (!remap.compatible) return ResultT::Err(GltfImportError::IncompatibleSkeleton);
+
+  auto rawClips = detail::extractAnimationClipSetForNodes(*guard.data, jointNodes);
+  if (rawClips.isErr()) return ResultT::Err(rawClips.error());
+
+  atlantis::asset_system::AnimationClipSet remappedSet;
+  remappedSet.clips.reserve(rawClips.value().clips.size());
+  for (const auto& c : rawClips.value().clips) {
+    auto remapped = atlantis::asset_system::remapAnimationClipToSkeleton(c, remap);
+    if (!remapped.channels.empty()) remappedSet.clips.push_back(std::move(remapped));
+  }
+
+  std::error_code ec;
+  if (fs::exists(outputDir, ec) && !fs::is_empty(outputDir, ec)) {
+    return ResultT::Err(GltfImportError::OutputDirectoryNotEmpty);
+  }
+  StagingGuard staging;
+  staging.path = outputDir.parent_path() / (outputDir.filename().string() + ".staging");
+  fs::remove_all(staging.path, ec);
+  fs::create_directories(staging.path, ec);
+  if (ec) return ResultT::Err(GltfImportError::OutputWriteFailed);
+
+  if (!remappedSet.clips.empty()) {
+    auto encoded = atlantis::asset_system::encodeAnimationArtifact(remappedSet);
+    if (encoded.isErr()) return ResultT::Err(GltfImportError::MalformedGltf);
+    if (!writeBytes(staging.path / (name + ".aanim"),
+                    reinterpret_cast<const char*>(encoded.value().data()), encoded.value().size())) {
+      return ResultT::Err(GltfImportError::OutputWriteFailed);
+    }
+  }
+
+  const std::string srcGuidStr = atlantis::asset_system::toString(sourceGuid);
+  auto appendedClips = detail::buildLibraryClipEntries(srcGuidStr, merged.skeleton.signature, remappedSet, true);
+  atlantis::asset_system::AnimationReimportDiff appendDiff;
+  appendDiff.skeletonCompatible = true;
+  for (auto& clip : appendedClips) {
+    clip.sourceClipIndex = static_cast<std::uint32_t>(merged.clips.size());
+    bool replaced = false;
+    for (auto& existing : merged.clips) {
+      if (existing.sourceKey == clip.sourceKey) {
+        const std::int32_t prevIdx = static_cast<std::int32_t>(existing.sourceClipIndex);
+        clip.clipId = existing.clipId;
+        clip.sourceClipIndex = existing.sourceClipIndex;
+        existing = clip;
+        appendDiff.entries.push_back({atlantis::asset_system::ClipReimportStatus::Matched, clip.clipId, clip.sourceKey,
+                                      clip.name, prevIdx, static_cast<std::int32_t>(clip.sourceClipIndex),
+                                      "Updated appended clip."});
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) {
+      appendDiff.entries.push_back({atlantis::asset_system::ClipReimportStatus::Added, clip.clipId, clip.sourceKey,
+                                    clip.name, -1, static_cast<std::int32_t>(clip.sourceClipIndex),
+                                    "Appended animation-only clip onto existing skeleton."});
+      merged.clips.push_back(std::move(clip));
+    }
+  }
+  merged.diagnostics.insert(merged.diagnostics.end(), diags.begin(), diags.end());
+
+  const std::string libJson = atlantis::asset_system::serializeAnimationLibraryManifest(merged);
+  const std::string diffJson = atlantis::asset_system::serializeAnimationReimportDiff(appendDiff);
+  if (!writeBytes(staging.path / (name + ".animlib.json"), libJson.data(), libJson.size()) ||
+      !writeBytes(staging.path / (name + ".reimport_diff.json"), diffJson.data(), diffJson.size())) {
+    return ResultT::Err(GltfImportError::OutputWriteFailed);
+  }
+
+  std::vector<std::string> reportLines;
+  reportLines.push_back("animation_only_append: skeleton_signature=" + merged.skeleton.signature +
+                        ", appended_clips=" + std::to_string(remappedSet.clips.size()) +
+                        ", total_clips=" + std::to_string(merged.clips.size()));
+  std::string report;
+  for (const std::string& line : reportLines) report += line + "\n";
+  if (!writeBytes(staging.path / "import_report.txt", report.data(), report.size())) {
+    return ResultT::Err(GltfImportError::OutputWriteFailed);
+  }
+
+  if (fs::exists(outputDir, ec)) fs::remove(outputDir, ec);
+  if (!outputDir.parent_path().empty()) fs::create_directories(outputDir.parent_path(), ec);
+  fs::rename(staging.path, outputDir, ec);
+  if (ec) return ResultT::Err(GltfImportError::OutputWriteFailed);
+  staging.committed = true;
+
+  GltfImportSummary summary;
+  summary.animationClipCount = static_cast<std::uint32_t>(remappedSet.clips.size());
+  summary.skeletonSignature = merged.skeleton.signature;
   summary.reportLines = std::move(reportLines);
   return ResultT::Ok(std::move(summary));
 }

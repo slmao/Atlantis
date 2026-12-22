@@ -890,6 +890,11 @@ public sealed class AnimationAuthoringSession
                 if (!CheckExpected(op.ExpectedValue, oldVal, s.Id, op.Field, o)) return false;
                 s.ClipRef = newVal ?? string.Empty;
                 break;
+            case "clipId":
+                oldVal = s.ClipId;
+                if (!CheckExpected(op.ExpectedValue, oldVal, s.Id, op.Field, o)) return false;
+                s.ClipId = newVal ?? string.Empty;
+                break;
             case "loop":
                 oldVal = s.Loop ? "true" : "false";
                 if (!CheckExpected(op.ExpectedValue, oldVal, s.Id, op.Field, o)) return false;
