@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 15u
+#define ATLANTIS_CAPI_VERSION_MINOR 16u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -123,6 +123,48 @@ typedef struct AtlantisAnimationPoseCommand {
   AtlantisAnimationPoseSample samples[ATLANTIS_ANIM_POSE_MAX_SAMPLES];
   uint32_t reserved;
 } AtlantisAnimationPoseCommand;
+
+/* Layered masked overlay pose submission, joint queries, and bone sockets (v1.16, Spec 0282 R1 / ADR 0319). */
+#define ATLANTIS_ANIM_OVERLAY_MAX_SAMPLES 2u
+#define ATLANTIS_ANIM_OVERLAY_MODE_OVERRIDE 0u
+
+typedef struct AtlantisAnimationJointInfo {
+  uint32_t struct_size;
+  char name[128];
+  int32_t parent_index;
+  uint32_t reserved;
+} AtlantisAnimationJointInfo;
+
+typedef struct AtlantisAnimationLayeredPoseCommand {
+  uint32_t struct_size;
+  AtlantisGuid entity;
+  uint32_t base_sample_count;    /* 0 releases pose-driven mode; 1..4 blends base samples. */
+  uint32_t flags;                /* bit 0 = ATLANTIS_ANIM_POSE_CMD_FORCE_DYNAMIC */
+  AtlantisAnimationPoseSample base_samples[ATLANTIS_ANIM_POSE_MAX_SAMPLES];
+  uint32_t overlay_sample_count; /* 0..2 overlay samples blended via overlay_mode. */
+  uint32_t overlay_mask_id;      /* 0 = full-body 1.0; >0 = registered bone mask ID. */
+  float overlay_weight;          /* 0..1 layer envelope weight. */
+  uint32_t overlay_mode;         /* ATLANTIS_ANIM_OVERLAY_MODE_OVERRIDE (0) */
+  AtlantisAnimationPoseSample overlay_samples[ATLANTIS_ANIM_OVERLAY_MAX_SAMPLES];
+  uint32_t reserved;
+} AtlantisAnimationLayeredPoseCommand;
+
+typedef struct AtlantisAnimationSocketDesc {
+  uint32_t struct_size;
+  AtlantisGuid entity;
+  char socket_name[64];
+  uint32_t joint_index;
+  float local_position[3];
+  float local_rotation_xyzw[4];
+  float local_scale[3];
+} AtlantisAnimationSocketDesc;
+
+typedef struct AtlantisAnimationSocketPose {
+  uint32_t struct_size;
+  AtlantisTransform transform;
+  float world_matrix[16];
+  uint32_t valid;
+} AtlantisAnimationSocketPose;
 
 typedef enum AtlantisHudCommandKind {
   ATLANTIS_HUD_RECT = 0,
@@ -568,6 +610,25 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_submit_animation_poses(AtlantisRuntime* rt
 /* Water surfaces C ABI v1.15 hook (Spec 0281 R4 / ADR 0318 D4). */
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_water_surfaces(AtlantisRuntime* rt, const AtlantisWaterSurface* surfaces,
                                                          uint32_t count);
+
+/* Masked overlay pose submission, bone masks, joint queries & bone sockets C ABI v1.16 hooks (Spec 0282 R1 / ADR 0319). */
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_animation_joint_info(const AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                                               uint32_t joint_index,
+                                                               AtlantisAnimationJointInfo* out_info);
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_animation_bone_mask(AtlantisRuntime* rt, uint32_t mask_id,
+                                                              const float* joint_weights, uint32_t joint_count);
+ATLANTIS_CAPI_API int32_t atlantis_rt_submit_animation_layered_poses(
+    AtlantisRuntime* rt, const AtlantisAnimationLayeredPoseCommand* commands, uint32_t count);
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_animation_socket(AtlantisRuntime* rt,
+                                                           const AtlantisAnimationSocketDesc* desc);
+ATLANTIS_CAPI_API int32_t atlantis_rt_remove_animation_socket(AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                                              const char* socket_name_utf8);
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_animation_socket_pose(AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                                                const char* socket_name_utf8,
+                                                                AtlantisAnimationSocketPose* out_pose);
+ATLANTIS_CAPI_API int32_t atlantis_rt_attach_entity_to_socket(AtlantisRuntime* rt, const AtlantisGuid* host_guid,
+                                                              const char* socket_name_utf8,
+                                                              const AtlantisGuid* attached_guid);
 
 #ifdef __cplusplus
 }

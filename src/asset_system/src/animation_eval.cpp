@@ -272,6 +272,142 @@ void blendSkinPosesMulti(std::span<const std::span<const JointPoseTrs>> poses, s
   }
 }
 
+std::vector<float> buildSubtreeBoneMask(const SkinAssetData& skin, std::string_view rootJointName,
+                                        std::span<const std::string_view> excludedJointNames, float weight) {
+  const std::size_t n = skin.joints.size();
+  std::vector<float> mask(n, 0.0f);
+  if (n == 0 || rootJointName.empty() || !std::isfinite(weight)) return mask;
+  const float w = std::clamp(weight, 0.0f, 1.0f);
+  if (w <= 0.0f) return mask;
+
+  std::int32_t rootIdx = -1;
+  std::vector<std::uint8_t> excluded(n, 0u);
+  for (std::size_t i = 0; i < n; ++i) {
+    if (skin.joints[i].name == rootJointName) rootIdx = static_cast<std::int32_t>(i);
+    for (std::string_view ex : excludedJointNames) {
+      if (!ex.empty() && skin.joints[i].name == ex) {
+        excluded[i] = 1u;
+        break;
+      }
+    }
+  }
+  if (rootIdx < 0) return mask;
+
+  for (std::size_t i = 0; i < n; ++i) {
+    std::int32_t cur = static_cast<std::int32_t>(i);
+    bool hitExcluded = false;
+    bool hitRoot = false;
+    for (std::size_t hops = 0; hops < n && cur >= 0 && static_cast<std::size_t>(cur) < n; ++hops) {
+      if (excluded[static_cast<std::size_t>(cur)]) {
+        hitExcluded = true;
+        break;
+      }
+      if (cur == rootIdx) {
+        hitRoot = true;
+        break;
+      }
+      cur = skin.joints[static_cast<std::size_t>(cur)].parentIndex;
+    }
+    if (hitRoot && !hitExcluded) mask[i] = w;
+  }
+  return mask;
+}
+
+void applyMaskedSkinPoseOverlay(std::span<const JointPoseTrs> basePose, std::span<const JointPoseTrs> overlayPose,
+                                std::span<const float> jointWeights, float overlayWeight,
+                                std::vector<JointPoseTrs>& outPose) {
+  const std::size_t n = std::min(basePose.size(), overlayPose.size());
+  outPose.resize(n);
+  const float layerW = std::isfinite(overlayWeight) ? std::clamp(overlayWeight, 0.0f, 1.0f) : 0.0f;
+  if (layerW <= 1e-6f) {
+    for (std::size_t j = 0; j < n; ++j) outPose[j] = basePose[j];
+    return;
+  }
+  const bool fullMask = jointWeights.empty();
+  for (std::size_t j = 0; j < n; ++j) {
+    const float rawMask = fullMask ? 1.0f : (j < jointWeights.size() ? jointWeights[j] : 0.0f);
+    const float maskW = std::isfinite(rawMask) ? std::clamp(rawMask, 0.0f, 1.0f) : 0.0f;
+    const float eff = std::clamp(layerW * maskW, 0.0f, 1.0f);
+    if (eff <= 1e-6f) {
+      outPose[j] = basePose[j];  // Bit-exact preservation of out-of-mask joints.
+    } else if (eff >= 1.0f - 1e-6f) {
+      outPose[j] = overlayPose[j];
+    } else {
+      for (int k = 0; k < 3; ++k) {
+        outPose[j].translation[k] =
+            basePose[j].translation[k] + (overlayPose[j].translation[k] - basePose[j].translation[k]) * eff;
+        outPose[j].scale[k] = basePose[j].scale[k] + (overlayPose[j].scale[k] - basePose[j].scale[k]) * eff;
+      }
+      outPose[j].rotation = slerpQuat(basePose[j].rotation, overlayPose[j].rotation, eff);
+    }
+  }
+}
+
+float computeUnmaskedJointMaxDelta(std::span<const JointPoseTrs> poseA, std::span<const JointPoseTrs> poseB,
+                                   std::span<const float> jointWeights) noexcept {
+  if (jointWeights.empty()) return 0.0f;
+  const std::size_t n = std::min(poseA.size(), poseB.size());
+  float maxDelta = 0.0f;
+  for (std::size_t j = 0; j < n; ++j) {
+    const float w = (j < jointWeights.size() && std::isfinite(jointWeights[j])) ? jointWeights[j] : 0.0f;
+    if (w > 1e-6f) continue;
+    for (int k = 0; k < 3; ++k) {
+      maxDelta = std::max(maxDelta, std::abs(poseA[j].translation[k] - poseB[j].translation[k]));
+      maxDelta = std::max(maxDelta, std::abs(poseA[j].scale[k] - poseB[j].scale[k]));
+    }
+    const auto& qa = poseA[j].rotation;
+    const auto& qb = poseB[j].rotation;
+    const float dot = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3];
+    const float sign = (dot < 0.0f) ? -1.0f : 1.0f;
+    for (int k = 0; k < 4; ++k) maxDelta = std::max(maxDelta, std::abs(qa[k] - sign * qb[k]));
+  }
+  return maxDelta;
+}
+
+std::array<float, 16> evaluateSocketWorldMatrix(const std::array<float, 16>& entityWorldColMajor,
+                                                std::span<const std::array<float, 16>> jointGlobals,
+                                                std::uint32_t jointIndex,
+                                                const JointPoseTrs& localOffset) noexcept {
+  const Mat4 localMat = composeTrsMat4(localOffset);
+  if (jointIndex >= jointGlobals.size()) return mulMat4(entityWorldColMajor, localMat);
+  return mulMat4(entityWorldColMajor, mulMat4(jointGlobals[jointIndex], localMat));
+}
+
+JointPoseTrs decomposeAffineMat4ToTrs(const std::array<float, 16>& m) noexcept {
+  JointPoseTrs out{};
+  out.translation = {m[12], m[13], m[14]};
+  const float sx = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+  const float sy = std::sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]);
+  const float sz = std::sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);
+  out.scale = {sx, sy, sz};
+
+  const float invX = sx > 1e-8f ? 1.0f / sx : 0.0f;
+  const float invY = sy > 1e-8f ? 1.0f / sy : 0.0f;
+  const float invZ = sz > 1e-8f ? 1.0f / sz : 0.0f;
+  const float r00 = m[0] * invX, r10 = m[1] * invX, r20 = m[2] * invX;
+  const float r01 = m[4] * invY, r11 = m[5] * invY, r21 = m[6] * invY;
+  const float r02 = m[8] * invZ, r12 = m[9] * invZ, r22 = m[10] * invZ;
+
+  // Standard Shepperd rotation-matrix-to-quaternion extraction.
+  const float trace = r00 + r11 + r22;
+  std::array<float, 4> q{0.0f, 0.0f, 0.0f, 1.0f};
+  if (trace > 0.0f) {
+    const float s = std::sqrt(trace + 1.0f) * 2.0f;
+    q = {(r21 - r12) / s, (r02 - r20) / s, (r10 - r01) / s, 0.25f * s};
+  } else if (r00 > r11 && r00 > r22) {
+    const float s = std::sqrt(std::max(1e-12f, 1.0f + r00 - r11 - r22)) * 2.0f;
+    q = {0.25f * s, (r01 + r10) / s, (r02 + r20) / s, (r21 - r12) / s};
+  } else if (r11 > r22) {
+    const float s = std::sqrt(std::max(1e-12f, 1.0f + r11 - r00 - r22)) * 2.0f;
+    q = {(r01 + r10) / s, 0.25f * s, (r12 + r21) / s, (r02 - r20) / s};
+  } else {
+    const float s = std::sqrt(std::max(1e-12f, 1.0f + r22 - r00 - r11)) * 2.0f;
+    q = {(r02 + r20) / s, (r12 + r21) / s, 0.25f * s, (r10 - r01) / s};
+  }
+  out.rotation = normalizeQuat(q);
+  return out;
+}
+
 void computeSkinMatrices(const SkinAssetData& skin, std::span<const JointPoseTrs> localPose,
                          std::vector<std::array<float, 16>>& scratchGlobals,
                          std::vector<std::array<float, 16>>& outSkinMatrices) {

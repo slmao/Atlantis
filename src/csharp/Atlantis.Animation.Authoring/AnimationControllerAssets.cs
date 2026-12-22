@@ -136,8 +136,39 @@ public sealed class CompiledStateDef
     public int BlendParamIndex { get; set; } = -1;
     public bool SyncNormalizedPhase { get; set; } = true;
     public string EventSourceMode { get; set; } = "sharedPhaseTrack";
+    public bool CancelsOverlay { get; set; }
     public List<CompiledBlend1DChildDef> BlendChildren { get; set; } = new();
     public List<CompiledEventDef> Events { get; set; } = new();
+}
+
+public sealed class CompiledBoneMaskDef
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string RootBone { get; set; } = string.Empty;
+    public float DefaultWeight { get; set; } = 1.0f;
+    public List<string> ExcludeBones { get; set; } = new();
+    public List<float> JointWeights { get; set; } = new();
+}
+
+public sealed class CompiledSocketDef
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string BoneName { get; set; } = string.Empty;
+    public int JointIndex { get; set; } = -1;
+    public float[] LocalPosition { get; set; } = { 0.0f, 0.0f, 0.0f };
+    public float[] LocalRotationXyzw { get; set; } = { 0.0f, 0.0f, 0.0f, 1.0f };
+    public float[] LocalScale { get; set; } = { 1.0f, 1.0f, 1.0f };
+}
+
+public sealed class CompiledOverlaySlotDef
+{
+    public string Name { get; set; } = "UpperBody";
+    public string MaskName { get; set; } = string.Empty;
+    public float DefaultBlendInSeconds { get; set; } = 0.08f;
+    public float DefaultBlendOutSeconds { get; set; } = 0.12f;
+    public int DefaultPriority { get; set; }
 }
 
 public sealed class CompiledConditionDef
@@ -180,6 +211,9 @@ public sealed class CompiledAnimationController
     public List<CompiledParamDef> Parameters { get; set; } = new();
     public List<CompiledStateDef> States { get; set; } = new();
     public List<CompiledTransitionDef> Transitions { get; set; } = new();
+    public List<CompiledBoneMaskDef> BoneMasks { get; set; } = new();
+    public List<CompiledSocketDef> Sockets { get; set; } = new();
+    public CompiledOverlaySlotDef? OverlaySlot { get; set; }
 
     public string Serialize() => JsonSerializer.Serialize(this, JsonOptions);
 }

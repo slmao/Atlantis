@@ -92,6 +92,27 @@ TEST_CASE("C11 header conformance and ABI validation errors", "[runtime_capi]") 
   poseCmd.sample_count = 1u;
   poseCmd.samples[0] = {0u, 0.0f, 1.0f, ATLANTIS_ANIM_POSE_SAMPLE_LOOP};
   CHECK(atlantis_rt_submit_animation_poses(nullptr, &poseCmd, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  // Spec 0282 A5 R1: C ABI v1.16 struct sizes and null-handle guards.
+  CHECK(sizeof(AtlantisAnimationJointInfo) == 140u);
+  CHECK(sizeof(AtlantisAnimationLayeredPoseCommand) == 144u);
+  CHECK(sizeof(AtlantisAnimationSocketDesc) == 128u);
+  CHECK(sizeof(AtlantisAnimationSocketPose) == 112u);
+  AtlantisAnimationJointInfo jInfo{};
+  jInfo.struct_size = sizeof(AtlantisAnimationJointInfo);
+  CHECK(atlantis_rt_get_animation_joint_info(nullptr, &sampleGuid, 0u, &jInfo) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  float maskW[2] = {0.0f, 1.0f};
+  CHECK(atlantis_rt_set_animation_bone_mask(nullptr, 1u, maskW, 2u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  AtlantisAnimationLayeredPoseCommand lCmd{};
+  lCmd.struct_size = sizeof(AtlantisAnimationLayeredPoseCommand);
+  CHECK(atlantis_rt_submit_animation_layered_poses(nullptr, &lCmd, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  AtlantisAnimationSocketDesc sDesc{};
+  sDesc.struct_size = sizeof(AtlantisAnimationSocketDesc);
+  CHECK(atlantis_rt_set_animation_socket(nullptr, &sDesc) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  AtlantisAnimationSocketPose sPose{};
+  sPose.struct_size = sizeof(AtlantisAnimationSocketPose);
+  CHECK(atlantis_rt_get_animation_socket_pose(nullptr, &sampleGuid, "Hand", &sPose) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_remove_animation_socket(nullptr, &sampleGuid, "Hand") == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_attach_entity_to_socket(nullptr, &sampleGuid, "Hand", &sampleGuid) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_stop_animation(nullptr, &sampleGuid) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_step_animations(nullptr, 0.016f) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_get_animation_state(nullptr, &sampleGuid, &animState) == ATLANTIS_RESULT_INVALID_ARGUMENT);
@@ -634,6 +655,60 @@ TEST_CASE("live Vulkan runtime C ABI v1.2 skinned and rigid scene-node animation
   REQUIRE(atlantis_rt_submit_animation_poses(rt, &releaseCmd, 1u) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_play_animation(rt, &heroGuid, "Wave", 1u, 1.0f, 0.0f) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  // Spec 0282 A5 R1: C ABI v1.16 live Vulkan joint query, masked layered pose, bone socket & prop attachment under Fatal VVL.
+  AtlantisAnimationJointInfo j0{}, j1{};
+  j0.struct_size = sizeof(AtlantisAnimationJointInfo);
+  j1.struct_size = sizeof(AtlantisAnimationJointInfo);
+  REQUIRE(atlantis_rt_get_animation_joint_info(rt, &heroGuid, 0u, &j0) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_animation_joint_info(rt, &heroGuid, 1u, &j1) == ATLANTIS_RESULT_OK);
+  CHECK(std::string(j0.name) == "Root");
+  CHECK(j0.parent_index == -1);
+  CHECK(std::string(j1.name) == "Tip");
+  CHECK(j1.parent_index == 0);
+
+  const float tipOnlyMask[2] = {0.0f, 1.0f};
+  REQUIRE(atlantis_rt_set_animation_bone_mask(rt, 1u, tipOnlyMask, 2u) == ATLANTIS_RESULT_OK);
+  AtlantisAnimationLayeredPoseCommand layeredCmd{};
+  layeredCmd.struct_size = sizeof(AtlantisAnimationLayeredPoseCommand);
+  layeredCmd.entity = heroGuid;
+  layeredCmd.base_sample_count = 1u;
+  layeredCmd.flags = ATLANTIS_ANIM_POSE_CMD_FORCE_DYNAMIC;
+  layeredCmd.base_samples[0] = {1u, 0.0f, 1.0f, ATLANTIS_ANIM_POSE_SAMPLE_LOOP};    // Idle (Tip X = 0.0)
+  layeredCmd.overlay_sample_count = 1u;
+  layeredCmd.overlay_mask_id = 1u;
+  layeredCmd.overlay_weight = 1.0f;
+  layeredCmd.overlay_mode = ATLANTIS_ANIM_OVERLAY_MODE_OVERRIDE;
+  layeredCmd.overlay_samples[0] = {0u, 1.0f, 1.0f, 0u};                             // Wave @ t=1.0 (Tip X = 1.5)
+  REQUIRE(atlantis_rt_submit_animation_layered_poses(rt, &layeredCmd, 1u) == ATLANTIS_RESULT_OK);
+
+  AtlantisAnimationSocketDesc sockDesc{};
+  sockDesc.struct_size = sizeof(AtlantisAnimationSocketDesc);
+  sockDesc.entity = heroGuid;
+  std::memcpy(sockDesc.socket_name, "TipSocket", 10u);
+  sockDesc.joint_index = 1u;
+  sockDesc.local_position[0] = 0.0f;
+  sockDesc.local_position[1] = 0.25f;
+  sockDesc.local_position[2] = 0.0f;
+  sockDesc.local_rotation_xyzw[3] = 1.0f;
+  sockDesc.local_scale[0] = sockDesc.local_scale[1] = sockDesc.local_scale[2] = 1.0f;
+  REQUIRE(atlantis_rt_set_animation_socket(rt, &sockDesc) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_attach_entity_to_socket(rt, &heroGuid, "TipSocket", &rigidGuid) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  // Hero world X = -0.8, Tip overlay Wave(1.0) = (1.5, 1.0, 0), local offset = (0, 0.25, 0) -> socket = (0.7, 1.25, 0)!
+  AtlantisAnimationSocketPose sockPose{};
+  sockPose.struct_size = sizeof(AtlantisAnimationSocketPose);
+  REQUIRE(atlantis_rt_get_animation_socket_pose(rt, &heroGuid, "TipSocket", &sockPose) == ATLANTIS_RESULT_OK);
+  CHECK(sockPose.valid == 1u);
+  CHECK(sockPose.transform.position[0] == Catch::Approx(0.7f).margin(1e-3f));
+  CHECK(sockPose.transform.position[1] == Catch::Approx(1.25f).margin(1e-3f));
+  // Attached prop entity automatically synced to exact socket world transform during run_frame()!
+  REQUIRE(atlantis_rt_get_entity_transform(rt, &rigidGuid, &rigidTr) == ATLANTIS_RESULT_OK);
+  CHECK(rigidTr.position[0] == Catch::Approx(0.7f).margin(1e-3f));
+  CHECK(rigidTr.position[1] == Catch::Approx(1.25f).margin(1e-3f));
+  REQUIRE(atlantis_rt_attach_entity_to_socket(rt, nullptr, nullptr, &rigidGuid) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_remove_animation_socket(rt, &heroGuid, "TipSocket") == ATLANTIS_RESULT_OK);
 
   // Destroying a skinned entity needs no per-entity buffer teardown or waitIdle.
   REQUIRE(atlantis_rt_destroy_entity(rt, &crowdGuids.front(), 0u) == ATLANTIS_RESULT_OK);

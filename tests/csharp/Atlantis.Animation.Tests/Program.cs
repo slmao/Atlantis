@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using Atlantis.Animation.Authoring;
@@ -49,6 +50,9 @@ internal static class Program
                 case "anim-a4-continuous-locomotion":
                     RunA4ContinuousLocomotionSuite(cliDll);
                     break;
+                case "anim-a5-layers-slots-sockets":
+                    RunA5LayersSlotsSocketsSuite(cliDll);
+                    break;
                 case "all":
                     RunClockEventsSuite();
                     RunAuthoringSuite();
@@ -56,6 +60,7 @@ internal static class Program
                     RunA2ClipEventsSuite();
                     RunA3ControllerPipelineSuite(cliDll);
                     RunA4ContinuousLocomotionSuite(cliDll);
+                    RunA5LayersSlotsSocketsSuite(cliDll);
                     break;
                 default:
                     Console.Error.WriteLine($"Unknown suite '{args[0]}'.");
@@ -1918,5 +1923,296 @@ internal static class Program
         AnimationControllerDocument after = session.Read("author_1d")!;
         Assert(MathF.Abs(after.States[1].BlendChildren[1].Threshold - 4.5f) < 1e-4f, "AI threshold change reverted to 4.5");
         Assert(MathF.Abs(after.Transitions[0].BlendDurationSeconds - 0.18f) < 1e-4f, "Human transition edit preserved");
+    }
+
+    // -------------------------------------------------------------------------
+    // Suite 7: Spec 0282 A5 (UpperBody mask, one-shot slot, preemption, Hit cancel, sockets, audit & CLI)
+    // -------------------------------------------------------------------------
+    private static void RunA5LayersSlotsSocketsSuite(string? cliDll)
+    {
+        TestA5RunWhileWavingAndLowerBodyContinuity();
+        TestA5OverlayPreemptionCancelAndHitNeverMisFiresCompleted();
+        TestA5AbiVersionGuardAndCompiledRoundTrip();
+        TestA5AuthoringLocksAuditCompareAndCli(cliDll);
+    }
+
+    private static AnimationLibraryDocument MakeA5Library()
+    {
+        var lib = new AnimationLibraryDocument
+        {
+            SourceGuid = "28000000-0000-4000-8000-000000000001",
+            Skeleton = new SkeletonDescriptorDoc
+            {
+                SkeletonId = "skel_hero", Signature = "humanoid_v1",
+                Bones =
+                {
+                    new SkeletonBoneDoc { Name = "Hips", Path = "Hips", ParentIndex = -1, BindTranslation = new[] { 0f, 1.0f, 0f } },
+                    new SkeletonBoneDoc { Name = "LeftLeg", Path = "Hips/LeftLeg", ParentIndex = 0, BindTranslation = new[] { -0.2f, -0.5f, 0f } },
+                    new SkeletonBoneDoc { Name = "Spine", Path = "Hips/Spine", ParentIndex = 0, BindTranslation = new[] { 0f, 0.4f, 0f } },
+                    new SkeletonBoneDoc { Name = "RightArm", Path = "Hips/Spine/RightArm", ParentIndex = 2, BindTranslation = new[] { 0.3f, 0.2f, 0f } },
+                    new SkeletonBoneDoc { Name = "RightHand", Path = "Hips/Spine/RightArm/RightHand", ParentIndex = 3, BindTranslation = new[] { 0.5f, 0f, 0f } },
+                },
+            },
+            Clips =
+            {
+                new AnimationLibraryClipDoc { ClipId = "clip_idle", Name = "Idle", DurationSeconds = 1.0f, SkeletonSignature = "humanoid_v1" },
+                new AnimationLibraryClipDoc { ClipId = "clip_walk", Name = "Walk", DurationSeconds = 0.8f, SkeletonSignature = "humanoid_v1" },
+                new AnimationLibraryClipDoc { ClipId = "clip_run", Name = "Run", DurationSeconds = 0.5f, SkeletonSignature = "humanoid_v1" },
+                new AnimationLibraryClipDoc { ClipId = "clip_hit", Name = "Hit", DurationSeconds = 0.4f, SkeletonSignature = "humanoid_v1" },
+                new AnimationLibraryClipDoc { ClipId = "clip_wave", Name = "Wave", DurationSeconds = 0.6f, SkeletonSignature = "humanoid_v1" },
+                new AnimationLibraryClipDoc { ClipId = "clip_reload", Name = "Reload", DurationSeconds = 0.8f, SkeletonSignature = "humanoid_v1" },
+            },
+        };
+        return lib;
+    }
+
+    private static (HeadlessWorldView World, HeadlessAnimationView Anims, EntityGuid Hero, EntityGuid Prop, AnimationGraph Graph, AnimatorHost Host) SetupA5Runtime()
+    {
+        var hero = EntityGuid.Parse("28000000-0000-4000-8000-000000000101");
+        var prop = EntityGuid.Parse("28000000-0000-4000-8000-000000000102");
+        var world = new HeadlessWorldView();
+        world.SeedEntity(hero, new TransformData(new Vector3(2.0f, 0.0f, 0.0f), Vector3.Zero, Vector3.One), active: true);
+        world.SeedEntity(prop, TransformData.Identity, active: true);
+        var anims = new HeadlessAnimationView();
+        anims.RegisterClip(hero, new AnimationClipInfo("Idle", 1.0f, true, 5u));
+        anims.RegisterClip(hero, new AnimationClipInfo("Walk", 0.8f, true, 5u));
+        anims.RegisterClip(hero, new AnimationClipInfo("Run", 0.5f, true, 5u));
+        anims.RegisterClip(hero, new AnimationClipInfo("Hit", 0.4f, true, 5u));
+        anims.RegisterClip(hero, new AnimationClipInfo("Wave", 0.6f, true, 5u));
+        anims.RegisterClip(hero, new AnimationClipInfo("Reload", 0.8f, true, 5u));
+        anims.RegisterJoints(hero, new[]
+        {
+            new AnimationJointInfo("Hips", -1),
+            new AnimationJointInfo("LeftLeg", 0),
+            new AnimationJointInfo("Spine", 0),
+            new AnimationJointInfo("RightArm", 2),
+            new AnimationJointInfo("RightHand", 3),
+        });
+
+        AnimationLibraryDocument lib = MakeA5Library();
+        AnimationControllerDocument doc = AnimationControllerCompiler.CreateFullV1LocomotionTemplate(
+            "hero_a5", "humanoid_v1", lib.Clips[0], lib.Clips[1], lib.Clips[2], lib.Clips[3]);
+        AnimationCompileResult comp = AnimationControllerCompiler.Compile(doc, new[] { lib });
+        Assert(comp.Ok && comp.Compiled is not null, "A5 full V1 template must compile cleanly");
+        AnimationGraph graph = AnimationGraphLoader.LoadCompiledJson(comp.Compiled!.Serialize());
+        var host = new AnimatorHost();
+        return (world, anims, hero, prop, graph, host);
+    }
+
+    private static void TestA5RunWhileWavingAndLowerBodyContinuity()
+    {
+        var (world, anims, hero, prop, graph, host) = SetupA5Runtime();
+        var completed = new List<AnimationOverlayEndedEvent>();
+        var ended = new List<AnimationOverlayEndedEvent>();
+        host.OnOverlayCompleted += e => completed.Add(e);
+        host.OnOverlayEnded += e => ended.Add(e);
+
+        ulong waveSerial = 0UL;
+        float expectedPhaseNext = 0.0f;
+        float duringWavePhase = 0.0f;
+        AnimationLayeredPoseCommand cmdDuringWave = default;
+        bool hasCmdDuringWave = false;
+        AnimationSocketPose sockPose = default;
+        bool hasSockPose = false;
+
+        var mod = new DelegateModule(
+            onStart: _ =>
+            {
+                host.Attach(hero, graph);
+                host.SetFloat(hero, "Speed", 3.0f);
+            },
+            onFixed: (ctx, dt) =>
+            {
+                if (ctx.TickCount == 4UL)
+                {
+                    Assert(host.TryGetState(hero, out AnimatorSnapshot beforeWave), "Hero state before wave");
+                    expectedPhaseNext = AnimationBlend1DMath.Wrap01(beforeWave.NormalizedTime + dt / 0.65f);
+                    Assert(host.TryPlayOverlaySlot(hero, new AnimationOverlayPlayRequest("Wave", BlendInSeconds: 0.1f, BlendOutSeconds: 0.1f, Priority: 5), out waveSerial, out _),
+                        "TryPlayOverlaySlot(Wave) must succeed");
+                }
+                host.Step(ctx, dt);
+                if (ctx.TickCount == 4UL)
+                {
+                    Assert(host.TryGetState(hero, out AnimatorSnapshot duringWave), "Hero state during wave");
+                    duringWavePhase = duringWave.NormalizedTime;
+                    hasCmdDuringWave = anims.TryGetLastLayeredPoseCommand(hero, out cmdDuringWave);
+                    hasSockPose = anims.TryGetSocketPose(hero, "RightHandSocket", out sockPose);
+                    anims.AttachEntityToSocket(hero, "RightHandSocket", prop);
+                }
+            });
+        ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.05f, 18, Array.Empty<InputReplayEvent>()), animations: anims);
+
+        Assert(waveSerial > 0UL, "PlaySerial must be assigned");
+        Assert(MathF.Abs(duringWavePhase - expectedPhaseNext) < 1e-4f, "Base locomotion gait phase must not reset when overlay starts");
+        Assert(hasCmdDuringWave && cmdDuringWave.BaseSampleCount == 2 && cmdDuringWave.OverlaySampleCount == 1 &&
+               cmdDuringWave.OverlayMaskId != 0u && cmdDuringWave.OverlayWeight > 0.4f,
+            "Layered pose command must include 2 base samples + 1 masked overlay sample");
+        Assert(anims.TryGetBoneMask(cmdDuringWave.OverlayMaskId, out float[] weights) && weights.Length == 5, "Bone mask must be registered on view");
+        Assert(weights[0] == 0.0f && weights[1] == 0.0f && weights[2] == 1.0f && weights[3] == 1.0f && weights[4] == 1.0f,
+            "UpperBody mask must zero Hips/LeftLeg and enable Spine/RightArm/RightHand");
+        Assert(hasSockPose && sockPose.Valid, "RightHandSocket must be registered automatically from graph");
+        Assert(anims.TryGetAttachedHostSocket(prop, out EntityGuid h, out string sn) && h == hero && sn == "RightHandSocket",
+            "Prop must attach to RightHandSocket");
+        Assert(completed.Count == 1 && completed[0].PlaySerial == waveSerial && completed[0].Reason == AnimationSlotCompletionReason.Completed,
+            "Natural overlay end must emit OnOverlayCompleted once with matching PlaySerial");
+        Assert(ended.Count == 1 && ended[0].Reason == AnimationSlotCompletionReason.Completed, "OnOverlayEnded matches natural completion");
+    }
+
+    private static void TestA5OverlayPreemptionCancelAndHitNeverMisFiresCompleted()
+    {
+        var (world, anims, hero, _, graph, host) = SetupA5Runtime();
+        int completedCount = 0;
+        var ended = new List<AnimationOverlayEndedEvent>();
+        host.OnOverlayCompleted += _ => completedCount++;
+        host.OnOverlayEnded += e => ended.Add(e);
+
+        ulong s1 = 0UL, s2 = 0UL, s3 = 0UL;
+        var mod = new DelegateModule(
+            onStart: _ =>
+            {
+                host.Attach(hero, graph);
+                host.SetFloat(hero, "Speed", 4.5f);
+            },
+            onFixed: (ctx, dt) =>
+            {
+                if (ctx.TickCount == 1UL)
+                {
+                    Assert(host.TryPlayOverlaySlot(hero, new AnimationOverlayPlayRequest("Wave", Priority: 5), out s1, out _), "Start Wave prio 5");
+                    Assert(!host.CanPlayOverlaySlot(hero, 2, out string? lowReject) && !string.IsNullOrEmpty(lowReject), "CanPlayOverlaySlot rejects lower priority");
+                    Assert(!host.TryPlayOverlaySlot(hero, new AnimationOverlayPlayRequest("Reload", Priority: 2), out _, out _), "Lower priority slot rejected");
+                }
+                else if (ctx.TickCount == 2UL)
+                {
+                    Assert(host.TryPlayOverlaySlot(hero, new AnimationOverlayPlayRequest("Reload", Priority: 10), out s2, out _), "Higher priority preempts");
+                    Assert(s2 > s1, "New PlaySerial must be strictly greater");
+                }
+                else if (ctx.TickCount == 3UL)
+                {
+                    host.SetTrigger(hero, "Hit");
+                }
+                else if (ctx.TickCount == 4UL)
+                {
+                    Assert(!host.CanPlayOverlaySlot(hero, 99, out string? hitReject) && hitReject!.Contains("Hit", StringComparison.Ordinal),
+                        "While in CancelsOverlay state Hit, CanPlayOverlaySlot must refuse new overlays");
+                }
+                else if (ctx.TickCount == 16UL)
+                {
+                    Assert(host.TryPlayOverlaySlot(hero, new AnimationOverlayPlayRequest("Wave", BlendInSeconds: 0.0f, Priority: 1), out s3, out _),
+                        "Overlay allowed again after leaving Hit");
+                }
+                else if (ctx.TickCount == 17UL)
+                {
+                    Assert(host.CancelOverlaySlot(hero, blendOutSeconds: 0.10f), "Manual CancelOverlaySlot succeeds");
+                }
+                host.Step(ctx, dt);
+            });
+        ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.05f, 24, Array.Empty<InputReplayEvent>()), animations: anims);
+
+        Assert(completedCount == 0, "Preempted, Hit-cancelled, and manually cancelled slots must NEVER emit Completed");
+        Assert(ended.Any(e => e.PlaySerial == s1 && e.Reason == AnimationSlotCompletionReason.PreemptedByHigherPriority),
+            "Preempted slot must report PreemptedByHigherPriority");
+        Assert(ended.Any(e => e.PlaySerial == s2 && e.Reason == AnimationSlotCompletionReason.CancelledByFullBodyState),
+            "Hit must emit CancelledByFullBodyState");
+        Assert(ended.Any(e => e.PlaySerial == s3 && e.Reason == AnimationSlotCompletionReason.CancelledByRequest),
+            "Manual cancel must report CancelledByRequest");
+        Assert(host.TryGetOverlayStatus(hero, out AnimationOverlayStatus st) && !st.Active && st.LastCompletionReason == AnimationSlotCompletionReason.CancelledByRequest,
+            "TryGetOverlayStatus exposes exact LastCompletionReason");
+    }
+
+    private static void TestA5AbiVersionGuardAndCompiledRoundTrip()
+    {
+        var (world, anims, hero, _, graph, host) = SetupA5Runtime();
+        Assert(graph.HasLayeredFeatures && graph.BoneMasks.Count == 1 && graph.Sockets.Count == 1 && graph.OverlaySlot is not null,
+            "Compiled JSON round-trip preserves BoneMasks, Sockets, and OverlaySlot");
+        Assert(graph.States.Any(static s => s.Name == "Hit" && s.CancelsOverlay), "Compiled JSON preserves CancelsOverlay on Hit");
+
+        anims.SupportsLayeredPoses = false;
+        bool threw = false;
+        try
+        {
+            var mod = new DelegateModule(onStart: _ => host.Attach(hero, graph), onFixed: (ctx, dt) => host.Step(ctx, dt));
+            ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.05f, 2, Array.Empty<InputReplayEvent>()), animations: anims);
+        }
+        catch (NotSupportedException ex) { threw = ex.Message.Contains("1.16", StringComparison.Ordinal); }
+        Assert(threw, "Layered graph on C ABI < 1.16 host must fail fast with 1.16 version diagnostic");
+    }
+
+    private static void TestA5AuthoringLocksAuditCompareAndCli(string? cliDll)
+    {
+        AnimationLibraryDocument lib = MakeA5Library();
+        AnimationControllerDocument doc = AnimationControllerCompiler.CreateFullV1LocomotionTemplate(
+            "a5_audit", "humanoid_v1", lib.Clips[0], lib.Clips[1], lib.Clips[2], lib.Clips[3]);
+
+        // Authoring lock protects bone mask from AI overwrite, while Human can edit & undo cleanly.
+        var session = new AnimationAuthoringSession();
+        session.Open(doc);
+        AnimCommitResult lockRes = session.Commit(new AnimCommitRequest
+        {
+            DocumentId = "a5_audit", ExpectedRevision = 1UL, RequestId = "lock-mask", Actor = AnimActorKind.Human,
+            Operations = new[] { AnimOperation.SetLock(new AnimLockEntry { TargetKind = AnimLockTargetKind.BoneMask, TargetId = "mask_upper_body", Owner = "Human", Reason = "Hand-painted" }) },
+        });
+        Assert(lockRes.Ok, "Human locks mask_upper_body");
+
+        AnimCommitResult aiBlocked = session.Commit(new AnimCommitRequest
+        {
+            DocumentId = "a5_audit", ExpectedRevision = 2UL, RequestId = "ai-mask", Actor = AnimActorKind.Ai,
+            Operations = new[] { AnimOperation.RemoveBoneMask("mask_upper_body") },
+        });
+        Assert(!aiBlocked.Ok && aiBlocked.Diagnostics[0].Code == AnimErrorCode.TargetLocked, "AI blocked from mutating Human-locked BoneMask");
+
+        // Run simulator audit over Run + Wave + Hit interrupt script: proves 0 out-of-mask delta, socket trajectory & exact interrupt reason!
+        var script = new AnimationInputScript
+        {
+            ScriptId = "a5_run_wave_hit", FixedDeltaSeconds = 0.05f, TickCount = 24UL,
+            InitialBools = { ["Grounded"] = true }, InitialFloats = { ["Speed"] = 4.5f },
+            Events =
+            {
+                new AnimInputEvent { Tick = 2UL, Action = AnimInputActionKind.PlaySlot, TargetName = "Wave", BlendInSeconds = 0.05f, BlendOutSeconds = 0.05f, Priority = 5 },
+                new AnimInputEvent { Tick = 6UL, Action = AnimInputActionKind.SetTrigger, TargetName = "Hit" },
+            },
+        };
+        AnimSimLayerAuditReport audit = AnimationControllerSimulator.AuditLayerAndSockets(doc, script, lib.Skeleton, null, new[] { lib });
+        Assert(audit.Ok && audit.InMaskBoneCount == 3 && audit.OutOfMaskBoneCount == 2 && audit.OutOfMaskMaxDelta == 0.0f,
+            "Layer audit proves 3 upper-body bones masked, 2 lower-body bones untouched (0.0 delta)");
+        Assert(audit.OverlayCompletedCount == 0 && audit.OverlayInterruptedCount == 1 &&
+               audit.OverlayEndedEvents.Single().Reason == "CancelledByFullBodyState",
+            "Layer audit records exact CancelledByFullBodyState interrupt without Completed");
+        Assert(audit.SocketSamples.Count == 24 && audit.SocketSamples.Any(s => s.WorldPosition[1] > 1.65f),
+            "Socket trajectory tracks RightHandSocket across wave lift");
+
+        // Compare doc (Hit CancelsOverlay=true) vs candidate (Hit CancelsOverlay=false) -> detects overlay interruption diff!
+        AnimationControllerDocument cand = doc.Clone();
+        cand.States.Single(static s => s.Id == "st_hit").CancelsOverlay = false;
+        AnimSimCompareReport cmp = AnimationControllerSimulator.Compare(doc, cand, script, null, new[] { lib });
+        Assert(cmp.Ok && cmp.OverlayInterruptionDiffCount >= 1 && cmp.OverlayWeightMaxDelta > 0.5f,
+            "A/B Compare detects overlay interruption and weight difference between versions");
+
+        if (!string.IsNullOrWhiteSpace(cliDll) && File.Exists(cliDll))
+        {
+            string tmpDir = Path.Combine(Path.GetTempPath(), "atlantis_a5_cli_" + Guid.NewGuid().ToString("N")[..8]);
+            Directory.CreateDirectory(tmpDir);
+            try
+            {
+                string docAPath = Path.Combine(tmpDir, "a.animcontroller.json");
+                string docBPath = Path.Combine(tmpDir, "b.animcontroller.json");
+                string libPath = Path.Combine(tmpDir, "hero.animlib.json");
+                string scriptPath = Path.Combine(tmpDir, "script.json");
+                File.WriteAllText(docAPath, doc.Serialize(), new UTF8Encoding(false));
+                File.WriteAllText(docBPath, cand.Serialize(), new UTF8Encoding(false));
+                File.WriteAllText(libPath, lib.Serialize(), new UTF8Encoding(false));
+                File.WriteAllText(scriptPath, script.Serialize(), new UTF8Encoding(false));
+
+                var (rc, stdout) = RunCli(cliDll, "compare", docAPath, docBPath, "--script", scriptPath, "--library", libPath);
+                Assert(rc == 0, $"CLI A5 compare failed rc={rc}: {stdout}");
+                using JsonDocument jdoc = JsonDocument.Parse(stdout);
+                Assert(jdoc.RootElement.GetProperty("ok").GetBoolean() &&
+                       jdoc.RootElement.GetProperty("overlayInterruptionDiffCount").GetInt32() >= 1,
+                    "CLI compare reports overlayInterruptionDiffCount >= 1");
+            }
+            finally
+            {
+                if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+            }
+        }
     }
 }

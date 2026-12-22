@@ -308,6 +308,7 @@ struct AtlantisRuntime {
   std::vector<atlantis::runtime::LifecycleBatchOp> lifecycleScratch;
   std::vector<atlantis::runtime::PlayAnimationBatchItem> animPlayBatchScratch;
   std::vector<atlantis::runtime::AnimationPoseCommand> animPoseBatchScratch;
+  std::vector<atlantis::runtime::AnimationLayeredPoseCommand> animLayeredPoseScratch;
 
   [[nodiscard]] bool onOwnerThread() const noexcept { return std::this_thread::get_id() == ownerThread; }
 };
@@ -2236,6 +2237,239 @@ int32_t atlantis_rt_set_water_surfaces(AtlantisRuntime* rt, const AtlantisWaterS
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
   } catch (...) {
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_water_surfaces");
+  }
+}
+
+int32_t atlantis_rt_get_animation_joint_info(const AtlantisRuntime* rt, const AtlantisGuid* guid, uint32_t joint_index,
+                                             AtlantisAnimationJointInfo* out_info) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisAnimationJointInfo) == 140u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_info == nullptr || out_info->struct_size != sizeof(AtlantisAnimationJointInfo)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_info is null or struct_size mismatch");
+    }
+    auto entity = parseGuidArg(guid);
+    if (entity.isErr()) return entity.error();
+    const auto info = rt->app->animationJointInfo(entity.value(), joint_index);
+    if (!info.has_value()) return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity or joint index not found");
+    std::memset(out_info->name, 0, sizeof(out_info->name));
+    const std::size_t copyLen = std::min(info->name.size(), sizeof(out_info->name) - 1u);
+    if (copyLen > 0u) std::memcpy(out_info->name, info->name.data(), copyLen);
+    out_info->parent_index = info->parentIndex;
+    out_info->reserved = 0u;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_animation_joint_info");
+  }
+}
+
+int32_t atlantis_rt_set_animation_bone_mask(AtlantisRuntime* rt, uint32_t mask_id, const float* joint_weights,
+                                            uint32_t joint_count) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (mask_id == 0u) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "mask_id must be non-zero");
+    if (joint_count > 0u && joint_weights == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "joint_weights is null with non-zero joint_count");
+    }
+    std::span<const float> weights =
+        (joint_count > 0u) ? std::span<const float>(joint_weights, joint_count) : std::span<const float>{};
+    if (!rt->app->setAnimationBoneMask(mask_id, weights)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid bone mask count or non-finite weight");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_animation_bone_mask");
+  }
+}
+
+int32_t atlantis_rt_submit_animation_layered_poses(AtlantisRuntime* rt,
+                                                   const AtlantisAnimationLayeredPoseCommand* commands,
+                                                   uint32_t count) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisAnimationLayeredPoseCommand) == 144u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (count == 0u) return ATLANTIS_RESULT_OK;
+    if (commands == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "commands is null with non-zero count");
+    }
+    rt->animLayeredPoseScratch.resize(count);
+    for (uint32_t i = 0; i < count; ++i) {
+      const AtlantisAnimationLayeredPoseCommand& src = commands[i];
+      if (src.struct_size != sizeof(AtlantisAnimationLayeredPoseCommand)) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisAnimationLayeredPoseCommand struct_size mismatch");
+      }
+      if (src.base_sample_count > ATLANTIS_ANIM_POSE_MAX_SAMPLES ||
+          src.overlay_sample_count > ATLANTIS_ANIM_OVERLAY_MAX_SAMPLES ||
+          src.overlay_mode != ATLANTIS_ANIM_OVERLAY_MODE_OVERRIDE ||
+          !std::isfinite(src.overlay_weight) || src.overlay_weight < 0.0f || src.overlay_weight > 1.0f) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "layered pose command has invalid counts, mode, or weight");
+      }
+      auto entity = parseGuidArg(&src.entity);
+      if (entity.isErr()) return entity.error();
+      atlantis::runtime::AnimationLayeredPoseCommand dst{};
+      dst.entity = entity.value();
+      dst.baseSampleCount = src.base_sample_count;
+      dst.forceDynamicPath = (src.flags & ATLANTIS_ANIM_POSE_CMD_FORCE_DYNAMIC) != 0u;
+      for (uint32_t s = 0; s < src.base_sample_count; ++s) {
+        const AtlantisAnimationPoseSample& smp = src.base_samples[s];
+        if (!std::isfinite(smp.time_seconds) || smp.time_seconds < 0.0f ||
+            !std::isfinite(smp.weight) || smp.weight < 0.0f) {
+          return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "base pose sample has invalid time_seconds or weight");
+        }
+        dst.baseSamples[s] = atlantis::runtime::AnimationPoseSample{
+            .clipIndex = smp.clip_index,
+            .timeSeconds = smp.time_seconds,
+            .weight = smp.weight,
+            .looping = (smp.flags & ATLANTIS_ANIM_POSE_SAMPLE_LOOP) != 0u,
+        };
+      }
+      dst.overlaySampleCount = src.overlay_sample_count;
+      dst.overlayMaskId = src.overlay_mask_id;
+      dst.overlayWeight = src.overlay_weight;
+      for (uint32_t s = 0; s < src.overlay_sample_count; ++s) {
+        const AtlantisAnimationPoseSample& smp = src.overlay_samples[s];
+        if (!std::isfinite(smp.time_seconds) || smp.time_seconds < 0.0f ||
+            !std::isfinite(smp.weight) || smp.weight < 0.0f) {
+          return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "overlay pose sample has invalid time_seconds or weight");
+        }
+        dst.overlaySamples[s] = atlantis::runtime::AnimationPoseSample{
+            .clipIndex = smp.clip_index,
+            .timeSeconds = smp.time_seconds,
+            .weight = smp.weight,
+            .looping = (smp.flags & ATLANTIS_ANIM_POSE_SAMPLE_LOOP) != 0u,
+        };
+      }
+      rt->animLayeredPoseScratch[i] = dst;
+    }
+    if (!rt->app->submitAnimationLayeredPoses(rt->animLayeredPoseScratch)) {
+      return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity, clip, or bone mask invalid in layered pose batch");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_submit_animation_layered_poses");
+  }
+}
+
+int32_t atlantis_rt_set_animation_socket(AtlantisRuntime* rt, const AtlantisAnimationSocketDesc* desc) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisAnimationSocketDesc) == 128u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (desc == nullptr || desc->struct_size != sizeof(AtlantisAnimationSocketDesc)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "desc is null or struct_size mismatch");
+    }
+    auto entity = parseGuidArg(&desc->entity);
+    if (entity.isErr()) return entity.error();
+    std::size_t nameLen = 0;
+    while (nameLen < sizeof(desc->socket_name) && desc->socket_name[nameLen] != '\0') ++nameLen;
+    if (nameLen == 0u) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "socket_name is empty");
+    atlantis::runtime::AnimationSocketDesc native{};
+    native.entity = entity.value();
+    native.socketName.assign(desc->socket_name, nameLen);
+    native.jointIndex = desc->joint_index;
+    native.localOffset.translation = {desc->local_position[0], desc->local_position[1], desc->local_position[2]};
+    native.localOffset.rotation = {desc->local_rotation_xyzw[0], desc->local_rotation_xyzw[1],
+                                   desc->local_rotation_xyzw[2], desc->local_rotation_xyzw[3]};
+    native.localOffset.scale = {desc->local_scale[0], desc->local_scale[1], desc->local_scale[2]};
+    if (!rt->app->setAnimationSocket(native)) {
+      return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity, skin, joint index, or socket offset invalid");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_animation_socket");
+  }
+}
+
+int32_t atlantis_rt_remove_animation_socket(AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                            const char* socket_name_utf8) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (!isNonEmpty(socket_name_utf8)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "socket_name_utf8 is null or empty");
+    }
+    auto entity = parseGuidArg(guid);
+    if (entity.isErr()) return entity.error();
+    return rt->app->removeAnimationSocket(entity.value(), socket_name_utf8)
+               ? ATLANTIS_RESULT_OK
+               : failWith(ATLANTIS_RESULT_NOT_FOUND, "socket not found");
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_remove_animation_socket");
+  }
+}
+
+int32_t atlantis_rt_get_animation_socket_pose(AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                              const char* socket_name_utf8, AtlantisAnimationSocketPose* out_pose) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisAnimationSocketPose) == 112u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (!isNonEmpty(socket_name_utf8) || out_pose == nullptr ||
+        out_pose->struct_size != sizeof(AtlantisAnimationSocketPose)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid socket_name_utf8 or out_pose struct_size");
+    }
+    auto entity = parseGuidArg(guid);
+    if (entity.isErr()) return entity.error();
+    const auto pose = rt->app->animationSocketPose(entity.value(), socket_name_utf8);
+    if (!pose.has_value() || !pose->valid) {
+      out_pose->valid = 0u;
+      return failWith(ATLANTIS_RESULT_NOT_FOUND, "socket pose unavailable");
+    }
+    out_pose->transform.struct_size = sizeof(AtlantisTransform);
+    out_pose->transform.position[0] = pose->transform.localPosition.x;
+    out_pose->transform.position[1] = pose->transform.localPosition.y;
+    out_pose->transform.position[2] = pose->transform.localPosition.z;
+    out_pose->transform.euler_radians[0] = pose->transform.localEulerAnglesRadians.x;
+    out_pose->transform.euler_radians[1] = pose->transform.localEulerAnglesRadians.y;
+    out_pose->transform.euler_radians[2] = pose->transform.localEulerAnglesRadians.z;
+    out_pose->transform.scale[0] = pose->transform.localScale.x;
+    out_pose->transform.scale[1] = pose->transform.localScale.y;
+    out_pose->transform.scale[2] = pose->transform.localScale.z;
+    std::memcpy(out_pose->world_matrix, pose->worldMatrix.data(), sizeof(out_pose->world_matrix));
+    out_pose->valid = 1u;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_animation_socket_pose");
+  }
+}
+
+int32_t atlantis_rt_attach_entity_to_socket(AtlantisRuntime* rt, const AtlantisGuid* host_guid,
+                                            const char* socket_name_utf8, const AtlantisGuid* attached_guid) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    auto attached = parseGuidArg(attached_guid);
+    if (attached.isErr()) return attached.error();
+    atlantis::asset_system::EntityGuid host{};
+    std::string_view sockName;
+    if (host_guid != nullptr && isNonEmpty(socket_name_utf8)) {
+      auto parsedHost = parseGuidArg(host_guid);
+      if (parsedHost.isErr()) return parsedHost.error();
+      host = parsedHost.value();
+      sockName = socket_name_utf8;
+    }
+    return rt->app->attachEntityToAnimationSocket(host, sockName, attached.value())
+               ? ATLANTIS_RESULT_OK
+               : failWith(ATLANTIS_RESULT_NOT_FOUND, "host socket or attached entity not found");
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_attach_entity_to_socket");
   }
 }
 

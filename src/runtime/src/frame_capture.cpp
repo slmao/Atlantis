@@ -2112,6 +2112,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   auto lighting = extractFrameLightingData(lightInputs, &shadowDepthOffset, &shadowWidth,
                                            &shadowCascadeDistance);
   if (camera.isErr() || lighting.isErr()) return ResultT::Err(connection::ControlError::NotRendering);
+  animationHost_.syncSocketAttachments(*scene_);
   const auto collectActiveSceneRenderables = [&]() {
     return inactiveEntities_.empty()
                ? collectRenderables(*scene_)

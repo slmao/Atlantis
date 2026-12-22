@@ -81,6 +81,7 @@ public static class AnimationGraphLoader
                 string clipName = s.GetProperty("clipName").GetString() ?? string.Empty;
                 bool loop = !s.TryGetProperty("loop", out JsonElement lp) || lp.GetBoolean();
                 float speed = s.TryGetProperty("speed", out JsonElement sp) ? sp.GetSingle() : 1.0f;
+                bool cancelsOverlay = s.TryGetProperty("cancelsOverlay", out JsonElement co) && co.GetBoolean();
 
                 var evList = new List<AnimationTimelineEventDef>();
                 if (s.TryGetProperty("events", out JsonElement evsEl) && evsEl.ValueKind == JsonValueKind.Array)
@@ -117,11 +118,11 @@ public static class AnimationGraphLoader
                         }
                         children.Add(new AnimationBlend1DChild(chClip, thr, ts, po, chEvs.Count > 0 ? chEvs : null));
                     }
-                    stateIds.Add(gb.AddBlend1DState(name, paramIds[paramIdx], children, loop, speed, syncPhase, evSrc, evList.ToArray(), isDefault: idx == defaultStateIdx));
+                    stateIds.Add(gb.AddBlend1DState(name, paramIds[paramIdx], children, loop, speed, syncPhase, evSrc, evList.ToArray(), isDefault: idx == defaultStateIdx, cancelsOverlay: cancelsOverlay));
                 }
                 else
                 {
-                    stateIds.Add(gb.AddState(name, clipName, loop, speed, evList.ToArray(), isDefault: idx == defaultStateIdx));
+                    stateIds.Add(gb.AddState(name, clipName, loop, speed, evList.ToArray(), isDefault: idx == defaultStateIdx, cancelsOverlay: cancelsOverlay));
                 }
                 ++idx;
             }
@@ -159,7 +160,71 @@ public static class AnimationGraphLoader
             }
         }
 
+        if (root.TryGetProperty("boneMasks", out JsonElement masksEl) && masksEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement m in masksEl.EnumerateArray())
+            {
+                string mName = m.GetProperty("name").GetString() ?? string.Empty;
+                string rootBone = m.TryGetProperty("rootBone", out JsonElement rb) ? (rb.GetString() ?? string.Empty) : string.Empty;
+                float weight = m.TryGetProperty("defaultWeight", out JsonElement dw) ? dw.GetSingle() : 1.0f;
+                var excludes = new List<string>();
+                if (m.TryGetProperty("excludeBones", out JsonElement exEl) && exEl.ValueKind == JsonValueKind.Array)
+                    foreach (JsonElement ex in exEl.EnumerateArray())
+                        if (ex.GetString() is { Length: > 0 } s) excludes.Add(s);
+                float[]? precomp = null;
+                if (m.TryGetProperty("jointWeights", out JsonElement jwEl) && jwEl.ValueKind == JsonValueKind.Array && jwEl.GetArrayLength() > 0)
+                {
+                    precomp = new float[jwEl.GetArrayLength()];
+                    int wi = 0;
+                    foreach (JsonElement wv in jwEl.EnumerateArray()) precomp[wi++] = wv.GetSingle();
+                }
+                if (!string.IsNullOrWhiteSpace(mName))
+                    gb.AddBoneMask(new AnimationBoneMaskDef(mName, rootBone, excludes, weight, null, precomp));
+            }
+        }
+
+        if (root.TryGetProperty("sockets", out JsonElement socksEl) && socksEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement s in socksEl.EnumerateArray())
+            {
+                string sName = s.GetProperty("name").GetString() ?? string.Empty;
+                string bName = s.TryGetProperty("boneName", out JsonElement bn) ? (bn.GetString() ?? string.Empty) : string.Empty;
+                int jIdx = s.TryGetProperty("jointIndex", out JsonElement ji) ? ji.GetInt32() : -1;
+                float[] lp = ReadFloatArray(s, "localPosition", 3, 0f, 0f, 0f);
+                float[] lr = ReadFloatArray(s, "localRotationXyzw", 4, 0f, 0f, 0f, 1f);
+                float[] ls = ReadFloatArray(s, "localScale", 3, 1f, 1f, 1f);
+                if (!string.IsNullOrWhiteSpace(sName))
+                    gb.AddSocket(new AnimationSocketDef(sName, bName, jIdx, lp[0], lp[1], lp[2], lr[0], lr[1], lr[2], lr[3], ls[0], ls[1], ls[2]));
+            }
+        }
+
+        if (root.TryGetProperty("overlaySlot", out JsonElement slotEl) && slotEl.ValueKind == JsonValueKind.Object)
+        {
+            string slotName = slotEl.TryGetProperty("name", out JsonElement sn) ? (sn.GetString() ?? "UpperBody") : "UpperBody";
+            string maskName = slotEl.TryGetProperty("maskName", out JsonElement mn) ? (mn.GetString() ?? string.Empty) : string.Empty;
+            float defIn = slotEl.TryGetProperty("defaultBlendInSeconds", out JsonElement bi) ? bi.GetSingle() : 0.08f;
+            float defOut = slotEl.TryGetProperty("defaultBlendOutSeconds", out JsonElement bo) ? bo.GetSingle() : 0.12f;
+            int defPrio = slotEl.TryGetProperty("defaultPriority", out JsonElement dp) ? dp.GetInt32() : 0;
+            gb.SetOverlaySlot(new AnimationOverlaySlotDef(slotName, maskName, defIn, defOut, defPrio));
+        }
+
         return gb.Build();
+    }
+
+    private static float[] ReadFloatArray(JsonElement obj, string prop, int len, params float[] defaults)
+    {
+        var arr = new float[len];
+        Array.Copy(defaults, arr, Math.Min(defaults.Length, len));
+        if (obj.TryGetProperty(prop, out JsonElement el) && el.ValueKind == JsonValueKind.Array)
+        {
+            int i = 0;
+            foreach (JsonElement item in el.EnumerateArray())
+            {
+                if (i >= len) break;
+                arr[i++] = item.GetSingle();
+            }
+        }
+        return arr;
     }
 
     public static AnimationGraph LoadPackageController(string packageDirectory, string controllerId, string? overrideId = null)

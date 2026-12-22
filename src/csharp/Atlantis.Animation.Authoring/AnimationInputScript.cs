@@ -13,6 +13,8 @@ public enum AnimInputActionKind
     ResetTrigger = 4,
     ForceState = 5,
     SetActive = 6,
+    PlaySlot = 7,
+    CancelSlot = 8,
 }
 
 public sealed class AnimInputEvent
@@ -23,6 +25,10 @@ public sealed class AnimInputEvent
     public bool BoolValue { get; set; }
     public int IntValue { get; set; }
     public float FloatValue { get; set; }
+    public float BlendInSeconds { get; set; } = -1.0f;
+    public float BlendOutSeconds { get; set; } = -1.0f;
+    public int Priority { get; set; }
+    public string? MaskName { get; set; }
 }
 
 // Versioned fixed-step input script shared across Headless, Preview, CLI, and MCP replay checks (Spec 0271 R7).
@@ -70,7 +76,7 @@ public sealed class AnimationInputScript
                 diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, ScriptId, $"events[{i}].tick", Tick: ev.Tick, Expected: $"< {TickCount}", Actual: ev.Tick.ToString(), Message: "Input event tick exceeds TickCount."));
             if (i > 0 && ev.Tick < prevTick)
                 diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, ScriptId, $"events[{i}].tick", Tick: ev.Tick, Expected: $">= {prevTick}", Actual: ev.Tick.ToString(), Message: "Input events must be non-decreasing by tick."));
-            if (ev.Action != AnimInputActionKind.SetActive && string.IsNullOrWhiteSpace(ev.TargetName))
+            if (ev.Action != AnimInputActionKind.SetActive && ev.Action != AnimInputActionKind.CancelSlot && string.IsNullOrWhiteSpace(ev.TargetName))
                 diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, ScriptId, $"events[{i}].targetName", Tick: ev.Tick, Message: "TargetName is required."));
             if (ev.Action == AnimInputActionKind.SetFloat && !float.IsFinite(ev.FloatValue))
                 diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, ScriptId, $"events[{i}].floatValue", Tick: ev.Tick, Expected: "finite float", Actual: ev.FloatValue.ToString(), Message: "FloatValue must be finite."));

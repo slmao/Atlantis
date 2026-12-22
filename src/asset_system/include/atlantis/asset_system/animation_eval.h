@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace atlantis::asset_system {
@@ -37,6 +38,26 @@ void blendSkinPoses(std::span<const JointPoseTrs> fromPose, std::span<const Join
 // Spec 0279 A4 R1: normalized multi-clip TRS blend with hemisphere-aligned shortest-path quaternions.
 void blendSkinPosesMulti(std::span<const std::span<const JointPoseTrs>> poses, std::span<const float> weights,
                          std::vector<JointPoseTrs>& outPose);
+
+// Spec 0282 A5 R1: subtree bone masks, bit-preserving masked overlay blend, and pre-IBM socket transforms.
+[[nodiscard]] std::vector<float> buildSubtreeBoneMask(const SkinAssetData& skin, std::string_view rootJointName,
+                                                      std::span<const std::string_view> excludedJointNames = {},
+                                                      float weight = 1.0f);
+
+void applyMaskedSkinPoseOverlay(std::span<const JointPoseTrs> basePose, std::span<const JointPoseTrs> overlayPose,
+                                std::span<const float> jointWeights, float overlayWeight,
+                                std::vector<JointPoseTrs>& outPose);
+
+[[nodiscard]] float computeUnmaskedJointMaxDelta(std::span<const JointPoseTrs> poseA,
+                                                 std::span<const JointPoseTrs> poseB,
+                                                 std::span<const float> jointWeights) noexcept;
+
+[[nodiscard]] std::array<float, 16> evaluateSocketWorldMatrix(const std::array<float, 16>& entityWorldColMajor,
+                                                              std::span<const std::array<float, 16>> jointGlobals,
+                                                              std::uint32_t jointIndex,
+                                                              const JointPoseTrs& localOffset) noexcept;
+
+[[nodiscard]] JointPoseTrs decomposeAffineMat4ToTrs(const std::array<float, 16>& colMajor) noexcept;
 
 void computeSkinMatrices(const SkinAssetData& skin, std::span<const JointPoseTrs> localPose,
                          std::vector<std::array<float, 16>>& scratchGlobals,

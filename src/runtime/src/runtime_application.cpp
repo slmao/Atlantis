@@ -2190,6 +2190,7 @@ void RuntimeApplication::runFrame() {
   // Spec 0051 (Plan 0051 P3): one collection per frame feeds both the
   // referenced-material list and the DrawItem walk below.
   ATL_PROFILE_SCOPE_NAMED(extractionZone2, "RenderExtraction");
+  animationHost_.syncSocketAttachments(*scene_);
   const std::vector<RenderableExtractionInput> renderables = collectRenderables(*scene_);
   ATL_PROFILE_VALUE("renderables_total", renderables.size());
   const std::vector<atlantis::asset_system::AssetId> referencedMaterialIds =
@@ -3828,6 +3829,72 @@ bool RuntimeApplication::submitAnimationPoses(std::span<const AnimationPoseComma
     }
   }
   return animationHost_.submitAnimationPoses(*scene_, *device_, commands, playAnimationBatchResolvedScratch_);
+}
+
+std::optional<AnimationJointInfo> RuntimeApplication::animationJointInfo(
+    const atlantis::asset_system::EntityGuid& entityGuid, std::uint32_t jointIndex) const {
+  if (!scene_) return std::nullopt;
+  std::optional<world::ecs::EntityId> resolved;
+  if (const auto it = entityLifecycle_.find(entityGuid); it != entityLifecycle_.end()) resolved = it->second.entityId;
+  return animationHost_.jointInfoForEntity(*scene_, entityGuid, jointIndex, resolved);
+}
+
+bool RuntimeApplication::setAnimationBoneMask(std::uint32_t maskId, std::span<const float> jointWeights) {
+  return animationHost_.setBoneMask(maskId, jointWeights);
+}
+
+bool RuntimeApplication::submitAnimationLayeredPoses(std::span<const AnimationLayeredPoseCommand> commands) {
+  if (!scene_ || !device_) return false;
+  if (commands.empty()) return true;
+  playAnimationBatchResolvedScratch_.clear();
+  playAnimationBatchResolvedScratch_.reserve(commands.size());
+  for (const AnimationLayeredPoseCommand& cmd : commands) {
+    if (const auto it = entityLifecycle_.find(cmd.entity); it != entityLifecycle_.end()) {
+      playAnimationBatchResolvedScratch_.push_back(it->second.entityId);
+    } else {
+      playAnimationBatchResolvedScratch_.push_back(std::nullopt);
+    }
+  }
+  return animationHost_.submitAnimationLayeredPoses(*scene_, *device_, commands, playAnimationBatchResolvedScratch_);
+}
+
+bool RuntimeApplication::setAnimationSocket(const AnimationSocketDesc& desc) {
+  if (!scene_) return false;
+  std::optional<world::ecs::EntityId> resolved;
+  if (const auto it = entityLifecycle_.find(desc.entity); it != entityLifecycle_.end()) resolved = it->second.entityId;
+  return animationHost_.setSocket(*scene_, desc, resolved);
+}
+
+bool RuntimeApplication::removeAnimationSocket(const atlantis::asset_system::EntityGuid& entityGuid,
+                                               std::string_view socketName) noexcept {
+  if (!scene_) return false;
+  std::optional<world::ecs::EntityId> resolved;
+  if (const auto it = entityLifecycle_.find(entityGuid); it != entityLifecycle_.end()) resolved = it->second.entityId;
+  return animationHost_.removeSocket(*scene_, entityGuid, socketName, resolved);
+}
+
+std::optional<AnimationSocketPose> RuntimeApplication::animationSocketPose(
+    const atlantis::asset_system::EntityGuid& entityGuid, std::string_view socketName) {
+  if (!scene_) return std::nullopt;
+  std::optional<world::ecs::EntityId> resolved;
+  if (const auto it = entityLifecycle_.find(entityGuid); it != entityLifecycle_.end()) resolved = it->second.entityId;
+  return animationHost_.evaluateSocketWorldPose(*scene_, entityGuid, socketName, resolved);
+}
+
+bool RuntimeApplication::attachEntityToAnimationSocket(const atlantis::asset_system::EntityGuid& hostEntityGuid,
+                                                       std::string_view socketName,
+                                                       const atlantis::asset_system::EntityGuid& attachedEntityGuid) {
+  if (!scene_) return false;
+  std::optional<world::ecs::EntityId> resolvedHost;
+  std::optional<world::ecs::EntityId> resolvedAttached;
+  if (const auto it = entityLifecycle_.find(hostEntityGuid); it != entityLifecycle_.end()) {
+    resolvedHost = it->second.entityId;
+  }
+  if (const auto it = entityLifecycle_.find(attachedEntityGuid); it != entityLifecycle_.end()) {
+    resolvedAttached = it->second.entityId;
+  }
+  return animationHost_.attachEntityToSocket(*scene_, hostEntityGuid, socketName, attachedEntityGuid, resolvedHost,
+                                             resolvedAttached);
 }
 
 bool RuntimeApplication::stopAnimation(const atlantis::asset_system::EntityGuid& entityGuid) noexcept {

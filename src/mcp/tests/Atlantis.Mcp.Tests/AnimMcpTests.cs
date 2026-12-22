@@ -195,6 +195,19 @@ internal static class AnimMcpTests
             check(okCommit.GetProperty("ok").GetBoolean() && okCommit.GetProperty("revision").GetUInt64() == 3UL, "MCP AI edit on unlocked edge succeeds");
             check(MathF.Abs(session.Read("hero_mcp")!.Transitions.Single(static t => t.Id == "tr_walk_run").BlendDurationSeconds - 0.18f) < 1e-4f,
                 "Live session reflects MCP loopback commit");
+
+            // Spec 0282 A5 R3: Agent adds BoneMask & Socket via anim.commit and inspects resolved mask/socket via anim.inspect.
+            JsonElement addMask = await CallJson(client, "anim.commit",
+                """{"document":"hero_mcp","expectedRevision":3,"requestId":"ai-mask","operations":[{"kind":"setBoneMask","targetId":"m_upper","boneMask":{"id":"m_upper","name":"UpperBody","rootBone":"Spine","includeSubtree":true,"defaultWeight":1.0}},{"kind":"setSocket","targetId":"sk_hand","socket":{"id":"sk_hand","name":"RightHandSocket","boneName":"RightHand","localPosition":[0,0,0.1],"localRotationXyzw":[0,0,0,1],"localScale":[1,1,1]}}]}""",
+                expectError: false, cts.Token);
+            check(addMask.GetProperty("ok").GetBoolean() && addMask.GetProperty("revision").GetUInt64() == 4UL, "MCP AI adds BoneMask and Socket");
+
+            JsonElement inspMask = await CallJson(client, "anim.inspect",
+                """{"document":"hero_mcp","maskId":"m_upper","socketId":"sk_hand"}""", expectError: false, cts.Token);
+            check(inspMask.GetProperty("ok").GetBoolean() &&
+                  inspMask.GetProperty("rootBone").GetString() == "Spine" &&
+                  inspMask.GetProperty("socketName").GetString() == "RightHandSocket",
+                "MCP anim.inspect returns BoneMask and Socket details");
         }
         finally
         {

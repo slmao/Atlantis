@@ -224,6 +224,7 @@ public static class AnimationControllerCompiler
                     BlendParamIndex = bParamIdx,
                     SyncNormalizedPhase = s.SyncNormalizedPhase,
                     EventSourceMode = s.EventSourceMode == AnimEventSourceMode.DominantChildOnly ? "dominantChildOnly" : "sharedPhaseTrack",
+                    CancelsOverlay = s.CancelsOverlay,
                     BlendChildren = compiledChildren,
                     Events = sharedEvents,
                 });
@@ -322,8 +323,80 @@ public static class AnimationControllerCompiler
                 ClipName = effectiveClipName,
                 Loop = s.Loop,
                 Speed = s.Speed,
+                CancelsOverlay = s.CancelsOverlay,
                 Events = events,
             });
+        }
+
+        // Spec 0282 A5 R3: validate and compile bone masks, sockets, and overlay slot against skeleton when available.
+        SkeletonDescriptorDoc? skeleton = FindMatchingSkeleton(controller.SkeletonSignature, libraries);
+        var compiledMasks = new List<CompiledBoneMaskDef>(controller.BoneMasks.Count);
+        var maskNameById = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (AnimBoneMaskDoc m in controller.BoneMasks)
+        {
+            maskNameById[m.Id] = m.Name;
+            var resolvedWeights = new List<float>();
+            if (skeleton is not null && skeleton.Bones.Count > 0)
+            {
+                if (!string.IsNullOrWhiteSpace(m.RootBone) &&
+                    !skeleton.Bones.Any(b => string.Equals(b.Name, m.RootBone, StringComparison.Ordinal)))
+                {
+                    errors.Add(new AnimDiagnostic(AnimErrorCode.ObjectNotFound, m.Id, "rootBone",
+                        Actual: m.RootBone, Suggestion: "Pick an existing bone from the character skeleton.",
+                        Message: $"BoneMask '{m.Name}' references missing root bone '{m.RootBone}'."));
+                }
+                foreach (string ex in m.ExcludeBones)
+                {
+                    if (!skeleton.Bones.Any(b => string.Equals(b.Name, ex, StringComparison.Ordinal)))
+                    {
+                        warnings.Add(new AnimDiagnostic(AnimErrorCode.ObjectNotFound, m.Id, "excludeBones",
+                            Actual: ex, Message: $"BoneMask '{m.Name}' exclude bone '{ex}' not found in skeleton."));
+                    }
+                }
+                resolvedWeights.AddRange(ResolveBoneMaskWeights(skeleton, m));
+            }
+            compiledMasks.Add(new CompiledBoneMaskDef
+            {
+                Id = m.Id, Name = m.Name, RootBone = m.RootBone, DefaultWeight = m.DefaultWeight,
+                ExcludeBones = new List<string>(m.ExcludeBones), JointWeights = resolvedWeights,
+            });
+        }
+
+        var compiledSockets = new List<CompiledSocketDef>(controller.Sockets.Count);
+        foreach (AnimBoneSocketDoc sk in controller.Sockets)
+        {
+            int jIdx = -1;
+            if (skeleton is not null && skeleton.Bones.Count > 0)
+            {
+                jIdx = skeleton.Bones.FindIndex(b => string.Equals(b.Name, sk.BoneName, StringComparison.Ordinal));
+                if (jIdx < 0)
+                {
+                    errors.Add(new AnimDiagnostic(AnimErrorCode.ObjectNotFound, sk.Id, "boneName",
+                        Actual: sk.BoneName, Suggestion: "Select a valid bone name from the skeleton tree.",
+                        Message: $"Socket '{sk.Name}' references missing bone '{sk.BoneName}'."));
+                }
+            }
+            compiledSockets.Add(new CompiledSocketDef
+            {
+                Id = sk.Id, Name = sk.Name, BoneName = sk.BoneName, JointIndex = jIdx,
+                LocalPosition = (float[])sk.LocalPosition.Clone(),
+                LocalRotationXyzw = (float[])sk.LocalRotationXyzw.Clone(),
+                LocalScale = (float[])sk.LocalScale.Clone(),
+            });
+        }
+
+        CompiledOverlaySlotDef? compiledSlot = null;
+        if (controller.OverlaySlot is { } slot)
+        {
+            string mName = !string.IsNullOrEmpty(slot.MaskId) && maskNameById.TryGetValue(slot.MaskId, out string? resolvedName)
+                ? resolvedName : string.Empty;
+            compiledSlot = new CompiledOverlaySlotDef
+            {
+                Name = slot.Name, MaskName = mName,
+                DefaultBlendInSeconds = slot.DefaultBlendInSeconds,
+                DefaultBlendOutSeconds = slot.DefaultBlendOutSeconds,
+                DefaultPriority = slot.DefaultPriority,
+            };
         }
 
         if (errors.Count > 0)
@@ -370,6 +443,9 @@ public static class AnimationControllerCompiler
             Parameters = compiledParams,
             States = compiledStates,
             Transitions = compiledTransitions,
+            BoneMasks = compiledMasks,
+            Sockets = compiledSockets,
+            OverlaySlot = compiledSlot,
         };
 
         return new AnimationCompileResult
@@ -679,6 +755,118 @@ public static class AnimationControllerCompiler
                 new AnimNodeLayout { StateId = "st_move", X = 420f, Y = 160f },
             },
         };
+    }
+
+    // Spec 0282 A5: canonical skeleton subtree weight resolver matching C++ buildSubtreeBoneMask bit-for-bit.
+    public static float[] ResolveBoneMaskWeights(SkeletonDescriptorDoc skeleton, AnimBoneMaskDoc mask)
+    {
+        int n = skeleton.Bones.Count;
+        var weights = new float[n];
+        if (n == 0) return weights;
+        float defW = float.IsFinite(mask.DefaultWeight) ? Math.Clamp(mask.DefaultWeight, 0.0f, 1.0f) : 0.0f;
+        int rootIdx = skeleton.Bones.FindIndex(b => string.Equals(b.Name, mask.RootBone, StringComparison.Ordinal));
+        var excluded = new bool[n];
+        for (int i = 0; i < n; ++i)
+        {
+            if (mask.ExcludeBones.Contains(skeleton.Bones[i].Name, StringComparer.Ordinal))
+                excluded[i] = true;
+        }
+        if (rootIdx >= 0 && defW > 0.0f)
+        {
+            if (!mask.IncludeSubtree)
+            {
+                if (!excluded[rootIdx]) weights[rootIdx] = defW;
+            }
+            else
+            {
+                for (int i = 0; i < n; ++i)
+                {
+                    int cur = i;
+                    bool hitEx = false, hitRoot = false;
+                    for (int hops = 0; hops < n && cur >= 0 && cur < n; ++hops)
+                    {
+                        if (excluded[cur]) { hitEx = true; break; }
+                        if (cur == rootIdx) { hitRoot = true; break; }
+                        cur = skeleton.Bones[cur].ParentIndex;
+                    }
+                    if (hitRoot && !hitEx) weights[i] = defW;
+                }
+            }
+        }
+        foreach ((string bone, float ov) in mask.BoneWeightOverrides)
+        {
+            int idx = skeleton.Bones.FindIndex(b => string.Equals(b.Name, bone, StringComparison.Ordinal));
+            if (idx >= 0 && float.IsFinite(ov)) weights[idx] = Math.Clamp(ov, 0.0f, 1.0f);
+        }
+        return weights;
+    }
+
+    // Spec 0282 A5: full V1 locomotion + UpperBody mask + Hit interrupt + RightHand socket template.
+    public static AnimationControllerDocument CreateFullV1LocomotionTemplate(
+        string documentId,
+        string skeletonSignature,
+        AnimationLibraryClipDoc idleClip,
+        AnimationLibraryClipDoc walkClip,
+        AnimationLibraryClipDoc runClip,
+        AnimationLibraryClipDoc hitClip,
+        string upperBodyRootBone = "Spine",
+        string handBone = "RightHand")
+    {
+        AnimationControllerDocument doc = CreateContinuousLocomotionTemplate(documentId, skeletonSignature, idleClip, walkClip, runClip);
+        doc.Parameters.Add(new AnimParameterDoc { Id = "p_hit", Name = "Hit", Kind = AnimParamKind.Trigger });
+        doc.States.Add(new AnimStateDoc
+        {
+            Id = "st_hit", Name = "Hit", ClipId = hitClip.ClipId, ClipRef = hitClip.Name, Loop = false, Speed = 1.0f, CancelsOverlay = true,
+        });
+        doc.Transitions.Add(new AnimTransitionDoc
+        {
+            Id = "tr_any_hit", FromStateId = AnimTransitionDoc.AnyStateId, ToStateId = "st_hit",
+            BlendDurationSeconds = 0.04f, Priority = 0, CanTransitionToSelf = false,
+            Conditions = { new AnimConditionDoc { ParamId = "p_hit", Op = AnimConditionOp.Triggered } },
+        });
+        doc.Transitions.Add(new AnimTransitionDoc
+        {
+            Id = "tr_hit_move", FromStateId = "st_hit", ToStateId = "st_move",
+            BlendDurationSeconds = 0.10f, HasExitTime = true, ExitTimeNormalized = 0.9f, Priority = 10,
+            Conditions =
+            {
+                new AnimConditionDoc { ParamId = "p_grounded", Op = AnimConditionOp.IsTrue },
+                new AnimConditionDoc { ParamId = "p_speed", Op = AnimConditionOp.Greater, ThresholdFloat = 0.10f },
+            },
+        });
+        doc.Transitions.Add(new AnimTransitionDoc
+        {
+            Id = "tr_hit_idle", FromStateId = "st_hit", ToStateId = "st_idle",
+            BlendDurationSeconds = 0.10f, HasExitTime = true, ExitTimeNormalized = 0.9f, Priority = 20,
+            Conditions = { new AnimConditionDoc { ParamId = "p_grounded", Op = AnimConditionOp.IsTrue } },
+        });
+        doc.BoneMasks.Add(new AnimBoneMaskDoc
+        {
+            Id = "mask_upper_body", Name = "UpperBodyMask", RootBone = upperBodyRootBone, IncludeSubtree = true, DefaultWeight = 1.0f,
+        });
+        doc.Sockets.Add(new AnimBoneSocketDoc
+        {
+            Id = "sock_right_hand", Name = "RightHandSocket", BoneName = handBone,
+            LocalPosition = new[] { 0.0f, 0.0f, 0.1f }, PreviewPropName = "Prop_Item",
+        });
+        doc.OverlaySlot = new AnimOverlaySlotDoc
+        {
+            Name = "UpperBody", MaskId = "mask_upper_body", DefaultBlendInSeconds = 0.08f, DefaultBlendOutSeconds = 0.12f, DefaultPriority = 0,
+        };
+        doc.Layout.Add(new AnimNodeLayout { StateId = "st_hit", X = 280f, Y = 340f });
+        return doc;
+    }
+
+    private static SkeletonDescriptorDoc? FindMatchingSkeleton(string skeletonSig, IReadOnlyList<AnimationLibraryDocument>? libraries)
+    {
+        if (libraries is null || libraries.Count == 0) return null;
+        foreach (AnimationLibraryDocument lib in libraries)
+        {
+            if (lib.Skeleton.Bones.Count == 0) continue;
+            if (string.IsNullOrEmpty(skeletonSig) || string.Equals(lib.Skeleton.Signature, skeletonSig, StringComparison.Ordinal))
+                return lib.Skeleton;
+        }
+        return null;
     }
 
     private static void AnalyzeGraphWarnings(AnimationControllerDocument doc, List<AnimDiagnostic> warnings)

@@ -216,6 +216,8 @@ internal static class Program
                 w.WriteNumber("normalizedTime", s.NormalizedTime);
                 if (s.TransitionTakenId is not null) w.WriteString("transitionTakenId", s.TransitionTakenId);
                 w.WriteNumber("firedEventCount", s.FiredEvents.Count);
+                if (s.OverlaySlot is { } ov) w.WriteNumber("overlayWeight", ov.Weight);
+                if (s.OverlayEndedEvents is { Count: > 0 }) w.WriteString("overlayEndedReason", s.OverlayEndedEvents[0].Reason);
                 w.WriteEndObject();
             }
             w.WriteEndArray();
@@ -246,6 +248,8 @@ internal static class Program
             w.WriteNumber("differingStateTicks", cmp.DifferingStateTicks);
             w.WriteNumber("maxWeightDelta", cmp.MaxWeightDelta);
             w.WriteNumber("maxPhaseDelta", cmp.MaxPhaseDelta);
+            w.WriteNumber("overlayWeightMaxDelta", cmp.OverlayWeightMaxDelta);
+            w.WriteNumber("overlayInterruptionDiffCount", cmp.OverlayInterruptionDiffCount);
             w.WriteNumber("tickDiffCount", cmp.TickDiffs.Count);
             w.WriteNumber("duplicateEventTicksA", cmp.DuplicateEventTicksA.Count);
             w.WriteNumber("duplicateEventTicksB", cmp.DuplicateEventTicksB.Count);

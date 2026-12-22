@@ -26,6 +26,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     private NativeHudCommand[] _hudScratch = Array.Empty<NativeHudCommand>();
     private NativeAnimationPlayBatchItem[] _animPlayBatchScratch = Array.Empty<NativeAnimationPlayBatchItem>();
     private NativeAnimationPoseCommand[] _animPoseBatchScratch = Array.Empty<NativeAnimationPoseCommand>();
+    private NativeAnimationLayeredPoseCommand[] _animLayeredPoseScratch = Array.Empty<NativeAnimationLayeredPoseCommand>();
     private readonly uint _abiMinor;
     private long _boundaryTicks;
     private long _boundaryCrossings;
@@ -38,6 +39,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     }
 
     internal bool SupportsAnimationPoseSubmission => _abiMinor >= 14u;
+    internal bool SupportsAnimationLayeredPoses => _abiMinor >= 16u;
 
     internal static nint ActiveHandle
     {
@@ -419,6 +421,155 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         Weight = s.Weight,
         Flags = s.Loop ? 1u : 0u,
     };
+
+    internal AnimationJointInfo GetAnimationJointInfo(EntityGuid entity, uint jointIndex)
+    {
+        if (!SupportsAnimationLayeredPoses)
+            throw new NotSupportedException($"Native runtime C ABI 1.{_abiMinor} does not support joint queries (requires >= 1.16).");
+        var guid = NativeGuid.FromEntity(entity);
+        var info = new NativeAnimationJointInfo { StructSize = (uint)sizeof(NativeAnimationJointInfo) };
+        int rc = NativeMethods.atlantis_rt_get_animation_joint_info(_handle, in guid, jointIndex, ref info);
+        if (rc != (int)NativeResult.Ok)
+            throw new KeyNotFoundException($"GetAnimationJointInfo({entity}, {jointIndex}) failed ({(NativeResult)rc}): {LastError()}");
+        int len = 0;
+        while (len < 128 && info.Name[len] != 0) len++;
+        string name = System.Text.Encoding.UTF8.GetString(new ReadOnlySpan<byte>(info.Name, len));
+        return new AnimationJointInfo(name, info.ParentIndex);
+    }
+
+    internal void SetAnimationBoneMask(uint maskId, ReadOnlySpan<float> jointWeights)
+    {
+        if (!SupportsAnimationLayeredPoses)
+            throw new NotSupportedException($"Native runtime C ABI 1.{_abiMinor} does not support bone masks (requires >= 1.16).");
+        int rc;
+        if (jointWeights.IsEmpty)
+        {
+            rc = NativeMethods.atlantis_rt_set_animation_bone_mask(_handle, maskId, null, 0u);
+        }
+        else
+        {
+            fixed (float* ptr = jointWeights)
+                rc = NativeMethods.atlantis_rt_set_animation_bone_mask(_handle, maskId, ptr, (uint)jointWeights.Length);
+        }
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetAnimationBoneMask({maskId}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void SubmitAnimationLayeredPoses(ReadOnlySpan<AnimationLayeredPoseCommand> commands)
+    {
+        if (commands.IsEmpty) return;
+        if (!SupportsAnimationLayeredPoses)
+            throw new NotSupportedException($"Native runtime C ABI 1.{_abiMinor} does not support layered poses (requires >= 1.16).");
+        if (_animLayeredPoseScratch.Length < commands.Length)
+            _animLayeredPoseScratch = new NativeAnimationLayeredPoseCommand[commands.Length];
+
+        uint structSize = (uint)sizeof(NativeAnimationLayeredPoseCommand);
+        for (int i = 0; i < commands.Length; ++i)
+        {
+            ref readonly AnimationLayeredPoseCommand cmd = ref commands[i];
+            _animLayeredPoseScratch[i] = new NativeAnimationLayeredPoseCommand
+            {
+                StructSize = structSize,
+                Entity = NativeGuid.FromEntity(cmd.Entity),
+                BaseSampleCount = (uint)cmd.BaseSampleCount,
+                Flags = cmd.ForceDynamicPath ? 1u : 0u,
+                Base0 = PackSample(cmd.Base0),
+                Base1 = PackSample(cmd.Base1),
+                Base2 = PackSample(cmd.Base2),
+                Base3 = PackSample(cmd.Base3),
+                OverlaySampleCount = (uint)cmd.OverlaySampleCount,
+                OverlayMaskId = cmd.OverlayMaskId,
+                OverlayWeight = cmd.OverlayWeight,
+                OverlayMode = 0u,
+                Overlay0 = PackSample(cmd.Overlay0),
+                Overlay1 = PackSample(cmd.Overlay1),
+                Reserved = 0u,
+            };
+        }
+
+        int rc;
+        fixed (NativeAnimationLayeredPoseCommand* ptr = _animLayeredPoseScratch)
+        {
+            long t0 = Stopwatch.GetTimestamp();
+            rc = NativeMethods.atlantis_rt_submit_animation_layered_poses(_handle, ptr, (uint)commands.Length);
+            _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+            _boundaryCrossings++;
+        }
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SubmitAnimationLayeredPoses(count={commands.Length}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void SetAnimationSocket(in AnimationSocketDesc desc)
+    {
+        if (!SupportsAnimationLayeredPoses)
+            throw new NotSupportedException($"Native runtime C ABI 1.{_abiMinor} does not support sockets (requires >= 1.16).");
+        var native = new NativeAnimationSocketDesc
+        {
+            StructSize = (uint)sizeof(NativeAnimationSocketDesc),
+            Entity = NativeGuid.FromEntity(desc.Entity),
+            JointIndex = desc.JointIndex,
+            LocalPosX = desc.LocalPosX, LocalPosY = desc.LocalPosY, LocalPosZ = desc.LocalPosZ,
+            LocalRotX = desc.LocalRotX, LocalRotY = desc.LocalRotY, LocalRotZ = desc.LocalRotZ, LocalRotW = desc.LocalRotW,
+            LocalScaleX = desc.LocalScaleX, LocalScaleY = desc.LocalScaleY, LocalScaleZ = desc.LocalScaleZ,
+        };
+        byte[] nameBytes = System.Text.Encoding.UTF8.GetBytes(desc.SocketName ?? string.Empty);
+        int copyLen = Math.Min(nameBytes.Length, 63);
+        for (int i = 0; i < copyLen; ++i) native.SocketName[i] = nameBytes[i];
+        int rc = NativeMethods.atlantis_rt_set_animation_socket(_handle, in native);
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetAnimationSocket({desc.Entity}, {desc.SocketName}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void RemoveAnimationSocket(EntityGuid entity, string socketName)
+    {
+        if (!SupportsAnimationLayeredPoses) return;
+        var guid = NativeGuid.FromEntity(entity);
+        _ = NativeMethods.atlantis_rt_remove_animation_socket(_handle, in guid, socketName);
+    }
+
+    internal bool TryGetAnimationSocketPose(EntityGuid entity, string socketName, out AnimationSocketPose pose)
+    {
+        if (!SupportsAnimationLayeredPoses)
+        {
+            pose = default;
+            return false;
+        }
+        var guid = NativeGuid.FromEntity(entity);
+        var native = new NativeAnimationSocketPose { StructSize = (uint)sizeof(NativeAnimationSocketPose) };
+        int rc = NativeMethods.atlantis_rt_get_animation_socket_pose(_handle, in guid, socketName, ref native);
+        if (rc != (int)NativeResult.Ok || native.Valid == 0u)
+        {
+            pose = default;
+            return false;
+        }
+        pose = new AnimationSocketPose(
+            true,
+            ToManaged(in native.Transform),
+            native.WorldMatrix[0], native.WorldMatrix[1], native.WorldMatrix[2], native.WorldMatrix[3],
+            native.WorldMatrix[4], native.WorldMatrix[5], native.WorldMatrix[6], native.WorldMatrix[7],
+            native.WorldMatrix[8], native.WorldMatrix[9], native.WorldMatrix[10], native.WorldMatrix[11],
+            native.WorldMatrix[12], native.WorldMatrix[13], native.WorldMatrix[14], native.WorldMatrix[15]);
+        return true;
+    }
+
+    internal void AttachEntityToAnimationSocket(EntityGuid hostEntity, string? socketName, EntityGuid attachedEntity)
+    {
+        if (!SupportsAnimationLayeredPoses)
+            throw new NotSupportedException($"Native runtime C ABI 1.{_abiMinor} does not support sockets (requires >= 1.16).");
+        var attached = NativeGuid.FromEntity(attachedEntity);
+        int rc;
+        if (string.IsNullOrEmpty(socketName))
+        {
+            rc = NativeMethods.atlantis_rt_attach_entity_to_socket(_handle, null, null, in attached);
+        }
+        else
+        {
+            var host = NativeGuid.FromEntity(hostEntity);
+            rc = NativeMethods.atlantis_rt_attach_entity_to_socket(_handle, &host, socketName, in attached);
+        }
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"AttachEntityToAnimationSocket({hostEntity}, {socketName}, {attachedEntity}) failed ({(NativeResult)rc}): {LastError()}");
+    }
 
     internal void StopAnimation(EntityGuid entity)
     {
