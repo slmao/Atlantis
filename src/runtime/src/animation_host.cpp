@@ -82,6 +82,7 @@ constexpr std::uint32_t kMaxCrowdFramesPerClip = 3600U;
 
 void AnimationHost::clear() noexcept {
   animators_.clear();
+  previewOverrides_.clear();
   characterRigs_.clear();
   partToRigRoot_.clear();
   partSkinBindings_.clear();
@@ -108,6 +109,9 @@ void AnimationHost::removeEntity(atlantis::world::ecs::EntityId entity) noexcept
     paletteDirty_ = true;
   }
   if (characterRigs_.contains(entity)) unbindCharacterRig(entity);
+  if (previewOverrides_.erase(entity) > 0) {
+    paletteDirty_ = true;
+  }
   if (animators_.erase(entity) > 0) {
     paletteDirty_ = true;
   }
@@ -136,6 +140,7 @@ void AnimationHost::registerClipIds(AssetId meshAsset, std::vector<std::string> 
 
 void AnimationHost::unregisterMeshResource(AssetId meshAsset) noexcept {
   std::erase_if(animators_, [meshAsset](const auto& kv) { return kv.second.meshAsset == meshAsset; });
+  std::erase_if(previewOverrides_, [meshAsset](const auto& kv) { return kv.second.meshAsset == meshAsset; });
   for (auto it = characterRigs_.begin(); it != characterRigs_.end();) {
     if (it->second.primaryMeshAsset == meshAsset) {
       for (const CharacterRigPart& p : it->second.parts) {
@@ -271,6 +276,9 @@ void AnimationHost::autoBindSceneCharacterRigs(const atlantis::world::BakedScene
 bool AnimationHost::hasSkinnedAnimators() const noexcept {
   for (const auto& [entity, anim] : animators_) {
     if (anim.hasSkinBuffer) return true;
+  }
+  for (const auto& [entity, pv] : previewOverrides_) {
+    if (pv.hasSkinBuffer) return true;
   }
   return false;
 }
@@ -745,7 +753,7 @@ void AnimationHost::stepAnimations(atlantis::world::BakedScene& scene, float del
     }
     if (anim.hasSkinBuffer) {
       anySkinnedStepped = true;
-    } else {
+    } else if (!previewOverrides_.contains(anim.entity)) {
       evaluateRigidAnimator(scene, resIt->second, anim);
     }
   }
@@ -754,13 +762,13 @@ void AnimationHost::stepAnimations(atlantis::world::BakedScene& scene, float del
 
 atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& device) {
   if (staticPaletteNeedsCompaction_) compactStaticPalette();
-  if (animators_.empty()) return nullptr;
+  if (animators_.empty() && previewOverrides_.empty()) return nullptr;
   if (!paletteDirty_ && jointPaletteBuffer_ != nullptr) return jointPaletteBuffer_.get();
 
   scratchMeshCounts_.clear();
   std::uint32_t skinnedAnimatorCount = 0;
   for (const auto& [entity, anim] : animators_) {
-    if (!anim.hasSkinBuffer) continue;
+    if (!anim.hasSkinBuffer || previewOverrides_.contains(entity)) continue;
     ++skinnedAnimatorCount;
     MeshAnimatorCounts& counts = scratchMeshCounts_[anim.meshAsset];
     if (anim.playing) {
@@ -769,7 +777,11 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
       ++counts.stopped;
     }
   }
-  if (skinnedAnimatorCount == 0) {
+  std::uint32_t skinnedPreviewCount = 0;
+  for (const auto& [entity, pv] : previewOverrides_) {
+    if (pv.hasSkinBuffer) ++skinnedPreviewCount;
+  }
+  if (skinnedAnimatorCount == 0 && skinnedPreviewCount == 0) {
     paletteDirty_ = false;
     return nullptr;
   }
@@ -782,10 +794,10 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
   }
 
   std::uint32_t dynamicJointsNeeded = 0;
-  for (const auto& [entity, anim] : animators_) {
-    if (!anim.hasSkinBuffer) continue;
-    const auto resIt = meshResources_.find(anim.meshAsset);
-    if (resIt == meshResources_.end() || !resIt->second.skin.has_value()) continue;
+  auto addEntityJointDemand = [&](atlantis::world::ecs::EntityId entity, AssetId meshAsset, bool forceDynamic,
+                                  const EntityAnimator* animPtr) {
+    const auto resIt = meshResources_.find(meshAsset);
+    if (resIt == meshResources_.end() || !resIt->second.skin.has_value()) return;
     const MeshAnimationResource& res = resIt->second;
     if (const auto rigIt = characterRigs_.find(entity); rigIt != characterRigs_.end()) {
       (void)ensureRigSkinBuffers(rigIt->second, device);
@@ -797,12 +809,24 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
           dynamicJointsNeeded += static_cast<std::uint32_t>(pRes->second.skin->joints.size());
         }
       }
-      continue;
+      return;
     }
-    const MeshAnimatorCounts& counts = scratchMeshCounts_[anim.meshAsset];
-    if (!shouldUseStaticCrowdCache(res, anim, counts)) {
+    if (forceDynamic || animPtr == nullptr) {
+      dynamicJointsNeeded += static_cast<std::uint32_t>(res.skin->joints.size());
+      return;
+    }
+    const MeshAnimatorCounts& counts = scratchMeshCounts_[meshAsset];
+    if (!shouldUseStaticCrowdCache(res, *animPtr, counts)) {
       dynamicJointsNeeded += static_cast<std::uint32_t>(res.skin->joints.size());
     }
+  };
+  for (const auto& [entity, anim] : animators_) {
+    if (!anim.hasSkinBuffer || previewOverrides_.contains(entity)) continue;
+    addEntityJointDemand(entity, anim.meshAsset, false, &anim);
+  }
+  for (const auto& [entity, pv] : previewOverrides_) {
+    if (!pv.hasSkinBuffer) continue;
+    addEntityJointDemand(entity, pv.meshAsset, true, nullptr);
   }
 
   const std::uint32_t staticJointCount = static_cast<std::uint32_t>(staticPaletteHost_.size());
@@ -838,8 +862,37 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
   lastSharedPalettePartCount_ = 0;
 
   std::uint32_t dynamicCursor = staticJointCount;
+  auto writeRigParts = [&](CharacterRig& rig, std::uint32_t primaryBase) {
+    for (CharacterRigPart& part : rig.parts) {
+      if (part.sharePrimaryPalette) {
+        part.resolvedJointBase = primaryBase;
+        partSkinBindings_[part.entity] = {part.meshAsset, primaryBase};
+        ++lastSharedPalettePartCount_;
+      } else if (const auto pResIt = meshResources_.find(part.meshAsset);
+                 pResIt != meshResources_.end() && pResIt->second.skin.has_value()) {
+        const SkinAssetData& pSkin = *pResIt->second.skin;
+        const std::uint32_t pJoints = static_cast<std::uint32_t>(pSkin.joints.size());
+        SkinMatrix3x4* dst = mapped + dynamicCursor;
+        for (std::uint32_t j = 0; j < pJoints; ++j) {
+          const std::int32_t mappedIdx =
+              (j < part.partToPrimaryJoint.size()) ? part.partToPrimaryJoint[j] : -1;
+          if (mappedIdx >= 0 && static_cast<std::size_t>(mappedIdx) < scratchGlobals_.size()) {
+            const auto skinMat = mulMat4ColMajor(scratchGlobals_[static_cast<std::size_t>(mappedIdx)],
+                                                 pSkin.joints[j].inverseBindMatrix);
+            dst[j] = packSkinMatrix3x4(skinMat);
+          } else {
+            dst[j] = SkinMatrix3x4{};
+          }
+        }
+        part.resolvedJointBase = dynamicCursor;
+        partSkinBindings_[part.entity] = {part.meshAsset, dynamicCursor};
+        dynamicCursor += pJoints;
+      }
+    }
+  };
+
   for (auto& [entity, anim] : animators_) {
-    if (!anim.hasSkinBuffer) continue;
+    if (!anim.hasSkinBuffer || previewOverrides_.contains(entity)) continue;
     const auto resIt = meshResources_.find(anim.meshAsset);
     if (resIt == meshResources_.end() || !resIt->second.skin.has_value() ||
         anim.clipIndex >= resIt->second.clips.clips.size()) {
@@ -848,42 +901,13 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
     const MeshAnimationResource& res = resIt->second;
 
     if (const auto rigIt = characterRigs_.find(entity); rigIt != characterRigs_.end()) {
-      // Two-stage multi-part sharing (Spec 0273 R4 / ADR 0310 D3):
-      // Stage 1: sample local pose + compute global bone transforms once per character.
       const std::uint32_t primaryJointCount = static_cast<std::uint32_t>(res.skin->joints.size());
       const std::uint32_t primaryBase = dynamicCursor;
       evaluateSkinnedPoseToPalette(res, anim, mapped + primaryBase);
       ++lastEvaluatedPoseCount_;
       anim.resolvedJointBase = primaryBase;
       dynamicCursor += primaryJointCount;
-
-      // Stage 2: Tier-1 identical-skin parts share primaryBase; Tier-2 remapped parts reuse scratchGlobals_.
-      for (CharacterRigPart& part : rigIt->second.parts) {
-        if (part.sharePrimaryPalette) {
-          part.resolvedJointBase = primaryBase;
-          partSkinBindings_[part.entity] = {part.meshAsset, primaryBase};
-          ++lastSharedPalettePartCount_;
-        } else if (const auto pResIt = meshResources_.find(part.meshAsset);
-                   pResIt != meshResources_.end() && pResIt->second.skin.has_value()) {
-          const SkinAssetData& pSkin = *pResIt->second.skin;
-          const std::uint32_t pJoints = static_cast<std::uint32_t>(pSkin.joints.size());
-          SkinMatrix3x4* dst = mapped + dynamicCursor;
-          for (std::uint32_t j = 0; j < pJoints; ++j) {
-            const std::int32_t mappedIdx =
-                (j < part.partToPrimaryJoint.size()) ? part.partToPrimaryJoint[j] : -1;
-            if (mappedIdx >= 0 && static_cast<std::size_t>(mappedIdx) < scratchGlobals_.size()) {
-              const auto skinMat = mulMat4ColMajor(scratchGlobals_[static_cast<std::size_t>(mappedIdx)],
-                                                   pSkin.joints[j].inverseBindMatrix);
-              dst[j] = packSkinMatrix3x4(skinMat);
-            } else {
-              dst[j] = SkinMatrix3x4{};
-            }
-          }
-          part.resolvedJointBase = dynamicCursor;
-          partSkinBindings_[part.entity] = {part.meshAsset, dynamicCursor};
-          dynamicCursor += pJoints;
-        }
-      }
+      writeRigParts(rigIt->second, primaryBase);
       continue;
     }
 
@@ -903,6 +927,30 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
       ++lastEvaluatedPoseCount_;
       anim.resolvedJointBase = dynamicCursor;
       dynamicCursor += jCount;
+    }
+  }
+
+  // Isolated absolute-time Clip Preview overrides (Spec 0276 A2 R1 / ADR 0313).
+  for (auto& [entity, pv] : previewOverrides_) {
+    if (!pv.hasSkinBuffer) continue;
+    const auto resIt = meshResources_.find(pv.meshAsset);
+    if (resIt == meshResources_.end() || !resIt->second.skin.has_value()) continue;
+    const MeshAnimationResource& res = resIt->second;
+    initializeBindPose(*res.skin, scratchPose_);
+    if (!pv.bindPose && pv.clipIndex < res.clips.clips.size()) {
+      sampleSkinClip(res.clips.clips[pv.clipIndex], pv.absoluteTimeSeconds, pv.looping, scratchPose_);
+    }
+    computeSkinMatrices(*res.skin, scratchPose_, scratchGlobals_, scratchSkinMatrices_);
+    const std::uint32_t primaryJointCount = static_cast<std::uint32_t>(res.skin->joints.size());
+    const std::uint32_t primaryBase = dynamicCursor;
+    for (std::size_t j = 0; j < scratchSkinMatrices_.size(); ++j) {
+      mapped[primaryBase + j] = packSkinMatrix3x4(scratchSkinMatrices_[j]);
+    }
+    ++lastEvaluatedPoseCount_;
+    pv.resolvedJointBase = primaryBase;
+    dynamicCursor += primaryJointCount;
+    if (const auto rigIt = characterRigs_.find(entity); rigIt != characterRigs_.end()) {
+      writeRigParts(rigIt->second, primaryBase);
     }
   }
 
@@ -1050,6 +1098,147 @@ std::optional<RuntimeAnimationState> AnimationHost::animationStateForEntity(
       .durationSeconds = duration,
       .speed = anim.speed,
   };
+}
+
+PreviewSampleOutcome AnimationHost::sampleClipPreview(atlantis::world::BakedScene& scene, atlantis::rhi::Device& device,
+                                                      const PreviewSampleRequest& req) {
+  PreviewSampleOutcome out;
+  out.sessionId = req.sessionId;
+  out.documentRevision = req.documentRevision;
+  out.requestSeq = req.requestSeq;
+  if (!std::isfinite(req.absoluteTimeSeconds)) return out;
+
+  atlantis::world::ecs::EntityId entity{};
+  AssetId meshAsset = 0;
+  MeshAnimationResource* res = mutableResourceForEntity(scene, req.entityGuid, req.resolvedEntity, &entity, &meshAsset);
+  if (res == nullptr) return out;
+
+  // Discard stale out-of-order preview requests for the same session (Spec 0276 A2 R1).
+  if (req.sessionId != 0) {
+    if (const auto prevIt = previewOverrides_.find(entity);
+        prevIt != previewOverrides_.end() && prevIt->second.sessionId == req.sessionId) {
+      if (req.documentRevision < prevIt->second.documentRevision ||
+          (req.documentRevision == prevIt->second.documentRevision && req.requestSeq < prevIt->second.requestSeq)) {
+        out.staleDiscarded = true;
+        return out;
+      }
+    }
+  }
+
+  std::uint32_t clipIndex = 0;
+  float duration = 0.0f;
+  if (!req.bindPose) {
+    bool found = false;
+    if (!req.clipId.empty()) {
+      for (std::uint32_t i = 0; i < res->clipIds.size() && i < res->clips.clips.size(); ++i) {
+        if (res->clipIds[i] == req.clipId) {
+          clipIndex = i;
+          found = true;
+          break;
+        }
+      }
+    } else if (!req.clipName.empty()) {
+      std::uint32_t matches = 0;
+      for (std::uint32_t i = 0; i < res->clips.clips.size(); ++i) {
+        if (res->clips.clips[i].name == req.clipName) {
+          clipIndex = i;
+          ++matches;
+        }
+      }
+      found = (matches == 1u);
+    }
+    if (!found) return out;
+    duration = res->clips.clips[clipIndex].durationSeconds;
+  }
+
+  if (res->skin.has_value()) {
+    if (!ensureMeshSkinBuffer(*res, device)) return out;
+    if (const auto rigIt = characterRigs_.find(entity); rigIt != characterRigs_.end()) {
+      if (!ensureRigSkinBuffers(rigIt->second, device)) return out;
+    }
+  }
+
+  PreviewOverride& pv = previewOverrides_[entity];
+  if (!res->skin.has_value() && !pv.savedRigidTransform.has_value()) {
+    if (auto cur = scene.world.get<atlantis::world::Transform>(entity); cur.isOk()) {
+      pv.savedRigidTransform = cur.value();
+    }
+  }
+  pv.entity = entity;
+  pv.meshAsset = meshAsset;
+  pv.clipIndex = clipIndex;
+  pv.absoluteTimeSeconds = req.bindPose ? 0.0f : wrapAnimationTime(req.absoluteTimeSeconds, duration, req.looping);
+  pv.looping = req.looping;
+  pv.bindPose = req.bindPose;
+  pv.hasSkinBuffer = res->skin.has_value() && res->skinBuffer != nullptr;
+  pv.sessionId = req.sessionId;
+  pv.documentRevision = req.documentRevision;
+  pv.requestSeq = req.requestSeq;
+
+  out.sampledTimeSeconds = pv.absoluteTimeSeconds;
+  out.normalizedTime = (duration > 0.0f && !req.bindPose) ? std::clamp(pv.absoluteTimeSeconds / duration, 0.0f, 1.0f) : 0.0f;
+
+  if (res->skin.has_value()) {
+    initializeBindPose(*res->skin, scratchPose_);
+    if (!req.bindPose) sampleSkinClip(res->clips.clips[clipIndex], pv.absoluteTimeSeconds, req.looping, scratchPose_);
+    computeSkinMatrices(*res->skin, scratchPose_, scratchGlobals_, scratchSkinMatrices_);
+    out.jointWorldPositions.reserve(scratchGlobals_.size());
+    out.jointParents.reserve(res->skin->joints.size());
+    for (std::size_t j = 0; j < res->skin->joints.size(); ++j) {
+      out.jointWorldPositions.push_back({scratchGlobals_[j][12], scratchGlobals_[j][13], scratchGlobals_[j][14]});
+      out.jointParents.push_back(res->skin->joints[j].parentIndex);
+    }
+    paletteDirty_ = true;
+  } else if (auto cur = scene.world.get<atlantis::world::Transform>(entity); cur.isOk()) {
+    atlantis::world::Transform t = pv.savedRigidTransform.value_or(cur.value());
+    if (!req.bindPose) {
+      sampleSceneNodeClip(res->clips.clips[clipIndex], pv.absoluteTimeSeconds, req.looping, scratchNodeSamples_);
+      if (!scratchNodeSamples_.empty()) {
+        const NodePoseSample& s = scratchNodeSamples_.front();
+        if (s.hasTranslation) t.localPosition = {s.trs.translation[0], s.trs.translation[1], s.trs.translation[2]};
+        if (s.hasRotation) {
+          const auto e = quaternionToEulerYxz(s.trs.rotation);
+          t.localEulerAnglesRadians = {e[0], e[1], e[2]};
+        }
+        if (s.hasScale) t.localScale = {s.trs.scale[0], s.trs.scale[1], s.trs.scale[2]};
+      }
+    }
+    (void)scene.world.set<atlantis::world::Transform>(entity, t);
+    (void)scene.world.set<atlantis::world::WorldMatrix>(
+        entity, atlantis::world::toWorldMatrix(composeWorldMatrixColumnMajor(t)));
+  }
+
+  out.ok = true;
+  return out;
+}
+
+void AnimationHost::clearClipPreview(atlantis::world::BakedScene& scene,
+                                     atlantis::world::ecs::EntityId entity) noexcept {
+  const auto it = previewOverrides_.find(entity);
+  if (it == previewOverrides_.end()) return;
+  if (it->second.savedRigidTransform.has_value() && scene.world.isValid(entity)) {
+    const auto t = *it->second.savedRigidTransform;
+    (void)scene.world.set<atlantis::world::Transform>(entity, t);
+    (void)scene.world.set<atlantis::world::WorldMatrix>(
+        entity, atlantis::world::toWorldMatrix(composeWorldMatrixColumnMajor(t)));
+  }
+  const bool wasSkinned = it->second.hasSkinBuffer;
+  previewOverrides_.erase(it);
+  if (wasSkinned) {
+    if (animators_.empty() && previewOverrides_.empty()) partSkinBindings_.clear();
+    paletteDirty_ = true;
+  } else if (const auto animIt = animators_.find(entity); animIt != animators_.end()) {
+    if (const auto resIt = meshResources_.find(animIt->second.meshAsset); resIt != meshResources_.end()) {
+      evaluateRigidAnimator(scene, resIt->second, animIt->second);
+    }
+  }
+}
+
+void AnimationHost::clearAllClipPreviews(atlantis::world::BakedScene& scene) noexcept {
+  std::vector<atlantis::world::ecs::EntityId> keys;
+  keys.reserve(previewOverrides_.size());
+  for (const auto& [entity, _] : previewOverrides_) keys.push_back(entity);
+  for (const auto entity : keys) clearClipPreview(scene, entity);
 }
 
 }  // namespace atlantis::runtime

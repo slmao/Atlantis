@@ -758,6 +758,76 @@ TEST_CASE("AnimationHost A1 R4 (GPU): two-stage multi-part sharing, Tier-1 reuse
   (void)device->waitIdle();
 }
 
+TEST_CASE("AnimationHost A2 R1 (GPU): isolated skinned multi-part Clip Preview, bindPose, stale filter, and clean restore",
+          "[runtime][gpu][animation][a2]") {
+  auto device = createTestVulkanDevice();
+  constexpr as::AssetId kBodyMesh = 27410u;
+  constexpr as::AssetId kArmorMesh = 27411u;
+
+  as::AnimationClipSet set;
+  set.clips.push_back(makeLinearTipXClip("Walk", 4.0f, 0.0f, 4.0f));  // Tip X(t) = t
+
+  rt::AnimationHost host;
+  host.registerMeshResource(kBodyMesh, makeTwoJointSkin(kBodyMesh), std::nullopt, std::move(set));
+  host.registerClipIds(kBodyMesh, {"clip_walk"});
+  host.registerMeshResource(kArmorMesh, makeTwoJointSkin(kArmorMesh), std::nullopt, {});
+
+  world::BakedScene scene;
+  auto makeEntity = [&](std::optional<as::AssetId> mesh) {
+    const ecs::EntityId e = scene.world.createEntity();
+    REQUIRE(scene.world.add<world::Transform>(e, world::Transform{}).isOk());
+    REQUIRE(scene.world.add<world::WorldMatrix>(e, world::WorldMatrix{}).isOk());
+    if (mesh.has_value()) REQUIRE(scene.world.add<world::Renderable>(e, world::Renderable{*mesh, std::nullopt}).isOk());
+    return e;
+  };
+
+  const ecs::EntityId root = makeEntity(std::nullopt);
+  const ecs::EntityId body = makeEntity(kBodyMesh);
+  const ecs::EntityId armor = makeEntity(kArmorMesh);
+  const std::array<ecs::EntityId, 2> parts{body, armor};
+  REQUIRE(host.bindCharacterRig(scene, root, parts));
+
+  const as::EntityGuid gRoot = makeGuid(274u, 1u);
+  REQUIRE(host.playAnimationByClipId(scene, *device, gRoot, "clip_walk", true, 1.0f, 0.0f, root));
+  host.stepAnimations(scene, 1.0f);
+  REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+  CHECK(readJoint1TranslationX(host, body) == Catch::Approx(1.0f).margin(1e-4f));
+  CHECK(readJoint1TranslationX(host, armor) == Catch::Approx(1.0f).margin(1e-4f));
+
+  // Scrub preview to t=3.25s -> both parts share single evaluated preview palette at X=3.25, returning joint positions.
+  const auto pv = host.sampleClipPreview(scene, *device, rt::PreviewSampleRequest{
+      .entityGuid = gRoot, .resolvedEntity = root, .clipId = "clip_walk",
+      .absoluteTimeSeconds = 3.25f, .sessionId = 42u, .documentRevision = 3u, .requestSeq = 5u,
+  });
+  REQUIRE(pv.ok);
+  REQUIRE(pv.jointWorldPositions.size() == 2u);
+  REQUIRE(pv.jointParents == std::vector<std::int32_t>{-1, 0});
+  CHECK(pv.jointWorldPositions[1][0] == Catch::Approx(3.25f).margin(1e-4f));
+  REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+  CHECK(host.lastEvaluatedPoseCount() == 1u);
+  CHECK(host.skinBindingForEntity(body).jointPaletteOffset == host.skinBindingForEntity(armor).jointPaletteOffset);
+  CHECK(readJoint1TranslationX(host, body) == Catch::Approx(3.25f).margin(1e-4f));
+
+  // Bind-pose toggle evaluates exact bind pose (Tip X=0.0).
+  const auto pvBind = host.sampleClipPreview(scene, *device, rt::PreviewSampleRequest{
+      .entityGuid = gRoot, .resolvedEntity = root, .bindPose = true,
+      .sessionId = 42u, .documentRevision = 3u, .requestSeq = 6u,
+  });
+  REQUIRE(pvBind.ok);
+  REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+  CHECK(readJoint1TranslationX(host, body) == Catch::Approx(0.0f).margin(1e-4f));
+
+  // Gameplay animator clock stayed untouched at t=1.0s; clearing preview restores gameplay GPU palette cleanly.
+  CHECK(host.animationStateForEntity(scene, gRoot, root)->timeSeconds == Catch::Approx(1.0f).margin(1e-4f));
+  host.clearClipPreview(scene, root);
+  REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+  CHECK(readJoint1TranslationX(host, body) == Catch::Approx(1.0f).margin(1e-4f));
+  CHECK(readJoint1TranslationX(host, armor) == Catch::Approx(1.0f).margin(1e-4f));
+
+  host.clear();
+  (void)device->waitIdle();
+}
+
 TEST_CASE("RuntimeApplication A1+A2 (Forward): capture drains GPU before skin palette and filters inactive entities",
           "[runtime][gpu][capture][animation]") {
   runCaptureCorrectnessCheck(rt::RenderPath::Forward);

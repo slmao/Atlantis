@@ -203,3 +203,63 @@ TEST_CASE("AnimationHost A1 R4: playAnimationByClipId ignores clip array order s
   CHECK(scene.world.get<world::Transform>(e1).value().localPosition.x == Catch::Approx(15.0f).margin(1e-4f));
   CHECK(scene.world.get<world::Transform>(e2).value().localPosition.x == Catch::Approx(15.0f).margin(1e-4f));
 }
+
+TEST_CASE("AnimationHost A2 R1: isolated Clip Preview scrubs without side effects, discards stale seq, and restores cleanly",
+          "[runtime][animation][a2]") {
+  constexpr as::AssetId kMesh = 27401u;
+  const as::EntityGuid guid = makeGuid(21u);
+  ecs::EntityId entity{};
+  world::BakedScene scene = makeSingleEntityScene(kMesh, entity);
+
+  as::AnimationClipSet set;
+  set.clips.push_back(makeRigidMoveXClip("Slide", 4.0f, 0.0f, 40.0f));  // X(t) = 10*t
+
+  rt::AnimationHost host;
+  host.registerMeshResource(kMesh, std::nullopt, std::nullopt, std::move(set));
+  host.registerClipIds(kMesh, {"clip_slide"});
+  auto* unusedDevice = reinterpret_cast<atlantis::rhi::Device*>(0x10);
+
+  // Start gameplay playback and advance to t=0.5s (X=5.0).
+  REQUIRE(host.playAnimationByClipId(scene, *unusedDevice, guid, "clip_slide", true, 1.0f, 0.0f, entity));
+  host.stepAnimations(scene, 0.5f);
+  CHECK(scene.world.get<world::Transform>(entity).value().localPosition.x == Catch::Approx(5.0f).margin(1e-4f));
+
+  // Scrub preview to t=3.0s (X=30.0) under session 7, rev 2, seq 10.
+  const auto pv1 = host.sampleClipPreview(scene, *unusedDevice, rt::PreviewSampleRequest{
+      .entityGuid = guid, .resolvedEntity = entity, .clipId = "clip_slide",
+      .absoluteTimeSeconds = 3.0f, .looping = false, .bindPose = false,
+      .sessionId = 7u, .documentRevision = 2u, .requestSeq = 10u,
+  });
+  REQUIRE(pv1.ok);
+  CHECK_FALSE(pv1.staleDiscarded);
+  CHECK(pv1.sampledTimeSeconds == Catch::Approx(3.0f).margin(1e-4f));
+  CHECK(pv1.normalizedTime == Catch::Approx(0.75f).margin(1e-4f));
+  CHECK(scene.world.get<world::Transform>(entity).value().localPosition.x == Catch::Approx(30.0f).margin(1e-4f));
+
+  // Gameplay clock must remain untouched at 0.5s (preview never mutates gameplay state).
+  const auto stDuringPreview = host.animationStateForEntity(scene, guid, entity);
+  REQUIRE(stDuringPreview.has_value());
+  CHECK(stDuringPreview->timeSeconds == Catch::Approx(0.5f).margin(1e-4f));
+
+  // Out-of-order stale request (lower seq or older revision) is discarded without modifying preview pose.
+  const auto staleSeq = host.sampleClipPreview(scene, *unusedDevice, rt::PreviewSampleRequest{
+      .entityGuid = guid, .resolvedEntity = entity, .clipId = "clip_slide",
+      .absoluteTimeSeconds = 1.0f, .sessionId = 7u, .documentRevision = 2u, .requestSeq = 9u,
+  });
+  CHECK_FALSE(staleSeq.ok);
+  CHECK(staleSeq.staleDiscarded);
+  CHECK(scene.world.get<world::Transform>(entity).value().localPosition.x == Catch::Approx(30.0f).margin(1e-4f));
+
+  const auto staleRev = host.sampleClipPreview(scene, *unusedDevice, rt::PreviewSampleRequest{
+      .entityGuid = guid, .resolvedEntity = entity, .clipId = "clip_slide",
+      .absoluteTimeSeconds = 1.0f, .sessionId = 7u, .documentRevision = 1u, .requestSeq = 99u,
+  });
+  CHECK_FALSE(staleRev.ok);
+  CHECK(staleRev.staleDiscarded);
+  CHECK(scene.world.get<world::Transform>(entity).value().localPosition.x == Catch::Approx(30.0f).margin(1e-4f));
+
+  // Clearing clip preview cleanly restores the untouched gameplay pose (X=5.0).
+  host.clearClipPreview(scene, entity);
+  CHECK_FALSE(host.hasActiveClipPreview(entity));
+  CHECK(scene.world.get<world::Transform>(entity).value().localPosition.x == Catch::Approx(5.0f).margin(1e-4f));
+}

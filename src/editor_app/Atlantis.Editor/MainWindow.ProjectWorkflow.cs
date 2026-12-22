@@ -34,6 +34,8 @@ public sealed partial class MainWindow
     private Action? _projectPlaytestAfterStop;
     private UiEditorWindow? _uiEditorWindow;
     private UiEditorWorkspaceModel? _uiWorkspace;
+    private Atlantis.Editor.AnimationEditor.AnimationEditorWindow? _animEditorWindow;
+    private Atlantis.Editor.Model.AnimationEditor.AnimationEditorWorkspaceModel? _animWorkspace;
 
     private void OpenUiEditorWindow()
     {
@@ -63,6 +65,30 @@ public sealed partial class MainWindow
             HasStandaloneProject ? ToggleUiPlaytest : null);
         _uiEditorWindow.Closed += (_, _) => _uiEditorWindow = null;
         _uiEditorWindow.Show(this);
+    }
+
+    private void OpenAnimationEditorWindow()
+    {
+        if (_animEditorWindow is { IsVisible: true } existing)
+        {
+            existing.Activate();
+            return;
+        }
+        _animWorkspace ??= new Atlantis.Editor.Model.AnimationEditor.AnimationEditorWorkspaceModel();
+        if (_animWorkspace.Document is null)
+        {
+            _animWorkspace.OpenClipMetadata(new Atlantis.Animation.Authoring.AnimationClipMetadataDocument
+            {
+                DocumentId = "untitled.clipmeta",
+                ClipId = "clip_preview",
+                ClipName = "PreviewClip",
+                SourceDurationSeconds = 1.0f,
+                PreviewFps = 30.0f,
+            });
+        }
+        _animEditorWindow = new Atlantis.Editor.AnimationEditor.AnimationEditorWindow(_animWorkspace);
+        _animEditorWindow.Closed += (_, _) => _animEditorWindow = null;
+        _animEditorWindow.Show(this);
     }
 
     private void ToggleUiPlaytest(UiEditorWorkspaceModel workspace)

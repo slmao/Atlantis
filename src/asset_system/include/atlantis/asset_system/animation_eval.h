@@ -49,4 +49,25 @@ void sampleSceneNodeClip(const AnimationClip& clip, float timeSeconds, bool loop
 // Converts xyzw quaternion into Atlantis ADR-0050 Euler radians (Ry * Rx * Rz).
 [[nodiscard]] std::array<float, 3> quaternionToEulerYxz(const std::array<float, 4>& xyzw) noexcept;
 
+// Spec 0276 A2 R1: root joint trajectory & loop-seam diagnostics for Clip Preview.
+struct ClipRootSample {
+  float timeSeconds = 0.0f;
+  std::array<float, 3> rootPosition{0.0f, 0.0f, 0.0f};
+  float yawRadians = 0.0f;
+};
+
+struct ClipLoopSeamReport {
+  float maxJointTranslationDelta = 0.0f;
+  float maxJointRotationAngleRad = 0.0f;
+  bool hasLoopSeam = false;
+};
+
+[[nodiscard]] std::vector<ClipRootSample> sampleClipRootTrajectory(
+    const SkinAssetData& skin, const AnimationClip& clip, std::uint32_t sampleCount,
+    float startSeconds = 0.0f, float endSeconds = -1.0f);
+
+[[nodiscard]] ClipLoopSeamReport measureClipLoopSeam(
+    const SkinAssetData& skin, const AnimationClip& clip, float startSeconds = 0.0f, float endSeconds = -1.0f,
+    float translationThreshold = 1e-2f, float rotationRadThreshold = 0.05f);
+
 }  // namespace atlantis::asset_system

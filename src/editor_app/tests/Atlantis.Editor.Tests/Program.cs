@@ -257,6 +257,8 @@ public static partial class Program
             HistoryChecks();
             // Plan 0241 M4 & Plan 0242 M5: headless UI editor workspace, snap drag, CombinedUndoRouter, preview parity, and zero-load catalog.
             UiEditorChecks(repo);
+            // Spec 0276 A2: headless Animation Editor clip preview workspace, 1-drag=1-undo, stale discard, and last-good protection.
+            AnimationEditorChecks();
         }
         catch (Exception e)
         {

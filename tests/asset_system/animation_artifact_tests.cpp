@@ -287,3 +287,46 @@ TEST_CASE("Clip sampling (Step/Linear/CubicSpline), cross-fade slerp, LBS 60B ac
   CHECK(eulerYaw[1] == Catch::Approx(halfPi).margin(1e-5f));
   CHECK(eulerYaw[2] == Catch::Approx(0.0f).margin(1e-5f));
 }
+
+TEST_CASE("A2 R1: sampleClipRootTrajectory and measureClipLoopSeam detect drift and loop discontinuities",
+          "[asset_system][animation][a2]") {
+  const SkinAssetData skin = makeTwoBoneSkin();
+
+  // Seamless loop clip: Root moves 0 -> 1 -> 0 across [0, 1].
+  AnimationClip seamless;
+  seamless.name = "IdleLoop";
+  seamless.durationSeconds = 1.0f;
+  seamless.channels.push_back(AnimationChannel{
+      .targetKind = AnimationTargetKind::SkinJoint,
+      .targetJointIndex = 0,
+      .property = AnimationProperty::Translation,
+      .interpolation = AnimationInterpolation::Linear,
+      .times = {0.0f, 0.5f, 1.0f},
+      .values = {0.0f, 0.0f, 0.0f, 0.0f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+  });
+  const auto trajSeamless = sampleClipRootTrajectory(skin, seamless, 3u);
+  REQUIRE(trajSeamless.size() == 3u);
+  CHECK(trajSeamless[1].rootPosition[1] == Catch::Approx(0.5f).margin(1e-5f));
+  const auto seamOk = measureClipLoopSeam(skin, seamless);
+  CHECK_FALSE(seamOk.hasLoopSeam);
+  CHECK(seamOk.maxJointTranslationDelta == Catch::Approx(0.0f).margin(1e-5f));
+
+  // Drifting clip with loop jump: Root translates X from 0 -> 2 across [0, 1].
+  AnimationClip drift;
+  drift.name = "WalkDrift";
+  drift.durationSeconds = 1.0f;
+  drift.channels.push_back(AnimationChannel{
+      .targetKind = AnimationTargetKind::SkinJoint,
+      .targetJointIndex = 0,
+      .property = AnimationProperty::Translation,
+      .interpolation = AnimationInterpolation::Linear,
+      .times = {0.0f, 1.0f},
+      .values = {0.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f},
+  });
+  const auto trajDrift = sampleClipRootTrajectory(skin, drift, 5u, 0.0f, 1.0f);
+  REQUIRE(trajDrift.size() == 5u);
+  CHECK(trajDrift.back().rootPosition[0] == Catch::Approx(2.0f).margin(1e-5f));
+  const auto seamBad = measureClipLoopSeam(skin, drift);
+  CHECK(seamBad.hasLoopSeam);
+  CHECK(seamBad.maxJointTranslationDelta == Catch::Approx(2.0f).margin(1e-5f));
+}
