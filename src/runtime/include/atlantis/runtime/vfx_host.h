@@ -1,9 +1,12 @@
 #pragma once
 
+#include <atlantis/asset_system/asset_catalog.h>
+#include <atlantis/asset_system/asset_guid.h>
 #include <atlantis/asset_system/vfx_artifact.h>
 #include <atlantis/renderer/vfx_particles.h>
 #include <atlantis/rhi/buffer.h>
 #include <atlantis/rhi/device.h>
+#include <atlantis/rhi/hdr_color_target.h>
 #include <atlantis/rhi/pipeline.h>
 #include <atlantis/rhi/sampled_texture.h>
 #include <atlantis/rhi/sampler.h>
@@ -12,6 +15,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <span>
@@ -21,7 +25,7 @@
 
 namespace atlantis::runtime {
 
-// Pure-CPU per-view prepared particle plan (unit-testable without GPU; read-only on simulation state).
+// Pure-CPU per-view prepared particle & ribbon plan (unit-testable without GPU; read-only on simulation state).
 struct PreparedVfxBlendEntry {
   float sortDistanceSq = 0.0f;
   std::uint32_t instanceIndex = 0U;
@@ -38,32 +42,56 @@ struct PreparedVfxAdditivePlan {
   std::uint32_t textureHandle = 0U;
 };
 
+struct PreparedVfxRibbonPlan {
+  float sortDistanceSq = 0.0f;
+  std::uint32_t firstIndex = 0U;
+  std::uint32_t indexCount = 0U;
+  bool premultipliedAlpha = true;
+  bool softDepthFade = false;
+  std::uint32_t textureHandle = 0U;
+};
+
 struct PreparedVfxViewCpu {
   std::vector<renderer::VfxParticleInstance> instances;
   std::vector<PreparedVfxBlendEntry> blendEntries;
   std::vector<PreparedVfxAdditivePlan> additiveBatches;
+  std::vector<PreparedVfxBlendEntry> softBlendEntries;
+  std::vector<PreparedVfxAdditivePlan> softAdditiveBatches;
+
+  std::vector<renderer::VfxRibbonVertex> ribbonVertices;
+  std::vector<std::uint32_t> ribbonIndices;
+  std::vector<PreparedVfxRibbonPlan> blendRibbonBatches;
+  std::vector<PreparedVfxRibbonPlan> additiveRibbonBatches;
+  std::vector<PreparedVfxRibbonPlan> softBlendRibbonBatches;
+  std::vector<PreparedVfxRibbonPlan> softAdditiveRibbonBatches;
+
   std::uint32_t visibleParticles = 0U;
   std::uint32_t culledParticles = 0U;
+  std::uint32_t visibleRibbonStrips = 0U;
+  bool softParticlesDegraded = false;
 };
 
 struct VfxRuntimeStats {
   std::uint32_t activeInstances = 0U;
   std::uint32_t activeEmitters = 0U;
   std::uint32_t liveParticles = 0U;
+  std::uint32_t liveRibbonPoints = 0U;
   std::uint32_t visibleParticles = 0U;
   std::uint32_t culledParticles = 0U;
   std::uint32_t peakLiveParticles = 0U;
   std::uint32_t lastBlendRuns = 0U;
   std::uint32_t lastAdditiveBatches = 0U;
+  std::uint32_t lastRibbonBatches = 0U;
   std::uint32_t uploadedBytes = 0U;
   std::uint64_t spawnRejected = 0U;
   std::uint64_t totalTicksStepped = 0U;
   std::uint64_t cumulativeParticleTicks = 0U;
+  bool softParticlesDegraded = false;
 };
 
-// Runtime-owned VFX particle host (Spec 0278 R3 / ADR 0315 D2-D3).
+// Runtime-owned VFX particle & ribbon host (Spec 0284 R3 / Spec 0285 R2-R5 / ADR 0321-0322).
 // Owns generational compiled programs, generational RGBA8 sRGB textures, pure-CPU fixed-step
-// VfxEvaluator, read-only per-view culling/sorting/batching, and lazy GPU resources (0 B until visible).
+// VfxEvaluator, read-only per-view culling/sorting/tessellation, and lazy GPU resources (0 B until visible).
 // Frame-thread-only; not thread-safe.
 class VfxHost {
  public:
@@ -72,9 +100,16 @@ class VfxHost {
   static constexpr std::uint32_t kMaxTextureDim = 2048U;
 
   void setShaderPaths(std::string vertexSpirvPath, std::string fragmentSpirvPath);
+  void setF2ShaderPaths(std::string softVertexSpirvPath, std::string softFragmentSpirvPath,
+                        std::string ribbonVertexSpirvPath, std::string ribbonFragmentSpirvPath,
+                        std::string ribbonSoftVertexSpirvPath, std::string ribbonSoftFragmentSpirvPath,
+                        std::string copyVertexSpirvPath, std::string copyFragmentSpirvPath);
 
   [[nodiscard]] std::optional<std::uint32_t> registerProgram(asset_system::VfxProgram program);
   [[nodiscard]] std::optional<std::uint32_t> registerProgramAvfx(std::span<const std::byte> avfxBytes);
+  [[nodiscard]] std::optional<std::uint32_t> registerProgramFromCatalog(
+      const asset_system::AssetCatalog& catalog, const std::filesystem::path& catalogDir,
+      const asset_system::AssetGuid& assetGuid);
   [[nodiscard]] bool releaseProgram(std::uint32_t handle) noexcept;
   [[nodiscard]] bool isValidProgramHandle(std::uint32_t handle) const noexcept;
 
@@ -103,22 +138,27 @@ class VfxHost {
   void stepExactTicks(std::uint32_t tickCount);
   [[nodiscard]] std::uint32_t stepFixedSeconds(double deltaSeconds);
 
-  [[nodiscard]] bool hasVisibleParticles() const noexcept { return evaluator_.snapshot().liveParticles > 0U; }
+  [[nodiscard]] bool hasVisibleParticles() const noexcept {
+    return evaluator_.snapshot().liveParticles > 0U || !evaluator_.snapshot().ribbons.empty();
+  }
+  [[nodiscard]] bool hasSoftVfx() const noexcept { return evaluator_.snapshot().hasSoftVfx; }
   [[nodiscard]] const VfxSimulationSnapshot& snapshot() const noexcept { return evaluator_.snapshot(); }
   [[nodiscard]] VfxEvaluator& evaluator() noexcept { return evaluator_; }
   [[nodiscard]] const VfxEvaluator& evaluator() const noexcept { return evaluator_; }
   [[nodiscard]] VfxRuntimeStats stats() const noexcept;
 
-  // Pure-CPU per-view extraction (read-only on simulation state; never advances clocks or RNG).
+  // Pure-CPU per-view extraction & ribbon tessellation (read-only on simulation state; never advances clocks or RNG).
   [[nodiscard]] PreparedVfxViewCpu buildPreparedViewCpu(
       const std::array<float, 3>& cameraWorldPosition,
-      const std::optional<std::array<float, 16>>& primaryFrustumClip = std::nullopt) const;
+      const std::optional<std::array<float, 16>>& primaryFrustumClip = std::nullopt,
+      bool depthSampleable = true) const;
 
-  // Lazily allocates GPU quad/instance/pipeline resources and uploads this view's instances.
-  // Returns std::nullopt with 0 B GPU allocations when no particles are visible.
+  // Lazily allocates GPU resources and uploads this view's instances & ribbons.
+  // Returns std::nullopt with 0 B GPU allocations when no visible VFX work exists.
   [[nodiscard]] std::optional<renderer::VfxRenderInput> prepareForFrame(
       rhi::Device& device, const std::array<float, 3>& cameraWorldPosition,
-      const std::optional<std::array<float, 16>>& primaryFrustumClip = std::nullopt);
+      const std::optional<std::array<float, 16>>& primaryFrustumClip = std::nullopt,
+      rhi::Extent2D renderExtent = {0U, 0U}, bool depthSampleable = false);
 
   void releaseGpuResources(rhi::Device* device = nullptr) noexcept;
 
@@ -147,11 +187,29 @@ class VfxHost {
 
   [[nodiscard]] bool ensureBaseGpuResources(rhi::Device& device);
   [[nodiscard]] bool ensurePipelinePools(rhi::Device& device, std::size_t blendCount, std::size_t additiveCount);
+  [[nodiscard]] bool ensureSoftPipelinePools(rhi::Device& device, rhi::Extent2D extent, std::size_t softBlendCount,
+                                             std::size_t softAdditiveCount);
+  [[nodiscard]] bool ensureRibbonPipelinePools(rhi::Device& device, std::size_t hardBlendCount,
+                                               std::size_t hardAddCount, std::size_t softBlendCount,
+                                               std::size_t softAddCount);
   [[nodiscard]] bool ensureInstanceBuffer(rhi::Device& device, std::size_t instanceCount);
+  [[nodiscard]] bool ensureRibbonBuffers(rhi::Device& device, std::size_t vertexCount, std::size_t indexCount);
   [[nodiscard]] bool uploadPendingTexture(rhi::Device& device, TextureSlot& slot, const char* debugName);
+  [[nodiscard]] bool hasSoftShaderPaths() const noexcept {
+    return !softVertexSpirvPath_.empty() && !softFragmentSpirvPath_.empty() &&
+           !copyVertexSpirvPath_.empty() && !copyFragmentSpirvPath_.empty();
+  }
 
   std::string vertexSpirvPath_;
   std::string fragmentSpirvPath_;
+  std::string softVertexSpirvPath_;
+  std::string softFragmentSpirvPath_;
+  std::string ribbonVertexSpirvPath_;
+  std::string ribbonFragmentSpirvPath_;
+  std::string ribbonSoftVertexSpirvPath_;
+  std::string ribbonSoftFragmentSpirvPath_;
+  std::string copyVertexSpirvPath_;
+  std::string copyFragmentSpirvPath_;
 
   std::array<ProgramSlot, kMaxPrograms> programSlots_{};
   std::array<TextureSlot, kMaxTextures> textureSlots_{};
@@ -161,23 +219,56 @@ class VfxHost {
   // Scratch spans owned across the single Renderer::drawFrame() borrow.
   std::vector<renderer::VfxBlendParticleRef> scratchBlendRefs_;
   std::vector<renderer::VfxAdditiveBatch> scratchAdditiveBatches_;
+  std::vector<renderer::VfxBlendParticleRef> scratchSoftBlendRefs_;
+  std::vector<renderer::VfxAdditiveBatch> scratchSoftAdditiveBatches_;
+  std::vector<renderer::VfxRibbonBatch> scratchBlendRibbonBatches_;
+  std::vector<renderer::VfxRibbonBatch> scratchAdditiveRibbonBatches_;
+  std::vector<renderer::VfxRibbonBatch> scratchSoftBlendRibbonBatches_;
+  std::vector<renderer::VfxRibbonBatch> scratchSoftAdditiveRibbonBatches_;
+
   std::uint32_t lastVisibleParticles_ = 0U;
   std::uint32_t lastCulledParticles_ = 0U;
   std::uint32_t lastBlendRuns_ = 0U;
   std::uint32_t lastAdditiveBatches_ = 0U;
+  std::uint32_t lastRibbonBatches_ = 0U;
   std::uint32_t lastUploadedBytes_ = 0U;
+  bool lastSoftDegraded_ = false;
 
   bool initFailed_ = false;
+  bool softInitFailed_ = false;
+  bool ribbonInitFailed_ = false;
   std::vector<std::uint32_t> vertexSpirv_;
   std::vector<std::uint32_t> fragmentSpirv_;
+  std::vector<std::uint32_t> softVertexSpirv_;
+  std::vector<std::uint32_t> softFragmentSpirv_;
+  std::vector<std::uint32_t> ribbonVertexSpirv_;
+  std::vector<std::uint32_t> ribbonFragmentSpirv_;
+  std::vector<std::uint32_t> ribbonSoftVertexSpirv_;
+  std::vector<std::uint32_t> ribbonSoftFragmentSpirv_;
+  std::vector<std::uint32_t> copyVertexSpirv_;
+  std::vector<std::uint32_t> copyFragmentSpirv_;
+
   std::unique_ptr<rhi::SampledTexture> whiteTexture_;
   std::unique_ptr<rhi::Sampler> linearSampler_;
   std::unique_ptr<rhi::Sampler> nearestSampler_;
   std::unique_ptr<rhi::Buffer> quadVertexBuffer_;
   std::unique_ptr<rhi::Buffer> quadIndexBuffer_;
   std::unique_ptr<rhi::Buffer> instanceBuffer_;
+  std::unique_ptr<rhi::Buffer> ribbonVertexBuffer_;
+  std::unique_ptr<rhi::Buffer> ribbonIndexBuffer_;
+
   std::vector<std::unique_ptr<rhi::Pipeline>> blendPipelines_;
   std::vector<std::unique_ptr<rhi::Pipeline>> additivePipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> softBlendPipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> softAdditivePipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> ribbonBlendPipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> ribbonAdditivePipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> ribbonSoftBlendPipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> ribbonSoftAdditivePipelines_;
+
+  std::unique_ptr<rhi::Pipeline> softCopyPipeline_;
+  std::unique_ptr<rhi::HdrColorTarget> softHdrTarget_;
+  rhi::Extent2D softTargetExtent_{0U, 0U};
 };
 
 }  // namespace atlantis::runtime

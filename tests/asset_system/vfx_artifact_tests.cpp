@@ -1,10 +1,17 @@
+#include <atlantis/asset_system/asset_catalog.h>
+#include <atlantis/asset_system/cook_vfx.h>
+#include <atlantis/asset_system/load_vfx.h>
 #include <atlantis/asset_system/vfx_artifact.h>
+#include <atlantis/asset_system/vfx_metadata.h>
+#include <atlantis/asset_system/vfx_source.h>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <vector>
 
@@ -159,4 +166,104 @@ TEST_CASE("Spec 0278 R1: FNV-1a stable emitter hashes match canonical golden con
   CHECK(computeVfxStableHash("flash") == computeVfxStableHash("flash"));
   // Standard FNV-1a 32-bit empty vector check.
   CHECK(computeVfxStableHash("") == 2166136261U);
+}
+
+TEST_CASE("Spec 0285 R1: .avfx v2 encodes F2 fields, decodes legacy v1 bytes, and cooks/loads .vfx.json sources",
+          "[asset_system][vfx]") {
+  // 1. Legacy .avfx v1 backward-compatible decode fills F2 defaults cleanly.
+  const VfxProgram impact = makeImpactMetalProgram();
+  const auto encV1 = encodeVfxArtifactV1(impact);
+  REQUIRE(encV1.isOk());
+  CHECK(std::to_integer<std::uint8_t>(encV1.value()[4]) == 1U);
+  const auto decFromV1 = decodeVfxArtifact(encV1.value());
+  REQUIRE(decFromV1.isOk());
+  CHECK(decFromV1.value().emitters.size() == 3U);
+  CHECK_FALSE(decFromV1.value().emitters[0].flipbookBlend);
+  CHECK(decFromV1.value().emitters[0].softFadeMeters == Catch::Approx(0.0f));
+  CHECK(decFromV1.value().emitters[0].ribbonMaxPoints == 32U);
+
+  // 2. .avfx v2 round-trips Ribbon, softFadeMeters, and flipbookBlend losslessly; v1 encoder rejects Ribbon.
+  VfxProgram ribbon = makeRibbonTrailProgram();
+  ribbon.emitters[0].softFadeMeters = 0.65f;
+  ribbon.emitters[0].flipbookBlend = true;
+  CHECK(encodeVfxArtifactV1(ribbon).isErr());
+  const auto encV2 = encodeVfxArtifact(ribbon);
+  REQUIRE(encV2.isOk());
+  CHECK(std::to_integer<std::uint8_t>(encV2.value()[4]) == 2U);
+  const auto decV2 = decodeVfxArtifact(encV2.value());
+  REQUIRE(decV2.isOk());
+  CHECK(decV2.value().emitters[0].renderMode == VfxRenderMode::Ribbon);
+  CHECK(decV2.value().emitters[0].flipbookBlend);
+  CHECK(decV2.value().emitters[0].softFadeMeters == Catch::Approx(0.65f));
+  CHECK(decV2.value().emitters[0].ribbonMaxPoints == 48U);
+  CHECK(decV2.value().emitters[0].ribbonTeleportDist == Catch::Approx(3.5f));
+  CHECK(decV2.value().emitters[0].ribbonWidth == Catch::Approx(0.32f));
+
+  // 3. Native .vfx.json parser + cookVfx + loadVfxProgram round-trip.
+  const std::filesystem::path tmpDir =
+      std::filesystem::temp_directory_path() / "atlantis_vfx_f2_cook_test";
+  std::error_code ec;
+  std::filesystem::remove_all(tmpDir, ec);
+  std::filesystem::create_directories(tmpDir, ec);
+  const std::filesystem::path srcPath = tmpDir / "test_trail.vfx.json";
+  const std::filesystem::path outAvfx = tmpDir / "test_trail.avfx";
+  const std::filesystem::path outMeta = tmpDir / "test_trail.avfx.meta.txt";
+  {
+    std::ofstream f(srcPath, std::ios::binary | std::ios::trunc);
+    f << R"({
+      "schema": "atlantis.vfx/1",
+      "id": "fx.test_trail",
+      "tickHz": 60,
+      "seed": 99,
+      "boundsMin": [-2.0, -2.0, -2.0],
+      "boundsMax": [2.0, 2.0, 2.0],
+      "parameters": [
+        {"id": "intensity", "type": "float", "defaultValue": [1.0, 0.0, 0.0, 1.0], "minValue": 0.0, "maxValue": 4.0}
+      ],
+      "emitters": [
+        {
+          "id": "ribbon_main",
+          "renderMode": "ribbon",
+          "blendMode": "premultipliedAlpha",
+          "proceduralShape": "texture",
+          "lifeTicksMin": 20,
+          "lifeTicksMax": 20,
+          "flipbookCols": 2,
+          "flipbookRows": 2,
+          "flipbookBlend": true,
+          "softFadeMeters": 0.5,
+          "ribbonMaxPoints": 40,
+          "ribbonMinSegmentDist": 0.1,
+          "ribbonTeleportDist": 5.0,
+          "ribbonUvTileLength": 1.25,
+          "ribbonWidth": 0.4
+        }
+      ]
+    })";
+  }
+
+  const auto guid = parseAssetGuid("a1f20285-9999-4a2b-8c3d-100000000099").value();
+  const auto cooked = cookVfx(srcPath, "vfx/test_trail.vfx.json", guid, outAvfx, outMeta);
+  REQUIRE(cooked.isOk());
+
+  const auto loaded = loadVfxProgram(outAvfx, outMeta, guid);
+  REQUIRE(loaded.isOk());
+  CHECK(loaded.value().id == "fx.test_trail");
+  CHECK(loaded.value().defaultSeed == 99U);
+  REQUIRE(loaded.value().emitters.size() == 1U);
+  CHECK(loaded.value().emitters[0].renderMode == VfxRenderMode::Ribbon);
+  CHECK(loaded.value().emitters[0].flipbookBlend);
+  CHECK(loaded.value().emitters[0].softFadeMeters == Catch::Approx(0.5f));
+  CHECK(loaded.value().emitters[0].ribbonMaxPoints == 40U);
+  CHECK(loaded.value().emitters[0].ribbonUvTileLength == Catch::Approx(1.25f));
+  CHECK(loaded.value().emitters[0].ribbonWidth == Catch::Approx(0.4f));
+
+  // Wrong expected GUID is rejected.
+  const auto wrongGuid = parseAssetGuid("a1f20285-8888-4a2b-8c3d-100000000088").value();
+  CHECK(loadVfxProgram(outAvfx, outMeta, wrongGuid).isErr());
+
+  // Unsupported JSON schema is rejected cleanly.
+  CHECK(parseVfxSource(R"({"schema":"atlantis.vfx/99","id":"bad","emitters":[]})").isErr());
+
+  std::filesystem::remove_all(tmpDir, ec);
 }

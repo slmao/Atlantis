@@ -531,8 +531,9 @@ class RuntimeApplication {
   [[nodiscard]] bool unregisterMeshLodGroup(const atlantis::asset_system::AssetGuid& baseMeshGuid);
   [[nodiscard]] bool setGlobalLodBias(float lodBias, std::int32_t forcedLod) noexcept;
   [[nodiscard]] RuntimeLodStats lodStats() const noexcept;
-  // Hardware-instanced 3D VFX particle host (Spec 0287 R3 / ADR 0324 D2-D3).
+  // Hardware-instanced 3D VFX particle & ribbon host (Spec 0287 R3 / Spec 0288 R5 / ADR 0324-0325).
   [[nodiscard]] std::optional<std::uint32_t> registerVfxProgramAvfx(std::span<const std::byte> avfxBytes);
+  [[nodiscard]] std::optional<std::uint32_t> registerVfxProgramAsset(const atlantis::asset_system::AssetGuid& assetGuid);
   [[nodiscard]] bool releaseVfxProgram(std::uint32_t handle) noexcept;
   [[nodiscard]] std::optional<std::uint32_t> registerVfxTextureRgba8(std::uint32_t width, std::uint32_t height,
                                                                      std::span<const std::uint8_t> rgbaPixels,

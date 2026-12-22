@@ -37,11 +37,12 @@ public sealed record VfxCompileResult(
 // Validates VfxEffectDocument and emits byte-exact little-endian .avfx v1 artifacts matching C++ asset_system::decodeVfxArtifact (Spec 0278 R1/R5).
 public static class VfxBinaryCompiler
 {
-    public const uint AvfxSchemaVersion = 1u;
+    public const uint AvfxSchemaVersion = 2u;
     public const uint MaxParameters = 64u;
     public const uint MaxEmitters = 32u;
     public const uint MaxEmitterCapacity = 65536u;
     public const uint MaxTickHz = 240u;
+    public const uint MaxRibbonPoints = 256u;
 
     public static bool IsValidIdentifier(string? s, int maxLen)
     {
@@ -174,6 +175,24 @@ public static class VfxBinaryCompiler
                 diags.Add(new("InvalidArrayOrCurve", VfxDiagnosticSeverity.Error, doc.Id, e.Id, null, null, null, null, null,
                     $"Emitter '{e.Id}' contains malformed vector, color, or LUT curve data."));
             }
+            if (!float.IsFinite(e.SoftFadeMeters) || e.SoftFadeMeters < 0.0f)
+            {
+                diags.Add(new("OutOfRange", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "output.sprite", "softFadeMeters", null, e.SoftFadeMeters, 0,
+                    $"Emitter '{e.Id}' softFadeMeters must be finite and >= 0."));
+            }
+            if (e.RibbonMaxPoints < 2u || e.RibbonMaxPoints > MaxRibbonPoints)
+            {
+                diags.Add(new("OutOfRange", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "output.ribbon", "ribbonMaxPoints", null, e.RibbonMaxPoints, MaxRibbonPoints,
+                    $"Emitter '{e.Id}' ribbonMaxPoints must be in 2..{MaxRibbonPoints}."));
+            }
+            if (!float.IsFinite(e.RibbonMinSegmentDist) || e.RibbonMinSegmentDist < 0.0f ||
+                !float.IsFinite(e.RibbonTeleportDist) || e.RibbonTeleportDist < 0.0f ||
+                !float.IsFinite(e.RibbonUvTileLength) || e.RibbonUvTileLength <= 0.0f ||
+                !float.IsFinite(e.RibbonWidth) || e.RibbonWidth <= 0.0f)
+            {
+                diags.Add(new("InvalidValue", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "output.ribbon", "ribbonWidth", null, null, null,
+                    $"Emitter '{e.Id}' ribbon parameters must be finite with positive width and UV tile length."));
+            }
             if (e.BurstCount > e.Capacity)
             {
                 diags.Add(new("BurstExceedsCapacity", VfxDiagnosticSeverity.Warning, doc.Id, e.Id, "spawn.burst", "count", 0, e.BurstCount, e.Capacity,
@@ -293,6 +312,19 @@ public static class VfxBinaryCompiler
             w.Write(e.IntensityParamWeight);
             w.Write(e.TintParamWeight);
             w.Write(0u);
+            w.Write(0u);
+
+            // Spec 0285 F2 extension block (32 B per emitter) — byte-identical to C++ encodeVfxArtifact.
+            w.Write(e.FlipbookBlend ? (byte)1 : (byte)0);
+            w.Write((byte)0);
+            w.Write((byte)0);
+            w.Write((byte)0);
+            w.Write(e.SoftFadeMeters);
+            w.Write(e.RibbonMaxPoints);
+            w.Write(e.RibbonMinSegmentDist);
+            w.Write(e.RibbonTeleportDist);
+            w.Write(e.RibbonUvTileLength);
+            w.Write(e.RibbonWidth);
             w.Write(0u);
         }
 

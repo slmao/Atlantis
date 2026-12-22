@@ -44,6 +44,10 @@ add_library(atlantis_asset_system STATIC
   src/animation_eval.cpp
   src/skeleton_library.cpp
   src/vfx_artifact.cpp
+  src/vfx_metadata.cpp
+  src/vfx_source.cpp
+  src/cook_vfx.cpp
+  src/load_vfx.cpp
 )
 add_library(Atlantis::AssetSystem ALIAS atlantis_asset_system)
 
@@ -488,6 +492,45 @@ function(atlantis_add_material_asset)
   _atlantis_register_asset_producer(material "${root_name}" "${ARG_SOURCE}" "${stamp}" "")
   set(ATLANTIS_${ARG_NAME}_ARTIFACT_PATH "${artifact_path}" PARENT_SCOPE)
   set(ATLANTIS_${ARG_NAME}_METADATA_PATH "${metadata_path}" PARENT_SCOPE)
+  set(ATLANTIS_${ARG_NAME}_TARGET "${ARG_NAME}_asset" PARENT_SCOPE)
+endfunction()
+
+# Spec 0285 R1 / ADR 0322 D1: declares one VFX program asset (*.vfx.json -> .avfx + .avfx.meta.txt).
+# Exports ATLANTIS_<NAME>_{ARTIFACT_PATH,METADATA_PATH,GUID,TARGET}.
+function(atlantis_add_vfx_asset)
+  set(options "")
+  set(oneValueArgs NAME SOURCE)
+  set(multiValueArgs "")
+  cmake_parse_arguments(ARG "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
+
+  set(asset_root "${CMAKE_SOURCE_DIR}/assets")
+  set(source_path "${asset_root}/${ARG_SOURCE}")
+  set(output_dir "${CMAKE_BINARY_DIR}/assets")
+
+  string(REGEX REPLACE "\\.vfx\\.json$" "" base "${ARG_SOURCE}")
+  set(artifact_path "${output_dir}/${base}.avfx")
+  set(metadata_path "${output_dir}/${base}.avfx.meta.txt")
+  set(stamp "${output_dir}/${base}.stamp")
+
+  add_custom_command(
+    OUTPUT "${stamp}"
+    BYPRODUCTS "${artifact_path}" "${metadata_path}" "${artifact_path}.catalog.txt"
+    COMMAND atlantis_asset_cooker
+      --kind=vfx --source=${source_path} --asset-root=${asset_root}
+      --output-dir=${output_dir} --stamp=${stamp} --catalog-source=${ATLANTIS_ASSET_CATALOG_SOURCE}
+    DEPENDS ${source_path} "${ATLANTIS_ASSET_CATALOG_SOURCE}" atlantis_asset_cooker
+    COMMENT "Cooking VFX asset: ${ARG_NAME} (${ARG_SOURCE})"
+    VERBATIM
+  )
+  add_custom_target(${ARG_NAME}_asset ALL DEPENDS "${stamp}")
+  _atlantis_register_catalog_fragment(${ARG_NAME}_asset "${artifact_path}.catalog.txt")
+  set_property(GLOBAL APPEND PROPERTY ATLANTIS_ASSET_DECLARATIONS "vfx\tassets\t${ARG_SOURCE}")
+  _atlantis_register_asset_producer(vfx assets "${ARG_SOURCE}" "${stamp}" "")
+
+  atlantis_catalog_guid(vfx_guid ROOT assets PATH ${ARG_SOURCE})
+  set(ATLANTIS_${ARG_NAME}_ARTIFACT_PATH "${artifact_path}" PARENT_SCOPE)
+  set(ATLANTIS_${ARG_NAME}_METADATA_PATH "${metadata_path}" PARENT_SCOPE)
+  set(ATLANTIS_${ARG_NAME}_GUID "${vfx_guid}" PARENT_SCOPE)
   set(ATLANTIS_${ARG_NAME}_TARGET "${ARG_NAME}_asset" PARENT_SCOPE)
 endfunction()
 

@@ -1393,6 +1393,18 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         return handle;
     }
 
+    internal uint RegisterVfxProgramAsset(AssetGuid assetGuid)
+    {
+        var nativeGuid = NativeGuid.FromAsset(assetGuid);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_vfx_register_program_asset(_handle, in nativeGuid, out uint handle);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"RegisterVfxProgramAsset failed ({(NativeResult)rc}): {LastError()}");
+        return handle;
+    }
+
     internal bool ReleaseVfxProgram(uint handle)
     {
         if (handle == 0u) return false;

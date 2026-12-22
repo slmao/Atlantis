@@ -1126,6 +1126,17 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
       if (vfxVs.has_value() && vfxFs.has_value()) {
         vfxHost_.setShaderPaths(vfxVs->string(), vfxFs->string());
       }
+      const auto vfxSoftVs = manifest.value().resolveVertexSpirv("vfx_particle_soft");
+      const auto vfxSoftFs = manifest.value().resolveFragmentSpirv("vfx_particle_soft");
+      const auto vfxRibVs = manifest.value().resolveVertexSpirv("vfx_ribbon");
+      const auto vfxRibFs = manifest.value().resolveFragmentSpirv("vfx_ribbon");
+      const auto vfxRibSoftVs = manifest.value().resolveVertexSpirv("vfx_ribbon_soft");
+      const auto vfxRibSoftFs = manifest.value().resolveFragmentSpirv("vfx_ribbon_soft");
+      vfxHost_.setF2ShaderPaths(
+          vfxSoftVs ? vfxSoftVs->string() : std::string{}, vfxSoftFs ? vfxSoftFs->string() : std::string{},
+          vfxRibVs ? vfxRibVs->string() : std::string{}, vfxRibFs ? vfxRibFs->string() : std::string{},
+          vfxRibSoftVs ? vfxRibSoftVs->string() : std::string{}, vfxRibSoftFs ? vfxRibSoftFs->string() : std::string{},
+          copyVs ? copyVs->string() : std::string{}, copyFs ? copyFs->string() : std::string{});
     }
   } else {
     const auto* decalArt = renderPipeline_->shaders().findArtifact("projected_decal");
@@ -1143,6 +1154,18 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     if (vfxArt != nullptr) {
       vfxHost_.setShaderPaths(vfxArt->vertexSpirv.string(), vfxArt->fragmentSpirv.string());
     }
+    const auto* vfxSoftArt = renderPipeline_->shaders().findArtifact("vfx_particle_soft");
+    const auto* vfxRibArt = renderPipeline_->shaders().findArtifact("vfx_ribbon");
+    const auto* vfxRibSoftArt = renderPipeline_->shaders().findArtifact("vfx_ribbon_soft");
+    vfxHost_.setF2ShaderPaths(
+        vfxSoftArt ? vfxSoftArt->vertexSpirv.string() : std::string{},
+        vfxSoftArt ? vfxSoftArt->fragmentSpirv.string() : std::string{},
+        vfxRibArt ? vfxRibArt->vertexSpirv.string() : std::string{},
+        vfxRibArt ? vfxRibArt->fragmentSpirv.string() : std::string{},
+        vfxRibSoftArt ? vfxRibSoftArt->vertexSpirv.string() : std::string{},
+        vfxRibSoftArt ? vfxRibSoftArt->fragmentSpirv.string() : std::string{},
+        copyArt ? copyArt->vertexSpirv.string() : std::string{},
+        copyArt ? copyArt->fragmentSpirv.string() : std::string{});
   }
 
   lifecycle_.markRunning();
@@ -2615,10 +2638,10 @@ void RuntimeApplication::runFrame() {
       .enableDeferredPath = kEnableDeferredPath,
 #ifdef ATLANTIS_OPAQUE_PROBE
       .allowPlanar = false,
-      .preserveSampleableDepth = probeDeferred_ || decalHost_.hasDecals() || waterHost_.hasWaterSurfaces(),
+      .preserveSampleableDepth = probeDeferred_ || decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() || vfxHost_.hasSoftVfx(),
 #else
       .allowPlanar = true,
-      .preserveSampleableDepth = decalHost_.hasDecals() || waterHost_.hasWaterSurfaces(),
+      .preserveSampleableDepth = decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() || vfxHost_.hasSoftVfx(),
 #endif
       .diffuseGiSurfaceCache = (diffuseGiSurfaceCache_ && !diffuseGiSurfaceCache_->bomWords.empty())
                                    ? &*diffuseGiSurfaceCache_
@@ -2733,7 +2756,7 @@ void RuntimeApplication::runFrame() {
   std::optional<renderer::VfxRenderInput> preparedVfx;
   if (vfxHost_.hasVisibleParticles()) {
     if (auto v = vfxHost_.prepareForFrame(*device_, prepared.unjitteredCamera.worldPosition,
-                                          prepared.primaryFrustumClip)) {
+                                          prepared.primaryFrustumClip, currentExtent, sampleableLiveDepth)) {
       preparedVfx.emplace(*v);
     }
   }
@@ -4257,6 +4280,15 @@ RuntimeLodStats RuntimeApplication::lodStats() const noexcept { return lodHost_.
 
 std::optional<std::uint32_t> RuntimeApplication::registerVfxProgramAvfx(std::span<const std::byte> avfxBytes) {
   return vfxHost_.registerProgramAvfx(avfxBytes);
+}
+
+std::optional<std::uint32_t> RuntimeApplication::registerVfxProgramAsset(
+    const atlantis::asset_system::AssetGuid& assetGuid) {
+  if (assetCatalogPath_.empty()) return std::nullopt;
+  const auto catalog = atlantis::asset_system::loadAssetCatalog(assetCatalogPath_);
+  if (catalog.isErr()) return std::nullopt;
+  const std::filesystem::path catalogDir = std::filesystem::path(assetCatalogPath_).parent_path();
+  return vfxHost_.registerProgramFromCatalog(catalog.value(), catalogDir, assetGuid);
 }
 
 bool RuntimeApplication::releaseVfxProgram(std::uint32_t handle) noexcept {

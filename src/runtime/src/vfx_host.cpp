@@ -1,5 +1,6 @@
 #include <atlantis/runtime/vfx_host.h>
 
+#include <atlantis/asset_system/load_vfx.h>
 #include <atlantis/log.h>
 #include <atlantis/profile.h>
 #include <atlantis/render_graph/execution.h>
@@ -30,14 +31,33 @@ namespace {
   return words;
 }
 
-// Conservative sphere-vs-frustum clip test in Vulkan [0, 1] Z clip space (column-major clip matrix).
+[[nodiscard]] std::array<float, 3> cross3(const std::array<float, 3>& a, const std::array<float, 3>& b) noexcept {
+  return {
+      a[1] * b[2] - a[2] * b[1],
+      a[2] * b[0] - a[0] * b[2],
+      a[0] * b[1] - a[1] * b[0],
+  };
+}
+
+[[nodiscard]] float length3(const std::array<float, 3>& v) noexcept {
+  return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+}
+
+[[nodiscard]] bool normalize3(std::array<float, 3>& v) noexcept {
+  const float len = length3(v);
+  if (!std::isfinite(len) || len <= 1e-6f) return false;
+  const float inv = 1.0f / len;
+  v[0] *= inv;
+  v[1] *= inv;
+  v[2] *= inv;
+  return true;
+}
+
 [[nodiscard]] bool particleIntersectsFrustum(const std::array<float, 16>& clip,
                                              const std::array<float, 3>& center, float radius) noexcept {
   const float x = center[0];
   const float y = center[1];
   const float z = center[2];
-  // Extract the 6 frustum planes from column-major clip matrix M:
-  // row r is (M[r], M[4+r], M[8+r], M[12+r]).
   const auto planeOk = [&](float a, float b, float c, float d) noexcept -> bool {
     const float len = std::sqrt(a * a + b * b + c * c);
     if (len <= 1e-8f) return true;
@@ -48,16 +68,17 @@ namespace {
   const float r2[4]{clip[2], clip[6], clip[10], clip[14]};
   const float r3[4]{clip[3], clip[7], clip[11], clip[15]};
 
-  if (!planeOk(r3[0] + r0[0], r3[1] + r0[1], r3[2] + r0[2], r3[3] + r0[3])) return false;  // Left
-  if (!planeOk(r3[0] - r0[0], r3[1] - r0[1], r3[2] - r0[2], r3[3] - r0[3])) return false;  // Right
-  if (!planeOk(r3[0] + r1[0], r3[1] + r1[1], r3[2] + r1[2], r3[3] + r1[3])) return false;  // Bottom
-  if (!planeOk(r3[0] - r1[0], r3[1] - r1[1], r3[2] - r1[2], r3[3] - r1[3])) return false;  // Top
-  if (!planeOk(r2[0], r2[1], r2[2], r2[3])) return false;                                  // Near (z >= 0)
-  if (!planeOk(r3[0] - r2[0], r3[1] - r2[1], r3[2] - r2[2], r3[3] - r2[3])) return false;  // Far (z <= w)
+  if (!planeOk(r3[0] + r0[0], r3[1] + r0[1], r3[2] + r0[2], r3[3] + r0[3])) return false;
+  if (!planeOk(r3[0] - r0[0], r3[1] - r0[1], r3[2] - r0[2], r3[3] - r0[3])) return false;
+  if (!planeOk(r3[0] + r1[0], r3[1] + r1[1], r3[2] + r1[2], r3[3] + r1[3])) return false;
+  if (!planeOk(r3[0] - r1[0], r3[1] - r1[1], r3[2] - r1[2], r3[3] - r1[3])) return false;
+  if (!planeOk(r2[0], r2[1], r2[2], r2[3])) return false;
+  if (!planeOk(r3[0] - r2[0], r3[1] - r2[1], r3[2] - r2[2], r3[3] - r2[3])) return false;
   return true;
 }
 
-[[nodiscard]] renderer::VfxParticleInstance packParticleInstance(const VfxSnapshotParticle& p) noexcept {
+[[nodiscard]] renderer::VfxParticleInstance packParticleInstance(const VfxSnapshotParticle& p,
+                                                                 float effectiveSoftFade) noexcept {
   renderer::VfxParticleInstance inst{};
   inst.centerWidth = {p.center[0], p.center[1], p.center[2], p.width};
   if (p.renderMode == asset_system::VfxRenderMode::StretchedBillboard) {
@@ -67,6 +88,7 @@ namespace {
   }
   inst.rgbAlpha = {p.rgb[0], p.rgb[1], p.rgb[2], p.alpha};
   inst.uvRect = p.uvRect;
+  inst.nextUvAndParams = {p.nextUvOffset[0], p.nextUvOffset[1], p.flipbookBlendFactor, effectiveSoftFade};
   return inst;
 }
 
@@ -76,6 +98,22 @@ void VfxHost::setShaderPaths(std::string vertexSpirvPath, std::string fragmentSp
   vertexSpirvPath_ = std::move(vertexSpirvPath);
   fragmentSpirvPath_ = std::move(fragmentSpirvPath);
   initFailed_ = false;
+}
+
+void VfxHost::setF2ShaderPaths(std::string softVertexSpirvPath, std::string softFragmentSpirvPath,
+                               std::string ribbonVertexSpirvPath, std::string ribbonFragmentSpirvPath,
+                               std::string ribbonSoftVertexSpirvPath, std::string ribbonSoftFragmentSpirvPath,
+                               std::string copyVertexSpirvPath, std::string copyFragmentSpirvPath) {
+  softVertexSpirvPath_ = std::move(softVertexSpirvPath);
+  softFragmentSpirvPath_ = std::move(softFragmentSpirvPath);
+  ribbonVertexSpirvPath_ = std::move(ribbonVertexSpirvPath);
+  ribbonFragmentSpirvPath_ = std::move(ribbonFragmentSpirvPath);
+  ribbonSoftVertexSpirvPath_ = std::move(ribbonSoftVertexSpirvPath);
+  ribbonSoftFragmentSpirvPath_ = std::move(ribbonSoftFragmentSpirvPath);
+  copyVertexSpirvPath_ = std::move(copyVertexSpirvPath);
+  copyFragmentSpirvPath_ = std::move(copyFragmentSpirvPath);
+  softInitFailed_ = false;
+  ribbonInitFailed_ = false;
 }
 
 std::optional<std::uint32_t> VfxHost::registerProgram(asset_system::VfxProgram program) {
@@ -94,6 +132,17 @@ std::optional<std::uint32_t> VfxHost::registerProgramAvfx(std::span<const std::b
   auto decoded = asset_system::decodeVfxArtifact(avfxBytes);
   if (decoded.isErr()) return std::nullopt;
   return registerProgram(std::move(decoded.value()));
+}
+
+std::optional<std::uint32_t> VfxHost::registerProgramFromCatalog(
+    const asset_system::AssetCatalog& catalog, const std::filesystem::path& catalogDir,
+    const asset_system::AssetGuid& assetGuid) {
+  auto loaded = asset_system::loadVfxProgramFromCatalog(catalog, catalogDir, assetGuid);
+  if (loaded.isErr()) {
+    ATLANTIS_LOG_WARN("VfxHost::registerProgramFromCatalog failed: {}", asset_system::toString(loaded.error()));
+    return std::nullopt;
+  }
+  return registerProgram(std::move(loaded.value()));
 }
 
 bool VfxHost::releaseProgram(std::uint32_t handle) noexcept {
@@ -156,7 +205,7 @@ bool VfxHost::releaseTexture(std::uint32_t handle, rhi::Device* device) {
 }
 
 bool VfxHost::isValidTextureHandle(std::uint32_t handle) const noexcept {
-  if (handle == 0U) return true;  // 0 = built-in 1x1 white
+  if (handle == 0U) return true;
   const std::uint32_t idx = handleIndex(handle);
   const std::uint32_t gen = handleGeneration(handle);
   if (idx >= kMaxTextures || gen == 0U) return false;
@@ -170,7 +219,9 @@ void VfxHost::setSceneGeneration(std::uint64_t sceneGeneration) noexcept {
   lastCulledParticles_ = 0U;
   lastBlendRuns_ = 0U;
   lastAdditiveBatches_ = 0U;
+  lastRibbonBatches_ = 0U;
   lastUploadedBytes_ = 0U;
+  lastSoftDegraded_ = false;
 }
 
 void VfxHost::clearInstances() noexcept {
@@ -179,7 +230,9 @@ void VfxHost::clearInstances() noexcept {
   lastCulledParticles_ = 0U;
   lastBlendRuns_ = 0U;
   lastAdditiveBatches_ = 0U;
+  lastRibbonBatches_ = 0U;
   lastUploadedBytes_ = 0U;
+  lastSoftDegraded_ = false;
 }
 
 std::optional<std::uint64_t> VfxHost::playOneShot(std::uint32_t programHandle, const VfxTransform& transform,
@@ -231,24 +284,27 @@ VfxRuntimeStats VfxHost::stats() const noexcept {
       .activeInstances = snap.activeInstances,
       .activeEmitters = snap.activeEmitters,
       .liveParticles = snap.liveParticles,
+      .liveRibbonPoints = snap.liveRibbonPoints,
       .visibleParticles = lastVisibleParticles_,
       .culledParticles = lastCulledParticles_,
       .peakLiveParticles = snap.peakLiveParticles,
       .lastBlendRuns = lastBlendRuns_,
       .lastAdditiveBatches = lastAdditiveBatches_,
+      .lastRibbonBatches = lastRibbonBatches_,
       .uploadedBytes = lastUploadedBytes_,
       .spawnRejected = snap.spawnRejected,
       .totalTicksStepped = snap.totalTicksStepped,
       .cumulativeParticleTicks = snap.cumulativeParticleTicks,
+      .softParticlesDegraded = lastSoftDegraded_,
   };
 }
 
 PreparedVfxViewCpu VfxHost::buildPreparedViewCpu(
     const std::array<float, 3>& cameraWorldPosition,
-    const std::optional<std::array<float, 16>>& primaryFrustumClip) const {
+    const std::optional<std::array<float, 16>>& primaryFrustumClip, bool depthSampleable) const {
   PreparedVfxViewCpu out{};
   const auto& snap = evaluator_.snapshot();
-  if (snap.particles.empty()) return out;
+  if (snap.particles.empty() && snap.ribbons.empty()) return out;
 
   struct BlendItem {
     std::size_t snapIndex = 0U;
@@ -267,10 +323,10 @@ PreparedVfxViewCpu VfxHost::buildPreparedViewCpu(
     std::uint32_t birthSeq = 0U;
   };
 
-  std::vector<BlendItem> blendItems;
-  std::vector<AdditiveItem> additiveItems;
-  blendItems.reserve(snap.particles.size());
-  additiveItems.reserve(snap.particles.size());
+  std::vector<BlendItem> hardBlendItems;
+  std::vector<AdditiveItem> hardAdditiveItems;
+  std::vector<BlendItem> softBlendItems;
+  std::vector<AdditiveItem> softAdditiveItems;
 
   for (std::size_t i = 0U; i < snap.particles.size(); ++i) {
     const auto& p = snap.particles[i];
@@ -284,6 +340,11 @@ PreparedVfxViewCpu VfxHost::buildPreparedViewCpu(
       continue;
     }
 
+    const bool wantsSoft = p.softFadeMeters > 1e-4f;
+    if (wantsSoft && !depthSampleable) {
+      out.softParticlesDegraded = true;
+    }
+    const bool useSoft = wantsSoft && depthSampleable;
     const std::uint32_t texHandle =
         (p.textureSlotIndex != 0U && isValidTextureHandle(p.textureSlotIndex)) ? p.textureSlotIndex : 0U;
 
@@ -291,15 +352,17 @@ PreparedVfxViewCpu VfxHost::buildPreparedViewCpu(
       const float dx = p.center[0] - cameraWorldPosition[0];
       const float dy = p.center[1] - cameraWorldPosition[1];
       const float dz = p.center[2] - cameraWorldPosition[2];
-      blendItems.push_back(BlendItem{
+      const BlendItem item{
           .snapIndex = i,
           .distSq = dx * dx + dy * dy + dz * dz,
           .instanceOrderId = p.instanceOrderId,
           .emitterIndex = p.emitterIndex,
           .birthSeq = p.birthSeq,
-      });
+      };
+      if (useSoft) softBlendItems.push_back(item);
+      else hardBlendItems.push_back(item);
     } else {
-      additiveItems.push_back(AdditiveItem{
+      const AdditiveItem item{
           .snapIndex = i,
           .textureHandle = texHandle,
           .renderMode = static_cast<std::uint32_t>(p.renderMode),
@@ -307,62 +370,228 @@ PreparedVfxViewCpu VfxHost::buildPreparedViewCpu(
           .instanceOrderId = p.instanceOrderId,
           .emitterIndex = p.emitterIndex,
           .birthSeq = p.birthSeq,
-      });
+      };
+      if (useSoft) softAdditiveItems.push_back(item);
+      else hardAdditiveItems.push_back(item);
     }
   }
 
-  // Deterministic back-to-front sort for PremultipliedAlpha particles; tie-break by (instanceOrderId, emitterIndex, birthSeq).
-  std::stable_sort(blendItems.begin(), blendItems.end(), [](const BlendItem& a, const BlendItem& b) {
-    if (a.distSq != b.distSq) return a.distSq > b.distSq;
-    return std::tie(a.instanceOrderId, a.emitterIndex, a.birthSeq) <
-           std::tie(b.instanceOrderId, b.emitterIndex, b.birthSeq);
-  });
-
-  // Deterministic state sort for Additive particles (groups identical pipeline/texture/mode/shape into single draws).
-  std::stable_sort(additiveItems.begin(), additiveItems.end(), [](const AdditiveItem& a, const AdditiveItem& b) {
-    return std::tie(a.textureHandle, a.renderMode, a.proceduralShape, a.instanceOrderId, a.emitterIndex, a.birthSeq) <
-           std::tie(b.textureHandle, b.renderMode, b.proceduralShape, b.instanceOrderId, b.emitterIndex, b.birthSeq);
-  });
-
-  out.visibleParticles = static_cast<std::uint32_t>(blendItems.size() + additiveItems.size());
-  out.instances.reserve(out.visibleParticles);
-  out.blendEntries.reserve(blendItems.size());
-
-  // Slice 0: contiguous back-to-front Blend instances.
-  for (const auto& b : blendItems) {
-    const auto& p = snap.particles[b.snapIndex];
-    const std::uint32_t idx = static_cast<std::uint32_t>(out.instances.size());
-    out.instances.push_back(packParticleInstance(p));
-    const std::uint32_t texHandle =
-        (p.textureSlotIndex != 0U && isValidTextureHandle(p.textureSlotIndex)) ? p.textureSlotIndex : 0U;
-    out.blendEntries.push_back(PreparedVfxBlendEntry{
-        .sortDistanceSq = b.distSq,
-        .instanceIndex = idx,
-        .renderMode = static_cast<std::uint32_t>(p.renderMode),
-        .proceduralShape = static_cast<std::uint32_t>(p.proceduralShape),
-        .textureHandle = texHandle,
+  auto sortBlend = [](std::vector<BlendItem>& items) {
+    std::stable_sort(items.begin(), items.end(), [](const BlendItem& a, const BlendItem& b) {
+      if (a.distSq != b.distSq) return a.distSq > b.distSq;
+      return std::tie(a.instanceOrderId, a.emitterIndex, a.birthSeq) <
+             std::tie(b.instanceOrderId, b.emitterIndex, b.birthSeq);
     });
-  }
+  };
+  auto sortAdd = [](std::vector<AdditiveItem>& items) {
+    std::stable_sort(items.begin(), items.end(), [](const AdditiveItem& a, const AdditiveItem& b) {
+      return std::tie(a.textureHandle, a.renderMode, a.proceduralShape, a.instanceOrderId, a.emitterIndex, a.birthSeq) <
+             std::tie(b.textureHandle, b.renderMode, b.proceduralShape, b.instanceOrderId, b.emitterIndex, b.birthSeq);
+    });
+  };
 
-  // Slice 1: contiguous state-sorted Additive instances & coalesced batches.
-  for (const auto& a : additiveItems) {
-    const auto& p = snap.particles[a.snapIndex];
-    const std::uint32_t idx = static_cast<std::uint32_t>(out.instances.size());
-    out.instances.push_back(packParticleInstance(p));
-    if (!out.additiveBatches.empty() && out.additiveBatches.back().textureHandle == a.textureHandle &&
-        out.additiveBatches.back().renderMode == a.renderMode &&
-        out.additiveBatches.back().proceduralShape == a.proceduralShape) {
-      ++out.additiveBatches.back().instanceCount;
-    } else {
-      out.additiveBatches.push_back(PreparedVfxAdditivePlan{
-          .firstInstance = idx,
-          .instanceCount = 1U,
-          .renderMode = a.renderMode,
-          .proceduralShape = a.proceduralShape,
-          .textureHandle = a.textureHandle,
+  sortBlend(hardBlendItems);
+  sortAdd(hardAdditiveItems);
+  sortBlend(softBlendItems);
+  sortAdd(softAdditiveItems);
+
+  out.visibleParticles = static_cast<std::uint32_t>(
+      hardBlendItems.size() + hardAdditiveItems.size() + softBlendItems.size() + softAdditiveItems.size());
+  out.instances.reserve(out.visibleParticles);
+
+  auto emitBlendSlice = [&](const std::vector<BlendItem>& items, std::vector<PreparedVfxBlendEntry>& dest, bool soft) {
+    dest.reserve(items.size());
+    for (const auto& b : items) {
+      const auto& p = snap.particles[b.snapIndex];
+      const std::uint32_t idx = static_cast<std::uint32_t>(out.instances.size());
+      out.instances.push_back(packParticleInstance(p, soft ? p.softFadeMeters : 0.0f));
+      const std::uint32_t texHandle =
+          (p.textureSlotIndex != 0U && isValidTextureHandle(p.textureSlotIndex)) ? p.textureSlotIndex : 0U;
+      dest.push_back(PreparedVfxBlendEntry{
+          .sortDistanceSq = b.distSq,
+          .instanceIndex = idx,
+          .renderMode = static_cast<std::uint32_t>(p.renderMode),
+          .proceduralShape = static_cast<std::uint32_t>(p.proceduralShape),
+          .textureHandle = texHandle,
       });
     }
+  };
+  auto emitAddSlice = [&](const std::vector<AdditiveItem>& items, std::vector<PreparedVfxAdditivePlan>& dest, bool soft) {
+    for (const auto& a : items) {
+      const auto& p = snap.particles[a.snapIndex];
+      const std::uint32_t idx = static_cast<std::uint32_t>(out.instances.size());
+      out.instances.push_back(packParticleInstance(p, soft ? p.softFadeMeters : 0.0f));
+      if (!dest.empty() && dest.back().textureHandle == a.textureHandle &&
+          dest.back().renderMode == a.renderMode && dest.back().proceduralShape == a.proceduralShape) {
+        ++dest.back().instanceCount;
+      } else {
+        dest.push_back(PreparedVfxAdditivePlan{
+            .firstInstance = idx,
+            .instanceCount = 1U,
+            .renderMode = a.renderMode,
+            .proceduralShape = a.proceduralShape,
+            .textureHandle = a.textureHandle,
+        });
+      }
+    }
+  };
+
+  emitBlendSlice(hardBlendItems, out.blendEntries, false);
+  emitAddSlice(hardAdditiveItems, out.additiveBatches, false);
+  emitBlendSlice(softBlendItems, out.softBlendEntries, true);
+  emitAddSlice(softAdditiveItems, out.softAdditiveBatches, true);
+
+  // Per-view CPU Ribbon / Trail camera-facing triangle strip tessellation (Spec 0285 R4 / ADR 0322 D4).
+  for (const auto& strip : snap.ribbons) {
+    if (strip.points.size() < 2U) continue;
+
+    // Filter out consecutive zero-length duplicate points while preserving strip endpoints.
+    std::vector<const VfxSnapshotRibbonPoint*> pts;
+    pts.reserve(strip.points.size());
+    for (const auto& pt : strip.points) {
+      if (!pts.empty()) {
+        const auto& prev = pts.back()->position;
+        const float dx = pt.position[0] - prev[0];
+        const float dy = pt.position[1] - prev[1];
+        const float dz = pt.position[2] - prev[2];
+        if (dx * dx + dy * dy + dz * dz <= 1e-8f) continue;
+      }
+      pts.push_back(&pt);
+    }
+    if (pts.size() < 2U) continue;
+
+    // Compute conservative bounding sphere for view frustum culling & midpoint sort distance.
+    std::array<float, 3> avg{0.0f, 0.0f, 0.0f};
+    for (const auto* p : pts) {
+      avg[0] += p->position[0];
+      avg[1] += p->position[1];
+      avg[2] += p->position[2];
+    }
+    const float invN = 1.0f / static_cast<float>(pts.size());
+    avg[0] *= invN;
+    avg[1] *= invN;
+    avg[2] *= invN;
+    float maxRadius = 0.0f;
+    for (const auto* p : pts) {
+      const float dx = p->position[0] - avg[0];
+      const float dy = p->position[1] - avg[1];
+      const float dz = p->position[2] - avg[2];
+      maxRadius = std::max(maxRadius, std::sqrt(dx * dx + dy * dy + dz * dz) + 0.5f * p->width);
+    }
+    if (primaryFrustumClip.has_value() && !particleIntersectsFrustum(*primaryFrustumClip, avg, maxRadius)) {
+      continue;
+    }
+
+    const bool wantsSoft = strip.softFadeMeters > 1e-4f;
+    if (wantsSoft && !depthSampleable) {
+      out.softParticlesDegraded = true;
+    }
+    const bool useSoft = wantsSoft && depthSampleable;
+    const float effSoft = useSoft ? strip.softFadeMeters : 0.0f;
+
+    const std::uint32_t baseVertex = static_cast<std::uint32_t>(out.ribbonVertices.size());
+    const std::uint32_t firstIndex = static_cast<std::uint32_t>(out.ribbonIndices.size());
+
+    for (std::size_t i = 0U; i < pts.size(); ++i) {
+      const auto& cur = *pts[i];
+      std::array<float, 3> tangent{};
+      if (i == 0U) {
+        tangent = {pts[1]->position[0] - cur.position[0], pts[1]->position[1] - cur.position[1],
+                   pts[1]->position[2] - cur.position[2]};
+      } else if (i + 1U == pts.size()) {
+        tangent = {cur.position[0] - pts[i - 1U]->position[0], cur.position[1] - pts[i - 1U]->position[1],
+                   cur.position[2] - pts[i - 1U]->position[2]};
+      } else {
+        tangent = {pts[i + 1U]->position[0] - pts[i - 1U]->position[0],
+                   pts[i + 1U]->position[1] - pts[i - 1U]->position[1],
+                   pts[i + 1U]->position[2] - pts[i - 1U]->position[2]};
+      }
+      if (!normalize3(tangent)) {
+        tangent = {0.0f, 0.0f, 1.0f};
+      }
+
+      std::array<float, 3> toCam{
+          cameraWorldPosition[0] - cur.position[0],
+          cameraWorldPosition[1] - cur.position[1],
+          cameraWorldPosition[2] - cur.position[2],
+      };
+      if (!normalize3(toCam)) {
+        toCam = {0.0f, 1.0f, 0.0f};
+      }
+
+      std::array<float, 3> side = cross3(toCam, tangent);
+      if (length3(side) < 1e-3f) {
+        // Camera-parallel fallback prevents strip collapse or NaN.
+        const std::array<float, 3> ref =
+            (std::fabs(tangent[1]) < 0.9f) ? std::array<float, 3>{0.0f, 1.0f, 0.0f}
+                                           : std::array<float, 3>{1.0f, 0.0f, 0.0f};
+        side = cross3(ref, tangent);
+      }
+      if (!normalize3(side)) {
+        side = {1.0f, 0.0f, 0.0f};
+      }
+
+      const float halfW = 0.5f * cur.width;
+      const renderer::VfxRibbonVertex vLeft{
+          .positionSoftFade = {cur.position[0] - side[0] * halfW, cur.position[1] - side[1] * halfW,
+                               cur.position[2] - side[2] * halfW, effSoft},
+          .rgbAlpha = {cur.rgb[0], cur.rgb[1], cur.rgb[2], cur.alpha},
+          .uvPad = {cur.arcLengthU, 0.0f, 0.0f, 0.0f},
+      };
+      const renderer::VfxRibbonVertex vRight{
+          .positionSoftFade = {cur.position[0] + side[0] * halfW, cur.position[1] + side[1] * halfW,
+                               cur.position[2] + side[2] * halfW, effSoft},
+          .rgbAlpha = {cur.rgb[0], cur.rgb[1], cur.rgb[2], cur.alpha},
+          .uvPad = {cur.arcLengthU, 1.0f, 0.0f, 0.0f},
+      };
+      out.ribbonVertices.push_back(vLeft);
+      out.ribbonVertices.push_back(vRight);
+    }
+
+    for (std::size_t i = 0U; i + 1U < pts.size(); ++i) {
+      const std::uint32_t i0 = baseVertex + static_cast<std::uint32_t>(i * 2U);
+      const std::uint32_t i1 = i0 + 1U;
+      const std::uint32_t i2 = i0 + 2U;
+      const std::uint32_t i3 = i0 + 3U;
+      out.ribbonIndices.push_back(i0);
+      out.ribbonIndices.push_back(i1);
+      out.ribbonIndices.push_back(i2);
+      out.ribbonIndices.push_back(i2);
+      out.ribbonIndices.push_back(i1);
+      out.ribbonIndices.push_back(i3);
+    }
+
+    const std::uint32_t indexCount = static_cast<std::uint32_t>(out.ribbonIndices.size()) - firstIndex;
+    const float dx = avg[0] - cameraWorldPosition[0];
+    const float dy = avg[1] - cameraWorldPosition[1];
+    const float dz = avg[2] - cameraWorldPosition[2];
+    const std::uint32_t texHandle =
+        (strip.textureSlotIndex != 0U && isValidTextureHandle(strip.textureSlotIndex)) ? strip.textureSlotIndex : 0U;
+    const PreparedVfxRibbonPlan plan{
+        .sortDistanceSq = dx * dx + dy * dy + dz * dz,
+        .firstIndex = firstIndex,
+        .indexCount = indexCount,
+        .premultipliedAlpha = strip.blendMode == asset_system::VfxBlendMode::PremultipliedAlpha,
+        .softDepthFade = useSoft,
+        .textureHandle = texHandle,
+    };
+    ++out.visibleRibbonStrips;
+    if (plan.premultipliedAlpha) {
+      if (useSoft) out.softBlendRibbonBatches.push_back(plan);
+      else out.blendRibbonBatches.push_back(plan);
+    } else {
+      if (useSoft) out.softAdditiveRibbonBatches.push_back(plan);
+      else out.additiveRibbonBatches.push_back(plan);
+    }
   }
+
+  auto sortRibbonBlend = [](std::vector<PreparedVfxRibbonPlan>& plans) {
+    std::stable_sort(plans.begin(), plans.end(), [](const PreparedVfxRibbonPlan& a, const PreparedVfxRibbonPlan& b) {
+      return a.sortDistanceSq > b.sortDistanceSq;
+    });
+  };
+  sortRibbonBlend(out.blendRibbonBatches);
+  sortRibbonBlend(out.softBlendRibbonBatches);
 
   return out;
 }
@@ -468,7 +697,6 @@ bool VfxHost::ensureBaseGpuResources(rhi::Device& device) {
   std::memcpy(vb.value()->mappedData(), verts.data(), verts.size() * sizeof(float));
   std::memcpy(ib.value()->mappedData(), indices.data(), indices.size() * sizeof(std::uint16_t));
 
-  // Built-in 1x1 white RGBA8 sRGB texture for procedural / untextured sprites.
   TextureSlot whiteSlot{};
   whiteSlot.width = 1U;
   whiteSlot.height = 1U;
@@ -520,8 +748,182 @@ bool VfxHost::ensurePipelinePools(rhi::Device& device, std::size_t blendCount, s
   return true;
 }
 
+bool VfxHost::ensureSoftPipelinePools(rhi::Device& device, rhi::Extent2D extent, std::size_t softBlendCount,
+                                      std::size_t softAdditiveCount) {
+  if (softInitFailed_ || extent.width == 0U || extent.height == 0U) return false;
+
+  if (softVertexSpirv_.empty() || softFragmentSpirv_.empty() || copyVertexSpirv_.empty() || copyFragmentSpirv_.empty()) {
+    const auto sv = readSpirvWords(softVertexSpirvPath_);
+    const auto sf = readSpirvWords(softFragmentSpirvPath_);
+    const auto cv = readSpirvWords(copyVertexSpirvPath_);
+    const auto cf = readSpirvWords(copyFragmentSpirvPath_);
+    if (!sv || !sf || !cv || !cf || sv->empty() || sf->empty() || cv->empty() || cf->empty()) {
+      softInitFailed_ = true;
+      return false;
+    }
+    softVertexSpirv_ = *sv;
+    softFragmentSpirv_ = *sf;
+    copyVertexSpirv_ = *cv;
+    copyFragmentSpirv_ = *cf;
+  }
+
+  if (!softCopyPipeline_) {
+    const rhi::VertexInputLayout fullscreenLayout{
+        sizeof(float) * 2U, {{0U, 0U, rhi::VertexAttributeFormat::Float2}}};
+    const std::array<rhi::SpecializationConstant, 1> exactLoadSpec{
+        rhi::SpecializationConstant{.constantId = 0U, .value = 1U}};
+    auto cp = device.createPipeline({
+        .vertexShader = {copyVertexSpirv_.data(), copyVertexSpirv_.size()},
+        .fragmentShader = {copyFragmentSpirv_.data(), copyFragmentSpirv_.size()},
+        .vertexInputLayout = fullscreenLayout,
+        .colorFormat = rhi::HdrFormat::Rgba16Float,
+        .pushConstantSizeBytes = 0U,
+        .sampledTextureBindingCount = 1U,
+        .hasCameraUniformBinding = false,
+        .hasDepthAttachment = false,
+        .depthWriteEnabled = false,
+        .depthTestEnabled = false,
+        .fragmentSpecializationConstants = exactLoadSpec,
+        .debugName = "vfx_soft_hdr_copy",
+    });
+    if (cp.isErr()) {
+      softInitFailed_ = true;
+      return false;
+    }
+    softCopyPipeline_ = std::move(cp.value());
+  }
+
+  if (!softHdrTarget_ || softTargetExtent_.width != extent.width || softTargetExtent_.height != extent.height) {
+    if (softHdrTarget_) static_cast<void>(device.waitIdle());
+    auto tgt = device.createHdrColorTarget({
+        .extent = extent,
+        .format = rhi::HdrFormat::Rgba16Float,
+        .debugName = "vfx_soft_hdr_target",
+    });
+    if (tgt.isErr()) return false;
+    softHdrTarget_ = std::move(tgt.value());
+    softTargetExtent_ = extent;
+  }
+
+  const auto createSoftPipe = [&](rhi::ColorBlendMode blendMode, const char* name) -> std::unique_ptr<rhi::Pipeline> {
+    auto p = device.createPipeline({
+        .vertexShader = {softVertexSpirv_.data(), softVertexSpirv_.size()},
+        .fragmentShader = {softFragmentSpirv_.data(), softFragmentSpirv_.size()},
+        .vertexInputLayout = renderer::vfxParticleVertexInputLayout(),
+        .colorFormat = rhi::HdrFormat::Rgba16Float,
+        .pushConstantSizeBytes = sizeof(renderer::VfxParticlePushConstants),
+        .sampledTextureBindingCount = 2U,
+        .hasCameraUniformBinding = true,
+        .hasDepthAttachment = false,
+        .depthWriteEnabled = false,
+        .depthTestEnabled = false,
+        .colorBlendMode = blendMode,
+        .cullMode = rhi::CullMode::None,
+        .debugName = name,
+    });
+    return p.isOk() ? std::move(p.value()) : nullptr;
+  };
+
+  while (softBlendPipelines_.size() < std::max<std::size_t>(1U, softBlendCount)) {
+    auto p = createSoftPipe(rhi::ColorBlendMode::PremultipliedAlpha, "vfx_particle_soft_pma");
+    if (!p) return false;
+    softBlendPipelines_.push_back(std::move(p));
+  }
+  while (softAdditivePipelines_.size() < std::max<std::size_t>(1U, softAdditiveCount)) {
+    auto p = createSoftPipe(rhi::ColorBlendMode::Additive, "vfx_particle_soft_additive");
+    if (!p) return false;
+    softAdditivePipelines_.push_back(std::move(p));
+  }
+  return true;
+}
+
+bool VfxHost::ensureRibbonPipelinePools(rhi::Device& device, std::size_t hardBlendCount, std::size_t hardAddCount,
+                                        std::size_t softBlendCount, std::size_t softAddCount) {
+  if (ribbonInitFailed_) return false;
+  if (hardBlendCount + hardAddCount > 0U && (ribbonVertexSpirv_.empty() || ribbonFragmentSpirv_.empty())) {
+    const auto rv = readSpirvWords(ribbonVertexSpirvPath_);
+    const auto rf = readSpirvWords(ribbonFragmentSpirvPath_);
+    if (!rv || !rf || rv->empty() || rf->empty()) {
+      ribbonInitFailed_ = true;
+      return false;
+    }
+    ribbonVertexSpirv_ = *rv;
+    ribbonFragmentSpirv_ = *rf;
+  }
+  if (softBlendCount + softAddCount > 0U && (ribbonSoftVertexSpirv_.empty() || ribbonSoftFragmentSpirv_.empty())) {
+    const auto rsv = readSpirvWords(ribbonSoftVertexSpirvPath_);
+    const auto rsf = readSpirvWords(ribbonSoftFragmentSpirvPath_);
+    if (!rsv || !rsf || rsv->empty() || rsf->empty()) {
+      ribbonInitFailed_ = true;
+      return false;
+    }
+    ribbonSoftVertexSpirv_ = *rsv;
+    ribbonSoftFragmentSpirv_ = *rsf;
+  }
+
+  const auto createHardRibbon = [&](rhi::ColorBlendMode mode, const char* name) -> std::unique_ptr<rhi::Pipeline> {
+    auto p = device.createPipeline({
+        .vertexShader = {ribbonVertexSpirv_.data(), ribbonVertexSpirv_.size()},
+        .fragmentShader = {ribbonFragmentSpirv_.data(), ribbonFragmentSpirv_.size()},
+        .vertexInputLayout = renderer::vfxRibbonVertexInputLayout(),
+        .colorFormat = rhi::HdrFormat::Rgba16Float,
+        .depthFormat = rhi::DepthFormat::D32Sfloat,
+        .pushConstantSizeBytes = sizeof(renderer::VfxRibbonPushConstants),
+        .sampledTextureBindingCount = 1U,
+        .hasCameraUniformBinding = true,
+        .hasDepthAttachment = true,
+        .depthWriteEnabled = false,
+        .depthTestEnabled = true,
+        .colorBlendMode = mode,
+        .cullMode = rhi::CullMode::None,
+        .debugName = name,
+    });
+    return p.isOk() ? std::move(p.value()) : nullptr;
+  };
+  const auto createSoftRibbon = [&](rhi::ColorBlendMode mode, const char* name) -> std::unique_ptr<rhi::Pipeline> {
+    auto p = device.createPipeline({
+        .vertexShader = {ribbonSoftVertexSpirv_.data(), ribbonSoftVertexSpirv_.size()},
+        .fragmentShader = {ribbonSoftFragmentSpirv_.data(), ribbonSoftFragmentSpirv_.size()},
+        .vertexInputLayout = renderer::vfxRibbonVertexInputLayout(),
+        .colorFormat = rhi::HdrFormat::Rgba16Float,
+        .pushConstantSizeBytes = sizeof(renderer::VfxRibbonPushConstants),
+        .sampledTextureBindingCount = 2U,
+        .hasCameraUniformBinding = true,
+        .hasDepthAttachment = false,
+        .depthWriteEnabled = false,
+        .depthTestEnabled = false,
+        .colorBlendMode = mode,
+        .cullMode = rhi::CullMode::None,
+        .debugName = name,
+    });
+    return p.isOk() ? std::move(p.value()) : nullptr;
+  };
+
+  while (ribbonBlendPipelines_.size() < hardBlendCount) {
+    auto p = createHardRibbon(rhi::ColorBlendMode::PremultipliedAlpha, "vfx_ribbon_pma");
+    if (!p) return false;
+    ribbonBlendPipelines_.push_back(std::move(p));
+  }
+  while (ribbonAdditivePipelines_.size() < hardAddCount) {
+    auto p = createHardRibbon(rhi::ColorBlendMode::Additive, "vfx_ribbon_additive");
+    if (!p) return false;
+    ribbonAdditivePipelines_.push_back(std::move(p));
+  }
+  while (ribbonSoftBlendPipelines_.size() < softBlendCount) {
+    auto p = createSoftRibbon(rhi::ColorBlendMode::PremultipliedAlpha, "vfx_ribbon_soft_pma");
+    if (!p) return false;
+    ribbonSoftBlendPipelines_.push_back(std::move(p));
+  }
+  while (ribbonSoftAdditivePipelines_.size() < softAddCount) {
+    auto p = createSoftRibbon(rhi::ColorBlendMode::Additive, "vfx_ribbon_soft_additive");
+    if (!p) return false;
+    ribbonSoftAdditivePipelines_.push_back(std::move(p));
+  }
+  return true;
+}
+
 bool VfxHost::ensureInstanceBuffer(rhi::Device& device, std::size_t instanceCount) {
-  const std::size_t neededBytes = instanceCount * sizeof(renderer::VfxParticleInstance);
+  const std::size_t neededBytes = std::max<std::size_t>(1U, instanceCount) * sizeof(renderer::VfxParticleInstance);
   if (instanceBuffer_ != nullptr && instanceBuffer_->sizeBytes() >= neededBytes) return true;
 
   std::size_t allocBytes = std::max<std::size_t>(neededBytes, 64U * sizeof(renderer::VfxParticleInstance));
@@ -539,30 +941,72 @@ bool VfxHost::ensureInstanceBuffer(rhi::Device& device, std::size_t instanceCoun
   return true;
 }
 
+bool VfxHost::ensureRibbonBuffers(rhi::Device& device, std::size_t vertexCount, std::size_t indexCount) {
+  const std::size_t neededVb = vertexCount * sizeof(renderer::VfxRibbonVertex);
+  const std::size_t neededIb = indexCount * sizeof(std::uint32_t);
+  if (ribbonVertexBuffer_ == nullptr || ribbonVertexBuffer_->sizeBytes() < neededVb) {
+    std::size_t allocVb = std::max<std::size_t>(neededVb, 256U * sizeof(renderer::VfxRibbonVertex));
+    if (ribbonVertexBuffer_ != nullptr) {
+      allocVb = std::max(allocVb, ribbonVertexBuffer_->sizeBytes() * 2U);
+      static_cast<void>(device.waitIdle());
+    }
+    auto vb = device.createBuffer({
+        .purpose = rhi::BufferPurpose::Vertex,
+        .sizeBytes = allocVb,
+        .debugName = "vfx_ribbon_vb",
+    });
+    if (vb.isErr()) return false;
+    ribbonVertexBuffer_ = std::move(vb.value());
+  }
+  if (ribbonIndexBuffer_ == nullptr || ribbonIndexBuffer_->sizeBytes() < neededIb) {
+    std::size_t allocIb = std::max<std::size_t>(neededIb, 768U * sizeof(std::uint32_t));
+    if (ribbonIndexBuffer_ != nullptr) {
+      allocIb = std::max(allocIb, ribbonIndexBuffer_->sizeBytes() * 2U);
+      static_cast<void>(device.waitIdle());
+    }
+    auto ib = device.createBuffer({
+        .purpose = rhi::BufferPurpose::Index,
+        .sizeBytes = allocIb,
+        .indexType = rhi::IndexType::Uint32,
+        .debugName = "vfx_ribbon_ib",
+    });
+    if (ib.isErr()) return false;
+    ribbonIndexBuffer_ = std::move(ib.value());
+  }
+  return true;
+}
+
 std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
     rhi::Device& device, const std::array<float, 3>& cameraWorldPosition,
-    const std::optional<std::array<float, 16>>& primaryFrustumClip) {
+    const std::optional<std::array<float, 16>>& primaryFrustumClip, rhi::Extent2D renderExtent,
+    bool depthSampleable) {
   ATL_PROFILE_SCOPE("VfxHost::prepareForFrame");
   if (!retiredTextures_.empty()) {
     static_cast<void>(device.waitIdle());
     retiredTextures_.clear();
   }
 
-  if (evaluator_.snapshot().particles.empty()) {
+  if (evaluator_.snapshot().particles.empty() && evaluator_.snapshot().ribbons.empty()) {
     lastVisibleParticles_ = 0U;
     lastCulledParticles_ = 0U;
     lastBlendRuns_ = 0U;
     lastAdditiveBatches_ = 0U;
+    lastRibbonBatches_ = 0U;
     lastUploadedBytes_ = 0U;
+    lastSoftDegraded_ = false;
     return std::nullopt;
   }
 
-  const PreparedVfxViewCpu cpu = buildPreparedViewCpu(cameraWorldPosition, primaryFrustumClip);
+  const bool canRunSoft =
+      depthSampleable && renderExtent.width > 0U && renderExtent.height > 0U && hasSoftShaderPaths() && !softInitFailed_;
+  const PreparedVfxViewCpu cpu = buildPreparedViewCpu(cameraWorldPosition, primaryFrustumClip, canRunSoft);
   lastVisibleParticles_ = cpu.visibleParticles;
   lastCulledParticles_ = cpu.culledParticles;
-  if (cpu.instances.empty()) {
+  lastSoftDegraded_ = cpu.softParticlesDegraded;
+  if (cpu.instances.empty() && cpu.ribbonVertices.empty()) {
     lastBlendRuns_ = 0U;
     lastAdditiveBatches_ = 0U;
+    lastRibbonBatches_ = 0U;
     lastUploadedBytes_ = 0U;
     return std::nullopt;
   }
@@ -570,22 +1014,45 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
   if (!ensureBaseGpuResources(device)) return std::nullopt;
   if (!ensureInstanceBuffer(device, cpu.instances.size())) return std::nullopt;
 
-  // Map distinct texture handles per blend mode to distinct pipeline/descriptor-set slots within the frame.
-  std::unordered_map<std::uint32_t, std::size_t> blendPipeSlot;
-  std::unordered_map<std::uint32_t, std::size_t> addPipeSlot;
-  for (const auto& b : cpu.blendEntries) {
-    if (!blendPipeSlot.contains(b.textureHandle)) {
-      const std::size_t slot = blendPipeSlot.size();
-      blendPipeSlot.emplace(b.textureHandle, slot);
+  auto assignSlots = [](const auto& list, auto getKey) {
+    std::unordered_map<std::uint32_t, std::size_t> map;
+    for (const auto& item : list) {
+      const std::uint32_t k = getKey(item);
+      if (!map.contains(k)) {
+        const std::size_t idx = map.size();
+        map.emplace(k, idx);
+      }
     }
-  }
-  for (const auto& a : cpu.additiveBatches) {
-    if (!addPipeSlot.contains(a.textureHandle)) {
-      const std::size_t slot = addPipeSlot.size();
-      addPipeSlot.emplace(a.textureHandle, slot);
-    }
-  }
+    return map;
+  };
+
+  auto blendPipeSlot = assignSlots(cpu.blendEntries, [](const auto& x) { return x.textureHandle; });
+  auto addPipeSlot = assignSlots(cpu.additiveBatches, [](const auto& x) { return x.textureHandle; });
+  auto softBlendPipeSlot = assignSlots(cpu.softBlendEntries, [](const auto& x) { return x.textureHandle; });
+  auto softAddPipeSlot = assignSlots(cpu.softAdditiveBatches, [](const auto& x) { return x.textureHandle; });
+
   if (!ensurePipelinePools(device, blendPipeSlot.size(), addPipeSlot.size())) return std::nullopt;
+
+  const bool needsSoftPass = !cpu.softBlendEntries.empty() || !cpu.softAdditiveBatches.empty() ||
+                             !cpu.softBlendRibbonBatches.empty() || !cpu.softAdditiveRibbonBatches.empty();
+  if (needsSoftPass) {
+    if (!ensureSoftPipelinePools(device, renderExtent, softBlendPipeSlot.size(), softAddPipeSlot.size())) {
+      return std::nullopt;
+    }
+  }
+
+  const bool hasRibbons = !cpu.ribbonVertices.empty() && !cpu.ribbonIndices.empty();
+  auto ribBlendSlot = assignSlots(cpu.blendRibbonBatches, [](const auto& x) { return x.textureHandle; });
+  auto ribAddSlot = assignSlots(cpu.additiveRibbonBatches, [](const auto& x) { return x.textureHandle; });
+  auto ribSoftBlendSlot = assignSlots(cpu.softBlendRibbonBatches, [](const auto& x) { return x.textureHandle; });
+  auto ribSoftAddSlot = assignSlots(cpu.softAdditiveRibbonBatches, [](const auto& x) { return x.textureHandle; });
+  if (hasRibbons) {
+    if (!ensureRibbonBuffers(device, cpu.ribbonVertices.size(), cpu.ribbonIndices.size())) return std::nullopt;
+    if (!ensureRibbonPipelinePools(device, ribBlendSlot.size(), ribAddSlot.size(), ribSoftBlendSlot.size(),
+                                   ribSoftAddSlot.size())) {
+      return std::nullopt;
+    }
+  }
 
   auto resolveTexture = [&](std::uint32_t handle, const rhi::SampledTexture*& outTex,
                             const rhi::Sampler*& outSampler) {
@@ -602,54 +1069,126 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
     }
   };
 
-  const std::size_t uploadBytes = cpu.instances.size() * sizeof(renderer::VfxParticleInstance);
-  std::memcpy(instanceBuffer_->mappedData(), cpu.instances.data(), uploadBytes);
+  std::size_t uploadBytes = 0U;
+  if (!cpu.instances.empty()) {
+    const std::size_t instBytes = cpu.instances.size() * sizeof(renderer::VfxParticleInstance);
+    std::memcpy(instanceBuffer_->mappedData(), cpu.instances.data(), instBytes);
+    uploadBytes += instBytes;
+  }
+  if (hasRibbons) {
+    const std::size_t vbBytes = cpu.ribbonVertices.size() * sizeof(renderer::VfxRibbonVertex);
+    const std::size_t ibBytes = cpu.ribbonIndices.size() * sizeof(std::uint32_t);
+    std::memcpy(ribbonVertexBuffer_->mappedData(), cpu.ribbonVertices.data(), vbBytes);
+    std::memcpy(ribbonIndexBuffer_->mappedData(), cpu.ribbonIndices.data(), ibBytes);
+    uploadBytes += vbBytes + ibBytes;
+  }
   lastUploadedBytes_ = static_cast<std::uint32_t>(uploadBytes);
 
-  scratchBlendRefs_.clear();
-  scratchBlendRefs_.reserve(cpu.blendEntries.size());
-  for (const auto& b : cpu.blendEntries) {
-    const rhi::SampledTexture* tex = nullptr;
-    const rhi::Sampler* samp = nullptr;
-    resolveTexture(b.textureHandle, tex, samp);
-    scratchBlendRefs_.push_back(renderer::VfxBlendParticleRef{
-        .sortDistanceSq = b.sortDistanceSq,
-        .instanceIndex = b.instanceIndex,
-        .renderMode = b.renderMode,
-        .proceduralShape = b.proceduralShape,
-        .pipeline = blendPipelines_[blendPipeSlot[b.textureHandle]].get(),
-        .texture = tex,
-        .sampler = samp,
-    });
-  }
-
-  scratchAdditiveBatches_.clear();
-  scratchAdditiveBatches_.reserve(cpu.additiveBatches.size());
-  for (const auto& a : cpu.additiveBatches) {
-    const rhi::SampledTexture* tex = nullptr;
-    const rhi::Sampler* samp = nullptr;
-    resolveTexture(a.textureHandle, tex, samp);
-    scratchAdditiveBatches_.push_back(renderer::VfxAdditiveBatch{
-        .firstInstance = a.firstInstance,
-        .instanceCount = a.instanceCount,
-        .renderMode = a.renderMode,
-        .proceduralShape = a.proceduralShape,
-        .pipeline = additivePipelines_[addPipeSlot[a.textureHandle]].get(),
-        .texture = tex,
-        .sampler = samp,
-    });
-  }
-
-  lastBlendRuns_ = static_cast<std::uint32_t>(scratchBlendRefs_.empty() ? 0U : 1U);
-  for (std::size_t i = 1U; i < scratchBlendRefs_.size(); ++i) {
-    const auto& prev = scratchBlendRefs_[i - 1U];
-    const auto& cur = scratchBlendRefs_[i];
-    if (prev.pipeline != cur.pipeline || prev.texture != cur.texture || prev.sampler != cur.sampler ||
-        prev.renderMode != cur.renderMode || prev.proceduralShape != cur.proceduralShape) {
-      ++lastBlendRuns_;
+  auto fillBlendRefs = [&](const std::vector<PreparedVfxBlendEntry>& src,
+                           std::vector<renderer::VfxBlendParticleRef>& dst,
+                           std::unordered_map<std::uint32_t, std::size_t>& slotMap,
+                           std::vector<std::unique_ptr<rhi::Pipeline>>& pipes) {
+    dst.clear();
+    dst.reserve(src.size());
+    for (const auto& b : src) {
+      const rhi::SampledTexture* tex = nullptr;
+      const rhi::Sampler* samp = nullptr;
+      resolveTexture(b.textureHandle, tex, samp);
+      dst.push_back(renderer::VfxBlendParticleRef{
+          .sortDistanceSq = b.sortDistanceSq,
+          .instanceIndex = b.instanceIndex,
+          .renderMode = b.renderMode,
+          .proceduralShape = b.proceduralShape,
+          .pipeline = pipes[slotMap[b.textureHandle]].get(),
+          .texture = tex,
+          .sampler = samp,
+      });
     }
+  };
+  auto fillAddBatches = [&](const std::vector<PreparedVfxAdditivePlan>& src,
+                            std::vector<renderer::VfxAdditiveBatch>& dst,
+                            std::unordered_map<std::uint32_t, std::size_t>& slotMap,
+                            std::vector<std::unique_ptr<rhi::Pipeline>>& pipes) {
+    dst.clear();
+    dst.reserve(src.size());
+    for (const auto& a : src) {
+      const rhi::SampledTexture* tex = nullptr;
+      const rhi::Sampler* samp = nullptr;
+      resolveTexture(a.textureHandle, tex, samp);
+      dst.push_back(renderer::VfxAdditiveBatch{
+          .firstInstance = a.firstInstance,
+          .instanceCount = a.instanceCount,
+          .renderMode = a.renderMode,
+          .proceduralShape = a.proceduralShape,
+          .pipeline = pipes[slotMap[a.textureHandle]].get(),
+          .texture = tex,
+          .sampler = samp,
+      });
+    }
+  };
+  auto fillRibbons = [&](const std::vector<PreparedVfxRibbonPlan>& src, std::vector<renderer::VfxRibbonBatch>& dst,
+                         std::unordered_map<std::uint32_t, std::size_t>& slotMap,
+                         std::vector<std::unique_ptr<rhi::Pipeline>>& pipes) {
+    dst.clear();
+    dst.reserve(src.size());
+    for (const auto& r : src) {
+      const rhi::SampledTexture* tex = nullptr;
+      const rhi::Sampler* samp = nullptr;
+      resolveTexture(r.textureHandle, tex, samp);
+      dst.push_back(renderer::VfxRibbonBatch{
+          .sortDistanceSq = r.sortDistanceSq,
+          .firstIndex = r.firstIndex,
+          .indexCount = r.indexCount,
+          .premultipliedAlpha = r.premultipliedAlpha,
+          .pipeline = pipes[slotMap[r.textureHandle]].get(),
+          .texture = tex,
+          .sampler = samp,
+      });
+    }
+  };
+
+  fillBlendRefs(cpu.blendEntries, scratchBlendRefs_, blendPipeSlot, blendPipelines_);
+  fillAddBatches(cpu.additiveBatches, scratchAdditiveBatches_, addPipeSlot, additivePipelines_);
+  if (needsSoftPass) {
+    fillBlendRefs(cpu.softBlendEntries, scratchSoftBlendRefs_, softBlendPipeSlot, softBlendPipelines_);
+    fillAddBatches(cpu.softAdditiveBatches, scratchSoftAdditiveBatches_, softAddPipeSlot, softAdditivePipelines_);
+  } else {
+    scratchSoftBlendRefs_.clear();
+    scratchSoftAdditiveBatches_.clear();
   }
-  lastAdditiveBatches_ = static_cast<std::uint32_t>(scratchAdditiveBatches_.size());
+  if (hasRibbons) {
+    fillRibbons(cpu.blendRibbonBatches, scratchBlendRibbonBatches_, ribBlendSlot, ribbonBlendPipelines_);
+    fillRibbons(cpu.additiveRibbonBatches, scratchAdditiveRibbonBatches_, ribAddSlot, ribbonAdditivePipelines_);
+    fillRibbons(cpu.softBlendRibbonBatches, scratchSoftBlendRibbonBatches_, ribSoftBlendSlot,
+                ribbonSoftBlendPipelines_);
+    fillRibbons(cpu.softAdditiveRibbonBatches, scratchSoftAdditiveRibbonBatches_, ribSoftAddSlot,
+                ribbonSoftAdditivePipelines_);
+  } else {
+    scratchBlendRibbonBatches_.clear();
+    scratchAdditiveRibbonBatches_.clear();
+    scratchSoftBlendRibbonBatches_.clear();
+    scratchSoftAdditiveRibbonBatches_.clear();
+  }
+
+  auto countBlendRuns = [](const std::vector<renderer::VfxBlendParticleRef>& refs) -> std::uint32_t {
+    if (refs.empty()) return 0U;
+    std::uint32_t runs = 1U;
+    for (std::size_t i = 1U; i < refs.size(); ++i) {
+      const auto& prev = refs[i - 1U];
+      const auto& cur = refs[i];
+      if (prev.pipeline != cur.pipeline || prev.texture != cur.texture || prev.sampler != cur.sampler ||
+          prev.renderMode != cur.renderMode || prev.proceduralShape != cur.proceduralShape) {
+        ++runs;
+      }
+    }
+    return runs;
+  };
+  lastBlendRuns_ = countBlendRuns(scratchBlendRefs_) + countBlendRuns(scratchSoftBlendRefs_);
+  lastAdditiveBatches_ = static_cast<std::uint32_t>(scratchAdditiveBatches_.size() + scratchSoftAdditiveBatches_.size());
+  lastRibbonBatches_ = static_cast<std::uint32_t>(scratchBlendRibbonBatches_.size() +
+                                                  scratchAdditiveRibbonBatches_.size() +
+                                                  scratchSoftBlendRibbonBatches_.size() +
+                                                  scratchSoftAdditiveRibbonBatches_.size());
 
   return renderer::VfxRenderInput{
       .blendPipeline = *blendPipelines_[0],
@@ -661,6 +1200,19 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
       .instanceBuffer = *instanceBuffer_,
       .blendParticles = scratchBlendRefs_,
       .additiveBatches = scratchAdditiveBatches_,
+      .ribbonVertexBuffer = hasRibbons ? ribbonVertexBuffer_.get() : nullptr,
+      .ribbonIndexBuffer = hasRibbons ? ribbonIndexBuffer_.get() : nullptr,
+      .blendRibbonBatches = scratchBlendRibbonBatches_,
+      .additiveRibbonBatches = scratchAdditiveRibbonBatches_,
+      .softHdrTarget = needsSoftPass ? softHdrTarget_.get() : nullptr,
+      .softCopyPipeline = needsSoftPass ? softCopyPipeline_.get() : nullptr,
+      .depthSampler = needsSoftPass ? nearestSampler_.get() : nullptr,
+      .softBlendPipeline = needsSoftPass ? softBlendPipelines_[0].get() : nullptr,
+      .softAdditivePipeline = needsSoftPass ? softAdditivePipelines_[0].get() : nullptr,
+      .softBlendParticles = scratchSoftBlendRefs_,
+      .softAdditiveBatches = scratchSoftAdditiveBatches_,
+      .softBlendRibbonBatches = scratchSoftBlendRibbonBatches_,
+      .softAdditiveRibbonBatches = scratchSoftAdditiveRibbonBatches_,
   };
 }
 
@@ -670,6 +1222,17 @@ void VfxHost::releaseGpuResources(rhi::Device* device) noexcept {
   }
   blendPipelines_.clear();
   additivePipelines_.clear();
+  softBlendPipelines_.clear();
+  softAdditivePipelines_.clear();
+  ribbonBlendPipelines_.clear();
+  ribbonAdditivePipelines_.clear();
+  ribbonSoftBlendPipelines_.clear();
+  ribbonSoftAdditivePipelines_.clear();
+  softCopyPipeline_.reset();
+  softHdrTarget_.reset();
+  softTargetExtent_ = {0U, 0U};
+  ribbonIndexBuffer_.reset();
+  ribbonVertexBuffer_.reset();
   instanceBuffer_.reset();
   quadIndexBuffer_.reset();
   quadVertexBuffer_.reset();
@@ -682,7 +1245,17 @@ void VfxHost::releaseGpuResources(rhi::Device* device) noexcept {
   }
   vertexSpirv_.clear();
   fragmentSpirv_.clear();
+  softVertexSpirv_.clear();
+  softFragmentSpirv_.clear();
+  ribbonVertexSpirv_.clear();
+  ribbonFragmentSpirv_.clear();
+  ribbonSoftVertexSpirv_.clear();
+  ribbonSoftFragmentSpirv_.clear();
+  copyVertexSpirv_.clear();
+  copyFragmentSpirv_.clear();
   initFailed_ = false;
+  softInitFailed_ = false;
+  ribbonInitFailed_ = false;
 }
 
 }  // namespace atlantis::runtime

@@ -1637,32 +1637,33 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     // Spec 0278 R2: two-pointer back-to-front merge interleaving scene Blend meshes and Blend VFX particles.
     const std::size_t vfxBlendCount = vfxParticles != nullptr ? vfxParticles->blendParticles.size() : 0U;
     std::size_t vfxBlendIdx = 0U;
-    while (cursor < blendEnd || vfxBlendIdx < vfxBlendCount) {
-      if (cursor >= blendEnd) {
-        drawStats.mainPassDrawCalls +=
-            recordVfxBlendRange(cmd, cameraUniformBuffer, *vfxParticles, vfxBlendIdx, vfxBlendCount);
-        vfxBlendIdx = vfxBlendCount;
-      } else if (vfxBlendIdx >= vfxBlendCount) {
-        emitSceneRun(cursor, blendEnd);
-      } else {
-        const float curMeshDistSq = meshDistSq(drawOrder[cursor]);
-        const float nextVfxDistSq = vfxParticles->blendParticles[vfxBlendIdx].sortDistanceSq;
-        if (nextVfxDistSq > curMeshDistSq) {
-          std::size_t vfxRunEnd = vfxBlendIdx + 1U;
-          while (vfxRunEnd < vfxBlendCount &&
-                 vfxParticles->blendParticles[vfxRunEnd].sortDistanceSq > curMeshDistSq) {
-            ++vfxRunEnd;
-          }
-          drawStats.mainPassDrawCalls +=
-              recordVfxBlendRange(cmd, cameraUniformBuffer, *vfxParticles, vfxBlendIdx, vfxRunEnd);
-          vfxBlendIdx = vfxRunEnd;
-        } else {
-          std::size_t meshRunLimit = cursor + 1U;
-          while (meshRunLimit < blendEnd && meshDistSq(drawOrder[meshRunLimit]) >= nextVfxDistSq) {
-            ++meshRunLimit;
-          }
-          emitSceneRun(cursor, meshRunLimit);
+    const std::size_t vfxRibbonCount = vfxParticles != nullptr ? vfxParticles->blendRibbonBatches.size() : 0U;
+    std::size_t vfxRibbonIdx = 0U;
+    while (cursor < blendEnd || vfxBlendIdx < vfxBlendCount || vfxRibbonIdx < vfxRibbonCount) {
+      const float meshD = cursor < blendEnd ? meshDistSq(drawOrder[cursor]) : -1.0f;
+      const float sprD = vfxBlendIdx < vfxBlendCount ? vfxParticles->blendParticles[vfxBlendIdx].sortDistanceSq : -1.0f;
+      const float ribD = vfxRibbonIdx < vfxRibbonCount ? vfxParticles->blendRibbonBatches[vfxRibbonIdx].sortDistanceSq : -1.0f;
+      if (vfxBlendIdx < vfxBlendCount && sprD >= meshD && sprD >= ribD) {
+        const float barrier = std::max(meshD, ribD);
+        std::size_t vfxRunEnd = vfxBlendIdx + 1U;
+        while (vfxRunEnd < vfxBlendCount &&
+               vfxParticles->blendParticles[vfxRunEnd].sortDistanceSq >= barrier) {
+          ++vfxRunEnd;
         }
+        drawStats.mainPassDrawCalls +=
+            recordVfxBlendRange(cmd, cameraUniformBuffer, *vfxParticles, vfxBlendIdx, vfxRunEnd);
+        vfxBlendIdx = vfxRunEnd;
+      } else if (vfxRibbonIdx < vfxRibbonCount && ribD >= meshD) {
+        drawStats.mainPassDrawCalls += recordVfxRibbonRange(
+            cmd, cameraUniformBuffer, *vfxParticles, vfxParticles->blendRibbonBatches, vfxRibbonIdx, vfxRibbonIdx + 1U);
+        ++vfxRibbonIdx;
+      } else {
+        const float barrier = std::max(sprD, ribD);
+        std::size_t meshRunLimit = cursor + 1U;
+        while (meshRunLimit < blendEnd && meshDistSq(drawOrder[meshRunLimit]) > barrier) {
+          ++meshRunLimit;
+        }
+        emitSceneRun(cursor, meshRunLimit);
       }
     }
 
@@ -1828,7 +1829,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true, true>(cmd); });
   } else if (opaqueOnly || temporal || depthOfField || projectedDecals || waterSurfaces) {
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true>(cmd); });
-  } else if (vfxParticles != nullptr) {
+  } else if (vfxParticles != nullptr && vfxParticles->hasBlendPassVfx()) {
     builder.setExecute(drawPass, [recordScene, drawBlends](rhi::CommandList& cmd) {
       recordScene.template operator()<true>(cmd);
       drawBlends(cmd);
@@ -2516,7 +2517,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
 
   const bool hasTransparentDraw =
       std::ranges::any_of(drawOrder, [&](auto index) { return isBlended(drawItems[index]); }) ||
-      vfxParticles != nullptr;
+      (vfxParticles != nullptr && vfxParticles->hasBlendPassVfx());
   const bool waterBlendContinuation =
       !opaqueProbe && waterSurfaces != nullptr && hasTransparentDraw &&
       waterSurfaces->blendContinuation != nullptr && waterSurfaces->blendCopyPipeline != nullptr &&
@@ -2572,6 +2573,41 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     ++bloomResourceBase;
     postResource = composed;
     postColor = blendTarget;
+  }
+
+  // Spec 0285 R3 / ADR 0322 D3: optional post-transparent Depth Soft Particles & Soft Ribbons pass.
+  // Omitted completely (0 B, 0 passes) unless vfxParticles->hasSoftVfx() is true.
+  const bool runSoftVfx = vfxParticles != nullptr && vfxParticles->hasSoftVfx();
+  const auto vfxSoftResource = bloomResourceBase;
+  if (runSoftVfx) {
+    ATLANTIS_CHECK_MSG(depthTarget.isSampleable(), "vfx_soft_particles requires a sampleable main depthTarget");
+    ATLANTIS_CHECK_MSG(vfxParticles->softHdrTarget != nullptr && vfxParticles->softCopyPipeline != nullptr &&
+                       vfxParticles->depthSampler != nullptr,
+                       "vfx_soft_particles requires softHdrTarget, softCopyPipeline, and depthSampler");
+    const auto softHdr = builder.declareResource("vfx_soft_hdr");
+    const auto softPass = builder.declarePass("vfx_soft_particles");
+    builder.reads(softPass, postResource, rhi::ResourceState::ShaderRead);
+    builder.reads(softPass, depthResource, rhi::ResourceState::ShaderRead);
+    builder.writes(softPass, softHdr, rhi::ResourceState::ColorAttachmentOutput);
+    builder.setExecute(softPass, [&, vfxParticles, input = postColor](rhi::CommandList& cmd) {
+      {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+        ATL_PROFILE_GPU_SCOPE(cmd, "VFX soft HDR copy");
+#endif
+        cmd.bindPipeline(*vfxParticles->softCopyPipeline);
+        cmd.bindTexture(0, *input, *vfxParticles->depthSampler);
+        cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+        cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+        cmd.drawIndexed(3);
+      }
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "VFX soft particles & ribbons");
+#endif
+      drawStats.mainPassDrawCalls += recordVfxSoftPass(cmd, cameraUniformBuffer, depthTarget, *vfxParticles);
+    });
+    ++bloomResourceBase;
+    postResource = softHdr;
+    postColor = vfxParticles->softHdrTarget;
   }
 
   // Plan 0044 Milestone 2 (ADR-0092): bloom's twelve-pass chain --
@@ -2998,6 +3034,11 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   if (blendTarget)
     bindings.push_back({.resource = compileResult.value().resourceAt(blendResource),
                         .hdrColorTarget = blendTarget, .finalState = std::nullopt});
+  if (runSoftVfx) {
+    bindings.push_back({.resource = compileResult.value().resourceAt(vfxSoftResource),
+                        .hdrColorTarget = vfxParticles->softHdrTarget,
+                        .finalState = std::nullopt});
+  }
   // Plan 0044 M2: bloom resource bindings (each is an HdrColorTarget; no
   // clear -- bloom passes write over every pixel of their small targets).
   // Plan 0044 M2: bloom resource bindings by declaration index -- the four

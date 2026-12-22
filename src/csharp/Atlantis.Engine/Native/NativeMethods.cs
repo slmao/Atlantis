@@ -341,6 +341,10 @@ internal static unsafe partial class NativeMethods
                                                                       out uint outProgramHandle);
 
     [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_vfx_register_program_asset(nint runtime, in NativeGuid vfxAssetGuid,
+                                                                       out uint outProgramHandle);
+
+    [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_vfx_release_program(nint runtime, uint programHandle);
 
     [LibraryImport(LibraryName)]

@@ -292,3 +292,103 @@ TEST_CASE("Spec 0278 R3 / Plan R07: Pool cap rejection, Drain vs Kill, scene gen
     CHECK(host.snapshot().particles[0].rgb[0] == Catch::Approx(redBefore * 2.0f).margin(1e-3f));
   }
 }
+
+TEST_CASE("Spec 0285 R2-R4: Flipbook blend math, Ribbon teleport break & Drain, camera-parallel fallback, and soft degradation",
+          "[runtime][vfx]") {
+  // 1. Flipbook frame blending computes exact nextUvOffset & fractional blendFactor.
+  {
+    VfxProgram p{};
+    p.id = "fx.flip_test";
+    p.tickHz = 60U;
+    VfxEmitterProgram e{};
+    e.id = "cell";
+    e.stableHash = computeVfxStableHash(e.id);
+    e.burstCount = 1U;
+    e.capacity = 4U;
+    e.lifeTicksMin = 60U;
+    e.lifeTicksMax = 60U;
+    e.flipbookCols = 2U;
+    e.flipbookRows = 2U;
+    e.flipbookFps = 10.0f;  // 6 ticks per frame -> at age 3 ticks -> exact frame 0.5!
+    e.flipbookBlend = true;
+    e.softFadeMeters = 0.75f;
+    e.colorOverLifeLut = makeIdentityVfxColorLut();
+    p.emitters = {e};
+
+    VfxHost host;
+    const auto prog = host.registerProgram(p);
+    REQUIRE(prog.has_value());
+    const auto inst = host.playOneShot(*prog, {});
+    REQUIRE(inst.has_value());
+    host.stepExactTicks(4U);  // tick 0, 1, 2, 3 -> ageTicks == 3
+    REQUIRE(host.snapshot().particles.size() == 1U);
+    const auto& sp = host.snapshot().particles[0];
+    CHECK(sp.uvRect[0] == Catch::Approx(0.0f));
+    CHECK(sp.uvRect[1] == Catch::Approx(0.0f));
+    CHECK(sp.nextUvOffset[0] == Catch::Approx(0.5f));
+    CHECK(sp.nextUvOffset[1] == Catch::Approx(0.0f));
+    CHECK(sp.flipbookBlendFactor == Catch::Approx(0.5f));
+    CHECK(sp.softFadeMeters == Catch::Approx(0.75f));
+    CHECK(host.hasSoftVfx());
+
+    // Sampleable depth routes to softBlendEntries; non-sampleable depth degrades cleanly to hard blendEntries.
+    const auto softView = host.buildPreparedViewCpu({0.0f, 0.0f, 5.0f}, std::nullopt, true);
+    CHECK(softView.softBlendEntries.size() == 1U);
+    CHECK(softView.blendEntries.empty());
+    CHECK_FALSE(softView.softParticlesDegraded);
+
+    const auto degradedView = host.buildPreparedViewCpu({0.0f, 0.0f, 5.0f}, std::nullopt, false);
+    CHECK(degradedView.softBlendEntries.empty());
+    CHECK(degradedView.blendEntries.size() == 1U);
+    CHECK(degradedView.softParticlesDegraded);
+  }
+
+  // 2. CPU Ribbon / Trail: ring-buffer sampling, teleport break, camera-parallel fallback, Drain & Kill.
+  {
+    VfxHost host;
+    const auto prog = host.registerProgram(makeRibbonTrailProgram());
+    REQUIRE(prog.has_value());
+    const auto inst = host.playLooping(*prog, {.position = {0.0f, 0.0f, 0.0f}});
+    REQUIRE(inst.has_value());
+
+    // Move smoothly along +Z for 5 ticks -> builds 1 contiguous strip (also aligned with camera on +Z!).
+    for (int i = 0; i < 5; ++i) {
+      REQUIRE(host.setTransform(*inst, {.position = {0.0f, 0.0f, static_cast<float>(i) * 0.4f}}));
+      host.stepExactTicks(1U);
+    }
+    REQUIRE(host.snapshot().ribbons.size() == 1U);
+    CHECK(host.snapshot().ribbons[0].points.size() == 5U);
+    CHECK(host.snapshot().ribbons[0].points.back().arcLengthU == Catch::Approx(1.6f).margin(1e-3f));
+
+    // Camera looking straight down the ribbon axis (camera-parallel edge case) must produce finite non-degenerate vertices!
+    const auto parallelView = host.buildPreparedViewCpu({0.0f, 0.0f, 10.0f}, std::nullopt, true);
+    CHECK(parallelView.visibleRibbonStrips == 1U);
+    CHECK(parallelView.ribbonVertices.size() == 10U);
+    CHECK(parallelView.ribbonIndices.size() == 24U);
+    for (const auto& v : parallelView.ribbonVertices) {
+      CHECK(std::isfinite(v.positionSoftFade[0]));
+      CHECK(std::isfinite(v.positionSoftFade[1]));
+      CHECK(std::isfinite(v.positionSoftFade[2]));
+    }
+    const float widthAt0 = std::hypot(
+        parallelView.ribbonVertices[1].positionSoftFade[0] - parallelView.ribbonVertices[0].positionSoftFade[0],
+        parallelView.ribbonVertices[1].positionSoftFade[1] - parallelView.ribbonVertices[0].positionSoftFade[1]);
+    CHECK(widthAt0 > 0.05f);
+
+    // Teleport > ribbonTeleportDist (3.5 m) must split into 2 disconnected strips, never stretching a line!
+    REQUIRE(host.setTransform(*inst, {.position = {10.0f, 0.0f, 0.0f}}));
+    host.stepExactTicks(1U);
+    REQUIRE(host.setTransform(*inst, {.position = {10.5f, 0.0f, 0.0f}}));
+    host.stepExactTicks(1U);
+    REQUIRE(host.snapshot().ribbons.size() == 2U);
+    CHECK(host.snapshot().ribbons[0].segmentId != host.snapshot().ribbons[1].segmentId);
+    CHECK(host.snapshot().ribbons[1].points[0].arcLengthU == Catch::Approx(0.0f));
+
+    // Drain lets tail expire and recycles handle cleanly.
+    REQUIRE(host.stop(*inst, VfxStopMode::Drain));
+    host.stepExactTicks(40U);
+    CHECK(host.snapshot().ribbons.empty());
+    CHECK(host.snapshot().activeInstances == 0U);
+    CHECK_FALSE(host.stop(*inst, VfxStopMode::Kill));
+  }
+}

@@ -1163,6 +1163,25 @@ set(ATLANTIS_pbr_materials_showcase_scene_METADATA_PATH "${ATLANTIS_pbr_material
 set(ATLANTIS_pbr_materials_showcase_scene_GUID "${ATLANTIS_pbr_materials_showcase_scene_GUID}" PARENT_SCOPE)
 set(ATLANTIS_pbr_materials_showcase_scene_TARGET "${ATLANTIS_pbr_materials_showcase_scene_TARGET}" PARENT_SCOPE)
 
+# Spec 0285 R1 / ADR 0322 D1: committed reference VFX assets cooked via atlantis_add_vfx_asset().
+atlantis_add_vfx_asset(
+  NAME vfx_impact_metal
+  SOURCE vfx/impact_metal.vfx.json
+)
+set(ATLANTIS_vfx_impact_metal_ARTIFACT_PATH "${ATLANTIS_vfx_impact_metal_ARTIFACT_PATH}" PARENT_SCOPE)
+set(ATLANTIS_vfx_impact_metal_METADATA_PATH "${ATLANTIS_vfx_impact_metal_METADATA_PATH}" PARENT_SCOPE)
+set(ATLANTIS_vfx_impact_metal_GUID "${ATLANTIS_vfx_impact_metal_GUID}" PARENT_SCOPE)
+set(ATLANTIS_vfx_impact_metal_TARGET "${ATLANTIS_vfx_impact_metal_TARGET}" PARENT_SCOPE)
+
+atlantis_add_vfx_asset(
+  NAME vfx_ribbon_trail
+  SOURCE vfx/ribbon_trail.vfx.json
+)
+set(ATLANTIS_vfx_ribbon_trail_ARTIFACT_PATH "${ATLANTIS_vfx_ribbon_trail_ARTIFACT_PATH}" PARENT_SCOPE)
+set(ATLANTIS_vfx_ribbon_trail_METADATA_PATH "${ATLANTIS_vfx_ribbon_trail_METADATA_PATH}" PARENT_SCOPE)
+set(ATLANTIS_vfx_ribbon_trail_GUID "${ATLANTIS_vfx_ribbon_trail_GUID}" PARENT_SCOPE)
+set(ATLANTIS_vfx_ribbon_trail_TARGET "${ATLANTIS_vfx_ribbon_trail_TARGET}" PARENT_SCOPE)
+
 # Plan 0046 Milestone 3 (Spec 0046 Q1/Q7, ADR-0094, Plan 0046 P9): the
 # Bistro street-at-night scene, assembled in one build step from the
 # fetched, SHA-256-pinned content (tools/content/fetch_bistro.ps1) plus the

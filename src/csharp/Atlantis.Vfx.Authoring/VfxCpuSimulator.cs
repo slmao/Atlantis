@@ -148,6 +148,41 @@ public static class VfxCpuSimulator
                 if (write < st.Particles.Count)
                     st.Particles.RemoveRange(write, st.Particles.Count - write);
 
+                if (em.RenderMode == VfxRenderKind.Ribbon)
+                {
+                    if (em.Enabled && t >= em.StartTick)
+                    {
+                        float angle = t * dt * 4.2f;
+                        var anchor = new Vector3(
+                            em.LocalOffset[0] + MathF.Cos(angle) * 1.4f,
+                            em.LocalOffset[1] + 0.8f + MathF.Sin(angle * 2.0f) * 0.35f,
+                            em.LocalOffset[2] + MathF.Sin(angle) * 1.4f);
+                        bool addPoint = st.Particles.Count == 0 ||
+                                        Vector3.Distance(anchor, st.Particles[^1].Position) >= em.RibbonMinSegmentDist;
+                        if (addPoint)
+                        {
+                            st.Particles.Add(new LiveParticle
+                            {
+                                Position = anchor,
+                                Velocity = Vector3.Zero,
+                                BirthTick = t,
+                                LifeTicks = Math.Max(1u, em.LifeTicksMin),
+                                BirthSeq = st.NextBirthSeq++,
+                                BaseSize = em.RibbonWidth,
+                                BaseColor = new Vector4(em.BaseColorRgba[0], em.BaseColorRgba[1], em.BaseColorRgba[2], em.BaseColorRgba[3]),
+                            });
+                            if (st.Particles.Count > em.RibbonMaxPoints)
+                            {
+                                st.Particles.RemoveRange(0, st.Particles.Count - (int)em.RibbonMaxPoints);
+                            }
+                        }
+                    }
+                    int rCount = st.Particles.Count;
+                    liveThisTick += rCount;
+                    cumulativeByEmitter[em.Id] += rCount;
+                    continue;
+                }
+
                 // 2. Advance surviving old particles by 1 fixed tick.
                 float dragFactor = em.Drag > 0.0f ? MathF.Exp(-em.Drag * dt) : 1.0f;
                 var accel = new Vector3(em.Gravity[0], em.Gravity[1] + em.Buoyancy, em.Gravity[2]);

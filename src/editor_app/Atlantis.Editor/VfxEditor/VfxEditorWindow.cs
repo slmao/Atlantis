@@ -82,7 +82,7 @@ public sealed class VfxEditorWindow : Window
     public VfxEditorWindow(VfxEditorWorkspaceModel model)
     {
         _model = model;
-        Title = "Atlantis · VFX Co-Editing Studio (Spec 0278)";
+        Title = "Atlantis · VFX Co-Editing Studio (Spec 0284/0285)";
         Width = 1360;
         Height = 840;
         MinWidth = 980;
@@ -121,7 +121,7 @@ public sealed class VfxEditorWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 8, 0),
         });
-        _templateCombo.ItemsSource = new[] { "impact_metal", "muzzle_flash", "smoke_column", "fire_loop", "blank" };
+        _templateCombo.ItemsSource = new[] { "impact_metal", "muzzle_flash", "smoke_column", "fire_loop", "ribbon_trail", "blank" };
         _templateCombo.SelectedIndex = 0;
         _templateCombo.Width = 150;
         topBar.Children.Add(_templateCombo);
@@ -554,7 +554,9 @@ public sealed class VfxEditorWindow : Window
             VfxEmitterModel? sel = doc.FindEmitter(_model.SelectedEmitterId) ?? doc.Emitters.FirstOrDefault();
             if (sel is not null)
             {
-                _renderModeLabel.Text = $"{sel.BlendMode} · {sel.RenderMode}";
+                _renderModeLabel.Text = $"{sel.BlendMode} · {sel.RenderMode}" +
+                                        (sel.SoftFadeMeters > 1e-4f ? $" · Soft {sel.SoftFadeMeters:0.00}m" : "") +
+                                        (sel.FlipbookBlend ? " · FlipBlend" : "");
                 _scopeLabel.Text = sel.AiLocked ? "AI Locked" : "AI Editable";
                 _scopeLabel.Foreground = sel.AiLocked ? BrushFromHex("#a1acbc") : BrushFromHex("#80e6d2");
                 _countSlider.Maximum = Math.Max(96, sel.Capacity);

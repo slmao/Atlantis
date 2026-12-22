@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using Atlantis.Gameplay;
 
 namespace Atlantis.Engine;
 
@@ -52,6 +53,7 @@ public readonly record struct VfxStats(
 public interface IVfxView
 {
     VfxProgramHandle RegisterProgramAvfx(ReadOnlySpan<byte> avfxBytes);
+    VfxProgramHandle RegisterProgramAsset(AssetGuid vfxAssetGuid) => VfxProgramHandle.Invalid;
     bool ReleaseProgram(VfxProgramHandle handle);
     VfxTextureHandle UploadTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter = false);
     bool ReleaseTexture(VfxTextureHandle handle);
@@ -74,6 +76,7 @@ public sealed class EmptyVfxView : IVfxView
     private EmptyVfxView() { }
 
     public VfxProgramHandle RegisterProgramAvfx(ReadOnlySpan<byte> avfxBytes) => VfxProgramHandle.Invalid;
+    public VfxProgramHandle RegisterProgramAsset(AssetGuid vfxAssetGuid) => VfxProgramHandle.Invalid;
     public bool ReleaseProgram(VfxProgramHandle handle) => false;
     public VfxTextureHandle UploadTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter = false) => VfxTextureHandle.White;
     public bool ReleaseTexture(VfxTextureHandle handle) => false;
@@ -121,6 +124,15 @@ public sealed class HeadlessVfxView : IVfxView
         {
             throw new ArgumentException("Invalid .avfx binary header.", nameof(avfxBytes));
         }
+        uint id = _nextProgramId++;
+        _programs.Add(id);
+        return new VfxProgramHandle(id);
+    }
+
+    public VfxProgramHandle RegisterProgramAsset(AssetGuid vfxAssetGuid)
+    {
+        if (vfxAssetGuid.Value == Guid.Empty)
+            throw new ArgumentException("VFX asset GUID cannot be nil.", nameof(vfxAssetGuid));
         uint id = _nextProgramId++;
         _programs.Add(id);
         return new VfxProgramHandle(id);

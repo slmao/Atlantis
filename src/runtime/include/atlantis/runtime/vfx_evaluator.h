@@ -13,10 +13,10 @@
 
 namespace atlantis::runtime {
 
-// Stop policy for an active VFX instance (Spec 0278 R3 / ADR 0315 D2).
+// Stop policy for an active VFX instance (Spec 0284 R3 / ADR 0321 D2).
 enum class VfxStopMode : std::uint8_t {
-  Drain = 0,  // Stop new emissions; let existing particles live out their remaining lifetime.
-  Kill = 1,   // Immediately remove all particles and recycle the instance slot.
+  Drain = 0,  // Stop new emissions; let existing particles/ribbons live out their remaining lifetime.
+  Kill = 1,   // Immediately remove all particles/ribbons and recycle the instance slot.
 };
 
 enum class VfxInstanceState : std::uint8_t {
@@ -43,6 +43,9 @@ struct VfxSnapshotParticle {
   std::array<float, 3> rgb{1.0f, 1.0f, 1.0f};  // linear HDR RGB * intensity
   float alpha = 1.0f;                          // straight alpha [0, 1]
   std::array<float, 4> uvRect{0.0f, 0.0f, 1.0f, 1.0f};
+  std::array<float, 2> nextUvOffset{0.0f, 0.0f};
+  float flipbookBlendFactor = 0.0f;
+  float softFadeMeters = 0.0f;
   asset_system::VfxRenderMode renderMode = asset_system::VfxRenderMode::Billboard;
   asset_system::VfxBlendMode blendMode = asset_system::VfxBlendMode::PremultipliedAlpha;
   asset_system::VfxProceduralShape proceduralShape = asset_system::VfxProceduralShape::SoftRadialGlow;
@@ -52,18 +55,41 @@ struct VfxSnapshotParticle {
   std::uint32_t birthSeq = 0U;
 };
 
+// Read-only Ribbon / Trail point produced once per fixed tick (Spec 0285 R4 / ADR 0322 D4).
+struct VfxSnapshotRibbonPoint {
+  std::array<float, 3> position{0.0f, 0.0f, 0.0f};
+  float width = 0.25f;
+  float arcLengthU = 0.0f;
+  std::array<float, 3> rgb{1.0f, 1.0f, 1.0f};
+  float alpha = 1.0f;
+};
+
+// One contiguous ribbon strip (>= 2 points, broken cleanly on teleport).
+struct VfxSnapshotRibbon {
+  std::vector<VfxSnapshotRibbonPoint> points;
+  asset_system::VfxBlendMode blendMode = asset_system::VfxBlendMode::PremultipliedAlpha;
+  float softFadeMeters = 0.0f;
+  std::uint32_t textureSlotIndex = 0U;
+  std::uint32_t instanceOrderId = 0U;
+  std::uint32_t emitterIndex = 0U;
+  std::uint32_t segmentId = 0U;
+};
+
 // Read-only per-tick simulation snapshot shared across live viewports, secondary cameras, and captures.
 struct VfxSimulationSnapshot {
   std::uint64_t totalTicksStepped = 0U;
   std::uint32_t activeInstances = 0U;
   std::uint32_t activeEmitters = 0U;
   std::uint32_t liveParticles = 0U;
+  std::uint32_t liveRibbonPoints = 0U;
   std::uint32_t peakLiveParticles = 0U;
   std::uint64_t spawnRejected = 0U;
   std::uint64_t cumulativeParticleTicks = 0U;
+  bool hasSoftVfx = false;
   std::array<float, 3> worldBoundsMin{0.0f, 0.0f, 0.0f};
   std::array<float, 3> worldBoundsMax{0.0f, 0.0f, 0.0f};
   std::vector<VfxSnapshotParticle> particles;
+  std::vector<VfxSnapshotRibbon> ribbons;
 };
 
 // Deterministic 32-bit hash & uniform [0, 1) sampler matching C# Atlantis.Vfx.Authoring byte-for-byte.
@@ -71,7 +97,7 @@ struct VfxSimulationSnapshot {
 [[nodiscard]] float vfxRandom01(std::uint32_t instanceSeed, std::uint32_t emitterHash, std::uint32_t birthSeq,
                                 std::uint32_t moduleTag, std::uint32_t channel) noexcept;
 
-// Pure-CPU fixed-step 60 Hz VFX evaluator (Spec 0278 R3 / ADR 0315 D2).
+// Pure-CPU fixed-step 60 Hz VFX evaluator (Spec 0284 R3 / Spec 0285 R2-R4 / ADR 0321-0322).
 // Zero Vulkan/RHI dependency; frame-thread-only; not thread-safe.
 class VfxEvaluator {
  public:
@@ -140,11 +166,23 @@ class VfxEvaluator {
     std::array<float, 4> baseColor{1.0f, 1.0f, 1.0f, 1.0f};
   };
 
+  struct LiveRibbonPoint {
+    std::array<float, 3> position{};
+    float cumulativeArcLength = 0.0f;
+    std::uint32_t birthTick = 0U;
+    std::uint32_t lifeTicks = 1U;
+    std::uint32_t segmentId = 1U;
+  };
+
   struct EmitterRuntime {
     std::uint32_t nextBirthSeq = 0U;
     std::uint64_t rateAccumulatorFixed = 0U;  // fixed-point 1e6 sub-particles
     bool emissionFinished = false;
     std::vector<LiveParticle> particles;
+    std::vector<LiveRibbonPoint> ribbonPoints;
+    std::uint32_t nextRibbonSegmentId = 1U;
+    std::uint32_t lastRibbonSampleTick = 0U;
+    bool hasRibbonSample = false;
   };
 
   struct InstanceSlot {
@@ -180,7 +218,6 @@ class VfxEvaluator {
   std::uint32_t peakLiveParticles_ = 0U;
   std::uint64_t spawnRejected_ = 0U;
   std::uint64_t cumulativeParticleTicks_ = 0U;
-  // Exact nanosecond accumulator: 1 tick at 60 Hz = 1e9 / 60 ns -> track (ns * 60) mod 1e9 without float drift.
   std::uint64_t rationalAccumulator_ = 0U;
 
   std::array<InstanceSlot, kMaxInstances> slots_{};

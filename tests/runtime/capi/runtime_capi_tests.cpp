@@ -209,6 +209,7 @@ TEST_CASE("C11 header conformance and ABI validation errors", "[runtime_capi]") 
   AtlantisVfxCommand vfxCmd{};
   vfxCmd.struct_size = sizeof(AtlantisVfxCommand);
   CHECK(atlantis_rt_vfx_register_program_avfx(nullptr, nullptr, 0u, &vfxProg) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_vfx_register_program_asset(nullptr, nullptr, &vfxProg) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_vfx_release_program(nullptr, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_vfx_upload_texture_rgba8(nullptr, 4u, 4u, nullptr, 0u, ATLANTIS_UI_FILTER_LINEAR, &vfxTex) ==
         ATLANTIS_RESULT_INVALID_ARGUMENT);
@@ -1539,6 +1540,21 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
     CHECK(atlantis_rt_vfx_release_texture(rt, vfxTex) == ATLANTIS_RESULT_NOT_FOUND);
     REQUIRE(atlantis_rt_vfx_release_program(rt, vfxProg) == ATLANTIS_RESULT_OK);
     CHECK(atlantis_rt_vfx_release_program(rt, vfxProg) == ATLANTIS_RESULT_NOT_FOUND);
+
+    // Spec 0285 R1/R5: register cooked type=vfx catalog asset (assets:vfx/impact_metal.vfx.json) by GUID, step & render!
+    const auto impactGuid = atlantis::asset_system::parseAssetGuid("a1f20285-0001-4a2b-8c3d-100000000001").value();
+    AtlantisGuid capiImpactGuid{};
+    std::memcpy(capiImpactGuid.bytes, impactGuid.bytes.data(), 16u);
+    uint32_t catalogProg = 0u;
+    REQUIRE(atlantis_rt_vfx_register_program_asset(rt, &capiImpactGuid, &catalogProg) == ATLANTIS_RESULT_OK);
+    CHECK(catalogProg != 0u);
+    cmds[0].program_handle = catalogProg;
+    REQUIRE(atlantis_rt_vfx_submit_commands(rt, cmds, 2u, res) == ATLANTIS_RESULT_OK);
+    CHECK(res[0].result == ATLANTIS_RESULT_OK);
+    CHECK(res[0].instance_handle != 0u);
+    REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+    REQUIRE(atlantis_rt_vfx_submit_commands(rt, &clearCmd, 1u, nullptr) == ATLANTIS_RESULT_OK);
+    REQUIRE(atlantis_rt_vfx_release_program(rt, catalogProg) == ATLANTIS_RESULT_OK);
   }
 
   REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);

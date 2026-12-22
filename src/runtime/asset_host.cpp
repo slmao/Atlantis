@@ -199,6 +199,7 @@ struct AssetHost::State final : connection::AssetConnection {
         case as::CatalogAssetType::Material: type = ac::AssetType::Material; break;
         case as::CatalogAssetType::Scene: type = ac::AssetType::Scene; break;
         case as::CatalogAssetType::Environment: type = ac::AssetType::Environment; break;
+        case as::CatalogAssetType::Vfx: continue;  // Spec 0285 / ADR 0322 D1: atlantis.remote/1 unchanged.
         case as::CatalogAssetType::GltfImport: ATLANTIS_CHECK(false); break;
       }
       const bool isPrefab = prefabs::nameOf(r).has_value();

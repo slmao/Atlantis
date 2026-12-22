@@ -643,6 +643,13 @@ public sealed class VfxAuthoringSession
         "stretchFactor" => emitter.StretchFactor,
         "flipbookCols" => emitter.FlipbookCols,
         "flipbookRows" => emitter.FlipbookRows,
+        "flipbookBlend" => emitter.FlipbookBlend ? 1.0 : 0.0,
+        "softFadeMeters" => emitter.SoftFadeMeters,
+        "ribbonMaxPoints" => emitter.RibbonMaxPoints,
+        "ribbonMinSegmentDist" => emitter.RibbonMinSegmentDist,
+        "ribbonTeleportDist" => emitter.RibbonTeleportDist,
+        "ribbonUvTileLength" => emitter.RibbonUvTileLength,
+        "ribbonWidth" => emitter.RibbonWidth,
         _ => double.NaN,
     };
 
@@ -768,6 +775,27 @@ public sealed class VfxAuthoringSession
                 return true;
             case "flipbookRows":
                 emitter.FlipbookRows = (byte)Math.Round(value);
+                return true;
+            case "flipbookBlend":
+                emitter.FlipbookBlend = Math.Round(value) != 0.0;
+                return true;
+            case "softFadeMeters":
+                emitter.SoftFadeMeters = (float)value;
+                return true;
+            case "ribbonMaxPoints":
+                emitter.RibbonMaxPoints = (uint)Math.Round(value);
+                return true;
+            case "ribbonMinSegmentDist":
+                emitter.RibbonMinSegmentDist = (float)value;
+                return true;
+            case "ribbonTeleportDist":
+                emitter.RibbonTeleportDist = (float)value;
+                return true;
+            case "ribbonUvTileLength":
+                emitter.RibbonUvTileLength = (float)value;
+                return true;
+            case "ribbonWidth":
+                emitter.RibbonWidth = (float)value;
                 return true;
             default:
                 errorCode = "UnknownField";

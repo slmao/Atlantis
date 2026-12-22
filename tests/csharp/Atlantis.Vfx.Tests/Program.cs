@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using Atlantis.Engine;
+using Atlantis.Gameplay;
 using Atlantis.Vfx.Authoring;
 
 namespace Atlantis.Vfx.Tests;
@@ -126,7 +127,37 @@ internal static class Program
 
         var headless = new HeadlessVfxView();
         VfxProgramHandle ph = headless.RegisterProgramAvfx(comp.AvfxBytes!);
-        Check(ph.IsValid, "HeadlessVfxView accepts C#-compiled .avfx binary");
+        Check(ph.IsValid, "HeadlessVfxView accepts C#-compiled .avfx v2 binary");
+        Check(comp.AvfxBytes![4] == 2, "C# VfxBinaryCompiler emits .avfx schema version 2");
+
+        VfxProgramHandle catHandle = headless.RegisterProgramAsset(new AssetGuid(Guid.Parse("a1f20285-0001-4a2b-8c3d-100000000001")));
+        Check(catHandle.IsValid, "HeadlessVfxView registers catalog VFX AssetGuid");
+
+        // Spec 0285 F2: Ribbon trail template simulates, serializes, validates, and compiles cleanly.
+        VfxEffectDocument ribbonDoc = VfxEffectDocument.CreateFromTemplate("ribbon_trail");
+        Check(ribbonDoc.Emitters.Count == 1 && ribbonDoc.Emitters[0].RenderMode == VfxRenderKind.Ribbon,
+            "ribbon_trail template uses VfxRenderKind.Ribbon");
+        VfxSimulationSummary ribbonSum = VfxCpuSimulator.Simulate(ribbonDoc, 30, [0, 15, 30]);
+        Check(ribbonSum.KeyframeSnapshots[15].TotalLive >= 10, "ribbon_trail generates trail history points");
+        VfxCompileResult ribbonComp = VfxBinaryCompiler.Compile(ribbonDoc);
+        Check(ribbonComp.IsOk && ribbonComp.AvfxBytes is { Length: > 64 }, "ribbon_trail compiles cleanly to .avfx v2");
+
+        // F2 fields (softFadeMeters, flipbookBlend, ribbonWidth) editable through VfxAuthoringSession.
+        var f2Session = new VfxAuthoringSession();
+        f2Session.OpenDocument(ribbonDoc);
+        VfxOperationResult f2Edit = f2Session.CommitDirectEdit(ribbonDoc.Id, 1, "f2-edit-1",
+            [
+                new VfxEditOp("set", "trail", "softFadeMeters", 0.5),
+                new VfxEditOp("set", "trail", "flipbookBlend", 1.0),
+                new VfxEditOp("set", "trail", "ribbonWidth", 0.45),
+            ],
+            VfxActorKind.Human, summary: "Tune F2 soft/ribbon params");
+        Check(f2Edit.Ok, "VfxAuthoringSession commits F2 softFadeMeters/flipbookBlend/ribbonWidth edits");
+        f2Session.TryGetDocument(ribbonDoc.Id, out VfxEffectDocument editedRibbon, out _, out _, out _);
+        Check(MathF.Abs(editedRibbon.Emitters[0].SoftFadeMeters - 0.5f) < 1e-4f &&
+              editedRibbon.Emitters[0].FlipbookBlend &&
+              MathF.Abs(editedRibbon.Emitters[0].RibbonWidth - 0.45f) < 1e-4f,
+            "F2 edits persisted on emitter model");
     }
 
     // Covers Plan R05: idempotent RequestId, RequestIdConflict, StaleRevision, ScopeDenied (locked sparks),

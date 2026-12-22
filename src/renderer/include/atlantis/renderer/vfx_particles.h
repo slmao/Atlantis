@@ -2,9 +2,11 @@
 
 #include <atlantis/rhi/buffer.h>
 #include <atlantis/rhi/command_list.h>
+#include <atlantis/rhi/hdr_color_target.h>
 #include <atlantis/rhi/pipeline.h>
 #include <atlantis/rhi/sampled_texture.h>
 #include <atlantis/rhi/sampler.h>
+#include <atlantis/rhi/texture.h>
 #include <atlantis/rhi/types.h>
 
 #include <array>
@@ -14,21 +16,34 @@
 
 namespace atlantis::renderer {
 
-// Normative 64-byte per-instance vertex payload for shaders/vfx_particle/vfx_particle.slang (Spec 0278 R2 / ADR 0315 D3).
-// Bound at vertex input binding 1 (locations 2..5, four Float4 attributes).
+// Normative 80-byte per-instance vertex payload for shaders/vfx_particle(_soft) (Spec 0284 R2 / Spec 0285 R2-R3).
+// Bound at vertex input binding 1 (locations 2..6, five Float4 attributes).
 struct VfxParticleInstance {
-  std::array<float, 4> centerWidth{};          // world center.xyz + width (m)
-  std::array<float, 4> axisOrAngleHeight{};    // stretch axis.xyz (or rotation angle in .x) + height (m)
-  std::array<float, 4> rgbAlpha{};             // linear HDR rgbIntensity.xyz + straight alpha [0, 1]
-  std::array<float, 4> uvRect{0.0f, 0.0f, 1.0f, 1.0f};  // atlas uvOffset.xy + uvScale.xy
+  std::array<float, 4> centerWidth{};                                // world center.xyz + width (m)
+  std::array<float, 4> axisOrAngleHeight{};                          // stretch axis.xyz (or rotation angle in .x) + height (m)
+  std::array<float, 4> rgbAlpha{};                                   // linear HDR rgbIntensity.xyz + straight alpha [0, 1]
+  std::array<float, 4> uvRect{0.0f, 0.0f, 1.0f, 1.0f};               // atlas uvOffset.xy + uvScale.xy
+  std::array<float, 4> nextUvAndParams{0.0f, 0.0f, 0.0f, 0.0f};      // nextCellUvOffset.xy + flipbookBlendFactor + softFadeMeters
 };
-static_assert(sizeof(VfxParticleInstance) == 64U);
+static_assert(sizeof(VfxParticleInstance) == 80U);
 static_assert(offsetof(VfxParticleInstance, centerWidth) == 0U);
 static_assert(offsetof(VfxParticleInstance, axisOrAngleHeight) == 16U);
 static_assert(offsetof(VfxParticleInstance, rgbAlpha) == 32U);
 static_assert(offsetof(VfxParticleInstance, uvRect) == 48U);
+static_assert(offsetof(VfxParticleInstance, nextUvAndParams) == 64U);
 
-// Normative 16-byte push constant payload for shaders/vfx_particle/vfx_particle.slang.
+// Normative 48-byte per-vertex payload for shaders/vfx_ribbon(_soft) (Spec 0285 R4 / ADR 0322 D4).
+struct VfxRibbonVertex {
+  std::array<float, 4> positionSoftFade{};  // world position.xyz + softFadeMeters (w)
+  std::array<float, 4> rgbAlpha{};          // linear HDR rgbIntensity.xyz + straight alpha [0, 1]
+  std::array<float, 4> uvPad{};             // arcLengthU, crossV [0..1], 0, 0
+};
+static_assert(sizeof(VfxRibbonVertex) == 48U);
+static_assert(offsetof(VfxRibbonVertex, positionSoftFade) == 0U);
+static_assert(offsetof(VfxRibbonVertex, rgbAlpha) == 16U);
+static_assert(offsetof(VfxRibbonVertex, uvPad) == 32U);
+
+// Normative 16-byte push constant payload for shaders/vfx_particle(_soft).
 struct VfxParticlePushConstants {
   std::uint32_t renderMode = 0U;        // 0 = Billboard, 1 = StretchedBillboard
   std::uint32_t premultiplyOutput = 1U; // 1 = PremultipliedAlpha, 0 = Additive
@@ -37,31 +52,49 @@ struct VfxParticlePushConstants {
 };
 static_assert(sizeof(VfxParticlePushConstants) == 16U);
 
-// One back-to-front sorted PremultipliedAlpha VFX particle entry for two-pointer transparent merging
-// with scene Blend DrawItems (Spec 0278 R2: far smoke -> glass -> near smoke).
-// Backing instances in instanceBuffer must be packed contiguously in this exact sorted order.
+// Normative 16-byte push constant payload for shaders/vfx_ribbon(_soft).
+struct VfxRibbonPushConstants {
+  std::uint32_t premultiplyOutput = 1U; // 1 = PremultipliedAlpha, 0 = Additive
+  std::uint32_t flags = 0U;
+  std::uint32_t pad0 = 0U;
+  std::uint32_t pad1 = 0U;
+};
+static_assert(sizeof(VfxRibbonPushConstants) == 16U);
+
+// One back-to-front sorted PremultipliedAlpha VFX particle entry.
 struct VfxBlendParticleRef {
   float sortDistanceSq = 0.0f;
   std::uint32_t instanceIndex = 0U;
   std::uint32_t renderMode = 0U;
   std::uint32_t proceduralShape = 0U;
-  rhi::Pipeline* pipeline = nullptr;             // nullptr selects default blendPipeline
+  rhi::Pipeline* pipeline = nullptr;             // nullptr selects default blendPipeline (or softBlendPipeline)
   const rhi::SampledTexture* texture = nullptr;  // nullptr selects defaultWhiteTexture
   const rhi::Sampler* sampler = nullptr;         // nullptr selects defaultSampler
 };
 
-// One contiguous state-sorted Additive VFX batch rendered after all Blend items (and Additive scene meshes).
+// One contiguous state-sorted Additive VFX batch.
 struct VfxAdditiveBatch {
   std::uint32_t firstInstance = 0U;
   std::uint32_t instanceCount = 0U;
   std::uint32_t renderMode = 0U;
   std::uint32_t proceduralShape = 0U;
-  rhi::Pipeline* pipeline = nullptr;             // nullptr selects default additivePipeline
+  rhi::Pipeline* pipeline = nullptr;             // nullptr selects default additivePipeline (or softAdditivePipeline)
   const rhi::SampledTexture* texture = nullptr;  // nullptr selects defaultWhiteTexture
   const rhi::Sampler* sampler = nullptr;         // nullptr selects defaultSampler
 };
 
-// Borrowed per-view VFX particle render input (Spec 0278 R2 / ADR 0315 D3).
+// One contiguous indexed CPU Ribbon / Trail draw batch (PremultipliedAlpha or Additive, hard or soft).
+struct VfxRibbonBatch {
+  float sortDistanceSq = 0.0f;
+  std::uint32_t firstIndex = 0U;
+  std::uint32_t indexCount = 0U;
+  bool premultipliedAlpha = true;
+  rhi::Pipeline* pipeline = nullptr;
+  const rhi::SampledTexture* texture = nullptr;
+  const rhi::Sampler* sampler = nullptr;
+};
+
+// Borrowed per-view VFX render input (Spec 0284 R2 / Spec 0285 R2-R4 / ADR 0321-0322).
 // Renderer borrows these pointers strictly during RenderGraph command recording on the frame thread.
 struct VfxRenderInput {
   rhi::Pipeline& blendPipeline;
@@ -71,22 +104,53 @@ struct VfxRenderInput {
   rhi::Buffer& quadVertexBuffer;
   rhi::Buffer& quadIndexBuffer;
   rhi::Buffer& instanceBuffer;
-  // Back-to-front sorted PremultipliedAlpha particles (contiguous in instanceBuffer starting at [0].instanceIndex).
+
+  // Hard-edge sprites rendered inside drawBlends (two-pointer merged with scene transparent meshes).
   std::span<const VfxBlendParticleRef> blendParticles{};
-  // State-sorted Additive particle batches.
   std::span<const VfxAdditiveBatch> additiveBatches{};
 
+  // Optional CPU-tessellated Ribbon / Trail vertex/index buffers and hard-edge batches (drawn in drawBlends).
+  rhi::Buffer* ribbonVertexBuffer = nullptr;
+  rhi::Buffer* ribbonIndexBuffer = nullptr;
+  std::span<const VfxRibbonBatch> blendRibbonBatches{};
+  std::span<const VfxRibbonBatch> additiveRibbonBatches{};
+
+  // Optional Depth Soft Particles & Soft Ribbons pass (runs post-blend ONLY when hasSoftVfx() is true).
+  rhi::HdrColorTarget* softHdrTarget = nullptr;
+  rhi::Pipeline* softCopyPipeline = nullptr;
+  const rhi::Sampler* depthSampler = nullptr;
+  rhi::Pipeline* softBlendPipeline = nullptr;
+  rhi::Pipeline* softAdditivePipeline = nullptr;
+  std::span<const VfxBlendParticleRef> softBlendParticles{};
+  std::span<const VfxAdditiveBatch> softAdditiveBatches{};
+  std::span<const VfxRibbonBatch> softBlendRibbonBatches{};
+  std::span<const VfxRibbonBatch> softAdditiveRibbonBatches{};
+
+  [[nodiscard]] bool hasBlendPassVfx() const noexcept {
+    return !blendParticles.empty() || !additiveBatches.empty() ||
+           !blendRibbonBatches.empty() || !additiveRibbonBatches.empty();
+  }
+
+  [[nodiscard]] bool hasSoftVfx() const noexcept {
+    return !softBlendParticles.empty() || !softAdditiveBatches.empty() ||
+           !softBlendRibbonBatches.empty() || !softAdditiveRibbonBatches.empty();
+  }
+
   [[nodiscard]] bool hasVisibleParticles() const noexcept {
-    return !blendParticles.empty() || !additiveBatches.empty();
+    return hasBlendPassVfx() || hasSoftVfx();
   }
 };
 
 inline constexpr std::uint32_t kVfxQuadIndexCount = 6U;
 
-// Vertex input layout for shaders/vfx_particle:
+// Vertex input layout for shaders/vfx_particle(_soft):
 // binding 0 (per-vertex, 16 B): loc 0 Float2 corner, loc 1 Float2 quadUv
-// binding 1 (per-instance, 64 B): loc 2..5 Float4 VfxParticleInstance
+// binding 1 (per-instance, 80 B): loc 2..6 Float4 VfxParticleInstance
 [[nodiscard]] rhi::VertexInputLayout vfxParticleVertexInputLayout();
+
+// Vertex input layout for shaders/vfx_ribbon(_soft):
+// binding 0 (per-vertex, 48 B): loc 0..2 Float4 VfxRibbonVertex
+[[nodiscard]] rhi::VertexInputLayout vfxRibbonVertexInputLayout();
 
 // 4 quad vertices (corner.xy in [-0.5, +0.5], uv.xy in [0, 1]) -> 16 floats.
 [[nodiscard]] std::array<float, 16> vfxQuadVertices() noexcept;
@@ -94,13 +158,21 @@ inline constexpr std::uint32_t kVfxQuadIndexCount = 6U;
 // 6 uint16 indices forming 2 CCW triangles covering the unit quad.
 [[nodiscard]] std::array<std::uint16_t, 6> vfxQuadIndices() noexcept;
 
-// Records one contiguous range of PremultipliedAlpha particles [beginIdx, endIdx) from blendParticles,
-// splitting automatically on render-state boundaries, and returns GPU draw calls issued.
+// Records one contiguous range of hard-edge PremultipliedAlpha particles [beginIdx, endIdx) from blendParticles.
 [[nodiscard]] std::uint32_t recordVfxBlendRange(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
                                                 const VfxRenderInput& vfx, std::size_t beginIdx, std::size_t endIdx);
 
-// Records all state-sorted Additive VFX batches and returns GPU draw calls issued.
+// Records all hard-edge state-sorted Additive VFX batches.
 [[nodiscard]] std::uint32_t recordVfxAdditiveBatches(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
                                                      const VfxRenderInput& vfx);
+
+// Records one range of hard-edge CPU Ribbon batches [beginIdx, endIdx).
+[[nodiscard]] std::uint32_t recordVfxRibbonRange(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
+                                                 const VfxRenderInput& vfx, std::span<const VfxRibbonBatch> batches,
+                                                 std::size_t beginIdx, std::size_t endIdx);
+
+// Records all Depth Soft Particles & Soft Ribbons inside the vfx_soft_particles pass (depthTarget in ShaderRead).
+[[nodiscard]] std::uint32_t recordVfxSoftPass(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
+                                              const rhi::Texture& depthTarget, const VfxRenderInput& vfx);
 
 }  // namespace atlantis::renderer

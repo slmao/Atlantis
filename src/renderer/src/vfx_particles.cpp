@@ -17,13 +17,24 @@ rhi::VertexInputLayout vfxParticleVertexInputLayout() {
       {.location = 3U, .offsetBytes = 16U, .format = rhi::VertexAttributeFormat::Float4},
       {.location = 4U, .offsetBytes = 32U, .format = rhi::VertexAttributeFormat::Float4},
       {.location = 5U, .offsetBytes = 48U, .format = rhi::VertexAttributeFormat::Float4},
+      {.location = 6U, .offsetBytes = 64U, .format = rhi::VertexAttributeFormat::Float4},
   };
   return layout;
 }
 
+rhi::VertexInputLayout vfxRibbonVertexInputLayout() {
+  return rhi::VertexInputLayout{
+      .strideBytes = sizeof(VfxRibbonVertex),
+      .attributes = {
+          {.location = 0U, .offsetBytes = 0U, .format = rhi::VertexAttributeFormat::Float4},
+          {.location = 1U, .offsetBytes = 16U, .format = rhi::VertexAttributeFormat::Float4},
+          {.location = 2U, .offsetBytes = 32U, .format = rhi::VertexAttributeFormat::Float4},
+      },
+  };
+}
+
 std::array<float, 16> vfxQuadVertices() noexcept {
   return {
-      // corner.x, corner.y, uv.u, uv.v
       -0.5f, -0.5f, 0.0f, 1.0f,
        0.5f, -0.5f, 1.0f, 1.0f,
        0.5f,  0.5f, 1.0f, 0.0f,
@@ -35,22 +46,27 @@ std::array<std::uint16_t, 6> vfxQuadIndices() noexcept {
   return {0U, 1U, 2U, 0U, 2U, 3U};
 }
 
-std::uint32_t recordVfxBlendRange(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
-                                  const VfxRenderInput& vfx, std::size_t beginIdx, std::size_t endIdx) {
-  if (beginIdx >= endIdx || endIdx > vfx.blendParticles.size()) return 0U;
+namespace {
+
+[[nodiscard]] std::uint32_t recordBlendSpriteSpan(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
+                                                  const VfxRenderInput& vfx,
+                                                  std::span<const VfxBlendParticleRef> particles,
+                                                  rhi::Pipeline& defaultPipeline, std::size_t beginIdx,
+                                                  std::size_t endIdx, const rhi::Texture* depthTarget) {
+  if (beginIdx >= endIdx || endIdx > particles.size()) return 0U;
 
   std::uint32_t draws = 0U;
   std::size_t cursor = beginIdx;
   while (cursor < endIdx) {
-    const auto& head = vfx.blendParticles[cursor];
-    rhi::Pipeline& pipeline = head.pipeline != nullptr ? *head.pipeline : vfx.blendPipeline;
+    const auto& head = particles[cursor];
+    rhi::Pipeline& pipeline = head.pipeline != nullptr ? *head.pipeline : defaultPipeline;
     const rhi::SampledTexture& texture = head.texture != nullptr ? *head.texture : vfx.defaultWhiteTexture;
     const rhi::Sampler& sampler = head.sampler != nullptr ? *head.sampler : vfx.defaultSampler;
 
     std::size_t runEnd = cursor + 1U;
     while (runEnd < endIdx) {
-      const auto& next = vfx.blendParticles[runEnd];
-      const rhi::Pipeline* nextPipe = next.pipeline != nullptr ? next.pipeline : &vfx.blendPipeline;
+      const auto& next = particles[runEnd];
+      const rhi::Pipeline* nextPipe = next.pipeline != nullptr ? next.pipeline : &defaultPipeline;
       const rhi::SampledTexture* nextTex = next.texture != nullptr ? next.texture : &vfx.defaultWhiteTexture;
       const rhi::Sampler* nextSamp = next.sampler != nullptr ? next.sampler : &vfx.defaultSampler;
       if (nextPipe != &pipeline || nextTex != &texture || nextSamp != &sampler ||
@@ -73,6 +89,10 @@ std::uint32_t recordVfxBlendRange(rhi::CommandList& commandList, rhi::Buffer& ca
     commandList.bindIndexBuffer(vfx.quadIndexBuffer);
     commandList.bindUniformBuffer(cameraUniformBuffer);
     commandList.bindTexture(1U, texture, sampler);
+    if (depthTarget != nullptr) {
+      ATLANTIS_CHECK(vfx.depthSampler != nullptr);
+      commandList.bindDepthTexture(2U, *depthTarget, *vfx.depthSampler);
+    }
     commandList.pushConstant(&push, sizeof(push));
     commandList.drawIndexedInstanced(kVfxQuadIndexCount, static_cast<std::uint32_t>(runEnd - cursor), 0U, 0,
                                      head.instanceIndex);
@@ -82,14 +102,16 @@ std::uint32_t recordVfxBlendRange(rhi::CommandList& commandList, rhi::Buffer& ca
   return draws;
 }
 
-std::uint32_t recordVfxAdditiveBatches(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
-                                       const VfxRenderInput& vfx) {
-  if (vfx.additiveBatches.empty()) return 0U;
+[[nodiscard]] std::uint32_t recordAdditiveSpriteSpan(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
+                                                     const VfxRenderInput& vfx,
+                                                     std::span<const VfxAdditiveBatch> batches,
+                                                     rhi::Pipeline& defaultPipeline, const rhi::Texture* depthTarget) {
+  if (batches.empty()) return 0U;
 
   std::uint32_t draws = 0U;
-  for (const auto& batch : vfx.additiveBatches) {
+  for (const auto& batch : batches) {
     if (batch.instanceCount == 0U) continue;
-    rhi::Pipeline& pipeline = batch.pipeline != nullptr ? *batch.pipeline : vfx.additivePipeline;
+    rhi::Pipeline& pipeline = batch.pipeline != nullptr ? *batch.pipeline : defaultPipeline;
     const rhi::SampledTexture& texture = batch.texture != nullptr ? *batch.texture : vfx.defaultWhiteTexture;
     const rhi::Sampler& sampler = batch.sampler != nullptr ? *batch.sampler : vfx.defaultSampler;
     const VfxParticlePushConstants push{
@@ -104,9 +126,123 @@ std::uint32_t recordVfxAdditiveBatches(rhi::CommandList& commandList, rhi::Buffe
     commandList.bindIndexBuffer(vfx.quadIndexBuffer);
     commandList.bindUniformBuffer(cameraUniformBuffer);
     commandList.bindTexture(1U, texture, sampler);
+    if (depthTarget != nullptr) {
+      ATLANTIS_CHECK(vfx.depthSampler != nullptr);
+      commandList.bindDepthTexture(2U, *depthTarget, *vfx.depthSampler);
+    }
     commandList.pushConstant(&push, sizeof(push));
     commandList.drawIndexedInstanced(kVfxQuadIndexCount, batch.instanceCount, 0U, 0, batch.firstInstance);
     ++draws;
+  }
+  return draws;
+}
+
+[[nodiscard]] std::uint32_t recordRibbonSpan(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
+                                             const VfxRenderInput& vfx, std::span<const VfxRibbonBatch> batches,
+                                             std::size_t beginIdx, std::size_t endIdx,
+                                             const rhi::Texture* depthTarget) {
+  if (beginIdx >= endIdx || endIdx > batches.size() || vfx.ribbonVertexBuffer == nullptr ||
+      vfx.ribbonIndexBuffer == nullptr) {
+    return 0U;
+  }
+  std::uint32_t draws = 0U;
+  for (std::size_t i = beginIdx; i < endIdx; ++i) {
+    const auto& batch = batches[i];
+    if (batch.indexCount == 0U || batch.pipeline == nullptr) continue;
+    const rhi::SampledTexture& texture = batch.texture != nullptr ? *batch.texture : vfx.defaultWhiteTexture;
+    const rhi::Sampler& sampler = batch.sampler != nullptr ? *batch.sampler : vfx.defaultSampler;
+    const VfxRibbonPushConstants push{
+        .premultiplyOutput = batch.premultipliedAlpha ? 1U : 0U,
+        .flags = 0U,
+        .pad0 = 0U,
+        .pad1 = 0U,
+    };
+    commandList.bindPipeline(*batch.pipeline);
+    commandList.bindVertexBuffer(*vfx.ribbonVertexBuffer);
+    commandList.bindIndexBuffer(*vfx.ribbonIndexBuffer);
+    commandList.bindUniformBuffer(cameraUniformBuffer);
+    commandList.bindTexture(1U, texture, sampler);
+    if (depthTarget != nullptr) {
+      ATLANTIS_CHECK(vfx.depthSampler != nullptr);
+      commandList.bindDepthTexture(2U, *depthTarget, *vfx.depthSampler);
+    }
+    commandList.pushConstant(&push, sizeof(push));
+    commandList.drawIndexed(batch.indexCount, batch.firstIndex, 0);
+    ++draws;
+  }
+  return draws;
+}
+
+}  // namespace
+
+std::uint32_t recordVfxBlendRange(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
+                                  const VfxRenderInput& vfx, std::size_t beginIdx, std::size_t endIdx) {
+  return recordBlendSpriteSpan(commandList, cameraUniformBuffer, vfx, vfx.blendParticles, vfx.blendPipeline,
+                               beginIdx, endIdx, nullptr);
+}
+
+std::uint32_t recordVfxAdditiveBatches(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
+                                       const VfxRenderInput& vfx) {
+  std::uint32_t draws = recordAdditiveSpriteSpan(commandList, cameraUniformBuffer, vfx, vfx.additiveBatches,
+                                                 vfx.additivePipeline, nullptr);
+  draws += recordRibbonSpan(commandList, cameraUniformBuffer, vfx, vfx.additiveRibbonBatches,
+                            0U, vfx.additiveRibbonBatches.size(), nullptr);
+  return draws;
+}
+
+std::uint32_t recordVfxRibbonRange(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
+                                   const VfxRenderInput& vfx, std::span<const VfxRibbonBatch> batches,
+                                   std::size_t beginIdx, std::size_t endIdx) {
+  return recordRibbonSpan(commandList, cameraUniformBuffer, vfx, batches, beginIdx, endIdx, nullptr);
+}
+
+std::uint32_t recordVfxSoftPass(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
+                                const rhi::Texture& depthTarget, const VfxRenderInput& vfx) {
+  ATLANTIS_CHECK_MSG(depthTarget.isSampleable(), "recordVfxSoftPass(): depthTarget must be sampleable");
+  std::uint32_t draws = 0U;
+
+  // Back-to-front merge of soft PremultipliedAlpha sprites and soft PremultipliedAlpha ribbons.
+  std::size_t spriteIdx = 0U;
+  std::size_t ribbonIdx = 0U;
+  const std::size_t spriteCount = vfx.softBlendParticles.size();
+  const std::size_t ribbonCount = vfx.softBlendRibbonBatches.size();
+  while (spriteIdx < spriteCount || ribbonIdx < ribbonCount) {
+    if (ribbonIdx >= ribbonCount) {
+      ATLANTIS_CHECK(vfx.softBlendPipeline != nullptr);
+      draws += recordBlendSpriteSpan(commandList, cameraUniformBuffer, vfx, vfx.softBlendParticles,
+                                     *vfx.softBlendPipeline, spriteIdx, spriteCount, &depthTarget);
+      spriteIdx = spriteCount;
+    } else if (spriteIdx >= spriteCount) {
+      draws += recordRibbonSpan(commandList, cameraUniformBuffer, vfx, vfx.softBlendRibbonBatches,
+                                ribbonIdx, ribbonCount, &depthTarget);
+      ribbonIdx = ribbonCount;
+    } else if (vfx.softBlendParticles[spriteIdx].sortDistanceSq >=
+               vfx.softBlendRibbonBatches[ribbonIdx].sortDistanceSq) {
+      const float ribDist = vfx.softBlendRibbonBatches[ribbonIdx].sortDistanceSq;
+      std::size_t runEnd = spriteIdx + 1U;
+      while (runEnd < spriteCount && vfx.softBlendParticles[runEnd].sortDistanceSq >= ribDist) {
+        ++runEnd;
+      }
+      ATLANTIS_CHECK(vfx.softBlendPipeline != nullptr);
+      draws += recordBlendSpriteSpan(commandList, cameraUniformBuffer, vfx, vfx.softBlendParticles,
+                                     *vfx.softBlendPipeline, spriteIdx, runEnd, &depthTarget);
+      spriteIdx = runEnd;
+    } else {
+      draws += recordRibbonSpan(commandList, cameraUniformBuffer, vfx, vfx.softBlendRibbonBatches,
+                                ribbonIdx, ribbonIdx + 1U, &depthTarget);
+      ++ribbonIdx;
+    }
+  }
+
+  // Soft Additive sprites and soft Additive ribbons after all Blend items.
+  if (!vfx.softAdditiveBatches.empty()) {
+    ATLANTIS_CHECK(vfx.softAdditivePipeline != nullptr);
+    draws += recordAdditiveSpriteSpan(commandList, cameraUniformBuffer, vfx, vfx.softAdditiveBatches,
+                                      *vfx.softAdditivePipeline, &depthTarget);
+  }
+  if (!vfx.softAdditiveRibbonBatches.empty()) {
+    draws += recordRibbonSpan(commandList, cameraUniformBuffer, vfx, vfx.softAdditiveRibbonBatches,
+                              0U, vfx.softAdditiveRibbonBatches.size(), &depthTarget);
   }
   return draws;
 }

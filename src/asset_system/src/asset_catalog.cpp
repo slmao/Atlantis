@@ -12,6 +12,7 @@
 #include <atlantis/asset_system/scene_source.h>
 #include <atlantis/asset_system/texture_artifact.h>
 #include <atlantis/asset_system/texture_metadata.h>
+#include <atlantis/asset_system/vfx_metadata.h>
 
 #include <algorithm>
 #include <array>
@@ -380,6 +381,7 @@ constexpr std::array<std::string_view, kFieldCount> kFieldKeys = {
     case CatalogAssetType::Texture:
     case CatalogAssetType::Environment:
     case CatalogAssetType::GltfImport:
+    case CatalogAssetType::Vfx:
       return false;
   }
   return false;
@@ -462,6 +464,8 @@ constexpr std::array<std::string_view, kFieldCount> kFieldKeys = {
       return guidOf(parseSceneMetadata(*text));
     case CatalogAssetType::Environment:
       return guidOf(parseEnvironmentMetadata(*text));
+    case CatalogAssetType::Vfx:
+      return guidOf(parseVfxMetadata(*text));
     case CatalogAssetType::GltfImport:
       return std::nullopt;
   }

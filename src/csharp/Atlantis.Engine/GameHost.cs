@@ -1311,6 +1311,13 @@ public static class GameHost
             return new VfxProgramHandle(handle);
         }
 
+        public VfxProgramHandle RegisterProgramAsset(AssetGuid vfxAssetGuid)
+        {
+            uint handle = _bridge.RegisterVfxProgramAsset(vfxAssetGuid);
+            if (handle != 0u) _registeredProgramCount++;
+            return new VfxProgramHandle(handle);
+        }
+
         public bool ReleaseProgram(VfxProgramHandle handle)
         {
             FlushIfDirty();
@@ -1405,7 +1412,6 @@ public static class GameHost
             _count = 0;
             _bridge.SubmitVfxCommands(_commands.AsSpan(0, n), Span<NativeVfxCommandResult>.Empty);
         }
->>>>>>> d2b892d4 (feat(vfx): rebase VFX V1 F0/F1+ foundation onto main (Spec 0284, ADR 0321, C ABI v1.16))
     }
 
     private sealed class LiveRenderDiagnostics : IRenderDiagnostics

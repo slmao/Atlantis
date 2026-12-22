@@ -2654,6 +2654,29 @@ int32_t atlantis_rt_vfx_register_program_avfx(AtlantisRuntime* rt, const uint8_t
   }
 }
 
+int32_t atlantis_rt_vfx_register_program_asset(AtlantisRuntime* rt, const AtlantisGuid* vfx_asset_guid,
+                                               uint32_t* out_program_handle) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (vfx_asset_guid == nullptr || out_program_handle == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "vfx_asset_guid and out_program_handle are required");
+    }
+    auto parsed = atlantis::asset_system::assetGuidFromBytes(toGuidBytes(*vfx_asset_guid));
+    if (parsed.isErr()) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "vfx_asset_guid is nil");
+    const auto handle = rt->app->registerVfxProgramAsset(parsed.value());
+    if (!handle.has_value()) {
+      return failWith(ATLANTIS_RESULT_NOT_FOUND, "failed to load or register catalog VFX asset");
+    }
+    *out_program_handle = *handle;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_vfx_register_program_asset");
+  }
+}
+
 int32_t atlantis_rt_vfx_release_program(AtlantisRuntime* rt, uint32_t program_handle) {
   clearLastError();
   try {

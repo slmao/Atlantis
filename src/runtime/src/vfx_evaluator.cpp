@@ -11,6 +11,7 @@ namespace {
 constexpr float kTwoPi = 6.28318530718f;
 constexpr std::uint64_t kFixedRateScale = 1000000ULL;
 constexpr std::uint64_t kNsPerSecond = 1000000000ULL;
+constexpr std::uint32_t kRibbonMaxSampleIntervalTicks = 2U;
 
 [[nodiscard]] float clamp01(float v) noexcept {
   return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
@@ -20,6 +21,13 @@ constexpr std::uint64_t kNsPerSecond = 1000000000ULL;
   return a + (b - a) * t;
 }
 
+[[nodiscard]] float distance3(const std::array<float, 3>& a, const std::array<float, 3>& b) noexcept {
+  const float dx = a[0] - b[0];
+  const float dy = a[1] - b[1];
+  const float dz = a[2] - b[2];
+  return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
 [[nodiscard]] std::array<float, 3> normalizeOrUp(const std::array<float, 3>& v) noexcept {
   const float lenSq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
   if (!std::isfinite(lenSq) || lenSq <= 1e-8f) return {0.0f, 1.0f, 0.0f};
@@ -27,20 +35,17 @@ constexpr std::uint64_t kNsPerSecond = 1000000000ULL;
   return {v[0] * inv, v[1] * inv, v[2] * inv};
 }
 
-// Builds a deterministic orthonormal basis (tangent, up, bitangent) aligned to `up`.
 void buildBasis(const std::array<float, 3>& upIn, std::array<float, 3>& rightOut, std::array<float, 3>& upOut,
                 std::array<float, 3>& forwardOut) noexcept {
   upOut = normalizeOrUp(upIn);
-  const std::array<float, 3> ref = (std::fabs(upOut[1]) < 0.99f) ? std::array<float, 3>{0.0f, 1.0f, 0.0f}
-                                                                  : std::array<float, 3>{1.0f, 0.0f, 0.0f};
-  // right = normalize(cross(up, ref)) -> for default up=(0,1,0), ref=(1,0,0) gives right=(0,0,-1);
-  // pick canonical identity basis when up == (0,1,0) for clean world alignment.
   if (upOut[1] > 0.9999f) {
     rightOut = {1.0f, 0.0f, 0.0f};
     upOut = {0.0f, 1.0f, 0.0f};
     forwardOut = {0.0f, 0.0f, 1.0f};
     return;
   }
+  const std::array<float, 3> ref = (std::fabs(upOut[1]) < 0.99f) ? std::array<float, 3>{0.0f, 1.0f, 0.0f}
+                                                                  : std::array<float, 3>{1.0f, 0.0f, 0.0f};
   rightOut = {
       ref[1] * upOut[2] - ref[2] * upOut[1],
       ref[2] * upOut[0] - ref[0] * upOut[2],
@@ -141,7 +146,10 @@ void VfxEvaluator::clearAll() noexcept {
   snapshot_.activeInstances = 0U;
   snapshot_.activeEmitters = 0U;
   snapshot_.liveParticles = 0U;
+  snapshot_.liveRibbonPoints = 0U;
+  snapshot_.hasSoftVfx = false;
   snapshot_.particles.clear();
+  snapshot_.ribbons.clear();
 }
 
 std::uint64_t VfxEvaluator::encodeHandle(std::uint64_t sceneGen, std::uint16_t slotIndex,
@@ -215,7 +223,11 @@ std::optional<std::uint64_t> VfxEvaluator::spawnInstance(const asset_system::Vfx
     slot.emitters.clear();
     slot.emitters.resize(program->emitters.size());
     for (std::size_t e = 0U; e < program->emitters.size(); ++e) {
-      slot.emitters[e].particles.reserve(std::min<std::uint32_t>(program->emitters[e].capacity, 128U));
+      if (program->emitters[e].renderMode == asset_system::VfxRenderMode::Ribbon) {
+        slot.emitters[e].ribbonPoints.reserve(program->emitters[e].ribbonMaxPoints);
+      } else {
+        slot.emitters[e].particles.reserve(std::min<std::uint32_t>(program->emitters[e].capacity, 128U));
+      }
     }
     ++activeInstanceCount_;
     return encodeHandle(sceneGeneration_, i, slot.slotGeneration);
@@ -331,6 +343,103 @@ void VfxEvaluator::stepInstanceTick(InstanceSlot& inst, std::uint32_t& worldLive
   for (std::size_t eIdx = 0U; eIdx < prog.emitters.size(); ++eIdx) {
     const auto& em = prog.emitters[eIdx];
     auto& rt = inst.emitters[eIdx];
+
+    if (em.renderMode == asset_system::VfxRenderMode::Ribbon) {
+      // 1. Cull expired ribbon points while preserving chronological order.
+      std::size_t rWrite = 0U;
+      for (std::size_t i = 0U; i < rt.ribbonPoints.size(); ++i) {
+        const auto& rp = rt.ribbonPoints[i];
+        if (rp.birthTick + rp.lifeTicks <= t) continue;
+        if (rWrite != i) rt.ribbonPoints[rWrite] = rp;
+        ++rWrite;
+      }
+      rt.ribbonPoints.resize(rWrite);
+
+      // 2. Sample new trail point along emitter anchor while Playing & within emission window.
+      if (!em.enabled || inst.state == VfxInstanceState::Draining) {
+        rt.emissionFinished = true;
+      } else if (t >= em.startTick) {
+        const std::uint32_t elapsed = t - em.startTick;
+        const std::uint32_t effectiveLoops = inst.forceLooping ? 0U : em.loopCount;
+        const std::uint32_t period = std::max<std::uint32_t>(1U, em.loopPeriodTicks);
+        const std::uint32_t loopIdx = effectiveLoops == 1U ? 0U : (elapsed / period);
+        const bool inWindow = (effectiveLoops == 0U) ||
+                              (effectiveLoops == 1U && (em.emitDurationTicks == 0U || elapsed < em.emitDurationTicks)) ||
+                              (effectiveLoops > 1U && loopIdx < effectiveLoops);
+
+        if (inWindow) {
+          std::array<float, 3> anchor = em.localOffset;
+          if (em.space == asset_system::VfxSimulationSpace::World) {
+            const auto wp = transformVector(em.localOffset, right, up, forward, inst.transform.scale);
+            anchor = {
+                inst.transform.position[0] + wp[0],
+                inst.transform.position[1] + wp[1],
+                inst.transform.position[2] + wp[2],
+            };
+          }
+          const std::uint32_t pointLife = std::max<std::uint32_t>(1U, em.lifeTicksMin);
+          if (rt.ribbonPoints.empty()) {
+            rt.ribbonPoints.push_back(LiveRibbonPoint{
+                .position = anchor,
+                .cumulativeArcLength = 0.0f,
+                .birthTick = t,
+                .lifeTicks = pointLife,
+                .segmentId = rt.nextRibbonSegmentId,
+            });
+            rt.lastRibbonSampleTick = t;
+            rt.hasRibbonSample = true;
+          } else {
+            const auto& back = rt.ribbonPoints.back();
+            const float dist = distance3(anchor, back.position);
+            if (em.ribbonTeleportDist > 0.0f && dist >= em.ribbonTeleportDist) {
+              // Teleport break: start a disconnected ribbon strip cleanly without stretching a line.
+              ++rt.nextRibbonSegmentId;
+              rt.ribbonPoints.push_back(LiveRibbonPoint{
+                  .position = anchor,
+                  .cumulativeArcLength = 0.0f,
+                  .birthTick = t,
+                  .lifeTicks = pointLife,
+                  .segmentId = rt.nextRibbonSegmentId,
+              });
+              rt.lastRibbonSampleTick = t;
+            } else if (dist >= em.ribbonMinSegmentDist ||
+                       (dist > 1e-4f && (t - rt.lastRibbonSampleTick) >= kRibbonMaxSampleIntervalTicks)) {
+              rt.ribbonPoints.push_back(LiveRibbonPoint{
+                  .position = anchor,
+                  .cumulativeArcLength = back.cumulativeArcLength + dist,
+                  .birthTick = t,
+                  .lifeTicks = pointLife,
+                  .segmentId = back.segmentId,
+              });
+              rt.lastRibbonSampleTick = t;
+            } else if (dist > 1e-4f && rt.ribbonPoints.size() == 1U) {
+              rt.ribbonPoints.push_back(LiveRibbonPoint{
+                  .position = anchor,
+                  .cumulativeArcLength = back.cumulativeArcLength + dist,
+                  .birthTick = t,
+                  .lifeTicks = pointLife,
+                  .segmentId = back.segmentId,
+              });
+              rt.lastRibbonSampleTick = t;
+            }
+          }
+          if (rt.ribbonPoints.size() > em.ribbonMaxPoints) {
+            const std::size_t excess = rt.ribbonPoints.size() - em.ribbonMaxPoints;
+            rt.ribbonPoints.erase(rt.ribbonPoints.begin(), rt.ribbonPoints.begin() + static_cast<std::ptrdiff_t>(excess));
+          }
+          rt.emissionFinished = false;
+        } else {
+          rt.emissionFinished = true;
+        }
+      } else {
+        rt.emissionFinished = false;
+      }
+
+      if (!rt.emissionFinished) allEmittersFinished = false;
+      instanceLive += static_cast<std::uint32_t>(rt.ribbonPoints.size());
+      continue;
+    }
+
     const std::uint32_t eHash = em.stableHash != 0U ? em.stableHash : asset_system::computeVfxStableHash(em.id);
 
     // 1. Cull particles dead on or before tick t: alive on [birthTick, birthTick + lifeTicks).
@@ -401,7 +510,6 @@ void VfxEvaluator::stepInstanceTick(InstanceSlot& inst, std::uint32_t& worldLive
           continue;
         }
 
-        // Deterministic per-particle RNG draws keyed by (seed, emitterHash, birthSeq, moduleTag, channel).
         const float rAz = vfxRandom01(inst.seed, eHash, birthSeq, 1U, 0U);
         const float rTilt = vfxRandom01(inst.seed, eHash, birthSeq, 1U, 1U);
         const float rRad = vfxRandom01(inst.seed, eHash, birthSeq, 1U, 2U);
@@ -466,7 +574,6 @@ void VfxEvaluator::stepInstanceTick(InstanceSlot& inst, std::uint32_t& worldLive
     instanceLive += static_cast<std::uint32_t>(rt.particles.size());
   }
 
-  // Recycle completed one-shot or drained instances once zero particles remain.
   if (allEmittersFinished && instanceLive == 0U) {
     inst.occupied = false;
     inst.program = nullptr;
@@ -485,14 +592,12 @@ void VfxEvaluator::stepOneTick() {
     }
   }
 
-  // Deterministic order by slot index for budget admission.
   for (auto& slot : slots_) {
     if (!slot.occupied) continue;
     stepInstanceTick(slot, worldLiveCount);
   }
   ++totalTicksStepped_;
 
-  // Recompute cumulative live count for this tick.
   std::uint32_t liveNow = 0U;
   for (const auto& slot : slots_) {
     if (!slot.occupied) continue;
@@ -534,14 +639,29 @@ void VfxEvaluator::rebuildSnapshot() {
   snapshot_.activeInstances = activeInstanceCount_;
   snapshot_.activeEmitters = 0U;
   snapshot_.liveParticles = 0U;
+  snapshot_.liveRibbonPoints = 0U;
   snapshot_.peakLiveParticles = peakLiveParticles_;
   snapshot_.spawnRejected = spawnRejected_;
   snapshot_.cumulativeParticleTicks = cumulativeParticleTicks_;
+  snapshot_.hasSoftVfx = false;
   snapshot_.particles.clear();
+  snapshot_.ribbons.clear();
 
   bool hasBounds = false;
   std::array<float, 3> bMin{0.0f, 0.0f, 0.0f};
   std::array<float, 3> bMax{0.0f, 0.0f, 0.0f};
+  auto growBounds = [&](const std::array<float, 3>& center, float halfExtent) {
+    if (!hasBounds) {
+      bMin = {center[0] - halfExtent, center[1] - halfExtent, center[2] - halfExtent};
+      bMax = {center[0] + halfExtent, center[1] + halfExtent, center[2] + halfExtent};
+      hasBounds = true;
+    } else {
+      for (std::size_t a = 0U; a < 3U; ++a) {
+        bMin[a] = std::min(bMin[a], center[a] - halfExtent);
+        bMax[a] = std::max(bMax[a], center[a] + halfExtent);
+      }
+    }
+  };
 
   for (const auto& slot : slots_) {
     if (!slot.occupied || slot.program == nullptr) continue;
@@ -552,7 +672,6 @@ void VfxEvaluator::rebuildSnapshot() {
     for (std::size_t eIdx = 0U; eIdx < prog.emitters.size(); ++eIdx) {
       const auto& em = prog.emitters[eIdx];
       const auto& rt = slot.emitters[eIdx];
-      if (!rt.particles.empty()) ++snapshot_.activeEmitters;
 
       const float instIntensity =
           em.hdrIntensity * (em.intensityParamWeight > 0.0f ? lerpFloat(1.0f, slot.intensityOverride, clamp01(em.intensityParamWeight)) : 1.0f);
@@ -562,6 +681,68 @@ void VfxEvaluator::rebuildSnapshot() {
           lerpFloat(1.0f, slot.tintOverride[1], tintW),
           lerpFloat(1.0f, slot.tintOverride[2], tintW),
       };
+
+      if (em.renderMode == asset_system::VfxRenderMode::Ribbon) {
+        if (!rt.ribbonPoints.empty()) ++snapshot_.activeEmitters;
+        snapshot_.liveRibbonPoints += static_cast<std::uint32_t>(rt.ribbonPoints.size());
+        const float invTile = 1.0f / std::max(1e-4f, em.ribbonUvTileLength);
+
+        std::size_t cursor = 0U;
+        while (cursor < rt.ribbonPoints.size()) {
+          const std::uint32_t segId = rt.ribbonPoints[cursor].segmentId;
+          std::size_t segEnd = cursor + 1U;
+          while (segEnd < rt.ribbonPoints.size() && rt.ribbonPoints[segEnd].segmentId == segId) {
+            ++segEnd;
+          }
+          if (segEnd - cursor >= 2U) {
+            VfxSnapshotRibbon strip{};
+            strip.blendMode = em.blendMode;
+            strip.softFadeMeters = em.softFadeMeters;
+            strip.textureSlotIndex = em.textureSlotIndex;
+            strip.instanceOrderId = slot.orderId;
+            strip.emitterIndex = static_cast<std::uint32_t>(eIdx);
+            strip.segmentId = segId;
+            strip.points.reserve(segEnd - cursor);
+            if (em.softFadeMeters > 1e-4f) snapshot_.hasSoftVfx = true;
+
+            for (std::size_t k = cursor; k < segEnd; ++k) {
+              const auto& rp = rt.ribbonPoints[k];
+              const std::uint32_t ageTicks = slot.instanceTick >= rp.birthTick ? (slot.instanceTick - rp.birthTick) : 0U;
+              const float normAge = clamp01(static_cast<float>(ageTicks) / static_cast<float>(std::max<std::uint32_t>(1U, rp.lifeTicks)));
+              const float sizeMul = sampleScalarLut(em.sizeOverLifeLut, normAge);
+              const auto colorMul = sampleColorLut(em.colorOverLifeLut, normAge);
+
+              std::array<float, 3> worldPos = rp.position;
+              if (em.space == asset_system::VfxSimulationSpace::Local) {
+                const auto wp = transformVector(rp.position, right, up, forward, slot.transform.scale);
+                worldPos = {
+                    slot.transform.position[0] + wp[0],
+                    slot.transform.position[1] + wp[1],
+                    slot.transform.position[2] + wp[2],
+                };
+              }
+              const float width = std::max(1e-4f, em.ribbonWidth * slot.transform.scale * sizeMul);
+              VfxSnapshotRibbonPoint sp{};
+              sp.position = worldPos;
+              sp.width = width;
+              sp.arcLengthU = rp.cumulativeArcLength * invTile;
+              sp.rgb = {
+                  em.baseColorRgba[0] * colorMul[0] * instTint[0] * instIntensity,
+                  em.baseColorRgba[1] * colorMul[1] * instTint[1] * instIntensity,
+                  em.baseColorRgba[2] * colorMul[2] * instTint[2] * instIntensity,
+              };
+              sp.alpha = clamp01(em.baseColorRgba[3] * colorMul[3]);
+              strip.points.push_back(sp);
+              growBounds(worldPos, 0.5f * width);
+            }
+            snapshot_.ribbons.push_back(std::move(strip));
+          }
+          cursor = segEnd;
+        }
+        continue;
+      }
+
+      if (!rt.particles.empty()) ++snapshot_.activeEmitters;
       const std::uint32_t totalFrames =
           static_cast<std::uint32_t>(em.flipbookCols) * static_cast<std::uint32_t>(em.flipbookRows);
       const float uvScaleX = 1.0f / static_cast<float>(em.flipbookCols);
@@ -595,16 +776,31 @@ void VfxEvaluator::rebuildSnapshot() {
         }
 
         std::uint32_t frameIdx = 0U;
+        std::uint32_t nextFrameIdx = 0U;
+        float blendFrac = 0.0f;
         if (totalFrames > 1U) {
           if (em.flipbookFps > 0.0f) {
             const float ageSec = static_cast<float>(ageTicks) / static_cast<float>(prog.tickHz);
-            frameIdx = static_cast<std::uint32_t>(ageSec * em.flipbookFps) % totalFrames;
+            const float exact = ageSec * em.flipbookFps;
+            const float floored = std::floor(exact);
+            frameIdx = static_cast<std::uint32_t>(floored) % totalFrames;
+            nextFrameIdx = (frameIdx + 1U) % totalFrames;
+            blendFrac = em.flipbookBlend ? clamp01(exact - floored) : 0.0f;
+          } else if (em.flipbookBlend) {
+            const float exact = normAge * static_cast<float>(totalFrames - 1U);
+            const float floored = std::floor(exact);
+            frameIdx = std::min(totalFrames - 1U, static_cast<std::uint32_t>(floored));
+            nextFrameIdx = std::min(totalFrames - 1U, frameIdx + 1U);
+            blendFrac = frameIdx < nextFrameIdx ? clamp01(exact - floored) : 0.0f;
           } else {
             frameIdx = std::min(totalFrames - 1U, static_cast<std::uint32_t>(normAge * static_cast<float>(totalFrames)));
+            nextFrameIdx = frameIdx;
           }
         }
         const std::uint32_t col = frameIdx % em.flipbookCols;
         const std::uint32_t row = frameIdx / em.flipbookCols;
+        const std::uint32_t nextCol = nextFrameIdx % em.flipbookCols;
+        const std::uint32_t nextRow = nextFrameIdx / em.flipbookCols;
 
         VfxSnapshotParticle sp{};
         sp.center = worldCenter;
@@ -619,6 +815,9 @@ void VfxEvaluator::rebuildSnapshot() {
         };
         sp.alpha = clamp01(pt.baseColor[3] * colorMul[3]);
         sp.uvRect = {static_cast<float>(col) * uvScaleX, static_cast<float>(row) * uvScaleY, uvScaleX, uvScaleY};
+        sp.nextUvOffset = {static_cast<float>(nextCol) * uvScaleX, static_cast<float>(nextRow) * uvScaleY};
+        sp.flipbookBlendFactor = blendFrac;
+        sp.softFadeMeters = em.softFadeMeters;
         sp.renderMode = em.renderMode;
         sp.blendMode = em.blendMode;
         sp.proceduralShape = em.proceduralShape;
@@ -626,19 +825,10 @@ void VfxEvaluator::rebuildSnapshot() {
         sp.instanceOrderId = slot.orderId;
         sp.emitterIndex = static_cast<std::uint32_t>(eIdx);
         sp.birthSeq = pt.birthSeq;
+        if (em.softFadeMeters > 1e-4f) snapshot_.hasSoftVfx = true;
         snapshot_.particles.push_back(sp);
 
-        const float halfExtent = 0.5f * std::max(width, height);
-        if (!hasBounds) {
-          bMin = {worldCenter[0] - halfExtent, worldCenter[1] - halfExtent, worldCenter[2] - halfExtent};
-          bMax = {worldCenter[0] + halfExtent, worldCenter[1] + halfExtent, worldCenter[2] + halfExtent};
-          hasBounds = true;
-        } else {
-          for (std::size_t a = 0U; a < 3U; ++a) {
-            bMin[a] = std::min(bMin[a], worldCenter[a] - halfExtent);
-            bMax[a] = std::max(bMax[a], worldCenter[a] + halfExtent);
-          }
-        }
+        growBounds(worldCenter, 0.5f * std::max(width, height));
       }
     }
   }
@@ -655,7 +845,6 @@ VfxSimulationSnapshot VfxEvaluator::evaluateProgramAtTick(const asset_system::Vf
   const auto handle = eval.spawnInstance(&program, 1U, transform, false,
                                          seedOverride.value_or(program.defaultSeed), seedOverride.has_value());
   if (!handle.has_value()) return {};
-  // Evaluating tick 0 requires 1 step; targetTick requires (targetTick + 1) steps.
   eval.stepExactTicks(targetTick + 1U);
   return eval.snapshot();
 }

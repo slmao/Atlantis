@@ -750,6 +750,9 @@ typedef struct AtlantisVfxStats {
 
 ATLANTIS_CAPI_API int32_t atlantis_rt_vfx_register_program_avfx(AtlantisRuntime* rt, const uint8_t* avfx_bytes,
                                                                 uint32_t byte_count, uint32_t* out_program_handle);
+/* Spec 0285 R5: registers a cooked type=vfx asset directly from the runtime's loaded asset catalog. */
+ATLANTIS_CAPI_API int32_t atlantis_rt_vfx_register_program_asset(AtlantisRuntime* rt, const AtlantisGuid* vfx_asset_guid,
+                                                                 uint32_t* out_program_handle);
 ATLANTIS_CAPI_API int32_t atlantis_rt_vfx_release_program(AtlantisRuntime* rt, uint32_t program_handle);
 ATLANTIS_CAPI_API int32_t atlantis_rt_vfx_upload_texture_rgba8(AtlantisRuntime* rt, uint32_t width, uint32_t height,
                                                                const uint8_t* rgba_pixels, uint32_t byte_count,

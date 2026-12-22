@@ -1269,7 +1269,8 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     }
     std::optional<renderer::VfxRenderInput> captureLookVfx;
     if (vfxHost_.hasVisibleParticles()) {
-      if (auto v = vfxHost_.prepareForFrame(*device_, std::array{position.x, position.y, position.z}, primaryClip)) {
+      if (auto v = vfxHost_.prepareForFrame(*device_, std::array{position.x, position.y, position.z}, primaryClip,
+                                            extent, captureDepth.isSampleable())) {
         captureLookVfx.emplace(*v);
       }
     }
@@ -2175,7 +2176,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
         .cameraIdentity = cameraIdentity,
         .enableDeferredPath = true,
         .allowPlanar = true,
-        .preserveSampleableDepth = decalHost_.hasDecals() || waterHost_.hasWaterSurfaces(),
+        .preserveSampleableDepth = decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() || vfxHost_.hasSoftVfx(),
         .diffuseGiSurfaceCache = (diffuseGiSurfaceCache_ && !diffuseGiSurfaceCache_->bomWords.empty())
                                      ? &*diffuseGiSurfaceCache_
                                      : nullptr,
@@ -2291,8 +2292,9 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     }
     std::optional<renderer::VfxRenderInput> captureGiVfx;
     if (vfxHost_.hasVisibleParticles()) {
+      const bool sampleableGiDepth = liveView_.depthTexture && liveView_.depthTexture->isSampleable();
       if (auto v = vfxHost_.prepareForFrame(*device_, prepared.unjitteredCamera.worldPosition,
-                                            prepared.primaryFrustumClip)) {
+                                            prepared.primaryFrustumClip, extent, sampleableGiDepth)) {
         captureGiVfx.emplace(*v);
       }
     }
@@ -2574,7 +2576,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                                              activeCam, drawItems, temporal && temporal->composition, false, nullptr,
                                              vfxHost_.hasVisibleParticles())
       : std::nullopt;
-  if ((decalHost_.hasDecals() || waterHost_.hasWaterSurfaces()) && !captureTemporalDepth &&
+  if ((decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() || vfxHost_.hasSoftVfx()) && !captureTemporalDepth &&
       (!liveView_.depthTexture || !liveView_.depthTexture->isSampleable())) {
     if (auto sampled = device_->createTexture(
             {.extent = extent, .sampled = true, .debugName = ATL_DEBUG_NAME("capture_decal_depth")});
@@ -2612,7 +2614,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   }
   std::optional<renderer::VfxRenderInput> captureForwardVfx;
   if (vfxHost_.hasVisibleParticles()) {
-    if (auto v = vfxHost_.prepareForFrame(*device_, cameraWorldPosition, primaryClip)) {
+    if (auto v = vfxHost_.prepareForFrame(*device_, cameraWorldPosition, primaryClip, extent,
+                                          captureDepth.isSampleable())) {
       captureForwardVfx.emplace(*v);
     }
   }

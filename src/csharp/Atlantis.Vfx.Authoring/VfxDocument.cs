@@ -32,6 +32,7 @@ public enum VfxRenderKind : byte
 {
     Billboard = 0,
     StretchedBillboard = 1,
+    Ribbon = 2,
 }
 
 public enum VfxBlendKind : byte
@@ -124,6 +125,15 @@ public sealed class VfxEmitterModel
     public float IntensityParamWeight { get; set; } = 1.0f;
     public float TintParamWeight { get; set; } = 1.0f;
 
+    // Spec 0285 (F2 / .avfx v2) additive fields:
+    public bool FlipbookBlend { get; set; }
+    public float SoftFadeMeters { get; set; }
+    public uint RibbonMaxPoints { get; set; } = 32u;
+    public float RibbonMinSegmentDist { get; set; } = 0.08f;
+    public float RibbonTeleportDist { get; set; } = 4.0f;
+    public float RibbonUvTileLength { get; set; } = 1.0f;
+    public float RibbonWidth { get; set; } = 0.25f;
+
     public static float[] MakeConstantCurve(float value)
     {
         var arr = new float[CurveSampleCount];
@@ -187,6 +197,13 @@ public sealed class VfxEmitterModel
         TextureSlotIndex = TextureSlotIndex,
         IntensityParamWeight = IntensityParamWeight,
         TintParamWeight = TintParamWeight,
+        FlipbookBlend = FlipbookBlend,
+        SoftFadeMeters = SoftFadeMeters,
+        RibbonMaxPoints = RibbonMaxPoints,
+        RibbonMinSegmentDist = RibbonMinSegmentDist,
+        RibbonTeleportDist = RibbonTeleportDist,
+        RibbonUvTileLength = RibbonUvTileLength,
+        RibbonWidth = RibbonWidth,
     };
 }
 
@@ -592,6 +609,62 @@ public sealed class VfxEffectDocument
         };
     }
 
+    public static VfxEffectDocument CreateRibbonTrail()
+    {
+        var trail = new VfxEmitterModel
+        {
+            Id = "trail",
+            DisplayName = "拖尾 Trail",
+            Enabled = true,
+            Space = VfxSpace.World,
+            EmitShape = VfxShapeKind.Point,
+            RenderMode = VfxRenderKind.Ribbon,
+            BlendMode = VfxBlendKind.Additive,
+            ProceduralShape = VfxProceduralKind.Texture,
+            StartTick = 0u,
+            BurstCount = 0u,
+            RatePerSecond = 0.0f,
+            EmitDurationTicks = 60u,
+            LoopCount = 0u,
+            LoopPeriodTicks = 60u,
+            Capacity = 64u,
+            LifeTicksMin = 30u,
+            LifeTicksMax = 30u,
+            SizeMin = 0.30f,
+            SizeMax = 0.30f,
+            BaseColorRgba = [0.35f, 0.85f, 1.0f, 0.95f],
+            HdrIntensity = 2.6f,
+            StretchFactor = 0.06f,
+            StretchMinLength = 0.04f,
+            RibbonMaxPoints = 48u,
+            RibbonMinSegmentDist = 0.08f,
+            RibbonTeleportDist = 3.5f,
+            RibbonUvTileLength = 1.0f,
+            RibbonWidth = 0.32f,
+            SoftFadeMeters = 0.0f,
+        };
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            float u = i / (float)(VfxEmitterModel.CurveSampleCount - 1);
+            trail.SizeOverLifeLut[i] = MathF.Max(0.08f, 1.0f - 0.85f * u);
+            trail.ColorOverLifeLut[i * 4 + 3] = MathF.Pow(1.0f - u, 1.3f);
+        }
+        return new VfxEffectDocument
+        {
+            Id = "fx.ribbon_trail",
+            DisplayName = "Ribbon Trail",
+            Seed = 77u,
+            BoundsMin = [-8.0f, -2.0f, -8.0f],
+            BoundsMax = [8.0f, 6.0f, 8.0f],
+            Parameters =
+            [
+                new VfxParameterModel { Id = "intensity", Type = VfxParameterKind.Float, DefaultValue = [1.0f, 0.0f, 0.0f, 1.0f], MinValue = 0.0f, MaxValue = 4.0f },
+                new VfxParameterModel { Id = "tint", Type = VfxParameterKind.LinearRgb, DefaultValue = [0.35f, 0.85f, 1.0f, 1.0f], MinValue = 0.0f, MaxValue = 4.0f },
+            ],
+            Emitters = [trail],
+        };
+    }
+
     public static VfxEffectDocument CreateFromTemplate(string templateName, string? idOverride = null)
     {
         VfxEffectDocument doc = templateName.ToLowerInvariant() switch
@@ -600,8 +673,9 @@ public sealed class VfxEffectDocument
             "muzzle" or "muzzle_flash" => CreateMuzzleFlash(),
             "smoke" or "smoke_column" or "smoke_loop" => CreateSmokeColumn(),
             "fire" or "fire_loop" => CreateFireLoop(),
+            "ribbon" or "ribbon_trail" => CreateRibbonTrail(),
             "blank" => CreateBlank(),
-            _ => throw new ArgumentException($"Unknown VFX template '{templateName}'. Supported: impact_metal, muzzle_flash, smoke_column, fire_loop, blank."),
+            _ => throw new ArgumentException($"Unknown VFX template '{templateName}'. Supported: impact_metal, muzzle_flash, smoke_column, fire_loop, ribbon_trail, blank."),
         };
         if (!string.IsNullOrWhiteSpace(idOverride)) doc.Id = idOverride;
         return doc;

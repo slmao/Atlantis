@@ -100,6 +100,123 @@ class ByteReader {
   return true;
 }
 
+[[nodiscard]] atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeWithSchema(
+    const VfxProgram& program, std::uint32_t schemaVersion) {
+  using R = atlantis::Result<std::vector<std::byte>, VfxArtifactError>;
+  const auto valid = validateVfxProgram(program);
+  if (valid.isErr()) return R::Err(valid.error());
+
+  if (schemaVersion == kVfxArtifactSchemaVersionV1) {
+    for (const auto& e : program.emitters) {
+      if (e.renderMode == VfxRenderMode::Ribbon) {
+        return R::Err(VfxArtifactError::InvalidEmitter);
+      }
+    }
+  } else if (schemaVersion != kVfxArtifactSchemaVersion) {
+    return R::Err(VfxArtifactError::UnsupportedSchema);
+  }
+
+  std::vector<std::byte> out;
+  out.reserve(512U + program.emitters.size() * 544U);
+
+  // Header (32 B).
+  out.insert(out.end(), kMagic.begin(), kMagic.end());
+  writeU32(out, schemaVersion);
+  writeU32(out, program.tickHz);
+  writeU32(out, program.defaultSeed);
+  writeU32(out, static_cast<std::uint32_t>(program.parameters.size()));
+  writeU32(out, static_cast<std::uint32_t>(program.emitters.size()));
+  writeU32(out, 0U);  // flags
+  writeU32(out, 0U);  // reserved
+
+  writeString(out, program.id);
+  for (float v : program.boundsMin) writeF32(out, v);
+  for (float v : program.boundsMax) writeF32(out, v);
+
+  for (const auto& p : program.parameters) {
+    writeString(out, p.id);
+    writeU8(out, static_cast<std::uint8_t>(p.type));
+    writeU8(out, 0U);
+    writeU8(out, 0U);
+    writeU8(out, 0U);
+    for (float v : p.defaultValue) writeF32(out, v);
+    writeF32(out, p.minValue);
+    writeF32(out, p.maxValue);
+  }
+
+  for (const auto& e : program.emitters) {
+    const std::uint32_t hash = e.stableHash != 0U ? e.stableHash : computeVfxStableHash(e.id);
+    writeString(out, e.id);
+    writeU32(out, hash);
+    writeU8(out, e.enabled ? 1U : 0U);
+    writeU8(out, static_cast<std::uint8_t>(e.space));
+    writeU8(out, static_cast<std::uint8_t>(e.emitShape));
+    writeU8(out, static_cast<std::uint8_t>(e.renderMode));
+    writeU8(out, static_cast<std::uint8_t>(e.blendMode));
+    writeU8(out, static_cast<std::uint8_t>(e.proceduralShape));
+    writeU8(out, e.flipbookCols);
+    writeU8(out, e.flipbookRows);
+
+    writeU32(out, e.startTick);
+    writeU32(out, e.burstCount);
+    writeF32(out, e.ratePerSecond);
+    writeU32(out, e.emitDurationTicks);
+    writeU32(out, e.loopCount);
+    writeU32(out, e.loopPeriodTicks);
+    writeU32(out, e.capacity);
+
+    for (float v : e.localOffset) writeF32(out, v);
+    writeF32(out, e.shapeRadius);
+    writeF32(out, e.coneAngleRadians);
+    writeF32(out, e.speedMin);
+    writeF32(out, e.speedMax);
+    writeF32(out, e.tiltMinRadians);
+    writeF32(out, e.tiltMaxRadians);
+    writeU32(out, e.lifeTicksMin);
+    writeU32(out, e.lifeTicksMax);
+    writeF32(out, e.sizeMin);
+    writeF32(out, e.sizeMax);
+    writeF32(out, e.rotationMinRadians);
+    writeF32(out, e.rotationMaxRadians);
+    for (float v : e.baseColorRgba) writeF32(out, v);
+
+    writeF32(out, e.hdrIntensity);
+    for (float v : e.gravity) writeF32(out, v);
+    writeF32(out, e.drag);
+    writeF32(out, e.angularVelocityMin);
+    writeF32(out, e.angularVelocityMax);
+    writeF32(out, e.stretchFactor);
+    writeF32(out, e.stretchMinLength);
+    writeF32(out, e.flipbookFps);
+    writeF32(out, e.buoyancy);
+    for (float v : e.sizeOverLifeLut) writeF32(out, v);
+    for (float v : e.colorOverLifeLut) writeF32(out, v);
+
+    writeU32(out, e.textureSlotIndex);
+    writeF32(out, e.intensityParamWeight);
+    writeF32(out, e.tintParamWeight);
+    writeU32(out, 0U);
+    writeU32(out, 0U);
+
+    if (schemaVersion == kVfxArtifactSchemaVersion) {
+      // Spec 0285 F2 extension block (32 B per emitter).
+      writeU8(out, e.flipbookBlend ? 1U : 0U);
+      writeU8(out, 0U);
+      writeU8(out, 0U);
+      writeU8(out, 0U);
+      writeF32(out, e.softFadeMeters);
+      writeU32(out, e.ribbonMaxPoints);
+      writeF32(out, e.ribbonMinSegmentDist);
+      writeF32(out, e.ribbonTeleportDist);
+      writeF32(out, e.ribbonUvTileLength);
+      writeF32(out, e.ribbonWidth);
+      writeU32(out, 0U);
+    }
+  }
+
+  return R::Ok(std::move(out));
+}
+
 }  // namespace
 
 std::string_view toString(VfxArtifactError error) noexcept {
@@ -183,7 +300,8 @@ atlantis::Result<bool, VfxArtifactError> validateVfxProgram(const VfxProgram& pr
         e.emitShape != VfxEmitShape::Cone) {
       return R::Err(VfxArtifactError::InvalidEmitter);
     }
-    if (e.renderMode != VfxRenderMode::Billboard && e.renderMode != VfxRenderMode::StretchedBillboard) {
+    if (e.renderMode != VfxRenderMode::Billboard && e.renderMode != VfxRenderMode::StretchedBillboard &&
+        e.renderMode != VfxRenderMode::Ribbon) {
       return R::Err(VfxArtifactError::InvalidEmitter);
     }
     if (e.blendMode != VfxBlendMode::PremultipliedAlpha && e.blendMode != VfxBlendMode::Additive) {
@@ -255,99 +373,28 @@ atlantis::Result<bool, VfxArtifactError> validateVfxProgram(const VfxProgram& pr
     if (!isFiniteFloat(e.intensityParamWeight) || !isFiniteFloat(e.tintParamWeight)) {
       return R::Err(VfxArtifactError::InvalidValue);
     }
+    if (!isFiniteFloat(e.softFadeMeters) || e.softFadeMeters < 0.0f) {
+      return R::Err(VfxArtifactError::InvalidValue);
+    }
+    if (e.ribbonMaxPoints < 2U || e.ribbonMaxPoints > kVfxMaxRibbonPoints) {
+      return R::Err(VfxArtifactError::InvalidEmitter);
+    }
+    if (!isFiniteFloat(e.ribbonMinSegmentDist) || e.ribbonMinSegmentDist < 0.0f ||
+        !isFiniteFloat(e.ribbonTeleportDist) || e.ribbonTeleportDist < 0.0f ||
+        !isFiniteFloat(e.ribbonUvTileLength) || e.ribbonUvTileLength <= 0.0f ||
+        !isFiniteFloat(e.ribbonWidth) || e.ribbonWidth <= 0.0f) {
+      return R::Err(VfxArtifactError::InvalidValue);
+    }
   }
   return R::Ok(true);
 }
 
 atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifact(const VfxProgram& program) {
-  using R = atlantis::Result<std::vector<std::byte>, VfxArtifactError>;
-  const auto valid = validateVfxProgram(program);
-  if (valid.isErr()) return R::Err(valid.error());
+  return encodeWithSchema(program, kVfxArtifactSchemaVersion);
+}
 
-  std::vector<std::byte> out;
-  out.reserve(512U + program.emitters.size() * 512U);
-
-  // Header (32 B).
-  out.insert(out.end(), kMagic.begin(), kMagic.end());
-  writeU32(out, kVfxArtifactSchemaVersion);
-  writeU32(out, program.tickHz);
-  writeU32(out, program.defaultSeed);
-  writeU32(out, static_cast<std::uint32_t>(program.parameters.size()));
-  writeU32(out, static_cast<std::uint32_t>(program.emitters.size()));
-  writeU32(out, 0U);  // flags
-  writeU32(out, 0U);  // reserved
-
-  writeString(out, program.id);
-  for (float v : program.boundsMin) writeF32(out, v);
-  for (float v : program.boundsMax) writeF32(out, v);
-
-  for (const auto& p : program.parameters) {
-    writeString(out, p.id);
-    writeU8(out, static_cast<std::uint8_t>(p.type));
-    writeU8(out, 0U);
-    writeU8(out, 0U);
-    writeU8(out, 0U);
-    for (float v : p.defaultValue) writeF32(out, v);
-    writeF32(out, p.minValue);
-    writeF32(out, p.maxValue);
-  }
-
-  for (const auto& e : program.emitters) {
-    const std::uint32_t hash = e.stableHash != 0U ? e.stableHash : computeVfxStableHash(e.id);
-    writeString(out, e.id);
-    writeU32(out, hash);
-    writeU8(out, e.enabled ? 1U : 0U);
-    writeU8(out, static_cast<std::uint8_t>(e.space));
-    writeU8(out, static_cast<std::uint8_t>(e.emitShape));
-    writeU8(out, static_cast<std::uint8_t>(e.renderMode));
-    writeU8(out, static_cast<std::uint8_t>(e.blendMode));
-    writeU8(out, static_cast<std::uint8_t>(e.proceduralShape));
-    writeU8(out, e.flipbookCols);
-    writeU8(out, e.flipbookRows);
-
-    writeU32(out, e.startTick);
-    writeU32(out, e.burstCount);
-    writeF32(out, e.ratePerSecond);
-    writeU32(out, e.emitDurationTicks);
-    writeU32(out, e.loopCount);
-    writeU32(out, e.loopPeriodTicks);
-    writeU32(out, e.capacity);
-
-    for (float v : e.localOffset) writeF32(out, v);
-    writeF32(out, e.shapeRadius);
-    writeF32(out, e.coneAngleRadians);
-    writeF32(out, e.speedMin);
-    writeF32(out, e.speedMax);
-    writeF32(out, e.tiltMinRadians);
-    writeF32(out, e.tiltMaxRadians);
-    writeU32(out, e.lifeTicksMin);
-    writeU32(out, e.lifeTicksMax);
-    writeF32(out, e.sizeMin);
-    writeF32(out, e.sizeMax);
-    writeF32(out, e.rotationMinRadians);
-    writeF32(out, e.rotationMaxRadians);
-    for (float v : e.baseColorRgba) writeF32(out, v);
-
-    writeF32(out, e.hdrIntensity);
-    for (float v : e.gravity) writeF32(out, v);
-    writeF32(out, e.drag);
-    writeF32(out, e.angularVelocityMin);
-    writeF32(out, e.angularVelocityMax);
-    writeF32(out, e.stretchFactor);
-    writeF32(out, e.stretchMinLength);
-    writeF32(out, e.flipbookFps);
-    writeF32(out, e.buoyancy);
-    for (float v : e.sizeOverLifeLut) writeF32(out, v);
-    for (float v : e.colorOverLifeLut) writeF32(out, v);
-
-    writeU32(out, e.textureSlotIndex);
-    writeF32(out, e.intensityParamWeight);
-    writeF32(out, e.tintParamWeight);
-    writeU32(out, 0U);
-    writeU32(out, 0U);
-  }
-
-  return R::Ok(std::move(out));
+atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifactV1(const VfxProgram& program) {
+  return encodeWithSchema(program, kVfxArtifactSchemaVersionV1);
 }
 
 atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const std::byte> bytes) {
@@ -368,7 +415,9 @@ atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const
       !reader.readU32(reserved)) {
     return R::Err(VfxArtifactError::TooSmall);
   }
-  if (schemaVersion != kVfxArtifactSchemaVersion) return R::Err(VfxArtifactError::UnsupportedSchema);
+  if (schemaVersion != kVfxArtifactSchemaVersionV1 && schemaVersion != kVfxArtifactSchemaVersion) {
+    return R::Err(VfxArtifactError::UnsupportedSchema);
+  }
   if (flags != 0U || reserved != 0U) return R::Err(VfxArtifactError::MalformedData);
   if (paramCount > kVfxMaxParameters) return R::Err(VfxArtifactError::InvalidParameter);
   if (emitterCount == 0U || emitterCount > kVfxMaxEmitters) return R::Err(VfxArtifactError::InvalidEmitter);
@@ -402,6 +451,7 @@ atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const
     if (!reader.readF32(p.minValue) || !reader.readF32(p.maxValue)) return R::Err(VfxArtifactError::MalformedData);
   }
 
+  const std::uint8_t maxRenderByte = schemaVersion == kVfxArtifactSchemaVersionV1 ? 1U : 2U;
   program.emitters.resize(emitterCount);
   for (auto& e : program.emitters) {
     std::uint8_t enabledByte = 0;
@@ -416,7 +466,8 @@ atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const
         !reader.readU8(e.flipbookRows)) {
       return R::Err(VfxArtifactError::MalformedData);
     }
-    if (enabledByte > 1U || spaceByte > 1U || shapeByte > 2U || renderByte > 1U || blendByte > 1U || procByte > 3U) {
+    if (enabledByte > 1U || spaceByte > 1U || shapeByte > 2U || renderByte > maxRenderByte ||
+        blendByte > 1U || procByte > 3U) {
       return R::Err(VfxArtifactError::InvalidEmitter);
     }
     e.enabled = enabledByte != 0U;
@@ -468,6 +519,24 @@ atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const
       return R::Err(VfxArtifactError::MalformedData);
     }
     if (res0 != 0U || res1 != 0U) return R::Err(VfxArtifactError::MalformedData);
+
+    if (schemaVersion == kVfxArtifactSchemaVersion) {
+      std::uint8_t flipBlendByte = 0;
+      std::uint8_t pad0 = 0;
+      std::uint8_t pad1 = 0;
+      std::uint8_t pad2 = 0;
+      std::uint32_t f2Res = 0;
+      if (!reader.readU8(flipBlendByte) || !reader.readU8(pad0) || !reader.readU8(pad1) || !reader.readU8(pad2) ||
+          !reader.readF32(e.softFadeMeters) || !reader.readU32(e.ribbonMaxPoints) ||
+          !reader.readF32(e.ribbonMinSegmentDist) || !reader.readF32(e.ribbonTeleportDist) ||
+          !reader.readF32(e.ribbonUvTileLength) || !reader.readF32(e.ribbonWidth) || !reader.readU32(f2Res)) {
+        return R::Err(VfxArtifactError::MalformedData);
+      }
+      if (flipBlendByte > 1U || pad0 != 0U || pad1 != 0U || pad2 != 0U || f2Res != 0U) {
+        return R::Err(VfxArtifactError::MalformedData);
+      }
+      e.flipbookBlend = flipBlendByte != 0U;
+    }
   }
 
   if (reader.remaining() != 0U) return R::Err(VfxArtifactError::MalformedData);
@@ -488,7 +557,6 @@ VfxProgram makeImpactMetalProgram(std::uint32_t smokeCount, std::uint32_t smokeL
       {.id = "tint", .type = VfxParameterType::LinearRgb, .defaultValue = {1.0f, 0.8f, 0.55f, 1.0f}, .minValue = 0.0f, .maxValue = 4.0f},
   };
 
-  // Emitter 0: flash (1 burst, 6 ticks, Additive SoftRadialGlow).
   VfxEmitterProgram flash{};
   flash.id = "flash";
   flash.stableHash = computeVfxStableHash(flash.id);
@@ -516,7 +584,6 @@ VfxProgram makeImpactMetalProgram(std::uint32_t smokeCount, std::uint32_t smokeL
     flash.colorOverLifeLut[i * 4U + 3U] = std::pow(1.0f - u, 1.6f);
   }
 
-  // Emitter 1: sparks (48 burst, 36 ticks, Additive StretchedBillboard SparkStreak).
   VfxEmitterProgram sparks{};
   sparks.id = "sparks";
   sparks.stableHash = computeVfxStableHash(sparks.id);
@@ -556,7 +623,6 @@ VfxProgram makeImpactMetalProgram(std::uint32_t smokeCount, std::uint32_t smokeL
     sparks.colorOverLifeLut[i * 4U + 3U] = std::max(0.0f, 1.0f - std::pow(u, 2.1f));
   }
 
-  // Emitter 2: smoke (24 burst default / 12 mobile, 54 ticks default / 36 mobile, PremultipliedAlpha SoftSmokePuff).
   VfxEmitterProgram smoke{};
   smoke.id = "smoke";
   smoke.stableHash = computeVfxStableHash(smoke.id);
@@ -621,7 +687,7 @@ VfxProgram makeSmokeColumnProgram() {
   plume.burstCount = 0U;
   plume.ratePerSecond = 15.0f;
   plume.emitDurationTicks = 60U;
-  plume.loopCount = 0U;  // infinite continuous loop until Drain/Kill
+  plume.loopCount = 0U;
   plume.loopPeriodTicks = 60U;
   plume.capacity = 64U;
   plume.shapeRadius = 0.25f;
@@ -650,6 +716,56 @@ VfxProgram makeSmokeColumnProgram() {
   }
 
   p.emitters = {std::move(plume)};
+  return p;
+}
+
+VfxProgram makeRibbonTrailProgram() {
+  VfxProgram p{};
+  p.id = "fx.ribbon_trail";
+  p.tickHz = 60U;
+  p.defaultSeed = 77U;
+  p.boundsMin = {-8.0f, -2.0f, -8.0f};
+  p.boundsMax = {8.0f, 6.0f, 8.0f};
+  p.parameters = {
+      {.id = "intensity", .type = VfxParameterType::Float, .defaultValue = {1.0f, 0.0f, 0.0f, 1.0f}, .minValue = 0.0f, .maxValue = 4.0f},
+      {.id = "tint", .type = VfxParameterType::LinearRgb, .defaultValue = {0.35f, 0.85f, 1.0f, 1.0f}, .minValue = 0.0f, .maxValue = 4.0f},
+  };
+
+  VfxEmitterProgram trail{};
+  trail.id = "trail";
+  trail.stableHash = computeVfxStableHash(trail.id);
+  trail.space = VfxSimulationSpace::World;
+  trail.emitShape = VfxEmitShape::Point;
+  trail.renderMode = VfxRenderMode::Ribbon;
+  trail.blendMode = VfxBlendMode::Additive;
+  trail.proceduralShape = VfxProceduralShape::Texture;
+  trail.startTick = 0U;
+  trail.burstCount = 0U;
+  trail.ratePerSecond = 0.0f;
+  trail.emitDurationTicks = 60U;
+  trail.loopCount = 0U;
+  trail.loopPeriodTicks = 60U;
+  trail.capacity = 64U;
+  trail.lifeTicksMin = 30U;
+  trail.lifeTicksMax = 30U;
+  trail.sizeMin = 0.30f;
+  trail.sizeMax = 0.30f;
+  trail.baseColorRgba = {0.35f, 0.85f, 1.0f, 0.95f};
+  trail.hdrIntensity = 2.6f;
+  trail.ribbonMaxPoints = 48U;
+  trail.ribbonMinSegmentDist = 0.08f;
+  trail.ribbonTeleportDist = 3.5f;
+  trail.ribbonUvTileLength = 1.0f;
+  trail.ribbonWidth = 0.32f;
+  trail.softFadeMeters = 0.0f;
+  trail.colorOverLifeLut = makeIdentityVfxColorLut();
+  for (std::size_t i = 0; i < kVfxCurveSampleCount; ++i) {
+    const float u = static_cast<float>(i) / static_cast<float>(kVfxCurveSampleCount - 1U);
+    trail.sizeOverLifeLut[i] = std::max(0.08f, 1.0f - 0.85f * u);
+    trail.colorOverLifeLut[i * 4U + 3U] = std::pow(1.0f - u, 1.3f);
+  }
+
+  p.emitters = {std::move(trail)};
   return p;
 }
 

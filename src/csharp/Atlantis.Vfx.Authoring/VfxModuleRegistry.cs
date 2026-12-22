@@ -111,6 +111,22 @@ public static class VfxModuleRegistry
                 new("stretchFactor", "float", "seconds", 0.055, 0.0, 2.0, "Velocity stretch length factor."),
                 new("flipbookCols", "int", "tiles", 1, 1, 32, "Atlas columns."),
                 new("flipbookRows", "int", "tiles", 1, 1, 32, "Atlas rows."),
+                new("flipbookBlend", "int", "0|1", 0, 0, 1, "Smooth temporal cross-fade between adjacent flipbook cells."),
+                new("softFadeMeters", "float", "meters", 0.0, 0.0, 20.0, "Linear depth soft-particle intersection fade distance (0 = hard)."),
+            ]),
+        new(
+            "output.ribbon",
+            "Ribbon / Trail Renderer",
+            VfxStage.Output,
+            Reads: ["emitter.transform", "clock.tick"],
+            Writes: ["render.ribbonStrip48B"],
+            Fields:
+            [
+                new("ribbonMaxPoints", "int", "points", 32, 2, 256, "Ring-buffer trail history capacity."),
+                new("ribbonMinSegmentDist", "float", "meters", 0.08, 0.0, 10.0, "Minimum segment length between sampled trail points."),
+                new("ribbonTeleportDist", "float", "meters", 4.0, 0.0, 1000.0, "Distance threshold breaking strip cleanly on teleport."),
+                new("ribbonUvTileLength", "float", "meters", 1.0, 0.01, 100.0, "Arc length per 1.0 U tile."),
+                new("ribbonWidth", "float", "meters", 0.25, 0.005, 50.0, "Base ribbon width modulated by sizeOverLifeLut."),
             ]),
     ];
 

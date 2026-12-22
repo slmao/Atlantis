@@ -1,7 +1,8 @@
-// Spec 0278 R2 / ADR 0315 D3: hardware-instanced 3D VFX sprite particles.
-// Expands a shared unit quad (binding 0, 16 B/vertex) from a 64 B per-instance stream (binding 1:
-// center+width, axisOrAngle+height, linearHDR+alpha, uvOffset+uvScale) in Billboard or
-// velocity-stretched Billboard mode, with optional procedural sprite shapes multiplied by binding 1 texture.
+// Spec 0284 R2 / Spec 0285 R2 / ADR 0321-0322: hardware-instanced 3D VFX sprite particles.
+// Expands a shared unit quad (binding 0, 16 B/vertex) from an 80 B per-instance stream (binding 1:
+// center+width, axisOrAngle+height, linearHDR+alpha, uvOffset+uvScale, nextUvOffset+blendFactor+softFade)
+// in Billboard or velocity-stretched Billboard mode, with temporal flipbook cross-fade and optional
+// procedural sprite shapes multiplied by binding 1 texture.
 
 #include "../deferred_opaque_probe/camera.slang"
 
@@ -28,13 +29,16 @@ struct VertexInput {
     [[vk::location(3)]] float4 axisOrAngleHeight;
     [[vk::location(4)]] float4 rgbAlpha;
     [[vk::location(5)]] float4 uvRect;
+    [[vk::location(6)]] float4 nextUvAndParams;
 };
 
 struct Varying {
     float4 position : SV_Position;
-    float2 atlasUv : TEXCOORD0;
-    float2 quadUv : TEXCOORD1;
-    float4 rgbAlpha : TEXCOORD2;
+    float2 atlasUv0 : TEXCOORD0;
+    float2 atlasUv1 : TEXCOORD1;
+    float2 quadUv : TEXCOORD2;
+    float4 rgbAlpha : TEXCOORD3;
+    float2 blendAndSoft : TEXCOORD4;
 };
 
 [shader("vertex")]
@@ -50,7 +54,6 @@ Varying vertexMain(VertexInput input) {
 
     float3 worldOffset;
     if (push.renderMode == 1u) {
-        // Velocity-stretched billboard: width along motion axis, height perpendicular to view & axis.
         float3 axis = input.axisOrAngleHeight.xyz;
         float axisLen = length(axis);
         float3 dir = (axisLen > 1e-4) ? (axis / axisLen) : camRight;
@@ -60,7 +63,6 @@ Varying vertexMain(VertexInput input) {
         float3 side = cross(viewDir, dir);
         float sideLen = length(side);
         if (sideLen < 1e-3) {
-            // Near-parallel view fallback avoids degeneracy and preserves stable orientation.
             float3 fallbackRef = (abs(dot(dir, camUp)) < 0.9) ? camUp : camRight;
             side = normalize(cross(fallbackRef, dir));
         } else {
@@ -68,7 +70,6 @@ Varying vertexMain(VertexInput input) {
         }
         worldOffset = dir * (input.corner.x * width) + side * (input.corner.y * height);
     } else {
-        // Camera-facing billboard rotated by axisOrAngleHeight.x radians in view plane.
         float angle = input.axisOrAngleHeight.x;
         float s = sin(angle);
         float c = cos(angle);
@@ -80,9 +81,11 @@ Varying vertexMain(VertexInput input) {
 
     float4 worldPos = float4(center + worldOffset, 1.0);
     output.position = mul(camera.projection, mul(camera.view, worldPos));
-    output.atlasUv = input.uvRect.xy + input.quadUv * input.uvRect.zw;
+    output.atlasUv0 = input.uvRect.xy + input.quadUv * input.uvRect.zw;
+    output.atlasUv1 = input.nextUvAndParams.xy + input.quadUv * input.uvRect.zw;
     output.quadUv = input.quadUv;
     output.rgbAlpha = input.rgbAlpha;
+    output.blendAndSoft = input.nextUvAndParams.zw;
     return output;
 }
 
@@ -95,7 +98,6 @@ float4 evaluateProceduralShape(uint shape, float2 qUv) {
     float r = length(centered);
 
     if (shape == 1u) {
-        // SoftRadialGlow: bright incandescent core + smooth exponential halo.
         if (r >= 1.0) return float4(0.0, 0.0, 0.0, 0.0);
         float core = exp(-r * r * 9.0);
         float halo = pow(saturate(1.0 - r), 2.2);
@@ -105,7 +107,6 @@ float4 evaluateProceduralShape(uint shape, float2 qUv) {
     }
 
     if (shape == 2u) {
-        // SparkStreak: elongated streak along +U with hot tip and smooth tapered tail.
         float u = saturate(qUv.x);
         float v = centered.y;
         float headFalloff = (u > 0.85) ? exp(-42.0 * (u - 0.85) * (u - 0.85)) : 1.0;
@@ -117,7 +118,6 @@ float4 evaluateProceduralShape(uint shape, float2 qUv) {
         return float4(tint, alpha);
     }
 
-    // SoftSmokePuff (shape == 3): soft multi-lobe volumetric cloud with subtle top-lit shading.
     if (r >= 1.0) return float4(0.0, 0.0, 0.0, 0.0);
     float lobe1 = saturate(1.0 - length(centered - float2(-0.22, -0.14)) * 1.32);
     float lobe2 = saturate(1.0 - length(centered - float2(0.24, -0.06)) * 1.38);
@@ -133,7 +133,12 @@ float4 evaluateProceduralShape(uint shape, float2 qUv) {
 
 [shader("fragment")]
 float4 fragmentMain(Varying input) : SV_Target {
-    float4 texSample = spriteTexture.Sample(input.atlasUv);
+    float4 texSample = spriteTexture.Sample(input.atlasUv0);
+    float blendFactor = saturate(input.blendAndSoft.x);
+    if (blendFactor > 1e-4) {
+        float4 nextSample = spriteTexture.Sample(input.atlasUv1);
+        texSample = lerp(texSample, nextSample, blendFactor);
+    }
     float4 shapeSample = evaluateProceduralShape(push.proceduralShape, input.quadUv);
     float3 rgb = input.rgbAlpha.rgb * texSample.rgb * shapeSample.rgb;
     float alpha = saturate(input.rgbAlpha.a * texSample.a * shapeSample.a);

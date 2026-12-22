@@ -320,9 +320,19 @@ struct VfxGpuFixture {
   // VFX GPU resources
   std::unique_ptr<Pipeline> vfxBlendPipeline;
   std::unique_ptr<Pipeline> vfxAdditivePipeline;
+  std::unique_ptr<Pipeline> vfxSoftBlendPipeline;
+  std::unique_ptr<Pipeline> vfxSoftAdditivePipeline;
+  std::unique_ptr<Pipeline> vfxRibbonBlendPipeline;
+  std::unique_ptr<Pipeline> vfxRibbonAdditivePipeline;
+  std::unique_ptr<Pipeline> vfxRibbonSoftBlendPipeline;
+  std::unique_ptr<Pipeline> vfxSoftCopyPipeline;
+  std::unique_ptr<atlantis::rhi::HdrColorTarget> vfxSoftHdrTarget;
+  std::unique_ptr<Sampler> nearestClampSampler;
   std::unique_ptr<Buffer> quadVb;
   std::unique_ptr<Buffer> quadIb;
   std::unique_ptr<Buffer> instanceVb;
+  std::unique_ptr<Buffer> ribbonVb;
+  std::unique_ptr<Buffer> ribbonIb;
 
   static constexpr Extent2D kExtent{128, 128};
 
@@ -376,6 +386,11 @@ struct VfxGpuFixture {
     }();
     linearClampSampler = [&] {
       auto r = device->createSampler({.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge});
+      REQUIRE(r.isOk());
+      return std::move(r.value());
+    }();
+    nearestClampSampler = [&] {
+      auto r = device->createSampler({.filter = Filter::Nearest, .addressMode = AddressMode::ClampToEdge});
       REQUIRE(r.isOk());
       return std::move(r.value());
     }();
@@ -450,6 +465,113 @@ struct VfxGpuFixture {
     vfxBlendPipeline = makeVfxPipe(ColorBlendMode::PremultipliedAlpha);
     vfxAdditivePipeline = makeVfxPipe(ColorBlendMode::Additive);
 
+    const auto vfxSoftVert = readSpirv(*manifest.resolveVertexSpirv("vfx_particle_soft"));
+    const auto vfxSoftFrag = readSpirv(*manifest.resolveFragmentSpirv("vfx_particle_soft"));
+    const auto makeSoftPipe = [&](ColorBlendMode blend) {
+      auto r = device->createPipeline({
+          .vertexShader = {vfxSoftVert.data(), vfxSoftVert.size()},
+          .fragmentShader = {vfxSoftFrag.data(), vfxSoftFrag.size()},
+          .vertexInputLayout = atlantis::renderer::vfxParticleVertexInputLayout(),
+          .colorFormat = HdrFormat::Rgba16Float,
+          .pushConstantSizeBytes = sizeof(VfxParticlePushConstants),
+          .sampledTextureBindingCount = 2,
+          .hasCameraUniformBinding = true,
+          .hasDepthAttachment = false,
+          .depthWriteEnabled = false,
+          .depthTestEnabled = false,
+          .colorBlendMode = blend,
+          .cullMode = CullMode::None,
+      });
+      REQUIRE(r.isOk());
+      return std::move(r.value());
+    };
+    vfxSoftBlendPipeline = makeSoftPipe(ColorBlendMode::PremultipliedAlpha);
+    vfxSoftAdditivePipeline = makeSoftPipe(ColorBlendMode::Additive);
+
+    const auto ribVert = readSpirv(*manifest.resolveVertexSpirv("vfx_ribbon"));
+    const auto ribFrag = readSpirv(*manifest.resolveFragmentSpirv("vfx_ribbon"));
+    const auto makeRibPipe = [&](ColorBlendMode blend) {
+      auto r = device->createPipeline({
+          .vertexShader = {ribVert.data(), ribVert.size()},
+          .fragmentShader = {ribFrag.data(), ribFrag.size()},
+          .vertexInputLayout = atlantis::renderer::vfxRibbonVertexInputLayout(),
+          .colorFormat = HdrFormat::Rgba16Float,
+          .depthFormat = DepthFormat::D32Sfloat,
+          .pushConstantSizeBytes = sizeof(atlantis::renderer::VfxRibbonPushConstants),
+          .sampledTextureBindingCount = 1,
+          .hasCameraUniformBinding = true,
+          .hasDepthAttachment = true,
+          .depthWriteEnabled = false,
+          .depthTestEnabled = true,
+          .colorBlendMode = blend,
+          .cullMode = CullMode::None,
+      });
+      REQUIRE(r.isOk());
+      return std::move(r.value());
+    };
+    vfxRibbonBlendPipeline = makeRibPipe(ColorBlendMode::PremultipliedAlpha);
+    vfxRibbonAdditivePipeline = makeRibPipe(ColorBlendMode::Additive);
+
+    const auto ribSoftVert = readSpirv(*manifest.resolveVertexSpirv("vfx_ribbon_soft"));
+    const auto ribSoftFrag = readSpirv(*manifest.resolveFragmentSpirv("vfx_ribbon_soft"));
+    {
+      auto r = device->createPipeline({
+          .vertexShader = {ribSoftVert.data(), ribSoftVert.size()},
+          .fragmentShader = {ribSoftFrag.data(), ribSoftFrag.size()},
+          .vertexInputLayout = atlantis::renderer::vfxRibbonVertexInputLayout(),
+          .colorFormat = HdrFormat::Rgba16Float,
+          .pushConstantSizeBytes = sizeof(atlantis::renderer::VfxRibbonPushConstants),
+          .sampledTextureBindingCount = 2,
+          .hasCameraUniformBinding = true,
+          .hasDepthAttachment = false,
+          .depthWriteEnabled = false,
+          .depthTestEnabled = false,
+          .colorBlendMode = ColorBlendMode::PremultipliedAlpha,
+          .cullMode = CullMode::None,
+      });
+      REQUIRE(r.isOk());
+      vfxRibbonSoftBlendPipeline = std::move(r.value());
+    }
+
+    const auto copyVert = readSpirv(*manifest.resolveVertexSpirv("temporal_antialiasing/composite"));
+    const auto copyFrag = readSpirv(*manifest.resolveFragmentSpirv("temporal_antialiasing/composite"));
+    {
+      const std::array<atlantis::rhi::SpecializationConstant, 1> exactSpec{
+          atlantis::rhi::SpecializationConstant{.constantId = 0U, .value = 1U}};
+      auto r = device->createPipeline({
+          .vertexShader = {copyVert.data(), copyVert.size()},
+          .fragmentShader = {copyFrag.data(), copyFrag.size()},
+          .vertexInputLayout = fullscreenLayout(),
+          .colorFormat = HdrFormat::Rgba16Float,
+          .pushConstantSizeBytes = 0U,
+          .sampledTextureBindingCount = 1U,
+          .hasCameraUniformBinding = false,
+          .hasDepthAttachment = false,
+          .depthWriteEnabled = false,
+          .depthTestEnabled = false,
+          .fragmentSpecializationConstants = exactSpec,
+      });
+      REQUIRE(r.isOk());
+      vfxSoftCopyPipeline = std::move(r.value());
+    }
+    {
+      auto tgt = device->createHdrColorTarget({.extent = kExtent, .format = HdrFormat::Rgba16Float});
+      REQUIRE(tgt.isOk());
+      vfxSoftHdrTarget = std::move(tgt.value());
+    }
+    ribbonVb = [&] {
+      auto r = device->createBuffer({.purpose = BufferPurpose::Vertex,
+                                     .sizeBytes = sizeof(atlantis::renderer::VfxRibbonVertex) * 64U});
+      REQUIRE(r.isOk());
+      return std::move(r.value());
+    }();
+    ribbonIb = [&] {
+      auto r = device->createBuffer(
+          {.purpose = BufferPurpose::Index, .sizeBytes = sizeof(std::uint32_t) * 192U, .indexType = IndexType::Uint32});
+      REQUIRE(r.isOk());
+      return std::move(r.value());
+    }();
+
     const auto verts = atlantis::renderer::vfxQuadVertices();
     const auto indices = atlantis::renderer::vfxQuadIndices();
     quadVb = [&] {
@@ -480,7 +602,12 @@ struct VfxGpuFixture {
   RenderResult render(RenderPath path, const CameraRig& cam, const std::array<float, 16>& proj,
                       std::vector<DrawItem> items, std::span<const VfxParticleInstance> instances,
                       std::span<const VfxBlendParticleRef> blendRefs,
-                      std::span<const VfxAdditiveBatch> additiveBatches) {
+                      std::span<const VfxAdditiveBatch> additiveBatches,
+                      std::span<const VfxBlendParticleRef> softBlendRefs = {},
+                      std::span<const atlantis::renderer::VfxRibbonVertex> ribVerts = {},
+                      std::span<const std::uint32_t> ribIndices = {},
+                      std::span<const atlantis::renderer::VfxRibbonBatch> hardAddRibbons = {},
+                      std::span<const atlantis::renderer::VfxRibbonBatch> softBlendRibbons = {}) {
     const auto lightView = makeLookAt({4.0f, 12.0f, 4.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}).view;
     const auto lightProj = makeOrtho(10.0f, 10.0f, 1.0f, 30.0f);
     writeCameraAndLightUniform(*cameraBuf, pipeline->shadowLightSpaceBuffer(), cam, proj, lightView, lightProj);
@@ -488,8 +615,15 @@ struct VfxGpuFixture {
     if (!instances.empty()) {
       std::memcpy(instanceVb->mappedData(), instances.data(), instances.size_bytes());
     }
+    if (!ribVerts.empty()) {
+      std::memcpy(ribbonVb->mappedData(), ribVerts.data(), ribVerts.size_bytes());
+    }
+    if (!ribIndices.empty()) {
+      std::memcpy(ribbonIb->mappedData(), ribIndices.data(), ribIndices.size_bytes());
+    }
 
-    const bool hasVfx = !blendRefs.empty() || !additiveBatches.empty();
+    const bool hasSoft = !softBlendRefs.empty() || !softBlendRibbons.empty();
+    const bool hasVfx = !blendRefs.empty() || !additiveBatches.empty() || !hardAddRibbons.empty() || hasSoft;
     const PreparedLiveView prepared = pipeline->prepareLiveView(
         view,
         LiveViewPrepareInput{
@@ -502,6 +636,7 @@ struct VfxGpuFixture {
             .materialsAddedThisFrame = true,
             .sceneGeneration = 1,
             .enableDeferredPath = (path == RenderPath::Deferred),
+            .preserveSampleableDepth = hasSoft,
             .hasVfxParticles = hasVfx,
         });
     if (path == RenderPath::Deferred) {
@@ -520,6 +655,16 @@ struct VfxGpuFixture {
           .instanceBuffer = *instanceVb,
           .blendParticles = blendRefs,
           .additiveBatches = additiveBatches,
+          .ribbonVertexBuffer = !ribVerts.empty() ? ribbonVb.get() : nullptr,
+          .ribbonIndexBuffer = !ribIndices.empty() ? ribbonIb.get() : nullptr,
+          .additiveRibbonBatches = hardAddRibbons,
+          .softHdrTarget = hasSoft ? vfxSoftHdrTarget.get() : nullptr,
+          .softCopyPipeline = hasSoft ? vfxSoftCopyPipeline.get() : nullptr,
+          .depthSampler = hasSoft ? nearestClampSampler.get() : nullptr,
+          .softBlendPipeline = hasSoft ? vfxSoftBlendPipeline.get() : nullptr,
+          .softAdditivePipeline = hasSoft ? vfxSoftAdditivePipeline.get() : nullptr,
+          .softBlendParticles = softBlendRefs,
+          .softBlendRibbonBatches = softBlendRibbons,
       });
     }
 
@@ -693,6 +838,156 @@ TEST_CASE("Spec 0278 R2 / Plan R03: Two-pointer transparent merging orders far s
                  << int(nearGreenInFrontOfGlass[1]) << "," << int(nearGreenInFrontOfGlass[2]) << ")");
     CHECK(static_cast<int>(farRedBehindGlass[2]) > static_cast<int>(farRedBehindGlass[0]) + 40);
     CHECK(static_cast<int>(nearGreenInFrontOfGlass[1]) > static_cast<int>(nearGreenInFrontOfGlass[2]) + 80);
+  }
+
+  fx.shutdown();
+}
+
+TEST_CASE("Spec 0285 R2-R4: Flipbook cross-fade, Depth Soft Particles wall fade & occlusion, and CPU Ribbon on Forward & Deferred (VVL=0)",
+          "[vulkan_backend][gpu][vfx_particle]") {
+  VfxGpuFixture fx;
+  fx.init("Atlantis VFX F2 Soft Flipbook Ribbon GPU Test");
+
+  // Opaque dark backdrop wall at Z = 0.0; camera at Z = +5.0 looking toward -Z.
+  Mesh wall = createVerticalQuadMesh(*fx.device, -6.0f, 6.0f, -6.0f, 6.0f, 0.0f);
+  const std::vector<DrawItem> sceneItems{
+      {.mesh = &wall, .material = fx.opaqueMat.get(), .objectToWorld = makeIdentity()},
+  };
+  const CameraRig cam = makeLookAt({0.0f, 0.0f, 5.0f}, {0.0f, 0.0f, -5.0f}, {0.0f, 1.0f, 0.0f});
+  const auto proj = makePerspective(0.85f, 1.0f, 0.2f, 40.0f);
+
+  // 1-3: Run Flipbook 2x2 blending, Depth Soft Particles (wall fade & occlusion), and CPU Ribbon
+  // (hard Additive & soft PremultipliedAlpha) on Forward first, then Deferred (single path transition).
+  const std::array<std::uint8_t, 16> atlas2x2{
+      255, 0,   0, 255,   0, 255,   0, 255,  // row 0: cell0 red, cell1 green
+        0, 0, 255, 255, 255, 255, 255, 255,  // row 1: cell2 blue, cell3 white
+  };
+  auto atlasTex = uploadTexture(*fx.device, SampledTextureFormat::Rgba8Srgb, {2, 2}, atlas2x2);
+
+  for (const RenderPath path : {RenderPath::Forward, RenderPath::Deferred}) {
+    // 1. Flipbook 2x2 frame blending: top-left (cell 0) = pure red, top-right (cell 1) = pure green.
+    {
+      const std::array<VfxParticleInstance, 1> hardCell0{{
+          {.centerWidth = {0.0f, 0.0f, 1.5f, 3.0f},
+           .axisOrAngleHeight = {0.0f, 0.0f, 0.0f, 3.0f},
+           .rgbAlpha = {1.5f, 1.5f, 1.5f, 0.95f},
+           .uvRect = {0.0f, 0.0f, 0.5f, 0.5f},
+           .nextUvAndParams = {0.5f, 0.0f, 0.0f, 0.0f}},
+      }};
+      const std::array<VfxParticleInstance, 1> blendedHalf{{
+          {.centerWidth = {0.0f, 0.0f, 1.5f, 3.0f},
+           .axisOrAngleHeight = {0.0f, 0.0f, 0.0f, 3.0f},
+           .rgbAlpha = {1.5f, 1.5f, 1.5f, 0.95f},
+           .uvRect = {0.0f, 0.0f, 0.5f, 0.5f},
+           .nextUvAndParams = {0.5f, 0.0f, 0.5f, 0.0f}},
+      }};
+      const std::array<VfxBlendParticleRef, 1> ref{{
+          {.sortDistanceSq = distSq(cam.position, {0.0f, 0.0f, 1.5f}),
+           .instanceIndex = 0U,
+           .renderMode = 0U,
+           .proceduralShape = 0U,
+           .texture = atlasTex.get(),
+           .sampler = fx.nearestClampSampler.get()},
+      }};
+      const auto out0 = fx.render(path, cam, proj, sceneItems, hardCell0, ref, {});
+      const auto outHalf = fx.render(path, cam, proj, sceneItems, blendedHalf, ref, {});
+      const auto px0 = samplePixel(out0.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+      const auto pxHalf = samplePixel(outHalf.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+      CHECK(static_cast<int>(px0[0]) > static_cast<int>(px0[1]) + 100);       // pure red cell 0
+      CHECK(static_cast<int>(pxHalf[0]) > 100);                               // blended yellow: strong red
+      CHECK(static_cast<int>(pxHalf[1]) > 100);                               // blended yellow: strong green
+      CHECK(std::abs(static_cast<int>(pxHalf[0]) - static_cast<int>(pxHalf[1])) < 45);
+    }
+
+    // 2. Depth Soft Particles on Forward & Deferred (wall at Z=0):
+    //    - Particle at Z=+0.20 (0.20 m in front of wall) with softFadeMeters=2.0 fades smoothly vs hard-edge!
+    //    - Particle at Z=-1.0 (behind wall) is 100% occluded (discard)!
+    {
+      const auto baseline = fx.render(path, cam, proj, sceneItems, {}, {}, {});
+      const auto basePx = samplePixel(baseline.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+
+      const std::array<VfxParticleInstance, 1> hardNearWall{{
+          {.centerWidth = {0.0f, 0.0f, 0.20f, 3.0f},
+           .axisOrAngleHeight = {0.0f, 0.0f, 0.0f, 3.0f},
+           .rgbAlpha = {2.5f, 2.5f, 2.5f, 0.95f},
+           .uvRect = {0.0f, 0.0f, 1.0f, 1.0f},
+           .nextUvAndParams = {0.0f, 0.0f, 0.0f, 0.0f}},
+      }};
+      const std::array<VfxBlendParticleRef, 1> hardRef{{
+          {.sortDistanceSq = distSq(cam.position, {0.0f, 0.0f, 0.20f}), .instanceIndex = 0U, .renderMode = 0U, .proceduralShape = 0U},
+      }};
+      const auto hardOut = fx.render(path, cam, proj, sceneItems, hardNearWall, hardRef, {});
+      const auto hardPx = samplePixel(hardOut.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+
+      const std::array<VfxParticleInstance, 1> softNearWall{{
+          {.centerWidth = {0.0f, 0.0f, 0.20f, 3.0f},
+           .axisOrAngleHeight = {0.0f, 0.0f, 0.0f, 3.0f},
+           .rgbAlpha = {2.5f, 2.5f, 2.5f, 0.95f},
+           .uvRect = {0.0f, 0.0f, 1.0f, 1.0f},
+           .nextUvAndParams = {0.0f, 0.0f, 0.0f, 2.0f}},
+      }};
+      const std::array<VfxBlendParticleRef, 1> softRef{{
+          {.sortDistanceSq = distSq(cam.position, {0.0f, 0.0f, 0.20f}), .instanceIndex = 0U, .renderMode = 0U, .proceduralShape = 0U},
+      }};
+      const auto softOut = fx.render(path, cam, proj, sceneItems, softNearWall, {}, {}, softRef);
+      const auto softPx = samplePixel(softOut.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+
+      const std::array<VfxParticleInstance, 1> softBehindWall{{
+          {.centerWidth = {0.0f, 0.0f, -1.0f, 4.0f},
+           .axisOrAngleHeight = {0.0f, 0.0f, 0.0f, 4.0f},
+           .rgbAlpha = {4.0f, 0.2f, 0.2f, 0.95f},
+           .uvRect = {0.0f, 0.0f, 1.0f, 1.0f},
+           .nextUvAndParams = {0.0f, 0.0f, 0.0f, 1.0f}},
+      }};
+      const std::array<VfxBlendParticleRef, 1> behindRef{{
+          {.sortDistanceSq = distSq(cam.position, {0.0f, 0.0f, -1.0f}), .instanceIndex = 0U, .renderMode = 0U, .proceduralShape = 0U},
+      }};
+      const auto behindOut = fx.render(path, cam, proj, sceneItems, softBehindWall, {}, {}, behindRef);
+      const auto behindPx = samplePixel(behindOut.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+
+      INFO("path=" << (path == RenderPath::Forward ? "Forward" : "Deferred")
+                   << " base=" << int(basePx[0]) << " soft=" << int(softPx[0])
+                   << " hard=" << int(hardPx[0]) << " behind=" << int(behindPx[0]));
+      CHECK(static_cast<int>(hardPx[0]) > static_cast<int>(softPx[0]) + 40);
+      CHECK(static_cast<int>(softPx[0]) > static_cast<int>(basePx[0]) + 5);
+      CHECK(std::abs(static_cast<int>(behindPx[0]) - static_cast<int>(basePx[0])) <= 2);
+    }
+
+    // 3. CPU Ribbon / Trail strip (hard Additive & soft PremultipliedAlpha) on Forward & Deferred (VVL=0).
+    {
+      using atlantis::renderer::VfxRibbonBatch;
+      using atlantis::renderer::VfxRibbonVertex;
+      const std::array<VfxRibbonVertex, 4> ribVerts{{
+          {.positionSoftFade = {-2.0f, -0.45f, 1.5f, 0.4f}, .rgbAlpha = {0.2f, 2.2f, 3.0f, 0.95f}, .uvPad = {0.0f, 0.0f, 0.0f, 0.0f}},
+          {.positionSoftFade = {-2.0f,  0.45f, 1.5f, 0.4f}, .rgbAlpha = {0.2f, 2.2f, 3.0f, 0.95f}, .uvPad = {0.0f, 1.0f, 0.0f, 0.0f}},
+          {.positionSoftFade = {+2.0f, -0.45f, 1.5f, 0.4f}, .rgbAlpha = {0.2f, 2.2f, 3.0f, 0.95f}, .uvPad = {2.0f, 0.0f, 0.0f, 0.0f}},
+          {.positionSoftFade = {+2.0f,  0.45f, 1.5f, 0.4f}, .rgbAlpha = {0.2f, 2.2f, 3.0f, 0.95f}, .uvPad = {2.0f, 1.0f, 0.0f, 0.0f}},
+      }};
+      const std::array<std::uint32_t, 6> ribIndices{0U, 1U, 2U, 2U, 1U, 3U};
+      const std::array<VfxRibbonBatch, 1> addRib{{
+          {.sortDistanceSq = distSq(cam.position, {0.0f, 0.0f, 1.5f}),
+           .firstIndex = 0U,
+           .indexCount = 6U,
+           .premultipliedAlpha = false,
+           .pipeline = fx.vfxRibbonAdditivePipeline.get()},
+      }};
+      const std::array<VfxRibbonBatch, 1> softRib{{
+          {.sortDistanceSq = distSq(cam.position, {0.0f, 0.0f, 1.5f}),
+           .firstIndex = 0U,
+           .indexCount = 6U,
+           .premultipliedAlpha = true,
+           .pipeline = fx.vfxRibbonSoftBlendPipeline.get()},
+      }};
+
+      const auto addOut = fx.render(path, cam, proj, sceneItems, {}, {}, {}, {}, ribVerts, ribIndices, addRib, {});
+      const auto softOut = fx.render(path, cam, proj, sceneItems, {}, {}, {}, {}, ribVerts, ribIndices, {}, softRib);
+      const auto addPx = samplePixel(addOut.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+      const auto softPx = samplePixel(softOut.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+      CHECK(static_cast<int>(addPx[2]) > 160);
+      CHECK(static_cast<int>(addPx[1]) > 140);
+      CHECK(static_cast<int>(softPx[2]) > 150);
+      CHECK(static_cast<int>(softPx[1]) > 130);
+    }
   }
 
   fx.shutdown();
