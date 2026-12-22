@@ -210,6 +210,7 @@ public sealed partial class MainWindow
         AddTab(window, "Assets", WorkspaceTab.Assets, EditorVisuals.Catalog);
         AddTab(window, "Saved Scenes", WorkspaceTab.SavedScenes, EditorVisuals.File);
         AddMenuAction(window, "UI Editor", () => !_leaveInProgress && !_shuttingDown, OpenUiEditorWindow, icon: EditorVisuals.Layout);
+        AddMenuAction(window, "Animation Editor", () => !_leaveInProgress && !_shuttingDown, OpenAnimationEditorWindow, icon: EditorVisuals.Sparkles);
         window.Children.Add(new Separator());
         AddToggle(window, "Tasks & Issues", tasks, EditorVisuals.Tasks);
         AddToggle(window, "Diagnostics", diagnostics, EditorVisuals.Terminal);

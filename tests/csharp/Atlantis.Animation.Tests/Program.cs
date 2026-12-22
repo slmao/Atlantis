@@ -34,10 +34,14 @@ internal static class Program
                 case "anim-a1-library":
                     RunA1LibrarySuite();
                     break;
+                case "anim-a2-clip-events":
+                    RunA2ClipEventsSuite();
+                    break;
                 case "all":
                     RunClockEventsSuite();
                     RunAuthoringSuite();
                     RunA1LibrarySuite();
+                    RunA2ClipEventsSuite();
                     break;
                 default:
                     Console.Error.WriteLine($"Unknown suite '{args[0]}'.");
@@ -1037,5 +1041,206 @@ internal static class Program
         ReimportDiffReport ambDiff = AnimationLibraryService.ComputeReimportDiff(prev, dup);
         Assert(ambDiff.BlocksPublish && ambDiff.Entries.Any(e => e.Status == ClipReimportStatus.Ambiguous),
             "Duplicate clip names must flag Ambiguous");
+    }
+
+    // -------------------------------------------------------------------------
+    // Suite 4: Spec 0276 A2 R2/R3 (clip metadata, slices, locks, reimport preservation, Human/Agent parity, last-good)
+    // -------------------------------------------------------------------------
+    private static void RunA2ClipEventsSuite()
+    {
+        TestClipMetadataSaveReopenAndDiagnostics();
+        TestHumanAndAgentParityAndLockedTracks();
+        TestClipMetadataReimportPreservationAndLastGood();
+    }
+
+    private static void TestClipMetadataSaveReopenAndDiagnostics()
+    {
+        var doc = new AnimationClipMetadataDocument
+        {
+            DocumentId = "walk.clipmeta",
+            ClipId = "clip_a0367517fc58f343",
+            SourceGuid = "src-hero",
+            ClipName = "Walk",
+            SourceDurationSeconds = 1.0f,
+            PreviewFps = 30.0f,
+            LoopDefault = true,
+            LoopSeamDeltaTranslation = 0.05f,
+            Slices = { new AnimClipSliceDoc { Id = "sl_stride", Name = "Stride", StartSeconds = 0.1f, EndSeconds = 0.9f, Loop = true } },
+            Events =
+            {
+                new AnimClipEventDoc { Id = "ev_l", TrackName = "footsteps", TimeSeconds = 0.25f, EventId = 10, Name = "FootL" },
+                new AnimClipEventDoc { Id = "ev_l_dup", TrackName = "footsteps", TimeSeconds = 0.25f, EventId = 10, Name = "FootLDup" },
+            },
+        };
+
+        AnimClipValidationReport rep = AnimationClipMetadataDocument.Validate(doc);
+        Assert(rep.IsValid, "Duplicate event and loop seam should be advisory warnings, not blocking errors");
+        Assert(rep.Warnings.Any(w => w.Field == "duplicateEvent"), "Expected duplicateEvent warning");
+        Assert(rep.Warnings.Any(w => w.Field == "loopSeam"), "Expected loopSeam warning");
+
+        string readout = AnimationClipMetadataDocument.FormatTimeReadout(0.5f, 0.0f, 1.0f, 30.0f);
+        Assert(readout.Contains("0.500s", StringComparison.Ordinal) && readout.Contains("f15 @ 30fps", StringComparison.Ordinal),
+            $"Unexpected readout '{readout}'");
+
+        // Save -> reopen -> save byte-identical parity.
+        string tempDir = Path.Combine(Path.GetTempPath(), "atlantis_a2_meta_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string filePath = Path.Combine(tempDir, "walk.clipmeta.json");
+            var s1 = new AnimationClipMetadataSession();
+            s1.Open(doc);
+            Assert(s1.Save("walk.clipmeta", filePath).Ok, "Initial save failed");
+            byte[] b1 = File.ReadAllBytes(filePath);
+
+            var s2 = new AnimationClipMetadataSession();
+            AnimationClipMetadataDocument reopened = s2.OpenFile(filePath);
+            Assert(reopened.ComputeSemanticHash() == doc.ComputeSemanticHash(), "Semantic hash changed after reopen");
+            Assert(s2.Save(reopened.DocumentId).Ok, "Re-save failed");
+            byte[] b2 = File.ReadAllBytes(filePath);
+            Assert(b1.AsSpan().SequenceEqual(b2), "Save -> reopen -> save must be byte-identical");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    private static void TestHumanAndAgentParityAndLockedTracks()
+    {
+        var baseDoc = new AnimationClipMetadataDocument
+        {
+            DocumentId = "run.clipmeta",
+            ClipId = "clip_run",
+            ClipName = "Run",
+            SourceDurationSeconds = 1.0f,
+            PreviewFps = 30.0f,
+            LoopDefault = true,
+        };
+
+        // Human and AI Agent independently author the exact same footstep events -> identical preview frame & sequence!
+        var humanSession = new AnimationClipMetadataSession();
+        humanSession.Open(baseDoc);
+        var aiSession = new AnimationClipMetadataSession();
+        aiSession.Open(baseDoc);
+
+        AnimClipOperation[] ops =
+        {
+            AnimClipOperation.AddEvent(new AnimClipEventDoc { Id = "ev1", TrackName = "footsteps", TimeSeconds = 0.25f, EventId = 1, Name = "FootL" }),
+            AnimClipOperation.AddEvent(new AnimClipEventDoc { Id = "ev2", TrackName = "footsteps", TimeSeconds = 0.75f, EventId = 2, Name = "FootR" }),
+        };
+        Assert(humanSession.Commit(new AnimClipCommitRequest { DocumentId = "run.clipmeta", ExpectedRevision = 1UL, RequestId = "h1", Actor = AnimActorKind.Human, Operations = ops }).Ok, "Human commit failed");
+        Assert(aiSession.Commit(new AnimClipCommitRequest { DocumentId = "run.clipmeta", ExpectedRevision = 1UL, RequestId = "a1", Actor = AnimActorKind.Ai, Operations = ops }).Ok, "AI commit failed");
+
+        AnimationClipMetadataDocument hDoc = humanSession.Read("run.clipmeta")!;
+        AnimationClipMetadataDocument aDoc = aiSession.Read("run.clipmeta")!;
+        Assert(hDoc.ComputeSemanticHash() == aDoc.ComputeSemanticHash(), "Human and Agent semantic hashes must match");
+
+        AnimClipPreviewFrame hFrame = AnimationClipMetadataSession.EvaluatePreviewFrame(hDoc, 0.80f, previousTimeSeconds: 0.10f);
+        AnimClipPreviewFrame aFrame = AnimationClipMetadataSession.EvaluatePreviewFrame(aDoc, 0.80f, previousTimeSeconds: 0.10f);
+        Assert(MathF.Abs(hFrame.Seconds - aFrame.Seconds) < 1e-6f && hFrame.FrameIndex == aFrame.FrameIndex, "Preview timestamps must match");
+        Assert(hFrame.StepEvents.Select(static e => e.EventId).SequenceEqual(new[] { 1, 2 }) &&
+               aFrame.StepEvents.Select(static e => e.EventId).SequenceEqual(new[] { 1, 2 }),
+            "Human and Agent preview event sequences must match identically");
+
+        // Human locks "footsteps" track -> AI batch edits to "footsteps" must be rejected atomically with TargetLocked!
+        Assert(humanSession.Commit(new AnimClipCommitRequest
+        {
+            DocumentId = "run.clipmeta",
+            ExpectedRevision = 2UL,
+            RequestId = "h-lock",
+            Actor = AnimActorKind.Human,
+            Operations = new[] { AnimClipOperation.SetLock(new AnimClipLockEntry { TargetKind = AnimClipLockTargetKind.EventTrack, TargetId = "footsteps", TrackName = "footsteps", Reason = "Hand-tuned footsteps" }) },
+        }).Ok, "Human track lock failed");
+
+        AnimCommitResult aiBlocked = humanSession.Commit(new AnimClipCommitRequest
+        {
+            DocumentId = "run.clipmeta",
+            ExpectedRevision = 3UL,
+            RequestId = "ai-overwrite",
+            Actor = AnimActorKind.Ai,
+            Operations = new[]
+            {
+                AnimClipOperation.AddEvent(new AnimClipEventDoc { Id = "ev_vfx", TrackName = "vfx", TimeSeconds = 0.5f, EventId = 99 }),
+                AnimClipOperation.MoveEvent("ev1", 0.30f),
+            },
+        });
+        Assert(!aiBlocked.Ok && aiBlocked.Diagnostics.Any(d => d.Code == AnimErrorCode.TargetLocked), "AI must be blocked on locked footsteps track");
+        Assert(humanSession.Read("run.clipmeta")!.Events.Count == 2, "Failed AI batch must be atomic (ev_vfx rolled back)");
+
+        // AI CAN still author unlocked "vfx" track cleanly.
+        AnimCommitResult aiUnlocked = humanSession.Commit(new AnimClipCommitRequest
+        {
+            DocumentId = "run.clipmeta",
+            ExpectedRevision = 3UL,
+            RequestId = "ai-vfx",
+            Actor = AnimActorKind.Ai,
+            Operations = new[] { AnimClipOperation.AddEvent(new AnimClipEventDoc { Id = "ev_vfx", TrackName = "vfx", TimeSeconds = 0.5f, EventId = 99 }) },
+        });
+        Assert(aiUnlocked.Ok && humanSession.Read("run.clipmeta")!.Events.Count == 3, "AI should succeed on unlocked track");
+    }
+
+    private static void TestClipMetadataReimportPreservationAndLastGood()
+    {
+        var meta = new AnimationClipMetadataDocument
+        {
+            DocumentId = "walk.clipmeta",
+            ClipId = "clip_walk_stable",
+            SourceGuid = "src-hero",
+            ClipName = "Walk",
+            SourceDurationSeconds = 1.2f,
+            PreviewFps = 30.0f,
+            Slices = { new AnimClipSliceDoc { Id = "s1", Name = "Main", StartSeconds = 0.0f, EndSeconds = 1.1f } },
+            Events =
+            {
+                new AnimClipEventDoc { Id = "e1", TrackName = "footsteps", TimeSeconds = 0.3f, EventId = 1 },
+                new AnimClipEventDoc { Id = "e2", TrackName = "footsteps", TimeSeconds = 1.05f, EventId = 2 },
+            },
+            Locks = { new AnimClipLockEntry { TargetKind = AnimClipLockTargetKind.EventTrack, TargetId = "footsteps", TrackName = "footsteps" } },
+        };
+
+        // Reimport swaps clip order and keeps duration >= 1.2s -> preserves all markers & locks with 0 blockers!
+        var reorderedLib = new AnimationLibraryDocument
+        {
+            SourceGuid = "src-hero",
+            Clips =
+            {
+                new AnimationLibraryClipDoc { ClipId = "clip_other", Name = "Idle", DurationSeconds = 2.0f, SourceClipIndex = 0 },
+                new AnimationLibraryClipDoc { ClipId = "clip_walk_stable", Name = "Walk_Renamed", DurationSeconds = 1.5f, SourceClipIndex = 1 },
+            },
+        };
+        ClipMetadataReimportResult okReimport = AnimationClipMetadataDocument.ReconcileClipMetadataWithLibrary(meta, reorderedLib);
+        Assert(okReimport.ClipFound && !okReimport.BlocksPublish, "Reordered compatible reimport must preserve markers cleanly");
+        Assert(okReimport.UpdatedMetadata.Events.Count == 2 && okReimport.UpdatedMetadata.Locks.Count == 1 && okReimport.UpdatedMetadata.ClipName == "Walk_Renamed",
+            "Reimport must preserve events and locks");
+
+        // Reimport shrinks duration to 0.8s -> preserves e2/s1 (never deletes!) and blocks publish with diagnostics!
+        var shrunkLib = new AnimationLibraryDocument
+        {
+            SourceGuid = "src-hero",
+            Clips = { new AnimationLibraryClipDoc { ClipId = "clip_walk_stable", Name = "Walk", DurationSeconds = 0.8f, SourceClipIndex = 0 } },
+        };
+        ClipMetadataReimportResult shrunk = AnimationClipMetadataDocument.ReconcileClipMetadataWithLibrary(meta, shrunkLib);
+        Assert(shrunk.ClipFound && shrunk.BlocksPublish && shrunk.UpdatedMetadata.Events.Count == 2,
+            "Shrunk reimport must preserve markers while flagging out-of-bounds blockers");
+        Assert(shrunk.Diagnostics.Any(d => d.ObjectId == "e2") && shrunk.Diagnostics.Any(d => d.ObjectId == "s1"),
+            "Out-of-bounds event and slice must be diagnosed by ID");
+
+        // Invalid draft must NEVER corrupt LastGoodDocument!
+        var sess = new AnimationClipMetadataSession();
+        sess.Open(meta);
+        ulong goodRev = sess.GetLastGoodRevision("walk.clipmeta");
+        Assert(goodRev == 1UL && sess.ReadLastGood("walk.clipmeta") is not null, "Initial valid doc must populate LastGood");
+        AnimCommitResult badDraft = sess.Commit(new AnimClipCommitRequest
+        {
+            DocumentId = "walk.clipmeta",
+            ExpectedRevision = 1UL,
+            RequestId = "bad-draft",
+            AllowInvalidDraft = true,
+            Operations = new[] { AnimClipOperation.AddEvent(new AnimClipEventDoc { Id = "ev_oob", TrackName = "fx", TimeSeconds = 9.9f, EventId = 7 }) },
+        });
+        Assert(badDraft.Ok && !sess.TryApplyPublish("walk.clipmeta", out _), "Invalid draft must fail Apply/Publish");
+        Assert(sess.GetLastGoodRevision("walk.clipmeta") == goodRev && sess.ReadLastGood("walk.clipmeta")!.Events.Count == 2,
+            "Invalid draft must not overwrite LastGoodDocument");
     }
 }

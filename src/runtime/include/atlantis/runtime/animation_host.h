@@ -78,6 +78,32 @@ struct SceneRigCandidate {
   std::vector<atlantis::asset_system::EntityGuid> partGuids;
 };
 
+// Spec 0276 A2 R1: isolated absolute-time Clip Preview sampling with stale-request guard (ADR 0313).
+struct PreviewSampleRequest {
+  atlantis::asset_system::EntityGuid entityGuid{};
+  std::optional<atlantis::world::ecs::EntityId> resolvedEntity{};
+  std::string clipId;
+  std::string clipName;
+  float absoluteTimeSeconds = 0.0f;
+  bool looping = false;
+  bool bindPose = false;
+  std::uint64_t sessionId = 0;
+  std::uint64_t documentRevision = 0;
+  std::uint64_t requestSeq = 0;
+};
+
+struct PreviewSampleOutcome {
+  bool ok = false;
+  bool staleDiscarded = false;
+  std::uint64_t sessionId = 0;
+  std::uint64_t documentRevision = 0;
+  std::uint64_t requestSeq = 0;
+  float sampledTimeSeconds = 0.0f;
+  float normalizedTime = 0.0f;
+  std::vector<std::array<float, 3>> jointWorldPositions;
+  std::vector<std::int32_t> jointParents;
+};
+
 class AnimationHost {
  public:
   // Above this active animator count on a single skinned mesh, steady non-blending poses share a
@@ -152,6 +178,16 @@ class AnimationHost {
       const atlantis::world::BakedScene& scene, const atlantis::asset_system::EntityGuid& entityGuid,
       std::optional<atlantis::world::ecs::EntityId> resolvedEntity = {}) const noexcept;
 
+  // Spec 0276 A2 R1: isolated absolute-time preview sampling (never mutates gameplay clocks or emits gameplay events).
+  [[nodiscard]] PreviewSampleOutcome sampleClipPreview(atlantis::world::BakedScene& scene, atlantis::rhi::Device& device,
+                                                       const PreviewSampleRequest& request);
+  void clearClipPreview(atlantis::world::BakedScene& scene, atlantis::world::ecs::EntityId entity) noexcept;
+  void clearAllClipPreviews(atlantis::world::BakedScene& scene) noexcept;
+  [[nodiscard]] bool hasActiveClipPreview(atlantis::world::ecs::EntityId entity) const noexcept {
+    return previewOverrides_.contains(entity);
+  }
+  [[nodiscard]] std::size_t activeClipPreviewCount() const noexcept { return previewOverrides_.size(); }
+
   // Evaluates dynamic poses / bakes crowd clip caches into jointPaletteBuffer_ once before frame draw or capture.
   // Returns nullptr when no skinned animators are active (0 B allocated on static scenes).
   [[nodiscard]] atlantis::rhi::Buffer* prepareGpuPalette(atlantis::rhi::Device& device);
@@ -163,6 +199,14 @@ class AnimationHost {
         const auto resIt = meshResources_.find(pit->second.meshAsset);
         if (resIt != meshResources_.end() && resIt->second.skinBuffer) {
           return {resIt->second.skinBuffer.get(), pit->second.resolvedJointBase};
+        }
+      }
+    }
+    if (!previewOverrides_.empty()) {
+      if (const auto pvIt = previewOverrides_.find(entity); pvIt != previewOverrides_.end() && pvIt->second.hasSkinBuffer) {
+        const auto resIt = meshResources_.find(pvIt->second.meshAsset);
+        if (resIt != meshResources_.end() && resIt->second.skinBuffer) {
+          return {resIt->second.skinBuffer.get(), pvIt->second.resolvedJointBase};
         }
       }
     }
@@ -293,8 +337,24 @@ class AnimationHost {
   void evaluateSkinnedPoseToPalette(const MeshAnimationResource& res, const EntityAnimator& anim,
                                     SkinMatrix3x4* outJoints);
 
+  struct PreviewOverride {
+    atlantis::world::ecs::EntityId entity{};
+    atlantis::asset_system::AssetId meshAsset = 0;
+    std::uint32_t clipIndex = 0;
+    float absoluteTimeSeconds = 0.0f;
+    bool looping = false;
+    bool bindPose = false;
+    bool hasSkinBuffer = false;
+    std::uint32_t resolvedJointBase = 0;
+    std::uint64_t sessionId = 0;
+    std::uint64_t documentRevision = 0;
+    std::uint64_t requestSeq = 0;
+    std::optional<atlantis::world::Transform> savedRigidTransform{};
+  };
+
   std::unordered_map<atlantis::asset_system::AssetId, MeshAnimationResource> meshResources_;
   std::unordered_map<atlantis::world::ecs::EntityId, EntityAnimator, EntityIdHash> animators_;
+  std::unordered_map<atlantis::world::ecs::EntityId, PreviewOverride, EntityIdHash> previewOverrides_;
   std::unordered_map<atlantis::world::ecs::EntityId, CharacterRig, EntityIdHash> characterRigs_;
   std::unordered_map<atlantis::world::ecs::EntityId, atlantis::world::ecs::EntityId, EntityIdHash> partToRigRoot_;
   std::unordered_map<atlantis::world::ecs::EntityId, PartSkinBindingEntry, EntityIdHash> partSkinBindings_;

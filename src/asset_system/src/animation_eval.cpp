@@ -347,4 +347,72 @@ std::array<float, 3> quaternionToEulerYxz(const std::array<float, 4>& xyzw) noex
   return {static_cast<float>(pitch), static_cast<float>(std::atan2(r02, r22)), static_cast<float>(std::atan2(r10, r11))};
 }
 
+std::vector<ClipRootSample> sampleClipRootTrajectory(const SkinAssetData& skin, const AnimationClip& clip,
+                                                     std::uint32_t sampleCount, float startSeconds, float endSeconds) {
+  std::vector<ClipRootSample> out;
+  if (skin.joints.empty() || sampleCount == 0u) return out;
+  const float clipEnd = (endSeconds < 0.0f) ? clip.durationSeconds : std::clamp(endSeconds, 0.0f, clip.durationSeconds);
+  const float clipStart = std::clamp(startSeconds, 0.0f, clipEnd);
+
+  std::size_t rootJoint = 0;
+  for (std::size_t i = 0; i < skin.joints.size(); ++i) {
+    if (skin.joints[i].parentIndex < 0) {
+      rootJoint = i;
+      break;
+    }
+  }
+
+  std::vector<JointPoseTrs> pose;
+  std::vector<std::array<float, 16>> globals;
+  std::vector<std::array<float, 16>> skinMats;
+  out.reserve(sampleCount);
+  for (std::uint32_t i = 0; i < sampleCount; ++i) {
+    const float u = (sampleCount > 1u) ? (static_cast<float>(i) / static_cast<float>(sampleCount - 1u)) : 0.0f;
+    const float t = clipStart + (clipEnd - clipStart) * u;
+    initializeBindPose(skin, pose);
+    sampleSkinClip(clip, t, false, pose);
+    computeSkinMatrices(skin, pose, globals, skinMats);
+    const auto& gm = globals[rootJoint];
+    const auto euler = quaternionToEulerYxz(pose[rootJoint].rotation);
+    out.push_back(ClipRootSample{
+        .timeSeconds = t,
+        .rootPosition = {gm[12], gm[13], gm[14]},
+        .yawRadians = euler[1],
+    });
+  }
+  return out;
+}
+
+ClipLoopSeamReport measureClipLoopSeam(const SkinAssetData& skin, const AnimationClip& clip, float startSeconds,
+                                       float endSeconds, float translationThreshold, float rotationRadThreshold) {
+  ClipLoopSeamReport report;
+  if (skin.joints.empty()) return report;
+  const float clipEnd = (endSeconds < 0.0f) ? clip.durationSeconds : std::clamp(endSeconds, 0.0f, clip.durationSeconds);
+  const float clipStart = std::clamp(startSeconds, 0.0f, clipEnd);
+
+  std::vector<JointPoseTrs> startPose;
+  std::vector<JointPoseTrs> endPose;
+  initializeBindPose(skin, startPose);
+  sampleSkinClip(clip, clipStart, false, startPose);
+  initializeBindPose(skin, endPose);
+  sampleSkinClip(clip, clipEnd, false, endPose);
+
+  for (std::size_t j = 0; j < startPose.size(); ++j) {
+    const float dx = endPose[j].translation[0] - startPose[j].translation[0];
+    const float dy = endPose[j].translation[1] - startPose[j].translation[1];
+    const float dz = endPose[j].translation[2] - startPose[j].translation[2];
+    const float tDelta = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (tDelta > report.maxJointTranslationDelta) report.maxJointTranslationDelta = tDelta;
+
+    const auto qa = normalizeQuat(startPose[j].rotation);
+    const auto qb = normalizeQuat(endPose[j].rotation);
+    const float dot = std::clamp(std::abs(qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3]), 0.0f, 1.0f);
+    const float angleRad = 2.0f * std::acos(dot);
+    if (angleRad > report.maxJointRotationAngleRad) report.maxJointRotationAngleRad = angleRad;
+  }
+  report.hasLoopSeam =
+      (report.maxJointTranslationDelta > translationThreshold) || (report.maxJointRotationAngleRad > rotationRadThreshold);
+  return report;
+}
+
 }  // namespace atlantis::asset_system
