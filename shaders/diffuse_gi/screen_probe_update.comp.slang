@@ -34,6 +34,7 @@
 
 groupshared float4 gAnchorPosAndDepth;
 groupshared float4 gAnchorNormalAndClass;
+groupshared float4 gRayOriginAndConf;
 groupshared uint gAnchorValidAndOffset;
 groupshared float4 gRayRadAndWeight[16];
 groupshared float gRayTotalWeight[16];
@@ -43,6 +44,94 @@ bool isValidScreenReceiver(float hwDepth, float materialClass, float metallic, f
     return hwDepth < 1.0 && standard && metallic <= 0.95 && isfinite(viewDepth) && viewDepth > 0.0 &&
            viewDepth <= 65000.0;
 }
+
+#if WORLD_PROBE_SURFACE_CACHE
+bool reconstructWorldPosFromPixel(ScreenProbeParams sp, int2 px, int2 extent,
+                                  out float3 outPos, out float outDepth) {
+    outPos = float3(0.0);
+    outDepth = 0.0;
+    if (px.x < 0 || px.y < 0 || px.x >= extent.x || px.y >= extent.y) return false;
+    float hwDepth = sceneDepth.Load(int3(px, 0));
+    if (hwDepth >= 1.0) return false;
+    float depth = sp.projection.w / (hwDepth + sp.projection.z);
+    if (!isfinite(depth) || depth <= 0.0 || depth > 65000.0) return false;
+    float2 ndc = (float2(px) + 0.5) / float2(extent) * 2.0 - 1.0;
+    float3 viewPos = float3((ndc + sp.projectionOffsetAndPad.xy) * sp.projection.xy, -1.0) * depth;
+    outPos = sp.camWorldPosAndBias.xyz + mul(transpose((float3x3)sp.viewMatrix), viewPos);
+    outDepth = depth;
+    return true;
+}
+
+// Spec 0278 / ADR 0315 D2: 4-tap min-gradient depth geometric normal (0 extra GBuffer RT).
+float3 reconstructGeometricNormalFromDepth(ScreenProbeParams sp, int2 px, int2 extent,
+                                           float3 centerPos, float centerDepth, float3 shadingN) {
+    float maxDz = max(0.05 * centerDepth, 0.02);
+    float3 posL, posR, posU, posD;
+    float dL, dR, dU, dD;
+    bool okL = reconstructWorldPosFromPixel(sp, px + int2(-1, 0), extent, posL, dL) && abs(dL - centerDepth) <= maxDz;
+    bool okR = reconstructWorldPosFromPixel(sp, px + int2(1, 0), extent, posR, dR) && abs(dR - centerDepth) <= maxDz;
+    bool okU = reconstructWorldPosFromPixel(sp, px + int2(0, -1), extent, posU, dU) && abs(dU - centerDepth) <= maxDz;
+    bool okD = reconstructWorldPosFromPixel(sp, px + int2(0, 1), extent, posD, dD) && abs(dD - centerDepth) <= maxDz;
+    if ((!okL && !okR) || (!okU && !okD)) return shadingN;
+
+    float3 dx = (okR && (!okL || abs(dR - centerDepth) <= abs(dL - centerDepth))) ? (posR - centerPos)
+                                                                                  : (centerPos - posL);
+    float3 dy = (okD && (!okU || abs(dD - centerDepth) <= abs(dU - centerDepth))) ? (posD - centerPos)
+                                                                                  : (centerPos - posU);
+    float3 c = cross(dx, dy);
+    float len2 = dot(c, c);
+    if (!isfinite(len2) || len2 < 1e-12) return shadingN;
+    float3 geoN = c * rsqrt(len2);
+    if (dot(geoN, shadingN) < 0.0) geoN = -geoN;
+    return (dot(geoN, shadingN) >= 0.35) ? geoN : shadingN;
+}
+
+// BOM-checked safe origin stepping along geometric normal: clears receiver shell without jumping past thin walls.
+float4 computeSafeSurfaceOrigin(WorldProbeParams wp, float3 anchorPos, float3 geoN, float maxBias) {
+    uint n = max(wp.romaInfo.x, 1u);
+    uint wpc = max(wp.romaInfo.y, 1u);
+    float3 center = wp.volumeCenterAndHalf.xyz;
+    float3 halfExtents = wp.volumeHalfExtentsAndBeta.x > 0.0 ? wp.volumeHalfExtentsAndBeta.xyz
+                                                             : float3(wp.volumeCenterAndHalf.w);
+    float3 cellSize = (2.0 * halfExtents) / float(n);
+    float h = max(dot(abs(geoN), cellSize), 1e-3);
+    float cap = max(maxBias, 0.5 * h);
+
+    float offs[4] = {
+        min(0.35 * h, cap),
+        min(0.70 * h, cap),
+        min(1.05 * h, cap),
+        min(1.45 * h, cap),
+    };
+    bool occ[4];
+    int3 tmpVoxel;
+    [unroll]
+    for (int i = 0; i < 4; ++i) {
+        occ[i] = bomPointToVoxel(bomWords, anchorPos + geoN * offs[i], center, halfExtents, n, wpc, tmpVoxel);
+    }
+
+    // Prefer 1.05h clearance when space is open; stop at first free gap before an adjacent thin obstacle.
+    float chosen = min(0.5 * h, cap);
+    float conf = 0.5;
+    if (!occ[1] && !occ[2]) {
+        chosen = offs[2];
+        conf = 1.0;
+    } else if (!occ[1]) {
+        chosen = offs[1];
+        conf = 0.9;
+    } else if (!occ[0]) {
+        chosen = offs[0];
+        conf = 0.85;
+    } else if (!occ[2]) {
+        chosen = offs[2];
+        conf = 1.0;
+    } else if (!occ[3]) {
+        chosen = offs[3];
+        conf = 1.0;
+    }
+    return float4(anchorPos + geoN * chosen, conf);
+}
+#endif
 
 [shader("compute")]
 [numthreads(16, 1, 1)]
@@ -58,6 +147,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     if (tid == 0u) {
         gAnchorPosAndDepth = float4(0.0);
         gAnchorNormalAndClass = float4(0.0);
+        gRayOriginAndConf = float4(0.0, 0.0, 0.0, 1.0);
         gAnchorValidAndOffset = 0u;
 
         static const int2 kOffsets[13] = {
@@ -85,9 +175,20 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             float3 relWorld = mul(transpose((float3x3)sp.viewMatrix), viewPos);
             float3 worldPos = sp.camWorldPosAndBias.xyz + relWorld;
 
+            float3 anchorN = worldN;
+#if WORLD_PROBE_SURFACE_CACHE
+            float3 geoN = reconstructGeometricNormalFromDepth(sp, px, extent, worldPos, depth, worldN);
+            if (dot(geoN, worldN) >= 0.5) anchorN = geoN;
+            gRayOriginAndConf = (sp.temporalAndFilter.w >= 0.0)
+                ? float4(worldPos + anchorN * sp.camWorldPosAndBias.w, 1.0)
+                : computeSafeSurfaceOrigin(worldParamsBuf[0], worldPos, geoN, sp.camWorldPosAndBias.w);
+#else
+            gRayOriginAndConf = float4(worldPos + anchorN * sp.camWorldPosAndBias.w, 1.0);
+#endif
+
             uint localOff = uint(px.x - tileOrigin.x) | (uint(px.y - tileOrigin.y) << 4u);
             gAnchorPosAndDepth = float4(worldPos, depth);
-            gAnchorNormalAndClass = float4(worldN, matClass);
+            gAnchorNormalAndClass = float4(anchorN, matClass);
             gAnchorValidAndOffset = 0x10000u | (localOff << 8u) | uint(matClass);
             break;
         }
@@ -113,8 +214,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     WorldProbeParams wp = worldParamsBuf[0];
     float3 anchorPos = gAnchorPosAndDepth.xyz;
     float3 anchorN = gAnchorNormalAndClass.xyz;
-    float bias = sp.camWorldPosAndBias.w;
-    float3 rayOrigin = anchorPos + anchorN * bias;
+    float3 rayOrigin = gRayOriginAndConf.xyz;
 
     uint rayCount = sp.rayAndHistory.x;
     uint frameIdx = sp.rayAndHistory.y;
@@ -231,7 +331,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             sumTotalW += gRayTotalWeight[r];
         }
 
-        float coverage = sumTotalW > 1e-6 ? saturate(sumW / sumTotalW) : 0.0;
+        float coverage = (sumTotalW > 1e-6 ? saturate(sumW / sumTotalW) : 0.0) * saturate(gRayOriginAndConf.w);
         float3 currIrr = sumW > 1e-6 ? (kRomaPi * sumRad / sumW) : float3(0.0);
         if (!all(isfinite(currIrr))) {
             currIrr = float3(0.0);

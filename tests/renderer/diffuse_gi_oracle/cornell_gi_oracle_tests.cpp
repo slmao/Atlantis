@@ -146,3 +146,19 @@ TEST_CASE("Spec 0257 R4: constant/black invariants and 1024 vs 2048 spp GI conve
   CHECK(off1024.giRegionMeans.tallBoxRedFace.x > off1024.giRegionMeans.tallBoxRedFace.y * 1.15);
   CHECK(ref1024.giRegionMeans.shortBoxGreenFace.y > ref1024.giRegionMeans.shortBoxGreenFace.x * 1.05);
 }
+
+TEST_CASE("Spec 0278 R3: Cornell fixed-point attribution (16-axis ROMA vs 16-dir DDA vs 128-ray DDA vs triangle ref)",
+          "[renderer][diffuse_gi_oracle]") {
+  const CornellScene scene = makeCanonicalCornellScene(0.05);
+  const FixedPointAttributionStats st = runCornellFixedPointAttribution(scene, 128, 20261220u);
+  INFO("Cornell thin-partition attribution (n=" << st.sampleCount << "): roma16=" << st.roma16MeanLum
+       << " dda16=" << st.dda16MeanLum << " dda128=" << st.dda128MeanLum << " ref=" << st.refMeanLum
+       << " roma-dda16 P50/P95/P99=" << st.romaVsDda16PosP50 << "/" << st.romaVsDda16PosP95 << "/" << st.romaVsDda16PosP99
+       << " dda16-128 P50/P95/P99=" << st.dda16Vs128PosP50 << "/" << st.dda16Vs128PosP95 << "/" << st.dda16Vs128PosP99
+       << " roma-ref P95=" << st.romaVsRefPosP95 << " dda128-ref P95=" << st.dda128VsRefPosP95);
+  CHECK(st.sampleCount >= 100);
+  CHECK(st.refMeanLum > 0.05);
+  CHECK(std::isfinite(st.romaVsDda16PosP99));
+  CHECK(std::isfinite(st.dda16Vs128PosP99));
+  CHECK(std::abs(st.dda128MeanLum - st.refMeanLum) / std::max(st.refMeanLum, 1e-4) < 0.25);
+}
