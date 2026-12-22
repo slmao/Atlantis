@@ -1457,6 +1457,8 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
   const auto unreferenced = [](const auto& kept) {
     return [&kept](const auto& entry) { return !kept.contains(entry.first); };
   };
+  lodHost_.clearGroups();
+  lodMeshPins_.clear();
   animationHost_.clear();
   if (clearHud) {
     hudHost_.setCommands({});
@@ -2414,6 +2416,9 @@ void RuntimeApplication::runFrame() {
         item.skinBuffer = skinBinding.skinBuffer;
         item.skinJointPaletteOffset = skinBinding.jointPaletteOffset;
       }
+      if (lodHost_.hasGroups()) {
+        lodHost_.attachToDrawItem(renderable.entity, renderable.renderable.meshAsset, item, /*trackHysteresis=*/true);
+      }
       if constexpr (selectReceiver) item.planarReceiver = isPlanarReceiver(renderable);
       drawItems.push_back(item);
     }
@@ -2616,7 +2621,12 @@ void RuntimeApplication::runFrame() {
           .skinJointPaletteBuffer = skinJointPaletteBuffer,
           .projectedDecals = preparedDecals ? &*preparedDecals : nullptr,
           .waterSurfaces = preparedWater ? &*preparedWater : nullptr,
+          .lodCamera = lodHost_.hasGroups()
+                           ? std::optional(lodHost_.makeCameraParams(prepared.unjitteredCamera.worldPosition,
+                                                                     prepared.unjitteredCamera.projection))
+                           : std::nullopt,
       });
+  lodHost_.recordFrameStats(sceneEnd.stats);
   ATL_PROFILE_VALUE("renderables_drawn", sceneEnd.stats.primaryDrawn);
   ATL_PROFILE_VALUE("renderables_culled", sceneEnd.stats.primaryCulled);
   if (viewportOverlayList) {
@@ -3696,6 +3706,7 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   }
   asyncRequests_.clear();
   dynamicMeshPins_.clear();
+  lodMeshPins_.clear();
   dynamicMaterialPins_.clear();
   dynamicTexturePins_.clear();
   preloadedScenes_.clear();
@@ -3758,6 +3769,7 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   decalHost_.releaseGpuResources(device_.get());
   uiRenderHost_.releaseGpuResources(device_.get());
   hudHost_.releaseGpuResources();
+  lodHost_.clearGroups();
   animationHost_.clear();
   meshResourceMap_.clear();
   // Plan 0028 Human-Approved Implementation Deviation: must release after
@@ -3972,6 +3984,107 @@ bool RuntimeApplication::setWaterSurfaces(std::span<const WaterSurfaceCommand> s
 void RuntimeApplication::clearWaterSurfaces() noexcept { waterHost_.clearWaterSurfaces(); }
 
 std::size_t RuntimeApplication::waterSurfaceCount() const noexcept { return waterHost_.waterSurfaceCount(); }
+
+Result<std::monostate, EntityLifecycleError> RuntimeApplication::registerMeshLodGroup(
+    const MeshLodGroupRegistration& registration) {
+  using R = Result<std::monostate, EntityLifecycleError>;
+  if (!LodHost::validateRegistration(registration)) {
+    return R::Err(EntityLifecycleError::InvalidArgument);
+  }
+  if (lifecycle_.state() == RuntimeLifecycleState::Failed || !device_ || !renderPipeline_) {
+    return R::Err(EntityLifecycleError::RuntimeError);
+  }
+
+  const asset_system::AssetId baseId = asset_system::assetKey(registration.baseMeshGuid);
+  std::array<asset_system::AssetId, renderer::kMaxMeshLodLevels> levelIds{};
+  for (std::uint32_t i = 0; i < registration.levelCount; ++i) {
+    if (auto loaded = ensureCatalogMeshLoaded(registration.levelMeshGuids[i]); loaded.isErr()) {
+      return R::Err(loaded.error());
+    }
+    levelIds[i] = asset_system::assetKey(registration.levelMeshGuids[i]);
+    if (!meshResourceMap_.contains(levelIds[i])) {
+      return R::Err(EntityLifecycleError::NotFound);
+    }
+  }
+
+  // Detect whether LOD0 is skinned; if so, load & validate matching jointCount on all coarser LOD meshes.
+  const bool baseSkinned =
+      animationHost_.ensureMeshSkinLoaded(assetCatalogPath_, levelIds[0], meshResourceMap_.at(levelIds[0]), *device_);
+  const std::uint32_t baseJointCount = baseSkinned ? animationHost_.jointCountForMesh(levelIds[0]) : 0U;
+
+  renderer::MeshLodGroup resolved{};
+  resolved.levelCount = registration.levelCount;
+  resolved.hysteresis = registration.hysteresis;
+  resolved.shadowLodBias = registration.shadowLodBias;
+  resolved.cullScreenHeight = registration.cullScreenHeight;
+  resolved.boundingRadiusOverride = registration.boundingRadiusOverride;
+
+  std::vector<asset_system::AssetId> newPins;
+  newPins.reserve(registration.levelCount);
+  for (std::uint32_t i = 0; i < registration.levelCount; ++i) {
+    const asset_system::AssetId lvlId = levelIds[i];
+    const renderer::Mesh& lvlMesh = meshResourceMap_.at(lvlId);
+    const rhi::Buffer* lvlSkin = nullptr;
+    if (baseSkinned && baseJointCount > 0U) {
+      if (i > 0U && !animationHost_.ensureMeshSkinLoaded(assetCatalogPath_, lvlId, lvlMesh, *device_)) {
+        ATLANTIS_LOG_WARN("LodHost: skinned LOD{} mesh {} is missing a valid .askin buffer", i,
+                          asset_system::toString(registration.levelMeshGuids[i]));
+        return R::Err(EntityLifecycleError::InvalidArgument);
+      }
+      lvlSkin = animationHost_.skinBufferForMesh(lvlId);
+      const std::uint32_t lvlJointCount = animationHost_.jointCountForMesh(lvlId);
+      if (lvlSkin == nullptr || lvlJointCount != baseJointCount) {
+        ATLANTIS_LOG_WARN("LodHost: skinned LOD{} mesh {} jointCount {} does not match base LOD0 jointCount {}", i,
+                          asset_system::toString(registration.levelMeshGuids[i]), lvlJointCount, baseJointCount);
+        return R::Err(EntityLifecycleError::InvalidArgument);
+      }
+    }
+    resolved.levels[i] = renderer::MeshLodLevel{
+        .mesh = &lvlMesh,
+        .skinBuffer = lvlSkin,
+        .minScreenHeight = registration.minScreenHeights[i],
+    };
+    newPins.push_back(lvlId);
+  }
+
+  for (const asset_system::AssetId id : newPins) {
+    lodMeshPins_[id]++;
+  }
+  const auto previousPins = lodHost_.registerResolvedGroup(baseId, resolved, std::move(newPins));
+  for (const asset_system::AssetId id : previousPins) {
+    if (auto it = lodMeshPins_.find(id); it != lodMeshPins_.end()) {
+      if (it->second <= 1U) {
+        lodMeshPins_.erase(it);
+      } else {
+        --(it->second);
+      }
+    }
+  }
+  return R::Ok(std::monostate{});
+}
+
+bool RuntimeApplication::unregisterMeshLodGroup(const asset_system::AssetGuid& baseMeshGuid) {
+  if (baseMeshGuid == asset_system::AssetGuid{}) return false;
+  const asset_system::AssetId baseId = asset_system::assetKey(baseMeshGuid);
+  std::vector<asset_system::AssetId> releasedPins;
+  if (!lodHost_.unregisterGroup(baseId, releasedPins)) return false;
+  for (const asset_system::AssetId id : releasedPins) {
+    if (auto it = lodMeshPins_.find(id); it != lodMeshPins_.end()) {
+      if (it->second <= 1U) {
+        lodMeshPins_.erase(it);
+      } else {
+        --(it->second);
+      }
+    }
+  }
+  return true;
+}
+
+bool RuntimeApplication::setGlobalLodBias(float lodBias, std::int32_t forcedLod) noexcept {
+  return lodHost_.setGlobalBias(lodBias, forcedLod);
+}
+
+RuntimeLodStats RuntimeApplication::lodStats() const noexcept { return lodHost_.stats(); }
 
 std::optional<std::uint32_t> RuntimeApplication::loadAudioWav(const std::string& utf8Path) {
   return audioHost_.loadWavFile(utf8Path);
@@ -4255,6 +4368,7 @@ Result<std::monostate, EntityLifecycleError> RuntimeApplication::destroyEntity(
   }
 
   const world::ecs::EntityId entityId = it->second.entityId;
+  lodHost_.removeEntity(entityId);
   animationHost_.removeEntity(entityId);
   inactiveEntities_.erase(entityId);
   entityLifecycle_.erase(it);
@@ -4440,6 +4554,7 @@ Result<std::monostate, EntityLifecycleError> RuntimeApplication::executeLifecycl
       }
       if (!destroyIds.empty()) {
         for (const world::ecs::EntityId id : destroyIds) {
+          lodHost_.removeEntity(id);
           animationHost_.removeEntity(id);
           inactiveEntities_.erase(id);
           (void)scene_->world.destroyEntity(id);
@@ -4737,7 +4852,8 @@ void RuntimeApplication::releaseAsyncPinsAndEvictUnused(AsyncAssetRequestRecord&
 
   std::vector<asset_system::AssetId> evictMeshes;
   for (const asset_system::AssetId id : candidateMeshes) {
-    if (!dynamicMeshPins_.contains(id) && !liveMeshes.contains(id) && meshResourceMap_.contains(id)) {
+    if (!dynamicMeshPins_.contains(id) && !lodMeshPins_.contains(id) && !liveMeshes.contains(id) &&
+        meshResourceMap_.contains(id)) {
       evictMeshes.push_back(id);
     }
   }

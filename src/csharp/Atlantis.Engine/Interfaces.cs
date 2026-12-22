@@ -102,6 +102,8 @@ public interface IGameContext
     IDecalView Decals => EmptyDecalView.Instance;
     // Depth-absorbing, refracting, shoreline-foam water surfaces (Spec 0281 R5 / ADR 0318 D4).
     IWaterView Water => EmptyWaterView.Instance;
+    // Renderer-native screen-coverage MeshLodGroup registry & stats (Spec 0283 R5 / ADR 0320 D4).
+    ILodView Lod => EmptyLodView.Instance;
     IAudioView Audio { get; }
     ISceneManager Scenes { get; }
     ISaveStore Saves { get; }

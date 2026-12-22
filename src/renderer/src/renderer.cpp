@@ -138,7 +138,8 @@ struct MeshSkinKeyHash {
 };
 
 [[nodiscard]] std::array<CascadeCasterBatch, 4> buildDirectionalCascadeBatches(
-    const DirectionalShadowCascadeInput& cascades, std::span<const DrawItem> items, FrameDrawStats& stats) {
+    const DirectionalShadowCascadeInput& cascades, std::span<const DrawItem> items,
+    std::span<const std::uint8_t> lodCulledMask, FrameDrawStats& stats) {
   std::array<CascadeCasterBatch, 4> batches{};
   for (std::uint32_t c = 0; c < 4; ++c) {
     auto& batch = batches[c];
@@ -150,6 +151,11 @@ struct MeshSkinKeyHash {
       const DrawItem& item = items[i];
       if (isBlended(item)) {
         opaqueSort[i].visible = false;
+        continue;
+      }
+      if (!lodCulledMask.empty() && lodCulledMask[i] != 0U) {
+        opaqueSort[i].visible = false;
+        ++stats.shadowCasterCulled;
         continue;
       }
       if (!overlapsViewFrustum(clip, item)) {
@@ -541,7 +547,9 @@ constexpr atlantis::rhi::ClearColorValue kBackgroundClearColor{0.05f, 0.05f, 0.0
     std::span<const DrawItem> drawItems, const std::optional<std::array<float, 3>>& cameraWorldPosition,
     const std::optional<std::array<float, 16>>& primaryFrustumClip, const LocalShadowInput* localShadow,
     const PlanarReflectionInput* planar, const AmbientOcclusionInput* ambientOcclusion,
-    const ScreenSpaceDiffuseGiInput* diffuseGi, const DeferredFrameInput* opaqueProbe, FrameDrawStats& stats) {
+    const ScreenSpaceDiffuseGiInput* diffuseGi, const DeferredFrameInput* opaqueProbe,
+    std::span<const std::uint8_t> lodCulledMask, std::span<const std::uint8_t> selectedLodLevels,
+    FrameDrawStats& stats) {
   std::vector<DrawSortInput> sortInputs(drawItems.size());
   std::unordered_map<const rhi::Pipeline*, std::uint32_t> pipelineRanks;
   std::unordered_map<const Material*, std::uint32_t> materialRanks;
@@ -553,7 +561,16 @@ constexpr atlantis::rhi::ClearColorValue kBackgroundClearColor{0.05f, 0.05f, 0.0
       ++stats.primaryCulled;
       continue;
     }
+    if (!lodCulledMask.empty() && lodCulledMask[i] != 0U) {
+      sortInputs[i].visible = false;
+      ++stats.primaryCulled;
+      ++stats.primaryLodCulled;
+      continue;
+    }
     ++stats.primaryDrawn;
+    if (!selectedLodLevels.empty() && selectedLodLevels[i] < kMaxMeshLodLevels) {
+      ++stats.primaryLodCounts[selectedLodLevels[i]];
+    }
     if (item.material->alphaMode() == MaterialAlphaMode::Blend) {
       sortInputs[i].blended = true;
       sortInputs[i].worldSortPoint = transformPoint(item.objectToWorld, item.mesh->localBoundsCentre());
@@ -583,7 +600,7 @@ constexpr atlantis::rhi::ClearColorValue kBackgroundClearColor{0.05f, 0.05f, 0.0
 // (never culled against the primary camera frustum) and first-seen mesh grouping.
 [[nodiscard]] std::vector<std::uint32_t> shadowCasterOrderFor(
     std::span<const DrawItem> shadowCasterDrawItems, const std::optional<std::array<float, 16>>& shadowFrustumClip,
-    FrameDrawStats& stats) {
+    std::span<const std::uint8_t> lodCulledMask, FrameDrawStats& stats) {
   std::vector<ShadowCasterSortInput> sortInputs(shadowCasterDrawItems.size());
   std::unordered_map<MeshSkinKey, std::uint32_t, MeshSkinKeyHash> meshRanks;
   for (std::size_t i = 0; i < shadowCasterDrawItems.size(); ++i) {
@@ -591,6 +608,11 @@ constexpr atlantis::rhi::ClearColorValue kBackgroundClearColor{0.05f, 0.05f, 0.0
     // Plan 0042 Milestone 3 (Spec 0042 R8): a blended surface casts no shadow.
     if (isBlended(item)) {
       sortInputs[i].visible = false;
+      continue;
+    }
+    if (!lodCulledMask.empty() && lodCulledMask[i] != 0U) {
+      sortInputs[i].visible = false;
+      ++stats.shadowCasterCulled;
       continue;
     }
     if (shadowFrustumClip.has_value() && !overlapsViewFrustum(*shadowFrustumClip, item)) {
@@ -969,7 +991,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   auto& colorTarget = params.colorTarget;
   auto& depthTarget = params.depthTarget;
   auto& cameraUniformBuffer = params.cameraUniformBuffer;
-  const std::span<const DrawItem> drawItems = params.drawItems;
+  std::span<const DrawItem> drawItems = params.drawItems;
   const atlantis::rhi::ResourceState finalColorState = params.finalColorState;
   auto& hdrColorTarget = params.hdrColorTarget;
   auto& fullscreenTriangleVertexBuffer = params.fullscreenTriangleVertexBuffer;
@@ -984,7 +1006,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   auto& shadowMapSampler = params.shadowMapSampler;
   auto& shadowCastPipeline = params.shadowCastPipeline;
   auto& shadowLightSpaceBuffer = params.shadowLightSpaceBuffer;
-  const std::span<const DrawItem> shadowCasterDrawItems = params.shadowCasterDrawItems;
+  std::span<const DrawItem> shadowCasterDrawItems = params.shadowCasterDrawItems;
   const auto& cameraWorldPosition = params.cameraWorldPosition;
   const BloomInput* bloom = params.bloom;
   const LocalShadowInput* localShadow = params.localShadow;
@@ -1033,15 +1055,92 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   FrameDrawStats drawStats{};
   std::uint32_t instanceCursor = 0;
   std::uint32_t skinCursor = 0;
+
+  // Spec 0283 / ADR 0320 D1: pre-sort screen-coverage MeshLodGroup resolution.
+  // Fast path skips all allocations and copies when lodCamera is unset or no item carries a lodGroup.
+  std::vector<DrawItem> resolvedPrimaryStorage;
+  std::vector<std::uint8_t> primaryLodCulledMask;
+  std::vector<std::uint8_t> primarySelectedLod;
+  std::vector<DrawItem> resolvedShadowStorage;
+  std::vector<std::uint8_t> shadowLodCulledMask;
+  if (params.lodCamera.has_value()) {
+    const bool hasPrimaryLod = std::ranges::any_of(drawItems, [](const DrawItem& d) { return d.lodGroup != nullptr; });
+    if (hasPrimaryLod) {
+      resolvedPrimaryStorage.assign(drawItems.begin(), drawItems.end());
+      primaryLodCulledMask.assign(drawItems.size(), 0U);
+      primarySelectedLod.assign(drawItems.size(), kInvalidLodHysteresisSlot);
+      for (std::size_t i = 0; i < resolvedPrimaryStorage.size(); ++i) {
+        DrawItem& item = resolvedPrimaryStorage[i];
+        if (item.lodGroup == nullptr || item.lodGroup->levelCount == 0U) continue;
+        if (params.primaryFrustumClip.has_value() && !overlapsViewFrustum(*params.primaryFrustumClip, item)) {
+          continue;
+        }
+        const LodSelectionResult sel =
+            selectMeshLod(*item.lodGroup, item.mesh->localBounds(), item.objectToWorld, *params.lodCamera,
+                          item.lodHysteresisSlot, /*isShadow=*/false);
+        if (sel.culled) {
+          primaryLodCulledMask[i] = 1U;
+          continue;
+        }
+        if (sel.mesh != nullptr) {
+          if (item.skinBuffer != nullptr) {
+            if (sel.skinBuffer != nullptr) {
+              item.mesh = sel.mesh;
+              item.skinBuffer = sel.skinBuffer;
+              primarySelectedLod[i] = sel.lodIndex;
+            } else {
+              // Defensively keep LOD0 mesh+skinBuffer when a skinned item lacks a matching skin buffer for this level.
+              primarySelectedLod[i] = 0U;
+            }
+          } else {
+            item.mesh = sel.mesh;
+            primarySelectedLod[i] = sel.lodIndex;
+          }
+        }
+      }
+      drawItems = resolvedPrimaryStorage;
+    }
+
+    const bool hasShadowLod =
+        std::ranges::any_of(shadowCasterDrawItems, [](const DrawItem& d) { return d.lodGroup != nullptr; });
+    if (hasShadowLod) {
+      resolvedShadowStorage.assign(shadowCasterDrawItems.begin(), shadowCasterDrawItems.end());
+      shadowLodCulledMask.assign(shadowCasterDrawItems.size(), 0U);
+      for (std::size_t i = 0; i < resolvedShadowStorage.size(); ++i) {
+        DrawItem& item = resolvedShadowStorage[i];
+        if (item.lodGroup == nullptr || item.lodGroup->levelCount == 0U || isBlended(item)) continue;
+        const LodSelectionResult sel =
+            selectMeshLod(*item.lodGroup, item.mesh->localBounds(), item.objectToWorld, *params.lodCamera,
+                          /*hysteresisSlot=*/nullptr, /*isShadow=*/true);
+        if (sel.culled) {
+          shadowLodCulledMask[i] = 1U;
+          continue;
+        }
+        if (sel.mesh != nullptr) {
+          if (item.skinBuffer != nullptr) {
+            if (sel.skinBuffer != nullptr) {
+              item.mesh = sel.mesh;
+              item.skinBuffer = sel.skinBuffer;
+            }
+          } else {
+            item.mesh = sel.mesh;
+          }
+        }
+      }
+      shadowCasterDrawItems = resolvedShadowStorage;
+    }
+  }
+
   std::vector<std::uint32_t> drawOrder =
       drawOrderFor(drawItems, cameraWorldPosition, params.primaryFrustumClip, localShadow, planar, ambientOcclusion,
-                   diffuseGi, opaqueProbe, drawStats);
+                   diffuseGi, opaqueProbe, primaryLodCulledMask, primarySelectedLod, drawStats);
   std::vector<std::uint32_t> shadowOrder;
   std::array<CascadeCasterBatch, 4> cascadeBatches{};
   if (directionalCascades) {
-    cascadeBatches = buildDirectionalCascadeBatches(*directionalCascades, shadowCasterDrawItems, drawStats);
+    cascadeBatches =
+        buildDirectionalCascadeBatches(*directionalCascades, shadowCasterDrawItems, shadowLodCulledMask, drawStats);
   } else {
-    shadowOrder = shadowCasterOrderFor(shadowCasterDrawItems, params.shadowFrustumClip, drawStats);
+    shadowOrder = shadowCasterOrderFor(shadowCasterDrawItems, params.shadowFrustumClip, shadowLodCulledMask, drawStats);
   }
 
   atlantis::render_graph::RenderGraphBuilder builder;

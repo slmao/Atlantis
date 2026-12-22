@@ -319,4 +319,16 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(LibraryName, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int atlantis_rt_attach_entity_to_socket(nint runtime, NativeGuid* hostGuid, string? socketNameUtf8,
                                                                     in NativeGuid attachedGuid);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_lod_register_mesh_group(nint runtime, in NativeMeshLodGroupDesc desc);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_lod_unregister_mesh_group(nint runtime, in NativeGuid baseMeshGuid);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_lod_set_global_bias(nint runtime, float lodBias, int forcedLod);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_lod_get_stats(nint runtime, ref NativeLodStats outStats);
 }

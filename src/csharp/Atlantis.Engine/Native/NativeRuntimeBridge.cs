@@ -1307,6 +1307,49 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
             throw new InvalidOperationException($"SetWaterSurfaces(count={surfaces.Length}) failed ({(NativeResult)rc}): {LastError()}");
     }
 
+    internal bool RegisterMeshLodGroup(in MeshLodGroupDesc group)
+    {
+        var nativeDesc = NativeMeshLodGroupDesc.From(in group);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_lod_register_mesh_group(_handle, in nativeDesc);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        return rc == (int)NativeResult.Ok;
+    }
+
+    internal bool UnregisterMeshLodGroup(AssetGuid baseMeshGuid)
+    {
+        if (baseMeshGuid.IsNil) return false;
+        var guid = NativeGuid.FromAsset(baseMeshGuid);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_lod_unregister_mesh_group(_handle, in guid);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        return rc == (int)NativeResult.Ok;
+    }
+
+    internal void SetGlobalLodBias(float lodBias, int forcedLod)
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_lod_set_global_bias(_handle, lodBias, forcedLod);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetGlobalLodBias({lodBias}, {forcedLod}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal LodStats GetLodStats()
+    {
+        var st = NativeLodStats.CreateEmpty();
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_lod_get_stats(_handle, ref st);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"GetLodStats failed ({(NativeResult)rc}): {LastError()}");
+        return st.ToManaged();
+    }
+
     private static TransformData ToManaged(in NativeTransform tr) =>
         new(new Vector3(tr.PosX, tr.PosY, tr.PosZ),
             new Vector3(tr.EulerX, tr.EulerY, tr.EulerZ),

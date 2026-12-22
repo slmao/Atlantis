@@ -77,6 +77,7 @@ add_executable(atlantis_runtime_tests
   ui_render_tests.cpp
   decal_host_tests.cpp
   water_host_tests.cpp
+  lod_host_tests.cpp
   scene_switch_tests.cpp
   async_asset_loader_tests.cpp
   animation_host_tests.cpp
