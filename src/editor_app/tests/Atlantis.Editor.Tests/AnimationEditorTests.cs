@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -236,5 +237,57 @@ public static partial class Program
         });
         Check(ab.Ok && ab.MaxWeightDelta > 0.2f && ab.DuplicateEventTicksA.Count == 0, "anim-a4: Editor A/B compare detects threshold weight diff with 0 duplicate footsteps");
         Check(moveWs.Undo().Ok && MathF.Abs(moveWs.Document!.States[1].BlendChildren[1].Threshold - 4.5f) < 1e-4f, "anim-a4: undo restores original threshold");
+
+        // Spec 0282 A5 R4: Skeleton tree mask painting, socket world preview, live slot play/cancel, and layer audit.
+        var skelLib = lib.Clone();
+        skelLib.Skeleton = new SkeletonDescriptorDoc
+        {
+            SkeletonId = "skel_ed", Signature = "humanoid_v1",
+            Bones =
+            {
+                new SkeletonBoneDoc { Name = "Hips", Path = "Hips", ParentIndex = -1, BindTranslation = new[] { 0f, 1.0f, 0f } },
+                new SkeletonBoneDoc { Name = "LeftLeg", Path = "Hips/LeftLeg", ParentIndex = 0, BindTranslation = new[] { -0.2f, -0.5f, 0f } },
+                new SkeletonBoneDoc { Name = "Spine", Path = "Hips/Spine", ParentIndex = 0, BindTranslation = new[] { 0f, 0.4f, 0f } },
+                new SkeletonBoneDoc { Name = "RightHand", Path = "Hips/Spine/RightHand", ParentIndex = 2, BindTranslation = new[] { 0.5f, 0.1f, 0f } },
+            },
+        };
+        skelLib.Clips.Add(new AnimationLibraryClipDoc { ClipId = "clip_hit", Name = "Hit", DurationSeconds = 0.4f, SkeletonSignature = "humanoid_v1" });
+        skelLib.Clips.Add(new AnimationLibraryClipDoc { ClipId = "clip_wave", Name = "Wave", DurationSeconds = 0.6f, SkeletonSignature = "humanoid_v1" });
+
+        using var a5Ws = new AnimationControllerWorkspaceModel();
+        a5Ws.AddOrReplaceLibrary(skelLib);
+        a5Ws.GenerateFullV1LocomotionTemplate("v1_full", "humanoid_v1", skelLib.Clips[0], skelLib.Clips[1], skelLib.Clips[2], skelLib.Clips[3]);
+        Check(a5Ws.LastCompile.Ok, "anim-a5: full V1 locomotion + mask + socket template compiles cleanly");
+
+        IReadOnlyList<AnimMaskBoneWeightRow> rows = a5Ws.GetResolvedMaskBoneRows("mask_upper_body");
+        Check(rows.Count == 4 && rows[0].Weight == 0.0f && rows[1].Weight == 0.0f && rows[2].Weight == 1.0f && rows[3].Weight == 1.0f,
+            "anim-a5: skeleton mask rows resolve Spine subtree=1, Hips/LeftLeg=0");
+
+        // Paint LeftLeg override -> undo restores 0.0!
+        Check(a5Ws.ToggleBoneMaskWeight("mask_upper_body", "LeftLeg", 0.5f).Ok, "anim-a5: paint bone mask weight");
+        Check(MathF.Abs(a5Ws.GetResolvedMaskBoneRows("mask_upper_body")[1].Weight - 0.5f) < 1e-4f, "anim-a5: painted weight reflected immediately");
+        Check(a5Ws.Undo().Ok && a5Ws.GetResolvedMaskBoneRows("mask_upper_body")[1].Weight == 0.0f, "anim-a5: 1-Undo restores painted bone weight");
+
+        // Socket world preview: Hips(0,1,0) + Spine(0,0.4,0) + RightHand(0.5,0.1,0) + local(0,0,0.1) = (0.5, 1.5, 0.1).
+        AnimSocketPreviewPose? sp = a5Ws.PreviewSocketPose("sock_right_hand", entityX: 1.0f);
+        Check(sp is not null && MathF.Abs(sp.WorldPosition[0] - 1.5f) < 1e-4f && MathF.Abs(sp.WorldPosition[1] - 1.5f) < 1e-4f && MathF.Abs(sp.WorldPosition[2] - 0.1f) < 1e-4f,
+            "anim-a5: PreviewSocketPose computes exact FK world position");
+
+        // Live simulator slot trigger & cancel.
+        a5Ws.SetSimFloat("Speed", 3.0f);
+        a5Ws.StepSimulation(0.05f);
+        Check(a5Ws.TriggerSimOverlaySlot("Wave") && a5Ws.SimOverlayStatus is { Active: true, ClipName: "Wave" }, "anim-a5: Editor triggers live Wave overlay slot");
+        a5Ws.StepSimulation(0.05f);
+        Check(a5Ws.CancelSimOverlaySlot() && a5Ws.SimOverlayStatus is { Active: false, LastReason: "CancelledByRequest" }, "anim-a5: Editor cancels slot with CancelledByRequest");
+
+        AnimSimLayerAuditReport audit = a5Ws.RunLayerAndSocketAudit(new AnimationInputScript
+        {
+            ScriptId = "ed_a5", FixedDeltaSeconds = 0.05f, TickCount = 15UL,
+            InitialBools = { ["Grounded"] = true }, InitialFloats = { ["Speed"] = 3.0f },
+            Events = { new AnimInputEvent { Tick = 1UL, Action = AnimInputActionKind.PlaySlot, TargetName = "Wave" },
+                       new AnimInputEvent { Tick = 4UL, Action = AnimInputActionKind.SetTrigger, TargetName = "Hit" } },
+        });
+        Check(audit.Ok && audit.OutOfMaskMaxDelta == 0.0f && audit.OverlayInterruptedCount == 1 && audit.OverlayCompletedCount == 0,
+            "anim-a5: Editor layer audit confirms 0 out-of-mask delta and exact Hit interruption");
     }
 }

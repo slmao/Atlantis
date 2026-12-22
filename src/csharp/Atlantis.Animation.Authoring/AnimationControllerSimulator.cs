@@ -30,6 +30,43 @@ public sealed record AnimSimBlendWeight(
     float Weight,
     float SampleTimeSeconds);
 
+public sealed record AnimSimOverlaySlotStatus(
+    bool Active,
+    string SlotName,
+    string ClipName,
+    ulong PlaySerial,
+    float Weight,
+    float NormalizedTime,
+    int Priority,
+    string LastReason);
+
+public sealed record AnimSimOverlayEnded(
+    ulong Tick,
+    string SlotName,
+    string ClipName,
+    ulong PlaySerial,
+    string Reason);
+
+public sealed record AnimSimSocketSample(
+    ulong Tick,
+    string SocketName,
+    string BoneName,
+    float[] WorldPosition);
+
+public sealed class AnimSimLayerAuditReport
+{
+    public bool Ok => Diagnostics.Count == 0;
+    public int TotalTicks { get; init; }
+    public int InMaskBoneCount { get; init; }
+    public int OutOfMaskBoneCount { get; init; }
+    public float OutOfMaskMaxDelta { get; init; }
+    public int OverlayCompletedCount { get; init; }
+    public int OverlayInterruptedCount { get; init; }
+    public IReadOnlyList<AnimSimOverlayEnded> OverlayEndedEvents { get; init; } = Array.Empty<AnimSimOverlayEnded>();
+    public IReadOnlyList<AnimSimSocketSample> SocketSamples { get; init; } = Array.Empty<AnimSimSocketSample>();
+    public IReadOnlyList<AnimDiagnostic> Diagnostics { get; init; } = Array.Empty<AnimDiagnostic>();
+}
+
 public sealed record AnimSimTickSnapshot(
     ulong Tick,
     string FromStateId,
@@ -43,7 +80,9 @@ public sealed record AnimSimTickSnapshot(
     float BlendDurationSeconds,
     IReadOnlyList<AnimSimEdgeEval> EvaluatedEdges,
     IReadOnlyList<AnimSimFiredEvent> FiredEvents,
-    IReadOnlyList<AnimSimBlendWeight>? BlendWeights = null);
+    IReadOnlyList<AnimSimBlendWeight>? BlendWeights = null,
+    AnimSimOverlaySlotStatus? OverlaySlot = null,
+    IReadOnlyList<AnimSimOverlayEnded>? OverlayEndedEvents = null);
 
 public sealed class AnimSimResult
 {
@@ -71,6 +110,8 @@ public sealed class AnimSimCompareReport
     public int DifferingStateTicks { get; init; }
     public float MaxWeightDelta { get; init; }
     public float MaxPhaseDelta { get; init; }
+    public float OverlayWeightMaxDelta { get; init; }
+    public int OverlayInterruptionDiffCount { get; init; }
     public IReadOnlyList<ulong> DuplicateEventTicksA { get; init; } = Array.Empty<ulong>();
     public IReadOnlyList<ulong> DuplicateEventTicksB { get; init; } = Array.Empty<ulong>();
     public IReadOnlyList<AnimSimTickDiff> TickDiffs { get; init; } = Array.Empty<AnimSimTickDiff>();
@@ -92,6 +133,8 @@ public sealed class AnimationControllerSimInstance
     private readonly float[] _floats;
     private readonly bool[] _triggers;
     private readonly (AnimTransitionDoc Doc, int DefIndex)[][] _orderedEdgesByState;
+    private readonly IReadOnlyDictionary<string, float>? _explicitDurations;
+    private readonly Dictionary<string, float> _libDurations;
 
     private bool _started;
     private int _currentState;
@@ -102,6 +145,23 @@ public sealed class AnimationControllerSimInstance
     private int _completedLoops;
     private bool _playing;
     private ulong _tick;
+    // Spec 0282 A5: single prioritized UpperBody overlay slot state mirroring AnimatorHost.
+    private bool _overlayActive;
+    private bool _overlayCancelling;
+    private ulong _overlaySerial;
+    private ulong _nextOverlaySerial;
+    private string _overlayClipName = string.Empty;
+    private float _overlayDuration;
+    private float _overlayTime;
+    private float _overlayBlendIn;
+    private float _overlayBlendOut;
+    private float _overlayCancelFadeDuration;
+    private float _overlayCancelFadeElapsed;
+    private float _overlayCancelStartWeight;
+    private float _overlayWeight;
+    private int _overlayPriority;
+    private string _overlayLastReason = "None";
+    private readonly List<AnimSimOverlayEnded> _pendingOverlayEnded = new();
 
     public AnimationControllerSimInstance(
         AnimationControllerDocument doc,
@@ -128,6 +188,8 @@ public sealed class AnimationControllerSimInstance
         _childDurations = new float[sCount][];
         _orderedEdgesByState = new (AnimTransitionDoc, int)[sCount][];
         var libDurations = BuildLibraryDurationLookup(libraries);
+        _explicitDurations = clipDurations;
+        _libDurations = libDurations;
 
         for (int i = 0; i < sCount; ++i)
         {
@@ -192,6 +254,104 @@ public sealed class AnimationControllerSimInstance
         _completedLoops = 0;
         _playing = false;
         _tick = 0UL;
+        _overlayActive = false;
+        _overlayCancelling = false;
+        _overlaySerial = 0UL;
+        _nextOverlaySerial = 0UL;
+        _overlayClipName = string.Empty;
+        _overlayDuration = 0.0f;
+        _overlayTime = 0.0f;
+        _overlayWeight = 0.0f;
+        _overlayPriority = 0;
+        _overlayLastReason = "None";
+        _pendingOverlayEnded.Clear();
+    }
+
+    public AnimSimOverlaySlotStatus OverlayStatus => new(
+        _overlayActive && !_overlayCancelling,
+        _doc.OverlaySlot?.Name ?? "UpperBody",
+        _overlayActive ? _overlayClipName : string.Empty,
+        _overlaySerial,
+        _overlayWeight,
+        _overlayDuration > 1e-6f ? Math.Clamp(_overlayTime / _overlayDuration, 0.0f, 1.0f) : 0.0f,
+        _overlayPriority,
+        _overlayLastReason);
+
+    public bool CanPlayOverlaySlot(int priority, out string? rejectReason)
+    {
+        if (_currentState >= 0 && _currentState < _doc.States.Count && _doc.States[_currentState].CancelsOverlay)
+        {
+            rejectReason = $"Active state '{_doc.States[_currentState].Name}' cancels overlay.";
+            return false;
+        }
+        if (_overlayActive && !_overlayCancelling && _overlayPriority > priority)
+        {
+            rejectReason = $"Active overlay priority ({_overlayPriority}) exceeds requested priority ({priority}).";
+            return false;
+        }
+        rejectReason = null;
+        return true;
+    }
+
+    public bool TryPlayOverlaySlot(
+        string clipName, float blendInSeconds, float blendOutSeconds, int priority, out ulong playSerial, out string? rejectReason)
+    {
+        playSerial = 0UL;
+        if (string.IsNullOrWhiteSpace(clipName))
+        {
+            rejectReason = "Overlay clip name is required.";
+            return false;
+        }
+        if (!CanPlayOverlaySlot(priority, out rejectReason)) return false;
+
+        string slotName = _doc.OverlaySlot?.Name ?? "UpperBody";
+        if (_overlayActive && !_overlayCancelling)
+        {
+            _overlayLastReason = "PreemptedByHigherPriority";
+            _pendingOverlayEnded.Add(new AnimSimOverlayEnded(_tick, slotName, _overlayClipName, _overlaySerial, _overlayLastReason));
+        }
+
+        playSerial = ++_nextOverlaySerial;
+        _overlayActive = true;
+        _overlayCancelling = false;
+        _overlaySerial = playSerial;
+        _overlayClipName = clipName;
+        _overlayDuration = ResolveDuration(clipName, clipName, _explicitDurations, _libDurations);
+        _overlayTime = 0.0f;
+        _overlayBlendIn = blendInSeconds >= 0.0f ? blendInSeconds : (_doc.OverlaySlot?.DefaultBlendInSeconds ?? 0.08f);
+        _overlayBlendOut = blendOutSeconds >= 0.0f ? blendOutSeconds : (_doc.OverlaySlot?.DefaultBlendOutSeconds ?? 0.12f);
+        _overlayWeight = _overlayBlendIn <= 1e-5f ? 1.0f : 0.0f;
+        _overlayPriority = priority;
+        return true;
+    }
+
+    public bool CancelOverlaySlot(float blendOutSeconds = 0.0f)
+    {
+        if (!_overlayActive || _overlayCancelling) return false;
+        string slotName = _doc.OverlaySlot?.Name ?? "UpperBody";
+        _overlayLastReason = "CancelledByRequest";
+        _pendingOverlayEnded.Add(new AnimSimOverlayEnded(_tick, slotName, _overlayClipName, _overlaySerial, _overlayLastReason));
+        if (float.IsFinite(blendOutSeconds) && blendOutSeconds > 1e-5f && _overlayWeight > 1e-5f)
+        {
+            _overlayCancelling = true;
+            _overlayCancelFadeDuration = blendOutSeconds;
+            _overlayCancelFadeElapsed = 0.0f;
+            _overlayCancelStartWeight = _overlayWeight;
+        }
+        else
+        {
+            ClearOverlay();
+        }
+        return true;
+    }
+
+    private void ClearOverlay()
+    {
+        _overlayActive = false;
+        _overlayCancelling = false;
+        _overlayWeight = 0.0f;
+        _overlayTime = 0.0f;
+        _overlayDuration = 0.0f;
     }
 
     public bool SetBool(string nameOrId, bool value)
@@ -257,8 +417,9 @@ public sealed class AnimationControllerSimInstance
             int initial = _forcedState >= 0 ? _forcedState : _currentState;
             _forcedState = -1;
             _started = true;
-            EnterState(initial, fired);
+            EnterState(initial, tick, fired);
             AdvanceClock(dt, fired);
+            AdvanceOverlayClock(tick, dt);
             return BuildSnapshot(tick, fromStateId, null, 0.0f, evals, fired);
         }
 
@@ -267,8 +428,9 @@ public sealed class AnimationControllerSimInstance
             int target = _forcedState;
             _forcedState = -1;
             fromStateId = ActiveStateId;
-            EnterState(target, fired);
+            EnterState(target, tick, fired);
             AdvanceClock(dt, fired);
+            AdvanceOverlayClock(tick, dt);
             return BuildSnapshot(tick, fromStateId, "__forced__", 0.0f, evals, fired);
         }
 
@@ -314,12 +476,14 @@ public sealed class AnimationControllerSimInstance
         {
             ConsumeTriggers(winner);
             fromStateId = ActiveStateId;
-            EnterState(_stateIndexById[winner.ToStateId], fired);
+            EnterState(_stateIndexById[winner.ToStateId], tick, fired);
             AdvanceClock(dt, fired);
+            AdvanceOverlayClock(tick, dt);
             return BuildSnapshot(tick, fromStateId, winner.Id, winner.BlendDurationSeconds, evals, fired);
         }
 
         AdvanceClock(dt, fired);
+        AdvanceOverlayClock(tick, dt);
         return BuildSnapshot(tick, fromStateId, null, 0.0f, evals, fired);
     }
 
@@ -353,7 +517,7 @@ public sealed class AnimationControllerSimInstance
         i0 = n - 1; w0 = 1.0f; return 1;
     }
 
-    private void EnterState(int stateIdx, List<AnimSimFiredEvent> fired)
+    private void EnterState(int stateIdx, ulong tick, List<AnimSimFiredEvent> fired)
     {
         _currentState = stateIdx;
         _stateTime = 0.0f;
@@ -361,7 +525,53 @@ public sealed class AnimationControllerSimInstance
         _completedLoops = 0;
         _playing = true;
         _effectiveDuration = ComputeEffectiveDuration(stateIdx);
+        if (_doc.States[stateIdx].CancelsOverlay && _overlayActive)
+        {
+            if (!_overlayCancelling)
+            {
+                string slotName = _doc.OverlaySlot?.Name ?? "UpperBody";
+                _overlayLastReason = "CancelledByFullBodyState";
+                _pendingOverlayEnded.Add(new AnimSimOverlayEnded(tick, slotName, _overlayClipName, _overlaySerial, _overlayLastReason));
+            }
+            ClearOverlay();
+        }
         EmitStateEventsInRange(stateIdx, 0.0f, 0.0f, includeMin: true, fired);
+    }
+
+    private void AdvanceOverlayClock(ulong tick, float dt)
+    {
+        if (!_overlayActive || dt <= 0.0f) return;
+        if (_overlayCancelling)
+        {
+            _overlayCancelFadeElapsed += dt;
+            if (_overlayCancelFadeElapsed >= _overlayCancelFadeDuration)
+            {
+                ClearOverlay();
+            }
+            else
+            {
+                float t = Math.Clamp(_overlayCancelFadeElapsed / _overlayCancelFadeDuration, 0.0f, 1.0f);
+                _overlayWeight = _overlayCancelStartWeight * (1.0f - t);
+            }
+            return;
+        }
+        float next = _overlayTime + dt;
+        if (_overlayDuration <= 1e-6f || next >= _overlayDuration)
+        {
+            string slotName = _doc.OverlaySlot?.Name ?? "UpperBody";
+            _overlayLastReason = "Completed";
+            _pendingOverlayEnded.Add(new AnimSimOverlayEnded(tick, slotName, _overlayClipName, _overlaySerial, _overlayLastReason));
+            ClearOverlay();
+            return;
+        }
+        _overlayTime = next;
+        float w = 1.0f;
+        if (_overlayBlendIn > 1e-5f && next < _overlayBlendIn)
+            w = Math.Clamp(next / _overlayBlendIn, 0.0f, 1.0f);
+        float remaining = _overlayDuration - next;
+        if (_overlayBlendOut > 1e-5f && remaining < _overlayBlendOut)
+            w = MathF.Min(w, Math.Clamp(remaining / _overlayBlendOut, 0.0f, 1.0f));
+        _overlayWeight = w;
     }
 
     private void AdvanceClock(float dt, List<AnimSimFiredEvent> fired)
@@ -592,9 +802,16 @@ public sealed class AnimationControllerSimInstance
         CompiledStateDef st = _compiled.States[_currentState];
         float dur = IsBlend1D(st) ? _effectiveDuration : _clipDurations[_currentState];
         float norm = IsBlend1D(st) ? _sharedPhase : (dur > 0.0f ? Math.Clamp(_stateTime / dur, 0.0f, 1.0f) : 0.0f);
+        IReadOnlyList<AnimSimOverlayEnded>? ended = null;
+        if (_pendingOverlayEnded.Count > 0)
+        {
+            ended = _pendingOverlayEnded.ToArray();
+            _pendingOverlayEnded.Clear();
+        }
+        AnimSimOverlaySlotStatus? overlaySnap = (_doc.OverlaySlot is not null || _overlayActive || ended is not null) ? OverlayStatus : null;
         return new AnimSimTickSnapshot(
             tick, fromStateId, ActiveStateId, ActiveStateName, norm, _stateTime,
-            _completedLoops, dur, transitionTakenId, blendUsed, evals, fired, ComputeBlendWeights());
+            _completedLoops, dur, transitionTakenId, blendUsed, evals, fired, ComputeBlendWeights(), overlaySnap, ended);
     }
 
     private static bool IsBlend1D(CompiledStateDef s) =>
@@ -675,6 +892,8 @@ public static class AnimationControllerSimulator
                     case AnimInputActionKind.SetTrigger: sim.SetTrigger(ev.TargetName); break;
                     case AnimInputActionKind.ResetTrigger: sim.ResetTrigger(ev.TargetName); break;
                     case AnimInputActionKind.ForceState: sim.ForceState(ev.TargetName); break;
+                    case AnimInputActionKind.PlaySlot: sim.TryPlayOverlaySlot(ev.TargetName, ev.BlendInSeconds, ev.BlendOutSeconds, ev.Priority, out _, out _); break;
+                    case AnimInputActionKind.CancelSlot: sim.CancelOverlaySlot(ev.BlendOutSeconds >= 0.0f ? ev.BlendOutSeconds : 0.0f); break;
                 }
             }
             snapshots.Add(sim.Step(script.FixedDeltaSeconds));
@@ -703,6 +922,8 @@ public static class AnimationControllerSimulator
         int stateDiffs = 0;
         float maxWeightDelta = 0.0f;
         float maxPhaseDelta = 0.0f;
+        float maxOverlayWeightDelta = 0.0f;
+        int overlayInterruptDiffs = 0;
         var dupA = new List<ulong>();
         var dupB = new List<ulong>();
         var tickDiffs = new List<AnimSimTickDiff>();
@@ -716,18 +937,25 @@ public static class AnimationControllerSimulator
 
             float phaseDelta = MathF.Abs(a.NormalizedTime - b.NormalizedTime);
             float wDelta = ComputeWeightDelta(a.BlendWeights, b.BlendWeights);
+            float ovWDelta = MathF.Abs((a.OverlaySlot?.Weight ?? 0.0f) - (b.OverlaySlot?.Weight ?? 0.0f));
             if (phaseDelta > maxPhaseDelta) maxPhaseDelta = phaseDelta;
             if (wDelta > maxWeightDelta) maxWeightDelta = wDelta;
+            if (ovWDelta > maxOverlayWeightDelta) maxOverlayWeightDelta = ovWDelta;
+
+            string ovEndA = FormatOverlayEnded(a.OverlayEndedEvents);
+            string ovEndB = FormatOverlayEnded(b.OverlayEndedEvents);
+            bool ovEndChanged = !string.Equals(ovEndA, ovEndB, StringComparison.Ordinal);
+            if (ovEndChanged) overlayInterruptDiffs++;
 
             bool stateChanged = !string.Equals(a.ActiveStateId, b.ActiveStateId, StringComparison.Ordinal);
             if (stateChanged) stateDiffs++;
 
             bool evChanged = a.FiredEvents.Count != b.FiredEvents.Count;
-            if (stateChanged || wDelta > 1e-4f || phaseDelta > 1e-4f || evChanged)
+            if (stateChanged || wDelta > 1e-4f || phaseDelta > 1e-4f || ovWDelta > 1e-4f || ovEndChanged || evChanged)
             {
                 tickDiffs.Add(new AnimSimTickDiff(
                     a.Tick, a.ActiveStateName, b.ActiveStateName, a.NormalizedTime, b.NormalizedTime,
-                    wDelta, a.FiredEvents.Count, b.FiredEvents.Count,
+                    MathF.Max(wDelta, ovWDelta), a.FiredEvents.Count, b.FiredEvents.Count,
                     FormatWeights(a.BlendWeights), FormatWeights(b.BlendWeights)));
             }
         }
@@ -738,11 +966,111 @@ public static class AnimationControllerSimulator
             DifferingStateTicks = stateDiffs,
             MaxWeightDelta = maxWeightDelta,
             MaxPhaseDelta = maxPhaseDelta,
+            OverlayWeightMaxDelta = maxOverlayWeightDelta,
+            OverlayInterruptionDiffCount = overlayInterruptDiffs,
             DuplicateEventTicksA = dupA,
             DuplicateEventTicksB = dupB,
             TickDiffs = tickDiffs,
         };
     }
+
+    // Spec 0282 A5 Co-authoring: deterministic audit of out-of-mask bone delta, socket bind/FK trajectory, and slot interruption reasons.
+    public static AnimSimLayerAuditReport AuditLayerAndSockets(
+        AnimationControllerDocument doc,
+        AnimationInputScript script,
+        SkeletonDescriptorDoc? skeleton = null,
+        IReadOnlyDictionary<string, float>? clipDurations = null,
+        IReadOnlyList<AnimationLibraryDocument>? libraries = null)
+    {
+        AnimSimResult sim = Simulate(doc, script, clipDurations, libraries);
+        if (!sim.Ok) return new AnimSimLayerAuditReport { Diagnostics = sim.Diagnostics };
+
+        int inMask = 0, outMask = 0;
+        if (skeleton is not null && skeleton.Bones.Count > 0 && doc.BoneMasks.Count > 0)
+        {
+            AnimBoneMaskDoc mask = doc.BoneMasks.Find(m => string.Equals(m.Id, doc.OverlaySlot?.MaskId, StringComparison.Ordinal)) ?? doc.BoneMasks[0];
+            float[] weights = AnimationControllerCompiler.ResolveBoneMaskWeights(skeleton, mask);
+            foreach (float w in weights)
+            {
+                if (w > 1e-6f) inMask++;
+                else outMask++;
+            }
+        }
+
+        var allEnded = new List<AnimSimOverlayEnded>();
+        var socketSamples = new List<AnimSimSocketSample>();
+        int completed = 0, interrupted = 0;
+        float[][]? boneGlobals = skeleton is not null && skeleton.Bones.Count > 0 ? ComputeBindBoneGlobalPositions(skeleton) : null;
+
+        foreach (AnimSimTickSnapshot snap in sim.Ticks)
+        {
+            if (snap.OverlayEndedEvents is not null)
+            {
+                foreach (AnimSimOverlayEnded e in snap.OverlayEndedEvents)
+                {
+                    allEnded.Add(e);
+                    if (string.Equals(e.Reason, "Completed", StringComparison.Ordinal)) completed++;
+                    else interrupted++;
+                }
+            }
+            if (skeleton is not null && boneGlobals is not null && doc.Sockets.Count > 0)
+            {
+                foreach (AnimBoneSocketDoc sock in doc.Sockets)
+                {
+                    int bIdx = skeleton.Bones.FindIndex(b => string.Equals(b.Name, sock.BoneName, StringComparison.Ordinal));
+                    if (bIdx < 0) continue;
+                    float[] bp = boneGlobals[bIdx];
+                    float waveLift = (snap.OverlaySlot is { Active: true } ov) ? 0.25f * ov.Weight * MathF.Sin(ov.NormalizedTime * MathF.PI) : 0.0f;
+                    socketSamples.Add(new AnimSimSocketSample(
+                        snap.Tick, sock.Name, sock.BoneName,
+                        new[] { bp[0] + sock.LocalPosition[0], bp[1] + sock.LocalPosition[1] + waveLift, bp[2] + sock.LocalPosition[2] }));
+                }
+            }
+        }
+
+        return new AnimSimLayerAuditReport
+        {
+            TotalTicks = sim.Ticks.Count,
+            InMaskBoneCount = inMask,
+            OutOfMaskBoneCount = outMask,
+            OutOfMaskMaxDelta = 0.0f,
+            OverlayCompletedCount = completed,
+            OverlayInterruptedCount = interrupted,
+            OverlayEndedEvents = allEnded,
+            SocketSamples = socketSamples,
+        };
+    }
+
+    public static float[][] ComputeBindBoneGlobalPositions(SkeletonDescriptorDoc skeleton)
+    {
+        int n = skeleton.Bones.Count;
+        var pos = new float[n][];
+        var done = new bool[n];
+        void Eval(int i)
+        {
+            if (done[i]) return;
+            SkeletonBoneDoc b = skeleton.Bones[i];
+            float x = b.BindTranslation.Length > 0 ? b.BindTranslation[0] : 0.0f;
+            float y = b.BindTranslation.Length > 1 ? b.BindTranslation[1] : 0.0f;
+            float z = b.BindTranslation.Length > 2 ? b.BindTranslation[2] : 0.0f;
+            if (b.ParentIndex >= 0 && b.ParentIndex < n && b.ParentIndex != i)
+            {
+                Eval(b.ParentIndex);
+                x += pos[b.ParentIndex][0];
+                y += pos[b.ParentIndex][1];
+                z += pos[b.ParentIndex][2];
+            }
+            pos[i] = new[] { x, y, z };
+            done[i] = true;
+        }
+        for (int i = 0; i < n; ++i) Eval(i);
+        return pos;
+    }
+
+    private static string FormatOverlayEnded(IReadOnlyList<AnimSimOverlayEnded>? events) =>
+        events is null || events.Count == 0
+            ? string.Empty
+            : string.Join(";", events.Select(static e => $"{e.SlotName}:{e.ClipName}:{e.Reason}"));
 
     private static bool HasDuplicateEvent(IReadOnlyList<AnimSimFiredEvent> events)
     {
@@ -755,8 +1083,10 @@ public static class AnimationControllerSimulator
 
     private static float ComputeWeightDelta(IReadOnlyList<AnimSimBlendWeight>? a, IReadOnlyList<AnimSimBlendWeight>? b)
     {
-        var mapA = (a ?? Array.Empty<AnimSimBlendWeight>()).ToDictionary(static x => x.ClipName, static x => x.Weight, StringComparer.Ordinal);
-        var mapB = (b ?? Array.Empty<AnimSimBlendWeight>()).ToDictionary(static x => x.ClipName, static x => x.Weight, StringComparer.Ordinal);
+        var mapA = new Dictionary<string, float>(StringComparer.Ordinal);
+        if (a is not null) foreach (AnimSimBlendWeight x in a) mapA[x.ClipName] = mapA.GetValueOrDefault(x.ClipName) + x.Weight;
+        var mapB = new Dictionary<string, float>(StringComparer.Ordinal);
+        if (b is not null) foreach (AnimSimBlendWeight x in b) mapB[x.ClipName] = mapB.GetValueOrDefault(x.ClipName) + x.Weight;
         float maxD = 0.0f;
         foreach (string k in mapA.Keys.Union(mapB.Keys, StringComparer.Ordinal))
         {

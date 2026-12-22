@@ -62,6 +62,8 @@ public sealed class AnimScope
     public IReadOnlyList<string>? StateIds { get; init; }
     public IReadOnlyList<string>? TransitionIds { get; init; }
     public IReadOnlyList<string>? EventIds { get; init; }
+    public IReadOnlyList<string>? MaskIds { get; init; }
+    public IReadOnlyList<string>? SocketIds { get; init; }
     public IReadOnlyList<string>? Fields { get; init; }
 
     public static AnimScope Unrestricted { get; } = new();
@@ -75,13 +77,16 @@ public sealed class AnimScope
             "state" => StateIds,
             "transition" => TransitionIds,
             "event" => EventIds,
+            "mask" => MaskIds,
+            "socket" => SocketIds,
             _ => null,
         };
         if (allowedIds is not null && !allowedIds.Contains(objectId, StringComparer.Ordinal)) return false;
 
         // If caller explicitly scoped to transitions only (and not states/events), deny edits to other aspects.
-        bool anyAspectFilter = ParameterIds is not null || StateIds is not null || TransitionIds is not null || EventIds is not null;
-        if (anyAspectFilter && allowedIds is null && aspect is "parameter" or "state" or "transition" or "event")
+        bool anyAspectFilter = ParameterIds is not null || StateIds is not null || TransitionIds is not null ||
+            EventIds is not null || MaskIds is not null || SocketIds is not null;
+        if (anyAspectFilter && allowedIds is null && aspect is "parameter" or "state" or "transition" or "event" or "mask" or "socket")
             return false;
         return true;
     }
@@ -96,6 +101,8 @@ public sealed class AnimScope
             StateIds = IntersectList(hostCeiling.StateIds, requested.StateIds),
             TransitionIds = IntersectList(hostCeiling.TransitionIds, requested.TransitionIds),
             EventIds = IntersectList(hostCeiling.EventIds, requested.EventIds),
+            MaskIds = IntersectList(hostCeiling.MaskIds, requested.MaskIds),
+            SocketIds = IntersectList(hostCeiling.SocketIds, requested.SocketIds),
             Fields = IntersectList(hostCeiling.Fields, requested.Fields),
         };
     }
@@ -135,6 +142,11 @@ public enum AnimOperationKind
     AddBlendChild = 15,
     RemoveBlendChild = 16,
     SetBlendChildField = 17,
+    SetBoneMask = 18,
+    RemoveBoneMask = 19,
+    SetSocket = 20,
+    RemoveSocket = 21,
+    SetOverlaySlot = 22,
 }
 
 public sealed class AnimOperation
@@ -150,6 +162,9 @@ public sealed class AnimOperation
     public AnimTransitionDoc? Transition { get; init; }
     public AnimStateEventDoc? StateEvent { get; init; }
     public AnimBlend1DChildDoc? BlendChild { get; init; }
+    public AnimBoneMaskDoc? BoneMask { get; init; }
+    public AnimBoneSocketDoc? Socket { get; init; }
+    public AnimOverlaySlotDoc? OverlaySlot { get; init; }
     public AnimLockEntry? Lock { get; init; }
     public bool Unlock { get; init; }
     public float LayoutX { get; init; }
@@ -208,4 +223,19 @@ public sealed class AnimOperation
 
     public static AnimOperation SetBlendChildField(string stateId, string childId, string field, string value, string? expectedValue = null) =>
         new() { Kind = AnimOperationKind.SetBlendChildField, ParentId = stateId, TargetId = childId, Field = field, Value = value, ExpectedValue = expectedValue };
+
+    public static AnimOperation SetBoneMask(AnimBoneMaskDoc mask) =>
+        new() { Kind = AnimOperationKind.SetBoneMask, TargetId = mask.Id, BoneMask = mask.Clone() };
+
+    public static AnimOperation RemoveBoneMask(string maskId) =>
+        new() { Kind = AnimOperationKind.RemoveBoneMask, TargetId = maskId };
+
+    public static AnimOperation SetSocket(AnimBoneSocketDoc socket) =>
+        new() { Kind = AnimOperationKind.SetSocket, TargetId = socket.Id, Socket = socket.Clone() };
+
+    public static AnimOperation RemoveSocket(string socketId) =>
+        new() { Kind = AnimOperationKind.RemoveSocket, TargetId = socketId };
+
+    public static AnimOperation SetOverlaySlot(AnimOverlaySlotDoc? slot) =>
+        new() { Kind = AnimOperationKind.SetOverlaySlot, TargetId = slot?.Name ?? "UpperBody", OverlaySlot = slot?.Clone() };
 }

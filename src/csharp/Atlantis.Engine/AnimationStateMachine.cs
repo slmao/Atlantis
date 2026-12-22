@@ -134,7 +134,65 @@ public sealed record AnimationStateDef(
     float Speed,
     IReadOnlyList<AnimationTimelineEventDef> Events,
     AnimationMotionKind MotionKind = AnimationMotionKind.SingleClip,
-    AnimationBlend1DDef? Blend1D = null);
+    AnimationBlend1DDef? Blend1D = null,
+    bool CancelsOverlay = false);
+
+// Spec 0282 A5 R2: bone masks, sockets, and single prioritized UpperBody overlay slot.
+public sealed record AnimationBoneMaskDef(
+    string Name,
+    string RootBone = "",
+    IReadOnlyList<string>? ExcludeBones = null,
+    float Weight = 1.0f,
+    IReadOnlyDictionary<string, float>? BoneWeightOverrides = null,
+    float[]? PrecomputedWeights = null);
+
+public sealed record AnimationSocketDef(
+    string Name,
+    string BoneName,
+    int JointIndex = -1,
+    float LocalPosX = 0.0f, float LocalPosY = 0.0f, float LocalPosZ = 0.0f,
+    float LocalRotX = 0.0f, float LocalRotY = 0.0f, float LocalRotZ = 0.0f, float LocalRotW = 1.0f,
+    float LocalScaleX = 1.0f, float LocalScaleY = 1.0f, float LocalScaleZ = 1.0f);
+
+public sealed record AnimationOverlaySlotDef(
+    string Name = "UpperBody",
+    string MaskName = "",
+    float DefaultBlendInSeconds = 0.08f,
+    float DefaultBlendOutSeconds = 0.12f,
+    int DefaultPriority = 0);
+
+public enum AnimationSlotCompletionReason : byte
+{
+    None = 0,
+    Completed = 1,
+    PreemptedByHigherPriority = 2,
+    CancelledByFullBodyState = 3,
+    CancelledByRequest = 4,
+}
+
+public readonly record struct AnimationOverlayPlayRequest(
+    string ClipName,
+    float BlendInSeconds = -1.0f,
+    float BlendOutSeconds = -1.0f,
+    int Priority = 0,
+    float Speed = 1.0f,
+    string? MaskName = null,
+    IReadOnlyList<AnimationTimelineEventDef>? Events = null);
+
+public readonly record struct AnimationOverlayStatus(
+    bool Active,
+    string SlotName,
+    string ClipName,
+    ulong PlaySerial,
+    float Weight,
+    float NormalizedTime,
+    int Priority,
+    AnimationSlotCompletionReason LastCompletionReason);
+
+public readonly record struct AnimationOverlayEndedEvent(
+    EntityGuid Entity,
+    ulong PlaySerial,
+    AnimationSlotCompletionReason Reason);
 
 public sealed record AnimationTransitionDef(
     int FromStateIndex,
@@ -174,6 +232,9 @@ public sealed class AnimationGraph
     internal readonly int[][] StateTransitionOrders;
     internal readonly Dictionary<string, AnimationParamId> ParamsByName;
     internal readonly Dictionary<string, AnimationStateId> StatesByName;
+    internal readonly AnimationBoneMaskDef[] BoneMaskArray;
+    internal readonly AnimationSocketDef[] SocketArray;
+    internal readonly AnimationOverlaySlotDef? OverlaySlotDef;
 
     internal AnimationGraph(
         int defaultStateIndex,
@@ -188,7 +249,10 @@ public sealed class AnimationGraph
         AnimationTransitionDef[][] stateTransitions,
         int[][] stateTransitionOrders,
         Dictionary<string, AnimationParamId> paramsByName,
-        Dictionary<string, AnimationStateId> statesByName)
+        Dictionary<string, AnimationStateId> statesByName,
+        AnimationBoneMaskDef[]? boneMasks = null,
+        AnimationSocketDef[]? sockets = null,
+        AnimationOverlaySlotDef? overlaySlot = null)
     {
         DefaultStateIndex = defaultStateIndex;
         ParamNames = paramNames;
@@ -203,14 +267,22 @@ public sealed class AnimationGraph
         StateTransitionOrders = stateTransitionOrders;
         ParamsByName = paramsByName;
         StatesByName = statesByName;
+        BoneMaskArray = boneMasks ?? Array.Empty<AnimationBoneMaskDef>();
+        SocketArray = sockets ?? Array.Empty<AnimationSocketDef>();
+        OverlaySlotDef = overlaySlot;
         bool hasBlend1D = false;
         for (int i = 0; i < states.Length; ++i)
             if (states[i].MotionKind == AnimationMotionKind.Blend1D) { hasBlend1D = true; break; }
         HasBlend1D = hasBlend1D;
+        HasLayeredFeatures = BoneMaskArray.Length > 0 || SocketArray.Length > 0 || OverlaySlotDef is not null;
     }
 
     public int DefaultStateIndex { get; }
     public bool HasBlend1D { get; }
+    public bool HasLayeredFeatures { get; }
+    public IReadOnlyList<AnimationBoneMaskDef> BoneMasks => BoneMaskArray;
+    public IReadOnlyList<AnimationSocketDef> Sockets => SocketArray;
+    public AnimationOverlaySlotDef? OverlaySlot => OverlaySlotDef;
     public int ParameterCount => ParamKinds.Length;
     public IReadOnlyList<string> ParameterNames => ParamNames;
     public IReadOnlyList<AnimationStateDef> States => StateArray;
@@ -226,9 +298,12 @@ public sealed class AnimationGraphBuilder
 {
     private readonly List<(string Name, AnimationParamKind Kind, int DefaultInt, float DefaultFloat)> _params = new();
     private readonly Dictionary<string, AnimationParamId> _paramsByName = new(StringComparer.Ordinal);
-    private readonly List<(string Name, string ClipName, bool Loop, float Speed, AnimationTimelineEventDef[] Events, AnimationMotionKind MotionKind, AnimationBlend1DDef? Blend1D)> _states = new();
+    private readonly List<(string Name, string ClipName, bool Loop, float Speed, AnimationTimelineEventDef[] Events, AnimationMotionKind MotionKind, AnimationBlend1DDef? Blend1D, bool CancelsOverlay)> _states = new();
     private readonly Dictionary<string, AnimationStateId> _statesByName = new(StringComparer.Ordinal);
     private readonly List<(AnimationTransitionDef Def, int Order)> _transitions = new();
+    private readonly List<AnimationBoneMaskDef> _boneMasks = new();
+    private readonly List<AnimationSocketDef> _sockets = new();
+    private AnimationOverlaySlotDef? _overlaySlot;
     private int _defaultState = -1;
 
     public AnimationParamId AddBool(string name, bool defaultValue = false) =>
@@ -252,7 +327,8 @@ public sealed class AnimationGraphBuilder
         bool loop = true,
         float speed = 1.0f,
         ReadOnlySpan<AnimationTimelineEventDef> events = default,
-        bool isDefault = false)
+        bool isDefault = false,
+        bool cancelsOverlay = false)
     {
         if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("State name is required.", nameof(name));
         if (string.IsNullOrWhiteSpace(clipName)) throw new ArgumentException("Clip name is required.", nameof(clipName));
@@ -277,7 +353,7 @@ public sealed class AnimationGraphBuilder
         for (int i = 0; i < ordered.Length; ++i) evArr[i] = ordered[i].Def;
 
         int idx = _states.Count;
-        _states.Add((name, clipName, loop, speed, evArr, AnimationMotionKind.SingleClip, null));
+        _states.Add((name, clipName, loop, speed, evArr, AnimationMotionKind.SingleClip, null, cancelsOverlay));
         var id = new AnimationStateId(idx);
         _statesByName[name] = id;
         if (isDefault || _defaultState < 0) _defaultState = idx;
@@ -294,7 +370,8 @@ public sealed class AnimationGraphBuilder
         bool syncNormalizedPhase = true,
         AnimationEventSourceMode eventSource = AnimationEventSourceMode.SharedPhaseTrack,
         ReadOnlySpan<AnimationTimelineEventDef> sharedEvents = default,
-        bool isDefault = false)
+        bool isDefault = false,
+        bool cancelsOverlay = false)
     {
         if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("State name is required.", nameof(name));
         if (_statesByName.ContainsKey(name)) throw new InvalidOperationException($"Duplicate animation state '{name}'.");
@@ -326,11 +403,37 @@ public sealed class AnimationGraphBuilder
         AnimationTimelineEventDef[] evArr = SortEvents(sharedEvents);
         var blendDef = new AnimationBlend1DDef(parameter, sorted.ToArray(), syncNormalizedPhase, eventSource);
         int idx = _states.Count;
-        _states.Add((name, sorted[0].ClipName, loop, speed, evArr, AnimationMotionKind.Blend1D, blendDef));
+        _states.Add((name, sorted[0].ClipName, loop, speed, evArr, AnimationMotionKind.Blend1D, blendDef, cancelsOverlay));
         var id = new AnimationStateId(idx);
         _statesByName[name] = id;
         if (isDefault || _defaultState < 0) _defaultState = idx;
         return id;
+    }
+
+    public AnimationGraphBuilder AddBoneMask(AnimationBoneMaskDef mask)
+    {
+        if (mask is null || string.IsNullOrWhiteSpace(mask.Name))
+            throw new ArgumentException("Bone mask name is required.", nameof(mask));
+        _boneMasks.RemoveAll(m => string.Equals(m.Name, mask.Name, StringComparison.Ordinal));
+        _boneMasks.Add(mask);
+        return this;
+    }
+
+    public AnimationGraphBuilder AddSocket(AnimationSocketDef socket)
+    {
+        if (socket is null || string.IsNullOrWhiteSpace(socket.Name))
+            throw new ArgumentException("Socket name is required.", nameof(socket));
+        _sockets.RemoveAll(s => string.Equals(s.Name, socket.Name, StringComparison.Ordinal));
+        _sockets.Add(socket);
+        return this;
+    }
+
+    public AnimationGraphBuilder SetOverlaySlot(AnimationOverlaySlotDef slot)
+    {
+        if (slot is null || string.IsNullOrWhiteSpace(slot.Name))
+            throw new ArgumentException("Overlay slot name is required.", nameof(slot));
+        _overlaySlot = slot;
+        return this;
     }
 
     private static AnimationTimelineEventDef[] SortEvents(ReadOnlySpan<AnimationTimelineEventDef> events)
@@ -410,7 +513,7 @@ public sealed class AnimationGraphBuilder
         for (int i = 0; i < sCount; ++i)
         {
             var s = _states[i];
-            stateDefs[i] = new AnimationStateDef(i, s.Name, s.ClipName, s.Loop, s.Speed, s.Events, s.MotionKind, s.Blend1D);
+            stateDefs[i] = new AnimationStateDef(i, s.Name, s.ClipName, s.Loop, s.Speed, s.Events, s.MotionKind, s.Blend1D, s.CancelsOverlay);
             stateEvents[i] = s.Events;
         }
 
@@ -478,7 +581,10 @@ public sealed class AnimationGraphBuilder
             stateTrans,
             stateTransOrders,
             new Dictionary<string, AnimationParamId>(_paramsByName, StringComparer.Ordinal),
-            new Dictionary<string, AnimationStateId>(_statesByName, StringComparer.Ordinal));
+            new Dictionary<string, AnimationStateId>(_statesByName, StringComparer.Ordinal),
+            _boneMasks.ToArray(),
+            _sockets.ToArray(),
+            _overlaySlot);
     }
 
     private AnimationParamId AddParam(string name, AnimationParamKind kind, int defInt, float defFloat)
@@ -570,6 +676,28 @@ public sealed class AnimatorHost
         public float PrevSharedPhase;
         public float BlendElapsedSeconds;
         public float BlendDurationSeconds;
+        // Spec 0282 A5 R2: single prioritized UpperBody overlay slot & native mask/socket registration state.
+        public bool LayerResourcesRegistered;
+        public Dictionary<string, uint>? MaskIdsByName;
+        public bool OverlayActive;
+        public bool OverlayCancelling;
+        public ulong OverlaySerial;
+        public string OverlayClipName = string.Empty;
+        public string OverlayMaskName = string.Empty;
+        public uint OverlayClipIndex;
+        public bool OverlayClipResolved;
+        public float OverlayDurationSeconds;
+        public float OverlayTimeSeconds;
+        public float OverlaySpeed = 1.0f;
+        public float OverlayBlendInSeconds;
+        public float OverlayBlendOutSeconds;
+        public float OverlayCancelFadeDuration;
+        public float OverlayCancelFadeElapsed;
+        public float OverlayCancelStartWeight;
+        public float OverlayCurrentWeight;
+        public int OverlayPriority;
+        public AnimationTimelineEventDef[]? OverlayEvents;
+        public AnimationSlotCompletionReason LastOverlayReason;
 
         public AnimatorInstance(EntityGuid entity, AnimationGraph graph)
         {
@@ -606,7 +734,8 @@ public sealed class AnimatorHost
             CurrentState = graph.DefaultStateIndex;
         }
 
-        public bool UsesPoseSubmission => Graph.HasBlend1D || ForceDynamicPath;
+        public bool UsesLayeredSubmission => Graph.HasLayeredFeatures || OverlayActive || OverlayCancelling;
+        public bool UsesPoseSubmission => Graph.HasBlend1D || ForceDynamicPath || UsesLayeredSubmission;
     }
 
     private readonly List<AnimatorInstance> _entries = new(16);
@@ -616,11 +745,18 @@ public sealed class AnimatorHost
     private byte[] _queryFlags = new byte[16];
     private AnimationPoseCommand[] _poseBatchScratch = new AnimationPoseCommand[16];
     private int _poseBatchCount;
+    private AnimationLayeredPoseCommand[] _layeredBatchScratch = new AnimationLayeredPoseCommand[16];
+    private int _layeredBatchCount;
+    private ulong _nextOverlaySerial;
+    private uint _nextBoneMaskId = 1u;
+    private readonly List<AnimationOverlayEndedEvent> _pendingOverlayEnded = new();
 
     public int Count => _entries.Count;
     public AnimatorTraceRecorder? TraceRecorder { get; set; }
     public IReadOnlyList<AnimationBindingDiagnostic> BindingDiagnostics => _bindingDiagnostics;
     public Action<AnimationBindingDiagnostic>? OnBindingDiagnostic { get; set; }
+    public Action<AnimationOverlayEndedEvent>? OnOverlayCompleted { get; set; }
+    public Action<AnimationOverlayEndedEvent>? OnOverlayEnded { get; set; }
 
     public void Attach(EntityGuid entity, AnimationGraph graph)
     {
@@ -727,6 +863,142 @@ public sealed class AnimatorHost
         RequireInstance(entity).ForceDynamicPath = forceDynamic;
     }
 
+    // Spec 0282 A5 R2: single prioritized UpperBody overlay slot API for gameplay & character AI.
+    public bool CanPlayOverlaySlot(EntityGuid entity, int priority, out string? rejectReason)
+    {
+        if (!_indexByEntity.TryGetValue(entity, out int idx))
+        {
+            rejectReason = "Entity has no attached animator.";
+            return false;
+        }
+        AnimatorInstance inst = _entries[idx];
+        if (inst.Graph.StateArray[inst.CurrentState].CancelsOverlay)
+        {
+            rejectReason = $"Active state '{inst.Graph.StateArray[inst.CurrentState].Name}' cancels overlay.";
+            return false;
+        }
+        if (inst.OverlayActive && !inst.OverlayCancelling && inst.OverlayPriority > priority)
+        {
+            rejectReason = $"Active overlay priority ({inst.OverlayPriority}) exceeds requested priority ({priority}).";
+            return false;
+        }
+        rejectReason = null;
+        return true;
+    }
+
+    public bool TryPlayOverlaySlot(EntityGuid entity, in AnimationOverlayPlayRequest request, out ulong playSerial, out string? rejectReason)
+    {
+        playSerial = 0UL;
+        if (string.IsNullOrWhiteSpace(request.ClipName))
+        {
+            rejectReason = "Overlay clip name is required.";
+            return false;
+        }
+        if (!float.IsFinite(request.Speed) || request.Speed <= 0.0f)
+        {
+            rejectReason = "Overlay speed must be finite and > 0.";
+            return false;
+        }
+        if (!CanPlayOverlaySlot(entity, request.Priority, out rejectReason)) return false;
+
+        AnimatorInstance inst = RequireInstance(entity);
+        if (inst.OverlayActive && !inst.OverlayCancelling)
+        {
+            var preempted = new AnimationOverlayEndedEvent(
+                inst.Entity, inst.OverlaySerial, AnimationSlotCompletionReason.PreemptedByHigherPriority);
+            inst.LastOverlayReason = AnimationSlotCompletionReason.PreemptedByHigherPriority;
+            _pendingOverlayEnded.Add(preempted);
+        }
+
+        float defIn = inst.Graph.OverlaySlotDef?.DefaultBlendInSeconds ?? 0.08f;
+        float defOut = inst.Graph.OverlaySlotDef?.DefaultBlendOutSeconds ?? 0.12f;
+        playSerial = ++_nextOverlaySerial;
+        inst.OverlayActive = true;
+        inst.OverlayCancelling = false;
+        inst.OverlaySerial = playSerial;
+        inst.OverlayClipName = request.ClipName;
+        inst.OverlayMaskName = !string.IsNullOrEmpty(request.MaskName)
+            ? request.MaskName!
+            : (inst.Graph.OverlaySlotDef?.MaskName ?? (inst.Graph.BoneMaskArray.Length > 0 ? inst.Graph.BoneMaskArray[0].Name : string.Empty));
+        inst.OverlayClipResolved = false;
+        inst.OverlayTimeSeconds = 0.0f;
+        inst.OverlayDurationSeconds = 0.0f;
+        inst.OverlaySpeed = request.Speed;
+        inst.OverlayBlendInSeconds = request.BlendInSeconds >= 0.0f ? request.BlendInSeconds : defIn;
+        inst.OverlayBlendOutSeconds = request.BlendOutSeconds >= 0.0f ? request.BlendOutSeconds : defOut;
+        inst.OverlayCurrentWeight = inst.OverlayBlendInSeconds <= 1e-5f ? 1.0f : 0.0f;
+        inst.OverlayPriority = request.Priority;
+        inst.OverlayEvents = request.Events is { Count: > 0 } ? SortOverlayEvents(request.Events) : null;
+        return true;
+    }
+
+    public bool CancelOverlaySlot(EntityGuid entity, float blendOutSeconds = 0.0f)
+    {
+        if (!_indexByEntity.TryGetValue(entity, out int idx)) return false;
+        AnimatorInstance inst = _entries[idx];
+        if (!inst.OverlayActive || inst.OverlayCancelling) return false;
+        var cancelled = new AnimationOverlayEndedEvent(
+            inst.Entity, inst.OverlaySerial, AnimationSlotCompletionReason.CancelledByRequest);
+        inst.LastOverlayReason = AnimationSlotCompletionReason.CancelledByRequest;
+        _pendingOverlayEnded.Add(cancelled);
+
+        if (float.IsFinite(blendOutSeconds) && blendOutSeconds > 1e-5f && inst.OverlayCurrentWeight > 1e-5f)
+        {
+            inst.OverlayCancelling = true;
+            inst.OverlayCancelFadeDuration = blendOutSeconds;
+            inst.OverlayCancelFadeElapsed = 0.0f;
+            inst.OverlayCancelStartWeight = inst.OverlayCurrentWeight;
+        }
+        else
+        {
+            ClearOverlayState(inst);
+        }
+        return true;
+    }
+
+    public bool TryGetOverlayStatus(EntityGuid entity, out AnimationOverlayStatus status)
+    {
+        if (!_indexByEntity.TryGetValue(entity, out int idx))
+        {
+            status = default;
+            return false;
+        }
+        AnimatorInstance inst = _entries[idx];
+        string slotName = inst.Graph.OverlaySlotDef?.Name ?? "UpperBody";
+        float norm = inst.OverlayDurationSeconds > 1e-6f
+            ? Math.Clamp(inst.OverlayTimeSeconds / inst.OverlayDurationSeconds, 0.0f, 1.0f)
+            : 0.0f;
+        status = new AnimationOverlayStatus(
+            inst.OverlayActive && !inst.OverlayCancelling,
+            slotName,
+            inst.OverlayActive ? inst.OverlayClipName : string.Empty,
+            inst.OverlaySerial,
+            inst.OverlayCurrentWeight,
+            norm,
+            inst.OverlayPriority,
+            inst.LastOverlayReason);
+        return true;
+    }
+
+    private static void ClearOverlayState(AnimatorInstance inst)
+    {
+        inst.OverlayActive = false;
+        inst.OverlayCancelling = false;
+        inst.OverlayClipResolved = false;
+        inst.OverlayCurrentWeight = 0.0f;
+        inst.OverlayTimeSeconds = 0.0f;
+        inst.OverlayDurationSeconds = 0.0f;
+        inst.OverlayEvents = null;
+    }
+
+    private static AnimationTimelineEventDef[] SortOverlayEvents(IReadOnlyList<AnimationTimelineEventDef> events)
+    {
+        var arr = new AnimationTimelineEventDef[events.Count];
+        for (int i = 0; i < events.Count; ++i) arr[i] = events[i];
+        Array.Sort(arr, static (a, b) => a.NormalizedTime.CompareTo(b.NormalizedTime));
+        return arr;
+    }
+
     public bool TryGetBlend1DWeights(EntityGuid entity, Span<float> weightsOut, out int childCount)
     {
         childCount = 0;
@@ -798,7 +1070,10 @@ public sealed class AnimatorHost
         // Process in reverse when compacting dead entities; iterate forward first to keep deterministic event order.
         bool anyDead = false;
         _poseBatchCount = 0;
+        _layeredBatchCount = 0;
+        FlushPendingOverlayEnded(context);
         IAnimationPoseView? poseView = context.Animations as IAnimationPoseView;
+        IAnimationLayerView? layerView = context.Animations as IAnimationLayerView;
         AnimatorTraceRecorder? recorder = TraceRecorder;
         for (int i = 0; i < count; ++i)
         {
@@ -827,10 +1102,19 @@ public sealed class AnimatorHost
                 }
                 continue;
             }
-            if (inst.UsesPoseSubmission && (poseView is null || !poseView.SupportsPoseSubmission))
+            if (inst.UsesLayeredSubmission && (layerView is null || !layerView.SupportsLayeredPoses))
+            {
+                throw new NotSupportedException(
+                    "AnimationGraph with BoneMasks, Sockets, or OverlaySlot requires a runtime supporting C ABI >= 1.16 (IAnimationLayerView).");
+            }
+            if (inst.UsesPoseSubmission && !inst.UsesLayeredSubmission && (poseView is null || !poseView.SupportsPoseSubmission))
             {
                 throw new NotSupportedException(
                     "AnimationGraph with Blend1D or ForceDynamicPath requires a runtime supporting C ABI >= 1.14 (IAnimationPoseView).");
+            }
+            if (inst.UsesLayeredSubmission && !inst.LayerResourcesRegistered && layerView is not null)
+            {
+                RegisterLayerResourcesOnce(inst, context.Animations, layerView);
             }
             StepInstance(inst, context, fixedDeltaTime, recorder);
         }
@@ -839,6 +1123,11 @@ public sealed class AnimatorHost
         {
             poseView.SubmitPoses(_poseBatchScratch.AsSpan(0, _poseBatchCount));
         }
+        if (_layeredBatchCount > 0 && layerView is not null)
+        {
+            layerView.SubmitLayeredPoses(_layeredBatchScratch.AsSpan(0, _layeredBatchCount));
+        }
+        FlushPendingOverlayEnded(context);
 
         if (anyDead)
         {
@@ -881,6 +1170,7 @@ public sealed class AnimatorHost
                 inst.Started = true;
                 EnterState(inst, context, fromState: -1, toState: initial, blendDuration: 0.0f, traceEvents);
                 AdvanceClockAndEmitEvents(inst, context, dt, traceEvents);
+                AdvanceOverlaySlot(inst, context, dt, traceEvents);
                 QueuePoseCommandIfNeeded(inst);
             }
             RecordTraceIfNeeded(recorder, trace, context.TickCount, inst, fromState, transitioned: false,
@@ -898,6 +1188,7 @@ public sealed class AnimatorHost
             blendUsed = blend;
             EnterState(inst, context, prev, target, blend, traceEvents);
             AdvanceClockAndEmitEvents(inst, context, dt, traceEvents);
+            AdvanceOverlaySlot(inst, context, dt, traceEvents);
             QueuePoseCommandIfNeeded(inst);
             RecordTraceIfNeeded(recorder, trace, context.TickCount, inst, prev, transitioned,
                 winningTransitionIndex: -1, blendUsed, traceEvents, traceCandidates);
@@ -938,6 +1229,7 @@ public sealed class AnimatorHost
             blendUsed = chosen.BlendDurationSeconds;
             EnterState(inst, context, prev, chosen.ToStateIndex, chosen.BlendDurationSeconds, traceEvents);
             AdvanceClockAndEmitEvents(inst, context, dt, traceEvents);
+            AdvanceOverlaySlot(inst, context, dt, traceEvents);
             QueuePoseCommandIfNeeded(inst);
             RecordTraceIfNeeded(recorder, trace, context.TickCount, inst, prev, transitioned,
                 winningTransitionIndex, blendUsed, traceEvents, traceCandidates);
@@ -945,6 +1237,7 @@ public sealed class AnimatorHost
         }
 
         AdvanceClockAndEmitEvents(inst, context, dt, traceEvents);
+        AdvanceOverlaySlot(inst, context, dt, traceEvents);
         QueuePoseCommandIfNeeded(inst);
         RecordTraceIfNeeded(recorder, trace, context.TickCount, inst, fromState, transitioned: false,
             winningTransitionIndex: -1, blendUsed: 0.0f, traceEvents, traceCandidates);
@@ -1050,7 +1343,7 @@ public sealed class AnimatorHost
         inst.ClipBindingsResolved = true;
     }
 
-    private static void EnterState(
+    private void EnterState(
         AnimatorInstance inst, IGameContext context, int fromState, int toState, float blendDuration,
         List<AnimationEvent>? traceEvents)
     {
@@ -1080,6 +1373,18 @@ public sealed class AnimatorHost
         bool bound = inst.ClipBindingStates[toState] == AnimationClipBindingStatus.Bound;
         inst.Playing = bound;
         AnimationStateDef state = inst.Graph.StateArray[toState];
+        if (state.CancelsOverlay && inst.OverlayActive)
+        {
+            if (!inst.OverlayCancelling)
+            {
+                var ev = new AnimationOverlayEndedEvent(
+                    inst.Entity, inst.OverlaySerial, AnimationSlotCompletionReason.CancelledByFullBodyState);
+                inst.LastOverlayReason = AnimationSlotCompletionReason.CancelledByFullBodyState;
+                context.Events.Publish(in ev);
+                OnOverlayEnded?.Invoke(ev);
+            }
+            ClearOverlayState(inst);
+        }
         if (state.MotionKind == AnimationMotionKind.Blend1D)
         {
             inst.EffectiveDurationSeconds = ComputeBlend1DEffectiveDuration(inst, toState);
@@ -1298,6 +1603,221 @@ public sealed class AnimatorHost
         EmitEventsInRange(inst, context, stateIndex, minInclusive, maxInclusive, includeMin, traceEvents);
     }
 
+    private void FlushPendingOverlayEnded(IGameContext context)
+    {
+        if (_pendingOverlayEnded.Count == 0) return;
+        for (int i = 0; i < _pendingOverlayEnded.Count; ++i)
+        {
+            AnimationOverlayEndedEvent ev = _pendingOverlayEnded[i];
+            context.Events.Publish(in ev);
+            if (ev.Reason == AnimationSlotCompletionReason.Completed) OnOverlayCompleted?.Invoke(ev);
+            OnOverlayEnded?.Invoke(ev);
+        }
+        _pendingOverlayEnded.Clear();
+    }
+
+    private void RegisterLayerResourcesOnce(AnimatorInstance inst, IAnimationView anims, IAnimationLayerView layerView)
+    {
+        uint clipCount = anims.GetClipCount(inst.Entity);
+        uint jointCount = clipCount > 0u ? anims.GetClipInfo(inst.Entity, 0u).JointCount : 0u;
+        AnimationJointInfo[]? joints = null;
+        if (jointCount > 0u)
+        {
+            try
+            {
+                joints = new AnimationJointInfo[jointCount];
+                for (uint j = 0; j < jointCount; ++j) joints[j] = layerView.GetJointInfo(inst.Entity, j);
+            }
+            catch
+            {
+                joints = null;
+            }
+        }
+
+        if (inst.Graph.BoneMaskArray.Length > 0)
+        {
+            inst.MaskIdsByName ??= new Dictionary<string, uint>(StringComparer.Ordinal);
+            foreach (AnimationBoneMaskDef mask in inst.Graph.BoneMaskArray)
+            {
+                float[]? weights = mask.PrecomputedWeights;
+                if (weights is null && joints is not null)
+                    weights = BuildMaskWeightsFromJoints(joints, mask);
+                if (weights is { Length: > 0 })
+                {
+                    uint id = _nextBoneMaskId++;
+                    layerView.SetBoneMask(id, weights);
+                    inst.MaskIdsByName[mask.Name] = id;
+                }
+            }
+        }
+
+        foreach (AnimationSocketDef sock in inst.Graph.SocketArray)
+        {
+            int jIdx = sock.JointIndex;
+            if (jIdx < 0 && joints is not null)
+            {
+                for (int j = 0; j < joints.Length; ++j)
+                {
+                    if (string.Equals(joints[j].Name, sock.BoneName, StringComparison.Ordinal)) { jIdx = j; break; }
+                }
+            }
+            if (jIdx >= 0)
+            {
+                layerView.SetSocket(new AnimationSocketDesc(
+                    inst.Entity, sock.Name, (uint)jIdx,
+                    sock.LocalPosX, sock.LocalPosY, sock.LocalPosZ,
+                    sock.LocalRotX, sock.LocalRotY, sock.LocalRotZ, sock.LocalRotW,
+                    sock.LocalScaleX, sock.LocalScaleY, sock.LocalScaleZ));
+            }
+        }
+        inst.LayerResourcesRegistered = true;
+    }
+
+    private static float[] BuildMaskWeightsFromJoints(AnimationJointInfo[] joints, AnimationBoneMaskDef mask)
+    {
+        int n = joints.Length;
+        var weights = new float[n];
+        int rootIdx = -1;
+        var excluded = new bool[n];
+        for (int i = 0; i < n; ++i)
+        {
+            if (string.Equals(joints[i].Name, mask.RootBone, StringComparison.Ordinal)) rootIdx = i;
+            if (mask.ExcludeBones is not null)
+            {
+                for (int e = 0; e < mask.ExcludeBones.Count; ++e)
+                    if (string.Equals(joints[i].Name, mask.ExcludeBones[e], StringComparison.Ordinal)) excluded[i] = true;
+            }
+        }
+        float defW = Math.Clamp(mask.Weight, 0.0f, 1.0f);
+        if (rootIdx >= 0)
+        {
+            for (int i = 0; i < n; ++i)
+            {
+                int cur = i;
+                bool hitEx = false, hitRoot = false;
+                for (int hops = 0; hops < n && cur >= 0 && cur < n; ++hops)
+                {
+                    if (excluded[cur]) { hitEx = true; break; }
+                    if (cur == rootIdx) { hitRoot = true; break; }
+                    cur = joints[cur].ParentIndex;
+                }
+                if (hitRoot && !hitEx) weights[i] = defW;
+            }
+        }
+        if (mask.BoneWeightOverrides is not null)
+        {
+            for (int i = 0; i < n; ++i)
+                if (mask.BoneWeightOverrides.TryGetValue(joints[i].Name, out float ov))
+                    weights[i] = Math.Clamp(ov, 0.0f, 1.0f);
+        }
+        return weights;
+    }
+
+    private void AdvanceOverlaySlot(AnimatorInstance inst, IGameContext context, float dt, List<AnimationEvent>? traceEvents)
+    {
+        if (!inst.OverlayActive) return;
+
+        if (!inst.OverlayClipResolved)
+        {
+            uint clipCount = context.Animations.GetClipCount(inst.Entity);
+            bool found = false;
+            for (uint c = 0; c < clipCount; ++c)
+            {
+                AnimationClipInfo info = context.Animations.GetClipInfo(inst.Entity, c);
+                if (string.Equals(info.Name, inst.OverlayClipName, StringComparison.Ordinal))
+                {
+                    inst.OverlayClipIndex = c;
+                    inst.OverlayDurationSeconds = info.DurationSeconds > 0.0f ? info.DurationSeconds : 0.0f;
+                    inst.OverlayClipResolved = true;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found)
+            {
+                if (!inst.OverlayCancelling)
+                {
+                    var ev = new AnimationOverlayEndedEvent(
+                        inst.Entity, inst.OverlaySerial, AnimationSlotCompletionReason.CancelledByRequest);
+                    inst.LastOverlayReason = AnimationSlotCompletionReason.CancelledByRequest;
+                    context.Events.Publish(in ev);
+                    OnOverlayEnded?.Invoke(ev);
+                }
+                ClearOverlayState(inst);
+                return;
+            }
+        }
+
+        if (inst.OverlayCancelling)
+        {
+            inst.OverlayCancelFadeElapsed += dt;
+            if (inst.OverlayCancelFadeElapsed >= inst.OverlayCancelFadeDuration)
+            {
+                ClearOverlayState(inst);
+            }
+            else
+            {
+                float t = Math.Clamp(inst.OverlayCancelFadeElapsed / inst.OverlayCancelFadeDuration, 0.0f, 1.0f);
+                inst.OverlayCurrentWeight = inst.OverlayCancelStartWeight * (1.0f - t);
+            }
+            return;
+        }
+
+        float dur = inst.OverlayDurationSeconds;
+        if (dur <= 1e-6f)
+        {
+            CompleteOverlay(inst, context);
+            return;
+        }
+
+        float prevTime = inst.OverlayTimeSeconds;
+        float prevNorm = Math.Clamp(prevTime / dur, 0.0f, 1.0f);
+        float nextTime = prevTime + dt * inst.OverlaySpeed;
+        float currNorm = Math.Clamp(nextTime / dur, 0.0f, 1.0f);
+
+        if (inst.OverlayEvents is { Length: > 0 } oEvs)
+        {
+            bool includeMin = prevTime == 0.0f;
+            for (int i = 0; i < oEvs.Length; ++i)
+            {
+                float nt = oEvs[i].NormalizedTime;
+                bool afterMin = includeMin ? nt >= prevNorm : nt > prevNorm;
+                if (afterMin && nt <= currNorm)
+                {
+                    var ev = new AnimationEvent(inst.Entity, inst.CurrentState, oEvs[i].EventId, oEvs[i].Payload);
+                    context.Events.Publish(in ev);
+                    traceEvents?.Add(ev);
+                }
+            }
+        }
+
+        if (nextTime >= dur)
+        {
+            CompleteOverlay(inst, context);
+            return;
+        }
+
+        inst.OverlayTimeSeconds = nextTime;
+        float w = 1.0f;
+        if (inst.OverlayBlendInSeconds > 1e-5f && nextTime < inst.OverlayBlendInSeconds)
+            w = Math.Clamp(nextTime / inst.OverlayBlendInSeconds, 0.0f, 1.0f);
+        float remaining = dur - nextTime;
+        if (inst.OverlayBlendOutSeconds > 1e-5f && remaining < inst.OverlayBlendOutSeconds)
+            w = MathF.Min(w, Math.Clamp(remaining / inst.OverlayBlendOutSeconds, 0.0f, 1.0f));
+        inst.OverlayCurrentWeight = w;
+    }
+
+    private void CompleteOverlay(AnimatorInstance inst, IGameContext context)
+    {
+        var ev = new AnimationOverlayEndedEvent(
+            inst.Entity, inst.OverlaySerial, AnimationSlotCompletionReason.Completed);
+        inst.LastOverlayReason = AnimationSlotCompletionReason.Completed;
+        ClearOverlayState(inst);
+        context.Events.Publish(in ev);
+        OnOverlayCompleted?.Invoke(ev);
+        OnOverlayEnded?.Invoke(ev);
+    }
+
     private void QueuePoseCommandIfNeeded(AnimatorInstance inst)
     {
         if (!inst.UsesPoseSubmission || inst.ClipBindingStates[inst.CurrentState] != AnimationClipBindingStatus.Bound) return;
@@ -1322,6 +1842,42 @@ public sealed class AnimatorHost
             count += CollectStatePoseSamples(inst, inst.CurrentState, inst.StateTimeSeconds, inst.SharedPhase, targetWeight, buf.Slice(count));
         }
         if (count == 0) return;
+
+        if (inst.UsesLayeredSubmission)
+        {
+            if (_layeredBatchCount >= _layeredBatchScratch.Length)
+                Array.Resize(ref _layeredBatchScratch, _layeredBatchScratch.Length * 2);
+
+            int overlayCount = 0;
+            uint maskId = 0u;
+            float overlayWeight = 0.0f;
+            AnimationPoseSample ov0 = default;
+            if (inst.OverlayActive && inst.OverlayClipResolved && inst.OverlayCurrentWeight > 1e-5f)
+            {
+                overlayCount = 1;
+                overlayWeight = inst.OverlayCurrentWeight;
+                ov0 = new AnimationPoseSample(inst.OverlayClipIndex, inst.OverlayTimeSeconds, 1.0f, Loop: false);
+                if (!string.IsNullOrEmpty(inst.OverlayMaskName) && inst.MaskIdsByName is not null &&
+                    inst.MaskIdsByName.TryGetValue(inst.OverlayMaskName, out uint mid))
+                {
+                    maskId = mid;
+                }
+            }
+            bool forceDyn = inst.ForceDynamicPath || count > 1 || overlayCount > 0 || inst.Graph.SocketArray.Length > 0;
+            _layeredBatchScratch[_layeredBatchCount++] = new AnimationLayeredPoseCommand(
+                inst.Entity,
+                count,
+                forceDyn,
+                buf[0],
+                count > 1 ? buf[1] : default,
+                count > 2 ? buf[2] : default,
+                count > 3 ? buf[3] : default,
+                overlayCount,
+                maskId,
+                overlayWeight,
+                ov0);
+            return;
+        }
 
         if (_poseBatchCount >= _poseBatchScratch.Length)
             Array.Resize(ref _poseBatchScratch, _poseBatchScratch.Length * 2);
@@ -1581,7 +2137,7 @@ internal sealed class AnimatorSystem : IGameSystem
     public int Order { get; }
 
     public void ConfigureAccess(SystemAccessBuilder access) =>
-        access.ReadWorld().PublishEvent<AnimationEvent>().PublishEvent<AnimationStateChangedEvent>();
+        access.ReadWorld().PublishEvent<AnimationEvent>().PublishEvent<AnimationStateChangedEvent>().PublishEvent<AnimationOverlayEndedEvent>();
 
     public void OnSceneLoaded(IGameContext context, SceneTransitionInfo transition) => _host.ResetForSceneTransition();
 

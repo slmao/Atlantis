@@ -842,7 +842,7 @@ public static class GameHost
             _bridge.TryDestroyEntity(entity, expectedGeneration);
     }
 
-    private sealed class LiveAnimationView : IAnimationView, IAnimationPoseView, IAnimationTickScopedView
+    private sealed class LiveAnimationView : IAnimationView, IAnimationPoseView, IAnimationLayerView, IAnimationTickScopedView
     {
         private readonly NativeRuntimeBridge _bridge;
         private bool _inFixedTick;
@@ -852,16 +852,28 @@ public static class GameHost
 
         public LiveAnimationView(NativeRuntimeBridge bridge) => _bridge = bridge;
         public bool SupportsPoseSubmission => _bridge.SupportsAnimationPoseSubmission;
+        public bool SupportsLayeredPoses => _bridge.SupportsAnimationLayeredPoses;
         void IAnimationTickScopedView.BeginFixedTick(ulong tick) { _inFixedTick = true; _currentTick = tick; _steppedInCurrentTick = false; }
         void IAnimationTickScopedView.EndFixedTick() => _inFixedTick = false;
         public uint GetClipCount(EntityGuid entity) => _bridge.GetAnimationClipCount(entity);
         public AnimationClipInfo GetClipInfo(EntityGuid entity, uint clipIndex) => _bridge.GetAnimationClipInfo(entity, clipIndex);
+        public AnimationJointInfo GetJointInfo(EntityGuid entity, uint jointIndex) => _bridge.GetAnimationJointInfo(entity, jointIndex);
         public void Play(EntityGuid entity, string clipName, bool loop = true, float speed = 1.0f, float blendDurationSeconds = 0.0f) =>
             _bridge.PlayAnimation(entity, clipName, loop, speed, blendDurationSeconds);
         public void PlayBatch(ReadOnlySpan<AnimationPlayCommand> commands) =>
             _bridge.PlayAnimationBatch(commands);
         public void SubmitPoses(ReadOnlySpan<AnimationPoseCommand> commands) =>
             _bridge.SubmitAnimationPoses(commands);
+        public void SetBoneMask(uint maskId, ReadOnlySpan<float> jointWeights) =>
+            _bridge.SetAnimationBoneMask(maskId, jointWeights);
+        public void SubmitLayeredPoses(ReadOnlySpan<AnimationLayeredPoseCommand> commands) =>
+            _bridge.SubmitAnimationLayeredPoses(commands);
+        public void SetSocket(in AnimationSocketDesc desc) => _bridge.SetAnimationSocket(in desc);
+        public void RemoveSocket(EntityGuid entity, string socketName) => _bridge.RemoveAnimationSocket(entity, socketName);
+        public bool TryGetSocketPose(EntityGuid entity, string socketName, out AnimationSocketPose pose) =>
+            _bridge.TryGetAnimationSocketPose(entity, socketName, out pose);
+        public void AttachEntityToSocket(EntityGuid hostEntity, string? socketName, EntityGuid attachedEntity) =>
+            _bridge.AttachEntityToAnimationSocket(hostEntity, socketName, attachedEntity);
         public void Stop(EntityGuid entity) => _bridge.StopAnimation(entity);
         public void Step(float deltaSeconds)
         {

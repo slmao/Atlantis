@@ -471,6 +471,18 @@ class RuntimeApplication {
                                    bool loop, float speed, float blendDurationSeconds);
   [[nodiscard]] bool playAnimationBatch(std::span<const PlayAnimationBatchItem> items);
   [[nodiscard]] bool submitAnimationPoses(std::span<const AnimationPoseCommand> commands);
+  [[nodiscard]] std::optional<AnimationJointInfo> animationJointInfo(
+      const atlantis::asset_system::EntityGuid& entityGuid, std::uint32_t jointIndex) const;
+  [[nodiscard]] bool setAnimationBoneMask(std::uint32_t maskId, std::span<const float> jointWeights);
+  [[nodiscard]] bool submitAnimationLayeredPoses(std::span<const AnimationLayeredPoseCommand> commands);
+  [[nodiscard]] bool setAnimationSocket(const AnimationSocketDesc& desc);
+  [[nodiscard]] bool removeAnimationSocket(const atlantis::asset_system::EntityGuid& entityGuid,
+                                           std::string_view socketName) noexcept;
+  [[nodiscard]] std::optional<AnimationSocketPose> animationSocketPose(
+      const atlantis::asset_system::EntityGuid& entityGuid, std::string_view socketName);
+  [[nodiscard]] bool attachEntityToAnimationSocket(const atlantis::asset_system::EntityGuid& hostEntityGuid,
+                                                   std::string_view socketName,
+                                                   const atlantis::asset_system::EntityGuid& attachedEntityGuid);
   [[nodiscard]] bool stopAnimation(const atlantis::asset_system::EntityGuid& entityGuid) noexcept;
   void stepAnimations(float deltaSeconds);
   [[nodiscard]] std::optional<RuntimeAnimationState> animationState(

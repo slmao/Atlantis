@@ -90,6 +90,39 @@ struct AnimationPoseCommand {
   std::array<AnimationPoseSample, kMaxAnimationPoseSamples> samples{};
 };
 
+// Spec 0282 A5 R1 / ADR 0319: layered masked overlay pose submission, joint queries, and bone sockets (C ABI v1.16).
+inline constexpr std::uint32_t kMaxOverlayPoseSamples = 2U;
+
+struct AnimationJointInfo {
+  std::string name;
+  std::int32_t parentIndex = -1;
+};
+
+struct AnimationLayeredPoseCommand {
+  atlantis::asset_system::EntityGuid entity{};
+  std::uint32_t baseSampleCount = 0;  // 0 releases pose-driven mode; 1..4 blends base samples.
+  bool forceDynamicPath = false;
+  std::array<AnimationPoseSample, kMaxAnimationPoseSamples> baseSamples{};
+  std::uint32_t overlaySampleCount = 0;  // 0..2 overlay samples blended via Override mode.
+  std::uint32_t overlayMaskId = 0;       // 0 = full-body 1.0; >0 = registered bone mask ID.
+  float overlayWeight = 0.0f;            // 0..1 layer envelope weight.
+  std::array<AnimationPoseSample, kMaxOverlayPoseSamples> overlaySamples{};
+};
+
+struct AnimationSocketDesc {
+  atlantis::asset_system::EntityGuid entity{};
+  std::string socketName;
+  std::uint32_t jointIndex = 0;
+  atlantis::asset_system::JointPoseTrs localOffset{};
+};
+
+struct AnimationSocketPose {
+  bool valid = false;
+  atlantis::world::Transform transform{};
+  std::array<float, 16> worldMatrix{1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+                                    0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+};
+
 struct SceneRigCandidate {
   atlantis::asset_system::EntityGuid rootGuid{};
   std::vector<atlantis::asset_system::EntityGuid> partGuids;
@@ -186,6 +219,41 @@ class AnimationHost {
       atlantis::world::BakedScene& scene, atlantis::rhi::Device& device,
       std::span<const AnimationPoseCommand> commands,
       std::span<const std::optional<atlantis::world::ecs::EntityId>> resolvedEntities = {});
+
+  // Spec 0282 A5 R1 / ADR 0319: bone masks, layered masked overlay poses, joint info, and pre-IBM bone sockets.
+  [[nodiscard]] std::optional<AnimationJointInfo> jointInfoForEntity(
+      const atlantis::world::BakedScene& scene, const atlantis::asset_system::EntityGuid& entityGuid,
+      std::uint32_t jointIndex, std::optional<atlantis::world::ecs::EntityId> resolvedEntity = {}) const;
+
+  [[nodiscard]] bool setBoneMask(std::uint32_t maskId, std::span<const float> jointWeights);
+
+  [[nodiscard]] bool submitAnimationLayeredPoses(
+      atlantis::world::BakedScene& scene, atlantis::rhi::Device& device,
+      std::span<const AnimationLayeredPoseCommand> commands,
+      std::span<const std::optional<atlantis::world::ecs::EntityId>> resolvedEntities = {});
+
+  [[nodiscard]] bool setSocket(const atlantis::world::BakedScene& scene, const AnimationSocketDesc& desc,
+                               std::optional<atlantis::world::ecs::EntityId> resolvedEntity = {});
+
+  [[nodiscard]] bool removeSocket(const atlantis::world::BakedScene& scene,
+                                  const atlantis::asset_system::EntityGuid& entityGuid,
+                                  std::string_view socketName,
+                                  std::optional<atlantis::world::ecs::EntityId> resolvedEntity = {}) noexcept;
+
+  [[nodiscard]] std::optional<AnimationSocketPose> evaluateSocketWorldPose(
+      const atlantis::world::BakedScene& scene, const atlantis::asset_system::EntityGuid& entityGuid,
+      std::string_view socketName, std::optional<atlantis::world::ecs::EntityId> resolvedEntity = {});
+
+  [[nodiscard]] bool attachEntityToSocket(const atlantis::world::BakedScene& scene,
+                                          const atlantis::asset_system::EntityGuid& hostEntityGuid,
+                                          std::string_view socketName,
+                                          const atlantis::asset_system::EntityGuid& attachedEntityGuid,
+                                          std::optional<atlantis::world::ecs::EntityId> resolvedHost = {},
+                                          std::optional<atlantis::world::ecs::EntityId> resolvedAttached = {});
+
+  void detachEntityFromSocket(atlantis::world::ecs::EntityId attachedEntity) noexcept;
+
+  void syncSocketAttachments(atlantis::world::BakedScene& scene);
 
   [[nodiscard]] bool isPoseDriven(atlantis::world::ecs::EntityId entity) const noexcept {
     const auto it = animators_.find(entity);
@@ -330,6 +398,22 @@ class AnimationHost {
     bool forceDynamicPath = false;
     std::uint32_t poseSampleCount = 0;
     std::array<AnimationPoseSample, kMaxAnimationPoseSamples> poseSamples{};
+    // Spec 0282 A5 R1: single masked Override overlay layer.
+    std::uint32_t overlaySampleCount = 0;
+    std::uint32_t overlayMaskId = 0;
+    float overlayWeight = 0.0f;
+    std::array<AnimationPoseSample, kMaxOverlayPoseSamples> overlaySamples{};
+  };
+
+  struct SocketEntry {
+    std::string name;
+    std::uint32_t jointIndex = 0;
+    atlantis::asset_system::JointPoseTrs localOffset{};
+  };
+
+  struct SocketAttachment {
+    atlantis::world::ecs::EntityId hostEntity{};
+    std::string socketName;
   };
 
   [[nodiscard]] MeshAnimationResource* mutableResourceForEntity(
@@ -350,7 +434,7 @@ class AnimationHost {
   };
 
   [[nodiscard]] static bool shouldUseStaticCrowdCache(const MeshAnimationResource& res, const EntityAnimator& anim,
-                                                      const MeshAnimatorCounts& counts) noexcept;
+                                                      const MeshAnimatorCounts& counts, bool hasSockets = false) noexcept;
   [[nodiscard]] bool ensureMeshSkinBuffer(MeshAnimationResource& res, atlantis::rhi::Device& device);
   void compactStaticPalette();
   void bakeCrowdClipCache(MeshAnimationResource& res);
@@ -391,6 +475,11 @@ class AnimationHost {
   std::unordered_map<atlantis::world::ecs::EntityId, CharacterRig, EntityIdHash> characterRigs_;
   std::unordered_map<atlantis::world::ecs::EntityId, atlantis::world::ecs::EntityId, EntityIdHash> partToRigRoot_;
   std::unordered_map<atlantis::world::ecs::EntityId, PartSkinBindingEntry, EntityIdHash> partSkinBindings_;
+  std::unordered_map<std::uint32_t, std::vector<float>> boneMasks_;
+  std::unordered_map<atlantis::world::ecs::EntityId, std::vector<SocketEntry>, EntityIdHash> entitySockets_;
+  std::unordered_map<atlantis::world::ecs::EntityId, std::vector<std::array<float, 16>>, EntityIdHash>
+      entityCachedGlobals_;
+  std::unordered_map<atlantis::world::ecs::EntityId, SocketAttachment, EntityIdHash> socketAttachments_;
   std::unordered_map<atlantis::asset_system::AssetId, MeshAnimatorCounts> scratchMeshCounts_;
 
   std::vector<SkinMatrix3x4> staticPaletteHost_;
@@ -408,6 +497,9 @@ class AnimationHost {
   std::vector<atlantis::asset_system::JointPoseTrs> scratchPrevPose_;
   std::vector<atlantis::asset_system::JointPoseTrs> scratchBlendedPose_;
   std::array<std::vector<atlantis::asset_system::JointPoseTrs>, kMaxAnimationPoseSamples> scratchMultiPoses_;
+  std::array<std::vector<atlantis::asset_system::JointPoseTrs>, kMaxOverlayPoseSamples> scratchOverlayPoses_;
+  std::vector<atlantis::asset_system::JointPoseTrs> scratchOverlayBlended_;
+  std::vector<atlantis::asset_system::JointPoseTrs> scratchLayerBase_;
   std::vector<std::array<float, 16>> scratchGlobals_;
   std::vector<std::array<float, 16>> scratchSkinMatrices_;
   std::vector<atlantis::asset_system::NodePoseSample> scratchNodeSamples_;

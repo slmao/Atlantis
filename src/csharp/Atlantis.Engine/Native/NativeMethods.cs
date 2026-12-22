@@ -293,4 +293,30 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_set_water_surfaces(nint runtime, NativeWaterSurface* surfaces, uint count);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_get_animation_joint_info(nint runtime, in NativeGuid guid, uint jointIndex,
+                                                                     ref NativeAnimationJointInfo outInfo);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_animation_bone_mask(nint runtime, uint maskId, float* jointWeights,
+                                                                    uint jointCount);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_submit_animation_layered_poses(
+        nint runtime, NativeAnimationLayeredPoseCommand* commands, uint count);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_animation_socket(nint runtime, in NativeAnimationSocketDesc desc);
+
+    [LibraryImport(LibraryName, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int atlantis_rt_remove_animation_socket(nint runtime, in NativeGuid guid, string socketNameUtf8);
+
+    [LibraryImport(LibraryName, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int atlantis_rt_get_animation_socket_pose(nint runtime, in NativeGuid guid, string socketNameUtf8,
+                                                                      ref NativeAnimationSocketPose outPose);
+
+    [LibraryImport(LibraryName, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int atlantis_rt_attach_entity_to_socket(nint runtime, NativeGuid* hostGuid, string? socketNameUtf8,
+                                                                    in NativeGuid attachedGuid);
 }

@@ -484,3 +484,57 @@ internal struct NativeWaterSurface
         SortOrder = surface.SortOrder,
     };
 }
+
+// 140-byte sequential layout matching AtlantisAnimationJointInfo (Spec 0282 R1 / C ABI v1.16).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeAnimationJointInfo
+{
+    public uint StructSize;
+    public fixed byte Name[128];
+    public int ParentIndex;
+    public uint Reserved;
+}
+
+// 144-byte sequential layout matching AtlantisAnimationLayeredPoseCommand (Spec 0282 R1 / C ABI v1.16).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeAnimationLayeredPoseCommand
+{
+    public uint StructSize;
+    public NativeGuid Entity;
+    public uint BaseSampleCount;
+    public uint Flags;
+    public NativeAnimationPoseSample Base0;
+    public NativeAnimationPoseSample Base1;
+    public NativeAnimationPoseSample Base2;
+    public NativeAnimationPoseSample Base3;
+    public uint OverlaySampleCount;
+    public uint OverlayMaskId;
+    public float OverlayWeight;
+    public uint OverlayMode;
+    public NativeAnimationPoseSample Overlay0;
+    public NativeAnimationPoseSample Overlay1;
+    public uint Reserved;
+}
+
+// 128-byte sequential layout matching AtlantisAnimationSocketDesc (Spec 0282 R1 / C ABI v1.16).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeAnimationSocketDesc
+{
+    public uint StructSize;
+    public NativeGuid Entity;
+    public fixed byte SocketName[64];
+    public uint JointIndex;
+    public float LocalPosX, LocalPosY, LocalPosZ;
+    public float LocalRotX, LocalRotY, LocalRotZ, LocalRotW;
+    public float LocalScaleX, LocalScaleY, LocalScaleZ;
+}
+
+// 112-byte sequential layout matching AtlantisAnimationSocketPose (Spec 0282 R1 / C ABI v1.16).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeAnimationSocketPose
+{
+    public uint StructSize;
+    public NativeTransform Transform;
+    public fixed float WorldMatrix[16];
+    public uint Valid;
+}

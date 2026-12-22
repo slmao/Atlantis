@@ -645,6 +645,61 @@ public sealed class AnimationEditorWindow : Window
                 }
             }
 
+            if (doc.BoneMasks.Count > 0 || doc.Sockets.Count > 0 || doc.OverlaySlot is not null)
+            {
+                _orderedEdgesPanel.Children.Add(new TextBlock
+                {
+                    Text = "UpperBody Mask, Slots & Sockets",
+                    FontWeight = FontWeight.SemiBold, FontSize = 11, Margin = new Thickness(0, 8, 0, 2),
+                });
+                var waveBtn = new Button { Content = "Test Wave Slot", Height = 22, FontSize = 10.5 };
+                waveBtn.Click += (_, _) => _ctrl.TriggerSimOverlaySlot("Wave");
+                var cancelSlotBtn = new Button { Content = "Cancel Slot", Height = 22, FontSize = 10.5 };
+                cancelSlotBtn.Click += (_, _) => _ctrl.CancelSimOverlaySlot(0.08f);
+                _orderedEdgesPanel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { waveBtn, cancelSlotBtn } });
+
+                if (_ctrl.SimOverlayStatus is { } ovSt)
+                {
+                    _orderedEdgesPanel.Children.Add(new TextBlock
+                    {
+                        Text = string.Create(CultureInfo.InvariantCulture, $"Slot[{ovSt.SlotName}]: {(ovSt.Active ? $"{ovSt.ClipName} w={ovSt.Weight:0.##}" : $"Idle ({ovSt.LastReason})")}"),
+                        FontFamily = UiEditorTheme.MonoFont, FontSize = 10,
+                    });
+                }
+
+                if (doc.BoneMasks.Count > 0)
+                {
+                    string mId = doc.OverlaySlot?.MaskId is { Length: > 0 } sm ? sm : doc.BoneMasks[0].Id;
+                    foreach (AnimMaskBoneWeightRow row in _ctrl.GetResolvedMaskBoneRows(mId))
+                    {
+                        string bone = row.BoneName;
+                        float nextW = row.Weight > 0.5f ? 0.0f : 1.0f;
+                        var boneBtn = new Button
+                        {
+                            Content = $"{new string(' ', row.Depth * 2)}{row.BoneName} [{row.Weight:0.#}]",
+                            Height = 20, FontSize = 10, Padding = new Thickness(4, 0),
+                            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+                            Background = row.Weight > 0.01f ? UiEditorTheme.Primary : UiEditorTheme.InsetBg,
+                            Foreground = row.Weight > 0.01f ? Brushes.White : UiEditorTheme.Ink,
+                        };
+                        boneBtn.Click += (_, _) => _ctrl.ToggleBoneMaskWeight(mId, bone, nextW);
+                        _orderedEdgesPanel.Children.Add(boneBtn);
+                    }
+                }
+
+                foreach (AnimBoneSocketDoc sk in doc.Sockets)
+                {
+                    if (_ctrl.PreviewSocketPose(sk.Id) is { } sp)
+                    {
+                        _orderedEdgesPanel.Children.Add(new TextBlock
+                        {
+                            Text = string.Create(CultureInfo.InvariantCulture, $"Socket {sp.SocketName} ({sp.BoneName}): ({sp.WorldPosition[0]:0.##}, {sp.WorldPosition[1]:0.##}, {sp.WorldPosition[2]:0.##})"),
+                            FontFamily = UiEditorTheme.MonoFont, FontSize = 10,
+                        });
+                    }
+                }
+            }
+
             foreach (var (t, defIdx, isAny) in _ctrl.GetOrderedTransitions(st.Id))
             {
                 string tid = t.Id;

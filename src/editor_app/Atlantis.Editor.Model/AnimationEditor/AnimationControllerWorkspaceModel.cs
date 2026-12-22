@@ -19,6 +19,20 @@ public sealed record AnimBlend1DPreviewSnapshot(
     float EffectiveDurationSeconds,
     IReadOnlyList<AnimSimBlendWeight> Children);
 
+public sealed record AnimMaskBoneWeightRow(
+    int BoneIndex,
+    string BoneName,
+    int ParentIndex,
+    int Depth,
+    float Weight);
+
+public sealed record AnimSocketPreviewPose(
+    string SocketId,
+    string SocketName,
+    string BoneName,
+    float[] WorldPosition,
+    string PreviewPropName);
+
 // Headless, Avalonia-free Controller Graph Editor workspace model sharing AnimationAuthoringSession & loopback server (Spec 0277 A3 R4).
 public sealed class AnimationControllerWorkspaceModel : IDisposable
 {
@@ -198,6 +212,124 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
             return new AnimSimCompareReport { Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.DocumentNotFound, Message: "No controller document open.") } };
         return AnimationControllerSimulator.Compare(_cachedDoc, candidate, script, null, _libraries, _clipMetadata);
     }
+
+    // Spec 0282 A5 R4: full V1 template, skeleton-tree mask painting, sockets, live slot testing & audit.
+    public AnimationControllerDocument GenerateFullV1LocomotionTemplate(
+        string documentId,
+        string skeletonSignature,
+        AnimationLibraryClipDoc idleClip,
+        AnimationLibraryClipDoc walkClip,
+        AnimationLibraryClipDoc runClip,
+        AnimationLibraryClipDoc hitClip,
+        string upperBodyRootBone = "Spine",
+        string handBone = "RightHand")
+    {
+        AnimationControllerDocument doc = AnimationControllerCompiler.CreateFullV1LocomotionTemplate(
+            documentId, skeletonSignature, idleClip, walkClip, runClip, hitClip, upperBodyRootBone, handBone);
+        OpenController(doc);
+        return doc;
+    }
+
+    public AnimCommitResult SetBoneMask(AnimBoneMaskDoc mask) =>
+        CommitHuman($"Set bone mask {mask.Name}", AnimOperation.SetBoneMask(mask));
+
+    public AnimCommitResult RemoveBoneMask(string maskId) =>
+        CommitHuman($"Remove bone mask {maskId}", AnimOperation.RemoveBoneMask(maskId));
+
+    public AnimCommitResult BuildMaskFromSubtree(string maskId, string name, string rootBone, IReadOnlyList<string>? excludeBones = null) =>
+        SetBoneMask(new AnimBoneMaskDoc
+        {
+            Id = maskId, Name = name, RootBone = rootBone, IncludeSubtree = true, DefaultWeight = 1.0f,
+            ExcludeBones = excludeBones is not null ? new List<string>(excludeBones) : new List<string>(),
+        });
+
+    public AnimCommitResult ToggleBoneMaskWeight(string maskId, string boneName, float weight)
+    {
+        if (_cachedDoc is null) return FailNoDoc();
+        AnimBoneMaskDoc? existing = _cachedDoc.BoneMasks.Find(m => string.Equals(m.Id, maskId, StringComparison.Ordinal));
+        if (existing is null)
+            return new AnimCommitResult { Ok = false, Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.ObjectNotFound, maskId, "mask", Message: $"Mask '{maskId}' not found.") } };
+        AnimBoneMaskDoc updated = existing.Clone();
+        updated.BoneWeightOverrides[boneName] = Math.Clamp(weight, 0.0f, 1.0f);
+        return CommitHuman($"Paint bone {boneName}={weight:0.##}", AnimOperation.SetBoneMask(updated));
+    }
+
+    public AnimCommitResult SetSocket(AnimBoneSocketDoc socket) =>
+        CommitHuman($"Set socket {socket.Name}", AnimOperation.SetSocket(socket));
+
+    public AnimCommitResult RemoveSocket(string socketId) =>
+        CommitHuman($"Remove socket {socketId}", AnimOperation.RemoveSocket(socketId));
+
+    public AnimCommitResult SetOverlaySlot(AnimOverlaySlotDoc? slot) =>
+        CommitHuman("Set overlay slot", AnimOperation.SetOverlaySlot(slot));
+
+    public IReadOnlyList<AnimMaskBoneWeightRow> GetResolvedMaskBoneRows(string maskId)
+    {
+        SkeletonDescriptorDoc? skel = ActiveSkeleton;
+        if (skel is null || skel.Bones.Count == 0 || _cachedDoc is null) return Array.Empty<AnimMaskBoneWeightRow>();
+        AnimBoneMaskDoc? mask = _cachedDoc.BoneMasks.Find(m => string.Equals(m.Id, maskId, StringComparison.Ordinal));
+        if (mask is null) return Array.Empty<AnimMaskBoneWeightRow>();
+        float[] weights = AnimationControllerCompiler.ResolveBoneMaskWeights(skel, mask);
+        var rows = new List<AnimMaskBoneWeightRow>(skel.Bones.Count);
+        for (int i = 0; i < skel.Bones.Count; ++i)
+        {
+            int depth = 0, cur = skel.Bones[i].ParentIndex;
+            while (cur >= 0 && cur < skel.Bones.Count && depth < skel.Bones.Count) { depth++; cur = skel.Bones[cur].ParentIndex; }
+            rows.Add(new AnimMaskBoneWeightRow(i, skel.Bones[i].Name, skel.Bones[i].ParentIndex, depth, weights[i]));
+        }
+        return rows;
+    }
+
+    public AnimSocketPreviewPose? PreviewSocketPose(string socketId, float entityX = 0.0f, float entityY = 0.0f, float entityZ = 0.0f)
+    {
+        if (_cachedDoc is null) return null;
+        AnimBoneSocketDoc? sock = _cachedDoc.Sockets.Find(s => string.Equals(s.Id, socketId, StringComparison.Ordinal) || string.Equals(s.Name, socketId, StringComparison.Ordinal));
+        if (sock is null) return null;
+        float bx = 0.0f, by = 0.0f, bz = 0.0f;
+        if (ActiveSkeleton is { Bones.Count: > 0 } skel)
+        {
+            int bIdx = skel.Bones.FindIndex(b => string.Equals(b.Name, sock.BoneName, StringComparison.Ordinal));
+            if (bIdx >= 0)
+            {
+                float[][] globals = AnimationControllerSimulator.ComputeBindBoneGlobalPositions(skel);
+                bx = globals[bIdx][0]; by = globals[bIdx][1]; bz = globals[bIdx][2];
+            }
+        }
+        float[] worldPos = { entityX + bx + sock.LocalPosition[0], entityY + by + sock.LocalPosition[1], entityZ + bz + sock.LocalPosition[2] };
+        return new AnimSocketPreviewPose(sock.Id, sock.Name, sock.BoneName, worldPos, sock.PreviewPropName);
+    }
+
+    public AnimSimOverlaySlotStatus? SimOverlayStatus => _sim?.OverlayStatus;
+
+    public bool TriggerSimOverlaySlot(string clipName, float blendIn = -1.0f, float blendOut = -1.0f, int priority = 0)
+    {
+        EnsureSim();
+        if (_sim is null) return false;
+        bool ok = _sim.TryPlayOverlaySlot(clipName, blendIn, blendOut, priority, out _, out _);
+        if (ok) StateChanged?.Invoke();
+        return ok;
+    }
+
+    public bool CancelSimOverlaySlot(float blendOut = 0.0f)
+    {
+        EnsureSim();
+        if (_sim is null) return false;
+        bool ok = _sim.CancelOverlaySlot(blendOut);
+        if (ok) StateChanged?.Invoke();
+        return ok;
+    }
+
+    public AnimSimLayerAuditReport RunLayerAndSocketAudit(AnimationInputScript script)
+    {
+        if (_cachedDoc is null)
+            return new AnimSimLayerAuditReport { Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.DocumentNotFound, Message: "No controller document open.") } };
+        return AnimationControllerSimulator.AuditLayerAndSockets(_cachedDoc, script, ActiveSkeleton, null, _libraries);
+    }
+
+    private SkeletonDescriptorDoc? ActiveSkeleton =>
+        _libraries.FirstOrDefault(l => l.Skeleton.Bones.Count > 0 &&
+            (string.IsNullOrEmpty(_cachedDoc?.SkeletonSignature) || string.Equals(l.Skeleton.Signature, _cachedDoc.SkeletonSignature, StringComparison.Ordinal)))?.Skeleton
+        ?? _libraries.FirstOrDefault(l => l.Skeleton.Bones.Count > 0)?.Skeleton;
 
     public void SelectState(string? stateId)
     {

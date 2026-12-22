@@ -397,6 +397,36 @@ public sealed class AnimationAuthoringServer : IDisposable
                     }
                     w.WriteEndArray();
                 }
+                if (snap.OverlaySlot is { } ov)
+                {
+                    w.WritePropertyName("overlaySlot");
+                    w.WriteStartObject();
+                    w.WriteBoolean("active", ov.Active);
+                    w.WriteString("slotName", ov.SlotName);
+                    w.WriteString("clipName", ov.ClipName);
+                    w.WriteNumber("playSerial", ov.PlaySerial);
+                    w.WriteNumber("weight", ov.Weight);
+                    w.WriteNumber("normalizedTime", ov.NormalizedTime);
+                    w.WriteNumber("priority", ov.Priority);
+                    w.WriteString("lastReason", ov.LastReason);
+                    w.WriteEndObject();
+                }
+                if (snap.OverlayEndedEvents is { Count: > 0 })
+                {
+                    w.WritePropertyName("overlayEnded");
+                    w.WriteStartArray();
+                    foreach (AnimSimOverlayEnded oe in snap.OverlayEndedEvents)
+                    {
+                        w.WriteStartObject();
+                        w.WriteNumber("tick", oe.Tick);
+                        w.WriteString("slotName", oe.SlotName);
+                        w.WriteString("clipName", oe.ClipName);
+                        w.WriteNumber("playSerial", oe.PlaySerial);
+                        w.WriteString("reason", oe.Reason);
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+                }
                 w.WriteEndObject();
             }
             w.WriteEndArray();
@@ -446,6 +476,8 @@ public sealed class AnimationAuthoringServer : IDisposable
             w.WriteNumber("differingStateTicks", cmp.DifferingStateTicks);
             w.WriteNumber("maxWeightDelta", cmp.MaxWeightDelta);
             w.WriteNumber("maxPhaseDelta", cmp.MaxPhaseDelta);
+            w.WriteNumber("overlayWeightMaxDelta", cmp.OverlayWeightMaxDelta);
+            w.WriteNumber("overlayInterruptionDiffCount", cmp.OverlayInterruptionDiffCount);
             w.WritePropertyName("duplicateEventTicksA");
             w.WriteStartArray();
             foreach (ulong t in cmp.DuplicateEventTicksA) w.WriteNumberValue(t);
@@ -529,7 +561,10 @@ public sealed class AnimationAuthoringServer : IDisposable
         if (doc is null) return MakeError("DocumentNotFound", $"Document '{docId}' is not open.");
         string? stateId = GetString(p, "stateId");
         string? transitionId = GetString(p, "transitionId");
-        if (string.IsNullOrWhiteSpace(stateId) && string.IsNullOrWhiteSpace(transitionId))
+        string? maskId = GetString(p, "maskId");
+        string? socketId = GetString(p, "socketId");
+        if (string.IsNullOrWhiteSpace(stateId) && string.IsNullOrWhiteSpace(transitionId) &&
+            string.IsNullOrWhiteSpace(maskId) && string.IsNullOrWhiteSpace(socketId))
             stateId = doc.DefaultStateId;
 
         return WriteJson(w =>
@@ -549,6 +584,7 @@ public sealed class AnimationAuthoringServer : IDisposable
                     w.WriteString("clipRef", st.ClipRef);
                     w.WriteBoolean("loop", st.Loop);
                     w.WriteNumber("speed", st.Speed);
+                    w.WriteBoolean("cancelsOverlay", st.CancelsOverlay);
                     w.WriteBoolean("locked", doc.Locks.Any(l => l.TargetKind == AnimLockTargetKind.State && string.Equals(l.TargetId, st.Id, StringComparison.Ordinal)));
                     w.WritePropertyName("orderedTransitions");
                     w.WriteStartArray();
@@ -584,6 +620,56 @@ public sealed class AnimationAuthoringServer : IDisposable
                     w.WriteNumber("exitTimeNormalized", tr.ExitTimeNormalized);
                     w.WriteBoolean("locked", doc.Locks.Any(l => l.TargetKind == AnimLockTargetKind.Transition && string.Equals(l.TargetId, tr.Id, StringComparison.Ordinal)));
                 }
+            }
+            if (!string.IsNullOrWhiteSpace(maskId))
+            {
+                AnimBoneMaskDoc? mask = doc.BoneMasks.Find(m => string.Equals(m.Id, maskId, StringComparison.Ordinal) || string.Equals(m.Name, maskId, StringComparison.Ordinal));
+                if (mask is not null)
+                {
+                    w.WriteString("maskId", mask.Id);
+                    w.WriteString("maskName", mask.Name);
+                    w.WriteString("rootBone", mask.RootBone);
+                    w.WriteNumber("defaultWeight", mask.DefaultWeight);
+                    w.WriteBoolean("locked", doc.Locks.Any(l => l.TargetKind == AnimLockTargetKind.BoneMask && string.Equals(l.TargetId, mask.Id, StringComparison.Ordinal)));
+                    AnimationLibraryDocument? lib = LibrariesProvider?.Invoke().FirstOrDefault(l => l.Skeleton.Bones.Count > 0);
+                    if (lib is not null)
+                    {
+                        float[] weights = AnimationControllerCompiler.ResolveBoneMaskWeights(lib.Skeleton, mask);
+                        w.WritePropertyName("resolvedBones");
+                        w.WriteStartArray();
+                        for (int bi = 0; bi < lib.Skeleton.Bones.Count; ++bi)
+                        {
+                            w.WriteStartObject();
+                            w.WriteString("name", lib.Skeleton.Bones[bi].Name);
+                            w.WriteNumber("parentIndex", lib.Skeleton.Bones[bi].ParentIndex);
+                            w.WriteNumber("weight", weights[bi]);
+                            w.WriteEndObject();
+                        }
+                        w.WriteEndArray();
+                    }
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(socketId))
+            {
+                AnimBoneSocketDoc? sock = doc.Sockets.Find(s => string.Equals(s.Id, socketId, StringComparison.Ordinal) || string.Equals(s.Name, socketId, StringComparison.Ordinal));
+                if (sock is not null)
+                {
+                    w.WriteString("socketId", sock.Id);
+                    w.WriteString("socketName", sock.Name);
+                    w.WriteString("boneName", sock.BoneName);
+                    w.WriteBoolean("locked", doc.Locks.Any(l => l.TargetKind == AnimLockTargetKind.Socket && string.Equals(l.TargetId, sock.Id, StringComparison.Ordinal)));
+                }
+            }
+            if (doc.OverlaySlot is { } slot)
+            {
+                w.WritePropertyName("overlaySlot");
+                w.WriteStartObject();
+                w.WriteString("name", slot.Name);
+                w.WriteString("maskId", slot.MaskId);
+                w.WriteNumber("defaultBlendInSeconds", slot.DefaultBlendInSeconds);
+                w.WriteNumber("defaultBlendOutSeconds", slot.DefaultBlendOutSeconds);
+                w.WriteNumber("defaultPriority", slot.DefaultPriority);
+                w.WriteEndObject();
             }
             w.WriteEndObject();
         });

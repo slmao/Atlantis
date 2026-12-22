@@ -384,3 +384,68 @@ TEST_CASE("A4 R1: blendSkinPosesMulti handles 0/0.5/1 weights, 3-way normalizati
   CHECK(out[0].translation[0] == Catch::Approx(2.0f).margin(1e-5f));
   CHECK(out[1].translation[1] == Catch::Approx(3.0f).margin(1e-5f));
 }
+
+TEST_CASE("A5 R1: subtree bone mask, bit-preserving masked overlay, and pre-IBM socket world transform",
+          "[asset_system][animation][a5]") {
+  // 5-joint hierarchy: Hips(0) -> LeftLeg(1), Hips(0) -> Spine(2) -> RightArm(3) -> RightHand(4).
+  SkinAssetData skin;
+  skin.joints.push_back(SkinJoint{.name = "Hips", .parentIndex = -1, .bindTranslation = {0.0f, 1.0f, 0.0f}});
+  skin.joints.push_back(SkinJoint{.name = "LeftLeg", .parentIndex = 0, .bindTranslation = {-0.2f, -0.5f, 0.0f}});
+  skin.joints.push_back(SkinJoint{.name = "Spine", .parentIndex = 0, .bindTranslation = {0.0f, 0.4f, 0.0f}});
+  skin.joints.push_back(SkinJoint{.name = "RightArm", .parentIndex = 2, .bindTranslation = {0.3f, 0.2f, 0.0f}});
+  SkinJoint hand{.name = "RightHand", .parentIndex = 3, .bindTranslation = {0.5f, 0.0f, 0.0f}};
+  // Non-identity IBM proving sockets use pre-IBM global transform, NOT skinMatrix!
+  hand.inverseBindMatrix[12] = -0.8f;
+  hand.inverseBindMatrix[13] = -1.6f;
+  skin.joints.push_back(hand);
+
+  const std::array<std::string_view, 1> excludes = {"RightHand"};
+  const auto maskExcl = buildSubtreeBoneMask(skin, "Spine", excludes, 1.0f);
+  REQUIRE(maskExcl.size() == 5u);
+  CHECK(maskExcl[0] == 0.0f);  // Hips
+  CHECK(maskExcl[1] == 0.0f);  // LeftLeg
+  CHECK(maskExcl[2] == 1.0f);  // Spine
+  CHECK(maskExcl[3] == 1.0f);  // RightArm
+  CHECK(maskExcl[4] == 0.0f);  // RightHand excluded
+
+  const auto upperMask = buildSubtreeBoneMask(skin, "Spine", {}, 1.0f);
+  REQUIRE(upperMask.size() == 5u);
+  CHECK(upperMask[0] == 0.0f);
+  CHECK(upperMask[1] == 0.0f);
+  CHECK(upperMask[2] == 1.0f);
+  CHECK(upperMask[3] == 1.0f);
+  CHECK(upperMask[4] == 1.0f);
+
+  std::vector<JointPoseTrs> basePose, overlayPose, blended;
+  initializeBindPose(skin, basePose);
+  initializeBindPose(skin, overlayPose);
+  basePose[1].translation = {-0.2f, -0.8f, 0.35f};     // Running leg stride
+  overlayPose[1].translation = {99.0f, 99.0f, 99.0f};  // Must NEVER affect LeftLeg (mask=0)
+  overlayPose[4].translation = {0.5f, 0.7f, 0.0f};     // Waving hand lift
+
+  applyMaskedSkinPoseOverlay(basePose, overlayPose, upperMask, 0.5f, blended);
+  REQUIRE(blended.size() == 5u);
+  CHECK(computeUnmaskedJointMaxDelta(basePose, blended, upperMask) == 0.0f);
+  CHECK(blended[1].translation[2] == 0.35f);
+  CHECK(blended[4].translation[1] == Catch::Approx(0.35f).margin(1e-5f));
+
+  // Full overlay weight=1.0 -> exact wave hand position while LeftLeg remains bit-exact.
+  applyMaskedSkinPoseOverlay(basePose, overlayPose, upperMask, 1.0f, blended);
+  CHECK(computeUnmaskedJointMaxDelta(basePose, blended, upperMask) == 0.0f);
+  CHECK(blended[4].translation[1] == Catch::Approx(0.7f).margin(1e-5f));
+
+  // Pre-IBM socket world transform: entity at (10, 0, 0), RightHand global = (0+0+0.3+0.5, 1+0.4+0.2+0.7, 0) = (0.8, 2.3, 0),
+  // local offset = (0, 0, 0.25) -> expected world socket = (10.8, 2.3, 0.25).
+  std::vector<std::array<float, 16>> globals, skinMats;
+  computeSkinMatrices(skin, blended, globals, skinMats);
+  const std::array<float, 16> entityWorld{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10.0f, 0.0f, 0.0f, 1.0f};
+  JointPoseTrs localOff{};
+  localOff.translation = {0.0f, 0.0f, 0.25f};
+  const auto sockMat = evaluateSocketWorldMatrix(entityWorld, globals, 4u, localOff);
+  const JointPoseTrs sockTrs = decomposeAffineMat4ToTrs(sockMat);
+  CHECK(sockTrs.translation[0] == Catch::Approx(10.8f).margin(1e-4f));
+  CHECK(sockTrs.translation[1] == Catch::Approx(2.3f).margin(1e-4f));
+  CHECK(sockTrs.translation[2] == Catch::Approx(0.25f).margin(1e-4f));
+  // Confirm skinMatrix translation differs due to IBM (-0.8, -1.6), proving socket did NOT use skinMatrix.
+  CHECK(std::abs(skinMats[4][12] - globals[4][12]) > 0.5f);
+}

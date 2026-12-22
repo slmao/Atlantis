@@ -52,6 +52,12 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (offsetof(AtlantisWaterSurface, shallow_color) != 36u) return 90;
   if (offsetof(AtlantisWaterSurface, time_seconds) != 140u) return 91;
   if (offsetof(AtlantisWaterSurface, sort_order) != 148u) return 92;
+  if (sizeof(AtlantisAnimationPoseSample) != 16u) return 94;
+  if (sizeof(AtlantisAnimationPoseCommand) != 96u) return 95;
+  if (sizeof(AtlantisAnimationJointInfo) != 140u) return 96;
+  if (sizeof(AtlantisAnimationLayeredPoseCommand) != 144u) return 97;
+  if (sizeof(AtlantisAnimationSocketDesc) != 128u) return 98;
+  if (sizeof(AtlantisAnimationSocketPose) != 112u) return 99;
   /* Reference v1.1-v1.8 function pointers for C11 linkage verification. */
   if (&atlantis_rt_get_entity_transforms == NULL) return 7;
   if (&atlantis_rt_set_entity_transforms == NULL) return 8;
@@ -100,5 +106,13 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (&atlantis_rt_decal_release_texture == NULL) return 85;
   if (&atlantis_rt_set_projected_decals == NULL) return 86;
   if (&atlantis_rt_set_water_surfaces == NULL) return 93;
+  if (&atlantis_rt_submit_animation_poses == NULL) return 100;
+  if (&atlantis_rt_get_animation_joint_info == NULL) return 101;
+  if (&atlantis_rt_set_animation_bone_mask == NULL) return 102;
+  if (&atlantis_rt_submit_animation_layered_poses == NULL) return 103;
+  if (&atlantis_rt_set_animation_socket == NULL) return 104;
+  if (&atlantis_rt_remove_animation_socket == NULL) return 105;
+  if (&atlantis_rt_get_animation_socket_pose == NULL) return 106;
+  if (&atlantis_rt_attach_entity_to_socket == NULL) return 107;
   return 0;
 }

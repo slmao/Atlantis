@@ -34,6 +34,8 @@ public enum AnimLockTargetKind
     State = 0,
     Transition = 1,
     EventTrack = 2,
+    BoneMask = 3,
+    Socket = 4,
 }
 
 public enum AnimMotionKind
@@ -107,6 +109,7 @@ public sealed class AnimStateDoc
     public string BlendParameterId { get; set; } = string.Empty;
     public bool SyncNormalizedPhase { get; set; } = true;
     public AnimEventSourceMode EventSourceMode { get; set; } = AnimEventSourceMode.SharedPhaseTrack;
+    public bool CancelsOverlay { get; set; }
     public List<AnimBlend1DChildDoc> BlendChildren { get; set; } = new();
     public List<AnimStateEventDoc> Events { get; set; } = new();
 
@@ -115,8 +118,66 @@ public sealed class AnimStateDoc
         Id = Id, Name = Name, ClipRef = ClipRef, ClipId = ClipId, Loop = Loop, Speed = Speed,
         MotionKind = MotionKind, BlendParameterId = BlendParameterId,
         SyncNormalizedPhase = SyncNormalizedPhase, EventSourceMode = EventSourceMode,
+        CancelsOverlay = CancelsOverlay,
         BlendChildren = BlendChildren.Select(static c => c.Clone()).ToList(),
         Events = Events.Select(static e => e.Clone()).ToList(),
+    };
+}
+
+// Spec 0282 A5 R3: versioned weighted bone mask, bone socket, and single UpperBody overlay slot definitions.
+public sealed class AnimBoneMaskDoc
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string RootBone { get; set; } = string.Empty;
+    public bool IncludeSubtree { get; set; } = true;
+    public List<string> ExcludeBones { get; set; } = new();
+    public float DefaultWeight { get; set; } = 1.0f;
+    public Dictionary<string, float> BoneWeightOverrides { get; set; } = new(StringComparer.Ordinal);
+
+    public AnimBoneMaskDoc Clone() => new()
+    {
+        Id = Id, Name = Name, RootBone = RootBone, IncludeSubtree = IncludeSubtree,
+        ExcludeBones = new List<string>(ExcludeBones),
+        DefaultWeight = DefaultWeight,
+        BoneWeightOverrides = new Dictionary<string, float>(BoneWeightOverrides, StringComparer.Ordinal),
+    };
+}
+
+public sealed class AnimBoneSocketDoc
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string BoneName { get; set; } = string.Empty;
+    public float[] LocalPosition { get; set; } = { 0.0f, 0.0f, 0.0f };
+    public float[] LocalRotationXyzw { get; set; } = { 0.0f, 0.0f, 0.0f, 1.0f };
+    public float[] LocalScale { get; set; } = { 1.0f, 1.0f, 1.0f };
+    public string PreviewPropName { get; set; } = string.Empty;
+
+    public AnimBoneSocketDoc Clone() => new()
+    {
+        Id = Id, Name = Name, BoneName = BoneName,
+        LocalPosition = (float[])LocalPosition.Clone(),
+        LocalRotationXyzw = (float[])LocalRotationXyzw.Clone(),
+        LocalScale = (float[])LocalScale.Clone(),
+        PreviewPropName = PreviewPropName,
+    };
+}
+
+public sealed class AnimOverlaySlotDoc
+{
+    public string Name { get; set; } = "UpperBody";
+    public string MaskId { get; set; } = string.Empty;
+    public float DefaultBlendInSeconds { get; set; } = 0.08f;
+    public float DefaultBlendOutSeconds { get; set; } = 0.12f;
+    public int DefaultPriority { get; set; }
+
+    public AnimOverlaySlotDoc Clone() => new()
+    {
+        Name = Name, MaskId = MaskId,
+        DefaultBlendInSeconds = DefaultBlendInSeconds,
+        DefaultBlendOutSeconds = DefaultBlendOutSeconds,
+        DefaultPriority = DefaultPriority,
     };
 }
 
@@ -202,6 +263,9 @@ public sealed class AnimationControllerDocument
     public List<AnimParameterDoc> Parameters { get; set; } = new();
     public List<AnimStateDoc> States { get; set; } = new();
     public List<AnimTransitionDoc> Transitions { get; set; } = new();
+    public List<AnimBoneMaskDoc> BoneMasks { get; set; } = new();
+    public List<AnimBoneSocketDoc> Sockets { get; set; } = new();
+    public AnimOverlaySlotDoc? OverlaySlot { get; set; }
     public List<AnimLockEntry> Locks { get; set; } = new();
     public List<AnimNodeLayout> Layout { get; set; } = new();
 
@@ -215,6 +279,9 @@ public sealed class AnimationControllerDocument
         Parameters = Parameters.Select(static p => p.Clone()).ToList(),
         States = States.Select(static s => s.Clone()).ToList(),
         Transitions = Transitions.Select(static t => t.Clone()).ToList(),
+        BoneMasks = BoneMasks.Select(static m => m.Clone()).ToList(),
+        Sockets = Sockets.Select(static s => s.Clone()).ToList(),
+        OverlaySlot = OverlaySlot?.Clone(),
         Locks = Locks.Select(static l => l.Clone()).ToList(),
         Layout = Layout.Select(static l => l.Clone()).ToList(),
     };
@@ -228,6 +295,8 @@ public sealed class AnimationControllerDocument
         doc.Parameters ??= new();
         doc.States ??= new();
         doc.Transitions ??= new();
+        doc.BoneMasks ??= new();
+        doc.Sockets ??= new();
         doc.Locks ??= new();
         doc.Layout ??= new();
         return doc;
@@ -244,6 +313,9 @@ public sealed class AnimationControllerDocument
             Parameters,
             States,
             Transitions,
+            BoneMasks,
+            Sockets,
+            OverlaySlot,
         };
         byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(semantic, JsonOptions));
         return Convert.ToHexStringLower(SHA256.HashData(bytes));
@@ -370,6 +442,52 @@ public sealed class AnimationControllerDocument
                 if (p.Kind == AnimParamKind.Float && !float.IsFinite(c.ThresholdFloat))
                     diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, t.Id, "conditions", Expected: "finite float", Actual: c.ThresholdFloat.ToString(), Message: "Condition float threshold must be finite."));
             }
+        }
+
+        var maskIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (AnimBoneMaskDoc m in doc.BoneMasks)
+        {
+            if (string.IsNullOrWhiteSpace(m.Id) || !maskIds.Add(m.Id))
+                diags.Add(new AnimDiagnostic(AnimErrorCode.DuplicateId, m.Id, "id", Message: $"Invalid or duplicate bone mask id '{m.Id}'."));
+            if (string.IsNullOrWhiteSpace(m.Name))
+                diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, m.Id, "name", Message: $"Bone mask '{m.Id}' name is required."));
+            if (!float.IsFinite(m.DefaultWeight) || m.DefaultWeight < 0.0f || m.DefaultWeight > 1.0f)
+                diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, m.Id, "defaultWeight", Expected: "[0, 1]", Actual: m.DefaultWeight.ToString(), Message: $"Bone mask '{m.Id}' defaultWeight must be in [0, 1]."));
+            foreach ((string b, float w) in m.BoneWeightOverrides)
+            {
+                if (!float.IsFinite(w) || w < 0.0f || w > 1.0f)
+                    diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, m.Id, $"boneWeightOverrides.{b}", Expected: "[0, 1]", Actual: w.ToString(), Message: $"Bone mask '{m.Id}' override weight for '{b}' must be in [0, 1]."));
+            }
+        }
+
+        var sockIds = new HashSet<string>(StringComparer.Ordinal);
+        var sockNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (AnimBoneSocketDoc sk in doc.Sockets)
+        {
+            if (string.IsNullOrWhiteSpace(sk.Id) || !sockIds.Add(sk.Id))
+                diags.Add(new AnimDiagnostic(AnimErrorCode.DuplicateId, sk.Id, "id", Message: $"Invalid or duplicate socket id '{sk.Id}'."));
+            if (string.IsNullOrWhiteSpace(sk.Name) || !sockNames.Add(sk.Name))
+                diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, sk.Id, "name", Message: $"Invalid or duplicate socket name '{sk.Name}'."));
+            if (string.IsNullOrWhiteSpace(sk.BoneName))
+                diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, sk.Id, "boneName", Message: $"Socket '{sk.Name}' requires a boneName."));
+            if (sk.LocalPosition is null || sk.LocalPosition.Length != 3 || !sk.LocalPosition.All(float.IsFinite))
+                diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, sk.Id, "localPosition", Message: $"Socket '{sk.Name}' localPosition must have 3 finite floats."));
+            if (sk.LocalRotationXyzw is null || sk.LocalRotationXyzw.Length != 4 || !sk.LocalRotationXyzw.All(float.IsFinite))
+                diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, sk.Id, "localRotationXyzw", Message: $"Socket '{sk.Name}' localRotationXyzw must have 4 finite floats."));
+            if (sk.LocalScale is null || sk.LocalScale.Length != 3 || !sk.LocalScale.All(float.IsFinite))
+                diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, sk.Id, "localScale", Message: $"Socket '{sk.Name}' localScale must have 3 finite floats."));
+        }
+
+        if (doc.OverlaySlot is { } slot)
+        {
+            if (string.IsNullOrWhiteSpace(slot.Name))
+                diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, doc.DocumentId, "overlaySlot.name", Message: "OverlaySlot name is required."));
+            if (!string.IsNullOrWhiteSpace(slot.MaskId) && !maskIds.Contains(slot.MaskId))
+                diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, doc.DocumentId, "overlaySlot.maskId", Expected: "existing bone mask id", Actual: slot.MaskId, Message: $"OverlaySlot references unknown maskId '{slot.MaskId}'."));
+            if (!float.IsFinite(slot.DefaultBlendInSeconds) || slot.DefaultBlendInSeconds < 0.0f)
+                diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, doc.DocumentId, "overlaySlot.defaultBlendInSeconds", Expected: ">= 0", Actual: slot.DefaultBlendInSeconds.ToString(), Message: "OverlaySlot defaultBlendInSeconds must be >= 0."));
+            if (!float.IsFinite(slot.DefaultBlendOutSeconds) || slot.DefaultBlendOutSeconds < 0.0f)
+                diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, doc.DocumentId, "overlaySlot.defaultBlendOutSeconds", Expected: ">= 0", Actual: slot.DefaultBlendOutSeconds.ToString(), Message: "OverlaySlot defaultBlendOutSeconds must be >= 0."));
         }
 
         return diags;

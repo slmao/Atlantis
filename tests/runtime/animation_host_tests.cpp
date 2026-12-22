@@ -312,3 +312,69 @@ TEST_CASE("AnimationHost A4 R1: submitAnimationPoses enforces time ownership, bl
   host.stepAnimations(scene, 0.25f);
   CHECK(scene.world.get<world::Transform>(entity).value().localPosition.x == Catch::Approx(10.0f).margin(1e-4f));
 }
+
+TEST_CASE("AnimationHost A5 R1: bone masks, joint queries, sockets, and socket attachment sync",
+          "[runtime][animation][a5]") {
+  constexpr as::AssetId kMesh = 28001u;
+  const as::EntityGuid heroGuid = makeGuid(51u);
+  const as::EntityGuid propGuid = makeGuid(52u);
+
+  world::BakedScene scene;
+  const ecs::EntityId hero = scene.world.createEntity();
+  world::Transform heroTr{};
+  heroTr.localPosition = {5.0f, 0.0f, 0.0f};
+  REQUIRE(scene.world.add<world::Transform>(hero, heroTr).isOk());
+  REQUIRE(scene.world.add<world::WorldMatrix>(hero, world::WorldMatrix{
+      .column0 = {1, 0, 0, 0}, .column1 = {0, 1, 0, 0}, .column2 = {0, 0, 1, 0}, .column3 = {5.0f, 0.0f, 0.0f, 1.0f}}).isOk());
+  REQUIRE(scene.world.add<world::Renderable>(hero, world::Renderable{kMesh, std::nullopt}).isOk());
+
+  const ecs::EntityId prop = scene.world.createEntity();
+  REQUIRE(scene.world.add<world::Transform>(prop, world::Transform{}).isOk());
+  REQUIRE(scene.world.add<world::WorldMatrix>(prop, world::WorldMatrix{}).isOk());
+
+  as::SkinAssetData skin;
+  skin.meshAssetId = kMesh;
+  skin.joints.push_back(as::SkinJoint{.name = "Hips", .parentIndex = -1, .bindTranslation = {0.0f, 1.0f, 0.0f}});
+  skin.joints.push_back(as::SkinJoint{.name = "Hand", .parentIndex = 0, .bindTranslation = {0.5f, 0.5f, 0.0f}});
+
+  rt::AnimationHost host;
+  host.registerMeshResource(kMesh, skin, std::nullopt, {});
+
+  // Joint metadata query.
+  const auto j0 = host.jointInfoForEntity(scene, heroGuid, 0u, hero);
+  const auto j1 = host.jointInfoForEntity(scene, heroGuid, 1u, hero);
+  REQUIRE(j0.has_value());
+  REQUIRE(j1.has_value());
+  CHECK(j0->name == "Hips");
+  CHECK(j0->parentIndex == -1);
+  CHECK(j1->name == "Hand");
+  CHECK(j1->parentIndex == 0);
+  CHECK_FALSE(host.jointInfoForEntity(scene, heroGuid, 2u, hero).has_value());
+
+  // Bone mask validation & storage.
+  CHECK_FALSE(host.setBoneMask(0u, std::array<float, 2>{0.0f, 1.0f}));
+  CHECK(host.setBoneMask(1u, std::array<float, 2>{0.0f, 1.0f}));
+
+  // Socket registration, pre-IBM world pose evaluation, and prop attachment sync.
+  rt::AnimationSocketDesc sock{};
+  sock.entity = heroGuid;
+  sock.socketName = "RightHandSocket";
+  sock.jointIndex = 1u;
+  sock.localOffset.translation = {0.0f, 0.25f, 0.0f};
+  REQUIRE(host.setSocket(scene, sock, hero));
+  const auto sockPose = host.evaluateSocketWorldPose(scene, heroGuid, "RightHandSocket", hero);
+  REQUIRE(sockPose.has_value());
+  REQUIRE(sockPose->valid);
+  // Hero at (5,0,0) + Hips(0,1,0) + Hand(0.5,0.5,0) + local(0,0.25,0) = (5.5, 1.75, 0).
+  CHECK(sockPose->transform.localPosition.x == Catch::Approx(5.5f).margin(1e-4f));
+  CHECK(sockPose->transform.localPosition.y == Catch::Approx(1.75f).margin(1e-4f));
+
+  REQUIRE(host.attachEntityToSocket(scene, heroGuid, "RightHandSocket", propGuid, hero, prop));
+  host.syncSocketAttachments(scene);
+  const auto propTr = scene.world.get<world::Transform>(prop);
+  REQUIRE(propTr.isOk());
+  CHECK(propTr.value().localPosition.x == Catch::Approx(5.5f).margin(1e-4f));
+  CHECK(propTr.value().localPosition.y == Catch::Approx(1.75f).margin(1e-4f));
+  CHECK(host.removeSocket(scene, heroGuid, "RightHandSocket", hero));
+  CHECK_FALSE(host.evaluateSocketWorldPose(scene, heroGuid, "RightHandSocket", hero).has_value());
+}

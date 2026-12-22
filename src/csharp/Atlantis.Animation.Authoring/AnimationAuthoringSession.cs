@@ -873,6 +873,92 @@ public sealed class AnimationAuthoringSession
                 if (ch is null) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, op.Field, $"Blend child '{op.TargetId}' not found.");
                 return SetBlendChildFieldCore(op.ParentId, ch, op, o);
             }
+            case AnimOperationKind.SetBoneMask:
+            {
+                if (op.BoneMask is null || string.IsNullOrWhiteSpace(op.BoneMask.Id))
+                    return Fail(o, AnimErrorCode.ValidationFailed, op.TargetId, "boneMask", "BoneMask definition is required.");
+                if (!CheckScope(scope, "mask", op.BoneMask.Id, "boneMask", o)) return false;
+                if (!CheckLock(doc, actor, AnimLockTargetKind.BoneMask, op.BoneMask.Id, null, o)) return false;
+                int idx = doc.BoneMasks.FindIndex(m => string.Equals(m.Id, op.BoneMask.Id, StringComparison.Ordinal));
+                if (idx >= 0)
+                {
+                    AnimBoneMaskDoc prev = doc.BoneMasks[idx].Clone();
+                    doc.BoneMasks[idx] = op.BoneMask.Clone();
+                    o.Diffs.Add(new AnimDiffEntry(op.BoneMask.Id, "mask", "update", prev.RootBone, op.BoneMask.RootBone));
+                    o.InverseOps.Add(AnimOperation.SetBoneMask(prev));
+                }
+                else
+                {
+                    doc.BoneMasks.Add(op.BoneMask.Clone());
+                    o.CreatedIds.Add(op.BoneMask.Id);
+                    o.Diffs.Add(new AnimDiffEntry(op.BoneMask.Id, "mask", "add", null, op.BoneMask.RootBone));
+                    o.InverseOps.Add(AnimOperation.RemoveBoneMask(op.BoneMask.Id));
+                }
+                o.TouchedPaths.Add(new AnimTargetPath(op.BoneMask.Id, "mask", "boneMask"));
+                return true;
+            }
+            case AnimOperationKind.RemoveBoneMask:
+            {
+                if (!CheckScope(scope, "mask", op.TargetId, "remove", o)) return false;
+                if (!CheckLock(doc, actor, AnimLockTargetKind.BoneMask, op.TargetId, null, o)) return false;
+                int idx = doc.BoneMasks.FindIndex(m => string.Equals(m.Id, op.TargetId, StringComparison.Ordinal));
+                if (idx < 0) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, "mask", $"BoneMask '{op.TargetId}' not found.");
+                AnimBoneMaskDoc removed = doc.BoneMasks[idx];
+                doc.BoneMasks.RemoveAt(idx);
+                o.DeletedIds.Add(removed.Id);
+                o.Diffs.Add(new AnimDiffEntry(removed.Id, "mask", "remove", removed.RootBone, null));
+                o.TouchedPaths.Add(new AnimTargetPath(removed.Id, "mask", "remove"));
+                o.InverseOps.Add(AnimOperation.SetBoneMask(removed));
+                return true;
+            }
+            case AnimOperationKind.SetSocket:
+            {
+                if (op.Socket is null || string.IsNullOrWhiteSpace(op.Socket.Id))
+                    return Fail(o, AnimErrorCode.ValidationFailed, op.TargetId, "socket", "Socket definition is required.");
+                if (!CheckScope(scope, "socket", op.Socket.Id, "socket", o)) return false;
+                if (!CheckLock(doc, actor, AnimLockTargetKind.Socket, op.Socket.Id, null, o)) return false;
+                int idx = doc.Sockets.FindIndex(s => string.Equals(s.Id, op.Socket.Id, StringComparison.Ordinal));
+                if (idx >= 0)
+                {
+                    AnimBoneSocketDoc prev = doc.Sockets[idx].Clone();
+                    doc.Sockets[idx] = op.Socket.Clone();
+                    o.Diffs.Add(new AnimDiffEntry(op.Socket.Id, "socket", "update", prev.BoneName, op.Socket.BoneName));
+                    o.InverseOps.Add(AnimOperation.SetSocket(prev));
+                }
+                else
+                {
+                    doc.Sockets.Add(op.Socket.Clone());
+                    o.CreatedIds.Add(op.Socket.Id);
+                    o.Diffs.Add(new AnimDiffEntry(op.Socket.Id, "socket", "add", null, op.Socket.BoneName));
+                    o.InverseOps.Add(AnimOperation.RemoveSocket(op.Socket.Id));
+                }
+                o.TouchedPaths.Add(new AnimTargetPath(op.Socket.Id, "socket", "socket"));
+                return true;
+            }
+            case AnimOperationKind.RemoveSocket:
+            {
+                if (!CheckScope(scope, "socket", op.TargetId, "remove", o)) return false;
+                if (!CheckLock(doc, actor, AnimLockTargetKind.Socket, op.TargetId, null, o)) return false;
+                int idx = doc.Sockets.FindIndex(s => string.Equals(s.Id, op.TargetId, StringComparison.Ordinal));
+                if (idx < 0) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, "socket", $"Socket '{op.TargetId}' not found.");
+                AnimBoneSocketDoc removed = doc.Sockets[idx];
+                doc.Sockets.RemoveAt(idx);
+                o.DeletedIds.Add(removed.Id);
+                o.Diffs.Add(new AnimDiffEntry(removed.Id, "socket", "remove", removed.BoneName, null));
+                o.TouchedPaths.Add(new AnimTargetPath(removed.Id, "socket", "remove"));
+                o.InverseOps.Add(AnimOperation.SetSocket(removed));
+                return true;
+            }
+            case AnimOperationKind.SetOverlaySlot:
+            {
+                if (!CheckScope(scope, "document", doc.DocumentId, "overlaySlot", o)) return false;
+                AnimOverlaySlotDoc? prev = doc.OverlaySlot?.Clone();
+                doc.OverlaySlot = op.OverlaySlot?.Clone();
+                o.Diffs.Add(new AnimDiffEntry(doc.DocumentId, "document", "overlaySlot", prev?.MaskId, doc.OverlaySlot?.MaskId));
+                o.TouchedPaths.Add(new AnimTargetPath(doc.DocumentId, "document", "overlaySlot"));
+                o.InverseOps.Add(AnimOperation.SetOverlaySlot(prev));
+                return true;
+            }
             default:
                 return Fail(o, AnimErrorCode.ValidationFailed, op.TargetId, op.Field, $"Unsupported operation '{op.Kind}'.");
         }
@@ -984,6 +1070,13 @@ public sealed class AnimationAuthoringSession
                 if (!Enum.TryParse<AnimEventSourceMode>(newVal, ignoreCase: true, out AnimEventSourceMode esm))
                     return Fail(o, AnimErrorCode.ValidationFailed, s.Id, op.Field, $"Invalid eventSourceMode '{newVal}'.");
                 s.EventSourceMode = esm;
+                break;
+            case "cancelsOverlay":
+                oldVal = s.CancelsOverlay ? "true" : "false";
+                if (!CheckExpected(op.ExpectedValue, oldVal, s.Id, op.Field, o)) return false;
+                if (!bool.TryParse(newVal, out bool co))
+                    return Fail(o, AnimErrorCode.ValidationFailed, s.Id, op.Field, $"Invalid bool '{newVal}'.");
+                s.CancelsOverlay = co;
                 break;
             default:
                 return Fail(o, AnimErrorCode.ValidationFailed, s.Id, op.Field, $"Unknown state field '{op.Field}'.");
