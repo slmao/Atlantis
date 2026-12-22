@@ -1,9 +1,9 @@
-# Plan 0271 — Projected Ground Decals (RenderGraph Decal Pass, C ABI v1.13, and `IDecalView`)
+# Plan 0274 — Projected Ground Decals (RenderGraph Decal Pass, C ABI v1.13, and `IDecalView`)
 
-- **Spec:** [Spec 0271](../specs/0271-projected-ground-decals.md)
+- **Spec:** [Spec 0274](../specs/0274-projected-ground-decals.md)
 - **Status:** Approved
 - **Author:** Antigravity
-- **Joint Human Review:** slmao, 2026-12-22, joint Spec 0271 + Plan 0271 + ADR 0308 approval authorizing implementation through verification and PR
+- **Joint Human Review:** slmao, 2026-12-22, joint Spec 0274 + Plan 0274 + ADR 0311 approval authorizing implementation through verification and PR (originally drafted as Spec 0271 / Plan 0271 / ADR 0308; renumbered to 0274 / 0274 / 0311 on merge with `main`)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 Describe ordered changes, file scope, and verification. Keep complete source
@@ -17,32 +17,32 @@ Implement hardware-instanced, depth-projected ground decals across RHI/Vulkan (`
 
 ## Milestones / Task Breakdown
 
-1. **M1 — RHI `CullMode::Front` & Slang Shader Build Plumbing ([Spec 0271 R1](../specs/0271-projected-ground-decals.md#functional)):**
+1. **M1 — RHI `CullMode::Front` & Slang Shader Build Plumbing ([Spec 0274 R1](../specs/0274-projected-ground-decals.md#functional)):**
    - Add `CullMode::Front` in `rhi::CullMode` and map to `VK_CULL_MODE_FRONT_BIT` in `VulkanDevice::createPipeline()`.
    - Forward optional `VERTEX_STORAGE_BUFFER` and `FRAGMENT_STORAGE_BUFFER_COUNT` in `atlantis_add_slang_shader_pair` and `atlantis_declare_base_shader`.
    - Author `shaders/projected_decal/projected_decal.slang` and register logical ID `"projected_decal"` (`runtime` group) in `shaders/CMakeLists.txt`; verify clean `slangc` + `spirv-val` + reflection contract build.
 
-2. **M2 — Renderer `ProjectedDecalsInput` & RenderGraph Pass ([Spec 0271 R2, R3](../specs/0271-projected-ground-decals.md#functional), [ADR 0308 D1–D2](../adr/0308-projected-ground-decals-rendergraph-pass-and-capi-v1-13.md#decision)):**
+2. **M2 — Renderer `ProjectedDecalsInput` & RenderGraph Pass ([Spec 0274 R2, R3](../specs/0274-projected-ground-decals.md#functional), [ADR 0311 D1–D2](../adr/0311-projected-ground-decals-rendergraph-pass-and-capi-v1-13.md#decision)):**
    - Add `src/renderer/include/atlantis/renderer/projected_decals.h` and `src/renderer/src/projected_decals.cpp` (normative `DecalGpuRecord` / `ProjectedDecalPushConstants` `static_assert` layouts, unit cube vertex/index helpers, and pass recording helper).
    - Extend `FrameRenderParams` with `const ProjectedDecalsInput* projectedDecals = nullptr;`.
    - Insert `projected_decals` into `Renderer::drawFrame()` strictly after `DeferredResolve` (Deferred) or opaque-only `draw` (Forward) and strictly before `TAA`, `DoF`, `DeferredBlend` / `decal_blended_composite`, `Bloom`, and `output_transform`.
    - Wire `SceneRenderPipeline` helper/accessor for `inverseRelativeProjection` and exact-load HDR copy pipeline reuse (`temporal_antialiasing/composite` `SpecId 0 = 1`), preserving zero-cost bypass when `projectedDecals == nullptr`.
    - Verify `tests/renderer/module_boundary_tests.cpp` and `tests/renderer/scene_render_pipeline_tests.cpp`.
 
-3. **M3 — Headless Vulkan GPU Verification of Decal Rendering ([Spec 0271 R1–R3](../specs/0271-projected-ground-decals.md#testing--verification-plan)):**
+3. **M3 — Headless Vulkan GPU Verification of Decal Rendering ([Spec 0274 R1–R3](../specs/0274-projected-ground-decals.md#testing--verification-plan)):**
    - Add `tests/vulkan_backend/projected_decal_gpu_tests.cpp` testing Forward & Deferred sloped ground projection, sky exclusion, `normalFadeMin` vertical-wall rejection, camera-inside-OBB (`CullMode::Front`), transparent water compositing *over* decals, `Additive` instanced batching, RGBA8 sRGB textured quad projection, and zero-decal bit-identical output under Fatal-VVL (`VVL_HITS=0`).
 
-4. **M4 — Runtime `DecalHost`, Live View & Capture Integration ([Spec 0271 R4](../specs/0271-projected-ground-decals.md#functional), [ADR 0308 D3](../adr/0308-projected-ground-decals-rendergraph-pass-and-capi-v1-13.md#decision)):**
+4. **M4 — Runtime `DecalHost`, Live View & Capture Integration ([Spec 0274 R4](../specs/0274-projected-ground-decals.md#functional), [ADR 0311 D3](../adr/0311-projected-ground-decals-rendergraph-pass-and-capi-v1-13.md#decision)):**
    - Implement `DecalHost` (`src/runtime/include/atlantis/runtime/decal_host.h`, `src/runtime/src/decal_host.cpp`) with generational RGBA8 sRGB texture registry, atomic command validation, pure-CPU OBB matrix/inverse + frustum culling + `(sortOrder, blendMode, textureHandle)` batch coalescing, and lazy GPU resource creation (including Forward sampleable-depth upgrade only on first non-empty decal frame).
    - Integrate `DecalHost` into `RuntimeApplication` (`runFrame()`, resize/shutdown cleanup) and `frame_capture.cpp` (`CaptureFramePng` parity).
    - Add pure-CPU `tests/runtime/decal_host_tests.cpp`.
 
-5. **M5 — Additive C ABI v1.13 & Managed `Atlantis.Engine` `IDecalView` ([Spec 0271 R5, R6](../specs/0271-projected-ground-decals.md#functional), [ADR 0308 D4–D5](../adr/0308-projected-ground-decals-rendergraph-pass-and-capi-v1-13.md#decision)):**
+5. **M5 — Additive C ABI v1.13 & Managed `Atlantis.Engine` `IDecalView` ([Spec 0274 R5, R6](../specs/0274-projected-ground-decals.md#functional), [ADR 0311 D4–D5](../adr/0311-projected-ground-decals-rendergraph-pass-and-capi-v1-13.md#decision)):**
    - Bump `ATLANTIS_CAPI_VERSION_MINOR` (`12u → 13u`) and add C11 decal structs + 3 exports (`atlantis_rt_decal_upload_texture_rgba8`, `atlantis_rt_decal_release_texture`, `atlantis_rt_set_projected_decals`) in `atlantis_runtime_capi.h` / `runtime_capi.cpp`.
    - Add `src/csharp/Atlantis.Engine/DecalTypes.cs`, update `Interfaces.cs` (`IGameContext.Decals`), `Native/NativeTypes.cs`, `Native/NativeMethods.cs`, `Native/NativeRuntimeBridge.cs`, and `GameHost.cs` (`LiveDecalView`, `0 B` steady-state managed allocation).
    - Extend `tests/runtime/capi/capi_header_c11_test.c`, `tests/runtime/capi/runtime_capi_tests.cpp`, and `tests/csharp/Atlantis.Engine.Tests/Program.cs`.
 
-6. **M6 — Full Verification Gate, SDK Restage & Downstream `Tidefront V0.4` Check ([Spec 0271 Testing Plan](../specs/0271-projected-ground-decals.md#testing--verification-plan)):**
+6. **M6 — Full Verification Gate, SDK Restage & Downstream `Tidefront V0.4` Check ([Spec 0274 Testing Plan](../specs/0274-projected-ground-decals.md#testing--verification-plan)):**
    - Run full Debug/Release unit & Vulkan GPU test suites, `tests/image_regression/` goldens (zero regeneration), Release Bistro `--gate --applies` / `--gate --json`, and `dotnet test` for `Atlantis.Engine.Tests`.
    - Verify Android CMake/build compatibility (no Windows-only leaks in shared decal code).
    - Restage `atlantis-sdk-win-x64` and validate terrain-conforming tactical decals (5 Control Zone rings, selection/order rings, submerged-at-high-tide South Ford strip, blast craters) in `D:\Tidefront` (outside `D:\Atlantis` repo) with `VVL_HITS=0` and `GC=(0,0,0)`.
@@ -89,9 +89,9 @@ Implement hardware-instanced, depth-projected ground decals across RHI/Vulkan (`
   - `tests/runtime/capi/runtime_capi_tests.cpp`
   - `tests/csharp/Atlantis.Engine.Tests/Program.cs`
 - **Docs (approval & registry updates on merge):**
-  - `docs/specs/0271-projected-ground-decals.md`
-  - `docs/plans/0271-projected-ground-decals.md`
-  - `docs/adr/0308-projected-ground-decals-rendergraph-pass-and-capi-v1-13.md`
+  - `docs/specs/0274-projected-ground-decals.md`
+  - `docs/plans/0274-projected-ground-decals.md`
+  - `docs/adr/0311-projected-ground-decals-rendergraph-pass-and-capi-v1-13.md`
   - `docs/specs/README.md`
 
 ## Sequencing & Dependencies

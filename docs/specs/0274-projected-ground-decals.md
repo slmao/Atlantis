@@ -1,11 +1,11 @@
-# Spec 0271 — Projected Ground Decals (RenderGraph Decal Pass, C ABI v1.13, and `IDecalView`)
+# Spec 0274 — Projected Ground Decals (RenderGraph Decal Pass, C ABI v1.13, and `IDecalView`)
 
 - **Status:** Approved
 - **Author:** Antigravity
 - **Created:** 2026-12-22
-- **Related Plan(s):** [Plan 0271](../plans/0271-projected-ground-decals.md)
-- **Approval:** slmao, 2026-12-22, joint Spec 0271 + Plan 0271 + ADR 0308 approval authorizing implementation through verification and PR
-- **Related ADR(s):** [ADR 0308](../adr/0308-projected-ground-decals-rendergraph-pass-and-capi-v1-13.md) (Accepted)
+- **Related Plan(s):** [Plan 0274](../plans/0274-projected-ground-decals.md)
+- **Approval:** slmao, 2026-12-22, joint Spec 0274 + Plan 0274 + ADR 0311 approval authorizing implementation through verification and PR (originally drafted as Spec 0271 / Plan 0271 / ADR 0308; renumbered to 0274 / 0274 / 0311 on merge with `main`)
+- **Related ADR(s):** [ADR 0311](../adr/0311-projected-ground-decals-rendergraph-pass-and-capi-v1-13.md) (Accepted)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 State each requirement once; link ADR rationale and map verification to the
@@ -118,7 +118,7 @@ Atlantis already has every underlying primitive needed for clean, zero-extension
 
 Yes — this spec extends the backend-agnostic RHI rasterizer enum (`rhi::CullMode::Front`), adds a new linear-HDR RenderGraph pass inside `Renderer::drawFrame()` across both Forward and Deferred paths, adds a Runtime-owned immediate-mode decal host (`DecalHost`) with a generational RGBA8 texture registry, bumps the public C ABI minor version (`1.12.0 → 1.13.0`), and adds a non-breaking default property (`IGameContext.Decals`) in `Atlantis.Engine`.
 
-- **ADR:** [ADR 0308 — Projected Ground Decals RenderGraph Pass and Additive C ABI v1.13](../adr/0308-projected-ground-decals-rendergraph-pass-and-capi-v1-13.md) (`Accepted`; extends [ADR-0022](../adr/0022-minimal-renderer-public-api-and-resource-ownership.md), [ADR 0237](../adr/0237-renderer-scene-pipeline-and-view-orchestration-boundary.md), [ADR 0246](../adr/0246-runtime-capi-and-managed-engine-host-boundary.md), [ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md), and [ADR 0298](../adr/0298-additive-alpha-mode-and-transparent-hardware-instancing.md)).
+- **ADR:** [ADR 0311 — Projected Ground Decals RenderGraph Pass and Additive C ABI v1.13](../adr/0311-projected-ground-decals-rendergraph-pass-and-capi-v1-13.md) (`Accepted`; extends [ADR-0022](../adr/0022-minimal-renderer-public-api-and-resource-ownership.md), [ADR 0237](../adr/0237-renderer-scene-pipeline-and-view-orchestration-boundary.md), [ADR 0246](../adr/0246-runtime-capi-and-managed-engine-host-boundary.md), [ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md), and [ADR 0298](../adr/0298-additive-alpha-mode-and-transparent-hardware-instancing.md)).
 
 ## Alternatives Considered
 

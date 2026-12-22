@@ -1160,7 +1160,7 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
   REQUIRE(atlantis_rt_ui_submit_batches(rt, nullptr) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_ui_release_texture(rt, uiTex) == ATLANTIS_RESULT_OK);
 
-  // Spec 0271 R5: C ABI v1.13 projected ground decals texture upload/release, validation, live render & PNG capture.
+  // Spec 0274 R5: C ABI v1.13 projected ground decals texture upload/release, validation, live render & PNG capture.
   uint32_t decalTex = 0u;
   CHECK(atlantis_rt_decal_upload_texture_rgba8(rt, 0u, 4u, texPixels, sizeof(texPixels), ATLANTIS_UI_FILTER_LINEAR,
                                                &decalTex) == ATLANTIS_RESULT_INVALID_ARGUMENT);

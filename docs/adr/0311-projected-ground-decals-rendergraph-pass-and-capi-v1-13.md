@@ -1,10 +1,10 @@
-# ADR 0308: Projected Ground Decals RenderGraph Pass and Additive C ABI v1.13
+# ADR 0311: Projected Ground Decals RenderGraph Pass and Additive C ABI v1.13
 
 - **Status:** Accepted
 - **Date:** 2026-12-22
 - **Deciders:** slmao
-- **Acceptance:** Accepted by slmao (2026-12-22) under joint Spec 0271 + Plan 0271 + ADR 0308 review
-- **Related Spec:** [Spec 0271](../specs/0271-projected-ground-decals.md)
+- **Acceptance:** Accepted by slmao (2026-12-22) under joint Spec 0274 + Plan 0274 + ADR 0311 review (originally drafted as Spec 0271 / Plan 0271 / ADR 0308; renumbered to 0274 / 0274 / 0311 on merge with `main`)
+- **Related Spec:** [Spec 0274](../specs/0274-projected-ground-decals.md)
 - **Extends:** [ADR-0022](0022-minimal-renderer-public-api-and-resource-ownership.md), [ADR 0237](0237-renderer-scene-pipeline-and-view-orchestration-boundary.md), [ADR 0246](0246-runtime-capi-and-managed-engine-host-boundary.md), [ADR 0279](0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md), [ADR 0298](0298-additive-alpha-mode-and-transparent-hardware-instancing.md)
 
 Record one decision and its rationale. Follow the

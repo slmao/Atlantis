@@ -445,6 +445,10 @@ public sealed class HeadlessWorldView : IWorldView, IEntityLifecycleBackend
     public bool IsActive(EntityGuid entity) =>
         _entities.TryGetValue(entity, out EntityState st) && st.Active;
 
+    // Zero-probe lookup for HeadlessAnimationView so seeded inactive entities pause identically to native AnimationHost.
+    internal bool IsExplicitlyInactive(EntityGuid entity) =>
+        _entities.TryGetValue(entity, out EntityState st) && !st.Active;
+
     public bool IsActive(EntityRef entity) =>
         entity.IsValid && _entities.TryGetValue(entity.Guid, out EntityState st) && st.Generation == entity.Generation && st.Active;
 

@@ -16,7 +16,7 @@
 
 namespace atlantis::renderer {
 
-// Spec 0271 / ADR 0308: closed analytical SDF shape vocabulary for projected decals.
+// Spec 0274 / ADR 0311: closed analytical SDF shape vocabulary for projected decals.
 enum class DecalShape : std::uint8_t {
   Quad = 0,
   Ring = 1,
@@ -25,7 +25,7 @@ enum class DecalShape : std::uint8_t {
   DashedStrip = 4,
 };
 
-// Spec 0271 / ADR 0308: closed HDR blend mode vocabulary for projected decals.
+// Spec 0274 / ADR 0311: closed HDR blend mode vocabulary for projected decals.
 enum class DecalBlendMode : std::uint8_t {
   AlphaBlend = 0,
   Additive = 1,
@@ -71,7 +71,7 @@ struct ProjectedDecalBatch {
   rhi::Pipeline* pipeline = nullptr;             // nullptr selects alphaPipeline / additivePipeline
 };
 
-// Borrowed per-frame view into prepared projected decal GPU resources (Spec 0271 R3 / ADR 0308 D2).
+// Borrowed per-frame view into prepared projected decal GPU resources (Spec 0274 R3 / ADR 0311 D2).
 // Renderer borrows these only during RenderGraph recording on the frame thread.
 struct ProjectedDecalsInput {
   rhi::HdrColorTarget& hdrTarget;

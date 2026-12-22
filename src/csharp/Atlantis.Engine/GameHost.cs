@@ -565,7 +565,16 @@ public static class GameHost
             input.Update(in snap);
             events.AdvanceTick();
             context.SyncTraceClock();
-            module.OnFixedTick(context, loop.FixedDeltaTime);
+            var scopedAnim = context.Animations as IAnimationTickScopedView;
+            scopedAnim?.BeginFixedTick(loop.TickCount);
+            try
+            {
+                module.OnFixedTick(context, loop.FixedDeltaTime);
+            }
+            finally
+            {
+                scopedAnim?.EndFixedTick();
+            }
             loop.RecordCompletedTick();
             bridge.ApplyWorldCommands();
             if (!scenes.HasPendingTransition) commands.Flush(world, components);
@@ -603,7 +612,16 @@ public static class GameHost
             input.Update(in snap);
             events.AdvanceTick();
             context.SyncTraceClock();
-            module.OnFixedTick(context, loop.FixedDeltaTime);
+            var scopedAnim = context.Animations as IAnimationTickScopedView;
+            scopedAnim?.BeginFixedTick(loop.TickCount);
+            try
+            {
+                module.OnFixedTick(context, loop.FixedDeltaTime);
+            }
+            finally
+            {
+                scopedAnim?.EndFixedTick();
+            }
             loop.RecordCompletedTick();
             bridge.ApplyWorldCommands();
             if (!scenes.HasPendingTransition) commands.Flush(world, components);
@@ -821,10 +839,17 @@ public static class GameHost
             _bridge.TryDestroyEntity(entity, expectedGeneration);
     }
 
-    private sealed class LiveAnimationView : IAnimationView
+    private sealed class LiveAnimationView : IAnimationView, IAnimationTickScopedView
     {
         private readonly NativeRuntimeBridge _bridge;
+        private bool _inFixedTick;
+        private ulong _currentTick;
+        private bool _steppedInCurrentTick;
+        private int _duplicateStepCount;
+
         public LiveAnimationView(NativeRuntimeBridge bridge) => _bridge = bridge;
+        void IAnimationTickScopedView.BeginFixedTick(ulong tick) { _inFixedTick = true; _currentTick = tick; _steppedInCurrentTick = false; }
+        void IAnimationTickScopedView.EndFixedTick() => _inFixedTick = false;
         public uint GetClipCount(EntityGuid entity) => _bridge.GetAnimationClipCount(entity);
         public AnimationClipInfo GetClipInfo(EntityGuid entity, uint clipIndex) => _bridge.GetAnimationClipInfo(entity, clipIndex);
         public void Play(EntityGuid entity, string clipName, bool loop = true, float speed = 1.0f, float blendDurationSeconds = 0.0f) =>
@@ -832,7 +857,21 @@ public static class GameHost
         public void PlayBatch(ReadOnlySpan<AnimationPlayCommand> commands) =>
             _bridge.PlayAnimationBatch(commands);
         public void Stop(EntityGuid entity) => _bridge.StopAnimation(entity);
-        public void Step(float deltaSeconds) => _bridge.StepAnimations(deltaSeconds);
+        public void Step(float deltaSeconds)
+        {
+            if (_inFixedTick)
+            {
+                if (_steppedInCurrentTick)
+                {
+                    _duplicateStepCount++;
+                    NativeRuntimeBridge.Log(NativeLogLevel.Warn,
+                        $"[Atlantis.Animation] Duplicate IAnimationView.Step({deltaSeconds}) suppressed on tick {_currentTick} (count={_duplicateStepCount}).");
+                    return;
+                }
+                _steppedInCurrentTick = true;
+            }
+            _bridge.StepAnimations(deltaSeconds);
+        }
         public AnimationState GetState(EntityGuid entity) => _bridge.GetAnimationState(entity);
     }
 
@@ -1130,7 +1169,7 @@ public static class GameHost
             _count = 0;
         }
 
-        public unsafe void Draw(in ProjectedDecal decal)
+        public void Draw(in ProjectedDecal decal)
         {
             if (_count >= MaxSupportedDecals)
                 throw new InvalidOperationException($"Projected decal count exceeded limit ({MaxSupportedDecals}).");
@@ -1139,34 +1178,7 @@ public static class GameHost
                 int nextLen = Math.Min(MaxSupportedDecals, _buffer.Length * 2);
                 Array.Resize(ref _buffer, nextLen);
             }
-            _buffer[_count++] = new NativeProjectedDecal
-            {
-                StructSize = (uint)sizeof(NativeProjectedDecal),
-                PosX = decal.Position.X,
-                PosY = decal.Position.Y,
-                PosZ = decal.Position.Z,
-                EulerX = decal.EulerRadians.X,
-                EulerY = decal.EulerRadians.Y,
-                EulerZ = decal.EulerRadians.Z,
-                HalfExtentX = decal.HalfExtents.X,
-                HalfExtentY = decal.HalfExtents.Y,
-                HalfExtentZ = decal.HalfExtents.Z,
-                ColorR = decal.Color.R,
-                ColorG = decal.Color.G,
-                ColorB = decal.Color.B,
-                ColorA = decal.Color.A,
-                ShapeParam0 = decal.ShapeParams.X,
-                ShapeParam1 = decal.ShapeParams.Y,
-                ShapeParam2 = decal.ShapeParams.Z,
-                NormalFadeMin = decal.NormalFadeMin,
-                VerticalFade = decal.VerticalFade,
-                UvScaleX = decal.UvScaleX,
-                UvScaleY = decal.UvScaleY,
-                Shape = (uint)decal.Shape,
-                BlendMode = (uint)decal.BlendMode,
-                TextureHandle = decal.Texture.Value,
-                SortOrder = decal.SortOrder,
-            };
+            _buffer[_count++] = NativeProjectedDecal.From(in decal);
             _dirty = true;
         }
 

@@ -1,4 +1,4 @@
-// Spec 0271 / ADR 0308: headless real-GPU verification of hardware-instanced depth-projected
+// Spec 0274 / ADR 0311: headless real-GPU verification of hardware-instanced depth-projected
 // ground decals under Fatal Vulkan Validation Layers (Forward & Deferred parity, all 5 SDF
 // shapes + RGBA8 sRGB textured quad, sky exclusion, normalFadeMin vertical wall rejection,
 // CullMode::Front camera-inside-OBB, transparent water compositing over decals, Additive
@@ -722,7 +722,7 @@ struct DecalGpuFixture {
 
 }  // namespace
 
-TEST_CASE("Spec 0271: Projected decals conform to sloped terrain, exclude sky, and render all 5 shapes on Forward and Deferred",
+TEST_CASE("Spec 0274: Projected decals conform to sloped terrain, exclude sky, and render all 5 shapes on Forward and Deferred",
           "[vulkan_backend][gpu][projected_decal]") {
   DecalGpuFixture fx;
   fx.init("Atlantis Projected Decal Shapes GPU Test");
@@ -831,7 +831,7 @@ TEST_CASE("Spec 0271: Projected decals conform to sloped terrain, exclude sky, a
   fx.shutdown();
 }
 
-TEST_CASE("Spec 0271: normalFadeMin rejects vertical wall while projecting cleanly onto adjacent horizontal floor",
+TEST_CASE("Spec 0274: normalFadeMin rejects vertical wall while projecting cleanly onto adjacent horizontal floor",
           "[vulkan_backend][gpu][projected_decal]") {
   DecalGpuFixture fx;
   fx.init("Atlantis Projected Decal Slope Fade GPU Test");
@@ -876,7 +876,7 @@ TEST_CASE("Spec 0271: normalFadeMin rejects vertical wall while projecting clean
   fx.shutdown();
 }
 
-TEST_CASE("Spec 0271: CullMode::Front renders decal cleanly when camera is strictly inside decal OBB",
+TEST_CASE("Spec 0274: CullMode::Front renders decal cleanly when camera is strictly inside decal OBB",
           "[vulkan_backend][gpu][projected_decal]") {
   DecalGpuFixture fx;
   fx.init("Atlantis Projected Decal Inside OBB GPU Test");
@@ -910,7 +910,7 @@ TEST_CASE("Spec 0271: CullMode::Front renders decal cleanly when camera is stric
   fx.shutdown();
 }
 
-TEST_CASE("Spec 0271: Transparent water composites over projected ground decals on both Forward and Deferred paths",
+TEST_CASE("Spec 0274: Transparent water composites over projected ground decals on both Forward and Deferred paths",
           "[vulkan_backend][gpu][projected_decal]") {
   DecalGpuFixture fx;
   fx.init("Atlantis Projected Decal Water Composite GPU Test");
@@ -962,7 +962,7 @@ TEST_CASE("Spec 0271: Transparent water composites over projected ground decals 
   fx.shutdown();
 }
 
-TEST_CASE("Spec 0271: Additive decals batch into 1 instanced draw and sum HDR radiance cleanly",
+TEST_CASE("Spec 0274: Additive decals batch into 1 instanced draw and sum HDR radiance cleanly",
           "[vulkan_backend][gpu][projected_decal]") {
   DecalGpuFixture fx;
   fx.init("Atlantis Projected Decal Additive Instancing GPU Test");

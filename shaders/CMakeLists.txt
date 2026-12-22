@@ -503,7 +503,7 @@ atlantis_declare_base_shader(
   GROUPS core runtime android
 )
 
-# Spec 0271 / ADR 0308 D1: depth-projected ground decals (OBB back-face instanced pass).
+# Spec 0274 / ADR 0311 D1: depth-projected ground decals (OBB back-face instanced pass).
 atlantis_declare_base_shader(
   ID projected_decal NAME projected_decal SUBDIR projected_decal
   SOURCE "${_atlantis_shader_src_root}/projected_decal/projected_decal.slang"

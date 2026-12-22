@@ -341,7 +341,7 @@ internal struct NativeRenderStats
     public float GpuFrameMs;
 }
 
-// 100-byte sequential layout matching AtlantisProjectedDecal in atlantis_runtime_capi.h (Spec 0271 R5).
+// 100-byte sequential layout matching AtlantisProjectedDecal in atlantis_runtime_capi.h (Spec 0274 R5).
 [StructLayout(LayoutKind.Sequential)]
 internal struct NativeProjectedDecal
 {
@@ -358,4 +358,33 @@ internal struct NativeProjectedDecal
     public uint BlendMode;
     public uint TextureHandle;
     public int SortOrder;
+
+    internal static unsafe NativeProjectedDecal From(in ProjectedDecal decal) => new()
+    {
+        StructSize = (uint)sizeof(NativeProjectedDecal),
+        PosX = decal.Position.X,
+        PosY = decal.Position.Y,
+        PosZ = decal.Position.Z,
+        EulerX = decal.EulerRadians.X,
+        EulerY = decal.EulerRadians.Y,
+        EulerZ = decal.EulerRadians.Z,
+        HalfExtentX = decal.HalfExtents.X,
+        HalfExtentY = decal.HalfExtents.Y,
+        HalfExtentZ = decal.HalfExtents.Z,
+        ColorR = decal.Color.R,
+        ColorG = decal.Color.G,
+        ColorB = decal.Color.B,
+        ColorA = decal.Color.A,
+        ShapeParam0 = decal.ShapeParams.X,
+        ShapeParam1 = decal.ShapeParams.Y,
+        ShapeParam2 = decal.ShapeParams.Z,
+        NormalFadeMin = decal.NormalFadeMin,
+        VerticalFade = decal.VerticalFade,
+        UvScaleX = decal.UvScaleX,
+        UvScaleY = decal.UvScaleY,
+        Shape = (uint)decal.Shape,
+        BlendMode = (uint)decal.BlendMode,
+        TextureHandle = decal.Texture.Value,
+        SortOrder = decal.SortOrder,
+    };
 }

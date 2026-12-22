@@ -316,7 +316,7 @@ struct FrameRenderParams {
   const InstancingInput* instancing = nullptr;
   // Spec 0251 / ADR 0291: optional GPU skeletal skinning stream, joint palette SSBO, and skinned pipelines.
   const SkinningInput* skinning = nullptr;
-  // Spec 0271 / ADR 0308: optional linear-HDR depth-projected ground decals (post-opaque, pre-transparent).
+  // Spec 0274 / ADR 0311: optional linear-HDR depth-projected ground decals (post-opaque, pre-transparent).
   const ProjectedDecalsInput* projectedDecals = nullptr;
 };
 

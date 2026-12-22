@@ -352,8 +352,10 @@ public static class UiDocumentValidator
             if (node.Props.TryGetValue("itemTemplate", out UiPropValue? tpl) && tpl.Kind == UiPropKind.String && !string.IsNullOrWhiteSpace(tpl.AsString()))
             {
                 string t = tpl.AsString().Trim();
-                bool ok = widgets.TryGetWidget(t, out _) || widgets.TryGetComponent(t, out _) ||
-                          (projectCatalog is not null && projectCatalog.Components.TryGet(t, out _));
+                bool ok = t.Contains('@')
+                    ? (projectCatalog is not null ? projectCatalog.Components.TryGet(t, out _) : widgets.TryGetComponent(t, out _))
+                    : (widgets.TryGetWidget(t, out _) || widgets.TryGetComponent(t, out _) ||
+                       (projectCatalog is not null && projectCatalog.Components.TryGet(t, out _)));
                 if (!ok)
                     diags.Add(UiDiagnostic.Error(UiErrorCode.MissingComponent, $"{node.Type} '{node.Id}' references unknown itemTemplate '{t}'.", nodeId: node.Id, property: "itemTemplate"));
             }

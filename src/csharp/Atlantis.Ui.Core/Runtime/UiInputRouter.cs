@@ -23,6 +23,12 @@ public enum UiInputDeviceKind : byte
     Gamepad = 2,
 }
 
+public enum UiInputSourceKind : byte
+{
+    NativeHost = 0,
+    SimulatedReplay = 1,
+}
+
 public readonly record struct UiInputDeviceChangedEvent(
     UiInputDeviceKind PreviousDevice,
     UiInputDeviceKind ActiveDevice,
@@ -87,7 +93,8 @@ public readonly record struct UiInputSnapshot(
     string? ImeCommit = null,
     bool RightDown = false,
     float DeltaTimeSeconds = 0f,
-    UiGamepadState Gamepad = default);
+    UiGamepadState Gamepad = default,
+    UiInputSourceKind SourceKind = UiInputSourceKind.SimulatedReplay);
 
 public readonly record struct UiInputResult(
     bool ConsumedPointer,
@@ -165,6 +172,7 @@ public sealed class UiInputRouter
     private int _prevStickDirX;
     private int _prevStickDirY;
     private UiInputDeviceKind _activeDevice = UiInputDeviceKind.MouseKeyboard;
+    private UiInputSourceKind _lastInputSourceKind = UiInputSourceKind.SimulatedReplay;
     private string _lastDeviceName = "MouseKeyboard";
 
     // Unified M8.6 zero-alloc drag-and-drop runtime state shared across Mouse, Touch, and Gamepad (Spec 0264 R1).
@@ -184,6 +192,7 @@ public sealed class UiInputRouter
     public IReadOnlyList<string> ActiveOverlayStack => _activeOverlayIdsView;
     public string? ActiveFocusScopeRootId => _overlayStack.Count > 0 ? _overlayStack[^1].NodeId : null;
     public UiInputDeviceKind ActiveInputDevice => _activeDevice;
+    public UiInputSourceKind LastInputSourceKind => _lastInputSourceKind;
     public string LastInputDeviceName => _lastDeviceName;
     public UiDragState DragState => _dragState;
     public IReadOnlyList<string> DraggedItemKeys => _dragSelectedKeys;
@@ -492,6 +501,72 @@ public sealed class UiInputRouter
         }
     }
 
+    internal readonly record struct OverlayStackSnapshotEntry(
+        string NodeId,
+        string? PreviousFocusId,
+        string? PreviousVirtualContainerId,
+        string? PreviousItemKey,
+        bool ExplicitPushModal);
+
+    internal List<OverlayStackSnapshotEntry>? SnapshotOverlayStack()
+    {
+        if (_overlayStack.Count == 0) return null;
+        var copy = new List<OverlayStackSnapshotEntry>(_overlayStack.Count);
+        for (int i = 0; i < _overlayStack.Count; ++i)
+        {
+            OverlayScopeEntry e = _overlayStack[i];
+            copy.Add(new OverlayStackSnapshotEntry(e.NodeId, e.PreviousFocusId, e.PreviousVirtualContainerId, e.PreviousItemKey, e.ExplicitPushModal));
+        }
+        return copy;
+    }
+
+    internal void RestoreOverlayStack(
+        UiRuntimeNode root,
+        IReadOnlyList<OverlayStackSnapshotEntry>? snapshot,
+        IReadOnlyDictionary<string, string>? cancelActionsById,
+        UiActionQueue? actions,
+        ulong frameIndex,
+        ref bool visualChanged)
+    {
+        _overlayStack.Clear();
+        bool droppedAny = false;
+        if (snapshot is not null)
+        {
+            for (int i = 0; i < snapshot.Count; ++i)
+            {
+                OverlayStackSnapshotEntry s = snapshot[i];
+                UiRuntimeNode? node = FindNode(root, s.NodeId);
+                if (node is not null && (s.ExplicitPushModal || node.GetEffectiveOpen()))
+                {
+                    _overlayStack.Add(new OverlayScopeEntry
+                    {
+                        NodeId = s.NodeId,
+                        PreviousFocusId = s.PreviousFocusId,
+                        PreviousVirtualContainerId = s.PreviousVirtualContainerId,
+                        PreviousItemKey = s.PreviousItemKey,
+                        ExplicitPushModal = s.ExplicitPushModal,
+                    });
+                }
+                else
+                {
+                    droppedAny = true;
+                    if (actions is not null && cancelActionsById is not null &&
+                        cancelActionsById.TryGetValue(s.NodeId, out string? cancelAction) &&
+                        !string.IsNullOrEmpty(cancelAction))
+                    {
+                        actions.Enqueue(cancelAction, s.NodeId, frameIndex);
+                    }
+                }
+            }
+        }
+        SyncOverlayIdsView();
+        if (droppedAny)
+        {
+            PurgeCapturesForOverlayTransition();
+            visualChanged = true;
+        }
+    }
+
     public void CancelAllCaptures()
     {
         PurgeCapturesForOverlayTransition();
@@ -593,8 +668,9 @@ public sealed class UiInputRouter
     }
 
     // Moves focus to the next visible focusable node (preferring matching ItemKey) when focused node hides/disables.
-    public bool EnsureValidFocus(UiRuntimeNode root)
+    public bool EnsureValidFocus(UiRuntimeNode root, bool acquireIfNull = true)
     {
+        if (!acquireIfNull && _focused is null) return false;
         UiRuntimeNode scope = ResolveActiveFocusScopeRoot(root);
         _focusOrder.Clear();
         CollectFocusOrder(scope, isScopeRoot: true, _focusOrder);
@@ -633,7 +709,7 @@ public sealed class UiInputRouter
             if (n.IsTooltipSubtree) continue;
             if (n.IsInteractable && n.ClipRect.Contains(screenX, screenY) && n.ScreenRect.Contains(screenX, screenY))
                 return n;
-            if (IsOpaqueBlocker(n) && n.ScreenRect.Contains(screenX, screenY))
+            if ((IsOpaqueBlocker(n) || IsOpaqueSurfaceBlocker(n)) && n.ClipRect.Contains(screenX, screenY) && n.ScreenRect.Contains(screenX, screenY))
                 return null;
         }
         return null;
@@ -651,6 +727,7 @@ public sealed class UiInputRouter
     {
         visualChanged = false;
         _emittedActionsThisFrame.Clear();
+        _lastInputSourceKind = input.SourceKind;
 
         if (!input.WindowFocused)
         {
@@ -723,7 +800,6 @@ public sealed class UiInputRouter
             string gpName = !string.IsNullOrWhiteSpace(input.Gamepad.DeviceName) ? input.Gamepad.DeviceName! : "Gamepad";
             SwitchInputDevice(UiInputDeviceKind.Gamepad, gpName, frameIndex, onDeviceChanged, ref visualChanged);
             if (_hovered is not null) { _hovered.IsHovered = false; _hovered = null; visualChanged = true; }
-            if (_focused is null && _focusOrder.Count > 0) { SetFocus(_focusOrder[0]); visualChanged = true; }
         }
         else if (anyMouseInput || anyKeyboardInput)
         {
@@ -929,7 +1005,7 @@ public sealed class UiInputRouter
                 BringContainingWindowToFront(hit);
                 _pressed = hit;
                 _pressedItemKey = hit.RuntimeItemKey ?? hit.Source.ItemKey;
-                _pressedItemText = hit.GetEffectiveText();
+                _pressedItemText = GetDragSnapshotText(hit);
                 _pressedVirtualIndex = hit.BoundVirtualIndex;
                 _pressedStartX = input.PointerX;
                 _pressedStartY = input.PointerY;
@@ -1097,7 +1173,7 @@ public sealed class UiInputRouter
                 {
                     float fx = _focused.ScreenRect.X + _focused.ScreenRect.Width * 0.5f;
                     float fy = _focused.ScreenRect.Y + _focused.ScreenRect.Height * 0.5f;
-                    BeginDrag(root, _focused, _focused.GetEffectiveText(), _activeDevice, -1, fx, fy, actions, frameIndex, ref visualChanged);
+                    BeginDrag(root, _focused, GetDragSnapshotText(_focused), _activeDevice, -1, fx, fy, actions, frameIndex, ref visualChanged);
                     UpdateGamepadDragHover(_focused, ref visualChanged);
                 }
                 consumedKeyboard = true;
@@ -1161,11 +1237,13 @@ public sealed class UiInputRouter
             }
             if (n.IsInteractable && n.ClipRect.Contains(screenX, screenY) && n.ScreenRect.Contains(screenX, screenY))
                 return n;
-            if (IsOpaqueBlocker(n) && n.ScreenRect.Contains(screenX, screenY))
+            if (IsOpaqueBlocker(n) && n.ClipRect.Contains(screenX, screenY) && n.ScreenRect.Contains(screenX, screenY))
             {
                 blockedByOverlayBody = true;
                 return null;
             }
+            if (IsOpaqueSurfaceBlocker(n) && n.ClipRect.Contains(screenX, screenY) && n.ScreenRect.Contains(screenX, screenY))
+                return null;
         }
         return null;
     }
@@ -1181,7 +1259,7 @@ public sealed class UiInputRouter
             if (!n.ClipRect.Contains(screenX, screenY) || !n.ScreenRect.Contains(screenX, screenY)) continue;
             if (HasDropAcceptTypes(n)) return n;
             if (n.IsInteractable) return n;
-            if (IsOpaqueBlocker(n)) return null;
+            if (IsOpaqueBlocker(n) || IsOpaqueSurfaceBlocker(n)) return null;
         }
         return null;
     }
@@ -1373,7 +1451,7 @@ public sealed class UiInputRouter
         ref bool visualChanged)
     {
         target.IsPressed = false;
-        BeginDrag(root, target, target.GetEffectiveText(), UiInputDeviceKind.Touch, touchId, screenX, screenY, actions, frameIndex, ref visualChanged);
+        BeginDrag(root, target, GetDragSnapshotText(target), UiInputDeviceKind.Touch, touchId, screenX, screenY, actions, frameIndex, ref visualChanged);
         UpdateDragPosition(root, transform, screenX, screenY, ref visualChanged);
     }
 
@@ -1425,7 +1503,7 @@ public sealed class UiInputRouter
 
         // Propagate single/multi selection by business ItemKey for virtual or static List/Grid items (Spec 0255 R2, Spec 0264 R2).
         string? itemKey = target.RuntimeItemKey ?? target.Source.ItemKey;
-        if (target.Parent is { Source.Type: "List" or "Grid" } listParent && !string.IsNullOrEmpty(itemKey))
+        if (FindContainingListOrGrid(target) is { } listParent && !string.IsNullOrEmpty(itemKey))
         {
             if (listParent.OnVirtualSelectionGesture is { } virtSel)
                 virtSel(itemKey, toggleMulti, rangeSelect);
@@ -1738,13 +1816,14 @@ public sealed class UiInputRouter
             return true;
         }
 
-        if (_focused.Parent is { OnVirtualNavigateDelta: { } navDelta } && navDelta(dirX, dirY))
+        UiRuntimeNode? containingList = FindContainingListOrGrid(_focused);
+        if (containingList is { OnVirtualNavigateDelta: { } navDelta } && navDelta(dirX, dirY))
             return true;
 
         string navProp = dirY < 0 ? "navUp" : (dirY > 0 ? "navDown" : (dirX < 0 ? "navLeft" : "navRight"));
         string explicitId = UiLayoutEngine.GetString(_focused, navProp, string.Empty);
-        if (string.IsNullOrEmpty(explicitId) && _focused.Parent is { Source.Type: "List" or "Grid" } listHost)
-            explicitId = UiLayoutEngine.GetString(listHost, navProp, string.Empty);
+        if (string.IsNullOrEmpty(explicitId) && containingList is not null)
+            explicitId = UiLayoutEngine.GetString(containingList, navProp, string.Empty);
 
         if (!string.IsNullOrEmpty(explicitId))
         {
@@ -1827,18 +1906,35 @@ public sealed class UiInputRouter
         return null;
     }
 
+    private static UiRuntimeNode? FindContainingListOrGrid(UiRuntimeNode? node)
+    {
+        if (node is null) return null;
+        if (node.Parent is { Source.Type: "List" or "Grid" } direct) return direct;
+        UiRuntimeNode? cur = node.Parent?.Parent;
+        while (cur is not null)
+        {
+            if (cur.IsVirtualManaged && cur.Source.Type is "List" or "Grid") return cur;
+            if (cur.IsOverlayRoot) return null;
+            cur = cur.Parent;
+        }
+        return null;
+    }
+
+    private static string GetDragSnapshotText(UiRuntimeNode node) =>
+        node.VirtualItemLabelSnapshot ?? node.GetEffectiveText();
+
     private static bool IsNodeOrContainerDraggable(UiRuntimeNode node)
     {
         if (node.IsDisabled || !node.IsVisible) return false;
         if (UiLayoutEngine.GetBool(node, "draggable", false)) return true;
-        return node.Parent is { Source.Type: "List" or "Grid", IsDisabled: false } p && UiLayoutEngine.GetBool(p, "draggable", false);
+        return FindContainingListOrGrid(node) is { IsDisabled: false } p && UiLayoutEngine.GetBool(p, "draggable", false);
     }
 
     private static float GetDragThreshold(UiRuntimeNode? target, UiRuntimeNode? scrollHost)
     {
         if (target is not null && target.TryGetProp("dragThreshold", out UiPropValue? tv) && tv is not null && tv.Kind is UiPropKind.Double or UiPropKind.Int)
             return MathF.Max(2f, (float)tv.AsDouble());
-        if (target?.Parent is { Source.Type: "List" or "Grid" } p && p.TryGetProp("dragThreshold", out UiPropValue? pv) && pv is not null && pv.Kind is UiPropKind.Double or UiPropKind.Int)
+        if (FindContainingListOrGrid(target) is { } p && p.TryGetProp("dragThreshold", out UiPropValue? pv) && pv is not null && pv.Kind is UiPropKind.Double or UiPropKind.Int)
             return MathF.Max(2f, (float)pv.AsDouble());
         if (scrollHost is not null && scrollHost.TryGetProp("dragThreshold", out UiPropValue? sv) && sv is not null && sv.Kind is UiPropKind.Double or UiPropKind.Int)
             return MathF.Max(2f, (float)sv.AsDouble());
@@ -1849,7 +1945,7 @@ public sealed class UiInputRouter
     {
         string direct = UiLayoutEngine.GetString(source, "dragPayloadType", string.Empty);
         if (!string.IsNullOrEmpty(direct)) return direct;
-        if (source.Parent is { Source.Type: "List" or "Grid" } p)
+        if (FindContainingListOrGrid(source) is { } p)
         {
             string parentType = UiLayoutEngine.GetString(p, "dragPayloadType", string.Empty);
             if (!string.IsNullOrEmpty(parentType)) return parentType;
@@ -1861,7 +1957,7 @@ public sealed class UiInputRouter
     {
         string direct = UiLayoutEngine.GetString(source, "dragPreviewNode", string.Empty);
         if (!string.IsNullOrEmpty(direct)) return direct;
-        if (source.Parent is { Source.Type: "List" or "Grid" } p)
+        if (FindContainingListOrGrid(source) is { } p)
             return UiLayoutEngine.GetString(p, "dragPreviewNode", string.Empty);
         return string.Empty;
     }
@@ -1898,7 +1994,7 @@ public sealed class UiInputRouter
     {
         if (_dragState.IsActive) CancelDrag(null, frameIndex, ref visualChanged);
 
-        UiRuntimeNode? sourceContainer = source.Parent is { Source.Type: "List" or "Grid" } lp ? lp : null;
+        UiRuntimeNode? sourceContainer = FindContainingListOrGrid(source);
         string? itemKey = source.RuntimeItemKey ?? source.Source.ItemKey;
         string payloadType = ResolveDragPayloadType(source);
 
@@ -2384,6 +2480,24 @@ public sealed class UiInputRouter
         "Window" => UiLayoutEngine.GetBool(node, "blockBehind", true),
         _ => false,
     };
+
+    // Opaque sibling Panel surfaces (>= 0.5 effective alpha) occlude behind-panel clicks/drops while translucent tints, transparent containers & interactable=false decorations pass through (Spec 0272 R1).
+    private static bool IsOpaqueSurfaceBlocker(UiRuntimeNode node)
+    {
+        if (node.Parent is null || !node.IsVisible || node.IsTooltipSubtree) return false;
+        if (!string.Equals(node.Source.Type, "Panel", StringComparison.Ordinal)) return false;
+        if (node.TryGetProp("interactable", out UiPropValue? intr) && intr is not null && intr.Kind == UiPropKind.Bool && !intr.AsBool())
+            return false;
+        float baseOpacity = node.RuntimeOpacityOverride ?? (float)UiLayoutEngine.GetDouble(node, "opacity", 1.0);
+        float opacity = node.AnimOpacity ?? baseOpacity;
+        if (opacity < 0.5f) return false;
+        float bgAlpha = 0f;
+        if (node.RuntimeBackgroundColorOverride is { Kind: UiPropKind.Vec4 } rbg)
+            bgAlpha = (float)rbg.AsVec4()[3];
+        else if (node.TryGetProp("backgroundColor", out UiPropValue? bg) && bg is not null && bg.Kind == UiPropKind.Vec4)
+            bgAlpha = (float)bg.AsVec4()[3];
+        return bgAlpha * opacity >= 0.5f;
+    }
 
     private static bool IsPointInOverlayBounds(UiRuntimeNode overlay, float sx, float sy)
     {

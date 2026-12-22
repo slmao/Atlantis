@@ -20,7 +20,7 @@
 
 namespace atlantis::runtime {
 
-// Per-frame immediate-mode projected ground decal command (Spec 0271 R4 / ADR 0308 D3).
+// Per-frame immediate-mode projected ground decal command (Spec 0274 R4 / ADR 0311 D3).
 // `eulerRadians` follows world::Transform (pitch X, yaw Y, roll Z, composed as Ry * Rx * Rz).
 struct ProjectedDecalCommand {
   std::array<float, 3> position{};
@@ -49,7 +49,7 @@ struct PreparedDecalCpuData {
   std::vector<PreparedDecalBatchPlan> batches;
 };
 
-// Runtime-owned projected ground decal host (Spec 0271 R4 / ADR 0308 D3).
+// Runtime-owned projected ground decal host (Spec 0274 R4 / ADR 0311 D3).
 // Owns generational RGBA8 sRGB decal textures, atomic per-frame command list, pure-CPU OBB
 // matrix/frustum/batch builder, and lazy GPU resources (0 B allocated until decals are submitted).
 // Frame-thread-only; not thread-safe.

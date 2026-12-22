@@ -4,7 +4,7 @@ using System.Numerics;
 
 namespace Atlantis.Engine;
 
-// Analytical SDF shape vocabulary matching AtlantisDecalShape / projected_decal.slang (Spec 0271 R2, R6).
+// Analytical SDF shape vocabulary matching AtlantisDecalShape / projected_decal.slang (Spec 0274 R2, R6).
 public enum DecalShape : uint
 {
     Quad = 0,
@@ -14,14 +14,14 @@ public enum DecalShape : uint
     DashedStrip = 4,
 }
 
-// Linear HDR blend mode matching AtlantisDecalBlendMode (Spec 0271 R2, R6).
+// Linear HDR blend mode matching AtlantisDecalBlendMode (Spec 0274 R2, R6).
 public enum DecalBlendMode : uint
 {
     AlphaBlend = 0,
     Additive = 1,
 }
 
-// Linear HDR RGB + straight alpha [0, 1] color for projected ground decals (Spec 0271 R6).
+// Linear HDR RGB + straight alpha [0, 1] color for projected ground decals (Spec 0274 R6).
 public readonly record struct DecalColor(float R, float G, float B, float A = 1.0f)
 {
     public static readonly DecalColor White = new(1.0f, 1.0f, 1.0f, 1.0f);
@@ -46,7 +46,7 @@ public readonly record struct DecalTextureHandle(uint Value)
     public bool IsValid => Value != 0u;
 }
 
-// Immediate-mode world-space projected ground decal command (Spec 0271 R6 / ADR 0308 D5).
+// Immediate-mode world-space projected ground decal command (Spec 0274 R6 / ADR 0311 D5).
 public readonly record struct ProjectedDecal(
     Vector3 Position,
     Vector3 EulerRadians,
@@ -62,7 +62,7 @@ public readonly record struct ProjectedDecal(
     DecalTextureHandle Texture = default,
     int SortOrder = 0);
 
-// Immediate-mode projected ground decal submission surface exposed on IGameContext.Decals (Spec 0271 R6).
+// Immediate-mode projected ground decal submission surface exposed on IGameContext.Decals (Spec 0274 R6).
 public interface IDecalView
 {
     int MaxDecals => 2048;
@@ -73,7 +73,7 @@ public interface IDecalView
     void Draw(in ProjectedDecal decal);
 }
 
-// Ergonomic zero-allocation helpers callable on IDecalView and concrete implementations alike (Spec 0271 R6).
+// Ergonomic zero-allocation helpers callable on IDecalView and concrete implementations alike (Spec 0274 R6).
 public static class DecalViewExtensions
 {
     public static void DrawRing(
@@ -233,7 +233,7 @@ public sealed class EmptyDecalView : IDecalView
     public void Draw(in ProjectedDecal decal) { }
 }
 
-// Pure-managed zero-GPU decal recorder for ReplayRunner and unit tests (Spec 0271 R6).
+// Pure-managed zero-GPU decal recorder for ReplayRunner and unit tests (Spec 0274 R6).
 public sealed class HeadlessDecalView : IDecalView
 {
     public const int DefaultMaxDecals = 2048;

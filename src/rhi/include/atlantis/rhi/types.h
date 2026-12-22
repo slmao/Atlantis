@@ -128,7 +128,7 @@ enum class ColorBlendMode {
   Additive,
 };
 
-// Closed triangle face-culling mode (ADR 0258 D1; ADR 0308 D1). None preserves
+// Closed triangle face-culling mode (ADR 0258 D1; ADR 0311 D1). None preserves
 // legacy double-sided rasterization; Back culls back faces and Front culls front
 // faces under CCW frontFace (Front is used for camera-inside-OBB decal volumes).
 enum class CullMode {

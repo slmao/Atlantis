@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atlantis/runtime/animation_host.h>
 #include <atlantis/runtime/planar_reflection.h>
 
 #include <atlantis/asset_system/asset_guid.h>
@@ -108,7 +109,12 @@ struct SceneLoadOutcome {
   // Spec 0265 / ADR 0302 & Spec 0269 / ADR 0306: populated only when BootstrapConfig::diffuseGiMode != Legacy.
   std::optional<atlantis::renderer::SceneSurfaceCacheUpload> diffuseGiSurfaceCache;
   std::optional<StaticVoxelSceneCache> diffuseGiVoxelCache;
+  // Spec 0273 A1 R4: non-Renderable root nodes with descendant Renderables for automatic multi-part rig binding.
+  std::vector<SceneRigCandidate> rigCandidates;
 };
+
+[[nodiscard]] std::vector<SceneRigCandidate> collectSceneRigCandidates(
+    const atlantis::asset_system::ValidatedSceneData& scene);
 
 // Plan 0015 Section D10, steps (a)-(g) -- factored out of
 // RuntimeApplication::initializeSteps() into its own free function so

@@ -75,6 +75,32 @@ public static class UiComponentResolver
         return new UiResolvedDocument(resolvedDoc, controllers, provenance, diagnostics);
     }
 
+    // Expands a registered component specifier into a reusable virtual cell UiNode subtree (Spec 0272 R4).
+    public static UiNode? ExpandVirtualTemplate(
+        string specifier,
+        string cellRootId,
+        UiComponentRegistry? components,
+        UiThemeRegistry? themes,
+        string? themeSpecifier,
+        List<UiDiagnostic> diagnostics)
+    {
+        if (components is null || string.IsNullOrWhiteSpace(specifier) || !components.TryGet(specifier, out UiComponentDefinition? def) || def is null)
+            return null;
+
+        var stub = new UiNode
+        {
+            Id = cellRootId,
+            Component = new UiComponentRef(def.Id, def.Version, def.Digest),
+        };
+        var activeStack = new HashSet<string>(StringComparer.Ordinal);
+        var controllers = new List<UiControllerDefinition>();
+        var provenance = new Dictionary<string, UiPropProvenance>(StringComparer.Ordinal);
+        UiNode expanded = ExpandNode(stub, null, components, activeStack, controllers, provenance, diagnostics);
+        if (themes is not null)
+            themes.ResolveNodeTree(expanded, themeSpecifier, diagnostics, provenance);
+        return expanded;
+    }
+
     // Resolves an expanded runtime part ID ("<instanceId>/<partId>") back to its authored instance and template part (Spec 0252 R3).
     public static bool TryResolveExpandedPart(
         UiDocument source,

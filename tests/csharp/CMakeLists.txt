@@ -121,6 +121,21 @@ if(ATLANTIS_CSHARP_ENABLED)
     set_tests_properties("csharp: ${suite}" PROPERTIES LABELS csharp TIMEOUT 120)
   endforeach()
 
+  # Spec 0271 / ADR 0308: zero-NuGet Animation V1 A0 clock/events and co-authoring test suite.
+  atlantis_add_dotnet_project(
+    NAME atlantis_csharp_animation_tests
+    PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Animation.Tests/Atlantis.Animation.Tests.csproj"
+    SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Animation.Tests"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Animation.Authoring"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Engine"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Gameplay"
+    DEPENDS atlantis_csharp_animation_authoring atlantis_csharp_engine)
+  foreach(suite IN ITEMS anim-a0-clock-events anim-a0-authoring anim-a1-library)
+    add_test(NAME "csharp: ${suite}"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_animation_tests_DLL}" ${suite})
+    set_tests_properties("csharp: ${suite}" PROPERTIES LABELS csharp TIMEOUT 120)
+  endforeach()
+
   foreach(suite IN ITEMS fixed-step game-module actions-replay components-physics scene-components scene-physics-headless entity-lifecycle-headless query-scheduler-events behaviour-profiler anim-sm-async-assets playtest-trace-polish touch-lifecycle-headless animation-headless hud-audio-headless ui-hud-probe ui-replay-safe-area render-diagnostics save-scene-headless)
     add_test(NAME "csharp: engine ${suite}"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ${suite})

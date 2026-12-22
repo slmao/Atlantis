@@ -497,7 +497,7 @@ class RuntimeApplication {
                                      std::span<const UiSubmittedBatch> batches);
   [[nodiscard]] SafeAreaInsets safeAreaInsets() const noexcept;
   void setSafeAreaInsetsOverride(std::optional<SafeAreaInsets> insets) noexcept;
-  // Projected ground decals (Spec 0271 R4 / ADR 0308 D3).
+  // Projected ground decals (Spec 0274 R4 / ADR 0311 D3).
   [[nodiscard]] std::optional<std::uint32_t> registerDecalTextureRgba8(std::uint32_t width, std::uint32_t height,
                                                                        std::span<const std::uint8_t> rgbaPixels,
                                                                        bool nearestFilter = false);

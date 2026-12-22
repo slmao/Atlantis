@@ -550,6 +550,28 @@ namespace {
 
 }  // namespace
 
+std::vector<SceneRigCandidate> collectSceneRigCandidates(const asset_system::ValidatedSceneData& scene) {
+  const std::size_t n = scene.nodeCount();
+  std::unordered_map<std::size_t, std::vector<asset_system::EntityGuid>> partsByRoot;
+  for (std::size_t i = 0; i < n; ++i) {
+    if (!scene.node(i).renderable.has_value()) continue;
+    // Walk ancestors and attach this renderable part to every non-Renderable ancestor root candidate.
+    for (auto p = scene.parentOf(i); p.has_value(); p = scene.parentOf(*p)) {
+      if (!scene.node(*p).renderable.has_value()) {
+        partsByRoot[*p].push_back(scene.entityGuid(i));
+      }
+    }
+  }
+  std::vector<SceneRigCandidate> out;
+  out.reserve(partsByRoot.size());
+  for (std::size_t i = 0; i < n; ++i) {
+    if (const auto it = partsByRoot.find(i); it != partsByRoot.end() && !it->second.empty()) {
+      out.push_back(SceneRigCandidate{scene.entityGuid(i), std::move(it->second)});
+    }
+  }
+  return out;
+}
+
 atlantis::Result<SceneLoadOutcome, RuntimeInitError> loadAndBakeScene(
     const BootstrapConfig& config, atlantis::rhi::Device* device,
     const atlantis::rhi::VertexInputLayout& vertexInputLayout, const AssetCatalog* catalog,
@@ -583,10 +605,11 @@ atlantis::Result<SceneLoadOutcome, RuntimeInitError> loadAndBakeScene(
     }
   }
 
+  auto rigCandidates = collectSceneRigCandidates(parts.scene);
   return ResultT::Ok(SceneLoadOutcome{std::move(baked), std::move(parts.meshResourceMap),
                                        std::move(parts.materialDataMap), std::move(parts.textureDataMap),
                                        config.sceneAsset, std::move(parts.pickGeometry), localShadowLight, receiver,
-                                       std::move(giCache), std::move(voxelCache)});
+                                       std::move(giCache), std::move(voxelCache), std::move(rigCandidates)});
 }
 
 atlantis::Result<SceneReloadOutcome, RuntimeInitError> loadSceneForReload(

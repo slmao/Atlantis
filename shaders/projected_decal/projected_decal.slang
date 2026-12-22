@@ -1,4 +1,4 @@
-// Spec 0271 / ADR 0308 D1: hardware-instanced depth-projected ground decals.
+// Spec 0274 / ADR 0311 D1: hardware-instanced depth-projected ground decals.
 // Rasterizes back faces (CullMode::Front) of a unit cube [-0.5, +0.5]^3 without
 // a depth attachment, sampling scene opaque depth (binding 1) and optional sRGB
 // decal texture (binding 2), and reading 176 B DecalGpuRecord entries from the

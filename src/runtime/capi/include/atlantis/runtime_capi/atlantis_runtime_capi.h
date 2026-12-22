@@ -326,7 +326,7 @@ typedef struct AtlantisRenderStats {
   float gpu_frame_ms;
 } AtlantisRenderStats;
 
-/* Projected ground decals C ABI v1.13 types (Spec 0271 R5 / ADR 0308 D4). */
+/* Projected ground decals C ABI v1.13 types (Spec 0274 R5 / ADR 0311 D4). */
 typedef enum AtlantisDecalShape {
   ATLANTIS_DECAL_SHAPE_QUAD = 0,
   ATLANTIS_DECAL_SHAPE_RING = 1,
@@ -501,7 +501,7 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_play_animation_batch(AtlantisRuntime* rt,
 ATLANTIS_CAPI_API int32_t atlantis_rt_audio_play_sfx_panned(AtlantisRuntime* rt, uint32_t clip_id, float volume,
                                                             float pitch, float pan);
 
-/* Projected ground decals C ABI v1.13 hooks (Spec 0271 R5 / ADR 0308 D4). */
+/* Projected ground decals C ABI v1.13 hooks (Spec 0274 R5 / ADR 0311 D4). */
 ATLANTIS_CAPI_API int32_t atlantis_rt_decal_upload_texture_rgba8(AtlantisRuntime* rt, uint32_t width, uint32_t height,
                                                                  const uint8_t* rgba_pixels, uint32_t byte_count,
                                                                  uint32_t filter, uint32_t* out_handle);

@@ -32,6 +32,7 @@ public sealed class RpgInventoryModule : IGameModule
     private UiInstance? _activeUi;
     private ulong _uiFrame;
     private ulong _syncedStateVersion = ulong.MaxValue;
+    private bool _hadPendingReplace;
     private bool _recordActionHistory;
 
     private UiPortId _pGold = UiPortId.Invalid;
@@ -185,6 +186,9 @@ public sealed class RpgInventoryModule : IGameModule
         _activeUi.AttachViewport(context.Ui.ViewportWidth, context.Ui.ViewportHeight, context.Ui.SafeArea);
         SyncStateToUiIfDirty();
         _activeUi.UpdateLayout();
+        // Establish cold-start default focus so keyboard/gamepad navigation works without injected focus (Spec 0272 R7).
+        if (_state.SelectedItemId is null || !(_activeUi.GetVirtualCollection("InventoryGrid")?.FocusKey(_state.SelectedItemId) ?? false))
+            _activeUi.EnsureInitialFocus();
         context.Ui.Submit(_activeUi.BuildBatches());
     }
 
@@ -305,9 +309,17 @@ public sealed class RpgInventoryModule : IGameModule
         }
 
         if (_state.PendingReplace is { } pr && _state.TryGetItem(pr.ItemId, out RpgItemRecord? next) && next is not null)
+        {
+            _hadPendingReplace = true;
             _uiData.SetString(_pConfirmMsg, $"Replace {pr.TargetSlot} ({pr.ReplacedItemId}) with {next.Name}?");
+        }
         else
+        {
             _uiData.SetString(_pConfirmMsg, "Replace equipped item?");
+            if (_hadPendingReplace && _activeUi is not null && _activeUi.IsOverlayOpen("ConfirmDialog"))
+                _activeUi.CloseOverlay("ConfirmDialog", cancelled: true);
+            _hadPendingReplace = false;
+        }
         _uiData.SetString(_pStatus, _state.LastFeedback);
         _activeUi?.SyncBindings();
     }

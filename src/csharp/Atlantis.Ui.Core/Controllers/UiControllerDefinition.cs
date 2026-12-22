@@ -117,6 +117,28 @@ public sealed class UiControllerState
 
     public IReadOnlyDictionary<string, string> ActivePages => _activePages;
 
+    public void Clear()
+    {
+        _defs.Clear();
+        _activePages.Clear();
+    }
+
+    public Dictionary<string, string> SnapshotActivePages() =>
+        new(_activePages, StringComparer.Ordinal);
+
+    public void RestoreActivePages(IReadOnlyDictionary<string, string>? snapshot)
+    {
+        if (snapshot is null || snapshot.Count == 0) return;
+        foreach (var kv in snapshot)
+        {
+            if (_defs.TryGetValue(kv.Key, out UiControllerDefinition? def) &&
+                def.Pages.Contains(kv.Value, StringComparer.Ordinal))
+            {
+                _activePages[kv.Key] = kv.Value;
+            }
+        }
+    }
+
     public void Register(UiControllerDefinition def, string? idPrefix = null)
     {
         string key = string.IsNullOrEmpty(idPrefix) ? def.Name : $"{idPrefix}/{def.Name}";

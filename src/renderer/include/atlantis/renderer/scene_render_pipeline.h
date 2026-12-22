@@ -654,7 +654,7 @@ struct LiveViewRecordBindings {
   const DirectionalShadowCascadeInput* directionalCascades = nullptr;
   // Spec 0251 / ADR 0291: optional caller-owned joint palette SSBO (BufferPurpose::Storage, 48 B/joint).
   rhi::Buffer* skinJointPaletteBuffer = nullptr;
-  // Spec 0271 / ADR 0308: optional linear-HDR projected ground decals.
+  // Spec 0274 / ADR 0311: optional linear-HDR projected ground decals.
   const ProjectedDecalsInput* projectedDecals = nullptr;
 };
 

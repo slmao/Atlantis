@@ -377,7 +377,10 @@ public static class ReplayRunner
         var commands = new EntityCommandBuffer();
         var events = new EventBus();
         IPlaytestTrace activeTrace = trace is not null ? trace : EmptyPlaytestTrace.Instance;
-        var ctx = new HeadlessContext(world, commands, animations ?? new HeadlessAnimationView(), activeHud, audio ?? new HeadlessAudioView(), activeScenes, activeSaves, input, actionEval, activeComponents, events, assets, activeTrace, replay.FixedDeltaTime);
+        IAnimationView activeAnimations = animations ?? new HeadlessAnimationView();
+        if (activeAnimations is HeadlessAnimationView headlessAnims && world is HeadlessWorldView headlessWorld)
+            headlessAnims.AttachWorld(headlessWorld);
+        var ctx = new HeadlessContext(world, commands, activeAnimations, activeHud, audio ?? new HeadlessAudioView(), activeScenes, activeSaves, input, actionEval, activeComponents, events, assets, activeTrace, replay.FixedDeltaTime);
 
         if (componentsManifest is not null)
         {
@@ -456,7 +459,16 @@ public static class ReplayRunner
                 ctx.PumpHeadlessAssetsIfCreated();
                 trace?.SetClock(ctx.TickCount, ctx.ElapsedFixedTime);
                 long t0 = collectTiming ? Stopwatch.GetTimestamp() : 0;
-                module.OnFixedTick(ctx, replay.FixedDeltaTime);
+                var scopedAnim = activeAnimations as IAnimationTickScopedView;
+                scopedAnim?.BeginFixedTick(tick);
+                try
+                {
+                    module.OnFixedTick(ctx, replay.FixedDeltaTime);
+                }
+                finally
+                {
+                    scopedAnim?.EndFixedTick();
+                }
                 ctx.TickCount = tick + 1;
                 if (!ctx.ExitRequested && !activeScenes.HasPendingTransition) commands.Flush(backend, activeComponents);
                 if (!ctx.ExitRequested)

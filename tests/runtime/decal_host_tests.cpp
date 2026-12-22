@@ -1,4 +1,4 @@
-// Spec 0271 M4 / ADR 0308 D3: GPU-independent unit tests for atlantis::runtime::DecalHost
+// Spec 0274 M4 / ADR 0311 D3: GPU-independent unit tests for atlantis::runtime::DecalHost
 // (generational texture registry, atomic command validation, OBB matrix/inverse accuracy,
 // frustum culling, and deterministic (sortOrder, blendMode, textureHandle) batch coalescing).
 

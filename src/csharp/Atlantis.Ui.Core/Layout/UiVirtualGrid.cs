@@ -1,14 +1,44 @@
 using System;
 using System.Collections.Generic;
 using Atlantis.Ui.Core.Bindings;
+using Atlantis.Ui.Core.Components;
+using Atlantis.Ui.Core.Controllers;
 using Atlantis.Ui.Core.Runtime;
 using Atlantis.Ui.Core.Text;
 
 namespace Atlantis.Ui.Core.Layout;
 
-// O(visible) virtualized List/Grid controller preserving selection and focus by stable ItemKey across 1,000+ filtered items (Spec 0255 R2).
+// O(visible) virtualized List/Grid controller with pooled component templates and 0 B scroll rebinding (Spec 0255 R2, Spec 0272 R4/R6).
 public sealed class UiVirtualGrid
 {
+    private readonly struct SlotVisualStyle
+    {
+        public readonly float? Opacity;
+        public readonly UiPropValue? BorderColor;
+        public readonly float? BorderWidth;
+
+        public SlotVisualStyle(float? opacity, UiPropValue? borderColor, float? borderWidth)
+        {
+            Opacity = opacity;
+            BorderColor = borderColor;
+            BorderWidth = borderWidth;
+        }
+    }
+
+    private struct PoolCell
+    {
+        public UiRuntimeNode Root;
+        public UiRuntimeNode Interactive;
+        public UiRuntimeNode? TitlePart;
+        public UiRuntimeNode? BadgePart;
+        public UiRuntimeNode? OverlayHost;
+    }
+
+    private static readonly UiPropValue DefaultBorderNormal = UiPropValue.FromVec4(0.24, 0.28, 0.36, 0.85);
+    private static readonly UiPropValue DefaultBorderSelected = UiPropValue.FromVec4(0.24, 0.72, 0.98, 1.0);
+    private static readonly UiPropValue DefaultBorderDisabled = UiPropValue.FromVec4(0.28, 0.28, 0.30, 0.60);
+    private static readonly UiPropValue DefaultBorderEquipped = UiPropValue.FromVec4(0.95, 0.78, 0.24, 1.0);
+
     private readonly UiInstance _instance;
     private readonly UiRuntimeNode _container;
     private readonly UiFontRegistry _fonts;
@@ -24,13 +54,20 @@ public sealed class UiVirtualGrid
     private readonly float _padRight;
     private readonly float _padBottom;
     private readonly bool _stretchSingleColumn;
+    private readonly string _itemTemplate;
+    private readonly UiComponentDefinition? _templateDef;
     private readonly string _rowWidgetType;
     private readonly string? _selectAction;
     private readonly UiSelectionMode _selectionMode;
     private readonly List<string> _selectedKeys = new(8);
+    private readonly SlotVisualStyle _styleNormal;
+    private readonly SlotVisualStyle _styleSelected;
+    private readonly SlotVisualStyle _styleDisabled;
+    private readonly SlotVisualStyle _styleEquipped;
     private float _lastLayoutCellWidth = -1f;
-    private UiRuntimeNode[] _pool = Array.Empty<UiRuntimeNode>();
+    private PoolCell[] _pool = Array.Empty<PoolCell>();
     private IReadOnlyList<UiCollectionItem> _items = Array.Empty<UiCollectionItem>();
+    private string[] _cachedDisplayLabels = Array.Empty<string>();
     private float _scrollOffsetY;
     private int _firstVisibleIndex;
     private int _lastVisibleIndex = -1;
@@ -67,8 +104,30 @@ public sealed class UiVirtualGrid
             _stretchSingleColumn = true;
         }
 
-        string template = UiLayoutEngine.GetString(container, "itemTemplate", string.Empty);
-        _rowWidgetType = string.IsNullOrWhiteSpace(template) || template.Contains('@') ? "Button" : template;
+        _itemTemplate = UiLayoutEngine.GetString(container, "itemTemplate", string.Empty).Trim();
+        if (_itemTemplate.Contains('@'))
+        {
+            if (_instance.Catalog is not null && _instance.Catalog.Components.TryGet(_itemTemplate, out UiComponentDefinition? compDef) && compDef is not null)
+            {
+                _templateDef = compDef;
+                _rowWidgetType = compDef.Root.Type ?? "Panel";
+            }
+            else
+            {
+                _instance.AddResolveDiagnostic(UiDiagnostic.Error(
+                    UiErrorCode.MissingComponent,
+                    $"{container.Source.Type} '{container.Id}' references unknown component itemTemplate '{_itemTemplate}'.",
+                    nodeId: container.Id, property: "itemTemplate"));
+                _rowWidgetType = "Button";
+            }
+        }
+        else
+        {
+            _rowWidgetType = string.IsNullOrWhiteSpace(_itemTemplate) ? "Button" : _itemTemplate;
+        }
+
+        ExtractTemplateSlotStyles(_templateDef, out _styleNormal, out _styleSelected, out _styleDisabled, out _styleEquipped);
+
         _selectAction = container.Source.Events.TryGetValue("select", out UiEventAction? selEv)
             ? selEv.Action
             : (container.Source.Events.TryGetValue("click", out UiEventAction? clkEv) ? clkEv.Action : null);
@@ -99,6 +158,9 @@ public sealed class UiVirtualGrid
     }
 
     public int ItemCount => _items.Count;
+    public bool HasBoundItems => _container.HasBoundItems;
+    public string ItemTemplateSpecifier => _itemTemplate;
+    public bool UsesComponentTemplate => _templateDef is not null;
     internal IReadOnlyList<UiCollectionItem> CurrentItems => _items;
     public int Columns => _columns;
     public int PoolCapacity => _pool.Length;
@@ -139,6 +201,9 @@ public sealed class UiVirtualGrid
     public void SetItems(IReadOnlyList<UiCollectionItem> items)
     {
         _items = items ?? Array.Empty<UiCollectionItem>();
+        if (_templateDef is null)
+            RebuildCachedDisplayLabels();
+
         UpdateContentHeight();
         _scrollOffsetY = Math.Clamp(_scrollOffsetY, 0f, MaxScrollY);
         _container.ScrollOffsetY = _scrollOffsetY;
@@ -318,7 +383,14 @@ public sealed class UiVirtualGrid
     private void RefreshPoolSelectionFlags()
     {
         for (int i = 0; i < _pool.Length; ++i)
-            _pool[i].IsSelected = _pool[i].IsVisible && IsKeySelected(_pool[i].RuntimeItemKey);
+        {
+            ref PoolCell cell = ref _pool[i];
+            bool selected = cell.Root.IsVisible && IsKeySelected(cell.Root.RuntimeItemKey);
+            cell.Root.IsSelected = selected;
+            cell.Interactive.IsSelected = selected;
+            if (_templateDef is not null && cell.Root.IsVisible && cell.Root.BoundVirtualIndex >= 0 && cell.Root.BoundVirtualIndex < _items.Count)
+                ApplyTemplateStateStyle(in cell, _items[cell.Root.BoundVirtualIndex], selected);
+        }
     }
 
     public void SetScrollOffset(float offsetY)
@@ -338,7 +410,7 @@ public sealed class UiVirtualGrid
 
     public bool FocusIndex(int index)
     {
-        if (index < 0 || index >= _items.Count) return false;
+        if (index < 0 || index >= _items.Count || _items[index].Disabled) return false;
         _focusedIndex = index;
         _focusedItemKey = _items[index].Key;
         int rowIdx = index / _columns;
@@ -353,14 +425,16 @@ public sealed class UiVirtualGrid
         _container.ScrollOffsetY = _scrollOffsetY;
         SyncVisibleWindow(forceRebind: false, captureRouterFocus: false);
 
-        UiRuntimeNode? focusedCell = null;
+        UiRuntimeNode? focusedTarget = null;
         for (int i = 0; i < _pool.Length; ++i)
         {
-            bool match = _pool[i].IsVisible && _pool[i].BoundVirtualIndex == _focusedIndex;
-            _pool[i].IsFocused = match;
-            if (match) focusedCell = _pool[i];
+            ref PoolCell cell = ref _pool[i];
+            bool match = cell.Root.IsVisible && cell.Root.BoundVirtualIndex == _focusedIndex;
+            cell.Root.IsFocused = match;
+            cell.Interactive.IsFocused = match;
+            if (match) focusedTarget = cell.Interactive;
         }
-        if (focusedCell is not null) _instance.SetFocusedNodeDirect(focusedCell);
+        if (focusedTarget is not null) _instance.SetFocusedNodeDirect(focusedTarget);
         _instance.NotifyExternalVisualChange();
         return true;
     }
@@ -368,16 +442,16 @@ public sealed class UiVirtualGrid
     public UiRuntimeNode? FindVisibleItem(int logicalIndex)
     {
         for (int i = 0; i < _pool.Length; ++i)
-            if (_pool[i].IsVisible && _pool[i].BoundVirtualIndex == logicalIndex)
-                return _pool[i];
+            if (_pool[i].Root.IsVisible && _pool[i].Root.BoundVirtualIndex == logicalIndex)
+                return _pool[i].Root;
         return null;
     }
 
     public UiRuntimeNode? FindVisibleItemByKey(string key)
     {
         for (int i = 0; i < _pool.Length; ++i)
-            if (_pool[i].IsVisible && string.Equals(_pool[i].RuntimeItemKey, key, StringComparison.Ordinal))
-                return _pool[i];
+            if (_pool[i].Root.IsVisible && string.Equals(_pool[i].Root.RuntimeItemKey, key, StringComparison.Ordinal))
+                return _pool[i].Root;
         return null;
     }
 
@@ -405,17 +479,22 @@ public sealed class UiVirtualGrid
 
         bool hadPoolFocus = false;
         string? routerFocusId = _instance.FocusedNodeId;
-        for (int i = 0; i < _pool.Length; ++i)
+        if (routerFocusId is not null)
         {
-            if (routerFocusId is not null && string.Equals(routerFocusId, _pool[i].Id, StringComparison.Ordinal))
+            for (int i = 0; i < _pool.Length; ++i)
             {
-                hadPoolFocus = true;
-                if (captureRouterFocus && _pool[i].BoundVirtualIndex >= 0 && _pool[i].BoundVirtualIndex < _items.Count)
+                ref PoolCell pc = ref _pool[i];
+                if (string.Equals(routerFocusId, pc.Interactive.Id, StringComparison.Ordinal) ||
+                    string.Equals(routerFocusId, pc.Root.Id, StringComparison.Ordinal))
                 {
-                    _focusedIndex = _pool[i].BoundVirtualIndex;
-                    _focusedItemKey = _pool[i].RuntimeItemKey;
+                    hadPoolFocus = true;
+                    if (captureRouterFocus && pc.Root.BoundVirtualIndex >= 0 && pc.Root.BoundVirtualIndex < _items.Count)
+                    {
+                        _focusedIndex = pc.Root.BoundVirtualIndex;
+                        _focusedItemKey = pc.Root.RuntimeItemKey;
+                    }
+                    break;
                 }
-                break;
             }
         }
 
@@ -427,16 +506,14 @@ public sealed class UiVirtualGrid
             _focusedItemKey = null;
             for (int i = 0; i < _pool.Length; ++i)
             {
-                _instance.CancelNodeInteraction(_pool[i]);
-                if (hadPoolFocus) _instance.ClearFocusIfNode(_pool[i]);
-                _pool[i].IsVisible = false;
-                _pool[i].IsFocused = false;
-                _pool[i].IsSelected = false;
-                _pool[i].BoundVirtualIndex = -1;
-                _pool[i].RuntimeItemKey = null;
-                _pool[i].CanvasRect = UiRect.Empty;
-                _pool[i].ScreenRect = UiRect.Empty;
-                _pool[i].ClipRect = UiRect.Empty;
+                CancelSubtreeInteraction(_pool[i].Root);
+                if (hadPoolFocus)
+                {
+                    _instance.ClearFocusIfNode(_pool[i].Root);
+                    if (!ReferenceEquals(_pool[i].Interactive, _pool[i].Root))
+                        _instance.ClearFocusIfNode(_pool[i].Interactive);
+                }
+                HideCellSubtree(_pool[i].Root);
             }
             _instance.NotifyExternalVisualChange();
             return;
@@ -478,60 +555,88 @@ public sealed class UiVirtualGrid
         UiRuntimeNode? focusedTarget = null;
         for (int idx = _firstVisibleIndex; idx <= _lastVisibleIndex && slot < _pool.Length; ++idx, ++slot)
         {
-            UiRuntimeNode cell = _pool[slot];
+            ref PoolCell cell = ref _pool[slot];
             UiCollectionItem item = _items[idx];
-            int prevIdx = cell.BoundVirtualIndex;
-            string? prevKey = cell.RuntimeItemKey;
-            bool rebind = forceRebind || widthChanged || prevIdx != idx || !string.Equals(prevKey, item.Key, StringComparison.Ordinal);
+            int prevIdx = cell.Root.BoundVirtualIndex;
+            string? prevKey = cell.Root.RuntimeItemKey;
+            bool keyOrIndexChanged = prevIdx != idx || !string.Equals(prevKey, item.Key, StringComparison.Ordinal);
+            bool rebind = forceRebind || widthChanged || keyOrIndexChanged;
 
-            if (prevIdx != idx || !string.Equals(prevKey, item.Key, StringComparison.Ordinal))
-                _instance.CancelNodeInteraction(cell);
+            if (keyOrIndexChanged)
+                CancelSubtreeInteraction(cell.Root);
 
-            cell.BoundVirtualIndex = idx;
-            cell.IsVisible = true;
-            cell.IsDisabled = item.Disabled;
-            cell.IsInteractable = !item.Disabled;
-            cell.IsFocusable = !item.Disabled;
-            cell.IsSelected = IsKeySelected(item.Key);
-
+            bool selected = IsKeySelected(item.Key);
             int r = idx / _columns;
             int c = idx % _columns;
             float x = cr.X + _padLeft + c * (effectiveCellW + _columnGap);
             float y = cr.Y + _padTop + r * rowStride - _scrollOffsetY;
-            cell.CanvasRect = new UiRect(x, y, effectiveCellW, _cellHeight);
-            cell.ScreenRect = transform.CanvasRectToScreen(cell.CanvasRect);
-            cell.ClipRect = clip;
-            cell.LayoutInfo = new UiResolvedLayoutInfo(
+            var cellRect = new UiRect(x, y, effectiveCellW, _cellHeight);
+
+            cell.Root.BoundVirtualIndex = idx;
+            cell.Root.RuntimeItemKey = item.Key;
+            cell.Root.IsVisible = true;
+            cell.Root.IsDisabled = item.Disabled;
+            cell.Root.IsSelected = selected;
+            cell.Root.LayoutInfo = new UiResolvedLayoutInfo(
                 _stretchSingleColumn ? UiSizeSource.ParentFill : (_autoColumns ? UiSizeSource.GridAutoColumn : UiSizeSource.Fixed),
                 UiSizeSource.Fixed, false, false, false, false, 0f, 0f, 0f, 0f, 0, false, _container.LayoutInfo.ActiveBreakpoints);
 
-            if (rebind)
+            cell.Interactive.BoundVirtualIndex = idx;
+            cell.Interactive.RuntimeItemKey = item.Key;
+            cell.Interactive.VirtualItemLabelSnapshot = item.Label;
+            cell.Interactive.IsVisible = true;
+            cell.Interactive.IsDisabled = item.Disabled;
+            cell.Interactive.IsInteractable = !item.Disabled;
+            cell.Interactive.IsFocusable = !item.Disabled;
+            cell.Interactive.IsSelected = selected;
+
+            if (_templateDef is not null)
             {
-                string display = string.IsNullOrEmpty(item.Badge) ? item.Label : $"{item.Label} [{item.Badge}]";
-                cell.SetVirtualRowContent(display, item.Key);
-                UiTextLayout.Layout(
-                    cell.GetEffectiveText(), _fonts, _fonts.Resolve("default"), 15f,
-                    MathF.Max(8f, effectiveCellW - 14f), UiWrapMode.None,
-                    _stretchSingleColumn ? UiTextAlign.Left : UiTextAlign.Center, 1.2f, cell.Id, cell.TextLayout);
+                if (!ReferenceEquals(cell.Root, cell.Interactive))
+                {
+                    cell.Root.IsInteractable = false;
+                    cell.Root.IsFocusable = false;
+                }
+                if (rebind)
+                {
+                    if (cell.TitlePart is not null)
+                        cell.TitlePart.RuntimeTextOverride = item.Label;
+                    if (cell.BadgePart is not null)
+                    {
+                        bool hasBadge = !string.IsNullOrEmpty(item.Badge);
+                        cell.BadgePart.RuntimeVisibleOverride = hasBadge;
+                        cell.BadgePart.RuntimeTextOverride = hasBadge ? item.Badge : string.Empty;
+                    }
+                }
+                ApplyTemplateStateStyle(in cell, item, selected);
+                UiLayoutEngine.LayoutVirtualCellSubtree(cell.Root, cellRect, clip, transform, _fonts, remeasureText: rebind);
+            }
+            else
+            {
+                cell.Root.CanvasRect = cellRect;
+                cell.Root.ScreenRect = transform.CanvasRectToScreen(cellRect);
+                cell.Root.ClipRect = clip;
+                if (rebind)
+                {
+                    string display = idx < _cachedDisplayLabels.Length ? _cachedDisplayLabels[idx] : item.Label;
+                    cell.Root.SetVirtualRowContent(display, item.Key);
+                    UiTextLayout.Layout(
+                        display, _fonts, _fonts.Resolve("default"), 15f,
+                        MathF.Max(8f, effectiveCellW - 14f), UiWrapMode.None,
+                        _stretchSingleColumn ? UiTextAlign.Left : UiTextAlign.Center, 1.2f, cell.Root.Id, cell.Root.TextLayout);
+                }
             }
 
             bool isFocusedItem = _focusedIndex == idx && (_focusedItemKey is null || string.Equals(item.Key, _focusedItemKey, StringComparison.Ordinal));
-            cell.IsFocused = isFocusedItem;
-            if (isFocusedItem) focusedTarget = cell;
+            cell.Root.IsFocused = isFocusedItem;
+            cell.Interactive.IsFocused = isFocusedItem;
+            if (isFocusedItem) focusedTarget = cell.Interactive;
         }
 
         for (; slot < _pool.Length; ++slot)
         {
-            UiRuntimeNode unused = _pool[slot];
-            _instance.CancelNodeInteraction(unused);
-            unused.IsVisible = false;
-            unused.IsFocused = false;
-            unused.IsSelected = false;
-            unused.BoundVirtualIndex = -1;
-            unused.RuntimeItemKey = null;
-            unused.CanvasRect = UiRect.Empty;
-            unused.ScreenRect = UiRect.Empty;
-            unused.ClipRect = UiRect.Empty;
+            CancelSubtreeInteraction(_pool[slot].Root);
+            HideCellSubtree(_pool[slot].Root);
         }
 
         if (hadPoolFocus)
@@ -555,27 +660,200 @@ public sealed class UiVirtualGrid
         Array.Resize(ref _pool, needPool);
         for (int i = oldLen; i < needPool; ++i)
         {
-            var src = new UiNode { Id = $"{_container.Id}/cell_{i}", Type = _rowWidgetType };
-            if (!string.IsNullOrEmpty(_selectAction))
-                src.Events["click"] = new UiEventAction(_selectAction);
-            src.Props["size"] = UiPropValue.FromVec2(_stretchSingleColumn ? 240 : _cellWidth, _cellHeight);
-            src.Props["backgroundColor"] = UiPropValue.FromVec4(0.13, 0.16, 0.22, 0.94);
-            src.Props["hoverColor"] = UiPropValue.FromVec4(0.22, 0.32, 0.48, 0.96);
-            src.Props["pressedColor"] = UiPropValue.FromVec4(0.16, 0.24, 0.38, 1.0);
-            src.Props["borderColor"] = UiPropValue.FromVec4(0.24, 0.28, 0.38, 0.9);
-            src.Props["borderWidth"] = UiPropValue.FromDouble(1.0);
-            src.Props["textColor"] = UiPropValue.FromVec4(0.95, 0.97, 1.0, 1.0);
-            src.Props["fontSize"] = UiPropValue.FromDouble(15);
-            var rn = new UiRuntimeNode(src, _container)
-            {
-                IsVisible = false,
-                IsInteractable = true,
-                IsFocusable = true,
-                BoundVirtualIndex = -1,
-            };
-            _pool[i] = rn;
-            _container.Children.Add(rn);
+            PoolCell cell = _templateDef is not null ? CreateTemplatedCell(i) : CreateBareCell(i);
+            _pool[i] = cell;
+            _container.Children.Add(cell.Root);
         }
+    }
+
+    private PoolCell CreateTemplatedCell(int index)
+    {
+        string cellId = $"{_container.Id}/cell_{index}";
+        var diags = new List<UiDiagnostic>();
+        UiNode? expanded = UiComponentResolver.ExpandVirtualTemplate(
+            _itemTemplate, cellId, _instance.Catalog?.Components, _instance.Catalog?.Themes, _instance.Document.Theme?.Specifier, diags);
+        for (int d = 0; d < diags.Count; ++d)
+            _instance.AddResolveDiagnostic(diags[d]);
+        if (expanded is null)
+            return CreateBareCell(index);
+
+        UiRuntimeNode root = BuildRuntimeSubtree(expanded, _container);
+        UiRuntimeNode? frame = FindDirectOrDescendant(root, $"{cellId}/frame") ?? FindFirstInteractive(root);
+        UiRuntimeNode interactive = frame ?? root;
+        UiRuntimeNode? title = FindDirectOrDescendant(root, $"{cellId}/title") ?? FindDirectOrDescendant(root, $"{cellId}/label") ?? FindFirstOfType(root, "Text");
+        UiRuntimeNode? badge = FindDirectOrDescendant(root, $"{cellId}/badge");
+        UiRuntimeNode? overlay = FindDirectOrDescendant(root, $"{cellId}/overlayHost");
+        HideCellSubtree(root);
+        return new PoolCell
+        {
+            Root = root,
+            Interactive = interactive,
+            TitlePart = title,
+            BadgePart = badge,
+            OverlayHost = overlay,
+        };
+    }
+
+    private PoolCell CreateBareCell(int index)
+    {
+        var src = new UiNode { Id = $"{_container.Id}/cell_{index}", Type = _rowWidgetType };
+        if (!string.IsNullOrEmpty(_selectAction))
+            src.Events["click"] = new UiEventAction(_selectAction);
+        src.Props["size"] = UiPropValue.FromVec2(_stretchSingleColumn ? 240 : _cellWidth, _cellHeight);
+        src.Props["backgroundColor"] = UiPropValue.FromVec4(0.13, 0.16, 0.22, 0.94);
+        src.Props["hoverColor"] = UiPropValue.FromVec4(0.22, 0.32, 0.48, 0.96);
+        src.Props["pressedColor"] = UiPropValue.FromVec4(0.16, 0.24, 0.38, 1.0);
+        src.Props["borderColor"] = DefaultBorderNormal;
+        src.Props["borderWidth"] = UiPropValue.FromDouble(1.0);
+        src.Props["textColor"] = UiPropValue.FromVec4(0.95, 0.97, 1.0, 1.0);
+        src.Props["fontSize"] = UiPropValue.FromDouble(15);
+        var rn = new UiRuntimeNode(src, _container)
+        {
+            IsVisible = false,
+            IsInteractable = true,
+            IsFocusable = true,
+            BoundVirtualIndex = -1,
+        };
+        return new PoolCell { Root = rn, Interactive = rn };
+    }
+
+    private static UiRuntimeNode BuildRuntimeSubtree(UiNode src, UiRuntimeNode? parent)
+    {
+        var rn = new UiRuntimeNode(src, parent)
+        {
+            IsVisible = false,
+            BoundVirtualIndex = -1,
+        };
+        for (int i = 0; i < src.Children.Count; ++i)
+            rn.Children.Add(BuildRuntimeSubtree(src.Children[i], rn));
+        return rn;
+    }
+
+    private void ApplyTemplateStateStyle(in PoolCell cell, UiCollectionItem item, bool selected)
+    {
+        SlotVisualStyle style = item.Disabled
+            ? _styleDisabled
+            : (selected
+                ? _styleSelected
+                : (string.Equals(item.Badge, "EQP", StringComparison.Ordinal) ? _styleEquipped : _styleNormal));
+        cell.Interactive.RuntimeOpacityOverride = style.Opacity;
+        cell.Interactive.RuntimeBorderColorOverride = style.BorderColor;
+        cell.Interactive.RuntimeBorderWidthOverride = style.BorderWidth;
+    }
+
+    private static void ExtractTemplateSlotStyles(
+        UiComponentDefinition? def,
+        out SlotVisualStyle normal,
+        out SlotVisualStyle selected,
+        out SlotVisualStyle disabled,
+        out SlotVisualStyle equipped)
+    {
+        normal = new SlotVisualStyle(1.0f, DefaultBorderNormal, 1.0f);
+        selected = new SlotVisualStyle(1.0f, DefaultBorderSelected, 3.0f);
+        disabled = new SlotVisualStyle(0.35f, DefaultBorderDisabled, 1.0f);
+        equipped = new SlotVisualStyle(1.0f, DefaultBorderEquipped, 2.5f);
+        if (def is null) return;
+
+        UiControllerDefinition? ctrl = null;
+        for (int i = 0; i < def.Controllers.Count; ++i)
+        {
+            if (string.Equals(def.Controllers[i].Name, "slotState", StringComparison.Ordinal))
+            {
+                ctrl = def.Controllers[i];
+                break;
+            }
+        }
+        if (ctrl is null) return;
+
+        normal = ReadGearStyle(ctrl, "empty", normal, overrideOpacity: 1.0f);
+        selected = ReadGearStyle(ctrl, "selected", selected);
+        disabled = ReadGearStyle(ctrl, "disabled", disabled);
+        equipped = ReadGearStyle(ctrl, "equipped", equipped);
+    }
+
+    private static SlotVisualStyle ReadGearStyle(UiControllerDefinition ctrl, string page, SlotVisualStyle fallback, float? overrideOpacity = null)
+    {
+        float? opacity = overrideOpacity ?? fallback.Opacity;
+        UiPropValue? borderColor = fallback.BorderColor;
+        float? borderWidth = fallback.BorderWidth;
+        for (int i = 0; i < ctrl.Gears.Count; ++i)
+        {
+            UiControllerGear g = ctrl.Gears[i];
+            if (!g.PageValues.TryGetValue(page, out UiPropValue? val)) continue;
+            if (g.Property == "opacity" && !overrideOpacity.HasValue && val.Kind is UiPropKind.Double or UiPropKind.Int)
+                opacity = Math.Clamp((float)val.AsDouble(), 0f, 1f);
+            else if (g.Property == "borderColor" && val.Kind == UiPropKind.Vec4)
+                borderColor = val.DeepClone();
+            else if (g.Property == "borderWidth" && val.Kind is UiPropKind.Double or UiPropKind.Int)
+                borderWidth = MathF.Max(0f, (float)val.AsDouble());
+        }
+        return new SlotVisualStyle(opacity, borderColor, borderWidth);
+    }
+
+    private void RebuildCachedDisplayLabels()
+    {
+        if (_cachedDisplayLabels.Length < _items.Count)
+            _cachedDisplayLabels = new string[Math.Max(_items.Count, _cachedDisplayLabels.Length * 2)];
+        for (int i = 0; i < _items.Count; ++i)
+        {
+            UiCollectionItem it = _items[i];
+            _cachedDisplayLabels[i] = string.IsNullOrEmpty(it.Badge) ? it.Label : $"{it.Label} [{it.Badge}]";
+        }
+    }
+
+    private void CancelSubtreeInteraction(UiRuntimeNode node)
+    {
+        _instance.CancelNodeInteraction(node);
+        for (int i = 0; i < node.Children.Count; ++i)
+            CancelSubtreeInteraction(node.Children[i]);
+    }
+
+    private static void HideCellSubtree(UiRuntimeNode node)
+    {
+        node.IsVisible = false;
+        node.IsFocused = false;
+        node.IsSelected = false;
+        node.BoundVirtualIndex = -1;
+        node.RuntimeItemKey = null;
+        node.VirtualItemLabelSnapshot = null;
+        node.CanvasRect = UiRect.Empty;
+        node.ScreenRect = UiRect.Empty;
+        node.ClipRect = UiRect.Empty;
+        for (int i = 0; i < node.Children.Count; ++i)
+            HideCellSubtree(node.Children[i]);
+    }
+
+    private static UiRuntimeNode? FindDirectOrDescendant(UiRuntimeNode node, string id)
+    {
+        if (string.Equals(node.Id, id, StringComparison.Ordinal)) return node;
+        for (int i = 0; i < node.Children.Count; ++i)
+        {
+            UiRuntimeNode? found = FindDirectOrDescendant(node.Children[i], id);
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
+    private static UiRuntimeNode? FindFirstInteractive(UiRuntimeNode node)
+    {
+        if (node.Source.Type is "Button" or "Toggle") return node;
+        for (int i = 0; i < node.Children.Count; ++i)
+        {
+            UiRuntimeNode? found = FindFirstInteractive(node.Children[i]);
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
+    private static UiRuntimeNode? FindFirstOfType(UiRuntimeNode node, string type)
+    {
+        if (string.Equals(node.Source.Type, type, StringComparison.Ordinal)) return node;
+        for (int i = 0; i < node.Children.Count; ++i)
+        {
+            UiRuntimeNode? found = FindFirstOfType(node.Children[i], type);
+            if (found is not null) return found;
+        }
+        return null;
     }
 
     private void UpdateContentHeight()
@@ -597,8 +875,11 @@ public sealed class UiVirtualGrid
     {
         for (int i = 0; i < _pool.Length; ++i)
         {
-            _pool[i].IsFocused = false;
-            _instance.ClearFocusIfNode(_pool[i]);
+            _pool[i].Root.IsFocused = false;
+            _pool[i].Interactive.IsFocused = false;
+            _instance.ClearFocusIfNode(_pool[i].Root);
+            if (!ReferenceEquals(_pool[i].Interactive, _pool[i].Root))
+                _instance.ClearFocusIfNode(_pool[i].Interactive);
         }
     }
 }
