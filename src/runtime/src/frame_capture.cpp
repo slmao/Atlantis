@@ -458,6 +458,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
   renderer::DeferredAoDraws deferredAoDraws;
   std::optional<renderer::DepthOfFieldInput> deferredDof;
   std::optional<renderer::ProjectedDecalsInput> screenshotDecals;
+  std::optional<renderer::WaterSurfacesInput> screenshotWater;
   std::string_view coldForwardDofRefusal;
   std::uint64_t peakObservedBytes = std::max(liveBytes, previousCapturePeak);
   const auto scratchFailure = [&](std::string_view reason) {
@@ -929,25 +930,38 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       add(selectionMaskPipeline_.get());
       add(selectionOutlinePipeline_.get());
     }
-    if (sceneScreenshot && decalHost_.hasDecals()) {
+    if (sceneScreenshot && (decalHost_.hasDecals() || waterHost_.hasWaterSurfaces())) {
       const bool hasTransparentDraw = std::ranges::any_of(variant.items, [](const DrawItem& item) {
         return renderer::isTransparentAlphaMode(item.material->alphaMode());
       });
-      const bool needBlendCont = (scratch->deferred.resolve == nullptr) && hasTransparentDraw &&
+      const bool needLateBlend = (scratch->deferred.resolve == nullptr) && hasTransparentDraw &&
                                  !temporalResolveNeeded(variant.camera.camera) &&
                                  !variant.camera.camera.depthOfField.active();
       const auto clip = renderer::cameraViewProjection(camera.view, camera.projection);
-      if (auto d = decalHost_.prepareForFrame(*device_, extent, camera.view, camera.projection, clip, needBlendCont)) {
-        screenshotDecals.emplace(*d);
+      if (waterHost_.hasWaterSurfaces()) {
+        if (auto w = waterHost_.prepareForFrame(*device_, extent, camera.view, camera.projection, clip, needLateBlend)) {
+          screenshotWater.emplace(*w);
+        }
+        if (screenshotWater) {
+          add(&screenshotWater->copyPipeline);
+          add(screenshotWater->blendCopyPipeline);
+          add(&screenshotWater->waterPipeline);
+        }
       }
-      if (screenshotDecals) {
-        add(&screenshotDecals->copyPipeline);
-        add(screenshotDecals->blendCopyPipeline);
-        for (const auto& batch : screenshotDecals->batches) {
-          add(batch.pipeline ? batch.pipeline
-                             : (batch.blendMode == renderer::DecalBlendMode::Additive
-                                    ? &screenshotDecals->additivePipeline
-                                    : &screenshotDecals->alphaPipeline));
+      if (decalHost_.hasDecals()) {
+        const bool decalBlendCont = needLateBlend && !screenshotWater.has_value();
+        if (auto d = decalHost_.prepareForFrame(*device_, extent, camera.view, camera.projection, clip, decalBlendCont)) {
+          screenshotDecals.emplace(*d);
+        }
+        if (screenshotDecals) {
+          add(&screenshotDecals->copyPipeline);
+          add(screenshotDecals->blendCopyPipeline);
+          for (const auto& batch : screenshotDecals->batches) {
+            add(batch.pipeline ? batch.pipeline
+                               : (batch.blendMode == renderer::DecalBlendMode::Additive
+                                      ? &screenshotDecals->additivePipeline
+                                      : &screenshotDecals->alphaPipeline));
+          }
         }
       }
     }
@@ -1047,7 +1061,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       scratch->depth = std::move(scratch->deferred.depth);
     } else if (!hasDofDepth && !scratch->depth) {
       auto depth = device_->createTexture({.extent = extent,
-                                          .sampled = screenshotDecals.has_value(),
+                                          .sampled = screenshotDecals.has_value() || screenshotWater.has_value(),
                                           .debugName = ATL_DEBUG_NAME("deferred_capture_forward_depth"),
                                           .allocation = limit});
       if (depth.isErr()) return scratchFailure(depth.error() == rhi::TextureCreateError::BudgetExceeded ? "budget" : "capture-depth");
@@ -1304,6 +1318,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         .skinning = (!preparedSkinning.empty() && preparedSkinning[i].input) ? &*preparedSkinning[i].input : nullptr,
 #ifdef ATLANTIS_DEFERRED_FRAME
         .projectedDecals = screenshotDecals ? &*screenshotDecals : nullptr,
+        .waterSurfaces = screenshotWater ? &*screenshotWater : nullptr,
 #endif
     });
 #ifdef ATLANTIS_DEFERRED_FRAME
@@ -2145,7 +2160,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
         .cameraIdentity = cameraIdentity,
         .enableDeferredPath = true,
         .allowPlanar = true,
-        .preserveSampleableDepth = decalHost_.hasDecals(),
+        .preserveSampleableDepth = decalHost_.hasDecals() || waterHost_.hasWaterSurfaces(),
         .diffuseGiSurfaceCache = (diffuseGiSurfaceCache_ && !diffuseGiSurfaceCache_->bomWords.empty())
                                      ? &*diffuseGiSurfaceCache_
                                      : nullptr,
@@ -2233,17 +2248,29 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     const bool drawUi = uiRenderHost_.hasBatches() && uiRenderHost_.prepareForFormat(*device_, *lastSeenFormat_);
     const bool drawHud = hudHost_.hasCommands() && hudHost_.prepareForFormat(*device_, *lastSeenFormat_);
     std::optional<renderer::ProjectedDecalsInput> captureGiDecals;
-    if (decalHost_.hasDecals() && liveView_.depthTexture && liveView_.depthTexture->isSampleable()) {
+    std::optional<renderer::WaterSurfacesInput> captureGiWater;
+    if ((decalHost_.hasDecals() || waterHost_.hasWaterSurfaces()) && liveView_.depthTexture &&
+        liveView_.depthTexture->isSampleable()) {
       const bool hasTransparentDraw = std::ranges::any_of(drawItems, [](const DrawItem& item) {
         return renderer::isTransparentAlphaMode(item.material->alphaMode());
       });
-      const bool needBlendCont = !prepared.deferredActive && hasTransparentDraw &&
+      const bool needLateBlend = !prepared.deferredActive && hasTransparentDraw &&
                                  !(prepared.temporal && prepared.temporal->composition) &&
                                  !(prepared.depthOfField && prepared.depthOfField->continuation);
-      if (auto d = decalHost_.prepareForFrame(*device_, extent, prepared.beautyCamera.view,
-                                              prepared.beautyCamera.projection, prepared.primaryFrustumClip,
-                                              needBlendCont)) {
-        captureGiDecals.emplace(*d);
+      if (waterHost_.hasWaterSurfaces()) {
+        if (auto w = waterHost_.prepareForFrame(*device_, extent, prepared.beautyCamera.view,
+                                                prepared.beautyCamera.projection, prepared.primaryFrustumClip,
+                                                needLateBlend)) {
+          captureGiWater.emplace(*w);
+        }
+      }
+      if (decalHost_.hasDecals()) {
+        const bool decalBlendCont = needLateBlend && !captureGiWater.has_value();
+        if (auto d = decalHost_.prepareForFrame(*device_, extent, prepared.beautyCamera.view,
+                                                prepared.beautyCamera.projection, prepared.primaryFrustumClip,
+                                                decalBlendCont)) {
+          captureGiDecals.emplace(*d);
+        }
       }
     }
     const auto sceneEnd = renderPipeline_->recordLiveView(
@@ -2264,6 +2291,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
             .directionalCascades = directionalCascades ? &*directionalCascades : nullptr,
             .skinJointPaletteBuffer = skinJointPaletteBuffer,
             .projectedDecals = captureGiDecals ? &*captureGiDecals : nullptr,
+            .waterSurfaces = captureGiWater ? &*captureGiWater : nullptr,
         });
     if (overlayList) {
       static_cast<void>(drawViewportOverlayInto(
@@ -2516,7 +2544,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       ? renderPipeline_->prepareDepthOfField(captureDof, captureTemporalDepth, extent, activeEffects.depthOfField,
                                              activeCam, drawItems, temporal && temporal->composition)
       : std::nullopt;
-  if (decalHost_.hasDecals() && !captureTemporalDepth &&
+  if ((decalHost_.hasDecals() || waterHost_.hasWaterSurfaces()) && !captureTemporalDepth &&
       (!liveView_.depthTexture || !liveView_.depthTexture->isSampleable())) {
     if (auto sampled = device_->createTexture(
             {.extent = extent, .sampled = true, .debugName = ATL_DEBUG_NAME("capture_decal_depth")});
@@ -2531,15 +2559,25 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                                                static_cast<float>(extent.height))
                : captureClip;
   std::optional<renderer::ProjectedDecalsInput> captureForwardDecals;
-  if (decalHost_.hasDecals() && captureDepth.isSampleable()) {
+  std::optional<renderer::WaterSurfacesInput> captureForwardWater;
+  if ((decalHost_.hasDecals() || waterHost_.hasWaterSurfaces()) && captureDepth.isSampleable()) {
     const bool hasTransparentDraw = std::ranges::any_of(drawItems, [](const DrawItem& item) {
       return renderer::isTransparentAlphaMode(item.material->alphaMode());
     });
-    const bool needBlendCont =
+    const bool needLateBlend =
         hasTransparentDraw && !(temporal && temporal->composition) && !(dof && dof->continuation);
-    if (auto d = decalHost_.prepareForFrame(*device_, extent, camera.value().view, camera.value().projection,
-                                            primaryClip, needBlendCont)) {
-      captureForwardDecals.emplace(*d);
+    if (waterHost_.hasWaterSurfaces()) {
+      if (auto w = waterHost_.prepareForFrame(*device_, extent, camera.value().view, camera.value().projection,
+                                              primaryClip, needLateBlend)) {
+        captureForwardWater.emplace(*w);
+      }
+    }
+    if (decalHost_.hasDecals()) {
+      const bool decalBlendCont = needLateBlend && !captureForwardWater.has_value();
+      if (auto d = decalHost_.prepareForFrame(*device_, extent, camera.value().view, camera.value().projection,
+                                              primaryClip, decalBlendCont)) {
+        captureForwardDecals.emplace(*d);
+      }
     }
   }
   if (activeLensOn) {
@@ -2603,6 +2641,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       .directionalCascades = directionalCascades ? &*directionalCascades : nullptr,
       .skinning = captureSkinning ? &*captureSkinning : nullptr,
       .projectedDecals = captureForwardDecals ? &*captureForwardDecals : nullptr,
+      .waterSurfaces = captureForwardWater ? &*captureForwardWater : nullptr,
   });
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd,

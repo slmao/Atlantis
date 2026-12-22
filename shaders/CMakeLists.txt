@@ -514,6 +514,19 @@ atlantis_declare_base_shader(
   GROUPS core runtime android
 )
 
+# Spec 0278 / ADR 0315 D1: depth-absorbing, refracting, shoreline-foam water surface pass.
+atlantis_declare_base_shader(
+  ID water_surface NAME water_surface SUBDIR water_surface
+  SOURCE "${_atlantis_shader_src_root}/water_surface/water_surface.slang"
+  UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 2
+  VERTEX_PUSH_BYTES 80 FRAGMENT_PUSH_BYTES 80
+  VERTEX_STORAGE_BUFFER FRAGMENT_STORAGE_BUFFER_COUNT 1
+  SOURCE_DEPENDENCY
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
+  GROUPS core runtime android
+)
+
 # Spec 0247 / ADR 0288 D3: 7 canonical vertex-only hardware-instanced static-mesh shaders.
 set(_atlantis_instanced_geometry_src "${_atlantis_shader_src_root}/instanced/instanced_geometry.slang")
 set(_atlantis_instanced_shadow_src "${_atlantis_shader_src_root}/instanced/instanced_shadow.slang")

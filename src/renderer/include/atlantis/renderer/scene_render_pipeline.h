@@ -656,6 +656,8 @@ struct LiveViewRecordBindings {
   rhi::Buffer* skinJointPaletteBuffer = nullptr;
   // Spec 0274 / ADR 0311: optional linear-HDR projected ground decals.
   const ProjectedDecalsInput* projectedDecals = nullptr;
+  // Spec 0281 / ADR 0318: optional linear-HDR depth-absorbing water surfaces.
+  const WaterSurfacesInput* waterSurfaces = nullptr;
 };
 
 // Concrete, move-only, frame-thread-only rendering pipeline orchestrator (Spec 0196 / ADR 0237).

@@ -100,6 +100,8 @@ public interface IGameContext
     IUiView Ui => EmptyUiView.Instance;
     // World-space depth-projected ground decals (Spec 0274 R6 / ADR 0311 D5).
     IDecalView Decals => EmptyDecalView.Instance;
+    // Depth-absorbing, refracting, shoreline-foam water surfaces (Spec 0281 R5 / ADR 0318 D4).
+    IWaterView Water => EmptyWaterView.Instance;
     IAudioView Audio { get; }
     ISceneManager Scenes { get; }
     ISaveStore Saves { get; }

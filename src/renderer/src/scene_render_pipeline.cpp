@@ -1155,6 +1155,7 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
       .instancing = instancing ? &*instancing : nullptr,
       .skinning = skinning ? &*skinning : nullptr,
       .projectedDecals = bindings.projectedDecals,
+      .waterSurfaces = bindings.waterSurfaces,
   });
 }
 

@@ -36,6 +36,7 @@
 #include <atlantis/runtime/decal_host.h>
 #include <atlantis/runtime/hud_host.h>
 #include <atlantis/runtime/ui_render_host.h>
+#include <atlantis/runtime/water_host.h>
 #include <atlantis/runtime/environment_realization.h>
 #include <atlantis/runtime/exit_reason.h>
 #include <atlantis/runtime/frame_overlay.h>
@@ -506,6 +507,10 @@ class RuntimeApplication {
   [[nodiscard]] bool setProjectedDecals(std::span<const ProjectedDecalCommand> decals);
   void clearProjectedDecals() noexcept;
   [[nodiscard]] std::size_t projectedDecalCount() const noexcept;
+  // Water surfaces (Spec 0281 R3 / ADR 0318 D3).
+  [[nodiscard]] bool setWaterSurfaces(std::span<const WaterSurfaceCommand> surfaces);
+  void clearWaterSurfaces() noexcept;
+  [[nodiscard]] std::size_t waterSurfaceCount() const noexcept;
   [[nodiscard]] std::optional<std::uint32_t> loadAudioWav(const std::string& utf8Path);
   [[nodiscard]] bool unloadAudioClip(std::uint32_t clipId);
   [[nodiscard]] bool playAudioSfx(std::uint32_t clipId, float volume, float pitch, float pan = 0.0f);
@@ -702,6 +707,7 @@ class RuntimeApplication {
   HudHost hudHost_;
   UiRenderHost uiRenderHost_;
   DecalHost decalHost_;
+  WaterHost waterHost_;
   AudioHost audioHost_;
   std::unique_ptr<atlantis::rhi::Buffer> cameraBuffer_;
 

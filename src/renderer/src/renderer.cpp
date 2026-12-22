@@ -1028,6 +1028,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   const bool bloomOn = bloom != nullptr && bloom->strength > 0.0f;
   const ProjectedDecalsInput* projectedDecals =
       (params.projectedDecals != nullptr && !params.projectedDecals->batches.empty()) ? params.projectedDecals : nullptr;
+  const WaterSurfacesInput* waterSurfaces =
+      (params.waterSurfaces != nullptr && params.waterSurfaces->instanceCount > 0U) ? params.waterSurfaces : nullptr;
   FrameDrawStats drawStats{};
   std::uint32_t instanceCursor = 0;
   std::uint32_t skinCursor = 0;
@@ -1609,7 +1611,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     });
   } else if (diffuseGi) {
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true, true>(cmd); });
-  } else if (opaqueOnly || temporal || depthOfField || projectedDecals) {
+  } else if (opaqueOnly || temporal || depthOfField || projectedDecals || waterSurfaces) {
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true>(cmd); });
   } else {
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<false>(cmd); });
@@ -1702,7 +1704,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.reads(compose, diffuseResponse, rhi::ResourceState::ShaderRead);
     builder.reads(compose, diffuseFallback, rhi::ResourceState::ShaderRead);
     builder.reads(compose, trace, rhi::ResourceState::ShaderRead);
-    const bool blendAfterGi = diffuseGi->blendAfterComposition && !depthOfField && !projectedDecals;
+    const bool blendAfterGi = diffuseGi->blendAfterComposition && !depthOfField && !projectedDecals && !waterSurfaces;
     if (blendAfterGi) {
       builder.reads(compose, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
       builder.reads(compose, shadowMapResource, rhi::ResourceState::ShaderRead);
@@ -1994,6 +1996,36 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     postColor = &projectedDecals->hdrTarget;
   }
 
+  const auto waterResourceIndex = bloomResourceBase;
+  if (waterSurfaces) {
+    ATLANTIS_CHECK_MSG(depthTarget.isSampleable(), "water_surfaces requires a sampleable main depthTarget");
+    const auto waterHdr = builder.declareResource("water_surface_hdr");
+    const auto waterPass = builder.declarePass("water_surfaces");
+    builder.reads(waterPass, postResource, rhi::ResourceState::ShaderRead);
+    builder.reads(waterPass, depthResource, rhi::ResourceState::ShaderRead);
+    builder.writes(waterPass, waterHdr, rhi::ResourceState::ColorAttachmentOutput);
+    builder.setExecute(waterPass, [&, waterSurfaces, input = postColor](rhi::CommandList& cmd) {
+      {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+        ATL_PROFILE_GPU_SCOPE(cmd, "Water surfaces HDR copy");
+#endif
+        cmd.bindPipeline(waterSurfaces->copyPipeline);
+        cmd.bindTexture(0, *input, waterSurfaces->depthSampler);
+        cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+        cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+        cmd.drawIndexed(3);
+      }
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "Water surfaces");
+#endif
+      drawStats.mainPassDrawCalls +=
+          recordWaterSurfaces(cmd, cameraUniformBuffer, *input, depthTarget, *waterSurfaces);
+    });
+    ++bloomResourceBase;
+    postResource = waterHdr;
+    postColor = &waterSurfaces->hdrTarget;
+  }
+
   const auto temporalResourceBase = bloomResourceBase;
   if (temporal) {
     const auto next = builder.declareResource("taa_history_next");
@@ -2075,37 +2107,47 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
 
   const bool hasTransparentDraw =
       std::ranges::any_of(drawOrder, [&](auto index) { return isBlended(drawItems[index]); });
+  const bool waterBlendContinuation =
+      !opaqueProbe && waterSurfaces != nullptr && hasTransparentDraw &&
+      waterSurfaces->blendContinuation != nullptr && waterSurfaces->blendCopyPipeline != nullptr &&
+      !(temporal && temporal->composition) && !(depthOfField && depthOfField->continuation);
   const bool decalBlendContinuation =
-      !opaqueProbe && projectedDecals != nullptr && hasTransparentDraw &&
+      !opaqueProbe && !waterBlendContinuation && projectedDecals != nullptr && hasTransparentDraw &&
       projectedDecals->blendContinuation != nullptr && projectedDecals->blendCopyPipeline != nullptr &&
       !(temporal && temporal->composition) && !(depthOfField && depthOfField->continuation);
   auto* blendTarget = temporal && temporal->composition ? temporal->composition
       : depthOfField && depthOfField->continuation ? depthOfField->continuation
+      : waterBlendContinuation ? waterSurfaces->blendContinuation
       : decalBlendContinuation ? projectedDecals->blendContinuation
       : nullptr;
   const auto blendResource = bloomResourceBase;
   if (blendTarget) {
     const char* passName = depthOfField && depthOfField->continuation ? "dof_blended_composite"
                          : temporal && temporal->composition        ? "taa_blended_composite"
+                         : waterBlendContinuation                     ? "water_blended_composite"
                                                                       : "decal_blended_composite";
     const char* resName = depthOfField && depthOfField->continuation ? "dof_composed_hdr"
                         : temporal && temporal->composition        ? "taa_composed_hdr"
+                        : waterBlendContinuation                     ? "water_composed_hdr"
                                                                      : "decal_composed_hdr";
     const auto composite = builder.declarePass(passName);
     const auto composed = builder.declareResource(resName);
     auto* copy = temporal && temporal->composition ? &temporal->composite
                : depthOfField && depthOfField->continuation ? depthOfField->copy
-                                                            : projectedDecals->blendCopyPipeline;
+               : waterBlendContinuation ? waterSurfaces->blendCopyPipeline
+                                        : projectedDecals->blendCopyPipeline;
     auto* point = temporal && temporal->composition ? &temporal->point
                 : depthOfField && depthOfField->continuation ? &depthOfField->point
-                                                             : &projectedDecals->depthSampler;
+                : waterBlendContinuation ? &waterSurfaces->depthSampler
+                                         : &projectedDecals->depthSampler;
+    const bool latePostBlendContinuation = waterBlendContinuation || decalBlendContinuation;
     builder.reads(composite, postResource, rhi::ResourceState::ShaderRead);
     builder.reads(composite, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
     builder.reads(composite, shadowMapResource, rhi::ResourceState::ShaderRead);
-    if (decalBlendContinuation && opaqueProbeAtlas) {
+    if (latePostBlendContinuation && opaqueProbeAtlas) {
       builder.reads(composite, *opaqueProbeAtlas, rhi::ResourceState::ShaderRead);
     }
-    if (decalBlendContinuation && forwardPlanarReflection) {
+    if (latePostBlendContinuation && forwardPlanarReflection) {
       builder.reads(composite, *forwardPlanarReflection, rhi::ResourceState::ShaderRead);
     }
     builder.writes(composite, composed, rhi::ResourceState::ColorAttachmentOutput);
@@ -2437,6 +2479,11 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   if (projectedDecals) {
     bindings.push_back({.resource = compileResult.value().resourceAt(decalResourceIndex),
                         .hdrColorTarget = &projectedDecals->hdrTarget,
+                        .finalState = std::nullopt});
+  }
+  if (waterSurfaces) {
+    bindings.push_back({.resource = compileResult.value().resourceAt(waterResourceIndex),
+                        .hdrColorTarget = &waterSurfaces->hdrTarget,
                         .finalState = std::nullopt});
   }
   if (temporal) {

@@ -8,6 +8,7 @@ add_library(atlantis_renderer STATIC
   src/material.cpp
   src/planar_reflection.cpp
   src/projected_decals.cpp
+  src/water_surfaces.cpp
   src/renderer.cpp
   src/scene_render_pipeline.cpp
   src/view_effects.cpp
