@@ -177,14 +177,25 @@ public sealed record UiEditScope(
     bool AllowBindings = true,
     bool AllowStructure = true)
 {
-    // Null means unrestricted; an explicit empty set denies all targets (Spec 0252 R1).
+    // Null means unrestricted; an explicit empty set denies all targets; part scopes never elevate to parent (Spec 0252 R1, Spec 0275 R2).
     public bool IsNodeAllowed(UiDocument doc, string nodeId, string? partId = null)
     {
         if (AllowedNodeIds is null) return true;
         if (AllowedNodeIds.Count == 0) return false;
-        if (!string.IsNullOrEmpty(partId) && AllowedNodeIds.Contains($"{nodeId}/{partId}")) return true;
-        if (AllowedNodeIds.Contains(nodeId)) return true;
-        string current = nodeId;
+        string targetNode = nodeId;
+        string? targetPart = partId;
+        if (string.IsNullOrEmpty(targetPart))
+        {
+            int slash = nodeId.IndexOf('/');
+            if (slash > 0 && slash < nodeId.Length - 1)
+            {
+                targetNode = nodeId.Substring(0, slash);
+                targetPart = nodeId.Substring(slash + 1);
+            }
+        }
+        if (!string.IsNullOrEmpty(targetPart) && AllowedNodeIds.Contains($"{targetNode}/{targetPart}")) return true;
+        if (AllowedNodeIds.Contains(targetNode)) return true;
+        string current = targetNode;
         while (doc.Root.TryFindParent(current, out UiNode? parent, out _, out _) && parent is not null)
         {
             if (AllowedNodeIds.Contains(parent.Id)) return true;

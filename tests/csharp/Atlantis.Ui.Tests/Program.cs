@@ -56,6 +56,7 @@ internal static class Program
                     UiM10EfficiencyTests.Run(fixturesDir);
                     UiM10RBatchATests.Run(fixturesDir);
                     UiM10RBatchBTests.Run(fixturesDir, cliDll);
+                    UiM10RBatchCTests.Run(fixturesDir);
                     break;
                 case "ui-m81-widgets":
                     UiM81WidgetsTests.Run(fixturesDir);
@@ -86,6 +87,9 @@ internal static class Program
                     break;
                 case "ui-m10r-batch-b":
                     UiM10RBatchBTests.Run(fixturesDir, cliDll);
+                    break;
+                case "ui-m10r-batch-c":
+                    UiM10RBatchCTests.Run(fixturesDir);
                     break;
                 default:
                     Console.Error.WriteLine($"Unknown suite '{suite}'.");

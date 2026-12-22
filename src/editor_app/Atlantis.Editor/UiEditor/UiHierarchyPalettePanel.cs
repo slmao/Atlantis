@@ -5,6 +5,8 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -40,7 +42,9 @@ public sealed class UiHierarchyPalettePanel : Border
         CornerRadius = new CornerRadius(6),
     };
     private readonly StackPanel _treeRows = new() { Spacing = 2, Margin = new Thickness(6, 5) };
+    private readonly TextBlock _selCountBadge = new() { FontSize = 10, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.CyanText, VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
     private IReadOnlyList<UiHierarchyItem> _allItems = Array.Empty<UiHierarchyItem>();
+    private readonly List<string> _visibleIds = new();
 
     public UiHierarchyPalettePanel(UiEditorWorkspaceModel workspace)
     {
@@ -92,6 +96,7 @@ public sealed class UiHierarchyPalettePanel : Border
 
         // Hierarchy header with compact extract-component, reorder, and delete actions (Spec 0252 R4).
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
+        actions.Children.Add(_selCountBadge);
         actions.Children.Add(MakeMiniTool("+C", "Extract selected node to reusable component", ExtractSelectedToComponent));
         actions.Children.Add(MakeMiniTool("↑", "Move node up", () => MoveSelected(-1)));
         actions.Children.Add(MakeMiniTool("↓", "Move node down", () => MoveSelected(1)));
@@ -227,7 +232,11 @@ public sealed class UiHierarchyPalettePanel : Border
     private void RebuildTreeRows()
     {
         _treeRows.Children.Clear();
+        _visibleIds.Clear();
         string filter = (_searchBox.Text ?? "").Trim();
+        var selectedSet = new HashSet<string>(_workspace.SelectedNodeIds, StringComparer.Ordinal);
+        _selCountBadge.IsVisible = selectedSet.Count > 1;
+        if (selectedSet.Count > 1) _selCountBadge.Text = $"{selectedSet.Count} sel";
 
         foreach (UiHierarchyItem item in _allItems)
         {
@@ -237,7 +246,9 @@ public sealed class UiHierarchyPalettePanel : Border
                 !(item.SlotName?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false))
                 continue;
 
-            bool isSelected = string.Equals(item.NodeId, _workspace.SelectedNodeId, StringComparison.Ordinal);
+            _visibleIds.Add(item.NodeId);
+            bool isPrimary = string.Equals(item.NodeId, _workspace.SelectedNodeId, StringComparison.Ordinal);
+            bool isSelected = isPrimary || selectedSet.Contains(item.NodeId);
             var rowDock = new DockPanel { LastChildFill = true };
 
             // Right badges: lock/diag + muted mono type.
@@ -304,14 +315,32 @@ public sealed class UiHierarchyPalettePanel : Border
                 Height = 27,
                 MinHeight = 27,
                 Padding = new Thickness(7, 0),
-                Background = isSelected ? UiEditorTheme.AccentSoft : Brushes.Transparent,
-                BorderBrush = isSelected ? UiEditorTheme.AccentBorder : Brushes.Transparent,
+                Background = isPrimary ? UiEditorTheme.AccentSoft : (isSelected ? UiEditorTheme.CyanSoft : Brushes.Transparent),
+                BorderBrush = isPrimary ? UiEditorTheme.AccentBorder : (isSelected ? UiEditorTheme.CyanBorder : Brushes.Transparent),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(6),
+                Tag = capturedId,
             };
-            btn.Click += (_, _) => _workspace.SelectNode(capturedId);
+            btn.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
+            {
+                if (!e.GetCurrentPoint(btn).Properties.IsLeftButtonPressed) return;
+                HandleRowSelect(capturedId, e.KeyModifiers);
+                e.Handled = true;
+            }, RoutingStrategies.Tunnel);
+            btn.Click += (_, _) => HandleRowSelect(capturedId, KeyModifiers.None);
             _treeRows.Children.Add(btn);
         }
+    }
+
+    // Dispatches plain, Ctrl (toggle), or Shift (visible range) hierarchy selection (Spec 0275 R1).
+    internal void HandleRowSelect(string nodeId, KeyModifiers modifiers)
+    {
+        if (modifiers.HasFlag(KeyModifiers.Control))
+            _workspace.ToggleSelectNode(nodeId);
+        else if (modifiers.HasFlag(KeyModifiers.Shift))
+            _workspace.SelectNodeRange(_visibleIds, nodeId);
+        else
+            _workspace.SelectNode(nodeId);
     }
 
     private static Button MakeMiniTool(string glyph, string tip, Action onClick, bool danger = false)

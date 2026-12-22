@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
@@ -36,6 +37,7 @@ public sealed class UiCanvasControl : Control
     private static readonly Pen ArtboardBorderPen = new(UiEditorTheme.Solid(0x3B4254), 1);
     private static readonly Pen SafeAreaPen = new(UiEditorTheme.Alpha(0xB8, 0x60C8FF), 1, new DashStyle(new double[] { 4, 4 }, 0));
     private static readonly Pen SelectionPen = new(UiEditorTheme.Solid(0x4C8BF5), 2);
+    private static readonly Pen MultiSelectionPen = new(UiEditorTheme.Solid(0x38BDF8), 1.5, new DashStyle(new double[] { 4, 2 }, 0));
     private static readonly Pen ConflictPen = new(UiEditorTheme.Error, 2, new DashStyle(new double[] { 4, 2 }, 0));
     private static readonly Pen StretchAxisPen = new(UiEditorTheme.Alpha(0xCC, 0x38BDF8), 1.5, new DashStyle(new double[] { 3, 2 }, 0));
     private static readonly Pen HandleBorderPen = new(UiEditorTheme.Primary, 1.5);
@@ -164,11 +166,21 @@ public sealed class UiCanvasControl : Control
             }
         }
 
-        if (_workspace.Mode == UiEditorMode.Edit && _workspace.SelectedNodeId is { } selId && instance.FindNode(selId) is { } selNode)
+        if (_workspace.Mode == UiEditorMode.Edit && _workspace.SelectedNodeIds.Count > 0)
         {
-            Rect sr = ToControlRect(selNode.ScreenRect, ox, oy, scale);
-            context.DrawRectangle(null, selNode.LayoutInfo.HasConflict ? ConflictPen : SelectionPen, sr);
-            DrawSelectionChrome(context, sr, selNode);
+            foreach (string selItem in _workspace.SelectedNodeIds)
+            {
+                if (string.Equals(selItem, _workspace.SelectedNodeId, StringComparison.Ordinal)) continue;
+                if (instance.FindNode(selItem) is not { } extraNode) continue;
+                Rect er = ToControlRect(extraNode.ScreenRect, ox, oy, scale);
+                context.DrawRectangle(null, extraNode.LayoutInfo.HasConflict ? ConflictPen : MultiSelectionPen, er);
+            }
+            if (_workspace.SelectedNodeId is { } selId && instance.FindNode(selId) is { } selNode)
+            {
+                Rect sr = ToControlRect(selNode.ScreenRect, ox, oy, scale);
+                context.DrawRectangle(null, selNode.LayoutInfo.HasConflict ? ConflictPen : SelectionPen, sr);
+                DrawSelectionChrome(context, sr, selNode, _workspace.SelectedNodeIds.Count);
+            }
         }
 
         if (_workspace.Drag.Current is { } drag)
@@ -276,7 +288,7 @@ public sealed class UiCanvasControl : Control
         }
     }
 
-    private static void DrawSelectionChrome(DrawingContext ctx, Rect sr, UiRuntimeNode selNode)
+    private static void DrawSelectionChrome(DrawingContext ctx, Rect sr, UiRuntimeNode selNode, int selectedCount)
     {
         const double hs = 7.0;
         double half = hs * 0.5;
@@ -311,7 +323,8 @@ public sealed class UiCanvasControl : Control
             ? ap.AsString()
             : "topLeft";
         string summary = UiEditorWorkspaceModel.FormatLayoutSummary(selNode);
-        var ft = new FormattedText($"{selNode.Id} · {anchor} · {summary}", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, MonoTypeface, 10, Brushes.White);
+        string multiTag = selectedCount > 1 ? $" (+{selectedCount - 1} sel)" : "";
+        var ft = new FormattedText($"{selNode.Id}{multiTag} · {anchor} · {summary}", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, MonoTypeface, 10, Brushes.White);
         double ly = sr.Top - ft.Height - 6;
         if (ly < RulerSize + 36) ly = sr.Top + 4;
         Rect pill = new(sr.Left, ly, ft.Width + 10, ft.Height + 4);
@@ -342,8 +355,33 @@ public sealed class UiCanvasControl : Control
             return;
         }
 
-        string? hitId = _workspace.PickNodeAtScreenPoint(vx, vy);
-        if (hitId is not null) _workspace.BeginCanvasDrag(hitId, vx, vy, out _);
+        HandleCanvasPointerPress(vx, vy, e.KeyModifiers);
+    }
+
+    // Handles canvas hit-testing with Ctrl (toggle) and Shift (range) multi-select modifiers (Spec 0275 R1).
+    internal void HandleCanvasPointerPress(float vx, float vy, KeyModifiers modifiers)
+    {
+        string? hitId = _workspace.HitTestNodeAtScreenPoint(vx, vy);
+        if (modifiers.HasFlag(KeyModifiers.Control))
+        {
+            if (hitId is not null) _workspace.ToggleSelectNode(hitId);
+            return;
+        }
+        if (modifiers.HasFlag(KeyModifiers.Shift))
+        {
+            if (hitId is not null)
+                _workspace.SelectNodeRange(_workspace.GetHierarchy().Select(static h => h.NodeId).ToList(), hitId);
+            return;
+        }
+        if (hitId is not null)
+        {
+            _workspace.SelectNode(hitId);
+            _workspace.BeginCanvasDrag(hitId, vx, vy, out _);
+        }
+        else
+        {
+            _workspace.ClearSelection();
+        }
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)

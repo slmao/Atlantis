@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Atlantis.Ui.Core;
+using Atlantis.Ui.Core.Components;
 
 namespace Atlantis.Ui.Authoring;
 
@@ -19,6 +20,7 @@ public sealed record UiSessionDiscovery(string Protocol, int Port, string Token,
 public sealed class UiAuthoringServer : IDisposable
 {
     private readonly UiAuthoringSession _session;
+    private readonly UiReviewHandoffQueue _reviewQueue;
     private readonly object _writerLock = new();
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new();
@@ -27,9 +29,14 @@ public sealed class UiAuthoringServer : IDisposable
     private readonly Task _acceptLoop;
     private bool _disposed;
 
-    public UiAuthoringServer(UiAuthoringSession session, string? projectRoot = null, string? discoveryFilePath = null)
+    public UiAuthoringServer(
+        UiAuthoringSession session,
+        string? projectRoot = null,
+        string? discoveryFilePath = null,
+        UiReviewHandoffQueue? reviewQueue = null)
     {
         _session = session;
+        _reviewQueue = reviewQueue ?? new UiReviewHandoffQueue();
         _token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
         _discoveryPath = discoveryFilePath;
         _listener = new TcpListener(IPAddress.Loopback, 0);
@@ -42,9 +49,12 @@ public sealed class UiAuthoringServer : IDisposable
 
     public int Port { get; }
     public UiSessionDiscovery Discovery { get; }
+    public UiReviewHandoffQueue ReviewQueue => _reviewQueue;
     public event Action<string, ulong>? DocumentChanged;
     // Fired outside the writer lock after a successful ui.save so attached editors sync dirty state (Spec 0269 R3).
     public event Action<string, ulong, string?, string?>? DocumentSaved;
+    // Fired outside the writer lock when ui.previewDiff stages a proposal into the shared review queue (Spec 0275 R3).
+    public event Action<UiReviewProposal>? ReviewProposalStaged;
     // Optional callback exposing live editor active document & selection to ui.describe (Spec 0254 R2).
     public Func<(string? ActiveDocumentId, string? SelectedNodeId)>? EditorContextProvider { get; set; }
 
@@ -115,6 +125,7 @@ public sealed class UiAuthoringServer : IDisposable
         string response;
         (string Doc, ulong Rev)? changed = null;
         (string Doc, ulong Rev, string? Path, string? Sha)? saved = null;
+        UiReviewProposal? stagedProposal = null;
         try
         {
             using JsonDocument jdoc = JsonDocument.Parse(line);
@@ -135,7 +146,7 @@ public sealed class UiAuthoringServer : IDisposable
                     "ui.describe" => HandleDescribe(p),
                     "ui.read" => HandleRead(p),
                     "ui.queryLayout" => HandleQueryLayout(p),
-                    "ui.previewDiff" => HandlePreviewDiff(p),
+                    "ui.previewDiff" => HandlePreviewDiff(p, out stagedProposal),
                     "ui.propose" or "ui.validate" => HandlePropose(p),
                     "ui.commit" => HandleCommit(p, out changed),
                     "ui.validateAndRepair" => HandleValidateAndRepair(p, out changed),
@@ -162,6 +173,11 @@ public sealed class UiAuthoringServer : IDisposable
         if (saved is { } sv)
         {
             try { DocumentSaved?.Invoke(sv.Doc, sv.Rev, sv.Path, sv.Sha); }
+            catch { }
+        }
+        if (stagedProposal is { } sp)
+        {
+            try { ReviewProposalStaged?.Invoke(sp); }
             catch { }
         }
         return response;
@@ -535,7 +551,7 @@ public sealed class UiAuthoringServer : IDisposable
             foreach (UiNode sChild in kv.Value) WriteInstanceSlotsRecursive(w, sChild);
     }
 
-    // Emits compact task-scoped context (selection, locks, component digests, compatible ports, layout & diagnostics) (Spec 0268 R2).
+    // Emits compact task-scoped context supporting authored nodes, component instances, expanded parts, and missing-focus diagnostics (Spec 0268 R2, Spec 0275 R2).
     private void WriteScopedDescribe(
         Utf8JsonWriter w,
         UiDocument doc,
@@ -548,14 +564,20 @@ public sealed class UiAuthoringServer : IDisposable
         UiSessionPolicy pol,
         IReadOnlyList<string> docIds)
     {
+        bool hasExplicitFocus = requestedFocus.Count > 0;
         var effectiveFocus = new List<string>();
-        if (requestedFocus.Count > 0) effectiveFocus.AddRange(requestedFocus);
-        else if (!string.IsNullOrWhiteSpace(selectedNode)) effectiveFocus.Add(selectedNode);
-        else if (pol.AiScopeCeiling?.AllowedNodeIds is { Count: > 0 } ceilIds) effectiveFocus.AddRange(ceilIds);
-        else effectiveFocus.Add(doc.Root.Id);
+        var focusSeen = new HashSet<string>(StringComparer.Ordinal);
+        void AddFocus(string id) { if (!string.IsNullOrWhiteSpace(id) && focusSeen.Add(id)) effectiveFocus.Add(id); }
+
+        if (hasExplicitFocus) foreach (string f in requestedFocus) AddFocus(f);
+        else if (!string.IsNullOrWhiteSpace(selectedNode)) AddFocus(selectedNode);
+        else if (pol.AiScopeCeiling?.AllowedNodeIds is { Count: > 0 } ceilIds) foreach (string c in ceilIds) AddFocus(c);
+        else AddFocus(doc.Root.Id);
 
         var focusSubtreeIds = new HashSet<string>(StringComparer.Ordinal);
         var focusNodes = new List<UiNode>();
+        var focusParts = new List<(string FullId, UiExpandedPartTarget Target)>();
+        var unresolvedFocus = new List<string>();
         var referencedWidgets = new HashSet<string>(StringComparer.Ordinal);
         var referencedComponents = new HashSet<string>(StringComparer.Ordinal);
         var referencedPorts = new HashSet<string>(StringComparer.Ordinal);
@@ -565,8 +587,28 @@ public sealed class UiAuthoringServer : IDisposable
         foreach (string fid in effectiveFocus)
         {
             UiNode? start = doc.Root.FindNode(fid);
-            if (start is null) continue;
-            CollectFocusSubtree(start, focusSubtreeIds, focusNodes, referencedWidgets, referencedComponents, referencedPorts, referencedActions);
+            if (start is not null)
+            {
+                CollectFocusSubtree(start, focusSubtreeIds, focusNodes, referencedWidgets, referencedComponents, referencedPorts, referencedActions);
+                if (start.IsComponentInstance && start.Component is not null &&
+                    _session.ProjectCatalog?.Components.TryGet(start.Component.Specifier, out UiComponentDefinition? instDef) == true && instDef is not null)
+                {
+                    foreach (string pt in instDef.Parts.Keys) focusSubtreeIds.Add($"{start.Id}/{pt}");
+                }
+                continue;
+            }
+            if (UiComponentResolver.TryResolveExpandedPart(doc, _session.ProjectCatalog?.Components, fid, out UiExpandedPartTarget? part) && part is not null)
+            {
+                focusSubtreeIds.Add(fid);
+                focusParts.Add((fid, part));
+                referencedComponents.Add(part.Component.Specifier);
+                if (part.TemplatePart.Type is { } wt) referencedWidgets.Add(wt);
+                string partPrefix = part.PartId + ".";
+                foreach (var bkv in part.InstanceNode.Bindings)
+                    if (bkv.Key.StartsWith(partPrefix, StringComparison.Ordinal)) referencedPorts.Add(bkv.Value);
+                continue;
+            }
+            unresolvedFocus.Add(fid);
         }
 
         foreach (string wType in referencedWidgets)
@@ -577,21 +619,33 @@ public sealed class UiAuthoringServer : IDisposable
         if (neededKinds.Count == 0) neededKinds.Add(UiPropKind.String);
 
         bool includeLayout = !p.TryGetProperty("includeLayout", out JsonElement ilEl) || ilEl.ValueKind != JsonValueKind.False;
+        string locale = UiAuthoringProtocol.GetString(p, "locale") ?? "en";
         IReadOnlyList<UiViewportSpec>? reqVps = UiAuthoringProtocol.ParseViewports(p);
         if (reqVps is null && !string.IsNullOrWhiteSpace(taskGoal) &&
             (taskGoal.Contains("narrow", StringComparison.OrdinalIgnoreCase) || taskGoal.Contains("responsive", StringComparison.OrdinalIgnoreCase)))
             reqVps = UiPreviewDiffEngine.ResponsiveViewports;
 
-        var diags = UiDocumentValidator.Validate(doc, _session.Catalog, _session.ProjectCatalog, _session.Ports);
+        var diags = new List<UiDiagnostic>(UiDocumentValidator.Validate(doc, _session.Catalog, _session.ProjectCatalog, _session.Ports));
+        foreach (string missing in unresolvedFocus)
+            diags.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Focus target '{missing}' was not found as a node or component part in '{doc.Id}'.", nodeId: missing, currentRevision: rev));
+
+        bool focusOk = !(hasExplicitFocus && unresolvedFocus.Count > 0);
+        bool docAuthorizedForAi = pol.AllowAiDraftWrites &&
+            pol.IsDocumentAuthorizedForAi(doc.Id, _session.ProjectRoot ?? Discovery.ProjectRoot, out _, _session.GetBackingPath(doc.Id));
 
         w.WriteStartObject();
-        w.WriteBoolean("ok", true);
+        w.WriteBoolean("ok", focusOk);
         w.WriteString("protocol", UiAuthoringProtocol.ProtocolId);
         w.WriteBoolean("scoped", true);
         if (!string.IsNullOrWhiteSpace(Discovery.ProjectRoot)) w.WriteString("projectRoot", Discovery.ProjectRoot);
         w.WriteString("activeDocument", doc.Id);
         if (!string.IsNullOrWhiteSpace(selectedNode)) w.WriteString("selectedNodeId", selectedNode);
         w.WriteNumber("revision", rev);
+        if (!focusOk)
+        {
+            w.WritePropertyName("diagnostics");
+            UiAuthoringProtocol.WriteDiagnostics(w, diags);
+        }
         w.WritePropertyName("documents");
         w.WriteStartArray();
         foreach (string id in docIds) w.WriteStringValue(id);
@@ -620,6 +674,14 @@ public sealed class UiAuthoringServer : IDisposable
         foreach (string fid in effectiveFocus) w.WriteStringValue(fid);
         w.WriteEndArray();
 
+        if (unresolvedFocus.Count > 0)
+        {
+            w.WritePropertyName("missingFocusNodes");
+            w.WriteStartArray();
+            foreach (string missing in unresolvedFocus) w.WriteStringValue(missing);
+            w.WriteEndArray();
+        }
+
         w.WritePropertyName("locks");
         UiAuthoringProtocol.WriteLocks(w, locks);
 
@@ -627,15 +689,26 @@ public sealed class UiAuthoringServer : IDisposable
         w.WriteStartArray();
         foreach (UiNode n in focusNodes)
         {
+            bool allowed = pol.AiScopeCeiling is null || pol.AiScopeCeiling.IsNodeAllowed(doc, n.Id);
             w.WriteStartObject();
             w.WriteString("id", n.Id);
+            w.WriteBoolean("isComponentPart", false);
             if (n.Type is not null) w.WriteString("type", n.Type);
             if (n.Component is not null)
             {
                 w.WriteString("component", n.Component.Specifier);
+                w.WriteString("componentVersion", n.Component.Version);
                 if (!string.IsNullOrEmpty(n.Component.Digest)) w.WriteString("digest", n.Component.Digest);
+                if (_session.ProjectCatalog?.Components.TryGet(n.Component.Specifier, out UiComponentDefinition? cDef) == true && cDef is not null && cDef.Parts.Count > 0)
+                {
+                    w.WritePropertyName("parts");
+                    w.WriteStartArray();
+                    foreach (string pt in cDef.Parts.Keys.OrderBy(static s => s, StringComparer.Ordinal)) w.WriteStringValue($"{n.Id}/{pt}");
+                    w.WriteEndArray();
+                }
             }
-            w.WriteBoolean("allowedByCeiling", pol.AiScopeCeiling is null || pol.AiScopeCeiling.IsNodeAllowed(doc, n.Id));
+            w.WriteBoolean("allowedByCeiling", allowed);
+            w.WriteBoolean("aiWriteAuthorized", docAuthorizedForAi && allowed);
             w.WriteBoolean("lockedStructure", locks.IsLockedForStructure(doc, n.Id, out _));
             if (n.Bindings.Count > 0)
             {
@@ -644,6 +717,58 @@ public sealed class UiAuthoringServer : IDisposable
                 foreach (var bkv in n.Bindings.OrderBy(static k => k.Key, StringComparer.Ordinal)) w.WriteString(bkv.Key, bkv.Value);
                 w.WriteEndObject();
             }
+            w.WriteEndObject();
+        }
+        foreach (var (fullId, part) in focusParts)
+        {
+            bool partAllowed = pol.AiScopeCeiling is null || pol.AiScopeCeiling.IsNodeAllowed(doc, part.InstanceNode.Id, part.PartId);
+            bool parentAllowed = pol.AiScopeCeiling is null || pol.AiScopeCeiling.IsNodeAllowed(doc, part.InstanceNode.Id);
+            bool lockedPos = locks.IsLockedForProperty(doc, part.InstanceNode.Id, "inset", out _, part.PartId);
+            bool lockedContent = locks.IsLockedForProperty(doc, part.InstanceNode.Id, "text", out _, part.PartId);
+            bool lockedStyle = locks.IsLockedForProperty(doc, part.InstanceNode.Id, "color", out _, part.PartId);
+            w.WriteStartObject();
+            w.WriteString("id", fullId);
+            w.WriteBoolean("isComponentPart", true);
+            w.WriteString("parentInstanceId", part.InstanceNode.Id);
+            w.WriteString("partId", part.PartId);
+            if (part.TemplatePart.Type is not null) w.WriteString("type", part.TemplatePart.Type);
+            w.WriteString("component", part.Component.Specifier);
+            w.WriteString("componentVersion", part.Component.Version);
+            w.WriteString("digest", part.Component.Digest);
+            w.WriteBoolean("allowedByCeiling", partAllowed);
+            w.WriteBoolean("parentAllowedByCeiling", parentAllowed);
+            w.WriteBoolean("aiWriteAuthorized", docAuthorizedForAi && partAllowed);
+            w.WriteBoolean("lockedStructure", locks.IsLockedForStructure(doc, part.InstanceNode.Id, out _) || locks.HasLock(fullId, UiLockScope.Subtree));
+            w.WriteBoolean("lockedPosition", lockedPos);
+            w.WriteBoolean("lockedContent", lockedContent);
+            w.WriteBoolean("lockedStyle", lockedStyle);
+
+            // Emit declared exposed/overridable properties and current effective/overridden values for the part.
+            w.WritePropertyName("overridableProps");
+            w.WriteStartArray();
+            if (part.AllowedOverrideProps is { Count: > 0 } exp)
+            {
+                foreach (string ep in exp.OrderBy(static s => s, StringComparer.Ordinal)) w.WriteStringValue(ep);
+            }
+            else if (part.TemplatePart.Type is { } wt && _session.Catalog.TryGetWidget(wt, out UiWidgetSchema? pws) && pws is not null)
+            {
+                foreach (string pn in pws.Properties.Keys.OrderBy(static s => s, StringComparer.Ordinal)) w.WriteStringValue(pn);
+            }
+            w.WriteEndArray();
+
+            w.WritePropertyName("overriddenProps");
+            w.WriteStartArray();
+            foreach (string op in part.OverriddenProps.OrderBy(static s => s, StringComparer.Ordinal)) w.WriteStringValue(op);
+            w.WriteEndArray();
+
+            w.WritePropertyName("effectiveProps");
+            w.WriteStartObject();
+            foreach (var pkv in part.EffectiveProps.OrderBy(static k => k.Key, StringComparer.Ordinal))
+            {
+                w.WritePropertyName(pkv.Key);
+                pkv.Value.WriteJson(w);
+            }
+            w.WriteEndObject();
             w.WriteEndObject();
         }
         w.WriteEndArray();
@@ -691,7 +816,7 @@ public sealed class UiAuthoringServer : IDisposable
 
         if (includeLayout)
         {
-            var probes = UiPreviewDiffEngine.QueryLayout(doc, _session.ProjectCatalog, reqVps, "en");
+            var probes = UiPreviewDiffEngine.QueryLayout(doc, _session.ProjectCatalog, reqVps, locale);
             w.WritePropertyName("layout");
             w.WriteStartArray();
             foreach (UiViewportProbeResult vp in probes)
@@ -787,12 +912,90 @@ public sealed class UiAuthoringServer : IDisposable
         });
     }
 
-    private string HandlePreviewDiff(JsonElement p)
+    private string HandlePreviewDiff(JsonElement p, out UiReviewProposal? staged)
     {
+        staged = null;
         UiCommitRequest req = ParseCommitReq(p);
         string locale = UiAuthoringProtocol.GetString(p, "locale") ?? "en";
-        UiPreviewDiffResult res = UiPreviewDiffEngine.PreviewTransaction(_session, req, UiAuthoringProtocol.ParseViewports(p), locale);
-        return WriteJson(w => UiAuthoringProtocol.WritePreviewDiff(w, res));
+        IReadOnlyList<UiViewportSpec>? viewports = UiAuthoringProtocol.ParseViewports(p);
+        bool stageForReview = p.TryGetProperty("stageForReview", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.True;
+        UiPreviewDiffResult res = UiPreviewDiffEngine.PreviewTransaction(_session, req, viewports, locale);
+
+        if (stageForReview)
+        {
+            string groupId = UiAuthoringProtocol.GetString(p, "groupId") ?? (string.IsNullOrWhiteSpace(req.RequestId) ? "mcp_review" : req.RequestId);
+            bool touchesSharedTemplate = p.TryGetProperty("touchesSharedTemplate", out JsonElement tplEl) && tplEl.ValueKind == JsonValueKind.True;
+            staged = _reviewQueue.Stage(_session, groupId, req, touchesSharedTemplate, viewports, locale);
+        }
+
+        UiReviewProposal? capturedStaged = staged;
+        return WriteJson(w =>
+        {
+            if (capturedStaged is null)
+            {
+                UiAuthoringProtocol.WritePreviewDiff(w, res);
+                return;
+            }
+            w.WriteStartObject();
+            w.WriteBoolean("ok", res.Ok && capturedStaged.Status != UiReviewStatus.Conflict);
+            w.WriteNumber("baseRevision", res.BaseRevision);
+            w.WriteNumber("projectedRevision", res.ProjectedRevision);
+            w.WritePropertyName("diff");
+            w.WriteStartArray();
+            foreach (UiDiffEntry d in res.Diff)
+            {
+                w.WriteStartObject();
+                w.WriteString("kind", d.Kind);
+                w.WriteString("nodeId", d.NodeId);
+                if (d.Detail is not null) w.WriteString("detail", d.Detail);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            w.WritePropertyName("mintedRefs");
+            w.WriteStartObject();
+            foreach (var kv in res.MintedRefs.OrderBy(static x => x.Key, StringComparer.Ordinal)) w.WriteString(kv.Key, kv.Value);
+            w.WriteEndObject();
+            w.WritePropertyName("viewports");
+            UiAuthoringProtocol.WriteViewportProbes(w, res.Viewports);
+            w.WritePropertyName("diagnostics");
+            UiAuthoringProtocol.WriteDiagnostics(w, capturedStaged.Diagnostics.Count > 0 ? capturedStaged.Diagnostics : res.Diagnostics);
+
+            w.WritePropertyName("stagedProposal");
+            w.WriteStartObject();
+            w.WriteString("proposalId", capturedStaged.ProposalId);
+            w.WriteString("groupId", capturedStaged.GroupId);
+            w.WriteString("documentId", capturedStaged.DocumentId);
+            w.WriteString("summary", capturedStaged.Summary);
+            w.WriteNumber("baseRevision", capturedStaged.BaseRevision);
+            w.WriteString("baseDocumentDigest", capturedStaged.BaseDocumentDigest);
+            w.WriteString("status", capturedStaged.Status.ToString());
+            w.WriteBoolean("touchesSharedTemplate", capturedStaged.TouchesSharedTemplate);
+            w.WriteNumber("diffCount", capturedStaged.Diff.Count);
+            w.WritePropertyName("viewportDeltas");
+            w.WriteStartArray();
+            foreach (UiViewportDelta vd in capturedStaged.ViewportDeltas)
+            {
+                w.WriteStartObject();
+                w.WriteString("viewport", vd.Viewport);
+                w.WriteNumber("beforeOverflowCount", vd.BeforeOverflowCount);
+                w.WriteNumber("afterOverflowCount", vd.AfterOverflowCount);
+                w.WriteNumber("beforeClippedCount", vd.BeforeClippedCount);
+                w.WriteNumber("afterClippedCount", vd.AfterClippedCount);
+                w.WriteNumber("movedNodeCount", vd.MovedNodeCount);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            w.WritePropertyName("affectedInstanceIds");
+            w.WriteStartArray();
+            foreach (string aid in capturedStaged.AffectedInstanceIds) w.WriteStringValue(aid);
+            w.WriteEndArray();
+            w.WritePropertyName("referencedAssets");
+            w.WriteStartArray();
+            foreach (string ra in capturedStaged.ReferencedAssets) w.WriteStringValue(ra);
+            w.WriteEndArray();
+            w.WriteEndObject();
+            w.WriteEndObject();
+        });
     }
 
     private string HandleValidateAndRepair(JsonElement p, out (string Doc, ulong Rev)? changed)

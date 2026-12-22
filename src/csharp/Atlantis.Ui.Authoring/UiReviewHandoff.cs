@@ -45,22 +45,29 @@ public sealed record UiReviewProposal(
     ulong? AcceptedRevision = null,
     UiCommitReceipt? LastReceipt = null);
 
-// Per-document and per-operation-group review/handoff queue with independent preconditions and shared-template gating (Spec 0268 R3, ADR 0305).
+// Thread-safe per-document/group review queue with independent preconditions and shared-template gating (Spec 0268 R3, Spec 0275 R3).
 public sealed class UiReviewHandoffQueue
 {
+    private readonly object _gate = new();
     private readonly List<UiReviewProposal> _proposals = new();
     private int _nextId = 1;
 
-    public IReadOnlyList<UiReviewProposal> Proposals => _proposals;
+    public IReadOnlyList<UiReviewProposal> Proposals { get { lock (_gate) return _proposals.ToList(); } }
 
-    public UiReviewProposal? Find(string proposalId) =>
-        _proposals.FirstOrDefault(p => string.Equals(p.ProposalId, proposalId, StringComparison.Ordinal));
+    public UiReviewProposal? Find(string proposalId)
+    {
+        lock (_gate) return _proposals.FirstOrDefault(p => string.Equals(p.ProposalId, proposalId, StringComparison.Ordinal));
+    }
 
-    public IReadOnlyList<UiReviewProposal> GetByDocument(string documentId) =>
-        _proposals.Where(p => string.Equals(p.DocumentId, documentId, StringComparison.Ordinal)).ToList();
+    public IReadOnlyList<UiReviewProposal> GetByDocument(string documentId)
+    {
+        lock (_gate) return _proposals.Where(p => string.Equals(p.DocumentId, documentId, StringComparison.Ordinal)).ToList();
+    }
 
-    public IReadOnlyList<UiReviewProposal> GetByGroup(string groupId) =>
-        _proposals.Where(p => string.Equals(p.GroupId, groupId, StringComparison.Ordinal)).ToList();
+    public IReadOnlyList<UiReviewProposal> GetByGroup(string groupId)
+    {
+        lock (_gate) return _proposals.Where(p => string.Equals(p.GroupId, groupId, StringComparison.Ordinal)).ToList();
+    }
 
     public UiReviewProposal Stage(
         UiAuthoringSession session,
@@ -70,21 +77,24 @@ public sealed class UiReviewHandoffQueue
         IReadOnlyList<UiViewportSpec>? viewports = null,
         string locale = "en")
     {
-        string id = $"rev_{_nextId++:D4}";
+        string id;
+        lock (_gate) id = $"rev_{_nextId++:D4}";
         if (!session.TryRead(request.DocumentId, out UiDocument? baseDoc, out ulong curRev, out _) || baseDoc is null)
         {
             var err = new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"Document '{request.DocumentId}' is not open.") };
             var bad = new UiReviewProposal(id, groupId, request.DocumentId, request.Actor, request.Summary ?? groupId, 0, string.Empty,
                 request.Operations, request.Scope, touchesSharedTemplate, UiReviewStatus.Conflict, Array.Empty<UiDiffEntry>(),
                 Array.Empty<UiViewportDelta>(), Array.Empty<string>(), Array.Empty<string>(), err);
-            _proposals.Add(bad);
+            lock (_gate) _proposals.Add(bad);
             return bad;
         }
 
+        ulong expectedRev = request.ExpectedRevision == 0 ? curRev : request.ExpectedRevision;
+        UiCommitRequest normalizedReq = expectedRev == request.ExpectedRevision ? request : request with { ExpectedRevision = expectedRev };
         string baseDigest = ComputeDocumentDigest(baseDoc);
         IReadOnlyList<UiViewportSpec> vps = viewports is { Count: > 0 } ? viewports : UiPreviewDiffEngine.ResponsiveViewports;
         IReadOnlyList<UiViewportProbeResult> beforeProbes = UiPreviewDiffEngine.QueryLayout(baseDoc, session.ProjectCatalog, vps, locale);
-        UiPreviewDiffResult preview = UiPreviewDiffEngine.PreviewTransaction(session, request, vps, locale);
+        UiPreviewDiffResult preview = UiPreviewDiffEngine.PreviewTransaction(session, normalizedReq, vps, locale);
 
         var diags = new List<UiDiagnostic>(preview.Diagnostics);
         if (touchesSharedTemplate && !session.Policy.AllowSharedTemplateWrites)
@@ -98,7 +108,7 @@ public sealed class UiReviewHandoffQueue
         IReadOnlyList<UiViewportDelta> vpDeltas = preview.Viewports.Count > 0
             ? ComputeViewportDeltas(beforeProbes, preview.Viewports)
             : Array.Empty<UiViewportDelta>();
-        IReadOnlyList<string> affectedInstances = CollectAffectedInstances(baseDoc, request.Operations, preview.Diff);
+        IReadOnlyList<string> affectedInstances = CollectAffectedInstances(baseDoc, normalizedReq.Operations, preview.Diff);
         IReadOnlyList<string> referencedAssets = CollectReferencedAssets(baseDoc, session.ProjectCatalog);
 
         UiReviewStatus status = diags.Any(static d => d.Severity == UiDiagnosticSeverity.Error)
@@ -108,13 +118,13 @@ public sealed class UiReviewHandoffQueue
         var proposal = new UiReviewProposal(
             id,
             groupId,
-            request.DocumentId,
-            request.Actor,
-            request.Summary ?? groupId,
-            request.ExpectedRevision,
+            normalizedReq.DocumentId,
+            normalizedReq.Actor,
+            normalizedReq.Summary ?? groupId,
+            expectedRev,
             baseDigest,
-            request.Operations.ToList(),
-            request.Scope,
+            normalizedReq.Operations.ToList(),
+            normalizedReq.Scope,
             touchesSharedTemplate,
             status,
             preview.Diff,
@@ -122,18 +132,22 @@ public sealed class UiReviewHandoffQueue
             affectedInstances,
             referencedAssets,
             diags);
-        _proposals.Add(proposal);
+        lock (_gate) _proposals.Add(proposal);
         return proposal;
     }
 
-    // Independently verifies that document's revision, locks, and shared-template gate before committing atomically (Spec 0268 R3).
-    public UiCommitReceipt Accept(UiAuthoringSession session, string proposalId, string? requestId = null)
+    // Independently verifies document revision, digest, locks, scope, and shared-template gate before committing atomically (Spec 0268 R3, Spec 0275 R3).
+    public UiCommitReceipt Accept(UiAuthoringSession session, string proposalId, string? requestId = null, bool humanApproved = false)
     {
-        int idx = FindIndex(proposalId);
-        if (idx < 0)
-            return FailReceipt("", requestId ?? proposalId, 0, UiErrorCode.InvalidDocument, $"Review proposal '{proposalId}' not found.");
+        UiReviewProposal p;
+        lock (_gate)
+        {
+            int idx = FindIndexLocked(proposalId);
+            if (idx < 0)
+                return FailReceipt("", requestId ?? proposalId, 0, UiErrorCode.InvalidDocument, $"Review proposal '{proposalId}' not found.");
+            p = _proposals[idx];
+        }
 
-        UiReviewProposal p = _proposals[idx];
         if (p.Status == UiReviewStatus.Rejected)
             return FailReceipt(p.DocumentId, requestId ?? proposalId, p.BaseRevision, UiErrorCode.InvalidDocument, $"Proposal '{proposalId}' was already rejected.");
 
@@ -141,7 +155,7 @@ public sealed class UiReviewHandoffQueue
         {
             var authFail = FailReceipt(p.DocumentId, requestId ?? proposalId, p.BaseRevision, UiErrorCode.AuthorizationRequired,
                 "Shared component template write refused: grant AllowSharedTemplateWrites separately.");
-            _proposals[idx] = p with { Status = UiReviewStatus.Conflict, Diagnostics = authFail.Diagnostics, LastReceipt = authFail };
+            UpdateProposal(proposalId, cur => cur with { Status = UiReviewStatus.Conflict, Diagnostics = authFail.Diagnostics, LastReceipt = authFail });
             return authFail;
         }
 
@@ -153,41 +167,49 @@ public sealed class UiReviewHandoffQueue
         {
             var stale = FailReceipt(p.DocumentId, requestId ?? proposalId, curRev, UiErrorCode.StaleRevision,
                 $"Concurrent edit detected on '{p.DocumentId}': expected rev {p.BaseRevision}, actual rev {curRev}.");
-            _proposals[idx] = p with { Status = UiReviewStatus.Conflict, Diagnostics = stale.Diagnostics, LastReceipt = stale };
+            UpdateProposal(proposalId, cur => cur with { Status = UiReviewStatus.Conflict, Diagnostics = stale.Diagnostics, LastReceipt = stale });
             return stale;
         }
+
+        // Human review approval in Preview-Only mode commits the reviewed proposal while preserving AI scope ceiling and locks.
+        bool promoteToHuman = humanApproved && p.Actor == UiActorKind.Ai && !session.Policy.AllowAiDraftWrites;
+        UiEditScope? effectiveScope = promoteToHuman ? UiEditScope.Intersect(p.Scope, session.Policy.AiScopeCeiling) : p.Scope;
+        UiActorKind commitActor = promoteToHuman ? UiActorKind.Human : p.Actor;
+        string summaryPrefix = promoteToHuman ? $"Accept[{p.GroupId}] (AI reviewed)" : $"Accept[{p.GroupId}]";
 
         var commitReq = new UiCommitRequest(
             p.DocumentId,
             p.BaseRevision,
-            requestId ?? $"accept_{p.ProposalId}",
+            requestId ?? $"accept_{p.ProposalId}_{curRev}",
             p.Operations,
-            p.Actor,
-            $"Accept[{p.GroupId}]: {p.Summary}",
-            p.Scope);
+            commitActor,
+            $"{summaryPrefix}: {p.Summary}",
+            effectiveScope);
         UiCommitReceipt receipt = session.Commit(commitReq);
         if (receipt.Ok)
-            _proposals[idx] = p with { Status = UiReviewStatus.Accepted, AcceptedRevision = receipt.Revision, LastReceipt = receipt, Diagnostics = receipt.Diagnostics };
+            UpdateProposal(proposalId, cur => cur with { Status = UiReviewStatus.Accepted, AcceptedRevision = receipt.Revision, LastReceipt = receipt, Diagnostics = receipt.Diagnostics });
         else
-            _proposals[idx] = p with { Status = UiReviewStatus.Conflict, LastReceipt = receipt, Diagnostics = receipt.Diagnostics };
+            UpdateProposal(proposalId, cur => cur with { Status = UiReviewStatus.Conflict, LastReceipt = receipt, Diagnostics = receipt.Diagnostics });
         return receipt;
     }
 
     public bool Reject(string proposalId)
     {
-        int idx = FindIndex(proposalId);
-        if (idx < 0) return false;
-        if (_proposals[idx].Status == UiReviewStatus.Accepted) return false;
-        _proposals[idx] = _proposals[idx] with { Status = UiReviewStatus.Rejected };
-        return true;
+        lock (_gate)
+        {
+            int idx = FindIndexLocked(proposalId);
+            if (idx < 0 || _proposals[idx].Status == UiReviewStatus.Accepted) return false;
+            _proposals[idx] = _proposals[idx] with { Status = UiReviewStatus.Rejected };
+            return true;
+        }
     }
 
     public UiCommitReceipt UndoAccepted(UiAuthoringSession session, string proposalId, string? requestId = null, UiActorKind actor = UiActorKind.Human)
     {
-        int idx = FindIndex(proposalId);
-        if (idx < 0)
+        UiReviewProposal? found = Find(proposalId);
+        if (found is null)
             return FailReceipt("", requestId ?? proposalId, 0, UiErrorCode.InvalidDocument, $"Review proposal '{proposalId}' not found.");
-        UiReviewProposal p = _proposals[idx];
+        UiReviewProposal p = found;
         if (p.Status != UiReviewStatus.Accepted || p.AcceptedRevision is not { } targetRev)
             return FailReceipt(p.DocumentId, requestId ?? proposalId, p.BaseRevision, UiErrorCode.InvalidDocument, $"Proposal '{proposalId}' is not currently accepted.");
         if (!session.TryRead(p.DocumentId, out _, out ulong curRev, out _))
@@ -195,16 +217,16 @@ public sealed class UiReviewHandoffQueue
 
         UiCommitReceipt receipt = session.Undo(p.DocumentId, curRev, requestId ?? $"undo_{p.ProposalId}_{curRev}", targetRevision: targetRev, actor: actor);
         if (receipt.Ok)
-            _proposals[idx] = p with { Status = UiReviewStatus.Undone, LastReceipt = receipt, Diagnostics = receipt.Diagnostics };
+            UpdateProposal(proposalId, cur => cur with { Status = UiReviewStatus.Undone, LastReceipt = receipt, Diagnostics = receipt.Diagnostics });
         return receipt;
     }
 
     public UiCommitReceipt Redo(UiAuthoringSession session, string proposalId, string? requestId = null, UiActorKind actor = UiActorKind.Human)
     {
-        int idx = FindIndex(proposalId);
-        if (idx < 0)
+        UiReviewProposal? found = Find(proposalId);
+        if (found is null)
             return FailReceipt("", requestId ?? proposalId, 0, UiErrorCode.InvalidDocument, $"Review proposal '{proposalId}' not found.");
-        UiReviewProposal p = _proposals[idx];
+        UiReviewProposal p = found;
         if (p.Status != UiReviewStatus.Undone || p.AcceptedRevision is not { } targetRev)
             return FailReceipt(p.DocumentId, requestId ?? proposalId, p.BaseRevision, UiErrorCode.InvalidDocument, $"Proposal '{proposalId}' is not undone.");
         if (!session.TryRead(p.DocumentId, out _, out ulong curRev, out _))
@@ -212,21 +234,19 @@ public sealed class UiReviewHandoffQueue
 
         UiCommitReceipt receipt = session.Redo(p.DocumentId, curRev, requestId ?? $"redo_{p.ProposalId}_{curRev}", targetRevision: targetRev, actor: actor);
         if (receipt.Ok)
-            _proposals[idx] = p with { Status = UiReviewStatus.Accepted, LastReceipt = receipt, Diagnostics = receipt.Diagnostics };
+            UpdateProposal(proposalId, cur => cur with { Status = UiReviewStatus.Accepted, LastReceipt = receipt, Diagnostics = receipt.Diagnostics });
         return receipt;
     }
 
     // Recovers from a concurrent edit conflict by re-staging the proposal against the document's latest revision (Spec 0268 R3).
     public UiReviewProposal? RebaseProposal(UiAuthoringSession session, string proposalId, IReadOnlyList<UiViewportSpec>? viewports = null, string locale = "en")
     {
-        int idx = FindIndex(proposalId);
-        if (idx < 0) return null;
-        UiReviewProposal old = _proposals[idx];
+        UiReviewProposal? old = Find(proposalId);
+        if (old is null) return null;
         if (!session.TryRead(old.DocumentId, out _, out ulong latestRev, out _)) return null;
 
         var freshReq = new UiCommitRequest(old.DocumentId, latestRev, $"rebase_{old.ProposalId}_{latestRev}", old.Operations, old.Actor, old.Summary, old.Scope);
-        UiReviewProposal rebased = Stage(session, old.GroupId, freshReq, old.TouchesSharedTemplate, viewports, locale);
-        return rebased;
+        return Stage(session, old.GroupId, freshReq, old.TouchesSharedTemplate, viewports, locale);
     }
 
     // Separate shared-template authorization check so template mutations never piggyback on per-document draft approval (Spec 0268 R3).
@@ -250,8 +270,17 @@ public sealed class UiReviewHandoffQueue
         return "sha256:" + Convert.ToHexString(hash).ToLowerInvariant();
     }
 
-    private int FindIndex(string proposalId) =>
+    private int FindIndexLocked(string proposalId) =>
         _proposals.FindIndex(p => string.Equals(p.ProposalId, proposalId, StringComparison.Ordinal));
+
+    private void UpdateProposal(string proposalId, Func<UiReviewProposal, UiReviewProposal> updater)
+    {
+        lock (_gate)
+        {
+            int idx = FindIndexLocked(proposalId);
+            if (idx >= 0) _proposals[idx] = updater(_proposals[idx]);
+        }
+    }
 
     private static IReadOnlyList<UiViewportDelta> ComputeViewportDeltas(
         IReadOnlyList<UiViewportProbeResult> before,
