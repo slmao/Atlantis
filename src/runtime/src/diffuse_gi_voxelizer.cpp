@@ -545,8 +545,8 @@ void computeTransformedBounds(const PickMeshGeometry& geom, const std::array<flo
 
 SceneSurfaceCacheUpload recenterVoxelScene(const StaticVoxelSceneCache& cache, const std::array<float, 3>& targetCenter,
                                            std::uint64_t sceneGeneration, std::uint64_t uploadRevision,
-                                           bool snapCenter) {
-  WorldProbeGridConfig cfg = cache.baseConfig;
+                                           bool snapCenter, const WorldProbeGridConfig* overrideConfig) {
+  WorldProbeGridConfig cfg = overrideConfig != nullptr ? *overrideConfig : cache.baseConfig;
   const float spacing = std::max(cfg.spacing, 1e-3f);
   if (snapCenter && cache.scrollable) {
     const auto snap = [spacing](float v) { return std::round(v / spacing) * spacing; };
@@ -595,12 +595,13 @@ SceneSurfaceCacheUpload recenterVoxelScene(const StaticVoxelSceneCache& cache, c
 
 std::shared_ptr<StaticVoxelSceneCache> updateDynamicVoxelInstances(
     const StaticVoxelSceneCache& current, std::span<const DynamicVoxelTransformUpdate> updates,
-    const std::array<float, 3>& activeCenter, const std::array<float, 3>& activeHalfExtents) {
+    const std::array<float, 3>& activeCenter, const std::array<float, 3>& activeHalfExtents, float moveThreshold) {
   if (!current.meshes || current.instances.empty() || updates.empty()) return nullptr;
   const std::array<float, 3> volMin{activeCenter[0] - activeHalfExtents[0], activeCenter[1] - activeHalfExtents[1],
                                     activeCenter[2] - activeHalfExtents[2]};
   const std::array<float, 3> volMax{activeCenter[0] + activeHalfExtents[0], activeCenter[1] + activeHalfExtents[1],
                                     activeCenter[2] + activeHalfExtents[2]};
+  const float moveThreshSq = moveThreshold * moveThreshold;
 
   std::shared_ptr<StaticVoxelSceneCache> next;
   for (const auto& upd : updates) {
@@ -610,7 +611,7 @@ std::shared_ptr<StaticVoxelSceneCache> updateDynamicVoxelInstances(
     const float dx = upd.worldMatrix[12] - curInst.worldMatrix[12];
     const float dy = upd.worldMatrix[13] - curInst.worldMatrix[13];
     const float dz = upd.worldMatrix[14] - curInst.worldMatrix[14];
-    const bool transMoved = (dx * dx + dy * dy + dz * dz) >= (0.25f * 0.25f);
+    const bool transMoved = (dx * dx + dy * dy + dz * dz) >= moveThreshSq;
     bool matChanged = transMoved;
     if (!matChanged) {
       for (std::size_t k = 0; k < 12U; ++k) {
@@ -730,7 +731,9 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
   }
 
   WorldProbeGridConfig cfg = explicitConfig.value_or(WorldProbeGridConfig::bistroLocal128());
+  WorldProbeGridConfig farCfg{};
   bool scrollable = false;
+  bool hasFarCascade = false;
   if (!explicitConfig.has_value()) {
     const Vec3f span = hasBounds ? (sceneMax - sceneMin) : Vec3f{16.0f, 8.0f, 16.0f};
     if (hasBounds && span.x <= 12.0f && span.y <= 8.0f && span.z <= 12.0f) {
@@ -747,8 +750,9 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
       cfg.gridOrigin = {c.x - 5.5f * cfg.spacing, c.y - 5.5f * cfg.spacing, c.z - 5.5f * cfg.spacing};
       cfg.dMax = 2.0f * cfg.spacing;
     } else {
-      // Large scene (e.g. Bistro): 16x8x16m 128^3 scrollable volume snapped to exact WorldProbe spacing.
+      // Large scene (e.g. Bistro): 16x8x16m 128^3 Near + 64x32x64m 64^3 Far scrollable volumes snapped to spacing.
       scrollable = true;
+      hasFarCascade = true;
       std::array<float, 3> focus{0.0f, 2.0f, 0.0f};
       if (const auto cam = collectActiveCamera(baked); cam.has_value()) {
         focus = computeDiffuseGiFocus(cam->worldMatrix);
@@ -759,12 +763,34 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
       cfg.gridOrigin = {cfg.volumeCenter[0] - 0.5f * static_cast<float>(cfg.gridDims[0] - 1U) * cfg.spacing,
                         cfg.volumeCenter[1] - 0.5f * static_cast<float>(cfg.gridDims[1] - 1U) * cfg.spacing,
                         cfg.volumeCenter[2] - 0.5f * static_cast<float>(cfg.gridDims[2] - 1U) * cfg.spacing};
+
+      farCfg = WorldProbeGridConfig::bistroFar64();
+      const float farSpacing = std::max(farCfg.spacing, 1e-3f);
+      const auto snapFar = [farSpacing](float v) { return std::round(v / farSpacing) * farSpacing; };
+      farCfg.volumeCenter = {snapFar(focus[0]), snapFar(focus[1]), snapFar(focus[2])};
+      farCfg.gridOrigin = {farCfg.volumeCenter[0] - 0.5f * static_cast<float>(farCfg.gridDims[0] - 1U) * farCfg.spacing,
+                           farCfg.volumeCenter[1] - 0.5f * static_cast<float>(farCfg.gridDims[1] - 1U) * farCfg.spacing,
+                           farCfg.volumeCenter[2] - 0.5f * static_cast<float>(farCfg.gridDims[2] - 1U) * farCfg.spacing};
+    }
+  }
+
+  auto result = voxelizeStaticScene(instances, cfg, sceneGeneration, true, uploadRevision);
+  if (hasFarCascade && result.refusal.empty()) {
+    auto farRes = voxelizeStaticScene(instances, farCfg, sceneGeneration, false, 1U);
+    if (farRes.refusal.empty() && !farRes.bomWords.empty()) {
+      result.farCascade = std::make_shared<SceneSurfaceCacheUpload>(std::move(farRes));
+    } else {
+      hasFarCascade = false;
+      ATLANTIS_LOG_WARN("Diffuse GI far-cascade voxelization refused ({}); continuing with near cascade only",
+                        farRes.refusal.empty() ? "empty" : farRes.refusal);
     }
   }
 
   if (outScrollCache != nullptr) {
     outScrollCache->scrollable = scrollable;
+    outScrollCache->hasFarCascade = hasFarCascade;
     outScrollCache->baseConfig = cfg;
+    outScrollCache->baseFarConfig = hasFarCascade ? farCfg : WorldProbeGridConfig{};
     outScrollCache->instances = std::move(cachedInstances);
     outScrollCache->entityToIndex.clear();
     outScrollCache->entityToIndex.reserve(outScrollCache->instances.size());
@@ -773,13 +799,14 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
     }
   }
 
-  auto result = voxelizeStaticScene(instances, cfg, sceneGeneration, true, uploadRevision);
-  ATLANTIS_LOG_INFO("Diffuse GI static voxelization resolution={}^3 records={} active_volume=({:.2f},{:.2f},{:.2f}) half=({:.2f},{:.2f},{:.2f}) scrollable={} refusal={}",
-                    result.config.romaResolution, result.surfaceStatic.size(), result.config.volumeCenter[0],
-                    result.config.volumeCenter[1], result.config.volumeCenter[2],
-                    result.config.effectiveHalfExtents()[0], result.config.effectiveHalfExtents()[1],
-                    result.config.effectiveHalfExtents()[2], scrollable ? "on" : "off",
-                    result.refusal.empty() ? "none" : result.refusal);
+  ATLANTIS_LOG_INFO(
+      "Diffuse GI static voxelization resolution={}^3 records={} far_records={} active_volume=({:.2f},{:.2f},{:.2f}) "
+      "half=({:.2f},{:.2f},{:.2f}) scrollable={} far={} refusal={}",
+      result.config.romaResolution, result.surfaceStatic.size(),
+      result.farCascade ? result.farCascade->surfaceStatic.size() : std::size_t{0}, result.config.volumeCenter[0],
+      result.config.volumeCenter[1], result.config.volumeCenter[2], result.config.effectiveHalfExtents()[0],
+      result.config.effectiveHalfExtents()[1], result.config.effectiveHalfExtents()[2], scrollable ? "on" : "off",
+      hasFarCascade ? "on" : "off", result.refusal.empty() ? "none" : result.refusal);
   return result;
 }
 

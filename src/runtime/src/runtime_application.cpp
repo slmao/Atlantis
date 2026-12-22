@@ -1071,7 +1071,9 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
                              : nullptr;
   if (diffuseGiScroller_) diffuseGiScroller_->invalidate(sceneGeneration_ + 1U);
   hasDiffuseGiRequestedCenter_ = false;
+  hasDiffuseGiFarRequestedCenter_ = false;
   diffuseGiUploadRevision_ = 1U;
+  diffuseGiFarUploadRevision_ = 1U;
   pickGeometryRetained_ = config.retainPickGeometry;
   preferredPresentMode_ = config.presentMode;
   lastRenderStats_.activePresentMode = preferredPresentMode_;
@@ -1511,11 +1513,14 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
     }
     if (diffuseGiScroller_) diffuseGiScroller_->invalidate(sceneGeneration_ + 1U);
     hasDiffuseGiRequestedCenter_ = false;
+    hasDiffuseGiFarRequestedCenter_ = false;
+    diffuseGiFarUploadRevision_ = 1U;
   } else {
     diffuseGiSurfaceCache_.reset();
     diffuseGiVoxelCache_.reset();
     if (diffuseGiScroller_) diffuseGiScroller_->invalidate(sceneGeneration_ + 1U);
     hasDiffuseGiRequestedCenter_ = false;
+    hasDiffuseGiFarRequestedCenter_ = false;
   }
   if (applyId) {
     reloadResult_.emplace(*applyId, Result<std::uint64_t, connection::authoring::ReloadError>::Ok(sceneGeneration_));
@@ -1537,9 +1542,25 @@ bool RuntimeApplication::isPlanarReceiver(const RenderableExtractionInput& input
 
 void RuntimeApplication::pollCompletedDiffuseGiUpload() {
   if (!diffuseGiScroller_) return;
-  if (auto done = diffuseGiScroller_->pollCompleted(sceneGeneration_ + 1U); done.has_value()) {
-    diffuseGiSurfaceCache_.emplace(std::move(*done));
+  auto batch = diffuseGiScroller_->pollCompletedBatch(sceneGeneration_ + 1U);
+  if (batch.near.has_value()) {
+    auto prevFar = (diffuseGiSurfaceCache_ && diffuseGiSurfaceCache_->sceneGeneration == batch.near->sceneGeneration)
+                       ? diffuseGiSurfaceCache_->farCascade
+                       : nullptr;
+    diffuseGiSurfaceCache_.emplace(std::move(*batch.near));
     hasDiffuseGiRequestedCenter_ = false;
+    if (!diffuseGiSurfaceCache_->farCascade ||
+        (prevFar && prevFar->uploadRevision > diffuseGiSurfaceCache_->farCascade->uploadRevision)) {
+      diffuseGiSurfaceCache_->farCascade = std::move(prevFar);
+    }
+  }
+  if (batch.far && diffuseGiSurfaceCache_ &&
+      batch.far->sceneGeneration == diffuseGiSurfaceCache_->sceneGeneration) {
+    if (!diffuseGiSurfaceCache_->farCascade ||
+        batch.far->uploadRevision >= diffuseGiSurfaceCache_->farCascade->uploadRevision) {
+      diffuseGiSurfaceCache_->farCascade = std::move(batch.far);
+    }
+    hasDiffuseGiFarRequestedCenter_ = false;
   }
 }
 
@@ -1556,17 +1577,52 @@ void RuntimeApplication::syncDynamicDiffuseGi(std::span<const RenderableExtracti
   const auto activeCenter = hasDiffuseGiRequestedCenter_ ? diffuseGiRequestedCenter_
                                                          : diffuseGiSurfaceCache_->config.volumeCenter;
   const auto activeHe = diffuseGiSurfaceCache_->config.effectiveHalfExtents();
-  auto updatedCache = detail::updateDynamicVoxelInstances(*diffuseGiVoxelCache_, updates, activeCenter, activeHe);
-  if (updatedCache) {
-    diffuseGiVoxelCache_ = std::move(updatedCache);
+  auto nearUpdated = detail::updateDynamicVoxelInstances(*diffuseGiVoxelCache_, updates, activeCenter, activeHe, 0.25f);
+  std::shared_ptr<StaticVoxelSceneCache> farUpdated;
+  std::array<float, 3> farCenter{0.0f, 0.0f, 0.0f};
+  if (diffuseGiVoxelCache_->hasFarCascade && diffuseGiSurfaceCache_->farCascade) {
+    farCenter = hasDiffuseGiFarRequestedCenter_ ? diffuseGiFarRequestedCenter_
+                                                : diffuseGiSurfaceCache_->farCascade->config.volumeCenter;
+    const auto farHe = diffuseGiSurfaceCache_->farCascade->config.effectiveHalfExtents();
+    const auto& srcCache = nearUpdated ? *nearUpdated : *diffuseGiVoxelCache_;
+    farUpdated = detail::updateDynamicVoxelInstances(srcCache, updates, farCenter, farHe, 1.0f);
+  }
+  if (nearUpdated || farUpdated) {
+    diffuseGiVoxelCache_ = farUpdated ? std::move(farUpdated) : std::move(nearUpdated);
     if (!diffuseGiScroller_) diffuseGiScroller_ = std::make_shared<detail::AsyncDiffuseGiScroller>();
-    diffuseGiScroller_->request(diffuseGiVoxelCache_, activeCenter, /*snapCenter=*/false, sceneGeneration_ + 1U,
-                                ++diffuseGiUploadRevision_);
+    detail::AsyncDiffuseGiScroller::CascadeRequest req{};
+    req.cache = diffuseGiVoxelCache_;
+    req.sceneGeneration = sceneGeneration_ + 1U;
+    req.updateNear = nearUpdated != nullptr;
+    req.nearTargetCenter = activeCenter;
+    req.nearSnapCenter = false;
+    if (req.updateNear) req.nearUploadRevision = ++diffuseGiUploadRevision_;
+    req.updateFar = farUpdated != nullptr;
+    req.farTargetCenter = farCenter;
+    req.farSnapCenter = false;
+    if (req.updateFar) req.farUploadRevision = ++diffuseGiFarUploadRevision_;
+    diffuseGiScroller_->requestCascades(std::move(req));
   }
   if (waitForCompletion && diffuseGiScroller_) {
-    if (auto done = diffuseGiScroller_->waitAndTake(sceneGeneration_ + 1U); done.has_value()) {
-      diffuseGiSurfaceCache_.emplace(std::move(*done));
+    auto batch = diffuseGiScroller_->waitAndTakeBatch(sceneGeneration_ + 1U);
+    if (batch.near.has_value()) {
+      auto prevFar = (diffuseGiSurfaceCache_ && diffuseGiSurfaceCache_->sceneGeneration == batch.near->sceneGeneration)
+                         ? diffuseGiSurfaceCache_->farCascade
+                         : nullptr;
+      diffuseGiSurfaceCache_.emplace(std::move(*batch.near));
       hasDiffuseGiRequestedCenter_ = false;
+      if (!diffuseGiSurfaceCache_->farCascade ||
+          (prevFar && prevFar->uploadRevision > diffuseGiSurfaceCache_->farCascade->uploadRevision)) {
+        diffuseGiSurfaceCache_->farCascade = std::move(prevFar);
+      }
+    }
+    if (batch.far && diffuseGiSurfaceCache_ &&
+        batch.far->sceneGeneration == diffuseGiSurfaceCache_->sceneGeneration) {
+      if (!diffuseGiSurfaceCache_->farCascade ||
+          batch.far->uploadRevision >= diffuseGiSurfaceCache_->farCascade->uploadRevision) {
+        diffuseGiSurfaceCache_->farCascade = std::move(batch.far);
+      }
+      hasDiffuseGiFarRequestedCenter_ = false;
     }
   }
 }
@@ -1587,19 +1643,70 @@ void RuntimeApplication::maybeScrollDiffuseGiVolume(const std::array<float, 16>&
   const float dx = focus[0] - refCenter[0];
   const float dy = focus[1] - refCenter[1];
   const float dz = focus[2] - refCenter[2];
-  if (dx * dx + dy * dy + dz * dz >= threshold * threshold) {
-    const auto snap = [spacing](float v) { return std::round(v / spacing) * spacing; };
-    const std::array<float, 3> snapped{snap(focus[0]), snap(focus[1]), snap(focus[2])};
+  const bool needNear = (dx * dx + dy * dy + dz * dz) >= threshold * threshold;
+
+  bool needFar = false;
+  std::array<float, 3> farSnapped{0.0f, 0.0f, 0.0f};
+  if (diffuseGiVoxelCache_->hasFarCascade && diffuseGiSurfaceCache_->farCascade) {
+    const float farSpacing = std::max(diffuseGiVoxelCache_->baseFarConfig.spacing, 1.0f);
+    const auto& farRef = hasDiffuseGiFarRequestedCenter_ ? diffuseGiFarRequestedCenter_
+                                                         : diffuseGiSurfaceCache_->farCascade->config.volumeCenter;
+    const float farThreshold = 2.0f * farSpacing;
+    const float fdx = focus[0] - farRef[0];
+    const float fdy = focus[1] - farRef[1];
+    const float fdz = focus[2] - farRef[2];
+    if (fdx * fdx + fdy * fdy + fdz * fdz >= farThreshold * farThreshold) {
+      const auto snapFar = [farSpacing](float v) { return std::round(v / farSpacing) * farSpacing; };
+      farSnapped = {snapFar(focus[0]), snapFar(focus[1]), snapFar(focus[2])};
+      needFar = true;
+    }
+  }
+
+  if (needNear || needFar) {
     if (!diffuseGiScroller_) diffuseGiScroller_ = std::make_shared<detail::AsyncDiffuseGiScroller>();
-    diffuseGiRequestedCenter_ = snapped;
-    hasDiffuseGiRequestedCenter_ = true;
-    diffuseGiScroller_->request(diffuseGiVoxelCache_, snapped, /*snapCenter=*/true, sceneGeneration_ + 1U,
-                                ++diffuseGiUploadRevision_);
+    detail::AsyncDiffuseGiScroller::CascadeRequest req{};
+    req.cache = diffuseGiVoxelCache_;
+    req.sceneGeneration = sceneGeneration_ + 1U;
+    req.updateNear = needNear;
+    if (needNear) {
+      const auto snap = [spacing](float v) { return std::round(v / spacing) * spacing; };
+      const std::array<float, 3> snapped{snap(focus[0]), snap(focus[1]), snap(focus[2])};
+      diffuseGiRequestedCenter_ = snapped;
+      hasDiffuseGiRequestedCenter_ = true;
+      req.nearTargetCenter = snapped;
+      req.nearSnapCenter = true;
+      req.nearUploadRevision = ++diffuseGiUploadRevision_;
+    }
+    req.updateFar = needFar;
+    if (needFar) {
+      diffuseGiFarRequestedCenter_ = farSnapped;
+      hasDiffuseGiFarRequestedCenter_ = true;
+      req.farTargetCenter = farSnapped;
+      req.farSnapCenter = true;
+      req.farUploadRevision = ++diffuseGiFarUploadRevision_;
+    }
+    diffuseGiScroller_->requestCascades(std::move(req));
   }
   if (waitForCompletion && diffuseGiScroller_) {
-    if (auto done = diffuseGiScroller_->waitAndTake(sceneGeneration_ + 1U); done.has_value()) {
-      diffuseGiSurfaceCache_.emplace(std::move(*done));
+    auto batch = diffuseGiScroller_->waitAndTakeBatch(sceneGeneration_ + 1U);
+    if (batch.near.has_value()) {
+      auto prevFar = (diffuseGiSurfaceCache_ && diffuseGiSurfaceCache_->sceneGeneration == batch.near->sceneGeneration)
+                         ? diffuseGiSurfaceCache_->farCascade
+                         : nullptr;
+      diffuseGiSurfaceCache_.emplace(std::move(*batch.near));
       hasDiffuseGiRequestedCenter_ = false;
+      if (!diffuseGiSurfaceCache_->farCascade ||
+          (prevFar && prevFar->uploadRevision > diffuseGiSurfaceCache_->farCascade->uploadRevision)) {
+        diffuseGiSurfaceCache_->farCascade = std::move(prevFar);
+      }
+    }
+    if (batch.far && diffuseGiSurfaceCache_ &&
+        batch.far->sceneGeneration == diffuseGiSurfaceCache_->sceneGeneration) {
+      if (!diffuseGiSurfaceCache_->farCascade ||
+          batch.far->uploadRevision >= diffuseGiSurfaceCache_->farCascade->uploadRevision) {
+        diffuseGiSurfaceCache_->farCascade = std::move(batch.far);
+      }
+      hasDiffuseGiFarRequestedCenter_ = false;
     }
   }
 }

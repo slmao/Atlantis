@@ -81,7 +81,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
             int3 dCell = decodeProbeScrollShift(params.surfaceCacheInfo.w);
             prevParams.gridOriginAndSpacing.xyz -= float3(dCell) * max(params.gridOriginAndSpacing.w, 1e-4);
         }
-        float4 prevIrr = evaluateWorldProbeIrradiance(prevSlots, prevParams, worldPos, surfN, surfN);
+        float4 prevIrr = evaluateWorldProbeIrradiance(prevSlots, prevParams, params.romaInfo.w, worldPos, surfN, surfN);
         float3 bounceAlbedo = min(albedo, float3(0.85));
         rad += beta * (bounceAlbedo / kRomaPi) * (prevIrr.rgb * prevIrr.a);
     }

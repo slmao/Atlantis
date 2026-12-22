@@ -53,13 +53,15 @@ struct DynamicVoxelTransformUpdate {
 // Re-voxelizes AABB-overlapping instances around `targetCenter` (snapping to spacing when `snapCenter` is true).
 [[nodiscard]] atlantis::renderer::SceneSurfaceCacheUpload recenterVoxelScene(
     const StaticVoxelSceneCache& cache, const std::array<float, 3>& targetCenter, std::uint64_t sceneGeneration,
-    std::uint64_t uploadRevision, bool snapCenter = true);
+    std::uint64_t uploadRevision, bool snapCenter = true,
+    const atlantis::renderer::WorldProbeGridConfig* overrideConfig = nullptr);
 
-// Spec 0270 R4: returns an updated immutable snapshot (sharing `meshes`) if any in-volume instance moved >= 0.25m or
-// rotated/scaled >= 0.05; returns nullptr with zero heap allocations when all in-volume transforms are unchanged.
+// Spec 0270 R4: returns an updated immutable snapshot (sharing `meshes`) if any in-volume instance moved >= threshold
+// or rotated/scaled >= 0.05; returns nullptr with zero heap allocations when all in-volume transforms are unchanged.
 [[nodiscard]] std::shared_ptr<StaticVoxelSceneCache> updateDynamicVoxelInstances(
     const StaticVoxelSceneCache& current, std::span<const DynamicVoxelTransformUpdate> updates,
-    const std::array<float, 3>& activeCenter, const std::array<float, 3>& activeHalfExtents);
+    const std::array<float, 3>& activeCenter, const std::array<float, 3>& activeHalfExtents,
+    float moveThreshold = 0.25f);
 
 // Collects opaque/mask renderables from a BakedScene and builds an auto-placed local volume surface cache
 // plus an optional scrollable StaticVoxelSceneCache (populated for large scenes only).

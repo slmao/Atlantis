@@ -256,6 +256,50 @@ TEST_CASE("Spec 0270 R1/R4: AsyncDiffuseGiScroller coalescing, generation discar
   scroller.request(cache, {0.0f, 0.0f, 0.0f}, true, 1U, 4U);
   scroller.invalidate(2U);
   CHECK_FALSE(scroller.waitAndTake(2U).has_value());
+
+  // Spec 0284 R3: independent Near + Far cascade scrolling & lossless coalescing on the single worker thread.
+  cache->hasFarCascade = true;
+  cache->baseFarConfig = WorldProbeGridConfig::bistroFar64();
+  scroller.requestCascades(AsyncDiffuseGiScroller::CascadeRequest{
+      .cache = cache,
+      .updateNear = true,
+      .nearTargetCenter = {4.3f, 0.0f, 0.0f},
+      .nearSnapCenter = true,
+      .nearUploadRevision = 5U,
+      .updateFar = true,
+      .farTargetCenter = {19.1f, 0.2f, -1.1f},
+      .farSnapCenter = true,
+      .farUploadRevision = 2U,
+      .sceneGeneration = 2U,
+  });
+  const auto bothDone = scroller.waitAndTakeBatch(2U);
+  REQUIRE(bothDone.near.has_value());
+  REQUIRE(bothDone.far != nullptr);
+  CHECK(bothDone.near->uploadRevision == 5U);
+  CHECK(bothDone.near->config.volumeCenter[0] == Catch::Approx(4.0f));
+  CHECK(bothDone.far->uploadRevision == 2U);
+  CHECK(bothDone.far->config.romaResolution == 64U);
+  CHECK(bothDone.far->config.spacing == Catch::Approx(4.0f));
+  CHECK(bothDone.far->config.volumeCenter[0] == Catch::Approx(20.0f));
+  CHECK(bothDone.far->config.volumeCenter[1] == Catch::Approx(0.0f));
+  CHECK(bothDone.far->config.volumeCenter[2] == Catch::Approx(0.0f));
+  CHECK(!bothDone.far->surfaceStatic.empty());
+
+  // Far-only request produces batch.far without re-voxelizing Near.
+  scroller.requestCascades(AsyncDiffuseGiScroller::CascadeRequest{
+      .cache = cache,
+      .updateNear = false,
+      .updateFar = true,
+      .farTargetCenter = {24.2f, 0.0f, 0.0f},
+      .farSnapCenter = true,
+      .farUploadRevision = 3U,
+      .sceneGeneration = 2U,
+  });
+  const auto farOnlyDone = scroller.waitAndTakeBatch(2U);
+  CHECK_FALSE(farOnlyDone.near.has_value());
+  REQUIRE(farOnlyDone.far != nullptr);
+  CHECK(farOnlyDone.far->uploadRevision == 3U);
+  CHECK(farOnlyDone.far->config.volumeCenter[0] == Catch::Approx(24.0f));
 }
 
 TEST_CASE("Spec 0278 R3: fixed-point surface-cache attribution (16-axis ROMA vs 16-dir DDA vs 128-ray DDA + ablations)",

@@ -44,7 +44,7 @@ std::array<float, 16> multiply4x4(const std::array<float, 16>& a, const std::arr
 }  // namespace
 
 std::uint64_t estimateProbeWorldBudgetBytes(rhi::Extent2D extent, const WorldProbeGridConfig& config,
-                                            bool enableScreenProbe) noexcept {
+                                            bool enableScreenProbe, const WorldProbeGridConfig* farConfig) noexcept {
   const std::uint64_t axisBytes = 16ULL * sizeof(RomaAxisGpu);
   const std::uint64_t paramsBytes = sizeof(WorldProbeParamsGpu);
   std::uint64_t surfaceBytes = 0;
@@ -55,6 +55,11 @@ std::uint64_t estimateProbeWorldBudgetBytes(rhi::Extent2D extent, const WorldPro
   }
   std::uint64_t total = config.bomBytes() + config.romaBytes() + 2ULL * config.probeBufferBytes() + axisBytes +
                         surfaceBytes + paramsBytes;
+  if (farConfig != nullptr && config.useSurfaceCache && farConfig->useSurfaceCache) {
+    total += farConfig->bomBytes() + farConfig->romaBytes() + 2ULL * farConfig->probeBufferBytes() + axisBytes +
+             farConfig->columnOffsetsBytes() + farConfig->surfaceStaticBytes() + farConfig->surfaceLitBytes() +
+             2ULL * paramsBytes;
+  }
   if (enableScreenProbe) {
     const std::uint64_t tilesX = (std::uint64_t{extent.width} + 15ULL) / 16ULL;
     const std::uint64_t tilesY = (std::uint64_t{extent.height} + 15ULL) / 16ULL;
@@ -65,12 +70,15 @@ std::uint64_t estimateProbeWorldBudgetBytes(rhi::Extent2D extent, const WorldPro
 
 bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineShaderSet& shaders, rhi::Extent2D ext,
                                     const WorldProbeGridConfig& cfg, unsigned lighting, bool withAo,
-                                    std::uint64_t maxBudgetBytes, bool enableScreenProbe, bool isolated) {
+                                    std::uint64_t maxBudgetBytes, bool enableScreenProbe, bool isolated,
+                                    const WorldProbeGridConfig* farCfg) {
   retire();
   config = cfg;
   extent = ext;
   screenProbeEnabled = enableScreenProbe;
   useSurfaceCache = cfg.useSurfaceCache;
+  farCascadeEnabled = farCfg != nullptr && useSurfaceCache && farCfg->useSurfaceCache;
+  if (farCascadeEnabled) farConfig = *farCfg;
   if (enableScreenProbe) {
     screenTilesX = (ext.width + 15U) / 16U;
     screenTilesY = (ext.height + 15U) / 16U;
@@ -88,6 +96,11 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
     return false;
   }
   if (cfg.romaResolution != 64U && cfg.romaResolution != 96U && cfg.romaResolution != 128U) {
+    refusal = "probe-world-config";
+    return false;
+  }
+  if (farCascadeEnabled &&
+      (farConfig.romaResolution != 64U && farConfig.romaResolution != 96U && farConfig.romaResolution != 128U)) {
     refusal = "probe-world-config";
     return false;
   }
@@ -309,13 +322,15 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
     err = allocBuf(romaBuffer, rhi::BufferPurpose::StorageReadWrite, rhi::BufferMemoryUsage::DeviceLocal,
                    cfg.romaBytes(), "probe_world_roma");
   }
+  const std::size_t packedProbeBytes =
+      cfg.probeBufferBytes() + (farCascadeEnabled ? farConfig.probeBufferBytes() : 0U);
   if (err.empty()) {
     err = allocBuf(probeBuffers[0], rhi::BufferPurpose::StorageReadWrite, rhi::BufferMemoryUsage::DeviceLocal,
-                   cfg.probeBufferBytes(), "probe_world_slots_0");
+                   packedProbeBytes, "probe_world_slots_0");
   }
   if (err.empty()) {
     err = allocBuf(probeBuffers[1], rhi::BufferPurpose::StorageReadWrite, rhi::BufferMemoryUsage::DeviceLocal,
-                   cfg.probeBufferBytes(), "probe_world_slots_1");
+                   packedProbeBytes, "probe_world_slots_1");
   }
   if (err.empty()) {
     err = allocBuf(axisBuffer, rhi::BufferPurpose::Storage, rhi::BufferMemoryUsage::HostVisible,
@@ -358,7 +373,35 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   }
   if (err.empty()) {
     err = allocBuf(paramsBuffer, rhi::BufferPurpose::Storage, rhi::BufferMemoryUsage::HostVisible,
-                   sizeof(WorldProbeParamsGpu), "probe_world_params");
+                   (farCascadeEnabled ? 2U : 1U) * sizeof(WorldProbeParamsGpu), "probe_world_params");
+  }
+  if (err.empty() && farCascadeEnabled) {
+    err = allocBuf(farBomBuffer, rhi::BufferPurpose::StorageReadWrite, rhi::BufferMemoryUsage::DeviceLocal,
+                   farConfig.bomBytes(), "probe_world_far_bom");
+    if (err.empty()) {
+      err = allocBuf(farRomaBuffer, rhi::BufferPurpose::StorageReadWrite, rhi::BufferMemoryUsage::DeviceLocal,
+                     farConfig.romaBytes(), "probe_world_far_roma");
+    }
+    if (err.empty()) {
+      err = allocBuf(farAxisBuffer, rhi::BufferPurpose::Storage, rhi::BufferMemoryUsage::HostVisible,
+                     16U * sizeof(RomaAxisGpu), "probe_world_far_axes");
+    }
+    if (err.empty()) {
+      err = allocBuf(farColumnOffsetsBuffer, rhi::BufferPurpose::StorageReadWrite, rhi::BufferMemoryUsage::DeviceLocal,
+                     farConfig.columnOffsetsBytes(), "probe_world_far_col_offsets");
+    }
+    if (err.empty()) {
+      err = allocBuf(farSurfaceStaticBuffer, rhi::BufferPurpose::StorageReadWrite, rhi::BufferMemoryUsage::DeviceLocal,
+                     farConfig.surfaceStaticBytes(), "probe_world_far_surface_static");
+    }
+    if (err.empty()) {
+      err = allocBuf(farSurfaceLitBuffer, rhi::BufferPurpose::StorageReadWrite, rhi::BufferMemoryUsage::DeviceLocal,
+                     farConfig.surfaceLitBytes(), "probe_world_far_surface_lit");
+    }
+    if (err.empty()) {
+      err = allocBuf(farParamsBuffer, rhi::BufferPurpose::Storage, rhi::BufferMemoryUsage::HostVisible,
+                     sizeof(WorldProbeParamsGpu), "probe_world_far_params");
+    }
   }
   if (err.empty() && enableScreenProbe) {
     const std::size_t screenAnchorBytes =
@@ -390,6 +433,10 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   if (surfaceRectBuffer) std::memset(surfaceRectBuffer->mappedData(), 0, surfaceRectBuffer->sizeBytes());
   if (surfaceAtlasBuffer) std::memset(surfaceAtlasBuffer->mappedData(), 0, surfaceAtlasBuffer->sizeBytes());
   writeParams(makeSceneParams(false, 0.0f, -1.0f));
+  if (farCascadeEnabled) {
+    std::memset(farAxisBuffer->mappedData(), 0, farAxisBuffer->sizeBytes());
+    writeFarParams(makeFarSceneParams(false, 0.0f, -1.0f));
+  }
   if (enableScreenProbe) {
     ScreenProbeParamsGpu zeroScreen{};
     zeroScreen.screenAndTiles = {extent.width, extent.height, screenTilesX, screenTilesY};
@@ -421,6 +468,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   const auto rP0 = g.declareResource("init_probe0");
   const auto rP1 = g.declareResource("init_probe1");
   std::optional<render_graph::ResourceHandle> rCol, rStat, rLit, rCube, rS0, rS1, rSF;
+  std::optional<render_graph::ResourceHandle> rFarBom, rFarCol, rFarStat, rFarLit;
   if (useSurfaceCache) {
     rCol = g.declareResource("init_col");
     rStat = g.declareResource("init_stat");
@@ -431,6 +479,12 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
     rS0 = g.declareResource("init_screen0");
     rS1 = g.declareResource("init_screen1");
     rSF = g.declareResource("init_screen_filtered");
+  }
+  if (farCascadeEnabled) {
+    rFarBom = g.declareResource("init_far_bom");
+    rFarCol = g.declareResource("init_far_col");
+    rFarStat = g.declareResource("init_far_stat");
+    rFarLit = g.declareResource("init_far_lit");
   }
   const auto pClear = g.declarePass("probe_world_clear");
   g.writes(pClear, rBom, rhi::ResourceState::TransferDestination);
@@ -446,6 +500,12 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
     g.writes(pClear, *rS0, rhi::ResourceState::TransferDestination);
     g.writes(pClear, *rS1, rhi::ResourceState::TransferDestination);
     g.writes(pClear, *rSF, rhi::ResourceState::TransferDestination);
+  }
+  if (farCascadeEnabled) {
+    g.writes(pClear, *rFarBom, rhi::ResourceState::TransferDestination);
+    g.writes(pClear, *rFarCol, rhi::ResourceState::TransferDestination);
+    g.writes(pClear, *rFarStat, rhi::ResourceState::TransferDestination);
+    g.writes(pClear, *rFarLit, rhi::ResourceState::TransferDestination);
   }
   g.setExecute(pClear, [&](rhi::CommandList& c) {
     c.fillBuffer(*bomBuffer, 0, bomBuffer->sizeBytes(), 0U);
@@ -468,6 +528,12 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
       c.fillBuffer(*screenProbeBuffers[0], 0, screenProbeBuffers[0]->sizeBytes(), 0U);
       c.fillBuffer(*screenProbeBuffers[1], 0, screenProbeBuffers[1]->sizeBytes(), 0U);
       c.fillBuffer(*filteredScreenProbeBuffer, 0, filteredScreenProbeBuffer->sizeBytes(), 0U);
+    }
+    if (farCascadeEnabled) {
+      c.fillBuffer(*farBomBuffer, 0, farBomBuffer->sizeBytes(), 0U);
+      c.fillBuffer(*farColumnOffsetsBuffer, 0, farColumnOffsetsBuffer->sizeBytes(), 0U);
+      c.fillBuffer(*farSurfaceStaticBuffer, 0, farSurfaceStaticBuffer->sizeBytes(), 0U);
+      c.fillBuffer(*farSurfaceLitBuffer, 0, farSurfaceLitBuffer->sizeBytes(), 0U);
     }
   });
   const auto compiled = g.compile();
@@ -513,6 +579,20 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
                         .finalState = rhi::ResourceState::ComputeShaderRead,
                         .buffer = filteredScreenProbeBuffer.get()});
   }
+  if (farCascadeEnabled) {
+    bindings.push_back({.resource = compiled.value().resourceAt(idx++),
+                        .finalState = rhi::ResourceState::ComputeShaderRead,
+                        .buffer = farBomBuffer.get()});
+    bindings.push_back({.resource = compiled.value().resourceAt(idx++),
+                        .finalState = rhi::ResourceState::ComputeShaderRead,
+                        .buffer = farColumnOffsetsBuffer.get()});
+    bindings.push_back({.resource = compiled.value().resourceAt(idx++),
+                        .finalState = rhi::ResourceState::ComputeShaderRead,
+                        .buffer = farSurfaceStaticBuffer.get()});
+    bindings.push_back({.resource = compiled.value().resourceAt(idx++),
+                        .finalState = rhi::ResourceState::ComputeShaderRead,
+                        .buffer = farSurfaceLitBuffer.get()});
+  }
   render_graph::execute(compiled.value(), bindings, *cmd.value());
   if (device.submitCompute(std::move(cmd.value())).isErr() || device.waitIdle().isErr()) {
     retire();
@@ -525,6 +605,11 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   if (enableScreenProbe) {
     screenProbeInitialized = {true, true};
     filteredScreenInitialized = true;
+  }
+  if (farCascadeEnabled) {
+    farBomUploaded = true;
+    farSurfaceLitInitialized = true;
+    farDirtyAxisMask = 0xFFFFU;
   }
   dirtyAxisMask = 0xFFFFU;
 #if defined(ATLANTIS_PROFILING)
@@ -624,132 +709,233 @@ bool ProbeWorldGiResources::uploadInitialState(rhi::Device& device, std::span<co
 
 bool ProbeWorldGiResources::uploadSceneSurfaceCache(rhi::Device& device, const SceneSurfaceCacheUpload& upload) {
   if (!ready() || !useSurfaceCache || !upload.refusal.empty()) return false;
+  const SceneSurfaceCacheUpload* far =
+      (farCascadeEnabled && upload.farCascade != nullptr && upload.farCascade->refusal.empty() &&
+       !upload.farCascade->bomWords.empty())
+          ? upload.farCascade.get()
+          : nullptr;
+
+  const bool farChanged =
+      far != nullptr &&
+      (!farBomUploaded || farFrameIndex == 0U || farUploadedSceneGeneration != far->sceneGeneration ||
+       farUploadedRevision != far->uploadRevision);
+  const bool nearChanged =
+      !bomUploaded || frameIndex == 0U || uploadedSceneGeneration != upload.sceneGeneration ||
+      uploadedRevision != upload.uploadRevision || !farChanged;
+
   const std::size_t bomBytes = upload.bomWords.size() * sizeof(std::uint32_t);
   const std::size_t colBytes = upload.columnOffsets.size() * sizeof(std::uint32_t);
   const std::size_t statBytes = upload.surfaceStatic.size() * sizeof(SurfaceVoxelStaticGpu);
   const std::size_t slotsBytes = upload.initialSlots.size() * sizeof(WorldProbeSlotGpu);
-  if (bomBytes == 0 || bomBytes > bomBuffer->sizeBytes() ||
-      upload.axes.size() * sizeof(RomaAxisGpu) > axisBuffer->sizeBytes() ||
-      colBytes == 0 || colBytes > columnOffsetsBuffer->sizeBytes() ||
-      statBytes > surfaceStaticBuffer->sizeBytes() ||
-      slotsBytes == 0 || slotsBytes > probeBuffers[0]->sizeBytes()) {
-    return false;
+  const std::size_t nearMaxSlotBytes = config.probeBufferBytes();
+  if (nearChanged) {
+    if (bomBytes == 0 || bomBytes > bomBuffer->sizeBytes() ||
+        upload.axes.size() * sizeof(RomaAxisGpu) > axisBuffer->sizeBytes() ||
+        colBytes == 0 || colBytes > columnOffsetsBuffer->sizeBytes() ||
+        statBytes > surfaceStaticBuffer->sizeBytes() ||
+        slotsBytes == 0 || slotsBytes > nearMaxSlotBytes || slotsBytes > probeBuffers[0]->sizeBytes()) {
+      return false;
+    }
   }
 
-  const bool sameGrid = bomUploaded && frameIndex > 0U && upload.sceneGeneration == uploadedSceneGeneration &&
-                        upload.config.gridDims == config.gridDims &&
-                        std::abs(upload.config.spacing - config.spacing) <= 1e-4f && probeInitialized[1U - next];
-  bool carryOver = false;
-  std::array<std::int32_t, 3> scrollShift{0, 0, 0};
-  if (sameGrid) {
-    const float invSp = 1.0f / std::max(config.spacing, 1e-4f);
-    const float dxF = (upload.config.gridOrigin[0] - config.gridOrigin[0]) * invSp;
-    const float dyF = (upload.config.gridOrigin[1] - config.gridOrigin[1]) * invSp;
-    const float dzF = (upload.config.gridOrigin[2] - config.gridOrigin[2]) * invSp;
+  std::size_t farBomBytes = 0;
+  std::size_t farColBytes = 0;
+  std::size_t farStatBytes = 0;
+  std::size_t farSlotsBytes = 0;
+  const std::size_t farSlotOffsetBytes = nearMaxSlotBytes;
+  if (farChanged) {
+    farBomBytes = far->bomWords.size() * sizeof(std::uint32_t);
+    farColBytes = far->columnOffsets.size() * sizeof(std::uint32_t);
+    farStatBytes = far->surfaceStatic.size() * sizeof(SurfaceVoxelStaticGpu);
+    farSlotsBytes = far->initialSlots.size() * sizeof(WorldProbeSlotGpu);
+    if (farBomBytes == 0 || farBomBytes > farBomBuffer->sizeBytes() ||
+        far->axes.size() * sizeof(RomaAxisGpu) > farAxisBuffer->sizeBytes() ||
+        farColBytes == 0 || farColBytes > farColumnOffsetsBuffer->sizeBytes() ||
+        farStatBytes > farSurfaceStaticBuffer->sizeBytes() ||
+        farSlotsBytes == 0 || farSlotOffsetBytes + farSlotsBytes > probeBuffers[0]->sizeBytes()) {
+      return false;
+    }
+  }
+
+  auto computeCarryOver = [&](bool uploaded, std::uint32_t frames, std::uint64_t prevGen,
+                              const WorldProbeGridConfig& prevCfg, const SceneSurfaceCacheUpload& nextUp,
+                              std::array<std::int32_t, 3>& outShift) -> bool {
+    const bool sameGrid = uploaded && frames > 0U && nextUp.sceneGeneration == prevGen &&
+                          nextUp.config.gridDims == prevCfg.gridDims &&
+                          std::abs(nextUp.config.spacing - prevCfg.spacing) <= 1e-4f && probeInitialized[1U - next];
+    if (!sameGrid) return false;
+    const float invSp = 1.0f / std::max(prevCfg.spacing, 1e-4f);
+    const float dxF = (nextUp.config.gridOrigin[0] - prevCfg.gridOrigin[0]) * invSp;
+    const float dyF = (nextUp.config.gridOrigin[1] - prevCfg.gridOrigin[1]) * invSp;
+    const float dzF = (nextUp.config.gridOrigin[2] - prevCfg.gridOrigin[2]) * invSp;
     const std::int32_t dx = static_cast<std::int32_t>(std::lround(dxF));
     const std::int32_t dy = static_cast<std::int32_t>(std::lround(dyF));
     const std::int32_t dz = static_cast<std::int32_t>(std::lround(dzF));
     if (std::abs(dxF - static_cast<float>(dx)) <= 0.05f && std::abs(dyF - static_cast<float>(dy)) <= 0.05f &&
         std::abs(dzF - static_cast<float>(dz)) <= 0.05f &&
-        std::abs(dx) < static_cast<std::int32_t>(config.gridDims[0]) &&
-        std::abs(dy) < static_cast<std::int32_t>(config.gridDims[1]) &&
-        std::abs(dz) < static_cast<std::int32_t>(config.gridDims[2]) &&
+        std::abs(dx) < static_cast<std::int32_t>(prevCfg.gridDims[0]) &&
+        std::abs(dy) < static_cast<std::int32_t>(prevCfg.gridDims[1]) &&
+        std::abs(dz) < static_cast<std::int32_t>(prevCfg.gridDims[2]) &&
         std::abs(dx) <= 127 && std::abs(dy) <= 127 && std::abs(dz) <= 127) {
-      carryOver = true;
-      scrollShift = {dx, dy, dz};
+      outShift = {dx, dy, dz};
+      return true;
     }
+    return false;
+  };
+
+  std::array<std::int32_t, 3> scrollShift{0, 0, 0};
+  const bool nearCarryOver =
+      nearChanged && computeCarryOver(bomUploaded, frameIndex, uploadedSceneGeneration, config, upload, scrollShift);
+  std::array<std::int32_t, 3> farScrollShift{0, 0, 0};
+  const bool farCarryOver =
+      farChanged &&
+      computeCarryOver(farBomUploaded, farFrameIndex, farUploadedSceneGeneration, farConfig, *far, farScrollShift);
+
+  if ((bomUploaded || farBomUploaded) && device.waitIdle().isErr()) return false;
+  if (nearChanged) std::memcpy(axisBuffer->mappedData(), upload.axes.data(), upload.axes.size() * sizeof(RomaAxisGpu));
+  if (farChanged) std::memcpy(farAxisBuffer->mappedData(), far->axes.data(), far->axes.size() * sizeof(RomaAxisGpu));
+
+  std::unique_ptr<rhi::Buffer> stBom, stCol, stStat, stSlots;
+  std::unique_ptr<rhi::Buffer> stFarBom, stFarCol, stFarStat, stFarSlots;
+  if (nearChanged) {
+    auto b = device.createBuffer({.purpose = rhi::BufferPurpose::Staging, .sizeBytes = bomBytes});
+    auto c = device.createBuffer({.purpose = rhi::BufferPurpose::Staging, .sizeBytes = colBytes});
+    auto s = device.createBuffer(
+        {.purpose = rhi::BufferPurpose::Staging, .sizeBytes = std::max<std::size_t>(statBytes, 16U)});
+    auto p = device.createBuffer({.purpose = rhi::BufferPurpose::Staging, .sizeBytes = slotsBytes});
+    if (b.isErr() || c.isErr() || s.isErr() || p.isErr()) return false;
+    stBom = std::move(b.value());
+    stCol = std::move(c.value());
+    stStat = std::move(s.value());
+    stSlots = std::move(p.value());
+    std::memcpy(stBom->mappedData(), upload.bomWords.data(), bomBytes);
+    std::memcpy(stCol->mappedData(), upload.columnOffsets.data(), colBytes);
+    if (statBytes > 0) std::memcpy(stStat->mappedData(), upload.surfaceStatic.data(), statBytes);
+    std::memcpy(stSlots->mappedData(), upload.initialSlots.data(), slotsBytes);
   }
-
-  if (bomUploaded && device.waitIdle().isErr()) return false;
-  std::memcpy(axisBuffer->mappedData(), upload.axes.data(), upload.axes.size() * sizeof(RomaAxisGpu));
-
-  auto stBom = device.createBuffer({.purpose = rhi::BufferPurpose::Staging, .sizeBytes = bomBytes});
-  auto stCol = device.createBuffer({.purpose = rhi::BufferPurpose::Staging, .sizeBytes = colBytes});
-  auto stStat = device.createBuffer({.purpose = rhi::BufferPurpose::Staging, .sizeBytes = std::max<std::size_t>(statBytes, 16U)});
-  auto stSlots = device.createBuffer({.purpose = rhi::BufferPurpose::Staging, .sizeBytes = slotsBytes});
+  if (farChanged) {
+    auto b = device.createBuffer({.purpose = rhi::BufferPurpose::Staging, .sizeBytes = farBomBytes});
+    auto c = device.createBuffer({.purpose = rhi::BufferPurpose::Staging, .sizeBytes = farColBytes});
+    auto s = device.createBuffer(
+        {.purpose = rhi::BufferPurpose::Staging, .sizeBytes = std::max<std::size_t>(farStatBytes, 16U)});
+    auto p = device.createBuffer({.purpose = rhi::BufferPurpose::Staging, .sizeBytes = farSlotsBytes});
+    if (b.isErr() || c.isErr() || s.isErr() || p.isErr()) return false;
+    stFarBom = std::move(b.value());
+    stFarCol = std::move(c.value());
+    stFarStat = std::move(s.value());
+    stFarSlots = std::move(p.value());
+    std::memcpy(stFarBom->mappedData(), far->bomWords.data(), farBomBytes);
+    std::memcpy(stFarCol->mappedData(), far->columnOffsets.data(), farColBytes);
+    if (farStatBytes > 0) std::memcpy(stFarStat->mappedData(), far->surfaceStatic.data(), farStatBytes);
+    std::memcpy(stFarSlots->mappedData(), far->initialSlots.data(), farSlotsBytes);
+  }
   auto cmd = device.createCommandList();
-  if (stBom.isErr() || stCol.isErr() || stStat.isErr() || stSlots.isErr() || cmd.isErr()) return false;
+  if (cmd.isErr()) return false;
 
-  std::memcpy(stBom.value()->mappedData(), upload.bomWords.data(), bomBytes);
-  std::memcpy(stCol.value()->mappedData(), upload.columnOffsets.data(), colBytes);
-  if (statBytes > 0) std::memcpy(stStat.value()->mappedData(), upload.surfaceStatic.data(), statBytes);
-  std::memcpy(stSlots.value()->mappedData(), upload.initialSlots.data(), slotsBytes);
+  const bool needP0 = (nearChanged && (!nearCarryOver || next == 0U)) || (farChanged && (!farCarryOver || next == 0U));
+  const bool needP1 = (nearChanged && (!nearCarryOver || next == 1U)) || (farChanged && (!farCarryOver || next == 1U));
 
   render_graph::RenderGraphBuilder g;
-  const auto rBom = g.declareResource("sc_bom");
-  const auto rCol = g.declareResource("sc_col");
-  const auto rStat = g.declareResource("sc_stat");
-  const auto rLit = g.declareResource("sc_lit");
-  const auto rP0 = g.declareResource("sc_p0");
-  std::optional<render_graph::ResourceHandle> rP1;
-  if (!carryOver) rP1 = g.declareResource("sc_p1");
   const auto pCopy = g.declarePass("scene_surface_cache_upload");
-  for (auto r : {rBom, rCol, rStat, rLit, rP0}) g.writes(pCopy, r, rhi::ResourceState::TransferDestination);
-  if (rP1) g.writes(pCopy, *rP1, rhi::ResourceState::TransferDestination);
+  std::vector<rhi::Buffer*> dstBuffers;
+  auto addDst = [&](std::string_view name, rhi::Buffer* buf) {
+    const auto h = g.declareResource(name);
+    g.writes(pCopy, h, rhi::ResourceState::TransferDestination);
+    dstBuffers.push_back(buf);
+  };
+  if (nearChanged) {
+    addDst("sc_bom", bomBuffer.get());
+    addDst("sc_col", columnOffsetsBuffer.get());
+    addDst("sc_stat", surfaceStaticBuffer.get());
+    addDst("sc_lit", surfaceLitBuffer.get());
+  }
+  if (farChanged) {
+    addDst("sc_far_bom", farBomBuffer.get());
+    addDst("sc_far_col", farColumnOffsetsBuffer.get());
+    addDst("sc_far_stat", farSurfaceStaticBuffer.get());
+    addDst("sc_far_lit", farSurfaceLitBuffer.get());
+  }
+  if (needP0) addDst("sc_p0", probeBuffers[0].get());
+  if (needP1) addDst("sc_p1", probeBuffers[1].get());
+
   g.setExecute(pCopy, [&](rhi::CommandList& c) {
-    c.copyBuffer(*stBom.value(), *bomBuffer, bomBytes);
-    c.copyBuffer(*stCol.value(), *columnOffsetsBuffer, colBytes);
-    if (statBytes > 0) c.copyBuffer(*stStat.value(), *surfaceStaticBuffer, statBytes);
-    c.fillBuffer(*surfaceLitBuffer, 0, surfaceLitBuffer->sizeBytes(), 0U);
-    if (carryOver) {
-      // Spec 0270 D2: keep prevProbeBuffer (1-next) converged; write fresh slot positions into currProbeBuffer (next).
-      c.copyBuffer(*stSlots.value(), *probeBuffers[next], slotsBytes);
-    } else {
-      c.copyBuffer(*stSlots.value(), *probeBuffers[0], slotsBytes);
-      c.copyBuffer(*stSlots.value(), *probeBuffers[1], slotsBytes);
+    if (nearChanged) {
+      c.copyBuffer(*stBom, *bomBuffer, bomBytes);
+      c.copyBuffer(*stCol, *columnOffsetsBuffer, colBytes);
+      if (statBytes > 0) c.copyBuffer(*stStat, *surfaceStaticBuffer, statBytes);
+      c.fillBuffer(*surfaceLitBuffer, 0, surfaceLitBuffer->sizeBytes(), 0U);
+      if (nearCarryOver) {
+        // Spec 0270 D2: keep prevProbeBuffer (1-next) converged; write fresh slot positions into currProbeBuffer (next).
+        c.copyBuffer(*stSlots, *probeBuffers[next], slotsBytes, 0, 0);
+      } else {
+        c.copyBuffer(*stSlots, *probeBuffers[0], slotsBytes, 0, 0);
+        c.copyBuffer(*stSlots, *probeBuffers[1], slotsBytes, 0, 0);
+      }
+    }
+    if (farChanged) {
+      c.copyBuffer(*stFarBom, *farBomBuffer, farBomBytes);
+      c.copyBuffer(*stFarCol, *farColumnOffsetsBuffer, farColBytes);
+      if (farStatBytes > 0) c.copyBuffer(*stFarStat, *farSurfaceStaticBuffer, farStatBytes);
+      c.fillBuffer(*farSurfaceLitBuffer, 0, farSurfaceLitBuffer->sizeBytes(), 0U);
+      if (farCarryOver) {
+        c.copyBuffer(*stFarSlots, *probeBuffers[next], farSlotsBytes, 0, farSlotOffsetBytes);
+      } else {
+        c.copyBuffer(*stFarSlots, *probeBuffers[0], farSlotsBytes, 0, farSlotOffsetBytes);
+        c.copyBuffer(*stFarSlots, *probeBuffers[1], farSlotsBytes, 0, farSlotOffsetBytes);
+      }
     }
   });
   const auto compiled = g.compile();
   if (compiled.isErr()) return false;
-  std::vector<render_graph::ResourceBinding> bindings = {
-      {.resource = compiled.value().resourceAt(0),
-       .incomingState = rhi::ResourceState::ComputeShaderRead,
-       .finalState = rhi::ResourceState::ComputeShaderRead,
-       .buffer = bomBuffer.get()},
-      {.resource = compiled.value().resourceAt(1),
-       .incomingState = rhi::ResourceState::ComputeShaderRead,
-       .finalState = rhi::ResourceState::ComputeShaderRead,
-       .buffer = columnOffsetsBuffer.get()},
-      {.resource = compiled.value().resourceAt(2),
-       .incomingState = rhi::ResourceState::ComputeShaderRead,
-       .finalState = rhi::ResourceState::ComputeShaderRead,
-       .buffer = surfaceStaticBuffer.get()},
-      {.resource = compiled.value().resourceAt(3),
-       .incomingState = rhi::ResourceState::ComputeShaderRead,
-       .finalState = rhi::ResourceState::ComputeShaderRead,
-       .buffer = surfaceLitBuffer.get()},
-      {.resource = compiled.value().resourceAt(4),
-       .incomingState = rhi::ResourceState::ComputeShaderRead,
-       .finalState = rhi::ResourceState::ComputeShaderRead,
-       .buffer = carryOver ? probeBuffers[next].get() : probeBuffers[0].get()},
-  };
-  if (!carryOver) {
-    bindings.push_back({.resource = compiled.value().resourceAt(5),
+  std::vector<render_graph::ResourceBinding> bindings;
+  bindings.reserve(dstBuffers.size());
+  for (std::size_t i = 0; i < dstBuffers.size(); ++i) {
+    bindings.push_back({.resource = compiled.value().resourceAt(i),
                         .incomingState = rhi::ResourceState::ComputeShaderRead,
                         .finalState = rhi::ResourceState::ComputeShaderRead,
-                        .buffer = probeBuffers[1].get()});
+                        .buffer = dstBuffers[i]});
   }
   render_graph::execute(compiled.value(), bindings, *cmd.value());
   if (device.submitCompute(std::move(cmd.value())).isErr() || device.waitIdle().isErr()) return false;
 
-  config = upload.config;
-  surfaceRecordCount = static_cast<std::uint32_t>(upload.surfaceStatic.size());
-  uploadedSceneGeneration = upload.sceneGeneration;
-  uploadedRevision = upload.uploadRevision;
-  bomUploaded = true;
   probeInitialized = {true, true};
-  surfaceLitInitialized = true;
-  romaInitialized = false;
-  dirtyAxisMask = 0xFFFFU;
-  if (carryOver) {
-    pendingCarryOverRefresh = true;
-    pendingScrollShift = scrollShift;
-  } else {
-    pendingCarryOverRefresh = false;
-    pendingScrollShift = {0, 0, 0};
-    next = 0;
-    frameIndex = 0;
-    resetScreenHistory();
+  if (nearChanged) {
+    config = upload.config;
+    surfaceRecordCount = static_cast<std::uint32_t>(upload.surfaceStatic.size());
+    uploadedSceneGeneration = upload.sceneGeneration;
+    uploadedRevision = upload.uploadRevision;
+    bomUploaded = true;
+    surfaceLitInitialized = true;
+    romaInitialized = false;
+    dirtyAxisMask = 0xFFFFU;
+    if (nearCarryOver) {
+      pendingCarryOverRefresh = true;
+      pendingScrollShift = scrollShift;
+    } else {
+      pendingCarryOverRefresh = false;
+      pendingScrollShift = {0, 0, 0};
+      if (!farCascadeEnabled || !farCarryOver) next = 0;
+      frameIndex = 0;
+      resetScreenHistory();
+    }
+  }
+  if (farChanged) {
+    farConfig = far->config;
+    farSurfaceRecordCount = static_cast<std::uint32_t>(far->surfaceStatic.size());
+    farUploadedSceneGeneration = far->sceneGeneration;
+    farUploadedRevision = far->uploadRevision;
+    farBomUploaded = true;
+    farSurfaceLitInitialized = true;
+    farRomaInitialized = false;
+    farDirtyAxisMask = 0xFFFFU;
+    if (farCarryOver) {
+      farPendingCarryOverRefresh = true;
+      farPendingScrollShift = farScrollShift;
+    } else {
+      farPendingCarryOverRefresh = false;
+      farPendingScrollShift = {0, 0, 0};
+      farFrameIndex = 0;
+    }
   }
   return true;
 }
@@ -759,8 +945,26 @@ void ProbeWorldGiResources::writeParams(const WorldProbeParamsGpu& params) noexc
     WorldProbeParamsGpu stamped = params;
     std::uint32_t flags = screenProbeEnabled ? 1U : 0U;
     if (pendingCarryOverRefresh) flags |= 2U | packProbeScrollShift(pendingScrollShift);
+    if (farCascadeEnabled) flags |= 4U;
     stamped.surfaceCacheInfo[3] = flags;
     std::memcpy(paramsBuffer->mappedData(), &stamped, sizeof(stamped));
+  }
+}
+
+void ProbeWorldGiResources::writeFarParams(const WorldProbeParamsGpu& params) noexcept {
+  if (!farCascadeEnabled) return;
+  WorldProbeParamsGpu stamped = params;
+  std::uint32_t flags = 0U;
+  if (farPendingCarryOverRefresh) flags |= 2U | packProbeScrollShift(farPendingScrollShift);
+  stamped.surfaceCacheInfo[3] = flags;
+  stamped.romaInfo[3] = config.totalSlots();
+  if (farParamsBuffer && farParamsBuffer->mappedData() != nullptr) {
+    std::memcpy(farParamsBuffer->mappedData(), &stamped, sizeof(stamped));
+  }
+  if (paramsBuffer && paramsBuffer->mappedData() != nullptr &&
+      paramsBuffer->sizeBytes() >= 2U * sizeof(WorldProbeParamsGpu)) {
+    std::memcpy(static_cast<std::byte*>(paramsBuffer->mappedData()) + sizeof(WorldProbeParamsGpu), &stamped,
+                sizeof(stamped));
   }
 }
 
@@ -777,17 +981,40 @@ WorldProbeParamsGpu ProbeWorldGiResources::makeSceneParams(bool hasSkyEnv, float
       (pendingCarryOverRefresh || frameIndex < 2U || staggeredStride <= 1U) ? 1U : staggeredStride;
   std::uint32_t cacheFlags = screenProbeEnabled ? 1U : 0U;
   if (pendingCarryOverRefresh) cacheFlags |= 2U | packProbeScrollShift(pendingScrollShift);
+  if (farCascadeEnabled) cacheFlags |= 4U;
   WorldProbeParamsGpu p{};
   p.gridOriginAndSpacing = {config.gridOrigin[0], config.gridOrigin[1], config.gridOrigin[2], config.spacing};
   p.gridDimsAndTotal = {config.gridDims[0], config.gridDims[1], config.gridDims[2], config.totalSlots()};
   p.volumeCenterAndHalf = {config.volumeCenter[0], config.volumeCenter[1], config.volumeCenter[2],
                            config.maxHalfExtent()};
-  p.romaInfo = {config.romaResolution, config.wordsPerColumn(), 0U, config.surfaceAtlasRes};
+  p.romaInfo = {config.romaResolution, config.wordsPerColumn(), 0U, useSurfaceCache ? 0U : config.surfaceAtlasRes};
   p.probeTuning = {config.dMax, config.momentExponent, config.chebyshevGamma, config.varianceFloor};
   p.biasAndTemporal = {config.normalBias, config.viewBias, temporalBlend, constantOverride};
   p.frameState = {frameIndex, lightingVersion, stride, frameIndex % stride};
   p.volumeHalfExtentsAndBeta = {he[0], he[1], he[2], multiBounceBeta};
   p.surfaceCacheInfo = {surfaceRecordCount, hasSkyEnv ? 1U : 0U, traceMode, cacheFlags};
+  return p;
+}
+
+WorldProbeParamsGpu ProbeWorldGiResources::makeFarSceneParams(bool hasSkyEnv, float temporalBlend,
+                                                              float constantOverride) const noexcept {
+  const auto he = farConfig.effectiveHalfExtents();
+  const std::uint32_t stride =
+      (farPendingCarryOverRefresh || farFrameIndex < 2U || farStaggeredStride <= 1U) ? 1U : farStaggeredStride;
+  std::uint32_t cacheFlags = 0U;
+  if (farPendingCarryOverRefresh) cacheFlags |= 2U | packProbeScrollShift(farPendingScrollShift);
+  WorldProbeParamsGpu p{};
+  p.gridOriginAndSpacing = {farConfig.gridOrigin[0], farConfig.gridOrigin[1], farConfig.gridOrigin[2],
+                            farConfig.spacing};
+  p.gridDimsAndTotal = {farConfig.gridDims[0], farConfig.gridDims[1], farConfig.gridDims[2], farConfig.totalSlots()};
+  p.volumeCenterAndHalf = {farConfig.volumeCenter[0], farConfig.volumeCenter[1], farConfig.volumeCenter[2],
+                           farConfig.maxHalfExtent()};
+  p.romaInfo = {farConfig.romaResolution, farConfig.wordsPerColumn(), 0U, config.totalSlots()};
+  p.probeTuning = {farConfig.dMax, farConfig.momentExponent, farConfig.chebyshevGamma, farConfig.varianceFloor};
+  p.biasAndTemporal = {farConfig.normalBias, farConfig.viewBias, temporalBlend, constantOverride};
+  p.frameState = {farFrameIndex, lightingVersion, stride, farFrameIndex % stride};
+  p.volumeHalfExtentsAndBeta = {he[0], he[1], he[2], multiBounceBeta};
+  p.surfaceCacheInfo = {farSurfaceRecordCount, hasSkyEnv ? 1U : 0U, traceMode, cacheFlags};
   return p;
 }
 
@@ -814,7 +1041,7 @@ DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(WorldProbeDebugM
   const std::uint32_t curr = next;
   const std::uint32_t prev = 1U - curr;
   const auto he = config.effectiveHalfExtents();
-  return DeferredProbeWorldGiInput{
+  DeferredProbeWorldGiInput out{
       .romaRotatePipeline = dirtyAxisMask != 0U ? romaRotatePipeline.get() : nullptr,
       .worldProbeUpdatePipeline = *worldProbeUpdatePipeline,
       .resolvePipeline = *resolvePipeline,
@@ -858,6 +1085,31 @@ DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(WorldProbeDebugM
       .surfaceLitIncoming = surfaceLitInitialized ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined,
       .surfaceRecordCount = useSurfaceCache ? surfaceRecordCount : 0U,
   };
+  if (farCascadeEnabled) {
+    const auto fhe = farConfig.effectiveHalfExtents();
+    // Relight Far surface cache on boot/scroll and every 4 frames when staggered (2x faster than 8-frame probe cycle).
+    const bool runFarLightThisFrame =
+        farFrameIndex < 2U || farPendingCarryOverRefresh || farStaggeredStride <= 1U || ((farFrameIndex % 4U) == 0U);
+    out.farCascade = DeferredProbeWorldGiInput::FarCascadeInput{
+        .romaRotatePipeline = farDirtyAxisMask != 0U ? romaRotatePipeline.get() : nullptr,
+        .bomBuffer = farBomBuffer.get(),
+        .axisBuffer = farAxisBuffer.get(),
+        .romaBuffer = farRomaBuffer.get(),
+        .columnOffsetsBuffer = farColumnOffsetsBuffer.get(),
+        .surfaceStaticBuffer = farSurfaceStaticBuffer.get(),
+        .surfaceLitBuffer = farSurfaceLitBuffer.get(),
+        .paramsBuffer = farParamsBuffer.get(),
+        .bomIncoming = rhi::ResourceState::ComputeShaderRead,
+        .romaIncoming = farRomaInitialized ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined,
+        .surfaceLitIncoming =
+            farSurfaceLitInitialized ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined,
+        .rotatePush = RomaRotatePush{farConfig.romaResolution, farConfig.wordsPerColumn(), farDirtyAxisMask, 1U,
+                                     {fhe[0], fhe[1], fhe[2], 0.0f}},
+        .probeSlotCount = farConfig.totalSlots(),
+        .surfaceRecordCount = runFarLightThisFrame ? farSurfaceRecordCount : 0U,
+    };
+  }
+  return out;
 }
 
 void ProbeWorldGiResources::advanceFrame() noexcept {
@@ -869,6 +1121,16 @@ void ProbeWorldGiResources::advanceFrame() noexcept {
   probeInitialized[next] = true;
   pendingCarryOverRefresh = false;
   pendingScrollShift = {0, 0, 0};
+  if (farCascadeEnabled) {
+    if (farDirtyAxisMask != 0U) {
+      farRomaInitialized = true;
+      farDirtyAxisMask = 0U;
+    }
+    farSurfaceLitInitialized = true;
+    farPendingCarryOverRefresh = false;
+    farPendingScrollShift = {0, 0, 0};
+    ++farFrameIndex;
+  }
   if (screenProbeEnabled) {
     screenProbeInitialized[next] = true;
     filteredScreenInitialized = true;

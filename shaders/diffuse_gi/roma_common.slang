@@ -36,7 +36,7 @@ struct WorldProbeParams {
     float4 gridOriginAndSpacing;      // xyz = gridOrigin, w = spacing
     uint4 gridDimsAndTotal;           // xyz = (gx, gy, gz), w = totalSlots
     float4 volumeCenterAndHalf;       // xyz = bomCenter, w = bomHalfExtent (max half extent)
-    uint4 romaInfo;                   // x = resolution, y = wordsPerColumn, z = surfaceRectCount, w = surfaceAtlasRes
+    uint4 romaInfo;                   // x = resolution, y = wordsPerColumn, z = surfaceRectCount, w = atlasRes (Cornell) or slotOffset (surface-cache)
     float4 emitterCenterAndHalfU;     // xyz = lightCenter, w = halfU
     float4 emitterUAndHalfV;          // xyz = lightU, w = halfV
     float4 emitterVAndScale;          // xyz = lightV, w = lightIntensityScale
@@ -45,7 +45,7 @@ struct WorldProbeParams {
     uint4 frameState;                 // x = frameIndex, y = lightingVersion, z = updateStride, w = updatePhase
     float4 volumeHalfExtentsAndBeta;  // xyz = volumeHalfExtents, w = multiBounceBeta (0 = single-bounce)
     uint4 surfaceCacheInfo;           // x = surfaceRecordCount, y = hasSkyEnv, z = traceMode (0=ROMA,1=DDA),
-                                      // w = flags: bit0=screenProbe, bit1=carryOverRefresh, bits[8..31]=int8x3 scrollShift
+                                      // w = flags: bit0=screenProbe, bit1=carryOverRefresh, bit2=hasFarCascade, bits[8..31]=int8x3 scrollShift
 };
 
 int decodeSignedByte(uint byteVal) {
@@ -87,35 +87,13 @@ struct ScreenProbeParams {
     float4 projectionOffsetAndPad;  // {p[8], p[9], screenBlendScale, pad}
 };
 
-// Core Vulkan 1.0 branchless FP16 pack/unpack using pure 32-bit uint ops (OpCapability Shader only).
-uint floatToHalfBits(float value) {
-    float clamped = clamp(value, -65504.0, 65504.0);
-    uint bits = asuint(clamped);
-    uint sign = (bits >> 16u) & 0x8000u;
-    int exp = int((bits >> 23u) & 0xFFu) - 127 + 15;
-    uint mant = bits & 0x7FFFFFu;
-    uint norm = ((uint(clamp(exp, 1, 30)) << 10u) + ((mant + 0x1000u) >> 13u));
-    uint subShift = uint(clamp(14 - exp, 14, 24));
-    uint sub = (exp > -10) ? ((mant | 0x800000u) >> subShift) : 0u;
-    return sign | ((exp <= 0) ? sub : norm);
-}
-
-float halfBitsToFloat(uint h) {
-    uint sign = (h & 0x8000u) << 16u;
-    uint exp = (h >> 10u) & 0x1Fu;
-    uint mant = h & 0x3FFu;
-    float norm = asfloat(sign | ((exp + 112u) << 23u) | (mant << 13u));
-    float sub = float(mant) * 5.9604644775390625e-8;
-    float zeroOrSub = (sign != 0u) ? -sub : sub;
-    return (exp == 0u) ? zeroOrSub : norm;
-}
-
+// Core Vulkan 1.0 FP16 pack/unpack via GLSL.std.450 PackHalf2x16/UnpackHalf2x16 (OpCapability Shader only).
 uint packHalf2(float2 v) {
-    return floatToHalfBits(v.x) | (floatToHalfBits(v.y) << 16u);
+    return packHalf2x16(clamp(v, float2(-65504.0), float2(65504.0)));
 }
 
 float2 unpackHalf2(uint bits) {
-    return float2(halfBitsToFloat(bits & 0xFFFFu), halfBitsToFloat(bits >> 16u));
+    return unpackHalf2x16ToFloat(bits);
 }
 
 uint2 packHalf4(float4 v) {
@@ -228,8 +206,15 @@ float3 unpackRgb8(uint bits) {
     return float3(float(bits & 0xFFu), float((bits >> 8u) & 0xFFu), float((bits >> 16u) & 0xFFu)) / 255.0;
 }
 
+float2 sampleProbeMomentsNearest(StructuredBuffer<WorldProbeSlot> slots, uint slotIndex, float3 dir) {
+    float2 uv = octEncode(dir);
+    int2 c = clamp(int2(floor(uv * 8.0)), int2(0), int2(7));
+    return unpackHalf2(slots[slotIndex].distanceMoments[c.y * 8 + c.x]);
+}
+
 float4 evaluateWorldProbeIrradiance(StructuredBuffer<WorldProbeSlot> probeSlots, WorldProbeParams params,
-                                    float3 worldPos, float3 worldN, float3 viewDir) {
+                                    uint slotOffset, float3 worldPos, float3 worldN, float3 viewDir,
+                                    bool fastFar = false) {
     float spacing = max(params.gridOriginAndSpacing.w, 1e-4);
     float3 gridOrigin = params.gridOriginAndSpacing.xyz;
     int3 dims = int3(params.gridDimsAndTotal.xyz);
@@ -271,15 +256,15 @@ float4 evaluateWorldProbeIrradiance(StructuredBuffer<WorldProbeSlot> probeSlots,
 
     for (int i = 0; i < 8; ++i) {
         int3 off = int3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
-        int3 cell = clamp(baseCell + off, int3(0), dims - 1);
-        uint slotIdx = uint(cell.x + dims.x * (cell.y + dims.y * cell.z));
-        float4 posAndFlags = probeSlots[slotIdx].posAndFlags;
-        uint flags = asuint(posAndFlags.w);
-        if ((flags & 3u) != 3u) continue;
-
         float3 trilin3 = lerp(1.0 - alpha, alpha, float3(off));
         float trilin = trilin3.x * trilin3.y * trilin3.z;
         if (trilin <= 1e-6) continue;
+
+        int3 cell = clamp(baseCell + off, int3(0), dims - 1);
+        uint slotIdx = slotOffset + uint(cell.x + dims.x * (cell.y + dims.y * cell.z));
+        float4 posAndFlags = probeSlots[slotIdx].posAndFlags;
+        uint flags = asuint(posAndFlags.w);
+        if ((flags & 3u) != 3u) continue;
 
         float3 probePos = posAndFlags.xyz;
         float3 toPoint = biasedPos - probePos;
@@ -290,7 +275,8 @@ float4 evaluateWorldProbeIrradiance(StructuredBuffer<WorldProbeSlot> probeSlots,
         float normalFacing = pow(saturate(dot(worldN, toProbe) * 0.5 + 0.5), 2.0) + 0.05;
 
         float r = saturate(dist / dMax);
-        float2 mom = sampleProbeMoments(probeSlots, slotIdx, probeToPoint);
+        float2 mom = fastFar ? sampleProbeMomentsNearest(probeSlots, slotIdx, probeToPoint)
+                             : sampleProbeMoments(probeSlots, slotIdx, probeToPoint);
         float vis = 1.0;
         if (r > mom.x) {
             float variance = max(mom.y - mom.x * mom.x, varianceFloor);
@@ -298,13 +284,18 @@ float4 evaluateWorldProbeIrradiance(StructuredBuffer<WorldProbeSlot> probeSlots,
             vis = variance / (variance + diff * diff);
         }
         float visW = pow(saturate(vis), gamma);
+        float baseW = trilin * normalFacing * visW;
+        if (fastFar && baseW <= 1e-3) {
+            sumValidSlotWeight += trilin;
+            continue;
+        }
 
         float4 v00 = unpackHalf4(probeSlots[slotIdx].irradiance[iIdx00]);
         float4 v10 = unpackHalf4(probeSlots[slotIdx].irradiance[iIdx10]);
         float4 v01 = unpackHalf4(probeSlots[slotIdx].irradiance[iIdx01]);
         float4 v11 = unpackHalf4(probeSlots[slotIdx].irradiance[iIdx11]);
         float4 irrAndConf = lerp(lerp(v00, v10, irrFrac.x), lerp(v01, v11, irrFrac.x), irrFrac.y);
-        float w = trilin * normalFacing * visW * saturate(irrAndConf.a);
+        float w = baseW * saturate(irrAndConf.a);
         sumIrr += irrAndConf.rgb * w;
         sumWeight += w;
         sumValidSlotWeight += trilin * saturate(irrAndConf.a);

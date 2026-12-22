@@ -155,15 +155,54 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     float totalGiWeight = 0.0;
     if (receivesGi) {
         WorldProbeParams wp = probeParamsBuf[0];
-        if ((wp.surfaceCacheInfo.w & 1u) != 0u) {
+        bool hasFar = (wp.surfaceCacheInfo.w & 4u) != 0u;
+        float nearScreenFade = 1.0;
+        if (hasFar) {
+            // Spec 0284: ScreenProbe only traces the Near ROMA volume; fade it out smoothly before the Near boundary.
+            float3 nearHalf = (wp.volumeHalfExtentsAndBeta.x > 0.0) ? wp.volumeHalfExtentsAndBeta.xyz
+                                                                    : float3(wp.volumeCenterAndHalf.w);
+            float3 nearMargin = max(nearHalf * 0.125, float3(0.25));
+            float3 nearOver = max(abs(worldPosition - wp.volumeCenterAndHalf.xyz) - (nearHalf - nearMargin),
+                                  float3(0.0)) / nearMargin;
+            nearScreenFade = saturate(1.0 - max(nearOver.x, max(nearOver.y, nearOver.z)));
+        }
+        if ((wp.surfaceCacheInfo.w & 1u) != 0u && nearScreenFade > 0.0) {
             ScreenProbeParams sp = screenParamsBuf[0];
             float4 screenIrr = evaluateScreenProbeIrradiance(screenAnchors, sp, int2(position.xy),
                                                              worldPosition, normal, viewDistance);
-            ws = saturate(screenIrr.a * sp.projectionOffsetAndPad.z);
+            ws = saturate(screenIrr.a * sp.projectionOffsetAndPad.z) * nearScreenFade;
             screenIrrRgb = screenIrr.rgb;
         }
         if (ws < 1.0) {
-            float4 worldIrr = evaluateWorldProbeIrradiance(probeSlots, wp, worldPosition, normal, view);
+            // Spec 0284: true single call-site cascade selector (Near inside core, Far outside Near, 2-cascade blend
+            // only in the thin 1.5-cell border ring) preserves Wave 7B VGPR occupancy.
+            uint firstCascade = 0u;
+            uint lastCascade = 0u;
+            if (hasFar) {
+                float3 biasedNear = worldPosition + normal * wp.biasAndTemporal.x + view * wp.biasAndTemporal.y;
+                float3 gcNear = (biasedNear - wp.gridOriginAndSpacing.xyz) / max(wp.gridOriginAndSpacing.w, 1e-4);
+                float3 overNear = max(max(-gcNear, gcNear - float3(int3(wp.gridDimsAndTotal.xyz) - 1)), float3(0.0));
+                float nearGeo = saturate(1.0 - max(max(overNear.x, max(overNear.y, overNear.z)) - 0.5, 0.0) / 1.5);
+                firstCascade = (nearGeo > 0.001) ? 0u : 1u;
+                lastCascade = (nearGeo < 0.999) ? 1u : 0u;
+            }
+            float4 worldIrr = float4(0.0);
+            [loop]
+            for (uint c = firstCascade; c <= lastCascade; ++c) {
+                WorldProbeParams cp = (c == 0u) ? wp : probeParamsBuf[1];
+                uint slotOff = (c == 0u) ? 0u : wp.gridDimsAndTotal.w;
+                float4 cIrr = evaluateWorldProbeIrradiance(probeSlots, cp, slotOff, worldPosition, normal, view,
+                                                           c != 0u);
+                if (c == 0u) {
+                    worldIrr = cIrr;
+                } else {
+                    float farW = (1.0 - worldIrr.a) * cIrr.a;
+                    float combW = worldIrr.a + farW;
+                    if (combW > 1e-6) {
+                        worldIrr = float4((worldIrr.rgb * worldIrr.a + cIrr.rgb * farW) / combW, saturate(combW));
+                    }
+                }
+            }
             ww = (1.0 - ws) * worldIrr.a;
             blendedIrr = ws * screenIrrRgb + ww * worldIrr.rgb;
         } else {

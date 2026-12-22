@@ -1056,7 +1056,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   std::uint32_t instanceCursor = 0;
   std::uint32_t skinCursor = 0;
 
-  // Spec 0283 / ADR 0320 D1: pre-sort screen-coverage MeshLodGroup resolution.
+  // Spec 0284 / ADR 0321 D1: pre-sort screen-coverage MeshLodGroup resolution.
   // Fast path skips all allocations and copies when lodCamera is unset or no item carries a lodGroup.
   std::vector<DrawItem> resolvedPrimaryStorage;
   std::vector<std::uint8_t> primaryLodCulledMask;
@@ -1848,6 +1848,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                            pw.screenTilesX > 0U && pw.screenTilesY > 0U;
     const bool runFilter = runScreen && pw.screenProbeFilterPipeline != nullptr &&
                            pw.filteredScreenProbeBuffer != nullptr;
+    const auto& far = pw.farCascade;
+    const bool runFar = pw.useSurfaceCache && far.probeSlotCount > 0U && far.bomBuffer != nullptr &&
+                        far.axisBuffer != nullptr && far.romaBuffer != nullptr &&
+                        far.columnOffsetsBuffer != nullptr && far.surfaceStaticBuffer != nullptr &&
+                        far.surfaceLitBuffer != nullptr && far.paramsBuffer != nullptr;
+    const bool runFarRotate = runFar && far.romaRotatePipeline != nullptr && far.rotatePush.axisMask != 0U;
+    const bool runFarLight = runFar && pw.lightSurfacesPipeline != nullptr && far.surfaceRecordCount > 0U;
     std::optional<render_graph::ResourceHandle> bomRes;
     if (runRotate) bomRes = builder.declareResource("probe_world_bom");
     const auto romaRes = builder.declareResource("probe_world_roma");
@@ -1863,6 +1870,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       currScreenRes = builder.declareResource("screen_probe_anchors_curr");
       if (runFilter) filteredScreenRes = builder.declareResource("screen_probe_anchors_filtered");
     }
+    std::optional<render_graph::ResourceHandle> farBomRes;
+    std::optional<render_graph::ResourceHandle> farRomaRes;
+    std::optional<render_graph::ResourceHandle> farSurfaceLitRes;
+    if (runFarRotate) farBomRes = builder.declareResource("probe_world_far_bom");
+    if (runFar) farRomaRes = builder.declareResource("probe_world_far_roma");
+    if (runFarLight) farSurfaceLitRes = builder.declareResource("probe_world_far_surface_lit");
 
     if (runRotate) {
       const auto rotPass = builder.declarePass("roma_rotate");
@@ -1903,12 +1916,55 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       });
     }
 
+    if (runFarRotate) {
+      const auto farRotPass = builder.declarePass("far_roma_rotate");
+      builder.reads(farRotPass, *farBomRes, rhi::ResourceState::ComputeShaderRead);
+      builder.writes(farRotPass, *farRomaRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.setExecute(farRotPass, [&pw](rhi::CommandList& cmd) {
+        const auto& f = pw.farCascade;
+        cmd.bindComputePipeline(*f.romaRotatePipeline);
+        cmd.bindComputeStorageBuffer(0, *f.bomBuffer);
+        cmd.bindComputeStorageBuffer(1, *f.axisBuffer);
+        cmd.bindComputeStorageBuffer(2, *f.romaBuffer);
+        cmd.pushComputeConstant(&f.rotatePush, sizeof(f.rotatePush));
+        const std::uint32_t gx = (f.rotatePush.resolution + 7U) / 8U;
+        cmd.dispatch(gx, gx, 16U * f.rotatePush.wordsPerColumn);
+      });
+    }
+
+    if (runFarLight) {
+      const auto farLgtPass = builder.declarePass("far_light_surfaces");
+      builder.reads(farLgtPass, shadowMapResource, rhi::ResourceState::ComputeShaderSampledRead);
+      if (opaqueProbeAtlas) builder.reads(farLgtPass, *opaqueProbeAtlas, rhi::ResourceState::ComputeShaderSampledRead);
+      builder.reads(farLgtPass, prevProbeRes, rhi::ResourceState::ComputeShaderRead);
+      builder.writes(farLgtPass, *farSurfaceLitRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.setExecute(farLgtPass, [&, opaqueProbe, localShadow](rhi::CommandList& cmd) {
+        const auto& input = *opaqueProbe->probeWorldGi;
+        const auto& f = input.farCascade;
+        cmd.bindComputePipeline(*input.lightSurfacesPipeline);
+        cmd.bindComputeUniformBuffer(0, cameraUniformBuffer);
+        cmd.bindComputeTexture(1, shadowMap, shadowMapSampler);
+        if (localShadow) {
+          cmd.bindComputeTexture(2, localShadow->atlas, localShadow->sampler);
+        } else {
+          cmd.bindComputeTexture(2, shadowMap, shadowMapSampler);
+        }
+        cmd.bindComputeStorageBuffer(3, *f.paramsBuffer);
+        cmd.bindComputeStorageBuffer(4, *f.surfaceStaticBuffer);
+        cmd.bindComputeStorageBuffer(5, input.prevProbeBuffer);
+        cmd.bindComputeStorageBuffer(6, *f.surfaceLitBuffer);
+        cmd.dispatch((f.surfaceRecordCount + 63U) / 64U, 1U, 1U);
+      });
+    }
+
     const auto updPass = builder.declarePass("world_probe_update");
     builder.reads(updPass, romaRes, rhi::ResourceState::ComputeShaderRead);
     if (runLight) builder.reads(updPass, *surfaceLitRes, rhi::ResourceState::ComputeShaderRead);
+    if (runFar) builder.reads(updPass, *farRomaRes, rhi::ResourceState::ComputeShaderRead);
+    if (runFarLight) builder.reads(updPass, *farSurfaceLitRes, rhi::ResourceState::ComputeShaderRead);
     builder.reads(updPass, prevProbeRes, rhi::ResourceState::ComputeShaderRead);
     builder.writes(updPass, currProbeRes, rhi::ResourceState::ComputeShaderWrite);
-    builder.setExecute(updPass, [&pw, environmentLighting](rhi::CommandList& cmd) {
+    builder.setExecute(updPass, [&pw, environmentLighting, runFar](rhi::CommandList& cmd) {
       cmd.bindComputePipeline(pw.worldProbeUpdatePipeline);
       if (pw.useSurfaceCache) {
         const auto& skyTex = environmentLighting ? environmentLighting->prefilteredEnvironment : *pw.fallbackBlackCube;
@@ -1933,6 +1989,24 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         cmd.bindComputeStorageBuffer(6, pw.currProbeBuffer);
       }
       cmd.dispatch(pw.probeSlotCount, 1U, 1U);
+      if (runFar) {
+        // Spec 0284 / ADR 0321 D2: disjoint slot range [probeSlotCount..+far.probeSlotCount-1] (zero WAW hazard).
+        const auto& f = pw.farCascade;
+        const auto& skyTex = environmentLighting ? environmentLighting->prefilteredEnvironment : *pw.fallbackBlackCube;
+        const auto& skySmp = environmentLighting ? environmentLighting->environmentSampler : *pw.fallbackCubeSampler;
+        cmd.bindComputePipeline(pw.worldProbeUpdatePipeline);
+        cmd.bindComputeTexture(0, skyTex, skySmp);
+        cmd.bindComputeStorageBuffer(1, *f.paramsBuffer);
+        cmd.bindComputeStorageBuffer(2, *f.axisBuffer);
+        cmd.bindComputeStorageBuffer(3, *f.bomBuffer);
+        cmd.bindComputeStorageBuffer(4, *f.romaBuffer);
+        cmd.bindComputeStorageBuffer(5, *f.columnOffsetsBuffer);
+        cmd.bindComputeStorageBuffer(6, *f.surfaceStaticBuffer);
+        cmd.bindComputeStorageBuffer(7, *f.surfaceLitBuffer);
+        cmd.bindComputeStorageBuffer(8, pw.prevProbeBuffer);
+        cmd.bindComputeStorageBuffer(9, pw.currProbeBuffer);
+        cmd.dispatch(f.probeSlotCount, 1U, 1U);
+      }
     });
 
     if (runScreen) {
@@ -2001,7 +2075,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       builder.reads(*deferredResolvePass, *currScreenRes, rhi::ResourceState::FragmentStorageRead);
     }
     bloomResourceBase += 3U + (runRotate ? 1U : 0U) + (runLight ? 1U : 0U) + (runScreen ? 2U : 0U) +
-                         (runFilter ? 1U : 0U);
+                         (runFilter ? 1U : 0U) + (runFarRotate ? 1U : 0U) + (runFar ? 1U : 0U) +
+                         (runFarLight ? 1U : 0U);
   } else if (opaqueProbe && opaqueProbe->diffuseGi) {
     const auto& gi = *opaqueProbe->diffuseGi;
     const auto traceTarget = builder.declareResource("deferred_ssgi_half_radiance");
@@ -2560,6 +2635,29 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                             .incomingState = pw.filteredScreenIncoming,
                             .finalState = rhi::ResourceState::ComputeShaderRead,
                             .buffer = pw.filteredScreenProbeBuffer});
+      }
+    }
+    const auto& far = pw.farCascade;
+    const bool runFar = pw.useSurfaceCache && far.probeSlotCount > 0U && far.bomBuffer != nullptr &&
+                        far.axisBuffer != nullptr && far.romaBuffer != nullptr &&
+                        far.columnOffsetsBuffer != nullptr && far.surfaceStaticBuffer != nullptr &&
+                        far.surfaceLitBuffer != nullptr && far.paramsBuffer != nullptr;
+    if (runFar && far.romaRotatePipeline != nullptr && far.rotatePush.axisMask != 0U) {
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = far.bomIncoming,
+                          .finalState = std::nullopt,
+                          .buffer = far.bomBuffer});
+    }
+    if (runFar) {
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = far.romaIncoming,
+                          .finalState = rhi::ResourceState::ComputeShaderRead,
+                          .buffer = far.romaBuffer});
+      if (pw.lightSurfacesPipeline != nullptr && far.surfaceRecordCount > 0U) {
+        bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                            .incomingState = far.surfaceLitIncoming,
+                            .finalState = rhi::ResourceState::ComputeShaderRead,
+                            .buffer = far.surfaceLitBuffer});
       }
     }
   } else if (opaqueProbe && opaqueProbe->diffuseGi) {

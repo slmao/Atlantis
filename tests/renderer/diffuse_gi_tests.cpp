@@ -57,6 +57,25 @@ TEST_CASE("Spec 0260 R1/R5: DiffuseGiMode defaults, GPU struct layouts, and 26 M
   CHECK(estBistroHybrid128 < 14ULL * 1024ULL * 1024ULL);
   CHECK(estBistroHybrid128 < kDeferredGiBudget);
 
+  // Spec 0284 / ADR 0321: Far 64^3 cascade (64x32x64 m) adds ~4.05 MiB -> 1080p ProbeHybrid < 16 MiB (< 26 MiB),
+  // and passing nullptr keeps small-scene / single-cascade overhead at exact 0 B.
+  const WorldProbeGridConfig bistroFar = WorldProbeGridConfig::bistroFar64();
+  CHECK(bistroFar.useSurfaceCache);
+  CHECK(bistroFar.romaResolution == 64U);
+  CHECK(bistroFar.totalSlots() == 2048U);
+  CHECK(bistroFar.spacing == 4.0f);
+  CHECK(bistroFar.bomBytes() == 32768U);              // 32 KiB
+  CHECK(bistroFar.romaBytes() == 524288U);            // 512 KiB
+  CHECK(bistroFar.columnOffsetsBytes() == 16384U);    // 16 KiB
+  CHECK(bistroFar.surfaceStaticBytes() == 1048576U);  // 1.00 MiB
+  CHECK(bistroFar.surfaceLitBytes() == 262144U);      // 0.25 MiB
+  const std::uint64_t estTwoCascade1080p = estimateProbeWorldBudgetBytes({1920, 1080}, bistro128, true, &bistroFar);
+  const std::uint64_t farDeltaBytes = estTwoCascade1080p - estBistroHybrid128;
+  CHECK(farDeltaBytes == 4244864ULL);  // exact 4.048 MiB
+  CHECK(estTwoCascade1080p < 16ULL * 1024ULL * 1024ULL);
+  CHECK(estTwoCascade1080p < kDeferredGiBudget);
+  CHECK(estimateProbeWorldBudgetBytes({1920, 1080}, bistro128, true, nullptr) == estBistroHybrid128);
+
   // Spec 0270 R2/R3: signed int8x3 scroll-shift packing & multi-bounce beta default (0 B extra VRAM).
   CHECK(empty.multiBounceBeta == 0.5f);
   const std::uint32_t packedPos = 3U | packProbeScrollShift({3, -1, 2});

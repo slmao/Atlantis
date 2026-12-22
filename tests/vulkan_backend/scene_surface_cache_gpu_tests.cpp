@@ -622,7 +622,9 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
                               std::uint32_t traceMode, std::uint32_t staggeredStride, float beta,
                               WorldProbeDebugMode debugMode = WorldProbeDebugMode::GiOnly,
                               bool preserveFirstFrameTemporal = false, float screenBlendScale = 1.0f,
-                              std::uint32_t screenRays = 8U) {
+                              std::uint32_t screenRays = 8U,
+                              std::vector<DrawItem>* customDraws = nullptr) {
+    auto& activeDraws = customDraws ? *customDraws : sceneDraws;
     writeCameraAndLights(*camBuf.value(), pipeline.shadowLightSpaceBuffer(), cam, aspect, lights);
     for (int f = 0; f < count; ++f) {
       ViewEffectsSettings fx{};
@@ -636,7 +638,7 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
                                                      .effects = fx,
                                                      .hasEnvironment = useEnv,
                                                      .hasDirectionalLight = lights.dirEnabled,
-                                                     .drawItems = sceneDraws,
+                                                     .drawItems = activeDraws,
                                                      .materialsAddedThisFrame = materialsAdded,
                                                      .sceneGeneration = sceneGen,
                                                      .cameraIdentity = 1,
@@ -648,9 +650,13 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
       REQUIRE(pw.useSurfaceCache);
       pw.traceMode = traceMode;
       pw.staggeredStride = staggeredStride;
+      pw.farStaggeredStride = staggeredStride;
       pw.multiBounceBeta = beta;
       const float worldBlend = (f == 0 && !preserveFirstFrameTemporal) ? 0.0f : temporalBlend;
       pw.writeParams(pw.makeSceneParams(useEnv, worldBlend, -1.0f));
+      if (pw.farCascadeEnabled) {
+        pw.writeFarParams(pw.makeFarSceneParams(useEnv, worldBlend, -1.0f));
+      }
       pw.writeScreenParams(pw.makeScreenParams(viewM, projM, camState.worldPosition,
                                                f > 0 || preserveFirstFrameTemporal, screenRays,
                                                (f == 0 && !preserveFirstFrameTemporal) ? 0.0f : 0.70f, -1.0f,
@@ -665,7 +671,7 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
           LiveViewRecordBindings{
               .cameraUniformBuffer = *camBuf.value(),
               .outputTransformPipeline = *outPipePtr,
-              .drawItems = sceneDraws,
+              .drawItems = activeDraws,
               .shadowCasterDrawItems = castBlocker ? std::span<const DrawItem>(blockerDraws) : std::span<const DrawItem>{},
               .environmentLighting = useEnv ? &envLight : nullptr,
               .finalColorState = ResourceState::TransferSource,
@@ -942,6 +948,104 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
     CHECK(gapF8.r > gapF8.g * 2.0);
     CHECK(gapF12.r > 0.06);
     CHECK(std::abs(gapF12.r - gapF8.r) / std::max(gapF8.r, 1e-4) < 0.25);
+  }
+
+  // Sub-check L (Spec 0284 / ADR 0321): 64x32x64 m Far Cascade 1 renders real red bounce at z = -16 m (outside
+  // Near 16x8x16 m), fades Near ScreenProbe cleanly before the Near edge, stays < 16 MiB under Fatal VVL, and
+  // supports independent Far-only zero-pop carry-over scrolling without touching Near ROMA or Near probes.
+  {
+    Mesh farBackMesh =
+        buildQuadMesh(gpu, {-20, -12, -16}, {16, -12, -16}, {16, 10, -16}, {-20, 10, -16}, {0, 0, 1}, {1, 0, 0});
+    std::vector<DrawItem> farDraws = {
+        {.mesh = &farBackMesh, .material = &whiteMat, .objectToWorld = idMat},
+    };
+    const std::array<RoomBox, 3> farLitSlabs{{
+        {.bmin = {-14.0f, -8.0f, -16.6f},
+         .bmax = {10.0f, 8.0f, -16.1f},
+         .normal = {0, 0, 1},
+         .albedo = {0.75f, 0.75f, 0.75f}},
+        {.bmin = {-10.0f, -6.0f, -16.0f},
+         .bmax = {-8.5f, 6.0f, -9.5f},
+         .normal = {1, 0, 0},
+         .albedo = {0.10f, 0.0f, 0.0f},
+         .emissive = {24.0f, 0.0f, 0.0f}},
+        {.bmin = {-12.0f, -5.5f, -16.0f},
+         .bmax = {8.0f, -4.2f, -9.5f},
+         .normal = {0, 1, 0},
+         .albedo = {0.10f, 0.0f, 0.0f},
+         .emissive = {12.0f, 0.0f, 0.0f}},
+    }};
+    const std::array<RoomBox, 1> farDarkSlabs{{
+        {.bmin = {-14.0f, -8.0f, -16.6f},
+         .bmax = {10.0f, 8.0f, -16.1f},
+         .normal = {0, 0, 1},
+         .albedo = {0.75f, 0.75f, 0.75f}},
+    }};
+
+    WorldProbeGridConfig cfgNear = WorldProbeGridConfig::bistroLocal128();
+    WorldProbeGridConfig cfgFar = WorldProbeGridConfig::bistroFar64();
+
+    // 1) Near-only baseline at z = -16 m (strictly outside Near [-8, +8]): GI must be 0.
+    const auto upNearOnly = buildRoomSurfaceCache(cfgNear, roomSlabs, 7U, 70U);
+    const auto nearOnlyFarWall = whiteCrop(renderFramesWith(upNearOnly, 7U, 2, noLight, false, false, 0.0f, 0U, 1U,
+                                                            0.0f, WorldProbeDebugMode::GiOnly, false, 1.0f, 16U,
+                                                            &farDraws));
+    CHECK(nearOnlyFarWall.nonFinite == 0U);
+    CHECK(nearOnlyFarWall.r < 0.005);
+
+    // 2) Two-cascade (Near 128^3 + Far 64^3) at z = -16 m: captures real Far red bounce, WorldWeight > 0.85, ScreenWeight ~ 0.
+    auto upTwo = buildRoomSurfaceCache(cfgNear, roomSlabs, 8U, 80U);
+    upTwo.farCascade = std::make_shared<SceneSurfaceCacheUpload>(buildRoomSurfaceCache(cfgFar, farLitSlabs, 8U, 1U));
+    const auto farGiStats = whiteCrop(renderFramesWith(upTwo, 8U, 4, noLight, false, false, 0.70f, 0U, 1U, 0.5f,
+                                                       WorldProbeDebugMode::GiOnly, false, 1.0f, 16U, &farDraws));
+    auto& pw = view.deferredLive.probeWorld;
+    CHECK(pw.farCascadeEnabled);
+    CHECK(pw.bytes < 16ULL * 1024ULL * 1024ULL);
+    CHECK(pw.bytes < kDeferredGiBudget);
+    CHECK(farGiStats.nonFinite == 0U);
+    CHECK(farGiStats.r > 0.10);
+    CHECK(farGiStats.r > farGiStats.g * 2.0);
+
+    const auto farWorldW = whiteCrop(renderFramesWith(upTwo, 8U, 1, noLight, false, false, 0.70f, 0U, 1U, 0.5f,
+                                                      WorldProbeDebugMode::WorldWeight, true, 1.0f, 16U, &farDraws));
+    const auto farScreenW = whiteCrop(renderFramesWith(upTwo, 8U, 1, noLight, false, false, 0.70f, 0U, 1U, 0.5f,
+                                                       WorldProbeDebugMode::ScreenWeight, true, 1.0f, 16U, &farDraws));
+    CHECK(farWorldW.r > 0.85);
+    CHECK(farScreenW.r < 0.01);
+
+    // 3) Far-only scroll (+4.0 m on Z -> dCell={0,0,1}) with dark slabs & unchanged Near revision:
+    // Near is untouched (dirtyAxisMask==0, pendingCarryOverRefresh==false), Far carries over converged red bounce.
+    cfgFar.volumeCenter = {0.0f, 0.0f, 4.0f};
+    cfgFar.gridOrigin = {-30.0f, -14.0f, -26.0f};
+    auto upFarScroll = upTwo;
+    upFarScroll.farCascade =
+        std::make_shared<SceneSurfaceCacheUpload>(buildRoomSurfaceCache(cfgFar, farDarkSlabs, 8U, 2U));
+    REQUIRE(pw.uploadSceneSurfaceCache(gpu, upFarScroll));
+    CHECK(pw.farPendingCarryOverRefresh);
+    CHECK(pw.farPendingScrollShift == std::array<std::int32_t, 3>{0, 0, 1});
+    CHECK_FALSE(pw.pendingCarryOverRefresh);
+    CHECK(pw.dirtyAxisMask == 0U);
+    CHECK(pw.farDirtyAxisMask == 0xFFFFU);
+
+    const auto carryFarStats = whiteCrop(renderFramesWith(upFarScroll, 8U, 1, noLight, false, false, 0.75f, 0U, 1U,
+                                                          0.5f, WorldProbeDebugMode::GiOnly, true, 1.0f, 16U,
+                                                          &farDraws));
+    CHECK_FALSE(pw.farPendingCarryOverRefresh);
+    CHECK(carryFarStats.nonFinite == 0U);
+    CHECK(carryFarStats.r > 0.35 * farGiStats.r);
+    CHECK(carryFarStats.r > carryFarStats.g * 2.0);
+
+    // 4) Near-only scroll (+2.0 m on X -> dCell={2,0,0}) with unchanged Far shared_ptr: Far stays untouched.
+    cfgNear.volumeCenter = {2.0f, 0.0f, 0.0f};
+    cfgNear.gridOrigin = {-5.5f, -3.5f, -7.5f};
+    auto upNearScroll = buildRoomSurfaceCache(cfgNear, roomSlabs, 8U, 81U);
+    upNearScroll.farCascade = upFarScroll.farCascade;
+    REQUIRE(pw.uploadSceneSurfaceCache(gpu, upNearScroll));
+    CHECK(pw.pendingCarryOverRefresh);
+    CHECK(pw.pendingScrollShift == std::array<std::int32_t, 3>{2, 0, 0});
+    CHECK_FALSE(pw.farPendingCarryOverRefresh);
+    CHECK(pw.dirtyAxisMask == 0xFFFFU);
+    CHECK(pw.farDirtyAxisMask == 0U);
   }
 
   pipeline.retireView(view);

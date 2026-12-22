@@ -179,6 +179,27 @@ struct WorldProbeGridConfig {
     return c;
   }
 
+  // Spec 0284 / ADR 0321: far-field second ROMA-2Z cascade (64x32x64 m, 4.0 m probe spacing, 64^3 ROMA).
+  [[nodiscard]] static WorldProbeGridConfig bistroFar64() noexcept {
+    WorldProbeGridConfig c{};
+    c.gridDims = {16, 8, 16};
+    c.spacing = 4.0f;
+    c.gridOrigin = {-30.0f, -14.0f, -30.0f};
+    c.volumeCenter = {0.0f, 0.0f, 0.0f};
+    c.volumeHalfExtent = 32.0f;
+    c.volumeHalfExtents = {32.0f, 16.0f, 32.0f};
+    c.romaResolution = 64U;
+    c.maxSurfaceRects = 0U;
+    c.surfaceAtlasRes = 0U;
+    c.surfaceCount = 0U;
+    c.useSurfaceCache = true;
+    c.maxSurfaceRecords = 65536U;
+    c.dMax = 8.0f;
+    c.normalBias = 0.40f;
+    c.viewBias = 0.20f;
+    return c;
+  }
+
   [[nodiscard]] std::array<float, 3> effectiveHalfExtents() const noexcept {
     if (volumeHalfExtents[0] > 0.0f && volumeHalfExtents[1] > 0.0f && volumeHalfExtents[2] > 0.0f) {
       return volumeHalfExtents;
@@ -224,6 +245,7 @@ struct SceneSurfaceCacheUpload {
   std::uint64_t sceneGeneration = 0;
   std::uint64_t uploadRevision = 0;
   std::string_view refusal;
+  std::shared_ptr<SceneSurfaceCacheUpload> farCascade;  // Spec 0284: optional far-field 64x32x64 m cascade
 };
 
 // Per-frame borrowed inputs passed through DeferredFrameInput into Renderer::drawFrame().
@@ -268,6 +290,24 @@ struct DeferredProbeWorldGiInput {
   rhi::Sampler* fallbackCubeSampler = nullptr;
   rhi::ResourceState surfaceLitIncoming = rhi::ResourceState::ComputeShaderRead;
   std::uint32_t surfaceRecordCount = 0;
+  // Spec 0284 / ADR 0321: optional far-field Cascade 1 compute inputs (disjoint slots [probeSlotCount..+farSlots-1]).
+  struct FarCascadeInput {
+    rhi::ComputePipeline* romaRotatePipeline = nullptr;  // nullptr or rotatePush.axisMask==0 skips rotation
+    rhi::Buffer* bomBuffer = nullptr;
+    rhi::Buffer* axisBuffer = nullptr;
+    rhi::Buffer* romaBuffer = nullptr;
+    rhi::Buffer* columnOffsetsBuffer = nullptr;
+    rhi::Buffer* surfaceStaticBuffer = nullptr;
+    rhi::Buffer* surfaceLitBuffer = nullptr;
+    rhi::Buffer* paramsBuffer = nullptr;
+    rhi::ResourceState bomIncoming = rhi::ResourceState::ComputeShaderRead;
+    rhi::ResourceState romaIncoming = rhi::ResourceState::Undefined;
+    rhi::ResourceState surfaceLitIncoming = rhi::ResourceState::ComputeShaderRead;
+    RomaRotatePush rotatePush{};
+    std::uint32_t probeSlotCount = 0;
+    std::uint32_t surfaceRecordCount = 0;
+  };
+  FarCascadeInput farCascade{};
 };
 
 // Spec 0270 / ADR 0307 D2: pack/unpack signed int8 probe-grid shift (dx, dy, dz) in surfaceCacheInfo.w bits [8..31].
@@ -287,8 +327,9 @@ struct DeferredProbeWorldGiInput {
 }
 
 // Logical VRAM footprint estimate (excluding device alignment) used by budget guards and CPU tests.
-[[nodiscard]] std::uint64_t estimateProbeWorldBudgetBytes(rhi::Extent2D extent, const WorldProbeGridConfig& config,
-                                                          bool enableScreenProbe = false) noexcept;
+[[nodiscard]] std::uint64_t estimateProbeWorldBudgetBytes(
+    rhi::Extent2D extent, const WorldProbeGridConfig& config, bool enableScreenProbe = false,
+    const WorldProbeGridConfig* farConfig = nullptr) noexcept;
 
 // Owns GPU buffers, pipelines, and ping-pong state for ProbeWorld / ProbeHybrid GI (under kDeferredGiBudget).
 struct ProbeWorldGiResources {
@@ -343,6 +384,27 @@ struct ProbeWorldGiResources {
   std::uint32_t dirtyAxisMask = 0xFFFFU;
   std::uint32_t frameIndex = 0;
   std::uint32_t lightingVersion = 1;
+  // Spec 0284 / ADR 0321: optional far-field Cascade 1 state (allocated only when farCfg != nullptr).
+  bool farCascadeEnabled = false;
+  WorldProbeGridConfig farConfig{};
+  std::uint32_t farSurfaceRecordCount = 0;
+  std::uint32_t farStaggeredStride = 8;
+  bool farPendingCarryOverRefresh = false;
+  std::array<std::int32_t, 3> farPendingScrollShift{0, 0, 0};
+  std::unique_ptr<rhi::Buffer> farBomBuffer;
+  std::unique_ptr<rhi::Buffer> farAxisBuffer;
+  std::unique_ptr<rhi::Buffer> farRomaBuffer;
+  std::unique_ptr<rhi::Buffer> farColumnOffsetsBuffer;
+  std::unique_ptr<rhi::Buffer> farSurfaceStaticBuffer;
+  std::unique_ptr<rhi::Buffer> farSurfaceLitBuffer;
+  std::unique_ptr<rhi::Buffer> farParamsBuffer;
+  bool farBomUploaded = false;
+  bool farRomaInitialized = false;
+  bool farSurfaceLitInitialized = false;
+  std::uint64_t farUploadedSceneGeneration = 0;
+  std::uint64_t farUploadedRevision = 0;
+  std::uint32_t farDirtyAxisMask = 0xFFFFU;
+  std::uint32_t farFrameIndex = 0;
   std::uint64_t bytes = 0;
   std::string_view refusal;
 
@@ -355,6 +417,10 @@ struct ProbeWorldGiResources {
                                surfaceLitBuffer && fallbackBlackCube && fallbackCubeSampler)
                             : (surfaceRectBuffer && surfaceAtlasBuffer);
     if (!surfOk) return false;
+    if (farCascadeEnabled && (!farBomBuffer || !farAxisBuffer || !farRomaBuffer || !farColumnOffsetsBuffer ||
+                              !farSurfaceStaticBuffer || !farSurfaceLitBuffer || !farParamsBuffer)) {
+      return false;
+    }
     return !screenProbeEnabled ||
            (screenProbeUpdatePipeline && screenProbeFilterPipeline && screenParamsBuffer &&
             screenProbeBuffers[0] && screenProbeBuffers[1] && filteredScreenProbeBuffer);
@@ -365,7 +431,8 @@ struct ProbeWorldGiResources {
   // Allocates all GPU objects under maxBudgetBytes. On failure, leaves empty with refusal set.
   [[nodiscard]] bool prepare(rhi::Device& device, const RenderPipelineShaderSet& shaders, rhi::Extent2D extent,
                              const WorldProbeGridConfig& cfg, unsigned lighting, bool withAo,
-                             std::uint64_t maxBudgetBytes, bool enableScreenProbe = false, bool isolated = false);
+                             std::uint64_t maxBudgetBytes, bool enableScreenProbe = false, bool isolated = false,
+                             const WorldProbeGridConfig* farCfg = nullptr);
 
   // Cornell analytical path upload (Wave 2/3).
   [[nodiscard]] bool uploadInitialState(rhi::Device& device, std::span<const std::uint32_t> bomWords,
@@ -378,9 +445,12 @@ struct ProbeWorldGiResources {
   [[nodiscard]] bool uploadSceneSurfaceCache(rhi::Device& device, const SceneSurfaceCacheUpload& upload);
 
   void writeParams(const WorldProbeParamsGpu& params) noexcept;
+  void writeFarParams(const WorldProbeParamsGpu& params) noexcept;
   void writeScreenParams(const ScreenProbeParamsGpu& params) noexcept;
   [[nodiscard]] WorldProbeParamsGpu makeSceneParams(bool hasSkyEnv, float temporalBlend = 0.75f,
                                                     float constantOverride = -1.0f) const noexcept;
+  [[nodiscard]] WorldProbeParamsGpu makeFarSceneParams(bool hasSkyEnv, float temporalBlend = 0.80f,
+                                                       float constantOverride = -1.0f) const noexcept;
   void resetScreenHistory() noexcept { hasPreviousViewProj = false; }
   void commitCameraHistory(const std::array<float, 16>& viewProj, const std::array<float, 16>& view,
                            const std::array<float, 16>& cameraWorld, std::uint64_t sceneGeneration = 0,
