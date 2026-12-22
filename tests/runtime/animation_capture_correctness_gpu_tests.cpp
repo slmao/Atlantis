@@ -592,6 +592,40 @@ void runCaptureCorrectnessCheck(rt::RenderPath renderPath) {
   const auto imgAfterPauseResume = capturePng("after_pause_resume");
   CHECK(maxRgbDiff(imgActiveAll, imgAfterPauseResume) == 0u);
 
+  // Spec 0285 A6 R4 (Forward + Deferred): masked upper-body overlay + pre-IBM socket prop sync zero-lag capture parity.
+  REQUIRE(app.setAnimationBoneMask(1u, std::array<float, 2>{0.0f, 1.0f}));
+  rt::AnimationSocketDesc tipSock{};
+  tipSock.entity = heroGuid;
+  tipSock.socketName = "TipSocket";
+  tipSock.jointIndex = 1u;
+  tipSock.localOffset.translation = {0.0f, 0.25f, 0.0f};
+  REQUIRE(app.setAnimationSocket(tipSock));
+  REQUIRE(app.attachEntityToAnimationSocket(heroGuid, "TipSocket", propGuid));
+
+  rt::AnimationLayeredPoseCommand layeredCmd{};
+  layeredCmd.entity = heroGuid;
+  layeredCmd.baseSampleCount = 1u;
+  layeredCmd.baseSamples[0] = rt::AnimationPoseSample{.clipIndex = 1u, .timeSeconds = 0.0f, .weight = 1.0f, .looping = true};  // Idle
+  layeredCmd.overlaySampleCount = 1u;
+  layeredCmd.overlayMaskId = 1u;
+  layeredCmd.overlayWeight = 1.0f;
+  layeredCmd.overlaySamples[0] = rt::AnimationPoseSample{.clipIndex = 0u, .timeSeconds = 0.5f, .weight = 1.0f, .looping = true};  // Wave
+  REQUIRE(app.submitAnimationLayeredPoses(std::span<const rt::AnimationLayeredPoseCommand>(&layeredCmd, 1u)));
+
+  // Capture immediately without an intervening runFrame(): socket prop & masked overlay must sync with 0-frame lag.
+  const auto imgLayeredDirect = capturePng("a6_layered_socket_direct");
+  const auto imgLayeredRef = capturePng("a6_layered_socket_ref");
+  CHECK(maxRgbDiff(imgLayeredDirect, imgLayeredRef) == 0u);
+  const auto sockPose = app.animationSocketPose(heroGuid, "TipSocket");
+  REQUIRE(sockPose.has_value());
+  REQUIRE(sockPose->valid);
+  world::access::BulkTransformValue propSyncedTr{};
+  REQUIRE(app.getEntityTransformsBatch(std::span<const as::EntityGuid>(&propGuid, 1u),
+                                       std::span<world::access::BulkTransformValue>(&propSyncedTr, 1u)).isOk());
+  CHECK(propSyncedTr.localPosition[0] == Catch::Approx(sockPose->transform.localPosition.x).margin(1e-3f));
+  CHECK(propSyncedTr.localPosition[1] == Catch::Approx(sockPose->transform.localPosition.y).margin(1e-3f));
+  REQUIRE(app.attachEntityToAnimationSocket(as::EntityGuid{}, "", propGuid));
+
   REQUIRE(app.shutdown() == rt::RuntimeExitReason::Success);
 }
 
@@ -823,6 +857,104 @@ TEST_CASE("AnimationHost A2 R1 (GPU): isolated skinned multi-part Clip Preview, 
   REQUIRE(host.prepareGpuPalette(*device) != nullptr);
   CHECK(readJoint1TranslationX(host, body) == Catch::Approx(1.0f).margin(1e-4f));
   CHECK(readJoint1TranslationX(host, armor) == Catch::Approx(1.0f).margin(1e-4f));
+
+  host.clear();
+  (void)device->waitIdle();
+}
+
+TEST_CASE("AnimationHost A6 R4 (GPU): 16->17->1->17 crowd threshold and 1 dynamic layered hero + 1000 crowd coexistence",
+          "[runtime][gpu][animation][a6]") {
+  auto device = createTestVulkanDevice();
+  constexpr as::AssetId kSharedMesh = 28301u;
+
+  as::AnimationClipSet set;
+  set.clips.push_back(makeLinearTipXClip("Idle", 1.0f, 0.0f, 0.0f));
+  set.clips.push_back(makeLinearTipXClip("Run", 1.0f, 0.0f, 4.0f));
+  set.clips.push_back(makeLinearTipXClip("Wave", 1.0f, 10.0f, 12.0f));
+
+  rt::AnimationHost host;
+  host.registerMeshResource(kSharedMesh, makeTwoJointSkin(kSharedMesh), std::nullopt, std::move(set));
+  REQUIRE(host.setBoneMask(7u, std::array<float, 2>{0.0f, 1.0f}));
+
+  world::BakedScene scene;
+  auto spawnUnit = [&](std::uint32_t seq, float x) {
+    const ecs::EntityId e = scene.world.createEntity();
+    world::Transform tr{};
+    tr.localPosition = {x, 0.0f, 0.0f};
+    REQUIRE(scene.world.add<world::Transform>(e, tr).isOk());
+    REQUIRE(scene.world.add<world::WorldMatrix>(e, world::WorldMatrix{
+        .column0 = {1, 0, 0, 0}, .column1 = {0, 1, 0, 0}, .column2 = {0, 0, 1, 0}, .column3 = {x, 0.0f, 0.0f, 1.0f}}).isOk());
+    REQUIRE(scene.world.add<world::Renderable>(e, world::Renderable{kSharedMesh, std::nullopt}).isOk());
+    return std::pair{e, makeGuid(283u, seq)};
+  };
+
+  // Phase 1: 16 -> 17 -> 1 -> 17 threshold transitions on shared mesh.
+  std::vector<std::pair<ecs::EntityId, as::EntityGuid>> units;
+  units.reserve(1001u);
+  for (std::uint32_t i = 0; i < 16u; ++i) {
+    units.push_back(spawnUnit(i + 1u, static_cast<float>(i)));
+    REQUIRE(host.playAnimation(scene, *device, units.back().second, "Run", true, 1.0f, 0.0f, units.back().first));
+  }
+  host.stepAnimations(scene, 0.25f);
+  REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+  CHECK(host.crowdCachedMeshCount() == 0u);
+
+  units.push_back(spawnUnit(17u, 17.0f));
+  REQUIRE(host.playAnimation(scene, *device, units.back().second, "Run", true, 1.0f, 0.0f, units.back().first));
+  REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+  CHECK(host.crowdCachedMeshCount() == 1u);
+
+  for (std::uint32_t i = 1u; i < 17u; ++i) {
+    host.removeEntity(units[i].first);
+    REQUIRE(scene.world.destroyEntity(units[i].first).isOk());
+  }
+  units.resize(1u);
+  REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+  CHECK(host.crowdCachedMeshCount() == 1u);
+
+  // Phase 2: 1,000 simple crowd units + 1 dynamic masked-overlay hero with socket on the SAME mesh!
+  const auto [hero, heroGuid] = units[0];
+  rt::AnimationSocketDesc sock{};
+  sock.entity = heroGuid;
+  sock.socketName = "HandSocket";
+  sock.jointIndex = 1u;
+  sock.localOffset.translation = {0.0f, 0.5f, 0.0f};
+  REQUIRE(host.setSocket(scene, sock, hero));
+
+  std::vector<rt::PlayAnimationBatchItem> crowdBatch;
+  std::vector<std::optional<ecs::EntityId>> crowdResolved;
+  crowdBatch.reserve(1000u);
+  crowdResolved.reserve(1000u);
+  for (std::uint32_t i = 0; i < 1000u; ++i) {
+    auto u = spawnUnit(100u + i, static_cast<float>(i % 32));
+    units.push_back(u);
+    crowdBatch.push_back(rt::PlayAnimationBatchItem{
+        .entity = u.second, .clipIndex = 1u, .startTimeSeconds = static_cast<float>(i % 20) * 0.05f,
+        .speed = 1.0f, .blendDurationSeconds = 0.0f, .loop = true, .restartIfSameClip = true});
+    crowdResolved.push_back(u.first);
+  }
+  REQUIRE(host.playAnimationBatch(scene, *device, crowdBatch, crowdResolved));
+
+  rt::AnimationLayeredPoseCommand heroCmd{};
+  heroCmd.entity = heroGuid;
+  heroCmd.baseSampleCount = 1u;
+  heroCmd.baseSamples[0] = rt::AnimationPoseSample{.clipIndex = 1u, .timeSeconds = 0.25f, .weight = 1.0f, .looping = true};
+  heroCmd.overlaySampleCount = 1u;
+  heroCmd.overlayMaskId = 7u;
+  heroCmd.overlayWeight = 1.0f;
+  heroCmd.overlaySamples[0] = rt::AnimationPoseSample{.clipIndex = 2u, .timeSeconds = 0.5f, .weight = 1.0f, .looping = true};
+  REQUIRE(host.submitAnimationLayeredPoses(scene, *device, std::span<const rt::AnimationLayeredPoseCommand>(&heroCmd, 1u),
+                                           std::array<std::optional<ecs::EntityId>, 1>{hero}));
+  REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+
+  // All 1,000 crowd entities hit the static 60 Hz cache; ONLY the 1 dynamic hero evaluates dynamically!
+  CHECK(host.crowdCachedMeshCount() == 1u);
+  CHECK(host.lastEvaluatedPoseCount() == 1u);
+  CHECK(readJoint1TranslationX(host, hero) == Catch::Approx(11.0f).margin(1e-4f));
+  const auto heroSockPose = host.evaluateSocketWorldPose(scene, heroGuid, "HandSocket", hero);
+  REQUIRE(heroSockPose.has_value());
+  CHECK(heroSockPose->transform.localPosition.x == Catch::Approx(11.0f).margin(1e-4f));
+  CHECK(heroSockPose->transform.localPosition.y == Catch::Approx(1.5f).margin(1e-4f));
 
   host.clear();
   (void)device->waitIdle();

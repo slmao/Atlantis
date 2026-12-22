@@ -208,6 +208,19 @@ internal static class AnimMcpTests
                   inspMask.GetProperty("rootBone").GetString() == "Spine" &&
                   inspMask.GetProperty("socketName").GetString() == "RightHandSocket",
                 "MCP anim.inspect returns BoneMask and Socket details");
+
+            // Spec 0285 A6 R2: anim.inspect with tick + script explains missed transition edge and returns jumpTarget (closed 11-tool tier unchanged).
+            JsonElement inspMissed = await CallJson(client, "anim.inspect",
+                """{"document":"hero_mcp","transitionId":"tr_idle_walk","tick":2,"script":{"schema":"atlantis.anim_input_script/1","scriptId":"mcp_miss","fixedDeltaSeconds":0.05,"tickCount":4,"initialFloats":{"Speed":0.05},"events":[]}}""",
+                expectError: false, cts.Token);
+            check(inspMissed.GetProperty("ok").GetBoolean() &&
+                  inspMissed.GetProperty("inspectedTick").GetUInt64() == 2UL &&
+                  inspMissed.GetProperty("evaluatedEdges").GetArrayLength() == 1 &&
+                  !inspMissed.GetProperty("evaluatedEdges")[0].GetProperty("won").GetBoolean() &&
+                  inspMissed.GetProperty("evaluatedEdges")[0].GetProperty("reason").GetString() == "ConditionFailed" &&
+                  inspMissed.GetProperty("jumpTarget").GetProperty("transitionId").GetString() == "tr_idle_walk" &&
+                  inspMissed.GetProperty("jumpTarget").GetProperty("tick").GetUInt64() == 2UL,
+                "MCP anim.inspect returns missed-edge condition explanation and Editor jumpTarget");
         }
         finally
         {

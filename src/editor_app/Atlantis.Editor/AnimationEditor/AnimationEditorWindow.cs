@@ -444,7 +444,7 @@ public sealed class AnimationEditorWindow : Window
             ? $"Compiled OK ({_ctrl.Warnings.Count} warn)"
             : $"Compile Errors ({_ctrl.Errors.Count})";
         _statusText.Text = string.Create(CultureInfo.InvariantCulture,
-            $"Controller: {doc?.DocumentId ?? "none"} | Rev r{_ctrl.Revision} | {compileStatus} | Loopback: {(_ctrl.LoopbackServer is not null ? $"127.0.0.1:{_ctrl.LoopbackServer.Port}" : "off")}");
+            $"Controller: {doc?.DocumentId ?? "none"} | Mode: {_ctrl.Mode} | Rev r{_ctrl.Revision} | {compileStatus} | Preview #{_ctrl.PreviewSessionId} | Loopback: {(_ctrl.LoopbackServer is not null ? $"127.0.0.1:{_ctrl.LoopbackServer.Port}" : "off")}");
 
         RebuildControllerParamsAndClips(doc);
         RedrawGraphCanvas(doc);
@@ -703,20 +703,64 @@ public sealed class AnimationEditorWindow : Window
             foreach (var (t, defIdx, isAny) in _ctrl.GetOrderedTransitions(st.Id))
             {
                 string tid = t.Id;
+                AnimSimEdgeEval? edgeEval = _ctrl.ExplainTransitionAtCurrentTick(tid);
+                string suffix = edgeEval is null ? string.Empty : (edgeEval.Won ? " [WON]" : $" [{edgeEval.Reason}]");
                 var rowBtn = new Button
                 {
-                    Content = $"{(isAny ? "[Any]" : "[State]")} P{t.Priority} #{defIdx}: -> {t.ToStateId} (blend {t.BlendDurationSeconds:0.##}s)",
+                    Content = $"{(isAny ? "[Any]" : "[State]")} P{t.Priority} #{defIdx}: -> {t.ToStateId} (blend {t.BlendDurationSeconds:0.##}s){suffix}",
                     FontSize = 10.5, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
                 };
                 rowBtn.Click += (_, _) => _ctrl.SelectTransition(tid);
                 _orderedEdgesPanel.Children.Add(rowBtn);
             }
+
+            if (!string.IsNullOrEmpty(_ctrl.SelectedTransitionId) && _ctrl.ExplainTransitionAtCurrentTick(_ctrl.SelectedTransitionId) is { } selEval)
+            {
+                _orderedEdgesPanel.Children.Add(new TextBlock
+                {
+                    Text = $"Edge {_ctrl.SelectedTransitionId}: {(selEval.Won ? "WON" : selEval.Reason)} | ExitMet={selEval.ExitTimeMet} CondMet={selEval.ConditionsMet} | {selEval.ActualValues}",
+                    FontFamily = UiEditorTheme.MonoFont, FontSize = 10, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 2),
+                });
+            }
+
+            if (_ctrl.Mode == AnimationEditorMode.PlaytestObserve && _ctrl.PlaytestTicks.Count > 0)
+            {
+                _orderedEdgesPanel.Children.Add(new TextBlock
+                {
+                    Text = $"Playtest Observe (Read-Only) | Tick {_ctrl.CurrentPlaytestTick?.Tick ?? 0} ({_ctrl.PlaytestCursorIndex + 1}/{_ctrl.PlaytestTicks.Count})",
+                    FontWeight = FontWeight.SemiBold, FontSize = 11, Margin = new Thickness(0, 6, 0, 2),
+                });
+                var ptSlider = new Slider { Minimum = 0, Maximum = Math.Max(0, _ctrl.PlaytestTicks.Count - 1), Value = Math.Max(0, _ctrl.PlaytestCursorIndex) };
+                ptSlider.PropertyChanged += (_, e) => { if (!_syncingUi && e.Property == RangeBase.ValueProperty) _ctrl.ScrubPlaytestTick((int)Math.Round(ptSlider.Value)); };
+                _orderedEdgesPanel.Children.Add(ptSlider);
+                var exitPtBtn = new Button { Content = "Exit Playtest Observe", Height = 22, FontSize = 10.5 };
+                exitPtBtn.Click += (_, _) => _ctrl.ExitPlaytestObservation();
+                _orderedEdgesPanel.Children.Add(exitPtBtn);
+            }
         }
 
         foreach (AnimDiagnostic err in _ctrl.Errors)
-            _ctrlDiagPanel.Children.Add(new TextBlock { Text = $"[ERR] {err.ObjectId}.{err.Field}: {err.Message}", FontSize = 10.5, Foreground = Brushes.OrangeRed, TextWrapping = TextWrapping.Wrap });
+        {
+            AnimDiagnostic captured = err;
+            var btn = new Button
+            {
+                Content = $"[ERR] {err.ObjectId}.{err.Field}: {err.Message}", FontSize = 10.5, Foreground = Brushes.OrangeRed,
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+            };
+            btn.Click += (_, _) => _ctrl.JumpToDiagnostic(captured);
+            _ctrlDiagPanel.Children.Add(btn);
+        }
         foreach (AnimDiagnostic warn in _ctrl.Warnings)
-            _ctrlDiagPanel.Children.Add(new TextBlock { Text = $"[WARN] {warn.ObjectId}.{warn.Field}: {warn.Message}", FontSize = 10.5, Foreground = Brushes.Gold, TextWrapping = TextWrapping.Wrap });
+        {
+            AnimDiagnostic captured = warn;
+            var btn = new Button
+            {
+                Content = $"[WARN] {warn.ObjectId}.{warn.Field}: {warn.Message}", FontSize = 10.5, Foreground = Brushes.Gold,
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+            };
+            btn.Click += (_, _) => _ctrl.JumpToDiagnostic(captured);
+            _ctrlDiagPanel.Children.Add(btn);
+        }
     }
 
     private void RebuildSlices()

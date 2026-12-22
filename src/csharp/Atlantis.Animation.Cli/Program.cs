@@ -31,6 +31,7 @@ internal static class Program
                 "simulate" => RunSimulate(args),
                 "compare" => RunCompare(args),
                 "commit" => RunCommit(args),
+                "batch-verify" => RunBatchVerify(args),
                 _ => UsageError($"Unknown command '{args[0]}'."),
             };
         }
@@ -288,6 +289,34 @@ internal static class Program
         return IsOkJson(raw) ? 0 : 2;
     }
 
+    private static int RunBatchVerify(string[] args)
+    {
+        string? inDir = GetOpt(args, "--dir") ?? GetPositional(args, 1);
+        string? scriptPath = GetOpt(args, "--script");
+        if (string.IsNullOrWhiteSpace(inDir) || string.IsNullOrWhiteSpace(scriptPath))
+            return UsageError("batch-verify requires --dir <input_dir> --script <input_script.json> [--out-package <dir>] [--out-report <file>] [--expect-final <state>].");
+
+        AnimationInputScript script = AnimationInputScript.Deserialize(File.ReadAllText(scriptPath, Encoding.UTF8));
+        var opts = new AnimBatchVerifyOptions(
+            OutputPackageDirectory: GetOpt(args, "--out-package"),
+            ExpectedFinalState: GetOpt(args, "--expect-final"));
+        AnimVerificationReport report = AnimationBatchVerifier.RunOnDirectory(inDir, script, opts);
+        string json = report.Serialize();
+
+        string? outReport = GetOpt(args, "--out-report");
+        if (!string.IsNullOrWhiteSpace(outReport))
+        {
+            string? dir = Path.GetDirectoryName(Path.GetFullPath(outReport));
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            string tmp = outReport + ".tmp." + Guid.NewGuid().ToString("N");
+            File.WriteAllText(tmp, json, new UTF8Encoding(false));
+            File.Move(tmp, outReport, overwrite: true);
+        }
+
+        Console.WriteLine(json);
+        return report.Ok ? 0 : 2;
+    }
+
     private static (
         List<AnimationControllerDocument> Controllers,
         List<AnimationLibraryDocument> Libraries,
@@ -403,5 +432,5 @@ internal static class Program
     }
 
     private static void PrintUsage() => Console.WriteLine(
-        "Usage: Atlantis.Animation.Cli <describe|validate|compile|package|simulate|compare|commit> [options]");
+        "Usage: Atlantis.Animation.Cli <describe|validate|compile|package|simulate|compare|commit|batch-verify> [options]");
 }

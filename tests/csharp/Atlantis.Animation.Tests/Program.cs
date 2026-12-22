@@ -53,6 +53,9 @@ internal static class Program
                 case "anim-a5-layers-slots-sockets":
                     RunA5LayersSlotsSocketsSuite(cliDll);
                     break;
+                case "anim-a6-release-acceptance":
+                    RunA6ReleaseAcceptanceSuite(cliDll);
+                    break;
                 case "all":
                     RunClockEventsSuite();
                     RunAuthoringSuite();
@@ -61,6 +64,7 @@ internal static class Program
                     RunA3ControllerPipelineSuite(cliDll);
                     RunA4ContinuousLocomotionSuite(cliDll);
                     RunA5LayersSlotsSocketsSuite(cliDll);
+                    RunA6ReleaseAcceptanceSuite(cliDll);
                     break;
                 default:
                     Console.Error.WriteLine($"Unknown suite '{args[0]}'.");
@@ -2214,5 +2218,421 @@ internal static class Program
                 if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
             }
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // Suite 8: Spec 0285 A6 Release Acceptance Matrix (Playtest 300-tick ring, 0 B/tick steady-state,
+    // full V1 ramp/wave/hit determinism, Human vs Agent equivalence & concurrency, windowless clean-room
+    // batch verification + source-free runtime package, and RuinsAdventure visual + single-writer gate).
+    // -------------------------------------------------------------------------
+    private static void RunA6ReleaseAcceptanceSuite(string? cliDll)
+    {
+        TestA6PlaytestRingBufferConditionExplainAndZeroAlloc();
+        TestA6FullV1SpeedRampWaveHitDeterminism();
+        TestA6HumanVsAgentEquivalenceAndConcurrencyMatrix();
+        TestA6WindowlessBatchVerifyAndSourceFreePackage(cliDll);
+        TestA6RuinsAdventureVisualAndSingleWriterGate();
+    }
+
+    private static void TestA6PlaytestRingBufferConditionExplainAndZeroAlloc()
+    {
+        var (world, anims, hero, _, graph, host) = SetupA5Runtime();
+        var recorder = new AnimatorTraceRecorder(capacity: AnimatorTraceRecorder.DefaultCapacity, entityFilter: hero);
+        host.TraceRecorder = recorder;
+
+        // Run 360 ticks -> 300-tick ring wraps cleanly (oldest tick == 61, newest == 360); keep Speed=0.05 so tr_idle_move misses!
+        var playtestTrace = new PlaytestTrace();
+        var mod = new DelegateModule(
+            onStart: _ =>
+            {
+                host.Attach(hero, graph);
+                host.SetFloat(hero, "Speed", 0.05f);
+            },
+            onFixed: (ctx, dt) =>
+            {
+                if (ctx.TickCount == 200UL) host.SetFloat(hero, "Speed", 3.0f);
+                if (ctx.TickCount == 210UL) host.TryPlayOverlaySlot(hero, new AnimationOverlayPlayRequest("Wave", Priority: 5), out _, out _);
+                host.Step(ctx, dt);
+            });
+        ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.05f, 360, Array.Empty<InputReplayEvent>()), animations: anims);
+
+        Assert(recorder.Count == 300 && recorder[0].Tick == 60UL && recorder[299].Tick == 359UL,
+            $"300-tick ring buffer wrap mismatch: count={recorder.Count}, first={recorder[0].Tick}, last={recorder[299].Tick}");
+
+        // Missed-edge condition explanation at tick 100 (Speed=0.05 vs threshold 0.1).
+        IReadOnlyList<AnimationEdgeExplanation> edgesAt100 = recorder.ExplainTransitionAtTick(graph, tick: 100UL);
+        Assert(edgesAt100.Any(e => e.ToStateName == "Move" && e.RejectReason == "ConditionFailed" &&
+                                   e.Conditions.Any(c => c.ParamName == "Speed" && !c.Passed && c.Actual == "0.05")),
+            "ExplainTransitionAtTick must explain Speed=0.05 failing Idle->Move");
+
+        // Export versioned atlantis.anim_playtest_diag/1 JSON & round-trip cleanly + PlaytestTrace summary correlation.
+        anims.TryGetSocketPose(hero, "RightHandSocket", out AnimationSocketPose sp);
+        var sockets = new Dictionary<string, AnimationSocketPose>(StringComparer.Ordinal) { ["RightHandSocket"] = sp };
+        AnimationPlaytestDiagnosticReport report = recorder.ExportDiagnosticReport(graph, "hero_a5", "1.16", sockets);
+        string json = report.ToJson();
+        AnimationPlaytestDiagnosticReport parsed = AnimationPlaytestDiagnosticReport.FromJson(json);
+        Assert(parsed.Schema == AnimationPlaytestDiagnosticReport.SchemaId && parsed.RecordedTicks == 300 &&
+               parsed.Sockets.Count == 1 && parsed.Ticks.Any(static t => t.OverlayActive && t.OverlayClipName == "Wave"),
+            "atlantis.anim_playtest_diag/1 JSON round-trip must preserve 300 ticks, overlay status, and sockets");
+
+        recorder.EmitPlaytestTraceSummary(playtestTrace, graph, "hero_a5");
+        Assert(playtestTrace.Entries.Any(static e => e.Name == "anim.transition") &&
+               playtestTrace.Entries.Any(static e => e.Name == "anim.playtest.ticks" && Math.Abs(e.Value - 300.0) < 1e-6),
+            "EmitPlaytestTraceSummary must correlate transitions and metrics into PlaytestTrace");
+
+        // Steady-state 0 B/tick managed allocation verification across 64 mixed animators when TraceRecorder == null!
+        var benchWorld = new HeadlessWorldView();
+        var benchAnims = new HeadlessAnimationView();
+        var benchHost = new AnimatorHost(); // TraceRecorder == null
+        var ents = new EntityGuid[64];
+        for (int i = 0; i < ents.Length; ++i)
+        {
+            ents[i] = EntityGuid.Parse($"28300000-0000-4000-8000-{i + 1:000000000000}");
+            benchWorld.SeedEntity(ents[i], TransformData.Identity, active: true);
+            benchAnims.RegisterClip(ents[i], new AnimationClipInfo("Idle", 1.0f, true, 5u));
+            benchAnims.RegisterClip(ents[i], new AnimationClipInfo("Walk", 0.8f, true, 5u));
+            benchAnims.RegisterClip(ents[i], new AnimationClipInfo("Run", 0.5f, true, 5u));
+            benchAnims.RegisterClip(ents[i], new AnimationClipInfo("Hit", 0.4f, true, 5u));
+            benchAnims.RegisterJoints(ents[i], new[]
+            {
+                new AnimationJointInfo("Hips", -1), new AnimationJointInfo("LeftLeg", 0),
+                new AnimationJointInfo("Spine", 0), new AnimationJointInfo("RightArm", 2), new AnimationJointInfo("RightHand", 3),
+            });
+        }
+        long steadyBytes = -1;
+        var benchMod = new DelegateModule(
+            onStart: _ =>
+            {
+                for (int i = 0; i < ents.Length; ++i)
+                {
+                    benchHost.Attach(ents[i], graph);
+                    // Start all 64 in Move briefly to size EventBus capacity for 64 entities during warm-up, then mix speeds.
+                    benchHost.SetFloat(ents[i], "Speed", 4.5f);
+                }
+            },
+            onFixed: (ctx, dt) =>
+            {
+                if (ctx.TickCount == 15UL)
+                {
+                    for (int i = 0; i < ents.Length; ++i) benchHost.SetFloat(ents[i], "Speed", (i % 4) * 1.5f);
+                }
+                if (ctx.TickCount < 30UL)
+                {
+                    benchHost.Step(ctx, dt);
+                    return;
+                }
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                benchHost.Step(ctx, dt);
+                long delta = GC.GetAllocatedBytesForCurrentThread() - before;
+                if (steadyBytes < 0 || delta > steadyBytes) steadyBytes = delta;
+            });
+        ReplayRunner.RunHeadless(benchMod, benchWorld, new InputReplay(TestScene, 0.05f, 130, Array.Empty<InputReplayEvent>()), animations: benchAnims);
+        Assert(steadyBytes == 0L, $"Steady-state AnimatorHost.Step with 64 mixed animators must allocate 0 B/tick when debug off, got {steadyBytes} B");
+    }
+
+    private static void TestA6FullV1SpeedRampWaveHitDeterminism()
+    {
+        // Canonical Section 5.2 replay: Speed 0 -> 1.5 -> 3.0 -> 4.5 -> Wave overlay -> Hit interrupt -> Speed 0.
+        AnimationLibraryDocument lib = MakeA5Library();
+        AnimationControllerDocument doc = AnimationControllerCompiler.CreateFullV1LocomotionTemplate(
+            "hero_v1_det", "humanoid_v1", lib.Clips[0], lib.Clips[1], lib.Clips[2], lib.Clips[3]);
+        var script = new AnimationInputScript
+        {
+            ScriptId = "v1_canonical_ramp", FixedDeltaSeconds = 0.05f, TickCount = 48UL,
+            InitialBools = { ["Grounded"] = true }, InitialFloats = { ["Speed"] = 0.0f },
+            Events =
+            {
+                new AnimInputEvent { Tick = 4UL, Action = AnimInputActionKind.SetFloat, TargetName = "Speed", FloatValue = 1.5f },
+                new AnimInputEvent { Tick = 10UL, Action = AnimInputActionKind.SetFloat, TargetName = "Speed", FloatValue = 3.0f },
+                new AnimInputEvent { Tick = 16UL, Action = AnimInputActionKind.SetFloat, TargetName = "Speed", FloatValue = 4.5f },
+                new AnimInputEvent { Tick = 20UL, Action = AnimInputActionKind.PlaySlot, TargetName = "Wave", BlendInSeconds = 0.05f, BlendOutSeconds = 0.05f, Priority = 5 },
+                new AnimInputEvent { Tick = 25UL, Action = AnimInputActionKind.SetTrigger, TargetName = "Hit" },
+                new AnimInputEvent { Tick = 36UL, Action = AnimInputActionKind.SetFloat, TargetName = "Speed", FloatValue = 0.0f },
+            },
+        };
+        AnimSimResult sim = AnimationControllerSimulator.Simulate(doc, script, null, new[] { lib });
+        Assert(sim.Ok && sim.Ticks.Count == 48, "Canonical V1 replay simulation must succeed");
+
+        var (world, anims, hero, _, graph, host) = SetupA5Runtime();
+        var hostStates = new List<(string State, float Norm, float OverlayW)>();
+        var mod = new DelegateModule(
+            onStart: _ => host.Attach(hero, graph),
+            onFixed: (ctx, dt) =>
+            {
+                ulong t = ctx.TickCount; // 0-based matching AnimationInputScript
+                foreach (AnimInputEvent ev in script.Events)
+                {
+                    if (ev.Tick != t) continue;
+                    if (ev.Action == AnimInputActionKind.SetFloat) host.SetFloat(hero, ev.TargetName, ev.FloatValue);
+                    else if (ev.Action == AnimInputActionKind.SetTrigger) host.SetTrigger(hero, ev.TargetName);
+                    else if (ev.Action == AnimInputActionKind.PlaySlot)
+                        host.TryPlayOverlaySlot(hero, new AnimationOverlayPlayRequest(ev.TargetName, ev.BlendInSeconds, ev.BlendOutSeconds, ev.Priority), out _, out _);
+                }
+                host.Step(ctx, dt);
+                host.TryGetState(hero, out AnimatorSnapshot snap);
+                host.TryGetOverlayStatus(hero, out AnimationOverlayStatus ov);
+                hostStates.Add((graph.States[snap.StateIndex].Name, snap.NormalizedTime, ov.Weight));
+            });
+        ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.05f, 48, Array.Empty<InputReplayEvent>()), animations: anims);
+
+        float maxNormDelta = 0.0f;
+        for (int i = 0; i < 48; ++i)
+        {
+            Assert(hostStates[i].State == sim.Ticks[i].ActiveStateName,
+                $"Tick {i} state mismatch: host={hostStates[i].State}, sim={sim.Ticks[i].ActiveStateName}");
+            float nd = MathF.Abs(hostStates[i].Norm - sim.Ticks[i].NormalizedTime);
+            if (nd > maxNormDelta) maxNormDelta = nd;
+        }
+        Assert(maxNormDelta <= 1e-4f, $"Headless vs Simulator normalized time drift exceeded 1e-4: {maxNormDelta}");
+        Assert(sim.Ticks[2].ActiveStateName == "Idle" && sim.Ticks[18].ActiveStateName == "Move" &&
+               sim.Ticks[26].ActiveStateName == "Hit" && sim.Ticks[47].ActiveStateName == "Idle",
+            "Canonical sequence must visit Idle -> Move -> Wave -> Hit -> Idle");
+    }
+
+    private static void TestA6HumanVsAgentEquivalenceAndConcurrencyMatrix()
+    {
+        AnimationLibraryDocument lib = MakeA5Library();
+        AnimationControllerDocument baseDoc = AnimationControllerCompiler.CreateContinuousLocomotionTemplate(
+            "equiv_ctrl", "humanoid_v1", lib.Clips[0], lib.Clips[1], lib.Clips[2]);
+
+        var ops = new[]
+        {
+            AnimOperation.AddParameter(new AnimParameterDoc { Id = "p_hit", Name = "Hit", Kind = AnimParamKind.Trigger }),
+            AnimOperation.AddState(new AnimStateDoc { Id = "st_hit", Name = "Hit", ClipId = "clip_hit", ClipRef = "Hit", Loop = false, CancelsOverlay = true }),
+            AnimOperation.AddTransition(new AnimTransitionDoc
+            {
+                Id = "tr_any_hit", FromStateId = AnimTransitionDoc.AnyStateId, ToStateId = "st_hit", BlendDurationSeconds = 0.06f, Priority = 1,
+                Conditions = { new AnimConditionDoc { ParamId = "p_hit", Op = AnimConditionOp.Triggered } },
+            }),
+            AnimOperation.SetBoneMask(new AnimBoneMaskDoc { Id = "m_ub", Name = "UpperBody", RootBone = "Spine", DefaultWeight = 1.0f }),
+        };
+
+        // Human session commits directly; Agent session commits over loopback TCP!
+        var humanSession = new AnimationAuthoringSession { Policy = new AnimSessionPolicy { Mode = AnimPolicyMode.ScopedAutoApply } };
+        humanSession.Open(baseDoc.Clone());
+        Assert(humanSession.Commit(new AnimCommitRequest
+        {
+            DocumentId = "equiv_ctrl", ExpectedRevision = 1UL, RequestId = "h-build", Actor = AnimActorKind.Human, Operations = ops,
+        }).Ok, "Human direct build must succeed");
+
+        var agentSession = new AnimationAuthoringSession { Policy = new AnimSessionPolicy { Mode = AnimPolicyMode.ScopedAutoApply } };
+        agentSession.Open(baseDoc.Clone());
+        using var server = new AnimationAuthoringServer(agentSession);
+        using var client = new AnimationAuthoringClient(server.Discovery);
+        string agentResp = client.CallRaw("anim.commit", w =>
+        {
+            w.WriteString("document", "equiv_ctrl");
+            w.WriteNumber("expectedRevision", 1UL);
+            w.WriteString("requestId", "a-build");
+            w.WriteString("actor", "Ai");
+            w.WritePropertyName("operations");
+            JsonSerializer.Serialize(w, ops, AnimationControllerDocument.JsonOptions);
+        });
+        Assert(agentResp.Contains("\"ok\":true", StringComparison.Ordinal), "Agent loopback build must succeed");
+
+        // Compare normalized SemanticHash (ignoring layout/actor/history) and simulated output!
+        Assert(humanSession.Read("equiv_ctrl")!.ComputeSemanticHash() == agentSession.Read("equiv_ctrl")!.ComputeSemanticHash(),
+            "Human GUI and Agent Tool builds must produce identical SemanticHash");
+
+        // Concurrency & undo matrix on humanSession:
+        // 1. Stale revision refused.
+        AnimCommitResult stale = humanSession.Commit(new AnimCommitRequest
+        {
+            DocumentId = "equiv_ctrl", ExpectedRevision = 1UL, RequestId = "stale-1", Actor = AnimActorKind.Ai,
+            Operations = new[] { AnimOperation.SetStateField("st_hit", "speed", "1.2") },
+        });
+        Assert(!stale.Ok && stale.Diagnostics.Any(d => d.Code == AnimErrorCode.StaleRevision), "Stale revision must return StaleRevision");
+
+        // 2. Idempotent retry returns cached receipt; same requestId with different payload is refused!
+        AnimCommitResult retrySame = humanSession.Commit(new AnimCommitRequest
+        {
+            DocumentId = "equiv_ctrl", ExpectedRevision = 1UL, RequestId = "h-build", Actor = AnimActorKind.Human, Operations = ops,
+        });
+        Assert(retrySame.Ok && retrySame.Revision == 2UL, "Identical requestId retry must be idempotent");
+        AnimCommitResult retryDiff = humanSession.Commit(new AnimCommitRequest
+        {
+            DocumentId = "equiv_ctrl", ExpectedRevision = 2UL, RequestId = "h-build", Actor = AnimActorKind.Human,
+            Operations = new[] { AnimOperation.SetStateField("st_hit", "speed", "2.0") },
+        });
+        Assert(!retryDiff.Ok && retryDiff.Diagnostics.Any(d => d.Code == AnimErrorCode.RequestIdConflict),
+            "Reused requestId with modified payload must return RequestIdConflict");
+
+        // 3. Dependent-node undo refusal: AI adds st_wave -> Human adds transition to st_wave -> undoing AI's rev blocked with dependency!
+        Assert(humanSession.Commit(new AnimCommitRequest
+        {
+            DocumentId = "equiv_ctrl", ExpectedRevision = 2UL, RequestId = "ai-add-st", Actor = AnimActorKind.Ai,
+            Operations = new[] { AnimOperation.AddState(new AnimStateDoc { Id = "st_wave_tmp", Name = "WaveTmp", ClipId = "clip_wave", ClipRef = "Wave" }) },
+        }).Ok, "AI adds st_wave_tmp at r3");
+        Assert(humanSession.Commit(new AnimCommitRequest
+        {
+            DocumentId = "equiv_ctrl", ExpectedRevision = 3UL, RequestId = "h-edge-dep", Actor = AnimActorKind.Human,
+            Operations = new[] { AnimOperation.AddTransition(new AnimTransitionDoc { Id = "tr_dep", FromStateId = "st_idle", ToStateId = "st_wave_tmp" }) },
+        }).Ok, "Human adds dependent edge tr_dep at r4");
+        AnimCommitResult blockedUndo = humanSession.Undo(new AnimUndoRequest
+        {
+            DocumentId = "equiv_ctrl", ExpectedRevision = 4UL, RequestId = "u-dep", TargetRevision = 3UL,
+        });
+        Assert(!blockedUndo.Ok && blockedUndo.Diagnostics.Any(d => d.Code is AnimErrorCode.UndoDependencyBlocked or AnimErrorCode.UndoConflict),
+            "Undoing a state that a later Human transition depends on must fail with UndoDependencyBlocked");
+
+        // 4. External disk modification detection on save.
+        string tmpFile = Path.Combine(Path.GetTempPath(), "atlantis_a6_extmod_" + Guid.NewGuid().ToString("N")[..8] + ".animcontroller.json");
+        try
+        {
+            Assert(humanSession.Save("equiv_ctrl", tmpFile).Ok, "Initial atomic save succeeds");
+            File.AppendAllText(tmpFile, "\n ", new UTF8Encoding(false));
+            AnimSaveResult extSave = humanSession.Save("equiv_ctrl", tmpFile, forceOverwrite: false);
+            Assert(!extSave.Ok && extSave.Diagnostics.Any(d => d.Code == AnimErrorCode.DiskModifiedExternally),
+                "Save must detect external disk modification when forceOverwrite=false");
+        }
+        finally
+        {
+            if (File.Exists(tmpFile)) File.Delete(tmpFile);
+        }
+    }
+
+    private static void TestA6WindowlessBatchVerifyAndSourceFreePackage(string? cliDll)
+    {
+        string workDir = Path.Combine(Path.GetTempPath(), "atlantis_a6_clean_" + Guid.NewGuid().ToString("N")[..8]);
+        string srcDir = Path.Combine(workDir, "src");
+        string pkgDir = Path.Combine(workDir, "pkg");
+        string reportPath = Path.Combine(workDir, "report.json");
+        string scriptPath = Path.Combine(workDir, "verify_script.json");
+        Directory.CreateDirectory(srcDir);
+
+        try
+        {
+            AnimationLibraryDocument lib = MakeA5Library();
+            AnimationControllerDocument ctrl = AnimationControllerCompiler.CreateFullV1LocomotionTemplate(
+                "clean_hero", "humanoid_v1", lib.Clips[0], lib.Clips[1], lib.Clips[2], lib.Clips[3]);
+            EntityGuid e1 = EntityGuid.Parse("28300001-0000-4000-8000-000000000001");
+            EntityGuid e2 = EntityGuid.Parse("28300001-0000-4000-8000-000000000002");
+            var ov = new AnimatorOverrideMapDocument
+            {
+                OverrideId = "ov_soldier_b", BaseControllerId = "clean_hero", SkeletonSignature = "humanoid_v1",
+                Entries = { new AnimClipOverrideEntry { StateId = "st_hit", SourceClipId = "clip_hit", TargetClipId = "clip_reload", TargetClipRef = "Reload" } },
+            };
+            var b1 = new AnimatorBindingDocument { BindingId = "bind_1", EntityGuid = e1.ToString(), ControllerId = "clean_hero", SkeletonSignature = "humanoid_v1", PartEntityGuids = { e1.ToString() } };
+            var b2 = new AnimatorBindingDocument { BindingId = "bind_2", EntityGuid = e2.ToString(), ControllerId = "clean_hero", OverrideMapId = "ov_soldier_b", SkeletonSignature = "humanoid_v1", PartEntityGuids = { e2.ToString() } };
+            var script = new AnimationInputScript
+            {
+                ScriptId = "clean_verify", FixedDeltaSeconds = 0.05f, TickCount = 26UL,
+                InitialBools = { ["Grounded"] = true }, InitialFloats = { ["Speed"] = 3.0f },
+                Events =
+                {
+                    new AnimInputEvent { Tick = 2UL, Action = AnimInputActionKind.PlaySlot, TargetName = "Wave" },
+                    new AnimInputEvent { Tick = 6UL, Action = AnimInputActionKind.SetTrigger, TargetName = "Hit" },
+                },
+            };
+
+            File.WriteAllText(Path.Combine(srcDir, "hero.animlib.json"), lib.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(srcDir, "clean_hero.animcontroller.json"), ctrl.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(srcDir, "ov_b.animoverride.json"), ov.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(srcDir, "b1.animbinding.json"), b1.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(srcDir, "b2.animbinding.json"), b2.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(scriptPath, script.Serialize(), new UTF8Encoding(false));
+
+            if (!string.IsNullOrWhiteSpace(cliDll) && File.Exists(cliDll))
+            {
+                var (rc, stdout) = RunCli(cliDll, "batch-verify", "--dir", srcDir, "--script", scriptPath,
+                    "--out-package", pkgDir, "--out-report", reportPath, "--expect-final", "Move");
+                Assert(rc == 0, $"CLI batch-verify failed rc={rc}: {stdout}");
+                Assert(File.Exists(reportPath), "CLI batch-verify must write structured report file");
+                AnimVerificationReport okRep = AnimVerificationReport.Deserialize(File.ReadAllText(reportPath, Encoding.UTF8));
+                Assert(okRep.Ok && okRep.Characters.Count == 2 && okRep.Characters.All(static c => c.Ok && c.OutOfMaskMaxDelta == 0.0f),
+                    "CLI batch-verify report must verify both characters cleanly");
+
+                // Deliberate failure produces non-zero exit code + structured JumpTarget for Editor!
+                var (failRc, failOut) = RunCli(cliDll, "batch-verify", "--dir", srcDir, "--script", scriptPath, "--expect-final", "Idle");
+                Assert(failRc == 2, $"Failing CLI batch-verify must return exit code 2, got {failRc}");
+                AnimVerificationReport failRep = AnimVerificationReport.Deserialize(failOut);
+                Assert(!failRep.Ok && failRep.JumpTargets.Count == 2 && failRep.JumpTargets[0].Tick == 25UL,
+                    "Failing CLI batch-verify must emit exact jump targets");
+            }
+            else
+            {
+                AnimVerificationReport rep = AnimationBatchVerifier.RunOnDirectory(srcDir, script,
+                    new AnimBatchVerifyOptions(OutputPackageDirectory: pkgDir, ExpectedFinalState: "Move"));
+                Assert(rep.Ok && rep.Characters.Count == 2, "BatchVerifier must verify both characters");
+            }
+
+            // Delete ALL authoring source files -> standalone runtime package runs purely via Atlantis.Engine.AnimationGraphLoader!
+            Directory.Delete(srcDir, recursive: true);
+            Assert(!Directory.Exists(srcDir), "Source authoring directory deleted");
+
+            LoadedAnimationPackageBinding lb1 = AnimationGraphLoader.LoadPackageBinding(pkgDir, e1.ToString());
+            LoadedAnimationPackageBinding lb2 = AnimationGraphLoader.LoadPackageBinding(pkgDir, e2.ToString());
+            Assert(lb1.Graph.HasLayeredFeatures && lb2.Graph.HasLayeredFeatures,
+                "Source-free standalone runtime package must load layered controllers via Atlantis.Engine alone");
+        }
+        finally
+        {
+            if (Directory.Exists(workDir)) Directory.Delete(workDir, recursive: true);
+        }
+    }
+
+    private static void TestA6RuinsAdventureVisualAndSingleWriterGate()
+    {
+        // Decoupled visual hero controller (Idle, Move Blend1D, Jump, Land) + independent single-writer rigid gate clip.
+        var gb = new AnimationGraphBuilder();
+        AnimationParamId pSpeed = gb.AddFloat("Speed", 0.0f);
+        AnimationParamId pGrounded = gb.AddBool("Grounded", true);
+        AnimationStateId stIdle = gb.AddState("Idle", "Idle", loop: true, isDefault: true);
+        AnimationStateId stMove = gb.AddBlend1DState("Move", pSpeed, new[]
+        {
+            new AnimationBlend1DChild("Walk", 1.5f),
+            new AnimationBlend1DChild("Run", 4.5f),
+        }, loop: true);
+        AnimationStateId stJump = gb.AddState("Jump", "Jump", loop: false);
+        AnimationStateId stLand = gb.AddState("Land", "Land", loop: false);
+
+        gb.AddTransition(stIdle, stMove, 0.1f, conditions: AnimationCondition.Greater(pSpeed, 0.1f));
+        gb.AddTransition(stMove, stIdle, 0.1f, conditions: AnimationCondition.Less(pSpeed, 0.05f));
+        gb.AddAnyStateTransition(stJump, 0.05f, priority: 1, conditions: AnimationCondition.IsFalse(pGrounded));
+        gb.AddTransition(stJump, stLand, 0.05f, conditions: AnimationCondition.IsTrue(pGrounded));
+        gb.AddTransition(stLand, stIdle, 0.08f, hasExitTime: true, exitTimeNormalized: 0.9f);
+        AnimationGraph heroGraph = gb.Build();
+
+        EntityGuid heroVisual = EntityGuid.Parse("28300009-0000-4000-8000-000000000001");
+        EntityGuid rigidGate = EntityGuid.Parse("28300009-0000-4000-8000-000000000002");
+        var world = new HeadlessWorldView();
+        world.SeedEntity(heroVisual, TransformData.Identity, active: true);
+        world.SeedEntity(rigidGate, TransformData.Identity, active: true);
+        var anims = new HeadlessAnimationView();
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Idle", 1.0f, true, 4u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Walk", 0.8f, true, 4u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Run", 0.5f, true, 4u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Jump", 0.5f, true, 4u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Land", 0.2f, true, 4u));
+        anims.RegisterClip(rigidGate, new AnimationClipInfo("DoorOpen", 1.0f, false, 0u));
+
+        var host = new AnimatorHost();
+        var visited = new List<string>();
+        bool gateStarted = false;
+        var mod = new DelegateModule(
+            onStart: _ => host.Attach(heroVisual, heroGraph),
+            onFixed: (ctx, dt) =>
+            {
+                if (ctx.TickCount == 2UL) host.SetFloat(heroVisual, "Speed", 3.0f);
+                else if (ctx.TickCount == 6UL) host.SetBool(heroVisual, "Grounded", false);
+                else if (ctx.TickCount == 12UL) { host.SetBool(heroVisual, "Grounded", true); host.SetFloat(heroVisual, "Speed", 0.0f); }
+                if (ctx.TickCount == 10UL && !gateStarted)
+                {
+                    gateStarted = true;
+                    ctx.Animations.Play(rigidGate, "DoorOpen", loop: false, speed: 1.0f);
+                }
+                host.Step(ctx, dt);
+                ctx.Animations.Step(dt);
+                host.TryGetState(heroVisual, out AnimatorSnapshot snap);
+                string sn = heroGraph.States[snap.StateIndex].Name;
+                if (visited.Count == 0 || visited[^1] != sn) visited.Add(sn);
+            });
+        ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.05f, 22, Array.Empty<InputReplayEvent>()), animations: anims);
+
+        Assert(visited.SequenceEqual(new[] { "Idle", "Move", "Jump", "Land", "Idle" }),
+            $"RuinsAdventure character visual sequence mismatch: {string.Join("->", visited)}");
+        AnimationState gateSt = anims.GetState(rigidGate);
+        Assert(gateSt.TimeSeconds > 0.5f && gateSt.DurationSeconds == 1.0f,
+            "Single-writer rigid gate clip advances cleanly alongside skinned character visual controller");
     }
 }

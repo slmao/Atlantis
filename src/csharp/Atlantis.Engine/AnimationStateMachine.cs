@@ -1259,7 +1259,10 @@ public sealed class AnimatorHost
             fromState, inst.CurrentState, transitioned, winningTransitionIndex,
             inst.StateTimeSeconds, norm, inst.CompletedLoops, dur, blendUsed,
             events is { Count: > 0 } ? events.ToArray() : Array.Empty<AnimationEvent>(),
-            candidates is { Count: > 0 } ? candidates.ToArray() : Array.Empty<AnimationCandidateEval>()));
+            candidates is { Count: > 0 } ? candidates.ToArray() : Array.Empty<AnimationCandidateEval>(),
+            inst.OverlayActive, inst.OverlayCurrentWeight,
+            inst.OverlayActive ? inst.OverlayClipName : null,
+            inst.LastOverlayReason));
     }
 
     private void ResolveClipBindings(AnimatorInstance inst, IAnimationView anims)

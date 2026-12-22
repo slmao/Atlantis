@@ -6,6 +6,13 @@ using Atlantis.Animation.Authoring;
 
 namespace Atlantis.Editor.Model.AnimationEditor;
 
+public enum AnimationEditorMode : byte
+{
+    Edit = 0,
+    Simulate = 1,
+    PlaytestObserve = 2,
+}
+
 public sealed record AnimNodeDragState(
     string StateId,
     float OriginalX,
@@ -49,6 +56,18 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     private AnimationControllerSimInstance? _sim;
     private AnimSimTickSnapshot? _lastSimSnapshot;
     private bool _disposed;
+    // Spec 0285 A6 R3 / ADR 0322: strict 3-mode separation, read-only Playtest observation & preview session recovery.
+    private AnimationEditorMode _mode = AnimationEditorMode.Edit;
+    private ulong _previewSessionId = 1UL;
+    private string? _prePlaytestSelectedStateId;
+    private string? _prePlaytestSelectedTransitionId;
+    private string? _prePlaytestCameraState;
+    private IReadOnlyList<AnimVerificationPlaytestTick> _allPlaytestTicks = Array.Empty<AnimVerificationPlaytestTick>();
+    private List<AnimVerificationPlaytestTick> _filteredPlaytestTicks = new();
+    private int _playtestCursor = -1;
+    private string? _selectedPlaytestEntity;
+    private string? _savedCameraState;
+    private AnimReportJumpTarget? _lastJumpTarget;
 
     public AnimationControllerWorkspaceModel(AnimSessionPolicy? policy = null)
     {
@@ -75,9 +94,24 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
 
     public AnimationControllerSimInstance? SimInstance => _sim;
     public AnimSimTickSnapshot? LastSimSnapshot => _lastSimSnapshot;
-    public string ActiveSimStateId => _sim?.ActiveStateId ?? string.Empty;
-    public string ActiveSimStateName => _sim?.ActiveStateName ?? string.Empty;
-    public float ActiveSimNormalizedTime => _sim?.NormalizedTime ?? 0.0f;
+    public string ActiveSimStateId => _mode == AnimationEditorMode.PlaytestObserve
+        ? (CurrentPlaytestTick?.ActiveStateId ?? string.Empty)
+        : (_sim?.ActiveStateId ?? string.Empty);
+    public string ActiveSimStateName => _mode == AnimationEditorMode.PlaytestObserve
+        ? (CurrentPlaytestTick?.ActiveStateName ?? string.Empty)
+        : (_sim?.ActiveStateName ?? string.Empty);
+    public float ActiveSimNormalizedTime => _mode == AnimationEditorMode.PlaytestObserve
+        ? (CurrentPlaytestTick?.NormalizedTime ?? 0.0f)
+        : (_sim?.NormalizedTime ?? 0.0f);
+    public AnimationEditorMode Mode => _mode;
+    public ulong PreviewSessionId => _previewSessionId;
+    public string? SavedCameraState { get => _savedCameraState; set => _savedCameraState = value; }
+    public IReadOnlyList<AnimVerificationPlaytestTick> PlaytestTicks => _filteredPlaytestTicks;
+    public int PlaytestCursorIndex => _playtestCursor;
+    public string? SelectedPlaytestEntity => _selectedPlaytestEntity;
+    public AnimVerificationPlaytestTick? CurrentPlaytestTick =>
+        _playtestCursor >= 0 && _playtestCursor < _filteredPlaytestTicks.Count ? _filteredPlaytestTicks[_playtestCursor] : null;
+    public AnimReportJumpTarget? LastJumpTarget => _lastJumpTarget;
 
     public AnimationAuthoringServer StartLoopbackServer(string? projectRoot = null, string? discoveryFilePath = null)
     {
@@ -580,11 +614,166 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
 
     public AnimSimTickSnapshot? StepSimulation(float dt = 1.0f / 60.0f)
     {
+        if (_mode == AnimationEditorMode.PlaytestObserve) return null;
+        _mode = AnimationEditorMode.Simulate;
         EnsureSim();
         if (_sim is null) return null;
         _lastSimSnapshot = _sim.Step(dt);
         StateChanged?.Invoke();
         return _lastSimSnapshot;
+    }
+
+    // Spec 0285 A6 R3: strict read-only Playtest observation mode with selection/camera snapshot & restore.
+    public bool EnterPlaytestObservation(AnimVerificationReport report, string? cameraState = null)
+    {
+        if (report is null) return false;
+        if (_mode != AnimationEditorMode.PlaytestObserve)
+        {
+            _prePlaytestSelectedStateId = SelectedStateId;
+            _prePlaytestSelectedTransitionId = SelectedTransitionId;
+            _prePlaytestCameraState = _savedCameraState;
+        }
+        if (cameraState is not null) _savedCameraState = cameraState;
+        _activeDrag = null;
+        _mode = AnimationEditorMode.PlaytestObserve;
+        _allPlaytestTicks = report.RecordedTicks;
+        _selectedPlaytestEntity = _allPlaytestTicks.FirstOrDefault()?.EntityGuid;
+        RebuildFilteredPlaytestTicks();
+        _playtestCursor = _filteredPlaytestTicks.Count > 0 ? 0 : -1;
+        StateChanged?.Invoke();
+        return true;
+    }
+
+    public bool EnterPlaytestObservationJson(string reportJson, string? cameraState = null) =>
+        EnterPlaytestObservation(AnimVerificationReport.Deserialize(reportJson), cameraState);
+
+    public void ExitPlaytestObservation()
+    {
+        if (_mode != AnimationEditorMode.PlaytestObserve) return;
+        _mode = AnimationEditorMode.Edit;
+        SelectedStateId = _prePlaytestSelectedStateId;
+        SelectedTransitionId = _prePlaytestSelectedTransitionId;
+        _savedCameraState = _prePlaytestCameraState;
+        _allPlaytestTicks = Array.Empty<AnimVerificationPlaytestTick>();
+        _filteredPlaytestTicks.Clear();
+        _playtestCursor = -1;
+        _selectedPlaytestEntity = null;
+        StateChanged?.Invoke();
+    }
+
+    public bool SelectPlaytestEntity(string? entityGuid)
+    {
+        if (_mode != AnimationEditorMode.PlaytestObserve) return false;
+        _selectedPlaytestEntity = entityGuid;
+        RebuildFilteredPlaytestTicks();
+        _playtestCursor = _filteredPlaytestTicks.Count > 0 ? 0 : -1;
+        StateChanged?.Invoke();
+        return true;
+    }
+
+    public AnimVerificationPlaytestTick? ScrubPlaytestTick(int index)
+    {
+        if (_mode != AnimationEditorMode.PlaytestObserve || _filteredPlaytestTicks.Count == 0) return null;
+        _playtestCursor = Math.Clamp(index, 0, _filteredPlaytestTicks.Count - 1);
+        AnimVerificationPlaytestTick cur = _filteredPlaytestTicks[_playtestCursor];
+        if (!string.IsNullOrEmpty(cur.ActiveStateId)) SelectedStateId = cur.ActiveStateId;
+        StateChanged?.Invoke();
+        return cur;
+    }
+
+    public AnimSimEdgeEval? ExplainTransitionAtCurrentTick(string transitionId)
+    {
+        if (string.IsNullOrWhiteSpace(transitionId)) return null;
+        IReadOnlyList<AnimSimEdgeEval>? edges = _mode == AnimationEditorMode.PlaytestObserve
+            ? CurrentPlaytestTick?.EvaluatedEdges
+            : _lastSimSnapshot?.EvaluatedEdges;
+        if (edges is null) return null;
+        for (int i = 0; i < edges.Count; ++i)
+            if (string.Equals(edges[i].TransitionId, transitionId, StringComparison.Ordinal)) return edges[i];
+        return null;
+    }
+
+    public bool JumpToReportTarget(AnimReportJumpTarget target)
+    {
+        if (target is null || _cachedDoc is null) return false;
+        _lastJumpTarget = target;
+        bool matched = false;
+        if (!string.IsNullOrWhiteSpace(target.TransitionId) &&
+            _cachedDoc.Transitions.Any(t => string.Equals(t.Id, target.TransitionId, StringComparison.Ordinal)))
+        {
+            SelectedTransitionId = target.TransitionId;
+            matched = true;
+        }
+        else if (!string.IsNullOrWhiteSpace(target.ObjectId))
+        {
+            if (_cachedDoc.Transitions.Any(t => string.Equals(t.Id, target.ObjectId, StringComparison.Ordinal)))
+            {
+                SelectedTransitionId = target.ObjectId;
+                matched = true;
+            }
+            else if (_cachedDoc.States.Any(s => string.Equals(s.Id, target.ObjectId, StringComparison.Ordinal)))
+            {
+                SelectedStateId = target.ObjectId;
+                SelectedTransitionId = null;
+                matched = true;
+            }
+            else if (_cachedDoc.BoneMasks.Any(m => string.Equals(m.Id, target.ObjectId, StringComparison.Ordinal)) ||
+                     _cachedDoc.Sockets.Any(sk => string.Equals(sk.Id, target.ObjectId, StringComparison.Ordinal)))
+            {
+                matched = true;
+            }
+        }
+        if (target.Tick.HasValue && _filteredPlaytestTicks.Count > 0)
+        {
+            if (!string.IsNullOrWhiteSpace(target.EntityGuid))
+            {
+                _selectedPlaytestEntity = target.EntityGuid;
+                RebuildFilteredPlaytestTicks();
+            }
+            int idx = _filteredPlaytestTicks.FindIndex(t => t.Tick == target.Tick.Value);
+            if (idx >= 0)
+            {
+                _playtestCursor = idx;
+                if (!string.IsNullOrEmpty(_filteredPlaytestTicks[idx].ActiveStateId))
+                    SelectedStateId = _filteredPlaytestTicks[idx].ActiveStateId;
+                matched = true;
+            }
+        }
+        StateChanged?.Invoke();
+        return matched;
+    }
+
+    public bool JumpToDiagnostic(AnimDiagnostic diag)
+    {
+        if (diag is null) return false;
+        return JumpToReportTarget(new AnimReportJumpTarget(
+            _activeDocId ?? string.Empty,
+            diag.ObjectId ?? string.Empty,
+            diag.Tick,
+            Reason: diag.Message));
+    }
+
+    // Recovers after an external preview-process exit by bumping session ID and rebuilding preview state without losing unsaved edits.
+    public ulong RecoverPreviewSession()
+    {
+        _previewSessionId++;
+        _activeDrag = null;
+        RecompileAndResetSimIfNeeded(resetSim: true);
+        StateChanged?.Invoke();
+        return _previewSessionId;
+    }
+
+    private void RebuildFilteredPlaytestTicks()
+    {
+        _filteredPlaytestTicks.Clear();
+        foreach (AnimVerificationPlaytestTick t in _allPlaytestTicks)
+        {
+            if (string.IsNullOrEmpty(_selectedPlaytestEntity) ||
+                string.Equals(t.EntityGuid, _selectedPlaytestEntity, StringComparison.Ordinal))
+            {
+                _filteredPlaytestTicks.Add(t);
+            }
+        }
     }
 
     public void SyncFromSession() => RefreshFromSession();
@@ -604,6 +793,21 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
 
     private AnimCommitResult CommitHuman(string summary, params AnimOperation[] ops)
     {
+        if (_mode == AnimationEditorMode.PlaytestObserve)
+        {
+            var ro = new AnimCommitResult
+            {
+                Ok = false,
+                Revision = Revision,
+                Diagnostics = new[]
+                {
+                    new AnimDiagnostic(AnimErrorCode.ScopeDenied, _activeDocId ?? string.Empty, "mode",
+                        Message: "Playtest observation mode is read-only; exit Playtest before editing controller assets."),
+                },
+            };
+            LastCommitResult = ro;
+            return ro;
+        }
         if (_activeDocId is null || _cachedDoc is null) return FailNoDoc();
         AnimCommitResult res = RunSession(s => s.Commit(new AnimCommitRequest
         {
