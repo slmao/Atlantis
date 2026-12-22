@@ -1011,10 +1011,14 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     }
     if (view.deferredLive.probeWorld.ready()) {
       auto& pw = view.deferredLive.probeWorld;
-      if (pw.useSurfaceCache && input.diffuseGiSurfaceCache != nullptr &&
-          !input.diffuseGiSurfaceCache->bomWords.empty() &&
-          (pw.uploadedSceneGeneration != input.diffuseGiSurfaceCache->sceneGeneration ||
-           pw.uploadedRevision != input.diffuseGiSurfaceCache->uploadRevision)) {
+      const auto* farUpload = input.diffuseGiSurfaceCache ? input.diffuseGiSurfaceCache->farCascade.get() : nullptr;
+      const bool nearDirty = input.diffuseGiSurfaceCache != nullptr && !input.diffuseGiSurfaceCache->bomWords.empty() &&
+                             (pw.uploadedSceneGeneration != input.diffuseGiSurfaceCache->sceneGeneration ||
+                              pw.uploadedRevision != input.diffuseGiSurfaceCache->uploadRevision);
+      const bool farDirty = pw.farCascadeEnabled && farUpload != nullptr && !farUpload->bomWords.empty() &&
+                            (pw.farUploadedSceneGeneration != farUpload->sceneGeneration ||
+                             pw.farUploadedRevision != farUpload->uploadRevision);
+      if (pw.useSurfaceCache && (nearDirty || farDirty)) {
         if (!pw.uploadSceneSurfaceCache(*device_, *input.diffuseGiSurfaceCache)) {
           ATLANTIS_LOG_WARN("ProbeWorld surface-cache upload failed for scene generation {}",
                             input.diffuseGiSurfaceCache->sceneGeneration);
@@ -1023,6 +1027,9 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
       if (pw.useSurfaceCache) {
         const bool hasSky = input.hasEnvironment && !input.effects.blackSkyBackground;
         pw.writeParams(pw.makeSceneParams(hasSky, 0.75f, -1.0f));
+        if (pw.farCascadeEnabled) {
+          pw.writeFarParams(pw.makeFarSceneParams(hasSky, 0.80f, -1.0f));
+        }
       }
       if (pw.screenProbeEnabled) {
         if (pw.lastSceneGeneration != input.sceneGeneration || pw.lastCameraIdentity != input.cameraIdentity ||

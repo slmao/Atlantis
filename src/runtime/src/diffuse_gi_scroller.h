@@ -17,39 +17,54 @@ namespace atlantis::runtime::detail {
 // Lazily spawns one worker thread on first request; Legacy mode never instantiates or starts it.
 class AsyncDiffuseGiScroller {
  public:
+  // Spec 0284 R3: independent Near / Far cascade scroll request on the single existing worker thread.
+  struct CascadeRequest {
+    std::shared_ptr<const StaticVoxelSceneCache> cache;
+    bool updateNear = true;
+    std::array<float, 3> nearTargetCenter{0.0f, 0.0f, 0.0f};
+    bool nearSnapCenter = true;
+    std::uint64_t nearUploadRevision = 0;
+    bool updateFar = false;
+    std::array<float, 3> farTargetCenter{0.0f, 0.0f, 0.0f};
+    bool farSnapCenter = true;
+    std::uint64_t farUploadRevision = 0;
+    std::uint64_t sceneGeneration = 0;
+  };
+
+  struct CompletedBatch {
+    std::optional<atlantis::renderer::SceneSurfaceCacheUpload> near;
+    std::shared_ptr<atlantis::renderer::SceneSurfaceCacheUpload> far;
+    [[nodiscard]] bool empty() const noexcept { return !near.has_value() && !far; }
+  };
+
   AsyncDiffuseGiScroller() = default;
   ~AsyncDiffuseGiScroller();
 
   AsyncDiffuseGiScroller(const AsyncDiffuseGiScroller&) = delete;
   AsyncDiffuseGiScroller& operator=(const AsyncDiffuseGiScroller&) = delete;
 
-  // Non-blocking submit: coalesces rapid requests into a single latest slot.
+  // Non-blocking submit: coalesces rapid Near and/or Far requests into a single latest slot without dropping either.
   void request(std::shared_ptr<const StaticVoxelSceneCache> cache, std::array<float, 3> targetCenter,
                bool snapCenter, std::uint64_t sceneGeneration, std::uint64_t uploadRevision);
+  void requestCascades(CascadeRequest req);
 
   // Discards any pending or completed work for prior scene generations.
   void invalidate(std::uint64_t activeSceneGeneration);
 
-  // Non-blocking poll for completed upload matching activeSceneGeneration.
+  // Non-blocking poll for completed upload(s) matching activeSceneGeneration.
   [[nodiscard]] std::optional<atlantis::renderer::SceneSurfaceCacheUpload> pollCompleted(
       std::uint64_t activeSceneGeneration);
+  [[nodiscard]] CompletedBatch pollCompletedBatch(std::uint64_t activeSceneGeneration);
 
   // Blocking drain for deterministic offline capture (RuntimeApplication::captureImage()).
   [[nodiscard]] std::optional<atlantis::renderer::SceneSurfaceCacheUpload> waitAndTake(
       std::uint64_t activeSceneGeneration);
+  [[nodiscard]] CompletedBatch waitAndTakeBatch(std::uint64_t activeSceneGeneration);
 
   [[nodiscard]] bool hasPendingOrInFlight() const noexcept;
   [[nodiscard]] bool workerStarted() const noexcept;
 
  private:
-  struct Request {
-    std::shared_ptr<const StaticVoxelSceneCache> cache;
-    std::array<float, 3> targetCenter{0.0f, 0.0f, 0.0f};
-    bool snapCenter = true;
-    std::uint64_t sceneGeneration = 0;
-    std::uint64_t uploadRevision = 0;
-  };
-
   void workerLoop();
 
   mutable std::mutex mutex_;
@@ -59,8 +74,9 @@ class AsyncDiffuseGiScroller {
   bool stop_ = false;
   bool inFlight_ = false;
   std::uint64_t activeGeneration_ = 0;
-  std::optional<Request> pending_;
+  std::optional<CascadeRequest> pending_;
   std::optional<atlantis::renderer::SceneSurfaceCacheUpload> completed_;
+  std::shared_ptr<atlantis::renderer::SceneSurfaceCacheUpload> completedFar_;
 };
 
 }  // namespace atlantis::runtime::detail

@@ -806,6 +806,9 @@ class RuntimeApplication {
   std::array<float, 3> diffuseGiRequestedCenter_{0.0f, 0.0f, 0.0f};
   bool hasDiffuseGiRequestedCenter_ = false;
   std::uint64_t diffuseGiUploadRevision_ = 1;
+  std::array<float, 3> diffuseGiFarRequestedCenter_{0.0f, 0.0f, 0.0f};
+  bool hasDiffuseGiFarRequestedCenter_ = false;
+  std::uint64_t diffuseGiFarUploadRevision_ = 1;
   void pollCompletedDiffuseGiUpload();
   void syncDynamicDiffuseGi(std::span<const RenderableExtractionInput> renderables, bool waitForCompletion = false);
   void maybeScrollDiffuseGiVolume(const std::array<float, 16>& cameraWorldMatrix, bool waitForCompletion = false);

@@ -91,7 +91,9 @@ struct StaticVoxelSceneCache {
   std::vector<StaticVoxelInstance> instances;
   std::unordered_map<std::uint64_t, std::size_t> entityToIndex;
   atlantis::renderer::WorldProbeGridConfig baseConfig{};
+  atlantis::renderer::WorldProbeGridConfig baseFarConfig{};
   bool scrollable = false;
+  bool hasFarCascade = false;
 };
 
 struct SceneLoadOutcome {

@@ -37,18 +37,25 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     uint slotIndex = groupId.x;
     if (slotIndex >= params.gridDimsAndTotal.w) return;
 
+#if WORLD_PROBE_SURFACE_CACHE
+    uint slotOffset = params.romaInfo.w;
+#else
+    uint slotOffset = 0u;
+#endif
+    uint globalSlot = slotOffset + slotIndex;
+
     uint tid = localId.x;
     bool carryOverRefresh = (params.surfaceCacheInfo.w & 2u) != 0u;
     if (tid == 0u) {
-        uint srcIdx = slotIndex;
-        float4 posFlags = prevSlots[slotIndex].posAndFlags;
+        uint srcIdx = globalSlot;
+        float4 posFlags = prevSlots[globalSlot].posAndFlags;
         uint pFlags = asuint(posFlags.w);
         bool active = (pFlags & 1u) != 0u;
-        bool hist = (pFlags & 2u) != 0u && (prevSlots[slotIndex].state.y == params.frameState.y);
+        bool hist = (pFlags & 2u) != 0u && (prevSlots[globalSlot].state.y == params.frameState.y);
 
         if (carryOverRefresh) {
             // Spec 0270 / ADR 0307 D2: fresh slot positions reside in currSlots; carry over converged prevSlots[g + dCell].
-            posFlags = currSlots[slotIndex].posAndFlags;
+            posFlags = currSlots[globalSlot].posAndFlags;
             pFlags = asuint(posFlags.w);
             active = (pFlags & 1u) != 0u;
             hist = false;
@@ -60,7 +67,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                 int3 oldG = int3(gx, gy, gz) + decodeProbeScrollShift(params.surfaceCacheInfo.w);
                 if (oldG.x >= 0 && oldG.y >= 0 && oldG.z >= 0 &&
                     oldG.x < dims.x && oldG.y < dims.y && oldG.z < dims.z) {
-                    uint candIdx = uint(oldG.x + dims.x * (oldG.y + dims.y * oldG.z));
+                    uint candIdx = slotOffset + uint(oldG.x + dims.x * (oldG.y + dims.y * oldG.z));
                     float4 oldPosFlags = prevSlots[candIdx].posAndFlags;
                     uint oldFlags = asuint(oldPosFlags.w);
                     float spacing = max(params.gridOriginAndSpacing.w, 1e-4);
@@ -90,19 +97,19 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     if (!shouldUpdate) {
         if (carryOverRefresh) {
             // Inactive slot on refresh/scroll: zero irradiance/moments so stale history never leaks.
-            if (tid < 36u) currSlots[slotIndex].irradiance[tid] = uint2(0u, 0u);
-            currSlots[slotIndex].distanceMoments[tid] = packHalf2(float2(1.0, 1.0));
+            if (tid < 36u) currSlots[globalSlot].irradiance[tid] = uint2(0u, 0u);
+            currSlots[globalSlot].distanceMoments[tid] = packHalf2(float2(1.0, 1.0));
             if (tid == 0u) {
-                currSlots[slotIndex].posAndFlags = float4(slotPosAndFlags.xyz, asfloat(prevFlags & ~2u));
-                currSlots[slotIndex].state = uint4(params.frameState.x, params.frameState.y, 0u, 0u);
+                currSlots[globalSlot].posAndFlags = float4(slotPosAndFlags.xyz, asfloat(prevFlags & ~2u));
+                currSlots[globalSlot].state = uint4(params.frameState.x, params.frameState.y, 0u, 0u);
             }
         } else {
             // Preserve untouched slots across ping-pong swap.
-            if (tid < 36u) currSlots[slotIndex].irradiance[tid] = prevSlots[slotIndex].irradiance[tid];
-            currSlots[slotIndex].distanceMoments[tid] = prevSlots[slotIndex].distanceMoments[tid];
+            if (tid < 36u) currSlots[globalSlot].irradiance[tid] = prevSlots[globalSlot].irradiance[tid];
+            currSlots[globalSlot].distanceMoments[tid] = prevSlots[globalSlot].distanceMoments[tid];
             if (tid == 0u) {
-                currSlots[slotIndex].posAndFlags = slotPosAndFlags;
-                currSlots[slotIndex].state = prevSlots[slotIndex].state;
+                currSlots[globalSlot].posAndFlags = slotPosAndFlags;
+                currSlots[globalSlot].state = prevSlots[globalSlot].state;
             }
         }
         return;
@@ -205,7 +212,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         float3 blendedIrr = lerp(newIrr, oldVal.rgb, hHist);
         float blendedConf = lerp(coverage, oldVal.a, hHist);
         if (!all(isfinite(blendedIrr))) blendedIrr = float3(0.0);
-        currSlots[slotIndex].irradiance[tid] = packHalf4(float4(max(blendedIrr, float3(0.0)), saturate(blendedConf)));
+        currSlots[globalSlot].irradiance[tid] = packHalf4(float4(max(blendedIrr, float3(0.0)), saturate(blendedConf)));
     }
 
     // All 64 threads convolve 8x8 octahedral normalized distance moments in FP32.
@@ -234,11 +241,11 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         float2 newMom = sumW > 1e-6 ? float2(sumS / sumW, sumS2 / sumW) : (hasHistory ? oldMom : float2(1.0, 1.0));
         float2 blendedMom = lerp(newMom, oldMom, hHist);
         if (!all(isfinite(blendedMom))) blendedMom = float2(1.0, 1.0);
-        currSlots[slotIndex].distanceMoments[tid] = packHalf2(saturate(blendedMom));
+        currSlots[globalSlot].distanceMoments[tid] = packHalf2(saturate(blendedMom));
     }
 
     if (tid == 0u) {
-        currSlots[slotIndex].posAndFlags = float4(probePos, asfloat(prevFlags | 2u));
-        currSlots[slotIndex].state = uint4(params.frameState.x, params.frameState.y, asuint(1.0), 0u);
+        currSlots[globalSlot].posAndFlags = float4(probePos, asfloat(prevFlags | 2u));
+        currSlots[globalSlot].state = uint4(params.frameState.x, params.frameState.y, asuint(1.0), 0u);
     }
 }
