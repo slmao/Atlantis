@@ -4,6 +4,7 @@ static const uint kTraceEscape = 0u;
 static const uint kTraceHit = 1u;
 static const uint kTraceOutside = 2u;
 static const uint kTraceInvalid = 3u;
+static const uint kTraceMaxSteps = 4u;
 
 struct RomaTraceHit {
     uint status;
@@ -63,9 +64,9 @@ RomaTraceHit traceRomaAxis(StructuredBuffer<uint> romaWords, RomaAxisGpu axis, u
     return res;
 }
 
-// Spec 0265 / ADR 0302 D4: 3D Amanatides-Woo BOM-DDA traversal on identical bomWords for ROMA vs. DDA ablation.
-RomaTraceHit traceBomDda(StructuredBuffer<uint> bomWords, float3 center, float3 halfExtents,
-                         uint n, uint wpc, float3 origin, float3 dir) {
+// Spec 0265 / ADR 0302 D4 & Spec 0280 R1: 3D Amanatides-Woo BOM-DDA with configurable step cap.
+RomaTraceHit traceBomDdaBounded(StructuredBuffer<uint> bomWords, float3 center, float3 halfExtents,
+                                uint n, uint wpc, float3 origin, float3 dir, uint maxSteps) {
     RomaTraceHit res;
     res.status = kTraceEscape;
     res.tWorld = 1e30;
@@ -99,7 +100,6 @@ RomaTraceHit traceBomDda(StructuredBuffer<uint> bomWords, float3 center, float3 
     float3 tDelta = abs(h * invDir);
     float tCurr = tEnter;
 
-    uint maxSteps = n * 3u;
     for (uint s = 0u; s < maxSteps; ++s) {
         uint base = (uint(v.x) + n * uint(v.y)) * wpc;
         if (((bomWords[base + (uint(v.z) >> 5u)] >> (uint(v.z) & 31u)) & 1u) != 0u) {
@@ -112,21 +112,27 @@ RomaTraceHit traceBomDda(StructuredBuffer<uint> bomWords, float3 center, float3 
             tCurr = tMax.x;
             tMax.x += tDelta.x;
             v.x += stepDir.x;
-            if (v.x < 0 || v.x >= int(n)) break;
+            if (v.x < 0 || v.x >= int(n)) return res;
         } else if (tMax.y < tMax.z) {
             tCurr = tMax.y;
             tMax.y += tDelta.y;
             v.y += stepDir.y;
-            if (v.y < 0 || v.y >= int(n)) break;
+            if (v.y < 0 || v.y >= int(n)) return res;
         } else {
             tCurr = tMax.z;
             tMax.z += tDelta.z;
             v.z += stepDir.z;
-            if (v.z < 0 || v.z >= int(n)) break;
+            if (v.z < 0 || v.z >= int(n)) return res;
         }
-        if (tCurr > tExit) break;
+        if (tCurr > tExit) return res;
     }
+    res.status = kTraceMaxSteps;
     return res;
+}
+
+RomaTraceHit traceBomDda(StructuredBuffer<uint> bomWords, float3 center, float3 halfExtents,
+                         uint n, uint wpc, float3 origin, float3 dir) {
+    return traceBomDdaBounded(bomWords, center, halfExtents, n, wpc, origin, dir, n * 3u);
 }
 
 bool bomPointToVoxel(StructuredBuffer<uint> bomWords, float3 p, float3 center, float3 halfExtents,

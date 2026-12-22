@@ -84,6 +84,9 @@ struct FixedPointAttributionStats {
   double dda16Vs128PosP99 = 0.0;
   double romaVsRefPosP95 = 0.0;
   double dda128VsRefPosP95 = 0.0;
+  double stratCos4fMeanLum = 0.0;
+  double stratCos4fVs128PosP95 = 0.0;
+  double stratCos4fVs128PosP99 = 0.0;
 };
 
 [[nodiscard]] bool runBitScanSelfTest() noexcept;
