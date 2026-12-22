@@ -388,3 +388,28 @@ internal struct NativeProjectedDecal
         SortOrder = decal.SortOrder,
     };
 }
+
+// 16-byte sequential layout matching AtlantisAnimationPoseSample in atlantis_runtime_capi.h (Spec 0279 R1 / C ABI v1.14).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeAnimationPoseSample
+{
+    public uint ClipIndex;
+    public float TimeSeconds;
+    public float Weight;
+    public uint Flags;
+}
+
+// 96-byte sequential layout matching AtlantisAnimationPoseCommand in atlantis_runtime_capi.h (Spec 0279 R1 / C ABI v1.14).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeAnimationPoseCommand
+{
+    public uint StructSize;
+    public NativeGuid Entity;
+    public uint SampleCount;
+    public uint Flags;
+    public NativeAnimationPoseSample S0;
+    public NativeAnimationPoseSample S1;
+    public NativeAnimationPoseSample S2;
+    public NativeAnimationPoseSample S3;
+    public uint Reserved;
+}

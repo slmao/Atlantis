@@ -34,6 +34,10 @@ void sampleSkinClip(const AnimationClip& clip, float timeSeconds, bool looping, 
 void blendSkinPoses(std::span<const JointPoseTrs> fromPose, std::span<const JointPoseTrs> toPose, float alpha,
                     std::vector<JointPoseTrs>& outPose);
 
+// Spec 0279 A4 R1: normalized multi-clip TRS blend with hemisphere-aligned shortest-path quaternions.
+void blendSkinPosesMulti(std::span<const std::span<const JointPoseTrs>> poses, std::span<const float> weights,
+                         std::vector<JointPoseTrs>& outPose);
+
 void computeSkinMatrices(const SkinAssetData& skin, std::span<const JointPoseTrs> localPose,
                          std::vector<std::array<float, 16>>& scratchGlobals,
                          std::vector<std::array<float, 16>>& outSkinMatrices);

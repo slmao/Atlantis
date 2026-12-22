@@ -263,3 +263,52 @@ TEST_CASE("AnimationHost A2 R1: isolated Clip Preview scrubs without side effect
   CHECK_FALSE(host.hasActiveClipPreview(entity));
   CHECK(scene.world.get<world::Transform>(entity).value().localPosition.x == Catch::Approx(5.0f).margin(1e-4f));
 }
+
+TEST_CASE("AnimationHost A4 R1: submitAnimationPoses enforces time ownership, blocks conflicting play, and releases cleanly",
+          "[runtime][animation][a4]") {
+  constexpr as::AssetId kMesh = 27801u;
+  const as::EntityGuid guid = makeGuid(41u);
+  ecs::EntityId entity{};
+  world::BakedScene scene = makeSingleEntityScene(kMesh, entity);
+
+  as::AnimationClipSet set;
+  set.clips.push_back(makeRigidMoveXClip("Walk", 2.0f, 0.0f, 20.0f));  // X = 10*t
+  set.clips.push_back(makeRigidMoveXClip("Run", 1.0f, 0.0f, 40.0f));   // X = 40*t
+
+  rt::AnimationHost host;
+  host.registerMeshResource(kMesh, std::nullopt, std::nullopt, std::move(set));
+  auto* unusedDevice = reinterpret_cast<atlantis::rhi::Device*>(0x10);
+
+  // Submit absolute-time pose at Walk t=0.5s (X=5.0) with forceDynamicPath=true.
+  rt::AnimationPoseCommand cmd{};
+  cmd.entity = guid;
+  cmd.sampleCount = 1u;
+  cmd.forceDynamicPath = true;
+  cmd.samples[0] = rt::AnimationPoseSample{.clipIndex = 0u, .timeSeconds = 0.5f, .weight = 1.0f, .looping = true};
+  const std::array<rt::AnimationPoseCommand, 1> batch = {cmd};
+  const std::array<std::optional<ecs::EntityId>, 1> resolved = {entity};
+  REQUIRE(host.submitAnimationPoses(scene, *unusedDevice, batch, resolved));
+  CHECK(host.isPoseDriven(entity));
+  CHECK(scene.world.get<world::Transform>(entity).value().localPosition.x == Catch::Approx(5.0f).margin(1e-4f));
+
+  // Native stepAnimations must SKIP pose-driven entities so C# remains sole clock owner.
+  host.stepAnimations(scene, 0.5f);
+  CHECK(scene.world.get<world::Transform>(entity).value().localPosition.x == Catch::Approx(5.0f).margin(1e-4f));
+  const auto st = host.animationStateForEntity(scene, guid, entity);
+  REQUIRE(st.has_value());
+  CHECK(st->timeSeconds == Catch::Approx(0.5f).margin(1e-4f));
+
+  // Direct playAnimation must be refused while entity is pose-driven.
+  CHECK_FALSE(host.playAnimation(scene, *unusedDevice, guid, "Run", true, 1.0f, 0.0f, entity));
+
+  // Releasing pose control (sampleCount == 0) allows direct playAnimation again.
+  rt::AnimationPoseCommand releaseCmd{};
+  releaseCmd.entity = guid;
+  releaseCmd.sampleCount = 0u;
+  const std::array<rt::AnimationPoseCommand, 1> releaseBatch = {releaseCmd};
+  REQUIRE(host.submitAnimationPoses(scene, *unusedDevice, releaseBatch, resolved));
+  CHECK_FALSE(host.isPoseDriven(entity));
+  REQUIRE(host.playAnimation(scene, *unusedDevice, guid, "Run", true, 1.0f, 0.0f, entity));
+  host.stepAnimations(scene, 0.25f);
+  CHECK(scene.world.get<world::Transform>(entity).value().localPosition.x == Catch::Approx(10.0f).margin(1e-4f));
+}

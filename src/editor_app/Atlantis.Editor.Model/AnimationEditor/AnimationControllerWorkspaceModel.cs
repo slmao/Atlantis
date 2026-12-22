@@ -13,6 +13,12 @@ public sealed record AnimNodeDragState(
     float PreviewX,
     float PreviewY);
 
+public sealed record AnimBlend1DPreviewSnapshot(
+    string StateId,
+    float ParameterValue,
+    float EffectiveDurationSeconds,
+    IReadOnlyList<AnimSimBlendWeight> Children);
+
 // Headless, Avalonia-free Controller Graph Editor workspace model sharing AnimationAuthoringSession & loopback server (Spec 0277 A3 R4).
 public sealed class AnimationControllerWorkspaceModel : IDisposable
 {
@@ -123,6 +129,74 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
             documentId, skeletonSignature, idleClip, walkClip, runClip);
         OpenController(doc);
         return doc;
+    }
+
+    public AnimationControllerDocument GenerateContinuousLocomotionTemplate(
+        string documentId,
+        string skeletonSignature,
+        AnimationLibraryClipDoc idleClip,
+        AnimationLibraryClipDoc walkClip,
+        AnimationLibraryClipDoc runClip)
+    {
+        AnimationControllerDocument doc = AnimationControllerCompiler.CreateContinuousLocomotionTemplate(
+            documentId, skeletonSignature, idleClip, walkClip, runClip);
+        OpenController(doc);
+        return doc;
+    }
+
+    public AnimCommitResult AddBlend1DChild(string stateId, AnimBlend1DChildDoc child) =>
+        CommitHuman($"Add Blend1D child {child.Id}", AnimOperation.AddBlendChild(stateId, child));
+
+    public AnimCommitResult RemoveBlend1DChild(string stateId, string childId) =>
+        CommitHuman($"Remove Blend1D child {childId}", AnimOperation.RemoveBlendChild(stateId, childId));
+
+    public AnimCommitResult SetBlend1DChildThreshold(string stateId, string childId, float threshold) =>
+        CommitHuman($"Set {childId}.threshold", AnimOperation.SetBlendChildField(stateId, childId, "threshold", threshold.ToString(CultureInfo.InvariantCulture)));
+
+    // Evaluates live Blend1D weights & aligned sample times for the threshold slider without mutating parameter defaults (Spec 0279 A4 R4).
+    public AnimBlend1DPreviewSnapshot? PreviewBlend1DAtValue(string stateId, float paramValue, float previewPhase = 0.0f)
+    {
+        if (_lastCompile.Compiled is null) return null;
+        CompiledStateDef? cs = _lastCompile.Compiled.States.Find(s => string.Equals(s.Id, stateId, StringComparison.Ordinal));
+        if (cs is null || !string.Equals(cs.MotionKind, "blend1D", StringComparison.OrdinalIgnoreCase) || cs.BlendChildren.Count == 0)
+            return null;
+
+        int active = AnimationControllerSimInstance.EvaluateBlend1D(cs.BlendChildren, paramValue, out int i0, out float w0, out int i1, out float w1);
+        float GetDur(CompiledBlend1DChildDef ch)
+        {
+            foreach (AnimationLibraryDocument lib in _libraries)
+            {
+                AnimationLibraryClipDoc? c = lib.Clips.Find(x =>
+                    (!string.IsNullOrEmpty(ch.ClipId) && string.Equals(x.ClipId, ch.ClipId, StringComparison.Ordinal)) ||
+                    string.Equals(x.Name, ch.ClipName, StringComparison.Ordinal));
+                if (c is not null && c.DurationSeconds > 0.0f) return c.DurationSeconds;
+            }
+            return 1.0f;
+        }
+
+        float d0 = GetDur(cs.BlendChildren[i0]) / cs.BlendChildren[i0].TimeScale;
+        float effDur = active == 1 ? d0 : (w0 * d0 + w1 * (GetDur(cs.BlendChildren[i1]) / cs.BlendChildren[i1].TimeScale));
+        float normPhase = previewPhase % 1.0f;
+        if (normPhase < 0.0f) normPhase += 1.0f;
+
+        var weights = new List<AnimSimBlendWeight>(cs.BlendChildren.Count);
+        for (int c = 0; c < cs.BlendChildren.Count; ++c)
+        {
+            CompiledBlend1DChildDef ch = cs.BlendChildren[c];
+            float w = (c == i0) ? w0 : ((active == 2 && c == i1) ? w1 : 0.0f);
+            float dur = GetDur(ch);
+            float p = (normPhase + ch.PhaseOffset) % 1.0f;
+            if (p < 0.0f) p += 1.0f;
+            weights.Add(new AnimSimBlendWeight(ch.ClipId, ch.ClipName, ch.Threshold, w, p * dur));
+        }
+        return new AnimBlend1DPreviewSnapshot(stateId, paramValue, effDur, weights);
+    }
+
+    public AnimSimCompareReport RunABCompare(AnimationControllerDocument candidate, AnimationInputScript script)
+    {
+        if (_cachedDoc is null)
+            return new AnimSimCompareReport { Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.DocumentNotFound, Message: "No controller document open.") } };
+        return AnimationControllerSimulator.Compare(_cachedDoc, candidate, script, null, _libraries, _clipMetadata);
     }
 
     public void SelectState(string? stateId)

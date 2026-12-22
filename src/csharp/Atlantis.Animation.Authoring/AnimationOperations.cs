@@ -132,6 +132,9 @@ public enum AnimOperationKind
     SetLock = 12,
     SetDefaultState = 13,
     SetNodeLayout = 14,
+    AddBlendChild = 15,
+    RemoveBlendChild = 16,
+    SetBlendChildField = 17,
 }
 
 public sealed class AnimOperation
@@ -146,6 +149,7 @@ public sealed class AnimOperation
     public AnimStateDoc? State { get; init; }
     public AnimTransitionDoc? Transition { get; init; }
     public AnimStateEventDoc? StateEvent { get; init; }
+    public AnimBlend1DChildDoc? BlendChild { get; init; }
     public AnimLockEntry? Lock { get; init; }
     public bool Unlock { get; init; }
     public float LayoutX { get; init; }
@@ -195,4 +199,13 @@ public sealed class AnimOperation
 
     public static AnimOperation SetNodeLayout(string stateId, float x, float y) =>
         new() { Kind = AnimOperationKind.SetNodeLayout, TargetId = stateId, Field = "layout", LayoutX = x, LayoutY = y };
+
+    public static AnimOperation AddBlendChild(string stateId, AnimBlend1DChildDoc child) =>
+        new() { Kind = AnimOperationKind.AddBlendChild, ParentId = stateId, TargetId = child.Id, BlendChild = child.Clone() };
+
+    public static AnimOperation RemoveBlendChild(string stateId, string childId) =>
+        new() { Kind = AnimOperationKind.RemoveBlendChild, ParentId = stateId, TargetId = childId };
+
+    public static AnimOperation SetBlendChildField(string stateId, string childId, string field, string value, string? expectedValue = null) =>
+        new() { Kind = AnimOperationKind.SetBlendChildField, ParentId = stateId, TargetId = childId, Field = field, Value = value, ExpectedValue = expectedValue };
 }

@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 13u
+#define ATLANTIS_CAPI_VERSION_MINOR 14u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -102,6 +102,27 @@ typedef struct AtlantisAnimationPlayBatchItem {
   uint8_t restart_if_same_clip;
   uint8_t reserved[2];
 } AtlantisAnimationPlayBatchItem;
+
+/* Batched multi-clip absolute-time pose submission (v1.14, Spec 0279 R1 / ADR 0316). */
+#define ATLANTIS_ANIM_POSE_MAX_SAMPLES 4u
+#define ATLANTIS_ANIM_POSE_SAMPLE_LOOP 1u
+#define ATLANTIS_ANIM_POSE_CMD_FORCE_DYNAMIC 1u
+
+typedef struct AtlantisAnimationPoseSample {
+  uint32_t clip_index;
+  float time_seconds;
+  float weight;
+  uint32_t flags;
+} AtlantisAnimationPoseSample;
+
+typedef struct AtlantisAnimationPoseCommand {
+  uint32_t struct_size;
+  AtlantisGuid entity;
+  uint32_t sample_count; /* 0 releases pose-driven mode; 1..4 blends samples. */
+  uint32_t flags;        /* bit 0 = ATLANTIS_ANIM_POSE_CMD_FORCE_DYNAMIC */
+  AtlantisAnimationPoseSample samples[ATLANTIS_ANIM_POSE_MAX_SAMPLES];
+  uint32_t reserved;
+} AtlantisAnimationPoseCommand;
 
 typedef enum AtlantisHudCommandKind {
   ATLANTIS_HUD_RECT = 0,
@@ -508,6 +529,11 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_decal_upload_texture_rgba8(AtlantisRuntime
 ATLANTIS_CAPI_API int32_t atlantis_rt_decal_release_texture(AtlantisRuntime* rt, uint32_t handle);
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_projected_decals(AtlantisRuntime* rt, const AtlantisProjectedDecal* decals,
                                                            uint32_t count);
+
+/* Batched multi-clip absolute-time pose submission C ABI v1.14 hook (Spec 0279 R1 / ADR 0316). */
+ATLANTIS_CAPI_API int32_t atlantis_rt_submit_animation_poses(AtlantisRuntime* rt,
+                                                             const AtlantisAnimationPoseCommand* commands,
+                                                             uint32_t count);
 
 #ifdef __cplusplus
 }

@@ -211,5 +211,30 @@ public static partial class Program
             "anim-a3: selective undo reverted Agent's blendDurationSeconds");
         Check(MathF.Abs(ws.GetNodePosition("st_run").X - 700f) < 1e-4f,
             "anim-a3: selective undo preserved Human's st_run layout position");
+
+        // Spec 0279 A4 R4: Move Blend1D threshold axis, non-mutating live weight preview, and A/B comparison.
+        using var moveWs = new AnimationControllerWorkspaceModel();
+        moveWs.AddOrReplaceLibrary(lib);
+        moveWs.GenerateContinuousLocomotionTemplate("move_editor", "humanoid_v1", lib.Clips[0], lib.Clips[1], lib.Clips[2]);
+        Check(moveWs.Document is not null && moveWs.LastCompile.Ok, "anim-a4: continuous Move template compiles in Editor");
+
+        ulong revBeforePreview = moveWs.Revision;
+        AnimBlend1DPreviewSnapshot? p3 = moveWs.PreviewBlend1DAtValue("st_move", 3.0f, previewPhase: 0.5f);
+        Check(p3 is not null && p3.Children.Count == 2 &&
+              MathF.Abs(p3.Children[0].Weight - 0.5f) < 1e-4f && MathF.Abs(p3.Children[1].Weight - 0.5f) < 1e-4f,
+            "anim-a4: Blend1D preview computes 0.5/0.5 weights at Speed=3.0");
+        Check(moveWs.Revision == revBeforePreview && MathF.Abs(moveWs.Document!.Parameters[0].DefaultFloat) < 1e-5f,
+            "anim-a4: Blend1D preview slider never mutates default parameter or revision");
+
+        // Threshold edit + undo + A/B compare.
+        AnimationControllerDocument baseline = moveWs.Document!.Clone();
+        Check(moveWs.SetBlend1DChildThreshold("st_move", "bc_run", 3.5f).Ok, "anim-a4: edit Run threshold");
+        AnimSimCompareReport ab = moveWs.RunABCompare(baseline, new AnimationInputScript
+        {
+            ScriptId = "ed_ab", FixedDeltaSeconds = 0.05f, TickCount = 20UL,
+            InitialFloats = { ["Speed"] = 3.0f },
+        });
+        Check(ab.Ok && ab.MaxWeightDelta > 0.2f && ab.DuplicateEventTicksA.Count == 0, "anim-a4: Editor A/B compare detects threshold weight diff with 0 duplicate footsteps");
+        Check(moveWs.Undo().Ok && MathF.Abs(moveWs.Document!.States[1].BlendChildren[1].Threshold - 4.5f) < 1e-4f, "anim-a4: undo restores original threshold");
     }
 }

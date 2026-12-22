@@ -23,6 +23,13 @@ public sealed record AnimSimFiredEvent(
     int Payload,
     float NormalizedTime);
 
+public sealed record AnimSimBlendWeight(
+    string ClipId,
+    string ClipName,
+    float Threshold,
+    float Weight,
+    float SampleTimeSeconds);
+
 public sealed record AnimSimTickSnapshot(
     ulong Tick,
     string FromStateId,
@@ -35,7 +42,8 @@ public sealed record AnimSimTickSnapshot(
     string? TransitionTakenId,
     float BlendDurationSeconds,
     IReadOnlyList<AnimSimEdgeEval> EvaluatedEdges,
-    IReadOnlyList<AnimSimFiredEvent> FiredEvents);
+    IReadOnlyList<AnimSimFiredEvent> FiredEvents,
+    IReadOnlyList<AnimSimBlendWeight>? BlendWeights = null);
 
 public sealed class AnimSimResult
 {
@@ -44,12 +52,38 @@ public sealed class AnimSimResult
     public IReadOnlyList<AnimDiagnostic> Diagnostics { get; init; } = Array.Empty<AnimDiagnostic>();
 }
 
-// Stateful deterministic simulator mirroring Atlantis.Engine.AnimatorHost tick-for-tick (Spec 0277 A3 R3).
+public sealed record AnimSimTickDiff(
+    ulong Tick,
+    string StateA,
+    string StateB,
+    float PhaseA,
+    float PhaseB,
+    float WeightDelta,
+    int EventCountA,
+    int EventCountB,
+    string WeightsSummaryA,
+    string WeightsSummaryB);
+
+public sealed class AnimSimCompareReport
+{
+    public bool Ok => Diagnostics.Count == 0;
+    public int TotalTicks { get; init; }
+    public int DifferingStateTicks { get; init; }
+    public float MaxWeightDelta { get; init; }
+    public float MaxPhaseDelta { get; init; }
+    public IReadOnlyList<ulong> DuplicateEventTicksA { get; init; } = Array.Empty<ulong>();
+    public IReadOnlyList<ulong> DuplicateEventTicksB { get; init; } = Array.Empty<ulong>();
+    public IReadOnlyList<AnimSimTickDiff> TickDiffs { get; init; } = Array.Empty<AnimSimTickDiff>();
+    public IReadOnlyList<AnimDiagnostic> Diagnostics { get; init; } = Array.Empty<AnimDiagnostic>();
+}
+
+// Stateful deterministic simulator mirroring Atlantis.Engine.AnimatorHost tick-for-tick including Blend1D (Spec 0277 A3 / Spec 0279 A4).
 public sealed class AnimationControllerSimInstance
 {
     private readonly AnimationControllerDocument _doc;
     private readonly CompiledAnimationController _compiled;
     private readonly float[] _clipDurations;
+    private readonly float[][] _childDurations;
     private readonly Dictionary<string, int> _paramIndexByName = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _stateIndexById = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _stateIndexByName = new(StringComparer.Ordinal);
@@ -63,6 +97,8 @@ public sealed class AnimationControllerSimInstance
     private int _currentState;
     private int _forcedState = -1;
     private float _stateTime;
+    private float _sharedPhase;
+    private float _effectiveDuration = 1.0f;
     private int _completedLoops;
     private bool _playing;
     private ulong _tick;
@@ -89,6 +125,7 @@ public sealed class AnimationControllerSimInstance
 
         int sCount = _doc.States.Count;
         _clipDurations = new float[sCount];
+        _childDurations = new float[sCount][];
         _orderedEdgesByState = new (AnimTransitionDoc, int)[sCount][];
         var libDurations = BuildLibraryDurationLookup(libraries);
 
@@ -98,7 +135,18 @@ public sealed class AnimationControllerSimInstance
             CompiledStateDef cs = _compiled.States[i];
             _stateIndexById[s.Id] = i;
             _stateIndexByName[s.Name] = i;
-            _clipDurations[i] = ResolveDuration(cs.ClipId, cs.ClipName, clipDurations, libDurations);
+            if (IsBlend1D(cs))
+            {
+                _childDurations[i] = new float[cs.BlendChildren.Count];
+                for (int c = 0; c < cs.BlendChildren.Count; ++c)
+                    _childDurations[i][c] = ResolveDuration(cs.BlendChildren[c].ClipId, cs.BlendChildren[c].ClipName, clipDurations, libDurations);
+                _clipDurations[i] = _childDurations[i].Length > 0 ? _childDurations[i][0] : 1.0f;
+            }
+            else
+            {
+                _childDurations[i] = Array.Empty<float>();
+                _clipDurations[i] = ResolveDuration(cs.ClipId, cs.ClipName, clipDurations, libDurations);
+            }
 
             var ordered = AnimationControllerCompiler.GetOrderedTransitionsForState(_doc, s.Id);
             _orderedEdgesByState[i] = ordered.Select(static o => (o.Transition, o.DefinitionIndex)).ToArray();
@@ -118,7 +166,8 @@ public sealed class AnimationControllerSimInstance
     {
         get
         {
-            if (_currentState < 0 || _currentState >= _clipDurations.Length) return 0.0f;
+            if (_currentState < 0 || _currentState >= _compiled.States.Count) return 0.0f;
+            if (IsBlend1D(_compiled.States[_currentState])) return _sharedPhase;
             float dur = _clipDurations[_currentState];
             return dur > 0.0f ? Math.Clamp(_stateTime / dur, 0.0f, 1.0f) : 0.0f;
         }
@@ -138,6 +187,8 @@ public sealed class AnimationControllerSimInstance
         _forcedState = -1;
         _started = false;
         _stateTime = 0.0f;
+        _sharedPhase = 0.0f;
+        _effectiveDuration = _currentState < _clipDurations.Length ? _clipDurations[_currentState] : 1.0f;
         _completedLoops = 0;
         _playing = false;
         _tick = 0UL;
@@ -200,8 +251,6 @@ public sealed class AnimationControllerSimInstance
         var fired = new List<AnimSimFiredEvent>();
         var evals = new List<AnimSimEdgeEval>();
         string fromStateId = _started ? ActiveStateId : string.Empty;
-        string? transitionTakenId = null;
-        float blendUsed = 0.0f;
 
         if (!_started)
         {
@@ -210,7 +259,7 @@ public sealed class AnimationControllerSimInstance
             _started = true;
             EnterState(initial, fired);
             AdvanceClock(dt, fired);
-            return BuildSnapshot(tick, fromStateId, transitionTakenId, blendUsed, evals, fired);
+            return BuildSnapshot(tick, fromStateId, null, 0.0f, evals, fired);
         }
 
         if (_forcedState >= 0)
@@ -223,8 +272,9 @@ public sealed class AnimationControllerSimInstance
             return BuildSnapshot(tick, fromStateId, "__forced__", 0.0f, evals, fired);
         }
 
-        float curDur = _clipDurations[_currentState];
-        float curNorm = curDur > 0.0f ? Math.Clamp(_stateTime / curDur, 0.0f, 1.0f) : 1.0f;
+        float curNorm = IsBlend1D(_compiled.States[_currentState])
+            ? _sharedPhase
+            : (_clipDurations[_currentState] > 0.0f ? Math.Clamp(_stateTime / _clipDurations[_currentState], 0.0f, 1.0f) : 1.0f);
         float curTotalNorm = _completedLoops + curNorm;
 
         AnimTransitionDoc? winner = null;
@@ -264,31 +314,68 @@ public sealed class AnimationControllerSimInstance
         {
             ConsumeTriggers(winner);
             fromStateId = ActiveStateId;
-            transitionTakenId = winner.Id;
-            blendUsed = winner.BlendDurationSeconds;
             EnterState(_stateIndexById[winner.ToStateId], fired);
             AdvanceClock(dt, fired);
-            return BuildSnapshot(tick, fromStateId, transitionTakenId, blendUsed, evals, fired);
+            return BuildSnapshot(tick, fromStateId, winner.Id, winner.BlendDurationSeconds, evals, fired);
         }
 
         AdvanceClock(dt, fired);
         return BuildSnapshot(tick, fromStateId, null, 0.0f, evals, fired);
     }
 
+    public static int EvaluateBlend1D(
+        IReadOnlyList<CompiledBlend1DChildDef> sortedChildren, float paramValue,
+        out int i0, out float w0, out int i1, out float w1)
+    {
+        int n = sortedChildren.Count;
+        i1 = 0; w1 = 0.0f;
+        if (n <= 1 || !float.IsFinite(paramValue) || paramValue <= sortedChildren[0].Threshold)
+        {
+            i0 = 0; w0 = 1.0f; return 1;
+        }
+        if (paramValue >= sortedChildren[n - 1].Threshold)
+        {
+            i0 = n - 1; w0 = 1.0f; return 1;
+        }
+        for (int i = 0; i < n - 1; ++i)
+        {
+            float t0 = sortedChildren[i].Threshold;
+            float t1 = sortedChildren[i + 1].Threshold;
+            if (paramValue <= t1)
+            {
+                float span = t1 - t0;
+                float alpha = span > 1e-6f ? Math.Clamp((paramValue - t0) / span, 0.0f, 1.0f) : 0.0f;
+                if (alpha <= 1e-6f) { i0 = i; w0 = 1.0f; return 1; }
+                if (alpha >= 1.0f - 1e-6f) { i0 = i + 1; w0 = 1.0f; return 1; }
+                i0 = i; w0 = 1.0f - alpha; i1 = i + 1; w1 = alpha; return 2;
+            }
+        }
+        i0 = n - 1; w0 = 1.0f; return 1;
+    }
+
     private void EnterState(int stateIdx, List<AnimSimFiredEvent> fired)
     {
         _currentState = stateIdx;
         _stateTime = 0.0f;
+        _sharedPhase = 0.0f;
         _completedLoops = 0;
         _playing = true;
-        EmitEventsInRange(stateIdx, 0.0f, 0.0f, includeMin: true, fired);
+        _effectiveDuration = ComputeEffectiveDuration(stateIdx);
+        EmitStateEventsInRange(stateIdx, 0.0f, 0.0f, includeMin: true, fired);
     }
 
     private void AdvanceClock(float dt, List<AnimSimFiredEvent> fired)
     {
         if (!_playing || dt <= 0.0f) return;
         CompiledStateDef state = _compiled.States[_currentState];
+        if (IsBlend1D(state))
+        {
+            AdvanceBlend1DClock(state, dt, fired);
+            return;
+        }
+
         float dur = _clipDurations[_currentState];
+        _effectiveDuration = dur;
         if (dur <= 0.0f || state.Speed <= 0.0f) return;
 
         float prevTime = _stateTime;
@@ -300,7 +387,7 @@ public sealed class AnimationControllerSimInstance
             if (nextTime < dur)
             {
                 _stateTime = nextTime;
-                EmitEventsInRange(_currentState, prevNorm, Math.Clamp(nextTime / dur, 0.0f, 1.0f), includeMin: false, fired);
+                EmitStateEventsInRange(_currentState, prevNorm, Math.Clamp(nextTime / dur, 0.0f, 1.0f), includeMin: false, fired);
             }
             else
             {
@@ -309,36 +396,105 @@ public sealed class AnimationControllerSimInstance
                 if (wrapped < 0.0) wrapped = 0.0;
                 if (wrapped >= dur) { wrapped = 0.0; wraps++; }
 
-                EmitEventsInRange(_currentState, prevNorm, 1.0f, includeMin: false, fired);
+                EmitStateEventsInRange(_currentState, prevNorm, 1.0f, includeMin: false, fired);
                 int fullCycles = Math.Min(wraps - 1, 1024);
                 for (int k = 0; k < fullCycles; ++k)
-                    EmitEventsInRange(_currentState, 0.0f, 1.0f, includeMin: true, fired);
+                    EmitStateEventsInRange(_currentState, 0.0f, 1.0f, includeMin: true, fired);
 
                 _completedLoops += wraps;
                 _stateTime = (float)wrapped;
-                EmitEventsInRange(_currentState, 0.0f, Math.Clamp(_stateTime / dur, 0.0f, 1.0f), includeMin: true, fired);
+                EmitStateEventsInRange(_currentState, 0.0f, Math.Clamp(_stateTime / dur, 0.0f, 1.0f), includeMin: true, fired);
             }
         }
         else if (nextTime >= dur)
         {
             _stateTime = dur;
             _playing = false;
-            EmitEventsInRange(_currentState, prevNorm, 1.0f, includeMin: false, fired);
+            EmitStateEventsInRange(_currentState, prevNorm, 1.0f, includeMin: false, fired);
         }
         else
         {
             _stateTime = nextTime;
-            EmitEventsInRange(_currentState, prevNorm, Math.Clamp(nextTime / dur, 0.0f, 1.0f), includeMin: false, fired);
+            EmitStateEventsInRange(_currentState, prevNorm, Math.Clamp(nextTime / dur, 0.0f, 1.0f), includeMin: false, fired);
         }
     }
 
-    private void EmitEventsInRange(int stateIdx, float min, float max, bool includeMin, List<AnimSimFiredEvent> fired)
+    private void AdvanceBlend1DClock(CompiledStateDef state, float dt, List<AnimSimFiredEvent> fired)
+    {
+        float effDur = ComputeEffectiveDuration(_currentState);
+        _effectiveDuration = effDur;
+        if (effDur <= 1e-6f || state.Speed <= 0.0f) return;
+
+        float prevPhase = _sharedPhase;
+        float nextPhase = prevPhase + (dt * state.Speed) / effDur;
+        if (state.Loop)
+        {
+            if (nextPhase < 1.0f)
+            {
+                _sharedPhase = nextPhase;
+                _stateTime = _sharedPhase * effDur;
+                EmitStateEventsInRange(_currentState, prevPhase, nextPhase, includeMin: false, fired);
+            }
+            else
+            {
+                int wraps = Math.Max(1, (int)Math.Floor((double)nextPhase));
+                double wrapped = nextPhase - wraps;
+                if (wrapped < 0.0) wrapped = 0.0;
+                if (wrapped >= 1.0) { wrapped = 0.0; wraps++; }
+
+                EmitStateEventsInRange(_currentState, prevPhase, 1.0f, includeMin: false, fired);
+                int fullCycles = Math.Min(wraps - 1, 1024);
+                for (int k = 0; k < fullCycles; ++k)
+                    EmitStateEventsInRange(_currentState, 0.0f, 1.0f, includeMin: true, fired);
+
+                _completedLoops += wraps;
+                _sharedPhase = (float)wrapped;
+                _stateTime = _sharedPhase * effDur;
+                EmitStateEventsInRange(_currentState, 0.0f, _sharedPhase, includeMin: true, fired);
+            }
+        }
+        else if (nextPhase >= 1.0f)
+        {
+            _sharedPhase = 1.0f;
+            _stateTime = effDur;
+            _playing = false;
+            EmitStateEventsInRange(_currentState, prevPhase, 1.0f, includeMin: false, fired);
+        }
+        else
+        {
+            _sharedPhase = nextPhase;
+            _stateTime = _sharedPhase * effDur;
+            EmitStateEventsInRange(_currentState, prevPhase, nextPhase, includeMin: false, fired);
+        }
+    }
+
+    private float ComputeEffectiveDuration(int stateIdx)
     {
         CompiledStateDef st = _compiled.States[stateIdx];
-        if (st.Events.Count == 0) return;
+        if (!IsBlend1D(st) || st.BlendChildren.Count == 0) return _clipDurations[stateIdx];
+        float pv = st.BlendParamIndex >= 0 && st.BlendParamIndex < _floats.Length ? _floats[st.BlendParamIndex] : 0.0f;
+        int active = EvaluateBlend1D(st.BlendChildren, pv, out int i0, out float w0, out int i1, out float w1);
+        float d0 = _childDurations[stateIdx][i0] / st.BlendChildren[i0].TimeScale;
+        if (active == 1) return d0 > 1e-6f ? d0 : 1.0f;
+        float d1 = _childDurations[stateIdx][i1] / st.BlendChildren[i1].TimeScale;
+        float eff = w0 * d0 + w1 * d1;
+        return eff > 1e-6f ? eff : 1.0f;
+    }
 
-        // Sort by NormalizedTime preserving definition order (same as AnimationGraphBuilder.AddState).
-        var ordered = st.Events
+    private void EmitStateEventsInRange(int stateIdx, float min, float max, bool includeMin, List<AnimSimFiredEvent> fired)
+    {
+        CompiledStateDef st = _compiled.States[stateIdx];
+        IReadOnlyList<CompiledEventDef> sourceEvents = st.Events;
+        if (IsBlend1D(st) && string.Equals(st.EventSourceMode, "dominantChildOnly", StringComparison.OrdinalIgnoreCase) && st.BlendChildren.Count > 0)
+        {
+            float pv = st.BlendParamIndex >= 0 && st.BlendParamIndex < _floats.Length ? _floats[st.BlendParamIndex] : 0.0f;
+            int active = EvaluateBlend1D(st.BlendChildren, pv, out int i0, out float w0, out int i1, out float w1);
+            int dom = (active == 1 || w0 >= w1) ? i0 : i1;
+            sourceEvents = st.BlendChildren[dom].Events;
+        }
+        if (sourceEvents.Count == 0) return;
+
+        var ordered = sourceEvents
             .Select(static (e, i) => (Event: e, Index: i))
             .OrderBy(static x => x.Event.NormalizedTime)
             .ThenBy(static x => x.Index);
@@ -348,6 +504,28 @@ public sealed class AnimationControllerSimInstance
             if (afterMin && ev.NormalizedTime <= max)
                 fired.Add(new AnimSimFiredEvent(st.Id, ev.EventId, ev.Payload, ev.NormalizedTime));
         }
+    }
+
+    private IReadOnlyList<AnimSimBlendWeight> ComputeBlendWeights()
+    {
+        CompiledStateDef st = _compiled.States[_currentState];
+        if (!IsBlend1D(st) || st.BlendChildren.Count == 0)
+        {
+            return new[] { new AnimSimBlendWeight(st.ClipId, st.ClipName, 0.0f, 1.0f, _stateTime) };
+        }
+        float pv = st.BlendParamIndex >= 0 && st.BlendParamIndex < _floats.Length ? _floats[st.BlendParamIndex] : 0.0f;
+        int active = EvaluateBlend1D(st.BlendChildren, pv, out int i0, out float w0, out int i1, out float w1);
+        var list = new List<AnimSimBlendWeight>(st.BlendChildren.Count);
+        for (int c = 0; c < st.BlendChildren.Count; ++c)
+        {
+            CompiledBlend1DChildDef ch = st.BlendChildren[c];
+            float w = (c == i0) ? w0 : ((active == 2 && c == i1) ? w1 : 0.0f);
+            float sampleT = st.SyncNormalizedPhase
+                ? Wrap01(_sharedPhase + ch.PhaseOffset) * _childDurations[_currentState][c]
+                : _stateTime * ch.TimeScale;
+            list.Add(new AnimSimBlendWeight(ch.ClipId, ch.ClipName, ch.Threshold, w, sampleT));
+        }
+        return list;
     }
 
     private (bool Met, string ActualSummary) EvaluateConditions(AnimTransitionDoc t)
@@ -411,11 +589,22 @@ public sealed class AnimationControllerSimInstance
         ulong tick, string fromStateId, string? transitionTakenId, float blendUsed,
         List<AnimSimEdgeEval> evals, List<AnimSimFiredEvent> fired)
     {
-        float dur = _clipDurations[_currentState];
-        float norm = dur > 0.0f ? Math.Clamp(_stateTime / dur, 0.0f, 1.0f) : 0.0f;
+        CompiledStateDef st = _compiled.States[_currentState];
+        float dur = IsBlend1D(st) ? _effectiveDuration : _clipDurations[_currentState];
+        float norm = IsBlend1D(st) ? _sharedPhase : (dur > 0.0f ? Math.Clamp(_stateTime / dur, 0.0f, 1.0f) : 0.0f);
         return new AnimSimTickSnapshot(
             tick, fromStateId, ActiveStateId, ActiveStateName, norm, _stateTime,
-            _completedLoops, dur, transitionTakenId, blendUsed, evals, fired);
+            _completedLoops, dur, transitionTakenId, blendUsed, evals, fired, ComputeBlendWeights());
+    }
+
+    private static bool IsBlend1D(CompiledStateDef s) =>
+        string.Equals(s.MotionKind, "blend1D", StringComparison.OrdinalIgnoreCase);
+
+    private static float Wrap01(float p)
+    {
+        if (!float.IsFinite(p)) return 0.0f;
+        float w = p % 1.0f;
+        return w < 0.0f ? w + 1.0f : w;
     }
 
     private static Dictionary<string, float> BuildLibraryDurationLookup(IReadOnlyList<AnimationLibraryDocument>? libraries)
@@ -492,5 +681,97 @@ public static class AnimationControllerSimulator
         }
 
         return new AnimSimResult { Ticks = snapshots, Diagnostics = diags };
+    }
+
+    // Deterministic A/B speed-curve comparison reporting state, weight, phase, and duplicate-event diffs by tick (Spec 0279 A4 R3).
+    public static AnimSimCompareReport Compare(
+        AnimationControllerDocument docA,
+        AnimationControllerDocument docB,
+        AnimationInputScript script,
+        IReadOnlyDictionary<string, float>? clipDurations = null,
+        IReadOnlyList<AnimationLibraryDocument>? libraries = null,
+        IReadOnlyList<AnimationClipMetadataDocument>? clipMetadata = null)
+    {
+        AnimSimResult resA = Simulate(docA, script, clipDurations, libraries, null, clipMetadata);
+        AnimSimResult resB = Simulate(docB, script, clipDurations, libraries, null, clipMetadata);
+        var diags = new List<AnimDiagnostic>();
+        diags.AddRange(resA.Diagnostics);
+        diags.AddRange(resB.Diagnostics);
+        if (diags.Count > 0) return new AnimSimCompareReport { Diagnostics = diags };
+
+        int n = Math.Min(resA.Ticks.Count, resB.Ticks.Count);
+        int stateDiffs = 0;
+        float maxWeightDelta = 0.0f;
+        float maxPhaseDelta = 0.0f;
+        var dupA = new List<ulong>();
+        var dupB = new List<ulong>();
+        var tickDiffs = new List<AnimSimTickDiff>();
+
+        for (int i = 0; i < n; ++i)
+        {
+            AnimSimTickSnapshot a = resA.Ticks[i];
+            AnimSimTickSnapshot b = resB.Ticks[i];
+            if (HasDuplicateEvent(a.FiredEvents)) dupA.Add(a.Tick);
+            if (HasDuplicateEvent(b.FiredEvents)) dupB.Add(b.Tick);
+
+            float phaseDelta = MathF.Abs(a.NormalizedTime - b.NormalizedTime);
+            float wDelta = ComputeWeightDelta(a.BlendWeights, b.BlendWeights);
+            if (phaseDelta > maxPhaseDelta) maxPhaseDelta = phaseDelta;
+            if (wDelta > maxWeightDelta) maxWeightDelta = wDelta;
+
+            bool stateChanged = !string.Equals(a.ActiveStateId, b.ActiveStateId, StringComparison.Ordinal);
+            if (stateChanged) stateDiffs++;
+
+            bool evChanged = a.FiredEvents.Count != b.FiredEvents.Count;
+            if (stateChanged || wDelta > 1e-4f || phaseDelta > 1e-4f || evChanged)
+            {
+                tickDiffs.Add(new AnimSimTickDiff(
+                    a.Tick, a.ActiveStateName, b.ActiveStateName, a.NormalizedTime, b.NormalizedTime,
+                    wDelta, a.FiredEvents.Count, b.FiredEvents.Count,
+                    FormatWeights(a.BlendWeights), FormatWeights(b.BlendWeights)));
+            }
+        }
+
+        return new AnimSimCompareReport
+        {
+            TotalTicks = n,
+            DifferingStateTicks = stateDiffs,
+            MaxWeightDelta = maxWeightDelta,
+            MaxPhaseDelta = maxPhaseDelta,
+            DuplicateEventTicksA = dupA,
+            DuplicateEventTicksB = dupB,
+            TickDiffs = tickDiffs,
+        };
+    }
+
+    private static bool HasDuplicateEvent(IReadOnlyList<AnimSimFiredEvent> events)
+    {
+        if (events.Count < 2) return false;
+        var seen = new HashSet<int>();
+        foreach (AnimSimFiredEvent e in events)
+            if (!seen.Add(e.EventId)) return true;
+        return false;
+    }
+
+    private static float ComputeWeightDelta(IReadOnlyList<AnimSimBlendWeight>? a, IReadOnlyList<AnimSimBlendWeight>? b)
+    {
+        var mapA = (a ?? Array.Empty<AnimSimBlendWeight>()).ToDictionary(static x => x.ClipName, static x => x.Weight, StringComparer.Ordinal);
+        var mapB = (b ?? Array.Empty<AnimSimBlendWeight>()).ToDictionary(static x => x.ClipName, static x => x.Weight, StringComparer.Ordinal);
+        float maxD = 0.0f;
+        foreach (string k in mapA.Keys.Union(mapB.Keys, StringComparer.Ordinal))
+        {
+            mapA.TryGetValue(k, out float wa);
+            mapB.TryGetValue(k, out float wb);
+            float d = MathF.Abs(wa - wb);
+            if (d > maxD) maxD = d;
+        }
+        return maxD;
+    }
+
+    private static string FormatWeights(IReadOnlyList<AnimSimBlendWeight>? weights)
+    {
+        if (weights is null || weights.Count == 0) return string.Empty;
+        return string.Join(", ", weights.Where(static w => w.Weight > 1e-4f)
+            .Select(static w => $"{w.ClipName}:{w.Weight.ToString("0.###", CultureInfo.InvariantCulture)}"));
     }
 }

@@ -24,6 +24,49 @@ public readonly record struct AnimationPlayCommand(
     bool Loop = true,
     bool RestartIfSameClip = false);
 
+// Multi-clip absolute-time pose sample and command (Spec 0279 A4 R1/R2, C ABI v1.14, 0 B managed allocation).
+public readonly record struct AnimationPoseSample(
+    uint ClipIndex,
+    float TimeSeconds,
+    float Weight,
+    bool Loop = true);
+
+public readonly record struct AnimationPoseCommand(
+    EntityGuid Entity,
+    int SampleCount,
+    bool ForceDynamicPath,
+    AnimationPoseSample Sample0,
+    AnimationPoseSample Sample1 = default,
+    AnimationPoseSample Sample2 = default,
+    AnimationPoseSample Sample3 = default)
+{
+    public const int MaxSamples = 4;
+
+    public static AnimationPoseCommand Release(EntityGuid entity) => new(entity, 0, false, default);
+
+    public static AnimationPoseCommand Single(EntityGuid entity, in AnimationPoseSample s0, bool forceDynamicPath = false) =>
+        new(entity, 1, forceDynamicPath, s0);
+
+    public static AnimationPoseCommand Blend2(EntityGuid entity, in AnimationPoseSample s0, in AnimationPoseSample s1, bool forceDynamicPath = false) =>
+        new(entity, 2, forceDynamicPath, s0, s1);
+
+    public AnimationPoseSample GetSample(int index) => index switch
+    {
+        0 => Sample0,
+        1 => Sample1,
+        2 => Sample2,
+        3 => Sample3,
+        _ => throw new ArgumentOutOfRangeException(nameof(index)),
+    };
+}
+
+// Optional batched multi-clip pose submission capability beside untouched IAnimationView (ADR 0316).
+public interface IAnimationPoseView
+{
+    bool SupportsPoseSubmission { get; }
+    void SubmitPoses(ReadOnlySpan<AnimationPoseCommand> commands);
+}
+
 // Managed animation playback interface exposed on IGameContext (Spec 0211 R4 / Spec 0251 R5).
 public interface IAnimationView
 {
@@ -43,11 +86,12 @@ internal interface IAnimationTickScopedView
     void EndFixedTick();
 }
 
-// Pure-managed deterministic animation simulator for ReplayRunner and GPU-free unit tests (Spec 0211 R4 / Spec 0271).
-public sealed class HeadlessAnimationView : IAnimationView, IAnimationTickScopedView
+// Pure-managed deterministic animation simulator for ReplayRunner and GPU-free unit tests (Spec 0211 R4 / Spec 0271 / Spec 0279).
+public sealed class HeadlessAnimationView : IAnimationView, IAnimationPoseView, IAnimationTickScopedView
 {
     private readonly Dictionary<EntityGuid, List<AnimationClipInfo>> _clips = new();
     private readonly Dictionary<EntityGuid, AnimatorEntry> _animators = new();
+    private readonly Dictionary<EntityGuid, AnimationPoseCommand> _lastPoseCommands = new();
     private HeadlessWorldView? _activeWorld;
     private bool _inFixedTick;
     private ulong _currentTick;
@@ -56,6 +100,7 @@ public sealed class HeadlessAnimationView : IAnimationView, IAnimationTickScoped
     private sealed class AnimatorEntry
     {
         public bool Playing;
+        public bool PoseDriven;
         public bool Looping;
         public uint ClipIndex;
         public float TimeSeconds;
@@ -74,6 +119,11 @@ public sealed class HeadlessAnimationView : IAnimationView, IAnimationTickScoped
     public int DuplicateStepCount { get; private set; }
     public AnimationStepDiagnostic? LastStepDiagnostic { get; private set; }
     public Action<AnimationStepDiagnostic>? OnStepDiagnostic { get; set; }
+    public bool SupportsPoseSubmission { get; set; } = true;
+    public int SubmittedPoseBatchCount { get; private set; }
+
+    public bool TryGetLastPoseCommand(EntityGuid entity, out AnimationPoseCommand command) =>
+        _lastPoseCommands.TryGetValue(entity, out command);
 
     internal void AttachWorld(HeadlessWorldView? world) => _activeWorld = world;
 
@@ -136,6 +186,8 @@ public sealed class HeadlessAnimationView : IAnimationView, IAnimationTickScoped
             entry = new AnimatorEntry();
             _animators[entity] = entry;
         }
+        if (entry.PoseDriven)
+            throw new InvalidOperationException($"Entity {entity} is pose-driven; release pose control or Stop() before calling Play().");
         if (entry.Playing && blendDurationSeconds > 0.0f)
         {
             entry.HasPrevClip = true;
@@ -176,6 +228,10 @@ public sealed class HeadlessAnimationView : IAnimationView, IAnimationTickScoped
             if (!_clips.TryGetValue(cmd.Entity, out List<AnimationClipInfo>? list) || cmd.ClipIndex >= (uint)list.Count)
             {
                 throw new KeyNotFoundException($"Animation clip {cmd.ClipIndex} not found for entity {cmd.Entity}.");
+            }
+            if (_animators.TryGetValue(cmd.Entity, out AnimatorEntry? existing) && existing.PoseDriven)
+            {
+                throw new InvalidOperationException($"Entity {cmd.Entity} is pose-driven; release pose control before PlayBatch().");
             }
         }
 
@@ -225,11 +281,70 @@ public sealed class HeadlessAnimationView : IAnimationView, IAnimationTickScoped
         }
     }
 
+    public void SubmitPoses(ReadOnlySpan<AnimationPoseCommand> commands)
+    {
+        if (!SupportsPoseSubmission)
+            throw new NotSupportedException("HeadlessAnimationView pose submission is disabled.");
+        if (commands.IsEmpty) return;
+
+        for (int i = 0; i < commands.Length; ++i)
+        {
+            ref readonly AnimationPoseCommand cmd = ref commands[i];
+            if ((uint)cmd.SampleCount > AnimationPoseCommand.MaxSamples)
+                throw new ArgumentOutOfRangeException(nameof(commands), $"commands[{i}] sampleCount exceeds {AnimationPoseCommand.MaxSamples}.");
+            if (cmd.SampleCount == 0) continue;
+            if (!_clips.TryGetValue(cmd.Entity, out List<AnimationClipInfo>? list))
+                throw new KeyNotFoundException($"No animation clips registered for entity {cmd.Entity}.");
+            float sum = 0.0f;
+            for (int s = 0; s < cmd.SampleCount; ++s)
+            {
+                AnimationPoseSample smp = cmd.GetSample(s);
+                if (smp.ClipIndex >= (uint)list.Count)
+                    throw new KeyNotFoundException($"Animation clip {smp.ClipIndex} not found for entity {cmd.Entity}.");
+                if (!float.IsFinite(smp.TimeSeconds) || smp.TimeSeconds < 0.0f || !float.IsFinite(smp.Weight) || smp.Weight < 0.0f)
+                    throw new ArgumentOutOfRangeException(nameof(commands), $"Invalid pose sample on commands[{i}].");
+                sum += smp.Weight;
+            }
+            if (sum <= 1e-8f)
+                throw new ArgumentOutOfRangeException(nameof(commands), $"commands[{i}] total pose weight must be > 0.");
+        }
+
+        SubmittedPoseBatchCount++;
+        for (int i = 0; i < commands.Length; ++i)
+        {
+            ref readonly AnimationPoseCommand cmd = ref commands[i];
+            _lastPoseCommands[cmd.Entity] = cmd;
+            if (!_animators.TryGetValue(cmd.Entity, out AnimatorEntry? entry))
+            {
+                entry = new AnimatorEntry();
+                _animators[cmd.Entity] = entry;
+            }
+            if (cmd.SampleCount == 0)
+            {
+                entry.PoseDriven = false;
+                entry.Playing = false;
+                ClearBlend(entry);
+                continue;
+            }
+            List<AnimationClipInfo> list = _clips[cmd.Entity];
+            AnimationPoseSample primary = cmd.Sample0;
+            entry.PoseDriven = true;
+            entry.Playing = true;
+            entry.Looping = primary.Loop;
+            entry.ClipIndex = primary.ClipIndex;
+            entry.DurationSeconds = list[(int)primary.ClipIndex].DurationSeconds;
+            entry.TimeSeconds = WrapTime(primary.TimeSeconds, entry.DurationSeconds, primary.Loop);
+            entry.Speed = 1.0f;
+            ClearBlend(entry);
+        }
+    }
+
     public void Stop(EntityGuid entity)
     {
         if (_animators.TryGetValue(entity, out AnimatorEntry? entry))
         {
             entry.Playing = false;
+            entry.PoseDriven = false;
             ClearBlend(entry);
         }
     }
@@ -259,7 +374,7 @@ public sealed class HeadlessAnimationView : IAnimationView, IAnimationTickScoped
         foreach (KeyValuePair<EntityGuid, AnimatorEntry> kv in _animators)
         {
             AnimatorEntry entry = kv.Value;
-            if (!entry.Playing) continue;
+            if (!entry.Playing || entry.PoseDriven) continue;
             if (_activeWorld is not null && _activeWorld.IsExplicitlyInactive(kv.Key)) continue;
 
             entry.TimeSeconds += deltaSeconds * entry.Speed;

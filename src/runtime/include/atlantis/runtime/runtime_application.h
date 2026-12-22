@@ -469,6 +469,7 @@ class RuntimeApplication {
   [[nodiscard]] bool playAnimation(const atlantis::asset_system::EntityGuid& entityGuid, std::string_view clipName,
                                    bool loop, float speed, float blendDurationSeconds);
   [[nodiscard]] bool playAnimationBatch(std::span<const PlayAnimationBatchItem> items);
+  [[nodiscard]] bool submitAnimationPoses(std::span<const AnimationPoseCommand> commands);
   [[nodiscard]] bool stopAnimation(const atlantis::asset_system::EntityGuid& entityGuid) noexcept;
   void stepAnimations(float deltaSeconds);
   [[nodiscard]] std::optional<RuntimeAnimationState> animationState(

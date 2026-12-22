@@ -839,7 +839,7 @@ public static class GameHost
             _bridge.TryDestroyEntity(entity, expectedGeneration);
     }
 
-    private sealed class LiveAnimationView : IAnimationView, IAnimationTickScopedView
+    private sealed class LiveAnimationView : IAnimationView, IAnimationPoseView, IAnimationTickScopedView
     {
         private readonly NativeRuntimeBridge _bridge;
         private bool _inFixedTick;
@@ -848,6 +848,7 @@ public static class GameHost
         private int _duplicateStepCount;
 
         public LiveAnimationView(NativeRuntimeBridge bridge) => _bridge = bridge;
+        public bool SupportsPoseSubmission => _bridge.SupportsAnimationPoseSubmission;
         void IAnimationTickScopedView.BeginFixedTick(ulong tick) { _inFixedTick = true; _currentTick = tick; _steppedInCurrentTick = false; }
         void IAnimationTickScopedView.EndFixedTick() => _inFixedTick = false;
         public uint GetClipCount(EntityGuid entity) => _bridge.GetAnimationClipCount(entity);
@@ -856,6 +857,8 @@ public static class GameHost
             _bridge.PlayAnimation(entity, clipName, loop, speed, blendDurationSeconds);
         public void PlayBatch(ReadOnlySpan<AnimationPlayCommand> commands) =>
             _bridge.PlayAnimationBatch(commands);
+        public void SubmitPoses(ReadOnlySpan<AnimationPoseCommand> commands) =>
+            _bridge.SubmitAnimationPoses(commands);
         public void Stop(EntityGuid entity) => _bridge.StopAnimation(entity);
         public void Step(float deltaSeconds)
         {

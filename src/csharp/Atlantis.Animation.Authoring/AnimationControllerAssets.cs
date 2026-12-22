@@ -114,6 +114,16 @@ public sealed class CompiledEventDef
     public int Payload { get; set; }
 }
 
+public sealed class CompiledBlend1DChildDef
+{
+    public string ClipId { get; set; } = string.Empty;
+    public string ClipName { get; set; } = string.Empty;
+    public float Threshold { get; set; }
+    public float TimeScale { get; set; } = 1.0f;
+    public float PhaseOffset { get; set; }
+    public List<CompiledEventDef> Events { get; set; } = new();
+}
+
 public sealed class CompiledStateDef
 {
     public string Id { get; set; } = string.Empty;
@@ -122,6 +132,11 @@ public sealed class CompiledStateDef
     public string ClipName { get; set; } = string.Empty;
     public bool Loop { get; set; } = true;
     public float Speed { get; set; } = 1.0f;
+    public string MotionKind { get; set; } = "singleClip";
+    public int BlendParamIndex { get; set; } = -1;
+    public bool SyncNormalizedPhase { get; set; } = true;
+    public string EventSourceMode { get; set; } = "sharedPhaseTrack";
+    public List<CompiledBlend1DChildDef> BlendChildren { get; set; } = new();
     public List<CompiledEventDef> Events { get; set; } = new();
 }
 

@@ -130,7 +130,7 @@ if(ATLANTIS_CSHARP_ENABLED)
                 "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Engine"
                 "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Gameplay"
     DEPENDS atlantis_csharp_animation_authoring atlantis_csharp_animation_cli atlantis_csharp_engine)
-  foreach(suite IN ITEMS anim-a0-clock-events anim-a0-authoring anim-a1-library anim-a2-clip-events anim-a3-controller-pipeline)
+  foreach(suite IN ITEMS anim-a0-clock-events anim-a0-authoring anim-a1-library anim-a2-clip-events anim-a3-controller-pipeline anim-a4-continuous-locomotion)
     add_test(NAME "csharp: ${suite}"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_animation_tests_DLL}" ${suite}
               --cli-dll "${ATLANTIS_CSHARP_ANIMATION_CLI_DLL}")

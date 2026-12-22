@@ -93,7 +93,36 @@ public static class AnimationGraphLoader
                         evList.Add(new AnimationTimelineEventDef(nt, eid, payload));
                     }
                 }
-                stateIds.Add(gb.AddState(name, clipName, loop, speed, evList.ToArray(), isDefault: idx == defaultStateIdx));
+
+                string motionKind = s.TryGetProperty("motionKind", out JsonElement mk) ? (mk.GetString() ?? "singleClip") : "singleClip";
+                if (string.Equals(motionKind, "blend1D", StringComparison.OrdinalIgnoreCase))
+                {
+                    int paramIdx = s.GetProperty("blendParamIndex").GetInt32();
+                    bool syncPhase = !s.TryGetProperty("syncNormalizedPhase", out JsonElement spEl) || spEl.GetBoolean();
+                    string evSrcStr = s.TryGetProperty("eventSourceMode", out JsonElement esEl) ? (esEl.GetString() ?? "sharedPhaseTrack") : "sharedPhaseTrack";
+                    AnimationEventSourceMode evSrc = string.Equals(evSrcStr, "dominantChildOnly", StringComparison.OrdinalIgnoreCase)
+                        ? AnimationEventSourceMode.DominantChildOnly : AnimationEventSourceMode.SharedPhaseTrack;
+                    var children = new List<AnimationBlend1DChild>();
+                    foreach (JsonElement ch in s.GetProperty("blendChildren").EnumerateArray())
+                    {
+                        string chClip = ch.GetProperty("clipName").GetString() ?? string.Empty;
+                        float thr = ch.GetProperty("threshold").GetSingle();
+                        float ts = ch.TryGetProperty("timeScale", out JsonElement tsEl) ? tsEl.GetSingle() : 1.0f;
+                        float po = ch.TryGetProperty("phaseOffset", out JsonElement poEl) ? poEl.GetSingle() : 0.0f;
+                        var chEvs = new List<AnimationTimelineEventDef>();
+                        if (ch.TryGetProperty("events", out JsonElement ceEl) && ceEl.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (JsonElement ev in ceEl.EnumerateArray())
+                                chEvs.Add(new AnimationTimelineEventDef(ev.GetProperty("normalizedTime").GetSingle(), ev.GetProperty("eventId").GetInt32(), ev.TryGetProperty("payload", out JsonElement pl) ? pl.GetInt32() : 0));
+                        }
+                        children.Add(new AnimationBlend1DChild(chClip, thr, ts, po, chEvs.Count > 0 ? chEvs : null));
+                    }
+                    stateIds.Add(gb.AddBlend1DState(name, paramIds[paramIdx], children, loop, speed, syncPhase, evSrc, evList.ToArray(), isDefault: idx == defaultStateIdx));
+                }
+                else
+                {
+                    stateIds.Add(gb.AddState(name, clipName, loop, speed, evList.ToArray(), isDefault: idx == defaultStateIdx));
+                }
                 ++idx;
             }
         }

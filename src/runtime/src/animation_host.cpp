@@ -440,6 +440,7 @@ bool AnimationHost::ensureMeshSkinBuffer(MeshAnimationResource& res, atlantis::r
 bool AnimationHost::shouldUseStaticCrowdCache(const MeshAnimationResource& res, const EntityAnimator& anim,
                                               const MeshAnimatorCounts& counts) noexcept {
   if (!res.crowdCache.baked || anim.hasPrevClip || anim.hasFrozenFromPose ||
+      anim.forceDynamicPath || (anim.poseDriven && anim.poseSampleCount > 1U) ||
       anim.clipIndex >= res.crowdCache.clips.size()) {
     return false;
   }
@@ -558,6 +559,10 @@ bool AnimationHost::playAnimationAtClipIndex(atlantis::world::BakedScene& scene,
   }
 
   EntityAnimator& anim = animators_[entity];
+  if (anim.poseDriven) {
+    ATLANTIS_LOG_WARN("AnimationHost: refusing direct playAnimation on pose-driven entity (release pose mode first)");
+    return false;
+  }
   if (anim.playing && anim.meshAsset == meshAsset && blendDurationSeconds > 0.0f) {
     captureBlendSource(res, anim, blendDurationSeconds);
   } else {
@@ -648,6 +653,10 @@ bool AnimationHost::playAnimationBatch(
     AssetId meshAsset = 0;
     MeshAnimationResource* res = mutableResourceForEntity(scene, item.entity, resolved, &entity, &meshAsset);
     if (res == nullptr || item.clipIndex >= res->clips.clips.size()) return false;
+    if (const auto existing = animators_.find(entity); existing != animators_.end() && existing->second.poseDriven) {
+      ATLANTIS_LOG_WARN("AnimationHost: refusing direct playAnimationBatch on pose-driven entity");
+      return false;
+    }
     if (res->skin.has_value() && !ensureMeshSkinBuffer(*res, device)) return false;
   }
 
@@ -696,6 +705,92 @@ bool AnimationHost::playAnimationBatch(
   return true;
 }
 
+bool AnimationHost::submitAnimationPoses(
+    atlantis::world::BakedScene& scene, atlantis::rhi::Device& device,
+    std::span<const AnimationPoseCommand> commands,
+    std::span<const std::optional<atlantis::world::ecs::EntityId>> resolvedEntities) {
+  if (commands.empty()) return true;
+
+  // Pass 1: atomic validation of every command before mutating animator state (Spec 0279 R1 / ADR 0316).
+  for (std::size_t i = 0; i < commands.size(); ++i) {
+    const AnimationPoseCommand& cmd = commands[i];
+    if (cmd.sampleCount > kMaxAnimationPoseSamples) return false;
+    const auto resolved = (i < resolvedEntities.size()) ? resolvedEntities[i] : std::nullopt;
+    if (cmd.sampleCount == 0U) {
+      const auto entityOpt = resolved.has_value() ? resolved : scene.entities.find(cmd.entity);
+      if (!entityOpt.has_value()) return false;
+      continue;
+    }
+    atlantis::world::ecs::EntityId entity{};
+    AssetId meshAsset = 0;
+    MeshAnimationResource* res = mutableResourceForEntity(scene, cmd.entity, resolved, &entity, &meshAsset);
+    if (res == nullptr || res->clips.clips.empty()) return false;
+    float weightSum = 0.0f;
+    for (std::uint32_t s = 0; s < cmd.sampleCount; ++s) {
+      const AnimationPoseSample& smp = cmd.samples[s];
+      if (smp.clipIndex >= res->clips.clips.size() || !std::isfinite(smp.timeSeconds) || smp.timeSeconds < 0.0f ||
+          !std::isfinite(smp.weight) || smp.weight < 0.0f) {
+        return false;
+      }
+      weightSum += smp.weight;
+    }
+    if (weightSum <= 1e-8f) return false;
+    if (res->skin.has_value() && !ensureMeshSkinBuffer(*res, device)) return false;
+    if (const auto rigIt = characterRigs_.find(entity); rigIt != characterRigs_.end()) {
+      if (!ensureRigSkinBuffers(rigIt->second, device)) return false;
+    }
+  }
+
+  // Pass 2: apply pose commands in place (zero per-tick heap allocations).
+  for (std::size_t i = 0; i < commands.size(); ++i) {
+    const AnimationPoseCommand& cmd = commands[i];
+    const auto resolved = (i < resolvedEntities.size()) ? resolvedEntities[i] : std::nullopt;
+    if (cmd.sampleCount == 0U) {
+      const auto entityOpt = resolved.has_value() ? resolved : scene.entities.find(cmd.entity);
+      if (const auto it = animators_.find(*entityOpt); it != animators_.end()) {
+        it->second.poseDriven = false;
+        it->second.forceDynamicPath = false;
+        it->second.poseSampleCount = 0;
+        it->second.playing = false;
+        if (it->second.hasSkinBuffer) paletteDirty_ = true;
+      }
+      continue;
+    }
+    atlantis::world::ecs::EntityId entity{};
+    AssetId meshAsset = 0;
+    MeshAnimationResource* res = mutableResourceForEntity(scene, cmd.entity, resolved, &entity, &meshAsset);
+    EntityAnimator& anim = animators_[entity];
+    anim.entity = entity;
+    anim.meshAsset = meshAsset;
+    anim.poseDriven = true;
+    anim.forceDynamicPath = cmd.forceDynamicPath;
+    anim.poseSampleCount = cmd.sampleCount;
+    for (std::uint32_t s = 0; s < cmd.sampleCount; ++s) {
+      const AnimationClip& clip = res->clips.clips[cmd.samples[s].clipIndex];
+      anim.poseSamples[s] = cmd.samples[s];
+      anim.poseSamples[s].timeSeconds =
+          wrapAnimationTime(cmd.samples[s].timeSeconds, clip.durationSeconds, cmd.samples[s].looping);
+    }
+    anim.clipIndex = anim.poseSamples[0].clipIndex;
+    anim.timeSeconds = anim.poseSamples[0].timeSeconds;
+    anim.looping = anim.poseSamples[0].looping;
+    anim.speed = 1.0f;
+    anim.playing = true;
+    anim.hasPrevClip = false;
+    anim.hasFrozenFromPose = false;
+    anim.hasFrozenFromNode = false;
+    anim.blendElapsed = 0.0f;
+    anim.blendDuration = 0.0f;
+    anim.hasSkinBuffer = res->skin.has_value() && res->skinBuffer != nullptr;
+    if (anim.hasSkinBuffer) {
+      paletteDirty_ = true;
+    } else {
+      evaluateRigidAnimator(scene, *res, anim);
+    }
+  }
+  return true;
+}
+
 bool AnimationHost::stopAnimation(const atlantis::world::BakedScene& scene, const EntityGuid& entityGuid,
                                   std::optional<atlantis::world::ecs::EntityId> resolvedEntity) noexcept {
   const auto entityOpt = resolvedEntity.has_value() ? resolvedEntity : scene.entities.find(entityGuid);
@@ -703,6 +798,9 @@ bool AnimationHost::stopAnimation(const atlantis::world::BakedScene& scene, cons
   const auto it = animators_.find(*entityOpt);
   if (it == animators_.end()) return false;
   it->second.playing = false;
+  it->second.poseDriven = false;
+  it->second.forceDynamicPath = false;
+  it->second.poseSampleCount = 0;
   it->second.hasPrevClip = false;
   it->second.hasFrozenFromPose = false;
   it->second.hasFrozenFromNode = false;
@@ -717,7 +815,7 @@ void AnimationHost::stepAnimations(atlantis::world::BakedScene& scene, float del
   if (animators_.empty() || !std::isfinite(deltaSeconds) || deltaSeconds < 0.0f) return;
   bool anySkinnedStepped = false;
   for (auto& [key, anim] : animators_) {
-    if (!anim.playing || !scene.world.isValid(anim.entity)) continue;
+    if (!anim.playing || anim.poseDriven || !scene.world.isValid(anim.entity)) continue;
     if (isActive != nullptr && !isActive(anim.entity, userData)) continue;
     const auto resIt = meshResources_.find(anim.meshAsset);
     if (resIt == meshResources_.end() || anim.clipIndex >= resIt->second.clips.clips.size()) continue;
@@ -995,6 +1093,33 @@ void AnimationHost::captureBlendSource(const MeshAnimationResource& res, EntityA
 
 void AnimationHost::sampleCurrentSkinnedPose(const MeshAnimationResource& res, const EntityAnimator& anim,
                                              std::vector<JointPoseTrs>& outPose) {
+  if (anim.poseDriven && anim.poseSampleCount > 0U) {
+    if (anim.poseSampleCount == 1U) {
+      const AnimationPoseSample& s = anim.poseSamples[0];
+      initializeBindPose(*res.skin, outPose);
+      if (s.clipIndex < res.clips.clips.size()) {
+        sampleSkinClip(res.clips.clips[s.clipIndex], s.timeSeconds, s.looping, outPose);
+      }
+      return;
+    }
+    std::array<std::span<const JointPoseTrs>, kMaxAnimationPoseSamples> spans{};
+    std::array<float, kMaxAnimationPoseSamples> weights{};
+    std::uint32_t valid = 0;
+    for (std::uint32_t i = 0; i < anim.poseSampleCount && i < kMaxAnimationPoseSamples; ++i) {
+      const AnimationPoseSample& s = anim.poseSamples[i];
+      if (s.weight <= 0.0f || s.clipIndex >= res.clips.clips.size()) continue;
+      initializeBindPose(*res.skin, scratchMultiPoses_[valid]);
+      sampleSkinClip(res.clips.clips[s.clipIndex], s.timeSeconds, s.looping, scratchMultiPoses_[valid]);
+      spans[valid] = scratchMultiPoses_[valid];
+      weights[valid] = s.weight;
+      ++valid;
+    }
+    if (valid > 0U) {
+      blendSkinPosesMulti(std::span<const std::span<const JointPoseTrs>>(spans.data(), valid),
+                          std::span<const float>(weights.data(), valid), outPose);
+      return;
+    }
+  }
   const AnimationClip& clip = res.clips.clips[anim.clipIndex];
   initializeBindPose(*res.skin, scratchPose_);
   sampleSkinClip(clip, anim.timeSeconds, anim.looping, scratchPose_);

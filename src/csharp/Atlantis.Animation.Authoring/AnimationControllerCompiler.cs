@@ -136,6 +136,100 @@ public static class AnimationControllerCompiler
             stateIndexById[s.Id] = i;
             if (string.Equals(s.Id, controller.DefaultStateId, StringComparison.Ordinal)) defaultStateIndex = i;
 
+            if (s.MotionKind == AnimMotionKind.Blend1D)
+            {
+                var compiledChildren = new List<CompiledBlend1DChildDef>(s.BlendChildren.Count);
+                foreach (AnimBlend1DChildDoc ch in s.BlendChildren.OrderBy(static c => c.Threshold))
+                {
+                    string chClipId = ch.ClipId;
+                    string chClipName = ch.ClipRef;
+                    if (overrideMap is not null)
+                    {
+                        AnimClipOverrideEntry? chOv = overrideMap.Entries.Find(e =>
+                            (!string.IsNullOrEmpty(e.SourceClipId) && !string.IsNullOrEmpty(ch.ClipId) && string.Equals(e.SourceClipId, ch.ClipId, StringComparison.Ordinal)));
+                        if (chOv is not null)
+                        {
+                            if (!string.IsNullOrEmpty(chOv.TargetClipId)) chClipId = chOv.TargetClipId;
+                            if (!string.IsNullOrEmpty(chOv.TargetClipRef)) chClipName = chOv.TargetClipRef;
+                        }
+                    }
+
+                    if (clipById is not null && clipsByName is not null)
+                    {
+                        AnimationLibraryClipDoc? resolved = null;
+                        if (!string.IsNullOrWhiteSpace(chClipId))
+                        {
+                            if (!clipById.TryGetValue(chClipId, out resolved))
+                                errors.Add(new AnimDiagnostic(AnimErrorCode.ObjectNotFound, ch.Id, "clipId", Actual: chClipId, Message: $"Blend1D child '{ch.Id}' in '{s.Name}' references missing ClipId '{chClipId}'."));
+                        }
+                        else if (!string.IsNullOrWhiteSpace(chClipName))
+                        {
+                            if (!clipsByName.TryGetValue(chClipName, out var matches) || matches.Count == 0)
+                                errors.Add(new AnimDiagnostic(AnimErrorCode.ObjectNotFound, ch.Id, "clipRef", Actual: chClipName, Message: $"Blend1D child '{ch.Id}' in '{s.Name}' references missing clipRef '{chClipName}'."));
+                            else if (matches.Count > 1)
+                                errors.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, ch.Id, "clipRef", Actual: chClipName, Message: $"Blend1D child '{ch.Id}' clipRef '{chClipName}' is ambiguous."));
+                            else
+                                resolved = matches[0];
+                        }
+                        if (resolved is not null)
+                        {
+                            if (!string.IsNullOrEmpty(controller.SkeletonSignature) && !string.IsNullOrEmpty(resolved.SkeletonSignature) &&
+                                !string.Equals(controller.SkeletonSignature, resolved.SkeletonSignature, StringComparison.Ordinal))
+                            {
+                                errors.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, ch.Id, "skeletonSignature",
+                                    Expected: controller.SkeletonSignature, Actual: resolved.SkeletonSignature,
+                                    Message: $"Blend1D child '{ch.Id}' clip '{resolved.Name}' has incompatible skeleton '{resolved.SkeletonSignature}'."));
+                            }
+                            chClipId = resolved.ClipId;
+                            chClipName = resolved.Name;
+                        }
+                    }
+                    if (string.IsNullOrWhiteSpace(chClipName)) chClipName = chClipId;
+                    if (!string.IsNullOrWhiteSpace(chClipId)) requiredClipIds.Add(chClipId);
+
+                    var chEvents = new List<CompiledEventDef>();
+                    if (!string.IsNullOrEmpty(chClipId) && metaByClipId.TryGetValue(chClipId, out AnimationClipMetadataDocument? chMeta) &&
+                        chMeta.SourceDurationSeconds > 1e-6f)
+                    {
+                        foreach (AnimClipEventDoc cev in chMeta.Events)
+                        {
+                            if (cev.TimeSeconds < 0.0f || cev.TimeSeconds > chMeta.SourceDurationSeconds + 1e-5f) continue;
+                            chEvents.Add(new CompiledEventDef
+                            {
+                                NormalizedTime = AnimationClipMetadataDocument.SecondsToNormalized(cev.TimeSeconds, 0.0f, chMeta.SourceDurationSeconds),
+                                EventId = cev.EventId, Payload = cev.Payload,
+                            });
+                        }
+                    }
+                    compiledChildren.Add(new CompiledBlend1DChildDef
+                    {
+                        ClipId = chClipId, ClipName = chClipName, Threshold = ch.Threshold,
+                        TimeScale = ch.TimeScale, PhaseOffset = ch.PhaseOffset, Events = chEvents,
+                    });
+                }
+
+                var sharedEvents = s.Events.Select(static ev => new CompiledEventDef
+                {
+                    NormalizedTime = ev.NormalizedTime, EventId = ev.EventId, Payload = ev.Payload,
+                }).ToList();
+
+                int bParamIdx = paramIndexById.TryGetValue(s.BlendParameterId, out int pi) ? pi : -1;
+                compiledStates.Add(new CompiledStateDef
+                {
+                    Id = s.Id, Name = s.Name,
+                    ClipId = compiledChildren.Count > 0 ? compiledChildren[0].ClipId : string.Empty,
+                    ClipName = compiledChildren.Count > 0 ? compiledChildren[0].ClipName : string.Empty,
+                    Loop = s.Loop, Speed = s.Speed,
+                    MotionKind = "blend1D",
+                    BlendParamIndex = bParamIdx,
+                    SyncNormalizedPhase = s.SyncNormalizedPhase,
+                    EventSourceMode = s.EventSourceMode == AnimEventSourceMode.DominantChildOnly ? "dominantChildOnly" : "sharedPhaseTrack",
+                    BlendChildren = compiledChildren,
+                    Events = sharedEvents,
+                });
+                continue;
+            }
+
             string effectiveClipId = s.ClipId;
             string effectiveClipName = s.ClipRef;
             if (overrideMap is not null)
@@ -514,6 +608,75 @@ public static class AnimationControllerCompiler
                 new AnimNodeLayout { StateId = "st_idle", X = 120f, Y = 160f },
                 new AnimNodeLayout { StateId = "st_walk", X = 360f, Y = 160f },
                 new AnimNodeLayout { StateId = "st_run", X = 600f, Y = 160f },
+            },
+        };
+    }
+
+    // Generates an editable continuous Idle <-> Move (1D BlendTree Walk@1.5 / Run@4.5) template with hysteresis & shared footsteps (Spec 0279 A4 R3).
+    public static AnimationControllerDocument CreateContinuousLocomotionTemplate(
+        string documentId,
+        string skeletonSignature,
+        AnimationLibraryClipDoc idleClip,
+        AnimationLibraryClipDoc walkClip,
+        AnimationLibraryClipDoc runClip)
+    {
+        return new AnimationControllerDocument
+        {
+            DocumentId = documentId,
+            SkeletonSignature = skeletonSignature,
+            DefaultStateId = "st_idle",
+            Parameters =
+            {
+                new AnimParameterDoc { Id = "p_speed", Name = "Speed", Kind = AnimParamKind.Float, Unit = "m/s", DefaultFloat = 0.0f },
+                new AnimParameterDoc { Id = "p_grounded", Name = "Grounded", Kind = AnimParamKind.Bool, DefaultBool = true },
+            },
+            States =
+            {
+                new AnimStateDoc { Id = "st_idle", Name = "Idle", ClipId = idleClip.ClipId, ClipRef = idleClip.Name, Loop = true, Speed = 1.0f },
+                new AnimStateDoc
+                {
+                    Id = "st_move", Name = "Move", Loop = true, Speed = 1.0f,
+                    MotionKind = AnimMotionKind.Blend1D,
+                    BlendParameterId = "p_speed",
+                    SyncNormalizedPhase = true,
+                    EventSourceMode = AnimEventSourceMode.SharedPhaseTrack,
+                    BlendChildren =
+                    {
+                        new AnimBlend1DChildDoc { Id = "bc_walk", ClipId = walkClip.ClipId, ClipRef = walkClip.Name, Threshold = 1.5f, TimeScale = 1.0f },
+                        new AnimBlend1DChildDoc { Id = "bc_run", ClipId = runClip.ClipId, ClipRef = runClip.Name, Threshold = 4.5f, TimeScale = 1.0f },
+                    },
+                    Events =
+                    {
+                        new AnimStateEventDoc { Id = "ev_foot_l", NormalizedTime = 0.25f, EventId = 1, Payload = 0, TrackName = "footsteps" },
+                        new AnimStateEventDoc { Id = "ev_foot_r", NormalizedTime = 0.75f, EventId = 2, Payload = 1, TrackName = "footsteps" },
+                    },
+                },
+            },
+            Transitions =
+            {
+                new AnimTransitionDoc
+                {
+                    Id = "tr_idle_move", FromStateId = "st_idle", ToStateId = "st_move", BlendDurationSeconds = 0.12f, Priority = 10,
+                    Conditions =
+                    {
+                        new AnimConditionDoc { ParamId = "p_grounded", Op = AnimConditionOp.IsTrue },
+                        new AnimConditionDoc { ParamId = "p_speed", Op = AnimConditionOp.Greater, ThresholdFloat = 0.10f },
+                    },
+                },
+                new AnimTransitionDoc
+                {
+                    Id = "tr_move_idle", FromStateId = "st_move", ToStateId = "st_idle", BlendDurationSeconds = 0.15f, Priority = 10,
+                    Conditions =
+                    {
+                        new AnimConditionDoc { ParamId = "p_grounded", Op = AnimConditionOp.IsTrue },
+                        new AnimConditionDoc { ParamId = "p_speed", Op = AnimConditionOp.Less, ThresholdFloat = 0.05f },
+                    },
+                },
+            },
+            Layout =
+            {
+                new AnimNodeLayout { StateId = "st_idle", X = 140f, Y = 160f },
+                new AnimNodeLayout { StateId = "st_move", X = 420f, Y = 160f },
             },
         };
     }

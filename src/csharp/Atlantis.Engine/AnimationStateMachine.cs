@@ -48,13 +48,93 @@ public readonly record struct AnimationCondition(
 
 public readonly record struct AnimationTimelineEventDef(float NormalizedTime, int EventId, int Payload = 0);
 
+public enum AnimationMotionKind : byte
+{
+    SingleClip = 0,
+    Blend1D = 1,
+}
+
+public enum AnimationEventSourceMode : byte
+{
+    SharedPhaseTrack = 0,
+    DominantChildOnly = 1,
+}
+
+public sealed record AnimationBlend1DChild(
+    string ClipName,
+    float Threshold,
+    float TimeScale = 1.0f,
+    float PhaseOffset = 0.0f,
+    IReadOnlyList<AnimationTimelineEventDef>? Events = null);
+
+public sealed record AnimationBlend1DDef(
+    AnimationParamId Parameter,
+    IReadOnlyList<AnimationBlend1DChild> Children,
+    bool SyncNormalizedPhase = true,
+    AnimationEventSourceMode EventSource = AnimationEventSourceMode.SharedPhaseTrack);
+
+public static class AnimationBlend1DMath
+{
+    public static int Evaluate(
+        IReadOnlyList<AnimationBlend1DChild> sortedChildren,
+        float paramValue,
+        out int index0, out float weight0,
+        out int index1, out float weight1)
+    {
+        int n = sortedChildren.Count;
+        index1 = 0;
+        weight1 = 0.0f;
+        if (n <= 1 || !float.IsFinite(paramValue) || paramValue <= sortedChildren[0].Threshold)
+        {
+            index0 = 0;
+            weight0 = 1.0f;
+            return 1;
+        }
+        if (paramValue >= sortedChildren[n - 1].Threshold)
+        {
+            index0 = n - 1;
+            weight0 = 1.0f;
+            return 1;
+        }
+        for (int i = 0; i < n - 1; ++i)
+        {
+            float t0 = sortedChildren[i].Threshold;
+            float t1 = sortedChildren[i + 1].Threshold;
+            if (paramValue <= t1)
+            {
+                float span = t1 - t0;
+                float alpha = span > 1e-6f ? Math.Clamp((paramValue - t0) / span, 0.0f, 1.0f) : 0.0f;
+                if (alpha <= 1e-6f) { index0 = i; weight0 = 1.0f; return 1; }
+                if (alpha >= 1.0f - 1e-6f) { index0 = i + 1; weight0 = 1.0f; return 1; }
+                index0 = i;
+                weight0 = 1.0f - alpha;
+                index1 = i + 1;
+                weight1 = alpha;
+                return 2;
+            }
+        }
+        index0 = n - 1;
+        weight0 = 1.0f;
+        return 1;
+    }
+
+    public static float Wrap01(float phase)
+    {
+        if (!float.IsFinite(phase)) return 0.0f;
+        float w = phase % 1.0f;
+        return w < 0.0f ? w + 1.0f : w;
+    }
+}
+
 public sealed record AnimationStateDef(
     int Index,
     string Name,
     string ClipName,
     bool Loop,
     float Speed,
-    IReadOnlyList<AnimationTimelineEventDef> Events);
+    IReadOnlyList<AnimationTimelineEventDef> Events,
+    AnimationMotionKind MotionKind = AnimationMotionKind.SingleClip,
+    AnimationBlend1DDef? Blend1D = null);
 
 public sealed record AnimationTransitionDef(
     int FromStateIndex,
@@ -123,9 +203,14 @@ public sealed class AnimationGraph
         StateTransitionOrders = stateTransitionOrders;
         ParamsByName = paramsByName;
         StatesByName = statesByName;
+        bool hasBlend1D = false;
+        for (int i = 0; i < states.Length; ++i)
+            if (states[i].MotionKind == AnimationMotionKind.Blend1D) { hasBlend1D = true; break; }
+        HasBlend1D = hasBlend1D;
     }
 
     public int DefaultStateIndex { get; }
+    public bool HasBlend1D { get; }
     public int ParameterCount => ParamKinds.Length;
     public IReadOnlyList<string> ParameterNames => ParamNames;
     public IReadOnlyList<AnimationStateDef> States => StateArray;
@@ -141,7 +226,7 @@ public sealed class AnimationGraphBuilder
 {
     private readonly List<(string Name, AnimationParamKind Kind, int DefaultInt, float DefaultFloat)> _params = new();
     private readonly Dictionary<string, AnimationParamId> _paramsByName = new(StringComparer.Ordinal);
-    private readonly List<(string Name, string ClipName, bool Loop, float Speed, AnimationTimelineEventDef[] Events)> _states = new();
+    private readonly List<(string Name, string ClipName, bool Loop, float Speed, AnimationTimelineEventDef[] Events, AnimationMotionKind MotionKind, AnimationBlend1DDef? Blend1D)> _states = new();
     private readonly Dictionary<string, AnimationStateId> _statesByName = new(StringComparer.Ordinal);
     private readonly List<(AnimationTransitionDef Def, int Order)> _transitions = new();
     private int _defaultState = -1;
@@ -192,11 +277,88 @@ public sealed class AnimationGraphBuilder
         for (int i = 0; i < ordered.Length; ++i) evArr[i] = ordered[i].Def;
 
         int idx = _states.Count;
-        _states.Add((name, clipName, loop, speed, evArr));
+        _states.Add((name, clipName, loop, speed, evArr, AnimationMotionKind.SingleClip, null));
         var id = new AnimationStateId(idx);
         _statesByName[name] = id;
         if (isDefault || _defaultState < 0) _defaultState = idx;
         return id;
+    }
+
+    // Spec 0279 A4 R2: 1D BlendTree state driven by a Float parameter with optional shared normalized gait phase.
+    public AnimationStateId AddBlend1DState(
+        string name,
+        AnimationParamId parameter,
+        IReadOnlyList<AnimationBlend1DChild> children,
+        bool loop = true,
+        float speed = 1.0f,
+        bool syncNormalizedPhase = true,
+        AnimationEventSourceMode eventSource = AnimationEventSourceMode.SharedPhaseTrack,
+        ReadOnlySpan<AnimationTimelineEventDef> sharedEvents = default,
+        bool isDefault = false)
+    {
+        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("State name is required.", nameof(name));
+        if (_statesByName.ContainsKey(name)) throw new InvalidOperationException($"Duplicate animation state '{name}'.");
+        if (parameter.Kind != AnimationParamKind.Float || (uint)parameter.Index >= (uint)_params.Count || _params[parameter.Index].Kind != AnimationParamKind.Float)
+            throw new ArgumentException("Blend1D state requires an existing Float parameter.", nameof(parameter));
+        if (children is null || children.Count < 2)
+            throw new ArgumentException("Blend1D state requires at least 2 children.", nameof(children));
+        if (!float.IsFinite(speed) || speed < 0.0f) throw new ArgumentOutOfRangeException(nameof(speed));
+
+        var sorted = new List<AnimationBlend1DChild>(children.Count);
+        for (int i = 0; i < children.Count; ++i)
+        {
+            AnimationBlend1DChild c = children[i];
+            if (string.IsNullOrWhiteSpace(c.ClipName)) throw new ArgumentException($"Blend1D child[{i}] clip name is required.");
+            if (!float.IsFinite(c.Threshold)) throw new ArgumentOutOfRangeException(nameof(children), $"Blend1D child[{i}] threshold must be finite.");
+            if (!float.IsFinite(c.TimeScale) || c.TimeScale <= 0.0f) throw new ArgumentOutOfRangeException(nameof(children), $"Blend1D child[{i}] timeScale must be finite and > 0.");
+            if (!float.IsFinite(c.PhaseOffset)) throw new ArgumentOutOfRangeException(nameof(children), $"Blend1D child[{i}] phaseOffset must be finite.");
+            AnimationTimelineEventDef[]? sortedChildEvs = null;
+            if (c.Events is { Count: > 0 }) sortedChildEvs = SortEvents(c.Events);
+            sorted.Add(c with { Events = sortedChildEvs });
+        }
+        sorted.Sort(static (a, b) => a.Threshold.CompareTo(b.Threshold));
+        for (int i = 1; i < sorted.Count; ++i)
+        {
+            if (MathF.Abs(sorted[i].Threshold - sorted[i - 1].Threshold) <= 1e-6f)
+                throw new InvalidOperationException($"Duplicate Blend1D threshold {sorted[i].Threshold} in state '{name}'.");
+        }
+
+        AnimationTimelineEventDef[] evArr = SortEvents(sharedEvents);
+        var blendDef = new AnimationBlend1DDef(parameter, sorted.ToArray(), syncNormalizedPhase, eventSource);
+        int idx = _states.Count;
+        _states.Add((name, sorted[0].ClipName, loop, speed, evArr, AnimationMotionKind.Blend1D, blendDef));
+        var id = new AnimationStateId(idx);
+        _statesByName[name] = id;
+        if (isDefault || _defaultState < 0) _defaultState = idx;
+        return id;
+    }
+
+    private static AnimationTimelineEventDef[] SortEvents(ReadOnlySpan<AnimationTimelineEventDef> events)
+    {
+        if (events.IsEmpty) return Array.Empty<AnimationTimelineEventDef>();
+        var ordered = new (AnimationTimelineEventDef Def, int Order)[events.Length];
+        for (int i = 0; i < events.Length; ++i)
+        {
+            float nt = events[i].NormalizedTime;
+            if (!float.IsFinite(nt) || nt < 0.0f || nt > 1.0f)
+                throw new ArgumentOutOfRangeException(nameof(events), "Event NormalizedTime must be in [0, 1].");
+            ordered[i] = (events[i], i);
+        }
+        Array.Sort(ordered, static (a, b) =>
+        {
+            int c = a.Def.NormalizedTime.CompareTo(b.Def.NormalizedTime);
+            return c != 0 ? c : a.Order.CompareTo(b.Order);
+        });
+        var arr = new AnimationTimelineEventDef[events.Length];
+        for (int i = 0; i < ordered.Length; ++i) arr[i] = ordered[i].Def;
+        return arr;
+    }
+
+    private static AnimationTimelineEventDef[] SortEvents(IReadOnlyList<AnimationTimelineEventDef> events)
+    {
+        var tmp = new AnimationTimelineEventDef[events.Count];
+        for (int i = 0; i < events.Count; ++i) tmp[i] = events[i];
+        return SortEvents(tmp.AsSpan());
     }
 
     public AnimationGraphBuilder AddTransition(
@@ -248,7 +410,7 @@ public sealed class AnimationGraphBuilder
         for (int i = 0; i < sCount; ++i)
         {
             var s = _states[i];
-            stateDefs[i] = new AnimationStateDef(i, s.Name, s.ClipName, s.Loop, s.Speed, s.Events);
+            stateDefs[i] = new AnimationStateDef(i, s.Name, s.ClipName, s.Loop, s.Speed, s.Events, s.MotionKind, s.Blend1D);
             stateEvents[i] = s.Events;
         }
 
@@ -384,17 +546,30 @@ public sealed class AnimatorHost
         public readonly AnimationGraph Graph;
         public readonly int[] IntParams;
         public readonly float[] FloatParams;
+        public readonly uint[] ClipIndices;
         public readonly float[] ClipDurations;
+        public readonly uint[][] ChildClipIndices;
+        public readonly float[][] ChildClipDurations;
         public readonly AnimationClipBindingStatus[] ClipBindingStates;
         public int CurrentState;
         public float StateTimeSeconds;
+        public float SharedPhase;
+        public float EffectiveDurationSeconds;
         public int CompletedLoops;
         public bool Started;
         public bool Playing;
         public bool ClipBindingsResolved;
+        public bool ForceDynamicPath;
         public uint LastObservedClipCount;
         public int ForcedState = -1;
         public float ForcedBlend;
+        // Pose-driven crossfade source state (used when Graph.HasBlend1D || ForceDynamicPath).
+        public bool HasBlendFrom;
+        public int PrevState;
+        public float PrevStateTimeSeconds;
+        public float PrevSharedPhase;
+        public float BlendElapsedSeconds;
+        public float BlendDurationSeconds;
 
         public AnimatorInstance(EntityGuid entity, AnimationGraph graph)
         {
@@ -409,10 +584,29 @@ public sealed class AnimatorHost
                 Array.Copy(graph.DefaultFloats, FloatParams, n);
             }
             int sCount = graph.StateArray.Length;
+            ClipIndices = new uint[sCount];
             ClipDurations = new float[sCount];
+            ChildClipIndices = new uint[sCount][];
+            ChildClipDurations = new float[sCount][];
+            for (int s = 0; s < sCount; ++s)
+            {
+                AnimationBlend1DDef? b = graph.StateArray[s].Blend1D;
+                if (b is not null)
+                {
+                    ChildClipIndices[s] = new uint[b.Children.Count];
+                    ChildClipDurations[s] = new float[b.Children.Count];
+                }
+                else
+                {
+                    ChildClipIndices[s] = Array.Empty<uint>();
+                    ChildClipDurations[s] = Array.Empty<float>();
+                }
+            }
             ClipBindingStates = new AnimationClipBindingStatus[sCount];
             CurrentState = graph.DefaultStateIndex;
         }
+
+        public bool UsesPoseSubmission => Graph.HasBlend1D || ForceDynamicPath;
     }
 
     private readonly List<AnimatorInstance> _entries = new(16);
@@ -420,6 +614,8 @@ public sealed class AnimatorHost
     private readonly List<AnimationBindingDiagnostic> _bindingDiagnostics = new();
     private EntityGuid[] _queryGuids = new EntityGuid[16];
     private byte[] _queryFlags = new byte[16];
+    private AnimationPoseCommand[] _poseBatchScratch = new AnimationPoseCommand[16];
+    private int _poseBatchCount;
 
     public int Count => _entries.Count;
     public AnimatorTraceRecorder? TraceRecorder { get; set; }
@@ -526,6 +722,28 @@ public sealed class AnimatorHost
     public bool TryGetState(EntityGuid entity, out AnimatorSnapshot snapshot) =>
         TryGetStateProgress(entity, out snapshot, out _);
 
+    public void SetForceDynamicPath(EntityGuid entity, bool forceDynamic)
+    {
+        RequireInstance(entity).ForceDynamicPath = forceDynamic;
+    }
+
+    public bool TryGetBlend1DWeights(EntityGuid entity, Span<float> weightsOut, out int childCount)
+    {
+        childCount = 0;
+        if (!_indexByEntity.TryGetValue(entity, out int idx)) return false;
+        AnimatorInstance inst = _entries[idx];
+        AnimationStateDef st = inst.Graph.StateArray[inst.CurrentState];
+        if (st.MotionKind != AnimationMotionKind.Blend1D || st.Blend1D is null) return false;
+        childCount = st.Blend1D.Children.Count;
+        if (weightsOut.Length < childCount) return false;
+        weightsOut.Slice(0, childCount).Clear();
+        float pv = inst.FloatParams[st.Blend1D.Parameter.Index];
+        int active = AnimationBlend1DMath.Evaluate(st.Blend1D.Children, pv, out int i0, out float w0, out int i1, out float w1);
+        weightsOut[i0] = w0;
+        if (active == 2) weightsOut[i1] = w1;
+        return true;
+    }
+
     public bool TryGetStateProgress(EntityGuid entity, out AnimatorSnapshot snapshot, out int completedLoops)
     {
         if (!_indexByEntity.TryGetValue(entity, out int idx))
@@ -535,8 +753,11 @@ public sealed class AnimatorHost
             return false;
         }
         AnimatorInstance inst = _entries[idx];
-        float dur = inst.ClipDurations[inst.CurrentState];
-        float norm = dur > 0.0f ? Math.Clamp(inst.StateTimeSeconds / dur, 0.0f, 1.0f) : 0.0f;
+        AnimationStateDef st = inst.Graph.StateArray[inst.CurrentState];
+        float dur = st.MotionKind == AnimationMotionKind.Blend1D ? inst.EffectiveDurationSeconds : inst.ClipDurations[inst.CurrentState];
+        float norm = st.MotionKind == AnimationMotionKind.Blend1D
+            ? inst.SharedPhase
+            : (dur > 0.0f ? Math.Clamp(inst.StateTimeSeconds / dur, 0.0f, 1.0f) : 0.0f);
         snapshot = new AnimatorSnapshot(inst.CurrentState, norm, inst.StateTimeSeconds, dur, inst.Playing);
         completedLoops = inst.CompletedLoops;
         return true;
@@ -576,6 +797,8 @@ public sealed class AnimatorHost
 
         // Process in reverse when compacting dead entities; iterate forward first to keep deterministic event order.
         bool anyDead = false;
+        _poseBatchCount = 0;
+        IAnimationPoseView? poseView = context.Animations as IAnimationPoseView;
         AnimatorTraceRecorder? recorder = TraceRecorder;
         for (int i = 0; i < count; ++i)
         {
@@ -590,8 +813,12 @@ public sealed class AnimatorHost
             {
                 if (recorder is not null && recorder.Accepts(inst.Entity))
                 {
-                    float dur = inst.ClipDurations[inst.CurrentState];
-                    float norm = dur > 0.0f ? Math.Clamp(inst.StateTimeSeconds / dur, 0.0f, 1.0f) : 0.0f;
+                    float dur = inst.Graph.StateArray[inst.CurrentState].MotionKind == AnimationMotionKind.Blend1D
+                        ? inst.EffectiveDurationSeconds
+                        : inst.ClipDurations[inst.CurrentState];
+                    float norm = inst.Graph.StateArray[inst.CurrentState].MotionKind == AnimationMotionKind.Blend1D
+                        ? inst.SharedPhase
+                        : (dur > 0.0f ? Math.Clamp(inst.StateTimeSeconds / dur, 0.0f, 1.0f) : 0.0f);
                     recorder.Record(new AnimatorTickTraceEntry(
                         context.TickCount, inst.Entity, Active: false, inst.ClipBindingStates[inst.CurrentState],
                         inst.CurrentState, inst.CurrentState, Transitioned: false, WinningTransitionIndex: -1,
@@ -600,7 +827,17 @@ public sealed class AnimatorHost
                 }
                 continue;
             }
+            if (inst.UsesPoseSubmission && (poseView is null || !poseView.SupportsPoseSubmission))
+            {
+                throw new NotSupportedException(
+                    "AnimationGraph with Blend1D or ForceDynamicPath requires a runtime supporting C ABI >= 1.14 (IAnimationPoseView).");
+            }
             StepInstance(inst, context, fixedDeltaTime, recorder);
+        }
+
+        if (_poseBatchCount > 0 && poseView is not null)
+        {
+            poseView.SubmitPoses(_poseBatchScratch.AsSpan(0, _poseBatchCount));
         }
 
         if (anyDead)
@@ -644,6 +881,7 @@ public sealed class AnimatorHost
                 inst.Started = true;
                 EnterState(inst, context, fromState: -1, toState: initial, blendDuration: 0.0f, traceEvents);
                 AdvanceClockAndEmitEvents(inst, context, dt, traceEvents);
+                QueuePoseCommandIfNeeded(inst);
             }
             RecordTraceIfNeeded(recorder, trace, context.TickCount, inst, fromState, transitioned: false,
                 winningTransitionIndex: -1, blendUsed: 0.0f, traceEvents, traceCandidates);
@@ -660,13 +898,23 @@ public sealed class AnimatorHost
             blendUsed = blend;
             EnterState(inst, context, prev, target, blend, traceEvents);
             AdvanceClockAndEmitEvents(inst, context, dt, traceEvents);
+            QueuePoseCommandIfNeeded(inst);
             RecordTraceIfNeeded(recorder, trace, context.TickCount, inst, prev, transitioned,
                 winningTransitionIndex: -1, blendUsed, traceEvents, traceCandidates);
             return;
         }
 
-        float curDur = inst.ClipDurations[inst.CurrentState];
-        float curNorm = curDur > 0.0f ? Math.Clamp(inst.StateTimeSeconds / curDur, 0.0f, 1.0f) : 1.0f;
+        AnimationStateDef curStateDef = graph.StateArray[inst.CurrentState];
+        float curNorm;
+        if (curStateDef.MotionKind == AnimationMotionKind.Blend1D)
+        {
+            curNorm = inst.SharedPhase;
+        }
+        else
+        {
+            float curDur = inst.ClipDurations[inst.CurrentState];
+            curNorm = curDur > 0.0f ? Math.Clamp(inst.StateTimeSeconds / curDur, 0.0f, 1.0f) : 1.0f;
+        }
         float curTotalNorm = inst.CompletedLoops + curNorm;
 
         // Evaluate AnyState transitions first, then current-state transitions (at most 1 transition/tick).
@@ -690,12 +938,14 @@ public sealed class AnimatorHost
             blendUsed = chosen.BlendDurationSeconds;
             EnterState(inst, context, prev, chosen.ToStateIndex, chosen.BlendDurationSeconds, traceEvents);
             AdvanceClockAndEmitEvents(inst, context, dt, traceEvents);
+            QueuePoseCommandIfNeeded(inst);
             RecordTraceIfNeeded(recorder, trace, context.TickCount, inst, prev, transitioned,
                 winningTransitionIndex, blendUsed, traceEvents, traceCandidates);
             return;
         }
 
         AdvanceClockAndEmitEvents(inst, context, dt, traceEvents);
+        QueuePoseCommandIfNeeded(inst);
         RecordTraceIfNeeded(recorder, trace, context.TickCount, inst, fromState, transitioned: false,
             winningTransitionIndex: -1, blendUsed: 0.0f, traceEvents, traceCandidates);
     }
@@ -706,8 +956,11 @@ public sealed class AnimatorHost
         List<AnimationEvent>? events, List<AnimationCandidateEval>? candidates)
     {
         if (!trace || recorder is null) return;
-        float dur = inst.ClipDurations[inst.CurrentState];
-        float norm = dur > 0.0f ? Math.Clamp(inst.StateTimeSeconds / dur, 0.0f, 1.0f) : 0.0f;
+        AnimationStateDef st = inst.Graph.StateArray[inst.CurrentState];
+        float dur = st.MotionKind == AnimationMotionKind.Blend1D ? inst.EffectiveDurationSeconds : inst.ClipDurations[inst.CurrentState];
+        float norm = st.MotionKind == AnimationMotionKind.Blend1D
+            ? inst.SharedPhase
+            : (dur > 0.0f ? Math.Clamp(inst.StateTimeSeconds / dur, 0.0f, 1.0f) : 0.0f);
         recorder.Record(new AnimatorTickTraceEntry(
             tick, inst.Entity, Active: true, inst.ClipBindingStates[inst.CurrentState],
             fromState, inst.CurrentState, transitioned, winningTransitionIndex,
@@ -731,10 +984,10 @@ public sealed class AnimatorHost
             return;
         }
 
-        for (int s = 0; s < states.Length; ++s)
+        AnimationClipBindingStatus ResolveSingleClip(int stateIdx, string stateName, string clipName, out uint clipIdx, out float duration)
         {
-            string clipName = states[s].ClipName;
             int matches = 0;
+            uint matchedIndex = 0u;
             float matchedDuration = 0.0f;
             List<float>? candidateDurations = null;
             for (uint c = 0; c < clipCount; ++c)
@@ -744,6 +997,7 @@ public sealed class AnimatorHost
                 matches++;
                 if (matches == 1)
                 {
+                    matchedIndex = c;
                     matchedDuration = info.DurationSeconds > 0.0f ? info.DurationSeconds : 0.0f;
                 }
                 else
@@ -755,27 +1009,42 @@ public sealed class AnimatorHost
 
             if (matches == 1)
             {
-                inst.ClipDurations[s] = matchedDuration;
-                inst.ClipBindingStates[s] = AnimationClipBindingStatus.Bound;
+                clipIdx = matchedIndex;
+                duration = matchedDuration;
+                return AnimationClipBindingStatus.Bound;
             }
-            else if (matches == 0)
+            clipIdx = 0u;
+            duration = 0.0f;
+            AnimationClipBindingStatus status = matches == 0 ? AnimationClipBindingStatus.Missing : AnimationClipBindingStatus.Ambiguous;
+            var diag = new AnimationBindingDiagnostic(
+                inst.Entity, stateIdx, stateName, clipName, status, matches,
+                candidateDurations?.ToArray());
+            _bindingDiagnostics.Add(diag);
+            OnBindingDiagnostic?.Invoke(diag);
+            return status;
+        }
+
+        for (int s = 0; s < states.Length; ++s)
+        {
+            AnimationStateDef st = states[s];
+            if (st.MotionKind == AnimationMotionKind.Blend1D && st.Blend1D is not null)
             {
-                inst.ClipDurations[s] = 0.0f;
-                inst.ClipBindingStates[s] = AnimationClipBindingStatus.Missing;
-                var diag = new AnimationBindingDiagnostic(
-                    inst.Entity, s, states[s].Name, clipName, AnimationClipBindingStatus.Missing, 0);
-                _bindingDiagnostics.Add(diag);
-                OnBindingDiagnostic?.Invoke(diag);
+                AnimationClipBindingStatus worst = AnimationClipBindingStatus.Bound;
+                for (int c = 0; c < st.Blend1D.Children.Count; ++c)
+                {
+                    AnimationClipBindingStatus cst = ResolveSingleClip(
+                        s, st.Name, st.Blend1D.Children[c].ClipName,
+                        out inst.ChildClipIndices[s][c], out inst.ChildClipDurations[s][c]);
+                    if (cst != AnimationClipBindingStatus.Bound) worst = cst;
+                }
+                inst.ClipIndices[s] = inst.ChildClipIndices[s][0];
+                inst.ClipDurations[s] = inst.ChildClipDurations[s][0];
+                inst.ClipBindingStates[s] = worst;
             }
             else
             {
-                inst.ClipDurations[s] = 0.0f;
-                inst.ClipBindingStates[s] = AnimationClipBindingStatus.Ambiguous;
-                var diag = new AnimationBindingDiagnostic(
-                    inst.Entity, s, states[s].Name, clipName, AnimationClipBindingStatus.Ambiguous,
-                    matches, candidateDurations!.ToArray());
-                _bindingDiagnostics.Add(diag);
-                OnBindingDiagnostic?.Invoke(diag);
+                inst.ClipBindingStates[s] = ResolveSingleClip(
+                    s, st.Name, st.ClipName, out inst.ClipIndices[s], out inst.ClipDurations[s]);
             }
         }
         inst.ClipBindingsResolved = true;
@@ -785,21 +1054,50 @@ public sealed class AnimatorHost
         AnimatorInstance inst, IGameContext context, int fromState, int toState, float blendDuration,
         List<AnimationEvent>? traceEvents)
     {
+        if (inst.UsesPoseSubmission)
+        {
+            if (fromState >= 0 && blendDuration > 0.0f)
+            {
+                inst.HasBlendFrom = true;
+                inst.PrevState = fromState;
+                inst.PrevStateTimeSeconds = inst.StateTimeSeconds;
+                inst.PrevSharedPhase = inst.SharedPhase;
+                inst.BlendElapsedSeconds = 0.0f;
+                inst.BlendDurationSeconds = blendDuration;
+            }
+            else
+            {
+                inst.HasBlendFrom = false;
+                inst.BlendElapsedSeconds = 0.0f;
+                inst.BlendDurationSeconds = 0.0f;
+            }
+        }
+
         inst.CurrentState = toState;
         inst.StateTimeSeconds = 0.0f;
+        inst.SharedPhase = 0.0f;
         inst.CompletedLoops = 0;
         bool bound = inst.ClipBindingStates[toState] == AnimationClipBindingStatus.Bound;
         inst.Playing = bound;
         AnimationStateDef state = inst.Graph.StateArray[toState];
-        if (bound)
-            context.Animations.Play(inst.Entity, state.ClipName, state.Loop, state.Speed, blendDuration);
+        if (state.MotionKind == AnimationMotionKind.Blend1D)
+        {
+            inst.EffectiveDurationSeconds = ComputeBlend1DEffectiveDuration(inst, toState);
+        }
+        else
+        {
+            inst.EffectiveDurationSeconds = inst.ClipDurations[toState];
+            if (bound && !inst.UsesPoseSubmission)
+                context.Animations.Play(inst.Entity, state.ClipName, state.Loop, state.Speed, blendDuration);
+        }
+
         if (fromState >= 0)
         {
             var changed = new AnimationStateChangedEvent(inst.Entity, fromState, toState);
             context.Events.Publish(in changed);
         }
         if (bound)
-            EmitEventsInRange(inst, context, toState, minInclusive: 0.0f, maxInclusive: 0.0f, includeMin: true, traceEvents);
+            EmitStateEventsInRange(inst, context, toState, minInclusive: 0.0f, maxInclusive: 0.0f, includeMin: true, traceEvents);
     }
 
     private static void AdvanceClockAndEmitEvents(
@@ -807,7 +1105,26 @@ public sealed class AnimatorHost
     {
         if (!inst.Playing || dt <= 0.0f) return;
         if (inst.ClipBindingStates[inst.CurrentState] != AnimationClipBindingStatus.Bound) return;
+
+        if (inst.HasBlendFrom && inst.BlendDurationSeconds > 0.0f)
+        {
+            AdvanceBlendSourceClock(inst, dt);
+            inst.BlendElapsedSeconds += dt;
+            if (inst.BlendElapsedSeconds >= inst.BlendDurationSeconds)
+            {
+                inst.HasBlendFrom = false;
+                inst.BlendElapsedSeconds = 0.0f;
+                inst.BlendDurationSeconds = 0.0f;
+            }
+        }
+
         AnimationStateDef state = inst.Graph.StateArray[inst.CurrentState];
+        if (state.MotionKind == AnimationMotionKind.Blend1D && state.Blend1D is not null)
+        {
+            AdvanceBlend1DClockAndEmitEvents(inst, context, state, dt, traceEvents);
+            return;
+        }
+
         float dur = inst.ClipDurations[inst.CurrentState];
         if (dur <= 0.0f || state.Speed <= 0.0f) return;
 
@@ -862,6 +1179,192 @@ public sealed class AnimatorHost
                 EmitEventsInRange(inst, context, inst.CurrentState, prevNorm, currNorm, includeMin: false, traceEvents);
             }
         }
+    }
+
+    private static float ComputeBlend1DEffectiveDuration(AnimatorInstance inst, int stateIndex)
+    {
+        AnimationBlend1DDef? b = inst.Graph.StateArray[stateIndex].Blend1D;
+        if (b is null) return inst.ClipDurations[stateIndex];
+        float pv = inst.FloatParams[b.Parameter.Index];
+        int active = AnimationBlend1DMath.Evaluate(b.Children, pv, out int i0, out float w0, out int i1, out float w1);
+        float d0 = inst.ChildClipDurations[stateIndex][i0] / b.Children[i0].TimeScale;
+        if (active == 1) return d0 > 1e-6f ? d0 : 1.0f;
+        float d1 = inst.ChildClipDurations[stateIndex][i1] / b.Children[i1].TimeScale;
+        float eff = w0 * d0 + w1 * d1;
+        return eff > 1e-6f ? eff : 1.0f;
+    }
+
+    private static void AdvanceBlendSourceClock(AnimatorInstance inst, float dt)
+    {
+        AnimationStateDef prev = inst.Graph.StateArray[inst.PrevState];
+        if (prev.Speed <= 0.0f) return;
+        if (prev.MotionKind == AnimationMotionKind.Blend1D)
+        {
+            float eff = ComputeBlend1DEffectiveDuration(inst, inst.PrevState);
+            if (eff <= 1e-6f) return;
+            float nextPhase = inst.PrevSharedPhase + (dt * prev.Speed) / eff;
+            inst.PrevSharedPhase = prev.Loop ? AnimationBlend1DMath.Wrap01(nextPhase) : Math.Clamp(nextPhase, 0.0f, 1.0f);
+            inst.PrevStateTimeSeconds = inst.PrevSharedPhase * eff;
+        }
+        else
+        {
+            float dur = inst.ClipDurations[inst.PrevState];
+            if (dur <= 1e-6f) return;
+            float next = inst.PrevStateTimeSeconds + dt * prev.Speed;
+            inst.PrevStateTimeSeconds = prev.Loop
+                ? (next % dur < 0.0f ? (next % dur) + dur : next % dur)
+                : Math.Clamp(next, 0.0f, dur);
+        }
+    }
+
+    private static void AdvanceBlend1DClockAndEmitEvents(
+        AnimatorInstance inst, IGameContext context, AnimationStateDef state, float dt, List<AnimationEvent>? traceEvents)
+    {
+        float effDur = ComputeBlend1DEffectiveDuration(inst, inst.CurrentState);
+        inst.EffectiveDurationSeconds = effDur;
+        if (effDur <= 1e-6f || state.Speed <= 0.0f) return;
+
+        float prevPhase = inst.SharedPhase;
+        float nextPhase = prevPhase + (dt * state.Speed) / effDur;
+
+        if (state.Loop)
+        {
+            if (nextPhase < 1.0f)
+            {
+                inst.SharedPhase = nextPhase;
+                inst.StateTimeSeconds = nextPhase * effDur;
+                EmitStateEventsInRange(inst, context, inst.CurrentState, prevPhase, nextPhase, includeMin: false, traceEvents);
+            }
+            else
+            {
+                int wraps = Math.Max(1, (int)Math.Floor((double)nextPhase));
+                double wrapped = nextPhase - wraps;
+                if (wrapped < 0.0) wrapped = 0.0;
+                if (wrapped >= 1.0) { wrapped = 0.0; wraps++; }
+
+                EmitStateEventsInRange(inst, context, inst.CurrentState, prevPhase, 1.0f, includeMin: false, traceEvents);
+                int fullCycles = Math.Min(wraps - 1, 1024);
+                for (int k = 0; k < fullCycles; ++k)
+                    EmitStateEventsInRange(inst, context, inst.CurrentState, 0.0f, 1.0f, includeMin: true, traceEvents);
+
+                inst.CompletedLoops += wraps;
+                inst.SharedPhase = (float)wrapped;
+                inst.StateTimeSeconds = inst.SharedPhase * effDur;
+                EmitStateEventsInRange(inst, context, inst.CurrentState, 0.0f, inst.SharedPhase, includeMin: true, traceEvents);
+            }
+        }
+        else if (nextPhase >= 1.0f)
+        {
+            inst.SharedPhase = 1.0f;
+            inst.StateTimeSeconds = effDur;
+            inst.Playing = false;
+            EmitStateEventsInRange(inst, context, inst.CurrentState, prevPhase, 1.0f, includeMin: false, traceEvents);
+        }
+        else
+        {
+            inst.SharedPhase = nextPhase;
+            inst.StateTimeSeconds = nextPhase * effDur;
+            EmitStateEventsInRange(inst, context, inst.CurrentState, prevPhase, nextPhase, includeMin: false, traceEvents);
+        }
+    }
+
+    private static void EmitStateEventsInRange(
+        AnimatorInstance inst, IGameContext context, int stateIndex, float minInclusive, float maxInclusive,
+        bool includeMin, List<AnimationEvent>? traceEvents)
+    {
+        AnimationStateDef state = inst.Graph.StateArray[stateIndex];
+        if (state.MotionKind == AnimationMotionKind.Blend1D && state.Blend1D is { EventSource: AnimationEventSourceMode.DominantChildOnly } b)
+        {
+            float pv = inst.FloatParams[b.Parameter.Index];
+            int active = AnimationBlend1DMath.Evaluate(b.Children, pv, out int i0, out float w0, out int i1, out float w1);
+            int dom = (active == 1 || w0 >= w1) ? i0 : i1;
+            IReadOnlyList<AnimationTimelineEventDef>? domEvents = b.Children[dom].Events;
+            if (domEvents is { Count: > 0 })
+            {
+                for (int i = 0; i < domEvents.Count; ++i)
+                {
+                    float nt = domEvents[i].NormalizedTime;
+                    bool afterMin = includeMin ? nt >= minInclusive : nt > minInclusive;
+                    if (afterMin && nt <= maxInclusive)
+                    {
+                        var ev = new AnimationEvent(inst.Entity, stateIndex, domEvents[i].EventId, domEvents[i].Payload);
+                        context.Events.Publish(in ev);
+                        traceEvents?.Add(ev);
+                    }
+                }
+            }
+            return;
+        }
+        EmitEventsInRange(inst, context, stateIndex, minInclusive, maxInclusive, includeMin, traceEvents);
+    }
+
+    private void QueuePoseCommandIfNeeded(AnimatorInstance inst)
+    {
+        if (!inst.UsesPoseSubmission || inst.ClipBindingStates[inst.CurrentState] != AnimationClipBindingStatus.Bound) return;
+
+        Span<AnimationPoseSample> buf = stackalloc AnimationPoseSample[AnimationPoseCommand.MaxSamples];
+        int count = 0;
+
+        float targetWeight = 1.0f;
+        if (inst.HasBlendFrom && inst.BlendDurationSeconds > 0.0f &&
+            inst.ClipBindingStates[inst.PrevState] == AnimationClipBindingStatus.Bound)
+        {
+            float fade = Math.Clamp(inst.BlendElapsedSeconds / inst.BlendDurationSeconds, 0.0f, 1.0f);
+            float fromWeight = 1.0f - fade;
+            targetWeight = fade;
+            if (fromWeight > 1e-5f)
+            {
+                count += CollectStatePoseSamples(inst, inst.PrevState, inst.PrevStateTimeSeconds, inst.PrevSharedPhase, fromWeight, buf.Slice(count));
+            }
+        }
+        if (targetWeight > 1e-5f && count < AnimationPoseCommand.MaxSamples)
+        {
+            count += CollectStatePoseSamples(inst, inst.CurrentState, inst.StateTimeSeconds, inst.SharedPhase, targetWeight, buf.Slice(count));
+        }
+        if (count == 0) return;
+
+        if (_poseBatchCount >= _poseBatchScratch.Length)
+            Array.Resize(ref _poseBatchScratch, _poseBatchScratch.Length * 2);
+
+        bool forceDynamic = inst.ForceDynamicPath || count > 1;
+        _poseBatchScratch[_poseBatchCount++] = new AnimationPoseCommand(
+            inst.Entity,
+            count,
+            forceDynamic,
+            buf[0],
+            count > 1 ? buf[1] : default,
+            count > 2 ? buf[2] : default,
+            count > 3 ? buf[3] : default);
+    }
+
+    private static int CollectStatePoseSamples(
+        AnimatorInstance inst, int stateIndex, float stateTimeSeconds, float sharedPhase, float stateWeight,
+        Span<AnimationPoseSample> dst)
+    {
+        if (dst.IsEmpty) return 0;
+        AnimationStateDef st = inst.Graph.StateArray[stateIndex];
+        if (st.MotionKind == AnimationMotionKind.Blend1D && st.Blend1D is not null)
+        {
+            float pv = inst.FloatParams[st.Blend1D.Parameter.Index];
+            int active = AnimationBlend1DMath.Evaluate(st.Blend1D.Children, pv, out int i0, out float w0, out int i1, out float w1);
+            int written = 0;
+            AnimationBlend1DChild c0 = st.Blend1D.Children[i0];
+            float t0 = st.Blend1D.SyncNormalizedPhase
+                ? AnimationBlend1DMath.Wrap01(sharedPhase + c0.PhaseOffset) * inst.ChildClipDurations[stateIndex][i0]
+                : stateTimeSeconds * c0.TimeScale;
+            dst[written++] = new AnimationPoseSample(inst.ChildClipIndices[stateIndex][i0], t0, w0 * stateWeight, st.Loop);
+            if (active == 2 && dst.Length > 1)
+            {
+                AnimationBlend1DChild c1 = st.Blend1D.Children[i1];
+                float t1 = st.Blend1D.SyncNormalizedPhase
+                    ? AnimationBlend1DMath.Wrap01(sharedPhase + c1.PhaseOffset) * inst.ChildClipDurations[stateIndex][i1]
+                    : stateTimeSeconds * c1.TimeScale;
+                dst[written++] = new AnimationPoseSample(inst.ChildClipIndices[stateIndex][i1], t1, w1 * stateWeight, st.Loop);
+            }
+            return written;
+        }
+        dst[0] = new AnimationPoseSample(inst.ClipIndices[stateIndex], stateTimeSeconds, stateWeight, st.Loop);
+        return 1;
     }
 
     private static void EmitEventsInRange(

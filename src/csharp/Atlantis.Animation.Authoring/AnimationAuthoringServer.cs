@@ -139,6 +139,7 @@ public sealed class AnimationAuthoringServer : IDisposable
                     "anim.validate" => HandleValidate(p),
                     "anim.previewDiff" => HandlePreviewDiff(p),
                     "anim.simulate" => HandleSimulate(p),
+                    "anim.compare" => HandleCompare(p),
                     "anim.inspect" => HandleInspect(p),
                     "anim.commit" => HandleCommit(p, out changed),
                     "anim.undo" => HandleUndo(p, out changed),
@@ -381,11 +382,144 @@ public sealed class AnimationAuthoringServer : IDisposable
                     w.WriteEndObject();
                 }
                 w.WriteEndArray();
+                if (snap.BlendWeights is { Count: > 0 })
+                {
+                    w.WritePropertyName("blendWeights");
+                    w.WriteStartArray();
+                    foreach (AnimSimBlendWeight bw in snap.BlendWeights)
+                    {
+                        w.WriteStartObject();
+                        w.WriteString("clipName", bw.ClipName);
+                        w.WriteNumber("threshold", bw.Threshold);
+                        w.WriteNumber("weight", bw.Weight);
+                        w.WriteNumber("sampleTimeSeconds", bw.SampleTimeSeconds);
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+                }
                 w.WriteEndObject();
             }
             w.WriteEndArray();
             w.WriteEndObject();
         });
+    }
+
+    private string HandleCompare(JsonElement p)
+    {
+        string docId = ResolveDocumentId(p);
+        AnimationControllerDocument? docA = _session.Read(docId);
+        if (docA is null) return MakeError("DocumentNotFound", $"Document '{docId}' is not open.");
+
+        AnimationControllerDocument? docB = null;
+        if (p.TryGetProperty("candidateJson", out JsonElement cj) && cj.ValueKind == JsonValueKind.String)
+        {
+            docB = AnimationControllerDocument.Deserialize(cj.GetString() ?? "{}");
+        }
+        else if (p.TryGetProperty("candidateDocument", out JsonElement cd) && cd.ValueKind == JsonValueKind.String)
+        {
+            docB = _session.Read(cd.GetString() ?? string.Empty);
+        }
+        else if (p.TryGetProperty("operations", out JsonElement opsEl) && opsEl.ValueKind == JsonValueKind.Array)
+        {
+            var tmpSession = new AnimationAuthoringSession { Policy = new AnimSessionPolicy { Mode = AnimPolicyMode.ScopedAutoApply } };
+            tmpSession.Open(docA);
+            AnimCommitResult applied = tmpSession.Commit(new AnimCommitRequest
+            {
+                DocumentId = docA.DocumentId, ExpectedRevision = docA.Revision, RequestId = "cmp_tmp",
+                Actor = ParseActor(p), Operations = ParseOperations(p),
+            });
+            if (!applied.Ok)
+                return WriteCommitResult(docA.DocumentId, applied);
+            docB = tmpSession.Read(docA.DocumentId);
+        }
+        if (docB is null) return MakeError("InvalidRequest", "anim.compare requires candidateJson, candidateDocument, or operations.");
+
+        AnimationInputScript script = ParseInputScript(p);
+        IReadOnlyDictionary<string, float>? clipDurs = ParseClipDurations(p);
+        AnimSimCompareReport cmp = AnimationControllerSimulator.Compare(docA, docB, script, clipDurs, LibrariesProvider?.Invoke());
+        return WriteJson(w =>
+        {
+            w.WriteStartObject();
+            w.WriteBoolean("ok", cmp.Ok);
+            w.WriteString("document", docA.DocumentId);
+            w.WriteNumber("totalTicks", cmp.TotalTicks);
+            w.WriteNumber("differingStateTicks", cmp.DifferingStateTicks);
+            w.WriteNumber("maxWeightDelta", cmp.MaxWeightDelta);
+            w.WriteNumber("maxPhaseDelta", cmp.MaxPhaseDelta);
+            w.WritePropertyName("duplicateEventTicksA");
+            w.WriteStartArray();
+            foreach (ulong t in cmp.DuplicateEventTicksA) w.WriteNumberValue(t);
+            w.WriteEndArray();
+            w.WritePropertyName("duplicateEventTicksB");
+            w.WriteStartArray();
+            foreach (ulong t in cmp.DuplicateEventTicksB) w.WriteNumberValue(t);
+            w.WriteEndArray();
+            w.WritePropertyName("tickDiffs");
+            w.WriteStartArray();
+            foreach (AnimSimTickDiff td in cmp.TickDiffs)
+            {
+                w.WriteStartObject();
+                w.WriteNumber("tick", td.Tick);
+                w.WriteString("stateA", td.StateA);
+                w.WriteString("stateB", td.StateB);
+                w.WriteNumber("phaseA", td.PhaseA);
+                w.WriteNumber("phaseB", td.PhaseB);
+                w.WriteNumber("weightDelta", td.WeightDelta);
+                w.WriteNumber("eventCountA", td.EventCountA);
+                w.WriteNumber("eventCountB", td.EventCountB);
+                w.WriteString("weightsA", td.WeightsSummaryA);
+                w.WriteString("weightsB", td.WeightsSummaryB);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            w.WritePropertyName("diagnostics");
+            WriteDiagnostics(w, cmp.Diagnostics);
+            w.WriteEndObject();
+        });
+    }
+
+    private static AnimationInputScript ParseInputScript(JsonElement p)
+    {
+        if (p.TryGetProperty("script", out JsonElement scriptEl) && scriptEl.ValueKind == JsonValueKind.Object)
+            return AnimationInputScript.Deserialize(scriptEl.GetRawText());
+        if (p.TryGetProperty("scriptJson", out JsonElement sjEl) && sjEl.ValueKind == JsonValueKind.String)
+            return AnimationInputScript.Deserialize(sjEl.GetString() ?? "{}");
+
+        var script = new AnimationInputScript
+        {
+            ScriptId = "inline",
+            FixedDeltaSeconds = p.TryGetProperty("fixedDeltaSeconds", out JsonElement dtEl) && dtEl.ValueKind == JsonValueKind.Number
+                ? dtEl.GetSingle() : (1.0f / 60.0f),
+            TickCount = p.TryGetProperty("tickCount", out JsonElement tcEl) && tcEl.ValueKind == JsonValueKind.Number
+                ? tcEl.GetUInt64() : 10UL,
+        };
+        if (p.TryGetProperty("initialFloats", out JsonElement ifEl) && ifEl.ValueKind == JsonValueKind.Object)
+            foreach (JsonProperty prop in ifEl.EnumerateObject()) script.InitialFloats[prop.Name] = prop.Value.GetSingle();
+        if (p.TryGetProperty("initialInts", out JsonElement iiEl) && iiEl.ValueKind == JsonValueKind.Object)
+            foreach (JsonProperty prop in iiEl.EnumerateObject()) script.InitialInts[prop.Name] = prop.Value.GetInt32();
+        if (p.TryGetProperty("initialBools", out JsonElement ibEl) && ibEl.ValueKind == JsonValueKind.Object)
+            foreach (JsonProperty prop in ibEl.EnumerateObject()) script.InitialBools[prop.Name] = prop.Value.GetBoolean();
+        if (p.TryGetProperty("events", out JsonElement evsEl) && evsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in evsEl.EnumerateArray())
+            {
+                AnimInputEvent? ev = JsonSerializer.Deserialize<AnimInputEvent>(item.GetRawText(), AnimationControllerDocument.JsonOptions);
+                if (ev is not null) script.Events.Add(ev);
+            }
+        }
+        return script;
+    }
+
+    private IReadOnlyDictionary<string, float>? ParseClipDurations(JsonElement p)
+    {
+        IReadOnlyDictionary<string, float>? clipDurs = ClipDurationsProvider?.Invoke();
+        if (p.TryGetProperty("clipDurations", out JsonElement cdEl) && cdEl.ValueKind == JsonValueKind.Object)
+        {
+            var merged = clipDurs is not null ? new Dictionary<string, float>(clipDurs, StringComparer.Ordinal) : new Dictionary<string, float>(StringComparer.Ordinal);
+            foreach (JsonProperty prop in cdEl.EnumerateObject()) merged[prop.Name] = prop.Value.GetSingle();
+            clipDurs = merged;
+        }
+        return clipDurs;
     }
 
     private string HandleInspect(JsonElement p)

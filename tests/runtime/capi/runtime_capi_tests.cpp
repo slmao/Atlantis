@@ -84,6 +84,14 @@ TEST_CASE("C11 header conformance and ABI validation errors", "[runtime_capi]") 
   batchItem.blend_duration_seconds = 0.0f;
   batchItem.loop = 1u;
   CHECK(atlantis_rt_play_animation_batch(nullptr, &batchItem, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(sizeof(AtlantisAnimationPoseSample) == 16u);
+  CHECK(sizeof(AtlantisAnimationPoseCommand) == 96u);
+  AtlantisAnimationPoseCommand poseCmd{};
+  poseCmd.struct_size = sizeof(AtlantisAnimationPoseCommand);
+  poseCmd.entity = sampleGuid;
+  poseCmd.sample_count = 1u;
+  poseCmd.samples[0] = {0u, 0.0f, 1.0f, ATLANTIS_ANIM_POSE_SAMPLE_LOOP};
+  CHECK(atlantis_rt_submit_animation_poses(nullptr, &poseCmd, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_stop_animation(nullptr, &sampleGuid) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_step_animations(nullptr, 0.016f) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_get_animation_state(nullptr, &sampleGuid, &animState) == ATLANTIS_RESULT_INVALID_ARGUMENT);
@@ -602,6 +610,30 @@ TEST_CASE("live Vulkan runtime C ABI v1.2 skinned and rigid scene-node animation
   REQUIRE(atlantis_rt_capture_frame_png(rt, png1.string().c_str(), &capW, &capH) == ATLANTIS_RESULT_OK);
   CHECK(fs::file_size(png0) > 100u);
   CHECK(fs::file_size(png1) > 100u);
+
+  // Spec 0279 R1: C ABI v1.14 live Vulkan batched pose submission coexisting with 24 cached crowd units.
+  AtlantisAnimationPoseCommand poseCmd{};
+  poseCmd.struct_size = sizeof(AtlantisAnimationPoseCommand);
+  poseCmd.entity = heroGuid;
+  poseCmd.sample_count = 2u;
+  poseCmd.flags = ATLANTIS_ANIM_POSE_CMD_FORCE_DYNAMIC;
+  poseCmd.samples[0] = {0u, 0.40f, 0.5f, ATLANTIS_ANIM_POSE_SAMPLE_LOOP};
+  poseCmd.samples[1] = {1u, 0.40f, 0.5f, ATLANTIS_ANIM_POSE_SAMPLE_LOOP};
+  REQUIRE(atlantis_rt_submit_animation_poses(rt, &poseCmd, 1u) == ATLANTIS_RESULT_OK);
+  // Direct play conflict guard while pose-driven; step_animations leaves explicit pose time untouched.
+  CHECK(atlantis_rt_play_animation(rt, &heroGuid, "Wave", 1u, 1.0f, 0.0f) == ATLANTIS_RESULT_NOT_FOUND);
+  REQUIRE(atlantis_rt_step_animations(rt, 0.1f) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_animation_state(rt, &heroGuid, &state) == ATLANTIS_RESULT_OK);
+  CHECK(state.time_seconds == Catch::Approx(0.40f).margin(1e-4f));
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+  // Release explicit pose mode cleanly via sample_count == 0; direct playback resumes.
+  AtlantisAnimationPoseCommand releaseCmd{};
+  releaseCmd.struct_size = sizeof(AtlantisAnimationPoseCommand);
+  releaseCmd.entity = heroGuid;
+  releaseCmd.sample_count = 0u;
+  REQUIRE(atlantis_rt_submit_animation_poses(rt, &releaseCmd, 1u) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_play_animation(rt, &heroGuid, "Wave", 1u, 1.0f, 0.0f) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
 
   // Destroying a skinned entity needs no per-entity buffer teardown or waitIdle.
   REQUIRE(atlantis_rt_destroy_entity(rt, &crowdGuids.front(), 0u) == ATLANTIS_RESULT_OK);
