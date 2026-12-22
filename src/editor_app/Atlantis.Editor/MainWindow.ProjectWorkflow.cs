@@ -36,6 +36,7 @@ public sealed partial class MainWindow
     private UiEditorWorkspaceModel? _uiWorkspace;
     private Atlantis.Editor.AnimationEditor.AnimationEditorWindow? _animEditorWindow;
     private Atlantis.Editor.Model.AnimationEditor.AnimationEditorWorkspaceModel? _animWorkspace;
+    private Atlantis.Editor.Model.AnimationEditor.AnimationControllerWorkspaceModel? _animControllerWorkspace;
 
     private void OpenUiEditorWindow()
     {
@@ -75,6 +76,13 @@ public sealed partial class MainWindow
             return;
         }
         _animWorkspace ??= new Atlantis.Editor.Model.AnimationEditor.AnimationEditorWorkspaceModel();
+        _animControllerWorkspace ??= new Atlantis.Editor.Model.AnimationEditor.AnimationControllerWorkspaceModel();
+        if (HasStandaloneProject && _options.ProjectManifest is { } manifest && _animControllerWorkspace.LoopbackServer is null)
+        {
+            _animControllerWorkspace.StartLoopbackServer(
+                manifest.ProjectRoot,
+                Path.Combine(manifest.ProjectRoot, ".atlantis", "anim-session.json"));
+        }
         if (_animWorkspace.Document is null)
         {
             _animWorkspace.OpenClipMetadata(new Atlantis.Animation.Authoring.AnimationClipMetadataDocument
@@ -86,7 +94,7 @@ public sealed partial class MainWindow
                 PreviewFps = 30.0f,
             });
         }
-        _animEditorWindow = new Atlantis.Editor.AnimationEditor.AnimationEditorWindow(_animWorkspace);
+        _animEditorWindow = new Atlantis.Editor.AnimationEditor.AnimationEditorWindow(_animWorkspace, _animControllerWorkspace);
         _animEditorWindow.Closed += (_, _) => _animEditorWindow = null;
         _animEditorWindow.Show(this);
     }

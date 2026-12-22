@@ -1,0 +1,215 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Atlantis.Animation.Authoring;
+
+public sealed class AnimClipOverrideEntry
+{
+    public string StateId { get; set; } = string.Empty;
+    public string SourceClipId { get; set; } = string.Empty;
+    public string TargetClipId { get; set; } = string.Empty;
+    public string TargetClipRef { get; set; } = string.Empty;
+
+    public AnimClipOverrideEntry Clone() => new()
+    {
+        StateId = StateId, SourceClipId = SourceClipId, TargetClipId = TargetClipId, TargetClipRef = TargetClipRef,
+    };
+}
+
+// Same-skeleton clip override table (atlantis.anim_override/1) preserving normalized exit times (Spec 0277 A3 R1).
+public sealed class AnimatorOverrideMapDocument
+{
+    public const string CurrentSchemaVersion = "atlantis.anim_override/1";
+
+    public static readonly JsonSerializerOptions JsonOptions = AnimationControllerDocument.JsonOptions;
+
+    public string SchemaVersion { get; set; } = CurrentSchemaVersion;
+    public string OverrideId { get; set; } = string.Empty;
+    public string BaseControllerId { get; set; } = string.Empty;
+    public string SkeletonSignature { get; set; } = string.Empty;
+    public List<AnimClipOverrideEntry> Entries { get; set; } = new();
+
+    public AnimatorOverrideMapDocument Clone() => new()
+    {
+        SchemaVersion = SchemaVersion,
+        OverrideId = OverrideId,
+        BaseControllerId = BaseControllerId,
+        SkeletonSignature = SkeletonSignature,
+        Entries = Entries.Select(static e => e.Clone()).ToList(),
+    };
+
+    public string Serialize() => JsonSerializer.Serialize(this, JsonOptions);
+
+    public static AnimatorOverrideMapDocument Deserialize(string json)
+    {
+        AnimatorOverrideMapDocument? doc = JsonSerializer.Deserialize<AnimatorOverrideMapDocument>(json, JsonOptions);
+        if (doc is null) throw new InvalidOperationException("Failed to deserialize AnimatorOverrideMapDocument.");
+        doc.Entries ??= new();
+        return doc;
+    }
+}
+
+// Scene/character animation binding document (atlantis.anim_binding/1) linking root entity, controller, parts, override, and default params (Spec 0277 A3 R1).
+public sealed class AnimatorBindingDocument
+{
+    public const string CurrentSchemaVersion = "atlantis.anim_binding/1";
+
+    public static readonly JsonSerializerOptions JsonOptions = AnimationControllerDocument.JsonOptions;
+
+    public string SchemaVersion { get; set; } = CurrentSchemaVersion;
+    public string BindingId { get; set; } = string.Empty;
+    public string EntityGuid { get; set; } = string.Empty;
+    public string ControllerId { get; set; } = string.Empty;
+    public string SkeletonSignature { get; set; } = string.Empty;
+    public List<string> PartEntityGuids { get; set; } = new();
+    public string OverrideMapId { get; set; } = string.Empty;
+    public Dictionary<string, bool> DefaultBoolOverrides { get; set; } = new(StringComparer.Ordinal);
+    public Dictionary<string, int> DefaultIntOverrides { get; set; } = new(StringComparer.Ordinal);
+    public Dictionary<string, float> DefaultFloatOverrides { get; set; } = new(StringComparer.Ordinal);
+
+    public AnimatorBindingDocument Clone() => new()
+    {
+        SchemaVersion = SchemaVersion,
+        BindingId = BindingId,
+        EntityGuid = EntityGuid,
+        ControllerId = ControllerId,
+        SkeletonSignature = SkeletonSignature,
+        PartEntityGuids = new List<string>(PartEntityGuids),
+        OverrideMapId = OverrideMapId,
+        DefaultBoolOverrides = new Dictionary<string, bool>(DefaultBoolOverrides, StringComparer.Ordinal),
+        DefaultIntOverrides = new Dictionary<string, int>(DefaultIntOverrides, StringComparer.Ordinal),
+        DefaultFloatOverrides = new Dictionary<string, float>(DefaultFloatOverrides, StringComparer.Ordinal),
+    };
+
+    public string Serialize() => JsonSerializer.Serialize(this, JsonOptions);
+
+    public static AnimatorBindingDocument Deserialize(string json)
+    {
+        AnimatorBindingDocument? doc = JsonSerializer.Deserialize<AnimatorBindingDocument>(json, JsonOptions);
+        if (doc is null) throw new InvalidOperationException("Failed to deserialize AnimatorBindingDocument.");
+        doc.PartEntityGuids ??= new();
+        doc.DefaultBoolOverrides ??= new(StringComparer.Ordinal);
+        doc.DefaultIntOverrides ??= new(StringComparer.Ordinal);
+        doc.DefaultFloatOverrides ??= new(StringComparer.Ordinal);
+        return doc;
+    }
+}
+
+public sealed class CompiledParamDef
+{
+    public string Name { get; set; } = string.Empty;
+    public string Kind { get; set; } = "float";  // "bool", "int", "float", "trigger"
+    public bool DefaultBool { get; set; }
+    public int DefaultInt { get; set; }
+    public float DefaultFloat { get; set; }
+}
+
+public sealed class CompiledEventDef
+{
+    public float NormalizedTime { get; set; }
+    public int EventId { get; set; }
+    public int Payload { get; set; }
+}
+
+public sealed class CompiledStateDef
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string ClipId { get; set; } = string.Empty;
+    public string ClipName { get; set; } = string.Empty;
+    public bool Loop { get; set; } = true;
+    public float Speed { get; set; } = 1.0f;
+    public List<CompiledEventDef> Events { get; set; } = new();
+}
+
+public sealed class CompiledConditionDef
+{
+    public int ParamIndex { get; set; }
+    public string Op { get; set; } = "isTrue";
+    public float ThresholdFloat { get; set; }
+    public int ThresholdInt { get; set; }
+}
+
+public sealed class CompiledTransitionDef
+{
+    public int FromStateIndex { get; set; }  // -1 for AnyState
+    public int ToStateIndex { get; set; }
+    public float BlendDurationSeconds { get; set; }
+    public bool HasExitTime { get; set; }
+    public float ExitTimeNormalized { get; set; } = 1.0f;
+    public int Priority { get; set; }
+    public bool CanTransitionToSelf { get; set; }
+    public List<CompiledConditionDef> Conditions { get; set; } = new();
+}
+
+// Runtime-ready compiled controller artifact (atlantis.anim_compiled/1) consumed by Atlantis.Engine with zero Authoring ref (ADR 0314).
+public sealed class CompiledAnimationController
+{
+    public const string CurrentSchemaVersion = "atlantis.anim_compiled/1";
+
+    public static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true,
+    };
+
+    public string SchemaVersion { get; set; } = CurrentSchemaVersion;
+    public string ControllerId { get; set; } = string.Empty;
+    public string OverrideId { get; set; } = string.Empty;
+    public string SkeletonSignature { get; set; } = string.Empty;
+    public string SemanticHash { get; set; } = string.Empty;
+    public int DefaultStateIndex { get; set; }
+    public List<CompiledParamDef> Parameters { get; set; } = new();
+    public List<CompiledStateDef> States { get; set; } = new();
+    public List<CompiledTransitionDef> Transitions { get; set; } = new();
+
+    public string Serialize() => JsonSerializer.Serialize(this, JsonOptions);
+}
+
+public sealed class PackagedControllerEntry
+{
+    public string ControllerId { get; set; } = string.Empty;
+    public string OverrideId { get; set; } = string.Empty;
+    public string ArtifactRelativePath { get; set; } = string.Empty;
+    public string SkeletonSignature { get; set; } = string.Empty;
+    public string SemanticHash { get; set; } = string.Empty;
+    public List<string> RequiredClipIds { get; set; } = new();
+}
+
+public sealed class PackagedBindingEntry
+{
+    public string BindingId { get; set; } = string.Empty;
+    public string EntityGuid { get; set; } = string.Empty;
+    public string ControllerId { get; set; } = string.Empty;
+    public string OverrideMapId { get; set; } = string.Empty;
+    public string ArtifactRelativePath { get; set; } = string.Empty;
+    public string SkeletonSignature { get; set; } = string.Empty;
+    public List<string> PartEntityGuids { get; set; } = new();
+    public Dictionary<string, bool> DefaultBoolOverrides { get; set; } = new(StringComparer.Ordinal);
+    public Dictionary<string, int> DefaultIntOverrides { get; set; } = new(StringComparer.Ordinal);
+    public Dictionary<string, float> DefaultFloatOverrides { get; set; } = new(StringComparer.Ordinal);
+}
+
+// Standalone runtime package manifest (atlantis.anim_package/1) requiring no Editor or source GLB (Spec 0277 A3 R1).
+public sealed class AnimationPackageManifest
+{
+    public const string CurrentSchemaVersion = "atlantis.anim_package/1";
+
+    public string SchemaVersion { get; set; } = CurrentSchemaVersion;
+    public List<PackagedControllerEntry> Controllers { get; set; } = new();
+    public List<PackagedBindingEntry> Bindings { get; set; } = new();
+
+    public string Serialize() => JsonSerializer.Serialize(this, CompiledAnimationController.JsonOptions);
+
+    public static AnimationPackageManifest Deserialize(string json)
+    {
+        AnimationPackageManifest? m = JsonSerializer.Deserialize<AnimationPackageManifest>(json, CompiledAnimationController.JsonOptions);
+        if (m is null) throw new InvalidOperationException("Failed to deserialize AnimationPackageManifest.");
+        m.Controllers ??= new();
+        m.Bindings ??= new();
+        return m;
+    }
+}

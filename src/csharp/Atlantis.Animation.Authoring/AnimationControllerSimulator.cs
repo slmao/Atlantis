@@ -1,0 +1,496 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+
+namespace Atlantis.Animation.Authoring;
+
+public sealed record AnimSimEdgeEval(
+    string TransitionId,
+    string FromStateId,
+    string ToStateId,
+    bool IsAnyState,
+    int Priority,
+    bool ExitTimeMet,
+    bool ConditionsMet,
+    bool Won,
+    string Reason,
+    string ActualValues);
+
+public sealed record AnimSimFiredEvent(
+    string StateId,
+    int EventId,
+    int Payload,
+    float NormalizedTime);
+
+public sealed record AnimSimTickSnapshot(
+    ulong Tick,
+    string FromStateId,
+    string ActiveStateId,
+    string ActiveStateName,
+    float NormalizedTime,
+    float StateTimeSeconds,
+    int CompletedLoops,
+    float ClipDurationSeconds,
+    string? TransitionTakenId,
+    float BlendDurationSeconds,
+    IReadOnlyList<AnimSimEdgeEval> EvaluatedEdges,
+    IReadOnlyList<AnimSimFiredEvent> FiredEvents);
+
+public sealed class AnimSimResult
+{
+    public bool Ok => Diagnostics.Count == 0;
+    public IReadOnlyList<AnimSimTickSnapshot> Ticks { get; init; } = Array.Empty<AnimSimTickSnapshot>();
+    public IReadOnlyList<AnimDiagnostic> Diagnostics { get; init; } = Array.Empty<AnimDiagnostic>();
+}
+
+// Stateful deterministic simulator mirroring Atlantis.Engine.AnimatorHost tick-for-tick (Spec 0277 A3 R3).
+public sealed class AnimationControllerSimInstance
+{
+    private readonly AnimationControllerDocument _doc;
+    private readonly CompiledAnimationController _compiled;
+    private readonly float[] _clipDurations;
+    private readonly Dictionary<string, int> _paramIndexByName = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _stateIndexById = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _stateIndexByName = new(StringComparer.Ordinal);
+    private readonly bool[] _bools;
+    private readonly int[] _ints;
+    private readonly float[] _floats;
+    private readonly bool[] _triggers;
+    private readonly (AnimTransitionDoc Doc, int DefIndex)[][] _orderedEdgesByState;
+
+    private bool _started;
+    private int _currentState;
+    private int _forcedState = -1;
+    private float _stateTime;
+    private int _completedLoops;
+    private bool _playing;
+    private ulong _tick;
+
+    public AnimationControllerSimInstance(
+        AnimationControllerDocument doc,
+        CompiledAnimationController compiled,
+        IReadOnlyDictionary<string, float>? clipDurations = null,
+        IReadOnlyList<AnimationLibraryDocument>? libraries = null)
+    {
+        _doc = doc.Clone();
+        _compiled = compiled;
+        int pCount = _doc.Parameters.Count;
+        _bools = new bool[pCount];
+        _ints = new int[pCount];
+        _floats = new float[pCount];
+        _triggers = new bool[pCount];
+        for (int i = 0; i < pCount; ++i)
+        {
+            AnimParameterDoc p = _doc.Parameters[i];
+            _paramIndexByName[p.Name] = i;
+            _paramIndexByName[p.Id] = i;
+        }
+
+        int sCount = _doc.States.Count;
+        _clipDurations = new float[sCount];
+        _orderedEdgesByState = new (AnimTransitionDoc, int)[sCount][];
+        var libDurations = BuildLibraryDurationLookup(libraries);
+
+        for (int i = 0; i < sCount; ++i)
+        {
+            AnimStateDoc s = _doc.States[i];
+            CompiledStateDef cs = _compiled.States[i];
+            _stateIndexById[s.Id] = i;
+            _stateIndexByName[s.Name] = i;
+            _clipDurations[i] = ResolveDuration(cs.ClipId, cs.ClipName, clipDurations, libDurations);
+
+            var ordered = AnimationControllerCompiler.GetOrderedTransitionsForState(_doc, s.Id);
+            _orderedEdgesByState[i] = ordered.Select(static o => (o.Transition, o.DefinitionIndex)).ToArray();
+        }
+
+        Reset();
+    }
+
+    public ulong TickCount => _tick;
+    public int ActiveStateIndex => _currentState;
+    public string ActiveStateId => _currentState >= 0 && _currentState < _doc.States.Count ? _doc.States[_currentState].Id : string.Empty;
+    public string ActiveStateName => _currentState >= 0 && _currentState < _doc.States.Count ? _doc.States[_currentState].Name : string.Empty;
+    public float StateTimeSeconds => _stateTime;
+    public int CompletedLoops => _completedLoops;
+    public bool IsPlaying => _playing;
+    public float NormalizedTime
+    {
+        get
+        {
+            if (_currentState < 0 || _currentState >= _clipDurations.Length) return 0.0f;
+            float dur = _clipDurations[_currentState];
+            return dur > 0.0f ? Math.Clamp(_stateTime / dur, 0.0f, 1.0f) : 0.0f;
+        }
+    }
+
+    public void Reset()
+    {
+        for (int i = 0; i < _doc.Parameters.Count; ++i)
+        {
+            AnimParameterDoc p = _doc.Parameters[i];
+            _bools[i] = p.DefaultBool;
+            _ints[i] = p.DefaultInt;
+            _floats[i] = p.DefaultFloat;
+            _triggers[i] = false;
+        }
+        _currentState = Math.Clamp(_compiled.DefaultStateIndex, 0, Math.Max(0, _doc.States.Count - 1));
+        _forcedState = -1;
+        _started = false;
+        _stateTime = 0.0f;
+        _completedLoops = 0;
+        _playing = false;
+        _tick = 0UL;
+    }
+
+    public bool SetBool(string nameOrId, bool value)
+    {
+        if (!_paramIndexByName.TryGetValue(nameOrId, out int idx) || _doc.Parameters[idx].Kind != AnimParamKind.Bool) return false;
+        _bools[idx] = value;
+        return true;
+    }
+
+    public bool SetInt(string nameOrId, int value)
+    {
+        if (!_paramIndexByName.TryGetValue(nameOrId, out int idx) || _doc.Parameters[idx].Kind != AnimParamKind.Int) return false;
+        _ints[idx] = value;
+        return true;
+    }
+
+    public bool SetFloat(string nameOrId, float value)
+    {
+        if (!float.IsFinite(value)) return false;
+        if (!_paramIndexByName.TryGetValue(nameOrId, out int idx) || _doc.Parameters[idx].Kind != AnimParamKind.Float) return false;
+        _floats[idx] = value;
+        return true;
+    }
+
+    public bool SetTrigger(string nameOrId)
+    {
+        if (!_paramIndexByName.TryGetValue(nameOrId, out int idx) || _doc.Parameters[idx].Kind != AnimParamKind.Trigger) return false;
+        _triggers[idx] = true;
+        return true;
+    }
+
+    public bool ResetTrigger(string nameOrId)
+    {
+        if (!_paramIndexByName.TryGetValue(nameOrId, out int idx) || _doc.Parameters[idx].Kind != AnimParamKind.Trigger) return false;
+        _triggers[idx] = false;
+        return true;
+    }
+
+    public bool ForceState(string stateNameOrId)
+    {
+        if (_stateIndexById.TryGetValue(stateNameOrId, out int idx) || _stateIndexByName.TryGetValue(stateNameOrId, out idx))
+        {
+            _forcedState = idx;
+            return true;
+        }
+        return false;
+    }
+
+    public bool GetBool(string nameOrId) => _paramIndexByName.TryGetValue(nameOrId, out int i) && _bools[i];
+    public int GetInt(string nameOrId) => _paramIndexByName.TryGetValue(nameOrId, out int i) ? _ints[i] : 0;
+    public float GetFloat(string nameOrId) => _paramIndexByName.TryGetValue(nameOrId, out int i) ? _floats[i] : 0.0f;
+    public bool IsTriggerSet(string nameOrId) => _paramIndexByName.TryGetValue(nameOrId, out int i) && _triggers[i];
+
+    public AnimSimTickSnapshot Step(float dt)
+    {
+        ulong tick = _tick++;
+        var fired = new List<AnimSimFiredEvent>();
+        var evals = new List<AnimSimEdgeEval>();
+        string fromStateId = _started ? ActiveStateId : string.Empty;
+        string? transitionTakenId = null;
+        float blendUsed = 0.0f;
+
+        if (!_started)
+        {
+            int initial = _forcedState >= 0 ? _forcedState : _currentState;
+            _forcedState = -1;
+            _started = true;
+            EnterState(initial, fired);
+            AdvanceClock(dt, fired);
+            return BuildSnapshot(tick, fromStateId, transitionTakenId, blendUsed, evals, fired);
+        }
+
+        if (_forcedState >= 0)
+        {
+            int target = _forcedState;
+            _forcedState = -1;
+            fromStateId = ActiveStateId;
+            EnterState(target, fired);
+            AdvanceClock(dt, fired);
+            return BuildSnapshot(tick, fromStateId, "__forced__", 0.0f, evals, fired);
+        }
+
+        float curDur = _clipDurations[_currentState];
+        float curNorm = curDur > 0.0f ? Math.Clamp(_stateTime / curDur, 0.0f, 1.0f) : 1.0f;
+        float curTotalNorm = _completedLoops + curNorm;
+
+        AnimTransitionDoc? winner = null;
+        foreach (var (t, _) in _orderedEdgesByState[_currentState])
+        {
+            int toIdx = _stateIndexById[t.ToStateId];
+            if (winner is not null)
+            {
+                evals.Add(new AnimSimEdgeEval(t.Id, t.FromStateId, t.ToStateId, t.IsAnyState, t.Priority, false, false, false, "SkippedAfterWinner", string.Empty));
+                continue;
+            }
+            if (!t.CanTransitionToSelf && toIdx == _currentState)
+            {
+                evals.Add(new AnimSimEdgeEval(t.Id, t.FromStateId, t.ToStateId, t.IsAnyState, t.Priority, false, false, false, "SelfTransitionDisallowed", string.Empty));
+                continue;
+            }
+            bool exitMet = !t.HasExitTime || curTotalNorm >= t.ExitTimeNormalized;
+            var (condsMet, actualSummary) = EvaluateConditions(t);
+            if (!exitMet)
+            {
+                evals.Add(new AnimSimEdgeEval(t.Id, t.FromStateId, t.ToStateId, t.IsAnyState, t.Priority, false, condsMet, false,
+                    $"ExitTimeNotReached({curTotalNorm.ToString("0.###", CultureInfo.InvariantCulture)}<{t.ExitTimeNormalized.ToString("0.###", CultureInfo.InvariantCulture)})",
+                    actualSummary));
+                continue;
+            }
+            if (!condsMet)
+            {
+                evals.Add(new AnimSimEdgeEval(t.Id, t.FromStateId, t.ToStateId, t.IsAnyState, t.Priority, true, false, false, "ConditionFailed", actualSummary));
+                continue;
+            }
+
+            winner = t;
+            evals.Add(new AnimSimEdgeEval(t.Id, t.FromStateId, t.ToStateId, t.IsAnyState, t.Priority, true, true, true, "Taken", actualSummary));
+        }
+
+        if (winner is not null)
+        {
+            ConsumeTriggers(winner);
+            fromStateId = ActiveStateId;
+            transitionTakenId = winner.Id;
+            blendUsed = winner.BlendDurationSeconds;
+            EnterState(_stateIndexById[winner.ToStateId], fired);
+            AdvanceClock(dt, fired);
+            return BuildSnapshot(tick, fromStateId, transitionTakenId, blendUsed, evals, fired);
+        }
+
+        AdvanceClock(dt, fired);
+        return BuildSnapshot(tick, fromStateId, null, 0.0f, evals, fired);
+    }
+
+    private void EnterState(int stateIdx, List<AnimSimFiredEvent> fired)
+    {
+        _currentState = stateIdx;
+        _stateTime = 0.0f;
+        _completedLoops = 0;
+        _playing = true;
+        EmitEventsInRange(stateIdx, 0.0f, 0.0f, includeMin: true, fired);
+    }
+
+    private void AdvanceClock(float dt, List<AnimSimFiredEvent> fired)
+    {
+        if (!_playing || dt <= 0.0f) return;
+        CompiledStateDef state = _compiled.States[_currentState];
+        float dur = _clipDurations[_currentState];
+        if (dur <= 0.0f || state.Speed <= 0.0f) return;
+
+        float prevTime = _stateTime;
+        float prevNorm = Math.Clamp(prevTime / dur, 0.0f, 1.0f);
+        float nextTime = prevTime + dt * state.Speed;
+
+        if (state.Loop)
+        {
+            if (nextTime < dur)
+            {
+                _stateTime = nextTime;
+                EmitEventsInRange(_currentState, prevNorm, Math.Clamp(nextTime / dur, 0.0f, 1.0f), includeMin: false, fired);
+            }
+            else
+            {
+                int wraps = Math.Max(1, (int)Math.Floor((double)nextTime / dur));
+                double wrapped = nextTime - wraps * (double)dur;
+                if (wrapped < 0.0) wrapped = 0.0;
+                if (wrapped >= dur) { wrapped = 0.0; wraps++; }
+
+                EmitEventsInRange(_currentState, prevNorm, 1.0f, includeMin: false, fired);
+                int fullCycles = Math.Min(wraps - 1, 1024);
+                for (int k = 0; k < fullCycles; ++k)
+                    EmitEventsInRange(_currentState, 0.0f, 1.0f, includeMin: true, fired);
+
+                _completedLoops += wraps;
+                _stateTime = (float)wrapped;
+                EmitEventsInRange(_currentState, 0.0f, Math.Clamp(_stateTime / dur, 0.0f, 1.0f), includeMin: true, fired);
+            }
+        }
+        else if (nextTime >= dur)
+        {
+            _stateTime = dur;
+            _playing = false;
+            EmitEventsInRange(_currentState, prevNorm, 1.0f, includeMin: false, fired);
+        }
+        else
+        {
+            _stateTime = nextTime;
+            EmitEventsInRange(_currentState, prevNorm, Math.Clamp(nextTime / dur, 0.0f, 1.0f), includeMin: false, fired);
+        }
+    }
+
+    private void EmitEventsInRange(int stateIdx, float min, float max, bool includeMin, List<AnimSimFiredEvent> fired)
+    {
+        CompiledStateDef st = _compiled.States[stateIdx];
+        if (st.Events.Count == 0) return;
+
+        // Sort by NormalizedTime preserving definition order (same as AnimationGraphBuilder.AddState).
+        var ordered = st.Events
+            .Select(static (e, i) => (Event: e, Index: i))
+            .OrderBy(static x => x.Event.NormalizedTime)
+            .ThenBy(static x => x.Index);
+        foreach (var (ev, _) in ordered)
+        {
+            bool afterMin = includeMin ? ev.NormalizedTime >= min : ev.NormalizedTime > min;
+            if (afterMin && ev.NormalizedTime <= max)
+                fired.Add(new AnimSimFiredEvent(st.Id, ev.EventId, ev.Payload, ev.NormalizedTime));
+        }
+    }
+
+    private (bool Met, string ActualSummary) EvaluateConditions(AnimTransitionDoc t)
+    {
+        if (t.Conditions.Count == 0) return (true, "unconditional");
+        bool allMet = true;
+        var parts = new List<string>(t.Conditions.Count);
+        foreach (AnimConditionDoc c in t.Conditions)
+        {
+            int idx = _paramIndexByName[c.ParamId];
+            AnimParameterDoc p = _doc.Parameters[idx];
+            bool ok = p.Kind switch
+            {
+                AnimParamKind.Bool => c.Op == AnimConditionOp.IsTrue ? _bools[idx] : !_bools[idx],
+                AnimParamKind.Trigger => _triggers[idx],
+                AnimParamKind.Int => c.Op switch
+                {
+                    AnimConditionOp.Equals => _ints[idx] == c.ThresholdInt,
+                    AnimConditionOp.NotEquals => _ints[idx] != c.ThresholdInt,
+                    AnimConditionOp.Greater => _ints[idx] > c.ThresholdInt,
+                    AnimConditionOp.Less => _ints[idx] < c.ThresholdInt,
+                    AnimConditionOp.GreaterOrEqual => _ints[idx] >= c.ThresholdInt,
+                    AnimConditionOp.LessOrEqual => _ints[idx] <= c.ThresholdInt,
+                    _ => false,
+                },
+                AnimParamKind.Float => c.Op switch
+                {
+                    AnimConditionOp.Greater => _floats[idx] > c.ThresholdFloat,
+                    AnimConditionOp.Less => _floats[idx] < c.ThresholdFloat,
+                    AnimConditionOp.GreaterOrEqual => _floats[idx] >= c.ThresholdFloat,
+                    AnimConditionOp.LessOrEqual => _floats[idx] <= c.ThresholdFloat,
+                    _ => false,
+                },
+                _ => false,
+            };
+            if (!ok) allMet = false;
+            string actual = p.Kind switch
+            {
+                AnimParamKind.Bool => _bools[idx] ? "true" : "false",
+                AnimParamKind.Trigger => _triggers[idx] ? "set" : "unset",
+                AnimParamKind.Int => _ints[idx].ToString(CultureInfo.InvariantCulture),
+                AnimParamKind.Float => _floats[idx].ToString("0.###", CultureInfo.InvariantCulture),
+                _ => "?",
+            };
+            parts.Add($"{p.Name}={actual}({(ok ? "ok" : "fail")})");
+        }
+        return (allMet, string.Join(", ", parts));
+    }
+
+    private void ConsumeTriggers(AnimTransitionDoc winner)
+    {
+        foreach (AnimConditionDoc c in winner.Conditions)
+        {
+            if (c.Op != AnimConditionOp.Triggered) continue;
+            if (_paramIndexByName.TryGetValue(c.ParamId, out int idx) && _doc.Parameters[idx].Kind == AnimParamKind.Trigger)
+                _triggers[idx] = false;
+        }
+    }
+
+    private AnimSimTickSnapshot BuildSnapshot(
+        ulong tick, string fromStateId, string? transitionTakenId, float blendUsed,
+        List<AnimSimEdgeEval> evals, List<AnimSimFiredEvent> fired)
+    {
+        float dur = _clipDurations[_currentState];
+        float norm = dur > 0.0f ? Math.Clamp(_stateTime / dur, 0.0f, 1.0f) : 0.0f;
+        return new AnimSimTickSnapshot(
+            tick, fromStateId, ActiveStateId, ActiveStateName, norm, _stateTime,
+            _completedLoops, dur, transitionTakenId, blendUsed, evals, fired);
+    }
+
+    private static Dictionary<string, float> BuildLibraryDurationLookup(IReadOnlyList<AnimationLibraryDocument>? libraries)
+    {
+        var map = new Dictionary<string, float>(StringComparer.Ordinal);
+        if (libraries is null) return map;
+        foreach (AnimationLibraryDocument lib in libraries)
+        {
+            foreach (AnimationLibraryClipDoc c in lib.Clips)
+            {
+                if (c.DurationSeconds <= 0.0f) continue;
+                if (!string.IsNullOrEmpty(c.ClipId)) map.TryAdd(c.ClipId, c.DurationSeconds);
+                if (!string.IsNullOrEmpty(c.Name)) map.TryAdd(c.Name, c.DurationSeconds);
+            }
+        }
+        return map;
+    }
+
+    private static float ResolveDuration(
+        string clipId, string clipName,
+        IReadOnlyDictionary<string, float>? explicitDurations,
+        Dictionary<string, float> libDurations)
+    {
+        if (explicitDurations is not null)
+        {
+            if (!string.IsNullOrEmpty(clipId) && explicitDurations.TryGetValue(clipId, out float d1) && d1 > 0.0f) return d1;
+            if (!string.IsNullOrEmpty(clipName) && explicitDurations.TryGetValue(clipName, out float d2) && d2 > 0.0f) return d2;
+        }
+        if (!string.IsNullOrEmpty(clipId) && libDurations.TryGetValue(clipId, out float d3) && d3 > 0.0f) return d3;
+        if (!string.IsNullOrEmpty(clipName) && libDurations.TryGetValue(clipName, out float d4) && d4 > 0.0f) return d4;
+        return 1.0f;
+    }
+}
+
+public static class AnimationControllerSimulator
+{
+    public static AnimSimResult Simulate(
+        AnimationControllerDocument controller,
+        AnimationInputScript script,
+        IReadOnlyDictionary<string, float>? clipDurations = null,
+        IReadOnlyList<AnimationLibraryDocument>? libraries = null,
+        AnimatorOverrideMapDocument? overrideMap = null,
+        IReadOnlyList<AnimationClipMetadataDocument>? clipMetadata = null)
+    {
+        var diags = new List<AnimDiagnostic>(script.Validate());
+        AnimationCompileResult compiled = AnimationControllerCompiler.Compile(controller, libraries, overrideMap, clipMetadata);
+        diags.AddRange(compiled.Errors);
+        if (diags.Count > 0 || compiled.Compiled is null)
+            return new AnimSimResult { Diagnostics = diags };
+
+        var sim = new AnimationControllerSimInstance(controller, compiled.Compiled, clipDurations, libraries);
+        foreach ((string k, bool v) in script.InitialBools) sim.SetBool(k, v);
+        foreach ((string k, int v) in script.InitialInts) sim.SetInt(k, v);
+        foreach ((string k, float v) in script.InitialFloats) sim.SetFloat(k, v);
+
+        var snapshots = new List<AnimSimTickSnapshot>((int)Math.Min(script.TickCount, 100_000UL));
+        int evIdx = 0;
+        for (ulong tick = 0; tick < script.TickCount; ++tick)
+        {
+            while (evIdx < script.Events.Count && script.Events[evIdx].Tick == tick)
+            {
+                AnimInputEvent ev = script.Events[evIdx++];
+                switch (ev.Action)
+                {
+                    case AnimInputActionKind.SetBool: sim.SetBool(ev.TargetName, ev.BoolValue); break;
+                    case AnimInputActionKind.SetInt: sim.SetInt(ev.TargetName, ev.IntValue); break;
+                    case AnimInputActionKind.SetFloat: sim.SetFloat(ev.TargetName, ev.FloatValue); break;
+                    case AnimInputActionKind.SetTrigger: sim.SetTrigger(ev.TargetName); break;
+                    case AnimInputActionKind.ResetTrigger: sim.ResetTrigger(ev.TargetName); break;
+                    case AnimInputActionKind.ForceState: sim.ForceState(ev.TargetName); break;
+                }
+            }
+            snapshots.Add(sim.Step(script.FixedDeltaSeconds));
+        }
+
+        return new AnimSimResult { Ticks = snapshots, Diagnostics = diags };
+    }
+}

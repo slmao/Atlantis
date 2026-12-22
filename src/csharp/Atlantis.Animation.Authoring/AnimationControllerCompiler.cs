@@ -1,0 +1,607 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+namespace Atlantis.Animation.Authoring;
+
+public sealed class AnimationCompileResult
+{
+    public bool Ok => Errors.Count == 0 && Compiled is not null;
+    public CompiledAnimationController? Compiled { get; init; }
+    public IReadOnlyList<AnimDiagnostic> Errors { get; init; } = Array.Empty<AnimDiagnostic>();
+    public IReadOnlyList<AnimDiagnostic> Warnings { get; init; } = Array.Empty<AnimDiagnostic>();
+    public IReadOnlyList<string> RequiredClipIds { get; init; } = Array.Empty<string>();
+}
+
+public sealed class AnimationPackageBuildResult
+{
+    public bool Ok => Errors.Count == 0 && Manifest is not null;
+    public string OutputDirectory { get; init; } = string.Empty;
+    public string ManifestPath { get; init; } = string.Empty;
+    public AnimationPackageManifest? Manifest { get; init; }
+    public IReadOnlyList<AnimDiagnostic> Errors { get; init; } = Array.Empty<AnimDiagnostic>();
+    public IReadOnlyList<AnimDiagnostic> Warnings { get; init; } = Array.Empty<AnimDiagnostic>();
+}
+
+// Managed headless compiler, override resolver, binding checker, and standalone packager (Spec 0277 A3 R1 / ADR 0314).
+public static class AnimationControllerCompiler
+{
+    // Exact runtime transition evaluation order: AnyState first, then Priority ascending, then definition index.
+    public static IReadOnlyList<(AnimTransitionDoc Transition, int DefinitionIndex, bool IsAnyState)> GetOrderedTransitionsForState(
+        AnimationControllerDocument doc, string stateId)
+    {
+        var anyList = new List<(AnimTransitionDoc T, int Idx)>();
+        var stateList = new List<(AnimTransitionDoc T, int Idx)>();
+        for (int i = 0; i < doc.Transitions.Count; ++i)
+        {
+            AnimTransitionDoc t = doc.Transitions[i];
+            if (t.IsAnyState) anyList.Add((t, i));
+            else if (string.Equals(t.FromStateId, stateId, StringComparison.Ordinal)) stateList.Add((t, i));
+        }
+
+        static int Compare((AnimTransitionDoc T, int Idx) a, (AnimTransitionDoc T, int Idx) b)
+        {
+            int c = a.T.Priority.CompareTo(b.T.Priority);
+            return c != 0 ? c : a.Idx.CompareTo(b.Idx);
+        }
+
+        anyList.Sort(Compare);
+        stateList.Sort(Compare);
+
+        var ordered = new List<(AnimTransitionDoc, int, bool)>(anyList.Count + stateList.Count);
+        foreach (var (t, idx) in anyList) ordered.Add((t, idx, true));
+        foreach (var (t, idx) in stateList) ordered.Add((t, idx, false));
+        return ordered;
+    }
+
+    public static AnimationCompileResult Compile(
+        AnimationControllerDocument controller,
+        IReadOnlyList<AnimationLibraryDocument>? libraries = null,
+        AnimatorOverrideMapDocument? overrideMap = null,
+        IReadOnlyList<AnimationClipMetadataDocument>? clipMetadata = null)
+    {
+        var errors = new List<AnimDiagnostic>(AnimationControllerDocument.Validate(controller));
+        var warnings = new List<AnimDiagnostic>();
+
+        if (overrideMap is not null)
+        {
+            if (!string.Equals(overrideMap.SchemaVersion, AnimatorOverrideMapDocument.CurrentSchemaVersion, StringComparison.Ordinal))
+                errors.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, overrideMap.OverrideId, "schemaVersion", Expected: AnimatorOverrideMapDocument.CurrentSchemaVersion, Actual: overrideMap.SchemaVersion, Message: "Unsupported override map schema."));
+            if (!string.IsNullOrEmpty(overrideMap.BaseControllerId) && !string.Equals(overrideMap.BaseControllerId, controller.DocumentId, StringComparison.Ordinal))
+                errors.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, overrideMap.OverrideId, "baseControllerId", Expected: controller.DocumentId, Actual: overrideMap.BaseControllerId, Message: $"Override '{overrideMap.OverrideId}' targets '{overrideMap.BaseControllerId}', not '{controller.DocumentId}'."));
+            if (!string.IsNullOrEmpty(controller.SkeletonSignature) && !string.IsNullOrEmpty(overrideMap.SkeletonSignature) &&
+                !string.Equals(controller.SkeletonSignature, overrideMap.SkeletonSignature, StringComparison.Ordinal))
+            {
+                errors.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, overrideMap.OverrideId, "skeletonSignature", Expected: controller.SkeletonSignature, Actual: overrideMap.SkeletonSignature, Suggestion: "V1 override maps require the same skeletonSignature.", Message: "Override map skeletonSignature does not match controller."));
+            }
+        }
+
+        // Graph reachability & shadowed-transition advisory warnings.
+        AnalyzeGraphWarnings(controller, warnings);
+
+        // Build clip lookup if libraries were provided.
+        Dictionary<string, AnimationLibraryClipDoc>? clipById = null;
+        Dictionary<string, List<AnimationLibraryClipDoc>>? clipsByName = null;
+        if (libraries is not null && libraries.Count > 0)
+        {
+            clipById = new(StringComparer.Ordinal);
+            clipsByName = new(StringComparer.Ordinal);
+            foreach (AnimationLibraryDocument lib in libraries)
+            {
+                foreach (AnimationLibraryClipDoc c in lib.Clips)
+                {
+                    if (!string.IsNullOrEmpty(c.ClipId)) clipById.TryAdd(c.ClipId, c);
+                    if (!clipsByName.TryGetValue(c.Name, out var list)) clipsByName[c.Name] = list = new();
+                    list.Add(c);
+                }
+            }
+        }
+
+        var metaByClipId = new Dictionary<string, AnimationClipMetadataDocument>(StringComparer.Ordinal);
+        if (clipMetadata is not null)
+        {
+            foreach (AnimationClipMetadataDocument m in clipMetadata)
+            {
+                if (!string.IsNullOrEmpty(m.ClipId)) metaByClipId[m.ClipId] = m;
+            }
+        }
+
+        var compiledParams = new List<CompiledParamDef>(controller.Parameters.Count);
+        var paramIndexById = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (int i = 0; i < controller.Parameters.Count; ++i)
+        {
+            AnimParameterDoc p = controller.Parameters[i];
+            paramIndexById[p.Id] = i;
+            compiledParams.Add(new CompiledParamDef
+            {
+                Name = p.Name,
+                Kind = ToCamelKind(p.Kind),
+                DefaultBool = p.DefaultBool,
+                DefaultInt = p.DefaultInt,
+                DefaultFloat = p.DefaultFloat,
+            });
+        }
+
+        var compiledStates = new List<CompiledStateDef>(controller.States.Count);
+        var stateIndexById = new Dictionary<string, int>(StringComparer.Ordinal);
+        var requiredClipIds = new HashSet<string>(StringComparer.Ordinal);
+        int defaultStateIndex = -1;
+
+        for (int i = 0; i < controller.States.Count; ++i)
+        {
+            AnimStateDoc s = controller.States[i];
+            stateIndexById[s.Id] = i;
+            if (string.Equals(s.Id, controller.DefaultStateId, StringComparison.Ordinal)) defaultStateIndex = i;
+
+            string effectiveClipId = s.ClipId;
+            string effectiveClipName = s.ClipRef;
+            if (overrideMap is not null)
+            {
+                AnimClipOverrideEntry? ov = overrideMap.Entries.Find(e =>
+                    (!string.IsNullOrEmpty(e.StateId) && string.Equals(e.StateId, s.Id, StringComparison.Ordinal)) ||
+                    (!string.IsNullOrEmpty(e.SourceClipId) && !string.IsNullOrEmpty(s.ClipId) && string.Equals(e.SourceClipId, s.ClipId, StringComparison.Ordinal)));
+                if (ov is not null)
+                {
+                    if (!string.IsNullOrEmpty(ov.TargetClipId)) effectiveClipId = ov.TargetClipId;
+                    if (!string.IsNullOrEmpty(ov.TargetClipRef)) effectiveClipName = ov.TargetClipRef;
+                }
+            }
+
+            if (clipById is not null && clipsByName is not null)
+            {
+                AnimationLibraryClipDoc? resolvedClip = null;
+                if (!string.IsNullOrWhiteSpace(effectiveClipId))
+                {
+                    if (!clipById.TryGetValue(effectiveClipId, out resolvedClip))
+                    {
+                        errors.Add(new AnimDiagnostic(AnimErrorCode.ObjectNotFound, s.Id, "clipId", Actual: effectiveClipId,
+                            Suggestion: "Assign an existing ClipId from a compatible AnimationLibrary.",
+                            Message: $"State '{s.Name}' references missing ClipId '{effectiveClipId}'."));
+                    }
+                }
+                else if (!string.IsNullOrWhiteSpace(effectiveClipName))
+                {
+                    if (!clipsByName.TryGetValue(effectiveClipName, out var matches) || matches.Count == 0)
+                    {
+                        errors.Add(new AnimDiagnostic(AnimErrorCode.ObjectNotFound, s.Id, "clipRef", Actual: effectiveClipName,
+                            Suggestion: "Assign a valid clipId or clipRef from available libraries.",
+                            Message: $"State '{s.Name}' references missing clipRef '{effectiveClipName}'."));
+                    }
+                    else if (matches.Count > 1)
+                    {
+                        errors.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, s.Id, "clipRef", Actual: effectiveClipName,
+                            Suggestion: "Specify explicit clipId to disambiguate duplicate clip names.",
+                            Message: $"State '{s.Name}' clipRef '{effectiveClipName}' is ambiguous ({matches.Count} matches)."));
+                    }
+                    else
+                    {
+                        resolvedClip = matches[0];
+                    }
+                }
+
+                if (resolvedClip is not null)
+                {
+                    if (!string.IsNullOrEmpty(controller.SkeletonSignature) && !string.IsNullOrEmpty(resolvedClip.SkeletonSignature) &&
+                        !string.Equals(controller.SkeletonSignature, resolvedClip.SkeletonSignature, StringComparison.Ordinal))
+                    {
+                        errors.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, s.Id, "skeletonSignature",
+                            Expected: controller.SkeletonSignature, Actual: resolvedClip.SkeletonSignature,
+                            Suggestion: "Use a clip compatible with the controller's skeletonSignature.",
+                            Message: $"State '{s.Name}' clip '{resolvedClip.Name}' has incompatible skeleton '{resolvedClip.SkeletonSignature}'."));
+                    }
+                    effectiveClipId = resolvedClip.ClipId;
+                    effectiveClipName = resolvedClip.Name;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(effectiveClipName)) effectiveClipName = effectiveClipId;
+            if (!string.IsNullOrWhiteSpace(effectiveClipId)) requiredClipIds.Add(effectiveClipId);
+
+            var events = new List<CompiledEventDef>();
+            foreach (AnimStateEventDoc ev in s.Events)
+                events.Add(new CompiledEventDef { NormalizedTime = ev.NormalizedTime, EventId = ev.EventId, Payload = ev.Payload });
+
+            // Merge authored A2 clip-level event tracks (converted to normalized time) if clip metadata was provided.
+            if (!string.IsNullOrEmpty(effectiveClipId) && metaByClipId.TryGetValue(effectiveClipId, out AnimationClipMetadataDocument? meta) &&
+                meta.SourceDurationSeconds > 1e-6f)
+            {
+                foreach (AnimClipEventDoc cev in meta.Events)
+                {
+                    if (cev.TimeSeconds < 0.0f || cev.TimeSeconds > meta.SourceDurationSeconds + 1e-5f) continue;
+                    events.Add(new CompiledEventDef
+                    {
+                        NormalizedTime = AnimationClipMetadataDocument.SecondsToNormalized(cev.TimeSeconds, 0.0f, meta.SourceDurationSeconds),
+                        EventId = cev.EventId,
+                        Payload = cev.Payload,
+                    });
+                }
+            }
+
+            compiledStates.Add(new CompiledStateDef
+            {
+                Id = s.Id,
+                Name = s.Name,
+                ClipId = effectiveClipId,
+                ClipName = effectiveClipName,
+                Loop = s.Loop,
+                Speed = s.Speed,
+                Events = events,
+            });
+        }
+
+        if (errors.Count > 0)
+        {
+            return new AnimationCompileResult { Errors = errors, Warnings = warnings };
+        }
+
+        var compiledTransitions = new List<CompiledTransitionDef>(controller.Transitions.Count);
+        foreach (AnimTransitionDoc t in controller.Transitions)
+        {
+            int fromIdx = t.IsAnyState ? -1 : stateIndexById[t.FromStateId];
+            int toIdx = stateIndexById[t.ToStateId];
+            var conds = new List<CompiledConditionDef>(t.Conditions.Count);
+            foreach (AnimConditionDoc c in t.Conditions)
+            {
+                conds.Add(new CompiledConditionDef
+                {
+                    ParamIndex = paramIndexById[c.ParamId],
+                    Op = ToCamelOp(c.Op),
+                    ThresholdFloat = c.ThresholdFloat,
+                    ThresholdInt = c.ThresholdInt,
+                });
+            }
+            compiledTransitions.Add(new CompiledTransitionDef
+            {
+                FromStateIndex = fromIdx,
+                ToStateIndex = toIdx,
+                BlendDurationSeconds = t.BlendDurationSeconds,
+                HasExitTime = t.HasExitTime,
+                ExitTimeNormalized = t.ExitTimeNormalized,
+                Priority = t.Priority,
+                CanTransitionToSelf = t.CanTransitionToSelf,
+                Conditions = conds,
+            });
+        }
+
+        var compiled = new CompiledAnimationController
+        {
+            ControllerId = controller.DocumentId,
+            OverrideId = overrideMap?.OverrideId ?? string.Empty,
+            SkeletonSignature = controller.SkeletonSignature,
+            SemanticHash = controller.ComputeSemanticHash(),
+            DefaultStateIndex = defaultStateIndex,
+            Parameters = compiledParams,
+            States = compiledStates,
+            Transitions = compiledTransitions,
+        };
+
+        return new AnimationCompileResult
+        {
+            Compiled = compiled,
+            Errors = errors,
+            Warnings = warnings,
+            RequiredClipIds = requiredClipIds.OrderBy(static id => id, StringComparer.Ordinal).ToArray(),
+        };
+    }
+
+    public static IReadOnlyList<AnimDiagnostic> ValidateBinding(
+        AnimatorBindingDocument binding,
+        AnimationControllerDocument? controller,
+        IReadOnlyList<AnimationLibraryDocument> libraries,
+        AnimatorOverrideMapDocument? overrideMap = null)
+    {
+        var diags = new List<AnimDiagnostic>();
+        string objId = string.IsNullOrWhiteSpace(binding.EntityGuid) ? binding.BindingId : binding.EntityGuid;
+
+        if (!string.Equals(binding.SchemaVersion, AnimatorBindingDocument.CurrentSchemaVersion, StringComparison.Ordinal))
+            diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, objId, "schemaVersion", Expected: AnimatorBindingDocument.CurrentSchemaVersion, Actual: binding.SchemaVersion, Message: "Unsupported binding schema."));
+        if (string.IsNullOrWhiteSpace(binding.EntityGuid))
+            diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, objId, "entityGuid", Message: $"Binding '{binding.BindingId}' is missing root entityGuid."));
+        if (binding.PartEntityGuids.Count == 0)
+            diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, objId, "partEntityGuids", Suggestion: "Bind at least one skinned renderable part entity.", Message: $"Binding '{binding.BindingId}' ({objId}) has no bound partEntityGuids."));
+        if (controller is null)
+        {
+            diags.Add(new AnimDiagnostic(AnimErrorCode.ObjectNotFound, objId, "controllerId", Actual: binding.ControllerId, Suggestion: "Assign an existing controller document.", Message: $"Binding '{binding.BindingId}' ({objId}) references missing controller '{binding.ControllerId}'."));
+            return diags;
+        }
+        if (!string.IsNullOrWhiteSpace(binding.OverrideMapId) && overrideMap is null)
+        {
+            diags.Add(new AnimDiagnostic(AnimErrorCode.ObjectNotFound, objId, "overrideMapId", Actual: binding.OverrideMapId, Suggestion: "Provide the referenced AnimatorOverrideMapDocument or clear overrideMapId.", Message: $"Binding '{binding.BindingId}' ({objId}) references missing overrideMap '{binding.OverrideMapId}'."));
+            return diags;
+        }
+        if (!string.IsNullOrEmpty(binding.SkeletonSignature) && !string.IsNullOrEmpty(controller.SkeletonSignature) &&
+            !string.Equals(binding.SkeletonSignature, controller.SkeletonSignature, StringComparison.Ordinal))
+        {
+            diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, objId, "skeletonSignature", Expected: controller.SkeletonSignature, Actual: binding.SkeletonSignature, Suggestion: "Bind a controller matching the character skeletonSignature.", Message: $"Entity '{objId}' skeleton '{binding.SkeletonSignature}' is incompatible with controller '{controller.DocumentId}'."));
+        }
+
+        // Validate default parameter overrides against declared parameter names & types.
+        var paramByName = controller.Parameters.ToDictionary(static p => p.Name, StringComparer.Ordinal);
+        foreach (string k in binding.DefaultBoolOverrides.Keys)
+        {
+            if (!paramByName.TryGetValue(k, out AnimParameterDoc? p) || p.Kind != AnimParamKind.Bool)
+                diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, objId, $"defaultBoolOverrides.{k}", Message: $"Entity '{objId}' default bool override '{k}' does not match a Bool parameter."));
+        }
+        foreach (string k in binding.DefaultIntOverrides.Keys)
+        {
+            if (!paramByName.TryGetValue(k, out AnimParameterDoc? p) || p.Kind != AnimParamKind.Int)
+                diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, objId, $"defaultIntOverrides.{k}", Message: $"Entity '{objId}' default int override '{k}' does not match an Int parameter."));
+        }
+        foreach ((string k, float v) in binding.DefaultFloatOverrides)
+        {
+            if (!paramByName.TryGetValue(k, out AnimParameterDoc? p) || p.Kind != AnimParamKind.Float || !float.IsFinite(v))
+                diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, objId, $"defaultFloatOverrides.{k}", Message: $"Entity '{objId}' default float override '{k}' is invalid."));
+        }
+
+        AnimationCompileResult compiled = Compile(controller, libraries, overrideMap);
+        diags.AddRange(compiled.Errors);
+        return diags;
+    }
+
+    public static AnimationPackageBuildResult BuildPackage(
+        string outputDirectory,
+        IReadOnlyList<AnimationControllerDocument> controllers,
+        IReadOnlyList<AnimationLibraryDocument> libraries,
+        IReadOnlyList<AnimatorOverrideMapDocument>? overrides = null,
+        IReadOnlyList<AnimatorBindingDocument>? bindings = null,
+        IReadOnlyList<AnimationClipMetadataDocument>? clipMetadata = null)
+    {
+        var errors = new List<AnimDiagnostic>();
+        var warnings = new List<AnimDiagnostic>();
+        var controllerById = controllers.ToDictionary(static c => c.DocumentId, StringComparer.Ordinal);
+        var overrideById = (overrides ?? Array.Empty<AnimatorOverrideMapDocument>()).ToDictionary(static o => o.OverrideId, StringComparer.Ordinal);
+        var compiledOutputs = new List<(string RelPath, CompiledAnimationController Compiled, PackagedControllerEntry Entry)>();
+        var seenRelPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void CompileOne(AnimationControllerDocument ctrl, AnimatorOverrideMapDocument? ov)
+        {
+            string key = ov is null ? SanitizeFileName(ctrl.DocumentId) : $"{SanitizeFileName(ctrl.DocumentId)}__{SanitizeFileName(ov.OverrideId)}";
+            string relPath = $"compiled/{key}.animcompiled.json";
+            if (!seenRelPaths.Add(relPath)) return;
+
+            AnimationCompileResult res = Compile(ctrl, libraries, ov, clipMetadata);
+            errors.AddRange(res.Errors);
+            warnings.AddRange(res.Warnings);
+            if (res.Compiled is not null)
+            {
+                compiledOutputs.Add((relPath, res.Compiled, new PackagedControllerEntry
+                {
+                    ControllerId = ctrl.DocumentId,
+                    OverrideId = ov?.OverrideId ?? string.Empty,
+                    ArtifactRelativePath = relPath,
+                    SkeletonSignature = res.Compiled.SkeletonSignature,
+                    SemanticHash = res.Compiled.SemanticHash,
+                    RequiredClipIds = res.RequiredClipIds.ToList(),
+                }));
+            }
+        }
+
+        foreach (AnimationControllerDocument c in controllers) CompileOne(c, null);
+        if (overrides is not null)
+        {
+            foreach (AnimatorOverrideMapDocument ov in overrides)
+            {
+                if (!controllerById.TryGetValue(ov.BaseControllerId, out AnimationControllerDocument? baseCtrl))
+                {
+                    errors.Add(new AnimDiagnostic(AnimErrorCode.ObjectNotFound, ov.OverrideId, "baseControllerId", Actual: ov.BaseControllerId, Message: $"Override '{ov.OverrideId}' references missing controller '{ov.BaseControllerId}'."));
+                    continue;
+                }
+                CompileOne(baseCtrl, ov);
+            }
+        }
+
+        var bindingEntries = new List<PackagedBindingEntry>();
+        if (bindings is not null)
+        {
+            foreach (AnimatorBindingDocument b in bindings)
+            {
+                controllerById.TryGetValue(b.ControllerId, out AnimationControllerDocument? ctrl);
+                AnimatorOverrideMapDocument? ov = string.IsNullOrWhiteSpace(b.OverrideMapId) ? null : (overrideById.TryGetValue(b.OverrideMapId, out var o) ? o : null);
+                IReadOnlyList<AnimDiagnostic> bErrors = ValidateBinding(b, ctrl, libraries, ov);
+                errors.AddRange(bErrors);
+                if (bErrors.Count == 0 && ctrl is not null)
+                {
+                    string key = ov is null ? SanitizeFileName(ctrl.DocumentId) : $"{SanitizeFileName(ctrl.DocumentId)}__{SanitizeFileName(ov.OverrideId)}";
+                    bindingEntries.Add(new PackagedBindingEntry
+                    {
+                        BindingId = b.BindingId,
+                        EntityGuid = b.EntityGuid,
+                        ControllerId = b.ControllerId,
+                        OverrideMapId = b.OverrideMapId,
+                        ArtifactRelativePath = $"compiled/{key}.animcompiled.json",
+                        SkeletonSignature = b.SkeletonSignature,
+                        PartEntityGuids = new List<string>(b.PartEntityGuids),
+                        DefaultBoolOverrides = new Dictionary<string, bool>(b.DefaultBoolOverrides, StringComparer.Ordinal),
+                        DefaultIntOverrides = new Dictionary<string, int>(b.DefaultIntOverrides, StringComparer.Ordinal),
+                        DefaultFloatOverrides = new Dictionary<string, float>(b.DefaultFloatOverrides, StringComparer.Ordinal),
+                    });
+                }
+            }
+        }
+
+        if (errors.Count > 0)
+        {
+            return new AnimationPackageBuildResult { OutputDirectory = outputDirectory, Errors = errors, Warnings = warnings };
+        }
+
+        Directory.CreateDirectory(outputDirectory);
+        Directory.CreateDirectory(Path.Combine(outputDirectory, "compiled"));
+        var utf8 = new UTF8Encoding(false);
+        foreach (var (relPath, compiled, _) in compiledOutputs)
+        {
+            string full = Path.Combine(outputDirectory, relPath.Replace('/', Path.DirectorySeparatorChar));
+            string tmp = full + ".tmp." + Guid.NewGuid().ToString("N");
+            File.WriteAllText(tmp, compiled.Serialize(), utf8);
+            File.Move(tmp, full, overwrite: true);
+        }
+
+        var manifest = new AnimationPackageManifest
+        {
+            Controllers = compiledOutputs.Select(static x => x.Entry).ToList(),
+            Bindings = bindingEntries,
+        };
+        string manifestPath = Path.Combine(outputDirectory, "anim_package.manifest.json");
+        string tmpManifest = manifestPath + ".tmp." + Guid.NewGuid().ToString("N");
+        File.WriteAllText(tmpManifest, manifest.Serialize(), utf8);
+        File.Move(tmpManifest, manifestPath, overwrite: true);
+
+        return new AnimationPackageBuildResult
+        {
+            OutputDirectory = outputDirectory,
+            ManifestPath = manifestPath,
+            Manifest = manifest,
+            Errors = errors,
+            Warnings = warnings,
+        };
+    }
+
+    // Generates an editable discrete Idle -> Walk -> Run locomotion controller template with clean layout (Spec 0277 A3 R1).
+    public static AnimationControllerDocument CreateLocomotionTemplate(
+        string documentId,
+        string skeletonSignature,
+        AnimationLibraryClipDoc idleClip,
+        AnimationLibraryClipDoc walkClip,
+        AnimationLibraryClipDoc runClip)
+    {
+        return new AnimationControllerDocument
+        {
+            DocumentId = documentId,
+            SkeletonSignature = skeletonSignature,
+            DefaultStateId = "st_idle",
+            Parameters =
+            {
+                new AnimParameterDoc { Id = "p_speed", Name = "Speed", Kind = AnimParamKind.Float, Unit = "m/s", DefaultFloat = 0.0f },
+                new AnimParameterDoc { Id = "p_grounded", Name = "Grounded", Kind = AnimParamKind.Bool, DefaultBool = true },
+            },
+            States =
+            {
+                new AnimStateDoc { Id = "st_idle", Name = "Idle", ClipId = idleClip.ClipId, ClipRef = idleClip.Name, Loop = true, Speed = 1.0f },
+                new AnimStateDoc { Id = "st_walk", Name = "Walk", ClipId = walkClip.ClipId, ClipRef = walkClip.Name, Loop = true, Speed = 1.0f },
+                new AnimStateDoc { Id = "st_run", Name = "Run", ClipId = runClip.ClipId, ClipRef = runClip.Name, Loop = true, Speed = 1.0f },
+            },
+            Transitions =
+            {
+                new AnimTransitionDoc
+                {
+                    Id = "tr_idle_walk", FromStateId = "st_idle", ToStateId = "st_walk", BlendDurationSeconds = 0.12f, Priority = 10,
+                    Conditions =
+                    {
+                        new AnimConditionDoc { ParamId = "p_grounded", Op = AnimConditionOp.IsTrue },
+                        new AnimConditionDoc { ParamId = "p_speed", Op = AnimConditionOp.Greater, ThresholdFloat = 0.10f },
+                    },
+                },
+                new AnimTransitionDoc
+                {
+                    Id = "tr_walk_idle", FromStateId = "st_walk", ToStateId = "st_idle", BlendDurationSeconds = 0.15f, Priority = 10,
+                    Conditions = { new AnimConditionDoc { ParamId = "p_speed", Op = AnimConditionOp.Less, ThresholdFloat = 0.05f } },
+                },
+                new AnimTransitionDoc
+                {
+                    Id = "tr_walk_run", FromStateId = "st_walk", ToStateId = "st_run", BlendDurationSeconds = 0.12f, Priority = 10,
+                    Conditions = { new AnimConditionDoc { ParamId = "p_speed", Op = AnimConditionOp.GreaterOrEqual, ThresholdFloat = 3.0f } },
+                },
+                new AnimTransitionDoc
+                {
+                    Id = "tr_run_walk", FromStateId = "st_run", ToStateId = "st_walk", BlendDurationSeconds = 0.15f, Priority = 10,
+                    Conditions = { new AnimConditionDoc { ParamId = "p_speed", Op = AnimConditionOp.Less, ThresholdFloat = 2.6f } },
+                },
+            },
+            Layout =
+            {
+                new AnimNodeLayout { StateId = "st_idle", X = 120f, Y = 160f },
+                new AnimNodeLayout { StateId = "st_walk", X = 360f, Y = 160f },
+                new AnimNodeLayout { StateId = "st_run", X = 600f, Y = 160f },
+            },
+        };
+    }
+
+    private static void AnalyzeGraphWarnings(AnimationControllerDocument doc, List<AnimDiagnostic> warnings)
+    {
+        if (doc.States.Count == 0) return;
+        var reachable = new HashSet<string>(StringComparer.Ordinal);
+        var q = new Queue<string>();
+        if (!string.IsNullOrWhiteSpace(doc.DefaultStateId))
+        {
+            reachable.Add(doc.DefaultStateId);
+            q.Enqueue(doc.DefaultStateId);
+        }
+        foreach (AnimTransitionDoc t in doc.Transitions)
+        {
+            if (t.IsAnyState && reachable.Add(t.ToStateId)) q.Enqueue(t.ToStateId);
+        }
+        while (q.Count > 0)
+        {
+            string cur = q.Dequeue();
+            foreach (AnimTransitionDoc t in doc.Transitions)
+            {
+                if (string.Equals(t.FromStateId, cur, StringComparison.Ordinal) && reachable.Add(t.ToStateId))
+                    q.Enqueue(t.ToStateId);
+            }
+        }
+        foreach (AnimStateDoc s in doc.States)
+        {
+            if (!reachable.Contains(s.Id))
+            {
+                warnings.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, s.Id, "unreachable",
+                    Suggestion: "Add a transition into this state or remove unused state.",
+                    Message: $"State '{s.Name}' ({s.Id}) is unreachable from default state '{doc.DefaultStateId}'."));
+            }
+        }
+
+        // Shadowed transition warning: an earlier unconditional no-exit-time edge from the same state shadows later edges.
+        foreach (AnimStateDoc s in doc.States)
+        {
+            var ordered = GetOrderedTransitionsForState(doc, s.Id);
+            string? unconditionalShadowId = null;
+            foreach (var (t, _, isAny) in ordered)
+            {
+                if (isAny) continue;
+                if (unconditionalShadowId is not null)
+                {
+                    warnings.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, t.Id, "shadowed",
+                        Actual: unconditionalShadowId,
+                        Suggestion: $"Add a condition to '{unconditionalShadowId}' or give '{t.Id}' a lower priority value.",
+                        Message: $"Transition '{t.Id}' is shadowed by earlier unconditional transition '{unconditionalShadowId}'."));
+                }
+                else if (!t.HasExitTime && t.Conditions.Count == 0)
+                {
+                    unconditionalShadowId = t.Id;
+                }
+            }
+        }
+    }
+
+    private static string ToCamelKind(AnimParamKind k) => k switch
+    {
+        AnimParamKind.Bool => "bool",
+        AnimParamKind.Int => "int",
+        AnimParamKind.Float => "float",
+        AnimParamKind.Trigger => "trigger",
+        _ => "float",
+    };
+
+    private static string ToCamelOp(AnimConditionOp op) => op switch
+    {
+        AnimConditionOp.IsTrue => "isTrue",
+        AnimConditionOp.IsFalse => "isFalse",
+        AnimConditionOp.Equals => "equals",
+        AnimConditionOp.NotEquals => "notEquals",
+        AnimConditionOp.Greater => "greater",
+        AnimConditionOp.Less => "less",
+        AnimConditionOp.GreaterOrEqual => "greaterOrEqual",
+        AnimConditionOp.LessOrEqual => "lessOrEqual",
+        AnimConditionOp.Triggered => "triggered",
+        _ => "isTrue",
+    };
+
+    private static string SanitizeFileName(string name)
+    {
+        var sb = new StringBuilder(name.Length);
+        foreach (char c in name)
+            sb.Append(char.IsLetterOrDigit(c) || c is '_' or '-' ? c : '_');
+        return sb.Length == 0 ? "controller" : sb.ToString();
+    }
+}

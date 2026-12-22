@@ -129,6 +129,12 @@ public sealed class AnimationAuthoringSession
     public AnimationControllerDocument? Read(string documentId) =>
         _documents.TryGetValue(documentId, out DocumentEntry? entry) ? entry.Document.Clone() : null;
 
+    public IReadOnlyList<string> ListDocumentIds() =>
+        _documents.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToArray();
+
+    public string? GetFilePath(string documentId) =>
+        _documents.TryGetValue(documentId, out DocumentEntry? entry) ? entry.FilePath : null;
+
     public IReadOnlyList<AnimTransactionRecord> GetHistory(string documentId) =>
         _documents.TryGetValue(documentId, out DocumentEntry? entry) ? entry.History.Records : Array.Empty<AnimTransactionRecord>();
 

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using Atlantis.Animation.Authoring;
 using Atlantis.Editor.Model.AnimationEditor;
 
@@ -98,5 +99,117 @@ public static partial class Program
         {
             Directory.Delete(tempDir, recursive: true);
         }
+
+        AnimationControllerEditorChecks();
+    }
+
+    // Spec 0277 A3 R4: Controller Graph Editor workspace, 1-drag=1-undo layout invariance, live sim, and Agent<->Human handoff.
+    private static void AnimationControllerEditorChecks()
+    {
+        var lib = new AnimationLibraryDocument
+        {
+            SourceGuid = "src-editor-a3",
+            Skeleton = new SkeletonDescriptorDoc { SkeletonId = "hero", Signature = "humanoid_v1" },
+            Clips =
+            {
+                new AnimationLibraryClipDoc { ClipId = "clip_idle", SourceKey = "Idle", Name = "Idle", DurationSeconds = 1.0f, SkeletonSignature = "humanoid_v1", LoopDefault = true },
+                new AnimationLibraryClipDoc { ClipId = "clip_walk", SourceKey = "Walk", Name = "Walk", DurationSeconds = 0.8f, SkeletonSignature = "humanoid_v1", LoopDefault = true },
+                new AnimationLibraryClipDoc { ClipId = "clip_run", SourceKey = "Run", Name = "Run", DurationSeconds = 0.5f, SkeletonSignature = "humanoid_v1", LoopDefault = true },
+                new AnimationLibraryClipDoc { ClipId = "clip_jump", SourceKey = "Jump", Name = "Jump", DurationSeconds = 0.6f, SkeletonSignature = "humanoid_v1", LoopDefault = false },
+            },
+        };
+
+        using var ws = new AnimationControllerWorkspaceModel(new AnimSessionPolicy { Mode = AnimPolicyMode.ScopedAutoApply });
+        ws.AddOrReplaceLibrary(lib);
+        ws.GenerateLocomotionTemplate("hero_ctrl", "humanoid_v1", lib.Clips[0], lib.Clips[1], lib.Clips[2]);
+        Check(ws.Document is not null && ws.LastCompile.Ok && ws.Revision == 1UL, "anim-a3: locomotion template opens and compiles cleanly");
+
+        // 1-drag = 1-undo node drag leaves SemanticHash strictly invariant.
+        string hashBeforeDrag = ws.SemanticHash;
+        var (origX, origY) = ws.GetNodePosition("st_walk");
+        Check(ws.BeginNodeDrag("st_walk"), "anim-a3: begin node drag");
+        ws.UpdateNodeDrag(400f, 210f);
+        ws.UpdateNodeDrag(430f, 245f);
+        Check(ws.Revision == 1UL, "anim-a3: drag preview does not bump revision");
+        AnimCommitResult? dragRes = ws.CommitNodeDrag();
+        Check(dragRes is { Ok: true } && ws.Revision == 2UL, "anim-a3: full drag commits single transaction");
+        Check(ws.SemanticHash == hashBeforeDrag, "anim-a3: layout-only drag keeps SemanticHash invariant");
+        Check(ws.Undo().Ok && MathF.Abs(ws.GetNodePosition("st_walk").X - origX) < 1e-4f, "anim-a3: single undo restores node position");
+        Check(ws.Redo().Ok && MathF.Abs(ws.GetNodePosition("st_walk").X - 430f) < 1e-4f, "anim-a3: single redo restores dragged position");
+
+        // AddStateFromClip auto-places ONLY new node without disturbing hand-placed coordinates!
+        Check(ws.AddStateFromClip(lib.Clips[3], "Jump", loop: false).Ok, "anim-a3: AddStateFromClip adds Jump");
+        Check(MathF.Abs(ws.GetNodePosition("st_walk").X - 430f) < 1e-4f, "anim-a3: adding new state preserves existing hand-placed node layout");
+
+        // Exact transition ordering: AnyState first, then Priority ascending, then definition index.
+        Check(ws.AddParameter(new AnimParameterDoc { Id = "p_jump", Name = "Jump", Kind = AnimParamKind.Trigger }).Ok, "anim-a3: add Jump trigger");
+        Check(ws.AddTransition(new AnimTransitionDoc
+        {
+            Id = "tr_any_jump", FromStateId = AnimTransitionDoc.AnyStateId, ToStateId = "st_jump", Priority = 50,
+            Conditions = { new AnimConditionDoc { ParamId = "p_jump", Op = AnimConditionOp.Triggered } },
+        }).Ok, "anim-a3: add AnyState Jump transition");
+        var orderedIdle = ws.GetOrderedTransitions("st_idle");
+        Check(orderedIdle.Count == 2 && orderedIdle[0].Transition.Id == "tr_any_jump" && orderedIdle[0].IsAnyState && orderedIdle[1].Transition.Id == "tr_idle_walk",
+            "anim-a3: GetOrderedTransitions matches exact runtime order (AnyState before Priority)");
+
+        // Live parameter simulation in graph view: Idle -> Walk -> Run -> Jump.
+        ws.ResetSimulation();
+        ws.StepSimulation(0.1f);
+        Check(ws.ActiveSimStateId == "st_idle", "anim-a3: sim starts in Idle");
+        ws.SetSimFloat("Speed", 1.5f);
+        ws.StepSimulation(0.1f);
+        Check(ws.ActiveSimStateId == "st_walk", "anim-a3: sim transitions Idle -> Walk");
+        ws.SetSimFloat("Speed", 3.5f);
+        ws.StepSimulation(0.1f);
+        Check(ws.ActiveSimStateId == "st_run", "anim-a3: sim transitions Walk -> Run");
+        ws.FireSimTrigger("Jump");
+        ws.StepSimulation(0.1f);
+        Check(ws.ActiveSimStateId == "st_jump", "anim-a3: sim AnyState Jump overrides Run");
+
+        // Bidirectional Human <-> Agent loopback co-authoring handoff!
+        AnimationAuthoringServer server = ws.StartLoopbackServer();
+        using var agentClient = new AnimationAuthoringClient(server.Discovery);
+
+        // Human locks st_idle in Editor.
+        Check(ws.SetLock(new AnimLockEntry { TargetKind = AnimLockTargetKind.State, TargetId = "st_idle", Owner = "Human", Reason = "Locked by animator" }).Ok,
+            "anim-a3: Human locks st_idle");
+        ulong revAfterHumanLock = ws.Revision;
+
+        // Human -> Agent handoff: Agent reads live draft, blocked on locked st_idle, succeeds on unlocked edge.
+        string blockedRaw = agentClient.CallRaw("anim.commit", w =>
+        {
+            w.WriteString("document", "hero_ctrl");
+            w.WriteNumber("expectedRevision", revAfterHumanLock);
+            w.WriteString("requestId", "ag-blocked");
+            w.WriteString("actor", "Ai");
+            w.WritePropertyName("operations");
+            JsonSerializer.Serialize(w, new[] { AnimOperation.SetStateField("st_idle", "speed", "2.0") }, AnimationControllerDocument.JsonOptions);
+        });
+        Check(blockedRaw.Contains("TargetLocked", StringComparison.Ordinal), "anim-a3: Agent blocked on Human-locked state over loopback");
+
+        string agentRaw = agentClient.CallRaw("anim.commit", w =>
+        {
+            w.WriteString("document", "hero_ctrl");
+            w.WriteNumber("expectedRevision", revAfterHumanLock);
+            w.WriteString("requestId", "ag-tune");
+            w.WriteString("actor", "Ai");
+            w.WriteString("summary", "Agent tunes walk->run blend");
+            w.WritePropertyName("operations");
+            JsonSerializer.Serialize(w, new[] { AnimOperation.SetTransitionField("tr_walk_run", "blendDurationSeconds", "0.21") }, AnimationControllerDocument.JsonOptions);
+        });
+        Check(agentRaw.Contains("\"ok\":true", StringComparison.Ordinal), "anim-a3: Agent commits unlocked edge over loopback");
+        ulong agentRev = ws.Revision;
+        Check(agentRev == revAfterHumanLock + 1UL && MathF.Abs(ws.Document!.Transitions.Single(static t => t.Id == "tr_walk_run").BlendDurationSeconds - 0.21f) < 1e-4f,
+            "anim-a3: Editor workspace live-syncs Agent commit");
+
+        // Agent -> Human handoff: Human tweaks layout of st_run, then selectively undoes Agent's rev while preserving Human's layout edit!
+        Check(ws.BeginNodeDrag("st_run"), "anim-a3: Human drags st_run after Agent commit");
+        ws.UpdateNodeDrag(700f, 180f);
+        Check(ws.CommitNodeDrag() is { Ok: true }, "anim-a3: Human commits st_run drag");
+        Check(ws.Undo(targetRevision: agentRev).Ok, "anim-a3: Human selectively undoes Agent rev without losing Human layout edit");
+        Check(MathF.Abs(ws.Document!.Transitions.Single(static t => t.Id == "tr_walk_run").BlendDurationSeconds - 0.12f) < 1e-4f,
+            "anim-a3: selective undo reverted Agent's blendDurationSeconds");
+        Check(MathF.Abs(ws.GetNodePosition("st_run").X - 700f) < 1e-4f,
+            "anim-a3: selective undo preserved Human's st_run layout position");
     }
 }
