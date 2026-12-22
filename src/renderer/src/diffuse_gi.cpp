@@ -89,7 +89,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
     refusal = "probe-world-unsupported";
     return false;
   }
-  const std::uint32_t minSsbos = (enableScreenProbe && useSurfaceCache) ? 10U : (useSurfaceCache ? 9U : (enableScreenProbe ? 8U : 7U));
+  const std::uint32_t minSsbos = (enableScreenProbe && useSurfaceCache) ? 11U : (useSurfaceCache ? 9U : (enableScreenProbe ? 8U : 7U));
   const std::uint32_t minSamplers = (enableScreenProbe && useSurfaceCache) ? 4U : (enableScreenProbe ? 3U : (useSurfaceCache ? 2U : 0U));
   if (caps.maxPerStageDescriptorStorageBuffers < minSsbos || caps.maxPerStageDescriptorSampledImages < minSamplers) {
     refusal = enableScreenProbe ? "probe-hybrid-unsupported" : "probe-world-unsupported";
@@ -227,6 +227,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
           {.binding = 11, .type = rhi::ComputeDescriptorType::StorageBuffer},
           {.binding = 12, .type = rhi::ComputeDescriptorType::StorageBuffer},
           {.binding = 13, .type = rhi::ComputeDescriptorType::StorageBuffer},
+          {.binding = 14, .type = rhi::ComputeDescriptorType::StorageBuffer},
       };
     } else {
       screenBindings = {

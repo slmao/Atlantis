@@ -147,8 +147,12 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                 valid = s.a;
                 normDist = saturate(hit.tWorld / dMax);
             } else if (hit.status == kTraceEscape) {
-                rad = (params.surfaceCacheInfo.y != 0u) ? max(skyEnvCube.SampleLevel(dir, 0.0).rgb, float3(0.0))
-                                                        : float3(0.0);
+                float3 skyRad = (params.surfaceCacheInfo.y != 0u) ? max(skyEnvCube.SampleLevel(dir, 0.0).rgb, float3(0.0))
+                                                                  : float3(0.0);
+                rad = (slotOffset == 0u && (params.surfaceCacheInfo.w & 4u) != 0u)
+                          ? evaluateNearToFarContinuation(prevSlots, paramsBuf[1], params.gridDimsAndTotal.w, probePos,
+                                                          dir, axis.centerAndHalf.xyz, halfExtents, skyRad)
+                          : skyRad;
                 valid = 1.0;
                 normDist = 1.0;
             } else {

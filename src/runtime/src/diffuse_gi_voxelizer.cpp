@@ -639,6 +639,180 @@ std::shared_ptr<StaticVoxelSceneCache> updateDynamicVoxelInstances(
   return next;
 }
 
+DynamicVoxelSyncResult syncDynamicVoxelScene(
+    const StaticVoxelSceneCache& current, std::span<const StaticVoxelInstance> liveInputs,
+    const std::array<float, 3>& nearCenter, const std::array<float, 3>& nearHalfExtents,
+    const std::array<float, 3>* farCenter, const std::array<float, 3>* farHalfExtents,
+    const StaticVoxelMeshMap* extraMeshes, std::vector<std::uint8_t>* seenScratch,
+    float nearMoveThreshold, float farMoveThreshold) {
+  DynamicVoxelSyncResult out{};
+  const std::array<float, 3> nearMin{nearCenter[0] - nearHalfExtents[0], nearCenter[1] - nearHalfExtents[1],
+                                     nearCenter[2] - nearHalfExtents[2]};
+  const std::array<float, 3> nearMax{nearCenter[0] + nearHalfExtents[0], nearCenter[1] + nearHalfExtents[1],
+                                     nearCenter[2] + nearHalfExtents[2]};
+  const bool hasFar = (farCenter != nullptr && farHalfExtents != nullptr);
+  const std::array<float, 3> farMin = hasFar ? std::array<float, 3>{(*farCenter)[0] - (*farHalfExtents)[0],
+                                                                    (*farCenter)[1] - (*farHalfExtents)[1],
+                                                                    (*farCenter)[2] - (*farHalfExtents)[2]}
+                                             : std::array<float, 3>{0.0f, 0.0f, 0.0f};
+  const std::array<float, 3> farMax = hasFar ? std::array<float, 3>{(*farCenter)[0] + (*farHalfExtents)[0],
+                                                                    (*farCenter)[1] + (*farHalfExtents)[1],
+                                                                    (*farCenter)[2] + (*farHalfExtents)[2]}
+                                             : std::array<float, 3>{0.0f, 0.0f, 0.0f};
+  const float nearThreshSq = nearMoveThreshold * nearMoveThreshold;
+  const float farThreshSq = farMoveThreshold * farMoveThreshold;
+
+  std::vector<std::uint8_t> localSeen;
+  std::vector<std::uint8_t>& seen = seenScratch != nullptr ? *seenScratch : localSeen;
+  const std::size_t origCount = current.instances.size();
+  seen.assign(origCount, 0U);
+
+  std::shared_ptr<StaticVoxelMeshMap> clonedMeshes;
+  auto findGeometry = [&](atlantis::asset_system::AssetId meshId) -> const PickMeshGeometry* {
+    if (clonedMeshes) {
+      if (const auto it = clonedMeshes->find(meshId); it != clonedMeshes->end() && !it->second.positions.empty()) {
+        return &it->second;
+      }
+    } else if (current.meshes) {
+      if (const auto it = current.meshes->find(meshId); it != current.meshes->end() && !it->second.positions.empty()) {
+        return &it->second;
+      }
+    }
+    if (extraMeshes != nullptr) {
+      if (const auto it = extraMeshes->find(meshId); it != extraMeshes->end() && !it->second.positions.empty()) {
+        return &it->second;
+      }
+    }
+    return nullptr;
+  };
+  auto ensureNext = [&]() {
+    if (!out.nextCache) out.nextCache = std::make_shared<StaticVoxelSceneCache>(current);
+  };
+  auto ensureMeshInNext = [&](atlantis::asset_system::AssetId meshId, const PickMeshGeometry& geom) {
+    if (clonedMeshes) {
+      if (!clonedMeshes->contains(meshId)) clonedMeshes->emplace(meshId, geom);
+      return;
+    }
+    if (current.meshes && current.meshes->contains(meshId)) return;
+    clonedMeshes = current.meshes ? std::make_shared<StaticVoxelMeshMap>(*current.meshes)
+                                  : std::make_shared<StaticVoxelMeshMap>();
+    clonedMeshes->emplace(meshId, geom);
+    out.nextCache->meshes = clonedMeshes;
+  };
+
+  for (const auto& in : liveInputs) {
+    const std::uint64_t key = voxelEntityKey(in.entity);
+    const auto idxIt = current.entityToIndex.find(key);
+    if (idxIt != current.entityToIndex.end() && idxIt->second < origCount) {
+      const std::size_t idx = idxIt->second;
+      seen[idx] = 1U;
+      const auto& cur = current.instances[idx];
+      const bool meshChanged = (in.meshAsset != cur.meshAsset);
+      bool matChanged = (in.pureMetal != cur.pureMetal);
+      for (std::size_t c = 0; !matChanged && c < 3U; ++c) {
+        if (std::abs(in.linearAlbedo[c] - cur.linearAlbedo[c]) >= 0.02f ||
+            std::abs(in.linearEmissive[c] - cur.linearEmissive[c]) >= 0.02f) {
+          matChanged = true;
+        }
+      }
+      const float dx = in.worldMatrix[12] - cur.worldMatrix[12];
+      const float dy = in.worldMatrix[13] - cur.worldMatrix[13];
+      const float dz = in.worldMatrix[14] - cur.worldMatrix[14];
+      const float transSq = dx * dx + dy * dy + dz * dz;
+      bool rotScaleChanged = false;
+      for (std::size_t k = 0; k < 12U; ++k) {
+        if (std::abs(in.worldMatrix[k] - cur.worldMatrix[k]) >= 0.05f) {
+          rotScaleChanged = true;
+          break;
+        }
+      }
+      const bool nearDelta = meshChanged || matChanged || rotScaleChanged || (transSq >= nearThreshSq);
+      const bool farDelta = hasFar && (meshChanged || matChanged || rotScaleChanged || (transSq >= farThreshSq));
+      if (!nearDelta && !farDelta) continue;
+
+      std::array<float, 3> newMin = cur.worldMin;
+      std::array<float, 3> newMax = cur.worldMax;
+      const PickMeshGeometry* geom = nullptr;
+      if (meshChanged || rotScaleChanged || transSq > 0.0f) {
+        geom = findGeometry(in.meshAsset);
+        if (geom == nullptr) continue;
+        computeTransformedBounds(*geom, in.worldMatrix, newMin, newMax);
+      }
+      const bool nearOverlap =
+          aabbOverlaps(cur.worldMin, cur.worldMax, nearMin, nearMax) || aabbOverlaps(newMin, newMax, nearMin, nearMax);
+      const bool farOverlap =
+          hasFar &&
+          (aabbOverlaps(cur.worldMin, cur.worldMax, farMin, farMax) || aabbOverlaps(newMin, newMax, farMin, farMax));
+      const bool nearHit = nearDelta && nearOverlap;
+      const bool farHit = farDelta && farOverlap;
+      if (!nearHit && !farHit) continue;
+
+      ensureNext();
+      if (meshChanged && geom != nullptr) ensureMeshInNext(in.meshAsset, *geom);
+      auto& dst = out.nextCache->instances[idx];
+      dst.meshAsset = in.meshAsset;
+      dst.worldMatrix = in.worldMatrix;
+      dst.worldMin = newMin;
+      dst.worldMax = newMax;
+      dst.linearAlbedo = in.linearAlbedo;
+      dst.linearEmissive = in.linearEmissive;
+      dst.pureMetal = in.pureMetal;
+      out.nearDirty |= nearHit;
+      out.farDirty |= farHit;
+    } else {
+      const PickMeshGeometry* geom = findGeometry(in.meshAsset);
+      if (geom == nullptr) continue;
+      std::array<float, 3> newMin{}, newMax{};
+      computeTransformedBounds(*geom, in.worldMatrix, newMin, newMax);
+      const bool nearHit = aabbOverlaps(newMin, newMax, nearMin, nearMax);
+      const bool farHit = hasFar && aabbOverlaps(newMin, newMax, farMin, farMax);
+      if (!nearHit && !farHit) continue;
+
+      ensureNext();
+      if (out.nextCache->entityToIndex.contains(key)) continue;
+      ensureMeshInNext(in.meshAsset, *geom);
+      StaticVoxelInstance added = in;
+      added.worldMin = newMin;
+      added.worldMax = newMax;
+      const std::size_t newIdx = out.nextCache->instances.size();
+      out.nextCache->instances.push_back(added);
+      out.nextCache->entityToIndex.emplace(key, newIdx);
+      out.nearDirty |= nearHit;
+      out.farDirty |= farHit;
+    }
+  }
+
+  bool anyRemoved = false;
+  for (std::size_t idx = 0; idx < origCount; ++idx) {
+    if (seen[idx] != 0U) continue;
+    const auto& cur = current.instances[idx];
+    const bool nearHit = aabbOverlaps(cur.worldMin, cur.worldMax, nearMin, nearMax);
+    const bool farHit = hasFar && aabbOverlaps(cur.worldMin, cur.worldMax, farMin, farMax);
+    if (!nearHit && !farHit) continue;
+    ensureNext();
+    seen[idx] = 2U;
+    anyRemoved = true;
+    out.nearDirty |= nearHit;
+    out.farDirty |= farHit;
+  }
+
+  if (anyRemoved && out.nextCache) {
+    std::vector<StaticVoxelInstance> compacted;
+    compacted.reserve(out.nextCache->instances.size());
+    for (std::size_t idx = 0; idx < out.nextCache->instances.size(); ++idx) {
+      if (idx < origCount && seen[idx] == 2U) continue;
+      compacted.push_back(out.nextCache->instances[idx]);
+    }
+    out.nextCache->instances = std::move(compacted);
+    out.nextCache->entityToIndex.clear();
+    out.nextCache->entityToIndex.reserve(out.nextCache->instances.size());
+    for (std::size_t idx = 0; idx < out.nextCache->instances.size(); ++idx) {
+      out.nextCache->entityToIndex.emplace(voxelEntityKey(out.nextCache->instances[idx].entity), idx);
+    }
+  }
+  return out;
+}
+
 SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
     atlantis::world::BakedScene& baked,
     const std::unordered_map<atlantis::asset_system::AssetId, PickMeshGeometry>& geometries,

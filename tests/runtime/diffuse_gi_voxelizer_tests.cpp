@@ -628,3 +628,127 @@ TEST_CASE("Spec 0278 R3: fixed-point surface-cache attribution (16-axis ROMA vs 
   CHECK(std::isfinite(posErrP95(dda16, dda128)));
   CHECK(posErrP95(strat4f, dda128) < 0.30);
 }
+
+TEST_CASE("Spec 0287 R2: syncDynamicVoxelScene handles spawn, despawn, material/emissive hot-sync, and Near+Far independence",
+          "[runtime][diffuse_gi][voxelizer]") {
+  const std::array<float, 16> kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  const auto nearWall = makeQuadMesh({-2.0f, -1.0f, -2.0f}, {-2.0f, -1.0f, 2.0f}, {-2.0f, 2.0f, 2.0f}, {-2.0f, 2.0f, -2.0f});
+  const auto farWall = makeQuadMesh({22.0f, -1.0f, -2.0f}, {22.0f, -1.0f, 2.0f}, {22.0f, 2.0f, 2.0f}, {22.0f, 2.0f, -2.0f});
+  const auto spawnBox = makeQuadMesh({1.0f, -1.0f, -1.5f}, {1.0f, -1.0f, 1.5f}, {1.0f, 1.5f, 1.5f}, {1.0f, 1.5f, -1.5f});
+
+  auto cache = std::make_shared<StaticVoxelSceneCache>();
+  cache->scrollable = true;
+  cache->hasFarCascade = true;
+  cache->baseConfig = WorldProbeGridConfig::bistroLocal128();
+  cache->baseFarConfig = WorldProbeGridConfig::bistroFar64();
+  auto meshMap = std::make_shared<StaticVoxelMeshMap>();
+  meshMap->emplace(1U, nearWall);
+  meshMap->emplace(2U, farWall);
+  cache->meshes = meshMap;
+
+  atlantis::world::ecs::World w;
+  const auto eNear = w.createEntity();
+  const auto eFar = w.createEntity();
+  const auto eSpawn = w.createEntity();
+
+  const StaticVoxelInstance iNear{.entity = eNear,
+                                  .meshAsset = 1U,
+                                  .worldMatrix = kIdentity,
+                                  .worldMin = nearWall.localMin,
+                                  .worldMax = nearWall.localMax,
+                                  .linearAlbedo = {0.8f, 0.1f, 0.1f},
+                                  .linearEmissive = {0.0f, 0.0f, 0.0f}};
+  const StaticVoxelInstance iFar{.entity = eFar,
+                                 .meshAsset = 2U,
+                                 .worldMatrix = kIdentity,
+                                 .worldMin = farWall.localMin,
+                                 .worldMax = farWall.localMax,
+                                 .linearAlbedo = {0.1f, 0.8f, 0.1f},
+                                 .linearEmissive = {0.0f, 0.0f, 0.0f}};
+  cache->instances = {iNear, iFar};
+  cache->entityToIndex.emplace((static_cast<std::uint64_t>(eNear.generation()) << 32U) | eNear.index(), 0U);
+  cache->entityToIndex.emplace((static_cast<std::uint64_t>(eFar.generation()) << 32U) | eFar.index(), 1U);
+
+  const std::array<float, 3> nearC{0.0f, 0.0f, 0.0f};
+  const std::array<float, 3> nearHe{8.0f, 4.0f, 8.0f};
+  const std::array<float, 3> farC{0.0f, 0.0f, 0.0f};
+  const std::array<float, 3> farHe{32.0f, 16.0f, 32.0f};
+  StaticVoxelMeshMap extraMeshes;
+  extraMeshes.emplace(99U, spawnBox);
+  std::vector<std::uint8_t> seenScratch(8U);
+  const std::size_t scratchCap = seenScratch.capacity();
+
+  // 1. Steady state: zero mutations and zero scratch reallocations.
+  std::vector<StaticVoxelInstance> live = {iNear, iFar};
+  auto steady = syncDynamicVoxelScene(*cache, live, nearC, nearHe, &farC, &farHe, &extraMeshes, &seenScratch);
+  CHECK(steady.nextCache == nullptr);
+  CHECK_FALSE(steady.nearDirty);
+  CHECK_FALSE(steady.farDirty);
+  CHECK(seenScratch.capacity() == scratchCap);
+
+  // 2. Dynamic spawn with a brand-new mesh only in extraMeshes: copy-on-write clones meshes and dirties Near+Far.
+  StaticVoxelInstance iSpawn{.entity = eSpawn,
+                             .meshAsset = 99U,
+                             .worldMatrix = kIdentity,
+                             .linearAlbedo = {0.05f, 0.15f, 0.90f},
+                             .linearEmissive = {4.0f, 0.0f, 8.0f}};
+  live.push_back(iSpawn);
+  auto spawned = syncDynamicVoxelScene(*cache, live, nearC, nearHe, &farC, &farHe, &extraMeshes, &seenScratch);
+  REQUIRE(spawned.nextCache != nullptr);
+  CHECK(spawned.nearDirty);
+  CHECK(spawned.farDirty);
+  CHECK(spawned.nextCache->meshes.get() != cache->meshes.get());
+  CHECK(spawned.nextCache->meshes->contains(99U));
+  CHECK(spawned.nextCache->instances.size() == 3U);
+  const auto voxAfterSpawn = recenterVoxelScene(*spawned.nextCache, nearC, 1U, 2U, false);
+  REQUIRE(voxAfterSpawn.refusal.empty());
+  CHECK(voxAfterSpawn.surfaceStatic.size() > recenterVoxelScene(*cache, nearC, 1U, 1U, false).surfaceStatic.size());
+
+  // 3. Material/emissive hot-update in place: dirties Near+Far while sharing immutable mesh map.
+  live[0].linearEmissive = {14.0f, 2.0f, 0.0f};
+  auto matUpd = syncDynamicVoxelScene(*spawned.nextCache, live, nearC, nearHe, &farC, &farHe, &extraMeshes, &seenScratch);
+  REQUIRE(matUpd.nextCache != nullptr);
+  CHECK(matUpd.nearDirty);
+  CHECK(matUpd.farDirty);
+  CHECK(matUpd.nextCache->meshes.get() == spawned.nextCache->meshes.get());
+  CHECK(matUpd.nextCache->instances[0].linearEmissive[0] == Catch::Approx(14.0f));
+
+  // 4. Small move (0.4 m) dirties Near only; large move (1.5 m) dirties BOTH Near and Far in one pass.
+  live[0].worldMatrix[12] = 0.4f;
+  auto smallMove = syncDynamicVoxelScene(*matUpd.nextCache, live, nearC, nearHe, &farC, &farHe, &extraMeshes, &seenScratch);
+  REQUIRE(smallMove.nextCache != nullptr);
+  CHECK(smallMove.nearDirty);
+  CHECK_FALSE(smallMove.farDirty);
+
+  live[0].worldMatrix[12] = 1.9f;  // delta = 1.5 m >= 1.0 m Far threshold.
+  auto bigMove = syncDynamicVoxelScene(*smallMove.nextCache, live, nearC, nearHe, &farC, &farHe, &extraMeshes, &seenScratch);
+  REQUIRE(bigMove.nextCache != nullptr);
+  CHECK(bigMove.nearDirty);
+  CHECK(bigMove.farDirty);
+
+  // 5. Despawn / inactive / alpha-blend omission: removing Far-only entity dirties Far only; removing Near dirties both.
+  std::vector<StaticVoxelInstance> withoutFar = {live[0], live[2]};
+  auto despawnFar = syncDynamicVoxelScene(*bigMove.nextCache, withoutFar, nearC, nearHe, &farC, &farHe, &extraMeshes, &seenScratch);
+  REQUIRE(despawnFar.nextCache != nullptr);
+  CHECK_FALSE(despawnFar.nearDirty);
+  CHECK(despawnFar.farDirty);
+  CHECK(despawnFar.nextCache->instances.size() == 2U);
+
+  std::vector<StaticVoxelInstance> withoutSpawn = {live[0]};
+  auto despawnNear = syncDynamicVoxelScene(*despawnFar.nextCache, withoutSpawn, nearC, nearHe, &farC, &farHe, &extraMeshes, &seenScratch);
+  REQUIRE(despawnNear.nextCache != nullptr);
+  CHECK(despawnNear.nearDirty);
+  CHECK(despawnNear.farDirty);
+  CHECK(despawnNear.nextCache->instances.size() == 1U);
+
+  // 6. Empty initial scene cache accepts first dynamic spawn seamlessly.
+  StaticVoxelSceneCache emptyCache{};
+  emptyCache.baseConfig = WorldProbeGridConfig::bistroLocal128();
+  emptyCache.meshes = std::make_shared<StaticVoxelMeshMap>();
+  auto firstSpawn = syncDynamicVoxelScene(emptyCache, std::span<const StaticVoxelInstance>{&iSpawn, 1U}, nearC, nearHe,
+                                          nullptr, nullptr, &extraMeshes, &seenScratch);
+  REQUIRE(firstSpawn.nextCache != nullptr);
+  CHECK(firstSpawn.nearDirty);
+  CHECK_FALSE(firstSpawn.farDirty);
+  CHECK(firstSpawn.nextCache->instances.size() == 1U);
+}

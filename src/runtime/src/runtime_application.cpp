@@ -1074,6 +1074,8 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   hasDiffuseGiFarRequestedCenter_ = false;
   diffuseGiUploadRevision_ = 1U;
   diffuseGiFarUploadRevision_ = 1U;
+  diffuseGiExtraMeshes_.clear();
+  diffuseGiTexColorCache_.clear();
   pickGeometryRetained_ = config.retainPickGeometry;
   preferredPresentMode_ = config.presentMode;
   lastRenderStats_.activePresentMode = preferredPresentMode_;
@@ -1499,7 +1501,7 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
     diffuseGiSurfaceCache_.emplace(detail::buildSceneSurfaceCacheUpload(
         *scene_, pickGeometry_, materialDataMap_, textureDataMap_, sceneGeneration_ + 1U, std::nullopt, &scrollCache,
         ++diffuseGiUploadRevision_));
-    if (!scrollCache.instances.empty()) {
+    if (diffuseGiSurfaceCache_->refusal.empty()) {
       if (pickGeometryRetained_) {
         scrollCache.meshes = std::make_shared<StaticVoxelMeshMap>(pickGeometry_);
       } else {
@@ -1515,12 +1517,16 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
     hasDiffuseGiRequestedCenter_ = false;
     hasDiffuseGiFarRequestedCenter_ = false;
     diffuseGiFarUploadRevision_ = 1U;
+    diffuseGiExtraMeshes_.clear();
+    diffuseGiTexColorCache_.clear();
   } else {
     diffuseGiSurfaceCache_.reset();
     diffuseGiVoxelCache_.reset();
     if (diffuseGiScroller_) diffuseGiScroller_->invalidate(sceneGeneration_ + 1U);
     hasDiffuseGiRequestedCenter_ = false;
     hasDiffuseGiFarRequestedCenter_ = false;
+    diffuseGiExtraMeshes_.clear();
+    diffuseGiTexColorCache_.clear();
   }
   if (applyId) {
     reloadResult_.emplace(*applyId, Result<std::uint64_t, connection::authoring::ReloadError>::Ok(sceneGeneration_));
@@ -1569,35 +1575,67 @@ void RuntimeApplication::syncDynamicDiffuseGi(std::span<const RenderableExtracti
   if (diffuseGiMode_ == DiffuseGiMode::Legacy || !diffuseGiVoxelCache_ || !diffuseGiSurfaceCache_) return;
   pollCompletedDiffuseGiUpload();
 
-  std::vector<detail::DynamicVoxelTransformUpdate> updates;
-  updates.reserve(renderables.size());
+  diffuseGiSyncScratch_.clear();
+  if (diffuseGiSyncScratch_.capacity() < renderables.size()) diffuseGiSyncScratch_.reserve(renderables.size());
   for (const auto& r : renderables) {
-    updates.push_back(detail::DynamicVoxelTransformUpdate{.entity = r.entity, .worldMatrix = r.worldMatrix});
+    StaticVoxelInstance inst{};
+    inst.entity = r.entity;
+    inst.meshAsset = r.renderable.meshAsset;
+    inst.worldMatrix = r.worldMatrix;
+    if (r.renderable.materialAsset.has_value()) {
+      if (const auto mit = materialDataMap_.find(*r.renderable.materialAsset); mit != materialDataMap_.end()) {
+        const auto& m = mit->second;
+        if (m.alphaMode == asset_system::MaterialAlphaMode::Blend ||
+            m.alphaMode == asset_system::MaterialAlphaMode::Additive) {
+          continue;
+        }
+        std::array<float, 3> texC{1.0f, 1.0f, 1.0f};
+        if (m.textureAsset != 0) {
+          if (const auto cit = diffuseGiTexColorCache_.find(m.textureAsset); cit != diffuseGiTexColorCache_.end()) {
+            texC = cit->second;
+          } else {
+            if (const auto tit = textureDataMap_.find(m.textureAsset); tit != textureDataMap_.end()) {
+              texC = detail::decodeRepresentativeTextureColor(tit->second);
+            }
+            diffuseGiTexColorCache_.emplace(m.textureAsset, texC);
+          }
+        }
+        const float metal = std::clamp(m.metallicFactor, 0.0f, 1.0f);
+        inst.pureMetal = (metal > 0.95f);
+        const float diffScale = 1.0f - metal;
+        inst.linearAlbedo = {m.baseColorFactor[0] * texC[0] * diffScale, m.baseColorFactor[1] * texC[1] * diffScale,
+                             m.baseColorFactor[2] * texC[2] * diffScale};
+        inst.linearEmissive = {m.emissiveFactor[0], m.emissiveFactor[1], m.emissiveFactor[2]};
+      }
+    }
+    diffuseGiSyncScratch_.push_back(inst);
   }
+
   const auto activeCenter = hasDiffuseGiRequestedCenter_ ? diffuseGiRequestedCenter_
                                                          : diffuseGiSurfaceCache_->config.volumeCenter;
   const auto activeHe = diffuseGiSurfaceCache_->config.effectiveHalfExtents();
-  auto nearUpdated = detail::updateDynamicVoxelInstances(*diffuseGiVoxelCache_, updates, activeCenter, activeHe, 0.25f);
-  std::shared_ptr<StaticVoxelSceneCache> farUpdated;
-  std::array<float, 3> farCenter{0.0f, 0.0f, 0.0f};
-  if (diffuseGiVoxelCache_->hasFarCascade && diffuseGiSurfaceCache_->farCascade) {
-    farCenter = hasDiffuseGiFarRequestedCenter_ ? diffuseGiFarRequestedCenter_
-                                                : diffuseGiSurfaceCache_->farCascade->config.volumeCenter;
-    const auto farHe = diffuseGiSurfaceCache_->farCascade->config.effectiveHalfExtents();
-    const auto& srcCache = nearUpdated ? *nearUpdated : *diffuseGiVoxelCache_;
-    farUpdated = detail::updateDynamicVoxelInstances(srcCache, updates, farCenter, farHe, 1.0f);
-  }
-  if (nearUpdated || farUpdated) {
-    diffuseGiVoxelCache_ = farUpdated ? std::move(farUpdated) : std::move(nearUpdated);
+  const bool hasFar = diffuseGiVoxelCache_->hasFarCascade && diffuseGiSurfaceCache_->farCascade != nullptr;
+  const std::array<float, 3> farCenter =
+      hasFar ? (hasDiffuseGiFarRequestedCenter_ ? diffuseGiFarRequestedCenter_
+                                                : diffuseGiSurfaceCache_->farCascade->config.volumeCenter)
+             : std::array<float, 3>{0.0f, 0.0f, 0.0f};
+  const std::array<float, 3> farHe =
+      hasFar ? diffuseGiSurfaceCache_->farCascade->config.effectiveHalfExtents() : std::array<float, 3>{0.0f, 0.0f, 0.0f};
+  const StaticVoxelMeshMap* extraMeshes = pickGeometryRetained_ ? &pickGeometry_ : &diffuseGiExtraMeshes_;
+  auto synced = detail::syncDynamicVoxelScene(*diffuseGiVoxelCache_, diffuseGiSyncScratch_, activeCenter, activeHe,
+                                              hasFar ? &farCenter : nullptr, hasFar ? &farHe : nullptr, extraMeshes,
+                                              &diffuseGiSeenScratch_, 0.25f, 1.0f);
+  if (synced.nextCache && (synced.nearDirty || synced.farDirty)) {
+    diffuseGiVoxelCache_ = std::move(synced.nextCache);
     if (!diffuseGiScroller_) diffuseGiScroller_ = std::make_shared<detail::AsyncDiffuseGiScroller>();
     detail::AsyncDiffuseGiScroller::CascadeRequest req{};
     req.cache = diffuseGiVoxelCache_;
     req.sceneGeneration = sceneGeneration_ + 1U;
-    req.updateNear = nearUpdated != nullptr;
+    req.updateNear = synced.nearDirty;
     req.nearTargetCenter = activeCenter;
     req.nearSnapCenter = false;
     if (req.updateNear) req.nearUploadRevision = ++diffuseGiUploadRevision_;
-    req.updateFar = farUpdated != nullptr;
+    req.updateFar = synced.farDirty;
     req.farTargetCenter = farCenter;
     req.farSnapCenter = false;
     if (req.updateFar) req.farUploadRevision = ++diffuseGiFarUploadRevision_;
@@ -3807,6 +3845,10 @@ RuntimeExitReason RuntimeApplication::shutdown() {
 
   // Join background async asset decode & GI scroller workers before waitIdle() and GPU teardown (Spec 0232 / 0270).
   diffuseGiScroller_.reset();
+  diffuseGiExtraMeshes_.clear();
+  diffuseGiTexColorCache_.clear();
+  diffuseGiSyncScratch_.clear();
+  diffuseGiSeenScratch_.clear();
   if (asyncAssetLoader_) {
     asyncAssetLoader_->stop();
     asyncAssetLoader_.reset();
@@ -4342,12 +4384,16 @@ Result<std::monostate, EntityLifecycleError> RuntimeApplication::ensureCatalogMe
                                             ATL_DEBUG_NAME("mesh:" + asset_system::toHexString(meshId)));
   if (created.isErr()) return R::Err(EntityLifecycleError::RuntimeError);
   meshResourceMap_.emplace(meshId, std::move(created.value()));
-  if (pickGeometryRetained_) {
+  if (pickGeometryRetained_ || diffuseGiMode_ != DiffuseGiMode::Legacy) {
     auto pick = meshData.indexType() == asset_system::MeshIndexType::Uint32
                     ? detail::buildPickGeometry(layout, meshData.vertexBytes(), meshData.indices32())
                     : detail::buildPickGeometry(layout, meshData.vertexBytes(), meshData.indices());
     pick.assetGuid = record->guid;
-    pickGeometry_.emplace(meshId, std::move(pick));
+    if (pickGeometryRetained_) {
+      pickGeometry_.emplace(meshId, std::move(pick));
+    } else {
+      diffuseGiExtraMeshes_.emplace(meshId, std::move(pick));
+    }
   }
   return R::Ok(std::monostate{});
 }

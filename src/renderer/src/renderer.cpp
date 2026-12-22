@@ -2016,6 +2016,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       builder.reads(scrPass, deferredRecords[2], rhi::ResourceState::ComputeShaderSampledRead);
       builder.reads(scrPass, romaRes, rhi::ResourceState::ComputeShaderRead);
       if (runLight) builder.reads(scrPass, *surfaceLitRes, rhi::ResourceState::ComputeShaderRead);
+      if (pw.useSurfaceCache) builder.reads(scrPass, prevProbeRes, rhi::ResourceState::ComputeShaderRead);
       builder.reads(scrPass, *prevScreenRes, rhi::ResourceState::ComputeShaderRead);
       builder.writes(scrPass, *currScreenRes, rhi::ResourceState::ComputeShaderWrite);
       builder.setExecute(scrPass, [&, opaqueProbe, environmentLighting](rhi::CommandList& cmd) {
@@ -2041,6 +2042,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
           cmd.bindComputeStorageBuffer(11, *input.surfaceLitBuffer);
           cmd.bindComputeStorageBuffer(12, *input.prevScreenProbeBuffer);
           cmd.bindComputeStorageBuffer(13, *input.currScreenProbeBuffer);
+          cmd.bindComputeStorageBuffer(14, input.prevProbeBuffer);
         } else {
           cmd.bindComputeStorageBuffer(3, input.paramsBuffer);
           cmd.bindComputeStorageBuffer(4, *input.screenParamsBuffer);
