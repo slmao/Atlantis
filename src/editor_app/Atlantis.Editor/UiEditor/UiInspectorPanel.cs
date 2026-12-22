@@ -5,6 +5,7 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -82,6 +83,12 @@ public sealed class UiInspectorPanel : Border
         _revTag.Text = $"r{_workspace.Revision}";
         _content.Children.Clear();
 
+        if (_workspace.SelectedNodeIds.Count > 1 && _workspace.GetBatchInspector() is { } batchSnap)
+        {
+            BuildBatchInspector(batchSnap);
+            return;
+        }
+
         UiInspectorSnapshot? snap = _workspace.GetSelectedInspector();
         if (snap is null)
         {
@@ -124,6 +131,246 @@ public sealed class UiInspectorPanel : Border
         }
 
         _content.Children.Add(BuildBindingsEventsCard(snap));
+    }
+
+    // Renders multi-select batch editing cards: align/distribute, mixed values, batch bind, and component replace (Spec 0275 R1).
+    private void BuildBatchInspector(UiBatchInspectorSnapshot batch)
+    {
+        var heroStack = new StackPanel { Spacing = 6 };
+        var top = new DockPanel();
+        var countPill = UiEditorTheme.CreatePill($"{batch.NodeIds.Count} SELECTED", UiEditorTheme.CyanSoft, UiEditorTheme.CyanBorder, UiEditorTheme.CyanText, 10.5);
+        DockPanel.SetDock(countPill, Dock.Right);
+        top.Children.Add(countPill);
+        top.Children.Add(new TextBlock
+        {
+            Text = "Multi-Selection Batch",
+            FontSize = 13,
+            FontWeight = FontWeight.Bold,
+            Foreground = Brushes.White,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        heroStack.Children.Add(top);
+        heroStack.Children.Add(new TextBlock
+        {
+            Text = string.Join(", ", batch.NodeIds.Take(6)) + (batch.NodeIds.Count > 6 ? $" +{batch.NodeIds.Count - 6} more" : ""),
+            FontSize = 10.5,
+            FontFamily = UiEditorTheme.MonoFont,
+            Foreground = UiEditorTheme.Subtle,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        heroStack.Children.Add(new TextBlock
+        {
+            Text = "Types: " + string.Join(" · ", batch.TypesOrComponents),
+            FontSize = 10.5,
+            Foreground = UiEditorTheme.Muted,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        _content.Children.Add(new Border
+        {
+            Background = UiEditorTheme.ToolbarBg,
+            BorderBrush = UiEditorTheme.CyanBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10),
+            Child = heroStack,
+        });
+
+        var errDiags = _workspace.Diagnostics.Where(static d => d.Severity == UiDiagnosticSeverity.Error).ToList();
+        if (errDiags.Count > 0)
+        {
+            var errStack = new StackPanel { Spacing = 3 };
+            foreach (UiDiagnostic d in errDiags.Take(4))
+                errStack.Children.Add(new TextBlock { Text = $"{d.Code}: {d.Message}", FontSize = 10.5, Foreground = UiEditorTheme.ErrorText, TextWrapping = TextWrapping.Wrap });
+            _content.Children.Add(new Border
+            {
+                Background = UiEditorTheme.ErrorSoft,
+                BorderBrush = UiEditorTheme.ErrorBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8, 5),
+                Child = errStack,
+            });
+        }
+
+        // Align & Distribute action card.
+        var alignGrid = new UniformGrid { Columns = 3 };
+        Button MakeBatchBtn(string label, string tip, Action onClick, bool enabled = true)
+        {
+            var b = new Button
+            {
+                Content = label,
+                Height = 24,
+                MinHeight = 24,
+                Margin = new Thickness(2),
+                Padding = new Thickness(4, 0),
+                FontSize = 10.5,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                IsEnabled = enabled,
+                Background = UiEditorTheme.RaisedBg,
+                BorderBrush = UiEditorTheme.LineStrong,
+                Foreground = UiEditorTheme.Ink,
+                CornerRadius = new CornerRadius(5),
+            };
+            ToolTip.SetTip(b, tip);
+            b.Click += (_, _) => onClick();
+            return b;
+        }
+        alignGrid.Children.Add(MakeBatchBtn("Align L", "Align Left (Ctrl+Shift+L)", () => _workspace.AlignSelected(UiAlignMode.Left)));
+        alignGrid.Children.Add(MakeBatchBtn("Align CX", "Align Center X", () => _workspace.AlignSelected(UiAlignMode.CenterX)));
+        alignGrid.Children.Add(MakeBatchBtn("Align R", "Align Right (Ctrl+Shift+R)", () => _workspace.AlignSelected(UiAlignMode.Right)));
+        alignGrid.Children.Add(MakeBatchBtn("Align T", "Align Top (Ctrl+Shift+T)", () => _workspace.AlignSelected(UiAlignMode.Top)));
+        alignGrid.Children.Add(MakeBatchBtn("Align CY", "Align Center Y", () => _workspace.AlignSelected(UiAlignMode.CenterY)));
+        alignGrid.Children.Add(MakeBatchBtn("Align B", "Align Bottom (Ctrl+Shift+B)", () => _workspace.AlignSelected(UiAlignMode.Bottom)));
+
+        var distGrid = new UniformGrid { Columns = 2, Margin = new Thickness(0, 4, 0, 0) };
+        bool canDist = batch.NodeIds.Count >= 3;
+        distGrid.Children.Add(MakeBatchBtn("Distribute H", "Distribute Horizontally (3+ nodes)", () => _workspace.DistributeSelected(UiDistributeAxis.Horizontal), canDist));
+        distGrid.Children.Add(MakeBatchBtn("Distribute V", "Distribute Vertically (3+ nodes)", () => _workspace.DistributeSelected(UiDistributeAxis.Vertical), canDist));
+
+        var alignBody = new StackPanel { Spacing = 2 };
+        alignBody.Children.Add(alignGrid);
+        alignBody.Children.Add(distGrid);
+        _content.Children.Add(UiEditorTheme.CreateCard("ALIGN & DISTRIBUTE", "1 Undo", UiEditorTheme.CyanText, alignBody));
+
+        // Common Properties card with mixed-value indicator, batch edit, and batch override reset.
+        var propBody = new StackPanel { Spacing = 6 };
+        if (batch.CommonProperties.Count == 0)
+            propBody.Children.Add(new TextBlock { Text = "No shared editable properties.", FontSize = 11, Foreground = UiEditorTheme.Dim });
+        foreach (UiBatchInspectorFieldRow field in batch.CommonProperties)
+            propBody.Children.Add(BuildBatchPropertyRow(field));
+        _content.Children.Add(UiEditorTheme.CreateCard("COMMON PROPERTIES", $"{batch.CommonProperties.Count}", UiEditorTheme.AccentLight, propBody));
+
+        // Batch Bindings card.
+        var bindBody = new StackPanel { Spacing = 6 };
+        foreach (var kv in batch.CommonBindings)
+            bindBody.Children.Add(BuildChipRow(kv.Key, "←", kv.Value ?? "— mixed —", kv.Value is null ? UiEditorTheme.WarningText : UiEditorTheme.SuccessText));
+        if (batch.CommonBindings.Count == 0)
+            bindBody.Children.Add(new TextBlock { Text = "No shared data bindings", FontSize = 11, Foreground = UiEditorTheme.Dim });
+        bindBody.Children.Add(BuildAddPairRow("Batch Bind", "port", "source", (k, v) => _workspace.BatchBindData(k, v)));
+        _content.Children.Add(UiEditorTheme.CreateCard("BATCH BINDINGS", $"{batch.CommonBindings.Count}B", UiEditorTheme.Subtle, bindBody));
+
+        // Batch Component Replace card when all or some selected nodes are component instances.
+        if (batch.ComponentInstanceCount > 0 && _workspace.ProjectCatalog is { Components.Components.Count: > 0 } cat)
+        {
+            var specs = cat.Components.Components.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToList();
+            var combo = new ComboBox { ItemsSource = specs, SelectedIndex = 0, FontSize = 11, Height = 25, MinHeight = 25, HorizontalAlignment = HorizontalAlignment.Stretch };
+            var repBtn = new Button
+            {
+                Content = $"Replace ({batch.ComponentInstanceCount})",
+                Height = 25,
+                MinHeight = 25,
+                Padding = new Thickness(10, 0),
+                FontSize = 11,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Background = UiEditorTheme.ComponentSoft,
+                BorderBrush = UiEditorTheme.ComponentBorder,
+                Foreground = UiEditorTheme.ComponentText,
+                CornerRadius = new CornerRadius(5),
+            };
+            repBtn.Click += (_, _) =>
+            {
+                if (combo.SelectedItem is string targetSpec)
+                    _workspace.BatchReplaceComponent(targetSpec);
+            };
+            var repBody = new StackPanel { Spacing = 6 };
+            repBody.Children.Add(combo);
+            repBody.Children.Add(repBtn);
+            _content.Children.Add(UiEditorTheme.CreateCard("BATCH REPLACE COMPONENT", $"{batch.ComponentInstanceCount} inst", UiEditorTheme.ComponentText, repBody));
+        }
+    }
+
+    private Control BuildBatchPropertyRow(UiBatchInspectorFieldRow field)
+    {
+        var row = new DockPanel { LastChildFill = true };
+        string suffix = field.IsMixed ? " ~" : (field.OverrideCount > 0 ? " *" : "");
+        var label = new TextBlock
+        {
+            Text = field.Name + suffix,
+            Width = 88,
+            FontSize = 11.5,
+            FontWeight = field.OverrideCount > 0 || field.IsMixed ? FontWeight.SemiBold : FontWeight.Normal,
+            Foreground = field.IsMixed ? UiEditorTheme.WarningText : (field.OverrideCount > 0 ? UiEditorTheme.AccentLight : UiEditorTheme.Muted),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        DockPanel.SetDock(label, Dock.Left);
+        row.Children.Add(label);
+
+        if (field.OverrideCount > 0)
+        {
+            string propName = field.Name;
+            var resetBtn = new Button
+            {
+                Content = "↺",
+                Width = 22,
+                Height = 24,
+                MinHeight = 24,
+                Padding = new Thickness(0),
+                Margin = new Thickness(4, 0, 0, 0),
+                FontSize = 11,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Background = UiEditorTheme.RaisedBg,
+                BorderBrush = UiEditorTheme.LineStrong,
+                CornerRadius = new CornerRadius(4),
+            };
+            ToolTip.SetTip(resetBtn, "Batch reset override");
+            resetBtn.Click += (_, _) => _workspace.BatchResetProperty(propName);
+            DockPanel.SetDock(resetBtn, Dock.Right);
+            row.Children.Add(resetBtn);
+        }
+
+        if (field.IsLockedAny || field.IsLayoutControlledAny)
+        {
+            var badge = UiEditorTheme.CreatePill(field.IsLockedAny ? "L" : "P", UiEditorTheme.WarningSoft, UiEditorTheme.WarningBorder, UiEditorTheme.WarningText, 9.5);
+            badge.Margin = new Thickness(4, 0, 0, 0);
+            DockPanel.SetDock(badge, Dock.Right);
+            row.Children.Add(badge);
+        }
+
+        if (field.Kind == UiPropKind.Bool)
+        {
+            var cb = new CheckBox
+            {
+                IsThreeState = field.IsMixed,
+                IsChecked = field.IsMixed ? null : field.CommonValue?.AsBool(),
+                Content = field.IsMixed ? "— mixed —" : "",
+                FontSize = 11,
+                Foreground = UiEditorTheme.WarningText,
+            };
+            cb.Click += (_, _) => _workspace.BatchSetProperty(field.Name, UiPropValue.FromBool(cb.IsChecked == true));
+            row.Children.Add(cb);
+            return row;
+        }
+
+        string initial = !field.IsMixed && field.CommonValue is not null ? FormatValue(field.CommonValue) : "";
+        var box = new TextBox
+        {
+            Text = initial,
+            PlaceholderText = field.IsMixed ? "— mixed —" : "",
+            FontSize = 11.5,
+            FontFamily = field.Kind is UiPropKind.Int or UiPropKind.Double or UiPropKind.Vec2 or UiPropKind.Vec4 ? UiEditorTheme.MonoFont : UiEditorTheme.UiFont,
+            MinHeight = 25,
+            Height = 25,
+            Padding = new Thickness(6, 2),
+            Background = UiEditorTheme.InsetBg,
+            BorderBrush = field.IsMixed ? UiEditorTheme.WarningBorder : UiEditorTheme.Line,
+            CornerRadius = new CornerRadius(5),
+            VerticalContentAlignment = VerticalAlignment.Center,
+        };
+        void CommitBatchText()
+        {
+            string raw = box.Text ?? "";
+            if (field.IsMixed && string.IsNullOrEmpty(raw)) return;
+            if (TryParseValue(field.Kind, raw, out UiPropValue? parsed) && parsed is not null &&
+                (field.IsMixed || !parsed.Equals(field.CommonValue)))
+                _workspace.BatchSetProperty(field.Name, parsed);
+        }
+        box.LostFocus += (_, _) => CommitBatchText();
+        box.KeyDown += (_, e) => { if (e.Key == Key.Enter) { CommitBatchText(); e.Handled = true; } };
+        row.Children.Add(box);
+        return row;
     }
 
     private Border BuildHeroCard(UiInspectorSnapshot snap)

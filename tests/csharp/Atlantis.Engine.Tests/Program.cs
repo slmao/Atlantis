@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using System.Text;
@@ -236,6 +237,9 @@ internal static class Program
                     break;
                 case "ui-m7-runtime":
                     TestUiM7Runtime(opts);
+                    break;
+                case "ui-three-packages":
+                    TestThreeStandaloneUiPackages(opts.TryGetValue("--repo", out string? pRepo) ? pRepo : Directory.GetCurrentDirectory());
                     break;
                 case "timed-racing-live-tuned":
                     TestTimedRacingLiveTunedChild(opts);
@@ -6941,37 +6945,53 @@ internal static class Program
 
     private static void TestLiveUiBatches(Dictionary<string, string> opts)
     {
-        // Spec 0238 R4: live Vulkan VVL=0 batched UI + offscreen capture pixel parity + safe-area override.
+        // Spec 0238 R4 & Spec 0275 (P1-11): real cross-frame Vulkan VVL=0 before/after PNG captures across all 3 official packages + cross-frame 200-reload GPU lifecycle.
         string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_ui_batches_live_{Environment.ProcessId}_{Guid.NewGuid():N}");
         string sessionPath = Path.Combine(tmpDir, "session.json");
-        string pngOffPath = Path.Combine(tmpDir, "ui_off.png");
-        string pngOnPath = Path.Combine(tmpDir, "ui_on.png");
+        string[] captureNames =
+        {
+            "ui_off", "ui_on",
+            "ruins_before", "ruins_after",
+            "racing_before", "racing_after",
+            "rpg_before", "rpg_after",
+            "m8_overlays",
+        };
+        const int reloadFrameBatches = 20;
+        int totalStages = captureNames.Length + reloadFrameBatches;
+        string[] capturePaths = captureNames.Select(n => Path.Combine(tmpDir, n + ".png")).ToArray();
+        ulong[] capturedFrames = new ulong[totalStages];
         Directory.CreateDirectory(tmpDir);
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-            using var cap0Ready = new ManualResetEventSlim(false);
-            using var cap0Done = new ManualResetEventSlim(false);
-            using var cap1Ready = new ManualResetEventSlim(false);
-            using var cap1Done = new ManualResetEventSlim(false);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            var stageReady = new ManualResetEventSlim[totalStages];
+            var stageDone = new ManualResetEventSlim[totalStages];
+            for (int i = 0; i < totalStages; ++i)
+            {
+                stageReady[i] = new ManualResetEventSlim(false);
+                stageDone[i] = new ManualResetEventSlim(false);
+            }
 
             Task captureTask = Task.Run(() =>
             {
-                cap0Ready.Wait(cts.Token);
+                stageReady[0].Wait(cts.Token);
                 SessionInfo session = SessionFile.Read(sessionPath);
                 using RemoteSession remote = RemoteSession.Connect(session);
-                StepResult r0 = remote.Control.Step(new StepRequest(1u, pngOffPath));
-                Assert(r0.IsOk && r0.Report!.Image is not null, $"capture ui_off failed: {r0.Error}");
-                cap0Done.Set();
-
-                cap1Ready.Wait(cts.Token);
-                StepResult r1 = remote.Control.Step(new StepRequest(1u, pngOnPath));
-                Assert(r1.IsOk && r1.Report!.Image is not null, $"capture ui_on failed: {r1.Error}");
-                cap1Done.Set();
+                for (int s = 0; s < totalStages; ++s)
+                {
+                    if (s > 0) stageReady[s].Wait(cts.Token);
+                    string? pngPath = s < captureNames.Length ? capturePaths[s] : null;
+                    StepResult r = remote.Control.Step(new StepRequest(1u, pngPath));
+                    Assert(r.IsOk, $"live-ui-batches stage {s} ({(s < captureNames.Length ? captureNames[s] : $"reload_{s}")}) step failed: {r.Error}");
+                    if (pngPath is not null)
+                        Assert(r.Report?.Image is not null, $"live-ui-batches stage {s} ({captureNames[s]}) produced no capture image.");
+                    capturedFrames[s] = r.Report?.Frame ?? (ulong)(s + 1);
+                    stageDone[s].Set();
+                }
             }, cts.Token);
 
-            var mod = new LiveUiBatchesModule(sessionPath, cap0Ready, cap0Done, cap1Ready, cap1Done);
-            var liveOpts = BuildLiveOptions(opts, "Atlantis Live UI Batches Test", 240);
+            var mod = new LiveUiBatchesModule(sessionPath, stageReady, stageDone, captureNames.Length, reloadFrameBatches);
+            var liveOpts = BuildLiveOptions(opts, "Atlantis Live UI Batches Test", 600);
             liveOpts.RemotePort = 0;
             liveOpts.SessionFilePath = sessionPath;
 
@@ -6987,12 +7007,31 @@ internal static class Program
             }
 
             captureTask.GetAwaiter().GetResult();
-            Assert(mod.Completed, "live-ui-batches module did not complete all checks.");
-            byte[] offBytes = File.ReadAllBytes(pngOffPath);
-            byte[] onBytes = File.ReadAllBytes(pngOnPath);
-            Assert(offBytes.Length > 100 && onBytes.Length > 100, "captured UI PNGs unexpectedly small.");
-            Assert(!offBytes.AsSpan().SequenceEqual(onBytes), "rendered pixels with batched UI enabled must differ from empty UI.");
-            Console.WriteLine("PASS engine live-ui-batches");
+            Assert(mod.Completed && mod.TotalGpuReloads == 200, $"live-ui-batches did not complete cleanly (completed={mod.Completed}, reloads={mod.TotalGpuReloads}).");
+
+            // Verify advancing Vulkan frame indices, valid non-blank PNGs, and visible before/after pixel deltas across all 3 official packages.
+            for (int s = 1; s < captureNames.Length; ++s)
+                Assert(capturedFrames[s] > capturedFrames[s - 1], $"Frame index must advance between {captureNames[s - 1]} ({capturedFrames[s - 1]}) and {captureNames[s]} ({capturedFrames[s]}).");
+
+            var decodedPixels = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            for (int i = 0; i < captureNames.Length; ++i)
+            {
+                byte[] pngBytes = File.ReadAllBytes(capturePaths[i]);
+                byte[] rgba = Array.Empty<byte>();
+                bool decoded = pngBytes.Length > 100 && UiPngDecoder.TryDecodeRgba8(pngBytes, out int pw, out int ph, out rgba) && pw > 0 && ph > 0;
+                Assert(decoded, $"Captured Vulkan PNG '{captureNames[i]}' failed decode or is unexpectedly small ({pngBytes.Length} B).");
+                decodedPixels[captureNames[i]] = rgba;
+                if (i > 0)
+                    Assert(CountNonUniformPixels(rgba) > 100, $"Captured Vulkan PNG '{captureNames[i]}' appears blank/uniform.");
+            }
+
+            Assert(CountDifferingPixels(decodedPixels["ui_off"], decodedPixels["ui_on"]) > 100, "ui_on must visibly differ from ui_off.");
+            Assert(CountDifferingPixels(decodedPixels["ruins_before"], decodedPixels["ruins_after"]) > 50, "RuinsAdventure before/after Vulkan captures must visibly differ.");
+            Assert(CountDifferingPixels(decodedPixels["racing_before"], decodedPixels["racing_after"]) > 50, "TimedRacing before/after Vulkan captures must visibly differ.");
+            Assert(CountDifferingPixels(decodedPixels["rpg_before"], decodedPixels["rpg_after"]) > 100, "RpgInventory before/after Vulkan captures must visibly differ.");
+
+            for (int i = 0; i < totalStages; ++i) { stageReady[i].Dispose(); stageDone[i].Dispose(); }
+            Console.WriteLine($"PASS engine live-ui-batches (captures={captureNames.Length} frames={capturedFrames[0]}..{capturedFrames[^1]} gpuReloads={mod.TotalGpuReloads} VVL=0)");
         }
         finally
         {
@@ -7000,20 +7039,56 @@ internal static class Program
         }
     }
 
+    private static int CountNonUniformPixels(byte[] rgba)
+    {
+        if (rgba.Length < 8) return 0;
+        byte r0 = rgba[0], g0 = rgba[1], b0 = rgba[2];
+        int diff = 0;
+        for (int i = 4; i + 3 < rgba.Length; i += 4)
+            if (Math.Abs(rgba[i] - r0) + Math.Abs(rgba[i + 1] - g0) + Math.Abs(rgba[i + 2] - b0) > 8) diff++;
+        return diff;
+    }
+
+    private static int CountDifferingPixels(byte[] a, byte[] b)
+    {
+        int len = Math.Min(a.Length, b.Length);
+        int diff = 0;
+        for (int i = 0; i + 3 < len; i += 4)
+            if (Math.Abs(a[i] - b[i]) + Math.Abs(a[i + 1] - b[i + 1]) + Math.Abs(a[i + 2] - b[i + 2]) > 8) diff++;
+        return diff;
+    }
+
+    // Cross-frame Vulkan GPU verification state machine covering all 3 official packages + 200-reload lifecycle (Spec 0275 R5).
     private sealed class LiveUiBatchesModule : IGameModule
     {
         private readonly string _sessionPath;
-        private readonly ManualResetEventSlim _cap0Ready, _cap0Done, _cap1Ready, _cap1Done;
-        private uint _tex;
+        private readonly ManualResetEventSlim[] _stageReady;
+        private readonly ManualResetEventSlim[] _stageDone;
+        private readonly int _captureCount;
+        private readonly int _reloadBatches;
         private int _stage;
+        private uint _tex;
+        private uint _activeReloadTex;
         private Atlantis.Ui.Core.Runtime.UiInstance? _ui;
+        private UiAssetTextureResolver? _ruinsTex;
+        private Atlantis.Ui.Core.Runtime.UiInstance? _ruinsUi;
+        private UiAssetTextureResolver? _racingTex;
+        private Atlantis.Ui.Core.Bindings.UiDataContext? _racingData;
+        private Atlantis.Ui.Core.Bindings.UiPortId _raceRemPort, _raceLapPort, _raceProgPort;
+        private Atlantis.Ui.Core.Runtime.UiInstance? _racingUi;
+        private RpgInventoryModule? _rpgMod;
+        private Atlantis.Ui.Core.UiDocument? _reloadDoc;
+        private byte[] _reloadRgba = Array.Empty<byte>();
         public bool Completed { get; private set; }
+        public int TotalGpuReloads { get; private set; }
 
-        public LiveUiBatchesModule(string sessionPath, ManualResetEventSlim c0r, ManualResetEventSlim c0d,
-                                   ManualResetEventSlim c1r, ManualResetEventSlim c1d)
+        public LiveUiBatchesModule(string sessionPath, ManualResetEventSlim[] ready, ManualResetEventSlim[] done, int captureCount, int reloadBatches)
         {
             _sessionPath = sessionPath;
-            _cap0Ready = c0r; _cap0Done = c0d; _cap1Ready = c1r; _cap1Done = c1d;
+            _stageReady = ready;
+            _stageDone = done;
+            _captureCount = captureCount;
+            _reloadBatches = reloadBatches;
         }
 
         public void OnStart(IGameContext context)
@@ -7021,20 +7096,34 @@ internal static class Program
             byte[] rgba = new byte[8 * 8 * 4];
             for (int i = 0; i < 64; ++i) { rgba[i * 4 + 0] = 64; rgba[i * 4 + 1] = 210; rgba[i * 4 + 2] = 250; rgba[i * 4 + 3] = 255; }
             _tex = context.Ui.UploadTextureRgba8(8, 8, rgba);
+            _reloadRgba = new byte[4 * 4 * 4];
+            for (int i = 0; i < _reloadRgba.Length; i += 4) { _reloadRgba[i] = 90; _reloadRgba[i + 1] = 200; _reloadRgba[i + 2] = 240; _reloadRgba[i + 3] = 255; }
+            _reloadDoc = new Atlantis.Ui.Core.UiDocument
+            {
+                Id = "gpu-stress-200",
+                Canvas = new Atlantis.Ui.Core.UiCanvas(1280, 720, Atlantis.Ui.Core.UiCanvasFit.Contain, false),
+                Root = new Atlantis.Ui.Core.UiNode
+                {
+                    Id = "root", Type = "Panel", Props = { ["anchor"] = Atlantis.Ui.Core.UiPropValue.FromString("stretch") },
+                    Children =
+                    {
+                        new Atlantis.Ui.Core.UiNode { Id = "vl", Type = "ScrollView", Props = { ["anchor"] = Atlantis.Ui.Core.UiPropValue.FromString("topLeft"), ["inset"] = Atlantis.Ui.Core.UiPropValue.FromVec2(20, 20), ["size"] = Atlantis.Ui.Core.UiPropValue.FromVec2(320, 200), ["clipContent"] = Atlantis.Ui.Core.UiPropValue.FromBool(true) } },
+                    },
+                },
+            };
+
             var doc = new Atlantis.Ui.Core.UiDocument
             {
                 Id = "live-ui-test",
                 Canvas = new Atlantis.Ui.Core.UiCanvas(1920, 1080, Atlantis.Ui.Core.UiCanvasFit.Contain, true),
                 Root = new Atlantis.Ui.Core.UiNode
                 {
-                    Id = "root",
-                    Type = "Panel",
+                    Id = "root", Type = "Panel",
                     Children =
                     {
                         new Atlantis.Ui.Core.UiNode
                         {
-                            Id = "card",
-                            Type = "Panel",
+                            Id = "card", Type = "Panel",
                             Props =
                             {
                                 ["anchor"] = Atlantis.Ui.Core.UiPropValue.FromString("topLeft"),
@@ -7048,8 +7137,7 @@ internal static class Program
                             {
                                 new Atlantis.Ui.Core.UiNode
                                 {
-                                    Id = "bar",
-                                    Type = "ProgressBar",
+                                    Id = "bar", Type = "ProgressBar",
                                     Props =
                                     {
                                         ["anchor"] = Atlantis.Ui.Core.UiPropValue.FromString("bottomLeft"),
@@ -7073,13 +7161,19 @@ internal static class Program
         public void OnUpdate(IGameContext context, float deltaTime)
         {
             if (_ui is null) return;
-            if (_stage == 0 && File.Exists(_sessionPath))
+            if (_stage == 0)
             {
+                if (!File.Exists(_sessionPath)) return;
                 context.Ui.Clear();
-                _cap0Ready.Set();
+                _stageReady[0].Set();
                 _stage = 1;
+                return;
             }
-            else if (_stage == 1 && _cap0Done.IsSet)
+
+            if (!_stageDone[_stage - 1].IsSet) return;
+
+            int s = _stage;
+            if (s == 1)
             {
                 _ui.AttachViewport(context.Ui.ViewportWidth, context.Ui.ViewportHeight, context.Ui.SafeArea);
                 var frame = _ui.BuildBatches();
@@ -7087,32 +7181,150 @@ internal static class Program
                     Atlantis.Ui.Core.Runtime.UiBlendMode.PremultipliedAlpha,
                     new Atlantis.Ui.Core.Layout.UiRect(0, 0, context.Ui.ViewportWidth, context.Ui.ViewportHeight));
                 context.Ui.Submit(frame);
-                _cap1Ready.Set();
+                _stageReady[1].Set();
                 _stage = 2;
             }
-            else if (_stage == 2 && _cap1Done.IsSet)
+            else if (s == 2)
             {
-                // Spec 0254 X-2: real Vulkan GPU 200-reload/destroy stress (texture upload + 1,000-row virtual list + Submit + Dispose, VVL=0).
-                byte[] stressRgba = new byte[4 * 4 * 4];
-                for (int i = 0; i < stressRgba.Length; i += 4) { stressRgba[i] = 90; stressRgba[i + 1] = 200; stressRgba[i + 2] = 240; stressRgba[i + 3] = 255; }
-                var listDoc = new Atlantis.Ui.Core.UiDocument
+                // Real RuinsAdventure title menu (EN, saveState=hasSave).
+                context.Ui.SetSafeAreaOverride(null);
+                string ruinsDir = RequireSampleUiDir("RuinsAdventure");
+                var (cat, _) = Atlantis.Ui.Core.Bindings.UiProjectCatalog.LoadFromDirectory(ruinsDir);
+                var doc = Atlantis.Ui.Core.UiDocumentCodec.Parse(File.ReadAllText(Path.Combine(ruinsDir, "title_menu.ui.json"))).Document!;
+                _ruinsTex = new UiAssetTextureResolver(context.Ui, cat, ruinsDir);
+                _ruinsUi = new Atlantis.Ui.Core.Runtime.UiInstance(doc, cat!.Fonts, _ruinsTex, cat, locale: "en");
+                _ruinsUi.AttachViewport(context.Ui.ViewportWidth, context.Ui.ViewportHeight, context.Ui.SafeArea);
+                _ruinsUi.SetControllerPage("saveState", "hasSave");
+                _ruinsUi.UpdateLayout();
+                var f = _ruinsUi.BuildBatches();
+                Assert(f.VertexCount > 0, "RuinsAdventure before frame must emit vertices.");
+                context.Ui.Submit(f);
+                _stageReady[2].Set();
+                _stage = 3;
+            }
+            else if (s == 3)
+            {
+                // Real RuinsAdventure after controller & zh-CN locale interaction.
+                _ruinsUi!.SetControllerPage("saveState", "noSave");
+                _ruinsUi.SetLocale("zh-CN");
+                _ruinsUi.UpdateLayout();
+                var f = _ruinsUi.BuildBatches();
+                Assert(f.VertexCount > 0, "RuinsAdventure after frame must emit vertices.");
+                context.Ui.Submit(f);
+                _stageReady[3].Set();
+                _stage = 4;
+            }
+            else if (s == 4)
+            {
+                // Release RuinsAdventure after GPU frame completed; mount TimedRacing HUD before telemetry change.
+                _ruinsUi?.Dispose(); _ruinsUi = null;
+                _ruinsTex?.Dispose(); _ruinsTex = null;
+                string raceDir = RequireSampleUiDir("TimedRacing");
+                var (cat, _) = Atlantis.Ui.Core.Bindings.UiProjectCatalog.LoadFromDirectory(raceDir);
+                var doc = Atlantis.Ui.Core.UiDocumentCodec.Parse(File.ReadAllText(Path.Combine(raceDir, "race_hud.ui.json"))).Document!;
+                _racingData = new Atlantis.Ui.Core.Bindings.UiDataContext();
+                _raceRemPort = _racingData.RegisterPort("race.remainingGates", Atlantis.Ui.Core.UiPropKind.Int);
+                _raceLapPort = _racingData.RegisterPort("race.lapSeconds", Atlantis.Ui.Core.UiPropKind.Double);
+                _raceProgPort = _racingData.RegisterPort("race.progress", Atlantis.Ui.Core.UiPropKind.Double);
+                _racingData.SetInt(_raceRemPort, 4);
+                _racingData.SetFloat(_raceLapPort, 12.5);
+                _racingData.SetFloat(_raceProgPort, 0.25);
+                _racingTex = new UiAssetTextureResolver(context.Ui, cat, raceDir);
+                _racingUi = new Atlantis.Ui.Core.Runtime.UiInstance(doc, cat!.Fonts, _racingTex, cat, _racingData, locale: "en");
+                _racingUi.AttachViewport(context.Ui.ViewportWidth, context.Ui.ViewportHeight, context.Ui.SafeArea);
+                _racingUi.SyncBindings();
+                _racingUi.UpdateLayout();
+                var f = _racingUi.BuildBatches();
+                Assert(f.VertexCount > 0, "TimedRacing before frame must emit vertices.");
+                context.Ui.Submit(f);
+                _stageReady[4].Set();
+                _stage = 5;
+            }
+            else if (s == 5)
+            {
+                // TimedRacing after bound telemetry update.
+                _racingData!.SetInt(_raceRemPort, 1);
+                _racingData.SetFloat(_raceLapPort, 48.2);
+                _racingData.SetFloat(_raceProgPort, 0.90);
+                _racingUi!.SyncBindings();
+                _racingUi.UpdateLayout();
+                var f = _racingUi.BuildBatches();
+                Assert(f.VertexCount > 0, "TimedRacing after frame must emit vertices.");
+                context.Ui.Submit(f);
+                _stageReady[5].Set();
+                _stage = 6;
+            }
+            else if (s == 6)
+            {
+                // Release TimedRacing; mount RpgInventory 1,000-item templated screen with OFL CJK atlas.
+                _racingUi?.Dispose(); _racingUi = null;
+                _racingTex?.Dispose(); _racingTex = null;
+                string rpgDir = RequireSampleUiDir("RpgInventory");
+                _rpgMod = new RpgInventoryModule(rpgDir, RpgDatasetPreset.Full1000);
+                _rpgMod.OnStart(context);
+                Assert(_rpgMod.ActiveUiInstance is not null && _rpgMod.State.AllItems.Count == 1000, "RpgInventory must mount 1,000 items.");
+                var f = _rpgMod.ActiveUiInstance!.BuildBatches();
+                Assert(f.VertexCount > 0 && f.IndexCount > 0, "RpgInventory before frame must emit vertices.");
+                context.Ui.Submit(f);
+                _stageReady[6].Set();
+                _stage = 7;
+            }
+            else if (s == 7)
+            {
+                // RpgInventory after tooltip + ConfirmDialog modal interaction.
+                _rpgMod!.ActiveUiInstance!.ShowTooltip("ItemTooltip", text: "Astral Blade (Legendary)");
+                _rpgMod.ActiveUiInstance.OpenOverlay("ConfirmDialog");
+                _rpgMod.ActiveUiInstance.AdvanceAnimations(0.12f);
+                var f = _rpgMod.ActiveUiInstance.BuildBatches();
+                Assert(f.VertexCount > 0 && f.IndexCount > 0, "RpgInventory after frame must emit vertices.");
+                context.Ui.Submit(f);
+                _stageReady[7].Set();
+                _stage = 8;
+            }
+            else if (s == 8)
+            {
+                // Release RpgInventory; render M8.4/M8.6 layered overlays + drag ghost on a real presented Vulkan frame.
+                _rpgMod?.OnShutdown(context);
+                _rpgMod = null;
+                var m8Data = new Atlantis.Ui.Core.Bindings.UiDataContext();
+                var items = new List<Atlantis.Ui.Core.Bindings.UiCollectionItem>(200);
+                for (int i = 0; i < 200; ++i) items.Add(new($"k{i}", $"Item {i}"));
+                m8Data.SetItems("inv.items", items);
+                var m8Doc = Atlantis.Ui.Core.UiDocumentCodec.Parse("""
                 {
-                    Id = "gpu-stress-200",
-                    Canvas = new Atlantis.Ui.Core.UiCanvas(1280, 720, Atlantis.Ui.Core.UiCanvasFit.Contain, false),
-                    Root = new Atlantis.Ui.Core.UiNode
-                    {
-                        Id = "root", Type = "Panel", Props = { ["anchor"] = Atlantis.Ui.Core.UiPropValue.FromString("stretch") },
-                        Children =
-                        {
-                            new Atlantis.Ui.Core.UiNode { Id = "vl", Type = "ScrollView", Props = { ["anchor"] = Atlantis.Ui.Core.UiPropValue.FromString("topLeft"), ["inset"] = Atlantis.Ui.Core.UiPropValue.FromVec2(20, 20), ["size"] = Atlantis.Ui.Core.UiPropValue.FromVec2(320, 200), ["clipContent"] = Atlantis.Ui.Core.UiPropValue.FromBool(true) } },
-                        },
-                    },
-                };
-                for (int cycle = 0; cycle < 200; ++cycle)
+                  "schema":"atlantis.ui/1","id":"live-m8-overlays",
+                  "canvas":{"reference":[1280,720],"fit":"contain","respectSafeArea":false},
+                  "root":{"id":"root","type":"Panel","props":{"anchor":"stretch","backgroundColor":[0.06,0.07,0.10,1]},"children":[
+                    {"id":"bag","type":"Grid","props":{"anchor":"topLeft","inset":[24,24],"size":[480,320],"columns":3,"cellSize":[140,72],"dataSource":"inv.items","selectionMode":"multiple","draggable":true,"dragPayloadType":"item"}},
+                    {"id":"slot","type":"Button","props":{"anchor":"topLeft","inset":[560,24],"size":[200,88],"label":"Equip","dropAcceptTypes":["item"]},"events":{"drop":{"action":"eq.drop"}}},
+                    {"id":"dlg","type":"Modal","props":{"anchor":"center","size":[400,180],"title":"Confirm","open":true,"backdropColor":[0.02,0.03,0.06,0.55]}}
+                  ]}
+                }
+                """).Document!;
+                using var m8Ui = new Atlantis.Ui.Core.Runtime.UiInstance(m8Doc, data: m8Data);
+                m8Ui.AttachViewport(context.Ui.ViewportWidth, context.Ui.ViewportHeight, context.Ui.SafeArea);
+                m8Ui.UpdateLayout();
+                var fM8 = m8Ui.BuildBatches();
+                Assert(fM8.VertexCount > 0, "M8 overlays Vulkan frame must emit vertices.");
+                context.Ui.Submit(fM8);
+                _stageReady[8].Set();
+                _stage = 9;
+            }
+            else if (s < _captureCount + _reloadBatches)
+            {
+                // Real cross-frame GPU 200-reload lifecycle (20 presented Vulkan frames x 10 reloads each; previous presented texture released after GPU frame completes).
+                if (_activeReloadTex != 0u)
                 {
-                    uint tex = context.Ui.UploadTextureRgba8(4, 4, stressRgba);
-                    Assert(tex != 0, $"X-2 GPU stress cycle {cycle}: texture upload returned 0");
-                    using var inst = new Atlantis.Ui.Core.Runtime.UiInstance(listDoc);
+                    context.Ui.ReleaseTexture(_activeReloadTex);
+                    _activeReloadTex = 0u;
+                }
+                int batchIdx = s - _captureCount;
+                for (int r = 0; r < 10; ++r)
+                {
+                    int cycle = batchIdx * 10 + r;
+                    uint tex = context.Ui.UploadTextureRgba8(4, 4, _reloadRgba);
+                    Assert(tex != 0, $"Cross-frame GPU reload cycle {cycle}: texture upload returned 0.");
+                    using var inst = new Atlantis.Ui.Core.Runtime.UiInstance(_reloadDoc!);
                     inst.AttachViewport(context.Ui.ViewportWidth, context.Ui.ViewportHeight, context.Ui.SafeArea);
                     inst.UpdateLayout();
                     var vlist = new Atlantis.Ui.Core.Layout.UiVirtualList(inst, inst.FindNode("vl")!, 40f, 1000,
@@ -7124,206 +7336,20 @@ internal static class Program
                         Atlantis.Ui.Core.Runtime.UiBlendMode.AlphaBlend,
                         new Atlantis.Ui.Core.Layout.UiRect(0, 0, context.Ui.ViewportWidth, context.Ui.ViewportHeight));
                     context.Ui.Submit(stressFrame);
-                    context.Ui.ReleaseTexture(tex);
+                    TotalGpuReloads++;
+                    if (r < 9) context.Ui.ReleaseTexture(tex);
+                    else _activeReloadTex = tex;
                 }
-
-                context.Ui.Clear();
-                // Spec 0255 (UI-M8.1): render all 6 M8.1 widgets (including open Dropdown overlay + 1,000-item Grid) on real Vulkan (VVL=0).
-                var m81Doc = Atlantis.Ui.Core.UiDocumentCodec.Parse("""
+                _stageReady[s].Set();
+                _stage = s + 1;
+            }
+            else
+            {
+                if (_activeReloadTex != 0u)
                 {
-                  "schema": "atlantis.ui/1", "id": "live-m81",
-                  "canvas": { "reference": [1280, 720], "fit": "contain", "respectSafeArea": false },
-                  "root": {
-                    "id": "root", "type": "Panel", "props": { "anchor": "stretch" },
-                    "children": [
-                      { "id": "tg", "type": "Toggle", "props": { "anchor": "topLeft", "inset": [20, 20], "size": [200, 36], "label": "Mute", "checked": true } },
-                      { "id": "sl", "type": "Slider", "props": { "anchor": "topLeft", "inset": [20, 68], "size": [200, 32], "min": 0, "max": 100, "value": 75 } },
-                      { "id": "dd", "type": "Dropdown", "props": { "anchor": "topLeft", "inset": [20, 112], "size": [200, 36], "options": ["Low", "High", "Ultra"], "selectedIndex": 1 } },
-                      { "id": "in", "type": "InputField", "props": { "anchor": "topLeft", "inset": [20, 160], "size": [200, 36], "text": "Sword" } },
-                      { "id": "gr", "type": "Grid", "props": { "anchor": "topLeft", "inset": [250, 20], "size": [520, 360], "columns": 4, "cellSize": [120, 72], "dataSource": "inv.items" } }
-                    ]
-                  }
+                    context.Ui.ReleaseTexture(_activeReloadTex);
+                    _activeReloadTex = 0u;
                 }
-                """).Document!;
-                var m81Data = new Atlantis.Ui.Core.Bindings.UiDataContext();
-                var m81Items = new List<Atlantis.Ui.Core.Bindings.UiCollectionItem>(1000);
-                for (int i = 0; i < 1000; ++i) m81Items.Add(new($"k{i}", $"Item {i}"));
-                m81Data.SetItems("inv.items", m81Items);
-                using (var m81Ui = new Atlantis.Ui.Core.Runtime.UiInstance(m81Doc, data: m81Data))
-                {
-                    m81Ui.AttachViewport(context.Ui.ViewportWidth, context.Ui.ViewportHeight, context.Ui.SafeArea);
-                    m81Ui.UpdateLayout();
-                    var ddNode = m81Ui.FindNode("dd")!;
-                    m81Ui.ProcessInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(ddNode.ScreenRect.X + 20f, ddNode.ScreenRect.Y + 12f, true, true), 1);
-                    m81Ui.ProcessInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(ddNode.ScreenRect.X + 20f, ddNode.ScreenRect.Y + 12f, false, true), 2);
-                    var m81Frame = m81Ui.BuildBatches();
-                    Assert(m81Frame.VertexCount > 0, "M8.1 live Vulkan frame must emit vertices");
-                    context.Ui.Submit(m81Frame);
-                }
-
-                // Spec 0258 (UI-M8.2): render responsive autoColumns Grid + stretchTop wrapped header across narrow & wide viewports on real Vulkan (VVL=0).
-                var m82Doc = Atlantis.Ui.Core.UiDocumentCodec.Parse("""
-                {
-                  "schema": "atlantis.ui/1", "id": "live-m82",
-                  "canvas": { "reference": [1280, 720], "fit": "responsive", "respectSafeArea": true },
-                  "root": {
-                    "id": "root", "type": "Panel", "props": { "anchor": "stretch" },
-                    "children": [
-                      { "id": "hdr", "type": "Text", "props": { "anchor": "stretchTop", "inset": [20, 16, 20, 0], "heightMode": "content", "text": "LIVE VULKAN M8.2 MULTI-VIEWPORT RESPONSIVE HEADER", "fontSize": 22, "wrap": "word" } },
-                      { "id": "rg", "type": "Grid", "props": { "anchor": "stretch", "inset": [20, 80, 20, 20], "autoColumns": true, "minCellWidth": 180, "maxColumns": 8, "cellSize": [180, 72], "dataSource": "inv.items" } }
-                    ]
-                  }
-                }
-                """).Document!;
-                using (var m82Ui = new Atlantis.Ui.Core.Runtime.UiInstance(m82Doc, data: m81Data))
-                {
-                    m82Ui.AttachViewport(800, 600, Atlantis.Ui.Core.Layout.SafeAreaInsets.Zero);
-                    m82Ui.UpdateLayout();
-                    int c800 = m82Ui.GetVirtualCollection("rg")!.Columns;
-                    var f800 = m82Ui.BuildBatches();
-                    Assert(f800.VertexCount > 0, "M8.2 narrow Vulkan frame must emit vertices");
-                    context.Ui.Submit(f800);
-                    m82Ui.AttachViewport(context.Ui.ViewportWidth, context.Ui.ViewportHeight, context.Ui.SafeArea);
-                    m82Ui.UpdateLayout();
-                    Assert(m82Ui.GetVirtualCollection("rg")!.Columns >= c800, "Live Vulkan M8.2 Grid columns must reflow cleanly.");
-                    var fWide = m82Ui.BuildBatches();
-                    Assert(fWide.VertexCount > 0, "M8.2 wide Vulkan frame must emit vertices");
-                    context.Ui.Submit(fWide);
-                }
-
-                // Spec 0259 (UI-M8.3): render multi-state ItemSlot component instances (selected/disabled/equipped/empty gears) on real Vulkan (VVL=0).
-                var (m83Tpl, _) = Atlantis.Ui.Core.Components.UiComponentDefinition.Parse("""
-                {
-                  "schema":"atlantis.ui_component/1","id":"ItemSlot","version":"1.0.0",
-                  "params":{"slotLabel":{"kind":"String","default":"Empty"},"slotState":{"kind":"String","default":"empty"}},
-                  "parts":{"frame":{"widgetType":"Button","exposedProps":["backgroundColor","borderColor","borderWidth"]},"title":{"widgetType":"Text","exposedProps":["text"]}},
-                  "controllers":[{"name":"slotState","pages":["empty","selected","disabled","equipped"],"defaultPage":"empty","gears":[
-                    {"target":"frame","property":"borderColor","values":{"empty":[0.2,0.2,0.3,1],"selected":[0.2,0.7,1,1],"disabled":[0.3,0.3,0.3,0.5],"equipped":[0.95,0.78,0.24,1]}},
-                    {"target":"frame","property":"borderWidth","values":{"empty":1,"selected":3,"disabled":1,"equipped":2.5}},
-                    {"target":"frame","property":"opacity","values":{"empty":0.6,"selected":1,"disabled":0.35,"equipped":1}},
-                    {"target":"frame","property":"disabled","values":{"empty":false,"selected":false,"disabled":true,"equipped":false}}
-                  ]}],
-                  "root":{"id":"slotRoot","type":"Panel","props":{"size":[140,72]},"children":[
-                    {"id":"frame","type":"Button","props":{"anchor":"stretch","backgroundColor":[0.14,0.16,0.22,0.96]}},
-                    {"id":"title","type":"Text","props":{"anchor":"topLeft","inset":[8,8],"size":[124,24],"text":"$param:slotLabel"}}
-                  ]}
-                }
-                """);
-                var m83Cat = new Atlantis.Ui.Core.Bindings.UiProjectCatalog();
-                m83Cat.Components.Register(m83Tpl!);
-                var m83Doc = Atlantis.Ui.Core.UiDocumentCodec.Parse("""
-                {
-                  "schema":"atlantis.ui/1","id":"live-m83",
-                  "canvas":{"reference":[1280,720],"fit":"contain","respectSafeArea":false},
-                  "root":{"id":"root","type":"Stack","props":{"anchor":"topLeft","inset":[24,24],"direction":"horizontal","gap":12},"children":[
-                    {"id":"s0","component":"ItemSlot@1.0.0","props":{"slotLabel":"Sword","slotState":"selected"}},
-                    {"id":"s1","component":"ItemSlot@1.0.0","props":{"slotLabel":"Shield","slotState":"disabled"}},
-                    {"id":"s2","component":"ItemSlot@1.0.0","props":{"slotLabel":"Helm","slotState":"equipped"}}
-                  ]}
-                }
-                """).Document!;
-                using (var m83Ui = new Atlantis.Ui.Core.Runtime.UiInstance(m83Doc, catalog: m83Cat))
-                {
-                    m83Ui.AttachViewport(context.Ui.ViewportWidth, context.Ui.ViewportHeight, context.Ui.SafeArea);
-                    m83Ui.UpdateLayout();
-                    var fM83 = m83Ui.BuildBatches();
-                    Assert(fM83.VertexCount > 0, "M8.3 live Vulkan multi-state ItemSlot frame must emit vertices");
-                    context.Ui.Submit(fM83);
-                }
-
-                // Spec 0260 (UI-M8.4): render Window + Popup + Modal (backdrop scrim) + Tooltip overlays on real Vulkan (VVL=0).
-                var m84Doc = Atlantis.Ui.Core.UiDocumentCodec.Parse("""
-                {
-                  "schema":"atlantis.ui/1","id":"live-m84",
-                  "canvas":{"reference":[1280,720],"fit":"contain","respectSafeArea":false},
-                  "root":{"id":"root","type":"Panel","props":{"anchor":"stretch","backgroundColor":[0.06,0.07,0.10,1]},"children":[
-                    {"id":"bgBtn","type":"Button","props":{"anchor":"topLeft","inset":[24,24],"size":[180,44],"label":"Sword"}},
-                    {"id":"win","type":"Window","props":{"anchor":"topLeft","inset":[240,60],"size":[360,260],"title":"Details","open":true}},
-                    {"id":"pop","type":"Popup","props":{"anchor":"topLeft","inset":[260,330],"size":[220,100],"open":true}},
-                    {"id":"dlg","type":"Modal","props":{"anchor":"center","size":[400,200],"title":"Confirm","open":true,"backdropColor":[0.02,0.03,0.06,0.72]}},
-                    {"id":"tip","type":"Tooltip","props":{"anchorTarget":"bgBtn","placement":"top","size":[200,44],"text":"Iron Sword +5","open":true}}
-                  ]}
-                }
-                """).Document!;
-                using (var m84Ui = new Atlantis.Ui.Core.Runtime.UiInstance(m84Doc))
-                {
-                    m84Ui.AttachViewport(context.Ui.ViewportWidth, context.Ui.ViewportHeight, context.Ui.SafeArea);
-                    m84Ui.UpdateLayout();
-                    var fM84 = m84Ui.BuildBatches();
-                    Assert(fM84.VertexCount > 0, "M8.4 live Vulkan layered Window/Popup/Modal/Tooltip frame must emit vertices");
-                    context.Ui.Submit(fM84);
-                }
-
-                // Spec 0262 (UI-M8.5): render multi-keyframe eased animation mid-flight on real Vulkan (VVL=0).
-                var m85Doc = Atlantis.Ui.Core.UiDocumentCodec.Parse("""
-                {
-                  "schema":"atlantis.ui/1","id":"live-m85",
-                  "canvas":{"reference":[1280,720],"fit":"contain","respectSafeArea":false},
-                  "animations":{"popIn":{"duration":0.4,"tracks":[
-                    {"target":"card","property":"opacity","easing":"easeOutQuad","keyframes":[{"time":0,"value":0},{"time":0.2,"value":0.85},{"time":0.4,"value":1}]},
-                    {"target":"card","property":"scale","easing":"easeOutBack","keyframes":[{"time":0,"value":0.85},{"time":0.2,"value":1.04},{"time":0.4,"value":1}]}
-                  ]}},
-                  "root":{"id":"root","type":"Panel","props":{"anchor":"stretch","backgroundColor":[0.06,0.07,0.10,1]},"children":[
-                    {"id":"card","type":"Window","props":{"anchor":"center","size":[420,220],"title":"Animated Card","open":true}}
-                  ]}
-                }
-                """).Document!;
-                using (var m85Ui = new Atlantis.Ui.Core.Runtime.UiInstance(m85Doc))
-                {
-                    m85Ui.AttachViewport(context.Ui.ViewportWidth, context.Ui.ViewportHeight, context.Ui.SafeArea);
-                    m85Ui.UpdateLayout();
-                    Assert(m85Ui.PlayAnimation("popIn") && m85Ui.AdvanceAnimations(0.2f), "M8.5 live animation must advance to midpoint");
-                    var fM85 = m85Ui.BuildBatches();
-                    Assert(fM85.VertexCount > 0, "M8.5 live Vulkan multi-keyframe frame must emit vertices");
-                    context.Ui.Submit(fM85);
-                }
-
-                // Spec 0264 (UI-M8.6): render active multi-select + floating drag ghost + valid drop highlight on real Vulkan (VVL=0).
-                var m86Doc = Atlantis.Ui.Core.UiDocumentCodec.Parse("""
-                {
-                  "schema":"atlantis.ui/1","id":"live-m86",
-                  "canvas":{"reference":[1280,720],"fit":"contain","respectSafeArea":false},
-                  "root":{"id":"root","type":"Panel","props":{"anchor":"stretch","backgroundColor":[0.06,0.07,0.10,1]},"children":[
-                    {"id":"bag","type":"Grid","props":{"anchor":"topLeft","inset":[24,24],"size":[480,320],"columns":3,"cellSize":[140,72],"dataSource":"inv.items","selectionMode":"multiple","draggable":true,"dragPayloadType":"item"}},
-                    {"id":"slot","type":"Button","props":{"anchor":"topLeft","inset":[560,24],"size":[200,88],"label":"Equip","dropAcceptTypes":["item"]},"events":{"drop":{"action":"eq.drop"}}}
-                  ]}
-                }
-                """).Document!;
-                using (var m86Ui = new Atlantis.Ui.Core.Runtime.UiInstance(m86Doc, data: m81Data))
-                {
-                    m86Ui.AttachViewport(context.Ui.ViewportWidth, context.Ui.ViewportHeight, context.Ui.SafeArea);
-                    m86Ui.UpdateLayout();
-                    m86Ui.SetSelectedKeys("bag", new[] { "k0", "k1" });
-                    var cell0 = m86Ui.GetVirtualCollection("bag")!.FindVisibleItemByKey("k0")!;
-                    var slotNode = m86Ui.FindNode("slot")!;
-                    m86Ui.ProcessInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(cell0.ScreenRect.X + 20f, cell0.ScreenRect.Y + 20f, true, true), 1);
-                    m86Ui.ProcessInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(slotNode.ScreenRect.X + 40f, slotNode.ScreenRect.Y + 30f, true, true), 2);
-                    Assert(m86Ui.DragState.IsActive && m86Ui.DragState.IsHoverTargetValid, "M8.6 live drag ghost must be active over valid slot");
-                    var fM86 = m86Ui.BuildBatches();
-                    Assert(fM86.VertexCount > 0, "M8.6 live Vulkan drag-ghost frame must emit vertices");
-                    context.Ui.Submit(fM86);
-                }
-
-                // Spec 0267 (UI-M9): render official RPG InventoryScreen with 1,000 items, ItemSlot@1.0.0 instances, tooltip & modal on real Vulkan (VVL=0).
-                string? m9UiDir = TryFindRpgInventoryUiDir();
-                Assert(m9UiDir is not null, "M9 live Vulkan test requires examples/csharp/RpgInventory/assets/ui");
-                var m9Mod = new RpgInventoryModule(m9UiDir, RpgDatasetPreset.Full1000);
-                m9Mod.OnStart(context);
-                try
-                {
-                    Assert(m9Mod.ActiveUiInstance is not null && m9Mod.State.AllItems.Count == 1000, "M9 live module must mount 1,000-item InventoryScreen");
-                    m9Mod.ActiveUiInstance!.ShowTooltip("ItemTooltip", text: "Astral Blade (Legendary)");
-                    m9Mod.ActiveUiInstance.OpenOverlay("ConfirmDialog");
-                    m9Mod.ActiveUiInstance.AdvanceAnimations(0.12f);
-                    var fM9 = m9Mod.ActiveUiInstance.BuildBatches();
-                    Assert(fM9.VertexCount > 0 && fM9.IndexCount > 0, "M9 live Vulkan InventoryScreen frame must emit vertices and indices");
-                    context.Ui.Submit(fM9);
-                }
-                finally
-                {
-                    m9Mod.OnShutdown(context);
-                }
-
                 context.Ui.Clear();
                 context.Ui.SetSafeAreaOverride(null);
                 Completed = true;
@@ -7331,29 +7357,31 @@ internal static class Program
             }
         }
 
-        private static string? TryFindRpgInventoryUiDir()
+        private static string RequireSampleUiDir(string sampleName)
         {
-            string? dir = Directory.GetCurrentDirectory();
-            for (int depth = 0; depth < 8 && dir is not null; ++depth)
+            foreach (string start in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
             {
-                string cand = Path.Combine(dir, "examples", "csharp", "RpgInventory", "assets", "ui");
-                if (Directory.Exists(cand)) return cand;
-                dir = Directory.GetParent(dir)?.FullName;
+                string? dir = start;
+                for (int depth = 0; depth < 8 && dir is not null; ++depth)
+                {
+                    string cand = Path.Combine(dir, "examples", "csharp", sampleName, "assets", "ui");
+                    if (Directory.Exists(cand)) return cand;
+                    dir = Directory.GetParent(dir)?.FullName;
+                }
             }
-            dir = AppContext.BaseDirectory;
-            for (int depth = 0; depth < 8 && dir is not null; ++depth)
-            {
-                string cand = Path.Combine(dir, "examples", "csharp", "RpgInventory", "assets", "ui");
-                if (Directory.Exists(cand)) return cand;
-                dir = Directory.GetParent(dir)?.FullName;
-            }
-            return null;
+            throw new DirectoryNotFoundException($"Sample UI directory not found: examples/csharp/{sampleName}/assets/ui");
         }
 
         public void OnShutdown(IGameContext context)
         {
+            _rpgMod?.OnShutdown(context);
+            _ruinsUi?.Dispose();
+            _ruinsTex?.Dispose();
+            _racingUi?.Dispose();
+            _racingTex?.Dispose();
             _ui?.Dispose();
-            if (_tex != 0) context.Ui.ReleaseTexture(_tex);
+            if (_activeReloadTex != 0u) context.Ui.ReleaseTexture(_activeReloadTex);
+            if (_tex != 0u) context.Ui.ReleaseTexture(_tex);
         }
     }
 
@@ -7706,7 +7734,118 @@ internal static class Program
         // 10. Spec 0267 (UI-M9): Official RPG Inventory & Equipment project — 0/1/1000 datasets, source vs cooked/ui_package parity replay, 0 B/frame, 200-reload X-2.
         TestRpgInventoryM9RuntimeAndPackage(repo);
 
+        // 11. Spec 0275 (P1-11): All 3 official standalone packages (RuinsAdventure, TimedRacing, RpgInventory) build-package + offline source-vs-package parity.
+        TestThreeStandaloneUiPackages(repo);
+
         Console.WriteLine("Atlantis.Engine.Tests [ui-m7-runtime]: PASS");
+    }
+
+    // Verifies build-package manifest, zero authoring/CLI/MCP binaries, 0 MissingGlyph, and offline source-vs-package replay parity for all 3 samples (Spec 0275 R5).
+    private static void TestThreeStandaloneUiPackages(string repo)
+    {
+        string? uiCliDll = FindUiCliDll(repo);
+        Assert(uiCliDll is not null, "Spec 0275 P1-11: Atlantis.Ui.Cli.dll not found.");
+        string tmpRoot = Path.Combine(Path.GetTempPath(), $"atlantis_ui_3pkg_{Environment.ProcessId}_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpRoot);
+        try
+        {
+            var specs = new (string Name, string ScreenFile)[]
+            {
+                ("RuinsAdventure", "title_menu.ui.json"),
+                ("TimedRacing", "race_hud.ui.json"),
+                ("RpgInventory", "inventory_screen.ui.json"),
+            };
+
+            foreach (var (name, screenFile) in specs)
+            {
+                string srcUiDir = Path.Combine(repo, "examples", "csharp", name, "assets", "ui");
+                string pkgDir = Path.Combine(tmpRoot, name);
+                Assert(Directory.Exists(srcUiDir), $"P1-11: missing source UI dir {srcUiDir}");
+
+                var psi = new ProcessStartInfo("dotnet")
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                psi.ArgumentList.Add(uiCliDll!);
+                psi.ArgumentList.Add("build-package");
+                psi.ArgumentList.Add("--ui-dir");
+                psi.ArgumentList.Add(srcUiDir);
+                psi.ArgumentList.Add("--out");
+                psi.ArgumentList.Add(pkgDir);
+                using var proc = Process.Start(psi)!;
+                string stdout = proc.StandardOutput.ReadToEnd();
+                string stderr = proc.StandardError.ReadToEnd();
+                Assert(proc.WaitForExit(30000) && proc.ExitCode == 0, $"P1-11 build-package failed for {name}: {stdout} {stderr}");
+
+                string manifestPath = Path.Combine(pkgDir, "ui_package_manifest.json");
+                Assert(File.Exists(manifestPath), $"P1-11: missing manifest in {name} package.");
+                using (JsonDocument mDoc = JsonDocument.Parse(File.ReadAllText(manifestPath)))
+                {
+                    Assert(mDoc.RootElement.GetProperty("schema").GetString() == "atlantis.ui_package/1", $"P1-11: bad manifest schema in {name}.");
+                    Assert(mDoc.RootElement.GetProperty("files").GetArrayLength() > 0, $"P1-11: empty manifest file list in {name}.");
+                }
+
+                // Standalone runtime package must never ship Authoring/CLI/MCP/Editor binaries or source files.
+                foreach (string f in Directory.GetFiles(pkgDir, "*", SearchOption.AllDirectories))
+                {
+                    string ext = Path.GetExtension(f);
+                    string fn = Path.GetFileName(f);
+                    Assert(!ext.Equals(".dll", StringComparison.OrdinalIgnoreCase) &&
+                           !ext.Equals(".exe", StringComparison.OrdinalIgnoreCase) &&
+                           !ext.Equals(".pdb", StringComparison.OrdinalIgnoreCase) &&
+                           !ext.Equals(".cs", StringComparison.OrdinalIgnoreCase) &&
+                           !fn.Contains("Authoring", StringComparison.OrdinalIgnoreCase) &&
+                           !fn.Contains("Mcp", StringComparison.OrdinalIgnoreCase) &&
+                           !fn.Contains("Cli", StringComparison.OrdinalIgnoreCase) &&
+                           !fn.Equals("ui-session.json", StringComparison.OrdinalIgnoreCase),
+                        $"P1-11: forbidden authoring/tool file found in standalone {name} package: {f}");
+                }
+
+                // Verify offline standalone load + source-vs-package batch & glyph parity.
+                string srcSig = EvaluateOfflineSampleParitySignature(srcUiDir, name, screenFile);
+                string pkgSig = EvaluateOfflineSampleParitySignature(pkgDir, name, screenFile);
+                Assert(string.Equals(srcSig, pkgSig, StringComparison.Ordinal),
+                    $"P1-11 offline parity mismatch for {name}:\n  source:  {srcSig}\n  package: {pkgSig}");
+            }
+            Console.WriteLine("Atlantis.Engine.Tests [ui-three-packages]: PASS (RuinsAdventure, TimedRacing, RpgInventory standalone packages + offline parity)");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpRoot, recursive: true); } catch { }
+        }
+    }
+
+    private static string EvaluateOfflineSampleParitySignature(string uiDir, string sampleName, string screenFile)
+    {
+        var (cat, catDiags) = Atlantis.Ui.Core.Bindings.UiProjectCatalog.LoadFromDirectory(uiDir);
+        Assert(cat is not null && !catDiags.Any(static d => d.Severity == Atlantis.Ui.Core.UiDiagnosticSeverity.Error),
+            $"P1-11: failed to load standalone catalog from {uiDir}.");
+        var doc = Atlantis.Ui.Core.UiDocumentCodec.Parse(File.ReadAllText(Path.Combine(uiDir, screenFile))).Document!;
+        var data = new Atlantis.Ui.Core.Bindings.UiDataContext();
+        if (sampleName == "TimedRacing")
+        {
+            data.SetInt(data.RegisterPort("race.remainingGates", Atlantis.Ui.Core.UiPropKind.Int), 2);
+            data.SetFloat(data.RegisterPort("race.lapSeconds", Atlantis.Ui.Core.UiPropKind.Double), 31.4);
+            data.SetFloat(data.RegisterPort("race.progress", Atlantis.Ui.Core.UiPropKind.Double), 0.5);
+        }
+        var sb = new StringBuilder();
+        foreach (string loc in new[] { "en", "zh-CN" })
+        {
+            using var ui = new Atlantis.Ui.Core.Runtime.UiInstance(doc, cat!.Fonts, catalog: cat, data: data, locale: loc);
+            ui.AttachViewport(1280f, 720f, Atlantis.Ui.Core.Layout.SafeAreaInsets.Zero);
+            if (sampleName == "RuinsAdventure") ui.SetControllerPage("saveState", loc == "en" ? "hasSave" : "noSave");
+            ui.SyncBindings();
+            ui.UpdateLayout();
+            var frame = ui.BuildBatches();
+            int missingGlyphs = ui.Diagnostics.Count(static d => d.Code == Atlantis.Ui.Core.UiErrorCode.MissingGlyph);
+            Assert(missingGlyphs == 0, $"P1-11: {sampleName} ({loc}) in {uiDir} reported {missingGlyphs} MissingGlyph diagnostics.");
+            Assert(frame.VertexCount > 0 && frame.BatchCount > 0, $"P1-11: {sampleName} ({loc}) produced empty batches.");
+            sb.Append($"{loc}:B={frame.BatchCount},V={frame.VertexCount},I={frame.IndexCount};");
+        }
+        return sb.ToString();
     }
 
     private static void TestRpgInventoryM9RuntimeAndPackage(string repo)

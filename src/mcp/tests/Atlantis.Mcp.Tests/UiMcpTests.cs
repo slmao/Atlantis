@@ -50,6 +50,7 @@ internal static class UiMcpTests
             await TestM9RpgInventoryEndToEndHandoff(hostDll, repoRoot, Check);
             await TestM10ScopedContextAndRepairHandoff(hostDll, repoRoot, Check);
             await TestM10RBatchAAuthSaveAndCandidates(hostDll, repoRoot, Check);
+            await TestM10RBatchCPartDescribeAndReviewStaging(hostDll, repoRoot, Check);
             Console.WriteLine($"UI MCP: {passed} checks passed, 0 failed");
             return 0;
         }
@@ -1390,6 +1391,97 @@ internal static class UiMcpTests
                 expectError: true, cts.Token);
             check(!copyDeny.GetProperty("ok").GetBoolean() && HasDiag(copyDeny, "AuthorizationRequired"),
                 "M10-R Batch A MCP: same-ID copy at different path rejected with AuthorizationRequired");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { }
+        }
+    }
+
+    // Spec 0275 / ADR 0312 (Batch C): P1-08 component part describe over real stdio MCP & P1-09 preview_diff stageForReview (9-tool tier unchanged).
+    private static async Task TestM10RBatchCPartDescribeAndReviewStaging(string hostDll, string repoRoot, Action<bool, string> check)
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_ui_mcp_m10rc_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            string rpgUiDir = Path.Combine(repoRoot, "examples", "csharp", "RpgInventory", "assets", "ui");
+            var (cat, _) = UiProjectCatalog.LoadFromDirectory(rpgUiDir);
+            var partScope = new UiEditScope(AllowedNodeIds: new HashSet<string>(StringComparer.Ordinal) { "equipWeaponSlot/title" });
+            var session = new UiAuthoringSession(policy: new UiSessionPolicy(AllowAiDraftWrites: false, AllowSharedTemplateWrites: false, AiScopeCeiling: partScope));
+            session.AttachProjectCatalog(cat!);
+            var (doc, rev, _) = session.OpenJson(File.ReadAllText(Path.Combine(rpgUiDir, "inventory_screen.ui.json"), Encoding.UTF8));
+            string docId = doc!.Id;
+
+            var reviewQueue = new UiReviewHandoffQueue();
+            int stagedNotified = 0;
+            using var server = new UiAuthoringServer(session, rpgUiDir, reviewQueue: reviewQueue)
+            {
+                EditorContextProvider = () => (docId, "equipWeaponSlot/title"),
+            };
+            server.ReviewProposalStaged += _ => stagedNotified++;
+            string sessionFile = Path.Combine(tmpDir, "ui-session.json");
+            File.WriteAllText(sessionFile, JsonSerializer.Serialize(new
+            {
+                protocol = server.Discovery.Protocol,
+                port = server.Discovery.Port,
+                token = server.Discovery.Token,
+                pid = server.Discovery.Pid,
+                projectRoot = server.Discovery.ProjectRoot,
+            }));
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            await using McpClient client = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
+            {
+                Name = "atlantis-ui-mcp-m10r-c",
+                Command = "dotnet",
+                Arguments = [hostDll, "--ui-session", sessionFile],
+            }), cancellationToken: cts.Token);
+
+            // Closed 9-tool ui.* MCP tier strictly preserved.
+            var tools = await client.ListToolsAsync(cancellationToken: cts.Token);
+            check(tools.Count == 9 && tools.Select(static t => t.Name).OrderBy(static n => n, StringComparer.Ordinal).SequenceEqual(ExpectedUiTools),
+                "M10-R Batch C MCP: closed 9-tool ui.* tier strictly preserved");
+
+            // P1-08: implicit active part selection == explicit focusNodes=["equipWeaponSlot/title"] with real part layout rects.
+            JsonElement implDesc = await CallJson(client, "ui.describe", $$"""{"document":"{{docId}}","taskGoal":"responsive"}""", expectError: false, cts.Token);
+            JsonElement explDesc = await CallJson(client, "ui.describe", $$"""{"document":"{{docId}}","taskGoal":"responsive","focusNodes":["equipWeaponSlot/title"]}""", expectError: false, cts.Token);
+            check(implDesc.GetRawText() == explDesc.GetRawText(),
+                "M10-R Batch C MCP(P1-08): implicit active part selection matches explicit focusNodes byte-for-byte");
+            JsonElement partNode = explDesc.GetProperty("taskContext").GetProperty("nodes")[0];
+            check(partNode.GetProperty("isComponentPart").GetBoolean() &&
+                  partNode.GetProperty("parentInstanceId").GetString() == "equipWeaponSlot" &&
+                  partNode.GetProperty("component").GetString() == "ItemSlot@1.0.0" &&
+                  partNode.GetProperty("allowedByCeiling").GetBoolean() &&
+                  !partNode.GetProperty("parentAllowedByCeiling").GetBoolean() &&
+                  explDesc.GetProperty("taskContext").GetProperty("layout").GetArrayLength() == 4,
+                "M10-R Batch C MCP(P1-08): part describe emits parent, component, non-elevated auth, and 4 viewport rects");
+
+            // P1-08: invalid focusNodes fails cleanly with IsError=true + NodeNotFound.
+            JsonElement badFocus = await CallJson(client, "ui.describe", $$"""{"document":"{{docId}}","focusNodes":["equipWeaponSlot/invalidPart"]}""", expectError: true, cts.Token);
+            check(!badFocus.GetProperty("ok").GetBoolean() && HasDiag(badFocus, "NodeNotFound"),
+                "M10-R Batch C MCP(P1-08): invalid explicit focusNodes returns ok=false with NodeNotFound");
+
+            // P1-09: plain ui.preview_diff stages 0 proposals; stageForReview=true writes 0 revisions & stages into shared ReviewQueue!
+            JsonElement plainPvw = await CallJson(client, "ui.preview_diff",
+                $$"""{"document":"{{docId}}","expectedRevision":{{rev}},"operations":[{"op":"setProp","target":"equipWeaponSlot","partId":"title","property":"fontSize","value":16}]}""",
+                expectError: false, cts.Token);
+            check(plainPvw.GetProperty("ok").GetBoolean() && reviewQueue.Proposals.Count == 0 && stagedNotified == 0,
+                "M10-R Batch C MCP(P1-09): plain ui.preview_diff stages 0 proposals");
+
+            JsonElement stagedPvw = await CallJson(client, "ui.preview_diff",
+                $$"""{"document":"{{docId}}","expectedRevision":{{rev}},"stageForReview":true,"groupId":"mcp-part-polish","summary":"Bump title size","operations":[{"op":"setProp","target":"equipWeaponSlot","partId":"title","property":"fontSize","value":16}]}""",
+                expectError: false, cts.Token);
+            string stagedId = stagedPvw.GetProperty("stagedProposal").GetProperty("proposalId").GetString()!;
+            check(stagedPvw.GetProperty("ok").GetBoolean() &&
+                  reviewQueue.Proposals.Count == 1 &&
+                  stagedNotified == 1 &&
+                  server.RunExclusive(s => s.TryRead(docId, out _, out ulong rNow, out _) ? rNow : 0UL) == rev,
+                "M10-R Batch C MCP(P1-09): ui.preview_diff(stageForReview=true) writes 0 revisions and live-stages proposal");
+
+            // Human accepts staged proposal cleanly via shared ReviewQueue!
+            UiCommitReceipt acc = server.RunExclusive(s => reviewQueue.Accept(s, stagedId, humanApproved: true));
+            check(acc.Ok && acc.Revision == rev + 1, "M10-R Batch C MCP(P1-09): human Accept commits MCP-staged proposal cleanly");
         }
         finally
         {

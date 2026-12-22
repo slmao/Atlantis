@@ -401,16 +401,42 @@ public sealed class UiBottomDrawerPanel : Border
 
     private void RenderReviewTab(IReadOnlyList<UiReviewProposal> proposals)
     {
+        var headerRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(0, 0, 0, 4) };
+        var sharedCheck = new CheckBox
+        {
+            Content = "Allow Shared Template Writes",
+            IsChecked = _workspace.SharedTemplateWritesAuthorized,
+            FontSize = 11,
+            Foreground = _workspace.SharedTemplateWritesAuthorized ? UiEditorTheme.WarningText : UiEditorTheme.Subtle,
+        };
+        sharedCheck.Click += (_, _) => _workspace.SetSharedTemplateWriteAuthorization(sharedCheck.IsChecked == true);
+        headerRow.Children.Add(sharedCheck);
+        _bodyContent.Children.Add(headerRow);
+
         if (proposals.Count == 0)
         {
-            _bodyContent.Children.Add(new TextBlock { Text = "No staged review proposals.", FontSize = 11.5, Foreground = UiEditorTheme.Subtle });
+            _bodyContent.Children.Add(new TextBlock { Text = "No staged review proposals. Call ui.preview_diff(stageForReview: true) to stage.", FontSize = 11.5, Foreground = UiEditorTheme.Subtle });
             return;
         }
         foreach (UiReviewProposal p in proposals)
         {
+            IBrush pillBg = p.Status == UiReviewStatus.Conflict ? UiEditorTheme.ErrorSoft : (p.Status == UiReviewStatus.Accepted ? UiEditorTheme.SuccessSoft : UiEditorTheme.AccentSoft);
+            IBrush pillBorder = p.Status == UiReviewStatus.Conflict ? UiEditorTheme.ErrorBorder : (p.Status == UiReviewStatus.Accepted ? UiEditorTheme.SuccessBorder : UiEditorTheme.AccentBorder);
+            IBrush pillFg = p.Status == UiReviewStatus.Conflict ? UiEditorTheme.ErrorText : (p.Status == UiReviewStatus.Accepted ? UiEditorTheme.SuccessText : UiEditorTheme.AccentLight);
+
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            row.Children.Add(UiEditorTheme.CreatePill(p.Status.ToString().ToUpperInvariant(), UiEditorTheme.AccentSoft, UiEditorTheme.AccentBorder, UiEditorTheme.AccentLight, 9.5));
-            row.Children.Add(new TextBlock { Text = $"[{p.DocumentId}] {p.GroupId}: {p.Summary} ({p.Diff.Count} diff)", FontSize = 11.5, Foreground = UiEditorTheme.Ink, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(UiEditorTheme.CreatePill(p.Status.ToString().ToUpperInvariant(), pillBg, pillBorder, pillFg, 9.5));
+            string tplTag = p.TouchesSharedTemplate ? " [TEMPLATE]" : "";
+            string diagNote = p.Status == UiReviewStatus.Conflict && p.Diagnostics.FirstOrDefault(static d => d.Severity == UiDiagnosticSeverity.Error) is { } err
+                ? $" · {err.Code}: {err.Message}"
+                : "";
+            row.Children.Add(new TextBlock
+            {
+                Text = $"[{p.DocumentId}@r{p.BaseRevision}] {p.GroupId}: {p.Summary}{tplTag} ({p.Diff.Count} diff, {p.ViewportDeltas.Count} vp){diagNote}",
+                FontSize = 11.5,
+                Foreground = p.Status == UiReviewStatus.Conflict ? UiEditorTheme.ErrorText : UiEditorTheme.Ink,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
             string pid = p.ProposalId;
             if (p.Status == UiReviewStatus.Pending)
             {
@@ -419,6 +445,18 @@ public sealed class UiBottomDrawerPanel : Border
                 var rej = new Button { Content = "Reject", Height = 22, MinHeight = 22, Padding = new Thickness(8, 0), FontSize = 10.5 };
                 rej.Click += (_, _) => _workspace.RejectReviewProposal(pid);
                 row.Children.Add(acc);
+                row.Children.Add(rej);
+            }
+            else if (p.Status == UiReviewStatus.Conflict)
+            {
+                var reb = new Button { Content = "Rebase", Height = 22, MinHeight = 22, Padding = new Thickness(8, 0), FontSize = 10.5 };
+                reb.Click += (_, _) => _workspace.RebaseReviewProposal(pid);
+                var retry = new Button { Content = "Retry Accept", Height = 22, MinHeight = 22, Padding = new Thickness(8, 0), FontSize = 10.5 };
+                retry.Click += (_, _) => _workspace.AcceptReviewProposal(pid);
+                var rej = new Button { Content = "Reject", Height = 22, MinHeight = 22, Padding = new Thickness(8, 0), FontSize = 10.5 };
+                rej.Click += (_, _) => _workspace.RejectReviewProposal(pid);
+                row.Children.Add(reb);
+                row.Children.Add(retry);
                 row.Children.Add(rej);
             }
             else if (p.Status == UiReviewStatus.Accepted)

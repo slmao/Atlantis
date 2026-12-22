@@ -919,6 +919,7 @@ public static partial class Program
             for (string? d = Directory.GetCurrentDirectory(); d is not null; d = Directory.GetParent(d)?.FullName)
                 if (Directory.Exists(Path.Combine(d, "examples", "csharp", "TimedRacing", "assets", "ui"))) { batchARepoRoot = d; break; }
             RunM10RBatchAEditorChecks(tempDir, batchARepoRoot, Check);
+            RunM10RBatchCEditorChecks(batchARepoRoot, Check);
         }
         finally
         {
@@ -1118,6 +1119,134 @@ public static partial class Program
                 Check(!implicitFail.Ok && implicitFail.Diagnostics.Any(static d => d.Code == UiErrorCode.MissingBinding) && ws.Revision == beforeRev,
                     "ui-0269(P0-04): inserting Counter without explicit binding fails cleanly with 0 nodes and 0 history");
             }
+        }
+    }
+
+    private static void RunM10RBatchCEditorChecks(string? repoRoot, Action<bool, string> Check)
+    {
+        if (repoRoot is null) return;
+        string rpgScreen = Path.Combine(repoRoot, "examples", "csharp", "RpgInventory", "assets", "ui", "inventory_screen.ui.json");
+        if (!File.Exists(rpgScreen)) return;
+
+        using var ws = new UiEditorWorkspaceModel();
+        Check(ws.OpenFile(rpgScreen, out _), "ui-0275(P1-07): opened RpgInventory screen");
+
+        // P1-07: Shift range select, Ctrl toggle select, pure canvas hit-test without wiping multi-select, mixed values & locked group refusal.
+        var visibleIds = ws.GetHierarchy().Select(static h => h.NodeId).ToList();
+        ws.SelectNode("equipWeaponSlot");
+        ws.SelectNodeRange(visibleIds, "equipAccessorySlot");
+        Check(ws.SelectedNodeIds.Contains("equipWeaponSlot") &&
+              ws.SelectedNodeIds.Contains("equipArmorSlot") &&
+              ws.SelectedNodeIds.Contains("equipAccessorySlot") &&
+              ws.SelectedNodeIds.Count >= 3,
+            "ui-0275(P1-07): SelectNodeRange selects contiguous visible hierarchy range");
+
+        ws.SelectNodes(new[] { "equipWeaponSlot", "equipArmorSlot" });
+        ws.ToggleSelectNode("equipAccessorySlot");
+        Check(ws.SelectedNodeIds.Count == 3, "ui-0275(P1-07): ToggleSelectNode adds 3rd slot");
+        ws.ToggleSelectNode("equipAccessorySlot");
+        Check(ws.SelectedNodeIds.Count == 2 && !ws.SelectedNodeIds.Contains("equipAccessorySlot"),
+            "ui-0275(P1-07): ToggleSelectNode removes toggled slot cleanly");
+
+        // Pure HitTestNodeAtScreenPoint must never clobber active multi-selection.
+        var armRt = ws.PreviewInstance!.FindNode("equipArmorSlot")!;
+        string? hitId = ws.HitTestNodeAtScreenPoint(armRt.ScreenRect.X + 10f, armRt.ScreenRect.Y + 10f);
+        Check(hitId is not null && ws.SelectedNodeIds.Count == 2,
+            "ui-0275(P1-07): HitTestNodeAtScreenPoint preserves active multi-selection");
+
+        // Mixed values reported when one slot diverges; whole group refused atomically when any target is locked.
+        string snapBefore = UiDocumentCodec.Serialize(ws.Document!);
+        Check(ws.SetProperty("equipWeaponSlot", "badgeText", UiPropValue.FromString("WPN")).Ok,
+            "ui-0275(P1-07): diverge weapon badgeText to create mixed state");
+        UiBatchInspectorSnapshot? batchSnap = ws.GetBatchInspector();
+        Check(batchSnap is not null && batchSnap.CommonProperties.Any(p => p.Name == "badgeText" && p.IsMixed),
+            "ui-0275(P1-07): GetBatchInspector reports IsMixed=true for diverged badgeText");
+        Check(ws.Undo(out _), "ui-0275(P1-07): undo diverged badgeText");
+
+        Check(ws.SetLock("equipArmorSlot", UiLockScope.Subtree, true).Ok, "ui-0275(P1-07): lock equipArmorSlot");
+        ulong revBeforeLockedBatch = ws.Revision;
+        UiCommitReceipt lockedRefusal = ws.BatchSetProperty("badgeText", UiPropValue.FromString("LOCKED_FAIL"));
+        Check(!lockedRefusal.Ok &&
+              lockedRefusal.Diagnostics.Any(static d => d.Code == UiErrorCode.LockedTarget) &&
+              ws.Revision == revBeforeLockedBatch &&
+              ws.Document!.Root.FindNode("equipWeaponSlot")!.Props["badgeText"].AsString() == "EQP",
+            "ui-0275(P1-07): locked target refuses entire multi-select batch atomically with 0 partial mutations");
+        Check(ws.SetLock("equipArmorSlot", UiLockScope.Subtree, false).Ok, "ui-0275(P1-07): unlock equipArmorSlot");
+
+        // Batch edit + 1-Undo restores exact original document.
+        ulong revBeforeBatch = ws.Revision;
+        Check(ws.BatchSetProperty("badgeText", UiPropValue.FromString("BATCH")).Ok && ws.Revision == revBeforeBatch + 1,
+            "ui-0275(P1-07): multi-select batch commits as 1 atomic revision");
+        Check(ws.Undo(out _) && string.Equals(snapBefore, UiDocumentCodec.Serialize(ws.Document!), StringComparison.Ordinal),
+            "ui-0275(P1-07): 1 Undo restores exact original document after batch edit");
+
+        // P1-09: Live loopback previewDiff(stageForReview=true) in default Preview-Only mode notifies Editor & updates ReviewQueue!
+        int stateEvents = 0;
+        ws.StateChanged += () => stateEvents++;
+        ws.StartLoopbackServer();
+        try
+        {
+            Check(ws.AiAuthorizationMode == UiAiAuthorizationMode.PreviewOnly && !ws.Session.Policy.AllowAiDraftWrites,
+                "ui-0275(P1-09): Editor starts in Preview-Only mode");
+            ulong revBeforeStage = ws.Revision;
+            int beforeEvents = stateEvents;
+            using var client = new UiAuthoringClient(ws.LoopbackServer!.Discovery);
+            string stageResp = client.CallRaw("ui.previewDiff", w =>
+            {
+                w.WriteString("document", ws.DocumentId!);
+                w.WriteNumber("expectedRevision", revBeforeStage);
+                w.WriteString("actor", "Ai");
+                w.WriteBoolean("stageForReview", true);
+                w.WriteString("groupId", "ed-review-live");
+                w.WriteString("summary", "Live staged polish");
+                w.WritePropertyName("operations");
+                UiAuthoringProtocol.WriteOperations(w, new[]
+                {
+                    new UiOperation { Op = UiOpKind.SetProperty, Target = "equipWeaponSlot", Property = "badgeText", Value = UiPropValue.FromString("LIVE") },
+                });
+            });
+            using var jdoc = System.Text.Json.JsonDocument.Parse(stageResp);
+            string pid = jdoc.RootElement.GetProperty("stagedProposal").GetProperty("proposalId").GetString()!;
+            Check(ws.Revision == revBeforeStage && ws.ReviewQueue.Proposals.Count == 1 && stateEvents > beforeEvents,
+                "ui-0275(P1-09): loopback stageForReview stages 1 proposal with 0 revision writes and notifies Editor");
+
+            // Accept in Preview-Only mode succeeds, Undo/Redo work, and concurrent edit triggers StaleRevision + Rebase recovery.
+            Check(ws.AcceptReviewProposal(pid).Ok && ws.Document!.Root.FindNode("equipWeaponSlot")!.Props["badgeText"].AsString() == "LIVE",
+                "ui-0275(P1-09): human AcceptReviewProposal commits AI preview in Preview-Only mode");
+            Check(ws.UndoReviewProposal(pid).Ok && ws.Document!.Root.FindNode("equipWeaponSlot")!.Props["badgeText"].AsString() == "EQP",
+                "ui-0275(P1-09): UndoReviewProposal reverts accepted proposal cleanly");
+            Check(ws.RedoReviewProposal(pid).Ok && ws.Document!.Root.FindNode("equipWeaponSlot")!.Props["badgeText"].AsString() == "LIVE",
+                "ui-0275(P1-09): RedoReviewProposal replays proposal cleanly");
+
+            // Stale-edit conflict & Rebase recovery.
+            ulong rev2 = ws.Revision;
+            string staleResp = client.CallRaw("ui.previewDiff", w =>
+            {
+                w.WriteString("document", ws.DocumentId!);
+                w.WriteNumber("expectedRevision", rev2);
+                w.WriteString("actor", "Ai");
+                w.WriteBoolean("stageForReview", true);
+                w.WriteString("groupId", "ed-stale");
+                w.WritePropertyName("operations");
+                UiAuthoringProtocol.WriteOperations(w, new[]
+                {
+                    new UiOperation { Op = UiOpKind.SetProperty, Target = "equipArmorSlot", Property = "badgeText", Value = UiPropValue.FromString("ARM2") },
+                });
+            });
+            string stalePid;
+            using (var sj = System.Text.Json.JsonDocument.Parse(staleResp))
+                stalePid = sj.RootElement.GetProperty("stagedProposal").GetProperty("proposalId").GetString()!;
+            Check(ws.SetProperty("detailHeading", "fontSize", UiPropValue.FromDouble(16)).Ok, "ui-0275(P1-09): concurrent human edit advances revision");
+            UiCommitReceipt staleFail = ws.AcceptReviewProposal(stalePid);
+            Check(!staleFail.Ok && staleFail.Diagnostics.Any(static d => d.Code == UiErrorCode.StaleRevision),
+                "ui-0275(P1-09): stale staged proposal rejected with StaleRevision");
+            UiReviewProposal? rebased = ws.RebaseReviewProposal(stalePid);
+            Check(rebased is not null && rebased.Status == UiReviewStatus.Pending && ws.AcceptReviewProposal(rebased.ProposalId).Ok,
+                "ui-0275(P1-09): RebaseReviewProposal + Accept recovers cleanly after concurrent edit");
+        }
+        finally
+        {
+            ws.StopLoopbackServer();
         }
     }
 }

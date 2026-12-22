@@ -83,6 +83,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     private readonly Dictionary<string, TabState> _tabs = new(StringComparer.Ordinal);
     private readonly List<string> _tabOrder = new();
     private readonly List<string> _selectedNodeIds = new();
+    private string? _selectionAnchorId;
     private readonly UiReviewHandoffQueue _reviewQueue = new();
     private int _diagnosticCursor = -1;
 
@@ -240,12 +241,13 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         if (_server is not null) return;
         string? effectiveRoot = projectRoot ?? _loadedCatalogDir;
         RunSession(s => { if (!string.IsNullOrWhiteSpace(effectiveRoot)) s.ProjectRoot = effectiveRoot; return true; });
-        _server = new UiAuthoringServer(_session, effectiveRoot, discoveryFilePath)
+        _server = new UiAuthoringServer(_session, effectiveRoot, discoveryFilePath, _reviewQueue)
         {
             EditorContextProvider = () => (_documentId, SelectedNodeId),
         };
         _server.DocumentChanged += OnExternalDocumentChanged;
         _server.DocumentSaved += OnExternalDocumentSaved;
+        _server.ReviewProposalStaged += OnExternalReviewProposalStaged;
         NotifyChanged();
     }
 
@@ -255,6 +257,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         _server.EditorContextProvider = null;
         _server.DocumentChanged -= OnExternalDocumentChanged;
         _server.DocumentSaved -= OnExternalDocumentSaved;
+        _server.ReviewProposalStaged -= OnExternalReviewProposalStaged;
         _server.Dispose();
         _server = null;
         if (!_disposed) NotifyChanged();
@@ -1776,6 +1779,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         if (string.Equals(SelectedNodeId, nodeId, StringComparison.Ordinal) &&
             (_selectedNodeIds.Count == (nodeId is null ? 0 : 1))) return;
         SelectedNodeId = nodeId;
+        _selectionAnchorId = nodeId;
         _selectedNodeIds.Clear();
         if (!string.IsNullOrEmpty(nodeId)) _selectedNodeIds.Add(nodeId);
         HighlightedDiagnosticProperty = null;
@@ -1791,6 +1795,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         foreach (string id in nodeIds)
             if (!string.IsNullOrWhiteSpace(id) && seen.Add(id)) _selectedNodeIds.Add(id);
         SelectedNodeId = _selectedNodeIds.Count > 0 ? _selectedNodeIds[0] : null;
+        _selectionAnchorId = SelectedNodeId;
         HighlightedDiagnosticProperty = null;
         SaveActiveTabCursor();
         NotifyChanged();
@@ -1803,6 +1808,36 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         if (idx >= 0) _selectedNodeIds.RemoveAt(idx);
         else _selectedNodeIds.Add(nodeId);
         SelectedNodeId = _selectedNodeIds.Count > 0 ? _selectedNodeIds[0] : null;
+        if (_selectedNodeIds.Count <= 1) _selectionAnchorId = SelectedNodeId;
+        HighlightedDiagnosticProperty = null;
+        SaveActiveTabCursor();
+        NotifyChanged();
+    }
+
+    // Selects contiguous visible hierarchy range between anchor and target for Shift+Click (Spec 0275 R1).
+    public void SelectNodeRange(IReadOnlyList<string> orderedVisibleIds, string targetNodeId)
+    {
+        if (string.IsNullOrWhiteSpace(targetNodeId)) return;
+        string anchor = _selectionAnchorId ?? SelectedNodeId ?? targetNodeId;
+        int aIdx = -1, tIdx = -1;
+        for (int i = 0; i < orderedVisibleIds.Count; ++i)
+        {
+            if (aIdx < 0 && string.Equals(orderedVisibleIds[i], anchor, StringComparison.Ordinal)) aIdx = i;
+            if (tIdx < 0 && string.Equals(orderedVisibleIds[i], targetNodeId, StringComparison.Ordinal)) tIdx = i;
+        }
+        if (aIdx < 0 || tIdx < 0)
+        {
+            SelectNode(targetNodeId);
+            return;
+        }
+        int start = Math.Min(aIdx, tIdx);
+        int end = Math.Max(aIdx, tIdx);
+        _selectedNodeIds.Clear();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = start; i <= end; ++i)
+            if (seen.Add(orderedVisibleIds[i])) _selectedNodeIds.Add(orderedVisibleIds[i]);
+        SelectedNodeId = _selectedNodeIds.Count > 0 ? _selectedNodeIds[0] : null;
+        _selectionAnchorId = anchor;
         HighlightedDiagnosticProperty = null;
         SaveActiveTabCursor();
         NotifyChanged();
@@ -1812,6 +1847,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     {
         _selectedNodeIds.Clear();
         SelectedNodeId = null;
+        _selectionAnchorId = null;
         HighlightedDiagnosticProperty = null;
         SaveActiveTabCursor();
         NotifyChanged();
@@ -1939,14 +1975,20 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
             new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"{summary}: {message}") },
             new Dictionary<string, string>());
 
-    public string? PickNodeAtScreenPoint(float screenX, float screenY)
+    // Pure hit test without mutating selection so Canvas Ctrl/Shift multi-select preserves ordered selection (Spec 0275 R1).
+    public string? HitTestNodeAtScreenPoint(float screenX, float screenY)
     {
         if (_previewInstance is null) return null;
         _previewInstance.UpdateLayout();
         if (!_previewInstance.ViewportTransform.TryScreenToCanvas(screenX, screenY, out float cx, out float cy)) return null;
-        UiRuntimeNode? hit = HitTestEditable(_previewInstance.Root, cx, cy);
-        if (hit is not null) SelectNode(hit.Id);
-        return hit?.Id;
+        return HitTestEditable(_previewInstance.Root, cx, cy)?.Id;
+    }
+
+    public string? PickNodeAtScreenPoint(float screenX, float screenY)
+    {
+        string? hitId = HitTestNodeAtScreenPoint(screenX, screenY);
+        if (hitId is not null) SelectNode(hitId);
+        return hitId;
     }
 
     public void SetViewportPreset(UiViewportPreset preset)
@@ -2083,10 +2125,19 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
             return true;
         });
         if (!ok) return;
-        if (SelectedNodeId is not null &&
-            _cachedDocument?.Root.FindNode(SelectedNodeId) is null &&
-            !UiComponentResolver.TryResolveExpandedPart(_cachedDocument!, _projectCatalog?.Components, SelectedNodeId, out _))
-            SelectedNodeId = _cachedDocument?.Root.Id;
+        if (_cachedDocument is not null)
+        {
+            _selectedNodeIds.RemoveAll(id =>
+                _cachedDocument.Root.FindNode(id) is null &&
+                !UiComponentResolver.TryResolveExpandedPart(_cachedDocument, _projectCatalog?.Components, id, out _));
+            if (SelectedNodeId is not null &&
+                _cachedDocument.Root.FindNode(SelectedNodeId) is null &&
+                !UiComponentResolver.TryResolveExpandedPart(_cachedDocument, _projectCatalog?.Components, SelectedNodeId, out _))
+            {
+                SelectedNodeId = _selectedNodeIds.Count > 0 ? _selectedNodeIds[0] : _cachedDocument.Root.Id;
+                if (_selectedNodeIds.Count == 0 && SelectedNodeId is not null) _selectedNodeIds.Add(SelectedNodeId);
+            }
+        }
         RebuildPreview();
         SaveActiveTabCursor();
         NotifyChanged();
@@ -2155,7 +2206,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
 
     public UiCommitReceipt AcceptReviewProposal(string proposalId)
     {
-        UiCommitReceipt receipt = RunSession(s => _reviewQueue.Accept(s, proposalId));
+        UiCommitReceipt receipt = RunSession(s => _reviewQueue.Accept(s, proposalId, humanApproved: true));
         if (string.Equals(receipt.DocumentId, _documentId, StringComparison.Ordinal))
             ApplyReceipt(receipt, recordUndoLane: true);
         else
@@ -2219,6 +2270,13 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
             if (_uiDispatcher is { } dispatch) dispatch(NotifyChanged);
             else NotifyChanged();
         }
+    }
+
+    private void OnExternalReviewProposalStaged(UiReviewProposal proposal)
+    {
+        if (_disposed) return;
+        if (_uiDispatcher is { } dispatch) dispatch(NotifyChanged);
+        else NotifyChanged();
     }
 
     // Synchronizes tab saved revision & backing path when loopback ui.save persists a revision to disk (Spec 0269 R3).
