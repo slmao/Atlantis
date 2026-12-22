@@ -198,7 +198,8 @@
           "Atlantis.Animation.Authoring": "[1.0.0, )",
           "Atlantis.Gameplay": "[1.0.0, )",
           "Atlantis.Ui.Authoring": "[1.0.0, )",
-          "Atlantis.Ui.Core": "[1.0.0, )"
+          "Atlantis.Ui.Core": "[1.0.0, )",
+          "Atlantis.Vfx.Authoring": "[1.0.0, )"
         }
       },
       "atlantis.gameplay": {
@@ -211,6 +212,9 @@
         }
       },
       "atlantis.ui.core": {
+        "type": "Project"
+      },
+      "atlantis.vfx.authoring": {
         "type": "Project"
       }
     }

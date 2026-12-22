@@ -539,7 +539,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
                                      : captureForwardReason;
     if (captureReason.empty()) {
       renderer::DeferredTargets candidate;
-      const bool blend = std::ranges::any_of(view.items, [](const auto& item) {
+      const bool blend = vfxHost_.hasVisibleParticles() || std::ranges::any_of(view.items, [](const auto& item) {
         return renderer::isTransparentAlphaMode(item.material->alphaMode());
       });
       const unsigned key = (environmentLightingResources_ ? 1U : 0U) | (view.lighting.localShadowPointSlot ? 2U : 0U);
@@ -749,7 +749,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     add(renderPipeline_->skyPipeline());
     const bool temporalReady = temporalResolveNeeded(variant.camera.camera) &&
         renderPipeline_->prepareTemporalResources(captureTemporal, captureTemporalDepth,
-          extent, std::ranges::any_of(variant.items, [](const auto& item) {
+          extent, vfxHost_.hasVisibleParticles() || std::ranges::any_of(variant.items, [](const auto& item) {
             return renderer::isTransparentAlphaMode(item.material->alphaMode());
           }));
     if (temporalReady) {
@@ -1207,7 +1207,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     std::optional<renderer::TemporalAntialiasingInput> temporal;
     if (temporalResolveNeeded(active.camera) && renderPipeline_->prepareTemporalResources(
         captureTemporal, captureTemporalDepth, extent,
-        std::ranges::any_of(variant.items, [](const auto& item) {
+        vfxHost_.hasVisibleParticles() || std::ranges::any_of(variant.items, [](const auto& item) {
           return renderer::isTransparentAlphaMode(item.material->alphaMode());
         }))) {
       temporal.emplace(renderPipeline_->temporalInput(
@@ -1267,6 +1267,12 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
                               : std::span<rhi::Pipeline* const>(variant.maskShadowPipelines),
       });
     }
+    std::optional<renderer::VfxRenderInput> captureLookVfx;
+    if (vfxHost_.hasVisibleParticles()) {
+      if (auto v = vfxHost_.prepareForFrame(*device_, std::array{position.x, position.y, position.z}, primaryClip)) {
+        captureLookVfx.emplace(*v);
+      }
+    }
 #ifdef ATLANTIS_DEFERRED_FRAME
     const bool drawUi =
         sceneScreenshot && uiRenderHost_.hasBatches() && uiRenderHost_.prepareForFormat(*device_, *lastSeenFormat_);
@@ -1324,6 +1330,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
                          ? std::optional(lodHost_.makeCameraParams(
                                std::array<float, 3>{position.x, position.y, position.z}, camera.projection))
                          : std::nullopt,
+        .vfxParticles = captureLookVfx ? &*captureLookVfx : nullptr,
     });
 #ifdef ATLANTIS_DEFERRED_FRAME
     if (screenshotOverlay) {
@@ -2172,6 +2179,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
         .diffuseGiSurfaceCache = (diffuseGiSurfaceCache_ && !diffuseGiSurfaceCache_->bomWords.empty())
                                      ? &*diffuseGiSurfaceCache_
                                      : nullptr,
+        .hasVfxParticles = vfxHost_.hasVisibleParticles(),
     };
     const renderer::PreparedLiveView prepared = renderPipeline_->prepareLiveView(liveView_, prepInput);
     if (prepared.fatalMaterialRestoreFailure || prepared.shadowGradeFailed) {
@@ -2259,7 +2267,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     std::optional<renderer::WaterSurfacesInput> captureGiWater;
     if ((decalHost_.hasDecals() || waterHost_.hasWaterSurfaces()) && liveView_.depthTexture &&
         liveView_.depthTexture->isSampleable()) {
-      const bool hasTransparentDraw = std::ranges::any_of(drawItems, [](const DrawItem& item) {
+      const bool hasTransparentDraw = vfxHost_.hasVisibleParticles() || std::ranges::any_of(drawItems, [](const DrawItem& item) {
         return renderer::isTransparentAlphaMode(item.material->alphaMode());
       });
       const bool needLateBlend = !prepared.deferredActive && hasTransparentDraw &&
@@ -2279,6 +2287,13 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                                                 decalBlendCont)) {
           captureGiDecals.emplace(*d);
         }
+      }
+    }
+    std::optional<renderer::VfxRenderInput> captureGiVfx;
+    if (vfxHost_.hasVisibleParticles()) {
+      if (auto v = vfxHost_.prepareForFrame(*device_, prepared.unjitteredCamera.worldPosition,
+                                            prepared.primaryFrustumClip)) {
+        captureGiVfx.emplace(*v);
       }
     }
     const auto sceneEnd = renderPipeline_->recordLiveView(
@@ -2304,6 +2319,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                              ? std::optional(lodHost_.makeCameraParams(prepared.unjitteredCamera.worldPosition,
                                                                        prepared.unjitteredCamera.projection))
                              : std::nullopt,
+            .vfxParticles = captureGiVfx ? &*captureGiVfx : nullptr,
         });
     if (overlayList) {
       static_cast<void>(drawViewportOverlayInto(
@@ -2538,7 +2554,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   std::optional<renderer::TemporalAntialiasingInput> temporal;
   if (activeCamera->camera.temporalAntialiasing && renderPipeline_->prepareTemporalResources(
       captureTemporal, captureTemporalDepth, extent,
-      std::ranges::any_of(drawItems, [](const auto& item) {
+      vfxHost_.hasVisibleParticles() || std::ranges::any_of(drawItems, [](const auto& item) {
         return renderer::isTransparentAlphaMode(item.material->alphaMode());
       }))) {
     temporal.emplace(renderPipeline_->temporalInput(
@@ -2548,13 +2564,15 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   std::vector<rhi::Pipeline*> captureGiDraws;
   const auto gi = activeCamera->camera.screenSpaceDiffuseGi
       ? renderPipeline_->prepareDiffuseGi(captureGi, captureGiDraws, captureTemporalDepth, drawItems, activeCam, extent,
-                                          ao ? &*ao : nullptr, localShadow.has_value(), temporal.has_value(), false)
+                                          ao ? &*ao : nullptr, localShadow.has_value(), temporal.has_value(), false,
+                                          nullptr, vfxHost_.hasVisibleParticles())
       : std::nullopt;
   const auto lookLut = prepareLookLutOutput(*lastSeenFormat_, activeCamera->camera);
   renderer::DepthOfFieldResources captureDof;
   const auto dof = activeCamera->camera.depthOfField.active()
       ? renderPipeline_->prepareDepthOfField(captureDof, captureTemporalDepth, extent, activeEffects.depthOfField,
-                                             activeCam, drawItems, temporal && temporal->composition)
+                                             activeCam, drawItems, temporal && temporal->composition, false, nullptr,
+                                             vfxHost_.hasVisibleParticles())
       : std::nullopt;
   if ((decalHost_.hasDecals() || waterHost_.hasWaterSurfaces()) && !captureTemporalDepth &&
       (!liveView_.depthTexture || !liveView_.depthTexture->isSampleable())) {
@@ -2573,7 +2591,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   std::optional<renderer::ProjectedDecalsInput> captureForwardDecals;
   std::optional<renderer::WaterSurfacesInput> captureForwardWater;
   if ((decalHost_.hasDecals() || waterHost_.hasWaterSurfaces()) && captureDepth.isSampleable()) {
-    const bool hasTransparentDraw = std::ranges::any_of(drawItems, [](const DrawItem& item) {
+    const bool hasTransparentDraw = vfxHost_.hasVisibleParticles() || std::ranges::any_of(drawItems, [](const DrawItem& item) {
       return renderer::isTransparentAlphaMode(item.material->alphaMode());
     });
     const bool needLateBlend =
@@ -2590,6 +2608,12 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                                               primaryClip, decalBlendCont)) {
         captureForwardDecals.emplace(*d);
       }
+    }
+  }
+  std::optional<renderer::VfxRenderInput> captureForwardVfx;
+  if (vfxHost_.hasVisibleParticles()) {
+    if (auto v = vfxHost_.prepareForFrame(*device_, cameraWorldPosition, primaryClip)) {
+      captureForwardVfx.emplace(*v);
     }
   }
   if (activeLensOn) {
@@ -2657,6 +2681,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       .lodCamera = lodHost_.hasGroups()
                        ? std::optional(lodHost_.makeCameraParams(cameraWorldPosition, camera.value().projection))
                        : std::nullopt,
+      .vfxParticles = captureForwardVfx ? &*captureForwardVfx : nullptr,
   });
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd,

@@ -1,0 +1,609 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Atlantis.Vfx.Authoring;
+
+public enum VfxParameterKind : byte
+{
+    Float = 0,
+    LinearRgb = 1,
+}
+
+public enum VfxSpace : byte
+{
+    World = 0,
+    Local = 1,
+}
+
+public enum VfxShapeKind : byte
+{
+    Point = 0,
+    Sphere = 1,
+    Cone = 2,
+}
+
+public enum VfxRenderKind : byte
+{
+    Billboard = 0,
+    StretchedBillboard = 1,
+}
+
+public enum VfxBlendKind : byte
+{
+    PremultipliedAlpha = 0,
+    Additive = 1,
+}
+
+public enum VfxProceduralKind : byte
+{
+    Texture = 0,
+    SoftRadialGlow = 1,
+    SparkStreak = 2,
+    SoftSmokePuff = 3,
+}
+
+public sealed class VfxParameterModel
+{
+    public string Id { get; set; } = "intensity";
+    public VfxParameterKind Type { get; set; } = VfxParameterKind.Float;
+    public float[] DefaultValue { get; set; } = [1.0f, 0.0f, 0.0f, 1.0f];
+    public float MinValue { get; set; } = 0.0f;
+    public float MaxValue { get; set; } = 4.0f;
+
+    public VfxParameterModel Clone() => new()
+    {
+        Id = Id,
+        Type = Type,
+        DefaultValue = (float[])DefaultValue.Clone(),
+        MinValue = MinValue,
+        MaxValue = MaxValue,
+    };
+}
+
+public sealed class VfxEmitterModel
+{
+    public const int CurveSampleCount = 16;
+
+    public string Id { get; set; } = "emitter";
+    public string DisplayName { get; set; } = "Emitter";
+    public bool Enabled { get; set; } = true;
+    public bool AiLocked { get; set; }
+    public List<string> AiEditableFields { get; set; } = [];
+
+    public VfxSpace Space { get; set; } = VfxSpace.World;
+    public VfxShapeKind EmitShape { get; set; } = VfxShapeKind.Point;
+    public VfxRenderKind RenderMode { get; set; } = VfxRenderKind.Billboard;
+    public VfxBlendKind BlendMode { get; set; } = VfxBlendKind.PremultipliedAlpha;
+    public VfxProceduralKind ProceduralShape { get; set; } = VfxProceduralKind.SoftRadialGlow;
+    public byte FlipbookCols { get; set; } = 1;
+    public byte FlipbookRows { get; set; } = 1;
+
+    public uint StartTick { get; set; }
+    public uint BurstCount { get; set; } = 16;
+    public float RatePerSecond { get; set; }
+    public uint EmitDurationTicks { get; set; }
+    public uint LoopCount { get; set; } = 1;
+    public uint LoopPeriodTicks { get; set; } = 60;
+    public uint Capacity { get; set; } = 64;
+
+    public float[] LocalOffset { get; set; } = [0.0f, 0.0f, 0.0f];
+    public float ShapeRadius { get; set; }
+    public float ConeAngleRadians { get; set; } = 0.5f;
+    public float SpeedMin { get; set; }
+    public float SpeedMax { get; set; }
+    public float TiltMinRadians { get; set; }
+    public float TiltMaxRadians { get; set; }
+    public uint LifeTicksMin { get; set; } = 30;
+    public uint LifeTicksMax { get; set; } = 30;
+    public float SizeMin { get; set; } = 0.25f;
+    public float SizeMax { get; set; } = 0.25f;
+    public float RotationMinRadians { get; set; }
+    public float RotationMaxRadians { get; set; }
+    public float[] BaseColorRgba { get; set; } = [1.0f, 1.0f, 1.0f, 1.0f];
+
+    public float HdrIntensity { get; set; } = 1.0f;
+    public float[] Gravity { get; set; } = [0.0f, 0.0f, 0.0f];
+    public float Drag { get; set; }
+    public float AngularVelocityMin { get; set; }
+    public float AngularVelocityMax { get; set; }
+    public float StretchFactor { get; set; } = 0.055f;
+    public float StretchMinLength { get; set; } = 0.04f;
+    public float FlipbookFps { get; set; }
+    public float Buoyancy { get; set; }
+
+    public float[] SizeOverLifeLut { get; set; } = MakeConstantCurve(1.0f);
+    public float[] ColorOverLifeLut { get; set; } = MakeIdentityColorLut();
+
+    public uint TextureSlotIndex { get; set; }
+    public float IntensityParamWeight { get; set; } = 1.0f;
+    public float TintParamWeight { get; set; } = 1.0f;
+
+    public static float[] MakeConstantCurve(float value)
+    {
+        var arr = new float[CurveSampleCount];
+        Array.Fill(arr, value);
+        return arr;
+    }
+
+    public static float[] MakeIdentityColorLut()
+    {
+        var arr = new float[CurveSampleCount * 4];
+        Array.Fill(arr, 1.0f);
+        return arr;
+    }
+
+    public VfxEmitterModel Clone() => new()
+    {
+        Id = Id,
+        DisplayName = DisplayName,
+        Enabled = Enabled,
+        AiLocked = AiLocked,
+        AiEditableFields = [.. AiEditableFields],
+        Space = Space,
+        EmitShape = EmitShape,
+        RenderMode = RenderMode,
+        BlendMode = BlendMode,
+        ProceduralShape = ProceduralShape,
+        FlipbookCols = FlipbookCols,
+        FlipbookRows = FlipbookRows,
+        StartTick = StartTick,
+        BurstCount = BurstCount,
+        RatePerSecond = RatePerSecond,
+        EmitDurationTicks = EmitDurationTicks,
+        LoopCount = LoopCount,
+        LoopPeriodTicks = LoopPeriodTicks,
+        Capacity = Capacity,
+        LocalOffset = (float[])LocalOffset.Clone(),
+        ShapeRadius = ShapeRadius,
+        ConeAngleRadians = ConeAngleRadians,
+        SpeedMin = SpeedMin,
+        SpeedMax = SpeedMax,
+        TiltMinRadians = TiltMinRadians,
+        TiltMaxRadians = TiltMaxRadians,
+        LifeTicksMin = LifeTicksMin,
+        LifeTicksMax = LifeTicksMax,
+        SizeMin = SizeMin,
+        SizeMax = SizeMax,
+        RotationMinRadians = RotationMinRadians,
+        RotationMaxRadians = RotationMaxRadians,
+        BaseColorRgba = (float[])BaseColorRgba.Clone(),
+        HdrIntensity = HdrIntensity,
+        Gravity = (float[])Gravity.Clone(),
+        Drag = Drag,
+        AngularVelocityMin = AngularVelocityMin,
+        AngularVelocityMax = AngularVelocityMax,
+        StretchFactor = StretchFactor,
+        StretchMinLength = StretchMinLength,
+        FlipbookFps = FlipbookFps,
+        Buoyancy = Buoyancy,
+        SizeOverLifeLut = (float[])SizeOverLifeLut.Clone(),
+        ColorOverLifeLut = (float[])ColorOverLifeLut.Clone(),
+        TextureSlotIndex = TextureSlotIndex,
+        IntensityParamWeight = IntensityParamWeight,
+        TintParamWeight = TintParamWeight,
+    };
+}
+
+// Versioned authoring source document (*.vfx.json, schema atlantis.vfx/1) (Spec 0278 R5 / ADR 0315 D1).
+public sealed class VfxEffectDocument
+{
+    public const string CurrentSchema = "atlantis.vfx/1";
+
+    public string Schema { get; set; } = CurrentSchema;
+    public string Id { get; set; } = "fx.untitled";
+    public string AssetGuid { get; set; } = Guid.NewGuid().ToString("D");
+    public string DisplayName { get; set; } = "Untitled Effect";
+    public uint TickHz { get; set; } = 60u;
+    public uint Seed { get; set; } = 42u;
+    public bool IsSharedTemplate { get; set; }
+    public float[] BoundsMin { get; set; } = [-3.0f, -0.5f, -3.0f];
+    public float[] BoundsMax { get; set; } = [3.0f, 4.0f, 3.0f];
+    public List<VfxParameterModel> Parameters { get; set; } = [];
+    public List<VfxEmitterModel> Emitters { get; set; } = [];
+
+    [JsonIgnore]
+    public string? ReadOnlyReason { get; set; }
+
+    public bool IsReadOnly => !string.IsNullOrEmpty(ReadOnlyReason);
+
+    public VfxEmitterModel? FindEmitter(string emitterId) =>
+        Emitters.FirstOrDefault(e => string.Equals(e.Id, emitterId, StringComparison.Ordinal));
+
+    public VfxEffectDocument Clone() => new()
+    {
+        Schema = Schema,
+        Id = Id,
+        AssetGuid = AssetGuid,
+        DisplayName = DisplayName,
+        TickHz = TickHz,
+        Seed = Seed,
+        IsSharedTemplate = IsSharedTemplate,
+        BoundsMin = (float[])BoundsMin.Clone(),
+        BoundsMax = (float[])BoundsMax.Clone(),
+        Parameters = Parameters.Select(static p => p.Clone()).ToList(),
+        Emitters = Emitters.Select(static e => e.Clone()).ToList(),
+        ReadOnlyReason = ReadOnlyReason,
+    };
+
+    private static readonly JsonSerializerOptions SerializerOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+    };
+
+    private static readonly JsonSerializerOptions CompactOptions = new()
+    {
+        WriteIndented = false,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+    };
+
+    public string Serialize(bool indented = true) =>
+        JsonSerializer.Serialize(this, indented ? SerializerOptions : CompactOptions);
+
+    public static VfxEffectDocument Deserialize(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            throw new InvalidDataException("Empty VFX document JSON.");
+
+        using JsonDocument probe = JsonDocument.Parse(json);
+        if (probe.RootElement.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("VFX document root must be a JSON object.");
+
+        string schema = probe.RootElement.TryGetProperty("schema", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.String
+            ? sEl.GetString() ?? ""
+            : "";
+
+        VfxEffectDocument? doc = JsonSerializer.Deserialize<VfxEffectDocument>(json, SerializerOptions);
+        if (doc is null)
+            throw new InvalidDataException("Failed to deserialize VFX document.");
+
+        if (!string.Equals(schema, CurrentSchema, StringComparison.Ordinal))
+        {
+            doc.Schema = schema;
+            doc.ReadOnlyReason = $"UnknownSchemaVersion: expected '{CurrentSchema}', found '{schema}'. Opened read-only to prevent field loss.";
+        }
+        return doc;
+    }
+
+    public string ComputeSemanticHash()
+    {
+        byte[] utf8 = Encoding.UTF8.GetBytes(Serialize(indented: false));
+        return Convert.ToHexStringLower(SHA256.HashData(utf8));
+    }
+
+    public static uint ComputeStableHash(string text)
+    {
+        uint hash = 2166136261u;
+        foreach (byte b in Encoding.UTF8.GetBytes(text))
+        {
+            hash ^= b;
+            hash *= 16777619u;
+        }
+        return hash == 0u ? 1u : hash;
+    }
+
+    // Reference Tidefront Metal Impact template matching Atlantis_VFX_V1_Plan.md Table 8.1 and Coediting Demo.
+    public static VfxEffectDocument CreateImpactMetal(uint smokeCount = 24u, uint smokeLifeTicks = 54u, bool isSharedTemplate = false)
+    {
+        var flash = new VfxEmitterModel
+        {
+            Id = "flash",
+            DisplayName = "闪光 Flash",
+            Enabled = true,
+            AiLocked = true,
+            Space = VfxSpace.World,
+            EmitShape = VfxShapeKind.Point,
+            RenderMode = VfxRenderKind.Billboard,
+            BlendMode = VfxBlendKind.Additive,
+            ProceduralShape = VfxProceduralKind.SoftRadialGlow,
+            StartTick = 0u,
+            BurstCount = 1u,
+            LoopCount = 1u,
+            LoopPeriodTicks = 72u,
+            Capacity = 4u,
+            LocalOffset = [0.0f, 0.08f, 0.0f],
+            LifeTicksMin = 6u,
+            LifeTicksMax = 6u,
+            SizeMin = 1.45f,
+            SizeMax = 1.45f,
+            BaseColorRgba = [1.0f, 0.88f, 0.62f, 1.0f],
+            HdrIntensity = 4.5f,
+        };
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            float u = i / (float)(VfxEmitterModel.CurveSampleCount - 1);
+            flash.SizeOverLifeLut[i] = 0.75f + 0.65f * u;
+            flash.ColorOverLifeLut[i * 4 + 3] = MathF.Pow(1.0f - u, 1.6f);
+        }
+
+        var sparks = new VfxEmitterModel
+        {
+            Id = "sparks",
+            DisplayName = "火星 Sparks",
+            Enabled = true,
+            AiLocked = true,
+            Space = VfxSpace.World,
+            EmitShape = VfxShapeKind.Cone,
+            RenderMode = VfxRenderKind.StretchedBillboard,
+            BlendMode = VfxBlendKind.Additive,
+            ProceduralShape = VfxProceduralKind.SparkStreak,
+            StartTick = 0u,
+            BurstCount = 48u,
+            LoopCount = 1u,
+            LoopPeriodTicks = 72u,
+            Capacity = 128u,
+            LocalOffset = [0.0f, 0.04f, 0.0f],
+            ConeAngleRadians = 1.2f,
+            SpeedMin = 2.7f,
+            SpeedMax = 14.5f,
+            TiltMinRadians = 0.08f,
+            TiltMaxRadians = 1.20f,
+            LifeTicksMin = 36u,
+            LifeTicksMax = 36u,
+            SizeMin = 0.035f,
+            SizeMax = 0.075f,
+            BaseColorRgba = [1.0f, 0.62f, 0.16f, 1.0f],
+            HdrIntensity = 5.0f,
+            Gravity = [0.0f, -18.0f, 0.0f],
+            Drag = 1.4f,
+            StretchFactor = 0.055f,
+            StretchMinLength = 0.08f,
+        };
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            float u = i / (float)(VfxEmitterModel.CurveSampleCount - 1);
+            sparks.SizeOverLifeLut[i] = 1.0f - 0.35f * u;
+            sparks.ColorOverLifeLut[i * 4 + 0] = 1.0f;
+            sparks.ColorOverLifeLut[i * 4 + 1] = MathF.Max(0.25f, 1.0f - 0.55f * u);
+            sparks.ColorOverLifeLut[i * 4 + 2] = MathF.Max(0.05f, 0.85f - 0.80f * u);
+            sparks.ColorOverLifeLut[i * 4 + 3] = MathF.Max(0.0f, 1.0f - MathF.Pow(u, 2.1f));
+        }
+
+        var smoke = new VfxEmitterModel
+        {
+            Id = "smoke",
+            DisplayName = "烟尘 Smoke",
+            Enabled = true,
+            AiLocked = false,
+            AiEditableFields = ["count", "lifeTicks"],
+            Space = VfxSpace.World,
+            EmitShape = VfxShapeKind.Sphere,
+            RenderMode = VfxRenderKind.Billboard,
+            BlendMode = VfxBlendKind.PremultipliedAlpha,
+            ProceduralShape = VfxProceduralKind.SoftSmokePuff,
+            StartTick = 0u,
+            BurstCount = smokeCount,
+            LoopCount = 1u,
+            LoopPeriodTicks = 72u,
+            Capacity = Math.Max(64u, smokeCount),
+            LocalOffset = [0.0f, 0.12f, 0.0f],
+            ShapeRadius = 0.22f,
+            SpeedMin = 0.7f,
+            SpeedMax = 2.6f,
+            TiltMinRadians = 0.12f,
+            TiltMaxRadians = 1.15f,
+            LifeTicksMin = Math.Max(1u, smokeLifeTicks),
+            LifeTicksMax = Math.Max(1u, smokeLifeTicks),
+            SizeMin = 0.45f,
+            SizeMax = 0.95f,
+            RotationMinRadians = 0.0f,
+            RotationMaxRadians = 6.2831853f,
+            BaseColorRgba = [0.36f, 0.40f, 0.46f, 0.68f],
+            HdrIntensity = 1.0f,
+            Gravity = [0.25f, 0.35f, 0.0f],
+            Drag = 2.6f,
+            AngularVelocityMin = -1.1f,
+            AngularVelocityMax = 1.1f,
+            Buoyancy = 0.55f,
+            TintParamWeight = 0.25f,
+        };
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            float u = i / (float)(VfxEmitterModel.CurveSampleCount - 1);
+            smoke.SizeOverLifeLut[i] = 0.55f + 1.15f * (1.0f - MathF.Exp(-u * 3.1f));
+            smoke.ColorOverLifeLut[i * 4 + 3] = MathF.Pow(1.0f - u, 1.5f);
+        }
+
+        return new VfxEffectDocument
+        {
+            Schema = CurrentSchema,
+            Id = "fx.impact_metal",
+            AssetGuid = "6a7f9020-3d81-4e7b-b012-712345678901",
+            DisplayName = "金属撞击 Impact_Metal",
+            TickHz = 60u,
+            Seed = 42u,
+            IsSharedTemplate = isSharedTemplate,
+            BoundsMin = [-4.0f, -0.25f, -4.0f],
+            BoundsMax = [4.0f, 4.5f, 4.0f],
+            Parameters =
+            [
+                new() { Id = "intensity", Type = VfxParameterKind.Float, DefaultValue = [1.0f, 0.0f, 0.0f, 1.0f], MinValue = 0.0f, MaxValue = 4.0f },
+                new() { Id = "tint", Type = VfxParameterKind.LinearRgb, DefaultValue = [1.0f, 0.8f, 0.55f, 1.0f], MinValue = 0.0f, MaxValue = 4.0f },
+            ],
+            Emitters = [flash, sparks, smoke],
+        };
+    }
+
+    public static VfxEffectDocument CreateMuzzleFlash()
+    {
+        var core = new VfxEmitterModel
+        {
+            Id = "muzzle_core",
+            DisplayName = "枪口火球 Muzzle Core",
+            BlendMode = VfxBlendKind.Additive,
+            ProceduralShape = VfxProceduralKind.SoftRadialGlow,
+            BurstCount = 2u,
+            LifeTicksMin = 4u,
+            LifeTicksMax = 5u,
+            SizeMin = 0.65f,
+            SizeMax = 0.85f,
+            BaseColorRgba = [1.0f, 0.78f, 0.35f, 1.0f],
+            HdrIntensity = 5.5f,
+            Capacity = 8u,
+        };
+        var sparks = new VfxEmitterModel
+        {
+            Id = "muzzle_sparks",
+            DisplayName = "喷射火星 Muzzle Sparks",
+            EmitShape = VfxShapeKind.Cone,
+            RenderMode = VfxRenderKind.StretchedBillboard,
+            BlendMode = VfxBlendKind.Additive,
+            ProceduralShape = VfxProceduralKind.SparkStreak,
+            BurstCount = 16u,
+            SpeedMin = 5.0f,
+            SpeedMax = 12.0f,
+            TiltMinRadians = 0.2f,
+            TiltMaxRadians = 1.0f,
+            LifeTicksMin = 10u,
+            LifeTicksMax = 16u,
+            SizeMin = 0.025f,
+            SizeMax = 0.05f,
+            BaseColorRgba = [1.0f, 0.65f, 0.2f, 1.0f],
+            HdrIntensity = 4.0f,
+            Drag = 2.0f,
+            Capacity = 32u,
+        };
+        return new VfxEffectDocument
+        {
+            Id = "fx.muzzle_flash",
+            DisplayName = "枪口火光 Muzzle_Flash",
+            Seed = 7u,
+            Emitters = [core, sparks],
+        };
+    }
+
+    public static VfxEffectDocument CreateSmokeColumn()
+    {
+        var plume = new VfxEmitterModel
+        {
+            Id = "plume",
+            DisplayName = "持续烟柱 Plume",
+            EmitShape = VfxShapeKind.Sphere,
+            BlendMode = VfxBlendKind.PremultipliedAlpha,
+            ProceduralShape = VfxProceduralKind.SoftSmokePuff,
+            BurstCount = 0u,
+            RatePerSecond = 15.0f,
+            EmitDurationTicks = 60u,
+            LoopCount = 0u,
+            LoopPeriodTicks = 60u,
+            Capacity = 64u,
+            ShapeRadius = 0.25f,
+            SpeedMin = 0.4f,
+            SpeedMax = 1.1f,
+            TiltMinRadians = 1.1f,
+            TiltMaxRadians = 1.55f,
+            LifeTicksMin = 90u,
+            LifeTicksMax = 120u,
+            SizeMin = 0.45f,
+            SizeMax = 0.85f,
+            RotationMaxRadians = 6.2831853f,
+            BaseColorRgba = [0.30f, 0.33f, 0.38f, 0.60f],
+            Gravity = [0.3f, 0.6f, 0.0f],
+            Drag = 0.9f,
+            AngularVelocityMin = -0.6f,
+            AngularVelocityMax = 0.6f,
+        };
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            float u = i / (float)(VfxEmitterModel.CurveSampleCount - 1);
+            plume.SizeOverLifeLut[i] = 0.6f + 1.4f * u;
+            plume.ColorOverLifeLut[i * 4 + 3] = MathF.Min(1.0f, u * 5.0f) * MathF.Pow(1.0f - u, 1.4f);
+        }
+        return new VfxEffectDocument
+        {
+            Id = "fx.smoke_column",
+            DisplayName = "持续烟柱 Smoke_Column",
+            Seed = 101u,
+            BoundsMin = [-2.5f, 0.0f, -2.5f],
+            BoundsMax = [2.5f, 8.0f, 2.5f],
+            Emitters = [plume],
+        };
+    }
+
+    public static VfxEffectDocument CreateFireLoop()
+    {
+        var flame = new VfxEmitterModel
+        {
+            Id = "flame",
+            DisplayName = "火焰 Flame",
+            EmitShape = VfxShapeKind.Sphere,
+            BlendMode = VfxBlendKind.Additive,
+            ProceduralShape = VfxProceduralKind.SoftRadialGlow,
+            BurstCount = 0u,
+            RatePerSecond = 24.0f,
+            EmitDurationTicks = 60u,
+            LoopCount = 0u,
+            LoopPeriodTicks = 60u,
+            Capacity = 64u,
+            ShapeRadius = 0.2f,
+            SpeedMin = 0.8f,
+            SpeedMax = 1.8f,
+            TiltMinRadians = 1.15f,
+            TiltMaxRadians = 1.55f,
+            LifeTicksMin = 24u,
+            LifeTicksMax = 36u,
+            SizeMin = 0.35f,
+            SizeMax = 0.65f,
+            BaseColorRgba = [1.0f, 0.45f, 0.08f, 0.85f],
+            HdrIntensity = 3.2f,
+            Buoyancy = 1.5f,
+            Drag = 1.2f,
+        };
+        return new VfxEffectDocument
+        {
+            Id = "fx.fire_loop",
+            DisplayName = "循环火焰 Fire_Loop",
+            Seed = 19u,
+            Emitters = [flame],
+        };
+    }
+
+    public static VfxEffectDocument CreateBlank(string id = "fx.new_effect")
+    {
+        return new VfxEffectDocument
+        {
+            Id = id,
+            DisplayName = id,
+            Emitters =
+            [
+                new VfxEmitterModel
+                {
+                    Id = "main",
+                    DisplayName = "Main Emitter",
+                    BurstCount = 12u,
+                    LifeTicksMin = 30u,
+                    LifeTicksMax = 30u,
+                    SpeedMin = 1.0f,
+                    SpeedMax = 3.0f,
+                    TiltMinRadians = 0.2f,
+                    TiltMaxRadians = 1.2f,
+                    BlendMode = VfxBlendKind.Additive,
+                    ProceduralShape = VfxProceduralKind.SoftRadialGlow,
+                },
+            ],
+        };
+    }
+
+    public static VfxEffectDocument CreateFromTemplate(string templateName, string? idOverride = null)
+    {
+        VfxEffectDocument doc = templateName.ToLowerInvariant() switch
+        {
+            "impact" or "impact_metal" => CreateImpactMetal(),
+            "muzzle" or "muzzle_flash" => CreateMuzzleFlash(),
+            "smoke" or "smoke_column" or "smoke_loop" => CreateSmokeColumn(),
+            "fire" or "fire_loop" => CreateFireLoop(),
+            "blank" => CreateBlank(),
+            _ => throw new ArgumentException($"Unknown VFX template '{templateName}'. Supported: impact_metal, muzzle_flash, smoke_column, fire_loop, blank."),
+        };
+        if (!string.IsNullOrWhiteSpace(idOverride)) doc.Id = idOverride;
+        return doc;
+    }
+}

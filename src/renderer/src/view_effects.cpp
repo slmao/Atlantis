@@ -395,7 +395,8 @@ PlanarReflectionInput SceneRenderPipeline::buildPlanarReflectionInput(PlanarReso
 std::optional<DepthOfFieldInput> SceneRenderPipeline::prepareDepthOfField(
     DepthOfFieldResources& resources, std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent,
     const ViewDepthOfFieldSettings& lens, const ViewCameraState& camera, std::span<const DrawItem> items,
-    bool existingBlendTarget, bool retainPreparedTargets, rhi::AllocationLimit* allocation) {
+    bool existingBlendTarget, bool retainPreparedTargets, rhi::AllocationLimit* allocation,
+    bool hasVfxParticles) {
   if (resources.extent != extent) {
     resources = {};
     resources.extent = extent;
@@ -421,9 +422,11 @@ std::optional<DepthOfFieldInput> SceneRenderPipeline::prepareDepthOfField(
                                                       sizeof(DepthOfFieldConstants), false);
     if (!depthOfFieldGather_) return fallback("dof-pipeline");
   }
-  const bool needsBlendTarget = !existingBlendTarget && std::ranges::any_of(items, [](const auto& item) {
-    return isTransparentAlphaMode(item.material->alphaMode());
-  });
+  const bool needsBlendTarget =
+      !existingBlendTarget &&
+      (hasVfxParticles || std::ranges::any_of(items, [](const auto& item) {
+         return isTransparentAlphaMode(item.material->alphaMode());
+       }));
   if (needsBlendTarget && !temporalComposite_) {
     temporalComposite_ =
         createFullscreenHdrPipeline("temporal_antialiasing/composite", "taa_composite", 1, 0, true);
@@ -600,7 +603,8 @@ DeferredDiffuseGiConstants SceneRenderPipeline::deferredDiffuseGiConstants(
 std::optional<ScreenSpaceDiffuseGiInput> SceneRenderPipeline::prepareDiffuseGi(
     DiffuseGiResources& resources, std::vector<rhi::Pipeline*>& draws, std::unique_ptr<rhi::Texture>& depth,
     std::span<const DrawItem> items, const ViewCameraState& camera, rhi::Extent2D extent,
-    const AmbientOcclusionInput* ao, bool localShadow, bool temporal, bool isolated, rhi::AllocationLimit* allocation) {
+    const AmbientOcclusionInput* ao, bool localShadow, bool temporal, bool isolated,
+    rhi::AllocationLimit* allocation, bool hasVfxParticles) {
   if (resources.extent != extent) {
     resources = {};
     resources.extent = extent;
@@ -641,7 +645,7 @@ std::optional<ScreenSpaceDiffuseGiInput> SceneRenderPipeline::prepareDiffuseGi(
     });
     return pipeline.isOk() ? std::move(pipeline.value()) : nullptr;
   };
-  bool blend = false;
+  bool blend = hasVfxParticles;
   using GiVariant = MaterialVariantRequest::DiffuseGi;
   const auto materialVariant = [&](std::size_t i) -> GiVariant {
     const auto& item = items[i];

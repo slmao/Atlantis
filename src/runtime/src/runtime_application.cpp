@@ -1121,6 +1121,11 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
       if (waterVs.has_value() && waterFs.has_value() && copyVs.has_value() && copyFs.has_value()) {
         waterHost_.setShaderPaths(waterVs->string(), waterFs->string(), copyVs->string(), copyFs->string());
       }
+      const auto vfxVs = manifest.value().resolveVertexSpirv("vfx_particle");
+      const auto vfxFs = manifest.value().resolveFragmentSpirv("vfx_particle");
+      if (vfxVs.has_value() && vfxFs.has_value()) {
+        vfxHost_.setShaderPaths(vfxVs->string(), vfxFs->string());
+      }
     }
   } else {
     const auto* decalArt = renderPipeline_->shaders().findArtifact("projected_decal");
@@ -1133,6 +1138,10 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     if (waterArt != nullptr && copyArt != nullptr) {
       waterHost_.setShaderPaths(waterArt->vertexSpirv.string(), waterArt->fragmentSpirv.string(),
                                 copyArt->vertexSpirv.string(), copyArt->fragmentSpirv.string());
+    }
+    const auto* vfxArt = renderPipeline_->shaders().findArtifact("vfx_particle");
+    if (vfxArt != nullptr) {
+      vfxHost_.setShaderPaths(vfxArt->vertexSpirv.string(), vfxArt->fragmentSpirv.string());
     }
   }
 
@@ -1469,6 +1478,7 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
     uiRenderHost_.clearBatches();
     decalHost_.clearDecals();
     waterHost_.clearWaterSurfaces();
+    vfxHost_.setSceneGeneration(sceneGeneration_ + 1U);
   }
   std::erase_if(meshResourceMap_, unreferenced(meshes));
   std::erase_if(pickGeometry_, unreferenced(meshes));
@@ -2613,6 +2623,7 @@ void RuntimeApplication::runFrame() {
       .diffuseGiSurfaceCache = (diffuseGiSurfaceCache_ && !diffuseGiSurfaceCache_->bomWords.empty())
                                    ? &*diffuseGiSurfaceCache_
                                    : nullptr,
+      .hasVfxParticles = vfxHost_.hasVisibleParticles(),
   };
   if (cameraComponent.temporalAntialiasing) {
     prepareInput.temporalContentDigest =
@@ -2697,7 +2708,7 @@ void RuntimeApplication::runFrame() {
   std::optional<renderer::WaterSurfacesInput> preparedWater;
   const bool sampleableLiveDepth = liveView_.depthTexture && liveView_.depthTexture->isSampleable();
   if (sampleableLiveDepth && (decalHost_.hasDecals() || waterHost_.hasWaterSurfaces())) {
-    const bool hasTransparentDraw = std::ranges::any_of(drawItems, [](const DrawItem& item) {
+    const bool hasTransparentDraw = vfxHost_.hasVisibleParticles() || std::ranges::any_of(drawItems, [](const DrawItem& item) {
       return renderer::isTransparentAlphaMode(item.material->alphaMode());
     });
     const bool needLateBlend = !prepared.deferredActive && hasTransparentDraw &&
@@ -2717,6 +2728,13 @@ void RuntimeApplication::runFrame() {
                                               decalBlendCont)) {
         preparedDecals.emplace(*d);
       }
+    }
+  }
+  std::optional<renderer::VfxRenderInput> preparedVfx;
+  if (vfxHost_.hasVisibleParticles()) {
+    if (auto v = vfxHost_.prepareForFrame(*device_, prepared.unjitteredCamera.worldPosition,
+                                          prepared.primaryFrustumClip)) {
+      preparedVfx.emplace(*v);
     }
   }
 #ifdef ATLANTIS_OPAQUE_PROBE
@@ -2770,6 +2788,7 @@ void RuntimeApplication::runFrame() {
                            ? std::optional(lodHost_.makeCameraParams(prepared.unjitteredCamera.worldPosition,
                                                                      prepared.unjitteredCamera.projection))
                            : std::nullopt,
+          .vfxParticles = preparedVfx ? &*preparedVfx : nullptr,
       });
   lodHost_.recordFrameStats(sceneEnd.stats);
   ATL_PROFILE_VALUE("renderables_drawn", sceneEnd.stats.primaryDrawn);
@@ -3916,6 +3935,7 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   audioHost_.shutdown();
   waterHost_.releaseGpuResources(device_.get());
   decalHost_.releaseGpuResources(device_.get());
+  vfxHost_.releaseGpuResources(device_.get());
   uiRenderHost_.releaseGpuResources(device_.get());
   hudHost_.releaseGpuResources();
   lodHost_.clearGroups();
@@ -4234,6 +4254,24 @@ bool RuntimeApplication::setGlobalLodBias(float lodBias, std::int32_t forcedLod)
 }
 
 RuntimeLodStats RuntimeApplication::lodStats() const noexcept { return lodHost_.stats(); }
+
+std::optional<std::uint32_t> RuntimeApplication::registerVfxProgramAvfx(std::span<const std::byte> avfxBytes) {
+  return vfxHost_.registerProgramAvfx(avfxBytes);
+}
+
+bool RuntimeApplication::releaseVfxProgram(std::uint32_t handle) noexcept {
+  return vfxHost_.releaseProgram(handle);
+}
+
+std::optional<std::uint32_t> RuntimeApplication::registerVfxTextureRgba8(std::uint32_t width, std::uint32_t height,
+                                                                         std::span<const std::uint8_t> rgbaPixels,
+                                                                         bool nearestFilter) {
+  return vfxHost_.registerTextureRgba8(width, height, rgbaPixels, nearestFilter);
+}
+
+bool RuntimeApplication::releaseVfxTexture(std::uint32_t handle) {
+  return vfxHost_.releaseTexture(handle, device_.get());
+}
 
 std::optional<std::uint32_t> RuntimeApplication::loadAudioWav(const std::string& utf8Path) {
   return audioHost_.loadWavFile(utf8Path);

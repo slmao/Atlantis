@@ -1,0 +1,190 @@
+#pragma once
+
+#include <atlantis/asset_system/vfx_artifact.h>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace atlantis::runtime {
+
+// Stop policy for an active VFX instance (Spec 0278 R3 / ADR 0315 D2).
+enum class VfxStopMode : std::uint8_t {
+  Drain = 0,  // Stop new emissions; let existing particles live out their remaining lifetime.
+  Kill = 1,   // Immediately remove all particles and recycle the instance slot.
+};
+
+enum class VfxInstanceState : std::uint8_t {
+  Playing = 0,
+  Paused = 1,
+  Draining = 2,
+};
+
+// Explicit world-space spawn/attachment transform for a VFX instance.
+struct VfxTransform {
+  std::array<float, 3> position{0.0f, 0.0f, 0.0f};
+  // Surface normal / emitter local +Y axis (normalized on use; defaults to world +Y).
+  std::array<float, 3> normal{0.0f, 1.0f, 0.0f};
+  float scale = 1.0f;
+};
+
+// Read-only particle entry produced once per fixed tick and consumed across any number of views/captures.
+struct VfxSnapshotParticle {
+  std::array<float, 3> center{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> velocity{0.0f, 0.0f, 0.0f};
+  float width = 0.25f;
+  float height = 0.25f;
+  float rotation = 0.0f;
+  std::array<float, 3> rgb{1.0f, 1.0f, 1.0f};  // linear HDR RGB * intensity
+  float alpha = 1.0f;                          // straight alpha [0, 1]
+  std::array<float, 4> uvRect{0.0f, 0.0f, 1.0f, 1.0f};
+  asset_system::VfxRenderMode renderMode = asset_system::VfxRenderMode::Billboard;
+  asset_system::VfxBlendMode blendMode = asset_system::VfxBlendMode::PremultipliedAlpha;
+  asset_system::VfxProceduralShape proceduralShape = asset_system::VfxProceduralShape::SoftRadialGlow;
+  std::uint32_t textureSlotIndex = 0U;
+  std::uint32_t instanceOrderId = 0U;
+  std::uint32_t emitterIndex = 0U;
+  std::uint32_t birthSeq = 0U;
+};
+
+// Read-only per-tick simulation snapshot shared across live viewports, secondary cameras, and captures.
+struct VfxSimulationSnapshot {
+  std::uint64_t totalTicksStepped = 0U;
+  std::uint32_t activeInstances = 0U;
+  std::uint32_t activeEmitters = 0U;
+  std::uint32_t liveParticles = 0U;
+  std::uint32_t peakLiveParticles = 0U;
+  std::uint64_t spawnRejected = 0U;
+  std::uint64_t cumulativeParticleTicks = 0U;
+  std::array<float, 3> worldBoundsMin{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> worldBoundsMax{0.0f, 0.0f, 0.0f};
+  std::vector<VfxSnapshotParticle> particles;
+};
+
+// Deterministic 32-bit hash & uniform [0, 1) sampler matching C# Atlantis.Vfx.Authoring byte-for-byte.
+[[nodiscard]] std::uint32_t vfxHash32(std::uint32_t x) noexcept;
+[[nodiscard]] float vfxRandom01(std::uint32_t instanceSeed, std::uint32_t emitterHash, std::uint32_t birthSeq,
+                                std::uint32_t moduleTag, std::uint32_t channel) noexcept;
+
+// Pure-CPU fixed-step 60 Hz VFX evaluator (Spec 0278 R3 / ADR 0315 D2).
+// Zero Vulkan/RHI dependency; frame-thread-only; not thread-safe.
+class VfxEvaluator {
+ public:
+  static constexpr std::uint32_t kMaxInstances = 512U;
+  static constexpr std::uint32_t kDefaultMaxWorldParticles = 65536U;
+  static constexpr std::uint32_t kBaselineTickHz = 60U;
+  static constexpr std::uint32_t kMaxSubstepsPerCall = 16U;
+
+  explicit VfxEvaluator(std::uint32_t maxWorldParticles = kDefaultMaxWorldParticles);
+
+  void setMaxWorldParticles(std::uint32_t limit) noexcept;
+  [[nodiscard]] std::uint32_t maxWorldParticles() const noexcept { return maxWorldParticles_; }
+
+  // Advances scene generation, immediately releasing all active instances and invalidating prior handles.
+  void setSceneGeneration(std::uint64_t sceneGeneration) noexcept;
+  [[nodiscard]] std::uint64_t sceneGeneration() const noexcept { return sceneGeneration_; }
+
+  void clearAll() noexcept;
+
+  [[nodiscard]] std::optional<std::uint64_t> spawnInstance(const asset_system::VfxProgram* program,
+                                                           std::uint32_t programKey, const VfxTransform& transform,
+                                                           bool looping, std::uint32_t seedOverride = 0U,
+                                                           bool useSeedOverride = false);
+  [[nodiscard]] bool isHandleAlive(std::uint64_t handle) const noexcept;
+  [[nodiscard]] bool stop(std::uint64_t handle, VfxStopMode mode);
+  [[nodiscard]] bool setPaused(std::uint64_t handle, bool paused) noexcept;
+  [[nodiscard]] bool setTransform(std::uint64_t handle, const VfxTransform& transform) noexcept;
+  [[nodiscard]] bool setFloatParam(std::uint64_t handle, std::string_view paramId, float value) noexcept;
+  [[nodiscard]] bool setColorParam(std::uint64_t handle, std::string_view paramId,
+                                   const std::array<float, 3>& linearRgb) noexcept;
+
+  // Kills all instances referencing a released programKey.
+  void invalidateProgram(std::uint32_t programKey) noexcept;
+
+  // Advances the simulation by an exact integer number of discrete ticks (0 ticks only refreshes snapshot).
+  void stepExactTicks(std::uint32_t tickCount);
+
+  // Accumulates fixed-step time rationally at 60 Hz (returns discrete ticks stepped; 0 is a read-only no-op).
+  [[nodiscard]] std::uint32_t stepFixedSeconds(double deltaSeconds);
+
+  // Forces a snapshot rebuild from current state without advancing time or RNG.
+  void rebuildSnapshot();
+
+  [[nodiscard]] const VfxSimulationSnapshot& snapshot() const noexcept { return snapshot_; }
+  [[nodiscard]] bool hasActiveOrLiveWork() const noexcept { return activeInstanceCount_ > 0U; }
+
+  // Stateless exact scrub/replay to targetTick (0 = initial burst frame) for verification and A/B diffing.
+  [[nodiscard]] static VfxSimulationSnapshot evaluateProgramAtTick(
+      const asset_system::VfxProgram& program, std::uint32_t targetTick, const VfxTransform& transform = {},
+      std::optional<std::uint32_t> seedOverride = std::nullopt);
+
+  // Computes a deterministic 64-bit trajectory digest for one emitter's particles in a snapshot.
+  [[nodiscard]] static std::uint64_t computeEmitterTrajectoryHash(const VfxSimulationSnapshot& snapshot,
+                                                                  std::uint32_t emitterIndex) noexcept;
+
+ private:
+  struct LiveParticle {
+    std::array<float, 3> position{};
+    std::array<float, 3> velocity{};
+    std::uint32_t birthTick = 0U;
+    std::uint32_t lifeTicks = 1U;
+    std::uint32_t birthSeq = 0U;
+    float baseSize = 0.25f;
+    float rotation = 0.0f;
+    float angularVelocity = 0.0f;
+    std::array<float, 4> baseColor{1.0f, 1.0f, 1.0f, 1.0f};
+  };
+
+  struct EmitterRuntime {
+    std::uint32_t nextBirthSeq = 0U;
+    std::uint64_t rateAccumulatorFixed = 0U;  // fixed-point 1e6 sub-particles
+    bool emissionFinished = false;
+    std::vector<LiveParticle> particles;
+  };
+
+  struct InstanceSlot {
+    std::uint16_t slotGeneration = 1U;
+    bool occupied = false;
+    std::uint32_t orderId = 0U;
+    std::uint32_t programKey = 0U;
+    const asset_system::VfxProgram* program = nullptr;
+    std::uint32_t seed = 42U;
+    VfxTransform transform{};
+    VfxInstanceState state = VfxInstanceState::Playing;
+    bool forceLooping = false;
+    bool hasEvaluatedTick0 = false;
+    std::uint32_t instanceTick = 0U;
+    float intensityOverride = 1.0f;
+    std::array<float, 3> tintOverride{1.0f, 1.0f, 1.0f};
+    std::vector<EmitterRuntime> emitters;
+  };
+
+  [[nodiscard]] static std::uint64_t encodeHandle(std::uint64_t sceneGen, std::uint16_t slotIndex,
+                                                  std::uint16_t slotGen) noexcept;
+  [[nodiscard]] InstanceSlot* resolveHandle(std::uint64_t handle) noexcept;
+  [[nodiscard]] const InstanceSlot* resolveHandle(std::uint64_t handle) const noexcept;
+
+  void stepOneTick();
+  void stepInstanceTick(InstanceSlot& inst, std::uint32_t& worldLiveCount);
+
+  std::uint64_t sceneGeneration_ = 1U;
+  std::uint32_t maxWorldParticles_ = kDefaultMaxWorldParticles;
+  std::uint32_t nextOrderId_ = 1U;
+  std::uint32_t activeInstanceCount_ = 0U;
+  std::uint64_t totalTicksStepped_ = 0U;
+  std::uint32_t peakLiveParticles_ = 0U;
+  std::uint64_t spawnRejected_ = 0U;
+  std::uint64_t cumulativeParticleTicks_ = 0U;
+  // Exact nanosecond accumulator: 1 tick at 60 Hz = 1e9 / 60 ns -> track (ns * 60) mod 1e9 without float drift.
+  std::uint64_t rationalAccumulator_ = 0U;
+
+  std::array<InstanceSlot, kMaxInstances> slots_{};
+  VfxSimulationSnapshot snapshot_{};
+};
+
+}  // namespace atlantis::runtime

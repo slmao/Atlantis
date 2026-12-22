@@ -1376,6 +1376,93 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         return st.ToManaged();
     }
 
+    internal uint RegisterVfxProgramAvfx(ReadOnlySpan<byte> avfxBytes)
+    {
+        if (avfxBytes.IsEmpty) throw new ArgumentException("avfxBytes cannot be empty.", nameof(avfxBytes));
+        uint handle;
+        int rc;
+        long t0 = Stopwatch.GetTimestamp();
+        fixed (byte* ptr = avfxBytes)
+        {
+            rc = NativeMethods.atlantis_rt_vfx_register_program_avfx(_handle, ptr, (uint)avfxBytes.Length, out handle);
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"RegisterVfxProgramAvfx failed ({(NativeResult)rc}): {LastError()}");
+        return handle;
+    }
+
+    internal bool ReleaseVfxProgram(uint handle)
+    {
+        if (handle == 0u) return false;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_vfx_release_program(_handle, handle);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        return rc == (int)NativeResult.Ok;
+    }
+
+    internal uint UploadVfxTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter)
+    {
+        if (rgbaPixels.IsEmpty) throw new ArgumentException("rgbaPixels cannot be empty.", nameof(rgbaPixels));
+        uint handle;
+        int rc;
+        long t0 = Stopwatch.GetTimestamp();
+        fixed (byte* ptr = rgbaPixels)
+        {
+            rc = NativeMethods.atlantis_rt_vfx_upload_texture_rgba8(
+                _handle, width, height, ptr, (uint)rgbaPixels.Length, nearestFilter ? 1u : 0u, out handle);
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"UploadVfxTextureRgba8 failed ({(NativeResult)rc}): {LastError()}");
+        return handle;
+    }
+
+    internal bool ReleaseVfxTexture(uint handle)
+    {
+        if (handle == 0u) return false;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_vfx_release_texture(_handle, handle);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        return rc == (int)NativeResult.Ok;
+    }
+
+    internal void SubmitVfxCommands(ReadOnlySpan<NativeVfxCommand> commands, Span<NativeVfxCommandResult> results)
+    {
+        if (commands.IsEmpty) return;
+        int rc;
+        long t0 = Stopwatch.GetTimestamp();
+        fixed (NativeVfxCommand* cmdPtr = commands)
+        fixed (NativeVfxCommandResult* resPtr = results)
+        {
+            rc = NativeMethods.atlantis_rt_vfx_submit_commands(
+                _handle, cmdPtr, (uint)commands.Length, results.IsEmpty ? null : resPtr);
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SubmitVfxCommands(count={commands.Length}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal VfxStats GetVfxStats()
+    {
+        var st = new NativeVfxStats { StructSize = (uint)sizeof(NativeVfxStats) };
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_vfx_get_stats(_handle, ref st);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"GetVfxStats failed ({(NativeResult)rc}): {LastError()}");
+        return new VfxStats(
+            st.ActiveInstances, st.ActiveEmitters, st.LiveParticles, st.VisibleParticles, st.CulledParticles,
+            st.PeakLiveParticles, st.LastBlendRuns, st.LastAdditiveBatches, st.UploadedBytes,
+            st.SpawnRejected, st.TotalTicksStepped, st.CumulativeParticleTicks);
+    }
+
     private static TransformData ToManaged(in NativeTransform tr) =>
         new(new Vector3(tr.PosX, tr.PosY, tr.PosZ),
             new Vector3(tr.EulerX, tr.EulerY, tr.EulerZ),

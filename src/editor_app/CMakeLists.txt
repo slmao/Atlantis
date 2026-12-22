@@ -59,14 +59,14 @@ atlantis_add_editor_app_project(
   NAME atlantis_editor_model
   PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Editor.Model/Atlantis.Editor.Model.csproj"
   SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Editor.Model"
-  DEPENDS atlantis_csharp_animation_authoring atlantis_csharp_gameplay atlantis_csharp_ui_core atlantis_csharp_ui_authoring
-  INPUTS "${atlantis_csharp_animation_authoring_DLL}" "${atlantis_csharp_ui_core_DLL}" "${atlantis_csharp_ui_authoring_DLL}")
+  DEPENDS atlantis_csharp_animation_authoring atlantis_csharp_gameplay atlantis_csharp_ui_core atlantis_csharp_ui_authoring atlantis_csharp_vfx_authoring
+  INPUTS "${atlantis_csharp_animation_authoring_DLL}" "${atlantis_csharp_ui_core_DLL}" "${atlantis_csharp_ui_authoring_DLL}" "${atlantis_csharp_vfx_authoring_DLL}")
 atlantis_add_editor_app_project(
   NAME atlantis_editor_app
   PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Editor/Atlantis.Editor.csproj"
   SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Editor"
-  DEPENDS atlantis_csharp_animation_authoring atlantis_csharp_gameplay atlantis_csharp_ui_core atlantis_csharp_ui_authoring atlantis_editor_model
-  INPUTS "${atlantis_editor_model_DLL}" "${atlantis_csharp_animation_authoring_DLL}" "${atlantis_csharp_ui_core_DLL}" "${atlantis_csharp_ui_authoring_DLL}")
+  DEPENDS atlantis_csharp_animation_authoring atlantis_csharp_gameplay atlantis_csharp_ui_core atlantis_csharp_ui_authoring atlantis_csharp_vfx_authoring atlantis_editor_model
+  INPUTS "${atlantis_editor_model_DLL}" "${atlantis_csharp_animation_authoring_DLL}" "${atlantis_csharp_ui_core_DLL}" "${atlantis_csharp_ui_authoring_DLL}" "${atlantis_csharp_vfx_authoring_DLL}")
 # After every other `dotnet build` that touches the C# SDK's project.
 foreach(_other IN ITEMS atlantis_csharp_tests atlantis_csharp_gameplay_demo)
   if(TARGET ${_other})

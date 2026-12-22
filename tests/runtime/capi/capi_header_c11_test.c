@@ -74,6 +74,14 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (offsetof(AtlantisRenderOptions, render_path) != 4u) return 125;
   if (offsetof(AtlantisRenderOptions, diffuse_gi_mode) != 8u) return 126;
   if (offsetof(AtlantisRenderOptions, reserved) != 12u) return 127;
+  if (sizeof(AtlantisVfxCommand) != 128u) return 129;
+  if (offsetof(AtlantisVfxCommand, struct_size) != 0u) return 130;
+  if (offsetof(AtlantisVfxCommand, kind) != 4u) return 131;
+  if (offsetof(AtlantisVfxCommand, instance_handle) != 8u) return 132;
+  if (offsetof(AtlantisVfxCommand, param_id) != 80u) return 133;
+  if (sizeof(AtlantisVfxCommandResult) != 16u) return 134;
+  if (sizeof(AtlantisVfxStats) != 64u) return 135;
+  if (offsetof(AtlantisVfxStats, struct_size) != 0u) return 136;
   /* Reference v1.1-v1.8 function pointers for C11 linkage verification. */
   if (&atlantis_rt_get_entity_transforms == NULL) return 7;
   if (&atlantis_rt_set_entity_transforms == NULL) return 8;
@@ -135,5 +143,11 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (&atlantis_rt_lod_set_global_bias == NULL) return 121;
   if (&atlantis_rt_lod_get_stats == NULL) return 122;
   if (&atlantis_rt_create_ex == NULL) return 128;
+  if (&atlantis_rt_vfx_register_program_avfx == NULL) return 137;
+  if (&atlantis_rt_vfx_release_program == NULL) return 138;
+  if (&atlantis_rt_vfx_upload_texture_rgba8 == NULL) return 139;
+  if (&atlantis_rt_vfx_release_texture == NULL) return 140;
+  if (&atlantis_rt_vfx_submit_commands == NULL) return 141;
+  if (&atlantis_rt_vfx_get_stats == NULL) return 142;
   return 0;
 }

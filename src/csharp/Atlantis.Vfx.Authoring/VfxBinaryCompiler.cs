@@ -1,0 +1,309 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+namespace Atlantis.Vfx.Authoring;
+
+public enum VfxDiagnosticSeverity
+{
+    Info = 0,
+    Warning = 1,
+    Error = 2,
+}
+
+// Structured diagnostic matching Plan Section 6.3 (code, severity, documentId, emitterId, moduleId, field, tick, actual, limit, hint, fixOps).
+public sealed record VfxDiagnostic(
+    string Code,
+    VfxDiagnosticSeverity Severity,
+    string DocumentId,
+    string? EmitterId,
+    string? ModuleId,
+    string? Field,
+    int? Tick,
+    double? Actual,
+    double? Limit,
+    string Message,
+    string? Hint = null,
+    IReadOnlyList<VfxEditOp>? FixOps = null);
+
+public sealed record VfxCompileResult(
+    bool IsOk,
+    byte[]? AvfxBytes,
+    string? SemanticHash,
+    IReadOnlyList<VfxDiagnostic> Diagnostics);
+
+// Validates VfxEffectDocument and emits byte-exact little-endian .avfx v1 artifacts matching C++ asset_system::decodeVfxArtifact (Spec 0278 R1/R5).
+public static class VfxBinaryCompiler
+{
+    public const uint AvfxSchemaVersion = 1u;
+    public const uint MaxParameters = 64u;
+    public const uint MaxEmitters = 32u;
+    public const uint MaxEmitterCapacity = 65536u;
+    public const uint MaxTickHz = 240u;
+
+    public static bool IsValidIdentifier(string? s, int maxLen)
+    {
+        if (string.IsNullOrEmpty(s) || s.Length > maxLen) return false;
+        foreach (char c in s)
+        {
+            bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                      c is '.' or '_' or '-';
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    public static IReadOnlyList<VfxDiagnostic> Validate(VfxEffectDocument doc, uint? mobileParticleTickBudget = null)
+    {
+        var diags = new List<VfxDiagnostic>();
+        if (doc.IsReadOnly)
+        {
+            diags.Add(new("UnknownSchemaReadOnly", VfxDiagnosticSeverity.Error, doc.Id, null, null, "schema", null, null, null,
+                doc.ReadOnlyReason ?? "Document is read-only due to unsupported schema version.",
+                "Upgrade Atlantis or convert the document to atlantis.vfx/1."));
+        }
+        if (!IsValidIdentifier(doc.Id, 128))
+        {
+            diags.Add(new("InvalidDocumentId", VfxDiagnosticSeverity.Error, doc.Id, null, null, "id", null, null, null,
+                $"Invalid document ID '{doc.Id}'.", "Use 1..128 ASCII letters, digits, '.', '_', or '-'."));
+        }
+        if (doc.TickHz == 0u || doc.TickHz > MaxTickHz)
+        {
+            diags.Add(new("InvalidTickHz", VfxDiagnosticSeverity.Error, doc.Id, null, null, "tickHz", null, doc.TickHz, MaxTickHz,
+                $"tickHz must be in 1..{MaxTickHz}.", "Use 60 Hz for V1 baseline."));
+        }
+        if (doc.BoundsMin.Length != 3 || doc.BoundsMax.Length != 3 ||
+            doc.BoundsMin.Any(v => !float.IsFinite(v)) || doc.BoundsMax.Any(v => !float.IsFinite(v)) ||
+            doc.BoundsMin[0] > doc.BoundsMax[0] || doc.BoundsMin[1] > doc.BoundsMax[1] || doc.BoundsMin[2] > doc.BoundsMax[2])
+        {
+            diags.Add(new("InvalidBounds", VfxDiagnosticSeverity.Error, doc.Id, null, null, "bounds", null, null, null,
+                "Conservative bounds must contain 3 finite floats with min <= max."));
+        }
+        if (doc.Parameters.Count > MaxParameters)
+        {
+            diags.Add(new("TooManyParameters", VfxDiagnosticSeverity.Error, doc.Id, null, null, "parameters", null, doc.Parameters.Count, MaxParameters,
+                $"Parameter count {doc.Parameters.Count} exceeds maximum {MaxParameters}."));
+        }
+        var seenParams = new HashSet<string>(StringComparer.Ordinal);
+        foreach (VfxParameterModel p in doc.Parameters)
+        {
+            if (!IsValidIdentifier(p.Id, 64) || !seenParams.Add(p.Id))
+            {
+                diags.Add(new("InvalidParameter", VfxDiagnosticSeverity.Error, doc.Id, null, null, p.Id, null, null, null,
+                    $"Parameter ID '{p.Id}' is invalid or duplicated."));
+            }
+            if (!float.IsFinite(p.MinValue) || !float.IsFinite(p.MaxValue) || p.MinValue > p.MaxValue ||
+                p.DefaultValue.Length != 4 || p.DefaultValue.Any(v => !float.IsFinite(v)))
+            {
+                diags.Add(new("InvalidParameterRange", VfxDiagnosticSeverity.Error, doc.Id, null, null, p.Id, null, null, null,
+                    $"Parameter '{p.Id}' has non-finite defaults or min > max."));
+            }
+        }
+        if (doc.Emitters.Count == 0 || doc.Emitters.Count > MaxEmitters)
+        {
+            diags.Add(new("InvalidEmitterCount", VfxDiagnosticSeverity.Error, doc.Id, null, null, "emitters", null, doc.Emitters.Count, MaxEmitters,
+                $"Emitter count must be in 1..{MaxEmitters}."));
+        }
+
+        var seenEmitters = new HashSet<string>(StringComparer.Ordinal);
+        foreach (VfxEmitterModel e in doc.Emitters)
+        {
+            if (!IsValidIdentifier(e.Id, 64) || !seenEmitters.Add(e.Id))
+            {
+                diags.Add(new("DuplicateOrInvalidEmitterId", VfxDiagnosticSeverity.Error, doc.Id, e.Id, null, "id", null, null, null,
+                    $"Emitter ID '{e.Id}' is invalid or duplicated."));
+            }
+            if (e.Capacity == 0u || e.Capacity > MaxEmitterCapacity)
+            {
+                diags.Add(new("OutOfRange", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "spawn.burst", "capacity", null, e.Capacity, MaxEmitterCapacity,
+                    $"Emitter '{e.Id}' capacity must be in 1..{MaxEmitterCapacity}."));
+            }
+            if (e.BurstCount > MaxEmitterCapacity)
+            {
+                diags.Add(new("OutOfRange", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "spawn.burst", "count", null, e.BurstCount, MaxEmitterCapacity,
+                    $"Emitter '{e.Id}' burstCount exceeds {MaxEmitterCapacity}."));
+            }
+            if (e.LifeTicksMin == 0u || e.LifeTicksMax < e.LifeTicksMin)
+            {
+                diags.Add(new("InvalidLifetime", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "init.lifetime_size", "lifeTicks", null, e.LifeTicksMin, 1,
+                    $"Emitter '{e.Id}' requires lifeTicksMin >= 1 and lifeTicksMax >= lifeTicksMin."));
+            }
+            if (!float.IsFinite(e.RatePerSecond) || e.RatePerSecond < 0.0f)
+            {
+                diags.Add(new("OutOfRange", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "spawn.rate", "ratePerSecond", null, e.RatePerSecond, 0,
+                    $"Emitter '{e.Id}' ratePerSecond must be finite and >= 0."));
+            }
+            if (e.LoopCount != 1u && e.LoopPeriodTicks == 0u)
+            {
+                diags.Add(new("InvalidLoopPeriod", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "spawn.rate", "loopPeriodTicks", null, e.LoopPeriodTicks, 1,
+                    $"Emitter '{e.Id}' requires loopPeriodTicks >= 1 when looping."));
+            }
+            if (!float.IsFinite(e.SizeMin) || !float.IsFinite(e.SizeMax) || e.SizeMin <= 0.0f || e.SizeMax < e.SizeMin)
+            {
+                diags.Add(new("OutOfRange", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "init.lifetime_size", "sizeMin", null, e.SizeMin, 0.001,
+                    $"Emitter '{e.Id}' size must be strictly positive with sizeMax >= sizeMin."));
+            }
+            if (!float.IsFinite(e.SpeedMin) || !float.IsFinite(e.SpeedMax) || e.SpeedMin < 0.0f || e.SpeedMax < e.SpeedMin)
+            {
+                diags.Add(new("OutOfRange", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "init.shape_velocity", "speedMin", null, e.SpeedMin, 0,
+                    $"Emitter '{e.Id}' speed must be finite and >= 0 with speedMax >= speedMin."));
+            }
+            if (!float.IsFinite(e.Drag) || e.Drag < 0.0f || !float.IsFinite(e.HdrIntensity) || e.HdrIntensity < 0.0f ||
+                !float.IsFinite(e.ShapeRadius) || e.ShapeRadius < 0.0f ||
+                !float.IsFinite(e.ConeAngleRadians) || e.ConeAngleRadians < 0.0f || e.ConeAngleRadians > 3.1415927f ||
+                !float.IsFinite(e.StretchFactor) || e.StretchFactor < 0.0f ||
+                !float.IsFinite(e.StretchMinLength) || e.StretchMinLength < 0.0f ||
+                !float.IsFinite(e.FlipbookFps) || e.FlipbookFps < 0.0f || !float.IsFinite(e.Buoyancy))
+            {
+                diags.Add(new("InvalidValue", VfxDiagnosticSeverity.Error, doc.Id, e.Id, null, null, null, null, null,
+                    $"Emitter '{e.Id}' contains non-finite or negative scalar parameters."));
+            }
+            if (e.FlipbookCols == 0 || e.FlipbookCols > 32 || e.FlipbookRows == 0 || e.FlipbookRows > 32)
+            {
+                diags.Add(new("OutOfRange", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "output.sprite", "flipbookCols", null, e.FlipbookCols, 32,
+                    $"Emitter '{e.Id}' flipbook grid dimensions must be in 1..32."));
+            }
+            if (e.LocalOffset.Length != 3 || e.LocalOffset.Any(v => !float.IsFinite(v)) ||
+                e.Gravity.Length != 3 || e.Gravity.Any(v => !float.IsFinite(v)) ||
+                e.BaseColorRgba.Length != 4 || e.BaseColorRgba.Any(v => !float.IsFinite(v) || v < 0.0f) || e.BaseColorRgba[3] > 1.0f ||
+                e.SizeOverLifeLut.Length != VfxEmitterModel.CurveSampleCount || e.SizeOverLifeLut.Any(v => !float.IsFinite(v) || v < 0.0f) ||
+                e.ColorOverLifeLut.Length != VfxEmitterModel.CurveSampleCount * 4 || e.ColorOverLifeLut.Any(v => !float.IsFinite(v) || v < 0.0f))
+            {
+                diags.Add(new("InvalidArrayOrCurve", VfxDiagnosticSeverity.Error, doc.Id, e.Id, null, null, null, null, null,
+                    $"Emitter '{e.Id}' contains malformed vector, color, or LUT curve data."));
+            }
+            if (e.BurstCount > e.Capacity)
+            {
+                diags.Add(new("BurstExceedsCapacity", VfxDiagnosticSeverity.Warning, doc.Id, e.Id, "spawn.burst", "count", 0, e.BurstCount, e.Capacity,
+                    $"Emitter '{e.Id}' burstCount ({e.BurstCount}) exceeds capacity ({e.Capacity}); excess births will be rejected.",
+                    "Increase capacity or reduce burstCount."));
+            }
+            if (mobileParticleTickBudget.HasValue && e.BlendMode == VfxBlendKind.PremultipliedAlpha)
+            {
+                ulong estimatedTicks = (ulong)e.BurstCount * e.LifeTicksMax;
+                if (estimatedTicks > mobileParticleTickBudget.Value)
+                {
+                    uint suggestedCount = Math.Max(1u, e.BurstCount / 2u);
+                    uint suggestedLife = Math.Max(1u, e.LifeTicksMax * 2u / 3u);
+                    diags.Add(new("OverBudget", VfxDiagnosticSeverity.Warning, doc.Id, e.Id, "spawn.burst", "count", 0,
+                        estimatedTicks, mobileParticleTickBudget.Value,
+                        $"Blend emitter '{e.Id}' estimated particle-ticks ({estimatedTicks}) exceeds mobile budget ({mobileParticleTickBudget.Value}).",
+                        $"Reduce '{e.Id}' count to {suggestedCount} and lifeTicks to {suggestedLife}.",
+                        [
+                            new("set", e.Id, "count", suggestedCount),
+                            new("set", e.Id, "lifeTicks", suggestedLife),
+                        ]));
+                }
+            }
+        }
+        return diags;
+    }
+
+    public static VfxCompileResult Compile(VfxEffectDocument doc, uint? mobileParticleTickBudget = null)
+    {
+        IReadOnlyList<VfxDiagnostic> diags = Validate(doc, mobileParticleTickBudget);
+        if (diags.Any(d => d.Severity == VfxDiagnosticSeverity.Error))
+        {
+            return new VfxCompileResult(false, null, doc.ComputeSemanticHash(), diags);
+        }
+
+        using var ms = new MemoryStream(1024);
+        using var w = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true);
+
+        // Header (32 B) — matches C++ encodeVfxArtifact byte-for-byte.
+        w.Write((byte)'A');
+        w.Write((byte)'V');
+        w.Write((byte)'F');
+        w.Write((byte)'X');
+        w.Write(AvfxSchemaVersion);
+        w.Write(doc.TickHz);
+        w.Write(doc.Seed);
+        w.Write((uint)doc.Parameters.Count);
+        w.Write((uint)doc.Emitters.Count);
+        w.Write(0u);  // flags
+        w.Write(0u);  // reserved
+
+        WriteUtf8String(w, doc.Id);
+        foreach (float v in doc.BoundsMin) w.Write(v);
+        foreach (float v in doc.BoundsMax) w.Write(v);
+
+        foreach (VfxParameterModel p in doc.Parameters)
+        {
+            WriteUtf8String(w, p.Id);
+            w.Write((byte)p.Type);
+            w.Write((byte)0);
+            w.Write((byte)0);
+            w.Write((byte)0);
+            foreach (float v in p.DefaultValue) w.Write(v);
+            w.Write(p.MinValue);
+            w.Write(p.MaxValue);
+        }
+
+        foreach (VfxEmitterModel e in doc.Emitters)
+        {
+            WriteUtf8String(w, e.Id);
+            w.Write(VfxEffectDocument.ComputeStableHash(e.Id));
+            w.Write(e.Enabled ? (byte)1 : (byte)0);
+            w.Write((byte)e.Space);
+            w.Write((byte)e.EmitShape);
+            w.Write((byte)e.RenderMode);
+            w.Write((byte)e.BlendMode);
+            w.Write((byte)e.ProceduralShape);
+            w.Write(e.FlipbookCols);
+            w.Write(e.FlipbookRows);
+
+            w.Write(e.StartTick);
+            w.Write(e.BurstCount);
+            w.Write(e.RatePerSecond);
+            w.Write(e.EmitDurationTicks);
+            w.Write(e.LoopCount);
+            w.Write(e.LoopPeriodTicks);
+            w.Write(e.Capacity);
+
+            foreach (float v in e.LocalOffset) w.Write(v);
+            w.Write(e.ShapeRadius);
+            w.Write(e.ConeAngleRadians);
+            w.Write(e.SpeedMin);
+            w.Write(e.SpeedMax);
+            w.Write(e.TiltMinRadians);
+            w.Write(e.TiltMaxRadians);
+            w.Write(e.LifeTicksMin);
+            w.Write(e.LifeTicksMax);
+            w.Write(e.SizeMin);
+            w.Write(e.SizeMax);
+            w.Write(e.RotationMinRadians);
+            w.Write(e.RotationMaxRadians);
+            foreach (float v in e.BaseColorRgba) w.Write(v);
+
+            w.Write(e.HdrIntensity);
+            foreach (float v in e.Gravity) w.Write(v);
+            w.Write(e.Drag);
+            w.Write(e.AngularVelocityMin);
+            w.Write(e.AngularVelocityMax);
+            w.Write(e.StretchFactor);
+            w.Write(e.StretchMinLength);
+            w.Write(e.FlipbookFps);
+            w.Write(e.Buoyancy);
+            foreach (float v in e.SizeOverLifeLut) w.Write(v);
+            foreach (float v in e.ColorOverLifeLut) w.Write(v);
+
+            w.Write(e.TextureSlotIndex);
+            w.Write(e.IntensityParamWeight);
+            w.Write(e.TintParamWeight);
+            w.Write(0u);
+            w.Write(0u);
+        }
+
+        w.Flush();
+        return new VfxCompileResult(true, ms.ToArray(), doc.ComputeSemanticHash(), diags);
+    }
+
+    private static void WriteUtf8String(BinaryWriter w, string value)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(value);
+        w.Write((uint)bytes.Length);
+        w.Write(bytes);
+    }
+}

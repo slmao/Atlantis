@@ -38,7 +38,7 @@ add_custom_command(
           "-p:AtlantisCSharpBuildRoot=${_mcp_root}" -p:BuildProjectReferences=false ${_atlantis_mcp_restore}
           --nologo -nodeReuse:false -v:minimal
   COMMAND ${CMAKE_COMMAND} -E touch "${atlantis_mcp_DLL}"
-  DEPENDS ${_mcp_sources} atlantis_csharp_animation_authoring atlantis_csharp_gameplay atlantis_csharp_ui_core atlantis_csharp_ui_authoring
+  DEPENDS ${_mcp_sources} atlantis_csharp_animation_authoring atlantis_csharp_gameplay atlantis_csharp_ui_core atlantis_csharp_ui_authoring atlantis_csharp_vfx_authoring
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
   COMMENT "dotnet build Atlantis.Mcp ($<CONFIG>)"
   VERBATIM)
@@ -85,6 +85,10 @@ if(ATLANTIS_BUILD_TESTS)
   add_test(NAME "mcp: anim authoring tools"
     COMMAND "${ATLANTIS_DOTNET}" "${_mcp_test_dll}" --anim-mcp --host "${atlantis_mcp_DLL}")
   set_tests_properties("mcp: anim authoring tools" PROPERTIES LABELS mcp TIMEOUT 120)
+
+  add_test(NAME "mcp: vfx authoring tools"
+    COMMAND "${ATLANTIS_DOTNET}" "${_mcp_test_dll}" --vfx-mcp --host "${atlantis_mcp_DLL}")
+  set_tests_properties("mcp: vfx authoring tools" PROPERTIES LABELS mcp TIMEOUT 120)
 
   # Plan 0070 M4 / Plan 0071 S4: real Runtime + real stdio hosts on both scenes.
   # The test target owns the executable dependency; the MCP host's dependencies stay unchanged.

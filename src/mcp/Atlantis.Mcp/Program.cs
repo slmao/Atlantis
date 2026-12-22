@@ -14,6 +14,7 @@ using System.Threading.Tasks;
 using Atlantis.Animation.Authoring;
 using Atlantis.Gameplay.Remote;
 using Atlantis.Ui.Authoring;
+using Atlantis.Vfx.Authoring;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -33,6 +34,10 @@ internal static class Program
         string? animDirPath = null;
         bool animAllowWrites = false;
         bool animAllowSave = false;
+        string? vfxSessionPath = null;
+        string? vfxDirPath = null;
+        bool vfxAllowWrites = false;
+        bool vfxAllowSave = false;
         for (int i = 0; i < args.Length; ++i)
         {
             if (args[i] == "--session" && i + 1 < args.Length) path = args[++i];
@@ -44,11 +49,16 @@ internal static class Program
             else if (args[i] == "--anim-dir" && i + 1 < args.Length) animDirPath = args[++i];
             else if (args[i] == "--anim-allow-writes") animAllowWrites = true;
             else if (args[i] == "--anim-allow-save") animAllowSave = true;
+            else if (args[i] == "--vfx-session" && i + 1 < args.Length) vfxSessionPath = args[++i];
+            else if (args[i] == "--vfx-dir" && i + 1 < args.Length) vfxDirPath = args[++i];
+            else if (args[i] == "--vfx-allow-writes") vfxAllowWrites = true;
+            else if (args[i] == "--vfx-allow-save") vfxAllowSave = true;
         }
 
         bool hasUiMode = !string.IsNullOrWhiteSpace(uiSessionPath) || !string.IsNullOrWhiteSpace(uiDirPath);
         bool hasAnimMode = !string.IsNullOrWhiteSpace(animSessionPath) || !string.IsNullOrWhiteSpace(animDirPath);
-        bool hasRuntimeMode = !string.IsNullOrWhiteSpace(path) || (!hasUiMode && !hasAnimMode);
+        bool hasVfxMode = !string.IsNullOrWhiteSpace(vfxSessionPath) || !string.IsNullOrWhiteSpace(vfxDirPath);
+        bool hasRuntimeMode = !string.IsNullOrWhiteSpace(path) || (!hasUiMode && !hasAnimMode && !hasVfxMode);
 
         IUiMcpBackend? uiBackend = null;
         UiToolRegistry? uiRegistry = null;
@@ -93,6 +103,30 @@ internal static class Program
             }
         }
         using IAnimMcpBackend? ownedAnimBackend = animBackend;
+
+        IVfxMcpBackend? vfxBackend = null;
+        VfxToolRegistry? vfxRegistry = null;
+        if (hasVfxMode)
+        {
+            try
+            {
+                var vfxPolicy = new VfxSessionPolicy
+                {
+                    AllowAiDraftWrites = vfxAllowWrites,
+                    AllowAiDiskSave = vfxAllowSave,
+                };
+                vfxBackend = !string.IsNullOrWhiteSpace(vfxSessionPath)
+                    ? new LoopbackVfxMcpBackend(VfxAuthoringServer.LoadDiscoveryFile(vfxSessionPath))
+                    : new LocalDirectoryVfxMcpBackend(vfxDirPath!, vfxPolicy);
+                vfxRegistry = new VfxToolRegistry(vfxBackend);
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine("atlantis-mcp: VFX session failed: " + e.Message);
+                return 3;
+            }
+        }
+        using IVfxMcpBackend? ownedVfxBackend = vfxBackend;
 
         RemoteSession? connection = null;
         ToolRegistry? registry = null;
@@ -164,6 +198,9 @@ internal static class Program
 
         if (animRegistry is not null)
             animRegistry.Wire(options);
+
+        if (vfxRegistry is not null)
+            vfxRegistry.Wire(options);
 
         await using McpServer server = McpServer.Create(new StdioServerTransport("atlantis-mcp", logs), options, logs);
         await server.RunAsync();

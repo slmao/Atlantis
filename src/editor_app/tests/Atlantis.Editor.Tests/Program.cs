@@ -259,6 +259,8 @@ public static partial class Program
             UiEditorChecks(repo);
             // Spec 0276 A2: headless Animation Editor clip preview workspace, 1-drag=1-undo, stale discard, and last-good protection.
             AnimationEditorChecks();
+            // Spec 0278 F0/F1+: headless VFX Co-Editing workspace, Table 8.1 A/B sim, scope guard, selective undo & loopback server.
+            VfxEditorChecks();
         }
         catch (Exception e)
         {

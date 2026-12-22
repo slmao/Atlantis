@@ -60,7 +60,7 @@ foreach(_rule IN ITEMS "*.g.cs text eol=lf" "tests/csharp/conformance/*.jsonl te
   endif()
 endforeach()
 
-# Spec 0237 / ADR 0278 D1 & Spec 0271 / ADR 0308 D1: runtime/game projects must never reference Authoring/Cli assemblies.
+# Spec 0237 / ADR 0278 D1, Spec 0271 / ADR 0308 D1 & Spec 0278 / ADR 0315 D5: runtime/game projects must never reference Authoring/Cli assemblies.
 file(GLOB_RECURSE _runtime_projects
   "${ATLANTIS_SOURCE_DIR}/src/csharp/Atlantis.Engine/*.csproj"
   "${ATLANTIS_SOURCE_DIR}/src/csharp/Atlantis.Android/*.csproj"
@@ -68,8 +68,8 @@ file(GLOB_RECURSE _runtime_projects
   "${ATLANTIS_SOURCE_DIR}/templates/blank_csharp/*.csproj")
 foreach(_file IN LISTS _runtime_projects)
   file(READ "${_file}" _text)
-  if(_text MATCHES "Atlantis\\.(Ui|Animation)\\.(Authoring|Cli)")
-    string(APPEND _failures "  ${_file}: forbidden authoring reference in runtime/game project (ADR 0278 / ADR 0308)\n")
+  if(_text MATCHES "Atlantis\\.(Ui|Animation|Vfx)\\.(Authoring|Cli)")
+    string(APPEND _failures "  ${_file}: forbidden authoring reference in runtime/game project (ADR 0278 / ADR 0308 / ADR 0315)\n")
   endif()
 endforeach()
 

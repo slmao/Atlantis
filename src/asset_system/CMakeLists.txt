@@ -43,6 +43,7 @@ add_library(atlantis_asset_system STATIC
   src/animation_artifact.cpp
   src/animation_eval.cpp
   src/skeleton_library.cpp
+  src/vfx_artifact.cpp
 )
 add_library(Atlantis::AssetSystem ALIAS atlantis_asset_system)
 

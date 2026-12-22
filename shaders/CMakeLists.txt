@@ -514,7 +514,7 @@ atlantis_declare_base_shader(
   GROUPS core runtime android
 )
 
-# Spec 0278 / ADR 0315 D1: depth-absorbing, refracting, shoreline-foam water surface pass.
+# Spec 0281 / ADR 0318 D1: depth-absorbing, refracting, shoreline-foam water surface pass.
 atlantis_declare_base_shader(
   ID water_surface NAME water_surface SUBDIR water_surface
   SOURCE "${_atlantis_shader_src_root}/water_surface/water_surface.slang"
@@ -524,6 +524,16 @@ atlantis_declare_base_shader(
   SOURCE_DEPENDENCY
     "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
     "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
+  GROUPS core runtime android
+)
+
+# Spec 0284 / ADR 0321 D3: hardware-instanced 3D VFX sprite particles (Billboard & StretchedBillboard).
+atlantis_declare_base_shader(
+  ID vfx_particle NAME vfx_particle SUBDIR vfx_particle
+  SOURCE "${_atlantis_shader_src_root}/vfx_particle/vfx_particle.slang"
+  UNIFORM_STAGES vertex SAMPLER_COUNT 1
+  VERTEX_PUSH_BYTES 16 FRAGMENT_PUSH_BYTES 16
+  SOURCE_DEPENDENCY "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
   GROUPS core runtime android
 )
 

@@ -196,6 +196,9 @@ internal static class Program
                 case "save-scene-headless":
                     TestSaveAndSceneHeadless();
                     break;
+                case "vfx-headless":
+                    TestVfxHeadless();
+                    break;
                 case "live-save-scene":
                     TestLiveSaveAndSceneSwitch(opts);
                     break;
@@ -8620,5 +8623,39 @@ internal static class Program
         ExpectConfigFailure(RenderPath.Forward, DiffuseGiMode.ProbeHybrid, "requires RenderPath.Deferred");
 
         Console.WriteLine("PASS engine render-options");
+    }
+
+    // Spec 0287 R4: Headless IVfxView contract, EmptyVfxView default, HeadlessVfxView recording & validation.
+    private static void TestVfxHeadless()
+    {
+        // EmptyVfxView safe no-ops
+        IVfxView empty = EmptyVfxView.Instance;
+        Assert(!empty.RegisterProgramAvfx(ReadOnlySpan<byte>.Empty).IsValid, "EmptyVfxView returns invalid handle");
+        Assert(empty.GetStats() == VfxStats.Empty, "EmptyVfxView stats are empty");
+
+        // HeadlessVfxView validates .avfx magic header and records batched commands deterministically.
+        var vfx = new HeadlessVfxView();
+        bool threwOnBadMagic = false;
+        try { vfx.RegisterProgramAvfx(new byte[] { 1, 2, 3, 4 }); }
+        catch (ArgumentException) { threwOnBadMagic = true; }
+        Assert(threwOnBadMagic, "HeadlessVfxView rejects invalid .avfx bytes");
+
+        byte[] fakeAvfx = new byte[48];
+        fakeAvfx[0] = (byte)'A'; fakeAvfx[1] = (byte)'V'; fakeAvfx[2] = (byte)'F'; fakeAvfx[3] = (byte)'X';
+        VfxProgramHandle prog = vfx.RegisterProgramAvfx(fakeAvfx);
+        Assert(prog.IsValid, "HeadlessVfxView accepts valid .avfx magic");
+
+        VfxTextureHandle tex = vfx.UploadTextureRgba8(2, 2, new byte[16]);
+        Assert(tex.IsValid, "HeadlessVfxView uploads 2x2 RGBA8 texture");
+
+        VfxInstanceHandle inst = vfx.PlayOneShot(prog, new Vector3(1, 2, 3), Vector3.UnitY, 1.5f, seed: 42u);
+        Assert(inst.IsValid && vfx.Plays.Count == 1 && vfx.Plays[0].Seed == 42u, "PlayOneShot recorded");
+        vfx.StepTicks(10u);
+        Assert(vfx.TicksStepped == 10UL, "StepTicks recorded");
+        vfx.Stop(inst, VfxStopMode.Drain);
+        Assert(vfx.Stops.Count == 1 && vfx.Stops[0].Mode == VfxStopMode.Drain, "Stop Drain recorded");
+        Assert(vfx.GetStats().ActiveInstances == 0u, "Stopped instance removed from active count");
+        Assert(vfx.ReleaseTexture(tex) && !vfx.ReleaseTexture(tex), "Texture release is single-use");
+        Assert(vfx.ReleaseProgram(prog) && !vfx.ReleaseProgram(prog), "Program release is single-use");
     }
 }

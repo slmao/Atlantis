@@ -1,0 +1,686 @@
+#include <atlantis/runtime/vfx_evaluator.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <limits>
+
+namespace atlantis::runtime {
+namespace {
+
+constexpr float kTwoPi = 6.28318530718f;
+constexpr std::uint64_t kFixedRateScale = 1000000ULL;
+constexpr std::uint64_t kNsPerSecond = 1000000000ULL;
+
+[[nodiscard]] float clamp01(float v) noexcept {
+  return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+}
+
+[[nodiscard]] float lerpFloat(float a, float b, float t) noexcept {
+  return a + (b - a) * t;
+}
+
+[[nodiscard]] std::array<float, 3> normalizeOrUp(const std::array<float, 3>& v) noexcept {
+  const float lenSq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+  if (!std::isfinite(lenSq) || lenSq <= 1e-8f) return {0.0f, 1.0f, 0.0f};
+  const float inv = 1.0f / std::sqrt(lenSq);
+  return {v[0] * inv, v[1] * inv, v[2] * inv};
+}
+
+// Builds a deterministic orthonormal basis (tangent, up, bitangent) aligned to `up`.
+void buildBasis(const std::array<float, 3>& upIn, std::array<float, 3>& rightOut, std::array<float, 3>& upOut,
+                std::array<float, 3>& forwardOut) noexcept {
+  upOut = normalizeOrUp(upIn);
+  const std::array<float, 3> ref = (std::fabs(upOut[1]) < 0.99f) ? std::array<float, 3>{0.0f, 1.0f, 0.0f}
+                                                                  : std::array<float, 3>{1.0f, 0.0f, 0.0f};
+  // right = normalize(cross(up, ref)) -> for default up=(0,1,0), ref=(1,0,0) gives right=(0,0,-1);
+  // pick canonical identity basis when up == (0,1,0) for clean world alignment.
+  if (upOut[1] > 0.9999f) {
+    rightOut = {1.0f, 0.0f, 0.0f};
+    upOut = {0.0f, 1.0f, 0.0f};
+    forwardOut = {0.0f, 0.0f, 1.0f};
+    return;
+  }
+  rightOut = {
+      ref[1] * upOut[2] - ref[2] * upOut[1],
+      ref[2] * upOut[0] - ref[0] * upOut[2],
+      ref[0] * upOut[1] - ref[1] * upOut[0],
+  };
+  const float rLen = std::sqrt(rightOut[0] * rightOut[0] + rightOut[1] * rightOut[1] + rightOut[2] * rightOut[2]);
+  if (rLen > 1e-6f) {
+    rightOut[0] /= rLen;
+    rightOut[1] /= rLen;
+    rightOut[2] /= rLen;
+  } else {
+    rightOut = {1.0f, 0.0f, 0.0f};
+  }
+  forwardOut = {
+      upOut[1] * rightOut[2] - upOut[2] * rightOut[1],
+      upOut[2] * rightOut[0] - upOut[0] * rightOut[2],
+      upOut[0] * rightOut[1] - upOut[1] * rightOut[0],
+  };
+}
+
+[[nodiscard]] std::array<float, 3> transformVector(const std::array<float, 3>& local,
+                                                   const std::array<float, 3>& right,
+                                                   const std::array<float, 3>& up,
+                                                   const std::array<float, 3>& forward, float scale) noexcept {
+  return {
+      (right[0] * local[0] + up[0] * local[1] + forward[0] * local[2]) * scale,
+      (right[1] * local[0] + up[1] * local[1] + forward[1] * local[2]) * scale,
+      (right[2] * local[0] + up[2] * local[1] + forward[2] * local[2]) * scale,
+  };
+}
+
+[[nodiscard]] float sampleScalarLut(const std::array<float, asset_system::kVfxCurveSampleCount>& lut,
+                                    float u) noexcept {
+  const float clamped = clamp01(u);
+  const float scaled = clamped * static_cast<float>(asset_system::kVfxCurveSampleCount - 1U);
+  const std::size_t idx0 = static_cast<std::size_t>(scaled);
+  const std::size_t idx1 = std::min(idx0 + 1U, asset_system::kVfxCurveSampleCount - 1U);
+  const float frac = scaled - static_cast<float>(idx0);
+  return lerpFloat(lut[idx0], lut[idx1], frac);
+}
+
+[[nodiscard]] std::array<float, 4> sampleColorLut(const std::array<float, asset_system::kVfxCurveSampleCount * 4U>& lut,
+                                                  float u) noexcept {
+  const float clamped = clamp01(u);
+  const float scaled = clamped * static_cast<float>(asset_system::kVfxCurveSampleCount - 1U);
+  const std::size_t idx0 = static_cast<std::size_t>(scaled);
+  const std::size_t idx1 = std::min(idx0 + 1U, asset_system::kVfxCurveSampleCount - 1U);
+  const float frac = scaled - static_cast<float>(idx0);
+  return {
+      lerpFloat(lut[idx0 * 4U + 0U], lut[idx1 * 4U + 0U], frac),
+      lerpFloat(lut[idx0 * 4U + 1U], lut[idx1 * 4U + 1U], frac),
+      lerpFloat(lut[idx0 * 4U + 2U], lut[idx1 * 4U + 2U], frac),
+      lerpFloat(lut[idx0 * 4U + 3U], lut[idx1 * 4U + 3U], frac),
+  };
+}
+
+}  // namespace
+
+std::uint32_t vfxHash32(std::uint32_t x) noexcept {
+  x ^= x >> 16U;
+  x *= 0x7FEB352DU;
+  x ^= x >> 15U;
+  x *= 0x846CA68BU;
+  x ^= x >> 16U;
+  return x;
+}
+
+float vfxRandom01(std::uint32_t instanceSeed, std::uint32_t emitterHash, std::uint32_t birthSeq,
+                  std::uint32_t moduleTag, std::uint32_t channel) noexcept {
+  const std::uint32_t s = instanceSeed ^ (emitterHash * 219833771U) ^ (birthSeq * 197782961U) ^
+                          (moduleTag * 2654435761U) ^ (channel * 374761393U);
+  return static_cast<float>(vfxHash32(s) & 0x00FFFFFFU) / 16777216.0f;
+}
+
+VfxEvaluator::VfxEvaluator(std::uint32_t maxWorldParticles)
+    : maxWorldParticles_(std::max<std::uint32_t>(1U, maxWorldParticles)) {}
+
+void VfxEvaluator::setMaxWorldParticles(std::uint32_t limit) noexcept {
+  maxWorldParticles_ = std::max<std::uint32_t>(1U, limit);
+}
+
+void VfxEvaluator::setSceneGeneration(std::uint64_t sceneGeneration) noexcept {
+  sceneGeneration_ = sceneGeneration == 0U ? 1U : sceneGeneration;
+  clearAll();
+}
+
+void VfxEvaluator::clearAll() noexcept {
+  for (auto& slot : slots_) {
+    if (slot.occupied) {
+      slot.occupied = false;
+      slot.program = nullptr;
+      slot.emitters.clear();
+      slot.slotGeneration = slot.slotGeneration == 0xFFFFU ? 1U : static_cast<std::uint16_t>(slot.slotGeneration + 1U);
+    }
+  }
+  activeInstanceCount_ = 0U;
+  rationalAccumulator_ = 0U;
+  snapshot_.activeInstances = 0U;
+  snapshot_.activeEmitters = 0U;
+  snapshot_.liveParticles = 0U;
+  snapshot_.particles.clear();
+}
+
+std::uint64_t VfxEvaluator::encodeHandle(std::uint64_t sceneGen, std::uint16_t slotIndex,
+                                         std::uint16_t slotGen) noexcept {
+  const std::uint64_t sg = (sceneGen & 0xFFFFFFFFULL) == 0ULL ? 1ULL : (sceneGen & 0xFFFFFFFFULL);
+  return (sg << 32U) | (static_cast<std::uint64_t>(slotGen) << 16U) | static_cast<std::uint64_t>(slotIndex);
+}
+
+VfxEvaluator::InstanceSlot* VfxEvaluator::resolveHandle(std::uint64_t handle) noexcept {
+  if (handle == 0U) return nullptr;
+  const std::uint64_t sg = handle >> 32U;
+  const std::uint64_t currentSg = (sceneGeneration_ & 0xFFFFFFFFULL) == 0ULL ? 1ULL : (sceneGeneration_ & 0xFFFFFFFFULL);
+  if (sg != currentSg) return nullptr;
+  const std::uint16_t slotIndex = static_cast<std::uint16_t>(handle & 0xFFFFU);
+  const std::uint16_t slotGen = static_cast<std::uint16_t>((handle >> 16U) & 0xFFFFU);
+  if (slotIndex >= kMaxInstances) return nullptr;
+  auto& slot = slots_[slotIndex];
+  if (!slot.occupied || slot.slotGeneration != slotGen) return nullptr;
+  return &slot;
+}
+
+const VfxEvaluator::InstanceSlot* VfxEvaluator::resolveHandle(std::uint64_t handle) const noexcept {
+  if (handle == 0U) return nullptr;
+  const std::uint64_t sg = handle >> 32U;
+  const std::uint64_t currentSg = (sceneGeneration_ & 0xFFFFFFFFULL) == 0ULL ? 1ULL : (sceneGeneration_ & 0xFFFFFFFFULL);
+  if (sg != currentSg) return nullptr;
+  const std::uint16_t slotIndex = static_cast<std::uint16_t>(handle & 0xFFFFU);
+  const std::uint16_t slotGen = static_cast<std::uint16_t>((handle >> 16U) & 0xFFFFU);
+  if (slotIndex >= kMaxInstances) return nullptr;
+  const auto& slot = slots_[slotIndex];
+  if (!slot.occupied || slot.slotGeneration != slotGen) return nullptr;
+  return &slot;
+}
+
+std::optional<std::uint64_t> VfxEvaluator::spawnInstance(const asset_system::VfxProgram* program,
+                                                         std::uint32_t programKey, const VfxTransform& transform,
+                                                         bool looping, std::uint32_t seedOverride,
+                                                         bool useSeedOverride) {
+  if (program == nullptr || program->emitters.empty()) return std::nullopt;
+  for (float v : transform.position) {
+    if (!std::isfinite(v)) return std::nullopt;
+  }
+  for (float v : transform.normal) {
+    if (!std::isfinite(v)) return std::nullopt;
+  }
+  if (!std::isfinite(transform.scale) || transform.scale <= 0.0f) return std::nullopt;
+
+  for (std::uint16_t i = 0U; i < kMaxInstances; ++i) {
+    auto& slot = slots_[i];
+    if (slot.occupied) continue;
+    slot.occupied = true;
+    slot.orderId = nextOrderId_++;
+    slot.programKey = programKey;
+    slot.program = program;
+    slot.seed = useSeedOverride ? seedOverride : program->defaultSeed;
+    slot.transform = transform;
+    slot.transform.normal = normalizeOrUp(transform.normal);
+    slot.state = VfxInstanceState::Playing;
+    slot.forceLooping = looping;
+    slot.hasEvaluatedTick0 = false;
+    slot.instanceTick = 0U;
+    slot.intensityOverride = 1.0f;
+    slot.tintOverride = {1.0f, 1.0f, 1.0f};
+    for (const auto& param : program->parameters) {
+      if (param.id == "intensity" && param.type == asset_system::VfxParameterType::Float) {
+        slot.intensityOverride = param.defaultValue[0];
+      } else if (param.id == "tint" && param.type == asset_system::VfxParameterType::LinearRgb) {
+        slot.tintOverride = {param.defaultValue[0], param.defaultValue[1], param.defaultValue[2]};
+      }
+    }
+    slot.emitters.clear();
+    slot.emitters.resize(program->emitters.size());
+    for (std::size_t e = 0U; e < program->emitters.size(); ++e) {
+      slot.emitters[e].particles.reserve(std::min<std::uint32_t>(program->emitters[e].capacity, 128U));
+    }
+    ++activeInstanceCount_;
+    return encodeHandle(sceneGeneration_, i, slot.slotGeneration);
+  }
+  return std::nullopt;
+}
+
+bool VfxEvaluator::isHandleAlive(std::uint64_t handle) const noexcept {
+  return resolveHandle(handle) != nullptr;
+}
+
+bool VfxEvaluator::stop(std::uint64_t handle, VfxStopMode mode) {
+  auto* slot = resolveHandle(handle);
+  if (slot == nullptr) return false;
+  if (mode == VfxStopMode::Drain) {
+    slot->state = VfxInstanceState::Draining;
+    return true;
+  }
+  slot->occupied = false;
+  slot->program = nullptr;
+  slot->emitters.clear();
+  slot->slotGeneration = slot->slotGeneration == 0xFFFFU ? 1U : static_cast<std::uint16_t>(slot->slotGeneration + 1U);
+  if (activeInstanceCount_ > 0U) --activeInstanceCount_;
+  rebuildSnapshot();
+  return true;
+}
+
+bool VfxEvaluator::setPaused(std::uint64_t handle, bool paused) noexcept {
+  auto* slot = resolveHandle(handle);
+  if (slot == nullptr) return false;
+  if (slot->state == VfxInstanceState::Draining) return true;
+  slot->state = paused ? VfxInstanceState::Paused : VfxInstanceState::Playing;
+  return true;
+}
+
+bool VfxEvaluator::setTransform(std::uint64_t handle, const VfxTransform& transform) noexcept {
+  auto* slot = resolveHandle(handle);
+  if (slot == nullptr) return false;
+  for (float v : transform.position) {
+    if (!std::isfinite(v)) return false;
+  }
+  for (float v : transform.normal) {
+    if (!std::isfinite(v)) return false;
+  }
+  if (!std::isfinite(transform.scale) || transform.scale <= 0.0f) return false;
+  slot->transform = transform;
+  slot->transform.normal = normalizeOrUp(transform.normal);
+  return true;
+}
+
+bool VfxEvaluator::setFloatParam(std::uint64_t handle, std::string_view paramId, float value) noexcept {
+  auto* slot = resolveHandle(handle);
+  if (slot == nullptr || slot->program == nullptr || !std::isfinite(value)) return false;
+  for (const auto& param : slot->program->parameters) {
+    if (param.id == paramId && param.type == asset_system::VfxParameterType::Float) {
+      const float clamped = std::clamp(value, param.minValue, param.maxValue);
+      if (paramId == "intensity") slot->intensityOverride = clamped;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool VfxEvaluator::setColorParam(std::uint64_t handle, std::string_view paramId,
+                                 const std::array<float, 3>& linearRgb) noexcept {
+  auto* slot = resolveHandle(handle);
+  if (slot == nullptr || slot->program == nullptr) return false;
+  for (float v : linearRgb) {
+    if (!std::isfinite(v) || v < 0.0f) return false;
+  }
+  for (const auto& param : slot->program->parameters) {
+    if (param.id == paramId && param.type == asset_system::VfxParameterType::LinearRgb) {
+      if (paramId == "tint") {
+        slot->tintOverride = {
+            std::clamp(linearRgb[0], param.minValue, param.maxValue),
+            std::clamp(linearRgb[1], param.minValue, param.maxValue),
+            std::clamp(linearRgb[2], param.minValue, param.maxValue),
+        };
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+void VfxEvaluator::invalidateProgram(std::uint32_t programKey) noexcept {
+  for (auto& slot : slots_) {
+    if (slot.occupied && slot.programKey == programKey) {
+      slot.occupied = false;
+      slot.program = nullptr;
+      slot.emitters.clear();
+      slot.slotGeneration = slot.slotGeneration == 0xFFFFU ? 1U : static_cast<std::uint16_t>(slot.slotGeneration + 1U);
+      if (activeInstanceCount_ > 0U) --activeInstanceCount_;
+    }
+  }
+}
+
+void VfxEvaluator::stepInstanceTick(InstanceSlot& inst, std::uint32_t& worldLiveCount) {
+  if (inst.state == VfxInstanceState::Paused || inst.program == nullptr) return;
+
+  const auto& prog = *inst.program;
+  const std::uint32_t t = inst.hasEvaluatedTick0 ? (inst.instanceTick + 1U) : 0U;
+  inst.instanceTick = t;
+  inst.hasEvaluatedTick0 = true;
+
+  const float dt = 1.0f / static_cast<float>(prog.tickHz);
+  std::array<float, 3> right{}, up{}, forward{};
+  buildBasis(inst.transform.normal, right, up, forward);
+
+  std::uint32_t instanceLive = 0U;
+  bool allEmittersFinished = true;
+
+  for (std::size_t eIdx = 0U; eIdx < prog.emitters.size(); ++eIdx) {
+    const auto& em = prog.emitters[eIdx];
+    auto& rt = inst.emitters[eIdx];
+    const std::uint32_t eHash = em.stableHash != 0U ? em.stableHash : asset_system::computeVfxStableHash(em.id);
+
+    // 1. Cull particles dead on or before tick t: alive on [birthTick, birthTick + lifeTicks).
+    std::size_t write = 0U;
+    for (std::size_t i = 0U; i < rt.particles.size(); ++i) {
+      const auto& pt = rt.particles[i];
+      if (pt.birthTick + pt.lifeTicks <= t) {
+        continue;
+      }
+      if (write != i) rt.particles[write] = pt;
+      ++write;
+    }
+    rt.particles.resize(write);
+
+    // 2. Advance surviving old particles by 1 fixed tick.
+    const float dragFactor = em.drag > 0.0f ? std::exp(-em.drag * dt) : 1.0f;
+    for (auto& pt : rt.particles) {
+      pt.velocity[0] += em.gravity[0] * dt;
+      pt.velocity[1] += (em.gravity[1] + em.buoyancy) * dt;
+      pt.velocity[2] += em.gravity[2] * dt;
+      pt.velocity[0] *= dragFactor;
+      pt.velocity[1] *= dragFactor;
+      pt.velocity[2] *= dragFactor;
+      pt.position[0] += pt.velocity[0] * dt;
+      pt.position[1] += pt.velocity[1] * dt;
+      pt.position[2] += pt.velocity[2] * dt;
+      pt.rotation += pt.angularVelocity * dt;
+    }
+
+    // 3. Spawn new particles for tick t at age 0 (only while Playing and enabled).
+    if (!em.enabled || inst.state == VfxInstanceState::Draining) {
+      rt.emissionFinished = true;
+    } else if (t >= em.startTick) {
+      const std::uint32_t elapsed = t - em.startTick;
+      const std::uint32_t effectiveLoops = inst.forceLooping ? 0U : em.loopCount;
+      const std::uint32_t period = std::max<std::uint32_t>(1U, em.loopPeriodTicks);
+      const std::uint32_t loopIdx = effectiveLoops == 1U ? 0U : (elapsed / period);
+      const std::uint32_t cycleTick = effectiveLoops == 1U ? elapsed : (elapsed % period);
+      const bool inLoopBudget = (effectiveLoops == 0U) || (loopIdx < effectiveLoops);
+
+      std::uint32_t toSpawn = 0U;
+      if (inLoopBudget) {
+        if (em.burstCount > 0U && cycleTick == 0U) {
+          toSpawn += em.burstCount;
+        }
+        if (em.ratePerSecond > 0.0f && (em.emitDurationTicks == 0U || cycleTick < em.emitDurationTicks)) {
+          const double perTick = static_cast<double>(em.ratePerSecond) / static_cast<double>(prog.tickHz);
+          rt.rateAccumulatorFixed += static_cast<std::uint64_t>(std::llround(perTick * static_cast<double>(kFixedRateScale)));
+          const std::uint32_t rateSpawn = static_cast<std::uint32_t>(rt.rateAccumulatorFixed / kFixedRateScale);
+          rt.rateAccumulatorFixed %= kFixedRateScale;
+          toSpawn += rateSpawn;
+        }
+      }
+
+      if (effectiveLoops == 1U) {
+        const std::uint32_t maxEmitTick = em.ratePerSecond > 0.0f ? em.emitDurationTicks : 0U;
+        rt.emissionFinished = (elapsed > maxEmitTick);
+      } else if (effectiveLoops > 1U) {
+        rt.emissionFinished = (loopIdx >= effectiveLoops);
+      } else {
+        rt.emissionFinished = false;
+      }
+
+      for (std::uint32_t s = 0U; s < toSpawn; ++s) {
+        const std::uint32_t birthSeq = rt.nextBirthSeq++;
+        if (rt.particles.size() >= em.capacity || worldLiveCount >= maxWorldParticles_) {
+          ++spawnRejected_;
+          continue;
+        }
+
+        // Deterministic per-particle RNG draws keyed by (seed, emitterHash, birthSeq, moduleTag, channel).
+        const float rAz = vfxRandom01(inst.seed, eHash, birthSeq, 1U, 0U);
+        const float rTilt = vfxRandom01(inst.seed, eHash, birthSeq, 1U, 1U);
+        const float rRad = vfxRandom01(inst.seed, eHash, birthSeq, 1U, 2U);
+        const float rSpd = vfxRandom01(inst.seed, eHash, birthSeq, 2U, 0U);
+        const float rLife = vfxRandom01(inst.seed, eHash, birthSeq, 3U, 0U);
+        const float rSize = vfxRandom01(inst.seed, eHash, birthSeq, 4U, 0U);
+        const float rRot = vfxRandom01(inst.seed, eHash, birthSeq, 5U, 0U);
+        const float rAng = vfxRandom01(inst.seed, eHash, birthSeq, 5U, 1U);
+
+        const float azimuth = rAz * kTwoPi;
+        const float tilt = lerpFloat(em.tiltMinRadians, em.tiltMaxRadians, rTilt);
+        const float cosTilt = std::cos(tilt);
+        const float sinTilt = std::sin(tilt);
+        const std::array<float, 3> localDir{std::cos(azimuth) * cosTilt, sinTilt, std::sin(azimuth) * cosTilt};
+
+        std::array<float, 3> localPos = em.localOffset;
+        if (em.emitShape == asset_system::VfxEmitShape::Sphere && em.shapeRadius > 0.0f) {
+          const float rad = em.shapeRadius * std::cbrt(rRad);
+          localPos[0] += localDir[0] * rad;
+          localPos[1] += localDir[1] * rad;
+          localPos[2] += localDir[2] * rad;
+        } else if (em.emitShape == asset_system::VfxEmitShape::Cone && em.shapeRadius > 0.0f) {
+          const float rad = em.shapeRadius * std::sqrt(rRad);
+          localPos[0] += std::cos(azimuth) * rad;
+          localPos[2] += std::sin(azimuth) * rad;
+        }
+
+        const float speed = lerpFloat(em.speedMin, em.speedMax, rSpd);
+        const std::array<float, 3> localVel{localDir[0] * speed, localDir[1] * speed, localDir[2] * speed};
+
+        LiveParticle pt{};
+        if (em.space == asset_system::VfxSimulationSpace::World) {
+          const auto wp = transformVector(localPos, right, up, forward, inst.transform.scale);
+          pt.position = {
+              inst.transform.position[0] + wp[0],
+              inst.transform.position[1] + wp[1],
+              inst.transform.position[2] + wp[2],
+          };
+          pt.velocity = transformVector(localVel, right, up, forward, inst.transform.scale);
+        } else {
+          pt.position = localPos;
+          pt.velocity = localVel;
+        }
+        pt.birthTick = t;
+        const std::uint32_t lifeSpan = em.lifeTicksMax - em.lifeTicksMin;
+        pt.lifeTicks = em.lifeTicksMin + (lifeSpan == 0U ? 0U : static_cast<std::uint32_t>(rLife * static_cast<float>(lifeSpan + 1U)) % (lifeSpan + 1U));
+        pt.lifeTicks = std::max<std::uint32_t>(1U, pt.lifeTicks);
+        pt.birthSeq = birthSeq;
+        pt.baseSize = lerpFloat(em.sizeMin, em.sizeMax, rSize) * inst.transform.scale;
+        pt.rotation = lerpFloat(em.rotationMinRadians, em.rotationMaxRadians, rRot);
+        pt.angularVelocity = lerpFloat(em.angularVelocityMin, em.angularVelocityMax, rAng);
+        pt.baseColor = em.baseColorRgba;
+
+        rt.particles.push_back(pt);
+        ++worldLiveCount;
+      }
+    } else {
+      rt.emissionFinished = false;
+    }
+
+    if (!rt.emissionFinished) allEmittersFinished = false;
+    instanceLive += static_cast<std::uint32_t>(rt.particles.size());
+  }
+
+  // Recycle completed one-shot or drained instances once zero particles remain.
+  if (allEmittersFinished && instanceLive == 0U) {
+    inst.occupied = false;
+    inst.program = nullptr;
+    inst.emitters.clear();
+    inst.slotGeneration = inst.slotGeneration == 0xFFFFU ? 1U : static_cast<std::uint16_t>(inst.slotGeneration + 1U);
+    if (activeInstanceCount_ > 0U) --activeInstanceCount_;
+  }
+}
+
+void VfxEvaluator::stepOneTick() {
+  std::uint32_t worldLiveCount = 0U;
+  for (const auto& slot : slots_) {
+    if (!slot.occupied) continue;
+    for (const auto& rt : slot.emitters) {
+      worldLiveCount += static_cast<std::uint32_t>(rt.particles.size());
+    }
+  }
+
+  // Deterministic order by slot index for budget admission.
+  for (auto& slot : slots_) {
+    if (!slot.occupied) continue;
+    stepInstanceTick(slot, worldLiveCount);
+  }
+  ++totalTicksStepped_;
+
+  // Recompute cumulative live count for this tick.
+  std::uint32_t liveNow = 0U;
+  for (const auto& slot : slots_) {
+    if (!slot.occupied) continue;
+    for (const auto& rt : slot.emitters) {
+      liveNow += static_cast<std::uint32_t>(rt.particles.size());
+    }
+  }
+  peakLiveParticles_ = std::max(peakLiveParticles_, liveNow);
+  cumulativeParticleTicks_ += liveNow;
+}
+
+void VfxEvaluator::stepExactTicks(std::uint32_t tickCount) {
+  for (std::uint32_t i = 0U; i < tickCount; ++i) {
+    stepOneTick();
+  }
+  rebuildSnapshot();
+}
+
+std::uint32_t VfxEvaluator::stepFixedSeconds(double deltaSeconds) {
+  if (!std::isfinite(deltaSeconds) || deltaSeconds <= 0.0) {
+    return 0U;
+  }
+  const double clamped = std::min(deltaSeconds, 0.5);
+  const std::uint64_t addNs = static_cast<std::uint64_t>(std::llround(clamped * static_cast<double>(kNsPerSecond)));
+  rationalAccumulator_ += addNs * kBaselineTickHz;
+  std::uint32_t ticks = static_cast<std::uint32_t>(rationalAccumulator_ / kNsPerSecond);
+  rationalAccumulator_ %= kNsPerSecond;
+  if (ticks > kMaxSubstepsPerCall) {
+    ticks = kMaxSubstepsPerCall;
+  }
+  if (ticks > 0U) {
+    stepExactTicks(ticks);
+  }
+  return ticks;
+}
+
+void VfxEvaluator::rebuildSnapshot() {
+  snapshot_.totalTicksStepped = totalTicksStepped_;
+  snapshot_.activeInstances = activeInstanceCount_;
+  snapshot_.activeEmitters = 0U;
+  snapshot_.liveParticles = 0U;
+  snapshot_.peakLiveParticles = peakLiveParticles_;
+  snapshot_.spawnRejected = spawnRejected_;
+  snapshot_.cumulativeParticleTicks = cumulativeParticleTicks_;
+  snapshot_.particles.clear();
+
+  bool hasBounds = false;
+  std::array<float, 3> bMin{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> bMax{0.0f, 0.0f, 0.0f};
+
+  for (const auto& slot : slots_) {
+    if (!slot.occupied || slot.program == nullptr) continue;
+    const auto& prog = *slot.program;
+    std::array<float, 3> right{}, up{}, forward{};
+    buildBasis(slot.transform.normal, right, up, forward);
+
+    for (std::size_t eIdx = 0U; eIdx < prog.emitters.size(); ++eIdx) {
+      const auto& em = prog.emitters[eIdx];
+      const auto& rt = slot.emitters[eIdx];
+      if (!rt.particles.empty()) ++snapshot_.activeEmitters;
+
+      const float instIntensity =
+          em.hdrIntensity * (em.intensityParamWeight > 0.0f ? lerpFloat(1.0f, slot.intensityOverride, clamp01(em.intensityParamWeight)) : 1.0f);
+      const float tintW = clamp01(em.tintParamWeight);
+      const std::array<float, 3> instTint{
+          lerpFloat(1.0f, slot.tintOverride[0], tintW),
+          lerpFloat(1.0f, slot.tintOverride[1], tintW),
+          lerpFloat(1.0f, slot.tintOverride[2], tintW),
+      };
+      const std::uint32_t totalFrames =
+          static_cast<std::uint32_t>(em.flipbookCols) * static_cast<std::uint32_t>(em.flipbookRows);
+      const float uvScaleX = 1.0f / static_cast<float>(em.flipbookCols);
+      const float uvScaleY = 1.0f / static_cast<float>(em.flipbookRows);
+
+      for (const auto& pt : rt.particles) {
+        const std::uint32_t ageTicks = slot.instanceTick >= pt.birthTick ? (slot.instanceTick - pt.birthTick) : 0U;
+        const float normAge = clamp01(static_cast<float>(ageTicks) / static_cast<float>(std::max<std::uint32_t>(1U, pt.lifeTicks)));
+        const float sizeMul = sampleScalarLut(em.sizeOverLifeLut, normAge);
+        const auto colorMul = sampleColorLut(em.colorOverLifeLut, normAge);
+
+        std::array<float, 3> worldCenter = pt.position;
+        std::array<float, 3> worldVel = pt.velocity;
+        if (em.space == asset_system::VfxSimulationSpace::Local) {
+          const auto wp = transformVector(pt.position, right, up, forward, slot.transform.scale);
+          worldCenter = {
+              slot.transform.position[0] + wp[0],
+              slot.transform.position[1] + wp[1],
+              slot.transform.position[2] + wp[2],
+          };
+          worldVel = transformVector(pt.velocity, right, up, forward, slot.transform.scale);
+        }
+
+        const float baseSize = std::max(1e-4f, pt.baseSize * sizeMul);
+        float width = baseSize;
+        float height = baseSize;
+        if (em.renderMode == asset_system::VfxRenderMode::StretchedBillboard) {
+          const float speed = std::sqrt(worldVel[0] * worldVel[0] + worldVel[1] * worldVel[1] + worldVel[2] * worldVel[2]);
+          width = std::max(em.stretchMinLength * slot.transform.scale, baseSize + speed * em.stretchFactor);
+          height = baseSize;
+        }
+
+        std::uint32_t frameIdx = 0U;
+        if (totalFrames > 1U) {
+          if (em.flipbookFps > 0.0f) {
+            const float ageSec = static_cast<float>(ageTicks) / static_cast<float>(prog.tickHz);
+            frameIdx = static_cast<std::uint32_t>(ageSec * em.flipbookFps) % totalFrames;
+          } else {
+            frameIdx = std::min(totalFrames - 1U, static_cast<std::uint32_t>(normAge * static_cast<float>(totalFrames)));
+          }
+        }
+        const std::uint32_t col = frameIdx % em.flipbookCols;
+        const std::uint32_t row = frameIdx / em.flipbookCols;
+
+        VfxSnapshotParticle sp{};
+        sp.center = worldCenter;
+        sp.velocity = worldVel;
+        sp.width = width;
+        sp.height = height;
+        sp.rotation = pt.rotation;
+        sp.rgb = {
+            pt.baseColor[0] * colorMul[0] * instTint[0] * instIntensity,
+            pt.baseColor[1] * colorMul[1] * instTint[1] * instIntensity,
+            pt.baseColor[2] * colorMul[2] * instTint[2] * instIntensity,
+        };
+        sp.alpha = clamp01(pt.baseColor[3] * colorMul[3]);
+        sp.uvRect = {static_cast<float>(col) * uvScaleX, static_cast<float>(row) * uvScaleY, uvScaleX, uvScaleY};
+        sp.renderMode = em.renderMode;
+        sp.blendMode = em.blendMode;
+        sp.proceduralShape = em.proceduralShape;
+        sp.textureSlotIndex = em.textureSlotIndex;
+        sp.instanceOrderId = slot.orderId;
+        sp.emitterIndex = static_cast<std::uint32_t>(eIdx);
+        sp.birthSeq = pt.birthSeq;
+        snapshot_.particles.push_back(sp);
+
+        const float halfExtent = 0.5f * std::max(width, height);
+        if (!hasBounds) {
+          bMin = {worldCenter[0] - halfExtent, worldCenter[1] - halfExtent, worldCenter[2] - halfExtent};
+          bMax = {worldCenter[0] + halfExtent, worldCenter[1] + halfExtent, worldCenter[2] + halfExtent};
+          hasBounds = true;
+        } else {
+          for (std::size_t a = 0U; a < 3U; ++a) {
+            bMin[a] = std::min(bMin[a], worldCenter[a] - halfExtent);
+            bMax[a] = std::max(bMax[a], worldCenter[a] + halfExtent);
+          }
+        }
+      }
+    }
+  }
+
+  snapshot_.liveParticles = static_cast<std::uint32_t>(snapshot_.particles.size());
+  snapshot_.worldBoundsMin = bMin;
+  snapshot_.worldBoundsMax = bMax;
+}
+
+VfxSimulationSnapshot VfxEvaluator::evaluateProgramAtTick(const asset_system::VfxProgram& program,
+                                                          std::uint32_t targetTick, const VfxTransform& transform,
+                                                          std::optional<std::uint32_t> seedOverride) {
+  VfxEvaluator eval;
+  const auto handle = eval.spawnInstance(&program, 1U, transform, false,
+                                         seedOverride.value_or(program.defaultSeed), seedOverride.has_value());
+  if (!handle.has_value()) return {};
+  // Evaluating tick 0 requires 1 step; targetTick requires (targetTick + 1) steps.
+  eval.stepExactTicks(targetTick + 1U);
+  return eval.snapshot();
+}
+
+std::uint64_t VfxEvaluator::computeEmitterTrajectoryHash(const VfxSimulationSnapshot& snapshot,
+                                                         std::uint32_t emitterIndex) noexcept {
+  std::uint64_t hash = 14695981039346656037ULL;
+  auto mixBytes = [&](const void* ptr, std::size_t n) {
+    const auto* bytes = static_cast<const std::uint8_t*>(ptr);
+    for (std::size_t i = 0U; i < n; ++i) {
+      hash ^= bytes[i];
+      hash *= 1099511628211ULL;
+    }
+  };
+  for (const auto& p : snapshot.particles) {
+    if (p.emitterIndex != emitterIndex) continue;
+    mixBytes(&p.birthSeq, sizeof(p.birthSeq));
+    mixBytes(p.center.data(), sizeof(p.center));
+    mixBytes(p.velocity.data(), sizeof(p.velocity));
+    mixBytes(&p.width, sizeof(p.width));
+    mixBytes(&p.height, sizeof(p.height));
+    mixBytes(p.rgb.data(), sizeof(p.rgb));
+    mixBytes(&p.alpha, sizeof(p.alpha));
+  }
+  return hash;
+}
+
+}  // namespace atlantis::runtime

@@ -34,6 +34,7 @@
 #include <atlantis/runtime/audio_host.h>
 #include <atlantis/runtime/bootstrap_config.h>
 #include <atlantis/runtime/decal_host.h>
+#include <atlantis/runtime/vfx_host.h>
 #include <atlantis/runtime/hud_host.h>
 #include <atlantis/runtime/lod_host.h>
 #include <atlantis/runtime/ui_render_host.h>
@@ -530,6 +531,15 @@ class RuntimeApplication {
   [[nodiscard]] bool unregisterMeshLodGroup(const atlantis::asset_system::AssetGuid& baseMeshGuid);
   [[nodiscard]] bool setGlobalLodBias(float lodBias, std::int32_t forcedLod) noexcept;
   [[nodiscard]] RuntimeLodStats lodStats() const noexcept;
+  // Hardware-instanced 3D VFX particle host (Spec 0287 R3 / ADR 0324 D2-D3).
+  [[nodiscard]] std::optional<std::uint32_t> registerVfxProgramAvfx(std::span<const std::byte> avfxBytes);
+  [[nodiscard]] bool releaseVfxProgram(std::uint32_t handle) noexcept;
+  [[nodiscard]] std::optional<std::uint32_t> registerVfxTextureRgba8(std::uint32_t width, std::uint32_t height,
+                                                                     std::span<const std::uint8_t> rgbaPixels,
+                                                                     bool nearestFilter = false);
+  [[nodiscard]] bool releaseVfxTexture(std::uint32_t handle);
+  [[nodiscard]] VfxHost& vfxHost() noexcept { return vfxHost_; }
+  [[nodiscard]] const VfxHost& vfxHost() const noexcept { return vfxHost_; }
   [[nodiscard]] std::optional<std::uint32_t> loadAudioWav(const std::string& utf8Path);
   [[nodiscard]] bool unloadAudioClip(std::uint32_t clipId);
   [[nodiscard]] bool playAudioSfx(std::uint32_t clipId, float volume, float pitch, float pan = 0.0f);
@@ -728,6 +738,7 @@ class RuntimeApplication {
   DecalHost decalHost_;
   WaterHost waterHost_;
   LodHost lodHost_;
+  VfxHost vfxHost_;
   AudioHost audioHost_;
   std::unique_ptr<atlantis::rhi::Buffer> cameraBuffer_;
 

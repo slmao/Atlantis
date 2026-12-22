@@ -1,0 +1,167 @@
+#pragma once
+
+#include <atlantis/result.h>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace atlantis::asset_system {
+
+// Binary compiled VFX program artifact (.avfx v1) codec (Spec 0278 R1 / ADR 0315 D1).
+// Core-only; zero RHI, Renderer, World, Runtime, or Editor dependency.
+inline constexpr std::uint32_t kVfxArtifactSchemaVersion = 1U;
+inline constexpr std::uint32_t kVfxMaxParameters = 64U;
+inline constexpr std::uint32_t kVfxMaxEmitters = 32U;
+inline constexpr std::uint32_t kVfxMaxEmitterCapacity = 65536U;
+inline constexpr std::uint32_t kVfxMaxTickHz = 240U;
+inline constexpr std::size_t kVfxCurveSampleCount = 16U;
+
+enum class VfxArtifactError : std::uint8_t {
+  TooSmall,
+  BadMagic,
+  UnsupportedSchema,
+  MalformedData,
+  InvalidParameter,
+  InvalidEmitter,
+  InvalidValue,
+};
+
+[[nodiscard]] std::string_view toString(VfxArtifactError error) noexcept;
+
+enum class VfxParameterType : std::uint8_t {
+  Float = 0,
+  LinearRgb = 1,
+};
+
+enum class VfxSimulationSpace : std::uint8_t {
+  World = 0,
+  Local = 1,
+};
+
+enum class VfxEmitShape : std::uint8_t {
+  Point = 0,
+  Sphere = 1,
+  Cone = 2,
+};
+
+enum class VfxRenderMode : std::uint8_t {
+  Billboard = 0,
+  StretchedBillboard = 1,
+};
+
+enum class VfxBlendMode : std::uint8_t {
+  PremultipliedAlpha = 0,
+  Additive = 1,
+};
+
+enum class VfxProceduralShape : std::uint8_t {
+  Texture = 0,
+  SoftRadialGlow = 1,
+  SparkStreak = 2,
+  SoftSmokePuff = 3,
+};
+
+struct VfxParameterDecl {
+  std::string id;
+  VfxParameterType type = VfxParameterType::Float;
+  std::array<float, 4> defaultValue{1.0f, 0.0f, 0.0f, 1.0f};
+  float minValue = 0.0f;
+  float maxValue = 1.0f;
+};
+
+struct VfxEmitterProgram {
+  std::string id;
+  std::uint32_t stableHash = 0;
+
+  bool enabled = true;
+  VfxSimulationSpace space = VfxSimulationSpace::World;
+  VfxEmitShape emitShape = VfxEmitShape::Point;
+  VfxRenderMode renderMode = VfxRenderMode::Billboard;
+  VfxBlendMode blendMode = VfxBlendMode::PremultipliedAlpha;
+  VfxProceduralShape proceduralShape = VfxProceduralShape::SoftRadialGlow;
+  std::uint8_t flipbookCols = 1;
+  std::uint8_t flipbookRows = 1;
+
+  // Spawn stage (60 Hz integer tick baseline).
+  std::uint32_t startTick = 0;
+  std::uint32_t burstCount = 0;
+  float ratePerSecond = 0.0f;
+  std::uint32_t emitDurationTicks = 0;
+  std::uint32_t loopCount = 1;        // 0 = infinite, 1 = one-shot, >1 = finite loops
+  std::uint32_t loopPeriodTicks = 60;
+  std::uint32_t capacity = 64;
+
+  // Initialize stage.
+  std::array<float, 3> localOffset{0.0f, 0.0f, 0.0f};
+  float shapeRadius = 0.0f;
+  float coneAngleRadians = 0.5f;
+  float speedMin = 0.0f;
+  float speedMax = 0.0f;
+  float tiltMinRadians = 0.0f;
+  float tiltMaxRadians = 0.0f;
+  std::uint32_t lifeTicksMin = 30;
+  std::uint32_t lifeTicksMax = 30;
+  float sizeMin = 0.25f;
+  float sizeMax = 0.25f;
+  float rotationMinRadians = 0.0f;
+  float rotationMaxRadians = 0.0f;
+  std::array<float, 4> baseColorRgba{1.0f, 1.0f, 1.0f, 1.0f};
+
+  // Update & Output stage.
+  float hdrIntensity = 1.0f;
+  std::array<float, 3> gravity{0.0f, 0.0f, 0.0f};
+  float drag = 0.0f;
+  float angularVelocityMin = 0.0f;
+  float angularVelocityMax = 0.0f;
+  float stretchFactor = 0.06f;
+  float stretchMinLength = 0.04f;
+  float flipbookFps = 0.0f;
+  float buoyancy = 0.0f;
+
+  std::array<float, kVfxCurveSampleCount> sizeOverLifeLut{
+      1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
+      1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
+  };
+  // 16 RGBA linear multipliers (alpha in [0, 1]).
+  std::array<float, kVfxCurveSampleCount * 4U> colorOverLifeLut{};
+
+  std::uint32_t textureSlotIndex = 0;
+  float intensityParamWeight = 1.0f;
+  float tintParamWeight = 1.0f;
+};
+
+struct VfxProgram {
+  std::string id;
+  std::uint32_t tickHz = 60U;
+  std::uint32_t defaultSeed = 42U;
+  std::array<float, 3> boundsMin{-3.0f, -0.5f, -3.0f};
+  std::array<float, 3> boundsMax{3.0f, 4.0f, 3.0f};
+  std::vector<VfxParameterDecl> parameters;
+  std::vector<VfxEmitterProgram> emitters;
+};
+
+// Deterministic FNV-1a 32-bit hash matching Atlantis.Vfx.Authoring byte-for-byte.
+[[nodiscard]] std::uint32_t computeVfxStableHash(std::string_view text) noexcept;
+
+// Fills a colorOverLifeLut with constant (1, 1, 1, 1).
+[[nodiscard]] std::array<float, kVfxCurveSampleCount * 4U> makeIdentityVfxColorLut() noexcept;
+
+// Validates program invariants without encoding.
+[[nodiscard]] atlantis::Result<bool, VfxArtifactError> validateVfxProgram(const VfxProgram& program) noexcept;
+
+// Encodes/decodes little-endian .avfx v1 binary artifacts (byte-identical to C# VfxBinaryCompiler).
+[[nodiscard]] atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifact(const VfxProgram& program);
+[[nodiscard]] atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const std::byte> bytes);
+
+// Built-in reference Tidefront Metal Impact program (flash 1x6, sparks 48x36, smoke 24x54, seed 42).
+[[nodiscard]] VfxProgram makeImpactMetalProgram(std::uint32_t smokeCount = 24U, std::uint32_t smokeLifeTicks = 54U);
+
+// Built-in continuous looping smoke column reference program for F0/F1 steady-state & Drain tests.
+[[nodiscard]] VfxProgram makeSmokeColumnProgram();
+
+}  // namespace atlantis::asset_system

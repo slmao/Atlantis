@@ -104,6 +104,8 @@ public interface IGameContext
     IWaterView Water => EmptyWaterView.Instance;
     // Renderer-native screen-coverage MeshLodGroup registry & stats (Spec 0283 R5 / ADR 0320 D4).
     ILodView Lod => EmptyLodView.Instance;
+    // Hardware-instanced 3D VFX particle system (Spec 0287 R4 / ADR 0324 D4).
+    IVfxView Vfx => EmptyVfxView.Instance;
     IAudioView Audio { get; }
     ISceneManager Scenes { get; }
     ISaveStore Saves { get; }

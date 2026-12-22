@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Numerics;
 using System.Threading;
 using Atlantis.Engine.Native;
 using Atlantis.Gameplay;
@@ -152,6 +154,7 @@ public static class GameHost
         var decals = new LiveDecalView(bridge);
         var water = new LiveWaterView(bridge);
         var lod = new LiveLodView(bridge);
+        var vfx = new LiveVfxView(bridge);
         var audio = new LiveAudioView(bridge);
         var scenes = new LiveSceneManager(bridge);
         string saveDir = string.IsNullOrWhiteSpace(options.SaveDirectory)
@@ -168,8 +171,8 @@ public static class GameHost
         PlaytestTrace? activeTrace = !string.IsNullOrWhiteSpace(options.PlaytestTracePath) || options.FailOnAssertionFailure
             ? new PlaytestTrace() : null;
         IPlaytestTrace traceView = activeTrace is not null ? activeTrace : EmptyPlaytestTrace.Instance;
-        var diagnostics = new LiveRenderDiagnostics(bridge, options.PresentMode, hud, decals, water);
-        var context = new LiveGameContext(bridge, world, commands, animations, hud, ui, decals, water, lod, audio, scenes, saves, input, actions, components, events, assets, traceView, diagnostics, loop);
+        var diagnostics = new LiveRenderDiagnostics(bridge, options.PresentMode, hud, decals, water, vfx);
+        var context = new LiveGameContext(bridge, world, commands, animations, hud, ui, decals, water, lod, vfx, audio, scenes, saves, input, actions, components, events, assets, traceView, diagnostics, loop);
         InputReplayWriter? replayWriter = hasRecord ? new InputReplayWriter(options.SceneGuid, loop.FixedDeltaTime) : null;
 
         int exitCode = ExitOk;
@@ -393,6 +396,7 @@ public static class GameHost
                     hud.FlushIfDirty();
                     decals.FlushIfDirty();
                     water.FlushIfDirty();
+                    vfx.FlushIfDirty();
                     nativeFrameTicks += bridge.RunFrameTimed();
                     RenderFrameStats frameStats = bridge.GetRenderStats();
                     diagnostics.UpdateCachedStats(in frameStats);
@@ -595,6 +599,7 @@ public static class GameHost
                 scopedAnim?.EndFixedTick();
             }
             loop.RecordCompletedTick();
+            if (context.Vfx is LiveVfxView liveVfx) liveVfx.EnqueueFixedStep(loop.FixedDeltaTime, loop.TickCount);
             bridge.ApplyWorldCommands();
             if (!scenes.HasPendingTransition) commands.Flush(world, components);
         }
@@ -642,6 +647,7 @@ public static class GameHost
                 scopedAnim?.EndFixedTick();
             }
             loop.RecordCompletedTick();
+            if (context.Vfx is LiveVfxView liveVfx) liveVfx.EnqueueFixedStep(loop.FixedDeltaTime, loop.TickCount);
             bridge.ApplyWorldCommands();
             if (!scenes.HasPendingTransition) commands.Flush(world, components);
         }
@@ -1105,7 +1111,7 @@ public static class GameHost
         private readonly NativeRuntimeBridge _bridge;
         private readonly FixedStepLoop _loop;
 
-        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IUiView ui, IDecalView decals, IWaterView water, ILodView lod, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader assets, IPlaytestTrace trace, IRenderDiagnostics diagnostics, FixedStepLoop loop)
+        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IUiView ui, IDecalView decals, IWaterView water, ILodView lod, IVfxView vfx, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader assets, IPlaytestTrace trace, IRenderDiagnostics diagnostics, FixedStepLoop loop)
         {
             _bridge = bridge;
             World = world;
@@ -1116,6 +1122,7 @@ public static class GameHost
             Decals = decals;
             Water = water;
             Lod = lod;
+            Vfx = vfx;
             Audio = audio;
             Scenes = scenes;
             Saves = saves;
@@ -1138,6 +1145,7 @@ public static class GameHost
         public IDecalView Decals { get; }
         public IWaterView Water { get; }
         public ILodView Lod { get; }
+        public IVfxView Vfx { get; }
         public IAudioView Audio { get; }
         public ISceneManager Scenes { get; }
         public ISaveStore Saves { get; }
@@ -1282,22 +1290,142 @@ public static class GameHost
         public LodStats GetStats() => _bridge.GetLodStats();
     }
 
+    private sealed class LiveVfxView : IVfxView
+    {
+        private const int MaxBufferedCommands = 4096;
+        private readonly NativeRuntimeBridge _bridge;
+        private NativeVfxCommand[] _commands = new NativeVfxCommand[64];
+        private readonly NativeVfxCommand[] _singleCmd = new NativeVfxCommand[1];
+        private readonly NativeVfxCommandResult[] _singleResult = new NativeVfxCommandResult[1];
+        private int _count;
+        private uint _sequence;
+        private ulong _currentFixedTick;
+        private int _registeredProgramCount;
+
+        public LiveVfxView(NativeRuntimeBridge bridge) => _bridge = bridge;
+
+        public VfxProgramHandle RegisterProgramAvfx(ReadOnlySpan<byte> avfxBytes)
+        {
+            uint handle = _bridge.RegisterVfxProgramAvfx(avfxBytes);
+            if (handle != 0u) _registeredProgramCount++;
+            return new VfxProgramHandle(handle);
+        }
+
+        public bool ReleaseProgram(VfxProgramHandle handle)
+        {
+            FlushIfDirty();
+            bool ok = _bridge.ReleaseVfxProgram(handle.Value);
+            if (ok && _registeredProgramCount > 0) _registeredProgramCount--;
+            return ok;
+        }
+
+        public VfxTextureHandle UploadTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter = false) =>
+            new(_bridge.UploadVfxTextureRgba8(width, height, rgbaPixels, nearestFilter));
+
+        public bool ReleaseTexture(VfxTextureHandle handle) =>
+            _bridge.ReleaseVfxTexture(handle.Value);
+
+        public VfxInstanceHandle PlayOneShot(VfxProgramHandle program, Vector3 position, Vector3 normal, float scale = 1.0f, uint? seed = null) =>
+            PlayImmediate(looping: false, program, position, normal, scale, seed);
+
+        public VfxInstanceHandle PlayLooping(VfxProgramHandle program, Vector3 position, Vector3 normal, float scale = 1.0f, uint? seed = null) =>
+            PlayImmediate(looping: true, program, position, normal, scale, seed);
+
+        private VfxInstanceHandle PlayImmediate(bool looping, VfxProgramHandle program, Vector3 position, Vector3 normal, float scale, uint? seed)
+        {
+            if (!program.IsValid) return VfxInstanceHandle.Invalid;
+            FlushIfDirty();
+            _singleCmd[0] = NativeVfxCommand.CreatePlay(looping, program.Value, position, normal, scale, seed, _currentFixedTick, _sequence++);
+            _bridge.SubmitVfxCommands(_singleCmd, _singleResult);
+            return _singleResult[0].Result == 0 ? new VfxInstanceHandle(_singleResult[0].InstanceHandle) : VfxInstanceHandle.Invalid;
+        }
+
+        public void Stop(VfxInstanceHandle instance, VfxStopMode mode = VfxStopMode.Drain)
+        {
+            if (!instance.IsValid) return;
+            Enqueue(NativeVfxCommand.CreateStop(instance.Value, mode, _currentFixedTick, _sequence++));
+        }
+
+        public void SetTransform(VfxInstanceHandle instance, Vector3 position, Vector3 normal, float scale = 1.0f)
+        {
+            if (!instance.IsValid) return;
+            Enqueue(NativeVfxCommand.CreateSetTransform(instance.Value, position, normal, scale, _currentFixedTick, _sequence++));
+        }
+
+        public void SetFloat(VfxInstanceHandle instance, string parameterId, float value)
+        {
+            if (!instance.IsValid || string.IsNullOrEmpty(parameterId)) return;
+            Enqueue(NativeVfxCommand.CreateSetFloat(instance.Value, parameterId, value, _currentFixedTick, _sequence++));
+        }
+
+        public void SetColor(VfxInstanceHandle instance, string parameterId, Vector3 linearRgb)
+        {
+            if (!instance.IsValid || string.IsNullOrEmpty(parameterId)) return;
+            Enqueue(NativeVfxCommand.CreateSetColor(instance.Value, parameterId, linearRgb, _currentFixedTick, _sequence++));
+        }
+
+        public void StepTicks(uint tickCount)
+        {
+            if (tickCount == 0u) return;
+            Enqueue(NativeVfxCommand.CreateStepTicks(tickCount, _currentFixedTick, _sequence++));
+        }
+
+        public void ClearAll()
+        {
+            Enqueue(NativeVfxCommand.CreateClearAll(_currentFixedTick, _sequence++));
+        }
+
+        public VfxStats GetStats()
+        {
+            FlushIfDirty();
+            return _bridge.GetVfxStats();
+        }
+
+        internal void EnqueueFixedStep(float fixedDeltaTime, ulong fixedTick)
+        {
+            _currentFixedTick = fixedTick;
+            if (_registeredProgramCount <= 0 && _count == 0) return;
+            Enqueue(NativeVfxCommand.CreateStepSeconds(fixedDeltaTime, fixedTick, _sequence++));
+        }
+
+        private void Enqueue(in NativeVfxCommand cmd)
+        {
+            if (_count >= MaxBufferedCommands) FlushIfDirty();
+            if (_count == _commands.Length)
+            {
+                Array.Resize(ref _commands, Math.Min(MaxBufferedCommands, _commands.Length * 2));
+            }
+            _commands[_count++] = cmd;
+        }
+
+        internal void FlushIfDirty()
+        {
+            if (_count == 0) return;
+            int n = _count;
+            _count = 0;
+            _bridge.SubmitVfxCommands(_commands.AsSpan(0, n), Span<NativeVfxCommandResult>.Empty);
+        }
+>>>>>>> d2b892d4 (feat(vfx): rebase VFX V1 F0/F1+ foundation onto main (Spec 0284, ADR 0321, C ABI v1.16))
+    }
+
     private sealed class LiveRenderDiagnostics : IRenderDiagnostics
     {
         private readonly NativeRuntimeBridge _bridge;
         private readonly LiveHudView _hud;
         private readonly LiveDecalView _decals;
         private readonly LiveWaterView _water;
+        private readonly LiveVfxView _vfx;
         private RenderFrameStats _lastStats = RenderFrameStats.Empty;
         private PresentMode _preferredMode;
 
-        public LiveRenderDiagnostics(NativeRuntimeBridge bridge, PresentMode initialMode, LiveHudView hud, LiveDecalView decals, LiveWaterView water)
+        public LiveRenderDiagnostics(NativeRuntimeBridge bridge, PresentMode initialMode, LiveHudView hud, LiveDecalView decals, LiveWaterView water, LiveVfxView vfx)
         {
             _bridge = bridge;
             _preferredMode = initialMode;
             _hud = hud;
             _decals = decals;
             _water = water;
+            _vfx = vfx;
         }
 
         public RenderFrameStats LastFrameStats => _lastStats;
@@ -1317,6 +1445,7 @@ public static class GameHost
             _hud.FlushIfDirty();
             _decals.FlushIfDirty();
             _water.FlushIfDirty();
+            _vfx.FlushIfDirty();
             return _bridge.TryCaptureFramePng(outputPath, out width, out height);
         }
     }

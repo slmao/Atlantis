@@ -1,0 +1,234 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using Atlantis.Vfx.Authoring;
+
+namespace Atlantis.Vfx.Cli;
+
+internal static class Program
+{
+    private static int Main(string[] args)
+    {
+        if (args.Length == 0 || args[0] is "-h" or "--help")
+        {
+            PrintUsage();
+            return 0;
+        }
+
+        string command = args[0].ToLowerInvariant();
+        string? sessionPath = null;
+        string? dirPath = null;
+        string? filePath = null;
+        string? outPath = null;
+        string? docId = null;
+        string? template = null;
+        string? requestId = null;
+        string? proposalId = null;
+        string? transactionId = null;
+        string? opsJson = null;
+        string? emitterId = null;
+        string? field = null;
+        double? value = null;
+        int expectedRev = 1;
+        int maxTick = 72;
+        bool accept = false;
+        bool allowWrites = false;
+        bool allowSave = false;
+
+        for (int i = 1; i < args.Length; ++i)
+        {
+            string a = args[i];
+            if (a == "--session" && i + 1 < args.Length) sessionPath = args[++i];
+            else if (a == "--dir" && i + 1 < args.Length) dirPath = args[++i];
+            else if (a == "--file" && i + 1 < args.Length) filePath = args[++i];
+            else if (a == "--out" && i + 1 < args.Length) outPath = args[++i];
+            else if (a == "--doc" && i + 1 < args.Length) docId = args[++i];
+            else if (a == "--template" && i + 1 < args.Length) template = args[++i];
+            else if (a == "--request-id" && i + 1 < args.Length) requestId = args[++i];
+            else if (a == "--proposal-id" && i + 1 < args.Length) proposalId = args[++i];
+            else if (a == "--tx-id" && i + 1 < args.Length) transactionId = args[++i];
+            else if (a == "--ops" && i + 1 < args.Length) opsJson = args[++i];
+            else if (a == "--emitter" && i + 1 < args.Length) emitterId = args[++i];
+            else if (a == "--field" && i + 1 < args.Length) field = args[++i];
+            else if (a == "--value" && i + 1 < args.Length && double.TryParse(args[++i], out double v)) value = v;
+            else if (a == "--expected-rev" && i + 1 < args.Length && int.TryParse(args[++i], out int r)) expectedRev = r;
+            else if (a == "--max-tick" && i + 1 < args.Length && int.TryParse(args[++i], out int t)) maxTick = t;
+            else if (a == "--accept") accept = true;
+            else if (a == "--allow-writes") allowWrites = true;
+            else if (a == "--allow-save") allowSave = true;
+        }
+
+        try
+        {
+            if (command == "compile")
+            {
+                return RunCompile(filePath, template, outPath);
+            }
+
+            if (!string.IsNullOrWhiteSpace(sessionPath))
+            {
+                VfxSessionDiscovery disc = VfxAuthoringServer.LoadDiscoveryFile(sessionPath);
+                using var client = new VfxAuthoringClient(disc);
+                return DispatchOverClient(client, command, docId, template, expectedRev, requestId, proposalId, transactionId,
+                    opsJson, emitterId, field, value, maxTick, accept, outPath);
+            }
+
+            // Local headless session (directory or single file or template).
+            var session = new VfxAuthoringSession
+            {
+                Policy = new VfxSessionPolicy { AllowAiDraftWrites = allowWrites, AllowAiDiskSave = allowSave },
+            };
+            if (!string.IsNullOrWhiteSpace(filePath) && File.Exists(filePath))
+            {
+                session.OpenFile(filePath);
+            }
+            else if (!string.IsNullOrWhiteSpace(dirPath) && Directory.Exists(dirPath))
+            {
+                foreach (string f in Directory.GetFiles(dirPath, "*.vfx.json", SearchOption.AllDirectories)
+                             .OrderBy(static p => p, StringComparer.OrdinalIgnoreCase))
+                {
+                    session.OpenFile(f);
+                }
+            }
+            if (session.DocumentIds.Count == 0 && command != "create")
+            {
+                session.CreateFromTemplate(template ?? "impact_metal", docId);
+            }
+
+            using var server = new VfxAuthoringServer(session, projectRoot: dirPath);
+            using var localClient = new VfxAuthoringClient(server.Discovery);
+            return DispatchOverClient(localClient, command, docId, template, expectedRev, requestId, proposalId, transactionId,
+                opsJson, emitterId, field, value, maxTick, accept, outPath);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"atlantis-vfx-cli error: {ex.Message}");
+            return 2;
+        }
+    }
+
+    private static int RunCompile(string? filePath, string? template, string? outPath)
+    {
+        VfxEffectDocument doc = !string.IsNullOrWhiteSpace(filePath)
+            ? VfxEffectDocument.Deserialize(File.ReadAllText(filePath, Encoding.UTF8))
+            : VfxEffectDocument.CreateFromTemplate(template ?? "impact_metal");
+
+        VfxCompileResult result = VfxBinaryCompiler.Compile(doc);
+        if (!result.IsOk || result.AvfxBytes is null)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new { ok = false, diagnostics = result.Diagnostics }));
+            return 1;
+        }
+        if (!string.IsNullOrWhiteSpace(outPath))
+        {
+            string? dir = Path.GetDirectoryName(Path.GetFullPath(outPath));
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllBytes(outPath, result.AvfxBytes);
+        }
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            ok = true,
+            documentId = doc.Id,
+            semanticHash = result.SemanticHash,
+            avfxBytes = result.AvfxBytes.Length,
+            outputPath = outPath,
+        }));
+        return 0;
+    }
+
+    private static int DispatchOverClient(
+        VfxAuthoringClient client,
+        string command,
+        string? docId,
+        string? template,
+        int expectedRev,
+        string? requestId,
+        string? proposalId,
+        string? transactionId,
+        string? opsJson,
+        string? emitterId,
+        string? field,
+        double? value,
+        int maxTick,
+        bool accept,
+        string? outPath)
+    {
+        string wireMethod = command switch
+        {
+            "describe" => "vfx.describe",
+            "create" => "vfx.create",
+            "validate" => "vfx.validate",
+            "propose" => "vfx.propose",
+            "preview" => "vfx.preview",
+            "review" => "vfx.review",
+            "history" => "vfx.history",
+            "save" => "vfx.save",
+            _ => throw new ArgumentException($"Unknown command '{command}'."),
+        };
+
+        string response = client.CallRaw(wireMethod, w =>
+        {
+            if (!string.IsNullOrWhiteSpace(docId)) w.WriteString("documentId", docId);
+            if (!string.IsNullOrWhiteSpace(template)) w.WriteString("template", template);
+            if (wireMethod == "vfx.propose")
+            {
+                w.WriteNumber("expectedRevision", expectedRev);
+                w.WriteString("requestId", requestId ?? $"cli-{Guid.NewGuid():N}"[..16]);
+                if (!string.IsNullOrWhiteSpace(opsJson))
+                {
+                    using JsonDocument parsed = JsonDocument.Parse(opsJson);
+                    w.WritePropertyName("ops");
+                    parsed.RootElement.WriteTo(w);
+                }
+                else if (!string.IsNullOrWhiteSpace(emitterId) && !string.IsNullOrWhiteSpace(field) && value.HasValue)
+                {
+                    w.WritePropertyName("ops");
+                    w.WriteStartArray();
+                    w.WriteStartObject();
+                    w.WriteString("op", "set");
+                    w.WriteString("emitterId", emitterId);
+                    w.WriteString("field", field);
+                    w.WriteNumber("value", value.Value);
+                    w.WriteEndObject();
+                    w.WriteEndArray();
+                }
+            }
+            else if (wireMethod == "vfx.preview")
+            {
+                w.WriteNumber("maxTick", maxTick);
+            }
+            else if (wireMethod == "vfx.review")
+            {
+                if (!string.IsNullOrWhiteSpace(proposalId)) w.WriteString("proposalId", proposalId);
+                w.WriteBoolean("accept", accept);
+            }
+            else if (wireMethod == "vfx.history" && !string.IsNullOrWhiteSpace(transactionId))
+            {
+                w.WriteString("action", "selectiveUndo");
+                w.WriteString("transactionId", transactionId);
+            }
+            else if (wireMethod == "vfx.save" && !string.IsNullOrWhiteSpace(outPath))
+            {
+                w.WriteString("path", outPath);
+            }
+        });
+
+        Console.WriteLine(response);
+        using JsonDocument respDoc = JsonDocument.Parse(response);
+        bool ok = respDoc.RootElement.TryGetProperty("ok", out JsonElement okEl) && okEl.ValueKind == JsonValueKind.True;
+        return ok ? 0 : 1;
+    }
+
+    private static void PrintUsage()
+    {
+        Console.WriteLine("Atlantis VFX CLI (Spec 0278)");
+        Console.WriteLine("Commands: describe | create | validate | propose | preview | review | history | compile | save");
+        Console.WriteLine("Options:  --session <vfx-session.json> | --dir <dir> | --file <file.vfx.json>");
+        Console.WriteLine("          --doc <id> --template <impact_metal|muzzle_flash|smoke_column|fire_loop|blank>");
+        Console.WriteLine("          --emitter <id> --field <name> --value <num> --ops <json> --expected-rev <n> --request-id <id>");
+        Console.WriteLine("          --proposal-id <id> --accept --max-tick <n> --out <path> --allow-writes --allow-save");
+    }
+}

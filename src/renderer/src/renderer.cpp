@@ -1052,6 +1052,10 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       (params.projectedDecals != nullptr && !params.projectedDecals->batches.empty()) ? params.projectedDecals : nullptr;
   const WaterSurfacesInput* waterSurfaces =
       (params.waterSurfaces != nullptr && params.waterSurfaces->instanceCount > 0U) ? params.waterSurfaces : nullptr;
+  const VfxRenderInput* vfxParticles =
+      (!opaqueOnly && params.vfxParticles != nullptr && params.vfxParticles->hasVisibleParticles())
+          ? params.vfxParticles
+          : nullptr;
   FrameDrawStats drawStats{};
   std::uint32_t instanceCursor = 0;
   std::uint32_t skinCursor = 0;
@@ -1558,6 +1562,118 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       else record.template operator()<DrawView::Main, false>(nullptr);
     }
   };
+  const auto drawBlends = [&, planar, localShadow, vfxParticles](rhi::CommandList& cmd) {
+    const auto begin = std::ranges::find_if(drawOrder, [&](auto index) { return isBlended(drawItems[index]); });
+    std::size_t cursor = static_cast<std::size_t>(begin - drawOrder.begin());
+    std::size_t blendEnd = cursor;
+    while (blendEnd < drawOrder.size() &&
+           drawItems[drawOrder[blendEnd]].material->alphaMode() != MaterialAlphaMode::Additive) {
+      ++blendEnd;
+    }
+
+    const auto emitSceneRun = [&](std::size_t& cur, std::size_t limit) {
+      const std::uint32_t index = drawOrder[cur];
+      const DrawItem& item = drawItems[index];
+      const bool receivesPlanar = (planar != nullptr) && item.planarReceiver;
+      rhi::Pipeline* instPipeline =
+          (!receivesPlanar && item.skinBuffer == nullptr && instancing &&
+           index < instancing->mainPipelinesByDrawItem.size())
+              ? instancing->mainPipelinesByDrawItem[index]
+              : nullptr;
+      if (instPipeline != nullptr) {
+        std::size_t runEnd = cur + 1;
+        while (runEnd < limit) {
+          const std::uint32_t nextIdx = drawOrder[runEnd];
+          const DrawItem& nextItem = drawItems[nextIdx];
+          if (nextItem.skinBuffer != nullptr) break;
+          if (planar != nullptr && nextItem.planarReceiver) break;
+          if (nextIdx >= instancing->mainPipelinesByDrawItem.size() ||
+              instancing->mainPipelinesByDrawItem[nextIdx] != instPipeline) {
+            break;
+          }
+          if (nextItem.material != item.material || nextItem.mesh != item.mesh) break;
+          if (localShadow && nextItem.localShadowPipeline != item.localShadowPipeline) break;
+          ++runEnd;
+        }
+        const std::span<const std::uint32_t> run{drawOrder.data() + cur, runEnd - cur};
+        if (const auto firstInstance = writeInstanceMatrices(instancing, instanceCursor, drawItems, run)) {
+          if (planar) {
+            drawInstancedBatch<DrawView::MainWithPlanar>(
+                cmd, *instPipeline, *instancing->instanceBuffer, item, static_cast<std::uint32_t>(run.size()),
+                *firstInstance, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler, localShadow,
+                nullptr, nullptr);
+          } else {
+            drawInstancedBatch<DrawView::Main>(cmd, *instPipeline, *instancing->instanceBuffer, item,
+                                               static_cast<std::uint32_t>(run.size()), *firstInstance,
+                                               cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
+                                               localShadow, nullptr, nullptr);
+          }
+          ++drawStats.mainPassDrawCalls;
+          cur = runEnd;
+          return;
+        }
+      }
+      if (planar)
+        drawOne<DrawView::MainWithPlanar>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
+                                          shadowMapSampler, localShadow, planar, nullptr);
+      else
+        drawOne<DrawView::Main>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
+                                shadowMapSampler, localShadow, nullptr, nullptr);
+      ++drawStats.mainPassDrawCalls;
+      ++cur;
+    };
+
+    const auto meshDistSq = [&](std::uint32_t drawIndex) -> float {
+      if (!cameraWorldPosition.has_value()) return 0.0f;
+      const DrawItem& item = drawItems[drawIndex];
+      const auto p = transformPoint(item.objectToWorld, item.mesh->localBoundsCentre());
+      const auto& c = *cameraWorldPosition;
+      const float dx = p[0] - c[0];
+      const float dy = p[1] - c[1];
+      const float dz = p[2] - c[2];
+      return dx * dx + dy * dy + dz * dz;
+    };
+
+    // Spec 0278 R2: two-pointer back-to-front merge interleaving scene Blend meshes and Blend VFX particles.
+    const std::size_t vfxBlendCount = vfxParticles != nullptr ? vfxParticles->blendParticles.size() : 0U;
+    std::size_t vfxBlendIdx = 0U;
+    while (cursor < blendEnd || vfxBlendIdx < vfxBlendCount) {
+      if (cursor >= blendEnd) {
+        drawStats.mainPassDrawCalls +=
+            recordVfxBlendRange(cmd, cameraUniformBuffer, *vfxParticles, vfxBlendIdx, vfxBlendCount);
+        vfxBlendIdx = vfxBlendCount;
+      } else if (vfxBlendIdx >= vfxBlendCount) {
+        emitSceneRun(cursor, blendEnd);
+      } else {
+        const float curMeshDistSq = meshDistSq(drawOrder[cursor]);
+        const float nextVfxDistSq = vfxParticles->blendParticles[vfxBlendIdx].sortDistanceSq;
+        if (nextVfxDistSq > curMeshDistSq) {
+          std::size_t vfxRunEnd = vfxBlendIdx + 1U;
+          while (vfxRunEnd < vfxBlendCount &&
+                 vfxParticles->blendParticles[vfxRunEnd].sortDistanceSq > curMeshDistSq) {
+            ++vfxRunEnd;
+          }
+          drawStats.mainPassDrawCalls +=
+              recordVfxBlendRange(cmd, cameraUniformBuffer, *vfxParticles, vfxBlendIdx, vfxRunEnd);
+          vfxBlendIdx = vfxRunEnd;
+        } else {
+          std::size_t meshRunLimit = cursor + 1U;
+          while (meshRunLimit < blendEnd && meshDistSq(drawOrder[meshRunLimit]) >= nextVfxDistSq) {
+            ++meshRunLimit;
+          }
+          emitSceneRun(cursor, meshRunLimit);
+        }
+      }
+    }
+
+    // Scene Additive meshes followed by state-sorted Additive VFX particle batches.
+    while (cursor < drawOrder.size()) {
+      emitSceneRun(cursor, drawOrder.size());
+    }
+    if (vfxParticles != nullptr) {
+      drawStats.mainPassDrawCalls += recordVfxAdditiveBatches(cmd, cameraUniformBuffer, *vfxParticles);
+    }
+  };
   if (opaqueProbe) {
     builder.setExecute(drawPass, [&](rhi::CommandList& cmd) {
       if (!opaqueProbe->mixedMaterials) {
@@ -1712,67 +1828,17 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true, true>(cmd); });
   } else if (opaqueOnly || temporal || depthOfField || projectedDecals || waterSurfaces) {
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true>(cmd); });
+  } else if (vfxParticles != nullptr) {
+    builder.setExecute(drawPass, [recordScene, drawBlends](rhi::CommandList& cmd) {
+      recordScene.template operator()<true>(cmd);
+      drawBlends(cmd);
+    });
   } else {
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<false>(cmd); });
   }
 
   auto postResource = hdrResource;
   auto* postColor = &hdrColorTarget;
-  const auto drawBlends = [&, planar, localShadow](rhi::CommandList& cmd) {
-    const auto begin = std::ranges::find_if(drawOrder, [&](auto index) { return isBlended(drawItems[index]); });
-    std::size_t cursor = static_cast<std::size_t>(begin - drawOrder.begin());
-    while (cursor < drawOrder.size()) {
-      const std::uint32_t index = drawOrder[cursor];
-      const DrawItem& item = drawItems[index];
-      const bool receivesPlanar = (planar != nullptr) && item.planarReceiver;
-      rhi::Pipeline* instPipeline =
-          (!receivesPlanar && item.skinBuffer == nullptr && instancing &&
-           index < instancing->mainPipelinesByDrawItem.size())
-              ? instancing->mainPipelinesByDrawItem[index]
-              : nullptr;
-      if (instPipeline != nullptr) {
-        std::size_t runEnd = cursor + 1;
-        while (runEnd < drawOrder.size()) {
-          const std::uint32_t nextIdx = drawOrder[runEnd];
-          const DrawItem& nextItem = drawItems[nextIdx];
-          if (nextItem.skinBuffer != nullptr) break;
-          if (planar != nullptr && nextItem.planarReceiver) break;
-          if (nextIdx >= instancing->mainPipelinesByDrawItem.size() ||
-              instancing->mainPipelinesByDrawItem[nextIdx] != instPipeline) {
-            break;
-          }
-          if (nextItem.material != item.material || nextItem.mesh != item.mesh) break;
-          if (localShadow && nextItem.localShadowPipeline != item.localShadowPipeline) break;
-          ++runEnd;
-        }
-        const std::span<const std::uint32_t> run{drawOrder.data() + cursor, runEnd - cursor};
-        if (const auto firstInstance = writeInstanceMatrices(instancing, instanceCursor, drawItems, run)) {
-          if (planar) {
-            drawInstancedBatch<DrawView::MainWithPlanar>(
-                cmd, *instPipeline, *instancing->instanceBuffer, item, static_cast<std::uint32_t>(run.size()),
-                *firstInstance, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler, localShadow,
-                nullptr, nullptr);
-          } else {
-            drawInstancedBatch<DrawView::Main>(cmd, *instPipeline, *instancing->instanceBuffer, item,
-                                               static_cast<std::uint32_t>(run.size()), *firstInstance,
-                                               cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
-                                               localShadow, nullptr, nullptr);
-          }
-          ++drawStats.mainPassDrawCalls;
-          cursor = runEnd;
-          continue;
-        }
-      }
-      if (planar)
-        drawOne<DrawView::MainWithPlanar>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
-                                          shadowMapSampler, localShadow, planar, nullptr);
-      else
-        drawOne<DrawView::Main>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
-                                shadowMapSampler, localShadow, nullptr, nullptr);
-      ++drawStats.mainPassDrawCalls;
-      ++cursor;
-    }
-  };
   const auto diffuseGiResourceBase = bloomResourceBase;
   if (diffuseGi) {
     const auto diffuseResponse = builder.declareResource("ssgi_diffuse_response");
@@ -2449,7 +2515,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   }
 
   const bool hasTransparentDraw =
-      std::ranges::any_of(drawOrder, [&](auto index) { return isBlended(drawItems[index]); });
+      std::ranges::any_of(drawOrder, [&](auto index) { return isBlended(drawItems[index]); }) ||
+      vfxParticles != nullptr;
   const bool waterBlendContinuation =
       !opaqueProbe && waterSurfaces != nullptr && hasTransparentDraw &&
       waterSurfaces->blendContinuation != nullptr && waterSurfaces->blendCopyPipeline != nullptr &&

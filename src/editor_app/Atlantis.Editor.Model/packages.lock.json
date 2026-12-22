@@ -16,6 +16,9 @@
       },
       "atlantis.ui.core": {
         "type": "Project"
+      },
+      "atlantis.vfx.authoring": {
+        "type": "Project"
       }
     }
   }
