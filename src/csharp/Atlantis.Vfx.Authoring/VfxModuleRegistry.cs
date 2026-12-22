@@ -44,6 +44,7 @@ public static class VfxModuleRegistry
                 new("startTick", "int", "ticks", 0, 0, 3600, "First active tick at 60 Hz."),
                 new("count", "int", "particles", 24, 0, 65536, "Burst particle count per cycle (alias: burstCount)."),
                 new("capacity", "int", "particles", 64, 1, 65536, "Maximum concurrent live particles for this emitter."),
+                new("triggeredOnly", "int", "0|1", 0, 0, 1, "When 1, spawns only via parent sub-emitter events."),
             ]),
         new(
             "spawn.rate",
@@ -113,6 +114,8 @@ public static class VfxModuleRegistry
                 new("flipbookRows", "int", "tiles", 1, 1, 32, "Atlas rows."),
                 new("flipbookBlend", "int", "0|1", 0, 0, 1, "Smooth temporal cross-fade between adjacent flipbook cells."),
                 new("softFadeMeters", "float", "meters", 0.0, 0.0, 20.0, "Linear depth soft-particle intersection fade distance (0 = hard)."),
+                new("lightingInfluence", "float", "0..1", 0.0, 0.0, 1.0, "Scene directional + SH sky irradiance influence (0 = unlit, 1 = full)."),
+                new("fogInfluence", "float", "0..1", 0.0, 0.0, 1.0, "Scene exponential height fog influence (0 = fog-exempt, 1 = full)."),
             ]),
         new(
             "output.ribbon",

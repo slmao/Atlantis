@@ -65,6 +65,20 @@ public static partial class Program
             using var client = new VfxAuthoringClient(VfxAuthoringServer.LoadDiscoveryFile(disc));
             string resp = client.CallRaw("vfx.describe", _ => { });
             Check(resp.Contains("\"fx.impact_metal\"", StringComparison.Ordinal), "vfx-editor: loopback server answers vfx.describe");
+
+            // Spec 0289 F3: firework_burst template, tick-18 sub-emitter burst, lighting/fog edit, and Vulkan preview .avfx export.
+            ws.LoadTemplate("firework_burst");
+            Check(ws.ActiveDocument.Id == "fx.firework_burst", "vfx-editor: loads firework_burst template");
+            ws.SeekTick(18);
+            var (fw18, _) = ws.EvaluateCurrentTick();
+            Check(fw18.TotalLive == 32 && fw18.SubEmitterSpawns == 32UL,
+                "vfx-editor: firework_burst tick 18 simulates 32 sub-emitter particles");
+            VfxOperationResult litEdit = ws.CommitHumanFieldEdit("smoke_puff", "lightingInfluence", 0.65);
+            Check(litEdit.Ok && MathF.Abs(ws.ActiveDocument.FindEmitter("smoke_puff")!.LightingInfluence - 0.65f) < 1e-4f,
+                "vfx-editor: commits F3 lightingInfluence edit on smoke_puff");
+            var (previewOk, avfxFile, _) = ws.PrepareVulkanPreviewAvfx(tmpDir);
+            Check(previewOk && avfxFile is not null && File.Exists(avfxFile) && File.ReadAllBytes(avfxFile)[4] == 3,
+                "vfx-editor: PrepareVulkanPreviewAvfx writes valid .avfx v3 artifact");
         }
         finally
         {

@@ -396,6 +396,27 @@ template <std::size_t N>
   return false;
 }
 
+[[nodiscard]] bool parseSubEmitterTrigger(const JsonVal& v, VfxSubEmitterTrigger& out) noexcept {
+  if (v.isString()) {
+    const auto& s = std::get<std::string>(v.data);
+    if (s == "onBirth" || s == "OnBirth") { out = VfxSubEmitterTrigger::OnBirth; return true; }
+    if (s == "onDeath" || s == "OnDeath") { out = VfxSubEmitterTrigger::OnDeath; return true; }
+    return false;
+  }
+  if (v.isNumber()) {
+    const double d = std::get<double>(v.data);
+    if (d == 1.0) { out = VfxSubEmitterTrigger::OnBirth; return true; }
+    if (d == 2.0) { out = VfxSubEmitterTrigger::OnDeath; return true; }
+  }
+  return false;
+}
+
+struct PendingSubEmitterRef {
+  std::size_t emitterIndex = 0;
+  std::size_t ruleIndex = 0;
+  std::string targetEmitterId;
+};
+
 }  // namespace
 
 std::string_view toString(VfxSourceParseError error) noexcept {
@@ -456,6 +477,7 @@ atlantis::Result<VfxProgram, VfxSourceParseError> parseVfxSource(std::string_vie
 
   const auto* emittersVal = findField(root, "emitters");
   if (!emittersVal || !emittersVal->isArray()) return R::Err(VfxSourceParseError::InvalidFieldType);
+  std::vector<PendingSubEmitterRef> pendingSubRefs;
   for (const auto& ev : std::get<JsonArr>(emittersVal->data)) {
     if (!ev.isObject()) return R::Err(VfxSourceParseError::InvalidFieldType);
     const auto& eo = std::get<JsonObj>(ev.data);
@@ -506,7 +528,10 @@ atlantis::Result<VfxProgram, VfxSourceParseError> parseVfxSource(std::string_vie
         !readOptFloat(eo, "ribbonMinSegmentDist", e.ribbonMinSegmentDist) ||
         !readOptFloat(eo, "ribbonTeleportDist", e.ribbonTeleportDist) ||
         !readOptFloat(eo, "ribbonUvTileLength", e.ribbonUvTileLength) ||
-        !readOptFloat(eo, "ribbonWidth", e.ribbonWidth)) {
+        !readOptFloat(eo, "ribbonWidth", e.ribbonWidth) ||
+        !readOptBool(eo, "triggeredOnly", e.triggeredOnly) ||
+        !readOptFloat(eo, "lightingInfluence", e.lightingInfluence) ||
+        !readOptFloat(eo, "fogInfluence", e.fogInfluence)) {
       return R::Err(VfxSourceParseError::InvalidFieldType);
     }
     if (const auto* sv = findField(eo, "space"); sv && !parseSpace(*sv, e.space)) {
@@ -524,8 +549,51 @@ atlantis::Result<VfxProgram, VfxSourceParseError> parseVfxSource(std::string_vie
     if (const auto* sv = findField(eo, "proceduralShape"); sv && !parseProceduralShape(*sv, e.proceduralShape)) {
       return R::Err(VfxSourceParseError::InvalidEnum);
     }
+    if (const auto* subVal = findField(eo, "subEmitters")) {
+      if (!subVal->isArray()) return R::Err(VfxSourceParseError::InvalidFieldType);
+      for (const auto& rv : std::get<JsonArr>(subVal->data)) {
+        if (!rv.isObject()) return R::Err(VfxSourceParseError::InvalidFieldType);
+        const auto& ro = std::get<JsonObj>(rv.data);
+        VfxSubEmitterRule rule{};
+        if (const auto* tv = findField(ro, "trigger")) {
+          if (!parseSubEmitterTrigger(*tv, rule.trigger)) return R::Err(VfxSourceParseError::InvalidEnum);
+        }
+        if (!readOptU32(ro, "targetEmitterIndex", rule.targetEmitterIndex) ||
+            !readOptU32(ro, "spawnCount", rule.spawnCount) ||
+            !readOptFloat(ro, "probability", rule.probability) ||
+            !readOptFloat(ro, "inheritVelocity", rule.inheritVelocity) ||
+            !readOptBool(ro, "inheritColor", rule.inheritColor)) {
+          return R::Err(VfxSourceParseError::InvalidFieldType);
+        }
+        std::string targetId;
+        if (!readOptString(ro, "targetEmitterId", targetId)) {
+          return R::Err(VfxSourceParseError::InvalidFieldType);
+        }
+        if (!targetId.empty()) {
+          pendingSubRefs.push_back(PendingSubEmitterRef{
+              .emitterIndex = prog.emitters.size(),
+              .ruleIndex = e.subEmitters.size(),
+              .targetEmitterId = std::move(targetId),
+          });
+        }
+        e.subEmitters.push_back(rule);
+      }
+    }
     e.stableHash = computeVfxStableHash(e.id);
     prog.emitters.push_back(std::move(e));
+  }
+
+  for (const auto& ref : pendingSubRefs) {
+    bool found = false;
+    for (std::size_t idx = 0; idx < prog.emitters.size(); ++idx) {
+      if (prog.emitters[idx].id == ref.targetEmitterId) {
+        prog.emitters[ref.emitterIndex].subEmitters[ref.ruleIndex].targetEmitterIndex =
+            static_cast<std::uint32_t>(idx);
+        found = true;
+        break;
+      }
+    }
+    if (!found) return R::Err(VfxSourceParseError::InvalidProgram);
   }
 
   if (validateVfxProgram(prog).isErr()) return R::Err(VfxSourceParseError::InvalidProgram);

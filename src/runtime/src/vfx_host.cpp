@@ -293,6 +293,7 @@ VfxRuntimeStats VfxHost::stats() const noexcept {
       .lastRibbonBatches = lastRibbonBatches_,
       .uploadedBytes = lastUploadedBytes_,
       .spawnRejected = snap.spawnRejected,
+      .subEmitterSpawns = snap.subEmitterSpawns,
       .totalTicksStepped = snap.totalTicksStepped,
       .cumulativeParticleTicks = snap.cumulativeParticleTicks,
       .softParticlesDegraded = lastSoftDegraded_,
@@ -318,6 +319,8 @@ PreparedVfxViewCpu VfxHost::buildPreparedViewCpu(
     std::uint32_t textureHandle = 0U;
     std::uint32_t renderMode = 0U;
     std::uint32_t proceduralShape = 0U;
+    float lightingInfluence = 0.0f;
+    float fogInfluence = 0.0f;
     std::uint32_t instanceOrderId = 0U;
     std::uint32_t emitterIndex = 0U;
     std::uint32_t birthSeq = 0U;
@@ -367,6 +370,8 @@ PreparedVfxViewCpu VfxHost::buildPreparedViewCpu(
           .textureHandle = texHandle,
           .renderMode = static_cast<std::uint32_t>(p.renderMode),
           .proceduralShape = static_cast<std::uint32_t>(p.proceduralShape),
+          .lightingInfluence = p.lightingInfluence,
+          .fogInfluence = p.fogInfluence,
           .instanceOrderId = p.instanceOrderId,
           .emitterIndex = p.emitterIndex,
           .birthSeq = p.birthSeq,
@@ -385,8 +390,10 @@ PreparedVfxViewCpu VfxHost::buildPreparedViewCpu(
   };
   auto sortAdd = [](std::vector<AdditiveItem>& items) {
     std::stable_sort(items.begin(), items.end(), [](const AdditiveItem& a, const AdditiveItem& b) {
-      return std::tie(a.textureHandle, a.renderMode, a.proceduralShape, a.instanceOrderId, a.emitterIndex, a.birthSeq) <
-             std::tie(b.textureHandle, b.renderMode, b.proceduralShape, b.instanceOrderId, b.emitterIndex, b.birthSeq);
+      return std::tie(a.textureHandle, a.renderMode, a.proceduralShape, a.lightingInfluence, a.fogInfluence,
+                      a.instanceOrderId, a.emitterIndex, a.birthSeq) <
+             std::tie(b.textureHandle, b.renderMode, b.proceduralShape, b.lightingInfluence, b.fogInfluence,
+                      b.instanceOrderId, b.emitterIndex, b.birthSeq);
     });
   };
 
@@ -413,6 +420,8 @@ PreparedVfxViewCpu VfxHost::buildPreparedViewCpu(
           .renderMode = static_cast<std::uint32_t>(p.renderMode),
           .proceduralShape = static_cast<std::uint32_t>(p.proceduralShape),
           .textureHandle = texHandle,
+          .lightingInfluence = p.lightingInfluence,
+          .fogInfluence = p.fogInfluence,
       });
     }
   };
@@ -422,7 +431,8 @@ PreparedVfxViewCpu VfxHost::buildPreparedViewCpu(
       const std::uint32_t idx = static_cast<std::uint32_t>(out.instances.size());
       out.instances.push_back(packParticleInstance(p, soft ? p.softFadeMeters : 0.0f));
       if (!dest.empty() && dest.back().textureHandle == a.textureHandle &&
-          dest.back().renderMode == a.renderMode && dest.back().proceduralShape == a.proceduralShape) {
+          dest.back().renderMode == a.renderMode && dest.back().proceduralShape == a.proceduralShape &&
+          dest.back().lightingInfluence == a.lightingInfluence && dest.back().fogInfluence == a.fogInfluence) {
         ++dest.back().instanceCount;
       } else {
         dest.push_back(PreparedVfxAdditivePlan{
@@ -431,6 +441,8 @@ PreparedVfxViewCpu VfxHost::buildPreparedViewCpu(
             .renderMode = a.renderMode,
             .proceduralShape = a.proceduralShape,
             .textureHandle = a.textureHandle,
+            .lightingInfluence = a.lightingInfluence,
+            .fogInfluence = a.fogInfluence,
         });
       }
     }
@@ -574,6 +586,8 @@ PreparedVfxViewCpu VfxHost::buildPreparedViewCpu(
         .premultipliedAlpha = strip.blendMode == asset_system::VfxBlendMode::PremultipliedAlpha,
         .softDepthFade = useSoft,
         .textureHandle = texHandle,
+        .lightingInfluence = strip.lightingInfluence,
+        .fogInfluence = strip.fogInfluence,
     };
     ++out.visibleRibbonStrips;
     if (plan.premultipliedAlpha) {
@@ -1102,6 +1116,8 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
           .pipeline = pipes[slotMap[b.textureHandle]].get(),
           .texture = tex,
           .sampler = samp,
+          .lightingInfluence = b.lightingInfluence,
+          .fogInfluence = b.fogInfluence,
       });
     }
   };
@@ -1123,6 +1139,8 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
           .pipeline = pipes[slotMap[a.textureHandle]].get(),
           .texture = tex,
           .sampler = samp,
+          .lightingInfluence = a.lightingInfluence,
+          .fogInfluence = a.fogInfluence,
       });
     }
   };
@@ -1143,6 +1161,8 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
           .pipeline = pipes[slotMap[r.textureHandle]].get(),
           .texture = tex,
           .sampler = samp,
+          .lightingInfluence = r.lightingInfluence,
+          .fogInfluence = r.fogInfluence,
       });
     }
   };
@@ -1177,7 +1197,8 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
       const auto& prev = refs[i - 1U];
       const auto& cur = refs[i];
       if (prev.pipeline != cur.pipeline || prev.texture != cur.texture || prev.sampler != cur.sampler ||
-          prev.renderMode != cur.renderMode || prev.proceduralShape != cur.proceduralShape) {
+          prev.renderMode != cur.renderMode || prev.proceduralShape != cur.proceduralShape ||
+          prev.lightingInfluence != cur.lightingInfluence || prev.fogInfluence != cur.fogInfluence) {
         ++runs;
       }
     }

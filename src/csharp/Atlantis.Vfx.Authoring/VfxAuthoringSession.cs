@@ -650,6 +650,9 @@ public sealed class VfxAuthoringSession
         "ribbonTeleportDist" => emitter.RibbonTeleportDist,
         "ribbonUvTileLength" => emitter.RibbonUvTileLength,
         "ribbonWidth" => emitter.RibbonWidth,
+        "triggeredOnly" => emitter.TriggeredOnly ? 1.0 : 0.0,
+        "lightingInfluence" => emitter.LightingInfluence,
+        "fogInfluence" => emitter.FogInfluence,
         _ => double.NaN,
     };
 
@@ -796,6 +799,15 @@ public sealed class VfxAuthoringSession
                 return true;
             case "ribbonWidth":
                 emitter.RibbonWidth = (float)value;
+                return true;
+            case "triggeredOnly":
+                emitter.TriggeredOnly = Math.Round(value) != 0.0;
+                return true;
+            case "lightingInfluence":
+                emitter.LightingInfluence = (float)value;
+                return true;
+            case "fogInfluence":
+                emitter.FogInfluence = (float)value;
                 return true;
             default:
                 errorCode = "UnknownField";

@@ -1182,6 +1182,15 @@ set(ATLANTIS_vfx_ribbon_trail_METADATA_PATH "${ATLANTIS_vfx_ribbon_trail_METADAT
 set(ATLANTIS_vfx_ribbon_trail_GUID "${ATLANTIS_vfx_ribbon_trail_GUID}" PARENT_SCOPE)
 set(ATLANTIS_vfx_ribbon_trail_TARGET "${ATLANTIS_vfx_ribbon_trail_TARGET}" PARENT_SCOPE)
 
+atlantis_add_vfx_asset(
+  NAME vfx_firework_burst
+  SOURCE vfx/firework_burst.vfx.json
+)
+set(ATLANTIS_vfx_firework_burst_ARTIFACT_PATH "${ATLANTIS_vfx_firework_burst_ARTIFACT_PATH}" PARENT_SCOPE)
+set(ATLANTIS_vfx_firework_burst_METADATA_PATH "${ATLANTIS_vfx_firework_burst_METADATA_PATH}" PARENT_SCOPE)
+set(ATLANTIS_vfx_firework_burst_GUID "${ATLANTIS_vfx_firework_burst_GUID}" PARENT_SCOPE)
+set(ATLANTIS_vfx_firework_burst_TARGET "${ATLANTIS_vfx_firework_burst_TARGET}" PARENT_SCOPE)
+
 # Plan 0046 Milestone 3 (Spec 0046 Q1/Q7, ADR-0094, Plan 0046 P9): the
 # Bistro street-at-night scene, assembled in one build step from the
 # fetched, SHA-256-pinned content (tools/content/fetch_bistro.ps1) plus the

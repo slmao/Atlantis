@@ -1555,6 +1555,36 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
     REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
     REQUIRE(atlantis_rt_vfx_submit_commands(rt, &clearCmd, 1u, nullptr) == ATLANTIS_RESULT_OK);
     REQUIRE(atlantis_rt_vfx_release_program(rt, catalogProg) == ATLANTIS_RESULT_OK);
+
+    // Spec 0289 R1/R3/R5: register cooked .avfx v3 catalog asset (assets:vfx/firework_burst.vfx.json),
+    // step past tick 18 to trigger OnDeath sub-emitters (24 sub_sparks + 8 lit/fogged smoke_puff = 32 live), and render!
+    const auto fireworkGuid = atlantis::asset_system::parseAssetGuid("a1f20287-0001-4a2b-8c3d-100000000001").value();
+    AtlantisGuid capiFireworkGuid{};
+    std::memcpy(capiFireworkGuid.bytes, fireworkGuid.bytes.data(), 16u);
+    uint32_t fireworkProg = 0u;
+    REQUIRE(atlantis_rt_vfx_register_program_asset(rt, &capiFireworkGuid, &fireworkProg) == ATLANTIS_RESULT_OK);
+    CHECK(fireworkProg != 0u);
+    AtlantisVfxCommand fwCmds[2]{};
+    fwCmds[0].struct_size = sizeof(AtlantisVfxCommand);
+    fwCmds[0].kind = ATLANTIS_VFX_CMD_PLAY_ONESHOT;
+    fwCmds[0].program_handle = fireworkProg;
+    fwCmds[0].position[1] = 1.0f;
+    fwCmds[0].normal[1] = 1.0f;
+    fwCmds[0].scale = 1.0f;
+    fwCmds[1].struct_size = sizeof(AtlantisVfxCommand);
+    fwCmds[1].kind = ATLANTIS_VFX_CMD_STEP_TICKS;
+    fwCmds[1].step_ticks = 19u;  // evaluates ticks 0..18 -> shell dies at tick 18 -> 32 child particles!
+    AtlantisVfxCommandResult fwRes[2]{};
+    REQUIRE(atlantis_rt_vfx_submit_commands(rt, fwCmds, 2u, fwRes) == ATLANTIS_RESULT_OK);
+    CHECK(fwRes[0].result == ATLANTIS_RESULT_OK);
+    CHECK(fwRes[0].instance_handle != 0u);
+    AtlantisVfxStats fwStats{};
+    fwStats.struct_size = sizeof(AtlantisVfxStats);
+    REQUIRE(atlantis_rt_vfx_get_stats(rt, &fwStats) == ATLANTIS_RESULT_OK);
+    CHECK(fwStats.live_particles == 32u);
+    REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+    REQUIRE(atlantis_rt_vfx_submit_commands(rt, &clearCmd, 1u, nullptr) == ATLANTIS_RESULT_OK);
+    REQUIRE(atlantis_rt_vfx_release_program(rt, fireworkProg) == ATLANTIS_RESULT_OK);
   }
 
   REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);

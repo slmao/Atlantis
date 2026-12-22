@@ -49,6 +49,35 @@ public enum VfxProceduralKind : byte
     SoftSmokePuff = 3,
 }
 
+public enum VfxSubEmitterTriggerKind : byte
+{
+    None = 0,
+    OnBirth = 1,
+    OnDeath = 2,
+}
+
+public sealed class VfxSubEmitterRuleModel
+{
+    public VfxSubEmitterTriggerKind Trigger { get; set; } = VfxSubEmitterTriggerKind.OnDeath;
+    public string? TargetEmitterId { get; set; }
+    public uint? TargetEmitterIndex { get; set; }
+    public uint SpawnCount { get; set; } = 8u;
+    public float Probability { get; set; } = 1.0f;
+    public float InheritVelocity { get; set; }
+    public bool InheritColor { get; set; }
+
+    public VfxSubEmitterRuleModel Clone() => new()
+    {
+        Trigger = Trigger,
+        TargetEmitterId = TargetEmitterId,
+        TargetEmitterIndex = TargetEmitterIndex,
+        SpawnCount = SpawnCount,
+        Probability = Probability,
+        InheritVelocity = InheritVelocity,
+        InheritColor = InheritColor,
+    };
+}
+
 public sealed class VfxParameterModel
 {
     public string Id { get; set; } = "intensity";
@@ -134,6 +163,12 @@ public sealed class VfxEmitterModel
     public float RibbonUvTileLength { get; set; } = 1.0f;
     public float RibbonWidth { get; set; } = 0.25f;
 
+    // Spec 0289 (F3 / .avfx v3) additive fields:
+    public bool TriggeredOnly { get; set; }
+    public float LightingInfluence { get; set; }
+    public float FogInfluence { get; set; }
+    public List<VfxSubEmitterRuleModel> SubEmitters { get; set; } = [];
+
     public static float[] MakeConstantCurve(float value)
     {
         var arr = new float[CurveSampleCount];
@@ -204,6 +239,10 @@ public sealed class VfxEmitterModel
         RibbonTeleportDist = RibbonTeleportDist,
         RibbonUvTileLength = RibbonUvTileLength,
         RibbonWidth = RibbonWidth,
+        TriggeredOnly = TriggeredOnly,
+        LightingInfluence = LightingInfluence,
+        FogInfluence = FogInfluence,
+        SubEmitters = SubEmitters.Select(static r => r.Clone()).ToList(),
     };
 }
 
@@ -665,6 +704,156 @@ public sealed class VfxEffectDocument
         };
     }
 
+    public static VfxEffectDocument CreateFireworkBurst()
+    {
+        var shell = new VfxEmitterModel
+        {
+            Id = "shell",
+            DisplayName = "礼花弹 Shell",
+            Enabled = true,
+            Space = VfxSpace.World,
+            EmitShape = VfxShapeKind.Point,
+            RenderMode = VfxRenderKind.StretchedBillboard,
+            BlendMode = VfxBlendKind.Additive,
+            ProceduralShape = VfxProceduralKind.SparkStreak,
+            StartTick = 0u,
+            BurstCount = 1u,
+            LoopCount = 1u,
+            LoopPeriodTicks = 72u,
+            Capacity = 4u,
+            LocalOffset = [0.0f, 0.1f, 0.0f],
+            SpeedMin = 9.0f,
+            SpeedMax = 9.0f,
+            TiltMinRadians = 1.48f,
+            TiltMaxRadians = 1.57f,
+            LifeTicksMin = 18u,
+            LifeTicksMax = 18u,
+            SizeMin = 0.30f,
+            SizeMax = 0.30f,
+            BaseColorRgba = [1.0f, 0.85f, 0.45f, 1.0f],
+            HdrIntensity = 4.2f,
+            Gravity = [0.0f, -6.0f, 0.0f],
+            Drag = 0.25f,
+            StretchFactor = 0.07f,
+            StretchMinLength = 0.25f,
+            FogInfluence = 0.35f,
+            SubEmitters =
+            [
+                new VfxSubEmitterRuleModel
+                {
+                    Trigger = VfxSubEmitterTriggerKind.OnDeath,
+                    TargetEmitterId = "sub_sparks",
+                    SpawnCount = 24u,
+                    Probability = 1.0f,
+                    InheritVelocity = 0.20f,
+                    InheritColor = true,
+                },
+                new VfxSubEmitterRuleModel
+                {
+                    Trigger = VfxSubEmitterTriggerKind.OnDeath,
+                    TargetEmitterId = "smoke_puff",
+                    SpawnCount = 8u,
+                    Probability = 1.0f,
+                    InheritVelocity = 0.10f,
+                    InheritColor = false,
+                },
+            ],
+        };
+
+        var subSparks = new VfxEmitterModel
+        {
+            Id = "sub_sparks",
+            DisplayName = "子火花 Sub Sparks",
+            Enabled = true,
+            Space = VfxSpace.World,
+            EmitShape = VfxShapeKind.Sphere,
+            RenderMode = VfxRenderKind.StretchedBillboard,
+            BlendMode = VfxBlendKind.Additive,
+            ProceduralShape = VfxProceduralKind.SparkStreak,
+            TriggeredOnly = true,
+            BurstCount = 0u,
+            Capacity = 128u,
+            ShapeRadius = 0.12f,
+            SpeedMin = 3.2f,
+            SpeedMax = 6.4f,
+            TiltMinRadians = -1.2f,
+            TiltMaxRadians = 1.2f,
+            LifeTicksMin = 22u,
+            LifeTicksMax = 30u,
+            SizeMin = 0.16f,
+            SizeMax = 0.24f,
+            BaseColorRgba = [1.0f, 0.65f, 0.28f, 1.0f],
+            HdrIntensity = 3.8f,
+            Gravity = [0.0f, -9.8f, 0.0f],
+            Drag = 1.2f,
+            StretchFactor = 0.06f,
+            StretchMinLength = 0.14f,
+            FogInfluence = 0.50f,
+        };
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            float u = i / (float)(VfxEmitterModel.CurveSampleCount - 1);
+            subSparks.SizeOverLifeLut[i] = 1.0f - 0.55f * u;
+            subSparks.ColorOverLifeLut[i * 4 + 3] = MathF.Pow(1.0f - u, 1.35f);
+        }
+
+        var smokePuff = new VfxEmitterModel
+        {
+            Id = "smoke_puff",
+            DisplayName = "受光烟团 Smoke Puff",
+            Enabled = true,
+            Space = VfxSpace.World,
+            EmitShape = VfxShapeKind.Sphere,
+            RenderMode = VfxRenderKind.Billboard,
+            BlendMode = VfxBlendKind.PremultipliedAlpha,
+            ProceduralShape = VfxProceduralKind.SoftSmokePuff,
+            TriggeredOnly = true,
+            BurstCount = 0u,
+            Capacity = 64u,
+            ShapeRadius = 0.25f,
+            SpeedMin = 0.4f,
+            SpeedMax = 1.2f,
+            TiltMinRadians = -1.0f,
+            TiltMaxRadians = 1.2f,
+            LifeTicksMin = 36u,
+            LifeTicksMax = 44u,
+            SizeMin = 0.85f,
+            SizeMax = 1.35f,
+            RotationMaxRadians = 6.2831853f,
+            BaseColorRgba = [0.58f, 0.60f, 0.65f, 0.72f],
+            HdrIntensity = 1.0f,
+            Buoyancy = 0.85f,
+            Drag = 1.8f,
+            SoftFadeMeters = 0.35f,
+            LightingInfluence = 0.85f,
+            FogInfluence = 0.90f,
+        };
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            float u = i / (float)(VfxEmitterModel.CurveSampleCount - 1);
+            smokePuff.SizeOverLifeLut[i] = 0.65f + 1.15f * u;
+            smokePuff.ColorOverLifeLut[i * 4 + 3] = MathF.Min(1.0f, u * 5.0f) * MathF.Pow(1.0f - u, 1.5f);
+        }
+
+        return new VfxEffectDocument
+        {
+            Schema = CurrentSchema,
+            Id = "fx.firework_burst",
+            AssetGuid = "a1f20287-0001-4a2b-8c3d-100000000001",
+            DisplayName = "礼花子发射器 Firework_Burst",
+            TickHz = 60u,
+            Seed = 108u,
+            BoundsMin = [-6.0f, -0.5f, -6.0f],
+            BoundsMax = [6.0f, 9.0f, 6.0f],
+            Parameters =
+            [
+                new VfxParameterModel { Id = "intensity", Type = VfxParameterKind.Float, DefaultValue = [1.0f, 0.0f, 0.0f, 1.0f], MinValue = 0.0f, MaxValue = 4.0f },
+                new VfxParameterModel { Id = "tint", Type = VfxParameterKind.LinearRgb, DefaultValue = [1.0f, 0.72f, 0.35f, 1.0f], MinValue = 0.0f, MaxValue = 4.0f },
+            ],
+            Emitters = [shell, subSparks, smokePuff],
+        };
+    }
+
     public static VfxEffectDocument CreateFromTemplate(string templateName, string? idOverride = null)
     {
         VfxEffectDocument doc = templateName.ToLowerInvariant() switch
@@ -674,8 +863,9 @@ public sealed class VfxEffectDocument
             "smoke" or "smoke_column" or "smoke_loop" => CreateSmokeColumn(),
             "fire" or "fire_loop" => CreateFireLoop(),
             "ribbon" or "ribbon_trail" => CreateRibbonTrail(),
+            "firework" or "firework_burst" => CreateFireworkBurst(),
             "blank" => CreateBlank(),
-            _ => throw new ArgumentException($"Unknown VFX template '{templateName}'. Supported: impact_metal, muzzle_flash, smoke_column, fire_loop, ribbon_trail, blank."),
+            _ => throw new ArgumentException($"Unknown VFX template '{templateName}'. Supported: impact_metal, muzzle_flash, smoke_column, fire_loop, ribbon_trail, firework_burst, blank."),
         };
         if (!string.IsNullOrWhiteSpace(idOverride)) doc.Id = idOverride;
         return doc;

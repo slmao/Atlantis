@@ -340,6 +340,193 @@ void VfxEvaluator::stepInstanceTick(InstanceSlot& inst, std::uint32_t& worldLive
   std::uint32_t instanceLive = 0U;
   bool allEmittersFinished = true;
 
+  struct SubEmitEvent {
+    std::uint32_t targetEmitterIndex = 0U;
+    std::uint32_t spawnCount = 0U;
+    std::uint8_t depth = 0U;
+    std::array<float, 3> originWorldPos{};
+    std::array<float, 3> parentWorldVel{};
+    std::array<float, 4> parentColor{1.0f, 1.0f, 1.0f, 1.0f};
+    float inheritVelocity = 0.0f;
+    bool inheritColor = false;
+  };
+  std::vector<SubEmitEvent> pendingSubEmits;
+
+  const auto toWorldPos = [&](const std::array<float, 3>& p, asset_system::VfxSimulationSpace space) noexcept {
+    if (space == asset_system::VfxSimulationSpace::World) return p;
+    const auto wp = transformVector(p, right, up, forward, inst.transform.scale);
+    return std::array<float, 3>{
+        inst.transform.position[0] + wp[0],
+        inst.transform.position[1] + wp[1],
+        inst.transform.position[2] + wp[2],
+    };
+  };
+  const auto toWorldVel = [&](const std::array<float, 3>& v, asset_system::VfxSimulationSpace space) noexcept {
+    if (space == asset_system::VfxSimulationSpace::World) return v;
+    return transformVector(v, right, up, forward, inst.transform.scale);
+  };
+  const auto enqueueSubEmitRules = [&](std::size_t sourceEmitterIdx, const LiveParticle& parentPt,
+                                       asset_system::VfxSubEmitterTrigger trigger) {
+    if (parentPt.depth >= asset_system::kVfxMaxSubEmitterDepth) return;
+    const auto& srcEm = prog.emitters[sourceEmitterIdx];
+    if (srcEm.subEmitters.empty()) return;
+    const std::uint32_t srcHash =
+        srcEm.stableHash != 0U ? srcEm.stableHash : asset_system::computeVfxStableHash(srcEm.id);
+    const std::uint32_t modTag = (trigger == asset_system::VfxSubEmitterTrigger::OnDeath) ? 6U : 7U;
+    const auto pWorldPos = toWorldPos(parentPt.position, srcEm.space);
+    const auto pWorldVel = toWorldVel(parentPt.velocity, srcEm.space);
+    for (std::uint32_t rIdx = 0U; rIdx < static_cast<std::uint32_t>(srcEm.subEmitters.size()); ++rIdx) {
+      const auto& rule = srcEm.subEmitters[rIdx];
+      if (rule.trigger != trigger || rule.spawnCount == 0U) continue;
+      if (rule.targetEmitterIndex >= prog.emitters.size()) continue;
+      const auto& tgtEm = prog.emitters[rule.targetEmitterIndex];
+      if (!tgtEm.enabled || tgtEm.renderMode == asset_system::VfxRenderMode::Ribbon) continue;
+      if (rule.probability <= 0.0f) continue;
+      if (rule.probability < 1.0f &&
+          vfxRandom01(inst.seed, srcHash, parentPt.birthSeq, modTag, rIdx) > rule.probability) {
+        continue;
+      }
+      pendingSubEmits.push_back(SubEmitEvent{
+          .targetEmitterIndex = rule.targetEmitterIndex,
+          .spawnCount = rule.spawnCount,
+          .depth = static_cast<std::uint8_t>(parentPt.depth + 1U),
+          .originWorldPos = pWorldPos,
+          .parentWorldVel = pWorldVel,
+          .parentColor = parentPt.baseColor,
+          .inheritVelocity = rule.inheritVelocity,
+          .inheritColor = rule.inheritColor,
+      });
+    }
+  };
+
+  const auto spawnOneParticle = [&](std::size_t emitterIdx, std::uint8_t depth,
+                                    const SubEmitEvent* subEvent) -> bool {
+    const auto& em = prog.emitters[emitterIdx];
+    auto& rt = inst.emitters[emitterIdx];
+    const std::uint32_t eHash = em.stableHash != 0U ? em.stableHash : asset_system::computeVfxStableHash(em.id);
+    const std::uint32_t birthSeq = rt.nextBirthSeq++;
+    if (rt.particles.size() >= em.capacity || worldLiveCount >= maxWorldParticles_) {
+      ++spawnRejected_;
+      return false;
+    }
+
+    const float rAz = vfxRandom01(inst.seed, eHash, birthSeq, 1U, 0U);
+    const float rTilt = vfxRandom01(inst.seed, eHash, birthSeq, 1U, 1U);
+    const float rRad = vfxRandom01(inst.seed, eHash, birthSeq, 1U, 2U);
+    const float rSpd = vfxRandom01(inst.seed, eHash, birthSeq, 2U, 0U);
+    const float rLife = vfxRandom01(inst.seed, eHash, birthSeq, 3U, 0U);
+    const float rSize = vfxRandom01(inst.seed, eHash, birthSeq, 4U, 0U);
+    const float rRot = vfxRandom01(inst.seed, eHash, birthSeq, 5U, 0U);
+    const float rAng = vfxRandom01(inst.seed, eHash, birthSeq, 5U, 1U);
+
+    const float azimuth = rAz * kTwoPi;
+    const float tilt = lerpFloat(em.tiltMinRadians, em.tiltMaxRadians, rTilt);
+    const float cosTilt = std::cos(tilt);
+    const float sinTilt = std::sin(tilt);
+    const std::array<float, 3> localDir{std::cos(azimuth) * cosTilt, sinTilt, std::sin(azimuth) * cosTilt};
+
+    std::array<float, 3> localPos = em.localOffset;
+    if (em.emitShape == asset_system::VfxEmitShape::Sphere && em.shapeRadius > 0.0f) {
+      const float rad = em.shapeRadius * std::cbrt(rRad);
+      localPos[0] += localDir[0] * rad;
+      localPos[1] += localDir[1] * rad;
+      localPos[2] += localDir[2] * rad;
+    } else if (em.emitShape == asset_system::VfxEmitShape::Cone && em.shapeRadius > 0.0f) {
+      const float rad = em.shapeRadius * std::sqrt(rRad);
+      localPos[0] += std::cos(azimuth) * rad;
+      localPos[2] += std::sin(azimuth) * rad;
+    }
+
+    const float speed = lerpFloat(em.speedMin, em.speedMax, rSpd);
+    const std::array<float, 3> localVel{localDir[0] * speed, localDir[1] * speed, localDir[2] * speed};
+
+    LiveParticle pt{};
+    if (subEvent == nullptr) {
+      if (em.space == asset_system::VfxSimulationSpace::World) {
+        const auto wp = transformVector(localPos, right, up, forward, inst.transform.scale);
+        pt.position = {
+            inst.transform.position[0] + wp[0],
+            inst.transform.position[1] + wp[1],
+            inst.transform.position[2] + wp[2],
+        };
+        pt.velocity = transformVector(localVel, right, up, forward, inst.transform.scale);
+      } else {
+        pt.position = localPos;
+        pt.velocity = localVel;
+      }
+      pt.baseColor = em.baseColorRgba;
+    } else {
+      if (em.space == asset_system::VfxSimulationSpace::World) {
+        const auto wp = transformVector(localPos, right, up, forward, inst.transform.scale);
+        const auto wv = transformVector(localVel, right, up, forward, inst.transform.scale);
+        pt.position = {
+            subEvent->originWorldPos[0] + wp[0],
+            subEvent->originWorldPos[1] + wp[1],
+            subEvent->originWorldPos[2] + wp[2],
+        };
+        pt.velocity = {
+            wv[0] + subEvent->parentWorldVel[0] * subEvent->inheritVelocity,
+            wv[1] + subEvent->parentWorldVel[1] * subEvent->inheritVelocity,
+            wv[2] + subEvent->parentWorldVel[2] * subEvent->inheritVelocity,
+        };
+      } else {
+        const float invScale = inst.transform.scale > 1e-6f ? (1.0f / inst.transform.scale) : 1.0f;
+        const std::array<float, 3> rel{
+            subEvent->originWorldPos[0] - inst.transform.position[0],
+            subEvent->originWorldPos[1] - inst.transform.position[1],
+            subEvent->originWorldPos[2] - inst.transform.position[2],
+        };
+        const std::array<float, 3> originLocal{
+            (rel[0] * right[0] + rel[1] * right[1] + rel[2] * right[2]) * invScale,
+            (rel[0] * up[0] + rel[1] * up[1] + rel[2] * up[2]) * invScale,
+            (rel[0] * forward[0] + rel[1] * forward[1] + rel[2] * forward[2]) * invScale,
+        };
+        const std::array<float, 3> pVelLocal{
+            (subEvent->parentWorldVel[0] * right[0] + subEvent->parentWorldVel[1] * right[1] +
+             subEvent->parentWorldVel[2] * right[2]) *
+                invScale,
+            (subEvent->parentWorldVel[0] * up[0] + subEvent->parentWorldVel[1] * up[1] +
+             subEvent->parentWorldVel[2] * up[2]) *
+                invScale,
+            (subEvent->parentWorldVel[0] * forward[0] + subEvent->parentWorldVel[1] * forward[1] +
+             subEvent->parentWorldVel[2] * forward[2]) *
+                invScale,
+        };
+        pt.position = {originLocal[0] + localPos[0], originLocal[1] + localPos[1], originLocal[2] + localPos[2]};
+        pt.velocity = {
+            localVel[0] + pVelLocal[0] * subEvent->inheritVelocity,
+            localVel[1] + pVelLocal[1] * subEvent->inheritVelocity,
+            localVel[2] + pVelLocal[2] * subEvent->inheritVelocity,
+        };
+      }
+      pt.baseColor = em.baseColorRgba;
+      if (subEvent->inheritColor) {
+        pt.baseColor[0] *= subEvent->parentColor[0];
+        pt.baseColor[1] *= subEvent->parentColor[1];
+        pt.baseColor[2] *= subEvent->parentColor[2];
+      }
+    }
+
+    pt.birthTick = t;
+    const std::uint32_t lifeSpan = em.lifeTicksMax - em.lifeTicksMin;
+    pt.lifeTicks = em.lifeTicksMin +
+                   (lifeSpan == 0U ? 0U : static_cast<std::uint32_t>(rLife * static_cast<float>(lifeSpan + 1U)) % (lifeSpan + 1U));
+    pt.lifeTicks = std::max<std::uint32_t>(1U, pt.lifeTicks);
+    pt.birthSeq = birthSeq;
+    pt.baseSize = lerpFloat(em.sizeMin, em.sizeMax, rSize) * inst.transform.scale;
+    pt.rotation = lerpFloat(em.rotationMinRadians, em.rotationMaxRadians, rRot);
+    pt.angularVelocity = lerpFloat(em.angularVelocityMin, em.angularVelocityMax, rAng);
+    pt.depth = depth;
+
+    rt.particles.push_back(pt);
+    ++worldLiveCount;
+    if (subEvent != nullptr) {
+      ++subEmitterSpawns_;
+    }
+    enqueueSubEmitRules(emitterIdx, pt, asset_system::VfxSubEmitterTrigger::OnBirth);
+    return true;
+  };
+
   for (std::size_t eIdx = 0U; eIdx < prog.emitters.size(); ++eIdx) {
     const auto& em = prog.emitters[eIdx];
     auto& rt = inst.emitters[eIdx];
@@ -440,13 +627,13 @@ void VfxEvaluator::stepInstanceTick(InstanceSlot& inst, std::uint32_t& worldLive
       continue;
     }
 
-    const std::uint32_t eHash = em.stableHash != 0U ? em.stableHash : asset_system::computeVfxStableHash(em.id);
-
     // 1. Cull particles dead on or before tick t: alive on [birthTick, birthTick + lifeTicks).
     std::size_t write = 0U;
     for (std::size_t i = 0U; i < rt.particles.size(); ++i) {
       const auto& pt = rt.particles[i];
       if (pt.birthTick + pt.lifeTicks <= t) {
+        enqueueSubEmitRules(eIdx, pt, asset_system::VfxSubEmitterTrigger::OnDeath);
+        if (worldLiveCount > 0U) --worldLiveCount;
         continue;
       }
       if (write != i) rt.particles[write] = pt;
@@ -469,8 +656,8 @@ void VfxEvaluator::stepInstanceTick(InstanceSlot& inst, std::uint32_t& worldLive
       pt.rotation += pt.angularVelocity * dt;
     }
 
-    // 3. Spawn new particles for tick t at age 0 (only while Playing and enabled).
-    if (!em.enabled || inst.state == VfxInstanceState::Draining) {
+    // 3. Spawn new particles for tick t at age 0 (only while Playing, enabled, and not triggeredOnly).
+    if (!em.enabled || em.triggeredOnly || inst.state == VfxInstanceState::Draining) {
       rt.emissionFinished = true;
     } else if (t >= em.startTick) {
       const std::uint32_t elapsed = t - em.startTick;
@@ -504,74 +691,27 @@ void VfxEvaluator::stepInstanceTick(InstanceSlot& inst, std::uint32_t& worldLive
       }
 
       for (std::uint32_t s = 0U; s < toSpawn; ++s) {
-        const std::uint32_t birthSeq = rt.nextBirthSeq++;
-        if (rt.particles.size() >= em.capacity || worldLiveCount >= maxWorldParticles_) {
-          ++spawnRejected_;
-          continue;
-        }
-
-        const float rAz = vfxRandom01(inst.seed, eHash, birthSeq, 1U, 0U);
-        const float rTilt = vfxRandom01(inst.seed, eHash, birthSeq, 1U, 1U);
-        const float rRad = vfxRandom01(inst.seed, eHash, birthSeq, 1U, 2U);
-        const float rSpd = vfxRandom01(inst.seed, eHash, birthSeq, 2U, 0U);
-        const float rLife = vfxRandom01(inst.seed, eHash, birthSeq, 3U, 0U);
-        const float rSize = vfxRandom01(inst.seed, eHash, birthSeq, 4U, 0U);
-        const float rRot = vfxRandom01(inst.seed, eHash, birthSeq, 5U, 0U);
-        const float rAng = vfxRandom01(inst.seed, eHash, birthSeq, 5U, 1U);
-
-        const float azimuth = rAz * kTwoPi;
-        const float tilt = lerpFloat(em.tiltMinRadians, em.tiltMaxRadians, rTilt);
-        const float cosTilt = std::cos(tilt);
-        const float sinTilt = std::sin(tilt);
-        const std::array<float, 3> localDir{std::cos(azimuth) * cosTilt, sinTilt, std::sin(azimuth) * cosTilt};
-
-        std::array<float, 3> localPos = em.localOffset;
-        if (em.emitShape == asset_system::VfxEmitShape::Sphere && em.shapeRadius > 0.0f) {
-          const float rad = em.shapeRadius * std::cbrt(rRad);
-          localPos[0] += localDir[0] * rad;
-          localPos[1] += localDir[1] * rad;
-          localPos[2] += localDir[2] * rad;
-        } else if (em.emitShape == asset_system::VfxEmitShape::Cone && em.shapeRadius > 0.0f) {
-          const float rad = em.shapeRadius * std::sqrt(rRad);
-          localPos[0] += std::cos(azimuth) * rad;
-          localPos[2] += std::sin(azimuth) * rad;
-        }
-
-        const float speed = lerpFloat(em.speedMin, em.speedMax, rSpd);
-        const std::array<float, 3> localVel{localDir[0] * speed, localDir[1] * speed, localDir[2] * speed};
-
-        LiveParticle pt{};
-        if (em.space == asset_system::VfxSimulationSpace::World) {
-          const auto wp = transformVector(localPos, right, up, forward, inst.transform.scale);
-          pt.position = {
-              inst.transform.position[0] + wp[0],
-              inst.transform.position[1] + wp[1],
-              inst.transform.position[2] + wp[2],
-          };
-          pt.velocity = transformVector(localVel, right, up, forward, inst.transform.scale);
-        } else {
-          pt.position = localPos;
-          pt.velocity = localVel;
-        }
-        pt.birthTick = t;
-        const std::uint32_t lifeSpan = em.lifeTicksMax - em.lifeTicksMin;
-        pt.lifeTicks = em.lifeTicksMin + (lifeSpan == 0U ? 0U : static_cast<std::uint32_t>(rLife * static_cast<float>(lifeSpan + 1U)) % (lifeSpan + 1U));
-        pt.lifeTicks = std::max<std::uint32_t>(1U, pt.lifeTicks);
-        pt.birthSeq = birthSeq;
-        pt.baseSize = lerpFloat(em.sizeMin, em.sizeMax, rSize) * inst.transform.scale;
-        pt.rotation = lerpFloat(em.rotationMinRadians, em.rotationMaxRadians, rRot);
-        pt.angularVelocity = lerpFloat(em.angularVelocityMin, em.angularVelocityMax, rAng);
-        pt.baseColor = em.baseColorRgba;
-
-        rt.particles.push_back(pt);
-        ++worldLiveCount;
+        static_cast<void>(spawnOneParticle(eIdx, 0U, nullptr));
       }
     } else {
       rt.emissionFinished = false;
     }
 
     if (!rt.emissionFinished) allEmittersFinished = false;
-    instanceLive += static_cast<std::uint32_t>(rt.particles.size());
+  }
+
+  // 4. Drain bounded FIFO sub-emitter events deterministically (depth <= kVfxMaxSubEmitterDepth guarantees termination).
+  for (std::size_t qIdx = 0U; qIdx < pendingSubEmits.size(); ++qIdx) {
+    const SubEmitEvent ev = pendingSubEmits[qIdx];
+    for (std::uint32_t s = 0U; s < ev.spawnCount; ++s) {
+      static_cast<void>(spawnOneParticle(ev.targetEmitterIndex, ev.depth, &ev));
+    }
+  }
+
+  for (std::size_t eIdx = 0U; eIdx < prog.emitters.size(); ++eIdx) {
+    if (prog.emitters[eIdx].renderMode != asset_system::VfxRenderMode::Ribbon) {
+      instanceLive += static_cast<std::uint32_t>(inst.emitters[eIdx].particles.size());
+    }
   }
 
   if (allEmittersFinished && instanceLive == 0U) {
@@ -642,6 +782,7 @@ void VfxEvaluator::rebuildSnapshot() {
   snapshot_.liveRibbonPoints = 0U;
   snapshot_.peakLiveParticles = peakLiveParticles_;
   snapshot_.spawnRejected = spawnRejected_;
+  snapshot_.subEmitterSpawns = subEmitterSpawns_;
   snapshot_.cumulativeParticleTicks = cumulativeParticleTicks_;
   snapshot_.hasSoftVfx = false;
   snapshot_.particles.clear();
@@ -698,6 +839,8 @@ void VfxEvaluator::rebuildSnapshot() {
             VfxSnapshotRibbon strip{};
             strip.blendMode = em.blendMode;
             strip.softFadeMeters = em.softFadeMeters;
+            strip.lightingInfluence = em.lightingInfluence;
+            strip.fogInfluence = em.fogInfluence;
             strip.textureSlotIndex = em.textureSlotIndex;
             strip.instanceOrderId = slot.orderId;
             strip.emitterIndex = static_cast<std::uint32_t>(eIdx);
@@ -818,6 +961,8 @@ void VfxEvaluator::rebuildSnapshot() {
         sp.nextUvOffset = {static_cast<float>(nextCol) * uvScaleX, static_cast<float>(nextRow) * uvScaleY};
         sp.flipbookBlendFactor = blendFrac;
         sp.softFadeMeters = em.softFadeMeters;
+        sp.lightingInfluence = em.lightingInfluence;
+        sp.fogInfluence = em.fogInfluence;
         sp.renderMode = em.renderMode;
         sp.blendMode = em.blendMode;
         sp.proceduralShape = em.proceduralShape;

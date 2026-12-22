@@ -2,6 +2,7 @@
 
 #include <atlantis/assert.h>
 
+#include <algorithm>
 #include <charconv>
 
 namespace atlantis::runtime::cli {
@@ -33,6 +34,8 @@ constexpr std::string_view kUsageText =
     "                        [--sessions <n>] [--session-gap-minutes <m>] [the --gate options above]\n"
     "       atlantis_runtime --gate --applies [--applicability <file>]   (changed paths on stdin)\n"
     "       atlantis_runtime --canary [--output <path>] [--json] [--pin-process on|off]\n"
+    "       atlantis_runtime --vfx-preview <avfx-path> [--vfx-capture-dir <dir>] [--vfx-ticks <t0,t1,...>]\n"
+    "                        [--vfx-seed <u32>] [--scene <name>] [--render-path forward|deferred]\n"
     "\n"
     "<name> is one of: integrated_showcase_demo, ibl_material_demo, pbr_normal_map_demo, "
     "pbr_materials_showcase\n"
@@ -150,6 +153,9 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
   std::string_view pinText, requireMainsText;
   std::string_view runsText, baselinesDir, profileId, policyPath, idleWaitText, preheatText, sessionsText, gapText;
   std::string_view categoryText, reasonText, recordTo, applicabilityPath, warmupSecondsText;
+  // Spec 0289 R4 / ADR 0326 D3: executable-private --vfx-preview mode.
+  int vfxPreviewCount = 0, vfxCaptureDirCount = 0, vfxTicksCount = 0, vfxSeedCount = 0;
+  std::string_view vfxPreviewPath, vfxCaptureDir, vfxTicksText, vfxSeedText;
 
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg = argv[i];
@@ -350,6 +356,26 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
       if (++applicabilityCount > 1) return makeError("--applicability supplied more than once");
       if (i + 1 >= argc) return makeError("--applicability requires a value");
       applicabilityPath = argv[++i];
+    } else if (arg == "--vfx-preview") {
+      if (++vfxPreviewCount > 1) return makeError("--vfx-preview supplied more than once");
+      if (i + 1 >= argc || std::string_view(argv[i + 1]).empty() || std::string_view(argv[i + 1]).starts_with("--"))
+        return makeError("--vfx-preview requires an .avfx file path");
+      vfxPreviewPath = argv[++i];
+    } else if (arg == "--vfx-capture-dir") {
+      if (++vfxCaptureDirCount > 1) return makeError("--vfx-capture-dir supplied more than once");
+      if (i + 1 >= argc || std::string_view(argv[i + 1]).empty() || std::string_view(argv[i + 1]).starts_with("--"))
+        return makeError("--vfx-capture-dir requires a directory path");
+      vfxCaptureDir = argv[++i];
+    } else if (arg == "--vfx-ticks") {
+      if (++vfxTicksCount > 1) return makeError("--vfx-ticks supplied more than once");
+      if (i + 1 >= argc || std::string_view(argv[i + 1]).empty() || std::string_view(argv[i + 1]).starts_with("--"))
+        return makeError("--vfx-ticks requires a comma-separated list of tick indices");
+      vfxTicksText = argv[++i];
+    } else if (arg == "--vfx-seed") {
+      if (++vfxSeedCount > 1) return makeError("--vfx-seed supplied more than once");
+      if (i + 1 >= argc || std::string_view(argv[i + 1]).empty())
+        return makeError("--vfx-seed requires an unsigned 32-bit integer");
+      vfxSeedText = argv[++i];
     } else if (arg == "--help") {
       if (++helpCount > 1) return makeError("--help supplied more than once");
     } else if (arg == "--list-scenes") {
@@ -490,6 +516,54 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
     return makeError("--runs, --baselines, --profile, --policy, --idle-wait, --preheat-seconds, --record, --applies, "
                      "--sessions, --session-gap-minutes, --reason-category, --reason, --record-to, --applicability and "
                      "--require-mains require --gate");
+  }
+  const int vfxSubOptions = vfxCaptureDirCount + vfxTicksCount + vfxSeedCount;
+  if (vfxPreviewCount == 0 && vfxSubOptions > 0) {
+    return makeError("--vfx-capture-dir, --vfx-ticks and --vfx-seed require --vfx-preview");
+  }
+  std::optional<VfxPreviewRequest> vfxPreviewReq;
+  if (vfxPreviewCount > 0) {
+    if (benchmarkCount > 0 || gateCount > 0 || canaryCount > 0 || execCount > 0 || listenCount > 0 ||
+        sessionFileCount > 0 || editorCount > 0 || helpCount > 0 || listScenesCount > 0) {
+      return makeError("--vfx-preview may not be combined with --benchmark, --gate, --canary, --exec, --listen, "
+                       "--session-file, --editor, --help or --list-scenes");
+    }
+    VfxPreviewRequest req;
+    req.avfxPath = std::string(vfxPreviewPath);
+    if (vfxCaptureDirCount > 0) {
+      req.captureDir = std::string(vfxCaptureDir);
+    }
+    if (vfxTicksCount > 0) {
+      std::size_t pos = 0;
+      while (pos <= vfxTicksText.size()) {
+        const std::size_t comma = vfxTicksText.find(',', pos);
+        const std::string_view tok =
+            comma == std::string_view::npos ? vfxTicksText.substr(pos) : vfxTicksText.substr(pos, comma - pos);
+        unsigned int tickVal = 0;
+        if (!parseUnsigned(tok, 0, 100000, tickVal)) {
+          return makeError(std::string("invalid --vfx-ticks value: ").append(vfxTicksText));
+        }
+        req.captureTicks.push_back(static_cast<std::uint32_t>(tickVal));
+        if (req.captureTicks.size() > 32U) {
+          return makeError("--vfx-ticks accepts at most 32 tick indices");
+        }
+        if (comma == std::string_view::npos) break;
+        pos = comma + 1;
+      }
+      std::sort(req.captureTicks.begin(), req.captureTicks.end());
+      req.captureTicks.erase(std::unique(req.captureTicks.begin(), req.captureTicks.end()), req.captureTicks.end());
+    } else if (req.captureDir.has_value()) {
+      req.captureTicks = {0U, 18U, 26U, 44U};
+    }
+    if (vfxSeedCount > 0) {
+      std::uint32_t seedVal = 0;
+      const auto res = std::from_chars(vfxSeedText.data(), vfxSeedText.data() + vfxSeedText.size(), seedVal);
+      if (res.ec != std::errc() || res.ptr != vfxSeedText.data() + vfxSeedText.size()) {
+        return makeError(std::string("invalid --vfx-seed value: ").append(vfxSeedText));
+      }
+      req.seed = seedVal;
+    }
+    vfxPreviewReq = std::move(req);
   }
   if (gateCount > 0) {
     if (benchmarkCount > 0 || execCount > 0 || listenCount > 0 || sessionFileCount > 0 || editorCount > 0 ||
@@ -755,6 +829,7 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
   result.allowSceneSaveAs = allowSceneSaveAs;
   result.allowPrefabRegistration = allowPrefabRegistration;
   result.projectAssets = projectAssets;
+  result.vfxPreview = std::move(vfxPreviewReq);
   return result;
 }
 

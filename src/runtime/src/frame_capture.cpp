@@ -722,6 +722,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     if (!screenshotAlreadyWaitedIdle && device_->waitIdle().isErr()) return E::CaptureFailed;
     preparedAo.resize(variants.size());
   }
+  std::optional<renderer::VfxRenderInput> captureLookVfx;
   for (auto& variant : variants) {
     if (planarView) cullPrimaryForPlanar(variant);
     const auto variantCam = toRendererCameraState(
@@ -966,6 +967,36 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       }
     }
 #endif
+    if (vfxHost_.hasVisibleParticles()) {
+      const auto clip = renderer::cameraViewProjection(camera.view, camera.projection);
+      const auto vfxClip =
+          temporalReady ? renderer::temporalFrustumClip(clip, static_cast<float>(extent.width),
+                                                        static_cast<float>(extent.height))
+                        : clip;
+#ifdef ATLANTIS_DEFERRED_FRAME
+      const bool depthWillBeSampleable =
+          sceneScreenshot ? (scratch->deferred.depth ? scratch->deferred.depth->isSampleable() : vfxHost_.hasSoftVfx())
+                          : (captureTemporalDepth != nullptr);
+#else
+      const bool depthWillBeSampleable = (captureTemporalDepth != nullptr);
+#endif
+      if (auto v = vfxHost_.prepareForFrame(*device_, variantCam.worldPosition, vfxClip, extent, depthWillBeSampleable)) {
+        captureLookVfx.emplace(*v);
+        add(&v->blendPipeline);
+        add(&v->additivePipeline);
+        add(v->softCopyPipeline);
+        add(v->softBlendPipeline);
+        add(v->softAdditivePipeline);
+        for (const auto& b : v->blendParticles) add(b.pipeline);
+        for (const auto& b : v->additiveBatches) add(b.pipeline);
+        for (const auto& b : v->softBlendParticles) add(b.pipeline);
+        for (const auto& b : v->softAdditiveBatches) add(b.pipeline);
+        for (const auto& b : v->blendRibbonBatches) add(b.pipeline);
+        for (const auto& b : v->additiveRibbonBatches) add(b.pipeline);
+        for (const auto& b : v->softBlendRibbonBatches) add(b.pipeline);
+        for (const auto& b : v->softAdditiveRibbonBatches) add(b.pipeline);
+      }
+    }
     if (rhi::Buffer* skinPalette = animationHost_.jointPaletteBuffer();
         skinPalette != nullptr &&
         std::ranges::any_of(variant.items, [](const DrawItem& item) { return item.skinBuffer != nullptr; })) {
@@ -1061,7 +1092,8 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       scratch->depth = std::move(scratch->deferred.depth);
     } else if (!hasDofDepth && !scratch->depth) {
       auto depth = device_->createTexture({.extent = extent,
-                                          .sampled = screenshotDecals.has_value() || screenshotWater.has_value(),
+                                          .sampled = screenshotDecals.has_value() || screenshotWater.has_value() ||
+                                                     vfxHost_.hasSoftVfx(),
                                           .debugName = ATL_DEBUG_NAME("deferred_capture_forward_depth"),
                                           .allocation = limit});
       if (depth.isErr()) return scratchFailure(depth.error() == rhi::TextureCreateError::BudgetExceeded ? "budget" : "capture-depth");
@@ -1267,13 +1299,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
                               : std::span<rhi::Pipeline* const>(variant.maskShadowPipelines),
       });
     }
-    std::optional<renderer::VfxRenderInput> captureLookVfx;
-    if (vfxHost_.hasVisibleParticles()) {
-      if (auto v = vfxHost_.prepareForFrame(*device_, std::array{position.x, position.y, position.z}, primaryClip,
-                                            extent, captureDepth.isSampleable())) {
-        captureLookVfx.emplace(*v);
-      }
-    }
+    // captureLookVfx was prepared before checkIsolatedBindings() so its pipelines are included in the isolated pool.
 #ifdef ATLANTIS_DEFERRED_FRAME
     const bool drawUi =
         sceneScreenshot && uiRenderHost_.hasBatches() && uiRenderHost_.prepareForFormat(*device_, *lastSeenFormat_);

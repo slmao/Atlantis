@@ -1190,3 +1190,45 @@ TEST_CASE("parseCommandLine(): Spec 0260 --diffuse-gi mode selection and validat
   requireError(parse({"--gate", "--diffuse-gi", "probe-world"}), "--diffuse-gi requires scene or benchmark mode");
   requireError(parse({"--help", "--diffuse-gi", "probe-world"}), "--diffuse-gi requires scene or benchmark mode");
 }
+
+TEST_CASE("parseCommandLine(): Spec 0289 --vfx-preview live and capture CLI validation", "[runtime][cli]") {
+  const auto whitelist = makeFixtureWhitelist();
+  const auto parse = [&](std::initializer_list<std::string_view> args) {
+    FakeArgv fa{args};
+    return parseCommandLine(fa.argc(), fa.argv(), whitelist);
+  };
+
+  CHECK_FALSE(parse({}).vfxPreview.has_value());
+
+  const auto live = parse({"--vfx-preview", "D:/tmp/firework.avfx"});
+  requireRunScene(live, whitelist, kDefaultSceneName);
+  REQUIRE(live.vfxPreview.has_value());
+  CHECK(live.vfxPreview->avfxPath == "D:/tmp/firework.avfx");
+  CHECK_FALSE(live.vfxPreview->captureDir.has_value());
+  CHECK(live.vfxPreview->captureTicks.empty());
+
+  const auto capDefault = parse({"--vfx-preview", "firework.avfx", "--vfx-capture-dir", "D:/tmp/out"});
+  REQUIRE(capDefault.outcome == CommandLineOutcome::RunScene);
+  REQUIRE(capDefault.vfxPreview.has_value());
+  CHECK(capDefault.vfxPreview->captureDir == std::optional<std::string>{"D:/tmp/out"});
+  CHECK(capDefault.vfxPreview->captureTicks == std::vector<std::uint32_t>{0U, 18U, 26U, 44U});
+
+  const auto capExplicit = parse({"--vfx-preview", "firework.avfx", "--vfx-capture-dir", "D:/tmp/out",
+                                  "--vfx-ticks", "44,0,18,18,26", "--vfx-seed", "108", "--render-path", "deferred"});
+  REQUIRE(capExplicit.outcome == CommandLineOutcome::RunScene);
+  REQUIRE(capExplicit.vfxPreview.has_value());
+  CHECK(capExplicit.vfxPreview->captureTicks == std::vector<std::uint32_t>{0U, 18U, 26U, 44U});
+  CHECK(capExplicit.vfxPreview->seed == std::optional<std::uint32_t>{108U});
+  CHECK(capExplicit.renderPath == std::optional<atlantis::runtime::RenderPath>{atlantis::runtime::RenderPath::Deferred});
+
+  requireError(parse({"--vfx-preview"}), "--vfx-preview requires an .avfx file path");
+  requireError(parse({"--vfx-capture-dir", "out"}), "require --vfx-preview");
+  requireError(parse({"--vfx-ticks", "0,18"}), "require --vfx-preview");
+  requireError(parse({"--vfx-seed", "42"}), "require --vfx-preview");
+  requireError(parse({"--vfx-preview", "a.avfx", "--vfx-ticks", "bad"}), "invalid --vfx-ticks value");
+  requireError(parse({"--vfx-preview", "a.avfx", "--vfx-seed", "-1"}), "invalid --vfx-seed value");
+  requireError(parse({"--vfx-preview", "a.avfx", "--benchmark", "integrated_showcase_demo"}),
+               "--vfx-preview may not be combined");
+  requireError(parse({"--vfx-preview", "a.avfx", "--listen", "0"}), "--vfx-preview may not be combined");
+  requireError(parse({"--vfx-preview", "a.avfx", "--editor"}), "--vfx-preview may not be combined");
+}

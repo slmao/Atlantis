@@ -46,6 +46,8 @@ struct VfxSnapshotParticle {
   std::array<float, 2> nextUvOffset{0.0f, 0.0f};
   float flipbookBlendFactor = 0.0f;
   float softFadeMeters = 0.0f;
+  float lightingInfluence = 0.0f;
+  float fogInfluence = 0.0f;
   asset_system::VfxRenderMode renderMode = asset_system::VfxRenderMode::Billboard;
   asset_system::VfxBlendMode blendMode = asset_system::VfxBlendMode::PremultipliedAlpha;
   asset_system::VfxProceduralShape proceduralShape = asset_system::VfxProceduralShape::SoftRadialGlow;
@@ -69,6 +71,8 @@ struct VfxSnapshotRibbon {
   std::vector<VfxSnapshotRibbonPoint> points;
   asset_system::VfxBlendMode blendMode = asset_system::VfxBlendMode::PremultipliedAlpha;
   float softFadeMeters = 0.0f;
+  float lightingInfluence = 0.0f;
+  float fogInfluence = 0.0f;
   std::uint32_t textureSlotIndex = 0U;
   std::uint32_t instanceOrderId = 0U;
   std::uint32_t emitterIndex = 0U;
@@ -84,6 +88,7 @@ struct VfxSimulationSnapshot {
   std::uint32_t liveRibbonPoints = 0U;
   std::uint32_t peakLiveParticles = 0U;
   std::uint64_t spawnRejected = 0U;
+  std::uint64_t subEmitterSpawns = 0U;
   std::uint64_t cumulativeParticleTicks = 0U;
   bool hasSoftVfx = false;
   std::array<float, 3> worldBoundsMin{0.0f, 0.0f, 0.0f};
@@ -164,6 +169,7 @@ class VfxEvaluator {
     float rotation = 0.0f;
     float angularVelocity = 0.0f;
     std::array<float, 4> baseColor{1.0f, 1.0f, 1.0f, 1.0f};
+    std::uint8_t depth = 0U;
   };
 
   struct LiveRibbonPoint {
@@ -217,6 +223,7 @@ class VfxEvaluator {
   std::uint64_t totalTicksStepped_ = 0U;
   std::uint32_t peakLiveParticles_ = 0U;
   std::uint64_t spawnRejected_ = 0U;
+  std::uint64_t subEmitterSpawns_ = 0U;
   std::uint64_t cumulativeParticleTicks_ = 0U;
   std::uint64_t rationalAccumulator_ = 0U;
 

@@ -12,16 +12,20 @@
 
 namespace atlantis::asset_system {
 
-// Binary compiled VFX program artifact (.avfx v1/v2) codec (Spec 0284 R1 / Spec 0285 R1 / ADR 0321-0322).
+// Binary compiled VFX program artifact (.avfx v1/v2/v3) codec (Spec 0287-0289 / ADR 0324-0326).
 // Core-only; zero RHI, Renderer, World, Runtime, or Editor dependency.
 inline constexpr std::uint32_t kVfxArtifactSchemaVersionV1 = 1U;
-inline constexpr std::uint32_t kVfxArtifactSchemaVersion = 2U;
+inline constexpr std::uint32_t kVfxArtifactSchemaVersionV2 = 2U;
+inline constexpr std::uint32_t kVfxArtifactSchemaVersion = 3U;
 inline constexpr std::uint32_t kVfxSourceSchemaVersion = 1U;
 inline constexpr std::uint32_t kVfxMaxParameters = 64U;
 inline constexpr std::uint32_t kVfxMaxEmitters = 32U;
 inline constexpr std::uint32_t kVfxMaxEmitterCapacity = 65536U;
 inline constexpr std::uint32_t kVfxMaxTickHz = 240U;
 inline constexpr std::uint32_t kVfxMaxRibbonPoints = 256U;
+inline constexpr std::uint32_t kVfxMaxSubEmittersPerEmitter = 4U;
+inline constexpr std::uint32_t kVfxMaxSubEmitterSpawnCount = 32U;
+inline constexpr std::uint32_t kVfxMaxSubEmitterDepth = 2U;
 inline constexpr std::size_t kVfxCurveSampleCount = 16U;
 
 enum class VfxArtifactError : std::uint8_t {
@@ -68,6 +72,22 @@ enum class VfxProceduralShape : std::uint8_t {
   SoftRadialGlow = 1,
   SparkStreak = 2,
   SoftSmokePuff = 3,
+};
+
+// Event trigger for a deterministic child sub-emitter spawn (Spec 0289 R1 / ADR 0326 D1).
+enum class VfxSubEmitterTrigger : std::uint8_t {
+  None = 0,
+  OnBirth = 1,
+  OnDeath = 2,
+};
+
+struct VfxSubEmitterRule {
+  VfxSubEmitterTrigger trigger = VfxSubEmitterTrigger::OnDeath;
+  std::uint32_t targetEmitterIndex = 0U;
+  std::uint32_t spawnCount = 1U;       // [1, kVfxMaxSubEmitterSpawnCount]
+  float probability = 1.0f;            // [0, 1]
+  float inheritVelocity = 0.0f;        // [0, 1] fraction of parent velocity added to child
+  bool inheritColor = false;           // multiplies child baseColor.rgb by parent baseColor.rgb
 };
 
 struct VfxParameterDecl {
@@ -138,7 +158,7 @@ struct VfxEmitterProgram {
   float intensityParamWeight = 1.0f;
   float tintParamWeight = 1.0f;
 
-  // Spec 0285 (F2 / .avfx v2) additive fields:
+  // Spec 0288 (F2 / .avfx v2) additive fields:
   bool flipbookBlend = false;
   float softFadeMeters = 0.0f;          // 0 = hard edge in drawBlends; > 0 = depth soft particle fade (m)
   std::uint32_t ribbonMaxPoints = 32U;  // [2, kVfxMaxRibbonPoints]
@@ -146,6 +166,12 @@ struct VfxEmitterProgram {
   float ribbonTeleportDist = 4.0f;      // > 0 breaks strip cleanly on teleport (m)
   float ribbonUvTileLength = 1.0f;      // meters per 1.0 U along ribbon arc length
   float ribbonWidth = 0.25f;            // base ribbon width (m), scaled by sizeOverLifeLut
+
+  // Spec 0289 (F3 / .avfx v3) additive fields:
+  bool triggeredOnly = false;           // true = spawns only via parent sub-emitter triggers (no burst/rate)
+  float lightingInfluence = 0.0f;       // [0, 1]: 0 = unlit (F0-F2 default), >0 = scene directional + SH lighting
+  float fogInfluence = 0.0f;            // [0, 1]: 0 = fog-exempt (F0-F2 default), >0 = scene height fog blend/attenuation
+  std::vector<VfxSubEmitterRule> subEmitters;
 };
 
 struct VfxProgram {
@@ -167,14 +193,18 @@ struct VfxProgram {
 // Validates program invariants without encoding.
 [[nodiscard]] atlantis::Result<bool, VfxArtifactError> validateVfxProgram(const VfxProgram& program) noexcept;
 
-// Encodes little-endian .avfx v2 binary artifacts (byte-identical to C# VfxBinaryCompiler).
+// Encodes little-endian .avfx v3 binary artifacts (byte-identical to C# VfxBinaryCompiler).
 [[nodiscard]] atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifact(const VfxProgram& program);
 
-// Encodes little-endian .avfx v1 legacy artifacts (for backward-compatibility tests; rejects Ribbon emitters).
+// Encodes little-endian .avfx v2 legacy artifacts (for backward-compatibility tests; rejects F3 sub-emitters/shading).
+[[nodiscard]] atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifactV2(
+    const VfxProgram& program);
+
+// Encodes little-endian .avfx v1 legacy artifacts (for backward-compatibility tests; rejects Ribbon & F3 features).
 [[nodiscard]] atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifactV1(
     const VfxProgram& program);
 
-// Decodes little-endian .avfx v1 and v2 binary artifacts cleanly.
+// Decodes little-endian .avfx v1, v2, and v3 binary artifacts cleanly.
 [[nodiscard]] atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const std::byte> bytes);
 
 // Built-in reference Tidefront Metal Impact program (flash 1x6, sparks 48x36, smoke 24x54, seed 42).
@@ -185,5 +215,8 @@ struct VfxProgram {
 
 // Built-in continuous ribbon trail reference program for F2 Ribbon / Trail & teleport-break tests.
 [[nodiscard]] VfxProgram makeRibbonTrailProgram();
+
+// Built-in multi-stage firework burst reference program for F3 Sub-Emitter + Lighting + Fog tests.
+[[nodiscard]] VfxProgram makeFireworkBurstProgram();
 
 }  // namespace atlantis::asset_system

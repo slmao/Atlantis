@@ -127,8 +127,8 @@ internal static class Program
 
         var headless = new HeadlessVfxView();
         VfxProgramHandle ph = headless.RegisterProgramAvfx(comp.AvfxBytes!);
-        Check(ph.IsValid, "HeadlessVfxView accepts C#-compiled .avfx v2 binary");
-        Check(comp.AvfxBytes![4] == 2, "C# VfxBinaryCompiler emits .avfx schema version 2");
+        Check(ph.IsValid, "HeadlessVfxView accepts C#-compiled .avfx v3 binary");
+        Check(comp.AvfxBytes![4] == 3, "C# VfxBinaryCompiler emits .avfx schema version 3");
 
         VfxProgramHandle catHandle = headless.RegisterProgramAsset(new AssetGuid(Guid.Parse("a1f20285-0001-4a2b-8c3d-100000000001")));
         Check(catHandle.IsValid, "HeadlessVfxView registers catalog VFX AssetGuid");
@@ -158,6 +158,60 @@ internal static class Program
               editedRibbon.Emitters[0].FlipbookBlend &&
               MathF.Abs(editedRibbon.Emitters[0].RibbonWidth - 0.45f) < 1e-4f,
             "F2 edits persisted on emitter model");
+
+        // Spec 0289 F3: firework_burst sub-emitter simulation, .avfx v3 compile, DAG/depth validation, lighting/fog edits, batch verifier.
+        VfxEffectDocument fireworkDoc = VfxEffectDocument.CreateFromTemplate("firework_burst");
+        VfxCompileResult fwComp = VfxBinaryCompiler.Compile(fireworkDoc);
+        Check(fwComp.IsOk && fwComp.AvfxBytes is { Length: > 64 } && fwComp.AvfxBytes[4] == 3,
+            "firework_burst compiles cleanly to .avfx v3");
+        VfxSimulationSummary fwSim = VfxCpuSimulator.Simulate(fireworkDoc, 64, [0, 10, 17, 18, 26, 64]);
+        Check(fwSim.KeyframeSnapshots[0].TotalLive == 1 && fwSim.KeyframeSnapshots[0].LiveByEmitter["shell"] == 1,
+            "firework_burst tick 0 has 1 rising shell");
+        Check(fwSim.KeyframeSnapshots[10].TotalLive == 1 && fwSim.KeyframeSnapshots[10].Particles[0].Position.Y > 0.8f,
+            "firework_burst tick 10 shell ascends upward");
+        Check(fwSim.KeyframeSnapshots[18].TotalLive == 32 &&
+              fwSim.KeyframeSnapshots[18].LiveByEmitter["shell"] == 0 &&
+              fwSim.KeyframeSnapshots[18].LiveByEmitter["sub_sparks"] == 24 &&
+              fwSim.KeyframeSnapshots[18].LiveByEmitter["smoke_puff"] == 8,
+            "firework_burst tick 18 OnDeath burst spawns 24 sub_sparks + 8 smoke_puff = 32");
+        Check(fwSim.TotalSubEmitterSpawns == 32UL, "firework_burst records exactly 32 TotalSubEmitterSpawns");
+        Check(fwSim.KeyframeSnapshots[64].TotalLive == 0, "firework_burst finishes cleanly by tick 64");
+
+        // Static DAG cycle & depth-3 rejection in C# VfxBinaryCompiler.
+        VfxEffectDocument cyclic = fireworkDoc.Clone();
+        cyclic.FindEmitter("sub_sparks")!.SubEmitters.Add(new VfxSubEmitterRuleModel
+        {
+            Trigger = VfxSubEmitterTriggerKind.OnDeath,
+            TargetEmitterId = "shell",
+            SpawnCount = 2,
+        });
+        Check(VfxBinaryCompiler.Validate(cyclic).Any(d => d.Code == "SubEmitterCycle"),
+            "VfxBinaryCompiler rejects sub-emitter cycle");
+
+        VfxEffectDocument depth3 = fireworkDoc.Clone();
+        VfxEmitterModel e3 = depth3.FindEmitter("smoke_puff")!.Clone();
+        e3.Id = "ember_tail";
+        depth3.Emitters.Add(e3);
+        depth3.FindEmitter("shell")!.SubEmitters = [new VfxSubEmitterRuleModel { Trigger = VfxSubEmitterTriggerKind.OnDeath, TargetEmitterId = "sub_sparks", SpawnCount = 2 }];
+        depth3.FindEmitter("sub_sparks")!.SubEmitters = [new VfxSubEmitterRuleModel { Trigger = VfxSubEmitterTriggerKind.OnDeath, TargetEmitterId = "smoke_puff", SpawnCount = 2 }];
+        depth3.FindEmitter("smoke_puff")!.SubEmitters = [new VfxSubEmitterRuleModel { Trigger = VfxSubEmitterTriggerKind.OnDeath, TargetEmitterId = "ember_tail", SpawnCount = 2 }];
+        Check(VfxBinaryCompiler.Validate(depth3).Any(d => d.Code == "SubEmitterMaxDepthExceeded"),
+            "VfxBinaryCompiler rejects sub-emitter depth > 2");
+
+        // F3 lightingInfluence / fogInfluence / triggeredOnly editable & undoable in VfxAuthoringSession.
+        var f3Session = new VfxAuthoringSession();
+        f3Session.OpenDocument(fireworkDoc);
+        VfxOperationResult f3Edit = f3Session.CommitDirectEdit(fireworkDoc.Id, 1, "f3-edit-1",
+            [
+                new VfxEditOp("set", "smoke_puff", "lightingInfluence", 0.5),
+                new VfxEditOp("set", "smoke_puff", "fogInfluence", 0.6),
+            ],
+            VfxActorKind.Human, summary: "Tune F3 lighting & fog");
+        Check(f3Edit.Ok, "VfxAuthoringSession commits F3 lightingInfluence & fogInfluence edits");
+        f3Session.TryGetDocument(fireworkDoc.Id, out VfxEffectDocument editedFw, out _, out _, out _);
+        Check(MathF.Abs(editedFw.FindEmitter("smoke_puff")!.LightingInfluence - 0.5f) < 1e-4f &&
+              MathF.Abs(editedFw.FindEmitter("smoke_puff")!.FogInfluence - 0.6f) < 1e-4f,
+            "F3 lighting/fog edits persisted on emitter model");
     }
 
     // Covers Plan R05: idempotent RequestId, RequestIdConflict, StaleRevision, ScopeDenied (locked sparks),
@@ -364,6 +418,21 @@ internal static class Program
                 string compOut = RunCli(cliDll, ["compile", "--file", srcPath, "--out", avfxPath]);
                 using (JsonDocument j = JsonDocument.Parse(compOut))
                     Check(j.RootElement.GetProperty("ok").GetBoolean() && File.Exists(avfxPath), "CLI compile writes valid .avfx file");
+
+                // F3 batch-verify over directory with both impact_metal and firework_burst.
+                string fwPath = Path.Combine(tmpDir, "firework_burst.vfx.json");
+                File.WriteAllText(fwPath, VfxEffectDocument.CreateFireworkBurst().Serialize(true), new UTF8Encoding(false));
+                string reportPath = Path.Combine(tmpDir, "vfx_report.json");
+                string batchOut = RunCli(cliDll, ["batch-verify", "--dir", tmpDir, "--out", reportPath]);
+                using (JsonDocument j = JsonDocument.Parse(batchOut))
+                {
+                    Check(j.RootElement.GetProperty("schema").GetString() == VfxBatchVerifier.ReportSchema,
+                        "CLI batch-verify emits atlantis.vfx_verification_report/1 schema");
+                    Check(j.RootElement.GetProperty("passed").GetBoolean() &&
+                          j.RootElement.GetProperty("totalAssets").GetInt32() == 2 &&
+                          File.Exists(reportPath),
+                        "CLI batch-verify passes all 2 assets and writes report file");
+                }
             }
         }
         finally

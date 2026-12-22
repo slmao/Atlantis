@@ -187,7 +187,7 @@ TEST_CASE("Spec 0285 R1: .avfx v2 encodes F2 fields, decodes legacy v1 bytes, an
   ribbon.emitters[0].softFadeMeters = 0.65f;
   ribbon.emitters[0].flipbookBlend = true;
   CHECK(encodeVfxArtifactV1(ribbon).isErr());
-  const auto encV2 = encodeVfxArtifact(ribbon);
+  const auto encV2 = encodeVfxArtifactV2(ribbon);
   REQUIRE(encV2.isOk());
   CHECK(std::to_integer<std::uint8_t>(encV2.value()[4]) == 2U);
   const auto decV2 = decodeVfxArtifact(encV2.value());
@@ -265,5 +265,153 @@ TEST_CASE("Spec 0285 R1: .avfx v2 encodes F2 fields, decodes legacy v1 bytes, an
   // Unsupported JSON schema is rejected cleanly.
   CHECK(parseVfxSource(R"({"schema":"atlantis.vfx/99","id":"bad","emitters":[]})").isErr());
 
+  std::filesystem::remove_all(tmpDir, ec);
+}
+
+TEST_CASE("Spec 0289 R1: .avfx v3 sub-emitters, DAG/depth validation, v1/v2 backward-compat decode, and firework_burst cook/load",
+          "[asset_system][vfx]") {
+  // 1. Firework_Burst (.avfx v3) round-trips triggeredOnly, lightingInfluence, fogInfluence, and subEmitters losslessly.
+  const VfxProgram firework = makeFireworkBurstProgram();
+  REQUIRE(validateVfxProgram(firework).isOk());
+  REQUIRE(firework.emitters.size() == 3U);
+  REQUIRE(firework.emitters[0].subEmitters.size() == 2U);
+
+  const auto encV3 = encodeVfxArtifact(firework);
+  REQUIRE(encV3.isOk());
+  CHECK(std::to_integer<std::uint8_t>(encV3.value()[4]) == 3U);
+  const auto decV3 = decodeVfxArtifact(encV3.value());
+  REQUIRE(decV3.isOk());
+  const VfxProgram& out = decV3.value();
+  CHECK(out.id == "fx.firework_burst");
+  REQUIRE(out.emitters.size() == 3U);
+  CHECK_FALSE(out.emitters[0].triggeredOnly);
+  CHECK(out.emitters[0].fogInfluence == Catch::Approx(0.35f));
+  REQUIRE(out.emitters[0].subEmitters.size() == 2U);
+  CHECK(out.emitters[0].subEmitters[0].trigger == VfxSubEmitterTrigger::OnDeath);
+  CHECK(out.emitters[0].subEmitters[0].targetEmitterIndex == 1U);
+  CHECK(out.emitters[0].subEmitters[0].spawnCount == 24U);
+  CHECK(out.emitters[0].subEmitters[0].inheritVelocity == Catch::Approx(0.20f));
+  CHECK(out.emitters[0].subEmitters[0].inheritColor);
+  CHECK(out.emitters[0].subEmitters[1].targetEmitterIndex == 2U);
+  CHECK(out.emitters[0].subEmitters[1].spawnCount == 8U);
+  CHECK_FALSE(out.emitters[0].subEmitters[1].inheritColor);
+  CHECK(out.emitters[1].triggeredOnly);
+  CHECK(out.emitters[2].triggeredOnly);
+  CHECK(out.emitters[2].lightingInfluence == Catch::Approx(0.85f));
+  CHECK(out.emitters[2].fogInfluence == Catch::Approx(0.90f));
+  CHECK(encodeVfxArtifact(out).value() == encV3.value());
+
+  // 2. Legacy v2 bytes decode cleanly with F3 defaults (lighting=0, fog=0, triggeredOnly=false, subEmitters empty).
+  const VfxProgram impact = makeImpactMetalProgram();
+  const auto encV2 = encodeVfxArtifactV2(impact);
+  REQUIRE(encV2.isOk());
+  const auto decFromV2 = decodeVfxArtifact(encV2.value());
+  REQUIRE(decFromV2.isOk());
+  CHECK_FALSE(decFromV2.value().emitters[0].triggeredOnly);
+  CHECK(decFromV2.value().emitters[0].lightingInfluence == Catch::Approx(0.0f));
+  CHECK(decFromV2.value().emitters[0].fogInfluence == Catch::Approx(0.0f));
+  CHECK(decFromV2.value().emitters[0].subEmitters.empty());
+
+  // 3. Static DAG validation rejects self-trigger, 2-cycle, depth-3 chain, Ribbon target, and out-of-range lighting/fog.
+  {
+    VfxProgram selfLoop = firework;
+    selfLoop.emitters[0].subEmitters = {{.trigger = VfxSubEmitterTrigger::OnDeath, .targetEmitterIndex = 0U, .spawnCount = 2U}};
+    CHECK(validateVfxProgram(selfLoop).isErr());
+  }
+  {
+    VfxProgram twoCycle = firework;
+    twoCycle.emitters[1].subEmitters = {{.trigger = VfxSubEmitterTrigger::OnDeath, .targetEmitterIndex = 0U, .spawnCount = 2U}};
+    CHECK(validateVfxProgram(twoCycle).isErr());
+  }
+  {
+    // Depth-3 chain: 0 -> 1 -> 2 -> 3 exceeds kVfxMaxSubEmitterDepth (2).
+    VfxProgram deep = firework;
+    VfxEmitterProgram e3 = deep.emitters[2];
+    e3.id = "ember_tail";
+    e3.stableHash = computeVfxStableHash(e3.id);
+    deep.emitters.push_back(e3);
+    deep.emitters[0].subEmitters = {{.trigger = VfxSubEmitterTrigger::OnDeath, .targetEmitterIndex = 1U, .spawnCount = 2U}};
+    deep.emitters[1].subEmitters = {{.trigger = VfxSubEmitterTrigger::OnDeath, .targetEmitterIndex = 2U, .spawnCount = 2U}};
+    deep.emitters[2].subEmitters = {{.trigger = VfxSubEmitterTrigger::OnDeath, .targetEmitterIndex = 3U, .spawnCount = 2U}};
+    CHECK(validateVfxProgram(deep).isErr());
+    // Trimming to depth-2 (0 -> 1 -> 2) passes!
+    deep.emitters[2].subEmitters.clear();
+    CHECK(validateVfxProgram(deep).isOk());
+  }
+  {
+    VfxProgram ribTarget = firework;
+    ribTarget.emitters[1].renderMode = VfxRenderMode::Ribbon;
+    CHECK(validateVfxProgram(ribTarget).isErr());
+  }
+  {
+    VfxProgram badLight = firework;
+    badLight.emitters[2].lightingInfluence = 1.25f;
+    CHECK(validateVfxProgram(badLight).isErr());
+  }
+  {
+    VfxProgram badFog = firework;
+    badFog.emitters[2].fogInfluence = -0.1f;
+    CHECK(validateVfxProgram(badFog).isErr());
+  }
+  {
+    VfxProgram badSpawnCount = firework;
+    badSpawnCount.emitters[0].subEmitters[0].spawnCount = kVfxMaxSubEmitterSpawnCount + 1U;
+    CHECK(validateVfxProgram(badSpawnCount).isErr());
+  }
+
+  // 4. Native JSON cookVfx + loadVfxProgram round-trip with subEmitters targetEmitterId resolution.
+  const std::filesystem::path tmpDir =
+      std::filesystem::temp_directory_path() / "atlantis_vfx_f3_cook_test";
+  std::error_code ec;
+  std::filesystem::remove_all(tmpDir, ec);
+  std::filesystem::create_directories(tmpDir, ec);
+  const std::filesystem::path srcPath = tmpDir / "firework_test.vfx.json";
+  const std::filesystem::path outAvfx = tmpDir / "firework_test.avfx";
+  const std::filesystem::path outMeta = tmpDir / "firework_test.avfx.meta.txt";
+  {
+    std::ofstream f(srcPath, std::ios::binary | std::ios::trunc);
+    f << R"({
+      "schema": "atlantis.vfx/1",
+      "id": "fx.firework_test",
+      "tickHz": 60,
+      "seed": 108,
+      "boundsMin": [-4.0, -1.0, -4.0],
+      "boundsMax": [4.0, 8.0, 4.0],
+      "emitters": [
+        {
+          "id": "shell",
+          "burstCount": 1,
+          "capacity": 4,
+          "lifeTicksMin": 18,
+          "lifeTicksMax": 18,
+          "fogInfluence": 0.4,
+          "subEmitters": [
+            {"trigger": "onDeath", "targetEmitterId": "sparks", "spawnCount": 12, "probability": 1.0, "inheritVelocity": 0.25, "inheritColor": true}
+          ]
+        },
+        {
+          "id": "sparks",
+          "triggeredOnly": true,
+          "burstCount": 0,
+          "capacity": 64,
+          "lifeTicksMin": 20,
+          "lifeTicksMax": 20,
+          "lightingInfluence": 0.75,
+          "fogInfluence": 0.85
+        }
+      ]
+    })";
+  }
+  const auto guid = parseAssetGuid("a1f20287-9999-4a2b-8c3d-100000000099").value();
+  REQUIRE(cookVfx(srcPath, "vfx/firework_test.vfx.json", guid, outAvfx, outMeta).isOk());
+  const auto loaded = loadVfxProgram(outAvfx, outMeta, guid);
+  REQUIRE(loaded.isOk());
+  REQUIRE(loaded.value().emitters.size() == 2U);
+  REQUIRE(loaded.value().emitters[0].subEmitters.size() == 1U);
+  CHECK(loaded.value().emitters[0].subEmitters[0].targetEmitterIndex == 1U);
+  CHECK(loaded.value().emitters[0].subEmitters[0].spawnCount == 12U);
+  CHECK(loaded.value().emitters[1].triggeredOnly);
+  CHECK(loaded.value().emitters[1].lightingInfluence == Catch::Approx(0.75f));
+  CHECK(loaded.value().emitters[1].fogInfluence == Catch::Approx(0.85f));
   std::filesystem::remove_all(tmpDir, ec);
 }

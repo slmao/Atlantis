@@ -320,6 +320,28 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         return res;
     }
 
+    public (bool Ok, string? AvfxPath, string Message) PrepareVulkanPreviewAvfx(string? outputDir = null)
+    {
+        string dir = string.IsNullOrWhiteSpace(outputDir)
+            ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "atlantis_vfx_preview")
+            : outputDir;
+        (bool ok, string? path, string msg) = VfxRuntimePreviewLauncher.WritePreviewAvfx(ActiveDocument, dir);
+        SetStatus(msg, warning: !ok);
+        StateChanged?.Invoke();
+        return (ok, path, msg);
+    }
+
+    public VfxVulkanPreviewLaunchResult LaunchLiveVulkanPreview(string? runtimeExecutable = null, string? outputDir = null)
+    {
+        VfxVulkanPreviewLaunchResult res = VfxRuntimePreviewLauncher.LaunchPreview(
+            ActiveDocument,
+            runtimeExecutable: runtimeExecutable,
+            tempDir: outputDir);
+        SetStatus(res.Message, warning: !res.Ok);
+        StateChanged?.Invoke();
+        return res;
+    }
+
     public (VfxTickSnapshot Draft, VfxTickSnapshot? Candidate) EvaluateCurrentTick()
     {
         VfxTickSnapshot draft = VfxCpuSimulator.EvaluateAtTick(ActiveDocument, (uint)CurrentTick);

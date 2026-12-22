@@ -26,7 +26,8 @@ public sealed record VfxTickSnapshot(
     IReadOnlyDictionary<string, int> LiveByEmitter,
     IReadOnlyList<VfxSimulatedParticle> Particles,
     IReadOnlyDictionary<string, ulong> EmitterTrajectoryHashes,
-    uint SpawnRejected);
+    uint SpawnRejected,
+    ulong SubEmitterSpawns = 0UL);
 
 public sealed record VfxSimulationSummary(
     string DocumentId,
@@ -38,7 +39,8 @@ public sealed record VfxSimulationSummary(
     IReadOnlyDictionary<string, long> CumulativeParticleTicksByEmitter,
     IReadOnlyDictionary<int, VfxTickSnapshot> KeyframeSnapshots,
     uint TotalSpawnRejected,
-    string RenderBackendStatus);
+    string RenderBackendStatus,
+    ulong TotalSubEmitterSpawns = 0UL);
 
 // Pure-managed deterministic 60 Hz CPU VFX evaluator matching C++ atlantis::runtime::VfxEvaluator (Spec 0278 R5).
 public static class VfxCpuSimulator
@@ -80,6 +82,19 @@ public static class VfxCpuSimulator
         public float Rotation;
         public float AngularVelocity;
         public Vector4 BaseColor;
+        public byte Depth;
+    }
+
+    private struct SubEmitEvent
+    {
+        public int TargetEmitterIndex;
+        public uint SpawnCount;
+        public byte Depth;
+        public Vector3 OriginPosition;
+        public Vector3 ParentVelocity;
+        public Vector4 ParentColor;
+        public float InheritVelocity;
+        public bool InheritColor;
     }
 
     private sealed class EmitterState
@@ -126,23 +141,139 @@ public static class VfxCpuSimulator
         int peakLive = 0;
         long totalCumulative = 0L;
         uint spawnRejected = 0u;
+        ulong subEmitterSpawns = 0UL;
         var snapshots = new Dictionary<int, VfxTickSnapshot>();
+        var pendingSubEmits = new List<SubEmitEvent>();
+
+        void EnqueueSubEmits(int srcIdx, in LiveParticle parentPt, VfxSubEmitterTriggerKind trigger)
+        {
+            if (parentPt.Depth >= VfxBinaryCompiler.MaxSubEmitterDepth) return;
+            VfxEmitterModel srcEm = doc.Emitters[srcIdx];
+            if (srcEm.SubEmitters.Count == 0) return;
+            uint srcHash = VfxEffectDocument.ComputeStableHash(srcEm.Id);
+            uint modTag = trigger == VfxSubEmitterTriggerKind.OnDeath ? 6u : 7u;
+            for (int rIdx = 0; rIdx < srcEm.SubEmitters.Count; ++rIdx)
+            {
+                VfxSubEmitterRuleModel rule = srcEm.SubEmitters[rIdx];
+                if (rule.Trigger != trigger || rule.SpawnCount == 0u) continue;
+                int tgtIdx = VfxBinaryCompiler.ResolveSubEmitterTargetIndex(doc, rule);
+                if (tgtIdx < 0 || tgtIdx >= doc.Emitters.Count) continue;
+                VfxEmitterModel tgtEm = doc.Emitters[tgtIdx];
+                if (!tgtEm.Enabled || tgtEm.RenderMode == VfxRenderKind.Ribbon) continue;
+                if (rule.Probability <= 0.0f) continue;
+                if (rule.Probability < 1.0f && Random01(seed, srcHash, parentPt.BirthSeq, modTag, (uint)rIdx) > rule.Probability)
+                    continue;
+                pendingSubEmits.Add(new SubEmitEvent
+                {
+                    TargetEmitterIndex = tgtIdx,
+                    SpawnCount = rule.SpawnCount,
+                    Depth = (byte)(parentPt.Depth + 1),
+                    OriginPosition = parentPt.Position,
+                    ParentVelocity = parentPt.Velocity,
+                    ParentColor = parentPt.BaseColor,
+                    InheritVelocity = rule.InheritVelocity,
+                    InheritColor = rule.InheritColor,
+                });
+            }
+        }
+
+        void SpawnOne(int emitterIdx, uint tick, byte depth, in SubEmitEvent? subEv)
+        {
+            VfxEmitterModel em = doc.Emitters[emitterIdx];
+            EmitterState st = states[emitterIdx];
+            uint eHash = VfxEffectDocument.ComputeStableHash(em.Id);
+            uint birthSeq = st.NextBirthSeq++;
+            if (st.Particles.Count >= em.Capacity)
+            {
+                spawnRejected++;
+                return;
+            }
+
+            float rAz = Random01(seed, eHash, birthSeq, 1u, 0u);
+            float rTilt = Random01(seed, eHash, birthSeq, 1u, 1u);
+            float rRad = Random01(seed, eHash, birthSeq, 1u, 2u);
+            float rSpd = Random01(seed, eHash, birthSeq, 2u, 0u);
+            float rLife = Random01(seed, eHash, birthSeq, 3u, 0u);
+            float rSize = Random01(seed, eHash, birthSeq, 4u, 0u);
+            float rRot = Random01(seed, eHash, birthSeq, 5u, 0u);
+            float rAng = Random01(seed, eHash, birthSeq, 5u, 1u);
+
+            float azimuth = rAz * TwoPi;
+            float tilt = Lerp(em.TiltMinRadians, em.TiltMaxRadians, rTilt);
+            float cosTilt = MathF.Cos(tilt);
+            float sinTilt = MathF.Sin(tilt);
+            var dir = new Vector3(MathF.Cos(azimuth) * cosTilt, sinTilt, MathF.Sin(azimuth) * cosTilt);
+
+            var pos = new Vector3(em.LocalOffset[0], em.LocalOffset[1], em.LocalOffset[2]);
+            if (em.EmitShape == VfxShapeKind.Sphere && em.ShapeRadius > 0.0f)
+            {
+                pos += dir * (em.ShapeRadius * MathF.Cbrt(rRad));
+            }
+            else if (em.EmitShape == VfxShapeKind.Cone && em.ShapeRadius > 0.0f)
+            {
+                float rad = em.ShapeRadius * MathF.Sqrt(rRad);
+                pos += new Vector3(MathF.Cos(azimuth) * rad, 0.0f, MathF.Sin(azimuth) * rad);
+            }
+
+            float speed = Lerp(em.SpeedMin, em.SpeedMax, rSpd);
+            Vector3 vel = dir * speed;
+            var baseColor = new Vector4(em.BaseColorRgba[0], em.BaseColorRgba[1], em.BaseColorRgba[2], em.BaseColorRgba[3]);
+            if (subEv.HasValue)
+            {
+                SubEmitEvent ev = subEv.Value;
+                pos += ev.OriginPosition;
+                vel += ev.ParentVelocity * ev.InheritVelocity;
+                if (ev.InheritColor)
+                {
+                    baseColor = new Vector4(
+                        baseColor.X * ev.ParentColor.X,
+                        baseColor.Y * ev.ParentColor.Y,
+                        baseColor.Z * ev.ParentColor.Z,
+                        baseColor.W);
+                }
+            }
+
+            uint lifeSpan = em.LifeTicksMax - em.LifeTicksMin;
+            uint life = em.LifeTicksMin + (lifeSpan == 0u ? 0u : (uint)(rLife * (lifeSpan + 1u)) % (lifeSpan + 1u));
+            life = Math.Max(1u, life);
+
+            var pt = new LiveParticle
+            {
+                Position = pos,
+                Velocity = vel,
+                BirthTick = tick,
+                LifeTicks = life,
+                BirthSeq = birthSeq,
+                BaseSize = Lerp(em.SizeMin, em.SizeMax, rSize),
+                Rotation = Lerp(em.RotationMinRadians, em.RotationMaxRadians, rRot),
+                AngularVelocity = Lerp(em.AngularVelocityMin, em.AngularVelocityMax, rAng),
+                BaseColor = baseColor,
+                Depth = depth,
+            };
+            st.Particles.Add(pt);
+            if (subEv.HasValue) subEmitterSpawns++;
+            EnqueueSubEmits(emitterIdx, in pt, VfxSubEmitterTriggerKind.OnBirth);
+        }
 
         for (uint t = 0u; t <= maxTick; ++t)
         {
-            int liveThisTick = 0;
+            pendingSubEmits.Clear();
             for (int eIdx = 0; eIdx < doc.Emitters.Count; ++eIdx)
             {
                 VfxEmitterModel em = doc.Emitters[eIdx];
                 EmitterState st = states[eIdx];
-                uint eHash = VfxEffectDocument.ComputeStableHash(em.Id);
 
                 // 1. Cull particles dead on or before tick t: alive on [birthTick, birthTick + lifeTicks).
                 int write = 0;
                 for (int i = 0; i < st.Particles.Count; ++i)
                 {
                     LiveParticle pt = st.Particles[i];
-                    if (pt.BirthTick + pt.LifeTicks <= t) continue;
+                    if (pt.BirthTick + pt.LifeTicks <= t)
+                    {
+                        if (em.RenderMode != VfxRenderKind.Ribbon)
+                            EnqueueSubEmits(eIdx, in pt, VfxSubEmitterTriggerKind.OnDeath);
+                        continue;
+                    }
                     st.Particles[write++] = pt;
                 }
                 if (write < st.Particles.Count)
@@ -177,9 +308,6 @@ public static class VfxCpuSimulator
                             }
                         }
                     }
-                    int rCount = st.Particles.Count;
-                    liveThisTick += rCount;
-                    cumulativeByEmitter[em.Id] += rCount;
                     continue;
                 }
 
@@ -195,8 +323,8 @@ public static class VfxCpuSimulator
                     st.Particles[i] = pt;
                 }
 
-                // 3. Spawn new particles for tick t at age 0.
-                if (em.Enabled && t >= em.StartTick)
+                // 3. Spawn new particles for tick t at age 0 (skipped for triggeredOnly emitters).
+                if (em.Enabled && !em.TriggeredOnly && t >= em.StartTick)
                 {
                     uint elapsed = t - em.StartTick;
                     uint period = Math.Max(1u, em.LoopPeriodTicks);
@@ -219,62 +347,28 @@ public static class VfxCpuSimulator
 
                     for (uint s = 0u; s < toSpawn; ++s)
                     {
-                        uint birthSeq = st.NextBirthSeq++;
-                        if (st.Particles.Count >= em.Capacity)
-                        {
-                            spawnRejected++;
-                            continue;
-                        }
-
-                        float rAz = Random01(seed, eHash, birthSeq, 1u, 0u);
-                        float rTilt = Random01(seed, eHash, birthSeq, 1u, 1u);
-                        float rRad = Random01(seed, eHash, birthSeq, 1u, 2u);
-                        float rSpd = Random01(seed, eHash, birthSeq, 2u, 0u);
-                        float rLife = Random01(seed, eHash, birthSeq, 3u, 0u);
-                        float rSize = Random01(seed, eHash, birthSeq, 4u, 0u);
-                        float rRot = Random01(seed, eHash, birthSeq, 5u, 0u);
-                        float rAng = Random01(seed, eHash, birthSeq, 5u, 1u);
-
-                        float azimuth = rAz * TwoPi;
-                        float tilt = Lerp(em.TiltMinRadians, em.TiltMaxRadians, rTilt);
-                        float cosTilt = MathF.Cos(tilt);
-                        float sinTilt = MathF.Sin(tilt);
-                        var dir = new Vector3(MathF.Cos(azimuth) * cosTilt, sinTilt, MathF.Sin(azimuth) * cosTilt);
-
-                        var pos = new Vector3(em.LocalOffset[0], em.LocalOffset[1], em.LocalOffset[2]);
-                        if (em.EmitShape == VfxShapeKind.Sphere && em.ShapeRadius > 0.0f)
-                        {
-                            pos += dir * (em.ShapeRadius * MathF.Cbrt(rRad));
-                        }
-                        else if (em.EmitShape == VfxShapeKind.Cone && em.ShapeRadius > 0.0f)
-                        {
-                            float rad = em.ShapeRadius * MathF.Sqrt(rRad);
-                            pos += new Vector3(MathF.Cos(azimuth) * rad, 0.0f, MathF.Sin(azimuth) * rad);
-                        }
-
-                        float speed = Lerp(em.SpeedMin, em.SpeedMax, rSpd);
-                        uint lifeSpan = em.LifeTicksMax - em.LifeTicksMin;
-                        uint life = em.LifeTicksMin + (lifeSpan == 0u ? 0u : (uint)(rLife * (lifeSpan + 1u)) % (lifeSpan + 1u));
-                        life = Math.Max(1u, life);
-
-                        st.Particles.Add(new LiveParticle
-                        {
-                            Position = pos,
-                            Velocity = dir * speed,
-                            BirthTick = t,
-                            LifeTicks = life,
-                            BirthSeq = birthSeq,
-                            BaseSize = Lerp(em.SizeMin, em.SizeMax, rSize),
-                            Rotation = Lerp(em.RotationMinRadians, em.RotationMaxRadians, rRot),
-                            AngularVelocity = Lerp(em.AngularVelocityMin, em.AngularVelocityMax, rAng),
-                            BaseColor = new Vector4(em.BaseColorRgba[0], em.BaseColorRgba[1], em.BaseColorRgba[2], em.BaseColorRgba[3]),
-                        });
+                        SpawnOne(eIdx, t, 0, null);
                     }
                 }
+            }
 
-                int count = st.Particles.Count;
+            // 4. Drain bounded FIFO sub-emitter events deterministically (depth <= 2).
+            for (int qIdx = 0; qIdx < pendingSubEmits.Count; ++qIdx)
+            {
+                SubEmitEvent ev = pendingSubEmits[qIdx];
+                SubEmitEvent? evOpt = ev;
+                for (uint s = 0u; s < ev.SpawnCount; ++s)
+                {
+                    SpawnOne(ev.TargetEmitterIndex, t, ev.Depth, in evOpt);
+                }
+            }
+
+            int liveThisTick = 0;
+            for (int eIdx = 0; eIdx < doc.Emitters.Count; ++eIdx)
+            {
+                int count = states[eIdx].Particles.Count;
                 liveThisTick += count;
-                cumulativeByEmitter[em.Id] += count;
+                cumulativeByEmitter[doc.Emitters[eIdx].Id] += count;
             }
 
             if (liveThisTick > peakLive) peakLive = liveThisTick;
@@ -282,7 +376,7 @@ public static class VfxCpuSimulator
 
             if (requestedKeyframes.Contains((int)t))
             {
-                snapshots[(int)t] = BuildSnapshot(doc, states, t, spawnRejected, intensityOverride, tintOverride);
+                snapshots[(int)t] = BuildSnapshot(doc, states, t, spawnRejected, subEmitterSpawns, intensityOverride, tintOverride);
             }
         }
 
@@ -296,7 +390,8 @@ public static class VfxCpuSimulator
             cumulativeByEmitter,
             snapshots,
             spawnRejected,
-            RenderBackendStatus: "NotRun (CPU simulate mode; GPU timings unknown until target-device render)");
+            RenderBackendStatus: "NotRun (CPU simulate mode; GPU timings unknown until target-device render)",
+            TotalSubEmitterSpawns: subEmitterSpawns);
     }
 
     private static VfxTickSnapshot BuildSnapshot(
@@ -304,6 +399,7 @@ public static class VfxCpuSimulator
         EmitterState[] states,
         uint tick,
         uint spawnRejected,
+        ulong subEmitterSpawns,
         float intensityOverride,
         Vector3 tintOverride)
     {
@@ -362,7 +458,7 @@ public static class VfxCpuSimulator
             hashes[em.Id] = trajHash;
         }
 
-        return new VfxTickSnapshot(tick, particles.Count, liveByEmitter, particles, hashes, spawnRejected);
+        return new VfxTickSnapshot(tick, particles.Count, liveByEmitter, particles, hashes, spawnRejected, subEmitterSpawns);
     }
 
     private static float Lerp(float a, float b, float t) => a + (b - a) * t;

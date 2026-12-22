@@ -1,15 +1,20 @@
-// Spec 0285 R2-R3 / ADR 0322 D2-D3: depth-faded soft VFX sprite particles.
-// Runs in the optional linear-HDR vfx_soft_particles pass (hasDepthAttachment = false) with
-// opaque depth bound at binding 2 (ResourceState::ShaderRead), performing exact fragment occlusion
-// (fragCoord.z >= sceneDepth -> discard) and smooth linear view-space depth fade.
+// Spec 0288 R2-R3 / Spec 0289 R2 / ADR 0325-0326: depth-faded soft VFX sprite particles
+// with optional directional + SH hemisphere scene lighting and exponential height fog.
 
 #include "../deferred_opaque_probe/camera.slang"
+#include "../deferred_opaque_probe/diffuse_lighting.slang"
+
+static const float kVfxPi = 3.14159265;
 
 struct VfxParticlePush {
     uint renderMode;
     uint premultiplyOutput;
     uint proceduralShape;
     uint flags;
+    float lightingInfluence;
+    float fogInfluence;
+    float pad0;
+    float pad1;
 };
 
 [[vk::push_constant]]
@@ -38,6 +43,8 @@ struct Varying {
     float2 quadUv : TEXCOORD2;
     float4 rgbAlpha : TEXCOORD3;
     float2 blendAndSoft : TEXCOORD4;
+    float3 worldPos : TEXCOORD5;
+    float3 worldNormal : TEXCOORD6;
 };
 
 [shader("vertex")]
@@ -78,13 +85,22 @@ Varying vertexMain(VertexInput input) {
         worldOffset = camRight * (rotated.x * width) + camUp * (rotated.y * height);
     }
 
-    float4 worldPos = float4(center + worldOffset, 1.0);
+    float3 wp = center + worldOffset;
+    float4 worldPos = float4(wp, 1.0);
+    float3 toCamVec = camera.cameraWorldPosition - wp;
+    float toCamLen2 = length(toCamVec);
+    float3 viewNorm = (toCamLen2 > 1e-4) ? (toCamVec / toCamLen2) : -camForward;
+    float3 puffNorm = normalize(viewNorm * 0.55 + camRight * (input.corner.x * 1.1) + camUp * (input.corner.y * 1.1) +
+                                float3(0.0, 0.35, 0.0));
+
     output.position = mul(camera.projection, mul(camera.view, worldPos));
     output.atlasUv0 = input.uvRect.xy + input.quadUv * input.uvRect.zw;
     output.atlasUv1 = input.nextUvAndParams.xy + input.quadUv * input.uvRect.zw;
     output.quadUv = input.quadUv;
     output.rgbAlpha = input.rgbAlpha;
     output.blendAndSoft = input.nextUvAndParams.zw;
+    output.worldPos = wp;
+    output.worldNormal = puffNorm;
     return output;
 }
 
@@ -137,12 +153,45 @@ float4 evaluateProceduralShape(uint shape, float2 qUv) {
     return float4(float3(shade, shade, shade), alpha);
 }
 
+float3 evaluateVfxSceneLighting(float3 worldNormal) {
+    float3 N = normalize(worldNormal);
+    float3 sh = max(evaluateIrradianceSH(N), float3(0.0, 0.0, 0.0)) / kVfxPi;
+    float shSum = sh.r + sh.g + sh.b;
+    float hemi = saturate(N.y * 0.5 + 0.5);
+    float3 ambient = (shSum > 1e-4) ? sh : lerp(float3(0.08, 0.09, 0.11), float3(0.24, 0.27, 0.32), hemi);
+
+    float3 direct = float3(0.0, 0.0, 0.0);
+    uint lightCount = min(camera.directionalLightCount, 4u);
+    for (uint i = 0u; i < lightCount; ++i) {
+        float3 L = normalize(-camera.directionalLights[i].direction);
+        float wrapNoL = saturate(dot(N, L) * 0.5 + 0.5);
+        direct += (camera.directionalLights[i].color * camera.directionalLights[i].intensity) * (wrapNoL / kVfxPi);
+    }
+    return ambient + direct;
+}
+
+float3 applyVfxLightingAndFog(float3 rgb, float3 worldPos, float3 worldNormal) {
+    float li = saturate(push.lightingInfluence);
+    if (li > 1e-4) {
+        rgb *= lerp(float3(1.0, 1.0, 1.0), evaluateVfxSceneLighting(worldNormal), li);
+    }
+    float fi = saturate(push.fogInfluence);
+    if (fi > 1e-4 && camera.fog.density > 0.0) {
+        float fog = saturate(heightFogAmount(worldPos) * fi);
+        if (push.premultiplyOutput != 0u) {
+            rgb = lerp(rgb, camera.fog.color, fog);
+        } else {
+            rgb *= (1.0 - fog);
+        }
+    }
+    return rgb;
+}
+
 [shader("fragment")]
 float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     int3 pixelAddr = int3(int2(fragCoord.xy), 0);
     float sceneDepth = depthImage.Load(pixelAddr);
 
-    // Exact opaque depth occlusion (no dual DepthRead+ShaderRead layout required).
     if (fragCoord.z >= sceneDepth) {
         discard;
     }
@@ -167,6 +216,7 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     if (alpha <= 1e-4) {
         discard;
     }
+    rgb = applyVfxLightingAndFog(rgb, input.worldPos, input.worldNormal);
     if (push.premultiplyOutput != 0u) {
         return float4(rgb * alpha, alpha);
     }

@@ -242,20 +242,38 @@ struct CameraRig {
   return std::move(tex.value());
 }
 
+struct CameraEnvOverrides {
+  std::uint32_t directionalLightCount = 1U;
+  std::array<float, 3> sunDirection{0.25f, -0.92f, -0.30f};
+  std::array<float, 3> sunColor{1.0f, 0.98f, 0.95f};
+  float sunIntensity = 2.4f;
+  std::array<float, 3> shL0{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> fogColor{0.0f, 0.0f, 0.0f};
+  float fogDensity = 0.0f;
+  float fogHeight = 0.0f;
+  float fogHeightFalloff = 0.0f;
+  float fogMaxOpacity = 1.0f;
+};
+
 void writeCameraAndLightUniform(Buffer& cameraBuf, Buffer& shadowLightBuf, const CameraRig& cam,
                                 const std::array<float, 16>& proj, const std::array<float, 16>& lightView,
-                                const std::array<float, 16>& lightProj) {
+                                const std::array<float, 16>& lightProj, const CameraEnvOverrides& env = {}) {
   std::memset(cameraBuf.mappedData(), 0, cameraBuf.sizeBytes());
   auto* dst = static_cast<std::uint8_t*>(cameraBuf.mappedData());
   std::memcpy(dst + 0, cam.view.data(), 64);
   std::memcpy(dst + 64, proj.data(), 64);
-  const std::uint32_t dirCount = 1;
-  std::memcpy(dst + 128, &dirCount, 4);
-  const std::array<float, 8> dirLight{0.25f, -0.92f, -0.30f, 0.0f, 1.0f, 0.98f, 0.95f, 2.4f};
+  std::memcpy(dst + 128, &env.directionalLightCount, 4);
+  const std::array<float, 8> dirLight{env.sunDirection[0], env.sunDirection[1], env.sunDirection[2], 0.0f,
+                                      env.sunColor[0],     env.sunColor[1],     env.sunColor[2],     env.sunIntensity};
   std::memcpy(dst + 144, dirLight.data(), sizeof(dirLight));
   std::memcpy(dst + 2224, cam.position.data(), sizeof(cam.position));
+  const std::array<float, 4> sh0{env.shL0[0], env.shL0[1], env.shL0[2], 0.0f};
+  std::memcpy(dst + 2240, sh0.data(), sizeof(sh0));
   std::memcpy(dst + 2384, lightView.data(), 64);
   std::memcpy(dst + 2448, lightProj.data(), 64);
+  const std::array<float, 8> fogBlock{env.fogColor[0], env.fogColor[1],     env.fogColor[2],   env.fogDensity,
+                                      env.fogHeight,   env.fogHeightFalloff, env.fogMaxOpacity, 0.0f};
+  std::memcpy(dst + 2512, fogBlock.data(), sizeof(fogBlock));
 
   auto* lightDst = static_cast<std::uint8_t*>(shadowLightBuf.mappedData());
   std::memcpy(lightDst + 0, lightView.data(), 64);
@@ -607,10 +625,11 @@ struct VfxGpuFixture {
                       std::span<const atlantis::renderer::VfxRibbonVertex> ribVerts = {},
                       std::span<const std::uint32_t> ribIndices = {},
                       std::span<const atlantis::renderer::VfxRibbonBatch> hardAddRibbons = {},
-                      std::span<const atlantis::renderer::VfxRibbonBatch> softBlendRibbons = {}) {
+                      std::span<const atlantis::renderer::VfxRibbonBatch> softBlendRibbons = {},
+                      const CameraEnvOverrides& env = {}) {
     const auto lightView = makeLookAt({4.0f, 12.0f, 4.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}).view;
     const auto lightProj = makeOrtho(10.0f, 10.0f, 1.0f, 30.0f);
-    writeCameraAndLightUniform(*cameraBuf, pipeline->shadowLightSpaceBuffer(), cam, proj, lightView, lightProj);
+    writeCameraAndLightUniform(*cameraBuf, pipeline->shadowLightSpaceBuffer(), cam, proj, lightView, lightProj, env);
 
     if (!instances.empty()) {
       std::memcpy(instanceVb->mappedData(), instances.data(), instances.size_bytes());
@@ -988,6 +1007,161 @@ TEST_CASE("Spec 0285 R2-R4: Flipbook cross-fade, Depth Soft Particles wall fade 
       CHECK(static_cast<int>(softPx[2]) > 150);
       CHECK(static_cast<int>(softPx[1]) > 130);
     }
+  }
+
+  fx.shutdown();
+}
+
+TEST_CASE("Spec 0289 R2: Scene directional lighting, SH ambient, and height fog on VFX particles & ribbons across Forward & Deferred (VVL=0)",
+          "[vulkan_backend][gpu][vfx_particle]") {
+  VfxGpuFixture fx;
+  fx.init("Atlantis VFX F3 Lighting Fog GPU Test");
+
+  Mesh backdrop = createVerticalQuadMesh(*fx.device, -6.0f, 6.0f, -6.0f, 6.0f, -5.0f);
+  const std::vector<DrawItem> sceneItems{
+      {.mesh = &backdrop, .material = fx.opaqueMat.get(), .objectToWorld = makeIdentity()},
+  };
+  const CameraRig cam = makeLookAt({0.0f, 0.0f, 5.0f}, {0.0f, 0.0f, -5.0f}, {0.0f, 1.0f, 0.0f});
+  const auto proj = makePerspective(0.85f, 1.0f, 0.2f, 40.0f);
+
+  // Neutral grey smoke billboard centered at Z = -2.0 (7 m from camera).
+  const std::array<VfxParticleInstance, 1> greyParticle{{
+      {.centerWidth = {0.0f, 0.0f, -2.0f, 4.0f},
+       .axisOrAngleHeight = {0.0f, 0.0f, 0.0f, 4.0f},
+       .rgbAlpha = {0.8f, 0.8f, 0.8f, 0.96f},
+       .uvRect = {0.0f, 0.0f, 1.0f, 1.0f}},
+  }};
+  // Dark red smoke billboard at Z = -2.0 for unmistakable cyan height-fog shift.
+  const std::array<VfxParticleInstance, 1> redSmoke{{
+      {.centerWidth = {0.0f, 0.0f, -2.0f, 4.0f},
+       .axisOrAngleHeight = {0.0f, 0.0f, 0.0f, 4.0f},
+       .rgbAlpha = {0.9f, 0.05f, 0.05f, 0.96f},
+       .uvRect = {0.0f, 0.0f, 1.0f, 1.0f}},
+  }};
+  // Additive warm spark at Z = -2.0 for fog emission attenuation check.
+  const std::array<VfxParticleInstance, 1> warmSpark{{
+      {.centerWidth = {0.0f, 0.0f, -2.0f, 4.0f},
+       .axisOrAngleHeight = {0.0f, 0.0f, 0.0f, 4.0f},
+       .rgbAlpha = {2.5f, 1.2f, 0.2f, 1.0f},
+       .uvRect = {0.0f, 0.0f, 1.0f, 1.0f}},
+  }};
+
+  const CameraEnvOverrides warmSunEnv{
+      .directionalLightCount = 1U,
+      .sunDirection = {0.0f, -0.8f, -0.6f},
+      .sunColor = {2.4f, 0.8f, 0.15f},
+      .sunIntensity = 1.8f,
+  };
+  const CameraEnvOverrides darkEnv{
+      .directionalLightCount = 0U,
+      .sunIntensity = 0.0f,
+      .shL0 = {0.02f, 0.02f, 0.02f},
+  };
+  const CameraEnvOverrides cyanFogEnv{
+      .directionalLightCount = 1U,
+      .sunColor = {1.0f, 1.0f, 1.0f},
+      .sunIntensity = 1.5f,
+      .fogColor = {0.05f, 1.2f, 1.6f},
+      .fogDensity = 0.35f,
+      .fogHeight = 0.0f,
+      .fogHeightFalloff = 0.0f,
+      .fogMaxOpacity = 0.92f,
+  };
+
+  for (const RenderPath path : {RenderPath::Forward, RenderPath::Deferred}) {
+    // 1. Directional lighting tint & dimming vs unlit (lightingInfluence == 0).
+    const std::array<VfxBlendParticleRef, 1> unlitRef{{
+        {.sortDistanceSq = distSq(cam.position, {0.0f, 0.0f, -2.0f}),
+         .instanceIndex = 0U,
+         .renderMode = 0U,
+         .proceduralShape = 0U,
+         .lightingInfluence = 0.0f,
+         .fogInfluence = 0.0f},
+    }};
+    const std::array<VfxBlendParticleRef, 1> litRef{{
+        {.sortDistanceSq = distSq(cam.position, {0.0f, 0.0f, -2.0f}),
+         .instanceIndex = 0U,
+         .renderMode = 0U,
+         .proceduralShape = 0U,
+         .lightingInfluence = 1.0f,
+         .fogInfluence = 0.0f},
+    }};
+    const auto unlitSun = fx.render(path, cam, proj, sceneItems, greyParticle, unlitRef, {}, {}, {}, {}, {}, {}, warmSunEnv);
+    const auto litWarmSun = fx.render(path, cam, proj, sceneItems, greyParticle, litRef, {}, {}, {}, {}, {}, {}, warmSunEnv);
+    const auto litDark = fx.render(path, cam, proj, sceneItems, greyParticle, litRef, {}, {}, {}, {}, {}, {}, darkEnv);
+    const auto pxUnlit = samplePixel(unlitSun.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+    const auto pxWarm = samplePixel(litWarmSun.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+    const auto pxDark = samplePixel(litDark.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+    INFO("path=" << (path == RenderPath::Forward ? "Forward" : "Deferred")
+                 << " unlit=(" << int(pxUnlit[0]) << "," << int(pxUnlit[1]) << "," << int(pxUnlit[2]) << ")"
+                 << " warm=(" << int(pxWarm[0]) << "," << int(pxWarm[1]) << "," << int(pxWarm[2]) << ")"
+                 << " dark=(" << int(pxDark[0]) << "," << int(pxDark[1]) << "," << int(pxDark[2]) << ")");
+    // Unlit stays neutral grey even under warm sun.
+    CHECK(std::abs(static_cast<int>(pxUnlit[0]) - static_cast<int>(pxUnlit[2])) <= 12);
+    // Lit particle under warm sun becomes strongly warm (R >> B) and much brighter than dark env.
+    CHECK(static_cast<int>(pxWarm[0]) > static_cast<int>(pxWarm[2]) + 50);
+    CHECK(static_cast<int>(pxWarm[0]) > static_cast<int>(pxDark[0]) + 80);
+
+    // 2. PremultipliedAlpha height fog shifts red smoke strongly toward cyan fog color.
+    const std::array<VfxBlendParticleRef, 1> fogOffRef{{
+        {.sortDistanceSq = distSq(cam.position, {0.0f, 0.0f, -2.0f}),
+         .instanceIndex = 0U,
+         .renderMode = 0U,
+         .proceduralShape = 0U,
+         .lightingInfluence = 0.0f,
+         .fogInfluence = 0.0f},
+    }};
+    const std::array<VfxBlendParticleRef, 1> fogOnRef{{
+        {.sortDistanceSq = distSq(cam.position, {0.0f, 0.0f, -2.0f}),
+         .instanceIndex = 0U,
+         .renderMode = 0U,
+         .proceduralShape = 0U,
+         .lightingInfluence = 0.0f,
+         .fogInfluence = 1.0f},
+    }};
+    const auto smokeNoFog = fx.render(path, cam, proj, sceneItems, redSmoke, fogOffRef, {}, {}, {}, {}, {}, {}, cyanFogEnv);
+    const auto smokeFogged = fx.render(path, cam, proj, sceneItems, redSmoke, fogOnRef, {}, {}, {}, {}, {}, {}, cyanFogEnv);
+    const auto pxNoFog = samplePixel(smokeNoFog.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+    const auto pxFogged = samplePixel(smokeFogged.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+    CHECK(static_cast<int>(pxNoFog[0]) > static_cast<int>(pxNoFog[2]) + 80);
+    CHECK(static_cast<int>(pxFogged[2]) > static_cast<int>(pxNoFog[2]) + 80);
+    CHECK(static_cast<int>(pxFogged[1]) > static_cast<int>(pxNoFog[1]) + 70);
+
+    // 3. Additive height fog attenuates emission so sparks dim cleanly in thick fog instead of glowing white.
+    const std::array<VfxAdditiveBatch, 1> addNoFog{{
+        {.firstInstance = 0U, .instanceCount = 1U, .renderMode = 0U, .proceduralShape = 0U, .fogInfluence = 0.0f},
+    }};
+    const std::array<VfxAdditiveBatch, 1> addFogged{{
+        {.firstInstance = 0U, .instanceCount = 1U, .renderMode = 0U, .proceduralShape = 0U, .fogInfluence = 1.0f},
+    }};
+    const auto sparkNoFog = fx.render(path, cam, proj, sceneItems, warmSpark, {}, addNoFog, {}, {}, {}, {}, {}, cyanFogEnv);
+    const auto sparkFogged = fx.render(path, cam, proj, sceneItems, warmSpark, {}, addFogged, {}, {}, {}, {}, {}, cyanFogEnv);
+    const auto pxSparkClear = samplePixel(sparkNoFog.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+    const auto pxSparkFog = samplePixel(sparkFogged.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+    CHECK(static_cast<int>(pxSparkClear[0]) > static_cast<int>(pxSparkFog[0]) + 40);
+
+    // 4. Lit + fogged soft & hard Ribbon on Forward & Deferred under Fatal VVL=0.
+    using atlantis::renderer::VfxRibbonBatch;
+    using atlantis::renderer::VfxRibbonVertex;
+    const std::array<VfxRibbonVertex, 4> ribVerts{{
+        {.positionSoftFade = {-2.5f, -0.6f, -2.0f, 0.5f}, .rgbAlpha = {0.9f, 0.08f, 0.08f, 0.96f}, .uvPad = {0.0f, 0.0f, 0.0f, 0.0f}},
+        {.positionSoftFade = {-2.5f,  0.6f, -2.0f, 0.5f}, .rgbAlpha = {0.9f, 0.08f, 0.08f, 0.96f}, .uvPad = {0.0f, 1.0f, 0.0f, 0.0f}},
+        {.positionSoftFade = {+2.5f, -0.6f, -2.0f, 0.5f}, .rgbAlpha = {0.9f, 0.08f, 0.08f, 0.96f}, .uvPad = {2.0f, 0.0f, 0.0f, 0.0f}},
+        {.positionSoftFade = {+2.5f,  0.6f, -2.0f, 0.5f}, .rgbAlpha = {0.9f, 0.08f, 0.08f, 0.96f}, .uvPad = {2.0f, 1.0f, 0.0f, 0.0f}},
+    }};
+    const std::array<std::uint32_t, 6> ribIndices{0U, 1U, 2U, 2U, 1U, 3U};
+    const std::array<VfxRibbonBatch, 1> softLitFogRib{{
+        {.sortDistanceSq = distSq(cam.position, {0.0f, 0.0f, -2.0f}),
+         .firstIndex = 0U,
+         .indexCount = 6U,
+         .premultipliedAlpha = true,
+         .pipeline = fx.vfxRibbonSoftBlendPipeline.get(),
+         .lightingInfluence = 0.8f,
+         .fogInfluence = 1.0f},
+    }};
+    const auto ribOut = fx.render(path, cam, proj, sceneItems, {}, {}, {}, {}, ribVerts, ribIndices, {}, softLitFogRib, cyanFogEnv);
+    const auto pxRib = samplePixel(ribOut.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+    CHECK(static_cast<int>(pxRib[2]) > 110);  // fogged soft ribbon picks up strong cyan fog!
   }
 
   fx.shutdown();

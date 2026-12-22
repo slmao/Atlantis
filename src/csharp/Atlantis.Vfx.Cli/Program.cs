@@ -31,6 +31,11 @@ internal static class Program
         string? opsJson = null;
         string? emitterId = null;
         string? field = null;
+        string? runtimePath = null;
+        string? captureDir = null;
+        string? ticksCsv = null;
+        string? renderPath = null;
+        uint? seedOverride = null;
         double? value = null;
         int expectedRev = 1;
         int maxTick = 72;
@@ -53,6 +58,11 @@ internal static class Program
             else if (a == "--ops" && i + 1 < args.Length) opsJson = args[++i];
             else if (a == "--emitter" && i + 1 < args.Length) emitterId = args[++i];
             else if (a == "--field" && i + 1 < args.Length) field = args[++i];
+            else if (a == "--runtime" && i + 1 < args.Length) runtimePath = args[++i];
+            else if (a == "--capture-dir" && i + 1 < args.Length) captureDir = args[++i];
+            else if (a == "--ticks" && i + 1 < args.Length) ticksCsv = args[++i];
+            else if (a == "--render-path" && i + 1 < args.Length) renderPath = args[++i];
+            else if (a == "--seed" && i + 1 < args.Length && uint.TryParse(args[++i], out uint sd)) seedOverride = sd;
             else if (a == "--value" && i + 1 < args.Length && double.TryParse(args[++i], out double v)) value = v;
             else if (a == "--expected-rev" && i + 1 < args.Length && int.TryParse(args[++i], out int r)) expectedRev = r;
             else if (a == "--max-tick" && i + 1 < args.Length && int.TryParse(args[++i], out int t)) maxTick = t;
@@ -66,6 +76,14 @@ internal static class Program
             if (command == "compile")
             {
                 return RunCompile(filePath, template, outPath);
+            }
+            if (command == "batch-verify")
+            {
+                return RunBatchVerify(dirPath, filePath, outPath, (uint)Math.Max(0, maxTick));
+            }
+            if (command == "preview-vulkan")
+            {
+                return RunPreviewVulkan(filePath, template, runtimePath, captureDir, ticksCsv, seedOverride, renderPath);
             }
 
             if (!string.IsNullOrWhiteSpace(sessionPath))
@@ -137,6 +155,73 @@ internal static class Program
             outputPath = outPath,
         }));
         return 0;
+    }
+
+    private static int RunBatchVerify(string? dirPath, string? filePath, string? outPath, uint maxTick)
+    {
+        VfxBatchVerificationReport report;
+        if (!string.IsNullOrWhiteSpace(filePath))
+        {
+            report = VfxBatchVerifier.VerifyFiles([filePath], maxTick);
+        }
+        else if (!string.IsNullOrWhiteSpace(dirPath))
+        {
+            report = VfxBatchVerifier.VerifyDirectory(dirPath, maxTick);
+        }
+        else
+        {
+            throw new ArgumentException("batch-verify requires --dir <dir> or --file <file.vfx.json>.");
+        }
+
+        string json = VfxBatchVerifier.SerializeReport(report);
+        if (!string.IsNullOrWhiteSpace(outPath))
+        {
+            string? dir = Path.GetDirectoryName(Path.GetFullPath(outPath));
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(outPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+        Console.WriteLine(json);
+        return report.Passed ? 0 : 1;
+    }
+
+    private static int RunPreviewVulkan(
+        string? filePath,
+        string? template,
+        string? runtimePath,
+        string? captureDir,
+        string? ticksCsv,
+        uint? seedOverride,
+        string? renderPath)
+    {
+        VfxEffectDocument doc = !string.IsNullOrWhiteSpace(filePath)
+            ? VfxEffectDocument.Deserialize(File.ReadAllText(filePath, Encoding.UTF8))
+            : VfxEffectDocument.CreateFromTemplate(template ?? "firework_burst");
+
+        int[]? ticks = null;
+        if (!string.IsNullOrWhiteSpace(ticksCsv))
+        {
+            ticks = ticksCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(static s => int.Parse(s))
+                .ToArray();
+        }
+
+        VfxVulkanPreviewLaunchResult res = VfxRuntimePreviewLauncher.LaunchPreview(
+            doc,
+            runtimeExecutable: runtimePath,
+            captureDir: captureDir,
+            captureTicks: ticks,
+            seed: seedOverride,
+            renderPath: renderPath);
+
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            ok = res.Ok,
+            message = res.Message,
+            avfxPath = res.AvfxPath,
+            runtimeExecutable = res.RuntimeExecutable,
+            exitCode = res.ExitCode,
+        }));
+        return res.Ok ? 0 : 1;
     }
 
     private static int DispatchOverClient(
@@ -224,11 +309,12 @@ internal static class Program
 
     private static void PrintUsage()
     {
-        Console.WriteLine("Atlantis VFX CLI (Spec 0278)");
-        Console.WriteLine("Commands: describe | create | validate | propose | preview | review | history | compile | save");
+        Console.WriteLine("Atlantis VFX CLI (Spec 0287/0288/0289)");
+        Console.WriteLine("Commands: describe | create | validate | propose | preview | review | history | compile | batch-verify | preview-vulkan | save");
         Console.WriteLine("Options:  --session <vfx-session.json> | --dir <dir> | --file <file.vfx.json>");
-        Console.WriteLine("          --doc <id> --template <impact_metal|muzzle_flash|smoke_column|fire_loop|blank>");
+        Console.WriteLine("          --doc <id> --template <impact_metal|muzzle_flash|smoke_column|fire_loop|ribbon_trail|firework_burst|blank>");
         Console.WriteLine("          --emitter <id> --field <name> --value <num> --ops <json> --expected-rev <n> --request-id <id>");
         Console.WriteLine("          --proposal-id <id> --accept --max-tick <n> --out <path> --allow-writes --allow-save");
+        Console.WriteLine("          --runtime <atlantis_runtime.exe> --capture-dir <dir> --ticks <t0,t1,...> --seed <u32> --render-path <forward|deferred>");
     }
 }

@@ -71,6 +71,7 @@ namespace {
       const rhi::Sampler* nextSamp = next.sampler != nullptr ? next.sampler : &vfx.defaultSampler;
       if (nextPipe != &pipeline || nextTex != &texture || nextSamp != &sampler ||
           next.renderMode != head.renderMode || next.proceduralShape != head.proceduralShape ||
+          next.lightingInfluence != head.lightingInfluence || next.fogInfluence != head.fogInfluence ||
           next.instanceIndex != head.instanceIndex + static_cast<std::uint32_t>(runEnd - cursor)) {
         break;
       }
@@ -82,6 +83,8 @@ namespace {
         .premultiplyOutput = 1U,
         .proceduralShape = head.proceduralShape,
         .flags = 0U,
+        .lightingInfluence = head.lightingInfluence,
+        .fogInfluence = head.fogInfluence,
     };
     commandList.bindPipeline(pipeline);
     commandList.bindVertexBuffer(vfx.quadVertexBuffer);
@@ -119,6 +122,8 @@ namespace {
         .premultiplyOutput = 0U,
         .proceduralShape = batch.proceduralShape,
         .flags = 0U,
+        .lightingInfluence = batch.lightingInfluence,
+        .fogInfluence = batch.fogInfluence,
     };
     commandList.bindPipeline(pipeline);
     commandList.bindVertexBuffer(vfx.quadVertexBuffer);
@@ -156,6 +161,8 @@ namespace {
         .flags = 0U,
         .pad0 = 0U,
         .pad1 = 0U,
+        .lightingInfluence = batch.lightingInfluence,
+        .fogInfluence = batch.fogInfluence,
     };
     commandList.bindPipeline(*batch.pipeline);
     commandList.bindVertexBuffer(*vfx.ribbonVertexBuffer);

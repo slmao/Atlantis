@@ -43,23 +43,31 @@ static_assert(offsetof(VfxRibbonVertex, positionSoftFade) == 0U);
 static_assert(offsetof(VfxRibbonVertex, rgbAlpha) == 16U);
 static_assert(offsetof(VfxRibbonVertex, uvPad) == 32U);
 
-// Normative 16-byte push constant payload for shaders/vfx_particle(_soft).
+// Normative 32-byte push constant payload for shaders/vfx_particle(_soft) (Spec 0289 R2 / ADR 0326 D2).
 struct VfxParticlePushConstants {
   std::uint32_t renderMode = 0U;        // 0 = Billboard, 1 = StretchedBillboard
   std::uint32_t premultiplyOutput = 1U; // 1 = PremultipliedAlpha, 0 = Additive
   std::uint32_t proceduralShape = 0U;   // 0 = Texture, 1 = SoftRadialGlow, 2 = SparkStreak, 3 = SoftSmokePuff
   std::uint32_t flags = 0U;
+  float lightingInfluence = 0.0f;       // [0, 1] directional + SH lighting weight
+  float fogInfluence = 0.0f;            // [0, 1] scene height fog weight
+  float pad0 = 0.0f;
+  float pad1 = 0.0f;
 };
-static_assert(sizeof(VfxParticlePushConstants) == 16U);
+static_assert(sizeof(VfxParticlePushConstants) == 32U);
 
-// Normative 16-byte push constant payload for shaders/vfx_ribbon(_soft).
+// Normative 32-byte push constant payload for shaders/vfx_ribbon(_soft) (Spec 0289 R2 / ADR 0326 D2).
 struct VfxRibbonPushConstants {
   std::uint32_t premultiplyOutput = 1U; // 1 = PremultipliedAlpha, 0 = Additive
   std::uint32_t flags = 0U;
   std::uint32_t pad0 = 0U;
   std::uint32_t pad1 = 0U;
+  float lightingInfluence = 0.0f;       // [0, 1] directional + SH lighting weight
+  float fogInfluence = 0.0f;            // [0, 1] scene height fog weight
+  float pad2 = 0.0f;
+  float pad3 = 0.0f;
 };
-static_assert(sizeof(VfxRibbonPushConstants) == 16U);
+static_assert(sizeof(VfxRibbonPushConstants) == 32U);
 
 // One back-to-front sorted PremultipliedAlpha VFX particle entry.
 struct VfxBlendParticleRef {
@@ -70,6 +78,8 @@ struct VfxBlendParticleRef {
   rhi::Pipeline* pipeline = nullptr;             // nullptr selects default blendPipeline (or softBlendPipeline)
   const rhi::SampledTexture* texture = nullptr;  // nullptr selects defaultWhiteTexture
   const rhi::Sampler* sampler = nullptr;         // nullptr selects defaultSampler
+  float lightingInfluence = 0.0f;
+  float fogInfluence = 0.0f;
 };
 
 // One contiguous state-sorted Additive VFX batch.
@@ -81,6 +91,8 @@ struct VfxAdditiveBatch {
   rhi::Pipeline* pipeline = nullptr;             // nullptr selects default additivePipeline (or softAdditivePipeline)
   const rhi::SampledTexture* texture = nullptr;  // nullptr selects defaultWhiteTexture
   const rhi::Sampler* sampler = nullptr;         // nullptr selects defaultSampler
+  float lightingInfluence = 0.0f;
+  float fogInfluence = 0.0f;
 };
 
 // One contiguous indexed CPU Ribbon / Trail draw batch (PremultipliedAlpha or Additive, hard or soft).
@@ -92,6 +104,8 @@ struct VfxRibbonBatch {
   rhi::Pipeline* pipeline = nullptr;
   const rhi::SampledTexture* texture = nullptr;
   const rhi::Sampler* sampler = nullptr;
+  float lightingInfluence = 0.0f;
+  float fogInfluence = 0.0f;
 };
 
 // Borrowed per-view VFX render input (Spec 0284 R2 / Spec 0285 R2-R4 / ADR 0321-0322).

@@ -29,6 +29,7 @@ public sealed class VfxEditorWindow : Window
     private readonly Button _undoBtn = new() { Content = "Undo" };
     private readonly Button _redoBtn = new() { Content = "Redo" };
     private readonly Button _compileBtn = new() { Content = "Compile .avfx" };
+    private readonly Button _vulkanPreviewBtn = new() { Content = "Live Vulkan Preview" };
     private readonly Button _resetBtn = new() { Content = "Reset" };
 
     private readonly Button _modeABtn = new() { Content = "Draft A" };
@@ -66,6 +67,10 @@ public sealed class VfxEditorWindow : Window
     private readonly TextBlock _lifeValue = new();
     private readonly Slider _intensitySlider = new() { Minimum = 0.2, Maximum = 8.0 };
     private readonly TextBlock _intensityValue = new();
+    private readonly Slider _lightingSlider = new() { Minimum = 0.0, Maximum = 1.0 };
+    private readonly TextBlock _lightingValue = new();
+    private readonly Slider _fogSlider = new() { Minimum = 0.0, Maximum = 1.0 };
+    private readonly TextBlock _fogValue = new();
     private readonly TextBlock _moduleStackSummary = new();
 
     private readonly TextBlock _proposalBadge = new();
@@ -82,7 +87,7 @@ public sealed class VfxEditorWindow : Window
     public VfxEditorWindow(VfxEditorWorkspaceModel model)
     {
         _model = model;
-        Title = "Atlantis · VFX Co-Editing Studio (Spec 0284/0285)";
+        Title = "Atlantis · VFX Co-Editing Studio (Spec 0287/0288/0289)";
         Width = 1360;
         Height = 840;
         MinWidth = 980;
@@ -121,7 +126,7 @@ public sealed class VfxEditorWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 8, 0),
         });
-        _templateCombo.ItemsSource = new[] { "impact_metal", "muzzle_flash", "smoke_column", "fire_loop", "ribbon_trail", "blank" };
+        _templateCombo.ItemsSource = new[] { "impact_metal", "firework_burst", "ribbon_trail", "muzzle_flash", "smoke_column", "fire_loop", "blank" };
         _templateCombo.SelectedIndex = 0;
         _templateCombo.Width = 150;
         topBar.Children.Add(_templateCombo);
@@ -132,6 +137,7 @@ public sealed class VfxEditorWindow : Window
         topBar.Children.Add(_undoBtn);
         topBar.Children.Add(_redoBtn);
         topBar.Children.Add(_compileBtn);
+        topBar.Children.Add(_vulkanPreviewBtn);
         topBar.Children.Add(_resetBtn);
         DockPanel.SetDock(topBar, Dock.Top);
         root.Children.Add(topBar);
@@ -162,12 +168,13 @@ public sealed class VfxEditorWindow : Window
         leftCol.Children.Add(timelineCard);
         desk.Children.Add(leftCol);
 
-        // Right column.
+        // Right column (scrollable so F3 lighting/fog sliders and proposal card always fit cleanly).
         var rightCol = new StackPanel { Spacing = 12 };
         rightCol.Children.Add(BuildInspectorCard());
         rightCol.Children.Add(BuildProposalCard());
-        Grid.SetColumn(rightCol, 1);
-        desk.Children.Add(rightCol);
+        var rightScroll = new ScrollViewer { Content = rightCol };
+        Grid.SetColumn(rightScroll, 1);
+        desk.Children.Add(rightScroll);
 
         root.Children.Add(desk);
         return root;
@@ -322,6 +329,8 @@ public sealed class VfxEditorWindow : Window
         stack.Children.Add(BuildLabeledSlider("Burst Count", _countSlider, _countValue));
         stack.Children.Add(BuildLabeledSlider("Lifetime (60 Hz ticks)", _lifeSlider, _lifeValue));
         stack.Children.Add(BuildLabeledSlider("HDR Intensity", _intensitySlider, _intensityValue));
+        stack.Children.Add(BuildLabeledSlider("Scene Lighting Influence", _lightingSlider, _lightingValue));
+        stack.Children.Add(BuildLabeledSlider("Height Fog Influence", _fogSlider, _fogValue));
 
         _moduleStackSummary.FontSize = 11;
         _moduleStackSummary.Foreground = BrushFromHex("#a1acbc");
@@ -414,6 +423,7 @@ public sealed class VfxEditorWindow : Window
         _undoBtn.Click += (_, _) => _model.Undo();
         _redoBtn.Click += (_, _) => _model.Redo();
         _compileBtn.Click += (_, _) => _model.CompileActiveToAvfx();
+        _vulkanPreviewBtn.Click += (_, _) => _model.LaunchLiveVulkanPreview();
         _resetBtn.Click += (_, _) => _model.LoadTemplate("impact_metal", stageDefaultMobileProposal: true);
 
         _modeABtn.Click += (_, _) => _model.SetPreviewMode(VfxPreviewMode.DraftA);
@@ -450,6 +460,16 @@ public sealed class VfxEditorWindow : Window
         {
             if (_syncingUi || e.Property != Slider.ValueProperty) return;
             _model.CommitHumanFieldEdit(_model.SelectedEmitterId, "hdrIntensity", Math.Round(_intensitySlider.Value, 2));
+        };
+        _lightingSlider.PropertyChanged += (_, e) =>
+        {
+            if (_syncingUi || e.Property != Slider.ValueProperty) return;
+            _model.CommitHumanFieldEdit(_model.SelectedEmitterId, "lightingInfluence", Math.Round(_lightingSlider.Value, 2));
+        };
+        _fogSlider.PropertyChanged += (_, e) =>
+        {
+            if (_syncingUi || e.Property != Slider.ValueProperty) return;
+            _model.CommitHumanFieldEdit(_model.SelectedEmitterId, "fogInfluence", Math.Round(_fogSlider.Value, 2));
         };
 
         _acceptBtn.Click += (_, _) => _model.AcceptStagedProposal();
@@ -520,7 +540,6 @@ public sealed class VfxEditorWindow : Window
             VfxEffectDocument doc = _model.ActiveDocument;
             VfxProposalRecord? staged = _model.StagedProposal;
             _revPill.Text = $"rev {_model.CurrentRevision}";
-            _seedStat.Text = $"SEED {doc.Seed}";
 
             bool hasB = staged is not null;
             _modeABBtn.IsEnabled = hasB;
@@ -556,7 +575,8 @@ public sealed class VfxEditorWindow : Window
             {
                 _renderModeLabel.Text = $"{sel.BlendMode} · {sel.RenderMode}" +
                                         (sel.SoftFadeMeters > 1e-4f ? $" · Soft {sel.SoftFadeMeters:0.00}m" : "") +
-                                        (sel.FlipbookBlend ? " · FlipBlend" : "");
+                                        (sel.FlipbookBlend ? " · FlipBlend" : "") +
+                                        (sel.TriggeredOnly ? " · TriggeredOnly" : "");
                 _scopeLabel.Text = sel.AiLocked ? "AI Locked" : "AI Editable";
                 _scopeLabel.Foreground = sel.AiLocked ? BrushFromHex("#a1acbc") : BrushFromHex("#80e6d2");
                 _countSlider.Maximum = Math.Max(96, sel.Capacity);
@@ -566,17 +586,28 @@ public sealed class VfxEditorWindow : Window
                 _lifeValue.Text = $"{sel.LifeTicksMax} F / {sel.LifeTicksMax / 60.0:0.00} s";
                 _intensitySlider.Value = Math.Clamp(sel.HdrIntensity, 0.2f, 8.0f);
                 _intensityValue.Text = $"{sel.HdrIntensity:0.00}";
+                _lightingSlider.Value = Math.Clamp(sel.LightingInfluence, 0.0f, 1.0f);
+                _lightingValue.Text = $"{sel.LightingInfluence:0.00}";
+                _fogSlider.Value = Math.Clamp(sel.FogInfluence, 0.0f, 1.0f);
+                _fogValue.Text = $"{sel.FogInfluence:0.00}";
+                string subSummary = sel.SubEmitters.Count == 0
+                    ? "none"
+                    : string.Join(", ", sel.SubEmitters.Select(r => $"{r.Trigger}→{r.TargetEmitterId ?? r.TargetEmitterIndex?.ToString()}×{r.SpawnCount}"));
                 _moduleStackSummary.Text =
-                    $"Spawn: burst={sel.BurstCount}, rate={sel.RatePerSecond:0.#}/s, cap={sel.Capacity}\n" +
+                    $"Spawn: burst={sel.BurstCount}, rate={sel.RatePerSecond:0.#}/s, cap={sel.Capacity}, triggeredOnly={sel.TriggeredOnly}\n" +
                     $"Initialize: shape={sel.EmitShape}, speed=[{sel.SpeedMin:0.#},{sel.SpeedMax:0.#}] m/s, life={sel.LifeTicksMin}..{sel.LifeTicksMax} F\n" +
                     $"Update: gravityY={sel.Gravity[1]:0.#}, drag={sel.Drag:0.#}, buoyancy={sel.Buoyancy:0.#}\n" +
-                    $"Output: {sel.RenderMode}, {sel.BlendMode}, shape={sel.ProceduralShape}";
+                    $"Output: {sel.RenderMode}, {sel.BlendMode}, light={sel.LightingInfluence:0.00}, fog={sel.FogInfluence:0.00}\n" +
+                    $"Sub-Emitters: {subSummary}";
             }
 
             // Timeline & summary metrics.
             _timelineSlider.Value = _model.CurrentTick;
             _timeLabel.Text = $"{_model.CurrentTick:00} F / {_model.CurrentTick / 60.0:0.00} s";
             (VfxSimulationSummary sumA, VfxSimulationSummary? sumB) = _model.SimulateSummaries();
+            _seedStat.Text = sumA.TotalSubEmitterSpawns > 0
+                ? $"SEED {doc.Seed} · SubSpawns {sumA.TotalSubEmitterSpawns}"
+                : $"SEED {doc.Seed}";
             _peakStat.Text = sumB is null
                 ? $"Peak: {sumA.PeakLiveParticles}"
                 : $"Peak: {sumA.PeakLiveParticles} → {sumB.PeakLiveParticles}";

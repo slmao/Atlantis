@@ -108,7 +108,14 @@ class ByteReader {
 
   if (schemaVersion == kVfxArtifactSchemaVersionV1) {
     for (const auto& e : program.emitters) {
-      if (e.renderMode == VfxRenderMode::Ribbon) {
+      if (e.renderMode == VfxRenderMode::Ribbon || !e.subEmitters.empty() || e.triggeredOnly ||
+          e.lightingInfluence != 0.0f || e.fogInfluence != 0.0f) {
+        return R::Err(VfxArtifactError::InvalidEmitter);
+      }
+    }
+  } else if (schemaVersion == kVfxArtifactSchemaVersionV2) {
+    for (const auto& e : program.emitters) {
+      if (!e.subEmitters.empty() || e.triggeredOnly || e.lightingInfluence != 0.0f || e.fogInfluence != 0.0f) {
         return R::Err(VfxArtifactError::InvalidEmitter);
       }
     }
@@ -198,8 +205,8 @@ class ByteReader {
     writeU32(out, 0U);
     writeU32(out, 0U);
 
-    if (schemaVersion == kVfxArtifactSchemaVersion) {
-      // Spec 0285 F2 extension block (32 B per emitter).
+    if (schemaVersion >= kVfxArtifactSchemaVersionV2) {
+      // Spec 0288 F2 extension block (32 B per emitter).
       writeU8(out, e.flipbookBlend ? 1U : 0U);
       writeU8(out, 0U);
       writeU8(out, 0U);
@@ -211,6 +218,27 @@ class ByteReader {
       writeF32(out, e.ribbonUvTileLength);
       writeF32(out, e.ribbonWidth);
       writeU32(out, 0U);
+    }
+
+    if (schemaVersion >= kVfxArtifactSchemaVersion) {
+      // Spec 0289 F3 extension block (16 B header + 20 B per sub-emitter rule).
+      writeU8(out, e.triggeredOnly ? 1U : 0U);
+      writeU8(out, static_cast<std::uint8_t>(e.subEmitters.size()));
+      writeU8(out, 0U);
+      writeU8(out, 0U);
+      writeF32(out, e.lightingInfluence);
+      writeF32(out, e.fogInfluence);
+      writeU32(out, 0U);
+      for (const auto& rule : e.subEmitters) {
+        writeU8(out, static_cast<std::uint8_t>(rule.trigger));
+        writeU8(out, rule.inheritColor ? 1U : 0U);
+        writeU8(out, 0U);
+        writeU8(out, 0U);
+        writeU32(out, rule.targetEmitterIndex);
+        writeU32(out, rule.spawnCount);
+        writeF32(out, rule.probability);
+        writeF32(out, rule.inheritVelocity);
+      }
     }
   }
 
@@ -385,12 +413,71 @@ atlantis::Result<bool, VfxArtifactError> validateVfxProgram(const VfxProgram& pr
         !isFiniteFloat(e.ribbonWidth) || e.ribbonWidth <= 0.0f) {
       return R::Err(VfxArtifactError::InvalidValue);
     }
+    if (!isFiniteFloat(e.lightingInfluence) || e.lightingInfluence < 0.0f || e.lightingInfluence > 1.0f ||
+        !isFiniteFloat(e.fogInfluence) || e.fogInfluence < 0.0f || e.fogInfluence > 1.0f) {
+      return R::Err(VfxArtifactError::InvalidValue);
+    }
+    if (e.subEmitters.size() > kVfxMaxSubEmittersPerEmitter) {
+      return R::Err(VfxArtifactError::InvalidEmitter);
+    }
+  }
+
+  // Spec 0289 R1 / ADR 0326 D1: validate sub-emitter targets, ranges, acyclicity, and maxDepth <= 2.
+  const std::size_t emitterCount = program.emitters.size();
+  for (std::size_t i = 0; i < emitterCount; ++i) {
+    for (const auto& rule : program.emitters[i].subEmitters) {
+      if (rule.trigger != VfxSubEmitterTrigger::OnBirth && rule.trigger != VfxSubEmitterTrigger::OnDeath) {
+        return R::Err(VfxArtifactError::InvalidEmitter);
+      }
+      if (rule.targetEmitterIndex >= emitterCount || rule.targetEmitterIndex == i) {
+        return R::Err(VfxArtifactError::InvalidEmitter);
+      }
+      if (program.emitters[rule.targetEmitterIndex].renderMode == VfxRenderMode::Ribbon) {
+        return R::Err(VfxArtifactError::InvalidEmitter);
+      }
+      if (rule.spawnCount == 0U || rule.spawnCount > kVfxMaxSubEmitterSpawnCount) {
+        return R::Err(VfxArtifactError::InvalidValue);
+      }
+      if (!isFiniteFloat(rule.probability) || rule.probability < 0.0f || rule.probability > 1.0f ||
+          !isFiniteFloat(rule.inheritVelocity) || rule.inheritVelocity < 0.0f || rule.inheritVelocity > 1.0f) {
+        return R::Err(VfxArtifactError::InvalidValue);
+      }
+    }
+  }
+
+  std::array<std::uint8_t, kVfxMaxEmitters> visitState{};
+  std::array<std::uint32_t, kVfxMaxEmitters> longestChain{};
+  auto dfs = [&](auto&& self, std::size_t node) -> bool {
+    visitState[node] = 1U;
+    std::uint32_t maxDepth = 0U;
+    for (const auto& rule : program.emitters[node].subEmitters) {
+      const std::size_t next = rule.targetEmitterIndex;
+      if (visitState[next] == 1U) return false;  // cycle detected
+      if (visitState[next] == 0U) {
+        if (!self(self, next)) return false;
+      }
+      const std::uint32_t candidate = 1U + longestChain[next];
+      if (candidate > maxDepth) maxDepth = candidate;
+    }
+    if (maxDepth > kVfxMaxSubEmitterDepth) return false;
+    longestChain[node] = maxDepth;
+    visitState[node] = 2U;
+    return true;
+  };
+  for (std::size_t i = 0; i < emitterCount; ++i) {
+    if (visitState[i] == 0U && !dfs(dfs, i)) {
+      return R::Err(VfxArtifactError::InvalidEmitter);
+    }
   }
   return R::Ok(true);
 }
 
 atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifact(const VfxProgram& program) {
   return encodeWithSchema(program, kVfxArtifactSchemaVersion);
+}
+
+atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifactV2(const VfxProgram& program) {
+  return encodeWithSchema(program, kVfxArtifactSchemaVersionV2);
 }
 
 atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifactV1(const VfxProgram& program) {
@@ -415,7 +502,8 @@ atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const
       !reader.readU32(reserved)) {
     return R::Err(VfxArtifactError::TooSmall);
   }
-  if (schemaVersion != kVfxArtifactSchemaVersionV1 && schemaVersion != kVfxArtifactSchemaVersion) {
+  if (schemaVersion != kVfxArtifactSchemaVersionV1 && schemaVersion != kVfxArtifactSchemaVersionV2 &&
+      schemaVersion != kVfxArtifactSchemaVersion) {
     return R::Err(VfxArtifactError::UnsupportedSchema);
   }
   if (flags != 0U || reserved != 0U) return R::Err(VfxArtifactError::MalformedData);
@@ -520,7 +608,7 @@ atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const
     }
     if (res0 != 0U || res1 != 0U) return R::Err(VfxArtifactError::MalformedData);
 
-    if (schemaVersion == kVfxArtifactSchemaVersion) {
+    if (schemaVersion >= kVfxArtifactSchemaVersionV2) {
       std::uint8_t flipBlendByte = 0;
       std::uint8_t pad0 = 0;
       std::uint8_t pad1 = 0;
@@ -536,6 +624,39 @@ atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const
         return R::Err(VfxArtifactError::MalformedData);
       }
       e.flipbookBlend = flipBlendByte != 0U;
+    }
+
+    if (schemaVersion >= kVfxArtifactSchemaVersion) {
+      std::uint8_t trigOnlyByte = 0;
+      std::uint8_t subCount = 0;
+      std::uint8_t pad0 = 0;
+      std::uint8_t pad1 = 0;
+      std::uint32_t f3Res = 0;
+      if (!reader.readU8(trigOnlyByte) || !reader.readU8(subCount) || !reader.readU8(pad0) || !reader.readU8(pad1) ||
+          !reader.readF32(e.lightingInfluence) || !reader.readF32(e.fogInfluence) || !reader.readU32(f3Res)) {
+        return R::Err(VfxArtifactError::MalformedData);
+      }
+      if (trigOnlyByte > 1U || subCount > kVfxMaxSubEmittersPerEmitter || pad0 != 0U || pad1 != 0U || f3Res != 0U) {
+        return R::Err(VfxArtifactError::MalformedData);
+      }
+      e.triggeredOnly = trigOnlyByte != 0U;
+      e.subEmitters.resize(subCount);
+      for (auto& rule : e.subEmitters) {
+        std::uint8_t trigByte = 0;
+        std::uint8_t inhColorByte = 0;
+        std::uint8_t rPad0 = 0;
+        std::uint8_t rPad1 = 0;
+        if (!reader.readU8(trigByte) || !reader.readU8(inhColorByte) || !reader.readU8(rPad0) ||
+            !reader.readU8(rPad1) || !reader.readU32(rule.targetEmitterIndex) || !reader.readU32(rule.spawnCount) ||
+            !reader.readF32(rule.probability) || !reader.readF32(rule.inheritVelocity)) {
+          return R::Err(VfxArtifactError::MalformedData);
+        }
+        if (trigByte == 0U || trigByte > 2U || inhColorByte > 1U || rPad0 != 0U || rPad1 != 0U) {
+          return R::Err(VfxArtifactError::MalformedData);
+        }
+        rule.trigger = static_cast<VfxSubEmitterTrigger>(trigByte);
+        rule.inheritColor = inhColorByte != 0U;
+      }
     }
   }
 
@@ -766,6 +887,140 @@ VfxProgram makeRibbonTrailProgram() {
   }
 
   p.emitters = {std::move(trail)};
+  return p;
+}
+
+VfxProgram makeFireworkBurstProgram() {
+  VfxProgram p{};
+  p.id = "fx.firework_burst";
+  p.tickHz = 60U;
+  p.defaultSeed = 108U;
+  p.boundsMin = {-6.0f, -0.5f, -6.0f};
+  p.boundsMax = {6.0f, 9.0f, 6.0f};
+  p.parameters = {
+      {.id = "intensity", .type = VfxParameterType::Float, .defaultValue = {1.0f, 0.0f, 0.0f, 1.0f}, .minValue = 0.0f, .maxValue = 4.0f},
+      {.id = "tint", .type = VfxParameterType::LinearRgb, .defaultValue = {1.0f, 0.72f, 0.35f, 1.0f}, .minValue = 0.0f, .maxValue = 4.0f},
+  };
+
+  // [0]: Rising firework shell -> triggers sub_sparks (idx 1) and smoke_puff (idx 2) on death at tick 18.
+  VfxEmitterProgram shell{};
+  shell.id = "shell";
+  shell.stableHash = computeVfxStableHash(shell.id);
+  shell.space = VfxSimulationSpace::World;
+  shell.emitShape = VfxEmitShape::Point;
+  shell.renderMode = VfxRenderMode::StretchedBillboard;
+  shell.blendMode = VfxBlendMode::Additive;
+  shell.proceduralShape = VfxProceduralShape::SparkStreak;
+  shell.startTick = 0U;
+  shell.burstCount = 1U;
+  shell.loopCount = 1U;
+  shell.loopPeriodTicks = 72U;
+  shell.capacity = 4U;
+  shell.localOffset = {0.0f, 0.1f, 0.0f};
+  shell.speedMin = 9.0f;
+  shell.speedMax = 9.0f;
+  shell.tiltMinRadians = 1.48f;
+  shell.tiltMaxRadians = 1.57f;
+  shell.lifeTicksMin = 18U;
+  shell.lifeTicksMax = 18U;
+  shell.sizeMin = 0.30f;
+  shell.sizeMax = 0.30f;
+  shell.baseColorRgba = {1.0f, 0.85f, 0.45f, 1.0f};
+  shell.hdrIntensity = 4.2f;
+  shell.gravity = {0.0f, -6.0f, 0.0f};
+  shell.drag = 0.25f;
+  shell.stretchFactor = 0.07f;
+  shell.stretchMinLength = 0.25f;
+  shell.fogInfluence = 0.35f;
+  shell.colorOverLifeLut = makeIdentityVfxColorLut();
+  shell.subEmitters = {
+      {.trigger = VfxSubEmitterTrigger::OnDeath,
+       .targetEmitterIndex = 1U,
+       .spawnCount = 24U,
+       .probability = 1.0f,
+       .inheritVelocity = 0.20f,
+       .inheritColor = true},
+      {.trigger = VfxSubEmitterTrigger::OnDeath,
+       .targetEmitterIndex = 2U,
+       .spawnCount = 8U,
+       .probability = 1.0f,
+       .inheritVelocity = 0.10f,
+       .inheritColor = false},
+  };
+
+  // [1]: Triggered radial sparks burst (child of shell OnDeath).
+  VfxEmitterProgram subSparks{};
+  subSparks.id = "sub_sparks";
+  subSparks.stableHash = computeVfxStableHash(subSparks.id);
+  subSparks.space = VfxSimulationSpace::World;
+  subSparks.emitShape = VfxEmitShape::Sphere;
+  subSparks.renderMode = VfxRenderMode::StretchedBillboard;
+  subSparks.blendMode = VfxBlendMode::Additive;
+  subSparks.proceduralShape = VfxProceduralShape::SparkStreak;
+  subSparks.triggeredOnly = true;
+  subSparks.capacity = 128U;
+  subSparks.shapeRadius = 0.12f;
+  subSparks.speedMin = 3.2f;
+  subSparks.speedMax = 6.4f;
+  subSparks.tiltMinRadians = -1.2f;
+  subSparks.tiltMaxRadians = 1.2f;
+  subSparks.lifeTicksMin = 22U;
+  subSparks.lifeTicksMax = 30U;
+  subSparks.sizeMin = 0.16f;
+  subSparks.sizeMax = 0.24f;
+  subSparks.baseColorRgba = {1.0f, 0.65f, 0.28f, 1.0f};
+  subSparks.hdrIntensity = 3.8f;
+  subSparks.gravity = {0.0f, -9.8f, 0.0f};
+  subSparks.drag = 1.2f;
+  subSparks.stretchFactor = 0.06f;
+  subSparks.stretchMinLength = 0.14f;
+  subSparks.fogInfluence = 0.50f;
+  subSparks.colorOverLifeLut = makeIdentityVfxColorLut();
+  for (std::size_t i = 0; i < kVfxCurveSampleCount; ++i) {
+    const float u = static_cast<float>(i) / static_cast<float>(kVfxCurveSampleCount - 1U);
+    subSparks.sizeOverLifeLut[i] = 1.0f - 0.55f * u;
+    subSparks.colorOverLifeLut[i * 4U + 3U] = std::pow(1.0f - u, 1.35f);
+  }
+
+  // [2]: Triggered lit + fogged soft smoke puff (child of shell OnDeath).
+  VfxEmitterProgram smokePuff{};
+  smokePuff.id = "smoke_puff";
+  smokePuff.stableHash = computeVfxStableHash(smokePuff.id);
+  smokePuff.space = VfxSimulationSpace::World;
+  smokePuff.emitShape = VfxEmitShape::Sphere;
+  smokePuff.renderMode = VfxRenderMode::Billboard;
+  smokePuff.blendMode = VfxBlendMode::PremultipliedAlpha;
+  smokePuff.proceduralShape = VfxProceduralShape::SoftSmokePuff;
+  smokePuff.triggeredOnly = true;
+  smokePuff.capacity = 64U;
+  smokePuff.shapeRadius = 0.25f;
+  smokePuff.speedMin = 0.4f;
+  smokePuff.speedMax = 1.2f;
+  smokePuff.tiltMinRadians = -1.0f;
+  smokePuff.tiltMaxRadians = 1.2f;
+  smokePuff.lifeTicksMin = 36U;
+  smokePuff.lifeTicksMax = 44U;
+  smokePuff.sizeMin = 0.85f;
+  smokePuff.sizeMax = 1.35f;
+  smokePuff.rotationMinRadians = 0.0f;
+  smokePuff.rotationMaxRadians = 6.2831853f;
+  smokePuff.baseColorRgba = {0.58f, 0.60f, 0.65f, 0.72f};
+  smokePuff.hdrIntensity = 1.0f;
+  smokePuff.buoyancy = 0.85f;
+  smokePuff.drag = 1.8f;
+  smokePuff.softFadeMeters = 0.35f;
+  smokePuff.lightingInfluence = 0.85f;
+  smokePuff.fogInfluence = 0.90f;
+  smokePuff.colorOverLifeLut = makeIdentityVfxColorLut();
+  for (std::size_t i = 0; i < kVfxCurveSampleCount; ++i) {
+    const float u = static_cast<float>(i) / static_cast<float>(kVfxCurveSampleCount - 1U);
+    smokePuff.sizeOverLifeLut[i] = 0.65f + 1.15f * u;
+    const float fadeIn = std::min(1.0f, u * 5.0f);
+    const float fadeOut = std::pow(1.0f - u, 1.5f);
+    smokePuff.colorOverLifeLut[i * 4U + 3U] = fadeIn * fadeOut;
+  }
+
+  p.emitters = {std::move(shell), std::move(subSparks), std::move(smokePuff)};
   return p;
 }
 

@@ -34,15 +34,36 @@ public sealed record VfxCompileResult(
     string? SemanticHash,
     IReadOnlyList<VfxDiagnostic> Diagnostics);
 
-// Validates VfxEffectDocument and emits byte-exact little-endian .avfx v1 artifacts matching C++ asset_system::decodeVfxArtifact (Spec 0278 R1/R5).
+// Validates VfxEffectDocument and emits byte-exact little-endian .avfx v3 artifacts matching C++ asset_system::decodeVfxArtifact (Spec 0287/0288/0289).
 public static class VfxBinaryCompiler
 {
-    public const uint AvfxSchemaVersion = 2u;
+    public const uint AvfxSchemaVersion = 3u;
     public const uint MaxParameters = 64u;
     public const uint MaxEmitters = 32u;
     public const uint MaxEmitterCapacity = 65536u;
     public const uint MaxTickHz = 240u;
     public const uint MaxRibbonPoints = 256u;
+    public const uint MaxSubEmittersPerEmitter = 4u;
+    public const uint MaxSubEmitterSpawnCount = 32u;
+    public const uint MaxSubEmitterDepth = 2u;
+
+    public static int ResolveSubEmitterTargetIndex(VfxEffectDocument doc, VfxSubEmitterRuleModel rule)
+    {
+        if (!string.IsNullOrEmpty(rule.TargetEmitterId))
+        {
+            for (int i = 0; i < doc.Emitters.Count; ++i)
+            {
+                if (string.Equals(doc.Emitters[i].Id, rule.TargetEmitterId, StringComparison.Ordinal))
+                    return i;
+            }
+            return -1;
+        }
+        if (rule.TargetEmitterIndex.HasValue && rule.TargetEmitterIndex.Value < (uint)doc.Emitters.Count)
+        {
+            return (int)rule.TargetEmitterIndex.Value;
+        }
+        return -1;
+    }
 
     public static bool IsValidIdentifier(string? s, int maxLen)
     {
@@ -193,6 +214,21 @@ public static class VfxBinaryCompiler
                 diags.Add(new("InvalidValue", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "output.ribbon", "ribbonWidth", null, null, null,
                     $"Emitter '{e.Id}' ribbon parameters must be finite with positive width and UV tile length."));
             }
+            if (!float.IsFinite(e.LightingInfluence) || e.LightingInfluence < 0.0f || e.LightingInfluence > 1.0f)
+            {
+                diags.Add(new("OutOfRange", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "output.sprite", "lightingInfluence", null, e.LightingInfluence, 1.0,
+                    $"Emitter '{e.Id}' lightingInfluence must be in [0, 1]."));
+            }
+            if (!float.IsFinite(e.FogInfluence) || e.FogInfluence < 0.0f || e.FogInfluence > 1.0f)
+            {
+                diags.Add(new("OutOfRange", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "output.sprite", "fogInfluence", null, e.FogInfluence, 1.0,
+                    $"Emitter '{e.Id}' fogInfluence must be in [0, 1]."));
+            }
+            if (e.SubEmitters.Count > MaxSubEmittersPerEmitter)
+            {
+                diags.Add(new("TooManySubEmitters", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "spawn.burst", "subEmitters", null, e.SubEmitters.Count, MaxSubEmittersPerEmitter,
+                    $"Emitter '{e.Id}' has {e.SubEmitters.Count} sub-emitter rules; maximum is {MaxSubEmittersPerEmitter}."));
+            }
             if (e.BurstCount > e.Capacity)
             {
                 diags.Add(new("BurstExceedsCapacity", VfxDiagnosticSeverity.Warning, doc.Id, e.Id, "spawn.burst", "count", 0, e.BurstCount, e.Capacity,
@@ -217,6 +253,94 @@ public static class VfxBinaryCompiler
                 }
             }
         }
+
+        // Spec 0289 R1 / ADR 0326 D1: validate sub-emitter targets, ranges, acyclicity, and maxDepth <= 2.
+        int emitterCount = doc.Emitters.Count;
+        var adjacency = new List<int>[emitterCount];
+        for (int i = 0; i < emitterCount; ++i)
+        {
+            adjacency[i] = [];
+            VfxEmitterModel e = doc.Emitters[i];
+            foreach (VfxSubEmitterRuleModel rule in e.SubEmitters)
+            {
+                if (rule.Trigger != VfxSubEmitterTriggerKind.OnBirth && rule.Trigger != VfxSubEmitterTriggerKind.OnDeath)
+                {
+                    diags.Add(new("InvalidSubEmitterTrigger", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "spawn.burst", "subEmitters", null, null, null,
+                        $"Emitter '{e.Id}' sub-emitter rule must use OnBirth or OnDeath trigger."));
+                    continue;
+                }
+                int tgt = ResolveSubEmitterTargetIndex(doc, rule);
+                if (tgt < 0 || tgt >= emitterCount || tgt == i)
+                {
+                    diags.Add(new("InvalidSubEmitterTarget", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "spawn.burst", "subEmitters", null, null, null,
+                        $"Emitter '{e.Id}' sub-emitter target '{rule.TargetEmitterId ?? rule.TargetEmitterIndex?.ToString()}' is missing or self-referential."));
+                    continue;
+                }
+                if (doc.Emitters[tgt].RenderMode == VfxRenderKind.Ribbon)
+                {
+                    diags.Add(new("InvalidSubEmitterTarget", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "spawn.burst", "subEmitters", null, null, null,
+                        $"Emitter '{e.Id}' cannot trigger Ribbon emitter '{doc.Emitters[tgt].Id}'."));
+                }
+                if (rule.SpawnCount == 0u || rule.SpawnCount > MaxSubEmitterSpawnCount)
+                {
+                    diags.Add(new("OutOfRange", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "spawn.burst", "spawnCount", null, rule.SpawnCount, MaxSubEmitterSpawnCount,
+                        $"Emitter '{e.Id}' sub-emitter spawnCount must be in 1..{MaxSubEmitterSpawnCount}."));
+                }
+                if (!float.IsFinite(rule.Probability) || rule.Probability < 0.0f || rule.Probability > 1.0f ||
+                    !float.IsFinite(rule.InheritVelocity) || rule.InheritVelocity < 0.0f || rule.InheritVelocity > 1.0f)
+                {
+                    diags.Add(new("OutOfRange", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "spawn.burst", "subEmitters", null, null, 1.0,
+                        $"Emitter '{e.Id}' sub-emitter probability and inheritVelocity must be in [0, 1]."));
+                }
+                adjacency[i].Add(tgt);
+            }
+        }
+
+        byte[] visitState = new byte[emitterCount];
+        uint[] longestChain = new uint[emitterCount];
+        bool cycleReported = false;
+        bool depthReported = false;
+
+        bool Dfs(int node)
+        {
+            visitState[node] = 1;
+            uint maxDepth = 0u;
+            foreach (int next in adjacency[node])
+            {
+                if (visitState[next] == 1)
+                {
+                    if (!cycleReported)
+                    {
+                        cycleReported = true;
+                        diags.Add(new("SubEmitterCycle", VfxDiagnosticSeverity.Error, doc.Id, doc.Emitters[node].Id, "spawn.burst", "subEmitters", null, null, null,
+                            $"Sub-emitter graph contains a cycle involving '{doc.Emitters[node].Id}' -> '{doc.Emitters[next].Id}'."));
+                    }
+                    return false;
+                }
+                if (visitState[next] == 0 && !Dfs(next)) return false;
+                uint candidate = 1u + longestChain[next];
+                if (candidate > maxDepth) maxDepth = candidate;
+            }
+            if (maxDepth > MaxSubEmitterDepth)
+            {
+                if (!depthReported)
+                {
+                    depthReported = true;
+                    diags.Add(new("SubEmitterMaxDepthExceeded", VfxDiagnosticSeverity.Error, doc.Id, doc.Emitters[node].Id, "spawn.burst", "subEmitters", null, maxDepth, MaxSubEmitterDepth,
+                        $"Sub-emitter chain from '{doc.Emitters[node].Id}' has depth {maxDepth}, exceeding maximum {MaxSubEmitterDepth}."));
+                }
+                return false;
+            }
+            longestChain[node] = maxDepth;
+            visitState[node] = 2;
+            return true;
+        }
+
+        for (int i = 0; i < emitterCount; ++i)
+        {
+            if (visitState[i] == 0) Dfs(i);
+        }
+
         return diags;
     }
 
@@ -326,6 +450,27 @@ public static class VfxBinaryCompiler
             w.Write(e.RibbonUvTileLength);
             w.Write(e.RibbonWidth);
             w.Write(0u);
+
+            // Spec 0289 F3 extension block (16 B header + 20 B per sub-emitter rule) — byte-identical to C++ encodeVfxArtifact.
+            w.Write(e.TriggeredOnly ? (byte)1 : (byte)0);
+            w.Write((byte)e.SubEmitters.Count);
+            w.Write((byte)0);
+            w.Write((byte)0);
+            w.Write(e.LightingInfluence);
+            w.Write(e.FogInfluence);
+            w.Write(0u);
+            foreach (VfxSubEmitterRuleModel rule in e.SubEmitters)
+            {
+                int resolvedTarget = ResolveSubEmitterTargetIndex(doc, rule);
+                w.Write((byte)rule.Trigger);
+                w.Write(rule.InheritColor ? (byte)1 : (byte)0);
+                w.Write((byte)0);
+                w.Write((byte)0);
+                w.Write((uint)resolvedTarget);
+                w.Write(rule.SpawnCount);
+                w.Write(rule.Probability);
+                w.Write(rule.InheritVelocity);
+            }
         }
 
         w.Flush();

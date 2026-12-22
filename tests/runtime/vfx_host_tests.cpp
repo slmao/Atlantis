@@ -392,3 +392,162 @@ TEST_CASE("Spec 0285 R2-R4: Flipbook blend math, Ribbon teleport break & Drain, 
     CHECK_FALSE(host.stop(*inst, VfxStopMode::Kill));
   }
 }
+
+TEST_CASE("Spec 0289 R3: Deterministic sub-emitters (OnDeath/OnBirth, triggeredOnly, caps, Drain/Kill) and lighting/fog batch splitting",
+          "[runtime][vfx]") {
+  // 1. Firework_Burst: rising shell dies at tick 18 -> spawns 24 sub_sparks + 8 smoke_puff = 32 live particles.
+  {
+    const VfxProgram firework = makeFireworkBurstProgram();
+    const auto snap0 = VfxEvaluator::evaluateProgramAtTick(firework, 0U);
+    CHECK(snap0.liveParticles == 1U);
+    CHECK(countEmitterParticles(snap0, 0U) == 1U);
+    CHECK(countEmitterParticles(snap0, 1U) == 0U);
+    CHECK(countEmitterParticles(snap0, 2U) == 0U);
+    CHECK(snap0.subEmitterSpawns == 0U);
+
+    const auto snap17 = VfxEvaluator::evaluateProgramAtTick(firework, 17U);
+    CHECK(snap17.liveParticles == 1U);
+    CHECK(snap17.particles[0].center[1] > 1.0f);  // shell ascended upward!
+
+    const auto snap18 = VfxEvaluator::evaluateProgramAtTick(firework, 18U);
+    CHECK(snap18.liveParticles == 32U);
+    CHECK(countEmitterParticles(snap18, 0U) == 0U);
+    CHECK(countEmitterParticles(snap18, 1U) == 24U);
+    CHECK(countEmitterParticles(snap18, 2U) == 8U);
+    CHECK(snap18.subEmitterSpawns == 32U);
+    CHECK(snap18.activeInstances == 1U);
+
+    // Every spawned child starts near the ascended shell death position (y > 1.0 m).
+    for (const auto& p : snap18.particles) {
+      CHECK(p.center[1] > 1.0f);
+      if (p.emitterIndex == 2U) {
+        CHECK(p.lightingInfluence == Catch::Approx(0.85f));
+        CHECK(p.fogInfluence == Catch::Approx(0.90f));
+      } else if (p.emitterIndex == 1U) {
+        CHECK(p.lightingInfluence == Catch::Approx(0.0f));
+        CHECK(p.fogInfluence == Catch::Approx(0.50f));
+      }
+    }
+
+    // Step-by-step evaluation matches stateless scrub bit-for-bit on all emitters.
+    VfxHost host;
+    const auto prog = host.registerProgram(firework);
+    REQUIRE(prog.has_value());
+    const auto inst = host.playOneShot(*prog, {});
+    REQUIRE(inst.has_value());
+    host.stepExactTicks(19U);  // ticks 0..18
+    CHECK(host.stats().liveParticles == 32U);
+    CHECK(host.stats().subEmitterSpawns == 32U);
+    CHECK(VfxEvaluator::computeEmitterTrajectoryHash(host.snapshot(), 1U) ==
+          VfxEvaluator::computeEmitterTrajectoryHash(snap18, 1U));
+    CHECK(VfxEvaluator::computeEmitterTrajectoryHash(host.snapshot(), 2U) ==
+          VfxEvaluator::computeEmitterTrajectoryHash(snap18, 2U));
+
+    // After max child lifetime (18 + 44 = 62 ticks), all sub-particles expire and slot recycles.
+    host.stepExactTicks(50U);
+    CHECK(host.snapshot().liveParticles == 0U);
+    CHECK(host.snapshot().activeInstances == 0U);
+  }
+
+  // 2. Depth-2 OnBirth cascade (A -> B -> C) terminates cleanly at depth 2 and respects world particle cap.
+  {
+    VfxProgram chain{};
+    chain.id = "fx.chain_birth";
+    chain.tickHz = 60U;
+    VfxEmitterProgram a{};
+    a.id = "a";
+    a.stableHash = computeVfxStableHash(a.id);
+    a.burstCount = 1U;
+    a.capacity = 8U;
+    a.lifeTicksMin = 10U;
+    a.lifeTicksMax = 10U;
+    a.colorOverLifeLut = makeIdentityVfxColorLut();
+    a.subEmitters = {{.trigger = VfxSubEmitterTrigger::OnBirth, .targetEmitterIndex = 1U, .spawnCount = 2U, .probability = 1.0f}};
+
+    VfxEmitterProgram b = a;
+    b.id = "b";
+    b.stableHash = computeVfxStableHash(b.id);
+    b.triggeredOnly = true;
+    b.burstCount = 0U;
+    b.subEmitters = {{.trigger = VfxSubEmitterTrigger::OnBirth, .targetEmitterIndex = 2U, .spawnCount = 2U, .probability = 1.0f}};
+
+    VfxEmitterProgram c = b;
+    c.id = "c";
+    c.stableHash = computeVfxStableHash(c.id);
+    c.subEmitters.clear();
+    chain.emitters = {a, b, c};
+    REQUIRE(validateVfxProgram(chain).isOk());
+
+    const auto snap0 = VfxEvaluator::evaluateProgramAtTick(chain, 0U);
+    CHECK(snap0.liveParticles == 7U);       // 1(A) + 2(B) + 4(C)
+    CHECK(snap0.subEmitterSpawns == 6U);    // 2 + 4
+
+    // Tight global world cap (4 particles) rejects excess sub-emitter births cleanly.
+    VfxEvaluator capped(4U);
+    REQUIRE(capped.spawnInstance(&chain, 1U, {}, false).has_value());
+    capped.stepExactTicks(1U);
+    CHECK(capped.snapshot().liveParticles == 4U);
+    CHECK(capped.snapshot().spawnRejected > 0U);
+  }
+
+  // 3. Kill immediately cancels in-flight shell with zero sub-emitter spawns; Drain lets in-flight shell finish.
+  {
+    VfxHost host;
+    const auto prog = host.registerProgram(makeFireworkBurstProgram());
+    REQUIRE(prog.has_value());
+    const auto hKill = host.playOneShot(*prog, {});
+    REQUIRE(hKill.has_value());
+    host.stepExactTicks(6U);
+    REQUIRE(host.stop(*hKill, VfxStopMode::Kill));
+    host.stepExactTicks(20U);
+    CHECK(host.stats().subEmitterSpawns == 0U);
+    CHECK(host.stats().liveParticles == 0U);
+
+    const auto hDrain = host.playLooping(*prog, {});
+    REQUIRE(hDrain.has_value());
+    host.stepExactTicks(6U);
+    REQUIRE(host.stop(*hDrain, VfxStopMode::Drain));
+    host.stepExactTicks(13U);  // reaches tick 18 -> shell bursts once, then no second shell loops
+    CHECK(host.stats().subEmitterSpawns == 32U);
+    CHECK(host.stats().liveParticles == 32U);
+    host.stepExactTicks(60U);
+    CHECK(host.stats().liveParticles == 0U);
+    CHECK(host.stats().activeInstances == 0U);
+  }
+
+  // 4. VfxHost::buildPreparedViewCpu propagates lightingInfluence & fogInfluence and splits additive batches when distinct.
+  {
+    VfxProgram splitProg{};
+    splitProg.id = "fx.fog_split";
+    splitProg.tickHz = 60U;
+    VfxEmitterProgram e0{};
+    e0.id = "unfogged";
+    e0.stableHash = computeVfxStableHash(e0.id);
+    e0.blendMode = VfxBlendMode::Additive;
+    e0.burstCount = 2U;
+    e0.capacity = 8U;
+    e0.lifeTicksMin = 30U;
+    e0.lifeTicksMax = 30U;
+    e0.fogInfluence = 0.0f;
+    e0.colorOverLifeLut = makeIdentityVfxColorLut();
+
+    VfxEmitterProgram e1 = e0;
+    e1.id = "fogged";
+    e1.stableHash = computeVfxStableHash(e1.id);
+    e1.fogInfluence = 0.75f;
+    e1.lightingInfluence = 0.40f;
+    splitProg.emitters = {e0, e1};
+
+    VfxHost host;
+    const auto prog = host.registerProgram(splitProg);
+    REQUIRE(prog.has_value());
+    REQUIRE(host.playOneShot(*prog, {}).has_value());
+    host.stepExactTicks(1U);
+
+    const PreparedVfxViewCpu view = host.buildPreparedViewCpu({0.0f, 0.0f, 5.0f});
+    REQUIRE(view.additiveBatches.size() == 2U);
+    CHECK(view.additiveBatches[0].fogInfluence == Catch::Approx(0.0f));
+    CHECK(view.additiveBatches[1].fogInfluence == Catch::Approx(0.75f));
+    CHECK(view.additiveBatches[1].lightingInfluence == Catch::Approx(0.40f));
+  }
+}

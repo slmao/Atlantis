@@ -32,6 +32,8 @@ struct PreparedVfxBlendEntry {
   std::uint32_t renderMode = 0U;
   std::uint32_t proceduralShape = 0U;
   std::uint32_t textureHandle = 0U;
+  float lightingInfluence = 0.0f;
+  float fogInfluence = 0.0f;
 };
 
 struct PreparedVfxAdditivePlan {
@@ -40,6 +42,8 @@ struct PreparedVfxAdditivePlan {
   std::uint32_t renderMode = 0U;
   std::uint32_t proceduralShape = 0U;
   std::uint32_t textureHandle = 0U;
+  float lightingInfluence = 0.0f;
+  float fogInfluence = 0.0f;
 };
 
 struct PreparedVfxRibbonPlan {
@@ -49,6 +53,8 @@ struct PreparedVfxRibbonPlan {
   bool premultipliedAlpha = true;
   bool softDepthFade = false;
   std::uint32_t textureHandle = 0U;
+  float lightingInfluence = 0.0f;
+  float fogInfluence = 0.0f;
 };
 
 struct PreparedVfxViewCpu {
@@ -84,6 +90,7 @@ struct VfxRuntimeStats {
   std::uint32_t lastRibbonBatches = 0U;
   std::uint32_t uploadedBytes = 0U;
   std::uint64_t spawnRejected = 0U;
+  std::uint64_t subEmitterSpawns = 0U;
   std::uint64_t totalTicksStepped = 0U;
   std::uint64_t cumulativeParticleTicks = 0U;
   bool softParticlesDegraded = false;

@@ -531,29 +531,35 @@ atlantis_declare_base_shader(
 atlantis_declare_base_shader(
   ID vfx_particle NAME vfx_particle SUBDIR vfx_particle
   SOURCE "${_atlantis_shader_src_root}/vfx_particle/vfx_particle.slang"
-  UNIFORM_STAGES vertex SAMPLER_COUNT 1
-  VERTEX_PUSH_BYTES 16 FRAGMENT_PUSH_BYTES 16
-  SOURCE_DEPENDENCY "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+  UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 1
+  VERTEX_PUSH_BYTES 32 FRAGMENT_PUSH_BYTES 32
+  SOURCE_DEPENDENCY
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
   GROUPS core runtime android
 )
 
-# Spec 0285 / ADR 0322 D3: depth-faded soft 3D VFX sprite particles (sampling scene opaque depth).
+# Spec 0288 / Spec 0289 / ADR 0325-0326: depth-faded soft 3D VFX sprite particles (sampling scene opaque depth).
 atlantis_declare_base_shader(
   ID vfx_particle_soft NAME vfx_particle_soft SUBDIR vfx_particle_soft
   SOURCE "${_atlantis_shader_src_root}/vfx_particle_soft/vfx_particle_soft.slang"
   UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 2
-  VERTEX_PUSH_BYTES 16 FRAGMENT_PUSH_BYTES 16
-  SOURCE_DEPENDENCY "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+  VERTEX_PUSH_BYTES 32 FRAGMENT_PUSH_BYTES 32
+  SOURCE_DEPENDENCY
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
   GROUPS core runtime android
 )
 
-# Spec 0285 / ADR 0322 D4: CPU-tessellated camera-facing VFX Ribbon / Trail (hard & soft depth-faded).
+# Spec 0288 / Spec 0289 / ADR 0325-0326: CPU-tessellated camera-facing VFX Ribbon / Trail (hard & soft depth-faded).
 atlantis_declare_base_shader(
   ID vfx_ribbon NAME vfx_ribbon SUBDIR vfx_ribbon
   SOURCE "${_atlantis_shader_src_root}/vfx_ribbon/vfx_ribbon.slang"
-  UNIFORM_STAGES vertex SAMPLER_COUNT 1
-  VERTEX_PUSH_BYTES 16 FRAGMENT_PUSH_BYTES 16
-  SOURCE_DEPENDENCY "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+  UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 1
+  VERTEX_PUSH_BYTES 32 FRAGMENT_PUSH_BYTES 32
+  SOURCE_DEPENDENCY
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
   GROUPS core runtime android
 )
 
@@ -561,8 +567,10 @@ atlantis_declare_base_shader(
   ID vfx_ribbon_soft NAME vfx_ribbon_soft SUBDIR vfx_ribbon_soft
   SOURCE "${_atlantis_shader_src_root}/vfx_ribbon_soft/vfx_ribbon_soft.slang"
   UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 2
-  VERTEX_PUSH_BYTES 16 FRAGMENT_PUSH_BYTES 16
-  SOURCE_DEPENDENCY "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+  VERTEX_PUSH_BYTES 32 FRAGMENT_PUSH_BYTES 32
+  SOURCE_DEPENDENCY
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
   GROUPS core runtime android
 )
 
