@@ -352,36 +352,56 @@ void observePlatformEvent(const atlantis::platform::PlatformEvent& event, void* 
   return R::Ok(parsed.value());
 }
 
-}  // namespace
-
-extern "C" {
-
-void atlantis_rt_abi_version(uint32_t* out_major, uint32_t* out_minor, uint32_t* out_patch) {
-  if (out_major != nullptr) *out_major = ATLANTIS_CAPI_VERSION_MAJOR;
-  if (out_minor != nullptr) *out_minor = ATLANTIS_CAPI_VERSION_MINOR;
-  if (out_patch != nullptr) *out_patch = ATLANTIS_CAPI_VERSION_PATCH;
-}
-
-const char* atlantis_rt_last_error(void) { return g_lastError.c_str(); }
-
-void atlantis_rt_log(int32_t level, const char* utf8_message) {
-  if (utf8_message == nullptr) return;
-  if (level >= static_cast<int32_t>(ATLANTIS_LOG_ERROR)) {
-    ATLANTIS_LOG_ERROR("[GameHost] {}", utf8_message);
-  } else if (level == static_cast<int32_t>(ATLANTIS_LOG_WARN)) {
-    ATLANTIS_LOG_WARN("[GameHost] {}", utf8_message);
-  } else {
-    ATLANTIS_LOG_INFO("[GameHost] {}", utf8_message);
-  }
-}
-
-int32_t atlantis_rt_create(const AtlantisRuntimeConfig* config, AtlantisRuntime** out_rt) {
+[[nodiscard]] int32_t createRuntimeInternal(const AtlantisRuntimeConfig* config,
+                                            const AtlantisRenderOptions* render_options,
+                                            AtlantisRuntime** out_rt) {
   clearLastError();
   try {
     if (out_rt == nullptr) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_rt is null");
     *out_rt = nullptr;
     if (config == nullptr || config->struct_size != sizeof(AtlantisRuntimeConfig)) {
       return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "config is null or struct_size mismatch");
+    }
+    std::optional<atlantis::runtime::RenderPath> requestedRenderPath;
+    atlantis::runtime::DiffuseGiMode requestedDiffuseGi = atlantis::runtime::DiffuseGiMode::Legacy;
+    if (render_options != nullptr) {
+      if (render_options->struct_size != sizeof(AtlantisRenderOptions)) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "render_options.struct_size mismatch");
+      }
+      if (render_options->reserved != 0u) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "render_options.reserved must be 0");
+      }
+      switch (render_options->render_path) {
+        case ATLANTIS_RENDER_PATH_DEFAULT:
+          requestedRenderPath = std::nullopt;
+          break;
+        case ATLANTIS_RENDER_PATH_FORWARD:
+          requestedRenderPath = atlantis::runtime::RenderPath::Forward;
+          break;
+        case ATLANTIS_RENDER_PATH_DEFERRED:
+          requestedRenderPath = atlantis::runtime::RenderPath::Deferred;
+          break;
+        default:
+          return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "render_options.render_path out of range");
+      }
+      switch (render_options->diffuse_gi_mode) {
+        case ATLANTIS_DIFFUSE_GI_LEGACY:
+          requestedDiffuseGi = atlantis::runtime::DiffuseGiMode::Legacy;
+          break;
+        case ATLANTIS_DIFFUSE_GI_PROBE_WORLD:
+          requestedDiffuseGi = atlantis::runtime::DiffuseGiMode::ProbeWorld;
+          break;
+        case ATLANTIS_DIFFUSE_GI_PROBE_HYBRID:
+          requestedDiffuseGi = atlantis::runtime::DiffuseGiMode::ProbeHybrid;
+          break;
+        default:
+          return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "render_options.diffuse_gi_mode out of range");
+      }
+      if (requestedDiffuseGi != atlantis::runtime::DiffuseGiMode::Legacy &&
+          requestedRenderPath != atlantis::runtime::RenderPath::Deferred) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                        "ProbeWorld/ProbeHybrid diffuse GI requires ATLANTIS_RENDER_PATH_DEFERRED");
+      }
     }
     if (!isNonEmpty(config->catalog_path)) {
       return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "config.catalog_path is required");
@@ -408,6 +428,8 @@ int32_t atlantis_rt_create(const AtlantisRuntimeConfig* config, AtlantisRuntime*
     if (boot.shaderManifestPath.empty()) {
       return failWith(ATLANTIS_RESULT_INIT_FAILED, "unable to locate shaders/shader_manifest.json");
     }
+    boot.renderPath = requestedRenderPath;
+    boot.diffuseGiMode = requestedDiffuseGi;
     boot.assetArtifactPath = resolveSdk(nullptr, "assets/minimal_cube.amesh");
     boot.assetMetadataPath = resolveSdk(nullptr, "assets/minimal_cube.amesh.meta");
     boot.assetCatalogPath = config->catalog_path;
@@ -500,6 +522,38 @@ int32_t atlantis_rt_create(const AtlantisRuntimeConfig* config, AtlantisRuntime*
   } catch (...) {
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_create");
   }
+}
+
+}  // namespace
+
+extern "C" {
+
+void atlantis_rt_abi_version(uint32_t* out_major, uint32_t* out_minor, uint32_t* out_patch) {
+  if (out_major != nullptr) *out_major = ATLANTIS_CAPI_VERSION_MAJOR;
+  if (out_minor != nullptr) *out_minor = ATLANTIS_CAPI_VERSION_MINOR;
+  if (out_patch != nullptr) *out_patch = ATLANTIS_CAPI_VERSION_PATCH;
+}
+
+const char* atlantis_rt_last_error(void) { return g_lastError.c_str(); }
+
+void atlantis_rt_log(int32_t level, const char* utf8_message) {
+  if (utf8_message == nullptr) return;
+  if (level >= static_cast<int32_t>(ATLANTIS_LOG_ERROR)) {
+    ATLANTIS_LOG_ERROR("[GameHost] {}", utf8_message);
+  } else if (level == static_cast<int32_t>(ATLANTIS_LOG_WARN)) {
+    ATLANTIS_LOG_WARN("[GameHost] {}", utf8_message);
+  } else {
+    ATLANTIS_LOG_INFO("[GameHost] {}", utf8_message);
+  }
+}
+
+int32_t atlantis_rt_create(const AtlantisRuntimeConfig* config, AtlantisRuntime** out_rt) {
+  return createRuntimeInternal(config, nullptr, out_rt);
+}
+
+int32_t atlantis_rt_create_ex(const AtlantisRuntimeConfig* config, const AtlantisRenderOptions* render_options,
+                              AtlantisRuntime** out_rt) {
+  return createRuntimeInternal(config, render_options, out_rt);
 }
 
 uint8_t atlantis_rt_should_continue(const AtlantisRuntime* rt) {

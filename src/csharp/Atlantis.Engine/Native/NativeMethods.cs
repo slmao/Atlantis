@@ -70,6 +70,10 @@ internal static unsafe partial class NativeMethods
     internal static partial int atlantis_rt_create(in NativeRuntimeConfig config, out nint runtime);
 
     [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_create_ex(in NativeRuntimeConfig config, in NativeRenderOptions renderOptions,
+                                                      out nint runtime);
+
+    [LibraryImport(LibraryName)]
     internal static partial byte atlantis_rt_should_continue(nint runtime);
 
     [LibraryImport(LibraryName)]

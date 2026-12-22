@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 17u
+#define ATLANTIS_CAPI_VERSION_MINOR 18u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -489,6 +489,26 @@ typedef struct AtlantisRuntimeConfig {
   const char* session_file_path;
 } AtlantisRuntimeConfig;
 
+/* Startup render-path and diffuse-GI selection C ABI v1.18 types (Spec 0286 R1 / ADR 0323 D1). */
+typedef enum AtlantisRenderPath {
+  ATLANTIS_RENDER_PATH_DEFAULT = 0,
+  ATLANTIS_RENDER_PATH_FORWARD = 1,
+  ATLANTIS_RENDER_PATH_DEFERRED = 2
+} AtlantisRenderPath;
+
+typedef enum AtlantisDiffuseGiMode {
+  ATLANTIS_DIFFUSE_GI_LEGACY = 0,
+  ATLANTIS_DIFFUSE_GI_PROBE_WORLD = 1,
+  ATLANTIS_DIFFUSE_GI_PROBE_HYBRID = 2
+} AtlantisDiffuseGiMode;
+
+typedef struct AtlantisRenderOptions {
+  uint32_t struct_size;
+  uint32_t render_path;     /* AtlantisRenderPath */
+  uint32_t diffuse_gi_mode; /* AtlantisDiffuseGiMode */
+  uint32_t reserved;        /* must be 0 */
+} AtlantisRenderOptions;
+
 ATLANTIS_CAPI_API void atlantis_rt_abi_version(uint32_t* out_major, uint32_t* out_minor, uint32_t* out_patch);
 ATLANTIS_CAPI_API const char* atlantis_rt_last_error(void);
 ATLANTIS_CAPI_API void atlantis_rt_log(int32_t level, const char* utf8_message);
@@ -661,6 +681,11 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_lod_unregister_mesh_group(AtlantisRuntime*
                                                                 const AtlantisGuid* base_mesh_guid);
 ATLANTIS_CAPI_API int32_t atlantis_rt_lod_set_global_bias(AtlantisRuntime* rt, float lod_bias, int32_t forced_lod);
 ATLANTIS_CAPI_API int32_t atlantis_rt_lod_get_stats(const AtlantisRuntime* rt, AtlantisLodStats* out_stats);
+
+/* Startup render-path and diffuse-GI selection C ABI v1.18 hook (Spec 0286 R1 / ADR 0323 D1). */
+ATLANTIS_CAPI_API int32_t atlantis_rt_create_ex(const AtlantisRuntimeConfig* config,
+                                                const AtlantisRenderOptions* render_options,
+                                                AtlantisRuntime** out_rt);
 
 #ifdef __cplusplus
 }

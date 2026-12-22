@@ -59,6 +59,44 @@ TEST_CASE("C11 header conformance and ABI validation errors", "[runtime_capi]") 
   AtlantisRuntimeConfig missingCatalog{};
   missingCatalog.struct_size = sizeof(AtlantisRuntimeConfig);
   CHECK(atlantis_rt_create(&missingCatalog, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_create_ex(&missingCatalog, nullptr, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  // Spec 0286 R1/R2: C ABI v1.18 AtlantisRenderOptions strict validation.
+  AtlantisRenderOptions badRenderSize{};
+  badRenderSize.struct_size = 8u;
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &badRenderSize, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(std::string(atlantis_rt_last_error()).find("struct_size") != std::string::npos);
+
+  AtlantisRenderOptions badRenderReserved{};
+  badRenderReserved.struct_size = sizeof(AtlantisRenderOptions);
+  badRenderReserved.reserved = 1u;
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &badRenderReserved, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(std::string(atlantis_rt_last_error()).find("reserved") != std::string::npos);
+
+  AtlantisRenderOptions badRenderPath{};
+  badRenderPath.struct_size = sizeof(AtlantisRenderOptions);
+  badRenderPath.render_path = 99u;
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &badRenderPath, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  AtlantisRenderOptions badGiMode{};
+  badGiMode.struct_size = sizeof(AtlantisRenderOptions);
+  badGiMode.render_path = ATLANTIS_RENDER_PATH_DEFERRED;
+  badGiMode.diffuse_gi_mode = 99u;
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &badGiMode, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  AtlantisRenderOptions giOnDefault{};
+  giOnDefault.struct_size = sizeof(AtlantisRenderOptions);
+  giOnDefault.render_path = ATLANTIS_RENDER_PATH_DEFAULT;
+  giOnDefault.diffuse_gi_mode = ATLANTIS_DIFFUSE_GI_PROBE_WORLD;
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &giOnDefault, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(std::string(atlantis_rt_last_error()).find("DEFERRED") != std::string::npos);
+
+  AtlantisRenderOptions giOnForward{};
+  giOnForward.struct_size = sizeof(AtlantisRenderOptions);
+  giOnForward.render_path = ATLANTIS_RENDER_PATH_FORWARD;
+  giOnForward.diffuse_gi_mode = ATLANTIS_DIFFUSE_GI_PROBE_HYBRID;
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &giOnForward, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(std::string(atlantis_rt_last_error()).find("DEFERRED") != std::string::npos);
 
   CHECK(atlantis_rt_should_continue(nullptr) == 0u);
   CHECK(atlantis_rt_apply_world_commands(nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
@@ -1420,4 +1458,74 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
   REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
   atlantis_rt_destroy(rt);
+}
+
+namespace {
+
+void verifyDeferredCreateAndCapture(uint32_t diffuseGiMode, const char* tag) {
+  AtlantisRuntimeConfig cfg{};
+  cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+  cfg.application_name = tag;
+  cfg.catalog_path = ATLANTIS_ASSET_CATALOG_PATH;
+  cfg.scene_guid = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
+  cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+  cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+  cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+  cfg.enable_validation_layers = 1u;
+
+  AtlantisRenderOptions opts{};
+  opts.struct_size = sizeof(AtlantisRenderOptions);
+  opts.render_path = ATLANTIS_RENDER_PATH_DEFERRED;
+  opts.diffuse_gi_mode = diffuseGiMode;
+  opts.reserved = 0u;
+
+  AtlantisRuntime* rt = nullptr;
+  const int32_t rc = atlantis_rt_create_ex(&cfg, &opts, &rt);
+  INFO("tag=" << tag << " last_error=" << atlantis_rt_last_error());
+  REQUIRE(rc == ATLANTIS_RESULT_OK);
+  REQUIRE(rt != nullptr);
+  REQUIRE(atlantis_rt_should_continue(rt) == 1u);
+
+  for (int i = 0; i < 3; ++i) {
+    REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+  }
+
+  const std::filesystem::path capDir =
+      std::filesystem::temp_directory_path() / (std::string("atlantis_capi_spec0286_") + tag);
+  std::error_code ec;
+  std::filesystem::remove_all(capDir, ec);
+  std::filesystem::create_directories(capDir, ec);
+  const std::filesystem::path capPng = capDir / "frame.png";
+
+  uint32_t capW = 0u, capH = 0u;
+  const int32_t capRc = atlantis_rt_capture_frame_png(rt, capPng.generic_string().c_str(), &capW, &capH);
+  INFO("capture last_error=" << atlantis_rt_last_error());
+  REQUIRE(capRc == ATLANTIS_RESULT_OK);
+  CHECK(capW > 0u);
+  CHECK(capH > 0u);
+  {
+    std::ifstream in(capPng, std::ios::binary);
+    REQUIRE(in.good());
+    std::array<unsigned char, 8> sig{};
+    in.read(reinterpret_cast<char*>(sig.data()), static_cast<std::streamsize>(sig.size()));
+    const std::array<unsigned char, 8> kPngSig{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    CHECK(sig == kPngSig);
+  }
+  std::filesystem::remove_all(capDir, ec);
+
+  REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
+  atlantis_rt_destroy(rt);
+}
+
+}  // namespace
+
+TEST_CASE("Spec 0286 C ABI v1.18 live Vulkan Deferred Legacy creation and PNG capture",
+          "[runtime_capi][gpu]") {
+  verifyDeferredCreateAndCapture(ATLANTIS_DIFFUSE_GI_LEGACY, "deferred_legacy");
+}
+
+TEST_CASE("Spec 0286 C ABI v1.18 live Vulkan Deferred ProbeHybrid creation and PNG capture",
+          "[runtime_capi][gpu]") {
+  verifyDeferredCreateAndCapture(ATLANTIS_DIFFUSE_GI_PROBE_HYBRID, "deferred_probe_hybrid");
 }
