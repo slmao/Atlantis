@@ -111,9 +111,35 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
                 SessionFilePath = AllocUtf8(options.SessionFilePath),
             };
 
-            int rc = NativeMethods.atlantis_rt_create(in cfg, out nint handle);
-            if (rc != (int)NativeResult.Ok || handle == nint.Zero)
-                return (null, $"atlantis_rt_create failed ({(NativeResult)rc}): {LastError()}");
+            int rc;
+            nint handle;
+            bool useExtendedCreate = options.RenderPath != RenderPath.Default ||
+                                     options.DiffuseGiMode != DiffuseGiMode.Legacy;
+            if (!useExtendedCreate)
+            {
+                rc = NativeMethods.atlantis_rt_create(in cfg, out handle);
+                if (rc != (int)NativeResult.Ok || handle == nint.Zero)
+                    return (null, $"atlantis_rt_create failed ({(NativeResult)rc}): {LastError()}");
+            }
+            else
+            {
+                NativeMethods.atlantis_rt_abi_version(out uint abiMajor, out uint abiMinor, out _);
+                if (abiMajor != NativeMethods.ExpectedAbiMajor || abiMinor < 18u)
+                {
+                    return (null,
+                        $"RenderPath.{options.RenderPath} / DiffuseGiMode.{options.DiffuseGiMode} requires atlantis_runtime_capi >= 1.18 (found {abiMajor}.{abiMinor}).");
+                }
+                var renderOpts = new NativeRenderOptions
+                {
+                    StructSize = (uint)sizeof(NativeRenderOptions),
+                    RenderPath = (uint)options.RenderPath,
+                    DiffuseGiMode = (uint)options.DiffuseGiMode,
+                    Reserved = 0u,
+                };
+                rc = NativeMethods.atlantis_rt_create_ex(in cfg, in renderOpts, out handle);
+                if (rc != (int)NativeResult.Ok || handle == nint.Zero)
+                    return (null, $"atlantis_rt_create_ex failed ({(NativeResult)rc}): {LastError()}");
+            }
             return (new NativeRuntimeBridge(handle), null);
         }
         finally

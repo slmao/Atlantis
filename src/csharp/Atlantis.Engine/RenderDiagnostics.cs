@@ -10,6 +10,22 @@ public enum PresentMode : uint
     Immediate = 2u,
 }
 
+// Startup render-path selection mirroring AtlantisRenderPath (Spec 0286 R3 / C ABI v1.18).
+public enum RenderPath : uint
+{
+    Default = 0u,
+    Forward = 1u,
+    Deferred = 2u,
+}
+
+// Startup real-time diffuse GI mode mirroring AtlantisDiffuseGiMode (Spec 0286 R3 / C ABI v1.18).
+public enum DiffuseGiMode : uint
+{
+    Legacy = 0u,
+    ProbeWorld = 1u,
+    ProbeHybrid = 2u,
+}
+
 // Plain-data per-frame main-view render telemetry snapshot (Spec 0243 R2/R4, 0 B steady-state query).
 public readonly record struct RenderFrameStats(
     ulong FrameIndex,

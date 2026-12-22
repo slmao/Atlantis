@@ -616,3 +616,13 @@ internal struct NativeLodStats
         new(RegisteredGroups, PrimaryLodCount0, PrimaryLodCount1, PrimaryLodCount2, PrimaryLodCount3,
             PrimaryLodCulled, GlobalLodBias, ForcedLod);
 }
+
+// 16-byte sequential layout matching AtlantisRenderOptions in atlantis_runtime_capi.h (Spec 0286 R1 / C ABI v1.18).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeRenderOptions
+{
+    public uint StructSize;
+    public uint RenderPath;
+    public uint DiffuseGiMode;
+    public uint Reserved;
+}

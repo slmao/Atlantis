@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 17u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 18u) return 6;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
   if (offsetof(AtlantisAnimationPlayBatchItem, entity) != 0u) return 69;
@@ -69,6 +69,11 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (offsetof(AtlantisLodStats, struct_size) != 0u) return 116;
   if (offsetof(AtlantisLodStats, primary_lod_counts) != 8u) return 117;
   if (offsetof(AtlantisLodStats, forced_lod) != 32u) return 118;
+  if (sizeof(AtlantisRenderOptions) != 16u) return 123;
+  if (offsetof(AtlantisRenderOptions, struct_size) != 0u) return 124;
+  if (offsetof(AtlantisRenderOptions, render_path) != 4u) return 125;
+  if (offsetof(AtlantisRenderOptions, diffuse_gi_mode) != 8u) return 126;
+  if (offsetof(AtlantisRenderOptions, reserved) != 12u) return 127;
   /* Reference v1.1-v1.8 function pointers for C11 linkage verification. */
   if (&atlantis_rt_get_entity_transforms == NULL) return 7;
   if (&atlantis_rt_set_entity_transforms == NULL) return 8;
@@ -129,5 +134,6 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (&atlantis_rt_lod_unregister_mesh_group == NULL) return 120;
   if (&atlantis_rt_lod_set_global_bias == NULL) return 121;
   if (&atlantis_rt_lod_get_stats == NULL) return 122;
+  if (&atlantis_rt_create_ex == NULL) return 128;
   return 0;
 }

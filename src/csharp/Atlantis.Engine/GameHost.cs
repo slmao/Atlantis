@@ -31,6 +31,22 @@ public static class GameHost
             err.WriteLine("[Atlantis.GameHost] options.CatalogPath and non-nil options.SceneGuid are required.");
             return ExitInitOrConfigError;
         }
+        if ((uint)options.RenderPath > (uint)RenderPath.Deferred)
+        {
+            err.WriteLine($"[Atlantis.GameHost] Invalid options.RenderPath value: {(uint)options.RenderPath}.");
+            return ExitInitOrConfigError;
+        }
+        if ((uint)options.DiffuseGiMode > (uint)DiffuseGiMode.ProbeHybrid)
+        {
+            err.WriteLine($"[Atlantis.GameHost] Invalid options.DiffuseGiMode value: {(uint)options.DiffuseGiMode}.");
+            return ExitInitOrConfigError;
+        }
+        if (options.DiffuseGiMode != DiffuseGiMode.Legacy && options.RenderPath != RenderPath.Deferred)
+        {
+            err.WriteLine(
+                $"[Atlantis.GameHost] DiffuseGiMode.{options.DiffuseGiMode} requires RenderPath.Deferred (got RenderPath.{options.RenderPath}).");
+            return ExitInitOrConfigError;
+        }
 
         bool hasRecord = !string.IsNullOrWhiteSpace(options.RecordReplayPath);
         bool hasPlayback = !string.IsNullOrWhiteSpace(options.PlaybackReplayPath);
