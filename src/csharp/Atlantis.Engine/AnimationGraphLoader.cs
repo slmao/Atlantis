@@ -1,0 +1,217 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using Atlantis.Gameplay;
+
+namespace Atlantis.Engine;
+
+// Runtime binding loaded from a standalone anim_package.manifest.json without Authoring assembly references (Spec 0277 A3 R2 / ADR 0314).
+public sealed class LoadedAnimationPackageBinding
+{
+    public string BindingId { get; init; } = string.Empty;
+    public EntityGuid EntityGuid { get; init; }
+    public string ControllerId { get; init; } = string.Empty;
+    public string OverrideMapId { get; init; } = string.Empty;
+    public string SkeletonSignature { get; init; } = string.Empty;
+    public AnimationGraph Graph { get; init; } = null!;
+    public IReadOnlyDictionary<string, bool> DefaultBoolOverrides { get; init; } = new Dictionary<string, bool>(StringComparer.Ordinal);
+    public IReadOnlyDictionary<string, int> DefaultIntOverrides { get; init; } = new Dictionary<string, int>(StringComparer.Ordinal);
+    public IReadOnlyDictionary<string, float> DefaultFloatOverrides { get; init; } = new Dictionary<string, float>(StringComparer.Ordinal);
+
+    public void AttachAndApplyDefaults(AnimatorHost host, EntityGuid? entityOverride = null)
+    {
+        EntityGuid target = entityOverride ?? EntityGuid;
+        host.Attach(target, Graph);
+        foreach ((string name, bool val) in DefaultBoolOverrides)
+            if (Graph.TryGetParameter(name, out AnimationParamId pid)) host.SetBool(target, pid, val);
+        foreach ((string name, int val) in DefaultIntOverrides)
+            if (Graph.TryGetParameter(name, out AnimationParamId pid)) host.SetInt(target, pid, val);
+        foreach ((string name, float val) in DefaultFloatOverrides)
+            if (Graph.TryGetParameter(name, out AnimationParamId pid)) host.SetFloat(target, pid, val);
+    }
+}
+
+// Pure runtime loader deserializing atlantis.anim_compiled/1 and atlantis.anim_package/1 directly into AnimationGraphBuilder (ADR 0308 / ADR 0314).
+public static class AnimationGraphLoader
+{
+    public const string CompiledSchemaVersion = "atlantis.anim_compiled/1";
+    public const string PackageSchemaVersion = "atlantis.anim_package/1";
+
+    public static AnimationGraph LoadCompiledFile(string filePath) =>
+        LoadCompiledJson(File.ReadAllText(filePath, Encoding.UTF8));
+
+    public static AnimationGraph LoadCompiledJson(string compiledJson)
+    {
+        using JsonDocument doc = JsonDocument.Parse(compiledJson);
+        JsonElement root = doc.RootElement;
+        string? schema = root.TryGetProperty("schemaVersion", out JsonElement sv) ? sv.GetString() : null;
+        if (!string.Equals(schema, CompiledSchemaVersion, StringComparison.Ordinal))
+            throw new InvalidOperationException($"Unsupported compiled animation controller schema '{schema}'.");
+
+        var gb = new AnimationGraphBuilder();
+        var paramIds = new List<AnimationParamId>();
+        if (root.TryGetProperty("parameters", out JsonElement paramsEl) && paramsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement p in paramsEl.EnumerateArray())
+            {
+                string name = p.GetProperty("name").GetString() ?? throw new InvalidOperationException("Parameter name missing.");
+                string kind = p.GetProperty("kind").GetString() ?? "float";
+                AnimationParamId pid = kind switch
+                {
+                    "bool" => gb.AddBool(name, p.TryGetProperty("defaultBool", out JsonElement db) && db.GetBoolean()),
+                    "int" => gb.AddInt(name, p.TryGetProperty("defaultInt", out JsonElement di) ? di.GetInt32() : 0),
+                    "float" => gb.AddFloat(name, p.TryGetProperty("defaultFloat", out JsonElement df) ? df.GetSingle() : 0.0f),
+                    "trigger" => gb.AddTrigger(name),
+                    _ => throw new InvalidOperationException($"Unsupported animation parameter kind '{kind}'."),
+                };
+                paramIds.Add(pid);
+            }
+        }
+
+        int defaultStateIdx = root.TryGetProperty("defaultStateIndex", out JsonElement dsi) ? dsi.GetInt32() : 0;
+        var stateIds = new List<AnimationStateId>();
+        if (root.TryGetProperty("states", out JsonElement statesEl) && statesEl.ValueKind == JsonValueKind.Array)
+        {
+            int idx = 0;
+            foreach (JsonElement s in statesEl.EnumerateArray())
+            {
+                string name = s.GetProperty("name").GetString() ?? throw new InvalidOperationException("State name missing.");
+                string clipName = s.GetProperty("clipName").GetString() ?? string.Empty;
+                bool loop = !s.TryGetProperty("loop", out JsonElement lp) || lp.GetBoolean();
+                float speed = s.TryGetProperty("speed", out JsonElement sp) ? sp.GetSingle() : 1.0f;
+
+                var evList = new List<AnimationTimelineEventDef>();
+                if (s.TryGetProperty("events", out JsonElement evsEl) && evsEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement ev in evsEl.EnumerateArray())
+                    {
+                        float nt = ev.GetProperty("normalizedTime").GetSingle();
+                        int eid = ev.GetProperty("eventId").GetInt32();
+                        int payload = ev.TryGetProperty("payload", out JsonElement pl) ? pl.GetInt32() : 0;
+                        evList.Add(new AnimationTimelineEventDef(nt, eid, payload));
+                    }
+                }
+                stateIds.Add(gb.AddState(name, clipName, loop, speed, evList.ToArray(), isDefault: idx == defaultStateIdx));
+                ++idx;
+            }
+        }
+
+        if (root.TryGetProperty("transitions", out JsonElement transEl) && transEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement t in transEl.EnumerateArray())
+            {
+                int fromIdx = t.GetProperty("fromStateIndex").GetInt32();
+                int toIdx = t.GetProperty("toStateIndex").GetInt32();
+                float blend = t.TryGetProperty("blendDurationSeconds", out JsonElement bd) ? bd.GetSingle() : 0.0f;
+                bool hasExit = t.TryGetProperty("hasExitTime", out JsonElement he) && he.GetBoolean();
+                float exitNorm = t.TryGetProperty("exitTimeNormalized", out JsonElement en) ? en.GetSingle() : 1.0f;
+                int prio = t.TryGetProperty("priority", out JsonElement pr) ? pr.GetInt32() : 0;
+                bool canSelf = t.TryGetProperty("canTransitionToSelf", out JsonElement cs) && cs.GetBoolean();
+
+                var conds = new List<AnimationCondition>();
+                if (t.TryGetProperty("conditions", out JsonElement condsEl) && condsEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement c in condsEl.EnumerateArray())
+                    {
+                        int pIdx = c.GetProperty("paramIndex").GetInt32();
+                        AnimationConditionOp op = ParseOp(c.GetProperty("op").GetString() ?? "isTrue");
+                        float tf = c.TryGetProperty("thresholdFloat", out JsonElement tfe) ? tfe.GetSingle() : 0.0f;
+                        int ti = c.TryGetProperty("thresholdInt", out JsonElement tie) ? tie.GetInt32() : 0;
+                        conds.Add(new AnimationCondition(paramIds[pIdx], op, tf, ti));
+                    }
+                }
+
+                if (fromIdx < 0)
+                    gb.AddAnyStateTransition(stateIds[toIdx], blend, prio, canSelf, conds.ToArray());
+                else
+                    gb.AddTransition(stateIds[fromIdx], stateIds[toIdx], blend, hasExit, exitNorm, prio, canSelf, conds.ToArray());
+            }
+        }
+
+        return gb.Build();
+    }
+
+    public static AnimationGraph LoadPackageController(string packageDirectory, string controllerId, string? overrideId = null)
+    {
+        string manifestPath = Path.Combine(packageDirectory, "anim_package.manifest.json");
+        using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(manifestPath, Encoding.UTF8));
+        JsonElement root = doc.RootElement;
+        if (!string.Equals(root.GetProperty("schemaVersion").GetString(), PackageSchemaVersion, StringComparison.Ordinal))
+            throw new InvalidOperationException("Unsupported animation package manifest schema.");
+
+        string targetOv = overrideId ?? string.Empty;
+        foreach (JsonElement entry in root.GetProperty("controllers").EnumerateArray())
+        {
+            string cid = entry.GetProperty("controllerId").GetString() ?? string.Empty;
+            string ov = entry.TryGetProperty("overrideId", out JsonElement oe) ? (oe.GetString() ?? string.Empty) : string.Empty;
+            if (string.Equals(cid, controllerId, StringComparison.Ordinal) && string.Equals(ov, targetOv, StringComparison.Ordinal))
+            {
+                string rel = entry.GetProperty("artifactRelativePath").GetString() ?? string.Empty;
+                return LoadCompiledFile(Path.Combine(packageDirectory, rel.Replace('/', Path.DirectorySeparatorChar)));
+            }
+        }
+        throw new KeyNotFoundException($"Controller '{controllerId}' (override='{targetOv}') not found in package '{packageDirectory}'.");
+    }
+
+    public static LoadedAnimationPackageBinding LoadPackageBinding(string packageDirectory, string bindingOrEntityId)
+    {
+        string manifestPath = Path.Combine(packageDirectory, "anim_package.manifest.json");
+        using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(manifestPath, Encoding.UTF8));
+        JsonElement root = doc.RootElement;
+        if (!string.Equals(root.GetProperty("schemaVersion").GetString(), PackageSchemaVersion, StringComparison.Ordinal))
+            throw new InvalidOperationException("Unsupported animation package manifest schema.");
+
+        foreach (JsonElement b in root.GetProperty("bindings").EnumerateArray())
+        {
+            string bid = b.GetProperty("bindingId").GetString() ?? string.Empty;
+            string eguid = b.GetProperty("entityGuid").GetString() ?? string.Empty;
+            if (!string.Equals(bid, bindingOrEntityId, StringComparison.Ordinal) &&
+                !string.Equals(eguid, bindingOrEntityId, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            string rel = b.GetProperty("artifactRelativePath").GetString() ?? string.Empty;
+            AnimationGraph graph = LoadCompiledFile(Path.Combine(packageDirectory, rel.Replace('/', Path.DirectorySeparatorChar)));
+            var bools = new Dictionary<string, bool>(StringComparer.Ordinal);
+            if (b.TryGetProperty("defaultBoolOverrides", out JsonElement bo) && bo.ValueKind == JsonValueKind.Object)
+                foreach (JsonProperty p in bo.EnumerateObject()) bools[p.Name] = p.Value.GetBoolean();
+            var ints = new Dictionary<string, int>(StringComparer.Ordinal);
+            if (b.TryGetProperty("defaultIntOverrides", out JsonElement io) && io.ValueKind == JsonValueKind.Object)
+                foreach (JsonProperty p in io.EnumerateObject()) ints[p.Name] = p.Value.GetInt32();
+            var floats = new Dictionary<string, float>(StringComparer.Ordinal);
+            if (b.TryGetProperty("defaultFloatOverrides", out JsonElement fo) && fo.ValueKind == JsonValueKind.Object)
+                foreach (JsonProperty p in fo.EnumerateObject()) floats[p.Name] = p.Value.GetSingle();
+
+            return new LoadedAnimationPackageBinding
+            {
+                BindingId = bid,
+                EntityGuid = EntityGuid.Parse(b.GetProperty("entityGuid").GetString() ?? string.Empty),
+                ControllerId = b.GetProperty("controllerId").GetString() ?? string.Empty,
+                OverrideMapId = b.TryGetProperty("overrideMapId", out JsonElement ov) ? (ov.GetString() ?? string.Empty) : string.Empty,
+                SkeletonSignature = b.TryGetProperty("skeletonSignature", out JsonElement sk) ? (sk.GetString() ?? string.Empty) : string.Empty,
+                Graph = graph,
+                DefaultBoolOverrides = bools,
+                DefaultIntOverrides = ints,
+                DefaultFloatOverrides = floats,
+            };
+        }
+        throw new KeyNotFoundException($"Binding '{bindingOrEntityId}' not found in package '{packageDirectory}'.");
+    }
+
+    private static AnimationConditionOp ParseOp(string op) => op switch
+    {
+        "isTrue" => AnimationConditionOp.IsTrue,
+        "isFalse" => AnimationConditionOp.IsFalse,
+        "equals" => AnimationConditionOp.Equals,
+        "notEquals" => AnimationConditionOp.NotEquals,
+        "greater" => AnimationConditionOp.Greater,
+        "less" => AnimationConditionOp.Less,
+        "greaterOrEqual" => AnimationConditionOp.GreaterOrEqual,
+        "lessOrEqual" => AnimationConditionOp.LessOrEqual,
+        "triggered" => AnimationConditionOp.Triggered,
+        _ => throw new InvalidOperationException($"Unsupported animation condition op '{op}'."),
+    };
+}

@@ -11,6 +11,7 @@
 // subscriptions, and returns captures as PNG content (Plan 0070 M3).
 using System;
 using System.Threading.Tasks;
+using Atlantis.Animation.Authoring;
 using Atlantis.Gameplay.Remote;
 using Atlantis.Ui.Authoring;
 using Microsoft.Extensions.Logging;
@@ -28,6 +29,10 @@ internal static class Program
         string? uiDirPath = null;
         bool uiAllowWrites = false;
         bool uiAllowSave = false;
+        string? animSessionPath = null;
+        string? animDirPath = null;
+        bool animAllowWrites = false;
+        bool animAllowSave = false;
         for (int i = 0; i < args.Length; ++i)
         {
             if (args[i] == "--session" && i + 1 < args.Length) path = args[++i];
@@ -35,10 +40,15 @@ internal static class Program
             else if (args[i] == "--ui-dir" && i + 1 < args.Length) uiDirPath = args[++i];
             else if (args[i] == "--ui-allow-writes") uiAllowWrites = true;
             else if (args[i] == "--ui-allow-save") uiAllowSave = true;
+            else if (args[i] == "--anim-session" && i + 1 < args.Length) animSessionPath = args[++i];
+            else if (args[i] == "--anim-dir" && i + 1 < args.Length) animDirPath = args[++i];
+            else if (args[i] == "--anim-allow-writes") animAllowWrites = true;
+            else if (args[i] == "--anim-allow-save") animAllowSave = true;
         }
 
         bool hasUiMode = !string.IsNullOrWhiteSpace(uiSessionPath) || !string.IsNullOrWhiteSpace(uiDirPath);
-        bool hasRuntimeMode = !string.IsNullOrWhiteSpace(path) || !hasUiMode;
+        bool hasAnimMode = !string.IsNullOrWhiteSpace(animSessionPath) || !string.IsNullOrWhiteSpace(animDirPath);
+        bool hasRuntimeMode = !string.IsNullOrWhiteSpace(path) || (!hasUiMode && !hasAnimMode);
 
         IUiMcpBackend? uiBackend = null;
         UiToolRegistry? uiRegistry = null;
@@ -59,6 +69,30 @@ internal static class Program
             }
         }
         using IUiMcpBackend? ownedUiBackend = uiBackend;
+
+        IAnimMcpBackend? animBackend = null;
+        AnimToolRegistry? animRegistry = null;
+        if (hasAnimMode)
+        {
+            try
+            {
+                var animPolicy = new AnimSessionPolicy
+                {
+                    Mode = animAllowWrites ? AnimPolicyMode.ScopedAutoApply : AnimPolicyMode.ProposeOnly,
+                    AllowAiDiskSave = animAllowSave,
+                };
+                animBackend = !string.IsNullOrWhiteSpace(animSessionPath)
+                    ? new LoopbackAnimMcpBackend(AnimationAuthoringServer.LoadDiscoveryFile(animSessionPath))
+                    : new LocalDirectoryAnimMcpBackend(animDirPath!, animPolicy);
+                animRegistry = new AnimToolRegistry(animBackend);
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine("atlantis-mcp: Animation session failed: " + e.Message);
+                return 3;
+            }
+        }
+        using IAnimMcpBackend? ownedAnimBackend = animBackend;
 
         RemoteSession? connection = null;
         ToolRegistry? registry = null;
@@ -125,8 +159,11 @@ internal static class Program
         };
         if (uiRegistry is not null)
             uiRegistry.Wire(options, registry);
-        else
-            registry!.Wire(options);
+        else if (registry is not null)
+            registry.Wire(options);
+
+        if (animRegistry is not null)
+            animRegistry.Wire(options);
 
         await using McpServer server = McpServer.Create(new StdioServerTransport("atlantis-mcp", logs), options, logs);
         await server.RunAsync();

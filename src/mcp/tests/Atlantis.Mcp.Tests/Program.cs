@@ -226,6 +226,12 @@ internal static partial class Program
                 Arg("--host") ?? typeof(ToolRegistry).Assembly.Location,
                 Arg("--repo") ?? Directory.GetCurrentDirectory());
         }
+        if (args.Contains("--anim-mcp"))
+        {
+            int idx = Array.IndexOf(args, "--host");
+            string host = idx >= 0 && idx + 1 < args.Length ? args[idx + 1] : typeof(ToolRegistry).Assembly.Location;
+            return await AnimMcpTests.Run(host);
+        }
         if (args.Contains("--integration"))
         {
             string? Argument(string name)

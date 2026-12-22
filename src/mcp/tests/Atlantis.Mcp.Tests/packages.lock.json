@@ -88,12 +88,16 @@
           "Microsoft.Extensions.Logging.Abstractions": "10.0.13"
         }
       },
+      "atlantis.animation.authoring": {
+        "type": "Project"
+      },
       "atlantis.gameplay": {
         "type": "Project"
       },
       "atlantis.mcp": {
         "type": "Project",
         "dependencies": {
+          "Atlantis.Animation.Authoring": "[1.0.0, )",
           "Atlantis.Gameplay": "[1.0.0, )",
           "Atlantis.Ui.Authoring": "[1.0.0, )",
           "Atlantis.Ui.Core": "[1.0.0, )",

@@ -112,6 +112,7 @@ public sealed class AnimSessionPolicy
 {
     public AnimPolicyMode Mode { get; init; } = AnimPolicyMode.ScopedAutoApply;
     public AnimScope? AllowedScope { get; init; }
+    public bool AllowAiDiskSave { get; init; }
 }
 
 public enum AnimOperationKind

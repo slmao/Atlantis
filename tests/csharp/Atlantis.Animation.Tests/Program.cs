@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using Atlantis.Animation.Authoring;
 using Atlantis.Engine;
 using Atlantis.Gameplay;
@@ -21,6 +23,10 @@ internal static class Program
             return 2;
         }
 
+        string? cliDll = null;
+        for (int i = 1; i < args.Length - 1; ++i)
+            if (args[i] == "--cli-dll") cliDll = args[i + 1];
+
         try
         {
             switch (args[0])
@@ -37,11 +43,15 @@ internal static class Program
                 case "anim-a2-clip-events":
                     RunA2ClipEventsSuite();
                     break;
+                case "anim-a3-controller-pipeline":
+                    RunA3ControllerPipelineSuite(cliDll);
+                    break;
                 case "all":
                     RunClockEventsSuite();
                     RunAuthoringSuite();
                     RunA1LibrarySuite();
                     RunA2ClipEventsSuite();
+                    RunA3ControllerPipelineSuite(cliDll);
                     break;
                 default:
                     Console.Error.WriteLine($"Unknown suite '{args[0]}'.");
@@ -1242,5 +1252,372 @@ internal static class Program
         Assert(badDraft.Ok && !sess.TryApplyPublish("walk.clipmeta", out _), "Invalid draft must fail Apply/Publish");
         Assert(sess.GetLastGoodRevision("walk.clipmeta") == goodRev && sess.ReadLastGood("walk.clipmeta")!.Events.Count == 2,
             "Invalid draft must not overwrite LastGoodDocument");
+    }
+
+    // -------------------------------------------------------------------------
+    // Suite 5: Spec 0277 A3 R1-R3 (compiler, override map, binding, package, Engine loader, simulator parity, CLI)
+    // -------------------------------------------------------------------------
+    private static void RunA3ControllerPipelineSuite(string? cliDll)
+    {
+        TestLocomotionTemplatePackageAndMultiEntityRuntime();
+        TestOverrideMapSameSkeletonAndShortClipExitTime();
+        TestBindingDiagnosticsAndCompilerWarnings();
+        TestSimulatorVsAnimatorHostParity();
+        if (!string.IsNullOrWhiteSpace(cliDll))
+            TestAnimationCliStandaloneAndLoopback(cliDll);
+    }
+
+    private static AnimationLibraryDocument MakeA3Library() => new()
+    {
+        SourceGuid = "src-hero-a3",
+        Skeleton = new SkeletonDescriptorDoc { SkeletonId = "hero", Signature = "humanoid_v1" },
+        Clips =
+        {
+            new AnimationLibraryClipDoc { ClipId = "clip_idle", SourceKey = "Idle", Name = "Idle", DurationSeconds = 1.0f, SkeletonSignature = "humanoid_v1", LoopDefault = true },
+            new AnimationLibraryClipDoc { ClipId = "clip_walk", SourceKey = "Walk", Name = "Walk", DurationSeconds = 0.8f, SkeletonSignature = "humanoid_v1", LoopDefault = true },
+            new AnimationLibraryClipDoc { ClipId = "clip_run", SourceKey = "Run", Name = "Run", DurationSeconds = 0.5f, SkeletonSignature = "humanoid_v1", LoopDefault = true },
+            new AnimationLibraryClipDoc { ClipId = "clip_atk_long", SourceKey = "AttackLong", Name = "AttackLong", DurationSeconds = 1.0f, SkeletonSignature = "humanoid_v1", LoopDefault = false },
+            new AnimationLibraryClipDoc { ClipId = "clip_atk_fast", SourceKey = "AttackFast", Name = "AttackFast", DurationSeconds = 0.4f, SkeletonSignature = "humanoid_v1", LoopDefault = false },
+            new AnimationLibraryClipDoc { ClipId = "clip_alien", SourceKey = "AlienRun", Name = "AlienRun", DurationSeconds = 0.6f, SkeletonSignature = "quadruped_v1", LoopDefault = true },
+        },
+    };
+
+    private static void TestLocomotionTemplatePackageAndMultiEntityRuntime()
+    {
+        AnimationLibraryDocument lib = MakeA3Library();
+        AnimationControllerDocument ctrl = AnimationControllerCompiler.CreateLocomotionTemplate(
+            "hero_locomotion", "humanoid_v1", lib.Clips[0], lib.Clips[1], lib.Clips[2]);
+
+        EntityGuid e1 = EntityGuid.Parse("27700001-0000-4000-8000-000000000001");
+        EntityGuid e2 = EntityGuid.Parse("27700001-0000-4000-8000-000000000002");
+        var bindings = new[]
+        {
+            new AnimatorBindingDocument
+            {
+                BindingId = "bind_e1", EntityGuid = e1.ToString(), ControllerId = "hero_locomotion",
+                SkeletonSignature = "humanoid_v1", PartEntityGuids = { e1.ToString() },
+            },
+            new AnimatorBindingDocument
+            {
+                BindingId = "bind_e2", EntityGuid = e2.ToString(), ControllerId = "hero_locomotion",
+                SkeletonSignature = "humanoid_v1", PartEntityGuids = { e2.ToString() },
+                DefaultFloatOverrides = { ["Speed"] = 3.5f },
+            },
+        };
+
+        string pkgDir = Path.Combine(Path.GetTempPath(), "atlantis_a3_pkg_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            AnimationPackageBuildResult pkg = AnimationControllerCompiler.BuildPackage(
+                pkgDir, new[] { ctrl }, new[] { lib }, bindings: bindings);
+            Assert(pkg.Ok && pkg.Manifest is not null && File.Exists(pkg.ManifestPath), "Standalone package build must succeed");
+            Assert(pkg.Manifest!.Controllers.Count == 1 && pkg.Manifest.Bindings.Count == 2, "Package manifest counts mismatch");
+
+            // Load purely via Atlantis.Engine.AnimationGraphLoader (zero Authoring dependency!).
+            LoadedAnimationPackageBinding b1 = AnimationGraphLoader.LoadPackageBinding(pkgDir, e1.ToString());
+            LoadedAnimationPackageBinding b2 = AnimationGraphLoader.LoadPackageBinding(pkgDir, e2.ToString());
+            Assert(b1.Graph.States.Count == 3 && b2.Graph.States.Count == 3, "Loaded graphs must have 3 locomotion states");
+
+            var world = new HeadlessWorldView();
+            world.SeedEntity(e1, TransformData.Identity, active: true);
+            world.SeedEntity(e2, TransformData.Identity, active: true);
+            var anims = new HeadlessAnimationView();
+            foreach (EntityGuid ent in new[] { e1, e2 })
+            {
+                anims.RegisterClip(ent, new AnimationClipInfo("Idle", 1.0f, true, 2u));
+                anims.RegisterClip(ent, new AnimationClipInfo("Walk", 0.8f, true, 2u));
+                anims.RegisterClip(ent, new AnimationClipInfo("Run", 0.5f, true, 2u));
+            }
+
+            var host = new AnimatorHost();
+            var e1States = new List<string>();
+            var e2States = new List<string>();
+            var mod = new DelegateModule(
+                onStart: _ =>
+                {
+                    b1.AttachAndApplyDefaults(host, e1);
+                    b2.AttachAndApplyDefaults(host, e2);
+                },
+                onFixed: (ctx, dt) =>
+                {
+                    if (ctx.TickCount == 5UL) host.SetFloat(e1, "Speed", 1.5f);
+                    if (ctx.TickCount == 10UL) host.SetFloat(e1, "Speed", 4.0f);
+                    host.Step(ctx, dt);
+                    host.TryGetState(e1, out AnimatorSnapshot s1);
+                    host.TryGetState(e2, out AnimatorSnapshot s2);
+                    e1States.Add(b1.Graph.States[s1.StateIndex].Name);
+                    e2States.Add(b2.Graph.States[s2.StateIndex].Name);
+                });
+
+            ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 1.0f / 60.0f, 15, Array.Empty<InputReplayEvent>()), animations: anims);
+            // e1 stays Idle for ticks 0..4, enters Walk on tick 5, enters Run on tick 10.
+            Assert(e1States[0] == "Idle" && e1States[4] == "Idle" && e1States[5] == "Walk" && e1States[10] == "Run",
+                $"Unexpected e1 locomotion progression: {string.Join(",", e1States)}");
+            // e2 had DefaultFloatOverrides Speed=3.5 -> independently transitions Idle(0) -> Walk(1) -> Run(2) while e1 is still Idle!
+            Assert(e2States[0] == "Idle" && e2States[1] == "Walk" && e2States[2] == "Run" && e1States[2] == "Idle",
+                $"Multi-entity isolation failed: e1={string.Join(",", e1States.Take(4))} e2={string.Join(",", e2States.Take(4))}");
+        }
+        finally
+        {
+            if (Directory.Exists(pkgDir)) Directory.Delete(pkgDir, recursive: true);
+        }
+    }
+
+    private static void TestOverrideMapSameSkeletonAndShortClipExitTime()
+    {
+        AnimationLibraryDocument lib = MakeA3Library();
+        var ctrl = new AnimationControllerDocument
+        {
+            DocumentId = "combat_ctrl",
+            SkeletonSignature = "humanoid_v1",
+            DefaultStateId = "st_attack",
+            States =
+            {
+                new AnimStateDoc { Id = "st_attack", Name = "Attack", ClipId = "clip_atk_long", ClipRef = "AttackLong", Loop = false, Speed = 1.0f },
+                new AnimStateDoc { Id = "st_idle", Name = "Idle", ClipId = "clip_idle", ClipRef = "Idle", Loop = true, Speed = 1.0f },
+            },
+            Transitions =
+            {
+                new AnimTransitionDoc
+                {
+                    Id = "tr_done", FromStateId = "st_attack", ToStateId = "st_idle",
+                    HasExitTime = true, ExitTimeNormalized = 0.8f, BlendDurationSeconds = 0.05f,
+                },
+            },
+        };
+
+        var fastOverride = new AnimatorOverrideMapDocument
+        {
+            OverrideId = "fast_dagger",
+            BaseControllerId = "combat_ctrl",
+            SkeletonSignature = "humanoid_v1",
+            Entries = { new AnimClipOverrideEntry { StateId = "st_attack", TargetClipId = "clip_atk_fast", TargetClipRef = "AttackFast" } },
+        };
+
+        AnimationCompileResult ovCompiled = AnimationControllerCompiler.Compile(ctrl, new[] { lib }, fastOverride);
+        Assert(ovCompiled.Ok && ovCompiled.Compiled!.States[0].ClipName == "AttackFast", "Override map must swap AttackLong -> AttackFast");
+
+        var script = new AnimationInputScript { ScriptId = "ov_exit", FixedDeltaSeconds = 0.1f, TickCount = 12UL };
+        AnimSimResult baseSim = AnimationControllerSimulator.Simulate(ctrl, script, libraries: new[] { lib });
+        AnimSimResult ovSim = AnimationControllerSimulator.Simulate(ctrl, script, libraries: new[] { lib }, overrideMap: fastOverride);
+        Assert(baseSim.Ok && ovSim.Ok, "Base and overridden simulations must succeed");
+
+        ulong baseExitTick = baseSim.Ticks.First(static t => t.ActiveStateId == "st_idle").Tick;
+        ulong ovExitTick = ovSim.Ticks.First(static t => t.ActiveStateId == "st_idle").Tick;
+        Assert(ovExitTick < baseExitTick && ovExitTick == 4UL && baseExitTick == 8UL,
+            $"Short overridden clip (0.4s) must hit normalized ExitTime 0.8 earlier than base (1.0s): ov={ovExitTick}, base={baseExitTick}");
+
+        // Cross-skeleton override must be refused.
+        var badOverride = new AnimatorOverrideMapDocument
+        {
+            OverrideId = "alien_bad", BaseControllerId = "combat_ctrl", SkeletonSignature = "quadruped_v1",
+            Entries = { new AnimClipOverrideEntry { StateId = "st_attack", TargetClipId = "clip_alien", TargetClipRef = "AlienRun" } },
+        };
+        AnimationCompileResult badRes = AnimationControllerCompiler.Compile(ctrl, new[] { lib }, badOverride);
+        Assert(!badRes.Ok && badRes.Errors.Any(e => e.Field == "skeletonSignature"), "Cross-skeleton override must be rejected");
+    }
+
+    private static void TestBindingDiagnosticsAndCompilerWarnings()
+    {
+        AnimationLibraryDocument lib = MakeA3Library();
+        var ctrl = new AnimationControllerDocument
+        {
+            DocumentId = "warn_ctrl",
+            SkeletonSignature = "humanoid_v1",
+            DefaultStateId = "st_a",
+            Parameters = { new AnimParameterDoc { Id = "p_go", Name = "Go", Kind = AnimParamKind.Bool } },
+            States =
+            {
+                new AnimStateDoc { Id = "st_a", Name = "A", ClipId = "clip_idle", ClipRef = "Idle" },
+                new AnimStateDoc { Id = "st_b", Name = "B", ClipId = "clip_walk", ClipRef = "Walk" },
+                new AnimStateDoc { Id = "st_dead", Name = "Orphan", ClipId = "clip_run", ClipRef = "Run" },
+            },
+            Transitions =
+            {
+                new AnimTransitionDoc { Id = "tr_uncond", FromStateId = "st_a", ToStateId = "st_b", Priority = 1 },
+                new AnimTransitionDoc { Id = "tr_shadowed", FromStateId = "st_a", ToStateId = "st_b", Priority = 2, Conditions = { new AnimConditionDoc { ParamId = "p_go", Op = AnimConditionOp.IsTrue } } },
+            },
+        };
+
+        AnimationCompileResult res = AnimationControllerCompiler.Compile(ctrl, new[] { lib });
+        Assert(res.Ok, "Unreachable and shadowed warnings must be advisory");
+        Assert(res.Warnings.Any(w => w.ObjectId == "st_dead" && w.Field == "unreachable"), "Expected unreachable state warning");
+        Assert(res.Warnings.Any(w => w.ObjectId == "tr_shadowed" && w.Field == "shadowed"), "Expected shadowed transition warning");
+
+        // Binding errors pinpoint exact EntityGuid + field.
+        string badEnt = "27700099-0000-4000-8000-000000000099";
+        var badBinding = new AnimatorBindingDocument
+        {
+            BindingId = "b_bad",
+            EntityGuid = badEnt,
+            ControllerId = "warn_ctrl",
+            SkeletonSignature = "quadruped_v1",
+            DefaultFloatOverrides = { ["Go"] = 1.0f },
+        };
+        IReadOnlyList<AnimDiagnostic> bDiags = AnimationControllerCompiler.ValidateBinding(badBinding, ctrl, new[] { lib });
+        Assert(bDiags.Any(d => d.ObjectId == badEnt && d.Field == "partEntityGuids"), "Missing partEntityGuids must pinpoint EntityGuid");
+        Assert(bDiags.Any(d => d.ObjectId == badEnt && d.Field == "skeletonSignature"), "Mismatched skeleton must pinpoint EntityGuid");
+        Assert(bDiags.Any(d => d.ObjectId == badEnt && d.Field == "defaultFloatOverrides.Go"), "Type-mismatched override must pinpoint EntityGuid + field");
+    }
+
+    private static void TestSimulatorVsAnimatorHostParity()
+    {
+        AnimationLibraryDocument lib = MakeA3Library();
+        AnimationControllerDocument ctrl = AnimationControllerCompiler.CreateLocomotionTemplate(
+            "parity_ctrl", "humanoid_v1", lib.Clips[0], lib.Clips[1], lib.Clips[2]);
+        ctrl.Parameters.Add(new AnimParameterDoc { Id = "p_hit", Name = "Hit", Kind = AnimParamKind.Trigger });
+        ctrl.States.Add(new AnimStateDoc { Id = "st_hit", Name = "Hit", ClipId = "clip_atk_fast", ClipRef = "AttackFast", Loop = false, Speed = 1.0f });
+        ctrl.Transitions.Add(new AnimTransitionDoc
+        {
+            Id = "tr_any_hit", FromStateId = AnimTransitionDoc.AnyStateId, ToStateId = "st_hit", Priority = 0,
+            Conditions = { new AnimConditionDoc { ParamId = "p_hit", Op = AnimConditionOp.Triggered } },
+        });
+        ctrl.Transitions.Add(new AnimTransitionDoc
+        {
+            Id = "tr_hit_done", FromStateId = "st_hit", ToStateId = "st_idle", HasExitTime = true, ExitTimeNormalized = 1.0f,
+        });
+
+        var clipMeta = new AnimationClipMetadataDocument
+        {
+            DocumentId = "walk.clipmeta", ClipId = "clip_walk", ClipName = "Walk", SourceDurationSeconds = 0.8f,
+            Events = { new AnimClipEventDoc { Id = "ev_step", TrackName = "footsteps", TimeSeconds = 0.4f, EventId = 77, Payload = 3 } },
+        };
+
+        var script = new AnimationInputScript
+        {
+            ScriptId = "parity_script",
+            FixedDeltaSeconds = 0.1f,
+            TickCount = 20UL,
+            Events =
+            {
+                new AnimInputEvent { Tick = 2UL, Action = AnimInputActionKind.SetFloat, TargetName = "Speed", FloatValue = 1.5f },
+                new AnimInputEvent { Tick = 9UL, Action = AnimInputActionKind.SetTrigger, TargetName = "Hit" },
+                new AnimInputEvent { Tick = 11UL, Action = AnimInputActionKind.SetFloat, TargetName = "Speed", FloatValue = 0.0f },
+            },
+        };
+
+        AnimationCompileResult compiled = AnimationControllerCompiler.Compile(ctrl, new[] { lib }, clipMetadata: new[] { clipMeta });
+        Assert(compiled.Ok && compiled.Compiled is not null, "Parity controller must compile");
+        AnimSimResult sim = AnimationControllerSimulator.Simulate(ctrl, script, libraries: new[] { lib }, clipMetadata: new[] { clipMeta });
+        Assert(sim.Ok && sim.Ticks.Count == 20, "Simulator must produce 20 ticks");
+
+        // Run identical graph & inputs on Atlantis.Engine.AnimatorHost.
+        AnimationGraph graph = AnimationGraphLoader.LoadCompiledJson(compiled.Compiled!.Serialize());
+        EntityGuid e = EntityGuid.Parse("27700005-0000-4000-8000-000000000005");
+        var world = new HeadlessWorldView();
+        world.SeedEntity(e, TransformData.Identity, active: true);
+        var anims = new HeadlessAnimationView();
+        anims.RegisterClip(e, new AnimationClipInfo("Idle", 1.0f, true, 2u));
+        anims.RegisterClip(e, new AnimationClipInfo("Walk", 0.8f, true, 2u));
+        anims.RegisterClip(e, new AnimationClipInfo("Run", 0.5f, true, 2u));
+        anims.RegisterClip(e, new AnimationClipInfo("AttackFast", 0.4f, false, 2u));
+
+        var host = new AnimatorHost();
+        var recorder = new AnimatorTraceRecorder(capacity: 64, entityFilter: e);
+        host.TraceRecorder = recorder;
+        int evCursor = 0;
+        var mod = new DelegateModule(
+            onStart: _ => host.Attach(e, graph),
+            onFixed: (ctx, dt) =>
+            {
+                while (evCursor < script.Events.Count && script.Events[evCursor].Tick == ctx.TickCount)
+                {
+                    AnimInputEvent ev = script.Events[evCursor++];
+                    if (ev.Action == AnimInputActionKind.SetFloat) host.SetFloat(e, ev.TargetName, ev.FloatValue);
+                    else if (ev.Action == AnimInputActionKind.SetTrigger) host.SetTrigger(e, ev.TargetName);
+                }
+                host.Step(ctx, dt);
+            });
+
+        ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.1f, 20, Array.Empty<InputReplayEvent>()), animations: anims);
+        Assert(recorder.Count == 20, "Host trace must contain 20 entries");
+
+        int totalClipEvents = 0;
+        for (int i = 0; i < 20; ++i)
+        {
+            AnimSimTickSnapshot s = sim.Ticks[i];
+            AnimatorTickTraceEntry h = recorder[i];
+            string hostStateName = graph.States[h.ToStateIndex].Name;
+            Assert(s.ActiveStateName == hostStateName, $"Tick {i} state mismatch: sim={s.ActiveStateName} host={hostStateName}");
+            Assert(MathF.Abs(s.NormalizedTime - h.NormalizedTime) < 1e-4f, $"Tick {i} normTime mismatch: sim={s.NormalizedTime} host={h.NormalizedTime}");
+            Assert(s.FiredEvents.Select(static x => x.EventId).SequenceEqual(h.EmittedEvents.Select(static x => x.EventId)),
+                $"Tick {i} events mismatch");
+            totalClipEvents += s.FiredEvents.Count;
+        }
+        Assert(totalClipEvents >= 1, "Merged A2 clip footstep event (77) must fire identically in simulator and runtime host");
+    }
+
+    private static void TestAnimationCliStandaloneAndLoopback(string cliDll)
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), "atlantis_a3_cli_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            AnimationLibraryDocument lib = MakeA3Library();
+            AnimationControllerDocument ctrl = AnimationControllerCompiler.CreateLocomotionTemplate(
+                "cli_ctrl", "humanoid_v1", lib.Clips[0], lib.Clips[1], lib.Clips[2]);
+
+            string libPath = Path.Combine(tmpDir, "hero.animlib.json");
+            string ctrlPath = Path.Combine(tmpDir, "cli_ctrl.animcontroller.json");
+            string compiledPath = Path.Combine(tmpDir, "out", "cli_ctrl.animcompiled.json");
+            string pkgOutDir = Path.Combine(tmpDir, "pkg");
+            string scriptPath = Path.Combine(tmpDir, "sim.script.json");
+
+            File.WriteAllText(libPath, lib.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(ctrlPath, ctrl.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(scriptPath, new AnimationInputScript
+            {
+                ScriptId = "cli_sim", FixedDeltaSeconds = 0.1f, TickCount = 6UL,
+                Events = { new AnimInputEvent { Tick = 2UL, Action = AnimInputActionKind.SetFloat, TargetName = "Speed", FloatValue = 2.0f } },
+            }.Serialize(), new UTF8Encoding(false));
+
+            var (rcVal, outVal) = RunCli(cliDll, "validate", ctrlPath, "--library", libPath);
+            Assert(rcVal == 0 && outVal.Contains("\"ok\":true", StringComparison.Ordinal), $"CLI validate failed: {outVal}");
+
+            var (rcComp, outComp) = RunCli(cliDll, "compile", ctrlPath, "--library", libPath, "--out", compiledPath);
+            Assert(rcComp == 0 && File.Exists(compiledPath), $"CLI compile failed: {outComp}");
+
+            var (rcPkg, outPkg) = RunCli(cliDll, "package", "--dir", tmpDir, "--out", pkgOutDir);
+            Assert(rcPkg == 0 && File.Exists(Path.Combine(pkgOutDir, "anim_package.manifest.json")), $"CLI package failed: {outPkg}");
+
+            var (rcSim, outSim) = RunCli(cliDll, "simulate", ctrlPath, "--library", libPath, "--script", scriptPath);
+            Assert(rcSim == 0 && outSim.Contains("\"Walk\"", StringComparison.Ordinal), $"CLI simulate failed: {outSim}");
+
+            // Loopback --session attach against live AnimationAuthoringServer!
+            var session = new AnimationAuthoringSession();
+            session.Open(ctrl, ctrlPath);
+            string sessionFile = Path.Combine(tmpDir, "anim-session.json");
+            using var server = new AnimationAuthoringServer(session, tmpDir, sessionFile) { LibrariesProvider = () => new[] { lib } };
+
+            var (rcDesc, outDesc) = RunCli(cliDll, "describe", "--session", sessionFile);
+            Assert(rcDesc == 0 && outDesc.Contains("cli_ctrl", StringComparison.Ordinal), $"CLI loopback describe failed: {outDesc}");
+
+            string opsPath = Path.Combine(tmpDir, "ops.json");
+            File.WriteAllText(opsPath, JsonSerializer.Serialize(new[]
+            {
+                AnimOperation.SetTransitionField("tr_idle_walk", "blendDurationSeconds", "0.22"),
+            }, AnimationControllerDocument.JsonOptions), new UTF8Encoding(false));
+
+            var (rcCommit, outCommit) = RunCli(cliDll, "commit", "--session", sessionFile, "--doc", "cli_ctrl", "--expected", "1", "--request-id", "cli-r1", "--ops", opsPath);
+            Assert(rcCommit == 0 && outCommit.Contains("\"revision\":2", StringComparison.Ordinal), $"CLI loopback commit failed: {outCommit}");
+            Assert(MathF.Abs(session.Read("cli_ctrl")!.Transitions[0].BlendDurationSeconds - 0.22f) < 1e-4f, "CLI loopback commit must mutate live session");
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+        }
+    }
+
+    private static (int ExitCode, string Stdout) RunCli(string cliDll, params string[] cliArgs)
+    {
+        var psi = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        psi.ArgumentList.Add(cliDll);
+        foreach (string a in cliArgs) psi.ArgumentList.Add(a);
+        using Process proc = Process.Start(psi)!;
+        string stdout = proc.StandardOutput.ReadToEnd();
+        string stderr = proc.StandardError.ReadToEnd();
+        proc.WaitForExit(30_000);
+        if (proc.ExitCode != 0 && string.IsNullOrEmpty(stdout)) stdout = stderr;
+        return (proc.ExitCode, stdout);
     }
 }

@@ -99,6 +99,9 @@
           "Microsoft.Extensions.Logging.Abstractions": "10.0.13"
         }
       },
+      "atlantis.animation.authoring": {
+        "type": "Project"
+      },
       "atlantis.gameplay": {
         "type": "Project"
       },
