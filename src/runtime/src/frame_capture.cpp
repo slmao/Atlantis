@@ -457,6 +457,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
   std::string_view captureReason;
   renderer::DeferredAoDraws deferredAoDraws;
   std::optional<renderer::DepthOfFieldInput> deferredDof;
+  std::optional<renderer::ProjectedDecalsInput> screenshotDecals;
   std::string_view coldForwardDofRefusal;
   std::uint64_t peakObservedBytes = std::max(liveBytes, previousCapturePeak);
   const auto scratchFailure = [&](std::string_view reason) {
@@ -928,6 +929,28 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       add(selectionMaskPipeline_.get());
       add(selectionOutlinePipeline_.get());
     }
+    if (sceneScreenshot && decalHost_.hasDecals()) {
+      const bool hasTransparentDraw = std::ranges::any_of(variant.items, [](const DrawItem& item) {
+        return renderer::isTransparentAlphaMode(item.material->alphaMode());
+      });
+      const bool needBlendCont = (scratch->deferred.resolve == nullptr) && hasTransparentDraw &&
+                                 !temporalResolveNeeded(variant.camera.camera) &&
+                                 !variant.camera.camera.depthOfField.active();
+      const auto clip = renderer::cameraViewProjection(camera.view, camera.projection);
+      if (auto d = decalHost_.prepareForFrame(*device_, extent, camera.view, camera.projection, clip, needBlendCont)) {
+        screenshotDecals.emplace(*d);
+      }
+      if (screenshotDecals) {
+        add(&screenshotDecals->copyPipeline);
+        add(screenshotDecals->blendCopyPipeline);
+        for (const auto& batch : screenshotDecals->batches) {
+          add(batch.pipeline ? batch.pipeline
+                             : (batch.blendMode == renderer::DecalBlendMode::Additive
+                                    ? &screenshotDecals->additivePipeline
+                                    : &screenshotDecals->alphaPipeline));
+        }
+      }
+    }
 #endif
     if (rhi::Buffer* skinPalette = animationHost_.jointPaletteBuffer();
         skinPalette != nullptr &&
@@ -1023,7 +1046,9 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     if (scratch->deferred.depth) {
       scratch->depth = std::move(scratch->deferred.depth);
     } else if (!hasDofDepth && !scratch->depth) {
-      auto depth = device_->createTexture({.extent = extent, .debugName = ATL_DEBUG_NAME("deferred_capture_forward_depth"),
+      auto depth = device_->createTexture({.extent = extent,
+                                          .sampled = screenshotDecals.has_value(),
+                                          .debugName = ATL_DEBUG_NAME("deferred_capture_forward_depth"),
                                           .allocation = limit});
       if (depth.isErr()) return scratchFailure(depth.error() == rhi::TextureCreateError::BudgetExceeded ? "budget" : "capture-depth");
       charge();
@@ -1277,6 +1302,9 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         .shadowFrustumClip = casters.empty() ? std::nullopt : shadowClip,
         .directionalCascades = directionalCascades ? &*directionalCascades : nullptr,
         .skinning = (!preparedSkinning.empty() && preparedSkinning[i].input) ? &*preparedSkinning[i].input : nullptr,
+#ifdef ATLANTIS_DEFERRED_FRAME
+        .projectedDecals = screenshotDecals ? &*screenshotDecals : nullptr,
+#endif
     });
 #ifdef ATLANTIS_DEFERRED_FRAME
     if (screenshotOverlay) {
@@ -2117,6 +2145,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
         .cameraIdentity = cameraIdentity,
         .enableDeferredPath = true,
         .allowPlanar = true,
+        .preserveSampleableDepth = decalHost_.hasDecals(),
         .diffuseGiSurfaceCache = (diffuseGiSurfaceCache_ && !diffuseGiSurfaceCache_->bomWords.empty())
                                      ? &*diffuseGiSurfaceCache_
                                      : nullptr,
@@ -2203,6 +2232,20 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
         overlay.has_value() ? viewportOverlayDrawList(*overlay, *lastSeenFormat_) : std::nullopt;
     const bool drawUi = uiRenderHost_.hasBatches() && uiRenderHost_.prepareForFormat(*device_, *lastSeenFormat_);
     const bool drawHud = hudHost_.hasCommands() && hudHost_.prepareForFormat(*device_, *lastSeenFormat_);
+    std::optional<renderer::ProjectedDecalsInput> captureGiDecals;
+    if (decalHost_.hasDecals() && liveView_.depthTexture && liveView_.depthTexture->isSampleable()) {
+      const bool hasTransparentDraw = std::ranges::any_of(drawItems, [](const DrawItem& item) {
+        return renderer::isTransparentAlphaMode(item.material->alphaMode());
+      });
+      const bool needBlendCont = !prepared.deferredActive && hasTransparentDraw &&
+                                 !(prepared.temporal && prepared.temporal->composition) &&
+                                 !(prepared.depthOfField && prepared.depthOfField->continuation);
+      if (auto d = decalHost_.prepareForFrame(*device_, extent, prepared.beautyCamera.view,
+                                              prepared.beautyCamera.projection, prepared.primaryFrustumClip,
+                                              needBlendCont)) {
+        captureGiDecals.emplace(*d);
+      }
+    }
     const auto sceneEnd = renderPipeline_->recordLiveView(
         liveView_, prepared, *commandList.value(), *target,
         renderer::LiveViewRecordBindings{
@@ -2220,6 +2263,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                                      : std::nullopt,
             .directionalCascades = directionalCascades ? &*directionalCascades : nullptr,
             .skinJointPaletteBuffer = skinJointPaletteBuffer,
+            .projectedDecals = captureGiDecals ? &*captureGiDecals : nullptr,
         });
     if (overlayList) {
       static_cast<void>(drawViewportOverlayInto(
@@ -2472,12 +2516,32 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       ? renderPipeline_->prepareDepthOfField(captureDof, captureTemporalDepth, extent, activeEffects.depthOfField,
                                              activeCam, drawItems, temporal && temporal->composition)
       : std::nullopt;
-  auto& captureDepth = (temporal || gi || dof) ? *captureTemporalDepth : *liveView_.depthTexture;
+  if (decalHost_.hasDecals() && !captureTemporalDepth &&
+      (!liveView_.depthTexture || !liveView_.depthTexture->isSampleable())) {
+    if (auto sampled = device_->createTexture(
+            {.extent = extent, .sampled = true, .debugName = ATL_DEBUG_NAME("capture_decal_depth")});
+        sampled.isOk()) {
+      captureTemporalDepth = std::move(sampled.value());
+    }
+  }
+  auto& captureDepth = (temporal || gi || dof || captureTemporalDepth) ? *captureTemporalDepth : *liveView_.depthTexture;
   const auto captureClip = renderer::cameraViewProjection(camera.value().view, camera.value().projection);
   const auto primaryClip =
       temporal ? renderer::temporalFrustumClip(captureClip, static_cast<float>(extent.width),
                                                static_cast<float>(extent.height))
                : captureClip;
+  std::optional<renderer::ProjectedDecalsInput> captureForwardDecals;
+  if (decalHost_.hasDecals() && captureDepth.isSampleable()) {
+    const bool hasTransparentDraw = std::ranges::any_of(drawItems, [](const DrawItem& item) {
+      return renderer::isTransparentAlphaMode(item.material->alphaMode());
+    });
+    const bool needBlendCont =
+        hasTransparentDraw && !(temporal && temporal->composition) && !(dof && dof->continuation);
+    if (auto d = decalHost_.prepareForFrame(*device_, extent, camera.value().view, camera.value().projection,
+                                            primaryClip, needBlendCont)) {
+      captureForwardDecals.emplace(*d);
+    }
+  }
   if (activeLensOn) {
     if (auto* lensPipe = renderPipeline_->prepareLensOutputPipeline(*lastSeenFormat_)) {
       outputTransformPipeline = lensPipe;
@@ -2538,6 +2602,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                                : std::nullopt,
       .directionalCascades = directionalCascades ? &*directionalCascades : nullptr,
       .skinning = captureSkinning ? &*captureSkinning : nullptr,
+      .projectedDecals = captureForwardDecals ? &*captureForwardDecals : nullptr,
   });
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd,

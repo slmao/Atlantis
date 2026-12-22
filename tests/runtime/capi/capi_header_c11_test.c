@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 11u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 13u) return 6;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
   if (offsetof(AtlantisAnimationPlayBatchItem, entity) != 0u) return 69;
@@ -40,6 +40,12 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (sizeof(AtlantisRenderStats) != 80u) return 61;
   if (offsetof(AtlantisRenderStats, frame_index) != 8u) return 62;
   if (offsetof(AtlantisRenderStats, gpu_frame_ms) != 76u) return 63;
+  if (sizeof(AtlantisProjectedDecal) != 100u) return 77;
+  if (offsetof(AtlantisProjectedDecal, struct_size) != 0u) return 78;
+  if (offsetof(AtlantisProjectedDecal, position) != 4u) return 79;
+  if (offsetof(AtlantisProjectedDecal, color) != 40u) return 80;
+  if (offsetof(AtlantisProjectedDecal, shape) != 84u) return 81;
+  if (offsetof(AtlantisProjectedDecal, sort_order) != 96u) return 82;
   /* Reference v1.1-v1.8 function pointers for C11 linkage verification. */
   if (&atlantis_rt_get_entity_transforms == NULL) return 7;
   if (&atlantis_rt_set_entity_transforms == NULL) return 8;
@@ -83,5 +89,9 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (&atlantis_rt_get_render_stats == NULL) return 66;
   if (&atlantis_rt_capture_frame_png == NULL) return 67;
   if (&atlantis_rt_play_animation_batch == NULL) return 76;
+  if (&atlantis_rt_audio_play_sfx_panned == NULL) return 83;
+  if (&atlantis_rt_decal_upload_texture_rgba8 == NULL) return 84;
+  if (&atlantis_rt_decal_release_texture == NULL) return 85;
+  if (&atlantis_rt_set_projected_decals == NULL) return 86;
   return 0;
 }

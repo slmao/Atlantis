@@ -9,6 +9,7 @@
 #include <atlantis/renderer/deferred_frame.h>
 #include <atlantis/renderer/draw_item.h>
 #include <atlantis/renderer/environment_lighting.h>
+#include <atlantis/renderer/projected_decals.h>
 #include <atlantis/renderer/ui_overlay.h>
 #include <atlantis/renderer/viewport_overlay.h>
 #include <atlantis/rhi/buffer.h>
@@ -315,6 +316,8 @@ struct FrameRenderParams {
   const InstancingInput* instancing = nullptr;
   // Spec 0251 / ADR 0291: optional GPU skeletal skinning stream, joint palette SSBO, and skinned pipelines.
   const SkinningInput* skinning = nullptr;
+  // Spec 0274 / ADR 0311: optional linear-HDR depth-projected ground decals (post-opaque, pre-transparent).
+  const ProjectedDecalsInput* projectedDecals = nullptr;
 };
 
 [[nodiscard]] bool intersectsPointLightRange(const DrawItem& item, const std::array<float, 3>& position,

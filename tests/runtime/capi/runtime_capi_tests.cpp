@@ -1160,6 +1160,54 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
   REQUIRE(atlantis_rt_ui_submit_batches(rt, nullptr) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_ui_release_texture(rt, uiTex) == ATLANTIS_RESULT_OK);
 
+  // Spec 0274 R5: C ABI v1.13 projected ground decals texture upload/release, validation, live render & PNG capture.
+  uint32_t decalTex = 0u;
+  CHECK(atlantis_rt_decal_upload_texture_rgba8(rt, 0u, 4u, texPixels, sizeof(texPixels), ATLANTIS_UI_FILTER_LINEAR,
+                                               &decalTex) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_decal_release_texture(rt, 0u) == ATLANTIS_RESULT_NOT_FOUND);
+  REQUIRE(atlantis_rt_decal_upload_texture_rgba8(rt, 4u, 4u, texPixels, sizeof(texPixels), ATLANTIS_UI_FILTER_LINEAR,
+                                                 &decalTex) == ATLANTIS_RESULT_OK);
+  REQUIRE(decalTex != 0u);
+
+  AtlantisProjectedDecal badDecal{};
+  badDecal.struct_size = 4u;  // wrong struct_size
+  CHECK(atlantis_rt_set_projected_decals(rt, &badDecal, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_set_projected_decals(rt, nullptr, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  AtlantisProjectedDecal decals[2]{};
+  decals[0].struct_size = sizeof(AtlantisProjectedDecal);
+  decals[0].position[0] = 0.0f; decals[0].position[1] = 0.0f; decals[0].position[2] = 0.0f;
+  decals[0].half_extents[0] = 2.0f; decals[0].half_extents[1] = 1.5f; decals[0].half_extents[2] = 2.0f;
+  decals[0].color[0] = 0.2f; decals[0].color[1] = 1.6f; decals[0].color[2] = 0.3f; decals[0].color[3] = 0.9f;
+  decals[0].shape_params[0] = 0.32f; decals[0].shape_params[1] = 12.0f; decals[0].shape_params[2] = 0.0f;
+  decals[0].normal_fade_min = 0.25f;
+  decals[0].vertical_fade = 0.15f;
+  decals[0].uv_scale[0] = 1.0f; decals[0].uv_scale[1] = 1.0f;
+  decals[0].shape = ATLANTIS_DECAL_SHAPE_DASHED_RING;
+  decals[0].blend_mode = ATLANTIS_DECAL_BLEND_ALPHA;
+  decals[0].texture_handle = 0u;
+  decals[0].sort_order = 0;
+
+  decals[1] = decals[0];
+  decals[1].position[0] = 1.5f;
+  decals[1].shape = ATLANTIS_DECAL_SHAPE_QUAD;
+  decals[1].blend_mode = ATLANTIS_DECAL_BLEND_ADDITIVE;
+  decals[1].texture_handle = decalTex;
+  decals[1].sort_order = 10;
+
+  REQUIRE(atlantis_rt_set_projected_decals(rt, decals, 2u) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  const std::filesystem::path decalCapPng = capDir / "frame_decals.png";
+  REQUIRE(atlantis_rt_capture_frame_png(rt, decalCapPng.generic_string().c_str(), &capW, &capH) == ATLANTIS_RESULT_OK);
+  CHECK(capW > 0u);
+  CHECK(capH > 0u);
+  std::filesystem::remove_all(capDir, capEc);
+
+  REQUIRE(atlantis_rt_set_projected_decals(rt, nullptr, 0u) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_decal_release_texture(rt, decalTex) == ATLANTIS_RESULT_OK);
+  CHECK(atlantis_rt_decal_release_texture(rt, decalTex) == ATLANTIS_RESULT_NOT_FOUND);
+
   REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
   atlantis_rt_destroy(rt);

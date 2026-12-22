@@ -48,7 +48,7 @@ target_link_libraries(atlantis_shader_system_rhi_integration
 # data-driven contract flags (UNIFORM_STAGES, SAMPLER_COUNT, VERTEX_PUSH_BYTES,
 # FRAGMENT_PUSH_BYTES), plus native slangc -D DEFINES.
 function(atlantis_add_slang_shader_pair)
-  set(options EXCLUDE_FROM_ALL)
+  set(options EXCLUDE_FROM_ALL VERTEX_STORAGE_BUFFER)
   set(oneValueArgs NAME SOURCE VERTEX_ENTRY FRAGMENT_ENTRY OUTPUT_DIR EXPECTED_CONTRACT
                    UNIFORM_STAGES SAMPLER_COUNT VERTEX_PUSH_BYTES FRAGMENT_PUSH_BYTES FRAGMENT_STORAGE_BUFFER_COUNT)
   set(multiValueArgs SOURCE_DEPENDENCY DEFINES)
@@ -76,6 +76,9 @@ function(atlantis_add_slang_shader_pair)
     endif()
     if(DEFINED ARG_FRAGMENT_PUSH_BYTES)
       list(APPEND cmd_args "--fragment-push-bytes=${ARG_FRAGMENT_PUSH_BYTES}")
+    endif()
+    if(ARG_VERTEX_STORAGE_BUFFER)
+      list(APPEND cmd_args "--vertex-storage-buffer")
     endif()
     if(DEFINED ARG_FRAGMENT_STORAGE_BUFFER_COUNT)
       list(APPEND cmd_args "--fragment-storage-buffer-count=${ARG_FRAGMENT_STORAGE_BUFFER_COUNT}")

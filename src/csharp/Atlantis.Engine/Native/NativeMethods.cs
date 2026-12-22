@@ -276,4 +276,15 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(LibraryName, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int atlantis_rt_capture_frame_png(nint runtime, string pathUtf8,
                                                               out uint outWidth, out uint outHeight);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_decal_upload_texture_rgba8(nint runtime, uint width, uint height,
+                                                                       byte* rgbaPixels, uint byteCount, uint filter,
+                                                                       out uint outHandle);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_decal_release_texture(nint runtime, uint handle);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_projected_decals(nint runtime, NativeProjectedDecal* decals, uint count);
 }

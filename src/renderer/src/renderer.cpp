@@ -1026,6 +1026,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                         "BloomInput::targets' extent must equal the HdrColorTarget's extent");
   }
   const bool bloomOn = bloom != nullptr && bloom->strength > 0.0f;
+  const ProjectedDecalsInput* projectedDecals =
+      (params.projectedDecals != nullptr && !params.projectedDecals->batches.empty()) ? params.projectedDecals : nullptr;
   FrameDrawStats drawStats{};
   std::uint32_t instanceCursor = 0;
   std::uint32_t skinCursor = 0;
@@ -1191,6 +1193,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   }
   const std::size_t reflectionResourceBase = bloomResourceBase;
   std::optional<render_graph::ResourceHandle> deferredBlendReflection;
+  std::optional<render_graph::ResourceHandle> forwardPlanarReflection;
   if (planar) {
     const auto reflectionColor = builder.declareResource("planar_reflection_hdr");
     const auto reflectionDepth = builder.declareResource("planar_reflection_depth");
@@ -1203,6 +1206,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       deferredBlendReflection = reflectionColor;
     } else {
       builder.reads(drawPass, reflectionColor, rhi::ResourceState::ShaderRead);
+      forwardPlanarReflection = reflectionColor;
     }
     builder.setExecute(pass, [planar, environmentLighting, &shadowMap, &shadowMapSampler](rhi::CommandList& cmd) {
       for (const auto& item : planar->reflectedItems) {
@@ -1605,7 +1609,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     });
   } else if (diffuseGi) {
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true, true>(cmd); });
-  } else if (opaqueOnly || temporal || depthOfField) {
+  } else if (opaqueOnly || temporal || depthOfField || projectedDecals) {
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true>(cmd); });
   } else {
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<false>(cmd); });
@@ -1698,7 +1702,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.reads(compose, diffuseResponse, rhi::ResourceState::ShaderRead);
     builder.reads(compose, diffuseFallback, rhi::ResourceState::ShaderRead);
     builder.reads(compose, trace, rhi::ResourceState::ShaderRead);
-    const bool blendAfterGi = diffuseGi->blendAfterComposition && !depthOfField;
+    const bool blendAfterGi = diffuseGi->blendAfterComposition && !depthOfField && !projectedDecals;
     if (blendAfterGi) {
       builder.reads(compose, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
       builder.reads(compose, shadowMapResource, rhi::ResourceState::ShaderRead);
@@ -1960,6 +1964,36 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     postColor = &gi.composition;
     bloomResourceBase += gi.previousTrace ? 3 : 2;
   }
+  const auto decalResourceIndex = bloomResourceBase;
+  if (projectedDecals) {
+    ATLANTIS_CHECK_MSG(depthTarget.isSampleable(), "projected_decals requires a sampleable main depthTarget");
+    const auto decalHdr = builder.declareResource("projected_decal_hdr");
+    const auto decalPass = builder.declarePass("projected_decals");
+    builder.reads(decalPass, postResource, rhi::ResourceState::ShaderRead);
+    builder.reads(decalPass, depthResource, rhi::ResourceState::ShaderRead);
+    builder.writes(decalPass, decalHdr, rhi::ResourceState::ColorAttachmentOutput);
+    builder.setExecute(decalPass, [&, projectedDecals, input = postColor](rhi::CommandList& cmd) {
+      {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+        ATL_PROFILE_GPU_SCOPE(cmd, "Projected decals HDR copy");
+#endif
+        cmd.bindPipeline(projectedDecals->copyPipeline);
+        cmd.bindTexture(0, *input, projectedDecals->depthSampler);
+        cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+        cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+        cmd.drawIndexed(3);
+      }
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "Projected ground decals");
+#endif
+      drawStats.mainPassDrawCalls +=
+          recordProjectedDecals(cmd, cameraUniformBuffer, depthTarget, *projectedDecals);
+    });
+    ++bloomResourceBase;
+    postResource = decalHdr;
+    postColor = &projectedDecals->hdrTarget;
+  }
+
   const auto temporalResourceBase = bloomResourceBase;
   if (temporal) {
     const auto next = builder.declareResource("taa_history_next");
@@ -2039,17 +2073,41 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     ++bloomResourceBase;
   }
 
+  const bool hasTransparentDraw =
+      std::ranges::any_of(drawOrder, [&](auto index) { return isBlended(drawItems[index]); });
+  const bool decalBlendContinuation =
+      !opaqueProbe && projectedDecals != nullptr && hasTransparentDraw &&
+      projectedDecals->blendContinuation != nullptr && projectedDecals->blendCopyPipeline != nullptr &&
+      !(temporal && temporal->composition) && !(depthOfField && depthOfField->continuation);
   auto* blendTarget = temporal && temporal->composition ? temporal->composition
-      : depthOfField ? depthOfField->continuation : nullptr;
+      : depthOfField && depthOfField->continuation ? depthOfField->continuation
+      : decalBlendContinuation ? projectedDecals->blendContinuation
+      : nullptr;
   const auto blendResource = bloomResourceBase;
   if (blendTarget) {
-    const auto composite = builder.declarePass(depthOfField ? "dof_blended_composite" : "taa_blended_composite");
-    const auto composed = builder.declareResource(depthOfField ? "dof_composed_hdr" : "taa_composed_hdr");
-    auto* copy = temporal && temporal->composition ? &temporal->composite : depthOfField->copy;
-    auto* point = temporal && temporal->composition ? &temporal->point : &depthOfField->point;
+    const char* passName = depthOfField && depthOfField->continuation ? "dof_blended_composite"
+                         : temporal && temporal->composition        ? "taa_blended_composite"
+                                                                      : "decal_blended_composite";
+    const char* resName = depthOfField && depthOfField->continuation ? "dof_composed_hdr"
+                        : temporal && temporal->composition        ? "taa_composed_hdr"
+                                                                     : "decal_composed_hdr";
+    const auto composite = builder.declarePass(passName);
+    const auto composed = builder.declareResource(resName);
+    auto* copy = temporal && temporal->composition ? &temporal->composite
+               : depthOfField && depthOfField->continuation ? depthOfField->copy
+                                                            : projectedDecals->blendCopyPipeline;
+    auto* point = temporal && temporal->composition ? &temporal->point
+                : depthOfField && depthOfField->continuation ? &depthOfField->point
+                                                             : &projectedDecals->depthSampler;
     builder.reads(composite, postResource, rhi::ResourceState::ShaderRead);
     builder.reads(composite, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
     builder.reads(composite, shadowMapResource, rhi::ResourceState::ShaderRead);
+    if (decalBlendContinuation && opaqueProbeAtlas) {
+      builder.reads(composite, *opaqueProbeAtlas, rhi::ResourceState::ShaderRead);
+    }
+    if (decalBlendContinuation && forwardPlanarReflection) {
+      builder.reads(composite, *forwardPlanarReflection, rhi::ResourceState::ShaderRead);
+    }
     builder.writes(composite, composed, rhi::ResourceState::ColorAttachmentOutput);
     builder.setExecute(composite, [&, copy, point, input = postColor, drawBlends](rhi::CommandList& cmd) {
       cmd.bindPipeline(*copy);
@@ -2375,6 +2433,11 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                           .hdrColorTarget = gi.previousTrace, .incomingState = rhi::ResourceState::ShaderRead,
                           .finalState = std::nullopt});
     }
+  }
+  if (projectedDecals) {
+    bindings.push_back({.resource = compileResult.value().resourceAt(decalResourceIndex),
+                        .hdrColorTarget = &projectedDecals->hdrTarget,
+                        .finalState = std::nullopt});
   }
   if (temporal) {
     bindings.push_back({.resource = compileResult.value().resourceAt(temporalResourceBase),

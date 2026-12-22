@@ -1602,6 +1602,9 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
     case atlantis::rhi::CullMode::Back:
       rasterizationState.cullMode = VK_CULL_MODE_BACK_BIT;
       break;
+    case atlantis::rhi::CullMode::Front:
+      rasterizationState.cullMode = VK_CULL_MODE_FRONT_BIT;
+      break;
   }
   rasterizationState.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
   rasterizationState.lineWidth = 1.0f;
