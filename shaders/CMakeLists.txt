@@ -1415,7 +1415,7 @@ if(WIN32)
     SUBDIR diffuse_gi
     SOURCE "${_diffuse_gi_src}/screen_probe_update.comp.slang"
     DEFINES WORLD_PROBE_SURFACE_CACHE=1
-    COMPUTE_BINDINGS "0:sampler,1:sampler,2:sampler,3:sampler,4:ro_ssbo,5:ro_ssbo,6:ro_ssbo,7:ro_ssbo,8:ro_ssbo,9:ro_ssbo,10:ro_ssbo,11:ro_ssbo,12:ro_ssbo,13:rw_ssbo"
+    COMPUTE_BINDINGS "0:sampler,1:sampler,2:sampler,3:sampler,4:ro_ssbo,5:ro_ssbo,6:ro_ssbo,7:ro_ssbo,8:ro_ssbo,9:ro_ssbo,10:ro_ssbo,11:ro_ssbo,12:ro_ssbo,13:rw_ssbo,14:ro_ssbo"
     SOURCE_DEPENDENCY
       "${_diffuse_gi_src}/roma_common.slang"
       "${_diffuse_gi_src}/roma_trace.slang"

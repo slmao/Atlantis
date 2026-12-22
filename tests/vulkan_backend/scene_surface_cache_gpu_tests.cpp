@@ -1048,6 +1048,64 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
     CHECK(pw.farDirtyAxisMask == 0U);
   }
 
+  // Sub-check M (Spec 0287 / ADR 0324 D1): Near->Far ray continuation in BOTH WorldProbe (0 new bindings) and
+  // ScreenProbe (b14 prevWorldSlots). An open Near white wall under bright blue skyEnvCube leaks blue sky when
+  // Near-only; surrounding it with a closed 12 m Far red emissive enclosure (strictly outside Near 8 m, inside
+  // Far 32 m) suppresses >75% blue sky leak and brings real Far red bounce into Near WorldProbe & ScreenProbe.
+  {
+    const std::array<RoomBox, 2> nearWhiteSlabs{{
+        {.bmin = {-3.1f, -2.15f, -3.1f}, .bmax = {3.1f, -1.95f, 3.1f}, .normal = {0, 1, 0}, .albedo = {0.75f, 0.75f, 0.75f}},
+        {.bmin = {-3.1f, -2.0f, -3.15f}, .bmax = {3.1f, 2.0f, -2.95f}, .normal = {0, 0, 1}, .albedo = {0.75f, 0.75f, 0.75f}},
+    }};
+    std::vector<DrawItem> whiteDraws = {
+        {.mesh = &floorMesh, .material = &whiteMat, .objectToWorld = idMat},
+        {.mesh = &backMesh, .material = &whiteMat, .objectToWorld = idMat},
+    };
+    const std::array<RoomBox, 6> farRedEnclosure{{
+        {.bmin = {-13.5f, -11.0f, 11.5f}, .bmax = {13.5f, 11.0f, 13.5f}, .normal = {0, 0, -1}, .albedo = {0.1f, 0.0f, 0.0f}, .emissive = {12.0f, 0.0f, 0.0f}},
+        {.bmin = {-13.5f, -11.0f, -13.5f}, .bmax = {13.5f, 11.0f, -11.5f}, .normal = {0, 0, 1}, .albedo = {0.1f, 0.0f, 0.0f}, .emissive = {12.0f, 0.0f, 0.0f}},
+        {.bmin = {11.5f, -11.0f, -13.5f}, .bmax = {13.5f, 11.0f, 13.5f}, .normal = {-1, 0, 0}, .albedo = {0.1f, 0.0f, 0.0f}, .emissive = {12.0f, 0.0f, 0.0f}},
+        {.bmin = {-13.5f, -11.0f, -13.5f}, .bmax = {-11.5f, 11.0f, 13.5f}, .normal = {1, 0, 0}, .albedo = {0.1f, 0.0f, 0.0f}, .emissive = {12.0f, 0.0f, 0.0f}},
+        {.bmin = {-13.5f, 9.5f, -13.5f}, .bmax = {13.5f, 11.5f, 13.5f}, .normal = {0, -1, 0}, .albedo = {0.1f, 0.0f, 0.0f}, .emissive = {12.0f, 0.0f, 0.0f}},
+        {.bmin = {-13.5f, -11.5f, -13.5f}, .bmax = {13.5f, -9.5f, 13.5f}, .normal = {0, 1, 0}, .albedo = {0.1f, 0.0f, 0.0f}, .emissive = {12.0f, 0.0f, 0.0f}},
+    }};
+
+    const WorldProbeGridConfig cfgNear = WorldProbeGridConfig::bistroLocal128();
+    const WorldProbeGridConfig cfgFar = WorldProbeGridConfig::bistroFar64();
+
+    // 1) Near-only baseline under bright blue skyEnvCube: escaping Near rays sample blue sky.
+    const auto upNearOpen = buildRoomSurfaceCache(cfgNear, nearWhiteSlabs, 9U, 90U);
+    const auto nearOnlyWorld = whiteCrop(renderFramesWith(upNearOpen, 9U, 4, noLight, true, false, 0.0f, 0U, 1U, 0.0f,
+                                                          WorldProbeDebugMode::GiOnly, false, 0.0f, 16U, &whiteDraws));
+    const auto nearOnlyScreen = whiteCrop(renderFramesWith(upNearOpen, 9U, 4, noLight, true, false, 0.0f, 0U, 1U, 0.0f,
+                                                           WorldProbeDebugMode::ScreenOnlyGi, false, 1.0f, 16U, &whiteDraws));
+    INFO("Sub-check M near-only world(r,b)=(" << nearOnlyWorld.r << "," << nearOnlyWorld.b << ") screen(r,b)=("
+         << nearOnlyScreen.r << "," << nearOnlyScreen.b << ")");
+    CHECK((nearOnlyWorld.nonFinite == 0U && nearOnlyScreen.nonFinite == 0U));
+    CHECK(nearOnlyWorld.b > 0.15);
+    CHECK(nearOnlyWorld.b > nearOnlyWorld.r * 2.0);
+    CHECK(nearOnlyScreen.b > 0.15);
+    CHECK(nearOnlyScreen.b > nearOnlyScreen.r * 2.0);
+
+    // 2) Near+Far with 12 m Far red enclosure under same bright blue skyEnvCube: sky leak crushed, Far red dominates.
+    auto upNearFar = buildRoomSurfaceCache(cfgNear, nearWhiteSlabs, 10U, 100U);
+    upNearFar.farCascade = std::make_shared<SceneSurfaceCacheUpload>(buildRoomSurfaceCache(cfgFar, farRedEnclosure, 10U, 1U));
+    const auto contWorld = whiteCrop(renderFramesWith(upNearFar, 10U, 6, noLight, true, false, 0.0f, 0U, 1U, 0.0f,
+                                                      WorldProbeDebugMode::GiOnly, false, 0.0f, 16U, &whiteDraws));
+    const auto contScreen = whiteCrop(renderFramesWith(upNearFar, 10U, 4, noLight, true, false, 0.0f, 0U, 1U, 0.0f,
+                                                       WorldProbeDebugMode::ScreenOnlyGi, true, 1.0f, 16U, &whiteDraws));
+    INFO("Sub-check M cont world(r,b)=(" << contWorld.r << "," << contWorld.b << ") screen(r,b)=("
+         << contScreen.r << "," << contScreen.b << ")");
+    CHECK((contWorld.nonFinite == 0U && contScreen.nonFinite == 0U));
+    CHECK(view.deferredLive.probeWorld.bytes < 16ULL * 1024ULL * 1024ULL);
+    CHECK(contWorld.b < nearOnlyWorld.b * 0.25);
+    CHECK(contScreen.b < nearOnlyScreen.b * 0.25);
+    CHECK(contWorld.r > 0.15);
+    CHECK(contWorld.r > contWorld.b * 3.0);
+    CHECK(contScreen.r > 0.15);
+    CHECK(contScreen.r > contScreen.b * 3.0);
+  }
+
   pipeline.retireView(view);
   pipeline.shutdown();
   REQUIRE(gpu.waitIdle().isOk());

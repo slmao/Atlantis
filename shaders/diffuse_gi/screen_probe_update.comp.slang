@@ -21,6 +21,7 @@
 [[vk::binding(11, 0)]] StructuredBuffer<uint> surfaceLitRadiance;
 [[vk::binding(12, 0)]] StructuredBuffer<ScreenProbeAnchor> prevAnchors;
 [[vk::binding(13, 0)]] RWStructuredBuffer<ScreenProbeAnchor> currAnchors;
+[[vk::binding(14, 0)]] StructuredBuffer<WorldProbeSlot> prevWorldSlots;
 #else
 [[vk::binding(3, 0)]] StructuredBuffer<WorldProbeParams> worldParamsBuf;
 [[vk::binding(4, 0)]] StructuredBuffer<ScreenProbeParams> screenParamsBuf;
@@ -276,8 +277,12 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                     rad = s.rgb;
                     weight = totalW * saturate(s.a);
                 } else if (hit.status == kTraceEscape) {
-                    rad = (wp.surfaceCacheInfo.y != 0u) ? max(skyEnvCube.SampleLevel(dir, 0.0).rgb, float3(0.0))
-                                                        : float3(0.0);
+                    float3 skyRad = (wp.surfaceCacheInfo.y != 0u) ? max(skyEnvCube.SampleLevel(dir, 0.0).rgb, float3(0.0))
+                                                                  : float3(0.0);
+                    rad = ((wp.surfaceCacheInfo.w & 4u) != 0u)
+                              ? evaluateNearToFarContinuationFast(prevWorldSlots, worldParamsBuf[1], wp.gridDimsAndTotal.w,
+                                                                  rayOrigin, dir, axis.centerAndHalf.xyz, halfExtents, skyRad)
+                              : skyRad;
                     weight = totalW;
                 } else {
                     rad = float3(0.0);
@@ -455,7 +460,12 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             sRad = s.rgb;
             sW = saturate(s.a);
         } else if (hit.status == kTraceEscape) {
-            sRad = (wp.surfaceCacheInfo.y != 0u) ? max(skyEnvCube.SampleLevel(dir, 0.0).rgb, float3(0.0)) : float3(0.0);
+            float3 skyRad = (wp.surfaceCacheInfo.y != 0u) ? max(skyEnvCube.SampleLevel(dir, 0.0).rgb, float3(0.0))
+                                                          : float3(0.0);
+            sRad = ((wp.surfaceCacheInfo.w & 4u) != 0u)
+                       ? evaluateNearToFarContinuationFast(prevWorldSlots, worldParamsBuf[1], wp.gridDimsAndTotal.w,
+                                                           rayOrigin, dir, wp.volumeCenterAndHalf.xyz, halfExtents, skyRad)
+                       : skyRad;
             sW = 1.0;
         } else if (hit.status == kTraceMaxSteps) {
             // Energy-conserving ROMA far-field continuation: no sky leak indoors, no energy drop outdoors.

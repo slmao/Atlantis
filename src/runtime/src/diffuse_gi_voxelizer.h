@@ -63,6 +63,22 @@ struct DynamicVoxelTransformUpdate {
     const std::array<float, 3>& activeCenter, const std::array<float, 3>& activeHalfExtents,
     float moveThreshold = 0.25f);
 
+struct DynamicVoxelSyncResult {
+  std::shared_ptr<StaticVoxelSceneCache> nextCache;
+  bool nearDirty = false;
+  bool farDirty = false;
+};
+
+// Spec 0287 / ADR 0324 D2: single-pass Near+Far dynamic sync covering spawn, despawn/inactive, transform,
+// mesh/material swap, transparent alpha flips (omitted from `liveInputs`), and albedo/emissive/metallic edits.
+// Returns {nullptr, false, false} with zero heap allocations in steady state when `seenScratch` is reused.
+[[nodiscard]] DynamicVoxelSyncResult syncDynamicVoxelScene(
+    const StaticVoxelSceneCache& current, std::span<const StaticVoxelInstance> liveInputs,
+    const std::array<float, 3>& nearCenter, const std::array<float, 3>& nearHalfExtents,
+    const std::array<float, 3>* farCenter = nullptr, const std::array<float, 3>* farHalfExtents = nullptr,
+    const StaticVoxelMeshMap* extraMeshes = nullptr, std::vector<std::uint8_t>* seenScratch = nullptr,
+    float nearMoveThreshold = 0.25f, float farMoveThreshold = 1.0f);
+
 // Collects opaque/mask renderables from a BakedScene and builds an auto-placed local volume surface cache
 // plus an optional scrollable StaticVoxelSceneCache (populated for large scenes only).
 [[nodiscard]] atlantis::renderer::SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(

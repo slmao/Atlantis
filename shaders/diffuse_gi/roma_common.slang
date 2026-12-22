@@ -305,6 +305,131 @@ float4 evaluateWorldProbeIrradiance(StructuredBuffer<WorldProbeSlot> probeSlots,
     return float4(max(sumIrr / sumWeight, float3(0.0)), saturate(sumValidSlotWeight * domainFade));
 }
 
+// Spec 0287 / ADR 0324 D1: Acyclic 1-frame-lagged Near->Far probe continuation at analytical Near AABB exit.
+float3 evaluateNearToFarContinuation(StructuredBuffer<WorldProbeSlot> prevSlots, WorldProbeParams farParams,
+                                     uint farSlotOffset, float3 rayOrigin, float3 dir,
+                                     float3 nearCenter, float3 nearHalfExtents, float3 skyRad) {
+    int3 dims = int3(farParams.gridDimsAndTotal.xyz);
+    if (dims.x <= 1 || dims.y <= 1 || dims.z <= 1) return skyRad;
+
+    float3 safeDir = float3(
+        abs(dir.x) > 1e-6 ? dir.x : (dir.x >= 0.0 ? 1e-6 : -1e-6),
+        abs(dir.y) > 1e-6 ? dir.y : (dir.y >= 0.0 ? 1e-6 : -1e-6),
+        abs(dir.z) > 1e-6 ? dir.z : (dir.z >= 0.0 ? 1e-6 : -1e-6));
+    float3 invDir = 1.0 / safeDir;
+    float3 t0 = (nearCenter - nearHalfExtents - rayOrigin) * invDir;
+    float3 t1 = (nearCenter + nearHalfExtents - rayOrigin) * invDir;
+    float3 tMax3 = max(t0, t1);
+    float tExit = min(tMax3.x, min(tMax3.y, tMax3.z));
+    float3 exitPos = rayOrigin + dir * max(tExit - 0.1, 0.0);
+
+    float spacing = max(farParams.gridOriginAndSpacing.w, 1e-4);
+    float3 gridCoord = (exitPos - farParams.gridOriginAndSpacing.xyz) / spacing;
+    float3 maxGrid = float3(dims - 1);
+    float3 over = max(max(-gridCoord, gridCoord - maxGrid), float3(0.0));
+    float domainFade = saturate(1.0 - max(max(over.x, max(over.y, over.z)) - 0.5, 0.0) / 1.5);
+    if (domainFade <= 0.0) return skyRad;
+
+    float3 clampedCoord = clamp(gridCoord, float3(0.0), maxGrid - 1e-4);
+    int3 baseCell = int3(floor(clampedCoord));
+    float3 alpha = clampedCoord - float3(baseCell);
+
+    float dMax = max(farParams.probeTuning.x, 1e-3);
+    float gamma = max(farParams.probeTuning.z, 0.5);
+    float varianceFloor = max(farParams.probeTuning.w, 1e-5);
+
+    int2 ic = clamp(int2(floor(octEncode(dir) * 6.0)), int2(0), int2(5));
+    uint iIdx = uint(ic.y * 6 + ic.x);
+
+    float3 sumIrr = float3(0.0);
+    float sumWeight = 0.0;
+    float sumValidWeight = 0.0;
+
+    [loop]
+    for (int i = 0; i < 8; ++i) {
+        int3 off = int3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+        float3 trilin3 = lerp(1.0 - alpha, alpha, float3(off));
+        float trilin = trilin3.x * trilin3.y * trilin3.z;
+        if (trilin <= 1e-6) continue;
+
+        int3 cell = clamp(baseCell + off, int3(0), dims - 1);
+        uint slotIdx = farSlotOffset + uint(cell.x + dims.x * (cell.y + dims.y * cell.z));
+        float4 posAndFlags = prevSlots[slotIdx].posAndFlags;
+        if ((asuint(posAndFlags.w) & 3u) != 3u) continue;
+
+        float3 toPoint = exitPos - posAndFlags.xyz;
+        float dist = length(toPoint);
+        float3 probeToPoint = dist > 1e-5 ? (toPoint / dist) : dir;
+        float sideW = 0.5 + 0.5 * saturate(dot(dir, probeToPoint) * 0.5 + 0.5);
+
+        float r = saturate(dist / dMax);
+        float2 mom = sampleProbeMomentsNearest(prevSlots, slotIdx, probeToPoint);
+        float vis = 1.0;
+        if (r > mom.x) {
+            float variance = max(mom.y - mom.x * mom.x, varianceFloor);
+            float diff = r - mom.x;
+            vis = variance / (variance + diff * diff);
+        }
+        float v = saturate(vis);
+        float baseW = trilin * sideW * (v * v);
+        if (baseW <= 1e-3) {
+            sumValidWeight += trilin;
+            continue;
+        }
+
+        float4 irrAndConf = unpackHalf4(prevSlots[slotIdx].irradiance[iIdx]);
+        float w = baseW * saturate(irrAndConf.a);
+        sumIrr += irrAndConf.rgb * w;
+        sumWeight += w;
+        sumValidWeight += trilin * saturate(irrAndConf.a);
+    }
+
+    if (sumWeight <= 1e-6) return skyRad;
+    float3 farRad = max(sumIrr / sumWeight, float3(0.0)) / kRomaPi;
+    return lerp(skyRad, farRad, saturate(sumValidWeight * domainFade));
+}
+
+// Single-tap nearest Far probe continuation for selective cosine BOM-DDA supplement (avoids duplicate 8-tap loop inlining).
+float3 evaluateNearToFarContinuationFast(StructuredBuffer<WorldProbeSlot> prevSlots, WorldProbeParams farParams,
+                                         uint farSlotOffset, float3 rayOrigin, float3 dir,
+                                         float3 nearCenter, float3 nearHalfExtents, float3 skyRad) {
+    int3 dims = int3(farParams.gridDimsAndTotal.xyz);
+    if (dims.x <= 1 || dims.y <= 1 || dims.z <= 1) return skyRad;
+
+    float3 safeDir = float3(
+        abs(dir.x) > 1e-6 ? dir.x : (dir.x >= 0.0 ? 1e-6 : -1e-6),
+        abs(dir.y) > 1e-6 ? dir.y : (dir.y >= 0.0 ? 1e-6 : -1e-6),
+        abs(dir.z) > 1e-6 ? dir.z : (dir.z >= 0.0 ? 1e-6 : -1e-6));
+    float3 invDir = 1.0 / safeDir;
+    float3 tMax3 = max((nearCenter - nearHalfExtents - rayOrigin) * invDir,
+                       (nearCenter + nearHalfExtents - rayOrigin) * invDir);
+    float tExit = min(tMax3.x, min(tMax3.y, tMax3.z));
+    float3 exitPos = rayOrigin + dir * max(tExit - 0.5, 0.0);
+
+    float spacing = max(farParams.gridOriginAndSpacing.w, 1e-4);
+    float3 gridCoord = (exitPos - farParams.gridOriginAndSpacing.xyz) / spacing;
+    float3 maxGrid = float3(dims - 1);
+    float3 over = max(max(-gridCoord, gridCoord - maxGrid), float3(0.0));
+    float domainFade = saturate(1.0 - max(max(over.x, max(over.y, over.z)) - 0.5, 0.0) / 1.5);
+    if (domainFade <= 0.0) return skyRad;
+
+    int3 cell = clamp(int3(round(gridCoord)), int3(0), dims - 1);
+    uint slotIdx = farSlotOffset + uint(cell.x + dims.x * (cell.y + dims.y * cell.z));
+    if ((asuint(prevSlots[slotIdx].posAndFlags.w) & 3u) != 3u) {
+        // Fallback 1 step toward rayOrigin if the boundary Far probe sits inside solid geometry.
+        float3 altCoord = (rayOrigin - farParams.gridOriginAndSpacing.xyz) / spacing;
+        int3 altCell = clamp(int3(round(altCoord)), int3(0), dims - 1);
+        slotIdx = farSlotOffset + uint(altCell.x + dims.x * (altCell.y + dims.y * altCell.z));
+        if ((asuint(prevSlots[slotIdx].posAndFlags.w) & 3u) != 3u) return skyRad;
+    }
+
+    int2 ic = clamp(int2(floor(octEncode(dir) * 6.0)), int2(0), int2(5));
+    float4 irrAndConf = unpackHalf4(prevSlots[slotIdx].irradiance[uint(ic.y * 6 + ic.x)]);
+    float conf = saturate(irrAndConf.a * domainFade);
+    if (conf <= 1e-4) return skyRad;
+    return lerp(skyRad, max(irrAndConf.rgb, float3(0.0)) / kRomaPi, conf);
+}
+
 float4 evaluateScreenProbeIrradiance(StructuredBuffer<ScreenProbeAnchor> screenAnchors, ScreenProbeParams sp,
                                      int2 pixel, float3 worldPos, float3 worldN, float depth) {
     int2 tiles = int2(sp.screenAndTiles.zw);

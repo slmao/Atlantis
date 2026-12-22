@@ -809,6 +809,11 @@ class RuntimeApplication {
   std::array<float, 3> diffuseGiFarRequestedCenter_{0.0f, 0.0f, 0.0f};
   bool hasDiffuseGiFarRequestedCenter_ = false;
   std::uint64_t diffuseGiFarUploadRevision_ = 1;
+  // Spec 0287 / ADR 0324 D2: dynamic GI mesh cache (isolated from pickGeometry_), texture albedo cache, and 0-alloc scratch.
+  StaticVoxelMeshMap diffuseGiExtraMeshes_;
+  std::unordered_map<asset_system::AssetId, std::array<float, 3>> diffuseGiTexColorCache_;
+  std::vector<StaticVoxelInstance> diffuseGiSyncScratch_;
+  std::vector<std::uint8_t> diffuseGiSeenScratch_;
   void pollCompletedDiffuseGiUpload();
   void syncDynamicDiffuseGi(std::span<const RenderableExtractionInput> renderables, bool waitForCompletion = false);
   void maybeScrollDiffuseGiVolume(const std::array<float, 16>& cameraWorldMatrix, bool waitForCompletion = false);
