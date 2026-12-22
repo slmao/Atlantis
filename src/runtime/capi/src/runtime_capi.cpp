@@ -307,6 +307,7 @@ struct AtlantisRuntime {
   mutable std::vector<atlantis::world::access::BulkTransformValue> transformScratch;
   std::vector<atlantis::runtime::LifecycleBatchOp> lifecycleScratch;
   std::vector<atlantis::runtime::PlayAnimationBatchItem> animPlayBatchScratch;
+  std::vector<atlantis::runtime::AnimationPoseCommand> animPoseBatchScratch;
 
   [[nodiscard]] bool onOwnerThread() const noexcept { return std::this_thread::get_id() == ownerThread; }
 };
@@ -2123,6 +2124,56 @@ int32_t atlantis_rt_set_projected_decals(AtlantisRuntime* rt, const AtlantisProj
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
   } catch (...) {
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_projected_decals");
+  }
+}
+
+int32_t atlantis_rt_submit_animation_poses(AtlantisRuntime* rt, const AtlantisAnimationPoseCommand* commands,
+                                           uint32_t count) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (count == 0u) return ATLANTIS_RESULT_OK;
+    if (commands == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "commands is null with non-zero count");
+    }
+    rt->animPoseBatchScratch.resize(count);
+    for (uint32_t i = 0; i < count; ++i) {
+      const AtlantisAnimationPoseCommand& src = commands[i];
+      if (src.struct_size != sizeof(AtlantisAnimationPoseCommand)) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisAnimationPoseCommand struct_size mismatch");
+      }
+      if (src.sample_count > ATLANTIS_ANIM_POSE_MAX_SAMPLES) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "sample_count exceeds ATLANTIS_ANIM_POSE_MAX_SAMPLES (4)");
+      }
+      auto entity = parseGuidArg(&src.entity);
+      if (entity.isErr()) return entity.error();
+      atlantis::runtime::AnimationPoseCommand dst{};
+      dst.entity = entity.value();
+      dst.sampleCount = src.sample_count;
+      dst.forceDynamicPath = (src.flags & ATLANTIS_ANIM_POSE_CMD_FORCE_DYNAMIC) != 0u;
+      for (uint32_t s = 0; s < src.sample_count; ++s) {
+        const AtlantisAnimationPoseSample& smp = src.samples[s];
+        if (!std::isfinite(smp.time_seconds) || smp.time_seconds < 0.0f ||
+            !std::isfinite(smp.weight) || smp.weight < 0.0f) {
+          return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "pose sample has invalid time_seconds or weight");
+        }
+        dst.samples[s] = atlantis::runtime::AnimationPoseSample{
+            .clipIndex = smp.clip_index,
+            .timeSeconds = smp.time_seconds,
+            .weight = smp.weight,
+            .looping = (smp.flags & ATLANTIS_ANIM_POSE_SAMPLE_LOOP) != 0u,
+        };
+      }
+      rt->animPoseBatchScratch[i] = dst;
+    }
+    if (!rt->app->submitAnimationPoses(rt->animPoseBatchScratch)) {
+      return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity or animation clip invalid in pose batch");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_submit_animation_poses");
   }
 }
 

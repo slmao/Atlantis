@@ -29,6 +29,7 @@ internal static class Program
                 "compile" => RunCompile(args),
                 "package" => RunPackage(args),
                 "simulate" => RunSimulate(args),
+                "compare" => RunCompare(args),
                 "commit" => RunCommit(args),
                 _ => UsageError($"Unknown command '{args[0]}'."),
             };
@@ -223,6 +224,37 @@ internal static class Program
         return res.Ok ? 0 : 2;
     }
 
+    private static int RunCompare(string[] args)
+    {
+        string? docAPath = GetPositional(args, 1) ?? GetOpt(args, "--a");
+        string? docBPath = GetPositional(args, 2) ?? GetOpt(args, "--b");
+        string? scriptPath = GetOpt(args, "--script");
+        if (string.IsNullOrWhiteSpace(docAPath) || string.IsNullOrWhiteSpace(docBPath) || string.IsNullOrWhiteSpace(scriptPath))
+            return UsageError("compare requires <docA.json> <docB.json> --script <input_script.json>.");
+
+        AnimationControllerDocument docA = AnimationControllerDocument.Deserialize(File.ReadAllText(docAPath, Encoding.UTF8));
+        AnimationControllerDocument docB = AnimationControllerDocument.Deserialize(File.ReadAllText(docBPath, Encoding.UTF8));
+        AnimationInputScript script = AnimationInputScript.Deserialize(File.ReadAllText(scriptPath, Encoding.UTF8));
+        var libs = LoadLibraries(GetAllOpts(args, "--library"));
+        AnimSimCompareReport cmp = AnimationControllerSimulator.Compare(docA, docB, script, null, libs.Count > 0 ? libs : null);
+
+        WriteJson(w =>
+        {
+            w.WriteStartObject();
+            w.WriteBoolean("ok", cmp.Ok);
+            w.WriteNumber("totalTicks", cmp.TotalTicks);
+            w.WriteNumber("differingStateTicks", cmp.DifferingStateTicks);
+            w.WriteNumber("maxWeightDelta", cmp.MaxWeightDelta);
+            w.WriteNumber("maxPhaseDelta", cmp.MaxPhaseDelta);
+            w.WriteNumber("tickDiffCount", cmp.TickDiffs.Count);
+            w.WriteNumber("duplicateEventTicksA", cmp.DuplicateEventTicksA.Count);
+            w.WriteNumber("duplicateEventTicksB", cmp.DuplicateEventTicksB.Count);
+            WriteDiagArray(w, "diagnostics", cmp.Diagnostics);
+            w.WriteEndObject();
+        });
+        return cmp.Ok ? 0 : 2;
+    }
+
     private static int RunCommit(string[] args)
     {
         string? sessionPath = GetOpt(args, "--session");
@@ -367,5 +399,5 @@ internal static class Program
     }
 
     private static void PrintUsage() => Console.WriteLine(
-        "Usage: Atlantis.Animation.Cli <describe|validate|compile|package|simulate|commit> [options]");
+        "Usage: Atlantis.Animation.Cli <describe|validate|compile|package|simulate|compare|commit> [options]");
 }

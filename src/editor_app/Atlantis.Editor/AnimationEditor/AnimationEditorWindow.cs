@@ -56,6 +56,7 @@ public sealed class AnimationEditorWindow : Window
     private readonly StackPanel _orderedEdgesPanel = new() { Spacing = 4 };
     private readonly StackPanel _ctrlDiagPanel = new() { Spacing = 4 };
     private readonly TextBlock _simReadoutText = new() { FontFamily = UiEditorTheme.MonoFont, FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+    private float _blendPreviewParam = 3.0f;
 
     private bool _syncingUi;
     private Point _dragStartPointer;
@@ -312,6 +313,17 @@ public sealed class AnimationEditorWindow : Window
                 new AnimationLibraryClipDoc { ClipId = "clip_walk", Name = "Walk", DurationSeconds = 0.8f, SkeletonSignature = "humanoid_v1" },
                 new AnimationLibraryClipDoc { ClipId = "clip_run", Name = "Run", DurationSeconds = 0.5f, SkeletonSignature = "humanoid_v1" });
         };
+        var moveTemplateBtn = new Button { Content = "New Move (1D Blend)", Height = 24, HorizontalAlignment = HorizontalAlignment.Stretch };
+        moveTemplateBtn.Click += (_, _) =>
+        {
+            _ctrl.GenerateContinuousLocomotionTemplate(
+                "locomotion_1d_ctrl",
+                "humanoid_v1",
+                new AnimationLibraryClipDoc { ClipId = "clip_idle", Name = "Idle", DurationSeconds = 1.0f, SkeletonSignature = "humanoid_v1" },
+                new AnimationLibraryClipDoc { ClipId = "clip_walk", Name = "Walk", DurationSeconds = 0.8f, SkeletonSignature = "humanoid_v1" },
+                new AnimationLibraryClipDoc { ClipId = "clip_run", Name = "Run", DurationSeconds = 0.5f, SkeletonSignature = "humanoid_v1" });
+        };
+        var templateButtons = new StackPanel { Spacing = 4, Children = { templateBtn, moveTemplateBtn } };
 
         var leftPane = new Border
         {
@@ -321,7 +333,7 @@ public sealed class AnimationEditorWindow : Window
                 RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto,*"),
                 Children =
                 {
-                    PlaceRow(templateBtn, 0),
+                    PlaceRow(templateButtons, 0),
                     PlaceRow(new TextBlock { Text = "Live Parameters (Sim)", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 4) }, 1),
                     PlaceRow(new ScrollViewer { Content = _paramsPanel }, 2),
                     PlaceRow(new TextBlock { Text = "Library Clips (+ State)", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 4) }, 3),
@@ -605,6 +617,33 @@ public sealed class AnimationEditorWindow : Window
             var lockBtn = new Button { Content = locked ? "Unlock State" : "Lock State (Human)", Height = 22, FontSize = 10.5 };
             lockBtn.Click += (_, _) => _ctrl.SetLock(new AnimLockEntry { TargetKind = AnimLockTargetKind.State, TargetId = st.Id, Owner = "Human", Reason = "Protected in Editor" }, unlock: locked);
             _orderedEdgesPanel.Children.Add(lockBtn);
+
+            if (st.MotionKind == AnimMotionKind.Blend1D && _ctrl.PreviewBlend1DAtValue(st.Id, _blendPreviewParam, _ctrl.ActiveSimNormalizedTime) is { } preview)
+            {
+                _orderedEdgesPanel.Children.Add(new TextBlock
+                {
+                    Text = string.Create(CultureInfo.InvariantCulture, $"1D Axis Preview ({_blendPreviewParam:0.##} m/s | EffDur {preview.EffectiveDurationSeconds:0.##}s)"),
+                    FontWeight = FontWeight.SemiBold, FontSize = 11, Margin = new Thickness(0, 6, 0, 2),
+                });
+                var axisSlider = new Slider { Minimum = 0.0, Maximum = 6.0, Value = _blendPreviewParam };
+                axisSlider.PropertyChanged += (_, e) =>
+                {
+                    if (!_syncingUi && e.Property == RangeBase.ValueProperty)
+                    {
+                        _blendPreviewParam = (float)axisSlider.Value;
+                        RefreshView();
+                    }
+                };
+                _orderedEdgesPanel.Children.Add(axisSlider);
+                foreach (AnimSimBlendWeight cw in preview.Children)
+                {
+                    _orderedEdgesPanel.Children.Add(new TextBlock
+                    {
+                        Text = string.Create(CultureInfo.InvariantCulture, $"  {cw.ClipName} @ {cw.Threshold:0.##} -> w={cw.Weight:0.##} (t={cw.SampleTimeSeconds:0.##}s)"),
+                        FontFamily = UiEditorTheme.MonoFont, FontSize = 10.5,
+                    });
+                }
+            }
 
             foreach (var (t, defIdx, isAny) in _ctrl.GetOrderedTransitions(st.Id))
             {

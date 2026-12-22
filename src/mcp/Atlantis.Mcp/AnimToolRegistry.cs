@@ -112,6 +112,9 @@ internal sealed class AnimToolRegistry
         ("anim.simulate", "anim.simulate",
             "Run deterministic fixed-step state-machine simulation with an input script or inline parameter sequence.",
             """{"type":"object","properties":{"document":{"type":"string"},"script":{"type":"object"},"scriptJson":{"type":"string"},"fixedDeltaSeconds":{"type":"number"},"tickCount":{"type":"integer"},"initialFloats":{"type":"object"},"initialInts":{"type":"object"},"initialBools":{"type":"object"},"events":{"type":"array"},"clipDurations":{"type":"object"}},"required":["document"],"additionalProperties":false}"""),
+        ("anim.compare", "anim.compare",
+            "Run deterministic A/B comparison of current document against candidate operations/JSON over the same speed curve, reporting per-tick weight, phase, and duplicate-event diffs.",
+            """{"type":"object","properties":{"document":{"type":"string"},"candidateDocument":{"type":"string"},"candidateJson":{"type":"string"},"operations":{"type":"array"},"script":{"type":"object"},"scriptJson":{"type":"string"},"fixedDeltaSeconds":{"type":"number"},"tickCount":{"type":"integer"},"initialFloats":{"type":"object"},"initialInts":{"type":"object"},"initialBools":{"type":"object"},"events":{"type":"array"},"clipDurations":{"type":"object"}},"required":["document"],"additionalProperties":false}"""),
         ("anim.inspect", "anim.inspect",
             "Inspect a state or transition, including exact runtime transition evaluation order and lock flags.",
             """{"type":"object","properties":{"document":{"type":"string"},"stateId":{"type":"string"},"transitionId":{"type":"string"}},"required":["document"],"additionalProperties":false}"""),
@@ -201,7 +204,7 @@ internal sealed class AnimToolRegistry
         using (var w = new Utf8JsonWriter(ms))
         {
             w.WriteStartObject();
-            bool forceAiActor = toolName is "anim.commit" or "anim.undo" or "anim.redo" or "anim.save" or "anim.preview_diff";
+            bool forceAiActor = toolName is "anim.commit" or "anim.undo" or "anim.redo" or "anim.save" or "anim.preview_diff" or "anim.compare";
             if (arguments is not null)
             {
                 foreach (var kv in arguments)

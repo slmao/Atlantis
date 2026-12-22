@@ -205,6 +205,73 @@ void blendSkinPoses(std::span<const JointPoseTrs> fromPose, std::span<const Join
   }
 }
 
+void blendSkinPosesMulti(std::span<const std::span<const JointPoseTrs>> poses, std::span<const float> weights,
+                         std::vector<JointPoseTrs>& outPose) {
+  const std::size_t count = std::min(poses.size(), weights.size());
+  if (count == 0) {
+    outPose.clear();
+    return;
+  }
+
+  std::size_t activeIndices[8]{};
+  float activeWeights[8]{};
+  std::size_t activeCount = 0;
+  float weightSum = 0.0f;
+  std::size_t jointCount = 0;
+  for (std::size_t i = 0; i < count && activeCount < 8; ++i) {
+    const float w = weights[i];
+    if (!std::isfinite(w) || w <= 0.0f || poses[i].empty()) continue;
+    jointCount = (activeCount == 0) ? poses[i].size() : std::min(jointCount, poses[i].size());
+    activeIndices[activeCount] = i;
+    activeWeights[activeCount] = w;
+    weightSum += w;
+    ++activeCount;
+  }
+  if (activeCount == 0 || jointCount == 0 || weightSum <= 1e-8f) {
+    outPose.clear();
+    return;
+  }
+  if (activeCount == 1) {
+    const auto src = poses[activeIndices[0]];
+    outPose.assign(src.begin(), src.begin() + static_cast<std::ptrdiff_t>(jointCount));
+    return;
+  }
+  if (activeCount == 2) {
+    const float alpha = activeWeights[1] / weightSum;
+    blendSkinPoses(poses[activeIndices[0]].first(jointCount), poses[activeIndices[1]].first(jointCount), alpha, outPose);
+    return;
+  }
+
+  const float invSum = 1.0f / weightSum;
+  outPose.resize(jointCount);
+  for (std::size_t j = 0; j < jointCount; ++j) {
+    float tx = 0.0f, ty = 0.0f, tz = 0.0f;
+    float sx = 0.0f, sy = 0.0f, sz = 0.0f;
+    float qx = 0.0f, qy = 0.0f, qz = 0.0f, qw = 0.0f;
+    const auto& refQ = poses[activeIndices[0]][j].rotation;
+    for (std::size_t a = 0; a < activeCount; ++a) {
+      const float wn = activeWeights[a] * invSum;
+      const JointPoseTrs& jp = poses[activeIndices[a]][j];
+      tx += jp.translation[0] * wn;
+      ty += jp.translation[1] * wn;
+      tz += jp.translation[2] * wn;
+      sx += jp.scale[0] * wn;
+      sy += jp.scale[1] * wn;
+      sz += jp.scale[2] * wn;
+      const float dot = refQ[0] * jp.rotation[0] + refQ[1] * jp.rotation[1] +
+                        refQ[2] * jp.rotation[2] + refQ[3] * jp.rotation[3];
+      const float sign = (dot < 0.0f) ? -wn : wn;
+      qx += jp.rotation[0] * sign;
+      qy += jp.rotation[1] * sign;
+      qz += jp.rotation[2] * sign;
+      qw += jp.rotation[3] * sign;
+    }
+    outPose[j].translation = {tx, ty, tz};
+    outPose[j].scale = {sx, sy, sz};
+    outPose[j].rotation = normalizeQuat({qx, qy, qz, qw});
+  }
+}
+
 void computeSkinMatrices(const SkinAssetData& skin, std::span<const JointPoseTrs> localPose,
                          std::vector<std::array<float, 16>>& scratchGlobals,
                          std::vector<std::array<float, 16>>& outSkinMatrices) {

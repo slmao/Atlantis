@@ -36,6 +36,34 @@ public enum AnimLockTargetKind
     EventTrack = 2,
 }
 
+public enum AnimMotionKind
+{
+    SingleClip = 0,
+    Blend1D = 1,
+}
+
+public enum AnimEventSourceMode
+{
+    SharedPhaseTrack = 0,
+    DominantChildOnly = 1,
+}
+
+public sealed class AnimBlend1DChildDoc
+{
+    public string Id { get; set; } = string.Empty;
+    public string ClipId { get; set; } = string.Empty;
+    public string ClipRef { get; set; } = string.Empty;
+    public float Threshold { get; set; }
+    public float TimeScale { get; set; } = 1.0f;
+    public float PhaseOffset { get; set; }
+
+    public AnimBlend1DChildDoc Clone() => new()
+    {
+        Id = Id, ClipId = ClipId, ClipRef = ClipRef,
+        Threshold = Threshold, TimeScale = TimeScale, PhaseOffset = PhaseOffset,
+    };
+}
+
 public sealed class AnimParameterDoc
 {
     public string Id { get; set; } = string.Empty;
@@ -75,11 +103,19 @@ public sealed class AnimStateDoc
     public string ClipId { get; set; } = string.Empty;
     public bool Loop { get; set; } = true;
     public float Speed { get; set; } = 1.0f;
+    public AnimMotionKind MotionKind { get; set; } = AnimMotionKind.SingleClip;
+    public string BlendParameterId { get; set; } = string.Empty;
+    public bool SyncNormalizedPhase { get; set; } = true;
+    public AnimEventSourceMode EventSourceMode { get; set; } = AnimEventSourceMode.SharedPhaseTrack;
+    public List<AnimBlend1DChildDoc> BlendChildren { get; set; } = new();
     public List<AnimStateEventDoc> Events { get; set; } = new();
 
     public AnimStateDoc Clone() => new()
     {
         Id = Id, Name = Name, ClipRef = ClipRef, ClipId = ClipId, Loop = Loop, Speed = Speed,
+        MotionKind = MotionKind, BlendParameterId = BlendParameterId,
+        SyncNormalizedPhase = SyncNormalizedPhase, EventSourceMode = EventSourceMode,
+        BlendChildren = BlendChildren.Select(static c => c.Clone()).ToList(),
         Events = Events.Select(static e => e.Clone()).ToList(),
     };
 }
@@ -245,8 +281,45 @@ public sealed class AnimationControllerDocument
                 diags.Add(new AnimDiagnostic(AnimErrorCode.DuplicateId, s.Id, "id", Message: $"Invalid or duplicate state id '{s.Id}'."));
             if (string.IsNullOrWhiteSpace(s.Name) || !stateNames.Add(s.Name))
                 diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, s.Id, "name", Message: $"Invalid or duplicate state name '{s.Name}'."));
-            if (string.IsNullOrWhiteSpace(s.ClipRef) && string.IsNullOrWhiteSpace(s.ClipId))
+            if (s.MotionKind == AnimMotionKind.Blend1D)
+            {
+                if (string.IsNullOrWhiteSpace(s.BlendParameterId) || !paramById.TryGetValue(s.BlendParameterId, out AnimParameterDoc? bp) || bp.Kind != AnimParamKind.Float)
+                    diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, s.Id, "blendParameterId", Expected: "existing Float parameter id", Actual: s.BlendParameterId, Suggestion: "Bind a Float parameter (e.g., Speed) to the Blend1D state.", Message: $"Blend1D state '{s.Name}' requires a Float blendParameterId."));
+                if (s.BlendChildren is null || s.BlendChildren.Count < 2)
+                {
+                    diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, s.Id, "blendChildren", Expected: ">= 2 children", Actual: (s.BlendChildren?.Count ?? 0).ToString(), Suggestion: "Add at least 2 clips (e.g., Walk and Run) with distinct thresholds.", Message: $"Blend1D state '{s.Name}' requires at least 2 children."));
+                }
+                else
+                {
+                    var childIds = new HashSet<string>(StringComparer.Ordinal);
+                    var thresholds = new List<float>(s.BlendChildren.Count);
+                    foreach (AnimBlend1DChildDoc ch in s.BlendChildren)
+                    {
+                        if (string.IsNullOrWhiteSpace(ch.Id) || !childIds.Add(ch.Id))
+                            diags.Add(new AnimDiagnostic(AnimErrorCode.DuplicateId, ch.Id, "id", Message: $"Invalid or duplicate blend child id '{ch.Id}' in state '{s.Id}'."));
+                        if (string.IsNullOrWhiteSpace(ch.ClipRef) && string.IsNullOrWhiteSpace(ch.ClipId))
+                            diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, ch.Id, "clipRef", Suggestion: "Assign a clipId or clipRef to this blend child.", Message: $"Blend1D child '{ch.Id}' is missing clipId/clipRef."));
+                        if (!float.IsFinite(ch.Threshold))
+                            diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, ch.Id, "threshold", Expected: "finite float", Actual: ch.Threshold.ToString(), Message: $"Blend1D child '{ch.Id}' threshold must be finite."));
+                        else
+                            thresholds.Add(ch.Threshold);
+                        if (!float.IsFinite(ch.TimeScale) || ch.TimeScale <= 0.0f)
+                            diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, ch.Id, "timeScale", Expected: "> 0", Actual: ch.TimeScale.ToString(), Message: $"Blend1D child '{ch.Id}' timeScale must be > 0."));
+                        if (!float.IsFinite(ch.PhaseOffset))
+                            diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, ch.Id, "phaseOffset", Expected: "finite float", Actual: ch.PhaseOffset.ToString(), Message: $"Blend1D child '{ch.Id}' phaseOffset must be finite."));
+                    }
+                    thresholds.Sort();
+                    for (int k = 1; k < thresholds.Count; ++k)
+                    {
+                        if (MathF.Abs(thresholds[k] - thresholds[k - 1]) <= 1e-6f)
+                            diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, s.Id, "blendChildren.threshold", Actual: thresholds[k].ToString(), Suggestion: "Ensure every Blend1D child has a distinct threshold.", Message: $"Duplicate Blend1D threshold {thresholds[k]} in state '{s.Name}'."));
+                    }
+                }
+            }
+            else if (string.IsNullOrWhiteSpace(s.ClipRef) && string.IsNullOrWhiteSpace(s.ClipId))
+            {
                 diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, s.Id, "clipRef", Suggestion: "Assign a valid clipId or clipRef.", Message: $"State '{s.Id}' is missing clipId/clipRef."));
+            }
             if (!float.IsFinite(s.Speed) || s.Speed < 0.0f)
                 diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, s.Id, "speed", Expected: ">= 0", Actual: s.Speed.ToString(), Message: $"State '{s.Id}' has invalid speed."));
 

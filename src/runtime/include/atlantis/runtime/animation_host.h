@@ -73,6 +73,23 @@ struct PlayAnimationBatchItem {
   bool restartIfSameClip = false;
 };
 
+// Spec 0279 A4 R1 / ADR 0316: batched multi-clip absolute-time pose submission (C ABI v1.14).
+inline constexpr std::uint32_t kMaxAnimationPoseSamples = 4U;
+
+struct AnimationPoseSample {
+  std::uint32_t clipIndex = 0;
+  float timeSeconds = 0.0f;
+  float weight = 0.0f;
+  bool looping = true;
+};
+
+struct AnimationPoseCommand {
+  atlantis::asset_system::EntityGuid entity{};
+  std::uint32_t sampleCount = 0;  // 0 releases pose-driven mode; 1..4 blends absolute-time clips.
+  bool forceDynamicPath = false;
+  std::array<AnimationPoseSample, kMaxAnimationPoseSamples> samples{};
+};
+
 struct SceneRigCandidate {
   atlantis::asset_system::EntityGuid rootGuid{};
   std::vector<atlantis::asset_system::EntityGuid> partGuids;
@@ -163,6 +180,17 @@ class AnimationHost {
       atlantis::world::BakedScene& scene, atlantis::rhi::Device& device,
       std::span<const PlayAnimationBatchItem> items,
       std::span<const std::optional<atlantis::world::ecs::EntityId>> resolvedEntities = {});
+
+  // Spec 0279 A4 R1 / ADR 0316: applies C#-clocked absolute-time multi-clip pose commands atomically.
+  [[nodiscard]] bool submitAnimationPoses(
+      atlantis::world::BakedScene& scene, atlantis::rhi::Device& device,
+      std::span<const AnimationPoseCommand> commands,
+      std::span<const std::optional<atlantis::world::ecs::EntityId>> resolvedEntities = {});
+
+  [[nodiscard]] bool isPoseDriven(atlantis::world::ecs::EntityId entity) const noexcept {
+    const auto it = animators_.find(entity);
+    return it != animators_.end() && it->second.poseDriven;
+  }
 
   [[nodiscard]] bool stopAnimation(const atlantis::world::BakedScene& scene,
                                    const atlantis::asset_system::EntityGuid& entityGuid,
@@ -297,6 +325,11 @@ class AnimationHost {
     atlantis::asset_system::NodePoseSample frozenFromNode{};
     float blendElapsed = 0.0f;
     float blendDuration = 0.0f;
+    // Spec 0279 A4 R1: C#-clocked multi-clip pose submission (skipped by native stepAnimations).
+    bool poseDriven = false;
+    bool forceDynamicPath = false;
+    std::uint32_t poseSampleCount = 0;
+    std::array<AnimationPoseSample, kMaxAnimationPoseSamples> poseSamples{};
   };
 
   [[nodiscard]] MeshAnimationResource* mutableResourceForEntity(
@@ -374,6 +407,7 @@ class AnimationHost {
   std::vector<atlantis::asset_system::JointPoseTrs> scratchPose_;
   std::vector<atlantis::asset_system::JointPoseTrs> scratchPrevPose_;
   std::vector<atlantis::asset_system::JointPoseTrs> scratchBlendedPose_;
+  std::array<std::vector<atlantis::asset_system::JointPoseTrs>, kMaxAnimationPoseSamples> scratchMultiPoses_;
   std::vector<std::array<float, 16>> scratchGlobals_;
   std::vector<std::array<float, 16>> scratchSkinMatrices_;
   std::vector<atlantis::asset_system::NodePoseSample> scratchNodeSamples_;

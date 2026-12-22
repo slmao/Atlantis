@@ -25,14 +25,19 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     private NativeUiBatchCommand[] _uiBatchScratch = Array.Empty<NativeUiBatchCommand>();
     private NativeHudCommand[] _hudScratch = Array.Empty<NativeHudCommand>();
     private NativeAnimationPlayBatchItem[] _animPlayBatchScratch = Array.Empty<NativeAnimationPlayBatchItem>();
+    private NativeAnimationPoseCommand[] _animPoseBatchScratch = Array.Empty<NativeAnimationPoseCommand>();
+    private readonly uint _abiMinor;
     private long _boundaryTicks;
     private long _boundaryCrossings;
 
     private NativeRuntimeBridge(nint handle)
     {
         _handle = handle;
+        NativeMethods.atlantis_rt_abi_version(out _, out _abiMinor, out _);
         lock (s_activeHandleLock) s_activeHandle = handle;
     }
+
+    internal bool SupportsAnimationPoseSubmission => _abiMinor >= 14u;
 
     internal static nint ActiveHandle
     {
@@ -367,6 +372,53 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         if (rc != (int)NativeResult.Ok)
             throw new InvalidOperationException($"PlayAnimationBatch(count={commands.Length}) failed ({(NativeResult)rc}): {LastError()}");
     }
+
+    internal void SubmitAnimationPoses(ReadOnlySpan<AnimationPoseCommand> commands)
+    {
+        if (commands.IsEmpty) return;
+        if (!SupportsAnimationPoseSubmission)
+            throw new NotSupportedException($"Native runtime C ABI 1.{_abiMinor} does not support batched animation pose submission (requires >= 1.14).");
+
+        if (_animPoseBatchScratch.Length < commands.Length)
+            _animPoseBatchScratch = new NativeAnimationPoseCommand[commands.Length];
+
+        uint structSize = (uint)sizeof(NativeAnimationPoseCommand);
+        for (int i = 0; i < commands.Length; ++i)
+        {
+            ref readonly AnimationPoseCommand cmd = ref commands[i];
+            _animPoseBatchScratch[i] = new NativeAnimationPoseCommand
+            {
+                StructSize = structSize,
+                Entity = NativeGuid.FromEntity(cmd.Entity),
+                SampleCount = (uint)cmd.SampleCount,
+                Flags = cmd.ForceDynamicPath ? 1u : 0u,
+                S0 = PackSample(cmd.Sample0),
+                S1 = PackSample(cmd.Sample1),
+                S2 = PackSample(cmd.Sample2),
+                S3 = PackSample(cmd.Sample3),
+                Reserved = 0u,
+            };
+        }
+
+        int rc;
+        fixed (NativeAnimationPoseCommand* ptr = _animPoseBatchScratch)
+        {
+            long t0 = Stopwatch.GetTimestamp();
+            rc = NativeMethods.atlantis_rt_submit_animation_poses(_handle, ptr, (uint)commands.Length);
+            _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+            _boundaryCrossings++;
+        }
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SubmitAnimationPoses(count={commands.Length}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    private static NativeAnimationPoseSample PackSample(AnimationPoseSample s) => new()
+    {
+        ClipIndex = s.ClipIndex,
+        TimeSeconds = s.TimeSeconds,
+        Weight = s.Weight,
+        Flags = s.Loop ? 1u : 0u,
+    };
 
     internal void StopAnimation(EntityGuid entity)
     {

@@ -3790,6 +3790,21 @@ bool RuntimeApplication::playAnimationBatch(std::span<const PlayAnimationBatchIt
   return animationHost_.playAnimationBatch(*scene_, *device_, items, playAnimationBatchResolvedScratch_);
 }
 
+bool RuntimeApplication::submitAnimationPoses(std::span<const AnimationPoseCommand> commands) {
+  if (!scene_ || !device_) return false;
+  if (commands.empty()) return true;
+  playAnimationBatchResolvedScratch_.clear();
+  playAnimationBatchResolvedScratch_.reserve(commands.size());
+  for (const AnimationPoseCommand& cmd : commands) {
+    if (const auto it = entityLifecycle_.find(cmd.entity); it != entityLifecycle_.end()) {
+      playAnimationBatchResolvedScratch_.push_back(it->second.entityId);
+    } else {
+      playAnimationBatchResolvedScratch_.push_back(std::nullopt);
+    }
+  }
+  return animationHost_.submitAnimationPoses(*scene_, *device_, commands, playAnimationBatchResolvedScratch_);
+}
+
 bool RuntimeApplication::stopAnimation(const atlantis::asset_system::EntityGuid& entityGuid) noexcept {
   if (!scene_) return false;
   std::optional<world::ecs::EntityId> resolved;

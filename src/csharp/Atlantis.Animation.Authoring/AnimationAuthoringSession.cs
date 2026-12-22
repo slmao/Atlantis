@@ -829,6 +829,50 @@ public sealed class AnimationAuthoringSession
                 o.InverseOps.Add(AnimOperation.SetNodeLayout(op.TargetId, oldX, oldY));
                 return true;
             }
+            case AnimOperationKind.AddBlendChild:
+            {
+                if (op.BlendChild is null || string.IsNullOrWhiteSpace(op.BlendChild.Id))
+                    return Fail(o, AnimErrorCode.ValidationFailed, op.TargetId, "blendChild", "Blend child definition is required.");
+                if (!CheckScope(scope, "state", op.ParentId, "blendChildren", o)) return false;
+                if (!CheckLock(doc, actor, AnimLockTargetKind.State, op.ParentId, null, o)) return false;
+                AnimStateDoc? s = doc.States.Find(x => string.Equals(x.Id, op.ParentId, StringComparison.Ordinal));
+                if (s is null) return Fail(o, AnimErrorCode.ObjectNotFound, op.ParentId, "state", $"State '{op.ParentId}' not found.");
+                if (s.BlendChildren.Any(c => string.Equals(c.Id, op.BlendChild.Id, StringComparison.Ordinal)))
+                    return Fail(o, AnimErrorCode.DuplicateId, op.BlendChild.Id, "id", $"Blend child '{op.BlendChild.Id}' already exists.");
+                s.BlendChildren.Add(op.BlendChild.Clone());
+                o.ReferencedIds.Add(op.ParentId);
+                o.Diffs.Add(new AnimDiffEntry(op.BlendChild.Id, "blendChild", "add", null, FormatFloat(op.BlendChild.Threshold)));
+                o.TouchedPaths.Add(new AnimTargetPath(op.BlendChild.Id, "blendChild", "add"));
+                o.CreatedIds.Add(op.BlendChild.Id);
+                o.InverseOps.Add(AnimOperation.RemoveBlendChild(op.ParentId, op.BlendChild.Id));
+                return true;
+            }
+            case AnimOperationKind.RemoveBlendChild:
+            {
+                if (!CheckScope(scope, "state", op.ParentId, "blendChildren", o)) return false;
+                if (!CheckLock(doc, actor, AnimLockTargetKind.State, op.ParentId, null, o)) return false;
+                AnimStateDoc? s = doc.States.Find(x => string.Equals(x.Id, op.ParentId, StringComparison.Ordinal));
+                if (s is null) return Fail(o, AnimErrorCode.ObjectNotFound, op.ParentId, "state", $"State '{op.ParentId}' not found.");
+                int idx = s.BlendChildren.FindIndex(c => string.Equals(c.Id, op.TargetId, StringComparison.Ordinal));
+                if (idx < 0) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, "blendChild", $"Blend child '{op.TargetId}' not found.");
+                AnimBlend1DChildDoc removed = s.BlendChildren[idx];
+                s.BlendChildren.RemoveAt(idx);
+                o.Diffs.Add(new AnimDiffEntry(removed.Id, "blendChild", "remove", FormatFloat(removed.Threshold), null));
+                o.TouchedPaths.Add(new AnimTargetPath(removed.Id, "blendChild", "remove"));
+                o.DeletedIds.Add(removed.Id);
+                o.InverseOps.Add(AnimOperation.AddBlendChild(op.ParentId, removed));
+                return true;
+            }
+            case AnimOperationKind.SetBlendChildField:
+            {
+                if (!CheckScope(scope, "state", op.ParentId, op.Field, o)) return false;
+                if (!CheckLock(doc, actor, AnimLockTargetKind.State, op.ParentId, null, o)) return false;
+                AnimStateDoc? s = doc.States.Find(x => string.Equals(x.Id, op.ParentId, StringComparison.Ordinal));
+                if (s is null) return Fail(o, AnimErrorCode.ObjectNotFound, op.ParentId, "state", $"State '{op.ParentId}' not found.");
+                AnimBlend1DChildDoc? ch = s.BlendChildren.Find(c => string.Equals(c.Id, op.TargetId, StringComparison.Ordinal));
+                if (ch is null) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, op.Field, $"Blend child '{op.TargetId}' not found.");
+                return SetBlendChildFieldCore(op.ParentId, ch, op, o);
+            }
             default:
                 return Fail(o, AnimErrorCode.ValidationFailed, op.TargetId, op.Field, $"Unsupported operation '{op.Kind}'.");
         }
@@ -914,6 +958,32 @@ public sealed class AnimationAuthoringSession
                 if (!float.TryParse(newVal, NumberStyles.Float, CultureInfo.InvariantCulture, out float f))
                     return Fail(o, AnimErrorCode.ValidationFailed, s.Id, op.Field, $"Invalid float '{newVal}'.");
                 s.Speed = f;
+                break;
+            case "motionKind":
+                oldVal = s.MotionKind.ToString();
+                if (!CheckExpected(op.ExpectedValue, oldVal, s.Id, op.Field, o)) return false;
+                if (!Enum.TryParse<AnimMotionKind>(newVal, ignoreCase: true, out AnimMotionKind mk))
+                    return Fail(o, AnimErrorCode.ValidationFailed, s.Id, op.Field, $"Invalid motionKind '{newVal}'.");
+                s.MotionKind = mk;
+                break;
+            case "blendParameterId":
+                oldVal = s.BlendParameterId;
+                if (!CheckExpected(op.ExpectedValue, oldVal, s.Id, op.Field, o)) return false;
+                s.BlendParameterId = newVal ?? string.Empty;
+                break;
+            case "syncNormalizedPhase":
+                oldVal = s.SyncNormalizedPhase ? "true" : "false";
+                if (!CheckExpected(op.ExpectedValue, oldVal, s.Id, op.Field, o)) return false;
+                if (!bool.TryParse(newVal, out bool sp))
+                    return Fail(o, AnimErrorCode.ValidationFailed, s.Id, op.Field, $"Invalid bool '{newVal}'.");
+                s.SyncNormalizedPhase = sp;
+                break;
+            case "eventSourceMode":
+                oldVal = s.EventSourceMode.ToString();
+                if (!CheckExpected(op.ExpectedValue, oldVal, s.Id, op.Field, o)) return false;
+                if (!Enum.TryParse<AnimEventSourceMode>(newVal, ignoreCase: true, out AnimEventSourceMode esm))
+                    return Fail(o, AnimErrorCode.ValidationFailed, s.Id, op.Field, $"Invalid eventSourceMode '{newVal}'.");
+                s.EventSourceMode = esm;
                 break;
             default:
                 return Fail(o, AnimErrorCode.ValidationFailed, s.Id, op.Field, $"Unknown state field '{op.Field}'.");
@@ -1007,6 +1077,52 @@ public sealed class AnimationAuthoringSession
         o.Diffs.Add(new AnimDiffEntry(ev.Id, "event", op.Field, oldVal, newVal));
         o.TouchedPaths.Add(new AnimTargetPath(ev.Id, "event", op.Field));
         o.InverseOps.Add(AnimOperation.SetStateEventField(stateId, ev.Id, op.Field, oldVal));
+        return true;
+    }
+
+    private static bool SetBlendChildFieldCore(string stateId, AnimBlend1DChildDoc ch, AnimOperation op, ApplyOutcome o)
+    {
+        string? newVal = op.Value;
+        string oldVal;
+        switch (op.Field)
+        {
+            case "clipId":
+                oldVal = ch.ClipId;
+                if (!CheckExpected(op.ExpectedValue, oldVal, ch.Id, op.Field, o)) return false;
+                ch.ClipId = newVal ?? string.Empty;
+                break;
+            case "clipRef":
+                oldVal = ch.ClipRef;
+                if (!CheckExpected(op.ExpectedValue, oldVal, ch.Id, op.Field, o)) return false;
+                ch.ClipRef = newVal ?? string.Empty;
+                break;
+            case "threshold":
+                oldVal = FormatFloat(ch.Threshold);
+                if (!CheckExpectedFloat(op.ExpectedValue, ch.Threshold, ch.Id, op.Field, o)) return false;
+                if (!float.TryParse(newVal, NumberStyles.Float, CultureInfo.InvariantCulture, out float thr))
+                    return Fail(o, AnimErrorCode.ValidationFailed, ch.Id, op.Field, $"Invalid float '{newVal}'.");
+                ch.Threshold = thr;
+                break;
+            case "timeScale":
+                oldVal = FormatFloat(ch.TimeScale);
+                if (!CheckExpectedFloat(op.ExpectedValue, ch.TimeScale, ch.Id, op.Field, o)) return false;
+                if (!float.TryParse(newVal, NumberStyles.Float, CultureInfo.InvariantCulture, out float ts))
+                    return Fail(o, AnimErrorCode.ValidationFailed, ch.Id, op.Field, $"Invalid float '{newVal}'.");
+                ch.TimeScale = ts;
+                break;
+            case "phaseOffset":
+                oldVal = FormatFloat(ch.PhaseOffset);
+                if (!CheckExpectedFloat(op.ExpectedValue, ch.PhaseOffset, ch.Id, op.Field, o)) return false;
+                if (!float.TryParse(newVal, NumberStyles.Float, CultureInfo.InvariantCulture, out float po))
+                    return Fail(o, AnimErrorCode.ValidationFailed, ch.Id, op.Field, $"Invalid float '{newVal}'.");
+                ch.PhaseOffset = po;
+                break;
+            default:
+                return Fail(o, AnimErrorCode.ValidationFailed, ch.Id, op.Field, $"Unknown blend child field '{op.Field}'.");
+        }
+        o.Diffs.Add(new AnimDiffEntry(ch.Id, "blendChild", op.Field, oldVal, newVal));
+        o.TouchedPaths.Add(new AnimTargetPath(ch.Id, "blendChild", op.Field));
+        o.InverseOps.Add(AnimOperation.SetBlendChildField(stateId, ch.Id, op.Field, oldVal));
         return true;
     }
 

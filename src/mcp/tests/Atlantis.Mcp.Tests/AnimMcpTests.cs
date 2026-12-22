@@ -17,7 +17,7 @@ internal static class AnimMcpTests
 {
     private static readonly string[] ExpectedAnimTools =
     [
-        "anim.commit", "anim.describe", "anim.inspect", "anim.preview_diff",
+        "anim.commit", "anim.compare", "anim.describe", "anim.inspect", "anim.preview_diff",
         "anim.read", "anim.redo", "anim.save", "anim.simulate", "anim.undo", "anim.validate",
     ];
 
@@ -82,9 +82,9 @@ internal static class AnimMcpTests
                 Arguments = [hostDll, "--anim-dir", tmpDir, "--anim-allow-writes", "--anim-allow-save"],
             }), cancellationToken: cts.Token);
 
-            // 1. Exact closed 10-tool anim.* list (zero leakage into 3D or ui.* tools).
+            // 1. Exact closed 11-tool anim.* list (zero leakage into 3D or ui.* tools).
             var tools = await client.ListToolsAsync(cancellationToken: cts.Token);
-            check(tools.Select(static t => t.Name).Order().SequenceEqual(ExpectedAnimTools.Order()), "tools/list exposes exact 10 anim.* tools");
+            check(tools.Select(static t => t.Name).Order().SequenceEqual(ExpectedAnimTools.Order()), "tools/list exposes exact 11 anim.* tools");
 
             // 2. anim.describe & anim.read & anim.validate & anim.inspect.
             JsonElement desc = await CallJson(client, "anim.describe", "{}", false, cts.Token);
@@ -104,6 +104,12 @@ internal static class AnimMcpTests
                 """{"document":"hero_mcp","fixedDeltaSeconds":0.1,"tickCount":6,"initialFloats":{"Speed":3.5}}""", false, cts.Token);
             check(sim.GetProperty("ok").GetBoolean() && sim.GetProperty("ticks")[2].GetProperty("activeStateId").GetString() == "st_run",
                 "anim.simulate transitions Idle -> Walk -> Run");
+
+            // 3b. anim.compare A/B compares current doc against candidate operations without advancing revision.
+            JsonElement cmp = await CallJson(client, "anim.compare",
+                """{"document":"hero_mcp","operations":[{"kind":"setTransitionField","targetId":"tr_walk_run","field":"priority","value":"1"}],"fixedDeltaSeconds":0.1,"tickCount":6,"initialFloats":{"Speed":3.5}}""",
+                false, cts.Token);
+            check(cmp.GetProperty("ok").GetBoolean() && cmp.GetProperty("totalTicks").GetInt32() == 6, "anim.compare succeeds without mutating doc");
 
             // 4. anim.preview_diff dry-run does not advance revision.
             string opJson = """[{"kind":"setTransitionField","targetId":"tr_idle_walk","field":"blendDurationSeconds","value":"0.25"}]""";

@@ -330,3 +330,57 @@ TEST_CASE("A2 R1: sampleClipRootTrajectory and measureClipLoopSeam detect drift 
   CHECK(seamBad.hasLoopSeam);
   CHECK(seamBad.maxJointTranslationDelta == Catch::Approx(2.0f).margin(1e-5f));
 }
+
+TEST_CASE("A4 R1: blendSkinPosesMulti handles 0/0.5/1 weights, 3-way normalization, and antipodal quaternions",
+          "[asset_system][animation][a4]") {
+  const float halfPi = 1.57079632679f;
+  const float s45 = std::sin(halfPi * 0.5f);
+  const float c45 = std::cos(halfPi * 0.5f);
+
+  std::vector<JointPoseTrs> pA(2);
+  pA[0].translation = {0.0f, 0.0f, 0.0f};
+  pA[0].rotation = {0.0f, 0.0f, 0.0f, 1.0f};
+  pA[1].translation = {0.0f, 1.0f, 0.0f};
+
+  std::vector<JointPoseTrs> pB(2);
+  pB[0].translation = {2.0f, 0.0f, 0.0f};
+  // Negated quaternion representing the exact same +90 deg Z rotation (antipodal hemisphere check).
+  pB[0].rotation = {0.0f, 0.0f, -s45, -c45};
+  pB[1].translation = {0.0f, 3.0f, 0.0f};
+
+  std::vector<JointPoseTrs> pC(2);
+  pC[0].translation = {4.0f, 0.0f, 0.0f};
+  pC[0].rotation = {0.0f, 0.0f, 0.0f, 1.0f};
+  pC[1].translation = {0.0f, 5.0f, 0.0f};
+
+  std::array<std::span<const JointPoseTrs>, 2> twoPoses = {pA, pB};
+  std::vector<JointPoseTrs> out;
+
+  // Weight 0 / 1 boundary.
+  std::array<float, 2> w10 = {1.0f, 0.0f};
+  blendSkinPosesMulti(twoPoses, w10, out);
+  REQUIRE(out.size() == 2u);
+  CHECK(out[0].translation[0] == Catch::Approx(0.0f).margin(1e-5f));
+
+  std::array<float, 2> w01 = {0.0f, 1.0f};
+  blendSkinPosesMulti(twoPoses, w01, out);
+  CHECK(out[0].translation[0] == Catch::Approx(2.0f).margin(1e-5f));
+
+  // Equal 0.5 / 0.5 blend -> translation X=1.0, rotation=+45 deg Z despite antipodal input quaternion.
+  std::array<float, 2> w55 = {0.5f, 0.5f};
+  blendSkinPosesMulti(twoPoses, w55, out);
+  CHECK(out[0].translation[0] == Catch::Approx(1.0f).margin(1e-5f));
+  CHECK(out[1].translation[1] == Catch::Approx(2.0f).margin(1e-5f));
+  const float qLen = std::sqrt(out[0].rotation[0] * out[0].rotation[0] + out[0].rotation[1] * out[0].rotation[1] +
+                               out[0].rotation[2] * out[0].rotation[2] + out[0].rotation[3] * out[0].rotation[3]);
+  CHECK(qLen == Catch::Approx(1.0f).margin(1e-5f));
+  CHECK(std::abs(out[0].rotation[2]) == Catch::Approx(std::sin(halfPi * 0.25f)).margin(1e-4f));
+
+  // 3-pose unnormalized weights (1, 2, 1) -> normalized (0.25, 0.5, 0.25) -> X = 0*0.25 + 2*0.5 + 4*0.25 = 2.0.
+  std::array<std::span<const JointPoseTrs>, 3> threePoses = {pA, pB, pC};
+  std::array<float, 3> w121 = {1.0f, 2.0f, 1.0f};
+  blendSkinPosesMulti(threePoses, w121, out);
+  REQUIRE(out.size() == 2u);
+  CHECK(out[0].translation[0] == Catch::Approx(2.0f).margin(1e-5f));
+  CHECK(out[1].translation[1] == Catch::Approx(3.0f).margin(1e-5f));
+}

@@ -287,4 +287,7 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_set_projected_decals(nint runtime, NativeProjectedDecal* decals, uint count);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_submit_animation_poses(nint runtime, NativeAnimationPoseCommand* commands, uint count);
 }

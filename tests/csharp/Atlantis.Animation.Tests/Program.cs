@@ -46,12 +46,16 @@ internal static class Program
                 case "anim-a3-controller-pipeline":
                     RunA3ControllerPipelineSuite(cliDll);
                     break;
+                case "anim-a4-continuous-locomotion":
+                    RunA4ContinuousLocomotionSuite(cliDll);
+                    break;
                 case "all":
                     RunClockEventsSuite();
                     RunAuthoringSuite();
                     RunA1LibrarySuite();
                     RunA2ClipEventsSuite();
                     RunA3ControllerPipelineSuite(cliDll);
+                    RunA4ContinuousLocomotionSuite(cliDll);
                     break;
                 default:
                     Console.Error.WriteLine($"Unknown suite '{args[0]}'.");
@@ -1619,5 +1623,300 @@ internal static class Program
         proc.WaitForExit(30_000);
         if (proc.ExitCode != 0 && string.IsNullOrEmpty(stdout)) stdout = stderr;
         return (proc.ExitCode, stdout);
+    }
+
+    // -------------------------------------------------------------------------
+    // Suite 6: Spec 0279 A4 R1-R3 (1D BlendTree Move, shared gait phase, master-track footsteps, pose submission, A/B compare)
+    // -------------------------------------------------------------------------
+    private static void RunA4ContinuousLocomotionSuite(string? cliDll)
+    {
+        TestContinuousMoveTemplateHysteresisAndFootsteps();
+        TestDominantChildEventsCrossfadeAndAbiGuard();
+        TestBlend1DSimulatorVsHostParityAndABCompare(cliDll);
+        TestBlend1DAuthoringValidationAndSelectiveUndo();
+    }
+
+    private static void TestContinuousMoveTemplateHysteresisAndFootsteps()
+    {
+        AnimationLibraryDocument lib = MakeA3Library();
+        AnimationControllerDocument ctrl = AnimationControllerCompiler.CreateContinuousLocomotionTemplate(
+            "hero_move_1d", "humanoid_v1", lib.Clips[0], lib.Clips[1], lib.Clips[2]);
+
+        string pkgDir = Path.Combine(Path.GetTempPath(), "atlantis_a4_pkg_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            AnimationPackageBuildResult pkg = AnimationControllerCompiler.BuildPackage(pkgDir, new[] { ctrl }, new[] { lib });
+            Assert(pkg.Ok, "Continuous locomotion package build must succeed");
+            AnimationGraph graph = AnimationGraphLoader.LoadPackageController(pkgDir, "hero_move_1d");
+            Assert(graph.HasBlend1D && graph.States.Count == 2, "Loaded graph must expose Blend1D Move state");
+
+            EntityGuid hero = EntityGuid.Parse("27800001-0000-4000-8000-000000000001");
+            var world = new HeadlessWorldView();
+            world.SeedEntity(hero, TransformData.Identity, active: true);
+            var anims = new HeadlessAnimationView();
+            anims.RegisterClip(hero, new AnimationClipInfo("Idle", 1.0f, true, 2u));
+            anims.RegisterClip(hero, new AnimationClipInfo("Walk", 0.8f, true, 2u));
+            anims.RegisterClip(hero, new AnimationClipInfo("Run", 0.5f, true, 2u));
+
+            var host = new AnimatorHost();
+            var footsteps = new List<(ulong Tick, int EventId)>();
+            float[] weightsAt3 = new float[2];
+            AnimationPoseCommand cmdAt3 = default;
+            string stateAt008FromIdle = string.Empty;
+            string stateAt008FromMove = string.Empty;
+            string stateAt002 = string.Empty;
+
+            var mod = new DelegateModule(
+                onStart: _ => host.Attach(hero, graph),
+                onFixed: (ctx, dt) =>
+                {
+                    // Hysteresis test: 0.08 from Idle stays Idle; 3.0 enters Move at 50/50 Walk/Run; 0.08 stays Move; 0.02 returns Idle.
+                    if (ctx.TickCount == 1UL) host.SetFloat(hero, "Speed", 0.08f);
+                    else if (ctx.TickCount == 3UL) host.SetFloat(hero, "Speed", 3.0f);
+                    else if (ctx.TickCount == 25UL) host.SetFloat(hero, "Speed", 0.08f);
+                    else if (ctx.TickCount == 28UL) host.SetFloat(hero, "Speed", 0.02f);
+
+                    host.Step(ctx, dt);
+                    host.TryGetState(hero, out AnimatorSnapshot snap);
+                    string stName = graph.States[snap.StateIndex].Name;
+                    if (ctx.TickCount == 2UL) stateAt008FromIdle = stName;
+                    if (ctx.TickCount == 15UL)
+                    {
+                        Assert(host.TryGetBlend1DWeights(hero, weightsAt3, out int cc) && cc == 2, "Move must report 2 Blend1D weights");
+                        Assert(anims.TryGetLastPoseCommand(hero, out cmdAt3), "Pose command must be submitted for Move");
+                    }
+                    if (ctx.TickCount == 26UL) stateAt008FromMove = stName;
+                    if (ctx.TickCount == 29UL) stateAt002 = stName;
+
+                    foreach (AnimationEvent ev in ctx.Events.Read<AnimationEvent>())
+                        footsteps.Add((ctx.TickCount, ev.EventId));
+                });
+
+            ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.05f, 32, Array.Empty<InputReplayEvent>()), animations: anims);
+
+            Assert(stateAt008FromIdle == "Idle", $"Low-speed hysteresis failed from Idle: got {stateAt008FromIdle}");
+            Assert(stateAt008FromMove == "Move", $"Low-speed hysteresis failed from Move: got {stateAt008FromMove}");
+            Assert(stateAt002 == "Idle", $"Speed=0.02 must return to Idle: got {stateAt002}");
+
+            // At Speed=3.0 (midpoint of 1.5 and 4.5), Walk and Run weights are exactly 0.5 / 0.5 and ForceDynamicPath is true!
+            Assert(MathF.Abs(weightsAt3[0] - 0.5f) < 1e-4f && MathF.Abs(weightsAt3[1] - 0.5f) < 1e-4f,
+                $"Expected 0.5/0.5 weights at Speed=3.0, got {weightsAt3[0]}/{weightsAt3[1]}");
+            Assert(cmdAt3.SampleCount == 2 && cmdAt3.ForceDynamicPath &&
+                   MathF.Abs(cmdAt3.Sample0.Weight - 0.5f) < 1e-4f && MathF.Abs(cmdAt3.Sample1.Weight - 0.5f) < 1e-4f,
+                $"Expected 2-sample dynamic pose command at 50/50 blend, got count={cmdAt3.SampleCount}");
+            // Shared phase alignment: Walk(0.8s) and Run(0.5s) sample times share identical normalized phase!
+            float walkNorm = cmdAt3.Sample0.TimeSeconds / 0.8f;
+            float runNorm = cmdAt3.Sample1.TimeSeconds / 0.5f;
+            Assert(MathF.Abs(walkNorm - runNorm) < 1e-4f, $"Shared gait phase desynced: walk={walkNorm}, run={runNorm}");
+
+            // Single footstep per stride (alternating 1, 2, 1, 2, never two footsteps on the same tick).
+            Assert(footsteps.Count >= 2, $"Expected >= 2 footsteps across Move cycles, got {footsteps.Count}");
+            for (int i = 1; i < footsteps.Count; ++i)
+                Assert(footsteps[i].Tick != footsteps[i - 1].Tick && footsteps[i].EventId != footsteps[i - 1].EventId,
+                    "Duplicate footstep emitted during 50/50 Walk/Run blend!");
+        }
+        finally
+        {
+            if (Directory.Exists(pkgDir)) Directory.Delete(pkgDir, recursive: true);
+        }
+    }
+
+    private static void TestDominantChildEventsCrossfadeAndAbiGuard()
+    {
+        var gb = new AnimationGraphBuilder();
+        AnimationParamId pSpeed = gb.AddFloat("Speed", 0.0f);
+        AnimationStateId stIdle = gb.AddState("Idle", "Idle", loop: true, isDefault: true);
+        AnimationStateId stMove = gb.AddBlend1DState(
+            "Move", pSpeed,
+            new[]
+            {
+                new AnimationBlend1DChild("Walk", 1.5f, Events: new[] { new AnimationTimelineEventDef(0.5f, 10) }),
+                new AnimationBlend1DChild("Run", 4.5f, Events: new[] { new AnimationTimelineEventDef(0.5f, 20) }),
+            },
+            loop: true, speed: 1.0f, syncNormalizedPhase: true,
+            eventSource: AnimationEventSourceMode.DominantChildOnly);
+        gb.AddTransition(stIdle, stMove, blendDurationSeconds: 0.2f, conditions: AnimationCondition.Greater(pSpeed, 0.1f));
+        AnimationGraph graph = gb.Build();
+
+        EntityGuid e = EntityGuid.Parse("27800002-0000-4000-8000-000000000002");
+        var world = new HeadlessWorldView();
+        world.SeedEntity(e, TransformData.Identity, active: true);
+        var anims = new HeadlessAnimationView();
+        anims.RegisterClip(e, new AnimationClipInfo("Idle", 1.0f, true, 2u));
+        anims.RegisterClip(e, new AnimationClipInfo("Walk", 0.8f, true, 2u));
+        anims.RegisterClip(e, new AnimationClipInfo("Run", 0.5f, true, 2u));
+
+        // 1. Legacy host (C ABI < 1.14 / SupportsPoseSubmission == false) fails fast with clear version error!
+        anims.SupportsPoseSubmission = false;
+        var hostLegacy = new AnimatorHost();
+        bool caughtAbi = false;
+        try
+        {
+            var modBad = new DelegateModule(onStart: _ => hostLegacy.Attach(e, graph), onFixed: (ctx, dt) => hostLegacy.Step(ctx, dt));
+            ReplayRunner.RunHeadless(modBad, world, new InputReplay(TestScene, 0.05f, 2, Array.Empty<InputReplayEvent>()), animations: anims);
+        }
+        catch (NotSupportedException ex) when (ex.Message.Contains("1.14", StringComparison.Ordinal))
+        {
+            caughtAbi = true;
+        }
+        Assert(caughtAbi, "Blend1D graph must fail fast on hosts lacking C ABI >= 1.14");
+
+        // 2. With C ABI >= 1.14, Idle -> Move(Speed=3.5) crossfade emits 3 blended samples summing to 1.0, and DominantChildOnly fires ONLY Run(20)!
+        anims.SupportsPoseSubmission = true;
+        var host = new AnimatorHost();
+        AnimationPoseCommand crossfadeCmd = default;
+        var firedIds = new List<int>();
+        var mod = new DelegateModule(
+            onStart: _ => host.Attach(e, graph),
+            onFixed: (ctx, dt) =>
+            {
+                if (ctx.TickCount == 1UL) host.SetFloat(e, pSpeed, 3.5f); // Run weight = (3.5-1.5)/3 = 0.667 > Walk 0.333
+                host.Step(ctx, dt);
+                if (ctx.TickCount == 2UL) anims.TryGetLastPoseCommand(e, out crossfadeCmd);
+                foreach (AnimationEvent ev in ctx.Events.Read<AnimationEvent>()) firedIds.Add(ev.EventId);
+            });
+        ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.05f, 16, Array.Empty<InputReplayEvent>()), animations: anims);
+
+        float weightSum = 0.0f;
+        for (int i = 0; i < crossfadeCmd.SampleCount; ++i) weightSum += crossfadeCmd.GetSample(i).Weight;
+        Assert(crossfadeCmd.SampleCount == 3 && MathF.Abs(weightSum - 1.0f) < 1e-4f,
+            $"Idle->Move crossfade must submit 3 samples summing to 1.0, got count={crossfadeCmd.SampleCount} sum={weightSum}");
+        Assert(firedIds.Count >= 1 && firedIds.All(static id => id == 20),
+            $"DominantChildOnly at Speed=3.5 must emit only Run(20), got [{string.Join(",", firedIds)}]");
+    }
+
+    private static void TestBlend1DSimulatorVsHostParityAndABCompare(string? cliDll)
+    {
+        AnimationLibraryDocument lib = MakeA3Library();
+        AnimationControllerDocument docA = AnimationControllerCompiler.CreateContinuousLocomotionTemplate(
+            "ab_move", "humanoid_v1", lib.Clips[0], lib.Clips[1], lib.Clips[2]);
+
+        var script = new AnimationInputScript
+        {
+            ScriptId = "speed_ramp",
+            FixedDeltaSeconds = 0.05f,
+            TickCount = 30UL,
+            Events =
+            {
+                new AnimInputEvent { Tick = 2UL, Action = AnimInputActionKind.SetFloat, TargetName = "Speed", FloatValue = 1.5f },
+                new AnimInputEvent { Tick = 10UL, Action = AnimInputActionKind.SetFloat, TargetName = "Speed", FloatValue = 3.0f },
+                new AnimInputEvent { Tick = 20UL, Action = AnimInputActionKind.SetFloat, TargetName = "Speed", FloatValue = 4.5f },
+            },
+        };
+
+        AnimationCompileResult comp = AnimationControllerCompiler.Compile(docA, new[] { lib });
+        Assert(comp.Ok && comp.Compiled is not null, "Continuous Move controller must compile");
+        AnimSimResult sim = AnimationControllerSimulator.Simulate(docA, script, libraries: new[] { lib });
+        Assert(sim.Ok && sim.Ticks.Count == 30, "Simulator must produce 30 ticks");
+
+        // Compare tick-by-tick against Atlantis.Engine.AnimatorHost!
+        AnimationGraph graph = AnimationGraphLoader.LoadCompiledJson(comp.Compiled!.Serialize());
+        EntityGuid e = EntityGuid.Parse("27800003-0000-4000-8000-000000000003");
+        var world = new HeadlessWorldView();
+        world.SeedEntity(e, TransformData.Identity, active: true);
+        var anims = new HeadlessAnimationView();
+        anims.RegisterClip(e, new AnimationClipInfo("Idle", 1.0f, true, 2u));
+        anims.RegisterClip(e, new AnimationClipInfo("Walk", 0.8f, true, 2u));
+        anims.RegisterClip(e, new AnimationClipInfo("Run", 0.5f, true, 2u));
+
+        var host = new AnimatorHost();
+        var rec = new AnimatorTraceRecorder(capacity: 64, entityFilter: e);
+        host.TraceRecorder = rec;
+        int cur = 0;
+        var mod = new DelegateModule(
+            onStart: _ => host.Attach(e, graph),
+            onFixed: (ctx, dt) =>
+            {
+                while (cur < script.Events.Count && script.Events[cur].Tick == ctx.TickCount)
+                {
+                    AnimInputEvent ev = script.Events[cur++];
+                    if (ev.Action == AnimInputActionKind.SetFloat) host.SetFloat(e, ev.TargetName, ev.FloatValue);
+                }
+                host.Step(ctx, dt);
+            });
+        ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.05f, 30, Array.Empty<InputReplayEvent>()), animations: anims);
+        Assert(rec.Count == 30, "Host trace must contain 30 ticks");
+        for (int i = 0; i < 30; ++i)
+        {
+            AnimSimTickSnapshot s = sim.Ticks[i];
+            AnimatorTickTraceEntry h = rec[i];
+            Assert(s.ActiveStateName == graph.States[h.ToStateIndex].Name, $"Tick {i} state mismatch");
+            Assert(MathF.Abs(s.NormalizedTime - h.NormalizedTime) < 1e-4f, $"Tick {i} phase mismatch: sim={s.NormalizedTime} host={h.NormalizedTime}");
+            Assert(s.FiredEvents.Select(static x => x.EventId).SequenceEqual(h.EmittedEvents.Select(static x => x.EventId)), $"Tick {i} events mismatch");
+        }
+
+        // A/B compare: shift Run threshold from 4.5 -> 3.5 -> verify deterministic weight/phase diffs & 0 duplicate events!
+        AnimationControllerDocument docB = docA.Clone();
+        docB.States[1].BlendChildren[1].Threshold = 3.5f;
+        AnimSimCompareReport cmp = AnimationControllerSimulator.Compare(docA, docB, script, libraries: new[] { lib });
+        Assert(cmp.Ok && cmp.TotalTicks == 30 && cmp.MaxWeightDelta > 0.2f && cmp.TickDiffs.Count > 0,
+            $"A/B compare must detect weight/phase diffs (maxWeight={cmp.MaxWeightDelta}, diffs={cmp.TickDiffs.Count})");
+        Assert(cmp.DuplicateEventTicksA.Count == 0 && cmp.DuplicateEventTicksB.Count == 0, "Zero duplicate footstep ticks expected");
+
+        if (!string.IsNullOrWhiteSpace(cliDll))
+        {
+            string tmpDir = Path.Combine(Path.GetTempPath(), "atlantis_a4_cli_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tmpDir);
+            try
+            {
+                string pathA = Path.Combine(tmpDir, "a.animcontroller.json");
+                string pathB = Path.Combine(tmpDir, "b.animcontroller.json");
+                string libPath = Path.Combine(tmpDir, "lib.animlib.json");
+                string scrPath = Path.Combine(tmpDir, "ramp.script.json");
+                File.WriteAllText(pathA, docA.Serialize(), new UTF8Encoding(false));
+                File.WriteAllText(pathB, docB.Serialize(), new UTF8Encoding(false));
+                File.WriteAllText(libPath, lib.Serialize(), new UTF8Encoding(false));
+                File.WriteAllText(scrPath, script.Serialize(), new UTF8Encoding(false));
+
+                var (rc, stdout) = RunCli(cliDll, "compare", pathA, pathB, "--script", scrPath, "--library", libPath);
+                Assert(rc == 0 && stdout.Contains("\"ok\":true", StringComparison.Ordinal) && stdout.Contains("\"maxWeightDelta\":", StringComparison.Ordinal),
+                    $"CLI compare failed: {stdout}");
+            }
+            finally
+            {
+                if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+            }
+        }
+    }
+
+    private static void TestBlend1DAuthoringValidationAndSelectiveUndo()
+    {
+        AnimationLibraryDocument lib = MakeA3Library();
+        AnimationControllerDocument ctrl = AnimationControllerCompiler.CreateContinuousLocomotionTemplate(
+            "author_1d", "humanoid_v1", lib.Clips[0], lib.Clips[1], lib.Clips[2]);
+
+        var session = new AnimationAuthoringSession();
+        session.Open(ctrl);
+
+        // Duplicate threshold must be rejected atomically!
+        AnimCommitResult dupRes = session.Commit(new AnimCommitRequest
+        {
+            DocumentId = "author_1d", ExpectedRevision = 1UL, RequestId = "dup-thr", Actor = AnimActorKind.Ai,
+            Operations = new[] { AnimOperation.SetBlendChildField("st_move", "bc_run", "threshold", "1.5") },
+        });
+        Assert(!dupRes.Ok && dupRes.Diagnostics.Any(d => d.Field.Contains("threshold", StringComparison.Ordinal)),
+            "Duplicate Blend1D threshold must be rejected");
+
+        // AI updates Run threshold 4.5 -> 3.8; Human adjusts unrelated transition; selective undo of AI preserves Human edit!
+        AnimCommitResult aiTune = session.Commit(new AnimCommitRequest
+        {
+            DocumentId = "author_1d", ExpectedRevision = 1UL, RequestId = "ai-thr", Actor = AnimActorKind.Ai,
+            Operations = new[] { AnimOperation.SetBlendChildField("st_move", "bc_run", "threshold", "3.8") },
+        });
+        Assert(aiTune.Ok && aiTune.Revision == 2UL, "AI threshold edit must succeed");
+        AnimCommitResult humanEdit = session.Commit(new AnimCommitRequest
+        {
+            DocumentId = "author_1d", ExpectedRevision = 2UL, RequestId = "h-blend", Actor = AnimActorKind.Human,
+            Operations = new[] { AnimOperation.SetTransitionField("tr_idle_move", "blendDurationSeconds", "0.18") },
+        });
+        Assert(humanEdit.Ok && humanEdit.Revision == 3UL, "Human transition edit must succeed");
+        AnimCommitResult undoAi = session.Undo(new AnimUndoRequest
+        {
+            DocumentId = "author_1d", ExpectedRevision = 3UL, RequestId = "u-ai", TargetRevision = 2UL,
+        });
+        Assert(undoAi.Ok, "Selective undo of AI Blend1D edit must succeed");
+        AnimationControllerDocument after = session.Read("author_1d")!;
+        Assert(MathF.Abs(after.States[1].BlendChildren[1].Threshold - 4.5f) < 1e-4f, "AI threshold change reverted to 4.5");
+        Assert(MathF.Abs(after.Transitions[0].BlendDurationSeconds - 0.18f) < 1e-4f, "Human transition edit preserved");
     }
 }
