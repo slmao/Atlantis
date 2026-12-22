@@ -374,12 +374,13 @@ FixedPointAttributionStats runCornellFixedPointAttribution(const CornellScene& s
 
   FixedPointAttributionStats out{};
   out.sampleCount = static_cast<int>(pts.size());
-  std::vector<double> eRomaDda16, eDda16Dda128, eRomaRef, eDda128Ref;
+  std::vector<double> eRomaDda16, eDda16Dda128, eRomaRef, eDda128Ref, eStrat4fDda128;
   constexpr double kGolden = 2.39996322972865332;
   constexpr int kHighRays = 128;
 
-  for (const auto& sp : pts) {
-    Vec3 sumR{}, sumD16{}, sumD128{}, sumRef{};
+  for (std::size_t pIdx = 0; pIdx < pts.size(); ++pIdx) {
+    const auto& sp = pts[pIdx];
+    Vec3 sumR{}, sumD16{}, sumD128{}, sumRef{}, sumStrat4f{};
     double w16 = 0.0;
     for (std::size_t a = 0; a < axes.size(); ++a) {
       const int sgn = axes[a].w.dot(sp.n) >= 0.0 ? 1 : -1;
@@ -396,7 +397,7 @@ FixedPointAttributionStats runCornellFixedPointAttribution(const CornellScene& s
     const double lR = lum(sumR * inv16);
     const double lD16 = lum(sumD16 * inv16);
 
-    // Orthonormal basis around sp.n for 128-ray cosine-weighted hemisphere.
+    // Orthonormal basis around sp.n for 128-ray cosine-weighted hemisphere & Spec 0280 4-frame R2 4x4 stratified cosine.
     const Vec3 up = std::abs(sp.n.y) < 0.9 ? kY : kX;
     const Vec3 t1 = up.cross(sp.n).normalized();
     const Vec3 t2 = sp.n.cross(t1);
@@ -417,23 +418,47 @@ FixedPointAttributionStats runCornellFixedPointAttribution(const CornellScene& s
         sumRef = sumRef + rad;
       }
     }
+    // Spec 0280 R3: 4 frames x 16 R2-jittered 4x4 stratified cosine BOM-DDA rays (matches screen_probe_update).
+    const std::uint32_t h0 = static_cast<std::uint32_t>((pIdx * 73856093u) ^ 19349663u);
+    const std::uint32_t h1 = ((h0 ^ (h0 >> 16u)) * 0x45d9f3bu);
+    const std::uint32_t hf = h1 ^ (h1 >> 16u);
+    const double baseJx = static_cast<double>(hf & 0xFFFFu) / 65536.0;
+    const double baseJy = static_cast<double>((hf >> 16u) & 0xFFFFu) / 65536.0;
+    for (int f = 0; f < 4; ++f) {
+      const double jx = std::fmod(baseJx + f * 0.7548776662, 1.0);
+      const double jy = std::fmod(baseJy + f * 0.5698402909, 1.0);
+      for (int s = 0; s < 16; ++s) {
+        const double ux = ((s & 3) + jx) * 0.25;
+        const double uy = ((s >> 2) + jy) * 0.25;
+        const double r = std::sqrt(std::clamp(ux, 0.0, 1.0));
+        const double phi = 2.0 * kPi * uy;
+        const Vec3 d = (t1 * (r * std::cos(phi)) + t2 * (r * std::sin(phi)) +
+                        sp.n * std::sqrt(std::max(1.0 - ux, 0.0))).normalized();
+        const double tD = grid.dda(sp.p, d);
+        sumStrat4f = sumStrat4f + evalHit(sp.p, d, tD);
+      }
+    }
     const double lD128 = lum(sumD128 * (kPi / kHighRays));
     const double lRef = lum(sumRef * (kPi / kHighRays));
+    const double lStrat4f = lum(sumStrat4f * (kPi / 64.0));
 
     out.roma16MeanLum += lR;
     out.dda16MeanLum += lD16;
     out.dda128MeanLum += lD128;
     out.refMeanLum += lRef;
+    out.stratCos4fMeanLum += lStrat4f;
     eRomaDda16.push_back(std::max(0.0, lR - lD16));
     eDda16Dda128.push_back(std::max(0.0, lD16 - lD128));
     eRomaRef.push_back(std::max(0.0, lR - lRef));
     eDda128Ref.push_back(std::max(0.0, lD128 - lRef));
+    eStrat4fDda128.push_back(std::max(0.0, lStrat4f - lD128));
   }
   const double invN = 1.0 / std::max(out.sampleCount, 1);
   out.roma16MeanLum *= invN;
   out.dda16MeanLum *= invN;
   out.dda128MeanLum *= invN;
   out.refMeanLum *= invN;
+  out.stratCos4fMeanLum *= invN;
   out.romaVsDda16PosP50 = percentile(eRomaDda16, 50);
   out.romaVsDda16PosP95 = percentile(eRomaDda16, 95);
   out.romaVsDda16PosP99 = percentile(eRomaDda16, 99);
@@ -442,6 +467,8 @@ FixedPointAttributionStats runCornellFixedPointAttribution(const CornellScene& s
   out.dda16Vs128PosP99 = percentile(eDda16Dda128, 99);
   out.romaVsRefPosP95 = percentile(eRomaRef, 95);
   out.dda128VsRefPosP95 = percentile(eDda128Ref, 95);
+  out.stratCos4fVs128PosP95 = percentile(eStrat4fDda128, 95);
+  out.stratCos4fVs128PosP99 = percentile(eStrat4fDda128, 99);
   return out;
 }
 

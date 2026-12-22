@@ -152,13 +152,18 @@ TEST_CASE("Spec 0278 R3: Cornell fixed-point attribution (16-axis ROMA vs 16-dir
   const CornellScene scene = makeCanonicalCornellScene(0.05);
   const FixedPointAttributionStats st = runCornellFixedPointAttribution(scene, 128, 20261220u);
   INFO("Cornell thin-partition attribution (n=" << st.sampleCount << "): roma16=" << st.roma16MeanLum
-       << " dda16=" << st.dda16MeanLum << " dda128=" << st.dda128MeanLum << " ref=" << st.refMeanLum
+       << " dda16=" << st.dda16MeanLum << " dda128=" << st.dda128MeanLum << " stratCos4f=" << st.stratCos4fMeanLum
+       << " ref=" << st.refMeanLum
        << " roma-dda16 P50/P95/P99=" << st.romaVsDda16PosP50 << "/" << st.romaVsDda16PosP95 << "/" << st.romaVsDda16PosP99
        << " dda16-128 P50/P95/P99=" << st.dda16Vs128PosP50 << "/" << st.dda16Vs128PosP95 << "/" << st.dda16Vs128PosP99
+       << " strat4f-128 P95/P99=" << st.stratCos4fVs128PosP95 << "/" << st.stratCos4fVs128PosP99
        << " roma-ref P95=" << st.romaVsRefPosP95 << " dda128-ref P95=" << st.dda128VsRefPosP95);
   CHECK(st.sampleCount >= 100);
   CHECK(st.refMeanLum > 0.05);
   CHECK(std::isfinite(st.romaVsDda16PosP99));
   CHECK(std::isfinite(st.dda16Vs128PosP99));
   CHECK(std::abs(st.dda128MeanLum - st.refMeanLum) / std::max(st.refMeanLum, 1e-4) < 0.25);
+  // Spec 0280 R3: 4-frame R2 stratified 4x4 cosine BOM-DDA slashes localized-emitter P95 angular error by >= 65%.
+  CHECK(st.stratCos4fVs128PosP95 <= st.dda16Vs128PosP95 * 0.35);
+  CHECK(std::abs(st.stratCos4fMeanLum - st.dda128MeanLum) / std::max(st.dda128MeanLum, 1e-4) < 0.10);
 }

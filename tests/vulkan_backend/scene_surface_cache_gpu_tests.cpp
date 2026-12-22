@@ -893,6 +893,57 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
     CHECK(shieldedThinStats.r < 0.20 * openThinStats.r);
   }
 
+  // Sub-check K (Spec 0280 R2/R3): small localized emitter placed in the largest gap between the 16 fixed ROMA axes
+  // is discovered by selective stratified cosine BOM-DDA within 4 frames and stays temporally stable via sticky cooldown.
+  {
+    WorldProbeGridConfig cfgGap = WorldProbeGridConfig::bistroLocal128();
+    const auto axesProbe = buildRoomSurfaceCache(cfgGap, roomSlabs, 6U, 60U).axes;
+    std::array<float, 3> gapDir{0.0f, 0.0f, 1.0f};
+    float bestMinDot = 2.0f;
+    for (int iy = -6; iy <= 6; ++iy) {
+      for (int ix = -6; ix <= 6; ++ix) {
+        const float dx = float(ix) * 0.12f;
+        const float dy = float(iy) * 0.12f;
+        const float dz = 1.0f;
+        const float invL = 1.0f / std::sqrt(dx * dx + dy * dy + dz * dz);
+        const std::array<float, 3> cand{dx * invL, dy * invL, dz * invL};
+        float maxAbsDot = 0.0f;
+        for (const auto& ax : axesProbe) {
+          const float d = std::abs(cand[0] * ax.wAndDw[0] + cand[1] * ax.wAndDw[1] + cand[2] * ax.wAndDw[2]);
+          maxAbsDot = std::max(maxAbsDot, d);
+        }
+        if (maxAbsDot < bestMinDot) {
+          bestMinDot = maxAbsDot;
+          gapDir = cand;
+        }
+      }
+    }
+    const float dist = 2.2f;
+    const std::array<float, 3> lampCenter{gapDir[0] * dist, gapDir[1] * dist, -2.85f + gapDir[2] * dist};
+    const std::array<RoomBox, 4> gapSlabs{{
+        roomSlabs[0],
+        {.bmin = {-3.0f, -2.0f, -3.20f}, .bmax = {3.0f, 2.0f, -3.001f}, .normal = {0, 0, 1}, .albedo = {0.75f, 0.75f, 0.75f}},
+        roomSlabs[2],
+        {.bmin = {lampCenter[0] - 0.25f, lampCenter[1] - 0.25f, lampCenter[2] - 0.15f},
+         .bmax = {lampCenter[0] + 0.25f, lampCenter[1] + 0.25f, lampCenter[2] + 0.15f},
+         .normal = {0, 0, -1},
+         .albedo = {0.0f, 0.0f, 0.0f},
+         .emissive = {36.0f, 0.0f, 0.0f}},
+    }};
+    const auto upGap = buildRoomSurfaceCache(cfgGap, gapSlabs, 6U, 61U);
+    const auto gapF8 = whiteCrop(renderFramesWith(upGap, 6U, 8, noLight, false, false, 0.70f, 0U, 1U, 0.0f,
+                                                  WorldProbeDebugMode::ScreenOnlyGi, false, 1.0f, 16U));
+    const auto gapF12 = whiteCrop(renderFramesWith(upGap, 6U, 4, noLight, false, false, 0.70f, 0U, 1U, 0.0f,
+                                                   WorldProbeDebugMode::ScreenOnlyGi, true, 1.0f, 16U));
+    INFO("Spec 0280 R3 between-axes lamp bestMinDot=" << bestMinDot << " f8(r,g)=(" << gapF8.r << "," << gapF8.g
+         << ") f12(r,g)=(" << gapF12.r << "," << gapF12.g << ")");
+    CHECK((gapF8.nonFinite == 0U && gapF12.nonFinite == 0U));
+    CHECK(gapF8.r > 0.06);
+    CHECK(gapF8.r > gapF8.g * 2.0);
+    CHECK(gapF12.r > 0.06);
+    CHECK(std::abs(gapF12.r - gapF8.r) / std::max(gapF8.r, 1e-4) < 0.25);
+  }
+
   pipeline.retireView(view);
   pipeline.shutdown();
   REQUIRE(gpu.waitIdle().isOk());

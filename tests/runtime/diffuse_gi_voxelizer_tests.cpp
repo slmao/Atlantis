@@ -490,7 +490,7 @@ TEST_CASE("Spec 0278 R3: fixed-point surface-cache attribution (16-axis ROMA vs 
         }
         const double inv = sumW > 1e-6 ? (kAttrPi / sumW) : 0.0;
         lums.push_back(lum3({float(sum[0] * inv), float(sum[1] * inv), float(sum[2] * inv)}));
-      } else {
+      } else if (mode == 2) {
         // Fibonacci cosine-weighted hemisphere (128 rays, deterministic).
         constexpr int kRays = 128;
         constexpr double kGolden = 2.39996322972865332;
@@ -505,6 +505,32 @@ TEST_CASE("Spec 0278 R3: fixed-point surface-cache attribution (16-axis ROMA vs 
           for (int k = 0; k < 3; ++k) sum[k] += rad[k];
         }
         const double inv = kAttrPi / kRays;
+        lums.push_back(lum3({float(sum[0] * inv), float(sum[1] * inv), float(sum[2] * inv)}));
+      } else {
+        // Spec 0280 R3: 4-frame R2-jittered 4x4 stratified cosine BOM-DDA (64 rays/point).
+        const std::size_t idx = lums.size();
+        const std::uint32_t h0 = static_cast<std::uint32_t>((idx * 73856093u) ^ 19349663u);
+        const std::uint32_t h1 = ((h0 ^ (h0 >> 16u)) * 0x45d9f3bu);
+        const std::uint32_t hf = h1 ^ (h1 >> 16u);
+        const double bx = static_cast<double>(hf & 0xFFFFu) / 65536.0;
+        const double by = static_cast<double>((hf >> 16u) & 0xFFFFu) / 65536.0;
+        for (int f = 0; f < 4; ++f) {
+          const double jx = std::fmod(bx + f * 0.7548776662, 1.0);
+          const double jy = std::fmod(by + f * 0.5698402909, 1.0);
+          for (int s = 0; s < 16; ++s) {
+            const double ux = ((s & 3) + jx) * 0.25;
+            const double uy = ((s >> 2) + jy) * 0.25;
+            const double r = std::sqrt(std::clamp(ux, 0.0, 1.0));
+            const double phi = 2.0 * double(kAttrPi) * uy;
+            const std::array<float, 3> d{float(r * std::cos(phi)), float(r * std::sin(phi)),
+                                         float(std::sqrt(std::max(1.0 - ux, 0.0)))};
+            std::array<int, 3> hv{};
+            const bool hit = traceDda(o, d, hv);
+            const auto rad = hit ? lookupVoxelRad(lit, hv) : skyRgb;
+            for (int k = 0; k < 3; ++k) sum[k] += rad[k];
+          }
+        }
+        const double inv = kAttrPi / 64.0;
         lums.push_back(lum3({float(sum[0] * inv), float(sum[1] * inv), float(sum[2] * inv)}));
       }
     }
@@ -531,19 +557,30 @@ TEST_CASE("Spec 0278 R3: fixed-point surface-cache attribution (16-axis ROMA vs 
   const auto roma16 = evalMode(litFull, true, 0);
   const auto dda16 = evalMode(litFull, true, 1);
   const auto dda128 = evalMode(litFull, true, 2);
+  const auto strat4f = evalMode(litFull, true, 3);
   const auto dda128NoEm = evalMode(litNoEm, true, 2);
   const auto dda128NoPt = evalMode(litNoPt, true, 2);
   const auto dda128NoSky = evalMode(litFull, false, 2);
 
   INFO("Attribution meanLum: roma16=" << meanOf(roma16) << " dda16=" << meanOf(dda16)
-       << " dda128=" << meanOf(dda128) << " noEm=" << meanOf(dda128NoEm) << " noPt=" << meanOf(dda128NoPt)
-       << " noSky=" << meanOf(dda128NoSky) << " posP95(roma16-dda16)=" << posErrP95(roma16, dda16)
-       << " posP95(dda16-dda128)=" << posErrP95(dda16, dda128));
+       << " dda128=" << meanOf(dda128) << " strat4f=" << meanOf(strat4f) << " noEm=" << meanOf(dda128NoEm)
+       << " noPt=" << meanOf(dda128NoPt) << " noSky=" << meanOf(dda128NoSky)
+       << " posP95(roma16-dda16)=" << posErrP95(roma16, dda16)
+       << " posP95(dda16-dda128)=" << posErrP95(dda16, dda128)
+       << " posP95(strat4f-dda128)=" << posErrP95(strat4f, dda128));
   CHECK(meanOf(dda128) > 0.15);
   CHECK(meanOf(dda128) > meanOf(dda128NoEm));
   CHECK(meanOf(dda128) > meanOf(dda128NoPt));
   CHECK(meanOf(dda128) > meanOf(dda128NoSky));
   CHECK(std::abs(meanOf(roma16) - meanOf(dda16)) / std::max(meanOf(dda16), 1e-4) < 0.25);
+  auto maeOf = [](const std::vector<double>& a, const std::vector<double>& b) {
+    double s = 0.0;
+    for (std::size_t i = 0; i < a.size(); ++i) s += std::abs(a[i] - b[i]);
+    return s / static_cast<double>(std::max<std::size_t>(a.size(), 1));
+  };
+  CHECK(std::abs(meanOf(strat4f) - meanOf(dda128)) / std::max(meanOf(dda128), 1e-4) < 0.08);
+  CHECK(maeOf(strat4f, dda128) < 0.08);
   CHECK(std::isfinite(posErrP95(roma16, dda16)));
   CHECK(std::isfinite(posErrP95(dda16, dda128)));
+  CHECK(posErrP95(strat4f, dda128) < 0.30);
 }

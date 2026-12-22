@@ -38,6 +38,10 @@ groupshared float4 gRayOriginAndConf;
 groupshared uint gAnchorValidAndOffset;
 groupshared float4 gRayRadAndWeight[16];
 groupshared float gRayTotalWeight[16];
+#if WORLD_PROBE_SURFACE_CACHE
+groupshared float4 gSupplementRomaIrrAndFlag;  // rgb = ROMA currIrr, w = 1 if run 16-ray cosine BOM-DDA
+groupshared uint gPrevStickyMeta;              // bits[0..2] = prevCooldown, bit 8 = highVar
+#endif
 
 bool isValidScreenReceiver(float hwDepth, float materialClass, float metallic, float viewDepth) {
     bool standard = materialClass == 1.0 || materialClass == 2.0 || materialClass == 4.0;
@@ -130,6 +134,25 @@ float4 computeSafeSurfaceOrigin(WorldProbeParams wp, float3 anchorPos, float3 ge
         conf = 1.0;
     }
     return float4(anchorPos + geoN * chosen, conf);
+}
+
+// Spec 0280 / ADR 0317 D1: R2 temporally-jittered 4x4 stratified cosine-weighted hemisphere direction.
+float3 sampleStratifiedCosineDir(float3 n, uint stratumIdx, uint tileX, uint tileY, uint frameIdx) {
+    float3 up = abs(n.y) < 0.999 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    float3 t = normalize(cross(up, n));
+    float3 b = cross(n, t);
+
+    uint h = (tileX * 73856093u) ^ (tileY * 19349663u);
+    h = (h ^ (h >> 16u)) * 0x45d9f3bu;
+    h = h ^ (h >> 16u);
+    float2 baseJitter = float2(float(h & 0xFFFFu), float((h >> 16u) & 0xFFFFu)) * (1.0 / 65536.0);
+    float2 jitter = frac(baseJitter + float(frameIdx) * float2(0.7548776662, 0.5698402909));
+
+    float2 u = (float2(float(stratumIdx & 3u), float(stratumIdx >> 2u)) + jitter) * 0.25;
+    float r = sqrt(saturate(u.x));
+    float phi = (2.0 * kRomaPi) * u.y;
+    float3 localD = float3(r * cos(phi), r * sin(phi), sqrt(max(1.0 - u.x, 0.0)));
+    return normalize(t * localD.x + b * localD.y + n * localD.z);
 }
 #endif
 
@@ -285,16 +308,25 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
 
     GroupMemoryBarrierWithGroupSync();
 
-    // 3. Thread 0 reduces FP32 irradiance, reprojects & validates temporal history, and stores 48 B anchor.
+    // 3. Thread 0 reduces ROMA irradiance, reprojects history, and decides workgroup-uniform cosine supplement.
+    float3 histIrr = float3(0.0);
+    float2 histLum = float2(0.0);
+    float prevAge = 0.0;
+    bool hasValidHist = false;
+    float3 currIrr = float3(0.0);
+    float coverage = 0.0;
+
     if (tid == 0u) {
         float3 sumRad = float3(0.0);
         float sumW = 0.0;
         float sumTotalW = 0.0;
 #if WORLD_PROBE_SURFACE_CACHE
         float rayKnee = 1e30;
+        uint nValid = 0u;
+        float q75Lum = 0.0;
+        float maxRayLum = 0.0;
         if (sp.temporalAndFilter.w < 0.0) {
             float lums[16];
-            uint nValid = 0u;
             for (uint r = 0u; r < 16u; ++r) {
                 if (gRayRadAndWeight[r].w > 1e-6) {
                     float l = dot(gRayRadAndWeight[r].rgb, float3(0.2126, 0.7152, 0.0722));
@@ -308,8 +340,9 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                 }
             }
             if (nValid >= 4u) {
-                float refLum = lums[(nValid * 3u) / 4u - 1u];
-                rayKnee = max(refLum * 3.5, 0.75);
+                q75Lum = lums[(nValid * 3u) / 4u - 1u];
+                maxRayLum = lums[nValid - 1u];
+                rayKnee = max(q75Lum * 3.5, 0.75);
             }
         }
 #endif
@@ -331,21 +364,15 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             sumTotalW += gRayTotalWeight[r];
         }
 
-        float coverage = (sumTotalW > 1e-6 ? saturate(sumW / sumTotalW) : 0.0) * saturate(gRayOriginAndConf.w);
-        float3 currIrr = sumW > 1e-6 ? (kRomaPi * sumRad / sumW) : float3(0.0);
+        coverage = (sumTotalW > 1e-6 ? saturate(sumW / sumTotalW) : 0.0) * saturate(gRayOriginAndConf.w);
+        currIrr = sumW > 1e-6 ? (kRomaPi * sumRad / sumW) : float3(0.0);
         if (!all(isfinite(currIrr))) {
             currIrr = float3(0.0);
             coverage = 0.0;
         }
         currIrr = max(currIrr, float3(0.0));
 
-        float3 finalIrr = currIrr;
-        float finalConf = coverage;
-        uint finalAge = 1u;
-        float currLum = dot(currIrr, float3(0.2126, 0.7152, 0.0722));
-        float meanLum = currLum;
-        float meanLumSq = currLum * currLum;
-
+        uint prevSticky = 0u;
         bool allowHist = sp.rayAndHistory.z != 0u && sp.temporalAndFilter.x > 0.0 && sp.temporalAndFilter.w < 0.0;
         if (allowHist) {
             float4 prevClip = mul(sp.prevViewProj, float4(anchorPos, 1.0));
@@ -386,39 +413,146 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                             histLumSum += unpackHalf2(prev.lumMoments.x) * w;
                             histAgeSum += float(prev.ageAndVersion.x) * w;
                             histWeightSum += w;
+                            prevSticky = max(prevSticky, (prev.normalAndSurface.y >> 17u) & 7u);
                         }
                     }
 
                     if (histWeightSum > 1e-5) {
-                        float3 histIrr = histIrrSum / histWeightSum;
-                        float2 histLum = histLumSum / histWeightSum;
-                        float prevAge = histAgeSum / histWeightSum;
-#if WORLD_PROBE_SURFACE_CACHE
-                        if (prevAge >= 3.0 && currLum > 1e-5) {
-                            float sigma = sqrt(max(histLum.y - histLum.x * histLum.x, 0.0));
-                            float maxCurrLum = max(histLum.x + 3.0 * sigma + 0.15, histLum.x * 2.5 + 0.25);
-                            if (currLum > maxCurrLum) {
-                                currIrr *= (maxCurrLum / currLum);
-                                currLum = maxCurrLum;
-                            }
-                        }
-#endif
-                        float maxHistW = saturate(sp.temporalAndFilter.x);
-                        float ageCap = prevAge / (prevAge + 1.0);
-                        float hHist = min(maxHistW, ageCap);
-                        finalIrr = lerp(currIrr, histIrr, hHist);
-                        meanLum = lerp(currLum, histLum.x, hHist);
-                        meanLumSq = lerp(currLum * currLum, histLum.y, hHist);
-                        finalAge = min(uint(round(prevAge)) + 1u, 64u);
-                        finalConf = max(coverage, 0.5);
+                        histIrr = histIrrSum / histWeightSum;
+                        histLum = histLumSum / histWeightSum;
+                        prevAge = histAgeSum / histWeightSum;
+                        hasValidHist = true;
                     }
                 }
             }
         }
 
+#if WORLD_PROBE_SURFACE_CACHE
+        bool highVar = (nValid >= 4u) && (maxRayLum > max(q75Lum * 2.5, 0.75));
+        bool periodicProbe = ((tileX + tileY * 2u + frameIdx) & 3u) == 0u;
+        bool runSupplement = (wp.surfaceCacheInfo.z == 0u) && (sp.temporalAndFilter.w < 0.0) &&
+                             (rayCount >= 16u) && (highVar || (prevSticky > 0u) || periodicProbe);
+        gSupplementRomaIrrAndFlag = float4(currIrr, runSupplement ? 1.0 : 0.0);
+        gPrevStickyMeta = prevSticky | (highVar ? 0x100u : 0u);
+#endif
+    }
+
+#if WORLD_PROBE_SURFACE_CACHE
+    GroupMemoryBarrierWithGroupSync();
+
+    // 3b. Spec 0280 / ADR 0317: workgroup-uniform 16-ray bounded stratified cosine BOM-DDA (maxSteps=64).
+    if (gSupplementRomaIrrAndFlag.w > 0.5) {
+        float3 dir = sampleStratifiedCosineDir(anchorN, tid, tileX, tileY, frameIdx);
+        float3 halfExtents = wp.volumeHalfExtentsAndBeta.x > 0.0 ? wp.volumeHalfExtentsAndBeta.xyz
+                                                                 : float3(wp.volumeCenterAndHalf.w);
+        RomaTraceHit hit = traceBomDdaBounded(bomWords, wp.volumeCenterAndHalf.xyz, halfExtents,
+                                              wp.romaInfo.x, wp.romaInfo.y, rayOrigin, dir, 64u);
+        float3 sRad = float3(0.0);
+        float sW = 0.0;
+        if (hit.status == kTraceHit) {
+            float4 s = lookupSurfaceCacheVoxel(bomWords, columnOffsets, surfaceStatic, surfaceLitRadiance,
+                                               hit.cell, wp.romaInfo.x, wp.romaInfo.y, wp.surfaceCacheInfo.x, dir);
+            sRad = s.rgb;
+            sW = saturate(s.a);
+        } else if (hit.status == kTraceEscape) {
+            sRad = (wp.surfaceCacheInfo.y != 0u) ? max(skyEnvCube.SampleLevel(dir, 0.0).rgb, float3(0.0)) : float3(0.0);
+            sW = 1.0;
+        } else if (hit.status == kTraceMaxSteps) {
+            // Energy-conserving ROMA far-field continuation: no sky leak indoors, no energy drop outdoors.
+            sRad = gSupplementRomaIrrAndFlag.rgb / kRomaPi;
+            sW = 1.0;
+        }
+        gRayRadAndWeight[tid] = float4(sRad, sW);
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+#endif
+
+    // 4. Thread 0 finalizes cosine supplement (if run), blends temporal history, and stores 48 B anchor.
+    if (tid == 0u) {
+        uint stickyCooldown = 0u;
+#if WORLD_PROBE_SURFACE_CACHE
+        if (gSupplementRomaIrrAndFlag.w > 0.5) {
+            float ddaLums[16];
+            uint dValid = 0u;
+            for (uint r = 0u; r < 16u; ++r) {
+                if (gRayRadAndWeight[r].w > 1e-6) {
+                    float l = dot(gRayRadAndWeight[r].rgb, float3(0.2126, 0.7152, 0.0722));
+                    uint j = dValid;
+                    while (j > 0u && ddaLums[j - 1u] > l) {
+                        ddaLums[j] = ddaLums[j - 1u];
+                        --j;
+                    }
+                    ddaLums[j] = l;
+                    ++dValid;
+                }
+            }
+            float ddaKnee = (dValid >= 4u) ? max(ddaLums[(dValid * 3u) / 4u - 1u] * 6.0, 2.0) : 1e30;
+            float3 ddaSumRad = float3(0.0);
+            float ddaSumW = 0.0;
+            for (uint r = 0u; r < 16u; ++r) {
+                float3 rRad = gRayRadAndWeight[r].rgb;
+                float rW = gRayRadAndWeight[r].w;
+                if (rW > 1e-6 && ddaKnee < 1e20) {
+                    float rLum = dot(rRad, float3(0.2126, 0.7152, 0.0722));
+                    if (rLum > ddaKnee) {
+                        float excess = rLum - ddaKnee;
+                        float compLum = ddaKnee + excess / (1.0 + excess / max(ddaKnee, 1e-3));
+                        rRad *= (compLum / rLum);
+                    }
+                }
+                ddaSumRad += rRad * rW;
+                ddaSumW += rW;
+            }
+            float3 ddaIrr = (ddaSumW > 1e-6) ? (kRomaPi * ddaSumRad / ddaSumW) : float3(0.0);
+            if (!all(isfinite(ddaIrr))) ddaIrr = float3(0.0);
+            ddaIrr = max(ddaIrr, float3(0.0));
+            float ddaCov = saturate(ddaSumW * (1.0 / 16.0)) * saturate(gRayOriginAndConf.w);
+
+            float romaLum = dot(gSupplementRomaIrrAndFlag.rgb, float3(0.2126, 0.7152, 0.0722));
+            float ddaLum = dot(ddaIrr, float3(0.2126, 0.7152, 0.0722));
+            bool highVar = (gPrevStickyMeta & 0x100u) != 0u;
+            bool mismatch = abs(ddaLum - romaLum) > max(0.30 * romaLum, 0.15);
+            uint prevCd = gPrevStickyMeta & 7u;
+            stickyCooldown = (highVar || mismatch) ? 7u : (prevCd > 0u ? (prevCd - 1u) : 0u);
+
+            currIrr = ddaIrr;
+            coverage = ddaCov;
+        }
+#endif
+
+        float3 finalIrr = currIrr;
+        float finalConf = coverage;
+        uint finalAge = 1u;
+        float currLum = dot(currIrr, float3(0.2126, 0.7152, 0.0722));
+        float meanLum = currLum;
+        float meanLumSq = currLum * currLum;
+
+        if (hasValidHist) {
+#if WORLD_PROBE_SURFACE_CACHE
+            if (prevAge >= 3.0 && currLum > 1e-5) {
+                float sigma = sqrt(max(histLum.y - histLum.x * histLum.x, 0.0));
+                float maxCurrLum = max(histLum.x + 3.0 * sigma + 0.15, histLum.x * 2.5 + 0.25);
+                if (currLum > maxCurrLum) {
+                    currIrr *= (maxCurrLum / currLum);
+                    currLum = maxCurrLum;
+                }
+            }
+#endif
+            float maxHistW = saturate(sp.temporalAndFilter.x);
+            float ageCap = prevAge / (prevAge + 1.0);
+            float hHist = min(maxHistW, ageCap);
+            finalIrr = lerp(currIrr, histIrr, hHist);
+            meanLum = lerp(currLum, histLum.x, hHist);
+            meanLumSq = lerp(currLum * currLum, histLum.y, hHist);
+            finalAge = min(uint(round(prevAge)) + 1u, 64u);
+            finalConf = max(coverage, 0.5);
+        }
+
+        uint packedSurface = (gAnchorValidAndOffset & ~0xE0000u) | ((stickyCooldown & 7u) << 17u);
         ScreenProbeAnchor outAnchor;
         outAnchor.worldPosAndDepth = gAnchorPosAndDepth;
-        outAnchor.normalAndSurface = uint2(packOctNormal16(anchorN), gAnchorValidAndOffset);
+        outAnchor.normalAndSurface = uint2(packOctNormal16(anchorN), packedSurface);
         outAnchor.irradianceAndConf = packHalf4(float4(max(finalIrr, float3(0.0)), saturate(finalConf)));
         outAnchor.lumMoments = uint2(packHalf2(float2(meanLum, meanLumSq)), asuint(coverage));
         outAnchor.ageAndVersion = uint2(finalAge, sp.rayAndHistory.w);
