@@ -12,6 +12,7 @@
 #include <atlantis/renderer/projected_decals.h>
 #include <atlantis/renderer/ui_overlay.h>
 #include <atlantis/renderer/viewport_overlay.h>
+#include <atlantis/renderer/water_surfaces.h>
 #include <atlantis/rhi/buffer.h>
 #include <atlantis/rhi/command_list.h>
 #include <atlantis/rhi/hdr_color_target.h>
@@ -318,6 +319,8 @@ struct FrameRenderParams {
   const SkinningInput* skinning = nullptr;
   // Spec 0274 / ADR 0311: optional linear-HDR depth-projected ground decals (post-opaque, pre-transparent).
   const ProjectedDecalsInput* projectedDecals = nullptr;
+  // Spec 0281 / ADR 0318: optional linear-HDR depth-absorbing water surfaces (post-decal, pre-transparent).
+  const WaterSurfacesInput* waterSurfaces = nullptr;
 };
 
 [[nodiscard]] bool intersectsPointLightRange(const DrawItem& item, const std::array<float, 3>& position,

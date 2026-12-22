@@ -1240,6 +1240,50 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
   REQUIRE(atlantis_rt_decal_release_texture(rt, decalTex) == ATLANTIS_RESULT_OK);
   CHECK(atlantis_rt_decal_release_texture(rt, decalTex) == ATLANTIS_RESULT_NOT_FOUND);
 
+  // Spec 0281 R4: C ABI v1.15 water surfaces validation, live render, PNG capture & clear.
+  AtlantisWaterSurface badWater{};
+  badWater.struct_size = 4u;
+  CHECK(atlantis_rt_set_water_surfaces(rt, &badWater, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_set_water_surfaces(rt, nullptr, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  AtlantisWaterSurface water{};
+  water.struct_size = sizeof(AtlantisWaterSurface);
+  water.position[0] = 0.0f; water.position[1] = -0.25f; water.position[2] = 0.0f;
+  water.half_extents[0] = 6.0f; water.half_extents[1] = 6.0f;
+  water.shallow_color[0] = 0.08f; water.shallow_color[1] = 0.36f; water.shallow_color[2] = 0.40f;
+  water.shallow_depth_meters = 1.4f;
+  water.deep_color[0] = 0.02f; water.deep_color[1] = 0.09f; water.deep_color[2] = 0.16f;
+  water.max_opacity = 0.94f;
+  water.foam_color[0] = 0.84f; water.foam_color[1] = 0.90f; water.foam_color[2] = 0.94f;
+  water.foam_intensity = 0.85f;
+  water.depth_absorption = 0.72f;
+  water.foam_depth_meters = 0.65f;
+  water.foam_scale = 0.38f;
+  water.shore_wash_speed = 2.2f;
+  water.wave_scale = 0.32f;
+  water.wave_strength = 0.28f;
+  water.wave_speed = 1.15f;
+  water.vertex_wave_amplitude = 0.04f;
+  water.flow_direction[0] = 0.0f; water.flow_direction[1] = -1.0f;
+  water.refraction_strength = 0.018f;
+  water.fresnel_bias = 0.02f;
+  water.roughness = 0.08f;
+  water.sun_specular_strength = 1.35f;
+  water.time_seconds = 1.25f;
+  water.edge_fade_depth = 0.14f;
+  water.sort_order = 0;
+
+  REQUIRE(atlantis_rt_set_water_surfaces(rt, &water, 1u) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  const std::filesystem::path waterCapPng = capDir / "frame_water.png";
+  REQUIRE(atlantis_rt_capture_frame_png(rt, waterCapPng.generic_string().c_str(), &capW, &capH) == ATLANTIS_RESULT_OK);
+  CHECK(capW > 0u);
+  CHECK(capH > 0u);
+  std::filesystem::remove_all(capDir, capEc);
+
+  REQUIRE(atlantis_rt_set_water_surfaces(rt, nullptr, 0u) == ATLANTIS_RESULT_OK);
+
   REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
   atlantis_rt_destroy(rt);

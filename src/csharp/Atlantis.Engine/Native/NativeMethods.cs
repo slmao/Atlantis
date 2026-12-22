@@ -290,4 +290,7 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_submit_animation_poses(nint runtime, NativeAnimationPoseCommand* commands, uint count);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_water_surfaces(nint runtime, NativeWaterSurface* surfaces, uint count);
 }

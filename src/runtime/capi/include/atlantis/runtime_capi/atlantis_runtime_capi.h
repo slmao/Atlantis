@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 14u
+#define ATLANTIS_CAPI_VERSION_MINOR 15u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -377,6 +377,36 @@ typedef struct AtlantisProjectedDecal {
   int32_t sort_order;
 } AtlantisProjectedDecal;
 
+/* Water surfaces C ABI v1.15 types (Spec 0281 R4 / ADR 0318 D4). */
+typedef struct AtlantisWaterSurface {
+  uint32_t struct_size;
+  float position[3];
+  float euler_radians[3];
+  float half_extents[2];
+  float shallow_color[3];
+  float shallow_depth_meters;
+  float deep_color[3];
+  float max_opacity;
+  float foam_color[3];
+  float foam_intensity;
+  float depth_absorption;
+  float foam_depth_meters;
+  float foam_scale;
+  float shore_wash_speed;
+  float wave_scale;
+  float wave_strength;
+  float wave_speed;
+  float vertex_wave_amplitude;
+  float flow_direction[2];
+  float refraction_strength;
+  float fresnel_bias;
+  float roughness;
+  float sun_specular_strength;
+  float time_seconds;
+  float edge_fade_depth;
+  int32_t sort_order;
+} AtlantisWaterSurface;
+
 typedef struct AtlantisRuntimeConfig {
   uint32_t struct_size;
   const char* application_name;
@@ -534,6 +564,10 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_set_projected_decals(AtlantisRuntime* rt, 
 ATLANTIS_CAPI_API int32_t atlantis_rt_submit_animation_poses(AtlantisRuntime* rt,
                                                              const AtlantisAnimationPoseCommand* commands,
                                                              uint32_t count);
+
+/* Water surfaces C ABI v1.15 hook (Spec 0281 R4 / ADR 0318 D4). */
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_water_surfaces(AtlantisRuntime* rt, const AtlantisWaterSurface* surfaces,
+                                                         uint32_t count);
 
 #ifdef __cplusplus
 }

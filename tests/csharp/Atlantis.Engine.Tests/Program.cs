@@ -1184,6 +1184,38 @@ internal static class Program
         bool threwStaleTex = false;
         try { decals.DrawTexturedQuad(Vector3.Zero, Vector3.One, 0f, tex, DecalColor.White); } catch (ArgumentException) { threwStaleTex = true; }
         Assert(threwStaleTex, "DrawTexturedQuad with released texture handle must throw ArgumentException");
+
+        // Spec 0281 R5: IWaterView, WaterSurface.CreateCoastalEstuary, EmptyWaterView, HeadlessWaterView, and 0 B steady-state alloc.
+        WaterSurface estuary = WaterSurface.CreateCoastalEstuary(
+            new Vector3(0f, -0.25f, 0f), new Vector2(40f, 30f), timeSeconds: 4.5f);
+        Assert(estuary.HalfExtents.X == 40f && estuary.HalfExtents.Y == 30f, "CreateCoastalEstuary half extents mismatch");
+        Assert(MathF.Abs(estuary.TimeSeconds - 4.5f) < 1e-6f && estuary.FoamIntensity > 0f && estuary.DepthAbsorption > 0f,
+            "CreateCoastalEstuary optical defaults mismatch");
+
+        Assert(EmptyWaterView.Instance.Count == 0, "EmptyWaterView.Count must be 0");
+        EmptyWaterView.Instance.Draw(estuary);
+        Assert(EmptyWaterView.Instance.Count == 0, "EmptyWaterView.Draw must be a no-op");
+
+        var water = new HeadlessWaterView();
+        for (int i = 0; i < 20; ++i)
+        {
+            water.Draw(estuary with { SortOrder = i, TimeSeconds = i * 0.5f });
+        }
+        Assert(water.Count == 16 && water.Surfaces.Count == 16, $"HeadlessWaterView must cap at 16 surfaces, got {water.Count}");
+        Assert(water.Surfaces[0].SortOrder == 0 && water.Surfaces[15].SortOrder == 15, "HeadlessWaterView surface order mismatch");
+
+        water.Clear();
+        Assert(water.Count == 0, "HeadlessWaterView.Clear must reset Count to 0");
+        long allocWaterBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int iter = 0; iter < 50; ++iter)
+        {
+            water.Clear();
+            WaterSurface frameWater = WaterSurface.CreateCoastalEstuary(
+                new Vector3(0f, -0.1f, 0f), new Vector2(30f, 30f), timeSeconds: iter * 0.016f);
+            water.Draw(in frameWater);
+        }
+        long allocWaterAfter = GC.GetAllocatedBytesForCurrentThread();
+        Assert(allocWaterAfter - allocWaterBefore == 0, $"HeadlessWaterView allocated {allocWaterAfter - allocWaterBefore} B in steady state");
     }
 
     private static void TestLiveHudAndAudio(Dictionary<string, string> opts)

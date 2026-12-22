@@ -1135,6 +1135,27 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
             throw new InvalidOperationException($"SetProjectedDecals(count={decals.Length}) failed ({(NativeResult)rc}): {LastError()}");
     }
 
+    internal void SetWaterSurfaces(ReadOnlySpan<NativeWaterSurface> surfaces)
+    {
+        int rc;
+        long t0 = Stopwatch.GetTimestamp();
+        if (surfaces.IsEmpty)
+        {
+            rc = NativeMethods.atlantis_rt_set_water_surfaces(_handle, null, 0u);
+        }
+        else
+        {
+            fixed (NativeWaterSurface* ptr = surfaces)
+            {
+                rc = NativeMethods.atlantis_rt_set_water_surfaces(_handle, ptr, (uint)surfaces.Length);
+            }
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetWaterSurfaces(count={surfaces.Length}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
     private static TransformData ToManaged(in NativeTransform tr) =>
         new(new Vector3(tr.PosX, tr.PosY, tr.PosZ),
             new Vector3(tr.EulerX, tr.EulerY, tr.EulerZ),

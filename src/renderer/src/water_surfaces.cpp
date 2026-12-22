@@ -1,0 +1,75 @@
+#include <atlantis/renderer/water_surfaces.h>
+
+#include <atlantis/assert.h>
+
+namespace atlantis::renderer {
+
+rhi::VertexInputLayout waterSurfaceVertexInputLayout() {
+  return rhi::VertexInputLayout{
+      .strideBytes = sizeof(float) * 3U,
+      .attributes = {
+          {.location = 0U, .offsetBytes = 0U, .format = rhi::VertexAttributeFormat::Float3},
+      },
+  };
+}
+
+std::vector<float> waterSurfaceGridVertices() {
+  std::vector<float> verts;
+  verts.reserve(static_cast<std::size_t>(kWaterSurfaceGridVertexCount) * 3U);
+  const float invCells = 1.0f / static_cast<float>(kWaterSurfaceGridCells);
+  for (std::uint32_t iz = 0U; iz <= kWaterSurfaceGridCells; ++iz) {
+    const float z = -0.5f + static_cast<float>(iz) * invCells;
+    for (std::uint32_t ix = 0U; ix <= kWaterSurfaceGridCells; ++ix) {
+      const float x = -0.5f + static_cast<float>(ix) * invCells;
+      verts.push_back(x);
+      verts.push_back(0.0f);
+      verts.push_back(z);
+    }
+  }
+  return verts;
+}
+
+std::vector<std::uint16_t> waterSurfaceGridIndices() {
+  std::vector<std::uint16_t> indices;
+  indices.reserve(kWaterSurfaceGridIndexCount);
+  const std::uint32_t stride = kWaterSurfaceGridCells + 1U;
+  for (std::uint32_t iz = 0U; iz < kWaterSurfaceGridCells; ++iz) {
+    for (std::uint32_t ix = 0U; ix < kWaterSurfaceGridCells; ++ix) {
+      const auto i00 = static_cast<std::uint16_t>(iz * stride + ix);
+      const auto i10 = static_cast<std::uint16_t>(iz * stride + ix + 1U);
+      const auto i01 = static_cast<std::uint16_t>((iz + 1U) * stride + ix);
+      const auto i11 = static_cast<std::uint16_t>((iz + 1U) * stride + ix + 1U);
+      // CCW +Y-facing triangles in right-handed XZ plane (z increases toward +Z).
+      indices.push_back(i00);
+      indices.push_back(i01);
+      indices.push_back(i11);
+      indices.push_back(i00);
+      indices.push_back(i11);
+      indices.push_back(i10);
+    }
+  }
+  return indices;
+}
+
+std::uint32_t recordWaterSurfaces(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
+                                  const rhi::HdrColorTarget& sceneColor, const rhi::Texture& depthTarget,
+                                  const WaterSurfacesInput& water) {
+  ATLANTIS_CHECK_MSG(depthTarget.isSampleable(), "recordWaterSurfaces(): depthTarget must be sampleable");
+  if (water.instanceCount == 0U) return 0U;
+
+  commandList.bindPipeline(water.waterPipeline);
+  commandList.bindUniformBuffer(cameraUniformBuffer);
+  commandList.bindTexture(1U, sceneColor, water.linearSampler);
+  commandList.bindDepthTexture(2U, depthTarget, water.depthSampler);
+  commandList.bindStorageBuffer(water.instanceStorageBuffer);
+  commandList.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding, water.instanceStorageBuffer);
+  commandList.bindVertexBuffer(water.gridVertexBuffer);
+  commandList.bindIndexBuffer(water.gridIndexBuffer);
+
+  WaterSurfacePushConstants push = water.pushConstants;
+  commandList.pushConstant(&push, sizeof(push));
+  commandList.drawIndexedInstanced(kWaterSurfaceGridIndexCount, water.instanceCount, 0U, 0, 0U);
+  return 1U;
+}
+
+}  // namespace atlantis::renderer

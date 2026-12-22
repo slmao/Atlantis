@@ -1107,17 +1107,27 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
       if (uiVs.has_value() && uiFs.has_value()) uiRenderHost_.setShaderPaths(uiVs->string(), uiFs->string());
       const auto decalVs = manifest.value().resolveVertexSpirv("projected_decal");
       const auto decalFs = manifest.value().resolveFragmentSpirv("projected_decal");
+      const auto waterVs = manifest.value().resolveVertexSpirv("water_surface");
+      const auto waterFs = manifest.value().resolveFragmentSpirv("water_surface");
       const auto copyVs = manifest.value().resolveVertexSpirv("temporal_antialiasing/composite");
       const auto copyFs = manifest.value().resolveFragmentSpirv("temporal_antialiasing/composite");
       if (decalVs.has_value() && decalFs.has_value() && copyVs.has_value() && copyFs.has_value()) {
         decalHost_.setShaderPaths(decalVs->string(), decalFs->string(), copyVs->string(), copyFs->string());
       }
+      if (waterVs.has_value() && waterFs.has_value() && copyVs.has_value() && copyFs.has_value()) {
+        waterHost_.setShaderPaths(waterVs->string(), waterFs->string(), copyVs->string(), copyFs->string());
+      }
     }
   } else {
     const auto* decalArt = renderPipeline_->shaders().findArtifact("projected_decal");
+    const auto* waterArt = renderPipeline_->shaders().findArtifact("water_surface");
     const auto* copyArt = renderPipeline_->shaders().findArtifact("temporal_antialiasing/composite");
     if (decalArt != nullptr && copyArt != nullptr) {
       decalHost_.setShaderPaths(decalArt->vertexSpirv.string(), decalArt->fragmentSpirv.string(),
+                                copyArt->vertexSpirv.string(), copyArt->fragmentSpirv.string());
+    }
+    if (waterArt != nullptr && copyArt != nullptr) {
+      waterHost_.setShaderPaths(waterArt->vertexSpirv.string(), waterArt->fragmentSpirv.string(),
                                 copyArt->vertexSpirv.string(), copyArt->fragmentSpirv.string());
     }
   }
@@ -1452,6 +1462,7 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
     hudHost_.setCommands({});
     uiRenderHost_.clearBatches();
     decalHost_.clearDecals();
+    waterHost_.clearWaterSurfaces();
   }
   std::erase_if(meshResourceMap_, unreferenced(meshes));
   std::erase_if(pickGeometry_, unreferenced(meshes));
@@ -2443,10 +2454,10 @@ void RuntimeApplication::runFrame() {
       .enableDeferredPath = kEnableDeferredPath,
 #ifdef ATLANTIS_OPAQUE_PROBE
       .allowPlanar = false,
-      .preserveSampleableDepth = probeDeferred_ || decalHost_.hasDecals(),
+      .preserveSampleableDepth = probeDeferred_ || decalHost_.hasDecals() || waterHost_.hasWaterSurfaces(),
 #else
       .allowPlanar = true,
-      .preserveSampleableDepth = decalHost_.hasDecals(),
+      .preserveSampleableDepth = decalHost_.hasDecals() || waterHost_.hasWaterSurfaces(),
 #endif
       .diffuseGiSurfaceCache = (diffuseGiSurfaceCache_ && !diffuseGiSurfaceCache_->bomWords.empty())
                                    ? &*diffuseGiSurfaceCache_
@@ -2532,17 +2543,29 @@ void RuntimeApplication::runFrame() {
   const bool drawUi = !overlay_ && uiRenderHost_.hasBatches() && uiRenderHost_.prepareForFormat(*device_, currentFormat);
   const bool drawHud = !overlay_ && hudHost_.hasCommands() && hudHost_.prepareForFormat(*device_, currentFormat);
   std::optional<renderer::ProjectedDecalsInput> preparedDecals;
-  if (decalHost_.hasDecals() && liveView_.depthTexture && liveView_.depthTexture->isSampleable()) {
+  std::optional<renderer::WaterSurfacesInput> preparedWater;
+  const bool sampleableLiveDepth = liveView_.depthTexture && liveView_.depthTexture->isSampleable();
+  if (sampleableLiveDepth && (decalHost_.hasDecals() || waterHost_.hasWaterSurfaces())) {
     const bool hasTransparentDraw = std::ranges::any_of(drawItems, [](const DrawItem& item) {
       return renderer::isTransparentAlphaMode(item.material->alphaMode());
     });
-    const bool needBlendContinuation = !prepared.deferredActive && hasTransparentDraw &&
-                                       !(prepared.temporal && prepared.temporal->composition) &&
-                                       !(prepared.depthOfField && prepared.depthOfField->continuation);
-    if (auto d = decalHost_.prepareForFrame(*device_, currentExtent, prepared.beautyCamera.view,
-                                            prepared.beautyCamera.projection, prepared.primaryFrustumClip,
-                                            needBlendContinuation)) {
-      preparedDecals.emplace(*d);
+    const bool needLateBlend = !prepared.deferredActive && hasTransparentDraw &&
+                               !(prepared.temporal && prepared.temporal->composition) &&
+                               !(prepared.depthOfField && prepared.depthOfField->continuation);
+    if (waterHost_.hasWaterSurfaces()) {
+      if (auto w = waterHost_.prepareForFrame(*device_, currentExtent, prepared.beautyCamera.view,
+                                              prepared.beautyCamera.projection, prepared.primaryFrustumClip,
+                                              needLateBlend)) {
+        preparedWater.emplace(*w);
+      }
+    }
+    if (decalHost_.hasDecals()) {
+      const bool decalBlendCont = needLateBlend && !preparedWater.has_value();
+      if (auto d = decalHost_.prepareForFrame(*device_, currentExtent, prepared.beautyCamera.view,
+                                              prepared.beautyCamera.projection, prepared.primaryFrustumClip,
+                                              decalBlendCont)) {
+        preparedDecals.emplace(*d);
+      }
     }
   }
 #ifdef ATLANTIS_OPAQUE_PROBE
@@ -2591,6 +2614,7 @@ void RuntimeApplication::runFrame() {
           .directionalCascades = directionalCascades ? &*directionalCascades : nullptr,
           .skinJointPaletteBuffer = skinJointPaletteBuffer,
           .projectedDecals = preparedDecals ? &*preparedDecals : nullptr,
+          .waterSurfaces = preparedWater ? &*preparedWater : nullptr,
       });
   ATL_PROFILE_VALUE("renderables_drawn", sceneEnd.stats.primaryDrawn);
   ATL_PROFILE_VALUE("renderables_culled", sceneEnd.stats.primaryCulled);
@@ -3729,6 +3753,7 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   sampledTextureResourceMap_.clear();
   cameraBuffer_.reset();
   audioHost_.shutdown();
+  waterHost_.releaseGpuResources(device_.get());
   decalHost_.releaseGpuResources(device_.get());
   uiRenderHost_.releaseGpuResources(device_.get());
   hudHost_.releaseGpuResources();
@@ -3872,6 +3897,14 @@ bool RuntimeApplication::setProjectedDecals(std::span<const ProjectedDecalComman
 void RuntimeApplication::clearProjectedDecals() noexcept { decalHost_.clearDecals(); }
 
 std::size_t RuntimeApplication::projectedDecalCount() const noexcept { return decalHost_.decalCount(); }
+
+bool RuntimeApplication::setWaterSurfaces(std::span<const WaterSurfaceCommand> surfaces) {
+  return waterHost_.setWaterSurfaces(surfaces);
+}
+
+void RuntimeApplication::clearWaterSurfaces() noexcept { waterHost_.clearWaterSurfaces(); }
+
+std::size_t RuntimeApplication::waterSurfaceCount() const noexcept { return waterHost_.waterSurfaceCount(); }
 
 std::optional<std::uint32_t> RuntimeApplication::loadAudioWav(const std::string& utf8Path) {
   return audioHost_.loadWavFile(utf8Path);
