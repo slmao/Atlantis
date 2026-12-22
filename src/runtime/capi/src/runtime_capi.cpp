@@ -2473,4 +2473,109 @@ int32_t atlantis_rt_attach_entity_to_socket(AtlantisRuntime* rt, const AtlantisG
   }
 }
 
+int32_t atlantis_rt_lod_register_mesh_group(AtlantisRuntime* rt, const AtlantisMeshLodGroupDesc* desc) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisMeshLodGroupDesc) == 120u);
+    static_assert(sizeof(AtlantisLodStats) == 36u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (desc == nullptr || desc->struct_size != sizeof(AtlantisMeshLodGroupDesc)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisMeshLodGroupDesc is null or struct_size mismatch");
+    }
+    if (desc->level_count == 0u || desc->level_count > ATLANTIS_LOD_MAX_LEVELS) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "level_count must be in [1..4]");
+    }
+    auto baseGuid = atlantis::asset_system::assetGuidFromBytes(toGuidBytes(desc->base_mesh_guid));
+    if (baseGuid.isErr()) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "base_mesh_guid is nil");
+    }
+
+    atlantis::runtime::MeshLodGroupRegistration reg{};
+    reg.baseMeshGuid = baseGuid.value();
+    reg.levelCount = desc->level_count;
+    reg.shadowLodBias = desc->shadow_lod_bias;
+    reg.hysteresis = desc->hysteresis;
+    reg.cullScreenHeight = desc->cull_screen_height;
+    reg.boundingRadiusOverride = desc->bounding_radius_override;
+    for (uint32_t i = 0; i < desc->level_count; ++i) {
+      auto lvlGuid = atlantis::asset_system::assetGuidFromBytes(toGuidBytes(desc->level_mesh_guids[i]));
+      if (lvlGuid.isErr()) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "level_mesh_guids entry is nil");
+      }
+      reg.levelMeshGuids[i] = lvlGuid.value();
+      reg.minScreenHeights[i] = desc->min_screen_heights[i];
+    }
+
+    const auto res = rt->app->registerMeshLodGroup(reg);
+    if (res.isErr()) {
+      return mapLifecycleError(res.error(), "registerMeshLodGroup failed");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_lod_register_mesh_group");
+  }
+}
+
+int32_t atlantis_rt_lod_unregister_mesh_group(AtlantisRuntime* rt, const AtlantisGuid* base_mesh_guid) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (base_mesh_guid == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "base_mesh_guid is null");
+    }
+    auto baseGuid = atlantis::asset_system::assetGuidFromBytes(toGuidBytes(*base_mesh_guid));
+    if (baseGuid.isErr()) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "base_mesh_guid is nil");
+    }
+    if (!rt->app->unregisterMeshLodGroup(baseGuid.value())) {
+      return failWith(ATLANTIS_RESULT_NOT_FOUND, "mesh LOD group not registered");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_lod_unregister_mesh_group");
+  }
+}
+
+int32_t atlantis_rt_lod_set_global_bias(AtlantisRuntime* rt, float lod_bias, int32_t forced_lod) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (!rt->app->setGlobalLodBias(lod_bias, forced_lod)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid lod_bias or forced_lod");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_lod_set_global_bias");
+  }
+}
+
+int32_t atlantis_rt_lod_get_stats(const AtlantisRuntime* rt, AtlantisLodStats* out_stats) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_stats == nullptr || out_stats->struct_size != sizeof(AtlantisLodStats)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_stats is null or struct_size mismatch");
+    }
+    const atlantis::runtime::RuntimeLodStats st = rt->app->lodStats();
+    out_stats->registered_groups = st.registeredGroups;
+    for (uint32_t i = 0; i < ATLANTIS_LOD_MAX_LEVELS; ++i) {
+      out_stats->primary_lod_counts[i] = st.primaryLodCounts[i];
+    }
+    out_stats->primary_lod_culled = st.primaryLodCulled;
+    out_stats->global_lod_bias = st.globalLodBias;
+    out_stats->forced_lod = st.forcedLod;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_lod_get_stats");
+  }
+}
+
 }  // extern "C"

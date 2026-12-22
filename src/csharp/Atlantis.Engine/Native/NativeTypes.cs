@@ -538,3 +538,81 @@ internal unsafe struct NativeAnimationSocketPose
     public fixed float WorldMatrix[16];
     public uint Valid;
 }
+
+// 120-byte sequential layout matching AtlantisMeshLodGroupDesc in atlantis_runtime_capi.h (Spec 0283 R4 / C ABI v1.17).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeMeshLodGroupDesc
+{
+    public uint StructSize;
+    public NativeGuid BaseMeshGuid;
+    public NativeGuid Level0MeshGuid;
+    public NativeGuid Level1MeshGuid;
+    public NativeGuid Level2MeshGuid;
+    public NativeGuid Level3MeshGuid;
+    public float MinScreenHeight0;
+    public float MinScreenHeight1;
+    public float MinScreenHeight2;
+    public float MinScreenHeight3;
+    public uint LevelCount;
+    public uint ShadowLodBias;
+    public float Hysteresis;
+    public float CullScreenHeight;
+    public float BoundingRadiusOverride;
+
+    internal static unsafe NativeMeshLodGroupDesc From(in MeshLodGroupDesc group)
+    {
+        uint count = 1u;
+        var d = new NativeMeshLodGroupDesc
+        {
+            StructSize = (uint)sizeof(NativeMeshLodGroupDesc),
+            BaseMeshGuid = NativeGuid.FromAsset(group.BaseMeshGuid),
+            Level0MeshGuid = NativeGuid.FromAsset(group.Level0.MeshGuid),
+            MinScreenHeight0 = group.Level0.MinScreenHeight,
+            ShadowLodBias = group.ShadowLodBias,
+            Hysteresis = group.Hysteresis,
+            CullScreenHeight = group.CullScreenHeight,
+            BoundingRadiusOverride = group.BoundingRadiusOverride,
+        };
+        if (group.Level1 is { } l1)
+        {
+            count = 2u;
+            d.Level1MeshGuid = NativeGuid.FromAsset(l1.MeshGuid);
+            d.MinScreenHeight1 = l1.MinScreenHeight;
+            if (group.Level2 is { } l2)
+            {
+                count = 3u;
+                d.Level2MeshGuid = NativeGuid.FromAsset(l2.MeshGuid);
+                d.MinScreenHeight2 = l2.MinScreenHeight;
+                if (group.Level3 is { } l3)
+                {
+                    count = 4u;
+                    d.Level3MeshGuid = NativeGuid.FromAsset(l3.MeshGuid);
+                    d.MinScreenHeight3 = l3.MinScreenHeight;
+                }
+            }
+        }
+        d.LevelCount = count;
+        return d;
+    }
+}
+
+// 36-byte sequential layout matching AtlantisLodStats in atlantis_runtime_capi.h (Spec 0283 R4 / C ABI v1.17).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeLodStats
+{
+    public uint StructSize;
+    public uint RegisteredGroups;
+    public uint PrimaryLodCount0;
+    public uint PrimaryLodCount1;
+    public uint PrimaryLodCount2;
+    public uint PrimaryLodCount3;
+    public uint PrimaryLodCulled;
+    public float GlobalLodBias;
+    public int ForcedLod;
+
+    internal static unsafe NativeLodStats CreateEmpty() => new() { StructSize = (uint)sizeof(NativeLodStats) };
+
+    internal readonly LodStats ToManaged() =>
+        new(RegisteredGroups, PrimaryLodCount0, PrimaryLodCount1, PrimaryLodCount2, PrimaryLodCount3,
+            PrimaryLodCulled, GlobalLodBias, ForcedLod);
+}

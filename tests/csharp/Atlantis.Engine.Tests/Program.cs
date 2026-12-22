@@ -1216,6 +1216,50 @@ internal static class Program
         }
         long allocWaterAfter = GC.GetAllocatedBytesForCurrentThread();
         Assert(allocWaterAfter - allocWaterBefore == 0, $"HeadlessWaterView allocated {allocWaterAfter - allocWaterBefore} B in steady state");
+
+        // Spec 0283 R5: ILodView, MeshLodGroupDesc.Create, EmptyLodView, HeadlessLodView, and 0 B steady-state alloc.
+        AssetGuid lod0Id = AssetGuid.Parse("11111111-1111-4111-8111-111111111111");
+        AssetGuid lod1Id = AssetGuid.Parse("22222222-2222-4222-8222-222222222222");
+        AssetGuid lod2Id = AssetGuid.Parse("33333333-3333-4333-8333-333333333333");
+        MeshLodGroupDesc lodGroup = MeshLodGroupDesc.Create(
+            lod0Id, 0.14f, lod1Id, 0.05f, lod2Id, 0.0f,
+            shadowLodBias: 1u, hysteresis: 0.02f, cullScreenHeight: 0.008f, boundingRadiusOverride: 1.5f);
+        Assert(lodGroup.LevelCount == 3u && lodGroup.ShadowLodBias == 1u, "MeshLodGroupDesc.Create mismatch");
+
+        Assert(!EmptyLodView.Instance.RegisterMeshGroup(in lodGroup), "EmptyLodView.RegisterMeshGroup must return false");
+        Assert(!EmptyLodView.Instance.UnregisterMeshGroup(lod0Id), "EmptyLodView.UnregisterMeshGroup must return false");
+        Assert(EmptyLodView.Instance.GetStats() == LodStats.Empty, "EmptyLodView.GetStats must return LodStats.Empty");
+
+        var lodView = new HeadlessLodView();
+        Assert(lodView.RegisterMeshGroup(in lodGroup), "HeadlessLodView must accept valid 3-level group");
+        Assert(lodView.RegisteredGroups.Count == 1, "HeadlessLodView must record registered group");
+        MeshLodGroupDesc badAscending = MeshLodGroupDesc.Create(lod0Id, 0.05f, lod1Id, 0.20f);
+        Assert(!lodView.RegisterMeshGroup(in badAscending), "HeadlessLodView must reject ascending screen-height thresholds");
+
+        lodView.SetGlobalBias(0.5f, forcedLod: 1);
+        LodStats lodSt = lodView.GetStats();
+        Assert(lodSt.RegisteredGroups == 1u && MathF.Abs(lodSt.GlobalLodBias - 0.5f) < 1e-6f && lodSt.ForcedLod == 1,
+            $"unexpected HeadlessLodView stats: {lodSt}");
+
+        bool threwBadLodBias = false;
+        try { lodView.SetGlobalBias(float.NaN); } catch (ArgumentOutOfRangeException) { threwBadLodBias = true; }
+        Assert(threwBadLodBias, "HeadlessLodView.SetGlobalBias must reject NaN");
+        bool threwBadForcedLod = false;
+        try { lodView.SetGlobalBias(0f, forcedLod: 4); } catch (ArgumentOutOfRangeException) { threwBadForcedLod = true; }
+        Assert(threwBadForcedLod, "HeadlessLodView.SetGlobalBias must reject forcedLod >= 4");
+
+        long allocLodBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int iter = 0; iter < 50; ++iter)
+        {
+            lodView.SetGlobalBias(iter * 0.01f, -1);
+            LodStats s = lodView.GetStats();
+            if (s.RegisteredGroups != 1u) throw new InvalidOperationException("unexpected group count");
+        }
+        long allocLodAfter = GC.GetAllocatedBytesForCurrentThread();
+        Assert(allocLodAfter - allocLodBefore == 0, $"HeadlessLodView allocated {allocLodAfter - allocLodBefore} B in steady state");
+
+        Assert(lodView.UnregisterMeshGroup(lod0Id), "HeadlessLodView.UnregisterMeshGroup must return true");
+        Assert(!lodView.UnregisterMeshGroup(lod0Id), "Double UnregisterMeshGroup must return false");
     }
 
     private static void TestLiveHudAndAudio(Dictionary<string, string> opts)

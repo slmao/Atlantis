@@ -4,6 +4,7 @@
 
 #include <atlantis/renderer/material.h>
 #include <atlantis/renderer/mesh.h>
+#include <atlantis/renderer/mesh_lod.h>
 
 namespace atlantis::renderer {
 
@@ -27,6 +28,10 @@ struct DrawItem {
   // and starting SkinMatrix3x4 index inside FrameRenderParams::skinning->jointPaletteBuffer.
   const rhi::Buffer* skinBuffer = nullptr;
   std::uint32_t skinJointPaletteOffset = 0;
+  // Spec 0283 / ADR 0320 D1: optional Renderer-native screen-coverage MeshLodGroup and per-entity
+  // 1-byte hysteresis slot (caller-owned; null keeps the static single-mesh fast path).
+  const MeshLodGroup* lodGroup = nullptr;
+  std::uint8_t* lodHysteresisSlot = nullptr;
 };
 
 }  // namespace atlantis::renderer

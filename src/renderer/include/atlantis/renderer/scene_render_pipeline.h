@@ -658,6 +658,8 @@ struct LiveViewRecordBindings {
   const ProjectedDecalsInput* projectedDecals = nullptr;
   // Spec 0281 / ADR 0318: optional linear-HDR depth-absorbing water surfaces.
   const WaterSurfacesInput* waterSurfaces = nullptr;
+  // Spec 0283 / ADR 0320: optional camera projection metrics & global bias for MeshLodGroup selection.
+  std::optional<LodCameraParams> lodCamera = std::nullopt;
 };
 
 // Concrete, move-only, frame-thread-only rendering pipeline orchestrator (Spec 0196 / ADR 0237).

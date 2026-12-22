@@ -185,6 +185,18 @@ class AnimationHost {
   void loadForScene(const std::string& assetCatalogPath,
                     const std::unordered_map<atlantis::asset_system::AssetId, atlantis::renderer::Mesh>& loadedMeshes);
 
+  // Spec 0283 R3 / ADR 0320 D2: loads sibling .askin + uploads per-vertex GPU skin buffer for a single catalog mesh
+  // (used when registering coarser LOD meshes of a skinned character). Returns true iff a valid skin buffer is ready.
+  [[nodiscard]] bool ensureMeshSkinLoaded(const std::string& assetCatalogPath,
+                                          atlantis::asset_system::AssetId meshAsset,
+                                          const atlantis::renderer::Mesh& mesh,
+                                          atlantis::rhi::Device& device);
+
+  [[nodiscard]] const atlantis::rhi::Buffer* skinBufferForMesh(
+      atlantis::asset_system::AssetId meshAsset) const noexcept;
+  [[nodiscard]] std::uint32_t jointCountForMesh(
+      atlantis::asset_system::AssetId meshAsset) const noexcept;
+
   [[nodiscard]] std::uint32_t clipCountForEntity(const atlantis::world::BakedScene& scene,
                                                  const atlantis::asset_system::EntityGuid& entityGuid,
                                                  std::optional<atlantis::world::ecs::EntityId> resolvedEntity = {}) const noexcept;

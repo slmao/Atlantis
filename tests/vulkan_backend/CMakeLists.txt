@@ -96,6 +96,7 @@ add_executable(atlantis_vulkan_backend_gpu_tests
   scene_surface_cache_gpu_tests.cpp
   projected_decal_gpu_tests.cpp
   water_surface_gpu_tests.cpp
+  mesh_lod_gpu_tests.cpp
 )
 
 target_include_directories(atlantis_vulkan_backend_gpu_tests

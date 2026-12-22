@@ -1320,6 +1320,10 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         .projectedDecals = screenshotDecals ? &*screenshotDecals : nullptr,
         .waterSurfaces = screenshotWater ? &*screenshotWater : nullptr,
 #endif
+        .lodCamera = lodHost_.hasGroups()
+                         ? std::optional(lodHost_.makeCameraParams(
+                               std::array<float, 3>{position.x, position.y, position.z}, camera.projection))
+                         : std::nullopt,
     });
 #ifdef ATLANTIS_DEFERRED_FRAME
     if (screenshotOverlay) {
@@ -2011,6 +2015,9 @@ std::vector<DrawItem> RuntimeApplication::assembleCaptureDrawItems(
         item.skinBuffer = skinBinding.skinBuffer;
         item.skinJointPaletteOffset = skinBinding.jointPaletteOffset;
       }
+      if (lodHost_.hasGroups()) {
+        item.lodGroup = lodHost_.findGroup(renderable.renderable.meshAsset);
+      }
       if (inputOrdinal && &renderable == &renderables[*inputOrdinal]) *trackedOrdinal = drawItems.size();
       drawItems.push_back(item);
     }
@@ -2293,6 +2300,10 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
             .skinJointPaletteBuffer = skinJointPaletteBuffer,
             .projectedDecals = captureGiDecals ? &*captureGiDecals : nullptr,
             .waterSurfaces = captureGiWater ? &*captureGiWater : nullptr,
+            .lodCamera = lodHost_.hasGroups()
+                             ? std::optional(lodHost_.makeCameraParams(prepared.unjitteredCamera.worldPosition,
+                                                                       prepared.unjitteredCamera.projection))
+                             : std::nullopt,
         });
     if (overlayList) {
       static_cast<void>(drawViewportOverlayInto(
@@ -2643,6 +2654,9 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       .skinning = captureSkinning ? &*captureSkinning : nullptr,
       .projectedDecals = captureForwardDecals ? &*captureForwardDecals : nullptr,
       .waterSurfaces = captureForwardWater ? &*captureForwardWater : nullptr,
+      .lodCamera = lodHost_.hasGroups()
+                       ? std::optional(lodHost_.makeCameraParams(cameraWorldPosition, camera.value().projection))
+                       : std::nullopt,
   });
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd,

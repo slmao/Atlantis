@@ -1359,6 +1359,64 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
 
   REQUIRE(atlantis_rt_set_water_surfaces(rt, nullptr, 0u) == ATLANTIS_RESULT_OK);
 
+  // Spec 0283 R4: C ABI v1.17 MeshLodGroup registration, bias, stats, live render, PNG capture & unregister.
+  AtlantisMeshLodGroupDesc badLod{};
+  badLod.struct_size = 8u;
+  CHECK(atlantis_rt_lod_register_mesh_group(rt, &badLod) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_lod_set_global_bias(rt, 99.0f, -1) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_lod_set_global_bias(rt, 0.0f, 5) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  AtlantisLodStats badLodStats{};
+  badLodStats.struct_size = 4u;
+  CHECK(atlantis_rt_lod_get_stats(rt, &badLodStats) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  const auto lodCatalog = atlantis::asset_system::loadAssetCatalog(ATLANTIS_ASSET_CATALOG_PATH);
+  REQUIRE(lodCatalog.isOk());
+  std::vector<AtlantisGuid> lodMeshGuids;
+  for (const auto& rec : lodCatalog.value().records()) {
+    if (rec.type == atlantis::asset_system::CatalogAssetType::Mesh) {
+      AtlantisGuid g{};
+      for (std::size_t i = 0; i < 16; ++i) g.bytes[i] = static_cast<uint8_t>(rec.guid.bytes[i]);
+      lodMeshGuids.push_back(g);
+      if (lodMeshGuids.size() >= 2u) break;
+    }
+  }
+  REQUIRE(lodMeshGuids.size() >= 2u);
+
+  AtlantisMeshLodGroupDesc lodDesc{};
+  lodDesc.struct_size = sizeof(AtlantisMeshLodGroupDesc);
+  lodDesc.base_mesh_guid = lodMeshGuids[0];
+  lodDesc.level_mesh_guids[0] = lodMeshGuids[0];
+  lodDesc.level_mesh_guids[1] = lodMeshGuids[1];
+  lodDesc.min_screen_heights[0] = 0.25f;
+  lodDesc.min_screen_heights[1] = 0.0f;
+  lodDesc.level_count = 2u;
+  lodDesc.shadow_lod_bias = 1u;
+  lodDesc.hysteresis = 0.02f;
+  lodDesc.cull_screen_height = 0.0f;
+  lodDesc.bounding_radius_override = 1.0f;
+
+  REQUIRE(atlantis_rt_lod_register_mesh_group(rt, &lodDesc) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_lod_set_global_bias(rt, 0.5f, 1) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  AtlantisLodStats lodStats{};
+  lodStats.struct_size = sizeof(AtlantisLodStats);
+  REQUIRE(atlantis_rt_lod_get_stats(rt, &lodStats) == ATLANTIS_RESULT_OK);
+  CHECK(lodStats.registered_groups == 1u);
+  CHECK(lodStats.global_lod_bias == 0.5f);
+  CHECK(lodStats.forced_lod == 1);
+
+  const std::filesystem::path lodCapPng = capDir / "frame_lod.png";
+  std::filesystem::create_directories(capDir, capEc);
+  REQUIRE(atlantis_rt_capture_frame_png(rt, lodCapPng.generic_string().c_str(), &capW, &capH) == ATLANTIS_RESULT_OK);
+  CHECK(capW > 0u);
+  CHECK(capH > 0u);
+  std::filesystem::remove_all(capDir, capEc);
+
+  REQUIRE(atlantis_rt_lod_unregister_mesh_group(rt, &lodMeshGuids[0]) == ATLANTIS_RESULT_OK);
+  CHECK(atlantis_rt_lod_unregister_mesh_group(rt, &lodMeshGuids[0]) == ATLANTIS_RESULT_NOT_FOUND);
+  REQUIRE(atlantis_rt_lod_set_global_bias(rt, 0.0f, -1) == ATLANTIS_RESULT_OK);
+
   REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
   atlantis_rt_destroy(rt);

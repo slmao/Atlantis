@@ -135,6 +135,7 @@ public static class GameHost
         var ui = new LiveUiView(bridge);
         var decals = new LiveDecalView(bridge);
         var water = new LiveWaterView(bridge);
+        var lod = new LiveLodView(bridge);
         var audio = new LiveAudioView(bridge);
         var scenes = new LiveSceneManager(bridge);
         string saveDir = string.IsNullOrWhiteSpace(options.SaveDirectory)
@@ -152,7 +153,7 @@ public static class GameHost
             ? new PlaytestTrace() : null;
         IPlaytestTrace traceView = activeTrace is not null ? activeTrace : EmptyPlaytestTrace.Instance;
         var diagnostics = new LiveRenderDiagnostics(bridge, options.PresentMode, hud, decals, water);
-        var context = new LiveGameContext(bridge, world, commands, animations, hud, ui, decals, water, audio, scenes, saves, input, actions, components, events, assets, traceView, diagnostics, loop);
+        var context = new LiveGameContext(bridge, world, commands, animations, hud, ui, decals, water, lod, audio, scenes, saves, input, actions, components, events, assets, traceView, diagnostics, loop);
         InputReplayWriter? replayWriter = hasRecord ? new InputReplayWriter(options.SceneGuid, loop.FixedDeltaTime) : null;
 
         int exitCode = ExitOk;
@@ -1088,7 +1089,7 @@ public static class GameHost
         private readonly NativeRuntimeBridge _bridge;
         private readonly FixedStepLoop _loop;
 
-        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IUiView ui, IDecalView decals, IWaterView water, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader assets, IPlaytestTrace trace, IRenderDiagnostics diagnostics, FixedStepLoop loop)
+        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IUiView ui, IDecalView decals, IWaterView water, ILodView lod, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader assets, IPlaytestTrace trace, IRenderDiagnostics diagnostics, FixedStepLoop loop)
         {
             _bridge = bridge;
             World = world;
@@ -1098,6 +1099,7 @@ public static class GameHost
             Ui = ui;
             Decals = decals;
             Water = water;
+            Lod = lod;
             Audio = audio;
             Scenes = scenes;
             Saves = saves;
@@ -1119,6 +1121,7 @@ public static class GameHost
         public IUiView Ui { get; }
         public IDecalView Decals { get; }
         public IWaterView Water { get; }
+        public ILodView Lod { get; }
         public IAudioView Audio { get; }
         public ISceneManager Scenes { get; }
         public ISaveStore Saves { get; }
@@ -1246,6 +1249,21 @@ public static class GameHost
             _submittedNonEmpty = _count > 0;
             _bridge.SetWaterSurfaces(_count == 0 ? ReadOnlySpan<NativeWaterSurface>.Empty : _buffer.AsSpan(0, _count));
         }
+    }
+
+    private sealed class LiveLodView : ILodView
+    {
+        private readonly NativeRuntimeBridge _bridge;
+
+        public LiveLodView(NativeRuntimeBridge bridge) => _bridge = bridge;
+
+        public bool RegisterMeshGroup(in MeshLodGroupDesc group) => _bridge.RegisterMeshLodGroup(in group);
+
+        public bool UnregisterMeshGroup(AssetGuid baseMeshGuid) => _bridge.UnregisterMeshLodGroup(baseMeshGuid);
+
+        public void SetGlobalBias(float lodBias, int forcedLod = -1) => _bridge.SetGlobalLodBias(lodBias, forcedLod);
+
+        public LodStats GetStats() => _bridge.GetLodStats();
     }
 
     private sealed class LiveRenderDiagnostics : IRenderDiagnostics

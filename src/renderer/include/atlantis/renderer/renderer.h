@@ -34,6 +34,9 @@ struct FrameDrawStats {
   // Spec 0247 / ADR 0288 D4: actual GPU draw calls submitted (<= primaryDrawn / shadowCasterDrawn when instanced).
   std::uint32_t mainPassDrawCalls = 0;
   std::uint32_t shadowPassDrawCalls = 0;
+  // Spec 0283 / ADR 0320: per-LOD draw counts and screen-coverage cull count for MeshLodGroup items.
+  std::array<std::uint32_t, kMaxMeshLodLevels> primaryLodCounts{};
+  std::uint32_t primaryLodCulled = 0;
 };
 
 // Plan 0066 P3 (ADR-0133 D3, extending ADR-0022): the states drawFrame() left
@@ -321,6 +324,8 @@ struct FrameRenderParams {
   const ProjectedDecalsInput* projectedDecals = nullptr;
   // Spec 0281 / ADR 0318: optional linear-HDR depth-absorbing water surfaces (post-decal, pre-transparent).
   const WaterSurfacesInput* waterSurfaces = nullptr;
+  // Spec 0283 / ADR 0320: optional camera projection metrics & global bias for MeshLodGroup selection.
+  std::optional<LodCameraParams> lodCamera = std::nullopt;
 };
 
 [[nodiscard]] bool intersectsPointLightRange(const DrawItem& item, const std::array<float, 3>& position,

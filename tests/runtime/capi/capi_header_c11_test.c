@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 15u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 17u) return 6;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
   if (offsetof(AtlantisAnimationPlayBatchItem, entity) != 0u) return 69;
@@ -58,6 +58,17 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (sizeof(AtlantisAnimationLayeredPoseCommand) != 144u) return 97;
   if (sizeof(AtlantisAnimationSocketDesc) != 128u) return 98;
   if (sizeof(AtlantisAnimationSocketPose) != 112u) return 99;
+  if (sizeof(AtlantisMeshLodGroupDesc) != 120u) return 108;
+  if (offsetof(AtlantisMeshLodGroupDesc, struct_size) != 0u) return 109;
+  if (offsetof(AtlantisMeshLodGroupDesc, base_mesh_guid) != 4u) return 110;
+  if (offsetof(AtlantisMeshLodGroupDesc, level_mesh_guids) != 20u) return 111;
+  if (offsetof(AtlantisMeshLodGroupDesc, min_screen_heights) != 84u) return 112;
+  if (offsetof(AtlantisMeshLodGroupDesc, level_count) != 100u) return 113;
+  if (offsetof(AtlantisMeshLodGroupDesc, bounding_radius_override) != 116u) return 114;
+  if (sizeof(AtlantisLodStats) != 36u) return 115;
+  if (offsetof(AtlantisLodStats, struct_size) != 0u) return 116;
+  if (offsetof(AtlantisLodStats, primary_lod_counts) != 8u) return 117;
+  if (offsetof(AtlantisLodStats, forced_lod) != 32u) return 118;
   /* Reference v1.1-v1.8 function pointers for C11 linkage verification. */
   if (&atlantis_rt_get_entity_transforms == NULL) return 7;
   if (&atlantis_rt_set_entity_transforms == NULL) return 8;
@@ -114,5 +125,9 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (&atlantis_rt_remove_animation_socket == NULL) return 105;
   if (&atlantis_rt_get_animation_socket_pose == NULL) return 106;
   if (&atlantis_rt_attach_entity_to_socket == NULL) return 107;
+  if (&atlantis_rt_lod_register_mesh_group == NULL) return 119;
+  if (&atlantis_rt_lod_unregister_mesh_group == NULL) return 120;
+  if (&atlantis_rt_lod_set_global_bias == NULL) return 121;
+  if (&atlantis_rt_lod_get_stats == NULL) return 122;
   return 0;
 }

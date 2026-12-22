@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 16u
+#define ATLANTIS_CAPI_VERSION_MINOR 17u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -449,6 +449,30 @@ typedef struct AtlantisWaterSurface {
   int32_t sort_order;
 } AtlantisWaterSurface;
 
+/* Renderer-native MeshLodGroup C ABI v1.17 types (Spec 0283 R4 / ADR 0320 D4). */
+#define ATLANTIS_LOD_MAX_LEVELS 4u
+
+typedef struct AtlantisMeshLodGroupDesc {
+  uint32_t struct_size;
+  AtlantisGuid base_mesh_guid;
+  AtlantisGuid level_mesh_guids[ATLANTIS_LOD_MAX_LEVELS];
+  float min_screen_heights[ATLANTIS_LOD_MAX_LEVELS];
+  uint32_t level_count;
+  uint32_t shadow_lod_bias;
+  float hysteresis;
+  float cull_screen_height;
+  float bounding_radius_override;
+} AtlantisMeshLodGroupDesc;
+
+typedef struct AtlantisLodStats {
+  uint32_t struct_size;
+  uint32_t registered_groups;
+  uint32_t primary_lod_counts[ATLANTIS_LOD_MAX_LEVELS];
+  uint32_t primary_lod_culled;
+  float global_lod_bias;
+  int32_t forced_lod;
+} AtlantisLodStats;
+
 typedef struct AtlantisRuntimeConfig {
   uint32_t struct_size;
   const char* application_name;
@@ -629,6 +653,14 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_get_animation_socket_pose(AtlantisRuntime*
 ATLANTIS_CAPI_API int32_t atlantis_rt_attach_entity_to_socket(AtlantisRuntime* rt, const AtlantisGuid* host_guid,
                                                               const char* socket_name_utf8,
                                                               const AtlantisGuid* attached_guid);
+
+/* Renderer-native MeshLodGroup C ABI v1.17 hooks (Spec 0283 R4 / ADR 0320 D4). */
+ATLANTIS_CAPI_API int32_t atlantis_rt_lod_register_mesh_group(AtlantisRuntime* rt,
+                                                              const AtlantisMeshLodGroupDesc* desc);
+ATLANTIS_CAPI_API int32_t atlantis_rt_lod_unregister_mesh_group(AtlantisRuntime* rt,
+                                                                const AtlantisGuid* base_mesh_guid);
+ATLANTIS_CAPI_API int32_t atlantis_rt_lod_set_global_bias(AtlantisRuntime* rt, float lod_bias, int32_t forced_lod);
+ATLANTIS_CAPI_API int32_t atlantis_rt_lod_get_stats(const AtlantisRuntime* rt, AtlantisLodStats* out_stats);
 
 #ifdef __cplusplus
 }

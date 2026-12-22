@@ -380,6 +380,62 @@ void AnimationHost::loadForScene(
   }
 }
 
+bool AnimationHost::ensureMeshSkinLoaded(const std::string& assetCatalogPath, AssetId meshAsset,
+                                         const atlantis::renderer::Mesh& mesh, atlantis::rhi::Device& device) {
+  if (const auto existing = meshResources_.find(meshAsset); existing != meshResources_.end()) {
+    if (!existing->second.skin.has_value()) return false;
+    return ensureMeshSkinBuffer(existing->second, device) && existing->second.skinBuffer != nullptr;
+  }
+  if (assetCatalogPath.empty()) return false;
+
+  std::ifstream catalogIn(assetCatalogPath, std::ios::binary);
+  if (!catalogIn.is_open()) return false;
+  const std::string catalogText((std::istreambuf_iterator<char>(catalogIn)), std::istreambuf_iterator<char>());
+  const auto parsed = parseAssetCatalogRecords(catalogText);
+  if (parsed.isErr()) return false;
+
+  const fs::path catalogDir = fs::path(assetCatalogPath).parent_path();
+  std::error_code ec;
+  for (const AssetCatalogRecord& rec : parsed.value()) {
+    if (rec.type != CatalogAssetType::Mesh || rec.assetId != meshAsset) continue;
+    fs::path meshPath(rec.artifact);
+    if (meshPath.is_relative()) meshPath = catalogDir / meshPath;
+    const fs::path skinPath = fs::path(meshPath.string() + ".askin");
+    if (!fs::is_regular_file(skinPath, ec)) return false;
+
+    const auto bytes = readBinaryFile(skinPath);
+    if (!bytes) return false;
+    auto decodedSkin = decodeSkinArtifact(*bytes);
+    if (decodedSkin.isErr()) {
+      ATLANTIS_LOG_WARN("AnimationHost: invalid LOD .askin {}: {}", skinPath.string(), toString(decodedSkin.error()));
+      return false;
+    }
+    const std::size_t expectedVbBytes = decodedSkin.value().vertices.size() * kMeshArtifactVertexStrideBytes;
+    if (decodedSkin.value().joints.empty() || mesh.vertexBuffer().sizeBytes() != expectedVbBytes) {
+      ATLANTIS_LOG_WARN("AnimationHost: vertex count mismatch between LOD mesh and {}", skinPath.string());
+      return false;
+    }
+
+    MeshAnimationResource res;
+    res.skin = std::move(decodedSkin.value());
+    if (!ensureMeshSkinBuffer(res, device) || res.skinBuffer == nullptr) return false;
+    meshResources_.emplace(meshAsset, std::move(res));
+    return true;
+  }
+  return false;
+}
+
+const atlantis::rhi::Buffer* AnimationHost::skinBufferForMesh(AssetId meshAsset) const noexcept {
+  const auto it = meshResources_.find(meshAsset);
+  return (it != meshResources_.end() && it->second.skinBuffer != nullptr) ? it->second.skinBuffer.get() : nullptr;
+}
+
+std::uint32_t AnimationHost::jointCountForMesh(AssetId meshAsset) const noexcept {
+  const auto it = meshResources_.find(meshAsset);
+  if (it == meshResources_.end() || !it->second.skin.has_value()) return 0U;
+  return static_cast<std::uint32_t>(it->second.skin->joints.size());
+}
+
 AnimationHost::MeshAnimationResource* AnimationHost::mutableResourceForEntity(
     const atlantis::world::BakedScene& scene, const EntityGuid& entityGuid,
     std::optional<atlantis::world::ecs::EntityId> resolvedEntity,

@@ -5,6 +5,7 @@ add_library(atlantis_renderer STATIC
   src/draw_order.cpp
   src/frustum_culling.cpp
   src/mesh.cpp
+  src/mesh_lod.cpp
   src/material.cpp
   src/planar_reflection.cpp
   src/projected_decals.cpp

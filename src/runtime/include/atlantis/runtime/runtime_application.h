@@ -35,6 +35,7 @@
 #include <atlantis/runtime/bootstrap_config.h>
 #include <atlantis/runtime/decal_host.h>
 #include <atlantis/runtime/hud_host.h>
+#include <atlantis/runtime/lod_host.h>
 #include <atlantis/runtime/ui_render_host.h>
 #include <atlantis/runtime/water_host.h>
 #include <atlantis/runtime/environment_realization.h>
@@ -523,6 +524,12 @@ class RuntimeApplication {
   [[nodiscard]] bool setWaterSurfaces(std::span<const WaterSurfaceCommand> surfaces);
   void clearWaterSurfaces() noexcept;
   [[nodiscard]] std::size_t waterSurfaceCount() const noexcept;
+  // Renderer-native MeshLodGroup registry (Spec 0283 R3 / ADR 0320 D3).
+  [[nodiscard]] atlantis::Result<std::monostate, EntityLifecycleError> registerMeshLodGroup(
+      const MeshLodGroupRegistration& registration);
+  [[nodiscard]] bool unregisterMeshLodGroup(const atlantis::asset_system::AssetGuid& baseMeshGuid);
+  [[nodiscard]] bool setGlobalLodBias(float lodBias, std::int32_t forcedLod) noexcept;
+  [[nodiscard]] RuntimeLodStats lodStats() const noexcept;
   [[nodiscard]] std::optional<std::uint32_t> loadAudioWav(const std::string& utf8Path);
   [[nodiscard]] bool unloadAudioClip(std::uint32_t clipId);
   [[nodiscard]] bool playAudioSfx(std::uint32_t clipId, float volume, float pitch, float pan = 0.0f);
@@ -720,6 +727,7 @@ class RuntimeApplication {
   UiRenderHost uiRenderHost_;
   DecalHost decalHost_;
   WaterHost waterHost_;
+  LodHost lodHost_;
   AudioHost audioHost_;
   std::unique_ptr<atlantis::rhi::Buffer> cameraBuffer_;
 
@@ -1028,6 +1036,7 @@ class RuntimeApplication {
   std::uint64_t nextAsyncRequestId_ = 1;
   std::unordered_map<std::uint64_t, AsyncAssetRequestRecord> asyncRequests_;
   std::unordered_map<atlantis::asset_system::AssetId, std::uint32_t> dynamicMeshPins_;
+  std::unordered_map<atlantis::asset_system::AssetId, std::uint32_t> lodMeshPins_;
   std::unordered_map<atlantis::asset_system::AssetId, std::uint32_t> dynamicMaterialPins_;
   std::unordered_map<atlantis::asset_system::AssetId, std::uint32_t> dynamicTexturePins_;
   std::unordered_map<atlantis::asset_system::AssetId, atlantis::asset_system::ValidatedSceneData> preloadedScenes_;
