@@ -289,5 +289,52 @@ public static partial class Program
         });
         Check(audit.Ok && audit.OutOfMaskMaxDelta == 0.0f && audit.OverlayInterruptedCount == 1 && audit.OverlayCompletedCount == 0,
             "anim-a5: Editor layer audit confirms 0 out-of-mask delta and exact Hit interruption");
+
+        // Spec 0285 A6 R3: strict read-only PlaytestObserve mode, condition explanation, report jump & preview session recovery.
+        a5Ws.SelectState("st_move");
+        a5Ws.SavedCameraState = "cam_orbit_12";
+        ulong revBeforePlaytest = a5Ws.Revision;
+
+        // Build a verification report where Speed=0.05 fails to leave Idle (expecting Move fails and emits JumpTarget).
+        AnimVerificationReport failReport = AnimationBatchVerifier.Run(
+            new[] { a5Ws.Document! },
+            new[] { skelLib },
+            new AnimationInputScript
+            {
+                ScriptId = "ed_a6_miss", FixedDeltaSeconds = 0.05f, TickCount = 6UL,
+                InitialBools = { ["Grounded"] = true }, InitialFloats = { ["Speed"] = 0.05f },
+            },
+            options: new AnimBatchVerifyOptions(ExpectedFinalState: "Move"));
+        Check(!failReport.Ok && failReport.JumpTargets.Count == 1 && failReport.RecordedTicks.Count == 6,
+            "anim-a6: batch verification captures failing final-state jump target and recorded ticks");
+
+        Check(a5Ws.EnterPlaytestObservationJson(failReport.Serialize(), "cam_playtest"),
+            "anim-a6: enter PlaytestObserve mode from serialized report");
+        Check(a5Ws.Mode == AnimationEditorMode.PlaytestObserve, "anim-a6: workspace mode is PlaytestObserve");
+
+        // Read-only guard: draft mutations must be rejected without advancing revision!
+        AnimCommitResult roEdit = a5Ws.ToggleBoneMaskWeight("mask_upper_body", "LeftLeg", 1.0f);
+        Check(!roEdit.Ok && roEdit.Diagnostics.Any(d => d.Code == AnimErrorCode.ScopeDenied) && a5Ws.Revision == revBeforePlaytest,
+            "anim-a6: PlaytestObserve strictly refuses authoring mutations");
+
+        // Jump from report target directly to failing transition + tick and inspect missed-edge explanation!
+        Check(a5Ws.JumpToReportTarget(failReport.JumpTargets[0]), "anim-a6: JumpToReportTarget locates failing edge and tick");
+        Check(a5Ws.CurrentPlaytestTick is { Tick: 5UL }, "anim-a6: playhead jumped to exact failure tick");
+        AnimSimEdgeEval? missed = a5Ws.ExplainTransitionAtCurrentTick("tr_idle_move");
+        Check(missed is { Won: false, Reason: "ConditionFailed" } && missed.ActualValues.Contains("Speed", StringComparison.Ordinal),
+            "anim-a6: ExplainTransitionAtCurrentTick reports exact actual vs expected Speed failure");
+
+        // Exiting PlaytestObserve restores original selection and camera state!
+        a5Ws.ExitPlaytestObservation();
+        Check(a5Ws.Mode == AnimationEditorMode.Edit && a5Ws.SelectedStateId == "st_move" && a5Ws.SavedCameraState == "cam_orbit_12",
+            "anim-a6: ExitPlaytestObservation restores pre-playtest selection and camera state");
+
+        // Preview crash recovery bumps PreviewSessionId and preserves unsaved draft edits!
+        ulong prevSession = a5Ws.PreviewSessionId;
+        Check(a5Ws.ToggleBoneMaskWeight("mask_upper_body", "LeftLeg", 0.25f).Ok, "anim-a6: make unsaved edit before recovery");
+        ulong revAfterEdit = a5Ws.Revision;
+        ulong nextSession = a5Ws.RecoverPreviewSession();
+        Check(nextSession == prevSession + 1UL && a5Ws.Revision == revAfterEdit && a5Ws.LastCompile.Ok,
+            "anim-a6: RecoverPreviewSession rebuilds preview session without losing unsaved edits");
     }
 }

@@ -621,6 +621,46 @@ public sealed class AnimationAuthoringServer : IDisposable
                     w.WriteBoolean("locked", doc.Locks.Any(l => l.TargetKind == AnimLockTargetKind.Transition && string.Equals(l.TargetId, tr.Id, StringComparison.Ordinal)));
                 }
             }
+            // Spec 0285 A6 R2: optional missed-edge condition explanation at a requested tick over an input script.
+            if (p.TryGetProperty("tick", out JsonElement tickEl) && tickEl.ValueKind == JsonValueKind.Number &&
+                (p.TryGetProperty("script", out _) || p.TryGetProperty("scriptJson", out _)))
+            {
+                ulong targetTick = tickEl.GetUInt64();
+                AnimationInputScript script = ParseInputScript(p);
+                AnimSimResult sim = AnimationControllerSimulator.Simulate(doc, script, ParseClipDurations(p), LibrariesProvider?.Invoke());
+                AnimSimTickSnapshot? snap = sim.Ticks.FirstOrDefault(t => t.Tick == targetTick);
+                if (snap is not null)
+                {
+                    w.WriteNumber("inspectedTick", snap.Tick);
+                    w.WriteString("activeStateId", snap.ActiveStateId);
+                    w.WriteString("activeStateName", snap.ActiveStateName);
+                    w.WritePropertyName("evaluatedEdges");
+                    w.WriteStartArray();
+                    foreach (AnimSimEdgeEval edge in snap.EvaluatedEdges)
+                    {
+                        if (!string.IsNullOrWhiteSpace(transitionId) && !string.Equals(edge.TransitionId, transitionId, StringComparison.Ordinal))
+                            continue;
+                        w.WriteStartObject();
+                        w.WriteString("transitionId", edge.TransitionId);
+                        w.WriteString("fromStateId", edge.FromStateId);
+                        w.WriteString("toStateId", edge.ToStateId);
+                        w.WriteBoolean("exitTimeMet", edge.ExitTimeMet);
+                        w.WriteBoolean("conditionsMet", edge.ConditionsMet);
+                        w.WriteBoolean("won", edge.Won);
+                        w.WriteString("reason", edge.Reason);
+                        w.WriteString("actualValues", edge.ActualValues);
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+                    w.WritePropertyName("jumpTarget");
+                    w.WriteStartObject();
+                    w.WriteString("documentId", doc.DocumentId);
+                    w.WriteString("objectId", !string.IsNullOrWhiteSpace(transitionId) ? transitionId : snap.ActiveStateId);
+                    w.WriteNumber("tick", snap.Tick);
+                    if (!string.IsNullOrWhiteSpace(transitionId)) w.WriteString("transitionId", transitionId);
+                    w.WriteEndObject();
+                }
+            }
             if (!string.IsNullOrWhiteSpace(maskId))
             {
                 AnimBoneMaskDoc? mask = doc.BoneMasks.Find(m => string.Equals(m.Id, maskId, StringComparison.Ordinal) || string.Equals(m.Name, maskId, StringComparison.Ordinal));

@@ -121,7 +121,7 @@ if(ATLANTIS_CSHARP_ENABLED)
     set_tests_properties("csharp: ${suite}" PROPERTIES LABELS csharp TIMEOUT 120)
   endforeach()
 
-  # Spec 0271 / 0273 / 0276 / 0277 / 0279 / 0282: zero-NuGet Animation V1 test suite (A0-A5).
+  # Spec 0271 / 0273 / 0276 / 0277 / 0279 / 0282 / 0285: zero-NuGet Animation V1 test suite (A0-A6).
   atlantis_add_dotnet_project(
     NAME atlantis_csharp_animation_tests
     PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Animation.Tests/Atlantis.Animation.Tests.csproj"
@@ -130,7 +130,7 @@ if(ATLANTIS_CSHARP_ENABLED)
                 "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Engine"
                 "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Gameplay"
     DEPENDS atlantis_csharp_animation_authoring atlantis_csharp_animation_cli atlantis_csharp_engine)
-  foreach(suite IN ITEMS anim-a0-clock-events anim-a0-authoring anim-a1-library anim-a2-clip-events anim-a3-controller-pipeline anim-a4-continuous-locomotion anim-a5-layers-slots-sockets)
+  foreach(suite IN ITEMS anim-a0-clock-events anim-a0-authoring anim-a1-library anim-a2-clip-events anim-a3-controller-pipeline anim-a4-continuous-locomotion anim-a5-layers-slots-sockets anim-a6-release-acceptance)
     add_test(NAME "csharp: ${suite}"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_animation_tests_DLL}" ${suite}
               --cli-dll "${ATLANTIS_CSHARP_ANIMATION_CLI_DLL}")

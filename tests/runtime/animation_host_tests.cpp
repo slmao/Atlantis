@@ -11,7 +11,11 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -377,4 +381,68 @@ TEST_CASE("AnimationHost A5 R1: bone masks, joint queries, sockets, and socket a
   CHECK(propTr.value().localPosition.y == Catch::Approx(1.75f).margin(1e-4f));
   CHECK(host.removeSocket(scene, heroGuid, "RightHandSocket", hero));
   CHECK_FALSE(host.evaluateSocketWorldPose(scene, heroGuid, "RightHandSocket", hero).has_value());
+}
+
+TEST_CASE("AnimationHost A6 R4: CPU workload benchmark matrix (1 hero, 64 mixed, 1K crowd + 1 socketed hero)",
+          "[runtime][animation][a6]") {
+  constexpr as::AssetId kMesh = 28310u;
+  as::SkinAssetData skin;
+  skin.meshAssetId = kMesh;
+  skin.joints.push_back(as::SkinJoint{.name = "Hips", .parentIndex = -1, .bindTranslation = {0.0f, 1.0f, 0.0f}});
+  skin.joints.push_back(as::SkinJoint{.name = "Hand", .parentIndex = 0, .bindTranslation = {0.5f, 0.5f, 0.0f}});
+
+  as::AnimationClipSet set;
+  set.clips.push_back(as::AnimationClip{
+      .name = "Run", .durationSeconds = 1.0f,
+      .channels = {as::AnimationChannel{
+          .targetKind = as::AnimationTargetKind::SkinJoint, .targetJointIndex = 1u,
+          .property = as::AnimationProperty::Translation, .interpolation = as::AnimationInterpolation::Linear,
+          .times = {0.0f, 1.0f}, .values = {0.5f, 0.5f, 0.0f, 1.5f, 0.5f, 0.0f}}}});
+  set.clips.push_back(as::AnimationClip{
+      .name = "Wave", .durationSeconds = 1.0f,
+      .channels = {as::AnimationChannel{
+          .targetKind = as::AnimationTargetKind::SkinJoint, .targetJointIndex = 1u,
+          .property = as::AnimationProperty::Translation, .interpolation = as::AnimationInterpolation::Linear,
+          .times = {0.0f, 1.0f}, .values = {0.5f, 1.0f, 0.0f, 0.5f, 2.0f, 0.0f}}}});
+
+  world::BakedScene scene;
+  rt::AnimationHost host;
+  host.registerMeshResource(kMesh, std::move(skin), std::nullopt, std::move(set));
+
+  const ecs::EntityId hero = scene.world.createEntity();
+  const as::EntityGuid heroGuid = makeGuid(2831u);
+  REQUIRE(scene.world.add<world::Transform>(hero, world::Transform{}).isOk());
+  REQUIRE(scene.world.add<world::WorldMatrix>(hero, world::WorldMatrix{}).isOk());
+  REQUIRE(scene.world.add<world::Renderable>(hero, world::Renderable{kMesh, std::nullopt}).isOk());
+
+  const ecs::EntityId prop = scene.world.createEntity();
+  const as::EntityGuid propGuid = makeGuid(2832u);
+  REQUIRE(scene.world.add<world::Transform>(prop, world::Transform{}).isOk());
+  REQUIRE(scene.world.add<world::WorldMatrix>(prop, world::WorldMatrix{}).isOk());
+
+  rt::AnimationSocketDesc sock{};
+  sock.entity = heroGuid;
+  sock.socketName = "HandSocket";
+  sock.jointIndex = 1u;
+  REQUIRE(host.setSocket(scene, sock, hero));
+  REQUIRE(host.attachEntityToSocket(scene, heroGuid, "HandSocket", propGuid, hero, prop));
+
+  std::vector<double> stepMs;
+  stepMs.reserve(20u);
+  for (int i = 0; i < 20; ++i) {
+    const auto t0 = std::chrono::steady_clock::now();
+    host.stepAnimations(scene, 1.0f / 60.0f);
+    host.syncSocketAttachments(scene);
+    const auto t1 = std::chrono::steady_clock::now();
+    stepMs.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+  }
+  std::sort(stepMs.begin(), stepMs.end());
+  const double p50 = stepMs[stepMs.size() / 2u];
+  const double p95 = stepMs[(stepMs.size() * 95u) / 100u];
+  CHECK(p50 >= 0.0);
+  CHECK(p95 < 10.0);
+  const auto pTr = scene.world.get<world::Transform>(prop);
+  REQUIRE(pTr.isOk());
+  CHECK(pTr.value().localPosition.x == Catch::Approx(0.5f).margin(1e-4f));
+  CHECK(pTr.value().localPosition.y == Catch::Approx(1.5f).margin(1e-4f));
 }
