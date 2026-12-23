@@ -236,17 +236,22 @@ void resolveOpaqueMaterials(rhi::CommandList& commands, const DeferredFrameInput
   }
   if (ambientOcclusion) commands.bindTexture(next, ambientOcclusion->visibility, ambientOcclusion->sampler);
   if (pw) {
-    const bool hasScreen = pw->screenProbeUpdatePipeline != nullptr && pw->screenParamsBuffer != nullptr &&
-                           pw->currScreenProbeBuffer != nullptr && pw->screenTilesX > 0U && pw->screenTilesY > 0U;
-    rhi::Buffer& screenAnchors =
-        (hasScreen && pw->screenProbeFilterPipeline != nullptr && pw->filteredScreenProbeBuffer != nullptr)
-            ? *pw->filteredScreenProbeBuffer
-            : (hasScreen ? *pw->currScreenProbeBuffer : pw->paramsBuffer);
+    const bool hasSurfel = pw->surfel.maintainPipeline != nullptr && pw->surfel.tileIndexBuffer != nullptr &&
+                           pw->surfel.poolBuffer != nullptr && pw->surfel.tilesX > 0U && pw->surfel.tilesY > 0U;
+    const bool hasScreen = !hasSurfel && pw->screenProbeUpdatePipeline != nullptr &&
+                           pw->screenParamsBuffer != nullptr && pw->currScreenProbeBuffer != nullptr &&
+                           pw->screenTilesX > 0U && pw->screenTilesY > 0U;
+    rhi::Buffer& b12 = hasSurfel ? *pw->surfel.tileIndexBuffer
+                                 : (hasScreen ? *pw->screenParamsBuffer : pw->paramsBuffer);
+    rhi::Buffer& b13 = hasSurfel ? *pw->surfel.poolBuffer
+                                 : ((hasScreen && pw->screenProbeFilterPipeline != nullptr &&
+                                     pw->filteredScreenProbeBuffer != nullptr)
+                                        ? *pw->filteredScreenProbeBuffer
+                                        : (hasScreen ? *pw->currScreenProbeBuffer : pw->paramsBuffer));
     commands.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding, pw->paramsBuffer);
     commands.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding + 1U, pw->currProbeBuffer);
-    commands.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding + 2U,
-                                       hasScreen ? *pw->screenParamsBuffer : pw->paramsBuffer);
-    commands.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding + 3U, screenAnchors);
+    commands.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding + 2U, b12);
+    commands.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding + 3U, b13);
   }
   auto constants = deferred.constants;
   constants.blackSkyBackground = blackSkyBackground ? 1U : 0U;
@@ -551,7 +556,8 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
   }
   const bool wantsDof = effects.depthOfField.active;
   const bool wantsProbeHybrid = effects.diffuseGiMode == DiffuseGiMode::ProbeHybrid;
-  const bool wantsProbeGi = effects.diffuseGiMode == DiffuseGiMode::ProbeWorld || wantsProbeHybrid;
+  const bool wantsProbeSurfel = effects.diffuseGiMode == DiffuseGiMode::ProbeSurfel;
+  const bool wantsProbeGi = effects.diffuseGiMode == DiffuseGiMode::ProbeWorld || wantsProbeHybrid || wantsProbeSurfel;
   const bool wantsGi = (effects.screenSpaceDiffuseGi && !wantsProbeGi) || wantsProbeGi;
   const bool hasSurfaceCache = wantsProbeGi && diffuseGiSurfaceCache != nullptr && !diffuseGiSurfaceCache->bomWords.empty();
   const bool hasFarCascade = hasSurfaceCache && diffuseGiSurfaceCache->farCascade != nullptr &&
@@ -661,11 +667,12 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
       const WorldProbeGridConfig cfg = hasSurfaceCache ? diffuseGiSurfaceCache->config : WorldProbeGridConfig{};
       const WorldProbeGridConfig* farCfg = hasFarCascade ? &diffuseGiSurfaceCache->farCascade->config : nullptr;
       if (candidate.probeWorld.prepare(*device_, shaders_, extent, cfg, lighting, ao != DeferredAoDepth::None, room,
-                                       wantsProbeHybrid, false, farCfg)) {
+                                       wantsProbeHybrid, false, farCfg, wantsProbeSurfel)) {
         preparationPeak = std::max(preparationPeak, sharedBytes + candidate.probeWorld.bytes);
       }
       ATLANTIS_LOG_INFO("Deferred {} GI preparation gi_bytes={} peak_bytes={} surface_cache={} far_cascade={} reason={}",
-                        wantsProbeHybrid ? "ProbeHybrid" : "ProbeWorld", candidate.probeWorld.bytes, preparationPeak,
+                        wantsProbeSurfel ? "ProbeSurfel" : (wantsProbeHybrid ? "ProbeHybrid" : "ProbeWorld"),
+                        candidate.probeWorld.bytes, preparationPeak,
                         hasSurfaceCache ? "on" : "off", hasFarCascade ? "on" : "off",
                         candidate.probeWorld.refusal.empty() ? "ready" : candidate.probeWorld.refusal);
     } else if (refusal.empty() && wantsGi) {

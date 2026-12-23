@@ -21,7 +21,7 @@ constexpr std::string_view kUsageText =
     "                        [--shader-manifest <path>] [scene options above]\n"
     "       atlantis_runtime --list-scenes\n"
     "       atlantis_runtime --help\n"
-    "       scene and benchmark modes accept --render-path forward|deferred [--diffuse-gi legacy|probe-world|probe-hybrid]\n"
+    "       scene and benchmark modes accept --render-path forward|deferred [--diffuse-gi legacy|probe-world|probe-hybrid|probe-surfel]\n"
     "       atlantis_runtime --benchmark <scene> [--warmup <n>] [--frames <n>] [--resolution <W>x<H>]\n"
     "                        [--variant <v>] [--json] [--output <path>] [--baseline <path>] [--series]\n"
     "                        [--gpu-timing=on|off] [--warmup-seconds <s>] [--pin-process on|off]\n"
@@ -240,11 +240,12 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
       else return makeError(std::string("unrecognized --render-path value: ").append(path));
     } else if (arg == "--diffuse-gi") {
       if (diffuseGiMode) return makeError("--diffuse-gi supplied more than once");
-      if (i + 1 >= argc) return makeError("--diffuse-gi requires legacy, probe-world, or probe-hybrid");
+      if (i + 1 >= argc) return makeError("--diffuse-gi requires legacy, probe-world, probe-hybrid, or probe-surfel");
       const std::string_view mode = argv[++i];
       if (mode == "legacy") diffuseGiMode = DiffuseGiMode::Legacy;
       else if (mode == "probe-world") diffuseGiMode = DiffuseGiMode::ProbeWorld;
       else if (mode == "probe-hybrid") diffuseGiMode = DiffuseGiMode::ProbeHybrid;
+      else if (mode == "probe-surfel") diffuseGiMode = DiffuseGiMode::ProbeSurfel;
       else return makeError(std::string("unrecognized --diffuse-gi value: ").append(mode));
     } else if (arg == "--benchmark") {
       if (++benchmarkCount > 1) return makeError("--benchmark supplied more than once");

@@ -1031,7 +1031,13 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
           pw.writeFarParams(pw.makeFarSceneParams(hasSky, 0.80f, -1.0f));
         }
       }
-      if (pw.screenProbeEnabled) {
+      if (pw.surfelEnabled) {
+        if (pw.lastSceneGeneration != input.sceneGeneration) {
+          pw.resetSurfelPool();
+        }
+        pw.writeSurfelParams(pw.makeSurfelParams(out.beautyCamera.view, out.beautyCamera.projection,
+                                                 out.beautyCamera.worldPosition, input.sceneGeneration));
+      } else if (pw.screenProbeEnabled) {
         if (pw.lastSceneGeneration != input.sceneGeneration || pw.lastCameraIdentity != input.cameraIdentity ||
             (pw.hasPreviousViewProj &&
              temporalCut(pw.previousCameraWorld, out.unjitteredCamera.worldMatrix, pw.previousView,
@@ -1197,6 +1203,9 @@ void SceneRenderPipeline::commitLiveView(SceneRenderView& view, const PreparedLi
       pw.commitCameraHistory(cameraViewProjection(prepared.unjitteredCamera.view, prepared.unjitteredCamera.projection),
                              prepared.unjitteredCamera.view, prepared.unjitteredCamera.worldMatrix,
                              prepared.sceneGeneration, prepared.cameraIdentity);
+    } else if (pw.surfelEnabled) {
+      pw.lastSceneGeneration = prepared.sceneGeneration;
+      pw.lastCameraIdentity = prepared.cameraIdentity;
     }
     pw.advanceFrame();
   }

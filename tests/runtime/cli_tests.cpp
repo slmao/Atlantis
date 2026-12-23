@@ -1179,7 +1179,12 @@ TEST_CASE("parseCommandLine(): Spec 0260 --diffuse-gi mode selection and validat
   CHECK(probeHybrid.diffuseGiMode ==
         std::optional<atlantis::runtime::DiffuseGiMode>{atlantis::runtime::DiffuseGiMode::ProbeHybrid});
 
-  requireError(parse({"--diffuse-gi"}), "--diffuse-gi requires legacy, probe-world, or probe-hybrid");
+  const auto probeSurfel = parse({"--render-path", "deferred", "--diffuse-gi", "probe-surfel"});
+  REQUIRE(probeSurfel.outcome == CommandLineOutcome::RunScene);
+  CHECK(probeSurfel.diffuseGiMode ==
+        std::optional<atlantis::runtime::DiffuseGiMode>{atlantis::runtime::DiffuseGiMode::ProbeSurfel});
+
+  requireError(parse({"--diffuse-gi"}), "--diffuse-gi requires legacy, probe-world, probe-hybrid, or probe-surfel");
   requireError(parse({"--diffuse-gi", "unknown"}), "unrecognized --diffuse-gi value: unknown");
   requireError(parse({"--diffuse-gi", "legacy", "--diffuse-gi", "probe-world"}), "--diffuse-gi supplied more than once");
   requireError(parse({"--gate", "--diffuse-gi", "probe-world"}), "--diffuse-gi requires scene or benchmark mode");
