@@ -12,6 +12,7 @@ namespace {
 constexpr std::string_view kVersionLine = "atlantis_material_metadata_version: 9";
 constexpr std::string_view kMappedVersionLine = "atlantis_material_metadata_version: 10";
 constexpr std::string_view kMirrorVersionLine = "atlantis_material_metadata_version: 13";
+constexpr std::string_view kMappedMirrorVersionLine = "atlantis_material_metadata_version: 14";
 constexpr std::string_view kMirrorLine = "backface_normal: mirror";
 constexpr std::string_view kCombinedVersionLine = "atlantis_material_metadata_version: 12";
 constexpr std::string_view kOcclusionVersionLine = "atlantis_material_metadata_version: 11";
@@ -182,9 +183,31 @@ atlantis::Result<MaterialMetadata, MetadataParseError> parseMaterialMetadata(std
 
   std::vector<std::string_view> lines = splitLines(text);
   const bool mirror = !lines.empty() && lines.front() == kMirrorVersionLine;
+  const bool mappedMirror = !lines.empty() && lines.front() == kMappedMirrorVersionLine;
+  AssetId mappedMirrorPacked = 0;
+  AssetId mappedMirrorOcclusion = 0;
   if (mirror) {
     if (lines.back() != kMirrorLine) return ResultT::Err(MetadataParseError::MalformedValue);
     lines.pop_back();
+    lines.front() = kVersionLine;
+  } else if (mappedMirror) {
+    if (lines.size() < kExpectedLineCount + 2 || lines.size() > kExpectedLineCount + 3)
+      return ResultT::Err(MetadataParseError::WrongLineCount);
+    if (lines.back() != kMirrorLine) return ResultT::Err(MetadataParseError::MalformedValue);
+    lines.pop_back();
+    std::string_view mapValue;
+    if (matchField(lines.back(), kOcclusionMapPrefix, mapValue)) {
+      if (!parseAssetIdHex(mapValue, mappedMirrorOcclusion) || !mappedMirrorOcclusion)
+        return ResultT::Err(MetadataParseError::MalformedValue);
+      lines.pop_back();
+    }
+    if (lines.size() > kExpectedLineCount && matchField(lines.back(), kMetallicRoughnessMapPrefix, mapValue)) {
+      if (!parseAssetIdHex(mapValue, mappedMirrorPacked) || !mappedMirrorPacked)
+        return ResultT::Err(MetadataParseError::MalformedValue);
+      lines.pop_back();
+    }
+    if (lines.size() != kExpectedLineCount || (!mappedMirrorPacked && !mappedMirrorOcclusion))
+      return ResultT::Err(MetadataParseError::MalformedValue);
     lines.front() = kVersionLine;
   }
   const bool mapped = !lines.empty() && lines[0] == kMappedVersionLine;
@@ -322,20 +345,30 @@ atlantis::Result<MaterialMetadata, MetadataParseError> parseMaterialMetadata(std
   if ((combined && !metadata.normalMapTexture && !metadata.metallicRoughnessMap) ||
       (occluded && metadata.normalMapTexture))
     return ResultT::Err(MetadataParseError::MalformedValue);
-  if (mirror && (metadata.kind != MaterialKind::PbrDirectLit || metadata.alphaMode != MaterialAlphaMode::Mask ||
-                 !metadata.normalMapTexture || metadata.clearcoatFactor != 0 || metadata.clearcoatRoughness != 0 ||
-                 metadata.sheenColor[0] != 0 || metadata.sheenColor[1] != 0 || metadata.sheenColor[2] != 0 ||
-                 metadata.sheenRoughness != 0 || metadata.anisotropyFactor != 0 || metadata.anisotropyRotation != 0))
+  if (mappedMirror) {
+    metadata.metallicRoughnessMap = mappedMirrorPacked;
+    metadata.occlusionMap = mappedMirrorOcclusion;
+  }
+  if ((mirror || mappedMirror) &&
+      (metadata.kind != MaterialKind::PbrDirectLit || metadata.alphaMode != MaterialAlphaMode::Mask ||
+       !metadata.normalMapTexture || metadata.clearcoatFactor != 0 || metadata.clearcoatRoughness != 0 ||
+       metadata.sheenColor[0] != 0 || metadata.sheenColor[1] != 0 || metadata.sheenColor[2] != 0 ||
+       metadata.sheenRoughness != 0 || metadata.anisotropyFactor != 0 || metadata.anisotropyRotation != 0))
     return ResultT::Err(MetadataParseError::MalformedValue);
-  metadata.mirrorBackfaceNormal = mirror;
+  metadata.mirrorBackfaceNormal = mirror || mappedMirror;
   return ResultT::Ok(std::move(metadata));
 }
 
 std::string serializeMaterialMetadata(const MaterialMetadata& metadata) {
   std::string out;
+  const bool mappedMirror = metadata.mirrorBackfaceNormal && (metadata.metallicRoughnessMap || metadata.occlusionMap);
   const bool combined = metadata.occlusionMap && (metadata.normalMapTexture || metadata.metallicRoughnessMap);
-  out += metadata.mirrorBackfaceNormal ? kMirrorVersionLine : combined ? kCombinedVersionLine : metadata.occlusionMap ? kOcclusionVersionLine :
-      metadata.metallicRoughnessMap ? kMappedVersionLine : kVersionLine;
+  out += mappedMirror ? kMappedMirrorVersionLine
+      : metadata.mirrorBackfaceNormal ? kMirrorVersionLine
+      : combined ? kCombinedVersionLine
+      : metadata.occlusionMap ? kOcclusionVersionLine
+      : metadata.metallicRoughnessMap ? kMappedVersionLine
+      : kVersionLine;
   out += '\n';
   out += kAssetGuidPrefix;
   out += toString(metadata.assetGuid);

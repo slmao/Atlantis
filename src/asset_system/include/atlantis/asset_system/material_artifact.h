@@ -81,6 +81,8 @@ inline constexpr std::uint32_t kOcclusionMaterialArtifactSchemaVersion = 11;
 inline constexpr std::uint32_t kCombinedMaterialArtifactSchemaVersion = 12;
 // ADR 0241: the v9 fields followed by the required little-endian uint32 value 1.
 inline constexpr std::uint32_t kMirrorMaterialArtifactSchemaVersion = 13;
+// Spec 0288 / ADR 0325: v9 header (124 B) + metallicRoughnessMap (8 B) + occlusionMap (8 B) + mirror flag 1 (4 B) = 144 B.
+inline constexpr std::uint32_t kMappedMirrorMaterialArtifactSchemaVersion = 14;
 inline constexpr std::size_t kMaterialArtifactHeaderSizeBytes = 124;
 
 // The value encodeMaterialArtifact()'s trailing emissive argument

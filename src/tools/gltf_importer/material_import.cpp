@@ -181,6 +181,10 @@ struct MaterialTextures {
   // Plan 0046 Milestone 1 (ADR-0096): set only when the texture is mapped --
   // a non-zero, in-range emissiveFactor beside it (mapsEmissiveTexture()).
   const cgltf_texture_view* emissive = nullptr;
+  // Spec 0288 / ADR 0325: mapped on standard (non-managed) non-spec-gloss,
+  // non-BLEND, non-transmission materials.
+  const cgltf_texture_view* metallicRoughness = nullptr;
+  const cgltf_texture_view* occlusion = nullptr;
 };
 
 // Plan 0046 Milestone 1 (ADR-0096, Plan 0046 P5): glTF's emissive is
@@ -202,6 +206,16 @@ struct MaterialTextures {
   return m.emissive_texture.texture != nullptr && hasNonZeroEmissiveFactor(m) && emissiveFactorInRange(m);
 }
 
+[[nodiscard]] bool hasActiveTransmission(const cgltf_material& m) {
+  if (!m.has_transmission) return false;
+  const float t = m.transmission.transmission_factor;
+  return std::isfinite(t) && t > 0.0f && t <= 1.0f;
+}
+
+[[nodiscard]] bool mapsPbrDataMaps(const cgltf_material& m) {
+  return !m.has_pbr_specular_glossiness && !hasActiveTransmission(m) && m.alpha_mode != cgltf_alpha_mode_blend;
+}
+
 [[nodiscard]] MaterialTextures usedTextures(const cgltf_material& m) {
   MaterialTextures used;
   const cgltf_texture_view& base =
@@ -209,6 +223,14 @@ struct MaterialTextures {
   if (base.texture != nullptr) used.baseColor = &base;
   if (m.normal_texture.texture != nullptr) used.normal = &m.normal_texture;
   if (mapsEmissiveTexture(m)) used.emissive = &m.emissive_texture;
+  if (mapsPbrDataMaps(m)) {
+    if (m.pbr_metallic_roughness.metallic_roughness_texture.texture != nullptr) {
+      used.metallicRoughness = &m.pbr_metallic_roughness.metallic_roughness_texture;
+    }
+    if (m.occlusion_texture.texture != nullptr) {
+      used.occlusion = &m.occlusion_texture;
+    }
+  }
   return used;
 }
 
@@ -447,8 +469,11 @@ atlantis::Result<std::monostate, GltfImportError> checkMaterials(const cgltf_dat
 
     if (texturedGroup) continue;
     const MaterialTextures used = usedTextures(m);
-    for (const auto& [view, usage] : {std::pair{used.baseColor, TextureUsage::Color}, std::pair{used.normal, TextureUsage::Data},
-                                      std::pair{used.emissive, TextureUsage::Color}}) {
+    for (const auto& [view, usage] : {std::pair{used.baseColor, TextureUsage::Color},
+                                      std::pair{used.normal, TextureUsage::Data},
+                                      std::pair{used.emissive, TextureUsage::Color},
+                                      std::pair{used.metallicRoughness, TextureUsage::Data},
+                                      std::pair{used.occlusion, TextureUsage::Data}}) {
       if (view == nullptr) continue;
       const auto check = checkTextureView(data, *view, contentRoot);
       if (check.isErr()) return check;
@@ -484,7 +509,7 @@ CheckResult collectMaterialAssetGuids(const cgltf_data& data, const fs::path& co
       }
       continue;
     }
-    for (const auto* view : {used.baseColor, used.normal, used.emissive}) {
+    for (const auto* view : {used.baseColor, used.normal, used.emissive, used.metallicRoughness, used.occlusion}) {
       if (!view) continue;
       const auto resolved = resolveTexture(data, *view->texture);
       if (!resolved) return CheckResult::Err(GltfImportError::TextureWithoutSource);
@@ -613,7 +638,9 @@ atlantis::Result<std::monostate, GltfImportError> writeMaterials(const cgltf_dat
       source.metallicFactor = mr.metallic_factor;
       source.roughnessFactor = mr.roughness_factor;
       summary.materialsMetallicRoughness += 1;
-      if (!texturedGroup && mr.metallic_roughness_texture.texture != nullptr) dropped.push_back("metallicRoughnessTexture");
+      if (!texturedGroup && mr.metallic_roughness_texture.texture != nullptr && used.metallicRoughness == nullptr) {
+        dropped.push_back("metallicRoughnessTexture");
+      }
     }
 
     // Spec 0046 ruling Q3 (Plan 0046 P6): transmission renders as blend at
@@ -664,8 +691,35 @@ atlantis::Result<std::monostate, GltfImportError> writeMaterials(const cgltf_dat
       if (sampler == nullptr) sampler = resolved.sampler;
       if (m.normal_texture.scale != 1.0f) dropped.push_back("normalTexture.scale=" + formatFloat(m.normal_texture.scale));
     }
-    if (texturedGroup && m.pbr_metallic_roughness.metallic_roughness_texture.texture)
+    if (texturedGroup && m.pbr_metallic_roughness.metallic_roughness_texture.texture) {
       source.metallicRoughnessMapAsset = addTypedTexture(m.pbr_metallic_roughness.metallic_roughness_texture, 2);
+    } else if (!texturedGroup) {
+      if (used.metallicRoughness != nullptr) {
+        const ResolvedTexture resolved = *resolveTexture(data, *used.metallicRoughness->texture);
+        const auto guid = bindResolvedTexture(resolved, TextureUsage::Data);
+        if (guid.isErr()) return CheckResult::Err(guid.error());
+        source.metallicRoughnessMapAsset = guid.value();
+        if (sampler == nullptr) sampler = resolved.sampler;
+        const std::string labelPath = resolved.embeddedImageIndex.has_value()
+                                          ? embeddedImageSubKey(*resolved.embeddedImageIndex)
+                                          : textureLogicalPath(contentRoot, resolved.uri);
+        reportLines.push_back(label + ": metallicRoughnessTexture mapped " + labelPath + " (Spec 0288)");
+      }
+      if (used.occlusion != nullptr) {
+        const ResolvedTexture resolved = *resolveTexture(data, *used.occlusion->texture);
+        const auto guid = bindResolvedTexture(resolved, TextureUsage::Data);
+        if (guid.isErr()) return CheckResult::Err(guid.error());
+        source.occlusionMapAsset = guid.value();
+        if (sampler == nullptr) sampler = resolved.sampler;
+        const std::string labelPath = resolved.embeddedImageIndex.has_value()
+                                          ? embeddedImageSubKey(*resolved.embeddedImageIndex)
+                                          : textureLogicalPath(contentRoot, resolved.uri);
+        reportLines.push_back(label + ": occlusionTexture mapped " + labelPath + " (Spec 0288)");
+        if (m.occlusion_texture.scale != 1.0f) {
+          dropped.push_back("occlusionTexture.strength=" + formatFloat(m.occlusion_texture.scale));
+        }
+      }
+    }
     if (sampler == nullptr) samplerDefaulted += 1;
     applySampler(sampler, source);
 
@@ -733,9 +787,20 @@ atlantis::Result<std::monostate, GltfImportError> writeMaterials(const cgltf_dat
       }
     }
 
-    // Ruling 3: properties v9 has no destination for.
-    if (m.double_sided) dropped.push_back("doubleSided");
-    if (m.occlusion_texture.texture != nullptr) dropped.push_back("occlusionTexture");
+    // Spec 0288 / ADR 0241: doubleSided on standard masked normal-mapped PBR materials
+    // maps to backface_normal: mirror; all other doubleSided cases keep Ruling 3 reporting.
+    if (m.double_sided) {
+      if (!texturedGroup && source.kind == MaterialKind::PbrDirectLit &&
+          source.alphaMode == MaterialAlphaMode::Mask && source.normalMapAsset.has_value()) {
+        source.mirrorBackfaceNormal = true;
+        reportLines.push_back(label + ": doubleSided mapped to backface_normal=mirror (Spec 0288)");
+      } else {
+        dropped.push_back("doubleSided");
+      }
+    }
+    if (m.occlusion_texture.texture != nullptr && (texturedGroup || used.occlusion == nullptr)) {
+      dropped.push_back("occlusionTexture");
+    }
     if (!dropped.empty()) {
       std::string line = label + ": no v9 destination, dropped (Ruling 3):";
       for (const std::string& d : dropped) line += " " + d;
