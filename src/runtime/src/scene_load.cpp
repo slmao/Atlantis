@@ -555,10 +555,12 @@ std::vector<SceneRigCandidate> collectSceneRigCandidates(const asset_system::Val
   std::unordered_map<std::size_t, std::vector<asset_system::EntityGuid>> partsByRoot;
   for (std::size_t i = 0; i < n; ++i) {
     if (!scene.node(i).renderable.has_value()) continue;
-    // Walk ancestors and attach this renderable part to every non-Renderable ancestor root candidate.
+    // Attach each renderable part only to its nearest non-Renderable ancestor root candidate
+    // so every skinned part has a single deterministic owning rig root (N02).
     for (auto p = scene.parentOf(i); p.has_value(); p = scene.parentOf(*p)) {
       if (!scene.node(*p).renderable.has_value()) {
         partsByRoot[*p].push_back(scene.entityGuid(i));
+        break;
       }
     }
   }
