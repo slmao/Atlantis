@@ -146,8 +146,10 @@ public sealed class CompiledBoneMaskDef
     public string Id { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string RootBone { get; set; } = string.Empty;
+    public bool IncludeSubtree { get; set; } = true;
     public float DefaultWeight { get; set; } = 1.0f;
     public List<string> ExcludeBones { get; set; } = new();
+    public Dictionary<string, float> BoneWeightOverrides { get; set; } = new(StringComparer.Ordinal);
     public List<float> JointWeights { get; set; } = new();
 }
 

@@ -358,8 +358,11 @@ public static class AnimationControllerCompiler
             }
             compiledMasks.Add(new CompiledBoneMaskDef
             {
-                Id = m.Id, Name = m.Name, RootBone = m.RootBone, DefaultWeight = m.DefaultWeight,
-                ExcludeBones = new List<string>(m.ExcludeBones), JointWeights = resolvedWeights,
+                Id = m.Id, Name = m.Name, RootBone = m.RootBone, IncludeSubtree = m.IncludeSubtree,
+                DefaultWeight = m.DefaultWeight,
+                ExcludeBones = new List<string>(m.ExcludeBones),
+                BoneWeightOverrides = new Dictionary<string, float>(m.BoneWeightOverrides, StringComparer.Ordinal),
+                JointWeights = resolvedWeights,
             });
         }
 

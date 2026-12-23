@@ -166,11 +166,19 @@ public static class AnimationGraphLoader
             {
                 string mName = m.GetProperty("name").GetString() ?? string.Empty;
                 string rootBone = m.TryGetProperty("rootBone", out JsonElement rb) ? (rb.GetString() ?? string.Empty) : string.Empty;
+                bool includeSubtree = !m.TryGetProperty("includeSubtree", out JsonElement isEl) || isEl.GetBoolean();
                 float weight = m.TryGetProperty("defaultWeight", out JsonElement dw) ? dw.GetSingle() : 1.0f;
                 var excludes = new List<string>();
                 if (m.TryGetProperty("excludeBones", out JsonElement exEl) && exEl.ValueKind == JsonValueKind.Array)
                     foreach (JsonElement ex in exEl.EnumerateArray())
                         if (ex.GetString() is { Length: > 0 } s) excludes.Add(s);
+                Dictionary<string, float>? overrides = null;
+                if (m.TryGetProperty("boneWeightOverrides", out JsonElement ovEl) && ovEl.ValueKind == JsonValueKind.Object)
+                {
+                    overrides = new Dictionary<string, float>(StringComparer.Ordinal);
+                    foreach (JsonProperty prop in ovEl.EnumerateObject())
+                        overrides[prop.Name] = prop.Value.GetSingle();
+                }
                 float[]? precomp = null;
                 if (m.TryGetProperty("jointWeights", out JsonElement jwEl) && jwEl.ValueKind == JsonValueKind.Array && jwEl.GetArrayLength() > 0)
                 {
@@ -179,7 +187,7 @@ public static class AnimationGraphLoader
                     foreach (JsonElement wv in jwEl.EnumerateArray()) precomp[wi++] = wv.GetSingle();
                 }
                 if (!string.IsNullOrWhiteSpace(mName))
-                    gb.AddBoneMask(new AnimationBoneMaskDef(mName, rootBone, excludes, weight, null, precomp));
+                    gb.AddBoneMask(new AnimationBoneMaskDef(mName, rootBone, excludes, weight, overrides, precomp, includeSubtree));
             }
         }
 

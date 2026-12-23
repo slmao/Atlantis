@@ -3,8 +3,11 @@
 
 #include <atlantis/asset_system/animation_artifact.h>
 #include <atlantis/asset_system/asset_guid.h>
+#include <atlantis/asset_system/cook_scene.h>
+#include <atlantis/asset_system/scene_artifact.h>
 #include <atlantis/rhi/device.h>
 #include <atlantis/runtime/animation_host.h>
+#include <atlantis/runtime/scene_load.h>
 #include <atlantis/world/ecs/world_components.h>
 #include <atlantis/world/renderable.h>
 #include <atlantis/world/scene_instantiation.h>
@@ -445,4 +448,381 @@ TEST_CASE("AnimationHost A6 R4: CPU workload benchmark matrix (1 hero, 64 mixed,
   REQUIRE(pTr.isOk());
   CHECK(pTr.value().localPosition.x == Catch::Approx(0.5f).margin(1e-4f));
   CHECK(pTr.value().localPosition.y == Catch::Approx(1.5f).margin(1e-4f));
+}
+
+namespace {
+
+// Minimal GPU-free host-memory RHI buffer/device for testing skinned AnimationHost palettes without Vulkan.
+class InMemoryBuffer final : public atlantis::rhi::Buffer {
+ public:
+  InMemoryBuffer(atlantis::rhi::BufferPurpose purpose, std::size_t sizeBytes)
+      : purpose_(purpose), bytes_(sizeBytes) {}
+  [[nodiscard]] atlantis::rhi::BufferPurpose purpose() const override { return purpose_; }
+  [[nodiscard]] std::size_t sizeBytes() const override { return bytes_.size(); }
+  [[nodiscard]] atlantis::rhi::IndexType indexType() const override { return atlantis::rhi::IndexType::Uint32; }
+  [[nodiscard]] void* mappedData() override { return bytes_.data(); }
+
+ private:
+  atlantis::rhi::BufferPurpose purpose_;
+  std::vector<std::byte> bytes_;
+};
+
+class InMemoryDevice final : public atlantis::rhi::Device {
+ public:
+  atlantis::Result<std::unique_ptr<atlantis::rhi::CommandList>, atlantis::rhi::CommandListCreateError>
+  createCommandList() override {
+    return atlantis::Result<std::unique_ptr<atlantis::rhi::CommandList>, atlantis::rhi::CommandListCreateError>::Err(
+        atlantis::rhi::CommandListCreateError{});
+  }
+  atlantis::Result<std::monostate, atlantis::rhi::CommandListCreateError> checkIsolatedBindings(
+      std::span<atlantis::rhi::Pipeline* const>) const override {
+    return atlantis::Result<std::monostate, atlantis::rhi::CommandListCreateError>::Ok(std::monostate{});
+  }
+  atlantis::Result<std::unique_ptr<atlantis::rhi::CommandList>, atlantis::rhi::CommandListCreateError>
+  createIsolatedCommandList(std::span<atlantis::rhi::Pipeline* const>) override {
+    return createCommandList();
+  }
+  atlantis::Result<std::unique_ptr<atlantis::rhi::SubmissionSignal>, atlantis::rhi::SubmitError> submit(
+      std::unique_ptr<atlantis::rhi::CommandList>, const atlantis::rhi::RenderTarget&) override {
+    return atlantis::Result<std::unique_ptr<atlantis::rhi::SubmissionSignal>, atlantis::rhi::SubmitError>::Err(
+        atlantis::rhi::SubmitError{});
+  }
+  atlantis::Result<std::monostate, atlantis::rhi::SubmitError> waitIdle() override {
+    return atlantis::Result<std::monostate, atlantis::rhi::SubmitError>::Ok(std::monostate{});
+  }
+  atlantis::Result<std::unique_ptr<atlantis::rhi::Buffer>, atlantis::rhi::BufferCreateError> createBuffer(
+      const atlantis::rhi::BufferCreateParams& params) override {
+    return atlantis::Result<std::unique_ptr<atlantis::rhi::Buffer>, atlantis::rhi::BufferCreateError>::Ok(
+        std::make_unique<InMemoryBuffer>(params.purpose, params.sizeBytes));
+  }
+  atlantis::Result<std::unique_ptr<atlantis::rhi::Texture>, atlantis::rhi::TextureCreateError> createTexture(
+      const atlantis::rhi::TextureCreateParams&) override {
+    return atlantis::Result<std::unique_ptr<atlantis::rhi::Texture>, atlantis::rhi::TextureCreateError>::Err(
+        atlantis::rhi::TextureCreateError{});
+  }
+  atlantis::Result<std::unique_ptr<atlantis::rhi::Pipeline>, atlantis::rhi::PipelineCreateError> createPipeline(
+      const atlantis::rhi::PipelineCreateParams&) override {
+    return atlantis::Result<std::unique_ptr<atlantis::rhi::Pipeline>, atlantis::rhi::PipelineCreateError>::Err(
+        atlantis::rhi::PipelineCreateError{});
+  }
+  atlantis::Result<std::unique_ptr<atlantis::rhi::OffscreenTarget>, atlantis::rhi::OffscreenTargetCreateError>
+  createOffscreenTarget(const atlantis::rhi::OffscreenTargetCreateParams&) override {
+    return atlantis::Result<std::unique_ptr<atlantis::rhi::OffscreenTarget>, atlantis::rhi::OffscreenTargetCreateError>::Err(
+        atlantis::rhi::OffscreenTargetCreateError{});
+  }
+  atlantis::Result<std::unique_ptr<atlantis::rhi::SampledTexture>, atlantis::rhi::SampledTextureCreateError>
+  createSampledTexture(const atlantis::rhi::SampledTextureCreateParams&) override {
+    return atlantis::Result<std::unique_ptr<atlantis::rhi::SampledTexture>, atlantis::rhi::SampledTextureCreateError>::Err(
+        atlantis::rhi::SampledTextureCreateError{});
+  }
+  atlantis::Result<std::unique_ptr<atlantis::rhi::Sampler>, atlantis::rhi::SamplerCreateError> createSampler(
+      const atlantis::rhi::SamplerCreateParams&) override {
+    return atlantis::Result<std::unique_ptr<atlantis::rhi::Sampler>, atlantis::rhi::SamplerCreateError>::Err(
+        atlantis::rhi::SamplerCreateError{});
+  }
+  atlantis::Result<std::unique_ptr<atlantis::rhi::HdrColorTarget>, atlantis::rhi::HdrColorTargetCreateError>
+  createHdrColorTarget(const atlantis::rhi::HdrColorTargetCreateParams&) override {
+    return atlantis::Result<std::unique_ptr<atlantis::rhi::HdrColorTarget>, atlantis::rhi::HdrColorTargetCreateError>::Err(
+        atlantis::rhi::HdrColorTargetCreateError{});
+  }
+  atlantis::Result<std::unique_ptr<atlantis::rhi::ShadowMap>, atlantis::rhi::ShadowMapCreateError> createShadowMap(
+      const atlantis::rhi::ShadowMapCreateParams&) override {
+    return atlantis::Result<std::unique_ptr<atlantis::rhi::ShadowMap>, atlantis::rhi::ShadowMapCreateError>::Err(
+        atlantis::rhi::ShadowMapCreateError{});
+  }
+};
+
+[[nodiscard]] as::SkinAssetData makeTwoJointTestSkin(as::AssetId meshAsset) {
+  as::SkinAssetData skin;
+  skin.meshAssetId = meshAsset;
+  skin.joints.push_back(as::SkinJoint{.name = "Root", .parentIndex = -1});
+  skin.joints.push_back(as::SkinJoint{.name = "Tip", .parentIndex = 0});
+  skin.vertices.push_back(as::SkinVertexInfluence{.joints = {1, 0, 0, 0}, .weights = {1.0f, 0.0f, 0.0f, 0.0f}});
+  return skin;
+}
+
+[[nodiscard]] as::AnimationClip makeSkinJoint1MoveXClip(std::string name, float duration, float startX, float endX) {
+  return as::AnimationClip{
+      .name = std::move(name),
+      .durationSeconds = duration,
+      .channels = {as::AnimationChannel{
+          .targetKind = as::AnimationTargetKind::SkinJoint,
+          .targetJointIndex = 1u,
+          .property = as::AnimationProperty::Translation,
+          .interpolation = as::AnimationInterpolation::Linear,
+          .times = {0.0f, duration},
+          .values = {startX, 0.0f, 0.0f, endX, 0.0f, 0.0f},
+      }},
+  };
+}
+
+[[nodiscard]] float readSkinJointTx(const rt::AnimationHost& host, ecs::EntityId entity, std::uint32_t jointIdx) {
+  const auto binding = host.skinBindingForEntity(entity);
+  REQUIRE(binding.skinBuffer != nullptr);
+  REQUIRE(host.jointPaletteBuffer() != nullptr);
+  const auto* mapped = static_cast<const rt::SkinMatrix3x4*>(host.jointPaletteBuffer()->mappedData());
+  REQUIRE(mapped != nullptr);
+  return mapped[binding.jointPaletteOffset + jointIdx].row0[3];
+}
+
+}  // namespace
+
+TEST_CASE("AnimationHost N01: preview and multi-part socket poses stay synchronized with GPU skin palette",
+          "[runtime][animation][n01]") {
+  InMemoryDevice device;
+  constexpr as::AssetId kBodyMesh = 31001u;
+  constexpr as::AssetId kPartMesh = 31002u;
+  constexpr as::AssetId kRemappedMesh = 31003u;
+
+  as::AnimationClipSet bodyClips;
+  bodyClips.clips.push_back(makeSkinJoint1MoveXClip("Move", 20.0f, 0.0f, 20.0f));  // Tip X(t) = t
+
+  as::SkinAssetData remappedSkin;
+  remappedSkin.meshAssetId = kRemappedMesh;
+  // Swapped joint array order: joint 0 is Tip (child of Root @ idx 1), matching canonical path "Root/Tip"
+  // while forcing non-shared remapped palette evaluation (partToPrimaryJoint = [1, 0]).
+  remappedSkin.joints.push_back(as::SkinJoint{.name = "Tip", .parentIndex = 1});
+  remappedSkin.joints.push_back(as::SkinJoint{.name = "Root", .parentIndex = -1});
+  remappedSkin.vertices.push_back(as::SkinVertexInfluence{.joints = {0, 0, 0, 0}, .weights = {1.0f, 0.0f, 0.0f, 0.0f}});
+
+  rt::AnimationHost host;
+  host.registerMeshResource(kBodyMesh, makeTwoJointTestSkin(kBodyMesh), std::nullopt, std::move(bodyClips));
+  host.registerClipIds(kBodyMesh, {"clip_move"});
+  host.registerMeshResource(kPartMesh, makeTwoJointTestSkin(kPartMesh), std::nullopt, {});
+  host.registerMeshResource(kRemappedMesh, std::move(remappedSkin), std::nullopt, {});
+
+  world::BakedScene scene;
+  const ecs::EntityId hero = scene.world.createEntity();
+  const as::EntityGuid heroGuid = makeGuid(3101u);
+  REQUIRE(scene.world.add<world::Transform>(hero, world::Transform{}).isOk());
+  REQUIRE(scene.world.add<world::WorldMatrix>(hero, world::WorldMatrix{}).isOk());
+  REQUIRE(scene.world.add<world::Renderable>(hero, world::Renderable{kBodyMesh, std::nullopt}).isOk());
+
+  rt::AnimationSocketDesc heroSock{};
+  heroSock.entity = heroGuid;
+  heroSock.socketName = "TipSock";
+  heroSock.jointIndex = 1u;
+  REQUIRE(host.setSocket(scene, heroSock, hero));
+
+  // 1. Gameplay at t=7 -> both skin and socket are 7.
+  REQUIRE(host.playAnimation(scene, device, heroGuid, "Move", true, 1.0f, 0.0f, hero));
+  host.stepAnimations(scene, 7.0f);
+  REQUIRE(host.prepareGpuPalette(device) != nullptr);
+  CHECK(readSkinJointTx(host, hero, 1u) == Catch::Approx(7.0f).margin(1e-4f));
+  auto sBefore = host.evaluateSocketWorldPose(scene, heroGuid, "TipSock", hero);
+  REQUIRE(sBefore.has_value());
+  CHECK(sBefore->transform.localPosition.x == Catch::Approx(7.0f).margin(1e-4f));
+
+  // 2. Preview at t=15 -> socket must be 15 BOTH before and after prepareGpuPalette (never revert to stale 7).
+  const auto pv = host.sampleClipPreview(scene, device, rt::PreviewSampleRequest{
+      .entityGuid = heroGuid, .resolvedEntity = hero, .clipId = "clip_move",
+      .absoluteTimeSeconds = 15.0f, .sessionId = 9u, .documentRevision = 1u, .requestSeq = 1u,
+  });
+  REQUIRE(pv.ok);
+  auto sPvBefore = host.evaluateSocketWorldPose(scene, heroGuid, "TipSock", hero);
+  REQUIRE(sPvBefore.has_value());
+  CHECK(sPvBefore->transform.localPosition.x == Catch::Approx(15.0f).margin(1e-4f));
+
+  REQUIRE(host.prepareGpuPalette(device) != nullptr);
+  CHECK(readSkinJointTx(host, hero, 1u) == Catch::Approx(15.0f).margin(1e-4f));
+  auto sPvAfter = host.evaluateSocketWorldPose(scene, heroGuid, "TipSock", hero);
+  REQUIRE(sPvAfter.has_value());
+  CHECK(sPvAfter->transform.localPosition.x == Catch::Approx(15.0f).margin(1e-4f));
+
+  // 3. Clearing preview restores both skin and socket cleanly to 7.
+  host.clearClipPreview(scene, hero);
+  REQUIRE(host.prepareGpuPalette(device) != nullptr);
+  CHECK(readSkinJointTx(host, hero, 1u) == Catch::Approx(7.0f).margin(1e-4f));
+  auto sRestored = host.evaluateSocketWorldPose(scene, heroGuid, "TipSock", hero);
+  REQUIRE(sRestored.has_value());
+  CHECK(sRestored->transform.localPosition.x == Catch::Approx(7.0f).margin(1e-4f));
+
+  // 4. Multi-part root driving shared part AND remapped part keeps both skin matrices and child sockets synchronized at 5.
+  const ecs::EntityId rigRoot = scene.world.createEntity();
+  const ecs::EntityId partBody = scene.world.createEntity();
+  const ecs::EntityId partArmor = scene.world.createEntity();
+  const ecs::EntityId partCape = scene.world.createEntity();
+  for (const ecs::EntityId id : {rigRoot, partBody, partArmor, partCape}) {
+    REQUIRE(scene.world.add<world::Transform>(id, world::Transform{}).isOk());
+    REQUIRE(scene.world.add<world::WorldMatrix>(id, world::WorldMatrix{}).isOk());
+  }
+  REQUIRE(scene.world.add<world::Renderable>(partBody, world::Renderable{kBodyMesh, std::nullopt}).isOk());
+  REQUIRE(scene.world.add<world::Renderable>(partArmor, world::Renderable{kPartMesh, std::nullopt}).isOk());
+  REQUIRE(scene.world.add<world::Renderable>(partCape, world::Renderable{kRemappedMesh, std::nullopt}).isOk());
+
+  const std::array<ecs::EntityId, 3> rigParts{partBody, partArmor, partCape};
+  REQUIRE(host.bindCharacterRig(scene, rigRoot, rigParts));
+
+  const as::EntityGuid rootGuid = makeGuid(3102u);
+  const as::EntityGuid armorGuid = makeGuid(3103u);
+  const as::EntityGuid capeGuid = makeGuid(3104u);
+  REQUIRE(host.setSocket(scene, rt::AnimationSocketDesc{.entity = armorGuid, .socketName = "ArmorSock", .jointIndex = 1u}, partArmor));
+  REQUIRE(host.setSocket(scene, rt::AnimationSocketDesc{.entity = capeGuid, .socketName = "CapeSock", .jointIndex = 0u}, partCape));
+
+  REQUIRE(host.playAnimation(scene, device, rootGuid, "Move", true, 1.0f, 0.0f, rigRoot));
+  host.stepAnimations(scene, 5.0f);
+
+  // Before prepareGpuPalette: part sockets must already reflect root's X=5 pose (not bind pose 0).
+  auto armorBefore = host.evaluateSocketWorldPose(scene, armorGuid, "ArmorSock", partArmor);
+  auto capeBefore = host.evaluateSocketWorldPose(scene, capeGuid, "CapeSock", partCape);
+  REQUIRE(armorBefore.has_value());
+  REQUIRE(capeBefore.has_value());
+  CHECK(armorBefore->transform.localPosition.x == Catch::Approx(5.0f).margin(1e-4f));
+  CHECK(capeBefore->transform.localPosition.x == Catch::Approx(5.0f).margin(1e-4f));
+
+  // After prepareGpuPalette: skin matrices and cached part sockets match at X=5.
+  REQUIRE(host.prepareGpuPalette(device) != nullptr);
+  CHECK(readSkinJointTx(host, partArmor, 1u) == Catch::Approx(5.0f).margin(1e-4f));
+  CHECK(readSkinJointTx(host, partCape, 0u) == Catch::Approx(5.0f).margin(1e-4f));
+  auto armorAfter = host.evaluateSocketWorldPose(scene, armorGuid, "ArmorSock", partArmor);
+  auto capeAfter = host.evaluateSocketWorldPose(scene, capeGuid, "CapeSock", partCape);
+  REQUIRE(armorAfter.has_value());
+  REQUIRE(capeAfter.has_value());
+  CHECK(armorAfter->transform.localPosition.x == Catch::Approx(5.0f).margin(1e-4f));
+  CHECK(capeAfter->transform.localPosition.x == Catch::Approx(5.0f).margin(1e-4f));
+}
+
+TEST_CASE("AnimationHost N02: single owning rig root, socket cycle rejection, and frame-1 topological sync",
+          "[runtime][animation][n02]") {
+  // 1. collectSceneRigCandidates assigns a renderable part ONLY to its nearest non-Renderable ancestor.
+  const as::AssetGuid sceneGuid = as::parseAssetGuid("32000000-0000-4000-8000-000000000001").value();
+  const as::AssetGuid meshGuid = as::parseAssetGuid("32000000-0000-4000-8000-000000000002").value();
+  const as::EntityGuid outerGuid = makeGuid(3201u);
+  const as::EntityGuid innerGuid = makeGuid(3202u);
+  const as::EntityGuid partGuid = makeGuid(3203u);
+  const std::string sceneSrc =
+      "atlantis_scene_source_version: 7\n"
+      "node_count: 3\n"
+      "active_camera: none\n"
+      "node: node_id=1 guid=" + as::toString(outerGuid) + " parent=none position=0.0 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0\n"
+      "node: node_id=2 guid=" + as::toString(innerGuid) + " parent=1 position=0.0 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0\n"
+      "node: node_id=3 guid=" + as::toString(partGuid) + " parent=2 position=0.0 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=" +
+      as::toString(meshGuid) + "\n";
+  const auto cooked = as::cookSceneSource(sceneSrc, sceneGuid);
+  REQUIRE(cooked.isOk());
+  const auto decoded = as::decodeScene(cooked.value());
+  REQUIRE(decoded.isOk());
+  const auto candidates = rt::collectSceneRigCandidates(decoded.value());
+  REQUIRE(candidates.size() == 1u);
+  CHECK(candidates[0].rootGuid == innerGuid);
+  REQUIRE(candidates[0].partGuids.size() == 1u);
+  CHECK(candidates[0].partGuids[0] == partGuid);
+
+  // 2. bindCharacterRig refuses dual ownership so part pose never depends on animation start order.
+  InMemoryDevice device;
+  constexpr as::AssetId kPartMesh = 32010u;
+  as::AnimationClipSet set;
+  set.clips.push_back(makeSkinJoint1MoveXClip("Five", 1.0f, 5.0f, 5.0f));
+  set.clips.push_back(makeSkinJoint1MoveXClip("Ten", 1.0f, 10.0f, 10.0f));
+
+  auto runOrder = [&](bool playOuterFirst) -> float {
+    rt::AnimationHost host;
+    host.registerMeshResource(kPartMesh, makeTwoJointTestSkin(kPartMesh), std::nullopt, set);
+    world::BakedScene scene;
+    const ecs::EntityId outer = scene.world.createEntity();
+    const ecs::EntityId inner = scene.world.createEntity();
+    const ecs::EntityId part = scene.world.createEntity();
+    for (const ecs::EntityId id : {outer, inner, part}) {
+      REQUIRE(scene.world.add<world::Transform>(id, world::Transform{}).isOk());
+      REQUIRE(scene.world.add<world::WorldMatrix>(id, world::WorldMatrix{}).isOk());
+    }
+    REQUIRE(scene.world.add<world::Renderable>(part, world::Renderable{kPartMesh, std::nullopt}).isOk());
+
+    const std::array<ecs::EntityId, 1> parts{part};
+    REQUIRE(host.bindCharacterRig(scene, inner, parts));
+    CHECK_FALSE(host.bindCharacterRig(scene, outer, parts));  // Already owned by inner!
+
+    if (playOuterFirst) {
+      CHECK_FALSE(host.playAnimation(scene, device, outerGuid, "Ten", true, 1.0f, 0.0f, outer));
+      REQUIRE(host.playAnimation(scene, device, innerGuid, "Five", true, 1.0f, 0.0f, inner));
+    } else {
+      REQUIRE(host.playAnimation(scene, device, innerGuid, "Five", true, 1.0f, 0.0f, inner));
+      CHECK_FALSE(host.playAnimation(scene, device, outerGuid, "Ten", true, 1.0f, 0.0f, outer));
+    }
+    REQUIRE(host.prepareGpuPalette(device) != nullptr);
+    return readSkinJointTx(host, part, 1u);
+  };
+  CHECK(runOrder(true) == Catch::Approx(5.0f).margin(1e-4f));
+  CHECK(runOrder(false) == Catch::Approx(5.0f).margin(1e-4f));
+
+  // 3. Nested socket chain A -> B -> C settles on frame 1 and rejects 2-node and 3-node cycles.
+  rt::AnimationHost sockHost;
+  sockHost.registerMeshResource(kPartMesh, makeTwoJointTestSkin(kPartMesh), std::nullopt, {});
+  world::BakedScene sockScene;
+  const ecs::EntityId entA = sockScene.world.createEntity();
+  const ecs::EntityId entB = sockScene.world.createEntity();
+  const ecs::EntityId entC = sockScene.world.createEntity();
+  for (const ecs::EntityId id : {entA, entB, entC}) {
+    REQUIRE(sockScene.world.add<world::Transform>(id, world::Transform{}).isOk());
+    REQUIRE(sockScene.world.add<world::WorldMatrix>(id, world::WorldMatrix{}).isOk());
+    REQUIRE(sockScene.world.add<world::Renderable>(id, world::Renderable{kPartMesh, std::nullopt}).isOk());
+  }
+  const as::EntityGuid gA = makeGuid(3211u);
+  const as::EntityGuid gB = makeGuid(3212u);
+  const as::EntityGuid gC = makeGuid(3213u);
+
+  rt::AnimationSocketDesc sA{.entity = gA, .socketName = "Out", .jointIndex = 0u};
+  sA.localOffset.translation = {1.0f, 0.0f, 0.0f};
+  rt::AnimationSocketDesc sB{.entity = gB, .socketName = "Out", .jointIndex = 0u};
+  sB.localOffset.translation = {1.0f, 0.0f, 0.0f};
+  rt::AnimationSocketDesc sC{.entity = gC, .socketName = "Out", .jointIndex = 0u};
+  sC.localOffset.translation = {1.0f, 0.0f, 0.0f};
+  REQUIRE(sockHost.setSocket(sockScene, sA, entA));
+  REQUIRE(sockHost.setSocket(sockScene, sB, entB));
+  REQUIRE(sockHost.setSocket(sockScene, sC, entC));
+
+  // Attach C -> B first, then B -> A to ensure insertion order cannot defeat topological sync.
+  REQUIRE(sockHost.attachEntityToSocket(sockScene, gB, "Out", gC, entB, entC));
+  REQUIRE(sockHost.attachEntityToSocket(sockScene, gA, "Out", gB, entA, entB));
+
+  // Reject both 2-node (A -> B) and 3-node (A -> C) cycles cleanly.
+  CHECK_FALSE(sockHost.attachEntityToSocket(sockScene, gB, "Out", gA, entB, entA));
+  CHECK_FALSE(sockHost.attachEntityToSocket(sockScene, gC, "Out", gA, entC, entA));
+
+  // Frame 1 sync must immediately place B at X=1 and C at X=2, and remain stable across subsequent frames.
+  sockHost.syncSocketAttachments(sockScene);
+  CHECK(sockScene.world.get<world::Transform>(entA).value().localPosition.x == Catch::Approx(0.0f).margin(1e-4f));
+  CHECK(sockScene.world.get<world::Transform>(entB).value().localPosition.x == Catch::Approx(1.0f).margin(1e-4f));
+  CHECK(sockScene.world.get<world::Transform>(entC).value().localPosition.x == Catch::Approx(2.0f).margin(1e-4f));
+
+  for (int f = 0; f < 4; ++f) sockHost.syncSocketAttachments(sockScene);
+  CHECK(sockScene.world.get<world::Transform>(entA).value().localPosition.x == Catch::Approx(0.0f).margin(1e-4f));
+  CHECK(sockScene.world.get<world::Transform>(entB).value().localPosition.x == Catch::Approx(1.0f).margin(1e-4f));
+  CHECK(sockScene.world.get<world::Transform>(entC).value().localPosition.x == Catch::Approx(2.0f).margin(1e-4f));
+}
+
+TEST_CASE("AnimationHost N03: rigid multi-sample pose submission blends weights accurately",
+          "[runtime][animation][n03]") {
+  constexpr as::AssetId kDoorMesh = 33001u;
+  const as::EntityGuid doorGuid = makeGuid(3301u);
+  ecs::EntityId door{};
+  world::BakedScene scene = makeSingleEntityScene(kDoorMesh, door);
+
+  as::AnimationClipSet set;
+  set.clips.push_back(makeRigidMoveXClip("Pos5", 1.0f, 5.0f, 5.0f));
+  set.clips.push_back(makeRigidMoveXClip("Pos10", 1.0f, 10.0f, 10.0f));
+
+  rt::AnimationHost host;
+  host.registerMeshResource(kDoorMesh, std::nullopt, std::nullopt, std::move(set));
+  auto* unusedDevice = reinterpret_cast<atlantis::rhi::Device*>(0x10);
+  const std::array<std::optional<ecs::EntityId>, 1> resolved{door};
+
+  auto submitBlend = [&](float w0, float w1) {
+    rt::AnimationPoseCommand cmd{};
+    cmd.entity = doorGuid;
+    cmd.sampleCount = 2u;
+    cmd.samples[0] = rt::AnimationPoseSample{.clipIndex = 0u, .timeSeconds = 0.0f, .weight = w0, .looping = false};
+    cmd.samples[1] = rt::AnimationPoseSample{.clipIndex = 1u, .timeSeconds = 0.0f, .weight = w1, .looping = false};
+    const std::array<rt::AnimationPoseCommand, 1> batch{cmd};
+    REQUIRE(host.submitAnimationPoses(scene, *unusedDevice, batch, resolved));
+  };
+
+  submitBlend(0.5f, 0.5f);
+  CHECK(scene.world.get<world::Transform>(door).value().localPosition.x == Catch::Approx(7.5f).margin(1e-4f));
+
+  submitBlend(0.0f, 1.0f);
+  CHECK(scene.world.get<world::Transform>(door).value().localPosition.x == Catch::Approx(10.0f).margin(1e-4f));
+
+  submitBlend(0.25f, 0.75f);
+  CHECK(scene.world.get<world::Transform>(door).value().localPosition.x == Catch::Approx(8.75f).margin(1e-4f));
 }
