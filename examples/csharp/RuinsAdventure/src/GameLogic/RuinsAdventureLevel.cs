@@ -6,6 +6,7 @@ namespace RuinsAdventure.GameLogic;
 public static class RuinsAdventureLevel
 {
     public const string SaveSlotName = "ruins";
+    public const string HeroAnimationBindingId = "ruins_hero_visual";
     public const int TotalCrystals = 10;
     public const float CrystalY = 0.85f;
     public const float GateClosedY = 1.5f;
@@ -28,6 +29,7 @@ public static class RuinsAdventureLevel
     public static readonly EntityGuid CheckpointBEntity = EntityGuid.Parse("21600000-0000-4000-8000-000000000106");
     public static readonly EntityGuid ExitGateEntity = EntityGuid.Parse("21600000-0000-4000-8000-000000000107");
     public static readonly EntityGuid PlayerEntity = EntityGuid.Parse("21600000-0000-4000-8000-000000000108");
+    public static readonly EntityGuid PlayerVisualEntity = EntityGuid.Parse("21600000-0000-4000-8000-00000000010b");
     public static readonly EntityGuid CameraEntity = EntityGuid.Parse("21600000-0000-4000-8000-00000000010a");
 
     public static readonly EntityGuid HazardTriggerEntity = EntityGuid.Parse("21600000-0000-4000-8000-000000000301");

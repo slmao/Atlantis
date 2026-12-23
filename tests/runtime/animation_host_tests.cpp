@@ -17,8 +17,69 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
+#include <new>
 #include <string>
 #include <vector>
+
+namespace {
+
+thread_local bool gTrackHeapAllocs = false;
+thread_local std::size_t gTrackedHeapAllocCount = 0;
+
+struct ScopedHeapAllocCounter {
+  ScopedHeapAllocCounter() noexcept {
+    gTrackedHeapAllocCount = 0;
+    gTrackHeapAllocs = true;
+  }
+  ~ScopedHeapAllocCounter() noexcept { gTrackHeapAllocs = false; }
+  [[nodiscard]] std::size_t count() const noexcept { return gTrackedHeapAllocCount; }
+};
+
+}  // namespace
+
+void* operator new(std::size_t size) {
+  if (gTrackHeapAllocs) ++gTrackedHeapAllocCount;
+  void* ptr = std::malloc(size == 0 ? 1u : size);
+  if (ptr == nullptr) throw std::bad_alloc();
+  return ptr;
+}
+
+void* operator new[](std::size_t size) { return ::operator new(size); }
+
+void operator delete(void* ptr) noexcept { std::free(ptr); }
+void operator delete(void* ptr, std::size_t) noexcept { std::free(ptr); }
+void operator delete[](void* ptr) noexcept { std::free(ptr); }
+void operator delete[](void* ptr, std::size_t) noexcept { std::free(ptr); }
+
+void* operator new(std::size_t size, std::align_val_t alignment) {
+  if (gTrackHeapAllocs) ++gTrackedHeapAllocCount;
+  const std::size_t align = static_cast<std::size_t>(alignment);
+  const std::size_t bytes = size == 0 ? align : size;
+#ifdef _WIN32
+  void* ptr = _aligned_malloc(bytes, align);
+#else
+  void* ptr = std::aligned_alloc(align, ((bytes + align - 1u) / align) * align);
+#endif
+  if (ptr == nullptr) throw std::bad_alloc();
+  return ptr;
+}
+
+void* operator new[](std::size_t size, std::align_val_t alignment) { return ::operator new(size, alignment); }
+
+void operator delete(void* ptr, std::align_val_t) noexcept {
+#ifdef _WIN32
+  _aligned_free(ptr);
+#else
+  std::free(ptr);
+#endif
+}
+
+void operator delete(void* ptr, std::size_t, std::align_val_t alignment) noexcept { ::operator delete(ptr, alignment); }
+void operator delete[](void* ptr, std::align_val_t alignment) noexcept { ::operator delete(ptr, alignment); }
+void operator delete[](void* ptr, std::size_t, std::align_val_t alignment) noexcept {
+  ::operator delete(ptr, alignment);
+}
 
 namespace {
 
@@ -384,70 +445,6 @@ TEST_CASE("AnimationHost A5 R1: bone masks, joint queries, sockets, and socket a
   CHECK(propTr.value().localPosition.y == Catch::Approx(1.75f).margin(1e-4f));
   CHECK(host.removeSocket(scene, heroGuid, "RightHandSocket", hero));
   CHECK_FALSE(host.evaluateSocketWorldPose(scene, heroGuid, "RightHandSocket", hero).has_value());
-}
-
-TEST_CASE("AnimationHost A6 R4: CPU workload benchmark matrix (1 hero, 64 mixed, 1K crowd + 1 socketed hero)",
-          "[runtime][animation][a6]") {
-  constexpr as::AssetId kMesh = 28310u;
-  as::SkinAssetData skin;
-  skin.meshAssetId = kMesh;
-  skin.joints.push_back(as::SkinJoint{.name = "Hips", .parentIndex = -1, .bindTranslation = {0.0f, 1.0f, 0.0f}});
-  skin.joints.push_back(as::SkinJoint{.name = "Hand", .parentIndex = 0, .bindTranslation = {0.5f, 0.5f, 0.0f}});
-
-  as::AnimationClipSet set;
-  set.clips.push_back(as::AnimationClip{
-      .name = "Run", .durationSeconds = 1.0f,
-      .channels = {as::AnimationChannel{
-          .targetKind = as::AnimationTargetKind::SkinJoint, .targetJointIndex = 1u,
-          .property = as::AnimationProperty::Translation, .interpolation = as::AnimationInterpolation::Linear,
-          .times = {0.0f, 1.0f}, .values = {0.5f, 0.5f, 0.0f, 1.5f, 0.5f, 0.0f}}}});
-  set.clips.push_back(as::AnimationClip{
-      .name = "Wave", .durationSeconds = 1.0f,
-      .channels = {as::AnimationChannel{
-          .targetKind = as::AnimationTargetKind::SkinJoint, .targetJointIndex = 1u,
-          .property = as::AnimationProperty::Translation, .interpolation = as::AnimationInterpolation::Linear,
-          .times = {0.0f, 1.0f}, .values = {0.5f, 1.0f, 0.0f, 0.5f, 2.0f, 0.0f}}}});
-
-  world::BakedScene scene;
-  rt::AnimationHost host;
-  host.registerMeshResource(kMesh, std::move(skin), std::nullopt, std::move(set));
-
-  const ecs::EntityId hero = scene.world.createEntity();
-  const as::EntityGuid heroGuid = makeGuid(2831u);
-  REQUIRE(scene.world.add<world::Transform>(hero, world::Transform{}).isOk());
-  REQUIRE(scene.world.add<world::WorldMatrix>(hero, world::WorldMatrix{}).isOk());
-  REQUIRE(scene.world.add<world::Renderable>(hero, world::Renderable{kMesh, std::nullopt}).isOk());
-
-  const ecs::EntityId prop = scene.world.createEntity();
-  const as::EntityGuid propGuid = makeGuid(2832u);
-  REQUIRE(scene.world.add<world::Transform>(prop, world::Transform{}).isOk());
-  REQUIRE(scene.world.add<world::WorldMatrix>(prop, world::WorldMatrix{}).isOk());
-
-  rt::AnimationSocketDesc sock{};
-  sock.entity = heroGuid;
-  sock.socketName = "HandSocket";
-  sock.jointIndex = 1u;
-  REQUIRE(host.setSocket(scene, sock, hero));
-  REQUIRE(host.attachEntityToSocket(scene, heroGuid, "HandSocket", propGuid, hero, prop));
-
-  std::vector<double> stepMs;
-  stepMs.reserve(20u);
-  for (int i = 0; i < 20; ++i) {
-    const auto t0 = std::chrono::steady_clock::now();
-    host.stepAnimations(scene, 1.0f / 60.0f);
-    host.syncSocketAttachments(scene);
-    const auto t1 = std::chrono::steady_clock::now();
-    stepMs.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
-  }
-  std::sort(stepMs.begin(), stepMs.end());
-  const double p50 = stepMs[stepMs.size() / 2u];
-  const double p95 = stepMs[(stepMs.size() * 95u) / 100u];
-  CHECK(p50 >= 0.0);
-  CHECK(p95 < 10.0);
-  const auto pTr = scene.world.get<world::Transform>(prop);
-  REQUIRE(pTr.isOk());
-  CHECK(pTr.value().localPosition.x == Catch::Approx(0.5f).margin(1e-4f));
-  CHECK(pTr.value().localPosition.y == Catch::Approx(1.5f).margin(1e-4f));
 }
 
 namespace {
@@ -825,4 +822,218 @@ TEST_CASE("AnimationHost N03: rigid multi-sample pose submission blends weights 
 
   submitBlend(0.25f, 0.75f);
   CHECK(scene.world.get<world::Transform>(door).value().localPosition.x == Catch::Approx(8.75f).margin(1e-4f));
+}
+
+TEST_CASE("AnimationHost A6 R4: active CPU workload matrix (1 hero, 64x13-part 0-alloc, 1K crowd + socketed hero)",
+          "[runtime][animation][a6][t01]") {
+  auto makeBenchSkin = [](as::AssetId meshAsset) {
+    as::SkinAssetData skin;
+    skin.meshAssetId = meshAsset;
+    skin.joints.push_back(as::SkinJoint{.name = "Hips", .parentIndex = -1, .bindTranslation = {0.0f, 1.0f, 0.0f}});
+    skin.joints.push_back(as::SkinJoint{.name = "Spine", .parentIndex = 0, .bindTranslation = {0.0f, 0.4f, 0.0f}});
+    skin.joints.push_back(as::SkinJoint{.name = "Arm", .parentIndex = 1, .bindTranslation = {0.3f, 0.1f, 0.0f}});
+    skin.joints.push_back(as::SkinJoint{.name = "Hand", .parentIndex = 2, .bindTranslation = {0.2f, 0.0f, 0.0f}});
+    skin.vertices.push_back(as::SkinVertexInfluence{.joints = {3, 0, 0, 0}, .weights = {1.0f, 0.0f, 0.0f, 0.0f}});
+    return skin;
+  };
+  auto makeBenchClips = []() {
+    as::AnimationClipSet set;
+    set.clips.push_back(as::AnimationClip{
+        .name = "Run", .durationSeconds = 1.0f,
+        .channels = {as::AnimationChannel{
+            .targetKind = as::AnimationTargetKind::SkinJoint, .targetJointIndex = 3u,
+            .property = as::AnimationProperty::Translation, .interpolation = as::AnimationInterpolation::Linear,
+            .times = {0.0f, 1.0f}, .values = {0.2f, 0.0f, 0.0f, 2.2f, 0.0f, 0.0f}}}});
+    set.clips.push_back(as::AnimationClip{
+        .name = "Wave", .durationSeconds = 1.0f,
+        .channels = {as::AnimationChannel{
+            .targetKind = as::AnimationTargetKind::SkinJoint, .targetJointIndex = 3u,
+            .property = as::AnimationProperty::Translation, .interpolation = as::AnimationInterpolation::Linear,
+            .times = {0.0f, 1.0f}, .values = {0.2f, 0.5f, 0.0f, 0.2f, 2.5f, 0.0f}}}});
+    return set;
+  };
+
+  // Tier 1: 1 dynamic layered socketed hero + prop tracking over 60 ticks.
+  {
+    InMemoryDevice device;
+    constexpr as::AssetId kHeroMesh = 28310u;
+    world::BakedScene scene;
+    rt::AnimationHost host;
+    host.registerMeshResource(kHeroMesh, makeBenchSkin(kHeroMesh), std::nullopt, makeBenchClips());
+    REQUIRE(host.setBoneMask(1u, std::array<float, 4>{0.0f, 0.0f, 1.0f, 1.0f}));
+
+    const ecs::EntityId hero = scene.world.createEntity();
+    const as::EntityGuid heroGuid = makeGuid(2831u);
+    REQUIRE(scene.world.add<world::Transform>(hero, world::Transform{}).isOk());
+    REQUIRE(scene.world.add<world::WorldMatrix>(hero, world::WorldMatrix{}).isOk());
+    REQUIRE(scene.world.add<world::Renderable>(hero, world::Renderable{kHeroMesh, std::nullopt}).isOk());
+
+    const ecs::EntityId prop = scene.world.createEntity();
+    const as::EntityGuid propGuid = makeGuid(2832u);
+    REQUIRE(scene.world.add<world::Transform>(prop, world::Transform{}).isOk());
+    REQUIRE(scene.world.add<world::WorldMatrix>(prop, world::WorldMatrix{}).isOk());
+
+    REQUIRE(host.setSocket(scene, rt::AnimationSocketDesc{.entity = heroGuid, .socketName = "HandSocket", .jointIndex = 3u}, hero));
+    REQUIRE(host.attachEntityToSocket(scene, heroGuid, "HandSocket", propGuid, hero, prop));
+
+    float prevPropX = 0.0f;
+    for (int f = 1; f <= 30; ++f) {
+      const float t = static_cast<float>(f) / 60.0f;
+      rt::AnimationLayeredPoseCommand cmd{};
+      cmd.entity = heroGuid;
+      cmd.baseSampleCount = 1u;
+      cmd.forceDynamicPath = true;
+      cmd.baseSamples[0] = rt::AnimationPoseSample{.clipIndex = 0u, .timeSeconds = t, .weight = 1.0f, .looping = true};
+      cmd.overlaySampleCount = 1u;
+      cmd.overlayMaskId = 1u;
+      cmd.overlayWeight = 0.5f;
+      cmd.overlaySamples[0] = rt::AnimationPoseSample{.clipIndex = 1u, .timeSeconds = t, .weight = 1.0f, .looping = true};
+      const std::array<rt::AnimationLayeredPoseCommand, 1> batch{cmd};
+      const std::array<std::optional<ecs::EntityId>, 1> res{hero};
+      REQUIRE(host.submitAnimationLayeredPoses(scene, device, batch, res));
+      REQUIRE(host.prepareGpuPalette(device) != nullptr);
+      host.syncSocketAttachments(scene);
+      if (f == 1) prevPropX = scene.world.get<world::Transform>(prop).value().localPosition.x;
+    }
+    const auto finalProp = scene.world.get<world::Transform>(prop).value();
+    CHECK(host.lastEvaluatedPoseCount() == 1u);
+    CHECK(host.crowdBakeCount() == 0u);
+    CHECK(finalProp.localPosition.x > prevPropX + 0.4f);
+    CHECK(finalProp.localPosition.y > 2.0f);
+  }
+
+  // Tier 2: 64 x 13-part characters (832 parts) — 0 unhit crowd bakes & 0 steady-state prepareGpuPalette heap allocs.
+  {
+    InMemoryDevice device;
+    constexpr std::uint32_t kChars = 64u;
+    constexpr std::uint32_t kParts = 13u;
+    constexpr as::AssetId kBaseMesh = 28400u;
+
+    rt::AnimationHost host;
+    for (std::uint32_t p = 0; p < kParts; ++p) {
+      host.registerMeshResource(kBaseMesh + p, makeBenchSkin(kBaseMesh + p), std::nullopt,
+                                p == 0u ? makeBenchClips() : as::AnimationClipSet{});
+    }
+
+    world::BakedScene scene;
+    std::vector<ecs::EntityId> roots;
+    std::vector<ecs::EntityId> firstCharParts;
+    roots.reserve(kChars);
+    for (std::uint32_t c = 0; c < kChars; ++c) {
+      const ecs::EntityId root = scene.world.createEntity();
+      REQUIRE(scene.world.add<world::Transform>(root, world::Transform{}).isOk());
+      REQUIRE(scene.world.add<world::WorldMatrix>(root, world::WorldMatrix{}).isOk());
+      std::array<ecs::EntityId, kParts> parts{};
+      for (std::uint32_t p = 0; p < kParts; ++p) {
+        const ecs::EntityId pe = scene.world.createEntity();
+        REQUIRE(scene.world.add<world::Transform>(pe, world::Transform{}).isOk());
+        REQUIRE(scene.world.add<world::WorldMatrix>(pe, world::WorldMatrix{}).isOk());
+        REQUIRE(scene.world.add<world::Renderable>(pe, world::Renderable{kBaseMesh + p, std::nullopt}).isOk());
+        parts[p] = pe;
+      }
+      REQUIRE(host.bindCharacterRig(scene, root, parts));
+      REQUIRE(host.playAnimation(scene, device, makeGuid(4000u + c), "Run", true, 1.0f, 0.0f, root));
+      roots.push_back(root);
+      if (c == 0u) firstCharParts.assign(parts.begin(), parts.end());
+    }
+
+    // Warmup frames allocate palette buffer and populate partSkinBindings_ buckets once.
+    for (int w = 0; w < 2; ++w) {
+      host.stepAnimations(scene, 1.0f / 60.0f);
+      REQUIRE(host.prepareGpuPalette(device) != nullptr);
+    }
+    CHECK(host.lastEvaluatedPoseCount() == kChars);
+    CHECK(host.lastSharedPalettePartCount() == kChars * kParts);
+    CHECK(host.crowdBakeCount() == 0u);
+
+    // Steady state: 3 consecutive frames must execute prepareGpuPalette() with strictly 0 heap allocations.
+    for (int f = 0; f < 3; ++f) {
+      host.stepAnimations(scene, 1.0f / 60.0f);
+      std::size_t allocs = 0;
+      {
+        ScopedHeapAllocCounter counter;
+        REQUIRE(host.prepareGpuPalette(device) != nullptr);
+        allocs = counter.count();
+      }
+      CHECK(allocs == 0u);
+      CHECK(host.lastEvaluatedPoseCount() == kChars);
+      CHECK(host.crowdBakeCount() == 0u);
+    }
+
+    // Unbinding root 0 invalidates its part bindings cleanly on next palette update.
+    CHECK(host.skinBindingForEntity(firstCharParts[0]).skinBuffer != nullptr);
+    host.unbindCharacterRig(roots[0]);
+    REQUIRE(host.prepareGpuPalette(device) != nullptr);
+    CHECK(host.skinBindingForEntity(firstCharParts[0]).skinBuffer == nullptr);
+  }
+
+  // Tier 3: 1,000 static-crowd-cached animators + 1 dynamic socketed hero sharing the same mesh.
+  {
+    InMemoryDevice device;
+    constexpr as::AssetId kCrowdMesh = 28500u;
+    constexpr std::uint32_t kCrowdCount = 1000u;
+
+    rt::AnimationHost host;
+    host.registerMeshResource(kCrowdMesh, makeBenchSkin(kCrowdMesh), std::nullopt, makeBenchClips());
+    world::BakedScene scene;
+
+    std::vector<rt::PlayAnimationBatchItem> batch;
+    std::vector<std::optional<ecs::EntityId>> resolved;
+    batch.reserve(kCrowdCount);
+    resolved.reserve(kCrowdCount);
+    for (std::uint32_t i = 0; i < kCrowdCount; ++i) {
+      const ecs::EntityId e = scene.world.createEntity();
+      REQUIRE(scene.world.add<world::Transform>(e, world::Transform{}).isOk());
+      REQUIRE(scene.world.add<world::WorldMatrix>(e, world::WorldMatrix{}).isOk());
+      REQUIRE(scene.world.add<world::Renderable>(e, world::Renderable{kCrowdMesh, std::nullopt}).isOk());
+      batch.push_back(rt::PlayAnimationBatchItem{
+          .entity = makeGuid(5000u + i),
+          .clipIndex = 0u,
+          .startTimeSeconds = static_cast<float>(i % 60u) / 60.0f,
+          .speed = 1.0f,
+          .loop = true,
+      });
+      resolved.push_back(e);
+    }
+    REQUIRE(host.playAnimationBatch(scene, device, batch, resolved));
+
+    const ecs::EntityId hero = scene.world.createEntity();
+    const as::EntityGuid heroGuid = makeGuid(6999u);
+    REQUIRE(scene.world.add<world::Transform>(hero, world::Transform{}).isOk());
+    REQUIRE(scene.world.add<world::WorldMatrix>(hero, world::WorldMatrix{}).isOk());
+    REQUIRE(scene.world.add<world::Renderable>(hero, world::Renderable{kCrowdMesh, std::nullopt}).isOk());
+
+    const ecs::EntityId prop = scene.world.createEntity();
+    const as::EntityGuid propGuid = makeGuid(7000u);
+    REQUIRE(scene.world.add<world::Transform>(prop, world::Transform{}).isOk());
+    REQUIRE(scene.world.add<world::WorldMatrix>(prop, world::WorldMatrix{}).isOk());
+
+    REQUIRE(host.setSocket(scene, rt::AnimationSocketDesc{.entity = heroGuid, .socketName = "HandSocket", .jointIndex = 3u}, hero));
+    REQUIRE(host.attachEntityToSocket(scene, heroGuid, "HandSocket", propGuid, hero, prop));
+    REQUIRE(host.playAnimation(scene, device, heroGuid, "Run", true, 1.0f, 0.0f, hero));
+
+    // Warmup bakes crowd cache once for the 1,000 eligible crowd entities.
+    REQUIRE(host.prepareGpuPalette(device) != nullptr);
+    host.syncSocketAttachments(scene);
+    const float startPropX = scene.world.get<world::Transform>(prop).value().localPosition.x;
+
+    std::vector<double> frameMs;
+    frameMs.reserve(20u);
+    for (int f = 0; f < 20; ++f) {
+      const auto t0 = std::chrono::steady_clock::now();
+      host.stepAnimations(scene, 1.0f / 60.0f);
+      REQUIRE(host.prepareGpuPalette(device) != nullptr);
+      host.syncSocketAttachments(scene);
+      const auto t1 = std::chrono::steady_clock::now();
+      frameMs.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+    }
+    std::sort(frameMs.begin(), frameMs.end());
+    const double p95 = frameMs[(frameMs.size() * 95u) / 100u];
+    const float endPropX = scene.world.get<world::Transform>(prop).value().localPosition.x;
+
+    CHECK(host.crowdBakeCount() == 1u);
+    CHECK(host.lastEvaluatedPoseCount() == 1u);
+    CHECK(endPropX > startPropX + 0.5f);
+    CHECK(p95 < 25.0);
+  }
 }

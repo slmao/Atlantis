@@ -125,12 +125,14 @@ void AnimationHost::clear() noexcept {
   socketAttachments_.clear();
   scratchSocketSyncState_.clear();
   scratchPartGlobals_.clear();
+  scratchMeshCounts_.clear();
   meshResources_.clear();
   staticPaletteHost_.clear();
   staticPaletteDirty_ = false;
   staticPaletteNeedsCompaction_ = false;
   paletteDirty_ = false;
   poseGeneration_ = 1;
+  partBindingGeneration_ = 1;
   crowdBakeCount_ = 0;
   lastEvaluatedPoseCount_ = 0;
   lastSharedPalettePartCount_ = 0;
@@ -206,6 +208,7 @@ void AnimationHost::unregisterMeshResource(AssetId meshAsset) noexcept {
     if (it->second.crowdCache.baked) staticPaletteNeedsCompaction_ = true;
     meshResources_.erase(it);
   }
+  scratchMeshCounts_.erase(meshAsset);
   markPoseDirty();
 }
 
@@ -552,11 +555,16 @@ bool AnimationHost::ensureMeshSkinBuffer(MeshAnimationResource& res, atlantis::r
   return true;
 }
 
+bool AnimationHost::isCrowdCacheEligible(const EntityAnimator& anim, bool isCharacterRigRoot,
+                                         bool hasSockets) noexcept {
+  const bool hasActiveOverlay = anim.poseDriven && anim.overlaySampleCount > 0U && anim.overlayWeight > 1e-6f;
+  return !isCharacterRigRoot && !anim.hasPrevClip && !anim.hasFrozenFromPose && !hasSockets &&
+         !hasActiveOverlay && !anim.forceDynamicPath && !(anim.poseDriven && anim.poseSampleCount > 1U);
+}
+
 bool AnimationHost::shouldUseStaticCrowdCache(const MeshAnimationResource& res, const EntityAnimator& anim,
                                               const MeshAnimatorCounts& counts, bool hasSockets) noexcept {
-  const bool hasActiveOverlay = anim.poseDriven && anim.overlaySampleCount > 0U && anim.overlayWeight > 1e-6f;
-  if (!res.crowdCache.baked || anim.hasPrevClip || anim.hasFrozenFromPose || hasSockets || hasActiveOverlay ||
-      anim.forceDynamicPath || (anim.poseDriven && anim.poseSampleCount > 1U) ||
+  if (!res.crowdCache.baked || !isCrowdCacheEligible(anim, false, hasSockets) ||
       anim.clipIndex >= res.crowdCache.clips.size()) {
     return false;
   }
@@ -1363,11 +1371,16 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
   if (animators_.empty() && previewOverrides_.empty()) return nullptr;
   if (!paletteDirty_ && jointPaletteBuffer_ != nullptr) return jointPaletteBuffer_.get();
 
-  scratchMeshCounts_.clear();
+  for (auto& [meshAsset, counts] : scratchMeshCounts_) {
+    counts = {};
+  }
   std::uint32_t skinnedAnimatorCount = 0;
   for (const auto& [entity, anim] : animators_) {
     if (!anim.hasSkinBuffer || previewOverrides_.contains(entity)) continue;
     ++skinnedAnimatorCount;
+    if (!isCrowdCacheEligible(anim, characterRigs_.contains(entity), entitySockets_.contains(entity))) {
+      continue;
+    }
     MeshAnimatorCounts& counts = scratchMeshCounts_[anim.meshAsset];
     if (anim.playing) {
       ++counts.playing;
@@ -1413,7 +1426,8 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
       dynamicJointsNeeded += static_cast<std::uint32_t>(res.skin->joints.size());
       return;
     }
-    const MeshAnimatorCounts& counts = scratchMeshCounts_[meshAsset];
+    const auto cntIt = scratchMeshCounts_.find(meshAsset);
+    const MeshAnimatorCounts counts = (cntIt != scratchMeshCounts_.end()) ? cntIt->second : MeshAnimatorCounts{};
     if (!shouldUseStaticCrowdCache(res, *animPtr, counts, entitySockets_.contains(entity))) {
       dynamicJointsNeeded += static_cast<std::uint32_t>(res.skin->joints.size());
     }
@@ -1455,7 +1469,11 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
     staticPaletteDirty_ = false;
   }
 
-  partSkinBindings_.clear();
+  ++partBindingGeneration_;
+  if (partBindingGeneration_ == 0U) {
+    partSkinBindings_.clear();
+    partBindingGeneration_ = 1U;
+  }
   lastEvaluatedPoseCount_ = 0;
   lastSharedPalettePartCount_ = 0;
 
@@ -1464,7 +1482,7 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
     for (CharacterRigPart& part : rig.parts) {
       if (part.sharePrimaryPalette) {
         part.resolvedJointBase = primaryBase;
-        partSkinBindings_[part.entity] = {part.meshAsset, primaryBase};
+        partSkinBindings_[part.entity] = {part.meshAsset, primaryBase, partBindingGeneration_};
         cacheEntityGlobals(part.entity, rig.rootEntity, scratchGlobals_, preview);
         ++lastSharedPalettePartCount_;
       } else if (const auto pResIt = meshResources_.find(part.meshAsset);
@@ -1488,7 +1506,7 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
           cacheEntityGlobals(part.entity, rig.rootEntity, scratchPartGlobals_, preview);
         }
         part.resolvedJointBase = dynamicCursor;
-        partSkinBindings_[part.entity] = {part.meshAsset, dynamicCursor};
+        partSkinBindings_[part.entity] = {part.meshAsset, dynamicCursor, partBindingGeneration_};
         dynamicCursor += pJoints;
       }
     }
@@ -1514,7 +1532,8 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
       continue;
     }
 
-    const MeshAnimatorCounts& counts = scratchMeshCounts_[anim.meshAsset];
+    const auto cntIt = scratchMeshCounts_.find(anim.meshAsset);
+    const MeshAnimatorCounts counts = (cntIt != scratchMeshCounts_.end()) ? cntIt->second : MeshAnimatorCounts{};
     if (shouldUseStaticCrowdCache(res, anim, counts, entitySockets_.contains(entity))) {
       const CrowdClipRange& range = res.crowdCache.clips[anim.clipIndex];
       const float wrapped = wrapAnimationTime(anim.timeSeconds, range.durationSeconds, anim.looping);

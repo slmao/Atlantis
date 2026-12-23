@@ -2308,11 +2308,31 @@ internal static class Program
     {
         var w = new HeadlessWorldView();
         w.SeedEntity(RuinsAdventureLevel.PlayerEntity, TransformData.Identity);
+        w.SeedEntity(RuinsAdventureLevel.PlayerVisualEntity, TransformData.Identity);
         w.SeedEntity(RuinsAdventureLevel.ExitGateEntity, TransformData.Identity);
         w.SeedEntity(RuinsAdventureLevel.CameraEntity, TransformData.Identity, isActiveCamera: true);
         for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
             w.SeedEntity(RuinsAdventureLevel.CrystalEntities[i], TransformData.Identity);
         return w;
+    }
+
+    private static HeadlessAnimationView CreateRuinsHeroAnimationView()
+    {
+        var anims = new HeadlessAnimationView();
+        EntityGuid heroVisual = RuinsAdventureLevel.PlayerVisualEntity;
+        anims.RegisterJoints(heroVisual, new[]
+        {
+            new AnimationJointInfo("Hips", -1),
+            new AnimationJointInfo("Spine", 0),
+            new AnimationJointInfo("RightHand", 1),
+        });
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Idle", 1.0f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Walk", 0.8f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Run", 0.5f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Jump", 0.5f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Land", 0.2f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Celebrate", 0.4f, true, 3u));
+        return anims;
     }
 
     // Parses .scene.txt nodes directly from disk so headless and live share one coordinate source (Spec 0218 R6).
@@ -2808,6 +2828,55 @@ internal static class Program
                     foreach (ParameterInfo p in m.GetParameters())
                         Assert(!p.ParameterType.IsPointer, $"Pointer parameter forbidden in {t.FullName}.{m.Name}({p.Name})");
                 }
+            }
+
+            // 5. Spec 0289 R5 (T01): real RuinsAdventureModule standalone animation package replay (full_clear + save/load restore).
+            string animPkgDir = Path.Combine(sampleDir, "assets", "animations");
+            Assert(File.Exists(Path.Combine(animPkgDir, "anim_package.manifest.json")), "RuinsAdventure animation manifest missing");
+            {
+                var animFullView = CreateRuinsHeroAnimationView();
+                var modAnimFull = new RuinsAdventureModule(animationPackageDirectory: animPkgDir);
+                var scenesAnimFull = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
+                ReplayRunner.RunHeadless(modAnimFull, CreateRuinsAdventureWorld(), fullClear, actions,
+                    animations: animFullView, scenes: scenesAnimFull, saves: new MemorySaveStore(),
+                    componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
+                Assert(modAnimFull.HeroAnimationPackageLoaded, "RuinsAdventureModule must load standalone animation package");
+                Assert(modAnimFull.HeroOverlayTriggeredCount == 1, $"expected gate-open Celebrate overlay count=1, got {modAnimFull.HeroOverlayTriggeredCount}");
+                Assert(modAnimFull.PlayerPosition == modA.PlayerPosition, "visual animation package must not perturb gameplay physics determinism");
+                Assert(animFullView.TryGetSocketDesc(RuinsAdventureLevel.PlayerVisualEntity, "RightHandSocket", out AnimationSocketDesc sock) && sock.JointIndex == 2u,
+                    "RightHandSocket must resolve by bone name onto PlayerVisualEntity");
+                Assert(animFullView.TryGetBoneMask(1u, out float[]? mask) && mask is { Length: 3 } &&
+                       mask[0] == 0.0f && mask[1] == 1.0f && mask[2] == 1.0f,
+                    "UpperBody bone mask must resolve Spine+RightHand onto PlayerVisualEntity");
+
+                var animSaves = new MemorySaveStore();
+                var modAnimSave = new RuinsAdventureModule(animationPackageDirectory: animPkgDir);
+                var scenesAnimSave = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
+                ReplayRunner.RunHeadless(modAnimSave, CreateRuinsAdventureWorld(), saveQuit, actions,
+                    animations: CreateRuinsHeroAnimationView(), scenes: scenesAnimSave, saves: animSaves,
+                    componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
+                Assert(modAnimSave.HeroAnimationVisitedStates.Contains("Idle") &&
+                       modAnimSave.HeroAnimationVisitedStates.Contains("Move") &&
+                       modAnimSave.HeroAnimationVisitedStates.Contains("Jump") &&
+                       modAnimSave.HeroAnimationVisitedStates.Contains("Land"),
+                    $"save_quit replay must visit Idle/Move/Jump/Land, got [{string.Join(", ", modAnimSave.HeroAnimationVisitedStates)}]");
+
+                var worldAnimCont = CreateRuinsAdventureWorld();
+                var modAnimCont = new RuinsAdventureModule(animationPackageDirectory: animPkgDir);
+                var scenesAnimCont = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
+                ReplayRunner.RunHeadless(modAnimCont, worldAnimCont, cont, actions,
+                    animations: CreateRuinsHeroAnimationView(), scenes: scenesAnimCont, saves: animSaves,
+                    componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
+                Assert(modAnimCont.RestoredFromSaveCount == 1 && modAnimCont.Screen == AdventureScreen.Victory &&
+                       modAnimCont.HeroOverlayTriggeredCount == 1,
+                    $"continue replay must restore cleanly and trigger gate-open overlay once, got restore={modAnimCont.RestoredFromSaveCount} ov={modAnimCont.HeroOverlayTriggeredCount}");
+                Assert(modAnimCont.HeroAnimationVisitedStates.Contains("Idle") &&
+                       modAnimCont.HeroAnimationVisitedStates.Contains("Move") &&
+                       modAnimCont.HeroAnimationVisitedStates.Contains("Jump") &&
+                       modAnimCont.HeroAnimationVisitedStates.Contains("Land"),
+                    $"continue replay must visit Idle/Move/Jump/Land after save restore, got [{string.Join(", ", modAnimCont.HeroAnimationVisitedStates)}]");
+                Assert(worldAnimCont.GetTransform(RuinsAdventureLevel.ExitGateEntity).Position.Y > RuinsAdventureLevel.GateClosedY,
+                    "ExitGateEntity single-writer transform must open cleanly alongside PlayerVisualEntity animation");
             }
         }
         finally
