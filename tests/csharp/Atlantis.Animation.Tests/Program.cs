@@ -2175,14 +2175,28 @@ internal static class Program
                 new AnimInputEvent { Tick = 6UL, Action = AnimInputActionKind.SetTrigger, TargetName = "Hit" },
             },
         };
-        AnimSimLayerAuditReport audit = AnimationControllerSimulator.AuditLayerAndSockets(doc, script, lib.Skeleton, null, new[] { lib });
-        Assert(audit.Ok && audit.InMaskBoneCount == 3 && audit.OutOfMaskBoneCount == 2 && audit.OutOfMaskMaxDelta == 0.0f,
-            "Layer audit proves 3 upper-body bones masked, 2 lower-body bones untouched (0.0 delta)");
+        // Without clip track data, audit must return NotMeasured (never fake 0.0 delta or sine lift).
+        AnimSimLayerAuditReport unmeasured = AnimationControllerSimulator.AuditLayerAndSockets(doc, script, lib.Skeleton, null, new[] { lib });
+        Assert(unmeasured.Ok && unmeasured.PoseAuditStatus == AnimPoseAuditStatus.NotMeasured && unmeasured.OutOfMaskMaxDelta is null,
+            "Layer audit without pose evaluator must report NotMeasured instead of fake 0.0");
+        Assert(unmeasured.SocketSamples.Count == 24 &&
+               unmeasured.SocketSamples.All(s => s.PoseStatus == AnimPoseAuditStatus.NotMeasured && MathF.Abs(s.WorldPosition[1] - 1.6f) < 1e-4f),
+            "Unmeasured socket samples must use pure bind FK without synthetic sine lift");
+
+        // With real clip tracks (including a LeftLeg channel in Wave that the UpperBody mask must reject):
+        AnimationAssetPoseEvaluator poseEval = MakeA5PoseEvaluator();
+        AnimSimLayerAuditReport audit = AnimationControllerSimulator.AuditLayerAndSockets(
+            doc, script, lib.Skeleton, null, new[] { lib }, poseEvaluator: poseEval);
+        Assert(audit.Ok && audit.PoseAuditStatus == AnimPoseAuditStatus.Measured && audit.MeasuredTickCount == 24 &&
+               audit.InMaskBoneCount == 3 && audit.OutOfMaskBoneCount == 2 && audit.OutOfMaskMaxDelta == 0.0f,
+            "Layer audit proves 3 upper-body bones masked, 2 lower-body bones untouched (0.0 measured local-TRS delta)");
         Assert(audit.OverlayCompletedCount == 0 && audit.OverlayInterruptedCount == 1 &&
                audit.OverlayEndedEvents.Single().Reason == "CancelledByFullBodyState",
             "Layer audit records exact CancelledByFullBodyState interrupt without Completed");
-        Assert(audit.SocketSamples.Count == 24 && audit.SocketSamples.Any(s => s.WorldPosition[1] > 1.65f),
-            "Socket trajectory tracks RightHandSocket across wave lift");
+        Assert(audit.SocketSamples.Count == 24 &&
+               audit.SocketSamples.All(static s => s.PoseStatus == AnimPoseAuditStatus.Measured) &&
+               audit.SocketSamples.Any(s => s.WorldPosition[1] > 1.70f),
+            "Measured FK socket trajectory tracks real RightHandSocket wave lift");
 
         // Compare doc (Hit CancelsOverlay=true) vs candidate (Hit CancelsOverlay=false) -> detects overlay interruption diff!
         AnimationControllerDocument cand = doc.Clone();
@@ -2232,6 +2246,9 @@ internal static class Program
         TestA6HumanVsAgentEquivalenceAndConcurrencyMatrix();
         TestA6WindowlessBatchVerifyAndSourceFreePackage(cliDll);
         TestA6RuinsAdventureVisualAndSingleWriterGate();
+        TestB02PackagingCollisionsAndIdentityGuards();
+        TestB01BatchVerifyParityAndGuards(cliDll);
+        TestB03RealPoseSocketAuditNotMeasuredAndFaultInjection(cliDll);
     }
 
     private static void TestA6PlaytestRingBufferConditionExplainAndZeroAlloc()
@@ -2526,6 +2543,7 @@ internal static class Program
             };
 
             File.WriteAllText(Path.Combine(srcDir, "hero.animlib.json"), lib.Serialize(), new UTF8Encoding(false));
+            File.WriteAllBytes(Path.Combine(srcDir, "hero.aanim"), AnimationAssetPoseEvaluator.EncodeAanim(MakeA5ClipTracks()));
             File.WriteAllText(Path.Combine(srcDir, "clean_hero.animcontroller.json"), ctrl.Serialize(), new UTF8Encoding(false));
             File.WriteAllText(Path.Combine(srcDir, "ov_b.animoverride.json"), ov.Serialize(), new UTF8Encoding(false));
             File.WriteAllText(Path.Combine(srcDir, "b1.animbinding.json"), b1.Serialize(), new UTF8Encoding(false));
@@ -2539,8 +2557,9 @@ internal static class Program
                 Assert(rc == 0, $"CLI batch-verify failed rc={rc}: {stdout}");
                 Assert(File.Exists(reportPath), "CLI batch-verify must write structured report file");
                 AnimVerificationReport okRep = AnimVerificationReport.Deserialize(File.ReadAllText(reportPath, Encoding.UTF8));
-                Assert(okRep.Ok && okRep.Characters.Count == 2 && okRep.Characters.All(static c => c.Ok && c.OutOfMaskMaxDelta == 0.0f),
-                    "CLI batch-verify report must verify both characters cleanly");
+                Assert(okRep.Ok && okRep.Characters.Count == 2 &&
+                       okRep.Characters.All(static c => c.Ok && c.PackageReplayed && c.PoseAuditStatus == AnimPoseAuditStatus.Measured && c.OutOfMaskMaxDelta == 0.0f),
+                    "CLI batch-verify report must verify both characters via Engine package replay and real pose audit");
 
                 // Deliberate failure produces non-zero exit code + structured JumpTarget for Editor!
                 var (failRc, failOut) = RunCli(cliDll, "batch-verify", "--dir", srcDir, "--script", scriptPath, "--expect-final", "Idle");
@@ -2553,7 +2572,9 @@ internal static class Program
             {
                 AnimVerificationReport rep = AnimationBatchVerifier.RunOnDirectory(srcDir, script,
                     new AnimBatchVerifyOptions(OutputPackageDirectory: pkgDir, ExpectedFinalState: "Move"));
-                Assert(rep.Ok && rep.Characters.Count == 2, "BatchVerifier must verify both characters");
+                Assert(rep.Ok && rep.Characters.Count == 2 &&
+                       rep.Characters.All(static c => c.PoseAuditStatus == AnimPoseAuditStatus.Measured && c.OutOfMaskMaxDelta == 0.0f),
+                    "BatchVerifier must verify both characters with measured pose audit");
             }
 
             // Delete ALL authoring source files -> standalone runtime package runs purely via Atlantis.Engine.AnimationGraphLoader!
@@ -2634,5 +2655,431 @@ internal static class Program
         AnimationState gateSt = anims.GetState(rigidGate);
         Assert(gateSt.TimeSeconds > 0.5f && gateSt.DurationSeconds == 1.0f,
             "Single-writer rigid gate clip advances cleanly alongside skinned character visual controller");
+    }
+
+    private static List<AnimClipTrackData> MakeA5ClipTracks()
+    {
+        float sin45 = MathF.Sin(MathF.PI * 0.125f);
+        float cos45 = MathF.Cos(MathF.PI * 0.125f);
+        return new List<AnimClipTrackData>
+        {
+            new()
+            {
+                ClipId = "clip_idle", ClipName = "Idle", DurationSeconds = 1.0f,
+                Channels =
+                {
+                    new AnimClipChannelData { TargetJointIndex = 0, TargetBoneName = "Hips", Property = AnimTrackProperty.Translation, Times = new[] { 0f, 0.5f, 1.0f }, Values = new[] { 0f, 1.0f, 0f, 0f, 1.02f, 0f, 0f, 1.0f, 0f } },
+                },
+            },
+            new()
+            {
+                ClipId = "clip_walk", ClipName = "Walk", DurationSeconds = 0.8f,
+                Channels =
+                {
+                    new AnimClipChannelData { TargetJointIndex = 1, TargetBoneName = "LeftLeg", Property = AnimTrackProperty.Translation, Times = new[] { 0f, 0.4f, 0.8f }, Values = new[] { -0.2f, -0.5f, 0f, -0.2f, -0.4f, 0.2f, -0.2f, -0.5f, 0f } },
+                },
+            },
+            new()
+            {
+                ClipId = "clip_run", ClipName = "Run", DurationSeconds = 0.5f,
+                Channels =
+                {
+                    new AnimClipChannelData { TargetJointIndex = 1, TargetBoneName = "LeftLeg", Property = AnimTrackProperty.Translation, Times = new[] { 0f, 0.25f, 0.5f }, Values = new[] { -0.2f, -0.5f, 0f, -0.2f, -0.35f, 0.35f, -0.2f, -0.5f, 0f } },
+                },
+            },
+            new()
+            {
+                ClipId = "clip_hit", ClipName = "Hit", DurationSeconds = 0.4f,
+                Channels =
+                {
+                    new AnimClipChannelData { TargetJointIndex = 2, TargetBoneName = "Spine", Property = AnimTrackProperty.Translation, Times = new[] { 0f, 0.2f, 0.4f }, Values = new[] { 0f, 0.4f, 0f, 0f, 0.35f, -0.1f, 0f, 0.4f, 0f } },
+                },
+            },
+            new()
+            {
+                // Wave rotates RightArm +45 deg around Z (lifting RightHand via FK) AND intentionally moves LeftLeg in raw clip so UpperBody mask isolation is genuinely tested!
+                ClipId = "clip_wave", ClipName = "Wave", DurationSeconds = 0.6f,
+                Channels =
+                {
+                    new AnimClipChannelData { TargetJointIndex = 3, TargetBoneName = "RightArm", Property = AnimTrackProperty.Rotation, Times = new[] { 0f, 0.15f, 0.45f, 0.6f }, Values = new[] { 0f, 0f, 0f, 1f, 0f, 0f, sin45, cos45, 0f, 0f, sin45, cos45, 0f, 0f, 0f, 1f } },
+                    new AnimClipChannelData { TargetJointIndex = 1, TargetBoneName = "LeftLeg", Property = AnimTrackProperty.Translation, Times = new[] { 0f, 0.3f, 0.6f }, Values = new[] { -0.2f, -0.5f, 0f, -0.2f, 0.9f, 0f, -0.2f, -0.5f, 0f } },
+                },
+            },
+            new()
+            {
+                ClipId = "clip_reload", ClipName = "Reload", DurationSeconds = 0.8f,
+                Channels =
+                {
+                    new AnimClipChannelData { TargetJointIndex = 4, TargetBoneName = "RightHand", Property = AnimTrackProperty.Translation, Times = new[] { 0f, 0.4f, 0.8f }, Values = new[] { 0.5f, 0f, 0f, 0.3f, 0.2f, 0.2f, 0.5f, 0f, 0f } },
+                },
+            },
+        };
+    }
+
+    private static AnimationAssetPoseEvaluator MakeA5PoseEvaluator()
+    {
+        var eval = new AnimationAssetPoseEvaluator();
+        foreach (AnimClipTrackData track in MakeA5ClipTracks()) eval.AddClip(track);
+        return eval;
+    }
+
+    // Batch 1 Regression (B02): punctuation, case, and '__' separator collisions allocate independent order-invariant paths & verify identity.
+    private static void TestB02PackagingCollisionsAndIdentityGuards()
+    {
+        AnimationLibraryDocument lib = MakeA5Library();
+        AnimationControllerDocument MakeSingleState(string docId, string stateName, string clipId, string clipRef) => new()
+        {
+            DocumentId = docId, SkeletonSignature = "humanoid_v1", DefaultStateId = "st_main",
+            States = { new AnimStateDoc { Id = "st_main", Name = stateName, ClipId = clipId, ClipRef = clipRef, Loop = true } },
+        };
+
+        // 1. Punctuation collision: hero.run (Walk) vs hero_run (Run) + order independence.
+        AnimationControllerDocument cDot = MakeSingleState("hero.run", "Walk", "clip_walk", "Walk");
+        AnimationControllerDocument cUnder = MakeSingleState("hero_run", "Run", "clip_run", "Run");
+        // 2. Case collision: Hero (Idle) vs hero (Hit)
+        AnimationControllerDocument cUpper = MakeSingleState("Hero", "Idle", "clip_idle", "Idle");
+        AnimationControllerDocument cLower = MakeSingleState("hero", "Hit", "clip_hit", "Hit");
+        // 3. Separator collision: controller "a__b" (Walk) vs controller "a" + override "b" (Run)
+        AnimationControllerDocument cSep = MakeSingleState("a__b", "Walk", "clip_walk", "Walk");
+        AnimationControllerDocument cBaseA = MakeSingleState("a", "Main", "clip_idle", "Idle");
+        var ovB = new AnimatorOverrideMapDocument
+        {
+            OverrideId = "b", BaseControllerId = "a", SkeletonSignature = "humanoid_v1",
+            Entries = { new AnimClipOverrideEntry { StateId = "st_main", TargetClipId = "clip_run", TargetClipRef = "Run" } },
+        };
+
+        var bDot = new AnimatorBindingDocument { BindingId = "b_dot", EntityGuid = "28510000-0000-4000-8000-000000000001", ControllerId = "hero.run", SkeletonSignature = "humanoid_v1", PartEntityGuids = { "28510000-0000-4000-8000-000000000001" } };
+        var bUnder = new AnimatorBindingDocument { BindingId = "b_under", EntityGuid = "28510000-0000-4000-8000-000000000002", ControllerId = "hero_run", SkeletonSignature = "humanoid_v1", PartEntityGuids = { "28510000-0000-4000-8000-000000000002" } };
+        var bUpper = new AnimatorBindingDocument { BindingId = "b_upper", EntityGuid = "28510000-0000-4000-8000-000000000003", ControllerId = "Hero", SkeletonSignature = "humanoid_v1", PartEntityGuids = { "28510000-0000-4000-8000-000000000003" } };
+        var bLower = new AnimatorBindingDocument { BindingId = "b_lower", EntityGuid = "28510000-0000-4000-8000-000000000004", ControllerId = "hero", SkeletonSignature = "humanoid_v1", PartEntityGuids = { "28510000-0000-4000-8000-000000000004" } };
+        var bSep = new AnimatorBindingDocument { BindingId = "b_sep", EntityGuid = "28510000-0000-4000-8000-000000000005", ControllerId = "a__b", SkeletonSignature = "humanoid_v1", PartEntityGuids = { "28510000-0000-4000-8000-000000000005" } };
+        var bBaseOv = new AnimatorBindingDocument { BindingId = "b_base_ov", EntityGuid = "28510000-0000-4000-8000-000000000006", ControllerId = "a", OverrideMapId = "b", SkeletonSignature = "humanoid_v1", PartEntityGuids = { "28510000-0000-4000-8000-000000000006" } };
+
+        string tmpDir = Path.Combine(Path.GetTempPath(), "atlantis_b02_" + Guid.NewGuid().ToString("N")[..8]);
+        string pkg1 = Path.Combine(tmpDir, "pkg1");
+        string pkg2 = Path.Combine(tmpDir, "pkg2");
+        try
+        {
+            var allCtrls = new[] { cDot, cUnder, cUpper, cLower, cSep, cBaseA };
+            var allBindings = new[] { bDot, bUnder, bUpper, bLower, bSep, bBaseOv };
+            AnimationPackageBuildResult res1 = AnimationControllerCompiler.BuildPackage(pkg1, allCtrls, new[] { lib }, new[] { ovB }, allBindings);
+            Assert(res1.Ok && res1.Manifest is not null && res1.Manifest.Controllers.Count == 7 && res1.Manifest.Bindings.Count == 6,
+                "B02: all colliding logical (ControllerId, OverrideId) targets must compile without dropping any entry");
+
+            // Every artifact path must be case-insensitively unique!
+            var uniquePaths = new HashSet<string>(res1.Manifest!.Controllers.Select(static c => c.ArtifactRelativePath), StringComparer.OrdinalIgnoreCase);
+            Assert(uniquePaths.Count == 7, "B02: all packaged artifact paths must be case-insensitively unique");
+
+            // Order independence: reversed input order produces the exact same path per logical key!
+            AnimationPackageBuildResult res2 = AnimationControllerCompiler.BuildPackage(pkg2, allCtrls.Reverse().ToArray(), new[] { lib }, new[] { ovB }, allBindings.Reverse().ToArray());
+            Assert(res2.Ok && res2.Manifest is not null, "B02: reversed input order build must succeed");
+            foreach (PackagedControllerEntry e1 in res1.Manifest.Controllers)
+            {
+                PackagedControllerEntry e2 = res2.Manifest!.Controllers.Single(c => c.ControllerId == e1.ControllerId && c.OverrideId == e1.OverrideId);
+                Assert(e1.ArtifactRelativePath == e2.ArtifactRelativePath, $"B02: artifact path must be order-independent for ({e1.ControllerId}, {e1.OverrideId})");
+            }
+
+            // Runtime loader verifies each binding loads its exact own clip!
+            Assert(AnimationGraphLoader.LoadPackageBinding(pkg1, "b_dot").Graph.States[0].ClipName == "Walk", "B02: hero.run must load Walk");
+            Assert(AnimationGraphLoader.LoadPackageBinding(pkg1, "b_under").Graph.States[0].ClipName == "Run", "B02: hero_run must load Run");
+            Assert(AnimationGraphLoader.LoadPackageBinding(pkg1, "b_upper").Graph.States[0].ClipName == "Idle", "B02: Hero must load Idle");
+            Assert(AnimationGraphLoader.LoadPackageBinding(pkg1, "b_lower").Graph.States[0].ClipName == "Hit", "B02: hero must load Hit");
+            Assert(AnimationGraphLoader.LoadPackageBinding(pkg1, "b_sep").Graph.States[0].ClipName == "Walk", "B02: a__b must load Walk");
+            Assert(AnimationGraphLoader.LoadPackageBinding(pkg1, "b_base_ov").Graph.States[0].ClipName == "Run", "B02: (a, b) must load Run");
+
+            // Duplicate IDs return clean DuplicateId diagnostics instead of throwing.
+            AnimationPackageBuildResult dupRes = AnimationControllerCompiler.BuildPackage(
+                Path.Combine(tmpDir, "pkg_dup"), new[] { cDot, cDot }, new[] { lib }, new[] { ovB, ovB }, new[] { bDot, bDot });
+            Assert(!dupRes.Ok && dupRes.Errors.Count(d => d.Code == AnimErrorCode.DuplicateId) == 3,
+                "B02: duplicate controller/override/binding IDs must report AnimErrorCode.DuplicateId");
+
+            // Tampered compiled artifact identity must be rejected by AnimationGraphLoader!
+            PackagedControllerEntry underEntry = res1.Manifest.Controllers.Single(c => c.ControllerId == "hero_run");
+            string underFull = Path.Combine(pkg1, underEntry.ArtifactRelativePath.Replace('/', Path.DirectorySeparatorChar));
+            File.WriteAllText(underFull, File.ReadAllText(underFull, Encoding.UTF8).Replace("\"controllerId\": \"hero_run\"", "\"controllerId\": \"hero.run\""), new UTF8Encoding(false));
+            bool loadCtrlThrew = false, loadBindThrew = false;
+            try { AnimationGraphLoader.LoadPackageController(pkg1, "hero_run"); } catch (InvalidDataException) { loadCtrlThrew = true; }
+            try { AnimationGraphLoader.LoadPackageBinding(pkg1, "b_under"); } catch (InvalidDataException) { loadBindThrew = true; }
+            Assert(loadCtrlThrew && loadBindThrew, "B02: AnimationGraphLoader must throw InvalidDataException on compiled artifact identity mismatch");
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+        }
+    }
+
+    // Batch 1 Regression (B01): empty dir fails, binding default overrides match Engine, clipMetadata dual-track duplicates caught, replay divergence caught.
+    private static void TestB01BatchVerifyParityAndGuards(string? cliDll)
+    {
+        AnimationLibraryDocument lib = MakeA5Library();
+        string tmpDir = Path.Combine(Path.GetTempPath(), "atlantis_b01_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            var scriptNoSpeed = new AnimationInputScript
+            {
+                ScriptId = "b01_nospeed", FixedDeltaSeconds = 0.05f, TickCount = 12UL,
+                InitialBools = { ["Grounded"] = true },
+            };
+            string scriptPath = Path.Combine(tmpDir, "script.json");
+            File.WriteAllText(scriptPath, scriptNoSpeed.Serialize(), new UTF8Encoding(false));
+
+            // 1. Empty directory MUST fail (exit code 2 in CLI, Ok == false in API).
+            string emptyDir = Path.Combine(tmpDir, "empty");
+            Directory.CreateDirectory(emptyDir);
+            AnimVerificationReport emptyRep = AnimationBatchVerifier.RunOnDirectory(emptyDir, scriptNoSpeed);
+            Assert(!emptyRep.Ok && emptyRep.Characters.Count == 0 && emptyRep.Diagnostics.Any(d => d.Code == AnimErrorCode.DocumentNotFound),
+                "B01: empty directory verification must fail with DocumentNotFound");
+            if (!string.IsNullOrWhiteSpace(cliDll) && File.Exists(cliDll))
+            {
+                var (rcEmpty, outEmpty) = RunCli(cliDll, "batch-verify", "--dir", emptyDir, "--script", scriptPath, "--expect-final", "Idle");
+                Assert(rcEmpty == 2 && !AnimVerificationReport.Deserialize(outEmpty).Ok, "B01: CLI batch-verify on empty dir must return exit code 2");
+            }
+
+            // 2. Binding default float override Speed=3.5 transitions Idle->Walk->Run identically in batch-verify and Engine replay.
+            string bindDir = Path.Combine(tmpDir, "bind_override");
+            string bindPkg = Path.Combine(tmpDir, "bind_pkg");
+            Directory.CreateDirectory(bindDir);
+            AnimationControllerDocument loco = AnimationControllerCompiler.CreateLocomotionTemplate(
+                "b01_loco", "humanoid_v1", lib.Clips[0], lib.Clips[1], lib.Clips[2]);
+            var bindingSpeed = new AnimatorBindingDocument
+            {
+                BindingId = "bind_runner", EntityGuid = "28520000-0000-4000-8000-000000000001",
+                ControllerId = "b01_loco", SkeletonSignature = "humanoid_v1",
+                PartEntityGuids = { "28520000-0000-4000-8000-000000000001" },
+                DefaultFloatOverrides = { ["Speed"] = 3.5f },
+            };
+            File.WriteAllText(Path.Combine(bindDir, "hero.animlib.json"), lib.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(bindDir, "b01_loco.animcontroller.json"), loco.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(bindDir, "bind_runner.animbinding.json"), bindingSpeed.Serialize(), new UTF8Encoding(false));
+
+            if (!string.IsNullOrWhiteSpace(cliDll) && File.Exists(cliDll))
+            {
+                var (rcWrong, outWrong) = RunCli(cliDll, "batch-verify", "--dir", bindDir, "--script", scriptPath, "--expect-final", "Idle");
+                Assert(rcWrong == 2, $"B01: binding override Speed=3.5 expecting Idle must fail (exit 2), got {rcWrong}: {outWrong}");
+                AnimVerificationReport repWrong = AnimVerificationReport.Deserialize(outWrong);
+                Assert(!repWrong.Ok && repWrong.Characters.Single().FinalStateName == "Run" && repWrong.Characters.Single().PackageReplayed,
+                    "B01: binding override Speed=3.5 must report actual final state Run from replayed package");
+
+                var (rcOk, outOk) = RunCli(cliDll, "batch-verify", "--dir", bindDir, "--script", scriptPath, "--out-package", bindPkg, "--expect-final", "Run");
+                Assert(rcOk == 0 && AnimVerificationReport.Deserialize(outOk).Ok, $"B01: binding override expecting Run must pass: {outOk}");
+            }
+
+            // 3. Dual-track duplicate event 42 at 0.25s (state event + clipMetadata event) MUST fail batch-verify at tick 4!
+            string dupDir = Path.Combine(tmpDir, "dup_event");
+            Directory.CreateDirectory(dupDir);
+            AnimationControllerDocument dupCtrl = AnimationControllerCompiler.CreateLocomotionTemplate(
+                "b01_dup", "humanoid_v1", lib.Clips[0], lib.Clips[1], lib.Clips[2]);
+            dupCtrl.States[0].Events.Add(new AnimStateEventDoc { Id = "ev_state_42", NormalizedTime = 0.25f, EventId = 42, Payload = 1 });
+            var clipMeta = new AnimationClipMetadataDocument
+            {
+                ClipId = "clip_idle", SourceDurationSeconds = 1.0f,
+                Events = { new AnimClipEventDoc { Id = "ev_clip_42", TimeSeconds = 0.25f, EventId = 42, Payload = 2 } },
+            };
+            var dupBind = new AnimatorBindingDocument
+            {
+                BindingId = "bind_dup", EntityGuid = "28520000-0000-4000-8000-000000000002",
+                ControllerId = "b01_dup", SkeletonSignature = "humanoid_v1",
+                PartEntityGuids = { "28520000-0000-4000-8000-000000000002" },
+            };
+            File.WriteAllText(Path.Combine(dupDir, "hero.animlib.json"), lib.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(dupDir, "b01_dup.animcontroller.json"), dupCtrl.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(dupDir, "clip_idle.animclip.json"), clipMeta.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(dupDir, "bind_dup.animbinding.json"), dupBind.Serialize(), new UTF8Encoding(false));
+
+            if (!string.IsNullOrWhiteSpace(cliDll) && File.Exists(cliDll))
+            {
+                var (rcDup, outDup) = RunCli(cliDll, "batch-verify", "--dir", dupDir, "--script", scriptPath, "--expect-final", "Idle");
+                Assert(rcDup == 2, $"B01: dual-track duplicate event 42 must fail CLI batch-verify (exit 2), got {rcDup}: {outDup}");
+                AnimVerificationReport repDup = AnimVerificationReport.Deserialize(outDup);
+                Assert(!repDup.Ok && repDup.Characters.Single().DuplicateEventCount >= 1 && repDup.JumpTargets.Any(j => j.Tick == 4UL),
+                    "B01: dual-track duplicate event 42 must be caught on tick 4");
+            }
+
+            // 4. Injected replay divergence fails with exact tick and JumpTarget.
+            AnimSimResult baselineSim = AnimationControllerSimulator.Simulate(loco, scriptNoSpeed, null, new[] { lib }, binding: bindingSpeed);
+            var divergingRunner = new StubDivergingReplayRunner(baselineSim, divergeTick: 3UL, fakeState: "DivergedState");
+            AnimVerificationReport divRep = AnimationBatchVerifier.Run(
+                new[] { loco }, new[] { lib }, scriptNoSpeed, bindings: new[] { bindingSpeed },
+                options: new AnimBatchVerifyOptions(ExpectedFinalState: "Run", PackageReplayRunner: divergingRunner, RequirePackageReplay: true));
+            Assert(!divRep.Ok && divRep.Diagnostics.Any(d => d.Field == "packageReplay.state" && d.Tick == 3UL) &&
+                   divRep.JumpTargets.Any(j => j.Tick == 3UL),
+                "B01: package replay divergence must fail with exact tick 3 diagnostic and JumpTarget");
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+        }
+    }
+
+    // Batch 1 Regression (B03): NotMeasured blocks release, real .aanim FK audit measures 0 delta, fault injection reports exact bone/tick/delta, multi-skeleton matches signature.
+    private static void TestB03RealPoseSocketAuditNotMeasuredAndFaultInjection(string? cliDll)
+    {
+        AnimationLibraryDocument humanoidLib = MakeA5Library();
+        var quadrupedLib = new AnimationLibraryDocument
+        {
+            SourceGuid = "28530000-0000-4000-8000-000000000099",
+            Skeleton = new SkeletonDescriptorDoc
+            {
+                SkeletonId = "skel_quad", Signature = "quadruped_v1",
+                Bones = { new SkeletonBoneDoc { Name = "Pelvis", Path = "Pelvis", ParentIndex = -1, BindTranslation = new[] { 0f, 0.8f, 0f } } },
+            },
+        };
+        AnimationControllerDocument doc = AnimationControllerCompiler.CreateFullV1LocomotionTemplate(
+            "b03_hero", "humanoid_v1", humanoidLib.Clips[0], humanoidLib.Clips[1], humanoidLib.Clips[2], humanoidLib.Clips[3]);
+        var binding = new AnimatorBindingDocument
+        {
+            BindingId = "b03_bind", EntityGuid = "28530000-0000-4000-8000-000000000001",
+            ControllerId = "b03_hero", SkeletonSignature = "humanoid_v1",
+            PartEntityGuids = { "28530000-0000-4000-8000-000000000001" },
+        };
+        var script = new AnimationInputScript
+        {
+            ScriptId = "b03_audit", FixedDeltaSeconds = 0.05f, TickCount = 12UL,
+            InitialBools = { ["Grounded"] = true }, InitialFloats = { ["Speed"] = 4.5f },
+            Events = { new AnimInputEvent { Tick = 2UL, Action = AnimInputActionKind.PlaySlot, TargetName = "Wave", BlendInSeconds = 0.0f, Priority = 5 } },
+        };
+
+        // 1. Missing pose assets -> NotMeasured blocks release (both API and CLI).
+        string tmpDir = Path.Combine(Path.GetTempPath(), "atlantis_b03_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            string scriptPath = Path.Combine(tmpDir, "script.json");
+            File.WriteAllText(scriptPath, script.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(tmpDir, "quad.animlib.json"), quadrupedLib.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(tmpDir, "hero.animlib.json"), humanoidLib.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(tmpDir, "b03_hero.animcontroller.json"), doc.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(tmpDir, "b03_bind.animbinding.json"), binding.Serialize(), new UTF8Encoding(false));
+
+            if (!string.IsNullOrWhiteSpace(cliDll) && File.Exists(cliDll))
+            {
+                var (rcNoPose, outNoPose) = RunCli(cliDll, "batch-verify", "--dir", tmpDir, "--script", scriptPath, "--expect-final", "Move");
+                Assert(rcNoPose == 2, $"B03: missing pose tracks must fail CLI batch-verify (exit 2), got {rcNoPose}: {outNoPose}");
+                AnimVerificationReport repNoPose = AnimVerificationReport.Deserialize(outNoPose);
+                Assert(!repNoPose.Ok && repNoPose.Characters.Single().PoseAuditStatus == AnimPoseAuditStatus.NotMeasured &&
+                       repNoPose.Characters.Single().OutOfMaskMaxDelta is null,
+                    "B03: missing pose tracks must report NotMeasured and null delta");
+            }
+
+            // 2. Multi-skeleton resolution: quadrupedLib listed FIRST must NOT be picked for humanoid_v1 character!
+            AnimationAssetPoseEvaluator realEval = MakeA5PoseEvaluator();
+            AnimVerificationReport multiSkelRep = AnimationBatchVerifier.Run(
+                new[] { doc }, new[] { quadrupedLib, humanoidLib }, script, bindings: new[] { binding },
+                options: new AnimBatchVerifyOptions(ExpectedFinalState: "Move", PoseEvaluator: realEval));
+            Assert(multiSkelRep.Ok && multiSkelRep.Characters.Single().PoseAuditStatus == AnimPoseAuditStatus.Measured &&
+                   multiSkelRep.Characters.Single().OutOfMaskMaxDelta == 0.0f,
+                "B03: multi-skeleton verifier must match character SkeletonSignature (not libraries[0])");
+
+            // Missing matching skeleton merges audit diagnostics and fails character!
+            AnimVerificationReport missingSkelRep = AnimationBatchVerifier.Run(
+                new[] { doc }, new[] { quadrupedLib }, script, bindings: new[] { binding },
+                options: new AnimBatchVerifyOptions(RequireZeroOutOfMaskDelta: false, PoseEvaluator: realEval));
+            Assert(!missingSkelRep.Ok && missingSkelRep.Diagnostics.Count > 0,
+                "B03: missing matching skeleton must merge diagnostics and fail character");
+
+            // 3. Fault injection: 1-bone out-of-mask leak on LeftLeg at tick 4 must fail with exact bone, tick, and delta!
+            var leakyEval = new FaultInjectingPoseEvaluator(realEval, faultTick: 4UL, leakBoneIndex: 1, leakDy: 0.075f);
+            AnimSimLayerAuditReport leakyAudit = AnimationControllerSimulator.AuditLayerAndSockets(
+                doc, script, humanoidLib.Skeleton, null, new[] { humanoidLib }, binding: binding, poseEvaluator: leakyEval);
+            Assert(leakyAudit.PoseAuditStatus == AnimPoseAuditStatus.Measured &&
+                   leakyAudit.WorstOutOfMaskBone == "LeftLeg" && leakyAudit.WorstOutOfMaskTick == 4UL &&
+                   leakyAudit.OutOfMaskMaxDelta is >= 0.074f,
+                $"B03: fault-injected leak must report LeftLeg @ tick 4 >= 0.075, got {leakyAudit.WorstOutOfMaskBone}@{leakyAudit.WorstOutOfMaskTick}={leakyAudit.OutOfMaskMaxDelta}");
+
+            AnimVerificationReport leakyBatch = AnimationBatchVerifier.Run(
+                new[] { doc }, new[] { humanoidLib }, script, bindings: new[] { binding },
+                options: new AnimBatchVerifyOptions(ExpectedFinalState: "Move",
+                    PoseEvaluator: new FaultInjectingPoseEvaluator(realEval, faultTick: 4UL, leakBoneIndex: 1, leakDy: 0.075f)));
+            Assert(!leakyBatch.Ok && leakyBatch.Characters.Single().WorstOutOfMaskBone == "LeftLeg" &&
+                   leakyBatch.Characters.Single().WorstOutOfMaskTick == 4UL &&
+                   leakyBatch.JumpTargets.Any(j => j.Tick == 4UL),
+                "B03: batch verifier must fail on fault-injected out-of-mask bone leak with exact jump target");
+
+            // 4. Write real .aanim into dir -> CLI batch-verify auto-discovers it and PASSES with Measured + PackageReplayed!
+            File.WriteAllBytes(Path.Combine(tmpDir, "hero.aanim"), AnimationAssetPoseEvaluator.EncodeAanim(MakeA5ClipTracks()));
+            if (!string.IsNullOrWhiteSpace(cliDll) && File.Exists(cliDll))
+            {
+                var (rcOk, outOk) = RunCli(cliDll, "batch-verify", "--dir", tmpDir, "--script", scriptPath, "--expect-final", "Move");
+                Assert(rcOk == 0, $"B03: CLI batch-verify with real .aanim must succeed, got {rcOk}: {outOk}");
+                AnimVerificationReport repOk = AnimVerificationReport.Deserialize(outOk);
+                Assert(repOk.Ok && repOk.Characters.Single().PoseAuditStatus == AnimPoseAuditStatus.Measured &&
+                       repOk.Characters.Single().OutOfMaskMaxDelta == 0.0f && repOk.Characters.Single().PackageReplayed,
+                    "B03: CLI batch-verify with real .aanim must report Measured 0.0 delta and PackageReplayed");
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+        }
+    }
+
+    private sealed class StubDivergingReplayRunner : IAnimPackageReplayRunner
+    {
+        private readonly AnimSimResult _baseline;
+        private readonly ulong _divergeTick;
+        private readonly string _fakeState;
+        public StubDivergingReplayRunner(AnimSimResult baseline, ulong divergeTick, string fakeState)
+        {
+            _baseline = baseline;
+            _divergeTick = divergeTick;
+            _fakeState = fakeState;
+        }
+
+        public AnimPackageReplayResult Replay(
+            string packageDirectory, string characterId, string entityGuid, string controllerId, string? overrideMapId,
+            bool hasBinding, AnimationInputScript script, IReadOnlyList<AnimationLibraryDocument> libraries)
+        {
+            var ticks = new List<AnimPackageReplayTick>(_baseline.Ticks.Count);
+            foreach (AnimSimTickSnapshot s in _baseline.Ticks)
+            {
+                ticks.Add(new AnimPackageReplayTick(
+                    s.Tick,
+                    s.Tick == _divergeTick ? _fakeState : s.ActiveStateName,
+                    s.NormalizedTime,
+                    s.FiredEvents.Select(static e => e.EventId).ToArray(),
+                    s.OverlaySlot?.Active ?? false,
+                    s.OverlaySlot?.Weight ?? 0.0f,
+                    s.OverlaySlot?.LastReason ?? "None"));
+            }
+            return new AnimPackageReplayResult { Ticks = ticks };
+        }
+    }
+
+    private sealed class FaultInjectingPoseEvaluator : IAnimPoseEvaluator
+    {
+        private readonly IAnimPoseEvaluator _inner;
+        private readonly ulong _faultTick;
+        private readonly int _leakBoneIndex;
+        private readonly float _leakDy;
+        private ulong _callTick;
+
+        public FaultInjectingPoseEvaluator(IAnimPoseEvaluator inner, ulong faultTick, int leakBoneIndex, float leakDy)
+        {
+            _inner = inner;
+            _faultTick = faultTick;
+            _leakBoneIndex = leakBoneIndex;
+            _leakDy = leakDy;
+        }
+
+        public bool TryEvaluateTick(
+            SkeletonDescriptorDoc skeleton, IReadOnlyList<AnimPoseEvalSample> baseSamples, AnimPoseEvalSample? overlaySample,
+            float[]? overlayMaskWeights, float overlayWeight, out AnimEvaluatedPose basePose, out AnimEvaluatedPose finalPose, out string? failureReason)
+        {
+            ulong cur = _callTick++;
+            if (!_inner.TryEvaluateTick(skeleton, baseSamples, overlaySample, overlayMaskWeights, overlayWeight, out basePose, out finalPose, out failureReason))
+                return false;
+            if (cur == _faultTick && _leakBoneIndex >= 0 && _leakBoneIndex < finalPose.LocalPoses.Length)
+            {
+                var leaked = (AnimJointTrs[])finalPose.LocalPoses.Clone();
+                leaked[_leakBoneIndex] = leaked[_leakBoneIndex] with { Ty = leaked[_leakBoneIndex].Ty + _leakDy };
+                finalPose = new AnimEvaluatedPose
+                {
+                    LocalPoses = leaked,
+                    GlobalMatrices = AnimPoseMath.ComputeGlobalBoneMatrices(skeleton, leaked),
+                };
+            }
+            return true;
+        }
     }
 }

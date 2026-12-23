@@ -39,15 +39,6 @@ atlantis_add_dotnet_project(
   SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Animation.Authoring")
 set(ATLANTIS_CSHARP_ANIMATION_AUTHORING_DLL "${atlantis_csharp_animation_authoring_DLL}" PARENT_SCOPE)
 
-# Spec 0277 / ADR 0314: zero-NuGet headless CLI for animation controller validation, compilation, packaging, and simulation.
-atlantis_add_dotnet_project(
-  NAME atlantis_csharp_animation_cli
-  PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Animation.Cli/Atlantis.Animation.Cli.csproj"
-  SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Animation.Cli"
-              "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Animation.Authoring"
-  DEPENDS atlantis_csharp_animation_authoring)
-set(ATLANTIS_CSHARP_ANIMATION_CLI_DLL "${atlantis_csharp_animation_cli_DLL}" PARENT_SCOPE)
-
 # Spec 0205 / ADR 0246: AOT/trim-safe local managed host assembly (sole assembly allowed native interop under Native/).
 atlantis_add_dotnet_project(
   NAME atlantis_csharp_engine
@@ -57,6 +48,18 @@ atlantis_add_dotnet_project(
               "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Ui.Core"
   DEPENDS atlantis_csharp_gameplay atlantis_csharp_ui_core)
 set(ATLANTIS_CSHARP_ENGINE_DLL "${atlantis_csharp_engine_DLL}" PARENT_SCOPE)
+
+# Spec 0277 / ADR 0314: zero-NuGet headless CLI for animation controller validation, compilation, packaging, simulation, and Engine package replay.
+atlantis_add_dotnet_project(
+  NAME atlantis_csharp_animation_cli
+  PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Animation.Cli/Atlantis.Animation.Cli.csproj"
+  SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Animation.Cli"
+              "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Animation.Authoring"
+              "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Engine"
+              "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Gameplay"
+              "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Ui.Core"
+  DEPENDS atlantis_csharp_animation_authoring atlantis_csharp_engine)
+set(ATLANTIS_CSHARP_ANIMATION_CLI_DLL "${atlantis_csharp_animation_cli_DLL}" PARENT_SCOPE)
 
 # Spec 0208 / ADR 0249: zero-NuGet Roslyn IIncrementalGenerator for [AtlantisComponent] layout & schema.
 atlantis_add_dotnet_project(

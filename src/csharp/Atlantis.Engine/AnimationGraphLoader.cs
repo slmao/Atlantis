@@ -243,7 +243,7 @@ public static class AnimationGraphLoader
             if (string.Equals(cid, controllerId, StringComparison.Ordinal) && string.Equals(ov, targetOv, StringComparison.Ordinal))
             {
                 string rel = entry.GetProperty("artifactRelativePath").GetString() ?? string.Empty;
-                return LoadCompiledFile(Path.Combine(packageDirectory, rel.Replace('/', Path.DirectorySeparatorChar)));
+                return LoadCompiledFileVerified(ResolvePackageArtifactPath(packageDirectory, rel), cid, ov);
             }
         }
         throw new KeyNotFoundException($"Controller '{controllerId}' (override='{targetOv}') not found in package '{packageDirectory}'.");
@@ -257,6 +257,18 @@ public static class AnimationGraphLoader
         if (!string.Equals(root.GetProperty("schemaVersion").GetString(), PackageSchemaVersion, StringComparison.Ordinal))
             throw new InvalidOperationException("Unsupported animation package manifest schema.");
 
+        var controllerPaths = new Dictionary<(string ControllerId, string OverrideId), string>();
+        if (root.TryGetProperty("controllers", out JsonElement ctrlsEl) && ctrlsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement ce in ctrlsEl.EnumerateArray())
+            {
+                string cid = ce.GetProperty("controllerId").GetString() ?? string.Empty;
+                string ov = ce.TryGetProperty("overrideId", out JsonElement coe) ? (coe.GetString() ?? string.Empty) : string.Empty;
+                string path = ce.GetProperty("artifactRelativePath").GetString() ?? string.Empty;
+                controllerPaths[(cid, ov)] = path;
+            }
+        }
+
         foreach (JsonElement b in root.GetProperty("bindings").EnumerateArray())
         {
             string bid = b.GetProperty("bindingId").GetString() ?? string.Empty;
@@ -267,8 +279,16 @@ public static class AnimationGraphLoader
                 continue;
             }
 
+            string cid = b.GetProperty("controllerId").GetString() ?? string.Empty;
+            string ovId = b.TryGetProperty("overrideMapId", out JsonElement ov) ? (ov.GetString() ?? string.Empty) : string.Empty;
             string rel = b.GetProperty("artifactRelativePath").GetString() ?? string.Empty;
-            AnimationGraph graph = LoadCompiledFile(Path.Combine(packageDirectory, rel.Replace('/', Path.DirectorySeparatorChar)));
+            if (controllerPaths.Count > 0 &&
+                (!controllerPaths.TryGetValue((cid, ovId), out string? manifestRel) || !string.Equals(manifestRel, rel, StringComparison.Ordinal)))
+            {
+                throw new InvalidDataException(
+                    $"Binding '{bid}' artifact path '{rel}' does not match manifest controller entry for ('{cid}', '{ovId}').");
+            }
+            AnimationGraph graph = LoadCompiledFileVerified(ResolvePackageArtifactPath(packageDirectory, rel), cid, ovId);
             var bools = new Dictionary<string, bool>(StringComparer.Ordinal);
             if (b.TryGetProperty("defaultBoolOverrides", out JsonElement bo) && bo.ValueKind == JsonValueKind.Object)
                 foreach (JsonProperty p in bo.EnumerateObject()) bools[p.Name] = p.Value.GetBoolean();
@@ -282,9 +302,9 @@ public static class AnimationGraphLoader
             return new LoadedAnimationPackageBinding
             {
                 BindingId = bid,
-                EntityGuid = EntityGuid.Parse(b.GetProperty("entityGuid").GetString() ?? string.Empty),
-                ControllerId = b.GetProperty("controllerId").GetString() ?? string.Empty,
-                OverrideMapId = b.TryGetProperty("overrideMapId", out JsonElement ov) ? (ov.GetString() ?? string.Empty) : string.Empty,
+                EntityGuid = EntityGuid.Parse(eguid),
+                ControllerId = cid,
+                OverrideMapId = ovId,
                 SkeletonSignature = b.TryGetProperty("skeletonSignature", out JsonElement sk) ? (sk.GetString() ?? string.Empty) : string.Empty,
                 Graph = graph,
                 DefaultBoolOverrides = bools,
@@ -293,6 +313,36 @@ public static class AnimationGraphLoader
             };
         }
         throw new KeyNotFoundException($"Binding '{bindingOrEntityId}' not found in package '{packageDirectory}'.");
+    }
+
+    private static string ResolvePackageArtifactPath(string packageDirectory, string relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath))
+            throw new InvalidDataException($"Invalid package artifact relative path '{relativePath}'.");
+        string rootFull = Path.GetFullPath(packageDirectory);
+        string rootPrefix = rootFull.EndsWith(Path.DirectorySeparatorChar) ? rootFull : rootFull + Path.DirectorySeparatorChar;
+        string targetFull = Path.GetFullPath(Path.Combine(rootFull, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+        if (!targetFull.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Package artifact path '{relativePath}' escapes package directory.");
+        return targetFull;
+    }
+
+    private static AnimationGraph LoadCompiledFileVerified(string filePath, string expectedControllerId, string expectedOverrideId)
+    {
+        string json = File.ReadAllText(filePath, Encoding.UTF8);
+        using (JsonDocument doc = JsonDocument.Parse(json))
+        {
+            JsonElement root = doc.RootElement;
+            string actualCid = root.TryGetProperty("controllerId", out JsonElement cidEl) ? (cidEl.GetString() ?? string.Empty) : string.Empty;
+            string actualOv = root.TryGetProperty("overrideId", out JsonElement ovEl) ? (ovEl.GetString() ?? string.Empty) : string.Empty;
+            if (!string.Equals(actualCid, expectedControllerId, StringComparison.Ordinal) ||
+                !string.Equals(actualOv, expectedOverrideId, StringComparison.Ordinal))
+            {
+                throw new InvalidDataException(
+                    $"Compiled animation artifact '{filePath}' identity mismatch: expected ('{expectedControllerId}', '{expectedOverrideId}'), actual ('{actualCid}', '{actualOv}').");
+            }
+        }
+        return LoadCompiledJson(json);
     }
 
     private static AnimationConditionOp ParseOp(string op) => op switch

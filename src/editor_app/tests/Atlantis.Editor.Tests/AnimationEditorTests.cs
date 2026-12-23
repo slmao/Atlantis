@@ -273,6 +273,54 @@ public static partial class Program
         Check(sp is not null && MathF.Abs(sp.WorldPosition[0] - 1.5f) < 1e-4f && MathF.Abs(sp.WorldPosition[1] - 1.5f) < 1e-4f && MathF.Abs(sp.WorldPosition[2] - 0.1f) < 1e-4f,
             "anim-a5: PreviewSocketPose computes exact FK world position");
 
+        // Verify PreviewSocketPose honors bone BindRotation (90 deg around Z on Spine rotates RightHand(0.5,0.1,0) -> (-0.1,0.5,0)).
+        AnimationLibraryDocument rotLib = skelLib.Clone();
+        rotLib.Skeleton.Bones[2].BindRotation = new[] { 0f, 0f, MathF.Sin(MathF.PI * 0.25f), MathF.Cos(MathF.PI * 0.25f) };
+        using (var rotWs = new AnimationControllerWorkspaceModel())
+        {
+            rotWs.AddOrReplaceLibrary(rotLib);
+            rotWs.GenerateFullV1LocomotionTemplate("v1_rot", "humanoid_v1", rotLib.Clips[0], rotLib.Clips[1], rotLib.Clips[2], rotLib.Clips[3]);
+            AnimSocketPreviewPose? rsp = rotWs.PreviewSocketPose("sock_right_hand", entityX: 1.0f);
+            // Entity(1,0,0) + Hips(0,1,0) + Spine(0,0.4,0) + RotZ90(0.5,0.1,0)=(-0.1,0.5,0) + RotZ90(0,0,0.1)=(0,0,0.1) => (0.9, 1.9, 0.1)
+            Check(rsp is not null && MathF.Abs(rsp.WorldPosition[0] - 0.9f) < 1e-4f && MathF.Abs(rsp.WorldPosition[1] - 1.9f) < 1e-4f && MathF.Abs(rsp.WorldPosition[2] - 0.1f) < 1e-4f,
+                "anim-a5: PreviewSocketPose applies full 4x4 pre-IBM FK bone rotation");
+        }
+
+        // Attach real clip tracks to verify Measured out-of-mask audit and NotMeasured fail-closed behavior.
+        var edPoseEval = new AnimationAssetPoseEvaluator();
+        foreach (AnimationLibraryClipDoc c in skelLib.Clips)
+        {
+            var track = new AnimClipTrackData { ClipId = c.ClipId, ClipName = c.Name, DurationSeconds = c.DurationSeconds };
+            if (c.Name == "Wave")
+            {
+                track.Channels.Add(new AnimClipChannelData
+                {
+                    TargetBoneName = "RightHand", Property = AnimTrackProperty.Translation,
+                    Times = new[] { 0f, 0.3f, 0.6f }, Values = new[] { 0.5f, 0.1f, 0f, 0.5f, 0.4f, 0f, 0.5f, 0.1f, 0f },
+                });
+                track.Channels.Add(new AnimClipChannelData
+                {
+                    TargetBoneName = "LeftLeg", Property = AnimTrackProperty.Translation,
+                    Times = new[] { 0f, 0.6f }, Values = new[] { -0.2f, -0.5f, 0f, -0.2f, -0.2f, 0f },
+                });
+            }
+            edPoseEval.AddClip(track);
+        }
+
+        // Without pose evaluator, audit reports NotMeasured (never fakes 0.0 delta).
+        var edAuditScript = new AnimationInputScript
+        {
+            ScriptId = "ed_a5", FixedDeltaSeconds = 0.05f, TickCount = 15UL,
+            InitialBools = { ["Grounded"] = true }, InitialFloats = { ["Speed"] = 3.0f },
+            Events = { new AnimInputEvent { Tick = 1UL, Action = AnimInputActionKind.PlaySlot, TargetName = "Wave" },
+                       new AnimInputEvent { Tick = 4UL, Action = AnimInputActionKind.SetTrigger, TargetName = "Hit" } },
+        };
+        AnimSimLayerAuditReport unmeasuredAudit = a5Ws.RunLayerAndSocketAudit(edAuditScript);
+        Check(unmeasuredAudit.PoseAuditStatus == AnimPoseAuditStatus.NotMeasured && unmeasuredAudit.OutOfMaskMaxDelta is null,
+            "anim-a5: Editor layer audit without clip tracks reports NotMeasured instead of fake 0.0");
+
+        a5Ws.SetPoseEvaluator(edPoseEval);
+
         // Live simulator slot trigger & cancel.
         a5Ws.SetSimFloat("Speed", 3.0f);
         a5Ws.StepSimulation(0.05f);
@@ -280,14 +328,9 @@ public static partial class Program
         a5Ws.StepSimulation(0.05f);
         Check(a5Ws.CancelSimOverlaySlot() && a5Ws.SimOverlayStatus is { Active: false, LastReason: "CancelledByRequest" }, "anim-a5: Editor cancels slot with CancelledByRequest");
 
-        AnimSimLayerAuditReport audit = a5Ws.RunLayerAndSocketAudit(new AnimationInputScript
-        {
-            ScriptId = "ed_a5", FixedDeltaSeconds = 0.05f, TickCount = 15UL,
-            InitialBools = { ["Grounded"] = true }, InitialFloats = { ["Speed"] = 3.0f },
-            Events = { new AnimInputEvent { Tick = 1UL, Action = AnimInputActionKind.PlaySlot, TargetName = "Wave" },
-                       new AnimInputEvent { Tick = 4UL, Action = AnimInputActionKind.SetTrigger, TargetName = "Hit" } },
-        });
-        Check(audit.Ok && audit.OutOfMaskMaxDelta == 0.0f && audit.OverlayInterruptedCount == 1 && audit.OverlayCompletedCount == 0,
+        AnimSimLayerAuditReport audit = a5Ws.RunLayerAndSocketAudit(edAuditScript);
+        Check(audit.Ok && audit.PoseAuditStatus == AnimPoseAuditStatus.Measured && audit.OutOfMaskMaxDelta == 0.0f &&
+              audit.OverlayInterruptedCount == 1 && audit.OverlayCompletedCount == 0,
             "anim-a5: Editor layer audit confirms 0 out-of-mask delta and exact Hit interruption");
 
         // Spec 0285 A6 R3: strict read-only PlaytestObserve mode, condition explanation, report jump & preview session recovery.
@@ -304,7 +347,7 @@ public static partial class Program
                 ScriptId = "ed_a6_miss", FixedDeltaSeconds = 0.05f, TickCount = 6UL,
                 InitialBools = { ["Grounded"] = true }, InitialFloats = { ["Speed"] = 0.05f },
             },
-            options: new AnimBatchVerifyOptions(ExpectedFinalState: "Move"));
+            options: new AnimBatchVerifyOptions(ExpectedFinalState: "Move", PoseEvaluator: edPoseEval));
         Check(!failReport.Ok && failReport.JumpTargets.Count == 1 && failReport.RecordedTicks.Count == 6,
             "anim-a6: batch verification captures failing final-state jump target and recorded ticks");
 
