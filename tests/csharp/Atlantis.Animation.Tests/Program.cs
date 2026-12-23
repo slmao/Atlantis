@@ -2249,6 +2249,9 @@ internal static class Program
         TestB02PackagingCollisionsAndIdentityGuards();
         TestB01BatchVerifyParityAndGuards(cliDll);
         TestB03RealPoseSocketAuditNotMeasuredAndFaultInjection(cliDll);
+        TestC01UnifiedAuthorizationAndScopeNarrowing();
+        TestC02NestedSubtreeUndoProtection();
+        TestC03LifoRedoAndTransitionOrderPreservation();
     }
 
     private static void TestA6PlaytestRingBufferConditionExplainAndZeroAlloc()
@@ -3081,5 +3084,286 @@ internal static class Program
             }
             return true;
         }
+    }
+
+    // Batch 2 Regression (C01): unified policy/lock/scope/actor authorization on Commit, Undo, Redo, and AnimScope.Intersect.
+    private static void TestC01UnifiedAuthorizationAndScopeNarrowing()
+    {
+        // 1. ReadOnly mode blocks AI Commit, Undo, AND Redo with zero mutation to revision, document, or history.
+        var roSession = new AnimationAuthoringSession { Policy = new AnimSessionPolicy { Mode = AnimPolicyMode.ReadOnly } };
+        AnimationControllerDocument doc = MakeSoldierController();
+        roSession.Open(doc);
+        AnimCommitResult hEdit = roSession.Commit(new AnimCommitRequest
+        {
+            DocumentId = doc.DocumentId, ExpectedRevision = 42UL, RequestId = "h-speed-2", Actor = AnimActorKind.Human,
+            Operations = new[] { AnimOperation.SetStateField("state_walk", "speed", "2.0") },
+        });
+        Assert(hEdit.Ok && hEdit.Revision == 43UL, "C01: Human commit succeeds in ReadOnly AI mode");
+        int histBefore = roSession.GetHistory(doc.DocumentId).Count;
+        string hashBefore = roSession.Read(doc.DocumentId)!.ComputeSemanticHash();
+
+        AnimCommitResult aiCommit = roSession.Commit(new AnimCommitRequest
+        {
+            DocumentId = doc.DocumentId, ExpectedRevision = 43UL, RequestId = "ai-ro-commit", Actor = AnimActorKind.Ai,
+            Operations = new[] { AnimOperation.SetStateField("state_walk", "speed", "3.0") },
+        });
+        AnimCommitResult aiUndo = roSession.Undo(new AnimUndoRequest
+        {
+            DocumentId = doc.DocumentId, ExpectedRevision = 43UL, RequestId = "ai-ro-undo", Actor = AnimActorKind.Ai,
+        });
+        Assert(!aiCommit.Ok && aiCommit.Diagnostics[0].Code == AnimErrorCode.ScopeDenied, "C01: ReadOnly blocks AI Commit");
+        Assert(!aiUndo.Ok && aiUndo.Diagnostics[0].Code == AnimErrorCode.ScopeDenied, "C01: ReadOnly blocks AI Undo");
+        Assert(roSession.Read(doc.DocumentId)!.Revision == 43UL &&
+               MathF.Abs(roSession.Read(doc.DocumentId)!.States[1].Speed - 2.0f) < 1e-5f &&
+               roSession.Read(doc.DocumentId)!.ComputeSemanticHash() == hashBefore &&
+               roSession.GetHistory(doc.DocumentId).Count == histBefore,
+            "C01: Denied AI Undo must leave revision, content, and history completely untouched");
+
+        // 2. ScopedAutoApply still forbids AI from undoing a Human commit by default (AllowAiUndoHumanCommits = false).
+        roSession.Policy = new AnimSessionPolicy { Mode = AnimPolicyMode.ScopedAutoApply };
+        AnimCommitResult aiUndoHuman = roSession.Undo(new AnimUndoRequest
+        {
+            DocumentId = doc.DocumentId, ExpectedRevision = 43UL, RequestId = "ai-undo-human", Actor = AnimActorKind.Ai,
+        });
+        Assert(!aiUndoHuman.Ok && aiUndoHuman.Diagnostics[0].Code == AnimErrorCode.ScopeDenied &&
+               roSession.Read(doc.DocumentId)!.Revision == 43UL,
+            "C01: AI cannot undo Human transaction by default");
+
+        // 3. AnimScope.Intersect MUST NEVER widen host ceiling when caller specifies an unmentioned aspect!
+        var hostTransitionOnly = new AnimScope { TransitionIds = new[] { "edge_idle_move" } };
+        var reqStateOnly = new AnimScope { StateIds = new[] { "state_idle" } };
+        AnimScope intersected = AnimScope.Intersect(hostTransitionOnly, reqStateOnly);
+        Assert(!intersected.Allows("state", "state_idle", "speed") &&
+               !intersected.Allows("transition", "edge_idle_move", "blendDurationSeconds") &&
+               !intersected.Allows("document", doc.DocumentId, "defaultStateId"),
+            "C01: Intersect of disjoint aspect scopes must deny everything, never widen host ceiling");
+
+        roSession.Policy = new AnimSessionPolicy { Mode = AnimPolicyMode.ScopedAutoApply, AllowedScope = hostTransitionOnly };
+        AnimCommitResult widenAttempt = roSession.Commit(new AnimCommitRequest
+        {
+            DocumentId = doc.DocumentId, ExpectedRevision = 43UL, RequestId = "ai-widen", Actor = AnimActorKind.Ai,
+            Scope = reqStateOnly,
+            Operations = new[] { AnimOperation.SetStateField("state_idle", "speed", "2.5") },
+        });
+        Assert(!widenAttempt.Ok && widenAttempt.Diagnostics[0].Code == AnimErrorCode.ScopeDenied &&
+               roSession.Read(doc.DocumentId)!.Revision == 43UL,
+            "C01: Caller request scope cannot widen host TransitionIds-only ceiling to allow State edits");
+
+        // 4. Post-commit lock blocks AI Undo/Redo of AI's own prior commit!
+        roSession.Policy = new AnimSessionPolicy { Mode = AnimPolicyMode.ScopedAutoApply };
+        AnimCommitResult aiOwn = roSession.Commit(new AnimCommitRequest
+        {
+            DocumentId = doc.DocumentId, ExpectedRevision = 43UL, RequestId = "ai-own-edit", Actor = AnimActorKind.Ai,
+            Operations = new[] { AnimOperation.SetStateField("state_idle", "speed", "1.4") },
+        });
+        Assert(aiOwn.Ok && aiOwn.Revision == 44UL, "C01: AI edits unlocked state_idle");
+        AnimCommitResult hLock = roSession.Commit(new AnimCommitRequest
+        {
+            DocumentId = doc.DocumentId, ExpectedRevision = 44UL, RequestId = "h-lock-idle", Actor = AnimActorKind.Human,
+            Operations = new[] { AnimOperation.SetLock(new AnimLockEntry { TargetKind = AnimLockTargetKind.State, TargetId = "state_idle", Owner = "Human" }) },
+        });
+        Assert(hLock.Ok && hLock.Revision == 45UL, "C01: Human locks state_idle");
+        AnimCommitResult aiUndoLocked = roSession.Undo(new AnimUndoRequest
+        {
+            DocumentId = doc.DocumentId, ExpectedRevision = 45UL, RequestId = "ai-undo-locked", Actor = AnimActorKind.Ai, TargetRevision = 44UL,
+        });
+        Assert(!aiUndoLocked.Ok && aiUndoLocked.Diagnostics[0].Code == AnimErrorCode.TargetLocked &&
+               roSession.Read(doc.DocumentId)!.Revision == 45UL &&
+               MathF.Abs(roSession.Read(doc.DocumentId)!.States[0].Speed - 1.4f) < 1e-5f,
+            "C01: AI Undo must respect live Human locks and leave state untouched");
+
+        // 5. Loopback server also rejects AI Undo under ProposeOnly mode.
+        roSession.Policy = new AnimSessionPolicy { Mode = AnimPolicyMode.ProposeOnly };
+        using var server = new AnimationAuthoringServer(roSession);
+        using var client = new AnimationAuthoringClient(server.Discovery);
+        string lbResp = client.CallRaw("anim.undo", w =>
+        {
+            w.WriteString("document", doc.DocumentId);
+            w.WriteNumber("expectedRevision", 45UL);
+            w.WriteString("requestId", "lb-ai-undo");
+            w.WriteString("actor", "Ai");
+        });
+        Assert(lbResp.Contains("\"ok\":false", StringComparison.Ordinal) && lbResp.Contains("ScopeDenied", StringComparison.Ordinal) &&
+               roSession.Read(doc.DocumentId)!.Revision == 45UL,
+            "C01: Loopback anim.undo must enforce ProposeOnly policy for AI");
+    }
+
+    // Batch 2 Regression (C02): targeted undo protects nested events, blend children, and transitions under created states.
+    private static void TestC02NestedSubtreeUndoProtection()
+    {
+        var session = new AnimationAuthoringSession { Policy = new AnimSessionPolicy { Mode = AnimPolicyMode.ScopedAutoApply } };
+        AnimationControllerDocument doc = MakeSoldierController();
+        session.Open(doc);
+
+        // 1. Exact C02 repro: AI adds state S containing event e; Human changes e.payload -> 7; Human undoes AI's rev -> MUST FAIL!
+        var stateWithEvent = new AnimStateDoc
+        {
+            Id = "state_attack", Name = "Attack", ClipRef = "clip_attack",
+            Events = { new AnimStateEventDoc { Id = "ev_hit", NormalizedTime = 0.4f, EventId = 9, Payload = 1, TrackName = "combat" } },
+        };
+        AnimCommitResult aiAdd = session.Commit(new AnimCommitRequest
+        {
+            DocumentId = doc.DocumentId, ExpectedRevision = 42UL, RequestId = "c02-ai-add", Actor = AnimActorKind.Ai,
+            Operations = new[] { AnimOperation.AddState(stateWithEvent) },
+        });
+        Assert(aiAdd.Ok && aiAdd.Revision == 43UL, "C02: AI adds state_attack with nested ev_hit");
+
+        AnimCommitResult humanEditEv = session.Commit(new AnimCommitRequest
+        {
+            DocumentId = doc.DocumentId, ExpectedRevision = 43UL, RequestId = "c02-h-ev", Actor = AnimActorKind.Human,
+            Operations = new[] { AnimOperation.SetStateEventField("state_attack", "ev_hit", "payload", "7") },
+        });
+        Assert(humanEditEv.Ok && humanEditEv.Revision == 44UL, "C02: Human updates nested ev_hit.payload to 7");
+
+        AnimCommitResult undoBlocked = session.Undo(new AnimUndoRequest
+        {
+            DocumentId = doc.DocumentId, ExpectedRevision = 44UL, RequestId = "c02-undo-ai", Actor = AnimActorKind.Human, TargetRevision = 43UL,
+        });
+        Assert(!undoBlocked.Ok && undoBlocked.Diagnostics[0].Code == AnimErrorCode.UndoDependencyBlocked &&
+               undoBlocked.Diagnostics[0].ObjectId == "ev_hit" &&
+               undoBlocked.Diagnostics[0].Actual!.Contains("44", StringComparison.Ordinal),
+            $"C02: Undoing AddState after nested event edit must fail with UndoDependencyBlocked naming ev_hit & rev 44, got {undoBlocked.Diagnostics.FirstOrDefault()}");
+        AnimationControllerDocument afterBlocked = session.Read(doc.DocumentId)!;
+        Assert(afterBlocked.Revision == 44UL &&
+               afterBlocked.States.Any(static s => s.Id == "state_attack") &&
+               afterBlocked.States.Single(static s => s.Id == "state_attack").Events.Single(static e => e.Id == "ev_hit").Payload == 7,
+            "C02: Blocked undo must preserve state_attack and Human's ev_hit.payload=7");
+
+        // 2. Nested Blend1D child protection: AI adds Blend1D state; Human edits child threshold -> undo AI rev blocked!
+        var blendState = new AnimStateDoc
+        {
+            Id = "state_strafe", Name = "Strafe", MotionKind = AnimMotionKind.Blend1D, BlendParameterId = "param_speed",
+            BlendChildren =
+            {
+                new AnimBlend1DChildDoc { Id = "bc_l", ClipRef = "clip_walk", Threshold = -1.0f },
+                new AnimBlend1DChildDoc { Id = "bc_r", ClipRef = "clip_walk", Threshold = 1.0f },
+            },
+        };
+        AnimCommitResult aiAddBlend = session.Commit(new AnimCommitRequest
+        {
+            DocumentId = doc.DocumentId, ExpectedRevision = 44UL, RequestId = "c02-ai-blend", Actor = AnimActorKind.Ai,
+            Operations = new[] { AnimOperation.AddState(blendState) },
+        });
+        Assert(aiAddBlend.Ok && aiAddBlend.Revision == 45UL, "C02: AI adds Blend1D state_strafe");
+        AnimCommitResult hEditChild = session.Commit(new AnimCommitRequest
+        {
+            DocumentId = doc.DocumentId, ExpectedRevision = 45UL, RequestId = "c02-h-bc", Actor = AnimActorKind.Human,
+            Operations = new[] { AnimOperation.SetBlendChildField("state_strafe", "bc_r", "threshold", "2.5") },
+        });
+        Assert(hEditChild.Ok && hEditChild.Revision == 46UL, "C02: Human edits nested blend child bc_r.threshold");
+        AnimCommitResult undoBlendBlocked = session.Undo(new AnimUndoRequest
+        {
+            DocumentId = doc.DocumentId, ExpectedRevision = 46UL, RequestId = "c02-undo-blend", Actor = AnimActorKind.Human, TargetRevision = 45UL,
+        });
+        Assert(!undoBlendBlocked.Ok && undoBlendBlocked.Diagnostics[0].Code == AnimErrorCode.UndoDependencyBlocked &&
+               undoBlendBlocked.Diagnostics[0].ObjectId == "bc_r",
+            "C02: Undoing AddState after nested blend child edit must fail with UndoDependencyBlocked");
+
+        // 3. Unrelated node edit must STILL allow selective undo of an independent AI state!
+        AnimCommitResult aiIndep = session.Commit(new AnimCommitRequest
+        {
+            DocumentId = doc.DocumentId, ExpectedRevision = 46UL, RequestId = "c02-ai-indep", Actor = AnimActorKind.Ai,
+            Operations = new[]
+            {
+                AnimOperation.AddState(new AnimStateDoc
+                {
+                    Id = "state_taunt", Name = "Taunt", ClipRef = "clip_idle",
+                    Events = { new AnimStateEventDoc { Id = "ev_taunt_fx", NormalizedTime = 0.5f, EventId = 99 } },
+                }),
+            },
+        });
+        Assert(aiIndep.Ok && aiIndep.Revision == 47UL, "C02: AI adds unrelated state_taunt");
+        AnimCommitResult hUnrelated = session.Commit(new AnimCommitRequest
+        {
+            DocumentId = doc.DocumentId, ExpectedRevision = 47UL, RequestId = "c02-h-unrel", Actor = AnimActorKind.Human,
+            Operations = new[] { AnimOperation.SetStateEventField("state_walk", "ev_foot_l", "payload", "33") },
+        });
+        Assert(hUnrelated.Ok && hUnrelated.Revision == 48UL, "C02: Human edits ev_foot_l on state_walk (different parent)");
+        AnimCommitResult undoIndep = session.Undo(new AnimUndoRequest
+        {
+            DocumentId = doc.DocumentId, ExpectedRevision = 48UL, RequestId = "c02-undo-indep", Actor = AnimActorKind.Human, TargetRevision = 47UL,
+        });
+        Assert(undoIndep.Ok && undoIndep.Revision == 49UL &&
+               !session.Read(doc.DocumentId)!.States.Any(static s => s.Id == "state_taunt") &&
+               session.Read(doc.DocumentId)!.States.Single(static s => s.Id == "state_walk").Events.Single(static e => e.Id == "ev_foot_l").Payload == 33,
+            "C02: Selective undo of unrelated state_taunt must succeed without losing Human's state_walk/ev_foot_l edit");
+    }
+
+    // Batch 2 Regression (C03): strict LIFO redo order (1->2->3->undo->undo->redo=2->redo=3) & equal-priority transition order preservation.
+    private static void TestC03LifoRedoAndTransitionOrderPreservation()
+    {
+        // 1. LIFO Redo: speed 1 -> 2 -> 3, Undo x2 -> 1, Redo #1 -> 2, Redo #2 -> 3, Undo x2 -> 1!
+        var session = new AnimationAuthoringSession();
+        AnimationControllerDocument doc = MakeSoldierController();
+        session.Open(doc);
+
+        Assert(session.Commit(new AnimCommitRequest { DocumentId = doc.DocumentId, ExpectedRevision = 42UL, RequestId = "sp-2", Actor = AnimActorKind.Human, Operations = new[] { AnimOperation.SetStateField("state_walk", "speed", "2.0") } }).Ok, "C03: speed -> 2");
+        Assert(session.Commit(new AnimCommitRequest { DocumentId = doc.DocumentId, ExpectedRevision = 43UL, RequestId = "sp-3", Actor = AnimActorKind.Human, Operations = new[] { AnimOperation.SetStateField("state_walk", "speed", "3.0") } }).Ok, "C03: speed -> 3");
+
+        AnimCommitResult u1 = session.Undo(new AnimUndoRequest { DocumentId = doc.DocumentId, ExpectedRevision = 44UL, RequestId = "u1" });
+        Assert(u1.Ok && MathF.Abs(session.Read(doc.DocumentId)!.States[1].Speed - 2.0f) < 1e-5f, "C03: Undo #1 -> 2.0");
+        AnimCommitResult u2 = session.Undo(new AnimUndoRequest { DocumentId = doc.DocumentId, ExpectedRevision = 45UL, RequestId = "u2" });
+        Assert(u2.Ok && MathF.Abs(session.Read(doc.DocumentId)!.States[1].Speed - 1.0f) < 1e-5f, "C03: Undo #2 -> 1.0");
+
+        AnimCommitResult r1 = session.Redo(new AnimUndoRequest { DocumentId = doc.DocumentId, ExpectedRevision = 46UL, RequestId = "r1" });
+        Assert(r1.Ok && MathF.Abs(session.Read(doc.DocumentId)!.States[1].Speed - 2.0f) < 1e-5f,
+            $"C03: Redo #1 must restore 2.0 (LIFO), got {session.Read(doc.DocumentId)!.States[1].Speed}");
+        AnimCommitResult r2 = session.Redo(new AnimUndoRequest { DocumentId = doc.DocumentId, ExpectedRevision = 47UL, RequestId = "r2" });
+        Assert(r2.Ok && MathF.Abs(session.Read(doc.DocumentId)!.States[1].Speed - 3.0f) < 1e-5f,
+            $"C03: Redo #2 must restore 3.0 cleanly without UndoConflict, got ok={r2.Ok}, speed={session.Read(doc.DocumentId)!.States[1].Speed}");
+
+        AnimCommitResult u3 = session.Undo(new AnimUndoRequest { DocumentId = doc.DocumentId, ExpectedRevision = 48UL, RequestId = "u3" });
+        AnimCommitResult u4 = session.Undo(new AnimUndoRequest { DocumentId = doc.DocumentId, ExpectedRevision = 49UL, RequestId = "u4" });
+        Assert(u3.Ok && u4.Ok && MathF.Abs(session.Read(doc.DocumentId)!.States[1].Speed - 1.0f) < 1e-5f,
+            "C03: Undo after Redo must unwind cleanly in LIFO order back to 1.0");
+
+        // 2. Equal-priority transition order preservation on RemoveTransition + Undo:
+        AnimationLibraryDocument lib = MakeA5Library();
+        var tieDoc = new AnimationControllerDocument
+        {
+            DocumentId = "c03_tie", SkeletonSignature = "humanoid_v1", DefaultStateId = "st_idle",
+            Parameters = { new AnimParameterDoc { Id = "p_speed", Name = "Speed", Kind = AnimParamKind.Float, DefaultFloat = 0.0f } },
+            States =
+            {
+                new AnimStateDoc { Id = "st_idle", Name = "Idle", ClipId = "clip_idle", ClipRef = "Idle", Loop = true },
+                new AnimStateDoc { Id = "st_walk", Name = "Walk", ClipId = "clip_walk", ClipRef = "Walk", Loop = true },
+                new AnimStateDoc { Id = "st_run", Name = "Run", ClipId = "clip_run", ClipRef = "Run", Loop = true },
+            },
+            Transitions =
+            {
+                new AnimTransitionDoc { Id = "tr_first_walk", FromStateId = "st_idle", ToStateId = "st_walk", Priority = 10, Conditions = { new AnimConditionDoc { ParamId = "p_speed", Op = AnimConditionOp.Greater, ThresholdFloat = 1.0f } } },
+                new AnimTransitionDoc { Id = "tr_second_run", FromStateId = "st_idle", ToStateId = "st_run", Priority = 10, Conditions = { new AnimConditionDoc { ParamId = "p_speed", Op = AnimConditionOp.Greater, ThresholdFloat = 1.0f } } },
+            },
+        };
+        var script = new AnimationInputScript
+        {
+            ScriptId = "c03_tie_script", FixedDeltaSeconds = 0.05f, TickCount = 8UL,
+            InitialFloats = { ["Speed"] = 3.0f },
+        };
+        string origHash = tieDoc.ComputeSemanticHash();
+        AnimSimResult origSim = AnimationControllerSimulator.Simulate(tieDoc, script, null, new[] { lib });
+        Assert(origSim.Ok && origSim.Ticks[^1].ActiveStateName == "Walk", "C03: First equal-priority edge tr_first_walk wins initially");
+
+        var tieSession = new AnimationAuthoringSession();
+        tieSession.Open(tieDoc);
+        Assert(tieSession.Commit(new AnimCommitRequest
+        {
+            DocumentId = "c03_tie", ExpectedRevision = 1UL, RequestId = "rm-first", Actor = AnimActorKind.Human,
+            Operations = new[] { AnimOperation.RemoveTransition("tr_first_walk") },
+        }).Ok, "C03: Remove first equal-priority transition");
+        AnimSimResult removedSim = AnimationControllerSimulator.Simulate(tieSession.Read("c03_tie")!, script, null, new[] { lib });
+        Assert(removedSim.Ticks[^1].ActiveStateName == "Run", "C03: After removing tr_first_walk, tr_second_run wins");
+
+        Assert(tieSession.Undo(new AnimUndoRequest
+        {
+            DocumentId = "c03_tie", ExpectedRevision = 2UL, RequestId = "undo-rm-first", Actor = AnimActorKind.Human,
+        }).Ok, "C03: Undo RemoveTransition succeeds");
+        AnimationControllerDocument restored = tieSession.Read("c03_tie")!;
+        Assert(restored.Transitions[0].Id == "tr_first_walk" && restored.Transitions[1].Id == "tr_second_run",
+            "C03: Undo must restore removed transition to its original order before tr_second_run");
+        Assert(restored.ComputeSemanticHash() == origHash, "C03: SemanticHash must match original after Undo");
+        AnimSimResult restoredSim = AnimationControllerSimulator.Simulate(restored, script, null, new[] { lib });
+        Assert(restoredSim.Ticks.Select(static t => t.ActiveStateName).SequenceEqual(origSim.Ticks.Select(static t => t.ActiveStateName)),
+            "C03: Tick-by-tick trajectory must match original (Walk) after Undo");
     }
 }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Threading.Tasks;
 using Atlantis.Animation.Authoring;
 using Atlantis.Editor.Model.AnimationEditor;
 using Atlantis.Editor.UiEditor;
@@ -12,6 +13,7 @@ using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 
 namespace Atlantis.Editor.AnimationEditor;
@@ -59,6 +61,7 @@ public sealed class AnimationEditorWindow : Window
     private float _blendPreviewParam = 3.0f;
 
     private bool _syncingUi;
+    private bool _allowCloseWithoutPrompt;
     private Point _dragStartPointer;
     private float _dragStartNodeX;
     private float _dragStartNodeY;
@@ -91,6 +94,7 @@ public sealed class AnimationEditorWindow : Window
             _ws.StateChanged -= OnModelStateChanged;
             _ctrl.StateChanged -= OnModelStateChanged;
         };
+        Closing += OnWindowClosing;
         RefreshView();
     }
 
@@ -212,7 +216,7 @@ public sealed class AnimationEditorWindow : Window
         compileBtn.Click += (_, _) => _ctrl.Compile();
         undoBtn.Click += (_, _) => _ctrl.Undo();
         redoBtn.Click += (_, _) => _ctrl.Redo();
-        saveBtn.Click += (_, _) => _ctrl.Save();
+        saveBtn.Click += async (_, _) => await SaveControllerAsync();
 
         foreach (Control c in new Control[]
                  {
@@ -304,7 +308,7 @@ public sealed class AnimationEditorWindow : Window
     private void BuildControllerBody()
     {
         var templateBtn = new Button { Content = "New Idle/Walk/Run", Height = 24, HorizontalAlignment = HorizontalAlignment.Stretch };
-        templateBtn.Click += (_, _) =>
+        templateBtn.Click += async (_, _) => await CreateTemplateWithDirtyGuardAsync(() =>
         {
             _ctrl.GenerateLocomotionTemplate(
                 "locomotion_ctrl",
@@ -312,9 +316,9 @@ public sealed class AnimationEditorWindow : Window
                 new AnimationLibraryClipDoc { ClipId = "clip_idle", Name = "Idle", DurationSeconds = 1.0f, SkeletonSignature = "humanoid_v1" },
                 new AnimationLibraryClipDoc { ClipId = "clip_walk", Name = "Walk", DurationSeconds = 0.8f, SkeletonSignature = "humanoid_v1" },
                 new AnimationLibraryClipDoc { ClipId = "clip_run", Name = "Run", DurationSeconds = 0.5f, SkeletonSignature = "humanoid_v1" });
-        };
+        });
         var moveTemplateBtn = new Button { Content = "New Move (1D Blend)", Height = 24, HorizontalAlignment = HorizontalAlignment.Stretch };
-        moveTemplateBtn.Click += (_, _) =>
+        moveTemplateBtn.Click += async (_, _) => await CreateTemplateWithDirtyGuardAsync(() =>
         {
             _ctrl.GenerateContinuousLocomotionTemplate(
                 "locomotion_1d_ctrl",
@@ -322,7 +326,7 @@ public sealed class AnimationEditorWindow : Window
                 new AnimationLibraryClipDoc { ClipId = "clip_idle", Name = "Idle", DurationSeconds = 1.0f, SkeletonSignature = "humanoid_v1" },
                 new AnimationLibraryClipDoc { ClipId = "clip_walk", Name = "Walk", DurationSeconds = 0.8f, SkeletonSignature = "humanoid_v1" },
                 new AnimationLibraryClipDoc { ClipId = "clip_run", Name = "Run", DurationSeconds = 0.5f, SkeletonSignature = "humanoid_v1" });
-        };
+        });
         var templateButtons = new StackPanel { Spacing = 4, Children = { templateBtn, moveTemplateBtn } };
 
         var leftPane = new Border
@@ -434,7 +438,9 @@ public sealed class AnimationEditorWindow : Window
 
     private void RefreshControllerView()
     {
-        AnimationControllerDocument? doc = _ctrl.Document;
+        AnimationControllerDocument? doc = _ctrl.Mode == AnimationEditorMode.PlaytestObserve && _ctrl.ObservedDocument is not null
+            ? _ctrl.ObservedDocument
+            : _ctrl.Document;
         string simState = string.IsNullOrEmpty(_ctrl.ActiveSimStateName)
             ? "Sim: idle"
             : string.Create(CultureInfo.InvariantCulture, $"Active: {_ctrl.ActiveSimStateName} ({_ctrl.ActiveSimNormalizedTime:P0})");
@@ -443,8 +449,12 @@ public sealed class AnimationEditorWindow : Window
         string compileStatus = _ctrl.LastCompile.Ok
             ? $"Compiled OK ({_ctrl.Warnings.Count} warn)"
             : $"Compile Errors ({_ctrl.Errors.Count})";
+        string dirtyMark = _ctrl.HasUnsavedChanges ? "*" : string.Empty;
+        string saveInfo = _ctrl.LastSaveResult is { Ok: false } sr
+            ? $" | Save ERR: {sr.Diagnostics.FirstOrDefault()?.Message}"
+            : string.Empty;
         _statusText.Text = string.Create(CultureInfo.InvariantCulture,
-            $"Controller: {doc?.DocumentId ?? "none"} | Mode: {_ctrl.Mode} | Rev r{_ctrl.Revision} | {compileStatus} | Preview #{_ctrl.PreviewSessionId} | Loopback: {(_ctrl.LoopbackServer is not null ? $"127.0.0.1:{_ctrl.LoopbackServer.Port}" : "off")}");
+            $"Controller: {doc?.DocumentId ?? "none"}{dirtyMark} | Mode: {_ctrl.Mode} | Rev r{doc?.Revision ?? _ctrl.Revision} | {compileStatus} | Preview #{_ctrl.PreviewSessionId} | Loopback: {(_ctrl.LoopbackServer is not null ? $"127.0.0.1:{_ctrl.LoopbackServer.Port}" : "off")}{saveInfo}");
 
         RebuildControllerParamsAndClips(doc);
         RedrawGraphCanvas(doc);
@@ -725,9 +735,10 @@ public sealed class AnimationEditorWindow : Window
 
             if (_ctrl.Mode == AnimationEditorMode.PlaytestObserve && _ctrl.PlaytestTicks.Count > 0)
             {
+                string staleTag = _ctrl.ObservedSnapshotStale ? " [STALE vs live rev]" : string.Empty;
                 _orderedEdgesPanel.Children.Add(new TextBlock
                 {
-                    Text = $"Playtest Observe (Read-Only) | Tick {_ctrl.CurrentPlaytestTick?.Tick ?? 0} ({_ctrl.PlaytestCursorIndex + 1}/{_ctrl.PlaytestTicks.Count})",
+                    Text = $"Playtest Observe (Read-Only, rev {_ctrl.ObservedRevision ?? 0}{staleTag}) | Tick {_ctrl.CurrentPlaytestTick?.Tick ?? 0} ({_ctrl.PlaytestCursorIndex + 1}/{_ctrl.PlaytestTicks.Count})",
                     FontWeight = FontWeight.SemiBold, FontSize = 11, Margin = new Thickness(0, 6, 0, 2),
                 });
                 var ptSlider = new Slider { Minimum = 0, Maximum = Math.Max(0, _ctrl.PlaytestTicks.Count - 1), Value = Math.Max(0, _ctrl.PlaytestCursorIndex) };
@@ -739,6 +750,28 @@ public sealed class AnimationEditorWindow : Window
             }
         }
 
+        if (_ctrl.LastSaveResult is { Ok: false } saveErr)
+        {
+            foreach (AnimDiagnostic d in saveErr.Diagnostics)
+            {
+                _ctrlDiagPanel.Children.Add(new TextBlock
+                {
+                    Text = $"[SAVE ERR] {d.Code}: {d.Message}", FontSize = 10.5, Foreground = Brushes.OrangeRed,
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            }
+        }
+        if (_ctrl.LastCommitResult is { Ok: false } commitErr)
+        {
+            foreach (AnimDiagnostic d in commitErr.Diagnostics)
+            {
+                _ctrlDiagPanel.Children.Add(new TextBlock
+                {
+                    Text = $"[EDIT ERR] {d.Code}: {d.Message}", FontSize = 10.5, Foreground = Brushes.OrangeRed,
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            }
+        }
         foreach (AnimDiagnostic err in _ctrl.Errors)
         {
             AnimDiagnostic captured = err;
@@ -889,6 +922,87 @@ public sealed class AnimationEditorWindow : Window
                 _previewCanvas.Children.Add(dot);
             }
         }
+    }
+
+    private async Task<bool> SaveControllerAsync()
+    {
+        if (_ctrl.Document is null) return false;
+        if (!string.IsNullOrWhiteSpace(_ctrl.FilePath))
+        {
+            AnimSaveResult res = _ctrl.Save();
+            _statusText.Text = res.Ok ? $"Saved {res.Path} (r{res.SavedRevision})" : $"Save failed: {res.Diagnostics.FirstOrDefault()?.Message}";
+            return res.Ok;
+        }
+        IStorageFile? file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Save Animation Controller",
+            SuggestedFileName = (_ctrl.DocumentId ?? "controller") + ".animcontroller.json",
+        });
+        string? chosen = file?.TryGetLocalPath();
+        AnimSaveResult saveRes = _ctrl.SaveOrSaveAs(() => chosen);
+        _statusText.Text = saveRes.Ok ? $"Saved {saveRes.Path} (r{saveRes.SavedRevision})" : $"Save failed: {saveRes.Diagnostics.FirstOrDefault()?.Message}";
+        return saveRes.Ok;
+    }
+
+    private async Task CreateTemplateWithDirtyGuardAsync(Action createAction)
+    {
+        if (_ctrl.Mode == AnimationEditorMode.PlaytestObserve)
+        {
+            _ctrl.TryExecuteWithDirtyGuard(() => AnimDirtyDraftAction.Cancel, null, createAction, out _);
+            return;
+        }
+        if (_ctrl.HasUnsavedChanges)
+        {
+            AnimDirtyDraftAction choice = await ShowDirtyDraftDialogAsync("Unsaved Controller Draft",
+                $"'{_ctrl.DocumentId}' has unsaved changes. Save before creating a new template?");
+            if (choice == AnimDirtyDraftAction.Cancel) return;
+            if (choice == AnimDirtyDraftAction.SaveAndContinue && !await SaveControllerAsync()) return;
+        }
+        createAction();
+    }
+
+    private async void OnWindowClosing(object? sender, WindowClosingEventArgs e)
+    {
+        if (_allowCloseWithoutPrompt || !_ctrl.HasUnsavedChanges) return;
+        e.Cancel = true;
+        AnimDirtyDraftAction choice = await ShowDirtyDraftDialogAsync("Unsaved Controller Draft",
+            $"'{_ctrl.DocumentId}' has unsaved changes. Save before closing?");
+        if (choice == AnimDirtyDraftAction.Cancel) return;
+        if (choice == AnimDirtyDraftAction.SaveAndContinue && !await SaveControllerAsync()) return;
+        _allowCloseWithoutPrompt = true;
+        Close();
+    }
+
+    private async Task<AnimDirtyDraftAction> ShowDirtyDraftDialogAsync(string title, string message)
+    {
+        var result = AnimDirtyDraftAction.Cancel;
+        var dlg = new Window
+        {
+            Title = title, Width = 420, Height = 150, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = UiEditorTheme.AppBg, Foreground = UiEditorTheme.Ink,
+        };
+        var saveBtn = new Button { Content = "Save", Width = 84, Height = 28 };
+        var discardBtn = new Button { Content = "Discard", Width = 84, Height = 28 };
+        var cancelBtn = new Button { Content = "Cancel", Width = 84, Height = 28 };
+        saveBtn.Click += (_, _) => { result = AnimDirtyDraftAction.SaveAndContinue; dlg.Close(); };
+        discardBtn.Click += (_, _) => { result = AnimDirtyDraftAction.DiscardAndContinue; dlg.Close(); };
+        cancelBtn.Click += (_, _) => { result = AnimDirtyDraftAction.Cancel; dlg.Close(); };
+        dlg.Content = new StackPanel
+        {
+            Margin = new Thickness(16), Spacing = 14,
+            Children =
+            {
+                new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8,
+                    Children = { saveBtn, discardBtn, cancelBtn },
+                },
+            },
+        };
+        await dlg.ShowDialog(this);
+        return result;
     }
 
     private static Point ToPoint((float X, float Y) p, double ox, double oy) => new(p.X + ox, p.Y + oy);

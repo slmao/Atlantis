@@ -68,6 +68,10 @@ public sealed class AnimScope
 
     public static AnimScope Unrestricted { get; } = new();
 
+    public bool HasAspectFilter =>
+        ParameterIds is not null || StateIds is not null || TransitionIds is not null ||
+        EventIds is not null || MaskIds is not null || SocketIds is not null;
+
     public bool Allows(string aspect, string objectId, string field)
     {
         if (Fields is not null && !Fields.Contains(field, StringComparer.Ordinal)) return false;
@@ -81,13 +85,10 @@ public sealed class AnimScope
             "socket" => SocketIds,
             _ => null,
         };
-        if (allowedIds is not null && !allowedIds.Contains(objectId, StringComparer.Ordinal)) return false;
+        if (allowedIds is not null) return allowedIds.Contains(objectId, StringComparer.Ordinal);
 
-        // If caller explicitly scoped to transitions only (and not states/events), deny edits to other aspects.
-        bool anyAspectFilter = ParameterIds is not null || StateIds is not null || TransitionIds is not null ||
-            EventIds is not null || MaskIds is not null || SocketIds is not null;
-        if (anyAspectFilter && allowedIds is null && aspect is "parameter" or "state" or "transition" or "event" or "mask" or "socket")
-            return false;
+        // If any aspect filter is active, every unmentioned aspect (including document/layout) is denied.
+        if (HasAspectFilter) return false;
         return true;
     }
 
@@ -95,16 +96,27 @@ public sealed class AnimScope
     {
         if (hostCeiling is null) return requested ?? Unrestricted;
         if (requested is null) return hostCeiling;
+        bool hFilter = hostCeiling.HasAspectFilter;
+        bool rFilter = requested.HasAspectFilter;
         return new AnimScope
         {
-            ParameterIds = IntersectList(hostCeiling.ParameterIds, requested.ParameterIds),
-            StateIds = IntersectList(hostCeiling.StateIds, requested.StateIds),
-            TransitionIds = IntersectList(hostCeiling.TransitionIds, requested.TransitionIds),
-            EventIds = IntersectList(hostCeiling.EventIds, requested.EventIds),
-            MaskIds = IntersectList(hostCeiling.MaskIds, requested.MaskIds),
-            SocketIds = IntersectList(hostCeiling.SocketIds, requested.SocketIds),
+            ParameterIds = IntersectAspect(hostCeiling.ParameterIds, hFilter, requested.ParameterIds, rFilter),
+            StateIds = IntersectAspect(hostCeiling.StateIds, hFilter, requested.StateIds, rFilter),
+            TransitionIds = IntersectAspect(hostCeiling.TransitionIds, hFilter, requested.TransitionIds, rFilter),
+            EventIds = IntersectAspect(hostCeiling.EventIds, hFilter, requested.EventIds, rFilter),
+            MaskIds = IntersectAspect(hostCeiling.MaskIds, hFilter, requested.MaskIds, rFilter),
+            SocketIds = IntersectAspect(hostCeiling.SocketIds, hFilter, requested.SocketIds, rFilter),
             Fields = IntersectList(hostCeiling.Fields, requested.Fields),
         };
+    }
+
+    private static IReadOnlyList<string>? IntersectAspect(
+        IReadOnlyList<string>? hostList, bool hostHasFilter,
+        IReadOnlyList<string>? reqList, bool reqHasFilter)
+    {
+        IReadOnlyList<string>? hEff = hostList ?? (hostHasFilter ? Array.Empty<string>() : null);
+        IReadOnlyList<string>? rEff = reqList ?? (reqHasFilter ? Array.Empty<string>() : null);
+        return IntersectList(hEff, rEff);
     }
 
     private static IReadOnlyList<string>? IntersectList(IReadOnlyList<string>? a, IReadOnlyList<string>? b)
@@ -120,6 +132,7 @@ public sealed class AnimSessionPolicy
     public AnimPolicyMode Mode { get; init; } = AnimPolicyMode.ScopedAutoApply;
     public AnimScope? AllowedScope { get; init; }
     public bool AllowAiDiskSave { get; init; }
+    public bool AllowAiUndoHumanCommits { get; init; }
 }
 
 public enum AnimOperationKind
@@ -169,9 +182,11 @@ public sealed class AnimOperation
     public bool Unlock { get; init; }
     public float LayoutX { get; init; }
     public float LayoutY { get; init; }
+    public int InsertIndex { get; init; } = -1;
+    public string? InsertBeforeId { get; init; }
 
-    public static AnimOperation AddParameter(AnimParameterDoc parameter) =>
-        new() { Kind = AnimOperationKind.AddParameter, TargetId = parameter.Id, Parameter = parameter.Clone() };
+    public static AnimOperation AddParameter(AnimParameterDoc parameter, int insertIndex = -1, string? insertBeforeId = null) =>
+        new() { Kind = AnimOperationKind.AddParameter, TargetId = parameter.Id, Parameter = parameter.Clone(), InsertIndex = insertIndex, InsertBeforeId = insertBeforeId };
 
     public static AnimOperation RemoveParameter(string paramId) =>
         new() { Kind = AnimOperationKind.RemoveParameter, TargetId = paramId };
@@ -179,8 +194,8 @@ public sealed class AnimOperation
     public static AnimOperation SetParameterField(string paramId, string field, string value, string? expectedValue = null) =>
         new() { Kind = AnimOperationKind.SetParameterField, TargetId = paramId, Field = field, Value = value, ExpectedValue = expectedValue };
 
-    public static AnimOperation AddState(AnimStateDoc state) =>
-        new() { Kind = AnimOperationKind.AddState, TargetId = state.Id, State = state.Clone() };
+    public static AnimOperation AddState(AnimStateDoc state, int insertIndex = -1, string? insertBeforeId = null) =>
+        new() { Kind = AnimOperationKind.AddState, TargetId = state.Id, State = state.Clone(), InsertIndex = insertIndex, InsertBeforeId = insertBeforeId };
 
     public static AnimOperation RemoveState(string stateId) =>
         new() { Kind = AnimOperationKind.RemoveState, TargetId = stateId };
@@ -188,8 +203,8 @@ public sealed class AnimOperation
     public static AnimOperation SetStateField(string stateId, string field, string value, string? expectedValue = null) =>
         new() { Kind = AnimOperationKind.SetStateField, TargetId = stateId, Field = field, Value = value, ExpectedValue = expectedValue };
 
-    public static AnimOperation AddTransition(AnimTransitionDoc transition) =>
-        new() { Kind = AnimOperationKind.AddTransition, TargetId = transition.Id, Transition = transition.Clone() };
+    public static AnimOperation AddTransition(AnimTransitionDoc transition, int insertIndex = -1, string? insertBeforeId = null) =>
+        new() { Kind = AnimOperationKind.AddTransition, TargetId = transition.Id, Transition = transition.Clone(), InsertIndex = insertIndex, InsertBeforeId = insertBeforeId };
 
     public static AnimOperation RemoveTransition(string transitionId) =>
         new() { Kind = AnimOperationKind.RemoveTransition, TargetId = transitionId };
@@ -197,8 +212,8 @@ public sealed class AnimOperation
     public static AnimOperation SetTransitionField(string transitionId, string field, string value, string? expectedValue = null) =>
         new() { Kind = AnimOperationKind.SetTransitionField, TargetId = transitionId, Field = field, Value = value, ExpectedValue = expectedValue };
 
-    public static AnimOperation AddStateEvent(string stateId, AnimStateEventDoc ev) =>
-        new() { Kind = AnimOperationKind.AddStateEvent, ParentId = stateId, TargetId = ev.Id, StateEvent = ev.Clone() };
+    public static AnimOperation AddStateEvent(string stateId, AnimStateEventDoc ev, int insertIndex = -1, string? insertBeforeId = null) =>
+        new() { Kind = AnimOperationKind.AddStateEvent, ParentId = stateId, TargetId = ev.Id, StateEvent = ev.Clone(), InsertIndex = insertIndex, InsertBeforeId = insertBeforeId };
 
     public static AnimOperation RemoveStateEvent(string stateId, string eventId) =>
         new() { Kind = AnimOperationKind.RemoveStateEvent, ParentId = stateId, TargetId = eventId };
@@ -215,8 +230,8 @@ public sealed class AnimOperation
     public static AnimOperation SetNodeLayout(string stateId, float x, float y) =>
         new() { Kind = AnimOperationKind.SetNodeLayout, TargetId = stateId, Field = "layout", LayoutX = x, LayoutY = y };
 
-    public static AnimOperation AddBlendChild(string stateId, AnimBlend1DChildDoc child) =>
-        new() { Kind = AnimOperationKind.AddBlendChild, ParentId = stateId, TargetId = child.Id, BlendChild = child.Clone() };
+    public static AnimOperation AddBlendChild(string stateId, AnimBlend1DChildDoc child, int insertIndex = -1, string? insertBeforeId = null) =>
+        new() { Kind = AnimOperationKind.AddBlendChild, ParentId = stateId, TargetId = child.Id, BlendChild = child.Clone(), InsertIndex = insertIndex, InsertBeforeId = insertBeforeId };
 
     public static AnimOperation RemoveBlendChild(string stateId, string childId) =>
         new() { Kind = AnimOperationKind.RemoveBlendChild, ParentId = stateId, TargetId = childId };
@@ -224,14 +239,14 @@ public sealed class AnimOperation
     public static AnimOperation SetBlendChildField(string stateId, string childId, string field, string value, string? expectedValue = null) =>
         new() { Kind = AnimOperationKind.SetBlendChildField, ParentId = stateId, TargetId = childId, Field = field, Value = value, ExpectedValue = expectedValue };
 
-    public static AnimOperation SetBoneMask(AnimBoneMaskDoc mask) =>
-        new() { Kind = AnimOperationKind.SetBoneMask, TargetId = mask.Id, BoneMask = mask.Clone() };
+    public static AnimOperation SetBoneMask(AnimBoneMaskDoc mask, int insertIndex = -1, string? insertBeforeId = null) =>
+        new() { Kind = AnimOperationKind.SetBoneMask, TargetId = mask.Id, BoneMask = mask.Clone(), InsertIndex = insertIndex, InsertBeforeId = insertBeforeId };
 
     public static AnimOperation RemoveBoneMask(string maskId) =>
         new() { Kind = AnimOperationKind.RemoveBoneMask, TargetId = maskId };
 
-    public static AnimOperation SetSocket(AnimBoneSocketDoc socket) =>
-        new() { Kind = AnimOperationKind.SetSocket, TargetId = socket.Id, Socket = socket.Clone() };
+    public static AnimOperation SetSocket(AnimBoneSocketDoc socket, int insertIndex = -1, string? insertBeforeId = null) =>
+        new() { Kind = AnimOperationKind.SetSocket, TargetId = socket.Id, Socket = socket.Clone(), InsertIndex = insertIndex, InsertBeforeId = insertBeforeId };
 
     public static AnimOperation RemoveSocket(string socketId) =>
         new() { Kind = AnimOperationKind.RemoveSocket, TargetId = socketId };

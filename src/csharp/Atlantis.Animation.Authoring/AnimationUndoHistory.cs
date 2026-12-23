@@ -3,7 +3,13 @@ using System.Collections.Generic;
 
 namespace Atlantis.Animation.Authoring;
 
-public readonly record struct AnimTargetPath(string ObjectId, string Aspect, string Field);
+public readonly record struct AnimTargetPath(string ObjectId, string Aspect, string Field, string? ParentId = null)
+{
+    public string ScopedKey => string.IsNullOrEmpty(ParentId) ? ObjectId : BuildChildKey(Aspect, ParentId, ObjectId);
+
+    public static string BuildChildKey(string aspect, string parentId, string childId) =>
+        $"state/{parentId}/{aspect}/{childId}";
+}
 
 public sealed class AnimTransactionRecord
 {
@@ -18,10 +24,15 @@ public sealed class AnimTransactionRecord
     public IReadOnlySet<string> DeletedIds { get; init; } = new HashSet<string>(StringComparer.Ordinal);
     public IReadOnlySet<string> ReferencedIds { get; init; } = new HashSet<string>(StringComparer.Ordinal);
     public bool IsUndone { get; set; }
+    public ulong? UndoneAtRevision { get; set; }
+    public ulong LastAppliedRevision { get; set; }
     public ulong? UndoOfRevision { get; init; }
+    public ulong? RedoOfRevision { get; init; }
+
+    public bool IsLogicalTransaction => !UndoOfRevision.HasValue && !RedoOfRevision.HasValue;
 }
 
-// Forward-revision transaction history with selective undo/redo conflict detection (Spec 0271 R7).
+// Forward-revision transaction history with LIFO undo/redo and hierarchical subtree conflict detection (Spec 0271 R7 / C02 / C03).
 public sealed class AnimationUndoHistory
 {
     public const int DefaultMaxDepth = 256;
@@ -35,30 +46,42 @@ public sealed class AnimationUndoHistory
 
     public void Append(AnimTransactionRecord record)
     {
+        if (record.LastAppliedRevision == 0UL) record.LastAppliedRevision = record.Revision;
         _records.Add(record);
         while (_records.Count > _maxDepth) _records.RemoveAt(0);
     }
 
     public AnimTransactionRecord? FindLatestUndoable(AnimActorKind? actorFilter = null)
     {
-        for (int i = _records.Count - 1; i >= 0; --i)
+        AnimTransactionRecord? best = null;
+        foreach (AnimTransactionRecord r in _records)
         {
-            AnimTransactionRecord r = _records[i];
-            if (!r.IsUndone && !r.UndoOfRevision.HasValue && (!actorFilter.HasValue || r.Actor == actorFilter.Value))
-                return r;
+            if (!r.IsLogicalTransaction || r.IsUndone) continue;
+            if (actorFilter.HasValue && r.Actor != actorFilter.Value) continue;
+            if (best is null ||
+                r.LastAppliedRevision > best.LastAppliedRevision ||
+                (r.LastAppliedRevision == best.LastAppliedRevision && r.Revision > best.Revision))
+            {
+                best = r;
+            }
         }
-        return null;
+        return best;
     }
 
+    // Strict LIFO redo order: returns the most recently undone transaction matching actorFilter (C03).
     public AnimTransactionRecord? FindLatestRedoable(AnimActorKind? actorFilter = null)
     {
-        for (int i = _records.Count - 1; i >= 0; --i)
+        AnimTransactionRecord? best = null;
+        foreach (AnimTransactionRecord r in _records)
         {
-            AnimTransactionRecord r = _records[i];
-            if (r.IsUndone && !r.UndoOfRevision.HasValue && (!actorFilter.HasValue || r.Actor == actorFilter.Value))
-                return r;
+            if (!r.IsLogicalTransaction || !r.IsUndone) continue;
+            if (actorFilter.HasValue && r.Actor != actorFilter.Value) continue;
+            ulong rOrder = r.UndoneAtRevision ?? r.Revision;
+            ulong bestOrder = best is null ? 0UL : (best.UndoneAtRevision ?? best.Revision);
+            if (best is null || rOrder > bestOrder || (rOrder == bestOrder && r.Revision > best.Revision))
+                best = r;
         }
-        return null;
+        return best;
     }
 
     public AnimTransactionRecord? FindByRevision(ulong revision)
@@ -87,7 +110,21 @@ public sealed class AnimationUndoHistory
     {
         foreach (AnimTransactionRecord later in _records)
         {
-            if (later.Revision <= target.Revision || later.IsUndone || later.UndoOfRevision.HasValue) continue;
+            if (!later.IsLogicalTransaction || later.IsUndone || later.Revision <= target.Revision) continue;
+
+            // Check specific touched paths first (including nested children under a created/deleted parent state, C02).
+            foreach (AnimTargetPath p in later.TouchedPaths)
+            {
+                bool touchesCreated = ContainsPathTarget(target.CreatedIds, p);
+                bool touchesDeleted = ContainsPathTarget(target.DeletedIds, p);
+                if (touchesCreated || touchesDeleted || target.TouchedPaths.Contains(p))
+                {
+                    conflictingTx = later;
+                    conflictingPath = p;
+                    isDependencyConflict = touchesCreated;
+                    return true;
+                }
+            }
 
             foreach (string createdId in target.CreatedIds)
             {
@@ -96,19 +133,6 @@ public sealed class AnimationUndoHistory
                     conflictingTx = later;
                     conflictingPath = new AnimTargetPath(createdId, "dependency", "ref");
                     isDependencyConflict = true;
-                    return true;
-                }
-            }
-
-            foreach (AnimTargetPath p in later.TouchedPaths)
-            {
-                if (target.CreatedIds.Contains(p.ObjectId) ||
-                    target.DeletedIds.Contains(p.ObjectId) ||
-                    target.TouchedPaths.Contains(p))
-                {
-                    conflictingTx = later;
-                    conflictingPath = p;
-                    isDependencyConflict = target.CreatedIds.Contains(p.ObjectId);
                     return true;
                 }
             }
@@ -125,22 +149,27 @@ public sealed class AnimationUndoHistory
         out AnimTransactionRecord? conflictingTx,
         out AnimTargetPath conflictingPath)
     {
-        ulong afterRev = target.Revision;
-        foreach (AnimTransactionRecord rec in _records)
-            if (rec.UndoOfRevision == target.Revision && rec.Revision > afterRev)
-                afterRev = rec.Revision;
-
         foreach (AnimTransactionRecord later in _records)
         {
-            if (later.Revision <= afterRev || later.IsUndone || later.UndoOfRevision.HasValue) continue;
+            if (!later.IsLogicalTransaction || later.IsUndone || later.Revision <= target.Revision) continue;
             foreach (AnimTargetPath p in later.TouchedPaths)
             {
-                if (target.CreatedIds.Contains(p.ObjectId) ||
-                    target.DeletedIds.Contains(p.ObjectId) ||
+                if (ContainsPathTarget(target.CreatedIds, p) ||
+                    ContainsPathTarget(target.DeletedIds, p) ||
                     target.TouchedPaths.Contains(p))
                 {
                     conflictingTx = later;
                     conflictingPath = p;
+                    return true;
+                }
+            }
+
+            foreach (string deletedId in target.DeletedIds)
+            {
+                if (later.ReferencedIds.Contains(deletedId))
+                {
+                    conflictingTx = later;
+                    conflictingPath = new AnimTargetPath(deletedId, "dependency", "ref");
                     return true;
                 }
             }
@@ -149,5 +178,13 @@ public sealed class AnimationUndoHistory
         conflictingTx = null;
         conflictingPath = default;
         return false;
+    }
+
+    private static bool ContainsPathTarget(IReadOnlySet<string> ids, in AnimTargetPath p)
+    {
+        if (ids.Count == 0) return false;
+        if (ids.Contains(p.ScopedKey)) return true;
+        if (!string.IsNullOrEmpty(p.ParentId)) return ids.Contains(p.ParentId);
+        return ids.Contains(p.ObjectId);
     }
 }

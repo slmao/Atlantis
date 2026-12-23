@@ -13,6 +13,13 @@ public enum AnimationEditorMode : byte
     PlaytestObserve = 2,
 }
 
+public enum AnimDirtyDraftAction : byte
+{
+    Cancel = 0,
+    SaveAndContinue = 1,
+    DiscardAndContinue = 2,
+}
+
 public sealed record AnimNodeDragState(
     string StateId,
     float OriginalX,
@@ -69,6 +76,9 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     private string? _selectedPlaytestEntity;
     private string? _savedCameraState;
     private AnimReportJumpTarget? _lastJumpTarget;
+    private AnimationControllerDocument? _observedDocument;
+    private ulong _observedRevision;
+    private string _observedSemanticHash = string.Empty;
 
     public AnimationControllerWorkspaceModel(AnimSessionPolicy? policy = null)
     {
@@ -81,6 +91,7 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     public AnimationAuthoringServer? LoopbackServer => _server;
     public IReadOnlyList<AnimationLibraryDocument> Libraries => _libraries;
     public string? DocumentId => _activeDocId;
+    public string? FilePath => _activeDocId is null ? null : RunSession(s => s.GetFilePath(_activeDocId));
     public AnimationControllerDocument? Document => _cachedDoc;
     public ulong Revision => _cachedDoc?.Revision ?? 0UL;
     public string SemanticHash => _cachedDoc?.ComputeSemanticHash() ?? string.Empty;
@@ -92,6 +103,11 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     public IReadOnlyList<AnimDiagnostic> Errors => _lastCompile.Errors;
     public IReadOnlyList<AnimDiagnostic> Warnings => _lastCompile.Warnings;
     public AnimCommitResult? LastCommitResult { get; private set; }
+    public AnimSaveResult? LastSaveResult { get; private set; }
+    public AnimationControllerDocument? ObservedDocument => _observedDocument;
+    public ulong? ObservedRevision => _mode == AnimationEditorMode.PlaytestObserve ? _observedRevision : null;
+    public string ObservedSemanticHash => _mode == AnimationEditorMode.PlaytestObserve ? _observedSemanticHash : string.Empty;
+    public bool ObservedSnapshotStale => _mode == AnimationEditorMode.PlaytestObserve && _cachedDoc is not null && _cachedDoc.Revision != _observedRevision;
 
     public AnimationControllerSimInstance? SimInstance => _sim;
     public AnimSimTickSnapshot? LastSimSnapshot => _lastSimSnapshot;
@@ -144,25 +160,66 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
         StateChanged?.Invoke();
     }
 
+    public string AllocateUniqueDocumentId(string baseId)
+    {
+        string seed = string.IsNullOrWhiteSpace(baseId) ? "controller" : baseId.Trim();
+        IReadOnlyList<string> existing = RunSession(static s => s.ListDocumentIds());
+        if (!existing.Contains(seed, StringComparer.Ordinal)) return seed;
+        int n = 2;
+        while (existing.Contains($"{seed}_{n}", StringComparer.Ordinal)) n++;
+        return $"{seed}_{n}";
+    }
+
+    public bool SwitchToDocument(string documentId)
+    {
+        if (_mode == AnimationEditorMode.PlaytestObserve)
+        {
+            FailPlaytestReadOnly();
+            return false;
+        }
+        AnimationControllerDocument? doc = RunSession(s => s.Read(documentId));
+        if (doc is null) return false;
+        _activeDocId = doc.DocumentId;
+        _lastSavedRevision = RunSession(s => s.GetFilePath(doc.DocumentId)) is not null ? doc.Revision : 0UL;
+        SelectedStateId = doc.DefaultStateId;
+        SelectedTransitionId = null;
+        _activeDrag = null;
+        LastSaveResult = null;
+        RefreshFromSession(resetSim: true);
+        return true;
+    }
+
     public void OpenController(AnimationControllerDocument document, string? filePath = null)
     {
+        if (_mode == AnimationEditorMode.PlaytestObserve)
+        {
+            FailPlaytestReadOnly();
+            return;
+        }
         RunSession(s => { s.Open(document, filePath); return true; });
         _activeDocId = document.DocumentId;
         _lastSavedRevision = filePath is not null ? document.Revision : 0UL;
         SelectedStateId = document.DefaultStateId;
         SelectedTransitionId = null;
         _activeDrag = null;
+        LastSaveResult = null;
         RefreshFromSession(resetSim: true);
     }
 
     public AnimationControllerDocument OpenControllerFile(string filePath)
     {
+        if (_mode == AnimationEditorMode.PlaytestObserve)
+        {
+            FailPlaytestReadOnly();
+            return _cachedDoc!;
+        }
         AnimationControllerDocument doc = RunSession(s => s.OpenFile(filePath));
         _activeDocId = doc.DocumentId;
         _lastSavedRevision = doc.Revision;
         SelectedStateId = doc.DefaultStateId;
         SelectedTransitionId = null;
         _activeDrag = null;
+        LastSaveResult = null;
         RefreshFromSession(resetSim: true);
         return doc;
     }
@@ -174,8 +231,14 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
         AnimationLibraryClipDoc walkClip,
         AnimationLibraryClipDoc runClip)
     {
+        if (_mode == AnimationEditorMode.PlaytestObserve)
+        {
+            FailPlaytestReadOnly();
+            return _cachedDoc!;
+        }
+        string uniqueId = AllocateUniqueDocumentId(documentId);
         AnimationControllerDocument doc = AnimationControllerCompiler.CreateLocomotionTemplate(
-            documentId, skeletonSignature, idleClip, walkClip, runClip);
+            uniqueId, skeletonSignature, idleClip, walkClip, runClip);
         OpenController(doc);
         return doc;
     }
@@ -187,8 +250,14 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
         AnimationLibraryClipDoc walkClip,
         AnimationLibraryClipDoc runClip)
     {
+        if (_mode == AnimationEditorMode.PlaytestObserve)
+        {
+            FailPlaytestReadOnly();
+            return _cachedDoc!;
+        }
+        string uniqueId = AllocateUniqueDocumentId(documentId);
         AnimationControllerDocument doc = AnimationControllerCompiler.CreateContinuousLocomotionTemplate(
-            documentId, skeletonSignature, idleClip, walkClip, runClip);
+            uniqueId, skeletonSignature, idleClip, walkClip, runClip);
         OpenController(doc);
         return doc;
     }
@@ -259,8 +328,14 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
         string upperBodyRootBone = "Spine",
         string handBone = "RightHand")
     {
+        if (_mode == AnimationEditorMode.PlaytestObserve)
+        {
+            FailPlaytestReadOnly();
+            return _cachedDoc!;
+        }
+        string uniqueId = AllocateUniqueDocumentId(documentId);
         AnimationControllerDocument doc = AnimationControllerCompiler.CreateFullV1LocomotionTemplate(
-            documentId, skeletonSignature, idleClip, walkClip, runClip, hitClip, upperBodyRootBone, handBone);
+            uniqueId, skeletonSignature, idleClip, walkClip, runClip, hitClip, upperBodyRootBone, handBone);
         OpenController(doc);
         return doc;
     }
@@ -443,18 +518,22 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     {
         if (_activeDrag is not null && string.Equals(_activeDrag.StateId, stateId, StringComparison.Ordinal))
             return (_activeDrag.PreviewX, _activeDrag.PreviewY);
-        if (_cachedDoc is null) return (120f, 120f);
-        AnimNodeLayout? layout = _cachedDoc.Layout.Find(l => string.Equals(l.StateId, stateId, StringComparison.Ordinal));
+        AnimationControllerDocument? viewDoc = ActiveViewDocument;
+        if (viewDoc is null) return (120f, 120f);
+        AnimNodeLayout? layout = viewDoc.Layout.Find(l => string.Equals(l.StateId, stateId, StringComparison.Ordinal));
         if (layout is not null) return (layout.X, layout.Y);
-        int idx = _cachedDoc.States.FindIndex(s => string.Equals(s.Id, stateId, StringComparison.Ordinal));
+        int idx = viewDoc.States.FindIndex(s => string.Equals(s.Id, stateId, StringComparison.Ordinal));
         if (idx < 0) idx = 0;
         return (100f + (idx % 4) * 220f, 100f + (idx / 4) * 140f);
     }
 
     public IReadOnlyList<(AnimTransitionDoc Transition, int DefinitionIndex, bool IsAnyState)> GetOrderedTransitions(string stateId) =>
-        _cachedDoc is null
+        ActiveViewDocument is not { } viewDoc
             ? Array.Empty<(AnimTransitionDoc, int, bool)>()
-            : AnimationControllerCompiler.GetOrderedTransitionsForState(_cachedDoc, stateId);
+            : AnimationControllerCompiler.GetOrderedTransitionsForState(viewDoc, stateId);
+
+    private AnimationControllerDocument? ActiveViewDocument =>
+        _mode == AnimationEditorMode.PlaytestObserve && _observedDocument is not null ? _observedDocument : _cachedDoc;
 
     // Creates a new state from a library clip and auto-places ONLY the new node, preserving all existing positions.
     public AnimCommitResult AddStateFromClip(AnimationLibraryClipDoc clip, string? stateName = null, bool loop = true, float speed = 1.0f)
@@ -538,6 +617,7 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     // 1-drag = 1-undo layout transaction; semantic hash stays strictly invariant.
     public bool BeginNodeDrag(string stateId)
     {
+        if (_mode == AnimationEditorMode.PlaytestObserve) return false;
         if (_cachedDoc is null || !_cachedDoc.States.Any(s => string.Equals(s.Id, stateId, StringComparison.Ordinal)))
             return false;
         var (x, y) = GetNodePosition(stateId);
@@ -549,6 +629,7 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
 
     public void UpdateNodeDrag(float x, float y)
     {
+        if (_mode == AnimationEditorMode.PlaytestObserve) return;
         if (_activeDrag is null || !float.IsFinite(x) || !float.IsFinite(y)) return;
         _activeDrag = _activeDrag with { PreviewX = x, PreviewY = y };
         StateChanged?.Invoke();
@@ -556,6 +637,11 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
 
     public AnimCommitResult? CommitNodeDrag()
     {
+        if (_mode == AnimationEditorMode.PlaytestObserve)
+        {
+            _activeDrag = null;
+            return FailPlaytestReadOnly();
+        }
         if (_activeDrag is null) return null;
         AnimNodeDragState drag = _activeDrag;
         _activeDrag = null;
@@ -576,6 +662,7 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
 
     public AnimCommitResult Undo(ulong? targetRevision = null, AnimActorKind? actorFilter = null)
     {
+        if (_mode == AnimationEditorMode.PlaytestObserve) return FailPlaytestReadOnly();
         if (_activeDocId is null || _cachedDoc is null) return FailNoDoc();
         AnimCommitResult res = RunSession(s => s.Undo(new AnimUndoRequest
         {
@@ -593,6 +680,7 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
 
     public AnimCommitResult Redo(ulong? targetRevision = null, AnimActorKind? actorFilter = null)
     {
+        if (_mode == AnimationEditorMode.PlaytestObserve) return FailPlaytestReadOnly();
         if (_activeDocId is null || _cachedDoc is null) return FailNoDoc();
         AnimCommitResult res = RunSession(s => s.Redo(new AnimUndoRequest
         {
@@ -611,11 +699,69 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     public AnimSaveResult Save(string? path = null, bool forceOverwrite = false)
     {
         if (_activeDocId is null)
-            return new AnimSaveResult { Ok = false, Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.DocumentNotFound, Message: "No controller document open.") } };
+        {
+            var noDoc = new AnimSaveResult { Ok = false, Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.DocumentNotFound, Message: "No controller document open.") } };
+            LastSaveResult = noDoc;
+            StateChanged?.Invoke();
+            return noDoc;
+        }
         AnimSaveResult res = RunSession(s => s.Save(_activeDocId, path, forceOverwrite));
+        LastSaveResult = res;
         if (res.Ok) _lastSavedRevision = res.SavedRevision;
         StateChanged?.Invoke();
         return res;
+    }
+
+    // Prompts Save-As when the active draft has no backing FilePath yet, surfacing diagnostics on failure (E01).
+    public AnimSaveResult SaveOrSaveAs(Func<string?>? resolveSaveAsPath = null, bool forceOverwrite = false)
+    {
+        if (_activeDocId is null) return Save(null, forceOverwrite);
+        string? existingPath = FilePath;
+        if (!string.IsNullOrWhiteSpace(existingPath)) return Save(null, forceOverwrite);
+        string? chosen = resolveSaveAsPath?.Invoke();
+        if (string.IsNullOrWhiteSpace(chosen))
+        {
+            var err = new AnimSaveResult
+            {
+                Ok = false,
+                Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.IoError, _activeDocId, "path", Message: "Save path is required.") },
+            };
+            LastSaveResult = err;
+            StateChanged?.Invoke();
+            return err;
+        }
+        return Save(chosen, forceOverwrite);
+    }
+
+    // Protects unsaved drafts before template rebuild, switch, or close with Save / Discard / Cancel semantics (E01 / E02).
+    public bool TryExecuteWithDirtyGuard(
+        Func<AnimDirtyDraftAction> resolveDirtyDraft,
+        Func<string?>? resolveSaveAsPath,
+        Action applyReplacement,
+        out AnimSaveResult? saveFailure)
+    {
+        saveFailure = null;
+        if (_mode == AnimationEditorMode.PlaytestObserve)
+        {
+            FailPlaytestReadOnly();
+            return false;
+        }
+        if (HasUnsavedChanges)
+        {
+            AnimDirtyDraftAction choice = resolveDirtyDraft();
+            if (choice == AnimDirtyDraftAction.Cancel) return false;
+            if (choice == AnimDirtyDraftAction.SaveAndContinue)
+            {
+                AnimSaveResult sr = SaveOrSaveAs(resolveSaveAsPath);
+                if (!sr.Ok)
+                {
+                    saveFailure = sr;
+                    return false;
+                }
+            }
+        }
+        applyReplacement();
+        return true;
     }
 
     public AnimationCompileResult Compile(AnimatorOverrideMapDocument? overrideMap = null)
@@ -696,6 +842,9 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
         }
         if (cameraState is not null) _savedCameraState = cameraState;
         _activeDrag = null;
+        _observedDocument = _cachedDoc?.Clone();
+        _observedRevision = _cachedDoc?.Revision ?? 0UL;
+        _observedSemanticHash = _cachedDoc?.ComputeSemanticHash() ?? string.Empty;
         _mode = AnimationEditorMode.PlaytestObserve;
         _allPlaytestTicks = report.RecordedTicks;
         _selectedPlaytestEntity = _allPlaytestTicks.FirstOrDefault()?.EntityGuid;
@@ -712,6 +861,9 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     {
         if (_mode != AnimationEditorMode.PlaytestObserve) return;
         _mode = AnimationEditorMode.Edit;
+        _observedDocument = null;
+        _observedRevision = 0UL;
+        _observedSemanticHash = string.Empty;
         SelectedStateId = _prePlaytestSelectedStateId;
         SelectedTransitionId = _prePlaytestSelectedTransitionId;
         _savedCameraState = _prePlaytestCameraState;
@@ -756,30 +908,31 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
 
     public bool JumpToReportTarget(AnimReportJumpTarget target)
     {
-        if (target is null || _cachedDoc is null) return false;
+        AnimationControllerDocument? viewDoc = ActiveViewDocument;
+        if (target is null || viewDoc is null) return false;
         _lastJumpTarget = target;
         bool matched = false;
         if (!string.IsNullOrWhiteSpace(target.TransitionId) &&
-            _cachedDoc.Transitions.Any(t => string.Equals(t.Id, target.TransitionId, StringComparison.Ordinal)))
+            viewDoc.Transitions.Any(t => string.Equals(t.Id, target.TransitionId, StringComparison.Ordinal)))
         {
             SelectedTransitionId = target.TransitionId;
             matched = true;
         }
         else if (!string.IsNullOrWhiteSpace(target.ObjectId))
         {
-            if (_cachedDoc.Transitions.Any(t => string.Equals(t.Id, target.ObjectId, StringComparison.Ordinal)))
+            if (viewDoc.Transitions.Any(t => string.Equals(t.Id, target.ObjectId, StringComparison.Ordinal)))
             {
                 SelectedTransitionId = target.ObjectId;
                 matched = true;
             }
-            else if (_cachedDoc.States.Any(s => string.Equals(s.Id, target.ObjectId, StringComparison.Ordinal)))
+            else if (viewDoc.States.Any(s => string.Equals(s.Id, target.ObjectId, StringComparison.Ordinal)))
             {
                 SelectedStateId = target.ObjectId;
                 SelectedTransitionId = null;
                 matched = true;
             }
-            else if (_cachedDoc.BoneMasks.Any(m => string.Equals(m.Id, target.ObjectId, StringComparison.Ordinal)) ||
-                     _cachedDoc.Sockets.Any(sk => string.Equals(sk.Id, target.ObjectId, StringComparison.Ordinal)))
+            else if (viewDoc.BoneMasks.Any(m => string.Equals(m.Id, target.ObjectId, StringComparison.Ordinal)) ||
+                     viewDoc.Sockets.Any(sk => string.Equals(sk.Id, target.ObjectId, StringComparison.Ordinal)))
             {
                 matched = true;
             }
@@ -852,23 +1005,26 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
         }
     }
 
+    private AnimCommitResult FailPlaytestReadOnly()
+    {
+        var ro = new AnimCommitResult
+        {
+            Ok = false,
+            Revision = Revision,
+            Diagnostics = new[]
+            {
+                new AnimDiagnostic(AnimErrorCode.ScopeDenied, _activeDocId ?? string.Empty, "mode",
+                    Message: "Playtest observation mode is read-only; exit Playtest before modifying or replacing controller assets."),
+            },
+        };
+        LastCommitResult = ro;
+        StateChanged?.Invoke();
+        return ro;
+    }
+
     private AnimCommitResult CommitHuman(string summary, params AnimOperation[] ops)
     {
-        if (_mode == AnimationEditorMode.PlaytestObserve)
-        {
-            var ro = new AnimCommitResult
-            {
-                Ok = false,
-                Revision = Revision,
-                Diagnostics = new[]
-                {
-                    new AnimDiagnostic(AnimErrorCode.ScopeDenied, _activeDocId ?? string.Empty, "mode",
-                        Message: "Playtest observation mode is read-only; exit Playtest before editing controller assets."),
-                },
-            };
-            LastCommitResult = ro;
-            return ro;
-        }
+        if (_mode == AnimationEditorMode.PlaytestObserve) return FailPlaytestReadOnly();
         if (_activeDocId is null || _cachedDoc is null) return FailNoDoc();
         AnimCommitResult res = RunSession(s => s.Commit(new AnimCommitRequest
         {

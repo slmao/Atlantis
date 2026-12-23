@@ -747,6 +747,7 @@ public sealed class AnimationAuthoringServer : IDisposable
             Actor = ParseActor(p),
             TargetRevision = targetRev,
             ActorFilter = filter,
+            Scope = ParseScope(p),
         });
         changed = res.Ok && !res.Replayed ? (docId, res.Revision) : null;
         return WriteCommitResult(docId, res);
@@ -767,6 +768,7 @@ public sealed class AnimationAuthoringServer : IDisposable
             Actor = ParseActor(p),
             TargetRevision = targetRev,
             ActorFilter = filter,
+            Scope = ParseScope(p),
         });
         changed = res.Ok && !res.Replayed ? (docId, res.Revision) : null;
         return WriteCommitResult(docId, res);

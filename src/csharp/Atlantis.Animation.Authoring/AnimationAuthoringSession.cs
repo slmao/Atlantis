@@ -38,6 +38,7 @@ public sealed class AnimUndoRequest
     public AnimActorKind Actor { get; init; } = AnimActorKind.Human;
     public ulong? TargetRevision { get; init; }
     public AnimActorKind? ActorFilter { get; init; }
+    public AnimScope? Scope { get; init; }
 }
 
 public sealed class AnimPreviewResult
@@ -239,20 +240,8 @@ public sealed class AnimationAuthoringSession
             };
         }
 
-        if (request.Actor == AnimActorKind.Ai && Policy.Mode != AnimPolicyMode.ScopedAutoApply)
-        {
-            return new AnimCommitResult
-            {
-                Ok = false, Revision = entry.Document.Revision, RequestId = request.RequestId, Actor = request.Actor,
-                Diagnostics = new[]
-                {
-                    new AnimDiagnostic(AnimErrorCode.ScopeDenied, request.DocumentId, "policy",
-                        Expected: nameof(AnimPolicyMode.ScopedAutoApply), Actual: Policy.Mode.ToString(),
-                        Suggestion: "Use preview_diff in ReadOnly/ProposeOnly mode or grant ScopedAutoApply.",
-                        Message: $"AI commit denied under policy mode {Policy.Mode}."),
-                },
-            };
-        }
+        if (AuthorizeWrite(entry, request.Actor, request.RequestId, undoOrRedoTarget: null, writeKind: "commit") is { } authFail)
+            return authFail;
 
         if (request.ExpectedRevision != entry.Document.Revision)
         {
@@ -272,9 +261,7 @@ public sealed class AnimationAuthoringSession
             };
         }
 
-        AnimScope effectiveScope = request.Actor == AnimActorKind.Ai
-            ? AnimScope.Intersect(Policy.AllowedScope, request.Scope)
-            : (request.Scope ?? AnimScope.Unrestricted);
+        AnimScope effectiveScope = ResolveEffectiveScope(request.Actor, request.Scope);
 
         ApplyOutcome outcome = ApplyOperationsToClone(entry.Document, request.Operations, request.Actor, effectiveScope);
         if (outcome.Diagnostics.Count > 0 || outcome.Candidate is null)
@@ -330,7 +317,7 @@ public sealed class AnimationAuthoringSession
             };
         }
 
-        string payloadHash = ComputeStringDigest($"undo:{request.DocumentId}:{request.ExpectedRevision}:{request.TargetRevision}:{request.ActorFilter}");
+        string payloadHash = ComputeStringDigest($"undo:{request.DocumentId}:{request.Actor}:{request.ExpectedRevision}:{request.TargetRevision}:{request.ActorFilter}");
         if (!string.IsNullOrWhiteSpace(request.RequestId) && entry.Receipts.TryGetValue(request.RequestId, out var existing))
         {
             if (string.Equals(existing.PayloadHash, payloadHash, StringComparison.Ordinal))
@@ -348,6 +335,9 @@ public sealed class AnimationAuthoringSession
                 Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.RequestIdConflict, request.DocumentId, "requestId", Message: $"requestId '{request.RequestId}' conflicts with prior request.") },
             };
         }
+
+        if (AuthorizeWrite(entry, request.Actor, request.RequestId, undoOrRedoTarget: null, writeKind: "undo") is { } policyFail)
+            return policyFail;
 
         if (request.ExpectedRevision != entry.Document.Revision)
         {
@@ -368,7 +358,7 @@ public sealed class AnimationAuthoringSession
         AnimTransactionRecord? target = request.TargetRevision.HasValue
             ? entry.History.FindByRevision(request.TargetRevision.Value)
             : entry.History.FindLatestUndoable(request.ActorFilter);
-        if (target is null || target.IsUndone || target.UndoOfRevision.HasValue)
+        if (target is null || target.IsUndone || !target.IsLogicalTransaction)
         {
             return new AnimCommitResult
             {
@@ -376,6 +366,9 @@ public sealed class AnimationAuthoringSession
                 Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.NothingToUndo, request.DocumentId, Message: "No undoable transaction matches request.") },
             };
         }
+
+        if (AuthorizeWrite(entry, request.Actor, request.RequestId, target, writeKind: "undo") is { } targetAuthFail)
+            return targetAuthFail;
 
         if (entry.History.TryFindUndoConflict(target, out AnimTransactionRecord? conflictTx, out AnimTargetPath conflictPath, out bool isDep))
         {
@@ -412,7 +405,8 @@ public sealed class AnimationAuthoringSession
             };
         }
 
-        ApplyOutcome outcome = ApplyOperationsToClone(entry.Document, target.InverseOps, AnimActorKind.Human, AnimScope.Unrestricted);
+        AnimScope effectiveScope = ResolveEffectiveScope(request.Actor, request.Scope);
+        ApplyOutcome outcome = ApplyOperationsToClone(entry.Document, target.InverseOps, request.Actor, effectiveScope);
         if (outcome.Diagnostics.Count > 0 || outcome.Candidate is null)
         {
             return new AnimCommitResult
@@ -422,12 +416,15 @@ public sealed class AnimationAuthoringSession
             };
         }
 
+        ulong newRev = entry.Document.Revision + 1UL;
         target.IsUndone = true;
-        outcome.Candidate.Revision = entry.Document.Revision + 1UL;
+        target.UndoneAtRevision = newRev;
+        outcome.Candidate.Revision = newRev;
         entry.Document = outcome.Candidate;
         entry.History.Append(new AnimTransactionRecord
         {
-            Revision = entry.Document.Revision,
+            Revision = newRev,
+            LastAppliedRevision = newRev,
             RequestId = request.RequestId,
             Actor = request.Actor,
             Summary = $"Undo rev {target.Revision}",
@@ -457,6 +454,28 @@ public sealed class AnimationAuthoringSession
             };
         }
 
+        string payloadHash = ComputeStringDigest($"redo:{request.DocumentId}:{request.Actor}:{request.ExpectedRevision}:{request.TargetRevision}:{request.ActorFilter}");
+        if (!string.IsNullOrWhiteSpace(request.RequestId) && entry.Receipts.TryGetValue(request.RequestId, out var existing))
+        {
+            if (string.Equals(existing.PayloadHash, payloadHash, StringComparison.Ordinal))
+            {
+                return new AnimCommitResult
+                {
+                    Ok = existing.Receipt.Ok, Replayed = true, Revision = existing.Receipt.Revision,
+                    RequestId = existing.Receipt.RequestId, Actor = existing.Receipt.Actor,
+                    SemanticHash = existing.Receipt.SemanticHash, Diffs = existing.Receipt.Diffs,
+                };
+            }
+            return new AnimCommitResult
+            {
+                Ok = false, Revision = entry.Document.Revision, RequestId = request.RequestId, Actor = request.Actor,
+                Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.RequestIdConflict, request.DocumentId, "requestId", Message: $"requestId '{request.RequestId}' conflicts with prior request.") },
+            };
+        }
+
+        if (AuthorizeWrite(entry, request.Actor, request.RequestId, undoOrRedoTarget: null, writeKind: "redo") is { } policyFail)
+            return policyFail;
+
         if (request.ExpectedRevision != entry.Document.Revision)
         {
             return new AnimCommitResult
@@ -470,7 +489,7 @@ public sealed class AnimationAuthoringSession
         AnimTransactionRecord? target = request.TargetRevision.HasValue
             ? entry.History.FindByRevision(request.TargetRevision.Value)
             : entry.History.FindLatestRedoable(request.ActorFilter);
-        if (target is null || !target.IsUndone || target.UndoOfRevision.HasValue)
+        if (target is null || !target.IsUndone || !target.IsLogicalTransaction)
         {
             return new AnimCommitResult
             {
@@ -478,6 +497,9 @@ public sealed class AnimationAuthoringSession
                 Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.NothingToRedo, request.DocumentId, Message: "No redoable transaction matches request.") },
             };
         }
+
+        if (AuthorizeWrite(entry, request.Actor, request.RequestId, target, writeKind: "redo") is { } targetAuthFail)
+            return targetAuthFail;
 
         if (entry.History.TryFindRedoConflict(target, out AnimTransactionRecord? conflictTx, out AnimTargetPath conflictPath))
         {
@@ -493,7 +515,8 @@ public sealed class AnimationAuthoringSession
             };
         }
 
-        ApplyOutcome outcome = ApplyOperationsToClone(entry.Document, target.ForwardOps, AnimActorKind.Human, AnimScope.Unrestricted);
+        AnimScope effectiveScope = ResolveEffectiveScope(request.Actor, request.Scope);
+        ApplyOutcome outcome = ApplyOperationsToClone(entry.Document, target.ForwardOps, request.Actor, effectiveScope);
         if (outcome.Diagnostics.Count > 0 || outcome.Candidate is null)
         {
             return new AnimCommitResult
@@ -503,26 +526,79 @@ public sealed class AnimationAuthoringSession
             };
         }
 
+        ulong newRev = entry.Document.Revision + 1UL;
         target.IsUndone = false;
-        outcome.Candidate.Revision = entry.Document.Revision + 1UL;
+        target.UndoneAtRevision = null;
+        target.LastAppliedRevision = newRev;
+        outcome.Candidate.Revision = newRev;
         entry.Document = outcome.Candidate;
         entry.History.Append(new AnimTransactionRecord
         {
-            Revision = entry.Document.Revision,
+            Revision = newRev,
+            LastAppliedRevision = newRev,
             RequestId = request.RequestId,
             Actor = request.Actor,
             Summary = $"Redo rev {target.Revision}",
             ForwardOps = target.ForwardOps,
             InverseOps = target.InverseOps,
             TouchedPaths = outcome.TouchedPaths,
+            RedoOfRevision = target.Revision,
         });
 
-        return new AnimCommitResult
+        var receipt = new AnimCommitResult
         {
             Ok = true, Revision = entry.Document.Revision, RequestId = request.RequestId,
             Actor = request.Actor, SemanticHash = entry.Document.ComputeSemanticHash(), Diffs = outcome.Diffs,
         };
+        if (!string.IsNullOrWhiteSpace(request.RequestId)) entry.Receipts[request.RequestId] = (payloadHash, receipt);
+        return receipt;
     }
+
+    private AnimCommitResult? AuthorizeWrite(
+        DocumentEntry entry,
+        AnimActorKind actor,
+        string requestId,
+        AnimTransactionRecord? undoOrRedoTarget,
+        string writeKind)
+    {
+        if (actor == AnimActorKind.Ai && Policy.Mode != AnimPolicyMode.ScopedAutoApply)
+        {
+            return new AnimCommitResult
+            {
+                Ok = false, Revision = entry.Document.Revision, RequestId = requestId, Actor = actor,
+                Diagnostics = new[]
+                {
+                    new AnimDiagnostic(AnimErrorCode.ScopeDenied, entry.Document.DocumentId, "policy",
+                        Expected: nameof(AnimPolicyMode.ScopedAutoApply), Actual: Policy.Mode.ToString(),
+                        Suggestion: "Use preview_diff in ReadOnly/ProposeOnly mode or grant ScopedAutoApply.",
+                        Message: $"AI {writeKind} denied under policy mode {Policy.Mode}."),
+                },
+            };
+        }
+        if (actor == AnimActorKind.Ai &&
+            undoOrRedoTarget is not null &&
+            undoOrRedoTarget.Actor == AnimActorKind.Human &&
+            !Policy.AllowAiUndoHumanCommits)
+        {
+            return new AnimCommitResult
+            {
+                Ok = false, Revision = entry.Document.Revision, RequestId = requestId, Actor = actor,
+                Diagnostics = new[]
+                {
+                    new AnimDiagnostic(AnimErrorCode.ScopeDenied, entry.Document.DocumentId, "actor",
+                        Expected: nameof(AnimActorKind.Ai), Actual: undoOrRedoTarget.Actor.ToString(),
+                        Suggestion: "Only Human actors can undo/redo Human commits unless AllowAiUndoHumanCommits is granted.",
+                        Message: $"AI {writeKind} cannot modify Human transaction rev {undoOrRedoTarget.Revision}."),
+                },
+            };
+        }
+        return null;
+    }
+
+    private AnimScope ResolveEffectiveScope(AnimActorKind actor, AnimScope? requestedScope) =>
+        actor == AnimActorKind.Ai
+            ? AnimScope.Intersect(Policy.AllowedScope, requestedScope)
+            : (requestedScope ?? AnimScope.Unrestricted);
 
     public AnimSaveResult Save(string documentId, string? path = null, bool forceOverwrite = false)
     {
@@ -622,7 +698,7 @@ public sealed class AnimationAuthoringSession
                 if (!CheckScope(scope, "parameter", op.Parameter.Id, "add", o)) return false;
                 if (doc.Parameters.Any(p => string.Equals(p.Id, op.Parameter.Id, StringComparison.Ordinal)))
                     return Fail(o, AnimErrorCode.DuplicateId, op.Parameter.Id, "id", $"Parameter '{op.Parameter.Id}' already exists.");
-                doc.Parameters.Add(op.Parameter.Clone());
+                InsertPreservingOrder(doc.Parameters, op.Parameter.Clone(), static p => p.Id, op.InsertIndex, op.InsertBeforeId);
                 o.Diffs.Add(new AnimDiffEntry(op.Parameter.Id, "parameter", "add", null, op.Parameter.Name));
                 o.TouchedPaths.Add(new AnimTargetPath(op.Parameter.Id, "parameter", "add"));
                 o.CreatedIds.Add(op.Parameter.Id);
@@ -634,12 +710,13 @@ public sealed class AnimationAuthoringSession
                 if (!CheckScope(scope, "parameter", op.TargetId, "remove", o)) return false;
                 int idx = doc.Parameters.FindIndex(p => string.Equals(p.Id, op.TargetId, StringComparison.Ordinal));
                 if (idx < 0) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, "parameter", $"Parameter '{op.TargetId}' not found.");
+                string? nextId = idx + 1 < doc.Parameters.Count ? doc.Parameters[idx + 1].Id : null;
                 AnimParameterDoc removed = doc.Parameters[idx];
                 doc.Parameters.RemoveAt(idx);
                 o.Diffs.Add(new AnimDiffEntry(removed.Id, "parameter", "remove", removed.Name, null));
                 o.TouchedPaths.Add(new AnimTargetPath(removed.Id, "parameter", "remove"));
                 o.DeletedIds.Add(removed.Id);
-                o.InverseOps.Add(AnimOperation.AddParameter(removed));
+                o.InverseOps.Add(AnimOperation.AddParameter(removed, idx, nextId));
                 return true;
             }
             case AnimOperationKind.SetParameterField:
@@ -656,11 +733,26 @@ public sealed class AnimationAuthoringSession
                 if (!CheckScope(scope, "state", op.State.Id, "add", o)) return false;
                 if (doc.States.Any(s => string.Equals(s.Id, op.State.Id, StringComparison.Ordinal)))
                     return Fail(o, AnimErrorCode.DuplicateId, op.State.Id, "id", $"State '{op.State.Id}' already exists.");
-                doc.States.Add(op.State.Clone());
-                o.Diffs.Add(new AnimDiffEntry(op.State.Id, "state", "add", null, op.State.Name));
-                o.TouchedPaths.Add(new AnimTargetPath(op.State.Id, "state", "add"));
-                o.CreatedIds.Add(op.State.Id);
-                o.InverseOps.Add(AnimOperation.RemoveState(op.State.Id));
+                AnimStateDoc added = op.State.Clone();
+                InsertPreservingOrder(doc.States, added, static s => s.Id, op.InsertIndex, op.InsertBeforeId);
+                o.Diffs.Add(new AnimDiffEntry(added.Id, "state", "add", null, added.Name));
+                o.TouchedPaths.Add(new AnimTargetPath(added.Id, "state", "add"));
+                o.CreatedIds.Add(added.Id);
+                if (!string.IsNullOrEmpty(added.BlendParameterId)) o.ReferencedIds.Add(added.BlendParameterId);
+                // Register nested subtree children (events and blend children) so targeted undo protects later edits (C02).
+                foreach (AnimStateEventDoc ev in added.Events)
+                {
+                    if (string.IsNullOrEmpty(ev.Id)) continue;
+                    o.CreatedIds.Add(AnimTargetPath.BuildChildKey("event", added.Id, ev.Id));
+                    o.TouchedPaths.Add(new AnimTargetPath(ev.Id, "event", "add", added.Id));
+                }
+                foreach (AnimBlend1DChildDoc ch in added.BlendChildren)
+                {
+                    if (string.IsNullOrEmpty(ch.Id)) continue;
+                    o.CreatedIds.Add(AnimTargetPath.BuildChildKey("blendChild", added.Id, ch.Id));
+                    o.TouchedPaths.Add(new AnimTargetPath(ch.Id, "blendChild", "add", added.Id));
+                }
+                o.InverseOps.Add(AnimOperation.RemoveState(added.Id));
                 return true;
             }
             case AnimOperationKind.RemoveState:
@@ -669,12 +761,25 @@ public sealed class AnimationAuthoringSession
                 if (!CheckLock(doc, actor, AnimLockTargetKind.State, op.TargetId, null, o)) return false;
                 int idx = doc.States.FindIndex(s => string.Equals(s.Id, op.TargetId, StringComparison.Ordinal));
                 if (idx < 0) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, "state", $"State '{op.TargetId}' not found.");
+                string? nextId = idx + 1 < doc.States.Count ? doc.States[idx + 1].Id : null;
                 AnimStateDoc removed = doc.States[idx];
                 doc.States.RemoveAt(idx);
                 o.Diffs.Add(new AnimDiffEntry(removed.Id, "state", "remove", removed.Name, null));
                 o.TouchedPaths.Add(new AnimTargetPath(removed.Id, "state", "remove"));
                 o.DeletedIds.Add(removed.Id);
-                o.InverseOps.Add(AnimOperation.AddState(removed));
+                foreach (AnimStateEventDoc ev in removed.Events)
+                {
+                    if (string.IsNullOrEmpty(ev.Id)) continue;
+                    o.DeletedIds.Add(AnimTargetPath.BuildChildKey("event", removed.Id, ev.Id));
+                    o.TouchedPaths.Add(new AnimTargetPath(ev.Id, "event", "remove", removed.Id));
+                }
+                foreach (AnimBlend1DChildDoc ch in removed.BlendChildren)
+                {
+                    if (string.IsNullOrEmpty(ch.Id)) continue;
+                    o.DeletedIds.Add(AnimTargetPath.BuildChildKey("blendChild", removed.Id, ch.Id));
+                    o.TouchedPaths.Add(new AnimTargetPath(ch.Id, "blendChild", "remove", removed.Id));
+                }
+                o.InverseOps.Add(AnimOperation.AddState(removed, idx, nextId));
                 return true;
             }
             case AnimOperationKind.SetStateField:
@@ -692,7 +797,7 @@ public sealed class AnimationAuthoringSession
                 if (!CheckScope(scope, "transition", op.Transition.Id, "add", o)) return false;
                 if (doc.Transitions.Any(t => string.Equals(t.Id, op.Transition.Id, StringComparison.Ordinal)))
                     return Fail(o, AnimErrorCode.DuplicateId, op.Transition.Id, "id", $"Transition '{op.Transition.Id}' already exists.");
-                doc.Transitions.Add(op.Transition.Clone());
+                InsertPreservingOrder(doc.Transitions, op.Transition.Clone(), static t => t.Id, op.InsertIndex, op.InsertBeforeId);
                 if (!op.Transition.IsAnyState) o.ReferencedIds.Add(op.Transition.FromStateId);
                 o.ReferencedIds.Add(op.Transition.ToStateId);
                 foreach (AnimConditionDoc c in op.Transition.Conditions) o.ReferencedIds.Add(c.ParamId);
@@ -708,12 +813,13 @@ public sealed class AnimationAuthoringSession
                 if (!CheckLock(doc, actor, AnimLockTargetKind.Transition, op.TargetId, null, o)) return false;
                 int idx = doc.Transitions.FindIndex(t => string.Equals(t.Id, op.TargetId, StringComparison.Ordinal));
                 if (idx < 0) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, "transition", $"Transition '{op.TargetId}' not found.");
+                string? nextId = idx + 1 < doc.Transitions.Count ? doc.Transitions[idx + 1].Id : null;
                 AnimTransitionDoc removed = doc.Transitions[idx];
                 doc.Transitions.RemoveAt(idx);
                 o.Diffs.Add(new AnimDiffEntry(removed.Id, "transition", "remove", $"{removed.FromStateId}->{removed.ToStateId}", null));
                 o.TouchedPaths.Add(new AnimTargetPath(removed.Id, "transition", "remove"));
                 o.DeletedIds.Add(removed.Id);
-                o.InverseOps.Add(AnimOperation.AddTransition(removed));
+                o.InverseOps.Add(AnimOperation.AddTransition(removed, idx, nextId));
                 return true;
             }
             case AnimOperationKind.SetTransitionField:
@@ -733,11 +839,11 @@ public sealed class AnimationAuthoringSession
                 if (!CheckLock(doc, actor, AnimLockTargetKind.EventTrack, op.ParentId, op.StateEvent.TrackName, o)) return false;
                 AnimStateDoc? s = doc.States.Find(x => string.Equals(x.Id, op.ParentId, StringComparison.Ordinal));
                 if (s is null) return Fail(o, AnimErrorCode.ObjectNotFound, op.ParentId, "state", $"State '{op.ParentId}' not found.");
-                s.Events.Add(op.StateEvent.Clone());
+                InsertPreservingOrder(s.Events, op.StateEvent.Clone(), static e => e.Id, op.InsertIndex, op.InsertBeforeId);
                 o.ReferencedIds.Add(op.ParentId);
                 o.Diffs.Add(new AnimDiffEntry(op.StateEvent.Id, "event", "add", null, FormatFloat(op.StateEvent.NormalizedTime)));
-                o.TouchedPaths.Add(new AnimTargetPath(op.StateEvent.Id, "event", "add"));
-                o.CreatedIds.Add(op.StateEvent.Id);
+                o.TouchedPaths.Add(new AnimTargetPath(op.StateEvent.Id, "event", "add", op.ParentId));
+                o.CreatedIds.Add(AnimTargetPath.BuildChildKey("event", op.ParentId, op.StateEvent.Id));
                 o.InverseOps.Add(AnimOperation.RemoveStateEvent(op.ParentId, op.StateEvent.Id));
                 return true;
             }
@@ -748,14 +854,16 @@ public sealed class AnimationAuthoringSession
                 if (s is null) return Fail(o, AnimErrorCode.ObjectNotFound, op.ParentId, "state", $"State '{op.ParentId}' not found.");
                 int idx = s.Events.FindIndex(e => string.Equals(e.Id, op.TargetId, StringComparison.Ordinal));
                 if (idx < 0) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, "event", $"Event '{op.TargetId}' not found in '{op.ParentId}'.");
+                string? nextId = idx + 1 < s.Events.Count ? s.Events[idx + 1].Id : null;
                 AnimStateEventDoc removed = s.Events[idx];
                 if (!CheckLock(doc, actor, AnimLockTargetKind.State, op.ParentId, null, o)) return false;
                 if (!CheckLock(doc, actor, AnimLockTargetKind.EventTrack, op.ParentId, removed.TrackName, o)) return false;
                 s.Events.RemoveAt(idx);
+                o.ReferencedIds.Add(op.ParentId);
                 o.Diffs.Add(new AnimDiffEntry(removed.Id, "event", "remove", FormatFloat(removed.NormalizedTime), null));
-                o.TouchedPaths.Add(new AnimTargetPath(removed.Id, "event", "remove"));
-                o.DeletedIds.Add(removed.Id);
-                o.InverseOps.Add(AnimOperation.AddStateEvent(op.ParentId, removed));
+                o.TouchedPaths.Add(new AnimTargetPath(removed.Id, "event", "remove", op.ParentId));
+                o.DeletedIds.Add(AnimTargetPath.BuildChildKey("event", op.ParentId, removed.Id));
+                o.InverseOps.Add(AnimOperation.AddStateEvent(op.ParentId, removed, idx, nextId));
                 return true;
             }
             case AnimOperationKind.SetStateEventField:
@@ -767,6 +875,7 @@ public sealed class AnimationAuthoringSession
                 if (ev is null) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, op.Field, $"Event '{op.TargetId}' not found.");
                 if (!CheckLock(doc, actor, AnimLockTargetKind.State, op.ParentId, null, o)) return false;
                 if (!CheckLock(doc, actor, AnimLockTargetKind.EventTrack, op.ParentId, ev.TrackName, o)) return false;
+                o.ReferencedIds.Add(op.ParentId);
                 return SetStateEventFieldCore(op.ParentId, ev, op, o);
             }
             case AnimOperationKind.SetLock:
@@ -814,6 +923,8 @@ public sealed class AnimationAuthoringSession
             }
             case AnimOperationKind.SetNodeLayout:
             {
+                if (!CheckScope(scope, "state", op.TargetId, "layout", o)) return false;
+                if (!CheckLock(doc, actor, AnimLockTargetKind.State, op.TargetId, null, o)) return false;
                 AnimNodeLayout? existing = doc.Layout.Find(l => string.Equals(l.StateId, op.TargetId, StringComparison.Ordinal));
                 float oldX = existing?.X ?? 0.0f;
                 float oldY = existing?.Y ?? 0.0f;
@@ -839,11 +950,11 @@ public sealed class AnimationAuthoringSession
                 if (s is null) return Fail(o, AnimErrorCode.ObjectNotFound, op.ParentId, "state", $"State '{op.ParentId}' not found.");
                 if (s.BlendChildren.Any(c => string.Equals(c.Id, op.BlendChild.Id, StringComparison.Ordinal)))
                     return Fail(o, AnimErrorCode.DuplicateId, op.BlendChild.Id, "id", $"Blend child '{op.BlendChild.Id}' already exists.");
-                s.BlendChildren.Add(op.BlendChild.Clone());
+                InsertPreservingOrder(s.BlendChildren, op.BlendChild.Clone(), static c => c.Id, op.InsertIndex, op.InsertBeforeId);
                 o.ReferencedIds.Add(op.ParentId);
                 o.Diffs.Add(new AnimDiffEntry(op.BlendChild.Id, "blendChild", "add", null, FormatFloat(op.BlendChild.Threshold)));
-                o.TouchedPaths.Add(new AnimTargetPath(op.BlendChild.Id, "blendChild", "add"));
-                o.CreatedIds.Add(op.BlendChild.Id);
+                o.TouchedPaths.Add(new AnimTargetPath(op.BlendChild.Id, "blendChild", "add", op.ParentId));
+                o.CreatedIds.Add(AnimTargetPath.BuildChildKey("blendChild", op.ParentId, op.BlendChild.Id));
                 o.InverseOps.Add(AnimOperation.RemoveBlendChild(op.ParentId, op.BlendChild.Id));
                 return true;
             }
@@ -855,12 +966,14 @@ public sealed class AnimationAuthoringSession
                 if (s is null) return Fail(o, AnimErrorCode.ObjectNotFound, op.ParentId, "state", $"State '{op.ParentId}' not found.");
                 int idx = s.BlendChildren.FindIndex(c => string.Equals(c.Id, op.TargetId, StringComparison.Ordinal));
                 if (idx < 0) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, "blendChild", $"Blend child '{op.TargetId}' not found.");
+                string? nextId = idx + 1 < s.BlendChildren.Count ? s.BlendChildren[idx + 1].Id : null;
                 AnimBlend1DChildDoc removed = s.BlendChildren[idx];
                 s.BlendChildren.RemoveAt(idx);
+                o.ReferencedIds.Add(op.ParentId);
                 o.Diffs.Add(new AnimDiffEntry(removed.Id, "blendChild", "remove", FormatFloat(removed.Threshold), null));
-                o.TouchedPaths.Add(new AnimTargetPath(removed.Id, "blendChild", "remove"));
-                o.DeletedIds.Add(removed.Id);
-                o.InverseOps.Add(AnimOperation.AddBlendChild(op.ParentId, removed));
+                o.TouchedPaths.Add(new AnimTargetPath(removed.Id, "blendChild", "remove", op.ParentId));
+                o.DeletedIds.Add(AnimTargetPath.BuildChildKey("blendChild", op.ParentId, removed.Id));
+                o.InverseOps.Add(AnimOperation.AddBlendChild(op.ParentId, removed, idx, nextId));
                 return true;
             }
             case AnimOperationKind.SetBlendChildField:
@@ -871,6 +984,7 @@ public sealed class AnimationAuthoringSession
                 if (s is null) return Fail(o, AnimErrorCode.ObjectNotFound, op.ParentId, "state", $"State '{op.ParentId}' not found.");
                 AnimBlend1DChildDoc? ch = s.BlendChildren.Find(c => string.Equals(c.Id, op.TargetId, StringComparison.Ordinal));
                 if (ch is null) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, op.Field, $"Blend child '{op.TargetId}' not found.");
+                o.ReferencedIds.Add(op.ParentId);
                 return SetBlendChildFieldCore(op.ParentId, ch, op, o);
             }
             case AnimOperationKind.SetBoneMask:
@@ -889,7 +1003,7 @@ public sealed class AnimationAuthoringSession
                 }
                 else
                 {
-                    doc.BoneMasks.Add(op.BoneMask.Clone());
+                    InsertPreservingOrder(doc.BoneMasks, op.BoneMask.Clone(), static m => m.Id, op.InsertIndex, op.InsertBeforeId);
                     o.CreatedIds.Add(op.BoneMask.Id);
                     o.Diffs.Add(new AnimDiffEntry(op.BoneMask.Id, "mask", "add", null, op.BoneMask.RootBone));
                     o.InverseOps.Add(AnimOperation.RemoveBoneMask(op.BoneMask.Id));
@@ -903,12 +1017,13 @@ public sealed class AnimationAuthoringSession
                 if (!CheckLock(doc, actor, AnimLockTargetKind.BoneMask, op.TargetId, null, o)) return false;
                 int idx = doc.BoneMasks.FindIndex(m => string.Equals(m.Id, op.TargetId, StringComparison.Ordinal));
                 if (idx < 0) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, "mask", $"BoneMask '{op.TargetId}' not found.");
+                string? nextId = idx + 1 < doc.BoneMasks.Count ? doc.BoneMasks[idx + 1].Id : null;
                 AnimBoneMaskDoc removed = doc.BoneMasks[idx];
                 doc.BoneMasks.RemoveAt(idx);
                 o.DeletedIds.Add(removed.Id);
                 o.Diffs.Add(new AnimDiffEntry(removed.Id, "mask", "remove", removed.RootBone, null));
                 o.TouchedPaths.Add(new AnimTargetPath(removed.Id, "mask", "remove"));
-                o.InverseOps.Add(AnimOperation.SetBoneMask(removed));
+                o.InverseOps.Add(AnimOperation.SetBoneMask(removed, idx, nextId));
                 return true;
             }
             case AnimOperationKind.SetSocket:
@@ -927,7 +1042,7 @@ public sealed class AnimationAuthoringSession
                 }
                 else
                 {
-                    doc.Sockets.Add(op.Socket.Clone());
+                    InsertPreservingOrder(doc.Sockets, op.Socket.Clone(), static s => s.Id, op.InsertIndex, op.InsertBeforeId);
                     o.CreatedIds.Add(op.Socket.Id);
                     o.Diffs.Add(new AnimDiffEntry(op.Socket.Id, "socket", "add", null, op.Socket.BoneName));
                     o.InverseOps.Add(AnimOperation.RemoveSocket(op.Socket.Id));
@@ -941,12 +1056,13 @@ public sealed class AnimationAuthoringSession
                 if (!CheckLock(doc, actor, AnimLockTargetKind.Socket, op.TargetId, null, o)) return false;
                 int idx = doc.Sockets.FindIndex(s => string.Equals(s.Id, op.TargetId, StringComparison.Ordinal));
                 if (idx < 0) return Fail(o, AnimErrorCode.ObjectNotFound, op.TargetId, "socket", $"Socket '{op.TargetId}' not found.");
+                string? nextId = idx + 1 < doc.Sockets.Count ? doc.Sockets[idx + 1].Id : null;
                 AnimBoneSocketDoc removed = doc.Sockets[idx];
                 doc.Sockets.RemoveAt(idx);
                 o.DeletedIds.Add(removed.Id);
                 o.Diffs.Add(new AnimDiffEntry(removed.Id, "socket", "remove", removed.BoneName, null));
                 o.TouchedPaths.Add(new AnimTargetPath(removed.Id, "socket", "remove"));
-                o.InverseOps.Add(AnimOperation.SetSocket(removed));
+                o.InverseOps.Add(AnimOperation.SetSocket(removed, idx, nextId));
                 return true;
             }
             case AnimOperationKind.SetOverlaySlot:
@@ -1168,7 +1284,7 @@ public sealed class AnimationAuthoringSession
                 return Fail(o, AnimErrorCode.ValidationFailed, ev.Id, op.Field, $"Unknown event field '{op.Field}'.");
         }
         o.Diffs.Add(new AnimDiffEntry(ev.Id, "event", op.Field, oldVal, newVal));
-        o.TouchedPaths.Add(new AnimTargetPath(ev.Id, "event", op.Field));
+        o.TouchedPaths.Add(new AnimTargetPath(ev.Id, "event", op.Field, stateId));
         o.InverseOps.Add(AnimOperation.SetStateEventField(stateId, ev.Id, op.Field, oldVal));
         return true;
     }
@@ -1214,7 +1330,7 @@ public sealed class AnimationAuthoringSession
                 return Fail(o, AnimErrorCode.ValidationFailed, ch.Id, op.Field, $"Unknown blend child field '{op.Field}'.");
         }
         o.Diffs.Add(new AnimDiffEntry(ch.Id, "blendChild", op.Field, oldVal, newVal));
-        o.TouchedPaths.Add(new AnimTargetPath(ch.Id, "blendChild", op.Field));
+        o.TouchedPaths.Add(new AnimTargetPath(ch.Id, "blendChild", op.Field, stateId));
         o.InverseOps.Add(AnimOperation.SetBlendChildField(stateId, ch.Id, op.Field, oldVal));
         return true;
     }
@@ -1280,11 +1396,39 @@ public sealed class AnimationAuthoringSession
         return false;
     }
 
+    private static void InsertPreservingOrder<T>(
+        List<T> list, T item, Func<T, string> getId, int insertIndex, string? insertBeforeId)
+    {
+        if (!string.IsNullOrEmpty(insertBeforeId))
+        {
+            int anchor = list.FindIndex(x => string.Equals(getId(x), insertBeforeId, StringComparison.Ordinal));
+            if (anchor >= 0)
+            {
+                list.Insert(anchor, item);
+                return;
+            }
+        }
+        if (insertIndex >= 0 && insertIndex <= list.Count)
+        {
+            list.Insert(insertIndex, item);
+            return;
+        }
+        list.Add(item);
+    }
+
     private static List<string> FindLiveDependents(AnimationControllerDocument doc, IReadOnlySet<string> createdIds)
     {
         var deps = new List<string>();
         if (createdIds.Count == 0) return deps;
         if (createdIds.Contains(doc.DefaultStateId)) deps.Add("document.defaultStateId");
+        if (doc.OverlaySlot is { MaskId.Length: > 0 } slot && createdIds.Contains(slot.MaskId))
+            deps.Add("document.overlaySlot");
+        foreach (AnimStateDoc s in doc.States)
+        {
+            if (createdIds.Contains(s.Id)) continue;
+            if (!string.IsNullOrEmpty(s.BlendParameterId) && createdIds.Contains(s.BlendParameterId))
+                deps.Add(s.Id);
+        }
         foreach (AnimTransitionDoc t in doc.Transitions)
         {
             if (createdIds.Contains(t.Id)) continue;
