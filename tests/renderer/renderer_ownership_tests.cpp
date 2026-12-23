@@ -232,6 +232,16 @@ TEST_CASE("Mirroring is limited to masked normal-map materials", "[renderer][own
   REQUIRE(failures.size() == 2);
   (void)make(MaterialAlphaMode::Blend, true);
   REQUIRE(failures.size() == 3);
+
+  // Spec 0288: Mask + MR/AO + mirrorBackfaceNormal is legal under IBL with normal map.
+  FakeSampledTexture arm("arm");
+  Material mappedMirrored(std::make_unique<FakePipeline>(), MaterialPushConstantLayout::PbrDirectLit,
+                          &base, &sampler, {1, 1, 1, 1}, 0, 1, MaterialEnvironmentBinding::Ibl, &normal,
+                          0, 0, {}, 0, 0, 0, {}, MaterialAlphaMode::Mask, 0.5f, nullptr, &arm, &arm, true);
+  CHECK(mappedMirrored.mirrorBackfaceNormal());
+  CHECK(mappedMirrored.metallicRoughnessMap() == &arm);
+  CHECK(mappedMirrored.occlusionMap() == &arm);
+  REQUIRE(failures.size() == 3);
 }
 
 TEST_CASE("Renderer keeps every special member at its trivial default -- copyable and movable, no member state",

@@ -226,6 +226,17 @@ bool isOcclusionSource(CatalogRoot root, std::string_view path, std::string_view
   return isManagedTextureRole(root, path, subKey, "/occlusion.png");
 }
 
+bool isManagedTextureSource(CatalogRoot root, std::string_view path, std::string_view subKey) noexcept {
+  if (root != CatalogRoot::Content) return false;
+  if (subKey.empty()) {
+    constexpr std::string_view prefix = "texture_";
+    const auto slash = path.find('/');
+    return path.starts_with(prefix) && slash != std::string_view::npos && slash > prefix.size() &&
+           slash + 1 < path.size() && ordinaryManagedName(path.substr(prefix.size(), slash - prefix.size()));
+  }
+  return textured_gltf::producerPath(path) && textured_gltf::textureKey(subKey).has_value();
+}
+
 namespace {
 
 namespace fs = std::filesystem;

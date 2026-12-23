@@ -634,3 +634,75 @@ TEST_CASE("mirrored Mask material is explicit across source, artifact, metadata 
     CHECK(rejected.error() == MaterialLoadError::ArtifactDecodeFailed);
   }
 }
+
+TEST_CASE("Spec 0288: mapped mirrored Mask material uses exact 144-byte artifact v14, metadata v14, and catalog 15/14",
+          "[asset_system][material][spec0288]") {
+  TempDirGuard dir("mapped_mirror");
+  const auto guid = testAssetGuid("materials/fern.material.txt");
+  const auto base = testAssetGuid("textures/fern_diff.png");
+  const auto normal = testAssetGuid("textures/fern_nor.png");
+  const auto arm = testAssetGuid("textures/fern_arm.png");
+
+  ParsedMaterialSource recipe;
+  recipe.kind = MaterialKind::PbrDirectLit;
+  recipe.textureAsset = base;
+  recipe.filter = MaterialSamplerFilter::Linear;
+  recipe.addressMode = MaterialSamplerAddressMode::Repeat;
+  recipe.metallicFactor = 0.0f;
+  recipe.roughnessFactor = 1.0f;
+  recipe.alphaMode = MaterialAlphaMode::Mask;
+  recipe.alphaCutoff = 0.45f;
+  recipe.normalMapAsset = normal;
+  recipe.metallicRoughnessMapAsset = arm;
+  recipe.occlusionMapAsset = arm;
+  recipe.mirrorBackfaceNormal = true;
+
+  const std::string text = serializeMaterialSource(recipe);
+  REQUIRE(text.starts_with("atlantis_material_source_version: 15\n"));
+
+  const auto source = dir.path / "fern.material.txt";
+  const auto artifact = dir.path / "fern.amaterial";
+  const auto meta = dir.path / "fern.meta.txt";
+  writeFile(source, text);
+  REQUIRE(cookMaterial(source.string(), "materials/fern.material.txt", guid, artifact.string(), meta.string()).isOk());
+
+  std::ifstream in(artifact, std::ios::binary);
+  const std::string bytes(std::istreambuf_iterator<char>(in), {});
+  REQUIRE(bytes.size() == 144);
+  CHECK(static_cast<unsigned char>(bytes[8]) == kMappedMirrorMaterialArtifactSchemaVersion);
+  CHECK(static_cast<unsigned char>(bytes[140]) == 1);
+
+  std::ifstream metaIn(meta, std::ios::binary);
+  const std::string metaText(std::istreambuf_iterator<char>(metaIn), {});
+  CHECK(metaText.starts_with("atlantis_material_metadata_version: 14\n"));
+  const auto parsedMeta = parseMaterialMetadata(metaText);
+  REQUIRE(parsedMeta.isOk());
+  CHECK(serializeMaterialMetadata(parsedMeta.value()) == metaText);
+
+  AssetCatalogRecord expected{};
+  expected.guid = guid;
+  expected.assetId = assetKey(guid);
+  expected.type = CatalogAssetType::Material;
+  expected.sourceSchema = kMappedMirrorMaterialSourceSchemaVersion;
+  expected.artifactSchema = kMappedMirrorMaterialArtifactSchemaVersion;
+  const auto loaded = loadMaterialAsset(artifact, meta, &expected);
+  REQUIRE(loaded.isOk());
+  CHECK(loaded.value().alphaMode == MaterialAlphaMode::Mask);
+  CHECK(loaded.value().alphaCutoff == 0.45f);
+  CHECK(loaded.value().metallicRoughnessMap == assetKey(arm));
+  CHECK(loaded.value().occlusionMap == assetKey(arm));
+  CHECK(loaded.value().mirrorBackfaceNormal == MirrorBackfaceSwitch::On);
+
+  // Mismatched catalog sourceSchema (v14 instead of v15) must fail closed.
+  expected.sourceSchema = kMirrorMaterialSourceSchemaVersion;
+  CHECK(loadMaterialAsset(artifact, meta, &expected).isErr());
+
+  // Corruptions: truncated, extra byte, mirror flag != 1, both maps zeroed.
+  for (auto bad : {bytes.substr(0, 143), bytes + "x", std::string(bytes).replace(140, 1, 1, '\0'),
+                   std::string(bytes).replace(124, 16, 16, '\0')}) {
+    writeFile(artifact, bad);
+    const auto rejected = loadMaterialAsset(artifact, meta);
+    REQUIRE(rejected.isErr());
+    CHECK(rejected.error() == MaterialLoadError::ArtifactDecodeFailed);
+  }
+}
