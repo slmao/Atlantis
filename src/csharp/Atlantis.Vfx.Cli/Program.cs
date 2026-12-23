@@ -35,6 +35,7 @@ internal static class Program
         string? captureDir = null;
         string? ticksCsv = null;
         string? renderPath = null;
+        string? catalogPath = null;
         uint? seedOverride = null;
         double? value = null;
         int expectedRev = 1;
@@ -62,6 +63,7 @@ internal static class Program
             else if (a == "--capture-dir" && i + 1 < args.Length) captureDir = args[++i];
             else if (a == "--ticks" && i + 1 < args.Length) ticksCsv = args[++i];
             else if (a == "--render-path" && i + 1 < args.Length) renderPath = args[++i];
+            else if (a == "--catalog" && i + 1 < args.Length) catalogPath = args[++i];
             else if (a == "--seed" && i + 1 < args.Length && uint.TryParse(args[++i], out uint sd)) seedOverride = sd;
             else if (a == "--value" && i + 1 < args.Length && double.TryParse(args[++i], out double v)) value = v;
             else if (a == "--expected-rev" && i + 1 < args.Length && int.TryParse(args[++i], out int r)) expectedRev = r;
@@ -80,6 +82,10 @@ internal static class Program
             if (command == "batch-verify")
             {
                 return RunBatchVerify(dirPath, filePath, outPath, (uint)Math.Max(0, maxTick));
+            }
+            if (command == "release-audit")
+            {
+                return RunReleaseAudit(dirPath, catalogPath, outPath, (uint)Math.Max(0, maxTick));
             }
             if (command == "preview-vulkan")
             {
@@ -174,6 +180,24 @@ internal static class Program
         }
 
         string json = VfxBatchVerifier.SerializeReport(report);
+        if (!string.IsNullOrWhiteSpace(outPath))
+        {
+            string? dir = Path.GetDirectoryName(Path.GetFullPath(outPath));
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(outPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+        Console.WriteLine(json);
+        return report.Passed ? 0 : 1;
+    }
+
+    private static int RunReleaseAudit(string? dirPath, string? catalogPath, string? outPath, uint maxTick)
+    {
+        if (string.IsNullOrWhiteSpace(dirPath))
+        {
+            throw new ArgumentException("release-audit requires --dir <vfxDir> [--catalog <asset_catalog.txt>].");
+        }
+        VfxReleaseAuditReport report = VfxReleaseAuditor.RunReleaseAudit(dirPath, catalogPath, maxTick);
+        string json = VfxReleaseAuditor.SerializeReport(report);
         if (!string.IsNullOrWhiteSpace(outPath))
         {
             string? dir = Path.GetDirectoryName(Path.GetFullPath(outPath));
@@ -309,9 +333,9 @@ internal static class Program
 
     private static void PrintUsage()
     {
-        Console.WriteLine("Atlantis VFX CLI (Spec 0287-0291)");
-        Console.WriteLine("Commands: describe | create | validate | propose | preview | review | history | compile | batch-verify | preview-vulkan | save");
-        Console.WriteLine("Options:  --session <vfx-session.json> | --dir <dir> | --file <file.vfx.json>");
+        Console.WriteLine("Atlantis VFX CLI (Spec 0287-0292)");
+        Console.WriteLine("Commands: describe | create | validate | propose | preview | review | history | compile | batch-verify | release-audit | preview-vulkan | save");
+        Console.WriteLine("Options:  --session <vfx-session.json> | --dir <dir> | --file <file.vfx.json> | --catalog <asset_catalog.txt>");
         Console.WriteLine("          --doc <id> --template <impact_metal|muzzle_flash|smoke_column|fire_loop|ribbon_trail|firework_burst|arcane_vortex|debris_shatter|gpu_ember_storm|custom_mesh_barrage|blank>");
         Console.WriteLine("          --emitter <id> --field <name> --value <num> --ops <json> --expected-rev <n> --request-id <id>");
         Console.WriteLine("          --proposal-id <id> --accept --max-tick <n> --out <path> --allow-writes --allow-save");

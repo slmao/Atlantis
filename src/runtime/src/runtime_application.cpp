@@ -4319,6 +4319,10 @@ std::optional<std::uint32_t> RuntimeApplication::registerVfxProgramAsset(
   return vfxHost_.registerProgramFromCatalog(catalog.value(), catalogDir, assetGuid);
 }
 
+bool RuntimeApplication::reloadVfxProgramAvfx(std::uint32_t handle, std::span<const std::byte> avfxBytes) {
+  return vfxHost_.reloadProgramAvfx(handle, avfxBytes);
+}
+
 bool RuntimeApplication::releaseVfxProgram(std::uint32_t handle) noexcept {
   return vfxHost_.releaseProgram(handle);
 }

@@ -110,6 +110,16 @@ struct VfxMeshPushConstants {
 };
 static_assert(sizeof(VfxMeshPushConstants) == 32U);
 
+// Normative 20-byte DrawIndexedIndirect command payload matching VkDrawIndexedIndirectCommand (Spec 0292 R2 / ADR 0329 D1).
+struct VfxDrawIndexedIndirectCommand {
+  std::uint32_t indexCount = 6U;
+  std::uint32_t instanceCount = 0U;
+  std::uint32_t firstIndex = 0U;
+  std::int32_t vertexOffset = 0;
+  std::uint32_t firstInstance = 0U;
+};
+static_assert(sizeof(VfxDrawIndexedIndirectCommand) == 20U);
+
 // Normative 16-byte compute push constant payload for shaders/vfx_gpu/vfx_gpu_sim.comp.slang (Spec 0291 R4).
 struct VfxGpuSimPushConstants {
   std::uint32_t emitterIndex = 0U;
@@ -263,6 +273,9 @@ struct VfxRenderInput {
   rhi::Buffer* gpuParamsBuffer = nullptr;
   rhi::Buffer* gpuStateBuffer = nullptr;
   rhi::Buffer* gpuInstanceBuffer = nullptr;
+  rhi::Buffer* gpuIndirectBuffer = nullptr;        // BufferPurpose::IndirectStorage (20 B per batch)
+  rhi::Buffer* gpuIndirectInitBuffer = nullptr;    // BufferPurpose::Staging (initial {6,0,0,0,0} per batch)
+  std::size_t gpuIndirectResetBytes = 0U;
   rhi::ResourceState gpuStateIncoming = rhi::ResourceState::Undefined;
   rhi::HdrColorTarget* gpuHdrTarget = nullptr;
   rhi::Pipeline* gpuCopyPipeline = nullptr;        // hasDepthAttachment=true, depthTest=false, depthWrite=false
@@ -283,8 +296,9 @@ struct VfxRenderInput {
 
   [[nodiscard]] bool hasGpuComputeVfx() const noexcept {
     return !gpuBatches.empty() && gpuSimPipeline != nullptr && gpuParamsBuffer != nullptr &&
-           gpuStateBuffer != nullptr && gpuInstanceBuffer != nullptr && gpuHdrTarget != nullptr &&
-           gpuCopyPipeline != nullptr && depthSampler != nullptr &&
+           gpuStateBuffer != nullptr && gpuInstanceBuffer != nullptr && gpuIndirectBuffer != nullptr &&
+           gpuIndirectInitBuffer != nullptr && gpuIndirectResetBytes >= sizeof(VfxDrawIndexedIndirectCommand) &&
+           gpuHdrTarget != nullptr && gpuCopyPipeline != nullptr && depthSampler != nullptr &&
            (gpuBlendPipeline != nullptr || gpuAdditivePipeline != nullptr);
   }
 

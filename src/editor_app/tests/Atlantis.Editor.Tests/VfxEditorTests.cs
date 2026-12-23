@@ -120,6 +120,37 @@ public static partial class Program
             var (hotOk, hotPath, _) = ws.ExportHotReloadAvfx(tmpDir);
             Check(hotOk && hotPath is not null && File.Exists(hotPath) && File.ReadAllBytes(hotPath)[4] == 5,
                 "vfx-editor: ExportHotReloadAvfx writes atomic .avfx v5 artifact");
+
+            // Spec 0292 F6: Multi-stop RGBA gradient rasterizer, Catalog StaticMesh picker + undo, Auto Hot-Reload.
+            VfxColorStop[] multiStops =
+            [
+                new VfxColorStop(0.0f, 1.0f, 0.9f, 0.4f, 1.0f),
+                new VfxColorStop(0.5f, 0.2f, 0.8f, 1.0f, 0.8f),
+                new VfxColorStop(1.0f, 0.1f, 0.1f, 0.3f, 0.0f),
+            ];
+            float[] stopLut = VfxEditorWorkspaceModel.BuildColorLutFromStops(multiStops);
+            Check(stopLut.Length == 64 && MathF.Abs(stopLut[0] - 1.0f) < 1e-4f && MathF.Abs(stopLut[63] - 0.0f) < 1e-4f,
+                "vfx-editor: BuildColorLutFromStops builds 64-float interpolated LUT");
+            Check(ws.CommitColorGradient("dimpled_orbs", stopLut).Ok, "vfx-editor: commits multi-stop RGBA gradient");
+            Check(VfxEditorWorkspaceModel.ExtractStopsFromColorLut(stopLut).Count == 4,
+                "vfx-editor: ExtractStopsFromColorLut extracts 4 editable stops");
+
+            string catFile = Path.Combine(tmpDir, "asset_catalog.txt");
+            const string cubeGuid = "3b9b8177-eac1-4139-b203-a49d5577eb3b";
+            File.WriteAllText(catFile,
+                $"atlantis_asset_catalog_source_version: 1\nentry_count: 1\nasset: guid={cubeGuid} type=mesh root=assets path=meshes/minimal_cube.mesh.txt\n");
+            Check(ws.LoadCatalogMeshes(catFile) == 1 && ws.CatalogMeshes[0].Guid == cubeGuid,
+                "vfx-editor: LoadCatalogMeshes loads StaticMesh entries");
+
+            ws.HotReloadOutputDir = tmpDir;
+            ws.AutoHotReloadEnabled = true;
+            VfxOperationResult pickRes = ws.CommitCustomMeshGuid("dimpled_orbs", cubeGuid);
+            Check(pickRes.Ok && ws.ActiveDocument.FindEmitter("dimpled_orbs")!.CustomMeshAssetGuid == cubeGuid,
+                "vfx-editor: CommitCustomMeshGuid switches catalog StaticMesh");
+            Check(ws.LastHotReloadAvfxPath is not null && File.Exists(ws.LastHotReloadAvfxPath),
+                "vfx-editor: AutoHotReloadEnabled automatically exports .avfx on edit");
+            Check(ws.Undo().Ok && ws.ActiveDocument.FindEmitter("dimpled_orbs")!.CustomMeshAssetGuid != cubeGuid,
+                "vfx-editor: Undo restores prior StaticMesh GUID");
         }
         finally
         {

@@ -173,6 +173,10 @@ class VfxEvaluator {
   // Kills all instances referencing a released programKey.
   void invalidateProgram(std::uint32_t programKey) noexcept;
 
+  // Spec 0292 R1: Hot-reloads active instances referencing programKey onto an updated program in-place
+  // (preserves handles, transforms, looping flags, and seed while resetting simulation state to tick 0).
+  void resetInstancesForProgram(std::uint32_t programKey, const asset_system::VfxProgram* updatedProgram) noexcept;
+
   // Advances the simulation by an exact integer number of discrete ticks (0 ticks only refreshes snapshot).
   void stepExactTicks(std::uint32_t tickCount);
 

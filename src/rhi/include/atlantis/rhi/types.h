@@ -105,6 +105,7 @@ enum class ResourceState {
   ComputeShaderSampledRead,    // Spec 0256 / ADR 0294 -- compute sampled-image read
   FragmentStorageRead,         // Spec 0256 / ADR 0294 -- fragment read-only storage buffer
   VertexStorageRead,           // Spec 0291 / ADR 0328 -- vertex read-only storage buffer (after compute write)
+  IndirectArgumentRead,        // Spec 0292 / ADR 0329 -- draw-indirect command buffer read (after compute write)
 };
 
 // Spec 0007's one depth format. A single-variant enum, not a bare
@@ -159,6 +160,7 @@ enum class BufferPurpose {
   Staging,   // new (Spec 0016) -- host-visible source for CommandList::copyBufferToTexture() (ADR-0056)
   Storage,           // new (Spec 0251/ADR 0291) -- host-visible read-only vertex-stage storage buffer
   StorageReadWrite,  // Spec 0256 / ADR 0294 -- STORAGE | TRANSFER_DST | TRANSFER_SRC
+  IndirectStorage,   // Spec 0292 / ADR 0329 -- STORAGE | INDIRECT | TRANSFER_DST | TRANSFER_SRC
 };
 
 enum class BufferMemoryUsage : std::uint8_t {

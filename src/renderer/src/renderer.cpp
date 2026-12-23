@@ -2616,8 +2616,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     postColor = vfxParticles->softHdrTarget;
   }
 
-  // Spec 0291 R4 / ADR 0328 D2: optional GPU Compute particle simulation + SSBO-driven instanced draw.
-  // Omitted completely (0 B, 0 passes) unless vfxParticles->hasGpuComputeVfx() is true.
+  // Spec 0291 R4 / Spec 0292 R2 / ADR 0328-0329: optional GPU Compute particle simulation +
+  // alive-list compaction + vkCmdDrawIndexedIndirect (0 B, 0 passes when unused).
   const bool runGpuVfx = vfxParticles != nullptr && vfxParticles->hasGpuComputeVfx();
   const auto vfxGpuResourceBase = bloomResourceBase;
   if (runGpuVfx) {
@@ -2625,11 +2625,25 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     const auto gpuStateRes = builder.declareResource("vfx_gpu_state");
     const auto gpuInstRes = builder.declareResource("vfx_gpu_instances");
     const auto gpuHdr = builder.declareResource("vfx_gpu_hdr");
+    const auto gpuIndirectResetRes = builder.declareResource("vfx_gpu_indirect_reset");
+    const auto gpuIndirectRes = builder.declareResource("vfx_gpu_indirect");
+
+    const auto gpuResetPass = builder.declarePass("vfx_gpu_indirect_reset");
+    builder.writes(gpuResetPass, gpuIndirectResetRes, rhi::ResourceState::TransferDestination);
+    builder.setExecute(gpuResetPass, [vfxParticles](rhi::CommandList& cmd) {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "VFX GPU indirect reset");
+#endif
+      cmd.copyBuffer(*vfxParticles->gpuIndirectInitBuffer, *vfxParticles->gpuIndirectBuffer,
+                     vfxParticles->gpuIndirectResetBytes);
+    });
 
     const auto gpuSimPass = builder.declarePass("vfx_gpu_sim");
     builder.reads(gpuSimPass, depthResource, rhi::ResourceState::ComputeShaderSampledRead);
+    builder.reads(gpuSimPass, gpuIndirectResetRes);
     builder.writes(gpuSimPass, gpuStateRes, rhi::ResourceState::ComputeShaderWrite);
     builder.writes(gpuSimPass, gpuInstRes, rhi::ResourceState::ComputeShaderWrite);
+    builder.writes(gpuSimPass, gpuIndirectRes, rhi::ResourceState::ComputeShaderWrite);
     builder.setExecute(gpuSimPass, [&, vfxParticles](rhi::CommandList& cmd) {
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
       ATL_PROFILE_GPU_SCOPE(cmd, "VFX GPU compute simulation");
@@ -2641,6 +2655,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.reads(gpuDrawPass, postResource, rhi::ResourceState::ShaderRead);
     builder.reads(gpuDrawPass, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
     builder.reads(gpuDrawPass, gpuInstRes, rhi::ResourceState::VertexStorageRead);
+    builder.reads(gpuDrawPass, gpuIndirectRes, rhi::ResourceState::IndirectArgumentRead);
     builder.writes(gpuDrawPass, gpuHdr, rhi::ResourceState::ColorAttachmentOutput);
     builder.setExecute(gpuDrawPass, [&, vfxParticles, input = postColor](rhi::CommandList& cmd) {
       {
@@ -2654,11 +2669,11 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         cmd.drawIndexed(3);
       }
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
-      ATL_PROFILE_GPU_SCOPE(cmd, "VFX GPU instanced particles");
+      ATL_PROFILE_GPU_SCOPE(cmd, "VFX GPU indirect particles");
 #endif
       drawStats.mainPassDrawCalls += recordVfxGpuDrawPass(cmd, cameraUniformBuffer, *vfxParticles);
     });
-    bloomResourceBase += 3U;
+    bloomResourceBase += 5U;
     postResource = gpuHdr;
     postColor = vfxParticles->gpuHdrTarget;
   }
@@ -3104,6 +3119,14 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     bindings.push_back({.resource = compileResult.value().resourceAt(vfxGpuResourceBase + 2U),
                         .hdrColorTarget = vfxParticles->gpuHdrTarget,
                         .finalState = std::nullopt});
+    bindings.push_back({.resource = compileResult.value().resourceAt(vfxGpuResourceBase + 3U),
+                        .incomingState = rhi::ResourceState::Undefined,
+                        .finalState = std::nullopt,
+                        .buffer = vfxParticles->gpuIndirectBuffer});
+    bindings.push_back({.resource = compileResult.value().resourceAt(vfxGpuResourceBase + 4U),
+                        .incomingState = rhi::ResourceState::TransferDestination,
+                        .finalState = std::nullopt,
+                        .buffer = vfxParticles->gpuIndirectBuffer});
   }
   // Plan 0044 M2: bloom resource bindings (each is an HdrColorTarget; no
   // clear -- bloom passes write over every pixel of their small targets).

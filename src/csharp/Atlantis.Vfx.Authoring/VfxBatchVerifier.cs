@@ -362,3 +362,279 @@ public static class VfxRuntimePreviewLauncher
         return new VfxVulkanPreviewLaunchResult(true, $"Launched live Vulkan preview for '{doc.Id}'.", avfxPath, exe);
     }
 }
+
+public sealed record VfxCatalogAssetEntry(
+    string Guid,
+    string Type,
+    string Path,
+    string DisplayName);
+
+// Pure managed parser for assets/asset_catalog.txt (Spec 0292 R4-R5 / ADR 0329 D4). Zero NuGet dependencies.
+public static class VfxCatalogAssetBrowser
+{
+    public static IReadOnlyList<VfxCatalogAssetEntry> LoadFromFile(string catalogPath)
+    {
+        if (string.IsNullOrWhiteSpace(catalogPath) || !File.Exists(catalogPath))
+        {
+            return Array.Empty<VfxCatalogAssetEntry>();
+        }
+
+        var entries = new List<VfxCatalogAssetEntry>();
+        foreach (string rawLine in File.ReadLines(catalogPath, Encoding.UTF8))
+        {
+            string line = rawLine.Trim();
+            if (!line.StartsWith("asset:", StringComparison.OrdinalIgnoreCase)) continue;
+
+            string? guid = null;
+            string? type = null;
+            string? path = null;
+            string body = line["asset:".Length..].Trim();
+            foreach (string token in body.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                int eq = token.IndexOf('=');
+                if (eq <= 0 || eq + 1 >= token.Length) continue;
+                string key = token[..eq];
+                string val = token[(eq + 1)..];
+                if (key.Equals("guid", StringComparison.OrdinalIgnoreCase)) guid = val;
+                else if (key.Equals("type", StringComparison.OrdinalIgnoreCase)) type = val;
+                else if (key.Equals("path", StringComparison.OrdinalIgnoreCase) ||
+                         key.Equals("artifact", StringComparison.OrdinalIgnoreCase)) path = val;
+            }
+
+            if (string.IsNullOrWhiteSpace(guid) || string.IsNullOrWhiteSpace(type) || string.IsNullOrWhiteSpace(path))
+                continue;
+            if (!VfxBinaryCompiler.TryParseCanonicalGuidBytes(guid, out _))
+                continue;
+
+            string display = Path.GetFileNameWithoutExtension(path);
+            if (display.EndsWith(".mesh", StringComparison.OrdinalIgnoreCase))
+            {
+                display = display[..^".mesh".Length];
+            }
+            entries.Add(new VfxCatalogAssetEntry(guid.ToLowerInvariant(), type.ToLowerInvariant(), path, display));
+        }
+
+        return entries
+            .OrderBy(static e => e.Path, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    public static IReadOnlyList<VfxCatalogAssetEntry> LoadMeshes(string catalogPath) =>
+        LoadFromFile(catalogPath)
+            .Where(static e => e.Type is "mesh" or "static_mesh")
+            .ToArray();
+
+    public static string? FindDefaultCatalogPath(string? startDirectory = null)
+    {
+        string start = string.IsNullOrWhiteSpace(startDirectory) ? Environment.CurrentDirectory : startDirectory;
+        DirectoryInfo? dir = new DirectoryInfo(start);
+        for (int depth = 0; dir is not null && depth < 8; ++depth, dir = dir.Parent)
+        {
+            string candidate = Path.Combine(dir.FullName, "assets", "asset_catalog.txt");
+            if (File.Exists(candidate)) return candidate;
+        }
+        return null;
+    }
+}
+
+public sealed record VfxReleaseAuditAssetResult(
+    string FilePath,
+    string DocumentId,
+    bool Passed,
+    bool CompilePass,
+    bool DeterministicPass,
+    bool FinitePass,
+    bool CatalogGuidsResolved,
+    bool DesktopBudgetPass,
+    bool MobileBudgetPass,
+    int AvfxBytes,
+    string? AvfxSha256,
+    int EmitterCount,
+    int PeakLiveParticles,
+    double EstimatedPeakOverdraw,
+    int GpuComputeEmitterCount,
+    int CustomMeshEmitterCount,
+    IReadOnlyList<string> Messages);
+
+public sealed record VfxReleaseAuditReport(
+    string Schema,
+    bool Passed,
+    int TotalAssets,
+    int PassedAssets,
+    int FailedAssets,
+    int DesktopBudgetPassedAssets,
+    int MobileBudgetPassedAssets,
+    string? CatalogPath,
+    int CatalogMeshCount,
+    uint MaxTick,
+    IReadOnlyList<VfxReleaseAuditAssetResult> Assets);
+
+// Unified VFX V1 release acceptance auditor (Spec 0292 R5 / ADR 0329 D5).
+public static class VfxReleaseAuditor
+{
+    public const string ReportSchema = "atlantis.vfx_release_audit/1";
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+    };
+
+    public static VfxReleaseAuditReport RunReleaseAudit(
+        string vfxDirectory,
+        string? catalogPath = null,
+        uint maxTick = 72u)
+    {
+        if (string.IsNullOrWhiteSpace(vfxDirectory) || !Directory.Exists(vfxDirectory))
+        {
+            throw new DirectoryNotFoundException($"VFX directory not found: '{vfxDirectory}'.");
+        }
+
+        string? resolvedCatalog = !string.IsNullOrWhiteSpace(catalogPath)
+            ? Path.GetFullPath(catalogPath)
+            : VfxCatalogAssetBrowser.FindDefaultCatalogPath(vfxDirectory);
+        IReadOnlyList<VfxCatalogAssetEntry> catalogMeshes = resolvedCatalog is not null && File.Exists(resolvedCatalog)
+            ? VfxCatalogAssetBrowser.LoadMeshes(resolvedCatalog)
+            : Array.Empty<VfxCatalogAssetEntry>();
+        var meshGuidSet = new HashSet<string>(catalogMeshes.Select(static m => m.Guid), StringComparer.OrdinalIgnoreCase);
+
+        string[] files = Directory.GetFiles(vfxDirectory, "*.vfx.json", SearchOption.AllDirectories)
+            .OrderBy(static p => p, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        int[] keyframes = [0, 6, 10, 18, 26, 36, 44, 54, (int)Math.Min(maxTick, 72u)];
+        var results = new List<VfxReleaseAuditAssetResult>(files.Length);
+
+        foreach (string file in files)
+        {
+            string full = Path.GetFullPath(file);
+            var messages = new List<string>();
+            try
+            {
+                string json = File.ReadAllText(full, Encoding.UTF8);
+                VfxEffectDocument doc = VfxEffectDocument.Deserialize(json);
+                VfxCompileResult compile = VfxBinaryCompiler.Compile(doc);
+                foreach (VfxDiagnostic d in compile.Diagnostics)
+                {
+                    messages.Add($"[{d.Severity}] {d.Code}: {d.Message}");
+                }
+
+                bool compilePass = compile.IsOk && compile.AvfxBytes is not null && compile.AvfxBytes.Length > 0;
+                if (!compilePass)
+                {
+                    results.Add(new VfxReleaseAuditAssetResult(
+                        full, doc.Id, Passed: false, CompilePass: false, DeterministicPass: false, FinitePass: false,
+                        CatalogGuidsResolved: false, DesktopBudgetPass: false, MobileBudgetPass: false,
+                        0, null, doc.Emitters.Count, 0, 0.0, 0, 0, messages));
+                    continue;
+                }
+
+                // Determinism check: two independent simulations must produce bit-identical emitter trajectory hashes.
+                VfxSimulationSummary sim1 = VfxCpuSimulator.Simulate(doc, maxTick, keyframes);
+                VfxSimulationSummary sim2 = VfxCpuSimulator.Simulate(doc, maxTick, keyframes);
+                bool deterministicPass = sim1.PeakLiveParticles == sim2.PeakLiveParticles &&
+                                         sim1.TotalCumulativeParticleTicks == sim2.TotalCumulativeParticleTicks &&
+                                         sim1.KeyframeSnapshots.Count == sim2.KeyframeSnapshots.Count;
+                if (deterministicPass)
+                {
+                    foreach ((int tick, VfxTickSnapshot snap1) in sim1.KeyframeSnapshots)
+                    {
+                        if (!sim2.KeyframeSnapshots.TryGetValue(tick, out VfxTickSnapshot? snap2) ||
+                            snap1.TotalLive != snap2.TotalLive ||
+                            snap1.EmitterTrajectoryHashes.Count != snap2.EmitterTrajectoryHashes.Count)
+                        {
+                            deterministicPass = false;
+                            break;
+                        }
+                        foreach ((string emId, ulong hash1) in snap1.EmitterTrajectoryHashes)
+                        {
+                            if (!snap2.EmitterTrajectoryHashes.TryGetValue(emId, out ulong hash2) || hash1 != hash2)
+                            {
+                                deterministicPass = false;
+                                break;
+                            }
+                        }
+                        if (!deterministicPass) break;
+                    }
+                }
+                if (!deterministicPass)
+                {
+                    messages.Add("[Error] NonDeterministicSimulation: two identical simulation passes diverged.");
+                }
+
+                bool finitePass = true;
+                foreach (VfxTickSnapshot snap in sim1.KeyframeSnapshots.Values)
+                {
+                    foreach (VfxSimulatedParticle p in snap.Particles)
+                    {
+                        if (!float.IsFinite(p.Position.X) || !float.IsFinite(p.Position.Y) || !float.IsFinite(p.Position.Z) ||
+                            !float.IsFinite(p.Width) || !float.IsFinite(p.Height) || !float.IsFinite(p.Alpha))
+                        {
+                            finitePass = false;
+                            messages.Add($"[Error] NonFiniteParticle: non-finite state at tick {snap.Tick}.");
+                            break;
+                        }
+                    }
+                    if (!finitePass) break;
+                }
+
+                // Catalog StaticMesh GUID resolution check.
+                bool catalogGuidsOk = true;
+                foreach (VfxEmitterModel em in doc.Emitters)
+                {
+                    if (string.IsNullOrWhiteSpace(em.CustomMeshAssetGuid)) continue;
+                    if (!VfxBinaryCompiler.TryParseCanonicalGuidBytes(em.CustomMeshAssetGuid, out byte[] guidBytes) ||
+                        !guidBytes.Any(static b => b != 0))
+                    {
+                        continue;
+                    }
+                    if (meshGuidSet.Count == 0 || !meshGuidSet.Contains(em.CustomMeshAssetGuid.Trim()))
+                    {
+                        catalogGuidsOk = false;
+                        messages.Add($"[Error] UnresolvedCustomMeshGuid: emitter '{em.Id}' references mesh GUID '{em.CustomMeshAssetGuid}' not present in catalog.");
+                    }
+                }
+
+                (double overdraw, int gpuCount, int customMeshCount, bool desktopPass, bool mobilePass) =
+                    VfxBatchVerifier.EvaluateBudget(doc, sim1);
+                if (!desktopPass)
+                {
+                    messages.Add($"[Error] DesktopBudgetExceeded: peak={sim1.PeakLiveParticles}, overdraw={overdraw:0.00}x.");
+                }
+
+                string sha = Convert.ToHexStringLower(SHA256.HashData(compile.AvfxBytes!));
+                bool passed = compilePass && deterministicPass && finitePass && catalogGuidsOk && desktopPass;
+                results.Add(new VfxReleaseAuditAssetResult(
+                    full, doc.Id, passed, compilePass, deterministicPass, finitePass, catalogGuidsOk,
+                    desktopPass, mobilePass, compile.AvfxBytes!.Length, sha, doc.Emitters.Count,
+                    sim1.PeakLiveParticles, overdraw, gpuCount, customMeshCount, messages));
+            }
+            catch (Exception ex)
+            {
+                messages.Add($"[Error] Exception: {ex.Message}");
+                results.Add(new VfxReleaseAuditAssetResult(
+                    full, Path.GetFileNameWithoutExtension(full), Passed: false, CompilePass: false,
+                    DeterministicPass: false, FinitePass: false, CatalogGuidsResolved: false,
+                    DesktopBudgetPass: false, MobileBudgetPass: false, 0, null, 0, 0, 0.0, 0, 0, messages));
+            }
+        }
+
+        int passedAssets = results.Count(static r => r.Passed);
+        int failedAssets = results.Count - passedAssets;
+        return new VfxReleaseAuditReport(
+            ReportSchema,
+            Passed: results.Count > 0 && failedAssets == 0,
+            TotalAssets: results.Count,
+            PassedAssets: passedAssets,
+            FailedAssets: failedAssets,
+            DesktopBudgetPassedAssets: results.Count(static r => r.DesktopBudgetPass),
+            MobileBudgetPassedAssets: results.Count(static r => r.MobileBudgetPass),
+            CatalogPath: resolvedCatalog,
+            CatalogMeshCount: catalogMeshes.Count,
+            MaxTick: maxTick,
+            Assets: results);
+    }
+
+    public static string SerializeReport(VfxReleaseAuditReport report) =>
+        JsonSerializer.Serialize(report, JsonOptions);
+}

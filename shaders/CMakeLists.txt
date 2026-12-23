@@ -1428,12 +1428,12 @@ if(WIN32)
     GROUPS windows_compute
   )
 
-  # Spec 0291 R4 / ADR 0328 D2: GPU Compute high-density VFX particle simulator with depth-buffer collision.
+  # Spec 0291 R4 / Spec 0292 R2 / ADR 0328-0329: GPU Compute high-density VFX particle simulator with alive-list compaction & indirect draw.
   atlantis_declare_compute_shader(
     ID "vfx/gpu_sim" NAME "vfx_gpu_sim"
     SUBDIR vfx_gpu
     SOURCE "${_atlantis_shader_src_root}/vfx_gpu/vfx_gpu_sim.comp.slang"
-    COMPUTE_BINDINGS "0:ubo,1:sampler,2:ro_ssbo,3:rw_ssbo,4:rw_ssbo"
+    COMPUTE_BINDINGS "0:ubo,1:sampler,2:ro_ssbo,3:rw_ssbo,4:rw_ssbo,5:rw_ssbo"
     COMPUTE_PUSH_BYTES 16
     SOURCE_DEPENDENCY "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
     GROUPS windows_compute runtime

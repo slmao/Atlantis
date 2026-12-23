@@ -538,6 +538,47 @@ internal static class Program
                           File.Exists(reportPath),
                         "CLI batch-verify passes all 2 assets and writes report file");
                 }
+
+                // Spec 0292 R4-R5: Catalog StaticMesh browser, undoable CommitCustomMeshGuidEdit, and CLI release-audit!
+                string fakeCatalog = Path.Combine(tmpDir, "asset_catalog.txt");
+                const string sphereGuid = "2a7871dd-c3f2-4561-8d94-2a5d4982bc06";
+                const string cubeGuid = "3b9b8177-eac1-4139-b203-a49d5577eb3b";
+                File.WriteAllText(fakeCatalog,
+                    "atlantis_asset_catalog_source_version: 1\n" +
+                    "entry_count: 2\n" +
+                    $"asset: guid={sphereGuid} type=mesh root=assets path=meshes/pbr_dimpled_sphere.mesh.txt\n" +
+                    $"asset: guid={cubeGuid} type=mesh root=assets path=meshes/minimal_cube.mesh.txt\n",
+                    new UTF8Encoding(false));
+                IReadOnlyList<VfxCatalogAssetEntry> meshes = VfxCatalogAssetBrowser.LoadMeshes(fakeCatalog);
+                Check(meshes.Count == 2 && meshes.Any(m => m.Guid == sphereGuid && m.DisplayName == "pbr_dimpled_sphere"),
+                    "VfxCatalogAssetBrowser parses mesh entries cleanly");
+
+                var meshSess = new VfxAuthoringSession();
+                meshSess.CreateFromTemplate("custom_mesh_barrage");
+                VfxOperationResult badGuidRes = meshSess.CommitCustomMeshGuidEdit(null, 1, "m-bad", "dimpled_orbs", "not-a-guid");
+                Check(!badGuidRes.Ok && badGuidRes.ErrorCode == "InvalidGuid", "CommitCustomMeshGuidEdit rejects invalid GUID");
+                VfxOperationResult setGuidRes = meshSess.CommitCustomMeshGuidEdit(null, 1, "m-ok", "dimpled_orbs", cubeGuid);
+                Check(setGuidRes.Ok && setGuidRes.CurrentRevision == 2, "CommitCustomMeshGuidEdit commits valid catalog GUID");
+                meshSess.TryGetDocument(null, out VfxEffectDocument meshDocAfter, out _, out _, out _);
+                Check(meshDocAfter.FindEmitter("dimpled_orbs")!.CustomMeshAssetGuid == cubeGuid, "CustomMeshAssetGuid updated");
+                Check(meshSess.UndoLast().Ok, "CommitCustomMeshGuidEdit is undoable");
+                meshSess.TryGetDocument(null, out VfxEffectDocument meshDocUndone, out _, out _, out _);
+                Check(meshDocUndone.FindEmitter("dimpled_orbs")!.CustomMeshAssetGuid == sphereGuid, "Undo restores prior CustomMeshAssetGuid");
+
+                string barragePath = Path.Combine(tmpDir, "custom_mesh_barrage.vfx.json");
+                File.WriteAllText(barragePath, VfxEffectDocument.CreateCustomMeshBarrage().Serialize(true), new UTF8Encoding(false));
+                string auditPath = Path.Combine(tmpDir, "vfx_release_audit.json");
+                string auditOut = RunCli(cliDll, ["release-audit", "--dir", tmpDir, "--catalog", fakeCatalog, "--out", auditPath]);
+                using (JsonDocument j = JsonDocument.Parse(auditOut))
+                {
+                    Check(j.RootElement.GetProperty("schema").GetString() == VfxReleaseAuditor.ReportSchema,
+                        "CLI release-audit emits atlantis.vfx_release_audit/1 schema");
+                    Check(j.RootElement.GetProperty("passed").GetBoolean() &&
+                          j.RootElement.GetProperty("totalAssets").GetInt32() == 3 &&
+                          j.RootElement.GetProperty("catalogMeshCount").GetInt32() == 2 &&
+                          File.Exists(auditPath),
+                        "CLI release-audit passes compile + determinism + catalog GUID + budget checks on all 3 assets");
+                }
             }
         }
         finally

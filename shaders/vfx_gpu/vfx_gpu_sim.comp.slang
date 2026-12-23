@@ -62,6 +62,11 @@ RWStructuredBuffer<VfxGpuParticleStateGpu> particleStates;
 [[vk::binding(4, 0)]]
 RWStructuredBuffer<VfxParticleInstanceGpu> renderInstances;
 
+// Spec 0292 R2 / ADR 0329 D1: 5 uints per emitter matching VkDrawIndexedIndirectCommand (20 B).
+// [emitterIndex*5 + 1] is atomically incremented per live visible particle for zero-dead-slot indirect draw.
+[[vk::binding(5, 0)]]
+RWStructuredBuffer<uint> indirectCommands;
+
 uint pcgHash(uint v) {
     uint state = v * 747796405u + 2891336453u;
     uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
@@ -151,16 +156,6 @@ float3 reconstructDepthNormal(int2 px, int2 extent, float3 centerWorld, float ce
     float3 toCam = camera.cameraWorldPosition - centerWorld;
     if (dot(n, toCam) < 0.0) n = -n;
     return n;
-}
-
-void writeDeadInstance(uint globalSlot) {
-    VfxParticleInstanceGpu dead;
-    dead.centerWidth = float4(0.0, 0.0, 0.0, 0.0);
-    dead.axisOrAngleHeight = float4(0.0, 0.0, 0.0, 0.0);
-    dead.rgbAlpha = float4(0.0, 0.0, 0.0, 0.0);
-    dead.uvRect = float4(0.0, 0.0, 1.0, 1.0);
-    dead.nextUvAndParams = float4(0.0, 0.0, 0.0, 0.0);
-    renderInstances[globalSlot] = dead;
 }
 
 [shader("compute")]
@@ -254,7 +249,6 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
 
     if (age < 0.0) {
         particleStates[globalSlot] = st;
-        writeDeadInstance(globalSlot);
         return;
     }
 
@@ -263,7 +257,6 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         if (age >= life) {
             st.posAge.w = -1.0;
             particleStates[globalSlot] = st;
-            writeDeadInstance(globalSlot);
             return;
         }
 
@@ -309,7 +302,6 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 if (planeColMode == 2u) {
                     st.posAge.w = -1.0;
                     particleStates[globalSlot] = st;
-                    writeDeadInstance(globalSlot);
                     return;
                 } else {
                     float corrY = planeY + colRadius;
@@ -343,7 +335,6 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                                 if (depthColMode == 2u) {
                                     st.posAge.w = -1.0;
                                     particleStates[globalSlot] = st;
-                                    writeDeadInstance(globalSlot);
                                     return;
                                 } else {
                                     float3 toCam = normalize(camera.cameraWorldPosition - worldP);
@@ -378,7 +369,6 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
     float partSize = max(st.sizeRotAngRand.x * sizeMul, 0.0);
     float alpha = saturate(ep.baseColorRgba.a * colMul.a);
     if (partSize <= 1e-5 || alpha <= 1e-4) {
-        writeDeadInstance(globalSlot);
         return;
     }
 
@@ -414,5 +404,9 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
     inst.rgbAlpha = float4(ep.baseColorRgba.rgb * colMul.rgb * ep.stretchBuoyDragHdr.w, alpha);
     inst.uvRect = float4(uv0.x, uv0.y, uvScale.x, uvScale.y);
     inst.nextUvAndParams = float4(uv1.x, uv1.y, fBlend, ep.depthExtentAndFlipFps.w);
-    renderInstances[globalSlot] = inst;
+    uint compactIdx = 0u;
+    InterlockedAdd(indirectCommands[push.emitterIndex * 5u + 1u], 1u, compactIdx);
+    if (compactIdx < push.slotCapacity) {
+        renderInstances[push.slotOffset + compactIdx] = inst;
+    }
 }

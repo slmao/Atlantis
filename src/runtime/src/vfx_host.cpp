@@ -313,6 +313,28 @@ std::optional<std::uint32_t> VfxHost::registerProgramFromCatalog(
   return registerProgram(std::move(loaded.value()));
 }
 
+bool VfxHost::reloadProgram(std::uint32_t handle, asset_system::VfxProgram program) {
+  if (!isValidProgramHandle(handle)) return false;
+  if (asset_system::validateVfxProgram(program).isErr()) return false;
+  auto& slot = programSlots_[handleIndex(handle)];
+  slot.program = std::move(program);
+  gpuPoolSlots_.clear();
+  gpuPoolNextOffset_ = 0U;
+  evaluator_.resetInstancesForProgram(handle, &slot.program);
+  return true;
+}
+
+bool VfxHost::reloadProgramAvfx(std::uint32_t handle, std::span<const std::byte> avfxBytes) {
+  if (!isValidProgramHandle(handle)) return false;
+  auto decoded = asset_system::decodeVfxArtifact(avfxBytes);
+  if (decoded.isErr()) {
+    ATLANTIS_LOG_WARN("VfxHost::reloadProgramAvfx rejected malformed .avfx: {}",
+                      asset_system::toString(decoded.error()));
+    return false;
+  }
+  return reloadProgram(handle, std::move(decoded.value()));
+}
+
 bool VfxHost::releaseProgram(std::uint32_t handle) noexcept {
   if (!isValidProgramHandle(handle)) return false;
   evaluator_.invalidateProgram(handle);
@@ -1398,12 +1420,13 @@ bool VfxHost::ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D exten
   }
 
   if (!gpuSimPipeline_) {
-    const std::array<rhi::ComputeBindingDesc, 5> bindings{
+    const std::array<rhi::ComputeBindingDesc, 6> bindings{
         rhi::ComputeBindingDesc{.binding = 0U, .type = rhi::ComputeDescriptorType::UniformBuffer},
         rhi::ComputeBindingDesc{.binding = 1U, .type = rhi::ComputeDescriptorType::SampledTexture},
         rhi::ComputeBindingDesc{.binding = 2U, .type = rhi::ComputeDescriptorType::StorageBuffer},
         rhi::ComputeBindingDesc{.binding = 3U, .type = rhi::ComputeDescriptorType::StorageBuffer},
         rhi::ComputeBindingDesc{.binding = 4U, .type = rhi::ComputeDescriptorType::StorageBuffer},
+        rhi::ComputeBindingDesc{.binding = 5U, .type = rhi::ComputeDescriptorType::StorageBuffer},
     };
     auto cp = device.createComputePipeline({
         .computeShader = {gpuSimComputeSpirv_.data(), gpuSimComputeSpirv_.size()},
@@ -1468,6 +1491,30 @@ bool VfxHost::ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D exten
     });
     if (pb.isErr()) return false;
     gpuParamsBuffer_ = std::move(pb.value());
+  }
+
+  const std::size_t neededIndirect = std::max<std::size_t>(1U, emitterCount);
+  if (!gpuIndirectBuffer_ || !gpuIndirectInitBuffer_ || gpuIndirectCapacity_ < neededIndirect) {
+    if (gpuIndirectBuffer_ || gpuIndirectInitBuffer_) static_cast<void>(device.waitIdle());
+    const std::size_t allocCmds = std::max<std::size_t>(neededIndirect, 8U);
+    const std::size_t bytes = allocCmds * sizeof(renderer::VfxDrawIndexedIndirectCommand);
+    auto indBuf = device.createBuffer({
+        .purpose = rhi::BufferPurpose::IndirectStorage,
+        .sizeBytes = bytes,
+        .memoryUsage = rhi::BufferMemoryUsage::DeviceLocal,
+        .debugName = "vfx_gpu_indirect_args",
+    });
+    auto initBuf = device.createBuffer({
+        .purpose = rhi::BufferPurpose::Staging,
+        .sizeBytes = bytes,
+        .debugName = "vfx_gpu_indirect_init",
+    });
+    if (indBuf.isErr() || initBuf.isErr()) return false;
+    std::vector<renderer::VfxDrawIndexedIndirectCommand> templates(allocCmds);
+    std::memcpy(initBuf.value()->mappedData(), templates.data(), bytes);
+    gpuIndirectBuffer_ = std::move(indBuf.value());
+    gpuIndirectInitBuffer_ = std::move(initBuf.value());
+    gpuIndirectCapacity_ = allocCmds;
   }
 
   const std::uint32_t neededSlots = std::max<std::uint32_t>(totalSlots, 64U);
@@ -2072,6 +2119,10 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
       .gpuParamsBuffer = gpuActive ? gpuParamsBuffer_.get() : nullptr,
       .gpuStateBuffer = gpuActive ? gpuStateBuffer_.get() : nullptr,
       .gpuInstanceBuffer = gpuActive ? gpuInstanceBuffer_.get() : nullptr,
+      .gpuIndirectBuffer = gpuActive ? gpuIndirectBuffer_.get() : nullptr,
+      .gpuIndirectInitBuffer = gpuActive ? gpuIndirectInitBuffer_.get() : nullptr,
+      .gpuIndirectResetBytes =
+          gpuActive ? scratchGpuParams_.size() * sizeof(renderer::VfxDrawIndexedIndirectCommand) : 0U,
       .gpuStateIncoming = gpuStateIn,
       .gpuHdrTarget = gpuActive ? gpuHdrTarget_.get() : nullptr,
       .gpuCopyPipeline = gpuActive ? gpuCopyPipeline_.get() : nullptr,
@@ -2104,6 +2155,9 @@ void VfxHost::releaseGpuResources(rhi::Device* device) noexcept {
   gpuParamsBuffer_.reset();
   gpuStateBuffer_.reset();
   gpuInstanceBuffer_.reset();
+  gpuIndirectBuffer_.reset();
+  gpuIndirectInitBuffer_.reset();
+  gpuIndirectCapacity_ = 0U;
   gpuPoolCapacity_ = 0U;
   gpuPoolNextOffset_ = 0U;
   gpuStateIncoming_ = rhi::ResourceState::Undefined;

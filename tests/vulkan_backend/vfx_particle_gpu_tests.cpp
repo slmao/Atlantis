@@ -368,6 +368,8 @@ struct VfxGpuFixture {
   std::unique_ptr<Buffer> vfxGpuParamsBuf;
   std::unique_ptr<Buffer> vfxGpuStateBuf;
   std::unique_ptr<Buffer> vfxGpuInstancesBuf;
+  std::unique_ptr<Buffer> vfxGpuIndirectBuf;
+  std::unique_ptr<Buffer> vfxGpuIndirectInitBuf;
   std::unique_ptr<Sampler> nearestClampSampler;
   std::unique_ptr<Buffer> quadVb;
   std::unique_ptr<Buffer> quadIb;
@@ -709,15 +711,16 @@ struct VfxGpuFixture {
       return std::move(r.value());
     }();
 
-    // Spec 0291 R4: RenderGraph-native GPU Compute particle simulation + SSBO-instanced draw resources.
+    // Spec 0291 R4 / Spec 0292 R2: RenderGraph-native GPU Compute particle simulation + alive-list compaction + indirect draw.
     if (const auto simPath = manifest.resolveComputeSpirv("vfx/gpu_sim"); simPath.has_value()) {
       const auto simSpv = readSpirv(*simPath);
-      const std::array<atlantis::rhi::ComputeBindingDesc, 5> simBindings{
+      const std::array<atlantis::rhi::ComputeBindingDesc, 6> simBindings{
           atlantis::rhi::ComputeBindingDesc{.binding = 0U, .type = atlantis::rhi::ComputeDescriptorType::UniformBuffer},
           atlantis::rhi::ComputeBindingDesc{.binding = 1U, .type = atlantis::rhi::ComputeDescriptorType::SampledTexture},
           atlantis::rhi::ComputeBindingDesc{.binding = 2U, .type = atlantis::rhi::ComputeDescriptorType::StorageBuffer},
           atlantis::rhi::ComputeBindingDesc{.binding = 3U, .type = atlantis::rhi::ComputeDescriptorType::StorageBuffer},
           atlantis::rhi::ComputeBindingDesc{.binding = 4U, .type = atlantis::rhi::ComputeDescriptorType::StorageBuffer},
+          atlantis::rhi::ComputeBindingDesc{.binding = 5U, .type = atlantis::rhi::ComputeDescriptorType::StorageBuffer},
       };
       auto simPipe = device->createComputePipeline({
           .computeShader = {simSpv.data(), simSpv.size()},
@@ -797,7 +800,61 @@ struct VfxGpuFixture {
       });
       REQUIRE(instRes.isOk());
       vfxGpuInstancesBuf = std::move(instRes.value());
+
+      auto indRes = device->createBuffer({
+          .purpose = BufferPurpose::IndirectStorage,
+          .sizeBytes = sizeof(atlantis::renderer::VfxDrawIndexedIndirectCommand) * 4U,
+          .memoryUsage = atlantis::rhi::BufferMemoryUsage::DeviceLocal,
+      });
+      REQUIRE(indRes.isOk());
+      vfxGpuIndirectBuf = std::move(indRes.value());
+
+      auto indInitRes = device->createBuffer({
+          .purpose = BufferPurpose::Staging,
+          .sizeBytes = sizeof(atlantis::renderer::VfxDrawIndexedIndirectCommand) * 4U,
+      });
+      REQUIRE(indInitRes.isOk());
+      std::array<atlantis::renderer::VfxDrawIndexedIndirectCommand, 4U> initCmds{};
+      for (auto& cmd : initCmds) {
+        cmd = {.indexCount = 6U, .instanceCount = 0U, .firstIndex = 0U, .vertexOffset = 0, .firstInstance = 0U};
+      }
+      std::memcpy(indInitRes.value()->mappedData(), initCmds.data(), sizeof(initCmds));
+      vfxGpuIndirectInitBuf = std::move(indInitRes.value());
     }
+  }
+
+  [[nodiscard]] atlantis::renderer::VfxDrawIndexedIndirectCommand readbackIndirectCommand(std::uint32_t emitterIdx) {
+    REQUIRE(vfxGpuIndirectBuf != nullptr);
+    const std::size_t totalBytes = sizeof(atlantis::renderer::VfxDrawIndexedIndirectCommand) * 4U;
+    auto rb = device->createBuffer({.purpose = BufferPurpose::Readback, .sizeBytes = totalBytes});
+    REQUIRE(rb.isOk());
+    auto target = offscreen->acquireTarget();
+    REQUIRE(target.isOk());
+    auto cmd = device->createCommandList();
+    REQUIRE(cmd.isOk());
+    atlantis::render_graph::RenderGraphBuilder builder;
+    const auto res = builder.declareResource("vfx_ind_rb");
+    const auto pass = builder.declarePass("vfx_ind_copy");
+    builder.reads(pass, res, ResourceState::TransferSource);
+    builder.setExecute(pass, [&](atlantis::rhi::CommandList& c) {
+      c.copyBuffer(*vfxGpuIndirectBuf, *rb.value(), totalBytes);
+    });
+    const auto compiled = builder.compile();
+    REQUIRE(compiled.isOk());
+    atlantis::render_graph::execute(compiled.value(),
+                                    {{.resource = compiled.value().resourceAt(0),
+                                      .incomingState = ResourceState::IndirectArgumentRead,
+                                      .finalState = ResourceState::IndirectArgumentRead,
+                                      .buffer = vfxGpuIndirectBuf.get()}},
+                                    *cmd.value());
+    REQUIRE(device->submit(std::move(cmd.value()), *target.value()).isOk());
+    REQUIRE(device->waitIdle().isOk());
+    atlantis::renderer::VfxDrawIndexedIndirectCommand out{};
+    std::memcpy(&out,
+                static_cast<const std::uint8_t*>(rb.value()->mappedData()) +
+                    emitterIdx * sizeof(atlantis::renderer::VfxDrawIndexedIndirectCommand),
+                sizeof(out));
+    return out;
   }
 
   struct RenderResult {
@@ -889,6 +946,10 @@ struct VfxGpuFixture {
           .gpuParamsBuffer = hasGpuCompute ? vfxGpuParamsBuf.get() : nullptr,
           .gpuStateBuffer = hasGpuCompute ? vfxGpuStateBuf.get() : nullptr,
           .gpuInstanceBuffer = hasGpuCompute ? vfxGpuInstancesBuf.get() : nullptr,
+          .gpuIndirectBuffer = hasGpuCompute ? vfxGpuIndirectBuf.get() : nullptr,
+          .gpuIndirectInitBuffer = hasGpuCompute ? vfxGpuIndirectInitBuf.get() : nullptr,
+          .gpuIndirectResetBytes =
+              hasGpuCompute ? gpuBatches.size() * sizeof(atlantis::renderer::VfxDrawIndexedIndirectCommand) : 0U,
           .gpuStateIncoming = gpuStateInitialized ? ResourceState::ComputeShaderWrite : ResourceState::Undefined,
           .gpuHdrTarget = hasGpuCompute ? vfxGpuHdrTarget.get() : nullptr,
           .gpuCopyPipeline = hasGpuCompute ? vfxGpuCopyPipeline.get() : nullptr,
@@ -1592,6 +1653,10 @@ TEST_CASE("Spec 0291 R2 & R4: Local point-light illumination on VFX sprites & 3D
          .fogInfluence = 0.0f},
     }};
     const auto gpuFrame0 = fx.render(path, cam, proj, sceneItems, {}, {}, {}, {}, {}, {}, {}, {}, darkNoPt, {}, {}, {}, initBatch, false);
+    const auto indCmd0 = fx.readbackIndirectCommand(0U);
+    CHECK(indCmd0.indexCount == 6U);
+    CHECK(indCmd0.instanceCount > 450U);
+    CHECK(indCmd0.instanceCount <= 512U);  // Alive-list compaction: strictly <= 512 live vs 2048 slot capacity!
 
     // Step 4 more simulation frames with resetPool = 0 and depth collision active.
     std::vector<std::uint8_t> finalRgba = gpuFrame0.rgba;
@@ -1615,6 +1680,11 @@ TEST_CASE("Spec 0291 R2 & R4: Local point-light illumination on VFX sprites & 3D
       }};
       finalRgba = fx.render(path, cam, proj, sceneItems, {}, {}, {}, {}, {}, {}, {}, {}, darkNoPt, {}, {}, {}, stepBatch, true).rgba;
     }
+
+    const auto indCmd4 = fx.readbackIndirectCommand(0U);
+    CHECK(indCmd4.indexCount == 6U);
+    CHECK(indCmd4.instanceCount > 500U);
+    CHECK(indCmd4.instanceCount <= 768U);  // 512 + 4*64 max live particles; zero dead-slot vertex invocations!
 
     int maxRed = 0;
     int brightCount = 0;

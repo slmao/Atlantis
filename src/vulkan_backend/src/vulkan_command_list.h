@@ -182,6 +182,7 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   void dispatch(std::uint32_t groupCountX, std::uint32_t groupCountY, std::uint32_t groupCountZ) override;
   void drawIndexedInstanced(std::uint32_t indexCount, std::uint32_t instanceCount, std::uint32_t firstIndex,
                             std::int32_t vertexOffset, std::uint32_t firstInstance) override;
+  void drawIndexedIndirect(atlantis::rhi::Buffer& indirectBuffer, std::size_t offsetBytes) override;
 
   // Spec 0059 / ADR-0115 D1-D2: a region is a debug label (debug utils) and, in a
   // profiling build, a GPU timestamp pair (Plan 0059 M6).

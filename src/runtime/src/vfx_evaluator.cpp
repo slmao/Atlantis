@@ -394,6 +394,44 @@ void VfxEvaluator::invalidateProgram(std::uint32_t programKey) noexcept {
       if (activeInstanceCount_ > 0U) --activeInstanceCount_;
     }
   }
+  rebuildSnapshot();
+}
+
+void VfxEvaluator::resetInstancesForProgram(std::uint32_t programKey,
+                                            const asset_system::VfxProgram* updatedProgram) noexcept {
+  if (updatedProgram == nullptr || updatedProgram->emitters.empty()) {
+    invalidateProgram(programKey);
+    return;
+  }
+  for (auto& slot : slots_) {
+    if (!slot.occupied || slot.programKey != programKey) continue;
+    slot.program = updatedProgram;
+    slot.hasEvaluatedTick0 = false;
+    slot.instanceTick = 0U;
+    if (slot.state == VfxInstanceState::Draining) {
+      slot.state = VfxInstanceState::Playing;
+    }
+    slot.intensityOverride = 1.0f;
+    slot.tintOverride = {1.0f, 1.0f, 1.0f};
+    for (const auto& param : updatedProgram->parameters) {
+      if (param.id == "intensity" && param.type == asset_system::VfxParameterType::Float) {
+        slot.intensityOverride = param.defaultValue[0];
+      } else if (param.id == "tint" && param.type == asset_system::VfxParameterType::LinearRgb) {
+        slot.tintOverride = {param.defaultValue[0], param.defaultValue[1], param.defaultValue[2]};
+      }
+    }
+    slot.emitters.clear();
+    slot.emitters.resize(updatedProgram->emitters.size());
+    for (std::size_t e = 0U; e < updatedProgram->emitters.size(); ++e) {
+      slot.emitters[e].gpuNeedsReset = true;
+      if (updatedProgram->emitters[e].renderMode == asset_system::VfxRenderMode::Ribbon) {
+        slot.emitters[e].ribbonPoints.reserve(updatedProgram->emitters[e].ribbonMaxPoints);
+      } else {
+        slot.emitters[e].particles.reserve(std::min<std::uint32_t>(updatedProgram->emitters[e].capacity, 128U));
+      }
+    }
+  }
+  rebuildSnapshot();
 }
 
 void VfxEvaluator::stepInstanceTick(InstanceSlot& inst, std::uint32_t& worldLiveCount) {

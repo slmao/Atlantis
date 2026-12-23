@@ -326,6 +326,7 @@ void recordVfxGpuSimPass(rhi::CommandList& commandList, rhi::Buffer& cameraUnifo
   commandList.bindComputeStorageBuffer(2U, *vfx.gpuParamsBuffer);
   commandList.bindComputeStorageBuffer(3U, *vfx.gpuStateBuffer);
   commandList.bindComputeStorageBuffer(4U, *vfx.gpuInstanceBuffer);
+  commandList.bindComputeStorageBuffer(5U, *vfx.gpuIndirectBuffer);
   for (const auto& batch : vfx.gpuBatches) {
     if (batch.slotCapacity == 0U) continue;
     const VfxGpuSimPushConstants push{
@@ -370,7 +371,9 @@ std::uint32_t recordVfxGpuDrawPass(rhi::CommandList& commandList, rhi::Buffer& c
       commandList.bindTexture(1U, texture, sampler);
       commandList.bindStorageBuffer(*vfx.gpuInstanceBuffer);
       commandList.pushConstant(&push, sizeof(push));
-      commandList.drawIndexedInstanced(kVfxQuadIndexCount, batch.slotCapacity, 0U, 0, 0U);
+      commandList.drawIndexedIndirect(
+          *vfx.gpuIndirectBuffer,
+          static_cast<std::size_t>(batch.emitterParamIndex) * sizeof(VfxDrawIndexedIndirectCommand));
       ++draws;
     }
   }

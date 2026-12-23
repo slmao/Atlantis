@@ -141,6 +141,9 @@ class VfxHost {
   [[nodiscard]] std::optional<std::uint32_t> registerProgramFromCatalog(
       const asset_system::AssetCatalog& catalog, const std::filesystem::path& catalogDir,
       const asset_system::AssetGuid& assetGuid);
+  // Spec 0292 R1: Atomic live .avfx hot-reload (validates before swapping; preserves last-good program on error).
+  [[nodiscard]] bool reloadProgram(std::uint32_t handle, asset_system::VfxProgram program);
+  [[nodiscard]] bool reloadProgramAvfx(std::uint32_t handle, std::span<const std::byte> avfxBytes);
   [[nodiscard]] bool releaseProgram(std::uint32_t handle) noexcept;
   [[nodiscard]] bool isValidProgramHandle(std::uint32_t handle) const noexcept;
 
@@ -359,11 +362,14 @@ class VfxHost {
   std::unique_ptr<rhi::HdrColorTarget> softHdrTarget_;
   rhi::Extent2D softTargetExtent_{0U, 0U};
 
-  // Spec 0291 R4: lazy GPU compute simulation resources (0 B until a GpuCompute emitter is visible).
+  // Spec 0291 R4 / Spec 0292 R2: lazy GPU compute simulation + indirect draw resources (0 B until visible).
   std::unique_ptr<rhi::ComputePipeline> gpuSimPipeline_;
   std::unique_ptr<rhi::Buffer> gpuParamsBuffer_;
   std::unique_ptr<rhi::Buffer> gpuStateBuffer_;
   std::unique_ptr<rhi::Buffer> gpuInstanceBuffer_;
+  std::unique_ptr<rhi::Buffer> gpuIndirectBuffer_;
+  std::unique_ptr<rhi::Buffer> gpuIndirectInitBuffer_;
+  std::size_t gpuIndirectCapacity_ = 0U;
   std::uint32_t gpuPoolCapacity_ = 0U;
   std::uint32_t gpuPoolNextOffset_ = 0U;
   rhi::ResourceState gpuStateIncoming_ = rhi::ResourceState::Undefined;

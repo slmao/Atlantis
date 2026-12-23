@@ -30,6 +30,7 @@ public sealed class VfxEditorWindow : Window
     private readonly Button _redoBtn = new() { Content = "Redo" };
     private readonly Button _compileBtn = new() { Content = "Compile .avfx" };
     private readonly Button _hotReloadBtn = new() { Content = "Hot-Reload .avfx" };
+    private readonly CheckBox _autoHotReloadCheck = new() { Content = "Auto Hot-Reload", VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _vulkanPreviewBtn = new() { Content = "Live Vulkan Preview" };
     private readonly Button _resetBtn = new() { Content = "Reset" };
 
@@ -82,17 +83,35 @@ public sealed class VfxEditorWindow : Window
     private readonly Slider _depthThicknessSlider = new() { Minimum = 0.05, Maximum = 2.5 };
     private readonly TextBlock _depthThicknessValue = new();
     private readonly TextBlock _customMeshLabel = new();
+    private readonly ComboBox _customMeshCombo = new();
+    private readonly List<string?> _customMeshOptionGuids = [];
     private readonly Canvas _sizeCurveCanvas = new() { Height = 96, ClipToBounds = true };
     private readonly Button _resetCurveBtn = new() { Content = "Reset Curve" };
-    private readonly Canvas _gradientCanvas = new() { Height = 26, ClipToBounds = true };
+    private readonly Canvas _gradientCanvas = new() { Height = 30, ClipToBounds = true };
     private readonly ComboBox _gradientPresetCombo = new();
     private readonly Slider _gradientFadeEndSlider = new() { Minimum = 0.0, Maximum = 1.0 };
     private readonly TextBlock _gradientFadeEndValue = new();
-    private readonly Button _applyGradientBtn = new() { Content = "Apply Gradient" };
+    private readonly Button _applyGradientBtn = new() { Content = "Apply Preset" };
+    private readonly ComboBox _stopSelectorCombo = new();
+    private readonly Button _addStopBtn = new() { Content = "+ Stop" };
+    private readonly Button _removeStopBtn = new() { Content = "− Stop" };
+    private readonly Button _applyStopsBtn = new() { Content = "Apply Stops" };
+    private readonly Slider _stopPosSlider = new() { Minimum = 0.0, Maximum = 1.0 };
+    private readonly TextBlock _stopPosValue = new();
+    private readonly Slider _stopRSlider = new() { Minimum = 0.0, Maximum = 1.0 };
+    private readonly TextBlock _stopRValue = new();
+    private readonly Slider _stopGSlider = new() { Minimum = 0.0, Maximum = 1.0 };
+    private readonly TextBlock _stopGValue = new();
+    private readonly Slider _stopBSlider = new() { Minimum = 0.0, Maximum = 1.0 };
+    private readonly TextBlock _stopBValue = new();
+    private readonly Slider _stopASlider = new() { Minimum = 0.0, Maximum = 1.0 };
+    private readonly TextBlock _stopAValue = new();
     private readonly TextBlock _moduleStackSummary = new();
 
     private readonly float[] _curveControlPoints = [0.6f, 1.0f, 1.0f, 0.8f, 0.25f];
     private int _draggingCurveHandle = -1;
+    private List<VfxColorStop> _gradientStops = [];
+    private int _selectedStopIndex;
 
     private readonly TextBlock _proposalBadge = new();
     private readonly TextBlock _diffText = new();
@@ -108,7 +127,7 @@ public sealed class VfxEditorWindow : Window
     public VfxEditorWindow(VfxEditorWorkspaceModel model)
     {
         _model = model;
-        Title = "Atlantis · VFX Co-Editing Studio (Spec 0287-0291)";
+        Title = "Atlantis · VFX Co-Editing Studio (V1 Release — Spec 0287-0292)";
         Width = 1360;
         Height = 840;
         MinWidth = 980;
@@ -164,6 +183,7 @@ public sealed class VfxEditorWindow : Window
         topBar.Children.Add(_redoBtn);
         topBar.Children.Add(_compileBtn);
         topBar.Children.Add(_hotReloadBtn);
+        topBar.Children.Add(_autoHotReloadCheck);
         topBar.Children.Add(_vulkanPreviewBtn);
         topBar.Children.Add(_resetBtn);
         DockPanel.SetDock(topBar, Dock.Top);
@@ -372,6 +392,11 @@ public sealed class VfxEditorWindow : Window
         _customMeshLabel.Foreground = BrushFromHex("#9cc9ff");
         stack.Children.Add(_customMeshLabel);
 
+        // Spec 0292 R4: Catalog StaticMesh Picker for 3D Mesh emitters.
+        stack.Children.Add(new TextBlock { Text = "Catalog StaticMesh Picker", FontSize = 12, FontWeight = FontWeight.SemiBold });
+        _customMeshCombo.HorizontalAlignment = HorizontalAlignment.Stretch;
+        stack.Children.Add(_customMeshCombo);
+
         // Spec 0291 R5: Interactive 2D Size-Over-Life Curve Editor (5 draggable handles -> 16-sample LUT).
         var curveHeader = new DockPanel();
         DockPanel.SetDock(_resetCurveBtn, Dock.Right);
@@ -394,10 +419,10 @@ public sealed class VfxEditorWindow : Window
             Child = _sizeCurveCanvas,
         });
 
-        // Spec 0291 R5: Color & Alpha Gradient Editor.
+        // Spec 0291 R5 / Spec 0292 R4: Multi-Stop RGBA Color & Alpha Gradient Editor.
         stack.Children.Add(new TextBlock
         {
-            Text = "Color & Alpha Gradient Over Life",
+            Text = "Multi-Stop RGBA Gradient Over Life",
             FontSize = 12,
             FontWeight = FontWeight.SemiBold,
         });
@@ -422,7 +447,20 @@ public sealed class VfxEditorWindow : Window
         gradRow.Children.Add(_gradientPresetCombo);
         gradRow.Children.Add(_applyGradientBtn);
         stack.Children.Add(gradRow);
-        stack.Children.Add(BuildLabeledSlider("End Alpha", _gradientFadeEndSlider, _gradientFadeEndValue));
+        stack.Children.Add(BuildLabeledSlider("Preset End Alpha", _gradientFadeEndSlider, _gradientFadeEndValue));
+
+        var stopBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        _stopSelectorCombo.Width = 110;
+        stopBar.Children.Add(_stopSelectorCombo);
+        stopBar.Children.Add(_addStopBtn);
+        stopBar.Children.Add(_removeStopBtn);
+        stopBar.Children.Add(_applyStopsBtn);
+        stack.Children.Add(stopBar);
+        stack.Children.Add(BuildLabeledSlider("Stop Position", _stopPosSlider, _stopPosValue));
+        stack.Children.Add(BuildLabeledSlider("Stop Red", _stopRSlider, _stopRValue));
+        stack.Children.Add(BuildLabeledSlider("Stop Green", _stopGSlider, _stopGValue));
+        stack.Children.Add(BuildLabeledSlider("Stop Blue", _stopBSlider, _stopBValue));
+        stack.Children.Add(BuildLabeledSlider("Stop Alpha", _stopASlider, _stopAValue));
 
         _moduleStackSummary.FontSize = 11;
         _moduleStackSummary.Foreground = BrushFromHex("#a1acbc");
@@ -516,6 +554,12 @@ public sealed class VfxEditorWindow : Window
         _redoBtn.Click += (_, _) => _model.Redo();
         _compileBtn.Click += (_, _) => _model.CompileActiveToAvfx();
         _hotReloadBtn.Click += (_, _) => _model.ExportHotReloadAvfx();
+        _autoHotReloadCheck.IsCheckedChanged += (_, _) =>
+        {
+            if (_syncingUi) return;
+            _model.AutoHotReloadEnabled = _autoHotReloadCheck.IsChecked == true;
+            if (_model.AutoHotReloadEnabled) _model.ExportHotReloadAvfx();
+        };
         _vulkanPreviewBtn.Click += (_, _) => _model.LaunchLiveVulkanPreview();
         _resetBtn.Click += (_, _) => _model.LoadTemplate("impact_metal", stageDefaultMobileProposal: true);
 
@@ -599,6 +643,67 @@ public sealed class VfxEditorWindow : Window
             _gradientFadeEndValue.Text = $"{_gradientFadeEndSlider.Value:0.00}";
         };
         _applyGradientBtn.Click += (_, _) => ApplySelectedColorGradient();
+        _customMeshCombo.SelectionChanged += (_, _) =>
+        {
+            if (_syncingUi) return;
+            int idx = _customMeshCombo.SelectedIndex;
+            if (idx >= 0 && idx < _customMeshOptionGuids.Count)
+            {
+                _model.CommitCustomMeshGuid(_model.SelectedEmitterId, _customMeshOptionGuids[idx]);
+            }
+        };
+        _stopSelectorCombo.SelectionChanged += (_, _) =>
+        {
+            if (_syncingUi) return;
+            if (_stopSelectorCombo.SelectedIndex >= 0 && _stopSelectorCombo.SelectedIndex < _gradientStops.Count)
+            {
+                _selectedStopIndex = _stopSelectorCombo.SelectedIndex;
+                SyncSelectedStopSliders();
+                RenderGradientCanvas();
+            }
+        };
+        _addStopBtn.Click += (_, _) =>
+        {
+            if (_gradientStops.Count >= 8) return;
+            float newPos = _gradientStops.Count == 0 ? 0.5f : Math.Clamp(_gradientStops[_selectedStopIndex].Position + 0.15f, 0.05f, 0.95f);
+            _gradientStops.Add(new VfxColorStop(newPos, 1.0f, 0.85f, 0.45f, 0.85f));
+            _selectedStopIndex = _gradientStops.Count - 1;
+            SyncStopSelectorItems();
+            SyncSelectedStopSliders();
+            RenderGradientCanvas();
+        };
+        _removeStopBtn.Click += (_, _) =>
+        {
+            if (_gradientStops.Count <= 2) return;
+            _gradientStops.RemoveAt(Math.Clamp(_selectedStopIndex, 0, _gradientStops.Count - 1));
+            _selectedStopIndex = Math.Clamp(_selectedStopIndex, 0, _gradientStops.Count - 1);
+            SyncStopSelectorItems();
+            SyncSelectedStopSliders();
+            RenderGradientCanvas();
+        };
+        _applyStopsBtn.Click += (_, _) =>
+        {
+            float[] lut = VfxEditorWorkspaceModel.BuildColorLutFromStops(_gradientStops);
+            _model.CommitColorGradient(_model.SelectedEmitterId, lut);
+        };
+        void OnStopSliderChanged(AvaloniaPropertyChangedEventArgs e)
+        {
+            if (_syncingUi || e.Property != Slider.ValueProperty) return;
+            if (_selectedStopIndex < 0 || _selectedStopIndex >= _gradientStops.Count) return;
+            _gradientStops[_selectedStopIndex] = new VfxColorStop(
+                (float)_stopPosSlider.Value,
+                (float)_stopRSlider.Value,
+                (float)_stopGSlider.Value,
+                (float)_stopBSlider.Value,
+                (float)_stopASlider.Value);
+            UpdateStopValueLabels();
+            RenderGradientCanvas();
+        }
+        _stopPosSlider.PropertyChanged += (_, e) => OnStopSliderChanged(e);
+        _stopRSlider.PropertyChanged += (_, e) => OnStopSliderChanged(e);
+        _stopGSlider.PropertyChanged += (_, e) => OnStopSliderChanged(e);
+        _stopBSlider.PropertyChanged += (_, e) => OnStopSliderChanged(e);
+        _stopASlider.PropertyChanged += (_, e) => OnStopSliderChanged(e);
 
         _acceptBtn.Click += (_, _) => _model.AcceptStagedProposal();
         _rejectBtn.Click += (_, _) => _model.RejectStagedProposal();
@@ -668,6 +773,7 @@ public sealed class VfxEditorWindow : Window
             VfxEffectDocument doc = _model.ActiveDocument;
             VfxProposalRecord? staged = _model.StagedProposal;
             _revPill.Text = $"rev {_model.CurrentRevision}";
+            _autoHotReloadCheck.IsChecked = _model.AutoHotReloadEnabled;
 
             bool hasB = staged is not null;
             _modeABBtn.IsEnabled = hasB;
@@ -733,7 +839,12 @@ public sealed class VfxEditorWindow : Window
                 _customMeshLabel.Text = string.IsNullOrWhiteSpace(sel.CustomMeshAssetGuid)
                     ? $"Tier: {sel.SimulationTier} · DepthCol: {sel.DepthCollisionMode}"
                     : $"Custom StaticMesh GUID: {sel.CustomMeshAssetGuid}";
+                SyncCustomMeshPickerFromEmitter(sel);
                 SyncCurveHandlesFromEmitter(sel);
+                _gradientStops = VfxEditorWorkspaceModel.ExtractStopsFromColorLut(sel.ColorOverLifeLut);
+                _selectedStopIndex = Math.Clamp(_selectedStopIndex, 0, Math.Max(0, _gradientStops.Count - 1));
+                SyncStopSelectorItems();
+                SyncSelectedStopSliders();
                 _gradientFadeEndSlider.Value = Math.Clamp(sel.ColorOverLifeLut[^1], 0.0f, 1.0f);
                 _gradientFadeEndValue.Text = $"{_gradientFadeEndSlider.Value:0.00}";
                 string subSummary = sel.SubEmitters.Count == 0
@@ -960,6 +1071,84 @@ public sealed class VfxEditorWindow : Window
         }
     }
 
+    private void SyncCustomMeshPickerFromEmitter(VfxEmitterModel em)
+    {
+        var labels = new List<string> { "(Procedural Only)" };
+        _customMeshOptionGuids.Clear();
+        _customMeshOptionGuids.Add(null);
+
+        int selectedIdx = 0;
+        string? cur = string.IsNullOrWhiteSpace(em.CustomMeshAssetGuid) ? null : em.CustomMeshAssetGuid.Trim().ToLowerInvariant();
+        foreach (VfxCatalogAssetEntry entry in _model.CatalogMeshes)
+        {
+            string shortGuid = entry.Guid.Length >= 8 ? entry.Guid[..8] : entry.Guid;
+            labels.Add($"{entry.DisplayName} ({shortGuid}…)");
+            _customMeshOptionGuids.Add(entry.Guid);
+            if (cur is not null && string.Equals(cur, entry.Guid, StringComparison.OrdinalIgnoreCase))
+            {
+                selectedIdx = _customMeshOptionGuids.Count - 1;
+            }
+        }
+        if (cur is not null && selectedIdx == 0)
+        {
+            labels.Add($"Custom ({cur[..Math.Min(8, cur.Length)]}…)");
+            _customMeshOptionGuids.Add(cur);
+            selectedIdx = _customMeshOptionGuids.Count - 1;
+        }
+        _customMeshCombo.ItemsSource = labels;
+        _customMeshCombo.SelectedIndex = selectedIdx;
+    }
+
+    private void SyncStopSelectorItems()
+    {
+        bool prevSync = _syncingUi;
+        _syncingUi = true;
+        try
+        {
+            _stopSelectorCombo.ItemsSource = _gradientStops
+                .Select((s, i) => $"Stop {i + 1} @ {s.Position:0.00}")
+                .ToArray();
+            if (_gradientStops.Count > 0)
+            {
+                _stopSelectorCombo.SelectedIndex = Math.Clamp(_selectedStopIndex, 0, _gradientStops.Count - 1);
+            }
+        }
+        finally
+        {
+            _syncingUi = prevSync;
+        }
+    }
+
+    private void SyncSelectedStopSliders()
+    {
+        if (_selectedStopIndex < 0 || _selectedStopIndex >= _gradientStops.Count) return;
+        bool prevSync = _syncingUi;
+        _syncingUi = true;
+        try
+        {
+            VfxColorStop s = _gradientStops[_selectedStopIndex];
+            _stopPosSlider.Value = s.Position;
+            _stopRSlider.Value = s.R;
+            _stopGSlider.Value = s.G;
+            _stopBSlider.Value = s.B;
+            _stopASlider.Value = s.A;
+            UpdateStopValueLabels();
+        }
+        finally
+        {
+            _syncingUi = prevSync;
+        }
+    }
+
+    private void UpdateStopValueLabels()
+    {
+        _stopPosValue.Text = $"{_stopPosSlider.Value:0.00}";
+        _stopRValue.Text = $"{_stopRSlider.Value:0.00}";
+        _stopGValue.Text = $"{_stopGSlider.Value:0.00}";
+        _stopBValue.Text = $"{_stopBSlider.Value:0.00}";
+        _stopAValue.Text = $"{_stopASlider.Value:0.00}";
+    }
+
     private void RenderGradientCanvas()
     {
         _gradientCanvas.Children.Clear();
@@ -967,19 +1156,24 @@ public sealed class VfxEditorWindow : Window
         double h = _gradientCanvas.Bounds.Height;
         if (w < 16 || h < 8) return;
         VfxEmitterModel? sel = _model.ActiveDocument.FindEmitter(_model.SelectedEmitterId);
-        if (sel is null || sel.ColorOverLifeLut.Length != VfxEmitterModel.CurveSampleCount * 4) return;
+        if (sel is null) return;
+
+        float[] lut = _gradientStops.Count >= 2
+            ? VfxEditorWorkspaceModel.BuildColorLutFromStops(_gradientStops)
+            : sel.ColorOverLifeLut;
+        if (lut.Length != VfxEmitterModel.CurveSampleCount * 4) return;
 
         double segW = w / VfxEmitterModel.CurveSampleCount;
         for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
         {
-            float r = Math.Clamp(sel.ColorOverLifeLut[i * 4 + 0] * sel.BaseColorRgba[0], 0.0f, 1.0f);
-            float g = Math.Clamp(sel.ColorOverLifeLut[i * 4 + 1] * sel.BaseColorRgba[1], 0.0f, 1.0f);
-            float b = Math.Clamp(sel.ColorOverLifeLut[i * 4 + 2] * sel.BaseColorRgba[2], 0.0f, 1.0f);
-            float a = Math.Clamp(sel.ColorOverLifeLut[i * 4 + 3], 0.0f, 1.0f);
+            float r = Math.Clamp(lut[i * 4 + 0] * sel.BaseColorRgba[0], 0.0f, 1.0f);
+            float g = Math.Clamp(lut[i * 4 + 1] * sel.BaseColorRgba[1], 0.0f, 1.0f);
+            float b = Math.Clamp(lut[i * 4 + 2] * sel.BaseColorRgba[2], 0.0f, 1.0f);
+            float a = Math.Clamp(lut[i * 4 + 3], 0.0f, 1.0f);
             var rect = new Rectangle
             {
                 Width = segW + 0.8,
-                Height = h,
+                Height = Math.Max(4.0, h - 8.0),
                 Fill = new SolidColorBrush(Color.FromArgb(
                     (byte)Math.Clamp(a * 255.0f, 20.0f, 255.0f),
                     (byte)(r * 255.0f),
@@ -989,6 +1183,23 @@ public sealed class VfxEditorWindow : Window
             Canvas.SetLeft(rect, i * segW);
             Canvas.SetTop(rect, 0);
             _gradientCanvas.Children.Add(rect);
+        }
+
+        // Draw multi-stop markers along the bottom track.
+        for (int i = 0; i < _gradientStops.Count; ++i)
+        {
+            double mx = Math.Clamp(_gradientStops[i].Position, 0.0f, 1.0f) * (w - 8.0) + 4.0;
+            var marker = new Ellipse
+            {
+                Width = 7,
+                Height = 7,
+                Fill = i == _selectedStopIndex ? BrushFromHex("#ffcf6b") : BrushFromHex("#80e6d2"),
+                Stroke = BrushFromHex("#0e1116"),
+                StrokeThickness = 1.0,
+            };
+            Canvas.SetLeft(marker, mx - 3.5);
+            Canvas.SetTop(marker, h - 7.5);
+            _gradientCanvas.Children.Add(marker);
         }
     }
 

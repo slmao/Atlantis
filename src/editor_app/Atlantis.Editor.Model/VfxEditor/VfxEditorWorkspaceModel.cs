@@ -21,6 +21,8 @@ public sealed record VfxBudgetSummary(
     bool DesktopBudgetPass,
     bool MobileBudgetPass);
 
+public sealed record VfxColorStop(float Position, float R, float G, float B, float A);
+
 // Headless Avalonia-free VFX co-editing workspace model (Spec 0278 R5 / ADR 0315 D5).
 // Mirrors Atlantis_VFX_Coediting_Demo.html and Plan Section 5 over real VfxAuthoringSession + VfxCpuSimulator.
 public sealed class VfxEditorWorkspaceModel : IDisposable
@@ -31,9 +33,14 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
     private VfxAuthoringServer? _loopbackServer;
     private int _humanEditSeq;
     private int _trialSeq;
+    private IReadOnlyList<VfxCatalogAssetEntry> _catalogMeshes = Array.Empty<VfxCatalogAssetEntry>();
 
     public VfxAuthoringSession Session => _session;
     public VfxAuthoringServer? LoopbackServer => _loopbackServer;
+    public IReadOnlyList<VfxCatalogAssetEntry> CatalogMeshes => _catalogMeshes;
+    public bool AutoHotReloadEnabled { get; set; }
+    public string? HotReloadOutputDir { get; set; }
+    public string? LastHotReloadAvfxPath { get; private set; }
 
     public VfxPreviewMode PreviewMode { get; set; } = VfxPreviewMode.SideBySideAB;
     public int CurrentTick { get; private set; } = 10;
@@ -49,7 +56,108 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
 
     public VfxEditorWorkspaceModel()
     {
+        string? defaultCatalog = VfxCatalogAssetBrowser.FindDefaultCatalogPath();
+        if (defaultCatalog is not null)
+        {
+            _catalogMeshes = VfxCatalogAssetBrowser.LoadMeshes(defaultCatalog);
+        }
         LoadTemplate("impact_metal", stageDefaultMobileProposal: true);
+    }
+
+    public int LoadCatalogMeshes(string catalogPath)
+    {
+        _catalogMeshes = VfxCatalogAssetBrowser.LoadMeshes(catalogPath);
+        SetStatus($"Loaded {_catalogMeshes.Count} StaticMesh entries from catalog.", warning: false);
+        StateChanged?.Invoke();
+        return _catalogMeshes.Count;
+    }
+
+    // Spec 0292 R4: Multi-stop RGBA gradient rasterizer -> 16-sample (64-float) ColorOverLifeLut.
+    public static float[] BuildColorLutFromStops(IReadOnlyList<VfxColorStop> stops)
+    {
+        var lut = new float[VfxEmitterModel.CurveSampleCount * 4];
+        if (stops is null || stops.Count == 0)
+        {
+            for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+            {
+                lut[i * 4 + 0] = 1.0f;
+                lut[i * 4 + 1] = 1.0f;
+                lut[i * 4 + 2] = 1.0f;
+                lut[i * 4 + 3] = 1.0f;
+            }
+            return lut;
+        }
+
+        VfxColorStop[] sorted = stops
+            .Select(static s => new VfxColorStop(
+                Math.Clamp(s.Position, 0.0f, 1.0f),
+                Math.Clamp(s.R, 0.0f, 1.0f),
+                Math.Clamp(s.G, 0.0f, 1.0f),
+                Math.Clamp(s.B, 0.0f, 1.0f),
+                Math.Clamp(s.A, 0.0f, 1.0f)))
+            .OrderBy(static s => s.Position)
+            .ToArray();
+
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            float u = i / (float)(VfxEmitterModel.CurveSampleCount - 1);
+            VfxColorStop left = sorted[0];
+            VfxColorStop right = sorted[^1];
+            if (u <= left.Position)
+            {
+                right = left;
+            }
+            else if (u >= right.Position)
+            {
+                left = right;
+            }
+            else
+            {
+                for (int s = 0; s + 1 < sorted.Length; ++s)
+                {
+                    if (u >= sorted[s].Position && u <= sorted[s + 1].Position)
+                    {
+                        left = sorted[s];
+                        right = sorted[s + 1];
+                        break;
+                    }
+                }
+            }
+
+            float span = right.Position - left.Position;
+            float t = span > 1e-5f ? Math.Clamp((u - left.Position) / span, 0.0f, 1.0f) : 0.0f;
+            lut[i * 4 + 0] = left.R + (right.R - left.R) * t;
+            lut[i * 4 + 1] = left.G + (right.G - left.G) * t;
+            lut[i * 4 + 2] = left.B + (right.B - left.B) * t;
+            lut[i * 4 + 3] = left.A + (right.A - left.A) * t;
+        }
+        return lut;
+    }
+
+    public static List<VfxColorStop> ExtractStopsFromColorLut(float[]? lut64)
+    {
+        if (lut64 is null || lut64.Length != VfxEmitterModel.CurveSampleCount * 4)
+        {
+            return
+            [
+                new VfxColorStop(0.0f, 1.0f, 1.0f, 1.0f, 1.0f),
+                new VfxColorStop(0.5f, 1.0f, 0.8f, 0.4f, 0.85f),
+                new VfxColorStop(1.0f, 0.6f, 0.2f, 0.1f, 0.0f),
+            ];
+        }
+        int[] indices = [0, 5, 10, 15];
+        var stops = new List<VfxColorStop>(indices.Length);
+        foreach (int idx in indices)
+        {
+            float pos = idx / (float)(VfxEmitterModel.CurveSampleCount - 1);
+            stops.Add(new VfxColorStop(
+                MathF.Round(pos, 2),
+                Math.Clamp(lut64[idx * 4 + 0], 0.0f, 1.0f),
+                Math.Clamp(lut64[idx * 4 + 1], 0.0f, 1.0f),
+                Math.Clamp(lut64[idx * 4 + 2], 0.0f, 1.0f),
+                Math.Clamp(lut64[idx * 4 + 3], 0.0f, 1.0f)));
+        }
+        return stops;
     }
 
     public VfxEffectDocument ActiveDocument
@@ -156,6 +264,7 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         {
             PreviewMode = VfxPreviewMode.DraftA;
             SetStatus($"Updated {emitterId}.{field} -> {value:0.###} (rev {res.CurrentRevision}). Stale proposal cleared.", warning: false);
+            MaybeAutoHotReload();
         }
         else
         {
@@ -176,6 +285,7 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         {
             PreviewMode = VfxPreviewMode.DraftA;
             SetStatus($"Committed {emitterId} Size-Over-Life curve (rev {res.CurrentRevision}, undoable).", warning: false);
+            MaybeAutoHotReload();
         }
         else
         {
@@ -196,6 +306,28 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         {
             PreviewMode = VfxPreviewMode.DraftA;
             SetStatus($"Committed {emitterId} Color-Over-Life gradient (rev {res.CurrentRevision}, undoable).", warning: false);
+            MaybeAutoHotReload();
+        }
+        else
+        {
+            SetStatus($"{res.ErrorCode}: {res.Message}", warning: true);
+        }
+        StateChanged?.Invoke();
+        return res;
+    }
+
+    public VfxOperationResult CommitCustomMeshGuid(string emitterId, string? meshGuid)
+    {
+        int rev = CurrentRevision;
+        string reqId = $"mesh-{++_humanEditSeq:0000}";
+        VfxOperationResult res = _session.CommitCustomMeshGuidEdit(
+            null, rev, reqId, emitterId, meshGuid, VfxActorKind.Human,
+            summary: $"Picked {emitterId} StaticMesh = {meshGuid ?? "(procedural)"}");
+        if (res.Ok)
+        {
+            PreviewMode = VfxPreviewMode.DraftA;
+            SetStatus(res.Message, warning: false);
+            MaybeAutoHotReload();
         }
         else
         {
@@ -309,6 +441,7 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         VfxOperationResult res = _session.Review(null, staged.ProposalId, accept: true, VfxActorKind.Human);
         PreviewMode = VfxPreviewMode.DraftA;
         SetStatus(res.Ok ? $"Accepted AI proposal as rev {res.CurrentRevision} (undoable)." : $"{res.ErrorCode}: {res.Message}", warning: !res.Ok);
+        if (res.Ok) MaybeAutoHotReload();
         StateChanged?.Invoke();
         return res;
     }
@@ -329,6 +462,7 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         VfxOperationResult res = _session.UndoLast();
         PreviewMode = VfxPreviewMode.DraftA;
         SetStatus(res.Message, warning: !res.Ok);
+        if (res.Ok) MaybeAutoHotReload();
         StateChanged?.Invoke();
         return res;
     }
@@ -338,6 +472,7 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         VfxOperationResult res = _session.Redo();
         PreviewMode = VfxPreviewMode.DraftA;
         SetStatus(res.Message, warning: !res.Ok);
+        if (res.Ok) MaybeAutoHotReload();
         StateChanged?.Invoke();
         return res;
     }
@@ -354,6 +489,7 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         VfxOperationResult res = _session.SelectiveUndo(null, lastAi.TransactionId, policy);
         PreviewMode = VfxPreviewMode.DraftA;
         SetStatus(res.Message, warning: !res.Ok);
+        if (res.Ok) MaybeAutoHotReload();
         StateChanged?.Invoke();
         return res;
     }
@@ -393,12 +529,25 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
     public (bool Ok, string? AvfxPath, string Message) ExportHotReloadAvfx(string? outputDir = null)
     {
         string dir = string.IsNullOrWhiteSpace(outputDir)
-            ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "atlantis_vfx_preview")
+            ? (string.IsNullOrWhiteSpace(HotReloadOutputDir)
+                ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "atlantis_vfx_preview")
+                : HotReloadOutputDir)
             : outputDir;
         (bool ok, string? path, string msg) = VfxRuntimePreviewLauncher.WriteHotReloadAvfx(ActiveDocument, dir);
+        if (ok) LastHotReloadAvfxPath = path;
         SetStatus(msg, warning: !ok);
         StateChanged?.Invoke();
         return (ok, path, msg);
+    }
+
+    private void MaybeAutoHotReload()
+    {
+        if (!AutoHotReloadEnabled) return;
+        string dir = string.IsNullOrWhiteSpace(HotReloadOutputDir)
+            ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "atlantis_vfx_preview")
+            : HotReloadOutputDir;
+        (bool ok, string? path, _) = VfxRuntimePreviewLauncher.WriteHotReloadAvfx(ActiveDocument, dir);
+        if (ok) LastHotReloadAvfxPath = path;
     }
 
     public VfxBudgetSummary ComputeCurrentBudgetSummary()

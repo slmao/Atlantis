@@ -422,6 +422,8 @@ BufferBarrierPlan planBufferTransition(ResourceState before, ResourceState after
         return {VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, isSrc ? 0U : VK_ACCESS_SHADER_READ_BIT};
       case ResourceState::VertexStorageRead:
         return {VK_PIPELINE_STAGE_VERTEX_SHADER_BIT, isSrc ? 0U : VK_ACCESS_SHADER_READ_BIT};
+      case ResourceState::IndirectArgumentRead:
+        return {VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, isSrc ? 0U : VK_ACCESS_INDIRECT_COMMAND_READ_BIT};
       default:
         return {0, 0};
     }

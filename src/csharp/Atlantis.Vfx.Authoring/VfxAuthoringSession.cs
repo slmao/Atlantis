@@ -511,6 +511,66 @@ public sealed class VfxAuthoringSession
             slot.Revision, slot.Document.Id, slot.Document.ComputeSemanticHash(), Transaction: tx, Diagnostics: diags);
     }
 
+    // Spec 0292 R4: atomic undoable Catalog StaticMesh GUID assignment for 3D Mesh emitters.
+    public VfxOperationResult CommitCustomMeshGuidEdit(
+        string? documentId,
+        int expectedRevision,
+        string requestId,
+        string emitterId,
+        string? customMeshAssetGuid,
+        VfxActorKind actor = VfxActorKind.Human,
+        string? summary = null)
+    {
+        DocumentSlot? slot = GetSlot(documentId);
+        if (slot is null) return new(false, "DocumentNotFound", $"Unknown document '{documentId}'.", 0);
+        if (string.IsNullOrWhiteSpace(requestId) || !RequestIdPattern.IsMatch(requestId))
+            return new(false, "InvalidRequestId", "requestId must be 1..64 ASCII letters, digits, '.', '_', or '-'.", slot.Revision, slot.Document.Id);
+        if (slot.Document.IsReadOnly)
+            return new(false, "UnknownSchemaReadOnly", slot.Document.ReadOnlyReason ?? "Document is read-only.", slot.Revision, slot.Document.Id);
+        if (actor == VfxActorKind.Agent && !Policy.AllowAiDraftWrites)
+            return new(false, "WriteNotAuthorized", "AI mesh GUID writes require explicit authorization.", slot.Revision, slot.Document.Id);
+        if (expectedRevision != slot.Revision)
+            return new(false, "StaleRevision", $"Expected revision {expectedRevision}, but current draft is revision {slot.Revision}.", slot.Revision, slot.Document.Id);
+
+        string? normalized = string.IsNullOrWhiteSpace(customMeshAssetGuid) ? null : customMeshAssetGuid.Trim().ToLowerInvariant();
+        if (normalized is not null && !VfxBinaryCompiler.TryParseCanonicalGuidBytes(normalized, out _))
+            return new(false, "InvalidGuid", $"CustomMeshAssetGuid '{customMeshAssetGuid}' is not a canonical UUID.", slot.Revision, slot.Document.Id);
+
+        VfxEffectDocument candidate = slot.Document.Clone();
+        VfxEmitterModel? emitter = candidate.FindEmitter(emitterId);
+        if (emitter is null)
+            return new(false, "EmitterNotFound", $"Emitter '{emitterId}' not found.", slot.Revision, slot.Document.Id);
+        if (actor == VfxActorKind.Agent && emitter.AiLocked)
+            return new(false, "ScopeDenied", $"Emitter '{emitter.Id}' is locked against AI edits.", slot.Revision, slot.Document.Id);
+
+        double hadBefore = string.IsNullOrWhiteSpace(emitter.CustomMeshAssetGuid) ? 0.0 : 1.0;
+        emitter.CustomMeshAssetGuid = normalized;
+        double hasAfter = normalized is null ? 0.0 : 1.0;
+
+        IReadOnlyList<VfxDiagnostic> diags = VfxBinaryCompiler.Validate(candidate, Policy.MobileSmokeTickBudget);
+        if (diags.Any(static d => d.Severity == VfxDiagnosticSeverity.Error))
+            return new(false, "ValidationFailed", "Candidate failed validation after custom mesh GUID update.", slot.Revision, slot.Document.Id, Diagnostics: diags);
+
+        slot.UndoSnapshots.Push(slot.Document.Clone());
+        slot.RedoSnapshots.Clear();
+        slot.Document = candidate;
+        slot.Revision++;
+        slot.StagedProposal = null;
+
+        var tx = new VfxHistoryTransaction(
+            $"tx-{++_txSeq:000}",
+            slot.Revision,
+            actor,
+            requestId,
+            summary ?? $"Set {emitter.Id}.customMeshAssetGuid = {normalized ?? "(none)"}",
+            [new VfxFieldChange(emitter.Id, "customMeshAssetGuid", hadBefore, hasAfter)],
+            Undone: false);
+        slot.History.Add(tx);
+
+        return new(true, null, $"Updated {emitter.Id} custom StaticMesh GUID -> {normalized ?? "(procedural)"} (rev {slot.Revision}).",
+            slot.Revision, slot.Document.Id, slot.Document.ComputeSemanticHash(), Transaction: tx, Diagnostics: diags);
+    }
+
     public VfxOperationResult SetEmitterAiLock(string? documentId, string emitterId, bool locked)
     {
         DocumentSlot? slot = GetSlot(documentId);

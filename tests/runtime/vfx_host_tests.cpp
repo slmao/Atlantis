@@ -755,3 +755,37 @@ TEST_CASE("Spec 0291 R3-R4: Custom StaticMesh GUID batching, GPU Compute O(1) of
     CHECK(eval.snapshot().activeInstances == 0U);
   }
 }
+
+TEST_CASE("Spec 0292 R1: VfxHost atomic live .avfx hot-reload preserves handles, resets active instances, and rejects malformed bytes cleanly",
+          "[runtime][vfx]") {
+  VfxHost host;
+  const auto draftBytes = encodeVfxArtifact(makeImpactMetalProgram(24U, 54U));
+  REQUIRE(draftBytes.isOk());
+  const auto progHandle = host.registerProgramAvfx(draftBytes.value());
+  REQUIRE(progHandle.has_value());
+
+  const auto instHandle = host.playLooping(*progHandle, {.position = {1.0f, 2.0f, 3.0f}}, 42U, true);
+  REQUIRE(instHandle.has_value());
+  host.stepExactTicks(10U);
+  CHECK(host.snapshot().liveParticles == 72U);
+
+  // Malformed/truncated .avfx must fail atomically and leave existing program & live particles untouched.
+  const std::array<std::byte, 12> garbage{std::byte{0x41}, std::byte{0x56}, std::byte{0x46}, std::byte{0x58},
+                                          std::byte{0xFF}, std::byte{0x00}};
+  CHECK_FALSE(host.reloadProgramAvfx(*progHandle, garbage));
+  CHECK(host.evaluator().isHandleAlive(*instHandle));
+  CHECK(host.snapshot().liveParticles == 72U);
+
+  // Unknown handle is rejected.
+  CHECK_FALSE(host.reloadProgramAvfx(0x123456U, draftBytes.value()));
+
+  // Valid updated .avfx swaps program atomically, keeps instance handle alive, and resets cleanly to tick 0.
+  const auto updatedBytes = encodeVfxArtifact(makeImpactMetalProgram(12U, 36U));
+  REQUIRE(updatedBytes.isOk());
+  REQUIRE(host.reloadProgramAvfx(*progHandle, updatedBytes.value()));
+  CHECK(host.evaluator().isHandleAlive(*instHandle));
+  CHECK(host.snapshot().liveParticles == 0U);  // reset to pre-tick-0 clean state
+
+  host.stepExactTicks(1U);
+  CHECK(host.snapshot().liveParticles == 61U);  // 1 flash + 48 sparks + 12 smoke from reloaded program!
+}
