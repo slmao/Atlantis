@@ -571,21 +571,9 @@ atlantis::Result<RealizedMaterialCandidate, MaterialRealizationError> realizeOne
   if (const auto error = loadMap(packedTextureData, candidate.packedTextureAssetId, candidate.newPackedTexture,
                                 candidate.packedStagingBuffer, candidate.packedUploadRegions, packedTexture))
     return ResultT::Err(*error);
-  if (occlusionTextureData && packedTexture && candidate.occlusionTextureAssetId == candidate.packedTextureAssetId) {
-    // Spec 0288 / ADR 0325: shared packed ARM/ORM texture uploads once and binds to both slots.
-    occlusionTexture = packedTexture;
-  } else if (const auto error = loadMap(occlusionTextureData, candidate.occlusionTextureAssetId,
-                                        candidate.newOcclusionTexture, candidate.occlusionStagingBuffer,
-                                        candidate.occlusionUploadRegions, occlusionTexture)) {
+  if (const auto error = loadMap(occlusionTextureData, candidate.occlusionTextureAssetId, candidate.newOcclusionTexture,
+                                candidate.occlusionStagingBuffer, candidate.occlusionUploadRegions, occlusionTexture))
     return ResultT::Err(*error);
-  }
-  if (environmentEnabled && packedTexture && !occlusionTexture &&
-      materialData.kind == atlantis::asset_system::MaterialKind::PbrDirectLit) {
-    // Spec 0288 / ADR 0325: bind the existing 1x1 white defaultEmissiveTexture (r = 1.0) as neutral AO
-    // for MR-only IBL materials so existing occlusion_packed / deferred records_6|7 shaders serve
-    // all passes with zero new shader variants.
-    occlusionTexture = &defaultEmissiveTexture;
-  }
 
   const ShaderPairRef shaderPair =
       selectShaderPair(materialData.kind, unlitTexturedVertexInputLayout, unlitTexturedVertexSpirv,
@@ -814,17 +802,11 @@ std::unordered_map<atlantis::asset_system::AssetId, RealizedMaterialCandidate> r
     const auto* aoData = environmentEnabled && aoId ? &textureDataMap.at(aoId) : nullptr;
     const auto packedId = materialIt->second.metallicRoughnessMap;
     const auto* packedData = packedId ? &textureDataMap.at(packedId) : nullptr;
-    const auto& neutralAoPackedFrag =
-        normalMapTextureData ? occlusionNormalPackedFragmentSpirv : occlusionPackedFragmentSpirv;
-    const bool useNeutralAo = environmentEnabled && packedData != nullptr && aoData == nullptr &&
-                              materialIt->second.kind == atlantis::asset_system::MaterialKind::PbrDirectLit &&
-                              !neutralAoPackedFrag.empty();
-    const bool hasOcclusion = aoData != nullptr || useNeutralAo;
-    const bool ibl = environmentEnabled && (!packedData || hasOcclusion);
-    const auto& iblFragment = hasOcclusion
+    const bool ibl = environmentEnabled && (!packedData || aoData);
+    const auto& iblFragment = aoData
         ? (packedData ? occlusionPackedFragmentSpirv : occlusionFragmentSpirv)
         : pbrIblFragmentSpirv;
-    const auto& iblNormalFragment = hasOcclusion
+    const auto& iblNormalFragment = aoData
         ? (packedData ? occlusionNormalPackedFragmentSpirv : occlusionNormalFragmentSpirv)
         : pbrIblNormalMapFragmentSpirv;
     if (aoData && (normalMapTextureData ? iblNormalFragment : iblFragment).empty()) {
@@ -840,8 +822,7 @@ std::unordered_map<atlantis::asset_system::AssetId, RealizedMaterialCandidate> r
         materialIt->second.kind == atlantis::asset_system::MaterialKind::PbrDirectLit &&
         materialIt->second.alphaMode != atlantis::asset_system::MaterialAlphaMode::Blend &&
         materialIt->second.alphaMode != atlantis::asset_system::MaterialAlphaMode::Additive;
-    const unsigned recordVariant =
-        (normalMapTextureData ? 1u : 0u) | (packedData ? 2u : 0u) | (hasOcclusion ? 4u : 0u);
+    const unsigned recordVariant = (normalMapTextureData ? 1u : 0u) | (packedData ? 2u : 0u) | (aoData ? 4u : 0u);
 #endif
     auto candidateResult = realizeOneMaterialCandidate(
         device, unlitTexturedVertexInputLayout, unlitTexturedVertexSpirv, unlitTexturedFragmentSpirv,
