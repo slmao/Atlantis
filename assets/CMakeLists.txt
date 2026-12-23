@@ -1191,6 +1191,24 @@ set(ATLANTIS_vfx_firework_burst_METADATA_PATH "${ATLANTIS_vfx_firework_burst_MET
 set(ATLANTIS_vfx_firework_burst_GUID "${ATLANTIS_vfx_firework_burst_GUID}" PARENT_SCOPE)
 set(ATLANTIS_vfx_firework_burst_TARGET "${ATLANTIS_vfx_firework_burst_TARGET}" PARENT_SCOPE)
 
+atlantis_add_vfx_asset(
+  NAME vfx_arcane_vortex
+  SOURCE vfx/arcane_vortex.vfx.json
+)
+set(ATLANTIS_vfx_arcane_vortex_ARTIFACT_PATH "${ATLANTIS_vfx_arcane_vortex_ARTIFACT_PATH}" PARENT_SCOPE)
+set(ATLANTIS_vfx_arcane_vortex_METADATA_PATH "${ATLANTIS_vfx_arcane_vortex_METADATA_PATH}" PARENT_SCOPE)
+set(ATLANTIS_vfx_arcane_vortex_GUID "${ATLANTIS_vfx_arcane_vortex_GUID}" PARENT_SCOPE)
+set(ATLANTIS_vfx_arcane_vortex_TARGET "${ATLANTIS_vfx_arcane_vortex_TARGET}" PARENT_SCOPE)
+
+atlantis_add_vfx_asset(
+  NAME vfx_debris_shatter
+  SOURCE vfx/debris_shatter.vfx.json
+)
+set(ATLANTIS_vfx_debris_shatter_ARTIFACT_PATH "${ATLANTIS_vfx_debris_shatter_ARTIFACT_PATH}" PARENT_SCOPE)
+set(ATLANTIS_vfx_debris_shatter_METADATA_PATH "${ATLANTIS_vfx_debris_shatter_METADATA_PATH}" PARENT_SCOPE)
+set(ATLANTIS_vfx_debris_shatter_GUID "${ATLANTIS_vfx_debris_shatter_GUID}" PARENT_SCOPE)
+set(ATLANTIS_vfx_debris_shatter_TARGET "${ATLANTIS_vfx_debris_shatter_TARGET}" PARENT_SCOPE)
+
 # Plan 0046 Milestone 3 (Spec 0046 Q1/Q7, ADR-0094, Plan 0046 P9): the
 # Bistro street-at-night scene, assembled in one build step from the
 # fetched, SHA-256-pinned content (tools/content/fetch_bistro.ps1) plus the

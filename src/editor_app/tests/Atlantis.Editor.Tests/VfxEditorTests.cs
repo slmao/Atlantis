@@ -77,8 +77,21 @@ public static partial class Program
             Check(litEdit.Ok && MathF.Abs(ws.ActiveDocument.FindEmitter("smoke_puff")!.LightingInfluence - 0.65f) < 1e-4f,
                 "vfx-editor: commits F3 lightingInfluence edit on smoke_puff");
             var (previewOk, avfxFile, _) = ws.PrepareVulkanPreviewAvfx(tmpDir);
-            Check(previewOk && avfxFile is not null && File.Exists(avfxFile) && File.ReadAllBytes(avfxFile)[4] == 3,
-                "vfx-editor: PrepareVulkanPreviewAvfx writes valid .avfx v3 artifact");
+            Check(previewOk && avfxFile is not null && File.Exists(avfxFile) && File.ReadAllBytes(avfxFile)[4] == 4,
+                "vfx-editor: PrepareVulkanPreviewAvfx writes valid .avfx v4 artifact");
+
+            // Spec 0290 F4: arcane_vortex & debris_shatter templates, F4 force/collision edits, collision telemetry.
+            ws.LoadTemplate("arcane_vortex");
+            Check(ws.ActiveDocument.Id == "fx.arcane_vortex", "vfx-editor: loads arcane_vortex template");
+            VfxOperationResult turbEdit = ws.CommitHumanFieldEdit("vortex_embers", "turbulenceStrength", 5.5);
+            Check(turbEdit.Ok && MathF.Abs(ws.ActiveDocument.FindEmitter("vortex_embers")!.TurbulenceStrength - 5.5f) < 1e-4f,
+                "vfx-editor: commits F4 turbulenceStrength edit");
+
+            ws.LoadTemplate("debris_shatter");
+            Check(ws.ActiveDocument.Id == "fx.debris_shatter", "vfx-editor: loads debris_shatter template");
+            var (debSum, _) = ws.SimulateSummaries();
+            Check(debSum.TotalCollisions > 0UL && debSum.TotalSubEmitterSpawns > 0UL,
+                "vfx-editor: debris_shatter reports plane collisions and OnCollision sub-emitter spawns");
         }
         finally
         {

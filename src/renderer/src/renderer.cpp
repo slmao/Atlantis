@@ -1634,6 +1634,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       return dx * dx + dy * dy + dz * dz;
     };
 
+    // Spec 0290 R2 / ADR 0327 D3: hardware-instanced 3D VFX Mesh particles (PremultipliedAlpha).
+    if (vfxParticles != nullptr && !vfxParticles->blendMeshBatches.empty()) {
+      drawStats.mainPassDrawCalls +=
+          recordVfxMeshBatches(cmd, cameraUniformBuffer, *vfxParticles, vfxParticles->blendMeshBatches);
+    }
+
     // Spec 0278 R2: two-pointer back-to-front merge interleaving scene Blend meshes and Blend VFX particles.
     const std::size_t vfxBlendCount = vfxParticles != nullptr ? vfxParticles->blendParticles.size() : 0U;
     std::size_t vfxBlendIdx = 0U;

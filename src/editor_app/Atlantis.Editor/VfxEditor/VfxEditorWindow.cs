@@ -71,6 +71,12 @@ public sealed class VfxEditorWindow : Window
     private readonly TextBlock _lightingValue = new();
     private readonly Slider _fogSlider = new() { Minimum = 0.0, Maximum = 1.0 };
     private readonly TextBlock _fogValue = new();
+    private readonly Slider _turbulenceSlider = new() { Minimum = 0.0, Maximum = 12.0 };
+    private readonly TextBlock _turbulenceValue = new();
+    private readonly Slider _vortexSlider = new() { Minimum = -15.0, Maximum = 15.0 };
+    private readonly TextBlock _vortexValue = new();
+    private readonly Slider _bounceSlider = new() { Minimum = 0.0, Maximum = 1.0 };
+    private readonly TextBlock _bounceValue = new();
     private readonly TextBlock _moduleStackSummary = new();
 
     private readonly TextBlock _proposalBadge = new();
@@ -87,7 +93,7 @@ public sealed class VfxEditorWindow : Window
     public VfxEditorWindow(VfxEditorWorkspaceModel model)
     {
         _model = model;
-        Title = "Atlantis · VFX Co-Editing Studio (Spec 0287/0288/0289)";
+        Title = "Atlantis · VFX Co-Editing Studio (Spec 0287-0290)";
         Width = 1360;
         Height = 840;
         MinWidth = 980;
@@ -126,7 +132,11 @@ public sealed class VfxEditorWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 8, 0),
         });
-        _templateCombo.ItemsSource = new[] { "impact_metal", "firework_burst", "ribbon_trail", "muzzle_flash", "smoke_column", "fire_loop", "blank" };
+        _templateCombo.ItemsSource = new[]
+        {
+            "impact_metal", "firework_burst", "arcane_vortex", "debris_shatter",
+            "ribbon_trail", "muzzle_flash", "smoke_column", "fire_loop", "blank",
+        };
         _templateCombo.SelectedIndex = 0;
         _templateCombo.Width = 150;
         topBar.Children.Add(_templateCombo);
@@ -331,6 +341,9 @@ public sealed class VfxEditorWindow : Window
         stack.Children.Add(BuildLabeledSlider("HDR Intensity", _intensitySlider, _intensityValue));
         stack.Children.Add(BuildLabeledSlider("Scene Lighting Influence", _lightingSlider, _lightingValue));
         stack.Children.Add(BuildLabeledSlider("Height Fog Influence", _fogSlider, _fogValue));
+        stack.Children.Add(BuildLabeledSlider("Curl Turbulence (m/s²)", _turbulenceSlider, _turbulenceValue));
+        stack.Children.Add(BuildLabeledSlider("Vortex Swirl (m/s²)", _vortexSlider, _vortexValue));
+        stack.Children.Add(BuildLabeledSlider("Collision Bounce", _bounceSlider, _bounceValue));
 
         _moduleStackSummary.FontSize = 11;
         _moduleStackSummary.Foreground = BrushFromHex("#a1acbc");
@@ -471,6 +484,21 @@ public sealed class VfxEditorWindow : Window
             if (_syncingUi || e.Property != Slider.ValueProperty) return;
             _model.CommitHumanFieldEdit(_model.SelectedEmitterId, "fogInfluence", Math.Round(_fogSlider.Value, 2));
         };
+        _turbulenceSlider.PropertyChanged += (_, e) =>
+        {
+            if (_syncingUi || e.Property != Slider.ValueProperty) return;
+            _model.CommitHumanFieldEdit(_model.SelectedEmitterId, "turbulenceStrength", Math.Round(_turbulenceSlider.Value, 2));
+        };
+        _vortexSlider.PropertyChanged += (_, e) =>
+        {
+            if (_syncingUi || e.Property != Slider.ValueProperty) return;
+            _model.CommitHumanFieldEdit(_model.SelectedEmitterId, "vortexStrength", Math.Round(_vortexSlider.Value, 2));
+        };
+        _bounceSlider.PropertyChanged += (_, e) =>
+        {
+            if (_syncingUi || e.Property != Slider.ValueProperty) return;
+            _model.CommitHumanFieldEdit(_model.SelectedEmitterId, "collisionBounce", Math.Round(_bounceSlider.Value, 2));
+        };
 
         _acceptBtn.Click += (_, _) => _model.AcceptStagedProposal();
         _rejectBtn.Click += (_, _) => _model.RejectStagedProposal();
@@ -574,6 +602,8 @@ public sealed class VfxEditorWindow : Window
             if (sel is not null)
             {
                 _renderModeLabel.Text = $"{sel.BlendMode} · {sel.RenderMode}" +
+                                        (sel.RenderMode == VfxRenderKind.Mesh ? $" ({sel.MeshShape})" : "") +
+                                        (sel.CollisionMode != VfxCollisionKind.None ? $" · {sel.CollisionMode}" : "") +
                                         (sel.SoftFadeMeters > 1e-4f ? $" · Soft {sel.SoftFadeMeters:0.00}m" : "") +
                                         (sel.FlipbookBlend ? " · FlipBlend" : "") +
                                         (sel.TriggeredOnly ? " · TriggeredOnly" : "");
@@ -590,14 +620,20 @@ public sealed class VfxEditorWindow : Window
                 _lightingValue.Text = $"{sel.LightingInfluence:0.00}";
                 _fogSlider.Value = Math.Clamp(sel.FogInfluence, 0.0f, 1.0f);
                 _fogValue.Text = $"{sel.FogInfluence:0.00}";
+                _turbulenceSlider.Value = Math.Clamp(sel.TurbulenceStrength, 0.0f, 12.0f);
+                _turbulenceValue.Text = $"{sel.TurbulenceStrength:0.00}";
+                _vortexSlider.Value = Math.Clamp(sel.VortexStrength, -15.0f, 15.0f);
+                _vortexValue.Text = $"{sel.VortexStrength:0.00}";
+                _bounceSlider.Value = Math.Clamp(sel.CollisionBounce, 0.0f, 1.0f);
+                _bounceValue.Text = $"{sel.CollisionBounce:0.00}";
                 string subSummary = sel.SubEmitters.Count == 0
                     ? "none"
                     : string.Join(", ", sel.SubEmitters.Select(r => $"{r.Trigger}→{r.TargetEmitterId ?? r.TargetEmitterIndex?.ToString()}×{r.SpawnCount}"));
                 _moduleStackSummary.Text =
                     $"Spawn: burst={sel.BurstCount}, rate={sel.RatePerSecond:0.#}/s, cap={sel.Capacity}, triggeredOnly={sel.TriggeredOnly}\n" +
                     $"Initialize: shape={sel.EmitShape}, speed=[{sel.SpeedMin:0.#},{sel.SpeedMax:0.#}] m/s, life={sel.LifeTicksMin}..{sel.LifeTicksMax} F\n" +
-                    $"Update: gravityY={sel.Gravity[1]:0.#}, drag={sel.Drag:0.#}, buoyancy={sel.Buoyancy:0.#}\n" +
-                    $"Output: {sel.RenderMode}, {sel.BlendMode}, light={sel.LightingInfluence:0.00}, fog={sel.FogInfluence:0.00}\n" +
+                    $"Update: gravY={sel.Gravity[1]:0.#}, turb={sel.TurbulenceStrength:0.#}, vortex={sel.VortexStrength:0.#}, col={sel.CollisionMode}\n" +
+                    $"Output: {sel.RenderMode}{(sel.RenderMode == VfxRenderKind.Mesh ? $"({sel.MeshShape})" : "")}, {sel.BlendMode}, light={sel.LightingInfluence:0.00}, fog={sel.FogInfluence:0.00}\n" +
                     $"Sub-Emitters: {subSummary}";
             }
 
@@ -605,9 +641,10 @@ public sealed class VfxEditorWindow : Window
             _timelineSlider.Value = _model.CurrentTick;
             _timeLabel.Text = $"{_model.CurrentTick:00} F / {_model.CurrentTick / 60.0:0.00} s";
             (VfxSimulationSummary sumA, VfxSimulationSummary? sumB) = _model.SimulateSummaries();
-            _seedStat.Text = sumA.TotalSubEmitterSpawns > 0
-                ? $"SEED {doc.Seed} · SubSpawns {sumA.TotalSubEmitterSpawns}"
-                : $"SEED {doc.Seed}";
+            var seedParts = new List<string> { $"SEED {doc.Seed}" };
+            if (sumA.TotalSubEmitterSpawns > 0) seedParts.Add($"SubSpawns {sumA.TotalSubEmitterSpawns}");
+            if (sumA.TotalCollisions > 0) seedParts.Add($"Collisions {sumA.TotalCollisions}");
+            _seedStat.Text = string.Join(" · ", seedParts);
             _peakStat.Text = sumB is null
                 ? $"Peak: {sumA.PeakLiveParticles}"
                 : $"Peak: {sumA.PeakLiveParticles} → {sumB.PeakLiveParticles}";
@@ -785,6 +822,46 @@ public sealed class VfxEditorWindow : Window
                     });
                     continue;
                 }
+            }
+
+            if (item.P.RenderMode == VfxRenderKind.Mesh)
+            {
+                double rad = Math.Clamp(item.P.Width * item.Scale * 0.45, 3.0, 72.0);
+                if (item.P.MeshShape == VfxMeshShapeKind.Ring)
+                {
+                    var ring = new Ellipse
+                    {
+                        Width = rad * 2.4,
+                        Height = rad * 0.95,
+                        Stroke = brush,
+                        StrokeThickness = Math.Clamp(rad * 0.22, 1.5, 5.0),
+                    };
+                    Canvas.SetLeft(ring, item.X - rad * 1.2);
+                    Canvas.SetTop(ring, item.Y - rad * 0.475);
+                    canvas.Children.Add(ring);
+                }
+                else
+                {
+                    double ca = Math.Cos(item.P.Rotation);
+                    double sa = Math.Sin(item.P.Rotation);
+                    double rx = rad * 0.85;
+                    double ry = rad * 1.25;
+                    var poly = new Polygon
+                    {
+                        Fill = brush,
+                        Stroke = new SolidColorBrush(Color.FromArgb(a, 240, 248, 255)),
+                        StrokeThickness = 0.8,
+                        Points =
+                        [
+                            new Point(item.X - sa * ry, item.Y - ca * ry),
+                            new Point(item.X + ca * rx, item.Y - sa * rx),
+                            new Point(item.X + sa * ry, item.Y + ca * ry),
+                            new Point(item.X - ca * rx, item.Y + sa * rx),
+                        ],
+                    };
+                    canvas.Children.Add(poly);
+                }
+                continue;
             }
 
             double dia = Math.Clamp(item.P.Width * item.Scale * 0.65, 3.0, 140.0);

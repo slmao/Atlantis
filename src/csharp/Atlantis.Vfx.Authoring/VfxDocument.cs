@@ -33,6 +33,23 @@ public enum VfxRenderKind : byte
     Billboard = 0,
     StretchedBillboard = 1,
     Ribbon = 2,
+    Mesh = 3,
+}
+
+public enum VfxCollisionKind : byte
+{
+    None = 0,
+    Bounce = 1,
+    Kill = 2,
+}
+
+public enum VfxMeshShapeKind : byte
+{
+    None = 0,
+    Cube = 1,
+    Octahedron = 2,
+    Shard = 3,
+    Ring = 4,
 }
 
 public enum VfxBlendKind : byte
@@ -54,6 +71,7 @@ public enum VfxSubEmitterTriggerKind : byte
     None = 0,
     OnBirth = 1,
     OnDeath = 2,
+    OnCollision = 3,
 }
 
 public sealed class VfxSubEmitterRuleModel
@@ -169,6 +187,21 @@ public sealed class VfxEmitterModel
     public float FogInfluence { get; set; }
     public List<VfxSubEmitterRuleModel> SubEmitters { get; set; } = [];
 
+    // Spec 0290 (F4 / .avfx v4) additive fields:
+    public float TurbulenceStrength { get; set; }
+    public float TurbulenceFrequency { get; set; } = 1.0f;
+    public float TurbulenceScrollSpeed { get; set; } = 0.5f;
+    public float VortexStrength { get; set; }
+    public float VortexPull { get; set; }
+    public VfxCollisionKind CollisionMode { get; set; } = VfxCollisionKind.None;
+    public float CollisionPlaneY { get; set; }
+    public float CollisionBounce { get; set; } = 0.45f;
+    public float CollisionFriction { get; set; } = 0.25f;
+    public float CollisionRadius { get; set; } = 0.05f;
+    public VfxMeshShapeKind MeshShape { get; set; } = VfxMeshShapeKind.None;
+    public float[] MeshScale { get; set; } = [1.0f, 1.0f, 1.0f];
+    public float[] SpinAxis { get; set; } = [0.0f, 1.0f, 0.0f];
+
     public static float[] MakeConstantCurve(float value)
     {
         var arr = new float[CurveSampleCount];
@@ -243,6 +276,19 @@ public sealed class VfxEmitterModel
         LightingInfluence = LightingInfluence,
         FogInfluence = FogInfluence,
         SubEmitters = SubEmitters.Select(static r => r.Clone()).ToList(),
+        TurbulenceStrength = TurbulenceStrength,
+        TurbulenceFrequency = TurbulenceFrequency,
+        TurbulenceScrollSpeed = TurbulenceScrollSpeed,
+        VortexStrength = VortexStrength,
+        VortexPull = VortexPull,
+        CollisionMode = CollisionMode,
+        CollisionPlaneY = CollisionPlaneY,
+        CollisionBounce = CollisionBounce,
+        CollisionFriction = CollisionFriction,
+        CollisionRadius = CollisionRadius,
+        MeshShape = MeshShape,
+        MeshScale = (float[])MeshScale.Clone(),
+        SpinAxis = (float[])SpinAxis.Clone(),
     };
 }
 
@@ -854,6 +900,345 @@ public sealed class VfxEffectDocument
         };
     }
 
+    public static VfxEffectDocument CreateArcaneVortex()
+    {
+        var embers = new VfxEmitterModel
+        {
+            Id = "vortex_embers",
+            DisplayName = "旋涡余烬 Vortex Embers",
+            Enabled = true,
+            Space = VfxSpace.World,
+            EmitShape = VfxShapeKind.Sphere,
+            RenderMode = VfxRenderKind.StretchedBillboard,
+            BlendMode = VfxBlendKind.Additive,
+            ProceduralShape = VfxProceduralKind.SparkStreak,
+            StartTick = 0u,
+            BurstCount = 16u,
+            RatePerSecond = 45.0f,
+            EmitDurationTicks = 60u,
+            LoopCount = 0u,
+            LoopPeriodTicks = 60u,
+            Capacity = 256u,
+            LocalOffset = [0.0f, 0.25f, 0.0f],
+            ShapeRadius = 1.6f,
+            SpeedMin = 0.6f,
+            SpeedMax = 1.8f,
+            TiltMinRadians = 0.1f,
+            TiltMaxRadians = 1.0f,
+            LifeTicksMin = 48u,
+            LifeTicksMax = 72u,
+            SizeMin = 0.09f,
+            SizeMax = 0.18f,
+            BaseColorRgba = [0.38f, 0.78f, 1.0f, 1.0f],
+            HdrIntensity = 3.6f,
+            Buoyancy = 1.4f,
+            Drag = 0.85f,
+            StretchFactor = 0.06f,
+            StretchMinLength = 0.12f,
+            FogInfluence = 0.35f,
+            TurbulenceStrength = 4.2f,
+            TurbulenceFrequency = 0.85f,
+            TurbulenceScrollSpeed = 0.65f,
+            VortexStrength = 9.5f,
+            VortexPull = 3.2f,
+        };
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            float u = i / (float)(VfxEmitterModel.CurveSampleCount - 1);
+            embers.SizeOverLifeLut[i] = 0.7f + 0.5f * MathF.Sin(u * MathF.PI);
+            embers.ColorOverLifeLut[i * 4 + 3] = MathF.Min(1.0f, u * 5.0f) * MathF.Pow(1.0f - u, 1.4f);
+        }
+
+        var shards = new VfxEmitterModel
+        {
+            Id = "crystal_shards",
+            DisplayName = "晶石碎片 Crystal Shards",
+            Enabled = true,
+            Space = VfxSpace.World,
+            EmitShape = VfxShapeKind.Sphere,
+            RenderMode = VfxRenderKind.Mesh,
+            BlendMode = VfxBlendKind.PremultipliedAlpha,
+            ProceduralShape = VfxProceduralKind.Texture,
+            StartTick = 0u,
+            BurstCount = 8u,
+            RatePerSecond = 12.0f,
+            EmitDurationTicks = 60u,
+            LoopCount = 0u,
+            LoopPeriodTicks = 60u,
+            Capacity = 96u,
+            LocalOffset = [0.0f, 0.4f, 0.0f],
+            ShapeRadius = 1.4f,
+            SpeedMin = 0.5f,
+            SpeedMax = 1.6f,
+            TiltMinRadians = 0.15f,
+            TiltMaxRadians = 0.9f,
+            LifeTicksMin = 60u,
+            LifeTicksMax = 84u,
+            SizeMin = 0.20f,
+            SizeMax = 0.34f,
+            RotationMaxRadians = 6.2831853f,
+            BaseColorRgba = [0.46f, 0.68f, 1.0f, 0.92f],
+            HdrIntensity = 1.8f,
+            Buoyancy = 0.9f,
+            Drag = 0.6f,
+            AngularVelocityMin = -3.8f,
+            AngularVelocityMax = 3.8f,
+            LightingInfluence = 0.85f,
+            FogInfluence = 0.75f,
+            TurbulenceStrength = 2.4f,
+            TurbulenceFrequency = 0.7f,
+            TurbulenceScrollSpeed = 0.5f,
+            VortexStrength = 7.0f,
+            VortexPull = 2.2f,
+            MeshShape = VfxMeshShapeKind.Octahedron,
+            MeshScale = [0.65f, 1.35f, 0.65f],
+            SpinAxis = [0.0f, 0.0f, 0.0f],
+        };
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            float u = i / (float)(VfxEmitterModel.CurveSampleCount - 1);
+            shards.SizeOverLifeLut[i] = 0.6f + 0.55f * MathF.Sin(u * MathF.PI);
+            shards.ColorOverLifeLut[i * 4 + 3] = MathF.Min(1.0f, u * 6.0f) * MathF.Pow(1.0f - u, 1.2f);
+        }
+
+        var rings = new VfxEmitterModel
+        {
+            Id = "arcane_rings",
+            DisplayName = "奥术光环 Arcane Rings",
+            Enabled = true,
+            Space = VfxSpace.World,
+            EmitShape = VfxShapeKind.Point,
+            RenderMode = VfxRenderKind.Mesh,
+            BlendMode = VfxBlendKind.Additive,
+            ProceduralShape = VfxProceduralKind.Texture,
+            StartTick = 0u,
+            BurstCount = 2u,
+            RatePerSecond = 3.0f,
+            EmitDurationTicks = 60u,
+            LoopCount = 0u,
+            LoopPeriodTicks = 60u,
+            Capacity = 32u,
+            LocalOffset = [0.0f, 0.35f, 0.0f],
+            SpeedMin = 0.25f,
+            SpeedMax = 0.55f,
+            TiltMinRadians = 1.45f,
+            TiltMaxRadians = 1.57f,
+            LifeTicksMin = 54u,
+            LifeTicksMax = 66u,
+            SizeMin = 0.75f,
+            SizeMax = 1.05f,
+            BaseColorRgba = [0.55f, 0.35f, 1.0f, 0.85f],
+            HdrIntensity = 2.8f,
+            Buoyancy = 0.75f,
+            Drag = 0.45f,
+            AngularVelocityMin = 2.4f,
+            AngularVelocityMax = 3.6f,
+            LightingInfluence = 0.25f,
+            FogInfluence = 0.30f,
+            MeshShape = VfxMeshShapeKind.Ring,
+            MeshScale = [1.8f, 0.35f, 1.8f],
+            SpinAxis = [0.0f, 1.0f, 0.0f],
+        };
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            float u = i / (float)(VfxEmitterModel.CurveSampleCount - 1);
+            rings.SizeOverLifeLut[i] = 0.65f + 0.9f * u;
+            rings.ColorOverLifeLut[i * 4 + 3] = MathF.Min(1.0f, u * 5.0f) * MathF.Pow(1.0f - u, 1.35f);
+        }
+
+        return new VfxEffectDocument
+        {
+            Schema = CurrentSchema,
+            Id = "fx.arcane_vortex",
+            AssetGuid = "a1f20290-0001-4a2b-8c3d-100000000001",
+            DisplayName = "奥术漩涡 Arcane_Vortex",
+            TickHz = 60u,
+            Seed = 204u,
+            BoundsMin = [-6.0f, -0.5f, -6.0f],
+            BoundsMax = [6.0f, 8.0f, 6.0f],
+            Parameters =
+            [
+                new VfxParameterModel { Id = "intensity", Type = VfxParameterKind.Float, DefaultValue = [1.0f, 0.0f, 0.0f, 1.0f], MinValue = 0.0f, MaxValue = 4.0f },
+                new VfxParameterModel { Id = "tint", Type = VfxParameterKind.LinearRgb, DefaultValue = [0.35f, 0.72f, 1.0f, 1.0f], MinValue = 0.0f, MaxValue = 4.0f },
+            ],
+            Emitters = [embers, shards, rings],
+        };
+    }
+
+    public static VfxEffectDocument CreateDebrisShatter()
+    {
+        var shards = new VfxEmitterModel
+        {
+            Id = "rock_shards",
+            DisplayName = "碎岩弹跳 Rock Shards",
+            Enabled = true,
+            Space = VfxSpace.World,
+            EmitShape = VfxShapeKind.Cone,
+            RenderMode = VfxRenderKind.Mesh,
+            BlendMode = VfxBlendKind.PremultipliedAlpha,
+            ProceduralShape = VfxProceduralKind.Texture,
+            StartTick = 0u,
+            BurstCount = 20u,
+            LoopCount = 1u,
+            LoopPeriodTicks = 120u,
+            Capacity = 64u,
+            LocalOffset = [0.0f, 1.4f, 0.0f],
+            ShapeRadius = 0.25f,
+            ConeAngleRadians = 1.05f,
+            SpeedMin = 3.2f,
+            SpeedMax = 6.8f,
+            TiltMinRadians = 0.35f,
+            TiltMaxRadians = 1.15f,
+            LifeTicksMin = 75u,
+            LifeTicksMax = 105u,
+            SizeMin = 0.22f,
+            SizeMax = 0.42f,
+            RotationMaxRadians = 6.2831853f,
+            BaseColorRgba = [0.58f, 0.50f, 0.44f, 1.0f],
+            HdrIntensity = 1.0f,
+            Gravity = [0.0f, -14.0f, 0.0f],
+            Drag = 0.25f,
+            AngularVelocityMin = -6.5f,
+            AngularVelocityMax = 6.5f,
+            LightingInfluence = 0.95f,
+            FogInfluence = 0.85f,
+            CollisionMode = VfxCollisionKind.Bounce,
+            CollisionPlaneY = 0.0f,
+            CollisionBounce = 0.48f,
+            CollisionFriction = 0.32f,
+            CollisionRadius = 0.14f,
+            MeshShape = VfxMeshShapeKind.Shard,
+            MeshScale = [0.85f, 1.35f, 0.65f],
+            SpinAxis = [0.0f, 0.0f, 0.0f],
+            SubEmitters =
+            [
+                new VfxSubEmitterRuleModel
+                {
+                    Trigger = VfxSubEmitterTriggerKind.OnCollision,
+                    TargetEmitterId = "impact_sparks",
+                    SpawnCount = 4u,
+                    Probability = 1.0f,
+                    InheritVelocity = 0.25f,
+                    InheritColor = false,
+                },
+                new VfxSubEmitterRuleModel
+                {
+                    Trigger = VfxSubEmitterTriggerKind.OnCollision,
+                    TargetEmitterId = "impact_dust",
+                    SpawnCount = 2u,
+                    Probability = 1.0f,
+                    InheritVelocity = 0.10f,
+                    InheritColor = false,
+                },
+            ],
+        };
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            float u = i / (float)(VfxEmitterModel.CurveSampleCount - 1);
+            shards.SizeOverLifeLut[i] = 1.0f - 0.25f * u * u;
+            shards.ColorOverLifeLut[i * 4 + 3] = u < 0.85f ? 1.0f : MathF.Max(0.0f, (1.0f - u) / 0.15f);
+        }
+
+        var sparks = new VfxEmitterModel
+        {
+            Id = "impact_sparks",
+            DisplayName = "撞击火花 Impact Sparks",
+            Enabled = true,
+            Space = VfxSpace.World,
+            EmitShape = VfxShapeKind.Sphere,
+            RenderMode = VfxRenderKind.StretchedBillboard,
+            BlendMode = VfxBlendKind.Additive,
+            ProceduralShape = VfxProceduralKind.SparkStreak,
+            TriggeredOnly = true,
+            BurstCount = 0u,
+            Capacity = 256u,
+            ShapeRadius = 0.06f,
+            SpeedMin = 2.0f,
+            SpeedMax = 5.5f,
+            TiltMinRadians = 0.25f,
+            TiltMaxRadians = 1.25f,
+            LifeTicksMin = 14u,
+            LifeTicksMax = 24u,
+            SizeMin = 0.06f,
+            SizeMax = 0.12f,
+            BaseColorRgba = [1.0f, 0.70f, 0.22f, 1.0f],
+            HdrIntensity = 4.2f,
+            Gravity = [0.0f, -12.0f, 0.0f],
+            Drag = 1.2f,
+            StretchFactor = 0.06f,
+            StretchMinLength = 0.10f,
+            FogInfluence = 0.35f,
+            CollisionMode = VfxCollisionKind.Kill,
+            CollisionPlaneY = -0.02f,
+            CollisionRadius = 0.02f,
+        };
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            float u = i / (float)(VfxEmitterModel.CurveSampleCount - 1);
+            sparks.SizeOverLifeLut[i] = 1.0f - 0.5f * u;
+            sparks.ColorOverLifeLut[i * 4 + 3] = MathF.Pow(1.0f - u, 1.5f);
+        }
+
+        var dust = new VfxEmitterModel
+        {
+            Id = "impact_dust",
+            DisplayName = "溅射尘雾 Impact Dust",
+            Enabled = true,
+            Space = VfxSpace.World,
+            EmitShape = VfxShapeKind.Sphere,
+            RenderMode = VfxRenderKind.Billboard,
+            BlendMode = VfxBlendKind.PremultipliedAlpha,
+            ProceduralShape = VfxProceduralKind.SoftSmokePuff,
+            TriggeredOnly = true,
+            BurstCount = 0u,
+            Capacity = 128u,
+            ShapeRadius = 0.18f,
+            SpeedMin = 0.35f,
+            SpeedMax = 1.1f,
+            TiltMinRadians = 0.15f,
+            TiltMaxRadians = 0.95f,
+            LifeTicksMin = 30u,
+            LifeTicksMax = 44u,
+            SizeMin = 0.55f,
+            SizeMax = 0.95f,
+            RotationMaxRadians = 6.2831853f,
+            BaseColorRgba = [0.62f, 0.58f, 0.52f, 0.65f],
+            HdrIntensity = 1.0f,
+            Buoyancy = 0.45f,
+            Drag = 2.4f,
+            SoftFadeMeters = 0.30f,
+            LightingInfluence = 0.85f,
+            FogInfluence = 0.90f,
+            TurbulenceStrength = 1.8f,
+            TurbulenceFrequency = 1.2f,
+            TurbulenceScrollSpeed = 0.4f,
+        };
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            float u = i / (float)(VfxEmitterModel.CurveSampleCount - 1);
+            dust.SizeOverLifeLut[i] = 0.55f + 1.25f * u;
+            dust.ColorOverLifeLut[i * 4 + 3] = MathF.Min(1.0f, u * 5.0f) * MathF.Pow(1.0f - u, 1.5f);
+        }
+
+        return new VfxEffectDocument
+        {
+            Schema = CurrentSchema,
+            Id = "fx.debris_shatter",
+            AssetGuid = "a1f20290-0002-4a2b-8c3d-100000000002",
+            DisplayName = "碎岩崩裂 Debris_Shatter",
+            TickHz = 60u,
+            Seed = 307u,
+            BoundsMin = [-6.0f, -0.5f, -6.0f],
+            BoundsMax = [6.0f, 6.0f, 6.0f],
+            Parameters =
+            [
+                new VfxParameterModel { Id = "intensity", Type = VfxParameterKind.Float, DefaultValue = [1.0f, 0.0f, 0.0f, 1.0f], MinValue = 0.0f, MaxValue = 4.0f },
+                new VfxParameterModel { Id = "tint", Type = VfxParameterKind.LinearRgb, DefaultValue = [0.92f, 0.68f, 0.48f, 1.0f], MinValue = 0.0f, MaxValue = 4.0f },
+            ],
+            Emitters = [shards, sparks, dust],
+        };
+    }
+
     public static VfxEffectDocument CreateFromTemplate(string templateName, string? idOverride = null)
     {
         VfxEffectDocument doc = templateName.ToLowerInvariant() switch
@@ -864,8 +1249,10 @@ public sealed class VfxEffectDocument
             "fire" or "fire_loop" => CreateFireLoop(),
             "ribbon" or "ribbon_trail" => CreateRibbonTrail(),
             "firework" or "firework_burst" => CreateFireworkBurst(),
+            "vortex" or "arcane_vortex" => CreateArcaneVortex(),
+            "debris" or "debris_shatter" => CreateDebrisShatter(),
             "blank" => CreateBlank(),
-            _ => throw new ArgumentException($"Unknown VFX template '{templateName}'. Supported: impact_metal, muzzle_flash, smoke_column, fire_loop, ribbon_trail, firework_burst, blank."),
+            _ => throw new ArgumentException($"Unknown VFX template '{templateName}'. Supported: impact_metal, muzzle_flash, smoke_column, fire_loop, ribbon_trail, firework_burst, arcane_vortex, debris_shatter, blank."),
         };
         if (!string.IsNullOrWhiteSpace(idOverride)) doc.Id = idOverride;
         return doc;

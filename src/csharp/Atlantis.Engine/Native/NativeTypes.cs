@@ -639,6 +639,8 @@ internal enum NativeVfxCommandKind : uint
     StepTicks = 6u,
     StepSeconds = 7u,
     ClearAll = 8u,
+    AttachEntity = 9u,
+    DetachEntity = 10u,
 }
 
 // 128-byte sequential layout matching AtlantisVfxCommand in atlantis_runtime_capi.h (Spec 0278 R4).
@@ -775,6 +777,38 @@ internal unsafe struct NativeVfxCommand
     {
         StructSize = (uint)sizeof(NativeVfxCommand),
         Kind = (uint)NativeVfxCommandKind.ClearAll,
+        FixedTick = fixedTick,
+        Sequence = sequence,
+    };
+
+    internal static NativeVfxCommand CreateAttachEntity(ulong instanceHandle, EntityGuid entity, Vector3 localOffset,
+                                                        float scale, bool followRotation, bool autoDrainOnDestroy,
+                                                        ulong fixedTick, uint sequence)
+    {
+        var cmd = new NativeVfxCommand
+        {
+            StructSize = (uint)sizeof(NativeVfxCommand),
+            Kind = (uint)NativeVfxCommandKind.AttachEntity,
+            InstanceHandle = instanceHandle,
+            PosX = localOffset.X,
+            PosY = localOffset.Y,
+            PosZ = localOffset.Z,
+            Scale = scale > 0.0f ? scale : 1.0f,
+            UseSeedOverride = followRotation ? (byte)1 : (byte)0,
+            StopMode = autoDrainOnDestroy ? (byte)1 : (byte)0,
+            FixedTick = fixedTick,
+            Sequence = sequence,
+        };
+        NativeGuid ng = NativeGuid.FromEntity(entity);
+        for (int i = 0; i < 16; ++i) cmd.ParamId[i] = ng.Bytes[i];
+        return cmd;
+    }
+
+    internal static NativeVfxCommand CreateDetachEntity(ulong instanceHandle, ulong fixedTick, uint sequence) => new()
+    {
+        StructSize = (uint)sizeof(NativeVfxCommand),
+        Kind = (uint)NativeVfxCommandKind.DetachEntity,
+        InstanceHandle = instanceHandle,
         FixedTick = fixedTick,
         Sequence = sequence,
     };

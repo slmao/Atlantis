@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 18u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 19u) return 6;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
   if (offsetof(AtlantisAnimationPlayBatchItem, entity) != 0u) return 69;
@@ -82,6 +82,8 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (sizeof(AtlantisVfxCommandResult) != 16u) return 134;
   if (sizeof(AtlantisVfxStats) != 64u) return 135;
   if (offsetof(AtlantisVfxStats, struct_size) != 0u) return 136;
+  if (ATLANTIS_VFX_CMD_ATTACH_ENTITY != 9) return 143;
+  if (ATLANTIS_VFX_CMD_DETACH_ENTITY != 10) return 144;
   /* Reference v1.1-v1.8 function pointers for C11 linkage verification. */
   if (&atlantis_rt_get_entity_transforms == NULL) return 7;
   if (&atlantis_rt_set_entity_transforms == NULL) return 8;

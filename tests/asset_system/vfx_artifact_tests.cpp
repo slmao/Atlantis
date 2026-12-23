@@ -276,7 +276,7 @@ TEST_CASE("Spec 0289 R1: .avfx v3 sub-emitters, DAG/depth validation, v1/v2 back
   REQUIRE(firework.emitters.size() == 3U);
   REQUIRE(firework.emitters[0].subEmitters.size() == 2U);
 
-  const auto encV3 = encodeVfxArtifact(firework);
+  const auto encV3 = encodeVfxArtifactV3(firework);
   REQUIRE(encV3.isOk());
   CHECK(std::to_integer<std::uint8_t>(encV3.value()[4]) == 3U);
   const auto decV3 = decodeVfxArtifact(encV3.value());
@@ -299,7 +299,7 @@ TEST_CASE("Spec 0289 R1: .avfx v3 sub-emitters, DAG/depth validation, v1/v2 back
   CHECK(out.emitters[2].triggeredOnly);
   CHECK(out.emitters[2].lightingInfluence == Catch::Approx(0.85f));
   CHECK(out.emitters[2].fogInfluence == Catch::Approx(0.90f));
-  CHECK(encodeVfxArtifact(out).value() == encV3.value());
+  CHECK(encodeVfxArtifactV3(out).value() == encV3.value());
 
   // 2. Legacy v2 bytes decode cleanly with F3 defaults (lighting=0, fog=0, triggeredOnly=false, subEmitters empty).
   const VfxProgram impact = makeImpactMetalProgram();
@@ -413,5 +413,142 @@ TEST_CASE("Spec 0289 R1: .avfx v3 sub-emitters, DAG/depth validation, v1/v2 back
   CHECK(loaded.value().emitters[1].triggeredOnly);
   CHECK(loaded.value().emitters[1].lightingInfluence == Catch::Approx(0.75f));
   CHECK(loaded.value().emitters[1].fogInfluence == Catch::Approx(0.85f));
+  std::filesystem::remove_all(tmpDir, ec);
+}
+
+TEST_CASE("Spec 0290 R1: .avfx v4 forces, collision (OnCollision), 3D Mesh validation, v3 backward-compat decode, and F4 cook/load",
+          "[asset_system][vfx]") {
+  // 1. Arcane_Vortex & Debris_Shatter round-trip losslessly in .avfx v4 (version byte == 4U).
+  const VfxProgram vortex = makeArcaneVortexProgram();
+  const VfxProgram debris = makeDebrisShatterProgram();
+  REQUIRE(validateVfxProgram(vortex).isOk());
+  REQUIRE(validateVfxProgram(debris).isOk());
+
+  // Legacy v3 encoder rejects F4 features (Mesh, turbulence, vortex, collision, OnCollision).
+  CHECK(encodeVfxArtifactV3(vortex).isErr());
+  CHECK(encodeVfxArtifactV3(debris).isErr());
+
+  const auto encVortex = encodeVfxArtifact(vortex);
+  REQUIRE(encVortex.isOk());
+  CHECK(std::to_integer<std::uint8_t>(encVortex.value()[4]) == 4U);
+  const auto decVortex = decodeVfxArtifact(encVortex.value());
+  REQUIRE(decVortex.isOk());
+  CHECK(decVortex.value().emitters[0].turbulenceStrength == Catch::Approx(4.2f));
+  CHECK(decVortex.value().emitters[0].vortexStrength == Catch::Approx(9.5f));
+  CHECK(decVortex.value().emitters[1].renderMode == VfxRenderMode::Mesh);
+  CHECK(decVortex.value().emitters[1].meshShape == VfxMeshShape::Octahedron);
+  CHECK(decVortex.value().emitters[2].meshShape == VfxMeshShape::Ring);
+  CHECK(encodeVfxArtifact(decVortex.value()).value() == encVortex.value());
+
+  const auto encDebris = encodeVfxArtifact(debris);
+  REQUIRE(encDebris.isOk());
+  const auto decDebris = decodeVfxArtifact(encDebris.value());
+  REQUIRE(decDebris.isOk());
+  CHECK(decDebris.value().emitters[0].collisionMode == VfxCollisionMode::Bounce);
+  CHECK(decDebris.value().emitters[0].collisionBounce == Catch::Approx(0.48f));
+  CHECK(decDebris.value().emitters[0].collisionFriction == Catch::Approx(0.32f));
+  CHECK(decDebris.value().emitters[0].meshShape == VfxMeshShape::Shard);
+  REQUIRE(decDebris.value().emitters[0].subEmitters.size() == 2U);
+  CHECK(decDebris.value().emitters[0].subEmitters[0].trigger == VfxSubEmitterTrigger::OnCollision);
+  CHECK(decDebris.value().emitters[1].collisionMode == VfxCollisionMode::Kill);
+  CHECK(encodeVfxArtifact(decDebris.value()).value() == encDebris.value());
+
+  // 2. Legacy v3 decode fills F4 defaults cleanly.
+  const auto encLegacyV3 = encodeVfxArtifactV3(makeFireworkBurstProgram());
+  REQUIRE(encLegacyV3.isOk());
+  const auto decLegacyV3 = decodeVfxArtifact(encLegacyV3.value());
+  REQUIRE(decLegacyV3.isOk());
+  CHECK(decLegacyV3.value().emitters[0].turbulenceStrength == Catch::Approx(0.0f));
+  CHECK(decLegacyV3.value().emitters[0].vortexStrength == Catch::Approx(0.0f));
+  CHECK(decLegacyV3.value().emitters[0].collisionMode == VfxCollisionMode::None);
+  CHECK(decLegacyV3.value().emitters[0].meshShape == VfxMeshShape::None);
+
+  // 3. F4 validation rejects Mesh without meshShape, invalid bounce/frequency, and OnCollision cycles.
+  {
+    VfxProgram badMesh = debris;
+    badMesh.emitters[0].meshShape = VfxMeshShape::None;
+    CHECK(validateVfxProgram(badMesh).isErr());
+  }
+  {
+    VfxProgram badFreq = vortex;
+    badFreq.emitters[0].turbulenceFrequency = 0.0f;
+    CHECK(validateVfxProgram(badFreq).isErr());
+  }
+  {
+    VfxProgram badBounce = debris;
+    badBounce.emitters[0].collisionBounce = 1.5f;
+    CHECK(validateVfxProgram(badBounce).isErr());
+  }
+  {
+    VfxProgram badCycle = debris;
+    badCycle.emitters[1].subEmitters.push_back(
+        {.trigger = VfxSubEmitterTrigger::OnCollision, .targetEmitterIndex = 0U, .spawnCount = 2U});
+    CHECK(validateVfxProgram(badCycle).isErr());
+  }
+
+  // 4. Native JSON cookVfx + loadVfxProgram for F4 JSON fields.
+  const std::filesystem::path tmpDir = std::filesystem::temp_directory_path() / "atlantis_vfx_f4_cook_test";
+  std::error_code ec;
+  std::filesystem::remove_all(tmpDir, ec);
+  std::filesystem::create_directories(tmpDir, ec);
+  const std::filesystem::path srcPath = tmpDir / "f4_test.vfx.json";
+  const std::filesystem::path outAvfx = tmpDir / "f4_test.avfx";
+  const std::filesystem::path outMeta = tmpDir / "f4_test.avfx.meta.txt";
+  {
+    std::ofstream f(srcPath, std::ios::binary | std::ios::trunc);
+    f << R"({
+      "schema": "atlantis.vfx/1",
+      "id": "fx.f4_test",
+      "tickHz": 60,
+      "seed": 307,
+      "emitters": [
+        {
+          "id": "shards",
+          "renderMode": "mesh",
+          "meshShape": "shard",
+          "meshScale": [0.8, 1.4, 0.7],
+          "spinAxis": [0.0, 0.0, 0.0],
+          "burstCount": 6,
+          "capacity": 16,
+          "lifeTicksMin": 60,
+          "lifeTicksMax": 60,
+          "turbulenceStrength": 2.5,
+          "turbulenceFrequency": 0.9,
+          "turbulenceScrollSpeed": 0.6,
+          "vortexStrength": 4.0,
+          "vortexPull": 1.5,
+          "collisionMode": "bounce",
+          "collisionPlaneY": 0.0,
+          "collisionBounce": 0.55,
+          "collisionFriction": 0.2,
+          "collisionRadius": 0.1,
+          "subEmitters": [
+            {"trigger": "onCollision", "targetEmitterId": "sparks", "spawnCount": 3, "probability": 1.0, "inheritVelocity": 0.2, "inheritColor": false}
+          ]
+        },
+        {
+          "id": "sparks",
+          "triggeredOnly": true,
+          "burstCount": 0,
+          "capacity": 64,
+          "lifeTicksMin": 16,
+          "lifeTicksMax": 16,
+          "collisionMode": "kill"
+        }
+      ]
+    })";
+  }
+  const auto guid = parseAssetGuid("a1f20290-9999-4a2b-8c3d-100000000099").value();
+  REQUIRE(cookVfx(srcPath, "vfx/f4_test.vfx.json", guid, outAvfx, outMeta).isOk());
+  const auto loaded = loadVfxProgram(outAvfx, outMeta, guid);
+  REQUIRE(loaded.isOk());
+  CHECK(loaded.value().emitters[0].renderMode == VfxRenderMode::Mesh);
+  CHECK(loaded.value().emitters[0].meshShape == VfxMeshShape::Shard);
+  CHECK(loaded.value().emitters[0].collisionMode == VfxCollisionMode::Bounce);
+  CHECK(loaded.value().emitters[0].turbulenceStrength == Catch::Approx(2.5f));
+  CHECK(loaded.value().emitters[0].vortexStrength == Catch::Approx(4.0f));
+  REQUIRE(loaded.value().emitters[0].subEmitters.size() == 1U);
+  CHECK(loaded.value().emitters[0].subEmitters[0].trigger == VfxSubEmitterTrigger::OnCollision);
+  CHECK(loaded.value().emitters[1].collisionMode == VfxCollisionMode::Kill);
   std::filesystem::remove_all(tmpDir, ec);
 }

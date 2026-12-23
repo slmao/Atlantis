@@ -102,6 +102,59 @@ void buildBasis(const std::array<float, 3>& upIn, std::array<float, 3>& rightOut
   };
 }
 
+[[nodiscard]] std::array<float, 4> quatFromAxisAngle(const std::array<float, 3>& axis, float angleRad) noexcept {
+  const float half = 0.5f * angleRad;
+  const float s = std::sin(half);
+  const float c = std::cos(half);
+  return {axis[0] * s, axis[1] * s, axis[2] * s, c};
+}
+
+[[nodiscard]] float latticeHash3D(std::int32_t ix, std::int32_t iy, std::int32_t iz, std::uint32_t ch) noexcept {
+  const std::uint32_t h = vfxHash32((static_cast<std::uint32_t>(ix) * 374761393U) ^
+                                    (static_cast<std::uint32_t>(iy) * 668265263U) ^
+                                    (static_cast<std::uint32_t>(iz) * 2147483647U) ^
+                                    (ch * 1597334677U));
+  return static_cast<float>(h & 0x00FFFFFFU) / 16777216.0f * 2.0f - 1.0f;
+}
+
+[[nodiscard]] float valueNoise3D(float x, float y, float z, std::uint32_t ch) noexcept {
+  const float fxFloor = std::floor(x);
+  const float fyFloor = std::floor(y);
+  const float fzFloor = std::floor(z);
+  const auto ix = static_cast<std::int32_t>(fxFloor);
+  const auto iy = static_cast<std::int32_t>(fyFloor);
+  const auto iz = static_cast<std::int32_t>(fzFloor);
+  const float fx = x - fxFloor;
+  const float fy = y - fyFloor;
+  const float fz = z - fzFloor;
+  const float ux = fx * fx * (3.0f - 2.0f * fx);
+  const float uy = fy * fy * (3.0f - 2.0f * fy);
+  const float uz = fz * fz * (3.0f - 2.0f * fz);
+
+  const float c000 = latticeHash3D(ix, iy, iz, ch);
+  const float c100 = latticeHash3D(ix + 1, iy, iz, ch);
+  const float c010 = latticeHash3D(ix, iy + 1, iz, ch);
+  const float c110 = latticeHash3D(ix + 1, iy + 1, iz, ch);
+  const float c001 = latticeHash3D(ix, iy, iz + 1, ch);
+  const float c101 = latticeHash3D(ix + 1, iy, iz + 1, ch);
+  const float c011 = latticeHash3D(ix, iy + 1, iz + 1, ch);
+  const float c111 = latticeHash3D(ix + 1, iy + 1, iz + 1, ch);
+
+  const float x00 = lerpFloat(c000, c100, ux);
+  const float x10 = lerpFloat(c010, c110, ux);
+  const float x01 = lerpFloat(c001, c101, ux);
+  const float x11 = lerpFloat(c011, c111, ux);
+  const float y0 = lerpFloat(x00, x10, uy);
+  const float y1 = lerpFloat(x01, x11, uy);
+  return lerpFloat(y0, y1, uz);
+}
+
+[[nodiscard]] float potentialComponent(float x, float y, float z, std::uint32_t ch) noexcept {
+  if (ch == 0U) return valueNoise3D(x, y, z, 0U);
+  if (ch == 1U) return valueNoise3D(x + 31.7f, y - 17.3f, z + 11.1f, 1U);
+  return valueNoise3D(x - 19.4f, y + 43.2f, z - 29.8f, 2U);
+}
+
 }  // namespace
 
 std::uint32_t vfxHash32(std::uint32_t x) noexcept {
@@ -118,6 +171,24 @@ float vfxRandom01(std::uint32_t instanceSeed, std::uint32_t emitterHash, std::ui
   const std::uint32_t s = instanceSeed ^ (emitterHash * 219833771U) ^ (birthSeq * 197782961U) ^
                           (moduleTag * 2654435761U) ^ (channel * 374761393U);
   return static_cast<float>(vfxHash32(s) & 0x00FFFFFFU) / 16777216.0f;
+}
+
+std::array<float, 3> vfxCurlNoise3D(const std::array<float, 3>& position, float frequency,
+                                    float scrollTime) noexcept {
+  constexpr float kEps = 0.05f;
+  constexpr float kInv2Eps = 10.0f;
+  const float x = position[0] * frequency;
+  const float y = position[1] * frequency + scrollTime;
+  const float z = position[2] * frequency;
+
+  const float dPz_dy = (potentialComponent(x, y + kEps, z, 2U) - potentialComponent(x, y - kEps, z, 2U)) * kInv2Eps;
+  const float dPy_dz = (potentialComponent(x, y, z + kEps, 1U) - potentialComponent(x, y, z - kEps, 1U)) * kInv2Eps;
+  const float dPx_dz = (potentialComponent(x, y, z + kEps, 0U) - potentialComponent(x, y, z - kEps, 0U)) * kInv2Eps;
+  const float dPz_dx = (potentialComponent(x + kEps, y, z, 2U) - potentialComponent(x - kEps, y, z, 2U)) * kInv2Eps;
+  const float dPy_dx = (potentialComponent(x + kEps, y, z, 1U) - potentialComponent(x - kEps, y, z, 1U)) * kInv2Eps;
+  const float dPx_dy = (potentialComponent(x, y + kEps, z, 0U) - potentialComponent(x, y - kEps, z, 0U)) * kInv2Eps;
+
+  return {dPz_dy - dPy_dz, dPx_dz - dPz_dx, dPy_dx - dPx_dy};
 }
 
 VfxEvaluator::VfxEvaluator(std::uint32_t maxWorldParticles)
@@ -372,7 +443,9 @@ void VfxEvaluator::stepInstanceTick(InstanceSlot& inst, std::uint32_t& worldLive
     if (srcEm.subEmitters.empty()) return;
     const std::uint32_t srcHash =
         srcEm.stableHash != 0U ? srcEm.stableHash : asset_system::computeVfxStableHash(srcEm.id);
-    const std::uint32_t modTag = (trigger == asset_system::VfxSubEmitterTrigger::OnDeath) ? 6U : 7U;
+    const std::uint32_t modTag = (trigger == asset_system::VfxSubEmitterTrigger::OnDeath)   ? 6U
+                                 : (trigger == asset_system::VfxSubEmitterTrigger::OnBirth) ? 7U
+                                                                                            : 8U;
     const auto pWorldPos = toWorldPos(parentPt.position, srcEm.space);
     const auto pWorldVel = toWorldVel(parentPt.velocity, srcEm.space);
     for (std::uint32_t rIdx = 0U; rIdx < static_cast<std::uint32_t>(srcEm.subEmitters.size()); ++rIdx) {
@@ -516,6 +589,18 @@ void VfxEvaluator::stepInstanceTick(InstanceSlot& inst, std::uint32_t& worldLive
     pt.baseSize = lerpFloat(em.sizeMin, em.sizeMax, rSize) * inst.transform.scale;
     pt.rotation = lerpFloat(em.rotationMinRadians, em.rotationMaxRadians, rRot);
     pt.angularVelocity = lerpFloat(em.angularVelocityMin, em.angularVelocityMax, rAng);
+    const float spinLenSq = em.spinAxis[0] * em.spinAxis[0] + em.spinAxis[1] * em.spinAxis[1] +
+                            em.spinAxis[2] * em.spinAxis[2];
+    if (spinLenSq > 1e-6f) {
+      const float invSpin = 1.0f / std::sqrt(spinLenSq);
+      pt.tumbleAxis = {em.spinAxis[0] * invSpin, em.spinAxis[1] * invSpin, em.spinAxis[2] * invSpin};
+    } else {
+      const float rAxAz = vfxRandom01(inst.seed, eHash, birthSeq, 5U, 2U) * kTwoPi;
+      const float rAxZ = vfxRandom01(inst.seed, eHash, birthSeq, 5U, 3U) * 2.0f - 1.0f;
+      const float rAxXy = std::sqrt(std::max(0.0f, 1.0f - rAxZ * rAxZ));
+      pt.tumbleAxis = {std::cos(rAxAz) * rAxXy, rAxZ, std::sin(rAxAz) * rAxXy};
+    }
+    pt.orientation = quatFromAxisAngle(pt.tumbleAxis, pt.rotation);
     pt.depth = depth;
 
     rt.particles.push_back(pt);
@@ -641,12 +726,67 @@ void VfxEvaluator::stepInstanceTick(InstanceSlot& inst, std::uint32_t& worldLive
     }
     rt.particles.resize(write);
 
-    // 2. Advance surviving old particles by 1 fixed tick.
+    // 2. Advance surviving old particles by 1 fixed tick (forces, drag, tumble, analytic plane collision).
     const float dragFactor = em.drag > 0.0f ? std::exp(-em.drag * dt) : 1.0f;
-    for (auto& pt : rt.particles) {
+    const float scrollTime = (static_cast<float>(t) * dt) * em.turbulenceScrollSpeed;
+    const bool hasTurbulence = em.turbulenceStrength > 0.0f;
+    const bool hasVortex = (em.vortexStrength != 0.0f) || (em.vortexPull != 0.0f);
+    std::array<float, 3> vortexCenter = em.localOffset;
+    std::array<float, 3> vortexAxis{0.0f, 1.0f, 0.0f};
+    if (hasVortex && em.space == asset_system::VfxSimulationSpace::World) {
+      const auto wp = transformVector(em.localOffset, right, up, forward, inst.transform.scale);
+      vortexCenter = {
+          inst.transform.position[0] + wp[0],
+          inst.transform.position[1] + wp[1],
+          inst.transform.position[2] + wp[2],
+      };
+      vortexAxis = up;
+    }
+
+    std::size_t postWrite = 0U;
+    for (std::size_t i = 0U; i < rt.particles.size(); ++i) {
+      auto pt = rt.particles[i];
       pt.velocity[0] += em.gravity[0] * dt;
       pt.velocity[1] += (em.gravity[1] + em.buoyancy) * dt;
       pt.velocity[2] += em.gravity[2] * dt;
+
+      if (hasTurbulence) {
+        const auto curl = vfxCurlNoise3D(pt.position, em.turbulenceFrequency, scrollTime);
+        pt.velocity[0] += curl[0] * em.turbulenceStrength * dt;
+        pt.velocity[1] += curl[1] * em.turbulenceStrength * dt;
+        pt.velocity[2] += curl[2] * em.turbulenceStrength * dt;
+      }
+
+      if (hasVortex) {
+        const std::array<float, 3> rel{
+            pt.position[0] - vortexCenter[0],
+            pt.position[1] - vortexCenter[1],
+            pt.position[2] - vortexCenter[2],
+        };
+        const float axial = rel[0] * vortexAxis[0] + rel[1] * vortexAxis[1] + rel[2] * vortexAxis[2];
+        const std::array<float, 3> rad{
+            rel[0] - vortexAxis[0] * axial,
+            rel[1] - vortexAxis[1] * axial,
+            rel[2] - vortexAxis[2] * axial,
+        };
+        const float r = std::sqrt(rad[0] * rad[0] + rad[1] * rad[1] + rad[2] * rad[2]);
+        if (r > 1e-4f) {
+          const float invR = 1.0f / r;
+          const std::array<float, 3> rHat{rad[0] * invR, rad[1] * invR, rad[2] * invR};
+          const std::array<float, 3> tang{
+              vortexAxis[1] * rHat[2] - vortexAxis[2] * rHat[1],
+              vortexAxis[2] * rHat[0] - vortexAxis[0] * rHat[2],
+              vortexAxis[0] * rHat[1] - vortexAxis[1] * rHat[0],
+          };
+          const float coreAtten = r / (r + 0.25f);
+          const float swirl = em.vortexStrength * coreAtten * dt;
+          const float pull = em.vortexPull * coreAtten * dt;
+          pt.velocity[0] += tang[0] * swirl - rHat[0] * pull;
+          pt.velocity[1] += tang[1] * swirl - rHat[1] * pull;
+          pt.velocity[2] += tang[2] * swirl - rHat[2] * pull;
+        }
+      }
+
       pt.velocity[0] *= dragFactor;
       pt.velocity[1] *= dragFactor;
       pt.velocity[2] *= dragFactor;
@@ -654,7 +794,67 @@ void VfxEvaluator::stepInstanceTick(InstanceSlot& inst, std::uint32_t& worldLive
       pt.position[1] += pt.velocity[1] * dt;
       pt.position[2] += pt.velocity[2] * dt;
       pt.rotation += pt.angularVelocity * dt;
+      if (em.renderMode == asset_system::VfxRenderMode::Mesh) {
+        pt.orientation = quatFromAxisAngle(pt.tumbleAxis, pt.rotation);
+      }
+
+      bool killedByCollision = false;
+      if (em.collisionMode != asset_system::VfxCollisionMode::None) {
+        std::array<float, 3> wPos = toWorldPos(pt.position, em.space);
+        std::array<float, 3> wVel = toWorldVel(pt.velocity, em.space);
+        const float floorY = em.collisionPlaneY + em.collisionRadius;
+        if (wPos[1] <= floorY && wVel[1] < 0.0f) {
+          const float impactVy = -wVel[1];
+          ++collisionEvents_;
+          if (em.collisionMode == asset_system::VfxCollisionMode::Kill) {
+            wPos[1] = floorY;
+            if (em.space == asset_system::VfxSimulationSpace::World) pt.position = wPos;
+            enqueueSubEmitRules(eIdx, pt, asset_system::VfxSubEmitterTrigger::OnCollision);
+            killedByCollision = true;
+          } else {
+            wPos[1] = floorY;
+            const float tangKeep = 1.0f - em.collisionFriction;
+            float newVy = impactVy * em.collisionBounce;
+            if (newVy < 0.15f) newVy = 0.0f;
+            wVel[0] *= tangKeep;
+            wVel[1] = newVy;
+            wVel[2] *= tangKeep;
+            pt.angularVelocity *= tangKeep;
+            if (em.space == asset_system::VfxSimulationSpace::World) {
+              pt.position = wPos;
+              pt.velocity = wVel;
+            } else {
+              const float invScale = inst.transform.scale > 1e-6f ? (1.0f / inst.transform.scale) : 1.0f;
+              const std::array<float, 3> relP{
+                  wPos[0] - inst.transform.position[0],
+                  wPos[1] - inst.transform.position[1],
+                  wPos[2] - inst.transform.position[2],
+              };
+              pt.position = {
+                  (relP[0] * right[0] + relP[1] * right[1] + relP[2] * right[2]) * invScale,
+                  (relP[0] * up[0] + relP[1] * up[1] + relP[2] * up[2]) * invScale,
+                  (relP[0] * forward[0] + relP[1] * forward[1] + relP[2] * forward[2]) * invScale,
+              };
+              pt.velocity = {
+                  (wVel[0] * right[0] + wVel[1] * right[1] + wVel[2] * right[2]) * invScale,
+                  (wVel[0] * up[0] + wVel[1] * up[1] + wVel[2] * up[2]) * invScale,
+                  (wVel[0] * forward[0] + wVel[1] * forward[1] + wVel[2] * forward[2]) * invScale,
+              };
+            }
+            if (impactVy >= 0.45f) {
+              enqueueSubEmitRules(eIdx, pt, asset_system::VfxSubEmitterTrigger::OnCollision);
+            }
+          }
+        }
+      }
+
+      if (killedByCollision) {
+        if (worldLiveCount > 0U) --worldLiveCount;
+        continue;
+      }
+      rt.particles[postWrite++] = pt;
     }
+    rt.particles.resize(postWrite);
 
     // 3. Spawn new particles for tick t at age 0 (only while Playing, enabled, and not triggeredOnly).
     if (!em.enabled || em.triggeredOnly || inst.state == VfxInstanceState::Draining) {
@@ -783,6 +983,7 @@ void VfxEvaluator::rebuildSnapshot() {
   snapshot_.peakLiveParticles = peakLiveParticles_;
   snapshot_.spawnRejected = spawnRejected_;
   snapshot_.subEmitterSpawns = subEmitterSpawns_;
+  snapshot_.collisionEvents = collisionEvents_;
   snapshot_.cumulativeParticleTicks = cumulativeParticleTicks_;
   snapshot_.hasSoftVfx = false;
   snapshot_.particles.clear();
@@ -963,9 +1164,12 @@ void VfxEvaluator::rebuildSnapshot() {
         sp.softFadeMeters = em.softFadeMeters;
         sp.lightingInfluence = em.lightingInfluence;
         sp.fogInfluence = em.fogInfluence;
+        sp.orientation = pt.orientation;
+        sp.meshScale = em.meshScale;
         sp.renderMode = em.renderMode;
         sp.blendMode = em.blendMode;
         sp.proceduralShape = em.proceduralShape;
+        sp.meshShape = em.meshShape;
         sp.textureSlotIndex = em.textureSlotIndex;
         sp.instanceOrderId = slot.orderId;
         sp.emitterIndex = static_cast<std::uint32_t>(eIdx);

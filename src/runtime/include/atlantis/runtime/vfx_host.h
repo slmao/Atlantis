@@ -57,6 +57,16 @@ struct PreparedVfxRibbonPlan {
   float fogInfluence = 0.0f;
 };
 
+struct PreparedVfxMeshPlan {
+  std::uint32_t firstInstance = 0U;
+  std::uint32_t instanceCount = 0U;
+  asset_system::VfxMeshShape meshShape = asset_system::VfxMeshShape::Cube;
+  bool premultipliedAlpha = true;
+  std::uint32_t textureHandle = 0U;
+  float lightingInfluence = 0.0f;
+  float fogInfluence = 0.0f;
+};
+
 struct PreparedVfxViewCpu {
   std::vector<renderer::VfxParticleInstance> instances;
   std::vector<PreparedVfxBlendEntry> blendEntries;
@@ -71,9 +81,14 @@ struct PreparedVfxViewCpu {
   std::vector<PreparedVfxRibbonPlan> softBlendRibbonBatches;
   std::vector<PreparedVfxRibbonPlan> softAdditiveRibbonBatches;
 
+  std::vector<renderer::VfxMeshInstance> meshInstances;
+  std::vector<PreparedVfxMeshPlan> blendMeshBatches;
+  std::vector<PreparedVfxMeshPlan> additiveMeshBatches;
+
   std::uint32_t visibleParticles = 0U;
   std::uint32_t culledParticles = 0U;
   std::uint32_t visibleRibbonStrips = 0U;
+  std::uint32_t visibleMeshParticles = 0U;
   bool softParticlesDegraded = false;
 };
 
@@ -88,9 +103,11 @@ struct VfxRuntimeStats {
   std::uint32_t lastBlendRuns = 0U;
   std::uint32_t lastAdditiveBatches = 0U;
   std::uint32_t lastRibbonBatches = 0U;
+  std::uint32_t lastMeshBatches = 0U;
   std::uint32_t uploadedBytes = 0U;
   std::uint64_t spawnRejected = 0U;
   std::uint64_t subEmitterSpawns = 0U;
+  std::uint64_t collisionEvents = 0U;
   std::uint64_t totalTicksStepped = 0U;
   std::uint64_t cumulativeParticleTicks = 0U;
   bool softParticlesDegraded = false;
@@ -111,6 +128,7 @@ class VfxHost {
                         std::string ribbonVertexSpirvPath, std::string ribbonFragmentSpirvPath,
                         std::string ribbonSoftVertexSpirvPath, std::string ribbonSoftFragmentSpirvPath,
                         std::string copyVertexSpirvPath, std::string copyFragmentSpirvPath);
+  void setMeshShaderPaths(std::string meshVertexSpirvPath, std::string meshFragmentSpirvPath);
 
   [[nodiscard]] std::optional<std::uint32_t> registerProgram(asset_system::VfxProgram program);
   [[nodiscard]] std::optional<std::uint32_t> registerProgramAvfx(std::span<const std::byte> avfxBytes);
@@ -192,6 +210,12 @@ class VfxHost {
   [[nodiscard]] static std::uint32_t handleIndex(std::uint32_t handle) noexcept { return handle & 0xFFFFFU; }
   [[nodiscard]] static std::uint32_t handleGeneration(std::uint32_t handle) noexcept { return handle >> 20U; }
 
+  struct ProceduralMeshGpu {
+    std::unique_ptr<rhi::Buffer> vertexBuffer;
+    std::unique_ptr<rhi::Buffer> indexBuffer;
+    std::uint32_t indexCount = 0U;
+  };
+
   [[nodiscard]] bool ensureBaseGpuResources(rhi::Device& device);
   [[nodiscard]] bool ensurePipelinePools(rhi::Device& device, std::size_t blendCount, std::size_t additiveCount);
   [[nodiscard]] bool ensureSoftPipelinePools(rhi::Device& device, rhi::Extent2D extent, std::size_t softBlendCount,
@@ -199,12 +223,17 @@ class VfxHost {
   [[nodiscard]] bool ensureRibbonPipelinePools(rhi::Device& device, std::size_t hardBlendCount,
                                                std::size_t hardAddCount, std::size_t softBlendCount,
                                                std::size_t softAddCount);
+  [[nodiscard]] bool ensureMeshGpuResources(rhi::Device& device, std::size_t blendCount, std::size_t additiveCount,
+                                            std::size_t instanceCount, std::uint32_t neededShapeMask);
   [[nodiscard]] bool ensureInstanceBuffer(rhi::Device& device, std::size_t instanceCount);
   [[nodiscard]] bool ensureRibbonBuffers(rhi::Device& device, std::size_t vertexCount, std::size_t indexCount);
   [[nodiscard]] bool uploadPendingTexture(rhi::Device& device, TextureSlot& slot, const char* debugName);
   [[nodiscard]] bool hasSoftShaderPaths() const noexcept {
     return !softVertexSpirvPath_.empty() && !softFragmentSpirvPath_.empty() &&
            !copyVertexSpirvPath_.empty() && !copyFragmentSpirvPath_.empty();
+  }
+  [[nodiscard]] bool hasMeshShaderPaths() const noexcept {
+    return !meshVertexSpirvPath_.empty() && !meshFragmentSpirvPath_.empty();
   }
 
   std::string vertexSpirvPath_;
@@ -217,6 +246,8 @@ class VfxHost {
   std::string ribbonSoftFragmentSpirvPath_;
   std::string copyVertexSpirvPath_;
   std::string copyFragmentSpirvPath_;
+  std::string meshVertexSpirvPath_;
+  std::string meshFragmentSpirvPath_;
 
   std::array<ProgramSlot, kMaxPrograms> programSlots_{};
   std::array<TextureSlot, kMaxTextures> textureSlots_{};
@@ -232,18 +263,22 @@ class VfxHost {
   std::vector<renderer::VfxRibbonBatch> scratchAdditiveRibbonBatches_;
   std::vector<renderer::VfxRibbonBatch> scratchSoftBlendRibbonBatches_;
   std::vector<renderer::VfxRibbonBatch> scratchSoftAdditiveRibbonBatches_;
+  std::vector<renderer::VfxMeshBatch> scratchBlendMeshBatches_;
+  std::vector<renderer::VfxMeshBatch> scratchAdditiveMeshBatches_;
 
   std::uint32_t lastVisibleParticles_ = 0U;
   std::uint32_t lastCulledParticles_ = 0U;
   std::uint32_t lastBlendRuns_ = 0U;
   std::uint32_t lastAdditiveBatches_ = 0U;
   std::uint32_t lastRibbonBatches_ = 0U;
+  std::uint32_t lastMeshBatches_ = 0U;
   std::uint32_t lastUploadedBytes_ = 0U;
   bool lastSoftDegraded_ = false;
 
   bool initFailed_ = false;
   bool softInitFailed_ = false;
   bool ribbonInitFailed_ = false;
+  bool meshInitFailed_ = false;
   std::vector<std::uint32_t> vertexSpirv_;
   std::vector<std::uint32_t> fragmentSpirv_;
   std::vector<std::uint32_t> softVertexSpirv_;
@@ -254,6 +289,8 @@ class VfxHost {
   std::vector<std::uint32_t> ribbonSoftFragmentSpirv_;
   std::vector<std::uint32_t> copyVertexSpirv_;
   std::vector<std::uint32_t> copyFragmentSpirv_;
+  std::vector<std::uint32_t> meshVertexSpirv_;
+  std::vector<std::uint32_t> meshFragmentSpirv_;
 
   std::unique_ptr<rhi::SampledTexture> whiteTexture_;
   std::unique_ptr<rhi::Sampler> linearSampler_;
@@ -263,6 +300,8 @@ class VfxHost {
   std::unique_ptr<rhi::Buffer> instanceBuffer_;
   std::unique_ptr<rhi::Buffer> ribbonVertexBuffer_;
   std::unique_ptr<rhi::Buffer> ribbonIndexBuffer_;
+  std::unique_ptr<rhi::Buffer> meshInstanceBuffer_;
+  std::array<ProceduralMeshGpu, 5U> proceduralMeshes_{};  // indexed by static_cast<size_t>(VfxMeshShape)
 
   std::vector<std::unique_ptr<rhi::Pipeline>> blendPipelines_;
   std::vector<std::unique_ptr<rhi::Pipeline>> additivePipelines_;
@@ -272,6 +311,8 @@ class VfxHost {
   std::vector<std::unique_ptr<rhi::Pipeline>> ribbonAdditivePipelines_;
   std::vector<std::unique_ptr<rhi::Pipeline>> ribbonSoftBlendPipelines_;
   std::vector<std::unique_ptr<rhi::Pipeline>> ribbonSoftAdditivePipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> meshBlendPipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> meshAdditivePipelines_;
 
   std::unique_ptr<rhi::Pipeline> softCopyPipeline_;
   std::unique_ptr<rhi::HdrColorTarget> softHdrTarget_;

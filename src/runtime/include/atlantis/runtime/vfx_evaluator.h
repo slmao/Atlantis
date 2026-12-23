@@ -48,9 +48,12 @@ struct VfxSnapshotParticle {
   float softFadeMeters = 0.0f;
   float lightingInfluence = 0.0f;
   float fogInfluence = 0.0f;
+  std::array<float, 4> orientation{0.0f, 0.0f, 0.0f, 1.0f};
+  std::array<float, 3> meshScale{1.0f, 1.0f, 1.0f};
   asset_system::VfxRenderMode renderMode = asset_system::VfxRenderMode::Billboard;
   asset_system::VfxBlendMode blendMode = asset_system::VfxBlendMode::PremultipliedAlpha;
   asset_system::VfxProceduralShape proceduralShape = asset_system::VfxProceduralShape::SoftRadialGlow;
+  asset_system::VfxMeshShape meshShape = asset_system::VfxMeshShape::None;
   std::uint32_t textureSlotIndex = 0U;
   std::uint32_t instanceOrderId = 0U;
   std::uint32_t emitterIndex = 0U;
@@ -89,6 +92,7 @@ struct VfxSimulationSnapshot {
   std::uint32_t peakLiveParticles = 0U;
   std::uint64_t spawnRejected = 0U;
   std::uint64_t subEmitterSpawns = 0U;
+  std::uint64_t collisionEvents = 0U;
   std::uint64_t cumulativeParticleTicks = 0U;
   bool hasSoftVfx = false;
   std::array<float, 3> worldBoundsMin{0.0f, 0.0f, 0.0f};
@@ -97,10 +101,12 @@ struct VfxSimulationSnapshot {
   std::vector<VfxSnapshotRibbon> ribbons;
 };
 
-// Deterministic 32-bit hash & uniform [0, 1) sampler matching C# Atlantis.Vfx.Authoring byte-for-byte.
+// Deterministic 32-bit hash, uniform [0, 1) sampler, and divergence-free 3D curl noise matching C# byte-for-byte.
 [[nodiscard]] std::uint32_t vfxHash32(std::uint32_t x) noexcept;
 [[nodiscard]] float vfxRandom01(std::uint32_t instanceSeed, std::uint32_t emitterHash, std::uint32_t birthSeq,
                                 std::uint32_t moduleTag, std::uint32_t channel) noexcept;
+[[nodiscard]] std::array<float, 3> vfxCurlNoise3D(const std::array<float, 3>& position, float frequency,
+                                                  float scrollTime) noexcept;
 
 // Pure-CPU fixed-step 60 Hz VFX evaluator (Spec 0284 R3 / Spec 0285 R2-R4 / ADR 0321-0322).
 // Zero Vulkan/RHI dependency; frame-thread-only; not thread-safe.
@@ -168,6 +174,8 @@ class VfxEvaluator {
     float baseSize = 0.25f;
     float rotation = 0.0f;
     float angularVelocity = 0.0f;
+    std::array<float, 3> tumbleAxis{0.0f, 1.0f, 0.0f};
+    std::array<float, 4> orientation{0.0f, 0.0f, 0.0f, 1.0f};
     std::array<float, 4> baseColor{1.0f, 1.0f, 1.0f, 1.0f};
     std::uint8_t depth = 0U;
   };
@@ -224,6 +232,7 @@ class VfxEvaluator {
   std::uint32_t peakLiveParticles_ = 0U;
   std::uint64_t spawnRejected_ = 0U;
   std::uint64_t subEmitterSpawns_ = 0U;
+  std::uint64_t collisionEvents_ = 0U;
   std::uint64_t cumulativeParticleTicks_ = 0U;
   std::uint64_t rationalAccumulator_ = 0U;
 

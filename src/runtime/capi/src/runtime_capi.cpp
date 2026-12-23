@@ -2788,6 +2788,9 @@ int32_t atlantis_rt_vfx_submit_commands(AtlantisRuntime* rt, const AtlantisVfxCo
                                 ? atlantis::runtime::VfxStopMode::Kill
                                 : atlantis::runtime::VfxStopMode::Drain;
           res.instance_handle = c.instance_handle;
+          if (mode == atlantis::runtime::VfxStopMode::Kill) {
+            static_cast<void>(rt->app->detachVfxFromEntity(c.instance_handle));
+          }
           res.result = vfx.stop(c.instance_handle, mode) ? ATLANTIS_RESULT_OK : ATLANTIS_RESULT_NOT_FOUND;
           break;
         }
@@ -2817,18 +2820,41 @@ int32_t atlantis_rt_vfx_submit_commands(AtlantisRuntime* rt, const AtlantisVfxCo
           break;
         }
         case ATLANTIS_VFX_CMD_STEP_TICKS: {
+          rt->app->syncAttachedVfxInstances();
           vfx.stepExactTicks(c.step_ticks);
           res.result = ATLANTIS_RESULT_OK;
           break;
         }
         case ATLANTIS_VFX_CMD_STEP_SECONDS: {
+          rt->app->syncAttachedVfxInstances();
           static_cast<void>(vfx.stepFixedSeconds(static_cast<double>(c.step_seconds)));
           res.result = ATLANTIS_RESULT_OK;
           break;
         }
         case ATLANTIS_VFX_CMD_CLEAR_ALL: {
+          rt->app->clearVfxEntityAttachments();
           vfx.clearInstances();
           res.result = ATLANTIS_RESULT_OK;
+          break;
+        }
+        case ATLANTIS_VFX_CMD_ATTACH_ENTITY: {
+          atlantis::asset_system::GuidBytes guidBytes{};
+          for (std::size_t b = 0u; b < 16u; ++b) {
+            guidBytes[b] = static_cast<std::byte>(static_cast<uint8_t>(c.param_id[b]));
+          }
+          const atlantis::asset_system::EntityGuid entityGuid{guidBytes};
+          const float scale = c.scale > 0.0f ? c.scale : 1.0f;
+          res.instance_handle = c.instance_handle;
+          res.result = rt->app->attachVfxToEntity(
+                           c.instance_handle, entityGuid, {c.position[0], c.position[1], c.position[2]}, scale,
+                           c.use_seed_override != 0u, c.stop_mode != 0u)
+                           ? ATLANTIS_RESULT_OK
+                           : ATLANTIS_RESULT_NOT_FOUND;
+          break;
+        }
+        case ATLANTIS_VFX_CMD_DETACH_ENTITY: {
+          res.instance_handle = c.instance_handle;
+          res.result = rt->app->detachVfxFromEntity(c.instance_handle) ? ATLANTIS_RESULT_OK : ATLANTIS_RESULT_NOT_FOUND;
           break;
         }
         default: {

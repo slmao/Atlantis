@@ -574,6 +574,18 @@ atlantis_declare_base_shader(
   GROUPS core runtime android
 )
 
+# Spec 0290 / ADR 0327 D3: hardware-instanced 3D VFX mesh particles (Cube / Octahedron / Shard / Ring).
+atlantis_declare_base_shader(
+  ID vfx_mesh NAME vfx_mesh SUBDIR vfx_mesh
+  SOURCE "${_atlantis_shader_src_root}/vfx_mesh/vfx_mesh.slang"
+  UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 1
+  VERTEX_PUSH_BYTES 32 FRAGMENT_PUSH_BYTES 32
+  SOURCE_DEPENDENCY
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
+  GROUPS core runtime android
+)
+
 # Spec 0247 / ADR 0288 D3: 7 canonical vertex-only hardware-instanced static-mesh shaders.
 set(_atlantis_instanced_geometry_src "${_atlantis_shader_src_root}/instanced/instanced_geometry.slang")
 set(_atlantis_instanced_shadow_src "${_atlantis_shader_src_root}/instanced/instanced_shadow.slang")

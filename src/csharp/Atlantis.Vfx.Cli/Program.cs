@@ -309,10 +309,10 @@ internal static class Program
 
     private static void PrintUsage()
     {
-        Console.WriteLine("Atlantis VFX CLI (Spec 0287/0288/0289)");
+        Console.WriteLine("Atlantis VFX CLI (Spec 0287-0290)");
         Console.WriteLine("Commands: describe | create | validate | propose | preview | review | history | compile | batch-verify | preview-vulkan | save");
         Console.WriteLine("Options:  --session <vfx-session.json> | --dir <dir> | --file <file.vfx.json>");
-        Console.WriteLine("          --doc <id> --template <impact_metal|muzzle_flash|smoke_column|fire_loop|ribbon_trail|firework_burst|blank>");
+        Console.WriteLine("          --doc <id> --template <impact_metal|muzzle_flash|smoke_column|fire_loop|ribbon_trail|firework_burst|arcane_vortex|debris_shatter|blank>");
         Console.WriteLine("          --emitter <id> --field <name> --value <num> --ops <json> --expected-rev <n> --request-id <id>");
         Console.WriteLine("          --proposal-id <id> --accept --max-tick <n> --out <path> --allow-writes --allow-save");
         Console.WriteLine("          --runtime <atlantis_runtime.exe> --capture-dir <dir> --ticks <t0,t1,...> --seed <u32> --render-path <forward|deferred>");

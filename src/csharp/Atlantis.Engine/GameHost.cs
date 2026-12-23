@@ -1359,6 +1359,20 @@ public static class GameHost
             Enqueue(NativeVfxCommand.CreateSetTransform(instance.Value, position, normal, scale, _currentFixedTick, _sequence++));
         }
 
+        public void AttachToEntity(VfxInstanceHandle instance, EntityGuid entity, Vector3 localOffset = default,
+                                   float scale = 1.0f, bool followRotation = true, bool autoDrainOnDestroy = true)
+        {
+            if (!instance.IsValid) return;
+            Enqueue(NativeVfxCommand.CreateAttachEntity(instance.Value, entity, localOffset, scale,
+                followRotation, autoDrainOnDestroy, _currentFixedTick, _sequence++));
+        }
+
+        public void DetachFromEntity(VfxInstanceHandle instance)
+        {
+            if (!instance.IsValid) return;
+            Enqueue(NativeVfxCommand.CreateDetachEntity(instance.Value, _currentFixedTick, _sequence++));
+        }
+
         public void SetFloat(VfxInstanceHandle instance, string parameterId, float value)
         {
             if (!instance.IsValid || string.IsNullOrEmpty(parameterId)) return;

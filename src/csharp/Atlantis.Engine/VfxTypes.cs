@@ -49,7 +49,15 @@ public readonly record struct VfxStats(
     public static readonly VfxStats Empty = new(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0UL, 0UL, 0UL);
 }
 
-// High-level batched 3D VFX gameplay surface exposed on IGameContext.Vfx (Spec 0278 R4 / ADR 0315 D4).
+public readonly record struct VfxEmitterBinding(
+    VfxInstanceHandle Instance,
+    EntityGuid Entity,
+    Vector3 LocalOffset,
+    float Scale = 1.0f,
+    bool FollowRotation = true,
+    bool AutoDrainOnDestroy = true);
+
+// High-level batched 3D VFX gameplay surface exposed on IGameContext.Vfx (Spec 0287-0290 / ADR 0324-0327).
 public interface IVfxView
 {
     VfxProgramHandle RegisterProgramAvfx(ReadOnlySpan<byte> avfxBytes);
@@ -62,6 +70,9 @@ public interface IVfxView
     VfxInstanceHandle PlayLooping(VfxProgramHandle program, Vector3 position, Vector3 normal, float scale = 1.0f, uint? seed = null);
     void Stop(VfxInstanceHandle instance, VfxStopMode mode = VfxStopMode.Drain);
     void SetTransform(VfxInstanceHandle instance, Vector3 position, Vector3 normal, float scale = 1.0f);
+    void AttachToEntity(VfxInstanceHandle instance, EntityGuid entity, Vector3 localOffset = default,
+                        float scale = 1.0f, bool followRotation = true, bool autoDrainOnDestroy = true) { }
+    void DetachFromEntity(VfxInstanceHandle instance) { }
     void SetFloat(VfxInstanceHandle instance, string parameterId, float value);
     void SetColor(VfxInstanceHandle instance, string parameterId, Vector3 linearRgb);
     void StepTicks(uint tickCount);
@@ -84,6 +95,9 @@ public sealed class EmptyVfxView : IVfxView
     public VfxInstanceHandle PlayLooping(VfxProgramHandle program, Vector3 position, Vector3 normal, float scale = 1.0f, uint? seed = null) => VfxInstanceHandle.Invalid;
     public void Stop(VfxInstanceHandle instance, VfxStopMode mode = VfxStopMode.Drain) { }
     public void SetTransform(VfxInstanceHandle instance, Vector3 position, Vector3 normal, float scale = 1.0f) { }
+    public void AttachToEntity(VfxInstanceHandle instance, EntityGuid entity, Vector3 localOffset = default,
+                               float scale = 1.0f, bool followRotation = true, bool autoDrainOnDestroy = true) { }
+    public void DetachFromEntity(VfxInstanceHandle instance) { }
     public void SetFloat(VfxInstanceHandle instance, string parameterId, float value) { }
     public void SetColor(VfxInstanceHandle instance, string parameterId, Vector3 linearRgb) { }
     public void StepTicks(uint tickCount) { }
@@ -108,6 +122,7 @@ public sealed class HeadlessVfxView : IVfxView
     private readonly HashSet<ulong> _liveInstances = [];
     private readonly List<RecordedPlay> _plays = [];
     private readonly List<(VfxInstanceHandle Handle, VfxStopMode Mode)> _stops = [];
+    private readonly Dictionary<ulong, VfxEmitterBinding> _attachments = [];
     private uint _nextProgramId = 1u;
     private uint _nextTextureId = 1u;
     private ulong _nextInstanceId = 1UL;
@@ -115,6 +130,7 @@ public sealed class HeadlessVfxView : IVfxView
 
     public IReadOnlyList<RecordedPlay> Plays => _plays;
     public IReadOnlyList<(VfxInstanceHandle Handle, VfxStopMode Mode)> Stops => _stops;
+    public IReadOnlyDictionary<ulong, VfxEmitterBinding> Attachments => _attachments;
     public ulong TicksStepped => _ticksStepped;
 
     public VfxProgramHandle RegisterProgramAvfx(ReadOnlySpan<byte> avfxBytes)
@@ -168,10 +184,22 @@ public sealed class HeadlessVfxView : IVfxView
 
     public void Stop(VfxInstanceHandle instance, VfxStopMode mode = VfxStopMode.Drain)
     {
+        if (mode == VfxStopMode.Kill) _attachments.Remove(instance.Value);
         if (_liveInstances.Remove(instance.Value)) _stops.Add((instance, mode));
     }
 
     public void SetTransform(VfxInstanceHandle instance, Vector3 position, Vector3 normal, float scale = 1.0f) { }
+
+    public void AttachToEntity(VfxInstanceHandle instance, EntityGuid entity, Vector3 localOffset = default,
+                               float scale = 1.0f, bool followRotation = true, bool autoDrainOnDestroy = true)
+    {
+        if (!_liveInstances.Contains(instance.Value)) return;
+        _attachments[instance.Value] = new VfxEmitterBinding(
+            instance, entity, localOffset, scale > 0.0f ? scale : 1.0f, followRotation, autoDrainOnDestroy);
+    }
+
+    public void DetachFromEntity(VfxInstanceHandle instance) => _attachments.Remove(instance.Value);
+
     public void SetFloat(VfxInstanceHandle instance, string parameterId, float value) { }
     public void SetColor(VfxInstanceHandle instance, string parameterId, Vector3 linearRgb) { }
     public void StepTicks(uint tickCount) => _ticksStepped += tickCount;
@@ -179,6 +207,7 @@ public sealed class HeadlessVfxView : IVfxView
     public void ClearAll()
     {
         _liveInstances.Clear();
+        _attachments.Clear();
     }
 
     public VfxStats GetStats() =>

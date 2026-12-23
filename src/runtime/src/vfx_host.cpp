@@ -92,6 +92,150 @@ namespace {
   return inst;
 }
 
+[[nodiscard]] renderer::VfxMeshInstance packMeshInstance(const VfxSnapshotParticle& p) noexcept {
+  renderer::VfxMeshInstance inst{};
+  inst.posScale = {p.center[0], p.center[1], p.center[2], p.width};
+  inst.quatRot = p.orientation;
+  inst.rgbAlpha = {p.rgb[0], p.rgb[1], p.rgb[2], p.alpha};
+  inst.meshScaleRim = {p.meshScale[0], p.meshScale[1], p.meshScale[2], 0.45f};
+  inst.uvRect = p.uvRect;
+  return inst;
+}
+
+void buildProceduralMeshGeometry(asset_system::VfxMeshShape shape, std::vector<renderer::VfxMeshVertex>& verts,
+                                 std::vector<std::uint16_t>& indices) {
+  verts.clear();
+  indices.clear();
+
+  auto addOutwardFacet = [&](const std::array<float, 3>& a, const std::array<float, 3>& b,
+                             const std::array<float, 3>& c, const std::array<float, 2>& uvA,
+                             const std::array<float, 2>& uvB, const std::array<float, 2>& uvC) {
+    const std::array<float, 3> ab{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    const std::array<float, 3> ac{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+    std::array<float, 3> n = cross3(ab, ac);
+    if (!normalize3(n)) n = {0.0f, 1.0f, 0.0f};
+    const std::array<float, 3> mid{(a[0] + b[0] + c[0]) / 3.0f, (a[1] + b[1] + c[1]) / 3.0f,
+                                   (a[2] + b[2] + c[2]) / 3.0f};
+    const float dotOut = n[0] * mid[0] + n[1] * mid[1] + n[2] * mid[2];
+    const auto base = static_cast<std::uint16_t>(verts.size());
+    if (dotOut >= 0.0f) {
+      verts.push_back({a, n, uvA});
+      verts.push_back({b, n, uvB});
+      verts.push_back({c, n, uvC});
+    } else {
+      n = {-n[0], -n[1], -n[2]};
+      verts.push_back({a, n, uvA});
+      verts.push_back({c, n, uvC});
+      verts.push_back({b, n, uvB});
+    }
+    indices.push_back(base);
+    indices.push_back(static_cast<std::uint16_t>(base + 1U));
+    indices.push_back(static_cast<std::uint16_t>(base + 2U));
+  };
+
+  if (shape == asset_system::VfxMeshShape::Cube) {
+    struct Face {
+      std::array<float, 3> p[4];
+      std::array<float, 3> n;
+    };
+    const Face faces[6] = {
+        {{{-0.5f, -0.5f, 0.5f}, {0.5f, -0.5f, 0.5f}, {0.5f, 0.5f, 0.5f}, {-0.5f, 0.5f, 0.5f}}, {0.0f, 0.0f, 1.0f}},
+        {{{0.5f, -0.5f, -0.5f}, {-0.5f, -0.5f, -0.5f}, {-0.5f, 0.5f, -0.5f}, {0.5f, 0.5f, -0.5f}}, {0.0f, 0.0f, -1.0f}},
+        {{{0.5f, -0.5f, 0.5f}, {0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}}, {1.0f, 0.0f, 0.0f}},
+        {{{-0.5f, -0.5f, -0.5f}, {-0.5f, -0.5f, 0.5f}, {-0.5f, 0.5f, 0.5f}, {-0.5f, 0.5f, -0.5f}}, {-1.0f, 0.0f, 0.0f}},
+        {{{-0.5f, 0.5f, 0.5f}, {0.5f, 0.5f, 0.5f}, {0.5f, 0.5f, -0.5f}, {-0.5f, 0.5f, -0.5f}}, {0.0f, 1.0f, 0.0f}},
+        {{{-0.5f, -0.5f, -0.5f}, {0.5f, -0.5f, -0.5f}, {0.5f, -0.5f, 0.5f}, {-0.5f, -0.5f, 0.5f}}, {0.0f, -1.0f, 0.0f}},
+    };
+    const std::array<float, 2> uvs[4] = {{0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 0.0f}, {0.0f, 0.0f}};
+    for (const auto& f : faces) {
+      const auto base = static_cast<std::uint16_t>(verts.size());
+      for (int i = 0; i < 4; ++i) verts.push_back({f.p[i], f.n, uvs[i]});
+      indices.push_back(base);
+      indices.push_back(static_cast<std::uint16_t>(base + 1U));
+      indices.push_back(static_cast<std::uint16_t>(base + 2U));
+      indices.push_back(base);
+      indices.push_back(static_cast<std::uint16_t>(base + 2U));
+      indices.push_back(static_cast<std::uint16_t>(base + 3U));
+    }
+    return;
+  }
+
+  if (shape == asset_system::VfxMeshShape::Octahedron) {
+    const std::array<float, 3> top{0.0f, 0.65f, 0.0f};
+    const std::array<float, 3> bot{0.0f, -0.65f, 0.0f};
+    const std::array<float, 3> ring[4] = {
+        {0.5f, 0.0f, 0.0f},
+        {0.0f, 0.0f, -0.5f},
+        {-0.5f, 0.0f, 0.0f},
+        {0.0f, 0.0f, 0.5f},
+    };
+    for (int i = 0; i < 4; ++i) {
+      const auto& p0 = ring[i];
+      const auto& p1 = ring[(i + 1) % 4];
+      addOutwardFacet(top, p0, p1, {0.5f, 0.0f}, {0.0f, 1.0f}, {1.0f, 1.0f});
+      addOutwardFacet(bot, p1, p0, {0.5f, 1.0f}, {1.0f, 0.0f}, {0.0f, 0.0f});
+    }
+    return;
+  }
+
+  if (shape == asset_system::VfxMeshShape::Shard) {
+    const std::array<float, 3> top{0.05f, 0.72f, -0.04f};
+    const std::array<float, 3> bot{-0.04f, -0.58f, 0.05f};
+    const float radii[6] = {0.48f, 0.34f, 0.52f, 0.36f, 0.46f, 0.32f};
+    const float yOff[6] = {0.06f, -0.05f, 0.08f, -0.04f, 0.03f, -0.07f};
+    std::array<float, 3> ring[6]{};
+    constexpr float kTwoPi = 6.28318530718f;
+    for (int i = 0; i < 6; ++i) {
+      const float a = static_cast<float>(i) * (kTwoPi / 6.0f);
+      ring[i] = {std::cos(a) * radii[i], yOff[i], std::sin(a) * radii[i]};
+    }
+    for (int i = 0; i < 6; ++i) {
+      const auto& p0 = ring[i];
+      const auto& p1 = ring[(i + 1) % 6];
+      addOutwardFacet(top, p0, p1, {0.5f, 0.0f}, {0.0f, 1.0f}, {1.0f, 1.0f});
+      addOutwardFacet(bot, p1, p0, {0.5f, 1.0f}, {1.0f, 0.0f}, {0.0f, 0.0f});
+    }
+    return;
+  }
+
+  // VfxMeshShape::Ring (24x8 torus lying in XZ plane).
+  constexpr int kMajorSegs = 24;
+  constexpr int kMinorSegs = 8;
+  constexpr float kMajorR = 0.50f;
+  constexpr float kMinorR = 0.10f;
+  constexpr float kTwoPi = 6.28318530718f;
+  for (int i = 0; i <= kMajorSegs; ++i) {
+    const float uFrac = static_cast<float>(i) / static_cast<float>(kMajorSegs);
+    const float u = uFrac * kTwoPi;
+    const float cu = std::cos(u);
+    const float su = std::sin(u);
+    for (int j = 0; j <= kMinorSegs; ++j) {
+      const float vFrac = static_cast<float>(j) / static_cast<float>(kMinorSegs);
+      const float v = vFrac * kTwoPi;
+      const float cv = std::cos(v);
+      const float sv = std::sin(v);
+      const std::array<float, 3> n{cu * cv, sv, su * cv};
+      const std::array<float, 3> pos{cu * (kMajorR + kMinorR * cv), kMinorR * sv, su * (kMajorR + kMinorR * cv)};
+      verts.push_back({pos, n, {uFrac, vFrac}});
+    }
+  }
+  const int stride = kMinorSegs + 1;
+  for (int i = 0; i < kMajorSegs; ++i) {
+    for (int j = 0; j < kMinorSegs; ++j) {
+      const auto i00 = static_cast<std::uint16_t>(i * stride + j);
+      const auto i01 = static_cast<std::uint16_t>(i * stride + (j + 1));
+      const auto i10 = static_cast<std::uint16_t>((i + 1) * stride + j);
+      const auto i11 = static_cast<std::uint16_t>((i + 1) * stride + (j + 1));
+      indices.push_back(i00);
+      indices.push_back(i01);
+      indices.push_back(i11);
+      indices.push_back(i00);
+      indices.push_back(i11);
+      indices.push_back(i10);
+    }
+  }
+}
+
 }  // namespace
 
 void VfxHost::setShaderPaths(std::string vertexSpirvPath, std::string fragmentSpirvPath) {
@@ -114,6 +258,12 @@ void VfxHost::setF2ShaderPaths(std::string softVertexSpirvPath, std::string soft
   copyFragmentSpirvPath_ = std::move(copyFragmentSpirvPath);
   softInitFailed_ = false;
   ribbonInitFailed_ = false;
+}
+
+void VfxHost::setMeshShaderPaths(std::string meshVertexSpirvPath, std::string meshFragmentSpirvPath) {
+  meshVertexSpirvPath_ = std::move(meshVertexSpirvPath);
+  meshFragmentSpirvPath_ = std::move(meshFragmentSpirvPath);
+  meshInitFailed_ = false;
 }
 
 std::optional<std::uint32_t> VfxHost::registerProgram(asset_system::VfxProgram program) {
@@ -220,6 +370,7 @@ void VfxHost::setSceneGeneration(std::uint64_t sceneGeneration) noexcept {
   lastBlendRuns_ = 0U;
   lastAdditiveBatches_ = 0U;
   lastRibbonBatches_ = 0U;
+  lastMeshBatches_ = 0U;
   lastUploadedBytes_ = 0U;
   lastSoftDegraded_ = false;
 }
@@ -231,6 +382,7 @@ void VfxHost::clearInstances() noexcept {
   lastBlendRuns_ = 0U;
   lastAdditiveBatches_ = 0U;
   lastRibbonBatches_ = 0U;
+  lastMeshBatches_ = 0U;
   lastUploadedBytes_ = 0U;
   lastSoftDegraded_ = false;
 }
@@ -291,9 +443,11 @@ VfxRuntimeStats VfxHost::stats() const noexcept {
       .lastBlendRuns = lastBlendRuns_,
       .lastAdditiveBatches = lastAdditiveBatches_,
       .lastRibbonBatches = lastRibbonBatches_,
+      .lastMeshBatches = lastMeshBatches_,
       .uploadedBytes = lastUploadedBytes_,
       .spawnRejected = snap.spawnRejected,
       .subEmitterSpawns = snap.subEmitterSpawns,
+      .collisionEvents = snap.collisionEvents,
       .totalTicksStepped = snap.totalTicksStepped,
       .cumulativeParticleTicks = snap.cumulativeParticleTicks,
       .softParticlesDegraded = lastSoftDegraded_,
@@ -326,15 +480,55 @@ PreparedVfxViewCpu VfxHost::buildPreparedViewCpu(
     std::uint32_t birthSeq = 0U;
   };
 
+  struct MeshItem {
+    std::size_t snapIndex = 0U;
+    std::uint8_t meshShape = 0U;
+    std::uint32_t textureHandle = 0U;
+    float lightingInfluence = 0.0f;
+    float fogInfluence = 0.0f;
+    std::uint32_t instanceOrderId = 0U;
+    std::uint32_t emitterIndex = 0U;
+    std::uint32_t birthSeq = 0U;
+  };
+
   std::vector<BlendItem> hardBlendItems;
   std::vector<AdditiveItem> hardAdditiveItems;
   std::vector<BlendItem> softBlendItems;
   std::vector<AdditiveItem> softAdditiveItems;
+  std::vector<MeshItem> blendMeshItems;
+  std::vector<MeshItem> additiveMeshItems;
 
   for (std::size_t i = 0U; i < snap.particles.size(); ++i) {
     const auto& p = snap.particles[i];
     if (p.alpha <= 1e-4f) {
       ++out.culledParticles;
+      continue;
+    }
+    if (p.renderMode == asset_system::VfxRenderMode::Mesh) {
+      if (p.meshShape == asset_system::VfxMeshShape::None) {
+        ++out.culledParticles;
+        continue;
+      }
+      const float maxAxis = std::max({p.meshScale[0], p.meshScale[1], p.meshScale[2]});
+      const float boundRadius = 0.85f * p.width * maxAxis;
+      if (primaryFrustumClip.has_value() && !particleIntersectsFrustum(*primaryFrustumClip, p.center, boundRadius)) {
+        ++out.culledParticles;
+        continue;
+      }
+      const std::uint32_t texHandle =
+          (p.textureSlotIndex != 0U && isValidTextureHandle(p.textureSlotIndex)) ? p.textureSlotIndex : 0U;
+      const MeshItem item{
+          .snapIndex = i,
+          .meshShape = static_cast<std::uint8_t>(p.meshShape),
+          .textureHandle = texHandle,
+          .lightingInfluence = p.lightingInfluence,
+          .fogInfluence = p.fogInfluence,
+          .instanceOrderId = p.instanceOrderId,
+          .emitterIndex = p.emitterIndex,
+          .birthSeq = p.birthSeq,
+      };
+      if (p.blendMode == asset_system::VfxBlendMode::PremultipliedAlpha) blendMeshItems.push_back(item);
+      else additiveMeshItems.push_back(item);
       continue;
     }
     const float boundRadius = 0.5f * std::sqrt(p.width * p.width + p.height * p.height);
@@ -397,14 +591,28 @@ PreparedVfxViewCpu VfxHost::buildPreparedViewCpu(
     });
   };
 
+  auto sortMesh = [](std::vector<MeshItem>& items) {
+    std::stable_sort(items.begin(), items.end(), [](const MeshItem& a, const MeshItem& b) {
+      return std::tie(a.meshShape, a.textureHandle, a.lightingInfluence, a.fogInfluence,
+                      a.instanceOrderId, a.emitterIndex, a.birthSeq) <
+             std::tie(b.meshShape, b.textureHandle, b.lightingInfluence, b.fogInfluence,
+                      b.instanceOrderId, b.emitterIndex, b.birthSeq);
+    });
+  };
+
   sortBlend(hardBlendItems);
   sortAdd(hardAdditiveItems);
   sortBlend(softBlendItems);
   sortAdd(softAdditiveItems);
+  sortMesh(blendMeshItems);
+  sortMesh(additiveMeshItems);
 
+  out.visibleMeshParticles = static_cast<std::uint32_t>(blendMeshItems.size() + additiveMeshItems.size());
   out.visibleParticles = static_cast<std::uint32_t>(
-      hardBlendItems.size() + hardAdditiveItems.size() + softBlendItems.size() + softAdditiveItems.size());
-  out.instances.reserve(out.visibleParticles);
+      hardBlendItems.size() + hardAdditiveItems.size() + softBlendItems.size() + softAdditiveItems.size() +
+      out.visibleMeshParticles);
+  out.instances.reserve(out.visibleParticles - out.visibleMeshParticles);
+  out.meshInstances.reserve(out.visibleMeshParticles);
 
   auto emitBlendSlice = [&](const std::vector<BlendItem>& items, std::vector<PreparedVfxBlendEntry>& dest, bool soft) {
     dest.reserve(items.size());
@@ -452,6 +660,32 @@ PreparedVfxViewCpu VfxHost::buildPreparedViewCpu(
   emitAddSlice(hardAdditiveItems, out.additiveBatches, false);
   emitBlendSlice(softBlendItems, out.softBlendEntries, true);
   emitAddSlice(softAdditiveItems, out.softAdditiveBatches, true);
+
+  auto emitMeshSlice = [&](const std::vector<MeshItem>& items, std::vector<PreparedVfxMeshPlan>& dest,
+                           bool premultiplied) {
+    for (const auto& m : items) {
+      const auto& p = snap.particles[m.snapIndex];
+      const std::uint32_t idx = static_cast<std::uint32_t>(out.meshInstances.size());
+      out.meshInstances.push_back(packMeshInstance(p));
+      const auto shape = static_cast<asset_system::VfxMeshShape>(m.meshShape);
+      if (!dest.empty() && dest.back().meshShape == shape && dest.back().textureHandle == m.textureHandle &&
+          dest.back().lightingInfluence == m.lightingInfluence && dest.back().fogInfluence == m.fogInfluence) {
+        ++dest.back().instanceCount;
+      } else {
+        dest.push_back(PreparedVfxMeshPlan{
+            .firstInstance = idx,
+            .instanceCount = 1U,
+            .meshShape = shape,
+            .premultipliedAlpha = premultiplied,
+            .textureHandle = m.textureHandle,
+            .lightingInfluence = m.lightingInfluence,
+            .fogInfluence = m.fogInfluence,
+        });
+      }
+    }
+  };
+  emitMeshSlice(blendMeshItems, out.blendMeshBatches, true);
+  emitMeshSlice(additiveMeshItems, out.additiveMeshBatches, false);
 
   // Per-view CPU Ribbon / Trail camera-facing triangle strip tessellation (Spec 0285 R4 / ADR 0322 D4).
   for (const auto& strip : snap.ribbons) {
@@ -936,6 +1170,96 @@ bool VfxHost::ensureRibbonPipelinePools(rhi::Device& device, std::size_t hardBle
   return true;
 }
 
+bool VfxHost::ensureMeshGpuResources(rhi::Device& device, std::size_t blendCount, std::size_t additiveCount,
+                                     std::size_t instanceCount, std::uint32_t neededShapeMask) {
+  if (meshInitFailed_ || !hasMeshShaderPaths()) return false;
+  if (meshVertexSpirv_.empty() || meshFragmentSpirv_.empty()) {
+    const auto mv = readSpirvWords(meshVertexSpirvPath_);
+    const auto mf = readSpirvWords(meshFragmentSpirvPath_);
+    if (!mv || !mf || mv->empty() || mf->empty()) {
+      ATLANTIS_LOG_WARN("VfxHost: missing compiled vfx_mesh SPIR-V shaders");
+      meshInitFailed_ = true;
+      return false;
+    }
+    meshVertexSpirv_ = *mv;
+    meshFragmentSpirv_ = *mf;
+  }
+
+  for (std::size_t s = 1U; s <= 4U; ++s) {
+    if ((neededShapeMask & (1U << s)) == 0U) continue;
+    auto& slot = proceduralMeshes_[s];
+    if (slot.vertexBuffer && slot.indexBuffer && slot.indexCount > 0U) continue;
+    std::vector<renderer::VfxMeshVertex> verts;
+    std::vector<std::uint16_t> indices;
+    buildProceduralMeshGeometry(static_cast<asset_system::VfxMeshShape>(s), verts, indices);
+    auto vb = device.createBuffer({
+        .purpose = rhi::BufferPurpose::Vertex,
+        .sizeBytes = verts.size() * sizeof(renderer::VfxMeshVertex),
+        .debugName = "vfx_mesh_vb",
+    });
+    auto ib = device.createBuffer({
+        .purpose = rhi::BufferPurpose::Index,
+        .sizeBytes = indices.size() * sizeof(std::uint16_t),
+        .indexType = rhi::IndexType::Uint16,
+        .debugName = "vfx_mesh_ib",
+    });
+    if (vb.isErr() || ib.isErr()) return false;
+    std::memcpy(vb.value()->mappedData(), verts.data(), verts.size() * sizeof(renderer::VfxMeshVertex));
+    std::memcpy(ib.value()->mappedData(), indices.data(), indices.size() * sizeof(std::uint16_t));
+    slot.vertexBuffer = std::move(vb.value());
+    slot.indexBuffer = std::move(ib.value());
+    slot.indexCount = static_cast<std::uint32_t>(indices.size());
+  }
+
+  const std::size_t neededInstBytes = std::max<std::size_t>(1U, instanceCount) * sizeof(renderer::VfxMeshInstance);
+  if (meshInstanceBuffer_ == nullptr || meshInstanceBuffer_->sizeBytes() < neededInstBytes) {
+    std::size_t allocBytes = std::max<std::size_t>(neededInstBytes, 64U * sizeof(renderer::VfxMeshInstance));
+    if (meshInstanceBuffer_ != nullptr) {
+      allocBytes = std::max(allocBytes, meshInstanceBuffer_->sizeBytes() * 2U);
+      static_cast<void>(device.waitIdle());
+    }
+    auto buf = device.createBuffer({
+        .purpose = rhi::BufferPurpose::Vertex,
+        .sizeBytes = allocBytes,
+        .debugName = "vfx_mesh_instances",
+    });
+    if (buf.isErr()) return false;
+    meshInstanceBuffer_ = std::move(buf.value());
+  }
+
+  const auto createMeshPipe = [&](rhi::ColorBlendMode mode, const char* name) -> std::unique_ptr<rhi::Pipeline> {
+    auto p = device.createPipeline({
+        .vertexShader = {meshVertexSpirv_.data(), meshVertexSpirv_.size()},
+        .fragmentShader = {meshFragmentSpirv_.data(), meshFragmentSpirv_.size()},
+        .vertexInputLayout = renderer::vfxMeshVertexInputLayout(),
+        .colorFormat = rhi::HdrFormat::Rgba16Float,
+        .depthFormat = rhi::DepthFormat::D32Sfloat,
+        .pushConstantSizeBytes = sizeof(renderer::VfxMeshPushConstants),
+        .sampledTextureBindingCount = 1U,
+        .hasCameraUniformBinding = true,
+        .hasDepthAttachment = true,
+        .depthWriteEnabled = false,
+        .depthTestEnabled = true,
+        .colorBlendMode = mode,
+        .cullMode = rhi::CullMode::Back,
+        .debugName = name,
+    });
+    return p.isOk() ? std::move(p.value()) : nullptr;
+  };
+
+  while (meshBlendPipelines_.size() < blendCount) {
+    auto p = createMeshPipe(rhi::ColorBlendMode::PremultipliedAlpha, "vfx_mesh_pma");
+    if (!p) return false;
+    meshBlendPipelines_.push_back(std::move(p));
+  }
+  while (meshAdditivePipelines_.size() < additiveCount) {
+    auto p = createMeshPipe(rhi::ColorBlendMode::Additive, "vfx_mesh_additive");
+    if (!p) return false;
+    meshAdditivePipelines_.push_back(std::move(p));
+  }
+  return true;
+}
+
 bool VfxHost::ensureInstanceBuffer(rhi::Device& device, std::size_t instanceCount) {
   const std::size_t neededBytes = std::max<std::size_t>(1U, instanceCount) * sizeof(renderer::VfxParticleInstance);
   if (instanceBuffer_ != nullptr && instanceBuffer_->sizeBytes() >= neededBytes) return true;
@@ -1006,6 +1330,7 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
     lastBlendRuns_ = 0U;
     lastAdditiveBatches_ = 0U;
     lastRibbonBatches_ = 0U;
+    lastMeshBatches_ = 0U;
     lastUploadedBytes_ = 0U;
     lastSoftDegraded_ = false;
     return std::nullopt;
@@ -1017,10 +1342,11 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
   lastVisibleParticles_ = cpu.visibleParticles;
   lastCulledParticles_ = cpu.culledParticles;
   lastSoftDegraded_ = cpu.softParticlesDegraded;
-  if (cpu.instances.empty() && cpu.ribbonVertices.empty()) {
+  if (cpu.instances.empty() && cpu.ribbonVertices.empty() && cpu.meshInstances.empty()) {
     lastBlendRuns_ = 0U;
     lastAdditiveBatches_ = 0U;
     lastRibbonBatches_ = 0U;
+    lastMeshBatches_ = 0U;
     lastUploadedBytes_ = 0U;
     return std::nullopt;
   }
@@ -1068,6 +1394,20 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
     }
   }
 
+  bool hasMeshes = !cpu.meshInstances.empty();
+  auto meshBlendSlot = assignSlots(cpu.blendMeshBatches, [](const auto& x) { return x.textureHandle; });
+  auto meshAddSlot = assignSlots(cpu.additiveMeshBatches, [](const auto& x) { return x.textureHandle; });
+  if (hasMeshes) {
+    std::uint32_t neededShapeMask = 0U;
+    for (const auto& b : cpu.blendMeshBatches) neededShapeMask |= (1U << static_cast<std::uint32_t>(b.meshShape));
+    for (const auto& b : cpu.additiveMeshBatches) neededShapeMask |= (1U << static_cast<std::uint32_t>(b.meshShape));
+    if (!ensureMeshGpuResources(device, meshBlendSlot.size(), meshAddSlot.size(), cpu.meshInstances.size(),
+                                neededShapeMask)) {
+      hasMeshes = false;
+      if (cpu.instances.empty() && !hasRibbons) return std::nullopt;
+    }
+  }
+
   auto resolveTexture = [&](std::uint32_t handle, const rhi::SampledTexture*& outTex,
                             const rhi::Sampler*& outSampler) {
     outTex = whiteTexture_.get();
@@ -1095,6 +1435,11 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
     std::memcpy(ribbonVertexBuffer_->mappedData(), cpu.ribbonVertices.data(), vbBytes);
     std::memcpy(ribbonIndexBuffer_->mappedData(), cpu.ribbonIndices.data(), ibBytes);
     uploadBytes += vbBytes + ibBytes;
+  }
+  if (hasMeshes) {
+    const std::size_t meshInstBytes = cpu.meshInstances.size() * sizeof(renderer::VfxMeshInstance);
+    std::memcpy(meshInstanceBuffer_->mappedData(), cpu.meshInstances.data(), meshInstBytes);
+    uploadBytes += meshInstBytes;
   }
   lastUploadedBytes_ = static_cast<std::uint32_t>(uploadBytes);
 
@@ -1190,6 +1535,42 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
     scratchSoftAdditiveRibbonBatches_.clear();
   }
 
+  auto fillMeshes = [&](const std::vector<PreparedVfxMeshPlan>& src, std::vector<renderer::VfxMeshBatch>& dst,
+                        std::unordered_map<std::uint32_t, std::size_t>& slotMap,
+                        std::vector<std::unique_ptr<rhi::Pipeline>>& pipes) {
+    dst.clear();
+    dst.reserve(src.size());
+    for (const auto& m : src) {
+      const auto shapeIdx = static_cast<std::size_t>(m.meshShape);
+      if (shapeIdx < 1U || shapeIdx > 4U) continue;
+      const auto& geo = proceduralMeshes_[shapeIdx];
+      if (!geo.vertexBuffer || !geo.indexBuffer || geo.indexCount == 0U) continue;
+      const rhi::SampledTexture* tex = nullptr;
+      const rhi::Sampler* samp = nullptr;
+      resolveTexture(m.textureHandle, tex, samp);
+      dst.push_back(renderer::VfxMeshBatch{
+          .firstInstance = m.firstInstance,
+          .instanceCount = m.instanceCount,
+          .indexCount = geo.indexCount,
+          .premultipliedAlpha = m.premultipliedAlpha,
+          .vertexBuffer = geo.vertexBuffer.get(),
+          .indexBuffer = geo.indexBuffer.get(),
+          .pipeline = pipes[slotMap[m.textureHandle]].get(),
+          .texture = tex,
+          .sampler = samp,
+          .lightingInfluence = m.lightingInfluence,
+          .fogInfluence = m.fogInfluence,
+      });
+    }
+  };
+  if (hasMeshes) {
+    fillMeshes(cpu.blendMeshBatches, scratchBlendMeshBatches_, meshBlendSlot, meshBlendPipelines_);
+    fillMeshes(cpu.additiveMeshBatches, scratchAdditiveMeshBatches_, meshAddSlot, meshAdditivePipelines_);
+  } else {
+    scratchBlendMeshBatches_.clear();
+    scratchAdditiveMeshBatches_.clear();
+  }
+
   auto countBlendRuns = [](const std::vector<renderer::VfxBlendParticleRef>& refs) -> std::uint32_t {
     if (refs.empty()) return 0U;
     std::uint32_t runs = 1U;
@@ -1210,6 +1591,7 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
                                                   scratchAdditiveRibbonBatches_.size() +
                                                   scratchSoftBlendRibbonBatches_.size() +
                                                   scratchSoftAdditiveRibbonBatches_.size());
+  lastMeshBatches_ = static_cast<std::uint32_t>(scratchBlendMeshBatches_.size() + scratchAdditiveMeshBatches_.size());
 
   return renderer::VfxRenderInput{
       .blendPipeline = *blendPipelines_[0],
@@ -1225,6 +1607,9 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
       .ribbonIndexBuffer = hasRibbons ? ribbonIndexBuffer_.get() : nullptr,
       .blendRibbonBatches = scratchBlendRibbonBatches_,
       .additiveRibbonBatches = scratchAdditiveRibbonBatches_,
+      .meshInstanceBuffer = hasMeshes ? meshInstanceBuffer_.get() : nullptr,
+      .blendMeshBatches = scratchBlendMeshBatches_,
+      .additiveMeshBatches = scratchAdditiveMeshBatches_,
       .softHdrTarget = needsSoftPass ? softHdrTarget_.get() : nullptr,
       .softCopyPipeline = needsSoftPass ? softCopyPipeline_.get() : nullptr,
       .depthSampler = needsSoftPass ? nearestSampler_.get() : nullptr,
@@ -1249,9 +1634,17 @@ void VfxHost::releaseGpuResources(rhi::Device* device) noexcept {
   ribbonAdditivePipelines_.clear();
   ribbonSoftBlendPipelines_.clear();
   ribbonSoftAdditivePipelines_.clear();
+  meshBlendPipelines_.clear();
+  meshAdditivePipelines_.clear();
   softCopyPipeline_.reset();
   softHdrTarget_.reset();
   softTargetExtent_ = {0U, 0U};
+  meshInstanceBuffer_.reset();
+  for (auto& pm : proceduralMeshes_) {
+    pm.indexBuffer.reset();
+    pm.vertexBuffer.reset();
+    pm.indexCount = 0U;
+  }
   ribbonIndexBuffer_.reset();
   ribbonVertexBuffer_.reset();
   instanceBuffer_.reset();
@@ -1274,9 +1667,156 @@ void VfxHost::releaseGpuResources(rhi::Device* device) noexcept {
   ribbonSoftFragmentSpirv_.clear();
   copyVertexSpirv_.clear();
   copyFragmentSpirv_.clear();
+  meshVertexSpirv_.clear();
+  meshFragmentSpirv_.clear();
   initFailed_ = false;
   softInitFailed_ = false;
   ribbonInitFailed_ = false;
+  meshInitFailed_ = false;
+}
+
+[[nodiscard]] renderer::VfxMeshInstance packMeshInstance(const VfxSnapshotParticle& p) noexcept {
+  renderer::VfxMeshInstance inst{};
+  inst.posScale = {p.center[0], p.center[1], p.center[2], p.width};
+  inst.quatRot = p.orientation;
+  inst.rgbAlpha = {p.rgb[0], p.rgb[1], p.rgb[2], p.alpha};
+  inst.meshScaleRim = {p.meshScale[0], p.meshScale[1], p.meshScale[2], 0.45f};
+  inst.uvRect = p.uvRect;
+  return inst;
+}
+
+void buildProceduralMeshGeometry(asset_system::VfxMeshShape shape, std::vector<renderer::VfxMeshVertex>& verts,
+                                 std::vector<std::uint16_t>& indices) {
+  verts.clear();
+  indices.clear();
+
+  auto addOutwardFacet = [&](const std::array<float, 3>& a, const std::array<float, 3>& b,
+                             const std::array<float, 3>& c, const std::array<float, 2>& uvA,
+                             const std::array<float, 2>& uvB, const std::array<float, 2>& uvC) {
+    const std::array<float, 3> ab{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    const std::array<float, 3> ac{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+    std::array<float, 3> n = cross3(ab, ac);
+    if (!normalize3(n)) n = {0.0f, 1.0f, 0.0f};
+    const std::array<float, 3> mid{(a[0] + b[0] + c[0]) / 3.0f, (a[1] + b[1] + c[1]) / 3.0f,
+                                   (a[2] + b[2] + c[2]) / 3.0f};
+    const float dotOut = n[0] * mid[0] + n[1] * mid[1] + n[2] * mid[2];
+    const auto base = static_cast<std::uint16_t>(verts.size());
+    if (dotOut >= 0.0f) {
+      verts.push_back({a, n, uvA});
+      verts.push_back({b, n, uvB});
+      verts.push_back({c, n, uvC});
+    } else {
+      n = {-n[0], -n[1], -n[2]};
+      verts.push_back({a, n, uvA});
+      verts.push_back({c, n, uvC});
+      verts.push_back({b, n, uvB});
+    }
+    indices.push_back(base);
+    indices.push_back(static_cast<std::uint16_t>(base + 1U));
+    indices.push_back(static_cast<std::uint16_t>(base + 2U));
+  };
+
+  if (shape == asset_system::VfxMeshShape::Cube) {
+    struct Face {
+      std::array<float, 3> p[4];
+      std::array<float, 3> n;
+    };
+    const Face faces[6] = {
+        {{{-0.5f, -0.5f, 0.5f}, {0.5f, -0.5f, 0.5f}, {0.5f, 0.5f, 0.5f}, {-0.5f, 0.5f, 0.5f}}, {0.0f, 0.0f, 1.0f}},
+        {{{0.5f, -0.5f, -0.5f}, {-0.5f, -0.5f, -0.5f}, {-0.5f, 0.5f, -0.5f}, {0.5f, 0.5f, -0.5f}}, {0.0f, 0.0f, -1.0f}},
+        {{{0.5f, -0.5f, 0.5f}, {0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}}, {1.0f, 0.0f, 0.0f}},
+        {{{-0.5f, -0.5f, -0.5f}, {-0.5f, -0.5f, 0.5f}, {-0.5f, 0.5f, 0.5f}, {-0.5f, 0.5f, -0.5f}}, {-1.0f, 0.0f, 0.0f}},
+        {{{-0.5f, 0.5f, 0.5f}, {0.5f, 0.5f, 0.5f}, {0.5f, 0.5f, -0.5f}, {-0.5f, 0.5f, -0.5f}}, {0.0f, 1.0f, 0.0f}},
+        {{{-0.5f, -0.5f, -0.5f}, {0.5f, -0.5f, -0.5f}, {0.5f, -0.5f, 0.5f}, {-0.5f, -0.5f, 0.5f}}, {0.0f, -1.0f, 0.0f}},
+    };
+    const std::array<float, 2> uvs[4] = {{0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 0.0f}, {0.0f, 0.0f}};
+    for (const auto& f : faces) {
+      const auto base = static_cast<std::uint16_t>(verts.size());
+      for (int i = 0; i < 4; ++i) verts.push_back({f.p[i], f.n, uvs[i]});
+      indices.push_back(base);
+      indices.push_back(static_cast<std::uint16_t>(base + 1U));
+      indices.push_back(static_cast<std::uint16_t>(base + 2U));
+      indices.push_back(base);
+      indices.push_back(static_cast<std::uint16_t>(base + 2U));
+      indices.push_back(static_cast<std::uint16_t>(base + 3U));
+    }
+    return;
+  }
+
+  if (shape == asset_system::VfxMeshShape::Octahedron) {
+    const std::array<float, 3> top{0.0f, 0.65f, 0.0f};
+    const std::array<float, 3> bot{0.0f, -0.65f, 0.0f};
+    const std::array<float, 3> ring[4] = {
+        {0.5f, 0.0f, 0.0f},
+        {0.0f, 0.0f, -0.5f},
+        {-0.5f, 0.0f, 0.0f},
+        {0.0f, 0.0f, 0.5f},
+    };
+    for (int i = 0; i < 4; ++i) {
+      const auto& p0 = ring[i];
+      const auto& p1 = ring[(i + 1) % 4];
+      addOutwardFacet(top, p0, p1, {0.5f, 0.0f}, {0.0f, 1.0f}, {1.0f, 1.0f});
+      addOutwardFacet(bot, p1, p0, {0.5f, 1.0f}, {1.0f, 0.0f}, {0.0f, 0.0f});
+    }
+    return;
+  }
+
+  if (shape == asset_system::VfxMeshShape::Shard) {
+    const std::array<float, 3> top{0.05f, 0.72f, -0.04f};
+    const std::array<float, 3> bot{-0.04f, -0.58f, 0.05f};
+    const float radii[6] = {0.48f, 0.34f, 0.52f, 0.36f, 0.46f, 0.32f};
+    const float yOff[6] = {0.06f, -0.05f, 0.08f, -0.04f, 0.03f, -0.07f};
+    std::array<float, 3> ring[6]{};
+    constexpr float kTwoPi = 6.28318530718f;
+    for (int i = 0; i < 6; ++i) {
+      const float a = static_cast<float>(i) * (kTwoPi / 6.0f);
+      ring[i] = {std::cos(a) * radii[i], yOff[i], std::sin(a) * radii[i]};
+    }
+    for (int i = 0; i < 6; ++i) {
+      const auto& p0 = ring[i];
+      const auto& p1 = ring[(i + 1) % 6];
+      addOutwardFacet(top, p0, p1, {0.5f, 0.0f}, {0.0f, 1.0f}, {1.0f, 1.0f});
+      addOutwardFacet(bot, p1, p0, {0.5f, 1.0f}, {1.0f, 0.0f}, {0.0f, 0.0f});
+    }
+    return;
+  }
+
+  // VfxMeshShape::Ring (24x8 torus lying in XZ plane).
+  constexpr int kMajorSegs = 24;
+  constexpr int kMinorSegs = 8;
+  constexpr float kMajorR = 0.50f;
+  constexpr float kMinorR = 0.10f;
+  constexpr float kTwoPi = 6.28318530718f;
+  for (int i = 0; i <= kMajorSegs; ++i) {
+    const float uFrac = static_cast<float>(i) / static_cast<float>(kMajorSegs);
+    const float u = uFrac * kTwoPi;
+    const float cu = std::cos(u);
+    const float su = std::sin(u);
+    for (int j = 0; j <= kMinorSegs; ++j) {
+      const float vFrac = static_cast<float>(j) / static_cast<float>(kMinorSegs);
+      const float v = vFrac * kTwoPi;
+      const float cv = std::cos(v);
+      const float sv = std::sin(v);
+      const std::array<float, 3> n{cu * cv, sv, su * cv};
+      const std::array<float, 3> pos{cu * (kMajorR + kMinorR * cv), kMinorR * sv, su * (kMajorR + kMinorR * cv)};
+      verts.push_back({pos, n, {uFrac, vFrac}});
+    }
+  }
+  const int stride = kMinorSegs + 1;
+  for (int i = 0; i < kMajorSegs; ++i) {
+    for (int j = 0; j < kMinorSegs; ++j) {
+      const auto i00 = static_cast<std::uint16_t>(i * stride + j);
+      const auto i01 = static_cast<std::uint16_t>(i * stride + (j + 1));
+      const auto i10 = static_cast<std::uint16_t>((i + 1) * stride + j);
+      const auto i11 = static_cast<std::uint16_t>((i + 1) * stride + (j + 1));
+      indices.push_back(i00);
+      indices.push_back(i01);
+      indices.push_back(i11);
+      indices.push_back(i00);
+      indices.push_back(i11);
+      indices.push_back(i10);
+    }
+  }
 }
 
 }  // namespace atlantis::runtime

@@ -653,6 +653,15 @@ public sealed class VfxAuthoringSession
         "triggeredOnly" => emitter.TriggeredOnly ? 1.0 : 0.0,
         "lightingInfluence" => emitter.LightingInfluence,
         "fogInfluence" => emitter.FogInfluence,
+        "turbulenceStrength" => emitter.TurbulenceStrength,
+        "turbulenceFrequency" => emitter.TurbulenceFrequency,
+        "turbulenceScrollSpeed" => emitter.TurbulenceScrollSpeed,
+        "vortexStrength" => emitter.VortexStrength,
+        "vortexPull" => emitter.VortexPull,
+        "collisionPlaneY" => emitter.CollisionPlaneY,
+        "collisionBounce" => emitter.CollisionBounce,
+        "collisionFriction" => emitter.CollisionFriction,
+        "collisionRadius" => emitter.CollisionRadius,
         _ => double.NaN,
     };
 
@@ -808,6 +817,33 @@ public sealed class VfxAuthoringSession
                 return true;
             case "fogInfluence":
                 emitter.FogInfluence = (float)value;
+                return true;
+            case "turbulenceStrength":
+                emitter.TurbulenceStrength = (float)value;
+                return true;
+            case "turbulenceFrequency":
+                emitter.TurbulenceFrequency = (float)value;
+                return true;
+            case "turbulenceScrollSpeed":
+                emitter.TurbulenceScrollSpeed = (float)value;
+                return true;
+            case "vortexStrength":
+                emitter.VortexStrength = (float)value;
+                return true;
+            case "vortexPull":
+                emitter.VortexPull = (float)value;
+                return true;
+            case "collisionPlaneY":
+                emitter.CollisionPlaneY = (float)value;
+                return true;
+            case "collisionBounce":
+                emitter.CollisionBounce = (float)value;
+                return true;
+            case "collisionFriction":
+                emitter.CollisionFriction = (float)value;
+                return true;
+            case "collisionRadius":
+                emitter.CollisionRadius = (float)value;
                 return true;
             default:
                 errorCode = "UnknownField";

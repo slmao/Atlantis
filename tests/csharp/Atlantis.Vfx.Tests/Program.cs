@@ -127,8 +127,8 @@ internal static class Program
 
         var headless = new HeadlessVfxView();
         VfxProgramHandle ph = headless.RegisterProgramAvfx(comp.AvfxBytes!);
-        Check(ph.IsValid, "HeadlessVfxView accepts C#-compiled .avfx v3 binary");
-        Check(comp.AvfxBytes![4] == 3, "C# VfxBinaryCompiler emits .avfx schema version 3");
+        Check(ph.IsValid, "HeadlessVfxView accepts C#-compiled .avfx v4 binary");
+        Check(comp.AvfxBytes![4] == 4, "C# VfxBinaryCompiler emits .avfx schema version 4");
 
         VfxProgramHandle catHandle = headless.RegisterProgramAsset(new AssetGuid(Guid.Parse("a1f20285-0001-4a2b-8c3d-100000000001")));
         Check(catHandle.IsValid, "HeadlessVfxView registers catalog VFX AssetGuid");
@@ -159,11 +159,11 @@ internal static class Program
               MathF.Abs(editedRibbon.Emitters[0].RibbonWidth - 0.45f) < 1e-4f,
             "F2 edits persisted on emitter model");
 
-        // Spec 0289 F3: firework_burst sub-emitter simulation, .avfx v3 compile, DAG/depth validation, lighting/fog edits, batch verifier.
+        // Spec 0289 F3: firework_burst sub-emitter simulation, .avfx v4 compile, DAG/depth validation, lighting/fog edits, batch verifier.
         VfxEffectDocument fireworkDoc = VfxEffectDocument.CreateFromTemplate("firework_burst");
         VfxCompileResult fwComp = VfxBinaryCompiler.Compile(fireworkDoc);
-        Check(fwComp.IsOk && fwComp.AvfxBytes is { Length: > 64 } && fwComp.AvfxBytes[4] == 3,
-            "firework_burst compiles cleanly to .avfx v3");
+        Check(fwComp.IsOk && fwComp.AvfxBytes is { Length: > 64 } && fwComp.AvfxBytes[4] == 4,
+            "firework_burst compiles cleanly to .avfx v4");
         VfxSimulationSummary fwSim = VfxCpuSimulator.Simulate(fireworkDoc, 64, [0, 10, 17, 18, 26, 64]);
         Check(fwSim.KeyframeSnapshots[0].TotalLive == 1 && fwSim.KeyframeSnapshots[0].LiveByEmitter["shell"] == 1,
             "firework_burst tick 0 has 1 rising shell");
@@ -212,6 +212,58 @@ internal static class Program
         Check(MathF.Abs(editedFw.FindEmitter("smoke_puff")!.LightingInfluence - 0.5f) < 1e-4f &&
               MathF.Abs(editedFw.FindEmitter("smoke_puff")!.FogInfluence - 0.6f) < 1e-4f,
             "F3 lighting/fog edits persisted on emitter model");
+
+        // Spec 0290 F4: CurlNoise3D divergence-free check, arcane_vortex, debris_shatter (Bounce + OnCollision + Mesh),
+        // Mesh validation, OnCollision cycle rejection, and F4 authoring edits.
+        var pCurl = new System.Numerics.Vector3(1.3f, 2.7f, -0.8f);
+        var curlA = VfxCpuSimulator.CurlNoise3D(pCurl, 1.0f, 0.5f);
+        var curlB = VfxCpuSimulator.CurlNoise3D(pCurl, 1.0f, 0.5f);
+        Check(curlA == curlB && curlA.Length() > 0.05f, "CurlNoise3D is deterministic and non-trivial");
+        const float ch = 0.02f;
+        float divCurl =
+            ((VfxCpuSimulator.CurlNoise3D(pCurl + new System.Numerics.Vector3(ch, 0, 0), 1.0f, 0.5f).X -
+              VfxCpuSimulator.CurlNoise3D(pCurl - new System.Numerics.Vector3(ch, 0, 0), 1.0f, 0.5f).X) +
+             (VfxCpuSimulator.CurlNoise3D(pCurl + new System.Numerics.Vector3(0, ch, 0), 1.0f, 0.5f).Y -
+              VfxCpuSimulator.CurlNoise3D(pCurl - new System.Numerics.Vector3(0, ch, 0), 1.0f, 0.5f).Y) +
+             (VfxCpuSimulator.CurlNoise3D(pCurl + new System.Numerics.Vector3(0, 0, ch), 1.0f, 0.5f).Z -
+              VfxCpuSimulator.CurlNoise3D(pCurl - new System.Numerics.Vector3(0, 0, ch), 1.0f, 0.5f).Z)) / (2.0f * ch);
+        Check(MathF.Abs(divCurl) < 0.05f, $"CurlNoise3D is divergence-free (div={divCurl:0.0000})");
+
+        VfxEffectDocument vortexDoc = VfxEffectDocument.CreateFromTemplate("arcane_vortex");
+        VfxCompileResult vortexComp = VfxBinaryCompiler.Compile(vortexDoc);
+        Check(vortexComp.IsOk && vortexComp.AvfxBytes is { Length: > 64 } && vortexComp.AvfxBytes[4] == 4,
+            "arcane_vortex compiles cleanly to .avfx v4");
+        VfxSimulationSummary vortexSim = VfxCpuSimulator.Simulate(vortexDoc, 30, [0, 30]);
+        Check(vortexSim.KeyframeSnapshots[30].Particles.Any(p => p.RenderMode == VfxRenderKind.Mesh && p.MeshShape == VfxMeshShapeKind.Octahedron),
+            "arcane_vortex simulates 3D Octahedron mesh particles");
+
+        VfxEffectDocument debrisDoc = VfxEffectDocument.CreateFromTemplate("debris_shatter");
+        VfxCompileResult debrisComp = VfxBinaryCompiler.Compile(debrisDoc);
+        Check(debrisComp.IsOk && debrisComp.AvfxBytes is { Length: > 64 } && debrisComp.AvfxBytes[4] == 4,
+            "debris_shatter compiles cleanly to .avfx v4");
+        VfxSimulationSummary debrisSim = VfxCpuSimulator.Simulate(debrisDoc, 60, [0, 55, 60]);
+        Check(debrisSim.TotalCollisions > 0UL && debrisSim.TotalSubEmitterSpawns > 0UL,
+            "debris_shatter triggers plane Bounce collisions and OnCollision sub-emitters");
+        Check(debrisSim.KeyframeSnapshots[55].Particles.Where(p => p.EmitterId == "rock_shards").All(p => p.Position.Y >= 0.14f - 1e-4f),
+            "debris_shatter bounced shards stay above collisionPlaneY + collisionRadius");
+
+        // Mesh renderMode without MeshShape rejected.
+        VfxEffectDocument badMesh = debrisDoc.Clone();
+        badMesh.FindEmitter("rock_shards")!.MeshShape = VfxMeshShapeKind.None;
+        Check(VfxBinaryCompiler.Validate(badMesh).Any(d => d.Code == "InvalidMeshShape"),
+            "VfxBinaryCompiler rejects Mesh emitter with MeshShape=None");
+
+        // F4 fields editable through VfxAuthoringSession.
+        var f4Session = new VfxAuthoringSession();
+        f4Session.OpenDocument(vortexDoc);
+        VfxOperationResult f4Edit = f4Session.CommitDirectEdit(vortexDoc.Id, 1, "f4-edit-1",
+            [
+                new VfxEditOp("set", "vortex_embers", "turbulenceStrength", 6.0),
+                new VfxEditOp("set", "vortex_embers", "vortexStrength", 12.0),
+                new VfxEditOp("set", "vortex_embers", "collisionBounce", 0.7),
+            ],
+            VfxActorKind.Human, summary: "Tune F4 forces");
+        Check(f4Edit.Ok, "VfxAuthoringSession commits F4 turbulence/vortex/collision edits");
     }
 
     // Covers Plan R05: idempotent RequestId, RequestIdConflict, StaleRevision, ScopeDenied (locked sparks),

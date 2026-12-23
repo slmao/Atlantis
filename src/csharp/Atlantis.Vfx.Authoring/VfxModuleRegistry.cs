@@ -89,15 +89,24 @@ public static class VfxModuleRegistry
             ]),
         new(
             "update.forces",
-            "Gravity, Buoyancy & Drag",
+            "Forces, Turbulence, Vortex & Collision",
             VfxStage.Update,
-            Reads: ["particle.velocity"],
+            Reads: ["particle.position", "particle.velocity"],
             Writes: ["particle.velocity", "particle.position"],
             Fields:
             [
                 new("gravityY", "float", "m/s^2", 0.0, -200.0, 200.0, "Vertical acceleration."),
                 new("buoyancy", "float", "m/s^2", 0.0, -50.0, 50.0, "Upward thermal buoyancy."),
                 new("drag", "float", "1/s", 0.0, 0.0, 50.0, "Exponential velocity damping coefficient."),
+                new("turbulenceStrength", "float", "m/s^2", 0.0, 0.0, 100.0, "Divergence-free 3D curl-noise acceleration amplitude."),
+                new("turbulenceFrequency", "float", "1/m", 1.0, 0.05, 20.0, "Spatial frequency of curl-noise turbulence."),
+                new("turbulenceScrollSpeed", "float", "1/s", 0.5, 0.0, 20.0, "Temporal scroll speed of curl-noise turbulence."),
+                new("vortexStrength", "float", "m/s^2", 0.0, -100.0, 100.0, "Tangential vortex swirl acceleration around emitter +Y axis."),
+                new("vortexPull", "float", "m/s^2", 0.0, -100.0, 100.0, "Radial vortex pull toward emitter +Y axis."),
+                new("collisionPlaneY", "float", "meters", 0.0, -500.0, 500.0, "Analytic horizontal collision plane height."),
+                new("collisionBounce", "float", "0..1", 0.45, 0.0, 1.0, "Restitution coefficient on plane bounce."),
+                new("collisionFriction", "float", "0..1", 0.25, 0.0, 1.0, "Tangential velocity damping on plane bounce."),
+                new("collisionRadius", "float", "meters", 0.05, 0.0, 10.0, "Particle collision offset radius above plane."),
             ]),
         new(
             "output.sprite",

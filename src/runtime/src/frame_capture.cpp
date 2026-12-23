@@ -967,6 +967,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       }
     }
 #endif
+    syncAttachedVfxInstances();
     if (vfxHost_.hasVisibleParticles()) {
       const auto clip = renderer::cameraViewProjection(camera.view, camera.projection);
       const auto vfxClip =
@@ -995,6 +996,8 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         for (const auto& b : v->additiveRibbonBatches) add(b.pipeline);
         for (const auto& b : v->softBlendRibbonBatches) add(b.pipeline);
         for (const auto& b : v->softAdditiveRibbonBatches) add(b.pipeline);
+        for (const auto& b : v->blendMeshBatches) add(b.pipeline);
+        for (const auto& b : v->additiveMeshBatches) add(b.pipeline);
       }
     }
     if (rhi::Buffer* skinPalette = animationHost_.jointPaletteBuffer();
@@ -2317,6 +2320,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       }
     }
     std::optional<renderer::VfxRenderInput> captureGiVfx;
+    syncAttachedVfxInstances();
     if (vfxHost_.hasVisibleParticles()) {
       const bool sampleableGiDepth = liveView_.depthTexture && liveView_.depthTexture->isSampleable();
       if (auto v = vfxHost_.prepareForFrame(*device_, prepared.unjitteredCamera.worldPosition,
@@ -2638,6 +2642,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       }
     }
   }
+  syncAttachedVfxInstances();
   std::optional<renderer::VfxRenderInput> captureForwardVfx;
   if (vfxHost_.hasVisibleParticles()) {
     if (auto v = vfxHost_.prepareForFrame(*device_, cameraWorldPosition, primaryClip, extent,

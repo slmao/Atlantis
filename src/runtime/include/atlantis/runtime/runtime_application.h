@@ -539,6 +539,13 @@ class RuntimeApplication {
                                                                      std::span<const std::uint8_t> rgbaPixels,
                                                                      bool nearestFilter = false);
   [[nodiscard]] bool releaseVfxTexture(std::uint32_t handle);
+  [[nodiscard]] bool attachVfxToEntity(std::uint64_t instanceHandle,
+                                       const atlantis::asset_system::EntityGuid& entityGuid,
+                                       std::array<float, 3> localOffset = {0.0f, 0.0f, 0.0f}, float scale = 1.0f,
+                                       bool followRotation = true, bool autoDrainOnDestroy = true);
+  [[nodiscard]] bool detachVfxFromEntity(std::uint64_t instanceHandle) noexcept;
+  void clearVfxEntityAttachments() noexcept;
+  void syncAttachedVfxInstances();
   [[nodiscard]] VfxHost& vfxHost() noexcept { return vfxHost_; }
   [[nodiscard]] const VfxHost& vfxHost() const noexcept { return vfxHost_; }
   [[nodiscard]] std::optional<std::uint32_t> loadAudioWav(const std::string& utf8Path);
@@ -739,7 +746,17 @@ class RuntimeApplication {
   DecalHost decalHost_;
   WaterHost waterHost_;
   LodHost lodHost_;
+  struct VfxEntityAttachment {
+    std::uint64_t instanceHandle = 0U;
+    atlantis::asset_system::EntityGuid entityGuid{};
+    std::array<float, 3> localOffset{0.0f, 0.0f, 0.0f};
+    float scale = 1.0f;
+    bool followRotation = true;
+    bool autoDrainOnDestroy = true;
+  };
+
   VfxHost vfxHost_;
+  std::vector<VfxEntityAttachment> vfxEntityAttachments_;
   AudioHost audioHost_;
   std::unique_ptr<atlantis::rhi::Buffer> cameraBuffer_;
 

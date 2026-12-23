@@ -343,6 +343,8 @@ struct VfxGpuFixture {
   std::unique_ptr<Pipeline> vfxRibbonBlendPipeline;
   std::unique_ptr<Pipeline> vfxRibbonAdditivePipeline;
   std::unique_ptr<Pipeline> vfxRibbonSoftBlendPipeline;
+  std::unique_ptr<Pipeline> vfxMeshBlendPipeline;
+  std::unique_ptr<Pipeline> vfxMeshAdditivePipeline;
   std::unique_ptr<Pipeline> vfxSoftCopyPipeline;
   std::unique_ptr<atlantis::rhi::HdrColorTarget> vfxSoftHdrTarget;
   std::unique_ptr<Sampler> nearestClampSampler;
@@ -351,6 +353,10 @@ struct VfxGpuFixture {
   std::unique_ptr<Buffer> instanceVb;
   std::unique_ptr<Buffer> ribbonVb;
   std::unique_ptr<Buffer> ribbonIb;
+  std::unique_ptr<Buffer> meshCubeVb;
+  std::unique_ptr<Buffer> meshCubeIb;
+  std::unique_ptr<Buffer> meshInstVb;
+  std::uint32_t meshCubeIndexCount = 0U;
 
   static constexpr Extent2D kExtent{128, 128};
 
@@ -610,6 +616,77 @@ struct VfxGpuFixture {
       REQUIRE(r.isOk());
       return std::move(r.value());
     }();
+
+    // Spec 0290 R2: vfx_mesh pipelines and unit cube geometry for GPU Mesh particle verification.
+    const auto meshVert = readSpirv(*manifest.resolveVertexSpirv("vfx_mesh"));
+    const auto meshFrag = readSpirv(*manifest.resolveFragmentSpirv("vfx_mesh"));
+    const auto makeMeshPipe = [&](ColorBlendMode blend) {
+      auto r = device->createPipeline({
+          .vertexShader = {meshVert.data(), meshVert.size()},
+          .fragmentShader = {meshFrag.data(), meshFrag.size()},
+          .vertexInputLayout = atlantis::renderer::vfxMeshVertexInputLayout(),
+          .colorFormat = HdrFormat::Rgba16Float,
+          .depthFormat = DepthFormat::D32Sfloat,
+          .pushConstantSizeBytes = sizeof(atlantis::renderer::VfxMeshPushConstants),
+          .sampledTextureBindingCount = 1,
+          .hasCameraUniformBinding = true,
+          .hasDepthAttachment = true,
+          .depthWriteEnabled = false,
+          .depthTestEnabled = true,
+          .colorBlendMode = blend,
+          .cullMode = CullMode::Back,
+      });
+      REQUIRE(r.isOk());
+      return std::move(r.value());
+    };
+    vfxMeshBlendPipeline = makeMeshPipe(ColorBlendMode::PremultipliedAlpha);
+    vfxMeshAdditivePipeline = makeMeshPipe(ColorBlendMode::Additive);
+
+    using atlantis::renderer::VfxMeshVertex;
+    const std::array<VfxMeshVertex, 24> cubeVerts{{
+        {{-0.5f, -0.5f, 0.5f}, {0, 0, 1}, {0, 1}}, {{0.5f, -0.5f, 0.5f}, {0, 0, 1}, {1, 1}},
+        {{0.5f, 0.5f, 0.5f}, {0, 0, 1}, {1, 0}},   {{-0.5f, 0.5f, 0.5f}, {0, 0, 1}, {0, 0}},
+        {{0.5f, -0.5f, -0.5f}, {0, 0, -1}, {0, 1}}, {{-0.5f, -0.5f, -0.5f}, {0, 0, -1}, {1, 1}},
+        {{-0.5f, 0.5f, -0.5f}, {0, 0, -1}, {1, 0}}, {{0.5f, 0.5f, -0.5f}, {0, 0, -1}, {0, 0}},
+        {{0.5f, -0.5f, 0.5f}, {1, 0, 0}, {0, 1}},   {{0.5f, -0.5f, -0.5f}, {1, 0, 0}, {1, 1}},
+        {{0.5f, 0.5f, -0.5f}, {1, 0, 0}, {1, 0}},   {{0.5f, 0.5f, 0.5f}, {1, 0, 0}, {0, 0}},
+        {{-0.5f, -0.5f, -0.5f}, {-1, 0, 0}, {0, 1}}, {{-0.5f, -0.5f, 0.5f}, {-1, 0, 0}, {1, 1}},
+        {{-0.5f, 0.5f, 0.5f}, {-1, 0, 0}, {1, 0}},   {{-0.5f, 0.5f, -0.5f}, {-1, 0, 0}, {0, 0}},
+        {{-0.5f, 0.5f, 0.5f}, {0, 1, 0}, {0, 1}},   {{0.5f, 0.5f, 0.5f}, {0, 1, 0}, {1, 1}},
+        {{0.5f, 0.5f, -0.5f}, {0, 1, 0}, {1, 0}},   {{-0.5f, 0.5f, -0.5f}, {0, 1, 0}, {0, 0}},
+        {{-0.5f, -0.5f, -0.5f}, {0, -1, 0}, {0, 1}}, {{0.5f, -0.5f, -0.5f}, {0, -1, 0}, {1, 1}},
+        {{0.5f, -0.5f, 0.5f}, {0, -1, 0}, {1, 0}},   {{-0.5f, -0.5f, 0.5f}, {0, -1, 0}, {0, 0}},
+    }};
+    std::array<std::uint16_t, 36> cubeIdx{};
+    for (std::uint16_t f = 0; f < 6; ++f) {
+      const std::uint16_t b = static_cast<std::uint16_t>(f * 4U);
+      cubeIdx[f * 6U + 0U] = b;
+      cubeIdx[f * 6U + 1U] = static_cast<std::uint16_t>(b + 1U);
+      cubeIdx[f * 6U + 2U] = static_cast<std::uint16_t>(b + 2U);
+      cubeIdx[f * 6U + 3U] = b;
+      cubeIdx[f * 6U + 4U] = static_cast<std::uint16_t>(b + 2U);
+      cubeIdx[f * 6U + 5U] = static_cast<std::uint16_t>(b + 3U);
+    }
+    meshCubeIndexCount = 36U;
+    meshCubeVb = [&] {
+      auto r = device->createBuffer({.purpose = BufferPurpose::Vertex, .sizeBytes = sizeof(cubeVerts)});
+      REQUIRE(r.isOk());
+      std::memcpy(r.value()->mappedData(), cubeVerts.data(), sizeof(cubeVerts));
+      return std::move(r.value());
+    }();
+    meshCubeIb = [&] {
+      auto r = device->createBuffer(
+          {.purpose = BufferPurpose::Index, .sizeBytes = sizeof(cubeIdx), .indexType = IndexType::Uint16});
+      REQUIRE(r.isOk());
+      std::memcpy(r.value()->mappedData(), cubeIdx.data(), sizeof(cubeIdx));
+      return std::move(r.value());
+    }();
+    meshInstVb = [&] {
+      auto r = device->createBuffer(
+          {.purpose = BufferPurpose::Vertex, .sizeBytes = sizeof(atlantis::renderer::VfxMeshInstance) * 32U});
+      REQUIRE(r.isOk());
+      return std::move(r.value());
+    }();
   }
 
   struct RenderResult {
@@ -626,7 +703,10 @@ struct VfxGpuFixture {
                       std::span<const std::uint32_t> ribIndices = {},
                       std::span<const atlantis::renderer::VfxRibbonBatch> hardAddRibbons = {},
                       std::span<const atlantis::renderer::VfxRibbonBatch> softBlendRibbons = {},
-                      const CameraEnvOverrides& env = {}) {
+                      const CameraEnvOverrides& env = {},
+                      std::span<const atlantis::renderer::VfxMeshInstance> meshInstances = {},
+                      std::span<const atlantis::renderer::VfxMeshBatch> blendMeshBatches = {},
+                      std::span<const atlantis::renderer::VfxMeshBatch> addMeshBatches = {}) {
     const auto lightView = makeLookAt({4.0f, 12.0f, 4.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}).view;
     const auto lightProj = makeOrtho(10.0f, 10.0f, 1.0f, 30.0f);
     writeCameraAndLightUniform(*cameraBuf, pipeline->shadowLightSpaceBuffer(), cam, proj, lightView, lightProj, env);
@@ -640,9 +720,13 @@ struct VfxGpuFixture {
     if (!ribIndices.empty()) {
       std::memcpy(ribbonIb->mappedData(), ribIndices.data(), ribIndices.size_bytes());
     }
+    if (!meshInstances.empty()) {
+      std::memcpy(meshInstVb->mappedData(), meshInstances.data(), meshInstances.size_bytes());
+    }
 
     const bool hasSoft = !softBlendRefs.empty() || !softBlendRibbons.empty();
-    const bool hasVfx = !blendRefs.empty() || !additiveBatches.empty() || !hardAddRibbons.empty() || hasSoft;
+    const bool hasMeshes = !blendMeshBatches.empty() || !addMeshBatches.empty();
+    const bool hasVfx = !blendRefs.empty() || !additiveBatches.empty() || !hardAddRibbons.empty() || hasSoft || hasMeshes;
     const PreparedLiveView prepared = pipeline->prepareLiveView(
         view,
         LiveViewPrepareInput{
@@ -677,6 +761,9 @@ struct VfxGpuFixture {
           .ribbonVertexBuffer = !ribVerts.empty() ? ribbonVb.get() : nullptr,
           .ribbonIndexBuffer = !ribIndices.empty() ? ribbonIb.get() : nullptr,
           .additiveRibbonBatches = hardAddRibbons,
+          .meshInstanceBuffer = hasMeshes ? meshInstVb.get() : nullptr,
+          .blendMeshBatches = blendMeshBatches,
+          .additiveMeshBatches = addMeshBatches,
           .softHdrTarget = hasSoft ? vfxSoftHdrTarget.get() : nullptr,
           .softCopyPipeline = hasSoft ? vfxSoftCopyPipeline.get() : nullptr,
           .depthSampler = hasSoft ? nearestClampSampler.get() : nullptr,
@@ -1162,6 +1249,105 @@ TEST_CASE("Spec 0289 R2: Scene directional lighting, SH ambient, and height fog 
     const auto ribOut = fx.render(path, cam, proj, sceneItems, {}, {}, {}, {}, ribVerts, ribIndices, {}, softLitFogRib, cyanFogEnv);
     const auto pxRib = samplePixel(ribOut.rgba, VfxGpuFixture::kExtent, 64U, 64U);
     CHECK(static_cast<int>(pxRib[2]) > 110);  // fogged soft ribbon picks up strong cyan fog!
+  }
+
+  fx.shutdown();
+}
+
+TEST_CASE("Spec 0290 R2: Hardware-instanced 3D VFX Mesh particles (lit, fogged, additive) on Forward & Deferred under Fatal VVL=0",
+          "[vulkan_backend][gpu][vfx_particle]") {
+  VfxGpuFixture fx;
+  fx.init("Atlantis VFX F4 Instanced Mesh Particles GPU Test");
+
+  Mesh backdrop = createVerticalQuadMesh(*fx.device, -8.0f, 8.0f, -8.0f, 8.0f, -6.0f);
+  const std::vector<DrawItem> sceneItems{
+      {.mesh = &backdrop, .material = fx.opaqueMat.get(), .objectToWorld = makeIdentity()}};
+  const CameraRig cam = makeLookAt({0.0f, 0.0f, 4.0f}, {0.0f, 0.0f, -6.0f}, {0.0f, 1.0f, 0.0f});
+  const auto proj = makePerspective(0.85f, 1.0f, 0.2f, 40.0f);
+
+  using atlantis::renderer::VfxMeshBatch;
+  using atlantis::renderer::VfxMeshInstance;
+  const std::array<VfxMeshInstance, 1> cubeInst{{
+      {.posScale = {0.0f, 0.0f, -1.5f, 2.2f},
+       .quatRot = {0.0f, 0.0f, 0.0f, 1.0f},
+       .rgbAlpha = {0.75f, 0.75f, 0.75f, 1.0f},
+       .meshScaleRim = {1.0f, 1.0f, 1.0f, 0.5f},
+       .uvRect = {0.0f, 0.0f, 1.0f, 1.0f}},
+  }};
+  const CameraEnvOverrides warmSunEnv{
+      .directionalLightCount = 1U,
+      .sunDirection = {0.0f, -0.3f, -0.95f},
+      .sunColor = {2.4f, 0.75f, 0.12f},
+      .sunIntensity = 2.0f,
+  };
+  const CameraEnvOverrides darkEnv{
+      .directionalLightCount = 0U,
+      .sunIntensity = 0.0f,
+      .shL0 = {0.02f, 0.02f, 0.02f},
+  };
+  const CameraEnvOverrides cyanFogEnv{
+      .directionalLightCount = 1U,
+      .sunDirection = {0.0f, -0.3f, -0.95f},
+      .sunColor = {1.0f, 1.0f, 1.0f},
+      .sunIntensity = 1.6f,
+      .fogColor = {0.05f, 1.25f, 1.65f},
+      .fogDensity = 0.40f,
+      .fogMaxOpacity = 0.92f,
+  };
+
+  for (const RenderPath path : {RenderPath::Forward, RenderPath::Deferred}) {
+    const std::array<VfxMeshBatch, 1> litBlendBatch{{
+        {.firstInstance = 0U,
+         .instanceCount = 1U,
+         .indexCount = fx.meshCubeIndexCount,
+         .premultipliedAlpha = true,
+         .vertexBuffer = fx.meshCubeVb.get(),
+         .indexBuffer = fx.meshCubeIb.get(),
+         .pipeline = fx.vfxMeshBlendPipeline.get(),
+         .lightingInfluence = 1.0f,
+         .fogInfluence = 0.0f},
+    }};
+    const std::array<VfxMeshBatch, 1> fogBlendBatch{{
+        {.firstInstance = 0U,
+         .instanceCount = 1U,
+         .indexCount = fx.meshCubeIndexCount,
+         .premultipliedAlpha = true,
+         .vertexBuffer = fx.meshCubeVb.get(),
+         .indexBuffer = fx.meshCubeIb.get(),
+         .pipeline = fx.vfxMeshBlendPipeline.get(),
+         .lightingInfluence = 0.0f,
+         .fogInfluence = 1.0f},
+    }};
+    const std::array<VfxMeshBatch, 1> addBatch{{
+        {.firstInstance = 0U,
+         .instanceCount = 1U,
+         .indexCount = fx.meshCubeIndexCount,
+         .premultipliedAlpha = false,
+         .vertexBuffer = fx.meshCubeVb.get(),
+         .indexBuffer = fx.meshCubeIb.get(),
+         .pipeline = fx.vfxMeshAdditivePipeline.get(),
+         .lightingInfluence = 0.0f,
+         .fogInfluence = 0.0f},
+    }};
+
+    const auto warmOut = fx.render(path, cam, proj, sceneItems, {}, {}, {}, {}, {}, {}, {}, {}, warmSunEnv, cubeInst, litBlendBatch);
+    const auto darkOut = fx.render(path, cam, proj, sceneItems, {}, {}, {}, {}, {}, {}, {}, {}, darkEnv, cubeInst, litBlendBatch);
+    const auto fogOut = fx.render(path, cam, proj, sceneItems, {}, {}, {}, {}, {}, {}, {}, {}, cyanFogEnv, cubeInst, fogBlendBatch);
+    const auto addOut = fx.render(path, cam, proj, sceneItems, {}, {}, {}, {}, {}, {}, {}, {}, darkEnv, cubeInst, {}, addBatch);
+
+    const auto pxWarm = samplePixel(warmOut.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+    const auto pxDark = samplePixel(darkOut.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+    const auto pxFog = samplePixel(fogOut.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+    const auto pxAdd = samplePixel(addOut.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+    INFO("path=" << (path == RenderPath::Forward ? "Forward" : "Deferred")
+                 << " warm=(" << int(pxWarm[0]) << "," << int(pxWarm[1]) << "," << int(pxWarm[2]) << ")"
+                 << " dark=(" << int(pxDark[0]) << "," << int(pxDark[1]) << "," << int(pxDark[2]) << ")"
+                 << " fog=(" << int(pxFog[0]) << "," << int(pxFog[1]) << "," << int(pxFog[2]) << ")"
+                 << " add=(" << int(pxAdd[0]) << "," << int(pxAdd[1]) << "," << int(pxAdd[2]) << ")");
+    CHECK(static_cast<int>(pxWarm[0]) > static_cast<int>(pxWarm[2]) + 50);
+    CHECK(static_cast<int>(pxWarm[0]) > static_cast<int>(pxDark[0]) + 70);
+    CHECK(static_cast<int>(pxFog[2]) > 110);
+    CHECK(static_cast<int>(pxAdd[0]) > static_cast<int>(pxDark[0]) + 60);
   }
 
   fx.shutdown();

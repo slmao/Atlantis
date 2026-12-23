@@ -34,10 +34,10 @@ public sealed record VfxCompileResult(
     string? SemanticHash,
     IReadOnlyList<VfxDiagnostic> Diagnostics);
 
-// Validates VfxEffectDocument and emits byte-exact little-endian .avfx v3 artifacts matching C++ asset_system::decodeVfxArtifact (Spec 0287/0288/0289).
+// Validates VfxEffectDocument and emits byte-exact little-endian .avfx v4 artifacts matching C++ asset_system::decodeVfxArtifact (Spec 0287-0290).
 public static class VfxBinaryCompiler
 {
-    public const uint AvfxSchemaVersion = 3u;
+    public const uint AvfxSchemaVersion = 4u;
     public const uint MaxParameters = 64u;
     public const uint MaxEmitters = 32u;
     public const uint MaxEmitterCapacity = 65536u;
@@ -229,6 +229,25 @@ public static class VfxBinaryCompiler
                 diags.Add(new("TooManySubEmitters", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "spawn.burst", "subEmitters", null, e.SubEmitters.Count, MaxSubEmittersPerEmitter,
                     $"Emitter '{e.Id}' has {e.SubEmitters.Count} sub-emitter rules; maximum is {MaxSubEmittersPerEmitter}."));
             }
+            if (e.RenderMode == VfxRenderKind.Mesh && e.MeshShape == VfxMeshShapeKind.None)
+            {
+                diags.Add(new("InvalidMeshShape", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "output.mesh", "meshShape", null, null, null,
+                    $"Emitter '{e.Id}' uses Mesh renderMode and requires a non-None meshShape (Cube, Octahedron, Shard, or Ring)."));
+            }
+            if (!float.IsFinite(e.TurbulenceStrength) || e.TurbulenceStrength < 0.0f ||
+                !float.IsFinite(e.TurbulenceFrequency) || e.TurbulenceFrequency <= 0.0f ||
+                !float.IsFinite(e.TurbulenceScrollSpeed) || e.TurbulenceScrollSpeed < 0.0f ||
+                !float.IsFinite(e.VortexStrength) || !float.IsFinite(e.VortexPull) ||
+                !float.IsFinite(e.CollisionPlaneY) ||
+                !float.IsFinite(e.CollisionBounce) || e.CollisionBounce < 0.0f || e.CollisionBounce > 1.0f ||
+                !float.IsFinite(e.CollisionFriction) || e.CollisionFriction < 0.0f || e.CollisionFriction > 1.0f ||
+                !float.IsFinite(e.CollisionRadius) || e.CollisionRadius < 0.0f ||
+                e.MeshScale.Length != 3 || e.MeshScale.Any(v => !float.IsFinite(v) || v <= 0.0f) ||
+                e.SpinAxis.Length != 3 || e.SpinAxis.Any(v => !float.IsFinite(v)))
+            {
+                diags.Add(new("InvalidValue", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "update.forces", "turbulenceStrength", null, null, null,
+                    $"Emitter '{e.Id}' contains invalid F4 force, collision, or mesh scale/spinAxis values."));
+            }
             if (e.BurstCount > e.Capacity)
             {
                 diags.Add(new("BurstExceedsCapacity", VfxDiagnosticSeverity.Warning, doc.Id, e.Id, "spawn.burst", "count", 0, e.BurstCount, e.Capacity,
@@ -263,10 +282,12 @@ public static class VfxBinaryCompiler
             VfxEmitterModel e = doc.Emitters[i];
             foreach (VfxSubEmitterRuleModel rule in e.SubEmitters)
             {
-                if (rule.Trigger != VfxSubEmitterTriggerKind.OnBirth && rule.Trigger != VfxSubEmitterTriggerKind.OnDeath)
+                if (rule.Trigger != VfxSubEmitterTriggerKind.OnBirth &&
+                    rule.Trigger != VfxSubEmitterTriggerKind.OnDeath &&
+                    rule.Trigger != VfxSubEmitterTriggerKind.OnCollision)
                 {
                     diags.Add(new("InvalidSubEmitterTrigger", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "spawn.burst", "subEmitters", null, null, null,
-                        $"Emitter '{e.Id}' sub-emitter rule must use OnBirth or OnDeath trigger."));
+                        $"Emitter '{e.Id}' sub-emitter rule must use OnBirth, OnDeath, or OnCollision trigger."));
                     continue;
                 }
                 int tgt = ResolveSubEmitterTargetIndex(doc, rule);
@@ -471,6 +492,23 @@ public static class VfxBinaryCompiler
                 w.Write(rule.Probability);
                 w.Write(rule.InheritVelocity);
             }
+
+            // Spec 0290 F4 extension block (64 B per emitter) — byte-identical to C++ encodeVfxArtifact.
+            w.Write((byte)e.CollisionMode);
+            w.Write((byte)e.MeshShape);
+            w.Write((byte)0);
+            w.Write((byte)0);
+            w.Write(e.TurbulenceStrength);
+            w.Write(e.TurbulenceFrequency);
+            w.Write(e.TurbulenceScrollSpeed);
+            w.Write(e.VortexStrength);
+            w.Write(e.VortexPull);
+            w.Write(e.CollisionPlaneY);
+            w.Write(e.CollisionBounce);
+            w.Write(e.CollisionFriction);
+            w.Write(e.CollisionRadius);
+            foreach (float v in e.MeshScale) w.Write(v);
+            foreach (float v in e.SpinAxis) w.Write(v);
         }
 
         w.Flush();

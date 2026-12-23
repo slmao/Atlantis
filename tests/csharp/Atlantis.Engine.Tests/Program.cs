@@ -8650,6 +8650,12 @@ internal static class Program
 
         VfxInstanceHandle inst = vfx.PlayOneShot(prog, new Vector3(1, 2, 3), Vector3.UnitY, 1.5f, seed: 42u);
         Assert(inst.IsValid && vfx.Plays.Count == 1 && vfx.Plays[0].Seed == 42u, "PlayOneShot recorded");
+        var hostEntity = new EntityGuid(Guid.Parse("f4e02900-0001-4a2b-8c3d-100000000001"));
+        vfx.AttachToEntity(inst, hostEntity, new Vector3(0, 1.5f, 0), scale: 1.25f, followRotation: true, autoDrainOnDestroy: true);
+        Assert(vfx.Attachments.TryGetValue(inst.Value, out VfxEmitterBinding binding) && binding.Entity == hostEntity && binding.LocalOffset.Y == 1.5f,
+            "AttachToEntity recorded on HeadlessVfxView");
+        vfx.DetachFromEntity(inst);
+        Assert(!vfx.Attachments.ContainsKey(inst.Value), "DetachFromEntity cleared attachment");
         vfx.StepTicks(10u);
         Assert(vfx.TicksStepped == 10UL, "StepTicks recorded");
         vfx.Stop(inst, VfxStopMode.Drain);

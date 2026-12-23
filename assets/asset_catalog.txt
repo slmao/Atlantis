@@ -1,5 +1,5 @@
 atlantis_asset_catalog_source_version: 1
-entry_count: 111
+entry_count: 113
 asset: guid=772d573b-b6b7-4c6c-a969-35e6854dbe2b type=material root=assets path=_test_fixtures/cmake_material_declaration_test.material.txt
 asset: guid=4ba20f4b-ae0a-45f2-853d-a070377d2e5d type=scene root=assets path=_test_fixtures/cmake_scene_declaration_test.scene.txt
 asset: guid=13c5a739-0f5b-4949-ae9e-5e9ae0412375 type=environment root=assets path=environments/ibl_studio_source.hdr
@@ -107,6 +107,8 @@ asset: guid=caf34fc5-5faf-4eb6-83c5-a48721851edd type=texture root=assets path=t
 asset: guid=859a82af-a31e-457d-bc46-274c1a80ffba type=texture root=assets path=textures/textured_quad_source_srgb.png
 asset: guid=600e2e5d-6224-47e2-8942-a6afa50beda7 type=texture root=assets path=textures/textured_quad_source_unorm.png
 asset: guid=09ca23a0-6c51-4370-a08d-8c35b82b7c23 type=texture root=assets path=textures/wood_dark_source_srgb.png
+asset: guid=a1f20290-0001-4a2b-8c3d-100000000001 type=vfx root=assets path=vfx/arcane_vortex.vfx.json
+asset: guid=a1f20290-0002-4a2b-8c3d-100000000002 type=vfx root=assets path=vfx/debris_shatter.vfx.json
 asset: guid=a1f20287-0001-4a2b-8c3d-100000000001 type=vfx root=assets path=vfx/firework_burst.vfx.json
 asset: guid=a1f20285-0001-4a2b-8c3d-100000000001 type=vfx root=assets path=vfx/impact_metal.vfx.json
 asset: guid=a1f20285-0002-4a2b-8c3d-100000000002 type=vfx root=assets path=vfx/ribbon_trail.vfx.json

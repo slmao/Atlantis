@@ -687,7 +687,7 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_create_ex(const AtlantisRuntimeConfig* con
                                                 const AtlantisRenderOptions* render_options,
                                                 AtlantisRuntime** out_rt);
 
-/* Hardware-instanced 3D VFX particle system C ABI v1.19 types & hooks (Spec 0287 R4 / ADR 0324 D4). */
+/* Hardware-instanced 3D VFX particle system C ABI v1.19 types & hooks (Spec 0287-0290 / ADR 0324-0327). */
 typedef enum AtlantisVfxCommandKind {
   ATLANTIS_VFX_CMD_PLAY_ONESHOT = 0,
   ATLANTIS_VFX_CMD_PLAY_LOOPING = 1,
@@ -697,7 +697,11 @@ typedef enum AtlantisVfxCommandKind {
   ATLANTIS_VFX_CMD_SET_COLOR_PARAM = 5,
   ATLANTIS_VFX_CMD_STEP_TICKS = 6,
   ATLANTIS_VFX_CMD_STEP_SECONDS = 7,
-  ATLANTIS_VFX_CMD_CLEAR_ALL = 8
+  ATLANTIS_VFX_CMD_CLEAR_ALL = 8,
+  /* Spec 0290 R3 / ADR 0327 D4: attach/detach VFX instance to a scene EntityGuid (param_id[0..15] = 16 B RFC GUID,
+     position[0..2] = local_offset, scale = scale, use_seed_override = follow_rotation, stop_mode = auto_drain_on_destroy). */
+  ATLANTIS_VFX_CMD_ATTACH_ENTITY = 9,
+  ATLANTIS_VFX_CMD_DETACH_ENTITY = 10
 } AtlantisVfxCommandKind;
 
 typedef enum AtlantisVfxStopMode {

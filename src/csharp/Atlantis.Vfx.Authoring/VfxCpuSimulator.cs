@@ -18,7 +18,9 @@ public sealed record VfxSimulatedParticle(
     float Alpha,
     VfxRenderKind RenderMode,
     VfxBlendKind BlendMode,
-    VfxProceduralKind ProceduralShape);
+    VfxProceduralKind ProceduralShape,
+    VfxMeshShapeKind MeshShape = VfxMeshShapeKind.None,
+    Quaternion Orientation = default);
 
 public sealed record VfxTickSnapshot(
     uint Tick,
@@ -27,7 +29,8 @@ public sealed record VfxTickSnapshot(
     IReadOnlyList<VfxSimulatedParticle> Particles,
     IReadOnlyDictionary<string, ulong> EmitterTrajectoryHashes,
     uint SpawnRejected,
-    ulong SubEmitterSpawns = 0UL);
+    ulong SubEmitterSpawns = 0UL,
+    ulong TotalCollisions = 0UL);
 
 public sealed record VfxSimulationSummary(
     string DocumentId,
@@ -40,7 +43,8 @@ public sealed record VfxSimulationSummary(
     IReadOnlyDictionary<int, VfxTickSnapshot> KeyframeSnapshots,
     uint TotalSpawnRejected,
     string RenderBackendStatus,
-    ulong TotalSubEmitterSpawns = 0UL);
+    ulong TotalSubEmitterSpawns = 0UL,
+    ulong TotalCollisions = 0UL);
 
 // Pure-managed deterministic 60 Hz CPU VFX evaluator matching C++ atlantis::runtime::VfxEvaluator (Spec 0278 R5).
 public static class VfxCpuSimulator
@@ -71,6 +75,72 @@ public static class VfxCpuSimulator
         }
     }
 
+    private static float LatticeHash3D(int ix, int iy, int iz, uint ch)
+    {
+        unchecked
+        {
+            uint h = Hash32(((uint)ix * 374761393u) ^ ((uint)iy * 668265263u) ^ ((uint)iz * 2147483647u) ^ (ch * 1597334677u));
+            return (h & 0x00FFFFFFu) / 16777216.0f * 2.0f - 1.0f;
+        }
+    }
+
+    private static float ValueNoise3D(float x, float y, float z, uint ch)
+    {
+        float fxFloor = MathF.Floor(x);
+        float fyFloor = MathF.Floor(y);
+        float fzFloor = MathF.Floor(z);
+        int ix = (int)fxFloor;
+        int iy = (int)fyFloor;
+        int iz = (int)fzFloor;
+        float fx = x - fxFloor;
+        float fy = y - fyFloor;
+        float fz = z - fzFloor;
+        float ux = fx * fx * (3.0f - 2.0f * fx);
+        float uy = fy * fy * (3.0f - 2.0f * fy);
+        float uz = fz * fz * (3.0f - 2.0f * fz);
+
+        float c000 = LatticeHash3D(ix, iy, iz, ch);
+        float c100 = LatticeHash3D(ix + 1, iy, iz, ch);
+        float c010 = LatticeHash3D(ix, iy + 1, iz, ch);
+        float c110 = LatticeHash3D(ix + 1, iy + 1, iz, ch);
+        float c001 = LatticeHash3D(ix, iy, iz + 1, ch);
+        float c101 = LatticeHash3D(ix + 1, iy, iz + 1, ch);
+        float c011 = LatticeHash3D(ix, iy + 1, iz + 1, ch);
+        float c111 = LatticeHash3D(ix + 1, iy + 1, iz + 1, ch);
+
+        float x00 = Lerp(c000, c100, ux);
+        float x10 = Lerp(c010, c110, ux);
+        float x01 = Lerp(c001, c101, ux);
+        float x11 = Lerp(c011, c111, ux);
+        return Lerp(Lerp(x00, x10, uy), Lerp(x01, x11, uy), uz);
+    }
+
+    private static float PotentialComponent(float x, float y, float z, uint ch) => ch switch
+    {
+        0u => ValueNoise3D(x, y, z, 0u),
+        1u => ValueNoise3D(x + 31.7f, y - 17.3f, z + 11.1f, 1u),
+        _ => ValueNoise3D(x - 19.4f, y + 43.2f, z - 29.8f, 2u),
+    };
+
+    // Divergence-free deterministic 3D curl noise matching C++ atlantis::runtime::vfxCurlNoise3D.
+    public static Vector3 CurlNoise3D(Vector3 position, float frequency, float scrollTime)
+    {
+        const float eps = 0.05f;
+        const float inv2Eps = 10.0f;
+        float x = position.X * frequency;
+        float y = position.Y * frequency + scrollTime;
+        float z = position.Z * frequency;
+
+        float dPzDy = (PotentialComponent(x, y + eps, z, 2u) - PotentialComponent(x, y - eps, z, 2u)) * inv2Eps;
+        float dPyDz = (PotentialComponent(x, y, z + eps, 1u) - PotentialComponent(x, y, z - eps, 1u)) * inv2Eps;
+        float dPxDz = (PotentialComponent(x, y, z + eps, 0u) - PotentialComponent(x, y, z - eps, 0u)) * inv2Eps;
+        float dPzDx = (PotentialComponent(x + eps, y, z, 2u) - PotentialComponent(x - eps, y, z, 2u)) * inv2Eps;
+        float dPyDx = (PotentialComponent(x + eps, y, z, 1u) - PotentialComponent(x - eps, y, z, 1u)) * inv2Eps;
+        float dPxDy = (PotentialComponent(x, y + eps, z, 0u) - PotentialComponent(x, y - eps, z, 0u)) * inv2Eps;
+
+        return new Vector3(dPzDy - dPyDz, dPxDz - dPzDx, dPyDx - dPxDy);
+    }
+
     private struct LiveParticle
     {
         public Vector3 Position;
@@ -81,6 +151,8 @@ public static class VfxCpuSimulator
         public float BaseSize;
         public float Rotation;
         public float AngularVelocity;
+        public Vector3 TumbleAxis;
+        public Quaternion Orientation;
         public Vector4 BaseColor;
         public byte Depth;
     }
@@ -142,6 +214,7 @@ public static class VfxCpuSimulator
         long totalCumulative = 0L;
         uint spawnRejected = 0u;
         ulong subEmitterSpawns = 0UL;
+        ulong collisionEvents = 0UL;
         var snapshots = new Dictionary<int, VfxTickSnapshot>();
         var pendingSubEmits = new List<SubEmitEvent>();
 
@@ -151,7 +224,8 @@ public static class VfxCpuSimulator
             VfxEmitterModel srcEm = doc.Emitters[srcIdx];
             if (srcEm.SubEmitters.Count == 0) return;
             uint srcHash = VfxEffectDocument.ComputeStableHash(srcEm.Id);
-            uint modTag = trigger == VfxSubEmitterTriggerKind.OnDeath ? 6u : 7u;
+            uint modTag = trigger == VfxSubEmitterTriggerKind.OnDeath ? 6u
+                        : trigger == VfxSubEmitterTriggerKind.OnBirth ? 7u : 8u;
             for (int rIdx = 0; rIdx < srcEm.SubEmitters.Count; ++rIdx)
             {
                 VfxSubEmitterRuleModel rule = srcEm.SubEmitters[rIdx];
@@ -237,6 +311,20 @@ public static class VfxCpuSimulator
             uint life = em.LifeTicksMin + (lifeSpan == 0u ? 0u : (uint)(rLife * (lifeSpan + 1u)) % (lifeSpan + 1u));
             life = Math.Max(1u, life);
 
+            var spinAxisVec = new Vector3(em.SpinAxis[0], em.SpinAxis[1], em.SpinAxis[2]);
+            Vector3 tumbleAxis;
+            if (spinAxisVec.LengthSquared() > 1e-6f)
+            {
+                tumbleAxis = Vector3.Normalize(spinAxisVec);
+            }
+            else
+            {
+                float rAxAz = Random01(seed, eHash, birthSeq, 5u, 2u) * TwoPi;
+                float rAxZ = Random01(seed, eHash, birthSeq, 5u, 3u) * 2.0f - 1.0f;
+                float rAxXy = MathF.Sqrt(MathF.Max(0.0f, 1.0f - rAxZ * rAxZ));
+                tumbleAxis = new Vector3(MathF.Cos(rAxAz) * rAxXy, rAxZ, MathF.Sin(rAxAz) * rAxXy);
+            }
+            float initRot = Lerp(em.RotationMinRadians, em.RotationMaxRadians, rRot);
             var pt = new LiveParticle
             {
                 Position = pos,
@@ -245,8 +333,10 @@ public static class VfxCpuSimulator
                 LifeTicks = life,
                 BirthSeq = birthSeq,
                 BaseSize = Lerp(em.SizeMin, em.SizeMax, rSize),
-                Rotation = Lerp(em.RotationMinRadians, em.RotationMaxRadians, rRot),
+                Rotation = initRot,
                 AngularVelocity = Lerp(em.AngularVelocityMin, em.AngularVelocityMax, rAng),
+                TumbleAxis = tumbleAxis,
+                Orientation = Quaternion.CreateFromAxisAngle(tumbleAxis, initRot),
                 BaseColor = baseColor,
                 Depth = depth,
             };
@@ -311,17 +401,80 @@ public static class VfxCpuSimulator
                     continue;
                 }
 
-                // 2. Advance surviving old particles by 1 fixed tick.
+                // 2. Advance surviving old particles by 1 fixed tick (forces, curl turbulence, vortex, tumble, collision).
                 float dragFactor = em.Drag > 0.0f ? MathF.Exp(-em.Drag * dt) : 1.0f;
                 var accel = new Vector3(em.Gravity[0], em.Gravity[1] + em.Buoyancy, em.Gravity[2]);
+                float scrollTime = (t * dt) * em.TurbulenceScrollSpeed;
+                bool hasTurb = em.TurbulenceStrength > 0.0f;
+                bool hasVortex = em.VortexStrength != 0.0f || em.VortexPull != 0.0f;
+                var vortexCenter = new Vector3(em.LocalOffset[0], em.LocalOffset[1], em.LocalOffset[2]);
+
+                int postWrite = 0;
                 for (int i = 0; i < st.Particles.Count; ++i)
                 {
                     LiveParticle pt = st.Particles[i];
-                    pt.Velocity = (pt.Velocity + accel * dt) * dragFactor;
+                    pt.Velocity += accel * dt;
+                    if (hasTurb)
+                    {
+                        pt.Velocity += CurlNoise3D(pt.Position, em.TurbulenceFrequency, scrollTime) * (em.TurbulenceStrength * dt);
+                    }
+                    if (hasVortex)
+                    {
+                        Vector3 rel = pt.Position - vortexCenter;
+                        var rad = new Vector3(rel.X, 0.0f, rel.Z);
+                        float r = rad.Length();
+                        if (r > 1e-4f)
+                        {
+                            Vector3 rHat = rad / r;
+                            Vector3 tang = Vector3.Cross(Vector3.UnitY, rHat);
+                            float coreAtten = r / (r + 0.25f);
+                            pt.Velocity += tang * (em.VortexStrength * coreAtten * dt) - rHat * (em.VortexPull * coreAtten * dt);
+                        }
+                    }
+                    pt.Velocity *= dragFactor;
                     pt.Position += pt.Velocity * dt;
                     pt.Rotation += pt.AngularVelocity * dt;
-                    st.Particles[i] = pt;
+                    if (em.RenderMode == VfxRenderKind.Mesh)
+                    {
+                        pt.Orientation = Quaternion.CreateFromAxisAngle(pt.TumbleAxis, pt.Rotation);
+                    }
+
+                    bool killedByCollision = false;
+                    if (em.CollisionMode != VfxCollisionKind.None)
+                    {
+                        float floorY = em.CollisionPlaneY + em.CollisionRadius;
+                        if (pt.Position.Y <= floorY && pt.Velocity.Y < 0.0f)
+                        {
+                            float impactVy = -pt.Velocity.Y;
+                            collisionEvents++;
+                            if (em.CollisionMode == VfxCollisionKind.Kill)
+                            {
+                                pt.Position = new Vector3(pt.Position.X, floorY, pt.Position.Z);
+                                EnqueueSubEmits(eIdx, in pt, VfxSubEmitterTriggerKind.OnCollision);
+                                killedByCollision = true;
+                            }
+                            else
+                            {
+                                float tangKeep = 1.0f - em.CollisionFriction;
+                                float newVy = impactVy * em.CollisionBounce;
+                                if (newVy < 0.15f) newVy = 0.0f;
+                                pt.Position = new Vector3(pt.Position.X, floorY, pt.Position.Z);
+                                pt.Velocity = new Vector3(pt.Velocity.X * tangKeep, newVy, pt.Velocity.Z * tangKeep);
+                                pt.AngularVelocity *= tangKeep;
+                                if (impactVy >= 0.45f)
+                                {
+                                    EnqueueSubEmits(eIdx, in pt, VfxSubEmitterTriggerKind.OnCollision);
+                                }
+                            }
+                        }
+                    }
+                    if (!killedByCollision)
+                    {
+                        st.Particles[postWrite++] = pt;
+                    }
                 }
+                if (postWrite < st.Particles.Count)
+                    st.Particles.RemoveRange(postWrite, st.Particles.Count - postWrite);
 
                 // 3. Spawn new particles for tick t at age 0 (skipped for triggeredOnly emitters).
                 if (em.Enabled && !em.TriggeredOnly && t >= em.StartTick)
@@ -376,7 +529,7 @@ public static class VfxCpuSimulator
 
             if (requestedKeyframes.Contains((int)t))
             {
-                snapshots[(int)t] = BuildSnapshot(doc, states, t, spawnRejected, subEmitterSpawns, intensityOverride, tintOverride);
+                snapshots[(int)t] = BuildSnapshot(doc, states, t, spawnRejected, subEmitterSpawns, collisionEvents, intensityOverride, tintOverride);
             }
         }
 
@@ -391,7 +544,8 @@ public static class VfxCpuSimulator
             snapshots,
             spawnRejected,
             RenderBackendStatus: "NotRun (CPU simulate mode; GPU timings unknown until target-device render)",
-            TotalSubEmitterSpawns: subEmitterSpawns);
+            TotalSubEmitterSpawns: subEmitterSpawns,
+            TotalCollisions: collisionEvents);
     }
 
     private static VfxTickSnapshot BuildSnapshot(
@@ -400,6 +554,7 @@ public static class VfxCpuSimulator
         uint tick,
         uint spawnRejected,
         ulong subEmitterSpawns,
+        ulong collisionEvents,
         float intensityOverride,
         Vector3 tintOverride)
     {
@@ -445,7 +600,7 @@ public static class VfxCpuSimulator
 
                 particles.Add(new VfxSimulatedParticle(
                     em.Id, eIdx, pt.BirthSeq, pt.Position, pt.Velocity, width, height, pt.Rotation,
-                    rgb, alpha, em.RenderMode, em.BlendMode, em.ProceduralShape));
+                    rgb, alpha, em.RenderMode, em.BlendMode, em.ProceduralShape, em.MeshShape, pt.Orientation));
 
                 trajHash = MixUInt(trajHash, pt.BirthSeq);
                 trajHash = MixFloat(trajHash, pt.Position.X);
@@ -458,7 +613,7 @@ public static class VfxCpuSimulator
             hashes[em.Id] = trajHash;
         }
 
-        return new VfxTickSnapshot(tick, particles.Count, liveByEmitter, particles, hashes, spawnRejected, subEmitterSpawns);
+        return new VfxTickSnapshot(tick, particles.Count, liveByEmitter, particles, hashes, spawnRejected, subEmitterSpawns, collisionEvents);
     }
 
     private static float Lerp(float a, float b, float t) => a + (b - a) * t;

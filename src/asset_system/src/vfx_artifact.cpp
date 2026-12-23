@@ -100,6 +100,18 @@ class ByteReader {
   return true;
 }
 
+[[nodiscard]] bool usesF4Features(const VfxEmitterProgram& e) noexcept {
+  if (e.renderMode == VfxRenderMode::Mesh || e.collisionMode != VfxCollisionMode::None ||
+      e.meshShape != VfxMeshShape::None || e.turbulenceStrength != 0.0f ||
+      e.vortexStrength != 0.0f || e.vortexPull != 0.0f) {
+    return true;
+  }
+  for (const auto& rule : e.subEmitters) {
+    if (rule.trigger == VfxSubEmitterTrigger::OnCollision) return true;
+  }
+  return false;
+}
+
 [[nodiscard]] atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeWithSchema(
     const VfxProgram& program, std::uint32_t schemaVersion) {
   using R = atlantis::Result<std::vector<std::byte>, VfxArtifactError>;
@@ -109,13 +121,20 @@ class ByteReader {
   if (schemaVersion == kVfxArtifactSchemaVersionV1) {
     for (const auto& e : program.emitters) {
       if (e.renderMode == VfxRenderMode::Ribbon || !e.subEmitters.empty() || e.triggeredOnly ||
-          e.lightingInfluence != 0.0f || e.fogInfluence != 0.0f) {
+          e.lightingInfluence != 0.0f || e.fogInfluence != 0.0f || usesF4Features(e)) {
         return R::Err(VfxArtifactError::InvalidEmitter);
       }
     }
   } else if (schemaVersion == kVfxArtifactSchemaVersionV2) {
     for (const auto& e : program.emitters) {
-      if (!e.subEmitters.empty() || e.triggeredOnly || e.lightingInfluence != 0.0f || e.fogInfluence != 0.0f) {
+      if (!e.subEmitters.empty() || e.triggeredOnly || e.lightingInfluence != 0.0f || e.fogInfluence != 0.0f ||
+          usesF4Features(e)) {
+        return R::Err(VfxArtifactError::InvalidEmitter);
+      }
+    }
+  } else if (schemaVersion == kVfxArtifactSchemaVersionV3) {
+    for (const auto& e : program.emitters) {
+      if (usesF4Features(e)) {
         return R::Err(VfxArtifactError::InvalidEmitter);
       }
     }
@@ -124,7 +143,7 @@ class ByteReader {
   }
 
   std::vector<std::byte> out;
-  out.reserve(512U + program.emitters.size() * 544U);
+  out.reserve(512U + program.emitters.size() * 640U);
 
   // Header (32 B).
   out.insert(out.end(), kMagic.begin(), kMagic.end());
@@ -220,7 +239,7 @@ class ByteReader {
       writeU32(out, 0U);
     }
 
-    if (schemaVersion >= kVfxArtifactSchemaVersion) {
+    if (schemaVersion >= kVfxArtifactSchemaVersionV3) {
       // Spec 0289 F3 extension block (16 B header + 20 B per sub-emitter rule).
       writeU8(out, e.triggeredOnly ? 1U : 0U);
       writeU8(out, static_cast<std::uint8_t>(e.subEmitters.size()));
@@ -239,6 +258,25 @@ class ByteReader {
         writeF32(out, rule.probability);
         writeF32(out, rule.inheritVelocity);
       }
+    }
+
+    if (schemaVersion >= kVfxArtifactSchemaVersion) {
+      // Spec 0290 F4 extension block (64 B per emitter).
+      writeU8(out, static_cast<std::uint8_t>(e.collisionMode));
+      writeU8(out, static_cast<std::uint8_t>(e.meshShape));
+      writeU8(out, 0U);
+      writeU8(out, 0U);
+      writeF32(out, e.turbulenceStrength);
+      writeF32(out, e.turbulenceFrequency);
+      writeF32(out, e.turbulenceScrollSpeed);
+      writeF32(out, e.vortexStrength);
+      writeF32(out, e.vortexPull);
+      writeF32(out, e.collisionPlaneY);
+      writeF32(out, e.collisionBounce);
+      writeF32(out, e.collisionFriction);
+      writeF32(out, e.collisionRadius);
+      for (float v : e.meshScale) writeF32(out, v);
+      for (float v : e.spinAxis) writeF32(out, v);
     }
   }
 
@@ -329,7 +367,7 @@ atlantis::Result<bool, VfxArtifactError> validateVfxProgram(const VfxProgram& pr
       return R::Err(VfxArtifactError::InvalidEmitter);
     }
     if (e.renderMode != VfxRenderMode::Billboard && e.renderMode != VfxRenderMode::StretchedBillboard &&
-        e.renderMode != VfxRenderMode::Ribbon) {
+        e.renderMode != VfxRenderMode::Ribbon && e.renderMode != VfxRenderMode::Mesh) {
       return R::Err(VfxArtifactError::InvalidEmitter);
     }
     if (e.blendMode != VfxBlendMode::PremultipliedAlpha && e.blendMode != VfxBlendMode::Additive) {
@@ -420,13 +458,40 @@ atlantis::Result<bool, VfxArtifactError> validateVfxProgram(const VfxProgram& pr
     if (e.subEmitters.size() > kVfxMaxSubEmittersPerEmitter) {
       return R::Err(VfxArtifactError::InvalidEmitter);
     }
+    if (static_cast<std::uint8_t>(e.collisionMode) > static_cast<std::uint8_t>(VfxCollisionMode::Kill)) {
+      return R::Err(VfxArtifactError::InvalidEmitter);
+    }
+    if (static_cast<std::uint8_t>(e.meshShape) > static_cast<std::uint8_t>(VfxMeshShape::Ring)) {
+      return R::Err(VfxArtifactError::InvalidEmitter);
+    }
+    if (e.renderMode == VfxRenderMode::Mesh && e.meshShape == VfxMeshShape::None) {
+      return R::Err(VfxArtifactError::InvalidEmitter);
+    }
+    if (!isFiniteFloat(e.turbulenceStrength) || e.turbulenceStrength < 0.0f ||
+        !isFiniteFloat(e.turbulenceFrequency) || e.turbulenceFrequency <= 0.0f ||
+        !isFiniteFloat(e.turbulenceScrollSpeed) || e.turbulenceScrollSpeed < 0.0f ||
+        !isFiniteFloat(e.vortexStrength) || !isFiniteFloat(e.vortexPull) ||
+        !isFiniteFloat(e.collisionPlaneY) ||
+        !isFiniteFloat(e.collisionBounce) || e.collisionBounce < 0.0f || e.collisionBounce > 1.0f ||
+        !isFiniteFloat(e.collisionFriction) || e.collisionFriction < 0.0f || e.collisionFriction > 1.0f ||
+        !isFiniteFloat(e.collisionRadius) || e.collisionRadius < 0.0f) {
+      return R::Err(VfxArtifactError::InvalidValue);
+    }
+    for (float s : e.meshScale) {
+      if (!isFiniteFloat(s) || s <= 0.0f) return R::Err(VfxArtifactError::InvalidValue);
+    }
+    for (float a : e.spinAxis) {
+      if (!isFiniteFloat(a)) return R::Err(VfxArtifactError::InvalidValue);
+    }
   }
 
-  // Spec 0289 R1 / ADR 0326 D1: validate sub-emitter targets, ranges, acyclicity, and maxDepth <= 2.
+  // Spec 0289-0290 R1 / ADR 0326-0327: validate sub-emitter targets, ranges, acyclicity, and maxDepth <= 2.
   const std::size_t emitterCount = program.emitters.size();
   for (std::size_t i = 0; i < emitterCount; ++i) {
     for (const auto& rule : program.emitters[i].subEmitters) {
-      if (rule.trigger != VfxSubEmitterTrigger::OnBirth && rule.trigger != VfxSubEmitterTrigger::OnDeath) {
+      if (rule.trigger != VfxSubEmitterTrigger::OnBirth &&
+          rule.trigger != VfxSubEmitterTrigger::OnDeath &&
+          rule.trigger != VfxSubEmitterTrigger::OnCollision) {
         return R::Err(VfxArtifactError::InvalidEmitter);
       }
       if (rule.targetEmitterIndex >= emitterCount || rule.targetEmitterIndex == i) {
@@ -476,6 +541,10 @@ atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifact(con
   return encodeWithSchema(program, kVfxArtifactSchemaVersion);
 }
 
+atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifactV3(const VfxProgram& program) {
+  return encodeWithSchema(program, kVfxArtifactSchemaVersionV3);
+}
+
 atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifactV2(const VfxProgram& program) {
   return encodeWithSchema(program, kVfxArtifactSchemaVersionV2);
 }
@@ -503,7 +572,7 @@ atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const
     return R::Err(VfxArtifactError::TooSmall);
   }
   if (schemaVersion != kVfxArtifactSchemaVersionV1 && schemaVersion != kVfxArtifactSchemaVersionV2 &&
-      schemaVersion != kVfxArtifactSchemaVersion) {
+      schemaVersion != kVfxArtifactSchemaVersionV3 && schemaVersion != kVfxArtifactSchemaVersion) {
     return R::Err(VfxArtifactError::UnsupportedSchema);
   }
   if (flags != 0U || reserved != 0U) return R::Err(VfxArtifactError::MalformedData);
@@ -539,7 +608,8 @@ atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const
     if (!reader.readF32(p.minValue) || !reader.readF32(p.maxValue)) return R::Err(VfxArtifactError::MalformedData);
   }
 
-  const std::uint8_t maxRenderByte = schemaVersion == kVfxArtifactSchemaVersionV1 ? 1U : 2U;
+  const std::uint8_t maxRenderByte = schemaVersion == kVfxArtifactSchemaVersionV1 ? 1U
+                                     : (schemaVersion < kVfxArtifactSchemaVersion ? 2U : 3U);
   program.emitters.resize(emitterCount);
   for (auto& e : program.emitters) {
     std::uint8_t enabledByte = 0;
@@ -626,7 +696,7 @@ atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const
       e.flipbookBlend = flipBlendByte != 0U;
     }
 
-    if (schemaVersion >= kVfxArtifactSchemaVersion) {
+    if (schemaVersion >= kVfxArtifactSchemaVersionV3) {
       std::uint8_t trigOnlyByte = 0;
       std::uint8_t subCount = 0;
       std::uint8_t pad0 = 0;
@@ -641,6 +711,7 @@ atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const
       }
       e.triggeredOnly = trigOnlyByte != 0U;
       e.subEmitters.resize(subCount);
+      const std::uint8_t maxTriggerByte = schemaVersion >= kVfxArtifactSchemaVersion ? 3U : 2U;
       for (auto& rule : e.subEmitters) {
         std::uint8_t trigByte = 0;
         std::uint8_t inhColorByte = 0;
@@ -651,12 +722,40 @@ atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const
             !reader.readF32(rule.probability) || !reader.readF32(rule.inheritVelocity)) {
           return R::Err(VfxArtifactError::MalformedData);
         }
-        if (trigByte == 0U || trigByte > 2U || inhColorByte > 1U || rPad0 != 0U || rPad1 != 0U) {
+        if (trigByte == 0U || trigByte > maxTriggerByte || inhColorByte > 1U || rPad0 != 0U || rPad1 != 0U) {
           return R::Err(VfxArtifactError::MalformedData);
         }
         rule.trigger = static_cast<VfxSubEmitterTrigger>(trigByte);
         rule.inheritColor = inhColorByte != 0U;
       }
+    }
+
+    if (schemaVersion >= kVfxArtifactSchemaVersion) {
+      std::uint8_t colByte = 0;
+      std::uint8_t meshByte = 0;
+      std::uint8_t f4Pad0 = 0;
+      std::uint8_t f4Pad1 = 0;
+      if (!reader.readU8(colByte) || !reader.readU8(meshByte) || !reader.readU8(f4Pad0) || !reader.readU8(f4Pad1) ||
+          !reader.readF32(e.turbulenceStrength) || !reader.readF32(e.turbulenceFrequency) ||
+          !reader.readF32(e.turbulenceScrollSpeed) || !reader.readF32(e.vortexStrength) ||
+          !reader.readF32(e.vortexPull) || !reader.readF32(e.collisionPlaneY) ||
+          !reader.readF32(e.collisionBounce) || !reader.readF32(e.collisionFriction) ||
+          !reader.readF32(e.collisionRadius)) {
+        return R::Err(VfxArtifactError::MalformedData);
+      }
+      for (float& v : e.meshScale) {
+        if (!reader.readF32(v)) return R::Err(VfxArtifactError::MalformedData);
+      }
+      for (float& v : e.spinAxis) {
+        if (!reader.readF32(v)) return R::Err(VfxArtifactError::MalformedData);
+      }
+      if (colByte > static_cast<std::uint8_t>(VfxCollisionMode::Kill) ||
+          meshByte > static_cast<std::uint8_t>(VfxMeshShape::Ring) ||
+          f4Pad0 != 0U || f4Pad1 != 0U) {
+        return R::Err(VfxArtifactError::MalformedData);
+      }
+      e.collisionMode = static_cast<VfxCollisionMode>(colByte);
+      e.meshShape = static_cast<VfxMeshShape>(meshByte);
     }
   }
 
@@ -1021,6 +1120,316 @@ VfxProgram makeFireworkBurstProgram() {
   }
 
   p.emitters = {std::move(shell), std::move(subSparks), std::move(smokePuff)};
+  return p;
+}
+
+VfxProgram makeArcaneVortexProgram() {
+  VfxProgram p{};
+  p.id = "fx.arcane_vortex";
+  p.tickHz = 60U;
+  p.defaultSeed = 204U;
+  p.boundsMin = {-6.0f, -0.5f, -6.0f};
+  p.boundsMax = {6.0f, 8.0f, 6.0f};
+  p.parameters = {
+      {.id = "intensity", .type = VfxParameterType::Float, .defaultValue = {1.0f, 0.0f, 0.0f, 1.0f}, .minValue = 0.0f, .maxValue = 4.0f},
+      {.id = "tint", .type = VfxParameterType::LinearRgb, .defaultValue = {0.35f, 0.72f, 1.0f, 1.0f}, .minValue = 0.0f, .maxValue = 4.0f},
+  };
+
+  VfxEmitterProgram embers{};
+  embers.id = "vortex_embers";
+  embers.stableHash = computeVfxStableHash(embers.id);
+  embers.space = VfxSimulationSpace::World;
+  embers.emitShape = VfxEmitShape::Sphere;
+  embers.renderMode = VfxRenderMode::StretchedBillboard;
+  embers.blendMode = VfxBlendMode::Additive;
+  embers.proceduralShape = VfxProceduralShape::SparkStreak;
+  embers.startTick = 0U;
+  embers.burstCount = 16U;
+  embers.ratePerSecond = 45.0f;
+  embers.emitDurationTicks = 60U;
+  embers.loopCount = 0U;
+  embers.loopPeriodTicks = 60U;
+  embers.capacity = 256U;
+  embers.localOffset = {0.0f, 0.25f, 0.0f};
+  embers.shapeRadius = 1.6f;
+  embers.speedMin = 0.6f;
+  embers.speedMax = 1.8f;
+  embers.tiltMinRadians = 0.1f;
+  embers.tiltMaxRadians = 1.0f;
+  embers.lifeTicksMin = 48U;
+  embers.lifeTicksMax = 72U;
+  embers.sizeMin = 0.09f;
+  embers.sizeMax = 0.18f;
+  embers.baseColorRgba = {0.38f, 0.78f, 1.0f, 1.0f};
+  embers.hdrIntensity = 3.6f;
+  embers.buoyancy = 1.4f;
+  embers.drag = 0.85f;
+  embers.stretchFactor = 0.06f;
+  embers.stretchMinLength = 0.12f;
+  embers.fogInfluence = 0.35f;
+  embers.turbulenceStrength = 4.2f;
+  embers.turbulenceFrequency = 0.85f;
+  embers.turbulenceScrollSpeed = 0.65f;
+  embers.vortexStrength = 9.5f;
+  embers.vortexPull = 3.2f;
+  embers.colorOverLifeLut = makeIdentityVfxColorLut();
+  for (std::size_t i = 0; i < kVfxCurveSampleCount; ++i) {
+    const float u = static_cast<float>(i) / static_cast<float>(kVfxCurveSampleCount - 1U);
+    embers.sizeOverLifeLut[i] = 0.7f + 0.5f * std::sin(u * 3.14159265f);
+    const float fadeIn = std::min(1.0f, u * 5.0f);
+    const float fadeOut = std::pow(1.0f - u, 1.4f);
+    embers.colorOverLifeLut[i * 4U + 3U] = fadeIn * fadeOut;
+  }
+
+  VfxEmitterProgram shards{};
+  shards.id = "crystal_shards";
+  shards.stableHash = computeVfxStableHash(shards.id);
+  shards.space = VfxSimulationSpace::World;
+  shards.emitShape = VfxEmitShape::Sphere;
+  shards.renderMode = VfxRenderMode::Mesh;
+  shards.blendMode = VfxBlendMode::PremultipliedAlpha;
+  shards.proceduralShape = VfxProceduralShape::Texture;
+  shards.startTick = 0U;
+  shards.burstCount = 8U;
+  shards.ratePerSecond = 12.0f;
+  shards.emitDurationTicks = 60U;
+  shards.loopCount = 0U;
+  shards.loopPeriodTicks = 60U;
+  shards.capacity = 96U;
+  shards.localOffset = {0.0f, 0.4f, 0.0f};
+  shards.shapeRadius = 1.4f;
+  shards.speedMin = 0.5f;
+  shards.speedMax = 1.6f;
+  shards.tiltMinRadians = 0.15f;
+  shards.tiltMaxRadians = 0.9f;
+  shards.lifeTicksMin = 60U;
+  shards.lifeTicksMax = 84U;
+  shards.sizeMin = 0.20f;
+  shards.sizeMax = 0.34f;
+  shards.rotationMinRadians = 0.0f;
+  shards.rotationMaxRadians = 6.2831853f;
+  shards.baseColorRgba = {0.46f, 0.68f, 1.0f, 0.92f};
+  shards.hdrIntensity = 1.8f;
+  shards.buoyancy = 0.9f;
+  shards.drag = 0.6f;
+  shards.angularVelocityMin = -3.8f;
+  shards.angularVelocityMax = 3.8f;
+  shards.lightingInfluence = 0.85f;
+  shards.fogInfluence = 0.75f;
+  shards.turbulenceStrength = 2.4f;
+  shards.turbulenceFrequency = 0.7f;
+  shards.turbulenceScrollSpeed = 0.5f;
+  shards.vortexStrength = 7.0f;
+  shards.vortexPull = 2.2f;
+  shards.meshShape = VfxMeshShape::Octahedron;
+  shards.meshScale = {0.65f, 1.35f, 0.65f};
+  shards.spinAxis = {0.0f, 0.0f, 0.0f};
+  shards.colorOverLifeLut = makeIdentityVfxColorLut();
+  for (std::size_t i = 0; i < kVfxCurveSampleCount; ++i) {
+    const float u = static_cast<float>(i) / static_cast<float>(kVfxCurveSampleCount - 1U);
+    shards.sizeOverLifeLut[i] = 0.6f + 0.55f * std::sin(u * 3.14159265f);
+    shards.colorOverLifeLut[i * 4U + 3U] = std::min(1.0f, u * 6.0f) * std::pow(1.0f - u, 1.2f);
+  }
+
+  VfxEmitterProgram rings{};
+  rings.id = "arcane_rings";
+  rings.stableHash = computeVfxStableHash(rings.id);
+  rings.space = VfxSimulationSpace::World;
+  rings.emitShape = VfxEmitShape::Point;
+  rings.renderMode = VfxRenderMode::Mesh;
+  rings.blendMode = VfxBlendMode::Additive;
+  rings.proceduralShape = VfxProceduralShape::Texture;
+  rings.startTick = 0U;
+  rings.burstCount = 2U;
+  rings.ratePerSecond = 3.0f;
+  rings.emitDurationTicks = 60U;
+  rings.loopCount = 0U;
+  rings.loopPeriodTicks = 60U;
+  rings.capacity = 32U;
+  rings.localOffset = {0.0f, 0.35f, 0.0f};
+  rings.speedMin = 0.25f;
+  rings.speedMax = 0.55f;
+  rings.tiltMinRadians = 1.45f;
+  rings.tiltMaxRadians = 1.57f;
+  rings.lifeTicksMin = 54U;
+  rings.lifeTicksMax = 66U;
+  rings.sizeMin = 0.75f;
+  rings.sizeMax = 1.05f;
+  rings.baseColorRgba = {0.55f, 0.35f, 1.0f, 0.85f};
+  rings.hdrIntensity = 2.8f;
+  rings.buoyancy = 0.75f;
+  rings.drag = 0.45f;
+  rings.angularVelocityMin = 2.4f;
+  rings.angularVelocityMax = 3.6f;
+  rings.lightingInfluence = 0.25f;
+  rings.fogInfluence = 0.30f;
+  rings.meshShape = VfxMeshShape::Ring;
+  rings.meshScale = {1.8f, 0.35f, 1.8f};
+  rings.spinAxis = {0.0f, 1.0f, 0.0f};
+  rings.colorOverLifeLut = makeIdentityVfxColorLut();
+  for (std::size_t i = 0; i < kVfxCurveSampleCount; ++i) {
+    const float u = static_cast<float>(i) / static_cast<float>(kVfxCurveSampleCount - 1U);
+    rings.sizeOverLifeLut[i] = 0.65f + 0.9f * u;
+    rings.colorOverLifeLut[i * 4U + 3U] = std::min(1.0f, u * 5.0f) * std::pow(1.0f - u, 1.35f);
+  }
+
+  p.emitters = {std::move(embers), std::move(shards), std::move(rings)};
+  return p;
+}
+
+VfxProgram makeDebrisShatterProgram() {
+  VfxProgram p{};
+  p.id = "fx.debris_shatter";
+  p.tickHz = 60U;
+  p.defaultSeed = 307U;
+  p.boundsMin = {-6.0f, -0.5f, -6.0f};
+  p.boundsMax = {6.0f, 6.0f, 6.0f};
+  p.parameters = {
+      {.id = "intensity", .type = VfxParameterType::Float, .defaultValue = {1.0f, 0.0f, 0.0f, 1.0f}, .minValue = 0.0f, .maxValue = 4.0f},
+      {.id = "tint", .type = VfxParameterType::LinearRgb, .defaultValue = {0.92f, 0.68f, 0.48f, 1.0f}, .minValue = 0.0f, .maxValue = 4.0f},
+  };
+
+  // [0]: Lit tumbling 3D rock shards that bounce off y=0 and trigger impact_sparks + impact_dust OnCollision.
+  VfxEmitterProgram shards{};
+  shards.id = "rock_shards";
+  shards.stableHash = computeVfxStableHash(shards.id);
+  shards.space = VfxSimulationSpace::World;
+  shards.emitShape = VfxEmitShape::Cone;
+  shards.renderMode = VfxRenderMode::Mesh;
+  shards.blendMode = VfxBlendMode::PremultipliedAlpha;
+  shards.proceduralShape = VfxProceduralShape::Texture;
+  shards.startTick = 0U;
+  shards.burstCount = 20U;
+  shards.loopCount = 1U;
+  shards.loopPeriodTicks = 120U;
+  shards.capacity = 64U;
+  shards.localOffset = {0.0f, 1.4f, 0.0f};
+  shards.shapeRadius = 0.25f;
+  shards.coneAngleRadians = 1.05f;
+  shards.speedMin = 3.2f;
+  shards.speedMax = 6.8f;
+  shards.tiltMinRadians = 0.35f;
+  shards.tiltMaxRadians = 1.15f;
+  shards.lifeTicksMin = 75U;
+  shards.lifeTicksMax = 105U;
+  shards.sizeMin = 0.22f;
+  shards.sizeMax = 0.42f;
+  shards.rotationMinRadians = 0.0f;
+  shards.rotationMaxRadians = 6.2831853f;
+  shards.baseColorRgba = {0.58f, 0.50f, 0.44f, 1.0f};
+  shards.hdrIntensity = 1.0f;
+  shards.gravity = {0.0f, -14.0f, 0.0f};
+  shards.drag = 0.25f;
+  shards.angularVelocityMin = -6.5f;
+  shards.angularVelocityMax = 6.5f;
+  shards.lightingInfluence = 0.95f;
+  shards.fogInfluence = 0.85f;
+  shards.collisionMode = VfxCollisionMode::Bounce;
+  shards.collisionPlaneY = 0.0f;
+  shards.collisionBounce = 0.48f;
+  shards.collisionFriction = 0.32f;
+  shards.collisionRadius = 0.14f;
+  shards.meshShape = VfxMeshShape::Shard;
+  shards.meshScale = {0.85f, 1.35f, 0.65f};
+  shards.spinAxis = {0.0f, 0.0f, 0.0f};
+  shards.colorOverLifeLut = makeIdentityVfxColorLut();
+  for (std::size_t i = 0; i < kVfxCurveSampleCount; ++i) {
+    const float u = static_cast<float>(i) / static_cast<float>(kVfxCurveSampleCount - 1U);
+    shards.sizeOverLifeLut[i] = 1.0f - 0.25f * std::pow(u, 2.0f);
+    shards.colorOverLifeLut[i * 4U + 3U] = u < 0.85f ? 1.0f : std::max(0.0f, (1.0f - u) / 0.15f);
+  }
+  shards.subEmitters = {
+      {.trigger = VfxSubEmitterTrigger::OnCollision,
+       .targetEmitterIndex = 1U,
+       .spawnCount = 4U,
+       .probability = 1.0f,
+       .inheritVelocity = 0.25f,
+       .inheritColor = false},
+      {.trigger = VfxSubEmitterTrigger::OnCollision,
+       .targetEmitterIndex = 2U,
+       .spawnCount = 2U,
+       .probability = 1.0f,
+       .inheritVelocity = 0.10f,
+       .inheritColor = false},
+  };
+
+  // [1]: Triggered impact sparks on collision (killed on plane).
+  VfxEmitterProgram sparks{};
+  sparks.id = "impact_sparks";
+  sparks.stableHash = computeVfxStableHash(sparks.id);
+  sparks.space = VfxSimulationSpace::World;
+  sparks.emitShape = VfxEmitShape::Sphere;
+  sparks.renderMode = VfxRenderMode::StretchedBillboard;
+  sparks.blendMode = VfxBlendMode::Additive;
+  sparks.proceduralShape = VfxProceduralShape::SparkStreak;
+  sparks.triggeredOnly = true;
+  sparks.capacity = 256U;
+  sparks.shapeRadius = 0.06f;
+  sparks.speedMin = 2.0f;
+  sparks.speedMax = 5.5f;
+  sparks.tiltMinRadians = 0.25f;
+  sparks.tiltMaxRadians = 1.25f;
+  sparks.lifeTicksMin = 14U;
+  sparks.lifeTicksMax = 24U;
+  sparks.sizeMin = 0.06f;
+  sparks.sizeMax = 0.12f;
+  sparks.baseColorRgba = {1.0f, 0.70f, 0.22f, 1.0f};
+  sparks.hdrIntensity = 4.2f;
+  sparks.gravity = {0.0f, -12.0f, 0.0f};
+  sparks.drag = 1.2f;
+  sparks.stretchFactor = 0.06f;
+  sparks.stretchMinLength = 0.10f;
+  sparks.fogInfluence = 0.35f;
+  sparks.collisionMode = VfxCollisionMode::Kill;
+  sparks.collisionPlaneY = -0.02f;
+  sparks.collisionRadius = 0.02f;
+  sparks.colorOverLifeLut = makeIdentityVfxColorLut();
+  for (std::size_t i = 0; i < kVfxCurveSampleCount; ++i) {
+    const float u = static_cast<float>(i) / static_cast<float>(kVfxCurveSampleCount - 1U);
+    sparks.sizeOverLifeLut[i] = 1.0f - 0.5f * u;
+    sparks.colorOverLifeLut[i * 4U + 3U] = std::pow(1.0f - u, 1.5f);
+  }
+
+  // [2]: Triggered turbulent dust puff on collision.
+  VfxEmitterProgram dust{};
+  dust.id = "impact_dust";
+  dust.stableHash = computeVfxStableHash(dust.id);
+  dust.space = VfxSimulationSpace::World;
+  dust.emitShape = VfxEmitShape::Sphere;
+  dust.renderMode = VfxRenderMode::Billboard;
+  dust.blendMode = VfxBlendMode::PremultipliedAlpha;
+  dust.proceduralShape = VfxProceduralShape::SoftSmokePuff;
+  dust.triggeredOnly = true;
+  dust.capacity = 128U;
+  dust.shapeRadius = 0.18f;
+  dust.speedMin = 0.35f;
+  dust.speedMax = 1.1f;
+  dust.tiltMinRadians = 0.15f;
+  dust.tiltMaxRadians = 0.95f;
+  dust.lifeTicksMin = 30U;
+  dust.lifeTicksMax = 44U;
+  dust.sizeMin = 0.55f;
+  dust.sizeMax = 0.95f;
+  dust.rotationMinRadians = 0.0f;
+  dust.rotationMaxRadians = 6.2831853f;
+  dust.baseColorRgba = {0.62f, 0.58f, 0.52f, 0.65f};
+  dust.hdrIntensity = 1.0f;
+  dust.buoyancy = 0.45f;
+  dust.drag = 2.4f;
+  dust.softFadeMeters = 0.30f;
+  dust.lightingInfluence = 0.85f;
+  dust.fogInfluence = 0.90f;
+  dust.turbulenceStrength = 1.8f;
+  dust.turbulenceFrequency = 1.2f;
+  dust.turbulenceScrollSpeed = 0.4f;
+  dust.colorOverLifeLut = makeIdentityVfxColorLut();
+  for (std::size_t i = 0; i < kVfxCurveSampleCount; ++i) {
+    const float u = static_cast<float>(i) / static_cast<float>(kVfxCurveSampleCount - 1U);
+    dust.sizeOverLifeLut[i] = 0.55f + 1.25f * u;
+    dust.colorOverLifeLut[i * 4U + 3U] = std::min(1.0f, u * 5.0f) * std::pow(1.0f - u, 1.5f);
+  }
+
+  p.emitters = {std::move(shards), std::move(sparks), std::move(dust)};
   return p;
 }
 

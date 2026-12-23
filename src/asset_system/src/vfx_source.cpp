@@ -351,6 +351,7 @@ template <std::size_t N>
     if (s == "billboard" || s == "Billboard") { out = VfxRenderMode::Billboard; return true; }
     if (s == "stretchedBillboard" || s == "StretchedBillboard") { out = VfxRenderMode::StretchedBillboard; return true; }
     if (s == "ribbon" || s == "Ribbon") { out = VfxRenderMode::Ribbon; return true; }
+    if (s == "mesh" || s == "Mesh") { out = VfxRenderMode::Mesh; return true; }
     return false;
   }
   if (v.isNumber()) {
@@ -358,6 +359,45 @@ template <std::size_t N>
     if (d == 0.0) { out = VfxRenderMode::Billboard; return true; }
     if (d == 1.0) { out = VfxRenderMode::StretchedBillboard; return true; }
     if (d == 2.0) { out = VfxRenderMode::Ribbon; return true; }
+    if (d == 3.0) { out = VfxRenderMode::Mesh; return true; }
+  }
+  return false;
+}
+
+[[nodiscard]] bool parseCollisionMode(const JsonVal& v, VfxCollisionMode& out) noexcept {
+  if (v.isString()) {
+    const auto& s = std::get<std::string>(v.data);
+    if (s == "none" || s == "None") { out = VfxCollisionMode::None; return true; }
+    if (s == "bounce" || s == "Bounce") { out = VfxCollisionMode::Bounce; return true; }
+    if (s == "kill" || s == "Kill") { out = VfxCollisionMode::Kill; return true; }
+    return false;
+  }
+  if (v.isNumber()) {
+    const double d = std::get<double>(v.data);
+    if (d == 0.0) { out = VfxCollisionMode::None; return true; }
+    if (d == 1.0) { out = VfxCollisionMode::Bounce; return true; }
+    if (d == 2.0) { out = VfxCollisionMode::Kill; return true; }
+  }
+  return false;
+}
+
+[[nodiscard]] bool parseMeshShape(const JsonVal& v, VfxMeshShape& out) noexcept {
+  if (v.isString()) {
+    const auto& s = std::get<std::string>(v.data);
+    if (s == "none" || s == "None") { out = VfxMeshShape::None; return true; }
+    if (s == "cube" || s == "Cube") { out = VfxMeshShape::Cube; return true; }
+    if (s == "octahedron" || s == "Octahedron") { out = VfxMeshShape::Octahedron; return true; }
+    if (s == "shard" || s == "Shard") { out = VfxMeshShape::Shard; return true; }
+    if (s == "ring" || s == "Ring") { out = VfxMeshShape::Ring; return true; }
+    return false;
+  }
+  if (v.isNumber()) {
+    const double d = std::get<double>(v.data);
+    if (d == 0.0) { out = VfxMeshShape::None; return true; }
+    if (d == 1.0) { out = VfxMeshShape::Cube; return true; }
+    if (d == 2.0) { out = VfxMeshShape::Octahedron; return true; }
+    if (d == 3.0) { out = VfxMeshShape::Shard; return true; }
+    if (d == 4.0) { out = VfxMeshShape::Ring; return true; }
   }
   return false;
 }
@@ -401,12 +441,14 @@ template <std::size_t N>
     const auto& s = std::get<std::string>(v.data);
     if (s == "onBirth" || s == "OnBirth") { out = VfxSubEmitterTrigger::OnBirth; return true; }
     if (s == "onDeath" || s == "OnDeath") { out = VfxSubEmitterTrigger::OnDeath; return true; }
+    if (s == "onCollision" || s == "OnCollision") { out = VfxSubEmitterTrigger::OnCollision; return true; }
     return false;
   }
   if (v.isNumber()) {
     const double d = std::get<double>(v.data);
     if (d == 1.0) { out = VfxSubEmitterTrigger::OnBirth; return true; }
     if (d == 2.0) { out = VfxSubEmitterTrigger::OnDeath; return true; }
+    if (d == 3.0) { out = VfxSubEmitterTrigger::OnCollision; return true; }
   }
   return false;
 }
@@ -531,7 +573,18 @@ atlantis::Result<VfxProgram, VfxSourceParseError> parseVfxSource(std::string_vie
         !readOptFloat(eo, "ribbonWidth", e.ribbonWidth) ||
         !readOptBool(eo, "triggeredOnly", e.triggeredOnly) ||
         !readOptFloat(eo, "lightingInfluence", e.lightingInfluence) ||
-        !readOptFloat(eo, "fogInfluence", e.fogInfluence)) {
+        !readOptFloat(eo, "fogInfluence", e.fogInfluence) ||
+        !readOptFloat(eo, "turbulenceStrength", e.turbulenceStrength) ||
+        !readOptFloat(eo, "turbulenceFrequency", e.turbulenceFrequency) ||
+        !readOptFloat(eo, "turbulenceScrollSpeed", e.turbulenceScrollSpeed) ||
+        !readOptFloat(eo, "vortexStrength", e.vortexStrength) ||
+        !readOptFloat(eo, "vortexPull", e.vortexPull) ||
+        !readOptFloat(eo, "collisionPlaneY", e.collisionPlaneY) ||
+        !readOptFloat(eo, "collisionBounce", e.collisionBounce) ||
+        !readOptFloat(eo, "collisionFriction", e.collisionFriction) ||
+        !readOptFloat(eo, "collisionRadius", e.collisionRadius) ||
+        !readOptFloatArray(eo, "meshScale", e.meshScale) ||
+        !readOptFloatArray(eo, "spinAxis", e.spinAxis)) {
       return R::Err(VfxSourceParseError::InvalidFieldType);
     }
     if (const auto* sv = findField(eo, "space"); sv && !parseSpace(*sv, e.space)) {
@@ -547,6 +600,12 @@ atlantis::Result<VfxProgram, VfxSourceParseError> parseVfxSource(std::string_vie
       return R::Err(VfxSourceParseError::InvalidEnum);
     }
     if (const auto* sv = findField(eo, "proceduralShape"); sv && !parseProceduralShape(*sv, e.proceduralShape)) {
+      return R::Err(VfxSourceParseError::InvalidEnum);
+    }
+    if (const auto* sv = findField(eo, "collisionMode"); sv && !parseCollisionMode(*sv, e.collisionMode)) {
+      return R::Err(VfxSourceParseError::InvalidEnum);
+    }
+    if (const auto* sv = findField(eo, "meshShape"); sv && !parseMeshShape(*sv, e.meshShape)) {
       return R::Err(VfxSourceParseError::InvalidEnum);
     }
     if (const auto* subVal = findField(eo, "subEmitters")) {

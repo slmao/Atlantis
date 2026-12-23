@@ -551,3 +551,120 @@ TEST_CASE("Spec 0289 R3: Deterministic sub-emitters (OnDeath/OnBirth, triggeredO
     CHECK(view.additiveBatches[1].lightingInfluence == Catch::Approx(0.40f));
   }
 }
+
+TEST_CASE("Spec 0290 R3: Divergence-free 3D curl noise, vortex field, plane Bounce/Kill + OnCollision sub-emitters, and 3D Mesh batching",
+          "[runtime][vfx]") {
+  // 1. vfxCurlNoise3D is deterministic, non-trivial, and divergence-free (|div(curl)| ~ 0).
+  {
+    const std::array<float, 3> p{1.3f, 2.7f, -0.8f};
+    const auto c1 = vfxCurlNoise3D(p, 1.0f, 0.5f);
+    const auto c2 = vfxCurlNoise3D(p, 1.0f, 0.5f);
+    CHECK(c1 == c2);
+    CHECK((std::fabs(c1[0]) + std::fabs(c1[1]) + std::fabs(c1[2])) > 0.05f);
+
+    constexpr float h = 0.02f;
+    const auto cxp = vfxCurlNoise3D({p[0] + h, p[1], p[2]}, 1.0f, 0.5f);
+    const auto cxm = vfxCurlNoise3D({p[0] - h, p[1], p[2]}, 1.0f, 0.5f);
+    const auto cyp = vfxCurlNoise3D({p[0], p[1] + h, p[2]}, 1.0f, 0.5f);
+    const auto cym = vfxCurlNoise3D({p[0], p[1] - h, p[2]}, 1.0f, 0.5f);
+    const auto czp = vfxCurlNoise3D({p[0], p[1], p[2] + h}, 1.0f, 0.5f);
+    const auto czm = vfxCurlNoise3D({p[0], p[1], p[2] - h}, 1.0f, 0.5f);
+    const float div = ((cxp[0] - cxm[0]) + (cyp[1] - cym[1]) + (czp[2] - czm[2])) / (2.0f * h);
+    CHECK(std::fabs(div) < 0.05f);
+  }
+
+  // 2. Vortex swirl deflects particles tangentially around +Y vs zero-vortex baseline, and Arcane_Vortex extracts 3D mesh batches.
+  {
+    const VfxProgram vortex = makeArcaneVortexProgram();
+    VfxProgram noForce = vortex;
+    for (auto& e : noForce.emitters) {
+      e.turbulenceStrength = 0.0f;
+      e.vortexStrength = 0.0f;
+      e.vortexPull = 0.0f;
+    }
+    const auto snapVortex = VfxEvaluator::evaluateProgramAtTick(vortex, 30U);
+    const auto snapBaseline = VfxEvaluator::evaluateProgramAtTick(noForce, 30U);
+    CHECK(snapVortex.liveParticles > 20U);
+    CHECK(VfxEvaluator::computeEmitterTrajectoryHash(snapVortex, 0U) !=
+          VfxEvaluator::computeEmitterTrajectoryHash(snapBaseline, 0U));
+    CHECK(VfxEvaluator::computeEmitterTrajectoryHash(snapVortex, 1U) !=
+          VfxEvaluator::computeEmitterTrajectoryHash(snapBaseline, 1U));
+
+    VfxHost host;
+    const auto prog = host.registerProgram(vortex);
+    REQUIRE(prog.has_value());
+    REQUIRE(host.playLooping(*prog, {}).has_value());
+    host.stepExactTicks(24U);
+    const PreparedVfxViewCpu view = host.buildPreparedViewCpu({0.0f, 2.0f, 8.0f});
+    CHECK(view.visibleMeshParticles > 0U);
+    CHECK(!view.blendMeshBatches.empty());
+    CHECK(!view.additiveMeshBatches.empty());
+    CHECK(view.blendMeshBatches[0].meshShape == VfxMeshShape::Octahedron);
+    CHECK(view.additiveMeshBatches[0].meshShape == VfxMeshShape::Ring);
+    for (const auto& mi : view.meshInstances) {
+      const float qLen = std::sqrt(mi.quatRot[0] * mi.quatRot[0] + mi.quatRot[1] * mi.quatRot[1] +
+                                   mi.quatRot[2] * mi.quatRot[2] + mi.quatRot[3] * mi.quatRot[3]);
+      CHECK(qLen == Catch::Approx(1.0f).margin(1e-3f));
+    }
+  }
+
+  // 3. Debris_Shatter: plane Bounce keeps shards >= floorY, triggers OnCollision sparks & dust, and matches scrub bit-for-bit.
+  {
+    const VfxProgram debris = makeDebrisShatterProgram();
+    const auto snap0 = VfxEvaluator::evaluateProgramAtTick(debris, 0U);
+    CHECK(snap0.liveParticles == 20U);
+    CHECK(snap0.collisionEvents == 0U);
+    CHECK(snap0.subEmitterSpawns == 0U);
+
+    const auto snap55 = VfxEvaluator::evaluateProgramAtTick(debris, 55U);
+    CHECK(snap55.collisionEvents > 0U);
+    CHECK(snap55.subEmitterSpawns > 0U);
+    CHECK(countEmitterParticles(snap55, 0U) == 20U);
+    CHECK((countEmitterParticles(snap55, 1U) + countEmitterParticles(snap55, 2U)) > 0U);
+    for (const auto& p : snap55.particles) {
+      if (p.emitterIndex == 0U) {
+        CHECK(p.center[1] >= 0.14f - 1e-4f);  // never penetrates collisionPlaneY + collisionRadius!
+      }
+    }
+
+    // Step-by-step playback matches stateless scrub bit-for-bit across all 3 emitters.
+    VfxHost host;
+    const auto prog = host.registerProgram(debris);
+    REQUIRE(prog.has_value());
+    REQUIRE(host.playOneShot(*prog, {}).has_value());
+    host.stepExactTicks(56U);  // ticks 0..55
+    CHECK(host.stats().collisionEvents == snap55.collisionEvents);
+    CHECK(host.stats().subEmitterSpawns == snap55.subEmitterSpawns);
+    for (std::uint32_t e = 0U; e < 3U; ++e) {
+      CHECK(VfxEvaluator::computeEmitterTrajectoryHash(host.snapshot(), e) ==
+            VfxEvaluator::computeEmitterTrajectoryHash(snap55, e));
+    }
+  }
+
+  // 4. Plane Kill collision removes falling particles immediately on impact.
+  {
+    VfxProgram drop{};
+    drop.id = "fx.drop_kill";
+    drop.tickHz = 60U;
+    VfxEmitterProgram e{};
+    e.id = "rain";
+    e.stableHash = computeVfxStableHash(e.id);
+    e.burstCount = 8U;
+    e.capacity = 16U;
+    e.localOffset = {0.0f, 0.5f, 0.0f};
+    e.lifeTicksMin = 120U;
+    e.lifeTicksMax = 120U;
+    e.gravity = {0.0f, -20.0f, 0.0f};
+    e.collisionMode = VfxCollisionMode::Kill;
+    e.collisionPlaneY = 0.0f;
+    e.collisionRadius = 0.05f;
+    e.colorOverLifeLut = makeIdentityVfxColorLut();
+    drop.emitters = {e};
+
+    const auto snap0 = VfxEvaluator::evaluateProgramAtTick(drop, 0U);
+    CHECK(snap0.liveParticles == 8U);
+    const auto snap30 = VfxEvaluator::evaluateProgramAtTick(drop, 30U);
+    CHECK(snap30.liveParticles == 0U);
+    CHECK(snap30.collisionEvents == 8U);
+  }
+}

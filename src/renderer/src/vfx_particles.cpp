@@ -33,6 +33,25 @@ rhi::VertexInputLayout vfxRibbonVertexInputLayout() {
   };
 }
 
+rhi::VertexInputLayout vfxMeshVertexInputLayout() {
+  rhi::VertexInputLayout layout{};
+  layout.strideBytes = sizeof(VfxMeshVertex);
+  layout.attributes = {
+      {.location = 0U, .offsetBytes = 0U, .format = rhi::VertexAttributeFormat::Float3},
+      {.location = 1U, .offsetBytes = 12U, .format = rhi::VertexAttributeFormat::Float3},
+      {.location = 2U, .offsetBytes = 24U, .format = rhi::VertexAttributeFormat::Float2},
+  };
+  layout.instanceStrideBytes = sizeof(VfxMeshInstance);
+  layout.instanceAttributes = {
+      {.location = 3U, .offsetBytes = 0U, .format = rhi::VertexAttributeFormat::Float4},
+      {.location = 4U, .offsetBytes = 16U, .format = rhi::VertexAttributeFormat::Float4},
+      {.location = 5U, .offsetBytes = 32U, .format = rhi::VertexAttributeFormat::Float4},
+      {.location = 6U, .offsetBytes = 48U, .format = rhi::VertexAttributeFormat::Float4},
+      {.location = 7U, .offsetBytes = 64U, .format = rhi::VertexAttributeFormat::Float4},
+  };
+  return layout;
+}
+
 std::array<float, 16> vfxQuadVertices() noexcept {
   return {
       -0.5f, -0.5f, 0.0f, 1.0f,
@@ -194,6 +213,7 @@ std::uint32_t recordVfxAdditiveBatches(rhi::CommandList& commandList, rhi::Buffe
                                                  vfx.additivePipeline, nullptr);
   draws += recordRibbonSpan(commandList, cameraUniformBuffer, vfx, vfx.additiveRibbonBatches,
                             0U, vfx.additiveRibbonBatches.size(), nullptr);
+  draws += recordVfxMeshBatches(commandList, cameraUniformBuffer, vfx, vfx.additiveMeshBatches);
   return draws;
 }
 
@@ -201,6 +221,38 @@ std::uint32_t recordVfxRibbonRange(rhi::CommandList& commandList, rhi::Buffer& c
                                    const VfxRenderInput& vfx, std::span<const VfxRibbonBatch> batches,
                                    std::size_t beginIdx, std::size_t endIdx) {
   return recordRibbonSpan(commandList, cameraUniformBuffer, vfx, batches, beginIdx, endIdx, nullptr);
+}
+
+std::uint32_t recordVfxMeshBatches(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
+                                   const VfxRenderInput& vfx, std::span<const VfxMeshBatch> batches) {
+  if (batches.empty() || vfx.meshInstanceBuffer == nullptr) return 0U;
+  std::uint32_t draws = 0U;
+  for (const auto& batch : batches) {
+    if (batch.instanceCount == 0U || batch.indexCount == 0U || batch.pipeline == nullptr ||
+        batch.vertexBuffer == nullptr || batch.indexBuffer == nullptr) {
+      continue;
+    }
+    const rhi::SampledTexture& texture = batch.texture != nullptr ? *batch.texture : vfx.defaultWhiteTexture;
+    const rhi::Sampler& sampler = batch.sampler != nullptr ? *batch.sampler : vfx.defaultSampler;
+    const VfxMeshPushConstants push{
+        .premultiplyOutput = batch.premultipliedAlpha ? 1U : 0U,
+        .flags = 0U,
+        .pad0 = 0U,
+        .pad1 = 0U,
+        .lightingInfluence = batch.lightingInfluence,
+        .fogInfluence = batch.fogInfluence,
+    };
+    commandList.bindPipeline(*batch.pipeline);
+    commandList.bindVertexBuffer(*batch.vertexBuffer);
+    commandList.bindInstanceBuffer(*vfx.meshInstanceBuffer);
+    commandList.bindIndexBuffer(*batch.indexBuffer);
+    commandList.bindUniformBuffer(cameraUniformBuffer);
+    commandList.bindTexture(1U, texture, sampler);
+    commandList.pushConstant(&push, sizeof(push));
+    commandList.drawIndexedInstanced(batch.indexCount, batch.instanceCount, 0U, 0, batch.firstInstance);
+    ++draws;
+  }
+  return draws;
 }
 
 std::uint32_t recordVfxSoftPass(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,

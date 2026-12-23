@@ -24,7 +24,9 @@ public sealed record VfxBatchAssetResult(
     uint TotalSpawnRejected,
     int ErrorCount,
     int WarningCount,
-    IReadOnlyList<string> Messages);
+    IReadOnlyList<string> Messages,
+    ulong TotalCollisions = 0UL,
+    int MeshEmitterCount = 0);
 
 public sealed record VfxBatchVerificationReport(
     string Schema,
@@ -68,7 +70,7 @@ public static class VfxBatchVerifier
         uint? mobileParticleTickBudget = null)
     {
         var results = new List<VfxBatchAssetResult>();
-        int[] keyframes = [0, 6, 10, 18, 26, 36, 44, (int)Math.Min(maxTick, 72u)];
+        int[] keyframes = [0, 6, 10, 18, 26, 36, 44, 54, (int)Math.Min(maxTick, 72u)];
 
         foreach (string path in filePaths)
         {
@@ -82,12 +84,13 @@ public static class VfxBatchVerifier
                 int warnings = compile.Diagnostics.Count(static d => d.Severity == VfxDiagnosticSeverity.Warning);
                 List<string> messages = compile.Diagnostics.Select(static d => $"[{d.Severity}] {d.Code}: {d.Message}").ToList();
 
+                int meshEmitterCount = doc.Emitters.Count(static e => e.RenderMode == VfxRenderKind.Mesh);
                 if (!compile.IsOk || compile.AvfxBytes is null)
                 {
                     results.Add(new VfxBatchAssetResult(
                         full, doc.Id, Passed: false, 0, null,
                         doc.Emitters.Count, doc.Emitters.Sum(static e => e.SubEmitters.Count),
-                        0, 0, 0, 0, errors, warnings, messages));
+                        0, 0, 0, 0, errors, warnings, messages, 0UL, meshEmitterCount));
                     continue;
                 }
 
@@ -125,7 +128,9 @@ public static class VfxBatchVerifier
                     sim.TotalSpawnRejected,
                     errors,
                     warnings,
-                    messages));
+                    messages,
+                    sim.TotalCollisions,
+                    meshEmitterCount));
             }
             catch (Exception ex)
             {

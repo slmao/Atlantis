@@ -12,11 +12,12 @@
 
 namespace atlantis::asset_system {
 
-// Binary compiled VFX program artifact (.avfx v1/v2/v3) codec (Spec 0287-0289 / ADR 0324-0326).
+// Binary compiled VFX program artifact (.avfx v1/v2/v3/v4) codec (Spec 0287-0290 / ADR 0324-0327).
 // Core-only; zero RHI, Renderer, World, Runtime, or Editor dependency.
 inline constexpr std::uint32_t kVfxArtifactSchemaVersionV1 = 1U;
 inline constexpr std::uint32_t kVfxArtifactSchemaVersionV2 = 2U;
-inline constexpr std::uint32_t kVfxArtifactSchemaVersion = 3U;
+inline constexpr std::uint32_t kVfxArtifactSchemaVersionV3 = 3U;
+inline constexpr std::uint32_t kVfxArtifactSchemaVersion = 4U;
 inline constexpr std::uint32_t kVfxSourceSchemaVersion = 1U;
 inline constexpr std::uint32_t kVfxMaxParameters = 64U;
 inline constexpr std::uint32_t kVfxMaxEmitters = 32U;
@@ -60,6 +61,21 @@ enum class VfxRenderMode : std::uint8_t {
   Billboard = 0,
   StretchedBillboard = 1,
   Ribbon = 2,
+  Mesh = 3,
+};
+
+enum class VfxCollisionMode : std::uint8_t {
+  None = 0,
+  Bounce = 1,
+  Kill = 2,
+};
+
+enum class VfxMeshShape : std::uint8_t {
+  None = 0,
+  Cube = 1,
+  Octahedron = 2,
+  Shard = 3,
+  Ring = 4,
 };
 
 enum class VfxBlendMode : std::uint8_t {
@@ -74,11 +90,12 @@ enum class VfxProceduralShape : std::uint8_t {
   SoftSmokePuff = 3,
 };
 
-// Event trigger for a deterministic child sub-emitter spawn (Spec 0289 R1 / ADR 0326 D1).
+// Event trigger for a deterministic child sub-emitter spawn (Spec 0289-0290 / ADR 0326-0327).
 enum class VfxSubEmitterTrigger : std::uint8_t {
   None = 0,
   OnBirth = 1,
   OnDeath = 2,
+  OnCollision = 3,
 };
 
 struct VfxSubEmitterRule {
@@ -172,6 +189,21 @@ struct VfxEmitterProgram {
   float lightingInfluence = 0.0f;       // [0, 1]: 0 = unlit (F0-F2 default), >0 = scene directional + SH lighting
   float fogInfluence = 0.0f;            // [0, 1]: 0 = fog-exempt (F0-F2 default), >0 = scene height fog blend/attenuation
   std::vector<VfxSubEmitterRule> subEmitters;
+
+  // Spec 0290 (F4 / .avfx v4) additive fields:
+  float turbulenceStrength = 0.0f;       // >= 0, m/s^2 curl-noise acceleration
+  float turbulenceFrequency = 1.0f;      // > 0, spatial frequency (1/m)
+  float turbulenceScrollSpeed = 0.5f;    // >= 0, temporal scroll speed (1/s)
+  float vortexStrength = 0.0f;           // signed m/s^2 tangential swirl around emitter +Y axis
+  float vortexPull = 0.0f;               // signed m/s^2 radial pull toward emitter +Y axis
+  VfxCollisionMode collisionMode = VfxCollisionMode::None;
+  float collisionPlaneY = 0.0f;          // analytic world-space horizontal plane height (m)
+  float collisionBounce = 0.45f;         // [0, 1] restitution coefficient on Bounce
+  float collisionFriction = 0.25f;       // [0, 1] tangential velocity damping on Bounce
+  float collisionRadius = 0.05f;         // >= 0, particle collision offset radius (m)
+  VfxMeshShape meshShape = VfxMeshShape::None;
+  std::array<float, 3> meshScale{1.0f, 1.0f, 1.0f};  // > 0 per axis
+  std::array<float, 3> spinAxis{0.0f, 1.0f, 0.0f};   // zero vector = deterministic per-particle random 3D axis
 };
 
 struct VfxProgram {
@@ -193,18 +225,22 @@ struct VfxProgram {
 // Validates program invariants without encoding.
 [[nodiscard]] atlantis::Result<bool, VfxArtifactError> validateVfxProgram(const VfxProgram& program) noexcept;
 
-// Encodes little-endian .avfx v3 binary artifacts (byte-identical to C# VfxBinaryCompiler).
+// Encodes little-endian .avfx v4 binary artifacts (byte-identical to C# VfxBinaryCompiler).
 [[nodiscard]] atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifact(const VfxProgram& program);
 
-// Encodes little-endian .avfx v2 legacy artifacts (for backward-compatibility tests; rejects F3 sub-emitters/shading).
+// Encodes little-endian .avfx v3 legacy artifacts (for backward-compatibility tests; rejects F4 forces/collision/mesh).
+[[nodiscard]] atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifactV3(
+    const VfxProgram& program);
+
+// Encodes little-endian .avfx v2 legacy artifacts (for backward-compatibility tests; rejects F3/F4 features).
 [[nodiscard]] atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifactV2(
     const VfxProgram& program);
 
-// Encodes little-endian .avfx v1 legacy artifacts (for backward-compatibility tests; rejects Ribbon & F3 features).
+// Encodes little-endian .avfx v1 legacy artifacts (for backward-compatibility tests; rejects Ribbon & F3/F4 features).
 [[nodiscard]] atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifactV1(
     const VfxProgram& program);
 
-// Decodes little-endian .avfx v1, v2, and v3 binary artifacts cleanly.
+// Decodes little-endian .avfx v1, v2, v3, and v4 binary artifacts cleanly.
 [[nodiscard]] atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const std::byte> bytes);
 
 // Built-in reference Tidefront Metal Impact program (flash 1x6, sparks 48x36, smoke 24x54, seed 42).
@@ -218,5 +254,11 @@ struct VfxProgram {
 
 // Built-in multi-stage firework burst reference program for F3 Sub-Emitter + Lighting + Fog tests.
 [[nodiscard]] VfxProgram makeFireworkBurstProgram();
+
+// Built-in vortex + curl-noise + instanced 3D mesh crystal/ring program for F4 force & mesh tests.
+[[nodiscard]] VfxProgram makeArcaneVortexProgram();
+
+// Built-in tumbling 3D shard debris + plane Bounce + OnCollision sub-emitter program for F4 tests.
+[[nodiscard]] VfxProgram makeDebrisShatterProgram();
 
 }  // namespace atlantis::asset_system
