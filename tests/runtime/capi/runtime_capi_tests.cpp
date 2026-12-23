@@ -1699,6 +1699,35 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
     REQUIRE(atlantis_rt_vfx_get_stats(rt, &afterDrain) == ATLANTIS_RESULT_OK);
     CHECK(afterDrain.active_instances == 0u);
     REQUIRE(atlantis_rt_vfx_release_program(rt, ribbonProg) == ATLANTIS_RESULT_OK);
+
+    // Spec 0291 F5: Register & run official catalog assets gpu_ember_storm (GPU Compute + Depth Collision)
+    // and custom_mesh_barrage (Custom StaticMesh dimpled sphere + local lights) live on Vulkan GPU (VVL=0).
+    for (const char* f5GuidStr : {"a1f20291-0001-4a2b-8c3d-100000000001", "a1f20291-0002-4a2b-8c3d-100000000002"}) {
+      const auto f5Guid = atlantis::asset_system::parseAssetGuid(f5GuidStr).value();
+      AtlantisGuid capiF5Guid{};
+      std::memcpy(capiF5Guid.bytes, f5Guid.bytes.data(), 16u);
+      uint32_t f5Prog = 0u;
+      REQUIRE(atlantis_rt_vfx_register_program_asset(rt, &capiF5Guid, &f5Prog) == ATLANTIS_RESULT_OK);
+      REQUIRE(f5Prog != 0u);
+
+      AtlantisVfxCommand f5Cmds[2]{};
+      f5Cmds[0].struct_size = sizeof(AtlantisVfxCommand);
+      f5Cmds[0].kind = ATLANTIS_VFX_CMD_PLAY_ONESHOT;
+      f5Cmds[0].program_handle = f5Prog;
+      f5Cmds[0].position[1] = 0.5f;
+      f5Cmds[0].normal[1] = 1.0f;
+      f5Cmds[0].scale = 1.0f;
+      f5Cmds[1].struct_size = sizeof(AtlantisVfxCommand);
+      f5Cmds[1].kind = ATLANTIS_VFX_CMD_STEP_TICKS;
+      f5Cmds[1].step_ticks = 20u;
+      AtlantisVfxCommandResult f5Res[2]{};
+      REQUIRE(atlantis_rt_vfx_submit_commands(rt, f5Cmds, 2u, f5Res) == ATLANTIS_RESULT_OK);
+      CHECK(f5Res[0].result == ATLANTIS_RESULT_OK);
+      REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+      REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+      REQUIRE(atlantis_rt_vfx_submit_commands(rt, &clearCmd, 1u, nullptr) == ATLANTIS_RESULT_OK);
+      REQUIRE(atlantis_rt_vfx_release_program(rt, f5Prog) == ATLANTIS_RESULT_OK);
+    }
   }
 
   REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);

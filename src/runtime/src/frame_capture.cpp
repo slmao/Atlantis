@@ -976,7 +976,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
                         : clip;
 #ifdef ATLANTIS_DEFERRED_FRAME
       const bool depthWillBeSampleable =
-          sceneScreenshot ? (scratch->deferred.depth ? scratch->deferred.depth->isSampleable() : vfxHost_.hasSoftVfx())
+          sceneScreenshot ? (scratch->deferred.depth ? scratch->deferred.depth->isSampleable() : vfxHost_.needsSampleableDepth())
                           : (captureTemporalDepth != nullptr);
 #else
       const bool depthWillBeSampleable = (captureTemporalDepth != nullptr);
@@ -988,6 +988,9 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         add(v->softCopyPipeline);
         add(v->softBlendPipeline);
         add(v->softAdditivePipeline);
+        add(v->gpuCopyPipeline);
+        add(v->gpuBlendPipeline);
+        add(v->gpuAdditivePipeline);
         for (const auto& b : v->blendParticles) add(b.pipeline);
         for (const auto& b : v->additiveBatches) add(b.pipeline);
         for (const auto& b : v->softBlendParticles) add(b.pipeline);
@@ -998,6 +1001,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         for (const auto& b : v->softAdditiveRibbonBatches) add(b.pipeline);
         for (const auto& b : v->blendMeshBatches) add(b.pipeline);
         for (const auto& b : v->additiveMeshBatches) add(b.pipeline);
+        for (const auto& b : v->gpuBatches) add(b.pipeline);
       }
     }
     if (rhi::Buffer* skinPalette = animationHost_.jointPaletteBuffer();
@@ -1096,7 +1100,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     } else if (!hasDofDepth && !scratch->depth) {
       auto depth = device_->createTexture({.extent = extent,
                                           .sampled = screenshotDecals.has_value() || screenshotWater.has_value() ||
-                                                     vfxHost_.hasSoftVfx(),
+                                                     vfxHost_.needsSampleableDepth(),
                                           .debugName = ATL_DEBUG_NAME("deferred_capture_forward_depth"),
                                           .allocation = limit});
       if (depth.isErr()) return scratchFailure(depth.error() == rhi::TextureCreateError::BudgetExceeded ? "budget" : "capture-depth");
@@ -2205,7 +2209,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
         .cameraIdentity = cameraIdentity,
         .enableDeferredPath = true,
         .allowPlanar = true,
-        .preserveSampleableDepth = decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() || vfxHost_.hasSoftVfx(),
+        .preserveSampleableDepth = decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() || vfxHost_.needsSampleableDepth(),
         .diffuseGiSurfaceCache = (diffuseGiSurfaceCache_ && !diffuseGiSurfaceCache_->bomWords.empty())
                                      ? &*diffuseGiSurfaceCache_
                                      : nullptr,
@@ -2606,7 +2610,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                                              activeCam, drawItems, temporal && temporal->composition, false, nullptr,
                                              vfxHost_.hasVisibleParticles())
       : std::nullopt;
-  if ((decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() || vfxHost_.hasSoftVfx()) && !captureTemporalDepth &&
+  if ((decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() || vfxHost_.needsSampleableDepth()) && !captureTemporalDepth &&
       (!liveView_.depthTexture || !liveView_.depthTexture->isSampleable())) {
     if (auto sampled = device_->createTexture(
             {.extent = extent, .sampled = true, .debugName = ATL_DEBUG_NAME("capture_decal_depth")});

@@ -4,8 +4,7 @@
 
 #include "../deferred_opaque_probe/camera.slang"
 #include "../deferred_opaque_probe/diffuse_lighting.slang"
-
-static const float kVfxPi = 3.14159265;
+#include "../vfx_common/vfx_lighting.slang"
 
 struct VfxParticlePush {
     // 0 = camera-facing Billboard (axisOrAngle.x = angle rad), 1 = velocity-stretched Billboard (axisOrAngle.xyz = axis)
@@ -148,40 +147,6 @@ float4 evaluateProceduralShape(uint shape, float2 qUv) {
     return float4(float3(shade, shade, shade), alpha);
 }
 
-float3 evaluateVfxSceneLighting(float3 worldNormal) {
-    float3 N = normalize(worldNormal);
-    float3 sh = max(evaluateIrradianceSH(N), float3(0.0, 0.0, 0.0)) / kVfxPi;
-    float shSum = sh.r + sh.g + sh.b;
-    float hemi = saturate(N.y * 0.5 + 0.5);
-    float3 ambient = (shSum > 1e-4) ? sh : lerp(float3(0.08, 0.09, 0.11), float3(0.24, 0.27, 0.32), hemi);
-
-    float3 direct = float3(0.0, 0.0, 0.0);
-    uint lightCount = min(camera.directionalLightCount, 4u);
-    for (uint i = 0u; i < lightCount; ++i) {
-        float3 L = normalize(-camera.directionalLights[i].direction);
-        float wrapNoL = saturate(dot(N, L) * 0.5 + 0.5);
-        direct += (camera.directionalLights[i].color * camera.directionalLights[i].intensity) * (wrapNoL / kVfxPi);
-    }
-    return ambient + direct;
-}
-
-float3 applyVfxLightingAndFog(float3 rgb, float3 worldPos, float3 worldNormal) {
-    float li = saturate(push.lightingInfluence);
-    if (li > 1e-4) {
-        rgb *= lerp(float3(1.0, 1.0, 1.0), evaluateVfxSceneLighting(worldNormal), li);
-    }
-    float fi = saturate(push.fogInfluence);
-    if (fi > 1e-4 && camera.fog.density > 0.0) {
-        float fog = saturate(heightFogAmount(worldPos) * fi);
-        if (push.premultiplyOutput != 0u) {
-            rgb = lerp(rgb, camera.fog.color, fog);
-        } else {
-            rgb *= (1.0 - fog);
-        }
-    }
-    return rgb;
-}
-
 [shader("fragment")]
 float4 fragmentMain(Varying input) : SV_Target {
     float4 texSample = spriteTexture.Sample(input.atlasUv0);
@@ -196,7 +161,8 @@ float4 fragmentMain(Varying input) : SV_Target {
     if (alpha <= 1e-4) {
         discard;
     }
-    rgb = applyVfxLightingAndFog(rgb, input.worldPos, input.worldNormal);
+    rgb = applyVfxSpriteLightingAndFog(rgb, input.worldPos, input.worldNormal,
+                                       push.lightingInfluence, push.fogInfluence, push.premultiplyOutput);
     if (push.premultiplyOutput != 0u) {
         return float4(rgb * alpha, alpha);
     }

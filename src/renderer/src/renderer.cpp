@@ -2616,6 +2616,53 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     postColor = vfxParticles->softHdrTarget;
   }
 
+  // Spec 0291 R4 / ADR 0328 D2: optional GPU Compute particle simulation + SSBO-driven instanced draw.
+  // Omitted completely (0 B, 0 passes) unless vfxParticles->hasGpuComputeVfx() is true.
+  const bool runGpuVfx = vfxParticles != nullptr && vfxParticles->hasGpuComputeVfx();
+  const auto vfxGpuResourceBase = bloomResourceBase;
+  if (runGpuVfx) {
+    ATLANTIS_CHECK_MSG(depthTarget.isSampleable(), "vfx_gpu_sim requires a sampleable main depthTarget");
+    const auto gpuStateRes = builder.declareResource("vfx_gpu_state");
+    const auto gpuInstRes = builder.declareResource("vfx_gpu_instances");
+    const auto gpuHdr = builder.declareResource("vfx_gpu_hdr");
+
+    const auto gpuSimPass = builder.declarePass("vfx_gpu_sim");
+    builder.reads(gpuSimPass, depthResource, rhi::ResourceState::ComputeShaderSampledRead);
+    builder.writes(gpuSimPass, gpuStateRes, rhi::ResourceState::ComputeShaderWrite);
+    builder.writes(gpuSimPass, gpuInstRes, rhi::ResourceState::ComputeShaderWrite);
+    builder.setExecute(gpuSimPass, [&, vfxParticles](rhi::CommandList& cmd) {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "VFX GPU compute simulation");
+#endif
+      recordVfxGpuSimPass(cmd, cameraUniformBuffer, depthTarget, *vfxParticles);
+    });
+
+    const auto gpuDrawPass = builder.declarePass("vfx_gpu_particles");
+    builder.reads(gpuDrawPass, postResource, rhi::ResourceState::ShaderRead);
+    builder.reads(gpuDrawPass, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
+    builder.reads(gpuDrawPass, gpuInstRes, rhi::ResourceState::VertexStorageRead);
+    builder.writes(gpuDrawPass, gpuHdr, rhi::ResourceState::ColorAttachmentOutput);
+    builder.setExecute(gpuDrawPass, [&, vfxParticles, input = postColor](rhi::CommandList& cmd) {
+      {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+        ATL_PROFILE_GPU_SCOPE(cmd, "VFX GPU HDR copy");
+#endif
+        cmd.bindPipeline(*vfxParticles->gpuCopyPipeline);
+        cmd.bindTexture(0, *input, *vfxParticles->depthSampler);
+        cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+        cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+        cmd.drawIndexed(3);
+      }
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "VFX GPU instanced particles");
+#endif
+      drawStats.mainPassDrawCalls += recordVfxGpuDrawPass(cmd, cameraUniformBuffer, *vfxParticles);
+    });
+    bloomResourceBase += 3U;
+    postResource = gpuHdr;
+    postColor = vfxParticles->gpuHdrTarget;
+  }
+
   // Plan 0044 Milestone 2 (ADR-0092): bloom's twelve-pass chain --
   // D1..D6 (downsample, D1 carries bright-pass + firefly weight), then
   // U5..U1 (upsample, tent + add), then composite. With bloom off,
@@ -3043,6 +3090,19 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   if (runSoftVfx) {
     bindings.push_back({.resource = compileResult.value().resourceAt(vfxSoftResource),
                         .hdrColorTarget = vfxParticles->softHdrTarget,
+                        .finalState = std::nullopt});
+  }
+  if (runGpuVfx) {
+    bindings.push_back({.resource = compileResult.value().resourceAt(vfxGpuResourceBase),
+                        .incomingState = vfxParticles->gpuStateIncoming,
+                        .finalState = rhi::ResourceState::ComputeShaderRead,
+                        .buffer = vfxParticles->gpuStateBuffer});
+    bindings.push_back({.resource = compileResult.value().resourceAt(vfxGpuResourceBase + 1U),
+                        .incomingState = rhi::ResourceState::Undefined,
+                        .finalState = std::nullopt,
+                        .buffer = vfxParticles->gpuInstanceBuffer});
+    bindings.push_back({.resource = compileResult.value().resourceAt(vfxGpuResourceBase + 2U),
+                        .hdrColorTarget = vfxParticles->gpuHdrTarget,
                         .finalState = std::nullopt});
   }
   // Plan 0044 M2: bloom resource bindings (each is an HdrColorTarget; no

@@ -15,6 +15,7 @@
 #include <atlantis/renderer/vfx_particles.h>
 #include <atlantis/rhi/buffer.h>
 #include <atlantis/rhi/command_list.h>
+#include <atlantis/rhi/compute_pipeline.h>
 #include <atlantis/rhi/device.h>
 #include <atlantis/rhi/offscreen_target.h>
 #include <atlantis/rhi/pipeline.h>
@@ -247,6 +248,11 @@ struct CameraEnvOverrides {
   std::array<float, 3> sunDirection{0.25f, -0.92f, -0.30f};
   std::array<float, 3> sunColor{1.0f, 0.98f, 0.95f};
   float sunIntensity = 2.4f;
+  std::uint32_t pointLightCount = 0U;
+  std::array<float, 3> pointLightPos{0.0f, 0.0f, 0.0f};
+  float pointLightRange = 0.0f;
+  std::array<float, 3> pointLightColor{0.0f, 0.0f, 0.0f};
+  float pointLightIntensity = 0.0f;
   std::array<float, 3> shL0{0.0f, 0.0f, 0.0f};
   std::array<float, 3> fogColor{0.0f, 0.0f, 0.0f};
   float fogDensity = 0.0f;
@@ -263,9 +269,16 @@ void writeCameraAndLightUniform(Buffer& cameraBuf, Buffer& shadowLightBuf, const
   std::memcpy(dst + 0, cam.view.data(), 64);
   std::memcpy(dst + 64, proj.data(), 64);
   std::memcpy(dst + 128, &env.directionalLightCount, 4);
+  std::memcpy(dst + 132, &env.pointLightCount, 4);
   const std::array<float, 8> dirLight{env.sunDirection[0], env.sunDirection[1], env.sunDirection[2], 0.0f,
                                       env.sunColor[0],     env.sunColor[1],     env.sunColor[2],     env.sunIntensity};
   std::memcpy(dst + 144, dirLight.data(), sizeof(dirLight));
+  if (env.pointLightCount > 0U) {
+    const std::array<float, 8> ptLight{env.pointLightPos[0],   env.pointLightPos[1],   env.pointLightPos[2],
+                                       env.pointLightRange,    env.pointLightColor[0], env.pointLightColor[1],
+                                       env.pointLightColor[2], env.pointLightIntensity};
+    std::memcpy(dst + 176, ptLight.data(), sizeof(ptLight));
+  }
   std::memcpy(dst + 2224, cam.position.data(), sizeof(cam.position));
   const std::array<float, 4> sh0{env.shL0[0], env.shL0[1], env.shL0[2], 0.0f};
   std::memcpy(dst + 2240, sh0.data(), sizeof(sh0));
@@ -347,6 +360,14 @@ struct VfxGpuFixture {
   std::unique_ptr<Pipeline> vfxMeshAdditivePipeline;
   std::unique_ptr<Pipeline> vfxSoftCopyPipeline;
   std::unique_ptr<atlantis::rhi::HdrColorTarget> vfxSoftHdrTarget;
+  std::unique_ptr<atlantis::rhi::ComputePipeline> vfxGpuSimPipeline;
+  std::unique_ptr<Pipeline> vfxGpuBlendPipeline;
+  std::unique_ptr<Pipeline> vfxGpuAdditivePipeline;
+  std::unique_ptr<Pipeline> vfxGpuCopyPipeline;
+  std::unique_ptr<atlantis::rhi::HdrColorTarget> vfxGpuHdrTarget;
+  std::unique_ptr<Buffer> vfxGpuParamsBuf;
+  std::unique_ptr<Buffer> vfxGpuStateBuf;
+  std::unique_ptr<Buffer> vfxGpuInstancesBuf;
   std::unique_ptr<Sampler> nearestClampSampler;
   std::unique_ptr<Buffer> quadVb;
   std::unique_ptr<Buffer> quadIb;
@@ -687,6 +708,96 @@ struct VfxGpuFixture {
       REQUIRE(r.isOk());
       return std::move(r.value());
     }();
+
+    // Spec 0291 R4: RenderGraph-native GPU Compute particle simulation + SSBO-instanced draw resources.
+    if (const auto simPath = manifest.resolveComputeSpirv("vfx/gpu_sim"); simPath.has_value()) {
+      const auto simSpv = readSpirv(*simPath);
+      const std::array<atlantis::rhi::ComputeBindingDesc, 5> simBindings{
+          atlantis::rhi::ComputeBindingDesc{.binding = 0U, .type = atlantis::rhi::ComputeDescriptorType::UniformBuffer},
+          atlantis::rhi::ComputeBindingDesc{.binding = 1U, .type = atlantis::rhi::ComputeDescriptorType::SampledTexture},
+          atlantis::rhi::ComputeBindingDesc{.binding = 2U, .type = atlantis::rhi::ComputeDescriptorType::StorageBuffer},
+          atlantis::rhi::ComputeBindingDesc{.binding = 3U, .type = atlantis::rhi::ComputeDescriptorType::StorageBuffer},
+          atlantis::rhi::ComputeBindingDesc{.binding = 4U, .type = atlantis::rhi::ComputeDescriptorType::StorageBuffer},
+      };
+      auto simPipe = device->createComputePipeline({
+          .computeShader = {simSpv.data(), simSpv.size()},
+          .bindings = simBindings,
+          .pushConstantSizeBytes = sizeof(atlantis::renderer::VfxGpuSimPushConstants),
+      });
+      REQUIRE(simPipe.isOk());
+      vfxGpuSimPipeline = std::move(simPipe.value());
+
+      const auto gpuVert = readSpirv(*manifest.resolveVertexSpirv("vfx_gpu_particle"));
+      const auto gpuFrag = readSpirv(*manifest.resolveFragmentSpirv("vfx_gpu_particle"));
+      const auto makeGpuDrawPipe = [&](ColorBlendMode blend) {
+        auto r = device->createPipeline({
+            .vertexShader = {gpuVert.data(), gpuVert.size()},
+            .fragmentShader = {gpuFrag.data(), gpuFrag.size()},
+            .vertexInputLayout = atlantis::renderer::vfxGpuParticleVertexInputLayout(),
+            .colorFormat = HdrFormat::Rgba16Float,
+            .depthFormat = DepthFormat::D32Sfloat,
+            .pushConstantSizeBytes = sizeof(VfxParticlePushConstants),
+            .sampledTextureBindingCount = 1U,
+            .hasCameraUniformBinding = true,
+            .hasDepthAttachment = true,
+            .depthWriteEnabled = false,
+            .depthTestEnabled = true,
+            .colorBlendMode = blend,
+            .cullMode = CullMode::None,
+            .hasVertexStorageBuffer = true,
+        });
+        REQUIRE(r.isOk());
+        return std::move(r.value());
+      };
+      vfxGpuBlendPipeline = makeGpuDrawPipe(ColorBlendMode::PremultipliedAlpha);
+      vfxGpuAdditivePipeline = makeGpuDrawPipe(ColorBlendMode::Additive);
+
+      const std::array<atlantis::rhi::SpecializationConstant, 1> exactSpec{
+          atlantis::rhi::SpecializationConstant{.constantId = 0U, .value = 1U}};
+      auto gpuCopyRes = device->createPipeline({
+          .vertexShader = {copyVert.data(), copyVert.size()},
+          .fragmentShader = {copyFrag.data(), copyFrag.size()},
+          .vertexInputLayout = fullscreenLayout(),
+          .colorFormat = HdrFormat::Rgba16Float,
+          .depthFormat = DepthFormat::D32Sfloat,
+          .pushConstantSizeBytes = 0U,
+          .sampledTextureBindingCount = 1U,
+          .hasCameraUniformBinding = false,
+          .hasDepthAttachment = true,
+          .depthWriteEnabled = false,
+          .depthTestEnabled = false,
+          .fragmentSpecializationConstants = exactSpec,
+      });
+      REQUIRE(gpuCopyRes.isOk());
+      vfxGpuCopyPipeline = std::move(gpuCopyRes.value());
+
+      auto gpuHdrRes = device->createHdrColorTarget({.extent = kExtent, .format = HdrFormat::Rgba16Float});
+      REQUIRE(gpuHdrRes.isOk());
+      vfxGpuHdrTarget = std::move(gpuHdrRes.value());
+
+      auto paramsRes = device->createBuffer({
+          .purpose = BufferPurpose::Storage,
+          .sizeBytes = sizeof(atlantis::renderer::VfxGpuEmitterParams) * 4U,
+      });
+      REQUIRE(paramsRes.isOk());
+      vfxGpuParamsBuf = std::move(paramsRes.value());
+
+      auto stateRes = device->createBuffer({
+          .purpose = BufferPurpose::StorageReadWrite,
+          .sizeBytes = sizeof(atlantis::renderer::VfxGpuParticleState) * 2048U,
+          .memoryUsage = atlantis::rhi::BufferMemoryUsage::DeviceLocal,
+      });
+      REQUIRE(stateRes.isOk());
+      vfxGpuStateBuf = std::move(stateRes.value());
+
+      auto instRes = device->createBuffer({
+          .purpose = BufferPurpose::StorageReadWrite,
+          .sizeBytes = sizeof(VfxParticleInstance) * 2048U,
+          .memoryUsage = atlantis::rhi::BufferMemoryUsage::DeviceLocal,
+      });
+      REQUIRE(instRes.isOk());
+      vfxGpuInstancesBuf = std::move(instRes.value());
+    }
   }
 
   struct RenderResult {
@@ -706,7 +817,9 @@ struct VfxGpuFixture {
                       const CameraEnvOverrides& env = {},
                       std::span<const atlantis::renderer::VfxMeshInstance> meshInstances = {},
                       std::span<const atlantis::renderer::VfxMeshBatch> blendMeshBatches = {},
-                      std::span<const atlantis::renderer::VfxMeshBatch> addMeshBatches = {}) {
+                      std::span<const atlantis::renderer::VfxMeshBatch> addMeshBatches = {},
+                      std::span<const atlantis::renderer::VfxGpuComputeBatch> gpuBatches = {},
+                      bool gpuStateInitialized = false) {
     const auto lightView = makeLookAt({4.0f, 12.0f, 4.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}).view;
     const auto lightProj = makeOrtho(10.0f, 10.0f, 1.0f, 30.0f);
     writeCameraAndLightUniform(*cameraBuf, pipeline->shadowLightSpaceBuffer(), cam, proj, lightView, lightProj, env);
@@ -726,7 +839,8 @@ struct VfxGpuFixture {
 
     const bool hasSoft = !softBlendRefs.empty() || !softBlendRibbons.empty();
     const bool hasMeshes = !blendMeshBatches.empty() || !addMeshBatches.empty();
-    const bool hasVfx = !blendRefs.empty() || !additiveBatches.empty() || !hardAddRibbons.empty() || hasSoft || hasMeshes;
+    const bool hasGpuCompute = !gpuBatches.empty() && vfxGpuSimPipeline != nullptr;
+    const bool hasVfx = !blendRefs.empty() || !additiveBatches.empty() || !hardAddRibbons.empty() || hasSoft || hasMeshes || hasGpuCompute;
     const PreparedLiveView prepared = pipeline->prepareLiveView(
         view,
         LiveViewPrepareInput{
@@ -739,7 +853,7 @@ struct VfxGpuFixture {
             .materialsAddedThisFrame = true,
             .sceneGeneration = 1,
             .enableDeferredPath = (path == RenderPath::Deferred),
-            .preserveSampleableDepth = hasSoft,
+            .preserveSampleableDepth = hasSoft || hasGpuCompute,
             .hasVfxParticles = hasVfx,
         });
     if (path == RenderPath::Deferred) {
@@ -766,11 +880,21 @@ struct VfxGpuFixture {
           .additiveMeshBatches = addMeshBatches,
           .softHdrTarget = hasSoft ? vfxSoftHdrTarget.get() : nullptr,
           .softCopyPipeline = hasSoft ? vfxSoftCopyPipeline.get() : nullptr,
-          .depthSampler = hasSoft ? nearestClampSampler.get() : nullptr,
+          .depthSampler = (hasSoft || hasGpuCompute) ? nearestClampSampler.get() : nullptr,
           .softBlendPipeline = hasSoft ? vfxSoftBlendPipeline.get() : nullptr,
           .softAdditivePipeline = hasSoft ? vfxSoftAdditivePipeline.get() : nullptr,
           .softBlendParticles = softBlendRefs,
           .softBlendRibbonBatches = softBlendRibbons,
+          .gpuSimPipeline = hasGpuCompute ? vfxGpuSimPipeline.get() : nullptr,
+          .gpuParamsBuffer = hasGpuCompute ? vfxGpuParamsBuf.get() : nullptr,
+          .gpuStateBuffer = hasGpuCompute ? vfxGpuStateBuf.get() : nullptr,
+          .gpuInstanceBuffer = hasGpuCompute ? vfxGpuInstancesBuf.get() : nullptr,
+          .gpuStateIncoming = gpuStateInitialized ? ResourceState::ComputeShaderWrite : ResourceState::Undefined,
+          .gpuHdrTarget = hasGpuCompute ? vfxGpuHdrTarget.get() : nullptr,
+          .gpuCopyPipeline = hasGpuCompute ? vfxGpuCopyPipeline.get() : nullptr,
+          .gpuBlendPipeline = hasGpuCompute ? vfxGpuBlendPipeline.get() : nullptr,
+          .gpuAdditivePipeline = hasGpuCompute ? vfxGpuAdditivePipeline.get() : nullptr,
+          .gpuBatches = gpuBatches,
       });
     }
 
@@ -1348,6 +1472,163 @@ TEST_CASE("Spec 0290 R2: Hardware-instanced 3D VFX Mesh particles (lit, fogged, 
     CHECK(static_cast<int>(pxWarm[0]) > static_cast<int>(pxDark[0]) + 70);
     CHECK(static_cast<int>(pxFog[2]) > 110);
     CHECK(static_cast<int>(pxAdd[0]) > static_cast<int>(pxDark[0]) + 60);
+  }
+
+  fx.shutdown();
+}
+
+TEST_CASE("Spec 0291 R2 & R4: Local point-light illumination on VFX sprites & 3D meshes, plus GPU Compute particle sim & depth collision across Forward & Deferred (VVL=0)",
+          "[vulkan_backend][gpu][vfx_particle]") {
+  VfxGpuFixture fx;
+  fx.init("Atlantis VFX F5 Local Lights and GPU Compute Test");
+  REQUIRE(fx.vfxGpuSimPipeline != nullptr);
+
+  Mesh backdrop = createVerticalQuadMesh(*fx.device, -8.0f, 8.0f, -8.0f, 8.0f, -6.0f);
+  const std::vector<DrawItem> sceneItems{
+      {.mesh = &backdrop, .material = fx.opaqueMat.get(), .objectToWorld = makeIdentity()}};
+  const CameraRig cam = makeLookAt({0.0f, 0.0f, 5.0f}, {0.0f, 0.0f, -6.0f}, {0.0f, 1.0f, 0.0f});
+  const auto proj = makePerspective(0.85f, 1.0f, 0.2f, 40.0f);
+
+  const CameraEnvOverrides darkNoPt{
+      .directionalLightCount = 0U,
+      .sunIntensity = 0.0f,
+      .pointLightCount = 0U,
+      .shL0 = {0.01f, 0.01f, 0.01f},
+  };
+  const CameraEnvOverrides greenPtEnv{
+      .directionalLightCount = 0U,
+      .sunIntensity = 0.0f,
+      .pointLightCount = 1U,
+      .pointLightPos = {0.0f, 0.4f, 0.0f},
+      .pointLightRange = 8.0f,
+      .pointLightColor = {0.10f, 3.2f, 0.20f},
+      .pointLightIntensity = 6.0f,
+      .shL0 = {0.01f, 0.01f, 0.01f},
+  };
+
+  const std::array<VfxParticleInstance, 1> greySprite{{
+      {.centerWidth = {0.0f, 0.0f, -1.5f, 3.6f},
+       .axisOrAngleHeight = {0.0f, 0.0f, 0.0f, 3.6f},
+       .rgbAlpha = {0.8f, 0.8f, 0.8f, 0.95f},
+       .uvRect = {0.0f, 0.0f, 1.0f, 1.0f}},
+  }};
+  const std::array<VfxBlendParticleRef, 1> litSpriteRef{{
+      {.sortDistanceSq = distSq(cam.position, {0.0f, 0.0f, -1.5f}),
+       .instanceIndex = 0U,
+       .renderMode = 0U,
+       .proceduralShape = 0U,
+       .lightingInfluence = 1.0f,
+       .fogInfluence = 0.0f},
+  }};
+  using atlantis::renderer::VfxMeshBatch;
+  using atlantis::renderer::VfxMeshInstance;
+  const std::array<VfxMeshInstance, 1> greyCube{{
+      {.posScale = {0.0f, 0.0f, -1.5f, 2.2f},
+       .quatRot = {0.0f, 0.0f, 0.0f, 1.0f},
+       .rgbAlpha = {0.8f, 0.8f, 0.8f, 1.0f},
+       .meshScaleRim = {1.0f, 1.0f, 1.0f, 0.6f},
+       .uvRect = {0.0f, 0.0f, 1.0f, 1.0f}},
+  }};
+  const std::array<VfxMeshBatch, 1> litCubeBatch{{
+      {.firstInstance = 0U,
+       .instanceCount = 1U,
+       .indexCount = fx.meshCubeIndexCount,
+       .premultipliedAlpha = true,
+       .vertexBuffer = fx.meshCubeVb.get(),
+       .indexBuffer = fx.meshCubeIb.get(),
+       .pipeline = fx.vfxMeshBlendPipeline.get(),
+       .lightingInfluence = 1.0f,
+       .fogInfluence = 0.0f},
+  }};
+
+  for (const RenderPath path : {RenderPath::Forward, RenderPath::Deferred}) {
+    // 1. Local point light illuminates both VFX sprites and 3D VFX meshes on Forward & Deferred.
+    const auto spriteDark = fx.render(path, cam, proj, sceneItems, greySprite, litSpriteRef, {}, {}, {}, {}, {}, {}, darkNoPt);
+    const auto spritePt = fx.render(path, cam, proj, sceneItems, greySprite, litSpriteRef, {}, {}, {}, {}, {}, {}, greenPtEnv);
+    const auto pxSpDark = samplePixel(spriteDark.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+    const auto pxSpPt = samplePixel(spritePt.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+    CHECK(static_cast<int>(pxSpPt[1]) > static_cast<int>(pxSpDark[1]) + 70);
+    CHECK(static_cast<int>(pxSpPt[1]) > static_cast<int>(pxSpPt[0]) + 50);
+
+    const auto meshDark = fx.render(path, cam, proj, sceneItems, {}, {}, {}, {}, {}, {}, {}, {}, darkNoPt, greyCube, litCubeBatch);
+    const auto meshPt = fx.render(path, cam, proj, sceneItems, {}, {}, {}, {}, {}, {}, {}, {}, greenPtEnv, greyCube, litCubeBatch);
+    const auto pxMDark = samplePixel(meshDark.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+    const auto pxMPt = samplePixel(meshPt.rgba, VfxGpuFixture::kExtent, 64U, 64U);
+    CHECK(static_cast<int>(pxMPt[1]) > static_cast<int>(pxMDark[1]) + 70);
+    CHECK(static_cast<int>(pxMPt[1]) > static_cast<int>(pxMPt[0]) + 50);
+
+    // 2. RenderGraph GPU Compute particle simulation (2048 particles, curl+vortex+depth collision Bounce) on Forward & Deferred.
+    atlantis::renderer::VfxGpuEmitterParams params{};
+    params.meta0 = {2048U, 0U, 512U, 509U};
+    // flags: bit0=worldSpace, bit1=resetPool, bit2=stretched, bit3=depthValid
+    // shape/col: emitShape=1(Sphere) | planeCol=1(Bounce)<<4 | depthCol=1(Bounce)<<8
+    params.meta1 = {0U, (1U | 2U | 4U | 8U), (1U | (1U << 4U) | (1U << 8U)), (60U | (90U << 16U))};
+    params.emitterPosScale = {0.0f, 0.0f, 0.5f, 1.0f};
+    params.emitterNormalAndDt = {0.0f, 1.0f, 0.0f, 0.0166667f};
+    params.localOffsetRadius = {0.0f, 0.0f, 0.0f, 0.8f};
+    params.coneSpeedTilt = {1.0f, 0.5f, 1.8f, -0.5f};
+    params.tiltSizeRot = {0.5f, 0.18f, 0.28f, 0.0f};
+    params.rotAngStretch = {6.28f, -2.0f, 2.0f, 0.04f};
+    params.stretchBuoyDragHdr = {0.05f, 0.2f, 0.3f, 4.0f};
+    params.baseColorRgba = {1.0f, 0.55f, 0.12f, 1.0f};
+    params.gravityAndTime = {0.0f, -1.2f, 0.0f, 0.0f};
+    params.turbulenceAndVortex = {2.5f, 0.8f, 0.5f, 3.0f};
+    params.vortexAndPlane = {0.4f, -3.0f, 0.55f, 0.2f};
+    params.collisionAndFlip = {0.05f, 0.45f, 1.0f, 1.0f};
+    params.depthExtentAndFlipFps = {128.0f, 128.0f, 0.0f, 0.0f};
+    for (int i = 0; i < 4; ++i) params.sizeLut[i] = {1.0f, 1.0f, 1.0f, 1.0f};
+    for (int i = 0; i < 16; ++i) params.colorLut[i] = {1.0f, 1.0f, 1.0f, 1.0f};
+
+    std::memcpy(fx.vfxGpuParamsBuf->mappedData(), &params, sizeof(params));
+    const std::array<atlantis::renderer::VfxGpuComputeBatch, 1> initBatch{{
+        {.emitterParamIndex = 0U,
+         .slotOffset = 0U,
+         .slotCapacity = 2048U,
+         .resetSlots = true,
+         .renderMode = 1U,
+         .proceduralShape = 1U,
+         .premultipliedAlpha = false,
+         .lightingInfluence = 0.0f,
+         .fogInfluence = 0.0f},
+    }};
+    const auto gpuFrame0 = fx.render(path, cam, proj, sceneItems, {}, {}, {}, {}, {}, {}, {}, {}, darkNoPt, {}, {}, {}, initBatch, false);
+
+    // Step 4 more simulation frames with resetPool = 0 and depth collision active.
+    std::vector<std::uint8_t> finalRgba = gpuFrame0.rgba;
+    for (int step = 1; step <= 4; ++step) {
+      params.meta0[1] = static_cast<std::uint32_t>(512 * step);  // spawnBegin
+      params.meta0[2] = 64U;                                     // spawnCount
+      params.meta1[0] = static_cast<std::uint32_t>(step);        // tickIndex
+      params.meta1[1] = (1U | 4U | 8U);                          // keep live particles (reset bit cleared)
+      params.gravityAndTime[3] = static_cast<float>(step) * 0.0166667f;
+      std::memcpy(fx.vfxGpuParamsBuf->mappedData(), &params, sizeof(params));
+      const std::array<atlantis::renderer::VfxGpuComputeBatch, 1> stepBatch{{
+          {.emitterParamIndex = 0U,
+           .slotOffset = 0U,
+           .slotCapacity = 2048U,
+           .resetSlots = false,
+           .renderMode = 1U,
+           .proceduralShape = 1U,
+           .premultipliedAlpha = false,
+           .lightingInfluence = 0.0f,
+           .fogInfluence = 0.0f},
+      }};
+      finalRgba = fx.render(path, cam, proj, sceneItems, {}, {}, {}, {}, {}, {}, {}, {}, darkNoPt, {}, {}, {}, stepBatch, true).rgba;
+    }
+
+    int maxRed = 0;
+    int brightCount = 0;
+    for (std::uint32_t y = 16; y < 112; ++y) {
+      for (std::uint32_t x = 16; x < 112; ++x) {
+        const auto px = samplePixel(finalRgba, VfxGpuFixture::kExtent, x, y);
+        if (px[0] > maxRed) maxRed = px[0];
+        if (px[0] > 140) ++brightCount;
+      }
+    }
+    INFO("GPU Compute path=" << (path == RenderPath::Forward ? "Forward" : "Deferred")
+                             << " maxRed=" << maxRed << " brightCount=" << brightCount);
+    CHECK(maxRed > 160);
+    CHECK(brightCount > 20);
   }
 
   fx.shutdown();

@@ -29,6 +29,7 @@ public sealed class VfxEditorWindow : Window
     private readonly Button _undoBtn = new() { Content = "Undo" };
     private readonly Button _redoBtn = new() { Content = "Redo" };
     private readonly Button _compileBtn = new() { Content = "Compile .avfx" };
+    private readonly Button _hotReloadBtn = new() { Content = "Hot-Reload .avfx" };
     private readonly Button _vulkanPreviewBtn = new() { Content = "Live Vulkan Preview" };
     private readonly Button _resetBtn = new() { Content = "Reset" };
 
@@ -47,6 +48,7 @@ public sealed class VfxEditorWindow : Window
     private readonly TextBlock _peakStat = new();
     private readonly TextBlock _smokeCostStat = new();
     private readonly TextBlock _deltaStat = new();
+    private readonly TextBlock _budgetBadge = new();
     private readonly TextBlock _seedStat = new();
 
     private readonly Button _playBtn = new() { Content = "▶" };
@@ -77,7 +79,20 @@ public sealed class VfxEditorWindow : Window
     private readonly TextBlock _vortexValue = new();
     private readonly Slider _bounceSlider = new() { Minimum = 0.0, Maximum = 1.0 };
     private readonly TextBlock _bounceValue = new();
+    private readonly Slider _depthThicknessSlider = new() { Minimum = 0.05, Maximum = 2.5 };
+    private readonly TextBlock _depthThicknessValue = new();
+    private readonly TextBlock _customMeshLabel = new();
+    private readonly Canvas _sizeCurveCanvas = new() { Height = 96, ClipToBounds = true };
+    private readonly Button _resetCurveBtn = new() { Content = "Reset Curve" };
+    private readonly Canvas _gradientCanvas = new() { Height = 26, ClipToBounds = true };
+    private readonly ComboBox _gradientPresetCombo = new();
+    private readonly Slider _gradientFadeEndSlider = new() { Minimum = 0.0, Maximum = 1.0 };
+    private readonly TextBlock _gradientFadeEndValue = new();
+    private readonly Button _applyGradientBtn = new() { Content = "Apply Gradient" };
     private readonly TextBlock _moduleStackSummary = new();
+
+    private readonly float[] _curveControlPoints = [0.6f, 1.0f, 1.0f, 0.8f, 0.25f];
+    private int _draggingCurveHandle = -1;
 
     private readonly TextBlock _proposalBadge = new();
     private readonly TextBlock _diffText = new();
@@ -93,7 +108,7 @@ public sealed class VfxEditorWindow : Window
     public VfxEditorWindow(VfxEditorWorkspaceModel model)
     {
         _model = model;
-        Title = "Atlantis · VFX Co-Editing Studio (Spec 0287-0290)";
+        Title = "Atlantis · VFX Co-Editing Studio (Spec 0287-0291)";
         Width = 1360;
         Height = 840;
         MinWidth = 980;
@@ -135,10 +150,11 @@ public sealed class VfxEditorWindow : Window
         _templateCombo.ItemsSource = new[]
         {
             "impact_metal", "firework_burst", "arcane_vortex", "debris_shatter",
+            "gpu_ember_storm", "custom_mesh_barrage",
             "ribbon_trail", "muzzle_flash", "smoke_column", "fire_loop", "blank",
         };
         _templateCombo.SelectedIndex = 0;
-        _templateCombo.Width = 150;
+        _templateCombo.Width = 170;
         topBar.Children.Add(_templateCombo);
         _revPill.VerticalAlignment = VerticalAlignment.Center;
         _revPill.Foreground = BrushFromHex("#80e6d2");
@@ -147,6 +163,7 @@ public sealed class VfxEditorWindow : Window
         topBar.Children.Add(_undoBtn);
         topBar.Children.Add(_redoBtn);
         topBar.Children.Add(_compileBtn);
+        topBar.Children.Add(_hotReloadBtn);
         topBar.Children.Add(_vulkanPreviewBtn);
         topBar.Children.Add(_resetBtn);
         DockPanel.SetDock(topBar, Dock.Top);
@@ -244,6 +261,10 @@ public sealed class VfxEditorWindow : Window
         _deltaStat.Foreground = BrushFromHex("#80e6d2");
         _deltaStat.FontWeight = FontWeight.SemiBold;
         statsBar.Children.Add(_deltaStat);
+        _budgetBadge.FontFamily = new FontFamily("Consolas, monospace");
+        _budgetBadge.FontSize = 12;
+        _budgetBadge.FontWeight = FontWeight.SemiBold;
+        statsBar.Children.Add(_budgetBadge);
         _seedStat.Foreground = BrushFromHex("#838e9f");
         statsBar.Children.Add(_seedStat);
         Grid.SetRow(statsBar, 2);
@@ -344,6 +365,64 @@ public sealed class VfxEditorWindow : Window
         stack.Children.Add(BuildLabeledSlider("Curl Turbulence (m/s²)", _turbulenceSlider, _turbulenceValue));
         stack.Children.Add(BuildLabeledSlider("Vortex Swirl (m/s²)", _vortexSlider, _vortexValue));
         stack.Children.Add(BuildLabeledSlider("Collision Bounce", _bounceSlider, _bounceValue));
+        stack.Children.Add(BuildLabeledSlider("Depth Collision Slab (m)", _depthThicknessSlider, _depthThicknessValue));
+
+        _customMeshLabel.FontSize = 11;
+        _customMeshLabel.FontFamily = new FontFamily("Consolas, monospace");
+        _customMeshLabel.Foreground = BrushFromHex("#9cc9ff");
+        stack.Children.Add(_customMeshLabel);
+
+        // Spec 0291 R5: Interactive 2D Size-Over-Life Curve Editor (5 draggable handles -> 16-sample LUT).
+        var curveHeader = new DockPanel();
+        DockPanel.SetDock(_resetCurveBtn, Dock.Right);
+        curveHeader.Children.Add(_resetCurveBtn);
+        curveHeader.Children.Add(new TextBlock
+        {
+            Text = "Size-Over-Life Curve (drag handles)",
+            FontSize = 12,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        stack.Children.Add(curveHeader);
+        stack.Children.Add(new Border
+        {
+            Background = BrushFromHex("#0f151d"),
+            BorderBrush = BrushFromHex("#2c3a47"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(4),
+            Child = _sizeCurveCanvas,
+        });
+
+        // Spec 0291 R5: Color & Alpha Gradient Editor.
+        stack.Children.Add(new TextBlock
+        {
+            Text = "Color & Alpha Gradient Over Life",
+            FontSize = 12,
+            FontWeight = FontWeight.SemiBold,
+        });
+        stack.Children.Add(new Border
+        {
+            Background = BrushFromHex("#0f151d"),
+            BorderBrush = BrushFromHex("#2c3a47"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(2),
+            Child = _gradientCanvas,
+        });
+        _gradientPresetCombo.ItemsSource = new[]
+        {
+            "Fire Ember (White→Orange→Ash)",
+            "Arcane Plasma (Cyan→Violet→Fade)",
+            "Soft Smoke (FadeIn→FadeOut)",
+            "White Solid→Fade",
+        };
+        _gradientPresetCombo.SelectedIndex = 0;
+        var gradRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        gradRow.Children.Add(_gradientPresetCombo);
+        gradRow.Children.Add(_applyGradientBtn);
+        stack.Children.Add(gradRow);
+        stack.Children.Add(BuildLabeledSlider("End Alpha", _gradientFadeEndSlider, _gradientFadeEndValue));
 
         _moduleStackSummary.FontSize = 11;
         _moduleStackSummary.Foreground = BrushFromHex("#a1acbc");
@@ -436,6 +515,7 @@ public sealed class VfxEditorWindow : Window
         _undoBtn.Click += (_, _) => _model.Undo();
         _redoBtn.Click += (_, _) => _model.Redo();
         _compileBtn.Click += (_, _) => _model.CompileActiveToAvfx();
+        _hotReloadBtn.Click += (_, _) => _model.ExportHotReloadAvfx();
         _vulkanPreviewBtn.Click += (_, _) => _model.LaunchLiveVulkanPreview();
         _resetBtn.Click += (_, _) => _model.LoadTemplate("impact_metal", stageDefaultMobileProposal: true);
 
@@ -499,6 +579,26 @@ public sealed class VfxEditorWindow : Window
             if (_syncingUi || e.Property != Slider.ValueProperty) return;
             _model.CommitHumanFieldEdit(_model.SelectedEmitterId, "collisionBounce", Math.Round(_bounceSlider.Value, 2));
         };
+        _depthThicknessSlider.PropertyChanged += (_, e) =>
+        {
+            if (_syncingUi || e.Property != Slider.ValueProperty) return;
+            _model.CommitHumanFieldEdit(_model.SelectedEmitterId, "depthCollisionThickness", Math.Round(_depthThicknessSlider.Value, 2));
+        };
+        _resetCurveBtn.Click += (_, _) =>
+        {
+            _model.CommitSizeCurve(_model.SelectedEmitterId, VfxEmitterModel.MakeConstantCurve(1.0f));
+        };
+        _sizeCurveCanvas.PointerPressed += OnCurvePointerPressed;
+        _sizeCurveCanvas.PointerMoved += OnCurvePointerMoved;
+        _sizeCurveCanvas.PointerReleased += OnCurvePointerReleased;
+        _sizeCurveCanvas.SizeChanged += (_, _) => RenderSizeCurveCanvas();
+        _gradientCanvas.SizeChanged += (_, _) => RenderGradientCanvas();
+        _gradientFadeEndSlider.PropertyChanged += (_, e) =>
+        {
+            if (_syncingUi || e.Property != Slider.ValueProperty) return;
+            _gradientFadeEndValue.Text = $"{_gradientFadeEndSlider.Value:0.00}";
+        };
+        _applyGradientBtn.Click += (_, _) => ApplySelectedColorGradient();
 
         _acceptBtn.Click += (_, _) => _model.AcceptStagedProposal();
         _rejectBtn.Click += (_, _) => _model.RejectStagedProposal();
@@ -602,6 +702,8 @@ public sealed class VfxEditorWindow : Window
             if (sel is not null)
             {
                 _renderModeLabel.Text = $"{sel.BlendMode} · {sel.RenderMode}" +
+                                        (sel.SimulationTier == VfxSimulationTierKind.GpuCompute ? " · GPU Compute" : "") +
+                                        (sel.DepthCollisionMode != VfxDepthCollisionKind.Off ? $" · DepthCol:{sel.DepthCollisionMode}" : "") +
                                         (sel.RenderMode == VfxRenderKind.Mesh ? $" ({sel.MeshShape})" : "") +
                                         (sel.CollisionMode != VfxCollisionKind.None ? $" · {sel.CollisionMode}" : "") +
                                         (sel.SoftFadeMeters > 1e-4f ? $" · Soft {sel.SoftFadeMeters:0.00}m" : "") +
@@ -626,13 +728,21 @@ public sealed class VfxEditorWindow : Window
                 _vortexValue.Text = $"{sel.VortexStrength:0.00}";
                 _bounceSlider.Value = Math.Clamp(sel.CollisionBounce, 0.0f, 1.0f);
                 _bounceValue.Text = $"{sel.CollisionBounce:0.00}";
+                _depthThicknessSlider.Value = Math.Clamp(sel.DepthCollisionThickness, 0.05f, 2.5f);
+                _depthThicknessValue.Text = $"{sel.DepthCollisionThickness:0.00} m";
+                _customMeshLabel.Text = string.IsNullOrWhiteSpace(sel.CustomMeshAssetGuid)
+                    ? $"Tier: {sel.SimulationTier} · DepthCol: {sel.DepthCollisionMode}"
+                    : $"Custom StaticMesh GUID: {sel.CustomMeshAssetGuid}";
+                SyncCurveHandlesFromEmitter(sel);
+                _gradientFadeEndSlider.Value = Math.Clamp(sel.ColorOverLifeLut[^1], 0.0f, 1.0f);
+                _gradientFadeEndValue.Text = $"{_gradientFadeEndSlider.Value:0.00}";
                 string subSummary = sel.SubEmitters.Count == 0
                     ? "none"
                     : string.Join(", ", sel.SubEmitters.Select(r => $"{r.Trigger}→{r.TargetEmitterId ?? r.TargetEmitterIndex?.ToString()}×{r.SpawnCount}"));
                 _moduleStackSummary.Text =
-                    $"Spawn: burst={sel.BurstCount}, rate={sel.RatePerSecond:0.#}/s, cap={sel.Capacity}, triggeredOnly={sel.TriggeredOnly}\n" +
+                    $"Spawn: burst={sel.BurstCount}, rate={sel.RatePerSecond:0.#}/s, cap={sel.Capacity}, tier={sel.SimulationTier}\n" +
                     $"Initialize: shape={sel.EmitShape}, speed=[{sel.SpeedMin:0.#},{sel.SpeedMax:0.#}] m/s, life={sel.LifeTicksMin}..{sel.LifeTicksMax} F\n" +
-                    $"Update: gravY={sel.Gravity[1]:0.#}, turb={sel.TurbulenceStrength:0.#}, vortex={sel.VortexStrength:0.#}, col={sel.CollisionMode}\n" +
+                    $"Update: gravY={sel.Gravity[1]:0.#}, turb={sel.TurbulenceStrength:0.#}, vortex={sel.VortexStrength:0.#}, col={sel.CollisionMode}, depthCol={sel.DepthCollisionMode}\n" +
                     $"Output: {sel.RenderMode}{(sel.RenderMode == VfxRenderKind.Mesh ? $"({sel.MeshShape})" : "")}, {sel.BlendMode}, light={sel.LightingInfluence:0.00}, fog={sel.FogInfluence:0.00}\n" +
                     $"Sub-Emitters: {subSummary}";
             }
@@ -641,7 +751,15 @@ public sealed class VfxEditorWindow : Window
             _timelineSlider.Value = _model.CurrentTick;
             _timeLabel.Text = $"{_model.CurrentTick:00} F / {_model.CurrentTick / 60.0:0.00} s";
             (VfxSimulationSummary sumA, VfxSimulationSummary? sumB) = _model.SimulateSummaries();
+            (double overdraw, int gpuCount, int customMeshCount, bool desktopPass, bool mobilePass) =
+                VfxBatchVerifier.EvaluateBudget(doc, sumA);
+            _budgetBadge.Text = $"Overdraw {overdraw:0.00}x · Desktop {(desktopPass ? "PASS" : "WARN")} · Mobile {(mobilePass ? "PASS" : "WARN")}";
+            _budgetBadge.Foreground = mobilePass
+                ? BrushFromHex("#80e6d2")
+                : desktopPass ? BrushFromHex("#f6ad64") : BrushFromHex("#ff6b6b");
             var seedParts = new List<string> { $"SEED {doc.Seed}" };
+            if (gpuCount > 0) seedParts.Add($"GPU Emitters {gpuCount}");
+            if (customMeshCount > 0) seedParts.Add($"CustomMesh {customMeshCount}");
             if (sumA.TotalSubEmitterSpawns > 0) seedParts.Add($"SubSpawns {sumA.TotalSubEmitterSpawns}");
             if (sumA.TotalCollisions > 0) seedParts.Add($"Collisions {sumA.TotalCollisions}");
             _seedStat.Text = string.Join(" · ", seedParts);
@@ -715,6 +833,189 @@ public sealed class VfxEditorWindow : Window
         }
 
         RenderViewports();
+        RenderSizeCurveCanvas();
+        RenderGradientCanvas();
+    }
+
+    private void SyncCurveHandlesFromEmitter(VfxEmitterModel em)
+    {
+        if (em.SizeOverLifeLut.Length != VfxEmitterModel.CurveSampleCount) return;
+        int[] indices = [0, 4, 8, 11, 15];
+        for (int i = 0; i < 5; ++i)
+        {
+            _curveControlPoints[i] = Math.Clamp(em.SizeOverLifeLut[indices[i]], 0.0f, 2.0f);
+        }
+    }
+
+    private float[] BuildSizeLutFromHandles()
+    {
+        var lut = new float[VfxEmitterModel.CurveSampleCount];
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            float t = (i / (float)(VfxEmitterModel.CurveSampleCount - 1)) * 4.0f;
+            int seg = Math.Clamp((int)t, 0, 3);
+            float f = t - seg;
+            lut[i] = MathF.Max(0.02f, _curveControlPoints[seg] + (_curveControlPoints[seg + 1] - _curveControlPoints[seg]) * f);
+        }
+        return lut;
+    }
+
+    private void OnCurvePointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        double w = _sizeCurveCanvas.Bounds.Width;
+        double h = _sizeCurveCanvas.Bounds.Height;
+        if (w < 16 || h < 16) return;
+        Point p = e.GetPosition(_sizeCurveCanvas);
+        int best = -1;
+        double bestDist = 18.0;
+        for (int i = 0; i < 5; ++i)
+        {
+            double hx = 8.0 + (w - 16.0) * (i / 4.0);
+            double hy = (h - 8.0) - (h - 16.0) * (_curveControlPoints[i] / 2.0);
+            double dx = p.X - hx;
+            double dy = p.Y - hy;
+            double d = Math.Sqrt(dx * dx + dy * dy);
+            if (d < bestDist)
+            {
+                bestDist = d;
+                best = i;
+            }
+        }
+        if (best >= 0)
+        {
+            _draggingCurveHandle = best;
+            UpdateDraggedCurveHandle(p);
+        }
+    }
+
+    private void OnCurvePointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_draggingCurveHandle < 0) return;
+        UpdateDraggedCurveHandle(e.GetPosition(_sizeCurveCanvas));
+    }
+
+    private void OnCurvePointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_draggingCurveHandle < 0) return;
+        _draggingCurveHandle = -1;
+        _model.CommitSizeCurve(_model.SelectedEmitterId, BuildSizeLutFromHandles());
+    }
+
+    private void UpdateDraggedCurveHandle(Point p)
+    {
+        double h = _sizeCurveCanvas.Bounds.Height;
+        if (h < 16) return;
+        double normY = Math.Clamp(((h - 8.0) - p.Y) / (h - 16.0), 0.01, 1.0);
+        _curveControlPoints[_draggingCurveHandle] = (float)(normY * 2.0);
+        RenderSizeCurveCanvas();
+    }
+
+    private void RenderSizeCurveCanvas()
+    {
+        _sizeCurveCanvas.Children.Clear();
+        double w = _sizeCurveCanvas.Bounds.Width;
+        double h = _sizeCurveCanvas.Bounds.Height;
+        if (w < 16 || h < 16) return;
+
+        // Horizontal 1.0x reference line.
+        double yMid = (h - 8.0) - (h - 16.0) * 0.5;
+        _sizeCurveCanvas.Children.Add(new Line
+        {
+            StartPoint = new Point(4, yMid),
+            EndPoint = new Point(w - 4, yMid),
+            Stroke = BrushFromHex("#2c3a47"),
+            StrokeThickness = 1.0,
+        });
+
+        float[] lut = BuildSizeLutFromHandles();
+        var pts = new Points();
+        for (int i = 0; i < lut.Length; ++i)
+        {
+            double x = 8.0 + (w - 16.0) * (i / (double)(lut.Length - 1));
+            double y = (h - 8.0) - (h - 16.0) * Math.Clamp(lut[i] / 2.0, 0.0, 1.0);
+            pts.Add(new Point(x, y));
+        }
+        _sizeCurveCanvas.Children.Add(new Polyline
+        {
+            Points = pts,
+            Stroke = BrushFromHex("#80e6d2"),
+            StrokeThickness = 2.0,
+        });
+
+        for (int i = 0; i < 5; ++i)
+        {
+            double hx = 8.0 + (w - 16.0) * (i / 4.0);
+            double hy = (h - 8.0) - (h - 16.0) * Math.Clamp(_curveControlPoints[i] / 2.0, 0.0, 1.0);
+            var handle = new Ellipse
+            {
+                Width = 9,
+                Height = 9,
+                Fill = i == _draggingCurveHandle ? BrushFromHex("#ffcf6b") : BrushFromHex("#80e6d2"),
+                Stroke = BrushFromHex("#0e1116"),
+                StrokeThickness = 1.2,
+            };
+            Canvas.SetLeft(handle, hx - 4.5);
+            Canvas.SetTop(handle, hy - 4.5);
+            _sizeCurveCanvas.Children.Add(handle);
+        }
+    }
+
+    private void RenderGradientCanvas()
+    {
+        _gradientCanvas.Children.Clear();
+        double w = _gradientCanvas.Bounds.Width;
+        double h = _gradientCanvas.Bounds.Height;
+        if (w < 16 || h < 8) return;
+        VfxEmitterModel? sel = _model.ActiveDocument.FindEmitter(_model.SelectedEmitterId);
+        if (sel is null || sel.ColorOverLifeLut.Length != VfxEmitterModel.CurveSampleCount * 4) return;
+
+        double segW = w / VfxEmitterModel.CurveSampleCount;
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            float r = Math.Clamp(sel.ColorOverLifeLut[i * 4 + 0] * sel.BaseColorRgba[0], 0.0f, 1.0f);
+            float g = Math.Clamp(sel.ColorOverLifeLut[i * 4 + 1] * sel.BaseColorRgba[1], 0.0f, 1.0f);
+            float b = Math.Clamp(sel.ColorOverLifeLut[i * 4 + 2] * sel.BaseColorRgba[2], 0.0f, 1.0f);
+            float a = Math.Clamp(sel.ColorOverLifeLut[i * 4 + 3], 0.0f, 1.0f);
+            var rect = new Rectangle
+            {
+                Width = segW + 0.8,
+                Height = h,
+                Fill = new SolidColorBrush(Color.FromArgb(
+                    (byte)Math.Clamp(a * 255.0f, 20.0f, 255.0f),
+                    (byte)(r * 255.0f),
+                    (byte)(g * 255.0f),
+                    (byte)(b * 255.0f))),
+            };
+            Canvas.SetLeft(rect, i * segW);
+            Canvas.SetTop(rect, 0);
+            _gradientCanvas.Children.Add(rect);
+        }
+    }
+
+    private void ApplySelectedColorGradient()
+    {
+        int preset = _gradientPresetCombo.SelectedIndex;
+        float endAlpha = (float)Math.Clamp(_gradientFadeEndSlider.Value, 0.0, 1.0);
+        var lut = new float[VfxEmitterModel.CurveSampleCount * 4];
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            float u = i / (float)(VfxEmitterModel.CurveSampleCount - 1);
+            (float r, float g, float b, float a) = preset switch
+            {
+                0 => (1.0f - 0.55f * u, MathF.Max(0.08f, 0.95f - 0.85f * u), MathF.Max(0.02f, 0.72f - 0.70f * u),
+                      MathF.Min(1.0f, u * 8.0f) * (1.0f - u * (1.0f - endAlpha))),
+                1 => (0.35f + 0.35f * u, MathF.Max(0.20f, 0.95f - 0.65f * u), 1.0f,
+                      MathF.Min(1.0f, u * 6.0f) * (1.0f - u * (1.0f - endAlpha))),
+                2 => (1.0f, 1.0f, 1.0f,
+                      MathF.Min(1.0f, u * 5.0f) * MathF.Pow(1.0f - u * (1.0f - endAlpha), 1.4f)),
+                _ => (1.0f, 1.0f, 1.0f, 1.0f - u * (1.0f - endAlpha)),
+            };
+            lut[i * 4 + 0] = Math.Clamp(r, 0.0f, 1.0f);
+            lut[i * 4 + 1] = Math.Clamp(g, 0.0f, 1.0f);
+            lut[i * 4 + 2] = Math.Clamp(b, 0.0f, 1.0f);
+            lut[i * 4 + 3] = Math.Clamp(a, 0.0f, 1.0f);
+        }
+        _model.CommitColorGradient(_model.SelectedEmitterId, lut);
     }
 
     private void RenderViewports()

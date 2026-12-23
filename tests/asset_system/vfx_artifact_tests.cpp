@@ -430,7 +430,7 @@ TEST_CASE("Spec 0290 R1: .avfx v4 forces, collision (OnCollision), 3D Mesh valid
 
   const auto encVortex = encodeVfxArtifact(vortex);
   REQUIRE(encVortex.isOk());
-  CHECK(std::to_integer<std::uint8_t>(encVortex.value()[4]) == 4U);
+  CHECK(std::to_integer<std::uint8_t>(encVortex.value()[4]) == kVfxArtifactSchemaVersion);
   const auto decVortex = decodeVfxArtifact(encVortex.value());
   REQUIRE(decVortex.isOk());
   CHECK(decVortex.value().emitters[0].turbulenceStrength == Catch::Approx(4.2f));
@@ -550,5 +550,150 @@ TEST_CASE("Spec 0290 R1: .avfx v4 forces, collision (OnCollision), 3D Mesh valid
   REQUIRE(loaded.value().emitters[0].subEmitters.size() == 1U);
   CHECK(loaded.value().emitters[0].subEmitters[0].trigger == VfxSubEmitterTrigger::OnCollision);
   CHECK(loaded.value().emitters[1].collisionMode == VfxCollisionMode::Kill);
+  std::filesystem::remove_all(tmpDir, ec);
+}
+
+TEST_CASE("Spec 0291 R1: .avfx v5 codec, v4 backward-compat decode, F5 validation, and JSON cook",
+          "[asset_system][vfx]") {
+  const auto sphereGuid = parseAssetGuid("2a7871dd-c3f2-4561-8d94-2a5d4982bc06").value();
+
+  // 1. .avfx v5 encodes and decodes GPU Compute + Depth Collision + Custom StaticMesh GUID losslessly.
+  VfxProgram f5{};
+  f5.id = "fx.f5_codec_test";
+  f5.tickHz = 60U;
+  f5.defaultSeed = 509U;
+
+  VfxEmitterProgram gpuEm{};
+  gpuEm.id = "gpu_embers";
+  gpuEm.stableHash = computeVfxStableHash(gpuEm.id);
+  gpuEm.renderMode = VfxRenderMode::StretchedBillboard;
+  gpuEm.blendMode = VfxBlendMode::Additive;
+  gpuEm.simulationTier = VfxSimulationTier::GpuCompute;
+  gpuEm.depthCollisionMode = VfxDepthCollisionMode::Bounce;
+  gpuEm.depthCollisionThickness = 0.45f;
+  gpuEm.burstCount = 512U;
+  gpuEm.capacity = 4096U;
+  gpuEm.lifeTicksMin = 40U;
+  gpuEm.lifeTicksMax = 80U;
+  gpuEm.colorOverLifeLut = makeIdentityVfxColorLut();
+
+  VfxEmitterProgram meshEm{};
+  meshEm.id = "custom_orbs";
+  meshEm.stableHash = computeVfxStableHash(meshEm.id);
+  meshEm.renderMode = VfxRenderMode::Mesh;
+  meshEm.meshShape = VfxMeshShape::None;  // Permitted in v5 because customMeshAssetGuid is set!
+  meshEm.customMeshAssetGuid = sphereGuid;
+  meshEm.burstCount = 12U;
+  meshEm.capacity = 32U;
+  meshEm.lifeTicksMin = 60U;
+  meshEm.lifeTicksMax = 60U;
+  meshEm.colorOverLifeLut = makeIdentityVfxColorLut();
+
+  f5.emitters = {gpuEm, meshEm};
+  REQUIRE(validateVfxProgram(f5).isOk());
+
+  const auto encV5 = encodeVfxArtifact(f5);
+  REQUIRE(encV5.isOk());
+  CHECK(std::to_integer<std::uint8_t>(encV5.value()[4]) == 5U);
+  const auto decV5 = decodeVfxArtifact(encV5.value());
+  REQUIRE(decV5.isOk());
+  REQUIRE(decV5.value().emitters.size() == 2U);
+  CHECK(decV5.value().emitters[0].simulationTier == VfxSimulationTier::GpuCompute);
+  CHECK(decV5.value().emitters[0].depthCollisionMode == VfxDepthCollisionMode::Bounce);
+  CHECK(decV5.value().emitters[0].depthCollisionThickness == Catch::Approx(0.45f));
+  CHECK(decV5.value().emitters[0].customMeshAssetGuid == AssetGuid{});
+  CHECK(decV5.value().emitters[1].simulationTier == VfxSimulationTier::CpuDeterministic);
+  CHECK(decV5.value().emitters[1].meshShape == VfxMeshShape::None);
+  CHECK(decV5.value().emitters[1].customMeshAssetGuid == sphereGuid);
+  CHECK(encodeVfxArtifact(decV5.value()).value() == encV5.value());
+
+  // 2. Legacy .avfx v4 decodes cleanly with F5 defaults.
+  const auto encLegacyV4 = encodeVfxArtifactV4(makeArcaneVortexProgram());
+  REQUIRE(encLegacyV4.isOk());
+  CHECK(std::to_integer<std::uint8_t>(encLegacyV4.value()[4]) == 4U);
+  const auto decLegacyV4 = decodeVfxArtifact(encLegacyV4.value());
+  REQUIRE(decLegacyV4.isOk());
+  CHECK(decLegacyV4.value().emitters[0].simulationTier == VfxSimulationTier::CpuDeterministic);
+  CHECK(decLegacyV4.value().emitters[0].depthCollisionMode == VfxDepthCollisionMode::Off);
+  CHECK(decLegacyV4.value().emitters[0].depthCollisionThickness == Catch::Approx(0.35f));
+  CHECK(decLegacyV4.value().emitters[0].customMeshAssetGuid == AssetGuid{});
+
+  // 3. F5 validation rules reject invalid combinations.
+  {
+    VfxProgram badGpuRibbon = f5;
+    badGpuRibbon.emitters[0].renderMode = VfxRenderMode::Ribbon;
+    CHECK(validateVfxProgram(badGpuRibbon).isErr());
+  }
+  {
+    VfxProgram badGpuTriggered = f5;
+    badGpuTriggered.emitters[0].triggeredOnly = true;
+    CHECK(validateVfxProgram(badGpuTriggered).isErr());
+  }
+  {
+    VfxProgram badGpuSub = f5;
+    badGpuSub.emitters[0].subEmitters.push_back(
+        {.trigger = VfxSubEmitterTrigger::OnDeath, .targetEmitterIndex = 1U, .spawnCount = 2U});
+    CHECK(validateVfxProgram(badGpuSub).isErr());
+  }
+  {
+    VfxProgram badCustomOnSprite = f5;
+    badCustomOnSprite.emitters[0].customMeshAssetGuid = sphereGuid;
+    CHECK(validateVfxProgram(badCustomOnSprite).isErr());
+  }
+  {
+    VfxProgram badThickness = f5;
+    badThickness.emitters[0].depthCollisionThickness = 0.001f;
+    CHECK(validateVfxProgram(badThickness).isErr());
+  }
+
+  // 4. Native JSON cookVfx + loadVfxProgram for F5 fields.
+  const std::filesystem::path tmpDir = std::filesystem::temp_directory_path() / "atlantis_vfx_f5_cook_test";
+  std::error_code ec;
+  std::filesystem::remove_all(tmpDir, ec);
+  std::filesystem::create_directories(tmpDir, ec);
+  const std::filesystem::path srcPath = tmpDir / "f5_test.vfx.json";
+  const std::filesystem::path outAvfx = tmpDir / "f5_test.avfx";
+  const std::filesystem::path outMeta = tmpDir / "f5_test.avfx.meta.txt";
+  {
+    std::ofstream f(srcPath, std::ios::binary | std::ios::trunc);
+    f << R"({
+      "schema": "atlantis.vfx/1",
+      "id": "fx.f5_json_test",
+      "tickHz": 60,
+      "seed": 509,
+      "emitters": [
+        {
+          "id": "gpu_embers",
+          "renderMode": "stretchedBillboard",
+          "blendMode": "additive",
+          "simulationTier": "gpu_compute",
+          "depthCollisionMode": "kill",
+          "depthCollisionThickness": 0.6,
+          "burstCount": 256,
+          "capacity": 2048,
+          "lifeTicksMin": 60,
+          "lifeTicksMax": 90
+        },
+        {
+          "id": "custom_orbs",
+          "renderMode": "mesh",
+          "meshShape": "none",
+          "customMeshAssetGuid": "2a7871dd-c3f2-4561-8d94-2a5d4982bc06",
+          "burstCount": 8,
+          "capacity": 16,
+          "lifeTicksMin": 60,
+          "lifeTicksMax": 60
+        }
+      ]
+    })";
+  }
+  const auto guid = parseAssetGuid("a1f20291-9999-4a2b-8c3d-100000000099").value();
+  REQUIRE(cookVfx(srcPath, "vfx/f5_test.vfx.json", guid, outAvfx, outMeta).isOk());
+  const auto loaded = loadVfxProgram(outAvfx, outMeta, guid);
+  REQUIRE(loaded.isOk());
+  CHECK(loaded.value().emitters[0].simulationTier == VfxSimulationTier::GpuCompute);
+  CHECK(loaded.value().emitters[0].depthCollisionMode == VfxDepthCollisionMode::Kill);
+  CHECK(loaded.value().emitters[0].depthCollisionThickness == Catch::Approx(0.6f));
+  CHECK(loaded.value().emitters[1].customMeshAssetGuid == sphereGuid);
   std::filesystem::remove_all(tmpDir, ec);
 }

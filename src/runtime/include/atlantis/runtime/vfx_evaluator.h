@@ -54,6 +54,7 @@ struct VfxSnapshotParticle {
   asset_system::VfxBlendMode blendMode = asset_system::VfxBlendMode::PremultipliedAlpha;
   asset_system::VfxProceduralShape proceduralShape = asset_system::VfxProceduralShape::SoftRadialGlow;
   asset_system::VfxMeshShape meshShape = asset_system::VfxMeshShape::None;
+  asset_system::AssetGuid customMeshAssetGuid{};
   std::uint32_t textureSlotIndex = 0U;
   std::uint32_t instanceOrderId = 0U;
   std::uint32_t emitterIndex = 0U;
@@ -82,6 +83,25 @@ struct VfxSnapshotRibbon {
   std::uint32_t segmentId = 0U;
 };
 
+// Read-only GPU Compute emitter snapshot record (Spec 0291 R4 / ADR 0328 D2).
+struct VfxSnapshotGpuEmitter {
+  std::uint64_t instanceHandle = 0U;
+  std::uint32_t instanceOrderId = 0U;
+  std::uint32_t emitterIndex = 0U;
+  const asset_system::VfxEmitterProgram* emitter = nullptr;
+  VfxTransform transform{};
+  std::uint32_t seed = 42U;
+  std::uint32_t tickHz = 60U;
+  std::uint32_t instanceTick = 0U;
+  std::uint32_t spawnBegin = 0U;
+  std::uint32_t pendingSpawnCount = 0U;
+  std::uint32_t pendingTicks = 0U;
+  std::uint32_t estimatedLiveParticles = 0U;
+  bool needsReset = true;
+  std::array<float, 4> tintedBaseColorRgba{1.0f, 1.0f, 1.0f, 1.0f};
+  float effectiveHdrIntensity = 1.0f;
+};
+
 // Read-only per-tick simulation snapshot shared across live viewports, secondary cameras, and captures.
 struct VfxSimulationSnapshot {
   std::uint64_t totalTicksStepped = 0U;
@@ -95,10 +115,12 @@ struct VfxSimulationSnapshot {
   std::uint64_t collisionEvents = 0U;
   std::uint64_t cumulativeParticleTicks = 0U;
   bool hasSoftVfx = false;
+  bool hasGpuComputeVfx = false;
   std::array<float, 3> worldBoundsMin{0.0f, 0.0f, 0.0f};
   std::array<float, 3> worldBoundsMax{0.0f, 0.0f, 0.0f};
   std::vector<VfxSnapshotParticle> particles;
   std::vector<VfxSnapshotRibbon> ribbons;
+  std::vector<VfxSnapshotGpuEmitter> gpuEmitters;
 };
 
 // Deterministic 32-bit hash, uniform [0, 1) sampler, and divergence-free 3D curl noise matching C# byte-for-byte.
@@ -121,6 +143,14 @@ class VfxEvaluator {
 
   void setMaxWorldParticles(std::uint32_t limit) noexcept;
   [[nodiscard]] std::uint32_t maxWorldParticles() const noexcept { return maxWorldParticles_; }
+
+  // Spec 0291 R4: when enabled by VfxHost on compute-capable Vulkan devices, GpuCompute emitters offload
+  // per-particle simulation to vfx_gpu_sim.comp.slang while VfxEvaluator tracks lifecycle & spawn ranges.
+  void setOffloadGpuComputeToDevice(bool offload) noexcept { offloadGpuComputeToDevice_ = offload; }
+  [[nodiscard]] bool offloadGpuComputeToDevice() const noexcept { return offloadGpuComputeToDevice_; }
+
+  // Consumes pending GPU spawn/tick deltas after VfxHost records a GPU compute frame dispatch.
+  void consumeGpuDispatchDeltas() noexcept;
 
   // Advances scene generation, immediately releasing all active instances and invalidating prior handles.
   void setSceneGeneration(std::uint64_t sceneGeneration) noexcept;
@@ -197,6 +227,14 @@ class VfxEvaluator {
     std::uint32_t nextRibbonSegmentId = 1U;
     std::uint32_t lastRibbonSampleTick = 0U;
     bool hasRibbonSample = false;
+    // Spec 0291 R4: GPU compute emitter offload state (0 allocations when unused).
+    std::uint32_t gpuSpawnCursor = 0U;
+    std::uint32_t gpuPendingSpawnCount = 0U;
+    std::uint32_t gpuPendingTicks = 0U;
+    std::uint32_t gpuTicksSinceLastSpawn = 0U;
+    std::uint32_t gpuEstimatedLive = 0U;
+    bool gpuHasSpawned = false;
+    bool gpuNeedsReset = true;
   };
 
   struct InstanceSlot {
@@ -235,6 +273,7 @@ class VfxEvaluator {
   std::uint64_t collisionEvents_ = 0U;
   std::uint64_t cumulativeParticleTicks_ = 0U;
   std::uint64_t rationalAccumulator_ = 0U;
+  bool offloadGpuComputeToDevice_ = false;
 
   std::array<InstanceSlot, kMaxInstances> slots_{};
   VfxSimulationSnapshot snapshot_{};

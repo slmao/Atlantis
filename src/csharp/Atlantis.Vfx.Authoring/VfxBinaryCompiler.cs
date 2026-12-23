@@ -34,10 +34,10 @@ public sealed record VfxCompileResult(
     string? SemanticHash,
     IReadOnlyList<VfxDiagnostic> Diagnostics);
 
-// Validates VfxEffectDocument and emits byte-exact little-endian .avfx v4 artifacts matching C++ asset_system::decodeVfxArtifact (Spec 0287-0290).
+// Validates VfxEffectDocument and emits byte-exact little-endian .avfx v5 artifacts matching C++ asset_system::decodeVfxArtifact (Spec 0287-0291).
 public static class VfxBinaryCompiler
 {
-    public const uint AvfxSchemaVersion = 4u;
+    public const uint AvfxSchemaVersion = 5u;
     public const uint MaxParameters = 64u;
     public const uint MaxEmitters = 32u;
     public const uint MaxEmitterCapacity = 65536u;
@@ -46,6 +46,39 @@ public static class VfxBinaryCompiler
     public const uint MaxSubEmittersPerEmitter = 4u;
     public const uint MaxSubEmitterSpawnCount = 32u;
     public const uint MaxSubEmitterDepth = 2u;
+
+    // Parses canonical lowercase 8-4-4-4-12 GUID text into 16 big-endian/text-order bytes matching C++ asset_system::parseAssetGuid.
+    public static bool TryParseCanonicalGuidBytes(string? guidText, out byte[] bytes16)
+    {
+        bytes16 = new byte[16];
+        if (string.IsNullOrEmpty(guidText)) return true;
+        if (guidText.Length != 36) return false;
+        if (guidText[8] != '-' || guidText[13] != '-' || guidText[18] != '-' || guidText[23] != '-') return false;
+
+        int dst = 0;
+        int pos = 0;
+        while (pos < 36)
+        {
+            if (pos is 8 or 13 or 18 or 23)
+            {
+                pos++;
+                continue;
+            }
+            int hi = ParseLowerHex(guidText[pos]);
+            int lo = ParseLowerHex(guidText[pos + 1]);
+            if (hi < 0 || lo < 0) return false;
+            bytes16[dst++] = (byte)((hi << 4) | lo);
+            pos += 2;
+        }
+        return dst == 16;
+    }
+
+    private static int ParseLowerHex(char c) => c switch
+    {
+        >= '0' and <= '9' => c - '0',
+        >= 'a' and <= 'f' => 10 + (c - 'a'),
+        _ => -1,
+    };
 
     public static int ResolveSubEmitterTargetIndex(VfxEffectDocument doc, VfxSubEmitterRuleModel rule)
     {
@@ -229,10 +262,34 @@ public static class VfxBinaryCompiler
                 diags.Add(new("TooManySubEmitters", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "spawn.burst", "subEmitters", null, e.SubEmitters.Count, MaxSubEmittersPerEmitter,
                     $"Emitter '{e.Id}' has {e.SubEmitters.Count} sub-emitter rules; maximum is {MaxSubEmittersPerEmitter}."));
             }
-            if (e.RenderMode == VfxRenderKind.Mesh && e.MeshShape == VfxMeshShapeKind.None)
+            bool validCustomMeshGuid = TryParseCanonicalGuidBytes(e.CustomMeshAssetGuid, out byte[] customMeshBytes);
+            bool hasCustomMeshGuid = validCustomMeshGuid && customMeshBytes.Any(static b => b != 0);
+            if (!validCustomMeshGuid)
+            {
+                diags.Add(new("InvalidCustomMeshGuid", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "output.mesh", "customMeshAssetGuid", null, null, null,
+                    $"Emitter '{e.Id}' customMeshAssetGuid '{e.CustomMeshAssetGuid}' must be a canonical lowercase 8-4-4-4-12 GUID."));
+            }
+            if (e.RenderMode == VfxRenderKind.Mesh && e.MeshShape == VfxMeshShapeKind.None && !hasCustomMeshGuid)
             {
                 diags.Add(new("InvalidMeshShape", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "output.mesh", "meshShape", null, null, null,
-                    $"Emitter '{e.Id}' uses Mesh renderMode and requires a non-None meshShape (Cube, Octahedron, Shard, or Ring)."));
+                    $"Emitter '{e.Id}' uses Mesh renderMode and requires a non-None meshShape or customMeshAssetGuid."));
+            }
+            if (hasCustomMeshGuid && e.RenderMode != VfxRenderKind.Mesh)
+            {
+                diags.Add(new("InvalidCustomMeshRenderMode", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "output.mesh", "customMeshAssetGuid", null, null, null,
+                    $"Emitter '{e.Id}' sets customMeshAssetGuid but renderMode is '{e.RenderMode}' instead of Mesh."));
+            }
+            if (!float.IsFinite(e.DepthCollisionThickness) || e.DepthCollisionThickness < 0.01f || e.DepthCollisionThickness > 10.0f)
+            {
+                diags.Add(new("OutOfRange", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "update.forces", "depthCollisionThickness", null, e.DepthCollisionThickness, 10.0,
+                    $"Emitter '{e.Id}' depthCollisionThickness must be in [0.01, 10.0] meters."));
+            }
+            if (e.SimulationTier == VfxSimulationTierKind.GpuCompute &&
+                ((e.RenderMode != VfxRenderKind.Billboard && e.RenderMode != VfxRenderKind.StretchedBillboard) ||
+                 e.SubEmitters.Count > 0 || e.TriggeredOnly))
+            {
+                diags.Add(new("InvalidGpuComputeEmitter", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "output.sprite", "simulationTier", null, null, null,
+                    $"Emitter '{e.Id}' uses GpuCompute tier which requires Billboard/StretchedBillboard, no subEmitters, and triggeredOnly == false."));
             }
             if (!float.IsFinite(e.TurbulenceStrength) || e.TurbulenceStrength < 0.0f ||
                 !float.IsFinite(e.TurbulenceFrequency) || e.TurbulenceFrequency <= 0.0f ||
@@ -509,6 +566,15 @@ public static class VfxBinaryCompiler
             w.Write(e.CollisionRadius);
             foreach (float v in e.MeshScale) w.Write(v);
             foreach (float v in e.SpinAxis) w.Write(v);
+
+            // Spec 0291 F5 extension block (24 B per emitter) — byte-identical to C++ encodeVfxArtifact.
+            w.Write((byte)e.SimulationTier);
+            w.Write((byte)e.DepthCollisionMode);
+            w.Write((byte)0);
+            w.Write((byte)0);
+            w.Write(e.DepthCollisionThickness);
+            TryParseCanonicalGuidBytes(e.CustomMeshAssetGuid, out byte[] meshGuidBytes);
+            w.Write(meshGuidBytes);
         }
 
         w.Flush();

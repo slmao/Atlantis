@@ -2,6 +2,7 @@
 
 #include <atlantis/rhi/buffer.h>
 #include <atlantis/rhi/command_list.h>
+#include <atlantis/rhi/compute_pipeline.h>
 #include <atlantis/rhi/hdr_color_target.h>
 #include <atlantis/rhi/pipeline.h>
 #include <atlantis/rhi/sampled_texture.h>
@@ -109,6 +110,62 @@ struct VfxMeshPushConstants {
 };
 static_assert(sizeof(VfxMeshPushConstants) == 32U);
 
+// Normative 16-byte compute push constant payload for shaders/vfx_gpu/vfx_gpu_sim.comp.slang (Spec 0291 R4).
+struct VfxGpuSimPushConstants {
+  std::uint32_t emitterIndex = 0U;
+  std::uint32_t slotOffset = 0U;
+  std::uint32_t slotCapacity = 0U;
+  std::uint32_t resetAll = 0U;
+};
+static_assert(sizeof(VfxGpuSimPushConstants) == 16U);
+
+// Normative 560-byte std430 per-emitter compute parameters for vfx_gpu_sim.comp.slang (Spec 0291 R4 / ADR 0328 D2).
+struct VfxGpuEmitterParams {
+  std::array<std::uint32_t, 4> meta0{};           // capacity, spawnBegin, spawnCount, seed
+  std::array<std::uint32_t, 4> meta1{};           // tickIndex, flags, shape/col bits, lifeMin|lifeMax<<16
+  std::array<float, 4> emitterPosScale{};         // worldPos.xyz, emitterScale
+  std::array<float, 4> emitterNormalAndDt{};      // worldNormal.xyz, dtSeconds
+  std::array<float, 4> localOffsetRadius{};       // localOffset.xyz, shapeRadius
+  std::array<float, 4> coneSpeedTilt{};           // coneAngleRad, speedMin, speedMax, tiltMinRad
+  std::array<float, 4> tiltSizeRot{};             // tiltMaxRad, sizeMin, sizeMax, rotMinRad
+  std::array<float, 4> rotAngStretch{};           // rotMaxRad, angVelMin, angVelMax, stretchFactor
+  std::array<float, 4> stretchBuoyDragHdr{};      // stretchMinLen, buoyancy, drag, hdrIntensity
+  std::array<float, 4> baseColorRgba{};           // pre-tinted linear rgb + alpha
+  std::array<float, 4> gravityAndTime{};          // gravity.xyz, elapsedSeconds
+  std::array<float, 4> turbulenceAndVortex{};     // turbStr, turbFreq, turbScroll, vortexStr
+  std::array<float, 4> vortexAndPlane{};          // vortexPull, planeY, bounce, friction
+  std::array<float, 4> collisionAndFlip{};        // colRadius, depthThickness, flipCols, flipRows
+  std::array<float, 4> depthExtentAndFlipFps{};   // depthW, depthH, flipFps, softFadeMeters
+  std::array<std::array<float, 4>, 4> sizeLut{};  // 16 sizeOverLife samples
+  std::array<std::array<float, 4>, 16> colorLut{};// 16 colorOverLife RGBA samples
+};
+static_assert(sizeof(VfxGpuEmitterParams) == 560U);
+
+// Normative 64-byte per-particle persistent GPU state for vfx_gpu_sim.comp.slang (Spec 0291 R4).
+struct VfxGpuParticleState {
+  std::array<float, 4> posAge{0.0f, 0.0f, 0.0f, -1.0f};
+  std::array<float, 4> velLife{0.0f, 0.0f, 0.0f, 1.0f};
+  std::array<float, 4> sizeRotAngRand{};
+  std::array<float, 4> misc{};
+};
+static_assert(sizeof(VfxGpuParticleState) == 64U);
+
+// One GPU Compute simulation dispatch + corresponding vertex-SSBO instanced draw batch (Spec 0291 R4).
+struct VfxGpuComputeBatch {
+  std::uint32_t emitterParamIndex = 0U;
+  std::uint32_t slotOffset = 0U;
+  std::uint32_t slotCapacity = 0U;
+  bool resetSlots = false;
+  std::uint32_t renderMode = 0U;         // 0 = Billboard, 1 = StretchedBillboard
+  std::uint32_t proceduralShape = 0U;    // 0..3
+  bool premultipliedAlpha = true;
+  rhi::Pipeline* pipeline = nullptr;     // nullptr selects gpuBlendPipeline / gpuAdditivePipeline
+  const rhi::SampledTexture* texture = nullptr;
+  const rhi::Sampler* sampler = nullptr;
+  float lightingInfluence = 0.0f;
+  float fogInfluence = 0.0f;
+};
+
 // One back-to-front sorted PremultipliedAlpha VFX particle entry.
 struct VfxBlendParticleRef {
   float sortDistanceSq = 0.0f;
@@ -200,6 +257,19 @@ struct VfxRenderInput {
   std::span<const VfxRibbonBatch> softBlendRibbonBatches{};
   std::span<const VfxRibbonBatch> softAdditiveRibbonBatches{};
 
+  // Optional GPU Compute high-density particle simulation & SSBO instanced draw (Spec 0291 R4 / ADR 0328 D2).
+  // Omitted completely (0 B, 0 passes) unless hasGpuComputeVfx() is true.
+  rhi::ComputePipeline* gpuSimPipeline = nullptr;
+  rhi::Buffer* gpuParamsBuffer = nullptr;
+  rhi::Buffer* gpuStateBuffer = nullptr;
+  rhi::Buffer* gpuInstanceBuffer = nullptr;
+  rhi::ResourceState gpuStateIncoming = rhi::ResourceState::Undefined;
+  rhi::HdrColorTarget* gpuHdrTarget = nullptr;
+  rhi::Pipeline* gpuCopyPipeline = nullptr;        // hasDepthAttachment=true, depthTest=false, depthWrite=false
+  rhi::Pipeline* gpuBlendPipeline = nullptr;       // vfx_gpu_particle (PremultipliedAlpha, depthTest=true, depthWrite=false)
+  rhi::Pipeline* gpuAdditivePipeline = nullptr;    // vfx_gpu_particle (Additive, depthTest=true, depthWrite=false)
+  std::span<const VfxGpuComputeBatch> gpuBatches{};
+
   [[nodiscard]] bool hasBlendPassVfx() const noexcept {
     return !blendParticles.empty() || !additiveBatches.empty() ||
            !blendRibbonBatches.empty() || !additiveRibbonBatches.empty() ||
@@ -211,8 +281,15 @@ struct VfxRenderInput {
            !softBlendRibbonBatches.empty() || !softAdditiveRibbonBatches.empty();
   }
 
+  [[nodiscard]] bool hasGpuComputeVfx() const noexcept {
+    return !gpuBatches.empty() && gpuSimPipeline != nullptr && gpuParamsBuffer != nullptr &&
+           gpuStateBuffer != nullptr && gpuInstanceBuffer != nullptr && gpuHdrTarget != nullptr &&
+           gpuCopyPipeline != nullptr && depthSampler != nullptr &&
+           (gpuBlendPipeline != nullptr || gpuAdditivePipeline != nullptr);
+  }
+
   [[nodiscard]] bool hasVisibleParticles() const noexcept {
-    return hasBlendPassVfx() || hasSoftVfx();
+    return hasBlendPassVfx() || hasSoftVfx() || hasGpuComputeVfx();
   }
 };
 
@@ -231,6 +308,10 @@ inline constexpr std::uint32_t kVfxQuadIndexCount = 6U;
 // binding 0 (per-vertex, 32 B): loc 0 Float3 pos, loc 1 Float3 normal, loc 2 Float2 uv
 // binding 1 (per-instance, 80 B): loc 3..7 Float4 VfxMeshInstance
 [[nodiscard]] rhi::VertexInputLayout vfxMeshVertexInputLayout();
+
+// Vertex input layout for shaders/vfx_gpu/vfx_gpu_particle:
+// binding 0 (per-vertex, 16 B): loc 0 Float2 corner, loc 1 Float2 quadUv (instances fetched from vertex RO SSBO binding 9).
+[[nodiscard]] rhi::VertexInputLayout vfxGpuParticleVertexInputLayout();
 
 // 4 quad vertices (corner.xy in [-0.5, +0.5], uv.xy in [0, 1]) -> 16 floats.
 [[nodiscard]] std::array<float, 16> vfxQuadVertices() noexcept;
@@ -258,5 +339,13 @@ inline constexpr std::uint32_t kVfxQuadIndexCount = 6U;
 // Records all Depth Soft Particles & Soft Ribbons inside the vfx_soft_particles pass (depthTarget in ShaderRead).
 [[nodiscard]] std::uint32_t recordVfxSoftPass(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
                                               const rhi::Texture& depthTarget, const VfxRenderInput& vfx);
+
+// Records GPU Compute particle simulation dispatches inside vfx_gpu_sim (depthTarget in ComputeShaderSampledRead).
+void recordVfxGpuSimPass(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
+                         const rhi::Texture& depthTarget, const VfxRenderInput& vfx);
+
+// Records GPU Compute SSBO-driven instanced sprite batches inside vfx_gpu_particles (gpuInstanceBuffer in VertexStorageRead).
+[[nodiscard]] std::uint32_t recordVfxGpuDrawPass(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
+                                                 const VfxRenderInput& vfx);
 
 }  // namespace atlantis::renderer

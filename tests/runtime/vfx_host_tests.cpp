@@ -668,3 +668,90 @@ TEST_CASE("Spec 0290 R3: Divergence-free 3D curl noise, vortex field, plane Boun
     CHECK(snap30.collisionEvents == 8U);
   }
 }
+
+TEST_CASE("Spec 0291 R3-R4: Custom StaticMesh GUID batching, GPU Compute O(1) offload dispatch deltas, and CPU fallback",
+          "[runtime][vfx]") {
+  const auto sphereGuid = atlantis::asset_system::parseAssetGuid("2a7871dd-c3f2-4561-8d94-2a5d4982bc06").value();
+
+  VfxProgram prog{};
+  prog.id = "fx.f5_hybrid";
+  prog.tickHz = 60U;
+  prog.defaultSeed = 509U;
+
+  VfxEmitterProgram gpuEm{};
+  gpuEm.id = "gpu_embers";
+  gpuEm.stableHash = computeVfxStableHash(gpuEm.id);
+  gpuEm.renderMode = VfxRenderMode::StretchedBillboard;
+  gpuEm.blendMode = VfxBlendMode::Additive;
+  gpuEm.simulationTier = VfxSimulationTier::GpuCompute;
+  gpuEm.depthCollisionMode = VfxDepthCollisionMode::Bounce;
+  gpuEm.depthCollisionThickness = 0.45f;
+  gpuEm.burstCount = 200U;
+  gpuEm.ratePerSecond = 300.0f;
+  gpuEm.emitDurationTicks = 60U;
+  gpuEm.capacity = 1024U;
+  gpuEm.lifeTicksMin = 40U;
+  gpuEm.lifeTicksMax = 60U;
+  gpuEm.colorOverLifeLut = makeIdentityVfxColorLut();
+
+  VfxEmitterProgram meshEm{};
+  meshEm.id = "custom_orbs";
+  meshEm.stableHash = computeVfxStableHash(meshEm.id);
+  meshEm.renderMode = VfxRenderMode::Mesh;
+  meshEm.blendMode = VfxBlendMode::PremultipliedAlpha;
+  meshEm.meshShape = VfxMeshShape::Octahedron;
+  meshEm.customMeshAssetGuid = sphereGuid;
+  meshEm.burstCount = 6U;
+  meshEm.capacity = 16U;
+  meshEm.lifeTicksMin = 45U;
+  meshEm.lifeTicksMax = 45U;
+  meshEm.lightingInfluence = 1.0f;
+  meshEm.colorOverLifeLut = makeIdentityVfxColorLut();
+
+  prog.emitters = {gpuEm, meshEm};
+  REQUIRE(validateVfxProgram(prog).isOk());
+
+  // 1. CPU fallback mode (offloadGpuCompute == false): GpuCompute emitter simulates cleanly on CPU.
+  {
+    VfxHost cpuHost;
+    const auto handle = cpuHost.registerProgram(prog);
+    REQUIRE(handle.has_value());
+    REQUIRE(cpuHost.playOneShot(*handle, {}).has_value());
+    cpuHost.stepExactTicks(1U);
+    CHECK(cpuHost.snapshot().liveParticles >= 206U);  // 200 gpu_embers + 6 custom_orbs
+    CHECK(cpuHost.snapshot().gpuEmitters.empty());
+    const PreparedVfxViewCpu view = cpuHost.buildPreparedViewCpu({0.0f, 1.0f, 6.0f});
+    REQUIRE(view.blendMeshBatches.size() == 1U);
+    CHECK(view.blendMeshBatches[0].customMeshAssetGuid == sphereGuid);
+    CHECK(view.blendMeshBatches[0].instanceCount == 6U);
+  }
+
+  // 2. GPU Compute offload mode (offloadGpuCompute == true): O(1) GPU dispatch deltas + zero CPU particles for gpu_embers.
+  {
+    VfxEvaluator eval;
+    eval.setOffloadGpuComputeToDevice(true);
+    const auto inst = eval.spawnInstance(&prog, 1U, {}, false);
+    REQUIRE(inst.has_value());
+    eval.stepExactTicks(1U);
+    CHECK(eval.snapshot().liveParticles == 6U);  // only CPU custom_orbs simulated on CPU
+    REQUIRE(eval.snapshot().gpuEmitters.size() == 1U);
+    REQUIRE(eval.snapshot().gpuEmitters[0].emitter != nullptr);
+    CHECK(eval.snapshot().gpuEmitters[0].emitter->capacity == 1024U);
+    CHECK(eval.snapshot().gpuEmitters[0].emitter->depthCollisionMode == VfxDepthCollisionMode::Bounce);
+    CHECK(eval.snapshot().gpuEmitters[0].emitter->depthCollisionThickness == Catch::Approx(0.45f));
+    CHECK(eval.snapshot().gpuEmitters[0].pendingSpawnCount >= 200U);
+    CHECK(eval.snapshot().gpuEmitters[0].needsReset);
+
+    eval.consumeGpuDispatchDeltas();
+    eval.stepExactTicks(1U);
+    REQUIRE(eval.snapshot().gpuEmitters.size() == 1U);
+    CHECK(!eval.snapshot().gpuEmitters[0].needsReset);
+    CHECK(eval.snapshot().gpuEmitters[0].pendingSpawnCount == 5U);  // 300/s / 60 Hz = 5 per tick
+
+    // Kill immediately removes GPU emitter state.
+    REQUIRE(eval.stop(*inst, VfxStopMode::Kill));
+    eval.stepExactTicks(1U);
+    CHECK(eval.snapshot().gpuEmitters.empty());
+    CHECK(eval.snapshot().activeInstances == 0U);
+  }
+}

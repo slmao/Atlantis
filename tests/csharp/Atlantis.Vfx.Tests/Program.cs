@@ -127,8 +127,8 @@ internal static class Program
 
         var headless = new HeadlessVfxView();
         VfxProgramHandle ph = headless.RegisterProgramAvfx(comp.AvfxBytes!);
-        Check(ph.IsValid, "HeadlessVfxView accepts C#-compiled .avfx v4 binary");
-        Check(comp.AvfxBytes![4] == 4, "C# VfxBinaryCompiler emits .avfx schema version 4");
+        Check(ph.IsValid, "HeadlessVfxView accepts C#-compiled .avfx v5 binary");
+        Check(comp.AvfxBytes![4] == 5, "C# VfxBinaryCompiler emits .avfx schema version 5");
 
         VfxProgramHandle catHandle = headless.RegisterProgramAsset(new AssetGuid(Guid.Parse("a1f20285-0001-4a2b-8c3d-100000000001")));
         Check(catHandle.IsValid, "HeadlessVfxView registers catalog VFX AssetGuid");
@@ -159,11 +159,11 @@ internal static class Program
               MathF.Abs(editedRibbon.Emitters[0].RibbonWidth - 0.45f) < 1e-4f,
             "F2 edits persisted on emitter model");
 
-        // Spec 0289 F3: firework_burst sub-emitter simulation, .avfx v4 compile, DAG/depth validation, lighting/fog edits, batch verifier.
+        // Spec 0289 F3: firework_burst sub-emitter simulation, .avfx v5 compile, DAG/depth validation, lighting/fog edits, batch verifier.
         VfxEffectDocument fireworkDoc = VfxEffectDocument.CreateFromTemplate("firework_burst");
         VfxCompileResult fwComp = VfxBinaryCompiler.Compile(fireworkDoc);
-        Check(fwComp.IsOk && fwComp.AvfxBytes is { Length: > 64 } && fwComp.AvfxBytes[4] == 4,
-            "firework_burst compiles cleanly to .avfx v4");
+        Check(fwComp.IsOk && fwComp.AvfxBytes is { Length: > 64 } && fwComp.AvfxBytes[4] == 5,
+            "firework_burst compiles cleanly to .avfx v5");
         VfxSimulationSummary fwSim = VfxCpuSimulator.Simulate(fireworkDoc, 64, [0, 10, 17, 18, 26, 64]);
         Check(fwSim.KeyframeSnapshots[0].TotalLive == 1 && fwSim.KeyframeSnapshots[0].LiveByEmitter["shell"] == 1,
             "firework_burst tick 0 has 1 rising shell");
@@ -231,16 +231,16 @@ internal static class Program
 
         VfxEffectDocument vortexDoc = VfxEffectDocument.CreateFromTemplate("arcane_vortex");
         VfxCompileResult vortexComp = VfxBinaryCompiler.Compile(vortexDoc);
-        Check(vortexComp.IsOk && vortexComp.AvfxBytes is { Length: > 64 } && vortexComp.AvfxBytes[4] == 4,
-            "arcane_vortex compiles cleanly to .avfx v4");
+        Check(vortexComp.IsOk && vortexComp.AvfxBytes is { Length: > 64 } && vortexComp.AvfxBytes[4] == 5,
+            "arcane_vortex compiles cleanly to .avfx v5");
         VfxSimulationSummary vortexSim = VfxCpuSimulator.Simulate(vortexDoc, 30, [0, 30]);
         Check(vortexSim.KeyframeSnapshots[30].Particles.Any(p => p.RenderMode == VfxRenderKind.Mesh && p.MeshShape == VfxMeshShapeKind.Octahedron),
             "arcane_vortex simulates 3D Octahedron mesh particles");
 
         VfxEffectDocument debrisDoc = VfxEffectDocument.CreateFromTemplate("debris_shatter");
         VfxCompileResult debrisComp = VfxBinaryCompiler.Compile(debrisDoc);
-        Check(debrisComp.IsOk && debrisComp.AvfxBytes is { Length: > 64 } && debrisComp.AvfxBytes[4] == 4,
-            "debris_shatter compiles cleanly to .avfx v4");
+        Check(debrisComp.IsOk && debrisComp.AvfxBytes is { Length: > 64 } && debrisComp.AvfxBytes[4] == 5,
+            "debris_shatter compiles cleanly to .avfx v5");
         VfxSimulationSummary debrisSim = VfxCpuSimulator.Simulate(debrisDoc, 60, [0, 55, 60]);
         Check(debrisSim.TotalCollisions > 0UL && debrisSim.TotalSubEmitterSpawns > 0UL,
             "debris_shatter triggers plane Bounce collisions and OnCollision sub-emitters");
@@ -264,6 +264,59 @@ internal static class Program
             ],
             VfxActorKind.Human, summary: "Tune F4 forces");
         Check(f4Edit.Ok, "VfxAuthoringSession commits F4 turbulence/vortex/collision edits");
+
+        // Spec 0291 F5: gpu_ember_storm & custom_mesh_barrage templates, .avfx v5 validation, curve/gradient undo, overdraw/budget audit.
+        VfxEffectDocument emberDoc = VfxEffectDocument.CreateFromTemplate("gpu_ember_storm");
+        VfxCompileResult emberComp = VfxBinaryCompiler.Compile(emberDoc);
+        Check(emberComp.IsOk && emberComp.AvfxBytes is { Length: > 64 } && emberComp.AvfxBytes[4] == 5,
+            "gpu_ember_storm compiles cleanly to .avfx v5");
+        Check(emberDoc.FindEmitter("gpu_embers")!.SimulationTier == VfxSimulationTierKind.GpuCompute &&
+              emberDoc.FindEmitter("gpu_embers")!.DepthCollisionMode == VfxDepthCollisionKind.Bounce,
+            "gpu_ember_storm configures GpuCompute tier and Bounce depth collision");
+
+        VfxEffectDocument barrageDoc = VfxEffectDocument.CreateFromTemplate("custom_mesh_barrage");
+        VfxCompileResult barrageComp = VfxBinaryCompiler.Compile(barrageDoc);
+        Check(barrageComp.IsOk && barrageComp.AvfxBytes is { Length: > 64 } && barrageComp.AvfxBytes[4] == 5,
+            "custom_mesh_barrage compiles cleanly to .avfx v5");
+        Check(barrageDoc.FindEmitter("dimpled_orbs")!.CustomMeshAssetGuid == "2a7871dd-c3f2-4561-8d94-2a5d4982bc06",
+            "custom_mesh_barrage references catalog dimpled sphere StaticMesh GUID");
+
+        // F5 validation rules: GpuCompute rejects Ribbon/SubEmitters/TriggeredOnly; CustomMesh requires Mesh renderMode & valid GUID.
+        VfxEffectDocument badGpu = emberDoc.Clone();
+        badGpu.FindEmitter("gpu_embers")!.RenderMode = VfxRenderKind.Ribbon;
+        Check(VfxBinaryCompiler.Validate(badGpu).Any(d => d.Code == "InvalidGpuComputeEmitter"),
+            "VfxBinaryCompiler rejects GpuCompute on Ribbon emitter");
+        VfxEffectDocument badGuid = barrageDoc.Clone();
+        badGuid.FindEmitter("dimpled_orbs")!.CustomMeshAssetGuid = "NOT-A-VALID-GUID";
+        Check(VfxBinaryCompiler.Validate(badGuid).Any(d => d.Code == "InvalidCustomMeshGuid"),
+            "VfxBinaryCompiler rejects malformed customMeshAssetGuid");
+        VfxEffectDocument badMeshMode = barrageDoc.Clone();
+        badMeshMode.FindEmitter("dimpled_orbs")!.RenderMode = VfxRenderKind.Billboard;
+        Check(VfxBinaryCompiler.Validate(badMeshMode).Any(d => d.Code == "InvalidCustomMeshRenderMode"),
+            "VfxBinaryCompiler rejects customMeshAssetGuid on non-Mesh emitter");
+
+        // Atomic undoable curve & color gradient editing in VfxAuthoringSession.
+        var f5Session = new VfxAuthoringSession();
+        f5Session.OpenDocument(barrageDoc);
+        float[] customSize = VfxEmitterModel.MakeConstantCurve(1.42f);
+        VfxOperationResult curveRes = f5Session.CommitSizeCurveEdit(barrageDoc.Id, 1, "f5-curve-1", "dimpled_orbs", customSize);
+        Check(curveRes.Ok && curveRes.CurrentRevision == 2, "CommitSizeCurveEdit advances revision to 2");
+        f5Session.TryGetDocument(barrageDoc.Id, out VfxEffectDocument afterCurve, out _, out _, out _);
+        Check(MathF.Abs(afterCurve.FindEmitter("dimpled_orbs")!.SizeOverLifeLut[8] - 1.42f) < 1e-4f, "Size curve persisted");
+
+        float[] customGrad = VfxEmitterModel.MakeIdentityColorLut();
+        customGrad[63] = 0.25f;
+        VfxOperationResult gradRes = f5Session.CommitColorGradientEdit(barrageDoc.Id, 2, "f5-grad-1", "dimpled_orbs", customGrad);
+        Check(gradRes.Ok && gradRes.CurrentRevision == 3, "CommitColorGradientEdit advances revision to 3");
+        Check(f5Session.UndoLast(barrageDoc.Id).Ok && f5Session.UndoLast(barrageDoc.Id).Ok, "Curve and gradient edits undo cleanly");
+        f5Session.TryGetDocument(barrageDoc.Id, out VfxEffectDocument afterUndoF5, out _, out _, out _);
+        Check(MathF.Abs(afterUndoF5.FindEmitter("dimpled_orbs")!.SizeOverLifeLut[8] - 1.0f) < 1e-4f, "Undo restores original size curve");
+
+        // Overdraw & Desktop/Mobile tier budget audit.
+        VfxSimulationSummary emberSim = VfxCpuSimulator.Simulate(emberDoc, 30, [0, 15, 30]);
+        var (emberOverdraw, emberGpuCnt, _, emberDesk, emberMob) = VfxBatchVerifier.EvaluateBudget(emberDoc, emberSim);
+        Check(emberGpuCnt == 1 && emberOverdraw > 0.0 && emberDesk && !emberMob,
+            "gpu_ember_storm passes Desktop budget and flags Mobile budget due to GPU compute tier");
     }
 
     // Covers Plan R05: idempotent RequestId, RequestIdConflict, StaleRevision, ScopeDenied (locked sparks),

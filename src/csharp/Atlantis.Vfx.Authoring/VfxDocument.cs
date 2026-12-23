@@ -74,6 +74,92 @@ public enum VfxSubEmitterTriggerKind : byte
     OnCollision = 3,
 }
 
+[JsonConverter(typeof(VfxSimulationTierJsonConverter))]
+public enum VfxSimulationTierKind : byte
+{
+    CpuDeterministic = 0,
+    GpuCompute = 1,
+}
+
+[JsonConverter(typeof(VfxDepthCollisionJsonConverter))]
+public enum VfxDepthCollisionKind : byte
+{
+    Off = 0,
+    Bounce = 1,
+    Kill = 2,
+}
+
+internal sealed class VfxSimulationTierJsonConverter : JsonConverter<VfxSimulationTierKind>
+{
+    public override VfxSimulationTierKind Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int num))
+        {
+            return num switch
+            {
+                0 => VfxSimulationTierKind.CpuDeterministic,
+                1 => VfxSimulationTierKind.GpuCompute,
+                _ => throw new JsonException($"Invalid VfxSimulationTierKind integer '{num}'."),
+            };
+        }
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            string s = (reader.GetString() ?? "").Trim();
+            return s.ToLowerInvariant() switch
+            {
+                "cpu_deterministic" or "cpudeterministic" or "cpu" => VfxSimulationTierKind.CpuDeterministic,
+                "gpu_compute" or "gpucompute" or "gpu" => VfxSimulationTierKind.GpuCompute,
+                _ => throw new JsonException($"Invalid VfxSimulationTierKind value '{s}'."),
+            };
+        }
+        throw new JsonException($"Unexpected token '{reader.TokenType}' for VfxSimulationTierKind.");
+    }
+
+    public override void Write(Utf8JsonWriter writer, VfxSimulationTierKind value, JsonSerializerOptions options)
+    {
+        writer.WriteStringValue(value == VfxSimulationTierKind.GpuCompute ? "gpu_compute" : "cpu_deterministic");
+    }
+}
+
+internal sealed class VfxDepthCollisionJsonConverter : JsonConverter<VfxDepthCollisionKind>
+{
+    public override VfxDepthCollisionKind Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int num))
+        {
+            return num switch
+            {
+                0 => VfxDepthCollisionKind.Off,
+                1 => VfxDepthCollisionKind.Bounce,
+                2 => VfxDepthCollisionKind.Kill,
+                _ => throw new JsonException($"Invalid VfxDepthCollisionKind integer '{num}'."),
+            };
+        }
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            string s = (reader.GetString() ?? "").Trim();
+            return s.ToLowerInvariant() switch
+            {
+                "off" or "none" => VfxDepthCollisionKind.Off,
+                "bounce" => VfxDepthCollisionKind.Bounce,
+                "kill" => VfxDepthCollisionKind.Kill,
+                _ => throw new JsonException($"Invalid VfxDepthCollisionKind value '{s}'."),
+            };
+        }
+        throw new JsonException($"Unexpected token '{reader.TokenType}' for VfxDepthCollisionKind.");
+    }
+
+    public override void Write(Utf8JsonWriter writer, VfxDepthCollisionKind value, JsonSerializerOptions options)
+    {
+        writer.WriteStringValue(value switch
+        {
+            VfxDepthCollisionKind.Bounce => "bounce",
+            VfxDepthCollisionKind.Kill => "kill",
+            _ => "off",
+        });
+    }
+}
+
 public sealed class VfxSubEmitterRuleModel
 {
     public VfxSubEmitterTriggerKind Trigger { get; set; } = VfxSubEmitterTriggerKind.OnDeath;
@@ -202,6 +288,12 @@ public sealed class VfxEmitterModel
     public float[] MeshScale { get; set; } = [1.0f, 1.0f, 1.0f];
     public float[] SpinAxis { get; set; } = [0.0f, 1.0f, 0.0f];
 
+    // Spec 0291 (F5 / .avfx v5) additive fields:
+    public VfxSimulationTierKind SimulationTier { get; set; } = VfxSimulationTierKind.CpuDeterministic;
+    public VfxDepthCollisionKind DepthCollisionMode { get; set; } = VfxDepthCollisionKind.Off;
+    public float DepthCollisionThickness { get; set; } = 0.35f;
+    public string? CustomMeshAssetGuid { get; set; }
+
     public static float[] MakeConstantCurve(float value)
     {
         var arr = new float[CurveSampleCount];
@@ -289,6 +381,10 @@ public sealed class VfxEmitterModel
         MeshShape = MeshShape,
         MeshScale = (float[])MeshScale.Clone(),
         SpinAxis = (float[])SpinAxis.Clone(),
+        SimulationTier = SimulationTier,
+        DepthCollisionMode = DepthCollisionMode,
+        DepthCollisionThickness = DepthCollisionThickness,
+        CustomMeshAssetGuid = CustomMeshAssetGuid,
     };
 }
 
@@ -337,14 +433,24 @@ public sealed class VfxEffectDocument
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+        Converters =
+        {
+            new VfxSimulationTierJsonConverter(),
+            new VfxDepthCollisionJsonConverter(),
+            new JsonStringEnumConverter(JsonNamingPolicy.CamelCase),
+        },
     };
 
     private static readonly JsonSerializerOptions CompactOptions = new()
     {
         WriteIndented = false,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+        Converters =
+        {
+            new VfxSimulationTierJsonConverter(),
+            new VfxDepthCollisionJsonConverter(),
+            new JsonStringEnumConverter(JsonNamingPolicy.CamelCase),
+        },
     };
 
     public string Serialize(bool indented = true) =>
@@ -1239,6 +1345,301 @@ public sealed class VfxEffectDocument
         };
     }
 
+    public static VfxEffectDocument CreateGpuEmberStorm()
+    {
+        var embers = new VfxEmitterModel
+        {
+            Id = "gpu_embers",
+            DisplayName = "GPU Embers (4096)",
+            Enabled = true,
+            AiLocked = false,
+            AiEditableFields = ["ratePerSecond", "turbulenceStrength", "vortexStrength", "depthCollisionThickness", "hdrIntensity"],
+            Space = VfxSpace.World,
+            EmitShape = VfxShapeKind.Sphere,
+            RenderMode = VfxRenderKind.StretchedBillboard,
+            BlendMode = VfxBlendKind.Additive,
+            ProceduralShape = VfxProceduralKind.SoftRadialGlow,
+            SimulationTier = VfxSimulationTierKind.GpuCompute,
+            DepthCollisionMode = VfxDepthCollisionKind.Bounce,
+            DepthCollisionThickness = 0.45f,
+            StartTick = 0u,
+            BurstCount = 640u,
+            RatePerSecond = 960.0f,
+            EmitDurationTicks = 120u,
+            LoopCount = 0u,
+            LoopPeriodTicks = 120u,
+            Capacity = 4096u,
+            LocalOffset = [0.0f, 1.8f, 0.0f],
+            ShapeRadius = 1.65f,
+            ConeAngleRadians = 1.0f,
+            SpeedMin = 0.8f,
+            SpeedMax = 2.6f,
+            TiltMinRadians = -0.35f,
+            TiltMaxRadians = 1.05f,
+            LifeTicksMin = 65u,
+            LifeTicksMax = 120u,
+            SizeMin = 0.045f,
+            SizeMax = 0.11f,
+            RotationMaxRadians = 6.2831853f,
+            BaseColorRgba = [1.0f, 0.52f, 0.14f, 0.95f],
+            HdrIntensity = 3.4f,
+            Gravity = [0.0f, -2.4f, 0.0f],
+            Drag = 0.55f,
+            AngularVelocityMin = -3.0f,
+            AngularVelocityMax = 3.0f,
+            StretchFactor = 0.055f,
+            StretchMinLength = 0.04f,
+            Buoyancy = 0.35f,
+            SizeOverLifeLut = [0.45f, 0.85f, 1.0f, 0.98f, 0.94f, 0.89f, 0.84f, 0.78f, 0.72f, 0.65f, 0.58f, 0.50f, 0.42f, 0.33f, 0.22f, 0.08f],
+            ColorOverLifeLut =
+            [
+                1.0f, 0.95f, 0.75f, 0.0f,  1.0f, 0.88f, 0.52f, 1.0f,  1.0f, 0.78f, 0.35f, 1.0f,  1.0f, 0.68f, 0.25f, 0.98f,
+                1.0f, 0.60f, 0.18f, 0.95f, 1.0f, 0.52f, 0.14f, 0.90f, 0.96f, 0.45f, 0.12f, 0.84f, 0.92f, 0.38f, 0.10f, 0.76f,
+                0.88f, 0.32f, 0.08f, 0.68f, 0.82f, 0.27f, 0.07f, 0.58f, 0.75f, 0.22f, 0.06f, 0.48f, 0.68f, 0.18f, 0.05f, 0.38f,
+                0.60f, 0.14f, 0.04f, 0.28f, 0.52f, 0.11f, 0.03f, 0.18f, 0.44f, 0.08f, 0.02f, 0.09f, 0.35f, 0.06f, 0.02f, 0.0f,
+            ],
+            LightingInfluence = 0.25f,
+            FogInfluence = 0.45f,
+            TurbulenceStrength = 4.2f,
+            TurbulenceFrequency = 0.85f,
+            TurbulenceScrollSpeed = 0.75f,
+            VortexStrength = 4.8f,
+            VortexPull = 0.65f,
+            CollisionMode = VfxCollisionKind.Bounce,
+            CollisionPlaneY = 0.02f,
+            CollisionBounce = 0.52f,
+            CollisionFriction = 0.22f,
+            CollisionRadius = 0.03f,
+        };
+
+        var ash = new VfxEmitterModel
+        {
+            Id = "ash_haze",
+            DisplayName = "Lit Ash Haze (CPU)",
+            Enabled = true,
+            AiLocked = false,
+            AiEditableFields = ["ratePerSecond", "lightingInfluence", "fogInfluence"],
+            Space = VfxSpace.World,
+            EmitShape = VfxShapeKind.Sphere,
+            RenderMode = VfxRenderKind.Billboard,
+            BlendMode = VfxBlendKind.PremultipliedAlpha,
+            ProceduralShape = VfxProceduralKind.SoftSmokePuff,
+            SimulationTier = VfxSimulationTierKind.CpuDeterministic,
+            DepthCollisionMode = VfxDepthCollisionKind.Off,
+            DepthCollisionThickness = 0.35f,
+            StartTick = 0u,
+            BurstCount = 6u,
+            RatePerSecond = 14.0f,
+            EmitDurationTicks = 120u,
+            LoopCount = 0u,
+            LoopPeriodTicks = 120u,
+            Capacity = 48u,
+            LocalOffset = [0.0f, 0.5f, 0.0f],
+            ShapeRadius = 0.9f,
+            ConeAngleRadians = 0.7f,
+            SpeedMin = 0.25f,
+            SpeedMax = 0.85f,
+            TiltMinRadians = 0.2f,
+            TiltMaxRadians = 1.2f,
+            LifeTicksMin = 50u,
+            LifeTicksMax = 85u,
+            SizeMin = 0.55f,
+            SizeMax = 1.05f,
+            RotationMaxRadians = 6.2831853f,
+            BaseColorRgba = [0.46f, 0.42f, 0.38f, 0.42f],
+            HdrIntensity = 1.0f,
+            Drag = 1.2f,
+            AngularVelocityMin = -0.8f,
+            AngularVelocityMax = 0.8f,
+            StretchFactor = 0.04f,
+            StretchMinLength = 0.04f,
+            Buoyancy = 0.85f,
+            SizeOverLifeLut = [0.55f, 0.72f, 0.86f, 0.98f, 1.08f, 1.16f, 1.24f, 1.30f, 1.36f, 1.42f, 1.47f, 1.52f, 1.56f, 1.60f, 1.63f, 1.65f],
+            ColorOverLifeLut =
+            [
+                1.0f, 1.0f, 1.0f, 0.0f,  1.0f, 1.0f, 1.0f, 0.48f, 1.0f, 1.0f, 1.0f, 0.82f, 1.0f, 1.0f, 1.0f, 0.95f,
+                1.0f, 1.0f, 1.0f, 0.92f, 1.0f, 1.0f, 1.0f, 0.86f, 1.0f, 1.0f, 1.0f, 0.78f, 1.0f, 1.0f, 1.0f, 0.69f,
+                1.0f, 1.0f, 1.0f, 0.59f, 1.0f, 1.0f, 1.0f, 0.49f, 1.0f, 1.0f, 1.0f, 0.39f, 1.0f, 1.0f, 1.0f, 0.30f,
+                1.0f, 1.0f, 1.0f, 0.21f, 1.0f, 1.0f, 1.0f, 0.13f, 1.0f, 1.0f, 1.0f, 0.06f, 1.0f, 1.0f, 1.0f, 0.0f,
+            ],
+            IntensityParamWeight = 0.6f,
+            TintParamWeight = 0.35f,
+            SoftFadeMeters = 0.35f,
+            LightingInfluence = 0.95f,
+            FogInfluence = 0.85f,
+            TurbulenceStrength = 1.6f,
+            TurbulenceFrequency = 0.9f,
+            TurbulenceScrollSpeed = 0.4f,
+            VortexStrength = 2.2f,
+            VortexPull = 0.35f,
+        };
+
+        return new VfxEffectDocument
+        {
+            Schema = CurrentSchema,
+            Id = "fx.gpu_ember_storm",
+            AssetGuid = "a1f20291-0001-4a2b-8c3d-100000000001",
+            DisplayName = "GPU Ember Storm (Compute + Depth Collision)",
+            TickHz = 60u,
+            Seed = 509u,
+            BoundsMin = [-6.0f, -0.5f, -6.0f],
+            BoundsMax = [6.0f, 6.5f, 6.0f],
+            Parameters =
+            [
+                new VfxParameterModel { Id = "intensity", Type = VfxParameterKind.Float, DefaultValue = [1.0f, 0.0f, 0.0f, 1.0f], MinValue = 0.0f, MaxValue = 4.0f },
+                new VfxParameterModel { Id = "tint", Type = VfxParameterKind.LinearRgb, DefaultValue = [1.0f, 0.56f, 0.18f, 1.0f], MinValue = 0.0f, MaxValue = 4.0f },
+            ],
+            Emitters = [embers, ash],
+        };
+    }
+
+    public static VfxEffectDocument CreateCustomMeshBarrage()
+    {
+        var orbs = new VfxEmitterModel
+        {
+            Id = "dimpled_orbs",
+            DisplayName = "Custom Dimpled Orbs",
+            Enabled = true,
+            AiLocked = false,
+            AiEditableFields = ["burstCount", "collisionBounce", "lightingInfluence", "hdrIntensity"],
+            Space = VfxSpace.World,
+            EmitShape = VfxShapeKind.Cone,
+            RenderMode = VfxRenderKind.Mesh,
+            BlendMode = VfxBlendKind.PremultipliedAlpha,
+            ProceduralShape = VfxProceduralKind.Texture,
+            SimulationTier = VfxSimulationTierKind.CpuDeterministic,
+            DepthCollisionMode = VfxDepthCollisionKind.Off,
+            DepthCollisionThickness = 0.35f,
+            CustomMeshAssetGuid = "2a7871dd-c3f2-4561-8d94-2a5d4982bc06",
+            StartTick = 0u,
+            BurstCount = 16u,
+            EmitDurationTicks = 10u,
+            LoopCount = 1u,
+            LoopPeriodTicks = 120u,
+            Capacity = 32u,
+            LocalOffset = [0.0f, 1.4f, 0.0f],
+            ShapeRadius = 0.25f,
+            ConeAngleRadians = 0.85f,
+            SpeedMin = 2.4f,
+            SpeedMax = 4.8f,
+            TiltMinRadians = 0.25f,
+            TiltMaxRadians = 1.15f,
+            LifeTicksMin = 80u,
+            LifeTicksMax = 110u,
+            SizeMin = 0.16f,
+            SizeMax = 0.28f,
+            RotationMaxRadians = 6.2831853f,
+            BaseColorRgba = [0.92f, 0.78f, 0.56f, 1.0f],
+            HdrIntensity = 1.35f,
+            Gravity = [0.0f, -9.8f, 0.0f],
+            Drag = 0.15f,
+            AngularVelocityMin = -6.0f,
+            AngularVelocityMax = 6.0f,
+            StretchFactor = 0.0f,
+            StretchMinLength = 0.04f,
+            SizeOverLifeLut = [0.65f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.95f, 0.85f, 0.65f, 0.40f, 0.12f],
+            ColorOverLifeLut =
+            [
+                1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
+                1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
+                1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.95f,
+                1.0f, 1.0f, 1.0f, 0.82f, 1.0f, 1.0f, 1.0f, 0.55f, 1.0f, 1.0f, 1.0f, 0.25f, 1.0f, 1.0f, 1.0f, 0.0f,
+            ],
+            LightingInfluence = 1.0f,
+            FogInfluence = 0.65f,
+            TurbulenceStrength = 0.35f,
+            TurbulenceFrequency = 1.1f,
+            TurbulenceScrollSpeed = 0.3f,
+            CollisionMode = VfxCollisionKind.Bounce,
+            CollisionPlaneY = 0.02f,
+            CollisionBounce = 0.58f,
+            CollisionFriction = 0.2f,
+            CollisionRadius = 0.14f,
+            MeshShape = VfxMeshShapeKind.Octahedron,
+            MeshScale = [1.0f, 1.0f, 1.0f],
+            SpinAxis = [0.0f, 0.0f, 0.0f],
+            SubEmitters =
+            [
+                new VfxSubEmitterRuleModel
+                {
+                    Trigger = VfxSubEmitterTriggerKind.OnCollision,
+                    TargetEmitterId = "bounce_glints",
+                    SpawnCount = 4u,
+                    Probability = 1.0f,
+                    InheritVelocity = 0.25f,
+                    InheritColor = false,
+                },
+            ],
+        };
+
+        var glints = new VfxEmitterModel
+        {
+            Id = "bounce_glints",
+            DisplayName = "Bounce Glint Sparks",
+            Enabled = true,
+            AiLocked = false,
+            AiEditableFields = ["hdrIntensity", "sizeMax"],
+            Space = VfxSpace.World,
+            EmitShape = VfxShapeKind.Sphere,
+            RenderMode = VfxRenderKind.StretchedBillboard,
+            BlendMode = VfxBlendKind.Additive,
+            ProceduralShape = VfxProceduralKind.SparkStreak,
+            TriggeredOnly = true,
+            BurstCount = 0u,
+            LoopCount = 1u,
+            LoopPeriodTicks = 60u,
+            Capacity = 256u,
+            LocalOffset = [0.0f, 0.02f, 0.0f],
+            ShapeRadius = 0.05f,
+            ConeAngleRadians = 0.7f,
+            SpeedMin = 1.6f,
+            SpeedMax = 4.2f,
+            TiltMinRadians = 0.25f,
+            TiltMaxRadians = 1.25f,
+            LifeTicksMin = 10u,
+            LifeTicksMax = 22u,
+            SizeMin = 0.04f,
+            SizeMax = 0.08f,
+            BaseColorRgba = [1.0f, 0.78f, 0.32f, 1.0f],
+            HdrIntensity = 3.8f,
+            Gravity = [0.0f, -8.5f, 0.0f],
+            Drag = 1.4f,
+            StretchFactor = 0.055f,
+            StretchMinLength = 0.09f,
+            SizeOverLifeLut = [1.0f, 0.96f, 0.92f, 0.88f, 0.84f, 0.80f, 0.76f, 0.72f, 0.68f, 0.64f, 0.60f, 0.56f, 0.52f, 0.48f, 0.44f, 0.40f],
+            ColorOverLifeLut =
+            [
+                1.0f, 1.0f, 1.0f, 1.0f,  1.0f, 1.0f, 1.0f, 0.90f, 1.0f, 1.0f, 1.0f, 0.80f, 1.0f, 1.0f, 1.0f, 0.70f,
+                1.0f, 1.0f, 1.0f, 0.60f, 1.0f, 1.0f, 1.0f, 0.51f, 1.0f, 1.0f, 1.0f, 0.43f, 1.0f, 1.0f, 1.0f, 0.35f,
+                1.0f, 1.0f, 1.0f, 0.28f, 1.0f, 1.0f, 1.0f, 0.22f, 1.0f, 1.0f, 1.0f, 0.16f, 1.0f, 1.0f, 1.0f, 0.11f,
+                1.0f, 1.0f, 1.0f, 0.07f, 1.0f, 1.0f, 1.0f, 0.04f, 1.0f, 1.0f, 1.0f, 0.01f, 1.0f, 1.0f, 1.0f, 0.0f,
+            ],
+            TintParamWeight = 0.75f,
+            FogInfluence = 0.35f,
+            CollisionMode = VfxCollisionKind.Kill,
+            CollisionPlaneY = -0.02f,
+            CollisionRadius = 0.02f,
+        };
+
+        return new VfxEffectDocument
+        {
+            Schema = CurrentSchema,
+            Id = "fx.custom_mesh_barrage",
+            AssetGuid = "a1f20291-0002-4a2b-8c3d-100000000002",
+            DisplayName = "Custom StaticMesh Barrage (Lit Dimpled Spheres)",
+            TickHz = 60u,
+            Seed = 612u,
+            BoundsMin = [-6.0f, -0.5f, -6.0f],
+            BoundsMax = [6.0f, 6.0f, 6.0f],
+            Parameters =
+            [
+                new VfxParameterModel { Id = "intensity", Type = VfxParameterKind.Float, DefaultValue = [1.0f, 0.0f, 0.0f, 1.0f], MinValue = 0.0f, MaxValue = 4.0f },
+                new VfxParameterModel { Id = "tint", Type = VfxParameterKind.LinearRgb, DefaultValue = [0.95f, 0.82f, 0.62f, 1.0f], MinValue = 0.0f, MaxValue = 4.0f },
+            ],
+            Emitters = [orbs, glints],
+        };
+    }
+
     public static VfxEffectDocument CreateFromTemplate(string templateName, string? idOverride = null)
     {
         VfxEffectDocument doc = templateName.ToLowerInvariant() switch
@@ -1251,8 +1652,10 @@ public sealed class VfxEffectDocument
             "firework" or "firework_burst" => CreateFireworkBurst(),
             "vortex" or "arcane_vortex" => CreateArcaneVortex(),
             "debris" or "debris_shatter" => CreateDebrisShatter(),
+            "gpu_ember_storm" or "ember_storm" => CreateGpuEmberStorm(),
+            "custom_mesh_barrage" or "mesh_barrage" => CreateCustomMeshBarrage(),
             "blank" => CreateBlank(),
-            _ => throw new ArgumentException($"Unknown VFX template '{templateName}'. Supported: impact_metal, muzzle_flash, smoke_column, fire_loop, ribbon_trail, firework_burst, arcane_vortex, debris_shatter, blank."),
+            _ => throw new ArgumentException($"Unknown VFX template '{templateName}'. Supported: impact_metal, muzzle_flash, smoke_column, fire_loop, ribbon_trail, firework_burst, arcane_vortex, debris_shatter, gpu_ember_storm, custom_mesh_barrage, blank."),
         };
         if (!string.IsNullOrWhiteSpace(idOverride)) doc.Id = idOverride;
         return doc;

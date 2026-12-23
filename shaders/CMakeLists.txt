@@ -536,6 +536,7 @@ atlantis_declare_base_shader(
   SOURCE_DEPENDENCY
     "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
     "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
+    "${_atlantis_shader_src_root}/vfx_common/vfx_lighting.slang"
   GROUPS core runtime android
 )
 
@@ -548,6 +549,7 @@ atlantis_declare_base_shader(
   SOURCE_DEPENDENCY
     "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
     "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
+    "${_atlantis_shader_src_root}/vfx_common/vfx_lighting.slang"
   GROUPS core runtime android
 )
 
@@ -560,6 +562,7 @@ atlantis_declare_base_shader(
   SOURCE_DEPENDENCY
     "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
     "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
+    "${_atlantis_shader_src_root}/vfx_common/vfx_lighting.slang"
   GROUPS core runtime android
 )
 
@@ -571,10 +574,11 @@ atlantis_declare_base_shader(
   SOURCE_DEPENDENCY
     "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
     "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
+    "${_atlantis_shader_src_root}/vfx_common/vfx_lighting.slang"
   GROUPS core runtime android
 )
 
-# Spec 0290 / ADR 0327 D3: hardware-instanced 3D VFX mesh particles (Cube / Octahedron / Shard / Ring).
+# Spec 0290 / Spec 0291 / ADR 0327-0328: hardware-instanced 3D VFX mesh particles (procedural & custom StaticMesh).
 atlantis_declare_base_shader(
   ID vfx_mesh NAME vfx_mesh SUBDIR vfx_mesh
   SOURCE "${_atlantis_shader_src_root}/vfx_mesh/vfx_mesh.slang"
@@ -583,6 +587,21 @@ atlantis_declare_base_shader(
   SOURCE_DEPENDENCY
     "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
     "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
+    "${_atlantis_shader_src_root}/vfx_common/vfx_lighting.slang"
+  GROUPS core runtime android
+)
+
+# Spec 0291 / ADR 0328 D2: GPU compute SSBO-driven instanced 3D VFX sprite particles (vertex RO SSBO at binding 9).
+atlantis_declare_base_shader(
+  ID vfx_gpu_particle NAME vfx_gpu_particle SUBDIR vfx_gpu
+  SOURCE "${_atlantis_shader_src_root}/vfx_gpu/vfx_gpu_particle.slang"
+  UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 1
+  VERTEX_PUSH_BYTES 32 FRAGMENT_PUSH_BYTES 32
+  VERTEX_STORAGE_BUFFER
+  SOURCE_DEPENDENCY
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
+    "${_atlantis_shader_src_root}/vfx_common/vfx_lighting.slang"
   GROUPS core runtime android
 )
 
@@ -1407,6 +1426,17 @@ if(WIN32)
     COMPUTE_BINDINGS "0:ro_ssbo,1:rw_ssbo"
     COMPUTE_PUSH_BYTES 8
     GROUPS windows_compute
+  )
+
+  # Spec 0291 R4 / ADR 0328 D2: GPU Compute high-density VFX particle simulator with depth-buffer collision.
+  atlantis_declare_compute_shader(
+    ID "vfx/gpu_sim" NAME "vfx_gpu_sim"
+    SUBDIR vfx_gpu
+    SOURCE "${_atlantis_shader_src_root}/vfx_gpu/vfx_gpu_sim.comp.slang"
+    COMPUTE_BINDINGS "0:ubo,1:sampler,2:ro_ssbo,3:rw_ssbo,4:rw_ssbo"
+    COMPUTE_PUSH_BYTES 16
+    SOURCE_DEPENDENCY "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+    GROUPS windows_compute runtime
   )
 
   # Spec 0260 / ADR 0297: GPU ROMA rotation, World Probe update, and Deferred fragment composition.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atlantis/asset_system/asset_guid.h>
 #include <atlantis/result.h>
 
 #include <array>
@@ -12,12 +13,13 @@
 
 namespace atlantis::asset_system {
 
-// Binary compiled VFX program artifact (.avfx v1/v2/v3/v4) codec (Spec 0287-0290 / ADR 0324-0327).
+// Binary compiled VFX program artifact (.avfx v1/v2/v3/v4/v5) codec (Spec 0287-0291 / ADR 0324-0328).
 // Core-only; zero RHI, Renderer, World, Runtime, or Editor dependency.
 inline constexpr std::uint32_t kVfxArtifactSchemaVersionV1 = 1U;
 inline constexpr std::uint32_t kVfxArtifactSchemaVersionV2 = 2U;
 inline constexpr std::uint32_t kVfxArtifactSchemaVersionV3 = 3U;
-inline constexpr std::uint32_t kVfxArtifactSchemaVersion = 4U;
+inline constexpr std::uint32_t kVfxArtifactSchemaVersionV4 = 4U;
+inline constexpr std::uint32_t kVfxArtifactSchemaVersion = 5U;
 inline constexpr std::uint32_t kVfxSourceSchemaVersion = 1U;
 inline constexpr std::uint32_t kVfxMaxParameters = 64U;
 inline constexpr std::uint32_t kVfxMaxEmitters = 32U;
@@ -76,6 +78,17 @@ enum class VfxMeshShape : std::uint8_t {
   Octahedron = 2,
   Shard = 3,
   Ring = 4,
+};
+
+enum class VfxSimulationTier : std::uint8_t {
+  CpuDeterministic = 0,
+  GpuCompute = 1,
+};
+
+enum class VfxDepthCollisionMode : std::uint8_t {
+  Off = 0,
+  Bounce = 1,
+  Kill = 2,
 };
 
 enum class VfxBlendMode : std::uint8_t {
@@ -204,6 +217,12 @@ struct VfxEmitterProgram {
   VfxMeshShape meshShape = VfxMeshShape::None;
   std::array<float, 3> meshScale{1.0f, 1.0f, 1.0f};  // > 0 per axis
   std::array<float, 3> spinAxis{0.0f, 1.0f, 0.0f};   // zero vector = deterministic per-particle random 3D axis
+
+  // Spec 0291 (F5 / .avfx v5) additive fields:
+  VfxSimulationTier simulationTier = VfxSimulationTier::CpuDeterministic;
+  VfxDepthCollisionMode depthCollisionMode = VfxDepthCollisionMode::Off;
+  float depthCollisionThickness = 0.35f;             // [0.01, 10.0] m linear depth slab thickness for screen-space hits
+  AssetGuid customMeshAssetGuid{};                   // nil = procedural meshShape; non-nil = catalog StaticMesh (.mesh)
 };
 
 struct VfxProgram {
@@ -225,22 +244,26 @@ struct VfxProgram {
 // Validates program invariants without encoding.
 [[nodiscard]] atlantis::Result<bool, VfxArtifactError> validateVfxProgram(const VfxProgram& program) noexcept;
 
-// Encodes little-endian .avfx v4 binary artifacts (byte-identical to C# VfxBinaryCompiler).
+// Encodes little-endian .avfx v5 binary artifacts (byte-identical to C# VfxBinaryCompiler).
 [[nodiscard]] atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifact(const VfxProgram& program);
 
-// Encodes little-endian .avfx v3 legacy artifacts (for backward-compatibility tests; rejects F4 forces/collision/mesh).
+// Encodes little-endian .avfx v4 legacy artifacts (for backward-compatibility tests; rejects F5 tier/depth/customMesh).
+[[nodiscard]] atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifactV4(
+    const VfxProgram& program);
+
+// Encodes little-endian .avfx v3 legacy artifacts (for backward-compatibility tests; rejects F4/F5 features).
 [[nodiscard]] atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifactV3(
     const VfxProgram& program);
 
-// Encodes little-endian .avfx v2 legacy artifacts (for backward-compatibility tests; rejects F3/F4 features).
+// Encodes little-endian .avfx v2 legacy artifacts (for backward-compatibility tests; rejects F3/F4/F5 features).
 [[nodiscard]] atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifactV2(
     const VfxProgram& program);
 
-// Encodes little-endian .avfx v1 legacy artifacts (for backward-compatibility tests; rejects Ribbon & F3/F4 features).
+// Encodes little-endian .avfx v1 legacy artifacts (for backward-compatibility tests; rejects Ribbon & F3/F4/F5).
 [[nodiscard]] atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifactV1(
     const VfxProgram& program);
 
-// Decodes little-endian .avfx v1, v2, v3, and v4 binary artifacts cleanly.
+// Decodes little-endian .avfx v1, v2, v3, v4, and v5 binary artifacts cleanly.
 [[nodiscard]] atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const std::byte> bytes);
 
 // Built-in reference Tidefront Metal Impact program (flash 1x6, sparks 48x36, smoke 24x54, seed 42).

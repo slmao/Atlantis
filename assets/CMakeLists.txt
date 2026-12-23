@@ -1209,6 +1209,24 @@ set(ATLANTIS_vfx_debris_shatter_METADATA_PATH "${ATLANTIS_vfx_debris_shatter_MET
 set(ATLANTIS_vfx_debris_shatter_GUID "${ATLANTIS_vfx_debris_shatter_GUID}" PARENT_SCOPE)
 set(ATLANTIS_vfx_debris_shatter_TARGET "${ATLANTIS_vfx_debris_shatter_TARGET}" PARENT_SCOPE)
 
+atlantis_add_vfx_asset(
+  NAME vfx_gpu_ember_storm
+  SOURCE vfx/gpu_ember_storm.vfx.json
+)
+set(ATLANTIS_vfx_gpu_ember_storm_ARTIFACT_PATH "${ATLANTIS_vfx_gpu_ember_storm_ARTIFACT_PATH}" PARENT_SCOPE)
+set(ATLANTIS_vfx_gpu_ember_storm_METADATA_PATH "${ATLANTIS_vfx_gpu_ember_storm_METADATA_PATH}" PARENT_SCOPE)
+set(ATLANTIS_vfx_gpu_ember_storm_GUID "${ATLANTIS_vfx_gpu_ember_storm_GUID}" PARENT_SCOPE)
+set(ATLANTIS_vfx_gpu_ember_storm_TARGET "${ATLANTIS_vfx_gpu_ember_storm_TARGET}" PARENT_SCOPE)
+
+atlantis_add_vfx_asset(
+  NAME vfx_custom_mesh_barrage
+  SOURCE vfx/custom_mesh_barrage.vfx.json
+)
+set(ATLANTIS_vfx_custom_mesh_barrage_ARTIFACT_PATH "${ATLANTIS_vfx_custom_mesh_barrage_ARTIFACT_PATH}" PARENT_SCOPE)
+set(ATLANTIS_vfx_custom_mesh_barrage_METADATA_PATH "${ATLANTIS_vfx_custom_mesh_barrage_METADATA_PATH}" PARENT_SCOPE)
+set(ATLANTIS_vfx_custom_mesh_barrage_GUID "${ATLANTIS_vfx_custom_mesh_barrage_GUID}" PARENT_SCOPE)
+set(ATLANTIS_vfx_custom_mesh_barrage_TARGET "${ATLANTIS_vfx_custom_mesh_barrage_TARGET}" PARENT_SCOPE)
+
 # Plan 0046 Milestone 3 (Spec 0046 Q1/Q7, ADR-0094, Plan 0046 P9): the
 # Bistro street-at-night scene, assembled in one build step from the
 # fetched, SHA-256-pinned content (tools/content/fetch_bistro.ps1) plus the

@@ -5,8 +5,7 @@
 
 #include "../deferred_opaque_probe/camera.slang"
 #include "../deferred_opaque_probe/diffuse_lighting.slang"
-
-static const float kVfxMeshPi = 3.14159265;
+#include "../vfx_common/vfx_lighting.slang"
 
 struct VfxMeshPush {
     // 1 = PremultipliedAlpha output (rgb * a, a); 0 = Additive output (rgb, a)
@@ -77,49 +76,6 @@ Varying vertexMain(VertexInput input) {
     return output;
 }
 
-float3 applyVfxMeshLightingAndFog(float3 rgb, float3 worldPos, float3 worldNormal, float glintStrength) {
-    float li = saturate(push.lightingInfluence);
-    if (li > 1e-4) {
-        float3 N = normalize(worldNormal);
-        float3 toCam = camera.cameraWorldPosition - worldPos;
-        float toCamLen = length(toCam);
-        float3 V = (toCamLen > 1e-4) ? (toCam / toCamLen) : float3(0.0, 0.0, 1.0);
-
-        float3 sh = max(evaluateIrradianceSH(N), float3(0.0, 0.0, 0.0)) / kVfxMeshPi;
-        float shSum = sh.r + sh.g + sh.b;
-        float hemi = saturate(N.y * 0.5 + 0.5);
-        float3 ambient = (shSum > 1e-4) ? sh : lerp(float3(0.08, 0.09, 0.11), float3(0.24, 0.27, 0.32), hemi);
-
-        float3 directDiff = float3(0.0, 0.0, 0.0);
-        float3 directSpec = float3(0.0, 0.0, 0.0);
-        uint lightCount = min(camera.directionalLightCount, 4u);
-        for (uint i = 0u; i < lightCount; ++i) {
-            float3 L = normalize(-camera.directionalLights[i].direction);
-            float3 lightRadiance = camera.directionalLights[i].color * camera.directionalLights[i].intensity;
-            float ndotl = saturate(dot(N, L));
-            float wrapNoL = saturate(dot(N, L) * 0.5 + 0.5);
-            float diff = lerp(wrapNoL, ndotl, 0.65);
-            directDiff += lightRadiance * (diff / kVfxMeshPi);
-
-            float3 H = normalize(L + V);
-            float spec = pow(saturate(dot(N, H)), 24.0) * glintStrength * 0.30;
-            directSpec += lightRadiance * spec;
-        }
-        rgb = rgb * lerp(float3(1.0, 1.0, 1.0), ambient + directDiff, li) + directSpec * li;
-    }
-
-    float fi = saturate(push.fogInfluence);
-    if (fi > 1e-4 && camera.fog.density > 0.0) {
-        float fog = saturate(heightFogAmount(worldPos) * fi);
-        if (push.premultiplyOutput != 0u) {
-            rgb = lerp(rgb, camera.fog.color, fog);
-        } else {
-            rgb *= (1.0 - fog);
-        }
-    }
-    return rgb;
-}
-
 [shader("fragment")]
 float4 fragmentMain(Varying input) : SV_Target {
     float4 texSample = albedoTexture.Sample(input.atlasUv);
@@ -128,7 +84,8 @@ float4 fragmentMain(Varying input) : SV_Target {
     if (alpha <= 1e-4) {
         discard;
     }
-    rgb = applyVfxMeshLightingAndFog(rgb, input.worldPos, input.worldNormal, input.glintStrength);
+    rgb = applyVfxMeshLightingAndFogShared(rgb, input.worldPos, input.worldNormal, input.glintStrength,
+                                           push.lightingInfluence, push.fogInfluence, push.premultiplyOutput);
     if (push.premultiplyOutput != 0u) {
         return float4(rgb * alpha, alpha);
     }

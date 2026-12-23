@@ -345,6 +345,53 @@ template <std::size_t N>
   return false;
 }
 
+[[nodiscard]] bool parseSimulationTier(const JsonVal& v, VfxSimulationTier& out) noexcept {
+  if (v.isString()) {
+    const auto& s = std::get<std::string>(v.data);
+    if (s == "cpu_deterministic" || s == "cpuDeterministic" || s == "CpuDeterministic" || s == "cpu") {
+      out = VfxSimulationTier::CpuDeterministic;
+      return true;
+    }
+    if (s == "gpu_compute" || s == "gpuCompute" || s == "GpuCompute" || s == "gpu") {
+      out = VfxSimulationTier::GpuCompute;
+      return true;
+    }
+    return false;
+  }
+  if (v.isNumber()) {
+    const double d = std::get<double>(v.data);
+    if (d == 0.0) { out = VfxSimulationTier::CpuDeterministic; return true; }
+    if (d == 1.0) { out = VfxSimulationTier::GpuCompute; return true; }
+  }
+  return false;
+}
+
+[[nodiscard]] bool parseDepthCollisionMode(const JsonVal& v, VfxDepthCollisionMode& out) noexcept {
+  if (v.isString()) {
+    const auto& s = std::get<std::string>(v.data);
+    if (s == "off" || s == "Off" || s == "none" || s == "None") {
+      out = VfxDepthCollisionMode::Off;
+      return true;
+    }
+    if (s == "bounce" || s == "Bounce") {
+      out = VfxDepthCollisionMode::Bounce;
+      return true;
+    }
+    if (s == "kill" || s == "Kill") {
+      out = VfxDepthCollisionMode::Kill;
+      return true;
+    }
+    return false;
+  }
+  if (v.isNumber()) {
+    const double d = std::get<double>(v.data);
+    if (d == 0.0) { out = VfxDepthCollisionMode::Off; return true; }
+    if (d == 1.0) { out = VfxDepthCollisionMode::Bounce; return true; }
+    if (d == 2.0) { out = VfxDepthCollisionMode::Kill; return true; }
+  }
+  return false;
+}
+
 [[nodiscard]] bool parseRenderMode(const JsonVal& v, VfxRenderMode& out) noexcept {
   if (v.isString()) {
     const auto& s = std::get<std::string>(v.data);
@@ -584,8 +631,18 @@ atlantis::Result<VfxProgram, VfxSourceParseError> parseVfxSource(std::string_vie
         !readOptFloat(eo, "collisionFriction", e.collisionFriction) ||
         !readOptFloat(eo, "collisionRadius", e.collisionRadius) ||
         !readOptFloatArray(eo, "meshScale", e.meshScale) ||
-        !readOptFloatArray(eo, "spinAxis", e.spinAxis)) {
+        !readOptFloatArray(eo, "spinAxis", e.spinAxis) ||
+        !readOptFloat(eo, "depthCollisionThickness", e.depthCollisionThickness)) {
       return R::Err(VfxSourceParseError::InvalidFieldType);
+    }
+    std::string customMeshGuidText;
+    if (!readOptString(eo, "customMeshAssetGuid", customMeshGuidText)) {
+      return R::Err(VfxSourceParseError::InvalidFieldType);
+    }
+    if (!customMeshGuidText.empty()) {
+      const auto parsed = parseAssetGuid(customMeshGuidText);
+      if (parsed.isErr()) return R::Err(VfxSourceParseError::InvalidProgram);
+      e.customMeshAssetGuid = parsed.value();
     }
     if (const auto* sv = findField(eo, "space"); sv && !parseSpace(*sv, e.space)) {
       return R::Err(VfxSourceParseError::InvalidEnum);
@@ -606,6 +663,12 @@ atlantis::Result<VfxProgram, VfxSourceParseError> parseVfxSource(std::string_vie
       return R::Err(VfxSourceParseError::InvalidEnum);
     }
     if (const auto* sv = findField(eo, "meshShape"); sv && !parseMeshShape(*sv, e.meshShape)) {
+      return R::Err(VfxSourceParseError::InvalidEnum);
+    }
+    if (const auto* sv = findField(eo, "simulationTier"); sv && !parseSimulationTier(*sv, e.simulationTier)) {
+      return R::Err(VfxSourceParseError::InvalidEnum);
+    }
+    if (const auto* sv = findField(eo, "depthCollisionMode"); sv && !parseDepthCollisionMode(*sv, e.depthCollisionMode)) {
       return R::Err(VfxSourceParseError::InvalidEnum);
     }
     if (const auto* subVal = findField(eo, "subEmitters")) {

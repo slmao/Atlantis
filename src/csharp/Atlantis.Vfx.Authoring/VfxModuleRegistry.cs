@@ -107,6 +107,8 @@ public static class VfxModuleRegistry
                 new("collisionBounce", "float", "0..1", 0.45, 0.0, 1.0, "Restitution coefficient on plane bounce."),
                 new("collisionFriction", "float", "0..1", 0.25, 0.0, 1.0, "Tangential velocity damping on plane bounce."),
                 new("collisionRadius", "float", "meters", 0.05, 0.0, 10.0, "Particle collision offset radius above plane."),
+                new("depthCollisionMode", "int", "0|1|2", 0, 0, 2, "Screen-space depth buffer collision mode for GPU Compute emitters (0=Off, 1=Bounce, 2=Kill)."),
+                new("depthCollisionThickness", "float", "meters", 0.35, 0.01, 10.0, "Depth surface slab thickness for screen-space depth collision."),
             ]),
         new(
             "output.sprite",
@@ -125,6 +127,7 @@ public static class VfxModuleRegistry
                 new("softFadeMeters", "float", "meters", 0.0, 0.0, 20.0, "Linear depth soft-particle intersection fade distance (0 = hard)."),
                 new("lightingInfluence", "float", "0..1", 0.0, 0.0, 1.0, "Scene directional + SH sky irradiance influence (0 = unlit, 1 = full)."),
                 new("fogInfluence", "float", "0..1", 0.0, 0.0, 1.0, "Scene exponential height fog influence (0 = fog-exempt, 1 = full)."),
+                new("simulationTier", "int", "0|1", 0, 0, 1, "Particle simulation tier (0 = CpuDeterministic, 1 = GpuCompute)."),
             ]),
         new(
             "output.ribbon",

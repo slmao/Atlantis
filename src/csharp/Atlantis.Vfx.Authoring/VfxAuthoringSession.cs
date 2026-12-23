@@ -384,6 +384,133 @@ public sealed class VfxAuthoringSession
         return Review(documentId, staged.Proposal.ProposalId, accept: true, reviewer: actor);
     }
 
+    // Spec 0291 R5: atomic undoable curve & color gradient commits for visual curve/gradient editors.
+    public VfxOperationResult CommitSizeCurveEdit(
+        string? documentId,
+        int expectedRevision,
+        string requestId,
+        string emitterId,
+        float[] newSizeLut16,
+        VfxActorKind actor = VfxActorKind.Human,
+        string? summary = null)
+    {
+        DocumentSlot? slot = GetSlot(documentId);
+        if (slot is null) return new(false, "DocumentNotFound", $"Unknown document '{documentId}'.", 0);
+        if (string.IsNullOrWhiteSpace(requestId) || !RequestIdPattern.IsMatch(requestId))
+            return new(false, "InvalidRequestId", "requestId must be 1..64 ASCII letters, digits, '.', '_', or '-'.", slot.Revision, slot.Document.Id);
+        if (slot.Document.IsReadOnly)
+            return new(false, "UnknownSchemaReadOnly", slot.Document.ReadOnlyReason ?? "Document is read-only.", slot.Revision, slot.Document.Id);
+        if (actor == VfxActorKind.Agent && !Policy.AllowAiDraftWrites)
+            return new(false, "WriteNotAuthorized", "AI curve writes require explicit authorization.", slot.Revision, slot.Document.Id);
+        if (expectedRevision != slot.Revision)
+            return new(false, "StaleRevision", $"Expected revision {expectedRevision}, but current draft is revision {slot.Revision}.", slot.Revision, slot.Document.Id);
+        if (newSizeLut16 is null || newSizeLut16.Length != VfxEmitterModel.CurveSampleCount ||
+            newSizeLut16.Any(static v => !float.IsFinite(v) || v < 0.0f || v > 16.0f))
+        {
+            return new(false, "InvalidCurve", "SizeOverLifeLut must contain 16 finite samples in [0, 16].", slot.Revision, slot.Document.Id);
+        }
+
+        VfxEffectDocument candidate = slot.Document.Clone();
+        VfxEmitterModel? emitter = candidate.FindEmitter(emitterId);
+        if (emitter is null)
+            return new(false, "EmitterNotFound", $"Emitter '{emitterId}' not found.", slot.Revision, slot.Document.Id);
+        if (actor == VfxActorKind.Agent && emitter.AiLocked)
+            return new(false, "ScopeDenied", $"Emitter '{emitter.Id}' is locked against AI edits.", slot.Revision, slot.Document.Id);
+
+        double oldMid = emitter.SizeOverLifeLut[VfxEmitterModel.CurveSampleCount / 2];
+        emitter.SizeOverLifeLut = (float[])newSizeLut16.Clone();
+        double newMid = emitter.SizeOverLifeLut[VfxEmitterModel.CurveSampleCount / 2];
+
+        IReadOnlyList<VfxDiagnostic> diags = VfxBinaryCompiler.Validate(candidate, Policy.MobileSmokeTickBudget);
+        if (diags.Any(static d => d.Severity == VfxDiagnosticSeverity.Error))
+            return new(false, "ValidationFailed", "Candidate failed validation after size curve update.", slot.Revision, slot.Document.Id, Diagnostics: diags);
+
+        slot.UndoSnapshots.Push(slot.Document.Clone());
+        slot.RedoSnapshots.Clear();
+        slot.Document = candidate;
+        slot.Revision++;
+        slot.StagedProposal = null;
+
+        var tx = new VfxHistoryTransaction(
+            $"tx-{++_txSeq:000}",
+            slot.Revision,
+            actor,
+            requestId,
+            summary ?? $"Edit {emitter.Id}.sizeOverLifeLut",
+            [new VfxFieldChange(emitter.Id, "sizeOverLifeLut", oldMid, newMid)],
+            Undone: false);
+        slot.History.Add(tx);
+
+        return new(true, null, $"Updated {emitter.Id} size curve (rev {slot.Revision}).",
+            slot.Revision, slot.Document.Id, slot.Document.ComputeSemanticHash(), Transaction: tx, Diagnostics: diags);
+    }
+
+    public VfxOperationResult CommitColorGradientEdit(
+        string? documentId,
+        int expectedRevision,
+        string requestId,
+        string emitterId,
+        float[] newColorLut64,
+        VfxActorKind actor = VfxActorKind.Human,
+        string? summary = null)
+    {
+        DocumentSlot? slot = GetSlot(documentId);
+        if (slot is null) return new(false, "DocumentNotFound", $"Unknown document '{documentId}'.", 0);
+        if (string.IsNullOrWhiteSpace(requestId) || !RequestIdPattern.IsMatch(requestId))
+            return new(false, "InvalidRequestId", "requestId must be 1..64 ASCII letters, digits, '.', '_', or '-'.", slot.Revision, slot.Document.Id);
+        if (slot.Document.IsReadOnly)
+            return new(false, "UnknownSchemaReadOnly", slot.Document.ReadOnlyReason ?? "Document is read-only.", slot.Revision, slot.Document.Id);
+        if (actor == VfxActorKind.Agent && !Policy.AllowAiDraftWrites)
+            return new(false, "WriteNotAuthorized", "AI gradient writes require explicit authorization.", slot.Revision, slot.Document.Id);
+        if (expectedRevision != slot.Revision)
+            return new(false, "StaleRevision", $"Expected revision {expectedRevision}, but current draft is revision {slot.Revision}.", slot.Revision, slot.Document.Id);
+        if (newColorLut64 is null || newColorLut64.Length != VfxEmitterModel.CurveSampleCount * 4)
+            return new(false, "InvalidCurve", "ColorOverLifeLut must contain 64 floats (16 RGBA stops).", slot.Revision, slot.Document.Id);
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            for (int c = 0; c < 4; ++c)
+            {
+                float v = newColorLut64[i * 4 + c];
+                if (!float.IsFinite(v) || v < 0.0f || (c == 3 && v > 1.0f))
+                    return new(false, "InvalidCurve", "ColorOverLifeLut values must be finite, >= 0, and alpha <= 1.", slot.Revision, slot.Document.Id);
+            }
+        }
+
+        VfxEffectDocument candidate = slot.Document.Clone();
+        VfxEmitterModel? emitter = candidate.FindEmitter(emitterId);
+        if (emitter is null)
+            return new(false, "EmitterNotFound", $"Emitter '{emitterId}' not found.", slot.Revision, slot.Document.Id);
+        if (actor == VfxActorKind.Agent && emitter.AiLocked)
+            return new(false, "ScopeDenied", $"Emitter '{emitter.Id}' is locked against AI edits.", slot.Revision, slot.Document.Id);
+
+        double oldMidAlpha = emitter.ColorOverLifeLut[(VfxEmitterModel.CurveSampleCount / 2) * 4 + 3];
+        emitter.ColorOverLifeLut = (float[])newColorLut64.Clone();
+        double newMidAlpha = emitter.ColorOverLifeLut[(VfxEmitterModel.CurveSampleCount / 2) * 4 + 3];
+
+        IReadOnlyList<VfxDiagnostic> diags = VfxBinaryCompiler.Validate(candidate, Policy.MobileSmokeTickBudget);
+        if (diags.Any(static d => d.Severity == VfxDiagnosticSeverity.Error))
+            return new(false, "ValidationFailed", "Candidate failed validation after color gradient update.", slot.Revision, slot.Document.Id, Diagnostics: diags);
+
+        slot.UndoSnapshots.Push(slot.Document.Clone());
+        slot.RedoSnapshots.Clear();
+        slot.Document = candidate;
+        slot.Revision++;
+        slot.StagedProposal = null;
+
+        var tx = new VfxHistoryTransaction(
+            $"tx-{++_txSeq:000}",
+            slot.Revision,
+            actor,
+            requestId,
+            summary ?? $"Edit {emitter.Id}.colorOverLifeLut",
+            [new VfxFieldChange(emitter.Id, "colorOverLifeLut", oldMidAlpha, newMidAlpha)],
+            Undone: false);
+        slot.History.Add(tx);
+
+        return new(true, null, $"Updated {emitter.Id} color gradient (rev {slot.Revision}).",
+            slot.Revision, slot.Document.Id, slot.Document.ComputeSemanticHash(), Transaction: tx, Diagnostics: diags);
+    }
+
     public VfxOperationResult SetEmitterAiLock(string? documentId, string emitterId, bool locked)
     {
         DocumentSlot? slot = GetSlot(documentId);
@@ -662,6 +789,9 @@ public sealed class VfxAuthoringSession
         "collisionBounce" => emitter.CollisionBounce,
         "collisionFriction" => emitter.CollisionFriction,
         "collisionRadius" => emitter.CollisionRadius,
+        "depthCollisionMode" => (double)emitter.DepthCollisionMode,
+        "depthCollisionThickness" => emitter.DepthCollisionThickness,
+        "simulationTier" => (double)emitter.SimulationTier,
         _ => double.NaN,
     };
 
@@ -844,6 +974,15 @@ public sealed class VfxAuthoringSession
                 return true;
             case "collisionRadius":
                 emitter.CollisionRadius = (float)value;
+                return true;
+            case "depthCollisionMode":
+                emitter.DepthCollisionMode = (VfxDepthCollisionKind)(byte)Math.Round(value);
+                return true;
+            case "depthCollisionThickness":
+                emitter.DepthCollisionThickness = (float)value;
+                return true;
+            case "simulationTier":
+                emitter.SimulationTier = (VfxSimulationTierKind)(byte)Math.Round(value);
                 return true;
             default:
                 errorCode = "UnknownField";

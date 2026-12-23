@@ -20,7 +20,8 @@ public sealed record VfxSimulatedParticle(
     VfxBlendKind BlendMode,
     VfxProceduralKind ProceduralShape,
     VfxMeshShapeKind MeshShape = VfxMeshShapeKind.None,
-    Quaternion Orientation = default);
+    Quaternion Orientation = default,
+    string? CustomMeshAssetGuid = null);
 
 public sealed record VfxTickSnapshot(
     uint Tick,
@@ -600,7 +601,7 @@ public static class VfxCpuSimulator
 
                 particles.Add(new VfxSimulatedParticle(
                     em.Id, eIdx, pt.BirthSeq, pt.Position, pt.Velocity, width, height, pt.Rotation,
-                    rgb, alpha, em.RenderMode, em.BlendMode, em.ProceduralShape, em.MeshShape, pt.Orientation));
+                    rgb, alpha, em.RenderMode, em.BlendMode, em.ProceduralShape, em.MeshShape, pt.Orientation, em.CustomMeshAssetGuid));
 
                 trajHash = MixUInt(trajHash, pt.BirthSeq);
                 trajHash = MixFloat(trajHash, pt.Position.X);

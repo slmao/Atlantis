@@ -13,6 +13,14 @@ public enum VfxPreviewMode
     ProposalB = 2,
 }
 
+public sealed record VfxBudgetSummary(
+    int PeakLiveParticles,
+    double EstimatedPeakOverdraw,
+    int GpuComputeEmitterCount,
+    int CustomMeshEmitterCount,
+    bool DesktopBudgetPass,
+    bool MobileBudgetPass);
+
 // Headless Avalonia-free VFX co-editing workspace model (Spec 0278 R5 / ADR 0315 D5).
 // Mirrors Atlantis_VFX_Coediting_Demo.html and Plan Section 5 over real VfxAuthoringSession + VfxCpuSimulator.
 public sealed class VfxEditorWorkspaceModel : IDisposable
@@ -148,6 +156,46 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         {
             PreviewMode = VfxPreviewMode.DraftA;
             SetStatus($"Updated {emitterId}.{field} -> {value:0.###} (rev {res.CurrentRevision}). Stale proposal cleared.", warning: false);
+        }
+        else
+        {
+            SetStatus($"{res.ErrorCode}: {res.Message}", warning: true);
+        }
+        StateChanged?.Invoke();
+        return res;
+    }
+
+    public VfxOperationResult CommitSizeCurve(string emitterId, float[] lut16)
+    {
+        int rev = CurrentRevision;
+        string reqId = $"curve-{++_humanEditSeq:0000}";
+        VfxOperationResult res = _session.CommitSizeCurveEdit(
+            null, rev, reqId, emitterId, lut16, VfxActorKind.Human,
+            summary: $"Edited {emitterId} Size-Over-Life curve");
+        if (res.Ok)
+        {
+            PreviewMode = VfxPreviewMode.DraftA;
+            SetStatus($"Committed {emitterId} Size-Over-Life curve (rev {res.CurrentRevision}, undoable).", warning: false);
+        }
+        else
+        {
+            SetStatus($"{res.ErrorCode}: {res.Message}", warning: true);
+        }
+        StateChanged?.Invoke();
+        return res;
+    }
+
+    public VfxOperationResult CommitColorGradient(string emitterId, float[] lut64)
+    {
+        int rev = CurrentRevision;
+        string reqId = $"grad-{++_humanEditSeq:0000}";
+        VfxOperationResult res = _session.CommitColorGradientEdit(
+            null, rev, reqId, emitterId, lut64, VfxActorKind.Human,
+            summary: $"Edited {emitterId} Color-Over-Life gradient");
+        if (res.Ok)
+        {
+            PreviewMode = VfxPreviewMode.DraftA;
+            SetStatus($"Committed {emitterId} Color-Over-Life gradient (rev {res.CurrentRevision}, undoable).", warning: false);
         }
         else
         {
@@ -340,6 +388,27 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         SetStatus(res.Message, warning: !res.Ok);
         StateChanged?.Invoke();
         return res;
+    }
+
+    public (bool Ok, string? AvfxPath, string Message) ExportHotReloadAvfx(string? outputDir = null)
+    {
+        string dir = string.IsNullOrWhiteSpace(outputDir)
+            ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "atlantis_vfx_preview")
+            : outputDir;
+        (bool ok, string? path, string msg) = VfxRuntimePreviewLauncher.WriteHotReloadAvfx(ActiveDocument, dir);
+        SetStatus(msg, warning: !ok);
+        StateChanged?.Invoke();
+        return (ok, path, msg);
+    }
+
+    public VfxBudgetSummary ComputeCurrentBudgetSummary()
+    {
+        VfxEffectDocument doc = ActiveDocument;
+        VfxSimulationSummary sim = VfxCpuSimulator.Simulate(doc, MaxTimelineTick);
+        (double overdraw, int gpuCount, int customMeshCount, bool desktopPass, bool mobilePass) =
+            VfxBatchVerifier.EvaluateBudget(doc, sim);
+        return new VfxBudgetSummary(
+            sim.PeakLiveParticles, overdraw, gpuCount, customMeshCount, desktopPass, mobilePass);
     }
 
     public (VfxTickSnapshot Draft, VfxTickSnapshot? Candidate) EvaluateCurrentTick()

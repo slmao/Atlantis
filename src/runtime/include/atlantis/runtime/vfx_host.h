@@ -5,6 +5,7 @@
 #include <atlantis/asset_system/vfx_artifact.h>
 #include <atlantis/renderer/vfx_particles.h>
 #include <atlantis/rhi/buffer.h>
+#include <atlantis/rhi/compute_pipeline.h>
 #include <atlantis/rhi/device.h>
 #include <atlantis/rhi/hdr_color_target.h>
 #include <atlantis/rhi/pipeline.h>
@@ -21,6 +22,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace atlantis::runtime {
@@ -61,6 +63,7 @@ struct PreparedVfxMeshPlan {
   std::uint32_t firstInstance = 0U;
   std::uint32_t instanceCount = 0U;
   asset_system::VfxMeshShape meshShape = asset_system::VfxMeshShape::Cube;
+  asset_system::AssetGuid customMeshAssetGuid{};
   bool premultipliedAlpha = true;
   std::uint32_t textureHandle = 0U;
   float lightingInfluence = 0.0f;
@@ -129,6 +132,9 @@ class VfxHost {
                         std::string ribbonSoftVertexSpirvPath, std::string ribbonSoftFragmentSpirvPath,
                         std::string copyVertexSpirvPath, std::string copyFragmentSpirvPath);
   void setMeshShaderPaths(std::string meshVertexSpirvPath, std::string meshFragmentSpirvPath);
+  void setGpuShaderPaths(std::string simComputeSpirvPath, std::string particleVertexSpirvPath,
+                         std::string particleFragmentSpirvPath);
+  void setAssetCatalogPath(std::string catalogPath);
 
   [[nodiscard]] std::optional<std::uint32_t> registerProgram(asset_system::VfxProgram program);
   [[nodiscard]] std::optional<std::uint32_t> registerProgramAvfx(std::span<const std::byte> avfxBytes);
@@ -164,9 +170,12 @@ class VfxHost {
   [[nodiscard]] std::uint32_t stepFixedSeconds(double deltaSeconds);
 
   [[nodiscard]] bool hasVisibleParticles() const noexcept {
-    return evaluator_.snapshot().liveParticles > 0U || !evaluator_.snapshot().ribbons.empty();
+    return evaluator_.snapshot().liveParticles > 0U || !evaluator_.snapshot().ribbons.empty() ||
+           !evaluator_.snapshot().gpuEmitters.empty();
   }
   [[nodiscard]] bool hasSoftVfx() const noexcept { return evaluator_.snapshot().hasSoftVfx; }
+  [[nodiscard]] bool hasGpuComputeVfx() const noexcept { return evaluator_.snapshot().hasGpuComputeVfx; }
+  [[nodiscard]] bool needsSampleableDepth() const noexcept { return hasSoftVfx() || hasGpuComputeVfx(); }
   [[nodiscard]] const VfxSimulationSnapshot& snapshot() const noexcept { return evaluator_.snapshot(); }
   [[nodiscard]] VfxEvaluator& evaluator() noexcept { return evaluator_; }
   [[nodiscard]] const VfxEvaluator& evaluator() const noexcept { return evaluator_; }
@@ -216,6 +225,17 @@ class VfxHost {
     std::uint32_t indexCount = 0U;
   };
 
+  struct CustomMeshCacheEntry {
+    bool loadAttempted = false;
+    ProceduralMeshGpu gpu;
+  };
+
+  struct GpuEmitterPoolSlot {
+    std::uint32_t slotOffset = 0U;
+    std::uint32_t slotCapacity = 0U;
+    bool forceReset = true;
+  };
+
   [[nodiscard]] bool ensureBaseGpuResources(rhi::Device& device);
   [[nodiscard]] bool ensurePipelinePools(rhi::Device& device, std::size_t blendCount, std::size_t additiveCount);
   [[nodiscard]] bool ensureSoftPipelinePools(rhi::Device& device, rhi::Extent2D extent, std::size_t softBlendCount,
@@ -225,6 +245,11 @@ class VfxHost {
                                                std::size_t softAddCount);
   [[nodiscard]] bool ensureMeshGpuResources(rhi::Device& device, std::size_t blendCount, std::size_t additiveCount,
                                             std::size_t instanceCount, std::uint32_t neededShapeMask);
+  [[nodiscard]] const ProceduralMeshGpu* resolveCustomMeshGpu(rhi::Device& device,
+                                                              const asset_system::AssetGuid& meshGuid);
+  [[nodiscard]] bool ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D extent, std::size_t emitterCount,
+                                               std::uint32_t totalSlots, std::size_t blendTexCount,
+                                               std::size_t addTexCount, bool& outBuffersRecreated);
   [[nodiscard]] bool ensureInstanceBuffer(rhi::Device& device, std::size_t instanceCount);
   [[nodiscard]] bool ensureRibbonBuffers(rhi::Device& device, std::size_t vertexCount, std::size_t indexCount);
   [[nodiscard]] bool uploadPendingTexture(rhi::Device& device, TextureSlot& slot, const char* debugName);
@@ -234,6 +259,10 @@ class VfxHost {
   }
   [[nodiscard]] bool hasMeshShaderPaths() const noexcept {
     return !meshVertexSpirvPath_.empty() && !meshFragmentSpirvPath_.empty();
+  }
+  [[nodiscard]] bool hasGpuShaderPaths() const noexcept {
+    return !gpuSimComputeSpirvPath_.empty() && !gpuParticleVertexSpirvPath_.empty() &&
+           !gpuParticleFragmentSpirvPath_.empty() && !copyVertexSpirvPath_.empty() && !copyFragmentSpirvPath_.empty();
   }
 
   std::string vertexSpirvPath_;
@@ -248,6 +277,11 @@ class VfxHost {
   std::string copyFragmentSpirvPath_;
   std::string meshVertexSpirvPath_;
   std::string meshFragmentSpirvPath_;
+  std::string gpuSimComputeSpirvPath_;
+  std::string gpuParticleVertexSpirvPath_;
+  std::string gpuParticleFragmentSpirvPath_;
+  std::string assetCatalogPath_;
+  std::optional<asset_system::AssetCatalog> cachedCatalog_;
 
   std::array<ProgramSlot, kMaxPrograms> programSlots_{};
   std::array<TextureSlot, kMaxTextures> textureSlots_{};
@@ -265,6 +299,8 @@ class VfxHost {
   std::vector<renderer::VfxRibbonBatch> scratchSoftAdditiveRibbonBatches_;
   std::vector<renderer::VfxMeshBatch> scratchBlendMeshBatches_;
   std::vector<renderer::VfxMeshBatch> scratchAdditiveMeshBatches_;
+  std::vector<renderer::VfxGpuComputeBatch> scratchGpuBatches_;
+  std::vector<renderer::VfxGpuEmitterParams> scratchGpuParams_;
 
   std::uint32_t lastVisibleParticles_ = 0U;
   std::uint32_t lastCulledParticles_ = 0U;
@@ -279,6 +315,7 @@ class VfxHost {
   bool softInitFailed_ = false;
   bool ribbonInitFailed_ = false;
   bool meshInitFailed_ = false;
+  bool gpuInitFailed_ = false;
   std::vector<std::uint32_t> vertexSpirv_;
   std::vector<std::uint32_t> fragmentSpirv_;
   std::vector<std::uint32_t> softVertexSpirv_;
@@ -291,6 +328,9 @@ class VfxHost {
   std::vector<std::uint32_t> copyFragmentSpirv_;
   std::vector<std::uint32_t> meshVertexSpirv_;
   std::vector<std::uint32_t> meshFragmentSpirv_;
+  std::vector<std::uint32_t> gpuSimComputeSpirv_;
+  std::vector<std::uint32_t> gpuParticleVertexSpirv_;
+  std::vector<std::uint32_t> gpuParticleFragmentSpirv_;
 
   std::unique_ptr<rhi::SampledTexture> whiteTexture_;
   std::unique_ptr<rhi::Sampler> linearSampler_;
@@ -302,6 +342,7 @@ class VfxHost {
   std::unique_ptr<rhi::Buffer> ribbonIndexBuffer_;
   std::unique_ptr<rhi::Buffer> meshInstanceBuffer_;
   std::array<ProceduralMeshGpu, 5U> proceduralMeshes_{};  // indexed by static_cast<size_t>(VfxMeshShape)
+  std::unordered_map<asset_system::AssetId, CustomMeshCacheEntry> customMeshes_;
 
   std::vector<std::unique_ptr<rhi::Pipeline>> blendPipelines_;
   std::vector<std::unique_ptr<rhi::Pipeline>> additivePipelines_;
@@ -317,6 +358,21 @@ class VfxHost {
   std::unique_ptr<rhi::Pipeline> softCopyPipeline_;
   std::unique_ptr<rhi::HdrColorTarget> softHdrTarget_;
   rhi::Extent2D softTargetExtent_{0U, 0U};
+
+  // Spec 0291 R4: lazy GPU compute simulation resources (0 B until a GpuCompute emitter is visible).
+  std::unique_ptr<rhi::ComputePipeline> gpuSimPipeline_;
+  std::unique_ptr<rhi::Buffer> gpuParamsBuffer_;
+  std::unique_ptr<rhi::Buffer> gpuStateBuffer_;
+  std::unique_ptr<rhi::Buffer> gpuInstanceBuffer_;
+  std::uint32_t gpuPoolCapacity_ = 0U;
+  std::uint32_t gpuPoolNextOffset_ = 0U;
+  rhi::ResourceState gpuStateIncoming_ = rhi::ResourceState::Undefined;
+  std::unordered_map<std::uint64_t, GpuEmitterPoolSlot> gpuPoolSlots_;
+  std::unique_ptr<rhi::Pipeline> gpuCopyPipeline_;
+  std::unique_ptr<rhi::HdrColorTarget> gpuHdrTarget_;
+  rhi::Extent2D gpuTargetExtent_{0U, 0U};
+  std::vector<std::unique_ptr<rhi::Pipeline>> gpuBlendPipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> gpuAdditivePipelines_;
 };
 
 }  // namespace atlantis::runtime

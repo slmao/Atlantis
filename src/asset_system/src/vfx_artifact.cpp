@@ -112,6 +112,12 @@ class ByteReader {
   return false;
 }
 
+[[nodiscard]] bool usesF5Features(const VfxEmitterProgram& e) noexcept {
+  return e.simulationTier != VfxSimulationTier::CpuDeterministic ||
+         e.depthCollisionMode != VfxDepthCollisionMode::Off ||
+         e.customMeshAssetGuid != AssetGuid{};
+}
+
 [[nodiscard]] atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeWithSchema(
     const VfxProgram& program, std::uint32_t schemaVersion) {
   using R = atlantis::Result<std::vector<std::byte>, VfxArtifactError>;
@@ -121,20 +127,26 @@ class ByteReader {
   if (schemaVersion == kVfxArtifactSchemaVersionV1) {
     for (const auto& e : program.emitters) {
       if (e.renderMode == VfxRenderMode::Ribbon || !e.subEmitters.empty() || e.triggeredOnly ||
-          e.lightingInfluence != 0.0f || e.fogInfluence != 0.0f || usesF4Features(e)) {
+          e.lightingInfluence != 0.0f || e.fogInfluence != 0.0f || usesF4Features(e) || usesF5Features(e)) {
         return R::Err(VfxArtifactError::InvalidEmitter);
       }
     }
   } else if (schemaVersion == kVfxArtifactSchemaVersionV2) {
     for (const auto& e : program.emitters) {
       if (!e.subEmitters.empty() || e.triggeredOnly || e.lightingInfluence != 0.0f || e.fogInfluence != 0.0f ||
-          usesF4Features(e)) {
+          usesF4Features(e) || usesF5Features(e)) {
         return R::Err(VfxArtifactError::InvalidEmitter);
       }
     }
   } else if (schemaVersion == kVfxArtifactSchemaVersionV3) {
     for (const auto& e : program.emitters) {
-      if (usesF4Features(e)) {
+      if (usesF4Features(e) || usesF5Features(e)) {
+        return R::Err(VfxArtifactError::InvalidEmitter);
+      }
+    }
+  } else if (schemaVersion == kVfxArtifactSchemaVersionV4) {
+    for (const auto& e : program.emitters) {
+      if (usesF5Features(e)) {
         return R::Err(VfxArtifactError::InvalidEmitter);
       }
     }
@@ -260,7 +272,7 @@ class ByteReader {
       }
     }
 
-    if (schemaVersion >= kVfxArtifactSchemaVersion) {
+    if (schemaVersion >= kVfxArtifactSchemaVersionV4) {
       // Spec 0290 F4 extension block (64 B per emitter).
       writeU8(out, static_cast<std::uint8_t>(e.collisionMode));
       writeU8(out, static_cast<std::uint8_t>(e.meshShape));
@@ -277,6 +289,16 @@ class ByteReader {
       writeF32(out, e.collisionRadius);
       for (float v : e.meshScale) writeF32(out, v);
       for (float v : e.spinAxis) writeF32(out, v);
+    }
+
+    if (schemaVersion >= kVfxArtifactSchemaVersion) {
+      // Spec 0291 F5 extension block (24 B per emitter).
+      writeU8(out, static_cast<std::uint8_t>(e.simulationTier));
+      writeU8(out, static_cast<std::uint8_t>(e.depthCollisionMode));
+      writeU8(out, 0U);
+      writeU8(out, 0U);
+      writeF32(out, e.depthCollisionThickness);
+      for (std::byte b : e.customMeshAssetGuid.bytes) out.push_back(b);
     }
   }
 
@@ -464,7 +486,26 @@ atlantis::Result<bool, VfxArtifactError> validateVfxProgram(const VfxProgram& pr
     if (static_cast<std::uint8_t>(e.meshShape) > static_cast<std::uint8_t>(VfxMeshShape::Ring)) {
       return R::Err(VfxArtifactError::InvalidEmitter);
     }
-    if (e.renderMode == VfxRenderMode::Mesh && e.meshShape == VfxMeshShape::None) {
+    if (e.renderMode == VfxRenderMode::Mesh && e.meshShape == VfxMeshShape::None &&
+        e.customMeshAssetGuid == AssetGuid{}) {
+      return R::Err(VfxArtifactError::InvalidEmitter);
+    }
+    if (e.customMeshAssetGuid != AssetGuid{} && e.renderMode != VfxRenderMode::Mesh) {
+      return R::Err(VfxArtifactError::InvalidEmitter);
+    }
+    if (static_cast<std::uint8_t>(e.simulationTier) > static_cast<std::uint8_t>(VfxSimulationTier::GpuCompute)) {
+      return R::Err(VfxArtifactError::InvalidEmitter);
+    }
+    if (static_cast<std::uint8_t>(e.depthCollisionMode) > static_cast<std::uint8_t>(VfxDepthCollisionMode::Kill)) {
+      return R::Err(VfxArtifactError::InvalidEmitter);
+    }
+    if (!isFiniteFloat(e.depthCollisionThickness) || e.depthCollisionThickness < 0.01f ||
+        e.depthCollisionThickness > 10.0f) {
+      return R::Err(VfxArtifactError::InvalidValue);
+    }
+    if (e.simulationTier == VfxSimulationTier::GpuCompute &&
+        ((e.renderMode != VfxRenderMode::Billboard && e.renderMode != VfxRenderMode::StretchedBillboard) ||
+         !e.subEmitters.empty() || e.triggeredOnly)) {
       return R::Err(VfxArtifactError::InvalidEmitter);
     }
     if (!isFiniteFloat(e.turbulenceStrength) || e.turbulenceStrength < 0.0f ||
@@ -541,6 +582,10 @@ atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifact(con
   return encodeWithSchema(program, kVfxArtifactSchemaVersion);
 }
 
+atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifactV4(const VfxProgram& program) {
+  return encodeWithSchema(program, kVfxArtifactSchemaVersionV4);
+}
+
 atlantis::Result<std::vector<std::byte>, VfxArtifactError> encodeVfxArtifactV3(const VfxProgram& program) {
   return encodeWithSchema(program, kVfxArtifactSchemaVersionV3);
 }
@@ -572,7 +617,8 @@ atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const
     return R::Err(VfxArtifactError::TooSmall);
   }
   if (schemaVersion != kVfxArtifactSchemaVersionV1 && schemaVersion != kVfxArtifactSchemaVersionV2 &&
-      schemaVersion != kVfxArtifactSchemaVersionV3 && schemaVersion != kVfxArtifactSchemaVersion) {
+      schemaVersion != kVfxArtifactSchemaVersionV3 && schemaVersion != kVfxArtifactSchemaVersionV4 &&
+      schemaVersion != kVfxArtifactSchemaVersion) {
     return R::Err(VfxArtifactError::UnsupportedSchema);
   }
   if (flags != 0U || reserved != 0U) return R::Err(VfxArtifactError::MalformedData);
@@ -609,7 +655,7 @@ atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const
   }
 
   const std::uint8_t maxRenderByte = schemaVersion == kVfxArtifactSchemaVersionV1 ? 1U
-                                     : (schemaVersion < kVfxArtifactSchemaVersion ? 2U : 3U);
+                                     : (schemaVersion < kVfxArtifactSchemaVersionV4 ? 2U : 3U);
   program.emitters.resize(emitterCount);
   for (auto& e : program.emitters) {
     std::uint8_t enabledByte = 0;
@@ -711,7 +757,7 @@ atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const
       }
       e.triggeredOnly = trigOnlyByte != 0U;
       e.subEmitters.resize(subCount);
-      const std::uint8_t maxTriggerByte = schemaVersion >= kVfxArtifactSchemaVersion ? 3U : 2U;
+      const std::uint8_t maxTriggerByte = schemaVersion >= kVfxArtifactSchemaVersionV4 ? 3U : 2U;
       for (auto& rule : e.subEmitters) {
         std::uint8_t trigByte = 0;
         std::uint8_t inhColorByte = 0;
@@ -730,7 +776,7 @@ atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const
       }
     }
 
-    if (schemaVersion >= kVfxArtifactSchemaVersion) {
+    if (schemaVersion >= kVfxArtifactSchemaVersionV4) {
       std::uint8_t colByte = 0;
       std::uint8_t meshByte = 0;
       std::uint8_t f4Pad0 = 0;
@@ -756,6 +802,29 @@ atlantis::Result<VfxProgram, VfxArtifactError> decodeVfxArtifact(std::span<const
       }
       e.collisionMode = static_cast<VfxCollisionMode>(colByte);
       e.meshShape = static_cast<VfxMeshShape>(meshByte);
+    }
+
+    if (schemaVersion >= kVfxArtifactSchemaVersion) {
+      std::uint8_t tierByte = 0;
+      std::uint8_t depthColByte = 0;
+      std::uint8_t f5Pad0 = 0;
+      std::uint8_t f5Pad1 = 0;
+      if (!reader.readU8(tierByte) || !reader.readU8(depthColByte) || !reader.readU8(f5Pad0) || !reader.readU8(f5Pad1) ||
+          !reader.readF32(e.depthCollisionThickness)) {
+        return R::Err(VfxArtifactError::MalformedData);
+      }
+      for (std::byte& b : e.customMeshAssetGuid.bytes) {
+        std::uint8_t raw = 0;
+        if (!reader.readU8(raw)) return R::Err(VfxArtifactError::MalformedData);
+        b = static_cast<std::byte>(raw);
+      }
+      if (tierByte > static_cast<std::uint8_t>(VfxSimulationTier::GpuCompute) ||
+          depthColByte > static_cast<std::uint8_t>(VfxDepthCollisionMode::Kill) ||
+          f5Pad0 != 0U || f5Pad1 != 0U) {
+        return R::Err(VfxArtifactError::MalformedData);
+      }
+      e.simulationTier = static_cast<VfxSimulationTier>(tierByte);
+      e.depthCollisionMode = static_cast<VfxDepthCollisionMode>(depthColByte);
     }
   }
 

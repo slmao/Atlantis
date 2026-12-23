@@ -26,7 +26,12 @@ public sealed record VfxBatchAssetResult(
     int WarningCount,
     IReadOnlyList<string> Messages,
     ulong TotalCollisions = 0UL,
-    int MeshEmitterCount = 0);
+    int MeshEmitterCount = 0,
+    double EstimatedPeakOverdraw = 0.0,
+    int GpuComputeEmitterCount = 0,
+    int CustomMeshEmitterCount = 0,
+    bool DesktopBudgetPass = true,
+    bool MobileBudgetPass = true);
 
 public sealed record VfxBatchVerificationReport(
     string Schema,
@@ -48,6 +53,36 @@ public static class VfxBatchVerifier
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
     };
+
+    public static (double EstimatedPeakOverdraw, int GpuComputeEmitterCount, int CustomMeshEmitterCount, bool DesktopBudgetPass, bool MobileBudgetPass)
+        EvaluateBudget(VfxEffectDocument doc, VfxSimulationSummary sim)
+    {
+        int gpuComputeCount = doc.Emitters.Count(static e => e.SimulationTier == VfxSimulationTierKind.GpuCompute);
+        int customMeshCount = doc.Emitters.Count(static e =>
+            VfxBinaryCompiler.TryParseCanonicalGuidBytes(e.CustomMeshAssetGuid, out byte[] b) && b.Any(static x => x != 0));
+
+        // Conservative screen-space overdraw estimate on a 4 m x 4 m reference view plane (16 m^2).
+        const double referenceViewAreaM2 = 16.0;
+        double peakOverdraw = 0.0;
+        foreach (VfxTickSnapshot snap in sim.KeyframeSnapshots.Values)
+        {
+            double frameArea = 0.0;
+            foreach (VfxSimulatedParticle p in snap.Particles)
+            {
+                if (p.Alpha <= 0.01f) continue;
+                double w = Math.Max(0.0, p.Width);
+                double h = Math.Max(0.0, p.Height);
+                frameArea += w * h;
+            }
+            double overdraw = frameArea / referenceViewAreaM2;
+            if (overdraw > peakOverdraw) peakOverdraw = overdraw;
+        }
+        peakOverdraw = Math.Round(peakOverdraw, 3);
+
+        bool desktopPass = sim.PeakLiveParticles <= 65536 && peakOverdraw <= 24.0;
+        bool mobilePass = sim.PeakLiveParticles <= 256 && peakOverdraw <= 4.0 && gpuComputeCount == 0;
+        return (peakOverdraw, gpuComputeCount, customMeshCount, desktopPass, mobilePass);
+    }
 
     public static VfxBatchVerificationReport VerifyDirectory(
         string directoryPath,
@@ -85,12 +120,16 @@ public static class VfxBatchVerifier
                 List<string> messages = compile.Diagnostics.Select(static d => $"[{d.Severity}] {d.Code}: {d.Message}").ToList();
 
                 int meshEmitterCount = doc.Emitters.Count(static e => e.RenderMode == VfxRenderKind.Mesh);
+                int gpuComputeEmitterCount = doc.Emitters.Count(static e => e.SimulationTier == VfxSimulationTierKind.GpuCompute);
+                int customMeshEmitterCount = doc.Emitters.Count(static e =>
+                    VfxBinaryCompiler.TryParseCanonicalGuidBytes(e.CustomMeshAssetGuid, out byte[] b) && b.Any(static x => x != 0));
                 if (!compile.IsOk || compile.AvfxBytes is null)
                 {
                     results.Add(new VfxBatchAssetResult(
                         full, doc.Id, Passed: false, 0, null,
                         doc.Emitters.Count, doc.Emitters.Sum(static e => e.SubEmitters.Count),
-                        0, 0, 0, 0, errors, warnings, messages, 0UL, meshEmitterCount));
+                        0, 0, 0, 0, errors, warnings, messages, 0UL, meshEmitterCount,
+                        0.0, gpuComputeEmitterCount, customMeshEmitterCount, false, false));
                     continue;
                 }
 
@@ -112,6 +151,7 @@ public static class VfxBatchVerifier
                     if (!allFinite) break;
                 }
 
+                (double peakOverdraw, int gpuCount, int customCount, bool desktopPass, bool mobilePass) = EvaluateBudget(doc, sim);
                 string sha = Convert.ToHexStringLower(SHA256.HashData(compile.AvfxBytes));
                 bool passed = compile.IsOk && errors == 0 && allFinite;
                 results.Add(new VfxBatchAssetResult(
@@ -130,7 +170,12 @@ public static class VfxBatchVerifier
                     warnings,
                     messages,
                     sim.TotalCollisions,
-                    meshEmitterCount));
+                    meshEmitterCount,
+                    peakOverdraw,
+                    gpuCount,
+                    customCount,
+                    desktopPass,
+                    mobilePass));
             }
             catch (Exception ex)
             {
@@ -212,8 +257,18 @@ public static class VfxRuntimePreviewLauncher
         string safeName = string.Concat(doc.Id.Select(static c =>
             (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c is '_' or '-' ? c : '_'));
         string avfxPath = Path.Combine(outputDir, $"{safeName}.avfx");
-        File.WriteAllBytes(avfxPath, compile.AvfxBytes);
+        string tmpPath = avfxPath + $".tmp.{Guid.NewGuid():N}";
+        File.WriteAllBytes(tmpPath, compile.AvfxBytes);
+        File.Move(tmpPath, avfxPath, overwrite: true);
         return (true, avfxPath, $"Compiled '{doc.Id}' ({compile.AvfxBytes.Length} B) -> '{avfxPath}'.");
+    }
+
+    public static (bool Ok, string? AvfxPath, string Message) WriteHotReloadAvfx(VfxEffectDocument doc, string outputDir)
+    {
+        (bool ok, string? avfxPath, string msg) = WritePreviewAvfx(doc, outputDir);
+        return ok
+            ? (true, avfxPath, $"Hot-reload .avfx exported atomically -> '{avfxPath}'.")
+            : (false, null, msg);
     }
 
     public static IReadOnlyList<string> BuildPreviewArguments(

@@ -77,8 +77,8 @@ public static partial class Program
             Check(litEdit.Ok && MathF.Abs(ws.ActiveDocument.FindEmitter("smoke_puff")!.LightingInfluence - 0.65f) < 1e-4f,
                 "vfx-editor: commits F3 lightingInfluence edit on smoke_puff");
             var (previewOk, avfxFile, _) = ws.PrepareVulkanPreviewAvfx(tmpDir);
-            Check(previewOk && avfxFile is not null && File.Exists(avfxFile) && File.ReadAllBytes(avfxFile)[4] == 4,
-                "vfx-editor: PrepareVulkanPreviewAvfx writes valid .avfx v4 artifact");
+            Check(previewOk && avfxFile is not null && File.Exists(avfxFile) && File.ReadAllBytes(avfxFile)[4] == 5,
+                "vfx-editor: PrepareVulkanPreviewAvfx writes valid .avfx v5 artifact");
 
             // Spec 0290 F4: arcane_vortex & debris_shatter templates, F4 force/collision edits, collision telemetry.
             ws.LoadTemplate("arcane_vortex");
@@ -92,6 +92,34 @@ public static partial class Program
             var (debSum, _) = ws.SimulateSummaries();
             Check(debSum.TotalCollisions > 0UL && debSum.TotalSubEmitterSpawns > 0UL,
                 "vfx-editor: debris_shatter reports plane collisions and OnCollision sub-emitter spawns");
+
+            // Spec 0291 F5: gpu_ember_storm & custom_mesh_barrage templates, curve/gradient commit + undo, budget audit, atomic hot-reload .avfx export.
+            ws.LoadTemplate("gpu_ember_storm");
+            Check(ws.ActiveDocument.Id == "fx.gpu_ember_storm", "vfx-editor: loads gpu_ember_storm template");
+            VfxBudgetSummary emberBudget = ws.ComputeCurrentBudgetSummary();
+            Check(emberBudget.GpuComputeEmitterCount == 1 && emberBudget.DesktopBudgetPass && !emberBudget.MobileBudgetPass,
+                "vfx-editor: gpu_ember_storm reports Desktop PASS / Mobile WARN budget summary");
+
+            ws.LoadTemplate("custom_mesh_barrage");
+            Check(ws.ActiveDocument.Id == "fx.custom_mesh_barrage", "vfx-editor: loads custom_mesh_barrage template");
+            VfxBudgetSummary barrageBudget = ws.ComputeCurrentBudgetSummary();
+            Check(barrageBudget.CustomMeshEmitterCount == 1, "vfx-editor: custom_mesh_barrage detects custom StaticMesh emitter");
+
+            VfxOperationResult curveCommit = ws.CommitSizeCurve("dimpled_orbs", VfxEmitterModel.MakeConstantCurve(1.5f));
+            Check(curveCommit.Ok && MathF.Abs(ws.ActiveDocument.FindEmitter("dimpled_orbs")!.SizeOverLifeLut[8] - 1.5f) < 1e-4f,
+                "vfx-editor: CommitSizeCurve updates emitter size curve");
+            Check(ws.Undo().Ok && MathF.Abs(ws.ActiveDocument.FindEmitter("dimpled_orbs")!.SizeOverLifeLut[8] - 1.0f) < 1e-4f,
+                "vfx-editor: Undo restores size curve");
+
+            float[] grad = VfxEmitterModel.MakeIdentityColorLut();
+            grad[63] = 0.15f;
+            VfxOperationResult gradCommit = ws.CommitColorGradient("dimpled_orbs", grad);
+            Check(gradCommit.Ok && MathF.Abs(ws.ActiveDocument.FindEmitter("dimpled_orbs")!.ColorOverLifeLut[63] - 0.15f) < 1e-4f,
+                "vfx-editor: CommitColorGradient updates color gradient");
+
+            var (hotOk, hotPath, _) = ws.ExportHotReloadAvfx(tmpDir);
+            Check(hotOk && hotPath is not null && File.Exists(hotPath) && File.ReadAllBytes(hotPath)[4] == 5,
+                "vfx-editor: ExportHotReloadAvfx writes atomic .avfx v5 artifact");
         }
         finally
         {

@@ -1142,6 +1142,12 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
       if (vfxMeshVs.has_value() && vfxMeshFs.has_value()) {
         vfxHost_.setMeshShaderPaths(vfxMeshVs->string(), vfxMeshFs->string());
       }
+      const auto vfxGpuSimCs = manifest.value().resolveComputeSpirv("vfx/gpu_sim");
+      const auto vfxGpuVs = manifest.value().resolveVertexSpirv("vfx_gpu_particle");
+      const auto vfxGpuFs = manifest.value().resolveFragmentSpirv("vfx_gpu_particle");
+      if (vfxGpuSimCs.has_value() && vfxGpuVs.has_value() && vfxGpuFs.has_value()) {
+        vfxHost_.setGpuShaderPaths(vfxGpuSimCs->string(), vfxGpuVs->string(), vfxGpuFs->string());
+      }
     }
   } else {
     const auto* decalArt = renderPipeline_->shaders().findArtifact("projected_decal");
@@ -1175,6 +1181,17 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     if (vfxMeshArt != nullptr) {
       vfxHost_.setMeshShaderPaths(vfxMeshArt->vertexSpirv.string(), vfxMeshArt->fragmentSpirv.string());
     }
+    const auto* vfxGpuArt = renderPipeline_->shaders().findArtifact("vfx_gpu_particle");
+    if (vfxGpuArt != nullptr) {
+      const auto simPath = vfxGpuArt->vertexSpirv.parent_path() / "vfx_gpu_sim.comp.spv";
+      if (std::filesystem::exists(simPath)) {
+        vfxHost_.setGpuShaderPaths(simPath.string(), vfxGpuArt->vertexSpirv.string(),
+                                   vfxGpuArt->fragmentSpirv.string());
+      }
+    }
+  }
+  if (!assetCatalogPath_.empty()) {
+    vfxHost_.setAssetCatalogPath(assetCatalogPath_);
   }
 
   lifecycle_.markRunning();
@@ -2648,10 +2665,10 @@ void RuntimeApplication::runFrame() {
       .enableDeferredPath = kEnableDeferredPath,
 #ifdef ATLANTIS_OPAQUE_PROBE
       .allowPlanar = false,
-      .preserveSampleableDepth = probeDeferred_ || decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() || vfxHost_.hasSoftVfx(),
+      .preserveSampleableDepth = probeDeferred_ || decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() || vfxHost_.needsSampleableDepth(),
 #else
       .allowPlanar = true,
-      .preserveSampleableDepth = decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() || vfxHost_.hasSoftVfx(),
+      .preserveSampleableDepth = decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() || vfxHost_.needsSampleableDepth(),
 #endif
       .diffuseGiSurfaceCache = (diffuseGiSurfaceCache_ && !diffuseGiSurfaceCache_->bomWords.empty())
                                    ? &*diffuseGiSurfaceCache_

@@ -712,6 +712,63 @@ void VfxEvaluator::stepInstanceTick(InstanceSlot& inst, std::uint32_t& worldLive
       continue;
     }
 
+    // Spec 0291 R4: GPU Compute emitter offload path (tracks lifecycle & spawn deltas in O(1) without CPU particles).
+    if (offloadGpuComputeToDevice_ && em.simulationTier == asset_system::VfxSimulationTier::GpuCompute) {
+      ++rt.gpuPendingTicks;
+      std::uint32_t toSpawn = 0U;
+      if (!em.enabled || em.triggeredOnly || inst.state == VfxInstanceState::Draining) {
+        rt.emissionFinished = true;
+      } else if (t >= em.startTick) {
+        const std::uint32_t elapsed = t - em.startTick;
+        const std::uint32_t effectiveLoops = inst.forceLooping ? 0U : em.loopCount;
+        const std::uint32_t period = std::max<std::uint32_t>(1U, em.loopPeriodTicks);
+        const std::uint32_t loopIdx = effectiveLoops == 1U ? 0U : (elapsed / period);
+        const std::uint32_t cycleTick = effectiveLoops == 1U ? elapsed : (elapsed % period);
+        const bool inLoopBudget = (effectiveLoops == 0U) || (loopIdx < effectiveLoops);
+
+        if (inLoopBudget) {
+          if (em.burstCount > 0U && cycleTick == 0U) {
+            toSpawn += em.burstCount;
+          }
+          if (em.ratePerSecond > 0.0f && (em.emitDurationTicks == 0U || cycleTick < em.emitDurationTicks)) {
+            const double perTick = static_cast<double>(em.ratePerSecond) / static_cast<double>(prog.tickHz);
+            rt.rateAccumulatorFixed +=
+                static_cast<std::uint64_t>(std::llround(perTick * static_cast<double>(kFixedRateScale)));
+            const std::uint32_t rateSpawn = static_cast<std::uint32_t>(rt.rateAccumulatorFixed / kFixedRateScale);
+            rt.rateAccumulatorFixed %= kFixedRateScale;
+            toSpawn += rateSpawn;
+          }
+        }
+
+        if (effectiveLoops == 1U) {
+          const std::uint32_t maxEmitTick = em.ratePerSecond > 0.0f ? em.emitDurationTicks : 0U;
+          rt.emissionFinished = (elapsed > maxEmitTick);
+        } else if (effectiveLoops > 1U) {
+          rt.emissionFinished = (loopIdx >= effectiveLoops);
+        } else {
+          rt.emissionFinished = false;
+        }
+      } else {
+        rt.emissionFinished = false;
+      }
+
+      if (toSpawn > 0U) {
+        rt.gpuPendingSpawnCount += toSpawn;
+        rt.gpuHasSpawned = true;
+        rt.gpuTicksSinceLastSpawn = 0U;
+        rt.gpuEstimatedLive = std::min(em.capacity, rt.gpuEstimatedLive + toSpawn);
+      } else if (rt.gpuHasSpawned) {
+        ++rt.gpuTicksSinceLastSpawn;
+        if (rt.gpuTicksSinceLastSpawn >= em.lifeTicksMax) {
+          rt.gpuEstimatedLive = 0U;
+        }
+      }
+
+      if (!rt.emissionFinished) allEmittersFinished = false;
+      instanceLive += rt.gpuEstimatedLive;
+      continue;
+    }
+
     // 1. Cull particles dead on or before tick t: alive on [birthTick, birthTick + lifeTicks).
     std::size_t write = 0U;
     for (std::size_t i = 0U; i < rt.particles.size(); ++i) {
@@ -942,7 +999,7 @@ void VfxEvaluator::stepOneTick() {
   for (const auto& slot : slots_) {
     if (!slot.occupied) continue;
     for (const auto& rt : slot.emitters) {
-      liveNow += static_cast<std::uint32_t>(rt.particles.size());
+      liveNow += static_cast<std::uint32_t>(rt.particles.size()) + rt.gpuEstimatedLive;
     }
   }
   peakLiveParticles_ = std::max(peakLiveParticles_, liveNow);
@@ -974,6 +1031,26 @@ std::uint32_t VfxEvaluator::stepFixedSeconds(double deltaSeconds) {
   return ticks;
 }
 
+void VfxEvaluator::consumeGpuDispatchDeltas() noexcept {
+  for (auto& slot : slots_) {
+    if (!slot.occupied) continue;
+    for (auto& rt : slot.emitters) {
+      if (rt.gpuPendingSpawnCount > 0U) {
+        rt.gpuSpawnCursor += rt.gpuPendingSpawnCount;
+        rt.gpuPendingSpawnCount = 0U;
+      }
+      rt.gpuPendingTicks = 0U;
+      rt.gpuNeedsReset = false;
+    }
+  }
+  for (auto& g : snapshot_.gpuEmitters) {
+    g.spawnBegin += g.pendingSpawnCount;
+    g.pendingSpawnCount = 0U;
+    g.pendingTicks = 0U;
+    g.needsReset = false;
+  }
+}
+
 void VfxEvaluator::rebuildSnapshot() {
   snapshot_.totalTicksStepped = totalTicksStepped_;
   snapshot_.activeInstances = activeInstanceCount_;
@@ -986,8 +1063,10 @@ void VfxEvaluator::rebuildSnapshot() {
   snapshot_.collisionEvents = collisionEvents_;
   snapshot_.cumulativeParticleTicks = cumulativeParticleTicks_;
   snapshot_.hasSoftVfx = false;
+  snapshot_.hasGpuComputeVfx = false;
   snapshot_.particles.clear();
   snapshot_.ribbons.clear();
+  snapshot_.gpuEmitters.clear();
 
   bool hasBounds = false;
   std::array<float, 3> bMin{0.0f, 0.0f, 0.0f};
@@ -1005,9 +1084,12 @@ void VfxEvaluator::rebuildSnapshot() {
     }
   };
 
-  for (const auto& slot : slots_) {
+  for (std::size_t slotIdx = 0U; slotIdx < slots_.size(); ++slotIdx) {
+    const auto& slot = slots_[slotIdx];
     if (!slot.occupied || slot.program == nullptr) continue;
     const auto& prog = *slot.program;
+    const std::uint64_t instHandle =
+        encodeHandle(sceneGeneration_, static_cast<std::uint16_t>(slotIdx), slot.slotGeneration);
     std::array<float, 3> right{}, up{}, forward{};
     buildBasis(slot.transform.normal, right, up, forward);
 
@@ -1023,6 +1105,38 @@ void VfxEvaluator::rebuildSnapshot() {
           lerpFloat(1.0f, slot.tintOverride[1], tintW),
           lerpFloat(1.0f, slot.tintOverride[2], tintW),
       };
+
+      if (offloadGpuComputeToDevice_ && em.simulationTier == asset_system::VfxSimulationTier::GpuCompute) {
+        if (rt.gpuEstimatedLive > 0U || rt.gpuPendingSpawnCount > 0U) {
+          ++snapshot_.activeEmitters;
+          snapshot_.liveParticles += rt.gpuEstimatedLive;
+          snapshot_.hasGpuComputeVfx = true;
+          snapshot_.gpuEmitters.push_back(VfxSnapshotGpuEmitter{
+              .instanceHandle = instHandle,
+              .instanceOrderId = slot.orderId,
+              .emitterIndex = static_cast<std::uint32_t>(eIdx),
+              .emitter = &em,
+              .transform = slot.transform,
+              .seed = slot.seed ^ em.stableHash,
+              .tickHz = prog.tickHz,
+              .instanceTick = slot.instanceTick,
+              .spawnBegin = rt.gpuSpawnCursor,
+              .pendingSpawnCount = rt.gpuPendingSpawnCount,
+              .pendingTicks = rt.gpuPendingTicks,
+              .estimatedLiveParticles = rt.gpuEstimatedLive,
+              .needsReset = rt.gpuNeedsReset,
+              .tintedBaseColorRgba = {
+                  em.baseColorRgba[0] * instTint[0],
+                  em.baseColorRgba[1] * instTint[1],
+                  em.baseColorRgba[2] * instTint[2],
+                  em.baseColorRgba[3],
+              },
+              .effectiveHdrIntensity = instIntensity,
+          });
+          growBounds(slot.transform.position, 4.0f * std::max(1.0f, slot.transform.scale));
+        }
+        continue;
+      }
 
       if (em.renderMode == asset_system::VfxRenderMode::Ribbon) {
         if (!rt.ribbonPoints.empty()) ++snapshot_.activeEmitters;
@@ -1170,6 +1284,7 @@ void VfxEvaluator::rebuildSnapshot() {
         sp.blendMode = em.blendMode;
         sp.proceduralShape = em.proceduralShape;
         sp.meshShape = em.meshShape;
+        sp.customMeshAssetGuid = em.customMeshAssetGuid;
         sp.textureSlotIndex = em.textureSlotIndex;
         sp.instanceOrderId = slot.orderId;
         sp.emitterIndex = static_cast<std::uint32_t>(eIdx);

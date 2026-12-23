@@ -731,7 +731,8 @@ void VulkanCommandList::bindSecondaryVertexBuffer(atlantis::rhi::Buffer& buffer)
 
 void VulkanCommandList::bindStorageBuffer(atlantis::rhi::Buffer& buffer) {
   if (!recordingValid_) return;
-  ATLANTIS_CHECK(buffer.purpose() == atlantis::rhi::BufferPurpose::Storage);
+  ATLANTIS_CHECK(buffer.purpose() == atlantis::rhi::BufferPurpose::Storage ||
+                 buffer.purpose() == atlantis::rhi::BufferPurpose::StorageReadWrite);
   ATLANTIS_CHECK(boundDescriptorSet_ != VK_NULL_HANDLE);
   ATLANTIS_CHECK(boundHasVertexStorageBuffer_);
   auto& vulkanBuffer = static_cast<VulkanBuffer&>(buffer);

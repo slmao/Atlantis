@@ -104,6 +104,7 @@ enum class ResourceState {
   ComputeShaderWrite,          // Spec 0256 / ADR 0294 -- compute storage-buffer write/read-write
   ComputeShaderSampledRead,    // Spec 0256 / ADR 0294 -- compute sampled-image read
   FragmentStorageRead,         // Spec 0256 / ADR 0294 -- fragment read-only storage buffer
+  VertexStorageRead,           // Spec 0291 / ADR 0328 -- vertex read-only storage buffer (after compute write)
 };
 
 // Spec 0007's one depth format. A single-variant enum, not a bare

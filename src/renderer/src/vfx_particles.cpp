@@ -52,6 +52,16 @@ rhi::VertexInputLayout vfxMeshVertexInputLayout() {
   return layout;
 }
 
+rhi::VertexInputLayout vfxGpuParticleVertexInputLayout() {
+  return rhi::VertexInputLayout{
+      .strideBytes = sizeof(float) * 4U,
+      .attributes = {
+          {.location = 0U, .offsetBytes = 0U, .format = rhi::VertexAttributeFormat::Float2},
+          {.location = 1U, .offsetBytes = 8U, .format = rhi::VertexAttributeFormat::Float2},
+      },
+  };
+}
+
 std::array<float, 16> vfxQuadVertices() noexcept {
   return {
       -0.5f, -0.5f, 0.0f, 1.0f,
@@ -302,6 +312,67 @@ std::uint32_t recordVfxSoftPass(rhi::CommandList& commandList, rhi::Buffer& came
   if (!vfx.softAdditiveRibbonBatches.empty()) {
     draws += recordRibbonSpan(commandList, cameraUniformBuffer, vfx, vfx.softAdditiveRibbonBatches,
                               0U, vfx.softAdditiveRibbonBatches.size(), &depthTarget);
+  }
+  return draws;
+}
+
+void recordVfxGpuSimPass(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
+                         const rhi::Texture& depthTarget, const VfxRenderInput& vfx) {
+  if (!vfx.hasGpuComputeVfx()) return;
+  ATLANTIS_CHECK_MSG(depthTarget.isSampleable(), "recordVfxGpuSimPass(): depthTarget must be sampleable");
+  commandList.bindComputePipeline(*vfx.gpuSimPipeline);
+  commandList.bindComputeUniformBuffer(0U, cameraUniformBuffer);
+  commandList.bindComputeDepthTexture(1U, depthTarget, *vfx.depthSampler);
+  commandList.bindComputeStorageBuffer(2U, *vfx.gpuParamsBuffer);
+  commandList.bindComputeStorageBuffer(3U, *vfx.gpuStateBuffer);
+  commandList.bindComputeStorageBuffer(4U, *vfx.gpuInstanceBuffer);
+  for (const auto& batch : vfx.gpuBatches) {
+    if (batch.slotCapacity == 0U) continue;
+    const VfxGpuSimPushConstants push{
+        .emitterIndex = batch.emitterParamIndex,
+        .slotOffset = batch.slotOffset,
+        .slotCapacity = batch.slotCapacity,
+        .resetAll = batch.resetSlots ? 1U : 0U,
+    };
+    commandList.pushComputeConstant(&push, sizeof(push));
+    const std::uint32_t groupsX = (batch.slotCapacity + 63U) / 64U;
+    commandList.dispatch(groupsX, 1U, 1U);
+  }
+}
+
+std::uint32_t recordVfxGpuDrawPass(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
+                                   const VfxRenderInput& vfx) {
+  if (!vfx.hasGpuComputeVfx()) return 0U;
+  std::uint32_t draws = 0U;
+  // Draw PremultipliedAlpha batches first, then Additive batches.
+  for (int passPhase = 0; passPhase < 2; ++passPhase) {
+    const bool wantPremult = passPhase == 0;
+    for (const auto& batch : vfx.gpuBatches) {
+      if (batch.slotCapacity == 0U || batch.premultipliedAlpha != wantPremult) continue;
+      rhi::Pipeline* pipe = batch.pipeline != nullptr
+                                ? batch.pipeline
+                                : (wantPremult ? vfx.gpuBlendPipeline : vfx.gpuAdditivePipeline);
+      if (pipe == nullptr) continue;
+      const rhi::SampledTexture& texture = batch.texture != nullptr ? *batch.texture : vfx.defaultWhiteTexture;
+      const rhi::Sampler& sampler = batch.sampler != nullptr ? *batch.sampler : vfx.defaultSampler;
+      const VfxParticlePushConstants push{
+          .renderMode = batch.renderMode,
+          .premultiplyOutput = wantPremult ? 1U : 0U,
+          .proceduralShape = batch.proceduralShape,
+          .flags = batch.slotOffset,
+          .lightingInfluence = batch.lightingInfluence,
+          .fogInfluence = batch.fogInfluence,
+      };
+      commandList.bindPipeline(*pipe);
+      commandList.bindVertexBuffer(vfx.quadVertexBuffer);
+      commandList.bindIndexBuffer(vfx.quadIndexBuffer);
+      commandList.bindUniformBuffer(cameraUniformBuffer);
+      commandList.bindTexture(1U, texture, sampler);
+      commandList.bindStorageBuffer(*vfx.gpuInstanceBuffer);
+      commandList.pushConstant(&push, sizeof(push));
+      commandList.drawIndexedInstanced(kVfxQuadIndexCount, batch.slotCapacity, 0U, 0, 0U);
+      ++draws;
+    }
   }
   return draws;
 }
