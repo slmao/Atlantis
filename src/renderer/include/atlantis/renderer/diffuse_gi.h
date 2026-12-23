@@ -21,11 +21,12 @@ namespace atlantis::renderer {
 
 struct RenderPipelineShaderSet;
 
-// Spec 0260 / ADR 0297 D1, extended by Spec 0263 / ADR 0300: diffuse GI mode switch.
+// Spec 0260 / ADR 0297 D1, extended by Spec 0263 / ADR 0300 & Spec 0290 / ADR 0326: diffuse GI mode switch.
 enum class DiffuseGiMode : std::uint8_t {
   Legacy,
   ProbeWorld,
   ProbeHybrid,
+  ProbeSurfel,
 };
 
 enum class WorldProbeDebugMode : std::uint32_t {
@@ -117,6 +118,42 @@ struct ScreenProbeParamsGpu {
   std::array<float, 4> projectionOffsetAndPad{};
 };
 static_assert(sizeof(ScreenProbeParamsGpu) == 224);
+
+// Spec 0290 / ADR 0326: Persistent world-space Surfel GI constants and GPU layouts.
+inline constexpr std::uint32_t kSurfelMaxCount = 32768U;
+inline constexpr std::uint32_t kSurfelMaxUpdates = 8192U;
+inline constexpr std::uint32_t kSurfelDefaultUpdates = 4096U;
+inline constexpr std::uint32_t kSurfelWarmupUpdates = 8160U;
+inline constexpr std::uint32_t kSurfelMaxTileEntries = 262144U;
+inline constexpr std::uint32_t kSurfelIndexHeaderUints = 16U;
+inline constexpr std::uint32_t kSurfelMetaHeaderUints = 16U;
+
+struct SurfelGpu {
+  std::array<float, 4> posAndRadius{};
+  std::array<std::uint32_t, 4> geomAndState{};
+  std::array<std::uint32_t, 4> irradianceAndStats{};
+  std::array<float, 4> originAndPad{};
+};
+static_assert(sizeof(SurfelGpu) == 64);
+
+struct SurfelParamsGpu {
+  std::array<float, 16> viewProj{};
+  std::array<float, 16> viewMatrix{};
+  std::array<float, 4> projection{};
+  std::array<float, 4> camWorldPosAndBias{};
+  std::array<std::uint32_t, 4> screenAndTiles{};
+  std::array<std::uint32_t, 4> poolAndBudget{};
+  std::array<std::uint32_t, 4> frameAndFlags{};
+  std::array<float, 4> tuning{};
+  std::array<float, 4> projectionOffsetScale{};
+  std::array<float, 4> lifecycleAndCoverage{};
+};
+static_assert(sizeof(SurfelParamsGpu) == 256);
+
+struct SurfelPrefixPush {
+  std::uint32_t stage = 0;
+};
+static_assert(sizeof(SurfelPrefixPush) == 4);
 
 struct WorldProbeGridConfig {
   std::array<std::uint32_t, 3> gridDims{11, 11, 11};
@@ -308,6 +345,28 @@ struct DeferredProbeWorldGiInput {
     std::uint32_t surfaceRecordCount = 0;
   };
   FarCascadeInput farCascade{};
+  // Spec 0290 / ADR 0326: optional persistent world-space Surfel GI compute inputs (mutually exclusive with ScreenProbe).
+  struct SurfelInput {
+    rhi::ComputePipeline* maintainPipeline = nullptr;
+    rhi::ComputePipeline* tilePrefixPipeline = nullptr;
+    rhi::ComputePipeline* binScatterPipeline = nullptr;
+    rhi::ComputePipeline* spawnPipeline = nullptr;
+    rhi::ComputePipeline* lightPipeline = nullptr;
+    rhi::Buffer* paramsBuffer = nullptr;
+    rhi::Buffer* poolBuffer = nullptr;
+    rhi::Buffer* metaBuffer = nullptr;
+    rhi::Buffer* tileIndexBuffer = nullptr;
+    rhi::Buffer* tileScratchBuffer = nullptr;
+    rhi::ResourceState poolIncoming = rhi::ResourceState::Undefined;
+    rhi::ResourceState metaIncoming = rhi::ResourceState::Undefined;
+    rhi::ResourceState tileIndexIncoming = rhi::ResourceState::Undefined;
+    rhi::ResourceState tileScratchIncoming = rhi::ResourceState::Undefined;
+    std::uint32_t tilesX = 0;
+    std::uint32_t tilesY = 0;
+    std::uint32_t maxSurfels = kSurfelMaxCount;
+    std::uint32_t maxUpdatesPerFrame = kSurfelDefaultUpdates;
+  };
+  SurfelInput surfel{};
 };
 
 // Spec 0270 / ADR 0307 D2: pack/unpack signed int8 probe-grid shift (dx, dy, dz) in surfaceCacheInfo.w bits [8..31].
@@ -329,7 +388,7 @@ struct DeferredProbeWorldGiInput {
 // Logical VRAM footprint estimate (excluding device alignment) used by budget guards and CPU tests.
 [[nodiscard]] std::uint64_t estimateProbeWorldBudgetBytes(
     rhi::Extent2D extent, const WorldProbeGridConfig& config, bool enableScreenProbe = false,
-    const WorldProbeGridConfig* farConfig = nullptr) noexcept;
+    const WorldProbeGridConfig* farConfig = nullptr, bool enableSurfel = false) noexcept;
 
 // Owns GPU buffers, pipelines, and ping-pong state for ProbeWorld / ProbeHybrid GI (under kDeferredGiBudget).
 struct ProbeWorldGiResources {
@@ -405,6 +464,23 @@ struct ProbeWorldGiResources {
   std::uint64_t farUploadedRevision = 0;
   std::uint32_t farDirtyAxisMask = 0xFFFFU;
   std::uint32_t farFrameIndex = 0;
+  // Spec 0290 / ADR 0326: optional persistent world-space Surfel GI state (mutually exclusive with screenProbeEnabled).
+  bool surfelEnabled = false;
+  bool surfelResetPending = true;
+  bool surfelCosineSupplement = true;
+  bool surfelFreezeSpawn = false;
+  std::uint32_t surfelMaxUpdates = kSurfelDefaultUpdates;
+  std::unique_ptr<rhi::ComputePipeline> surfelMaintainPipeline;
+  std::unique_ptr<rhi::ComputePipeline> surfelTilePrefixPipeline;
+  std::unique_ptr<rhi::ComputePipeline> surfelBinScatterPipeline;
+  std::unique_ptr<rhi::ComputePipeline> surfelSpawnPipeline;
+  std::unique_ptr<rhi::ComputePipeline> surfelLightPipeline;
+  std::unique_ptr<rhi::Buffer> surfelParamsBuffer;
+  std::unique_ptr<rhi::Buffer> surfelPoolBuffer;
+  std::unique_ptr<rhi::Buffer> surfelMetaBuffer;
+  std::unique_ptr<rhi::Buffer> surfelTileIndexBuffer;
+  std::unique_ptr<rhi::Buffer> surfelTileScratchBuffer;
+  bool surfelInitialized = false;
   std::uint64_t bytes = 0;
   std::string_view refusal;
 
@@ -421,6 +497,12 @@ struct ProbeWorldGiResources {
                               !farSurfaceStaticBuffer || !farSurfaceLitBuffer || !farParamsBuffer)) {
       return false;
     }
+    if (surfelEnabled &&
+        (!surfelMaintainPipeline || !surfelTilePrefixPipeline || !surfelBinScatterPipeline || !surfelSpawnPipeline ||
+         !surfelLightPipeline || !surfelParamsBuffer || !surfelPoolBuffer || !surfelMetaBuffer ||
+         !surfelTileIndexBuffer || !surfelTileScratchBuffer)) {
+      return false;
+    }
     return !screenProbeEnabled ||
            (screenProbeUpdatePipeline && screenProbeFilterPipeline && screenParamsBuffer &&
             screenProbeBuffers[0] && screenProbeBuffers[1] && filteredScreenProbeBuffer);
@@ -432,7 +514,7 @@ struct ProbeWorldGiResources {
   [[nodiscard]] bool prepare(rhi::Device& device, const RenderPipelineShaderSet& shaders, rhi::Extent2D extent,
                              const WorldProbeGridConfig& cfg, unsigned lighting, bool withAo,
                              std::uint64_t maxBudgetBytes, bool enableScreenProbe = false, bool isolated = false,
-                             const WorldProbeGridConfig* farCfg = nullptr);
+                             const WorldProbeGridConfig* farCfg = nullptr, bool enableSurfel = false);
 
   // Cornell analytical path upload (Wave 2/3).
   [[nodiscard]] bool uploadInitialState(rhi::Device& device, std::span<const std::uint32_t> bomWords,
@@ -447,6 +529,14 @@ struct ProbeWorldGiResources {
   void writeParams(const WorldProbeParamsGpu& params) noexcept;
   void writeFarParams(const WorldProbeParamsGpu& params) noexcept;
   void writeScreenParams(const ScreenProbeParamsGpu& params) noexcept;
+  void writeSurfelParams(const SurfelParamsGpu& params) noexcept;
+  void resetSurfelPool() noexcept { surfelResetPending = true; }
+  [[nodiscard]] SurfelParamsGpu makeSurfelParams(const std::array<float, 16>& view,
+                                                 const std::array<float, 16>& projection,
+                                                 const std::array<float, 3>& camWorldPos,
+                                                 std::uint64_t sceneGeneration = 0,
+                                                 float constantOverride = -1.0f,
+                                                 float surfelBlendScale = 1.0f) const noexcept;
   [[nodiscard]] WorldProbeParamsGpu makeSceneParams(bool hasSkyEnv, float temporalBlend = 0.75f,
                                                     float constantOverride = -1.0f) const noexcept;
   [[nodiscard]] WorldProbeParamsGpu makeFarSceneParams(bool hasSkyEnv, float temporalBlend = 0.80f,

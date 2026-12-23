@@ -259,7 +259,7 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
     uniqueComputeSpirv.insert(entry.computeSpirv);
   }
   CHECK(manifest.computeEntriesInGroup("android").empty());
-  CHECK(uniqueComputeSpirv.size() <= 8);
+  CHECK(uniqueComputeSpirv.size() <= 13);
 #ifdef _WIN32
   CHECK(manifest.findCompute("compute/smoke_buffer_add") != nullptr);
   CHECK(manifest.findCompute("diffuse_gi/roma_rotate") != nullptr);
@@ -269,6 +269,11 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
   CHECK(manifest.findCompute("diffuse_gi/world_probe_update_scene") != nullptr);
   CHECK(manifest.findCompute("diffuse_gi/screen_probe_update_scene") != nullptr);
   CHECK(manifest.findCompute("diffuse_gi/screen_probe_filter") != nullptr);
+  CHECK(manifest.findCompute("diffuse_gi/surfel_maintain") != nullptr);
+  CHECK(manifest.findCompute("diffuse_gi/surfel_tile_prefix") != nullptr);
+  CHECK(manifest.findCompute("diffuse_gi/surfel_bin_scatter") != nullptr);
+  CHECK(manifest.findCompute("diffuse_gi/surfel_spawn") != nullptr);
+  CHECK(manifest.findCompute("diffuse_gi/surfel_light") != nullptr);
   for (const char* id : {"deferred/resolve_gi_0", "deferred/resolve_gi_1", "deferred/resolve_gi_2",
                          "deferred/resolve_gi_3", "deferred/resolve_gi_5", "deferred/resolve_gi_7"}) {
     CHECK(manifest.find(id) != nullptr);

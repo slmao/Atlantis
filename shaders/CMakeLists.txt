@@ -1194,6 +1194,7 @@ if(WIN32)
   set(_deferred_resolve_gi_deps
     ${_deferred_resolve_deps}
     "${_atlantis_shader_src_root}/diffuse_gi/roma_common.slang"
+    "${_atlantis_shader_src_root}/diffuse_gi/surfel_common.slang"
   )
   foreach(key IN ITEMS 0 1 2 3 5 7)
     math(EXPR has_env "${key} & 1")
@@ -1429,6 +1430,62 @@ if(WIN32)
     SOURCE "${_diffuse_gi_src}/screen_probe_filter.comp.slang"
     COMPUTE_BINDINGS "0:ro_ssbo,1:ro_ssbo,2:rw_ssbo"
     SOURCE_DEPENDENCY "${_diffuse_gi_src}/roma_common.slang"
+    GROUPS windows_compute runtime
+  )
+  # Spec 0290 / ADR 0326: Wave 10A persistent world-space Surfel GI compute passes (Windows-only).
+  atlantis_declare_compute_shader(
+    ID "diffuse_gi/surfel_maintain" NAME "diffuse_gi_surfel_maintain"
+    SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/surfel_maintain.comp.slang"
+    COMPUTE_BINDINGS "0:ro_ssbo,1:ro_ssbo,2:ro_ssbo,3:rw_ssbo,4:rw_ssbo,5:rw_ssbo"
+    SOURCE_DEPENDENCY
+      "${_diffuse_gi_src}/roma_common.slang"
+      "${_diffuse_gi_src}/roma_trace.slang"
+      "${_diffuse_gi_src}/surfel_common.slang"
+    GROUPS windows_compute runtime
+  )
+  atlantis_declare_compute_shader(
+    ID "diffuse_gi/surfel_tile_prefix" NAME "diffuse_gi_surfel_tile_prefix"
+    SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/surfel_tile_prefix.comp.slang"
+    COMPUTE_BINDINGS "0:ro_ssbo,1:rw_ssbo,2:rw_ssbo,3:rw_ssbo"
+    COMPUTE_PUSH_BYTES 4
+    SOURCE_DEPENDENCY
+      "${_diffuse_gi_src}/roma_common.slang"
+      "${_diffuse_gi_src}/surfel_common.slang"
+    GROUPS windows_compute runtime
+  )
+  atlantis_declare_compute_shader(
+    ID "diffuse_gi/surfel_bin_scatter" NAME "diffuse_gi_surfel_bin_scatter"
+    SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/surfel_bin_scatter.comp.slang"
+    COMPUTE_BINDINGS "0:ro_ssbo,1:ro_ssbo,2:rw_ssbo,3:rw_ssbo"
+    SOURCE_DEPENDENCY
+      "${_diffuse_gi_src}/roma_common.slang"
+      "${_diffuse_gi_src}/surfel_common.slang"
+    GROUPS windows_compute runtime
+  )
+  atlantis_declare_compute_shader(
+    ID "diffuse_gi/surfel_spawn" NAME "diffuse_gi_surfel_spawn"
+    SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/surfel_spawn.comp.slang"
+    COMPUTE_BINDINGS "0:sampler,1:sampler,2:sampler,3:ro_ssbo,4:ro_ssbo,5:ro_ssbo,6:ro_ssbo,7:rw_ssbo,8:rw_ssbo"
+    SOURCE_DEPENDENCY
+      "${_diffuse_gi_src}/roma_common.slang"
+      "${_diffuse_gi_src}/roma_trace.slang"
+      "${_diffuse_gi_src}/surfel_common.slang"
+      "${_deferred_src}/records.slang"
+    GROUPS windows_compute runtime
+  )
+  atlantis_declare_compute_shader(
+    ID "diffuse_gi/surfel_light" NAME "diffuse_gi_surfel_light"
+    SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/surfel_light.comp.slang"
+    COMPUTE_BINDINGS "0:sampler,1:ro_ssbo,2:ro_ssbo,3:ro_ssbo,4:ro_ssbo,5:ro_ssbo,6:ro_ssbo,7:ro_ssbo,8:ro_ssbo,9:ro_ssbo,10:rw_ssbo,11:rw_ssbo"
+    SOURCE_DEPENDENCY
+      "${_diffuse_gi_src}/roma_common.slang"
+      "${_diffuse_gi_src}/roma_trace.slang"
+      "${_diffuse_gi_src}/surfel_common.slang"
     GROUPS windows_compute runtime
   )
 endif()
