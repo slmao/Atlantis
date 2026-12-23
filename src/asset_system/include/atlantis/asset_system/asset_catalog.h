@@ -92,14 +92,6 @@ inline bool isOcclusionSource(const CatalogSourceId& source) noexcept {
   return isOcclusionSource(source.root, source.path, source.subKey);
 }
 
-// True for managed `content:texture_<name>/...` and sealed `content:managed_<name>/source.gltf#texture-role/...`
-// textures that carry strict one-role-per-file isolation (Spec 0288 / ADR 0325).
-[[nodiscard]] bool isManagedTextureSource(CatalogRoot root, std::string_view path,
-                                          std::string_view subKey) noexcept;
-inline bool isManagedTextureSource(const CatalogSourceId& source) noexcept {
-  return isManagedTextureSource(source.root, source.path, source.subKey);
-}
-
 struct AssetCatalogRecord {
   AssetGuid guid;
   AssetId assetId = 0;

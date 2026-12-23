@@ -3,8 +3,6 @@
 
 #include <atlantis/asset_system/asset_catalog.h>
 #include <atlantis/asset_system/load_material.h>
-#include <atlantis/asset_system/material_artifact.h>
-#include <atlantis/asset_system/material_source.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -417,87 +415,4 @@ TEST_CASE("Material cook keeps emissive slots distinct from their deduplicated c
     std::ranges::sort(expected);
     CHECK(record.dependencies == expected);
   }
-}
-
-TEST_CASE("Spec 0288: standalone root=assets shared ARM and mapped-mirrored materials cook cleanly while managed roles stay strict",
-          "[asset_cooker][spec0288]") {
-  namespace as = atlantis::asset_system;
-  using atlantis::tools::asset_cooker::test::testCatalogGuid;
-  TempDirGuard dir("standalone_arm_and_mirror");
-  const auto root = dir.path / "assets";
-  const auto output = dir.path / "out";
-  const auto base = testCatalogGuid("leaf_base.png");
-  const auto normal = testCatalogGuid("leaf_nor.png");
-  const auto arm = testCatalogGuid("leaf_arm.png");
-  for (const auto* path : {"leaf_base.png", "leaf_nor.png", "leaf_arm.png"}) writeFile(root / path, {});
-
-  // 1. Standalone root=assets material v15 (Mask + normal + shared ARM + backface_normal: mirror).
-  const auto foliageSource = root / "fern.material.txt";
-  writeFile(foliageSource,
-            "atlantis_material_source_version: 15\n"
-            "kind: pbr_direct_lit\n"
-            "texture: " + as::toString(base) + "\n"
-            "filter: linear\n"
-            "address_mode: repeat\n"
-            "base_color_factor: 1 1 1 1\n"
-            "metallic_factor: 1\n"
-            "roughness_factor: 1\n"
-            "alpha_mode: mask\n"
-            "alpha_cutoff: 0.45\n"
-            "normal_map: " + as::toString(normal) + "\n"
-            "metallic_roughness_map_asset: " + as::toString(arm) + "\n"
-            "occlusion_map_asset: " + as::toString(arm) + "\n"
-            "backface_normal: mirror\n");
-
-  const fs::path catalogSourcePath = writeCatalogSourceCovering(root, dir.path / "asset_catalog.txt");
-  CookCommandRequest request;
-  request.kind = atlantis::tools::asset_cooker::AssetKind::Material;
-  request.sourcePath = foliageSource.string();
-  request.assetRoot = root.string();
-  request.outputDir = output.string();
-  request.stampPath = (dir.path / "fern.stamp").string();
-  request.catalogSourcePath = catalogSourcePath.string();
-  REQUIRE(runCookCommand(request) == 0);
-
-  const auto records = as::parseAssetCatalogRecords(readFileText(output / "fern.amaterial.catalog.txt"));
-  REQUIRE(records.isOk());
-  REQUIRE(records.value().size() == 1);
-  const auto& record = records.value().front();
-  CHECK(record.artifactSchema == as::kMappedMirrorMaterialArtifactSchemaVersion);
-  CHECK(record.sourceSchema == as::kMappedMirrorMaterialSourceSchemaVersion);
-  // Shared ARM GUID must be deduplicated into a single dependency edge.
-  std::vector<as::AssetGuid> expectedDeps{base, normal, arm};
-  std::ranges::sort(expectedDeps);
-  CHECK(record.dependencies == expectedDeps);
-
-  const auto loaded = as::loadMaterialAsset(record.artifact, record.metadata, &record);
-  REQUIRE(loaded.isOk());
-  CHECK(loaded.value().metallicRoughnessMap == as::assetKey(arm));
-  CHECK(loaded.value().occlusionMap == as::assetKey(arm));
-  CHECK(loaded.value().mirrorBackfaceNormal == as::MirrorBackfaceSwitch::On);
-
-  // 2. Managed content:texture_sample/source.png still cannot be bound into metallic_roughness_map_asset.
-  const auto managedWrong = as::deriveAssetGuid(testCatalogGuid("managed_root"), "texture_sample/source.png");
-  const auto badMatGuid = testCatalogGuid("bad_managed.material.txt");
-  const auto badSource = root / "bad_managed.material.txt";
-  writeFile(badSource,
-            "atlantis_material_source_version: 11\n"
-            "kind: pbr_direct_lit\n"
-            "texture: " + as::toString(base) + "\n"
-            "filter: linear\n"
-            "address_mode: repeat\n"
-            "base_color_factor: 1 1 1 1\n"
-            "metallic_factor: 1\n"
-            "roughness_factor: 1\n"
-            "metallic_roughness_map_asset: " + as::toString(managedWrong) + "\n");
-  std::vector<as::CatalogSourceEntry> entries{
-      {base, as::CatalogAssetType::Texture, as::CatalogRoot::Assets, "leaf_base.png"},
-      {badMatGuid, as::CatalogAssetType::Material, as::CatalogRoot::Assets, "bad_managed.material.txt"},
-      {managedWrong, as::CatalogAssetType::Texture, as::CatalogRoot::Content, "texture_sample/source.png"},
-  };
-  const fs::path managedCatalog = dir.path / "managed_catalog.txt";
-  writeFile(managedCatalog, as::serializeAssetCatalogSource(entries));
-  request.sourcePath = badSource.string();
-  request.catalogSourcePath = managedCatalog.string();
-  CHECK(runCookCommand(request) != 0);
 }

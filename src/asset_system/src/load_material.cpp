@@ -55,15 +55,9 @@ atlantis::Result<MaterialAssetData, MaterialLoadError> decodeLoadedMaterial(
   const DecodedMaterialArtifact& artifact = artifactResult.value();
   const MaterialMetadata& metadata = metadataResult.value();
 
-  const bool expectedMirror = expected && (expected->sourceSchema == kMirrorMaterialSourceSchemaVersion ||
-                                           expected->sourceSchema == kMappedMirrorMaterialSourceSchemaVersion);
   if (expected && (expected->artifactSchema != artifact.schemaVersion ||
                    expected->guid != metadata.assetGuid || expected->assetId != metadata.assetId ||
-                   artifact.mirrorBackfaceNormal != expectedMirror ||
-                   (artifact.schemaVersion == kMirrorMaterialArtifactSchemaVersion) !=
-                       (expected->sourceSchema == kMirrorMaterialSourceSchemaVersion) ||
-                   (artifact.schemaVersion == kMappedMirrorMaterialArtifactSchemaVersion) !=
-                       (expected->sourceSchema == kMappedMirrorMaterialSourceSchemaVersion) ||
+                   artifact.mirrorBackfaceNormal != (expected->sourceSchema == kMirrorMaterialSourceSchemaVersion) ||
                    (artifact.schemaVersion == kCombinedMaterialArtifactSchemaVersion) !=
                        (expected->sourceSchema == kCombinedMaterialSourceSchemaVersion))) {
     return ResultT::Err(MaterialLoadError::MetadataArtifactMismatch);

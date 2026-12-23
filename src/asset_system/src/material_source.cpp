@@ -15,7 +15,6 @@ namespace {
 constexpr std::string_view kVersionLine = "atlantis_material_source_version: 10";
 constexpr std::string_view kMappedVersionLine = "atlantis_material_source_version: 11";
 constexpr std::string_view kMirrorVersionLine = "atlantis_material_source_version: 14";
-constexpr std::string_view kMappedMirrorVersionLine = "atlantis_material_source_version: 15";
 constexpr std::string_view kMirrorLine = "backface_normal: mirror";
 constexpr std::string_view kCombinedVersionLine = "atlantis_material_source_version: 13";
 constexpr std::string_view kOcclusionVersionLine = "atlantis_material_source_version: 12";
@@ -253,7 +252,6 @@ atlantis::Result<ParsedMaterialSource, MaterialSourceParseError> parseMaterialSo
 
   std::vector<std::string_view> lines = splitLines(text);
   const bool mirror = !lines.empty() && lines.front() == kMirrorVersionLine;
-  const bool mappedMirror = !lines.empty() && lines.front() == kMappedMirrorVersionLine;
   if (mirror) {
     if (lines.back() != kMirrorLine) return ResultT::Err(MaterialSourceParseError::FieldOrderMismatch);
     lines.pop_back();
@@ -261,38 +259,14 @@ atlantis::Result<ParsedMaterialSource, MaterialSourceParseError> parseMaterialSo
   }
   std::optional<AssetGuid> packedMap;
   std::optional<AssetGuid> occlusionMap;
-  if (mappedMirror) {
-    if (lines.size() < 3 || lines.back() != kMirrorLine)
-      return ResultT::Err(MaterialSourceParseError::FieldOrderMismatch);
-    lines.pop_back();
-    std::string_view guidText;
-    if (matchField(lines.back(), kOcclusionMapPrefix, guidText)) {
-      const auto guid = parseAssetGuid(guidText);
-      if (guid.isErr() || guid.value() == AssetGuid{})
-        return ResultT::Err(MaterialSourceParseError::FieldOrderMismatch);
-      occlusionMap = guid.value();
-      lines.pop_back();
-    }
-    if (!lines.empty() && matchField(lines.back(), kMetallicRoughnessMapPrefix, guidText)) {
-      const auto guid = parseAssetGuid(guidText);
-      if (guid.isErr() || guid.value() == AssetGuid{})
-        return ResultT::Err(MaterialSourceParseError::FieldOrderMismatch);
-      packedMap = guid.value();
-      lines.pop_back();
-    }
-    if (!packedMap && !occlusionMap) return ResultT::Err(MaterialSourceParseError::FieldOrderMismatch);
-    lines.front() = kVersionLine;
-  }
-  const bool combined = !mappedMirror && !lines.empty() && lines.front() == kCombinedVersionLine;
-  if (combined || (!mappedMirror && !lines.empty() &&
-                   (lines.front() == kMappedVersionLine || lines.front() == kOcclusionVersionLine))) {
+  const bool combined = !lines.empty() && lines.front() == kCombinedVersionLine;
+  if (combined || (!lines.empty() && (lines.front() == kMappedVersionLine || lines.front() == kOcclusionVersionLine))) {
     const bool occluded = combined || lines.front() == kOcclusionVersionLine;
     std::string_view guidText;
     if (!matchField(lines.back(), occluded ? kOcclusionMapPrefix : kMetallicRoughnessMapPrefix, guidText))
       return ResultT::Err(MaterialSourceParseError::FieldOrderMismatch);
     const auto guid = parseAssetGuid(guidText);
-    if (guid.isErr() || guid.value() == AssetGuid{})
-      return ResultT::Err(MaterialSourceParseError::FieldOrderMismatch);
+    if (guid.isErr()) return ResultT::Err(MaterialSourceParseError::FieldOrderMismatch);
     if (occluded) occlusionMap = guid.value();
     else packedMap = guid.value();
     lines.pop_back();
@@ -577,20 +551,17 @@ atlantis::Result<ParsedMaterialSource, MaterialSourceParseError> parseMaterialSo
   parsed.alphaMode = optionalValues.alphaMode;
   parsed.alphaCutoff = optionalValues.alphaCutoff;
   parsed.emissiveTextureAsset = optionalValues.emissiveTexture;
-  if ((packedMap || occlusionMap) &&
-      (parsed.kind != MaterialKind::PbrDirectLit ||
-       (parsed.alphaMode != MaterialAlphaMode::Opaque && parsed.alphaMode != MaterialAlphaMode::Mask) ||
-       (parsed.alphaMode == MaterialAlphaMode::Opaque && parsed.alphaCutoff != 0.5f)))
+  if ((packedMap || occlusionMap) && (parsed.kind != MaterialKind::PbrDirectLit || parsed.alphaMode != MaterialAlphaMode::Opaque ||
+                    parsed.baseColorFactor[3] != 1.0f || parsed.alphaCutoff != 0.5f))
     return ResultT::Err(MaterialSourceParseError::FieldOrderMismatch);
-  if (!mappedMirror && occlusionMap && (*occlusionMap == AssetGuid{} ||
+  if (occlusionMap && (*occlusionMap == AssetGuid{} ||
       combined != (parsed.normalMapAsset.has_value() || packedMap.has_value()) ||
       (combined && parsed.normalMapAsset == AssetGuid{})))
     return ResultT::Err(MaterialSourceParseError::FieldOrderMismatch);
-  if ((mirror || mappedMirror) &&
-      (parsed.kind != MaterialKind::PbrDirectLit || parsed.alphaMode != MaterialAlphaMode::Mask ||
-       !parsed.normalMapAsset || parsed.normalMapAsset == AssetGuid{}))
+  if (mirror && (parsed.kind != MaterialKind::PbrDirectLit || parsed.alphaMode != MaterialAlphaMode::Mask ||
+                 !parsed.normalMapAsset || parsed.normalMapAsset == AssetGuid{}))
     return ResultT::Err(MaterialSourceParseError::FieldOrderMismatch);
-  parsed.mirrorBackfaceNormal = mirror || mappedMirror;
+  parsed.mirrorBackfaceNormal = mirror;
   parsed.metallicRoughnessMapAsset = packedMap;
   parsed.occlusionMapAsset = occlusionMap;
   return ResultT::Ok(std::move(parsed));
@@ -598,15 +569,9 @@ atlantis::Result<ParsedMaterialSource, MaterialSourceParseError> parseMaterialSo
 
 std::string serializeMaterialSource(const ParsedMaterialSource& source) {
   std::string out;
-  const bool mappedMirror =
-      source.mirrorBackfaceNormal && (source.metallicRoughnessMapAsset || source.occlusionMapAsset);
   const bool combined = source.occlusionMapAsset && (source.normalMapAsset || source.metallicRoughnessMapAsset);
-  out += mappedMirror ? kMappedMirrorVersionLine
-      : source.mirrorBackfaceNormal ? kMirrorVersionLine
-      : combined ? kCombinedVersionLine
-      : source.occlusionMapAsset ? kOcclusionVersionLine
-      : source.metallicRoughnessMapAsset ? kMappedVersionLine
-      : kVersionLine;
+  out += source.mirrorBackfaceNormal ? kMirrorVersionLine : combined ? kCombinedVersionLine : source.occlusionMapAsset ? kOcclusionVersionLine :
+      source.metallicRoughnessMapAsset ? kMappedVersionLine : kVersionLine;
   out += '\n';
   out += kKindPrefix;
   // Plan 0023 Milestone 1 (Plan 0035 Milestone 2/ADR-0081 widening,
