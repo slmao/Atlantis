@@ -1,5 +1,5 @@
 atlantis_scene_source_version: 7
-node_count: 22
+node_count: 23
 active_camera: 20
 node: node_id=1 guid=21600000-0000-4000-8000-000000000101 parent=none position=-2.0 -0.25 0.0 rotation=0.0 0.0 0.0 scale=4.0 0.5 3.0 mesh=21600000-0000-4000-8000-000000000003
 node: node_id=2 guid=21600000-0000-4000-8000-000000000102 parent=none position=8.2 -0.25 0.0 rotation=0.0 0.0 0.0 scale=12.0 0.5 3.0 mesh=21600000-0000-4000-8000-000000000003
@@ -23,3 +23,4 @@ node: node_id=19 guid=21600000-0000-4000-8000-000000000109 parent=none position=
 node: node_id=20 guid=21600000-0000-4000-8000-00000000010a parent=none position=-1.0 4.0 10.5 rotation=-0.28 0.0 0.0 scale=1.0 1.0 1.0 camera_fov_y=1.04719758 camera_near_z=0.1 camera_far_z=120.0
 node: node_id=21 guid=21600000-0000-4000-8000-000000000301 parent=none position=20.0 -11.25 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0
 node: node_id=22 guid=21600000-0000-4000-8000-000000000302 parent=none position=38.1 1.2 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0
+node: node_id=23 guid=21600000-0000-4000-8000-00000000010b parent=8 position=0.0 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0

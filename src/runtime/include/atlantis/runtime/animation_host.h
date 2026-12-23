@@ -303,7 +303,8 @@ class AnimationHost {
   // O(1) hot-path check returning shared mesh skinBuffer + resolved palette offset (null when unskinned/static).
   [[nodiscard]] EntitySkinBinding skinBindingForEntity(atlantis::world::ecs::EntityId entity) const noexcept {
     if (!partSkinBindings_.empty()) {
-      if (const auto pit = partSkinBindings_.find(entity); pit != partSkinBindings_.end()) {
+      if (const auto pit = partSkinBindings_.find(entity);
+          pit != partSkinBindings_.end() && pit->second.generation == partBindingGeneration_) {
         const auto resIt = meshResources_.find(pit->second.meshAsset);
         if (resIt != meshResources_.end() && resIt->second.skinBuffer) {
           return {resIt->second.skinBuffer.get(), pit->second.resolvedJointBase};
@@ -382,6 +383,7 @@ class AnimationHost {
   struct PartSkinBindingEntry {
     atlantis::asset_system::AssetId meshAsset = 0;
     std::uint32_t resolvedJointBase = 0;
+    std::uint64_t generation = 0;
   };
 
   struct EntityAnimator {
@@ -445,6 +447,8 @@ class AnimationHost {
     std::uint32_t stopped = 0;
   };
 
+  [[nodiscard]] static bool isCrowdCacheEligible(const EntityAnimator& anim, bool isCharacterRigRoot,
+                                                 bool hasSockets) noexcept;
   [[nodiscard]] static bool shouldUseStaticCrowdCache(const MeshAnimationResource& res, const EntityAnimator& anim,
                                                       const MeshAnimatorCounts& counts, bool hasSockets = false) noexcept;
   struct PreviewOverride {
@@ -516,6 +520,7 @@ class AnimationHost {
   bool staticPaletteNeedsCompaction_ = false;
   bool paletteDirty_ = false;
   std::uint64_t poseGeneration_ = 1;
+  std::uint64_t partBindingGeneration_ = 1;
   std::uint64_t crowdBakeCount_ = 0;
   std::uint32_t lastEvaluatedPoseCount_ = 0;
   std::uint32_t lastSharedPalettePartCount_ = 0;

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Text;
 using Atlantis.Animation.Authoring;
 
 namespace Atlantis.Editor.Model.AnimationEditor;
@@ -30,7 +32,8 @@ public sealed record AnimPreviewSampleResponse(
     float SampledTimeSeconds,
     IReadOnlyList<float[]> JointPositions,
     IReadOnlyList<int> JointParents,
-    IReadOnlyList<float[]>? RootTrajectory = null);
+    IReadOnlyList<float[]>? RootTrajectory = null,
+    IReadOnlyList<AnimSocketPreviewPose>? SocketPoses = null);
 
 public sealed record AnimEventDragState(
     string EventId,
@@ -59,8 +62,10 @@ public sealed class AnimationEditorWorkspaceModel
 
     private readonly AnimationClipMetadataSession _session = new();
     private readonly List<AnimationLibraryDocument> _libraries = new();
+    private readonly List<string> _projectClipMetaFiles = new();
     private readonly Dictionary<string, TabInfo> _tabs = new(StringComparer.Ordinal);
     private readonly List<string> _tabOrder = new();
+    private IAnimPoseEvaluator? _poseEvaluator;
     private ulong _reqCounter;
     private ulong _previewReqSeq;
     private ulong _lastAcceptedPreviewSeq;
@@ -115,6 +120,110 @@ public sealed class AnimationEditorWorkspaceModel
     public IReadOnlyList<float[]> LatestJointPositions { get; private set; } = Array.Empty<float[]>();
     public IReadOnlyList<int> LatestJointParents { get; private set; } = Array.Empty<int>();
     public IReadOnlyList<float[]> LatestRootTrajectory { get; private set; } = Array.Empty<float[]>();
+    public IReadOnlyList<AnimSocketPreviewPose> LatestSocketPoses { get; private set; } = Array.Empty<AnimSocketPreviewPose>();
+    public IReadOnlyList<string> ProjectClipMetadataFiles => _projectClipMetaFiles;
+    public string? ProjectRoot { get; private set; }
+    public IAnimPoseEvaluator? PoseEvaluator
+    {
+        get => _poseEvaluator;
+        set
+        {
+            _poseEvaluator = value;
+            DispatchLivePreviewSample();
+            StateChanged?.Invoke();
+        }
+    }
+    public Func<AnimPreviewSampleEnvelope, AnimPreviewSampleResponse?>? PreviewSampleProvider { get; set; }
+    public Func<IReadOnlyList<AnimBoneSocketDoc>>? PreviewSocketsProvider { get; set; }
+
+    public int LoadProjectAssets(string projectRoot, bool openFirstClip = true)
+    {
+        if (string.IsNullOrWhiteSpace(projectRoot) || !Directory.Exists(projectRoot)) return 0;
+        ProjectRoot = projectRoot;
+        _projectClipMetaFiles.Clear();
+
+        foreach (string libPath in EnumerateProjectFiles(projectRoot, "*.animlib.json"))
+        {
+            try
+            {
+                AddOrReplaceLibrary(AnimationLibraryDocument.Deserialize(File.ReadAllText(libPath, Encoding.UTF8)));
+            }
+            catch { }
+        }
+        foreach (string metaPath in EnumerateProjectFiles(projectRoot, "*.clipmeta.json"))
+            _projectClipMetaFiles.Add(metaPath);
+
+        if (AnimationAssetPoseEvaluator.FromDirectory(projectRoot, _libraries) is { } loadedEval)
+            _poseEvaluator = loadedEval;
+
+        if (openFirstClip && _cachedDoc is null)
+        {
+            if (_projectClipMetaFiles.Count > 0)
+            {
+                try { OpenClipMetadataFile(_projectClipMetaFiles[0]); } catch { }
+            }
+            if (_cachedDoc is null)
+            {
+                foreach (AnimationLibraryDocument lib in _libraries)
+                {
+                    if (lib.Clips.Count > 0)
+                    {
+                        OpenFromLibraryClip(lib, lib.Clips[0]);
+                        break;
+                    }
+                }
+            }
+        }
+        else if (_cachedDoc is not null)
+        {
+            DispatchLivePreviewSample();
+            StateChanged?.Invoke();
+        }
+
+        return _libraries.Sum(static l => l.Clips.Count);
+    }
+
+    public AnimationLibraryDocument? LoadLibraryFile(string filePath, bool openFirstClip = true)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return null;
+        AnimationLibraryDocument lib = AnimationLibraryDocument.Deserialize(File.ReadAllText(filePath, Encoding.UTF8));
+        AddOrReplaceLibrary(lib);
+        string? dir = Path.GetDirectoryName(filePath);
+        if (!string.IsNullOrWhiteSpace(dir) && AnimationAssetPoseEvaluator.FromDirectory(dir, _libraries) is { } eval)
+            _poseEvaluator = eval;
+        if (openFirstClip && lib.Clips.Count > 0) OpenFromLibraryClip(lib, lib.Clips[0]);
+        else { DispatchLivePreviewSample(); StateChanged?.Invoke(); }
+        return lib;
+    }
+
+    internal static IEnumerable<string> EnumerateProjectFiles(string root, string pattern)
+    {
+        var results = new List<string>();
+        var stack = new Stack<string>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            string dir = stack.Pop();
+            string[] subdirs;
+            try { subdirs = Directory.GetDirectories(dir); } catch { continue; }
+            foreach (string sub in subdirs)
+            {
+                string name = Path.GetFileName(sub);
+                if (name.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("obj", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("build", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals(".git", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals(".atlantis", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                stack.Push(sub);
+            }
+            try { results.AddRange(Directory.GetFiles(dir, pattern)); } catch { }
+        }
+        results.Sort(StringComparer.OrdinalIgnoreCase);
+        return results;
+    }
 
     public void AddOrReplaceLibrary(AnimationLibraryDocument library)
     {
@@ -181,6 +290,7 @@ public sealed class AnimationEditorWorkspaceModel
         CurrentTimeSeconds = 0.0f;
         IsPlaying = false;
         RefreshDerivedState(previousTime: null);
+        DispatchLivePreviewSample();
         StateChanged?.Invoke();
         return true;
     }
@@ -217,10 +327,16 @@ public sealed class AnimationEditorWorkspaceModel
     {
         Loop = loop;
         RefreshDerivedState(previousTime: null);
+        DispatchLivePreviewSample();
         StateChanged?.Invoke();
     }
 
-    public void SetShowBindPose(bool show) { ShowBindPose = show; StateChanged?.Invoke(); }
+    public void SetShowBindPose(bool show)
+    {
+        ShowBindPose = show;
+        DispatchLivePreviewSample();
+        StateChanged?.Invoke();
+    }
     public void SetShowSkeletonOverlay(bool show) { ShowSkeletonOverlay = show; StateChanged?.Invoke(); }
     public void SetShowRootTrajectory(bool show) { ShowRootTrajectory = show; StateChanged?.Invoke(); }
 
@@ -237,6 +353,7 @@ public sealed class AnimationEditorWorkspaceModel
             }
         }
         RefreshDerivedState(previousTime: null);
+        DispatchLivePreviewSample();
         StateChanged?.Invoke();
     }
 
@@ -245,7 +362,8 @@ public sealed class AnimationEditorWorkspaceModel
         if (_cachedDoc is null || !float.IsFinite(timeSeconds)) return;
         IsPlaying = false;
         CurrentTimeSeconds = timeSeconds;
-        RefreshDerivedState(previousTime: null);
+        RefreshDerivedState(previousTime: null, wrapLoop: false);
+        DispatchLivePreviewSample();
         StateChanged?.Invoke();
     }
 
@@ -264,6 +382,7 @@ public sealed class AnimationEditorWorkspaceModel
         float prev = CurrentTimeSeconds;
         CurrentTimeSeconds += deltaFrames / fps;
         RefreshDerivedState(previousTime: deltaFrames > 0 ? prev : null);
+        DispatchLivePreviewSample();
         StateChanged?.Invoke();
     }
 
@@ -275,10 +394,11 @@ public sealed class AnimationEditorWorkspaceModel
         RefreshDerivedState(previousTime: prev);
         if (!Loop && _currentFrame is not null && _currentFrame.Seconds >= _currentFrame.RangeEndSeconds - 1e-5f)
             IsPlaying = false;
+        DispatchLivePreviewSample();
         StateChanged?.Invoke();
     }
 
-    // --- Out-of-process preview envelope with stale-response filtering ---
+    // --- Out-of-process / built-in live preview envelope with stale-response filtering (E03) ---
 
     public AnimPreviewSampleEnvelope? IssuePreviewSampleRequest()
     {
@@ -289,7 +409,10 @@ public sealed class AnimationEditorWorkspaceModel
             _currentFrame?.Seconds ?? CurrentTimeSeconds, Loop, ShowBindPose);
     }
 
-    public bool AcceptPreviewSampleResponse(AnimPreviewSampleResponse response)
+    public bool AcceptPreviewSampleResponse(AnimPreviewSampleResponse response) =>
+        AcceptPreviewSampleResponseCore(response, notify: true);
+
+    private bool AcceptPreviewSampleResponseCore(AnimPreviewSampleResponse response, bool notify)
     {
         if (response.SessionId != SessionId ||
             response.DocumentRevision < _lastAcceptedPreviewRev ||
@@ -303,8 +426,128 @@ public sealed class AnimationEditorWorkspaceModel
         LatestJointPositions = response.JointPositions;
         LatestJointParents = response.JointParents;
         if (response.RootTrajectory is not null) LatestRootTrajectory = response.RootTrajectory;
-        StateChanged?.Invoke();
+        LatestSocketPoses = response.SocketPoses ?? Array.Empty<AnimSocketPreviewPose>();
+        if (notify) StateChanged?.Invoke();
         return true;
+    }
+
+    public bool RefreshLivePreview()
+    {
+        bool ok = DispatchLivePreviewSample();
+        if (ok) StateChanged?.Invoke();
+        return ok;
+    }
+
+    private bool DispatchLivePreviewSample()
+    {
+        if (_cachedDoc is null) return false;
+        bool hasBuiltIn = PreviewSampleProvider is null && FindActiveSkeleton() is { Bones.Count: > 0 } &&
+                          (ShowBindPose || _poseEvaluator is not null);
+        if (PreviewSampleProvider is null && !hasBuiltIn) return false;
+
+        AnimPreviewSampleEnvelope? env = IssuePreviewSampleRequest();
+        if (env is null) return false;
+        AnimPreviewSampleResponse? resp = PreviewSampleProvider is not null
+            ? PreviewSampleProvider(env)
+            : EvaluateBuiltInPreview(env);
+        return resp is not null && AcceptPreviewSampleResponseCore(resp, notify: false);
+    }
+
+    private SkeletonDescriptorDoc? FindActiveSkeleton()
+    {
+        if (_cachedDoc is not null)
+        {
+            if (!string.IsNullOrEmpty(_cachedDoc.SourceGuid))
+            {
+                AnimationLibraryDocument? bySrc = _libraries.FirstOrDefault(l =>
+                    l.Skeleton.Bones.Count > 0 && string.Equals(l.SourceGuid, _cachedDoc.SourceGuid, StringComparison.Ordinal));
+                if (bySrc is not null) return bySrc.Skeleton;
+            }
+            if (!string.IsNullOrEmpty(_cachedDoc.ClipId))
+            {
+                AnimationLibraryDocument? byClip = _libraries.FirstOrDefault(l =>
+                    l.Skeleton.Bones.Count > 0 && l.Clips.Any(c => string.Equals(c.ClipId, _cachedDoc.ClipId, StringComparison.Ordinal)));
+                if (byClip is not null) return byClip.Skeleton;
+            }
+        }
+        return _libraries.FirstOrDefault(static l => l.Skeleton.Bones.Count > 0)?.Skeleton;
+    }
+
+    private AnimPreviewSampleResponse? EvaluateBuiltInPreview(AnimPreviewSampleEnvelope env)
+    {
+        SkeletonDescriptorDoc? skel = FindActiveSkeleton();
+        if (skel is null || skel.Bones.Count == 0) return null;
+
+        float[][] globals;
+        if (env.BindPose || _poseEvaluator is null)
+        {
+            globals = AnimPoseMath.ComputeBindBoneGlobalMatrices(skel);
+        }
+        else
+        {
+            var sample = new AnimPoseEvalSample(env.ClipId, _cachedDoc?.ClipName ?? string.Empty, env.AbsoluteTimeSeconds, 1.0f, Looping: false);
+            if (!_poseEvaluator.TryEvaluateTick(skel, new[] { sample }, null, null, 0.0f, out _, out AnimEvaluatedPose finalPose, out _))
+            {
+                globals = AnimPoseMath.ComputeBindBoneGlobalMatrices(skel);
+            }
+            else
+            {
+                globals = finalPose.GlobalMatrices;
+            }
+        }
+
+        int n = skel.Bones.Count;
+        var jointPos = new float[n][];
+        var jointParents = new int[n];
+        for (int j = 0; j < n; ++j)
+        {
+            float[] m = j < globals.Length ? globals[j] : AnimPoseMath.IdentityMat4();
+            jointPos[j] = new[] { m[12], m[13], m[14] };
+            jointParents[j] = skel.Bones[j].ParentIndex;
+        }
+
+        List<float[]>? traj = null;
+        if (!env.BindPose && _poseEvaluator is not null && _cachedDoc is not null)
+        {
+            (float start, float end) = GetActiveRange();
+            if (end > start + 1e-5f)
+            {
+                traj = new List<float[]>(16);
+                for (int k = 0; k < 16; ++k)
+                {
+                    float t = start + (end - start) * (k / 15.0f);
+                    var ts = new AnimPoseEvalSample(env.ClipId, _cachedDoc.ClipName, t, 1.0f, Looping: false);
+                    if (_poseEvaluator.TryEvaluateTick(skel, new[] { ts }, null, null, 0.0f, out _, out AnimEvaluatedPose tp, out _) &&
+                        tp.GlobalMatrices.Length > 0)
+                    {
+                        float[] rm = tp.GlobalMatrices[0];
+                        traj.Add(new[] { rm[12], rm[13], rm[14] });
+                    }
+                }
+            }
+        }
+
+        List<AnimSocketPreviewPose>? socketPoses = null;
+        IReadOnlyList<AnimBoneSocketDoc>? sockets = PreviewSocketsProvider?.Invoke();
+        if (sockets is { Count: > 0 })
+        {
+            socketPoses = new List<AnimSocketPreviewPose>(sockets.Count);
+            foreach (AnimBoneSocketDoc sk in sockets)
+            {
+                int boneIdx = skel.Bones.FindIndex(b => string.Equals(b.Name, sk.BoneName, StringComparison.Ordinal));
+                if (boneIdx < 0 || boneIdx >= globals.Length) continue;
+                AnimJointTrs offset = AnimJointTrs.FromArrays(sk.LocalPosition, sk.LocalRotationXyzw, sk.LocalScale);
+                float[] worldMat = AnimPoseMath.MulMat4(globals[boneIdx], AnimPoseMath.ComposeTrsMat4(in offset));
+                socketPoses.Add(new AnimSocketPreviewPose(
+                    sk.Id, sk.Name, sk.BoneName,
+                    new[] { worldMat[12], worldMat[13], worldMat[14] },
+                    sk.PreviewPropName));
+            }
+        }
+
+        return new AnimPreviewSampleResponse(
+            env.SessionId, env.DocumentRevision, env.RequestSeq, env.AbsoluteTimeSeconds,
+            jointPos, jointParents, traj, socketPoses);
     }
 
     // --- Authoring operations & 1-drag = 1-undo event gesture ---
@@ -475,7 +718,7 @@ public sealed class AnimationEditorWorkspaceModel
         StateChanged?.Invoke();
     }
 
-    private void RefreshDerivedState(float? previousTime)
+    private void RefreshDerivedState(float? previousTime, bool? wrapLoop = null)
     {
         if (_cachedDoc is null)
         {
@@ -485,7 +728,7 @@ public sealed class AnimationEditorWorkspaceModel
         }
         _validation = AnimationClipMetadataDocument.Validate(_cachedDoc);
         _currentFrame = AnimationClipMetadataSession.EvaluatePreviewFrame(
-            _cachedDoc, CurrentTimeSeconds, previousTime, ActiveSliceId, Loop);
+            _cachedDoc, CurrentTimeSeconds, previousTime, ActiveSliceId, wrapLoop ?? Loop);
         CurrentTimeSeconds = _currentFrame.Seconds;
     }
 

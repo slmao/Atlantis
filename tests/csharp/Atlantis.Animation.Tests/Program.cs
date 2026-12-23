@@ -2598,46 +2598,59 @@ internal static class Program
         }
     }
 
+    private static string? FindRuinsAdventureAnimationPackageDir()
+    {
+        foreach (string start in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
+        {
+            DirectoryInfo? dir = new(start);
+            while (dir is not null)
+            {
+                string candidate = Path.Combine(dir.FullName, "examples", "csharp", "RuinsAdventure", "assets", "animations");
+                if (File.Exists(Path.Combine(candidate, "anim_package.manifest.json"))) return candidate;
+                dir = dir.Parent;
+            }
+        }
+        return null;
+    }
+
     private static void TestA6RuinsAdventureVisualAndSingleWriterGate()
     {
-        // Decoupled visual hero controller (Idle, Move Blend1D, Jump, Land) + independent single-writer rigid gate clip.
-        var gb = new AnimationGraphBuilder();
-        AnimationParamId pSpeed = gb.AddFloat("Speed", 0.0f);
-        AnimationParamId pGrounded = gb.AddBool("Grounded", true);
-        AnimationStateId stIdle = gb.AddState("Idle", "Idle", loop: true, isDefault: true);
-        AnimationStateId stMove = gb.AddBlend1DState("Move", pSpeed, new[]
-        {
-            new AnimationBlend1DChild("Walk", 1.5f),
-            new AnimationBlend1DChild("Run", 4.5f),
-        }, loop: true);
-        AnimationStateId stJump = gb.AddState("Jump", "Jump", loop: false);
-        AnimationStateId stLand = gb.AddState("Land", "Land", loop: false);
+        // Load the real committed RuinsAdventure standalone animation package (Spec 0289 R5 / T01).
+        string pkgDir = FindRuinsAdventureAnimationPackageDir()
+            ?? throw new DirectoryNotFoundException("Could not locate examples/csharp/RuinsAdventure/assets/animations/anim_package.manifest.json");
+        LoadedAnimationPackageBinding binding = AnimationGraphLoader.LoadPackageBinding(pkgDir, "ruins_hero_visual");
+        AnimationGraph heroGraph = binding.Graph;
+        Assert(binding.EntityGuid == EntityGuid.Parse("21600000-0000-4000-8000-00000000010b"),
+            $"Expected RuinsAdventure PlayerVisualEntity GUID, got {binding.EntityGuid}");
+        Assert(binding.ControllerId == "ruins_hero" && heroGraph.HasBlend1D && heroGraph.HasLayeredFeatures,
+            "RuinsAdventure package must expose ruins_hero with Blend1D locomotion and UpperBody layered features");
 
-        gb.AddTransition(stIdle, stMove, 0.1f, conditions: AnimationCondition.Greater(pSpeed, 0.1f));
-        gb.AddTransition(stMove, stIdle, 0.1f, conditions: AnimationCondition.Less(pSpeed, 0.05f));
-        gb.AddAnyStateTransition(stJump, 0.05f, priority: 1, conditions: AnimationCondition.IsFalse(pGrounded));
-        gb.AddTransition(stJump, stLand, 0.05f, conditions: AnimationCondition.IsTrue(pGrounded));
-        gb.AddTransition(stLand, stIdle, 0.08f, hasExitTime: true, exitTimeNormalized: 0.9f);
-        AnimationGraph heroGraph = gb.Build();
-
-        EntityGuid heroVisual = EntityGuid.Parse("28300009-0000-4000-8000-000000000001");
-        EntityGuid rigidGate = EntityGuid.Parse("28300009-0000-4000-8000-000000000002");
+        EntityGuid heroVisual = binding.EntityGuid;
+        EntityGuid rigidGate = EntityGuid.Parse("21600000-0000-4000-8000-000000000107");
         var world = new HeadlessWorldView();
         world.SeedEntity(heroVisual, TransformData.Identity, active: true);
         world.SeedEntity(rigidGate, TransformData.Identity, active: true);
         var anims = new HeadlessAnimationView();
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Idle", 1.0f, true, 4u));
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Walk", 0.8f, true, 4u));
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Run", 0.5f, true, 4u));
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Jump", 0.5f, true, 4u));
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Land", 0.2f, true, 4u));
+        anims.RegisterJoints(heroVisual, new[]
+        {
+            new AnimationJointInfo("Hips", -1),
+            new AnimationJointInfo("Spine", 0),
+            new AnimationJointInfo("RightHand", 1),
+        });
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Idle", 1.0f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Walk", 0.8f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Run", 0.5f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Jump", 0.5f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Land", 0.2f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Celebrate", 0.4f, true, 3u));
         anims.RegisterClip(rigidGate, new AnimationClipInfo("DoorOpen", 1.0f, false, 0u));
 
         var host = new AnimatorHost();
         var visited = new List<string>();
         bool gateStarted = false;
+        bool celebrateStarted = false;
         var mod = new DelegateModule(
-            onStart: _ => host.Attach(heroVisual, heroGraph),
+            onStart: _ => binding.AttachAndApplyDefaults(host),
             onFixed: (ctx, dt) =>
             {
                 if (ctx.TickCount == 2UL) host.SetFloat(heroVisual, "Speed", 3.0f);
@@ -2647,6 +2660,7 @@ internal static class Program
                 {
                     gateStarted = true;
                     ctx.Animations.Play(rigidGate, "DoorOpen", loop: false, speed: 1.0f);
+                    celebrateStarted = host.TryPlayOverlaySlot(heroVisual, new AnimationOverlayPlayRequest("Celebrate"), out _, out _);
                 }
                 host.Step(ctx, dt);
                 ctx.Animations.Step(dt);
@@ -2658,6 +2672,8 @@ internal static class Program
 
         Assert(visited.SequenceEqual(new[] { "Idle", "Move", "Jump", "Land", "Idle" }),
             $"RuinsAdventure character visual sequence mismatch: {string.Join("->", visited)}");
+        Assert(celebrateStarted && anims.TryGetSocketDesc(heroVisual, "RightHandSocket", out AnimationSocketDesc sock) && sock.JointIndex == 2u,
+            "RuinsAdventure hero package must trigger Celebrate overlay and resolve RightHandSocket to joint 2");
         AnimationState gateSt = anims.GetState(rigidGate);
         Assert(gateSt.TimeSeconds > 0.5f && gateSt.DurationSeconds == 1.0f,
             "Single-writer rigid gate clip advances cleanly alongside skinned character visual controller");

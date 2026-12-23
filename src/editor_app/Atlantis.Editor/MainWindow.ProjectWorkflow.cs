@@ -77,11 +77,25 @@ public sealed partial class MainWindow
         }
         _animWorkspace ??= new Atlantis.Editor.Model.AnimationEditor.AnimationEditorWorkspaceModel();
         _animControllerWorkspace ??= new Atlantis.Editor.Model.AnimationEditor.AnimationControllerWorkspaceModel();
-        if (HasStandaloneProject && _options.ProjectManifest is { } manifest && _animControllerWorkspace.LoopbackServer is null)
+        if (HasStandaloneProject && _options.ProjectManifest is { } manifest)
         {
-            _animControllerWorkspace.StartLoopbackServer(
-                manifest.ProjectRoot,
-                Path.Combine(manifest.ProjectRoot, ".atlantis", "anim-session.json"));
+            if (_animControllerWorkspace.LoopbackServer is null)
+            {
+                _animControllerWorkspace.StartLoopbackServer(
+                    manifest.ProjectRoot,
+                    Path.Combine(manifest.ProjectRoot, ".atlantis", "anim-session.json"));
+            }
+            _animControllerWorkspace.LoadProjectDirectory(manifest.ProjectRoot);
+            _animWorkspace.PreviewSocketsProvider = () =>
+                (IReadOnlyList<Atlantis.Animation.Authoring.AnimBoneSocketDoc>?)_animControllerWorkspace.Document?.Sockets
+                ?? Array.Empty<Atlantis.Animation.Authoring.AnimBoneSocketDoc>();
+            _animWorkspace.LoadProjectAssets(manifest.ProjectRoot);
+        }
+        else
+        {
+            _animWorkspace.PreviewSocketsProvider ??= () =>
+                (IReadOnlyList<Atlantis.Animation.Authoring.AnimBoneSocketDoc>?)_animControllerWorkspace.Document?.Sockets
+                ?? Array.Empty<Atlantis.Animation.Authoring.AnimBoneSocketDoc>();
         }
         if (_animWorkspace.Document is null)
         {

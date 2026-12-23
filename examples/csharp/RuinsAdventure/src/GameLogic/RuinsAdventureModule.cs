@@ -47,6 +47,15 @@ public sealed class RuinsAdventureModule : IGameModule
     private readonly Vector3[] _crystalBasePositions = new Vector3[RuinsAdventureLevel.TotalCrystals];
     private readonly string? _audioRootOverride;
     private readonly string? _uiRootOverride;
+    private readonly string? _animationPackageOverride;
+    private readonly AnimatorHost _heroAnimator = new();
+    private readonly List<string> _heroVisitedStates = new(16);
+    private LoadedAnimationPackageBinding? _heroAnimBinding;
+    private AnimationParamId _pHeroSpeed;
+    private AnimationParamId _pHeroGrounded;
+    private bool _hasHeroSpeedParam;
+    private bool _hasHeroGroundedParam;
+    private bool _heroCelebrateTriggered;
     private readonly UiInputAdapter _uiInput = new();
     private readonly UiFontRegistry _uiFonts = new();
     private readonly UiDataContext _uiData = new();
@@ -74,10 +83,14 @@ public sealed class RuinsAdventureModule : IGameModule
     private bool _lockedExitHint;
     private bool _expectCleanRestart;
 
-    public RuinsAdventureModule(string? audioRootDirectory = null, string? uiRootDirectory = null)
+    public RuinsAdventureModule(
+        string? audioRootDirectory = null,
+        string? uiRootDirectory = null,
+        string? animationPackageDirectory = null)
     {
         _audioRootOverride = audioRootDirectory;
         _uiRootOverride = uiRootDirectory;
+        _animationPackageOverride = animationPackageDirectory;
         _syncGuids[0] = RuinsAdventureLevel.PlayerEntity;
         _syncGuids[1] = RuinsAdventureLevel.ExitGateEntity;
         _syncGuids[2] = RuinsAdventureLevel.CameraEntity;
@@ -102,6 +115,10 @@ public sealed class RuinsAdventureModule : IGameModule
     public int ActiveUiTextureCount => _uiTextures?.ActiveTextureCount ?? 0;
     public int UiDisposedCount { get; private set; }
     public string UiLocale { get; private set; } = "en";
+    public bool HeroAnimationPackageLoaded => _heroAnimBinding is not null;
+    public string ActiveHeroAnimationState { get; private set; } = string.Empty;
+    public int HeroOverlayTriggeredCount { get; private set; }
+    public IReadOnlyList<string> HeroAnimationVisitedStates => _heroVisitedStates;
 
     public void SetUiLocale(string locale)
     {
@@ -121,6 +138,7 @@ public sealed class RuinsAdventureModule : IGameModule
         Atlantis.Generated.AtlantisGeneratedComponents.VerifyAllLayouts();
         LoadUiAssets(context);
         LoadAudioAssets(context);
+        LoadAnimationPackage();
 
         if (context.Scenes.CurrentSceneGuid == RuinsAdventureLevel.RuinsLevelSceneGuid)
         {
@@ -174,6 +192,7 @@ public sealed class RuinsAdventureModule : IGameModule
 
     public void OnShutdown(IGameContext context)
     {
+        _heroAnimator.Shutdown();
         DisposeActiveUi(context);
         _uiTextures?.Dispose();
         _uiTextures = null;
@@ -236,6 +255,36 @@ public sealed class RuinsAdventureModule : IGameModule
         string cwdPath = Path.Combine(Directory.GetCurrentDirectory(), "assets", "ui");
         if (Directory.Exists(cwdPath)) return cwdPath;
         return null;
+    }
+
+    private string? ResolveAnimationPackageDirectory()
+    {
+        static bool HasManifest(string dir) => File.Exists(Path.Combine(dir, "anim_package.manifest.json"));
+        if (!string.IsNullOrWhiteSpace(_animationPackageOverride) && HasManifest(_animationPackageOverride))
+            return _animationPackageOverride;
+        if (!string.IsNullOrWhiteSpace(_audioRootOverride))
+        {
+            string sibling = Path.GetFullPath(Path.Combine(_audioRootOverride, "..", "animations"));
+            if (HasManifest(sibling)) return sibling;
+        }
+        string packagedPath = Path.Combine(AppContext.BaseDirectory, "cooked", "anim_package");
+        if (HasManifest(packagedPath)) return packagedPath;
+        string basePath = Path.Combine(AppContext.BaseDirectory, "assets", "animations");
+        if (HasManifest(basePath)) return basePath;
+        string cwdPackaged = Path.Combine(Directory.GetCurrentDirectory(), "cooked", "anim_package");
+        if (HasManifest(cwdPackaged)) return cwdPackaged;
+        string cwdPath = Path.Combine(Directory.GetCurrentDirectory(), "assets", "animations");
+        if (HasManifest(cwdPath)) return cwdPath;
+        return null;
+    }
+
+    private void LoadAnimationPackage()
+    {
+        string? animDir = ResolveAnimationPackageDirectory();
+        if (animDir is null) return;
+        _heroAnimBinding = AnimationGraphLoader.LoadPackageBinding(animDir, RuinsAdventureLevel.HeroAnimationBindingId);
+        _hasHeroSpeedParam = _heroAnimBinding.Graph.TryGetParameter("Speed", out _pHeroSpeed);
+        _hasHeroGroundedParam = _heroAnimBinding.Graph.TryGetParameter("Grounded", out _pHeroGrounded);
     }
 
     private void LoadUiAssets(IGameContext context)
@@ -301,6 +350,8 @@ public sealed class RuinsAdventureModule : IGameModule
 
     private void EnterTitleScreen(IGameContext context)
     {
+        _heroAnimator.ResetForSceneTransition();
+        ActiveHeroAnimationState = string.Empty;
         Screen = AdventureScreen.Title;
         _syncWorldNodes = false;
         HasSaveSlot = context.Saves.Exists(RuinsAdventureLevel.SaveSlotName);
@@ -419,6 +470,18 @@ public sealed class RuinsAdventureModule : IGameModule
         _syncWorldNodes = context.World.Exists(RuinsAdventureLevel.PlayerEntity) &&
                           context.World.Exists(RuinsAdventureLevel.ExitGateEntity) &&
                           context.World.Exists(RuinsAdventureLevel.CameraEntity);
+
+        // Attach compiled animation package onto decoupled visual child without touching physics or ExitGate single-writer logic.
+        _heroAnimator.ResetForSceneTransition();
+        _heroVisitedStates.Clear();
+        ActiveHeroAnimationState = string.Empty;
+        _heroCelebrateTriggered = CrystalsCollected >= RuinsAdventureLevel.TotalCrystals;
+        if (_heroAnimBinding is not null && context.World.Exists(_heroAnimBinding.EntityGuid))
+        {
+            _heroAnimBinding.AttachAndApplyDefaults(_heroAnimator);
+            ActiveHeroAnimationState = _heroAnimBinding.Graph.States[_heroAnimBinding.Graph.DefaultStateIndex].Name;
+        }
+
         Screen = AdventureScreen.Playing;
         SyncLevelTransforms(context);
         ActivateUiScreen(context, "gameplay_hud.ui.json");
@@ -554,6 +617,7 @@ public sealed class RuinsAdventureModule : IGameModule
 
         context.Components.Set(RuinsAdventureLevel.PlayerEntity, in progress);
         SyncLevelTransforms(context);
+        StepHeroAnimation(context, in step, fixedDeltaTime);
 
         if (wonThisTick)
         {
@@ -680,6 +744,30 @@ public sealed class RuinsAdventureModule : IGameModule
                 CrystalScale);
         }
         context.World.SetTransforms(_syncGuids, _syncTransforms);
+    }
+
+    private void StepHeroAnimation(IGameContext context, in CharacterMoveResult step, float fixedDeltaTime)
+    {
+        if (_heroAnimBinding is null || _heroAnimator.Count == 0) return;
+        EntityGuid heroVisual = _heroAnimBinding.EntityGuid;
+        if (_hasHeroSpeedParam) _heroAnimator.SetFloat(heroVisual, _pHeroSpeed, MathF.Abs(step.Velocity.X));
+        if (_hasHeroGroundedParam) _heroAnimator.SetBool(heroVisual, _pHeroGrounded, step.IsGrounded);
+        if (!_heroCelebrateTriggered && CrystalsCollected >= RuinsAdventureLevel.TotalCrystals)
+        {
+            _heroCelebrateTriggered = true;
+            if (_heroAnimator.TryPlayOverlaySlot(heroVisual, new AnimationOverlayPlayRequest("Celebrate"), out _, out _))
+                HeroOverlayTriggeredCount++;
+        }
+
+        _heroAnimator.Step(context, fixedDeltaTime);
+        context.Animations.Step(fixedDeltaTime);
+        if (context.Animations.GetClipCount(heroVisual) > 0u && _heroAnimator.TryGetState(heroVisual, out AnimatorSnapshot snap))
+        {
+            string stateName = _heroAnimBinding.Graph.States[snap.StateIndex].Name;
+            ActiveHeroAnimationState = stateName;
+            if (_heroVisitedStates.Count == 0 || !string.Equals(_heroVisitedStates[^1], stateName, StringComparison.Ordinal))
+                _heroVisitedStates.Add(stateName);
+        }
     }
 
     private void DrawGameplayHud(IGameContext context)
