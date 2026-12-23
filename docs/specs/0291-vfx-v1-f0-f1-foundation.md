@@ -1,11 +1,11 @@
-# Spec 0284 — VFX System V1 (F0 + F1): Asset Program, Deterministic CPU Evaluator, Instanced Vulkan Particles, Runtime VfxHost, C ABI v1.16 & Co-Authoring
+# Spec 0291 — VFX System V1 (F0 + F1): Asset Program, Deterministic CPU Evaluator, Instanced Vulkan Particles, Runtime VfxHost, C ABI v1.19 & Co-Authoring
 
-- **Status:** Approved
+- **Status:** Draft
 - **Author:** Antigravity
 - **Created:** 2026-12-22
-- **Plan:** [Plan 0284](../plans/0284-vfx-v1-f0-f1-foundation.md)
-- **ADR:** [ADR 0321](../adr/0321-vfx-asset-program-cpu-evaluator-instanced-rendering-and-coauthoring.md)
-- **Joint Human Review:** Approved (user directive, 2026-12-22, VFX V1 Plan F0 + F1 foundation referencing `Atlantis_VFX_V1_Plan.md` and `Atlantis_VFX_Coediting_Demo.html`)
+- **Plan:** [Plan 0291](../plans/0291-vfx-v1-f0-f1-foundation.md)
+- **ADR:** [ADR 0327](../adr/0327-vfx-asset-program-cpu-evaluator-instanced-rendering-and-coauthoring.md)
+- **Joint Human Review:** Pending PR review (consolidated VFX V1 F0–F6 PR on `feat/0291-0296-vfx-v1-f0-to-f6`; implemented per user directives referencing `Atlantis_VFX_V1_Plan.md` and `Atlantis_VFX_Coediting_Demo.html`)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
@@ -28,8 +28,8 @@ Atlantis has static transparent/additive mesh instancing ([Spec 0261](0261-trans
 - **R3 — Deterministic Fixed-Step CPU Evaluator & Runtime `VfxHost` (`Atlantis::RuntimeHost`):**
   - Pure-CPU `VfxEvaluator` (`vfx_evaluator.h`/`.cpp`, zero RHI/Vulkan dependency): exact `[b, b + L)` discrete tick lifecycle (cull `<= t`, advance surviving, spawn at age 0), rational tick accumulator, and isolated hash RNG keyed by `(instanceSeed, emitterHash, birthSeq, moduleTag, channel)` so modifying smoke never alters flash/sparks.
   - Runtime `VfxHost` (`vfx_host.h`/`.cpp`): generational program registry, generational RGBA8 sRGB texture registry (handle `0` = 1×1 white), generational instance pool `(sceneGeneration, slotIndex, slotGeneration)`, read-only per-view culling/sorting/batching (`VfxSimulationSnapshot` never advances ticks or consumes RNG across multiple views or captures), lazy GPU allocation (`0 B` until visible particles exist), and live/capture parity across `RuntimeApplication::runFrame()` and **both** capture branches in `frame_capture.cpp`.
-- **R4 — Additive C ABI v1.16 & Managed `Atlantis.Engine` `IVfxView`:**
-  - Bump `ATLANTIS_CAPI_VERSION_MINOR` (`13u -> 14u`, v1.0–v1.13 ABI-frozen) with C11 structs and 6 exports (`atlantis_rt_vfx_register_program_avfx`, `release_program`, `upload_texture_rgba8`, `release_texture`, `submit_commands`, `get_stats`).
+- **R4 — Additive C ABI v1.19 & Managed `Atlantis.Engine` `IVfxView`:**
+  - Bump `ATLANTIS_CAPI_VERSION_MINOR` (`18u -> 19u`, v1.0–v1.18 ABI-frozen) with C11 structs and 6 exports (`atlantis_rt_vfx_register_program_avfx`, `release_program`, `upload_texture_rgba8`, `release_texture`, `submit_commands`, `get_stats`).
   - Add `VfxTypes.cs` (`IVfxView`, `EmptyVfxView`, `HeadlessVfxView`, `VfxProgramHandle`, `VfxInstanceHandle`, `VfxStopMode`, `VfxStats`), non-breaking `IGameContext.Vfx`, quarantined P/Invokes under `Atlantis.Engine/Native/`, and zero-steady-state-allocation batched `LiveVfxView` in `GameHost.cs`.
 - **R5 — Pure-Managed Co-Authoring Core, CLI, MCP & Avalonia VFX Editor (`Atlantis.Vfx.Authoring`, `Atlantis.Vfx.Cli`, `Atlantis.Mcp`, `Atlantis.Editor`):**
   - Zero-NuGet `Atlantis.Vfx.Authoring` (forbidden in runtime/game projects via `check_csharp_rules.cmake`): declarative `VfxModuleRegistry`, canonical `atlantis.vfx/1` (`*.vfx.json`) `VfxDocument` with SHA-256 semantic hash, unknown-version read-only mode, presets (`Impact_Metal`, `Muzzle_Flash`, `Smoke_Column`, `Fire_Loop`, `Blank`), `VfxBinaryCompiler` emitting C++-compatible `.avfx`, deterministic `VfxCpuSimulator` matching C++ `VfxEvaluator` Table 8.1 counts, transactional `VfxAuthoringSession` (optimistic revision, idempotent `RequestId` + conflict detection, server-enforced `VfxScope` & shared-template protection, isolated candidate `Propose`/`Review`, forward-revision **selective undo** with overlap conflict resolution, atomic `Save` with external `FileChanged` guard), and loopback `VfxAuthoringServer`/`Client`.
@@ -44,5 +44,5 @@ Atlantis has static transparent/additive mesh instancing ([Spec 0261](0261-trans
 
 ## Architectural Impact
 
-- **ADR:** [ADR 0321](../adr/0321-vfx-asset-program-cpu-evaluator-instanced-rendering-and-coauthoring.md) (Accepted; extends ADR-0022, ADR 0237, ADR 0246, ADR 0298, ADR 0308, ADR 0311).
+- **ADR:** [ADR 0327](../adr/0327-vfx-asset-program-cpu-evaluator-instanced-rendering-and-coauthoring.md) (Proposed; extends ADR-0022, ADR 0237, ADR 0246, ADR 0298, ADR 0308, ADR 0311).
 - **Module Boundaries:** `Atlantis::AssetSystem` stays Core-only; `Atlantis::Renderer` stays `Core + RHI + RenderGraph`; `Atlantis::RHI` exposes zero Vulkan types; `Atlantis.Engine` / game projects never reference `Atlantis.Vfx.Authoring` or `Atlantis.Vfx.Cli`; `Atlantis.Editor.Model` stays Avalonia-free; zero new NuGet packages.

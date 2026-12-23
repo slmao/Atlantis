@@ -1,15 +1,16 @@
-# Plan 0291 — VFX System V1 (F5) Implementation & Verification Plan
+# Plan 0295 — VFX System V1 (F5) Implementation & Verification Plan
 
-- **Spec:** [Spec 0291](../specs/0291-vfx-v1-f5-custom-mesh-local-lights-gpu-compute-and-curve-editor.md)
-- **ADR:** [ADR 0328](../adr/0328-vfx-custom-mesh-local-lights-gpu-compute-and-depth-collision.md)
-- **Branch:** `feat/0291-vfx-v1-f5-custom-mesh-local-lights-gpu-compute-and-curve-editor`
+- **Status:** Draft
+- **Spec:** [Spec 0295](../specs/0295-vfx-v1-f5-custom-mesh-local-lights-gpu-compute-and-curve-editor.md)
+- **ADR:** [ADR 0331](../adr/0331-vfx-custom-mesh-local-lights-gpu-compute-and-depth-collision.md)
+- **Branch:** `feat/0291-0296-vfx-v1-f0-to-f6`
 
 ---
 
 ## Ordered Task Breakdown
 
-1. **Governance Docs:** Author Spec 0291, Plan 0291, ADR 0328, and register row `0291` in `docs/specs/README.md`.
-2. **RHI & Vulkan Backend (ADR 0328 D2):**
+1. **Governance Docs:** Author Spec 0295, Plan 0295, ADR 0331, and register row `0295` in `docs/specs/README.md`.
+2. **RHI & Vulkan Backend (ADR 0331 D2):**
    - Add `rhi::ResourceState::VertexStorageRead` in `src/rhi/include/atlantis/rhi/types.h`.
    - Map `VertexStorageRead` in `planBufferTransition()` (`src/vulkan_backend/src/resource_state_mapping.cpp`).
    - Permit `BufferPurpose::StorageReadWrite` in `VulkanCommandList::bindStorageBuffer()` (`src/vulkan_backend/src/vulkan_command_list.cpp`).
@@ -35,4 +36,4 @@
    - Unit & parity tests: `atlantis_asset_system_tests [vfx]`, `atlantis_runtime_tests [vfx]`, 7/7 SHA-256 C++/C# `.avfx` v5 parity, `Atlantis.Vfx.Tests`, `Atlantis.Vfx.Cli batch-verify`, `Atlantis.Engine.Tests vfx-headless`, `Atlantis.Editor.Tests`, `Atlantis.Mcp.Tests`.
    - GPU & C ABI tests: `atlantis_vulkan_backend_gpu_tests [vfx_particle]`, `atlantis_runtime_capi_tests [entity_lifecycle]`, live `--vfx-preview` PNG captures (`gpu_ember_storm.avfx` & `custom_mesh_barrage.avfx`, Forward & Deferred), `atlantis_image_regression_tests`, `atlantis_image_regression_gpu_tests`, `ctest -R "^csharp:"`, package & C# rule checks.
    - Release `/O2 /W4 /WX /w14062` build + full Release test sweep.
-9. **Commit & Worktree Cleanup:** Commit cleanly on `feat/0291-...` and remove `D:\Atlantis-wt-vfx-f5`.
+9. **Commit & Worktree Cleanup:** Commit cleanly on `feat/0295-...` and remove `D:\Atlantis-wt-vfx-f5`.

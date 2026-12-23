@@ -1,9 +1,9 @@
-# ADR 0326 — Static-DAG Sub-Emitters (`.avfx` v3), Push-Constant Scene Lighting & Height Fog, and Executable-Private VFX Live Preview
+# ADR 0329 — Static-DAG Sub-Emitters (`.avfx` v3), Push-Constant Scene Lighting & Height Fog, and Executable-Private VFX Live Preview
 
 - **Status:** Proposed
 - **Date:** 2026-12-23
-- **Spec:** [Spec 0289](../specs/0289-vfx-v1-f3-subemitters-lighting-fog-and-live-preview.md)
-- **Plan:** [Plan 0289](../plans/0289-vfx-v1-f3-subemitters-lighting-fog-and-live-preview.md)
+- **Spec:** [Spec 0293](../specs/0293-vfx-v1-f3-subemitters-lighting-fog-and-live-preview.md)
+- **Plan:** [Plan 0293](../plans/0293-vfx-v1-f3-subemitters-lighting-fog-and-live-preview.md)
 
 ## Context
 

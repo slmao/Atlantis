@@ -14,7 +14,7 @@ using Atlantis.Vfx.Authoring;
 
 namespace Atlantis.Editor.VfxEditor;
 
-// Avalonia VFX Co-Editing Studio (Spec 0278 R5 / ADR 0315 D5).
+// Avalonia VFX Co-Editing Studio (Spec 0291 R5 / ADR 0327 D5).
 // Implements the Atlantis_VFX_Coediting_Demo.html workflow directly over VfxEditorWorkspaceModel + VfxCpuSimulator.
 public sealed class VfxEditorWindow : Window
 {
@@ -127,7 +127,7 @@ public sealed class VfxEditorWindow : Window
     public VfxEditorWindow(VfxEditorWorkspaceModel model)
     {
         _model = model;
-        Title = "Atlantis · VFX Co-Editing Studio (V1 Release — Spec 0287-0292)";
+        Title = "Atlantis · VFX Co-Editing Studio (V1 Release — Spec 0291-0296)";
         Width = 1360;
         Height = 840;
         MinWidth = 980;
@@ -392,12 +392,12 @@ public sealed class VfxEditorWindow : Window
         _customMeshLabel.Foreground = BrushFromHex("#9cc9ff");
         stack.Children.Add(_customMeshLabel);
 
-        // Spec 0292 R4: Catalog StaticMesh Picker for 3D Mesh emitters.
+        // Spec 0296 R4: Catalog StaticMesh Picker for 3D Mesh emitters.
         stack.Children.Add(new TextBlock { Text = "Catalog StaticMesh Picker", FontSize = 12, FontWeight = FontWeight.SemiBold });
         _customMeshCombo.HorizontalAlignment = HorizontalAlignment.Stretch;
         stack.Children.Add(_customMeshCombo);
 
-        // Spec 0291 R5: Interactive 2D Size-Over-Life Curve Editor (5 draggable handles -> 16-sample LUT).
+        // Spec 0295 R5: Interactive 2D Size-Over-Life Curve Editor (5 draggable handles -> 16-sample LUT).
         var curveHeader = new DockPanel();
         DockPanel.SetDock(_resetCurveBtn, Dock.Right);
         curveHeader.Children.Add(_resetCurveBtn);
@@ -419,7 +419,7 @@ public sealed class VfxEditorWindow : Window
             Child = _sizeCurveCanvas,
         });
 
-        // Spec 0291 R5 / Spec 0292 R4: Multi-Stop RGBA Color & Alpha Gradient Editor.
+        // Spec 0295 R5 / Spec 0296 R4: Multi-Stop RGBA Color & Alpha Gradient Editor.
         stack.Children.Add(new TextBlock
         {
             Text = "Multi-Stop RGBA Gradient Over Life",

@@ -1,15 +1,15 @@
-# Plan 0289 — VFX System V1 (F3): Sub-Emitters, Scene Lighting & Fog, Batch Verification & Live Vulkan Preview
+# Plan 0293 — VFX System V1 (F3): Sub-Emitters, Scene Lighting & Fog, Batch Verification & Live Vulkan Preview
 
 - **Status:** Draft
-- **Spec:** [Spec 0289](../specs/0289-vfx-v1-f3-subemitters-lighting-fog-and-live-preview.md)
-- **ADR:** [ADR 0326](../adr/0326-vfx-subemitters-scene-lighting-fog-and-live-preview.md)
-- **Branch:** `feat/0289-vfx-v1-f3-subemitters-lighting-live-preview` (rebased onto `main` `7fa01b95`, C ABI `v1.18`)
+- **Spec:** [Spec 0293](../specs/0293-vfx-v1-f3-subemitters-lighting-fog-and-live-preview.md)
+- **ADR:** [ADR 0329](../adr/0329-vfx-subemitters-scene-lighting-fog-and-live-preview.md)
+- **Branch:** `feat/0293-vfx-v1-f3-subemitters-lighting-live-preview` (rebased onto `main` `7fa01b95`, C ABI `v1.18`)
 
 ## Ordered Task Breakdown
 
 1. **T1 — Governance & Rebase Alignment**
-   - Rebase F0/F1+ (`Spec 0287 / ADR 0324`) and F2 (`Spec 0288 / ADR 0325`) onto latest `main` (`7fa01b95`), setting C ABI `v1.18`.
-   - Author Spec 0289, Plan 0289, ADR 0326 and register in `docs/specs/README.md`.
+   - Rebase F0/F1+ (`Spec 0291 / ADR 0327`) and F2 (`Spec 0292 / ADR 0328`) onto latest `main` (`7fa01b95`), setting C ABI `v1.18`.
+   - Author Spec 0293, Plan 0293, ADR 0329 and register in `docs/specs/README.md`.
 2. **T2 — `.avfx` v3 Sub-Emitters, Shading Fields & Official `firework_burst` Asset (`Atlantis::AssetSystem`, `assets/`)**
    - Files: `src/asset_system/include/atlantis/asset_system/vfx_artifact.h`, `src/asset_system/src/vfx_artifact.cpp`, `src/asset_system/src/vfx_source.cpp`, `assets/vfx/firework_burst.vfx.json`, `assets/asset_catalog.txt`, `assets/CMakeLists.txt`.
    - Add `VfxSubEmitterTrigger`, `VfxSubEmitterRule`, `kVfxMaxSubEmittersPerEmitter = 4`, `kVfxMaxSubEmitterDepth = 2`, `triggeredOnly`, `lightingInfluence`, `fogInfluence`, static DAG cycle + depth validation, `.avfx` v3 encode/decode + v1/v2 backward-compatible decode + `encodeVfxArtifactV2`, and `makeFireworkBurstProgram()`.
@@ -25,7 +25,7 @@
 6. **T6 — Tests & Full Debug + Release Verification**
    - Files: `tests/asset_system/vfx_artifact_tests.cpp`, `tests/runtime/vfx_host_tests.cpp`, `tests/vulkan_backend/vfx_particle_gpu_tests.cpp`, `tests/runtime/capi/runtime_capi_tests.cpp`, `tests/csharp/Atlantis.Vfx.Tests/Program.cs`, `src/editor_app/tests/Atlantis.Editor.Tests/VfxEditorTests.cs`.
 
-## Verification Checklist (Mapped to Spec 0289)
+## Verification Checklist (Mapped to Spec 0293)
 
 - [ ] **R1:** `atlantis_asset_system_tests "[vfx],[asset_catalog],[module_boundary]"` passes (v3 encode/decode, v1/v2 compat, cycle/depth > 2 rejection, `firework_burst.vfx.json` cook/load, Core-only boundary).
 - [ ] **R1 Parity:** C++ `atlantis_asset_cooker --kind=vfx` and C# `Atlantis.Vfx.Cli compile --file` produce SHA-256 bit-identical `.avfx` v3 for `impact_metal`, `ribbon_trail`, and `firework_burst`.

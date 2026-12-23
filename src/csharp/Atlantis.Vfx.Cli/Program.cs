@@ -333,7 +333,7 @@ internal static class Program
 
     private static void PrintUsage()
     {
-        Console.WriteLine("Atlantis VFX CLI (Spec 0287-0292)");
+        Console.WriteLine("Atlantis VFX CLI (Spec 0291-0296)");
         Console.WriteLine("Commands: describe | create | validate | propose | preview | review | history | compile | batch-verify | release-audit | preview-vulkan | save");
         Console.WriteLine("Options:  --session <vfx-session.json> | --dir <dir> | --file <file.vfx.json> | --catalog <asset_catalog.txt>");
         Console.WriteLine("          --doc <id> --template <impact_metal|muzzle_flash|smoke_column|fire_loop|ribbon_trail|firework_burst|arcane_vortex|debris_shatter|gpu_ember_storm|custom_mesh_barrage|blank>");

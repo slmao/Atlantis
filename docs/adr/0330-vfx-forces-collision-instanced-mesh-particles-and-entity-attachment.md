@@ -1,9 +1,9 @@
-# ADR 0327 — VFX `.avfx` v4 Forces/Collision/Mesh Contract, Instanced `vfx_mesh.slang`, and Runtime Entity Attachment (C ABI v1.19)
+# ADR 0330 — VFX `.avfx` v4 Forces/Collision/Mesh Contract, Instanced `vfx_mesh.slang`, and Runtime Entity Attachment (C ABI v1.19)
 
 - **Status:** Proposed
 - **Date:** 2026-12-23
-- **Spec:** [Spec 0290](../specs/0290-vfx-v1-f4-forces-collision-mesh-particles-and-entities.md)
-- **Extends:** [ADR 0324](0324-vfx-asset-program-cpu-evaluator-instanced-rendering-and-coauthoring.md), [ADR 0325](0325-vfx-catalog-cooking-depth-soft-particles-and-cpu-ribbon-trails.md), [ADR 0326](0326-vfx-subemitters-scene-lighting-fog-and-live-preview.md)
+- **Spec:** [Spec 0294](../specs/0294-vfx-v1-f4-forces-collision-mesh-particles-and-entities.md)
+- **Extends:** [ADR 0327](0327-vfx-asset-program-cpu-evaluator-instanced-rendering-and-coauthoring.md), [ADR 0328](0328-vfx-catalog-cooking-depth-soft-particles-and-cpu-ribbon-trails.md), [ADR 0329](0329-vfx-subemitters-scene-lighting-fog-and-live-preview.md)
 
 ## Context
 

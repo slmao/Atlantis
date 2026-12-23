@@ -1,9 +1,9 @@
-# Spec 0292 — VFX V1 Stage F6: GPU Indirect Compaction Draw, Runtime Live Hot-Reload, VFX Regression Suite, Multi-Stop Gradient / Catalog Picker, and V1 Release Acceptance
+# Spec 0296 — VFX V1 Stage F6: GPU Indirect Compaction Draw, Runtime Live Hot-Reload, VFX Regression Suite, Multi-Stop Gradient / Catalog Picker, and V1 Release Acceptance
 
 - **Status:** Draft
 - **Author:** Antigravity (AI agent)
 - **Date:** 2026-12-24
-- **Related:** Spec 0278 (F0/F1), Spec 0285 (F2), Spec 0289 (F3), Spec 0290 (F4), Spec 0291 (F5), ADR 0315, ADR 0322, ADR 0326, ADR 0327, ADR 0328, ADR 0329
+- **Related:** Spec 0291 (F0/F1), Spec 0292 (F2), Spec 0293 (F3), Spec 0294 (F4), Spec 0295 (F5), ADR 0327, ADR 0328, ADR 0329, ADR 0330, ADR 0331, ADR 0332
 
 ## 1. Problem
 
@@ -31,8 +31,8 @@ Five production-readiness gaps remain before VFX V1 release acceptance:
 
 ## 3. Architectural Impact
 
-- **ADR Required:** [ADR 0329](../adr/0329-vfx-indirect-compaction-hot-reload-and-v1-release-acceptance.md).
-- **RHI & Vulkan Backend:** Adds `BufferPurpose::IndirectStorage`, `ResourceState::IndirectArgumentRead`, and non-pure `CommandList::drawIndexedIndirect(Buffer&, std::size_t)` following the exact sparse extension precedent of Spec 0251/0256/0291.
+- **ADR Required:** [ADR 0332](../adr/0332-vfx-indirect-compaction-hot-reload-and-v1-release-acceptance.md).
+- **RHI & Vulkan Backend:** Adds `BufferPurpose::IndirectStorage`, `ResourceState::IndirectArgumentRead`, and non-pure `CommandList::drawIndexedIndirect(Buffer&, std::size_t)` following the exact sparse extension precedent of Spec 0251/0256/0295.
 - **RenderGraph & Renderer:** Adds a RenderGraph-tracked `vfx_gpu_indirect` buffer resource (`TransferDestination` -> `ComputeShaderWrite` -> `IndirectArgumentRead`) with an explicit `vfx_gpu_indirect_reset` transfer pass before `vfx_gpu_sim`. Remains 0 B / 0 passes when no GPU Compute emitter is active.
 - **Module Boundaries:** `Atlantis::AssetSystem` remains Core-only; `atlantis_runtime_host` remains CLI-free (file-watch lives solely in executable-private `src/runtime/main.cpp`).
 

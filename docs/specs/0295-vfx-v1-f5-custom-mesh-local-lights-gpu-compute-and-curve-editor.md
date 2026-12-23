@@ -1,17 +1,17 @@
-# Spec 0291 — VFX System V1 (F5): Custom StaticMesh Particles, Local Point-Light Illumination, GPU Compute Particle Simulation with Depth-Buffer Collision, and Editor Curve/Gradient & Overdraw Authoring
+# Spec 0295 — VFX System V1 (F5): Custom StaticMesh Particles, Local Point-Light Illumination, GPU Compute Particle Simulation with Depth-Buffer Collision, and Editor Curve/Gradient & Overdraw Authoring
 
-- **Status:** Draft (implementing per user directive `继续F5` on `feat/0291-vfx-v1-f5-custom-mesh-local-lights-gpu-compute-and-curve-editor`; renumber on rebase if merged after main's Spec 0287/ADR 0324)
+- **Status:** Draft
 - **Author:** Antigravity
 - **Date:** 2026-12-24
-- **Depends on:** Spec 0287 (VFX V1 F0/F1+), Spec 0288 (F2), Spec 0289 (F3), Spec 0290 (F4), Spec 0251 (Vertex Storage Buffer), Spec 0256 (Windows Compute Pipelines)
-- **Related ADR:** [ADR 0328](../adr/0328-vfx-custom-mesh-local-lights-gpu-compute-and-depth-collision.md)
-- **Related Plan:** [Plan 0291](../plans/0291-vfx-v1-f5-custom-mesh-local-lights-gpu-compute-and-curve-editor.md)
+- **Depends on:** Spec 0291 (VFX V1 F0/F1+), Spec 0292 (F2), Spec 0293 (F3), Spec 0294 (F4), Spec 0251 (Vertex Storage Buffer), Spec 0256 (Windows Compute Pipelines)
+- **Related ADR:** [ADR 0331](../adr/0331-vfx-custom-mesh-local-lights-gpu-compute-and-depth-collision.md)
+- **Related Plan:** [Plan 0295](../plans/0295-vfx-v1-f5-custom-mesh-local-lights-gpu-compute-and-curve-editor.md)
 
 ---
 
 ## 1. Problem
 
-After F4 (`Spec 0290`), Atlantis has deterministic CPU curl/vortex forces, analytic horizontal-plane collision, procedural 3D mesh particles (`Cube`/`Octahedron`/`Shard`/`Ring`), and entity-attached runtime VFX. Four key production-quality gaps remain:
+After F4 (`Spec 0294`), Atlantis has deterministic CPU curl/vortex forces, analytic horizontal-plane collision, procedural 3D mesh particles (`Cube`/`Octahedron`/`Shard`/`Ring`), and entity-attached runtime VFX. Four key production-quality gaps remain:
 
 1. **Procedural-only 3D meshes:** Artists cannot reference authored glTF/static `.mesh` assets from `AssetCatalog` for 3D mesh particles (such as dimpled rocks, debris chunks, runes, or weapon fragments).
 2. **Directional-only VFX lighting:** Existing VFX shaders (`vfx_particle`, `vfx_particle_soft`, `vfx_ribbon`, `vfx_ribbon_soft`, `vfx_mesh`) evaluate directional lights and sky SH irradiance but ignore the up-to-64 scene `PointLightGpu` entries already present in `CameraUniform` at binding 0.
@@ -60,7 +60,7 @@ After F4 (`Spec 0290`), Atlantis has deterministic CPU curl/vortex forces, analy
 - **Renderer (`src/renderer`):** Additive `VfxGpuDispatch` / `VfxGpuDrawBatch` on `VfxRenderInput` and optional RenderGraph passes `vfx_gpu_sim` + `vfx_gpu_particles` (`0 B` / `0` passes when unused).
 - **Runtime (`src/runtime`):** `VfxHost` adds custom `.mesh` GPU cache and GPU compute emitter pool (`VfxGpuEmitterSlot`) with automatic CPU fallback. C ABI `v1.19` struct sizes and signatures remain unchanged.
 - **Authoring / CLI / Editor (`src/csharp`, `src/editor_app`):** Pure managed .NET 10 + Avalonia 2D primitives; zero new NuGet packages.
-- **ADR:** Recorded in [ADR 0328](../adr/0328-vfx-custom-mesh-local-lights-gpu-compute-and-depth-collision.md).
+- **ADR:** Recorded in [ADR 0331](../adr/0331-vfx-custom-mesh-local-lights-gpu-compute-and-depth-collision.md).
 
 ---
 

@@ -1,14 +1,14 @@
-# ADR 0322 — VFX Catalog Cooking (`type=vfx`), Linear-Depth Soft Particles Pass & CPU Camera-Facing Ribbon Trails
+# ADR 0328 — VFX Catalog Cooking (`type=vfx`), Linear-Depth Soft Particles Pass & CPU Camera-Facing Ribbon Trails
 
 - **Status:** Proposed (Pending Human Review)
 - **Date:** 2026-12-23
-- **Spec:** [Spec 0285](../specs/0285-vfx-v1-f2-asset-pipeline-soft-particles-and-ribbons.md)
-- **Plan:** [Plan 0285](../plans/0285-vfx-v1-f2-asset-pipeline-soft-particles-and-ribbons.md)
-- **Extends:** ADR-0043, ADR-0098, ADR 0311, ADR 0318, ADR 0321
+- **Spec:** [Spec 0292](../specs/0292-vfx-v1-f2-asset-pipeline-soft-particles-and-ribbons.md)
+- **Plan:** [Plan 0292](../plans/0292-vfx-v1-f2-asset-pipeline-soft-particles-and-ribbons.md)
+- **Extends:** ADR-0043, ADR-0098, ADR 0311, ADR 0318, ADR 0327
 
 ## Context
 
-Spec 0284 / ADR 0321 established the VFX V1 F0+F1 foundation (`.avfx` v1, deterministic CPU evaluator, 64 B hardware-instanced sprite rendering inside `drawBlends`, `VfxHost`, C ABI v1.16, and managed co-authoring). Moving to F2 production authoring requires:
+Spec 0291 / ADR 0327 established the VFX V1 F0+F1 foundation (`.avfx` v1, deterministic CPU evaluator, 64 B hardware-instanced sprite rendering inside `drawBlends`, `VfxHost`, C ABI v1.19, and managed co-authoring). Moving to F2 production authoring requires:
 
 1. Build-time cooking of committed `*.vfx.json` files into catalog-addressed `.avfx` artifacts loadable by `AssetGuid` without requiring `.NET` inside `atlantis_asset_cooker` or breaking `atlantis.remote/1` (`ADR-0106`).
 2. Temporal flipbook frame blending across adjacent atlas cells.

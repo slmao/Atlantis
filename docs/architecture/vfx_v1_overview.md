@@ -1,6 +1,6 @@
 # Atlantis VFX V1 Architecture & Authoring Overview (Stages F0–F6)
 
-This document summarizes the completed **Atlantis VFX V1** subsystem delivered across **Specs 0278, 0285, 0289, 0290, 0291, and 0292** (**ADRs 0315, 0322, 0326, 0327, 0328, and 0329**).
+This document summarizes the completed **Atlantis VFX V1** subsystem delivered across **Specs 0291, 0292, 0293, 0294, 0295, and 0296** (**ADRs 0327, 0328, 0329, 0330, 0331, and 0332**).
 
 ## 1. End-to-End Architecture
 

@@ -1,12 +1,12 @@
-# Spec 0290 — VFX System V1 (F4): Curl-Noise Turbulence, Vortex Field, Plane Collision (`OnCollision`), Hardware-Instanced 3D Mesh Particles & Entity-Attached Runtime VFX
+# Spec 0294 — VFX System V1 (F4): Curl-Noise Turbulence, Vortex Field, Plane Collision (`OnCollision`), Hardware-Instanced 3D Mesh Particles & Entity-Attached Runtime VFX
 
 - **Status:** Draft
 - **Date:** 2026-12-23
-- **Related:** [Spec 0287](0287-vfx-v1-f0-f1-foundation.md), [Spec 0288](0288-vfx-v1-f2-asset-pipeline-soft-particles-and-ribbons.md), [Spec 0289](0289-vfx-v1-f3-subemitters-lighting-fog-and-live-preview.md), [Plan 0290](../plans/0290-vfx-v1-f4-forces-collision-mesh-particles-and-entities.md), [ADR 0327](../adr/0327-vfx-forces-collision-instanced-mesh-particles-and-entity-attachment.md)
+- **Related:** [Spec 0291](0291-vfx-v1-f0-f1-foundation.md), [Spec 0292](0292-vfx-v1-f2-asset-pipeline-soft-particles-and-ribbons.md), [Spec 0293](0293-vfx-v1-f3-subemitters-lighting-fog-and-live-preview.md), [Plan 0294](../plans/0294-vfx-v1-f4-forces-collision-mesh-particles-and-entities.md), [ADR 0330](../adr/0330-vfx-forces-collision-instanced-mesh-particles-and-entity-attachment.md)
 
 ## Problem
 
-VFX V1 F0–F3 (`Specs 0287–0289`) delivered `.avfx` v3 asset cooking, deterministic 60 Hz CPU simulation, depth soft particles, CPU ribbons, bounded `OnBirth`/`OnDeath` sub-emitters, scene directional+SH lighting & height fog, batch verification, and live Vulkan preview. Four core 3D game-engine VFX capabilities remain before gameplay teams can author rich environmental, combat, and destruction effects without bespoke code:
+VFX V1 F0–F3 (`Specs 0291–0293`) delivered `.avfx` v3 asset cooking, deterministic 60 Hz CPU simulation, depth soft particles, CPU ribbons, bounded `OnBirth`/`OnDeath` sub-emitters, scene directional+SH lighting & height fog, batch verification, and live Vulkan preview. Four core 3D game-engine VFX capabilities remain before gameplay teams can author rich environmental, combat, and destruction effects without bespoke code:
 
 1. **No organic 3D force fields:** Linear gravity/buoyancy/drag alone cannot produce swirling smoke plumes, magical vortex portals, or drifting ember turbulence.
 2. **No particle collision or impact triggers:** Sparks and shattered debris pass straight through the ground without bouncing, sliding, or spawning `OnCollision` splash/dust sub-emitters.
@@ -44,5 +44,5 @@ VFX V1 F0–F3 (`Specs 0287–0289`) delivered `.avfx` v3 asset cooking, determi
 
 ## Architectural Impact
 
-- **ADR:** [ADR 0327](../adr/0327-vfx-forces-collision-instanced-mesh-particles-and-entity-attachment.md) — records `.avfx` v4 force/collision/mesh binary contract, divergence-free deterministic 3D curl-noise formulation, `vfx_mesh.slang` instanced shading pass, and Runtime entity-attachment lifecycle over C ABI `v1.19`.
+- **ADR:** [ADR 0330](../adr/0330-vfx-forces-collision-instanced-mesh-particles-and-entity-attachment.md) — records `.avfx` v4 force/collision/mesh binary contract, divergence-free deterministic 3D curl-noise formulation, `vfx_mesh.slang` instanced shading pass, and Runtime entity-attachment lifecycle over C ABI `v1.19`.
 - **Module Boundaries:** Preserved intact. `Atlantis::AssetSystem` stays Core-only; `Atlantis::Renderer` stays Window/Platform/Runtime-free; `atlantis_runtime_host` remains CLI-free; `atlantis.remote/1` and existing C ABI struct sizes (128 B / 64 B) remain frozen.

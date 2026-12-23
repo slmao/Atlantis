@@ -1,8 +1,8 @@
-# ADR 0329 — VFX GPU Indirect Alive-List Compaction, Runtime Live Hot-Reload, and V1 Release Acceptance
+# ADR 0332 — VFX GPU Indirect Alive-List Compaction, Runtime Live Hot-Reload, and V1 Release Acceptance
 
 - **Status:** Proposed
 - **Date:** 2026-12-24
-- **Spec:** [Spec 0292](../specs/0292-vfx-v1-f6-indirect-hotreload-golden-and-release-acceptance.md)
+- **Spec:** [Spec 0296](../specs/0296-vfx-v1-f6-indirect-hotreload-golden-and-release-acceptance.md)
 
 ## Context
 

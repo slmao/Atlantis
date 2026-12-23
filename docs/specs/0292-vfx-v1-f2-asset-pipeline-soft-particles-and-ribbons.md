@@ -1,15 +1,15 @@
-# Spec 0285 — VFX System V1 (F2): `type=vfx` Asset Cooking & Catalog Pipeline, Flipbook Frame Blending, Depth Soft Particles & CPU Ribbon/Trail
+# Spec 0292 — VFX System V1 (F2): `type=vfx` Asset Cooking & Catalog Pipeline, Flipbook Frame Blending, Depth Soft Particles & CPU Ribbon/Trail
 
 - **Status:** Draft (Pending Human Review)
 - **Author:** AI Agent (per user directive referencing `D:\Atlantis_VFX_V1_Plan.md` and `D:\Atlantis_VFX_Coediting_Demo.html`)
 - **Date:** 2026-12-23
-- **Related Specs:** Spec 0047 (Asset Catalog), Spec 0274 (Projected Decals), Spec 0281 (Water Surface), Spec 0284 (VFX System V1 F0 + F1)
-- **Related ADRs:** ADR 0321, [ADR 0322](../adr/0322-vfx-catalog-cooking-depth-soft-particles-and-cpu-ribbon-trails.md)
-- **Related Plan:** [Plan 0285](../plans/0285-vfx-v1-f2-asset-pipeline-soft-particles-and-ribbons.md)
+- **Related Specs:** Spec 0047 (Asset Catalog), Spec 0274 (Projected Decals), Spec 0281 (Water Surface), Spec 0291 (VFX System V1 F0 + F1)
+- **Related ADRs:** ADR 0327, [ADR 0328](../adr/0328-vfx-catalog-cooking-depth-soft-particles-and-cpu-ribbon-trails.md)
+- **Related Plan:** [Plan 0292](../plans/0292-vfx-v1-f2-asset-pipeline-soft-particles-and-ribbons.md)
 
 ## 1. Problem
 
-Spec 0284 (VFX V1 F0 + F1) delivered the core `.avfx` v1 binary program, deterministic 60 Hz CPU evaluator, hardware-instanced sprite rendering (`Billboard` & `StretchedBillboard`), `VfxHost`, C ABI v1.16, and the co-authoring toolchain (`Atlantis.Vfx.Authoring`, `Atlantis.Vfx.Cli`, `Atlantis.Mcp`, `VfxEditorWindow`).
+Spec 0291 (VFX V1 F0 + F1) delivered the core `.avfx` v1 binary program, deterministic 60 Hz CPU evaluator, hardware-instanced sprite rendering (`Billboard` & `StretchedBillboard`), `VfxHost`, C ABI v1.19, and the co-authoring toolchain (`Atlantis.Vfx.Authoring`, `Atlantis.Vfx.Cli`, `Atlantis.Mcp`, `VfxEditorWindow`).
 
 Four concrete gaps remain before production games (such as Tidefront) can replace ad hoc mesh FX with authored, catalog-managed VFX assets:
 
@@ -37,8 +37,8 @@ Four concrete gaps remain before production games (such as Tidefront) can replac
 - **R4 — CPU Ribbon / Trail Emitter (`VfxRenderMode::Ribbon`, `vfx_ribbon.slang`, `vfx_ribbon_soft.slang`):**
   - Implement bounded ring-buffer trail history per `Ribbon` emitter in `VfxEvaluator` at fixed 60 Hz: minimum-distance / max-interval sampling, teleport distance break (`ribbonTeleportDist`), cumulative arc-length UVs (`ribbonUvTileLength`), age-tapered `sizeOverLifeLut` & `colorOverLifeLut`, `Drain` smooth tail fadeout, and `Kill` immediate clear.
   - Tessellate camera-facing triangle strips purely on CPU per view (`VfxHost::buildPreparedViewCpu`) with zero-length skip and camera-parallel normal fallback; support both hard (`drawBlends`) and soft (`vfx_soft_particles`) PremultipliedAlpha & Additive ribbons, and coexist cleanly with `WaterSurface` & `ProjectedDecal`.
-- **R5 — Runtime Catalog Loading, Additive C ABI v1.16 & Co-Authoring Parity:**
-  - Add `VfxHost::registerProgramFromCatalog(...)`, `RuntimeApplication::registerVfxProgramAsset(AssetGuid)`, additive C ABI v1.16 `atlantis_rt_vfx_register_program_asset(rt, const AtlantisGuid* asset_guid, uint32_t* out_program_handle)` and `soft_particles_degraded` stat reporting, and C# `IGameContext.Vfx.RegisterProgramAsset(AssetGuid)`.
+- **R5 — Runtime Catalog Loading, Additive C ABI v1.19 & Co-Authoring Parity:**
+  - Add `VfxHost::registerProgramFromCatalog(...)`, `RuntimeApplication::registerVfxProgramAsset(AssetGuid)`, additive C ABI v1.19 `atlantis_rt_vfx_register_program_asset(rt, const AtlantisGuid* asset_guid, uint32_t* out_program_handle)` and `soft_particles_degraded` stat reporting, and C# `IGameContext.Vfx.RegisterProgramAsset(AssetGuid)`.
   - Extend `Atlantis.Vfx.Authoring`, `Atlantis.Vfx.Cli`, `Atlantis.Editor.Model`, and Avalonia `VfxEditorWindow` with `softFadeMeters`, `flipbookBlend`, `Ribbon` render mode + `ribbon_trail` template, and byte-exact `.avfx` v2 compilation matching C++ `encodeVfxArtifact`. Keep `Atlantis.Mcp` closed 8-tool tier and zero new NuGet dependencies.
 
 ### Non-Goals
@@ -48,7 +48,7 @@ Four concrete gaps remain before production games (such as Tidefront) can replac
 
 ## 3. Architectural Impact
 
-- **ADR Required:** [ADR 0322](../adr/0322-vfx-catalog-cooking-depth-soft-particles-and-cpu-ribbon-trails.md).
+- **ADR Required:** [ADR 0328](../adr/0328-vfx-catalog-cooking-depth-soft-particles-and-cpu-ribbon-trails.md).
 - **Module Boundaries Preserved:**
   - `Atlantis::AssetSystem` remains `Atlantis::Core`-only (strict self-contained JSON parser in `vfx_source.cpp`, zero external dependencies).
   - `Atlantis::RHI` public API is **unchanged** (`0` new enums or methods); `Atlantis::VulkanBackend` adds only one 6-line `DepthAttachmentReadOnly -> ShaderRead` barrier mapping in `resource_state_mapping.cpp`.
@@ -64,6 +64,6 @@ Four concrete gaps remain before production games (such as Tidefront) can replac
    - Depth soft particle wall intersection (strictly lower alpha near opaque wall with `softFadeMeters > 0` vs hard edge `0`).
    - Flipbook 2x2 frame blending (cross-faded yellow at fractional `0.5` vs pure red when `flipbookBlend = false`).
    - Curved CPU Ribbon trail rendering (visible smooth strip) + Water Surface + VFX coexistence.
-4. **Live Runtime C ABI v1.16 & Headless Capture:** `atlantis_rt_vfx_register_program_asset` loads cooked `impact_metal` and `ribbon_trail` from the build catalog, steps, and renders cleanly (`VVL=0`).
+4. **Live Runtime C ABI v1.19 & Headless Capture:** `atlantis_rt_vfx_register_program_asset` loads cooked `impact_metal` and `ribbon_trail` from the build catalog, steps, and renders cleanly (`VVL=0`).
 5. **C# / Editor / MCP / Policy:** `.avfx` v2 byte-for-byte parity between C++ and C#, `ribbon_trail` authoring/simulation/CLI/MCP tests, C# `RegisterProgramAsset` headless & live tests, and zero NuGet/rules violations.
 6. **No Regressions:** Existing golden image tests (`[fog]`, `[integrated_showcase]`, `[transparency]`, `[bloom]`, `[cutout]`, `[projected_decal]`, `[water_surface]`) pass unchanged.

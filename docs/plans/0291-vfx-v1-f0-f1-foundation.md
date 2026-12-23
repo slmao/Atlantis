@@ -1,9 +1,9 @@
-# Plan 0284 — VFX System V1 (F0 + F1) Implementation & Verification Plan
+# Plan 0291 — VFX System V1 (F0 + F1) Implementation & Verification Plan
 
-- **Status:** Approved
-- **Spec:** [Spec 0284](../specs/0284-vfx-v1-f0-f1-foundation.md)
-- **ADR:** [ADR 0321](../adr/0321-vfx-asset-program-cpu-evaluator-instanced-rendering-and-coauthoring.md)
-- **Joint Review:** Approved (user directive, 2026-12-22, authorizing Spec 0284 + Plan 0284 + ADR 0321 through implementation, verification, and worktree cleanup)
+- **Status:** Draft
+- **Spec:** [Spec 0291](../specs/0291-vfx-v1-f0-f1-foundation.md)
+- **ADR:** [ADR 0327](../adr/0327-vfx-asset-program-cpu-evaluator-instanced-rendering-and-coauthoring.md)
+- **Joint Review:** Pending PR review (consolidated VFX V1 F0–F6 PR on `feat/0291-0296-vfx-v1-f0-to-f6`)
 
 ## Ordered Task Breakdown
 
@@ -17,7 +17,7 @@
 3. **Deterministic CPU Evaluator & Runtime `VfxHost` (`src/runtime/`):**
    - Add `include/atlantis/runtime/vfx_evaluator.h`, `src/vfx_evaluator.cpp`, `include/atlantis/runtime/vfx_host.h`, `src/vfx_host.cpp`; wire into `src/runtime/CMakeLists.txt`, `runtime_application.h/.cpp`, and **both** capture branches in `frame_capture.cpp`.
    - Unit tests: `tests/runtime/vfx_host_tests.cpp` (R01 determinism/step-grouping/scrub, R02 multi-view/capture read-only snapshot, R07 pool limits/scene swap/stale handle, Table 8.1 exact counts, inter-emitter RNG isolation).
-4. **C ABI v1.16 & C# `Atlantis.Engine` `IVfxView` (`src/runtime/capi/`, `src/csharp/Atlantis.Engine/`):**
+4. **C ABI v1.19 & C# `Atlantis.Engine` `IVfxView` (`src/runtime/capi/`, `src/csharp/Atlantis.Engine/`):**
    - Bump `ATLANTIS_CAPI_VERSION_MINOR` to `14u`; add C11 types/exports in `atlantis_runtime_capi.h` and `runtime_capi.cpp`.
    - Add `src/csharp/Atlantis.Engine/VfxTypes.cs`; extend `Interfaces.cs`, `GameHost.cs`, `Native/NativeTypes.cs`, `Native/NativeMethods.cs`, `Native/NativeRuntimeBridge.cs`.
    - Tests: `tests/runtime/capi/capi_header_c11_test.c`, `tests/runtime/capi/runtime_capi_tests.cpp`, `tests/csharp/Atlantis.Engine.Tests/Program.cs`.
@@ -37,6 +37,6 @@
 | R1 (`.avfx` codec & program) | `atlantis_asset_system_tests` (`vfx_artifact_tests.cpp`), `tests/asset_system/module_boundary_tests.cpp`, C#→C++ binary parity |
 | R2 (Shader & interleaved transparent rendering) | `atlantis_vulkan_backend_gpu_tests` (`vfx_particle_gpu_tests.cpp`, Fatal VVL=0), `atlantis_renderer_tests`, existing goldens |
 | R3 (CPU evaluator, `VfxHost`, live & capture parity) | `atlantis_runtime_tests` (`vfx_host_tests.cpp`), GPU capture parity tests |
-| R4 (C ABI v1.16 & `IVfxView`) | `capi_header_c11_test.c`, `runtime_capi_tests.cpp`, `Atlantis.Engine.Tests` |
+| R4 (C ABI v1.19 & `IVfxView`) | `capi_header_c11_test.c`, `runtime_capi_tests.cpp`, `Atlantis.Engine.Tests` |
 | R5 (`Atlantis.Vfx.Authoring`, CLI, MCP, Editor) | `Atlantis.Vfx.Tests`, `Atlantis.Editor.Tests`, `Atlantis.Mcp.Tests`, `check_csharp_rules.cmake`, package policy checks |
 | Frame-path zero-regression | `atlantis_runtime --gate --applies` / `--gate --json` on Release |

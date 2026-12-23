@@ -1,13 +1,13 @@
-# Plan 0290 — VFX System V1 (F4) Implementation & Verification Plan
+# Plan 0294 — VFX System V1 (F4) Implementation & Verification Plan
 
 - **Status:** Draft
-- **Spec:** [Spec 0290](../specs/0290-vfx-v1-f4-forces-collision-mesh-particles-and-entities.md)
-- **ADR:** [ADR 0327](../adr/0327-vfx-forces-collision-instanced-mesh-particles-and-entities.md)
+- **Spec:** [Spec 0294](../specs/0294-vfx-v1-f4-forces-collision-mesh-particles-and-entities.md)
+- **ADR:** [ADR 0330](../adr/0330-vfx-forces-collision-instanced-mesh-particles-and-entity-attachment.md)
 
 ## Ordered Task Breakdown
 
 1. **Worktree & Rebase (`main` `b1b137bd`):** Rebase F0/F1+/F2/F3 onto `b1b137bd`, bump VFX C ABI version cleanly to `v1.19` above `Spec 0286`'s `v1.18`.
-2. **Governance Docs:** Write `Spec 0290`, `Plan 0290`, `ADR 0327`, register in `docs/specs/README.md`.
+2. **Governance Docs:** Write `Spec 0294`, `Plan 0294`, `ADR 0330`, register in `docs/specs/README.md`.
 3. **AssetSystem `.avfx` v4 & Official Catalog Assets:**
    - `src/asset_system/include/atlantis/asset_system/vfx_artifact.h`
    - `src/asset_system/src/vfx_artifact.cpp` (`encodeVfxArtifactV3`, v4 codec, `makeArcaneVortexProgram`, `makeDebrisShatterProgram`)

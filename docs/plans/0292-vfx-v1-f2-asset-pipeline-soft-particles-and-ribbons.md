@@ -1,8 +1,8 @@
-# Plan 0285 — VFX System V1 (F2): `type=vfx` Asset Cooking & Catalog Pipeline, Flipbook Frame Blending, Depth Soft Particles & CPU Ribbon/Trail
+# Plan 0292 — VFX System V1 (F2): `type=vfx` Asset Cooking & Catalog Pipeline, Flipbook Frame Blending, Depth Soft Particles & CPU Ribbon/Trail
 
 - **Status:** Draft (Pending Human Review)
-- **Spec:** [Spec 0285](../specs/0285-vfx-v1-f2-asset-pipeline-soft-particles-and-ribbons.md)
-- **ADR:** [ADR 0322](../adr/0322-vfx-catalog-cooking-depth-soft-particles-and-cpu-ribbon-trails.md)
+- **Spec:** [Spec 0292](../specs/0292-vfx-v1-f2-asset-pipeline-soft-particles-and-ribbons.md)
+- **ADR:** [ADR 0328](../adr/0328-vfx-catalog-cooking-depth-soft-particles-and-cpu-ribbon-trails.md)
 - **Date:** 2026-12-23
 
 ## 1. Ordered Task Breakdown & File List
@@ -26,11 +26,11 @@
 - `shaders/CMakeLists.txt`: register `vfx_particle_soft`, `vfx_ribbon`, `vfx_ribbon_soft` in `core runtime android`.
 - `src/renderer/include/atlantis/renderer/vfx_particles.h`, `src/renderer/src/vfx_particles.cpp`, `src/renderer/src/renderer.cpp`: 80 B `VfxParticleInstance`, 48 B `VfxRibbonVertex`, hard ribbon recording in `drawBlends`, and optional `vfx_soft_particles` RenderGraph pass when `vfxParticles->hasSoftVfx()` is true.
 
-### Milestone 3 — `VfxEvaluator`, `VfxHost`, Runtime Wiring & Additive C ABI v1.16
+### Milestone 3 — `VfxEvaluator`, `VfxHost`, Runtime Wiring & Additive C ABI v1.19
 - `src/runtime/include/atlantis/runtime/vfx_evaluator.h` & `src/runtime/src/vfx_evaluator.cpp`: fractional flipbook cell/blend output, `softFadeMeters` propagation, and deterministic 60 Hz Ribbon ring-buffer evaluation (min-dist, max-interval, teleport break, arc-length UV, `Drain`/`Kill`).
 - `src/runtime/include/atlantis/runtime/vfx_host.h` & `src/runtime/src/vfx_host.cpp`: per-view CPU ribbon tessellation with camera-parallel fallback, lazy soft-pass HDR target / copy pipeline / ribbon buffers, graceful degradation when depth is non-sampleable, and `registerProgramFromCatalog(...)`.
 - `src/runtime/include/atlantis/runtime/runtime_application.h`, `src/runtime/src/runtime_application.cpp`, `src/runtime/src/frame_capture.cpp`: resolve F2 shader paths (`vfx_particle_soft`, `vfx_ribbon`, `vfx_ribbon_soft`, `hdr_copy`), wire `preserveSampleableDepth |= vfxHost_.hasSoftVfx()`, pass `extent` & `depthSampleable` to `vfxHost_.prepareForFrame`, and expose `registerVfxProgramAsset(AssetGuid)`.
-- `src/runtime/capi/include/atlantis/runtime_capi/atlantis_runtime_capi.h` & `src/runtime/capi/src/runtime_capi.cpp`: additive `atlantis_rt_vfx_register_program_asset(...)` in C ABI v1.16.
+- `src/runtime/capi/include/atlantis/runtime_capi/atlantis_runtime_capi.h` & `src/runtime/capi/src/runtime_capi.cpp`: additive `atlantis_rt_vfx_register_program_asset(...)` in C ABI v1.19.
 
 ### Milestone 4 — C# Engine, Authoring, CLI, MCP & Avalonia Editor
 - `src/csharp/Atlantis.Engine/IVfxView.cs`, `VfxInterop.cs`, `GameHost.cs`: add `RegisterProgramAsset(AssetGuid)` (live & headless).

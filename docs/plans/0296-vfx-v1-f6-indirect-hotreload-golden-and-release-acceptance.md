@@ -1,12 +1,12 @@
-# Plan 0292 — VFX V1 Stage F6 Implementation Plan
+# Plan 0296 — VFX V1 Stage F6 Implementation Plan
 
-- **Spec:** [Spec 0292](../specs/0292-vfx-v1-f6-indirect-hotreload-golden-and-release-acceptance.md)
-- **ADR:** [ADR 0329](../adr/0329-vfx-indirect-compaction-hot-reload-and-v1-release-acceptance.md)
+- **Spec:** [Spec 0296](../specs/0296-vfx-v1-f6-indirect-hotreload-golden-and-release-acceptance.md)
+- **ADR:** [ADR 0332](../adr/0332-vfx-indirect-compaction-hot-reload-and-v1-release-acceptance.md)
 - **Status:** Draft
 
 ## Ordered Task Breakdown
 
-1. **Governance & Documentation:** Create Spec 0292, Plan 0292, ADR 0329, `docs/architecture/vfx_v1_overview.md`, and update `docs/specs/README.md`.
+1. **Governance & Documentation:** Create Spec 0296, Plan 0296, ADR 0332, `docs/architecture/vfx_v1_overview.md`, and update `docs/specs/README.md`.
 2. **RHI & Vulkan Backend Indirect Draw:**
    - `src/rhi/include/atlantis/rhi/types.h`: add `ResourceState::IndirectArgumentRead` and `BufferPurpose::IndirectStorage`.
    - `src/rhi/include/atlantis/rhi/command_list.h`: add virtual `drawIndexedIndirect(Buffer&, std::size_t)`.

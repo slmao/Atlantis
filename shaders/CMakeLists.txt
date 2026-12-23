@@ -527,7 +527,7 @@ atlantis_declare_base_shader(
   GROUPS core runtime android
 )
 
-# Spec 0284 / Spec 0285 / ADR 0321-0322: hardware-instanced 3D VFX sprite particles (Billboard & StretchedBillboard).
+# Spec 0291 / Spec 0292 / ADR 0327-0328: hardware-instanced 3D VFX sprite particles (Billboard & StretchedBillboard).
 atlantis_declare_base_shader(
   ID vfx_particle NAME vfx_particle SUBDIR vfx_particle
   SOURCE "${_atlantis_shader_src_root}/vfx_particle/vfx_particle.slang"
@@ -540,7 +540,7 @@ atlantis_declare_base_shader(
   GROUPS core runtime android
 )
 
-# Spec 0288 / Spec 0289 / ADR 0325-0326: depth-faded soft 3D VFX sprite particles (sampling scene opaque depth).
+# Spec 0292 / Spec 0293 / ADR 0328-0329: depth-faded soft 3D VFX sprite particles (sampling scene opaque depth).
 atlantis_declare_base_shader(
   ID vfx_particle_soft NAME vfx_particle_soft SUBDIR vfx_particle_soft
   SOURCE "${_atlantis_shader_src_root}/vfx_particle_soft/vfx_particle_soft.slang"
@@ -553,7 +553,7 @@ atlantis_declare_base_shader(
   GROUPS core runtime android
 )
 
-# Spec 0288 / Spec 0289 / ADR 0325-0326: CPU-tessellated camera-facing VFX Ribbon / Trail (hard & soft depth-faded).
+# Spec 0292 / Spec 0293 / ADR 0328-0329: CPU-tessellated camera-facing VFX Ribbon / Trail (hard & soft depth-faded).
 atlantis_declare_base_shader(
   ID vfx_ribbon NAME vfx_ribbon SUBDIR vfx_ribbon
   SOURCE "${_atlantis_shader_src_root}/vfx_ribbon/vfx_ribbon.slang"
@@ -578,7 +578,7 @@ atlantis_declare_base_shader(
   GROUPS core runtime android
 )
 
-# Spec 0290 / Spec 0291 / ADR 0327-0328: hardware-instanced 3D VFX mesh particles (procedural & custom StaticMesh).
+# Spec 0294 / Spec 0295 / ADR 0330-0331: hardware-instanced 3D VFX mesh particles (procedural & custom StaticMesh).
 atlantis_declare_base_shader(
   ID vfx_mesh NAME vfx_mesh SUBDIR vfx_mesh
   SOURCE "${_atlantis_shader_src_root}/vfx_mesh/vfx_mesh.slang"
@@ -591,7 +591,7 @@ atlantis_declare_base_shader(
   GROUPS core runtime android
 )
 
-# Spec 0291 / ADR 0328 D2: GPU compute SSBO-driven instanced 3D VFX sprite particles (vertex RO SSBO at binding 9).
+# Spec 0295 / ADR 0331 D2: GPU compute SSBO-driven instanced 3D VFX sprite particles (vertex RO SSBO at binding 9).
 atlantis_declare_base_shader(
   ID vfx_gpu_particle NAME vfx_gpu_particle SUBDIR vfx_gpu
   SOURCE "${_atlantis_shader_src_root}/vfx_gpu/vfx_gpu_particle.slang"
@@ -602,7 +602,7 @@ atlantis_declare_base_shader(
     "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
     "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
     "${_atlantis_shader_src_root}/vfx_common/vfx_lighting.slang"
-  GROUPS core runtime android
+  GROUPS core runtime
 )
 
 # Spec 0247 / ADR 0288 D3: 7 canonical vertex-only hardware-instanced static-mesh shaders.
@@ -1428,7 +1428,7 @@ if(WIN32)
     GROUPS windows_compute
   )
 
-  # Spec 0291 R4 / Spec 0292 R2 / ADR 0328-0329: GPU Compute high-density VFX particle simulator with alive-list compaction & indirect draw.
+  # Spec 0295 R4 / Spec 0296 R2 / ADR 0331-0332: GPU Compute high-density VFX particle simulator with alive-list compaction & indirect draw.
   atlantis_declare_compute_shader(
     ID "vfx/gpu_sim" NAME "vfx_gpu_sim"
     SUBDIR vfx_gpu

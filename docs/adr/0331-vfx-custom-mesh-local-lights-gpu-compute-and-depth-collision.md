@@ -1,14 +1,14 @@
-# ADR 0328 — VFX Custom StaticMesh Particles, Local Point-Light Shading, RenderGraph GPU Compute Simulation with Depth-Buffer Collision, and Editor Curve/Overdraw Authoring
+# ADR 0331 — VFX Custom StaticMesh Particles, Local Point-Light Shading, RenderGraph GPU Compute Simulation with Depth-Buffer Collision, and Editor Curve/Overdraw Authoring
 
-- **Status:** Proposed (implementing with Spec 0291 / Plan 0291)
+- **Status:** Proposed (implementing with Spec 0295 / Plan 0295)
 - **Date:** 2026-12-24
-- **Extends:** ADR 0324, ADR 0325, ADR 0326, ADR 0327, ADR 0291, ADR 0294
+- **Extends:** ADR 0327, ADR 0328, ADR 0329, ADR 0330, ADR 0295, ADR 0294
 
 ---
 
 ## Context
 
-F4 (`ADR 0327`) established procedural 3D mesh particles, analytic plane collision, curl/vortex forces, and entity attachment. Advancing Atlantis VFX to production density and scene lighting cohesion requires four bounded architectural decisions: (1) how custom static `.mesh` assets are addressed and cached without violating `AssetSystem`'s Core-only boundary, (2) how compute-simulated particle buffers synchronize into vertex shaders inside RenderGraph with `VVL=0`, (3) how VFX shaders evaluate scene point lights without adding descriptor bindings, and (4) how high-density GPU simulation coexists with deterministic CPU verification and mobile platforms.
+F4 (`ADR 0330`) established procedural 3D mesh particles, analytic plane collision, curl/vortex forces, and entity attachment. Advancing Atlantis VFX to production density and scene lighting cohesion requires four bounded architectural decisions: (1) how custom static `.mesh` assets are addressed and cached without violating `AssetSystem`'s Core-only boundary, (2) how compute-simulated particle buffers synchronize into vertex shaders inside RenderGraph with `VVL=0`, (3) how VFX shaders evaluate scene point lights without adding descriptor bindings, and (4) how high-density GPU simulation coexists with deterministic CPU verification and mobile platforms.
 
 ---
 

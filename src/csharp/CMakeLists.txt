@@ -39,7 +39,7 @@ atlantis_add_dotnet_project(
   SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Animation.Authoring")
 set(ATLANTIS_CSHARP_ANIMATION_AUTHORING_DLL "${atlantis_csharp_animation_authoring_DLL}" PARENT_SCOPE)
 
-# Spec 0290 / ADR 0326: pure-managed zero-NuGet VFX co-authoring library & CLI (never referenced by runtime/game projects).
+# Spec 0291 / ADR 0327: pure-managed zero-NuGet VFX co-authoring library & CLI (never referenced by runtime/game projects).
 atlantis_add_dotnet_project(
   NAME atlantis_csharp_vfx_authoring
   PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Vfx.Authoring/Atlantis.Vfx.Authoring.csproj"
