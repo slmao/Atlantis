@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../Atlantis.Animation.Authoring/Atlantis.Animation.Authoring.csproj" />
+    <ProjectReference Include="../Atlantis.Engine/Atlantis.Engine.csproj" />
   </ItemGroup>
 
 </Project>

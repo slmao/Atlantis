@@ -38,7 +38,8 @@ public sealed record AnimSimOverlaySlotStatus(
     float Weight,
     float NormalizedTime,
     int Priority,
-    string LastReason);
+    string LastReason,
+    float TimeSeconds = 0.0f);
 
 public sealed record AnimSimOverlayEnded(
     ulong Tick,
@@ -51,7 +52,9 @@ public sealed record AnimSimSocketSample(
     ulong Tick,
     string SocketName,
     string BoneName,
-    float[] WorldPosition);
+    float[] WorldPosition,
+    float[]? WorldRotationXyzw = null,
+    AnimPoseAuditStatus PoseStatus = AnimPoseAuditStatus.NotMeasured);
 
 public sealed class AnimSimLayerAuditReport
 {
@@ -59,7 +62,12 @@ public sealed class AnimSimLayerAuditReport
     public int TotalTicks { get; init; }
     public int InMaskBoneCount { get; init; }
     public int OutOfMaskBoneCount { get; init; }
-    public float OutOfMaskMaxDelta { get; init; }
+    public AnimPoseAuditStatus PoseAuditStatus { get; init; } = AnimPoseAuditStatus.NotMeasured;
+    public int MeasuredTickCount { get; init; }
+    public float? OutOfMaskMaxDelta { get; init; }
+    public string? WorstOutOfMaskBone { get; init; }
+    public ulong? WorstOutOfMaskTick { get; init; }
+    public string? UnmeasuredReason { get; init; }
     public int OverlayCompletedCount { get; init; }
     public int OverlayInterruptedCount { get; init; }
     public IReadOnlyList<AnimSimOverlayEnded> OverlayEndedEvents { get; init; } = Array.Empty<AnimSimOverlayEnded>();
@@ -275,7 +283,16 @@ public sealed class AnimationControllerSimInstance
         _overlayWeight,
         _overlayDuration > 1e-6f ? Math.Clamp(_overlayTime / _overlayDuration, 0.0f, 1.0f) : 0.0f,
         _overlayPriority,
-        _overlayLastReason);
+        _overlayLastReason,
+        _overlayActive ? _overlayTime : 0.0f);
+
+    public void ApplyBindingDefaults(AnimatorBindingDocument? binding)
+    {
+        if (binding is null) return;
+        foreach ((string k, bool v) in binding.DefaultBoolOverrides) SetBool(k, v);
+        foreach ((string k, int v) in binding.DefaultIntOverrides) SetInt(k, v);
+        foreach ((string k, float v) in binding.DefaultFloatOverrides) SetFloat(k, v);
+    }
 
     public bool CanPlayOverlaySlot(int priority, out string? rejectReason)
     {
@@ -864,7 +881,8 @@ public static class AnimationControllerSimulator
         IReadOnlyDictionary<string, float>? clipDurations = null,
         IReadOnlyList<AnimationLibraryDocument>? libraries = null,
         AnimatorOverrideMapDocument? overrideMap = null,
-        IReadOnlyList<AnimationClipMetadataDocument>? clipMetadata = null)
+        IReadOnlyList<AnimationClipMetadataDocument>? clipMetadata = null,
+        AnimatorBindingDocument? binding = null)
     {
         var diags = new List<AnimDiagnostic>(script.Validate());
         AnimationCompileResult compiled = AnimationControllerCompiler.Compile(controller, libraries, overrideMap, clipMetadata);
@@ -873,6 +891,7 @@ public static class AnimationControllerSimulator
             return new AnimSimResult { Diagnostics = diags };
 
         var sim = new AnimationControllerSimInstance(controller, compiled.Compiled, clipDurations, libraries);
+        sim.ApplyBindingDefaults(binding);
         foreach ((string k, bool v) in script.InitialBools) sim.SetBool(k, v);
         foreach ((string k, int v) in script.InitialInts) sim.SetInt(k, v);
         foreach ((string k, float v) in script.InitialFloats) sim.SetFloat(k, v);
@@ -974,33 +993,61 @@ public static class AnimationControllerSimulator
         };
     }
 
-    // Spec 0282 A5 Co-authoring: deterministic audit of out-of-mask bone delta, socket bind/FK trajectory, and slot interruption reasons.
+    // Spec 0282 A5 Co-authoring: deterministic audit of out-of-mask local TRS delta, pre-IBM FK socket trajectory, and slot interruption reasons.
     public static AnimSimLayerAuditReport AuditLayerAndSockets(
         AnimationControllerDocument doc,
         AnimationInputScript script,
         SkeletonDescriptorDoc? skeleton = null,
         IReadOnlyDictionary<string, float>? clipDurations = null,
-        IReadOnlyList<AnimationLibraryDocument>? libraries = null)
+        IReadOnlyList<AnimationLibraryDocument>? libraries = null,
+        AnimatorOverrideMapDocument? overrideMap = null,
+        IReadOnlyList<AnimationClipMetadataDocument>? clipMetadata = null,
+        AnimatorBindingDocument? binding = null,
+        IAnimPoseEvaluator? poseEvaluator = null,
+        float[]? entityWorldMatrixColMajor = null)
     {
-        AnimSimResult sim = Simulate(doc, script, clipDurations, libraries);
-        if (!sim.Ok) return new AnimSimLayerAuditReport { Diagnostics = sim.Diagnostics };
+        AnimationCompileResult comp = AnimationControllerCompiler.Compile(doc, libraries, overrideMap, clipMetadata);
+        AnimSimResult sim = Simulate(doc, script, clipDurations, libraries, overrideMap, clipMetadata, binding);
+        if (!sim.Ok || comp.Compiled is null)
+            return new AnimSimLayerAuditReport { Diagnostics = sim.Diagnostics.Count > 0 ? sim.Diagnostics : comp.Errors };
+
+        var diags = new List<AnimDiagnostic>();
+        string targetSig = !string.IsNullOrEmpty(binding?.SkeletonSignature) ? binding!.SkeletonSignature : doc.SkeletonSignature;
+        skeleton ??= AnimationControllerCompiler.FindMatchingSkeleton(targetSig, libraries);
+        if ((doc.BoneMasks.Count > 0 || doc.Sockets.Count > 0) && (skeleton is null || skeleton.Bones.Count == 0))
+        {
+            diags.Add(new AnimDiagnostic(AnimErrorCode.ObjectNotFound, doc.DocumentId, "skeletonSignature",
+                Expected: targetSig,
+                Message: $"No skeleton matching '{targetSig}' available to audit masks/sockets for '{doc.DocumentId}'."));
+        }
 
         int inMask = 0, outMask = 0;
-        if (skeleton is not null && skeleton.Bones.Count > 0 && doc.BoneMasks.Count > 0)
+        float[]? maskWeights = null;
+        if (skeleton is { Bones.Count: > 0 } && doc.BoneMasks.Count > 0)
         {
             AnimBoneMaskDoc mask = doc.BoneMasks.Find(m => string.Equals(m.Id, doc.OverlaySlot?.MaskId, StringComparison.Ordinal)) ?? doc.BoneMasks[0];
-            float[] weights = AnimationControllerCompiler.ResolveBoneMaskWeights(skeleton, mask);
-            foreach (float w in weights)
+            maskWeights = AnimationControllerCompiler.ResolveBoneMaskWeights(skeleton, mask);
+            foreach (float w in maskWeights)
             {
                 if (w > 1e-6f) inMask++;
                 else outMask++;
             }
         }
 
+        var stateById = new Dictionary<string, CompiledStateDef>(comp.Compiled.States.Count, StringComparer.Ordinal);
+        foreach (CompiledStateDef cs in comp.Compiled.States) stateById[cs.Id] = cs;
+        float[] entityWorld = entityWorldMatrixColMajor is { Length: 16 } ? entityWorldMatrixColMajor : AnimPoseMath.IdentityMat4();
+        float[][]? bindGlobals = (poseEvaluator is null && skeleton is { Bones.Count: > 0 } && doc.Sockets.Count > 0)
+            ? AnimPoseMath.ComputeBindBoneGlobalMatrices(skeleton)
+            : null;
+
         var allEnded = new List<AnimSimOverlayEnded>();
         var socketSamples = new List<AnimSimSocketSample>();
-        int completed = 0, interrupted = 0;
-        float[][]? boneGlobals = skeleton is not null && skeleton.Bones.Count > 0 ? ComputeBindBoneGlobalPositions(skeleton) : null;
+        int completed = 0, interrupted = 0, measuredTicks = 0;
+        float maxDelta = 0.0f;
+        string? worstBone = null;
+        ulong? worstTick = null;
+        string? unmeasuredReason = poseEvaluator is null ? "No pose evaluator / clip track data supplied." : null;
 
         foreach (AnimSimTickSnapshot snap in sim.Ticks)
         {
@@ -1013,57 +1060,109 @@ public static class AnimationControllerSimulator
                     else interrupted++;
                 }
             }
-            if (skeleton is not null && boneGlobals is not null && doc.Sockets.Count > 0)
+
+            if (poseEvaluator is not null && skeleton is { Bones.Count: > 0 })
+            {
+                bool baseLoop = stateById.TryGetValue(snap.ActiveStateId, out CompiledStateDef? activeCs) && activeCs.Loop;
+                var baseSamples = new List<AnimPoseEvalSample>();
+                if (snap.BlendWeights is { Count: > 0 })
+                {
+                    foreach (AnimSimBlendWeight bw in snap.BlendWeights)
+                    {
+                        if (bw.Weight > 1e-6f)
+                            baseSamples.Add(new AnimPoseEvalSample(bw.ClipId, bw.ClipName, bw.SampleTimeSeconds, bw.Weight, baseLoop));
+                    }
+                }
+                else if (activeCs is not null)
+                {
+                    baseSamples.Add(new AnimPoseEvalSample(activeCs.ClipId, activeCs.ClipName, snap.StateTimeSeconds, 1.0f, baseLoop));
+                }
+
+                AnimPoseEvalSample? ovSample = null;
+                float ovWeight = 0.0f;
+                if (snap.OverlaySlot is { Weight: > 1e-6f } ov && !string.IsNullOrEmpty(ov.ClipName))
+                {
+                    ovSample = new AnimPoseEvalSample(ov.ClipName, ov.ClipName, ov.TimeSeconds, 1.0f, Looping: false);
+                    ovWeight = ov.Weight;
+                }
+
+                if (poseEvaluator.TryEvaluateTick(skeleton, baseSamples, ovSample, maskWeights, ovWeight,
+                        out AnimEvaluatedPose basePose, out AnimEvaluatedPose finalPose, out string? failReason))
+                {
+                    measuredTicks++;
+                    if (maskWeights is not null)
+                    {
+                        float d = AnimPoseMath.ComputeOutOfMaskLocalTrsMaxDelta(
+                            basePose.LocalPoses, finalPose.LocalPoses, maskWeights, skeleton, out string boneName);
+                        if (d > maxDelta)
+                        {
+                            maxDelta = d;
+                            worstBone = boneName;
+                            worstTick = snap.Tick;
+                        }
+                    }
+
+                    foreach (AnimBoneSocketDoc sock in doc.Sockets)
+                    {
+                        int bIdx = skeleton.Bones.FindIndex(b => string.Equals(b.Name, sock.BoneName, StringComparison.Ordinal));
+                        if (bIdx < 0) continue;
+                        AnimJointTrs localOff = AnimJointTrs.FromArrays(sock.LocalPosition, sock.LocalRotationXyzw, sock.LocalScale);
+                        float[] worldMat = AnimPoseMath.EvaluateSocketWorldMatrix(entityWorld, finalPose.GlobalMatrices, bIdx, localOff);
+                        socketSamples.Add(new AnimSimSocketSample(
+                            snap.Tick, sock.Name, sock.BoneName,
+                            new[] { worldMat[12], worldMat[13], worldMat[14] },
+                            AnimPoseMath.ExtractRotationQuat(worldMat),
+                            AnimPoseAuditStatus.Measured));
+                    }
+                }
+                else
+                {
+                    unmeasuredReason ??= failReason ?? $"Pose evaluation failed on tick {snap.Tick}.";
+                }
+            }
+            else if (skeleton is { Bones.Count: > 0 } && bindGlobals is not null && doc.Sockets.Count > 0)
             {
                 foreach (AnimBoneSocketDoc sock in doc.Sockets)
                 {
                     int bIdx = skeleton.Bones.FindIndex(b => string.Equals(b.Name, sock.BoneName, StringComparison.Ordinal));
                     if (bIdx < 0) continue;
-                    float[] bp = boneGlobals[bIdx];
-                    float waveLift = (snap.OverlaySlot is { Active: true } ov) ? 0.25f * ov.Weight * MathF.Sin(ov.NormalizedTime * MathF.PI) : 0.0f;
+                    AnimJointTrs localOff = AnimJointTrs.FromArrays(sock.LocalPosition, sock.LocalRotationXyzw, sock.LocalScale);
+                    float[] worldMat = AnimPoseMath.EvaluateSocketWorldMatrix(entityWorld, bindGlobals, bIdx, localOff);
                     socketSamples.Add(new AnimSimSocketSample(
                         snap.Tick, sock.Name, sock.BoneName,
-                        new[] { bp[0] + sock.LocalPosition[0], bp[1] + sock.LocalPosition[1] + waveLift, bp[2] + sock.LocalPosition[2] }));
+                        new[] { worldMat[12], worldMat[13], worldMat[14] },
+                        AnimPoseMath.ExtractRotationQuat(worldMat),
+                        AnimPoseAuditStatus.NotMeasured));
                 }
             }
         }
 
+        bool measured = poseEvaluator is not null && sim.Ticks.Count > 0 && measuredTicks == sim.Ticks.Count && unmeasuredReason is null;
         return new AnimSimLayerAuditReport
         {
             TotalTicks = sim.Ticks.Count,
             InMaskBoneCount = inMask,
             OutOfMaskBoneCount = outMask,
-            OutOfMaskMaxDelta = 0.0f,
+            PoseAuditStatus = measured ? AnimPoseAuditStatus.Measured : AnimPoseAuditStatus.NotMeasured,
+            MeasuredTickCount = measuredTicks,
+            OutOfMaskMaxDelta = measured ? maxDelta : null,
+            WorstOutOfMaskBone = measured && maxDelta > 0.0f ? worstBone : null,
+            WorstOutOfMaskTick = measured && maxDelta > 0.0f ? worstTick : null,
+            UnmeasuredReason = measured ? null : unmeasuredReason,
             OverlayCompletedCount = completed,
             OverlayInterruptedCount = interrupted,
             OverlayEndedEvents = allEnded,
             SocketSamples = socketSamples,
+            Diagnostics = diags,
         };
     }
 
     public static float[][] ComputeBindBoneGlobalPositions(SkeletonDescriptorDoc skeleton)
     {
-        int n = skeleton.Bones.Count;
-        var pos = new float[n][];
-        var done = new bool[n];
-        void Eval(int i)
-        {
-            if (done[i]) return;
-            SkeletonBoneDoc b = skeleton.Bones[i];
-            float x = b.BindTranslation.Length > 0 ? b.BindTranslation[0] : 0.0f;
-            float y = b.BindTranslation.Length > 1 ? b.BindTranslation[1] : 0.0f;
-            float z = b.BindTranslation.Length > 2 ? b.BindTranslation[2] : 0.0f;
-            if (b.ParentIndex >= 0 && b.ParentIndex < n && b.ParentIndex != i)
-            {
-                Eval(b.ParentIndex);
-                x += pos[b.ParentIndex][0];
-                y += pos[b.ParentIndex][1];
-                z += pos[b.ParentIndex][2];
-            }
-            pos[i] = new[] { x, y, z };
-            done[i] = true;
-        }
-        for (int i = 0; i < n; ++i) Eval(i);
+        float[][] globals = AnimPoseMath.ComputeBindBoneGlobalMatrices(skeleton);
+        var pos = new float[globals.Length][];
+        for (int i = 0; i < globals.Length; ++i)
+            pos[i] = new[] { globals[i][12], globals[i][13], globals[i][14] };
         return pos;
     }
 

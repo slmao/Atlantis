@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace Atlantis.Animation.Authoring;
@@ -461,7 +462,8 @@ public static class AnimationControllerCompiler
         AnimatorBindingDocument binding,
         AnimationControllerDocument? controller,
         IReadOnlyList<AnimationLibraryDocument> libraries,
-        AnimatorOverrideMapDocument? overrideMap = null)
+        AnimatorOverrideMapDocument? overrideMap = null,
+        IReadOnlyList<AnimationClipMetadataDocument>? clipMetadata = null)
     {
         var diags = new List<AnimDiagnostic>();
         string objId = string.IsNullOrWhiteSpace(binding.EntityGuid) ? binding.BindingId : binding.EntityGuid;
@@ -506,7 +508,7 @@ public static class AnimationControllerCompiler
                 diags.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, objId, $"defaultFloatOverrides.{k}", Message: $"Entity '{objId}' default float override '{k}' is invalid."));
         }
 
-        AnimationCompileResult compiled = Compile(controller, libraries, overrideMap);
+        AnimationCompileResult compiled = Compile(controller, libraries, overrideMap, clipMetadata);
         diags.AddRange(compiled.Errors);
         return diags;
     }
@@ -521,22 +523,100 @@ public static class AnimationControllerCompiler
     {
         var errors = new List<AnimDiagnostic>();
         var warnings = new List<AnimDiagnostic>();
-        var controllerById = controllers.ToDictionary(static c => c.DocumentId, StringComparer.Ordinal);
-        var overrideById = (overrides ?? Array.Empty<AnimatorOverrideMapDocument>()).ToDictionary(static o => o.OverrideId, StringComparer.Ordinal);
-        var compiledOutputs = new List<(string RelPath, CompiledAnimationController Compiled, PackagedControllerEntry Entry)>();
-        var seenRelPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        void CompileOne(AnimationControllerDocument ctrl, AnimatorOverrideMapDocument? ov)
+        var controllerById = new Dictionary<string, AnimationControllerDocument>(StringComparer.Ordinal);
+        foreach (AnimationControllerDocument c in controllers)
         {
-            string key = ov is null ? SanitizeFileName(ctrl.DocumentId) : $"{SanitizeFileName(ctrl.DocumentId)}__{SanitizeFileName(ov.OverrideId)}";
-            string relPath = $"compiled/{key}.animcompiled.json";
-            if (!seenRelPaths.Add(relPath)) return;
+            if (string.IsNullOrWhiteSpace(c.DocumentId))
+            {
+                errors.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, string.Empty, "documentId", Message: "Controller DocumentId is required for packaging."));
+                continue;
+            }
+            if (!controllerById.TryAdd(c.DocumentId, c))
+                errors.Add(new AnimDiagnostic(AnimErrorCode.DuplicateId, c.DocumentId, "documentId", Actual: c.DocumentId, Message: $"Duplicate controller DocumentId '{c.DocumentId}' in package input."));
+        }
 
+        var overrideById = new Dictionary<string, AnimatorOverrideMapDocument>(StringComparer.Ordinal);
+        if (overrides is not null)
+        {
+            foreach (AnimatorOverrideMapDocument o in overrides)
+            {
+                if (string.IsNullOrWhiteSpace(o.OverrideId))
+                {
+                    errors.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, string.Empty, "overrideId", Message: "Override OverrideId is required for packaging."));
+                    continue;
+                }
+                if (!overrideById.TryAdd(o.OverrideId, o))
+                    errors.Add(new AnimDiagnostic(AnimErrorCode.DuplicateId, o.OverrideId, "overrideId", Actual: o.OverrideId, Message: $"Duplicate override OverrideId '{o.OverrideId}' in package input."));
+            }
+        }
+
+        // Collect all distinct logical (ControllerId, OverrideId) targets before allocating paths.
+        var logicalTargets = new List<(AnimationControllerDocument Controller, AnimatorOverrideMapDocument? Override)>();
+        var seenLogicalKeys = new HashSet<(string ControllerId, string OverrideId)>();
+        foreach (AnimationControllerDocument c in controllerById.Values)
+        {
+            if (seenLogicalKeys.Add((c.DocumentId, string.Empty)))
+                logicalTargets.Add((c, null));
+        }
+        foreach (AnimatorOverrideMapDocument ov in overrideById.Values)
+        {
+            if (!controllerById.TryGetValue(ov.BaseControllerId, out AnimationControllerDocument? baseCtrl))
+            {
+                errors.Add(new AnimDiagnostic(AnimErrorCode.ObjectNotFound, ov.OverrideId, "baseControllerId", Actual: ov.BaseControllerId, Message: $"Override '{ov.OverrideId}' references missing controller '{ov.BaseControllerId}'."));
+                continue;
+            }
+            if (seenLogicalKeys.Add((baseCtrl.DocumentId, ov.OverrideId)))
+                logicalTargets.Add((baseCtrl, ov));
+        }
+
+        // Two-pass order-independent, case-insensitively collision-free path allocation keyed by (ControllerId, OverrideId).
+        var slugCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (ctrl, ov) in logicalTargets)
+        {
+            string slug = BuildArtifactSlug(ctrl.DocumentId, ov?.OverrideId);
+            slugCounts.TryGetValue(slug, out int cnt);
+            slugCounts[slug] = cnt + 1;
+        }
+
+        var pathByLogicalKey = new Dictionary<(string ControllerId, string OverrideId), string>();
+        var usedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (ctrl, ov) in logicalTargets)
+        {
+            string cid = ctrl.DocumentId;
+            string oid = ov?.OverrideId ?? string.Empty;
+            string slug = BuildArtifactSlug(cid, ov?.OverrideId);
+            bool needsHash = slugCounts[slug] > 1 || IsReservedWindowsFileName(slug);
+            string relPath;
+            if (!needsHash)
+            {
+                relPath = $"compiled/{slug}.animcompiled.json";
+            }
+            else
+            {
+                string hash = ComputeLogicalKeyHashHex(cid, oid);
+                relPath = $"compiled/{slug}_{hash[..8]}.animcompiled.json";
+                if (usedPaths.Contains(relPath))
+                    relPath = $"compiled/{slug}_{hash[..16]}.animcompiled.json";
+                if (usedPaths.Contains(relPath))
+                    relPath = $"compiled/{slug}_{hash}.animcompiled.json";
+            }
+            usedPaths.Add(relPath);
+            pathByLogicalKey[(cid, oid)] = relPath;
+        }
+
+        var compiledOutputs = new List<(string RelPath, CompiledAnimationController Compiled, PackagedControllerEntry Entry)>();
+        var compiledByLogicalKey = new Dictionary<(string ControllerId, string OverrideId), (string RelPath, CompiledAnimationController Compiled)>();
+        foreach (var (ctrl, ov) in logicalTargets)
+        {
+            var key = (ctrl.DocumentId, ov?.OverrideId ?? string.Empty);
+            string relPath = pathByLogicalKey[key];
             AnimationCompileResult res = Compile(ctrl, libraries, ov, clipMetadata);
             errors.AddRange(res.Errors);
             warnings.AddRange(res.Warnings);
             if (res.Compiled is not null)
             {
+                compiledByLogicalKey[key] = (relPath, res.Compiled);
                 compiledOutputs.Add((relPath, res.Compiled, new PackagedControllerEntry
                 {
                     ControllerId = ctrl.DocumentId,
@@ -549,39 +629,37 @@ public static class AnimationControllerCompiler
             }
         }
 
-        foreach (AnimationControllerDocument c in controllers) CompileOne(c, null);
-        if (overrides is not null)
-        {
-            foreach (AnimatorOverrideMapDocument ov in overrides)
-            {
-                if (!controllerById.TryGetValue(ov.BaseControllerId, out AnimationControllerDocument? baseCtrl))
-                {
-                    errors.Add(new AnimDiagnostic(AnimErrorCode.ObjectNotFound, ov.OverrideId, "baseControllerId", Actual: ov.BaseControllerId, Message: $"Override '{ov.OverrideId}' references missing controller '{ov.BaseControllerId}'."));
-                    continue;
-                }
-                CompileOne(baseCtrl, ov);
-            }
-        }
-
         var bindingEntries = new List<PackagedBindingEntry>();
+        var seenBindingIds = new HashSet<string>(StringComparer.Ordinal);
         if (bindings is not null)
         {
             foreach (AnimatorBindingDocument b in bindings)
             {
+                if (!string.IsNullOrWhiteSpace(b.BindingId) && !seenBindingIds.Add(b.BindingId))
+                {
+                    errors.Add(new AnimDiagnostic(AnimErrorCode.DuplicateId, b.BindingId, "bindingId", Actual: b.BindingId, Message: $"Duplicate bindingId '{b.BindingId}' in package input."));
+                    continue;
+                }
                 controllerById.TryGetValue(b.ControllerId, out AnimationControllerDocument? ctrl);
                 AnimatorOverrideMapDocument? ov = string.IsNullOrWhiteSpace(b.OverrideMapId) ? null : (overrideById.TryGetValue(b.OverrideMapId, out var o) ? o : null);
-                IReadOnlyList<AnimDiagnostic> bErrors = ValidateBinding(b, ctrl, libraries, ov);
+                IReadOnlyList<AnimDiagnostic> bErrors = ValidateBinding(b, ctrl, libraries, ov, clipMetadata);
                 errors.AddRange(bErrors);
                 if (bErrors.Count == 0 && ctrl is not null)
                 {
-                    string key = ov is null ? SanitizeFileName(ctrl.DocumentId) : $"{SanitizeFileName(ctrl.DocumentId)}__{SanitizeFileName(ov.OverrideId)}";
+                    var key = (ctrl.DocumentId, ov?.OverrideId ?? string.Empty);
+                    if (!pathByLogicalKey.TryGetValue(key, out string? relPath))
+                    {
+                        errors.Add(new AnimDiagnostic(AnimErrorCode.ObjectNotFound, b.BindingId, "artifactRelativePath",
+                            Message: $"Binding '{b.BindingId}' resolved to unpackaged target ('{key.Item1}', '{key.Item2}')."));
+                        continue;
+                    }
                     bindingEntries.Add(new PackagedBindingEntry
                     {
                         BindingId = b.BindingId,
                         EntityGuid = b.EntityGuid,
                         ControllerId = b.ControllerId,
                         OverrideMapId = b.OverrideMapId,
-                        ArtifactRelativePath = $"compiled/{key}.animcompiled.json",
+                        ArtifactRelativePath = relPath,
                         SkeletonSignature = b.SkeletonSignature,
                         PartEntityGuids = new List<string>(b.PartEntityGuids),
                         DefaultBoolOverrides = new Dictionary<string, bool>(b.DefaultBoolOverrides, StringComparer.Ordinal),
@@ -589,6 +667,33 @@ public static class AnimationControllerCompiler
                         DefaultFloatOverrides = new Dictionary<string, float>(b.DefaultFloatOverrides, StringComparer.Ordinal),
                     });
                 }
+            }
+        }
+
+        // Pre-publish identity verification: unique paths and exact manifest <-> artifact identity.
+        var verifiedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (relPath, compiled, entry) in compiledOutputs)
+        {
+            if (!verifiedPaths.Add(relPath))
+                errors.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, entry.ControllerId, "artifactRelativePath", Actual: relPath, Message: $"Duplicate packaged artifact path '{relPath}'."));
+            if (!string.Equals(compiled.ControllerId, entry.ControllerId, StringComparison.Ordinal) ||
+                !string.Equals(compiled.OverrideId, entry.OverrideId, StringComparison.Ordinal))
+            {
+                errors.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, entry.ControllerId, "identity",
+                    Expected: $"{entry.ControllerId}/{entry.OverrideId}", Actual: $"{compiled.ControllerId}/{compiled.OverrideId}",
+                    Message: $"Compiled artifact identity mismatch for '{relPath}'."));
+            }
+        }
+        foreach (PackagedBindingEntry be in bindingEntries)
+        {
+            var key = (be.ControllerId, be.OverrideMapId ?? string.Empty);
+            if (!compiledByLogicalKey.TryGetValue(key, out var target) ||
+                !string.Equals(target.RelPath, be.ArtifactRelativePath, StringComparison.Ordinal) ||
+                !string.Equals(target.Compiled.ControllerId, be.ControllerId, StringComparison.Ordinal) ||
+                !string.Equals(target.Compiled.OverrideId, be.OverrideMapId ?? string.Empty, StringComparison.Ordinal))
+            {
+                errors.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, be.BindingId, "artifactRelativePath",
+                    Actual: be.ArtifactRelativePath, Message: $"Binding '{be.BindingId}' does not match compiled artifact identity for '{be.ControllerId}'."));
             }
         }
 
@@ -857,7 +962,7 @@ public static class AnimationControllerCompiler
         return doc;
     }
 
-    private static SkeletonDescriptorDoc? FindMatchingSkeleton(string skeletonSig, IReadOnlyList<AnimationLibraryDocument>? libraries)
+    internal static SkeletonDescriptorDoc? FindMatchingSkeleton(string skeletonSig, IReadOnlyList<AnimationLibraryDocument>? libraries)
     {
         if (libraries is null || libraries.Count == 0) return null;
         foreach (AnimationLibraryDocument lib in libraries)
@@ -947,6 +1052,27 @@ public static class AnimationControllerCompiler
         AnimConditionOp.Triggered => "triggered",
         _ => "isTrue",
     };
+
+    private static string BuildArtifactSlug(string controllerId, string? overrideId) =>
+        string.IsNullOrEmpty(overrideId)
+            ? SanitizeFileName(controllerId)
+            : $"{SanitizeFileName(controllerId)}__{SanitizeFileName(overrideId)}";
+
+    private static string ComputeLogicalKeyHashHex(string controllerId, string overrideId)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes($"{controllerId.Length}:{controllerId}|{overrideId.Length}:{overrideId}");
+        return Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+    }
+
+    private static bool IsReservedWindowsFileName(string name)
+    {
+        string upper = name.ToUpperInvariant();
+        if (upper is "CON" or "PRN" or "AUX" or "NUL") return true;
+        if (upper.Length == 4 && (upper.StartsWith("COM", StringComparison.Ordinal) || upper.StartsWith("LPT", StringComparison.Ordinal)) &&
+            upper[3] is >= '1' and <= '9')
+            return true;
+        return false;
+    }
 
     private static string SanitizeFileName(string name)
     {

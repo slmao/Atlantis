@@ -294,12 +294,24 @@ internal static class Program
         string? inDir = GetOpt(args, "--dir") ?? GetPositional(args, 1);
         string? scriptPath = GetOpt(args, "--script");
         if (string.IsNullOrWhiteSpace(inDir) || string.IsNullOrWhiteSpace(scriptPath))
-            return UsageError("batch-verify requires --dir <input_dir> --script <input_script.json> [--out-package <dir>] [--out-report <file>] [--expect-final <state>].");
+            return UsageError("batch-verify requires --dir <input_dir> --script <input_script.json> [--out-package <dir>] [--out-report <file>] [--expect-final <state>] [--pose-assets <dir>] [--allow-unmeasured-pose].");
 
         AnimationInputScript script = AnimationInputScript.Deserialize(File.ReadAllText(scriptPath, Encoding.UTF8));
+        string? poseDir = GetOpt(args, "--pose-assets");
+        IAnimPoseEvaluator? poseEvaluator = null;
+        if (!string.IsNullOrWhiteSpace(poseDir))
+        {
+            var (_, libs, _, _, _) = DiscoverDirectory(inDir);
+            poseEvaluator = AnimationAssetPoseEvaluator.FromDirectory(poseDir, libs);
+        }
+
         var opts = new AnimBatchVerifyOptions(
             OutputPackageDirectory: GetOpt(args, "--out-package"),
-            ExpectedFinalState: GetOpt(args, "--expect-final"));
+            ExpectedFinalState: GetOpt(args, "--expect-final"),
+            RequireZeroOutOfMaskDelta: !HasFlag(args, "--allow-unmeasured-pose"),
+            PackageReplayRunner: new EnginePackageReplayRunner(),
+            PoseEvaluator: poseEvaluator,
+            RequirePackageReplay: true);
         AnimVerificationReport report = AnimationBatchVerifier.RunOnDirectory(inDir, script, opts);
         string json = report.Serialize();
 
@@ -394,6 +406,13 @@ internal static class Program
     {
         using JsonDocument d = JsonDocument.Parse(raw);
         return d.RootElement.TryGetProperty("ok", out JsonElement ok) && ok.ValueKind == JsonValueKind.True;
+    }
+
+    private static bool HasFlag(string[] args, string flag)
+    {
+        for (int i = 1; i < args.Length; ++i)
+            if (string.Equals(args[i], flag, StringComparison.Ordinal)) return true;
+        return false;
     }
 
     private static string? GetOpt(string[] args, string flag)

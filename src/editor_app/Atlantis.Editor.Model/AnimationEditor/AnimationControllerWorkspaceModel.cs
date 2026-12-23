@@ -55,6 +55,7 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     private AnimationCompileResult _lastCompile = new();
     private AnimationControllerSimInstance? _sim;
     private AnimSimTickSnapshot? _lastSimSnapshot;
+    private IAnimPoseEvaluator? _poseEvaluator;
     private bool _disposed;
     // Spec 0285 A6 R3 / ADR 0322: strict 3-mode separation, read-only Playtest observation & preview session recovery.
     private AnimationEditorMode _mode = AnimationEditorMode.Edit;
@@ -314,23 +315,74 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
         return rows;
     }
 
+    public void SetPoseEvaluator(IAnimPoseEvaluator? evaluator)
+    {
+        _poseEvaluator = evaluator;
+        StateChanged?.Invoke();
+    }
+
     public AnimSocketPreviewPose? PreviewSocketPose(string socketId, float entityX = 0.0f, float entityY = 0.0f, float entityZ = 0.0f)
     {
         if (_cachedDoc is null) return null;
         AnimBoneSocketDoc? sock = _cachedDoc.Sockets.Find(s => string.Equals(s.Id, socketId, StringComparison.Ordinal) || string.Equals(s.Name, socketId, StringComparison.Ordinal));
         if (sock is null) return null;
-        float bx = 0.0f, by = 0.0f, bz = 0.0f;
+
+        float[] entityWorld = AnimPoseMath.TranslationMat4(entityX, entityY, entityZ);
+        AnimJointTrs localOff = AnimJointTrs.FromArrays(sock.LocalPosition, sock.LocalRotationXyzw, sock.LocalScale);
+        float[] worldMat;
         if (ActiveSkeleton is { Bones.Count: > 0 } skel)
         {
             int bIdx = skel.Bones.FindIndex(b => string.Equals(b.Name, sock.BoneName, StringComparison.Ordinal));
             if (bIdx >= 0)
             {
-                float[][] globals = AnimationControllerSimulator.ComputeBindBoneGlobalPositions(skel);
-                bx = globals[bIdx][0]; by = globals[bIdx][1]; bz = globals[bIdx][2];
+                float[][] globals = TryEvaluateCurrentLiveBoneGlobals(skel) ?? AnimPoseMath.ComputeBindBoneGlobalMatrices(skel);
+                worldMat = AnimPoseMath.EvaluateSocketWorldMatrix(entityWorld, globals, bIdx, localOff);
+            }
+            else
+            {
+                worldMat = AnimPoseMath.MulMat4(entityWorld, AnimPoseMath.ComposeTrsMat4(localOff));
             }
         }
-        float[] worldPos = { entityX + bx + sock.LocalPosition[0], entityY + by + sock.LocalPosition[1], entityZ + bz + sock.LocalPosition[2] };
+        else
+        {
+            worldMat = AnimPoseMath.MulMat4(entityWorld, AnimPoseMath.ComposeTrsMat4(localOff));
+        }
+
+        float[] worldPos = { worldMat[12], worldMat[13], worldMat[14] };
         return new AnimSocketPreviewPose(sock.Id, sock.Name, sock.BoneName, worldPos, sock.PreviewPropName);
+    }
+
+    private float[][]? TryEvaluateCurrentLiveBoneGlobals(SkeletonDescriptorDoc skel)
+    {
+        if (_poseEvaluator is null || _lastSimSnapshot is null || _cachedDoc is null) return null;
+        AnimSimTickSnapshot snap = _lastSimSnapshot;
+        AnimStateDoc? st = _cachedDoc.States.Find(s => string.Equals(s.Id, snap.ActiveStateId, StringComparison.Ordinal));
+        bool loop = st?.Loop ?? true;
+        var baseSamples = new List<AnimPoseEvalSample>();
+        if (snap.BlendWeights is { Count: > 0 })
+        {
+            foreach (AnimSimBlendWeight bw in snap.BlendWeights)
+                if (bw.Weight > 1e-6f) baseSamples.Add(new AnimPoseEvalSample(bw.ClipId, bw.ClipName, bw.SampleTimeSeconds, bw.Weight, loop));
+        }
+        if (baseSamples.Count == 0) return null;
+
+        AnimPoseEvalSample? ovSample = null;
+        float ovWeight = 0f;
+        float[]? maskWeights = null;
+        if (snap.OverlaySlot is { Weight: > 1e-6f } ov && !string.IsNullOrEmpty(ov.ClipName))
+        {
+            ovSample = new AnimPoseEvalSample(ov.ClipName, ov.ClipName, ov.TimeSeconds, 1.0f, false);
+            ovWeight = ov.Weight;
+            if (_cachedDoc.BoneMasks.Count > 0)
+            {
+                AnimBoneMaskDoc mask = _cachedDoc.BoneMasks.Find(m => string.Equals(m.Id, _cachedDoc.OverlaySlot?.MaskId, StringComparison.Ordinal))
+                    ?? _cachedDoc.BoneMasks[0];
+                maskWeights = AnimationControllerCompiler.ResolveBoneMaskWeights(skel, mask);
+            }
+        }
+        return _poseEvaluator.TryEvaluateTick(skel, baseSamples, ovSample, maskWeights, ovWeight, out _, out AnimEvaluatedPose finalPose, out _)
+            ? finalPose.GlobalMatrices
+            : null;
     }
 
     public AnimSimOverlaySlotStatus? SimOverlayStatus => _sim?.OverlayStatus;
@@ -357,13 +409,22 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     {
         if (_cachedDoc is null)
             return new AnimSimLayerAuditReport { Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.DocumentNotFound, Message: "No controller document open.") } };
-        return AnimationControllerSimulator.AuditLayerAndSockets(_cachedDoc, script, ActiveSkeleton, null, _libraries);
+        return AnimationControllerSimulator.AuditLayerAndSockets(
+            _cachedDoc, script, ActiveSkeleton, null, _libraries,
+            clipMetadata: _clipMetadata.Count > 0 ? _clipMetadata : null,
+            poseEvaluator: _poseEvaluator);
     }
 
-    private SkeletonDescriptorDoc? ActiveSkeleton =>
-        _libraries.FirstOrDefault(l => l.Skeleton.Bones.Count > 0 &&
-            (string.IsNullOrEmpty(_cachedDoc?.SkeletonSignature) || string.Equals(l.Skeleton.Signature, _cachedDoc.SkeletonSignature, StringComparison.Ordinal)))?.Skeleton
-        ?? _libraries.FirstOrDefault(l => l.Skeleton.Bones.Count > 0)?.Skeleton;
+    private SkeletonDescriptorDoc? ActiveSkeleton
+    {
+        get
+        {
+            string sig = _cachedDoc?.SkeletonSignature ?? string.Empty;
+            if (!string.IsNullOrEmpty(sig))
+                return _libraries.FirstOrDefault(l => l.Skeleton.Bones.Count > 0 && string.Equals(l.Skeleton.Signature, sig, StringComparison.Ordinal))?.Skeleton;
+            return _libraries.FirstOrDefault(l => l.Skeleton.Bones.Count > 0)?.Skeleton;
+        }
+    }
 
     public void SelectState(string? stateId)
     {
