@@ -355,10 +355,38 @@ public static partial class Program
             "anim-a6: enter PlaytestObserve mode from serialized report");
         Check(a5Ws.Mode == AnimationEditorMode.PlaytestObserve, "anim-a6: workspace mode is PlaytestObserve");
 
-        // Read-only guard: draft mutations must be rejected without advancing revision!
+        // Read-only guard (E02): draft mutations, Undo, Redo, drags, and template replacement must ALL be refused in PlaytestObserve!
         AnimCommitResult roEdit = a5Ws.ToggleBoneMaskWeight("mask_upper_body", "LeftLeg", 1.0f);
         Check(!roEdit.Ok && roEdit.Diagnostics.Any(d => d.Code == AnimErrorCode.ScopeDenied) && a5Ws.Revision == revBeforePlaytest,
             "anim-a6: PlaytestObserve strictly refuses authoring mutations");
+        AnimCommitResult roUndo = a5Ws.Undo();
+        Check(!roUndo.Ok && roUndo.Diagnostics.Any(d => d.Code == AnimErrorCode.ScopeDenied) && a5Ws.Revision == revBeforePlaytest &&
+              a5Ws.Mode == AnimationEditorMode.PlaytestObserve,
+            "anim-e02: PlaytestObserve strictly refuses Undo without mutating revision or mode");
+        AnimCommitResult roRedo = a5Ws.Redo();
+        Check(!roRedo.Ok && roRedo.Diagnostics.Any(d => d.Code == AnimErrorCode.ScopeDenied) && a5Ws.Revision == revBeforePlaytest,
+            "anim-e02: PlaytestObserve strictly refuses Redo");
+        Check(!a5Ws.BeginNodeDrag("st_move"), "anim-e02: PlaytestObserve refuses BeginNodeDrag");
+        string docIdBeforeReplace = a5Ws.DocumentId!;
+        a5Ws.GenerateLocomotionTemplate("blocked_tpl", "humanoid_v1", skelLib.Clips[0], skelLib.Clips[1], skelLib.Clips[2]);
+        Check(a5Ws.DocumentId == docIdBeforeReplace && a5Ws.Revision == revBeforePlaytest &&
+              a5Ws.LastCommitResult is { Ok: false } && a5Ws.LastCommitResult.Diagnostics.Any(d => d.Code == AnimErrorCode.ScopeDenied),
+            "anim-e02: PlaytestObserve refuses template replacement");
+
+        // Immutable observed snapshot (E02): concurrent session commit does not mutate ObservedDocument/ObservedRevision and flags staleness.
+        Check(a5Ws.ObservedRevision == revBeforePlaytest && !a5Ws.ObservedSnapshotStale && a5Ws.ObservedDocument is not null,
+            "anim-e02: PlaytestObserve pins immutable ObservedRevision and ObservedDocument");
+        string obsHash = a5Ws.ObservedSemanticHash;
+        AnimCommitResult concurrentCommit = a5Ws.Session.Commit(new AnimCommitRequest
+        {
+            DocumentId = docIdBeforeReplace, ExpectedRevision = revBeforePlaytest, RequestId = "e02-concurrent", Actor = AnimActorKind.Ai,
+            Operations = new[] { AnimOperation.SetStateField("st_idle", "speed", "1.25") },
+        });
+        Check(concurrentCommit.Ok, "anim-e02: concurrent session commit advances live revision");
+        a5Ws.SyncFromSession();
+        Check(a5Ws.ObservedRevision == revBeforePlaytest && a5Ws.ObservedSemanticHash == obsHash &&
+              a5Ws.ObservedSnapshotStale && a5Ws.Revision == revBeforePlaytest + 1UL,
+            "anim-e02: concurrent co-authoring keeps ObservedDocument immutable and sets ObservedSnapshotStale");
 
         // Jump from report target directly to failing transition + tick and inspect missed-edge explanation!
         Check(a5Ws.JumpToReportTarget(failReport.JumpTargets[0]), "anim-a6: JumpToReportTarget locates failing edge and tick");
@@ -369,8 +397,63 @@ public static partial class Program
 
         // Exiting PlaytestObserve restores original selection and camera state!
         a5Ws.ExitPlaytestObservation();
-        Check(a5Ws.Mode == AnimationEditorMode.Edit && a5Ws.SelectedStateId == "st_move" && a5Ws.SavedCameraState == "cam_orbit_12",
+        Check(a5Ws.Mode == AnimationEditorMode.Edit && a5Ws.SelectedStateId == "st_move" && a5Ws.SavedCameraState == "cam_orbit_12" &&
+              a5Ws.ObservedRevision is null,
             "anim-a6: ExitPlaytestObservation restores pre-playtest selection and camera state");
+
+        // E01: Template first-save Save-As, visible save diagnostics, unique template IDs, dirty-draft cancel guard, and reopen parity!
+        string e01TmpPath = Path.Combine(Path.GetTempPath(), $"atlantis_e01_{Guid.NewGuid():N}.animcontroller.json");
+        try
+        {
+            using var e01Ws = new AnimationControllerWorkspaceModel();
+            e01Ws.AddOrReplaceLibrary(skelLib);
+            e01Ws.GenerateLocomotionTemplate("locomotion_ctrl", "humanoid_v1", skelLib.Clips[0], skelLib.Clips[1], skelLib.Clips[2]);
+            Check(e01Ws.BeginNodeDrag("st_idle"), "anim-e01: begin drag on new template");
+            e01Ws.UpdateNodeDrag(721f, 481f);
+            AnimCommitResult? e01DragRes = e01Ws.CommitNodeDrag();
+            Check(e01DragRes is { Ok: true } && e01Ws.HasUnsavedChanges, "anim-e01: dragged template is dirty at rev 2");
+
+            // Direct Save without path fails visibly and exposes LastSaveResult diagnostics.
+            AnimSaveResult noPathSave = e01Ws.Save();
+            Check(!noPathSave.Ok && e01Ws.LastSaveResult is { Ok: false } &&
+                  e01Ws.LastSaveResult.Diagnostics.Any(d => d.Code == AnimErrorCode.IoError),
+                "anim-e01: unsaved template Save without path exposes visible IoError diagnostic");
+
+            // Cancel dirty-draft replacement preserves draft, revision, layout (721, 481), and undo history!
+            bool cancelled = e01Ws.TryExecuteWithDirtyGuard(
+                () => AnimDirtyDraftAction.Cancel, null,
+                () => e01Ws.GenerateLocomotionTemplate("locomotion_ctrl", "humanoid_v1", skelLib.Clips[0], skelLib.Clips[1], skelLib.Clips[2]),
+                out _);
+            var (px, py) = e01Ws.GetNodePosition("st_idle");
+            Check(!cancelled && e01Ws.DocumentId == "locomotion_ctrl" && e01Ws.Revision == 2UL &&
+                  MathF.Abs(px - 721f) < 1e-3f && MathF.Abs(py - 481f) < 1e-3f,
+                "anim-e01: cancelling dirty replacement preserves draft, revision, and dragged node position");
+
+            // Save-As succeeds, clears dirty flag, and reopening in a new session preserves SemanticHash & layout!
+            AnimSaveResult savedAs = e01Ws.SaveOrSaveAs(() => e01TmpPath);
+            Check(savedAs.Ok && !e01Ws.HasUnsavedChanges && e01Ws.FilePath == e01TmpPath,
+                "anim-e01: SaveOrSaveAs saves unsaved template to chosen path and clears dirty flag");
+            string savedHash = e01Ws.SemanticHash;
+
+            using var reopenWs = new AnimationControllerWorkspaceModel();
+            reopenWs.AddOrReplaceLibrary(skelLib);
+            reopenWs.OpenControllerFile(e01TmpPath);
+            var (rx, ry) = reopenWs.GetNodePosition("st_idle");
+            Check(reopenWs.SemanticHash == savedHash && MathF.Abs(rx - 721f) < 1e-3f && MathF.Abs(ry - 481f) < 1e-3f,
+                "anim-e01: reopening saved controller in fresh session preserves SemanticHash and layout");
+
+            // Generating same template name a second time allocates unique ID without overwriting original session entry!
+            AnimationControllerDocument secondTpl = e01Ws.GenerateLocomotionTemplate(
+                "locomotion_ctrl", "humanoid_v1", skelLib.Clips[0], skelLib.Clips[1], skelLib.Clips[2]);
+            Check(secondTpl.DocumentId == "locomotion_ctrl_2" && e01Ws.Session.Read("locomotion_ctrl") is { Revision: 2UL },
+                "anim-e01: second template creation allocates unique ID without clobbering original document in session");
+            Check(e01Ws.SwitchToDocument("locomotion_ctrl") && e01Ws.Undo().Ok,
+                "anim-e01: switching back to original document retains full undo history");
+        }
+        finally
+        {
+            if (File.Exists(e01TmpPath)) File.Delete(e01TmpPath);
+        }
 
         // Preview crash recovery bumps PreviewSessionId and preserves unsaved draft edits!
         ulong prevSession = a5Ws.PreviewSessionId;

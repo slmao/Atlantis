@@ -188,6 +188,15 @@ internal static class AnimMcpTests
             check(!saveDenied.GetProperty("ok").GetBoolean() && saveDenied.GetProperty("error").GetString() == "ScopeDenied",
                 "MCP AI save denied when AllowAiDiskSave=false");
 
+            // Agent attempt to undo Human's lock commit must be denied (C01: MCP forces actor=Ai).
+            JsonElement undoHumanDenied = await CallJson(client, "anim.undo",
+                """{"document":"hero_mcp","expectedRevision":2,"requestId":"ai-undo-h","targetRevision":2}""",
+                expectError: true, cts.Token);
+            check(!undoHumanDenied.GetProperty("ok").GetBoolean() &&
+                  undoHumanDenied.GetProperty("diagnostics")[0].GetProperty("code").GetString() == "ScopeDenied" &&
+                  session.Read("hero_mcp")!.Revision == 2UL,
+                "MCP AI anim.undo cannot undo Human transaction (ScopeDenied, rev unchanged)");
+
             // Agent edit on unlocked transition succeeds and syncs to live session.
             JsonElement okCommit = await CallJson(client, "anim.commit",
                 """{"document":"hero_mcp","expectedRevision":2,"requestId":"ai-ok","operations":[{"kind":"setTransitionField","targetId":"tr_walk_run","field":"blendDurationSeconds","value":"0.18"}]}""",
