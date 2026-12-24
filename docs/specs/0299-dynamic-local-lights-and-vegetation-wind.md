@@ -1,11 +1,11 @@
-# Spec 0298 — Dynamic Local Point/Spot Lights, Runtime Atmosphere Overrides, and Hardware-Instanced Vegetation Wind Sway (C ABI v1.20)
+# Spec 0299 — Dynamic Local Point/Spot Lights, Runtime Atmosphere Overrides, and Hardware-Instanced Vegetation Wind Sway (C ABI v1.20)
 
 - **Status:** Approved
 - **Author:** Antigravity
 - **Created:** 2026-12-24
-- **Related Plan(s):** [Plan 0298](../plans/0298-dynamic-local-lights-and-vegetation-wind.md)
-- **Approval:** Approved (user, 2026-12-24; Q1/Q2/Q3 confirmed as recommended; renumbered from Spec 0289 / ADR 0326 / C ABI v1.19 to Spec 0298 / ADR 0333 / C ABI v1.20 on merge with `main` after PRs #706–#709)
-- **Related ADR(s):** [ADR 0333](../adr/0333-dynamic-local-lights-camera-ubo-tail-and-instanced-vegetation-wind.md) (extends [ADR-0088](../adr/0088-point-light-capacity-and-uniform-budget.md), [ADR-0091](../adr/0091-height-fog-and-camera-uniform-tail.md), [ADR-0122](../adr/0122-clustered-point-light-culling.md), [ADR 0238](../adr/0238-shader-variant-governance-specialization-constants-and-manifest.md), [ADR 0288](../adr/0288-hardware-instanced-static-mesh-rendering.md), [ADR 0318](../adr/0318-water-surface-pass-and-capi-v1-15.md), [ADR 0320](../adr/0320-renderer-native-mesh-lod-groups-and-capi-v1-17.md))
+- **Related Plan(s):** [Plan 0299](../plans/0299-dynamic-local-lights-and-vegetation-wind.md)
+- **Approval:** Approved (user, 2026-12-24; Q1/Q2/Q3 confirmed as recommended; renumbered from Spec 0289 / ADR 0326 / C ABI v1.19 to Spec 0299 / ADR 0334 / C ABI v1.20 on merge with `main` after PRs #706–#710)
+- **Related ADR(s):** [ADR 0334](../adr/0334-dynamic-local-lights-camera-ubo-tail-and-instanced-vegetation-wind.md) (extends [ADR-0088](../adr/0088-point-light-capacity-and-uniform-budget.md), [ADR-0091](../adr/0091-height-fog-and-camera-uniform-tail.md), [ADR-0122](../adr/0122-clustered-point-light-culling.md), [ADR 0238](../adr/0238-shader-variant-governance-specialization-constants-and-manifest.md), [ADR 0288](../adr/0288-hardware-instanced-static-mesh-rendering.md), [ADR 0318](../adr/0318-water-surface-pass-and-capi-v1-15.md), [ADR 0320](../adr/0320-renderer-native-mesh-lod-groups-and-capi-v1-17.md))
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
@@ -126,7 +126,7 @@ Atlantis already has a high-performance `kMaxPointLights = 64` clustered light e
 - **Public API & C ABI:** Extends `atlantis_runtime_capi.h` to **v1.20** (`5` new additive functions, `5` versioned structs) and `Atlantis.Engine` (`IGameContext.Lights`, `IGameContext.Wind`).
 - **GPU Uniform & Push-Constant Layouts:** Extends `CameraUniform` (`13,648 → 14,704` B, strictly `<= 16,384` B) and `PbrPushConstants` (`112 → 128` B, strictly `<= 128` B) plus `instanced_shadow.slang` push constants (`<= 112` B).
 - **Module Boundaries:** Zero new inter-module dependencies (`Renderer` remains Core + RHI + RenderGraph only; `Runtime` owns `DynamicLightHost` and `WindHost`; `AssetSystem`, `World`, `RHI`, `VulkanBackend`, `RenderGraph` remain untouched).
-- **ADR:** Recorded in [ADR 0333](../adr/0333-dynamic-local-lights-camera-ubo-tail-and-instanced-vegetation-wind.md).
+- **ADR:** Recorded in [ADR 0334](../adr/0334-dynamic-local-lights-camera-ubo-tail-and-instanced-vegetation-wind.md).
 
 ## Alternatives Considered
 
@@ -136,7 +136,7 @@ Atlantis already has a high-performance `kMaxPointLights = 64` clustered light e
 
 ## Testing & Verification Plan
 
-See [Plan 0298](../plans/0298-dynamic-local-lights-and-vegetation-wind.md) Verification Checklist mapping every requirement `R1–R6` to CPU unit tests, live `slangc` reflection cross-checks, managed `.NET` zero-alloc tests, Fatal-VVL GPU Forward/Deferred/Shadow tests, existing `atlantis_image_regression_gpu_tests`, and the Bistro performance gate (`--gate`).
+See [Plan 0299](../plans/0299-dynamic-local-lights-and-vegetation-wind.md) Verification Checklist mapping every requirement `R1–R6` to CPU unit tests, live `slangc` reflection cross-checks, managed `.NET` zero-alloc tests, Fatal-VVL GPU Forward/Deferred/Shadow tests, existing `atlantis_image_regression_gpu_tests`, and the Bistro performance gate (`--gate`).
 
 ## Risks & Open Questions
 

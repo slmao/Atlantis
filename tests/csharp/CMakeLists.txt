@@ -145,7 +145,7 @@ if(ATLANTIS_CSHARP_ENABLED)
                 "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Vfx.Authoring"
                 "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Engine"
     DEPENDS atlantis_csharp_vfx_authoring atlantis_csharp_vfx_cli atlantis_csharp_engine)
-  foreach(suite IN ITEMS vfx-codec-sim vfx-session-guards vfx-selective-undo vfx-loopback-cli)
+  foreach(suite IN ITEMS vfx-codec-sim vfx-session-guards vfx-review vfx-selective-undo vfx-loopback-cli)
     add_test(NAME "csharp: ${suite}"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_vfx_tests_DLL}" ${suite}
               --cli-dll "${ATLANTIS_CSHARP_VFX_CLI_DLL}")

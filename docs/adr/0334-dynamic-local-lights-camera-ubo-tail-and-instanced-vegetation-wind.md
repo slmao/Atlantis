@@ -1,10 +1,10 @@
-# ADR 0333 — Dynamic Local Lights, Spot-Cone UBO Tail, and Zero-Variant Instanced Vegetation Wind
+# ADR 0334 — Dynamic Local Lights, Spot-Cone UBO Tail, and Zero-Variant Instanced Vegetation Wind
 
 - **Status:** Accepted
 - **Date:** 2026-12-24
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Accepted (user, 2026-12-24; renumbered from ADR 0326 / Spec 0289 / C ABI v1.19 to ADR 0333 / Spec 0298 / C ABI v1.20 on merge with `main` after PRs #706–#709)
-- **Related Spec:** [Spec 0298](../specs/0298-dynamic-local-lights-and-vegetation-wind.md)
+- **Acceptance:** Accepted (user, 2026-12-24; renumbered from ADR 0326 / Spec 0289 / C ABI v1.19 to ADR 0334 / Spec 0299 / C ABI v1.20 on merge with `main` after PRs #706–#710)
+- **Related Spec:** [Spec 0299](../specs/0299-dynamic-local-lights-and-vegetation-wind.md)
 - **Extends:** [ADR-0088](0088-point-light-capacity-and-uniform-budget.md), [ADR-0091](0091-height-fog-and-camera-uniform-tail.md), [ADR-0122](0122-clustered-point-light-culling.md), [ADR 0238](0238-shader-variant-governance-specialization-constants-and-manifest.md), [ADR 0288](0288-hardware-instanced-static-mesh-rendering.md), [ADR 0318](0318-water-surface-pass-and-capi-v1-15.md), [ADR 0320](0320-renderer-native-mesh-lod-groups-and-capi-v1-17.md)
 
 ## Context

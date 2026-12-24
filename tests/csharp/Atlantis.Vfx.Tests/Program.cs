@@ -40,6 +40,9 @@ internal static class Program
                 case "vfx-session-guards":
                     TestSessionConcurrencyAndGuards();
                     break;
+                case "vfx-review":
+                    TestVfxReviewRegressions();
+                    break;
                 case "vfx-selective-undo":
                     TestForwardRevisionSelectiveUndo();
                     break;
@@ -406,6 +409,361 @@ internal static class Program
         {
             if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
         }
+    }
+
+    private static void TestVfxReviewRegressions()
+    {
+        var failures = new List<string>();
+        void Run(string name, Action test)
+        {
+            try { test(); }
+            catch (Exception ex) { failures.Add($"{name} -> {ex.Message}"); }
+        }
+
+        static string AcceptSmoke(VfxAuthoringSession s, string id)
+        {
+            var p = s.Propose(id, 1, "review-smoke",
+                [new VfxEditOp("set", "smoke", "count", 12), new VfxEditOp("set", "smoke", "lifeTicks", 36)],
+                VfxActorKind.Agent);
+            Check(p.Ok && p.Proposal is not null, "Stage smoke edits");
+            var result = s.Review(id, p.Proposal!.ProposalId, true, VfxActorKind.Human);
+            Check(result.Ok && result.Transaction is not null, "Accept smoke edits");
+            return result.Transaction!.TransactionId;
+        }
+
+        Run("duplicate template", () =>
+        {
+            var s = new VfxAuthoringSession();
+            string id = s.CreateFromTemplate("impact_metal").Id;
+            string tx = AcceptSmoke(s, id);
+            s.CreateFromTemplate("fire_loop");
+            try { s.CreateFromTemplate("impact_metal", id); }
+            catch (InvalidOperationException) { /* Refusing duplicate creation is valid. */ }
+            Check(s.TryGetDocument(id, out var draft, out int rev, out _, out _) &&
+                  rev == 2 && draft.FindEmitter("smoke")!.BurstCount == 12 &&
+                  s.GetHistory(id).Any(t => t.TransactionId == tx && !t.Undone),
+                  "Creating the same ID must preserve the old draft, revision and history");
+        });
+
+        Run("first save collision", () =>
+        {
+            var s = new VfxAuthoringSession();
+            string id = s.CreateFromTemplate("impact_metal").Id;
+            string path = Path.Combine(Path.GetTempPath(), $"vfx-review-{Guid.NewGuid():N}.vfx.json");
+            using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+            using (var writer = new StreamWriter(stream)) writer.Write("existing contents");
+            try
+            {
+                var result = s.Save(id, path, VfxActorKind.Human, forceOverwrite: false);
+                Check(!result.Ok && File.ReadAllText(path) == "existing contents",
+                      "First save must not overwrite an existing target without confirmation");
+            }
+            finally { File.Delete(path); }
+        });
+
+        Run("redo then selective undo", () =>
+        {
+            var s = new VfxAuthoringSession();
+            string id = s.CreateFromTemplate("impact_metal").Id;
+            string tx = AcceptSmoke(s, id);
+            Check(s.UndoLast(id).Ok && s.Redo(id).Ok, "Undo then redo");
+            var result = s.SelectiveUndo(id, tx);
+            Check(result.Ok && s.TryGetDocument(id, out var draft, out _, out _, out _) &&
+                  draft.FindEmitter("smoke")!.BurstCount == 24,
+                  "A redone AI transaction must be selectively undoable");
+        });
+
+        Run("restore a lifetime range", () =>
+        {
+            var s = new VfxAuthoringSession();
+            var doc = VfxEffectDocument.CreateFromTemplate("impact_metal");
+            doc.FindEmitter("smoke")!.LifeTicksMin = 30;
+            s.OpenDocument(doc);
+            string tx = AcceptSmoke(s, doc.Id);
+            Check(s.SelectiveUndo(doc.Id, tx).Ok, "Undo AI lifetime change");
+            Check(s.TryGetDocument(doc.Id, out var after, out _, out _, out _) &&
+                  after.FindEmitter("smoke")!.LifeTicksMin == 30 &&
+                  after.FindEmitter("smoke")!.LifeTicksMax == 54, "Restore both lifetime endpoints");
+        });
+
+        Run("protect a later manual lifetime edit", () =>
+        {
+            var s = new VfxAuthoringSession();
+            string id = s.CreateFromTemplate("impact_metal").Id;
+            string tx = AcceptSmoke(s, id);
+            Check(s.CommitDirectEdit(id, 2, "human-min",
+                  [new VfxEditOp("set", "smoke", "lifeTicksMin", 20)], VfxActorKind.Human).Ok,
+                  "Set a new minimum after accepting the AI edit");
+            var result = s.SelectiveUndo(id, tx, VfxSelectiveUndoPolicy.AbortOnOverlap);
+            Check(!result.Ok && result.ErrorCode == "SelectiveUndoConflict" &&
+                  s.TryGetDocument(id, out var draft, out int rev, out _, out _) &&
+                  rev == 3 && draft.FindEmitter("smoke")!.LifeTicksMin == 20,
+                  "Detect an overlap between lifeTicks and lifeTicksMin");
+        });
+
+        Run("selective curve undo", () =>
+        {
+            var s = new VfxAuthoringSession();
+            var doc = s.CreateFromTemplate("impact_metal");
+            var before = doc.FindEmitter("smoke")!.SizeOverLifeLut.ToArray();
+            var changed = before.ToArray();
+            changed[2] = before[2] == 1f ? 2f : 1f;
+            var edit = s.CommitSizeCurveEdit(doc.Id, 1, "review-curve", "smoke", changed);
+            Check(edit.Ok && edit.Transaction is not null, "Commit a non-midpoint sample");
+            Check(s.SelectiveUndo(doc.Id, edit.Transaction!.TransactionId).Ok &&
+                  s.TryGetDocument(doc.Id, out var after, out _, out _, out _) &&
+                  before.SequenceEqual(after.FindEmitter("smoke")!.SizeOverLifeLut),
+                  "A successful selective undo must restore the whole LUT");
+        });
+
+        Run("history policy", () =>
+        {
+            var s = new VfxAuthoringSession();
+            string id = s.CreateFromTemplate("impact_metal").Id;
+            Check(s.CommitDirectEdit(id, 1, "human-sparks",
+                  [new VfxEditOp("set", "sparks", "count", 60)], VfxActorKind.Human).Ok,
+                  "Commit the human change");
+            s.Policy.AllowAiDraftWrites = false;
+            using var server = new VfxAuthoringServer(s);
+            using var client = new VfxAuthoringClient(server.Discovery);
+            using var reply = JsonDocument.Parse(client.CallRaw("vfx.history", w =>
+            {
+                w.WriteString("documentId", id);
+                w.WriteString("action", "undo");
+            }));
+            Check(!reply.RootElement.GetProperty("ok").GetBoolean() &&
+                  s.TryGetDocument(id, out var doc, out int rev, out _, out _) &&
+                  rev == 2 && doc.FindEmitter("sparks")!.BurstCount == 60,
+                  "Proposal-only mode must preserve the human edit");
+        });
+
+        foreach (bool compare in new[] { true, false })
+        {
+            Run($"short preview, compare={compare}", () =>
+            {
+                var s = new VfxAuthoringSession();
+                string id = s.CreateFromTemplate("impact_metal").Id;
+                Check(s.GenerateMobileBudgetProposal(id, "review-preview").Ok, "Stage a candidate");
+                using var server = new VfxAuthoringServer(s);
+                using var client = new VfxAuthoringClient(server.Discovery);
+                using var reply = JsonDocument.Parse(client.CallRaw("vfx.preview", w =>
+                {
+                    w.WriteString("documentId", id);
+                    w.WriteNumber("maxTick", 6);
+                    w.WriteBoolean("includeCandidate", compare);
+                }));
+                var root = reply.RootElement;
+                Check(root.GetProperty("ok").GetBoolean(), "Short preview must not read ticks 10 or 35");
+                bool hasCandidate = root.TryGetProperty("candidate", out var c) && c.ValueKind != JsonValueKind.Null;
+                Check(hasCandidate == compare, "Honor the requested candidate mode");
+            });
+        }
+
+        // Extended Spec 0298 R1-R7 acceptance checks:
+        Run("same-id distinct-path open disambiguates without shadowing", () =>
+        {
+            string dir = Path.Combine(Path.GetTempPath(), $"vfx-r1-paths-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(Path.Combine(dir, "a"));
+            Directory.CreateDirectory(Path.Combine(dir, "b"));
+            try
+            {
+                var docA = VfxEffectDocument.CreateFromTemplate("impact_metal");
+                var docB = VfxEffectDocument.CreateFromTemplate("impact_metal");
+                docB.FindEmitter("sparks")!.BurstCount = 77;
+                string pathA = Path.Combine(dir, "a", "impact.vfx.json");
+                string pathB = Path.Combine(dir, "b", "impact.vfx.json");
+                File.WriteAllText(pathA, docA.Serialize(true));
+                File.WriteAllText(pathB, docB.Serialize(true));
+
+                var s = new VfxAuthoringSession();
+                s.OpenFileWithSessionId(pathA, out string sidA);
+                s.OpenFileWithSessionId(pathB, out string sidB);
+                Check(sidA != sidB && s.DocumentIds.Count == 2, "Distinct files with same JSON id receive distinct session IDs");
+                Check(s.TryGetDocument(sidA, out var loadedA, out _, out string? pA, out _) && loadedA.FindEmitter("sparks")!.BurstCount == 48 && pA == Path.GetFullPath(pathA),
+                      "First file preserved intact");
+                Check(s.TryGetDocument(sidB, out var loadedB, out _, out string? pB, out _) && loadedB.FindEmitter("sparks")!.BurstCount == 77 && pB == Path.GetFullPath(pathB),
+                      "Second file preserved intact without shadowing first");
+            }
+            finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+        });
+
+        Run("external deletion & Save-As collision protection", () =>
+        {
+            string dir = Path.Combine(Path.GetTempPath(), $"vfx-r2-save-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string path1 = Path.Combine(dir, "one.vfx.json");
+                string path2 = Path.Combine(dir, "two.vfx.json");
+                File.WriteAllText(path2, "protected-two");
+
+                var s = new VfxAuthoringSession();
+                string id = s.CreateFromTemplate("impact_metal").Id;
+                var first = s.Save(id, path1, VfxActorKind.Human, forceOverwrite: false);
+                Check(first.Ok && !s.IsDocumentDirty(id), "Fresh save to new path succeeds and clears dirty state");
+
+                var saveAsConflict = s.Save(id, path2, VfxActorKind.Human, forceOverwrite: false);
+                Check(!saveAsConflict.Ok && saveAsConflict.ErrorCode == "FileAlreadyExists" && File.ReadAllText(path2) == "protected-two",
+                      "Save-As to existing path refuses without modifying target");
+
+                File.Delete(path1);
+                var deletedErr = s.Save(id, null, VfxActorKind.Human, forceOverwrite: false);
+                Check(!deletedErr.Ok && deletedErr.ErrorCode == "FileDeletedExternally",
+                      "External deletion of bound file is reported cleanly");
+            }
+            finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+        });
+
+        Run("PreserveHumanOverlap keeps min=20 and restores max=54 + capacity & gradient & mesh selective undo", () =>
+        {
+            var s = new VfxAuthoringSession();
+            string id = s.CreateFromTemplate("impact_metal").Id;
+            string txLife = AcceptSmoke(s, id);
+            Check(s.CommitDirectEdit(id, 2, "human-min-20", [new VfxEditOp("set", "smoke", "lifeTicksMin", 20)], VfxActorKind.Human).Ok, "Set min=20");
+            var preserve = s.SelectiveUndo(id, txLife, VfxSelectiveUndoPolicy.PreserveHumanOverlap);
+            Check(preserve.Ok, "PreserveHumanOverlap succeeds");
+            Check(s.TryGetDocument(id, out var afterLife, out _, out _, out _) &&
+                  afterLife.FindEmitter("smoke")!.LifeTicksMin == 20 &&
+                  afterLife.FindEmitter("smoke")!.LifeTicksMax == 54 &&
+                  afterLife.FindEmitter("smoke")!.BurstCount == 24,
+                  "PreserveHumanOverlap preserves min=20 while reverting max=54 and count=24");
+
+            // Capacity expansion recorded with count:
+            uint origCap = afterLife.FindEmitter("smoke")!.Capacity;
+            var expand = s.CommitDirectEdit(id, preserve.CurrentRevision, "expand-count",
+                [new VfxEditOp("set", "smoke", "count", origCap + 16)], VfxActorKind.Human);
+            Check(expand.Ok && expand.Transaction is not null, "Expand count above capacity");
+            Check(s.SelectiveUndo(id, expand.Transaction!.TransactionId).Ok, "Selective undo of capacity expansion succeeds");
+            Check(s.TryGetDocument(id, out var afterCap, out _, out _, out _) &&
+                  afterCap.FindEmitter("smoke")!.Capacity == origCap &&
+                  afterCap.FindEmitter("smoke")!.BurstCount == 24,
+                  "Selective undo restores both count and auto-expanded capacity");
+
+            // Gradient + multi-stop selective undo:
+            var stops = new VfxGradientStop[]
+            {
+                new(0.0f, 1f, 0f, 0f, 1f),
+                new(0.2f, 1f, 1f, 0f, 0.9f),
+                new(0.4f, 0f, 1f, 0f, 0.8f),
+                new(0.6f, 0f, 1f, 1f, 0.7f),
+                new(0.8f, 0f, 0f, 1f, 0.4f),
+                new(1.0f, 0f, 0f, 0f, 0f),
+            };
+            float[] origGrad = (float[])afterCap.FindEmitter("smoke")!.ColorOverLifeLut.Clone();
+            float[] newGrad = VfxEmitterModel.BuildColorLutFromStops(stops);
+            var gradEdit = s.CommitColorGradientEdit(id, s.TryGetDocument(id, out _, out int rGrad, out _, out _) ? rGrad : 0,
+                "grad-6", "smoke", newGrad, VfxActorKind.Human, colorStops: stops);
+            Check(gradEdit.Ok && gradEdit.Transaction is not null, "Commit 6-stop color gradient");
+            Check(s.SelectiveUndo(id, gradEdit.Transaction!.TransactionId).Ok &&
+                  s.TryGetDocument(id, out var afterGrad, out _, out _, out _) &&
+                  origGrad.SequenceEqual(afterGrad.FindEmitter("smoke")!.ColorOverLifeLut) &&
+                  afterGrad.FindEmitter("smoke")!.ColorStops is null,
+                  "Selective undo restores full 64-float gradient LUT and prior ColorStops");
+
+            // Mesh GUID selective undo on a 3D Mesh emitter (custom_mesh_barrage.dimpled_orbs):
+            var sMesh = new VfxAuthoringSession();
+            VfxEffectDocument barrageDoc = sMesh.CreateFromTemplate("custom_mesh_barrage");
+            string? origMeshGuid = barrageDoc.FindEmitter("dimpled_orbs")!.CustomMeshAssetGuid;
+            const string guidA = "3b9b8177-eac1-4139-b203-a49d5577eb3b";
+            var meshEdit = sMesh.CommitCustomMeshGuidEdit(barrageDoc.Id, 1, "mesh-1", "dimpled_orbs", guidA);
+            Check(meshEdit.Ok && meshEdit.Transaction is not null, "Commit mesh GUID on 3D Mesh emitter");
+            Check(sMesh.SelectiveUndo(barrageDoc.Id, meshEdit.Transaction!.TransactionId).Ok &&
+                  sMesh.TryGetDocument(barrageDoc.Id, out var afterMesh, out _, out _, out _) &&
+                  afterMesh.FindEmitter("dimpled_orbs")!.CustomMeshAssetGuid == origMeshGuid,
+                  "Selective undo restores exact prior customMeshAssetGuid");
+        });
+
+        Run("A -> B -> Undo -> Redo -> Undo & AI lock preserved across Undo", () =>
+        {
+            var s = new VfxAuthoringSession();
+            string id = s.CreateFromTemplate("impact_metal").Id;
+            string txA = AcceptSmoke(s, id);
+            var b = s.CommitDirectEdit(id, 2, "human-b", [new VfxEditOp("set", "sparks", "count", 64)], VfxActorKind.Human);
+            Check(b.Ok && b.Transaction is not null, "Commit B");
+            string txB = b.Transaction!.TransactionId;
+            Check(s.SetEmitterAiLock(id, "smoke", true).Ok, "Lock smoke emitter");
+            Check(s.UndoLast(id).Ok && s.Redo(id).Ok && s.UndoLast(id).Ok, "Undo -> Redo -> Undo");
+            var hist = s.GetHistory(id);
+            Check(hist.Single(t => t.TransactionId == txA).Undone == false &&
+                  hist.Single(t => t.TransactionId == txB).Undone == true,
+                  "After A->B->Undo->Redo->Undo, A remains active and B is undone");
+            Check(s.TryGetDocument(id, out var d, out _, out _, out _) && d.FindEmitter("smoke")!.AiLocked,
+                  "Ordinary Undo preserves freshly applied AI lock");
+        });
+
+        Run("concurrent same-revision writers serialize to exactly 1 success + 1 StaleRevision", () =>
+        {
+            var s = new VfxAuthoringSession();
+            string id = s.CreateFromTemplate("impact_metal").Id;
+            using var gate = new System.Threading.ManualResetEventSlim(false);
+            VfxOperationResult? r1 = null;
+            VfxOperationResult? r2 = null;
+            var t1 = new System.Threading.Thread(() =>
+            {
+                gate.Wait();
+                r1 = s.CommitDirectEdit(id, 1, "race-1", [new VfxEditOp("set", "sparks", "count", 55)], VfxActorKind.Human);
+            });
+            var t2 = new System.Threading.Thread(() =>
+            {
+                gate.Wait();
+                r2 = s.CommitDirectEdit(id, 1, "race-2", [new VfxEditOp("set", "sparks", "count", 65)], VfxActorKind.Human);
+            });
+            t1.Start();
+            t2.Start();
+            gate.Set();
+            t1.Join();
+            t2.Join();
+            int okCount = (r1!.Ok ? 1 : 0) + (r2!.Ok ? 1 : 0);
+            int staleCount = (r1.ErrorCode == "StaleRevision" ? 1 : 0) + (r2.ErrorCode == "StaleRevision" ? 1 : 0);
+            Check(okCount == 1 && staleCount == 1, "Exactly one concurrent writer wins rev 1 and the other gets StaleRevision");
+        });
+
+        Run("preview bounds, keyframe sweep 0/6/10/34/35/72, and missing emitters return null", () =>
+        {
+            var s = new VfxAuthoringSession();
+            string id = s.CreateFromTemplate("smoke_column").Id;
+            Check(s.Propose(id, 1, "col-prop", [new VfxEditOp("set", "plume", "ratePerSecond", 12)], VfxActorKind.Agent).Ok, "Stage smoke_column proposal");
+            using var server = new VfxAuthoringServer(s);
+            using var client = new VfxAuthoringClient(server.Discovery);
+
+            using (var neg = JsonDocument.Parse(client.CallRaw("vfx.preview", w => { w.WriteString("documentId", id); w.WriteNumber("maxTick", -5); })))
+            {
+                Check(!neg.RootElement.GetProperty("ok").GetBoolean() && neg.RootElement.GetProperty("errorCode").GetString() == "InvalidValue",
+                      "Negative maxTick rejected cleanly");
+            }
+            foreach (int mt in new[] { 0, 6, 10, 34, 35, 72 })
+            {
+                using var rep = JsonDocument.Parse(client.CallRaw("vfx.preview", w =>
+                {
+                    w.WriteString("documentId", id);
+                    w.WriteNumber("maxTick", mt);
+                    w.WriteBoolean("includeCandidate", true);
+                }));
+                var root = rep.RootElement;
+                Check(root.GetProperty("ok").GetBoolean(), $"Preview succeeds for maxTick={mt}");
+                bool flashAbsent = !root.TryGetProperty("flashTrajectoryIdentical", out var fe) || fe.ValueKind == JsonValueKind.Null;
+                bool sparksAbsent = !root.TryGetProperty("sparksTrajectoryIdentical", out var se) || se.ValueKind == JsonValueKind.Null;
+                Check(flashAbsent && sparksAbsent, $"Missing flash/sparks never falsely reports identical at maxTick={mt}");
+            }
+        });
+
+        Run("adaptive gradient stop extraction preserves legacy index-7 alpha spike", () =>
+        {
+            float[] spikeLut = new float[VfxEmitterModel.CurveSampleCount * 4];
+            for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+            {
+                spikeLut[i * 4 + 0] = 1.0f;
+                spikeLut[i * 4 + 1] = 1.0f;
+                spikeLut[i * 4 + 2] = 1.0f;
+                spikeLut[i * 4 + 3] = i == 7 ? 1.0f : 0.0f;
+            }
+            List<VfxGradientStop> extracted = VfxEmitterModel.ExtractAdaptiveColorStops(spikeLut, maxStops: 8);
+            float[] rebuilt = VfxEmitterModel.BuildColorLutFromStops(extracted);
+            Check(MathF.Abs(rebuilt[7 * 4 + 3] - 1.0f) < 1e-4f && rebuilt[0 * 4 + 3] < 1e-4f && rebuilt[15 * 4 + 3] < 1e-4f,
+                  "Adaptive stop extraction preserves sharp index-7 alpha peak");
+        });
+
+        if (failures.Count != 0) throw new InvalidOperationException(string.Join(Environment.NewLine, failures));
     }
 
     // Covers Plan R06: forward-revision selective undo preserving subsequent independent human edits

@@ -1,11 +1,11 @@
-# Plan 0298 — Dynamic Local Point/Spot Lights, Runtime Atmosphere Overrides, and Hardware-Instanced Vegetation Wind Sway (C ABI v1.20)
+# Plan 0299 — Dynamic Local Point/Spot Lights, Runtime Atmosphere Overrides, and Hardware-Instanced Vegetation Wind Sway (C ABI v1.20)
 
-- **Spec:** [Spec 0298](../specs/0298-dynamic-local-lights-and-vegetation-wind.md)
-- **ADR:** [ADR 0333](../adr/0333-dynamic-local-lights-camera-ubo-tail-and-instanced-vegetation-wind.md)
+- **Spec:** [Spec 0299](../specs/0299-dynamic-local-lights-and-vegetation-wind.md)
+- **ADR:** [ADR 0334](../adr/0334-dynamic-local-lights-camera-ubo-tail-and-instanced-vegetation-wind.md)
 - **Status:** Approved
 - **Author:** Antigravity
 - **Created:** 2026-12-24
-- **Joint Human Review:** Approved (user, 2026-12-24; Q1/Q2/Q3 confirmed as recommended; renumbered from Plan 0289 / ADR 0326 / C ABI v1.19 to Plan 0298 / ADR 0333 / C ABI v1.20 on merge with `main` after PRs #706–#709)
+- **Joint Human Review:** Approved (user, 2026-12-24; Q1/Q2/Q3 confirmed as recommended; renumbered from Plan 0289 / ADR 0326 / C ABI v1.19 to Plan 0299 / ADR 0334 / C ABI v1.20 on merge with `main` after PRs #706–#710)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
@@ -41,7 +41,7 @@ Implement C ABI v1.20 / `Atlantis.Engine` immediate-mode dynamic Point & Spot li
 
 | File / Module | Change | Maps to |
 |---|---|---|
-| `docs/specs/0298-dynamic-local-lights-and-vegetation-wind.md`, `docs/plans/0298-dynamic-local-lights-and-vegetation-wind.md`, `docs/adr/0333-dynamic-local-lights-camera-ubo-tail-and-instanced-vegetation-wind.md`, `docs/specs/README.md` | Governance spec, plan, ADR, and spec index row | Governance |
+| `docs/specs/0299-dynamic-local-lights-and-vegetation-wind.md`, `docs/plans/0299-dynamic-local-lights-and-vegetation-wind.md`, `docs/adr/0334-dynamic-local-lights-camera-ubo-tail-and-instanced-vegetation-wind.md`, `docs/specs/README.md` | Governance spec, plan, ADR, and spec index row | Governance |
 | `shaders/common/{local_light_spot.slang,vegetation_wind.slang}` | Shared spot-cone f16 unpack/attenuation and root-anchored wind sway helpers | R1, R3 |
 | `shaders/deferred_opaque_probe/{camera.slang,resolve.slang,write.slang,record_vertex.slang}`, `shaders/instanced/{instanced_geometry.slang,instanced_shadow.slang}`, `shaders/pbr_*/*.slang`, `shaders/lit_textured/lit_textured.slang` | `CameraUniform` tail (`14,704` B), spot-cone evaluation, `PbrPushConstants` (`128` B) & instanced wind sway | R1, R3 |
 | `src/renderer/include/atlantis/renderer/{draw_item.h,renderer.h}`, `src/renderer/src/{pbr_push_constants.h,renderer.cpp}` | `DrawItem` wind fields, `PbrPushConstants` 128 B layout, `FrameWindParams`, instanced shadow wind routing | R3 |
