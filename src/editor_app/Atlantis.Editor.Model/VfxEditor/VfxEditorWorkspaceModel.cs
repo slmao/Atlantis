@@ -13,6 +13,61 @@ public enum VfxPreviewMode
     ProposalB = 2,
 }
 
+public enum VfxWorkspaceMode
+{
+    Author = 0,
+    CompareAB = 1,
+    Audit = 2,
+}
+
+public enum VfxInspectorSubTab
+{
+    Properties = 0,
+    CurvesAndColor = 1,
+    AiReview = 2,
+}
+
+public enum VfxBottomDrawerTab
+{
+    History = 0,
+    Diagnostics = 1,
+    ProtocolLog = 2,
+}
+
+public enum VfxAuditTier
+{
+    Desktop = 0,
+    Mobile = 1,
+}
+
+public sealed record VfxOpenDocumentTabInfo(
+    string DocumentId,
+    int Revision,
+    bool IsDirty,
+    bool HasStagedProposal,
+    int EmitterCount,
+    bool HasGpuCompute);
+
+public sealed record VfxAuditEntry(
+    string TemplateName,
+    string DocumentId,
+    int EmitterCount,
+    int PeakLiveParticles,
+    double EstimatedPeakOverdraw,
+    int GpuComputeEmitterCount,
+    int CustomMeshEmitterCount,
+    bool DesktopBudgetPass,
+    bool MobileBudgetPass,
+    int AvfxBytes,
+    string SemanticHash,
+    bool CompilePassed);
+
+public sealed record VfxProtocolLogEntry(
+    string Timestamp,
+    string Kind,
+    string Method,
+    string Detail);
+
 public sealed record VfxBudgetSummary(
     int PeakLiveParticles,
     double EstimatedPeakOverdraw,
@@ -29,24 +84,62 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
 {
     public const int MaxTimelineTick = 72;
 
+    public static readonly string[] ShowcaseTemplates =
+    [
+        "impact_metal",
+        "gpu_ember_storm",
+        "firework_burst",
+        "arcane_vortex",
+        "custom_mesh_barrage",
+        "ribbon_trail",
+        "debris_shatter",
+    ];
+
+    public static readonly string[] ExtraTemplates =
+    [
+        "muzzle_flash",
+        "smoke_column",
+        "fire_loop",
+        "blank",
+    ];
+
     private readonly VfxAuthoringSession _session = new();
     private VfxAuthoringServer? _loopbackServer;
     private int _humanEditSeq;
     private int _trialSeq;
     private IReadOnlyList<VfxCatalogAssetEntry> _catalogMeshes = Array.Empty<VfxCatalogAssetEntry>();
+    private readonly Dictionary<string, HashSet<string>> _hiddenEmittersByDoc = new(StringComparer.Ordinal);
+    private readonly List<VfxAuditEntry> _auditEntries = [];
+    private readonly List<VfxProtocolLogEntry> _protocolLog = [];
 
     public VfxAuthoringSession Session => _session;
     public VfxAuthoringServer? LoopbackServer => _loopbackServer;
     public IReadOnlyList<VfxCatalogAssetEntry> CatalogMeshes => _catalogMeshes;
+    public IReadOnlyList<VfxAuditEntry> AuditEntries => _auditEntries;
+    public IReadOnlyList<VfxProtocolLogEntry> ProtocolLog => _protocolLog;
     public bool AutoHotReloadEnabled { get; set; }
     public string? HotReloadOutputDir { get; set; }
     public string? LastHotReloadAvfxPath { get; private set; }
+
+    public VfxWorkspaceMode WorkspaceMode { get; private set; } = VfxWorkspaceMode.Author;
+    public VfxInspectorSubTab InspectorSubTab { get; private set; } = VfxInspectorSubTab.Properties;
+    public VfxBottomDrawerTab BottomDrawerTab { get; private set; } = VfxBottomDrawerTab.History;
+    public bool BottomDrawerExpanded { get; private set; } = true;
+    public VfxAuditTier AuditTier { get; private set; } = VfxAuditTier.Mobile;
+    public VfxSelectiveUndoPolicy SelectiveUndoPolicy { get; private set; } = VfxSelectiveUndoPolicy.PreserveHumanOverlap;
 
     public VfxPreviewMode PreviewMode { get; set; } = VfxPreviewMode.SideBySideAB;
     public int CurrentTick { get; private set; } = 10;
     public float OrbitYaw { get; set; }
     public float OrbitPitch { get; set; } = 0.256f;
+    public float OrbitZoom { get; private set; } = 1.0f;
     public float PlaybackSpeed { get; set; } = 0.5f;
+    public bool LoopPlayback { get; private set; } = true;
+    public bool ShowGrid { get; private set; } = true;
+    public bool ShowBounds { get; private set; }
+    public bool ShowOverdraw { get; private set; }
+    public bool ShowLighting { get; private set; } = true;
+    public string EmitterSearchFilter { get; private set; } = string.Empty;
     public bool IsPlaying { get; set; }
     public string SelectedEmitterId { get; private set; } = "smoke";
     public string StatusMessage { get; private set; } = "Loaded Impact_Metal with staged AI mobile budget proposal.";
@@ -158,14 +251,16 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
     {
         _loopbackServer?.Dispose();
         _loopbackServer = new VfxAuthoringServer(_session, projectRoot, discoveryPath);
+        AppendProtocolLog("ok", "vfx.listen", $"loopback 127.0.0.1:{_loopbackServer.Discovery.Port} ({VfxAuthoringServer.ProtocolVersion})");
         _loopbackServer.SessionMutated += () =>
         {
+            AppendProtocolLog("ai", "vfx.session_mutated", $"external loopback mutation on {ActiveDocument.Id} (rev {CurrentRevision})");
             SyncSelection();
             StateChanged?.Invoke();
         };
     }
 
-    // Spec 0298 R1 / ADR 0333 D1: Non-destructive template switching 鈥?activates already-open template draft instead of clobbering edits/history.
+    // Spec 0298 R1 / ADR 0333 D1: Non-destructive template switching — activates already-open template draft instead of clobbering edits/history.
     public void LoadTemplate(string templateName, bool stageDefaultMobileProposal = false)
     {
         string defaultId = VfxEffectDocument.CreateFromTemplate(templateName).Id;
@@ -178,6 +273,7 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
             }
             IsPlaying = false;
             PreviewMode = existingStaged is not null ? VfxPreviewMode.SideBySideAB : VfxPreviewMode.DraftA;
+            AppendProtocolLog("ok", "vfx.activate", $"asset={defaultId} rev={existingRev} emitters={existing.Emitters.Count}");
             SetStatus($"Activated open draft '{defaultId}' (rev {existingRev}, preserved unsaved edits & history).", warning: false);
             StateChanged?.Invoke();
             return;
@@ -190,6 +286,7 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         OrbitPitch = 0.256f;
         IsPlaying = false;
         PreviewMode = VfxPreviewMode.DraftA;
+        AppendProtocolLog("ok", "vfx.describe", $"asset={doc.Id} rev={CurrentRevision} emitters={doc.Emitters.Count} seed={doc.Seed}");
 
         if (stageDefaultMobileProposal && doc.FindEmitter("smoke") is not null)
         {
@@ -197,6 +294,7 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
             if (prop.Ok)
             {
                 PreviewMode = VfxPreviewMode.SideBySideAB;
+                AppendProtocolLog("ai", "vfx.propose", $"staged {prop.Proposal?.ProposalId} on {doc.Id} ({prop.Proposal?.Ops.Count ?? 0} ops)");
                 SetStatus("Loaded template with validated AI mobile proposal ready for A/B review.", warning: false);
             }
         }
@@ -274,6 +372,7 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
     public VfxSaveResult SaveActive(string? targetPath = null, bool forceOverwrite = false, string? expectedTargetSha256 = null)
     {
         VfxSaveResult res = _session.Save(null, targetPath, VfxActorKind.Human, forceOverwrite, expectedTargetSha256);
+        AppendProtocolLog(res.Ok ? "ok" : "warn", "vfx.save", res.Ok ? $"saved {res.SavedPath} rev={res.Revision}" : $"{res.ErrorCode}: {res.Message}");
         SetStatus(res.Ok ? res.Message : $"{res.ErrorCode}: {res.Message}", warning: !res.Ok);
         StateChanged?.Invoke();
         return res;
@@ -303,7 +402,196 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
     {
         OrbitYaw = 0.0f;
         OrbitPitch = 0.256f;
+        OrbitZoom = 1.0f;
         StateChanged?.Invoke();
+    }
+
+    public void SetWorkspaceMode(VfxWorkspaceMode mode)
+    {
+        WorkspaceMode = mode;
+        if (mode == VfxWorkspaceMode.CompareAB && StagedProposal is not null)
+        {
+            PreviewMode = VfxPreviewMode.SideBySideAB;
+        }
+        else if (mode == VfxWorkspaceMode.Author && PreviewMode == VfxPreviewMode.ProposalB && StagedProposal is null)
+        {
+            PreviewMode = VfxPreviewMode.DraftA;
+        }
+        else if (mode == VfxWorkspaceMode.Audit && _auditEntries.Count == 0)
+        {
+            RunLocalTemplateAudit();
+            return;
+        }
+        StateChanged?.Invoke();
+    }
+
+    public void SetInspectorSubTab(VfxInspectorSubTab tab)
+    {
+        InspectorSubTab = tab;
+        StateChanged?.Invoke();
+    }
+
+    public void SetBottomDrawerTab(VfxBottomDrawerTab tab)
+    {
+        BottomDrawerTab = tab;
+        BottomDrawerExpanded = true;
+        StateChanged?.Invoke();
+    }
+
+    public void SetBottomDrawerExpanded(bool expanded)
+    {
+        BottomDrawerExpanded = expanded;
+        StateChanged?.Invoke();
+    }
+
+    public void SetAuditTier(VfxAuditTier tier)
+    {
+        AuditTier = tier;
+        StateChanged?.Invoke();
+    }
+
+    public void SetSelectiveUndoPolicy(VfxSelectiveUndoPolicy policy)
+    {
+        SelectiveUndoPolicy = policy;
+        StateChanged?.Invoke();
+    }
+
+    public void SetShowGrid(bool show)
+    {
+        ShowGrid = show;
+        StateChanged?.Invoke();
+    }
+
+    public void SetShowBounds(bool show)
+    {
+        ShowBounds = show;
+        StateChanged?.Invoke();
+    }
+
+    public void SetShowOverdraw(bool show)
+    {
+        ShowOverdraw = show;
+        StateChanged?.Invoke();
+    }
+
+    public void SetShowLighting(bool show)
+    {
+        ShowLighting = show;
+        StateChanged?.Invoke();
+    }
+
+    public void SetLoopPlayback(bool loop)
+    {
+        LoopPlayback = loop;
+        StateChanged?.Invoke();
+    }
+
+    public void SetOrbitZoom(float zoom)
+    {
+        OrbitZoom = Math.Clamp(zoom, 0.45f, 2.4f);
+        StateChanged?.Invoke();
+    }
+
+    public void SetEmitterSearchFilter(string? filter)
+    {
+        EmitterSearchFilter = filter ?? string.Empty;
+        StateChanged?.Invoke();
+    }
+
+    public bool IsEmitterVisible(string emitterId)
+    {
+        string docId = ActiveDocument.Id;
+        return !_hiddenEmittersByDoc.TryGetValue(docId, out HashSet<string>? hidden) || !hidden.Contains(emitterId);
+    }
+
+    public bool ToggleEmitterVisibility(string emitterId)
+    {
+        if (ActiveDocument.FindEmitter(emitterId) is null) return false;
+        string docId = ActiveDocument.Id;
+        if (!_hiddenEmittersByDoc.TryGetValue(docId, out HashSet<string>? hidden))
+        {
+            hidden = new HashSet<string>(StringComparer.Ordinal);
+            _hiddenEmittersByDoc[docId] = hidden;
+        }
+        bool nowVisible;
+        if (!hidden.Remove(emitterId))
+        {
+            hidden.Add(emitterId);
+            nowVisible = false;
+        }
+        else
+        {
+            nowVisible = true;
+        }
+        SetStatus($"Preview visibility: '{emitterId}' {(nowVisible ? "shown" : "muted")} (non-destructive).", warning: false);
+        StateChanged?.Invoke();
+        return nowVisible;
+    }
+
+    public IReadOnlyList<VfxOpenDocumentTabInfo> GetOpenDocumentTabs()
+    {
+        var list = new List<VfxOpenDocumentTabInfo>(_session.DocumentIds.Count);
+        foreach (string id in _session.DocumentIds)
+        {
+            if (_session.TryGetDocument(id, out VfxEffectDocument doc, out int rev, out _, out VfxProposalRecord? staged))
+            {
+                bool dirty = _session.IsDocumentDirty(id);
+                bool hasGpu = doc.Emitters.Any(static e => e.SimulationTier == VfxSimulationTierKind.GpuCompute);
+                list.Add(new VfxOpenDocumentTabInfo(id, rev, dirty, staged is not null, doc.Emitters.Count, hasGpu));
+            }
+        }
+        return list;
+    }
+
+    public IReadOnlyList<VfxAuditEntry> RunLocalTemplateAudit(IEnumerable<string>? templateNames = null)
+    {
+        string[] templates = templateNames?.ToArray() ?? ShowcaseTemplates;
+        _auditEntries.Clear();
+        int[] keyframes = [0, 6, 10, 18, 26, 36, 44, 54, MaxTimelineTick];
+        foreach (string tpl in templates)
+        {
+            VfxEffectDocument seedDoc = VfxEffectDocument.CreateFromTemplate(tpl);
+            VfxEffectDocument evalDoc = _session.TryGetDocument(seedDoc.Id, out VfxEffectDocument openDoc, out _, out _, out _)
+                ? openDoc
+                : seedDoc;
+            VfxCompileResult compile = VfxBinaryCompiler.Compile(evalDoc, _session.Policy.MobileSmokeTickBudget);
+            VfxSimulationSummary sim = VfxCpuSimulator.Simulate(evalDoc, MaxTimelineTick, keyframes);
+            (double overdraw, int gpuCount, int customMeshCount, bool desktopPass, bool mobilePass) =
+                VfxBatchVerifier.EvaluateBudget(evalDoc, sim);
+            string hash = compile.SemanticHash is { Length: >= 8 } h ? h[..8] : "invalid";
+            _auditEntries.Add(new VfxAuditEntry(
+                tpl,
+                evalDoc.Id,
+                evalDoc.Emitters.Count,
+                sim.PeakLiveParticles,
+                overdraw,
+                gpuCount,
+                customMeshCount,
+                desktopPass,
+                mobilePass,
+                compile.AvfxBytes?.Length ?? 0,
+                hash,
+                compile.IsOk));
+        }
+
+        int passCount = _auditEntries.Count(e => AuditTier == VfxAuditTier.Mobile ? e.MobileBudgetPass : e.DesktopBudgetPass);
+        AppendProtocolLog(
+            passCount == _auditEntries.Count ? "ok" : "warn",
+            "vfx.audit",
+            $"tier={AuditTier} evaluated={_auditEntries.Count} pass={passCount}/{_auditEntries.Count}");
+        SetStatus($"Local release audit complete ({AuditTier}): {passCount}/{_auditEntries.Count} assets within budget.", warning: passCount < _auditEntries.Count);
+        StateChanged?.Invoke();
+        return _auditEntries;
+    }
+
+    public void AppendProtocolLog(string kind, string method, string detail)
+    {
+        string ts = DateTime.Now.ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+        _protocolLog.Insert(0, new VfxProtocolLogEntry(ts, kind, method, detail));
+        if (_protocolLog.Count > 64)
+        {
+            _protocolLog.RemoveAt(_protocolLog.Count - 1);
+        }
     }
 
     public VfxOperationResult CommitHumanFieldEdit(string emitterId, string field, double value)
@@ -420,7 +708,9 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
     {
         VfxEmitterModel? em = ActiveDocument.FindEmitter(emitterId);
         if (em is null) return new(false, "EmitterNotFound", $"Emitter '{emitterId}' not found.", CurrentRevision);
-        VfxOperationResult res = _session.SetEmitterAiLock(null, emitterId, !em.AiLocked);
+        bool nextLock = !em.AiLocked;
+        VfxOperationResult res = _session.SetEmitterAiLock(null, emitterId, nextLock);
+        AppendProtocolLog(res.Ok ? "warn" : "err", "vfx.set_lock", $"emitter={emitterId} locked={nextLock} ok={res.Ok}");
         SetStatus(res.Message, warning: !res.Ok);
         StateChanged?.Invoke();
         return res;
@@ -432,10 +722,12 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         if (res.Ok)
         {
             PreviewMode = VfxPreviewMode.SideBySideAB;
+            AppendProtocolLog("ai", "vfx.propose", $"staged mobile proposal on {ActiveDocument.Id} ({res.Proposal?.Ops.Count ?? 0} ops)");
             SetStatus("Validated AI mobile budget proposal on isolated copy; scrub timeline to compare A vs B.", warning: false);
         }
         else
         {
+            AppendProtocolLog("warn", "vfx.propose", $"{res.ErrorCode}: {res.Message}");
             SetStatus($"{res.ErrorCode}: {res.Message}", warning: true);
         }
         StateChanged?.Invoke();
@@ -478,10 +770,12 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
             if (res.Ok)
             {
                 PreviewMode = VfxPreviewMode.SideBySideAB;
+                AppendProtocolLog("ai", "vfx.propose", $"JSON trial staged {res.Proposal?.ProposalId} ({ops.Count} ops)");
                 SetStatus("JSON proposal passed scope & budget validation; staged for A/B review.", warning: false);
             }
             else
             {
+                AppendProtocolLog("warn", "vfx.propose", $"REJECTED {res.ErrorCode}: {res.Message}");
                 SetStatus($"{res.ErrorCode}: {res.Message}", warning: true);
             }
             StateChanged?.Invoke();
@@ -519,6 +813,8 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         if (staged is null) return GenerateMobileProposal();
         VfxOperationResult res = _session.Review(null, staged.ProposalId, accept: true, VfxActorKind.Human);
         PreviewMode = VfxPreviewMode.DraftA;
+        if (WorkspaceMode == VfxWorkspaceMode.CompareAB && res.Ok) WorkspaceMode = VfxWorkspaceMode.Author;
+        AppendProtocolLog(res.Ok ? "ok" : "warn", "vfx.review", $"accept {staged.ProposalId} -> rev {res.CurrentRevision} ok={res.Ok}");
         SetStatus(res.Ok ? $"Accepted AI proposal as rev {res.CurrentRevision} (undoable)." : $"{res.ErrorCode}: {res.Message}", warning: !res.Ok);
         if (res.Ok) MaybeAutoHotReload();
         StateChanged?.Invoke();
@@ -531,6 +827,8 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         if (staged is null) return new(false, "NoPendingProposal", "No pending proposal.", CurrentRevision);
         VfxOperationResult res = _session.Review(null, staged.ProposalId, accept: false, VfxActorKind.Human);
         PreviewMode = VfxPreviewMode.DraftA;
+        if (WorkspaceMode == VfxWorkspaceMode.CompareAB && res.Ok) WorkspaceMode = VfxWorkspaceMode.Author;
+        AppendProtocolLog("warn", "vfx.review", $"reject {staged.ProposalId} ok={res.Ok}");
         SetStatus(res.Message, warning: !res.Ok);
         StateChanged?.Invoke();
         return res;
@@ -565,8 +863,14 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
             StateChanged?.Invoke();
             return new(false, "TransactionNotFound", "No active AI transaction to selectively undo.", CurrentRevision);
         }
-        VfxOperationResult res = _session.SelectiveUndo(null, lastAi.TransactionId, policy);
+        return SelectiveUndoTransaction(lastAi.TransactionId, policy);
+    }
+
+    public VfxOperationResult SelectiveUndoTransaction(string transactionId, VfxSelectiveUndoPolicy policy = VfxSelectiveUndoPolicy.PreserveHumanOverlap)
+    {
+        VfxOperationResult res = _session.SelectiveUndo(null, transactionId, policy);
         PreviewMode = VfxPreviewMode.DraftA;
+        AppendProtocolLog(res.Ok ? "ok" : "warn", "vfx.selective_undo", $"tx={transactionId} policy={policy} ok={res.Ok}");
         SetStatus(res.Message, warning: !res.Ok);
         if (res.Ok) MaybeAutoHotReload();
         StateChanged?.Invoke();
@@ -576,6 +880,8 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
     public VfxCompileResult CompileActiveToAvfx()
     {
         VfxCompileResult res = VfxBinaryCompiler.Compile(ActiveDocument, _session.Policy.MobileSmokeTickBudget);
+        AppendProtocolLog(res.IsOk ? "ok" : "warn", "vfx.compile",
+            res.IsOk ? $"{ActiveDocument.Id} -> {res.AvfxBytes?.Length ?? 0} B .avfx (sha {res.SemanticHash?[..10]})" : $"failed ({res.Diagnostics.Count} diagnostics)");
         SetStatus(res.IsOk
             ? $"Compiled '{ActiveDocument.Id}' -> {res.AvfxBytes?.Length ?? 0} B .avfx (sha {res.SemanticHash?[..10]})."
             : $"Compile failed with {res.Diagnostics.Count} diagnostic(s).", warning: !res.IsOk);
