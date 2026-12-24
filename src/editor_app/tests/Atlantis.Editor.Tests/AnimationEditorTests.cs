@@ -701,5 +701,121 @@ public static partial class Program
         Atlantis.Editor.Program.ParsedArgs parsedSmoke = Atlantis.Editor.Program.ParseArgs(new[] { "--anim-smoke" });
         Check(parsedSmoke.Error is null && parsedSmoke.AnimMode && parsedSmoke.AnimSmoke,
             "anim-0297: ParseArgs handles --anim-smoke");
+
+        AnimationProjectIndexAndClipSaveChecks();
+    }
+
+    // Spec 0300 (V1.1 Batch 1): reopen-second, discover-cooked, .clipmeta/.animclip local verify parity,
+    // Clip Apply->Controller sync, SaveOrSaveAs cancel/external-edit guard, and multi-tab dirty tracking.
+    private static void AnimationProjectIndexAndClipSaveChecks()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "atlantis_editor_0300_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            const string srcGuid = "55000001-0000-4000-8000-000000000300";
+            var lib = new AnimationLibraryDocument { SourceGuid = srcGuid };
+            foreach (string name in new[] { "Idle", "Walk", "Run" })
+                lib.Clips.Add(new AnimationLibraryClipDoc { ClipId = "clip_" + name, Name = name, DurationSeconds = 1.0f, SkeletonSignature = "humanoid_v1" });
+            AnimClipEventDoc MakeStep() => new() { Id = "ev_step", Name = "Step", TimeSeconds = 0.25f, TrackName = "footsteps", EventId = 42 };
+
+            // 1. reopen-second + Apply vs SaveOrSaveAs cancel + DiskModifiedExternally + multi-tab dirty tracking.
+            string projDir = Path.Combine(tmp, "edit_proj");
+            Directory.CreateDirectory(projDir);
+            File.WriteAllText(Path.Combine(projDir, "hero.animlib.json"), lib.Serialize());
+
+            var ws = new AnimationEditorWorkspaceModel();
+            ws.LoadProjectAssets(projDir);
+            Check(ws.HasAnyUnsavedChanges, "anim-0300: new unsaved clip draft marks workspace dirty");
+
+            // Cancel Save-As leaves draft dirty and surfaces IoError.
+            AnimSaveResult cancelSave = ws.SaveOrSaveAs(() => null);
+            Check(!cancelSave.Ok && ws.HasUnsavedChanges && ws.LastSaveResult is { Ok: false },
+                "anim-0300: cancelled Clip Save-As preserves dirty state and records LastSaveResult");
+
+            string idlePath = Path.Combine(projDir, "idle.clipmeta.json");
+            Check(ws.SaveOrSaveAs(() => idlePath).Ok && !ws.HasUnsavedChanges,
+                "anim-0300: SaveOrSaveAs writes .clipmeta.json and clears dirty");
+
+            // Apply pushes event to in-session Controller preview without writing disk!
+            using var ctrlWs = new AnimationControllerWorkspaceModel();
+            ctrlWs.AddOrReplaceLibrary(lib);
+            ctrlWs.GenerateLocomotionTemplate("hero_299", "humanoid_v1", lib.Clips[0], lib.Clips[1], lib.Clips[2]);
+            ws.ClipApplied += applied => ctrlWs.AddOrReplaceClipMetadata(applied);
+
+            Check(ws.AddEvent(MakeStep()).Ok, "anim-0300: add footstep event in memory");
+            Check(ws.TryApplyPublish(out _) && ws.HasUnsavedChanges, "anim-0300: Clip Apply updates LastGood while keeping draft dirty");
+            Check(AnimationClipMetadataDocument.Deserialize(File.ReadAllText(idlePath)).Events.Count == 0,
+                "anim-0300: Clip Apply does not silently overwrite disk");
+            var script = new AnimationInputScript { ScriptId = "footstep", FixedDeltaSeconds = 0.05f, TickCount = 12UL };
+            AnimVerificationReport? appliedRep = ctrlWs.RunLocalVerification(script);
+            Check(appliedRep is not null && appliedRep.RecordedTicks.Sum(static t => t.FiredEventCount) == 1,
+                "anim-0300: ClipApplied syncs applied event into in-session Controller local verification");
+            ctrlWs.ExitPlaytestObservation();
+
+            // External disk modification guard on Clip Save.
+            File.WriteAllText(idlePath, File.ReadAllText(idlePath) + " ");
+            AnimSaveResult extConflict = ws.Save();
+            Check(!extConflict.Ok && extConflict.Diagnostics.Any(static d => d.Code == AnimErrorCode.DiskModifiedExternally),
+                "anim-0300: external disk modification blocks Clip Save with DiskModifiedExternally");
+            Check(ws.Save(forceOverwrite: true).Ok && !ws.HasUnsavedChanges,
+                "anim-0300: forceOverwrite saves Clip event cleanly to disk");
+
+            // Save second clip (Walk) with 1 event, reopen in fresh workspace, select Walk via OpenFromLibraryClip!
+            var walkMeta = new AnimationClipMetadataDocument
+            {
+                SourceGuid = srcGuid, DocumentId = "clip_Walk.clipmeta", ClipId = "clip_Walk",
+                ClipName = "Walk", SourceDurationSeconds = 1.0f, Events = { MakeStep() },
+            };
+            File.WriteAllText(Path.Combine(projDir, "walk.clipmeta.json"), walkMeta.Serialize());
+
+            var reopened = new AnimationEditorWorkspaceModel();
+            reopened.LoadProjectAssets(projDir);
+            AnimationClipMetadataDocument walkLoaded = reopened.OpenFromLibraryClip(lib, lib.Clips[1]);
+            Check(walkLoaded.Events.Count == 1 && walkLoaded.Events[0].EventId == 42,
+                "anim-0300 reopen-second: selecting second library clip restores saved disk events");
+
+            // Multi-tab dirty tracking detects dirty background tab when switching active tab.
+            Check(reopened.AddEvent(new AnimClipEventDoc { Id = "ev_2", Name = "Step2", TimeSeconds = 0.6f, TrackName = "footsteps", EventId = 43 }).Ok,
+                "anim-0300: edit Walk tab makes Walk dirty");
+            _ = reopened.OpenFromLibraryClip(lib, lib.Clips[0]); // switch active back to clean Idle
+            Check(!reopened.HasUnsavedChanges && reopened.HasAnyUnsavedChanges && reopened.GetDirtyTabs().Count == 1 &&
+                  reopened.GetDirtyTabs()[0].ClipId == "clip_Walk",
+                "anim-0300: HasAnyUnsavedChanges & GetDirtyTabs detect dirty background clip tabs");
+
+            // 2. discover-cooked: atlantis.project.json cookedDir (.atlantis/cooked) discovered by both Clip & Controller models.
+            string cookedProj = Path.Combine(tmp, "cooked_proj");
+            Directory.CreateDirectory(cookedProj);
+            File.WriteAllText(Path.Combine(cookedProj, "atlantis.project.json"), "{\"cookedDir\":\".atlantis/cooked\"}");
+            string importDir = Path.Combine(cookedProj, ".atlantis", "cooked", "imports", "hero", "import");
+            Directory.CreateDirectory(importDir);
+            File.WriteAllText(Path.Combine(importDir, "hero.animlib.json"), lib.Serialize());
+
+            var cookedClipWs = new AnimationEditorWorkspaceModel();
+            int discoveredClips = cookedClipWs.LoadProjectAssets(cookedProj);
+            Check(discoveredClips == 3, "anim-0300 discover-cooked: Clip workspace discovers 3 clips under declared cookedDir");
+
+            using var cookedCtrlWs = new AnimationControllerWorkspaceModel();
+            cookedCtrlWs.LoadProjectDirectory(cookedProj);
+            Check(cookedCtrlWs.Libraries.Count == 1 && cookedCtrlWs.Libraries[0].Clips.Count == 3,
+                "anim-0300 discover-cooked: Controller workspace discovers library under declared cookedDir");
+
+            // 3. event-animclip: Controller workspace local verification also loads legacy .animclip.json cleanly.
+            string legacyDir = Path.Combine(tmp, "legacy_animclip");
+            Directory.CreateDirectory(legacyDir);
+            File.WriteAllText(Path.Combine(legacyDir, "hero.animlib.json"), lib.Serialize());
+            File.WriteAllText(Path.Combine(legacyDir, "hero.animcontroller.json"), ctrlWs.Document!.Serialize());
+            File.WriteAllText(Path.Combine(legacyDir, "idle.animclip.json"), File.ReadAllText(idlePath));
+
+            using var legacyCtrlWs = new AnimationControllerWorkspaceModel();
+            legacyCtrlWs.LoadProjectDirectory(legacyDir);
+            AnimVerificationReport? legacyRep = legacyCtrlWs.RunLocalVerification(script);
+            Check(legacyRep is not null && legacyRep.RecordedTicks.Sum(static t => t.FiredEventCount) == 1,
+                "anim-0300 event-animclip: Controller local verification fires saved event from legacy .animclip.json");
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
     }
 }

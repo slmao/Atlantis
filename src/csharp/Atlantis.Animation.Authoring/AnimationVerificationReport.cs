@@ -455,39 +455,34 @@ public static class AnimationBatchVerifier
         AnimationInputScript script,
         AnimBatchVerifyOptions? options = null)
     {
-        if (!Directory.Exists(inputDirectory))
-            throw new DirectoryNotFoundException($"Animation input directory not found: {inputDirectory}");
-
-        var controllers = new List<AnimationControllerDocument>();
-        var libraries = new List<AnimationLibraryDocument>();
-        var overrides = new List<AnimatorOverrideMapDocument>();
-        var bindings = new List<AnimatorBindingDocument>();
-        var clipMeta = new List<AnimationClipMetadataDocument>();
-
-        foreach (string file in Directory.GetFiles(inputDirectory, "*.json", SearchOption.AllDirectories)
-                     .OrderBy(static f => f, StringComparer.OrdinalIgnoreCase))
+        AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(inputDirectory);
+        if (snapshot.HasBlockingErrors)
         {
-            string name = Path.GetFileName(file);
-            if (name.EndsWith(".animcontroller.json", StringComparison.OrdinalIgnoreCase))
-                controllers.Add(AnimationControllerDocument.Deserialize(File.ReadAllText(file, Encoding.UTF8)));
-            else if (name.EndsWith(".animlib.json", StringComparison.OrdinalIgnoreCase))
-                libraries.Add(AnimationLibraryDocument.Deserialize(File.ReadAllText(file, Encoding.UTF8)));
-            else if (name.EndsWith(".animoverride.json", StringComparison.OrdinalIgnoreCase))
-                overrides.Add(AnimatorOverrideMapDocument.Deserialize(File.ReadAllText(file, Encoding.UTF8)));
-            else if (name.EndsWith(".animbinding.json", StringComparison.OrdinalIgnoreCase))
-                bindings.Add(AnimatorBindingDocument.Deserialize(File.ReadAllText(file, Encoding.UTF8)));
-            else if (name.EndsWith(".animclip.json", StringComparison.OrdinalIgnoreCase))
-                clipMeta.Add(AnimationClipMetadataDocument.Deserialize(File.ReadAllText(file, Encoding.UTF8)));
+            return new AnimVerificationReport
+            {
+                Ok = false,
+                Diagnostics = snapshot.Errors.Concat(snapshot.Warnings).ToList(),
+            };
         }
 
         options ??= new AnimBatchVerifyOptions();
         if (options.PoseEvaluator is null)
         {
-            AnimationAssetPoseEvaluator? discovered = AnimationAssetPoseEvaluator.FromDirectory(inputDirectory, libraries);
+            AnimationAssetPoseEvaluator? discovered = AnimationProjectIndex.CreatePoseEvaluator(snapshot);
             if (discovered is not null) options = options with { PoseEvaluator = discovered };
         }
 
-        return Run(controllers, libraries, script, overrides, bindings, clipMeta, options);
+        AnimVerificationReport report = Run(
+            snapshot.ControllerDocuments,
+            snapshot.LibraryDocuments,
+            script,
+            snapshot.OverrideDocuments,
+            snapshot.BindingDocuments,
+            snapshot.ClipMetadataDocuments,
+            options);
+        if (snapshot.Warnings.Count > 0)
+            report.Diagnostics.AddRange(snapshot.Warnings);
+        return report;
     }
 
     private static void VerifyReplayParity(

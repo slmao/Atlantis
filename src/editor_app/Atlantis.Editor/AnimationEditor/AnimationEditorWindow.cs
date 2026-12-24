@@ -40,8 +40,9 @@ public sealed class AnimationEditorWindow : Window
     private readonly StackPanel _debugToolbarGroup = new() { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
     private readonly Button _undoBtn;
     private readonly Button _redoBtn;
-    private readonly Button _saveOrApplyBtn;
-    private readonly TextBlock _saveOrApplyLabel = new() { Text = "Apply", FontSize = 11.5, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button _clipApplyBtn;
+    private readonly Button _saveBtn;
+    private readonly Button _saveAsBtn;
 
     // Clip workspace controls.
     private readonly Grid _clipWorkspace = new() { ColumnDefinitions = new ColumnDefinitions("268,4,*,4,328") };
@@ -123,25 +124,19 @@ public sealed class AnimationEditorWindow : Window
         _segCtrlBtn = AnimEditorTheme.MakeSegmentButton(AnimEditorTheme.IconGraph, "Controller", () => SwitchTab(AnimationWorkspaceTab.Controller));
         _segDebugBtn = AnimEditorTheme.MakeSegmentButton(AnimEditorTheme.IconDebug, "Debug", () => SwitchTab(AnimationWorkspaceTab.Debug));
 
-        // Common right-toolbar Undo / Redo / Save-or-Apply controls.
+        // Common right-toolbar Undo / Redo / Apply (Clip) / Save / Save As controls (Spec 0300 R4).
         _undoBtn = AnimEditorTheme.MakeIconButton(UiEditorTheme.IconUndo, "Undo (Ctrl+Z)", ExecuteUndo);
         _redoBtn = AnimEditorTheme.MakeIconButton(UiEditorTheme.IconRedo, "Redo (Ctrl+Y)", ExecuteRedo);
-        var saveRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
-        saveRow.Children.Add(UiEditorTheme.CreateIcon(UiEditorTheme.IconSave, Brushes.White, 12.5));
-        saveRow.Children.Add(_saveOrApplyLabel);
-        _saveOrApplyBtn = new Button
+        _clipApplyBtn = AnimEditorTheme.MakeToolButton(AnimEditorTheme.IconCheck, "Apply", () =>
         {
-            Content = saveRow,
-            Height = 27,
-            MinHeight = 27,
-            Padding = new Thickness(10, 0),
-            Background = UiEditorTheme.Primary,
-            BorderBrush = UiEditorTheme.PrimaryBorder,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        _saveOrApplyBtn.Click += async (_, _) => await ExecutePrimaryCommitAsync();
+            if (_ws.TryApplyPublish(out _))
+                _lastSaveBanner = $"Applied {_ws.Document?.ClipName ?? "clip"} (in-session)";
+            RefreshView();
+        });
+        ToolTip.SetTip(_clipApplyBtn, "Push valid Clip metadata to in-session Controller preview without writing disk");
+        _saveBtn = AnimEditorTheme.MakeToolButton(UiEditorTheme.IconSave, "Save", async () => await ExecuteSaveAsync(saveAs: false), primary: true);
+        ToolTip.SetTip(_saveBtn, "Save active Clip (.clipmeta.json) or Controller atomically (Ctrl+S)");
+        _saveAsBtn = AnimEditorTheme.MakeToolButton(null, "Save As…", async () => await ExecuteSaveAsync(saveAs: true));
 
         // Clip transport controls.
         var playRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
@@ -228,11 +223,13 @@ public sealed class AnimationEditorWindow : Window
 
         KeyDown += OnShortcutKeyDown;
         Closing += OnWindowClosing;
+        _ws.ClipApplied += OnClipAppliedToController;
         _ws.StateChanged += OnModelStateChanged;
         _ctrl.StateChanged += OnModelStateChanged;
         Closed += (_, _) =>
         {
             _playTimer.Stop();
+            _ws.ClipApplied -= OnClipAppliedToController;
             _ws.StateChanged -= OnModelStateChanged;
             _ctrl.StateChanged -= OnModelStateChanged;
         };
@@ -256,6 +253,9 @@ public sealed class AnimationEditorWindow : Window
     }
 
     private void OnModelStateChanged() => Dispatcher.UIThread.Post(RefreshView);
+
+    private void OnClipAppliedToController(AnimationClipMetadataDocument appliedClip) =>
+        _ctrl.AddOrReplaceClipMetadata(appliedClip);
 
     private Control BuildStudioHeader()
     {
@@ -341,7 +341,7 @@ public sealed class AnimationEditorWindow : Window
             Orientation = Orientation.Horizontal,
             Spacing = 5,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { _undoBtn, _redoBtn, UiEditorTheme.CreateSeparatorV(), _saveOrApplyBtn },
+            Children = { _undoBtn, _redoBtn, UiEditorTheme.CreateSeparatorV(), _clipApplyBtn, _saveBtn, _saveAsBtn },
         };
 
         var dock = new DockPanel { LastChildFill = true };
@@ -607,8 +607,9 @@ public sealed class AnimationEditorWindow : Window
             AnimEditorTheme.SetSegmentActive(_segCtrlBtn, isCtrl);
             AnimEditorTheme.SetSegmentActive(_segDebugBtn, isDebug, isDebugAccent: true);
 
-            _saveOrApplyLabel.Text = isClip ? "Apply" : "Save";
-            _saveOrApplyBtn.IsEnabled = !isDebug;
+            _clipApplyBtn.IsVisible = isClip;
+            _saveBtn.IsEnabled = !isDebug;
+            _saveAsBtn.IsVisible = !isDebug;
             _undoBtn.IsEnabled = isClip ? _ws.UndoDepth > 0 : (isCtrl && _ctrl.Mode != AnimationEditorMode.PlaytestObserve);
             _redoBtn.IsEnabled = isClip ? _ws.RedoDepth > 0 : (isCtrl && _ctrl.Mode != AnimationEditorMode.PlaytestObserve);
 
@@ -908,35 +909,34 @@ public sealed class AnimationEditorWindow : Window
         });
         _clipInspectorCards.Children.Add(UiEditorTheme.CreateCard("CLIP METADATA", $"r{doc.Revision}", UiEditorTheme.CyanText, metaBody));
 
-        // Card 3: Diagnostics.
+        // Card 3: Diagnostics (validation, save failures, and project index warnings/conflicts).
         var diagBody = new StackPanel { Spacing = 5 };
-        if (_ws.Diagnostics.Count == 0)
+        int diagCount = 0;
+        if (_ws.LastSaveResult is { Ok: false } clipSaveErr)
         {
-            diagBody.Children.Add(UiEditorTheme.CreatePill("All clip metadata checks passed", UiEditorTheme.SuccessSoft, UiEditorTheme.SuccessBorder, UiEditorTheme.SuccessText, fontSize: 10.5));
-        }
-        else
-        {
-            for (int i = 0; i < _ws.Diagnostics.Count; ++i)
+            foreach (AnimDiagnostic d in clipSaveErr.Diagnostics)
             {
-                int idx = i;
-                AnimDiagnostic d = _ws.Diagnostics[i];
-                var btn = new Button
-                {
-                    Content = new TextBlock { Text = $"[{d.Code}] {d.Message}", FontSize = 10.5, Foreground = UiEditorTheme.ErrorText, TextWrapping = TextWrapping.Wrap },
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Left,
-                    Padding = new Thickness(7, 5),
-                    Background = UiEditorTheme.ErrorSoft,
-                    BorderBrush = UiEditorTheme.ErrorBorder,
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(5),
-                };
-                btn.Click += (_, _) => _ws.SelectDiagnostic(idx);
-                diagBody.Children.Add(btn);
+                diagBody.Children.Add(MakeDiagRow($"[SAVE] {d.Code}: {d.Message}", isError: true, null));
+                diagCount++;
             }
         }
-        _clipInspectorCards.Children.Add(UiEditorTheme.CreateCard("DIAGNOSTICS", $"{_ws.Diagnostics.Count}",
-            _ws.Diagnostics.Count == 0 ? UiEditorTheme.SuccessText : UiEditorTheme.ErrorText, diagBody));
+        foreach (AnimDiagnostic d in _ws.IndexDiagnostics)
+        {
+            bool isConflict = string.Equals(d.Field, "clipMetadata.conflict", StringComparison.Ordinal);
+            diagBody.Children.Add(MakeDiagRow($"[INDEX] {d.Message}", isError: isConflict, null));
+            diagCount++;
+        }
+        for (int i = 0; i < _ws.Diagnostics.Count; ++i)
+        {
+            int idx = i;
+            AnimDiagnostic d = _ws.Diagnostics[i];
+            diagBody.Children.Add(MakeDiagRow($"[{d.Code}] {d.Message}", isError: true, () => _ws.SelectDiagnostic(idx)));
+            diagCount++;
+        }
+        if (diagCount == 0)
+            diagBody.Children.Add(UiEditorTheme.CreatePill("All clip metadata checks passed", UiEditorTheme.SuccessSoft, UiEditorTheme.SuccessBorder, UiEditorTheme.SuccessText, fontSize: 10.5));
+        _clipInspectorCards.Children.Add(UiEditorTheme.CreateCard("DIAGNOSTICS", $"{diagCount}",
+            diagCount == 0 ? UiEditorTheme.SuccessText : UiEditorTheme.ErrorText, diagBody));
     }
 
     private void RefreshControllerWorkspace()
@@ -1231,6 +1231,11 @@ public sealed class AnimationEditorWindow : Window
             AnimDiagnostic cap = warn;
             diagBody.Children.Add(MakeDiagRow($"[WARN] {warn.ObjectId}.{warn.Field}: {warn.Message}", isError: false, () => _ctrl.JumpToDiagnostic(cap)));
         }
+        foreach (AnimDiagnostic idxDiag in _ctrl.IndexDiagnostics)
+        {
+            bool isErr = string.Equals(idxDiag.Field, "clipMetadata.conflict", StringComparison.Ordinal);
+            diagBody.Children.Add(MakeDiagRow($"[INDEX] {idxDiag.Message}", isError: isErr, null));
+        }
         if (diagBody.Children.Count == 0)
             diagBody.Children.Add(UiEditorTheme.CreatePill("Controller compiled cleanly", UiEditorTheme.SuccessSoft, UiEditorTheme.SuccessBorder, UiEditorTheme.SuccessText, fontSize: 10.5));
         _ctrlRightCards.Children.Add(UiEditorTheme.CreateCard("DIAGNOSTICS", $"{_ctrl.Errors.Count}E / {_ctrl.Warnings.Count}W",
@@ -1451,10 +1456,10 @@ public sealed class AnimationEditorWindow : Window
         else if (_ws.ActiveTab == AnimationWorkspaceTab.Controller) _ctrl.Redo();
     }
 
-    private async Task ExecutePrimaryCommitAsync()
+    private async Task ExecuteSaveAsync(bool saveAs)
     {
-        if (_ws.ActiveTab == AnimationWorkspaceTab.Clip) _ws.TryApplyPublish(out _);
-        else if (_ws.ActiveTab == AnimationWorkspaceTab.Controller) await SaveControllerAsync();
+        if (_ws.ActiveTab == AnimationWorkspaceTab.Clip) await SaveActiveClipAsync(saveAs);
+        else if (_ws.ActiveTab == AnimationWorkspaceTab.Controller) await SaveControllerAsync(saveAs);
     }
 
     private void OnShortcutKeyDown(object? sender, KeyEventArgs e)
@@ -1463,7 +1468,7 @@ public sealed class AnimationEditorWindow : Window
         bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
         if (ctrl && e.Key == Key.Z) { ExecuteUndo(); e.Handled = true; return; }
         if (ctrl && e.Key == Key.Y) { ExecuteRedo(); e.Handled = true; return; }
-        if (ctrl && e.Key == Key.S) { _ = ExecutePrimaryCommitAsync(); e.Handled = true; return; }
+        if (ctrl && e.Key == Key.S) { _ = ExecuteSaveAsync(saveAs: e.KeyModifiers.HasFlag(KeyModifiers.Shift)); e.Handled = true; return; }
         if (e.KeyModifiers == KeyModifiers.None)
         {
             switch (e.Key)
@@ -1503,10 +1508,41 @@ public sealed class AnimationEditorWindow : Window
         if (_ctrl.ImportVerificationReportFile(path)) SwitchTab(AnimationWorkspaceTab.Debug);
     }
 
-    private async Task<bool> SaveControllerAsync()
+    private async Task<bool> SaveActiveClipAsync(bool forceSaveAs = false)
+    {
+        if (_ws.Document is null || _ws.DocumentId is null) return false;
+        return await SaveClipTabAsync(_ws.DocumentId, _ws.Document.ClipName, forceSaveAs);
+    }
+
+    private async Task<bool> SaveClipTabAsync(string documentId, string displayName, bool forceSaveAs = false)
+    {
+        string? existingPath = _ws.Session.GetBackingPath(documentId);
+        if (!forceSaveAs && !string.IsNullOrWhiteSpace(existingPath))
+        {
+            AnimSaveResult res = _ws.SaveDocumentOrSaveAs(documentId);
+            _lastSaveBanner = res.Ok ? $"Saved {Path.GetFileName(res.Path)} (r{res.SavedRevision})" : $"Clip save failed: {res.Diagnostics.FirstOrDefault()?.Message}";
+            RefreshView();
+            return res.Ok;
+        }
+        string baseName = string.IsNullOrWhiteSpace(displayName) ? "clip" : displayName.ToLowerInvariant();
+        IStorageFile? file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = $"Save Clip Metadata ({displayName})",
+            SuggestedFileName = baseName + AnimationProjectIndex.CanonicalClipMetaSuffix,
+        });
+        string? chosen = file?.TryGetLocalPath();
+        AnimSaveResult saveRes = forceSaveAs && !string.IsNullOrWhiteSpace(chosen)
+            ? (_ws.ActivateDocument(documentId) ? _ws.Save(chosen) : new AnimSaveResult { Ok = false })
+            : _ws.SaveDocumentOrSaveAs(documentId, () => chosen);
+        _lastSaveBanner = saveRes.Ok ? $"Saved {Path.GetFileName(saveRes.Path)} (r{saveRes.SavedRevision})" : $"Clip save failed: {saveRes.Diagnostics.FirstOrDefault()?.Message}";
+        RefreshView();
+        return saveRes.Ok;
+    }
+
+    private async Task<bool> SaveControllerAsync(bool forceSaveAs = false)
     {
         if (_ctrl.Document is null) return false;
-        if (!string.IsNullOrWhiteSpace(_ctrl.FilePath))
+        if (!forceSaveAs && !string.IsNullOrWhiteSpace(_ctrl.FilePath))
         {
             AnimSaveResult res = _ctrl.Save();
             _lastSaveBanner = res.Ok ? $"Saved {Path.GetFileName(res.Path)} (r{res.SavedRevision})" : $"Save failed: {res.Diagnostics.FirstOrDefault()?.Message}";
@@ -1519,10 +1555,40 @@ public sealed class AnimationEditorWindow : Window
             SuggestedFileName = (_ctrl.DocumentId ?? "controller") + ".animcontroller.json",
         });
         string? chosen = file?.TryGetLocalPath();
-        AnimSaveResult saveRes = _ctrl.SaveOrSaveAs(() => chosen);
+        AnimSaveResult saveRes = forceSaveAs && !string.IsNullOrWhiteSpace(chosen)
+            ? _ctrl.Save(chosen)
+            : _ctrl.SaveOrSaveAs(() => chosen);
         _lastSaveBanner = saveRes.Ok ? $"Saved {Path.GetFileName(saveRes.Path)} (r{saveRes.SavedRevision})" : $"Save failed: {saveRes.Diagnostics.FirstOrDefault()?.Message}";
         RefreshView();
         return saveRes.Ok;
+    }
+
+    private List<string> CollectDirtyDocumentNames(bool includeClipTabs = true)
+    {
+        var names = new List<string>();
+        if (includeClipTabs)
+        {
+            foreach (AnimOpenClipTab tab in _ws.GetDirtyTabs())
+                names.Add($"{tab.DisplayName}.clipmeta");
+        }
+        if (_ctrl.HasUnsavedChanges)
+            names.Add($"{_ctrl.DocumentId ?? "controller"}.animcontroller");
+        return names;
+    }
+
+    private async Task<bool> SaveAllDirtyDocumentsAsync(bool includeClipTabs = true)
+    {
+        if (includeClipTabs)
+        {
+            foreach (AnimOpenClipTab tab in _ws.GetDirtyTabs())
+            {
+                if (!await SaveClipTabAsync(tab.DocumentId, tab.DisplayName, forceSaveAs: false))
+                    return false;
+            }
+        }
+        if (_ctrl.HasUnsavedChanges && !await SaveControllerAsync(forceSaveAs: false))
+            return false;
+        return true;
     }
 
     private async Task CreateTemplateWithDirtyGuardAsync(Action createAction)
@@ -1532,24 +1598,27 @@ public sealed class AnimationEditorWindow : Window
             _ctrl.TryExecuteWithDirtyGuard(() => AnimDirtyDraftAction.Cancel, null, createAction, out _);
             return;
         }
-        if (_ctrl.HasUnsavedChanges)
+        List<string> dirty = CollectDirtyDocumentNames(includeClipTabs: true);
+        if (dirty.Count > 0)
         {
-            AnimDirtyDraftAction choice = await ShowDirtyDraftDialogAsync("Unsaved Controller Draft",
-                $"'{_ctrl.DocumentId}' has unsaved changes. Save before creating a new template?");
+            AnimDirtyDraftAction choice = await ShowDirtyDraftDialogAsync("Unsaved Animation Drafts",
+                $"Unsaved changes in: {string.Join(", ", dirty)}.\nSave all before creating a new template?");
             if (choice == AnimDirtyDraftAction.Cancel) return;
-            if (choice == AnimDirtyDraftAction.SaveAndContinue && !await SaveControllerAsync()) return;
+            if (choice == AnimDirtyDraftAction.SaveAndContinue && !await SaveAllDirtyDocumentsAsync(includeClipTabs: true)) return;
         }
         createAction();
     }
 
     private async void OnWindowClosing(object? sender, WindowClosingEventArgs e)
     {
-        if (_allowCloseWithoutPrompt || !_ctrl.HasUnsavedChanges) return;
+        if (_allowCloseWithoutPrompt) return;
+        List<string> dirty = CollectDirtyDocumentNames(includeClipTabs: true);
+        if (dirty.Count == 0) return;
         e.Cancel = true;
-        AnimDirtyDraftAction choice = await ShowDirtyDraftDialogAsync("Unsaved Controller Draft",
-            $"'{_ctrl.DocumentId}' has unsaved changes. Save before closing?");
+        AnimDirtyDraftAction choice = await ShowDirtyDraftDialogAsync("Unsaved Animation Drafts",
+            $"Unsaved changes in: {string.Join(", ", dirty)}.\nSave all before closing?");
         if (choice == AnimDirtyDraftAction.Cancel) return;
-        if (choice == AnimDirtyDraftAction.SaveAndContinue && !await SaveControllerAsync()) return;
+        if (choice == AnimDirtyDraftAction.SaveAndContinue && !await SaveAllDirtyDocumentsAsync(includeClipTabs: true)) return;
         _allowCloseWithoutPrompt = true;
         Close();
     }
