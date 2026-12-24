@@ -1,6 +1,6 @@
-// Spec 0290 / ADR 0326: Fatal-VVL GPU verification of persistent world-space Surfel GI (Wave 10A):
-// budget/refusal guards, constant/black energy conservation, free-list integrity, multi-surface-per-tile
-// separation, offscreen turn-away/turn-back persistence, light-switch T90 <= 8, and dynamic BOM recycling.
+// Spec 0290 / ADR 0326 + Spec 0301 / ADR 0336: Fatal-VVL GPU verification of persistent world-space Surfel GI
+// (Wave 10A/10B): budgets, energy conservation, free-list integrity, multi-surface separation, tile depth-mask
+// culling, spatial filter smoothness, offscreen persistence, light-switch T90 <= 8, and dynamic BOM recycling.
 
 #include <atlantis/asset_system/mesh_artifact.h>
 #include <atlantis/render_graph/execution.h>
@@ -711,9 +711,31 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
   CHECK(backLeftGi[0] > backLeftGi[1] * 1.4f);  // Back-left wall strongly red-lit by red left emissive
   CHECK(baffleGi[1] > baffleGi[0] * 1.2f);      // Foreground baffle strongly green-lit by right wall bounce
 
+  // Spec 0301 R3: verify surfel_spatial_filter keeps flat-wall GI spatially uniform (no disk polka-dots) while
+  // preserving multi-surface color separation verified above.
+  {
+    double sumL = 0.0;
+    double sumL2 = 0.0;
+    int cnt = 0;
+    for (int y = 45; y < 75; ++y) {
+      for (int x = 38; x < 62; ++x) {
+        const auto& p = surfelGi[std::size_t(y) * kExt.width + std::size_t(x)];
+        const double l = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+        sumL += l;
+        sumL2 += l * l;
+        ++cnt;
+      }
+    }
+    const double meanL = sumL / double(cnt);
+    const double stdL = std::sqrt(std::max(sumL2 / double(cnt) - meanL * meanL, 0.0));
+    CHECK(meanL > 0.05);
+    CHECK(stdL / std::max(meanL, 1e-4) < 0.22);
+  }
+
   // 4. Offscreen turn-away (4 frames) & immediate frame-1 turn-back persistence + lateral pan stability.
   const auto metaBeforeTurn = readbackSurfelMetaHeader(gpu, *view.deferredLive.probeWorld.surfelMetaBuffer);
   REQUIRE(metaBeforeTurn[5] > 30U);
+  REQUIRE(metaBeforeTurn[11] > 40U);  // Non-empty tile binning before occluder/sky checks
   const auto preTurnBack = regionMean(surfelGi, kExt, 38, 45, 62, 75);
 
   static_cast<void>(
@@ -721,6 +743,7 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
   const auto metaWhileAway = readbackSurfelMetaHeader(gpu, *view.deferredLive.probeWorld.surfelMetaBuffer);
   CHECK(metaWhileAway[5] >= metaBeforeTurn[5]);  // Offscreen surfels retained (< 180 frames), not wiped!
   CHECK(metaWhileAway[7] == 0U);                 // Zero premature offscreen recycles
+  CHECK(metaWhileAway[11] == 0U);                // Spec 0301 R1: pure sky view bins 0 tile entries
 
   // Snap back to camFront and inspect the VERY FIRST frame back!
   const auto backFrame1Weight =
@@ -739,6 +762,21 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
   CHECK(regionMean(panWeight, kExt, 38, 45, 62, 75)[0] > 0.55f);
   CHECK(panMeta[12] == 0U);
   CHECK(panMeta[0] + panMeta[5] == kSurfelMaxCount);
+
+  // Spec 0301 R1: foreground occluder wall at z=1.8 culls behind-wall surfels via tile [zMin, zMax] + depthMask32.
+  {
+    Mesh occluderMesh =
+        buildQuadMesh(gpu, {-4.0, -3.0, 1.8}, {4.0, -3.0, 1.8}, {4.0, 3.0, 1.8}, {-4.0, 3.0, 1.8}, {0, 0, 1}, {1, 0, 0});
+    std::vector<DrawItem> drawsOccluded = {{.mesh = &occluderMesh, .material = &whiteMat, .objectToWorld = idMat}};
+    view.deferredLive.probeWorld.surfelFreezeSpawn = true;
+    static_cast<void>(
+        runSurfelFrames(uploadWithBaffle, drawsOccluded, camFront, 2U, 1, warmLit, WorldProbeDebugMode::GiOnly));
+    const auto metaOccluded = readbackSurfelMetaHeader(gpu, *view.deferredLive.probeWorld.surfelMetaBuffer);
+    view.deferredLive.probeWorld.surfelFreezeSpawn = false;
+    CHECK(metaOccluded[11] < metaBeforeTurn[11] / 4U);  // Behind-wall surfels culled before tile binning
+    CHECK(metaOccluded[5] >= metaBeforeTurn[5]);        // Still retained in pool for turn-back/disocclusion
+    CHECK(metaOccluded[12] == 0U);
+  }
 
   // 5. Light-switch T90 <= 8 frames & dynamic BOM revision floating-surfel recycling.
   const auto darkUpload = buildRoomSurfaceCache(cfg, std::span(slabsWithBaffle).first(4), 2U, 2U);

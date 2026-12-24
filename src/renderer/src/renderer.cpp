@@ -2001,11 +2001,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     const bool runFilter = runScreen && pw.screenProbeFilterPipeline != nullptr &&
                            pw.filteredScreenProbeBuffer != nullptr;
     const auto& sf = pw.surfel;
-    const bool runSurfel = !runScreen && pw.useSurfaceCache && sf.maintainPipeline != nullptr &&
-                           sf.tilePrefixPipeline != nullptr && sf.binScatterPipeline != nullptr &&
-                           sf.spawnPipeline != nullptr && sf.lightPipeline != nullptr && sf.paramsBuffer != nullptr &&
-                           sf.poolBuffer != nullptr && sf.metaBuffer != nullptr && sf.tileIndexBuffer != nullptr &&
-                           sf.tileScratchBuffer != nullptr && sf.tilesX > 0U && sf.tilesY > 0U;
+    const bool runSurfel = !runScreen && pw.useSurfaceCache && sf.tileDepthPipeline != nullptr &&
+                           sf.maintainPipeline != nullptr && sf.tilePrefixPipeline != nullptr &&
+                           sf.binScatterPipeline != nullptr && sf.spawnPipeline != nullptr &&
+                           sf.lightPipeline != nullptr && sf.spatialFilterPipeline != nullptr &&
+                           sf.paramsBuffer != nullptr && sf.poolBuffer != nullptr && sf.metaBuffer != nullptr &&
+                           sf.tileIndexBuffer != nullptr && sf.tileScratchBuffer != nullptr &&
+                           sf.rawIrrBuffer != nullptr && sf.tilesX > 0U && sf.tilesY > 0U;
     const auto& far = pw.farCascade;
     const bool runFar = pw.useSurfaceCache && far.probeSlotCount > 0U && far.bomBuffer != nullptr &&
                         far.axisBuffer != nullptr && far.romaBuffer != nullptr &&
@@ -2034,15 +2036,16 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     if (runFarRotate) farBomRes = builder.declareResource("probe_world_far_bom");
     if (runFar) farRomaRes = builder.declareResource("probe_world_far_roma");
     if (runFarLight) farSurfaceLitRes = builder.declareResource("probe_world_far_surface_lit");
-    std::optional<render_graph::ResourceHandle> sfMetaClearRes, sfScratchClearRes;
+    std::optional<render_graph::ResourceHandle> sfMetaDepthRes, sfScratchDepthRes;
     std::optional<render_graph::ResourceHandle> sfPoolMaintRes, sfMetaMaintRes, sfScratchMaintRes;
     std::optional<render_graph::ResourceHandle> sfMetaPrefixRes, sfScratchPrefixRes, sfIndexPrefixRes;
     std::optional<render_graph::ResourceHandle> sfScratchScatterRes, sfIndexScatterRes;
-    std::optional<render_graph::ResourceHandle> sfPoolSpawnRes, sfMetaSpawnRes;
-    std::optional<render_graph::ResourceHandle> sfPoolLightRes, sfMetaLightRes;
+    std::optional<render_graph::ResourceHandle> sfPoolSpawnRes, sfMetaSpawnRes, sfRawIrrSpawnRes;
+    std::optional<render_graph::ResourceHandle> sfPoolLightRes, sfMetaLightRes, sfRawIrrLightRes;
+    std::optional<render_graph::ResourceHandle> sfPoolFilterRes;
     if (runSurfel) {
-      sfMetaClearRes = builder.declareResource("surfel_meta_clear");
-      sfScratchClearRes = builder.declareResource("surfel_scratch_clear");
+      sfMetaDepthRes = builder.declareResource("surfel_meta_depth");
+      sfScratchDepthRes = builder.declareResource("surfel_scratch_depth");
       sfPoolMaintRes = builder.declareResource("surfel_pool_maintain");
       sfMetaMaintRes = builder.declareResource("surfel_meta_maintain");
       sfScratchMaintRes = builder.declareResource("surfel_scratch_maintain");
@@ -2053,8 +2056,11 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       sfIndexScatterRes = builder.declareResource("surfel_index_scatter");
       sfPoolSpawnRes = builder.declareResource("surfel_pool_spawn");
       sfMetaSpawnRes = builder.declareResource("surfel_meta_spawn");
+      sfRawIrrSpawnRes = builder.declareResource("surfel_raw_irr_spawn");
       sfPoolLightRes = builder.declareResource("surfel_pool_light");
       sfMetaLightRes = builder.declareResource("surfel_meta_light");
+      sfRawIrrLightRes = builder.declareResource("surfel_raw_irr_light");
+      sfPoolFilterRes = builder.declareResource("surfel_pool_filter");
     }
 
     if (runRotate) {
@@ -2254,19 +2260,23 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       const std::uint32_t totalTiles = sf.tilesX * sf.tilesY;
       const std::uint32_t prefixBlocks = (totalTiles + 255U) / 256U;
 
-      const auto clearPass = builder.declarePass("surfel_clear");
-      builder.writes(clearPass, *sfMetaClearRes, rhi::ResourceState::TransferDestination);
-      builder.writes(clearPass, *sfScratchClearRes, rhi::ResourceState::TransferDestination);
-      builder.setExecute(clearPass, [&pw](rhi::CommandList& cmd) {
-        const auto& s = pw.surfel;
-        // Zero transient counters [4..15] while preserving persistent [0..3] (freeTop, freeSnapshot, lastNearRev, sceneGen).
-        cmd.fillBuffer(*s.metaBuffer, 16U, 48U, 0U);
-        cmd.fillBuffer(*s.tileScratchBuffer, 0U, s.tileScratchBuffer->sizeBytes(), 0U);
+      const auto depthPass = builder.declarePass("surfel_tile_depth");
+      builder.reads(depthPass, depthResource, rhi::ResourceState::ComputeShaderSampledRead);
+      builder.writes(depthPass, *sfMetaDepthRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.writes(depthPass, *sfScratchDepthRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.setExecute(depthPass, [&, opaqueProbe](rhi::CommandList& cmd) {
+        const auto& s = opaqueProbe->probeWorldGi->surfel;
+        cmd.bindComputePipeline(*s.tileDepthPipeline);
+        cmd.bindComputeDepthTexture(0, depthTarget, opaqueProbe->recordSampler);
+        cmd.bindComputeStorageBuffer(1, *s.paramsBuffer);
+        cmd.bindComputeStorageBuffer(2, *s.tileScratchBuffer);
+        cmd.bindComputeStorageBuffer(3, *s.metaBuffer);
+        cmd.dispatch(s.tilesX, s.tilesY, 1U);
       });
 
       const auto maintPass = builder.declarePass("surfel_maintain");
-      builder.reads(maintPass, *sfMetaClearRes, rhi::ResourceState::ComputeShaderRead);
-      builder.reads(maintPass, *sfScratchClearRes, rhi::ResourceState::ComputeShaderRead);
+      builder.reads(maintPass, *sfMetaDepthRes, rhi::ResourceState::ComputeShaderRead);
+      builder.reads(maintPass, *sfScratchDepthRes, rhi::ResourceState::ComputeShaderRead);
       builder.writes(maintPass, *sfPoolMaintRes, rhi::ResourceState::ComputeShaderWrite);
       builder.writes(maintPass, *sfMetaMaintRes, rhi::ResourceState::ComputeShaderWrite);
       builder.writes(maintPass, *sfScratchMaintRes, rhi::ResourceState::ComputeShaderWrite);
@@ -2336,6 +2346,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       builder.reads(spawnPass, *sfMetaPrefixRes, rhi::ResourceState::ComputeShaderRead);
       builder.writes(spawnPass, *sfPoolSpawnRes, rhi::ResourceState::ComputeShaderWrite);
       builder.writes(spawnPass, *sfMetaSpawnRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.writes(spawnPass, *sfRawIrrSpawnRes, rhi::ResourceState::ComputeShaderWrite);
       builder.setExecute(spawnPass, [&, opaqueProbe](rhi::CommandList& cmd) {
         const auto& input = *opaqueProbe->probeWorldGi;
         const auto& s = input.surfel;
@@ -2350,6 +2361,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         cmd.bindComputeStorageBuffer(6, *s.tileIndexBuffer);
         cmd.bindComputeStorageBuffer(7, *s.poolBuffer);
         cmd.bindComputeStorageBuffer(8, *s.metaBuffer);
+        cmd.bindComputeStorageBuffer(9, *s.rawIrrBuffer);
         cmd.dispatch(s.tilesX, s.tilesY, 1U);
       });
 
@@ -2359,8 +2371,10 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       builder.reads(lightPass, prevProbeRes, rhi::ResourceState::ComputeShaderRead);
       builder.reads(lightPass, *sfMetaSpawnRes, rhi::ResourceState::ComputeShaderRead);
       builder.reads(lightPass, *sfPoolSpawnRes, rhi::ResourceState::ComputeShaderRead);
+      builder.reads(lightPass, *sfRawIrrSpawnRes, rhi::ResourceState::ComputeShaderRead);
       builder.writes(lightPass, *sfPoolLightRes, rhi::ResourceState::ComputeShaderWrite);
       builder.writes(lightPass, *sfMetaLightRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.writes(lightPass, *sfRawIrrLightRes, rhi::ResourceState::ComputeShaderWrite);
       builder.setExecute(lightPass, [&, opaqueProbe, environmentLighting](rhi::CommandList& cmd) {
         const auto& input = *opaqueProbe->probeWorldGi;
         const auto& s = input.surfel;
@@ -2381,7 +2395,25 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         cmd.bindComputeStorageBuffer(9, input.prevProbeBuffer);
         cmd.bindComputeStorageBuffer(10, *s.metaBuffer);
         cmd.bindComputeStorageBuffer(11, *s.poolBuffer);
+        cmd.bindComputeStorageBuffer(12, *s.rawIrrBuffer);
         cmd.dispatch(std::max(s.maxUpdatesPerFrame, 1U), 1U, 1U);
+      });
+
+      const auto sfFilterPass = builder.declarePass("surfel_spatial_filter");
+      builder.reads(sfFilterPass, *sfIndexScatterRes, rhi::ResourceState::ComputeShaderRead);
+      builder.reads(sfFilterPass, *sfMetaLightRes, rhi::ResourceState::ComputeShaderRead);
+      builder.reads(sfFilterPass, *sfRawIrrLightRes, rhi::ResourceState::ComputeShaderRead);
+      builder.reads(sfFilterPass, *sfPoolLightRes, rhi::ResourceState::ComputeShaderRead);
+      builder.writes(sfFilterPass, *sfPoolFilterRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.setExecute(sfFilterPass, [&pw](rhi::CommandList& cmd) {
+        const auto& s = pw.surfel;
+        cmd.bindComputePipeline(*s.spatialFilterPipeline);
+        cmd.bindComputeStorageBuffer(0, *s.paramsBuffer);
+        cmd.bindComputeStorageBuffer(1, *s.tileIndexBuffer);
+        cmd.bindComputeStorageBuffer(2, *s.metaBuffer);
+        cmd.bindComputeStorageBuffer(3, *s.rawIrrBuffer);
+        cmd.bindComputeStorageBuffer(4, *s.poolBuffer);
+        cmd.dispatch((std::max(s.maxUpdatesPerFrame, 1U) + 63U) / 64U, 1U, 1U);
       });
     }
 
@@ -2389,7 +2421,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.reads(*deferredResolvePass, currProbeRes, rhi::ResourceState::FragmentStorageRead);
     if (runSurfel) {
       builder.reads(*deferredResolvePass, *sfIndexScatterRes, rhi::ResourceState::FragmentStorageRead);
-      builder.reads(*deferredResolvePass, *sfPoolLightRes, rhi::ResourceState::FragmentStorageRead);
+      builder.reads(*deferredResolvePass, *sfPoolFilterRes, rhi::ResourceState::FragmentStorageRead);
     } else if (runFilter) {
       builder.reads(*deferredResolvePass, *filteredScreenRes, rhi::ResourceState::FragmentStorageRead);
     } else if (runScreen) {
@@ -2397,7 +2429,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     }
     bloomResourceBase += 3U + (runRotate ? 1U : 0U) + (runLight ? 1U : 0U) + (runScreen ? 2U : 0U) +
                          (runFilter ? 1U : 0U) + (runFarRotate ? 1U : 0U) + (runFar ? 1U : 0U) +
-                         (runFarLight ? 1U : 0U) + (runSurfel ? 14U : 0U);
+                         (runFarLight ? 1U : 0U) + (runSurfel ? 17U : 0U);
   } else if (opaqueProbe && opaqueProbe->diffuseGi) {
     const auto& gi = *opaqueProbe->diffuseGi;
     const auto traceTarget = builder.declareResource("deferred_ssgi_half_radiance");
@@ -3083,13 +3115,15 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                            pw.prevScreenProbeBuffer != nullptr && pw.currScreenProbeBuffer != nullptr &&
                            pw.screenTilesX > 0U && pw.screenTilesY > 0U;
     const auto& sf = pw.surfel;
-    const bool runSurfel = !hasScreen && pw.useSurfaceCache && sf.maintainPipeline != nullptr &&
-                           sf.tilePrefixPipeline != nullptr && sf.binScatterPipeline != nullptr &&
-                           sf.spawnPipeline != nullptr && sf.lightPipeline != nullptr && sf.paramsBuffer != nullptr &&
-                           sf.poolBuffer != nullptr && sf.metaBuffer != nullptr && sf.tileIndexBuffer != nullptr &&
-                           sf.tileScratchBuffer != nullptr && sf.tilesX > 0U && sf.tilesY > 0U;
+    const bool runSurfel = !hasScreen && pw.useSurfaceCache && sf.tileDepthPipeline != nullptr &&
+                           sf.maintainPipeline != nullptr && sf.tilePrefixPipeline != nullptr &&
+                           sf.binScatterPipeline != nullptr && sf.spawnPipeline != nullptr &&
+                           sf.lightPipeline != nullptr && sf.spatialFilterPipeline != nullptr &&
+                           sf.paramsBuffer != nullptr && sf.poolBuffer != nullptr && sf.metaBuffer != nullptr &&
+                           sf.tileIndexBuffer != nullptr && sf.tileScratchBuffer != nullptr &&
+                           sf.rawIrrBuffer != nullptr && sf.tilesX > 0U && sf.tilesY > 0U;
     if (runSurfel) {
-      // 14 SSA aliases across 4 physical DeviceLocal buffers; only the final alias of each sets finalState.
+      // 17 SSA aliases across 5 physical DeviceLocal buffers; only the final alias of each sets finalState.
       bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
                           .incomingState = sf.metaIncoming,
                           .finalState = std::nullopt,
@@ -3139,13 +3173,25 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                           .finalState = std::nullopt,
                           .buffer = sf.metaBuffer});
       bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = sf.rawIrrIncoming,
+                          .finalState = std::nullopt,
+                          .buffer = sf.rawIrrBuffer});
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
                           .incomingState = rhi::ResourceState::ComputeShaderWrite,
-                          .finalState = rhi::ResourceState::ComputeShaderRead,
+                          .finalState = std::nullopt,
                           .buffer = sf.poolBuffer});
       bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
                           .incomingState = rhi::ResourceState::ComputeShaderWrite,
                           .finalState = rhi::ResourceState::ComputeShaderRead,
                           .buffer = sf.metaBuffer});
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = rhi::ResourceState::ComputeShaderWrite,
+                          .finalState = rhi::ResourceState::ComputeShaderRead,
+                          .buffer = sf.rawIrrBuffer});
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = rhi::ResourceState::ComputeShaderWrite,
+                          .finalState = rhi::ResourceState::ComputeShaderRead,
+                          .buffer = sf.poolBuffer});
     }
   } else if (opaqueProbe && opaqueProbe->diffuseGi) {
     const auto& gi = *opaqueProbe->diffuseGi;

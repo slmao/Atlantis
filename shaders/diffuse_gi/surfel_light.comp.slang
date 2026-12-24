@@ -14,6 +14,7 @@
 [[vk::binding(9, 0)]] StructuredBuffer<WorldProbeSlot> prevWorldSlots;
 [[vk::binding(10, 0)]] RWStructuredBuffer<uint> surfelMeta;
 [[vk::binding(11, 0)]] RWStructuredBuffer<SurfelGpu> surfelPool;
+[[vk::binding(12, 0)]] RWStructuredBuffer<uint2> surfelRawIrr;
 
 groupshared uint gSurfelId;
 groupshared SurfelGpu gSurfel;
@@ -47,24 +48,32 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     SurfelParams sp = surfelParamsBuf[0];
     uint tid = localId.x;
 
+    uint maxUpdates = min(sp.poolAndBudget.z, kSurfelMaxUpdates);
+    uint priorityBudget = min(sp.poolAndBudget.w, maxUpdates);
+    uint spawnBudget = priorityBudget / 2u;
+    uint maintPrioBudget = priorityBudget - spawnBudget;
+    uint rotateBudget = maxUpdates - priorityBudget;
+
     // Group 0 Thread 0 commits surfel_spawn's monotonic free-list allocations for next frame's maintain pass.
     if (groupId.x == 0u && tid == 0u) {
         uint snap = surfelMeta[kMetaFreeSnapshot];
-        uint used = min(surfelMeta[kMetaAllocCursor], snap);
+        uint used = min(surfelMeta[kMetaAllocCursor], min(snap, spawnBudget));
         surfelMeta[kMetaFreeTop] = snap - used;
     }
 
-    uint maxUpdates = min(sp.poolAndBudget.z, kSurfelMaxUpdates);
-    uint priorityBudget = min(sp.poolAndBudget.w, maxUpdates);
-    uint rotateBudget = maxUpdates - priorityBudget;
     if (groupId.x >= maxUpdates) return;
 
     if (tid == 0u) {
         gSurfelId = 0xFFFFFFFFu;
         bool activeSlot = false;
-        if (groupId.x < priorityBudget) {
-            uint pCount = min(surfelMeta[kMetaUpdatePriorityCount], priorityBudget);
-            activeSlot = groupId.x < pCount;
+        if (groupId.x < spawnBudget) {
+            uint snap = surfelMeta[kMetaFreeSnapshot];
+            uint spawned = min(surfelMeta[kMetaAllocCursor], min(snap, spawnBudget));
+            activeSlot = groupId.x < spawned;
+        } else if (groupId.x < priorityBudget) {
+            uint pIdx = groupId.x - spawnBudget;
+            uint pCount = min(surfelMeta[kMetaUpdatePriorityCount], maintPrioBudget);
+            activeSlot = pIdx < pCount;
         } else {
             uint rIdx = groupId.x - priorityBudget;
             uint rCount = min(surfelMeta[kMetaUpdateRotateCount], rotateBudget);
@@ -305,7 +314,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         float meanLumSq = currLum * currLum;
 
         if (!resetHistory) {
-            float4 prevIrrRel = unpackHalf4(gSurfel.irradianceAndStats.xy);
+            float4 prevIrrRel = unpackHalf4(surfelRawIrr[gSurfelId]);
             float2 prevLum = unpackHalf2(gSurfel.irradianceAndStats.z);
 
             // Fast luminance-jump detector accelerates response to moving lights/shadows even without version bump.
@@ -339,13 +348,15 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                         ((newSamples & 0xFFu) << 8u) |
                         sceneGenBits;
 
+        uint2 packedIrr = packHalf4(float4(max(finalIrr, float3(0.0)), reliability));
         gSurfel.geomAndState.y = newState;
         gSurfel.geomAndState.w = frameIdx;
         gSurfel.irradianceAndStats = uint4(
-            packHalf4(float4(max(finalIrr, float3(0.0)), reliability)),
+            packedIrr,
             packHalf2(float2(meanLum, meanLumSq)),
             packHalf2(float2(maxRayShare, safeOriginConf)));
         gSurfel.originAndPad.w = asfloat(sp.frameAndFlags.y);
+        surfelRawIrr[gSurfelId] = packedIrr;
         surfelPool[gSurfelId] = gSurfel;
     }
 }

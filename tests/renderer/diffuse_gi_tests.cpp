@@ -76,7 +76,7 @@ TEST_CASE("Spec 0260 R1/R5: DiffuseGiMode defaults, GPU struct layouts, and 26 M
   CHECK(estTwoCascade1080p < kDeferredGiBudget);
   CHECK(estimateProbeWorldBudgetBytes({1920, 1080}, bistro128, true, nullptr) == estBistroHybrid128);
 
-  // Spec 0290 / ADR 0326: Wave 10A persistent world-space Surfel GI structs & 1080p Near+Far budget (< 18.5 MiB < 26 MiB).
+  // Spec 0290 / ADR 0326 + Spec 0301 / ADR 0336: Wave 10A/10B persistent Surfel GI structs & 1080p budget (< 18.5 MiB).
   static_assert(sizeof(SurfelGpu) == 64);
   static_assert(sizeof(SurfelParamsGpu) == 256);
   static_assert(sizeof(SurfelPrefixPush) == 4);
@@ -84,7 +84,7 @@ TEST_CASE("Spec 0260 R1/R5: DiffuseGiMode defaults, GPU struct layouts, and 26 M
   const std::uint64_t estSurfelTwoCascade1080p =
       estimateProbeWorldBudgetBytes({1920, 1080}, bistro128, false, &bistroFar, true);
   CHECK(estSurfelNear1080p < 15ULL * 1024ULL * 1024ULL);
-  CHECK(estSurfelTwoCascade1080p < 18ULL * 1024ULL * 1024ULL);
+  CHECK(estSurfelTwoCascade1080p < 18944ULL * 1024ULL);  // 18.5 MiB
   CHECK(estSurfelTwoCascade1080p < kDeferredGiBudget);
   CHECK(estSurfelTwoCascade1080p - estSurfelNear1080p == farDeltaBytes);
 

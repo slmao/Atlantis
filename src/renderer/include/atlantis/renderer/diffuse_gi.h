@@ -345,22 +345,26 @@ struct DeferredProbeWorldGiInput {
     std::uint32_t surfaceRecordCount = 0;
   };
   FarCascadeInput farCascade{};
-  // Spec 0290 / ADR 0326: optional persistent world-space Surfel GI compute inputs (mutually exclusive with ScreenProbe).
+  // Spec 0290 / ADR 0326 + Spec 0301 / ADR 0336: optional persistent world-space Surfel GI compute inputs.
   struct SurfelInput {
+    rhi::ComputePipeline* tileDepthPipeline = nullptr;
     rhi::ComputePipeline* maintainPipeline = nullptr;
     rhi::ComputePipeline* tilePrefixPipeline = nullptr;
     rhi::ComputePipeline* binScatterPipeline = nullptr;
     rhi::ComputePipeline* spawnPipeline = nullptr;
     rhi::ComputePipeline* lightPipeline = nullptr;
+    rhi::ComputePipeline* spatialFilterPipeline = nullptr;
     rhi::Buffer* paramsBuffer = nullptr;
     rhi::Buffer* poolBuffer = nullptr;
     rhi::Buffer* metaBuffer = nullptr;
     rhi::Buffer* tileIndexBuffer = nullptr;
     rhi::Buffer* tileScratchBuffer = nullptr;
+    rhi::Buffer* rawIrrBuffer = nullptr;
     rhi::ResourceState poolIncoming = rhi::ResourceState::Undefined;
     rhi::ResourceState metaIncoming = rhi::ResourceState::Undefined;
     rhi::ResourceState tileIndexIncoming = rhi::ResourceState::Undefined;
     rhi::ResourceState tileScratchIncoming = rhi::ResourceState::Undefined;
+    rhi::ResourceState rawIrrIncoming = rhi::ResourceState::Undefined;
     std::uint32_t tilesX = 0;
     std::uint32_t tilesY = 0;
     std::uint32_t maxSurfels = kSurfelMaxCount;
@@ -464,22 +468,25 @@ struct ProbeWorldGiResources {
   std::uint64_t farUploadedRevision = 0;
   std::uint32_t farDirtyAxisMask = 0xFFFFU;
   std::uint32_t farFrameIndex = 0;
-  // Spec 0290 / ADR 0326: optional persistent world-space Surfel GI state (mutually exclusive with screenProbeEnabled).
+  // Spec 0290 / ADR 0326 + Spec 0301 / ADR 0336: persistent world-space Surfel GI state.
   bool surfelEnabled = false;
   bool surfelResetPending = true;
   bool surfelCosineSupplement = true;
   bool surfelFreezeSpawn = false;
   std::uint32_t surfelMaxUpdates = kSurfelDefaultUpdates;
+  std::unique_ptr<rhi::ComputePipeline> surfelTileDepthPipeline;
   std::unique_ptr<rhi::ComputePipeline> surfelMaintainPipeline;
   std::unique_ptr<rhi::ComputePipeline> surfelTilePrefixPipeline;
   std::unique_ptr<rhi::ComputePipeline> surfelBinScatterPipeline;
   std::unique_ptr<rhi::ComputePipeline> surfelSpawnPipeline;
   std::unique_ptr<rhi::ComputePipeline> surfelLightPipeline;
+  std::unique_ptr<rhi::ComputePipeline> surfelSpatialFilterPipeline;
   std::unique_ptr<rhi::Buffer> surfelParamsBuffer;
   std::unique_ptr<rhi::Buffer> surfelPoolBuffer;
   std::unique_ptr<rhi::Buffer> surfelMetaBuffer;
   std::unique_ptr<rhi::Buffer> surfelTileIndexBuffer;
   std::unique_ptr<rhi::Buffer> surfelTileScratchBuffer;
+  std::unique_ptr<rhi::Buffer> surfelRawIrrBuffer;
   bool surfelInitialized = false;
   std::uint64_t bytes = 0;
   std::string_view refusal;
@@ -498,9 +505,10 @@ struct ProbeWorldGiResources {
       return false;
     }
     if (surfelEnabled &&
-        (!surfelMaintainPipeline || !surfelTilePrefixPipeline || !surfelBinScatterPipeline || !surfelSpawnPipeline ||
-         !surfelLightPipeline || !surfelParamsBuffer || !surfelPoolBuffer || !surfelMetaBuffer ||
-         !surfelTileIndexBuffer || !surfelTileScratchBuffer)) {
+        (!surfelTileDepthPipeline || !surfelMaintainPipeline || !surfelTilePrefixPipeline ||
+         !surfelBinScatterPipeline || !surfelSpawnPipeline || !surfelLightPipeline || !surfelSpatialFilterPipeline ||
+         !surfelParamsBuffer || !surfelPoolBuffer || !surfelMetaBuffer || !surfelTileIndexBuffer ||
+         !surfelTileScratchBuffer || !surfelRawIrrBuffer)) {
       return false;
     }
     return !screenProbeEnabled ||
