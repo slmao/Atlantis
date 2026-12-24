@@ -2255,6 +2255,7 @@ internal static class Program
         TestC01UnifiedAuthorizationAndScopeNarrowing();
         TestC02NestedSubtreeUndoProtection();
         TestC03LifoRedoAndTransitionOrderPreservation();
+        TestSpec0300UnifiedProjectIndexAndEventReplay(cliDll);
     }
 
     private static void TestA6PlaytestRingBufferConditionExplainAndZeroAlloc()
@@ -3798,5 +3799,149 @@ internal static class Program
                MathF.Abs(maskWeights[1] - 0.0f) < 1e-5f &&
                MathF.Abs(maskWeights[2] - 0.75f) < 1e-5f,
             $"N04: Bone mask must remap to live runtime Hand index 2 with painted override 0.75 (Foot=0), got [{string.Join(", ", maskWeights ?? Array.Empty<float>())}]");
+    }
+
+    // Spec 0300 (V1.1 Batch 1): shared AnimationProjectIndex, cookedDir discovery, .clipmeta.json/.animclip.json parity & conflict blocking.
+    private static void TestSpec0300UnifiedProjectIndexAndEventReplay(string? cliDll)
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "atlantis_anim_0300_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            const string srcGuid = "55000001-0000-4000-8000-000000000300";
+            const string entityStr = "66000001-0000-4000-8000-000000000300";
+            var lib = new AnimationLibraryDocument { SourceGuid = srcGuid };
+            foreach (string name in new[] { "Idle", "Walk", "Run" })
+                lib.Clips.Add(new AnimationLibraryClipDoc { ClipId = "clip_" + name, Name = name, DurationSeconds = 1.0f, SkeletonSignature = "humanoid_v1" });
+            AnimationControllerDocument ctrl = AnimationControllerCompiler.CreateLocomotionTemplate("hero_299", "humanoid_v1", lib.Clips[0], lib.Clips[1], lib.Clips[2]);
+            var binding = new AnimatorBindingDocument
+            {
+                BindingId = "hero1", EntityGuid = entityStr, ControllerId = ctrl.DocumentId,
+                SkeletonSignature = ctrl.SkeletonSignature, PartEntityGuids = { entityStr },
+            };
+            var script = new AnimationInputScript { ScriptId = "footstep_299", FixedDeltaSeconds = 0.05f, TickCount = 12UL };
+            var stepEv = new AnimClipEventDoc { Id = "ev_first", Name = "Step", TimeSeconds = 0.25f, TrackName = "footsteps", EventId = 42 };
+            var idleMeta = new AnimationClipMetadataDocument
+            {
+                SourceGuid = srcGuid, DocumentId = "clip_Idle.clipmeta", ClipId = "clip_Idle",
+                ClipName = "Idle", SourceDurationSeconds = 1.0f, Events = { stepEv },
+            };
+
+            // 1. discover-cooked: manifest cookedDir discovered; unrelated .atlantis/cache & exported package dirs ignored.
+            string cookedProj = Path.Combine(tmp, "cooked_proj");
+            Directory.CreateDirectory(cookedProj);
+            File.WriteAllText(Path.Combine(cookedProj, "atlantis.project.json"), "{\"cookedDir\":\".atlantis/cooked\"}", new UTF8Encoding(false));
+            string cookedImportDir = Path.Combine(cookedProj, ".atlantis", "cooked", "imports", "hero", "import");
+            Directory.CreateDirectory(cookedImportDir);
+            File.WriteAllText(Path.Combine(cookedImportDir, "hero.animlib.json"), lib.Serialize(), new UTF8Encoding(false));
+            string junkCache = Path.Combine(cookedProj, ".atlantis", "cache");
+            Directory.CreateDirectory(junkCache);
+            File.WriteAllText(Path.Combine(junkCache, "stale.animlib.json"), lib.Serialize(), new UTF8Encoding(false));
+            string stalePkg = Path.Combine(cookedProj, "exported_pkg");
+            Directory.CreateDirectory(stalePkg);
+            File.WriteAllText(Path.Combine(stalePkg, "anim_package.json"), "{}", new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(stalePkg, "stale.animcontroller.json"), ctrl.Serialize(), new UTF8Encoding(false));
+
+            AnimationProjectSnapshot cookedSnap = AnimationProjectIndex.Load(cookedProj);
+            Assert(!cookedSnap.HasBlockingErrors && cookedSnap.Libraries.Count == 1 && cookedSnap.Libraries[0].Document.Clips.Count == 3,
+                $"0300 discover-cooked: expected 1 library (3 clips) from cookedDir only, got libs={cookedSnap.Libraries.Count}");
+            Assert(cookedSnap.Controllers.Count == 0, "0300 discover-cooked: emitted anim_package directory must be ignored");
+
+            // 2. event-clipmeta & event-animclip: both suffixes produce identical batch-verify + AnimationGraphLoader replay (42@4).
+            string scriptFile = Path.Combine(tmp, "script.json");
+            File.WriteAllText(scriptFile, script.Serialize(), new UTF8Encoding(false));
+            foreach (string ext in new[] { "clipmeta", "animclip" })
+            {
+                string caseDir = Path.Combine(tmp, "case_" + ext);
+                string pkgOut = Path.Combine(tmp, "pkg_" + ext);
+                Directory.CreateDirectory(caseDir);
+                File.WriteAllText(Path.Combine(caseDir, "hero.animlib.json"), lib.Serialize(), new UTF8Encoding(false));
+                File.WriteAllText(Path.Combine(caseDir, "hero.animcontroller.json"), ctrl.Serialize(), new UTF8Encoding(false));
+                File.WriteAllText(Path.Combine(caseDir, "hero.animbinding.json"), binding.Serialize(), new UTF8Encoding(false));
+                string metaPath = Path.Combine(caseDir, $"idle.{ext}.json");
+                File.WriteAllText(metaPath, idleMeta.Serialize(), new UTF8Encoding(false));
+
+                AnimVerificationReport rep = AnimationBatchVerifier.RunOnDirectory(
+                    caseDir, script, new AnimBatchVerifyOptions(OutputPackageDirectory: pkgOut, ExpectedFinalState: "Idle"));
+                int simEvents = rep.RecordedTicks.Sum(static t => t.FiredEventCount);
+                Assert(rep.Ok && simEvents == 1, $"0300 event-{ext}: RunOnDirectory expected Ok=true & 1 event, got ok={rep.Ok} events={simEvents}");
+                if (ext == "animclip")
+                {
+                    Assert(rep.Diagnostics.Any(static d => d.Field == "clipMetadata.legacyExtension"), "0300 event-animclip: legacy suffix must emit migration warning");
+                    Assert(File.Exists(metaPath), "0300 event-animclip: loading must never auto-rename/delete legacy file");
+                }
+
+                if (!string.IsNullOrWhiteSpace(cliDll))
+                {
+                    string cliPkg = Path.Combine(tmp, "cli_pkg_" + ext);
+                    string cliRep = Path.Combine(tmp, "cli_rep_" + ext + ".json");
+                    var (rc, stdout) = RunCli(cliDll, "batch-verify", "--dir", caseDir, "--script", scriptFile, "--out-package", cliPkg, "--out-report", cliRep, "--expect-final", "Idle");
+                    Assert(rc == 0 && File.Exists(cliRep), $"0300 CLI batch-verify ({ext}) failed: rc={rc} {stdout}");
+                    AnimVerificationReport cliBatch = AnimVerificationReport.Deserialize(File.ReadAllText(cliRep, Encoding.UTF8));
+                    Assert(cliBatch.Ok && cliBatch.RecordedTicks.Sum(static t => t.FiredEventCount) == 1, $"0300 CLI batch-verify ({ext}) missed clip event");
+                    pkgOut = cliPkg;
+                }
+
+                // Runtime AnimationGraphLoader package replay asserts exact event 42 at tick 4!
+                LoadedAnimationPackageBinding loaded = AnimationGraphLoader.LoadPackageBinding(pkgOut, entityStr);
+                var host = new AnimatorHost();
+                var world = new HeadlessWorldView();
+                var view = new HeadlessAnimationView();
+                var eGuid = EntityGuid.Parse(entityStr);
+                world.SeedEntity(eGuid, TransformData.Identity, active: true);
+                foreach (AnimationLibraryClipDoc c in lib.Clips) view.RegisterClip(eGuid, new AnimationClipInfo(c.Name, c.DurationSeconds, true, 2u));
+                var fired = new List<string>();
+                var mod = new DelegateModule(
+                    onStart: _ => loaded.AttachAndApplyDefaults(host),
+                    onFixed: (ctx, dt) =>
+                    {
+                        host.Step(ctx, dt);
+                        foreach (AnimationEvent ev in ctx.Events.Read<AnimationEvent>()) fired.Add($"{ev.EventId}@{ctx.TickCount}");
+                    });
+                ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.05f, 12, Array.Empty<InputReplayEvent>()), animations: view);
+                Assert(fired.SequenceEqual(new[] { "42@4" }), $"0300 event-{ext}: runtime package replay expected [42@4], got [{string.Join(", ", fired)}]");
+            }
+
+            // 3. Identical duplicate (.clipmeta.json + .animclip.json): loads once with warning and zero disk mutation.
+            string dupOkDir = Path.Combine(tmp, "dup_identical");
+            Directory.CreateDirectory(dupOkDir);
+            File.WriteAllText(Path.Combine(dupOkDir, "hero.animlib.json"), lib.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(dupOkDir, "idle.clipmeta.json"), idleMeta.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(dupOkDir, "idle.animclip.json"), idleMeta.Serialize(), new UTF8Encoding(false));
+            AnimationProjectSnapshot dupOkSnap = AnimationProjectIndex.Load(dupOkDir);
+            Assert(!dupOkSnap.HasBlockingErrors && dupOkSnap.ClipMetadata.Count == 1 &&
+                   dupOkSnap.Warnings.Any(static w => w.Field == "clipMetadata.duplicateIdentical"),
+                "0300: identical sibling .clipmeta.json/.animclip.json must deduplicate with warning");
+
+            // 4. Conflicting duplicate (.clipmeta.json vs .animclip.json): blocks index, verifier, and CLI package/batch-verify!
+            string dupBadDir = Path.Combine(tmp, "dup_conflict");
+            Directory.CreateDirectory(dupBadDir);
+            File.WriteAllText(Path.Combine(dupBadDir, "hero.animlib.json"), lib.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(dupBadDir, "hero.animcontroller.json"), ctrl.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(dupBadDir, "hero.animbinding.json"), binding.Serialize(), new UTF8Encoding(false));
+            string pathA = Path.Combine(dupBadDir, "idle.clipmeta.json");
+            string pathB = Path.Combine(dupBadDir, "idle.animclip.json");
+            File.WriteAllText(pathA, idleMeta.Serialize(), new UTF8Encoding(false));
+            AnimationClipMetadataDocument divergent = idleMeta.Clone();
+            divergent.Events[0].TimeSeconds = 0.60f;
+            File.WriteAllText(pathB, divergent.Serialize(), new UTF8Encoding(false));
+
+            AnimationProjectSnapshot conflictSnap = AnimationProjectIndex.Load(dupBadDir);
+            Assert(conflictSnap.HasBlockingErrors && conflictSnap.Errors.Any(e => e.Field == "clipMetadata.conflict" && e.Message.Contains("idle.clipmeta.json") && e.Message.Contains("idle.animclip.json")),
+                "0300: conflicting .clipmeta.json vs .animclip.json must produce blocking error listing both paths");
+            AnimVerificationReport conflictRep = AnimationBatchVerifier.RunOnDirectory(dupBadDir, script);
+            Assert(!conflictRep.Ok && conflictRep.Diagnostics.Any(static d => d.Field == "clipMetadata.conflict"),
+                "0300: RunOnDirectory must fail when clip metadata files conflict");
+            if (!string.IsNullOrWhiteSpace(cliDll))
+            {
+                var (rcPkg, outPkg) = RunCli(cliDll, "package", "--dir", dupBadDir, "--out", Path.Combine(tmp, "bad_pkg"));
+                Assert(rcPkg == 2 && outPkg.Contains("clipMetadata.conflict", StringComparison.Ordinal),
+                    $"0300: CLI package must refuse conflicting clip metadata with exit 2, got rc={rcPkg} {outPkg}");
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
     }
 }

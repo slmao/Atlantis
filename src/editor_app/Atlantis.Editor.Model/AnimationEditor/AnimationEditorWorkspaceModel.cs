@@ -63,8 +63,11 @@ public sealed class AnimationEditorWorkspaceModel
     private readonly AnimationClipMetadataSession _session = new();
     private readonly List<AnimationLibraryDocument> _libraries = new();
     private readonly List<string> _projectClipMetaFiles = new();
+    private readonly Dictionary<string, string> _indexedClipMetaByKey = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _indexedClipMetaByClipId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TabInfo> _tabs = new(StringComparer.Ordinal);
     private readonly List<string> _tabOrder = new();
+    private IReadOnlyList<AnimDiagnostic> _indexDiagnostics = Array.Empty<AnimDiagnostic>();
     private IAnimPoseEvaluator? _poseEvaluator;
     private ulong _reqCounter;
     private ulong _previewReqSeq;
@@ -82,6 +85,7 @@ public sealed class AnimationEditorWorkspaceModel
     }
 
     public event Action? StateChanged;
+    public event Action<AnimationClipMetadataDocument>? ClipApplied;
 
     public ulong SessionId { get; }
     public AnimationClipMetadataSession Session => _session;
@@ -95,6 +99,10 @@ public sealed class AnimationEditorWorkspaceModel
     public ulong LastGoodRevision => _activeDocId is null ? 0UL : _session.GetLastGoodRevision(_activeDocId);
     public string? BackingPath => _activeDocId is null ? null : _session.GetBackingPath(_activeDocId);
     public bool HasUnsavedChanges => _activeDocId is not null && _tabs.TryGetValue(_activeDocId, out TabInfo? t) && Revision != t.LastSavedRevision;
+    public bool HasAnyUnsavedChanges => GetOpenTabs().Any(static t => t.HasUnsavedChanges);
+    public IReadOnlyList<AnimOpenClipTab> GetDirtyTabs() => GetOpenTabs().Where(static t => t.HasUnsavedChanges).ToArray();
+    public AnimSaveResult? LastSaveResult { get; private set; }
+    public IReadOnlyList<AnimDiagnostic> IndexDiagnostics => _indexDiagnostics;
     public int UndoDepth => _activeDocId is null ? 0 : _session.GetUndoCount(_activeDocId);
     public int RedoDepth => _activeDocId is null ? 0 : _session.GetRedoCount(_activeDocId);
     public AnimClipValidationReport Validation => _validation;
@@ -141,22 +149,27 @@ public sealed class AnimationEditorWorkspaceModel
 
     public int LoadProjectAssets(string projectRoot, bool openFirstClip = true)
     {
-        if (string.IsNullOrWhiteSpace(projectRoot) || !Directory.Exists(projectRoot)) return 0;
-        ProjectRoot = projectRoot;
+        if (string.IsNullOrWhiteSpace(projectRoot) || (!Directory.Exists(projectRoot) && !File.Exists(projectRoot))) return 0;
+        AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(
+            projectRoot, new AnimationProjectIndexOptions { TolerateMalformedFiles = true });
+
+        ProjectRoot = snapshot.ProjectRoot;
+        _indexDiagnostics = snapshot.Errors.Concat(snapshot.Warnings).ToArray();
         _projectClipMetaFiles.Clear();
+        _indexedClipMetaByKey.Clear();
+        _indexedClipMetaByClipId.Clear();
 
-        foreach (string libPath in EnumerateProjectFiles(projectRoot, "*.animlib.json"))
+        foreach (AnimIndexedFile<AnimationLibraryDocument> lib in snapshot.Libraries)
+            AddOrReplaceLibrary(lib.Document);
+
+        foreach (AnimIndexedFile<AnimationClipMetadataDocument> meta in snapshot.ClipMetadata)
         {
-            try
-            {
-                AddOrReplaceLibrary(AnimationLibraryDocument.Deserialize(File.ReadAllText(libPath, Encoding.UTF8)));
-            }
-            catch { }
+            if (string.IsNullOrWhiteSpace(meta.Path)) continue;
+            _projectClipMetaFiles.Add(meta.Path);
+            IndexClipMetadataPath(meta.Document.SourceGuid, meta.Document.ClipId, meta.Path);
         }
-        foreach (string metaPath in EnumerateProjectFiles(projectRoot, "*.clipmeta.json"))
-            _projectClipMetaFiles.Add(metaPath);
 
-        if (AnimationAssetPoseEvaluator.FromDirectory(projectRoot, _libraries) is { } loadedEval)
+        if (AnimationProjectIndex.CreatePoseEvaluator(snapshot) is { } loadedEval)
             _poseEvaluator = loadedEval;
 
         if (openFirstClip && _cachedDoc is null)
@@ -182,8 +195,20 @@ public sealed class AnimationEditorWorkspaceModel
             DispatchLivePreviewSample();
             StateChanged?.Invoke();
         }
+        else
+        {
+            StateChanged?.Invoke();
+        }
 
         return _libraries.Sum(static l => l.Clips.Count);
+    }
+
+    private void IndexClipMetadataPath(string? sourceGuid, string? clipId, string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(clipId) || string.IsNullOrWhiteSpace(filePath)) return;
+        string key = AnimationProjectIndex.ClipIdentityKey(sourceGuid, clipId);
+        if (!string.IsNullOrEmpty(key)) _indexedClipMetaByKey[key] = filePath;
+        _indexedClipMetaByClipId[clipId] = filePath;
     }
 
     public AnimationLibraryDocument? LoadLibraryFile(string filePath, bool openFirstClip = true)
@@ -255,12 +280,35 @@ public sealed class AnimationEditorWorkspaceModel
         AnimationClipMetadataDocument doc = _session.OpenFile(filePath);
         _tabs[doc.DocumentId] = new TabInfo { DocumentId = doc.DocumentId, LastSavedRevision = doc.Revision };
         if (!_tabOrder.Contains(doc.DocumentId, StringComparer.Ordinal)) _tabOrder.Add(doc.DocumentId);
+        IndexClipMetadataPath(doc.SourceGuid, doc.ClipId, Path.GetFullPath(filePath));
         ActivateDocument(doc.DocumentId);
         return doc;
     }
 
     public AnimationClipMetadataDocument OpenFromLibraryClip(AnimationLibraryDocument library, AnimationLibraryClipDoc clip, float previewFps = 30.0f)
     {
+        // 1. Reuse already-open session tab matching (SourceGuid, ClipId) or ClipId.
+        foreach (string openId in _tabOrder)
+        {
+            if (_session.Read(openId) is { } existing &&
+                string.Equals(existing.ClipId, clip.ClipId, StringComparison.Ordinal) &&
+                (string.IsNullOrEmpty(existing.SourceGuid) || string.IsNullOrEmpty(library.SourceGuid) ||
+                 string.Equals(existing.SourceGuid, library.SourceGuid, StringComparison.Ordinal)))
+            {
+                ActivateDocument(openId);
+                return _cachedDoc!;
+            }
+        }
+
+        // 2. Restore existing disk metadata indexed from the project before creating a new empty draft (Spec 0300 R4).
+        string exactKey = AnimationProjectIndex.ClipIdentityKey(library.SourceGuid, clip.ClipId);
+        if ((_indexedClipMetaByKey.TryGetValue(exactKey, out string? diskPath) ||
+             _indexedClipMetaByClipId.TryGetValue(clip.ClipId, out diskPath)) &&
+            !string.IsNullOrWhiteSpace(diskPath) && File.Exists(diskPath))
+        {
+            return OpenClipMetadataFile(diskPath);
+        }
+
         string docId = $"{clip.ClipId}.clipmeta";
         if (_session.Read(docId) is not null)
         {
@@ -702,16 +750,66 @@ public sealed class AnimationEditorWorkspaceModel
         }
         bool ok = _session.TryApplyPublish(_activeDocId, out report);
         _validation = report;
+        if (ok && _cachedDoc is not null)
+            ClipApplied?.Invoke(_cachedDoc.Clone());
         StateChanged?.Invoke();
         return ok;
     }
 
     public AnimSaveResult Save(string? path = null, bool forceOverwrite = false, bool allowInvalidDraft = false)
     {
-        if (_activeDocId is null) return new AnimSaveResult { Ok = false };
-        AnimSaveResult res = _session.Save(_activeDocId, path, forceOverwrite, allowInvalidDraft);
-        if (res.Ok && _tabs.TryGetValue(_activeDocId, out TabInfo? tab))
-            tab.LastSavedRevision = res.SavedRevision;
+        if (_activeDocId is null)
+        {
+            var noDoc = new AnimSaveResult { Ok = false, Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.DocumentNotFound, Message: "No active clip document.") } };
+            LastSaveResult = noDoc;
+            StateChanged?.Invoke();
+            return noDoc;
+        }
+        return SaveDocument(_activeDocId, path, forceOverwrite, allowInvalidDraft);
+    }
+
+    public AnimSaveResult SaveOrSaveAs(Func<string?>? resolveSaveAsPath = null, bool forceOverwrite = false, bool allowInvalidDraft = false)
+    {
+        if (_activeDocId is null) return Save(null, forceOverwrite, allowInvalidDraft);
+        return SaveDocumentOrSaveAs(_activeDocId, resolveSaveAsPath, forceOverwrite, allowInvalidDraft);
+    }
+
+    public AnimSaveResult SaveDocumentOrSaveAs(string documentId, Func<string?>? resolveSaveAsPath = null, bool forceOverwrite = false, bool allowInvalidDraft = false)
+    {
+        string? existingPath = _session.GetBackingPath(documentId);
+        if (!string.IsNullOrWhiteSpace(existingPath))
+            return SaveDocument(documentId, null, forceOverwrite, allowInvalidDraft);
+        string? chosen = resolveSaveAsPath?.Invoke();
+        if (string.IsNullOrWhiteSpace(chosen))
+        {
+            var err = new AnimSaveResult
+            {
+                Ok = false,
+                Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.IoError, documentId, "path", Message: "Save path is required.") },
+            };
+            LastSaveResult = err;
+            StateChanged?.Invoke();
+            return err;
+        }
+        return SaveDocument(documentId, chosen, forceOverwrite, allowInvalidDraft);
+    }
+
+    private AnimSaveResult SaveDocument(string documentId, string? path, bool forceOverwrite, bool allowInvalidDraft)
+    {
+        AnimSaveResult res = _session.Save(documentId, path, forceOverwrite, allowInvalidDraft);
+        LastSaveResult = res;
+        if (res.Ok)
+        {
+            if (_tabs.TryGetValue(documentId, out TabInfo? tab))
+                tab.LastSavedRevision = res.SavedRevision;
+            if (!string.IsNullOrWhiteSpace(res.Path) && _session.Read(documentId) is { } savedDoc)
+            {
+                string full = Path.GetFullPath(res.Path);
+                IndexClipMetadataPath(savedDoc.SourceGuid, savedDoc.ClipId, full);
+                if (!_projectClipMetaFiles.Contains(full, StringComparer.OrdinalIgnoreCase))
+                    _projectClipMetaFiles.Add(full);
+            }
+        }
         StateChanged?.Invoke();
         return res;
     }

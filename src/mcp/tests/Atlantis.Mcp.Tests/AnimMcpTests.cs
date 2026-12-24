@@ -69,7 +69,10 @@ internal static class AnimMcpTests
         try
         {
             var (lib, ctrl) = CreateSampleAssets();
-            string libPath = Path.Combine(tmpDir, "hero.animlib.json");
+            File.WriteAllText(Path.Combine(tmpDir, "atlantis.project.json"), "{\"cookedDir\":\".atlantis/cooked\"}", new UTF8Encoding(false));
+            string cookedImportDir = Path.Combine(tmpDir, ".atlantis", "cooked", "imports", "hero");
+            Directory.CreateDirectory(cookedImportDir);
+            string libPath = Path.Combine(cookedImportDir, "hero.animlib.json");
             string ctrlPath = Path.Combine(tmpDir, "hero_mcp.animcontroller.json");
             File.WriteAllText(libPath, lib.Serialize(), new UTF8Encoding(false));
             File.WriteAllText(ctrlPath, ctrl.Serialize(), new UTF8Encoding(false));

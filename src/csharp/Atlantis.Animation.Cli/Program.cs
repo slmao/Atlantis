@@ -64,20 +64,24 @@ internal static class Program
         }
 
         string dir = GetOpt(args, "--dir") ?? Directory.GetCurrentDirectory();
-        var (controllers, libraries, overrides, bindings, _) = DiscoverDirectory(dir);
+        AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(dir);
         WriteJson(w =>
         {
             w.WriteStartObject();
-            w.WriteBoolean("ok", true);
+            w.WriteBoolean("ok", !snapshot.HasBlockingErrors);
             w.WriteString("directory", Path.GetFullPath(dir));
-            w.WriteNumber("controllerCount", controllers.Count);
-            w.WriteNumber("libraryCount", libraries.Count);
-            w.WriteNumber("overrideCount", overrides.Count);
-            w.WriteNumber("bindingCount", bindings.Count);
+            w.WriteNumber("controllerCount", snapshot.Controllers.Count);
+            w.WriteNumber("libraryCount", snapshot.Libraries.Count);
+            w.WriteNumber("overrideCount", snapshot.Overrides.Count);
+            w.WriteNumber("bindingCount", snapshot.Bindings.Count);
+            w.WriteNumber("clipMetadataCount", snapshot.ClipMetadata.Count);
+            WriteDiagArray(w, "errors", snapshot.Errors);
+            WriteDiagArray(w, "warnings", snapshot.Warnings);
             w.WritePropertyName("controllers");
             w.WriteStartArray();
-            foreach (AnimationControllerDocument c in controllers)
+            foreach (AnimIndexedFile<AnimationControllerDocument> entry in snapshot.Controllers)
             {
+                AnimationControllerDocument c = entry.Document;
                 w.WriteStartObject();
                 w.WriteString("documentId", c.DocumentId);
                 w.WriteString("skeletonSignature", c.SkeletonSignature);
@@ -89,7 +93,7 @@ internal static class Program
             w.WriteEndArray();
             w.WriteEndObject();
         });
-        return 0;
+        return snapshot.HasBlockingErrors ? 2 : 0;
     }
 
     private static int RunValidate(string[] args)
@@ -151,9 +155,31 @@ internal static class Program
         if (string.IsNullOrWhiteSpace(inDir) || string.IsNullOrWhiteSpace(outDir))
             return UsageError("package requires --dir <input_dir> --out <package_dir>.");
 
-        var (controllers, libraries, overrides, bindings, clipMeta) = DiscoverDirectory(inDir);
+        AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(inDir);
+        if (snapshot.HasBlockingErrors)
+        {
+            WriteJson(w =>
+            {
+                w.WriteStartObject();
+                w.WriteBoolean("ok", false);
+                w.WriteString("outputDirectory", Path.GetFullPath(outDir));
+                w.WriteNumber("compiledControllerCount", 0);
+                w.WriteNumber("bindingCount", 0);
+                WriteDiagArray(w, "errors", snapshot.Errors);
+                WriteDiagArray(w, "warnings", snapshot.Warnings);
+                w.WriteEndObject();
+            });
+            return 2;
+        }
+
         AnimationPackageBuildResult pkg = AnimationControllerCompiler.BuildPackage(
-            outDir, controllers, libraries, overrides, bindings, clipMeta);
+            outDir,
+            snapshot.ControllerDocuments,
+            snapshot.LibraryDocuments,
+            snapshot.OverrideDocuments,
+            snapshot.BindingDocuments,
+            snapshot.ClipMetadataDocuments);
+        var allWarnings = snapshot.Warnings.Concat(pkg.Warnings).ToArray();
 
         WriteJson(w =>
         {
@@ -164,7 +190,7 @@ internal static class Program
             w.WriteNumber("compiledControllerCount", pkg.Manifest?.Controllers.Count ?? 0);
             w.WriteNumber("bindingCount", pkg.Manifest?.Bindings.Count ?? 0);
             WriteDiagArray(w, "errors", pkg.Errors);
-            WriteDiagArray(w, "warnings", pkg.Warnings);
+            WriteDiagArray(w, "warnings", allWarnings);
             w.WriteEndObject();
         });
         return pkg.Ok ? 0 : 2;
@@ -301,8 +327,8 @@ internal static class Program
         IAnimPoseEvaluator? poseEvaluator = null;
         if (!string.IsNullOrWhiteSpace(poseDir))
         {
-            var (_, libs, _, _, _) = DiscoverDirectory(inDir);
-            poseEvaluator = AnimationAssetPoseEvaluator.FromDirectory(poseDir, libs);
+            AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(inDir);
+            poseEvaluator = AnimationAssetPoseEvaluator.FromDirectory(poseDir, snapshot.LibraryDocuments);
         }
 
         var opts = new AnimBatchVerifyOptions(
@@ -327,37 +353,6 @@ internal static class Program
 
         Console.WriteLine(json);
         return report.Ok ? 0 : 2;
-    }
-
-    private static (
-        List<AnimationControllerDocument> Controllers,
-        List<AnimationLibraryDocument> Libraries,
-        List<AnimatorOverrideMapDocument> Overrides,
-        List<AnimatorBindingDocument> Bindings,
-        List<AnimationClipMetadataDocument> ClipMeta) DiscoverDirectory(string dir)
-    {
-        if (!Directory.Exists(dir)) throw new DirectoryNotFoundException($"Directory not found: {dir}");
-        var controllers = new List<AnimationControllerDocument>();
-        var libraries = new List<AnimationLibraryDocument>();
-        var overrides = new List<AnimatorOverrideMapDocument>();
-        var bindings = new List<AnimatorBindingDocument>();
-        var clipMeta = new List<AnimationClipMetadataDocument>();
-
-        foreach (string file in Directory.GetFiles(dir, "*.json", SearchOption.AllDirectories).OrderBy(static f => f, StringComparer.OrdinalIgnoreCase))
-        {
-            string name = Path.GetFileName(file);
-            if (name.EndsWith(".animcontroller.json", StringComparison.OrdinalIgnoreCase))
-                controllers.Add(AnimationControllerDocument.Deserialize(File.ReadAllText(file, Encoding.UTF8)));
-            else if (name.EndsWith(".animlib.json", StringComparison.OrdinalIgnoreCase))
-                libraries.Add(AnimationLibraryDocument.Deserialize(File.ReadAllText(file, Encoding.UTF8)));
-            else if (name.EndsWith(".animoverride.json", StringComparison.OrdinalIgnoreCase))
-                overrides.Add(AnimatorOverrideMapDocument.Deserialize(File.ReadAllText(file, Encoding.UTF8)));
-            else if (name.EndsWith(".animbinding.json", StringComparison.OrdinalIgnoreCase))
-                bindings.Add(AnimatorBindingDocument.Deserialize(File.ReadAllText(file, Encoding.UTF8)));
-            else if (name.EndsWith(".animclip.json", StringComparison.OrdinalIgnoreCase))
-                clipMeta.Add(AnimationClipMetadataDocument.Deserialize(File.ReadAllText(file, Encoding.UTF8)));
-        }
-        return (controllers, libraries, overrides, bindings, clipMeta);
     }
 
     private static List<AnimationLibraryDocument> LoadLibraries(IReadOnlyList<string> paths)

@@ -566,7 +566,7 @@ public sealed class AnimEditorApplication : Application
                     string lower = _path.ToLowerInvariant();
                     if (lower.EndsWith(".animcontroller.json", StringComparison.Ordinal))
                         ctrlWs.OpenControllerFile(_path);
-                    else if (lower.EndsWith(".clipmeta.json", StringComparison.Ordinal))
+                    else if (AnimationProjectIndex.IsClipMetadataFileName(lower))
                         clipWs.OpenClipMetadataFile(_path);
                     else if (lower.EndsWith(".animlib.json", StringComparison.Ordinal))
                     {

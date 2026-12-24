@@ -62,6 +62,7 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     private readonly List<AnimationLibraryDocument> _libraries = new();
     private readonly List<AnimationClipMetadataDocument> _clipMetadata = new();
     private readonly List<string> _projectControllerFiles = new();
+    private IReadOnlyList<AnimDiagnostic> _indexDiagnostics = Array.Empty<AnimDiagnostic>();
     private AnimationAuthoringServer? _server;
     private ulong _reqCounter;
     private string? _activeDocId;
@@ -140,27 +141,27 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
         _playtestCursor >= 0 && _playtestCursor < _filteredPlaytestTicks.Count ? _filteredPlaytestTicks[_playtestCursor] : null;
     public AnimReportJumpTarget? LastJumpTarget => _lastJumpTarget;
     public IReadOnlyList<string> ProjectControllerFiles => _projectControllerFiles;
+    public IReadOnlyList<AnimDiagnostic> IndexDiagnostics => _indexDiagnostics;
     public AnimVerificationReport? ActiveReport => _activeReport;
     public IReadOnlyList<AnimReportJumpTarget> ReportJumpTargets => (IReadOnlyList<AnimReportJumpTarget>?)_activeReport?.JumpTargets ?? Array.Empty<AnimReportJumpTarget>();
     public IReadOnlyList<AnimBatchCharacterVerification> ReportCharacters => (IReadOnlyList<AnimBatchCharacterVerification>?)_activeReport?.Characters ?? Array.Empty<AnimBatchCharacterVerification>();
 
     public int LoadProjectDirectory(string projectRoot, bool openFirstController = true)
     {
-        if (string.IsNullOrWhiteSpace(projectRoot) || !Directory.Exists(projectRoot)) return 0;
-        _projectControllerFiles.Clear();
-        foreach (string libPath in AnimationEditorWorkspaceModel.EnumerateProjectFiles(projectRoot, "*.animlib.json"))
-        {
-            try { AddOrReplaceLibrary(AnimationLibraryDocument.Deserialize(File.ReadAllText(libPath, Encoding.UTF8))); } catch { }
-        }
-        foreach (string metaPath in AnimationEditorWorkspaceModel.EnumerateProjectFiles(projectRoot, "*.clipmeta.json"))
-        {
-            try { AddOrReplaceClipMetadata(AnimationClipMetadataDocument.Deserialize(File.ReadAllText(metaPath, Encoding.UTF8))); } catch { }
-        }
-        if (AnimationAssetPoseEvaluator.FromDirectory(projectRoot, _libraries) is { } loadedEval)
-            _poseEvaluator = loadedEval;
+        if (string.IsNullOrWhiteSpace(projectRoot) || (!Directory.Exists(projectRoot) && !File.Exists(projectRoot))) return 0;
+        AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(
+            projectRoot, new AnimationProjectIndexOptions { TolerateMalformedFiles = true });
 
-        foreach (string ctrlPath in AnimationEditorWorkspaceModel.EnumerateProjectFiles(projectRoot, "*.animcontroller.json"))
-            _projectControllerFiles.Add(ctrlPath);
+        _indexDiagnostics = snapshot.Errors.Concat(snapshot.Warnings).ToArray();
+        _projectControllerFiles.Clear();
+        foreach (AnimIndexedFile<AnimationLibraryDocument> lib in snapshot.Libraries)
+            AddOrReplaceLibrary(lib.Document);
+        foreach (AnimIndexedFile<AnimationClipMetadataDocument> meta in snapshot.ClipMetadata)
+            AddOrReplaceClipMetadata(meta.Document);
+        if (AnimationProjectIndex.CreatePoseEvaluator(snapshot) is { } loadedEval)
+            _poseEvaluator = loadedEval;
+        foreach (AnimIndexedFile<AnimationControllerDocument> ctrl in snapshot.Controllers)
+            _projectControllerFiles.Add(ctrl.Path);
 
         if (openFirstController && _cachedDoc is null && _projectControllerFiles.Count > 0)
         {

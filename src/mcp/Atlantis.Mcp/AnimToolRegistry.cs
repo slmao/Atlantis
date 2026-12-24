@@ -56,13 +56,11 @@ internal sealed class LocalDirectoryAnimMcpBackend : IAnimMcpBackend
             throw new DirectoryNotFoundException($"Animation directory not found: {animDir}");
 
         _session.Policy = policy ?? new AnimSessionPolicy();
-        foreach (string file in Directory.GetFiles(animDir, "*.json", SearchOption.AllDirectories).OrderBy(static f => f, StringComparer.OrdinalIgnoreCase))
-        {
-            if (file.EndsWith(".animcontroller.json", StringComparison.OrdinalIgnoreCase))
-                _ = _session.OpenFile(file);
-            else if (file.EndsWith(".animlib.json", StringComparison.OrdinalIgnoreCase))
-                _libraries.Add(AnimationLibraryDocument.Deserialize(File.ReadAllText(file, Encoding.UTF8)));
-        }
+        AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(animDir);
+        foreach (AnimIndexedFile<AnimationControllerDocument> ctrl in snapshot.Controllers)
+            _ = _session.OpenFile(ctrl.Path);
+        foreach (AnimIndexedFile<AnimationLibraryDocument> lib in snapshot.Libraries)
+            _libraries.Add(lib.Document);
 
         _server = new AnimationAuthoringServer(_session, projectRoot: animDir)
         {
