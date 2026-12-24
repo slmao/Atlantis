@@ -104,6 +104,19 @@ if(DEFINED UI_CLI_DLL AND NOT "${UI_CLI_DLL}" STREQUAL "" AND EXISTS "${UI_CLI_D
   endforeach()
   set(_ui_tool_json "\"sdk/dotnet/ui_tool/Atlantis.Ui.Cli.dll\"")
 endif()
+# Stage Atlantis.Animation.Cli + authoring deps in isolated sdk/dotnet/anim_tool/ (Spec 0305 / ADR 0339).
+set(_anim_tool_json "null")
+if(DEFINED ANIM_CLI_DLL AND NOT "${ANIM_CLI_DLL}" STREQUAL "" AND EXISTS "${ANIM_CLI_DLL}")
+  get_filename_component(_animcli_dir "${ANIM_CLI_DLL}" DIRECTORY)
+  file(MAKE_DIRECTORY "${DIST_ROOT}/sdk/dotnet/anim_tool")
+  foreach(_af IN ITEMS Atlantis.Animation.Cli.dll Atlantis.Animation.Cli.runtimeconfig.json Atlantis.Animation.Cli.deps.json
+                       Atlantis.Animation.Authoring.dll Atlantis.Engine.dll Atlantis.Gameplay.dll Atlantis.Ui.Core.dll)
+    if(EXISTS "${_animcli_dir}/${_af}")
+      file(COPY_FILE "${_animcli_dir}/${_af}" "${DIST_ROOT}/sdk/dotnet/anim_tool/${_af}")
+    endif()
+  endforeach()
+  set(_anim_tool_json "\"sdk/dotnet/anim_tool/Atlantis.Animation.Cli.dll\"")
+endif()
 file(COPY_FILE "${SDK_PROPS}" "${DIST_ROOT}/sdk/dotnet/Atlantis.Sdk.props")
 file(COPY "${TEMPLATE_DIR}" DESTINATION "${DIST_ROOT}/templates")
 
@@ -145,7 +158,8 @@ string(CONCAT _manifest_content "{\n"
   "    \"projectCli\": \"bin/atlantis_project.exe\",\n"
   "    \"editor\": ${_editor_json},\n"
   "    \"componentsTool\": ${_components_tool_json},\n"
-  "    \"uiTool\": ${_ui_tool_json}\n"
+  "    \"uiTool\": ${_ui_tool_json},\n"
+  "    \"animTool\": ${_anim_tool_json}\n"
   "  },\n"
   "  \"assets\": {\n"
   "    \"minimalCube\": \"assets/minimal_cube.amesh\",\n"

@@ -709,3 +709,59 @@ TEST_CASE("computeUiCacheStamp, isUiCacheFresh, and iteration_report ui fields (
   CHECK(json.find("\"uiMs\":12.50") != std::string::npos);
   CHECK(json.find("\"uiCached\":true") != std::string::npos);
 }
+
+TEST_CASE("computeAnimCacheStamp, isAnimCacheFresh, iteration_report anim fields, and authoring-binary guard (Spec 0305 R3)", "[project_cli]") {
+  TempDir tmp("anim_stamp_test");
+  const fs::path sdkRoot = tmp.path / "sdk";
+  const fs::path projRoot = tmp.path / "proj";
+  const fs::path animSrc = projRoot / "assets" / "animations";
+  const fs::path animOut = projRoot / "cooked" / "anim_package";
+  REQUIRE(writeFile(sdkRoot / "sdk" / "dotnet" / "anim_tool" / "Atlantis.Animation.Cli.dll", "anim-tool-v1"));
+  REQUIRE(writeFile(animSrc / "hero.animcontroller.json", "{\"schemaVersion\":\"atlantis.anim_controller/1\"}"));
+  REQUIRE(writeFile(animSrc / "hero.clipmeta.json", "{\"schemaVersion\":\"atlantis.anim_clip_meta/1\"}"));
+
+  pm::SdkManifest sdk;
+  sdk.engineVersion = {0, 1, 0};
+  sdk.tools.animTool = "sdk/dotnet/anim_tool/Atlantis.Animation.Cli.dll";
+
+  const std::string stamp1 = pcli::computeAnimCacheStamp(sdkRoot, sdk, projRoot);
+  CHECK_FALSE(pcli::isAnimCacheFresh(animOut, stamp1));
+  REQUIRE(writeFile(animOut / "anim_package.manifest.json", "{\"schemaVersion\":\"atlantis.anim_package/1\"}"));
+  CHECK_FALSE(pcli::isAnimCacheFresh(animOut, stamp1));  // requires anim_dependencies.json too
+  REQUIRE(writeFile(animOut / "anim_dependencies.json", "{\"schemaVersion\":\"atlantis.anim_dependencies/1\"}"));
+  REQUIRE(writeFile(animOut.parent_path() / ".atlantis_anim_stamp", stamp1));
+  CHECK(pcli::isAnimCacheFresh(animOut, stamp1));
+
+  // Mutating an animation source file invalidates cache stamp immediately.
+  REQUIRE(writeFile(animSrc / "hero.clipmeta.json", "{\"schemaVersion\":\"atlantis.anim_clip_meta/1\",\"events\":[]}"));
+  const std::string stamp2 = pcli::computeAnimCacheStamp(sdkRoot, sdk, projRoot);
+  CHECK(stamp2 != stamp1);
+  CHECK_FALSE(pcli::isAnimCacheFresh(animOut, stamp2));
+
+  pcli::IterationTimingReport rep;
+  rep.command = "build";
+  rep.ok = true;
+  rep.animMs = 8.25;
+  rep.animCached = true;
+  const std::string json = pcli::serializeIterationReportJson(rep);
+  CHECK(json.find("\"animMs\":8.25") != std::string::npos);
+  CHECK(json.find("\"animCached\":true") != std::string::npos);
+
+  // Authoring-binary publish boundary enforcement (ADR 0286 / ADR 0339).
+  const fs::path cleanPkg = tmp.path / "clean_pkg";
+  REQUIRE(writeFile(cleanPkg / "Atlantis.Engine.dll", "ok"));
+  REQUIRE(writeFile(cleanPkg / "cooked" / "anim_package" / "anim_package.manifest.json", "{}"));
+  CHECK_FALSE(pcli::findForbiddenPublishedAuthoringBinary(cleanPkg).has_value());
+
+  const fs::path badAnimAuth = tmp.path / "bad_anim_auth";
+  REQUIRE(writeFile(badAnimAuth / "Atlantis.Animation.Authoring.dll", "forbidden"));
+  auto foundAuth = pcli::findForbiddenPublishedAuthoringBinary(badAnimAuth);
+  REQUIRE(foundAuth.has_value());
+  CHECK(*foundAuth == "Atlantis.Animation.Authoring.dll");
+
+  const fs::path badAnimCli = tmp.path / "bad_anim_cli";
+  REQUIRE(writeFile(badAnimCli / "tools" / "Atlantis.Animation.Cli.dll", "forbidden"));
+  auto foundCli = pcli::findForbiddenPublishedAuthoringBinary(badAnimCli);
+  REQUIRE(foundCli.has_value());
+  CHECK(*foundCli == "Atlantis.Animation.Cli.dll");
+}

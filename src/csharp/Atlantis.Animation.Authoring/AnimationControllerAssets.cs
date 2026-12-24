@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -275,6 +278,114 @@ public sealed class AnimationPackageManifest
         if (m is null) throw new InvalidOperationException("Failed to deserialize AnimationPackageManifest.");
         m.Controllers ??= new();
         m.Bindings ??= new();
+        return m;
+    }
+}
+
+public sealed class AnimDependencyControllerEntry
+{
+    public string ControllerId { get; set; } = string.Empty;
+    public string OverrideId { get; set; } = string.Empty;
+    public string ArtifactRelativePath { get; set; } = string.Empty;
+    public string SkeletonSignature { get; set; } = string.Empty;
+    public string SemanticHash { get; set; } = string.Empty;
+}
+
+public sealed class AnimDependencyBindingEntry
+{
+    public string BindingId { get; set; } = string.Empty;
+    public string EntityGuid { get; set; } = string.Empty;
+    public string ControllerId { get; set; } = string.Empty;
+    public string OverrideMapId { get; set; } = string.Empty;
+    public string SkeletonSignature { get; set; } = string.Empty;
+    public List<string> PartEntityGuids { get; set; } = new();
+}
+
+public sealed class AnimDependencyClipEntry
+{
+    public string SourceGuid { get; set; } = string.Empty;
+    public string ClipId { get; set; } = string.Empty;
+    public string ClipName { get; set; } = string.Empty;
+    public string SkeletonSignature { get; set; } = string.Empty;
+    public string ArtifactPath { get; set; } = string.Empty;
+    public string TargetKind { get; set; } = "skinned";
+    public string ContentHash { get; set; } = string.Empty;
+    public float DurationSeconds { get; set; }
+}
+
+public sealed class AnimDependencyMetadataEntry
+{
+    public string SourceGuid { get; set; } = string.Empty;
+    public string ClipId { get; set; } = string.Empty;
+    public string SemanticHash { get; set; } = string.Empty;
+}
+
+// Tool-layer dependency & provenance manifest emitted beside anim_package.manifest.json (Spec 0305 / ADR 0339).
+public sealed class AnimDependencyManifest
+{
+    public const string CurrentSchemaVersion = "atlantis.anim_dependencies/1";
+    public const string DefaultFileName = "anim_dependencies.json";
+
+    public string SchemaVersion { get; set; } = CurrentSchemaVersion;
+    public string DependencyDigest { get; set; } = string.Empty;
+    public List<AnimDependencyControllerEntry> Controllers { get; set; } = new();
+    public List<AnimDependencyBindingEntry> Bindings { get; set; } = new();
+    public List<AnimDependencyClipEntry> RequiredClips { get; set; } = new();
+    public List<AnimDependencyMetadataEntry> ClipMetadata { get; set; } = new();
+
+    public string ComputeDigest()
+    {
+        var sb = new StringBuilder(512);
+        sb.Append(CurrentSchemaVersion).Append('\n');
+        foreach (AnimDependencyControllerEntry c in Controllers
+                     .OrderBy(static x => x.ControllerId, StringComparer.Ordinal)
+                     .ThenBy(static x => x.OverrideId, StringComparer.Ordinal))
+        {
+            sb.Append("C|").Append(c.ControllerId).Append('|').Append(c.OverrideId)
+              .Append('|').Append(c.SkeletonSignature).Append('|').Append(c.SemanticHash).Append('\n');
+        }
+        foreach (AnimDependencyBindingEntry b in Bindings
+                     .OrderBy(static x => x.BindingId, StringComparer.Ordinal)
+                     .ThenBy(static x => x.EntityGuid, StringComparer.Ordinal))
+        {
+            sb.Append("B|").Append(b.BindingId).Append('|').Append(b.EntityGuid)
+              .Append('|').Append(b.ControllerId).Append('|').Append(b.OverrideMapId)
+              .Append('|').Append(b.SkeletonSignature).Append('|')
+              .Append(string.Join(",", b.PartEntityGuids.OrderBy(static p => p, StringComparer.Ordinal)))
+              .Append('\n');
+        }
+        foreach (AnimDependencyClipEntry cl in RequiredClips
+                     .OrderBy(static x => x.SourceGuid, StringComparer.Ordinal)
+                     .ThenBy(static x => x.ClipId, StringComparer.Ordinal)
+                     .ThenBy(static x => x.ClipName, StringComparer.Ordinal))
+        {
+            sb.Append("L|").Append(cl.SourceGuid).Append('|').Append(cl.ClipId)
+              .Append('|').Append(cl.ClipName).Append('|').Append(cl.SkeletonSignature)
+              .Append('|').Append(cl.ArtifactPath).Append('|').Append(cl.TargetKind)
+              .Append('|').Append(cl.ContentHash).Append('|')
+              .Append(cl.DurationSeconds.ToString("R", CultureInfo.InvariantCulture)).Append('\n');
+        }
+        foreach (AnimDependencyMetadataEntry m in ClipMetadata
+                     .OrderBy(static x => x.SourceGuid, StringComparer.Ordinal)
+                     .ThenBy(static x => x.ClipId, StringComparer.Ordinal))
+        {
+            sb.Append("M|").Append(m.SourceGuid).Append('|').Append(m.ClipId)
+              .Append('|').Append(m.SemanticHash).Append('\n');
+        }
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
+    }
+
+    public string Serialize() => JsonSerializer.Serialize(this, CompiledAnimationController.JsonOptions);
+
+    public static AnimDependencyManifest Deserialize(string json)
+    {
+        AnimDependencyManifest? m = JsonSerializer.Deserialize<AnimDependencyManifest>(json, CompiledAnimationController.JsonOptions);
+        if (m is null || !string.Equals(m.SchemaVersion, CurrentSchemaVersion, StringComparison.Ordinal))
+            throw new FormatException($"Invalid animation dependency manifest schema '{m?.SchemaVersion}'.");
+        m.Controllers ??= new();
+        m.Bindings ??= new();
+        m.RequiredClips ??= new();
+        m.ClipMetadata ??= new();
         return m;
     }
 }
