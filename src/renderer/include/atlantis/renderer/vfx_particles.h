@@ -277,6 +277,10 @@ struct VfxRenderInput {
   rhi::Buffer* gpuIndirectInitBuffer = nullptr;    // BufferPurpose::Staging (initial {6,0,0,0,0} per batch)
   std::size_t gpuIndirectResetBytes = 0U;
   rhi::ResourceState gpuStateIncoming = rhi::ResourceState::Undefined;
+  // Spec 0302 R2 / ADR 0337 D2: optional non-destructive state migration when gpuStateBuffer grows.
+  rhi::Buffer* gpuPrevStateBuffer = nullptr;
+  rhi::ResourceState gpuPrevStateIncoming = rhi::ResourceState::Undefined;
+  std::size_t gpuStateMigrateBytes = 0U;
   rhi::HdrColorTarget* gpuHdrTarget = nullptr;
   rhi::Pipeline* gpuCopyPipeline = nullptr;        // hasDepthAttachment=true, depthTest=false, depthWrite=false
   rhi::Pipeline* gpuBlendPipeline = nullptr;       // vfx_gpu_particle (PremultipliedAlpha, depthTest=true, depthWrite=false)

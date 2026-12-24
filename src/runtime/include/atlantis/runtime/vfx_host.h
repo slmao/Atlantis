@@ -95,6 +95,62 @@ struct PreparedVfxViewCpu {
   bool softParticlesDegraded = false;
 };
 
+enum class VfxGpuFallbackReason : std::uint8_t {
+  None = 0,
+  NoShaderPaths = 1,
+  DeviceComputeUnsupported = 2,
+  DepthNotSampleable = 3,
+  ShaderLoadFailed = 4,
+  PipelineInitFailed = 5,
+  PoolCapacityExceeded = 6,
+};
+
+struct VfxGpuPoolFreeRange {
+  std::uint32_t offset = 0U;
+  std::uint32_t count = 0U;
+};
+
+struct VfxGpuPoolSlot {
+  std::uint32_t slotOffset = 0U;
+  std::uint32_t slotCapacity = 0U;
+  std::uint32_t programHandle = 0U;
+  bool forceReset = true;
+};
+
+// Bounded coalescing first-fit GPU particle pool allocator (Spec 0302 R2 / ADR 0337 D2).
+// Pure-CPU and unit-testable without a Vulkan device.
+class VfxGpuPoolAllocator {
+ public:
+  static constexpr std::uint32_t kDefaultMaxSlots = 262144U;
+
+  explicit VfxGpuPoolAllocator(std::uint32_t maxSlots = kDefaultMaxSlots) noexcept
+      : maxSlots_(maxSlots > 0U ? maxSlots : 1U) {}
+
+  void setMaxSlots(std::uint32_t maxSlots) noexcept { maxSlots_ = maxSlots > 0U ? maxSlots : 1U; }
+  [[nodiscard]] std::uint32_t maxSlots() const noexcept { return maxSlots_; }
+
+  void pruneDeadKeys(const std::unordered_map<std::uint64_t, bool>& aliveKeys);
+  void releaseProgramSlots(std::uint32_t programHandle);
+  [[nodiscard]] std::uint32_t survivingStateHighWater() const noexcept;
+  [[nodiscard]] VfxGpuPoolSlot* acquireOrFind(std::uint64_t key, std::uint32_t programHandle,
+                                              std::uint32_t slotCapacity);
+  [[nodiscard]] const VfxGpuPoolSlot* find(std::uint64_t key) const noexcept;
+  [[nodiscard]] std::uint32_t highWater() const noexcept { return highWater_; }
+  [[nodiscard]] std::size_t activeSlotCount() const noexcept { return slots_.size(); }
+  [[nodiscard]] std::size_t freeRangeCount() const noexcept { return freeRanges_.size(); }
+  [[nodiscard]] std::uint32_t activeAllocatedSlots() const noexcept;
+  void markAllForceReset() noexcept;
+  void clear() noexcept;
+
+ private:
+  void returnRange(std::uint32_t offset, std::uint32_t count);
+
+  std::uint32_t maxSlots_ = kDefaultMaxSlots;
+  std::uint32_t highWater_ = 0U;
+  std::unordered_map<std::uint64_t, VfxGpuPoolSlot> slots_;
+  std::vector<VfxGpuPoolFreeRange> freeRanges_;
+};
+
 struct VfxRuntimeStats {
   std::uint32_t activeInstances = 0U;
   std::uint32_t activeEmitters = 0U;
@@ -114,6 +170,16 @@ struct VfxRuntimeStats {
   std::uint64_t totalTicksStepped = 0U;
   std::uint64_t cumulativeParticleTicks = 0U;
   bool softParticlesDegraded = false;
+  // Spec 0302 R2/R5/R7: Explicit CPU vs GPU particle counts, pool telemetry, and fallback reason.
+  std::uint32_t cpuLiveParticles = 0U;
+  std::uint32_t gpuEstimatedLiveParticles = 0U;
+  std::uint32_t cpuVisibleParticles = 0U;
+  std::uint32_t gpuEstimatedVisibleParticles = 0U;
+  std::uint32_t gpuPoolHighWater = 0U;
+  std::uint32_t gpuPoolCapacity = 0U;
+  std::uint32_t gpuPoolReallocCount = 0U;
+  std::uint32_t gpuPoolRejectedEmitters = 0U;
+  VfxGpuFallbackReason gpuFallbackReason = VfxGpuFallbackReason::None;
 };
 
 // Runtime-owned VFX particle & ribbon host (Spec 0284 R3 / Spec 0285 R2-R5 / ADR 0321-0322).
@@ -134,6 +200,8 @@ class VfxHost {
   void setMeshShaderPaths(std::string meshVertexSpirvPath, std::string meshFragmentSpirvPath);
   void setGpuShaderPaths(std::string simComputeSpirvPath, std::string particleVertexSpirvPath,
                          std::string particleFragmentSpirvPath);
+  void configureDeviceCapabilities(bool computeSupported);
+  void setMaxGpuPoolSlots(std::uint32_t maxSlots) noexcept { gpuPool_.setMaxSlots(maxSlots); }
   void setAssetCatalogPath(std::string catalogPath);
 
   [[nodiscard]] std::optional<std::uint32_t> registerProgram(asset_system::VfxProgram program);
@@ -182,6 +250,8 @@ class VfxHost {
   [[nodiscard]] const VfxSimulationSnapshot& snapshot() const noexcept { return evaluator_.snapshot(); }
   [[nodiscard]] VfxEvaluator& evaluator() noexcept { return evaluator_; }
   [[nodiscard]] const VfxEvaluator& evaluator() const noexcept { return evaluator_; }
+  [[nodiscard]] const VfxGpuPoolAllocator& gpuPool() const noexcept { return gpuPool_; }
+  [[nodiscard]] VfxGpuFallbackReason gpuFallbackReason() const noexcept { return gpuFallbackReason_; }
   [[nodiscard]] VfxRuntimeStats stats() const noexcept;
 
   // Pure-CPU per-view extraction & ribbon tessellation (read-only on simulation state; never advances clocks or RNG).
@@ -233,12 +303,6 @@ class VfxHost {
     ProceduralMeshGpu gpu;
   };
 
-  struct GpuEmitterPoolSlot {
-    std::uint32_t slotOffset = 0U;
-    std::uint32_t slotCapacity = 0U;
-    bool forceReset = true;
-  };
-
   [[nodiscard]] bool ensureBaseGpuResources(rhi::Device& device);
   [[nodiscard]] bool ensurePipelinePools(rhi::Device& device, std::size_t blendCount, std::size_t additiveCount);
   [[nodiscard]] bool ensureSoftPipelinePools(rhi::Device& device, rhi::Extent2D extent, std::size_t softBlendCount,
@@ -252,7 +316,10 @@ class VfxHost {
                                                               const asset_system::AssetGuid& meshGuid);
   [[nodiscard]] bool ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D extent, std::size_t emitterCount,
                                                std::uint32_t totalSlots, std::size_t blendTexCount,
-                                               std::size_t addTexCount, bool& outBuffersRecreated);
+                                               std::size_t addTexCount, std::uint32_t survivingHighWater,
+                                               rhi::Buffer*& outPrevStateBuffer,
+                                               rhi::ResourceState& outPrevStateIncoming,
+                                               std::size_t& outMigrateBytes, bool& outBuffersRecreated);
   [[nodiscard]] bool ensureInstanceBuffer(rhi::Device& device, std::size_t instanceCount);
   [[nodiscard]] bool ensureRibbonBuffers(rhi::Device& device, std::size_t vertexCount, std::size_t indexCount);
   [[nodiscard]] bool uploadPendingTexture(rhi::Device& device, TextureSlot& slot, const char* debugName);
@@ -306,6 +373,8 @@ class VfxHost {
   std::vector<renderer::VfxGpuEmitterParams> scratchGpuParams_;
 
   std::uint32_t lastVisibleParticles_ = 0U;
+  std::uint32_t lastCpuVisibleParticles_ = 0U;
+  std::uint32_t lastGpuEstimatedVisibleParticles_ = 0U;
   std::uint32_t lastCulledParticles_ = 0U;
   std::uint32_t lastBlendRuns_ = 0U;
   std::uint32_t lastAdditiveBatches_ = 0U;
@@ -313,6 +382,8 @@ class VfxHost {
   std::uint32_t lastMeshBatches_ = 0U;
   std::uint32_t lastUploadedBytes_ = 0U;
   bool lastSoftDegraded_ = false;
+  bool deviceComputeSupported_ = true;
+  VfxGpuFallbackReason gpuFallbackReason_ = VfxGpuFallbackReason::NoShaderPaths;
 
   bool initFailed_ = false;
   bool softInitFailed_ = false;
@@ -366,14 +437,16 @@ class VfxHost {
   std::unique_ptr<rhi::ComputePipeline> gpuSimPipeline_;
   std::unique_ptr<rhi::Buffer> gpuParamsBuffer_;
   std::unique_ptr<rhi::Buffer> gpuStateBuffer_;
+  std::unique_ptr<rhi::Buffer> retiredGpuStateBuffer_;
   std::unique_ptr<rhi::Buffer> gpuInstanceBuffer_;
   std::unique_ptr<rhi::Buffer> gpuIndirectBuffer_;
   std::unique_ptr<rhi::Buffer> gpuIndirectInitBuffer_;
   std::size_t gpuIndirectCapacity_ = 0U;
   std::uint32_t gpuPoolCapacity_ = 0U;
-  std::uint32_t gpuPoolNextOffset_ = 0U;
+  std::uint32_t gpuPoolReallocCount_ = 0U;
+  std::uint32_t gpuPoolRejectedEmitters_ = 0U;
   rhi::ResourceState gpuStateIncoming_ = rhi::ResourceState::Undefined;
-  std::unordered_map<std::uint64_t, GpuEmitterPoolSlot> gpuPoolSlots_;
+  VfxGpuPoolAllocator gpuPool_{};
   std::unique_ptr<rhi::Pipeline> gpuCopyPipeline_;
   std::unique_ptr<rhi::HdrColorTarget> gpuHdrTarget_;
   rhi::Extent2D gpuTargetExtent_{0U, 0U};

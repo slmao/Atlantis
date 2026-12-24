@@ -697,3 +697,29 @@ TEST_CASE("Spec 0291 R1: .avfx v5 codec, v4 backward-compat decode, F5 validatio
   CHECK(loaded.value().emitters[1].customMeshAssetGuid == sphereGuid);
   std::filesystem::remove_all(tmpDir, ec);
 }
+
+TEST_CASE("Spec 0302 R1 & R4: Strict 60 Hz tickHz validation and CPU-to-GPU sub-emitter rejection",
+          "[asset_system][vfx]") {
+  // R4: V1 locks tickHz strictly to 60 Hz.
+  for (const std::uint32_t badHz : {0U, 30U, 59U, 61U, 120U, 240U}) {
+    VfxProgram p = makeImpactMetalProgram();
+    p.tickHz = badHz;
+    const auto res = validateVfxProgram(p);
+    REQUIRE(res.isErr());
+    CHECK(res.error() == VfxArtifactError::InvalidValue);
+  }
+  {
+    VfxProgram ok = makeImpactMetalProgram();
+    ok.tickHz = 60U;
+    CHECK(validateVfxProgram(ok).isOk());
+  }
+
+  // R1: Sub-emitter rules targeting a GpuCompute emitter are rejected deterministically.
+  VfxProgram fw = makeFireworkBurstProgram();
+  REQUIRE(fw.emitters.size() >= 3U);
+  fw.emitters[1].triggeredOnly = false;
+  fw.emitters[1].simulationTier = VfxSimulationTier::GpuCompute;
+  const auto subErr = validateVfxProgram(fw);
+  REQUIRE(subErr.isErr());
+  CHECK(subErr.error() == VfxArtifactError::InvalidEmitter);
+}

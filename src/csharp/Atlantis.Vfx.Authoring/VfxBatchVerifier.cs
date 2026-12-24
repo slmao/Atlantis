@@ -459,6 +459,7 @@ public sealed record VfxReleaseAuditAssetResult(
 public sealed record VfxReleaseAuditReport(
     string Schema,
     bool Passed,
+    string TargetTier,
     int TotalAssets,
     int PassedAssets,
     int FailedAssets,
@@ -484,12 +485,19 @@ public static class VfxReleaseAuditor
     public static VfxReleaseAuditReport RunReleaseAudit(
         string vfxDirectory,
         string? catalogPath = null,
-        uint maxTick = 72u)
+        uint maxTick = 72u,
+        string targetTier = "desktop")
     {
         if (string.IsNullOrWhiteSpace(vfxDirectory) || !Directory.Exists(vfxDirectory))
         {
             throw new DirectoryNotFoundException($"VFX directory not found: '{vfxDirectory}'.");
         }
+        string normalizedTier = string.IsNullOrWhiteSpace(targetTier) ? "desktop" : targetTier.Trim().ToLowerInvariant();
+        if (normalizedTier is not ("desktop" or "mobile"))
+        {
+            throw new ArgumentException($"Unsupported target tier '{targetTier}'. Expected 'desktop' or 'mobile'.", nameof(targetTier));
+        }
+        bool enforceMobile = normalizedTier == "mobile";
 
         string? resolvedCatalog = !string.IsNullOrWhiteSpace(catalogPath)
             ? Path.GetFullPath(catalogPath)
@@ -601,9 +609,14 @@ public static class VfxReleaseAuditor
                 {
                     messages.Add($"[Error] DesktopBudgetExceeded: peak={sim1.PeakLiveParticles}, overdraw={overdraw:0.00}x.");
                 }
+                if (enforceMobile && !mobilePass)
+                {
+                    messages.Add($"[Error] MobileBudgetExceeded: peak={sim1.PeakLiveParticles}, overdraw={overdraw:0.00}x, gpuEmitters={gpuCount}, customMeshEmitters={customMeshCount}.");
+                }
 
                 string sha = Convert.ToHexStringLower(SHA256.HashData(compile.AvfxBytes!));
-                bool passed = compilePass && deterministicPass && finitePass && catalogGuidsOk && desktopPass;
+                bool budgetPass = enforceMobile ? (desktopPass && mobilePass) : desktopPass;
+                bool passed = compilePass && deterministicPass && finitePass && catalogGuidsOk && budgetPass;
                 results.Add(new VfxReleaseAuditAssetResult(
                     full, doc.Id, passed, compilePass, deterministicPass, finitePass, catalogGuidsOk,
                     desktopPass, mobilePass, compile.AvfxBytes!.Length, sha, doc.Emitters.Count,
@@ -624,6 +637,7 @@ public static class VfxReleaseAuditor
         return new VfxReleaseAuditReport(
             ReportSchema,
             Passed: results.Count > 0 && failedAssets == 0,
+            TargetTier: normalizedTier,
             TotalAssets: results.Count,
             PassedAssets: passedAssets,
             FailedAssets: failedAssets,

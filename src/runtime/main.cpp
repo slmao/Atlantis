@@ -433,6 +433,8 @@ int main(int argc, char** argv) {
         std::uint32_t width = 0U;
         std::uint32_t height = 0U;
         std::uint32_t liveParticles = 0U;
+        std::uint32_t cpuLiveParticles = 0U;
+        std::uint32_t gpuEstimatedLiveParticles = 0U;
         std::uint32_t liveRibbonPoints = 0U;
         std::uint32_t visibleParticles = 0U;
         std::uint64_t subEmitterSpawns = 0U;
@@ -452,12 +454,17 @@ int main(int argc, char** argv) {
           }
           app.vfxHost().stepExactTicks(1U);
           ++stepsApplied;
+          if (!app.shouldContinue()) {
+            captureOk = false;
+            break;
+          }
+          // Spec 0302 R6 / ADR 0337 D5: advance one rendered frame per discrete 60 Hz tick so GPU
+          // compute simulation always uses dt = 1/60 s (<= 0.02 s) regardless of capture tick list.
+          app.runFrame();
         }
-        if (!app.shouldContinue()) {
-          captureOk = false;
+        if (!captureOk) {
           break;
         }
-        app.runFrame();
         std::ostringstream name;
         name << "tick_" << std::setw(4) << std::setfill('0') << targetTick << ".png";
         const std::filesystem::path pngPath = captureDir / name.str();
@@ -474,6 +481,8 @@ int main(int argc, char** argv) {
             .width = cap.value().width,
             .height = cap.value().height,
             .liveParticles = st.liveParticles,
+            .cpuLiveParticles = st.cpuLiveParticles,
+            .gpuEstimatedLiveParticles = st.gpuEstimatedLiveParticles,
             .liveRibbonPoints = st.liveRibbonPoints,
             .visibleParticles = st.visibleParticles,
             .subEmitterSpawns = st.subEmitterSpawns,
@@ -499,6 +508,7 @@ int main(int argc, char** argv) {
         } else {
           report << "{\n"
                  << "  \"schema\": \"atlantis.vfx_preview_report/1\",\n"
+                 << "  \"stepMode\": \"per_tick_replay\",\n"
                  << "  \"programId\": \"" << jsonEscape(decodedProgram.value().id) << "\",\n"
                  << "  \"avfxPath\": \"" << jsonEscape(req.avfxPath) << "\",\n"
                  << "  \"peakLiveParticles\": " << finalStats.peakLiveParticles << ",\n"
@@ -509,6 +519,8 @@ int main(int argc, char** argv) {
             const auto& r = records[i];
             report << "    {\"tick\": " << r.tick << ", \"file\": \"" << jsonEscape(r.file) << "\", \"width\": "
                    << r.width << ", \"height\": " << r.height << ", \"liveParticles\": " << r.liveParticles
+                   << ", \"cpuLiveParticles\": " << r.cpuLiveParticles
+                   << ", \"gpuEstimatedLiveParticles\": " << r.gpuEstimatedLiveParticles
                    << ", \"liveRibbonPoints\": " << r.liveRibbonPoints
                    << ", \"visibleParticles\": " << r.visibleParticles
                    << ", \"subEmitterSpawns\": " << r.subEmitterSpawns

@@ -347,7 +347,8 @@ std::array<float, kVfxCurveSampleCount * 4U> makeIdentityVfxColorLut() noexcept 
 atlantis::Result<bool, VfxArtifactError> validateVfxProgram(const VfxProgram& program) noexcept {
   using R = atlantis::Result<bool, VfxArtifactError>;
   if (!validIdentifier(program.id, kMaxIdLength)) return R::Err(VfxArtifactError::InvalidValue);
-  if (program.tickHz == 0U || program.tickHz > kVfxMaxTickHz) return R::Err(VfxArtifactError::InvalidValue);
+  // Spec 0302 R4 / ADR 0337 D3: V1 locks tickHz strictly to 60 Hz across CPU evaluator, GPU shader, and preview capture.
+  if (program.tickHz != 60U) return R::Err(VfxArtifactError::InvalidValue);
   if (program.parameters.size() > kVfxMaxParameters) return R::Err(VfxArtifactError::InvalidParameter);
   if (program.emitters.empty() || program.emitters.size() > kVfxMaxEmitters) return R::Err(VfxArtifactError::InvalidEmitter);
 
@@ -538,7 +539,8 @@ atlantis::Result<bool, VfxArtifactError> validateVfxProgram(const VfxProgram& pr
       if (rule.targetEmitterIndex >= emitterCount || rule.targetEmitterIndex == i) {
         return R::Err(VfxArtifactError::InvalidEmitter);
       }
-      if (program.emitters[rule.targetEmitterIndex].renderMode == VfxRenderMode::Ribbon) {
+      if (program.emitters[rule.targetEmitterIndex].renderMode == VfxRenderMode::Ribbon ||
+          program.emitters[rule.targetEmitterIndex].simulationTier == VfxSimulationTier::GpuCompute) {
         return R::Err(VfxArtifactError::InvalidEmitter);
       }
       if (rule.spawnCount == 0U || rule.spawnCount > kVfxMaxSubEmitterSpawnCount) {

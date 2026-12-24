@@ -490,7 +490,7 @@ public static class VfxCpuSimulator
                     if (inLoopBudget)
                     {
                         if (em.BurstCount > 0u && cycleTick == 0u) toSpawn += em.BurstCount;
-                        if (em.RatePerSecond > 0.0f && (em.EmitDurationTicks == 0u || cycleTick < em.EmitDurationTicks))
+                        if (em.RatePerSecond > 0.0f && em.EmitDurationTicks > 0u && cycleTick < em.EmitDurationTicks)
                         {
                             double perTick = (double)em.RatePerSecond / Math.Max(1u, doc.TickHz);
                             st.RateAccumFixed += (ulong)Math.Round(perTick * FixedRateScale);

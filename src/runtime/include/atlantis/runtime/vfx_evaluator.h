@@ -86,6 +86,7 @@ struct VfxSnapshotRibbon {
 // Read-only GPU Compute emitter snapshot record (Spec 0291 R4 / ADR 0328 D2).
 struct VfxSnapshotGpuEmitter {
   std::uint64_t instanceHandle = 0U;
+  std::uint32_t programHandle = 0U;
   std::uint32_t instanceOrderId = 0U;
   std::uint32_t emitterIndex = 0U;
   const asset_system::VfxEmitterProgram* emitter = nullptr;
@@ -107,7 +108,9 @@ struct VfxSimulationSnapshot {
   std::uint64_t totalTicksStepped = 0U;
   std::uint32_t activeInstances = 0U;
   std::uint32_t activeEmitters = 0U;
-  std::uint32_t liveParticles = 0U;
+  std::uint32_t liveParticles = 0U;  // Exact CPU live particle count (matches particles.size()).
+  std::uint32_t cpuLiveParticles = 0U;
+  std::uint32_t gpuEstimatedLiveParticles = 0U;
   std::uint32_t liveRibbonPoints = 0U;
   std::uint32_t peakLiveParticles = 0U;
   std::uint64_t spawnRejected = 0U;
@@ -151,6 +154,10 @@ class VfxEvaluator {
 
   // Consumes pending GPU spawn/tick deltas after VfxHost records a GPU compute frame dispatch.
   void consumeGpuDispatchDeltas() noexcept;
+
+  // Spec 0302 R5 / ADR 0337 D4: Permanently disables GPU offload and deterministically replays any
+  // active GpuCompute emitters onto the CPU path so they remain visible immediately on fallback.
+  void fallbackGpuEmittersToCpu();
 
   // Advances scene generation, immediately releasing all active instances and invalidating prior handles.
   void setSceneGeneration(std::uint64_t sceneGeneration) noexcept;

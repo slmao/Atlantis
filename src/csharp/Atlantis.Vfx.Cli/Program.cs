@@ -36,6 +36,7 @@ internal static class Program
         string? ticksCsv = null;
         string? renderPath = null;
         string? catalogPath = null;
+        string? tier = null;
         uint? seedOverride = null;
         double? value = null;
         int expectedRev = 1;
@@ -64,6 +65,7 @@ internal static class Program
             else if (a == "--ticks" && i + 1 < args.Length) ticksCsv = args[++i];
             else if (a == "--render-path" && i + 1 < args.Length) renderPath = args[++i];
             else if (a == "--catalog" && i + 1 < args.Length) catalogPath = args[++i];
+            else if (a == "--tier" && i + 1 < args.Length) tier = args[++i];
             else if (a == "--seed" && i + 1 < args.Length && uint.TryParse(args[++i], out uint sd)) seedOverride = sd;
             else if (a == "--value" && i + 1 < args.Length && double.TryParse(args[++i], out double v)) value = v;
             else if (a == "--expected-rev" && i + 1 < args.Length && int.TryParse(args[++i], out int r)) expectedRev = r;
@@ -85,7 +87,7 @@ internal static class Program
             }
             if (command == "release-audit")
             {
-                return RunReleaseAudit(dirPath, catalogPath, outPath, (uint)Math.Max(0, maxTick));
+                return RunReleaseAudit(dirPath, catalogPath, outPath, (uint)Math.Max(0, maxTick), tier ?? "desktop");
             }
             if (command == "preview-vulkan")
             {
@@ -190,13 +192,13 @@ internal static class Program
         return report.Passed ? 0 : 1;
     }
 
-    private static int RunReleaseAudit(string? dirPath, string? catalogPath, string? outPath, uint maxTick)
+    private static int RunReleaseAudit(string? dirPath, string? catalogPath, string? outPath, uint maxTick, string targetTier)
     {
         if (string.IsNullOrWhiteSpace(dirPath))
         {
-            throw new ArgumentException("release-audit requires --dir <vfxDir> [--catalog <asset_catalog.txt>].");
+            throw new ArgumentException("release-audit requires --dir <vfxDir> [--catalog <asset_catalog.txt>] [--tier desktop|mobile].");
         }
-        VfxReleaseAuditReport report = VfxReleaseAuditor.RunReleaseAudit(dirPath, catalogPath, maxTick);
+        VfxReleaseAuditReport report = VfxReleaseAuditor.RunReleaseAudit(dirPath, catalogPath, maxTick, targetTier);
         string json = VfxReleaseAuditor.SerializeReport(report);
         if (!string.IsNullOrWhiteSpace(outPath))
         {
@@ -339,6 +341,6 @@ internal static class Program
         Console.WriteLine("          --doc <id> --template <impact_metal|muzzle_flash|smoke_column|fire_loop|ribbon_trail|firework_burst|arcane_vortex|debris_shatter|gpu_ember_storm|custom_mesh_barrage|blank>");
         Console.WriteLine("          --emitter <id> --field <name> --value <num> --ops <json> --expected-rev <n> --request-id <id>");
         Console.WriteLine("          --proposal-id <id> --accept --max-tick <n> --out <path> --allow-writes --allow-save");
-        Console.WriteLine("          --runtime <atlantis_runtime.exe> --capture-dir <dir> --ticks <t0,t1,...> --seed <u32> --render-path <forward|deferred>");
+        Console.WriteLine("          --runtime <atlantis_runtime.exe> --capture-dir <dir> --ticks <t0,t1,...> --seed <u32> --render-path <forward|deferred> --tier <desktop|mobile>");
     }
 }
