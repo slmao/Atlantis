@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
   // (cook_command.cpp), shared with the cook-manifest mode.
   CookCommandRequest request;
   if (!parseCookArguments(std::vector<std::string>(argv + 1, argv + argc), request, std::cerr)) {
-    std::cerr << "usage: atlantis_asset_cooker [--kind=mesh|scene|texture|material|environment] --source=<path> "
+    std::cerr << "usage: atlantis_asset_cooker [--kind=mesh|scene|texture|material|environment|vfx] --source=<path> "
                  "--asset-root=<dir> "
                  "--output-dir=<dir> [--stamp=<path>] [--color-space=unorm|srgb]\n"
                  "       atlantis_asset_cooker --kind=cook-manifest --import-dir=<dir> --cooked-dir=<dir> "

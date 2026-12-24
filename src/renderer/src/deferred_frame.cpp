@@ -534,12 +534,13 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
                                               bool materialsAdded, bool missingLocalShadow,
                                               const ViewCameraState& camera, std::uint64_t sceneGeneration,
                                               bool& outFatalRestoreFailure,
-                                              const SceneSurfaceCacheUpload* diffuseGiSurfaceCache) {
+                                              const SceneSurfaceCacheUpload* diffuseGiSurfaceCache,
+                                              bool hasVfxParticles) {
   outFatalRestoreFailure = false;
   auto refusal = deferredRefusal(effects, extent);
   if (refusal.empty() && missingLocalShadow) refusal = "variant-point-shadow";
   if (refusal.empty() && !shaders_.hasDeferredShaders()) refusal = "platform";
-  bool blend = false;
+  bool blend = hasVfxParticles;
   bool missingMaterial = false;
   for (const auto& item : items) {
     if (isTransparentAlphaMode(item.material->alphaMode())) {

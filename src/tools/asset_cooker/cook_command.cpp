@@ -11,6 +11,8 @@
 #include <atlantis/asset_system/cook_material.h>
 #include <atlantis/asset_system/cook_scene.h>
 #include <atlantis/asset_system/cook_texture.h>
+#include <atlantis/asset_system/cook_vfx.h>
+#include <atlantis/asset_system/vfx_artifact.h>
 #include <atlantis/asset_system/asset_metadata.h>
 #include <atlantis/asset_system/environment_artifact.h>
 #include <atlantis/asset_system/material_artifact.h>
@@ -82,6 +84,7 @@ constexpr std::string_view kSceneAuthoringExtension = ".scene.txt";
 // computation.
 constexpr std::string_view kMaterialAuthoringExtension = ".material.txt";
 constexpr std::string_view kEnvironmentAuthoringExtension = ".hdr";
+constexpr std::string_view kVfxAuthoringExtension = ".vfx.json";
 
 // Computes the source path relative to the asset root, as a forward-
 // slash string, purely for CLI convenience (constructing an output file
@@ -408,6 +411,8 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
       return outputDir / (fs::path(request.stampPath).stem().string() + ".atex");
     case AssetKind::Environment:
       return outputDir / (fs::path(request.stampPath).stem().string() + ".aenv");
+    case AssetKind::Vfx:
+      return outputDir / (stripAuthoringExtension(relativePath, kVfxAuthoringExtension) + ".avfx");
     case AssetKind::CookManifest:
     case AssetKind::MintGuid:
     case AssetKind::Lookup:
@@ -856,6 +861,31 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
   }
   if (!writeCookFragment(request, CatalogAssetType::Environment, *guid, artifactPath, metadataPath,
                          kEnvironmentArtifactSchemaVersion, std::nullopt, {})) {
+    return 1;
+  }
+  if (!writeStamp(request.stampPath)) {
+    std::cerr << "atlantis_asset_cooker: failed to write stamp file: " << request.stampPath << "\n";
+    return 1;
+  }
+  return 0;
+}
+
+[[nodiscard]] int runCookVfxMode(const CookCommandRequest& request) {
+  const std::string relativePath = computeRelativePathString(request.sourcePath, request.assetRoot);
+  const std::string base = stripAuthoringExtension(relativePath, kVfxAuthoringExtension);
+
+  const fs::path artifactPath = fs::path(request.outputDir) / (base + ".avfx");
+  const fs::path metadataPath = fs::path(request.outputDir) / (base + ".avfx.meta.txt");
+
+  const auto guid = resolveCookGuid(request, atlantis::asset_system::CatalogAssetType::Vfx);
+  if (!guid) return 1;
+  const auto result = cookVfx(request.sourcePath, relativePath, *guid, artifactPath, metadataPath);
+  if (result.isErr()) {
+    std::cerr << "atlantis_asset_cooker: cook failed: " << toString(result.error()) << "\n";
+    return 1;
+  }
+  if (!writeCookFragment(request, CatalogAssetType::Vfx, *guid, artifactPath, metadataPath,
+                         kVfxArtifactSchemaVersion, kVfxSourceSchemaVersion, {})) {
     return 1;
   }
   if (!writeStamp(request.stampPath)) {
@@ -1343,6 +1373,8 @@ bool parseCookArguments(const std::vector<std::string>& args, CookCommandRequest
         request.kind = AssetKind::Material;
       } else if (*kind == "environment") {
         request.kind = AssetKind::Environment;
+      } else if (*kind == "vfx") {
+        request.kind = AssetKind::Vfx;
       } else if (*kind == "cook-manifest") {
         request.kind = AssetKind::CookManifest;
       } else if (*kind == "mint-guid") {
@@ -1417,7 +1449,7 @@ bool parseCookArguments(const std::vector<std::string>& args, CookCommandRequest
   // other way round, so a build script can never carry a GUID.
   const bool isCookKind = request.kind == AssetKind::StaticMesh || request.kind == AssetKind::Scene ||
                           request.kind == AssetKind::Texture || request.kind == AssetKind::Material ||
-                          request.kind == AssetKind::Environment;
+                          request.kind == AssetKind::Environment || request.kind == AssetKind::Vfx;
   if (!request.guid.empty() && request.kind != AssetKind::Lookup &&
       !(isCookKind && source == CookArgumentSource::CookManifestLine)) {
     err << "atlantis_asset_cooker: --guid= is accepted only with --kind=lookup or on a cook-manifest line\n";
@@ -1479,6 +1511,8 @@ int runCookCommand(const CookCommandRequest& request) {
       return runCookMaterialMode(request);
     case AssetKind::Environment:
       return runCookEnvironmentMode(request);
+    case AssetKind::Vfx:
+      return runCookVfxMode(request);
     case AssetKind::CookManifest:
       return runCookManifestMode(request);
     case AssetKind::MintGuid:

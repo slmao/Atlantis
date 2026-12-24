@@ -602,6 +602,8 @@ struct LiveViewPrepareInput {
   bool allowPlanar = true;
   bool preserveSampleableDepth = false;
   const SceneSurfaceCacheUpload* diffuseGiSurfaceCache = nullptr;
+  // Spec 0278 / ADR 0315: true when the frame has visible VFX particles requiring a transparent continuation target.
+  bool hasVfxParticles = false;
 };
 
 struct PreparedLiveView {
@@ -660,6 +662,8 @@ struct LiveViewRecordBindings {
   const WaterSurfacesInput* waterSurfaces = nullptr;
   // Spec 0283 / ADR 0320: optional camera projection metrics & global bias for MeshLodGroup selection.
   std::optional<LodCameraParams> lodCamera = std::nullopt;
+  // Spec 0287 / ADR 0324: optional hardware-instanced 3D VFX sprite particles.
+  const VfxRenderInput* vfxParticles = nullptr;
 };
 
 // Concrete, move-only, frame-thread-only rendering pipeline orchestrator (Spec 0196 / ADR 0237).
@@ -774,7 +778,8 @@ class SceneRenderPipeline {
                                          rhi::Extent2D extent, std::span<const DrawItem> items, unsigned lighting,
                                          bool materialsAdded, bool missingLocalShadow, const ViewCameraState& camera,
                                          std::uint64_t sceneGeneration, bool& outFatalRestoreFailure,
-                                         const SceneSurfaceCacheUpload* diffuseGiSurfaceCache = nullptr);
+                                         const SceneSurfaceCacheUpload* diffuseGiSurfaceCache = nullptr,
+                                         bool hasVfxParticles = false);
   [[nodiscard]] bool restoreForwardMaterials(SceneRenderView& view);
 
   [[nodiscard]] std::string_view prepareAmbientOcclusionTargets(AmbientOcclusionResources& resources,
@@ -804,12 +809,13 @@ class SceneRenderPipeline {
       DiffuseGiResources& resources, std::vector<rhi::Pipeline*>& draws, std::unique_ptr<rhi::Texture>& depth,
       std::span<const DrawItem> items, const ViewCameraState& camera, rhi::Extent2D extent,
       const AmbientOcclusionInput* ao, bool localShadow, bool temporal, bool isolated,
-      rhi::AllocationLimit* allocation = nullptr);
+      rhi::AllocationLimit* allocation = nullptr, bool hasVfxParticles = false);
 
   [[nodiscard]] std::optional<DepthOfFieldInput> prepareDepthOfField(
       DepthOfFieldResources& resources, std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent,
       const ViewDepthOfFieldSettings& lens, const ViewCameraState& camera, std::span<const DrawItem> items,
-      bool existingBlendTarget, bool retainPreparedTargets = false, rhi::AllocationLimit* allocation = nullptr);
+      bool existingBlendTarget, bool retainPreparedTargets = false, rhi::AllocationLimit* allocation = nullptr,
+      bool hasVfxParticles = false);
 
   [[nodiscard]] std::optional<PlanarView> preparePlanarReflection(
       PlanarResources& resources, const PlanarSurface& surface, std::span<const DrawItem> items,

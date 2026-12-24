@@ -12,6 +12,7 @@
 #include <atlantis/asset_system/scene_artifact.h>
 #include <atlantis/asset_system/environment_artifact.h>
 #include <atlantis/asset_system/texture_artifact.h>
+#include <atlantis/asset_system/vfx_artifact.h>
 #include <atlantis/log.h>
 #include <atlantis/renderer/mesh.h>
 #include <atlantis/world/scene_instantiation.h>
@@ -71,6 +72,9 @@ using atlantis::asset_system::CatalogAssetType;
              schema == atlantis::asset_system::kSceneShadowCascadesArtifactSchemaVersion;
     case CatalogAssetType::Environment:
       return schema == atlantis::asset_system::kEnvironmentArtifactSchemaVersion;
+    case CatalogAssetType::Vfx:
+      return schema == atlantis::asset_system::kVfxArtifactSchemaVersionV1 ||
+             schema == atlantis::asset_system::kVfxArtifactSchemaVersion;
     case CatalogAssetType::GltfImport:
       return false;
   }

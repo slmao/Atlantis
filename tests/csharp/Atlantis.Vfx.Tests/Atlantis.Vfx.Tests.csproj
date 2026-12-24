@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Zero-NuGet headless test runner for Atlantis.Vfx.Authoring and Atlantis.Vfx.Cli (Spec 0278 R5). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Atlantis.Vfx.Tests</RootNamespace>
+    <AssemblyName>Atlantis.Vfx.Tests</AssemblyName>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <DebugType>portable</DebugType>
+    <DebugSymbols>true</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../src/csharp/Atlantis.Vfx.Authoring/Atlantis.Vfx.Authoring.csproj" />
+    <ProjectReference Include="../../../src/csharp/Atlantis.Engine/Atlantis.Engine.csproj" />
+  </ItemGroup>
+
+</Project>

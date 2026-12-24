@@ -1,6 +1,7 @@
 #include <atlantis/assert.h>
 #include <atlantis/asset_system/asset_catalog.h>
 #include <atlantis/asset_system/asset_guid.h>
+#include <atlantis/asset_system/vfx_artifact.h>
 #include <atlantis/log.h>
 #include <atlantis/runtime/bootstrap_config.h>
 #include <atlantis/runtime/exit_reason.h>
@@ -26,13 +27,17 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <utility>
 
@@ -348,6 +353,246 @@ int main(int argc, char** argv) {
   RuntimeApplication app = std::move(appResult.value());
   application = &app;
   ATLANTIS_LOG_INFO("Runtime initialized");
+
+  // Spec 0289 R4 / ADR 0326 D3: executable-private `--vfx-preview` live Vulkan preview or
+  // deterministic multi-keyframe PNG capture mode (no remote server / authoring overhead).
+  if (cliResult.vfxPreview.has_value()) {
+    const auto& req = *cliResult.vfxPreview;
+    std::ifstream in(utf8Path(req.avfxPath), std::ios::binary | std::ios::ate);
+    if (!in) {
+      std::cerr << "atlantis_runtime: --vfx-preview: cannot open file: " << req.avfxPath << "\n";
+      (void)app.shutdown();
+      return toProcessExitCode(RuntimeExitReason::InitializationFailed);
+    }
+    const std::streamsize fileSize = in.tellg();
+    if (fileSize <= 0) {
+      std::cerr << "atlantis_runtime: --vfx-preview: empty file: " << req.avfxPath << "\n";
+      (void)app.shutdown();
+      return toProcessExitCode(RuntimeExitReason::InitializationFailed);
+    }
+    in.seekg(0, std::ios::beg);
+    std::vector<std::byte> avfxBytes(static_cast<std::size_t>(fileSize));
+    if (!in.read(reinterpret_cast<char*>(avfxBytes.data()), fileSize)) {
+      std::cerr << "atlantis_runtime: --vfx-preview: failed reading file: " << req.avfxPath << "\n";
+      (void)app.shutdown();
+      return toProcessExitCode(RuntimeExitReason::InitializationFailed);
+    }
+    const auto decodedProgram = atlantis::asset_system::decodeVfxArtifact(avfxBytes);
+    if (decodedProgram.isErr()) {
+      std::cerr << "atlantis_runtime: --vfx-preview: invalid .avfx artifact ("
+                << atlantis::asset_system::toString(decodedProgram.error()) << "): " << req.avfxPath << "\n";
+      (void)app.shutdown();
+      return toProcessExitCode(RuntimeExitReason::InitializationFailed);
+    }
+    bool hasRibbonEmitter = std::any_of(
+        decodedProgram.value().emitters.begin(), decodedProgram.value().emitters.end(),
+        [](const auto& em) { return em.renderMode == atlantis::asset_system::VfxRenderMode::Ribbon; });
+    const auto programHandle = app.registerVfxProgramAvfx(avfxBytes);
+    if (!programHandle.has_value()) {
+      std::cerr << "atlantis_runtime: --vfx-preview: failed to register .avfx program\n";
+      (void)app.shutdown();
+      return toProcessExitCode(RuntimeExitReason::InitializationFailed);
+    }
+
+    const auto previewTransformForTick = [&](double elapsedSeconds) noexcept {
+      atlantis::runtime::VfxTransform xf{};
+      if (hasRibbonEmitter) {
+        const float angle = static_cast<float>(elapsedSeconds) * 4.2f;
+        xf.position = {std::cos(angle) * 1.4f, 1.4f + std::sin(angle * 0.5f) * 0.35f, std::sin(angle) * 1.4f};
+      } else {
+        xf.position = {0.0f, 1.0f, 0.0f};
+      }
+      xf.normal = {0.0f, 1.0f, 0.0f};
+      xf.scale = 1.0f;
+      return xf;
+    };
+
+    if (req.captureDir.has_value()) {
+      const std::filesystem::path captureDir = utf8Path(*req.captureDir);
+      std::error_code ec;
+      std::filesystem::create_directories(captureDir, ec);
+      if (ec) {
+        std::cerr << "atlantis_runtime: --vfx-capture-dir: cannot create directory: " << *req.captureDir << "\n";
+        (void)app.releaseVfxProgram(*programHandle);
+        (void)app.shutdown();
+        return toProcessExitCode(RuntimeExitReason::InitializationFailed);
+      }
+
+      const auto instanceHandle = app.vfxHost().playOneShot(
+          *programHandle, previewTransformForTick(0.0), req.seed.value_or(0U), req.seed.has_value());
+      if (!instanceHandle.has_value()) {
+        std::cerr << "atlantis_runtime: --vfx-preview: failed to spawn preview instance\n";
+        (void)app.releaseVfxProgram(*programHandle);
+        (void)app.shutdown();
+        return toProcessExitCode(RuntimeExitReason::InitializationFailed);
+      }
+
+      struct CaptureRecord {
+        std::uint32_t tick = 0U;
+        std::string file;
+        std::uint32_t width = 0U;
+        std::uint32_t height = 0U;
+        std::uint32_t liveParticles = 0U;
+        std::uint32_t liveRibbonPoints = 0U;
+        std::uint32_t visibleParticles = 0U;
+        std::uint64_t subEmitterSpawns = 0U;
+        std::uint64_t spawnRejected = 0U;
+      };
+      std::vector<CaptureRecord> records;
+      records.reserve(req.captureTicks.size());
+
+      std::uint64_t stepsApplied = 0U;
+      bool captureOk = true;
+      for (const std::uint32_t targetTick : req.captureTicks) {
+        const std::uint64_t targetSteps = static_cast<std::uint64_t>(targetTick) + 1ULL;
+        while (stepsApplied < targetSteps) {
+          if (hasRibbonEmitter) {
+            (void)app.vfxHost().setTransform(*instanceHandle,
+                                             previewTransformForTick(static_cast<double>(stepsApplied) / 60.0));
+          }
+          app.vfxHost().stepExactTicks(1U);
+          ++stepsApplied;
+        }
+        if (!app.shouldContinue()) {
+          captureOk = false;
+          break;
+        }
+        app.runFrame();
+        std::ostringstream name;
+        name << "tick_" << std::setw(4) << std::setfill('0') << targetTick << ".png";
+        const std::filesystem::path pngPath = captureDir / name.str();
+        const auto cap = app.captureImage(pngPath.generic_string());
+        if (cap.isErr()) {
+          std::cerr << "atlantis_runtime: --vfx-preview: captureImage failed at tick " << targetTick << "\n";
+          captureOk = false;
+          break;
+        }
+        const auto st = app.vfxHost().stats();
+        records.push_back(CaptureRecord{
+            .tick = targetTick,
+            .file = name.str(),
+            .width = cap.value().width,
+            .height = cap.value().height,
+            .liveParticles = st.liveParticles,
+            .liveRibbonPoints = st.liveRibbonPoints,
+            .visibleParticles = st.visibleParticles,
+            .subEmitterSpawns = st.subEmitterSpawns,
+            .spawnRejected = st.spawnRejected,
+        });
+      }
+
+      const auto finalStats = app.vfxHost().stats();
+      const auto jsonEscape = [](std::string_view s) {
+        std::string out;
+        out.reserve(s.size() + 8U);
+        for (char c : s) {
+          if (c == '\\') out += "\\\\";
+          else if (c == '"') out += "\\\"";
+          else out.push_back(c);
+        }
+        return out;
+      };
+      if (captureOk) {
+        std::ofstream report(captureDir / "vfx_preview_report.json", std::ios::binary | std::ios::trunc);
+        if (!report) {
+          captureOk = false;
+        } else {
+          report << "{\n"
+                 << "  \"schema\": \"atlantis.vfx_preview_report/1\",\n"
+                 << "  \"programId\": \"" << jsonEscape(decodedProgram.value().id) << "\",\n"
+                 << "  \"avfxPath\": \"" << jsonEscape(req.avfxPath) << "\",\n"
+                 << "  \"peakLiveParticles\": " << finalStats.peakLiveParticles << ",\n"
+                 << "  \"subEmitterSpawns\": " << finalStats.subEmitterSpawns << ",\n"
+                 << "  \"spawnRejected\": " << finalStats.spawnRejected << ",\n"
+                 << "  \"captures\": [\n";
+          for (std::size_t i = 0; i < records.size(); ++i) {
+            const auto& r = records[i];
+            report << "    {\"tick\": " << r.tick << ", \"file\": \"" << jsonEscape(r.file) << "\", \"width\": "
+                   << r.width << ", \"height\": " << r.height << ", \"liveParticles\": " << r.liveParticles
+                   << ", \"liveRibbonPoints\": " << r.liveRibbonPoints
+                   << ", \"visibleParticles\": " << r.visibleParticles
+                   << ", \"subEmitterSpawns\": " << r.subEmitterSpawns
+                   << ", \"spawnRejected\": " << r.spawnRejected << "}"
+                   << (i + 1U < records.size() ? "," : "") << "\n";
+          }
+          report << "  ]\n}\n";
+        }
+      }
+
+      (void)app.releaseVfxProgram(*programHandle);
+      const RuntimeExitReason reason = app.shutdown();
+      return captureOk ? toProcessExitCode(reason) : toProcessExitCode(RuntimeExitReason::InitializationFailed);
+    }
+
+    // Interactive live Vulkan preview loop until user closes the window.
+    // Spec 0292 R1: Polls the .avfx file every 250 ms and atomically hot-reloads on change.
+    const auto instanceHandle = app.vfxHost().playLooping(
+        *programHandle, previewTransformForTick(0.0), req.seed.value_or(0U), req.seed.has_value());
+    if (!instanceHandle.has_value()) {
+      std::cerr << "atlantis_runtime: --vfx-preview: failed to spawn looping preview instance\n";
+      (void)app.releaseVfxProgram(*programHandle);
+      (void)app.shutdown();
+      return toProcessExitCode(RuntimeExitReason::InitializationFailed);
+    }
+    std::error_code watchEc;
+    const std::filesystem::path watchedAvfxPath = utf8Path(req.avfxPath);
+    auto lastWriteTime = std::filesystem::last_write_time(watchedAvfxPath, watchEc);
+    std::uintmax_t lastFileSize = std::filesystem::file_size(watchedAvfxPath, watchEc);
+    auto lastWatchPoll = std::chrono::steady_clock::now();
+    auto lastTime = lastWatchPoll;
+    double elapsedSec = 0.0;
+    while (app.shouldContinue()) {
+      const auto now = std::chrono::steady_clock::now();
+      const double dt = std::clamp(std::chrono::duration<double>(now - lastTime).count(), 0.0, 0.1);
+      lastTime = now;
+      elapsedSec += dt;
+
+      if (now - lastWatchPoll >= std::chrono::milliseconds(250)) {
+        lastWatchPoll = now;
+        std::error_code pollEc;
+        const auto curWriteTime = std::filesystem::last_write_time(watchedAvfxPath, pollEc);
+        const auto curFileSize = pollEc ? 0U : std::filesystem::file_size(watchedAvfxPath, pollEc);
+        if (!pollEc && curFileSize > 0U && curFileSize <= (64ULL * 1024ULL * 1024ULL) &&
+            (curWriteTime != lastWriteTime || curFileSize != lastFileSize)) {
+          std::ifstream reloadIn(watchedAvfxPath, std::ios::binary | std::ios::ate);
+          if (reloadIn) {
+            const std::streamsize reloadBytesLen = reloadIn.tellg();
+            if (reloadBytesLen > 0) {
+              reloadIn.seekg(0, std::ios::beg);
+              std::vector<std::byte> reloadBytes(static_cast<std::size_t>(reloadBytesLen));
+              if (reloadIn.read(reinterpret_cast<char*>(reloadBytes.data()), reloadBytesLen)) {
+                lastWriteTime = curWriteTime;
+                lastFileSize = curFileSize;
+                const auto previewDecoded = atlantis::asset_system::decodeVfxArtifact(reloadBytes);
+                if (previewDecoded.isOk() && app.reloadVfxProgramAvfx(*programHandle, reloadBytes)) {
+                  hasRibbonEmitter = std::any_of(
+                      previewDecoded.value().emitters.begin(), previewDecoded.value().emitters.end(),
+                      [](const auto& em) { return em.renderMode == atlantis::asset_system::VfxRenderMode::Ribbon; });
+                  elapsedSec = 0.0;
+                  (void)app.vfxHost().setTransform(*instanceHandle, previewTransformForTick(0.0));
+                  std::cerr << "atlantis_runtime: --vfx-preview: hot-reloaded " << req.avfxPath
+                            << " (program=" << previewDecoded.value().id
+                            << ", emitters=" << previewDecoded.value().emitters.size() << ")\n";
+                } else {
+                  std::cerr << "atlantis_runtime: --vfx-preview: ignored invalid hot-reload of " << req.avfxPath
+                            << " (retaining last valid program)\n";
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (hasRibbonEmitter) {
+        (void)app.vfxHost().setTransform(*instanceHandle, previewTransformForTick(elapsedSec));
+      }
+      static_cast<void>(app.vfxHost().stepFixedSeconds(dt));
+      app.runFrame();
+    }
+    (void)app.releaseVfxProgram(*programHandle);
+    const RuntimeExitReason reason = app.shutdown();
+    return toProcessExitCode(reason);
+  }
 
   // Plan 0065 P5 (ADR-0129 D2, D3) / Spec 0194 R1.4 (ADR-0235 D2): the
   // authoring session's host. External `--catalog` runs are read-only by

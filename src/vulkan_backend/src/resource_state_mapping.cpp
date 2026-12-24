@@ -299,6 +299,14 @@ ImageBarrierPlan planTransition(ResourceState before, ResourceState after) {
   if (before == ResourceState::DepthAttachmentReadWrite && after == ResourceState::ShaderRead) {
     return depthAttachmentReadWriteToShaderRead();
   }
+  if (before == ResourceState::DepthAttachmentReadOnly && after == ResourceState::ShaderRead) {
+    return {.oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
+            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            .srcStage = depthStages,
+            .dstStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT};
+  }
   if (before == ResourceState::ShaderRead && after == ResourceState::TransferSource) {
     return shaderReadToTransferSource();
   }
@@ -412,6 +420,10 @@ BufferBarrierPlan planBufferTransition(ResourceState before, ResourceState after
                 isSrc ? VK_ACCESS_SHADER_WRITE_BIT : (VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT)};
       case ResourceState::FragmentStorageRead:
         return {VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, isSrc ? 0U : VK_ACCESS_SHADER_READ_BIT};
+      case ResourceState::VertexStorageRead:
+        return {VK_PIPELINE_STAGE_VERTEX_SHADER_BIT, isSrc ? 0U : VK_ACCESS_SHADER_READ_BIT};
+      case ResourceState::IndirectArgumentRead:
+        return {VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, isSrc ? 0U : VK_ACCESS_INDIRECT_COMMAND_READ_BIT};
       default:
         return {0, 0};
     }

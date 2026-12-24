@@ -34,6 +34,7 @@
 #include <atlantis/runtime/audio_host.h>
 #include <atlantis/runtime/bootstrap_config.h>
 #include <atlantis/runtime/decal_host.h>
+#include <atlantis/runtime/vfx_host.h>
 #include <atlantis/runtime/hud_host.h>
 #include <atlantis/runtime/lod_host.h>
 #include <atlantis/runtime/ui_render_host.h>
@@ -530,6 +531,24 @@ class RuntimeApplication {
   [[nodiscard]] bool unregisterMeshLodGroup(const atlantis::asset_system::AssetGuid& baseMeshGuid);
   [[nodiscard]] bool setGlobalLodBias(float lodBias, std::int32_t forcedLod) noexcept;
   [[nodiscard]] RuntimeLodStats lodStats() const noexcept;
+  // Hardware-instanced 3D VFX particle & ribbon host (Spec 0287 R3 / Spec 0288 R5 / Spec 0292 R1 / ADR 0324-0329).
+  [[nodiscard]] std::optional<std::uint32_t> registerVfxProgramAvfx(std::span<const std::byte> avfxBytes);
+  [[nodiscard]] std::optional<std::uint32_t> registerVfxProgramAsset(const atlantis::asset_system::AssetGuid& assetGuid);
+  [[nodiscard]] bool reloadVfxProgramAvfx(std::uint32_t handle, std::span<const std::byte> avfxBytes);
+  [[nodiscard]] bool releaseVfxProgram(std::uint32_t handle) noexcept;
+  [[nodiscard]] std::optional<std::uint32_t> registerVfxTextureRgba8(std::uint32_t width, std::uint32_t height,
+                                                                     std::span<const std::uint8_t> rgbaPixels,
+                                                                     bool nearestFilter = false);
+  [[nodiscard]] bool releaseVfxTexture(std::uint32_t handle);
+  [[nodiscard]] bool attachVfxToEntity(std::uint64_t instanceHandle,
+                                       const atlantis::asset_system::EntityGuid& entityGuid,
+                                       std::array<float, 3> localOffset = {0.0f, 0.0f, 0.0f}, float scale = 1.0f,
+                                       bool followRotation = true, bool autoDrainOnDestroy = true);
+  [[nodiscard]] bool detachVfxFromEntity(std::uint64_t instanceHandle) noexcept;
+  void clearVfxEntityAttachments() noexcept;
+  void syncAttachedVfxInstances();
+  [[nodiscard]] VfxHost& vfxHost() noexcept { return vfxHost_; }
+  [[nodiscard]] const VfxHost& vfxHost() const noexcept { return vfxHost_; }
   [[nodiscard]] std::optional<std::uint32_t> loadAudioWav(const std::string& utf8Path);
   [[nodiscard]] bool unloadAudioClip(std::uint32_t clipId);
   [[nodiscard]] bool playAudioSfx(std::uint32_t clipId, float volume, float pitch, float pan = 0.0f);
@@ -728,6 +747,17 @@ class RuntimeApplication {
   DecalHost decalHost_;
   WaterHost waterHost_;
   LodHost lodHost_;
+  struct VfxEntityAttachment {
+    std::uint64_t instanceHandle = 0U;
+    atlantis::asset_system::EntityGuid entityGuid{};
+    std::array<float, 3> localOffset{0.0f, 0.0f, 0.0f};
+    float scale = 1.0f;
+    bool followRotation = true;
+    bool autoDrainOnDestroy = true;
+  };
+
+  VfxHost vfxHost_;
+  std::vector<VfxEntityAttachment> vfxEntityAttachments_;
   AudioHost audioHost_;
   std::unique_ptr<atlantis::rhi::Buffer> cameraBuffer_;
 

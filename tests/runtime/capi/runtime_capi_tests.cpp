@@ -7,6 +7,7 @@
 #include <atlantis/asset_system/cook_scene.h>
 #include <atlantis/asset_system/mesh_artifact.h>
 #include <atlantis/asset_system/scene_artifact.h>
+#include <atlantis/asset_system/vfx_artifact.h>
 #include <atlantis/platform/platform_event.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -200,6 +201,21 @@ TEST_CASE("C11 header conformance and ABI validation errors", "[runtime_capi]") 
   CHECK(atlantis_rt_android_attach_surface(nullptr, nullptr) == ATLANTIS_RESULT_REFUSED);
   CHECK(atlantis_rt_android_surface_changed(1280u, 720u) == ATLANTIS_RESULT_REFUSED);
   CHECK(atlantis_rt_android_detach_surface() == ATLANTIS_RESULT_REFUSED);
+
+  // Spec 0278 R4: v1.14 VFX ABI validation errors on null handles.
+  uint32_t vfxProg = 0u, vfxTex = 0u;
+  AtlantisVfxStats vfxSt{};
+  vfxSt.struct_size = sizeof(AtlantisVfxStats);
+  AtlantisVfxCommand vfxCmd{};
+  vfxCmd.struct_size = sizeof(AtlantisVfxCommand);
+  CHECK(atlantis_rt_vfx_register_program_avfx(nullptr, nullptr, 0u, &vfxProg) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_vfx_register_program_asset(nullptr, nullptr, &vfxProg) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_vfx_release_program(nullptr, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_vfx_upload_texture_rgba8(nullptr, 4u, 4u, nullptr, 0u, ATLANTIS_UI_FILTER_LINEAR, &vfxTex) ==
+        ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_vfx_release_texture(nullptr, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_vfx_submit_commands(nullptr, &vfxCmd, 1u, nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_vfx_get_stats(nullptr, &vfxSt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
 }
 
 TEST_CASE("live Vulkan runtime lifecycle, atomic Transform+WorldMatrix, input, remote, and thread guard",
@@ -1454,6 +1470,265 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
   REQUIRE(atlantis_rt_lod_unregister_mesh_group(rt, &lodMeshGuids[0]) == ATLANTIS_RESULT_OK);
   CHECK(atlantis_rt_lod_unregister_mesh_group(rt, &lodMeshGuids[0]) == ATLANTIS_RESULT_NOT_FOUND);
   REQUIRE(atlantis_rt_lod_set_global_bias(rt, 0.0f, -1) == ATLANTIS_RESULT_OK);
+
+  // Spec 0287 R4: C ABI v1.18 VFX program/texture registration, batched commands, live render & PNG capture.
+  {
+    const auto impactAvfx = atlantis::asset_system::encodeVfxArtifact(atlantis::asset_system::makeImpactMetalProgram());
+    REQUIRE(impactAvfx.isOk());
+    uint32_t vfxProg = 0u;
+    const uint8_t badAvfx[4] = {'N', 'O', 'P', 'E'};
+    CHECK(atlantis_rt_vfx_register_program_avfx(rt, badAvfx, sizeof(badAvfx), &vfxProg) ==
+          ATLANTIS_RESULT_INVALID_ARGUMENT);
+    REQUIRE(atlantis_rt_vfx_register_program_avfx(
+                rt, reinterpret_cast<const uint8_t*>(impactAvfx.value().data()),
+                static_cast<uint32_t>(impactAvfx.value().size()), &vfxProg) == ATLANTIS_RESULT_OK);
+    REQUIRE(vfxProg != 0u);
+
+    uint32_t vfxTex = 0u;
+    REQUIRE(atlantis_rt_vfx_upload_texture_rgba8(rt, 4u, 4u, texPixels, sizeof(texPixels), ATLANTIS_UI_FILTER_LINEAR,
+                                                 &vfxTex) == ATLANTIS_RESULT_OK);
+    REQUIRE(vfxTex != 0u);
+
+    AtlantisVfxCommand cmds[3]{};
+    cmds[0].struct_size = sizeof(AtlantisVfxCommand);
+    cmds[0].kind = ATLANTIS_VFX_CMD_PLAY_ONESHOT;
+    cmds[0].program_handle = vfxProg;
+    cmds[0].use_seed_override = 1u;
+    cmds[0].seed = 42u;
+    cmds[0].position[0] = 0.0f; cmds[0].position[1] = 1.0f; cmds[0].position[2] = 0.0f;
+    cmds[0].normal[0] = 0.0f; cmds[0].normal[1] = 1.0f; cmds[0].normal[2] = 0.0f;
+    cmds[0].scale = 1.0f;
+
+    cmds[1].struct_size = sizeof(AtlantisVfxCommand);
+    cmds[1].kind = ATLANTIS_VFX_CMD_STEP_TICKS;
+    cmds[1].step_ticks = 1u;  // evaluates tick 0 -> 73 particles
+
+    cmds[2].struct_size = sizeof(AtlantisVfxCommand);
+    cmds[2].kind = ATLANTIS_VFX_CMD_STEP_TICKS;
+    cmds[2].step_ticks = 10u;  // advances to tick 10 -> 72 particles
+
+    AtlantisVfxCommandResult res[3]{};
+    REQUIRE(atlantis_rt_vfx_submit_commands(rt, cmds, 3u, res) == ATLANTIS_RESULT_OK);
+    CHECK(res[0].result == ATLANTIS_RESULT_OK);
+    CHECK(res[0].instance_handle != 0u);
+    CHECK(res[1].result == ATLANTIS_RESULT_OK);
+    CHECK(res[2].result == ATLANTIS_RESULT_OK);
+
+    AtlantisVfxStats vfxStats{};
+    vfxStats.struct_size = sizeof(AtlantisVfxStats);
+    REQUIRE(atlantis_rt_vfx_get_stats(rt, &vfxStats) == ATLANTIS_RESULT_OK);
+    CHECK(vfxStats.active_instances == 1u);
+    CHECK(vfxStats.live_particles == 72u);
+
+    REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+    const std::filesystem::path vfxCapPng = capDir / "frame_vfx.png";
+    std::filesystem::create_directories(capDir, capEc);
+    REQUIRE(atlantis_rt_capture_frame_png(rt, vfxCapPng.generic_string().c_str(), &capW, &capH) == ATLANTIS_RESULT_OK);
+    CHECK(capW > 0u);
+    CHECK(capH > 0u);
+    std::filesystem::remove_all(capDir, capEc);
+
+    AtlantisVfxCommand clearCmd{};
+    clearCmd.struct_size = sizeof(AtlantisVfxCommand);
+    clearCmd.kind = ATLANTIS_VFX_CMD_CLEAR_ALL;
+    REQUIRE(atlantis_rt_vfx_submit_commands(rt, &clearCmd, 1u, nullptr) == ATLANTIS_RESULT_OK);
+    REQUIRE(atlantis_rt_vfx_get_stats(rt, &vfxStats) == ATLANTIS_RESULT_OK);
+    CHECK(vfxStats.active_instances == 0u);
+    CHECK(vfxStats.live_particles == 0u);
+
+    REQUIRE(atlantis_rt_vfx_release_texture(rt, vfxTex) == ATLANTIS_RESULT_OK);
+    CHECK(atlantis_rt_vfx_release_texture(rt, vfxTex) == ATLANTIS_RESULT_NOT_FOUND);
+    REQUIRE(atlantis_rt_vfx_release_program(rt, vfxProg) == ATLANTIS_RESULT_OK);
+    CHECK(atlantis_rt_vfx_release_program(rt, vfxProg) == ATLANTIS_RESULT_NOT_FOUND);
+
+    // Spec 0285 R1/R5: register cooked type=vfx catalog asset (assets:vfx/impact_metal.vfx.json) by GUID, step & render!
+    const auto impactGuid = atlantis::asset_system::parseAssetGuid("a1f20285-0001-4a2b-8c3d-100000000001").value();
+    AtlantisGuid capiImpactGuid{};
+    std::memcpy(capiImpactGuid.bytes, impactGuid.bytes.data(), 16u);
+    uint32_t catalogProg = 0u;
+    REQUIRE(atlantis_rt_vfx_register_program_asset(rt, &capiImpactGuid, &catalogProg) == ATLANTIS_RESULT_OK);
+    CHECK(catalogProg != 0u);
+    cmds[0].program_handle = catalogProg;
+    REQUIRE(atlantis_rt_vfx_submit_commands(rt, cmds, 2u, res) == ATLANTIS_RESULT_OK);
+    CHECK(res[0].result == ATLANTIS_RESULT_OK);
+    CHECK(res[0].instance_handle != 0u);
+    REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+    REQUIRE(atlantis_rt_vfx_submit_commands(rt, &clearCmd, 1u, nullptr) == ATLANTIS_RESULT_OK);
+    REQUIRE(atlantis_rt_vfx_release_program(rt, catalogProg) == ATLANTIS_RESULT_OK);
+
+    // Spec 0289 R1/R3/R5: register cooked .avfx v3 catalog asset (assets:vfx/firework_burst.vfx.json),
+    // step past tick 18 to trigger OnDeath sub-emitters (24 sub_sparks + 8 lit/fogged smoke_puff = 32 live), and render!
+    const auto fireworkGuid = atlantis::asset_system::parseAssetGuid("a1f20287-0001-4a2b-8c3d-100000000001").value();
+    AtlantisGuid capiFireworkGuid{};
+    std::memcpy(capiFireworkGuid.bytes, fireworkGuid.bytes.data(), 16u);
+    uint32_t fireworkProg = 0u;
+    REQUIRE(atlantis_rt_vfx_register_program_asset(rt, &capiFireworkGuid, &fireworkProg) == ATLANTIS_RESULT_OK);
+    CHECK(fireworkProg != 0u);
+    AtlantisVfxCommand fwCmds[2]{};
+    fwCmds[0].struct_size = sizeof(AtlantisVfxCommand);
+    fwCmds[0].kind = ATLANTIS_VFX_CMD_PLAY_ONESHOT;
+    fwCmds[0].program_handle = fireworkProg;
+    fwCmds[0].position[1] = 1.0f;
+    fwCmds[0].normal[1] = 1.0f;
+    fwCmds[0].scale = 1.0f;
+    fwCmds[1].struct_size = sizeof(AtlantisVfxCommand);
+    fwCmds[1].kind = ATLANTIS_VFX_CMD_STEP_TICKS;
+    fwCmds[1].step_ticks = 19u;  // evaluates ticks 0..18 -> shell dies at tick 18 -> 32 child particles!
+    AtlantisVfxCommandResult fwRes[2]{};
+    REQUIRE(atlantis_rt_vfx_submit_commands(rt, fwCmds, 2u, fwRes) == ATLANTIS_RESULT_OK);
+    CHECK(fwRes[0].result == ATLANTIS_RESULT_OK);
+    CHECK(fwRes[0].instance_handle != 0u);
+    AtlantisVfxStats fwStats{};
+    fwStats.struct_size = sizeof(AtlantisVfxStats);
+    REQUIRE(atlantis_rt_vfx_get_stats(rt, &fwStats) == ATLANTIS_RESULT_OK);
+    CHECK(fwStats.live_particles == 32u);
+    REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+    REQUIRE(atlantis_rt_vfx_submit_commands(rt, &clearCmd, 1u, nullptr) == ATLANTIS_RESULT_OK);
+    REQUIRE(atlantis_rt_vfx_release_program(rt, fireworkProg) == ATLANTIS_RESULT_OK);
+
+    // Spec 0290 R1/R2/R3: register cooked .avfx v4 debris_shatter (3D Shard Mesh + Bounce + OnCollision sub-emitters),
+    // step past ground bounce, render live frame + PNG capture with VVL=0, then test entity-attached VFX lifecycle!
+    const auto debrisGuid = atlantis::asset_system::parseAssetGuid("a1f20290-0002-4a2b-8c3d-100000000002").value();
+    AtlantisGuid capiDebrisGuid{};
+    std::memcpy(capiDebrisGuid.bytes, debrisGuid.bytes.data(), 16u);
+    uint32_t debrisProg = 0u;
+    REQUIRE(atlantis_rt_vfx_register_program_asset(rt, &capiDebrisGuid, &debrisProg) == ATLANTIS_RESULT_OK);
+    CHECK(debrisProg != 0u);
+    AtlantisVfxCommand debCmds[2]{};
+    debCmds[0].struct_size = sizeof(AtlantisVfxCommand);
+    debCmds[0].kind = ATLANTIS_VFX_CMD_PLAY_ONESHOT;
+    debCmds[0].program_handle = debrisProg;
+    debCmds[0].normal[1] = 1.0f;
+    debCmds[0].scale = 1.0f;
+    debCmds[1].struct_size = sizeof(AtlantisVfxCommand);
+    debCmds[1].kind = ATLANTIS_VFX_CMD_STEP_TICKS;
+    debCmds[1].step_ticks = 56u;  // rock shards bounce on y=0 and spawn OnCollision sparks + dust!
+    AtlantisVfxCommandResult debRes[2]{};
+    REQUIRE(atlantis_rt_vfx_submit_commands(rt, debCmds, 2u, debRes) == ATLANTIS_RESULT_OK);
+    CHECK(debRes[0].result == ATLANTIS_RESULT_OK);
+    AtlantisVfxStats debStats{};
+    debStats.struct_size = sizeof(AtlantisVfxStats);
+    REQUIRE(atlantis_rt_vfx_get_stats(rt, &debStats) == ATLANTIS_RESULT_OK);
+    CHECK(debStats.live_particles > 20u);  // 20 bouncing 3D shards + OnCollision sub-emitter sparks/dust!
+    REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+    const std::filesystem::path meshCapPng = capDir / "frame_vfx_f4_mesh.png";
+    std::filesystem::create_directories(capDir, capEc);
+    REQUIRE(atlantis_rt_capture_frame_png(rt, meshCapPng.generic_string().c_str(), &capW, &capH) == ATLANTIS_RESULT_OK);
+    CHECK(capW > 0u);
+    CHECK(capH > 0u);
+    std::filesystem::remove_all(capDir, capEc);
+    REQUIRE(atlantis_rt_vfx_submit_commands(rt, &clearCmd, 1u, nullptr) == ATLANTIS_RESULT_OK);
+    REQUIRE(atlantis_rt_vfx_release_program(rt, debrisProg) == ATLANTIS_RESULT_OK);
+
+    // Spec 0290 R3: Entity-attached VFX tracks moving entity and auto-drains when host entity is destroyed!
+    const auto ribbonGuid = atlantis::asset_system::parseAssetGuid("a1f20285-0002-4a2b-8c3d-100000000002").value();
+    AtlantisGuid capiRibbonGuid{};
+    std::memcpy(capiRibbonGuid.bytes, ribbonGuid.bytes.data(), 16u);
+    uint32_t ribbonProg = 0u;
+    REQUIRE(atlantis_rt_vfx_register_program_asset(rt, &capiRibbonGuid, &ribbonProg) == ATLANTIS_RESULT_OK);
+
+    const AtlantisGuid hostEntGuid = makeGuid("f4e02900-0001-4a2b-8c3d-100000000001");
+    AtlantisSpawnEntityDesc spawnDesc{};
+    spawnDesc.struct_size = sizeof(AtlantisSpawnEntityDesc);
+    spawnDesc.entity_guid = hostEntGuid;
+    spawnDesc.transform.struct_size = sizeof(AtlantisTransform);
+    spawnDesc.transform.position[0] = 0.0f;
+    spawnDesc.transform.position[1] = 1.0f;
+    spawnDesc.transform.position[2] = 0.0f;
+    spawnDesc.transform.scale[0] = 1.0f;
+    spawnDesc.transform.scale[1] = 1.0f;
+    spawnDesc.transform.scale[2] = 1.0f;
+    spawnDesc.active = 1u;
+    uint64_t spawnedGen = 0u;
+    REQUIRE(atlantis_rt_spawn_entity(rt, &spawnDesc, &spawnedGen) == ATLANTIS_RESULT_OK);
+
+    AtlantisVfxCommand playRib{};
+    playRib.struct_size = sizeof(AtlantisVfxCommand);
+    playRib.kind = ATLANTIS_VFX_CMD_PLAY_LOOPING;
+    playRib.program_handle = ribbonProg;
+    playRib.normal[1] = 1.0f;
+    playRib.scale = 1.0f;
+    AtlantisVfxCommandResult playRibRes{};
+    REQUIRE(atlantis_rt_vfx_submit_commands(rt, &playRib, 1u, &playRibRes) == ATLANTIS_RESULT_OK);
+    REQUIRE(playRibRes.result == ATLANTIS_RESULT_OK);
+    REQUIRE(playRibRes.instance_handle != 0u);
+
+    AtlantisVfxCommand attachCmd{};
+    attachCmd.struct_size = sizeof(AtlantisVfxCommand);
+    attachCmd.kind = ATLANTIS_VFX_CMD_ATTACH_ENTITY;
+    attachCmd.instance_handle = playRibRes.instance_handle;
+    std::memcpy(attachCmd.param_id, hostEntGuid.bytes, 16u);
+    attachCmd.position[1] = 0.5f;  // local offset +0.5 Y
+    attachCmd.scale = 1.0f;
+    attachCmd.use_seed_override = 1u;  // followRotation = true
+    attachCmd.stop_mode = 1u;          // autoDrainOnDestroy = true
+    AtlantisVfxCommandResult attachRes{};
+    REQUIRE(atlantis_rt_vfx_submit_commands(rt, &attachCmd, 1u, &attachRes) == ATLANTIS_RESULT_OK);
+    CHECK(attachRes.result == ATLANTIS_RESULT_OK);
+
+    // Move host entity across 4 steps -> attached ribbon samples moving trail points cleanly.
+    AtlantisVfxCommand stepOne{};
+    stepOne.struct_size = sizeof(AtlantisVfxCommand);
+    stepOne.kind = ATLANTIS_VFX_CMD_STEP_TICKS;
+    stepOne.step_ticks = 1u;
+    for (int s = 0; s < 4; ++s) {
+      AtlantisTransform tr{};
+      tr.struct_size = sizeof(AtlantisTransform);
+      tr.position[0] = static_cast<float>(s) * 0.6f;
+      tr.position[1] = 1.0f;
+      tr.position[2] = 0.0f;
+      tr.scale[0] = 1.0f; tr.scale[1] = 1.0f; tr.scale[2] = 1.0f;
+      REQUIRE(atlantis_rt_set_entity_transform(rt, &hostEntGuid, &tr) == ATLANTIS_RESULT_OK);
+      REQUIRE(atlantis_rt_vfx_submit_commands(rt, &stepOne, 1u, nullptr) == ATLANTIS_RESULT_OK);
+    }
+    REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+    // Destroy host entity -> next VFX step automatically transitions attached instance to Drain and finishes after tail expires.
+    uint8_t entAlive = 0u;
+    uint64_t entGen = 0u;
+    REQUIRE(atlantis_rt_get_entity_generation(rt, &hostEntGuid, &entAlive, &entGen) == ATLANTIS_RESULT_OK);
+    CHECK(entAlive == 1u);
+    REQUIRE(atlantis_rt_destroy_entity(rt, &hostEntGuid, entGen) == ATLANTIS_RESULT_OK);
+    AtlantisVfxCommand drainSteps{};
+    drainSteps.struct_size = sizeof(AtlantisVfxCommand);
+    drainSteps.kind = ATLANTIS_VFX_CMD_STEP_TICKS;
+    drainSteps.step_ticks = 45u;
+    REQUIRE(atlantis_rt_vfx_submit_commands(rt, &drainSteps, 1u, nullptr) == ATLANTIS_RESULT_OK);
+    AtlantisVfxStats afterDrain{};
+    afterDrain.struct_size = sizeof(AtlantisVfxStats);
+    REQUIRE(atlantis_rt_vfx_get_stats(rt, &afterDrain) == ATLANTIS_RESULT_OK);
+    CHECK(afterDrain.active_instances == 0u);
+    REQUIRE(atlantis_rt_vfx_release_program(rt, ribbonProg) == ATLANTIS_RESULT_OK);
+
+    // Spec 0291 F5: Register & run official catalog assets gpu_ember_storm (GPU Compute + Depth Collision)
+    // and custom_mesh_barrage (Custom StaticMesh dimpled sphere + local lights) live on Vulkan GPU (VVL=0).
+    for (const char* f5GuidStr : {"a1f20291-0001-4a2b-8c3d-100000000001", "a1f20291-0002-4a2b-8c3d-100000000002"}) {
+      const auto f5Guid = atlantis::asset_system::parseAssetGuid(f5GuidStr).value();
+      AtlantisGuid capiF5Guid{};
+      std::memcpy(capiF5Guid.bytes, f5Guid.bytes.data(), 16u);
+      uint32_t f5Prog = 0u;
+      REQUIRE(atlantis_rt_vfx_register_program_asset(rt, &capiF5Guid, &f5Prog) == ATLANTIS_RESULT_OK);
+      REQUIRE(f5Prog != 0u);
+
+      AtlantisVfxCommand f5Cmds[2]{};
+      f5Cmds[0].struct_size = sizeof(AtlantisVfxCommand);
+      f5Cmds[0].kind = ATLANTIS_VFX_CMD_PLAY_ONESHOT;
+      f5Cmds[0].program_handle = f5Prog;
+      f5Cmds[0].position[1] = 0.5f;
+      f5Cmds[0].normal[1] = 1.0f;
+      f5Cmds[0].scale = 1.0f;
+      f5Cmds[1].struct_size = sizeof(AtlantisVfxCommand);
+      f5Cmds[1].kind = ATLANTIS_VFX_CMD_STEP_TICKS;
+      f5Cmds[1].step_ticks = 20u;
+      AtlantisVfxCommandResult f5Res[2]{};
+      REQUIRE(atlantis_rt_vfx_submit_commands(rt, f5Cmds, 2u, f5Res) == ATLANTIS_RESULT_OK);
+      CHECK(f5Res[0].result == ATLANTIS_RESULT_OK);
+      REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+      REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+      REQUIRE(atlantis_rt_vfx_submit_commands(rt, &clearCmd, 1u, nullptr) == ATLANTIS_RESULT_OK);
+      REQUIRE(atlantis_rt_vfx_release_program(rt, f5Prog) == ATLANTIS_RESULT_OK);
+    }
+  }
 
   REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);

@@ -1052,6 +1052,10 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       (params.projectedDecals != nullptr && !params.projectedDecals->batches.empty()) ? params.projectedDecals : nullptr;
   const WaterSurfacesInput* waterSurfaces =
       (params.waterSurfaces != nullptr && params.waterSurfaces->instanceCount > 0U) ? params.waterSurfaces : nullptr;
+  const VfxRenderInput* vfxParticles =
+      (!opaqueOnly && params.vfxParticles != nullptr && params.vfxParticles->hasVisibleParticles())
+          ? params.vfxParticles
+          : nullptr;
   FrameDrawStats drawStats{};
   std::uint32_t instanceCursor = 0;
   std::uint32_t skinCursor = 0;
@@ -1558,6 +1562,125 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       else record.template operator()<DrawView::Main, false>(nullptr);
     }
   };
+  const auto drawBlends = [&, planar, localShadow, vfxParticles](rhi::CommandList& cmd) {
+    const auto begin = std::ranges::find_if(drawOrder, [&](auto index) { return isBlended(drawItems[index]); });
+    std::size_t cursor = static_cast<std::size_t>(begin - drawOrder.begin());
+    std::size_t blendEnd = cursor;
+    while (blendEnd < drawOrder.size() &&
+           drawItems[drawOrder[blendEnd]].material->alphaMode() != MaterialAlphaMode::Additive) {
+      ++blendEnd;
+    }
+
+    const auto emitSceneRun = [&](std::size_t& cur, std::size_t limit) {
+      const std::uint32_t index = drawOrder[cur];
+      const DrawItem& item = drawItems[index];
+      const bool receivesPlanar = (planar != nullptr) && item.planarReceiver;
+      rhi::Pipeline* instPipeline =
+          (!receivesPlanar && item.skinBuffer == nullptr && instancing &&
+           index < instancing->mainPipelinesByDrawItem.size())
+              ? instancing->mainPipelinesByDrawItem[index]
+              : nullptr;
+      if (instPipeline != nullptr) {
+        std::size_t runEnd = cur + 1;
+        while (runEnd < limit) {
+          const std::uint32_t nextIdx = drawOrder[runEnd];
+          const DrawItem& nextItem = drawItems[nextIdx];
+          if (nextItem.skinBuffer != nullptr) break;
+          if (planar != nullptr && nextItem.planarReceiver) break;
+          if (nextIdx >= instancing->mainPipelinesByDrawItem.size() ||
+              instancing->mainPipelinesByDrawItem[nextIdx] != instPipeline) {
+            break;
+          }
+          if (nextItem.material != item.material || nextItem.mesh != item.mesh) break;
+          if (localShadow && nextItem.localShadowPipeline != item.localShadowPipeline) break;
+          ++runEnd;
+        }
+        const std::span<const std::uint32_t> run{drawOrder.data() + cur, runEnd - cur};
+        if (const auto firstInstance = writeInstanceMatrices(instancing, instanceCursor, drawItems, run)) {
+          if (planar) {
+            drawInstancedBatch<DrawView::MainWithPlanar>(
+                cmd, *instPipeline, *instancing->instanceBuffer, item, static_cast<std::uint32_t>(run.size()),
+                *firstInstance, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler, localShadow,
+                nullptr, nullptr);
+          } else {
+            drawInstancedBatch<DrawView::Main>(cmd, *instPipeline, *instancing->instanceBuffer, item,
+                                               static_cast<std::uint32_t>(run.size()), *firstInstance,
+                                               cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
+                                               localShadow, nullptr, nullptr);
+          }
+          ++drawStats.mainPassDrawCalls;
+          cur = runEnd;
+          return;
+        }
+      }
+      if (planar)
+        drawOne<DrawView::MainWithPlanar>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
+                                          shadowMapSampler, localShadow, planar, nullptr);
+      else
+        drawOne<DrawView::Main>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
+                                shadowMapSampler, localShadow, nullptr, nullptr);
+      ++drawStats.mainPassDrawCalls;
+      ++cur;
+    };
+
+    const auto meshDistSq = [&](std::uint32_t drawIndex) -> float {
+      if (!cameraWorldPosition.has_value()) return 0.0f;
+      const DrawItem& item = drawItems[drawIndex];
+      const auto p = transformPoint(item.objectToWorld, item.mesh->localBoundsCentre());
+      const auto& c = *cameraWorldPosition;
+      const float dx = p[0] - c[0];
+      const float dy = p[1] - c[1];
+      const float dz = p[2] - c[2];
+      return dx * dx + dy * dy + dz * dz;
+    };
+
+    // Spec 0290 R2 / ADR 0327 D3: hardware-instanced 3D VFX Mesh particles (PremultipliedAlpha).
+    if (vfxParticles != nullptr && !vfxParticles->blendMeshBatches.empty()) {
+      drawStats.mainPassDrawCalls +=
+          recordVfxMeshBatches(cmd, cameraUniformBuffer, *vfxParticles, vfxParticles->blendMeshBatches);
+    }
+
+    // Spec 0278 R2: two-pointer back-to-front merge interleaving scene Blend meshes and Blend VFX particles.
+    const std::size_t vfxBlendCount = vfxParticles != nullptr ? vfxParticles->blendParticles.size() : 0U;
+    std::size_t vfxBlendIdx = 0U;
+    const std::size_t vfxRibbonCount = vfxParticles != nullptr ? vfxParticles->blendRibbonBatches.size() : 0U;
+    std::size_t vfxRibbonIdx = 0U;
+    while (cursor < blendEnd || vfxBlendIdx < vfxBlendCount || vfxRibbonIdx < vfxRibbonCount) {
+      const float meshD = cursor < blendEnd ? meshDistSq(drawOrder[cursor]) : -1.0f;
+      const float sprD = vfxBlendIdx < vfxBlendCount ? vfxParticles->blendParticles[vfxBlendIdx].sortDistanceSq : -1.0f;
+      const float ribD = vfxRibbonIdx < vfxRibbonCount ? vfxParticles->blendRibbonBatches[vfxRibbonIdx].sortDistanceSq : -1.0f;
+      if (vfxBlendIdx < vfxBlendCount && sprD >= meshD && sprD >= ribD) {
+        const float barrier = std::max(meshD, ribD);
+        std::size_t vfxRunEnd = vfxBlendIdx + 1U;
+        while (vfxRunEnd < vfxBlendCount &&
+               vfxParticles->blendParticles[vfxRunEnd].sortDistanceSq >= barrier) {
+          ++vfxRunEnd;
+        }
+        drawStats.mainPassDrawCalls +=
+            recordVfxBlendRange(cmd, cameraUniformBuffer, *vfxParticles, vfxBlendIdx, vfxRunEnd);
+        vfxBlendIdx = vfxRunEnd;
+      } else if (vfxRibbonIdx < vfxRibbonCount && ribD >= meshD) {
+        drawStats.mainPassDrawCalls += recordVfxRibbonRange(
+            cmd, cameraUniformBuffer, *vfxParticles, vfxParticles->blendRibbonBatches, vfxRibbonIdx, vfxRibbonIdx + 1U);
+        ++vfxRibbonIdx;
+      } else {
+        const float barrier = std::max(sprD, ribD);
+        std::size_t meshRunLimit = cursor + 1U;
+        while (meshRunLimit < blendEnd && meshDistSq(drawOrder[meshRunLimit]) > barrier) {
+          ++meshRunLimit;
+        }
+        emitSceneRun(cursor, meshRunLimit);
+      }
+    }
+
+    // Scene Additive meshes followed by state-sorted Additive VFX particle batches.
+    while (cursor < drawOrder.size()) {
+      emitSceneRun(cursor, drawOrder.size());
+    }
+    if (vfxParticles != nullptr) {
+      drawStats.mainPassDrawCalls += recordVfxAdditiveBatches(cmd, cameraUniformBuffer, *vfxParticles);
+    }
+  };
   if (opaqueProbe) {
     builder.setExecute(drawPass, [&](rhi::CommandList& cmd) {
       if (!opaqueProbe->mixedMaterials) {
@@ -1712,67 +1835,17 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true, true>(cmd); });
   } else if (opaqueOnly || temporal || depthOfField || projectedDecals || waterSurfaces) {
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true>(cmd); });
+  } else if (vfxParticles != nullptr && vfxParticles->hasBlendPassVfx()) {
+    builder.setExecute(drawPass, [recordScene, drawBlends](rhi::CommandList& cmd) {
+      recordScene.template operator()<true>(cmd);
+      drawBlends(cmd);
+    });
   } else {
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<false>(cmd); });
   }
 
   auto postResource = hdrResource;
   auto* postColor = &hdrColorTarget;
-  const auto drawBlends = [&, planar, localShadow](rhi::CommandList& cmd) {
-    const auto begin = std::ranges::find_if(drawOrder, [&](auto index) { return isBlended(drawItems[index]); });
-    std::size_t cursor = static_cast<std::size_t>(begin - drawOrder.begin());
-    while (cursor < drawOrder.size()) {
-      const std::uint32_t index = drawOrder[cursor];
-      const DrawItem& item = drawItems[index];
-      const bool receivesPlanar = (planar != nullptr) && item.planarReceiver;
-      rhi::Pipeline* instPipeline =
-          (!receivesPlanar && item.skinBuffer == nullptr && instancing &&
-           index < instancing->mainPipelinesByDrawItem.size())
-              ? instancing->mainPipelinesByDrawItem[index]
-              : nullptr;
-      if (instPipeline != nullptr) {
-        std::size_t runEnd = cursor + 1;
-        while (runEnd < drawOrder.size()) {
-          const std::uint32_t nextIdx = drawOrder[runEnd];
-          const DrawItem& nextItem = drawItems[nextIdx];
-          if (nextItem.skinBuffer != nullptr) break;
-          if (planar != nullptr && nextItem.planarReceiver) break;
-          if (nextIdx >= instancing->mainPipelinesByDrawItem.size() ||
-              instancing->mainPipelinesByDrawItem[nextIdx] != instPipeline) {
-            break;
-          }
-          if (nextItem.material != item.material || nextItem.mesh != item.mesh) break;
-          if (localShadow && nextItem.localShadowPipeline != item.localShadowPipeline) break;
-          ++runEnd;
-        }
-        const std::span<const std::uint32_t> run{drawOrder.data() + cursor, runEnd - cursor};
-        if (const auto firstInstance = writeInstanceMatrices(instancing, instanceCursor, drawItems, run)) {
-          if (planar) {
-            drawInstancedBatch<DrawView::MainWithPlanar>(
-                cmd, *instPipeline, *instancing->instanceBuffer, item, static_cast<std::uint32_t>(run.size()),
-                *firstInstance, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler, localShadow,
-                nullptr, nullptr);
-          } else {
-            drawInstancedBatch<DrawView::Main>(cmd, *instPipeline, *instancing->instanceBuffer, item,
-                                               static_cast<std::uint32_t>(run.size()), *firstInstance,
-                                               cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
-                                               localShadow, nullptr, nullptr);
-          }
-          ++drawStats.mainPassDrawCalls;
-          cursor = runEnd;
-          continue;
-        }
-      }
-      if (planar)
-        drawOne<DrawView::MainWithPlanar>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
-                                          shadowMapSampler, localShadow, planar, nullptr);
-      else
-        drawOne<DrawView::Main>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
-                                shadowMapSampler, localShadow, nullptr, nullptr);
-      ++drawStats.mainPassDrawCalls;
-      ++cursor;
-    }
-  };
   const auto diffuseGiResourceBase = bloomResourceBase;
   if (diffuseGi) {
     const auto diffuseResponse = builder.declareResource("ssgi_diffuse_response");
@@ -2449,7 +2522,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   }
 
   const bool hasTransparentDraw =
-      std::ranges::any_of(drawOrder, [&](auto index) { return isBlended(drawItems[index]); });
+      std::ranges::any_of(drawOrder, [&](auto index) { return isBlended(drawItems[index]); }) ||
+      (vfxParticles != nullptr && vfxParticles->hasBlendPassVfx());
   const bool waterBlendContinuation =
       !opaqueProbe && waterSurfaces != nullptr && hasTransparentDraw &&
       waterSurfaces->blendContinuation != nullptr && waterSurfaces->blendCopyPipeline != nullptr &&
@@ -2505,6 +2579,103 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     ++bloomResourceBase;
     postResource = composed;
     postColor = blendTarget;
+  }
+
+  // Spec 0285 R3 / ADR 0322 D3: optional post-transparent Depth Soft Particles & Soft Ribbons pass.
+  // Omitted completely (0 B, 0 passes) unless vfxParticles->hasSoftVfx() is true.
+  const bool runSoftVfx = vfxParticles != nullptr && vfxParticles->hasSoftVfx();
+  const auto vfxSoftResource = bloomResourceBase;
+  if (runSoftVfx) {
+    ATLANTIS_CHECK_MSG(depthTarget.isSampleable(), "vfx_soft_particles requires a sampleable main depthTarget");
+    ATLANTIS_CHECK_MSG(vfxParticles->softHdrTarget != nullptr && vfxParticles->softCopyPipeline != nullptr &&
+                       vfxParticles->depthSampler != nullptr,
+                       "vfx_soft_particles requires softHdrTarget, softCopyPipeline, and depthSampler");
+    const auto softHdr = builder.declareResource("vfx_soft_hdr");
+    const auto softPass = builder.declarePass("vfx_soft_particles");
+    builder.reads(softPass, postResource, rhi::ResourceState::ShaderRead);
+    builder.reads(softPass, depthResource, rhi::ResourceState::ShaderRead);
+    builder.writes(softPass, softHdr, rhi::ResourceState::ColorAttachmentOutput);
+    builder.setExecute(softPass, [&, vfxParticles, input = postColor](rhi::CommandList& cmd) {
+      {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+        ATL_PROFILE_GPU_SCOPE(cmd, "VFX soft HDR copy");
+#endif
+        cmd.bindPipeline(*vfxParticles->softCopyPipeline);
+        cmd.bindTexture(0, *input, *vfxParticles->depthSampler);
+        cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+        cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+        cmd.drawIndexed(3);
+      }
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "VFX soft particles & ribbons");
+#endif
+      drawStats.mainPassDrawCalls += recordVfxSoftPass(cmd, cameraUniformBuffer, depthTarget, *vfxParticles);
+    });
+    ++bloomResourceBase;
+    postResource = softHdr;
+    postColor = vfxParticles->softHdrTarget;
+  }
+
+  // Spec 0291 R4 / Spec 0292 R2 / ADR 0328-0329: optional GPU Compute particle simulation +
+  // alive-list compaction + vkCmdDrawIndexedIndirect (0 B, 0 passes when unused).
+  const bool runGpuVfx = vfxParticles != nullptr && vfxParticles->hasGpuComputeVfx();
+  const auto vfxGpuResourceBase = bloomResourceBase;
+  if (runGpuVfx) {
+    ATLANTIS_CHECK_MSG(depthTarget.isSampleable(), "vfx_gpu_sim requires a sampleable main depthTarget");
+    const auto gpuStateRes = builder.declareResource("vfx_gpu_state");
+    const auto gpuInstRes = builder.declareResource("vfx_gpu_instances");
+    const auto gpuHdr = builder.declareResource("vfx_gpu_hdr");
+    const auto gpuIndirectResetRes = builder.declareResource("vfx_gpu_indirect_reset");
+    const auto gpuIndirectRes = builder.declareResource("vfx_gpu_indirect");
+
+    const auto gpuResetPass = builder.declarePass("vfx_gpu_indirect_reset");
+    builder.writes(gpuResetPass, gpuIndirectResetRes, rhi::ResourceState::TransferDestination);
+    builder.setExecute(gpuResetPass, [vfxParticles](rhi::CommandList& cmd) {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "VFX GPU indirect reset");
+#endif
+      cmd.copyBuffer(*vfxParticles->gpuIndirectInitBuffer, *vfxParticles->gpuIndirectBuffer,
+                     vfxParticles->gpuIndirectResetBytes);
+    });
+
+    const auto gpuSimPass = builder.declarePass("vfx_gpu_sim");
+    builder.reads(gpuSimPass, depthResource, rhi::ResourceState::ComputeShaderSampledRead);
+    builder.reads(gpuSimPass, gpuIndirectResetRes);
+    builder.writes(gpuSimPass, gpuStateRes, rhi::ResourceState::ComputeShaderWrite);
+    builder.writes(gpuSimPass, gpuInstRes, rhi::ResourceState::ComputeShaderWrite);
+    builder.writes(gpuSimPass, gpuIndirectRes, rhi::ResourceState::ComputeShaderWrite);
+    builder.setExecute(gpuSimPass, [&, vfxParticles](rhi::CommandList& cmd) {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "VFX GPU compute simulation");
+#endif
+      recordVfxGpuSimPass(cmd, cameraUniformBuffer, depthTarget, *vfxParticles);
+    });
+
+    const auto gpuDrawPass = builder.declarePass("vfx_gpu_particles");
+    builder.reads(gpuDrawPass, postResource, rhi::ResourceState::ShaderRead);
+    builder.reads(gpuDrawPass, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
+    builder.reads(gpuDrawPass, gpuInstRes, rhi::ResourceState::VertexStorageRead);
+    builder.reads(gpuDrawPass, gpuIndirectRes, rhi::ResourceState::IndirectArgumentRead);
+    builder.writes(gpuDrawPass, gpuHdr, rhi::ResourceState::ColorAttachmentOutput);
+    builder.setExecute(gpuDrawPass, [&, vfxParticles, input = postColor](rhi::CommandList& cmd) {
+      {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+        ATL_PROFILE_GPU_SCOPE(cmd, "VFX GPU HDR copy");
+#endif
+        cmd.bindPipeline(*vfxParticles->gpuCopyPipeline);
+        cmd.bindTexture(0, *input, *vfxParticles->depthSampler);
+        cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+        cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+        cmd.drawIndexed(3);
+      }
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "VFX GPU indirect particles");
+#endif
+      drawStats.mainPassDrawCalls += recordVfxGpuDrawPass(cmd, cameraUniformBuffer, *vfxParticles);
+    });
+    bloomResourceBase += 5U;
+    postResource = gpuHdr;
+    postColor = vfxParticles->gpuHdrTarget;
   }
 
   // Plan 0044 Milestone 2 (ADR-0092): bloom's twelve-pass chain --
@@ -2931,6 +3102,32 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   if (blendTarget)
     bindings.push_back({.resource = compileResult.value().resourceAt(blendResource),
                         .hdrColorTarget = blendTarget, .finalState = std::nullopt});
+  if (runSoftVfx) {
+    bindings.push_back({.resource = compileResult.value().resourceAt(vfxSoftResource),
+                        .hdrColorTarget = vfxParticles->softHdrTarget,
+                        .finalState = std::nullopt});
+  }
+  if (runGpuVfx) {
+    bindings.push_back({.resource = compileResult.value().resourceAt(vfxGpuResourceBase),
+                        .incomingState = vfxParticles->gpuStateIncoming,
+                        .finalState = rhi::ResourceState::ComputeShaderRead,
+                        .buffer = vfxParticles->gpuStateBuffer});
+    bindings.push_back({.resource = compileResult.value().resourceAt(vfxGpuResourceBase + 1U),
+                        .incomingState = rhi::ResourceState::Undefined,
+                        .finalState = std::nullopt,
+                        .buffer = vfxParticles->gpuInstanceBuffer});
+    bindings.push_back({.resource = compileResult.value().resourceAt(vfxGpuResourceBase + 2U),
+                        .hdrColorTarget = vfxParticles->gpuHdrTarget,
+                        .finalState = std::nullopt});
+    bindings.push_back({.resource = compileResult.value().resourceAt(vfxGpuResourceBase + 3U),
+                        .incomingState = rhi::ResourceState::Undefined,
+                        .finalState = std::nullopt,
+                        .buffer = vfxParticles->gpuIndirectBuffer});
+    bindings.push_back({.resource = compileResult.value().resourceAt(vfxGpuResourceBase + 4U),
+                        .incomingState = rhi::ResourceState::TransferDestination,
+                        .finalState = std::nullopt,
+                        .buffer = vfxParticles->gpuIndirectBuffer});
+  }
   // Plan 0044 M2: bloom resource bindings (each is an HdrColorTarget; no
   // clear -- bloom passes write over every pixel of their small targets).
   // Plan 0044 M2: bloom resource bindings by declaration index -- the four

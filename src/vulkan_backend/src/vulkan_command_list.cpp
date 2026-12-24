@@ -731,7 +731,9 @@ void VulkanCommandList::bindSecondaryVertexBuffer(atlantis::rhi::Buffer& buffer)
 
 void VulkanCommandList::bindStorageBuffer(atlantis::rhi::Buffer& buffer) {
   if (!recordingValid_) return;
-  ATLANTIS_CHECK(buffer.purpose() == atlantis::rhi::BufferPurpose::Storage);
+  ATLANTIS_CHECK(buffer.purpose() == atlantis::rhi::BufferPurpose::Storage ||
+                 buffer.purpose() == atlantis::rhi::BufferPurpose::StorageReadWrite ||
+                 buffer.purpose() == atlantis::rhi::BufferPurpose::IndirectStorage);
   ATLANTIS_CHECK(boundDescriptorSet_ != VK_NULL_HANDLE);
   ATLANTIS_CHECK(boundHasVertexStorageBuffer_);
   auto& vulkanBuffer = static_cast<VulkanBuffer&>(buffer);
@@ -766,7 +768,8 @@ void VulkanCommandList::bindStorageBuffer(atlantis::rhi::Buffer& buffer) {
 void VulkanCommandList::bindFragmentStorageBuffer(std::uint32_t binding, atlantis::rhi::Buffer& buffer) {
   if (!recordingValid_) return;
   ATLANTIS_CHECK(buffer.purpose() == atlantis::rhi::BufferPurpose::Storage ||
-                 buffer.purpose() == atlantis::rhi::BufferPurpose::StorageReadWrite);
+                 buffer.purpose() == atlantis::rhi::BufferPurpose::StorageReadWrite ||
+                 buffer.purpose() == atlantis::rhi::BufferPurpose::IndirectStorage);
   ATLANTIS_CHECK(boundDescriptorSet_ != VK_NULL_HANDLE);
   ATLANTIS_CHECK(binding >= atlantis::rhi::kFragmentStorageBufferBaseBinding &&
                  binding - atlantis::rhi::kFragmentStorageBufferBaseBinding < boundFragmentStorageBufferCount_);
@@ -816,9 +819,11 @@ void VulkanCommandList::copyBuffer(atlantis::rhi::Buffer& source, atlantis::rhi:
   ATLANTIS_CHECK(sizeBytes > 0 && sourceOffset + sizeBytes <= source.sizeBytes() &&
                  destinationOffset + sizeBytes <= destination.sizeBytes());
   ATLANTIS_CHECK(source.purpose() == atlantis::rhi::BufferPurpose::Staging ||
-                 source.purpose() == atlantis::rhi::BufferPurpose::StorageReadWrite);
+                 source.purpose() == atlantis::rhi::BufferPurpose::StorageReadWrite ||
+                 source.purpose() == atlantis::rhi::BufferPurpose::IndirectStorage);
   ATLANTIS_CHECK(destination.purpose() == atlantis::rhi::BufferPurpose::Readback ||
-                 destination.purpose() == atlantis::rhi::BufferPurpose::StorageReadWrite);
+                 destination.purpose() == atlantis::rhi::BufferPurpose::StorageReadWrite ||
+                 destination.purpose() == atlantis::rhi::BufferPurpose::IndirectStorage);
   const VkBufferCopy region{sourceOffset, destinationOffset, sizeBytes};
   vkCmdCopyBuffer(commandBuffer_, static_cast<VulkanBuffer&>(source).vkBuffer(),
                   static_cast<VulkanBuffer&>(destination).vkBuffer(), 1, &region);
@@ -830,6 +835,7 @@ void VulkanCommandList::fillBuffer(atlantis::rhi::Buffer& destination, std::size
   ATLANTIS_CHECK(sizeBytes > 0 && (offsetBytes % 4) == 0 && (sizeBytes % 4) == 0 &&
                  offsetBytes + sizeBytes <= destination.sizeBytes());
   ATLANTIS_CHECK(destination.purpose() == atlantis::rhi::BufferPurpose::StorageReadWrite ||
+                 destination.purpose() == atlantis::rhi::BufferPurpose::IndirectStorage ||
                  destination.purpose() == atlantis::rhi::BufferPurpose::Readback);
   vkCmdFillBuffer(commandBuffer_, static_cast<VulkanBuffer&>(destination).vkBuffer(), offsetBytes, sizeBytes, value);
 }
@@ -919,7 +925,8 @@ void VulkanCommandList::bindComputeUniformBuffer(std::uint32_t binding, atlantis
 void VulkanCommandList::bindComputeStorageBuffer(std::uint32_t binding, atlantis::rhi::Buffer& buffer) {
   if (!recordingValid_) return;
   ATLANTIS_CHECK(buffer.purpose() == atlantis::rhi::BufferPurpose::Storage ||
-                 buffer.purpose() == atlantis::rhi::BufferPurpose::StorageReadWrite);
+                 buffer.purpose() == atlantis::rhi::BufferPurpose::StorageReadWrite ||
+                 buffer.purpose() == atlantis::rhi::BufferPurpose::IndirectStorage);
   const std::size_t slot = findComputeBindingSlot(binding, atlantis::rhi::ComputeDescriptorType::StorageBuffer);
   if (slot >= atlantis::rhi::kMaxComputeBindings) return;
   stagedComputeBindings_[slot] = StagedComputeBinding{
@@ -1314,6 +1321,14 @@ void VulkanCommandList::drawIndexedInstanced(std::uint32_t indexCount, std::uint
   ATL_PROFILE_ADD("draw_calls", 1);
   ATL_PROFILE_ADD("triangles",
                   static_cast<double>(static_cast<std::uint64_t>(indexCount / 3) * instanceCount));
+}
+
+void VulkanCommandList::drawIndexedIndirect(atlantis::rhi::Buffer& indirectBuffer, std::size_t offsetBytes) {
+  ATLANTIS_CHECK(indirectBuffer.purpose() == atlantis::rhi::BufferPurpose::IndirectStorage);
+  ATLANTIS_CHECK((offsetBytes % 4U) == 0U && offsetBytes + 20U <= indirectBuffer.sizeBytes());
+  if (!flushDrawDescriptors()) return;
+  vkCmdDrawIndexedIndirect(commandBuffer_, static_cast<VulkanBuffer&>(indirectBuffer).vkBuffer(), offsetBytes, 1U, 20U);
+  ATL_PROFILE_ADD("draw_calls", 1);
 }
 
 // Plan 0056 P4 (ADR-0108 D3 "scissored triangles", J2): clamped to the current

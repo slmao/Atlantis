@@ -10,6 +10,7 @@
 #include <atlantis/renderer/draw_item.h>
 #include <atlantis/renderer/environment_lighting.h>
 #include <atlantis/renderer/projected_decals.h>
+#include <atlantis/renderer/vfx_particles.h>
 #include <atlantis/renderer/ui_overlay.h>
 #include <atlantis/renderer/viewport_overlay.h>
 #include <atlantis/renderer/water_surfaces.h>
@@ -326,6 +327,8 @@ struct FrameRenderParams {
   const WaterSurfacesInput* waterSurfaces = nullptr;
   // Spec 0283 / ADR 0320: optional camera projection metrics & global bias for MeshLodGroup selection.
   std::optional<LodCameraParams> lodCamera = std::nullopt;
+  // Spec 0287 / ADR 0324: optional hardware-instanced 3D VFX sprite particles (merged into transparent pass).
+  const VfxRenderInput* vfxParticles = nullptr;
 };
 
 [[nodiscard]] bool intersectsPointLightRange(const DrawItem& item, const std::array<float, 3>& position,

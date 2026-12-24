@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using Atlantis.Gameplay;
 
@@ -625,4 +626,218 @@ internal struct NativeRenderOptions
     public uint RenderPath;
     public uint DiffuseGiMode;
     public uint Reserved;
+}
+
+internal enum NativeVfxCommandKind : uint
+{
+    PlayOneShot = 0u,
+    PlayLooping = 1u,
+    Stop = 2u,
+    SetTransform = 3u,
+    SetFloatParam = 4u,
+    SetColorParam = 5u,
+    StepTicks = 6u,
+    StepSeconds = 7u,
+    ClearAll = 8u,
+    AttachEntity = 9u,
+    DetachEntity = 10u,
+}
+
+// 128-byte sequential layout matching AtlantisVfxCommand in atlantis_runtime_capi.h (Spec 0278 R4).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeVfxCommand
+{
+    public uint StructSize;
+    public uint Kind;
+    public ulong InstanceHandle;
+    public uint ProgramHandle;
+    public uint Seed;
+    public byte UseSeedOverride;
+    public byte StopMode;
+    public byte Reserved0;
+    public byte Reserved1;
+    public uint StepTicks;
+    public float PosX, PosY, PosZ;
+    public float Scale;
+    public float NormalX, NormalY, NormalZ;
+    public float StepSeconds;
+    public float Param0, Param1, Param2, Param3;
+    public fixed byte ParamId[32];
+    public ulong FixedTick;
+    public uint Sequence;
+    public uint TailPadding;
+
+    internal static void WriteParamId(ref NativeVfxCommand cmd, string paramId)
+    {
+        if (string.IsNullOrEmpty(paramId)) return;
+        fixed (byte* dst = cmd.ParamId)
+        {
+            int len = Math.Min(paramId.Length, 31);
+            for (int i = 0; i < len; ++i)
+            {
+                char ch = paramId[i];
+                dst[i] = ch < 128 ? (byte)ch : (byte)'_';
+            }
+            dst[len] = 0;
+        }
+    }
+
+    internal static NativeVfxCommand CreatePlay(bool looping, uint programHandle, Vector3 position, Vector3 normal,
+                                                float scale, uint? seed, ulong fixedTick, uint sequence) => new()
+    {
+        StructSize = (uint)sizeof(NativeVfxCommand),
+        Kind = (uint)(looping ? NativeVfxCommandKind.PlayLooping : NativeVfxCommandKind.PlayOneShot),
+        ProgramHandle = programHandle,
+        Seed = seed ?? 0u,
+        UseSeedOverride = seed.HasValue ? (byte)1 : (byte)0,
+        PosX = position.X, PosY = position.Y, PosZ = position.Z,
+        Scale = scale,
+        NormalX = normal.X, NormalY = normal.Y, NormalZ = normal.Z,
+        FixedTick = fixedTick,
+        Sequence = sequence,
+    };
+
+    internal static NativeVfxCommand CreateStop(ulong instanceHandle, VfxStopMode mode, ulong fixedTick, uint sequence) => new()
+    {
+        StructSize = (uint)sizeof(NativeVfxCommand),
+        Kind = (uint)NativeVfxCommandKind.Stop,
+        InstanceHandle = instanceHandle,
+        StopMode = (byte)mode,
+        FixedTick = fixedTick,
+        Sequence = sequence,
+    };
+
+    internal static NativeVfxCommand CreateSetTransform(ulong instanceHandle, Vector3 position, Vector3 normal,
+                                                        float scale, ulong fixedTick, uint sequence) => new()
+    {
+        StructSize = (uint)sizeof(NativeVfxCommand),
+        Kind = (uint)NativeVfxCommandKind.SetTransform,
+        InstanceHandle = instanceHandle,
+        PosX = position.X, PosY = position.Y, PosZ = position.Z,
+        Scale = scale,
+        NormalX = normal.X, NormalY = normal.Y, NormalZ = normal.Z,
+        FixedTick = fixedTick,
+        Sequence = sequence,
+    };
+
+    internal static NativeVfxCommand CreateSetFloat(ulong instanceHandle, string parameterId, float value,
+                                                    ulong fixedTick, uint sequence)
+    {
+        var cmd = new NativeVfxCommand
+        {
+            StructSize = (uint)sizeof(NativeVfxCommand),
+            Kind = (uint)NativeVfxCommandKind.SetFloatParam,
+            InstanceHandle = instanceHandle,
+            Param0 = value,
+            FixedTick = fixedTick,
+            Sequence = sequence,
+        };
+        WriteParamId(ref cmd, parameterId);
+        return cmd;
+    }
+
+    internal static NativeVfxCommand CreateSetColor(ulong instanceHandle, string parameterId, Vector3 linearRgb,
+                                                    ulong fixedTick, uint sequence)
+    {
+        var cmd = new NativeVfxCommand
+        {
+            StructSize = (uint)sizeof(NativeVfxCommand),
+            Kind = (uint)NativeVfxCommandKind.SetColorParam,
+            InstanceHandle = instanceHandle,
+            Param0 = linearRgb.X,
+            Param1 = linearRgb.Y,
+            Param2 = linearRgb.Z,
+            Param3 = 1.0f,
+            FixedTick = fixedTick,
+            Sequence = sequence,
+        };
+        WriteParamId(ref cmd, parameterId);
+        return cmd;
+    }
+
+    internal static NativeVfxCommand CreateStepTicks(uint tickCount, ulong fixedTick, uint sequence) => new()
+    {
+        StructSize = (uint)sizeof(NativeVfxCommand),
+        Kind = (uint)NativeVfxCommandKind.StepTicks,
+        StepTicks = tickCount,
+        FixedTick = fixedTick,
+        Sequence = sequence,
+    };
+
+    internal static NativeVfxCommand CreateStepSeconds(float seconds, ulong fixedTick, uint sequence) => new()
+    {
+        StructSize = (uint)sizeof(NativeVfxCommand),
+        Kind = (uint)NativeVfxCommandKind.StepSeconds,
+        StepSeconds = seconds,
+        FixedTick = fixedTick,
+        Sequence = sequence,
+    };
+
+    internal static NativeVfxCommand CreateClearAll(ulong fixedTick, uint sequence) => new()
+    {
+        StructSize = (uint)sizeof(NativeVfxCommand),
+        Kind = (uint)NativeVfxCommandKind.ClearAll,
+        FixedTick = fixedTick,
+        Sequence = sequence,
+    };
+
+    internal static NativeVfxCommand CreateAttachEntity(ulong instanceHandle, EntityGuid entity, Vector3 localOffset,
+                                                        float scale, bool followRotation, bool autoDrainOnDestroy,
+                                                        ulong fixedTick, uint sequence)
+    {
+        var cmd = new NativeVfxCommand
+        {
+            StructSize = (uint)sizeof(NativeVfxCommand),
+            Kind = (uint)NativeVfxCommandKind.AttachEntity,
+            InstanceHandle = instanceHandle,
+            PosX = localOffset.X,
+            PosY = localOffset.Y,
+            PosZ = localOffset.Z,
+            Scale = scale > 0.0f ? scale : 1.0f,
+            UseSeedOverride = followRotation ? (byte)1 : (byte)0,
+            StopMode = autoDrainOnDestroy ? (byte)1 : (byte)0,
+            FixedTick = fixedTick,
+            Sequence = sequence,
+        };
+        NativeGuid ng = NativeGuid.FromEntity(entity);
+        for (int i = 0; i < 16; ++i) cmd.ParamId[i] = ng.Bytes[i];
+        return cmd;
+    }
+
+    internal static NativeVfxCommand CreateDetachEntity(ulong instanceHandle, ulong fixedTick, uint sequence) => new()
+    {
+        StructSize = (uint)sizeof(NativeVfxCommand),
+        Kind = (uint)NativeVfxCommandKind.DetachEntity,
+        InstanceHandle = instanceHandle,
+        FixedTick = fixedTick,
+        Sequence = sequence,
+    };
+}
+
+// 16-byte sequential layout matching AtlantisVfxCommandResult (Spec 0278 R4).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeVfxCommandResult
+{
+    public ulong InstanceHandle;
+    public int Result;
+    public uint Reserved;
+}
+
+// 64-byte sequential layout matching AtlantisVfxStats (Spec 0278 R4).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeVfxStats
+{
+    public uint StructSize;
+    public uint ActiveInstances;
+    public uint ActiveEmitters;
+    public uint LiveParticles;
+    public uint VisibleParticles;
+    public uint CulledParticles;
+    public uint PeakLiveParticles;
+    public uint LastBlendRuns;
+    public uint LastAdditiveBatches;
+    public uint UploadedBytes;
+    public ulong SpawnRejected;
+    public ulong TotalTicksStepped;
+    public ulong CumulativeParticleTicks;
 }

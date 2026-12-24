@@ -335,6 +335,13 @@ class CommandList {
     ATLANTIS_CHECK_MSG(false, "drawIndexedInstanced() is unsupported by this command list");
   }
 
+  // Spec 0292 / ADR 0329 D1: GPU-driven indexed indirect draw reading a 20-byte DrawIndexedIndirect command at offsetBytes.
+  virtual void drawIndexedIndirect(Buffer& indirectBuffer, std::size_t offsetBytes) {
+    static_cast<void>(indirectBuffer);
+    static_cast<void>(offsetBytes);
+    ATLANTIS_CHECK_MSG(false, "drawIndexedIndirect() is unsupported by this command list");
+  }
+
   // Spec 0059 / ADR-0115 D1: a named, nestable region of this command list --
   // a debug label for RenderDoc and, in a profiling build, a GPU timestamp pair.
   // Must balance. Legal inside and outside an attachment scope. Non-pure with

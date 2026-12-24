@@ -335,4 +335,30 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_lod_get_stats(nint runtime, ref NativeLodStats outStats);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_vfx_register_program_avfx(nint runtime, byte* avfxBytes, uint byteCount,
+                                                                      out uint outProgramHandle);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_vfx_register_program_asset(nint runtime, in NativeGuid vfxAssetGuid,
+                                                                       out uint outProgramHandle);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_vfx_release_program(nint runtime, uint programHandle);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_vfx_upload_texture_rgba8(nint runtime, uint width, uint height,
+                                                                     byte* rgbaPixels, uint byteCount, uint filter,
+                                                                     out uint outTextureHandle);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_vfx_release_texture(nint runtime, uint textureHandle);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_vfx_submit_commands(nint runtime, NativeVfxCommand* commands, uint count,
+                                                                NativeVfxCommandResult* outResults);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_vfx_get_stats(nint runtime, ref NativeVfxStats outStats);
 }

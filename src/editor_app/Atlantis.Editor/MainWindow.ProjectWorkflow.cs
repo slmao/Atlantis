@@ -37,6 +37,8 @@ public sealed partial class MainWindow
     private Atlantis.Editor.AnimationEditor.AnimationEditorWindow? _animEditorWindow;
     private Atlantis.Editor.Model.AnimationEditor.AnimationEditorWorkspaceModel? _animWorkspace;
     private Atlantis.Editor.Model.AnimationEditor.AnimationControllerWorkspaceModel? _animControllerWorkspace;
+    private Atlantis.Editor.VfxEditor.VfxEditorWindow? _vfxEditorWindow;
+    private Atlantis.Editor.Model.VfxEditor.VfxEditorWorkspaceModel? _vfxWorkspace;
 
     private void OpenUiEditorWindow()
     {
@@ -111,6 +113,25 @@ public sealed partial class MainWindow
         _animEditorWindow = new Atlantis.Editor.AnimationEditor.AnimationEditorWindow(_animWorkspace, _animControllerWorkspace);
         _animEditorWindow.Closed += (_, _) => _animEditorWindow = null;
         _animEditorWindow.Show(this);
+    }
+
+    private void OpenVfxEditorWindow()
+    {
+        if (_vfxEditorWindow is { IsVisible: true } existing)
+        {
+            existing.Activate();
+            return;
+        }
+        _vfxWorkspace ??= new Atlantis.Editor.Model.VfxEditor.VfxEditorWorkspaceModel();
+        if (HasStandaloneProject && _options.ProjectManifest is { } manifest && _vfxWorkspace.LoopbackServer is null)
+        {
+            _vfxWorkspace.StartLoopbackServer(
+                manifest.ProjectRoot,
+                Path.Combine(manifest.ProjectRoot, ".atlantis", "vfx-session.json"));
+        }
+        _vfxEditorWindow = new Atlantis.Editor.VfxEditor.VfxEditorWindow(_vfxWorkspace);
+        _vfxEditorWindow.Closed += (_, _) => _vfxEditorWindow = null;
+        _vfxEditorWindow.Show(this);
     }
 
     private void ToggleUiPlaytest(UiEditorWorkspaceModel workspace)

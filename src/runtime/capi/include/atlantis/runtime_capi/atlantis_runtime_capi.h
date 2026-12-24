@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 18u
+#define ATLANTIS_CAPI_VERSION_MINOR 19u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -686,6 +686,85 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_lod_get_stats(const AtlantisRuntime* rt, A
 ATLANTIS_CAPI_API int32_t atlantis_rt_create_ex(const AtlantisRuntimeConfig* config,
                                                 const AtlantisRenderOptions* render_options,
                                                 AtlantisRuntime** out_rt);
+
+/* Hardware-instanced 3D VFX particle system C ABI v1.19 types & hooks (Spec 0287-0290 / ADR 0324-0327). */
+typedef enum AtlantisVfxCommandKind {
+  ATLANTIS_VFX_CMD_PLAY_ONESHOT = 0,
+  ATLANTIS_VFX_CMD_PLAY_LOOPING = 1,
+  ATLANTIS_VFX_CMD_STOP = 2,
+  ATLANTIS_VFX_CMD_SET_TRANSFORM = 3,
+  ATLANTIS_VFX_CMD_SET_FLOAT_PARAM = 4,
+  ATLANTIS_VFX_CMD_SET_COLOR_PARAM = 5,
+  ATLANTIS_VFX_CMD_STEP_TICKS = 6,
+  ATLANTIS_VFX_CMD_STEP_SECONDS = 7,
+  ATLANTIS_VFX_CMD_CLEAR_ALL = 8,
+  /* Spec 0290 R3 / ADR 0327 D4: attach/detach VFX instance to a scene EntityGuid (param_id[0..15] = 16 B RFC GUID,
+     position[0..2] = local_offset, scale = scale, use_seed_override = follow_rotation, stop_mode = auto_drain_on_destroy). */
+  ATLANTIS_VFX_CMD_ATTACH_ENTITY = 9,
+  ATLANTIS_VFX_CMD_DETACH_ENTITY = 10
+} AtlantisVfxCommandKind;
+
+typedef enum AtlantisVfxStopMode {
+  ATLANTIS_VFX_STOP_DRAIN = 0,
+  ATLANTIS_VFX_STOP_KILL = 1
+} AtlantisVfxStopMode;
+
+typedef struct AtlantisVfxCommand {
+  uint32_t struct_size;
+  uint32_t kind;
+  uint64_t instance_handle;
+  uint32_t program_handle;
+  uint32_t seed;
+  uint8_t use_seed_override;
+  uint8_t stop_mode;
+  uint8_t reserved[2];
+  uint32_t step_ticks;
+  float position[3];
+  float scale;
+  float normal[3];
+  float step_seconds;
+  float param_values[4];
+  char param_id[32];
+  uint64_t fixed_tick;
+  uint32_t sequence;
+  uint32_t tail_padding;
+} AtlantisVfxCommand;
+
+typedef struct AtlantisVfxCommandResult {
+  uint64_t instance_handle;
+  int32_t result;
+  uint32_t reserved;
+} AtlantisVfxCommandResult;
+
+typedef struct AtlantisVfxStats {
+  uint32_t struct_size;
+  uint32_t active_instances;
+  uint32_t active_emitters;
+  uint32_t live_particles;
+  uint32_t visible_particles;
+  uint32_t culled_particles;
+  uint32_t peak_live_particles;
+  uint32_t last_blend_runs;
+  uint32_t last_additive_batches;
+  uint32_t uploaded_bytes;
+  uint64_t spawn_rejected;
+  uint64_t total_ticks_stepped;
+  uint64_t cumulative_particle_ticks;
+} AtlantisVfxStats;
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_vfx_register_program_avfx(AtlantisRuntime* rt, const uint8_t* avfx_bytes,
+                                                                uint32_t byte_count, uint32_t* out_program_handle);
+/* Spec 0285 R5: registers a cooked type=vfx asset directly from the runtime's loaded asset catalog. */
+ATLANTIS_CAPI_API int32_t atlantis_rt_vfx_register_program_asset(AtlantisRuntime* rt, const AtlantisGuid* vfx_asset_guid,
+                                                                 uint32_t* out_program_handle);
+ATLANTIS_CAPI_API int32_t atlantis_rt_vfx_release_program(AtlantisRuntime* rt, uint32_t program_handle);
+ATLANTIS_CAPI_API int32_t atlantis_rt_vfx_upload_texture_rgba8(AtlantisRuntime* rt, uint32_t width, uint32_t height,
+                                                               const uint8_t* rgba_pixels, uint32_t byte_count,
+                                                               uint32_t filter, uint32_t* out_texture_handle);
+ATLANTIS_CAPI_API int32_t atlantis_rt_vfx_release_texture(AtlantisRuntime* rt, uint32_t texture_handle);
+ATLANTIS_CAPI_API int32_t atlantis_rt_vfx_submit_commands(AtlantisRuntime* rt, const AtlantisVfxCommand* commands,
+                                                          uint32_t count, AtlantisVfxCommandResult* out_results);
+ATLANTIS_CAPI_API int32_t atlantis_rt_vfx_get_stats(const AtlantisRuntime* rt, AtlantisVfxStats* out_stats);
 
 #ifdef __cplusplus
 }

@@ -31,6 +31,7 @@ enum class AssetKind {
   Texture,
   Material,
   Environment,
+  Vfx,
   CookManifest,
   MintGuid,
   Lookup,

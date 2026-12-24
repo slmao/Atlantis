@@ -2632,4 +2632,275 @@ int32_t atlantis_rt_lod_get_stats(const AtlantisRuntime* rt, AtlantisLodStats* o
   }
 }
 
+int32_t atlantis_rt_vfx_register_program_avfx(AtlantisRuntime* rt, const uint8_t* avfx_bytes, uint32_t byte_count,
+                                              uint32_t* out_program_handle) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (avfx_bytes == nullptr || byte_count == 0u || out_program_handle == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid VFX program registration argument");
+    }
+    const auto span = std::span<const std::byte>(reinterpret_cast<const std::byte*>(avfx_bytes), byte_count);
+    const auto handle = rt->app->registerVfxProgramAvfx(span);
+    if (!handle.has_value()) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "failed to decode or register .avfx program");
+    }
+    *out_program_handle = *handle;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_vfx_register_program_avfx");
+  }
+}
+
+int32_t atlantis_rt_vfx_register_program_asset(AtlantisRuntime* rt, const AtlantisGuid* vfx_asset_guid,
+                                               uint32_t* out_program_handle) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (vfx_asset_guid == nullptr || out_program_handle == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "vfx_asset_guid and out_program_handle are required");
+    }
+    auto parsed = atlantis::asset_system::assetGuidFromBytes(toGuidBytes(*vfx_asset_guid));
+    if (parsed.isErr()) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "vfx_asset_guid is nil");
+    const auto handle = rt->app->registerVfxProgramAsset(parsed.value());
+    if (!handle.has_value()) {
+      return failWith(ATLANTIS_RESULT_NOT_FOUND, "failed to load or register catalog VFX asset");
+    }
+    *out_program_handle = *handle;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_vfx_register_program_asset");
+  }
+}
+
+int32_t atlantis_rt_vfx_release_program(AtlantisRuntime* rt, uint32_t program_handle) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (program_handle == 0u || !rt->app->releaseVfxProgram(program_handle)) {
+      return failWith(ATLANTIS_RESULT_NOT_FOUND, "invalid or already released VFX program handle");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_vfx_release_program");
+  }
+}
+
+int32_t atlantis_rt_vfx_upload_texture_rgba8(AtlantisRuntime* rt, uint32_t width, uint32_t height,
+                                             const uint8_t* rgba_pixels, uint32_t byte_count, uint32_t filter,
+                                             uint32_t* out_texture_handle) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (rgba_pixels == nullptr || out_texture_handle == nullptr || byte_count == 0u) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid VFX texture upload argument");
+    }
+    if (filter != ATLANTIS_UI_FILTER_LINEAR && filter != ATLANTIS_UI_FILTER_NEAREST) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid VFX texture filter");
+    }
+    const auto handle = rt->app->registerVfxTextureRgba8(
+        width, height, std::span<const std::uint8_t>(rgba_pixels, byte_count), filter == ATLANTIS_UI_FILTER_NEAREST);
+    if (!handle.has_value()) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "VFX texture registration failed (bounds or capacity)");
+    }
+    *out_texture_handle = *handle;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_vfx_upload_texture_rgba8");
+  }
+}
+
+int32_t atlantis_rt_vfx_release_texture(AtlantisRuntime* rt, uint32_t texture_handle) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (texture_handle == 0u || !rt->app->releaseVfxTexture(texture_handle)) {
+      return failWith(ATLANTIS_RESULT_NOT_FOUND, "invalid or already released VFX texture handle");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_vfx_release_texture");
+  }
+}
+
+int32_t atlantis_rt_vfx_submit_commands(AtlantisRuntime* rt, const AtlantisVfxCommand* commands, uint32_t count,
+                                        AtlantisVfxCommandResult* out_results) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisVfxCommand) == 128u);
+    static_assert(sizeof(AtlantisVfxCommandResult) == 16u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (count == 0u) return ATLANTIS_RESULT_OK;
+    if (commands == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "commands pointer is null");
+    }
+    if (count > 4096u) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "VFX command batch exceeds 4096 limit");
+    }
+
+    auto& vfx = rt->app->vfxHost();
+    for (uint32_t i = 0u; i < count; ++i) {
+      const AtlantisVfxCommand& c = commands[i];
+      AtlantisVfxCommandResult res{0u, ATLANTIS_RESULT_OK, 0u};
+      if (c.struct_size != sizeof(AtlantisVfxCommand)) {
+        res.result = ATLANTIS_RESULT_INVALID_ARGUMENT;
+        if (out_results != nullptr) out_results[i] = res;
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisVfxCommand struct_size mismatch");
+      }
+
+      const auto paramName = [&]() -> std::string_view {
+        std::size_t len = 0u;
+        while (len < sizeof(c.param_id) && c.param_id[len] != '\0') ++len;
+        return std::string_view(c.param_id, len);
+      };
+
+      switch (static_cast<AtlantisVfxCommandKind>(c.kind)) {
+        case ATLANTIS_VFX_CMD_PLAY_ONESHOT:
+        case ATLANTIS_VFX_CMD_PLAY_LOOPING: {
+          const atlantis::runtime::VfxTransform tr{
+              .position = {c.position[0], c.position[1], c.position[2]},
+              .normal = {c.normal[0], c.normal[1], c.normal[2]},
+              .scale = c.scale > 0.0f ? c.scale : 1.0f,
+          };
+          const bool looping = c.kind == static_cast<uint32_t>(ATLANTIS_VFX_CMD_PLAY_LOOPING);
+          const auto h = looping ? vfx.playLooping(c.program_handle, tr, c.seed, c.use_seed_override != 0u)
+                                 : vfx.playOneShot(c.program_handle, tr, c.seed, c.use_seed_override != 0u);
+          if (h.has_value()) {
+            res.instance_handle = *h;
+            res.result = ATLANTIS_RESULT_OK;
+          } else {
+            res.result = ATLANTIS_RESULT_REFUSED;
+          }
+          break;
+        }
+        case ATLANTIS_VFX_CMD_STOP: {
+          const auto mode = c.stop_mode == static_cast<uint8_t>(ATLANTIS_VFX_STOP_KILL)
+                                ? atlantis::runtime::VfxStopMode::Kill
+                                : atlantis::runtime::VfxStopMode::Drain;
+          res.instance_handle = c.instance_handle;
+          if (mode == atlantis::runtime::VfxStopMode::Kill) {
+            static_cast<void>(rt->app->detachVfxFromEntity(c.instance_handle));
+          }
+          res.result = vfx.stop(c.instance_handle, mode) ? ATLANTIS_RESULT_OK : ATLANTIS_RESULT_NOT_FOUND;
+          break;
+        }
+        case ATLANTIS_VFX_CMD_SET_TRANSFORM: {
+          const atlantis::runtime::VfxTransform tr{
+              .position = {c.position[0], c.position[1], c.position[2]},
+              .normal = {c.normal[0], c.normal[1], c.normal[2]},
+              .scale = c.scale > 0.0f ? c.scale : 1.0f,
+          };
+          res.instance_handle = c.instance_handle;
+          res.result = vfx.setTransform(c.instance_handle, tr) ? ATLANTIS_RESULT_OK : ATLANTIS_RESULT_NOT_FOUND;
+          break;
+        }
+        case ATLANTIS_VFX_CMD_SET_FLOAT_PARAM: {
+          res.instance_handle = c.instance_handle;
+          res.result = vfx.setFloatParam(c.instance_handle, paramName(), c.param_values[0]) ? ATLANTIS_RESULT_OK
+                                                                                            : ATLANTIS_RESULT_NOT_FOUND;
+          break;
+        }
+        case ATLANTIS_VFX_CMD_SET_COLOR_PARAM: {
+          res.instance_handle = c.instance_handle;
+          res.result =
+              vfx.setColorParam(c.instance_handle, paramName(),
+                                {c.param_values[0], c.param_values[1], c.param_values[2]})
+                  ? ATLANTIS_RESULT_OK
+                  : ATLANTIS_RESULT_NOT_FOUND;
+          break;
+        }
+        case ATLANTIS_VFX_CMD_STEP_TICKS: {
+          rt->app->syncAttachedVfxInstances();
+          vfx.stepExactTicks(c.step_ticks);
+          res.result = ATLANTIS_RESULT_OK;
+          break;
+        }
+        case ATLANTIS_VFX_CMD_STEP_SECONDS: {
+          rt->app->syncAttachedVfxInstances();
+          static_cast<void>(vfx.stepFixedSeconds(static_cast<double>(c.step_seconds)));
+          res.result = ATLANTIS_RESULT_OK;
+          break;
+        }
+        case ATLANTIS_VFX_CMD_CLEAR_ALL: {
+          rt->app->clearVfxEntityAttachments();
+          vfx.clearInstances();
+          res.result = ATLANTIS_RESULT_OK;
+          break;
+        }
+        case ATLANTIS_VFX_CMD_ATTACH_ENTITY: {
+          atlantis::asset_system::GuidBytes guidBytes{};
+          for (std::size_t b = 0u; b < 16u; ++b) {
+            guidBytes[b] = static_cast<std::byte>(static_cast<uint8_t>(c.param_id[b]));
+          }
+          const atlantis::asset_system::EntityGuid entityGuid{guidBytes};
+          const float scale = c.scale > 0.0f ? c.scale : 1.0f;
+          res.instance_handle = c.instance_handle;
+          res.result = rt->app->attachVfxToEntity(
+                           c.instance_handle, entityGuid, {c.position[0], c.position[1], c.position[2]}, scale,
+                           c.use_seed_override != 0u, c.stop_mode != 0u)
+                           ? ATLANTIS_RESULT_OK
+                           : ATLANTIS_RESULT_NOT_FOUND;
+          break;
+        }
+        case ATLANTIS_VFX_CMD_DETACH_ENTITY: {
+          res.instance_handle = c.instance_handle;
+          res.result = rt->app->detachVfxFromEntity(c.instance_handle) ? ATLANTIS_RESULT_OK : ATLANTIS_RESULT_NOT_FOUND;
+          break;
+        }
+        default: {
+          res.result = ATLANTIS_RESULT_INVALID_ARGUMENT;
+          if (out_results != nullptr) out_results[i] = res;
+          return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "unknown AtlantisVfxCommandKind");
+        }
+      }
+
+      if (out_results != nullptr) out_results[i] = res;
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_vfx_submit_commands");
+  }
+}
+
+int32_t atlantis_rt_vfx_get_stats(const AtlantisRuntime* rt, AtlantisVfxStats* out_stats) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisVfxStats) == 64u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_stats == nullptr || out_stats->struct_size != sizeof(AtlantisVfxStats)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_stats is null or struct_size mismatch");
+    }
+    const auto st = rt->app->vfxHost().stats();
+    out_stats->active_instances = st.activeInstances;
+    out_stats->active_emitters = st.activeEmitters;
+    out_stats->live_particles = st.liveParticles;
+    out_stats->visible_particles = st.visibleParticles;
+    out_stats->culled_particles = st.culledParticles;
+    out_stats->peak_live_particles = st.peakLiveParticles;
+    out_stats->last_blend_runs = st.lastBlendRuns;
+    out_stats->last_additive_batches = st.lastAdditiveBatches;
+    out_stats->uploaded_bytes = st.uploadedBytes;
+    out_stats->spawn_rejected = st.spawnRejected;
+    out_stats->total_ticks_stepped = st.totalTicksStepped;
+    out_stats->cumulative_particle_ticks = st.cumulativeParticleTicks;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_vfx_get_stats");
+  }
+}
+
 }  // extern "C"
