@@ -653,3 +653,138 @@ TEST_CASE("Spec 0292 R2 & R3: VfxHost GPU Compute alive-list compaction & vkCmdD
 
   h.shutdown();
 }
+
+TEST_CASE("Spec 0302 R2 & R5: VfxHost live GPU pool migration preserves burst-only A across growth, isolated hot-reload of B, 40x B cycling (0 reallocs), and ShaderLoadFailed CPU fallback (VVL=0)",
+          "[image_regression][gpu][vfx_regression]") {
+  VfxRegressionHarness h;
+  h.init("Atlantis VFX Spec 0302 Pool Migration & Fallback GPU Test");
+  REQUIRE(h.device->computeCapabilities().supported);
+
+  auto countHalfIlluminated = [](const PixelBuffer& img, bool leftHalf, std::uint8_t threshold) -> std::uint32_t {
+    std::uint32_t count = 0U;
+    const std::uint32_t xBegin = leftHalf ? 0U : (img.width / 2U);
+    const std::uint32_t xEnd = leftHalf ? (img.width / 2U) : img.width;
+    for (std::uint32_t y = 0U; y < img.height; ++y) {
+      for (std::uint32_t x = xBegin; x < xEnd; ++x) {
+        const std::size_t idx = (static_cast<std::size_t>(y) * img.width + x) * 4U;
+        const std::uint8_t peak = std::max({img.rgba8[idx], img.rgba8[idx + 1U], img.rgba8[idx + 2U]});
+        if (peak >= threshold) ++count;
+      }
+    }
+    return count;
+  };
+
+  // Program A: burst-only 256 red-orange GPU embers (capacity 512, life 120 ticks) placed on the LEFT side.
+  // Because ratePerSecond == 0 and burstCount fires only at tick 0, any unwanted reset of A after tick 0
+  // would wipe its 256 live particles permanently and make the left half go dark!
+  VfxProgram progA = makeGpuEmberRegressionProgram();
+  progA.id = "gpu_persistent_a";
+  progA.emitters[0].capacity = 512U;
+  progA.emitters[0].burstCount = 256U;
+  progA.emitters[0].ratePerSecond = 0.0f;
+  progA.emitters[0].emitDurationTicks = 0U;
+  progA.emitters[0].lifeTicksMin = 120U;
+  progA.emitters[0].lifeTicksMax = 120U;
+  progA.emitters[0].speedMin = 0.1f;
+  progA.emitters[0].speedMax = 0.4f;
+  progA.emitters[0].gravity = {0.0f, 0.0f, 0.0f};
+  progA.emitters[0].turbulenceStrength = 0.2f;
+  progA.emitters[0].vortexStrength = 0.0f;
+  progA.emitters[0].baseColorRgba = {1.0f, 0.45f, 0.10f, 1.0f};
+  REQUIRE(validateVfxProgram(progA).isOk());
+
+  // Program B: cyan GPU embers (capacity 640) placed on the RIGHT side.
+  VfxProgram progB = progA;
+  progB.id = "gpu_transient_b";
+  progB.emitters[0].capacity = 640U;
+  progB.emitters[0].burstCount = 192U;
+  progB.emitters[0].baseColorRgba = {0.10f, 0.85f, 1.0f, 1.0f};
+  REQUIRE(validateVfxProgram(progB).isOk());
+
+  const auto handleA = h.vfxHost.registerProgram(progA);
+  const auto handleB = h.vfxHost.registerProgram(progB);
+  REQUIRE(handleA.has_value());
+  REQUIRE(handleB.has_value());
+
+  // Run full pool growth migration, isolated hot-reload of B, and 40x B cycling on BOTH Forward and Deferred (VVL=0).
+  for (const RenderPath path : {RenderPath::Forward, RenderPath::Deferred}) {
+    h.vfxHost.releaseGpuResources(h.device.get());
+    h.vfxHost.clearInstances();
+    REQUIRE(h.vfxHost.reloadProgram(*handleB, progB));
+
+    const auto instA = h.vfxHost.playOneShot(*handleA, {.position = {-1.1f, 0.1f, 0.2f}}, 101U, true);
+    REQUIRE(instA.has_value());
+    h.vfxHost.stepExactTicks(1U);
+    const PixelBuffer frameA0 = h.renderFrame(path);
+    CHECK(countHalfIlluminated(frameA0, true, 140U) > 80U);
+    CHECK(h.vfxHost.stats().gpuPoolCapacity == 1024U);
+    CHECK(h.vfxHost.stats().gpuPoolReallocCount == 0U);
+
+    // Advance A by 1 tick so its burst is fully spent (pendingSpawnCount == 0).
+    h.vfxHost.stepExactTicks(1U);
+    (void)h.renderFrame(path);
+
+    // Spawn TWO B instances (640 + 640 = 1280) alongside A (512) -> total 1792 > 1024 forces REAL buffer growth + migration!
+    const auto instB1 = h.vfxHost.playOneShot(*handleB, {.position = {1.1f, 0.1f, 0.2f}}, 201U, true);
+    const auto instB2 = h.vfxHost.playOneShot(*handleB, {.position = {1.1f, 0.4f, 0.2f}}, 202U, true);
+    REQUIRE(instB1.has_value());
+    REQUIRE(instB2.has_value());
+    h.vfxHost.stepExactTicks(1U);
+    const PixelBuffer frameAfterGrow = h.renderFrame(path);
+    CHECK(h.vfxHost.stats().gpuPoolCapacity >= 1792U);
+    CHECK(h.vfxHost.stats().gpuPoolReallocCount == 1U);
+    // BOTH left half (migrated persistent A) and right half (fresh B) must be brightly illuminated!
+    CHECK(countHalfIlluminated(frameAfterGrow, true, 140U) > 80U);
+    CHECK(countHalfIlluminated(frameAfterGrow, false, 140U) > 80U);
+
+    // Isolated hot-reload of program B must NOT reset persistent A's GPU pool slot!
+    VfxProgram progBGreen = progB;
+    progBGreen.emitters[0].baseColorRgba = {0.20f, 1.0f, 0.25f, 1.0f};
+    REQUIRE(h.vfxHost.reloadProgram(*handleB, progBGreen));
+    h.vfxHost.stepExactTicks(1U);
+    const PixelBuffer frameAfterHotReloadB = h.renderFrame(path);
+    CHECK(countHalfIlluminated(frameAfterHotReloadB, true, 140U) > 80U);
+    CHECK(countHalfIlluminated(frameAfterHotReloadB, false, 140U) > 80U);
+
+    // Cycle B 40 times (kill + spawn) while A stays alive: pool high-water must stay bounded with ZERO new reallocations!
+    REQUIRE(h.vfxHost.stop(*instB1, VfxStopMode::Kill));
+    REQUIRE(h.vfxHost.stop(*instB2, VfxStopMode::Kill));
+    h.vfxHost.stepExactTicks(1U);
+    (void)h.renderFrame(path);
+    const std::uint32_t reallocsAfterGrow = h.vfxHost.stats().gpuPoolReallocCount;
+    for (std::uint32_t iter = 0U; iter < 40U; ++iter) {
+      const auto tmpB = h.vfxHost.playOneShot(*handleB, {.position = {1.1f, 0.1f, 0.2f}}, 300U + iter, true);
+      REQUIRE(tmpB.has_value());
+      h.vfxHost.stepExactTicks(1U);
+      (void)h.renderFrame(path);
+      REQUIRE(h.vfxHost.stop(*tmpB, VfxStopMode::Kill));
+      h.vfxHost.stepExactTicks(1U);
+      (void)h.renderFrame(path);
+    }
+    const auto steadyStats = h.vfxHost.stats();
+    CHECK(steadyStats.gpuPoolReallocCount == reallocsAfterGrow);
+    CHECK(steadyStats.gpuPoolHighWater <= 1792U);
+    // A's particles are still alive (~85 ticks < 120 life) on the left half!
+    const PixelBuffer frameSteadyEnd = h.renderFrame(path);
+    CHECK(countHalfIlluminated(frameSteadyEnd, true, 140U) > 60U);
+  }
+
+  // Spec 0302 R5: Invalid GPU shader path triggers automatic CPU fallback and renders visibly on the very first frame!
+  h.vfxHost.releaseGpuResources(h.device.get());
+  h.vfxHost.clearInstances();
+  h.vfxHost.setGpuShaderPaths("nonexistent_vfx_gpu_sim.comp.spv", "nonexistent_vfx_gpu.vert.spv",
+                              "nonexistent_vfx_gpu.frag.spv");
+  const auto fbInst = h.vfxHost.playOneShot(*handleA, {.position = {0.0f, 0.1f, 0.2f}}, 777U, true);
+  REQUIRE(fbInst.has_value());
+  h.vfxHost.stepExactTicks(3U);
+  const PixelBuffer fallbackImg = h.renderFrame(RenderPath::Deferred);
+  const auto fbStats = h.vfxHost.stats();
+  CHECK(fbStats.gpuFallbackReason == VfxGpuFallbackReason::ShaderLoadFailed);
+  CHECK(fbStats.cpuLiveParticles == 256U);
+  CHECK(fbStats.gpuEstimatedLiveParticles == 0U);
+  CHECK(countIlluminatedPixels(fallbackImg, 120U) > 80U);
+
+  REQUIRE(h.vfxHost.releaseProgram(*handleA));
+  REQUIRE(h.vfxHost.releaseProgram(*handleB));
+  h.shutdown();
+}

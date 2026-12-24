@@ -1445,7 +1445,7 @@ TEST_CASE("Spec 0290 R2: Hardware-instanced 3D VFX Mesh particles (lit, fogged, 
   fx.init("Atlantis VFX F4 Instanced Mesh Particles GPU Test");
 
   Mesh backdrop = createVerticalQuadMesh(*fx.device, -8.0f, 8.0f, -8.0f, 8.0f, -6.0f);
-  const std::vector<DrawItem> sceneItems{
+  std::vector<DrawItem> sceneItems{
       {.mesh = &backdrop, .material = fx.opaqueMat.get(), .objectToWorld = makeIdentity()}};
   const CameraRig cam = makeLookAt({0.0f, 0.0f, 4.0f}, {0.0f, 0.0f, -6.0f}, {0.0f, 1.0f, 0.0f});
   const auto proj = makePerspective(0.85f, 1.0f, 0.2f, 40.0f);
@@ -1545,7 +1545,7 @@ TEST_CASE("Spec 0291 R2 & R4: Local point-light illumination on VFX sprites & 3D
   REQUIRE(fx.vfxGpuSimPipeline != nullptr);
 
   Mesh backdrop = createVerticalQuadMesh(*fx.device, -8.0f, 8.0f, -8.0f, 8.0f, -6.0f);
-  const std::vector<DrawItem> sceneItems{
+  std::vector<DrawItem> sceneItems{
       {.mesh = &backdrop, .material = fx.opaqueMat.get(), .objectToWorld = makeIdentity()}};
   const CameraRig cam = makeLookAt({0.0f, 0.0f, 5.0f}, {0.0f, 0.0f, -6.0f}, {0.0f, 1.0f, 0.0f});
   const auto proj = makePerspective(0.85f, 1.0f, 0.2f, 40.0f);
@@ -1700,6 +1700,158 @@ TEST_CASE("Spec 0291 R2 & R4: Local point-light illumination on VFX sprites & 3D
     CHECK(maxRed > 160);
     CHECK(brightCount > 20);
   }
+
+  fx.shutdown();
+}
+
+TEST_CASE("Spec 0302 R2: RenderGraph GPU particle state buffer growth migration preserves surviving emitter live particles (VVL=0)",
+          "[vulkan_backend][gpu][vfx_particle]") {
+  VfxGpuFixture fx;
+  fx.init("Atlantis VFX GPU State Migration Test");
+  REQUIRE(fx.vfxGpuSimPipeline != nullptr);
+
+  Mesh backdrop = createVerticalQuadMesh(*fx.device, -8.0f, 8.0f, -8.0f, 8.0f, -6.0f);
+  std::vector<DrawItem> sceneItems{
+      {.mesh = &backdrop, .material = fx.opaqueMat.get(), .objectToWorld = makeIdentity()}};
+  const CameraRig cam = makeLookAt({0.0f, 0.0f, 5.0f}, {0.0f, 0.0f, -6.0f}, {0.0f, 1.0f, 0.0f});
+  const auto proj = makePerspective(0.85f, 1.0f, 0.2f, 40.0f);
+  const CameraEnvOverrides darkEnv{
+      .directionalLightCount = 0U, .sunIntensity = 0.0f, .pointLightCount = 0U, .shL0 = {0.01f, 0.01f, 0.01f}};
+
+  // Step 0: Spawn 256 burst-only particles in Emitter A at [0, 512) inside initial 2048-slot state buffer.
+  atlantis::renderer::VfxGpuEmitterParams paramsA{};
+  paramsA.meta0 = {512U, 0U, 256U, 901U};
+  paramsA.meta1 = {0U, (1U | 2U | 8U), 1U, (60U | (60U << 16U))};  // resetPool = 1
+  paramsA.emitterPosScale = {-1.0f, 0.0f, 0.5f, 1.0f};
+  paramsA.emitterNormalAndDt = {0.0f, 1.0f, 0.0f, 0.0166667f};
+  paramsA.localOffsetRadius = {0.0f, 0.0f, 0.0f, 0.5f};
+  paramsA.coneSpeedTilt = {0.5f, 0.2f, 0.6f, -0.3f};
+  paramsA.tiltSizeRot = {0.3f, 0.20f, 0.28f, 0.0f};
+  paramsA.rotAngStretch = {0.0f, 0.0f, 0.0f, 0.0f};
+  paramsA.stretchBuoyDragHdr = {0.05f, 0.0f, 0.1f, 4.0f};
+  paramsA.baseColorRgba = {1.0f, 0.4f, 0.1f, 1.0f};
+  paramsA.gravityAndTime = {0.0f, 0.0f, 0.0f, 0.0f};
+  paramsA.collisionAndFlip = {0.05f, 0.45f, 1.0f, 1.0f};
+  paramsA.depthExtentAndFlipFps = {128.0f, 128.0f, 0.0f, 0.0f};
+  for (int i = 0; i < 4; ++i) paramsA.sizeLut[i] = {1.0f, 1.0f, 1.0f, 1.0f};
+  for (int i = 0; i < 16; ++i) paramsA.colorLut[i] = {1.0f, 1.0f, 1.0f, 1.0f};
+  std::memcpy(fx.vfxGpuParamsBuf->mappedData(), &paramsA, sizeof(paramsA));
+
+  const std::array<atlantis::renderer::VfxGpuComputeBatch, 1> initBatchA{{
+      {.emitterParamIndex = 0U, .slotOffset = 0U, .slotCapacity = 512U, .resetSlots = true, .premultipliedAlpha = false},
+  }};
+  (void)fx.render(RenderPath::Forward, cam, proj, sceneItems, {}, {}, {}, {}, {}, {}, {}, {}, darkEnv, {}, {}, {},
+                  initBatchA, false);
+  const auto indBefore = fx.readbackIndirectCommand(0U);
+  REQUIRE(indBefore.instanceCount == 256U);
+
+  // Step 1: Allocate a brand-new resized 4096-slot state + instance buffer and migrate Emitter A's 512 slots
+  // via VfxRenderInput::gpuPrevStateBuffer while spawning new Emitter B at [512, 1024) with resetSlots = true.
+  // Emitter A has spawnCount = 0 and resetSlots = false, so its 256 live particles survive ONLY if migration runs!
+  auto newStateRes = fx.device->createBuffer({
+      .purpose = BufferPurpose::StorageReadWrite,
+      .sizeBytes = sizeof(atlantis::renderer::VfxGpuParticleState) * 4096U,
+      .memoryUsage = atlantis::rhi::BufferMemoryUsage::DeviceLocal,
+  });
+  auto newInstRes = fx.device->createBuffer({
+      .purpose = BufferPurpose::StorageReadWrite,
+      .sizeBytes = sizeof(VfxParticleInstance) * 4096U,
+      .memoryUsage = atlantis::rhi::BufferMemoryUsage::DeviceLocal,
+  });
+  REQUIRE(newStateRes.isOk());
+  REQUIRE(newInstRes.isOk());
+
+  paramsA.meta0[1] = 256U;
+  paramsA.meta0[2] = 0U;          // ZERO new spawns for A!
+  paramsA.meta1[0] = 1U;
+  paramsA.meta1[1] = (1U | 8U);   // resetPool = 0!
+  paramsA.gravityAndTime[3] = 0.0166667f;
+
+  atlantis::renderer::VfxGpuEmitterParams paramsB = paramsA;
+  paramsB.meta0 = {512U, 0U, 128U, 902U};
+  paramsB.meta1 = {0U, (1U | 2U | 8U), 1U, (60U | (60U << 16U))};  // resetPool = 1 for new Emitter B
+  paramsB.emitterPosScale = {1.0f, 0.0f, 0.5f, 1.0f};
+  paramsB.baseColorRgba = {0.1f, 0.6f, 1.0f, 1.0f};
+
+  std::array<atlantis::renderer::VfxGpuEmitterParams, 2> bothParams{paramsA, paramsB};
+  std::memcpy(fx.vfxGpuParamsBuf->mappedData(), bothParams.data(), sizeof(bothParams));
+
+  const std::array<atlantis::renderer::VfxGpuComputeBatch, 2> migrateBatches{{
+      {.emitterParamIndex = 0U, .slotOffset = 0U, .slotCapacity = 512U, .resetSlots = false, .premultipliedAlpha = false},
+      {.emitterParamIndex = 1U, .slotOffset = 512U, .slotCapacity = 512U, .resetSlots = true, .premultipliedAlpha = false},
+  }};
+
+  const auto lightView = makeLookAt({4.0f, 12.0f, 4.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}).view;
+  const auto lightProj = makeOrtho(10.0f, 10.0f, 1.0f, 30.0f);
+  writeCameraAndLightUniform(*fx.cameraBuf, fx.pipeline->shadowLightSpaceBuffer(), cam, proj, lightView, lightProj, darkEnv);
+  const PreparedLiveView prepared = fx.pipeline->prepareLiveView(
+      fx.view,
+      LiveViewPrepareInput{
+          .extent = VfxGpuFixture::kExtent,
+          .targetFormat = Format::Rgba8Unorm,
+          .renderPathRequest = RenderPath::Deferred,
+          .camera = {.view = cam.view, .projection = proj, .worldMatrix = cam.world, .worldPosition = cam.position},
+          .hasDirectionalLight = true,
+          .drawItems = sceneItems,
+          .materialsAddedThisFrame = true,
+          .sceneGeneration = 1,
+          .enableDeferredPath = true,
+          .preserveSampleableDepth = true,
+          .hasVfxParticles = true,
+      });
+  REQUIRE(prepared.deferredActive);
+
+  VfxRenderInput vfxInput{
+      .blendPipeline = *fx.vfxBlendPipeline,
+      .additivePipeline = *fx.vfxAdditivePipeline,
+      .defaultWhiteTexture = *fx.whiteTex,
+      .defaultSampler = *fx.linearClampSampler,
+      .quadVertexBuffer = *fx.quadVb,
+      .quadIndexBuffer = *fx.quadIb,
+      .instanceBuffer = *fx.instanceVb,
+      .depthSampler = fx.nearestClampSampler.get(),
+      .gpuSimPipeline = fx.vfxGpuSimPipeline.get(),
+      .gpuParamsBuffer = fx.vfxGpuParamsBuf.get(),
+      .gpuStateBuffer = newStateRes.value().get(),
+      .gpuInstanceBuffer = newInstRes.value().get(),
+      .gpuIndirectBuffer = fx.vfxGpuIndirectBuf.get(),
+      .gpuIndirectInitBuffer = fx.vfxGpuIndirectInitBuf.get(),
+      .gpuIndirectResetBytes = migrateBatches.size() * sizeof(atlantis::renderer::VfxDrawIndexedIndirectCommand),
+      .gpuStateIncoming = ResourceState::Undefined,
+      .gpuPrevStateBuffer = fx.vfxGpuStateBuf.get(),
+      .gpuPrevStateIncoming = ResourceState::ComputeShaderRead,
+      .gpuStateMigrateBytes = 512U * sizeof(atlantis::renderer::VfxGpuParticleState),
+      .gpuHdrTarget = fx.vfxGpuHdrTarget.get(),
+      .gpuCopyPipeline = fx.vfxGpuCopyPipeline.get(),
+      .gpuBlendPipeline = fx.vfxGpuBlendPipeline.get(),
+      .gpuAdditivePipeline = fx.vfxGpuAdditivePipeline.get(),
+      .gpuBatches = migrateBatches,
+  };
+
+  {
+    auto target = fx.offscreen->acquireTarget();
+    REQUIRE(target.isOk());
+    auto cmd = fx.device->createCommandList();
+    REQUIRE(cmd.isOk());
+    (void)fx.pipeline->recordLiveView(
+        fx.view, prepared, *cmd.value(), *target.value(),
+        LiveViewRecordBindings{
+            .cameraUniformBuffer = *fx.cameraBuf,
+            .outputTransformPipeline = *fx.pipeline->outputTransformPipelineFor(Format::Rgba8Unorm),
+            .drawItems = sceneItems,
+            .shadowCasterDrawItems = sceneItems,
+            .finalColorState = ResourceState::TransferSource,
+            .vfxParticles = &vfxInput,
+        });
+    REQUIRE(fx.device->submit(std::move(cmd.value()), *target.value()).isOk());
+    REQUIRE(fx.device->waitIdle().isOk());
+  }
+
+  // Emitter A must still have all 256 live particles after buffer resize + migration; Emitter B has 128 new particles!
+  const auto indAfterA = fx.readbackIndirectCommand(0U);
+  const auto indAfterB = fx.readbackIndirectCommand(1U);
+  CHECK(indAfterA.instanceCount == 256U);
+  CHECK(indAfterB.instanceCount == 128U);
 
   fx.shutdown();
 }

@@ -240,6 +240,141 @@ void buildProceduralMeshGeometry(asset_system::VfxMeshShape shape, std::vector<r
 
 }  // namespace
 
+void VfxGpuPoolAllocator::returnRange(std::uint32_t offset, std::uint32_t count) {
+  if (count == 0U) return;
+  auto it = std::lower_bound(freeRanges_.begin(), freeRanges_.end(), offset,
+                             [](const VfxGpuPoolFreeRange& r, std::uint32_t off) { return r.offset < off; });
+  it = freeRanges_.insert(it, VfxGpuPoolFreeRange{.offset = offset, .count = count});
+  if (it != freeRanges_.begin()) {
+    auto prev = std::prev(it);
+    if (prev->offset + prev->count == it->offset) {
+      prev->count += it->count;
+      it = freeRanges_.erase(it);
+      it = prev;
+    }
+  }
+  auto next = std::next(it);
+  if (next != freeRanges_.end() && it->offset + it->count == next->offset) {
+    it->count += next->count;
+    freeRanges_.erase(next);
+  }
+  while (!freeRanges_.empty() && freeRanges_.back().offset + freeRanges_.back().count == highWater_) {
+    highWater_ = freeRanges_.back().offset;
+    freeRanges_.pop_back();
+  }
+}
+
+void VfxGpuPoolAllocator::pruneDeadKeys(const std::unordered_map<std::uint64_t, bool>& aliveKeys) {
+  for (auto it = slots_.begin(); it != slots_.end();) {
+    if (!aliveKeys.contains(it->first)) {
+      const std::uint32_t off = it->second.slotOffset;
+      const std::uint32_t cnt = it->second.slotCapacity;
+      it = slots_.erase(it);
+      returnRange(off, cnt);
+    } else {
+      ++it;
+    }
+  }
+  if (slots_.empty()) {
+    freeRanges_.clear();
+    highWater_ = 0U;
+  }
+}
+
+void VfxGpuPoolAllocator::releaseProgramSlots(std::uint32_t programHandle) {
+  for (auto it = slots_.begin(); it != slots_.end();) {
+    if (it->second.programHandle == programHandle) {
+      const std::uint32_t off = it->second.slotOffset;
+      const std::uint32_t cnt = it->second.slotCapacity;
+      it = slots_.erase(it);
+      returnRange(off, cnt);
+    } else {
+      ++it;
+    }
+  }
+  if (slots_.empty()) {
+    freeRanges_.clear();
+    highWater_ = 0U;
+  }
+}
+
+std::uint32_t VfxGpuPoolAllocator::survivingStateHighWater() const noexcept {
+  std::uint32_t end = 0U;
+  for (const auto& [k, ps] : slots_) {
+    if (!ps.forceReset) {
+      end = std::max(end, ps.slotOffset + ps.slotCapacity);
+    }
+  }
+  return end;
+}
+
+VfxGpuPoolSlot* VfxGpuPoolAllocator::acquireOrFind(std::uint64_t key, std::uint32_t programHandle,
+                                                   std::uint32_t slotCapacity) {
+  const std::uint32_t cap = std::max<std::uint32_t>(1U, slotCapacity);
+  if (auto it = slots_.find(key); it != slots_.end()) {
+    if (it->second.slotCapacity == cap && it->second.programHandle == programHandle) {
+      return &it->second;
+    }
+    const std::uint32_t oldOff = it->second.slotOffset;
+    const std::uint32_t oldCap = it->second.slotCapacity;
+    slots_.erase(it);
+    returnRange(oldOff, oldCap);
+  }
+
+  for (auto it = freeRanges_.begin(); it != freeRanges_.end(); ++it) {
+    if (it->count >= cap) {
+      const std::uint32_t off = it->offset;
+      if (it->count == cap) {
+        freeRanges_.erase(it);
+      } else {
+        it->offset += cap;
+        it->count -= cap;
+      }
+      auto [ins, _] = slots_.emplace(key, VfxGpuPoolSlot{.slotOffset = off,
+                                                         .slotCapacity = cap,
+                                                         .programHandle = programHandle,
+                                                         .forceReset = true});
+      return &ins->second;
+    }
+  }
+
+  if (cap > maxSlots_ || highWater_ > maxSlots_ - cap) {
+    return nullptr;
+  }
+  const std::uint32_t off = highWater_;
+  highWater_ += cap;
+  auto [ins, _] = slots_.emplace(key, VfxGpuPoolSlot{.slotOffset = off,
+                                                     .slotCapacity = cap,
+                                                     .programHandle = programHandle,
+                                                     .forceReset = true});
+  return &ins->second;
+}
+
+const VfxGpuPoolSlot* VfxGpuPoolAllocator::find(std::uint64_t key) const noexcept {
+  const auto it = slots_.find(key);
+  return it != slots_.end() ? &it->second : nullptr;
+}
+
+std::uint32_t VfxGpuPoolAllocator::activeAllocatedSlots() const noexcept {
+  std::uint32_t sum = 0U;
+  for (const auto& [k, ps] : slots_) {
+    sum += ps.slotCapacity;
+  }
+  return sum;
+}
+
+void VfxGpuPoolAllocator::markAllForceReset() noexcept {
+  for (auto& [k, ps] : slots_) {
+    ps.forceReset = true;
+  }
+}
+
+void VfxGpuPoolAllocator::clear() noexcept {
+  slots_.clear();
+  freeRanges_.clear();
+  highWater_ = 0U;
+}
+
 void VfxHost::setShaderPaths(std::string vertexSpirvPath, std::string fragmentSpirvPath) {
   vertexSpirvPath_ = std::move(vertexSpirvPath);
   fragmentSpirvPath_ = std::move(fragmentSpirvPath);
@@ -274,7 +409,33 @@ void VfxHost::setGpuShaderPaths(std::string simComputeSpirvPath, std::string par
   gpuParticleVertexSpirvPath_ = std::move(particleVertexSpirvPath);
   gpuParticleFragmentSpirvPath_ = std::move(particleFragmentSpirvPath);
   gpuInitFailed_ = false;
-  evaluator_.setOffloadGpuComputeToDevice(hasGpuShaderPaths());
+  const bool canOffload = hasGpuShaderPaths() && deviceComputeSupported_;
+  evaluator_.setOffloadGpuComputeToDevice(canOffload);
+  if (!deviceComputeSupported_) {
+    gpuFallbackReason_ = VfxGpuFallbackReason::DeviceComputeUnsupported;
+  } else if (!hasGpuShaderPaths()) {
+    gpuFallbackReason_ = VfxGpuFallbackReason::NoShaderPaths;
+  } else {
+    gpuFallbackReason_ = VfxGpuFallbackReason::None;
+  }
+}
+
+void VfxHost::configureDeviceCapabilities(bool computeSupported) {
+  deviceComputeSupported_ = computeSupported;
+  const bool canOffload = hasGpuShaderPaths() && deviceComputeSupported_ && !gpuInitFailed_;
+  if (!canOffload && !evaluator_.snapshot().gpuEmitters.empty()) {
+    evaluator_.fallbackGpuEmittersToCpu();
+    gpuPool_.clear();
+  } else {
+    evaluator_.setOffloadGpuComputeToDevice(canOffload);
+  }
+  if (!deviceComputeSupported_) {
+    gpuFallbackReason_ = VfxGpuFallbackReason::DeviceComputeUnsupported;
+  } else if (!hasGpuShaderPaths()) {
+    gpuFallbackReason_ = VfxGpuFallbackReason::NoShaderPaths;
+  } else if (!gpuInitFailed_) {
+    gpuFallbackReason_ = VfxGpuFallbackReason::None;
+  }
 }
 
 void VfxHost::setAssetCatalogPath(std::string catalogPath) {
@@ -318,8 +479,8 @@ bool VfxHost::reloadProgram(std::uint32_t handle, asset_system::VfxProgram progr
   if (asset_system::validateVfxProgram(program).isErr()) return false;
   auto& slot = programSlots_[handleIndex(handle)];
   slot.program = std::move(program);
-  gpuPoolSlots_.clear();
-  gpuPoolNextOffset_ = 0U;
+  // Spec 0302 R2 / ADR 0337 D2: release ONLY this program's GPU pool slots so unrelated live effects stay intact.
+  gpuPool_.releaseProgramSlots(handle);
   evaluator_.resetInstancesForProgram(handle, &slot.program);
   return true;
 }
@@ -338,6 +499,7 @@ bool VfxHost::reloadProgramAvfx(std::uint32_t handle, std::span<const std::byte>
 bool VfxHost::releaseProgram(std::uint32_t handle) noexcept {
   if (!isValidProgramHandle(handle)) return false;
   evaluator_.invalidateProgram(handle);
+  gpuPool_.releaseProgramSlots(handle);
   auto& slot = programSlots_[handleIndex(handle)];
   slot.occupied = false;
   slot.program = {};
@@ -405,9 +567,10 @@ bool VfxHost::isValidTextureHandle(std::uint32_t handle) const noexcept {
 
 void VfxHost::setSceneGeneration(std::uint64_t sceneGeneration) noexcept {
   evaluator_.setSceneGeneration(sceneGeneration);
-  gpuPoolSlots_.clear();
-  gpuPoolNextOffset_ = 0U;
+  gpuPool_.clear();
   lastVisibleParticles_ = 0U;
+  lastCpuVisibleParticles_ = 0U;
+  lastGpuEstimatedVisibleParticles_ = 0U;
   lastCulledParticles_ = 0U;
   lastBlendRuns_ = 0U;
   lastAdditiveBatches_ = 0U;
@@ -419,9 +582,10 @@ void VfxHost::setSceneGeneration(std::uint64_t sceneGeneration) noexcept {
 
 void VfxHost::clearInstances() noexcept {
   evaluator_.clearAll();
-  gpuPoolSlots_.clear();
-  gpuPoolNextOffset_ = 0U;
+  gpuPool_.clear();
   lastVisibleParticles_ = 0U;
+  lastCpuVisibleParticles_ = 0U;
+  lastGpuEstimatedVisibleParticles_ = 0U;
   lastCulledParticles_ = 0U;
   lastBlendRuns_ = 0U;
   lastAdditiveBatches_ = 0U;
@@ -495,6 +659,15 @@ VfxRuntimeStats VfxHost::stats() const noexcept {
       .totalTicksStepped = snap.totalTicksStepped,
       .cumulativeParticleTicks = snap.cumulativeParticleTicks,
       .softParticlesDegraded = lastSoftDegraded_,
+      .cpuLiveParticles = snap.cpuLiveParticles,
+      .gpuEstimatedLiveParticles = snap.gpuEstimatedLiveParticles,
+      .cpuVisibleParticles = lastCpuVisibleParticles_,
+      .gpuEstimatedVisibleParticles = lastGpuEstimatedVisibleParticles_,
+      .gpuPoolHighWater = gpuPool_.highWater(),
+      .gpuPoolCapacity = gpuPoolCapacity_,
+      .gpuPoolReallocCount = gpuPoolReallocCount_,
+      .gpuPoolRejectedEmitters = gpuPoolRejectedEmitters_,
+      .gpuFallbackReason = gpuFallbackReason_,
   };
 }
 
@@ -1394,7 +1567,12 @@ const VfxHost::ProceduralMeshGpu* VfxHost::resolveCustomMeshGpu(rhi::Device& dev
 
 bool VfxHost::ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D extent, std::size_t emitterCount,
                                         std::uint32_t totalSlots, std::size_t blendTexCount, std::size_t addTexCount,
+                                        std::uint32_t survivingHighWater, rhi::Buffer*& outPrevStateBuffer,
+                                        rhi::ResourceState& outPrevStateIncoming, std::size_t& outMigrateBytes,
                                         bool& outBuffersRecreated) {
+  outPrevStateBuffer = nullptr;
+  outPrevStateIncoming = rhi::ResourceState::Undefined;
+  outMigrateBytes = 0U;
   outBuffersRecreated = false;
   if (gpuInitFailed_ || !hasGpuShaderPaths() || !device.computeCapabilities().supported) return false;
   if (extent.width == 0U || extent.height == 0U) return false;
@@ -1408,8 +1586,9 @@ bool VfxHost::ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D exten
     const auto cf =
         copyFragmentSpirv_.empty() ? readSpirvWords(copyFragmentSpirvPath_) : std::optional(copyFragmentSpirv_);
     if (!cs || !vs || !fs || !cv || !cf || cs->empty() || vs->empty() || fs->empty() || cv->empty() || cf->empty()) {
-      ATLANTIS_LOG_WARN("VfxHost: missing compiled vfx_gpu SPIR-V shaders");
+      ATLANTIS_LOG_WARN("VfxHost: missing compiled vfx_gpu SPIR-V shaders; falling back to CPU");
       gpuInitFailed_ = true;
+      gpuFallbackReason_ = VfxGpuFallbackReason::ShaderLoadFailed;
       return false;
     }
     gpuSimComputeSpirv_ = *cs;
@@ -1436,6 +1615,7 @@ bool VfxHost::ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D exten
     });
     if (cp.isErr()) {
       gpuInitFailed_ = true;
+      gpuFallbackReason_ = VfxGpuFallbackReason::PipelineInitFailed;
       return false;
     }
     gpuSimPipeline_ = std::move(cp.value());
@@ -1463,6 +1643,7 @@ bool VfxHost::ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D exten
     });
     if (cp.isErr()) {
       gpuInitFailed_ = true;
+      gpuFallbackReason_ = VfxGpuFallbackReason::PipelineInitFailed;
       return false;
     }
     gpuCopyPipeline_ = std::move(cp.value());
@@ -1475,7 +1656,11 @@ bool VfxHost::ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D exten
         .format = rhi::HdrFormat::Rgba16Float,
         .debugName = "vfx_gpu_hdr_target",
     });
-    if (tgt.isErr()) return false;
+    if (tgt.isErr()) {
+      gpuInitFailed_ = true;
+      gpuFallbackReason_ = VfxGpuFallbackReason::PipelineInitFailed;
+      return false;
+    }
     gpuHdrTarget_ = std::move(tgt.value());
     gpuTargetExtent_ = extent;
   }
@@ -1489,7 +1674,11 @@ bool VfxHost::ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D exten
         .sizeBytes = allocBytes,
         .debugName = "vfx_gpu_emitter_params",
     });
-    if (pb.isErr()) return false;
+    if (pb.isErr()) {
+      gpuInitFailed_ = true;
+      gpuFallbackReason_ = VfxGpuFallbackReason::PipelineInitFailed;
+      return false;
+    }
     gpuParamsBuffer_ = std::move(pb.value());
   }
 
@@ -1509,7 +1698,11 @@ bool VfxHost::ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D exten
         .sizeBytes = bytes,
         .debugName = "vfx_gpu_indirect_init",
     });
-    if (indBuf.isErr() || initBuf.isErr()) return false;
+    if (indBuf.isErr() || initBuf.isErr()) {
+      gpuInitFailed_ = true;
+      gpuFallbackReason_ = VfxGpuFallbackReason::PipelineInitFailed;
+      return false;
+    }
     std::vector<renderer::VfxDrawIndexedIndirectCommand> templates(allocCmds);
     std::memcpy(initBuf.value()->mappedData(), templates.data(), bytes);
     gpuIndirectBuffer_ = std::move(indBuf.value());
@@ -1520,8 +1713,13 @@ bool VfxHost::ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D exten
   const std::uint32_t neededSlots = std::max<std::uint32_t>(totalSlots, 64U);
   if (!gpuStateBuffer_ || !gpuInstanceBuffer_ || gpuPoolCapacity_ < neededSlots) {
     if (gpuStateBuffer_ || gpuInstanceBuffer_) static_cast<void>(device.waitIdle());
-    std::uint32_t allocSlots = std::max<std::uint32_t>(neededSlots, 1024U);
-    if (gpuPoolCapacity_ > 0U) allocSlots = std::max(allocSlots, gpuPoolCapacity_ * 2U);
+    const std::uint32_t maxSlots = gpuPool_.maxSlots();
+    std::uint32_t allocSlots = std::max<std::uint32_t>(neededSlots, std::min<std::uint32_t>(1024U, maxSlots));
+    if (gpuPoolCapacity_ > 0U) {
+      const std::uint64_t doubled = static_cast<std::uint64_t>(gpuPoolCapacity_) * 2ULL;
+      allocSlots = std::max<std::uint32_t>(allocSlots, static_cast<std::uint32_t>(std::min<std::uint64_t>(doubled, maxSlots)));
+    }
+    if (neededSlots <= maxSlots && allocSlots > maxSlots) allocSlots = maxSlots;
     auto sb = device.createBuffer({
         .purpose = rhi::BufferPurpose::StorageReadWrite,
         .sizeBytes = static_cast<std::size_t>(allocSlots) * sizeof(renderer::VfxGpuParticleState),
@@ -1534,7 +1732,23 @@ bool VfxHost::ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D exten
         .memoryUsage = rhi::BufferMemoryUsage::DeviceLocal,
         .debugName = "vfx_gpu_particle_instances",
     });
-    if (sb.isErr() || ib.isErr()) return false;
+    if (sb.isErr() || ib.isErr()) {
+      gpuInitFailed_ = true;
+      gpuFallbackReason_ = VfxGpuFallbackReason::PipelineInitFailed;
+      return false;
+    }
+    // Spec 0302 R2 / ADR 0337 D2: keep prior gpuStateBuffer alive for one frame so RenderGraph can
+    // migrate surviving emitters' particle states into the resized buffer without resetting them.
+    if (gpuStateBuffer_ != nullptr && gpuStateIncoming_ != rhi::ResourceState::Undefined && survivingHighWater > 0U) {
+      const std::uint32_t copySlots = std::min(gpuPoolCapacity_, survivingHighWater);
+      outMigrateBytes = static_cast<std::size_t>(copySlots) * sizeof(renderer::VfxGpuParticleState);
+      outPrevStateIncoming = gpuStateIncoming_;
+      retiredGpuStateBuffer_ = std::move(gpuStateBuffer_);
+      outPrevStateBuffer = retiredGpuStateBuffer_.get();
+    }
+    if (gpuPoolCapacity_ > 0U) {
+      ++gpuPoolReallocCount_;
+    }
     gpuStateBuffer_ = std::move(sb.value());
     gpuInstanceBuffer_ = std::move(ib.value());
     gpuPoolCapacity_ = allocSlots;
@@ -1565,12 +1779,20 @@ bool VfxHost::ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D exten
 
   while (gpuBlendPipelines_.size() < std::max<std::size_t>(1U, blendTexCount)) {
     auto p = createGpuDrawPipe(rhi::ColorBlendMode::PremultipliedAlpha, "vfx_gpu_particle_pma");
-    if (!p) return false;
+    if (!p) {
+      gpuInitFailed_ = true;
+      gpuFallbackReason_ = VfxGpuFallbackReason::PipelineInitFailed;
+      return false;
+    }
     gpuBlendPipelines_.push_back(std::move(p));
   }
   while (gpuAdditivePipelines_.size() < std::max<std::size_t>(1U, addTexCount)) {
     auto p = createGpuDrawPipe(rhi::ColorBlendMode::Additive, "vfx_gpu_particle_additive");
-    if (!p) return false;
+    if (!p) {
+      gpuInitFailed_ = true;
+      gpuFallbackReason_ = VfxGpuFallbackReason::PipelineInitFailed;
+      return false;
+    }
     gpuAdditivePipelines_.push_back(std::move(p));
   }
   return true;
@@ -1635,18 +1857,40 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
     const std::optional<std::array<float, 16>>& primaryFrustumClip, rhi::Extent2D renderExtent,
     bool depthSampleable) {
   ATL_PROFILE_SCOPE("VfxHost::prepareForFrame");
-  if (!retiredTextures_.empty()) {
+  if (!retiredTextures_.empty() || retiredGpuStateBuffer_ != nullptr) {
     static_cast<void>(device.waitIdle());
     retiredTextures_.clear();
+    retiredGpuStateBuffer_.reset();
+  }
+
+  // Spec 0302 R5 / ADR 0337 D4: permanently fall back active GPU emitters to CPU if compute is unavailable.
+  if (!evaluator_.snapshot().gpuEmitters.empty()) {
+    if (!device.computeCapabilities().supported) {
+      deviceComputeSupported_ = false;
+      gpuFallbackReason_ = VfxGpuFallbackReason::DeviceComputeUnsupported;
+      evaluator_.fallbackGpuEmittersToCpu();
+      gpuPool_.clear();
+    } else if (!hasGpuShaderPaths()) {
+      gpuFallbackReason_ = VfxGpuFallbackReason::NoShaderPaths;
+      evaluator_.fallbackGpuEmittersToCpu();
+      gpuPool_.clear();
+    } else if (gpuInitFailed_) {
+      evaluator_.fallbackGpuEmittersToCpu();
+      gpuPool_.clear();
+    } else if (!depthSampleable || renderExtent.width == 0U || renderExtent.height == 0U) {
+      gpuFallbackReason_ = VfxGpuFallbackReason::DepthNotSampleable;
+    }
   }
 
   const auto& snap = evaluator_.snapshot();
   const bool wantsGpu = !snap.gpuEmitters.empty() && hasGpuShaderPaths() && !gpuInitFailed_ &&
-                        device.computeCapabilities().supported && depthSampleable &&
+                        deviceComputeSupported_ && device.computeCapabilities().supported && depthSampleable &&
                         renderExtent.width > 0U && renderExtent.height > 0U;
 
   if (snap.particles.empty() && snap.ribbons.empty() && !wantsGpu) {
     lastVisibleParticles_ = 0U;
+    lastCpuVisibleParticles_ = 0U;
+    lastGpuEstimatedVisibleParticles_ = 0U;
     lastCulledParticles_ = 0U;
     lastBlendRuns_ = 0U;
     lastAdditiveBatches_ = 0U;
@@ -1664,6 +1908,8 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
   if (wantsGpu) {
     for (const auto& g : snap.gpuEmitters) gpuEstimatedVisible += g.estimatedLiveParticles;
   }
+  lastCpuVisibleParticles_ = cpu.visibleParticles;
+  lastGpuEstimatedVisibleParticles_ = gpuEstimatedVisible;
   lastVisibleParticles_ = cpu.visibleParticles + gpuEstimatedVisible;
   lastCulledParticles_ = cpu.culledParticles;
   lastSoftDegraded_ = cpu.softParticlesDegraded;
@@ -1945,35 +2191,37 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
 
   bool gpuActive = false;
   rhi::ResourceState gpuStateIn = rhi::ResourceState::Undefined;
+  rhi::Buffer* migratedPrevStateBuffer = nullptr;
+  rhi::ResourceState migratedPrevStateIncoming = rhi::ResourceState::Undefined;
+  std::size_t migratedStateBytes = 0U;
   scratchGpuBatches_.clear();
   scratchGpuParams_.clear();
   if (wantsGpu) {
-    // Reconcile persistent GPU particle pool slots for active GPU compute emitters.
+    // Spec 0302 R2 / ADR 0337 D2: bounded coalescing free-list GPU pool reconciliation.
     std::unordered_map<std::uint64_t, bool> aliveKeys;
     aliveKeys.reserve(snap.gpuEmitters.size());
     for (const auto& g : snap.gpuEmitters) {
       const std::uint64_t key = (g.instanceHandle << 8U) | (g.emitterIndex & 0xFFU);
       aliveKeys[key] = true;
     }
-    for (auto it = gpuPoolSlots_.begin(); it != gpuPoolSlots_.end();) {
-      if (!aliveKeys.contains(it->first)) {
-        it = gpuPoolSlots_.erase(it);
-      } else {
-        ++it;
-      }
-    }
-    if (gpuPoolSlots_.empty()) gpuPoolNextOffset_ = 0U;
+    gpuPool_.pruneDeadKeys(aliveKeys);
+    const std::uint32_t survivingHighWater = gpuPool_.survivingStateHighWater();
 
     std::unordered_map<std::uint32_t, std::size_t> gpuBlendTexSlots;
     std::unordered_map<std::uint32_t, std::size_t> gpuAddTexSlots;
+    std::size_t allocatedGpuEmitters = 0U;
+    bool hitPoolCapThisFrame = false;
     for (const auto& g : snap.gpuEmitters) {
       if (g.emitter == nullptr) continue;
       const std::uint64_t key = (g.instanceHandle << 8U) | (g.emitterIndex & 0xFFU);
-      if (!gpuPoolSlots_.contains(key)) {
-        const std::uint32_t cap = std::max<std::uint32_t>(1U, g.emitter->capacity);
-        gpuPoolSlots_[key] = GpuEmitterPoolSlot{.slotOffset = gpuPoolNextOffset_, .slotCapacity = cap, .forceReset = true};
-        gpuPoolNextOffset_ += cap;
+      const std::uint32_t cap = std::max<std::uint32_t>(1U, g.emitter->capacity);
+      if (gpuPool_.acquireOrFind(key, g.programHandle, cap) == nullptr) {
+        ++gpuPoolRejectedEmitters_;
+        hitPoolCapThisFrame = true;
+        gpuFallbackReason_ = VfxGpuFallbackReason::PoolCapacityExceeded;
+        continue;
       }
+      ++allocatedGpuEmitters;
       const std::uint32_t texH =
           (g.emitter->textureSlotIndex != 0U && isValidTextureHandle(g.emitter->textureSlotIndex))
               ? g.emitter->textureSlotIndex
@@ -1985,104 +2233,122 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
       }
     }
 
-    bool buffersRecreated = false;
-    if (ensureGpuComputeResources(device, renderExtent, snap.gpuEmitters.size(), gpuPoolNextOffset_,
-                                  gpuBlendTexSlots.size(), gpuAddTexSlots.size(), buffersRecreated)) {
-      if (buffersRecreated) {
-        for (auto& [k, ps] : gpuPoolSlots_) ps.forceReset = true;
-      }
-      gpuStateIn = gpuStateIncoming_;
-      gpuStateIncoming_ = rhi::ResourceState::ComputeShaderRead;
-
-      scratchGpuParams_.reserve(snap.gpuEmitters.size());
-      scratchGpuBatches_.reserve(snap.gpuEmitters.size());
-      for (const auto& g : snap.gpuEmitters) {
-        if (g.emitter == nullptr) continue;
-        const auto& em = *g.emitter;
-        const std::uint64_t key = (g.instanceHandle << 8U) | (g.emitterIndex & 0xFFU);
-        auto& poolSlot = gpuPoolSlots_[key];
-        const bool doReset = g.needsReset || poolSlot.forceReset;
-        poolSlot.forceReset = false;
-
-        const float dtSec = static_cast<float>(g.pendingTicks) / static_cast<float>(std::max<std::uint32_t>(1U, g.tickHz));
-        const float elapsedSec =
-            static_cast<float>(g.instanceTick) / static_cast<float>(std::max<std::uint32_t>(1U, g.tickHz));
-        std::uint32_t flags = 0U;
-        if (em.space == asset_system::VfxSimulationSpace::World) flags |= 1U;
-        if (doReset) flags |= 2U;
-        if (em.renderMode == asset_system::VfxRenderMode::StretchedBillboard) flags |= 4U;
-        if (depthSampleable && renderExtent.width > 0U && renderExtent.height > 0U) flags |= 8U;
-
-        const std::uint32_t shapeColBits =
-            (static_cast<std::uint32_t>(em.emitShape) & 0xFU) |
-            ((static_cast<std::uint32_t>(em.collisionMode) & 0xFU) << 4U) |
-            ((static_cast<std::uint32_t>(em.depthCollisionMode) & 0xFU) << 8U);
-        const std::uint32_t lifePacked =
-            (std::min<std::uint32_t>(em.lifeTicksMin, 0xFFFFU)) |
-            ((std::min<std::uint32_t>(em.lifeTicksMax, 0xFFFFU)) << 16U);
-
-        renderer::VfxGpuEmitterParams ep{};
-        ep.meta0 = {poolSlot.slotCapacity, g.spawnBegin, g.pendingSpawnCount, g.seed};
-        ep.meta1 = {g.instanceTick, flags, shapeColBits, lifePacked};
-        ep.emitterPosScale = {g.transform.position[0], g.transform.position[1], g.transform.position[2],
-                              g.transform.scale > 0.0f ? g.transform.scale : 1.0f};
-        ep.emitterNormalAndDt = {g.transform.normal[0], g.transform.normal[1], g.transform.normal[2], dtSec};
-        ep.localOffsetRadius = {em.localOffset[0], em.localOffset[1], em.localOffset[2], em.shapeRadius};
-        ep.coneSpeedTilt = {em.coneAngleRadians, em.speedMin, em.speedMax, em.tiltMinRadians};
-        ep.tiltSizeRot = {em.tiltMaxRadians, em.sizeMin, em.sizeMax, em.rotationMinRadians};
-        ep.rotAngStretch = {em.rotationMaxRadians, em.angularVelocityMin, em.angularVelocityMax, em.stretchFactor};
-        ep.stretchBuoyDragHdr = {em.stretchMinLength, em.buoyancy, em.drag, g.effectiveHdrIntensity};
-        ep.baseColorRgba = g.tintedBaseColorRgba;
-        ep.gravityAndTime = {em.gravity[0], em.gravity[1], em.gravity[2], elapsedSec};
-        ep.turbulenceAndVortex = {em.turbulenceStrength, em.turbulenceFrequency, em.turbulenceScrollSpeed,
-                                  em.vortexStrength};
-        ep.vortexAndPlane = {em.vortexPull, em.collisionPlaneY, em.collisionBounce, em.collisionFriction};
-        ep.collisionAndFlip = {em.collisionRadius, em.depthCollisionThickness, static_cast<float>(em.flipbookCols),
-                               static_cast<float>(em.flipbookRows)};
-        ep.depthExtentAndFlipFps = {static_cast<float>(renderExtent.width), static_cast<float>(renderExtent.height),
-                                    em.flipbookFps, em.softFadeMeters};
-        for (std::size_t i = 0U; i < 4U; ++i) {
-          ep.sizeLut[i] = {em.sizeOverLifeLut[i * 4U + 0U], em.sizeOverLifeLut[i * 4U + 1U],
-                           em.sizeOverLifeLut[i * 4U + 2U], em.sizeOverLifeLut[i * 4U + 3U]};
+    if (allocatedGpuEmitters > 0U) {
+      bool buffersRecreated = false;
+      if (ensureGpuComputeResources(device, renderExtent, allocatedGpuEmitters, gpuPool_.highWater(),
+                                    gpuBlendTexSlots.size(), gpuAddTexSlots.size(), survivingHighWater,
+                                    migratedPrevStateBuffer, migratedPrevStateIncoming, migratedStateBytes,
+                                    buffersRecreated)) {
+        if (buffersRecreated && migratedStateBytes == 0U) {
+          gpuPool_.markAllForceReset();
         }
-        for (std::size_t i = 0U; i < 16U; ++i) {
-          ep.colorLut[i] = {em.colorOverLifeLut[i * 4U + 0U], em.colorOverLifeLut[i * 4U + 1U],
-                            em.colorOverLifeLut[i * 4U + 2U], em.colorOverLifeLut[i * 4U + 3U]};
+        if (!hitPoolCapThisFrame &&
+            (gpuFallbackReason_ == VfxGpuFallbackReason::DepthNotSampleable ||
+             gpuFallbackReason_ == VfxGpuFallbackReason::PoolCapacityExceeded)) {
+          gpuFallbackReason_ = VfxGpuFallbackReason::None;
+        }
+        gpuStateIn = gpuStateIncoming_;
+        gpuStateIncoming_ = rhi::ResourceState::ComputeShaderRead;
+
+        scratchGpuParams_.reserve(allocatedGpuEmitters);
+        scratchGpuBatches_.reserve(allocatedGpuEmitters);
+        for (const auto& g : snap.gpuEmitters) {
+          if (g.emitter == nullptr) continue;
+          const auto& em = *g.emitter;
+          const std::uint64_t key = (g.instanceHandle << 8U) | (g.emitterIndex & 0xFFU);
+          auto* poolSlotPtr = gpuPool_.acquireOrFind(key, g.programHandle, std::max<std::uint32_t>(1U, em.capacity));
+          if (poolSlotPtr == nullptr) continue;
+          auto& poolSlot = *poolSlotPtr;
+          const bool doReset = g.needsReset || poolSlot.forceReset;
+          poolSlot.forceReset = false;
+
+          const float dtSec = static_cast<float>(g.pendingTicks) / static_cast<float>(std::max<std::uint32_t>(1U, g.tickHz));
+          const float elapsedSec =
+              static_cast<float>(g.instanceTick) / static_cast<float>(std::max<std::uint32_t>(1U, g.tickHz));
+          std::uint32_t flags = 0U;
+          if (em.space == asset_system::VfxSimulationSpace::World) flags |= 1U;
+          if (doReset) flags |= 2U;
+          if (em.renderMode == asset_system::VfxRenderMode::StretchedBillboard) flags |= 4U;
+          if (depthSampleable && renderExtent.width > 0U && renderExtent.height > 0U) flags |= 8U;
+
+          const std::uint32_t shapeColBits =
+              (static_cast<std::uint32_t>(em.emitShape) & 0xFU) |
+              ((static_cast<std::uint32_t>(em.collisionMode) & 0xFU) << 4U) |
+              ((static_cast<std::uint32_t>(em.depthCollisionMode) & 0xFU) << 8U);
+          const std::uint32_t lifePacked =
+              (std::min<std::uint32_t>(em.lifeTicksMin, 0xFFFFU)) |
+              ((std::min<std::uint32_t>(em.lifeTicksMax, 0xFFFFU)) << 16U);
+
+          renderer::VfxGpuEmitterParams ep{};
+          ep.meta0 = {poolSlot.slotCapacity, g.spawnBegin, g.pendingSpawnCount, g.seed};
+          ep.meta1 = {g.instanceTick, flags, shapeColBits, lifePacked};
+          ep.emitterPosScale = {g.transform.position[0], g.transform.position[1], g.transform.position[2],
+                                g.transform.scale > 0.0f ? g.transform.scale : 1.0f};
+          ep.emitterNormalAndDt = {g.transform.normal[0], g.transform.normal[1], g.transform.normal[2], dtSec};
+          ep.localOffsetRadius = {em.localOffset[0], em.localOffset[1], em.localOffset[2], em.shapeRadius};
+          ep.coneSpeedTilt = {em.coneAngleRadians, em.speedMin, em.speedMax, em.tiltMinRadians};
+          ep.tiltSizeRot = {em.tiltMaxRadians, em.sizeMin, em.sizeMax, em.rotationMinRadians};
+          ep.rotAngStretch = {em.rotationMaxRadians, em.angularVelocityMin, em.angularVelocityMax, em.stretchFactor};
+          ep.stretchBuoyDragHdr = {em.stretchMinLength, em.buoyancy, em.drag, g.effectiveHdrIntensity};
+          ep.baseColorRgba = g.tintedBaseColorRgba;
+          ep.gravityAndTime = {em.gravity[0], em.gravity[1], em.gravity[2], elapsedSec};
+          ep.turbulenceAndVortex = {em.turbulenceStrength, em.turbulenceFrequency, em.turbulenceScrollSpeed,
+                                    em.vortexStrength};
+          ep.vortexAndPlane = {em.vortexPull, em.collisionPlaneY, em.collisionBounce, em.collisionFriction};
+          ep.collisionAndFlip = {em.collisionRadius, em.depthCollisionThickness, static_cast<float>(em.flipbookCols),
+                                 static_cast<float>(em.flipbookRows)};
+          ep.depthExtentAndFlipFps = {static_cast<float>(renderExtent.width), static_cast<float>(renderExtent.height),
+                                      em.flipbookFps, em.softFadeMeters};
+          for (std::size_t i = 0U; i < 4U; ++i) {
+            ep.sizeLut[i] = {em.sizeOverLifeLut[i * 4U + 0U], em.sizeOverLifeLut[i * 4U + 1U],
+                             em.sizeOverLifeLut[i * 4U + 2U], em.sizeOverLifeLut[i * 4U + 3U]};
+          }
+          for (std::size_t i = 0U; i < 16U; ++i) {
+            ep.colorLut[i] = {em.colorOverLifeLut[i * 4U + 0U], em.colorOverLifeLut[i * 4U + 1U],
+                              em.colorOverLifeLut[i * 4U + 2U], em.colorOverLifeLut[i * 4U + 3U]};
+          }
+
+          const auto paramIdx = static_cast<std::uint32_t>(scratchGpuParams_.size());
+          scratchGpuParams_.push_back(ep);
+
+          const std::uint32_t texH =
+              (em.textureSlotIndex != 0U && isValidTextureHandle(em.textureSlotIndex)) ? em.textureSlotIndex : 0U;
+          const rhi::SampledTexture* tex = nullptr;
+          const rhi::Sampler* samp = nullptr;
+          resolveTexture(texH, tex, samp);
+          const bool isPma = em.blendMode == asset_system::VfxBlendMode::PremultipliedAlpha;
+          rhi::Pipeline* drawPipe = isPma ? gpuBlendPipelines_[gpuBlendTexSlots[texH]].get()
+                                          : gpuAdditivePipelines_[gpuAddTexSlots[texH]].get();
+          scratchGpuBatches_.push_back(renderer::VfxGpuComputeBatch{
+              .emitterParamIndex = paramIdx,
+              .slotOffset = poolSlot.slotOffset,
+              .slotCapacity = poolSlot.slotCapacity,
+              .resetSlots = doReset,
+              .renderMode = static_cast<std::uint32_t>(em.renderMode),
+              .proceduralShape = static_cast<std::uint32_t>(em.proceduralShape),
+              .premultipliedAlpha = isPma,
+              .pipeline = drawPipe,
+              .texture = tex,
+              .sampler = samp,
+              .lightingInfluence = em.lightingInfluence,
+              .fogInfluence = em.fogInfluence,
+          });
         }
 
-        const auto paramIdx = static_cast<std::uint32_t>(scratchGpuParams_.size());
-        scratchGpuParams_.push_back(ep);
-
-        const std::uint32_t texH =
-            (em.textureSlotIndex != 0U && isValidTextureHandle(em.textureSlotIndex)) ? em.textureSlotIndex : 0U;
-        const rhi::SampledTexture* tex = nullptr;
-        const rhi::Sampler* samp = nullptr;
-        resolveTexture(texH, tex, samp);
-        const bool isPma = em.blendMode == asset_system::VfxBlendMode::PremultipliedAlpha;
-        rhi::Pipeline* drawPipe = isPma ? gpuBlendPipelines_[gpuBlendTexSlots[texH]].get()
-                                        : gpuAdditivePipelines_[gpuAddTexSlots[texH]].get();
-        scratchGpuBatches_.push_back(renderer::VfxGpuComputeBatch{
-            .emitterParamIndex = paramIdx,
-            .slotOffset = poolSlot.slotOffset,
-            .slotCapacity = poolSlot.slotCapacity,
-            .resetSlots = doReset,
-            .renderMode = static_cast<std::uint32_t>(em.renderMode),
-            .proceduralShape = static_cast<std::uint32_t>(em.proceduralShape),
-            .premultipliedAlpha = isPma,
-            .pipeline = drawPipe,
-            .texture = tex,
-            .sampler = samp,
-            .lightingInfluence = em.lightingInfluence,
-            .fogInfluence = em.fogInfluence,
-        });
-      }
-
-      if (!scratchGpuParams_.empty()) {
-        const std::size_t paramBytes = scratchGpuParams_.size() * sizeof(renderer::VfxGpuEmitterParams);
-        std::memcpy(gpuParamsBuffer_->mappedData(), scratchGpuParams_.data(), paramBytes);
-        lastUploadedBytes_ += static_cast<std::uint32_t>(paramBytes);
-        evaluator_.consumeGpuDispatchDeltas();
-        gpuActive = true;
+        if (!scratchGpuParams_.empty()) {
+          const std::size_t paramBytes = scratchGpuParams_.size() * sizeof(renderer::VfxGpuEmitterParams);
+          std::memcpy(gpuParamsBuffer_->mappedData(), scratchGpuParams_.data(), paramBytes);
+          lastUploadedBytes_ += static_cast<std::uint32_t>(paramBytes);
+          evaluator_.consumeGpuDispatchDeltas();
+          gpuActive = true;
+        }
+      } else if (gpuInitFailed_) {
+        // Spec 0302 R5: automatic immediate CPU fallback on shader/pipeline initialization failure.
+        evaluator_.fallbackGpuEmittersToCpu();
+        gpuPool_.clear();
+        return prepareForFrame(device, cameraWorldPosition, primaryFrustumClip, renderExtent, depthSampleable);
+      } else if (cpu.instances.empty() && !hasRibbons && !hasMeshes) {
+        return std::nullopt;
       }
     } else if (cpu.instances.empty() && !hasRibbons && !hasMeshes) {
       return std::nullopt;
@@ -2124,6 +2390,9 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
       .gpuIndirectResetBytes =
           gpuActive ? scratchGpuParams_.size() * sizeof(renderer::VfxDrawIndexedIndirectCommand) : 0U,
       .gpuStateIncoming = gpuStateIn,
+      .gpuPrevStateBuffer = gpuActive ? migratedPrevStateBuffer : nullptr,
+      .gpuPrevStateIncoming = gpuActive ? migratedPrevStateIncoming : rhi::ResourceState::Undefined,
+      .gpuStateMigrateBytes = gpuActive ? migratedStateBytes : 0U,
       .gpuHdrTarget = gpuActive ? gpuHdrTarget_.get() : nullptr,
       .gpuCopyPipeline = gpuActive ? gpuCopyPipeline_.get() : nullptr,
       .gpuBlendPipeline = gpuActive ? gpuBlendPipelines_[0].get() : nullptr,
@@ -2154,14 +2423,16 @@ void VfxHost::releaseGpuResources(rhi::Device* device) noexcept {
   gpuSimPipeline_.reset();
   gpuParamsBuffer_.reset();
   gpuStateBuffer_.reset();
+  retiredGpuStateBuffer_.reset();
   gpuInstanceBuffer_.reset();
   gpuIndirectBuffer_.reset();
   gpuIndirectInitBuffer_.reset();
   gpuIndirectCapacity_ = 0U;
   gpuPoolCapacity_ = 0U;
-  gpuPoolNextOffset_ = 0U;
+  gpuPoolReallocCount_ = 0U;
+  gpuPoolRejectedEmitters_ = 0U;
   gpuStateIncoming_ = rhi::ResourceState::Undefined;
-  gpuPoolSlots_.clear();
+  gpuPool_.clear();
   softCopyPipeline_.reset();
   softHdrTarget_.reset();
   softTargetExtent_ = {0U, 0U};

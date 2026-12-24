@@ -756,6 +756,79 @@ TEST_CASE("Spec 0291 R3-R4: Custom StaticMesh GUID batching, GPU Compute O(1) of
   }
 }
 
+TEST_CASE("VFX clear and scene changes invalidate pending GPU work before another tick",
+          "[runtime][vfx][vfx_review]") {
+  VfxProgram prog = makeSmokeColumnProgram();
+  REQUIRE(prog.emitters.size() == 1U);
+  auto& em = prog.emitters.front();
+  em.simulationTier = VfxSimulationTier::GpuCompute;
+  em.burstCount = 8U;
+  em.ratePerSecond = 0.0f;
+  REQUIRE(validateVfxProgram(prog).isOk());
+  VfxHost host;
+  host.evaluator().setOffloadGpuComputeToDevice(true);
+  const auto handle = host.registerProgram(prog);
+  REQUIRE(handle.has_value());
+  REQUIRE(host.playOneShot(*handle, {}).has_value());
+  host.stepExactTicks(1U);
+  REQUIRE(host.snapshot().gpuEmitters.size() == 1U);
+  REQUIRE(host.snapshot().gpuEmitters.front().pendingSpawnCount == 8U);
+
+  SECTION("clear before first draw") { host.clearInstances(); }
+  SECTION("change scene before first draw") { host.setSceneGeneration(97U); }
+  SECTION("clear after dispatch") {
+    host.evaluator().consumeGpuDispatchDeltas();
+    host.clearInstances();
+  }
+
+  // No intervening step. Rebuilding the snapshot would mask stale GPU descriptors.
+  CHECK(host.snapshot().activeInstances == 0U);
+  CHECK(host.snapshot().gpuEmitters.empty());
+  CHECK_FALSE(host.hasGpuComputeVfx());
+  CHECK_FALSE(host.hasVisibleParticles());
+  CHECK_FALSE(host.needsSampleableDepth());
+}
+
+TEST_CASE("Zero emission duration uses the burst-only contract in the module registry",
+          "[runtime][vfx][vfx_review]") {
+  VfxProgram prog = makeSmokeColumnProgram();
+  REQUIRE(prog.emitters.size() == 1U);
+  auto& em = prog.emitters.front();
+  em.loopCount = 1U;
+  em.emitDurationTicks = 0U;
+  em.ratePerSecond = 60.0f;
+  em.burstCount = 2U;
+  em.lifeTicksMin = em.lifeTicksMax = 10U;
+  REQUIRE(validateVfxProgram(prog).isOk());
+  VfxEvaluator eval;
+  REQUIRE(eval.spawnInstance(&prog, 1U, {}, false).has_value());
+  eval.stepExactTicks(2U);
+  CHECK(eval.snapshot().particles.size() == 2U);
+  eval.stepExactTicks(10U);
+  CHECK(eval.snapshot().activeInstances == 0U);
+}
+
+TEST_CASE("A CPU OnDeath event cannot strand particles in a GPU-only target",
+          "[runtime][vfx][vfx_review]") {
+  auto prog = makeFireworkBurstProgram();
+  REQUIRE(prog.emitters.size() >= 3U);
+  auto& sparks = prog.emitters.at(1);
+  sparks.triggeredOnly = false;
+  sparks.simulationTier = VfxSimulationTier::GpuCompute;
+  // Either reject this combination at cook time or keep the child visible and drain it.
+  if (validateVfxProgram(prog).isErr()) return;
+  VfxEvaluator eval;
+  eval.setOffloadGpuComputeToDevice(true);
+  REQUIRE(eval.spawnInstance(&prog, 1U, {}, false).has_value());
+  eval.stepExactTicks(19U);
+  const auto& snap = eval.snapshot();
+  std::size_t visible = snap.particles.size();
+  for (const auto& g : snap.gpuEmitters) visible += g.pendingSpawnCount;
+  CHECK(visible == 32U);
+  eval.stepExactTicks(281U);
+  CHECK(eval.snapshot().activeInstances == 0U);
+}
+
 TEST_CASE("Spec 0292 R1: VfxHost atomic live .avfx hot-reload preserves handles, resets active instances, and rejects malformed bytes cleanly",
           "[runtime][vfx]") {
   VfxHost host;
@@ -788,4 +861,122 @@ TEST_CASE("Spec 0292 R1: VfxHost atomic live .avfx hot-reload preserves handles,
 
   host.stepExactTicks(1U);
   CHECK(host.snapshot().liveParticles == 61U);  // 1 flash + 48 sparks + 12 smoke from reloaded program!
+}
+
+TEST_CASE("Spec 0302 R2: VfxGpuPoolAllocator free-list reuse, coalescing, high-water stability (A + 1000xB), cap, and isolated program release",
+          "[runtime][vfx]") {
+  VfxGpuPoolAllocator pool(4096U);
+
+  // Persistent effect A (program 1, cap 1024) + persistent anchor C (program 3, cap 512) sandwiching hole B.
+  auto* slotA = pool.acquireOrFind(0x1000ULL, 1U, 1024U);
+  auto* slotB0 = pool.acquireOrFind(0x2000ULL, 2U, 256U);
+  auto* slotC = pool.acquireOrFind(0x3000ULL, 3U, 512U);
+  REQUIRE(slotA != nullptr);
+  REQUIRE(slotB0 != nullptr);
+  REQUIRE(slotC != nullptr);
+  CHECK(slotA->slotOffset == 0U);
+  CHECK(slotB0->slotOffset == 1024U);
+  CHECK(slotC->slotOffset == 1280U);
+  CHECK(pool.highWater() == 1792U);
+  slotA->forceReset = false;
+  slotC->forceReset = false;
+  CHECK(pool.survivingStateHighWater() == 1792U);
+
+  // Cycle short-lived B 1,000 times while A and C remain alive: hole [1024, 1280) is reused cleanly every cycle!
+  for (std::uint64_t iter = 1ULL; iter <= 1000ULL; ++iter) {
+    std::unordered_map<std::uint64_t, bool> alive{{0x1000ULL, true}, {0x3000ULL, true}};
+    pool.pruneDeadKeys(alive);
+    CHECK(pool.freeRangeCount() == 1U);
+    CHECK(pool.highWater() == 1792U);
+
+    // Split the 256-slot hole into two 128-slot allocations and coalesce them back on the next prune.
+    const std::uint64_t k1 = 0x10000ULL + iter * 2ULL;
+    const std::uint64_t k2 = 0x10000ULL + iter * 2ULL + 1ULL;
+    auto* b1 = pool.acquireOrFind(k1, 2U, 128U);
+    auto* b2 = pool.acquireOrFind(k2, 2U, 128U);
+    REQUIRE(b1 != nullptr);
+    REQUIRE(b2 != nullptr);
+    CHECK(b1->slotOffset == 1024U);
+    CHECK(b2->slotOffset == 1152U);
+    CHECK(pool.highWater() == 1792U);
+  }
+
+  // Isolated program release of program 2 leaves A (prog 1) and C (prog 3) completely untouched!
+  pool.releaseProgramSlots(2U);
+  REQUIRE(pool.find(0x1000ULL) != nullptr);
+  REQUIRE(pool.find(0x3000ULL) != nullptr);
+  CHECK_FALSE(pool.find(0x1000ULL)->forceReset);
+  CHECK_FALSE(pool.find(0x3000ULL)->forceReset);
+  CHECK(pool.activeSlotCount() == 2U);
+
+  // Releasing trailing anchor C trims highWater back down to 1024!
+  pool.releaseProgramSlots(3U);
+  CHECK(pool.highWater() == 1024U);
+  CHECK(pool.freeRangeCount() == 0U);
+
+  // Capacity ceiling rejects over-cap allocations cleanly without overflow.
+  CHECK(pool.acquireOrFind(0x9999ULL, 9U, 3073U) == nullptr);  // 1024 + 3073 = 4097 > 4096
+  auto* fits = pool.acquireOrFind(0x9998ULL, 9U, 3072U);       // 1024 + 3072 == 4096
+  REQUIRE(fits != nullptr);
+  CHECK(pool.highWater() == 4096U);
+}
+
+TEST_CASE("Spec 0302 R5 & R7: Early device compute capability fallback, split CPU/GPU stats, and isolated hot-reload",
+          "[runtime][vfx]") {
+  VfxProgram gpuProg = makeSmokeColumnProgram();
+  gpuProg.id = "gpu_fallback_unit";
+  gpuProg.emitters[0].simulationTier = VfxSimulationTier::GpuCompute;
+  gpuProg.emitters[0].burstCount = 16U;
+  gpuProg.emitters[0].ratePerSecond = 0.0f;
+  gpuProg.emitters[0].emitDurationTicks = 0U;
+  gpuProg.emitters[0].lifeTicksMin = 30U;
+  gpuProg.emitters[0].lifeTicksMax = 30U;
+  REQUIRE(validateVfxProgram(gpuProg).isOk());
+
+  // 1. Early capability probe before tick 0 routes GpuCompute emitters directly onto CPU with clear reason.
+  {
+    VfxHost host;
+    host.setF2ShaderPaths("a", "b", "c", "d", "e", "f", "copy_v", "copy_f");
+    host.setGpuShaderPaths("sim_c", "gpu_v", "gpu_f");
+    CHECK(host.evaluator().offloadGpuComputeToDevice());
+    host.configureDeviceCapabilities(false);
+    CHECK_FALSE(host.evaluator().offloadGpuComputeToDevice());
+    CHECK(host.gpuFallbackReason() == VfxGpuFallbackReason::DeviceComputeUnsupported);
+
+    const auto h = host.registerProgram(gpuProg);
+    REQUIRE(h.has_value());
+    REQUIRE(host.playOneShot(*h, {}).has_value());
+    host.stepExactTicks(1U);
+    const auto st = host.stats();
+    CHECK(st.liveParticles == 16U);
+    CHECK(st.cpuLiveParticles == 16U);
+    CHECK(st.gpuEstimatedLiveParticles == 0U);
+    CHECK(st.gpuFallbackReason == VfxGpuFallbackReason::DeviceComputeUnsupported);
+    CHECK(host.snapshot().gpuEmitters.empty());
+  }
+
+  // 2. Mid-flight fallbackGpuEmittersToCpu() preserves active GpuCompute particles on CPU immediately.
+  {
+    VfxHost host;
+    host.setF2ShaderPaths("a", "b", "c", "d", "e", "f", "copy_v", "copy_f");
+    host.setGpuShaderPaths("sim_c", "gpu_v", "gpu_f");
+    const auto h = host.registerProgram(gpuProg);
+    REQUIRE(h.has_value());
+    REQUIRE(host.playOneShot(*h, {}).has_value());
+    host.stepExactTicks(5U);
+    const auto beforeStats = host.stats();
+    CHECK(beforeStats.cpuLiveParticles == 0U);
+    CHECK(beforeStats.liveParticles == 0U);
+    CHECK(beforeStats.gpuEstimatedLiveParticles == 16U);
+    CHECK(host.snapshot().gpuEmitters.size() == 1U);
+    CHECK(host.snapshot().gpuEmitters[0].programHandle == *h);
+
+    host.configureDeviceCapabilities(false);
+    const auto afterStats = host.stats();
+    CHECK(afterStats.cpuLiveParticles == 16U);
+    CHECK(afterStats.liveParticles == 16U);
+    CHECK(afterStats.gpuEstimatedLiveParticles == 0U);
+    CHECK(host.snapshot().gpuEmitters.empty());
+    CHECK(afterStats.gpuFallbackReason == VfxGpuFallbackReason::DeviceComputeUnsupported);
+  }
 }

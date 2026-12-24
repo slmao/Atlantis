@@ -747,6 +747,42 @@ internal static class Program
             }
         });
 
+        Run("zero duration", () =>
+        {
+            var doc = VfxEffectDocument.CreateSmokeColumn();
+            var e = doc.Emitters.Single();
+            e.LoopCount = 1;
+            e.EmitDurationTicks = 0;
+            e.BurstCount = 2;
+            e.RatePerSecond = 60;
+            e.LifeTicksMin = e.LifeTicksMax = 10;
+            var sim = VfxCpuSimulator.Simulate(doc, 11, [1, 11]);
+            Check(sim.KeyframeSnapshots[1].TotalLive == 2 && sim.KeyframeSnapshots[11].TotalLive == 0,
+                  "The documented zero-duration burst must not produce continuous particles");
+        });
+
+        Run("Spec 0302 R1 & R4: strict 60 Hz validation and CPU-to-GPU sub-emitter rejection", () =>
+        {
+            foreach (uint badHz in new[] { 0u, 30u, 59u, 61u, 120u, 240u })
+            {
+                var doc = VfxEffectDocument.CreateImpactMetal();
+                doc.TickHz = badHz;
+                var diags = VfxBinaryCompiler.Validate(doc);
+                Check(diags.Any(d => d.Severity == VfxDiagnosticSeverity.Error && d.Code == "InvalidTickHz"),
+                      $"tickHz={badHz} must fail validation with InvalidTickHz");
+            }
+
+            var fw = VfxEffectDocument.CreateFireworkBurst();
+            fw.Emitters[1].TriggeredOnly = false;
+            fw.Emitters[1].SimulationTier = VfxSimulationTierKind.GpuCompute;
+            var fwDiags = VfxBinaryCompiler.Validate(fw);
+            Check(fwDiags.Any(d => d.Severity == VfxDiagnosticSeverity.Error &&
+                                   d.Code == "InvalidSubEmitterTarget" &&
+                                   d.Message.Contains(fw.Emitters[0].Id) &&
+                                   d.Message.Contains(fw.Emitters[1].Id)),
+                  "CPU-to-GPU sub-emitter rule must be rejected with InvalidSubEmitterTarget naming parent and target");
+        });
+
         Run("adaptive gradient stop extraction preserves legacy index-7 alpha spike", () =>
         {
             float[] spikeLut = new float[VfxEmitterModel.CurveSampleCount * 4];
@@ -931,12 +967,26 @@ internal static class Program
                 {
                     Check(j.RootElement.GetProperty("schema").GetString() == VfxReleaseAuditor.ReportSchema,
                         "CLI release-audit emits atlantis.vfx_release_audit/1 schema");
+                    Check(j.RootElement.GetProperty("targetTier").GetString() == "desktop",
+                        "CLI release-audit defaults targetTier to desktop");
                     Check(j.RootElement.GetProperty("passed").GetBoolean() &&
                           j.RootElement.GetProperty("totalAssets").GetInt32() == 3 &&
                           j.RootElement.GetProperty("catalogMeshCount").GetInt32() == 2 &&
                           File.Exists(auditPath),
                         "CLI release-audit passes compile + determinism + catalog GUID + budget checks on all 3 assets");
                 }
+
+                // Spec 0302 R7: --tier mobile fails cleanly when a GPU-heavy asset exceeds mobile budget.
+                string stormPath = Path.Combine(tmpDir, "gpu_ember_storm.vfx.json");
+                File.WriteAllText(stormPath, VfxEffectDocument.CreateGpuEmberStorm().Serialize(true), new UTF8Encoding(false));
+                VfxReleaseAuditReport desktopAudit = VfxReleaseAuditor.RunReleaseAudit(tmpDir, fakeCatalog, 72u, "desktop");
+                VfxReleaseAuditReport mobileAudit = VfxReleaseAuditor.RunReleaseAudit(tmpDir, fakeCatalog, 72u, "mobile");
+                Check(desktopAudit.Passed && desktopAudit.TargetTier == "desktop",
+                    "Desktop tier passes directory containing gpu_ember_storm");
+                Check(!mobileAudit.Passed && mobileAudit.TargetTier == "mobile" &&
+                      mobileAudit.Assets.Any(a => a.DocumentId == "fx.gpu_ember_storm" && !a.Passed &&
+                                                  a.Messages.Any(m => m.Contains("MobileBudgetExceeded"))),
+                    "Mobile tier fails gpu_ember_storm with MobileBudgetExceeded");
             }
         }
         finally

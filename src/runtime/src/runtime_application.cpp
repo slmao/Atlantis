@@ -1190,6 +1190,7 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
       }
     }
   }
+  vfxHost_.configureDeviceCapabilities(device_->computeCapabilities().supported);
   if (!assetCatalogPath_.empty()) {
     vfxHost_.setAssetCatalogPath(assetCatalogPath_);
   }

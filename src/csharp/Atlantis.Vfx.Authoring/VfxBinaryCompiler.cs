@@ -124,10 +124,11 @@ public static class VfxBinaryCompiler
             diags.Add(new("InvalidDocumentId", VfxDiagnosticSeverity.Error, doc.Id, null, null, "id", null, null, null,
                 $"Invalid document ID '{doc.Id}'.", "Use 1..128 ASCII letters, digits, '.', '_', or '-'."));
         }
-        if (doc.TickHz == 0u || doc.TickHz > MaxTickHz)
+        // Spec 0302 R4 / ADR 0337 D3: V1 locks tickHz strictly to 60 Hz across C++/C#/GPU shader parity.
+        if (doc.TickHz != 60u)
         {
-            diags.Add(new("InvalidTickHz", VfxDiagnosticSeverity.Error, doc.Id, null, null, "tickHz", null, doc.TickHz, MaxTickHz,
-                $"tickHz must be in 1..{MaxTickHz}.", "Use 60 Hz for V1 baseline."));
+            diags.Add(new("InvalidTickHz", VfxDiagnosticSeverity.Error, doc.Id, null, null, "tickHz", null, doc.TickHz, 60u,
+                $"V1 requires tickHz == 60 (got {doc.TickHz}).", "Set tickHz to 60."));
         }
         if (doc.BoundsMin.Length != 3 || doc.BoundsMax.Length != 3 ||
             doc.BoundsMin.Any(v => !float.IsFinite(v)) || doc.BoundsMax.Any(v => !float.IsFinite(v)) ||
@@ -358,6 +359,12 @@ public static class VfxBinaryCompiler
                 {
                     diags.Add(new("InvalidSubEmitterTarget", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "spawn.burst", "subEmitters", null, null, null,
                         $"Emitter '{e.Id}' cannot trigger Ribbon emitter '{doc.Emitters[tgt].Id}'."));
+                }
+                if (doc.Emitters[tgt].SimulationTier == VfxSimulationTierKind.GpuCompute)
+                {
+                    diags.Add(new("InvalidSubEmitterTarget", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "spawn.burst", "subEmitters", null, null, null,
+                        $"Emitter '{e.Id}' cannot trigger GpuCompute emitter '{doc.Emitters[tgt].Id}' in V1.",
+                        "Set target emitter simulationTier to cpuDeterministic."));
                 }
                 if (rule.SpawnCount == 0u || rule.SpawnCount > MaxSubEmitterSpawnCount)
                 {

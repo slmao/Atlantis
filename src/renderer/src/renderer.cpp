@@ -2727,9 +2727,11 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     postColor = vfxParticles->softHdrTarget;
   }
 
-  // Spec 0291 R4 / Spec 0292 R2 / ADR 0328-0329: optional GPU Compute particle simulation +
-  // alive-list compaction + vkCmdDrawIndexedIndirect (0 B, 0 passes when unused).
+  // Spec 0291 R4 / Spec 0292 R2 / Spec 0302 R2 / ADR 0328-0329, 0337: optional GPU Compute particle
+  // simulation + alive-list compaction + vkCmdDrawIndexedIndirect (0 B, 0 passes when unused).
   const bool runGpuVfx = vfxParticles != nullptr && vfxParticles->hasGpuComputeVfx();
+  const bool migrateGpuState =
+      runGpuVfx && vfxParticles->gpuPrevStateBuffer != nullptr && vfxParticles->gpuStateMigrateBytes > 0U;
   const auto vfxGpuResourceBase = bloomResourceBase;
   if (runGpuVfx) {
     ATLANTIS_CHECK_MSG(depthTarget.isSampleable(), "vfx_gpu_sim requires a sampleable main depthTarget");
@@ -2738,20 +2740,37 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     const auto gpuHdr = builder.declareResource("vfx_gpu_hdr");
     const auto gpuIndirectResetRes = builder.declareResource("vfx_gpu_indirect_reset");
     const auto gpuIndirectRes = builder.declareResource("vfx_gpu_indirect");
+    std::optional<atlantis::render_graph::ResourceHandle> gpuPrevStateRes;
+    std::optional<atlantis::render_graph::ResourceHandle> gpuStateMigrateDstRes;
+    if (migrateGpuState) {
+      gpuPrevStateRes = builder.declareResource("vfx_gpu_prev_state");
+      gpuStateMigrateDstRes = builder.declareResource("vfx_gpu_state_migrate_dst");
+    }
 
     const auto gpuResetPass = builder.declarePass("vfx_gpu_indirect_reset");
     builder.writes(gpuResetPass, gpuIndirectResetRes, rhi::ResourceState::TransferDestination);
-    builder.setExecute(gpuResetPass, [vfxParticles](rhi::CommandList& cmd) {
+    if (migrateGpuState) {
+      builder.reads(gpuResetPass, *gpuPrevStateRes, rhi::ResourceState::TransferSource);
+      builder.writes(gpuResetPass, *gpuStateMigrateDstRes, rhi::ResourceState::TransferDestination);
+    }
+    builder.setExecute(gpuResetPass, [vfxParticles, migrateGpuState](rhi::CommandList& cmd) {
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
       ATL_PROFILE_GPU_SCOPE(cmd, "VFX GPU indirect reset");
 #endif
       cmd.copyBuffer(*vfxParticles->gpuIndirectInitBuffer, *vfxParticles->gpuIndirectBuffer,
                      vfxParticles->gpuIndirectResetBytes);
+      if (migrateGpuState) {
+        cmd.copyBuffer(*vfxParticles->gpuPrevStateBuffer, *vfxParticles->gpuStateBuffer,
+                       vfxParticles->gpuStateMigrateBytes);
+      }
     });
 
     const auto gpuSimPass = builder.declarePass("vfx_gpu_sim");
     builder.reads(gpuSimPass, depthResource, rhi::ResourceState::ComputeShaderSampledRead);
     builder.reads(gpuSimPass, gpuIndirectResetRes);
+    if (migrateGpuState) {
+      builder.reads(gpuSimPass, *gpuStateMigrateDstRes);
+    }
     builder.writes(gpuSimPass, gpuStateRes, rhi::ResourceState::ComputeShaderWrite);
     builder.writes(gpuSimPass, gpuInstRes, rhi::ResourceState::ComputeShaderWrite);
     builder.writes(gpuSimPass, gpuIndirectRes, rhi::ResourceState::ComputeShaderWrite);
@@ -2784,7 +2803,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
 #endif
       drawStats.mainPassDrawCalls += recordVfxGpuDrawPass(cmd, cameraUniformBuffer, *vfxParticles);
     });
-    bloomResourceBase += 5U;
+    bloomResourceBase += migrateGpuState ? 7U : 5U;
     postResource = gpuHdr;
     postColor = vfxParticles->gpuHdrTarget;
   }
@@ -3234,7 +3253,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   }
   if (runGpuVfx) {
     bindings.push_back({.resource = compileResult.value().resourceAt(vfxGpuResourceBase),
-                        .incomingState = vfxParticles->gpuStateIncoming,
+                        .incomingState = migrateGpuState ? rhi::ResourceState::TransferDestination
+                                                         : vfxParticles->gpuStateIncoming,
                         .finalState = rhi::ResourceState::ComputeShaderRead,
                         .buffer = vfxParticles->gpuStateBuffer});
     bindings.push_back({.resource = compileResult.value().resourceAt(vfxGpuResourceBase + 1U),
@@ -3252,6 +3272,16 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                         .incomingState = rhi::ResourceState::TransferDestination,
                         .finalState = std::nullopt,
                         .buffer = vfxParticles->gpuIndirectBuffer});
+    if (migrateGpuState) {
+      bindings.push_back({.resource = compileResult.value().resourceAt(vfxGpuResourceBase + 5U),
+                          .incomingState = vfxParticles->gpuPrevStateIncoming,
+                          .finalState = std::nullopt,
+                          .buffer = vfxParticles->gpuPrevStateBuffer});
+      bindings.push_back({.resource = compileResult.value().resourceAt(vfxGpuResourceBase + 6U),
+                          .incomingState = rhi::ResourceState::Undefined,
+                          .finalState = std::nullopt,
+                          .buffer = vfxParticles->gpuStateBuffer});
+    }
   }
   // Plan 0044 M2: bloom resource bindings (each is an HdrColorTarget; no
   // clear -- bloom passes write over every pixel of their small targets).
