@@ -561,7 +561,7 @@ public sealed class VfxEditorWindow : Window
             if (_model.AutoHotReloadEnabled) _model.ExportHotReloadAvfx();
         };
         _vulkanPreviewBtn.Click += (_, _) => _model.LaunchLiveVulkanPreview();
-        _resetBtn.Click += (_, _) => _model.LoadTemplate("impact_metal", stageDefaultMobileProposal: true);
+        _resetBtn.Click += (_, _) => _model.ResetActiveFromTemplate("impact_metal", confirmDiscardUnsaved: !_model.IsActiveDocumentDirty, stageDefaultMobileProposal: true);
 
         _modeABtn.Click += (_, _) => _model.SetPreviewMode(VfxPreviewMode.DraftA);
         _modeABBtn.Click += (_, _) => _model.SetPreviewMode(VfxPreviewMode.SideBySideAB);
@@ -683,8 +683,7 @@ public sealed class VfxEditorWindow : Window
         };
         _applyStopsBtn.Click += (_, _) =>
         {
-            float[] lut = VfxEditorWorkspaceModel.BuildColorLutFromStops(_gradientStops);
-            _model.CommitColorGradient(_model.SelectedEmitterId, lut);
+            _model.CommitColorStops(_model.SelectedEmitterId, _gradientStops);
         };
         void OnStopSliderChanged(AvaloniaPropertyChangedEventArgs e)
         {
@@ -841,7 +840,7 @@ public sealed class VfxEditorWindow : Window
                     : $"Custom StaticMesh GUID: {sel.CustomMeshAssetGuid}";
                 SyncCustomMeshPickerFromEmitter(sel);
                 SyncCurveHandlesFromEmitter(sel);
-                _gradientStops = VfxEditorWorkspaceModel.ExtractStopsFromColorLut(sel.ColorOverLifeLut);
+                _gradientStops = VfxEditorWorkspaceModel.GetEditableColorStops(sel);
                 _selectedStopIndex = Math.Clamp(_selectedStopIndex, 0, Math.Max(0, _gradientStops.Count - 1));
                 SyncStopSelectorItems();
                 SyncSelectedStopSliders();

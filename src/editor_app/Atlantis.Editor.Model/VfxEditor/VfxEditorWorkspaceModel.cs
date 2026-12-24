@@ -72,66 +72,15 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         return _catalogMeshes.Count;
     }
 
-    // Spec 0292 R4: Multi-stop RGBA gradient rasterizer -> 16-sample (64-float) ColorOverLifeLut.
+    // Spec 0296 R4 / Spec 0298 R7: Multi-stop RGBA gradient rasterizer -> 16-sample (64-float) ColorOverLifeLut.
     public static float[] BuildColorLutFromStops(IReadOnlyList<VfxColorStop> stops)
     {
-        var lut = new float[VfxEmitterModel.CurveSampleCount * 4];
         if (stops is null || stops.Count == 0)
         {
-            for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
-            {
-                lut[i * 4 + 0] = 1.0f;
-                lut[i * 4 + 1] = 1.0f;
-                lut[i * 4 + 2] = 1.0f;
-                lut[i * 4 + 3] = 1.0f;
-            }
-            return lut;
+            return VfxEmitterModel.MakeIdentityColorLut();
         }
-
-        VfxColorStop[] sorted = stops
-            .Select(static s => new VfxColorStop(
-                Math.Clamp(s.Position, 0.0f, 1.0f),
-                Math.Clamp(s.R, 0.0f, 1.0f),
-                Math.Clamp(s.G, 0.0f, 1.0f),
-                Math.Clamp(s.B, 0.0f, 1.0f),
-                Math.Clamp(s.A, 0.0f, 1.0f)))
-            .OrderBy(static s => s.Position)
-            .ToArray();
-
-        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
-        {
-            float u = i / (float)(VfxEmitterModel.CurveSampleCount - 1);
-            VfxColorStop left = sorted[0];
-            VfxColorStop right = sorted[^1];
-            if (u <= left.Position)
-            {
-                right = left;
-            }
-            else if (u >= right.Position)
-            {
-                left = right;
-            }
-            else
-            {
-                for (int s = 0; s + 1 < sorted.Length; ++s)
-                {
-                    if (u >= sorted[s].Position && u <= sorted[s + 1].Position)
-                    {
-                        left = sorted[s];
-                        right = sorted[s + 1];
-                        break;
-                    }
-                }
-            }
-
-            float span = right.Position - left.Position;
-            float t = span > 1e-5f ? Math.Clamp((u - left.Position) / span, 0.0f, 1.0f) : 0.0f;
-            lut[i * 4 + 0] = left.R + (right.R - left.R) * t;
-            lut[i * 4 + 1] = left.G + (right.G - left.G) * t;
-            lut[i * 4 + 2] = left.B + (right.B - left.B) * t;
-            lut[i * 4 + 3] = left.A + (right.A - left.A) * t;
-        }
-        return lut;
+        return VfxEmitterModel.BuildColorLutFromStops(
+            stops.Select(static s => new VfxGradientStop(s.Position, s.R, s.G, s.B, s.A)).ToArray());
     }
 
     public static List<VfxColorStop> ExtractStopsFromColorLut(float[]? lut64)
@@ -158,6 +107,20 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
                 Math.Clamp(lut64[idx * 4 + 3], 0.0f, 1.0f)));
         }
         return stops;
+    }
+
+    // Spec 0298 R7 / ADR 0333 D5: Returns lossless source stops when stored on the emitter, or peak-preserving adaptive stops for legacy LUT-only assets.
+    public static List<VfxColorStop> GetEditableColorStops(VfxEmitterModel emitter)
+    {
+        if (emitter.ColorStops is { Count: >= 2 })
+        {
+            return emitter.ColorStops
+                .Select(static s => new VfxColorStop(s.Position, s.R, s.G, s.B, s.A))
+                .ToList();
+        }
+        return VfxEmitterModel.ExtractAdaptiveColorStops(emitter.ColorOverLifeLut, maxStops: 8)
+            .Select(static s => new VfxColorStop(s.Position, s.R, s.G, s.B, s.A))
+            .ToList();
     }
 
     public VfxEffectDocument ActiveDocument
@@ -188,6 +151,8 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
     }
 
     public IReadOnlyList<VfxHistoryTransaction> History => _session.GetHistory();
+    public IReadOnlyList<string> OpenDocumentIds => _session.DocumentIds;
+    public bool IsActiveDocumentDirty => _session.IsDocumentDirty();
 
     public void StartLoopbackServer(string projectRoot, string discoveryPath)
     {
@@ -200,8 +165,24 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         };
     }
 
+    // Spec 0298 R1 / ADR 0333 D1: Non-destructive template switching 鈥?activates already-open template draft instead of clobbering edits/history.
     public void LoadTemplate(string templateName, bool stageDefaultMobileProposal = false)
     {
+        string defaultId = VfxEffectDocument.CreateFromTemplate(templateName).Id;
+        if (_session.TryGetDocument(defaultId, out VfxEffectDocument existing, out int existingRev, out _, out VfxProposalRecord? existingStaged))
+        {
+            _session.ActivateDocument(defaultId);
+            if (existing.FindEmitter(SelectedEmitterId) is null && existing.Emitters.Count > 0)
+            {
+                SelectedEmitterId = existing.FindEmitter("smoke") is not null ? "smoke" : existing.Emitters[0].Id;
+            }
+            IsPlaying = false;
+            PreviewMode = existingStaged is not null ? VfxPreviewMode.SideBySideAB : VfxPreviewMode.DraftA;
+            SetStatus($"Activated open draft '{defaultId}' (rev {existingRev}, preserved unsaved edits & history).", warning: false);
+            StateChanged?.Invoke();
+            return;
+        }
+
         VfxEffectDocument doc = _session.CreateFromTemplate(templateName);
         SelectedEmitterId = doc.FindEmitter("smoke") is not null ? "smoke" : doc.Emitters[0].Id;
         CurrentTick = 10;
@@ -224,6 +205,78 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
             SetStatus($"Created VFX draft '{doc.Id}' from template '{templateName}'.", warning: false);
         }
         StateChanged?.Invoke();
+    }
+
+    public VfxEffectDocument CreateVariantFromTemplate(string templateName)
+    {
+        VfxEffectDocument doc = _session.CreateFromTemplate(templateName);
+        SelectedEmitterId = doc.FindEmitter("smoke") is not null ? "smoke" : doc.Emitters[0].Id;
+        CurrentTick = 10;
+        IsPlaying = false;
+        PreviewMode = VfxPreviewMode.DraftA;
+        SetStatus($"Created new VFX variant '{doc.Id}' from template '{templateName}'.", warning: false);
+        StateChanged?.Invoke();
+        return doc;
+    }
+
+    public VfxOperationResult ActivateDocument(string documentIdOrPath)
+    {
+        VfxOperationResult res = _session.ActivateDocument(documentIdOrPath);
+        if (res.Ok)
+        {
+            SyncSelection();
+            PreviewMode = StagedProposal is not null ? VfxPreviewMode.SideBySideAB : VfxPreviewMode.DraftA;
+            SetStatus(res.Message, warning: false);
+        }
+        else
+        {
+            SetStatus($"{res.ErrorCode}: {res.Message}", warning: true);
+        }
+        StateChanged?.Invoke();
+        return res;
+    }
+
+    public VfxOperationResult ResetActiveFromTemplate(string templateName, bool confirmDiscardUnsaved = false, bool stageDefaultMobileProposal = false)
+    {
+        VfxOperationResult res = _session.ResetDocumentFromTemplate(null, templateName, discardUnsaved: confirmDiscardUnsaved);
+        if (!res.Ok)
+        {
+            SetStatus($"{res.ErrorCode}: {res.Message}", warning: true);
+            StateChanged?.Invoke();
+            return res;
+        }
+
+        VfxEffectDocument doc = ActiveDocument;
+        SelectedEmitterId = doc.FindEmitter("smoke") is not null ? "smoke" : doc.Emitters[0].Id;
+        CurrentTick = 10;
+        IsPlaying = false;
+        PreviewMode = VfxPreviewMode.DraftA;
+        if (stageDefaultMobileProposal && doc.FindEmitter("smoke") is not null)
+        {
+            VfxOperationResult prop = _session.GenerateMobileBudgetProposal(res.DocumentId, $"impact-{++_trialSeq:000}");
+            if (prop.Ok) PreviewMode = VfxPreviewMode.SideBySideAB;
+        }
+        SetStatus(res.Message, warning: false);
+        StateChanged?.Invoke();
+        return res;
+    }
+
+    public VfxEffectDocument OpenFile(string filePath, bool reload = false)
+    {
+        VfxEffectDocument doc = _session.OpenFile(filePath, reload);
+        SyncSelection();
+        PreviewMode = StagedProposal is not null ? VfxPreviewMode.SideBySideAB : VfxPreviewMode.DraftA;
+        SetStatus($"Opened '{doc.Id}' from '{filePath}'.", warning: false);
+        StateChanged?.Invoke();
+        return doc;
+    }
+
+    public VfxSaveResult SaveActive(string? targetPath = null, bool forceOverwrite = false, string? expectedTargetSha256 = null)
+    {
+        VfxSaveResult res = _session.Save(null, targetPath, VfxActorKind.Human, forceOverwrite, expectedTargetSha256);
+        SetStatus(res.Ok ? res.Message : $"{res.ErrorCode}: {res.Message}", warning: !res.Ok);
+        StateChanged?.Invoke();
+        return res;
     }
 
     public void SelectEmitter(string emitterId)
@@ -306,6 +359,32 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         {
             PreviewMode = VfxPreviewMode.DraftA;
             SetStatus($"Committed {emitterId} Color-Over-Life gradient (rev {res.CurrentRevision}, undoable).", warning: false);
+            MaybeAutoHotReload();
+        }
+        else
+        {
+            SetStatus($"{res.ErrorCode}: {res.Message}", warning: true);
+        }
+        StateChanged?.Invoke();
+        return res;
+    }
+
+    public VfxOperationResult CommitColorStops(string emitterId, IReadOnlyList<VfxColorStop> stops)
+    {
+        int rev = CurrentRevision;
+        string reqId = $"grad-stops-{++_humanEditSeq:0000}";
+        VfxGradientStop[] authoringStops = stops
+            .Select(static s => new VfxGradientStop(s.Position, s.R, s.G, s.B, s.A))
+            .ToArray();
+        float[] lut64 = VfxEmitterModel.BuildColorLutFromStops(authoringStops);
+        VfxOperationResult res = _session.CommitColorGradientEdit(
+            null, rev, reqId, emitterId, lut64, VfxActorKind.Human,
+            summary: $"Edited {emitterId} multi-stop Color-Over-Life gradient ({authoringStops.Length} stops)",
+            colorStops: authoringStops);
+        if (res.Ok)
+        {
+            PreviewMode = VfxPreviewMode.DraftA;
+            SetStatus($"Committed {emitterId} {authoringStops.Length}-stop gradient (rev {res.CurrentRevision}, lossless & undoable).", warning: false);
             MaybeAutoHotReload();
         }
         else

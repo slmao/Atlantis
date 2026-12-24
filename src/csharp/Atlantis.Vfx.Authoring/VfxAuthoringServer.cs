@@ -32,7 +32,6 @@ public sealed class VfxAuthoringServer : IDisposable
     };
 
     private readonly VfxAuthoringSession _session;
-    private readonly object _gate = new();
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new();
     private readonly Thread _acceptThread;
@@ -125,10 +124,12 @@ public sealed class VfxAuthoringServer : IDisposable
                 ? pEl
                 : default;
 
-            lock (_gate)
+            string response = DispatchMethod(method, args, out bool mutated);
+            if (mutated)
             {
-                return DispatchMethodLocked(method, args);
+                SessionMutated?.Invoke();
             }
+            return response;
         }
         catch (Exception ex)
         {
@@ -136,14 +137,15 @@ public sealed class VfxAuthoringServer : IDisposable
         }
     }
 
-    private string DispatchMethodLocked(string method, JsonElement args)
+    private string DispatchMethod(string method, JsonElement args, out bool mutated)
     {
+        mutated = false;
         string? docId = TryGetString(args, "documentId") ?? TryGetString(args, "document");
         switch (method)
         {
             case "vfx.describe":
             {
-                bool found = _session.TryGetDocument(docId, out VfxEffectDocument doc, out int rev, out string? path, out VfxProposalRecord? staged);
+                bool found = _session.TryGetDocumentDetails(docId, out string sessionId, out VfxEffectDocument doc, out int rev, out string? path, out VfxProposalRecord? staged, out bool isDirty);
                 if (!found)
                 {
                     return JsonSerializer.Serialize(new
@@ -153,17 +155,20 @@ public sealed class VfxAuthoringServer : IDisposable
                         openDocuments = _session.DocumentIds,
                         modules = VfxModuleRegistry.Modules,
                         policy = _session.Policy,
+                        policyAuthority = "session",
                     }, JsonOpts);
                 }
                 return JsonSerializer.Serialize(new
                 {
                     ok = true,
                     protocol = ProtocolVersion,
-                    documentId = doc.Id,
+                    documentId = sessionId,
+                    sourceDocumentId = doc.Id,
                     assetGuid = doc.AssetGuid,
                     displayName = doc.DisplayName,
                     canonicalPath = path,
                     revision = rev,
+                    isDirty,
                     semanticHash = doc.ComputeSemanticHash(),
                     tickHz = doc.TickHz,
                     seed = doc.Seed,
@@ -182,6 +187,8 @@ public sealed class VfxAuthoringServer : IDisposable
                         blendMode = e.BlendMode,
                         count = e.BurstCount,
                         lifeTicks = e.LifeTicksMax,
+                        lifeTicksMin = e.LifeTicksMin,
+                        lifeTicksMax = e.LifeTicksMax,
                         capacity = e.Capacity,
                         speedMin = e.SpeedMin,
                         speedMax = e.SpeedMax,
@@ -202,6 +209,7 @@ public sealed class VfxAuthoringServer : IDisposable
                     },
                     modules = VfxModuleRegistry.Modules,
                     policy = _session.Policy,
+                    policyAuthority = "session",
                     capabilities = new { simulate = true, render = false, avfxCompile = true },
                 }, JsonOpts);
             }
@@ -210,15 +218,20 @@ public sealed class VfxAuthoringServer : IDisposable
             {
                 string template = TryGetString(args, "template") ?? "impact_metal";
                 string? newId = TryGetString(args, "documentId") ?? TryGetString(args, "id");
-                VfxEffectDocument created = _session.CreateFromTemplate(template, newId);
-                SessionMutated?.Invoke();
+                VfxOperationResult createRes = _session.TryCreateFromTemplate(template, newId, savePath: null, actor: VfxActorKind.Agent);
+                if (!createRes.Ok || createRes.DocumentId is null)
+                {
+                    return JsonSerializer.Serialize(createRes, JsonOpts);
+                }
+                mutated = true;
+                _session.TryGetDocument(createRes.DocumentId, out VfxEffectDocument created, out int createdRev, out _, out _);
                 return JsonSerializer.Serialize(new
                 {
                     ok = true,
-                    documentId = created.Id,
+                    documentId = createRes.DocumentId,
                     assetGuid = created.AssetGuid,
-                    revision = 1,
-                    semanticHash = created.ComputeSemanticHash(),
+                    revision = createdRev,
+                    semanticHash = createRes.SemanticHash,
                     emitterIds = created.Emitters.Select(e => e.Id).ToArray(),
                 }, JsonOpts);
             }
@@ -237,49 +250,68 @@ public sealed class VfxAuthoringServer : IDisposable
                 List<VfxEditOp> ops = ParseOps(args);
                 VfxScope? scope = ParseScope(args);
                 VfxOperationResult res = _session.Propose(docId, expectedRev, reqId, ops, VfxActorKind.Agent, scope, summary);
-                if (res.Ok) SessionMutated?.Invoke();
+                if (res.Ok) mutated = true;
                 return JsonSerializer.Serialize(res, JsonOpts);
             }
 
             case "vfx.preview":
             {
-                if (!_session.TryGetDocument(docId, out VfxEffectDocument doc, out int rev, out _, out VfxProposalRecord? staged))
+                if (!_session.TryGetDocumentDetails(docId, out string sessionId, out VfxEffectDocument doc, out int rev, out _, out VfxProposalRecord? staged, out _))
                 {
                     return JsonSerializer.Serialize(new { ok = false, errorCode = "DocumentNotFound", message = "Document not found." }, JsonOpts);
                 }
-                uint maxTick = (uint)(TryGetInt(args, "maxTick") ?? 72);
-                uint? seed = TryGetInt(args, "seed") is int s ? (uint)s : null;
-                bool includeCandidate = !args.ValueKind.Equals(JsonValueKind.Undefined) &&
-                                        args.TryGetProperty("includeCandidate", out JsonElement ic) && ic.ValueKind == JsonValueKind.True
-                                        || staged is not null;
 
-                VfxSimulationSummary draftSummary = VfxCpuSimulator.Simulate(doc, maxTick, [0, 6, 10, 35, 36, 54, 72], seed);
+                int rawMaxTick = TryGetInt(args, "maxTick") ?? 72;
+                if (rawMaxTick < 0 || rawMaxTick > 36000)
+                {
+                    return JsonSerializer.Serialize(new { ok = false, errorCode = "InvalidValue", message = "maxTick must be between 0 and 36000." }, JsonOpts);
+                }
+                uint maxTick = (uint)rawMaxTick;
+
+                uint? seed = null;
+                if (args.ValueKind == JsonValueKind.Object && args.TryGetProperty("seed", out JsonElement seedEl) && seedEl.ValueKind != JsonValueKind.Null)
+                {
+                    if (seedEl.ValueKind != JsonValueKind.Number || !seedEl.TryGetInt64(out long sLong) || sLong < 0 || sLong > uint.MaxValue)
+                    {
+                        return JsonSerializer.Serialize(new { ok = false, errorCode = "InvalidValue", message = "seed must be an unsigned 32-bit integer." }, JsonOpts);
+                    }
+                    seed = (uint)sLong;
+                }
+
+                bool includeCandidate = staged is not null;
+                if (args.ValueKind == JsonValueKind.Object && args.TryGetProperty("includeCandidate", out JsonElement icEl))
+                {
+                    if (icEl.ValueKind == JsonValueKind.True) includeCandidate = true;
+                    else if (icEl.ValueKind == JsonValueKind.False) includeCandidate = false;
+                    else if (icEl.ValueKind != JsonValueKind.Null)
+                    {
+                        return JsonSerializer.Serialize(new { ok = false, errorCode = "InvalidValue", message = "includeCandidate must be a boolean." }, JsonOpts);
+                    }
+                }
+
+                int[] keyframes = [0, 6, 10, 35, 36, 54, 72];
+                VfxSimulationSummary draftSummary = VfxCpuSimulator.Simulate(doc, maxTick, keyframes, seed);
                 VfxSimulationSummary? candidateSummary = includeCandidate && staged is not null
-                    ? VfxCpuSimulator.Simulate(staged.CandidateDocument, maxTick, [0, 6, 10, 35, 36, 54, 72], seed)
+                    ? VfxCpuSimulator.Simulate(staged.CandidateDocument, maxTick, keyframes, seed)
                     : null;
 
-                bool? flashUnchanged = null;
-                bool? sparksUnchanged = null;
-                if (candidateSummary is not null)
-                {
-                    flashUnchanged = draftSummary.KeyframeSnapshots[0].EmitterTrajectoryHashes.GetValueOrDefault("flash") ==
-                                     candidateSummary.KeyframeSnapshots[0].EmitterTrajectoryHashes.GetValueOrDefault("flash");
-                    sparksUnchanged = draftSummary.KeyframeSnapshots[10].EmitterTrajectoryHashes.GetValueOrDefault("sparks") ==
-                                      candidateSummary.KeyframeSnapshots[10].EmitterTrajectoryHashes.GetValueOrDefault("sparks") &&
-                                      draftSummary.KeyframeSnapshots[35].EmitterTrajectoryHashes.GetValueOrDefault("sparks") ==
-                                      candidateSummary.KeyframeSnapshots[35].EmitterTrajectoryHashes.GetValueOrDefault("sparks");
-                }
+                bool? flashUnchanged = candidateSummary is null
+                    ? null
+                    : CompareEmitterTrajectories(doc, staged!.CandidateDocument, draftSummary, candidateSummary, "flash", [0]);
+                bool? sparksUnchanged = candidateSummary is null
+                    ? null
+                    : CompareEmitterTrajectories(doc, staged!.CandidateDocument, draftSummary, candidateSummary, "sparks", [10, 35]);
 
                 return JsonSerializer.Serialize(new
                 {
                     ok = true,
                     mode = "simulate",
-                    documentId = doc.Id,
+                    documentId = sessionId,
                     revision = rev,
                     draft = FormatSummary(draftSummary),
                     candidate = candidateSummary is null ? null : FormatSummary(candidateSummary),
-                    proposalId = staged?.ProposalId,
-                    candidateHash = staged?.CandidateHash,
+                    proposalId = includeCandidate ? staged?.ProposalId : null,
+                    candidateHash = includeCandidate ? staged?.CandidateHash : null,
                     flashTrajectoryIdentical = flashUnchanged,
                     sparksTrajectoryIdentical = sparksUnchanged,
                     gpuTimingStatus = "Unknown (CPU simulate mode; run Vulkan render verification for GPU time)",
@@ -292,7 +324,7 @@ public sealed class VfxAuthoringServer : IDisposable
                 bool accept = args.ValueKind == JsonValueKind.Object &&
                               args.TryGetProperty("accept", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.True;
                 VfxOperationResult res = _session.Review(docId, proposalId, accept, VfxActorKind.Agent);
-                if (res.Ok) SessionMutated?.Invoke();
+                if (res.Ok) mutated = true;
                 return JsonSerializer.Serialize(res, JsonOpts);
             }
 
@@ -301,14 +333,14 @@ public sealed class VfxAuthoringServer : IDisposable
                 string action = TryGetString(args, "action") ?? "list";
                 if (action == "undo")
                 {
-                    VfxOperationResult res = _session.UndoLast(docId);
-                    if (res.Ok) SessionMutated?.Invoke();
+                    VfxOperationResult res = _session.UndoLast(docId, VfxActorKind.Agent);
+                    if (res.Ok) mutated = true;
                     return JsonSerializer.Serialize(res, JsonOpts);
                 }
                 if (action == "redo")
                 {
-                    VfxOperationResult res = _session.Redo(docId);
-                    if (res.Ok) SessionMutated?.Invoke();
+                    VfxOperationResult res = _session.Redo(docId, VfxActorKind.Agent);
+                    if (res.Ok) mutated = true;
                     return JsonSerializer.Serialize(res, JsonOpts);
                 }
                 if (action == "selectiveUndo")
@@ -321,8 +353,8 @@ public sealed class VfxAuthoringServer : IDisposable
                         "force" or "forcerevertall" => VfxSelectiveUndoPolicy.ForceRevertAll,
                         _ => VfxSelectiveUndoPolicy.AbortOnOverlap,
                     };
-                    VfxOperationResult res = _session.SelectiveUndo(docId, txId, policy);
-                    if (res.Ok) SessionMutated?.Invoke();
+                    VfxOperationResult res = _session.SelectiveUndo(docId, txId, policy, VfxActorKind.Agent);
+                    if (res.Ok) mutated = true;
                     return JsonSerializer.Serialize(res, JsonOpts);
                 }
                 IReadOnlyList<VfxHistoryTransaction> history = _session.GetHistory(docId);
@@ -333,13 +365,51 @@ public sealed class VfxAuthoringServer : IDisposable
             {
                 string? path = TryGetString(args, "path");
                 VfxSaveResult res = _session.Save(docId, path, VfxActorKind.Agent);
-                if (res.Ok) SessionMutated?.Invoke();
+                if (res.Ok) mutated = true;
                 return JsonSerializer.Serialize(res, JsonOpts);
             }
 
             default:
                 return JsonSerializer.Serialize(new { ok = false, errorCode = "UnknownMethod", message = $"Unknown method '{method}'." }, JsonOpts);
         }
+    }
+
+    private static bool? CompareEmitterTrajectories(
+        VfxEffectDocument draftDoc,
+        VfxEffectDocument candidateDoc,
+        VfxSimulationSummary draftSummary,
+        VfxSimulationSummary candidateSummary,
+        string emitterId,
+        int[] probeTicks)
+    {
+        if (draftDoc.FindEmitter(emitterId) is null && candidateDoc.FindEmitter(emitterId) is null)
+        {
+            return null;
+        }
+
+        int comparedTicks = 0;
+        foreach (int tick in probeTicks)
+        {
+            if (!draftSummary.KeyframeSnapshots.TryGetValue(tick, out VfxTickSnapshot? dSnap) ||
+                !candidateSummary.KeyframeSnapshots.TryGetValue(tick, out VfxTickSnapshot? cSnap) ||
+                dSnap is null || cSnap is null)
+            {
+                continue;
+            }
+            bool inDraft = dSnap.EmitterTrajectoryHashes.TryGetValue(emitterId, out ulong dHash);
+            bool inCand = cSnap.EmitterTrajectoryHashes.TryGetValue(emitterId, out ulong cHash);
+            if (!inDraft && !inCand)
+            {
+                continue;
+            }
+            comparedTicks++;
+            if (!inDraft || !inCand || dHash != cHash)
+            {
+                return false;
+            }
+        }
+
+        return comparedTicks > 0 ? true : null;
     }
 
     private static object FormatSummary(VfxSimulationSummary s) => new
