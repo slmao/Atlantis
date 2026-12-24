@@ -52,14 +52,18 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                                                             : float3(wp.volumeCenterAndHalf.w);
     uint freeSnap = surfelMeta[kMetaFreeSnapshot];
     bool highPressure = freeSnap < (maxSurfels / 5u);
-    uint maxOffscreen = uint(max(highPressure ? sp.lifecycleAndCoverage.y : sp.lifecycleAndCoverage.x, 4.0));
+    bool criticalPressure = freeSnap < (maxSurfels / 20u);
+    uint maxOffscreen = criticalPressure
+                            ? 6u
+                            : uint(max(highPressure ? sp.lifecycleAndCoverage.y : sp.lifecycleAndCoverage.x, 4.0));
 
     uint sSceneGen = (state >> 16u) & 0xFFu;
     bool outOfVolume = any(abs(s.posAndRadius.xyz - nearCenter) > (nearHalf - float3(0.05)));
     uint ageSinceVisible = (frameIdx >= s.geomAndState.z) ? (frameIdx - s.geomAndState.z) : 0u;
     bool expired = ageSinceVisible > maxOffscreen;
     bool floating = false;
-    bool needsUpdate = (state & kSurfelFlagDirty) != 0u || (asuint(s.originAndPad.w) != sp.frameAndFlags.y);
+    bool litVerChanged = (asuint(s.originAndPad.w) != sp.frameAndFlags.y);
+    bool needsUpdate = (state & kSurfelFlagDirty) != 0u || litVerChanged;
 
     if (!outOfVolume && !expired && bomRevChanged) {
         // Verify backing geometry still exists in updated BOM; recycle floating surfels immediately.
@@ -97,7 +101,10 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
     InterlockedAdd(surfelMeta[kMetaActiveCount], 1u, dummyAct);
 
     int2 tMin, tMax;
-    bool visible = computeSurfelTileBounds(sp, s.posAndRadius.xyz, s.posAndRadius.w, tMin, tMax);
+    float2 centerPx, halfPx;
+    float zView;
+    bool visible = computeSurfelTileBoundsDetailed(sp, s.posAndRadius.xyz, s.posAndRadius.w, tMin, tMax,
+                                                   centerPx, halfPx, zView);
     bool hasValidIrr = (state & kSurfelFlagHasValidIrr) != 0u;
 
     if (visible) {
@@ -106,37 +113,64 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         uint dummyVis;
         InterlockedAdd(surfelMeta[kMetaVisibleCount], 1u, dummyVis);
 
-        if (hasValidIrr) {
+        float3 sN = unpackOctNormal16(s.geomAndState.x);
+        bool passesCull = surfelPassesBackfaceAndSizeCull(sp, s.posAndRadius.xyz, s.posAndRadius.w, sN, zView);
+        bool anyDepthTile = false;
+        if (passesCull) {
+            float halfDepth = computeSurfelDiskHalfDepth(sp, sN, s.posAndRadius.w);
             uint tilesX = sp.screenAndTiles.z;
+            uint totalTiles = tilesX * sp.screenAndTiles.w;
+            uint depthBase = surfelTileDepthBase(totalTiles);
             for (int ty = tMin.y; ty <= tMax.y; ++ty) {
                 uint rowBase = uint(ty) * tilesX;
                 for (int tx = tMin.x; tx <= tMax.x; ++tx) {
-                    uint prevCnt;
-                    InterlockedAdd(surfelTileScratch[rowBase + uint(tx)], 1u, prevCnt);
+                    if (!surfelDiskOverlapsTile(centerPx, halfPx, tx, ty)) continue;
+                    uint tileIdx = rowBase + uint(tx);
+                    uint db = depthBase + tileIdx * 4u;
+                    if (!surfelOverlapsTileDepth(surfelTileScratch[db + 0u], surfelTileScratch[db + 1u],
+                                                 surfelTileScratch[db + 2u], surfelTileScratch[db + 3u],
+                                                 zView, halfDepth)) {
+                        continue;
+                    }
+                    anyDepthTile = true;
+                    if (hasValidIrr) {
+                        uint prevCnt;
+                        InterlockedAdd(surfelTileScratch[tileIdx], 1u, prevCnt);
+                    }
                 }
             }
         }
 
-        // Priority lighting queue: [0..priorityBudget) for dirty/new/sticky/low-sample; [priorityBudget..maxUpdates) rotation.
+        // 3-partition updateQueue: [0..spawnBudget) reserved for surfel_spawn, [spawnBudget..priorityBudget) for
+        // urgent maintain (!hasValidIrr/needsUpdate), [priorityBudget..maxUpdates) for warm/sticky/rotation & overflow.
         uint maxUpdates = min(sp.poolAndBudget.z, kSurfelMaxUpdates);
         uint priorityBudget = min(sp.poolAndBudget.w, maxUpdates);
+        uint spawnBudget = priorityBudget / 2u;
+        uint maintPrioBudget = priorityBudget - spawnBudget;
         uint rotateBudget = maxUpdates - priorityBudget;
         uint stickyCd = (state >> 5u) & 7u;
         uint samples = (state >> 8u) & 0xFFu;
         uint ageSinceLit = (frameIdx >= s.geomAndState.w) ? (frameIdx - s.geomAndState.w) : 0u;
 
-        bool isPriority = (!hasValidIrr) || needsUpdate || (stickyCd > 0u) || (samples < 6u);
-        if (isPriority && priorityBudget > 0u) {
-            uint qSlot;
-            InterlockedAdd(surfelMeta[kMetaUpdatePriorityCount], 1u, qSlot);
-            if (qSlot < priorityBudget) {
-                surfelMeta[kMetaUpdateQueueBase + qSlot] = id;
+        bool isUrgent = (!hasValidIrr) || needsUpdate;
+        bool isWarmOrSticky = (stickyCd > 0u) || (samples < 6u);
+        if (anyDepthTile || !hasValidIrr) {
+            bool queued = false;
+            if (isUrgent && maintPrioBudget > 0u) {
+                uint qSlot;
+                InterlockedAdd(surfelMeta[kMetaUpdatePriorityCount], 1u, qSlot);
+                if (qSlot < maintPrioBudget) {
+                    surfelMeta[kMetaUpdateQueueBase + spawnBudget + qSlot] = id;
+                    queued = true;
+                }
             }
-        } else if (rotateBudget > 0u && (((id + frameIdx) & 3u) == 0u || ageSinceLit >= 6u)) {
-            uint rSlot;
-            InterlockedAdd(surfelMeta[kMetaUpdateRotateCount], 1u, rSlot);
-            if (rSlot < rotateBudget) {
-                surfelMeta[kMetaUpdateQueueBase + priorityBudget + rSlot] = id;
+            if (!queued && rotateBudget > 0u &&
+                (isUrgent || isWarmOrSticky || ((id + frameIdx) & 7u) == 0u || ageSinceLit >= 8u)) {
+                uint rSlot;
+                InterlockedAdd(surfelMeta[kMetaUpdateRotateCount], 1u, rSlot);
+                if (rSlot < rotateBudget) {
+                    surfelMeta[kMetaUpdateQueueBase + priorityBudget + rSlot] = id;
+                }
             }
         }
     } else {

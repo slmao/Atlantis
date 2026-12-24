@@ -70,8 +70,9 @@ std::uint64_t estimateProbeWorldBudgetBytes(rhi::Extent2D extent, const WorldPro
         (std::uint64_t{kSurfelMetaHeaderUints} + kSurfelMaxCount + kSurfelMaxUpdates) * sizeof(std::uint32_t);
     const std::uint64_t tileIndexBytes =
         (std::uint64_t{kSurfelIndexHeaderUints} + 2ULL * totalTiles + kSurfelMaxTileEntries) * sizeof(std::uint32_t);
-    const std::uint64_t tileScratchBytes = (2ULL * totalTiles + 256ULL) * sizeof(std::uint32_t);
-    total += poolBytes + metaBytes + tileIndexBytes + tileScratchBytes + sizeof(SurfelParamsGpu);
+    const std::uint64_t tileScratchBytes = (6ULL * totalTiles + 256ULL) * sizeof(std::uint32_t);
+    const std::uint64_t rawIrrBytes = std::uint64_t{kSurfelMaxCount} * 2ULL * sizeof(std::uint32_t);
+    total += poolBytes + metaBytes + tileIndexBytes + tileScratchBytes + rawIrrBytes + sizeof(SurfelParamsGpu);
   } else if (enableScreenProbe) {
     const std::uint64_t tilesX = (std::uint64_t{extent.width} + 15ULL) / 16ULL;
     const std::uint64_t tilesY = (std::uint64_t{extent.height} + 15ULL) / 16ULL;
@@ -111,7 +112,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
     return false;
   }
   const std::uint32_t minSsbos =
-      (enableSurfel || (enableScreenProbe && useSurfaceCache)) ? 11U : (useSurfaceCache ? 9U : (enableScreenProbe ? 8U : 7U));
+      enableSurfel ? 12U : ((enableScreenProbe && useSurfaceCache) ? 11U : (useSurfaceCache ? 9U : (enableScreenProbe ? 8U : 7U)));
   const std::uint32_t minSamplers =
       (enableScreenProbe && useSurfaceCache) ? 4U : ((enableScreenProbe || enableSurfel) ? 3U : (useSurfaceCache ? 2U : 0U));
   if (caps.maxPerStageDescriptorStorageBuffers < minSsbos || caps.maxPerStageDescriptorSampledImages < minSamplers) {
@@ -138,11 +139,13 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
                                                                              : "diffuse_gi/screen_probe_update")
                                : nullptr;
   const auto* filterPath = enableScreenProbe ? shaders.findComputeArtifact("diffuse_gi/screen_probe_filter") : nullptr;
+  const auto* surfelTileDepthPath = enableSurfel ? shaders.findComputeArtifact("diffuse_gi/surfel_tile_depth") : nullptr;
   const auto* surfelMaintainPath = enableSurfel ? shaders.findComputeArtifact("diffuse_gi/surfel_maintain") : nullptr;
   const auto* surfelPrefixPath = enableSurfel ? shaders.findComputeArtifact("diffuse_gi/surfel_tile_prefix") : nullptr;
   const auto* surfelScatterPath = enableSurfel ? shaders.findComputeArtifact("diffuse_gi/surfel_bin_scatter") : nullptr;
   const auto* surfelSpawnPath = enableSurfel ? shaders.findComputeArtifact("diffuse_gi/surfel_spawn") : nullptr;
   const auto* surfelLightPath = enableSurfel ? shaders.findComputeArtifact("diffuse_gi/surfel_light") : nullptr;
+  const auto* surfelFilterPath = enableSurfel ? shaders.findComputeArtifact("diffuse_gi/surfel_spatial_filter") : nullptr;
   const unsigned maskedLighting = lighting & 3U;
   const bool effectiveAo = withAo && ((maskedLighting & 1U) != 0U);
   const unsigned resolveKey = maskedLighting | (effectiveAo ? 4U : 0U);
@@ -151,7 +154,8 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   if (!rotatePath || (useSurfaceCache && !lightPath) || !updatePath ||
       (enableScreenProbe && (!screenPath || !filterPath)) ||
       (enableSurfel &&
-       (!surfelMaintainPath || !surfelPrefixPath || !surfelScatterPath || !surfelSpawnPath || !surfelLightPath)) ||
+       (!surfelTileDepthPath || !surfelMaintainPath || !surfelPrefixPath || !surfelScatterPath || !surfelSpawnPath ||
+        !surfelLightPath || !surfelFilterPath)) ||
       !resolveArt) {
     refusal = enableSurfel ? "probe-surfel-shader" : (enableScreenProbe ? "probe-hybrid-shader" : "probe-world-shader");
     return false;
@@ -162,17 +166,21 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   const auto updateWords = readSpirvWords(*updatePath);
   const auto screenWords = enableScreenProbe ? readSpirvWords(*screenPath) : std::vector<std::uint32_t>{};
   const auto filterWords = enableScreenProbe ? readSpirvWords(*filterPath) : std::vector<std::uint32_t>{};
+  const auto surfelDepthWords = enableSurfel ? readSpirvWords(*surfelTileDepthPath) : std::vector<std::uint32_t>{};
   const auto surfelMaintainWords = enableSurfel ? readSpirvWords(*surfelMaintainPath) : std::vector<std::uint32_t>{};
   const auto surfelPrefixWords = enableSurfel ? readSpirvWords(*surfelPrefixPath) : std::vector<std::uint32_t>{};
   const auto surfelScatterWords = enableSurfel ? readSpirvWords(*surfelScatterPath) : std::vector<std::uint32_t>{};
   const auto surfelSpawnWords = enableSurfel ? readSpirvWords(*surfelSpawnPath) : std::vector<std::uint32_t>{};
   const auto surfelLightWords = enableSurfel ? readSpirvWords(*surfelLightPath) : std::vector<std::uint32_t>{};
+  const auto surfelFilterWords = enableSurfel ? readSpirvWords(*surfelFilterPath) : std::vector<std::uint32_t>{};
   const auto resolveVertWords = readSpirvWords(resolveArt->vertexSpirv);
   const auto resolveFragWords = readSpirvWords(resolveArt->fragmentSpirv);
   if (rotateWords.empty() || (useSurfaceCache && lightWords.empty()) || updateWords.empty() ||
       (enableScreenProbe && (screenWords.empty() || filterWords.empty())) ||
-      (enableSurfel && (surfelMaintainWords.empty() || surfelPrefixWords.empty() || surfelScatterWords.empty() ||
-                        surfelSpawnWords.empty() || surfelLightWords.empty())) ||
+      (enableSurfel &&
+       (surfelDepthWords.empty() || surfelMaintainWords.empty() || surfelPrefixWords.empty() ||
+        surfelScatterWords.empty() || surfelSpawnWords.empty() || surfelLightWords.empty() ||
+        surfelFilterWords.empty())) ||
       resolveVertWords.empty() || resolveFragWords.empty()) {
     refusal = enableSurfel ? "probe-surfel-shader" : (enableScreenProbe ? "probe-hybrid-shader" : "probe-world-shader");
     return false;
@@ -308,12 +316,20 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
     fltPipe = std::move(fltRes.value());
   }
 
+  std::unique_ptr<rhi::ComputePipeline> sDepthPipe;
   std::unique_ptr<rhi::ComputePipeline> sMaintPipe;
   std::unique_ptr<rhi::ComputePipeline> sPrefPipe;
   std::unique_ptr<rhi::ComputePipeline> sScatPipe;
   std::unique_ptr<rhi::ComputePipeline> sSpawnPipe;
   std::unique_ptr<rhi::ComputePipeline> sLightPipe;
+  std::unique_ptr<rhi::ComputePipeline> sFilterPipe;
   if (enableSurfel) {
+    const std::array<rhi::ComputeBindingDesc, 4> depthBindings = {{
+        {.binding = 0, .type = rhi::ComputeDescriptorType::SampledTexture},
+        {.binding = 1, .type = rhi::ComputeDescriptorType::StorageBuffer},
+        {.binding = 2, .type = rhi::ComputeDescriptorType::StorageBuffer},
+        {.binding = 3, .type = rhi::ComputeDescriptorType::StorageBuffer},
+    }};
     const std::array<rhi::ComputeBindingDesc, 6> maintBindings = {{
         {.binding = 0, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 1, .type = rhi::ComputeDescriptorType::StorageBuffer},
@@ -334,7 +350,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
         {.binding = 2, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 3, .type = rhi::ComputeDescriptorType::StorageBuffer},
     }};
-    const std::array<rhi::ComputeBindingDesc, 9> spawnBindings = {{
+    const std::array<rhi::ComputeBindingDesc, 10> spawnBindings = {{
         {.binding = 0, .type = rhi::ComputeDescriptorType::SampledTexture},
         {.binding = 1, .type = rhi::ComputeDescriptorType::SampledTexture},
         {.binding = 2, .type = rhi::ComputeDescriptorType::SampledTexture},
@@ -344,8 +360,9 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
         {.binding = 6, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 7, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 8, .type = rhi::ComputeDescriptorType::StorageBuffer},
+        {.binding = 9, .type = rhi::ComputeDescriptorType::StorageBuffer},
     }};
-    const std::array<rhi::ComputeBindingDesc, 12> lightBindings = {{
+    const std::array<rhi::ComputeBindingDesc, 13> lightBindings = {{
         {.binding = 0, .type = rhi::ComputeDescriptorType::SampledTexture},
         {.binding = 1, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 2, .type = rhi::ComputeDescriptorType::StorageBuffer},
@@ -358,7 +375,21 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
         {.binding = 9, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 10, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 11, .type = rhi::ComputeDescriptorType::StorageBuffer},
+        {.binding = 12, .type = rhi::ComputeDescriptorType::StorageBuffer},
     }};
+    const std::array<rhi::ComputeBindingDesc, 5> sFilterBindings = {{
+        {.binding = 0, .type = rhi::ComputeDescriptorType::StorageBuffer},
+        {.binding = 1, .type = rhi::ComputeDescriptorType::StorageBuffer},
+        {.binding = 2, .type = rhi::ComputeDescriptorType::StorageBuffer},
+        {.binding = 3, .type = rhi::ComputeDescriptorType::StorageBuffer},
+        {.binding = 4, .type = rhi::ComputeDescriptorType::StorageBuffer},
+    }};
+    auto rD = device.createComputePipeline({
+        .computeShader = {.spirvWords = surfelDepthWords.data(), .wordCount = surfelDepthWords.size()},
+        .bindings = depthBindings,
+        .pushConstantSizeBytes = 0,
+        .debugName = ATL_DEBUG_NAME("diffuse_gi_surfel_tile_depth"),
+    });
     auto rM = device.createComputePipeline({
         .computeShader = {.spirvWords = surfelMaintainWords.data(), .wordCount = surfelMaintainWords.size()},
         .bindings = maintBindings,
@@ -389,15 +420,23 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
         .pushConstantSizeBytes = 0,
         .debugName = ATL_DEBUG_NAME("diffuse_gi_surfel_light"),
     });
-    if (rM.isErr() || rP.isErr() || rS.isErr() || rSp.isErr() || rL.isErr()) {
+    auto rF = device.createComputePipeline({
+        .computeShader = {.spirvWords = surfelFilterWords.data(), .wordCount = surfelFilterWords.size()},
+        .bindings = sFilterBindings,
+        .pushConstantSizeBytes = 0,
+        .debugName = ATL_DEBUG_NAME("diffuse_gi_surfel_spatial_filter"),
+    });
+    if (rD.isErr() || rM.isErr() || rP.isErr() || rS.isErr() || rSp.isErr() || rL.isErr() || rF.isErr()) {
       refusal = "probe-surfel-pipeline";
       return false;
     }
+    sDepthPipe = std::move(rD.value());
     sMaintPipe = std::move(rM.value());
     sPrefPipe = std::move(rP.value());
     sScatPipe = std::move(rS.value());
     sSpawnPipe = std::move(rSp.value());
     sLightPipe = std::move(rL.value());
+    sFilterPipe = std::move(rF.value());
   }
 
   const std::uint32_t resolveSamplers =
@@ -429,11 +468,13 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   worldProbeUpdatePipeline = std::move(updPipe.value());
   screenProbeUpdatePipeline = std::move(scrPipe);
   screenProbeFilterPipeline = std::move(fltPipe);
+  surfelTileDepthPipeline = std::move(sDepthPipe);
   surfelMaintainPipeline = std::move(sMaintPipe);
   surfelTilePrefixPipeline = std::move(sPrefPipe);
   surfelBinScatterPipeline = std::move(sScatPipe);
   surfelSpawnPipeline = std::move(sSpawnPipe);
   surfelLightPipeline = std::move(sLightPipe);
+  surfelSpatialFilterPipeline = std::move(sFilterPipe);
   resolvePipeline = std::move(resPipe.value());
 
   rhi::AllocationLimit budget{std::min(kDeferredGiBudget, maxBudgetBytes)};
@@ -567,7 +608,8 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
         (std::size_t{kSurfelMetaHeaderUints} + kSurfelMaxCount + kSurfelMaxUpdates) * sizeof(std::uint32_t);
     const std::size_t tileIndexBytes =
         (std::size_t{kSurfelIndexHeaderUints} + 2U * totalTiles + kSurfelMaxTileEntries) * sizeof(std::uint32_t);
-    const std::size_t tileScratchBytes = (2U * totalTiles + 256U) * sizeof(std::uint32_t);
+    const std::size_t tileScratchBytes = (6U * totalTiles + 256U) * sizeof(std::uint32_t);
+    const std::size_t rawIrrBytes = std::size_t{kSurfelMaxCount} * 2U * sizeof(std::uint32_t);
     err = allocBuf(surfelPoolBuffer, rhi::BufferPurpose::StorageReadWrite, rhi::BufferMemoryUsage::DeviceLocal,
                    poolBytes, "surfel_pool");
     if (err.empty()) {
@@ -581,6 +623,10 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
     if (err.empty()) {
       err = allocBuf(surfelTileScratchBuffer, rhi::BufferPurpose::StorageReadWrite, rhi::BufferMemoryUsage::DeviceLocal,
                      tileScratchBytes, "surfel_tile_scratch");
+    }
+    if (err.empty()) {
+      err = allocBuf(surfelRawIrrBuffer, rhi::BufferPurpose::StorageReadWrite, rhi::BufferMemoryUsage::DeviceLocal,
+                     rawIrrBytes, "surfel_raw_irr");
     }
     if (err.empty()) {
       err = allocBuf(surfelParamsBuffer, rhi::BufferPurpose::Storage, rhi::BufferMemoryUsage::HostVisible,
@@ -615,9 +661,9 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
     zeroSurfel.screenAndTiles = {extent.width, extent.height, screenTilesX, screenTilesY};
     zeroSurfel.poolAndBudget = {kSurfelMaxCount, kSurfelMaxTileEntries, kSurfelWarmupUpdates, kSurfelWarmupUpdates};
     zeroSurfel.frameAndFlags = {0U, lightingVersion, 0U, 1U | 4U};
-    zeroSurfel.tuning = {10.0f, 0.08f, 0.60f, 0.30f};
+    zeroSurfel.tuning = {12.5f, 0.08f, 0.60f, 0.26f};
     zeroSurfel.projectionOffsetScale = {0.0f, 0.0f, 1.0f, -1.0f};
-    zeroSurfel.lifecycleAndCoverage = {180.0f, 60.0f, 1.6f, 0.0f};
+    zeroSurfel.lifecycleAndCoverage = {180.0f, 24.0f, 4.0f, 0.0f};
     writeSurfelParams(zeroSurfel);
   }
 
@@ -644,7 +690,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   const auto rP1 = g.declareResource("init_probe1");
   std::optional<render_graph::ResourceHandle> rCol, rStat, rLit, rCube, rS0, rS1, rSF;
   std::optional<render_graph::ResourceHandle> rFarBom, rFarCol, rFarStat, rFarLit;
-  std::optional<render_graph::ResourceHandle> rSurfPool, rSurfMeta, rSurfIdx, rSurfScr;
+  std::optional<render_graph::ResourceHandle> rSurfPool, rSurfMeta, rSurfIdx, rSurfScr, rSurfRaw;
   if (useSurfaceCache) {
     rCol = g.declareResource("init_col");
     rStat = g.declareResource("init_stat");
@@ -667,6 +713,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
     rSurfMeta = g.declareResource("init_surfel_meta");
     rSurfIdx = g.declareResource("init_surfel_index");
     rSurfScr = g.declareResource("init_surfel_scratch");
+    rSurfRaw = g.declareResource("init_surfel_raw_irr");
   }
   const auto pClear = g.declarePass("probe_world_clear");
   g.writes(pClear, rBom, rhi::ResourceState::TransferDestination);
@@ -694,6 +741,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
     g.writes(pClear, *rSurfMeta, rhi::ResourceState::TransferDestination);
     g.writes(pClear, *rSurfIdx, rhi::ResourceState::TransferDestination);
     g.writes(pClear, *rSurfScr, rhi::ResourceState::TransferDestination);
+    g.writes(pClear, *rSurfRaw, rhi::ResourceState::TransferDestination);
   }
   g.setExecute(pClear, [&](rhi::CommandList& c) {
     c.fillBuffer(*bomBuffer, 0, bomBuffer->sizeBytes(), 0U);
@@ -728,6 +776,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
       c.fillBuffer(*surfelMetaBuffer, 0, surfelMetaBuffer->sizeBytes(), 0U);
       c.fillBuffer(*surfelTileIndexBuffer, 0, surfelTileIndexBuffer->sizeBytes(), 0U);
       c.fillBuffer(*surfelTileScratchBuffer, 0, surfelTileScratchBuffer->sizeBytes(), 0U);
+      c.fillBuffer(*surfelRawIrrBuffer, 0, surfelRawIrrBuffer->sizeBytes(), 0U);
     }
   });
   const auto compiled = g.compile();
@@ -800,6 +849,9 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
     bindings.push_back({.resource = compiled.value().resourceAt(idx++),
                         .finalState = rhi::ResourceState::ComputeShaderRead,
                         .buffer = surfelTileScratchBuffer.get()});
+    bindings.push_back({.resource = compiled.value().resourceAt(idx++),
+                        .finalState = rhi::ResourceState::ComputeShaderRead,
+                        .buffer = surfelRawIrrBuffer.get()});
   }
   render_graph::execute(compiled.value(), bindings, *cmd.value());
   if (device.submitCompute(std::move(cmd.value())).isErr() || device.waitIdle().isErr()) {
@@ -1214,9 +1266,9 @@ SurfelParamsGpu ProbeWorldGiResources::makeSurfelParams(const std::array<float, 
       .screenAndTiles = {extent.width, extent.height, screenTilesX, screenTilesY},
       .poolAndBudget = {kSurfelMaxCount, kSurfelMaxTileEntries, maxUpdates, priorityBudget},
       .frameAndFlags = {frameIndex, lightingVersion, static_cast<std::uint32_t>(uploadedRevision), flags},
-      .tuning = {10.0f, 0.08f, 0.60f, 0.30f},
+      .tuning = {12.5f, 0.08f, 0.60f, 0.26f},
       .projectionOffsetScale = {projection[8], projection[9], surfelBlendScale, constantOverride},
-      .lifecycleAndCoverage = {180.0f, 60.0f, 1.6f, 0.0f},
+      .lifecycleAndCoverage = {180.0f, 24.0f, 4.0f, 0.0f},
   };
 }
 
@@ -1362,20 +1414,24 @@ DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(WorldProbeDebugM
     const rhi::ResourceState surfelState =
         surfelInitialized ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined;
     out.surfel = DeferredProbeWorldGiInput::SurfelInput{
+        .tileDepthPipeline = surfelTileDepthPipeline.get(),
         .maintainPipeline = surfelMaintainPipeline.get(),
         .tilePrefixPipeline = surfelTilePrefixPipeline.get(),
         .binScatterPipeline = surfelBinScatterPipeline.get(),
         .spawnPipeline = surfelSpawnPipeline.get(),
         .lightPipeline = surfelLightPipeline.get(),
+        .spatialFilterPipeline = surfelSpatialFilterPipeline.get(),
         .paramsBuffer = surfelParamsBuffer.get(),
         .poolBuffer = surfelPoolBuffer.get(),
         .metaBuffer = surfelMetaBuffer.get(),
         .tileIndexBuffer = surfelTileIndexBuffer.get(),
         .tileScratchBuffer = surfelTileScratchBuffer.get(),
+        .rawIrrBuffer = surfelRawIrrBuffer.get(),
         .poolIncoming = surfelState,
         .metaIncoming = surfelState,
         .tileIndexIncoming = surfelState,
         .tileScratchIncoming = surfelState,
+        .rawIrrIncoming = surfelState,
         .tilesX = screenTilesX,
         .tilesY = screenTilesY,
         .maxSurfels = kSurfelMaxCount,

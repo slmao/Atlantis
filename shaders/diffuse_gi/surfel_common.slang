@@ -10,6 +10,31 @@ static const uint kSurfelMaxTileEntries = 262144u;
 static const uint kSurfelMaxPerTile = 48u;
 static const uint kSurfelIndexHeaderUints = 16u;
 
+uint surfelTileDepthBase(uint totalTiles) {
+    return 2u * totalTiles + 256u;
+}
+
+// Quantize linear view depth [0.05, 128] m into 8-bit log2 bin (~3.1%/step).
+uint encodeSurfelLogDepth8(float z, bool roundUp) {
+    float cl = clamp(z, 0.05, 128.0);
+    float u = log2(cl * 20.0) * (255.0 / 11.32192809);
+    return uint(clamp(roundUp ? ceil(u) : floor(u), 0.0, 255.0));
+}
+
+uint packSurfelTileEntry(uint surfelId, float zView, float halfDepth) {
+    uint qMin = encodeSurfelLogDepth8(zView - halfDepth, false);
+    uint qMax = encodeSurfelLogDepth8(zView + halfDepth, true);
+    return (surfelId & 0xFFFFu) | (qMin << 16u) | (qMax << 24u);
+}
+
+// Conservative view-space Z half-extent of an oriented surfel disk cylinder (radius, planeTol).
+float computeSurfelDiskHalfDepth(SurfelParams sp, float3 sN, float radius) {
+    float3 vN = mul((float3x3)sp.viewMatrix, sN);
+    float vz = min(abs(vN.z), 1.0);
+    float planeTol = max(0.25 * radius, 0.03);
+    return (radius * sqrt(max(1.0 - vz * vz, 0.0)) + planeTol * vz) * 1.05 + 0.01;
+}
+
 // surfelMeta[] layout: [0..15] header counters, [16..16+32767] freeStack, [32784..32784+8191] updateQueue.
 static const uint kMetaFreeTop = 0u;
 static const uint kMetaFreeSnapshot = 1u;
@@ -64,11 +89,50 @@ struct SurfelPrefixPush {
     uint stage;  // 0 = block scan, 1 = block-sums scan & header, 2 = add offsets & write tile table
 };
 
-// Deterministic conservative sphere -> 16x16 screen-tile rect shared by surfel_maintain & surfel_bin_scatter.
-bool computeSurfelTileBounds(SurfelParams sp, float3 worldPos, float radius,
-                             out int2 outTileMin, out int2 outTileMax) {
+// Conservative backface & sub-pixel clutter filter shared by surfel_maintain and surfel_bin_scatter.
+bool surfelPassesBackfaceAndSizeCull(SurfelParams sp, float3 worldPos, float radius, float3 sN, float zView) {
+    float3 toCam = sp.camWorldPosAndBias.xyz - worldPos;
+    float dist = length(toCam);
+    if (dot(sN, toCam) < (-0.85 * dist - radius)) return false;
+    float invProjY = abs(sp.projection.y) > 1e-6 ? abs(1.0 / sp.projection.y) : 1.0;
+    float projPx = 0.5 * float(sp.screenAndTiles.y) * (radius * invProjY / max(zView, 0.05));
+    return projPx >= 1.5;
+}
+
+bool surfelDiskOverlapsTile(float2 centerPx, float2 halfPx, int tx, int ty) {
+    float2 tileMin = float2(float(tx * 16), float(ty * 16));
+    float2 tileMax = tileMin + float2(16.0, 16.0);
+    float2 closest = clamp(centerPx, tileMin, tileMax);
+    float2 rel = (closest - centerPx) / max(halfPx, float2(1.0, 1.0));
+    return dot(rel, rel) <= 1.08;
+}
+
+bool surfelOverlapsTileDepth(uint zMinBits, uint zMaxBits, uint depthMask, uint validFlag, float zView, float halfDepth) {
+    if (validFlag == 0u || depthMask == 0u) return false;
+    float zMin = asfloat(zMinBits);
+    float zMax = asfloat(zMaxBits);
+    float pad = max(0.02 * zMin, 0.02);
+    float sMin = zView - halfDepth - pad;
+    float sMax = zView + halfDepth + pad;
+    if (sMax < zMin || sMin > zMax) return false;
+    float span = zMax - zMin;
+    if (span < 1e-3) return true;
+    uint b0 = uint(clamp(floor((sMin - zMin) / span * 32.0), 0.0, 31.0));
+    uint b1 = uint(clamp(floor((sMax - zMin) / span * 32.0), 0.0, 31.0));
+    uint width = b1 - b0 + 1u;
+    uint sMask = (width >= 32u) ? 0xFFFFFFFFu : (((1u << width) - 1u) << b0);
+    return (depthMask & sMask) != 0u;
+}
+
+// Deterministic conservative sphere -> 16x16 screen-tile rect + pixel bounds shared by maintain & scatter.
+bool computeSurfelTileBoundsDetailed(SurfelParams sp, float3 worldPos, float radius,
+                                     out int2 outTileMin, out int2 outTileMax,
+                                     out float2 outCenterPx, out float2 outHalfPx, out float outZView) {
     outTileMin = int2(0, 0);
     outTileMax = int2(-1, -1);
+    outCenterPx = float2(0.0, 0.0);
+    outHalfPx = float2(1.0, 1.0);
+    outZView = 0.0;
     if (radius <= 0.0 || !all(isfinite(worldPos))) return false;
 
     float3 vPos = mul(sp.viewMatrix, float4(worldPos, 1.0)).xyz;
@@ -103,7 +167,17 @@ bool computeSurfelTileBounds(SurfelParams sp, float3 worldPos, float radius,
 
     outTileMin = tMin;
     outTileMax = tMax;
+    outCenterPx = (ndcCenter * 0.5 + 0.5) * extentF;
+    outHalfPx = max(halfNdc * 0.5 * extentF, float2(1.0, 1.0));
+    outZView = zView;
     return true;
+}
+
+bool computeSurfelTileBounds(SurfelParams sp, float3 worldPos, float radius,
+                             out int2 outTileMin, out int2 outTileMax) {
+    float2 cPx, hPx;
+    float zV;
+    return computeSurfelTileBoundsDetailed(sp, worldPos, radius, outTileMin, outTileMax, cPx, hPx, zV);
 }
 
 // Reconstruct packed ScreenProbe irradiance from raw b12(uint)/b13(uint4) buffers (zero layout change vs Spec 0278).
@@ -166,7 +240,7 @@ float4 evaluateScreenProbeIrradiancePacked(StructuredBuffer<uint> indexBuf, Stru
 
 // Per-pixel C1 zero-boundary Surfel reconstruction inside DeferredResolve (b12=surfelTileIndex, b13=surfelPool).
 float4 evaluateSurfelIrradiance(StructuredBuffer<uint> tileIndexBuf, StructuredBuffer<uint4> surfelPoolBuf,
-                                int2 pixel, float3 worldPos, float3 pixelGeoN, float3 shadingN,
+                                int2 pixel, float3 worldPos, float3 pixelGeoN, float3 shadingN, float viewDepth,
                                 out float outBlendScale) {
     uint tilesX = tileIndexBuf[2];
     uint tilesY = tileIndexBuf[3];
@@ -186,13 +260,18 @@ float4 evaluateSurfelIrradiance(StructuredBuffer<uint> tileIndexBuf, StructuredB
     if (count == 0u || offset >= maxEntries) return float4(0.0);
     count = min(count, maxEntries - offset);
 
+    uint pixLogZ = encodeSurfelLogDepth8(viewDepth, false);
     float3 sumIrr = float3(0.0);
     float sumW = 0.0;
-    float sumSupport = 0.0;
+    float sumGeomW = 0.0;
 
     [loop]
     for (uint k = 0u; k < count; ++k) {
-        uint surfelId = tileIndexBuf[listBase + offset + k];
+        uint entry = tileIndexBuf[listBase + offset + k];
+        uint zMinQ = (entry >> 16u) & 0xFFu;
+        uint zMaxQ = (entry >> 24u) & 0xFFu;
+        if (pixLogZ < zMinQ || pixLogZ > zMaxQ) continue;
+        uint surfelId = entry & 0xFFFFu;
         if (surfelId >= kSurfelMaxCount) continue;
         uint baseU4 = surfelId * 4u;
         float4 posRad = asfloat(surfelPoolBuf[baseU4]);
@@ -222,10 +301,9 @@ float4 evaluateSurfelIrradiance(StructuredBuffer<uint> tileIndexBuf, StructuredB
         float kern = saturate(1.0 - tang2 / max(r2, 1e-6));
         if (kern <= 0.0) continue;
 
-        float planeW = smoothstep(planeTol, 0.25 * planeTol, planeErr);
-        float normW = smoothstep(0.55, 0.90, nDot);
-        // Gentle shading-normal modulation prevents normal-mapped creases from receiving opposite-facing irradiance.
-        float shadeGate = smoothstep(0.0, 0.45, dot(shadingN, sN));
+        float planeW = saturate((planeTol - planeErr) / (0.75 * planeTol));
+        float normW = saturate((nDot - 0.55) * (1.0 / 0.35));
+        float shadeGate = saturate(dot(shadingN, sN) * (1.0 / 0.45));
         float geomW = (kern * kern) * planeW * normW * (0.25 + 0.75 * shadeGate);
         if (geomW <= 1e-6) continue;
 
@@ -237,12 +315,15 @@ float4 evaluateSurfelIrradiance(StructuredBuffer<uint> tileIndexBuf, StructuredB
         float w = geomW * rel;
         sumIrr += irrRel.rgb * w;
         sumW += w;
-        sumSupport += w;
+        sumGeomW += geomW;
     }
 
-    if (sumW <= 1e-6) return float4(0.0);
-    // Linear clamped support reaches exact 1.0 on well-covered interiors so DeferredResolve skips redundant WorldProbe taps.
-    float supportConf = saturate(sumSupport * coverageGain);
+    if (sumW <= 1e-6 || sumGeomW <= 1e-6) return float4(0.0);
+    // Decouple geometric coverage from reliability amplitude so covered patches stay flat ws=1.0 (no polka-dots
+    // and full wave-coherent WorldProbe early-out in DeferredResolve).
+    float avgRel = sumW / sumGeomW;
+    float relGate = saturate((avgRel - 0.04) * (1.0 / 0.18));
+    float supportConf = saturate(sumGeomW * coverageGain) * relGate;
     if (overflowed) supportConf *= 0.75;
     return float4(max(sumIrr / sumW, float3(0.0)), supportConf);
 }

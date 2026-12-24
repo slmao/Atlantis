@@ -12,11 +12,13 @@
 [[vk::binding(6, 0)]] StructuredBuffer<uint> surfelTileIndex;
 [[vk::binding(7, 0)]] RWStructuredBuffer<SurfelGpu> surfelPool;
 [[vk::binding(8, 0)]] RWStructuredBuffer<uint> surfelMeta;
+[[vk::binding(9, 0)]] RWStructuredBuffer<uint2> surfelRawIrr;
 
 groupshared uint gBestKey[64];
 groupshared uint gBestIdx[64];
 groupshared float4 gCandPosDepth[64];
 groupshared float4 gCandGeoNRadius[64];
+groupshared float4 gCandSeedIrrW[64];
 
 bool isValidSurfelReceiver(float hwDepth, float materialClass, float metallic, float viewDepth) {
     bool standard = materialClass == 1.0 || materialClass == 2.0 || materialClass == 4.0;
@@ -126,8 +128,15 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
 
     uint tid = localId.y * 8u + localId.x;
     uint frameIdx = sp.frameAndFlags.x;
-    // 2D checkerboard spawn staggering prevents adjacent tiles from simultaneously double-spawning overlapping surfels.
-    if (((tileX + tileY + frameIdx) & 1u) != 0u) return;
+    // 4-phase 2x2 tile staggering guarantees >= 16 px separation between simultaneous spawns (zero adjacent duplicates).
+    if (((tileX & 1u) != (frameIdx & 1u)) || ((tileY & 1u) != ((frameIdx >> 1u) & 1u))) return;
+
+    // Workgroup-uniform per-tile cap stops sub-pixel clutter (foliage/bottles/railings) from saturating the pool.
+    uint tileIdx = tileY * sp.screenAndTiles.z + tileX;
+    uint tileOffset = surfelTileIndex[kSurfelIndexHeaderUints + tileIdx * 2u];
+    uint tileCount = min(surfelTileIndex[kSurfelIndexHeaderUints + tileIdx * 2u + 1u] & 0x7FFFFFFFu, kSurfelMaxPerTile);
+    if (tileCount >= 16u) return;
+
     int2 extent = int2(sp.screenAndTiles.xy);
     int2 jitter = int2(int(frameIdx & 1u), int((frameIdx >> 1u) & 1u));
     int2 px = min(int2(tileX * 16u, tileY * 16u) + int2(localId.xy) * 2 + jitter, extent - 1);
@@ -137,6 +146,8 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     float depth = 0.0;
     float3 geoN = float3(0.0, 1.0, 0.0);
     float worldRadius = 0.0;
+    float3 seedIrr = float3(0.0);
+    float seedW = 0.0;
 
     int3 addr = int3(px, 0);
     float hwDepth = sceneDepth.Load(addr);
@@ -161,17 +172,20 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                     geoN = reconstructGeoNormalAndEdge(sp, px, extent, worldPos, depth, worldN, nearEdge);
 
                     // Evaluate existing surfel coverage for this pixel using the tile's binned candidates.
-                    uint tileIdx = tileY * sp.screenAndTiles.z + tileX;
-                    uint offset = surfelTileIndex[kSurfelIndexHeaderUints + tileIdx * 2u];
-                    uint count = min(surfelTileIndex[kSurfelIndexHeaderUints + tileIdx * 2u + 1u] & 0x7FFFFFFFu,
-                                     kSurfelMaxPerTile);
                     uint listBase = surfelTileIndex[4];
                     uint maxEntries = surfelTileIndex[5];
+                    uint pixLogZ = encodeSurfelLogDepth8(depth, false);
                     float cov = 0.0;
-                    if (offset < maxEntries) {
-                        uint safeCount = min(count, maxEntries - offset);
+                    float3 seedSum = float3(0.0);
+                    float seedWSum = 0.0;
+                    if (tileOffset < maxEntries) {
+                        uint safeCount = min(tileCount, maxEntries - tileOffset);
                         for (uint k = 0u; k < safeCount; ++k) {
-                            uint sid = surfelTileIndex[listBase + offset + k];
+                            uint entry = surfelTileIndex[listBase + tileOffset + k];
+                            uint zMinQ = (entry >> 16u) & 0xFFu;
+                            uint zMaxQ = (entry >> 24u) & 0xFFu;
+                            if (pixLogZ < zMinQ || pixLogZ > zMaxQ) continue;
+                            uint sid = entry & 0xFFFFu;
                             if (sid >= kSurfelMaxCount) continue;
                             SurfelGpu s = surfelPool[sid];
                             float r = s.posAndRadius.w;
@@ -191,12 +205,24 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                             float kern = saturate(1.0 - tang2 / max(r * r, 1e-6));
                             float planeW = smoothstep(planeTol, 0.25 * planeTol, planeErr);
                             float normW = smoothstep(0.70, 0.92, nDot);
-                            cov += (kern * kern) * planeW * normW;
+                            float w = (kern * kern) * planeW * normW;
+                            cov += w;
+                            if (nDot > 0.80 && (s.geomAndState.y & kSurfelFlagHasValidIrr) != 0u &&
+                                asuint(s.originAndPad.w) == sp.frameAndFlags.y) {
+                                float4 nIrrRel = unpackHalf4(surfelRawIrr[sid]);
+                                float nw = w * saturate(nIrrRel.a);
+                                seedSum += nIrrRel.rgb * nw;
+                                seedWSum += nw;
+                            }
                         }
+                    }
+                    if (seedWSum > 1e-4) {
+                        seedIrr = max(seedSum / seedWSum, float3(0.0));
+                        seedW = seedWSum;
                     }
 
                     float spawnThreshold = max(sp.tuning.w, 0.15);
-                    if (cov < spawnThreshold) {
+                    if (cov < spawnThreshold && !(nearEdge && tileCount >= 10u)) {
                         float tanHalfFovY = max(abs(sp.projection.y), 0.1);
                         float radiusPx = max(sp.tuning.x, 4.0);
                         float rBase = 2.0 * depth * tanHalfFovY * (radiusPx / max(float(extent.y), 1.0));
@@ -215,6 +241,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     gBestIdx[tid] = tid;
     gCandPosDepth[tid] = float4(worldPos, depth);
     gCandGeoNRadius[tid] = float4(geoN, worldRadius);
+    gCandSeedIrrW[tid] = float4(seedIrr, seedW);
     GroupMemoryBarrierWithGroupSync();
 
     for (uint stride = 32u; stride > 0u; stride >>= 1u) {
@@ -230,9 +257,14 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     if (tid == 0u && gBestKey[0] > 0u) {
         uint availFree = surfelMeta[kMetaFreeSnapshot];
         uint maxSurfels = min(sp.poolAndBudget.x, kSurfelMaxCount);
+        uint maxUpdates = min(sp.poolAndBudget.z, kSurfelMaxUpdates);
+        uint priorityBudget = min(sp.poolAndBudget.w, maxUpdates);
+        uint spawnBudget = priorityBudget / 2u;
+        uint maxSpawn = min(availFree, spawnBudget);
+        if (maxSpawn == 0u) return;
         uint allocIdx;
         InterlockedAdd(surfelMeta[kMetaAllocCursor], 1u, allocIdx);
-        if (allocIdx < availFree) {
+        if (allocIdx < maxSpawn) {
             uint stackIdx = availFree - 1u - allocIdx;
             uint newId = surfelMeta[kMetaFreeStackBase + stackIdx];
             if (newId < maxSurfels) {
@@ -247,31 +279,46 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                     : computeSurfelSafeOrigin(wp, wPos, wGeoN, sp.camWorldPosAndBias.w);
 
                 uint sceneGenLow8 = (sp.frameAndFlags.w >> 8u) & 0xFFu;
+                float4 winSeed = gCandSeedIrrW[win];
+                bool useSeed = (winSeed.w >= 0.15) && (sp.projectionOffsetScale.w < 0.0) && all(isfinite(winSeed.rgb));
                 SurfelGpu ns;
                 ns.posAndRadius = float4(wPos, wRad);
-                ns.geomAndState = uint4(
-                    packOctNormal16(wGeoN),
-                    kSurfelFlagActive | kSurfelFlagDirty | kSurfelFlagVisible | (sceneGenLow8 << 16u),
-                    frameIdx,
-                    frameIdx);
-                ns.irradianceAndStats = uint4(0u, 0u, 0u, packHalf2(float2(0.0, saturate(safeOrigin.w))));
-                ns.originAndPad = float4(safeOrigin.xyz, asfloat(0u));
+                if (useSeed) {
+                    float initRel = clamp(winSeed.w * 0.65, 0.25, 0.55);
+                    uint2 packedSeed = packHalf4(float4(max(winSeed.rgb, float3(0.0)), initRel));
+                    float sLum = dot(winSeed.rgb, float3(0.2126, 0.7152, 0.0722));
+                    uint validBit = (winSeed.w >= 0.20) ? kSurfelFlagHasValidIrr : 0u;
+                    ns.geomAndState = uint4(
+                        packOctNormal16(wGeoN),
+                        kSurfelFlagActive | kSurfelFlagDirty | kSurfelFlagVisible | validBit | (1u << 8u) |
+                            (sceneGenLow8 << 16u),
+                        frameIdx,
+                        frameIdx);
+                    ns.irradianceAndStats = uint4(
+                        packedSeed,
+                        packHalf2(float2(sLum, sLum * sLum)),
+                        packHalf2(float2(0.0, saturate(safeOrigin.w))));
+                    ns.originAndPad = float4(safeOrigin.xyz, asfloat(sp.frameAndFlags.y));
+                    surfelRawIrr[newId] = packedSeed;
+                } else {
+                    ns.geomAndState = uint4(
+                        packOctNormal16(wGeoN),
+                        kSurfelFlagActive | kSurfelFlagDirty | kSurfelFlagVisible | (sceneGenLow8 << 16u),
+                        frameIdx,
+                        frameIdx);
+                    ns.irradianceAndStats = uint4(0u, 0u, 0u, packHalf2(float2(0.0, saturate(safeOrigin.w))));
+                    ns.originAndPad = float4(safeOrigin.xyz, asfloat(0u));
+                    surfelRawIrr[newId] = uint2(0u, 0u);
+                }
                 surfelPool[newId] = ns;
+                // Dedicated [0..spawnBudget) slot guarantees every newly spawned surfel is lit on the exact same frame.
+                surfelMeta[kMetaUpdateQueueBase + allocIdx] = newId;
 
                 uint dummySp;
                 InterlockedAdd(surfelMeta[kMetaSpawnCount], 1u, dummySp);
                 InterlockedAdd(surfelMeta[kMetaActiveCount], 1u, dummySp);
-
-                // Enqueue for same-frame lighting (Priority 0).
-                uint maxUpdates = min(sp.poolAndBudget.z, kSurfelMaxUpdates);
-                uint priorityBudget = min(sp.poolAndBudget.w, maxUpdates);
-                if (priorityBudget > 0u) {
-                    uint qSlot;
-                    InterlockedAdd(surfelMeta[kMetaUpdatePriorityCount], 1u, qSlot);
-                    if (qSlot < priorityBudget) {
-                        surfelMeta[kMetaUpdateQueueBase + qSlot] = newId;
-                    }
-                }
+            } else {
+                surfelMeta[kMetaUpdateQueueBase + allocIdx] = 0xFFFFFFFFu;
             }
         }
     }

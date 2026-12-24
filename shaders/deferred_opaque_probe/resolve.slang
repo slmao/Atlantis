@@ -181,7 +181,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
             float surfelBlendScale = 1.0;
             float4 surfelIrr = evaluateSurfelIrradiance(screenOrSurfelIndexBuf, screenOrSurfelDataBuf,
                                                         int2(position.xy), worldPosition, pixelGeoN, normal,
-                                                        surfelBlendScale);
+                                                        viewDistance, surfelBlendScale);
             ws = saturate(surfelIrr.a * surfelBlendScale) * nearScreenFade;
             screenIrrRgb = surfelIrr.rgb;
         } else if ((wp.surfaceCacheInfo.w & 1u) != 0u && nearScreenFade > 0.0) {
