@@ -7,7 +7,8 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 18u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 19u) return 6;
+  if (ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT != 64u) return 129;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
   if (offsetof(AtlantisAnimationPlayBatchItem, entity) != 0u) return 69;
@@ -74,6 +75,34 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (offsetof(AtlantisRenderOptions, render_path) != 4u) return 125;
   if (offsetof(AtlantisRenderOptions, diffuse_gi_mode) != 8u) return 126;
   if (offsetof(AtlantisRenderOptions, reserved) != 12u) return 127;
+  /* Spec 0289 R4 / C ABI v1.19 exact blittable layout parity. */
+  if (sizeof(AtlantisDynamicLight) != 64u) return 130;
+  if (offsetof(AtlantisDynamicLight, struct_size) != 0u) return 131;
+  if (offsetof(AtlantisDynamicLight, kind) != 4u) return 132;
+  if (offsetof(AtlantisDynamicLight, position) != 8u) return 133;
+  if (offsetof(AtlantisDynamicLight, range) != 20u) return 134;
+  if (offsetof(AtlantisDynamicLight, color) != 24u) return 135;
+  if (offsetof(AtlantisDynamicLight, intensity) != 36u) return 136;
+  if (offsetof(AtlantisDynamicLight, direction) != 40u) return 137;
+  if (offsetof(AtlantisDynamicLight, inner_cone_radians) != 52u) return 138;
+  if (offsetof(AtlantisDynamicLight, outer_cone_radians) != 56u) return 139;
+  if (offsetof(AtlantisDynamicLight, priority) != 60u) return 140;
+  if (sizeof(AtlantisAtmosphereOverride) != 64u) return 141;
+  if (offsetof(AtlantisAtmosphereOverride, struct_size) != 0u) return 142;
+  if (offsetof(AtlantisAtmosphereOverride, sun_color) != 8u) return 143;
+  if (offsetof(AtlantisAtmosphereOverride, sun_direction) != 24u) return 144;
+  if (offsetof(AtlantisAtmosphereOverride, fog_color) != 36u) return 145;
+  if (offsetof(AtlantisAtmosphereOverride, fog_max_opacity) != 60u) return 146;
+  if (sizeof(AtlantisGlobalWind) != 36u) return 147;
+  if (offsetof(AtlantisGlobalWind, struct_size) != 0u) return 148;
+  if (offsetof(AtlantisGlobalWind, direction_xz) != 4u) return 149;
+  if (offsetof(AtlantisGlobalWind, strength) != 12u) return 150;
+  if (offsetof(AtlantisGlobalWind, height_scale) != 32u) return 151;
+  if (sizeof(AtlantisMeshWindProfile) != 32u) return 152;
+  if (offsetof(AtlantisMeshWindProfile, struct_size) != 0u) return 153;
+  if (offsetof(AtlantisMeshWindProfile, base_mesh_guid) != 4u) return 154;
+  if (offsetof(AtlantisMeshWindProfile, amplitude) != 20u) return 155;
+  if (offsetof(AtlantisMeshWindProfile, frequency_scale) != 28u) return 156;
   /* Reference v1.1-v1.8 function pointers for C11 linkage verification. */
   if (&atlantis_rt_get_entity_transforms == NULL) return 7;
   if (&atlantis_rt_set_entity_transforms == NULL) return 8;
@@ -135,5 +164,10 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (&atlantis_rt_lod_set_global_bias == NULL) return 121;
   if (&atlantis_rt_lod_get_stats == NULL) return 122;
   if (&atlantis_rt_create_ex == NULL) return 128;
+  if (&atlantis_rt_set_dynamic_lights == NULL) return 157;
+  if (&atlantis_rt_set_atmosphere_override == NULL) return 158;
+  if (&atlantis_rt_wind_set_global == NULL) return 159;
+  if (&atlantis_rt_wind_register_mesh_profile == NULL) return 160;
+  if (&atlantis_rt_wind_unregister_mesh_profile == NULL) return 161;
   return 0;
 }

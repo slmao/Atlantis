@@ -2,6 +2,32 @@
 // shaders reading column-major objectToWorld from binding 1 (locations 4..7).
 // Paired at pipeline creation with existing unmodified fragment shaders.
 
+#if defined(ATLANTIS_INSTANCED_WIND_PUSH)
+#include "../deferred_opaque_probe/camera.slang"
+
+// Spec 0289 / ADR 0326 D3: enabled via vertex specialization constant ONLY for
+// MaterialPushConstantLayout::PbrDirectLit so LitTextured/Clearcoat/Sheen/Anisotropic
+// never misread unrelated push-constant payloads at bytes 112..127.
+[[vk::constant_id(0)]] const bool kInstancedWindEnabled = false;
+
+struct InstancedPbrPushConstants {
+    float4x4 objectToWorld;
+    float4 baseColorFactor;
+    float metallicFactor;
+    float roughnessFactor;
+    float materialClass;
+    float mirrorBackfaceNormal;
+    float3 emissiveFactor;
+    float alphaCutoff;
+    float windAmplitude;
+    float windHeightAnchor;
+    float windFrequency;
+    float _windPad;
+};
+
+[[vk::push_constant]]
+ConstantBuffer<InstancedPbrPushConstants> pushConstants;
+#else
 struct CameraUniform {
     float4x4 view;
     float4x4 projection;
@@ -9,6 +35,7 @@ struct CameraUniform {
 
 [[vk::binding(0, 0)]]
 ConstantBuffer<CameraUniform> camera;
+#endif
 
 float4x4 instanceMatrix(float4 col0, float4 col1, float4 col2, float4 col3) {
     return transpose(float4x4(col0, col1, col2, col3));
@@ -100,6 +127,14 @@ LitPbrVarying litPbrVertexMain(LitPbrVertexInput input) {
     LitPbrVarying output;
     float4x4 objectToWorld = instanceMatrix(input.instanceCol0, input.instanceCol1, input.instanceCol2, input.instanceCol3);
     float4 worldPos4 = mul(objectToWorld, float4(input.position, 1.0));
+#if defined(ATLANTIS_INSTANCED_WIND_PUSH)
+    if (kInstancedWindEnabled) {
+        float3 rootWorld = mul(objectToWorld, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+        worldPos4.xyz = applyVegetationWind(worldPos4.xyz, input.position, rootWorld, camera.vegetationWind,
+                                            pushConstants.windAmplitude, pushConstants.windHeightAnchor,
+                                            pushConstants.windFrequency);
+    }
+#endif
     output.position = mul(camera.projection, mul(camera.view, worldPos4));
     output.worldPosition = worldPos4.xyz;
     output.worldNormal = cofactorNormal(objectToWorld, input.normal);
@@ -132,6 +167,14 @@ LitPbrNormalMapVarying litPbrNormalMapVertexMain(LitPbrNormalMapVertexInput inpu
     LitPbrNormalMapVarying output;
     float4x4 objectToWorld = instanceMatrix(input.instanceCol0, input.instanceCol1, input.instanceCol2, input.instanceCol3);
     float4 worldPos4 = mul(objectToWorld, float4(input.position, 1.0));
+#if defined(ATLANTIS_INSTANCED_WIND_PUSH)
+    if (kInstancedWindEnabled) {
+        float3 rootWorld = mul(objectToWorld, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+        worldPos4.xyz = applyVegetationWind(worldPos4.xyz, input.position, rootWorld, camera.vegetationWind,
+                                            pushConstants.windAmplitude, pushConstants.windHeightAnchor,
+                                            pushConstants.windFrequency);
+    }
+#endif
     output.position = mul(camera.projection, mul(camera.view, worldPos4));
     output.worldPosition = worldPos4.xyz;
     output.worldNormal = cofactorNormal(objectToWorld, input.normal);

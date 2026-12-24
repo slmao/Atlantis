@@ -417,18 +417,18 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildMaterialVariantPipeline
         select(shaders_.pbrIblNormalMap,
                occlusion ? (packed ? shaders_.occlusionNormalPackedFragmentSpirv : shaders_.occlusionNormalFragmentSpirv)
                          : shaders_.pbrIblNormalMap.fragmentSpirv,
-               112);
+               128);
       } else if (ibl) {
         select(shaders_.pbrIbl,
                occlusion ? (packed ? shaders_.occlusionPackedFragmentSpirv : shaders_.occlusionFragmentSpirv)
                          : shaders_.pbrIbl.fragmentSpirv,
-               112);
+               128);
       } else if (normal) {
         select(shaders_.pbrDirectLitNormalMap,
-               packed ? shaders_.packedNormalFragmentSpirv : shaders_.pbrDirectLitNormalMap.fragmentSpirv, 112);
+               packed ? shaders_.packedNormalFragmentSpirv : shaders_.pbrDirectLitNormalMap.fragmentSpirv, 128);
       } else {
         select(shaders_.pbrDirectLit,
-               packed ? shaders_.packedFragmentSpirv : shaders_.pbrDirectLit.fragmentSpirv, 112);
+               packed ? shaders_.packedFragmentSpirv : shaders_.pbrDirectLit.fragmentSpirv, 128);
       }
       break;
     case Layout::PbrClearcoat:
@@ -1164,6 +1164,7 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
       .projectedDecals = bindings.projectedDecals,
       .waterSurfaces = bindings.waterSurfaces,
       .lodCamera = bindings.lodCamera,
+      .wind = bindings.wind,
   });
 }
 

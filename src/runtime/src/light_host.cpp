@@ -1,0 +1,204 @@
+#include <atlantis/runtime/light_host.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace atlantis::runtime {
+namespace {
+
+constexpr float kHalfPi = 1.5707963267948966f;
+constexpr float kDirLenSqEpsilon = 1e-8f;
+
+[[nodiscard]] bool isFinite3(const std::array<float, 3>& v) noexcept {
+  return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+}
+
+[[nodiscard]] bool isNonNegative3(const std::array<float, 3>& v) noexcept {
+  return v[0] >= 0.0f && v[1] >= 0.0f && v[2] >= 0.0f;
+}
+
+[[nodiscard]] bool normalize3(const std::array<float, 3>& v, std::array<float, 3>& out) noexcept {
+  if (!isFinite3(v)) return false;
+  const float lenSq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+  if (!std::isfinite(lenSq) || lenSq <= kDirLenSqEpsilon) return false;
+  const float invLen = 1.0f / std::sqrt(lenSq);
+  out = {v[0] * invLen, v[1] * invLen, v[2] * invLen};
+  return true;
+}
+
+}  // namespace
+
+bool DynamicLightHost::validateLight(const DynamicLightCommand& cmd) noexcept {
+  if (cmd.kind != DynamicLightKind::Point && cmd.kind != DynamicLightKind::Spot) return false;
+  if (!isFinite3(cmd.position)) return false;
+  if (!std::isfinite(cmd.range) || cmd.range <= 0.0f) return false;
+  if (!isFinite3(cmd.color) || !isNonNegative3(cmd.color)) return false;
+  if (!std::isfinite(cmd.intensity) || cmd.intensity < 0.0f) return false;
+  if (cmd.kind == DynamicLightKind::Spot) {
+    std::array<float, 3> unitDir{};
+    if (!normalize3(cmd.direction, unitDir)) return false;
+    if (!std::isfinite(cmd.innerConeRadians) || !std::isfinite(cmd.outerConeRadians)) return false;
+    if (cmd.innerConeRadians < 0.0f || cmd.outerConeRadians <= 0.0f) return false;
+    if (cmd.innerConeRadians > cmd.outerConeRadians) return false;
+    if (cmd.outerConeRadians > kHalfPi + 1e-5f) return false;
+  }
+  return true;
+}
+
+bool DynamicLightHost::validateAtmosphereOverride(const AtmosphereOverrideCommand& cmd) noexcept {
+  if (cmd.overrideSunColorIntensity) {
+    if (!isFinite3(cmd.sunColor) || !isNonNegative3(cmd.sunColor)) return false;
+    if (!std::isfinite(cmd.sunIntensity) || cmd.sunIntensity < 0.0f) return false;
+  }
+  if (cmd.overrideSunDirection) {
+    std::array<float, 3> unitDir{};
+    if (!normalize3(cmd.sunDirection, unitDir)) return false;
+  }
+  if (cmd.overrideFog) {
+    if (!isFinite3(cmd.fogColor) || !isNonNegative3(cmd.fogColor)) return false;
+    if (!std::isfinite(cmd.fogDensity) || cmd.fogDensity < 0.0f) return false;
+    if (!std::isfinite(cmd.fogHeight)) return false;
+    if (!std::isfinite(cmd.fogHeightFalloff) || cmd.fogHeightFalloff < 0.0f) return false;
+    if (!std::isfinite(cmd.fogMaxOpacity) || cmd.fogMaxOpacity < 0.0f || cmd.fogMaxOpacity > 1.0f) return false;
+  }
+  return true;
+}
+
+bool DynamicLightHost::setDynamicLights(std::span<const DynamicLightCommand> lights) {
+  if (lights.size() > kMaxDynamicLights) return false;
+  for (const auto& cmd : lights) {
+    if (!validateLight(cmd)) return false;
+  }
+  lights_.clear();
+  lights_.reserve(lights.size());
+  for (DynamicLightCommand cmd : lights) {
+    if (cmd.kind == DynamicLightKind::Spot) {
+      std::array<float, 3> unitDir{};
+      (void)normalize3(cmd.direction, unitDir);
+      cmd.direction = unitDir;
+      cmd.outerConeRadians = std::min(cmd.outerConeRadians, kHalfPi);
+      cmd.innerConeRadians = std::min(cmd.innerConeRadians, cmd.outerConeRadians);
+    }
+    lights_.push_back(cmd);
+  }
+  return true;
+}
+
+void DynamicLightHost::clearDynamicLights() noexcept { lights_.clear(); }
+
+bool DynamicLightHost::setAtmosphereOverride(const std::optional<AtmosphereOverrideCommand>& overrideCmd) noexcept {
+  if (!overrideCmd.has_value()) {
+    atmosphereOverride_.reset();
+    return true;
+  }
+  if (!validateAtmosphereOverride(*overrideCmd)) return false;
+  AtmosphereOverrideCommand normalized = *overrideCmd;
+  if (normalized.overrideSunDirection) {
+    std::array<float, 3> unitDir{};
+    (void)normalize3(normalized.sunDirection, unitDir);
+    normalized.sunDirection = unitDir;
+  }
+  atmosphereOverride_ = normalized;
+  return true;
+}
+
+void DynamicLightHost::clearAtmosphereOverride() noexcept { atmosphereOverride_.reset(); }
+
+void DynamicLightHost::clearAll() noexcept {
+  lights_.clear();
+  atmosphereOverride_.reset();
+}
+
+void DynamicLightHost::mergeIntoFrameLighting(FrameLightingData& lighting, LocalLightSpotData& spotData,
+                                              const std::array<float, 3>& cameraWorldPosition) const noexcept {
+  spotData = LocalLightSpotData{};
+  const std::uint32_t staticCount = std::min(lighting.pointLightCount, kMaxPointLights);
+  lighting.pointLightCount = staticCount;
+  if (lights_.empty() || staticCount >= kMaxPointLights) return;
+
+  const std::uint32_t remaining = kMaxPointLights - staticCount;
+  const std::uint32_t dynamicCount = static_cast<std::uint32_t>(std::min<std::size_t>(lights_.size(), kMaxDynamicLights));
+
+  std::array<std::uint32_t, kMaxDynamicLights> order{};
+  for (std::uint32_t i = 0; i < dynamicCount; ++i) order[i] = i;
+
+  if (dynamicCount > remaining) {
+    std::array<float, kMaxDynamicLights> distSq{};
+    for (std::uint32_t i = 0; i < dynamicCount; ++i) {
+      const float dx = lights_[i].position[0] - cameraWorldPosition[0];
+      const float dy = lights_[i].position[1] - cameraWorldPosition[1];
+      const float dz = lights_[i].position[2] - cameraWorldPosition[2];
+      distSq[i] = dx * dx + dy * dy + dz * dz;
+    }
+    std::sort(order.begin(), order.begin() + dynamicCount, [&](std::uint32_t a, std::uint32_t b) {
+      if (lights_[a].priority != lights_[b].priority) {
+        return lights_[a].priority > lights_[b].priority;
+      }
+      if (distSq[a] != distSq[b]) {
+        return distSq[a] < distSq[b];
+      }
+      return a < b;
+    });
+  }
+
+  const std::uint32_t take = std::min(dynamicCount, remaining);
+  for (std::uint32_t k = 0; k < take; ++k) {
+    const DynamicLightCommand& src = lights_[order[k]];
+    const std::uint32_t dstSlot = staticCount + k;
+    auto& dstLight = lighting.pointLights[dstSlot];
+    dstLight.position[0] = src.position[0];
+    dstLight.position[1] = src.position[1];
+    dstLight.position[2] = src.position[2];
+    dstLight.range = src.range;
+    dstLight.color[0] = src.color[0];
+    dstLight.color[1] = src.color[1];
+    dstLight.color[2] = src.color[2];
+    dstLight.intensity = src.intensity;
+
+    if (src.kind == DynamicLightKind::Spot) {
+      auto& dstSpot = spotData.spotCones[dstSlot];
+      dstSpot.direction[0] = src.direction[0];
+      dstSpot.direction[1] = src.direction[1];
+      dstSpot.direction[2] = src.direction[2];
+      dstSpot.packedCones = packSpotConeHalf2(src.innerConeRadians, src.outerConeRadians);
+    }
+  }
+  lighting.pointLightCount = staticCount + take;
+}
+
+void DynamicLightHost::applyAtmosphereOverride(FrameLightingData& lighting, FogData& fog) const noexcept {
+  if (!atmosphereOverride_.has_value()) return;
+  const AtmosphereOverrideCommand& ov = *atmosphereOverride_;
+
+  if (ov.overrideSunDirection) {
+    if (lighting.directionalLightCount == 0u) {
+      lighting.directionalLightCount = 1u;
+      lighting.directionalLights[0].shadowPcf = 1.0f;
+      lighting.directionalLights[0].color[0] = ov.overrideSunColorIntensity ? ov.sunColor[0] : 1.0f;
+      lighting.directionalLights[0].color[1] = ov.overrideSunColorIntensity ? ov.sunColor[1] : 1.0f;
+      lighting.directionalLights[0].color[2] = ov.overrideSunColorIntensity ? ov.sunColor[2] : 1.0f;
+      lighting.directionalLights[0].intensity = ov.overrideSunColorIntensity ? ov.sunIntensity : 1.0f;
+    }
+    lighting.directionalLights[0].direction[0] = ov.sunDirection[0];
+    lighting.directionalLights[0].direction[1] = ov.sunDirection[1];
+    lighting.directionalLights[0].direction[2] = ov.sunDirection[2];
+  }
+  if (ov.overrideSunColorIntensity && lighting.directionalLightCount > 0u) {
+    lighting.directionalLights[0].color[0] = ov.sunColor[0];
+    lighting.directionalLights[0].color[1] = ov.sunColor[1];
+    lighting.directionalLights[0].color[2] = ov.sunColor[2];
+    lighting.directionalLights[0].intensity = ov.sunIntensity;
+  }
+  if (ov.overrideFog) {
+    fog.color[0] = ov.fogColor[0];
+    fog.color[1] = ov.fogColor[1];
+    fog.color[2] = ov.fogColor[2];
+    fog.density = ov.fogDensity;
+    fog.height = ov.fogHeight;
+    fog.heightFalloff = ov.fogHeightFalloff;
+    fog.maxOpacity = ov.fogMaxOpacity;
+  }
+}
+
+}  // namespace atlantis::runtime

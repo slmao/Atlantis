@@ -1,11 +1,6 @@
 #include "../common/pbr_surface.slang"
 #include "records.slang"
-
-struct CameraUniform {
-    float4x4 view;
-    float4x4 projection;
-};
-[[vk::binding(0, 0)]] ConstantBuffer<CameraUniform> camera;
+#include "camera.slang"
 
 struct PushConstants {
     float4x4 objectToWorld;
@@ -16,6 +11,10 @@ struct PushConstants {
     float mirrorBackfaceNormal;
     float3 emissiveFactor;
     float alphaCutoff;
+    float windAmplitude;
+    float windHeightAnchor;
+    float windFrequency;
+    float _windPad;
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> material;
 

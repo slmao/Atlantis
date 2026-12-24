@@ -2632,4 +2632,161 @@ int32_t atlantis_rt_lod_get_stats(const AtlantisRuntime* rt, AtlantisLodStats* o
   }
 }
 
+int32_t atlantis_rt_set_dynamic_lights(AtlantisRuntime* rt, const AtlantisDynamicLight* lights, uint32_t count) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisDynamicLight) == 64u);
+    static_assert(sizeof(AtlantisAtmosphereOverride) == 64u);
+    static_assert(sizeof(AtlantisGlobalWind) == 36u);
+    static_assert(sizeof(AtlantisMeshWindProfile) == 32u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (count == 0u) {
+      rt->app->clearDynamicLights();
+      return ATLANTIS_RESULT_OK;
+    }
+    if (lights == nullptr || count > ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "lights is null or count exceeds ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT");
+    }
+    std::array<atlantis::runtime::DynamicLightCommand, ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT> commands{};
+    for (uint32_t i = 0u; i < count; ++i) {
+      const AtlantisDynamicLight& src = lights[i];
+      if (src.struct_size != sizeof(AtlantisDynamicLight)) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisDynamicLight struct_size mismatch");
+      }
+      if (src.kind != ATLANTIS_DYNAMIC_LIGHT_POINT && src.kind != ATLANTIS_DYNAMIC_LIGHT_SPOT) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid AtlantisDynamicLight kind");
+      }
+      auto& dst = commands[i];
+      dst.kind = src.kind == ATLANTIS_DYNAMIC_LIGHT_SPOT ? atlantis::runtime::DynamicLightKind::Spot
+                                                         : atlantis::runtime::DynamicLightKind::Point;
+      dst.position = {src.position[0], src.position[1], src.position[2]};
+      dst.range = src.range;
+      dst.color = {src.color[0], src.color[1], src.color[2]};
+      dst.intensity = src.intensity;
+      dst.direction = {src.direction[0], src.direction[1], src.direction[2]};
+      dst.innerConeRadians = src.inner_cone_radians;
+      dst.outerConeRadians = src.outer_cone_radians;
+      dst.priority = src.priority;
+    }
+    if (!rt->app->setDynamicLights(std::span<const atlantis::runtime::DynamicLightCommand>(commands.data(), count))) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid dynamic light parameters");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_dynamic_lights");
+  }
+}
+
+int32_t atlantis_rt_set_atmosphere_override(AtlantisRuntime* rt, const AtlantisAtmosphereOverride* override_desc) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (override_desc == nullptr) {
+      rt->app->clearAtmosphereOverride();
+      return ATLANTIS_RESULT_OK;
+    }
+    if (override_desc->struct_size != sizeof(AtlantisAtmosphereOverride)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisAtmosphereOverride struct_size mismatch");
+    }
+    atlantis::runtime::AtmosphereOverrideCommand cmd{};
+    cmd.overrideSunColorIntensity = override_desc->override_sun_color_intensity != 0u;
+    cmd.sunColor = {override_desc->sun_color[0], override_desc->sun_color[1], override_desc->sun_color[2]};
+    cmd.sunIntensity = override_desc->sun_intensity;
+    cmd.overrideSunDirection = override_desc->override_sun_direction != 0u;
+    cmd.sunDirection = {override_desc->sun_direction[0], override_desc->sun_direction[1],
+                        override_desc->sun_direction[2]};
+    cmd.overrideFog = override_desc->override_fog != 0u;
+    cmd.fogColor = {override_desc->fog_color[0], override_desc->fog_color[1], override_desc->fog_color[2]};
+    cmd.fogDensity = override_desc->fog_density;
+    cmd.fogHeight = override_desc->fog_height;
+    cmd.fogHeightFalloff = override_desc->fog_height_falloff;
+    cmd.fogMaxOpacity = override_desc->fog_max_opacity;
+    if (!rt->app->setAtmosphereOverride(cmd)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid atmosphere override parameters");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_atmosphere_override");
+  }
+}
+
+int32_t atlantis_rt_wind_set_global(AtlantisRuntime* rt, const AtlantisGlobalWind* wind) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (wind == nullptr || wind->struct_size != sizeof(AtlantisGlobalWind)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisGlobalWind is null or struct_size mismatch");
+    }
+    atlantis::runtime::GlobalWindState state{};
+    state.directionXZ = {wind->direction_xz[0], wind->direction_xz[1]};
+    state.strength = wind->strength;
+    state.timeSeconds = wind->time_seconds;
+    state.gustFrequency = wind->gust_frequency;
+    state.gustSpatialScale = wind->gust_spatial_scale;
+    state.flutterStrength = wind->flutter_strength;
+    state.heightScale = wind->height_scale;
+    if (!rt->app->setGlobalWind(state)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid global wind parameters");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_wind_set_global");
+  }
+}
+
+int32_t atlantis_rt_wind_register_mesh_profile(AtlantisRuntime* rt, const AtlantisMeshWindProfile* profile) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (profile == nullptr || profile->struct_size != sizeof(AtlantisMeshWindProfile)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisMeshWindProfile is null or struct_size mismatch");
+    }
+    auto baseGuid = atlantis::asset_system::assetGuidFromBytes(toGuidBytes(profile->base_mesh_guid));
+    if (baseGuid.isErr()) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "base_mesh_guid is nil");
+    }
+    atlantis::runtime::MeshWindProfile reg{};
+    reg.baseMeshGuid = baseGuid.value();
+    reg.amplitude = profile->amplitude;
+    reg.heightAnchor = profile->height_anchor;
+    reg.frequencyScale = profile->frequency_scale;
+    if (!rt->app->registerMeshWindProfile(reg)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid mesh wind profile parameters");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_wind_register_mesh_profile");
+  }
+}
+
+int32_t atlantis_rt_wind_unregister_mesh_profile(AtlantisRuntime* rt, const AtlantisGuid* base_mesh_guid) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (base_mesh_guid == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "base_mesh_guid is null");
+    }
+    auto baseGuid = atlantis::asset_system::assetGuidFromBytes(toGuidBytes(*base_mesh_guid));
+    if (baseGuid.isErr()) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "base_mesh_guid is nil");
+    }
+    if (!rt->app->unregisterMeshWindProfile(baseGuid.value())) {
+      return failWith(ATLANTIS_RESULT_NOT_FOUND, "mesh wind profile not registered");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_wind_unregister_mesh_profile");
+  }
+}
+
 }  // extern "C"

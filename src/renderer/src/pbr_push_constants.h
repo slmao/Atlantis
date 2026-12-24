@@ -41,6 +41,13 @@ struct alignas(16) PbrPushConstants {
   // explicit tail pad Plan 0041 left is now alphaCutoff -- same offset,
   // same size, so no struct grows. 0 unless the material is Mask.
   float alphaCutoff = 0.0f;        // offset 108, 4 bytes
+  // Spec 0289 / ADR 0326 D3: per-mesh vegetation wind sway tail (16 bytes),
+  // bringing PbrPushConstants to the universal 128-byte Vulkan floor.
+  // windAmplitude == 0 disables vertex displacement (bit-identical inert path).
+  float windAmplitude = 0.0f;      // offset 112, 4 bytes
+  float windHeightAnchor = 0.0f;   // offset 116, 4 bytes
+  float windFrequency = 1.0f;      // offset 120, 4 bytes
+  float _windPad = 0.0f;           // offset 124, 4 bytes -- explicit tail pad
 };
 
 static_assert(std::is_standard_layout_v<PbrPushConstants>);
@@ -53,6 +60,10 @@ static_assert(offsetof(PbrPushConstants, materialClass) == 88);
 static_assert(offsetof(PbrPushConstants, mirrorBackfaceNormal) == 92);
 static_assert(offsetof(PbrPushConstants, emissiveFactor) == 96);
 static_assert(offsetof(PbrPushConstants, alphaCutoff) == 108);
-static_assert(sizeof(PbrPushConstants) == 112);
+static_assert(offsetof(PbrPushConstants, windAmplitude) == 112);
+static_assert(offsetof(PbrPushConstants, windHeightAnchor) == 116);
+static_assert(offsetof(PbrPushConstants, windFrequency) == 120);
+static_assert(offsetof(PbrPushConstants, _windPad) == 124);
+static_assert(sizeof(PbrPushConstants) == 128);
 
 }  // namespace atlantis::renderer

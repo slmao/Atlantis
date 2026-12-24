@@ -77,6 +77,9 @@ void recordOpaqueMaterial(rhi::CommandList& commands, rhi::Buffer& camera, const
   }
   std::ranges::copy(material.emissiveFactor(), constants.emissiveFactor);
   constants.alphaCutoff = material.alphaCutoff();
+  constants.windAmplitude = item.windAmplitude;
+  constants.windHeightAnchor = item.windHeightAnchor;
+  constants.windFrequency = item.windFrequency;
   commands.pushConstant(&constants, sizeof(constants));
   commands.drawIndexed(item.mesh->indexCount());
 }
@@ -117,6 +120,9 @@ void recordOpaqueMaterialBatch(rhi::CommandList& commands, rhi::Buffer& camera, 
   }
   std::ranges::copy(material.emissiveFactor(), constants.emissiveFactor);
   constants.alphaCutoff = material.alphaCutoff();
+  constants.windAmplitude = representative.windAmplitude;
+  constants.windHeightAnchor = representative.windHeightAnchor;
+  constants.windFrequency = representative.windFrequency;
   commands.pushConstant(&constants, sizeof(constants));
   commands.drawIndexedInstanced(representative.mesh->indexCount(), instanceCount, 0, 0, firstInstance);
 }
@@ -185,6 +191,10 @@ std::uint32_t recordOpaqueMaterials(rhi::CommandList& commands, rhi::Buffer& cam
           break;
         }
         if (nextItem.material != item.material || nextItem.mesh != item.mesh) break;
+        if (nextItem.windAmplitude != item.windAmplitude || nextItem.windHeightAnchor != item.windHeightAnchor ||
+            nextItem.windFrequency != item.windFrequency) {
+          break;
+        }
         ++runEnd;
       }
       const std::uint32_t count = static_cast<std::uint32_t>(runEnd - cursor);

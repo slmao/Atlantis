@@ -7,7 +7,10 @@
 #include <atlantis/world/renderable.h>
 #include <atlantis/world/scene_instantiation.h>
 
+#include <algorithm>
 #include <array>
+#include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -236,6 +239,99 @@ static_assert(offsetof(DirectionalShadowCascadeData, depthSpan) == 288);
 static_assert(offsetof(DirectionalShadowCascadeData, params) == 304);
 static_assert(sizeof(DirectionalShadowCascadeData) == 320);
 
+// Spec 0289 / ADR 0326 D1: per-light spot-cone parameters matching FrameLightingData::pointLights[64].
+// packedCones == 0u selects the unmodified omnidirectional point-light branch.
+// Otherwise: low 16 bits = IEEE-754 f16 cosOuter, high 16 bits = IEEE-754 f16 invCosSpan.
+struct alignas(16) LocalLightSpotData {
+  struct alignas(16) SpotConeGpu {
+    float direction[3] = {};        // offset 0: unit world light direction (from light toward scene)
+    std::uint32_t packedCones = 0;  // offset 12: 0 = point light, else (f16(invCosSpan) << 16) | f16(cosOuter)
+  } spotCones[kMaxPointLights]{};   // offset 0, 1024 bytes total, array stride 16
+};
+static_assert(std::is_standard_layout_v<LocalLightSpotData>);
+static_assert(std::is_standard_layout_v<LocalLightSpotData::SpotConeGpu>);
+static_assert(alignof(LocalLightSpotData) == 16);
+static_assert(alignof(LocalLightSpotData::SpotConeGpu) == 16);
+static_assert(offsetof(LocalLightSpotData::SpotConeGpu, direction) == 0);
+static_assert(offsetof(LocalLightSpotData::SpotConeGpu, packedCones) == 12);
+static_assert(sizeof(LocalLightSpotData::SpotConeGpu) == 16);
+static_assert(sizeof(LocalLightSpotData) == 1024);
+
+// Spec 0289 / ADR 0326 D3: per-frame global vegetation wind parameters appended at the end of CameraUniform.
+// directionStrengthTime[2] (strength) <= 0 disables wind globally.
+struct alignas(16) VegetationWindData {
+  float directionStrengthTime[4] = {1.0f, 0.0f, 0.0f, 0.0f};  // {dirX, dirZ, strength, timeSeconds}
+  float params[4] = {1.0f, 0.25f, 0.15f, 1.0f};               // {gustFrequency, gustSpatialScale, flutterStrength, heightScale}
+};
+static_assert(std::is_standard_layout_v<VegetationWindData>);
+static_assert(alignof(VegetationWindData) == 16);
+static_assert(offsetof(VegetationWindData, directionStrengthTime) == 0);
+static_assert(offsetof(VegetationWindData, params) == 16);
+static_assert(sizeof(VegetationWindData) == 32);
+
+// Deterministic IEEE-754 binary16 conversion (round-to-nearest-even) matching Slang's f16tof32().
+[[nodiscard]] inline std::uint16_t packFloatToHalf(float value) noexcept {
+  const std::uint32_t bits = std::bit_cast<std::uint32_t>(value);
+  const std::uint32_t sign = (bits >> 16u) & 0x8000u;
+  const std::uint32_t exp = (bits >> 23u) & 0xFFu;
+  const std::uint32_t mant = bits & 0x7FFFFFu;
+  if (exp == 0xFFu) {
+    return static_cast<std::uint16_t>(sign | 0x7C00u | (mant != 0u ? 0x0200u : 0u));
+  }
+  const int halfExp = static_cast<int>(exp) - 127 + 15;
+  if (halfExp >= 31) {
+    return static_cast<std::uint16_t>(sign | 0x7BFFu);  // clamp overflow to max finite f16 (65504)
+  }
+  if (halfExp <= 0) {
+    if (halfExp < -10) return static_cast<std::uint16_t>(sign);
+    const std::uint32_t subMant = (mant | 0x800000u) >> static_cast<std::uint32_t>(14 - halfExp);
+    const std::uint32_t roundBit = (mant | 0x800000u) & (1u << static_cast<std::uint32_t>(13 - halfExp));
+    return static_cast<std::uint16_t>(sign | (subMant + (roundBit != 0u ? 1u : 0u)));
+  }
+  std::uint32_t halfMant = mant >> 13u;
+  const std::uint32_t remainder = mant & 0x1FFFu;
+  if (remainder > 0x1000u || (remainder == 0x1000u && (halfMant & 1u) != 0u)) {
+    ++halfMant;
+    if (halfMant == 0x400u) {
+      halfMant = 0u;
+      if (halfExp + 1 >= 31) return static_cast<std::uint16_t>(sign | 0x7BFFu);
+      return static_cast<std::uint16_t>(sign | (static_cast<std::uint32_t>(halfExp + 1) << 10u));
+    }
+  }
+  return static_cast<std::uint16_t>(sign | (static_cast<std::uint32_t>(halfExp) << 10u) | halfMant);
+}
+
+[[nodiscard]] inline float unpackHalfToFloat(std::uint16_t h) noexcept {
+  const std::uint32_t sign = (static_cast<std::uint32_t>(h) & 0x8000u) << 16u;
+  const std::uint32_t exp = (static_cast<std::uint32_t>(h) >> 10u) & 0x1Fu;
+  const std::uint32_t mant = static_cast<std::uint32_t>(h) & 0x3FFu;
+  if (exp == 0u) {
+    if (mant == 0u) return std::bit_cast<float>(sign);
+    std::uint32_t m = mant;
+    std::uint32_t e = 127u - 14u;
+    while ((m & 0x400u) == 0u) {
+      m <<= 1u;
+      --e;
+    }
+    m &= 0x3FFu;
+    return std::bit_cast<float>(sign | (e << 23u) | (m << 13u));
+  }
+  if (exp == 31u) {
+    return std::bit_cast<float>(sign | 0x7F800000u | (mant << 13u));
+  }
+  return std::bit_cast<float>(sign | ((exp + (127u - 15u)) << 23u) | (mant << 13u));
+}
+
+[[nodiscard]] inline std::uint32_t packSpotConeHalf2(float innerConeRadians, float outerConeRadians) noexcept {
+  const float cosOuter = std::clamp(std::cos(outerConeRadians), 0.0f, 0.9999f);
+  const float cosInner = std::clamp(std::cos(innerConeRadians), cosOuter, 1.0f);
+  const float invCosSpan = std::min(1.0f / std::max(cosInner - cosOuter, 1e-4f), 65504.0f);
+  const std::uint16_t lo = packFloatToHalf(cosOuter);
+  const std::uint16_t hi = packFloatToHalf(invCosSpan);
+  const std::uint32_t packed = (static_cast<std::uint32_t>(hi) << 16u) | static_cast<std::uint32_t>(lo);
+  return packed != 0u ? packed : 0x3C000000u;
+}
+
 inline constexpr std::size_t kCameraUniformLightingOffsetBytes = sizeof(CameraMatrices);
 inline constexpr std::size_t kCameraUniformWorldPositionOffsetBytes =
     kCameraUniformLightingOffsetBytes + sizeof(FrameLightingData);
@@ -248,8 +344,12 @@ inline constexpr std::size_t kCameraUniformFogOffsetBytes =
 inline constexpr std::size_t kCameraUniformClusterOffsetBytes = kCameraUniformFogOffsetBytes + sizeof(FogData);
 inline constexpr std::size_t kCameraUniformShadowCascadeOffsetBytes =
     kCameraUniformClusterOffsetBytes + sizeof(ClusterLightData);
-inline constexpr std::size_t kCameraUniformBufferSizeBytes =
+inline constexpr std::size_t kCameraUniformSpotOffsetBytes =
     kCameraUniformShadowCascadeOffsetBytes + sizeof(DirectionalShadowCascadeData);
+inline constexpr std::size_t kCameraUniformWindOffsetBytes =
+    kCameraUniformSpotOffsetBytes + sizeof(LocalLightSpotData);
+inline constexpr std::size_t kCameraUniformBufferSizeBytes =
+    kCameraUniformWindOffsetBytes + sizeof(VegetationWindData);
 // Plan 0040: 128 / 2224 / 2240 / 2384 at N = 64 (lit_textured's shorter
 // block ends at 2224); Plan 0043: FogData at 2512, total 2544.
 // pbr_reflection_cross_check_tests.cpp proves each against live slangc
@@ -261,8 +361,10 @@ static_assert(kCameraUniformLightSpaceOffsetBytes == 2384);
 static_assert(kCameraUniformFogOffsetBytes == 2512);
 static_assert(kCameraUniformClusterOffsetBytes == 2544);
 static_assert(kCameraUniformShadowCascadeOffsetBytes == 2544 + 32 + 8 * kClusterCount);
-// Spec 0230: 13,328 + 320 = 13,648 bytes (+16 B planarScreenToUv = 13,664 <= 16,384).
-static_assert(kCameraUniformBufferSizeBytes == 13648);
+static_assert(kCameraUniformSpotOffsetBytes == 13648);
+static_assert(kCameraUniformWindOffsetBytes == 14672);
+// Spec 0289: 13,648 + 1,024 (LocalLightSpotData) + 32 (VegetationWindData) = 14,704 bytes (+16 B planar = 14,720 <= 16,384).
+static_assert(kCameraUniformBufferSizeBytes == 14704);
 // ADR-0122 D2: the whole block (and planar receiver +16 B) within Vulkan-guaranteed 16 KB UBO range (Android).
 static_assert(kCameraUniformBufferSizeBytes + 16 <= 16384,
               "the camera block must fit the guaranteed 16 KB uniform range");

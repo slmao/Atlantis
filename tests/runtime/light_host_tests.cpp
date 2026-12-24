@@ -1,0 +1,302 @@
+// Spec 0289 R2 / ADR 0326 D1-D2: GPU-independent unit tests for Runtime DynamicLightHost
+// validation, atomic failure semantics, half-float spot cone packing, deterministic 64-light
+// priority + nearest-camera truncation, AtmosphereOverride merging, and scene-switch cleanup.
+
+#include <atlantis/runtime/light_host.h>
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <vector>
+
+namespace {
+
+using atlantis::runtime::AtmosphereOverrideCommand;
+using atlantis::runtime::DynamicLightCommand;
+using atlantis::runtime::DynamicLightHost;
+using atlantis::runtime::DynamicLightKind;
+using atlantis::runtime::FogData;
+using atlantis::runtime::FrameLightingData;
+using atlantis::runtime::kMaxPointLights;
+using atlantis::runtime::LocalLightSpotData;
+using atlantis::runtime::packSpotConeHalf2;
+using atlantis::runtime::unpackHalfToFloat;
+
+[[nodiscard]] DynamicLightCommand makePoint(float x, float y, float z, float range = 8.0f,
+                                            std::int32_t priority = 0, float intensity = 2.0f) {
+  DynamicLightCommand cmd{};
+  cmd.kind = DynamicLightKind::Point;
+  cmd.position = {x, y, z};
+  cmd.range = range;
+  cmd.color = {1.0f, 0.8f, 0.6f};
+  cmd.intensity = intensity;
+  cmd.priority = priority;
+  return cmd;
+}
+
+[[nodiscard]] DynamicLightCommand makeSpot(float x, float y, float z, std::array<float, 3> dir,
+                                           float innerRad, float outerRad, std::int32_t priority = 0) {
+  DynamicLightCommand cmd{};
+  cmd.kind = DynamicLightKind::Spot;
+  cmd.position = {x, y, z};
+  cmd.range = 12.0f;
+  cmd.color = {0.4f, 0.7f, 1.0f};
+  cmd.intensity = 5.0f;
+  cmd.direction = dir;
+  cmd.innerConeRadians = innerRad;
+  cmd.outerConeRadians = outerRad;
+  cmd.priority = priority;
+  return cmd;
+}
+
+}  // namespace
+
+TEST_CASE("Spec 0289: DynamicLightHost validates Point/Spot lights and AtmosphereOverride atomically",
+          "[runtime][light_host][spec0289]") {
+  const float kNaN = std::numeric_limits<float>::quiet_NaN();
+  const float kInf = std::numeric_limits<float>::infinity();
+
+  CHECK(DynamicLightHost::validateLight(makePoint(1.0f, 2.0f, 3.0f)));
+  CHECK(DynamicLightHost::validateLight(makeSpot(0.0f, 3.0f, 0.0f, {0.0f, -2.0f, 0.0f}, 0.25f, 0.55f)));
+
+  auto bad = makePoint(0.0f, 0.0f, 0.0f);
+  bad.kind = static_cast<DynamicLightKind>(99u);
+  CHECK_FALSE(DynamicLightHost::validateLight(bad));
+
+  bad = makePoint(kNaN, 0.0f, 0.0f);
+  CHECK_FALSE(DynamicLightHost::validateLight(bad));
+
+  bad = makePoint(0.0f, 0.0f, 0.0f, 0.0f);
+  CHECK_FALSE(DynamicLightHost::validateLight(bad));
+  bad.range = -2.0f;
+  CHECK_FALSE(DynamicLightHost::validateLight(bad));
+  bad.range = kInf;
+  CHECK_FALSE(DynamicLightHost::validateLight(bad));
+
+  bad = makePoint(0.0f, 0.0f, 0.0f);
+  bad.color = {1.0f, -0.1f, 0.0f};
+  CHECK_FALSE(DynamicLightHost::validateLight(bad));
+  bad.color = {1.0f, 1.0f, 1.0f};
+  bad.intensity = -0.5f;
+  CHECK_FALSE(DynamicLightHost::validateLight(bad));
+
+  auto badSpot = makeSpot(0.0f, 2.0f, 0.0f, {0.0f, 0.0f, 0.0f}, 0.2f, 0.5f);
+  CHECK_FALSE(DynamicLightHost::validateLight(badSpot));
+  badSpot = makeSpot(0.0f, 2.0f, 0.0f, {0.0f, -1.0f, 0.0f}, -0.1f, 0.5f);
+  CHECK_FALSE(DynamicLightHost::validateLight(badSpot));
+  badSpot = makeSpot(0.0f, 2.0f, 0.0f, {0.0f, -1.0f, 0.0f}, 0.0f, 0.0f);
+  CHECK_FALSE(DynamicLightHost::validateLight(badSpot));
+  badSpot = makeSpot(0.0f, 2.0f, 0.0f, {0.0f, -1.0f, 0.0f}, 0.6f, 0.4f);
+  CHECK_FALSE(DynamicLightHost::validateLight(badSpot));
+  badSpot = makeSpot(0.0f, 2.0f, 0.0f, {0.0f, -1.0f, 0.0f}, 0.2f, 1.8f);
+  CHECK_FALSE(DynamicLightHost::validateLight(badSpot));
+
+  // Atomic no-mutation when a batch contains an invalid light or exceeds 64 lights.
+  DynamicLightHost host;
+  const std::array<DynamicLightCommand, 1> seed{makePoint(1.0f, 2.0f, 3.0f, 6.0f, 7, 3.5f)};
+  REQUIRE(host.setDynamicLights(seed));
+  CHECK(host.hasDynamicLights());
+  CHECK(host.dynamicLightCount() == 1u);
+
+  const std::array<DynamicLightCommand, 2> badBatch{makePoint(4.0f, 5.0f, 6.0f), badSpot};
+  CHECK_FALSE(host.setDynamicLights(badBatch));
+  CHECK(host.dynamicLightCount() == 1u);
+
+  std::vector<DynamicLightCommand> tooMany(kMaxPointLights + 1u, makePoint(0.0f, 1.0f, 0.0f));
+  CHECK_FALSE(host.setDynamicLights(tooMany));
+  CHECK(host.dynamicLightCount() == 1u);
+
+  // AtmosphereOverride validation and atomic preservation.
+  AtmosphereOverrideCommand validAtmo{};
+  validAtmo.overrideSunColorIntensity = true;
+  validAtmo.sunColor = {1.0f, 0.9f, 0.7f};
+  validAtmo.sunIntensity = 2.5f;
+  validAtmo.overrideSunDirection = true;
+  validAtmo.sunDirection = {0.0f, -3.0f, -4.0f};
+  validAtmo.overrideFog = true;
+  validAtmo.fogColor = {0.3f, 0.4f, 0.5f};
+  validAtmo.fogDensity = 0.05f;
+  validAtmo.fogHeight = 12.0f;
+  validAtmo.fogHeightFalloff = 0.2f;
+  validAtmo.fogMaxOpacity = 0.85f;
+  REQUIRE(host.setAtmosphereOverride(validAtmo));
+  REQUIRE(host.hasAtmosphereOverride());
+  CHECK(host.atmosphereOverride()->sunDirection[1] == Catch::Approx(-0.6f).margin(1e-5f));
+  CHECK(host.atmosphereOverride()->sunDirection[2] == Catch::Approx(-0.8f).margin(1e-5f));
+
+  AtmosphereOverrideCommand badAtmo = validAtmo;
+  badAtmo.sunIntensity = -1.0f;
+  CHECK_FALSE(host.setAtmosphereOverride(badAtmo));
+  badAtmo = validAtmo;
+  badAtmo.sunDirection = {0.0f, 0.0f, 0.0f};
+  CHECK_FALSE(host.setAtmosphereOverride(badAtmo));
+  badAtmo = validAtmo;
+  badAtmo.fogMaxOpacity = 1.2f;
+  CHECK_FALSE(host.setAtmosphereOverride(badAtmo));
+  badAtmo = validAtmo;
+  badAtmo.fogDensity = -0.01f;
+  CHECK_FALSE(host.setAtmosphereOverride(badAtmo));
+  badAtmo = validAtmo;
+  badAtmo.fogHeight = kNaN;
+  CHECK_FALSE(host.setAtmosphereOverride(badAtmo));
+  // Prior valid override must remain untouched after every refusal.
+  REQUIRE(host.hasAtmosphereOverride());
+  CHECK(host.atmosphereOverride()->sunIntensity == Catch::Approx(2.5f));
+}
+
+TEST_CASE("Spec 0289: packSpotConeHalf2 round-trips cosOuter and invCosSpan within half-float precision",
+          "[runtime][light_host][spec0289]") {
+  const std::array<std::pair<float, float>, 4> pairs{{
+      {0.0f, 0.35f},
+      {0.25f, 0.60f},
+      {0.50f, 1.15f},
+      {0.10f, 1.50f},
+  }};
+  for (const auto& [innerRad, outerRad] : pairs) {
+    const std::uint32_t packed = packSpotConeHalf2(innerRad, outerRad);
+    CHECK(packed != 0u);
+    const std::uint16_t outerHalf = static_cast<std::uint16_t>(packed & 0xFFFFu);
+    const std::uint16_t invSpanHalf = static_cast<std::uint16_t>((packed >> 16u) & 0xFFFFu);
+    const float cosInner = std::cos(innerRad);
+    const float cosOuter = std::cos(outerRad);
+    const float expectedInvSpan = 1.0f / std::max(cosInner - cosOuter, 1e-4f);
+    const float unpackedCosOuter = unpackHalfToFloat(outerHalf);
+    const float unpackedInvSpan = unpackHalfToFloat(invSpanHalf);
+    CHECK(unpackedCosOuter == Catch::Approx(cosOuter).margin(1e-3f));
+    CHECK(unpackedInvSpan == Catch::Approx(expectedInvSpan).epsilon(5e-3f));
+    // Verify shader smoothstep input t = clamp((cosTheta - cosOuter) * invCosSpan, 0, 1).
+    const float tInner = std::clamp((cosInner - unpackedCosOuter) * unpackedInvSpan, 0.0f, 1.0f);
+    const float tOuter = std::clamp((cosOuter - unpackedCosOuter) * unpackedInvSpan, 0.0f, 1.0f);
+    const float tMid = std::clamp((0.5f * (cosInner + cosOuter) - unpackedCosOuter) * unpackedInvSpan, 0.0f, 1.0f);
+    CHECK(tInner >= 0.98f);
+    CHECK(tOuter <= 0.02f);
+    CHECK(tMid == Catch::Approx(0.5f).margin(0.02f));
+  }
+}
+
+TEST_CASE("Spec 0289: DynamicLightHost merges deterministically by priority, distance, and submission order",
+          "[runtime][light_host][spec0289]") {
+  DynamicLightHost host;
+  std::vector<DynamicLightCommand> batch;
+  batch.reserve(kMaxPointLights);
+
+  // 4 low-priority lights right next to the camera (will be truncated when 4 static lights occupy slots 0..3).
+  for (int i = 0; i < 4; ++i) {
+    batch.push_back(makePoint(0.1f * static_cast<float>(i + 1), 0.0f, 0.0f, 6.0f, -5, 1.0f));
+  }
+  // 5 high-priority spot lights far away (must ALWAYS survive ahead of closer priority-0 lights).
+  for (int i = 0; i < 5; ++i) {
+    batch.push_back(makeSpot(0.0f, 2.0f, 100.0f + static_cast<float>(i), {0.0f, -3.0f, 4.0f}, 0.2f, 0.5f, 10));
+  }
+  // 55 normal-priority lights at distances 1..55, with two exact-distance ties to test submissionIndex tie-break.
+  for (int i = 0; i < 53; ++i) {
+    batch.push_back(makePoint(0.0f, 0.0f, static_cast<float>(55 - i), 8.0f, 0, 100.0f + static_cast<float>(i)));
+  }
+  // Two identical distance ties (z = 1.0) at indices 62 and 63 with distinct intensities.
+  batch.push_back(makePoint(0.0f, 0.0f, 1.0f, 8.0f, 0, 777.0f));
+  batch.push_back(makePoint(0.0f, 0.0f, 1.0f, 8.0f, 0, 888.0f));
+  REQUIRE(batch.size() == kMaxPointLights);
+  REQUIRE(host.setDynamicLights(batch));
+
+  FrameLightingData lighting{};
+  lighting.pointLightCount = 4u;
+  for (std::uint32_t i = 0; i < 4u; ++i) {
+    lighting.pointLights[i].position[0] = -10.0f - static_cast<float>(i);
+    lighting.pointLights[i].range = 5.0f;
+    lighting.pointLights[i].intensity = 1.0f;
+  }
+  LocalLightSpotData spotData{};
+  host.mergeIntoFrameLighting(lighting, spotData, {0.0f, 0.0f, 0.0f});
+
+  REQUIRE(lighting.pointLightCount == kMaxPointLights);
+  // Static slots 0..3 stay untouched and omnidirectional (packedCones == 0).
+  for (std::uint32_t i = 0; i < 4u; ++i) {
+    CHECK(lighting.pointLights[i].position[0] == Catch::Approx(-10.0f - static_cast<float>(i)));
+    CHECK(spotData.spotCones[i].packedCones == 0u);
+  }
+  // First 5 dynamic slots (4..8) must be the 5 priority-10 spot lights in ascending distance order (z = 100..104).
+  for (std::uint32_t k = 0; k < 5u; ++k) {
+    const std::uint32_t slot = 4u + k;
+    CHECK(lighting.pointLights[slot].position[2] == Catch::Approx(100.0f + static_cast<float>(k)));
+    CHECK(spotData.spotCones[slot].packedCones == packSpotConeHalf2(0.2f, 0.5f));
+    CHECK(spotData.spotCones[slot].direction[1] == Catch::Approx(-0.6f).margin(1e-5f));
+    CHECK(spotData.spotCones[slot].direction[2] == Catch::Approx(0.8f).margin(1e-5f));
+  }
+  // Next two dynamic slots (9, 10) must be the two z = 1.0 ties ordered by submissionIndex (777 then 888).
+  CHECK(lighting.pointLights[9].position[2] == Catch::Approx(1.0f));
+  CHECK(lighting.pointLights[9].intensity == Catch::Approx(777.0f));
+  CHECK(spotData.spotCones[9].packedCones == 0u);
+  CHECK(lighting.pointLights[10].position[2] == Catch::Approx(1.0f));
+  CHECK(lighting.pointLights[10].intensity == Catch::Approx(888.0f));
+  CHECK(spotData.spotCones[10].packedCones == 0u);
+
+  // None of the 4 dropped priority -5 lights (at x > 0) should appear anywhere in slots 4..63.
+  for (std::uint32_t slot = 4u; slot < kMaxPointLights; ++slot) {
+    CHECK(lighting.pointLights[slot].position[0] == Catch::Approx(0.0f));
+  }
+}
+
+TEST_CASE("Spec 0289: DynamicLightHost applies AtmosphereOverride onto existing and 0-sun scenes and clears cleanly",
+          "[runtime][light_host][spec0289]") {
+  DynamicLightHost host;
+
+  // Case 1: existing 1-sun scene; color+intensity override preserves existing sun direction.
+  FrameLightingData lighting{};
+  lighting.directionalLightCount = 1u;
+  lighting.directionalLights[0].direction[0] = 0.0f;
+  lighting.directionalLights[0].direction[1] = -1.0f;
+  lighting.directionalLights[0].direction[2] = 0.0f;
+  lighting.directionalLights[0].color[0] = 1.0f;
+  lighting.directionalLights[0].color[1] = 1.0f;
+  lighting.directionalLights[0].color[2] = 1.0f;
+  lighting.directionalLights[0].intensity = 1.0f;
+  FogData fog{};
+
+  AtmosphereOverrideCommand ov{};
+  ov.overrideSunColorIntensity = true;
+  ov.sunColor = {1.0f, 0.5f, 0.25f};
+  ov.sunIntensity = 4.25f;
+  ov.overrideFog = true;
+  ov.fogColor = {0.2f, 0.35f, 0.5f};
+  ov.fogDensity = 0.08f;
+  ov.fogHeight = 5.0f;
+  ov.fogHeightFalloff = 0.15f;
+  ov.fogMaxOpacity = 0.75f;
+  REQUIRE(host.setAtmosphereOverride(ov));
+  host.applyAtmosphereOverride(lighting, fog);
+
+  CHECK(lighting.directionalLightCount == 1u);
+  CHECK(lighting.directionalLights[0].direction[1] == Catch::Approx(-1.0f));
+  CHECK(lighting.directionalLights[0].color[0] == Catch::Approx(1.0f));
+  CHECK(lighting.directionalLights[0].color[1] == Catch::Approx(0.5f));
+  CHECK(lighting.directionalLights[0].intensity == Catch::Approx(4.25f));
+  CHECK(fog.color[2] == Catch::Approx(0.5f));
+  CHECK(fog.density == Catch::Approx(0.08f));
+  CHECK(fog.height == Catch::Approx(5.0f));
+  CHECK(fog.heightFalloff == Catch::Approx(0.15f));
+  CHECK(fog.maxOpacity == Catch::Approx(0.75f));
+
+  // Case 2: 0-sun scene promoted to 1 directional sun when overrideSunDirection is enabled.
+  FrameLightingData darkScene{};
+  FogData darkFog{};
+  ov.overrideSunDirection = true;
+  ov.sunDirection = {0.0f, -3.0f, 4.0f};
+  REQUIRE(host.setAtmosphereOverride(ov));
+  host.applyAtmosphereOverride(darkScene, darkFog);
+  CHECK(darkScene.directionalLightCount == 1u);
+  CHECK(darkScene.directionalLights[0].direction[1] == Catch::Approx(-0.6f).margin(1e-5f));
+  CHECK(darkScene.directionalLights[0].direction[2] == Catch::Approx(0.8f).margin(1e-5f));
+  CHECK(darkScene.directionalLights[0].intensity == Catch::Approx(4.25f));
+
+  // Scene-switch clearAll wipes both lights and atmosphere override cleanly.
+  const std::array<DynamicLightCommand, 1> lights{makePoint(0.0f, 1.0f, 0.0f)};
+  REQUIRE(host.setDynamicLights(lights));
+  host.clearAll();
+  CHECK_FALSE(host.hasDynamicLights());
+  CHECK(host.dynamicLightCount() == 0u);
+  CHECK_FALSE(host.hasAtmosphereOverride());
+}

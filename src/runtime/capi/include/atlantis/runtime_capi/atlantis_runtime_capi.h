@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 18u
+#define ATLANTIS_CAPI_VERSION_MINOR 19u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -473,6 +473,62 @@ typedef struct AtlantisLodStats {
   int32_t forced_lod;
 } AtlantisLodStats;
 
+/* Dynamic local Point/Spot lights, atmosphere overrides & vegetation wind C ABI v1.19 types (Spec 0289 R4 / ADR 0326). */
+#define ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT 64u
+
+typedef enum AtlantisDynamicLightKind {
+  ATLANTIS_DYNAMIC_LIGHT_POINT = 0,
+  ATLANTIS_DYNAMIC_LIGHT_SPOT = 1
+} AtlantisDynamicLightKind;
+
+typedef struct AtlantisDynamicLight {
+  uint32_t struct_size;
+  uint32_t kind;
+  float position[3];
+  float range;
+  float color[3];
+  float intensity;
+  float direction[3];
+  float inner_cone_radians;
+  float outer_cone_radians;
+  int32_t priority;
+} AtlantisDynamicLight;
+
+typedef struct AtlantisAtmosphereOverride {
+  uint32_t struct_size;
+  uint8_t override_sun_color_intensity;
+  uint8_t override_sun_direction;
+  uint8_t override_fog;
+  uint8_t reserved;
+  float sun_color[3];
+  float sun_intensity;
+  float sun_direction[3];
+  float fog_color[3];
+  float fog_density;
+  float fog_height;
+  float fog_height_falloff;
+  float fog_max_opacity;
+} AtlantisAtmosphereOverride;
+
+typedef struct AtlantisGlobalWind {
+  uint32_t struct_size;
+  float direction_xz[2];
+  float strength;
+  float time_seconds;
+  float gust_frequency;
+  float gust_spatial_scale;
+  float flutter_strength;
+  float height_scale;
+} AtlantisGlobalWind;
+
+typedef struct AtlantisMeshWindProfile {
+  uint32_t struct_size;
+  AtlantisGuid base_mesh_guid;
+  float amplitude;
+  float height_anchor;
+  float frequency_scale;
+} AtlantisMeshWindProfile;
+
 typedef struct AtlantisRuntimeConfig {
   uint32_t struct_size;
   const char* application_name;
@@ -686,6 +742,17 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_lod_get_stats(const AtlantisRuntime* rt, A
 ATLANTIS_CAPI_API int32_t atlantis_rt_create_ex(const AtlantisRuntimeConfig* config,
                                                 const AtlantisRenderOptions* render_options,
                                                 AtlantisRuntime** out_rt);
+
+/* Dynamic local Point/Spot lights, atmosphere overrides & vegetation wind C ABI v1.19 hooks (Spec 0289 R4). */
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_dynamic_lights(AtlantisRuntime* rt, const AtlantisDynamicLight* lights,
+                                                         uint32_t count);
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_atmosphere_override(AtlantisRuntime* rt,
+                                                              const AtlantisAtmosphereOverride* override_desc);
+ATLANTIS_CAPI_API int32_t atlantis_rt_wind_set_global(AtlantisRuntime* rt, const AtlantisGlobalWind* wind);
+ATLANTIS_CAPI_API int32_t atlantis_rt_wind_register_mesh_profile(AtlantisRuntime* rt,
+                                                                 const AtlantisMeshWindProfile* profile);
+ATLANTIS_CAPI_API int32_t atlantis_rt_wind_unregister_mesh_profile(AtlantisRuntime* rt,
+                                                                   const AtlantisGuid* base_mesh_guid);
 
 #ifdef __cplusplus
 }

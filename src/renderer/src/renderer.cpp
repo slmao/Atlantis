@@ -118,6 +118,33 @@ struct MaskShadowPushConstants {
 };
 static_assert(sizeof(MaskShadowPushConstants) == 80);
 
+// Spec 0289 / ADR 0326 D3: 112-byte instanced CSM shadow push constants matching shaders/instanced/instanced_shadow.slang.
+struct InstancedCascadeOpaquePushConstants {
+  std::array<float, 16> viewProjection{};
+  std::array<float, 4> windDirStrengthTime{1.0f, 0.0f, 0.0f, 0.0f};
+  std::array<float, 4> windParamsEffective{1.0f, 0.25f, 0.15f, 1.0f};
+  float windAmplitude = 0.0f;
+  float windHeightAnchor = 0.0f;
+  float windPad[2] = {};
+};
+static_assert(sizeof(InstancedCascadeOpaquePushConstants) == 112);
+
+struct InstancedCascadeMaskPushConstants {
+  std::array<float, 16> viewProjection{};
+  float alphaCutoff = 0.0f;
+  float baseColorAlpha = 1.0f;
+  float windAmplitude = 0.0f;
+  float windHeightAnchor = 0.0f;
+  std::array<float, 4> windDirStrengthTime{1.0f, 0.0f, 0.0f, 0.0f};
+  std::array<float, 4> windParamsEffective{1.0f, 0.25f, 0.15f, 1.0f};
+};
+static_assert(sizeof(InstancedCascadeMaskPushConstants) == 112);
+
+[[nodiscard]] bool sameWindProfile(const DrawItem& a, const DrawItem& b) noexcept {
+  return a.windAmplitude == b.windAmplitude && a.windHeightAnchor == b.windHeightAnchor &&
+         a.windFrequency == b.windFrequency;
+}
+
 struct CascadeCasterBatch {
   std::vector<std::uint32_t> opaqueOrder;
   std::vector<std::uint32_t> maskOrder;
@@ -198,9 +225,10 @@ constexpr std::size_t kInstanceMatrixBytes = sizeof(float) * 16;
 [[nodiscard]] std::optional<std::uint32_t> writeInstanceMatrices(const InstancingInput* instancing,
                                                                  std::uint32_t& instanceCursor,
                                                                  std::span<const DrawItem> items,
-                                                                 std::span<const std::uint32_t> indices) noexcept {
+                                                                 std::span<const std::uint32_t> indices,
+                                                                 std::uint32_t minBatchSize = kMinInstancedBatchSize) noexcept {
   if (!instancing || !instancing->instanceBuffer || !instancing->instanceBuffer->mappedData()) return std::nullopt;
-  if (indices.size() < kMinInstancedBatchSize) return std::nullopt;
+  if (indices.size() < minBatchSize) return std::nullopt;
   const auto count = static_cast<std::uint32_t>(indices.size());
   if (count > instancing->maxInstances || instanceCursor > instancing->maxInstances - count) return std::nullopt;
   const std::uint32_t firstInstance = instanceCursor;
@@ -237,9 +265,14 @@ std::uint32_t drawDirectionalCascades(const DirectionalShadowCascadeInput& casca
                                       const std::array<CascadeCasterBatch, 4>& batches,
                                       const InstancingInput* instancing, std::uint32_t& instanceCursor,
                                       const SkinningInput* skinning, std::uint32_t& skinCursor,
-                                      rhi::CommandList& cmd) {
+                                      const std::optional<FrameWindParams>& wind, rhi::CommandList& cmd) {
   std::uint32_t drawCalls = 0;
   const std::uint32_t tileSize = cascades.tileSize;
+  const bool windActive = wind.has_value() && wind->active();
+  const auto effectiveWindParamsFor = [&](const DrawItem& item) noexcept -> std::array<float, 4> {
+    if (!windActive || item.windAmplitude <= 0.0f) return {1.0f, 0.25f, 0.15f, 1.0f};
+    return {wind->params[0] * std::max(item.windFrequency, 0.0f), wind->params[1], wind->params[2], wind->params[3]};
+  };
   for (std::uint32_t c = 0; c < 4; ++c) {
     const rhi::Rect2D tile{static_cast<std::int32_t>((c & 1U) * tileSize),
                            static_cast<std::int32_t>((c >> 1U) * tileSize),
@@ -284,19 +317,30 @@ std::uint32_t drawDirectionalCascades(const DirectionalShadowCascadeInput& casca
         if (item.skinBuffer == nullptr && instancing && instancing->cascadeOpaquePipeline) {
           std::size_t runEnd = cursor + 1;
           while (runEnd < batch.opaqueOrder.size() && items[batch.opaqueOrder[runEnd]].mesh == item.mesh &&
-                 items[batch.opaqueOrder[runEnd]].skinBuffer == nullptr) {
+                 items[batch.opaqueOrder[runEnd]].skinBuffer == nullptr &&
+                 sameWindProfile(items[batch.opaqueOrder[runEnd]], item)) {
             ++runEnd;
           }
           const std::span<const std::uint32_t> run{batch.opaqueOrder.data() + cursor, runEnd - cursor};
-          if (const auto firstInstance = writeInstanceMatrices(instancing, instanceCursor, items, run)) {
+          const std::uint32_t minBatch = (windActive && item.windAmplitude > 0.0f) ? 1U : kMinInstancedBatchSize;
+          if (const auto firstInstance = writeInstanceMatrices(instancing, instanceCursor, items, run, minBatch)) {
             if (boundOpaque != instancing->cascadeOpaquePipeline) {
               cmd.bindPipeline(*instancing->cascadeOpaquePipeline);
               boundOpaque = instancing->cascadeOpaquePipeline;
             }
+            const InstancedCascadeOpaquePushConstants push{
+                .viewProjection = viewProj,
+                .windDirStrengthTime = (windActive && item.windAmplitude > 0.0f)
+                                           ? wind->directionStrengthTime
+                                           : std::array<float, 4>{1.0f, 0.0f, 0.0f, 0.0f},
+                .windParamsEffective = effectiveWindParamsFor(item),
+                .windAmplitude = windActive ? item.windAmplitude : 0.0f,
+                .windHeightAnchor = item.windHeightAnchor,
+            };
             cmd.bindVertexBuffer(item.mesh->vertexBuffer());
             cmd.bindInstanceBuffer(*instancing->instanceBuffer);
             cmd.bindIndexBuffer(item.mesh->indexBuffer());
-            cmd.pushConstant(viewProj.data(), sizeof(viewProj));
+            cmd.pushConstant(&push, sizeof(push));
             cmd.drawIndexedInstanced(item.mesh->indexCount(), static_cast<std::uint32_t>(run.size()), 0, 0,
                                      *firstInstance);
             ++drawCalls;
@@ -382,19 +426,31 @@ std::uint32_t drawDirectionalCascades(const DirectionalShadowCascadeInput& casca
               break;
             }
             if (nextItem.mesh != item.mesh || nextItem.skinBuffer != nullptr ||
-                nextItem.material->alphaCutoff() != cutoff || nextItem.material->baseColorFactor()[3] != baseAlpha) {
+                nextItem.material->alphaCutoff() != cutoff || nextItem.material->baseColorFactor()[3] != baseAlpha ||
+                !sameWindProfile(nextItem, item)) {
               break;
             }
             ++runEnd;
           }
           const std::span<const std::uint32_t> run{batch.maskOrder.data() + cursor, runEnd - cursor};
-          if (const auto firstInstance = writeInstanceMatrices(instancing, instanceCursor, items, run)) {
+          const std::uint32_t minBatch = (windActive && item.windAmplitude > 0.0f) ? 1U : kMinInstancedBatchSize;
+          if (const auto firstInstance = writeInstanceMatrices(instancing, instanceCursor, items, run, minBatch)) {
             if (instMaskPipeline != boundPipeline) {
               cmd.bindPipeline(*instMaskPipeline);
               cmd.bindTexture(0, *item.material->sampledTexture(), *item.material->sampler());
               boundPipeline = instMaskPipeline;
             }
-            const MaskShadowPushConstants push{viewProj, cutoff, baseAlpha, {0.0f, 0.0f}};
+            const InstancedCascadeMaskPushConstants push{
+                .viewProjection = viewProj,
+                .alphaCutoff = cutoff,
+                .baseColorAlpha = baseAlpha,
+                .windAmplitude = windActive ? item.windAmplitude : 0.0f,
+                .windHeightAnchor = item.windHeightAnchor,
+                .windDirStrengthTime = (windActive && item.windAmplitude > 0.0f)
+                                           ? wind->directionStrengthTime
+                                           : std::array<float, 4>{1.0f, 0.0f, 0.0f, 0.0f},
+                .windParamsEffective = effectiveWindParamsFor(item),
+            };
             cmd.bindVertexBuffer(item.mesh->vertexBuffer());
             cmd.bindInstanceBuffer(*instancing->instanceBuffer);
             cmd.bindIndexBuffer(item.mesh->indexBuffer());
@@ -770,6 +826,9 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
       std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
       payload.alphaCutoff = item.material->alphaCutoff();  // Plan 0042 Milestone 2
       payload.mirrorBackfaceNormal = item.material->mirrorBackfaceNormal() ? 1.0f : 0.0f;
+      payload.windAmplitude = item.windAmplitude;
+      payload.windHeightAnchor = item.windHeightAnchor;
+      payload.windFrequency = item.windFrequency;
       cmd.pushConstant(&payload, sizeof(payload));
       break;
     }
@@ -919,7 +978,11 @@ void drawInstancedBatch(rhi::CommandList& cmd, rhi::Pipeline& instancedPipeline,
   }
   switch (item.material->pushConstantLayout()) {
     case MaterialPushConstantLayout::ObjectToWorldOnly:
-      // Instanced vertex shader reads objectToWorld from binding 1; fragment needs no push constants.
+      if (skinBuffer == nullptr && item.material->isLitTextured()) {
+        // Spec 0289: instanced/lit_pbr declares the 128 B push-constant block (kInstancedWindEnabled = false).
+        const std::array<std::byte, 128> zeroPush{};
+        cmd.pushConstant(zeroPush.data(), zeroPush.size());
+      }
       break;
     case MaterialPushConstantLayout::PbrDirectLit: {
       PbrPushConstants payload;
@@ -932,6 +995,9 @@ void drawInstancedBatch(rhi::CommandList& cmd, rhi::Pipeline& instancedPipeline,
       std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
       payload.alphaCutoff = item.material->alphaCutoff();
       payload.mirrorBackfaceNormal = item.material->mirrorBackfaceNormal() ? 1.0f : 0.0f;
+      payload.windAmplitude = item.windAmplitude;
+      payload.windHeightAnchor = item.windHeightAnchor;
+      payload.windFrequency = item.windFrequency;
       cmd.pushConstant(&payload, sizeof(payload));
       break;
     }
@@ -947,7 +1013,13 @@ void drawInstancedBatch(rhi::CommandList& cmd, rhi::Pipeline& instancedPipeline,
       const auto& emissiveFactor = item.material->emissiveFactor();
       std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
       payload.alphaCutoff = item.material->alphaCutoff();
-      cmd.pushConstant(&payload, sizeof(payload));
+      if (skinBuffer == nullptr) {
+        std::array<std::byte, 128> padded{};
+        std::memcpy(padded.data(), &payload, sizeof(payload));
+        cmd.pushConstant(padded.data(), padded.size());
+      } else {
+        cmd.pushConstant(&payload, sizeof(payload));
+      }
       break;
     }
     case MaterialPushConstantLayout::PbrSheen: {
@@ -978,7 +1050,13 @@ void drawInstancedBatch(rhi::CommandList& cmd, rhi::Pipeline& instancedPipeline,
       const auto& emissiveFactor = item.material->emissiveFactor();
       std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
       payload.alphaCutoff = item.material->alphaCutoff();
-      cmd.pushConstant(&payload, sizeof(payload));
+      if (skinBuffer == nullptr) {
+        std::array<std::byte, 128> padded{};
+        std::memcpy(padded.data(), &payload, sizeof(payload));
+        cmd.pushConstant(padded.data(), padded.size());
+      } else {
+        cmd.pushConstant(&payload, sizeof(payload));
+      }
       break;
     }
   }
@@ -1167,13 +1245,14 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
 
   const auto shadowPass = builder.declarePass("shadow");
   builder.writes(shadowPass, shadowMapResource, atlantis::rhi::ResourceState::DepthAttachmentReadWrite);
+  const auto& frameWind = params.wind;
   builder.setExecute(shadowPass, [directionalCascades, &shadowCastPipeline, &shadowLightSpaceBuffer,
                                   shadowCasterDrawItems, &shadowOrder, &cascadeBatches, instancing, &instanceCursor,
-                                  skinning, &skinCursor, &drawStats](atlantis::rhi::CommandList& cmd) {
+                                  skinning, &skinCursor, &frameWind, &drawStats](atlantis::rhi::CommandList& cmd) {
     if (directionalCascades) {
       drawStats.shadowPassDrawCalls +=
           drawDirectionalCascades(*directionalCascades, shadowCasterDrawItems, cascadeBatches, instancing,
-                                  instanceCursor, skinning, skinCursor, cmd);
+                                  instanceCursor, skinning, skinCursor, frameWind, cmd);
       return;
     }
     if (shadowOrder.empty()) {
@@ -1510,7 +1589,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                 instancing->mainPipelinesByDrawItem[nextIdx] != instPipeline) {
               break;
             }
-            if (nextItem.material != item.material || nextItem.mesh != item.mesh) break;
+            if (nextItem.material != item.material || nextItem.mesh != item.mesh || !sameWindProfile(nextItem, item)) break;
             if (localShadow && nextItem.localShadowPipeline != item.localShadowPipeline) break;
             if constexpr (useAo) {
               if (ambientOcclusion->receivers[nextIdx].pipeline != ambientOcclusion->receivers[index].pipeline ||
@@ -1623,7 +1702,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                   instancing->mainPipelinesByDrawItem[nextIdx] != instPipeline) {
                 break;
               }
-              if (nextItem.material != item.material || nextItem.mesh != item.mesh) break;
+              if (nextItem.material != item.material || nextItem.mesh != item.mesh || !sameWindProfile(nextItem, item)) break;
               ++runEnd;
             }
             const std::span<const std::uint32_t> run{drawOrder.data() + cursor, runEnd - cursor};

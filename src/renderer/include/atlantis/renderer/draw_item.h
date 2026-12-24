@@ -32,6 +32,10 @@ struct DrawItem {
   // 1-byte hysteresis slot (caller-owned; null keeps the static single-mesh fast path).
   const MeshLodGroup* lodGroup = nullptr;
   std::uint8_t* lodHysteresisSlot = nullptr;
+  // Spec 0289 / ADR 0326 D3: per-mesh vegetation wind sway profile (windAmplitude <= 0 disables sway).
+  float windAmplitude = 0.0f;
+  float windHeightAnchor = 0.0f;
+  float windFrequency = 1.0f;
 };
 
 }  // namespace atlantis::renderer

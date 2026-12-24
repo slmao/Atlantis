@@ -626,3 +626,132 @@ internal struct NativeRenderOptions
     public uint DiffuseGiMode;
     public uint Reserved;
 }
+
+// 64-byte sequential layout matching AtlantisDynamicLight in atlantis_runtime_capi.h (Spec 0289 R4 / C ABI v1.19).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeDynamicLight
+{
+    public uint StructSize;
+    public uint Kind;
+    public float PosX, PosY, PosZ;
+    public float Range;
+    public float ColorR, ColorG, ColorB;
+    public float Intensity;
+    public float DirX, DirY, DirZ;
+    public float InnerConeRadians;
+    public float OuterConeRadians;
+    public int Priority;
+
+    public static NativeDynamicLight From(in DynamicLight light) =>
+        new()
+        {
+            StructSize = (uint)sizeof(NativeDynamicLight),
+            Kind = (uint)light.Kind,
+            PosX = light.Position.X,
+            PosY = light.Position.Y,
+            PosZ = light.Position.Z,
+            Range = light.Range,
+            ColorR = light.Color.X,
+            ColorG = light.Color.Y,
+            ColorB = light.Color.Z,
+            Intensity = light.Intensity,
+            DirX = light.Direction.X,
+            DirY = light.Direction.Y,
+            DirZ = light.Direction.Z,
+            InnerConeRadians = light.InnerConeRadians,
+            OuterConeRadians = light.OuterConeRadians,
+            Priority = light.Priority,
+        };
+}
+
+// 64-byte sequential layout matching AtlantisAtmosphereOverride in atlantis_runtime_capi.h (Spec 0289 R4 / C ABI v1.19).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeAtmosphereOverride
+{
+    public uint StructSize;
+    public byte OverrideSunColorIntensity;
+    public byte OverrideSunDirection;
+    public byte OverrideFog;
+    public byte Reserved;
+    public float SunColorR, SunColorG, SunColorB;
+    public float SunIntensity;
+    public float SunDirX, SunDirY, SunDirZ;
+    public float FogColorR, FogColorG, FogColorB;
+    public float FogDensity;
+    public float FogHeight;
+    public float FogHeightFalloff;
+    public float FogMaxOpacity;
+
+    public static NativeAtmosphereOverride From(in AtmosphereOverride ov) =>
+        new()
+        {
+            StructSize = (uint)sizeof(NativeAtmosphereOverride),
+            OverrideSunColorIntensity = ov.OverrideSunColorIntensity ? (byte)1 : (byte)0,
+            OverrideSunDirection = ov.OverrideSunDirection ? (byte)1 : (byte)0,
+            OverrideFog = ov.OverrideFog ? (byte)1 : (byte)0,
+            Reserved = 0,
+            SunColorR = ov.SunColor.X,
+            SunColorG = ov.SunColor.Y,
+            SunColorB = ov.SunColor.Z,
+            SunIntensity = ov.SunIntensity,
+            SunDirX = ov.SunDirection.X,
+            SunDirY = ov.SunDirection.Y,
+            SunDirZ = ov.SunDirection.Z,
+            FogColorR = ov.FogColor.X,
+            FogColorG = ov.FogColor.Y,
+            FogColorB = ov.FogColor.Z,
+            FogDensity = ov.FogDensity,
+            FogHeight = ov.FogHeight,
+            FogHeightFalloff = ov.FogHeightFalloff,
+            FogMaxOpacity = ov.FogMaxOpacity,
+        };
+}
+
+// 36-byte sequential layout matching AtlantisGlobalWind in atlantis_runtime_capi.h (Spec 0289 R4 / C ABI v1.19).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeGlobalWind
+{
+    public uint StructSize;
+    public float DirX, DirZ;
+    public float Strength;
+    public float TimeSeconds;
+    public float GustFrequency;
+    public float GustSpatialScale;
+    public float FlutterStrength;
+    public float HeightScale;
+
+    public static NativeGlobalWind From(in GlobalWind wind) =>
+        new()
+        {
+            StructSize = (uint)sizeof(NativeGlobalWind),
+            DirX = wind.DirectionXZ.X,
+            DirZ = wind.DirectionXZ.Y,
+            Strength = wind.Strength,
+            TimeSeconds = wind.TimeSeconds,
+            GustFrequency = wind.GustFrequency,
+            GustSpatialScale = wind.GustSpatialScale,
+            FlutterStrength = wind.FlutterStrength,
+            HeightScale = wind.HeightScale,
+        };
+}
+
+// 32-byte sequential layout matching AtlantisMeshWindProfile in atlantis_runtime_capi.h (Spec 0289 R4 / C ABI v1.19).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeMeshWindProfile
+{
+    public uint StructSize;
+    public NativeGuid BaseMeshGuid;
+    public float Amplitude;
+    public float HeightAnchor;
+    public float FrequencyScale;
+
+    public static NativeMeshWindProfile From(in MeshWindProfile profile) =>
+        new()
+        {
+            StructSize = (uint)sizeof(NativeMeshWindProfile),
+            BaseMeshGuid = NativeGuid.FromAsset(profile.BaseMeshGuid),
+            Amplitude = profile.Amplitude,
+            HeightAnchor = profile.HeightAnchor,
+            FrequencyScale = profile.FrequencyScale,
+        };
+}

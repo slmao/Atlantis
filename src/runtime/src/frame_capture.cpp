@@ -116,6 +116,10 @@ struct CaptureVariant {
   float shadowDepthOffset = 0.0f;
   float shadowWidth = 16.0f;
   float shadowCascadeDistance = 0.0f;
+  std::optional<FogData> fogOverride{};
+  LocalLightSpotData spotData{};
+  VegetationWindData windData{};
+  std::optional<renderer::FrameWindParams> wind{};
   std::vector<rhi::Pipeline*> maskShadowPipelines{};
 #ifdef ATLANTIS_DEFERRED_FRAME
   std::vector<const renderer::Material*> originalMaterials;
@@ -296,7 +300,9 @@ bool saveDiagnosticOutputs(const std::array<std::string, Count>& paths,
 std::optional<std::array<float, 16>> writeLookUniforms(
     detail::RenderLookResources& scratch, const CameraMatrices& camera, const FrameLightingData& lights,
     const ActiveCameraInput& input, const std::array<float, 36>* irradiance, float shadowDepthOffset,
-    float shadowWidth, const DirectionalShadowCascadeData* cascadeData = nullptr) {
+    float shadowWidth, const DirectionalShadowCascadeData* cascadeData = nullptr,
+    const FogData* fogOverride = nullptr, const LocalLightSpotData* spotData = nullptr,
+    const VegetationWindData* windData = nullptr) {
   auto* data = static_cast<std::byte*>(scratch.camera->mappedData());
   const auto position = extractCameraWorldPosition(input.worldMatrix);
   std::memcpy(data, &camera, sizeof(camera));
@@ -313,12 +319,16 @@ std::optional<std::array<float, 16>> writeLookUniforms(
   }
   std::memcpy(data + kCameraUniformLightSpaceOffsetBytes, &shadow, sizeof(shadow));
   std::memcpy(scratch.shadowSpace->mappedData(), &shadow, sizeof(shadow));
-  const auto fog = extractFogData(input.camera.fog);
+  const auto fog = fogOverride ? *fogOverride : extractFogData(input.camera.fog);
   const auto clusters = buildClusterLightData(lights, camera);
   std::memcpy(data + kCameraUniformFogOffsetBytes, &fog, sizeof(fog));
   std::memcpy(data + kCameraUniformClusterOffsetBytes, &clusters, sizeof(clusters));
   const DirectionalShadowCascadeData cascades = cascadeData ? *cascadeData : DirectionalShadowCascadeData{};
   std::memcpy(data + kCameraUniformShadowCascadeOffsetBytes, &cascades, sizeof(cascades));
+  const LocalLightSpotData spots = spotData ? *spotData : LocalLightSpotData{};
+  const VegetationWindData wind = windData ? *windData : VegetationWindData{};
+  std::memcpy(data + kCameraUniformSpotOffsetBytes, &spots, sizeof(spots));
+  std::memcpy(data + kCameraUniformWindOffsetBytes, &wind, sizeof(wind));
   return shadowClip;
 }
 
@@ -705,6 +715,12 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     std::vector<rhi::Pipeline*> maskPipelines;
   };
   std::vector<PreparedSkinning> preparedSkinning(variants.size());
+  struct PreparedInstancing {
+    std::optional<renderer::InstancingInput> input;
+    std::vector<rhi::Pipeline*> mainPipelines;
+    std::vector<rhi::Pipeline*> maskPipelines;
+  };
+  std::vector<PreparedInstancing> preparedInstancing(variants.size());
   if (std::ranges::any_of(variants, [](const auto& variant) { return variant.camera.camera.screenSpaceDiffuseGi; }))
     preparedGi.resize(variants.size());
   renderer::TemporalResources captureTemporal;
@@ -1027,6 +1043,62 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         dst.input.emplace(*builtSkin);
       }
     }
+    if (variant.wind.has_value() && variant.wind->active() && scratch->cascadeShadow &&
+        variant.lighting.directionalLightCount != 0 && variant.shadowCascadeDistance > 0.0f &&
+        renderPipeline_->localShadowCaster() != nullptr) {
+      const auto variantIdx = static_cast<std::size_t>(&variant - variants.data());
+      const auto fullVariantItems =
+          variant.beforePlanarCulling.empty() ? std::span(variant.items) : std::span(variant.beforePlanarCulling);
+      const auto variantLocalCasters =
+          variant.originalShadowCasters.empty() ? fullVariantItems : variant.originalShadowCasters;
+      const auto variantCasters = (variant.omitDirectionalShadowCasters || variant.lighting.directionalLightCount == 0)
+                                      ? std::span<const DrawItem>{}
+                                      : variantLocalCasters;
+      renderer::PreparedLiveView instPrepared{};
+#ifdef ATLANTIS_DEFERRED_FRAME
+      instPrepared.deferredActive = scratch->deferred.resolve != nullptr;
+#endif
+      if (const auto variantLocalLight = toRendererLocalShadowLight(variant.lighting)) {
+        if (const auto builtLocalShadow =
+                renderPipeline_->localShadowInput(*variantLocalLight, scratch->localShadow.get(), variantLocalCasters)) {
+          instPrepared.localShadow.emplace(*builtLocalShadow);
+        }
+      }
+      if (ao && ao->input) instPrepared.ambientOcclusion.emplace(*ao->input);
+      if (gi && gi->input) instPrepared.diffuseGi.emplace(*gi->input);
+      const renderer::DirectionalShadowCascadeInput instCascades{
+          .atlas = *scratch->cascadeShadow,
+          .opaquePipeline = *renderPipeline_->localShadowCaster(),
+          .tileSize = scratch->cascadeTileSize,
+          .maskPipelinesByDrawItem =
+              variantCasters.empty() ? std::span<rhi::Pipeline* const>{}
+                                     : std::span<rhi::Pipeline* const>(variant.maskShadowPipelines),
+      };
+      std::optional<renderer::PlanarReflectionInput> instPlanar;
+      if (planarView) instPlanar.emplace(renderer::SceneRenderPipeline::buildPlanarReflectionInput(scratch->planar));
+      const renderer::LiveViewRecordBindings instBindings{
+          .cameraUniformBuffer = *cameraBuffer_,
+          .outputTransformPipeline = *output,
+          .drawItems = variant.items,
+          .shadowCasterDrawItems = variantCasters,
+          .planar = instPlanar ? &*instPlanar : nullptr,
+          .directionalCascades = &instCascades,
+          .wind = variant.wind,
+      };
+      if (auto builtInst = renderPipeline_->prepareInstancing(scratch->skinView, instPrepared, instBindings)) {
+        auto& dst = preparedInstancing[variantIdx];
+        dst.mainPipelines.assign(builtInst->mainPipelinesByDrawItem.begin(), builtInst->mainPipelinesByDrawItem.end());
+        dst.maskPipelines.assign(builtInst->cascadeMaskPipelinesByDrawItem.begin(),
+                                 builtInst->cascadeMaskPipelinesByDrawItem.end());
+        builtInst->mainPipelinesByDrawItem = dst.mainPipelines;
+        builtInst->cascadeMaskPipelinesByDrawItem = dst.maskPipelines;
+        for (rhi::Pipeline* p : dst.mainPipelines) add(p);
+        add(builtInst->shadowCastPipeline);
+        add(builtInst->cascadeOpaquePipeline);
+        for (rhi::Pipeline* p : dst.maskPipelines) add(p);
+        dst.input.emplace(*builtInst);
+      }
+    }
     const auto checked = device_->checkIsolatedBindings(variant.pipelines);
 #ifdef ATLANTIS_DEFERRED_FRAME
     if (checked.isErr() && sceneScreenshot && (planarView || scratch->deferred.resolve)) {
@@ -1114,7 +1186,8 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     const auto shadowClip = writeLookUniforms(
         *scratch, camera, variantLighting, active,
         environmentLightingResources_ ? &environmentLightingResources_->irradianceSh : nullptr,
-        variant.shadowDepthOffset, variant.shadowWidth, cascadeData ? &*cascadeData : nullptr);
+        variant.shadowDepthOffset, variant.shadowWidth, cascadeData ? &*cascadeData : nullptr,
+        variant.fogOverride ? &*variant.fogOverride : nullptr, &variant.spotData, &variant.windData);
     std::optional<renderer::PlanarReflectionInput> planar;
     if (planarView) planar.emplace(writePlanarReflection(scratch->planar, *planarView, *scratch->camera));
     auto commands = device_->createIsolatedCommandList(variant.pipelines);
@@ -1315,6 +1388,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         .primaryFrustumClip = primaryClip,
         .shadowFrustumClip = casters.empty() ? std::nullopt : shadowClip,
         .directionalCascades = directionalCascades ? &*directionalCascades : nullptr,
+        .instancing = (!preparedInstancing.empty() && preparedInstancing[i].input) ? &*preparedInstancing[i].input : nullptr,
         .skinning = (!preparedSkinning.empty() && preparedSkinning[i].input) ? &*preparedSkinning[i].input : nullptr,
 #ifdef ATLANTIS_DEFERRED_FRAME
         .projectedDecals = screenshotDecals ? &*screenshotDecals : nullptr,
@@ -1324,6 +1398,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
                          ? std::optional(lodHost_.makeCameraParams(
                                std::array<float, 3>{position.x, position.y, position.z}, camera.projection))
                          : std::nullopt,
+        .wind = variant.wind,
     });
 #ifdef ATLANTIS_DEFERRED_FRAME
     if (screenshotOverlay) {
@@ -1929,7 +2004,7 @@ connection::MetallicEnvironmentDiagnosticResult RuntimeApplication::captureMetal
         .fragmentShader = {quietFrag.data(), quietFrag.size()},
         .vertexInputLayout = pbrPair.layout,
         .colorFormat = rhi::HdrFormat::Rgba16Float, .depthFormat = rhi::DepthFormat::D32Sfloat,
-        .pushConstantSizeBytes = 112,
+        .pushConstantSizeBytes = 128,
         .sampledTextureBindingCount = sampledTextureBindingCountFor(basis.recipe->kind, true, normal) +
                                       (packed ? 1u : 0u) + (ao ? 1u : 0u),
         .isolatedBindingsOnly = true,
@@ -2020,6 +2095,9 @@ std::vector<DrawItem> RuntimeApplication::assembleCaptureDrawItems(
       if (lodHost_.hasGroups()) {
         item.lodGroup = lodHost_.findGroup(renderable.renderable.meshAsset);
       }
+      if (windHost_.hasProfiles()) {
+        windHost_.attachToDrawItem(renderable.renderable.meshAsset, item, &lodHost_);
+      }
       if (inputOrdinal && &renderable == &renderables[*inputOrdinal]) *trackedOrdinal = drawItems.size();
       drawItems.push_back(item);
     }
@@ -2051,8 +2129,14 @@ atlantis::Result<connection::FrameData, connection::ControlError> RuntimeApplica
       inactiveEntities_.empty()
           ? collectLights(*scene_, localShadowLight_)
           : collectLights(*scene_, localShadowLight_, [this](auto entity) { return !isEntityInactive(entity); });
-  const auto lighting = extractFrameLightingData(lightInputs);
+  auto lighting = extractFrameLightingData(lightInputs);
   if (camera.isErr() || lighting.isErr()) return ResultT::Err(connection::ControlError::NotRendering);
+  LocalLightSpotData captureSpotData{};
+  const std::array<float, 3> captureCamPos{
+      activeCamera->worldMatrix[12], activeCamera->worldMatrix[13], activeCamera->worldMatrix[14]};
+  lightHost_.mergeIntoFrameLighting(lighting.value(), captureSpotData, captureCamPos);
+  FogData captureFog{};
+  lightHost_.applyAtmosphereOverride(lighting.value(), captureFog);
   const auto activeRenderables =
       inactiveEntities_.empty()
           ? collectRenderables(*scene_)
@@ -2121,6 +2205,15 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   auto lighting = extractFrameLightingData(lightInputs, &shadowDepthOffset, &shadowWidth,
                                            &shadowCascadeDistance);
   if (camera.isErr() || lighting.isErr()) return ResultT::Err(connection::ControlError::NotRendering);
+  const auto screenshotCamPos = extractCameraWorldPosition(activeCamera->worldMatrix);
+  FogData screenshotFog = extractFogData(activeCamera->camera.fog);
+  lightHost_.applyAtmosphereOverride(lighting.value(), screenshotFog);
+  LocalLightSpotData screenshotSpotData{};
+  lightHost_.mergeIntoFrameLighting(lighting.value(), screenshotSpotData,
+                                    {screenshotCamPos.x, screenshotCamPos.y, screenshotCamPos.z});
+  const VegetationWindData screenshotWindData = windHost_.toUniformData();
+  const std::optional<renderer::FrameWindParams> screenshotFrameWind =
+      windHost_.isWindActive() ? std::optional(windHost_.toFrameWindParams()) : std::nullopt;
   animationHost_.syncSocketAttachments(*scene_);
   const auto collectActiveSceneRenderables = [&]() {
     return inactiveEntities_.empty()
@@ -2233,10 +2326,13 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     auto* shadowLs = static_cast<float*>(renderPipeline_->shadowLightSpaceBuffer().mappedData());
     std::memcpy(shadowLs, lightSpaceView.data(), sizeof(float) * 16);
     std::memcpy(shadowLs + 16, lightSpaceProjection.data(), sizeof(float) * 16);
-    *reinterpret_cast<FogData*>(cameraData + kCameraUniformFogOffsetBytes / sizeof(float)) =
-        extractFogData(activeCamera->camera.fog);
+    *reinterpret_cast<FogData*>(cameraData + kCameraUniformFogOffsetBytes / sizeof(float)) = screenshotFog;
     const ClusterLightData clusterLight = buildClusterLightData(lighting.value(), camera.value());
     std::memcpy(cameraData + kCameraUniformClusterOffsetBytes / sizeof(float), &clusterLight, sizeof(clusterLight));
+    std::memcpy(cameraData + kCameraUniformSpotOffsetBytes / sizeof(float), &screenshotSpotData,
+                sizeof(screenshotSpotData));
+    std::memcpy(cameraData + kCameraUniformWindOffsetBytes / sizeof(float), &screenshotWindData,
+                sizeof(screenshotWindData));
 
     std::optional<atlantis::renderer::EnvironmentLighting> envView;
     if (environmentLightingResources_.has_value()) envView.emplace(environmentLightingResources_->borrowedView());
@@ -2306,6 +2402,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                              ? std::optional(lodHost_.makeCameraParams(prepared.unjitteredCamera.worldPosition,
                                                                        prepared.unjitteredCamera.projection))
                              : std::nullopt,
+            .wind = screenshotFrameWind,
         });
     if (overlayList) {
       static_cast<void>(drawViewportOverlayInto(
@@ -2370,6 +2467,10 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     variant.shadowDepthOffset = shadowDepthOffset;
     variant.shadowWidth = shadowWidth;
     variant.shadowCascadeDistance = shadowCascadeDistance;
+    variant.fogOverride = screenshotFog;
+    variant.spotData = screenshotSpotData;
+    variant.windData = screenshotWindData;
+    variant.wind = screenshotFrameWind;
     variant.items = assembleCaptureDrawItems(collectActiveSceneRenderables());
     const auto overlayList = overlay ? viewportOverlayDrawList(*overlay, *lastSeenFormat_) : std::nullopt;
     std::vector<std::uint8_t> png;
@@ -2480,12 +2581,15 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   auto* shadowLightSpaceData = static_cast<float*>(renderPipeline_->shadowLightSpaceBuffer().mappedData());
   std::memcpy(shadowLightSpaceData, lightSpaceView.data(), sizeof(float) * 16);
   std::memcpy(shadowLightSpaceData + 16, lightSpaceProjection.data(), sizeof(float) * 16);
-  *reinterpret_cast<FogData*>(cameraData + kCameraUniformFogOffsetBytes / sizeof(float)) =
-      extractFogData(activeCamera->camera.fog);
+  *reinterpret_cast<FogData*>(cameraData + kCameraUniformFogOffsetBytes / sizeof(float)) = screenshotFog;
   // Plan 0061 Stage 2: the cluster region, as runFrame() writes it.
   const ClusterLightData clusterLightData =
       buildClusterLightData(lighting.value(), camera.value());
   std::memcpy(cameraData + kCameraUniformClusterOffsetBytes / sizeof(float), &clusterLightData, sizeof(clusterLightData));
+  std::memcpy(cameraData + kCameraUniformSpotOffsetBytes / sizeof(float), &screenshotSpotData,
+              sizeof(screenshotSpotData));
+  std::memcpy(cameraData + kCameraUniformWindOffsetBytes / sizeof(float), &screenshotWindData,
+              sizeof(screenshotWindData));
 
   renderer::PlanarResources planarScratch;
   std::optional<renderer::PlanarReflectionInput> planar;
@@ -2600,7 +2704,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     }
   }
   std::optional<renderer::SkinningInput> captureSkinning;
-  if (skinJointPaletteBuffer != nullptr) {
+  std::optional<renderer::InstancingInput> captureInstancing;
+  if (skinJointPaletteBuffer != nullptr || (screenshotFrameWind.has_value() && directionalCascades.has_value())) {
     renderer::PreparedLiveView capturePrepared{};
     if (localShadow) capturePrepared.localShadow.emplace(*localShadow);
     if (ao) capturePrepared.ambientOcclusion.emplace(*ao);
@@ -2613,8 +2718,14 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
         .planar = planar ? &*planar : nullptr,
         .directionalCascades = directionalCascades ? &*directionalCascades : nullptr,
         .skinJointPaletteBuffer = skinJointPaletteBuffer,
+        .wind = screenshotFrameWind,
     };
-    captureSkinning = renderPipeline_->prepareSkinning(liveView_, capturePrepared, captureBindings);
+    if (skinJointPaletteBuffer != nullptr) {
+      captureSkinning = renderPipeline_->prepareSkinning(liveView_, capturePrepared, captureBindings);
+    }
+    if (screenshotFrameWind.has_value() && directionalCascades.has_value()) {
+      captureInstancing = renderPipeline_->prepareInstancing(liveView_, capturePrepared, captureBindings);
+    }
   }
   const atlantis::renderer::FrameEndStates sceneEnd = renderPipeline_->renderer().drawFrame(
       *commandList.value(), renderer::FrameRenderParams{
@@ -2653,12 +2764,14 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                                ? std::optional(renderer::cameraViewProjection(lightSpaceView, lightSpaceProjection))
                                : std::nullopt,
       .directionalCascades = directionalCascades ? &*directionalCascades : nullptr,
+      .instancing = captureInstancing ? &*captureInstancing : nullptr,
       .skinning = captureSkinning ? &*captureSkinning : nullptr,
       .projectedDecals = captureForwardDecals ? &*captureForwardDecals : nullptr,
       .waterSurfaces = captureForwardWater ? &*captureForwardWater : nullptr,
       .lodCamera = lodHost_.hasGroups()
                        ? std::optional(lodHost_.makeCameraParams(cameraWorldPosition, camera.value().projection))
                        : std::nullopt,
+      .wind = screenshotFrameWind,
   });
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd,

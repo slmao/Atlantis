@@ -271,6 +271,13 @@ struct SkinningInput {
   std::span<rhi::Pipeline* const> cascadeMaskPipelinesByDrawItem{};
 };
 
+// Spec 0289 / ADR 0326 D3: per-frame global vegetation wind parameters forwarded to instanced CSM shadow casters.
+struct FrameWindParams {
+  std::array<float, 4> directionStrengthTime{1.0f, 0.0f, 0.0f, 0.0f};  // {dirX, dirZ, strength, timeSeconds}
+  std::array<float, 4> params{1.0f, 0.25f, 0.15f, 1.0f};               // {gustFreq, gustSpatial, flutter, heightScale}
+  [[nodiscard]] bool active() const noexcept { return directionStrengthTime[2] > 0.0f; }
+};
+
 // Spec 0196 / ADR 0237 D2: typed per-frame parameter bundle for Renderer::drawFrame().
 // All pointers and references are non-owning borrows valid for the single drawFrame() call.
 struct FrameRenderParams {
@@ -326,6 +333,8 @@ struct FrameRenderParams {
   const WaterSurfacesInput* waterSurfaces = nullptr;
   // Spec 0283 / ADR 0320: optional camera projection metrics & global bias for MeshLodGroup selection.
   std::optional<LodCameraParams> lodCamera = std::nullopt;
+  // Spec 0289 / ADR 0326 D3: optional global wind parameters for synchronized CSM shadow casters.
+  std::optional<FrameWindParams> wind = std::nullopt;
 };
 
 [[nodiscard]] bool intersectsPointLightRange(const DrawItem& item, const std::array<float, 3>& position,

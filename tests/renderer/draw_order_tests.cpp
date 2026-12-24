@@ -249,7 +249,7 @@ TEST_CASE("computeLocalBoundsCentre(): a layout that cannot locate a Float3 posi
 
 namespace {
 
-constexpr std::size_t kPbrPayloadBytes = 112;
+constexpr std::size_t kPbrPayloadBytes = 128;
 constexpr std::size_t kShadowPayloadBytes = 64;
 
 [[nodiscard]] std::array<float, 16> translation(float x, float y, float z) {

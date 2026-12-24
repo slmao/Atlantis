@@ -660,6 +660,8 @@ struct LiveViewRecordBindings {
   const WaterSurfacesInput* waterSurfaces = nullptr;
   // Spec 0283 / ADR 0320: optional camera projection metrics & global bias for MeshLodGroup selection.
   std::optional<LodCameraParams> lodCamera = std::nullopt;
+  // Spec 0289 / ADR 0326 D3: optional global wind parameters for synchronized CSM shadow casters.
+  std::optional<FrameWindParams> wind = std::nullopt;
 };
 
 // Concrete, move-only, frame-thread-only rendering pipeline orchestrator (Spec 0196 / ADR 0237).
@@ -684,6 +686,9 @@ class SceneRenderPipeline {
   [[nodiscard]] static rhi::VertexInputLayout withSkinnedInstanceStream(const rhi::VertexInputLayout& base);
   [[nodiscard]] std::optional<SkinningInput> prepareSkinning(SceneRenderView& view, const PreparedLiveView& prepared,
                                                              const LiveViewRecordBindings& bindings);
+  [[nodiscard]] std::optional<InstancingInput> prepareInstancing(SceneRenderView& view,
+                                                                 const PreparedLiveView& prepared,
+                                                                 const LiveViewRecordBindings& bindings);
   [[nodiscard]] static std::string_view deferredRefusal(const ViewEffectsSettings& effects,
                                                         rhi::Extent2D extent) noexcept;
   [[nodiscard]] static bool supportsDeferredGi(std::span<const DrawItem> items) noexcept;
@@ -850,9 +855,6 @@ class SceneRenderPipeline {
                                                                  const Material& material, bool skinned = false);
   [[nodiscard]] rhi::Pipeline* ensureSkinnedShadowCastPipeline();
   [[nodiscard]] rhi::Pipeline* ensureSkinnedCascadeOpaquePipeline();
-  [[nodiscard]] std::optional<InstancingInput> prepareInstancing(SceneRenderView& view,
-                                                                 const PreparedLiveView& prepared,
-                                                                 const LiveViewRecordBindings& bindings);
 
   rhi::Device* device_ = nullptr;  // borrowed, never owned
   RenderPipelineShaderSet shaders_;

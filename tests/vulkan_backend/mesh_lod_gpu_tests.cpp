@@ -87,7 +87,7 @@ using atlantis::rhi::VertexInputLayout;
 using atlantis::shader_system::loadShaderManifest;
 using atlantis::shader_system::ShaderManifest;
 
-constexpr std::size_t kCameraUniformBytes = 13632;
+constexpr std::size_t kCameraUniformBytes = 14704;
 
 struct MeshVertex60 {
   float pos[3];
@@ -430,7 +430,7 @@ struct LodGpuFixture {
         .vertexInputLayout = pbrNormalMapLayout60(),
         .colorFormat = HdrFormat::Rgba16Float,
         .depthFormat = DepthFormat::D32Sfloat,
-        .pushConstantSizeBytes = 112,
+        .pushConstantSizeBytes = 128,
         .sampledTextureBindingCount = 4,
     });
     REQUIRE(opaquePipe.isOk());

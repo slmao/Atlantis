@@ -405,7 +405,7 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
   if (expectedContract.starts_with("deferred-records-") || expectedContract.starts_with("deferred-resolve-") ||
       expectedContract.starts_with("deferred-ssgi-")) {
     const auto size = expectedContract.starts_with("deferred-ssgi-") ? 48U :
-        expectedContract.starts_with("deferred-records-") ? 112U : 80U;
+        expectedContract.starts_with("deferred-records-") ? 128U : 80U;
     expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = size, .stage = ShaderStage::Vertex}};
   } else if (expectedContract == "sky" || expectedContract == "taa_composite") {
     // expected stays empty -- the sky's own fullscreen triangle needs no
@@ -453,35 +453,24 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
     // pbr_anisotropic_ibl.slang/pbr_anisotropic_ibl_normal_map.slang and
     // cross-checked against PbrAnisotropicPushConstants's own MSVC
     // static_assert (src/renderer/src/pbr_anisotropic_push_constants.h).
-    const bool isPbr = expectedContract == "pbr-direct-lit" || expectedContract == "pbr-ibl" ||
-                       expectedContract == "pbr-ibl-occlusion" ||
-                       expectedContract == "pbr-ibl-occlusion-packed" ||
-                       expectedContract == "pbr-ibl-normal-map-occlusion" ||
-                       expectedContract == "pbr-ibl-normal-map-occlusion-packed" ||
-                       expectedContract == "pbr-direct-lit-metallic-roughness" ||
-                       expectedContract == "pbr-direct-lit-normal-map-metallic-roughness" ||
-                       expectedContract == "pbr-direct-lit-normal-map" || expectedContract == "pbr-ibl-normal-map" ||
-                       expectedContract == "pbr-clearcoat-ibl" || expectedContract == "pbr-clearcoat-ibl-normal-map" ||
-                       expectedContract == "pbr-anisotropic-ibl" || expectedContract == "pbr-anisotropic-ibl-normal-map";
-    // Plan 0035 Milestone 3 (ADR-0081 D-3/D-4): PbrSheenPushConstants
-    // does NOT share the 96-byte bucket above -- sheenColor's real vec3
-    // alignment padding (ADR-0081's own flagged tipping-point risk)
-    // pushes this struct to a measured 112 bytes (64 objectToWorld + 16
-    // baseColorFactor + 4 metallicFactor + 4 roughnessFactor + 8 bytes
-    // alignment padding + 12 sheenColor + 4 sheenRoughness), confirmed
-    // by a real slangc compile of pbr_sheen_ibl.slang/
-    // pbr_sheen_ibl_normal_map.slang (this value is not assumed) and
-    // cross-checked against PbrSheenPushConstants's own MSVC
-    // static_assert (src/renderer/src/pbr_sheen_push_constants.h).
+    const bool isPbrDirectLit = expectedContract == "pbr-direct-lit" || expectedContract == "pbr-ibl" ||
+                                expectedContract == "pbr-ibl-occlusion" ||
+                                expectedContract == "pbr-ibl-occlusion-packed" ||
+                                expectedContract == "pbr-ibl-normal-map-occlusion" ||
+                                expectedContract == "pbr-ibl-normal-map-occlusion-packed" ||
+                                expectedContract == "pbr-direct-lit-metallic-roughness" ||
+                                expectedContract == "pbr-direct-lit-normal-map-metallic-roughness" ||
+                                expectedContract == "pbr-direct-lit-normal-map" ||
+                                expectedContract == "pbr-ibl-normal-map";
+    const bool isPbrClearcoatOrAniso = expectedContract == "pbr-clearcoat-ibl" ||
+                                       expectedContract == "pbr-clearcoat-ibl-normal-map" ||
+                                       expectedContract == "pbr-anisotropic-ibl" ||
+                                       expectedContract == "pbr-anisotropic-ibl-normal-map";
     const bool isPbrSheen = expectedContract == "pbr-sheen-ibl" || expectedContract == "pbr-sheen-ibl-normal-map";
-    // Plan 0041 Milestone 2 (Spec 0041 R5): 96 -> 112 and 112 -> 128 with
-    // emissiveFactor. One of three hand-kept copies of these sizes -- the
-    // others are the Renderer's static_asserts (src/renderer/src/
-    // pbr*_push_constants.h) and Runtime's pushConstantSizeBytesFor()
-    // (material_realization.cpp); this tool may not include a Renderer
-    // private header. pbr_reflection_cross_check_tests.cpp ties all three
-    // to live slangc reflection.
-    const std::uint32_t expectedSizeBytes = isPbr ? 112 : (isPbrSheen ? 128 : sizeof(float) * 16);
+    // Spec 0289 / ADR 0326 D3: PbrPushConstants is now 128 B (matching PbrSheen), while
+    // PbrClearcoatPushConstants and PbrAnisotropicPushConstants stay 112 B.
+    const std::uint32_t expectedSizeBytes =
+        (isPbrDirectLit || isPbrSheen) ? 128 : (isPbrClearcoatOrAniso ? 112 : sizeof(float) * 16);
     expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = expectedSizeBytes, .stage = ShaderStage::Vertex}};
   }
   if (vertexMetadata.pushConstantRanges != expected) {
@@ -899,8 +888,12 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
          layoutContract.starts_with("deferred-ssgi-"))) {
       const auto size = layoutContract.starts_with("deferred-ssgi-")
                             ? 48U
-                            : (layoutContract.starts_with("deferred-records-") ? 112U : 80U);
+                            : (layoutContract.starts_with("deferred-records-") ? 128U : 80U);
       validationOk = validatePushConstantsForFragmentStage(fragmentMeta, size);
+    } else if (validationOk && !vertexOnly &&
+               (layoutContract == "pbr-clearcoat-ibl" || layoutContract == "pbr-clearcoat-ibl-normal-map" ||
+                layoutContract == "pbr-anisotropic-ibl" || layoutContract == "pbr-anisotropic-ibl-normal-map")) {
+      validationOk = validatePushConstantsForFragmentStage(fragmentMeta, 112);
     } else if (validationOk && !vertexOnly &&
                (layoutContract == "pbr-direct-lit" || layoutContract == "pbr-ibl" ||
                 layoutContract == "pbr-ibl-occlusion" || layoutContract == "pbr-ibl-occlusion-packed" ||
@@ -909,11 +902,7 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
                 layoutContract == "pbr-direct-lit-metallic-roughness" ||
                 layoutContract == "pbr-direct-lit-normal-map-metallic-roughness" ||
                 layoutContract == "pbr-direct-lit-normal-map" || layoutContract == "pbr-ibl-normal-map" ||
-                layoutContract == "pbr-clearcoat-ibl" || layoutContract == "pbr-clearcoat-ibl-normal-map" ||
-                layoutContract == "pbr-anisotropic-ibl" || layoutContract == "pbr-anisotropic-ibl-normal-map")) {
-      validationOk = validatePushConstantsForFragmentStage(fragmentMeta, 112);
-    } else if (validationOk && !vertexOnly &&
-               (layoutContract == "pbr-sheen-ibl" || layoutContract == "pbr-sheen-ibl-normal-map")) {
+                layoutContract == "pbr-sheen-ibl" || layoutContract == "pbr-sheen-ibl-normal-map")) {
       validationOk = validatePushConstantsForFragmentStage(fragmentMeta, 128);
     } else if (validationOk && !vertexOnly &&
                (layoutContract == "output-transform-unorm" || layoutContract == "output-transform-srgb")) {
