@@ -219,43 +219,10 @@ public static class AnimationProjectIndex
         };
     }
 
-    public static AnimationAssetPoseEvaluator? CreatePoseEvaluator(AnimationProjectSnapshot snapshot)
-    {
-        if (snapshot is null || snapshot.AanimFiles.Count == 0) return null;
-        var clipIdByName = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (AnimIndexedFile<AnimationLibraryDocument> lib in snapshot.Libraries)
-        {
-            foreach (AnimationLibraryClipDoc c in lib.Document.Clips)
-            {
-                if (!string.IsNullOrEmpty(c.Name) && !string.IsNullOrEmpty(c.ClipId))
-                    clipIdByName.TryAdd(c.Name, c.ClipId);
-            }
-        }
-
-        var evaluator = new AnimationAssetPoseEvaluator();
-        foreach (string file in snapshot.AanimFiles)
-        {
-            try
-            {
-                byte[] bytes = File.ReadAllBytes(file);
-                foreach (AnimClipTrackData clip in AnimationAssetPoseEvaluator.DecodeAanim(bytes))
-                {
-                    string cid = clip.ClipId;
-                    if (string.IsNullOrEmpty(cid) && clipIdByName.TryGetValue(clip.ClipName, out string? mapped))
-                        cid = mapped;
-                    evaluator.AddClip(new AnimClipTrackData
-                    {
-                        ClipId = cid,
-                        ClipName = clip.ClipName,
-                        DurationSeconds = clip.DurationSeconds,
-                        Channels = clip.Channels,
-                    });
-                }
-            }
-            catch { }
-        }
-        return evaluator.ClipCount > 0 ? evaluator : null;
-    }
+    public static AnimationAssetPoseEvaluator? CreatePoseEvaluator(AnimationProjectSnapshot snapshot) =>
+        snapshot is null || snapshot.AanimFiles.Count == 0
+            ? null
+            : AnimationAssetPoseEvaluator.FromIndexedAssets(snapshot.AanimFiles, snapshot.Libraries);
 
     private static List<AnimIndexedFile<AnimationClipMetadataDocument>> ResolveClipMetadataEntries(
         List<AnimIndexedFile<AnimationClipMetadataDocument>> raw,

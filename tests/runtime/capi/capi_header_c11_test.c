@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 20u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 21u) return 6;
   if (ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT != 64u) return 145;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
@@ -185,5 +185,6 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (&atlantis_rt_wind_set_global == NULL) return 175;
   if (&atlantis_rt_wind_register_mesh_profile == NULL) return 176;
   if (&atlantis_rt_wind_unregister_mesh_profile == NULL) return 177;
+  if (&atlantis_rt_animation_get_clip_identity == NULL) return 178;
   return 0;
 }

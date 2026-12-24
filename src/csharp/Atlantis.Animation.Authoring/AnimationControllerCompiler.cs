@@ -83,9 +83,9 @@ public static class AnimationControllerCompiler
         // Graph reachability & shadowed-transition advisory warnings.
         AnalyzeGraphWarnings(controller, warnings);
 
-        // Build clip lookup if libraries were provided.
-        Dictionary<string, AnimationLibraryClipDoc>? clipById = null;
-        Dictionary<string, List<AnimationLibraryClipDoc>>? clipsByName = null;
+        // Build clip lookup if libraries were provided (preserving SourceGuid alongside ClipId per Spec 0303 R2).
+        Dictionary<string, (string SourceGuid, AnimationLibraryClipDoc Clip)>? clipById = null;
+        Dictionary<string, List<(string SourceGuid, AnimationLibraryClipDoc Clip)>>? clipsByName = null;
         if (libraries is not null && libraries.Count > 0)
         {
             clipById = new(StringComparer.Ordinal);
@@ -94,10 +94,43 @@ public static class AnimationControllerCompiler
             {
                 foreach (AnimationLibraryClipDoc c in lib.Clips)
                 {
-                    if (!string.IsNullOrEmpty(c.ClipId)) clipById.TryAdd(c.ClipId, c);
+                    if (!string.IsNullOrEmpty(c.ClipId)) clipById.TryAdd(c.ClipId, (lib.SourceGuid, c));
                     if (!clipsByName.TryGetValue(c.Name, out var list)) clipsByName[c.Name] = list = new();
-                    list.Add(c);
+                    list.Add((lib.SourceGuid, c));
                 }
+            }
+        }
+        var clipBindingsByKey = new Dictionary<string, CompiledClipBindingDef>(StringComparer.Ordinal);
+        void RecordClipBinding(string srcGuid, AnimationLibraryClipDoc resolved, string ownerObjId)
+        {
+            bool skinnedController = !string.IsNullOrEmpty(controller.SkeletonSignature);
+            if (skinnedController && string.Equals(resolved.TargetKind, "rigid", StringComparison.OrdinalIgnoreCase))
+            {
+                errors.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, ownerObjId, "targetKind",
+                    Expected: "skinned", Actual: resolved.TargetKind,
+                    Suggestion: "Bind a skeletal ('skinned') clip rather than a scene-node ('rigid') clip to a skinned controller.",
+                    Message: $"Clip '{resolved.Name}' ('{resolved.ClipId}') has rigid targetKind on skinned controller '{controller.DocumentId}'."));
+            }
+            if (skinnedController && !string.IsNullOrWhiteSpace(resolved.ArtifactPath) && resolved.ChannelCount == 0u)
+            {
+                errors.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, ownerObjId, "channelCount",
+                    Expected: "> 0", Actual: "0",
+                    Suggestion: "Reimport clip with valid skeletal bone channels.",
+                    Message: $"Skinned clip '{resolved.Name}' ('{resolved.ClipId}') from '{resolved.ArtifactPath}' has zero skeletal channels."));
+            }
+            string k = AnimationProjectIndex.ClipIdentityKey(srcGuid, resolved.ClipId);
+            if (!string.IsNullOrEmpty(k) && !clipBindingsByKey.ContainsKey(k))
+            {
+                clipBindingsByKey[k] = new CompiledClipBindingDef
+                {
+                    SourceGuid = srcGuid,
+                    ClipId = resolved.ClipId,
+                    ClipName = resolved.Name,
+                    SkeletonSignature = resolved.SkeletonSignature,
+                    ArtifactPath = resolved.ArtifactPath,
+                    TargetKind = resolved.TargetKind,
+                    ContentHash = resolved.ContentHash,
+                };
             }
         }
 
@@ -155,13 +188,19 @@ public static class AnimationControllerCompiler
                         }
                     }
 
+                    string chSourceGuid = string.Empty;
                     if (clipById is not null && clipsByName is not null)
                     {
                         AnimationLibraryClipDoc? resolved = null;
                         if (!string.IsNullOrWhiteSpace(chClipId))
                         {
-                            if (!clipById.TryGetValue(chClipId, out resolved))
+                            if (!clipById.TryGetValue(chClipId, out var pair))
                                 errors.Add(new AnimDiagnostic(AnimErrorCode.ObjectNotFound, ch.Id, "clipId", Actual: chClipId, Message: $"Blend1D child '{ch.Id}' in '{s.Name}' references missing ClipId '{chClipId}'."));
+                            else
+                            {
+                                chSourceGuid = pair.SourceGuid;
+                                resolved = pair.Clip;
+                            }
                         }
                         else if (!string.IsNullOrWhiteSpace(chClipName))
                         {
@@ -170,7 +209,10 @@ public static class AnimationControllerCompiler
                             else if (matches.Count > 1)
                                 errors.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, ch.Id, "clipRef", Actual: chClipName, Message: $"Blend1D child '{ch.Id}' clipRef '{chClipName}' is ambiguous."));
                             else
-                                resolved = matches[0];
+                            {
+                                chSourceGuid = matches[0].SourceGuid;
+                                resolved = matches[0].Clip;
+                            }
                         }
                         if (resolved is not null)
                         {
@@ -181,6 +223,7 @@ public static class AnimationControllerCompiler
                                     Expected: controller.SkeletonSignature, Actual: resolved.SkeletonSignature,
                                     Message: $"Blend1D child '{ch.Id}' clip '{resolved.Name}' has incompatible skeleton '{resolved.SkeletonSignature}'."));
                             }
+                            RecordClipBinding(chSourceGuid, resolved, ch.Id);
                             chClipId = resolved.ClipId;
                             chClipName = resolved.Name;
                         }
@@ -204,7 +247,7 @@ public static class AnimationControllerCompiler
                     }
                     compiledChildren.Add(new CompiledBlend1DChildDef
                     {
-                        ClipId = chClipId, ClipName = chClipName, Threshold = ch.Threshold,
+                        SourceGuid = chSourceGuid, ClipId = chClipId, ClipName = chClipName, Threshold = ch.Threshold,
                         TimeScale = ch.TimeScale, PhaseOffset = ch.PhaseOffset, Events = chEvents,
                     });
                 }
@@ -218,6 +261,7 @@ public static class AnimationControllerCompiler
                 compiledStates.Add(new CompiledStateDef
                 {
                     Id = s.Id, Name = s.Name,
+                    SourceGuid = compiledChildren.Count > 0 ? compiledChildren[0].SourceGuid : string.Empty,
                     ClipId = compiledChildren.Count > 0 ? compiledChildren[0].ClipId : string.Empty,
                     ClipName = compiledChildren.Count > 0 ? compiledChildren[0].ClipName : string.Empty,
                     Loop = s.Loop, Speed = s.Speed,
@@ -246,16 +290,22 @@ public static class AnimationControllerCompiler
                 }
             }
 
+            string effectiveSourceGuid = string.Empty;
             if (clipById is not null && clipsByName is not null)
             {
                 AnimationLibraryClipDoc? resolvedClip = null;
                 if (!string.IsNullOrWhiteSpace(effectiveClipId))
                 {
-                    if (!clipById.TryGetValue(effectiveClipId, out resolvedClip))
+                    if (!clipById.TryGetValue(effectiveClipId, out var pair))
                     {
                         errors.Add(new AnimDiagnostic(AnimErrorCode.ObjectNotFound, s.Id, "clipId", Actual: effectiveClipId,
                             Suggestion: "Assign an existing ClipId from a compatible AnimationLibrary.",
                             Message: $"State '{s.Name}' references missing ClipId '{effectiveClipId}'."));
+                    }
+                    else
+                    {
+                        effectiveSourceGuid = pair.SourceGuid;
+                        resolvedClip = pair.Clip;
                     }
                 }
                 else if (!string.IsNullOrWhiteSpace(effectiveClipName))
@@ -274,7 +324,8 @@ public static class AnimationControllerCompiler
                     }
                     else
                     {
-                        resolvedClip = matches[0];
+                        effectiveSourceGuid = matches[0].SourceGuid;
+                        resolvedClip = matches[0].Clip;
                     }
                 }
 
@@ -288,6 +339,7 @@ public static class AnimationControllerCompiler
                             Suggestion: "Use a clip compatible with the controller's skeletonSignature.",
                             Message: $"State '{s.Name}' clip '{resolvedClip.Name}' has incompatible skeleton '{resolvedClip.SkeletonSignature}'."));
                     }
+                    RecordClipBinding(effectiveSourceGuid, resolvedClip, s.Id);
                     effectiveClipId = resolvedClip.ClipId;
                     effectiveClipName = resolvedClip.Name;
                 }
@@ -320,6 +372,7 @@ public static class AnimationControllerCompiler
             {
                 Id = s.Id,
                 Name = s.Name,
+                SourceGuid = effectiveSourceGuid,
                 ClipId = effectiveClipId,
                 ClipName = effectiveClipName,
                 Loop = s.Loop,
@@ -450,6 +503,10 @@ public static class AnimationControllerCompiler
             BoneMasks = compiledMasks,
             Sockets = compiledSockets,
             OverlaySlot = compiledSlot,
+            ClipBindings = clipBindingsByKey.Values
+                .OrderBy(static b => b.SourceGuid, StringComparer.Ordinal)
+                .ThenBy(static b => b.ClipId, StringComparer.Ordinal)
+                .ToList(),
         };
 
         return new AnimationCompileResult
@@ -634,6 +691,7 @@ public static class AnimationControllerCompiler
 
         var bindingEntries = new List<PackagedBindingEntry>();
         var seenBindingIds = new HashSet<string>(StringComparer.Ordinal);
+        var partDriverByEntity = new Dictionary<string, string>(StringComparer.Ordinal);
         if (bindings is not null)
         {
             foreach (AnimatorBindingDocument b in bindings)
@@ -642,6 +700,23 @@ public static class AnimationControllerCompiler
                 {
                     errors.Add(new AnimDiagnostic(AnimErrorCode.DuplicateId, b.BindingId, "bindingId", Actual: b.BindingId, Message: $"Duplicate bindingId '{b.BindingId}' in package input."));
                     continue;
+                }
+                foreach (string partGuid in b.PartEntityGuids)
+                {
+                    if (string.IsNullOrWhiteSpace(partGuid)) continue;
+                    string ownerLabel = string.IsNullOrWhiteSpace(b.BindingId) ? b.EntityGuid : b.BindingId;
+                    if (partDriverByEntity.TryGetValue(partGuid, out string? prevDriver) &&
+                        !string.Equals(prevDriver, ownerLabel, StringComparison.Ordinal))
+                    {
+                        errors.Add(new AnimDiagnostic(AnimErrorCode.ValidationFailed, partGuid, "partEntityGuids",
+                            Expected: $"single driver ({prevDriver})", Actual: ownerLabel,
+                            Suggestion: "Ensure each multi-part entity is owned by exactly one character driver binding.",
+                            Message: $"Multi-part entity '{partGuid}' is claimed by multiple drivers: '{prevDriver}' and '{ownerLabel}'."));
+                    }
+                    else
+                    {
+                        partDriverByEntity[partGuid] = ownerLabel;
+                    }
                 }
                 controllerById.TryGetValue(b.ControllerId, out AnimationControllerDocument? ctrl);
                 AnimatorOverrideMapDocument? ov = string.IsNullOrWhiteSpace(b.OverrideMapId) ? null : (overrideById.TryGetValue(b.OverrideMapId, out var o) ? o : null);

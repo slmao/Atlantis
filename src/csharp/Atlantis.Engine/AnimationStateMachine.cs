@@ -65,7 +65,9 @@ public sealed record AnimationBlend1DChild(
     float Threshold,
     float TimeScale = 1.0f,
     float PhaseOffset = 0.0f,
-    IReadOnlyList<AnimationTimelineEventDef>? Events = null);
+    IReadOnlyList<AnimationTimelineEventDef>? Events = null,
+    string ClipId = "",
+    string SourceGuid = "");
 
 public sealed record AnimationBlend1DDef(
     AnimationParamId Parameter,
@@ -135,7 +137,9 @@ public sealed record AnimationStateDef(
     IReadOnlyList<AnimationTimelineEventDef> Events,
     AnimationMotionKind MotionKind = AnimationMotionKind.SingleClip,
     AnimationBlend1DDef? Blend1D = null,
-    bool CancelsOverlay = false);
+    bool CancelsOverlay = false,
+    string ClipId = "",
+    string SourceGuid = "");
 
 // Spec 0282 A5 R2: bone masks, sockets, and single prioritized UpperBody overlay slot.
 public sealed record AnimationBoneMaskDef(
@@ -299,7 +303,7 @@ public sealed class AnimationGraphBuilder
 {
     private readonly List<(string Name, AnimationParamKind Kind, int DefaultInt, float DefaultFloat)> _params = new();
     private readonly Dictionary<string, AnimationParamId> _paramsByName = new(StringComparer.Ordinal);
-    private readonly List<(string Name, string ClipName, bool Loop, float Speed, AnimationTimelineEventDef[] Events, AnimationMotionKind MotionKind, AnimationBlend1DDef? Blend1D, bool CancelsOverlay)> _states = new();
+    private readonly List<(string Name, string ClipName, bool Loop, float Speed, AnimationTimelineEventDef[] Events, AnimationMotionKind MotionKind, AnimationBlend1DDef? Blend1D, bool CancelsOverlay, string ClipId, string SourceGuid)> _states = new();
     private readonly Dictionary<string, AnimationStateId> _statesByName = new(StringComparer.Ordinal);
     private readonly List<(AnimationTransitionDef Def, int Order)> _transitions = new();
     private readonly List<AnimationBoneMaskDef> _boneMasks = new();
@@ -329,10 +333,13 @@ public sealed class AnimationGraphBuilder
         float speed = 1.0f,
         ReadOnlySpan<AnimationTimelineEventDef> events = default,
         bool isDefault = false,
-        bool cancelsOverlay = false)
+        bool cancelsOverlay = false,
+        string clipId = "",
+        string sourceGuid = "")
     {
         if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("State name is required.", nameof(name));
-        if (string.IsNullOrWhiteSpace(clipName)) throw new ArgumentException("Clip name is required.", nameof(clipName));
+        if (string.IsNullOrWhiteSpace(clipName) && string.IsNullOrWhiteSpace(clipId))
+            throw new ArgumentException("Clip name or clipId is required.", nameof(clipName));
         if (!float.IsFinite(speed) || speed < 0.0f) throw new ArgumentOutOfRangeException(nameof(speed));
         if (_statesByName.ContainsKey(name)) throw new InvalidOperationException($"Duplicate animation state '{name}'.");
 
@@ -354,7 +361,7 @@ public sealed class AnimationGraphBuilder
         for (int i = 0; i < ordered.Length; ++i) evArr[i] = ordered[i].Def;
 
         int idx = _states.Count;
-        _states.Add((name, clipName, loop, speed, evArr, AnimationMotionKind.SingleClip, null, cancelsOverlay));
+        _states.Add((name, clipName ?? string.Empty, loop, speed, evArr, AnimationMotionKind.SingleClip, null, cancelsOverlay, clipId ?? string.Empty, sourceGuid ?? string.Empty));
         var id = new AnimationStateId(idx);
         _statesByName[name] = id;
         if (isDefault || _defaultState < 0) _defaultState = idx;
@@ -386,7 +393,8 @@ public sealed class AnimationGraphBuilder
         for (int i = 0; i < children.Count; ++i)
         {
             AnimationBlend1DChild c = children[i];
-            if (string.IsNullOrWhiteSpace(c.ClipName)) throw new ArgumentException($"Blend1D child[{i}] clip name is required.");
+            if (string.IsNullOrWhiteSpace(c.ClipName) && string.IsNullOrWhiteSpace(c.ClipId))
+                throw new ArgumentException($"Blend1D child[{i}] clip name or clipId is required.");
             if (!float.IsFinite(c.Threshold)) throw new ArgumentOutOfRangeException(nameof(children), $"Blend1D child[{i}] threshold must be finite.");
             if (!float.IsFinite(c.TimeScale) || c.TimeScale <= 0.0f) throw new ArgumentOutOfRangeException(nameof(children), $"Blend1D child[{i}] timeScale must be finite and > 0.");
             if (!float.IsFinite(c.PhaseOffset)) throw new ArgumentOutOfRangeException(nameof(children), $"Blend1D child[{i}] phaseOffset must be finite.");
@@ -404,7 +412,7 @@ public sealed class AnimationGraphBuilder
         AnimationTimelineEventDef[] evArr = SortEvents(sharedEvents);
         var blendDef = new AnimationBlend1DDef(parameter, sorted.ToArray(), syncNormalizedPhase, eventSource);
         int idx = _states.Count;
-        _states.Add((name, sorted[0].ClipName, loop, speed, evArr, AnimationMotionKind.Blend1D, blendDef, cancelsOverlay));
+        _states.Add((name, sorted[0].ClipName, loop, speed, evArr, AnimationMotionKind.Blend1D, blendDef, cancelsOverlay, sorted[0].ClipId, sorted[0].SourceGuid));
         var id = new AnimationStateId(idx);
         _statesByName[name] = id;
         if (isDefault || _defaultState < 0) _defaultState = idx;
@@ -514,7 +522,7 @@ public sealed class AnimationGraphBuilder
         for (int i = 0; i < sCount; ++i)
         {
             var s = _states[i];
-            stateDefs[i] = new AnimationStateDef(i, s.Name, s.ClipName, s.Loop, s.Speed, s.Events, s.MotionKind, s.Blend1D, s.CancelsOverlay);
+            stateDefs[i] = new AnimationStateDef(i, s.Name, s.ClipName, s.Loop, s.Speed, s.Events, s.MotionKind, s.Blend1D, s.CancelsOverlay, s.ClipId, s.SourceGuid);
             stateEvents[i] = s.Events;
         }
 
@@ -1292,7 +1300,7 @@ public sealed class AnimatorHost
                 ? ComputeBlend1DEffectiveDuration(inst, inst.CurrentState)
                 : inst.ClipDurations[inst.CurrentState];
             if (reboundState.MotionKind == AnimationMotionKind.SingleClip && !inst.UsesPoseSubmission)
-                context.Animations.Play(inst.Entity, reboundState.ClipName, reboundState.Loop, reboundState.Speed, 0.0f);
+                PlaySingleClipByIndex(inst, context, inst.CurrentState, 0.0f);
             EmitStateEventsInRange(inst, context, inst.CurrentState, minInclusive: 0.0f, maxInclusive: 0.0f, includeMin: true, traceEvents);
         }
         else if (currentClipReplaced)
@@ -1429,28 +1437,77 @@ public sealed class AnimatorHost
             return;
         }
 
+        bool anyClipHasId = false;
+        for (uint c = 0; c < clipCount; ++c)
+        {
+            if (!string.IsNullOrEmpty(anims.GetClipInfo(inst.Entity, c).ClipId))
+            {
+                anyClipHasId = true;
+                break;
+            }
+        }
+
+        // Spec 0303 R3 / ADR 0338 D1: resolve once on attach/catalog change by (SourceGuid, ClipId) -> unique ClipId -> unique ClipName (legacy).
         AnimationClipBindingStatus ResolveSingleClip(
-            int stateIdx, string stateName, string clipName, AnimationClipBindingStatus prevStateStatus,
+            int stateIdx, string stateName, string clipName, string clipId, string sourceGuid, AnimationClipBindingStatus prevStateStatus,
             out uint clipIdx, out float duration)
         {
             int matches = 0;
             uint matchedIndex = 0u;
             float matchedDuration = 0.0f;
             List<float>? candidateDurations = null;
-            for (uint c = 0; c < clipCount; ++c)
+
+            void RecordMatch(uint idx, AnimationClipInfo info)
             {
-                AnimationClipInfo info = anims.GetClipInfo(inst.Entity, c);
-                if (!string.Equals(clipName, info.Name, StringComparison.Ordinal)) continue;
                 matches++;
+                float d = info.DurationSeconds > 0.0f ? info.DurationSeconds : 0.0f;
                 if (matches == 1)
                 {
-                    matchedIndex = c;
-                    matchedDuration = info.DurationSeconds > 0.0f ? info.DurationSeconds : 0.0f;
+                    matchedIndex = idx;
+                    matchedDuration = d;
                 }
                 else
                 {
                     candidateDurations ??= new List<float> { matchedDuration };
-                    candidateDurations.Add(info.DurationSeconds > 0.0f ? info.DurationSeconds : 0.0f);
+                    candidateDurations.Add(d);
+                }
+            }
+
+            bool matchedByIdentity = false;
+            if (!string.IsNullOrEmpty(clipId) && anyClipHasId)
+            {
+                matchedByIdentity = true;
+                if (!string.IsNullOrEmpty(sourceGuid))
+                {
+                    for (uint c = 0; c < clipCount; ++c)
+                    {
+                        AnimationClipInfo info = anims.GetClipInfo(inst.Entity, c);
+                        if (string.Equals(clipId, info.ClipId, StringComparison.Ordinal) &&
+                            string.Equals(sourceGuid, info.SourceGuid, StringComparison.Ordinal))
+                        {
+                            RecordMatch(c, info);
+                        }
+                    }
+                }
+                if (matches == 0)
+                {
+                    for (uint c = 0; c < clipCount; ++c)
+                    {
+                        AnimationClipInfo info = anims.GetClipInfo(inst.Entity, c);
+                        if (!string.Equals(clipId, info.ClipId, StringComparison.Ordinal)) continue;
+                        if (!string.IsNullOrEmpty(sourceGuid) && !string.IsNullOrEmpty(info.SourceGuid)) continue;
+                        RecordMatch(c, info);
+                    }
+                }
+            }
+
+            if (!matchedByIdentity)
+            {
+                for (uint c = 0; c < clipCount; ++c)
+                {
+                    AnimationClipInfo info = anims.GetClipInfo(inst.Entity, c);
+                    if (!string.Equals(clipName, info.Name, StringComparison.Ordinal)) continue;
+                    RecordMatch(c, info);
                 }
             }
 
@@ -1465,8 +1522,9 @@ public sealed class AnimatorHost
             AnimationClipBindingStatus status = matches == 0 ? AnimationClipBindingStatus.Missing : AnimationClipBindingStatus.Ambiguous;
             if (status != prevStateStatus)
             {
+                string label = !string.IsNullOrEmpty(clipId) && string.IsNullOrEmpty(clipName) ? clipId : clipName;
                 var diag = new AnimationBindingDiagnostic(
-                    inst.Entity, stateIdx, stateName, clipName, status, matches,
+                    inst.Entity, stateIdx, stateName, label, status, matches,
                     candidateDurations?.ToArray());
                 _bindingDiagnostics.Add(diag);
                 OnBindingDiagnostic?.Invoke(diag);
@@ -1486,8 +1544,9 @@ public sealed class AnimatorHost
                 {
                     uint prevCi = inst.ChildClipIndices[s][c];
                     float prevCd = inst.ChildClipDurations[s][c];
+                    AnimationBlend1DChild child = st.Blend1D.Children[c];
                     AnimationClipBindingStatus cst = ResolveSingleClip(
-                        s, st.Name, st.Blend1D.Children[c].ClipName, prevSt,
+                        s, st.Name, child.ClipName, child.ClipId, child.SourceGuid, prevSt,
                         out inst.ChildClipIndices[s][c], out inst.ChildClipDurations[s][c]);
                     if (cst != AnimationClipBindingStatus.Bound) worst = cst;
                     if (s == curState && (inst.ChildClipIndices[s][c] != prevCi || MathF.Abs(inst.ChildClipDurations[s][c] - prevCd) > 1e-6f))
@@ -1500,7 +1559,7 @@ public sealed class AnimatorHost
             else
             {
                 inst.ClipBindingStates[s] = ResolveSingleClip(
-                    s, st.Name, st.ClipName, prevSt, out inst.ClipIndices[s], out inst.ClipDurations[s]);
+                    s, st.Name, st.ClipName, st.ClipId, st.SourceGuid, prevSt, out inst.ClipIndices[s], out inst.ClipDurations[s]);
             }
         }
         inst.ClipBindingsResolved = true;
@@ -1630,7 +1689,7 @@ public sealed class AnimatorHost
         {
             inst.EffectiveDurationSeconds = inst.ClipDurations[toState];
             if (bound && !inst.UsesPoseSubmission)
-                context.Animations.Play(inst.Entity, state.ClipName, state.Loop, state.Speed, blendDuration);
+                PlaySingleClipByIndex(inst, context, toState, blendDuration);
         }
 
         if (fromState >= 0)
@@ -1640,6 +1699,22 @@ public sealed class AnimatorHost
         }
         if (bound)
             EmitStateEventsInRange(inst, context, toState, minInclusive: 0.0f, maxInclusive: 0.0f, includeMin: true, traceEvents);
+    }
+
+    private static void PlaySingleClipByIndex(
+        AnimatorInstance inst, IGameContext context, int stateIndex, float blendDurationSeconds)
+    {
+        AnimationStateDef state = inst.Graph.StateArray[stateIndex];
+        Span<AnimationPlayCommand> cmd = stackalloc AnimationPlayCommand[1];
+        cmd[0] = new AnimationPlayCommand(
+            inst.Entity,
+            inst.ClipIndices[stateIndex],
+            0.0f,
+            state.Speed,
+            blendDurationSeconds,
+            state.Loop,
+            RestartIfSameClip: true);
+        context.Animations.PlayBatch(cmd);
     }
 
     private static void AdvanceClockAndEmitEvents(

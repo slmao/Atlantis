@@ -74,6 +74,8 @@ struct AnimationLibraryClip {
   std::uint32_t channelCount = 0;
   std::string targetKind = "skinned";  // "skinned" or "rigid"
   std::uint32_t sourceClipIndex = 0;
+  std::string artifactPath;            // Optional relative .aanim path beside .animlib.json (Spec 0303 R2).
+  std::string contentHash;             // Optional clip artifact content hash.
 };
 
 struct AnimationImportDiagnostic {

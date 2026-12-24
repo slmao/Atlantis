@@ -41,6 +41,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     internal bool SupportsAnimationPoseSubmission => _abiMinor >= 14u;
     internal bool SupportsAnimationLayeredPoses => _abiMinor >= 16u;
     internal bool SupportsDynamicLightsAndWind => _abiMinor >= 20u;
+    internal bool SupportsAnimationClipIdentity => _abiMinor >= 21u;
 
     internal static nint ActiveHandle
     {
@@ -353,7 +354,28 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         _boundaryCrossings++;
         if (rc != (int)NativeResult.Ok)
             throw new KeyNotFoundException($"GetAnimationClipInfo({entity}, {clipIndex}) failed ({(NativeResult)rc}): {LastError()}");
-        return new AnimationClipInfo(info.GetName(), info.DurationSeconds, info.IsSkinned != 0, info.JointCount);
+        string clipId = string.Empty;
+        string sourceGuid = string.Empty;
+        if (SupportsAnimationClipIdentity)
+        {
+            byte* clipIdBuf = stackalloc byte[128];
+            byte* sourceGuidBuf = stackalloc byte[64];
+            int idRc = NativeMethods.atlantis_rt_animation_get_clip_identity(
+                _handle, in guid, clipIndex, clipIdBuf, 128u, sourceGuidBuf, 64u);
+            if (idRc == (int)NativeResult.Ok)
+            {
+                clipId = ReadNullTerminatedUtf8(clipIdBuf, 128);
+                sourceGuid = ReadNullTerminatedUtf8(sourceGuidBuf, 64);
+            }
+        }
+        return new AnimationClipInfo(info.GetName(), info.DurationSeconds, info.IsSkinned != 0, info.JointCount, clipId, sourceGuid);
+    }
+
+    private static string ReadNullTerminatedUtf8(byte* ptr, int maxLen)
+    {
+        int len = 0;
+        while (len < maxLen && ptr[len] != 0) len++;
+        return len == 0 ? string.Empty : System.Text.Encoding.UTF8.GetString(new ReadOnlySpan<byte>(ptr, len));
     }
 
     internal void PlayAnimation(EntityGuid entity, string clipName, bool loop, float speed, float blendDurationSeconds)
