@@ -49,6 +49,12 @@ public sealed record AnimSocketPreviewPose(
     float[] WorldPosition,
     string PreviewPropName);
 
+public sealed record AnimLivePosePreview(
+    IReadOnlyList<float[]> JointPositions,
+    IReadOnlyList<int> JointParents,
+    IReadOnlyList<AnimSocketPreviewPose> SocketPoses,
+    bool IsLiveEvaluated);
+
 // Headless, Avalonia-free Controller Graph Editor workspace model sharing AnimationAuthoringSession & loopback server (Spec 0277 A3 R4).
 public sealed class AnimationControllerWorkspaceModel : IDisposable
 {
@@ -462,6 +468,42 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
 
         float[] worldPos = { worldMat[12], worldMat[13], worldMat[14] };
         return new AnimSocketPreviewPose(sock.Id, sock.Name, sock.BoneName, worldPos, sock.PreviewPropName);
+    }
+
+    // Evaluates current FK skeleton joints & socket world positions for Controller Live Pose PiP (Spec 0297 R1).
+    public AnimLivePosePreview? EvaluateLivePosePreview()
+    {
+        SkeletonDescriptorDoc? skel = ActiveSkeleton;
+        if (skel is null || skel.Bones.Count == 0) return null;
+
+        float[][]? liveGlobals = TryEvaluateCurrentLiveBoneGlobals(skel);
+        bool isLive = liveGlobals is not null;
+        float[][] globals = liveGlobals ?? AnimPoseMath.ComputeBindBoneGlobalMatrices(skel);
+
+        int n = skel.Bones.Count;
+        var jointPos = new float[n][];
+        var jointParents = new int[n];
+        for (int j = 0; j < n; ++j)
+        {
+            float[] m = j < globals.Length ? globals[j] : AnimPoseMath.IdentityMat4();
+            jointPos[j] = new[] { m[12], m[13], m[14] };
+            jointParents[j] = skel.Bones[j].ParentIndex;
+        }
+
+        var sockets = new List<AnimSocketPreviewPose>();
+        if (_cachedDoc is not null)
+        {
+            foreach (AnimBoneSocketDoc sk in _cachedDoc.Sockets)
+            {
+                int boneIdx = skel.Bones.FindIndex(b => string.Equals(b.Name, sk.BoneName, StringComparison.Ordinal));
+                if (boneIdx < 0 || boneIdx >= globals.Length) continue;
+                AnimJointTrs offset = AnimJointTrs.FromArrays(sk.LocalPosition, sk.LocalRotationXyzw, sk.LocalScale);
+                float[] worldMat = AnimPoseMath.MulMat4(globals[boneIdx], AnimPoseMath.ComposeTrsMat4(in offset));
+                sockets.Add(new AnimSocketPreviewPose(sk.Id, sk.Name, sk.BoneName,
+                    new[] { worldMat[12], worldMat[13], worldMat[14] }, sk.PreviewPropName));
+            }
+        }
+        return new AnimLivePosePreview(jointPos, jointParents, sockets, isLive);
     }
 
     private float[][]? TryEvaluateCurrentLiveBoneGlobals(SkeletonDescriptorDoc skel)

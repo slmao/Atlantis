@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Atlantis.Animation.Authoring;
@@ -9,7 +10,6 @@ using Atlantis.Editor.UiEditor;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -18,77 +18,205 @@ using Avalonia.Threading;
 
 namespace Atlantis.Editor.AnimationEditor;
 
-// Avalonia Animation Editor hosting Clip Preview/Event Tracks (A2) and State Machine Controller Graph (A3).
+// Studio Avalonia Animation Editor shell hosting Clip, Controller, and Debug workspaces (Spec 0297 R2–R5).
 public sealed class AnimationEditorWindow : Window
 {
     private readonly AnimationEditorWorkspaceModel _ws;
     private readonly AnimationControllerWorkspaceModel _ctrl;
     private readonly DispatcherTimer _playTimer;
 
-    private readonly Button _tabClipBtn = new() { Content = "Clip", Height = 26 };
-    private readonly Button _tabCtrlBtn = new() { Content = "Controller", Height = 26 };
-    private readonly Button _tabDebugBtn = new() { Content = "Debug", Height = 26 };
-    private readonly StackPanel _clipTransportBar = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
-    private readonly StackPanel _ctrlTransportBar = new() { Orientation = Orientation.Horizontal, Spacing = 6, IsVisible = false };
-    private readonly StackPanel _debugTransportBar = new() { Orientation = Orientation.Horizontal, Spacing = 6, IsVisible = false };
-    private readonly Grid _clipBody = new() { ColumnDefinitions = new ColumnDefinitions("240,*,280") };
-    private readonly Grid _ctrlBody = new() { ColumnDefinitions = new ColumnDefinitions("250,*,300"), IsVisible = false };
-    private readonly Grid _debugBody = new() { ColumnDefinitions = new ColumnDefinitions("280,*,300"), IsVisible = false };
+    // Header chrome.
+    private readonly StackPanel _docTabsStrip = new() { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Bottom };
+    private readonly Border _loopbackPill;
+    private readonly Border _loopbackDot = new() { Width = 6, Height = 6, CornerRadius = new CornerRadius(3), VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _loopbackText = new() { FontSize = 11, FontFamily = UiEditorTheme.MonoFont, VerticalAlignment = VerticalAlignment.Center };
 
-    // Clip tab controls.
-    private readonly TextBlock _readoutText = new() { FontFamily = UiEditorTheme.MonoFont, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _statusText = new() { FontFamily = UiEditorTheme.MonoFont, FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Button _playBtn = new() { Content = "Play", Height = 26, Padding = new Thickness(10, 0) };
-    private readonly ToggleButton _loopToggle = new() { Content = "Loop", Height = 26, Padding = new Thickness(8, 0) };
-    private readonly ToggleButton _bindPoseToggle = new() { Content = "Bind Pose", Height = 26, Padding = new Thickness(8, 0) };
-    private readonly ToggleButton _skeletonToggle = new() { Content = "Skeleton", Height = 26, Padding = new Thickness(8, 0), IsChecked = true };
-    private readonly ToggleButton _rootTrajToggle = new() { Content = "Root Traj", Height = 26, Padding = new Thickness(8, 0), IsChecked = true };
-    private readonly ComboBox _speedCombo = new() { ItemsSource = new[] { "0.25x", "0.5x", "1x", "2x" }, SelectedIndex = 2, Width = 72, Height = 26 };
-    private readonly ComboBox _fpsCombo = new() { ItemsSource = new[] { "24 fps", "30 fps", "60 fps" }, SelectedIndex = 1, Width = 78, Height = 26 };
-    private readonly Slider _scrubSlider = new() { Minimum = 0.0, Maximum = 1.0, Value = 0.0, Margin = new Thickness(6, 0) };
-    private readonly Canvas _previewCanvas = new() { ClipToBounds = true, Background = UiEditorTheme.InsetBg };
+    // Segmented mode switcher & mode-aware toolbar groups.
+    private readonly Button _segClipBtn;
+    private readonly Button _segCtrlBtn;
+    private readonly Button _segDebugBtn;
+    private readonly StackPanel _clipToolbarGroup = new() { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel _ctrlToolbarGroup = new() { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
+    private readonly StackPanel _debugToolbarGroup = new() { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
+    private readonly Button _undoBtn;
+    private readonly Button _redoBtn;
+    private readonly Button _saveOrApplyBtn;
+    private readonly TextBlock _saveOrApplyLabel = new() { Text = "Apply", FontSize = 11.5, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
+
+    // Clip workspace controls.
+    private readonly Grid _clipWorkspace = new() { ColumnDefinitions = new ColumnDefinitions("268,4,*,4,328") };
+    private readonly Button _playBtn;
+    private readonly TextBlock _playBtnLabel = new() { Text = "Play", FontSize = 11.5, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+    private readonly ToggleButton _loopToggle;
+    private readonly ToggleButton _bindPoseToggle;
+    private readonly ToggleButton _skeletonToggle;
+    private readonly ToggleButton _rootTrajToggle;
+    private readonly ToggleButton _socketsToggle;
+    private readonly ComboBox _speedCombo = AnimEditorTheme.MakeCompactCombo(new[] { "0.25x", "0.5x", "1x", "2x" }, 2, 70);
+    private readonly ComboBox _fpsCombo = AnimEditorTheme.MakeCompactCombo(new[] { "24 fps", "30 fps", "60 fps" }, 1, 88);
+    private readonly TextBlock _clipReadoutText = new() { FontFamily = UiEditorTheme.MonoFont, FontSize = 11.5, Foreground = UiEditorTheme.CyanText, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBox _clipSearchBox;
     private readonly StackPanel _projectClipsPanel = new() { Spacing = 4 };
     private readonly StackPanel _slicesPanel = new() { Spacing = 4 };
-    private readonly StackPanel _tracksPanel = new() { Spacing = 6 };
-    private readonly StackPanel _diagnosticsPanel = new() { Spacing = 4 };
-    private readonly TextBlock _inspectorText = new() { FontFamily = UiEditorTheme.MonoFont, FontSize = 11, TextWrapping = TextWrapping.Wrap };
+    private readonly AnimViewportControl _clipViewport = new(compact: false);
+    private readonly AnimTimelinePanel _timelinePanel;
+    private readonly StackPanel _clipInspectorCards = new() { Spacing = 10 };
 
-    // Debug tab controls (E03).
-    private readonly TextBlock _debugReadoutText = new() { FontFamily = UiEditorTheme.MonoFont, FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
-    private readonly StackPanel _debugCharsPanel = new() { Spacing = 4 };
-    private readonly StackPanel _debugTargetsPanel = new() { Spacing = 4 };
-    private readonly Slider _debugTickSlider = new() { Minimum = 0, Maximum = 0, Value = 0, Margin = new Thickness(8, 4) };
-    private readonly TextBlock _debugTickSummary = new() { FontFamily = UiEditorTheme.MonoFont, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4) };
-    private readonly StackPanel _debugEdgesPanel = new() { Spacing = 4, Margin = new Thickness(8, 4) };
-    private readonly TextBlock _debugDetailsText = new() { FontFamily = UiEditorTheme.MonoFont, FontSize = 11, TextWrapping = TextWrapping.Wrap };
-
-    // Controller Graph tab controls (A3).
-    private readonly Canvas _graphCanvas = new() { ClipToBounds = true, Background = UiEditorTheme.InsetBg };
-    private readonly StackPanel _paramsPanel = new() { Spacing = 6 };
-    private readonly StackPanel _clipsPanel = new() { Spacing = 4 };
-    private readonly TextBlock _ctrlInspectorText = new() { FontFamily = UiEditorTheme.MonoFont, FontSize = 11, TextWrapping = TextWrapping.Wrap };
-    private readonly StackPanel _orderedEdgesPanel = new() { Spacing = 4 };
-    private readonly StackPanel _ctrlDiagPanel = new() { Spacing = 4 };
-    private readonly TextBlock _simReadoutText = new() { FontFamily = UiEditorTheme.MonoFont, FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+    // Controller workspace controls.
+    private readonly Grid _ctrlWorkspace = new() { ColumnDefinitions = new ColumnDefinitions("268,4,*,4,336"), IsVisible = false };
+    private readonly TextBlock _simReadoutText = new() { FontFamily = UiEditorTheme.MonoFont, FontSize = 11.5, Foreground = UiEditorTheme.SuccessText, VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel _ctrlLeftCards = new() { Spacing = 10 };
+    private readonly AnimControllerGraphCanvas _ctrlGraphCanvas;
+    private readonly Button _subInspectorBtn;
+    private readonly Button _subMasksBtn;
+    private readonly Button _subSocketsBtn;
+    private readonly StackPanel _ctrlRightCards = new() { Spacing = 10 };
+    private int _ctrlSubTab;
     private float _blendPreviewParam = 3.0f;
+
+    // Debug workspace controls.
+    private readonly AnimDebugPanel _debugWorkspace;
+    private readonly TextBlock _debugReadoutText = new() { FontFamily = UiEditorTheme.MonoFont, FontSize = 11.5, Foreground = UiEditorTheme.ComponentText, VerticalAlignment = VerticalAlignment.Center };
+
+    // Studio status bar.
+    private readonly TextBlock _sbLeft = new() { FontFamily = UiEditorTheme.MonoFont, FontSize = 11, Foreground = UiEditorTheme.Muted, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _sbCenter = new() { FontFamily = UiEditorTheme.MonoFont, FontSize = 11, Foreground = UiEditorTheme.Subtle, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock _sbRight = new() { FontFamily = UiEditorTheme.MonoFont, FontSize = 11, Foreground = UiEditorTheme.Subtle, VerticalAlignment = VerticalAlignment.Center };
 
     private bool _syncingUi;
     private bool _allowCloseWithoutPrompt;
-    private Point _dragStartPointer;
-    private float _dragStartNodeX;
-    private float _dragStartNodeY;
+    private string? _lastSaveBanner;
 
-    public AnimationEditorWindow(AnimationEditorWorkspaceModel workspace, AnimationControllerWorkspaceModel? controllerWorkspace = null)
+    public AnimationEditorWindow(
+        AnimationEditorWorkspaceModel workspace,
+        AnimationControllerWorkspaceModel? controllerWorkspace = null,
+        bool suppressClosePrompt = false)
     {
         _ws = workspace;
         _ctrl = controllerWorkspace ?? new AnimationControllerWorkspaceModel();
+        _allowCloseWithoutPrompt = suppressClosePrompt;
         _ws.PreviewSocketsProvider ??= () => (IReadOnlyList<AnimBoneSocketDoc>?)_ctrl.Document?.Sockets ?? Array.Empty<AnimBoneSocketDoc>();
+
         Title = "Atlantis Animation Editor";
-        Width = 1280;
-        Height = 780;
+        Width = 1380;
+        Height = 860;
         Background = UiEditorTheme.AppBg;
         Foreground = UiEditorTheme.Ink;
         FontFamily = UiEditorTheme.UiFont;
+
+        // Loopback pill.
+        var loopRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        loopRow.Children.Add(_loopbackDot);
+        loopRow.Children.Add(_loopbackText);
+        _loopbackPill = new Border
+        {
+            Height = 24,
+            Padding = new Thickness(9, 0),
+            CornerRadius = new CornerRadius(999),
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = loopRow,
+        };
+
+        // Mode switcher segments.
+        _segClipBtn = AnimEditorTheme.MakeSegmentButton(AnimEditorTheme.IconFilm, "Clip", () => SwitchTab(AnimationWorkspaceTab.Clip));
+        _segCtrlBtn = AnimEditorTheme.MakeSegmentButton(AnimEditorTheme.IconGraph, "Controller", () => SwitchTab(AnimationWorkspaceTab.Controller));
+        _segDebugBtn = AnimEditorTheme.MakeSegmentButton(AnimEditorTheme.IconDebug, "Debug", () => SwitchTab(AnimationWorkspaceTab.Debug));
+
+        // Common right-toolbar Undo / Redo / Save-or-Apply controls.
+        _undoBtn = AnimEditorTheme.MakeIconButton(UiEditorTheme.IconUndo, "Undo (Ctrl+Z)", ExecuteUndo);
+        _redoBtn = AnimEditorTheme.MakeIconButton(UiEditorTheme.IconRedo, "Redo (Ctrl+Y)", ExecuteRedo);
+        var saveRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+        saveRow.Children.Add(UiEditorTheme.CreateIcon(UiEditorTheme.IconSave, Brushes.White, 12.5));
+        saveRow.Children.Add(_saveOrApplyLabel);
+        _saveOrApplyBtn = new Button
+        {
+            Content = saveRow,
+            Height = 27,
+            MinHeight = 27,
+            Padding = new Thickness(10, 0),
+            Background = UiEditorTheme.Primary,
+            BorderBrush = UiEditorTheme.PrimaryBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _saveOrApplyBtn.Click += async (_, _) => await ExecutePrimaryCommitAsync();
+
+        // Clip transport controls.
+        var playRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+        playRow.Children.Add(UiEditorTheme.CreateIcon(UiEditorTheme.IconPlay, UiEditorTheme.SuccessText, 11.5, filled: true));
+        playRow.Children.Add(_playBtnLabel);
+        _playBtn = new Button
+        {
+            Content = playRow,
+            Height = 27,
+            MinHeight = 27,
+            Padding = new Thickness(10, 0),
+            Background = UiEditorTheme.SuccessSoft,
+            BorderBrush = UiEditorTheme.SuccessBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _playBtn.Click += (_, _) => _ws.TogglePlay();
+
+        _loopToggle = AnimEditorTheme.MakeOverlayToggle("Loop", _ws.Loop, v => { if (!_syncingUi) _ws.SetLoop(v); }, AnimEditorTheme.IconLoop);
+        _bindPoseToggle = AnimEditorTheme.MakeOverlayToggle("Bind", _ws.ShowBindPose, v => { if (!_syncingUi) _ws.SetShowBindPose(v); });
+        _skeletonToggle = AnimEditorTheme.MakeOverlayToggle("Skeleton", _ws.ShowSkeletonOverlay, v => { if (!_syncingUi) _ws.SetShowSkeletonOverlay(v); }, AnimEditorTheme.IconBone);
+        _rootTrajToggle = AnimEditorTheme.MakeOverlayToggle("Root", _ws.ShowRootTrajectory, v => { if (!_syncingUi) _ws.SetShowRootTrajectory(v); }, AnimEditorTheme.IconTrajectory);
+        _socketsToggle = AnimEditorTheme.MakeOverlayToggle("Sockets", _ws.ShowSockets, v => { if (!_syncingUi) _ws.SetShowSockets(v); }, AnimEditorTheme.IconSocket);
+
+        _clipSearchBox = new TextBox
+        {
+            PlaceholderText = "Filter clips...",
+            Height = 26,
+            MinHeight = 26,
+            FontSize = 11.5,
+            Background = UiEditorTheme.InsetBg,
+            BorderBrush = UiEditorTheme.LineStrong,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(7, 3),
+            VerticalContentAlignment = VerticalAlignment.Center,
+        };
+        _clipSearchBox.TextChanged += (_, _) => { if (!_syncingUi) _ws.SetClipSearchFilter(_clipSearchBox.Text); };
+
+        _timelinePanel = new AnimTimelinePanel(_ws);
+        _ctrlGraphCanvas = new AnimControllerGraphCanvas(_ctrl, readOnly: false, showLivePip: true);
+        _debugWorkspace = new AnimDebugPanel(_ctrl, () => SwitchTab(AnimationWorkspaceTab.Controller)) { IsVisible = false };
+
+        _subInspectorBtn = AnimEditorTheme.MakeSegmentButton(AnimEditorTheme.IconSliders, "Inspector", () => SetControllerSubTab(0));
+        _subMasksBtn = AnimEditorTheme.MakeSegmentButton(AnimEditorTheme.IconLayers, "Masks & Slot", () => SetControllerSubTab(1));
+        _subSocketsBtn = AnimEditorTheme.MakeSegmentButton(AnimEditorTheme.IconSocket, "Sockets", () => SetControllerSubTab(2));
+
+        BuildClipToolbar();
+        BuildControllerToolbar();
+        BuildDebugToolbar();
+        BuildClipWorkspace();
+        BuildControllerWorkspace();
+
+        var shell = new Grid { RowDefinitions = new RowDefinitions("38,42,*,24") };
+        Control header = BuildStudioHeader();
+        Grid.SetRow(header, 0);
+        shell.Children.Add(header);
+
+        Control toolbar = BuildStudioToolbar();
+        Grid.SetRow(toolbar, 1);
+        shell.Children.Add(toolbar);
+
+        var bodyHost = new Grid();
+        bodyHost.Children.Add(_clipWorkspace);
+        bodyHost.Children.Add(_ctrlWorkspace);
+        bodyHost.Children.Add(_debugWorkspace);
+        Grid.SetRow(bodyHost, 2);
+        shell.Children.Add(bodyHost);
+
+        Control statusBar = BuildStatusBar();
+        Grid.SetRow(statusBar, 3);
+        shell.Children.Add(statusBar);
+
+        Content = shell;
 
         _playTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16.6) };
         _playTimer.Tick += (_, _) =>
@@ -97,99 +225,153 @@ public sealed class AnimationEditorWindow : Window
                 _ws.AdvancePlayback(1.0f / 60.0f);
         };
         _playTimer.Start();
-        Closed += (_, _) => _playTimer.Stop();
 
-        Content = BuildLayout();
+        KeyDown += OnShortcutKeyDown;
+        Closing += OnWindowClosing;
         _ws.StateChanged += OnModelStateChanged;
         _ctrl.StateChanged += OnModelStateChanged;
         Closed += (_, _) =>
         {
+            _playTimer.Stop();
             _ws.StateChanged -= OnModelStateChanged;
             _ctrl.StateChanged -= OnModelStateChanged;
         };
-        Closing += OnWindowClosing;
+
         RefreshView();
     }
 
-    private void OnModelStateChanged() => Dispatcher.UIThread.Post(RefreshView);
+    public AnimationEditorWorkspaceModel ClipWorkspace => _ws;
+    public AnimationControllerWorkspaceModel ControllerWorkspace => _ctrl;
 
-    private Control BuildLayout()
-    {
-        var root = new DockPanel();
-
-        _tabClipBtn.Click += (_, _) => SwitchTab(AnimationWorkspaceTab.Clip);
-        _tabCtrlBtn.Click += (_, _) => SwitchTab(AnimationWorkspaceTab.Controller);
-        _tabDebugBtn.Click += (_, _) => SwitchTab(AnimationWorkspaceTab.Debug);
-
-        BuildClipTransport();
-        BuildControllerTransport();
-        BuildDebugTransport();
-        BuildClipBody();
-        BuildControllerBody();
-        BuildDebugBody();
-
-        var toolbar = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            Margin = new Thickness(10, 6),
-            Children = { _tabClipBtn, _tabCtrlBtn, _tabDebugBtn, new Border { Width = 10 }, _clipTransportBar, _ctrlTransportBar, _debugTransportBar },
-        };
-        var topBar = new Border
-        {
-            Background = UiEditorTheme.ToolbarBg,
-            BorderBrush = UiEditorTheme.Line,
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = toolbar,
-        };
-        DockPanel.SetDock(topBar, Dock.Top);
-        root.Children.Add(topBar);
-
-        var statusBar = new Border
-        {
-            Background = UiEditorTheme.StatusBarBg,
-            BorderBrush = UiEditorTheme.Line,
-            BorderThickness = new Thickness(0, 1, 0, 0),
-            Padding = new Thickness(10, 4),
-            Child = _statusText,
-        };
-        DockPanel.SetDock(statusBar, Dock.Bottom);
-        root.Children.Add(statusBar);
-
-        var bodyHost = new Grid();
-        bodyHost.Children.Add(_clipBody);
-        bodyHost.Children.Add(_ctrlBody);
-        bodyHost.Children.Add(_debugBody);
-        root.Children.Add(bodyHost);
-        return root;
-    }
-
-    private void SwitchTab(AnimationWorkspaceTab tab)
+    public void SwitchTab(AnimationWorkspaceTab tab)
     {
         _ws.ActiveTab = tab;
         RefreshView();
     }
 
-    private void BuildClipTransport()
+    private void SetControllerSubTab(int index)
     {
-        var loadLibBtn = new Button { Content = "Load Library...", Height = 26, Padding = new Thickness(8, 0) };
-        var stepBack = new Button { Content = "-1f", Height = 26, Padding = new Thickness(8, 0) };
-        var stepFwd = new Button { Content = "+1f", Height = 26, Padding = new Thickness(8, 0) };
-        var undoBtn = new Button { Content = "Undo", Height = 26, Padding = new Thickness(8, 0) };
-        var redoBtn = new Button { Content = "Redo", Height = 26, Padding = new Thickness(8, 0) };
-        var applyBtn = new Button { Content = "Apply", Height = 26, Padding = new Thickness(10, 0) };
+        _ctrlSubTab = index;
+        RefreshView();
+    }
 
-        loadLibBtn.Click += async (_, _) => await LoadLibraryFileAsync();
-        _playBtn.Click += (_, _) => _ws.TogglePlay();
-        stepBack.Click += (_, _) => _ws.StepFrame(-1);
-        stepFwd.Click += (_, _) => _ws.StepFrame(1);
-        undoBtn.Click += (_, _) => _ws.Undo();
-        redoBtn.Click += (_, _) => _ws.Redo();
-        applyBtn.Click += (_, _) => _ws.TryApplyPublish(out _);
-        _loopToggle.IsCheckedChanged += (_, _) => { if (!_syncingUi) _ws.SetLoop(_loopToggle.IsChecked == true); };
-        _bindPoseToggle.IsCheckedChanged += (_, _) => { if (!_syncingUi) _ws.SetShowBindPose(_bindPoseToggle.IsChecked == true); };
-        _skeletonToggle.IsCheckedChanged += (_, _) => { if (!_syncingUi) _ws.SetShowSkeletonOverlay(_skeletonToggle.IsChecked == true); };
-        _rootTrajToggle.IsCheckedChanged += (_, _) => { if (!_syncingUi) _ws.SetShowRootTrajectory(_rootTrajToggle.IsChecked == true); };
+    private void OnModelStateChanged() => Dispatcher.UIThread.Post(RefreshView);
+
+    private Control BuildStudioHeader()
+    {
+        var brandMark = new Border
+        {
+            Width = 20,
+            Height = 20,
+            CornerRadius = new CornerRadius(5),
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
+                GradientStops = { new GradientStop(Color.FromUInt32(0xFF2867EB), 0), new GradientStop(Color.FromUInt32(0xFF38BDF8), 1) },
+            },
+            Child = UiEditorTheme.CreateIcon(AnimEditorTheme.IconFilm, Brushes.White, 11),
+        };
+        var brandRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 7,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                brandMark,
+                new TextBlock { Text = "Atlantis Animation Editor", FontWeight = FontWeight.Bold, FontSize = 12.5, Foreground = UiEditorTheme.Ink, VerticalAlignment = VerticalAlignment.Center },
+            },
+        };
+        var brandBorder = new Border
+        {
+            Padding = new Thickness(0, 0, 12, 0),
+            Margin = new Thickness(0, 0, 10, 0),
+            BorderBrush = UiEditorTheme.Line,
+            BorderThickness = new Thickness(0, 0, 1, 0),
+            Child = brandRow,
+        };
+
+        var dock = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(brandBorder, Dock.Left);
+        DockPanel.SetDock(_loopbackPill, Dock.Right);
+        dock.Children.Add(brandBorder);
+        dock.Children.Add(_loopbackPill);
+        dock.Children.Add(new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = _docTabsStrip,
+        });
+
+        return new Border
+        {
+            Background = UiEditorTheme.TitleBarBg,
+            BorderBrush = UiEditorTheme.LineSubtle,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(12, 0, 10, 0),
+            Child = dock,
+        };
+    }
+
+    private Control BuildStudioToolbar()
+    {
+        var leftGroup = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                AnimEditorTheme.WrapSegmented(_segClipBtn, _segCtrlBtn, _segDebugBtn),
+                UiEditorTheme.CreateSeparatorV(),
+            },
+        };
+
+        var centerHost = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { _clipToolbarGroup, _ctrlToolbarGroup, _debugToolbarGroup },
+        };
+
+        var rightGroup = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 5,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { _undoBtn, _redoBtn, UiEditorTheme.CreateSeparatorV(), _saveOrApplyBtn },
+        };
+
+        var dock = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(leftGroup, Dock.Left);
+        DockPanel.SetDock(rightGroup, Dock.Right);
+        dock.Children.Add(leftGroup);
+        dock.Children.Add(rightGroup);
+        dock.Children.Add(new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = centerHost,
+        });
+
+        return new Border
+        {
+            Background = UiEditorTheme.ToolbarBg,
+            BorderBrush = UiEditorTheme.Line,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(12, 0),
+            Child = dock,
+        };
+    }
+
+    private void BuildClipToolbar()
+    {
+        var loadBtn = AnimEditorTheme.MakeGhostButton(UiEditorTheme.IconFolder, "Library…", async () => await LoadLibraryFileAsync(), "Load .animlib.json");
+        var stepBack = AnimEditorTheme.MakeIconButton(AnimEditorTheme.IconStepBack, "Step Back -1 frame (,)", () => _ws.StepFrame(-1));
+        var stepFwd = AnimEditorTheme.MakeIconButton(AnimEditorTheme.IconStepFwd, "Step Forward +1 frame (.)", () => _ws.StepFrame(1));
+
         _speedCombo.SelectionChanged += (_, _) =>
         {
             if (_syncingUi) return;
@@ -202,278 +384,207 @@ public sealed class AnimationEditorWindow : Window
             float[] rates = { 24.0f, 30.0f, 60.0f };
             if (_fpsCombo.SelectedIndex >= 0 && _fpsCombo.SelectedIndex < rates.Length) _ws.SetPreviewFps(rates[_fpsCombo.SelectedIndex]);
         };
-        _scrubSlider.PropertyChanged += (_, e) =>
+
+        var readoutChip = new Border
         {
-            if (!_syncingUi && e.Property == RangeBase.ValueProperty) _ws.ScrubToNormalized((float)_scrubSlider.Value);
+            Height = 27,
+            Padding = new Thickness(9, 0),
+            Background = UiEditorTheme.InsetBg,
+            BorderBrush = UiEditorTheme.LineStrong,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = _clipReadoutText,
         };
 
         foreach (Control c in new Control[]
                  {
-                     loadLibBtn, _playBtn, stepBack, stepFwd, _speedCombo, _loopToggle,
-                     _bindPoseToggle, _skeletonToggle, _rootTrajToggle, _fpsCombo,
-                     new Border { Width = 8 }, undoBtn, redoBtn, applyBtn,
-                     new Border { Width = 8 }, _readoutText,
+                     loadBtn, UiEditorTheme.CreateSeparatorV(),
+                     _playBtn, stepBack, stepFwd, _speedCombo, _loopToggle, _fpsCombo,
+                     UiEditorTheme.CreateSeparatorV(),
+                     _bindPoseToggle, _skeletonToggle, _rootTrajToggle, _socketsToggle,
+                     UiEditorTheme.CreateSeparatorV(), readoutChip,
                  })
         {
-            _clipTransportBar.Children.Add(c);
+            _clipToolbarGroup.Children.Add(c);
         }
     }
 
-    private void BuildControllerTransport()
+    private void BuildControllerToolbar()
     {
-        var resetSimBtn = new Button { Content = "Reset Sim", Height = 26, Padding = new Thickness(8, 0) };
-        var stepTickBtn = new Button { Content = "Step 1/60s", Height = 26, Padding = new Thickness(8, 0) };
-        var stepQuarterBtn = new Button { Content = "Step +0.25s", Height = 26, Padding = new Thickness(8, 0) };
-        var compileBtn = new Button { Content = "Compile", Height = 26, Padding = new Thickness(8, 0) };
-        var undoBtn = new Button { Content = "Undo", Height = 26, Padding = new Thickness(8, 0) };
-        var redoBtn = new Button { Content = "Redo", Height = 26, Padding = new Thickness(8, 0) };
-        var saveBtn = new Button { Content = "Save", Height = 26, Padding = new Thickness(8, 0) };
+        var resetBtn = AnimEditorTheme.MakeToolButton(AnimEditorTheme.IconResetCam, "Reset Sim", () => _ctrl.ResetSimulation());
+        var step1Btn = AnimEditorTheme.MakeToolButton(AnimEditorTheme.IconStepFwd, "Step 1/60s", () => _ctrl.StepSimulation(1.0f / 60.0f));
+        var step15Btn = AnimEditorTheme.MakeToolButton(UiEditorTheme.IconPlay, "+0.25s", () => { for (int i = 0; i < 15; ++i) _ctrl.StepSimulation(1.0f / 60.0f); }, filledIcon: true);
+        var compileBtn = AnimEditorTheme.MakeToolButton(AnimEditorTheme.IconCheck, "Compile", () => _ctrl.Compile());
 
-        resetSimBtn.Click += (_, _) => _ctrl.ResetSimulation();
-        stepTickBtn.Click += (_, _) => _ctrl.StepSimulation(1.0f / 60.0f);
-        stepQuarterBtn.Click += (_, _) => { for (int i = 0; i < 15; ++i) _ctrl.StepSimulation(1.0f / 60.0f); };
-        compileBtn.Click += (_, _) => _ctrl.Compile();
-        undoBtn.Click += (_, _) => _ctrl.Undo();
-        redoBtn.Click += (_, _) => _ctrl.Redo();
-        saveBtn.Click += async (_, _) => await SaveControllerAsync();
-
-        foreach (Control c in new Control[]
-                 {
-                     resetSimBtn, stepTickBtn, stepQuarterBtn, compileBtn,
-                     new Border { Width = 8 }, undoBtn, redoBtn, saveBtn,
-                     new Border { Width = 8 }, _simReadoutText,
-                 })
+        var simChip = new Border
         {
-            _ctrlTransportBar.Children.Add(c);
-        }
+            Height = 27,
+            Padding = new Thickness(9, 0),
+            Background = UiEditorTheme.InsetBg,
+            BorderBrush = UiEditorTheme.LineStrong,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = _simReadoutText,
+        };
+
+        foreach (Control c in new Control[] { resetBtn, step1Btn, step15Btn, UiEditorTheme.CreateSeparatorV(), compileBtn, UiEditorTheme.CreateSeparatorV(), simChip })
+            _ctrlToolbarGroup.Children.Add(c);
     }
 
-    private void BuildDebugTransport()
+    private void BuildDebugToolbar()
     {
-        var importBtn = new Button { Content = "Import Report...", Height = 26, Padding = new Thickness(10, 0) };
-        var runVerifyBtn = new Button { Content = "Run Local Verify", Height = 26, Padding = new Thickness(10, 0) };
-        var viewGraphBtn = new Button { Content = "View in Graph", Height = 26, Padding = new Thickness(8, 0) };
-        var exitBtn = new Button { Content = "Exit Playtest Observe", Height = 26, Padding = new Thickness(10, 0) };
-
-        importBtn.Click += async (_, _) => await ImportVerificationReportAsync();
-        runVerifyBtn.Click += (_, _) => _ctrl.RunLocalVerification();
-        viewGraphBtn.Click += (_, _) => SwitchTab(AnimationWorkspaceTab.Controller);
-        exitBtn.Click += (_, _) => _ctrl.ExitPlaytestObservation();
-
-        foreach (Control c in new Control[] { importBtn, runVerifyBtn, viewGraphBtn, exitBtn, new Border { Width = 8 }, _debugReadoutText })
-            _debugTransportBar.Children.Add(c);
+        var importBtn = AnimEditorTheme.MakeToolButton(UiEditorTheme.IconFolder, "Import Report…", async () => await ImportVerificationReportAsync());
+        var runBtn = AnimEditorTheme.MakeToolButton(UiEditorTheme.IconPlay, "Run Local Verify", () => _ctrl.RunLocalVerification(), primary: true, filledIcon: true);
+        var debugChip = new Border
+        {
+            Height = 27,
+            Padding = new Thickness(9, 0),
+            Background = UiEditorTheme.InsetBg,
+            BorderBrush = UiEditorTheme.LineStrong,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = _debugReadoutText,
+        };
+        foreach (Control c in new Control[] { importBtn, runBtn, UiEditorTheme.CreateSeparatorV(), debugChip })
+            _debugToolbarGroup.Children.Add(c);
     }
 
-    private void BuildDebugBody()
+    private void BuildClipWorkspace()
     {
-        var leftPane = new Border
-        {
-            BorderBrush = UiEditorTheme.Line, BorderThickness = new Thickness(0, 0, 1, 0), Padding = new Thickness(8),
-            Child = new Grid
-            {
-                RowDefinitions = new RowDefinitions("Auto,*,Auto,*"),
-                Children =
-                {
-                    PlaceRow(new TextBlock { Text = "Verified Characters", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 4) }, 0),
-                    PlaceRow(new ScrollViewer { Content = _debugCharsPanel }, 1),
-                    PlaceRow(new TextBlock { Text = "Failure Jump Targets", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 4) }, 2),
-                    PlaceRow(new ScrollViewer { Content = _debugTargetsPanel }, 3),
-                },
-            },
-        };
-        Grid.SetColumn(leftPane, 0);
-        _debugBody.Children.Add(leftPane);
-
-        _debugTickSlider.PropertyChanged += (_, e) =>
-        {
-            if (!_syncingUi && e.Property == RangeBase.ValueProperty)
-                _ctrl.ScrubPlaytestTick((int)Math.Round(_debugTickSlider.Value));
-        };
-        var centerPane = new DockPanel
-        {
-            Children =
-            {
-                DockTop(new TextBlock { Text = "Playtest Observe Timeline (Read-Only)", FontWeight = FontWeight.SemiBold, Margin = new Thickness(8, 8, 8, 2) }),
-                DockTop(_debugTickSlider),
-                DockTop(_debugTickSummary),
-                DockTop(new TextBlock { Text = "Evaluated Transitions at Current Tick", FontWeight = FontWeight.SemiBold, Margin = new Thickness(8, 8, 8, 2) }),
-                new ScrollViewer { Content = _debugEdgesPanel },
-            },
-        };
-        Grid.SetColumn(centerPane, 1);
-        _debugBody.Children.Add(centerPane);
-
-        var rightPane = new Border
-        {
-            BorderBrush = UiEditorTheme.Line, BorderThickness = new Thickness(1, 0, 0, 0), Padding = new Thickness(8),
-            Child = new DockPanel
-            {
-                Children =
-                {
-                    DockTop(new TextBlock { Text = "Observation Inspector", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 6) }),
-                    new ScrollViewer { Content = _debugDetailsText },
-                },
-            },
-        };
-        Grid.SetColumn(rightPane, 2);
-        _debugBody.Children.Add(rightPane);
-    }
-
-    private void BuildClipBody()
-    {
-        var addSliceBtn = new Button { Content = "+ Slice", Height = 24, HorizontalAlignment = HorizontalAlignment.Stretch };
-        addSliceBtn.Click += (_, _) =>
+        // Left dock: Searchable Clip Library & Non-Destructive Slices.
+        var addSliceBtn = AnimEditorTheme.MakeToolButton(AnimEditorTheme.IconPlus, "Slice", () =>
         {
             if (_ws.Document is not { } d || d.SourceDurationSeconds <= 0.05f) return;
             int idx = d.Slices.Count + 1;
             _ws.AddSlice(new AnimClipSliceDoc
             {
-                Id = $"slice_{idx}", Name = $"Slice {idx}", StartSeconds = 0.0f,
-                EndSeconds = MathF.Max(0.05f, d.SourceDurationSeconds * 0.5f), Loop = true,
+                Id = $"slice_{idx}",
+                Name = $"Slice {idx}",
+                StartSeconds = 0.0f,
+                EndSeconds = MathF.Max(0.05f, d.SourceDurationSeconds * 0.5f),
+                Loop = true,
             });
-        };
-        var leftPane = new Border
+        }, height: 22);
+
+        var leftScrollBody = new StackPanel
         {
-            BorderBrush = UiEditorTheme.Line, BorderThickness = new Thickness(0, 0, 1, 0), Padding = new Thickness(8),
-            Child = new Grid
+            Spacing = 10,
+            Children =
             {
-                RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto,*"),
-                Children =
-                {
-                    PlaceRow(new TextBlock { Text = "Project Clips", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 4) }, 0),
-                    PlaceRow(new ScrollViewer { Content = _projectClipsPanel, Margin = new Thickness(0, 0, 0, 8) }, 1),
-                    PlaceRow(new TextBlock { Text = "Non-Destructive Slices", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 4, 0, 6) }, 2),
-                    PlaceRow(addSliceBtn, 3),
-                    PlaceRow(new ScrollViewer { Content = _slicesPanel, Margin = new Thickness(0, 6, 0, 0) }, 4),
-                },
+                UiEditorTheme.CreateCard("CLIP LIBRARY", null, null, new StackPanel { Spacing = 6, Children = { _clipSearchBox, _projectClipsPanel } }),
+                UiEditorTheme.CreateCard("NON-DESTRUCTIVE SLICES", null, null, new StackPanel { Spacing = 6, Children = { addSliceBtn, _slicesPanel } }),
             },
         };
-        Grid.SetColumn(leftPane, 0);
-        _clipBody.Children.Add(leftPane);
+        var leftDock = new DockPanel { Background = UiEditorTheme.DockBg };
+        var leftHead = UiEditorTheme.CreatePaneHeader("CLIP ASSETS");
+        DockPanel.SetDock(leftHead, Dock.Top);
+        leftDock.Children.Add(leftHead);
+        leftDock.Children.Add(new ScrollViewer { Padding = new Thickness(10), Content = leftScrollBody });
 
-        var addEventBtn = new Button { Content = "+ Event @ Playhead", Height = 24, Padding = new Thickness(8, 0) };
-        addEventBtn.Click += (_, _) =>
-        {
-            if (_ws.Document is not { } d) return;
-            int idx = d.Events.Count + 1;
-            _ws.AddEvent(new AnimClipEventDoc
-            {
-                Id = $"ev_{idx}", TrackName = "footsteps", TimeSeconds = _ws.CurrentTimeSeconds, EventId = idx, Name = $"Event_{idx}",
-            });
-        };
-        var timelineHeader = new StackPanel
-        {
-            Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(8, 6),
-            Children = { new TextBlock { Text = "Event Tracks Timeline", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center }, addEventBtn },
-        };
-        var centerGrid = new Grid { RowDefinitions = new RowDefinitions("*,240") };
-        Grid.SetRow(_previewCanvas, 0);
-        centerGrid.Children.Add(_previewCanvas);
-        var timelinePane = new Border
-        {
-            BorderBrush = UiEditorTheme.Line, BorderThickness = new Thickness(0, 1, 0, 0),
-            Child = new DockPanel { Children = { DockTop(timelineHeader), DockTop(_scrubSlider), new ScrollViewer { Content = _tracksPanel, Padding = new Thickness(8, 4) } } },
-        };
-        Grid.SetRow(timelinePane, 1);
-        centerGrid.Children.Add(timelinePane);
-        Grid.SetColumn(centerGrid, 1);
-        _clipBody.Children.Add(centerGrid);
+        var leftWrap = new Border { BorderBrush = UiEditorTheme.Line, BorderThickness = new Thickness(0, 0, 1, 0), Child = leftDock };
+        Grid.SetColumn(leftWrap, 0);
+        _clipWorkspace.Children.Add(leftWrap);
 
-        var rightPane = new Border
-        {
-            BorderBrush = UiEditorTheme.Line, BorderThickness = new Thickness(1, 0, 0, 0), Padding = new Thickness(8),
-            Child = new Grid
-            {
-                RowDefinitions = new RowDefinitions("Auto,*,Auto,*"),
-                Children =
-                {
-                    PlaceRow(new TextBlock { Text = "Clip / Selection Inspector", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 4) }, 0),
-                    PlaceRow(new ScrollViewer { Content = _inspectorText }, 1),
-                    PlaceRow(new TextBlock { Text = "Diagnostics", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 4) }, 2),
-                    PlaceRow(new ScrollViewer { Content = _diagnosticsPanel }, 3),
-                },
-            },
-        };
-        Grid.SetColumn(rightPane, 2);
-        _clipBody.Children.Add(rightPane);
+        var splitL = new GridSplitter { Background = UiEditorTheme.LineSubtle, ResizeDirection = GridResizeDirection.Columns };
+        Grid.SetColumn(splitL, 1);
+        _clipWorkspace.Children.Add(splitL);
+
+        // Center: 3D FK Viewport + GridSplitter + Multi-Track Timeline.
+        var centerGrid = new Grid { RowDefinitions = new RowDefinitions("*,4,236") };
+        Grid.SetRow(_clipViewport, 0);
+        centerGrid.Children.Add(_clipViewport);
+
+        var splitH = new GridSplitter { Background = UiEditorTheme.LineSubtle, ResizeDirection = GridResizeDirection.Rows };
+        Grid.SetRow(splitH, 1);
+        centerGrid.Children.Add(splitH);
+
+        Grid.SetRow(_timelinePanel, 2);
+        centerGrid.Children.Add(_timelinePanel);
+
+        Grid.SetColumn(centerGrid, 2);
+        _clipWorkspace.Children.Add(centerGrid);
+
+        var splitR = new GridSplitter { Background = UiEditorTheme.LineSubtle, ResizeDirection = GridResizeDirection.Columns };
+        Grid.SetColumn(splitR, 3);
+        _clipWorkspace.Children.Add(splitR);
+
+        // Right dock: Grouped Card Inspector (Selected Event, Sampling, Diagnostics).
+        var rightDock = new DockPanel { Background = UiEditorTheme.DockBg };
+        var rightHead = UiEditorTheme.CreatePaneHeader("CLIP INSPECTOR");
+        DockPanel.SetDock(rightHead, Dock.Top);
+        rightDock.Children.Add(rightHead);
+        rightDock.Children.Add(new ScrollViewer { Padding = new Thickness(10), Content = _clipInspectorCards });
+
+        var rightWrap = new Border { BorderBrush = UiEditorTheme.Line, BorderThickness = new Thickness(1, 0, 0, 0), Child = rightDock };
+        Grid.SetColumn(rightWrap, 4);
+        _clipWorkspace.Children.Add(rightWrap);
     }
 
-    private void BuildControllerBody()
+    private void BuildControllerWorkspace()
     {
-        var templateBtn = new Button { Content = "New Idle/Walk/Run", Height = 24, HorizontalAlignment = HorizontalAlignment.Stretch };
-        templateBtn.Click += async (_, _) => await CreateTemplateWithDirtyGuardAsync(() =>
-        {
-            _ctrl.GenerateLocomotionTemplate(
-                "locomotion_ctrl",
-                "humanoid_v1",
-                new AnimationLibraryClipDoc { ClipId = "clip_idle", Name = "Idle", DurationSeconds = 1.0f, SkeletonSignature = "humanoid_v1" },
-                new AnimationLibraryClipDoc { ClipId = "clip_walk", Name = "Walk", DurationSeconds = 0.8f, SkeletonSignature = "humanoid_v1" },
-                new AnimationLibraryClipDoc { ClipId = "clip_run", Name = "Run", DurationSeconds = 0.5f, SkeletonSignature = "humanoid_v1" });
-        });
-        var moveTemplateBtn = new Button { Content = "New Move (1D Blend)", Height = 24, HorizontalAlignment = HorizontalAlignment.Stretch };
-        moveTemplateBtn.Click += async (_, _) => await CreateTemplateWithDirtyGuardAsync(() =>
-        {
-            _ctrl.GenerateContinuousLocomotionTemplate(
-                "locomotion_1d_ctrl",
-                "humanoid_v1",
-                new AnimationLibraryClipDoc { ClipId = "clip_idle", Name = "Idle", DurationSeconds = 1.0f, SkeletonSignature = "humanoid_v1" },
-                new AnimationLibraryClipDoc { ClipId = "clip_walk", Name = "Walk", DurationSeconds = 0.8f, SkeletonSignature = "humanoid_v1" },
-                new AnimationLibraryClipDoc { ClipId = "clip_run", Name = "Run", DurationSeconds = 0.5f, SkeletonSignature = "humanoid_v1" });
-        });
-        var templateButtons = new StackPanel { Spacing = 4, Children = { templateBtn, moveTemplateBtn } };
+        // Left dock: Templates, Live Parameters (Sim), Library Clips (+ State).
+        var leftDock = new DockPanel { Background = UiEditorTheme.DockBg };
+        var leftHead = UiEditorTheme.CreatePaneHeader("CONTROLLER & SIM");
+        DockPanel.SetDock(leftHead, Dock.Top);
+        leftDock.Children.Add(leftHead);
+        leftDock.Children.Add(new ScrollViewer { Padding = new Thickness(10), Content = _ctrlLeftCards });
 
-        var leftPane = new Border
+        var leftWrap = new Border { BorderBrush = UiEditorTheme.Line, BorderThickness = new Thickness(0, 0, 1, 0), Child = leftDock };
+        Grid.SetColumn(leftWrap, 0);
+        _ctrlWorkspace.Children.Add(leftWrap);
+
+        var splitL = new GridSplitter { Background = UiEditorTheme.LineSubtle, ResizeDirection = GridResizeDirection.Columns };
+        Grid.SetColumn(splitL, 1);
+        _ctrlWorkspace.Children.Add(splitL);
+
+        // Center: Dot-Grid Bezier Graph Canvas + Live Pose PiP.
+        Grid.SetColumn(_ctrlGraphCanvas, 2);
+        _ctrlWorkspace.Children.Add(_ctrlGraphCanvas);
+
+        var splitR = new GridSplitter { Background = UiEditorTheme.LineSubtle, ResizeDirection = GridResizeDirection.Columns };
+        Grid.SetColumn(splitR, 3);
+        _ctrlWorkspace.Children.Add(splitR);
+
+        // Right dock: 3-Subtab Workbench (Inspector | Masks & Slot | Sockets).
+        var subTabStrip = new Border
         {
-            BorderBrush = UiEditorTheme.Line, BorderThickness = new Thickness(0, 0, 1, 0), Padding = new Thickness(8),
-            Child = new Grid
-            {
-                RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto,*"),
-                Children =
-                {
-                    PlaceRow(templateButtons, 0),
-                    PlaceRow(new TextBlock { Text = "Live Parameters (Sim)", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 4) }, 1),
-                    PlaceRow(new ScrollViewer { Content = _paramsPanel }, 2),
-                    PlaceRow(new TextBlock { Text = "Library Clips (+ State)", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 4) }, 3),
-                    PlaceRow(new ScrollViewer { Content = _clipsPanel }, 4),
-                },
-            },
+            Padding = new Thickness(8, 6),
+            Background = UiEditorTheme.PaneHeaderBg,
+            BorderBrush = UiEditorTheme.Line,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = AnimEditorTheme.WrapSegmented(_subInspectorBtn, _subMasksBtn, _subSocketsBtn),
         };
-        Grid.SetColumn(leftPane, 0);
-        _ctrlBody.Children.Add(leftPane);
+        var rightDock = new DockPanel { Background = UiEditorTheme.DockBg };
+        DockPanel.SetDock(subTabStrip, Dock.Top);
+        rightDock.Children.Add(subTabStrip);
+        rightDock.Children.Add(new ScrollViewer { Padding = new Thickness(10), Content = _ctrlRightCards });
 
-        _graphCanvas.PointerMoved += OnGraphPointerMoved;
-        _graphCanvas.PointerReleased += (_, _) => _ctrl.CommitNodeDrag();
-        Grid.SetColumn(_graphCanvas, 1);
-        _ctrlBody.Children.Add(_graphCanvas);
-
-        var rightPane = new Border
-        {
-            BorderBrush = UiEditorTheme.Line, BorderThickness = new Thickness(1, 0, 0, 0), Padding = new Thickness(8),
-            Child = new Grid
-            {
-                RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto,*"),
-                Children =
-                {
-                    PlaceRow(new TextBlock { Text = "State / Edge Inspector", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 4) }, 0),
-                    PlaceRow(_ctrlInspectorText, 1),
-                    PlaceRow(new TextBlock { Text = "Ordered Transitions (Runtime)", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 4) }, 2),
-                    PlaceRow(new ScrollViewer { Content = _orderedEdgesPanel }, 3),
-                    PlaceRow(new TextBlock { Text = "Compile Diagnostics", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 4) }, 4),
-                    PlaceRow(new ScrollViewer { Content = _ctrlDiagPanel }, 5),
-                },
-            },
-        };
-        Grid.SetColumn(rightPane, 2);
-        _ctrlBody.Children.Add(rightPane);
+        var rightWrap = new Border { BorderBrush = UiEditorTheme.Line, BorderThickness = new Thickness(1, 0, 0, 0), Child = rightDock };
+        Grid.SetColumn(rightWrap, 4);
+        _ctrlWorkspace.Children.Add(rightWrap);
     }
 
-    private void OnGraphPointerMoved(object? sender, PointerEventArgs e)
+    private Control BuildStatusBar()
     {
-        if (_ctrl.ActiveDrag is null) return;
-        Point cur = e.GetPosition(_graphCanvas);
-        float nx = MathF.Max(16f, _dragStartNodeX + (float)(cur.X - _dragStartPointer.X));
-        float ny = MathF.Max(16f, _dragStartNodeY + (float)(cur.Y - _dragStartPointer.Y));
-        _ctrl.UpdateNodeDrag(nx, ny);
+        var dock = new DockPanel();
+        DockPanel.SetDock(_sbLeft, Dock.Left);
+        DockPanel.SetDock(_sbRight, Dock.Right);
+        dock.Children.Add(_sbLeft);
+        dock.Children.Add(_sbRight);
+        _sbCenter.Margin = new Thickness(16, 0);
+        dock.Children.Add(_sbCenter);
+
+        return new Border
+        {
+            Background = UiEditorTheme.StatusBarBg,
+            BorderBrush = UiEditorTheme.Line,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(12, 0),
+            Child = dock,
+        };
     }
 
     private void RefreshView()
@@ -484,26 +595,28 @@ public sealed class AnimationEditorWindow : Window
             bool isClip = _ws.ActiveTab == AnimationWorkspaceTab.Clip;
             bool isCtrl = _ws.ActiveTab == AnimationWorkspaceTab.Controller;
             bool isDebug = _ws.ActiveTab == AnimationWorkspaceTab.Debug;
-            _clipTransportBar.IsVisible = isClip;
-            _ctrlTransportBar.IsVisible = isCtrl;
-            _debugTransportBar.IsVisible = isDebug;
-            _clipBody.IsVisible = isClip;
-            _ctrlBody.IsVisible = isCtrl;
-            _debugBody.IsVisible = isDebug;
 
-            _tabClipBtn.Background = isClip ? UiEditorTheme.Primary : UiEditorTheme.InsetBg;
-            _tabClipBtn.Foreground = isClip ? Brushes.White : UiEditorTheme.Ink;
-            _tabCtrlBtn.Background = isCtrl ? UiEditorTheme.Primary : UiEditorTheme.InsetBg;
-            _tabCtrlBtn.Foreground = isCtrl ? Brushes.White : UiEditorTheme.Ink;
-            _tabDebugBtn.Background = isDebug ? UiEditorTheme.Primary : UiEditorTheme.InsetBg;
-            _tabDebugBtn.Foreground = isDebug ? Brushes.White : UiEditorTheme.Ink;
+            _clipToolbarGroup.IsVisible = isClip;
+            _ctrlToolbarGroup.IsVisible = isCtrl;
+            _debugToolbarGroup.IsVisible = isDebug;
+            _clipWorkspace.IsVisible = isClip;
+            _ctrlWorkspace.IsVisible = isCtrl;
+            _debugWorkspace.IsVisible = isDebug;
 
-            if (isClip)
-                RefreshClipView();
-            else if (isCtrl)
-                RefreshControllerView();
-            else
-                RefreshDebugView();
+            AnimEditorTheme.SetSegmentActive(_segClipBtn, isClip);
+            AnimEditorTheme.SetSegmentActive(_segCtrlBtn, isCtrl);
+            AnimEditorTheme.SetSegmentActive(_segDebugBtn, isDebug, isDebugAccent: true);
+
+            _saveOrApplyLabel.Text = isClip ? "Apply" : "Save";
+            _saveOrApplyBtn.IsEnabled = !isDebug;
+            _undoBtn.IsEnabled = isClip ? _ws.UndoDepth > 0 : (isCtrl && _ctrl.Mode != AnimationEditorMode.PlaytestObserve);
+            _redoBtn.IsEnabled = isClip ? _ws.RedoDepth > 0 : (isCtrl && _ctrl.Mode != AnimationEditorMode.PlaytestObserve);
+
+            RefreshHeaderTabsAndLoopback();
+
+            if (isClip) RefreshClipWorkspace();
+            else if (isCtrl) RefreshControllerWorkspace();
+            else RefreshDebugWorkspace();
         }
         finally
         {
@@ -511,47 +624,169 @@ public sealed class AnimationEditorWindow : Window
         }
     }
 
-    private void RefreshClipView()
+    private void RefreshHeaderTabsAndLoopback()
     {
-        _playBtn.Content = _ws.IsPlaying ? "Pause" : "Play";
-        _loopToggle.IsChecked = _ws.Loop;
-        _bindPoseToggle.IsChecked = _ws.ShowBindPose;
-        _skeletonToggle.IsChecked = _ws.ShowSkeletonOverlay;
-        _rootTrajToggle.IsChecked = _ws.ShowRootTrajectory;
+        _docTabsStrip.Children.Clear();
 
-        AnimClipPreviewFrame? frame = _ws.CurrentFrame;
-        _readoutText.Text = frame?.Readout ?? "No clip open";
-        _scrubSlider.Value = frame?.NormalizedTime ?? 0.0;
+        // Active Clip document tab.
+        string clipName = _ws.Document is not null ? $"{_ws.Document.ClipName}.clipmeta" : "untitled.clipmeta";
+        _docTabsStrip.Children.Add(MakeDocTab(
+            clipName, UiEditorTheme.Cyan, $"r{_ws.Revision}", _ws.HasUnsavedChanges,
+            _ws.ActiveTab == AnimationWorkspaceTab.Clip, () => SwitchTab(AnimationWorkspaceTab.Clip)));
 
-        string validity = _ws.Validation.IsValid ? "Valid" : $"Draft Errors ({_ws.Validation.Errors.Count})";
-        _statusText.Text = string.Create(CultureInfo.InvariantCulture,
-            $"Clip: {_ws.Document?.ClipName ?? "none"} | Rev r{_ws.Revision} | LastGood r{_ws.LastGoodRevision} | {validity} | Undo:{_ws.UndoDepth} Redo:{_ws.RedoDepth}");
+        // Active Controller document tab.
+        string ctrlName = _ctrl.Document is not null ? $"{_ctrl.Document.DocumentId}.animcontroller" : "controller.animcontroller";
+        _docTabsStrip.Children.Add(MakeDocTab(
+            ctrlName, UiEditorTheme.ComponentAccent, $"r{_ctrl.Revision}", _ctrl.HasUnsavedChanges,
+            _ws.ActiveTab == AnimationWorkspaceTab.Controller, () => SwitchTab(AnimationWorkspaceTab.Controller)));
 
-        RebuildProjectClips();
-        RebuildSlices();
-        RebuildTracks();
-        RebuildInspectorAndDiagnostics();
-        RedrawPreviewCanvas();
+        // Debug / PlaytestObserve report tab.
+        string dbgName = _ctrl.ActiveReport is { } rep ? $"verify_report ({(rep.Ok ? "PASS" : "FAIL")})" : "Playtest Debug";
+        _docTabsStrip.Children.Add(MakeDocTab(
+            dbgName, _ctrl.ActiveReport is { Ok: false } ? UiEditorTheme.Error : AnimEditorTheme.PurpleSolid,
+            _ctrl.ObservedRevision.HasValue ? $"r{_ctrl.ObservedRevision.Value}" : "obs",
+            _ctrl.ObservedSnapshotStale,
+            _ws.ActiveTab == AnimationWorkspaceTab.Debug, () => SwitchTab(AnimationWorkspaceTab.Debug)));
+
+        // Loopback co-editing pill.
+        if (_ctrl.LoopbackServer is { } srv)
+        {
+            _loopbackPill.Background = UiEditorTheme.SuccessSoft;
+            _loopbackPill.BorderBrush = UiEditorTheme.SuccessBorder;
+            _loopbackDot.Background = UiEditorTheme.Success;
+            _loopbackText.Foreground = UiEditorTheme.SuccessText;
+            _loopbackText.Text = $"Loopback 127.0.0.1:{srv.Port}";
+        }
+        else
+        {
+            _loopbackPill.Background = UiEditorTheme.ChipDarkBg;
+            _loopbackPill.BorderBrush = UiEditorTheme.LineStrong;
+            _loopbackDot.Background = UiEditorTheme.Dim;
+            _loopbackText.Foreground = UiEditorTheme.Subtle;
+            _loopbackText.Text = "Loopback Off";
+        }
     }
 
-    private void RebuildProjectClips()
+    private static Button MakeDocTab(string title, IBrush dotColor, string revBadge, bool dirty, bool active, Action onClick)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        row.Children.Add(UiEditorTheme.CreateDot(dotColor, 7, 2));
+        row.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 11.5,
+            FontWeight = active ? FontWeight.SemiBold : FontWeight.Normal,
+            Foreground = active ? UiEditorTheme.Ink : UiEditorTheme.Subtle,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        if (dirty) row.Children.Add(UiEditorTheme.CreateDot(UiEditorTheme.Warning, 6, 3));
+        row.Children.Add(new Border
+        {
+            Background = UiEditorTheme.InsetBg,
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(5, 1),
+            Child = new TextBlock { Text = revBadge, FontSize = 10, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.Subtle },
+        });
+
+        var btn = new Button
+        {
+            Content = row,
+            Height = 30,
+            MinHeight = 30,
+            Padding = new Thickness(11, 0),
+            Background = active ? UiEditorTheme.ToolbarBg : Brushes.Transparent,
+            BorderBrush = active ? UiEditorTheme.Line : Brushes.Transparent,
+            BorderThickness = new Thickness(1, 1, 1, 0),
+            CornerRadius = new CornerRadius(7, 7, 0, 0),
+            VerticalAlignment = VerticalAlignment.Bottom,
+        };
+        btn.Click += (_, _) => onClick();
+        return btn;
+    }
+
+    private void RefreshClipWorkspace()
+    {
+        _playBtnLabel.Text = _ws.IsPlaying ? "Pause" : "Play";
+        _playBtn.Background = _ws.IsPlaying ? UiEditorTheme.ErrorSoft : UiEditorTheme.SuccessSoft;
+        _playBtn.BorderBrush = _ws.IsPlaying ? UiEditorTheme.ErrorBorder : UiEditorTheme.SuccessBorder;
+        _playBtnLabel.Foreground = _ws.IsPlaying ? UiEditorTheme.ErrorText : UiEditorTheme.SuccessText;
+
+        _loopToggle.IsChecked = _ws.Loop; AnimEditorTheme.ApplyToggleStyle(_loopToggle);
+        _bindPoseToggle.IsChecked = _ws.ShowBindPose; AnimEditorTheme.ApplyToggleStyle(_bindPoseToggle);
+        _skeletonToggle.IsChecked = _ws.ShowSkeletonOverlay; AnimEditorTheme.ApplyToggleStyle(_skeletonToggle);
+        _rootTrajToggle.IsChecked = _ws.ShowRootTrajectory; AnimEditorTheme.ApplyToggleStyle(_rootTrajToggle);
+        _socketsToggle.IsChecked = _ws.ShowSockets; AnimEditorTheme.ApplyToggleStyle(_socketsToggle);
+
+        AnimClipPreviewFrame? frame = _ws.CurrentFrame;
+        _clipReadoutText.Text = frame?.Readout ?? "No clip open";
+
+        // Update 3D FK Viewport & Multi-track Timeline.
+        _clipViewport.UpdateData(
+            _ws.LatestJointPositions,
+            _ws.LatestJointParents,
+            _ws.LatestRootTrajectory,
+            _ws.LatestSocketPoses,
+            _ws.ShowSkeletonOverlay,
+            _ws.ShowRootTrajectory,
+            _ws.ShowSockets,
+            _ws.ShowBindPose,
+            _ws.Document?.ClipName ?? "None",
+            isLiveEvaluated: _ws.PoseEvaluator is not null || _ws.PreviewSampleProvider is not null);
+        _timelinePanel.Refresh();
+
+        RebuildClipLibraryAndSlices();
+        RebuildClipInspectorCards();
+
+        string validity = _ws.Validation.IsValid ? "Valid" : $"Draft Errors ({_ws.Validation.Errors.Count})";
+        _sbLeft.Text = $"● {validity}";
+        _sbLeft.Foreground = _ws.Validation.IsValid ? UiEditorTheme.SuccessText : UiEditorTheme.ErrorText;
+        _sbCenter.Text = $"Clip: {_ws.Document?.ClipName ?? "none"}  ·  {_ws.Document?.Events.Count ?? 0} events  ·  {_ws.Document?.Slices.Count ?? 0} slices";
+        _sbRight.Text = $"Rev r{_ws.Revision} (LastGood r{_ws.LastGoodRevision})  ·  Undo {_ws.UndoDepth} / Redo {_ws.RedoDepth}";
+    }
+
+    private void RebuildClipLibraryAndSlices()
     {
         _projectClipsPanel.Children.Clear();
+        string q = _ws.ClipSearchFilter;
         bool any = false;
         foreach (AnimationLibraryDocument lib in _ws.Libraries.Concat(_ctrl.Libraries).GroupBy(static l => l.SourceGuid).Select(static g => g.First()))
         {
             AnimationLibraryDocument capturedLib = lib;
             foreach (AnimationLibraryClipDoc clip in lib.Clips)
             {
+                if (!string.IsNullOrEmpty(q) && !clip.Name.Contains(q, StringComparison.OrdinalIgnoreCase) && !clip.ClipId.Contains(q, StringComparison.OrdinalIgnoreCase))
+                    continue;
                 any = true;
                 AnimationLibraryClipDoc capturedClip = clip;
                 bool active = string.Equals(_ws.Document?.ClipId, clip.ClipId, StringComparison.Ordinal);
+
+                var durPill = new TextBlock { Text = $"{clip.DurationSeconds:0.##}s", FontSize = 10, FontFamily = UiEditorTheme.MonoFont, Foreground = active ? UiEditorTheme.AccentLight : UiEditorTheme.Dim, VerticalAlignment = VerticalAlignment.Center };
+                var rowDock = new DockPanel();
+                DockPanel.SetDock(durPill, Dock.Right);
+                rowDock.Children.Add(durPill);
+                rowDock.Children.Add(new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 7,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Children =
+                    {
+                        UiEditorTheme.CreateDot(active ? UiEditorTheme.Cyan : UiEditorTheme.PrimaryBorder, 6, 2),
+                        new TextBlock { Text = clip.Name, FontSize = 11.5, FontWeight = active ? FontWeight.SemiBold : FontWeight.Normal, Foreground = active ? Brushes.White : UiEditorTheme.Ink, VerticalAlignment = VerticalAlignment.Center },
+                    },
+                });
                 var btn = new Button
                 {
-                    Content = $"{clip.Name} ({clip.DurationSeconds:0.##}s)",
-                    Height = 22, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
-                    Background = active ? UiEditorTheme.Primary : UiEditorTheme.InsetBg,
-                    Foreground = active ? Brushes.White : UiEditorTheme.Ink,
+                    Content = rowDock,
+                    Height = 27,
+                    MinHeight = 27,
+                    Padding = new Thickness(8, 0),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Background = active ? UiEditorTheme.AccentSoft : UiEditorTheme.InsetBg,
+                    BorderBrush = active ? UiEditorTheme.AccentBorder : UiEditorTheme.Line,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(5),
                 };
                 btn.Click += (_, _) => _ws.OpenFromLibraryClip(capturedLib, capturedClip);
                 _projectClipsPanel.Children.Add(btn);
@@ -561,166 +796,256 @@ public sealed class AnimationEditorWindow : Window
         {
             _projectClipsPanel.Children.Add(new TextBlock
             {
-                Text = "No project clips loaded. Click 'Load Library...' to open an .animlib.json.",
-                FontSize = 10.5, Opacity = 0.7, TextWrapping = TextWrapping.Wrap,
+                Text = string.IsNullOrEmpty(q) ? "No library clips loaded. Click 'Library…' to load .animlib.json." : $"No clips match '{q}'.",
+                FontSize = 11,
+                Foreground = UiEditorTheme.Dim,
+                TextWrapping = TextWrapping.Wrap,
             });
+        }
+
+        _slicesPanel.Children.Clear();
+        if (_ws.Document is not { } doc) return;
+        _slicesPanel.Children.Add(MakeSliceButton("Full Clip", 0.0f, doc.SourceDurationSeconds, _ws.ActiveSliceId is null, () => _ws.SelectSlice(null)));
+        foreach (AnimClipSliceDoc sl in doc.Slices)
+        {
+            string id = sl.Id;
+            _slicesPanel.Children.Add(MakeSliceButton(sl.Name, sl.StartSeconds, sl.EndSeconds, string.Equals(_ws.ActiveSliceId, id, StringComparison.Ordinal), () => _ws.SelectSlice(id)));
         }
     }
 
-    private void RefreshDebugView()
+    private static Button MakeSliceButton(string name, float start, float end, bool active, Action onClick)
     {
-        _debugCharsPanel.Children.Clear();
-        _debugTargetsPanel.Children.Clear();
-        _debugEdgesPanel.Children.Clear();
-
-        AnimVerificationReport? rep = _ctrl.ActiveReport;
-        if (rep is null)
+        var range = new TextBlock { Text = $"[{start:0.00}–{end:0.00}s]", FontSize = 10, FontFamily = UiEditorTheme.MonoFont, Foreground = active ? UiEditorTheme.AccentLight : UiEditorTheme.Dim, VerticalAlignment = VerticalAlignment.Center };
+        var dock = new DockPanel();
+        DockPanel.SetDock(range, Dock.Right);
+        dock.Children.Add(range);
+        dock.Children.Add(new TextBlock { Text = name, FontSize = 11.5, FontWeight = active ? FontWeight.SemiBold : FontWeight.Normal, Foreground = active ? Brushes.White : UiEditorTheme.Ink, VerticalAlignment = VerticalAlignment.Center });
+        var btn = new Button
         {
-            _debugReadoutText.Text = "No verification report loaded";
-            _debugTickSlider.Maximum = 0;
-            _debugTickSlider.Value = 0;
-            _debugTickSummary.Text = "Import a CLI verification report JSON (batch-verify) or click 'Run Local Verify' to enter read-only PlaytestObserve.";
-            _debugDetailsText.Text = $"Mode: {_ctrl.Mode}\nActive Controller: {_ctrl.DocumentId ?? "none"}\nDraft Revision: r{_ctrl.Revision}";
-            _statusText.Text = $"Debug | Mode: {_ctrl.Mode} | Controller: {_ctrl.DocumentId ?? "none"} r{_ctrl.Revision}";
+            Content = dock,
+            Height = 26,
+            MinHeight = 26,
+            Padding = new Thickness(8, 0),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Background = active ? UiEditorTheme.AccentSoft : UiEditorTheme.InsetBg,
+            BorderBrush = active ? UiEditorTheme.AccentBorder : UiEditorTheme.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(5),
+        };
+        btn.Click += (_, _) => onClick();
+        return btn;
+    }
+
+    private void RebuildClipInspectorCards()
+    {
+        _clipInspectorCards.Children.Clear();
+        if (_ws.Document is not { } doc)
+        {
+            _clipInspectorCards.Children.Add(UiEditorTheme.CreateCard("NO CLIP OPEN", null, null, new TextBlock
+            {
+                Text = "Open a clip from the Clip Library to inspect slices, events, and diagnostics.",
+                FontSize = 11.5,
+                Foreground = UiEditorTheme.Muted,
+                TextWrapping = TextWrapping.Wrap,
+            }));
             return;
         }
 
-        string staleTag = _ctrl.ObservedSnapshotStale ? " [STALE vs live rev]" : string.Empty;
-        _debugReadoutText.Text = $"Report: {(rep.Ok ? "PASS" : "FAIL")} | Mode: {_ctrl.Mode} (rev {_ctrl.ObservedRevision ?? 0}{staleTag})";
-        _statusText.Text = $"Debug | {(rep.Ok ? "PASS" : "FAIL")} | Entity: {_ctrl.SelectedPlaytestEntity ?? "none"} | State: {_ctrl.SelectedStateId ?? "none"} | Edge: {_ctrl.SelectedTransitionId ?? "none"} | Tick: {_ctrl.CurrentPlaytestTick?.Tick ?? 0}";
-
-        foreach (AnimBatchCharacterVerification ch in _ctrl.ReportCharacters)
+        // Card 1: Selected Event Inspector (editable name/track/time + delete).
+        AnimClipEventDoc? selEv = string.IsNullOrEmpty(_ws.SelectedEventId)
+            ? null
+            : doc.Events.Find(e => string.Equals(e.Id, _ws.SelectedEventId, StringComparison.Ordinal));
+        if (selEv is not null)
         {
-            string eGuid = ch.EntityGuid;
-            bool selected = string.Equals(_ctrl.SelectedPlaytestEntity, eGuid, StringComparison.Ordinal);
-            var btn = new Button
+            string evId = selEv.Id;
+            bool locked = doc.Locks.Any(l => l.TargetKind == AnimClipLockTargetKind.EventTrack && string.Equals(l.TrackName, selEv.TrackName, StringComparison.Ordinal));
+            var evBody = new StackPanel { Spacing = 7 };
+            if (locked)
             {
-                Content = $"[{(ch.Ok ? "OK" : "FAIL")}] {ch.CharacterId} ({ch.FinalStateName}) [{ch.PoseAuditStatus}]",
-                FontSize = 10.5, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
-                Background = selected ? UiEditorTheme.Primary : UiEditorTheme.InsetBg,
-                Foreground = selected ? Brushes.White : (ch.Ok ? UiEditorTheme.Ink : Brushes.OrangeRed),
-            };
-            btn.Click += (_, _) => _ctrl.SelectPlaytestEntity(eGuid);
-            _debugCharsPanel.Children.Add(btn);
-        }
-
-        foreach (AnimReportJumpTarget jt in _ctrl.ReportJumpTargets)
-        {
-            AnimReportJumpTarget captured = jt;
-            bool active = ReferenceEquals(_ctrl.LastJumpTarget, jt);
-            var btn = new Button
-            {
-                Content = $"Tick {jt.Tick?.ToString(CultureInfo.InvariantCulture) ?? "-"} | {jt.TransitionId ?? jt.ObjectId}: {jt.Reason}",
-                FontSize = 10.5, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
-                Background = active ? UiEditorTheme.Primary : UiEditorTheme.InsetBg,
-                Foreground = active ? Brushes.White : Brushes.OrangeRed,
-            };
-            btn.Click += (_, _) => _ctrl.JumpToReportTarget(captured);
-            _debugTargetsPanel.Children.Add(btn);
-        }
-
-        _debugTickSlider.Maximum = Math.Max(0, _ctrl.PlaytestTicks.Count - 1);
-        _debugTickSlider.Value = Math.Max(0, _ctrl.PlaytestCursorIndex);
-        if (_ctrl.CurrentPlaytestTick is { } tick)
-        {
-            _debugTickSummary.Text = string.Create(CultureInfo.InvariantCulture,
-                $"Entity: {tick.EntityGuid} | Tick {tick.Tick} ({_ctrl.PlaytestCursorIndex + 1}/{_ctrl.PlaytestTicks.Count}) | State: {tick.ActiveStateName} ({tick.NormalizedTime:P0}) | Taken: {tick.TransitionTakenId ?? "none"}");
-            foreach (AnimSimEdgeEval edge in tick.EvaluatedEdges)
-            {
-                string tid = edge.TransitionId;
-                bool sel = string.Equals(_ctrl.SelectedTransitionId, tid, StringComparison.Ordinal);
-                var row = new Button
-                {
-                    Content = $"{tid}: {(edge.Won ? "WON" : edge.Reason)} | Exit={edge.ExitTimeMet} Cond={edge.ConditionsMet} | {edge.ActualValues}",
-                    FontFamily = UiEditorTheme.MonoFont, FontSize = 10, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
-                    Background = sel ? UiEditorTheme.Primary : UiEditorTheme.InsetBg,
-                    Foreground = sel ? Brushes.White : (edge.Won ? Brushes.LimeGreen : UiEditorTheme.Ink),
-                };
-                row.Click += (_, _) => _ctrl.SelectTransition(tid);
-                _debugEdgesPanel.Children.Add(row);
+                evBody.Children.Add(UiEditorTheme.CreatePill("Track Locked (Human Protection)", UiEditorTheme.WarningSoft, UiEditorTheme.WarningBorder, UiEditorTheme.WarningText, fontSize: 10));
             }
+
+            TextBox nameBox = AnimEditorTheme.MakeMonoInput(selEv.Name, readOnly: locked);
+            nameBox.LostFocus += (_, _) => { if (!locked && !string.Equals(nameBox.Text, selEv.Name, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(nameBox.Text)) _ws.SetEventField(evId, "name", nameBox.Text.Trim()); };
+            evBody.Children.Add(AnimEditorTheme.MakePropRow("Name", nameBox));
+
+            TextBox trackBox = AnimEditorTheme.MakeMonoInput(selEv.TrackName, readOnly: locked);
+            trackBox.LostFocus += (_, _) => { if (!locked && !string.Equals(trackBox.Text, selEv.TrackName, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(trackBox.Text)) _ws.SetEventField(evId, "trackName", trackBox.Text.Trim()); };
+            evBody.Children.Add(AnimEditorTheme.MakePropRow("Track", trackBox));
+
+            TextBox timeBox = AnimEditorTheme.MakeMonoInput(selEv.TimeSeconds.ToString("0.000", CultureInfo.InvariantCulture), readOnly: locked);
+            timeBox.LostFocus += (_, _) =>
+            {
+                if (!locked && float.TryParse(timeBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed) && MathF.Abs(parsed - selEv.TimeSeconds) > 1e-4f)
+                    _ws.SetEventField(evId, "timeSeconds", Math.Clamp(parsed, 0.0f, doc.SourceDurationSeconds).ToString(CultureInfo.InvariantCulture));
+            };
+            evBody.Children.Add(AnimEditorTheme.MakePropRow("Time (s)", timeBox));
+
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right };
+            actions.Children.Add(AnimEditorTheme.MakeToolButton(null, "Jump Playhead", () => _ws.ScrubToSeconds(selEv.TimeSeconds), height: 24));
+            if (!locked)
+            {
+                var delBtn = AnimEditorTheme.MakeToolButton(AnimEditorTheme.IconTrash, "Delete", () => _ws.RemoveEvent(evId), height: 24);
+                delBtn.Background = UiEditorTheme.ErrorSoft;
+                delBtn.BorderBrush = UiEditorTheme.ErrorBorder;
+                actions.Children.Add(delBtn);
+            }
+            evBody.Children.Add(actions);
+
+            _clipInspectorCards.Children.Add(UiEditorTheme.CreateCard("SELECTED EVENT", evId, AnimEditorTheme.TrackColor(selEv.TrackName), evBody));
+        }
+
+        // Card 2: Clip Metadata & Sampling.
+        var metaBody = new StackPanel { Spacing = 5 };
+        metaBody.Children.Add(new TextBlock
+        {
+            Text = string.Create(CultureInfo.InvariantCulture,
+                $"Clip ID     : {doc.ClipId}\nDuration    : {doc.SourceDurationSeconds:0.000} s\nPreview FPS : {doc.PreviewFps:0.#} fps\nLoop Default: {doc.LoopDefault}\nSlices / Ev : {doc.Slices.Count} slices · {doc.Events.Count} events · {doc.Locks.Count} locks"),
+            FontFamily = UiEditorTheme.MonoFont,
+            FontSize = 11,
+            Foreground = UiEditorTheme.Muted,
+        });
+        _clipInspectorCards.Children.Add(UiEditorTheme.CreateCard("CLIP METADATA", $"r{doc.Revision}", UiEditorTheme.CyanText, metaBody));
+
+        // Card 3: Diagnostics.
+        var diagBody = new StackPanel { Spacing = 5 };
+        if (_ws.Diagnostics.Count == 0)
+        {
+            diagBody.Children.Add(UiEditorTheme.CreatePill("All clip metadata checks passed", UiEditorTheme.SuccessSoft, UiEditorTheme.SuccessBorder, UiEditorTheme.SuccessText, fontSize: 10.5));
         }
         else
         {
-            _debugTickSummary.Text = "No recorded ticks available for the selected character.";
+            for (int i = 0; i < _ws.Diagnostics.Count; ++i)
+            {
+                int idx = i;
+                AnimDiagnostic d = _ws.Diagnostics[i];
+                var btn = new Button
+                {
+                    Content = new TextBlock { Text = $"[{d.Code}] {d.Message}", FontSize = 10.5, Foreground = UiEditorTheme.ErrorText, TextWrapping = TextWrapping.Wrap },
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
+                    Padding = new Thickness(7, 5),
+                    Background = UiEditorTheme.ErrorSoft,
+                    BorderBrush = UiEditorTheme.ErrorBorder,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(5),
+                };
+                btn.Click += (_, _) => _ws.SelectDiagnostic(idx);
+                diagBody.Children.Add(btn);
+            }
         }
-
-        _debugDetailsText.Text = string.Create(CultureInfo.InvariantCulture,
-            $"Mode: {_ctrl.Mode} (Read-Only)\nObserved Rev: r{_ctrl.ObservedRevision ?? 0}{staleTag}\nLive Draft Rev: r{_ctrl.Revision}\nCharacter: {_ctrl.SelectedPlaytestEntity ?? "none"}\nState: {_ctrl.SelectedStateId ?? "none"}\nTransition: {_ctrl.SelectedTransitionId ?? "none"}\nJump Reason: {_ctrl.LastJumpTarget?.Reason ?? "none"}");
+        _clipInspectorCards.Children.Add(UiEditorTheme.CreateCard("DIAGNOSTICS", $"{_ws.Diagnostics.Count}",
+            _ws.Diagnostics.Count == 0 ? UiEditorTheme.SuccessText : UiEditorTheme.ErrorText, diagBody));
     }
 
-    private void RefreshControllerView()
+    private void RefreshControllerWorkspace()
     {
         AnimationControllerDocument? doc = _ctrl.Mode == AnimationEditorMode.PlaytestObserve && _ctrl.ObservedDocument is not null
             ? _ctrl.ObservedDocument
             : _ctrl.Document;
-        string simState = string.IsNullOrEmpty(_ctrl.ActiveSimStateName)
+
+        _simReadoutText.Text = string.IsNullOrEmpty(_ctrl.ActiveSimStateName)
             ? "Sim: idle"
             : string.Create(CultureInfo.InvariantCulture, $"Active: {_ctrl.ActiveSimStateName} ({_ctrl.ActiveSimNormalizedTime:P0})");
-        _simReadoutText.Text = simState;
 
-        string compileStatus = _ctrl.LastCompile.Ok
-            ? $"Compiled OK ({_ctrl.Warnings.Count} warn)"
-            : $"Compile Errors ({_ctrl.Errors.Count})";
-        string dirtyMark = _ctrl.HasUnsavedChanges ? "*" : string.Empty;
-        string saveInfo = _ctrl.LastSaveResult is { Ok: false } sr
-            ? $" | Save ERR: {sr.Diagnostics.FirstOrDefault()?.Message}"
-            : string.Empty;
-        _statusText.Text = string.Create(CultureInfo.InvariantCulture,
-            $"Controller: {doc?.DocumentId ?? "none"}{dirtyMark} | Mode: {_ctrl.Mode} | Rev r{doc?.Revision ?? _ctrl.Revision} | {compileStatus} | Preview #{_ctrl.PreviewSessionId} | Loopback: {(_ctrl.LoopbackServer is not null ? $"127.0.0.1:{_ctrl.LoopbackServer.Port}" : "off")}{saveInfo}");
+        AnimEditorTheme.SetSegmentActive(_subInspectorBtn, _ctrlSubTab == 0);
+        AnimEditorTheme.SetSegmentActive(_subMasksBtn, _ctrlSubTab == 1);
+        AnimEditorTheme.SetSegmentActive(_subSocketsBtn, _ctrlSubTab == 2);
 
-        RebuildControllerParamsAndClips(doc);
-        RedrawGraphCanvas(doc);
-        RebuildControllerInspectorAndDiagnostics(doc);
+        RebuildControllerLeftCards(doc);
+        _ctrlGraphCanvas.Refresh();
+        RebuildControllerRightCards(doc);
+
+        string compileStatus = _ctrl.LastCompile.Ok ? $"Compiled OK ({_ctrl.Warnings.Count} warn)" : $"Compile Errors ({_ctrl.Errors.Count})";
+        _sbLeft.Text = _ctrl.LastCompile.Ok ? $"● {compileStatus}" : $"● {compileStatus}";
+        _sbLeft.Foreground = _ctrl.LastCompile.Ok ? UiEditorTheme.SuccessText : UiEditorTheme.ErrorText;
+        string saveInfo = _lastSaveBanner is not null ? $"  ·  {_lastSaveBanner}" : string.Empty;
+        _sbCenter.Text = $"Controller: {doc?.DocumentId ?? "none"}{(_ctrl.HasUnsavedChanges ? "*" : "")}  ·  Mode: {_ctrl.Mode}  ·  Preview #{_ctrl.PreviewSessionId}{saveInfo}";
+        _sbRight.Text = $"Rev r{doc?.Revision ?? _ctrl.Revision}  ·  Hash {(doc is not null ? doc.ComputeSemanticHash()[..8] : "-")}";
     }
 
-    private void RebuildControllerParamsAndClips(AnimationControllerDocument? doc)
+    private void RebuildControllerLeftCards(AnimationControllerDocument? doc)
     {
-        _paramsPanel.Children.Clear();
-        if (doc is not null)
+        _ctrlLeftCards.Children.Clear();
+
+        // Card 1: Quick Templates.
+        var tplStack = new StackPanel { Spacing = 5 };
+        var basicBtn = AnimEditorTheme.MakeToolButton(AnimEditorTheme.IconPlus, "New Idle / Walk / Run", async () => await CreateTemplateWithDirtyGuardAsync(() =>
+        {
+            _ctrl.GenerateLocomotionTemplate("locomotion_ctrl", "humanoid_v1",
+                new AnimationLibraryClipDoc { ClipId = "clip_idle", Name = "Idle", DurationSeconds = 1.0f, SkeletonSignature = "humanoid_v1" },
+                new AnimationLibraryClipDoc { ClipId = "clip_walk", Name = "Walk", DurationSeconds = 0.8f, SkeletonSignature = "humanoid_v1" },
+                new AnimationLibraryClipDoc { ClipId = "clip_run", Name = "Run", DurationSeconds = 0.5f, SkeletonSignature = "humanoid_v1" });
+        }), height: 25);
+        basicBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var moveBtn = AnimEditorTheme.MakeToolButton(AnimEditorTheme.IconPlus, "New Move (1D Blend)", async () => await CreateTemplateWithDirtyGuardAsync(() =>
+        {
+            _ctrl.GenerateContinuousLocomotionTemplate("locomotion_1d_ctrl", "humanoid_v1",
+                new AnimationLibraryClipDoc { ClipId = "clip_idle", Name = "Idle", DurationSeconds = 1.0f, SkeletonSignature = "humanoid_v1" },
+                new AnimationLibraryClipDoc { ClipId = "clip_walk", Name = "Walk", DurationSeconds = 0.8f, SkeletonSignature = "humanoid_v1" },
+                new AnimationLibraryClipDoc { ClipId = "clip_run", Name = "Run", DurationSeconds = 0.5f, SkeletonSignature = "humanoid_v1" });
+        }), height: 25);
+        moveBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        tplStack.Children.Add(basicBtn);
+        tplStack.Children.Add(moveBtn);
+        _ctrlLeftCards.Children.Add(UiEditorTheme.CreateCard("TEMPLATES", null, null, tplStack));
+
+        // Card 2: Live Parameters (Sim).
+        var paramsStack = new StackPanel { Spacing = 8 };
+        if (doc is not null && doc.Parameters.Count > 0)
         {
             foreach (AnimParameterDoc p in doc.Parameters)
             {
                 string pName = p.Name;
                 if (p.Kind == AnimParamKind.Bool)
                 {
-                    var cb = new CheckBox { Content = pName, IsChecked = _ctrl.SimInstance?.GetBool(pName) ?? p.DefaultBool };
+                    var cb = new CheckBox { Content = pName, FontSize = 11.5, IsChecked = _ctrl.SimInstance?.GetBool(pName) ?? p.DefaultBool };
                     cb.IsCheckedChanged += (_, _) => { if (!_syncingUi) _ctrl.SetSimBool(pName, cb.IsChecked == true); };
-                    _paramsPanel.Children.Add(cb);
+                    paramsStack.Children.Add(cb);
                 }
                 else if (p.Kind == AnimParamKind.Trigger)
                 {
-                    var btn = new Button { Content = $"Fire {pName}", Height = 22, HorizontalAlignment = HorizontalAlignment.Stretch };
-                    btn.Click += (_, _) => _ctrl.FireSimTrigger(pName);
-                    _paramsPanel.Children.Add(btn);
+                    var btn = AnimEditorTheme.MakeToolButton(UiEditorTheme.IconPlay, $"Trigger {pName}", () => _ctrl.FireSimTrigger(pName), height: 24, filledIcon: true);
+                    btn.HorizontalAlignment = HorizontalAlignment.Stretch;
+                    btn.Background = AnimEditorTheme.OrangeSoft;
+                    btn.BorderBrush = AnimEditorTheme.OrangeBorder;
+                    paramsStack.Children.Add(btn);
                 }
                 else if (p.Kind == AnimParamKind.Float)
                 {
                     float cur = _ctrl.SimInstance?.GetFloat(pName) ?? p.DefaultFloat;
-                    var row = new StackPanel { Spacing = 2 };
-                    row.Children.Add(new TextBlock { Text = $"{pName}: {cur:0.##} {p.Unit}", FontFamily = UiEditorTheme.MonoFont, FontSize = 11 });
+                    var head = new DockPanel();
+                    var valLbl = new TextBlock { Text = $"{cur:0.##} {p.Unit}".Trim(), FontFamily = UiEditorTheme.MonoFont, FontSize = 11, Foreground = UiEditorTheme.CyanText };
+                    DockPanel.SetDock(valLbl, Dock.Right);
+                    head.Children.Add(valLbl);
+                    head.Children.Add(new TextBlock { Text = pName, FontSize = 11.5, Foreground = UiEditorTheme.Ink });
                     var sl = new Slider { Minimum = 0.0, Maximum = 6.0, Value = cur };
                     sl.PropertyChanged += (_, e) => { if (!_syncingUi && e.Property == RangeBase.ValueProperty) _ctrl.SetSimFloat(pName, (float)sl.Value); };
-                    row.Children.Add(sl);
-                    _paramsPanel.Children.Add(row);
+                    paramsStack.Children.Add(new StackPanel { Spacing = 2, Children = { head, sl } });
                 }
                 else
                 {
                     int cur = _ctrl.SimInstance?.GetInt(pName) ?? p.DefaultInt;
-                    var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-                    var minus = new Button { Content = "-", Width = 24, Height = 22 };
-                    var plus = new Button { Content = "+", Width = 24, Height = 22 };
-                    minus.Click += (_, _) => _ctrl.SetSimInt(pName, cur - 1);
-                    plus.Click += (_, _) => _ctrl.SetSimInt(pName, cur + 1);
-                    row.Children.Add(new TextBlock { Text = $"{pName}: {cur}", Width = 110, VerticalAlignment = VerticalAlignment.Center, FontFamily = UiEditorTheme.MonoFont, FontSize = 11 });
-                    row.Children.Add(minus);
-                    row.Children.Add(plus);
-                    _paramsPanel.Children.Add(row);
+                    var minus = AnimEditorTheme.MakeToolButton(null, "−", () => _ctrl.SetSimInt(pName, cur - 1), height: 22);
+                    var plus = AnimEditorTheme.MakeToolButton(null, "+", () => _ctrl.SetSimInt(pName, cur + 1), height: 22);
+                    var row = new DockPanel();
+                    var btns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { minus, plus } };
+                    DockPanel.SetDock(btns, Dock.Right);
+                    row.Children.Add(btns);
+                    row.Children.Add(new TextBlock { Text = $"{pName}: {cur}", FontFamily = UiEditorTheme.MonoFont, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
+                    paramsStack.Children.Add(row);
                 }
             }
         }
+        else
+        {
+            paramsStack.Children.Add(new TextBlock { Text = "No parameters defined.", FontSize = 11, Foreground = UiEditorTheme.Dim });
+        }
+        _ctrlLeftCards.Children.Add(UiEditorTheme.CreateCard("LIVE PARAMETERS", $"{doc?.Parameters.Count ?? 0}", UiEditorTheme.CyanText, paramsStack));
 
-        _clipsPanel.Children.Clear();
+        // Card 3: Library Clips (+ Add State).
+        var clipsStack = new StackPanel { Spacing = 4 };
         foreach (AnimationLibraryDocument lib in _ctrl.Libraries.Concat(_ws.Libraries).GroupBy(static l => l.SourceGuid).Select(static g => g.First()))
         {
             foreach (AnimationLibraryClipDoc clip in lib.Clips)
@@ -728,434 +1053,427 @@ public sealed class AnimationEditorWindow : Window
                 AnimationLibraryClipDoc captured = clip;
                 var btn = new Button
                 {
-                    Content = $"+ {clip.Name} ({clip.DurationSeconds:0.##}s)",
-                    Height = 22, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
-                };
-                btn.Click += (_, _) => _ctrl.AddStateFromClip(captured);
-                _clipsPanel.Children.Add(btn);
-            }
-        }
-    }
-
-    private void RedrawGraphCanvas(AnimationControllerDocument? doc)
-    {
-        _graphCanvas.Children.Clear();
-        if (doc is null) return;
-        const double nodeW = 156, nodeH = 62;
-
-        // Draw directed transition edges first so state cards sit cleanly on top.
-        foreach (AnimTransitionDoc t in doc.Transitions)
-        {
-            if (!doc.States.Any(s => string.Equals(s.Id, t.ToStateId, StringComparison.Ordinal))) continue;
-            var (tx, ty) = _ctrl.GetNodePosition(t.ToStateId);
-            Point start = t.IsAnyState ? new Point(24, 24) : ToPoint(_ctrl.GetNodePosition(t.FromStateId), nodeW * 0.5, nodeH * 0.5);
-            Point end = new Point(tx + nodeW * 0.5, ty + nodeH * 0.5);
-            bool selected = string.Equals(_ctrl.SelectedTransitionId, t.Id, StringComparison.Ordinal);
-            bool lastTaken = string.Equals(_ctrl.LastSimSnapshot?.TransitionTakenId, t.Id, StringComparison.Ordinal);
-            _graphCanvas.Children.Add(new Line
-            {
-                StartPoint = start,
-                EndPoint = end,
-                Stroke = lastTaken ? Brushes.LimeGreen : (selected ? UiEditorTheme.Primary : Brushes.Gray),
-                StrokeThickness = lastTaken || selected ? 2.5 : 1.5,
-            });
-            var badge = new TextBlock
-            {
-                Text = t.IsAnyState ? $"Any P{t.Priority}" : $"P{t.Priority}",
-                FontFamily = UiEditorTheme.MonoFont,
-                FontSize = 10,
-                Foreground = lastTaken ? Brushes.LimeGreen : UiEditorTheme.Ink,
-            };
-            Canvas.SetLeft(badge, (start.X + end.X) * 0.5 - 12);
-            Canvas.SetTop(badge, (start.Y + end.Y) * 0.5 - 8);
-            _graphCanvas.Children.Add(badge);
-        }
-
-        // Draw draggable state cards.
-        foreach (AnimStateDoc s in doc.States)
-        {
-            string stateId = s.Id;
-            var (x, y) = _ctrl.GetNodePosition(stateId);
-            bool isDefault = string.Equals(doc.DefaultStateId, stateId, StringComparison.Ordinal);
-            bool isSelected = string.Equals(_ctrl.SelectedStateId, stateId, StringComparison.Ordinal);
-            bool isSimActive = string.Equals(_ctrl.ActiveSimStateId, stateId, StringComparison.Ordinal);
-            bool isLocked = doc.Locks.Any(l => l.TargetKind == AnimLockTargetKind.State && string.Equals(l.TargetId, stateId, StringComparison.Ordinal));
-
-            var card = new Border
-            {
-                Width = nodeW, Height = nodeH, CornerRadius = new CornerRadius(5), Padding = new Thickness(8, 5),
-                Background = isSimActive ? Brushes.DarkSlateBlue : UiEditorTheme.ToolbarBg,
-                BorderBrush = isSelected ? UiEditorTheme.Primary : (isDefault ? Brushes.Orange : UiEditorTheme.Line),
-                BorderThickness = new Thickness(isSelected || isSimActive ? 2 : 1),
-                Child = new StackPanel
-                {
-                    Spacing = 2,
-                    Children =
+                    Content = new DockPanel
                     {
-                        new TextBlock
+                        Children =
                         {
-                            Text = (isDefault ? "* " : "") + s.Name + (isLocked ? " [L]" : ""),
-                            FontWeight = FontWeight.SemiBold, FontSize = 12,
-                        },
-                        new TextBlock
-                        {
-                            Text = string.IsNullOrEmpty(s.ClipRef) ? s.ClipId : s.ClipRef,
-                            FontFamily = UiEditorTheme.MonoFont, FontSize = 10, Opacity = 0.8,
+                            DockRight(new TextBlock { Text = $"{clip.DurationSeconds:0.##}s", FontSize = 10, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.Dim, VerticalAlignment = VerticalAlignment.Center }),
+                            new TextBlock { Text = $"+ {clip.Name}", FontSize = 11.5, Foreground = UiEditorTheme.Ink, VerticalAlignment = VerticalAlignment.Center },
                         },
                     },
-                },
-            };
-            card.PointerPressed += (_, e) =>
-            {
-                _dragStartPointer = e.GetPosition(_graphCanvas);
-                var (nx, ny) = _ctrl.GetNodePosition(stateId);
-                _dragStartNodeX = nx;
-                _dragStartNodeY = ny;
-                _ctrl.BeginNodeDrag(stateId);
-            };
-            Canvas.SetLeft(card, x);
-            Canvas.SetTop(card, y);
-            _graphCanvas.Children.Add(card);
+                    Height = 25,
+                    MinHeight = 25,
+                    Padding = new Thickness(8, 0),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Background = UiEditorTheme.InsetBg,
+                    BorderBrush = UiEditorTheme.Line,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(5),
+                };
+                btn.Click += (_, _) => _ctrl.AddStateFromClip(captured);
+                clipsStack.Children.Add(btn);
+            }
         }
+        if (clipsStack.Children.Count == 0)
+            clipsStack.Children.Add(new TextBlock { Text = "Load a clip library to add states.", FontSize = 11, Foreground = UiEditorTheme.Dim });
+        _ctrlLeftCards.Children.Add(UiEditorTheme.CreateCard("LIBRARY CLIPS (+ STATE)", $"{clipsStack.Children.Count}", UiEditorTheme.Muted, clipsStack));
     }
 
-    private void RebuildControllerInspectorAndDiagnostics(AnimationControllerDocument? doc)
+    private void RebuildControllerRightCards(AnimationControllerDocument? doc)
     {
-        _orderedEdgesPanel.Children.Clear();
-        _ctrlDiagPanel.Children.Clear();
+        _ctrlRightCards.Children.Clear();
         if (doc is null)
         {
-            _ctrlInspectorText.Text = "Click 'New Idle/Walk/Run' or open a controller to edit states, transitions, and live simulation.";
+            _ctrlRightCards.Children.Add(UiEditorTheme.CreateCard("NO CONTROLLER OPEN", null, null, new TextBlock
+            {
+                Text = "Create a locomotion template or open an .animcontroller.json file to edit states, transitions, masks, and sockets.",
+                FontSize = 11.5,
+                Foreground = UiEditorTheme.Muted,
+                TextWrapping = TextWrapping.Wrap,
+            }));
             return;
         }
 
+        if (_ctrlSubTab == 0) BuildControllerInspectorSubTab(doc);
+        else if (_ctrlSubTab == 1) BuildControllerMasksSubTab(doc);
+        else BuildControllerSocketsSubTab(doc);
+    }
+
+    private void BuildControllerInspectorSubTab(AnimationControllerDocument doc)
+    {
         string selStateId = _ctrl.SelectedStateId ?? doc.DefaultStateId;
         AnimStateDoc? st = doc.States.Find(s => string.Equals(s.Id, selStateId, StringComparison.Ordinal));
         if (st is not null)
         {
             bool locked = doc.Locks.Any(l => l.TargetKind == AnimLockTargetKind.State && string.Equals(l.TargetId, st.Id, StringComparison.Ordinal));
-            _ctrlInspectorText.Text = string.Create(CultureInfo.InvariantCulture,
-                $"State: {st.Name} ({st.Id})\nClip: {st.ClipRef} [{st.ClipId}]\nLoop: {st.Loop}  Speed: {st.Speed:0.##}x\nLocked: {locked}\nSemanticHash: {doc.ComputeSemanticHash()[..12]}");
+            var stBody = new StackPanel { Spacing = 7 };
+            stBody.Children.Add(new TextBlock
+            {
+                Text = string.Create(CultureInfo.InvariantCulture,
+                    $"ID    : {st.Id}\nMotion: {st.MotionKind} · {(string.IsNullOrEmpty(st.ClipRef) ? st.ClipId : st.ClipRef)}\nLoop  : {st.Loop}  ·  Speed: {st.Speed:0.##}x"),
+                FontFamily = UiEditorTheme.MonoFont,
+                FontSize = 11,
+                Foreground = UiEditorTheme.Muted,
+            });
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            var lockBtn = AnimEditorTheme.MakeToolButton(locked ? AnimEditorTheme.IconUnlock : AnimEditorTheme.IconLock, locked ? "Unlock State" : "Lock State", () =>
+                _ctrl.SetLock(new AnimLockEntry { TargetKind = AnimLockTargetKind.State, TargetId = st.Id, Owner = "Human", Reason = "Protected in Editor" }, unlock: locked), height: 24);
+            if (locked) { lockBtn.Background = UiEditorTheme.WarningSoft; lockBtn.BorderBrush = UiEditorTheme.WarningBorder; }
+            actions.Children.Add(lockBtn);
+            if (!string.Equals(doc.DefaultStateId, st.Id, StringComparison.Ordinal))
+                actions.Children.Add(AnimEditorTheme.MakeToolButton(null, "Set Default ★", () => _ctrl.SetDefaultState(st.Id), height: 24));
+            stBody.Children.Add(actions);
 
-            var lockBtn = new Button { Content = locked ? "Unlock State" : "Lock State (Human)", Height = 22, FontSize = 10.5 };
-            lockBtn.Click += (_, _) => _ctrl.SetLock(new AnimLockEntry { TargetKind = AnimLockTargetKind.State, TargetId = st.Id, Owner = "Human", Reason = "Protected in Editor" }, unlock: locked);
-            _orderedEdgesPanel.Children.Add(lockBtn);
+            _ctrlRightCards.Children.Add(UiEditorTheme.CreateCard($"STATE · {st.Name}", st.MotionKind == AnimMotionKind.Blend1D ? "1D BLEND" : "CLIP",
+                AnimEditorTheme.StateAccent(st.Name, st.MotionKind == AnimMotionKind.Blend1D), stBody));
 
+            // 1D Blend Motion interactive weight preview card.
             if (st.MotionKind == AnimMotionKind.Blend1D && _ctrl.PreviewBlend1DAtValue(st.Id, _blendPreviewParam, _ctrl.ActiveSimNormalizedTime) is { } preview)
             {
-                _orderedEdgesPanel.Children.Add(new TextBlock
-                {
-                    Text = string.Create(CultureInfo.InvariantCulture, $"1D Axis Preview ({_blendPreviewParam:0.##} m/s | EffDur {preview.EffectiveDurationSeconds:0.##}s)"),
-                    FontWeight = FontWeight.SemiBold, FontSize = 11, Margin = new Thickness(0, 6, 0, 2),
-                });
-                var axisSlider = new Slider { Minimum = 0.0, Maximum = 6.0, Value = _blendPreviewParam };
-                axisSlider.PropertyChanged += (_, e) =>
+                var blendBody = new StackPanel { Spacing = 6 };
+                var sl = new Slider { Minimum = 0.0, Maximum = 6.0, Value = _blendPreviewParam };
+                sl.PropertyChanged += (_, e) =>
                 {
                     if (!_syncingUi && e.Property == RangeBase.ValueProperty)
                     {
-                        _blendPreviewParam = (float)axisSlider.Value;
+                        _blendPreviewParam = (float)sl.Value;
                         RefreshView();
                     }
                 };
-                _orderedEdgesPanel.Children.Add(axisSlider);
+                string paramLabel = doc.Parameters.Find(p => string.Equals(p.Id, st.BlendParameterId, StringComparison.Ordinal))?.Name ?? st.BlendParameterId;
+                blendBody.Children.Add(new TextBlock
+                {
+                    Text = string.Create(CultureInfo.InvariantCulture, $"Axis {paramLabel} = {_blendPreviewParam:0.##}  ·  EffDur {preview.EffectiveDurationSeconds:0.00}s"),
+                    FontFamily = UiEditorTheme.MonoFont,
+                    FontSize = 11,
+                    Foreground = UiEditorTheme.ComponentText,
+                });
+                blendBody.Children.Add(sl);
                 foreach (AnimSimBlendWeight cw in preview.Children)
                 {
-                    _orderedEdgesPanel.Children.Add(new TextBlock
+                    var barRow = new StackPanel { Spacing = 2 };
+                    var lblDock = new DockPanel();
+                    var wTxt = new TextBlock { Text = $"{cw.Weight:P0}", FontFamily = UiEditorTheme.MonoFont, FontSize = 10, Foreground = cw.Weight > 0.01f ? UiEditorTheme.CyanText : UiEditorTheme.Dim };
+                    DockPanel.SetDock(wTxt, Dock.Right);
+                    lblDock.Children.Add(wTxt);
+                    lblDock.Children.Add(new TextBlock { Text = $"{cw.ClipName} @ {cw.Threshold:0.##}", FontFamily = UiEditorTheme.MonoFont, FontSize = 10.5, Foreground = UiEditorTheme.Ink });
+                    barRow.Children.Add(lblDock);
+                    barRow.Children.Add(new Border
                     {
-                        Text = string.Create(CultureInfo.InvariantCulture, $"  {cw.ClipName} @ {cw.Threshold:0.##} -> w={cw.Weight:0.##} (t={cw.SampleTimeSeconds:0.##}s)"),
-                        FontFamily = UiEditorTheme.MonoFont, FontSize = 10.5,
+                        Height = 5,
+                        CornerRadius = new CornerRadius(2.5),
+                        Background = UiEditorTheme.InsetBg,
+                        Child = new Border { HorizontalAlignment = HorizontalAlignment.Left, Width = Math.Max(0, 280.0 * Math.Clamp(cw.Weight, 0.0f, 1.0f)), Background = UiEditorTheme.ComponentAccent, CornerRadius = new CornerRadius(2.5) },
                     });
+                    blendBody.Children.Add(barRow);
                 }
+                _ctrlRightCards.Children.Add(UiEditorTheme.CreateCard("1D BLEND WEIGHTS", $"{preview.Children.Count} clips", UiEditorTheme.ComponentText, blendBody));
             }
 
-            if (doc.BoneMasks.Count > 0 || doc.Sockets.Count > 0 || doc.OverlaySlot is not null)
-            {
-                _orderedEdgesPanel.Children.Add(new TextBlock
-                {
-                    Text = "UpperBody Mask, Slots & Sockets",
-                    FontWeight = FontWeight.SemiBold, FontSize = 11, Margin = new Thickness(0, 8, 0, 2),
-                });
-                var waveBtn = new Button { Content = "Test Wave Slot", Height = 22, FontSize = 10.5 };
-                waveBtn.Click += (_, _) => _ctrl.TriggerSimOverlaySlot("Wave");
-                var cancelSlotBtn = new Button { Content = "Cancel Slot", Height = 22, FontSize = 10.5 };
-                cancelSlotBtn.Click += (_, _) => _ctrl.CancelSimOverlaySlot(0.08f);
-                _orderedEdgesPanel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { waveBtn, cancelSlotBtn } });
-
-                if (_ctrl.SimOverlayStatus is { } ovSt)
-                {
-                    _orderedEdgesPanel.Children.Add(new TextBlock
-                    {
-                        Text = string.Create(CultureInfo.InvariantCulture, $"Slot[{ovSt.SlotName}]: {(ovSt.Active ? $"{ovSt.ClipName} w={ovSt.Weight:0.##}" : $"Idle ({ovSt.LastReason})")}"),
-                        FontFamily = UiEditorTheme.MonoFont, FontSize = 10,
-                    });
-                }
-
-                if (doc.BoneMasks.Count > 0)
-                {
-                    string mId = doc.OverlaySlot?.MaskId is { Length: > 0 } sm ? sm : doc.BoneMasks[0].Id;
-                    foreach (AnimMaskBoneWeightRow row in _ctrl.GetResolvedMaskBoneRows(mId))
-                    {
-                        string bone = row.BoneName;
-                        float nextW = row.Weight > 0.5f ? 0.0f : 1.0f;
-                        var boneBtn = new Button
-                        {
-                            Content = $"{new string(' ', row.Depth * 2)}{row.BoneName} [{row.Weight:0.#}]",
-                            Height = 20, FontSize = 10, Padding = new Thickness(4, 0),
-                            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
-                            Background = row.Weight > 0.01f ? UiEditorTheme.Primary : UiEditorTheme.InsetBg,
-                            Foreground = row.Weight > 0.01f ? Brushes.White : UiEditorTheme.Ink,
-                        };
-                        boneBtn.Click += (_, _) => _ctrl.ToggleBoneMaskWeight(mId, bone, nextW);
-                        _orderedEdgesPanel.Children.Add(boneBtn);
-                    }
-                }
-
-                foreach (AnimBoneSocketDoc sk in doc.Sockets)
-                {
-                    if (_ctrl.PreviewSocketPose(sk.Id) is { } sp)
-                    {
-                        _orderedEdgesPanel.Children.Add(new TextBlock
-                        {
-                            Text = string.Create(CultureInfo.InvariantCulture, $"Socket {sp.SocketName} ({sp.BoneName}): ({sp.WorldPosition[0]:0.##}, {sp.WorldPosition[1]:0.##}, {sp.WorldPosition[2]:0.##})"),
-                            FontFamily = UiEditorTheme.MonoFont, FontSize = 10,
-                        });
-                    }
-                }
-            }
-
+            // Ordered Outgoing Transitions card.
+            var edgesBody = new StackPanel { Spacing = 5 };
             foreach (var (t, defIdx, isAny) in _ctrl.GetOrderedTransitions(st.Id))
             {
                 string tid = t.Id;
-                AnimSimEdgeEval? edgeEval = _ctrl.ExplainTransitionAtCurrentTick(tid);
-                string suffix = edgeEval is null ? string.Empty : (edgeEval.Won ? " [WON]" : $" [{edgeEval.Reason}]");
-                var rowBtn = new Button
+                bool sel = string.Equals(_ctrl.SelectedTransitionId, tid, StringComparison.Ordinal);
+                AnimSimEdgeEval? eval = _ctrl.ExplainTransitionAtCurrentTick(tid);
+                var rowDock = new DockPanel();
+                if (eval is not null)
                 {
-                    Content = $"{(isAny ? "[Any]" : "[State]")} P{t.Priority} #{defIdx}: -> {t.ToStateId} (blend {t.BlendDurationSeconds:0.##}s){suffix}",
-                    FontSize = 10.5, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+                    var pill = UiEditorTheme.CreatePill(eval.Won ? "WON" : eval.Reason,
+                        eval.Won ? UiEditorTheme.SuccessSoft : UiEditorTheme.WarningSoft,
+                        eval.Won ? UiEditorTheme.SuccessBorder : UiEditorTheme.WarningBorder,
+                        eval.Won ? UiEditorTheme.SuccessText : UiEditorTheme.WarningText, fontSize: 9.5);
+                    DockPanel.SetDock(pill, Dock.Right);
+                    rowDock.Children.Add(pill);
+                }
+                rowDock.Children.Add(new TextBlock
+                {
+                    Text = $"{(isAny ? "[Any]" : $"#{defIdx}")} P{t.Priority} → {t.ToStateId} ({t.BlendDurationSeconds:0.##}s)",
+                    FontFamily = UiEditorTheme.MonoFont,
+                    FontSize = 10.5,
+                    Foreground = sel ? Brushes.White : UiEditorTheme.Ink,
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+                var btn = new Button
+                {
+                    Content = rowDock,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Padding = new Thickness(8, 5),
+                    Background = sel ? UiEditorTheme.AccentSoft : UiEditorTheme.InsetBg,
+                    BorderBrush = sel ? UiEditorTheme.AccentBorder : UiEditorTheme.Line,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(5),
                 };
-                rowBtn.Click += (_, _) => _ctrl.SelectTransition(tid);
-                _orderedEdgesPanel.Children.Add(rowBtn);
+                btn.Click += (_, _) => _ctrl.SelectTransition(tid);
+                edgesBody.Children.Add(btn);
             }
-
-            if (!string.IsNullOrEmpty(_ctrl.SelectedTransitionId) && _ctrl.ExplainTransitionAtCurrentTick(_ctrl.SelectedTransitionId) is { } selEval)
-            {
-                _orderedEdgesPanel.Children.Add(new TextBlock
-                {
-                    Text = $"Edge {_ctrl.SelectedTransitionId}: {(selEval.Won ? "WON" : selEval.Reason)} | ExitMet={selEval.ExitTimeMet} CondMet={selEval.ConditionsMet} | {selEval.ActualValues}",
-                    FontFamily = UiEditorTheme.MonoFont, FontSize = 10, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 2),
-                });
-            }
-
-            if (_ctrl.Mode == AnimationEditorMode.PlaytestObserve && _ctrl.PlaytestTicks.Count > 0)
-            {
-                string staleTag = _ctrl.ObservedSnapshotStale ? " [STALE vs live rev]" : string.Empty;
-                _orderedEdgesPanel.Children.Add(new TextBlock
-                {
-                    Text = $"Playtest Observe (Read-Only, rev {_ctrl.ObservedRevision ?? 0}{staleTag}) | Tick {_ctrl.CurrentPlaytestTick?.Tick ?? 0} ({_ctrl.PlaytestCursorIndex + 1}/{_ctrl.PlaytestTicks.Count})",
-                    FontWeight = FontWeight.SemiBold, FontSize = 11, Margin = new Thickness(0, 6, 0, 2),
-                });
-                var ptSlider = new Slider { Minimum = 0, Maximum = Math.Max(0, _ctrl.PlaytestTicks.Count - 1), Value = Math.Max(0, _ctrl.PlaytestCursorIndex) };
-                ptSlider.PropertyChanged += (_, e) => { if (!_syncingUi && e.Property == RangeBase.ValueProperty) _ctrl.ScrubPlaytestTick((int)Math.Round(ptSlider.Value)); };
-                _orderedEdgesPanel.Children.Add(ptSlider);
-                var exitPtBtn = new Button { Content = "Exit Playtest Observe", Height = 22, FontSize = 10.5 };
-                exitPtBtn.Click += (_, _) => _ctrl.ExitPlaytestObservation();
-                _orderedEdgesPanel.Children.Add(exitPtBtn);
-            }
+            if (edgesBody.Children.Count == 0)
+                edgesBody.Children.Add(new TextBlock { Text = "No outgoing transitions.", FontSize = 11, Foreground = UiEditorTheme.Dim });
+            _ctrlRightCards.Children.Add(UiEditorTheme.CreateCard("ORDERED TRANSITIONS", $"{edgesBody.Children.Count}", UiEditorTheme.CyanText, edgesBody));
         }
 
-        if (_ctrl.LastSaveResult is { Ok: false } saveErr)
-        {
-            foreach (AnimDiagnostic d in saveErr.Diagnostics)
-            {
-                _ctrlDiagPanel.Children.Add(new TextBlock
-                {
-                    Text = $"[SAVE ERR] {d.Code}: {d.Message}", FontSize = 10.5, Foreground = Brushes.OrangeRed,
-                    TextWrapping = TextWrapping.Wrap,
-                });
-            }
-        }
-        if (_ctrl.LastCommitResult is { Ok: false } commitErr)
-        {
-            foreach (AnimDiagnostic d in commitErr.Diagnostics)
-            {
-                _ctrlDiagPanel.Children.Add(new TextBlock
-                {
-                    Text = $"[EDIT ERR] {d.Code}: {d.Message}", FontSize = 10.5, Foreground = Brushes.OrangeRed,
-                    TextWrapping = TextWrapping.Wrap,
-                });
-            }
-        }
+        // Compile & Edit Diagnostics Card.
+        var diagBody = new StackPanel { Spacing = 5 };
+        if (_ctrl.LastSaveResult is { Ok: false } sr)
+            foreach (AnimDiagnostic d in sr.Diagnostics) diagBody.Children.Add(MakeDiagRow($"[SAVE] {d.Code}: {d.Message}", isError: true, null));
+        if (_ctrl.LastCommitResult is { Ok: false } cr)
+            foreach (AnimDiagnostic d in cr.Diagnostics) diagBody.Children.Add(MakeDiagRow($"[EDIT] {d.Code}: {d.Message}", isError: true, null));
         foreach (AnimDiagnostic err in _ctrl.Errors)
         {
-            AnimDiagnostic captured = err;
-            var btn = new Button
-            {
-                Content = $"[ERR] {err.ObjectId}.{err.Field}: {err.Message}", FontSize = 10.5, Foreground = Brushes.OrangeRed,
-                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
-            };
-            btn.Click += (_, _) => _ctrl.JumpToDiagnostic(captured);
-            _ctrlDiagPanel.Children.Add(btn);
+            AnimDiagnostic cap = err;
+            diagBody.Children.Add(MakeDiagRow($"[ERR] {err.ObjectId}.{err.Field}: {err.Message}", isError: true, () => _ctrl.JumpToDiagnostic(cap)));
         }
         foreach (AnimDiagnostic warn in _ctrl.Warnings)
         {
-            AnimDiagnostic captured = warn;
-            var btn = new Button
-            {
-                Content = $"[WARN] {warn.ObjectId}.{warn.Field}: {warn.Message}", FontSize = 10.5, Foreground = Brushes.Gold,
-                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
-            };
-            btn.Click += (_, _) => _ctrl.JumpToDiagnostic(captured);
-            _ctrlDiagPanel.Children.Add(btn);
+            AnimDiagnostic cap = warn;
+            diagBody.Children.Add(MakeDiagRow($"[WARN] {warn.ObjectId}.{warn.Field}: {warn.Message}", isError: false, () => _ctrl.JumpToDiagnostic(cap)));
         }
+        if (diagBody.Children.Count == 0)
+            diagBody.Children.Add(UiEditorTheme.CreatePill("Controller compiled cleanly", UiEditorTheme.SuccessSoft, UiEditorTheme.SuccessBorder, UiEditorTheme.SuccessText, fontSize: 10.5));
+        _ctrlRightCards.Children.Add(UiEditorTheme.CreateCard("DIAGNOSTICS", $"{_ctrl.Errors.Count}E / {_ctrl.Warnings.Count}W",
+            _ctrl.Errors.Count > 0 ? UiEditorTheme.ErrorText : UiEditorTheme.SuccessText, diagBody));
     }
 
-    private void RebuildSlices()
+    private void BuildControllerMasksSubTab(AnimationControllerDocument doc)
     {
-        _slicesPanel.Children.Clear();
-        if (_ws.Document is not { } doc) return;
-        var fullBtn = new Button
+        // Overlay Slot live test card.
+        var slotBody = new StackPanel { Spacing = 7 };
+        var slotBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        slotBtns.Children.Add(AnimEditorTheme.MakeToolButton(UiEditorTheme.IconPlay, "Play Wave", () => _ctrl.TriggerSimOverlaySlot("Wave"), primary: true, filledIcon: true, height: 25));
+        slotBtns.Children.Add(AnimEditorTheme.MakeToolButton(UiEditorTheme.IconStop, "Cancel", () => _ctrl.CancelSimOverlaySlot(0.08f), height: 25));
+        slotBody.Children.Add(slotBtns);
+        if (_ctrl.SimOverlayStatus is { } ov)
         {
-            Content = $"Full Clip [0.00s - {doc.SourceDurationSeconds:F2}s]",
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Background = _ws.ActiveSliceId is null ? UiEditorTheme.Primary : UiEditorTheme.InsetBg,
-        };
-        fullBtn.Click += (_, _) => _ws.SelectSlice(null);
-        _slicesPanel.Children.Add(fullBtn);
-
-        foreach (AnimClipSliceDoc sl in doc.Slices)
-        {
-            string id = sl.Id;
-            var btn = new Button
-            {
-                Content = $"{sl.Name} [{sl.StartSeconds:F2}s - {sl.EndSeconds:F2}s]",
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                Background = string.Equals(_ws.ActiveSliceId, id, StringComparison.Ordinal) ? UiEditorTheme.Primary : UiEditorTheme.InsetBg,
-            };
-            btn.Click += (_, _) => _ws.SelectSlice(id);
-            _slicesPanel.Children.Add(btn);
+            slotBody.Children.Add(UiEditorTheme.CreatePill(
+                ov.Active ? $"{ov.SlotName}: {ov.ClipName} (w={ov.Weight:0.##})" : $"{ov.SlotName}: Idle ({ov.LastReason})",
+                ov.Active ? UiEditorTheme.SuccessSoft : UiEditorTheme.ChipDarkBg,
+                ov.Active ? UiEditorTheme.SuccessBorder : UiEditorTheme.LineStrong,
+                ov.Active ? UiEditorTheme.SuccessText : UiEditorTheme.Muted, fontSize: 10.5));
         }
-    }
+        _ctrlRightCards.Children.Add(UiEditorTheme.CreateCard("UPPERBODY OVERLAY SLOT", doc.OverlaySlot?.Name ?? "None", UiEditorTheme.ComponentText, slotBody));
 
-    private void RebuildTracks()
-    {
-        _tracksPanel.Children.Clear();
-        if (_ws.Document is not { } doc) return;
-        var tracks = doc.Events.Select(static e => e.TrackName)
-            .Concat(doc.Locks.Where(static l => l.TargetKind == AnimClipLockTargetKind.EventTrack && l.TrackName is not null).Select(static l => l.TrackName!))
-            .Distinct(StringComparer.Ordinal).OrderBy(static t => t, StringComparer.Ordinal).ToList();
-        if (tracks.Count == 0) tracks.Add("default");
-
-        HashSet<string> highlighted = _ws.CurrentFrame?.HighlightedEvents.Select(static e => e.Id).ToHashSet(StringComparer.Ordinal) ?? new();
-        foreach (string track in tracks)
+        // Skeleton Bone Mask tree painter.
+        var maskBody = new StackPanel { Spacing = 4 };
+        if (doc.BoneMasks.Count > 0)
         {
-            string tName = track;
-            bool locked = doc.Locks.Any(l => l.TargetKind == AnimClipLockTargetKind.EventTrack && string.Equals(l.TrackName, tName, StringComparison.Ordinal));
-            var lockBtn = new Button { Content = locked ? "Locked" : "Unlock", Height = 22, FontSize = 10, Padding = new Thickness(6, 0) };
-            lockBtn.Click += (_, _) => _ws.SetTrackLocked(tName, !locked);
-
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            row.Children.Add(new TextBlock { Text = tName, Width = 84, FontFamily = UiEditorTheme.MonoFont, FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
-            row.Children.Add(lockBtn);
-            foreach (AnimClipEventDoc ev in doc.Events.Where(e => string.Equals(e.TrackName, tName, StringComparison.Ordinal)).OrderBy(static e => e.TimeSeconds))
+            string mId = doc.OverlaySlot?.MaskId is { Length: > 0 } sm ? sm : doc.BoneMasks[0].Id;
+            IReadOnlyList<AnimMaskBoneWeightRow> rows = _ctrl.GetResolvedMaskBoneRows(mId);
+            foreach (AnimMaskBoneWeightRow row in rows)
             {
-                string evId = ev.Id;
-                var chip = new Button
+                string bone = row.BoneName;
+                bool active = row.Weight > 0.01f;
+                float nextW = row.Weight > 0.5f ? 0.0f : 1.0f;
+                var wPill = UiEditorTheme.CreatePill($"{row.Weight:0.#}",
+                    active ? UiEditorTheme.AccentSoft : UiEditorTheme.ChipDarkBg,
+                    active ? UiEditorTheme.AccentBorder : UiEditorTheme.Line,
+                    active ? UiEditorTheme.AccentLight : UiEditorTheme.Dim, fontSize: 9.5);
+                var dock = new DockPanel();
+                DockPanel.SetDock(wPill, Dock.Right);
+                dock.Children.Add(wPill);
+                dock.Children.Add(new StackPanel
                 {
-                    Content = $"{ev.Name} ({ev.TimeSeconds:F2}s)", Height = 22, FontSize = 10, Padding = new Thickness(6, 0),
-                    Background = highlighted.Contains(evId) ? UiEditorTheme.Primary : UiEditorTheme.InsetBg,
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 6,
+                    Margin = new Thickness(row.Depth * 12, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Children =
+                    {
+                        UiEditorTheme.CreateDot(active ? UiEditorTheme.Cyan : UiEditorTheme.LineStrong, 6, 3),
+                        new TextBlock { Text = row.BoneName, FontFamily = UiEditorTheme.MonoFont, FontSize = 11, Foreground = active ? UiEditorTheme.Ink : UiEditorTheme.Subtle, VerticalAlignment = VerticalAlignment.Center },
+                    },
+                });
+                var btn = new Button
+                {
+                    Content = dock,
+                    Height = 25,
+                    MinHeight = 25,
+                    Padding = new Thickness(6, 0),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Background = active ? UiEditorTheme.Alpha(0x18, 0x38BDF8) : UiEditorTheme.InsetBg,
+                    BorderBrush = active ? UiEditorTheme.CyanBorder : UiEditorTheme.Line,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(5),
                 };
-                chip.Click += (_, _) => _ws.ScrubToSeconds(ev.TimeSeconds);
-                row.Children.Add(chip);
+                btn.Click += (_, _) => _ctrl.ToggleBoneMaskWeight(mId, bone, nextW);
+                maskBody.Children.Add(btn);
             }
-            _tracksPanel.Children.Add(row);
-        }
-    }
-
-    private void RebuildInspectorAndDiagnostics()
-    {
-        if (_ws.Document is { } doc)
-        {
-            _inspectorText.Text = string.Create(CultureInfo.InvariantCulture,
-                $"ClipId: {doc.ClipId}\nDuration: {doc.SourceDurationSeconds:F3}s\nPreviewFPS: {doc.PreviewFps:0.#}\nSlices: {doc.Slices.Count}\nEvents: {doc.Events.Count}\nLocks: {doc.Locks.Count}\nSelected: {_ws.SelectedObjectId ?? "none"}");
+            if (rows.Count == 0)
+                maskBody.Children.Add(new TextBlock { Text = "Load a skeleton library to paint bone mask weights.", FontSize = 11, Foreground = UiEditorTheme.Dim });
+            _ctrlRightCards.Children.Add(UiEditorTheme.CreateCard($"BONE MASK · {mId}", $"{rows.Count} bones", UiEditorTheme.CyanText, maskBody));
         }
         else
         {
-            _inspectorText.Text = "Open a clip from an AnimationLibrary to inspect slices, events, and diagnostics.";
-        }
-
-        _diagnosticsPanel.Children.Clear();
-        for (int i = 0; i < _ws.Diagnostics.Count; ++i)
-        {
-            int idx = i;
-            AnimDiagnostic d = _ws.Diagnostics[i];
-            var btn = new Button
-            {
-                Content = $"[{d.Code}] {d.Message}", FontSize = 10.5,
-                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
-            };
-            btn.Click += (_, _) => _ws.SelectDiagnostic(idx);
-            _diagnosticsPanel.Children.Add(btn);
+            maskBody.Children.Add(new TextBlock { Text = "No bone masks authored on this controller.", FontSize = 11, Foreground = UiEditorTheme.Dim });
+            _ctrlRightCards.Children.Add(UiEditorTheme.CreateCard("BONE MASKS", "0", UiEditorTheme.Dim, maskBody));
         }
     }
 
-    private void RedrawPreviewCanvas()
+    private void BuildControllerSocketsSubTab(AnimationControllerDocument doc)
     {
-        _previewCanvas.Children.Clear();
-        double w = _previewCanvas.Bounds.Width > 10 ? _previewCanvas.Bounds.Width : 640;
-        double h = _previewCanvas.Bounds.Height > 10 ? _previewCanvas.Bounds.Height : 320;
-        double cx = w * 0.5, cy = h * 0.72, scale = 90.0;
-
-        if (_ws.ShowRootTrajectory && _ws.LatestRootTrajectory.Count >= 2)
+        if (doc.Sockets.Count == 0)
         {
-            var poly = new Polyline { Stroke = Brushes.Orange, StrokeThickness = 2 };
-            foreach (float[] p in _ws.LatestRootTrajectory)
-                poly.Points.Add(new Point(cx + p[0] * scale, cy - p[1] * scale));
-            _previewCanvas.Children.Add(poly);
+            _ctrlRightCards.Children.Add(UiEditorTheme.CreateCard("BONE SOCKETS", "0", UiEditorTheme.Dim, new TextBlock
+            {
+                Text = "No sockets authored on this controller yet.",
+                FontSize = 11.5,
+                Foreground = UiEditorTheme.Muted,
+            }));
+            return;
         }
 
-        if (_ws.ShowSkeletonOverlay && _ws.LatestJointPositions.Count > 0)
+        foreach (AnimBoneSocketDoc sk in doc.Sockets)
         {
-            for (int j = 0; j < _ws.LatestJointPositions.Count; ++j)
+            AnimBoneSocketDoc captured = sk;
+            var body = new StackPanel { Spacing = 7 };
+
+            var metaRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            metaRow.Children.Add(UiEditorTheme.CreatePill($"Bone: {sk.BoneName}", UiEditorTheme.CyanSoft, UiEditorTheme.CyanBorder, UiEditorTheme.CyanText, fontSize: 10));
+            if (!string.IsNullOrWhiteSpace(sk.PreviewPropName))
+                metaRow.Children.Add(UiEditorTheme.CreatePill($"Prop: {sk.PreviewPropName}", UiEditorTheme.WarningSoft, UiEditorTheme.WarningBorder, UiEditorTheme.WarningText, fontSize: 10));
+            body.Children.Add(metaRow);
+
+            // Color-coded X / Y / Z local position offset fields.
+            float px = sk.LocalPosition.Length > 0 ? sk.LocalPosition[0] : 0f;
+            float py = sk.LocalPosition.Length > 1 ? sk.LocalPosition[1] : 0f;
+            float pz = sk.LocalPosition.Length > 2 ? sk.LocalPosition[2] : 0f;
+            var xBox = new TextBox { Text = px.ToString("0.###", CultureInfo.InvariantCulture) };
+            var yBox = new TextBox { Text = py.ToString("0.###", CultureInfo.InvariantCulture) };
+            var zBox = new TextBox { Text = pz.ToString("0.###", CultureInfo.InvariantCulture) };
+
+            void CommitOffset()
             {
-                float[] pos = _ws.LatestJointPositions[j];
-                double x = cx + pos[0] * scale, y = cy - pos[1] * scale;
-                int parent = j < _ws.LatestJointParents.Count ? _ws.LatestJointParents[j] : -1;
-                if (parent >= 0 && parent < _ws.LatestJointPositions.Count)
-                {
-                    float[] pp = _ws.LatestJointPositions[parent];
-                    _previewCanvas.Children.Add(new Line
-                    {
-                        StartPoint = new Point(cx + pp[0] * scale, cy - pp[1] * scale),
-                        EndPoint = new Point(x, y), Stroke = Brushes.DeepSkyBlue, StrokeThickness = 2,
-                    });
-                }
-                var dot = new Ellipse { Width = 6, Height = 6, Fill = Brushes.White };
-                Canvas.SetLeft(dot, x - 3);
-                Canvas.SetTop(dot, y - 3);
-                _previewCanvas.Children.Add(dot);
+                if (!float.TryParse(xBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out float nx) ||
+                    !float.TryParse(yBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out float ny) ||
+                    !float.TryParse(zBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out float nz))
+                    return;
+                if (MathF.Abs(nx - px) < 1e-4f && MathF.Abs(ny - py) < 1e-4f && MathF.Abs(nz - pz) < 1e-4f) return;
+                AnimBoneSocketDoc clone = captured.Clone();
+                clone.LocalPosition = new[] { nx, ny, nz };
+                _ctrl.SetSocket(clone);
             }
-        }
+            xBox.LostFocus += (_, _) => CommitOffset();
+            yBox.LostFocus += (_, _) => CommitOffset();
+            zBox.LostFocus += (_, _) => CommitOffset();
 
-        if (_ws.LatestSocketPoses.Count > 0)
-        {
-            foreach (AnimSocketPreviewPose sp in _ws.LatestSocketPoses)
+            var xyzGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,6,*,6,*") };
+            Border xf = UiEditorTheme.CreateAxisField("X", UiEditorTheme.AxisX, xBox);
+            Border yf = UiEditorTheme.CreateAxisField("Y", UiEditorTheme.AxisY, yBox);
+            Border zf = UiEditorTheme.CreateAxisField("Z", AnimEditorTheme.AxisZ, zBox);
+            Grid.SetColumn(xf, 0); Grid.SetColumn(yf, 2); Grid.SetColumn(zf, 4);
+            xyzGrid.Children.Add(xf); xyzGrid.Children.Add(yf); xyzGrid.Children.Add(zf);
+            body.Children.Add(xyzGrid);
+
+            if (_ctrl.PreviewSocketPose(sk.Id) is { } sp)
             {
-                double sx = cx + sp.WorldPosition[0] * scale;
-                double sy = cy - sp.WorldPosition[1] * scale;
-                var marker = new Ellipse { Width = 10, Height = 10, Fill = Brushes.Gold, Stroke = Brushes.OrangeRed, StrokeThickness = 1.5 };
-                Canvas.SetLeft(marker, sx - 5);
-                Canvas.SetTop(marker, sy - 5);
-                _previewCanvas.Children.Add(marker);
-
-                string propSuffix = string.IsNullOrWhiteSpace(sp.PreviewPropName) ? string.Empty : $" [{sp.PreviewPropName}]";
-                var lbl = new TextBlock
+                body.Children.Add(new TextBlock
                 {
-                    Text = string.Create(CultureInfo.InvariantCulture, $"{sp.SocketName}{propSuffix} ({sp.WorldPosition[0]:0.##},{sp.WorldPosition[1]:0.##})"),
-                    FontFamily = UiEditorTheme.MonoFont, FontSize = 10, Foreground = Brushes.Gold,
-                };
-                Canvas.SetLeft(lbl, sx + 8);
-                Canvas.SetTop(lbl, sy - 7);
-                _previewCanvas.Children.Add(lbl);
+                    Text = string.Create(CultureInfo.InvariantCulture, $"World Pos: ({sp.WorldPosition[0]:0.###}, {sp.WorldPosition[1]:0.###}, {sp.WorldPosition[2]:0.###})"),
+                    FontFamily = UiEditorTheme.MonoFont,
+                    FontSize = 10.5,
+                    Foreground = UiEditorTheme.SuccessText,
+                });
+            }
+
+            _ctrlRightCards.Children.Add(UiEditorTheme.CreateCard($"SOCKET · {sk.Name}", sk.Id, UiEditorTheme.WarningText, body));
+        }
+    }
+
+    private void RefreshDebugWorkspace()
+    {
+        _debugWorkspace.Refresh();
+        AnimVerificationReport? rep = _ctrl.ActiveReport;
+        if (rep is null)
+        {
+            _debugReadoutText.Text = "No verification report loaded";
+            _sbLeft.Text = "● Debug Ready";
+            _sbLeft.Foreground = UiEditorTheme.ComponentText;
+            _sbCenter.Text = $"Controller: {_ctrl.DocumentId ?? "none"} r{_ctrl.Revision}";
+            _sbRight.Text = $"Mode: {_ctrl.Mode}";
+            return;
+        }
+        string staleTag = _ctrl.ObservedSnapshotStale ? " · STALE" : string.Empty;
+        _debugReadoutText.Text = $"Report: {(rep.Ok ? "PASS" : "FAIL")} · Observed r{_ctrl.ObservedRevision ?? 0}{staleTag}";
+        _sbLeft.Text = rep.Ok ? "● Verification PASS" : "● Verification FAIL";
+        _sbLeft.Foreground = rep.Ok ? UiEditorTheme.SuccessText : UiEditorTheme.ErrorText;
+        _sbCenter.Text = $"Entity: {_ctrl.SelectedPlaytestEntity ?? "none"}  ·  State: {_ctrl.SelectedStateId ?? "none"}  ·  Edge: {_ctrl.SelectedTransitionId ?? "none"}";
+        _sbRight.Text = $"Tick {_ctrl.CurrentPlaytestTick?.Tick ?? 0} ({_ctrl.PlaytestCursorIndex + 1}/{_ctrl.PlaytestTicks.Count})";
+    }
+
+    private static Control MakeDiagRow(string text, bool isError, Action? onClick)
+    {
+        var tb = new TextBlock
+        {
+            Text = text,
+            FontSize = 10.5,
+            Foreground = isError ? UiEditorTheme.ErrorText : UiEditorTheme.WarningText,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        if (onClick is null)
+        {
+            return new Border
+            {
+                Padding = new Thickness(7, 5),
+                Background = isError ? UiEditorTheme.ErrorSoft : UiEditorTheme.WarningSoft,
+                BorderBrush = isError ? UiEditorTheme.ErrorBorder : UiEditorTheme.WarningBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(5),
+                Child = tb,
+            };
+        }
+        var btn = new Button
+        {
+            Content = tb,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(7, 5),
+            Background = isError ? UiEditorTheme.ErrorSoft : UiEditorTheme.WarningSoft,
+            BorderBrush = isError ? UiEditorTheme.ErrorBorder : UiEditorTheme.WarningBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(5),
+        };
+        btn.Click += (_, _) => onClick();
+        return btn;
+    }
+
+    private void ExecuteUndo()
+    {
+        if (_ws.ActiveTab == AnimationWorkspaceTab.Clip) _ws.Undo();
+        else if (_ws.ActiveTab == AnimationWorkspaceTab.Controller) _ctrl.Undo();
+    }
+
+    private void ExecuteRedo()
+    {
+        if (_ws.ActiveTab == AnimationWorkspaceTab.Clip) _ws.Redo();
+        else if (_ws.ActiveTab == AnimationWorkspaceTab.Controller) _ctrl.Redo();
+    }
+
+    private async Task ExecutePrimaryCommitAsync()
+    {
+        if (_ws.ActiveTab == AnimationWorkspaceTab.Clip) _ws.TryApplyPublish(out _);
+        else if (_ws.ActiveTab == AnimationWorkspaceTab.Controller) await SaveControllerAsync();
+    }
+
+    private void OnShortcutKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (FocusManager?.GetFocusedElement() is TextBox) return;
+        bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+        if (ctrl && e.Key == Key.Z) { ExecuteUndo(); e.Handled = true; return; }
+        if (ctrl && e.Key == Key.Y) { ExecuteRedo(); e.Handled = true; return; }
+        if (ctrl && e.Key == Key.S) { _ = ExecutePrimaryCommitAsync(); e.Handled = true; return; }
+        if (e.KeyModifiers == KeyModifiers.None)
+        {
+            switch (e.Key)
+            {
+                case Key.D1: SwitchTab(AnimationWorkspaceTab.Clip); e.Handled = true; break;
+                case Key.D2: SwitchTab(AnimationWorkspaceTab.Controller); e.Handled = true; break;
+                case Key.D3: SwitchTab(AnimationWorkspaceTab.Debug); e.Handled = true; break;
+                case Key.Space when _ws.ActiveTab == AnimationWorkspaceTab.Clip: _ws.TogglePlay(); e.Handled = true; break;
+                case Key.OemComma when _ws.ActiveTab == AnimationWorkspaceTab.Clip: _ws.StepFrame(-1); e.Handled = true; break;
+                case Key.OemPeriod when _ws.ActiveTab == AnimationWorkspaceTab.Clip: _ws.StepFrame(1); e.Handled = true; break;
             }
         }
     }
@@ -1182,8 +1500,7 @@ public sealed class AnimationEditorWindow : Window
         });
         string? path = files.FirstOrDefault()?.TryGetLocalPath();
         if (string.IsNullOrWhiteSpace(path)) return;
-        if (_ctrl.ImportVerificationReportFile(path))
-            SwitchTab(AnimationWorkspaceTab.Debug);
+        if (_ctrl.ImportVerificationReportFile(path)) SwitchTab(AnimationWorkspaceTab.Debug);
     }
 
     private async Task<bool> SaveControllerAsync()
@@ -1192,7 +1509,8 @@ public sealed class AnimationEditorWindow : Window
         if (!string.IsNullOrWhiteSpace(_ctrl.FilePath))
         {
             AnimSaveResult res = _ctrl.Save();
-            _statusText.Text = res.Ok ? $"Saved {res.Path} (r{res.SavedRevision})" : $"Save failed: {res.Diagnostics.FirstOrDefault()?.Message}";
+            _lastSaveBanner = res.Ok ? $"Saved {Path.GetFileName(res.Path)} (r{res.SavedRevision})" : $"Save failed: {res.Diagnostics.FirstOrDefault()?.Message}";
+            RefreshView();
             return res.Ok;
         }
         IStorageFile? file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
@@ -1202,7 +1520,8 @@ public sealed class AnimationEditorWindow : Window
         });
         string? chosen = file?.TryGetLocalPath();
         AnimSaveResult saveRes = _ctrl.SaveOrSaveAs(() => chosen);
-        _statusText.Text = saveRes.Ok ? $"Saved {saveRes.Path} (r{saveRes.SavedRevision})" : $"Save failed: {saveRes.Diagnostics.FirstOrDefault()?.Message}";
+        _lastSaveBanner = saveRes.Ok ? $"Saved {Path.GetFileName(saveRes.Path)} (r{saveRes.SavedRevision})" : $"Save failed: {saveRes.Diagnostics.FirstOrDefault()?.Message}";
+        RefreshView();
         return saveRes.Ok;
     }
 
@@ -1240,25 +1559,29 @@ public sealed class AnimationEditorWindow : Window
         var result = AnimDirtyDraftAction.Cancel;
         var dlg = new Window
         {
-            Title = title, Width = 420, Height = 150, CanResize = false,
+            Title = title,
+            Width = 420,
+            Height = 152,
+            CanResize = false,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = UiEditorTheme.AppBg, Foreground = UiEditorTheme.Ink,
+            Background = UiEditorTheme.AppBg,
+            Foreground = UiEditorTheme.Ink,
         };
-        var saveBtn = new Button { Content = "Save", Width = 84, Height = 28 };
-        var discardBtn = new Button { Content = "Discard", Width = 84, Height = 28 };
-        var cancelBtn = new Button { Content = "Cancel", Width = 84, Height = 28 };
-        saveBtn.Click += (_, _) => { result = AnimDirtyDraftAction.SaveAndContinue; dlg.Close(); };
-        discardBtn.Click += (_, _) => { result = AnimDirtyDraftAction.DiscardAndContinue; dlg.Close(); };
-        cancelBtn.Click += (_, _) => { result = AnimDirtyDraftAction.Cancel; dlg.Close(); };
+        Button saveBtn = AnimEditorTheme.MakeToolButton(UiEditorTheme.IconSave, "Save", () => { result = AnimDirtyDraftAction.SaveAndContinue; dlg.Close(); }, primary: true);
+        Button discardBtn = AnimEditorTheme.MakeToolButton(null, "Discard", () => { result = AnimDirtyDraftAction.DiscardAndContinue; dlg.Close(); });
+        Button cancelBtn = AnimEditorTheme.MakeToolButton(null, "Cancel", () => { result = AnimDirtyDraftAction.Cancel; dlg.Close(); });
         dlg.Content = new StackPanel
         {
-            Margin = new Thickness(16), Spacing = 14,
+            Margin = new Thickness(16),
+            Spacing = 14,
             Children =
             {
-                new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Foreground = UiEditorTheme.Ink },
                 new StackPanel
                 {
-                    Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8,
+                    Orientation = Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Spacing = 8,
                     Children = { saveBtn, discardBtn, cancelBtn },
                 },
             },
@@ -1267,7 +1590,5 @@ public sealed class AnimationEditorWindow : Window
         return result;
     }
 
-    private static Point ToPoint((float X, float Y) p, double ox, double oy) => new(p.X + ox, p.Y + oy);
-    private static Control DockTop(Control c) { DockPanel.SetDock(c, Dock.Top); return c; }
-    private static Control PlaceRow(Control c, int row) { Grid.SetRow(c, row); return c; }
+    private static Control DockRight(Control c) { DockPanel.SetDock(c, Dock.Right); return c; }
 }

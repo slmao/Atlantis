@@ -33,8 +33,12 @@
 // --runtime defaults to ATLANTIS_RUNTIME; --scene defaults to the Runtime's
 // own default scene, integrated_showcase_demo (src/runtime/cli.h).
 using System;
+using System.Collections.Generic;
 using System.IO;
+using Atlantis.Animation.Authoring;
+using Atlantis.Editor.AnimationEditor;
 using Atlantis.Editor.Model;
+using Atlantis.Editor.Model.AnimationEditor;
 using Atlantis.Editor.Model.UiEditor;
 using Atlantis.Editor.UiEditor;
 using Atlantis.Gameplay.Remote;
@@ -62,7 +66,11 @@ public static class Program
         bool UiListen = false,
         string? UiFilePath = null,
         string? UiSessionPath = null,
-        string? UiProjectRoot = null);
+        string? UiProjectRoot = null,
+        bool AnimMode = false,
+        bool AnimSmoke = false,
+        string? AnimPath = null,
+        AnimationWorkspaceTab AnimInitialTab = AnimationWorkspaceTab.Clip);
 
     internal static ParsedArgs ParseArgs(string[] args, string? defaultRuntime = null, string? processPath = null)
     {
@@ -91,6 +99,10 @@ public static class Program
         bool uiListen = false;
         string? uiFile = null;
         string? uiSessionPath = null;
+        bool animMode = false;
+        bool animSmoke = false;
+        string? animPath = null;
+        AnimationWorkspaceTab animTab = AnimationWorkspaceTab.Clip;
         string? attach = null;
         int drive = 0;
         bool exitAfter = false;
@@ -210,8 +222,37 @@ public static class Program
                     uiMode = true;
                     uiSmoke = true;
                     break;
+                case "--anim":
+                    animMode = true;
+                    if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        animPath = args[++i];
+                    break;
+                case "--anim-tab":
+                {
+                    string tabVal = Next().ToLowerInvariant();
+                    animTab = tabVal switch
+                    {
+                        "clip" => AnimationWorkspaceTab.Clip,
+                        "controller" or "ctrl" => AnimationWorkspaceTab.Controller,
+                        "debug" => AnimationWorkspaceTab.Debug,
+                        _ => throw new ArgumentException("--anim-tab accepts clip, controller, or debug"),
+                    };
+                    break;
+                }
+                case "--anim-smoke":
+                    animMode = true;
+                    animSmoke = true;
+                    break;
                 default: return Err("unknown argument " + arg);
             }
+        }
+
+        if (animMode)
+        {
+            return new(null, null, outPath, sessionPath, 0, false, false, scene, "",
+                AnimMode: true, AnimSmoke: animSmoke,
+                AnimPath: animPath is null ? null : Path.GetFullPath(animPath),
+                AnimInitialTab: animTab);
         }
 
         if (uiMode)
@@ -368,6 +409,12 @@ public static class Program
                 .UsePlatformDetect()
                 .StartWithClassicDesktopLifetime(Array.Empty<string>());
         }
+        if (parsed.AnimMode)
+        {
+            return AppBuilder.Configure(() => new AnimEditorApplication(parsed.AnimPath, parsed.AnimInitialTab, parsed.AnimSmoke))
+                .UsePlatformDetect()
+                .StartWithClassicDesktopLifetime(Array.Empty<string>());
+        }
 
         return AppBuilder.Configure(() => new EditorApplication(parsed.Options!))
             .UsePlatformDetect()
@@ -475,5 +522,199 @@ public sealed class UiEditorApplication : Application
             }
         }
         base.OnFrameworkInitializationCompleted();
+    }
+}
+
+// Standalone Avalonia entry for --anim and --anim-smoke without requiring a 3D Vulkan runtime (Spec 0297 R6).
+public sealed class AnimEditorApplication : Application
+{
+    private readonly string? _path;
+    private readonly AnimationWorkspaceTab _initialTab;
+    private readonly bool _smoke;
+
+    public AnimEditorApplication(string? path, AnimationWorkspaceTab initialTab, bool smoke)
+    {
+        _path = path;
+        _initialTab = initialTab;
+        _smoke = smoke;
+    }
+
+    public override void Initialize()
+    {
+        Styles.Add(new FluentTheme());
+        EditorVisuals.Install(this);
+    }
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            var clipWs = new AnimationEditorWorkspaceModel();
+            var ctrlWs = new AnimationControllerWorkspaceModel();
+            clipWs.PreviewSocketsProvider = () =>
+                (IReadOnlyList<AnimBoneSocketDoc>?)ctrlWs.Document?.Sockets ?? Array.Empty<AnimBoneSocketDoc>();
+
+            if (!string.IsNullOrWhiteSpace(_path))
+            {
+                if (Directory.Exists(_path))
+                {
+                    ctrlWs.LoadProjectDirectory(_path);
+                    clipWs.LoadProjectAssets(_path);
+                }
+                else if (File.Exists(_path))
+                {
+                    string lower = _path.ToLowerInvariant();
+                    if (lower.EndsWith(".animcontroller.json", StringComparison.Ordinal))
+                        ctrlWs.OpenControllerFile(_path);
+                    else if (lower.EndsWith(".clipmeta.json", StringComparison.Ordinal))
+                        clipWs.OpenClipMetadataFile(_path);
+                    else if (lower.EndsWith(".animlib.json", StringComparison.Ordinal))
+                    {
+                        if (clipWs.LoadLibraryFile(_path) is { } lib) ctrlWs.AddOrReplaceLibrary(lib);
+                    }
+                }
+            }
+
+            if (clipWs.Document is null || ctrlWs.Document is null)
+                BootstrapShowcaseWorkspace(clipWs, ctrlWs);
+
+            clipWs.ActiveTab = _initialTab;
+            if (_initialTab == AnimationWorkspaceTab.Debug && ctrlWs.ActiveReport is null)
+                ctrlWs.RunLocalVerification(expectedFinalState: "Attack");
+
+            var win = new AnimationEditorWindow(clipWs, ctrlWs, suppressClosePrompt: _smoke);
+            win.Closed += (_, _) => ctrlWs.Dispose();
+            desktop.MainWindow = win;
+
+            if (_smoke)
+            {
+                win.Opened += (_, _) =>
+                {
+                    clipWs.ScrubToSeconds(0.45f);
+                    clipWs.AddEvent(new AnimClipEventDoc { Id = "ev_smoke", TrackName = "footsteps", TimeSeconds = 0.45f, EventId = 99, Name = "SmokeStep" });
+                    win.SwitchTab(AnimationWorkspaceTab.Controller);
+                    ctrlWs.SetSimFloat("Speed", 3.2f);
+                    ctrlWs.StepSimulation(1.0f / 60.0f);
+                    win.SwitchTab(AnimationWorkspaceTab.Debug);
+                    ctrlWs.RunLocalVerification();
+                    ctrlWs.ExitPlaytestObservation();
+                    Dispatcher.UIThread.Post(() => win.Close(), DispatcherPriority.Background);
+                };
+            }
+        }
+        base.OnFrameworkInitializationCompleted();
+    }
+
+    private static void BootstrapShowcaseWorkspace(AnimationEditorWorkspaceModel clipWs, AnimationControllerWorkspaceModel ctrlWs)
+    {
+        var skeleton = AnimationLibraryDocument.BuildSkeletonDescriptor("hero_humanoid", new[]
+        {
+            new SkeletonBoneDoc { Name = "Hips", ParentIndex = -1, BindTranslation = new[] { 0.0f, 0.96f, 0.0f } },
+            new SkeletonBoneDoc { Name = "Spine", ParentIndex = 0, BindTranslation = new[] { 0.0f, 0.24f, 0.0f } },
+            new SkeletonBoneDoc { Name = "Chest", ParentIndex = 1, BindTranslation = new[] { 0.0f, 0.26f, 0.0f } },
+            new SkeletonBoneDoc { Name = "Head", ParentIndex = 2, BindTranslation = new[] { 0.0f, 0.26f, 0.0f } },
+            new SkeletonBoneDoc { Name = "LeftShoulder", ParentIndex = 2, BindTranslation = new[] { -0.20f, 0.06f, 0.0f } },
+            new SkeletonBoneDoc { Name = "LeftHand", ParentIndex = 4, BindTranslation = new[] { -0.34f, -0.30f, 0.08f } },
+            new SkeletonBoneDoc { Name = "RightShoulder", ParentIndex = 2, BindTranslation = new[] { 0.20f, 0.06f, 0.0f } },
+            new SkeletonBoneDoc { Name = "RightHand", ParentIndex = 6, BindTranslation = new[] { 0.34f, -0.28f, 0.14f } },
+            new SkeletonBoneDoc { Name = "LeftKnee", ParentIndex = 0, BindTranslation = new[] { -0.14f, -0.46f, 0.04f } },
+            new SkeletonBoneDoc { Name = "LeftFoot", ParentIndex = 8, BindTranslation = new[] { 0.0f, -0.48f, 0.06f } },
+            new SkeletonBoneDoc { Name = "RightKnee", ParentIndex = 0, BindTranslation = new[] { 0.14f, -0.46f, -0.04f } },
+            new SkeletonBoneDoc { Name = "RightFoot", ParentIndex = 10, BindTranslation = new[] { 0.0f, -0.48f, -0.04f } },
+        });
+        string sig = skeleton.Signature;
+        var idle = new AnimationLibraryClipDoc { ClipId = "clip_idle", SourceKey = "Idle", Name = "Idle", DurationSeconds = 1.6f, SkeletonSignature = sig, LoopDefault = true };
+        var walk = new AnimationLibraryClipDoc { ClipId = "clip_walk", SourceKey = "Walk", Name = "Walk", DurationSeconds = 1.0f, SkeletonSignature = sig, LoopDefault = true };
+        var run = new AnimationLibraryClipDoc { ClipId = "clip_run", SourceKey = "Run", Name = "Run", DurationSeconds = 0.65f, SkeletonSignature = sig, LoopDefault = true };
+        var attack = new AnimationLibraryClipDoc { ClipId = "clip_attack", SourceKey = "Attack", Name = "Attack", DurationSeconds = 0.85f, SkeletonSignature = sig, LoopDefault = false };
+        var wave = new AnimationLibraryClipDoc { ClipId = "clip_wave", SourceKey = "Wave", Name = "Wave", DurationSeconds = 0.90f, SkeletonSignature = sig, LoopDefault = false };
+        var lib = new AnimationLibraryDocument
+        {
+            SourceGuid = "hero_showcase",
+            Skeleton = skeleton,
+            Clips = { idle, walk, run, attack, wave },
+        };
+        clipWs.AddOrReplaceLibrary(lib);
+        ctrlWs.AddOrReplaceLibrary(lib);
+
+        var evaluator = new ShowcaseProceduralPoseEvaluator();
+        clipWs.PoseEvaluator = evaluator;
+        ctrlWs.SetPoseEvaluator(evaluator);
+
+        if (ctrlWs.Document is null)
+        {
+            ctrlWs.GenerateFullV1LocomotionTemplate("hero_locomotion", sig, idle, walk, run, attack, "Spine", "RightHand");
+            ctrlWs.SetSimFloat("Speed", 2.8f);
+            for (int i = 0; i < 8; ++i) ctrlWs.StepSimulation(1.0f / 60.0f);
+        }
+
+        if (clipWs.Document is null)
+        {
+            clipWs.OpenFromLibraryClip(lib, walk, previewFps: 30.0f);
+            clipWs.AddSlice(new AnimClipSliceDoc { Id = "sl_stride", Name = "StrideLoop", StartSeconds = 0.15f, EndSeconds = 0.85f, Loop = true });
+            clipWs.AddEvent(new AnimClipEventDoc { Id = "ev_l_foot", TrackName = "footsteps", TimeSeconds = 0.20f, EventId = 1, Name = "Foot_L" });
+            clipWs.AddEvent(new AnimClipEventDoc { Id = "ev_r_foot", TrackName = "footsteps", TimeSeconds = 0.70f, EventId = 2, Name = "Foot_R" });
+            clipWs.AddEvent(new AnimClipEventDoc { Id = "ev_swing", TrackName = "combat", TimeSeconds = 0.45f, EventId = 3, Name = "BladeHit" });
+            clipWs.AddEvent(new AnimClipEventDoc { Id = "ev_whoosh", TrackName = "audio", TimeSeconds = 0.42f, EventId = 4, Name = "SfxWhoosh" });
+            clipWs.SetTrackLocked("combat", true, "Combat timing locked");
+            clipWs.SelectSlice("sl_stride");
+            clipWs.ScrubToSeconds(0.45f);
+            clipWs.SelectEvent("ev_l_foot");
+        }
+    }
+
+    // Minimal deterministic procedural FK evaluator for standalone --anim preview when no cooked .aanim file is supplied.
+    private sealed class ShowcaseProceduralPoseEvaluator : IAnimPoseEvaluator
+    {
+        public bool TryEvaluateTick(
+            SkeletonDescriptorDoc skeleton,
+            IReadOnlyList<AnimPoseEvalSample> baseSamples,
+            AnimPoseEvalSample? overlaySample,
+            float[]? overlayMaskWeights,
+            float overlayWeight,
+            out AnimEvaluatedPose basePose,
+            out AnimEvaluatedPose finalPose,
+            out string? error)
+        {
+            error = null;
+            int n = skeleton.Bones.Count;
+            float t = baseSamples.Count > 0 ? baseSamples[0].TimeSeconds : 0.0f;
+            float phase = t * MathF.PI * 2.0f;
+            float stride = MathF.Sin(phase);
+            float lift = MathF.Abs(MathF.Cos(phase));
+
+            var localTrs = new AnimJointTrs[n];
+            var localMats = new float[n][];
+            for (int i = 0; i < n; ++i)
+            {
+                SkeletonBoneDoc b = skeleton.Bones[i];
+                float tx = b.BindTranslation.Length > 0 ? b.BindTranslation[0] : 0f;
+                float ty = b.BindTranslation.Length > 1 ? b.BindTranslation[1] : 0f;
+                float tz = b.BindTranslation.Length > 2 ? b.BindTranslation[2] : 0f;
+
+                if (i == 0) { ty += lift * 0.045f; tz += t * 0.45f; }
+                else if (b.Name.Contains("LeftKnee", StringComparison.Ordinal)) { tz += stride * 0.22f; ty += MathF.Max(0, stride) * 0.08f; }
+                else if (b.Name.Contains("RightKnee", StringComparison.Ordinal)) { tz -= stride * 0.22f; ty += MathF.Max(0, -stride) * 0.08f; }
+                else if (b.Name.Contains("LeftHand", StringComparison.Ordinal)) { tz -= stride * 0.20f; }
+                else if (b.Name.Contains("RightHand", StringComparison.Ordinal))
+                {
+                    tz += stride * 0.20f;
+                    if (overlayWeight > 0.01f) ty += overlayWeight * 0.42f;
+                }
+                localTrs[i] = new AnimJointTrs(tx, ty, tz, 0f, 0f, 0f, 1f, 1f, 1f, 1f);
+                localMats[i] = AnimPoseMath.TranslationMat4(tx, ty, tz);
+            }
+
+            var globals = new float[n][];
+            for (int i = 0; i < n; ++i)
+            {
+                int p = skeleton.Bones[i].ParentIndex;
+                globals[i] = (p >= 0 && p < i) ? AnimPoseMath.MulMat4(globals[p], localMats[i]) : localMats[i];
+            }
+
+            basePose = new AnimEvaluatedPose { LocalPoses = localTrs, GlobalMatrices = globals };
+            finalPose = basePose;
+            return true;
+        }
     }
 }
