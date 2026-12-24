@@ -182,6 +182,8 @@ public sealed class VfxSubEmitterRuleModel
     };
 }
 
+public sealed record VfxGradientStop(float Position, float R, float G, float B, float A);
+
 public sealed class VfxParameterModel
 {
     public string Id { get; set; } = "intensity";
@@ -254,6 +256,10 @@ public sealed class VfxEmitterModel
     public float[] SizeOverLifeLut { get; set; } = MakeConstantCurve(1.0f);
     public float[] ColorOverLifeLut { get; set; } = MakeIdentityColorLut();
 
+    // Spec 0298 R7 / ADR 0333 D5: optional lossless multi-stop RGBA source (omitted when null for bit-identical .vfx.json/.avfx v5).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<VfxGradientStop>? ColorStops { get; set; }
+
     public uint TextureSlotIndex { get; set; }
     public float IntensityParamWeight { get; set; } = 1.0f;
     public float TintParamWeight { get; set; } = 1.0f;
@@ -308,6 +314,126 @@ public sealed class VfxEmitterModel
         return arr;
     }
 
+    public static float[] BuildColorLutFromStops(IReadOnlyList<VfxGradientStop> stops)
+    {
+        var lut = new float[CurveSampleCount * 4];
+        if (stops is null || stops.Count == 0)
+        {
+            Array.Fill(lut, 1.0f);
+            return lut;
+        }
+
+        VfxGradientStop[] sorted = stops
+            .Select(static s => new VfxGradientStop(
+                Math.Clamp(s.Position, 0.0f, 1.0f),
+                Math.Clamp(s.R, 0.0f, 1.0f),
+                Math.Clamp(s.G, 0.0f, 1.0f),
+                Math.Clamp(s.B, 0.0f, 1.0f),
+                Math.Clamp(s.A, 0.0f, 1.0f)))
+            .OrderBy(static s => s.Position)
+            .ToArray();
+
+        for (int i = 0; i < CurveSampleCount; ++i)
+        {
+            float u = i / (float)(CurveSampleCount - 1);
+            VfxGradientStop left = sorted[0];
+            VfxGradientStop right = sorted[^1];
+            if (u <= left.Position)
+            {
+                right = left;
+            }
+            else if (u >= right.Position)
+            {
+                left = right;
+            }
+            else
+            {
+                for (int s = 0; s + 1 < sorted.Length; ++s)
+                {
+                    if (u >= sorted[s].Position && u <= sorted[s + 1].Position)
+                    {
+                        left = sorted[s];
+                        right = sorted[s + 1];
+                        break;
+                    }
+                }
+            }
+
+            float span = right.Position - left.Position;
+            float t = span > 1e-5f ? Math.Clamp((u - left.Position) / span, 0.0f, 1.0f) : 0.0f;
+            lut[i * 4 + 0] = left.R + (right.R - left.R) * t;
+            lut[i * 4 + 1] = left.G + (right.G - left.G) * t;
+            lut[i * 4 + 2] = left.B + (right.B - left.B) * t;
+            lut[i * 4 + 3] = left.A + (right.A - left.A) * t;
+        }
+        return lut;
+    }
+
+    // Spec 0298 R7: Peak-preserving adaptive stop extraction for legacy LUT-only emitters without ColorStops.
+    public static List<VfxGradientStop> ExtractAdaptiveColorStops(float[]? lut64, int maxStops = 8)
+    {
+        if (lut64 is null || lut64.Length != CurveSampleCount * 4)
+        {
+            return
+            [
+                new VfxGradientStop(0.0f, 1.0f, 1.0f, 1.0f, 1.0f),
+                new VfxGradientStop(0.5f, 1.0f, 0.8f, 0.4f, 0.85f),
+                new VfxGradientStop(1.0f, 0.6f, 0.2f, 0.1f, 0.0f),
+            ];
+        }
+
+        int cap = Math.Clamp(maxStops, 2, CurveSampleCount);
+        var selected = new List<int> { 0, CurveSampleCount - 1 };
+
+        while (selected.Count < cap)
+        {
+            int bestIdx = -1;
+            float bestErr = 0.02f;
+
+            for (int seg = 0; seg + 1 < selected.Count; ++seg)
+            {
+                int i0 = selected[seg];
+                int i1 = selected[seg + 1];
+                for (int i = i0 + 1; i < i1; ++i)
+                {
+                    float t = (i - i0) / (float)(i1 - i0);
+                    float maxChErr = 0.0f;
+                    for (int c = 0; c < 4; ++c)
+                    {
+                        float v0 = Math.Clamp(lut64[i0 * 4 + c], 0.0f, 1.0f);
+                        float v1 = Math.Clamp(lut64[i1 * 4 + c], 0.0f, 1.0f);
+                        float pred = v0 + (v1 - v0) * t;
+                        float actual = Math.Clamp(lut64[i * 4 + c], 0.0f, 1.0f);
+                        float err = MathF.Abs(actual - pred);
+                        if (err > maxChErr) maxChErr = err;
+                    }
+                    if (maxChErr > bestErr)
+                    {
+                        bestErr = maxChErr;
+                        bestIdx = i;
+                    }
+                }
+            }
+
+            if (bestIdx < 0) break;
+            selected.Add(bestIdx);
+            selected.Sort();
+        }
+
+        var stops = new List<VfxGradientStop>(selected.Count);
+        foreach (int idx in selected)
+        {
+            float pos = idx / (float)(CurveSampleCount - 1);
+            stops.Add(new VfxGradientStop(
+                pos,
+                Math.Clamp(lut64[idx * 4 + 0], 0.0f, 1.0f),
+                Math.Clamp(lut64[idx * 4 + 1], 0.0f, 1.0f),
+                Math.Clamp(lut64[idx * 4 + 2], 0.0f, 1.0f),
+                Math.Clamp(lut64[idx * 4 + 3], 0.0f, 1.0f)));
+        }
+        return stops;
+    }
+
     public VfxEmitterModel Clone() => new()
     {
         Id = Id,
@@ -354,6 +480,7 @@ public sealed class VfxEmitterModel
         Buoyancy = Buoyancy,
         SizeOverLifeLut = (float[])SizeOverLifeLut.Clone(),
         ColorOverLifeLut = (float[])ColorOverLifeLut.Clone(),
+        ColorStops = ColorStops?.Select(static s => s with { }).ToList(),
         TextureSlotIndex = TextureSlotIndex,
         IntensityParamWeight = IntensityParamWeight,
         TintParamWeight = TintParamWeight,
@@ -504,7 +631,7 @@ public sealed class VfxEffectDocument
         var flash = new VfxEmitterModel
         {
             Id = "flash",
-            DisplayName = "闪光 Flash",
+            DisplayName = "闂厜 Flash",
             Enabled = true,
             AiLocked = true,
             Space = VfxSpace.World,
@@ -535,7 +662,7 @@ public sealed class VfxEffectDocument
         var sparks = new VfxEmitterModel
         {
             Id = "sparks",
-            DisplayName = "火星 Sparks",
+            DisplayName = "鐏槦 Sparks",
             Enabled = true,
             AiLocked = true,
             Space = VfxSpace.World,
@@ -578,7 +705,7 @@ public sealed class VfxEffectDocument
         var smoke = new VfxEmitterModel
         {
             Id = "smoke",
-            DisplayName = "烟尘 Smoke",
+            DisplayName = "鐑熷皹 Smoke",
             Enabled = true,
             AiLocked = false,
             AiEditableFields = ["count", "lifeTicks"],
@@ -625,7 +752,7 @@ public sealed class VfxEffectDocument
             Schema = CurrentSchema,
             Id = "fx.impact_metal",
             AssetGuid = "6a7f9020-3d81-4e7b-b012-712345678901",
-            DisplayName = "金属撞击 Impact_Metal",
+            DisplayName = "閲戝睘鎾炲嚮 Impact_Metal",
             TickHz = 60u,
             Seed = 42u,
             IsSharedTemplate = isSharedTemplate,
@@ -645,7 +772,7 @@ public sealed class VfxEffectDocument
         var core = new VfxEmitterModel
         {
             Id = "muzzle_core",
-            DisplayName = "枪口火球 Muzzle Core",
+            DisplayName = "鏋彛鐏悆 Muzzle Core",
             BlendMode = VfxBlendKind.Additive,
             ProceduralShape = VfxProceduralKind.SoftRadialGlow,
             BurstCount = 2u,
@@ -660,7 +787,7 @@ public sealed class VfxEffectDocument
         var sparks = new VfxEmitterModel
         {
             Id = "muzzle_sparks",
-            DisplayName = "喷射火星 Muzzle Sparks",
+            DisplayName = "鍠峰皠鐏槦 Muzzle Sparks",
             EmitShape = VfxShapeKind.Cone,
             RenderMode = VfxRenderKind.StretchedBillboard,
             BlendMode = VfxBlendKind.Additive,
@@ -682,7 +809,7 @@ public sealed class VfxEffectDocument
         return new VfxEffectDocument
         {
             Id = "fx.muzzle_flash",
-            DisplayName = "枪口火光 Muzzle_Flash",
+            DisplayName = "鏋彛鐏厜 Muzzle_Flash",
             Seed = 7u,
             Emitters = [core, sparks],
         };
@@ -693,7 +820,7 @@ public sealed class VfxEffectDocument
         var plume = new VfxEmitterModel
         {
             Id = "plume",
-            DisplayName = "持续烟柱 Plume",
+            DisplayName = "鎸佺画鐑熸煴 Plume",
             EmitShape = VfxShapeKind.Sphere,
             BlendMode = VfxBlendKind.PremultipliedAlpha,
             ProceduralShape = VfxProceduralKind.SoftSmokePuff,
@@ -728,7 +855,7 @@ public sealed class VfxEffectDocument
         return new VfxEffectDocument
         {
             Id = "fx.smoke_column",
-            DisplayName = "持续烟柱 Smoke_Column",
+            DisplayName = "鎸佺画鐑熸煴 Smoke_Column",
             Seed = 101u,
             BoundsMin = [-2.5f, 0.0f, -2.5f],
             BoundsMax = [2.5f, 8.0f, 2.5f],
@@ -741,7 +868,7 @@ public sealed class VfxEffectDocument
         var flame = new VfxEmitterModel
         {
             Id = "flame",
-            DisplayName = "火焰 Flame",
+            DisplayName = "鐏劙 Flame",
             EmitShape = VfxShapeKind.Sphere,
             BlendMode = VfxBlendKind.Additive,
             ProceduralShape = VfxProceduralKind.SoftRadialGlow,
@@ -768,7 +895,7 @@ public sealed class VfxEffectDocument
         return new VfxEffectDocument
         {
             Id = "fx.fire_loop",
-            DisplayName = "循环火焰 Fire_Loop",
+            DisplayName = "寰幆鐏劙 Fire_Loop",
             Seed = 19u,
             Emitters = [flame],
         };
@@ -805,7 +932,7 @@ public sealed class VfxEffectDocument
         var trail = new VfxEmitterModel
         {
             Id = "trail",
-            DisplayName = "拖尾 Trail",
+            DisplayName = "鎷栧熬 Trail",
             Enabled = true,
             Space = VfxSpace.World,
             EmitShape = VfxShapeKind.Point,
@@ -861,7 +988,7 @@ public sealed class VfxEffectDocument
         var shell = new VfxEmitterModel
         {
             Id = "shell",
-            DisplayName = "礼花弹 Shell",
+            DisplayName = "绀艰姳寮?Shell",
             Enabled = true,
             Space = VfxSpace.World,
             EmitShape = VfxShapeKind.Point,
@@ -915,7 +1042,7 @@ public sealed class VfxEffectDocument
         var subSparks = new VfxEmitterModel
         {
             Id = "sub_sparks",
-            DisplayName = "子火花 Sub Sparks",
+            DisplayName = "瀛愮伀鑺?Sub Sparks",
             Enabled = true,
             Space = VfxSpace.World,
             EmitShape = VfxShapeKind.Sphere,
@@ -952,7 +1079,7 @@ public sealed class VfxEffectDocument
         var smokePuff = new VfxEmitterModel
         {
             Id = "smoke_puff",
-            DisplayName = "受光烟团 Smoke Puff",
+            DisplayName = "鍙楀厜鐑熷洟 Smoke Puff",
             Enabled = true,
             Space = VfxSpace.World,
             EmitShape = VfxShapeKind.Sphere,
@@ -992,7 +1119,7 @@ public sealed class VfxEffectDocument
             Schema = CurrentSchema,
             Id = "fx.firework_burst",
             AssetGuid = "a1f20287-0001-4a2b-8c3d-100000000001",
-            DisplayName = "礼花子发射器 Firework_Burst",
+            DisplayName = "绀艰姳瀛愬彂灏勫櫒 Firework_Burst",
             TickHz = 60u,
             Seed = 108u,
             BoundsMin = [-6.0f, -0.5f, -6.0f],
@@ -1011,7 +1138,7 @@ public sealed class VfxEffectDocument
         var embers = new VfxEmitterModel
         {
             Id = "vortex_embers",
-            DisplayName = "旋涡余烬 Vortex Embers",
+            DisplayName = "鏃嬫丁浣欑儸 Vortex Embers",
             Enabled = true,
             Space = VfxSpace.World,
             EmitShape = VfxShapeKind.Sphere,
@@ -1058,7 +1185,7 @@ public sealed class VfxEffectDocument
         var shards = new VfxEmitterModel
         {
             Id = "crystal_shards",
-            DisplayName = "晶石碎片 Crystal Shards",
+            DisplayName = "鏅剁煶纰庣墖 Crystal Shards",
             Enabled = true,
             Space = VfxSpace.World,
             EmitShape = VfxShapeKind.Sphere,
@@ -1110,7 +1237,7 @@ public sealed class VfxEffectDocument
         var rings = new VfxEmitterModel
         {
             Id = "arcane_rings",
-            DisplayName = "奥术光环 Arcane Rings",
+            DisplayName = "濂ユ湳鍏夌幆 Arcane Rings",
             Enabled = true,
             Space = VfxSpace.World,
             EmitShape = VfxShapeKind.Point,
@@ -1157,7 +1284,7 @@ public sealed class VfxEffectDocument
             Schema = CurrentSchema,
             Id = "fx.arcane_vortex",
             AssetGuid = "a1f20290-0001-4a2b-8c3d-100000000001",
-            DisplayName = "奥术漩涡 Arcane_Vortex",
+            DisplayName = "濂ユ湳婕╂丁 Arcane_Vortex",
             TickHz = 60u,
             Seed = 204u,
             BoundsMin = [-6.0f, -0.5f, -6.0f],
@@ -1176,7 +1303,7 @@ public sealed class VfxEffectDocument
         var shards = new VfxEmitterModel
         {
             Id = "rock_shards",
-            DisplayName = "碎岩弹跳 Rock Shards",
+            DisplayName = "纰庡博寮硅烦 Rock Shards",
             Enabled = true,
             Space = VfxSpace.World,
             EmitShape = VfxShapeKind.Cone,
@@ -1248,7 +1375,7 @@ public sealed class VfxEffectDocument
         var sparks = new VfxEmitterModel
         {
             Id = "impact_sparks",
-            DisplayName = "撞击火花 Impact Sparks",
+            DisplayName = "鎾炲嚮鐏姳 Impact Sparks",
             Enabled = true,
             Space = VfxSpace.World,
             EmitShape = VfxShapeKind.Sphere,
@@ -1288,7 +1415,7 @@ public sealed class VfxEffectDocument
         var dust = new VfxEmitterModel
         {
             Id = "impact_dust",
-            DisplayName = "溅射尘雾 Impact Dust",
+            DisplayName = "婧呭皠灏橀浘 Impact Dust",
             Enabled = true,
             Space = VfxSpace.World,
             EmitShape = VfxShapeKind.Sphere,
@@ -1331,7 +1458,7 @@ public sealed class VfxEffectDocument
             Schema = CurrentSchema,
             Id = "fx.debris_shatter",
             AssetGuid = "a1f20290-0002-4a2b-8c3d-100000000002",
-            DisplayName = "碎岩崩裂 Debris_Shatter",
+            DisplayName = "纰庡博宕╄ Debris_Shatter",
             TickHz = 60u,
             Seed = 307u,
             BoundsMin = [-6.0f, -0.5f, -6.0f],

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using Atlantis.Editor.Model.VfxEditor;
 using Atlantis.Vfx.Authoring;
 
@@ -151,6 +152,65 @@ public static partial class Program
                 "vfx-editor: AutoHotReloadEnabled automatically exports .avfx on edit");
             Check(ws.Undo().Ok && ws.ActiveDocument.FindEmitter("dimpled_orbs")!.CustomMeshAssetGuid != cubeGuid,
                 "vfx-editor: Undo restores prior StaticMesh GUID");
+
+            // Spec 0298 R1/R2/R7: A -> B -> A draft preservation, variant creation, dirty reset protection, safe save, and lossless multi-stop gradients.
+            ws.LoadTemplate("impact_metal");
+            Check(ws.ActiveDocument.Id == "fx.impact_metal" && ws.CurrentRevision == 4 &&
+                  ws.ActiveDocument.FindEmitter("sparks")!.BurstCount == 56,
+                "vfx-editor: LoadTemplate(impact_metal) activates existing draft preserving edits, revision, and history");
+
+            Check(ws.CommitHumanFieldEdit("sparks", "count", 60).Ok && ws.ActiveDocument.FindEmitter("sparks")!.BurstCount == 60,
+                "vfx-editor: human sparks=60 before switching away");
+            ws.LoadTemplate("fire_loop");
+            Check(ws.ActiveDocument.Id == "fx.fire_loop", "vfx-editor: switches to fire_loop");
+            ws.LoadTemplate("impact_metal");
+            Check(ws.ActiveDocument.Id == "fx.impact_metal" &&
+                  ws.ActiveDocument.FindEmitter("sparks")!.BurstCount == 60 &&
+                  ws.IsActiveDocumentDirty,
+                "vfx-editor: A -> B -> A preserves sparks=60 and dirty state");
+
+            VfxEffectDocument variant = ws.CreateVariantFromTemplate("impact_metal");
+            Check(variant.Id != "fx.impact_metal" && ws.OpenDocumentIds.Contains("fx.impact_metal"),
+                "vfx-editor: CreateVariantFromTemplate allocates unique ID without overwriting original");
+            Check(ws.ActivateDocument("fx.impact_metal").Ok && ws.ActiveDocument.FindEmitter("sparks")!.BurstCount == 60,
+                "vfx-editor: ActivateDocument returns to preserved impact_metal draft");
+
+            VfxOperationResult dirtyReset = ws.ResetActiveFromTemplate("impact_metal", confirmDiscardUnsaved: false);
+            Check(!dirtyReset.Ok && dirtyReset.ErrorCode == "UnsavedChanges",
+                "vfx-editor: ResetActiveFromTemplate refuses when dirty without confirmation");
+
+            string existingFile = Path.Combine(tmpDir, "occupied.vfx.json");
+            File.WriteAllText(existingFile, "do-not-overwrite");
+            VfxSaveResult saveConflict = ws.SaveActive(existingFile, forceOverwrite: false);
+            Check(!saveConflict.Ok && saveConflict.ErrorCode == "FileAlreadyExists" && File.ReadAllText(existingFile) == "do-not-overwrite",
+                "vfx-editor: SaveActive refuses overwriting existing file without forceOverwrite");
+
+            string cleanSavePath = Path.Combine(tmpDir, "saved_impact.vfx.json");
+            VfxSaveResult savedOk = ws.SaveActive(cleanSavePath);
+            Check(savedOk.Ok && !ws.IsActiveDocumentDirty && File.Exists(cleanSavePath),
+                "vfx-editor: SaveActive writes new file atomically and clears dirty flag");
+
+            VfxColorStop[] sixStops =
+            [
+                new(0.0f, 1f, 0.9f, 0.5f, 1f),
+                new(0.18f, 1f, 0.6f, 0.2f, 0.95f),
+                new(0.42f, 0.9f, 0.3f, 0.1f, 0.8f),
+                new(0.65f, 0.5f, 0.2f, 0.4f, 0.55f),
+                new(0.84f, 0.2f, 0.2f, 0.6f, 0.25f),
+                new(1.0f, 0.1f, 0.1f, 0.2f, 0.0f),
+            ];
+            Check(ws.CommitColorStops("smoke", sixStops).Ok, "vfx-editor: CommitColorStops commits 6 lossless stops");
+            var roundTripStops = VfxEditorWorkspaceModel.GetEditableColorStops(ws.ActiveDocument.FindEmitter("smoke")!);
+            Check(roundTripStops.Count == 6 && MathF.Abs(roundTripStops[2].Position - 0.42f) < 1e-4f,
+                "vfx-editor: GetEditableColorStops preserves all 6 authored stops losslessly");
+
+            var legacyEmitter = new VfxEmitterModel { Id = "legacy" };
+            for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+                legacyEmitter.ColorOverLifeLut[i * 4 + 3] = i == 7 ? 1.0f : 0.0f;
+            var legacyStops = VfxEditorWorkspaceModel.GetEditableColorStops(legacyEmitter);
+            float[] rebuiltLegacy = VfxEditorWorkspaceModel.BuildColorLutFromStops(legacyStops);
+            Check(MathF.Abs(rebuiltLegacy[7 * 4 + 3] - 1.0f) < 1e-4f,
+                "vfx-editor: legacy LUT-only emitter preserves index-7 alpha peak");
         }
         finally
         {
