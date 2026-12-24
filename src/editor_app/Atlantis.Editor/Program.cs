@@ -40,7 +40,9 @@ using Atlantis.Editor.AnimationEditor;
 using Atlantis.Editor.Model;
 using Atlantis.Editor.Model.AnimationEditor;
 using Atlantis.Editor.Model.UiEditor;
+using Atlantis.Editor.Model.VfxEditor;
 using Atlantis.Editor.UiEditor;
+using Atlantis.Editor.VfxEditor;
 using Atlantis.Gameplay.Remote;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -70,7 +72,11 @@ public static class Program
         bool AnimMode = false,
         bool AnimSmoke = false,
         string? AnimPath = null,
-        AnimationWorkspaceTab AnimInitialTab = AnimationWorkspaceTab.Clip);
+        AnimationWorkspaceTab AnimInitialTab = AnimationWorkspaceTab.Clip,
+        bool VfxMode = false,
+        bool VfxSmoke = false,
+        string? VfxTarget = null,
+        VfxWorkspaceMode VfxInitialMode = VfxWorkspaceMode.Author);
 
     internal static ParsedArgs ParseArgs(string[] args, string? defaultRuntime = null, string? processPath = null)
     {
@@ -103,6 +109,10 @@ public static class Program
         bool animSmoke = false;
         string? animPath = null;
         AnimationWorkspaceTab animTab = AnimationWorkspaceTab.Clip;
+        bool vfxMode = false;
+        bool vfxSmoke = false;
+        string? vfxTarget = null;
+        VfxWorkspaceMode vfxInitialMode = VfxWorkspaceMode.Author;
         string? attach = null;
         int drive = 0;
         bool exitAfter = false;
@@ -243,8 +253,37 @@ public static class Program
                     animMode = true;
                     animSmoke = true;
                     break;
+                case "--vfx":
+                    vfxMode = true;
+                    if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        vfxTarget = args[++i];
+                    break;
+                case "--vfx-mode":
+                {
+                    string modeVal = Next().ToLowerInvariant();
+                    vfxInitialMode = modeVal switch
+                    {
+                        "author" => VfxWorkspaceMode.Author,
+                        "compare" or "ab" => VfxWorkspaceMode.CompareAB,
+                        "audit" => VfxWorkspaceMode.Audit,
+                        _ => throw new ArgumentException("--vfx-mode accepts author, compare, or audit"),
+                    };
+                    break;
+                }
+                case "--vfx-smoke":
+                    vfxMode = true;
+                    vfxSmoke = true;
+                    break;
                 default: return Err("unknown argument " + arg);
             }
+        }
+
+        if (vfxMode)
+        {
+            return new(null, null, outPath, sessionPath, 0, false, false, scene, "",
+                VfxMode: true, VfxSmoke: vfxSmoke,
+                VfxTarget: vfxTarget,
+                VfxInitialMode: vfxInitialMode);
         }
 
         if (animMode)
@@ -412,6 +451,12 @@ public static class Program
         if (parsed.AnimMode)
         {
             return AppBuilder.Configure(() => new AnimEditorApplication(parsed.AnimPath, parsed.AnimInitialTab, parsed.AnimSmoke))
+                .UsePlatformDetect()
+                .StartWithClassicDesktopLifetime(Array.Empty<string>());
+        }
+        if (parsed.VfxMode)
+        {
+            return AppBuilder.Configure(() => new VfxEditorApplication(parsed.VfxTarget, parsed.VfxInitialMode, parsed.VfxSmoke))
                 .UsePlatformDetect()
                 .StartWithClassicDesktopLifetime(Array.Empty<string>());
         }
@@ -716,5 +761,79 @@ public sealed class AnimEditorApplication : Application
             finalPose = basePose;
             return true;
         }
+    }
+}
+
+// Standalone VFX Editor launch (--vfx / --vfx-mode / --vfx-smoke) mirroring AnimEditorApplication (Spec 0304 R6).
+public sealed class VfxEditorApplication : Application
+{
+    private readonly string? _target;
+    private readonly VfxWorkspaceMode _initialMode;
+    private readonly bool _smoke;
+
+    public VfxEditorApplication(string? target, VfxWorkspaceMode initialMode, bool smoke)
+    {
+        _target = target;
+        _initialMode = initialMode;
+        _smoke = smoke;
+    }
+
+    public override void Initialize()
+    {
+        Styles.Add(new FluentTheme());
+        EditorVisuals.Install(this);
+    }
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            var ws = new VfxEditorWorkspaceModel();
+            if (!string.IsNullOrWhiteSpace(_target))
+            {
+                if (File.Exists(_target))
+                {
+                    ws.OpenFile(Path.GetFullPath(_target));
+                }
+                else
+                {
+                    ws.LoadTemplate(_target, stageDefaultMobileProposal: string.Equals(_target, "impact_metal", StringComparison.OrdinalIgnoreCase));
+                }
+            }
+
+            if (_initialMode == VfxWorkspaceMode.CompareAB)
+            {
+                if (ws.StagedProposal is null) ws.GenerateMobileProposal();
+                ws.SetInspectorSubTab(VfxInspectorSubTab.AiReview);
+            }
+            ws.SetWorkspaceMode(_initialMode);
+            if (_initialMode == VfxWorkspaceMode.Audit)
+            {
+                ws.RunLocalTemplateAudit();
+            }
+
+            var win = new VfxEditorWindow(ws, suppressClosePrompt: _smoke);
+            win.Closed += (_, _) => ws.Dispose();
+            desktop.MainWindow = win;
+
+            if (_smoke)
+            {
+                win.Opened += (_, _) =>
+                {
+                    ws.SetShowOverdraw(true);
+                    ws.SetShowBounds(true);
+                    ws.SetInspectorSubTab(VfxInspectorSubTab.CurvesAndColor);
+                    ws.SetInspectorSubTab(VfxInspectorSubTab.AiReview);
+                    ws.SetBottomDrawerTab(VfxBottomDrawerTab.Diagnostics);
+                    ws.SetBottomDrawerTab(VfxBottomDrawerTab.ProtocolLog);
+                    win.SwitchWorkspaceMode(VfxWorkspaceMode.CompareAB);
+                    win.SwitchWorkspaceMode(VfxWorkspaceMode.Audit);
+                    ws.RunLocalTemplateAudit();
+                    win.SwitchWorkspaceMode(VfxWorkspaceMode.Author);
+                    Dispatcher.UIThread.Post(() => win.Close(), DispatcherPriority.Background);
+                };
+            }
+        }
+        base.OnFrameworkInitializationCompleted();
     }
 }

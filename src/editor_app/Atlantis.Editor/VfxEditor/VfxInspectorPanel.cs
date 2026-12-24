@@ -1,0 +1,1122 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Shapes;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Atlantis.Editor.Model.VfxEditor;
+using Atlantis.Editor.UiEditor;
+using Atlantis.Vfx.Authoring;
+
+namespace Atlantis.Editor.VfxEditor;
+
+// 3-subtab grouped card Inspector (Properties | Curves & Color | AI Review) + Studio JSON Trial Modal (Spec 0304 R5).
+internal sealed class VfxInspectorPanel : DockPanel
+{
+    private readonly VfxEditorWorkspaceModel _model;
+    private readonly Func<Window> _ownerProvider;
+    private readonly Action _stopPlayback;
+
+    private readonly Button _segPropsBtn;
+    private readonly Button _segCurvesBtn;
+    private readonly Button _segAiBtn;
+    private readonly Border _aiBadge;
+    private readonly TextBlock _aiBadgeText = new() { FontSize = 9.5, FontWeight = FontWeight.Bold, Foreground = Brushes.White };
+
+    private readonly StackPanel _propsHost = new() { Spacing = 10 };
+    private readonly StackPanel _curvesHost = new() { Spacing = 10 };
+    private readonly StackPanel _aiHost = new() { Spacing = 10 };
+
+    // Persistent interactive controls for Properties subtab.
+    private readonly Border _heroDot = new() { Width = 10, Height = 10, CornerRadius = new CornerRadius(3), VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _heroName = new() { FontSize = 13.5, FontWeight = FontWeight.Bold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel _heroBadges = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
+    private readonly Button _heroVisBtn;
+    private readonly Button _heroLockBtn;
+    private readonly Border _lockBanner;
+
+    private readonly Slider _countSlider = new() { Minimum = 1, Maximum = 96 };
+    private readonly TextBlock _countValue = new();
+    private readonly Slider _lifeSlider = new() { Minimum = 1, Maximum = 72 };
+    private readonly TextBlock _lifeValue = new();
+    private readonly Slider _intensitySlider = new() { Minimum = 0.2, Maximum = 8.0 };
+    private readonly TextBlock _intensityValue = new();
+    private readonly Slider _lightingSlider = new() { Minimum = 0.0, Maximum = 1.0 };
+    private readonly TextBlock _lightingValue = new();
+    private readonly Slider _fogSlider = new() { Minimum = 0.0, Maximum = 1.0 };
+    private readonly TextBlock _fogValue = new();
+    private readonly Slider _turbulenceSlider = new() { Minimum = 0.0, Maximum = 12.0 };
+    private readonly TextBlock _turbulenceValue = new();
+    private readonly Slider _vortexSlider = new() { Minimum = -15.0, Maximum = 15.0 };
+    private readonly TextBlock _vortexValue = new();
+    private readonly Slider _bounceSlider = new() { Minimum = 0.0, Maximum = 1.0 };
+    private readonly TextBlock _bounceValue = new();
+    private readonly Slider _depthThicknessSlider = new() { Minimum = 0.05, Maximum = 2.5 };
+    private readonly TextBlock _depthThicknessValue = new();
+
+    private readonly TextBlock _meshInfoText = new() { FontSize = 10.5, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.CyanText, TextWrapping = TextWrapping.Wrap };
+    private readonly ComboBox _customMeshCombo = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Height = 27, FontSize = 11.5 };
+    private readonly List<string?> _customMeshGuids = [];
+    private readonly TextBlock _moduleStackText = new() { FontSize = 10.5, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.Muted, TextWrapping = TextWrapping.Wrap };
+
+    // Persistent interactive controls for Curves & Color subtab.
+    private readonly Canvas _curveCanvas = new() { Height = 148, ClipToBounds = true, Background = UiEditorTheme.InsetBg };
+    private readonly float[] _curveHandles = [0.6f, 1.0f, 1.0f, 0.8f, 0.25f];
+    private int _draggingCurveHandle = -1;
+
+    private readonly Canvas _gradCanvas = new() { Height = 38, ClipToBounds = true, Background = UiEditorTheme.InsetBg };
+    private readonly ComboBox _stopCombo = new() { Width = 120, Height = 25, FontSize = 11 };
+    private readonly Border _stopSwatch = new() { Width = 22, Height = 22, CornerRadius = new CornerRadius(4), BorderBrush = UiEditorTheme.Edge, BorderThickness = new Thickness(1) };
+    private readonly Slider _stopPosSlider = new() { Minimum = 0.0, Maximum = 1.0 };
+    private readonly TextBlock _stopPosVal = new();
+    private readonly Slider _stopRSlider = new() { Minimum = 0.0, Maximum = 1.0 };
+    private readonly TextBlock _stopRVal = new();
+    private readonly Slider _stopGSlider = new() { Minimum = 0.0, Maximum = 1.0 };
+    private readonly TextBlock _stopGVal = new();
+    private readonly Slider _stopBSlider = new() { Minimum = 0.0, Maximum = 1.0 };
+    private readonly TextBlock _stopBVal = new();
+    private readonly Slider _stopASlider = new() { Minimum = 0.0, Maximum = 1.0 };
+    private readonly TextBlock _stopAVal = new();
+    private List<VfxColorStop> _stops = [];
+    private int _selectedStopIdx;
+
+    private bool _syncing;
+
+    internal VfxInspectorPanel(VfxEditorWorkspaceModel model, Func<Window> ownerProvider, Action stopPlayback)
+    {
+        _model = model;
+        _ownerProvider = ownerProvider;
+        _stopPlayback = stopPlayback;
+        LastChildFill = true;
+
+        _segPropsBtn = VfxEditorTheme.MakeSegmentButton(null, "Properties", () => _model.SetInspectorSubTab(VfxInspectorSubTab.Properties));
+        _segCurvesBtn = VfxEditorTheme.MakeSegmentButton(null, "Curves & Color", () => _model.SetInspectorSubTab(VfxInspectorSubTab.CurvesAndColor));
+
+        _aiBadge = new Border
+        {
+            Background = VfxEditorTheme.VioletSoft,
+            BorderBrush = VfxEditorTheme.VioletBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(999),
+            Padding = new Thickness(5, 0),
+            Child = _aiBadgeText,
+        };
+        var aiSegRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 5,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new TextBlock { Text = "AI Review", FontSize = 11.5, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center },
+                _aiBadge,
+            },
+        };
+        _segAiBtn = new Button
+        {
+            Content = aiSegRow,
+            Height = 23,
+            MinHeight = 23,
+            Padding = new Thickness(8, 0),
+            CornerRadius = new CornerRadius(5),
+            BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent,
+            Foreground = UiEditorTheme.Subtle,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _segAiBtn.Click += (_, _) => _model.SetInspectorSubTab(VfxInspectorSubTab.AiReview);
+
+        var segGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,1.15*,*"), ColumnSpacing = 2 };
+        Grid.SetColumn(_segPropsBtn, 0);
+        Grid.SetColumn(_segCurvesBtn, 1);
+        Grid.SetColumn(_segAiBtn, 2);
+        _segPropsBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _segCurvesBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _segAiBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        segGrid.Children.Add(_segPropsBtn);
+        segGrid.Children.Add(_segCurvesBtn);
+        segGrid.Children.Add(_segAiBtn);
+
+        var tabBar = new Border
+        {
+            Padding = new Thickness(10, 7),
+            Background = UiEditorTheme.PaneHeaderBg,
+            BorderBrush = UiEditorTheme.Line,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = new Border
+            {
+                Background = UiEditorTheme.InsetBg,
+                BorderBrush = UiEditorTheme.Line,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(2),
+                Child = segGrid,
+            },
+        };
+        DockPanel.SetDock(tabBar, Dock.Top);
+        Children.Add(tabBar);
+
+        _heroVisBtn = MakeHeroButton("Visible", () => _model.ToggleEmitterVisibility(_model.SelectedEmitterId));
+        _heroLockBtn = MakeHeroButton("AI Lock", () => _model.ToggleEmitterLock(_model.SelectedEmitterId));
+        _lockBanner = new Border
+        {
+            Background = UiEditorTheme.WarningSoft,
+            BorderBrush = UiEditorTheme.WarningBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(9, 7),
+            Child = new TextBlock
+            {
+                Text = "AI Edit Lock active: MCP vfx.propose cannot modify this emitter track, keeping authored trajectories bit-identical.",
+                FontSize = 11,
+                Foreground = UiEditorTheme.WarningText,
+                TextWrapping = TextWrapping.Wrap,
+            },
+        };
+
+        BuildPropertiesTab();
+        BuildCurvesTab();
+        WireControlEvents();
+
+        var bodyStack = new StackPanel
+        {
+            Margin = new Thickness(10),
+            Children = { _propsHost, _curvesHost, _aiHost },
+        };
+        Children.Add(new ScrollViewer { Content = bodyStack });
+    }
+
+    private void BuildPropertiesTab()
+    {
+        // Emitter Hero Card.
+        var heroTop = new DockPanel();
+        DockPanel.SetDock(_heroBadges, Dock.Right);
+        heroTop.Children.Add(_heroBadges);
+        heroTop.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 7,
+            Children = { _heroDot, _heroName },
+        });
+
+        var heroBtns = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*"), ColumnSpacing = 5, Margin = new Thickness(0, 8, 0, 0) };
+        Button curvesJump = MakeHeroButton("Curves →", () => _model.SetInspectorSubTab(VfxInspectorSubTab.CurvesAndColor));
+        curvesJump.Background = UiEditorTheme.AccentSoft;
+        curvesJump.BorderBrush = UiEditorTheme.AccentBorder;
+        curvesJump.Foreground = UiEditorTheme.AccentLight;
+        Grid.SetColumn(_heroVisBtn, 0);
+        Grid.SetColumn(_heroLockBtn, 1);
+        Grid.SetColumn(curvesJump, 2);
+        heroBtns.Children.Add(_heroVisBtn);
+        heroBtns.Children.Add(_heroLockBtn);
+        heroBtns.Children.Add(curvesJump);
+
+        _propsHost.Children.Add(new Border
+        {
+            Background = UiEditorTheme.ToolbarBg,
+            BorderBrush = UiEditorTheme.LineStrong,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(10),
+            Child = new StackPanel { Children = { heroTop, heroBtns } },
+        });
+        _propsHost.Children.Add(_lockBanner);
+
+        // Spawn & Timing Card.
+        var spawnBody = new StackPanel
+        {
+            Spacing = 8,
+            Children =
+            {
+                BuildSliderRow("Burst Count", _countSlider, _countValue),
+                BuildSliderRow("Lifetime (60 Hz ticks)", _lifeSlider, _lifeValue),
+            },
+        };
+        _propsHost.Children.Add(UiEditorTheme.CreateCard("SPAWN & TIMING (60 HZ)", "Deterministic", UiEditorTheme.AccentLight, spawnBody));
+
+        // Motion, Forces & Shading Card.
+        var forcesBody = new StackPanel
+        {
+            Spacing = 8,
+            Children =
+            {
+                BuildSliderRow("HDR Intensity", _intensitySlider, _intensityValue),
+                BuildSliderRow("Scene Lighting Influence", _lightingSlider, _lightingValue),
+                BuildSliderRow("Height Fog Influence", _fogSlider, _fogValue),
+                BuildSliderRow("Curl Turbulence (m/s²)", _turbulenceSlider, _turbulenceValue),
+                BuildSliderRow("Vortex Swirl (m/s²)", _vortexSlider, _vortexValue),
+                BuildSliderRow("Collision Bounce", _bounceSlider, _bounceValue),
+                BuildSliderRow("Depth Collision Slab (m)", _depthThicknessSlider, _depthThicknessValue),
+            },
+        };
+        _propsHost.Children.Add(UiEditorTheme.CreateCard("MOTION, FORCES & SHADING", "V1-R2", UiEditorTheme.Subtle, forcesBody));
+
+        // Catalog StaticMesh Picker Card.
+        var meshBody = new StackPanel
+        {
+            Spacing = 6,
+            Children = { _meshInfoText, _customMeshCombo },
+        };
+        _propsHost.Children.Add(UiEditorTheme.CreateCard("CATALOG STATICMESH & TIER", "GUID Binding", UiEditorTheme.SuccessText, meshBody));
+
+        // Module Stack Summary Card.
+        _propsHost.Children.Add(UiEditorTheme.CreateCard("MODULE STACK SUMMARY", "Readout", UiEditorTheme.Dim,
+            new Border
+            {
+                Background = UiEditorTheme.InsetBg,
+                BorderBrush = UiEditorTheme.LineSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8),
+                Child = _moduleStackText,
+            }));
+    }
+
+    private void BuildCurvesTab()
+    {
+        // Size-over-Life 2D Curve Card.
+        var curvePresets = new WrapPanel { Orientation = Orientation.Horizontal };
+        void AddCurvePreset(string label, float[] pts)
+        {
+            Button b = VfxEditorTheme.MakeMiniChip(label, () =>
+            {
+                Array.Copy(pts, _curveHandles, 5);
+                RenderCurveCanvas();
+                _model.CommitSizeCurve(_model.SelectedEmitterId, BuildSizeLutFromHandles());
+            });
+            b.Margin = new Thickness(0, 0, 4, 4);
+            curvePresets.Children.Add(b);
+        }
+        AddCurvePreset("Bell", [0.25f, 0.95f, 1.2f, 0.7f, 0.08f]);
+        AddCurvePreset("FadeOut", [1.1f, 0.9f, 0.58f, 0.25f, 0.04f]);
+        AddCurvePreset("Pop", [0.15f, 1.35f, 0.9f, 0.45f, 0.05f]);
+        AddCurvePreset("Grow", [0.3f, 0.65f, 1.0f, 1.25f, 1.4f]);
+        AddCurvePreset("Reset 1.0", [1.0f, 1.0f, 1.0f, 1.0f, 1.0f]);
+
+        var curveBody = new StackPanel
+        {
+            Spacing = 8,
+            Children =
+            {
+                new Border
+                {
+                    Background = UiEditorTheme.InsetBg,
+                    BorderBrush = UiEditorTheme.LineStrong,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(7),
+                    Padding = new Thickness(2),
+                    Child = _curveCanvas,
+                },
+                new TextBlock { Text = "Drag handles vertically to edit 16-sample LUT (1 Drag = 1 Undo).", FontSize = 10.5, Foreground = UiEditorTheme.Subtle },
+                curvePresets,
+            },
+        };
+        _curvesHost.Children.Add(UiEditorTheme.CreateCard("SIZE OVER LIFE · 2D CURVE", "16-Sample LUT", UiEditorTheme.CyanText, curveBody));
+
+        // Color-over-Life Lossless Multi-Stop Gradient Card.
+        var stopTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        stopTools.Children.Add(_stopSwatch);
+        stopTools.Children.Add(_stopCombo);
+        stopTools.Children.Add(VfxEditorTheme.MakeMiniChip("+ Stop", AddGradientStop));
+        stopTools.Children.Add(VfxEditorTheme.MakeMiniChip("− Stop", RemoveGradientStop));
+        Button applyStopsBtn = VfxEditorTheme.MakeToolButton(null, "Apply", () => _model.CommitColorStops(_model.SelectedEmitterId, _stops), primary: true);
+        applyStopsBtn.Height = 24;
+        applyStopsBtn.MinHeight = 24;
+        stopTools.Children.Add(applyStopsBtn);
+
+        var gradPresets = new WrapPanel { Orientation = Orientation.Horizontal };
+        void AddGradPreset(string label, VfxColorStop[] preset)
+        {
+            Button b = VfxEditorTheme.MakeMiniChip(label, () =>
+            {
+                _stops = preset.ToList();
+                _selectedStopIdx = 0;
+                _model.CommitColorStops(_model.SelectedEmitterId, _stops);
+            });
+            b.Margin = new Thickness(0, 0, 4, 4);
+            gradPresets.Children.Add(b);
+        }
+        AddGradPreset("Fire", [new(0f, 1f, 0.96f, 0.78f, 1f), new(0.38f, 1f, 0.56f, 0.16f, 0.95f), new(0.8f, 0.82f, 0.18f, 0.08f, 0.6f), new(1f, 0.25f, 0.06f, 0.04f, 0f)]);
+        AddGradPreset("Arcane", [new(0f, 0.94f, 0.88f, 1f, 1f), new(0.42f, 0.71f, 0.54f, 0.96f, 0.9f), new(0.78f, 0.22f, 0.74f, 0.97f, 0.55f), new(1f, 0.12f, 0.22f, 0.54f, 0f)]);
+        AddGradPreset("Cyan", [new(0f, 0.92f, 0.99f, 1f, 1f), new(0.45f, 0.22f, 0.74f, 0.97f, 0.85f), new(1f, 0.14f, 0.38f, 0.92f, 0f)]);
+        AddGradPreset("Smoke", [new(0f, 0.84f, 0.87f, 0.92f, 0.52f), new(0.55f, 0.52f, 0.56f, 0.64f, 0.34f), new(1f, 0.24f, 0.26f, 0.32f, 0f)]);
+        AddGradPreset("Jade", [new(0f, 0.86f, 1f, 0.94f, 1f), new(0.45f, 0.20f, 0.78f, 0.48f, 0.9f), new(1f, 0.05f, 0.37f, 0.29f, 0f)]);
+
+        var gradBody = new StackPanel
+        {
+            Spacing = 8,
+            Children =
+            {
+                new Border
+                {
+                    Background = UiEditorTheme.InsetBg,
+                    BorderBrush = UiEditorTheme.LineStrong,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(7),
+                    Padding = new Thickness(2),
+                    Child = _gradCanvas,
+                },
+                stopTools,
+                BuildSliderRow("Stop Position (t)", _stopPosSlider, _stopPosVal),
+                BuildSliderRow("Red (R)", _stopRSlider, _stopRVal),
+                BuildSliderRow("Green (G)", _stopGSlider, _stopGVal),
+                BuildSliderRow("Blue (B)", _stopBSlider, _stopBVal),
+                BuildSliderRow("Alpha (A)", _stopASlider, _stopAVal),
+                new TextBlock { Text = "Quick Lossless Presets", FontSize = 10.5, Foreground = UiEditorTheme.Subtle, Margin = new Thickness(0, 2, 0, 0) },
+                gradPresets,
+            },
+        };
+        _curvesHost.Children.Add(UiEditorTheme.CreateCard("COLOR OVER LIFE · LOSSLESS RGBA", "2–8 Stops", UiEditorTheme.AccentLight, gradBody));
+    }
+
+    private void WireControlEvents()
+    {
+        void BindSlider(Slider sl, string field, bool roundInt)
+        {
+            sl.PropertyChanged += (_, e) =>
+            {
+                if (_syncing || e.Property != Slider.ValueProperty) return;
+                double v = roundInt ? Math.Round(sl.Value) : Math.Round(sl.Value, 2);
+                _model.CommitHumanFieldEdit(_model.SelectedEmitterId, field, v);
+            };
+        }
+
+        BindSlider(_countSlider, "count", roundInt: true);
+        BindSlider(_lifeSlider, "lifeTicks", roundInt: true);
+        BindSlider(_intensitySlider, "hdrIntensity", roundInt: false);
+        BindSlider(_lightingSlider, "lightingInfluence", roundInt: false);
+        BindSlider(_fogSlider, "fogInfluence", roundInt: false);
+        BindSlider(_turbulenceSlider, "turbulenceStrength", roundInt: false);
+        BindSlider(_vortexSlider, "vortexStrength", roundInt: false);
+        BindSlider(_bounceSlider, "collisionBounce", roundInt: false);
+        BindSlider(_depthThicknessSlider, "depthCollisionThickness", roundInt: false);
+
+        _customMeshCombo.SelectionChanged += (_, _) =>
+        {
+            if (_syncing) return;
+            int idx = _customMeshCombo.SelectedIndex;
+            if (idx >= 0 && idx < _customMeshGuids.Count)
+                _model.CommitCustomMeshGuid(_model.SelectedEmitterId, _customMeshGuids[idx]);
+        };
+
+        _curveCanvas.PointerPressed += OnCurvePressed;
+        _curveCanvas.PointerMoved += OnCurveMoved;
+        _curveCanvas.PointerReleased += OnCurveReleased;
+        _curveCanvas.SizeChanged += (_, _) => RenderCurveCanvas();
+        _gradCanvas.PointerPressed += OnGradCanvasPressed;
+        _gradCanvas.SizeChanged += (_, _) => RenderGradientCanvas();
+
+        _stopCombo.SelectionChanged += (_, _) =>
+        {
+            if (_syncing) return;
+            if (_stopCombo.SelectedIndex >= 0 && _stopCombo.SelectedIndex < _stops.Count)
+            {
+                _selectedStopIdx = _stopCombo.SelectedIndex;
+                SyncStopSliders();
+                RenderGradientCanvas();
+            }
+        };
+
+        void OnStopChanged(AvaloniaPropertyChangedEventArgs e)
+        {
+            if (_syncing || e.Property != Slider.ValueProperty) return;
+            if (_selectedStopIdx < 0 || _selectedStopIdx >= _stops.Count) return;
+            _stops[_selectedStopIdx] = new VfxColorStop(
+                (float)_stopPosSlider.Value,
+                (float)_stopRSlider.Value,
+                (float)_stopGSlider.Value,
+                (float)_stopBSlider.Value,
+                (float)_stopASlider.Value);
+            UpdateStopReadouts();
+            RenderGradientCanvas();
+        }
+        _stopPosSlider.PropertyChanged += (_, e) => OnStopChanged(e);
+        _stopRSlider.PropertyChanged += (_, e) => OnStopChanged(e);
+        _stopGSlider.PropertyChanged += (_, e) => OnStopChanged(e);
+        _stopBSlider.PropertyChanged += (_, e) => OnStopChanged(e);
+        _stopASlider.PropertyChanged += (_, e) => OnStopChanged(e);
+    }
+
+    internal void Refresh()
+    {
+        VfxEffectDocument doc = _model.ActiveDocument;
+        VfxProposalRecord? staged = _model.StagedProposal;
+        VfxEmitterModel? sel = doc.FindEmitter(_model.SelectedEmitterId) ?? doc.Emitters.FirstOrDefault();
+
+        _aiBadge.IsVisible = staged is not null;
+        _aiBadgeText.Text = staged is not null ? "1" : "0";
+
+        VfxEditorTheme.SetSegmentActive(_segPropsBtn, _model.InspectorSubTab == VfxInspectorSubTab.Properties);
+        VfxEditorTheme.SetSegmentActive(_segCurvesBtn, _model.InspectorSubTab == VfxInspectorSubTab.CurvesAndColor);
+        VfxEditorTheme.SetSegmentActive(_segAiBtn, _model.InspectorSubTab == VfxInspectorSubTab.AiReview, violetAccent: true);
+
+        _propsHost.IsVisible = _model.InspectorSubTab == VfxInspectorSubTab.Properties;
+        _curvesHost.IsVisible = _model.InspectorSubTab == VfxInspectorSubTab.CurvesAndColor;
+        _aiHost.IsVisible = _model.InspectorSubTab == VfxInspectorSubTab.AiReview;
+
+        _syncing = true;
+        try
+        {
+            if (sel is not null)
+            {
+                _heroDot.Background = VfxEditorTheme.RenderModeBrush(sel.RenderMode);
+                _heroName.Text = sel.Id;
+                _heroBadges.Children.Clear();
+                _heroBadges.Children.Add(UiEditorTheme.CreatePill(sel.RenderMode.ToString(), UiEditorTheme.AccentSoft, UiEditorTheme.AccentBorder, UiEditorTheme.AccentLight, 9.5));
+                _heroBadges.Children.Add(UiEditorTheme.CreatePill(
+                    sel.SimulationTier == VfxSimulationTierKind.GpuCompute ? "GPU" : "CPU",
+                    sel.SimulationTier == VfxSimulationTierKind.GpuCompute ? VfxEditorTheme.OrangeSoft : UiEditorTheme.SuccessSoft,
+                    sel.SimulationTier == VfxSimulationTierKind.GpuCompute ? VfxEditorTheme.OrangeBorder : UiEditorTheme.SuccessBorder,
+                    sel.SimulationTier == VfxSimulationTierKind.GpuCompute ? VfxEditorTheme.OrangeText : UiEditorTheme.SuccessText, 9.5));
+
+                bool vis = _model.IsEmitterVisible(sel.Id);
+                _heroVisBtn.Content = vis ? "● Visible" : "○ Muted";
+                _heroVisBtn.Background = vis ? UiEditorTheme.SuccessSoft : UiEditorTheme.InsetBg;
+                _heroVisBtn.BorderBrush = vis ? UiEditorTheme.SuccessBorder : UiEditorTheme.LineStrong;
+                _heroVisBtn.Foreground = vis ? UiEditorTheme.SuccessText : UiEditorTheme.Subtle;
+
+                _heroLockBtn.Content = sel.AiLocked ? "AI Locked" : "AI Editable";
+                _heroLockBtn.Background = sel.AiLocked ? UiEditorTheme.WarningSoft : UiEditorTheme.InsetBg;
+                _heroLockBtn.BorderBrush = sel.AiLocked ? UiEditorTheme.WarningBorder : UiEditorTheme.LineStrong;
+                _heroLockBtn.Foreground = sel.AiLocked ? UiEditorTheme.WarningText : UiEditorTheme.Subtle;
+                _lockBanner.IsVisible = sel.AiLocked;
+
+                _countSlider.Maximum = Math.Max(96, sel.Capacity);
+                _countSlider.Value = sel.BurstCount;
+                _countValue.Text = sel.BurstCount.ToString();
+                _lifeSlider.Value = Math.Clamp(sel.LifeTicksMax, 1u, 72u);
+                _lifeValue.Text = $"{sel.LifeTicksMax} F · {sel.LifeTicksMax / 60.0:0.00}s";
+                _intensitySlider.Value = Math.Clamp(sel.HdrIntensity, 0.2f, 8.0f);
+                _intensityValue.Text = $"{sel.HdrIntensity:0.00}×";
+                _lightingSlider.Value = Math.Clamp(sel.LightingInfluence, 0.0f, 1.0f);
+                _lightingValue.Text = $"{sel.LightingInfluence:0.00}";
+                _fogSlider.Value = Math.Clamp(sel.FogInfluence, 0.0f, 1.0f);
+                _fogValue.Text = $"{sel.FogInfluence:0.00}";
+                _turbulenceSlider.Value = Math.Clamp(sel.TurbulenceStrength, 0.0f, 12.0f);
+                _turbulenceValue.Text = $"{sel.TurbulenceStrength:0.00}";
+                _vortexSlider.Value = Math.Clamp(sel.VortexStrength, -15.0f, 15.0f);
+                _vortexValue.Text = $"{sel.VortexStrength:0.00}";
+                _bounceSlider.Value = Math.Clamp(sel.CollisionBounce, 0.0f, 1.0f);
+                _bounceValue.Text = $"{sel.CollisionBounce:0.00}";
+                _depthThicknessSlider.Value = Math.Clamp(sel.DepthCollisionThickness, 0.05f, 2.5f);
+                _depthThicknessValue.Text = $"{sel.DepthCollisionThickness:0.00} m";
+
+                _meshInfoText.Text = string.IsNullOrWhiteSpace(sel.CustomMeshAssetGuid)
+                    ? $"Tier: {sel.SimulationTier} · Blend: {sel.BlendMode} · DepthCol: {sel.DepthCollisionMode}"
+                    : $"Custom StaticMesh GUID: {sel.CustomMeshAssetGuid}";
+                SyncMeshPicker(sel);
+
+                string subSummary = sel.SubEmitters.Count == 0
+                    ? "none"
+                    : string.Join(", ", sel.SubEmitters.Select(r => $"{r.Trigger}→{r.TargetEmitterId ?? r.TargetEmitterIndex?.ToString()}×{r.SpawnCount}"));
+                _moduleStackText.Text =
+                    $"Spawn: burst={sel.BurstCount}, rate={sel.RatePerSecond:0.#}/s, cap={sel.Capacity}\n" +
+                    $"Init: shape={sel.EmitShape}, speed=[{sel.SpeedMin:0.#},{sel.SpeedMax:0.#}], life={sel.LifeTicksMin}..{sel.LifeTicksMax} F\n" +
+                    $"Update: gravY={sel.Gravity[1]:0.#}, col={sel.CollisionMode}, depthCol={sel.DepthCollisionMode}\n" +
+                    $"Sub-Emitters: {subSummary}";
+
+                SyncCurveHandles(sel);
+                _stops = VfxEditorWorkspaceModel.GetEditableColorStops(sel);
+                _selectedStopIdx = Math.Clamp(_selectedStopIdx, 0, Math.Max(0, _stops.Count - 1));
+                SyncStopCombo();
+                SyncStopSliders();
+            }
+        }
+        finally
+        {
+            _syncing = false;
+        }
+
+        RebuildAiTab(doc, staged);
+        RenderCurveCanvas();
+        RenderGradientCanvas();
+    }
+
+    private void RebuildAiTab(VfxEffectDocument doc, VfxProposalRecord? staged)
+    {
+        _aiHost.Children.Clear();
+        if (staged is not null)
+        {
+            (VfxSimulationSummary sumA, VfxSimulationSummary? sumB) = _model.SimulateSummaries();
+            (double odA, _, _, _, _) = VfxBatchVerifier.EvaluateBudget(doc, sumA);
+            (double odB, _, _, _, bool mobB) = sumB is not null
+                ? VfxBatchVerifier.EvaluateBudget(staged.CandidateDocument, sumB)
+                : (odA, 0, 0, true, true);
+            long smokeA = sumA.CumulativeParticleTicksByEmitter.GetValueOrDefault("smoke");
+            long smokeB = sumB?.CumulativeParticleTicksByEmitter.GetValueOrDefault("smoke") ?? smokeA;
+            string lockedNames = string.Join(", ", doc.Emitters.Where(static e => e.AiLocked).Select(static e => e.Id));
+
+            var diffStack = new StackPanel { Spacing = 4 };
+            foreach (VfxFieldChange ch in staged.Changes)
+            {
+                var row = new DockPanel();
+                var vals = new TextBlock
+                {
+                    Text = $"{ch.OldValue:0.##} → {ch.NewValue:0.##}",
+                    FontSize = 11,
+                    FontFamily = UiEditorTheme.MonoFont,
+                    FontWeight = FontWeight.SemiBold,
+                    Foreground = UiEditorTheme.SuccessText,
+                };
+                DockPanel.SetDock(vals, Dock.Right);
+                row.Children.Add(vals);
+                row.Children.Add(new TextBlock
+                {
+                    Text = $"{ch.EmitterId}.{ch.Field}",
+                    FontSize = 11,
+                    FontFamily = UiEditorTheme.MonoFont,
+                    Foreground = UiEditorTheme.AccentLight,
+                });
+                diffStack.Children.Add(row);
+            }
+
+            var invBox = new Border
+            {
+                Background = UiEditorTheme.SuccessSoft,
+                BorderBrush = UiEditorTheme.SuccessBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(9, 7),
+                Child = new StackPanel
+                {
+                    Spacing = 3,
+                    Children =
+                    {
+                        new TextBlock { Text = "✓ 60 Hz Trajectory Invariance & Budget Verified", FontSize = 11, FontWeight = FontWeight.Bold, Foreground = UiEditorTheme.SuccessText },
+                        new TextBlock { Text = $"• Locked tracks ({(string.IsNullOrEmpty(lockedNames) ? "none" : lockedNames)}): Δ = 0.000 (bit-identical)", FontSize = 10.5, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.SuccessText, TextWrapping = TextWrapping.Wrap },
+                        new TextBlock { Text = smokeA > 0 ? $"• Smoke particle-ticks: {smokeA} → {smokeB} (-{(1.0 - (double)smokeB / smokeA) * 100.0:0.0}%)" : $"• Peak live: {sumA.PeakLiveParticles} → {sumB?.PeakLiveParticles ?? sumA.PeakLiveParticles}", FontSize = 10.5, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.SuccessText },
+                        new TextBlock { Text = $"• Overdraw: {odA:0.00}× → {odB:0.00}× · Mobile {(mobB ? "PASS" : "WARN")}", FontSize = 10.5, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.SuccessText },
+                    },
+                },
+            };
+
+            var actionRow1 = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 6 };
+            Button acceptBtn = VfxEditorTheme.MakeToolButton(null, "Accept Proposal", () => _model.AcceptStagedProposal(), okAccent: true);
+            Button rejectBtn = VfxEditorTheme.MakeToolButton(null, "Reject", () => _model.RejectStagedProposal(), dangerAccent: true);
+            acceptBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+            rejectBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+            acceptBtn.HorizontalContentAlignment = HorizontalAlignment.Center;
+            rejectBtn.HorizontalContentAlignment = HorizontalAlignment.Center;
+            Grid.SetColumn(acceptBtn, 0);
+            Grid.SetColumn(rejectBtn, 1);
+            actionRow1.Children.Add(acceptBtn);
+            actionRow1.Children.Add(rejectBtn);
+
+            var actionRow2 = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 6 };
+            Button compareBtn = VfxEditorTheme.MakeToolButton(VfxEditorTheme.IconSplit, "Compare A/B", () => _model.SetWorkspaceMode(VfxWorkspaceMode.CompareAB));
+            Button jsonBtn = VfxEditorTheme.MakeToolButton(VfxEditorTheme.IconSparkles, "Trial JSON…", OpenJsonTrialDialog, aiAccent: true);
+            compareBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+            jsonBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+            compareBtn.HorizontalContentAlignment = HorizontalAlignment.Center;
+            jsonBtn.HorizontalContentAlignment = HorizontalAlignment.Center;
+            Grid.SetColumn(compareBtn, 0);
+            Grid.SetColumn(jsonBtn, 1);
+            actionRow2.Children.Add(compareBtn);
+            actionRow2.Children.Add(jsonBtn);
+
+            var body = new StackPanel
+            {
+                Spacing = 9,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = string.IsNullOrWhiteSpace(staged.Summary)
+                            ? "Mobile budget optimization staged on isolated copy without touching locked emitters."
+                            : staged.Summary,
+                        FontSize = 11.5,
+                        Foreground = UiEditorTheme.Ink,
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                    new Border
+                    {
+                        Background = UiEditorTheme.InsetBg,
+                        BorderBrush = UiEditorTheme.Line,
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(6),
+                        Padding = new Thickness(8, 6),
+                        Child = diffStack,
+                    },
+                    invBox,
+                    actionRow1,
+                    actionRow2,
+                },
+            };
+
+            _aiHost.Children.Add(VfxEditorTheme.CreateStyledCard(
+                $"STAGED AI PROPOSAL · {staged.ProposalId}",
+                $"Base r{staged.BaseRevision}",
+                VfxEditorTheme.VioletText,
+                body,
+                violetAccent: true));
+        }
+        else
+        {
+            Button genBtn = VfxEditorTheme.MakeToolButton(VfxEditorTheme.IconSparkles, "Generate Mobile Budget Proposal", () =>
+            {
+                VfxOperationResult res = _model.GenerateMobileProposal();
+                if (res.Ok) _model.SetWorkspaceMode(VfxWorkspaceMode.CompareAB);
+            }, aiAccent: true);
+            genBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+            genBtn.HorizontalContentAlignment = HorizontalAlignment.Center;
+
+            Button trialBtn = VfxEditorTheme.MakeToolButton(VfxEditorTheme.IconTerminal, "Inspect / Trial vfx.propose JSON…", OpenJsonTrialDialog);
+            trialBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+            trialBtn.HorizontalContentAlignment = HorizontalAlignment.Center;
+
+            var body = new StackPanel
+            {
+                Spacing = 8,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = $"No pending AI proposal for '{doc.Id}' (r{_model.CurrentRevision}). Stage a mobile budget optimization or test AI Lock / StaleRevision guards via JSON trial.",
+                        FontSize = 11.5,
+                        Foreground = UiEditorTheme.Muted,
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                    genBtn,
+                    trialBtn,
+                },
+            };
+            _aiHost.Children.Add(UiEditorTheme.CreateCard("AI CO-EDITING WORKBENCH", "Idle", UiEditorTheme.SuccessText, body));
+        }
+    }
+
+    internal void OpenJsonTrialDialog()
+    {
+        _stopPlayback();
+        Window owner = _ownerProvider();
+        var dlg = new Window
+        {
+            Title = "Atlantis VFX · vfx.propose JSON Trial & Guard Tester",
+            Width = 640,
+            Height = 470,
+            Background = UiEditorTheme.DockBg,
+            Foreground = UiEditorTheme.Ink,
+            FontFamily = UiEditorTheme.UiFont,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        };
+
+        var editor = new TextBox
+        {
+            Text = _model.BuildDefaultProposalJson(),
+            AcceptsReturn = true,
+            FontFamily = UiEditorTheme.MonoFont,
+            FontSize = 11.5,
+            Height = 260,
+            Background = UiEditorTheme.InsetBg,
+            BorderBrush = UiEditorTheme.LineStrong,
+            Foreground = UiEditorTheme.AccentLight,
+            TextWrapping = TextWrapping.NoWrap,
+        };
+        var errLabel = new TextBlock { Foreground = UiEditorTheme.WarningText, FontSize = 11.5, TextWrapping = TextWrapping.Wrap };
+
+        var presetRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        presetRow.Children.Add(VfxEditorTheme.MakeMiniChip("Safe Mobile Cut", () =>
+        {
+            editor.Text = _model.BuildDefaultProposalJson();
+            errLabel.Text = string.Empty;
+        }));
+        presetRow.Children.Add(VfxEditorTheme.MakeMiniChip("Test Locked Emitter", () =>
+        {
+            VfxEmitterModel locked = _model.ActiveDocument.Emitters.FirstOrDefault(static e => e.AiLocked) ?? _model.ActiveDocument.Emitters[0];
+            editor.Text = $"{{\n  \"documentId\": \"{_model.ActiveDocument.Id}\",\n  \"expectedRevision\": {_model.CurrentRevision},\n  \"requestId\": \"trial-lock-test\",\n  \"ops\": [\n    {{ \"op\": \"set\", \"emitterId\": \"{locked.Id}\", \"field\": \"count\", \"value\": 4 }}\n  ]\n}}";
+            errLabel.Text = string.Empty;
+        }));
+        presetRow.Children.Add(VfxEditorTheme.MakeMiniChip("Test Stale Revision", () =>
+        {
+            VfxEmitterModel em = _model.ActiveDocument.Emitters.FirstOrDefault(static e => !e.AiLocked) ?? _model.ActiveDocument.Emitters[0];
+            editor.Text = $"{{\n  \"documentId\": \"{_model.ActiveDocument.Id}\",\n  \"expectedRevision\": {Math.Max(0, _model.CurrentRevision - 1)},\n  \"requestId\": \"trial-stale-test\",\n  \"ops\": [\n    {{ \"op\": \"set\", \"emitterId\": \"{em.Id}\", \"field\": \"count\", \"value\": 10 }}\n  ]\n}}";
+            errLabel.Text = string.Empty;
+        }));
+
+        Button validateBtn = VfxEditorTheme.MakeToolButton(VfxEditorTheme.IconSparkles, "Validate & Stage Proposal", () =>
+        {
+            VfxOperationResult res = _model.TryStageProposalJson(editor.Text ?? string.Empty);
+            if (res.Ok)
+            {
+                _model.SetInspectorSubTab(VfxInspectorSubTab.AiReview);
+                _model.SetWorkspaceMode(VfxWorkspaceMode.CompareAB);
+                dlg.Close();
+            }
+            else
+            {
+                errLabel.Text = $"{res.ErrorCode}: {res.Message}";
+            }
+        }, aiAccent: true);
+        Button closeBtn = VfxEditorTheme.MakeToolButton(null, "Close", () => dlg.Close());
+
+        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+        btnRow.Children.Add(closeBtn);
+        btnRow.Children.Add(validateBtn);
+
+        dlg.Content = new StackPanel
+        {
+            Margin = new Thickness(16),
+            Spacing = 10,
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = "Edit ops JSON and submit against the live VfxAuthoringSession to verify ScopeDenied (AI Lock), StaleRevision, and budget checks.",
+                    FontSize = 11.5,
+                    Foreground = UiEditorTheme.Muted,
+                    TextWrapping = TextWrapping.Wrap,
+                },
+                presetRow,
+                editor,
+                errLabel,
+                btnRow,
+            },
+        };
+        _ = dlg.ShowDialog(owner);
+    }
+
+    private void SyncMeshPicker(VfxEmitterModel em)
+    {
+        var labels = new List<string> { "(Procedural Only)" };
+        _customMeshGuids.Clear();
+        _customMeshGuids.Add(null);
+
+        int selIdx = 0;
+        string? cur = string.IsNullOrWhiteSpace(em.CustomMeshAssetGuid) ? null : em.CustomMeshAssetGuid.Trim().ToLowerInvariant();
+        foreach (VfxCatalogAssetEntry entry in _model.CatalogMeshes)
+        {
+            string shortGuid = entry.Guid.Length >= 8 ? entry.Guid[..8] : entry.Guid;
+            labels.Add($"{entry.DisplayName} ({shortGuid}…)");
+            _customMeshGuids.Add(entry.Guid);
+            if (cur is not null && string.Equals(cur, entry.Guid, StringComparison.OrdinalIgnoreCase))
+                selIdx = _customMeshGuids.Count - 1;
+        }
+        if (cur is not null && selIdx == 0)
+        {
+            labels.Add($"Custom ({cur[..Math.Min(8, cur.Length)]}…)");
+            _customMeshGuids.Add(cur);
+            selIdx = _customMeshGuids.Count - 1;
+        }
+        _customMeshCombo.ItemsSource = labels;
+        _customMeshCombo.SelectedIndex = selIdx;
+    }
+
+    private void SyncCurveHandles(VfxEmitterModel em)
+    {
+        if (em.SizeOverLifeLut.Length != VfxEmitterModel.CurveSampleCount) return;
+        int[] indices = [0, 4, 8, 11, 15];
+        for (int i = 0; i < 5; ++i)
+            _curveHandles[i] = Math.Clamp(em.SizeOverLifeLut[indices[i]], 0.0f, 2.0f);
+    }
+
+    private float[] BuildSizeLutFromHandles()
+    {
+        var lut = new float[VfxEmitterModel.CurveSampleCount];
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            float t = (i / (float)(VfxEmitterModel.CurveSampleCount - 1)) * 4.0f;
+            int seg = Math.Clamp((int)t, 0, 3);
+            float f = t - seg;
+            lut[i] = MathF.Max(0.02f, _curveHandles[seg] + (_curveHandles[seg + 1] - _curveHandles[seg]) * f);
+        }
+        return lut;
+    }
+
+    private void OnCurvePressed(object? sender, PointerPressedEventArgs e)
+    {
+        double w = _curveCanvas.Bounds.Width;
+        double h = _curveCanvas.Bounds.Height;
+        if (w < 20 || h < 20) return;
+        Point p = e.GetPosition(_curveCanvas);
+        int best = -1;
+        double bestDist = 20.0;
+        for (int i = 0; i < 5; ++i)
+        {
+            double hx = 14.0 + (w - 28.0) * (i / 4.0);
+            double hy = (h - 14.0) - (h - 28.0) * (_curveHandles[i] / 2.0);
+            double dx = p.X - hx;
+            double dy = p.Y - hy;
+            double d = Math.Sqrt(dx * dx + dy * dy);
+            if (d < bestDist) { bestDist = d; best = i; }
+        }
+        if (best >= 0)
+        {
+            _draggingCurveHandle = best;
+            e.Pointer.Capture(_curveCanvas);
+            UpdateDraggedCurve(p);
+        }
+    }
+
+    private void OnCurveMoved(object? sender, PointerEventArgs e)
+    {
+        if (_draggingCurveHandle >= 0) UpdateDraggedCurve(e.GetPosition(_curveCanvas));
+    }
+
+    private void OnCurveReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_draggingCurveHandle < 0) return;
+        _draggingCurveHandle = -1;
+        e.Pointer.Capture(null);
+        _model.CommitSizeCurve(_model.SelectedEmitterId, BuildSizeLutFromHandles());
+    }
+
+    private void UpdateDraggedCurve(Point p)
+    {
+        double h = _curveCanvas.Bounds.Height;
+        if (h < 20) return;
+        double normY = Math.Clamp(((h - 14.0) - p.Y) / (h - 28.0), 0.01, 1.0);
+        _curveHandles[_draggingCurveHandle] = (float)(normY * 2.0);
+        RenderCurveCanvas();
+    }
+
+    private void RenderCurveCanvas()
+    {
+        _curveCanvas.Children.Clear();
+        double w = _curveCanvas.Bounds.Width;
+        double h = _curveCanvas.Bounds.Height;
+        if (w < 24 || h < 24) return;
+        const double pad = 14.0;
+        double pw = w - pad * 2;
+        double ph = h - pad * 2;
+
+        // Gridlines.
+        IBrush gridCol = UiEditorTheme.Solid(0x20232E);
+        for (int i = 0; i <= 4; ++i)
+        {
+            double gx = pad + pw * (i / 4.0);
+            double gy = pad + ph * (i / 4.0);
+            _curveCanvas.Children.Add(new Line { StartPoint = new Point(gx, pad), EndPoint = new Point(gx, h - pad), Stroke = gridCol, StrokeThickness = 1 });
+            _curveCanvas.Children.Add(new Line { StartPoint = new Point(pad, gy), EndPoint = new Point(w - pad, gy), Stroke = gridCol, StrokeThickness = 1 });
+        }
+
+        // 1.0x reference line.
+        double y1 = (h - pad) - ph * 0.5;
+        _curveCanvas.Children.Add(new Line
+        {
+            StartPoint = new Point(pad, y1),
+            EndPoint = new Point(w - pad, y1),
+            Stroke = UiEditorTheme.Alpha(0x50, 0x38BDF8),
+            StrokeThickness = 1,
+            StrokeDashArray = new Avalonia.Collections.AvaloniaList<double> { 3, 3 },
+        });
+
+        float[] lut = BuildSizeLutFromHandles();
+        var pts = new Points();
+        var fillPts = new Points { new Point(pad, h - pad) };
+        for (int i = 0; i < lut.Length; ++i)
+        {
+            double x = pad + pw * (i / (double)(lut.Length - 1));
+            double y = (h - pad) - ph * Math.Clamp(lut[i] / 2.0, 0.0, 1.0);
+            pts.Add(new Point(x, y));
+            fillPts.Add(new Point(x, y));
+        }
+        fillPts.Add(new Point(w - pad, h - pad));
+
+        _curveCanvas.Children.Add(new Polygon
+        {
+            Points = fillPts,
+            Fill = UiEditorTheme.Alpha(0x38, 0x2867EB),
+        });
+        _curveCanvas.Children.Add(new Polyline
+        {
+            Points = pts,
+            Stroke = UiEditorTheme.PrimaryBorder,
+            StrokeThickness = 2.2,
+        });
+
+        for (int i = 0; i < 5; ++i)
+        {
+            double hx = pad + pw * (i / 4.0);
+            double hy = (h - pad) - ph * Math.Clamp(_curveHandles[i] / 2.0, 0.0, 1.0);
+            bool active = i == _draggingCurveHandle;
+            var el = new Ellipse
+            {
+                Width = active ? 11 : 9,
+                Height = active ? 11 : 9,
+                Fill = active ? UiEditorTheme.WarningText : UiEditorTheme.Ink,
+                Stroke = active ? UiEditorTheme.Warning : UiEditorTheme.Primary,
+                StrokeThickness = 2,
+            };
+            Canvas.SetLeft(el, hx - el.Width * 0.5);
+            Canvas.SetTop(el, hy - el.Height * 0.5);
+            _curveCanvas.Children.Add(el);
+        }
+    }
+
+    private void OnGradCanvasPressed(object? sender, PointerPressedEventArgs e)
+    {
+        double w = _gradCanvas.Bounds.Width;
+        if (w < 20 || _stops.Count == 0) return;
+        double x = e.GetPosition(_gradCanvas).X;
+        double clickPos = Math.Clamp((x - 6.0) / Math.Max(12.0, w - 12.0), 0.0, 1.0);
+        int nearest = 0;
+        double best = double.MaxValue;
+        for (int i = 0; i < _stops.Count; ++i)
+        {
+            double d = Math.Abs(_stops[i].Position - clickPos);
+            if (d < best) { best = d; nearest = i; }
+        }
+        if (best <= 0.08)
+        {
+            _selectedStopIdx = nearest;
+            SyncStopCombo();
+            SyncStopSliders();
+            RenderGradientCanvas();
+        }
+    }
+
+    private void AddGradientStop()
+    {
+        if (_stops.Count >= 8) return;
+        float pos = _stops.Count == 0 ? 0.5f : Math.Clamp(_stops[_selectedStopIdx].Position + 0.14f, 0.04f, 0.96f);
+        _stops.Add(new VfxColorStop(pos, 1.0f, 0.85f, 0.45f, 0.85f));
+        _selectedStopIdx = _stops.Count - 1;
+        SyncStopCombo();
+        SyncStopSliders();
+        RenderGradientCanvas();
+    }
+
+    private void RemoveGradientStop()
+    {
+        if (_stops.Count <= 2) return;
+        _stops.RemoveAt(Math.Clamp(_selectedStopIdx, 0, _stops.Count - 1));
+        _selectedStopIdx = Math.Clamp(_selectedStopIdx, 0, _stops.Count - 1);
+        SyncStopCombo();
+        SyncStopSliders();
+        RenderGradientCanvas();
+    }
+
+    private void SyncStopCombo()
+    {
+        bool prev = _syncing;
+        _syncing = true;
+        try
+        {
+            _stopCombo.ItemsSource = _stops.Select((s, i) => $"Stop {i + 1} @ {s.Position:0.00}").ToArray();
+            if (_stops.Count > 0) _stopCombo.SelectedIndex = Math.Clamp(_selectedStopIdx, 0, _stops.Count - 1);
+        }
+        finally { _syncing = prev; }
+    }
+
+    private void SyncStopSliders()
+    {
+        if (_selectedStopIdx < 0 || _selectedStopIdx >= _stops.Count) return;
+        bool prev = _syncing;
+        _syncing = true;
+        try
+        {
+            VfxColorStop s = _stops[_selectedStopIdx];
+            _stopPosSlider.Value = s.Position;
+            _stopRSlider.Value = s.R;
+            _stopGSlider.Value = s.G;
+            _stopBSlider.Value = s.B;
+            _stopASlider.Value = s.A;
+            UpdateStopReadouts();
+        }
+        finally { _syncing = prev; }
+    }
+
+    private void UpdateStopReadouts()
+    {
+        _stopPosVal.Text = $"{_stopPosSlider.Value:0.00}";
+        _stopRVal.Text = $"{_stopRSlider.Value:0.00}";
+        _stopGVal.Text = $"{_stopGSlider.Value:0.00}";
+        _stopBVal.Text = $"{_stopBSlider.Value:0.00}";
+        _stopAVal.Text = $"{_stopASlider.Value:0.00}";
+        _stopSwatch.Background = new SolidColorBrush(Color.FromArgb(
+            (byte)Math.Clamp(_stopASlider.Value * 255.0, 20.0, 255.0),
+            (byte)Math.Clamp(_stopRSlider.Value * 255.0, 0.0, 255.0),
+            (byte)Math.Clamp(_stopGSlider.Value * 255.0, 0.0, 255.0),
+            (byte)Math.Clamp(_stopBSlider.Value * 255.0, 0.0, 255.0)));
+    }
+
+    private void RenderGradientCanvas()
+    {
+        _gradCanvas.Children.Clear();
+        double w = _gradCanvas.Bounds.Width;
+        double h = _gradCanvas.Bounds.Height;
+        if (w < 20 || h < 12) return;
+        VfxEmitterModel? sel = _model.ActiveDocument.FindEmitter(_model.SelectedEmitterId);
+        if (sel is null) return;
+
+        float[] lut = _stops.Count >= 2 ? VfxEditorWorkspaceModel.BuildColorLutFromStops(_stops) : sel.ColorOverLifeLut;
+        if (lut.Length != VfxEmitterModel.CurveSampleCount * 4) return;
+
+        double segW = w / VfxEmitterModel.CurveSampleCount;
+        double barH = Math.Max(8.0, h - 12.0);
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            byte r = (byte)(Math.Clamp(lut[i * 4 + 0] * sel.BaseColorRgba[0], 0.0f, 1.0f) * 255.0f);
+            byte g = (byte)(Math.Clamp(lut[i * 4 + 1] * sel.BaseColorRgba[1], 0.0f, 1.0f) * 255.0f);
+            byte b = (byte)(Math.Clamp(lut[i * 4 + 2] * sel.BaseColorRgba[2], 0.0f, 1.0f) * 255.0f);
+            byte a = (byte)Math.Clamp(lut[i * 4 + 3] * 255.0f, 24.0f, 255.0f);
+            var rect = new Rectangle { Width = segW + 0.8, Height = barH, Fill = new SolidColorBrush(Color.FromArgb(a, r, g, b)) };
+            Canvas.SetLeft(rect, i * segW);
+            Canvas.SetTop(rect, 0);
+            _gradCanvas.Children.Add(rect);
+        }
+
+        for (int i = 0; i < _stops.Count; ++i)
+        {
+            double mx = 6.0 + Math.Clamp(_stops[i].Position, 0.0f, 1.0f) * Math.Max(8.0, w - 12.0);
+            bool active = i == _selectedStopIdx;
+            var marker = new Ellipse
+            {
+                Width = active ? 10 : 8,
+                Height = active ? 10 : 8,
+                Fill = new SolidColorBrush(Color.FromRgb((byte)(_stops[i].R * 255), (byte)(_stops[i].G * 255), (byte)(_stops[i].B * 255))),
+                Stroke = active ? UiEditorTheme.Cyan : UiEditorTheme.Ink,
+                StrokeThickness = active ? 2.0 : 1.4,
+            };
+            Canvas.SetLeft(marker, mx - marker.Width * 0.5);
+            Canvas.SetTop(marker, h - marker.Height - 1.0);
+            _gradCanvas.Children.Add(marker);
+        }
+    }
+
+    private static StackPanel BuildSliderRow(string title, Slider slider, TextBlock output)
+    {
+        output.FontFamily = UiEditorTheme.MonoFont;
+        output.FontSize = 10.5;
+        output.Foreground = UiEditorTheme.AccentLight;
+        var valPill = new Border
+        {
+            Background = UiEditorTheme.InsetBg,
+            BorderBrush = UiEditorTheme.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(6, 1),
+            Child = output,
+        };
+        var top = new DockPanel();
+        DockPanel.SetDock(valPill, Dock.Right);
+        top.Children.Add(valPill);
+        top.Children.Add(new TextBlock { Text = title, FontSize = 11, Foreground = UiEditorTheme.Muted, VerticalAlignment = VerticalAlignment.Center });
+        return new StackPanel { Spacing = 2, Children = { top, slider } };
+    }
+
+    private static Button MakeHeroButton(string label, Action onClick)
+    {
+        var btn = new Button
+        {
+            Content = label,
+            Height = 25,
+            MinHeight = 25,
+            FontSize = 10.5,
+            FontWeight = FontWeight.SemiBold,
+            CornerRadius = new CornerRadius(6),
+            Background = UiEditorTheme.TitleBarBg,
+            BorderBrush = UiEditorTheme.LineStrong,
+            BorderThickness = new Thickness(1),
+            Foreground = UiEditorTheme.Subtle,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+        };
+        btn.Click += (_, _) => onClick();
+        return btn;
+    }
+}

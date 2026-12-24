@@ -211,6 +211,81 @@ public static partial class Program
             float[] rebuiltLegacy = VfxEditorWorkspaceModel.BuildColorLutFromStops(legacyStops);
             Check(MathF.Abs(rebuiltLegacy[7 * 4 + 3] - 1.0f) < 1e-4f,
                 "vfx-editor: legacy LUT-only emitter preserves index-7 alpha peak");
+
+            // Spec 0304: Studio visual redesign headless model state, non-destructive visibility/audit,
+            // per-transaction selective undo, protocol log, and --vfx CLI arg parsing.
+            ws.LoadTemplate("impact_metal");
+            int revBeforeUi = ws.CurrentRevision;
+            Check(ws.WorkspaceMode == VfxWorkspaceMode.Author && ws.InspectorSubTab == VfxInspectorSubTab.Properties,
+                "vfx-0304: defaults to Author workspace and Properties subtab");
+            ws.SetShowGrid(false);
+            ws.SetShowBounds(true);
+            ws.SetShowOverdraw(true);
+            ws.SetShowLighting(false);
+            ws.SetLoopPlayback(false);
+            ws.SetOrbitZoom(5.0f);
+            Check(!ws.ShowGrid && ws.ShowBounds && ws.ShowOverdraw && !ws.ShowLighting && !ws.LoopPlayback && MathF.Abs(ws.OrbitZoom - 2.4f) < 1e-4f,
+                "vfx-0304: viewport overlay toggles and OrbitZoom clamp work cleanly");
+            ws.ResetCamera();
+            Check(MathF.Abs(ws.OrbitZoom - 1.0f) < 1e-4f && MathF.Abs(ws.OrbitYaw) < 1e-4f,
+                "vfx-0304: ResetCamera resets yaw, pitch, and zoom");
+
+            ws.SetEmitterSearchFilter("smoke");
+            Check(ws.EmitterSearchFilter == "smoke", "vfx-0304: EmitterSearchFilter updates");
+            Check(ws.IsEmitterVisible("smoke"), "vfx-0304: emitter visible by default");
+            Check(!ws.ToggleEmitterVisibility("smoke") && !ws.IsEmitterVisible("smoke") && ws.CurrentRevision == revBeforeUi,
+                "vfx-0304: preview visibility toggle mutes emitter without mutating document revision");
+            Check(ws.ToggleEmitterVisibility("smoke") && ws.IsEmitterVisible("smoke"),
+                "vfx-0304: second visibility toggle restores emitter");
+
+            var docTabs = ws.GetOpenDocumentTabs();
+            Check(docTabs.Count >= 2 && docTabs.Any(t => t.DocumentId == "fx.impact_metal"),
+                "vfx-0304: GetOpenDocumentTabs surfaces open drafts with metadata");
+
+            ws.SetInspectorSubTab(VfxInspectorSubTab.CurvesAndColor);
+            ws.SetBottomDrawerTab(VfxBottomDrawerTab.Diagnostics);
+            ws.SetBottomDrawerExpanded(false);
+            Check(ws.InspectorSubTab == VfxInspectorSubTab.CurvesAndColor &&
+                  ws.BottomDrawerTab == VfxBottomDrawerTab.Diagnostics &&
+                  !ws.BottomDrawerExpanded,
+                "vfx-0304: inspector subtab and bottom drawer state transitions");
+            ws.SetBottomDrawerTab(VfxBottomDrawerTab.ProtocolLog);
+            Check(ws.BottomDrawerExpanded && ws.ProtocolLog.Count > 0,
+                "vfx-0304: selecting bottom drawer tab expands drawer and ProtocolLog captures entries");
+
+            // Non-destructive local template audit across all 7 showcase templates.
+            int openCountBeforeAudit = ws.OpenDocumentIds.Count;
+            string activeBeforeAudit = ws.ActiveDocument.Id;
+            ws.SetAuditTier(VfxAuditTier.Mobile);
+            var auditEntries = ws.RunLocalTemplateAudit();
+            Check(auditEntries.Count == 7 &&
+                  auditEntries.All(e => e.CompilePassed && e.AvfxBytes > 64) &&
+                  ws.OpenDocumentIds.Count == openCountBeforeAudit &&
+                  ws.ActiveDocument.Id == activeBeforeAudit,
+                "vfx-0304: RunLocalTemplateAudit evaluates all 7 templates non-destructively");
+
+            // Explicit per-transaction selective undo by transaction ID.
+            ws.LoadTemplate("impact_metal");
+            ws.GenerateMobileProposal();
+            ws.SetWorkspaceMode(VfxWorkspaceMode.CompareAB);
+            Check(ws.WorkspaceMode == VfxWorkspaceMode.CompareAB && ws.PreviewMode == VfxPreviewMode.SideBySideAB,
+                "vfx-0304: CompareAB mode activates SideBySideAB preview");
+            Check(ws.AcceptStagedProposal().Ok && ws.WorkspaceMode == VfxWorkspaceMode.Author,
+                "vfx-0304: accepting proposal exits CompareAB cleanly");
+            var latestAiTx = ws.History.Last(t => t.Actor == VfxActorKind.Agent && !t.Undone);
+            Check(ws.SelectiveUndoTransaction(latestAiTx.TransactionId, VfxSelectiveUndoPolicy.PreserveHumanOverlap).Ok &&
+                  ws.History.First(t => t.TransactionId == latestAiTx.TransactionId).Undone,
+                "vfx-0304: SelectiveUndoTransaction reverts explicit AI transaction ID");
+
+            // Standalone --vfx CLI arg parsing checks.
+            var parsedVfx = Atlantis.Editor.Program.ParseArgs(["--vfx", "gpu_ember_storm", "--vfx-mode", "compare"]);
+            Check(parsedVfx.Error is null && parsedVfx.VfxMode && !parsedVfx.VfxSmoke &&
+                  parsedVfx.VfxTarget == "gpu_ember_storm" && parsedVfx.VfxInitialMode == VfxWorkspaceMode.CompareAB,
+                "vfx-0304: Program.ParseArgs parses --vfx and --vfx-mode compare");
+            var parsedSmoke = Atlantis.Editor.Program.ParseArgs(["--vfx-smoke", "--vfx-mode", "audit"]);
+            Check(parsedSmoke.Error is null && parsedSmoke.VfxMode && parsedSmoke.VfxSmoke &&
+                  parsedSmoke.VfxInitialMode == VfxWorkspaceMode.Audit,
+                "vfx-0304: Program.ParseArgs parses --vfx-smoke and --vfx-mode audit");
         }
         finally
         {
