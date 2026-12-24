@@ -38,7 +38,7 @@ public static class GameHost
             err.WriteLine($"[Atlantis.GameHost] Invalid options.RenderPath value: {(uint)options.RenderPath}.");
             return ExitInitOrConfigError;
         }
-        if ((uint)options.DiffuseGiMode > (uint)DiffuseGiMode.ProbeHybrid)
+        if ((uint)options.DiffuseGiMode > (uint)DiffuseGiMode.ProbeSurfel)
         {
             err.WriteLine($"[Atlantis.GameHost] Invalid options.DiffuseGiMode value: {(uint)options.DiffuseGiMode}.");
             return ExitInitOrConfigError;

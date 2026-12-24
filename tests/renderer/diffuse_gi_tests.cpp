@@ -103,4 +103,83 @@ TEST_CASE("Spec 0260 R1/R5: DiffuseGiMode defaults, GPU struct layouts, and 26 M
   REQUIRE(shaders.findComputeArtifact("diffuse_gi/roma_rotate") != nullptr);
   REQUIRE(shaders.findComputeArtifact("diffuse_gi/screen_probe_update") != nullptr);
   CHECK(shaders.findComputeArtifact("missing") == nullptr);
+
+  // Spec 0304 R4 / ADR 0339 D3: CPU dynamic-lighting classification (None / Continuous / Step) & GI reactivity state.
+  DiffuseGiLightingSnapshot base{};
+  base.hasSky = true;
+  base.environmentRevision = 1U;
+  base.directionalCount = 1U;
+  base.sunDirection = {0.0f, -1.0f, 0.0f};
+  base.sunColor = {1.0f, 0.95f, 0.85f};
+  base.sunIntensity = 4.0f;
+  base.localLightCount = 1U;
+  base.localLights[0] = DiffuseGiLocalLightSample{
+      .position = {1.0f, 2.0f, 3.0f},
+      .range = 10.0f,
+      .color = {1.0f, 0.8f, 0.4f},
+      .intensity = 10.0f,
+      .spotDirection = {0.0f, -1.0f, 0.0f},
+      .packedSpotCones = 0x3C003800U,  // cosOuter=0.5 (60 deg), invCosSpan=1.0 -> spot light
+  };
+  CHECK(classifyDiffuseGiLightingChange(base, base) == DiffuseGiLightingChange::None);
+
+  // Small smooth per-frame flashlight move (0.1 m, +5% intensity) -> Continuous (no history reset).
+  DiffuseGiLightingSnapshot smooth = base;
+  smooth.localLights[0].position[0] += 0.10f;
+  smooth.localLights[0].intensity = 10.5f;
+  CHECK(classifyDiffuseGiLightingChange(base, smooth) == DiffuseGiLightingChange::Continuous);
+
+  // Large jump (> 0.5 m), light count change, sun angle > 5 deg, intensity > 25%, sky/env swap -> Step.
+  DiffuseGiLightingSnapshot jumped = base;
+  jumped.localLights[0].position[0] += 0.75f;
+  CHECK(classifyDiffuseGiLightingChange(base, jumped) == DiffuseGiLightingChange::Step);
+
+  DiffuseGiLightingSnapshot toggled = base;
+  toggled.localLights[0].intensity = 0.0f;
+  CHECK(classifyDiffuseGiLightingChange(base, toggled) == DiffuseGiLightingChange::Step);
+
+  DiffuseGiLightingSnapshot addedLight = base;
+  addedLight.localLightCount = 2U;
+  CHECK(classifyDiffuseGiLightingChange(base, addedLight) == DiffuseGiLightingChange::Step);
+
+  DiffuseGiLightingSnapshot sunRotated = base;
+  sunRotated.sunDirection = {0.20f, -0.98f, 0.0f};  // ~11.5 deg > 5 deg
+  CHECK(classifyDiffuseGiLightingChange(base, sunRotated) == DiffuseGiLightingChange::Step);
+
+  DiffuseGiLightingSnapshot envChanged = base;
+  envChanged.environmentRevision = 2U;
+  CHECK(classifyDiffuseGiLightingChange(base, envChanged) == DiffuseGiLightingChange::Step);
+
+  DiffuseGiLightingSnapshot kindSwitched = base;
+  kindSwitched.localLights[0].packedSpotCones = 0U;  // Spot -> Point
+  CHECK(classifyDiffuseGiLightingChange(base, kindSwitched) == DiffuseGiLightingChange::Step);
+
+  // ProbeWorldGiResources::applyLightingChange state transitions & boost partition checks.
+  ProbeWorldGiResources giState{};
+  giState.frameIndex = 10U;
+  giState.surfelResetPending = false;
+  giState.surfelEnabled = true;
+  giState.staggeredStride = 4U;
+  const std::array<float, 16> idMat{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+
+  giState.applyLightingChange(DiffuseGiLightingChange::None);
+  CHECK(giState.lightingVersion == 1U);
+  CHECK(!giState.dynamicLightingActive);
+  CHECK(giState.makeSceneParams(true).frameState[2] == 4U);
+  CHECK((giState.makeSurfelParams(idMat, idMat, {0, 0, 0}).frameAndFlags[3] & 8U) == 0U);
+
+  giState.applyLightingChange(DiffuseGiLightingChange::Continuous);
+  CHECK(giState.lightingVersion == 1U);  // Unchanged so no 1-sample flicker
+  CHECK(giState.dynamicLightingActive);
+  CHECK((giState.makeSurfelParams(idMat, idMat, {0, 0, 0}).frameAndFlags[3] & 8U) == 8U);
+
+  giState.applyLightingChange(DiffuseGiLightingChange::Step);
+  CHECK(giState.lightingVersion == 2U);
+  CHECK(!giState.dynamicLightingActive);
+  CHECK(giState.surfelRelightBoostFrames == 4U);
+  CHECK(giState.worldProbeFastFrames == 2U);
+  CHECK(giState.makeSceneParams(true).frameState[2] == 1U);  // Temporary stride=1
+  const auto boostSurfel = giState.makeSurfelParams(idMat, idMat, {0, 0, 0});
+  CHECK(boostSurfel.poolAndBudget[2] == kSurfelWarmupUpdates);
+  CHECK(boostSurfel.poolAndBudget[3] == 512U);  // 256 spawn + 3,840 relight drain
 }

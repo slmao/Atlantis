@@ -847,6 +847,10 @@ class RuntimeApplication {
 
   std::optional<RenderPath> renderPathRequest_;
   DiffuseGiMode diffuseGiMode_ = DiffuseGiMode::Legacy;
+  std::uint64_t environmentRevision_ = 0;
+  std::optional<atlantis::renderer::DiffuseGiLightingSnapshot> lastDiffuseGiLighting_;
+  [[nodiscard]] atlantis::renderer::DiffuseGiLightingChange trackDiffuseGiLightingChange(
+      const FrameLightingData& lighting, const LocalLightSpotData& spots, bool hasSky) noexcept;
   std::optional<atlantis::renderer::SceneSurfaceCacheUpload> diffuseGiSurfaceCache_;
   std::shared_ptr<const StaticVoxelSceneCache> diffuseGiVoxelCache_;
   std::shared_ptr<detail::AsyncDiffuseGiScroller> diffuseGiScroller_;

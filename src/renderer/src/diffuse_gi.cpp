@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -1245,18 +1247,32 @@ void ProbeWorldGiResources::writeSurfelParams(const SurfelParamsGpu& params) noe
   }
 }
 
+void ProbeWorldGiResources::applyLightingChange(DiffuseGiLightingChange change) noexcept {
+  dynamicLightingActive = (change == DiffuseGiLightingChange::Continuous);
+  if (change == DiffuseGiLightingChange::Step) {
+    ++lightingVersion;
+    if (lightingVersion == 0U) lightingVersion = 1U;
+    surfelRelightBoostFrames = 4U;
+    worldProbeFastFrames = 2U;
+  }
+}
+
 SurfelParamsGpu ProbeWorldGiResources::makeSurfelParams(const std::array<float, 16>& view,
                                                         const std::array<float, 16>& projection,
                                                         const std::array<float, 3>& camWorldPos,
                                                         std::uint64_t sceneGeneration, float constantOverride,
                                                         float surfelBlendScale) const noexcept {
   const float voxelH = (2.0f * config.maxHalfExtent()) / static_cast<float>(std::max(config.romaResolution, 1U));
-  const bool warmup = surfelResetPending || frameIndex < 4U;
+  const bool initialWarmup = surfelResetPending || frameIndex < 4U;
+  const bool relightBoost = !initialWarmup && surfelRelightBoostFrames > 0U;
   const std::uint32_t maxUpdates =
-      warmup ? kSurfelWarmupUpdates : std::min(std::max(surfelMaxUpdates, 64U), kSurfelMaxUpdates);
-  const std::uint32_t priorityBudget = warmup ? maxUpdates : ((maxUpdates * 3U) / 4U);
+      (initialWarmup || relightBoost) ? kSurfelWarmupUpdates
+                                      : std::min(std::max(surfelMaxUpdates, 64U), kSurfelMaxUpdates);
+  // During Step relight boost, reserve minimal spawn slots (256) so urgent lighting-version updates drain up to 3,840/frame.
+  const std::uint32_t priorityBudget =
+      initialWarmup ? maxUpdates : (relightBoost ? 512U : ((maxUpdates * 3U) / 4U));
   const std::uint32_t flags = (surfelResetPending ? 1U : 0U) | (surfelFreezeSpawn ? 2U : 0U) |
-                              (surfelCosineSupplement ? 4U : 0U) |
+                              (surfelCosineSupplement ? 4U : 0U) | (dynamicLightingActive ? 8U : 0U) |
                               (static_cast<std::uint32_t>(sceneGeneration & 0xFFULL) << 8U);
   return SurfelParamsGpu{
       .viewProj = multiply4x4(projection, view),
@@ -1276,7 +1292,9 @@ WorldProbeParamsGpu ProbeWorldGiResources::makeSceneParams(bool hasSkyEnv, float
                                                            float constantOverride) const noexcept {
   const auto he = config.effectiveHalfExtents();
   const std::uint32_t stride =
-      (pendingCarryOverRefresh || frameIndex < 2U || staggeredStride <= 1U) ? 1U : staggeredStride;
+      (pendingCarryOverRefresh || frameIndex < 2U || worldProbeFastFrames > 0U || staggeredStride <= 1U)
+          ? 1U
+          : staggeredStride;
   std::uint32_t cacheFlags = surfelEnabled ? 8U : (screenProbeEnabled ? 1U : 0U);
   if (pendingCarryOverRefresh) cacheFlags |= 2U | packProbeScrollShift(pendingScrollShift);
   if (farCascadeEnabled) cacheFlags |= 4U;
@@ -1298,7 +1316,9 @@ WorldProbeParamsGpu ProbeWorldGiResources::makeFarSceneParams(bool hasSkyEnv, fl
                                                               float constantOverride) const noexcept {
   const auto he = farConfig.effectiveHalfExtents();
   const std::uint32_t stride =
-      (farPendingCarryOverRefresh || farFrameIndex < 2U || farStaggeredStride <= 1U) ? 1U : farStaggeredStride;
+      (farPendingCarryOverRefresh || farFrameIndex < 2U || worldProbeFastFrames > 0U || farStaggeredStride <= 1U)
+          ? 1U
+          : farStaggeredStride;
   std::uint32_t cacheFlags = 0U;
   if (farPendingCarryOverRefresh) cacheFlags |= 2U | packProbeScrollShift(farPendingScrollShift);
   WorldProbeParamsGpu p{};
@@ -1468,8 +1488,115 @@ void ProbeWorldGiResources::advanceFrame() noexcept {
     surfelInitialized = true;
     surfelResetPending = false;
   }
+  if (surfelRelightBoostFrames > 0U) --surfelRelightBoostFrames;
+  if (worldProbeFastFrames > 0U) --worldProbeFastFrames;
+  dynamicLightingActive = false;
   next = 1U - next;
   ++frameIndex;
+}
+
+namespace {
+
+[[nodiscard]] float decodeHalf16Bits(std::uint32_t h) noexcept {
+  const std::uint32_t sign = (h & 0x8000U) << 16U;
+  const std::uint32_t exp = (h >> 10U) & 0x1FU;
+  const std::uint32_t mant = h & 0x03FFU;
+  if (exp == 0U) {
+    if (mant == 0U) return std::bit_cast<float>(sign);
+    const float sub = static_cast<float>(mant) * 5.9604644775390625e-8f;
+    return sign != 0U ? -sub : sub;
+  }
+  return std::bit_cast<float>(sign | ((exp + 112U) << 23U) | (mant << 13U));
+}
+
+[[nodiscard]] bool directionStepExceeded(const std::array<float, 3>& a, const std::array<float, 3>& b) noexcept {
+  constexpr float kCos5Deg = 0.996194698f;
+  const float lenSqA = a[0] * a[0] + a[1] * a[1] + a[2] * a[2];
+  const float lenSqB = b[0] * b[0] + b[1] * b[1] + b[2] * b[2];
+  if (lenSqA <= 1e-8f || lenSqB <= 1e-8f) return lenSqA != lenSqB;
+  const float dot = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / std::sqrt(lenSqA * lenSqB);
+  return dot < kCos5Deg;
+}
+
+[[nodiscard]] bool radianceStepExceeded(const std::array<float, 3>& cA, float iA,
+                                        const std::array<float, 3>& cB, float iB) noexcept {
+  const bool onA = iA > 1e-4f && (cA[0] > 1e-4f || cA[1] > 1e-4f || cA[2] > 1e-4f);
+  const bool onB = iB > 1e-4f && (cB[0] > 1e-4f || cB[1] > 1e-4f || cB[2] > 1e-4f);
+  if (onA != onB) return true;
+  if (!onA) return false;
+  float maxDiff = 0.0f;
+  float maxMag = 1e-3f;
+  for (std::size_t c = 0; c < 3; ++c) {
+    const float eA = cA[c] * iA;
+    const float eB = cB[c] * iB;
+    maxDiff = std::max(maxDiff, std::fabs(eB - eA));
+    maxMag = std::max(maxMag, std::max(std::fabs(eA), std::fabs(eB)));
+  }
+  return (maxDiff / maxMag) > 0.25f;
+}
+
+[[nodiscard]] bool spotConeStepExceeded(std::uint32_t packedA, std::uint32_t packedB) noexcept {
+  constexpr float kRad5Deg = 0.0872664626f;
+  const auto decodeCones = [](std::uint32_t p) -> std::pair<float, float> {
+    const float cosOuter = std::clamp(decodeHalf16Bits(p & 0xFFFFU), -1.0f, 1.0f);
+    const float invSpan = decodeHalf16Bits((p >> 16U) & 0xFFFFU);
+    const float cosInner = invSpan > 1e-5f ? std::clamp(cosOuter + 1.0f / invSpan, -1.0f, 1.0f) : cosOuter;
+    return {std::acos(cosOuter), std::acos(cosInner)};
+  };
+  const auto [outerA, innerA] = decodeCones(packedA);
+  const auto [outerB, innerB] = decodeCones(packedB);
+  return std::fabs(outerB - outerA) > kRad5Deg || std::fabs(innerB - innerA) > kRad5Deg;
+}
+
+}  // namespace
+
+DiffuseGiLightingChange classifyDiffuseGiLightingChange(const DiffuseGiLightingSnapshot& prev,
+                                                        const DiffuseGiLightingSnapshot& curr) noexcept {
+  if (prev.hasSky != curr.hasSky || prev.environmentRevision != curr.environmentRevision ||
+      prev.localShadowPointSlot != curr.localShadowPointSlot ||
+      prev.directionalCount != curr.directionalCount || prev.localLightCount != curr.localLightCount) {
+    return DiffuseGiLightingChange::Step;
+  }
+
+  bool anyDiff = false;
+  if (curr.directionalCount > 0U) {
+    if (prev.sunDirection != curr.sunDirection || prev.sunColor != curr.sunColor ||
+        prev.sunIntensity != curr.sunIntensity) {
+      anyDiff = true;
+      if (directionStepExceeded(prev.sunDirection, curr.sunDirection) ||
+          radianceStepExceeded(prev.sunColor, prev.sunIntensity, curr.sunColor, curr.sunIntensity)) {
+        return DiffuseGiLightingChange::Step;
+      }
+    }
+  }
+
+  const std::uint32_t count = std::min<std::uint32_t>(curr.localLightCount, 64U);
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const auto& a = prev.localLights[i];
+    const auto& b = curr.localLights[i];
+    if (a.position == b.position && a.range == b.range && a.color == b.color && a.intensity == b.intensity &&
+        a.spotDirection == b.spotDirection && a.packedSpotCones == b.packedSpotCones) {
+      continue;
+    }
+    anyDiff = true;
+    if ((a.packedSpotCones == 0U) != (b.packedSpotCones == 0U)) return DiffuseGiLightingChange::Step;
+    const float dx = b.position[0] - a.position[0];
+    const float dy = b.position[1] - a.position[1];
+    const float dz = b.position[2] - a.position[2];
+    if (dx * dx + dy * dy + dz * dz > 0.25f) return DiffuseGiLightingChange::Step;
+    if (std::fabs(b.range - a.range) / std::max(std::max(a.range, b.range), 0.1f) > 0.25f) {
+      return DiffuseGiLightingChange::Step;
+    }
+    if (radianceStepExceeded(a.color, a.intensity, b.color, b.intensity)) return DiffuseGiLightingChange::Step;
+    if (b.packedSpotCones != 0U) {
+      if (directionStepExceeded(a.spotDirection, b.spotDirection) ||
+          spotConeStepExceeded(a.packedSpotCones, b.packedSpotCones)) {
+        return DiffuseGiLightingChange::Step;
+      }
+    }
+  }
+
+  return anyDiff ? DiffuseGiLightingChange::Continuous : DiffuseGiLightingChange::None;
 }
 
 }  // namespace atlantis::renderer

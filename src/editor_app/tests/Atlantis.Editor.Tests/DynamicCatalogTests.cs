@@ -103,6 +103,34 @@ public static partial class Program
         try { _ = RuntimeProcess.BuildArguments(new RuntimeLaunch(fakeRuntime, null, null, "work") { CatalogPath = fakeCatalog }, "s.json"); }
         catch (ArgumentException) { rejectedInvalidLaunch = true; }
         Check(rejectedInvalidLaunch, "runtime launch: CatalogPath without SceneGuid throws ArgumentException");
+
+        // Spec 0304 R3: --diffuse-gi CLI parsing, Deferred-only validation, and RuntimeProcess.BuildArguments forwarding.
+        var surfelCli = Atlantis.Editor.Program.ParseArgs(["--runtime", fakeRuntime, "--render-path", "deferred", "--diffuse-gi", "probe-surfel"]);
+        Check(surfelCli.Error is null && surfelCli.Options is { RenderPath: "deferred", DiffuseGiMode: "probe-surfel" },
+            "editor cli: --render-path deferred --diffuse-gi probe-surfel parses cleanly");
+        var legacyCli = Atlantis.Editor.Program.ParseArgs(["--runtime", fakeRuntime, "--diffuse-gi", "legacy"]);
+        Check(legacyCli.Error is null && legacyCli.Options is { DiffuseGiMode: "legacy" },
+            "editor cli: --diffuse-gi legacy parses without --render-path");
+        ExpectErr(["--runtime", fakeRuntime, "--diffuse-gi", "probe-surfel"], "requires --render-path deferred",
+            "--diffuse-gi probe-surfel without --render-path deferred is rejected");
+        ExpectErr(["--runtime", fakeRuntime, "--render-path", "forward", "--diffuse-gi", "probe-hybrid"], "requires --render-path deferred",
+            "--diffuse-gi probe-hybrid with --render-path forward is rejected");
+        ExpectErr(["--runtime", fakeRuntime, "--render-path", "deferred", "--diffuse-gi", "invalid"], "accepts legacy, probe-world, probe-hybrid, or probe-surfel",
+            "unrecognized --diffuse-gi value is rejected");
+        ExpectErr(["--runtime", fakeRuntime, "--render-path", "deferred", "--diffuse-gi", "probe-surfel", "--smoke"], "requires an Editor-owned Runtime",
+            "--diffuse-gi with --smoke is rejected");
+
+        var surfelLaunch = new RuntimeLaunch(fakeRuntime, "bistro", 99UL, "work") { RenderPath = "deferred", DiffuseGiMode = "probe-surfel" };
+        var surfelArgs = RuntimeProcess.BuildArguments(surfelLaunch, "session.json");
+        Check(surfelArgs.SequenceEqual([
+            "--scene", "bistro", "--render-path", "deferred", "--diffuse-gi", "probe-surfel",
+            "--listen", "0", "--session-file", "session.json", "--parent-window", "99"
+        ]), "runtime launch: --diffuse-gi probe-surfel forwarded alongside --render-path deferred");
+
+        bool rejectedBadGiLaunch = false;
+        try { _ = RuntimeProcess.BuildArguments(new RuntimeLaunch(fakeRuntime, "bistro", 99UL, "work") { RenderPath = "forward", DiffuseGiMode = "probe-surfel" }, "s.json"); }
+        catch (ArgumentException) { rejectedBadGiLaunch = true; }
+        Check(rejectedBadGiLaunch, "runtime launch: non-legacy DiffuseGiMode without deferred throws ArgumentException");
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]

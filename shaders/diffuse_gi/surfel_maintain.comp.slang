@@ -154,6 +154,9 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
 
         bool isUrgent = (!hasValidIrr) || needsUpdate;
         bool isWarmOrSticky = (stickyCd > 0u) || (samples < 6u);
+        bool dynamicLight = (flags & 8u) != 0u;
+        uint rotateMask = dynamicLight ? 3u : 7u;
+        uint rotateAge = dynamicLight ? 3u : 8u;
         if (anyDepthTile || !hasValidIrr) {
             bool queued = false;
             if (isUrgent && maintPrioBudget > 0u) {
@@ -165,7 +168,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 }
             }
             if (!queued && rotateBudget > 0u &&
-                (isUrgent || isWarmOrSticky || ((id + frameIdx) & 7u) == 0u || ageSinceLit >= 8u)) {
+                (isUrgent || isWarmOrSticky || ((id + frameIdx) & rotateMask) == 0u || ageSinceLit >= rotateAge)) {
                 uint rSlot;
                 InterlockedAdd(surfelMeta[kMetaUpdateRotateCount], 1u, rSlot);
                 if (rSlot < rotateBudget) {

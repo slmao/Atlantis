@@ -19,6 +19,7 @@ public sealed record RuntimeLaunch(string RuntimePath, string? Scene, ulong? Par
     public string? CatalogSourcePath { get; init; }
     public string? AssetsRoot { get; init; }
     public string? RenderPath { get; init; }
+    public string? DiffuseGiMode { get; init; }
     public string? AssetBuildProfile { get; init; }
     public string? AssetGeneration { get; init; }
     public bool AllowSceneSaveAs { get; init; }
@@ -71,6 +72,12 @@ public sealed class RuntimeProcess : IDisposable
         if (launch.CatalogPath is not null && launch.CatalogSourcePath is null &&
             (launch.AllowSceneSaveAs || launch.AllowPrefabRegistration || launch.ProjectAssets))
             throw new ArgumentException("Write or project flags with CatalogPath require CatalogSourcePath and AssetsRoot.", nameof(launch));
+        if (launch.DiffuseGiMode is string giCheck &&
+            giCheck is not ("legacy" or "probe-world" or "probe-hybrid" or "probe-surfel"))
+            throw new ArgumentException("DiffuseGiMode must be legacy, probe-world, probe-hybrid, or probe-surfel.", nameof(launch));
+        if (launch.DiffuseGiMode is string giModeReq && giModeReq != "legacy" &&
+            !string.Equals(launch.RenderPath, "deferred", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Non-legacy DiffuseGiMode requires RenderPath = deferred.", nameof(launch));
 
         var args = new System.Collections.Generic.List<string>(24);
         if (launch.SceneGuid is string sceneGuid)
@@ -99,6 +106,11 @@ public sealed class RuntimeProcess : IDisposable
         {
             args.Add("--render-path");
             args.Add(renderPath);
+        }
+        if (launch.DiffuseGiMode is string diffuseGiMode)
+        {
+            args.Add("--diffuse-gi");
+            args.Add(diffuseGiMode);
         }
         args.Add("--listen");
         args.Add("0");

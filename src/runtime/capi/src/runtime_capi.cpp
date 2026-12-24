@@ -394,13 +394,16 @@ void observePlatformEvent(const atlantis::platform::PlatformEvent& event, void* 
         case ATLANTIS_DIFFUSE_GI_PROBE_HYBRID:
           requestedDiffuseGi = atlantis::runtime::DiffuseGiMode::ProbeHybrid;
           break;
+        case ATLANTIS_DIFFUSE_GI_PROBE_SURFEL:
+          requestedDiffuseGi = atlantis::runtime::DiffuseGiMode::ProbeSurfel;
+          break;
         default:
           return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "render_options.diffuse_gi_mode out of range");
       }
       if (requestedDiffuseGi != atlantis::runtime::DiffuseGiMode::Legacy &&
           requestedRenderPath != atlantis::runtime::RenderPath::Deferred) {
         return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
-                        "ProbeWorld/ProbeHybrid diffuse GI requires ATLANTIS_RENDER_PATH_DEFERRED");
+                        "ProbeWorld/ProbeHybrid/ProbeSurfel diffuse GI requires ATLANTIS_RENDER_PATH_DEFERRED");
       }
     }
     if (!isNonEmpty(config->catalog_path)) {

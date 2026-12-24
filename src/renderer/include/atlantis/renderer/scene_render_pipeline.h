@@ -602,6 +602,7 @@ struct LiveViewPrepareInput {
   bool allowPlanar = true;
   bool preserveSampleableDepth = false;
   const SceneSurfaceCacheUpload* diffuseGiSurfaceCache = nullptr;
+  DiffuseGiLightingChange diffuseGiLightingChange = DiffuseGiLightingChange::None;
   // Spec 0278 / ADR 0315: true when the frame has visible VFX particles requiring a transparent continuation target.
   bool hasVfxParticles = false;
 };

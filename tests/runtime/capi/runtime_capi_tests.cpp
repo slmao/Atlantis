@@ -100,6 +100,27 @@ TEST_CASE("C11 header conformance and ABI validation errors", "[runtime_capi]") 
   CHECK(atlantis_rt_create_ex(&missingCatalog, &giOnForward, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(std::string(atlantis_rt_last_error()).find("DEFERRED") != std::string::npos);
 
+  // Spec 0304 R1: C ABI v1.22 ATLANTIS_DIFFUSE_GI_PROBE_SURFEL requires DEFERRED; >3 rejected.
+  AtlantisRenderOptions surfelOnDefault{};
+  surfelOnDefault.struct_size = sizeof(AtlantisRenderOptions);
+  surfelOnDefault.render_path = ATLANTIS_RENDER_PATH_DEFAULT;
+  surfelOnDefault.diffuse_gi_mode = ATLANTIS_DIFFUSE_GI_PROBE_SURFEL;
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &surfelOnDefault, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(std::string(atlantis_rt_last_error()).find("DEFERRED") != std::string::npos);
+
+  AtlantisRenderOptions surfelOnForward{};
+  surfelOnForward.struct_size = sizeof(AtlantisRenderOptions);
+  surfelOnForward.render_path = ATLANTIS_RENDER_PATH_FORWARD;
+  surfelOnForward.diffuse_gi_mode = ATLANTIS_DIFFUSE_GI_PROBE_SURFEL;
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &surfelOnForward, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(std::string(atlantis_rt_last_error()).find("DEFERRED") != std::string::npos);
+
+  AtlantisRenderOptions surfelOutOfRange{};
+  surfelOutOfRange.struct_size = sizeof(AtlantisRenderOptions);
+  surfelOutOfRange.render_path = ATLANTIS_RENDER_PATH_DEFERRED;
+  surfelOutOfRange.diffuse_gi_mode = 4u;
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &surfelOutOfRange, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
   CHECK(atlantis_rt_should_continue(nullptr) == 0u);
   CHECK(atlantis_rt_apply_world_commands(nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_run_frame(nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
@@ -1948,4 +1969,127 @@ TEST_CASE("Spec 0286 C ABI v1.18 live Vulkan Deferred Legacy creation and PNG ca
 TEST_CASE("Spec 0286 C ABI v1.18 live Vulkan Deferred ProbeHybrid creation and PNG capture",
           "[runtime_capi][gpu]") {
   verifyDeferredCreateAndCapture(ATLANTIS_DIFFUSE_GI_PROBE_HYBRID, "deferred_probe_hybrid");
+}
+
+TEST_CASE("Spec 0304 C ABI v1.22 live Vulkan Deferred ProbeSurfel with dynamic Spot/Point lights & AtmosphereOverride",
+          "[runtime_capi][gpu]") {
+  AtlantisRuntimeConfig cfg{};
+  cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+  cfg.application_name = "deferred_probe_surfel_dynamic_lights";
+  cfg.catalog_path = ATLANTIS_ASSET_CATALOG_PATH;
+  cfg.scene_guid = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
+  cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+  cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+  cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+  cfg.enable_validation_layers = 1u;
+
+  AtlantisRenderOptions opts{};
+  opts.struct_size = sizeof(AtlantisRenderOptions);
+  opts.render_path = ATLANTIS_RENDER_PATH_DEFERRED;
+  opts.diffuse_gi_mode = ATLANTIS_DIFFUSE_GI_PROBE_SURFEL;
+  opts.reserved = 0u;
+
+  AtlantisRuntime* rt = nullptr;
+  const int32_t rc = atlantis_rt_create_ex(&cfg, &opts, &rt);
+  INFO("last_error=" << atlantis_rt_last_error());
+  REQUIRE(rc == ATLANTIS_RESULT_OK);
+  REQUIRE(rt != nullptr);
+  REQUIRE(atlantis_rt_should_continue(rt) == 1u);
+
+  // Warmup baseline frames under static lighting.
+  for (int i = 0; i < 4; ++i) REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  const std::filesystem::path capDir =
+      std::filesystem::temp_directory_path() / "atlantis_capi_spec0304_probe_surfel";
+  std::error_code ec;
+  std::filesystem::remove_all(capDir, ec);
+  std::filesystem::create_directories(capDir, ec);
+  const std::filesystem::path basePng = capDir / "base.png";
+  const std::filesystem::path litPng = capDir / "dynamic_spot_atmo.png";
+
+  uint32_t w0 = 0u, h0 = 0u;
+  REQUIRE(atlantis_rt_capture_frame_png(rt, basePng.generic_string().c_str(), &w0, &h0) == ATLANTIS_RESULT_OK);
+  CHECK(w0 > 0u);
+  CHECK(h0 > 0u);
+
+  // Step change: inject a warm dynamic Point light + cyan Spot light + AtmosphereOverride, run 6 frames.
+  std::array<AtlantisDynamicLight, 2> dynLights{};
+  dynLights[0].struct_size = sizeof(AtlantisDynamicLight);
+  dynLights[0].kind = ATLANTIS_DYNAMIC_LIGHT_POINT;
+  dynLights[0].position[0] = 0.0f;
+  dynLights[0].position[1] = 2.0f;
+  dynLights[0].position[2] = 1.5f;
+  dynLights[0].range = 12.0f;
+  dynLights[0].color[0] = 1.0f;
+  dynLights[0].color[1] = 0.55f;
+  dynLights[0].color[2] = 0.15f;
+  dynLights[0].intensity = 18.0f;
+
+  dynLights[1].struct_size = sizeof(AtlantisDynamicLight);
+  dynLights[1].kind = ATLANTIS_DYNAMIC_LIGHT_SPOT;
+  dynLights[1].position[0] = 1.5f;
+  dynLights[1].position[1] = 2.5f;
+  dynLights[1].position[2] = 2.5f;
+  dynLights[1].range = 14.0f;
+  dynLights[1].color[0] = 0.25f;
+  dynLights[1].color[1] = 0.90f;
+  dynLights[1].color[2] = 1.0f;
+  dynLights[1].intensity = 24.0f;
+  dynLights[1].direction[0] = -0.35f;
+  dynLights[1].direction[1] = -0.65f;
+  dynLights[1].direction[2] = -0.67f;
+  dynLights[1].inner_cone_radians = 0.30f;
+  dynLights[1].outer_cone_radians = 0.60f;
+  REQUIRE(atlantis_rt_set_dynamic_lights(rt, dynLights.data(), static_cast<uint32_t>(dynLights.size())) ==
+          ATLANTIS_RESULT_OK);
+
+  AtlantisAtmosphereOverride atmo{};
+  atmo.struct_size = sizeof(AtlantisAtmosphereOverride);
+  atmo.override_sun_color_intensity = 1u;
+  atmo.override_sun_direction = 1u;
+  atmo.sun_color[0] = 1.0f;
+  atmo.sun_color[1] = 0.72f;
+  atmo.sun_color[2] = 0.42f;
+  atmo.sun_intensity = 6.0f;
+  atmo.sun_direction[0] = 0.45f;
+  atmo.sun_direction[1] = -0.75f;
+  atmo.sun_direction[2] = -0.48f;
+  REQUIRE(atlantis_rt_set_atmosphere_override(rt, &atmo) == ATLANTIS_RESULT_OK);
+
+  for (int i = 0; i < 6; ++i) {
+    // Also exercise smooth Continuous motion on frames 3..5.
+    if (i >= 3) {
+      dynLights[1].position[0] -= 0.08f;
+      REQUIRE(atlantis_rt_set_dynamic_lights(rt, dynLights.data(), static_cast<uint32_t>(dynLights.size())) ==
+              ATLANTIS_RESULT_OK);
+    }
+    REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+  }
+
+  uint32_t w1 = 0u, h1 = 0u;
+  REQUIRE(atlantis_rt_capture_frame_png(rt, litPng.generic_string().c_str(), &w1, &h1) == ATLANTIS_RESULT_OK);
+  CHECK(w1 == w0);
+  CHECK(h1 == h0);
+  {
+    auto readAll = [](const std::filesystem::path& p) {
+      std::ifstream in(p, std::ios::binary);
+      return std::vector<unsigned char>(std::istreambuf_iterator<char>(in), {});
+    };
+    const auto bytes0 = readAll(basePng);
+    const auto bytes1 = readAll(litPng);
+    REQUIRE(bytes0.size() > 64u);
+    REQUIRE(bytes1.size() > 64u);
+    const std::array<unsigned char, 8> kPngSig{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    CHECK(std::equal(kPngSig.begin(), kPngSig.end(), bytes1.begin()));
+    CHECK(bytes0 != bytes1);
+  }
+  std::filesystem::remove_all(capDir, ec);
+
+  REQUIRE(atlantis_rt_set_dynamic_lights(rt, nullptr, 0u) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_set_atmosphere_override(rt, nullptr) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
+  atlantis_rt_destroy(rt);
 }
