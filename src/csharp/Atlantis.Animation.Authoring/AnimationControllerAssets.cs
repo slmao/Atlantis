@@ -116,6 +116,7 @@ public sealed class CompiledEventDef
 
 public sealed class CompiledBlend1DChildDef
 {
+    public string SourceGuid { get; set; } = string.Empty;
     public string ClipId { get; set; } = string.Empty;
     public string ClipName { get; set; } = string.Empty;
     public float Threshold { get; set; }
@@ -128,6 +129,7 @@ public sealed class CompiledStateDef
 {
     public string Id { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
+    public string SourceGuid { get; set; } = string.Empty;
     public string ClipId { get; set; } = string.Empty;
     public string ClipName { get; set; } = string.Empty;
     public bool Loop { get; set; } = true;
@@ -193,6 +195,17 @@ public sealed class CompiledTransitionDef
     public List<CompiledConditionDef> Conditions { get; set; } = new();
 }
 
+public sealed class CompiledClipBindingDef
+{
+    public string SourceGuid { get; set; } = string.Empty;
+    public string ClipId { get; set; } = string.Empty;
+    public string ClipName { get; set; } = string.Empty;
+    public string SkeletonSignature { get; set; } = string.Empty;
+    public string ArtifactPath { get; set; } = string.Empty;
+    public string TargetKind { get; set; } = "skinned";
+    public string ContentHash { get; set; } = string.Empty;
+}
+
 // Runtime-ready compiled controller artifact (atlantis.anim_compiled/1) consumed by Atlantis.Engine with zero Authoring ref (ADR 0314).
 public sealed class CompiledAnimationController
 {
@@ -216,6 +229,7 @@ public sealed class CompiledAnimationController
     public List<CompiledBoneMaskDef> BoneMasks { get; set; } = new();
     public List<CompiledSocketDef> Sockets { get; set; } = new();
     public CompiledOverlaySlotDef? OverlaySlot { get; set; }
+    public List<CompiledClipBindingDef> ClipBindings { get; set; } = new();
 
     public string Serialize() => JsonSerializer.Serialize(this, JsonOptions);
 }

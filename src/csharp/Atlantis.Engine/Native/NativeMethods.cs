@@ -376,4 +376,9 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_wind_unregister_mesh_profile(nint runtime, in NativeGuid baseMeshGuid);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_animation_get_clip_identity(nint runtime, in NativeGuid entity, uint clipIndex,
+                                                                        byte* outClipId, uint clipIdCap,
+                                                                        byte* outSourceGuid, uint sourceGuidCap);
 }

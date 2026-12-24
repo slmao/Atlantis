@@ -236,3 +236,46 @@ TEST_CASE("AnimationLibraryManifest JSON round-trip and validation", "[asset_sys
   REQUIRE(badSchema.isErr());
   CHECK(badSchema.error() == as::AnimationLibraryParseError::UnsupportedSchema);
 }
+
+TEST_CASE("AnimationLibraryManifest round-trips optional artifactPath and contentHash (Spec 0303 R2)",
+          "[asset_system][skeleton][animation][0303]") {
+  as::AnimationLibraryManifest m;
+  m.sourceGuid = "0303eeee-0000-4000-8000-000000000001";
+  m.skeleton = as::buildSkeletonDescriptor("hero", makeTwoBoneSkin(false).joints);
+  m.clips.push_back({
+      .clipId = as::mintPersistentClipId(m.sourceGuid, "Celebrate"),
+      .sourceKey = "Celebrate",
+      .name = "Celebrate",
+      .durationSeconds = 0.75f,
+      .skeletonSignature = m.skeleton.signature,
+      .loopDefault = false,
+      .channelCount = 2,
+      .targetKind = "skinned",
+      .sourceClipIndex = 0,
+      .artifactPath = "hero_celebrate.aanim",
+      .contentHash = "sha256:0123456789abcdef",
+  });
+  m.clips.push_back({
+      .clipId = as::mintPersistentClipId(m.sourceGuid, "Legacy"),
+      .sourceKey = "Legacy",
+      .name = "Legacy",
+      .durationSeconds = 1.0f,
+      .skeletonSignature = m.skeleton.signature,
+      .loopDefault = true,
+      .channelCount = 2,
+      .targetKind = "skinned",
+      .sourceClipIndex = 1,
+  });
+
+  const std::string json = as::serializeAnimationLibraryManifest(m);
+  CHECK(json.find("\"artifactPath\": \"hero_celebrate.aanim\"") != std::string::npos);
+  CHECK(json.find("\"contentHash\": \"sha256:0123456789abcdef\"") != std::string::npos);
+
+  const auto parsed = as::parseAnimationLibraryManifest(json);
+  REQUIRE(parsed.isOk());
+  REQUIRE(parsed.value().clips.size() == 2u);
+  CHECK(parsed.value().clips[0].artifactPath == "hero_celebrate.aanim");
+  CHECK(parsed.value().clips[0].contentHash == "sha256:0123456789abcdef");
+  CHECK(parsed.value().clips[1].artifactPath.empty());
+  CHECK(parsed.value().clips[1].contentHash.empty());
+}

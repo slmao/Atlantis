@@ -5,7 +5,13 @@ using Atlantis.Gameplay;
 
 namespace Atlantis.Engine;
 
-public readonly record struct AnimationClipInfo(string Name, float DurationSeconds, bool IsSkinned, uint JointCount);
+public readonly record struct AnimationClipInfo(
+    string Name,
+    float DurationSeconds,
+    bool IsSkinned,
+    uint JointCount,
+    string ClipId = "",
+    string SourceGuid = "");
 
 public readonly record struct AnimationState(
     bool Playing,

@@ -64,6 +64,7 @@ public sealed class AnimClipChannelData
 public sealed class AnimClipTrackData
 {
     public string ClipId { get; init; } = string.Empty;
+    public string SourceGuid { get; init; } = string.Empty;
     public string ClipName { get; init; } = string.Empty;
     public float DurationSeconds { get; init; }
     public List<AnimClipChannelData> Channels { get; init; } = new();
@@ -74,7 +75,8 @@ public readonly record struct AnimPoseEvalSample(
     string ClipName,
     float TimeSeconds,
     float Weight,
-    bool Looping);
+    bool Looping,
+    string SourceGuid = "");
 
 public sealed class AnimEvaluatedPose
 {
@@ -440,21 +442,124 @@ public static class AnimPoseMath
 // Pure-managed clip track & .aanim/.askin binary evaluator implementing IAnimPoseEvaluator with C++ animation_eval parity.
 public sealed class AnimationAssetPoseEvaluator : IAnimPoseEvaluator
 {
-    private readonly Dictionary<string, AnimClipTrackData> _byClipId = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, AnimClipTrackData> _byClipName = new(StringComparer.Ordinal);
+    private readonly List<AnimClipTrackData> _clips = new();
+    private readonly Dictionary<string, AnimClipTrackData> _byCompositeKey = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<AnimClipTrackData>> _byClipId = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<AnimClipTrackData>> _byClipName = new(StringComparer.Ordinal);
 
-    public int ClipCount => _byClipName.Count;
+    public int ClipCount => _clips.Count;
 
     public void AddClip(AnimClipTrackData clip)
     {
-        if (!string.IsNullOrEmpty(clip.ClipId)) _byClipId[clip.ClipId] = clip;
-        if (!string.IsNullOrEmpty(clip.ClipName)) _byClipName[clip.ClipName] = clip;
+        if (clip is null) return;
+        string compKey = !string.IsNullOrEmpty(clip.SourceGuid) && !string.IsNullOrEmpty(clip.ClipId)
+            ? AnimationProjectIndex.ClipIdentityKey(clip.SourceGuid, clip.ClipId)
+            : string.Empty;
+
+        if (!string.IsNullOrEmpty(compKey) && _byCompositeKey.TryGetValue(compKey, out AnimClipTrackData? existing))
+        {
+            ReplaceExisting(existing, clip);
+            _byCompositeKey[compKey] = clip;
+            return;
+        }
+        if (string.IsNullOrEmpty(compKey) && !string.IsNullOrEmpty(clip.ClipId) &&
+            _byClipId.TryGetValue(clip.ClipId, out List<AnimClipTrackData>? idList) &&
+            idList.Count == 1 && string.IsNullOrEmpty(idList[0].SourceGuid))
+        {
+            ReplaceExisting(idList[0], clip);
+            return;
+        }
+
+        _clips.Add(clip);
+        if (!string.IsNullOrEmpty(compKey)) _byCompositeKey[compKey] = clip;
+        if (!string.IsNullOrEmpty(clip.ClipId))
+        {
+            if (!_byClipId.TryGetValue(clip.ClipId, out List<AnimClipTrackData>? list))
+                _byClipId[clip.ClipId] = list = new List<AnimClipTrackData>();
+            list.Add(clip);
+        }
+        if (!string.IsNullOrEmpty(clip.ClipName))
+        {
+            if (!_byClipName.TryGetValue(clip.ClipName, out List<AnimClipTrackData>? list))
+                _byClipName[clip.ClipName] = list = new List<AnimClipTrackData>();
+            list.Add(clip);
+        }
     }
 
-    public bool TryGetClip(string clipId, string clipName, out AnimClipTrackData clip)
+    private void ReplaceExisting(AnimClipTrackData oldClip, AnimClipTrackData newClip)
     {
-        if (!string.IsNullOrEmpty(clipId) && _byClipId.TryGetValue(clipId, out clip!)) return true;
-        if (!string.IsNullOrEmpty(clipName) && _byClipName.TryGetValue(clipName, out clip!)) return true;
+        int idx = _clips.IndexOf(oldClip);
+        if (idx >= 0) _clips[idx] = newClip;
+        if (!string.IsNullOrEmpty(oldClip.ClipId) && _byClipId.TryGetValue(oldClip.ClipId, out List<AnimClipTrackData>? idList))
+        {
+            int i = idList.IndexOf(oldClip);
+            if (i >= 0) idList[i] = newClip;
+        }
+        if (!string.IsNullOrEmpty(oldClip.ClipName) && _byClipName.TryGetValue(oldClip.ClipName, out List<AnimClipTrackData>? nameList))
+        {
+            int i = nameList.IndexOf(oldClip);
+            if (i >= 0) nameList[i] = newClip;
+        }
+    }
+
+    public bool TryGetClip(string clipId, string clipName, out AnimClipTrackData clip) =>
+        TryGetClip(clipId, clipName, out clip, sourceGuid: null);
+
+    public bool TryGetClip(string clipId, string clipName, out AnimClipTrackData clip, string? sourceGuid)
+    {
+        if (!string.IsNullOrEmpty(sourceGuid) && !string.IsNullOrEmpty(clipId))
+        {
+            string compKey = AnimationProjectIndex.ClipIdentityKey(sourceGuid, clipId);
+            if (_byCompositeKey.TryGetValue(compKey, out clip!)) return true;
+        }
+        if (!string.IsNullOrEmpty(clipId) && _byClipId.TryGetValue(clipId, out List<AnimClipTrackData>? idMatches))
+        {
+            if (!string.IsNullOrEmpty(sourceGuid))
+            {
+                List<AnimClipTrackData> compatible = idMatches.FindAll(c =>
+                    string.IsNullOrEmpty(c.SourceGuid) || string.Equals(c.SourceGuid, sourceGuid, StringComparison.Ordinal));
+                if (compatible.Count == 1) { clip = compatible[0]; return true; }
+                clip = null!;
+                return false;
+            }
+            if (idMatches.Count == 1)
+            {
+                clip = idMatches[0];
+                return true;
+            }
+            // Multiple distinct sources share raw clipId without a SourceGuid -> refuse ambiguous hit.
+            clip = null!;
+            return false;
+        }
+        bool isNameOnly = string.IsNullOrEmpty(clipId) || string.Equals(clipId, clipName, StringComparison.Ordinal);
+        if (isNameOnly && !string.IsNullOrEmpty(clipName) &&
+            _byClipName.TryGetValue(clipName, out List<AnimClipTrackData>? nameMatches))
+        {
+            if (!string.IsNullOrEmpty(sourceGuid))
+            {
+                List<AnimClipTrackData> scoped = nameMatches.FindAll(c =>
+                    string.IsNullOrEmpty(c.SourceGuid) || string.Equals(c.SourceGuid, sourceGuid, StringComparison.Ordinal));
+                if (scoped.Count == 1) { clip = scoped[0]; return true; }
+                clip = null!;
+                return false;
+            }
+            if (nameMatches.Count == 1)
+            {
+                clip = nameMatches[0];
+                return true;
+            }
+            clip = null!;
+            return false;
+        }
+        // Legacy fallback: explicit clipId supplied when only name-only binary tracks were registered (unambiguous only).
+        if (!string.IsNullOrEmpty(clipName) && _byClipName.TryGetValue(clipName, out List<AnimClipTrackData>? fallbackMatches) &&
+            fallbackMatches.Count == 1 && string.IsNullOrEmpty(fallbackMatches[0].ClipId) &&
+            (string.IsNullOrEmpty(sourceGuid) || string.IsNullOrEmpty(fallbackMatches[0].SourceGuid) ||
+             string.Equals(fallbackMatches[0].SourceGuid, sourceGuid, StringComparison.Ordinal)))
+        {
+            clip = fallbackMatches[0];
+            return true;
+        }
         clip = null!;
         return false;
     }
@@ -488,9 +593,9 @@ public sealed class AnimationAssetPoseEvaluator : IAnimPoseEvaluator
         foreach (AnimPoseEvalSample s in baseSamples)
         {
             if (!float.IsFinite(s.Weight) || s.Weight <= 1e-6f) continue;
-            if (!TryGetClip(s.ClipId, s.ClipName, out AnimClipTrackData clip))
+            if (!TryGetClip(s.ClipId, s.ClipName, out AnimClipTrackData clip, s.SourceGuid))
             {
-                failureReason = $"Missing clip track data for base clip '{(string.IsNullOrEmpty(s.ClipName) ? s.ClipId : s.ClipName)}'.";
+                failureReason = $"Missing or ambiguous clip track data for base clip '{(string.IsNullOrEmpty(s.ClipName) ? s.ClipId : s.ClipName)}'.";
                 return false;
             }
             sampledBasePoses.Add(SampleClip(skeleton, boneIndexByName, clip, s.TimeSeconds, s.Looping));
@@ -511,9 +616,9 @@ public sealed class AnimationAssetPoseEvaluator : IAnimPoseEvaluator
         float[][] finalGlobals = baseGlobals;
         if (overlaySample is { } ov && float.IsFinite(overlayWeight) && overlayWeight > 1e-6f)
         {
-            if (!TryGetClip(ov.ClipId, ov.ClipName, out AnimClipTrackData ovClip))
+            if (!TryGetClip(ov.ClipId, ov.ClipName, out AnimClipTrackData ovClip, ov.SourceGuid))
             {
-                failureReason = $"Missing clip track data for overlay clip '{(string.IsNullOrEmpty(ov.ClipName) ? ov.ClipId : ov.ClipName)}'.";
+                failureReason = $"Missing or ambiguous clip track data for overlay clip '{(string.IsNullOrEmpty(ov.ClipName) ? ov.ClipId : ov.ClipName)}'.";
                 return false;
             }
             AnimJointTrs[] ovLocal = SampleClip(skeleton, boneIndexByName, ovClip, ov.TimeSeconds, ov.Looping);
@@ -532,31 +637,87 @@ public sealed class AnimationAssetPoseEvaluator : IAnimPoseEvaluator
             .OrderBy(static f => f, StringComparer.OrdinalIgnoreCase).ToArray();
         if (files.Length == 0) return null;
 
-        var clipIdByName = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (libraries is not null)
+        // Discover co-located *.animlib.json files so each .aanim pairs with its own source library first (Spec 0303 R1).
+        var indexedLibs = new List<AnimIndexedFile<AnimationLibraryDocument>>();
+        foreach (string libFile in Directory.GetFiles(directory, "*.animlib.json", SearchOption.AllDirectories)
+                     .OrderBy(static f => f, StringComparer.OrdinalIgnoreCase))
         {
-            foreach (AnimationLibraryDocument lib in libraries)
+            try
             {
-                foreach (AnimationLibraryClipDoc c in lib.Clips)
-                {
-                    if (!string.IsNullOrEmpty(c.Name) && !string.IsNullOrEmpty(c.ClipId))
-                        clipIdByName.TryAdd(c.Name, c.ClipId);
-                }
+                indexedLibs.Add(new AnimIndexedFile<AnimationLibraryDocument>(
+                    Path.GetFullPath(libFile),
+                    AnimationLibraryDocument.Deserialize(File.ReadAllText(libFile, Encoding.UTF8))));
             }
+            catch { }
         }
+        return FromIndexedAssets(files, indexedLibs, libraries);
+    }
+
+    public static AnimationAssetPoseEvaluator? FromIndexedAssets(
+        IReadOnlyList<string> aanimFiles,
+        IReadOnlyList<AnimIndexedFile<AnimationLibraryDocument>>? indexedLibraries,
+        IReadOnlyList<AnimationLibraryDocument>? fallbackLibraries = null)
+    {
+        if (aanimFiles is null || aanimFiles.Count == 0) return null;
+        StringComparison pathCmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
         var evaluator = new AnimationAssetPoseEvaluator();
-        foreach (string file in files)
+        foreach (string rawFile in aanimFiles)
         {
-            byte[] bytes = File.ReadAllBytes(file);
-            foreach (AnimClipTrackData clip in DecodeAanim(bytes))
+            string file = Path.GetFullPath(rawFile);
+            if (!File.Exists(file)) continue;
+            List<AnimClipTrackData> decoded;
+            try { decoded = DecodeAanim(File.ReadAllBytes(file)); } catch { continue; }
+
+            // 1. Prefer co-located libraries (same directory, matching ArtifactPath, or matching file stem).
+            string fileDir = Path.GetDirectoryName(file) ?? string.Empty;
+            string fileStem = StripAnimExtension(Path.GetFileName(file));
+            var scopedLibs = new List<AnimationLibraryDocument>();
+            if (indexedLibraries is { Count: > 0 })
             {
+                foreach (AnimIndexedFile<AnimationLibraryDocument> il in indexedLibraries)
+                {
+                    string libDir = Path.GetDirectoryName(il.Path) ?? string.Empty;
+                    bool artifactMatch = il.Document.Clips.Any(c =>
+                        !string.IsNullOrWhiteSpace(c.ArtifactPath) &&
+                        string.Equals(Path.GetFullPath(Path.Combine(libDir, c.ArtifactPath)), file, pathCmp));
+                    bool sameDir = string.Equals(libDir, fileDir, pathCmp);
+                    if (artifactMatch || sameDir)
+                        scopedLibs.Add(il.Document);
+                }
+                if (scopedLibs.Count > 1)
+                {
+                    // Narrow to matching stem (e.g. a.aanim <-> a.animlib.json) when multiple libraries share a folder.
+                    var stemMatches = indexedLibraries
+                        .Where(il => string.Equals(Path.GetDirectoryName(il.Path) ?? string.Empty, fileDir, pathCmp) &&
+                                     string.Equals(StripAnimExtension(Path.GetFileName(il.Path)), fileStem, StringComparison.OrdinalIgnoreCase))
+                        .Select(static il => il.Document)
+                        .ToList();
+                    if (stemMatches.Count > 0) scopedLibs = stemMatches;
+                }
+            }
+
+            IReadOnlyList<AnimationLibraryDocument> candidateLibs = scopedLibs.Count > 0
+                ? scopedLibs
+                : (fallbackLibraries is { Count: > 0 }
+                    ? fallbackLibraries
+                    : (indexedLibraries?.Select(static l => l.Document).ToArray() ?? Array.Empty<AnimationLibraryDocument>()));
+
+            for (int clipIdx = 0; clipIdx < decoded.Count; ++clipIdx)
+            {
+                AnimClipTrackData clip = decoded[clipIdx];
                 string cid = clip.ClipId;
-                if (string.IsNullOrEmpty(cid) && clipIdByName.TryGetValue(clip.ClipName, out string? mapped))
-                    cid = mapped;
+                string srcGuid = clip.SourceGuid;
+                if (string.IsNullOrEmpty(cid))
+                {
+                    (string resolvedGuid, string resolvedId) = ResolveClipIdentityForTrack(file, fileDir, clipIdx, clip, candidateLibs, pathCmp);
+                    srcGuid = resolvedGuid;
+                    cid = resolvedId;
+                }
                 evaluator.AddClip(new AnimClipTrackData
                 {
                     ClipId = cid,
+                    SourceGuid = srcGuid,
                     ClipName = clip.ClipName,
                     DurationSeconds = clip.DurationSeconds,
                     Channels = clip.Channels,
@@ -564,6 +725,71 @@ public sealed class AnimationAssetPoseEvaluator : IAnimPoseEvaluator
             }
         }
         return evaluator.ClipCount > 0 ? evaluator : null;
+    }
+
+    private static (string SourceGuid, string ClipId) ResolveClipIdentityForTrack(
+        string aanimFullPath,
+        string aanimDir,
+        int clipIdx,
+        AnimClipTrackData clip,
+        IReadOnlyList<AnimationLibraryDocument> libs,
+        StringComparison pathCmp)
+    {
+        if (libs.Count == 0) return (string.Empty, string.Empty);
+
+        // Pass 1: exact ArtifactPath + Name (or SourceClipIndex) match.
+        var matches = new List<(string SourceGuid, string ClipId)>();
+        foreach (AnimationLibraryDocument lib in libs)
+        {
+            foreach (AnimationLibraryClipDoc c in lib.Clips)
+            {
+                if (string.IsNullOrEmpty(c.ClipId)) continue;
+                bool nameOk = string.Equals(c.Name, clip.ClipName, StringComparison.Ordinal);
+                bool durOk = MathF.Abs(c.DurationSeconds - clip.DurationSeconds) <= 1e-3f;
+                bool artOk = !string.IsNullOrWhiteSpace(c.ArtifactPath) &&
+                             string.Equals(Path.GetFullPath(Path.Combine(aanimDir, c.ArtifactPath)), aanimFullPath, pathCmp);
+                if (artOk && (nameOk || c.SourceClipIndex == (uint)clipIdx))
+                    matches.Add((lib.SourceGuid, c.ClipId));
+                else if (nameOk && durOk)
+                    matches.Add((lib.SourceGuid, c.ClipId));
+            }
+        }
+        if (matches.Count == 1) return matches[0];
+
+        // Pass 2: if single scoped library, match by unique Name or SourceClipIndex.
+        if (libs.Count == 1)
+        {
+            AnimationLibraryDocument only = libs[0];
+            List<AnimationLibraryClipDoc> byName = only.Clips.FindAll(c => !string.IsNullOrEmpty(c.ClipId) && string.Equals(c.Name, clip.ClipName, StringComparison.Ordinal));
+            if (byName.Count == 1) return (only.SourceGuid, byName[0].ClipId);
+            AnimationLibraryClipDoc? byIdx = only.Clips.Find(c => !string.IsNullOrEmpty(c.ClipId) && c.SourceClipIndex == (uint)clipIdx && string.Equals(c.Name, clip.ClipName, StringComparison.Ordinal));
+            if (byIdx is not null) return (only.SourceGuid, byIdx.ClipId);
+        }
+
+        // Pass 3: unique Name across all candidates (never guess when multiple libraries share the same clip name!).
+        var nameOnly = new List<(string SourceGuid, string ClipId)>();
+        foreach (AnimationLibraryDocument lib in libs)
+        {
+            foreach (AnimationLibraryClipDoc c in lib.Clips)
+            {
+                if (!string.IsNullOrEmpty(c.ClipId) && string.Equals(c.Name, clip.ClipName, StringComparison.Ordinal))
+                    nameOnly.Add((lib.SourceGuid, c.ClipId));
+            }
+        }
+        return nameOnly.Count == 1 ? nameOnly[0] : (string.Empty, string.Empty);
+    }
+
+    private static string StripAnimExtension(string fileName)
+    {
+        if (fileName.EndsWith(".animlib.json", StringComparison.OrdinalIgnoreCase))
+            return fileName[..^".animlib.json".Length];
+        if (fileName.EndsWith(".amesh.aanim", StringComparison.OrdinalIgnoreCase))
+            return fileName[..^".amesh.aanim".Length];
+        if (fileName.EndsWith(".mesh.aanim", StringComparison.OrdinalIgnoreCase))
+            return fileName[..^".mesh.aanim".Length];
+        if (fileName.EndsWith(".aanim", StringComparison.OrdinalIgnoreCase))
+            return fileName[..^".aanim".Length];
+        return Path.GetFileNameWithoutExtension(fileName);
     }
 
     // Decodes binary .aanim v1 artifacts matching src/asset_system/src/animation_artifact.cpp.

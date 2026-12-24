@@ -56,6 +56,9 @@ internal static class Program
                 case "anim-a6-release-acceptance":
                     RunA6ReleaseAcceptanceSuite(cliDll);
                     break;
+                case "anim-v11-b2":
+                    RunV11Batch2ClipIdSuite();
+                    break;
                 case "all":
                     RunClockEventsSuite();
                     RunAuthoringSuite();
@@ -65,6 +68,7 @@ internal static class Program
                     RunA4ContinuousLocomotionSuite(cliDll);
                     RunA5LayersSlotsSocketsSuite(cliDll);
                     RunA6ReleaseAcceptanceSuite(cliDll);
+                    RunV11Batch2ClipIdSuite();
                     break;
                 default:
                     Console.Error.WriteLine($"Unknown suite '{args[0]}'.");
@@ -3937,6 +3941,314 @@ internal static class Program
                 var (rcPkg, outPkg) = RunCli(cliDll, "package", "--dir", dupBadDir, "--out", Path.Combine(tmp, "bad_pkg"));
                 Assert(rcPkg == 2 && outPkg.Contains("clipMetadata.conflict", StringComparison.Ordinal),
                     $"0300: CLI package must refuse conflicting clip metadata with exit 2, got rc={rcPkg} {outPkg}");
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Suite 9: Spec 0303 / ADR 0338 (Animation V1.1 Batch 2: end-to-end SourceGuid+ClipId, two-walks, socket remap, diagnostics)
+    // -------------------------------------------------------------------------
+    private static void RunV11Batch2ClipIdSuite()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "atlantis_anim_v11_b2_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            SkeletonDescriptorDoc skel = AnimationLibraryDocument.BuildSkeletonDescriptor("char_skel", new[]
+            {
+                new SkeletonBoneDoc { Name = "Hips", ParentIndex = -1, BindTranslation = new[] { 0f, 1f, 0f } },
+                new SkeletonBoneDoc { Name = "Hand", ParentIndex = 0, BindTranslation = new[] { 0.5f, 0.2f, 0f } },
+                new SkeletonBoneDoc { Name = "Foot", ParentIndex = 0, BindTranslation = new[] { 0f, -0.9f, 0f } },
+            });
+
+            static AnimationLibraryDocument MakeWalkLib(string srcGuid, string clipId, float duration, string artifactPath, SkeletonDescriptorDoc sk) => new()
+            {
+                SourceGuid = srcGuid,
+                Skeleton = sk,
+                Clips = new List<AnimationLibraryClipDoc>
+                {
+                    new()
+                    {
+                        ClipId = clipId,
+                        SourceKey = "Walk",
+                        Name = "Walk",
+                        DurationSeconds = duration,
+                        SkeletonSignature = sk.Signature,
+                        ChannelCount = 1u,
+                        TargetKind = "skinned",
+                        SourceClipIndex = 0u,
+                        ArtifactPath = artifactPath,
+                    },
+                },
+            };
+
+            static byte[] EncodeWalkAanim(float duration, float endX) => AnimationAssetPoseEvaluator.EncodeAanim(new[]
+            {
+                new AnimClipTrackData
+                {
+                    ClipName = "Walk",
+                    DurationSeconds = duration,
+                    Channels = new List<AnimClipChannelData>
+                    {
+                        new()
+                        {
+                            TargetJointIndex = 1,
+                            TargetBoneName = "Hand",
+                            Property = AnimTrackProperty.Translation,
+                            Interpolation = AnimTrackInterpolation.Linear,
+                            Times = new[] { 0f, duration },
+                            Values = new[] { 0f, 0f, 0f, endX, 0f, 0f },
+                        },
+                    },
+                },
+            });
+
+            // 1. two-walks invariant under swapped directory names and clip registration orders across PoseEvaluator, Compiler, Loader, and AnimatorHost.
+            const string srcA = "0303aaaa-0000-4000-8000-000000000001";
+            const string srcB = "0303bbbb-0000-4000-8000-000000000002";
+            const string clipAId = "clip_actor_a_walk";
+            const string clipBId = "clip_actor_b_walk";
+
+            foreach (bool swapOrder in new[] { false, true })
+            {
+                string caseDir = Path.Combine(tmp, swapOrder ? "two_walks_swapped" : "two_walks_normal");
+                string dirA = Path.Combine(caseDir, swapOrder ? "z_actor_a" : "a_actor_a");
+                string dirB = Path.Combine(caseDir, swapOrder ? "a_actor_b" : "z_actor_b");
+                Directory.CreateDirectory(dirA);
+                Directory.CreateDirectory(dirB);
+
+                AnimationLibraryDocument libA = MakeWalkLib(srcA, clipAId, 1.0f, "actor_a.amesh.aanim", skel);
+                AnimationLibraryDocument libB = MakeWalkLib(srcB, clipBId, 2.0f, "actor_b.amesh.aanim", skel);
+                File.WriteAllText(Path.Combine(dirA, "actor_a.animlib.json"), libA.Serialize(), new UTF8Encoding(false));
+                File.WriteAllBytes(Path.Combine(dirA, "actor_a.amesh.aanim"), EncodeWalkAanim(1.0f, 1.0f));
+                File.WriteAllText(Path.Combine(dirB, "actor_b.animlib.json"), libB.Serialize(), new UTF8Encoding(false));
+                File.WriteAllBytes(Path.Combine(dirB, "actor_b.amesh.aanim"), EncodeWalkAanim(2.0f, 5.0f));
+
+                AnimationProjectSnapshot snap = AnimationProjectIndex.Load(caseDir);
+                Assert(!snap.HasBlockingErrors && snap.Libraries.Count == 2 && snap.AanimFiles.Count == 2,
+                    $"0303 two-walks (swap={swapOrder}): expected 2 libs and 2 aanims");
+
+                AnimationAssetPoseEvaluator? idxEval = AnimationProjectIndex.CreatePoseEvaluator(snap);
+                AnimationAssetPoseEvaluator? dirEval = AnimationAssetPoseEvaluator.FromDirectory(caseDir, snap.Libraries.Select(static l => l.Document).ToList());
+                Assert(idxEval is not null && dirEval is not null, $"0303 two-walks (swap={swapOrder}): evaluator returned null");
+                foreach (AnimationAssetPoseEvaluator eval in new[] { idxEval!, dirEval! })
+                {
+                    Assert(eval.ClipCount == 2, $"0303 two-walks (swap={swapOrder}): expected ClipCount==2, got {eval.ClipCount}");
+                    Assert(eval.TryGetClip(clipAId, "Walk", out AnimClipTrackData? trA, srcA) && trA is not null && MathF.Abs(trA.DurationSeconds - 1.0f) < 1e-4f,
+                        "0303 two-walks: Actor A Walk must resolve to 1.0s");
+                    Assert(eval.TryGetClip(clipBId, "Walk", out AnimClipTrackData? trB, srcB) && trB is not null && MathF.Abs(trB.DurationSeconds - 2.0f) < 1e-4f,
+                        "0303 two-walks: Actor B Walk must resolve to 2.0s");
+                    Assert(!eval.TryGetClip(string.Empty, "Walk", out _),
+                        "0303 two-walks: ambiguous name-only 'Walk' lookup must fail");
+                    Assert(!eval.TryGetClip(clipAId, "Walk", out _, srcB),
+                        "0303 two-walks: mismatched SourceGuid lookup must fail");
+                }
+
+                // Compile Actor A and Actor B controllers, serialize -> AnimationGraphLoader -> AnimatorHost.
+                AnimationControllerDocument MakeCtrl(string docId, string cid) => new()
+                {
+                    DocumentId = docId,
+                    SkeletonSignature = skel.Signature,
+                    DefaultStateId = "st_walk",
+                    States = new List<AnimStateDoc>
+                    {
+                        new() { Id = "st_walk", Name = "Walk", ClipId = cid, ClipRef = "Walk", Loop = true, Speed = 1.0f },
+                    },
+                };
+
+                var allLibs = swapOrder ? new[] { libB, libA } : new[] { libA, libB };
+                AnimationCompileResult compA = AnimationControllerCompiler.Compile(MakeCtrl("ctrl_a", clipAId), allLibs);
+                AnimationCompileResult compB = AnimationControllerCompiler.Compile(MakeCtrl("ctrl_b", clipBId), allLibs);
+                Assert(compA.Ok && compA.Compiled is not null && compB.Ok && compB.Compiled is not null, "0303 compile A/B failed");
+                Assert(compA.Compiled!.States[0].SourceGuid == srcA && compA.Compiled.ClipBindings.Count == 1 &&
+                       compA.Compiled.ClipBindings[0].ArtifactPath == "actor_a.amesh.aanim",
+                    "0303 compiled A must carry SourceGuid and ClipBindings");
+                Assert(compB.Compiled!.States[0].SourceGuid == srcB && compB.Compiled.ClipBindings.Count == 1 &&
+                       compB.Compiled.ClipBindings[0].ArtifactPath == "actor_b.amesh.aanim",
+                    "0303 compiled B must carry SourceGuid and ClipBindings");
+
+                AnimationGraph graphA = AnimationGraphLoader.LoadCompiledJson(compA.Compiled.Serialize());
+                AnimationGraph graphB = AnimationGraphLoader.LoadCompiledJson(compB.Compiled.Serialize());
+                Assert(graphA.States[0].ClipId == clipAId && graphA.States[0].SourceGuid == srcA, "0303 loader dropped A identity");
+                Assert(graphB.States[0].ClipId == clipBId && graphB.States[0].SourceGuid == srcB, "0303 loader dropped B identity");
+
+                // Runtime AnimatorHost disambiguates same-name clips on a shared clip table regardless of clip registration order.
+                var entA = EntityGuid.Parse("03030000-0000-4000-8000-000000000101");
+                var entB = EntityGuid.Parse("03030000-0000-4000-8000-000000000102");
+                var world = new HeadlessWorldView();
+                world.SeedEntity(entA, TransformData.Identity, active: true);
+                world.SeedEntity(entB, TransformData.Identity, active: true);
+                var anims = new HeadlessAnimationView();
+                var infoA = new AnimationClipInfo("Walk", 1.0f, true, 3u, clipAId, srcA);
+                var infoB = new AnimationClipInfo("Walk", 2.0f, true, 3u, clipBId, srcB);
+                foreach (EntityGuid e in new[] { entA, entB })
+                {
+                    if (swapOrder) { anims.RegisterClip(e, infoB); anims.RegisterClip(e, infoA); }
+                    else { anims.RegisterClip(e, infoA); anims.RegisterClip(e, infoB); }
+                }
+
+                var host = new AnimatorHost();
+                host.Attach(entA, graphA);
+                host.Attach(entB, graphB);
+
+                long steadyAllocBytes = 0;
+                var mod = new DelegateModule(onStart: _ => { }, onFixed: (ctx, dt) =>
+                {
+                    if (ctx.TickCount == 5UL) steadyAllocBytes = GC.GetAllocatedBytesForCurrentThread();
+                    host.Step(ctx, dt);
+                    if (ctx.TickCount == 15UL) steadyAllocBytes = GC.GetAllocatedBytesForCurrentThread() - steadyAllocBytes;
+                });
+                ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.05f, 20, Array.Empty<InputReplayEvent>()), animations: anims);
+
+                Assert(host.TryGetState(entA, out AnimatorSnapshot snapA) && MathF.Abs(snapA.ClipDurationSeconds - 1.0f) < 1e-4f,
+                    $"0303 runtime A (swap={swapOrder}): expected 1.0s clip, got {snapA.ClipDurationSeconds}");
+                Assert(host.TryGetState(entB, out AnimatorSnapshot snapB) && MathF.Abs(snapB.ClipDurationSeconds - 2.0f) < 1e-4f,
+                    $"0303 runtime B (swap={swapOrder}): expected 2.0s clip, got {snapB.ClipDurationSeconds}");
+                Assert(anims.GetState(entA).ClipIndex == (swapOrder ? 1u : 0u), "0303 runtime A played wrong clip index");
+                Assert(anims.GetState(entB).ClipIndex == (swapOrder ? 0u : 1u), "0303 runtime B played wrong clip index");
+                Assert(steadyAllocBytes == 0L, $"0303 runtime steady-state AnimatorHost.Step must allocate 0 B/tick, got {steadyAllocBytes}");
+            }
+
+            // 2. Ambiguous name-only graph fails cleanly, wrong-source ClipId fails Missing, and legacy v1.11-v1.20 host falls back cleanly.
+            {
+                var entAmb = EntityGuid.Parse("03030000-0000-4000-8000-000000000201");
+                var entWrong = EntityGuid.Parse("03030000-0000-4000-8000-000000000202");
+                var entLegacy = EntityGuid.Parse("03030000-0000-4000-8000-000000000203");
+                var world = new HeadlessWorldView();
+                foreach (EntityGuid e in new[] { entAmb, entWrong, entLegacy }) world.SeedEntity(e, TransformData.Identity, active: true);
+                var anims = new HeadlessAnimationView();
+                anims.RegisterClip(entAmb, new AnimationClipInfo("Walk", 1.0f, true, 3u, clipAId, srcA));
+                anims.RegisterClip(entAmb, new AnimationClipInfo("Walk", 2.0f, true, 3u, clipBId, srcB));
+                anims.RegisterClip(entWrong, new AnimationClipInfo("Walk", 2.0f, true, 3u, clipBId, srcB));
+                anims.RegisterClip(entLegacy, new AnimationClipInfo("Walk", 1.0f, true, 3u)); // Empty ClipId/SourceGuid (v1.11-v1.20 host)
+
+                var legacyNameGraph = new AnimationGraphBuilder();
+                legacyNameGraph.AddState("Walk", "Walk", isDefault: true);
+                var idGraphA = new AnimationGraphBuilder();
+                idGraphA.AddState("Walk", "Walk", isDefault: true, clipId: clipAId, sourceGuid: srcA);
+
+                var host = new AnimatorHost();
+                host.Attach(entAmb, legacyNameGraph.Build());
+                host.Attach(entWrong, idGraphA.Build());
+                host.Attach(entLegacy, idGraphA.Build());
+                var mod = new DelegateModule(onStart: _ => { }, onFixed: (ctx, dt) => host.Step(ctx, dt));
+                ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.05f, 2, Array.Empty<InputReplayEvent>()), animations: anims);
+
+                Assert(host.TryGetBindingStatus(entAmb, 0, out AnimationClipBindingStatus ambSt) && ambSt == AnimationClipBindingStatus.Ambiguous,
+                    $"0303 ambiguous name-only graph must report Ambiguous, got {ambSt}");
+                Assert(host.TryGetBindingStatus(entWrong, 0, out AnimationClipBindingStatus wrongSt) && wrongSt == AnimationClipBindingStatus.Missing,
+                    $"0303 mismatched (SourceGuid, ClipId) on ID-bearing host must report Missing, got {wrongSt}");
+                Assert(host.TryGetBindingStatus(entLegacy, 0, out AnimationClipBindingStatus legSt) && legSt == AnimationClipBindingStatus.Bound,
+                    $"0303 legacy v1.11-v1.20 host fallback must report Bound, got {legSt}");
+            }
+
+            // 3. Reordered Hand/Foot bone socket parity on AnimatorHost.
+            {
+                var sockCtrl = new AnimationControllerDocument
+                {
+                    DocumentId = "ctrl_sockets",
+                    SkeletonSignature = skel.Signature,
+                    DefaultStateId = "st_walk",
+                    States = { new AnimStateDoc { Id = "st_walk", Name = "Walk", ClipId = clipAId, ClipRef = "Walk" } },
+                    Sockets =
+                    {
+                        new AnimBoneSocketDoc { Id = "sk_hand", Name = "HandSocket", BoneName = "Hand" },
+                        new AnimBoneSocketDoc { Id = "sk_foot", Name = "FootSocket", BoneName = "Foot" },
+                    },
+                };
+                AnimationCompileResult sockComp = AnimationControllerCompiler.Compile(sockCtrl, new[] { MakeWalkLib(srcA, clipAId, 1.0f, "a.aanim", skel) });
+                Assert(sockComp.Ok && sockComp.Compiled is not null, "0303 socket compile failed");
+                Assert(sockComp.Compiled!.Sockets[0].JointIndex == 1 && sockComp.Compiled.Sockets[1].JointIndex == 2,
+                    "0303 compile-time socket joint indices should be Hand=1, Foot=2");
+
+                AnimationGraph sockGraph = AnimationGraphLoader.LoadCompiledJson(sockComp.Compiled.Serialize());
+                var ent = EntityGuid.Parse("03030000-0000-4000-8000-000000000303");
+                var world = new HeadlessWorldView();
+                world.SeedEntity(ent, TransformData.Identity, active: true);
+                var anims = new HeadlessAnimationView();
+                anims.RegisterClip(ent, new AnimationClipInfo("Walk", 1.0f, true, 3u, clipAId, srcA));
+                // Swap Hand and Foot in runtime skeleton: 0=Hips, 1=Foot, 2=Hand.
+                anims.RegisterJoints(ent, new[]
+                {
+                    new AnimationJointInfo("Hips", -1),
+                    new AnimationJointInfo("Foot", 0),
+                    new AnimationJointInfo("Hand", 0),
+                });
+
+                var host = new AnimatorHost();
+                host.Attach(ent, sockGraph);
+                var mod = new DelegateModule(onStart: _ => { }, onFixed: (ctx, dt) => host.Step(ctx, dt));
+                ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.05f, 2, Array.Empty<InputReplayEvent>()), animations: anims);
+                Assert(anims.TryGetSocketDesc(ent, "HandSocket", out AnimationSocketDesc handDesc) && handDesc.JointIndex == 2u,
+                    $"0303 reordered HandSocket must remap to joint 2, got {handDesc.JointIndex}");
+                Assert(anims.TryGetSocketDesc(ent, "FootSocket", out AnimationSocketDesc footDesc) && footDesc.JointIndex == 1u,
+                    $"0303 reordered FootSocket must remap to joint 1, got {footDesc.JointIndex}");
+            }
+
+            // 4. Compiler diagnostics: rigid clip on skinned controller, 0-channel skinned clip, and multi-driver PartEntityGuid conflict.
+            {
+                var badLib = new AnimationLibraryDocument
+                {
+                    SourceGuid = srcA,
+                    Skeleton = skel,
+                    Clips =
+                    {
+                        new AnimationLibraryClipDoc
+                        {
+                            ClipId = "clip_rigid", SourceKey = "Spin", Name = "Spin", DurationSeconds = 1.0f,
+                            SkeletonSignature = skel.Signature, ChannelCount = 1u, TargetKind = "rigid", ArtifactPath = "spin.aanim",
+                        },
+                        new AnimationLibraryClipDoc
+                        {
+                            ClipId = "clip_empty", SourceKey = "Empty", Name = "Empty", DurationSeconds = 1.0f,
+                            SkeletonSignature = skel.Signature, ChannelCount = 0u, TargetKind = "skinned", ArtifactPath = "empty.aanim",
+                        },
+                    },
+                };
+                var badCtrl = new AnimationControllerDocument
+                {
+                    DocumentId = "ctrl_bad",
+                    SkeletonSignature = skel.Signature,
+                    DefaultStateId = "st_rigid",
+                    States =
+                    {
+                        new AnimStateDoc { Id = "st_rigid", Name = "Rigid", ClipId = "clip_rigid", ClipRef = "Spin" },
+                        new AnimStateDoc { Id = "st_empty", Name = "Empty", ClipId = "clip_empty", ClipRef = "Empty" },
+                    },
+                };
+                AnimationCompileResult badRes = AnimationControllerCompiler.Compile(badCtrl, new[] { badLib });
+                Assert(!badRes.Ok && badRes.Errors.Any(static e => e.Field == "targetKind") && badRes.Errors.Any(static e => e.Field == "channelCount"),
+                    "0303 compiler must diagnose both rigid targetKind on skinned controller and 0-channel clip");
+
+                var okLib = MakeWalkLib(srcA, clipAId, 1.0f, "actor_a.amesh.aanim", skel);
+                var okCtrl = new AnimationControllerDocument
+                {
+                    DocumentId = "ctrl_ok",
+                    SkeletonSignature = skel.Signature,
+                    DefaultStateId = "st_walk",
+                    States = { new AnimStateDoc { Id = "st_walk", Name = "Walk", ClipId = clipAId, ClipRef = "Walk" } },
+                };
+                const string sharedPart = "03030000-0000-4000-8000-000000009999";
+                var b1 = new AnimatorBindingDocument
+                {
+                    BindingId = "bind_1", EntityGuid = "03030000-0000-4000-8000-000000000401",
+                    ControllerId = "ctrl_ok", SkeletonSignature = skel.Signature,
+                    PartEntityGuids = { sharedPart },
+                };
+                var b2 = new AnimatorBindingDocument
+                {
+                    BindingId = "bind_2", EntityGuid = "03030000-0000-4000-8000-000000000402",
+                    ControllerId = "ctrl_ok", SkeletonSignature = skel.Signature,
+                    PartEntityGuids = { sharedPart },
+                };
+                AnimationPackageBuildResult pkgConflict = AnimationControllerCompiler.BuildPackage(
+                    Path.Combine(tmp, "conflict_pkg"), new[] { okCtrl }, new[] { okLib }, bindings: new[] { b1, b2 });
+                Assert(!pkgConflict.Ok && pkgConflict.Errors.Any(static e => e.Field == "partEntityGuids"),
+                    "0303 BuildPackage must reject duplicate multi-driver ownership of the same PartEntityGuid");
             }
         }
         finally

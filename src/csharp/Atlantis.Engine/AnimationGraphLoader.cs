@@ -70,6 +70,18 @@ public static class AnimationGraphLoader
             }
         }
 
+        var sourceGuidByClipId = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (root.TryGetProperty("clipBindings", out JsonElement cbEl) && cbEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement cb in cbEl.EnumerateArray())
+            {
+                string cid = cb.TryGetProperty("clipId", out JsonElement c) ? (c.GetString() ?? string.Empty) : string.Empty;
+                string sg = cb.TryGetProperty("sourceGuid", out JsonElement s) ? (s.GetString() ?? string.Empty) : string.Empty;
+                if (!string.IsNullOrEmpty(cid) && !string.IsNullOrEmpty(sg))
+                    sourceGuidByClipId.TryAdd(cid, sg);
+            }
+        }
+
         int defaultStateIdx = root.TryGetProperty("defaultStateIndex", out JsonElement dsi) ? dsi.GetInt32() : 0;
         var stateIds = new List<AnimationStateId>();
         if (root.TryGetProperty("states", out JsonElement statesEl) && statesEl.ValueKind == JsonValueKind.Array)
@@ -78,7 +90,11 @@ public static class AnimationGraphLoader
             foreach (JsonElement s in statesEl.EnumerateArray())
             {
                 string name = s.GetProperty("name").GetString() ?? throw new InvalidOperationException("State name missing.");
-                string clipName = s.GetProperty("clipName").GetString() ?? string.Empty;
+                string clipName = s.TryGetProperty("clipName", out JsonElement cnEl) ? (cnEl.GetString() ?? string.Empty) : string.Empty;
+                string clipId = s.TryGetProperty("clipId", out JsonElement cidEl) ? (cidEl.GetString() ?? string.Empty) : string.Empty;
+                string sourceGuid = s.TryGetProperty("sourceGuid", out JsonElement sgEl) ? (sgEl.GetString() ?? string.Empty) : string.Empty;
+                if (string.IsNullOrEmpty(sourceGuid) && !string.IsNullOrEmpty(clipId) && sourceGuidByClipId.TryGetValue(clipId, out string? boundSg))
+                    sourceGuid = boundSg;
                 bool loop = !s.TryGetProperty("loop", out JsonElement lp) || lp.GetBoolean();
                 float speed = s.TryGetProperty("speed", out JsonElement sp) ? sp.GetSingle() : 1.0f;
                 bool cancelsOverlay = s.TryGetProperty("cancelsOverlay", out JsonElement co) && co.GetBoolean();
@@ -106,7 +122,11 @@ public static class AnimationGraphLoader
                     var children = new List<AnimationBlend1DChild>();
                     foreach (JsonElement ch in s.GetProperty("blendChildren").EnumerateArray())
                     {
-                        string chClip = ch.GetProperty("clipName").GetString() ?? string.Empty;
+                        string chClip = ch.TryGetProperty("clipName", out JsonElement chCnEl) ? (chCnEl.GetString() ?? string.Empty) : string.Empty;
+                        string chClipId = ch.TryGetProperty("clipId", out JsonElement chCidEl) ? (chCidEl.GetString() ?? string.Empty) : string.Empty;
+                        string chSourceGuid = ch.TryGetProperty("sourceGuid", out JsonElement chSgEl) ? (chSgEl.GetString() ?? string.Empty) : string.Empty;
+                        if (string.IsNullOrEmpty(chSourceGuid) && !string.IsNullOrEmpty(chClipId) && sourceGuidByClipId.TryGetValue(chClipId, out string? chBoundSg))
+                            chSourceGuid = chBoundSg;
                         float thr = ch.GetProperty("threshold").GetSingle();
                         float ts = ch.TryGetProperty("timeScale", out JsonElement tsEl) ? tsEl.GetSingle() : 1.0f;
                         float po = ch.TryGetProperty("phaseOffset", out JsonElement poEl) ? poEl.GetSingle() : 0.0f;
@@ -116,13 +136,13 @@ public static class AnimationGraphLoader
                             foreach (JsonElement ev in ceEl.EnumerateArray())
                                 chEvs.Add(new AnimationTimelineEventDef(ev.GetProperty("normalizedTime").GetSingle(), ev.GetProperty("eventId").GetInt32(), ev.TryGetProperty("payload", out JsonElement pl) ? pl.GetInt32() : 0));
                         }
-                        children.Add(new AnimationBlend1DChild(chClip, thr, ts, po, chEvs.Count > 0 ? chEvs : null));
+                        children.Add(new AnimationBlend1DChild(chClip, thr, ts, po, chEvs.Count > 0 ? chEvs : null, chClipId, chSourceGuid));
                     }
                     stateIds.Add(gb.AddBlend1DState(name, paramIds[paramIdx], children, loop, speed, syncPhase, evSrc, evList.ToArray(), isDefault: idx == defaultStateIdx, cancelsOverlay: cancelsOverlay));
                 }
                 else
                 {
-                    stateIds.Add(gb.AddState(name, clipName, loop, speed, evList.ToArray(), isDefault: idx == defaultStateIdx, cancelsOverlay: cancelsOverlay));
+                    stateIds.Add(gb.AddState(name, clipName, loop, speed, evList.ToArray(), isDefault: idx == defaultStateIdx, cancelsOverlay: cancelsOverlay, clipId: clipId, sourceGuid: sourceGuid));
                 }
                 ++idx;
             }

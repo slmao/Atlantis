@@ -73,6 +73,8 @@ public sealed class AnimationLibraryClipDoc
     public uint ChannelCount { get; set; }
     public string TargetKind { get; set; } = "skinned";
     public uint SourceClipIndex { get; set; }
+    public string ArtifactPath { get; set; } = string.Empty;
+    public string ContentHash { get; set; } = string.Empty;
 
     public AnimationLibraryClipDoc Clone() => new()
     {
@@ -85,6 +87,8 @@ public sealed class AnimationLibraryClipDoc
         ChannelCount = ChannelCount,
         TargetKind = TargetKind,
         SourceClipIndex = SourceClipIndex,
+        ArtifactPath = ArtifactPath,
+        ContentHash = ContentHash,
     };
 }
 

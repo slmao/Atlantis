@@ -2,9 +2,12 @@
 // ambiguous clip rejection, inactive entity pause/resume sync, independent prevSpeed, and A -> B -> C interrupt snapshot.
 
 #include <atlantis/asset_system/animation_artifact.h>
+#include <atlantis/asset_system/asset_catalog.h>
 #include <atlantis/asset_system/asset_guid.h>
 #include <atlantis/asset_system/cook_scene.h>
+#include <atlantis/asset_system/mesh_artifact.h>
 #include <atlantis/asset_system/scene_artifact.h>
+#include <atlantis/asset_system/skeleton_library.h>
 #include <atlantis/rhi/device.h>
 #include <atlantis/runtime/animation_host.h>
 #include <atlantis/runtime/scene_load.h>
@@ -18,6 +21,8 @@
 #include <array>
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <new>
 #include <string>
 #include <vector>
@@ -1036,4 +1041,171 @@ TEST_CASE("AnimationHost A6 R4: active CPU workload matrix (1 hero, 64x13-part 0
     CHECK(endPropX > startPropX + 0.5f);
     CHECK(p95 < 25.0);
   }
+}
+
+TEST_CASE("AnimationHost Spec 0303 R4: deterministic animlib selection, external appended Celebrate clip, and skeleton remap",
+          "[runtime][animation][0303]") {
+  namespace fs = std::filesystem;
+  const fs::path tmpDir = fs::temp_directory_path() / "atlantis_anim_host_0303_test";
+  std::error_code ec;
+  fs::remove_all(tmpDir, ec);
+  fs::create_directories(tmpDir, ec);
+  REQUIRE_FALSE(ec);
+
+  auto writeBytes = [](const fs::path& p, const std::vector<std::byte>& bytes) {
+    std::ofstream out(p, std::ios::binary | std::ios::trunc);
+    REQUIRE(out.is_open());
+    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    REQUIRE(out.good());
+  };
+  auto writeText = [](const fs::path& p, const std::string& text) {
+    std::ofstream out(p, std::ios::binary | std::ios::trunc);
+    REQUIRE(out.is_open());
+    out.write(text.data(), static_cast<std::streamsize>(text.size()));
+    REQUIRE(out.good());
+  };
+
+  const as::AssetGuid guidA = as::parseAssetGuid("03030000-0000-4000-8000-000000000001").value();
+  const as::AssetGuid guidB = as::parseAssetGuid("03030000-0000-4000-8000-000000000002").value();
+  const as::AssetId meshIdA = as::assetKey(guidA);
+  const as::AssetId meshIdB = as::assetKey(guidB);
+
+  // Two distinct characters in the SAME directory with identical skeleton signature and same clip name "Walk" (1.0s vs 2.0s).
+  const as::SkinAssetData skinA = makeTwoJointTestSkin(meshIdA);
+  const as::SkinAssetData skinB = makeTwoJointTestSkin(meshIdB);
+  const auto encSkinA = as::encodeSkinArtifact(skinA);
+  const auto encSkinB = as::encodeSkinArtifact(skinB);
+  REQUIRE(encSkinA.isOk());
+  REQUIRE(encSkinB.isOk());
+  writeBytes(tmpDir / "actor_a.amesh.askin", encSkinA.value());
+  writeBytes(tmpDir / "actor_b.amesh.askin", encSkinB.value());
+
+  as::AnimationClipSet baseA;
+  baseA.clips.push_back(makeSkinJoint1MoveXClip("Walk", 1.0f, 0.0f, 1.0f));
+  as::AnimationClipSet baseB;
+  baseB.clips.push_back(makeSkinJoint1MoveXClip("Walk", 2.0f, 0.0f, 4.0f));
+  writeBytes(tmpDir / "actor_a.amesh.aanim", as::encodeAnimationArtifact(baseA).value());
+  writeBytes(tmpDir / "actor_b.amesh.aanim", as::encodeAnimationArtifact(baseB).value());
+
+  // External appended "Celebrate" clip authored on REORDERED skeleton [Tip(parent=1), Root(parent=-1)], animating joint 0 (Tip -> 1).
+  as::AnimationClipSet extCelebrate;
+  extCelebrate.clips.push_back(as::AnimationClip{
+      .name = "Celebrate",
+      .durationSeconds = 0.75f,
+      .channels = {as::AnimationChannel{
+          .targetKind = as::AnimationTargetKind::SkinJoint,
+          .targetJointIndex = 0u,  // Tip in reordered skeleton; must remap to joint 1 on actor_a's [Root, Tip] mesh!
+          .property = as::AnimationProperty::Translation,
+          .interpolation = as::AnimationInterpolation::Linear,
+          .times = {0.0f, 0.75f},
+          .values = {0.0f, 0.0f, 0.0f, 9.5f, 0.0f, 0.0f},
+      }},
+  });
+  writeBytes(tmpDir / "actor_a_celebrate.aanim", as::encodeAnimationArtifact(extCelebrate).value());
+
+  as::SkinAssetData reorderedForLib;
+  reorderedForLib.joints.push_back(as::SkinJoint{.name = "Tip", .parentIndex = 1});
+  reorderedForLib.joints.push_back(as::SkinJoint{.name = "Root", .parentIndex = -1});
+
+  as::AnimationLibraryManifest libA;
+  libA.sourceGuid = "0303aaaa-0000-4000-8000-000000000001";
+  libA.skeleton = as::buildSkeletonDescriptor("actor_a", reorderedForLib.joints);
+  libA.parts.push_back({.meshAssetGuid = as::toString(guidA), .baseName = "actor_a", .compatible = true, .jointRemap = {1, 0}});
+  libA.clips.push_back({
+      .clipId = "clip_a_walk", .sourceKey = "Walk", .name = "Walk", .durationSeconds = 1.0f,
+      .skeletonSignature = libA.skeleton.signature, .channelCount = 1u, .targetKind = "skinned",
+      .sourceClipIndex = 0u, .artifactPath = "actor_a.amesh.aanim",
+  });
+  libA.clips.push_back({
+      .clipId = "clip_a_celebrate", .sourceKey = "Celebrate", .name = "Celebrate", .durationSeconds = 0.75f,
+      .skeletonSignature = libA.skeleton.signature, .channelCount = 1u, .targetKind = "skinned",
+      .sourceClipIndex = 1u, .artifactPath = "actor_a_celebrate.aanim",
+  });
+  writeText(tmpDir / "actor_a.animlib.json", as::serializeAnimationLibraryManifest(libA));
+
+  as::AnimationLibraryManifest libB;
+  libB.sourceGuid = "0303bbbb-0000-4000-8000-000000000002";
+  libB.skeleton = as::buildSkeletonDescriptor("actor_b", skinB.joints);
+  libB.parts.push_back({.meshAssetGuid = as::toString(guidB), .baseName = "actor_b", .compatible = true, .jointRemap = {0, 1}});
+  libB.clips.push_back({
+      .clipId = "clip_b_walk", .sourceKey = "Walk", .name = "Walk", .durationSeconds = 2.0f,
+      .skeletonSignature = libB.skeleton.signature, .channelCount = 1u, .targetKind = "skinned",
+      .sourceClipIndex = 0u, .artifactPath = "actor_b.amesh.aanim",
+  });
+  writeText(tmpDir / "actor_b.animlib.json", as::serializeAnimationLibraryManifest(libB));
+
+  std::vector<as::AssetCatalogRecord> recs = {
+      {.guid = guidA, .assetId = meshIdA, .type = as::CatalogAssetType::Mesh,
+       .source = {as::CatalogRoot::Assets, "chars/actor_a.mesh", ""}, .artifact = "actor_a.amesh",
+       .metadata = "actor_a.amesh.meta.txt", .artifactSchema = as::kMeshArtifactSchemaVersion, .tool = "test"},
+      {.guid = guidB, .assetId = meshIdB, .type = as::CatalogAssetType::Mesh,
+       .source = {as::CatalogRoot::Assets, "chars/actor_b.mesh", ""}, .artifact = "actor_b.amesh",
+       .metadata = "actor_b.amesh.meta.txt", .artifactSchema = as::kMeshArtifactSchemaVersion, .tool = "test"},
+  };
+  const fs::path catalogPath = tmpDir / "asset_catalog.txt";
+  writeText(catalogPath, as::serializeAssetCatalog(recs));
+
+  InMemoryDevice device;
+  auto makeDummyMesh = [&]() {
+    auto vb = device.createBuffer({.purpose = atlantis::rhi::BufferPurpose::Vertex,
+                                   .sizeBytes = as::kMeshArtifactVertexStrideBytes, .debugName = "vb"});
+    auto ib = device.createBuffer({.purpose = atlantis::rhi::BufferPurpose::Index,
+                                   .sizeBytes = sizeof(std::uint16_t) * 3u, .debugName = "ib"});
+    REQUIRE(vb.isOk());
+    REQUIRE(ib.isOk());
+    return atlantis::renderer::Mesh(std::move(vb.value()), std::move(ib.value()), 3u);
+  };
+  std::unordered_map<as::AssetId, atlantis::renderer::Mesh> loadedMeshes;
+  loadedMeshes.emplace(meshIdA, makeDummyMesh());
+  loadedMeshes.emplace(meshIdB, makeDummyMesh());
+
+  rt::AnimationHost host;
+  host.loadForScene(catalogPath.string(), loadedMeshes);
+
+  world::BakedScene scene;
+  const ecs::EntityId entA = scene.world.createEntity();
+  const ecs::EntityId entB = scene.world.createEntity();
+  for (const auto [e, mId] : std::array{std::pair{entA, meshIdA}, std::pair{entB, meshIdB}}) {
+    REQUIRE(scene.world.add<world::Transform>(e, world::Transform{}).isOk());
+    REQUIRE(scene.world.add<world::WorldMatrix>(e, world::WorldMatrix{}).isOk());
+    REQUIRE(scene.world.add<world::Renderable>(e, world::Renderable{mId, std::nullopt}).isOk());
+  }
+  const as::EntityGuid entGuidA = makeGuid(30101u);
+  const as::EntityGuid entGuidB = makeGuid(30102u);
+
+  // Actor A loaded base "Walk" (1.0s) AND externally appended "Celebrate" (0.75s) with its own SourceGuid + ClipId.
+  REQUIRE(host.clipCountForEntity(scene, entGuidA, entA) == 2u);
+  const auto infoA0 = host.clipInfoForEntity(scene, entGuidA, 0u, entA);
+  const auto infoA1 = host.clipInfoForEntity(scene, entGuidA, 1u, entA);
+  REQUIRE(infoA0.has_value());
+  REQUIRE(infoA1.has_value());
+  CHECK(infoA0->name == "Walk");
+  CHECK(infoA0->durationSeconds == Catch::Approx(1.0f));
+  CHECK(infoA0->clipId == "clip_a_walk");
+  CHECK(infoA0->sourceGuid == libA.sourceGuid);
+  CHECK(infoA1->name == "Celebrate");
+  CHECK(infoA1->durationSeconds == Catch::Approx(0.75f));
+  CHECK(infoA1->clipId == "clip_a_celebrate");
+  CHECK(infoA1->sourceGuid == libA.sourceGuid);
+
+  // Actor B in the same directory stayed completely isolated (only its 2.0s "Walk" clip with libB's SourceGuid + ClipId).
+  REQUIRE(host.clipCountForEntity(scene, entGuidB, entB) == 1u);
+  const auto infoB0 = host.clipInfoForEntity(scene, entGuidB, 0u, entB);
+  REQUIRE(infoB0.has_value());
+  CHECK(infoB0->name == "Walk");
+  CHECK(infoB0->durationSeconds == Catch::Approx(2.0f));
+  CHECK(infoB0->clipId == "clip_b_walk");
+  CHECK(infoB0->sourceGuid == libB.sourceGuid);
+
+  // Composite (sourceGuid, clipId) lookup rejects mismatched sourceGuid and resolves exact clip index.
+  CHECK(host.findClipIndexByIdentity(meshIdA, libA.sourceGuid, "clip_a_celebrate") == std::optional<std::uint32_t>{1u});
+  CHECK_FALSE(host.findClipIndexByIdentity(meshIdA, libB.sourceGuid, "clip_a_celebrate").has_value());
+
+  // Playing externally appended "Celebrate" by ClipId evaluates remapped Tip joint (idx 1) to X=9.5 at t=0.75s!
+  REQUIRE(host.playAnimationByClipId(scene, device, entGuidA, "clip_a_celebrate", false, 1.0f, 0.0f, entA));
+  host.stepAnimations(scene, 0.75f);
+  REQUIRE(host.prepareGpuPalette(device) != nullptr);
+  CHECK(readSkinJointTx(host, entA, 1u) == Catch::Approx(9.5f).margin(1e-4f));
+
+  fs::remove_all(tmpDir, ec);
 }

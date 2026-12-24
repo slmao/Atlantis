@@ -7,6 +7,7 @@
 #include <atlantis/asset_system/cook_scene.h>
 #include <atlantis/asset_system/mesh_artifact.h>
 #include <atlantis/asset_system/scene_artifact.h>
+#include <atlantis/asset_system/skeleton_library.h>
 #include <atlantis/asset_system/vfx_artifact.h>
 #include <atlantis/platform/platform_event.h>
 #include <catch2/catch_approx.hpp>
@@ -470,6 +471,41 @@ TEST_CASE("live Vulkan runtime C ABI v1.2 skinned and rigid scene-node animation
   REQUIRE(encodedSkinClips.isOk());
   writeFile(fs::path(skinMeshPath.string() + ".aanim"), encodedSkinClips.value());
 
+  // Companion hero.animlib.json for C ABI v1.21 clip identity query test (Spec 0303 R4).
+  AnimationLibraryManifest heroLib;
+  heroLib.sourceGuid = "211c0000-0000-4000-8000-00000000aaaa";
+  heroLib.skeleton = buildSkeletonDescriptor("hero", skin.joints);
+  heroLib.parts.push_back(AnimationLibraryPart{
+      .meshAssetGuid = toString(skinMeshGuid),
+      .baseName = "hero",
+      .paletteShareGroup = 0u,
+      .compatible = true,
+      .jointRemap = {0, 1},
+  });
+  heroLib.clips.push_back(AnimationLibraryClip{
+      .clipId = "clip_capi_hero_wave",
+      .sourceKey = "Wave",
+      .name = "Wave",
+      .durationSeconds = 1.0f,
+      .skeletonSignature = heroLib.skeleton.signature,
+      .channelCount = 1u,
+      .targetKind = "skinned",
+      .sourceClipIndex = 0u,
+      .artifactPath = "hero.amesh.aanim",
+  });
+  heroLib.clips.push_back(AnimationLibraryClip{
+      .clipId = "clip_capi_hero_idle",
+      .sourceKey = "Idle",
+      .name = "Idle",
+      .durationSeconds = 1.0f,
+      .skeletonSignature = heroLib.skeleton.signature,
+      .channelCount = 1u,
+      .targetKind = "skinned",
+      .sourceClipIndex = 1u,
+      .artifactPath = "hero.amesh.aanim",
+  });
+  writeText(tmpDir / "hero.animlib.json", serializeAnimationLibraryManifest(heroLib));
+
   // Companion .aanim for rigid animated mesh (Slide clip moving X 0 -> 2 over 1s).
   AnimationClipSet rigidClips;
   rigidClips.clips.push_back(AnimationClip{
@@ -572,6 +608,21 @@ TEST_CASE("live Vulkan runtime C ABI v1.2 skinned and rigid scene-node animation
   CHECK(info.duration_seconds == Catch::Approx(1.0f));
   CHECK(info.is_skinned == 1u);
   CHECK(info.joint_count == 2u);
+
+  // Spec 0303 R4 / ADR 0338 D3: C ABI v1.21 additive clip identity query (AtlantisAnimationClipInfo stays frozen).
+  char clipIdBuf[64]{};
+  char srcGuidBuf[64]{};
+  REQUIRE(atlantis_rt_animation_get_clip_identity(rt, &heroGuid, 0u, clipIdBuf, sizeof(clipIdBuf), srcGuidBuf,
+                                                  sizeof(srcGuidBuf)) == ATLANTIS_RESULT_OK);
+  CHECK(std::string(clipIdBuf) == "clip_capi_hero_wave");
+  CHECK(std::string(srcGuidBuf) == "211c0000-0000-4000-8000-00000000aaaa");
+  REQUIRE(atlantis_rt_animation_get_clip_identity(rt, &heroGuid, 1u, clipIdBuf, sizeof(clipIdBuf), nullptr, 0u) ==
+          ATLANTIS_RESULT_OK);
+  CHECK(std::string(clipIdBuf) == "clip_capi_hero_idle");
+  CHECK(atlantis_rt_animation_get_clip_identity(rt, &heroGuid, 0u, clipIdBuf, 0u, nullptr, 0u) ==
+        ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_animation_get_clip_identity(rt, &heroGuid, 99u, clipIdBuf, sizeof(clipIdBuf), srcGuidBuf,
+                                                sizeof(srcGuidBuf)) == ATLANTIS_RESULT_NOT_FOUND);
 
   // Struct-size and invalid argument validation.
   AtlantisAnimationClipInfo badInfo{};

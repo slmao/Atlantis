@@ -3060,4 +3060,36 @@ int32_t atlantis_rt_wind_unregister_mesh_profile(AtlantisRuntime* rt, const Atla
   }
 }
 
+int32_t atlantis_rt_animation_get_clip_identity(const AtlantisRuntime* rt, const AtlantisGuid* entity,
+                                                uint32_t clip_index, char* out_clip_id, uint32_t clip_id_cap,
+                                                char* out_source_guid, uint32_t source_guid_cap) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if ((out_clip_id != nullptr && clip_id_cap == 0u) || (out_source_guid != nullptr && source_guid_cap == 0u)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "non-null output buffer requires positive capacity");
+    }
+    auto entityGuid = parseGuidArg(entity);
+    if (entityGuid.isErr()) return entityGuid.error();
+    if (!rt->connection->findEntity(entityGuid.value())) return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity not found");
+    const auto info = rt->app->animationClipInfo(entityGuid.value(), clip_index);
+    if (!info.has_value()) return failWith(ATLANTIS_RESULT_NOT_FOUND, "animation clip index not found");
+    if (out_clip_id != nullptr) {
+      const std::size_t n = std::min(info->clipId.size(), static_cast<std::size_t>(clip_id_cap) - 1u);
+      if (n > 0u) std::memcpy(out_clip_id, info->clipId.data(), n);
+      out_clip_id[n] = '\0';
+    }
+    if (out_source_guid != nullptr) {
+      const std::size_t n = std::min(info->sourceGuid.size(), static_cast<std::size_t>(source_guid_cap) - 1u);
+      if (n > 0u) std::memcpy(out_source_guid, info->sourceGuid.data(), n);
+      out_source_guid[n] = '\0';
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_animation_get_clip_identity");
+  }
+}
+
 }  // extern "C"

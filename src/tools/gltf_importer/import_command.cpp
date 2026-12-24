@@ -748,6 +748,7 @@ atlantis::Result<GltfImportSummary, GltfImportError> importGltf(
   std::vector<atlantis::asset_system::AnimationLibraryPart> libraryParts;
   std::vector<atlantis::asset_system::AnimationImportDiagnostic> animDiagnostics;
   std::optional<atlantis::asset_system::AnimationClipSet> primarySkinnedClips;
+  std::string primarySkinnedAnimArtifact;
 
   for (cgltf_size meshIndex = 0; meshIndex < guard.data->meshes_count; ++meshIndex) {
     const cgltf_mesh& mesh = guard.data->meshes[meshIndex];
@@ -976,7 +977,10 @@ atlantis::Result<GltfImportSummary, GltfImportError> importGltf(
         auto clips = detail::extractAnimationClipSet(*guard.data, hasSkin ? meshSkin : nullptr, hasSkin ? nullptr : &mesh);
         if (clips.isErr()) return ResultT::Err(clips.error());
         if (!clips.value().clips.empty()) {
-          if (hasSkin && !primarySkinnedClips.has_value()) primarySkinnedClips = clips.value();
+          if (hasSkin && !primarySkinnedClips.has_value()) {
+            primarySkinnedClips = clips.value();
+            primarySkinnedAnimArtifact = base + ".amesh.aanim";
+          }
           auto encodedAnim = atlantis::asset_system::encodeAnimationArtifact(clips.value());
           if (encodedAnim.isErr()) return ResultT::Err(GltfImportError::MalformedGltf);
           if (!writeBytes(staging.path / (base + ".amesh.aanim"),
@@ -1043,8 +1047,10 @@ atlantis::Result<GltfImportSummary, GltfImportError> importGltf(
     lib.parts = std::move(libraryParts);
     if (primarySkinnedClips.has_value()) {
       lib.clips = detail::buildLibraryClipEntries(lib.sourceGuid, lib.skeleton.signature, *primarySkinnedClips, true);
+      for (auto& clip : lib.clips) clip.artifactPath = primarySkinnedAnimArtifact;
     } else if (sceneClipsOpt.has_value()) {
       lib.clips = detail::buildLibraryClipEntries(lib.sourceGuid, "", *sceneClipsOpt, false);
+      for (auto& clip : lib.clips) clip.artifactPath = name + ".aanim";
     }
     if (guard.data->animations_count > atlantis::asset_system::kMaxAnimationClips) {
       animDiagnostics.push_back({
@@ -1181,9 +1187,11 @@ atlantis::Result<GltfImportSummary, GltfImportError> importAnimationOnlyGltf(
 
   const std::string srcGuidStr = atlantis::asset_system::toString(sourceGuid);
   auto appendedClips = detail::buildLibraryClipEntries(srcGuidStr, merged.skeleton.signature, remappedSet, true);
+  const std::string appendedArtifact = name + ".aanim";
   atlantis::asset_system::AnimationReimportDiff appendDiff;
   appendDiff.skeletonCompatible = true;
   for (auto& clip : appendedClips) {
+    clip.artifactPath = appendedArtifact;
     clip.sourceClipIndex = static_cast<std::uint32_t>(merged.clips.size());
     bool replaced = false;
     for (auto& existing : merged.clips) {

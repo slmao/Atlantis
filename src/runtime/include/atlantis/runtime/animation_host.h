@@ -31,6 +31,8 @@ struct RuntimeAnimationClipInfo {
   float durationSeconds = 0.0f;
   bool isSkinned = false;
   std::uint32_t jointCount = 0;
+  std::string clipId;
+  std::string sourceGuid;
 };
 
 struct RuntimeAnimationState {
@@ -168,6 +170,8 @@ class AnimationHost {
                             std::optional<atlantis::asset_system::StaticMeshAssetData> bindPoseMesh,
                             atlantis::asset_system::AnimationClipSet clips);
   void registerClipIds(atlantis::asset_system::AssetId meshAsset, std::vector<std::string> clipIds);
+  void registerClipIdentities(atlantis::asset_system::AssetId meshAsset, std::vector<std::string> clipIds,
+                              std::vector<std::string> clipSourceGuids);
   void unregisterMeshResource(atlantis::asset_system::AssetId meshAsset) noexcept;
 
   // Spec 0273 A1 R4: binds a (possibly non-Renderable) character root to compatible skinned child part entities.
@@ -208,6 +212,13 @@ class AnimationHost {
   [[nodiscard]] std::string clipIdForEntity(
       const atlantis::world::BakedScene& scene, const atlantis::asset_system::EntityGuid& entityGuid,
       std::uint32_t clipIndex, std::optional<atlantis::world::ecs::EntityId> resolvedEntity = {}) const;
+
+  [[nodiscard]] std::string clipSourceGuidForEntity(
+      const atlantis::world::BakedScene& scene, const atlantis::asset_system::EntityGuid& entityGuid,
+      std::uint32_t clipIndex, std::optional<atlantis::world::ecs::EntityId> resolvedEntity = {}) const;
+
+  [[nodiscard]] std::optional<std::uint32_t> findClipIndexByIdentity(
+      atlantis::asset_system::AssetId meshAsset, std::string_view sourceGuid, std::string_view clipId) const noexcept;
 
   [[nodiscard]] bool playAnimation(atlantis::world::BakedScene& scene, atlantis::rhi::Device& device,
                                    const atlantis::asset_system::EntityGuid& entityGuid,
@@ -362,6 +373,7 @@ class AnimationHost {
     std::unique_ptr<atlantis::rhi::Buffer> skinBuffer;
     atlantis::asset_system::AnimationClipSet clips;
     std::vector<std::string> clipIds;
+    std::vector<std::string> clipSourceGuids;
     CrowdClipCache crowdCache;
   };
 

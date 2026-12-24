@@ -184,6 +184,14 @@ void AnimationHost::registerClipIds(AssetId meshAsset, std::vector<std::string> 
   }
 }
 
+void AnimationHost::registerClipIdentities(AssetId meshAsset, std::vector<std::string> clipIds,
+                                           std::vector<std::string> clipSourceGuids) {
+  if (auto it = meshResources_.find(meshAsset); it != meshResources_.end()) {
+    it->second.clipIds = std::move(clipIds);
+    it->second.clipSourceGuids = std::move(clipSourceGuids);
+  }
+}
+
 void AnimationHost::unregisterMeshResource(AssetId meshAsset) noexcept {
   std::erase_if(animators_, [meshAsset](const auto& kv) { return kv.second.meshAsset == meshAsset; });
   std::erase_if(previewOverrides_, [meshAsset](const auto& kv) { return kv.second.meshAsset == meshAsset; });
@@ -367,6 +375,56 @@ void AnimationHost::loadForScene(
 
   const fs::path catalogDir = fs::path(assetCatalogPath).parent_path();
   std::error_code ec;
+  struct CachedAnimLib {
+    fs::path path;
+    std::string filename;
+    std::string stem;
+    AnimationLibraryManifest manifest;
+  };
+  std::unordered_map<std::string, std::vector<CachedAnimLib>> dirLibCache;
+
+  auto getDirLibs = [&](const fs::path& dir) -> const std::vector<CachedAnimLib>& {
+    const std::string dirKey = dir.lexically_normal().string();
+    if (const auto it = dirLibCache.find(dirKey); it != dirLibCache.end()) return it->second;
+    std::vector<fs::path> libPaths;
+    if (fs::is_directory(dir, ec)) {
+      for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        const std::string fname = entry.path().filename().string();
+        if (fname.size() > 13 && fname.ends_with(".animlib.json")) libPaths.push_back(entry.path());
+      }
+    }
+    std::sort(libPaths.begin(), libPaths.end(), [](const fs::path& a, const fs::path& b) {
+      return a.filename().string() < b.filename().string();
+    });
+    std::vector<CachedAnimLib> libs;
+    for (const fs::path& p : libPaths) {
+      std::ifstream libIn(p, std::ios::binary);
+      if (!libIn.is_open()) continue;
+      const std::string txt((std::istreambuf_iterator<char>(libIn)), {});
+      auto parsedLib = parseAnimationLibraryManifest(txt);
+      if (parsedLib.isErr()) {
+        ATLANTIS_LOG_WARN("AnimationHost: invalid .animlib.json {}", p.string());
+        continue;
+      }
+      const std::string fname = p.filename().string();
+      libs.push_back(CachedAnimLib{
+          .path = p,
+          .filename = fname,
+          .stem = fname.substr(0, fname.size() - 13),
+          .manifest = std::move(parsedLib.value()),
+      });
+    }
+    return dirLibCache.emplace(dirKey, std::move(libs)).first->second;
+  };
+
+  auto meshStemOf = [](const fs::path& p) -> std::string {
+    const std::string fn = p.filename().string();
+    if (fn.size() > 6 && fn.ends_with(".amesh")) return fn.substr(0, fn.size() - 6);
+    if (fn.size() > 5 && fn.ends_with(".mesh")) return fn.substr(0, fn.size() - 5);
+    return p.stem().string();
+  };
+
   for (const AssetCatalogRecord& rec : parsed.value()) {
     if (rec.type != CatalogAssetType::Mesh) continue;
     const auto meshIt = loadedMeshes.find(rec.assetId);
@@ -408,25 +466,190 @@ void AnimationHost::loadForScene(
       }
     }
     if (res.skin.has_value() || !res.clips.clips.empty()) {
-      // Opportunistically read sibling *.animlib.json to attach persistent ClipIds (Spec 0273 R4).
+      // Spec 0303 R4 / ADR 0338 D2: deterministic .animlib.json matching + per-clip (sourceGuid, clipId) + external artifactPath loading.
       const fs::path importDir = meshPath.parent_path();
-      if (fs::is_directory(importDir, ec)) {
-        for (const auto& entry : fs::directory_iterator(importDir, ec)) {
-          if (!entry.is_regular_file(ec)) continue;
-          const std::string fname = entry.path().filename().string();
-          if (fname.size() > 13 && fname.ends_with(".animlib.json")) {
-            std::ifstream libIn(entry.path(), std::ios::binary);
-            if (libIn.is_open()) {
-              const std::string txt((std::istreambuf_iterator<char>(libIn)), {});
-              if (const auto parsedLib = parseAnimationLibraryManifest(txt); parsedLib.isOk()) {
-                if (parsedLib.value().clips.size() == res.clips.clips.size()) {
-                  res.clipIds.reserve(parsedLib.value().clips.size());
-                  for (const auto& c : parsedLib.value().clips) res.clipIds.push_back(c.clipId);
-                }
-              }
-            }
+      const auto& candidates = getDirLibs(importDir);
+      const std::string meshStem = meshStemOf(meshPath);
+      const std::string meshGuidStr = toString(rec.guid);
+      const std::string baseAnimFile = animPath.filename().string();
+      std::optional<SkeletonDescriptor> meshSkel;
+      if (res.skin.has_value()) meshSkel = buildSkeletonDescriptor(meshStem, res.skin->joints);
+
+      const CachedAnimLib* bestLib = nullptr;
+      int bestScore = 0;
+      std::size_t bestClipCount = 0;
+      for (const CachedAnimLib& cand : candidates) {
+        const AnimationLibraryManifest& m = cand.manifest;
+        if (meshSkel.has_value() && !m.skeleton.signature.empty() && m.skeleton.signature != meshSkel->signature) {
+          continue;
+        }
+        bool guidMatch = false;
+        bool baseMatch = false;
+        for (const AnimationLibraryPart& p : m.parts) {
+          if (!p.meshAssetGuid.empty() && p.meshAssetGuid == meshGuidStr) guidMatch = true;
+          if (!p.baseName.empty() && p.baseName == meshStem) baseMatch = true;
+        }
+        if (!m.parts.empty() && !guidMatch && !baseMatch) continue;
+
+        bool artifactMatch = false;
+        for (const AnimationLibraryClip& c : m.clips) {
+          if (!c.artifactPath.empty() &&
+              (c.artifactPath == baseAnimFile || fs::path(c.artifactPath).filename().string() == baseAnimFile)) {
+            artifactMatch = true;
             break;
           }
+        }
+        const bool stemMatch = (cand.stem == meshStem) ||
+                               (meshStem.size() > cand.stem.size() && meshStem.starts_with(cand.stem) &&
+                                meshStem[cand.stem.size()] == '_');
+        const bool skelMatch =
+            meshSkel.has_value() && !m.skeleton.signature.empty() && m.skeleton.signature == meshSkel->signature;
+
+        int score = (guidMatch ? 1000 : 0) + (baseMatch ? 500 : 0) + (artifactMatch ? 300 : 0) +
+                    (stemMatch ? 200 : 0) + (skelMatch ? 100 : 0);
+        if (score == 0 && candidates.size() == 1 && m.parts.empty() && m.clips.size() == res.clips.clips.size()) {
+          score = 1;
+        }
+        if (score > bestScore || (score > 0 && score == bestScore && m.clips.size() > bestClipCount)) {
+          bestScore = score;
+          bestClipCount = m.clips.size();
+          bestLib = &cand;
+        }
+      }
+
+      if (bestLib != nullptr) {
+        const AnimationLibraryManifest& m = bestLib->manifest;
+        res.clipIds.assign(res.clips.clips.size(), {});
+        res.clipSourceGuids.assign(res.clips.clips.size(), {});
+        std::vector<bool> baseUsed(res.clips.clips.size(), false);
+        std::vector<bool> libUsed(m.clips.size(), false);
+
+        auto isExternalArtifact = [&](const AnimationLibraryClip& c) {
+          return !c.artifactPath.empty() && c.artifactPath != baseAnimFile &&
+                 fs::path(c.artifactPath).filename().string() != baseAnimFile;
+        };
+
+        // Pass 1: exact sourceClipIndex + clip name match for base-file clips.
+        for (std::size_t li = 0; li < m.clips.size(); ++li) {
+          const AnimationLibraryClip& c = m.clips[li];
+          if (isExternalArtifact(c)) continue;
+          if (c.sourceClipIndex < res.clips.clips.size() && !baseUsed[c.sourceClipIndex] &&
+              res.clips.clips[c.sourceClipIndex].name == c.name) {
+            res.clipIds[c.sourceClipIndex] = c.clipId;
+            res.clipSourceGuids[c.sourceClipIndex] = m.sourceGuid;
+            baseUsed[c.sourceClipIndex] = true;
+            libUsed[li] = true;
+          }
+        }
+        // Pass 2: remaining base-file clips matched by name + closest duration.
+        for (std::size_t li = 0; li < m.clips.size(); ++li) {
+          if (libUsed[li]) continue;
+          const AnimationLibraryClip& c = m.clips[li];
+          if (isExternalArtifact(c)) continue;
+          std::optional<std::size_t> bestBase;
+          float bestDiff = 1e30f;
+          for (std::size_t bi = 0; bi < res.clips.clips.size(); ++bi) {
+            if (baseUsed[bi] || res.clips.clips[bi].name != c.name) continue;
+            const float diff = std::abs(res.clips.clips[bi].durationSeconds - c.durationSeconds);
+            if (!bestBase.has_value() || diff < bestDiff) {
+              bestBase = bi;
+              bestDiff = diff;
+            }
+          }
+          if (bestBase.has_value()) {
+            res.clipIds[*bestBase] = c.clipId;
+            res.clipSourceGuids[*bestBase] = m.sourceGuid;
+            baseUsed[*bestBase] = true;
+            libUsed[li] = true;
+          }
+        }
+
+        // Pass 3: load external appended .aanim clips referenced by artifactPath (with skeleton remap when bone order differs).
+        struct LoadedExternalAanim {
+          bool attempted = false;
+          bool ok = false;
+          AnimationClipSet set;
+          std::vector<bool> used;
+        };
+        std::unordered_map<std::string, LoadedExternalAanim> extCache;
+        std::optional<SkeletonRemapTable> cachedRemap;
+        bool remapChecked = false;
+        bool needsRemap = false;
+        if (meshSkel.has_value() && !m.skeleton.bones.empty()) {
+          if (m.skeleton.bones.size() != meshSkel->bones.size()) {
+            needsRemap = true;
+          } else {
+            for (std::size_t j = 0; j < meshSkel->bones.size(); ++j) {
+              if (m.skeleton.bones[j].path != meshSkel->bones[j].path) {
+                needsRemap = true;
+                break;
+              }
+            }
+          }
+        }
+
+        for (std::size_t li = 0; li < m.clips.size(); ++li) {
+          if (libUsed[li]) continue;
+          const AnimationLibraryClip& c = m.clips[li];
+          if (c.artifactPath.empty()) continue;
+          fs::path extPath(c.artifactPath);
+          if (extPath.is_relative()) extPath = bestLib->path.parent_path() / extPath;
+          const std::string extKey = extPath.lexically_normal().string();
+          LoadedExternalAanim& slot = extCache[extKey];
+          if (!slot.attempted) {
+            slot.attempted = true;
+            if (const auto bytes = readBinaryFile(extPath)) {
+              auto dec = decodeAnimationArtifact(*bytes);
+              if (dec.isOk()) {
+                slot.ok = true;
+                slot.set = std::move(dec.value());
+                slot.used.assign(slot.set.clips.size(), false);
+              } else {
+                ATLANTIS_LOG_WARN("AnimationHost: invalid external .aanim {}: {}", extPath.string(),
+                                  toString(dec.error()));
+              }
+            } else {
+              ATLANTIS_LOG_WARN("AnimationHost: missing external .aanim referenced by {}: {}",
+                                bestLib->filename, extPath.string());
+            }
+          }
+          if (!slot.ok) continue;
+
+          std::optional<std::size_t> matchedIdx;
+          if (c.sourceClipIndex < slot.set.clips.size() && !slot.used[c.sourceClipIndex] &&
+              slot.set.clips[c.sourceClipIndex].name == c.name) {
+            matchedIdx = c.sourceClipIndex;
+          } else {
+            float bestDiff = 1e30f;
+            for (std::size_t ei = 0; ei < slot.set.clips.size(); ++ei) {
+              if (slot.used[ei] || slot.set.clips[ei].name != c.name) continue;
+              const float diff = std::abs(slot.set.clips[ei].durationSeconds - c.durationSeconds);
+              if (!matchedIdx.has_value() || diff < bestDiff) {
+                matchedIdx = ei;
+                bestDiff = diff;
+              }
+            }
+          }
+          if (!matchedIdx.has_value()) continue;
+          slot.used[*matchedIdx] = true;
+          libUsed[li] = true;
+
+          AnimationClip clipToAdd = slot.set.clips[*matchedIdx];
+          if (needsRemap && meshSkel.has_value()) {
+            if (!remapChecked) {
+              remapChecked = true;
+              cachedRemap = computeSkeletonRemap(m.skeleton, *meshSkel);
+              if (!cachedRemap->compatible) {
+                ATLANTIS_LOG_WARN("AnimationHost: incompatible skeleton remap for external clips in {}",
+                                  bestLib->filename);
+              }
+            }
+            if (!cachedRemap.has_value() || !cachedRemap->compatible) continue;
+            clipToAdd = remapAnimationClipToSkeleton(clipToAdd, *cachedRemap);
+          }
+          res.clips.clips.push_back(std::move(clipToAdd));
+          res.clipIds.push_back(c.clipId);
+          res.clipSourceGuids.push_back(m.sourceGuid);
         }
       }
       meshResources_.emplace(rec.assetId, std::move(res));
@@ -653,6 +876,8 @@ std::optional<RuntimeAnimationClipInfo> AnimationHost::clipInfoForEntity(
   info.durationSeconds = clip.durationSeconds;
   info.isSkinned = res->skin.has_value();
   info.jointCount = res->skin.has_value() ? static_cast<std::uint32_t>(res->skin->joints.size()) : 0u;
+  if (clipIndex < res->clipIds.size()) info.clipId = res->clipIds[clipIndex];
+  if (clipIndex < res->clipSourceGuids.size()) info.sourceGuid = res->clipSourceGuids[clipIndex];
   return info;
 }
 
@@ -662,6 +887,38 @@ std::string AnimationHost::clipIdForEntity(
   const MeshAnimationResource* res = resourceForEntity(scene, entityGuid, resolvedEntity);
   if (res == nullptr || clipIndex >= res->clipIds.size()) return {};
   return res->clipIds[clipIndex];
+}
+
+std::string AnimationHost::clipSourceGuidForEntity(
+    const atlantis::world::BakedScene& scene, const EntityGuid& entityGuid, std::uint32_t clipIndex,
+    std::optional<atlantis::world::ecs::EntityId> resolvedEntity) const {
+  const MeshAnimationResource* res = resourceForEntity(scene, entityGuid, resolvedEntity);
+  if (res == nullptr || clipIndex >= res->clipSourceGuids.size()) return {};
+  return res->clipSourceGuids[clipIndex];
+}
+
+std::optional<std::uint32_t> AnimationHost::findClipIndexByIdentity(
+    AssetId meshAsset, std::string_view sourceGuid, std::string_view clipId) const noexcept {
+  if (clipId.empty()) return std::nullopt;
+  const auto it = meshResources_.find(meshAsset);
+  if (it == meshResources_.end()) return std::nullopt;
+  const MeshAnimationResource& res = it->second;
+  const std::size_t n = std::min(res.clipIds.size(), res.clips.clips.size());
+  if (!sourceGuid.empty()) {
+    for (std::size_t i = 0; i < n; ++i) {
+      if (res.clipIds[i] == clipId && i < res.clipSourceGuids.size() && res.clipSourceGuids[i] == sourceGuid) {
+        return static_cast<std::uint32_t>(i);
+      }
+    }
+  }
+  std::optional<std::uint32_t> uniqueMatch;
+  for (std::size_t i = 0; i < n; ++i) {
+    if (res.clipIds[i] != clipId) continue;
+    if (!sourceGuid.empty() && i < res.clipSourceGuids.size() && !res.clipSourceGuids[i].empty()) continue;
+    if (uniqueMatch.has_value()) return std::nullopt;
+    uniqueMatch = static_cast<std::uint32_t>(i);
+  }
+  return uniqueMatch;
 }
 
 bool AnimationHost::ensureRigSkinBuffers(const CharacterRig& rig, atlantis::rhi::Device& device) {

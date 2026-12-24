@@ -670,6 +670,8 @@ std::string serializeAnimationLibraryManifest(const AnimationLibraryManifest& m)
     o += ", \"channelCount\": " + std::to_string(c.channelCount);
     o += ", \"targetKind\": "; appendJsonString(o, c.targetKind);
     o += ", \"sourceClipIndex\": " + std::to_string(c.sourceClipIndex);
+    if (!c.artifactPath.empty()) { o += ", \"artifactPath\": "; appendJsonString(o, c.artifactPath); }
+    if (!c.contentHash.empty()) { o += ", \"contentHash\": "; appendJsonString(o, c.contentHash); }
     o += "}";
   }
   o += m.clips.empty() ? "]" : "\n  ]";
@@ -817,6 +819,8 @@ parseAnimationLibraryManifest(std::string_view jsonText) {
                 else if (ck == "channelCount") { if (!cur.readU32(c.channelCount)) return R::Err(AnimationLibraryParseError::MalformedJson); }
                 else if (ck == "targetKind") { if (!cur.readString(c.targetKind)) return R::Err(AnimationLibraryParseError::MalformedJson); }
                 else if (ck == "sourceClipIndex") { if (!cur.readU32(c.sourceClipIndex)) return R::Err(AnimationLibraryParseError::MalformedJson); }
+                else if (ck == "artifactPath") { if (!cur.readString(c.artifactPath)) return R::Err(AnimationLibraryParseError::MalformedJson); }
+                else if (ck == "contentHash") { if (!cur.readString(c.contentHash)) return R::Err(AnimationLibraryParseError::MalformedJson); }
                 else if (!cur.skipValue()) return R::Err(AnimationLibraryParseError::MalformedJson);
                 if (cur.consume('}')) break;
                 if (!cur.consume(',')) return R::Err(AnimationLibraryParseError::MalformedJson);

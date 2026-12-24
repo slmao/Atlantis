@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 20u
+#define ATLANTIS_CAPI_VERSION_MINOR 21u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -832,6 +832,12 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_wind_register_mesh_profile(AtlantisRuntime
                                                                  const AtlantisMeshWindProfile* profile);
 ATLANTIS_CAPI_API int32_t atlantis_rt_wind_unregister_mesh_profile(AtlantisRuntime* rt,
                                                                    const AtlantisGuid* base_mesh_guid);
+
+/* Additive animation clip identity query C ABI v1.21 (Spec 0303 R4 / ADR 0338 D3). */
+ATLANTIS_CAPI_API int32_t atlantis_rt_animation_get_clip_identity(const AtlantisRuntime* rt, const AtlantisGuid* entity,
+                                                                  uint32_t clip_index, char* out_clip_id,
+                                                                  uint32_t clip_id_cap, char* out_source_guid,
+                                                                  uint32_t source_guid_cap);
 
 #ifdef __cplusplus
 }
