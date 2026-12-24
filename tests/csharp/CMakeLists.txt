@@ -137,7 +137,7 @@ if(ATLANTIS_CSHARP_ENABLED)
     set_tests_properties("csharp: ${suite}" PROPERTIES LABELS csharp TIMEOUT 120)
   endforeach()
 
-  # Spec 0287: zero-NuGet VFX V1 F0+F1+ Authoring, Simulator, Selective Undo & CLI test suite.
+  # Spec 0291: zero-NuGet VFX V1 F0+F1+ Authoring, Simulator, Selective Undo & CLI test suite.
   atlantis_add_dotnet_project(
     NAME atlantis_csharp_vfx_tests
     PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Vfx.Tests/Atlantis.Vfx.Tests.csproj"
@@ -152,7 +152,7 @@ if(ATLANTIS_CSHARP_ENABLED)
     set_tests_properties("csharp: ${suite}" PROPERTIES LABELS csharp TIMEOUT 120)
   endforeach()
 
-  foreach(suite IN ITEMS fixed-step game-module actions-replay components-physics scene-components scene-physics-headless entity-lifecycle-headless query-scheduler-events behaviour-profiler anim-sm-async-assets playtest-trace-polish touch-lifecycle-headless animation-headless hud-audio-headless ui-hud-probe ui-replay-safe-area render-diagnostics render-options save-scene-headless vfx-headless)
+  foreach(suite IN ITEMS fixed-step game-module actions-replay components-physics scene-components scene-physics-headless entity-lifecycle-headless query-scheduler-events behaviour-profiler anim-sm-async-assets playtest-trace-polish touch-lifecycle-headless animation-headless hud-audio-headless ui-hud-probe ui-replay-safe-area render-diagnostics render-options lights-and-wind save-scene-headless vfx-headless)
     add_test(NAME "csharp: engine ${suite}"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ${suite})
     set_tests_properties("csharp: engine ${suite}" PROPERTIES LABELS csharp TIMEOUT 300)
@@ -195,7 +195,7 @@ if(ATLANTIS_CSHARP_ENABLED)
       DEPENDS atlantis_runtime_capi atlantis_csharp_engine_tests atlantis_asset_cooker atlantis_gltf_importer atlantis_runtime_shaders atlantis_asset_catalog
               ${ATLANTIS_ibl_studio_TARGET}
       COMMENT "Staging atlantis_runtime_capi.dll for Atlantis.Engine.Tests")
-    foreach(suite IN ITEMS live-clean live-exception live-update-exception live-batch-record live-replay-verify live-hud-audio live-ui-batches live-render-diagnostics live-save-scene live-entity-lifecycle live-query-scheduler-events live-behaviour-profiler live-playtest-trace-polish live-touch-lifecycle)
+    foreach(suite IN ITEMS live-clean live-exception live-update-exception live-batch-record live-replay-verify live-hud-audio live-ui-batches live-render-diagnostics live-lights-and-wind live-save-scene live-entity-lifecycle live-query-scheduler-events live-behaviour-profiler live-playtest-trace-polish live-touch-lifecycle)
       add_test(NAME "csharp: engine ${suite}"
         COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ${suite}
                 --catalog "${ATLANTIS_ASSET_CATALOG_PATH}"

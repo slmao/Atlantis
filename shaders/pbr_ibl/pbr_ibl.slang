@@ -2,6 +2,9 @@
 // The direct-light loops intentionally match pbr_direct_lit.slang; the
 // separate shader keeps the no-environment path byte-for-byte unchanged.
 
+#include "../common/local_light_spot.slang"
+#include "../common/vegetation_wind.slang"
+
 struct Varying {
     float4 position : SV_Position;
     float3 worldPosition;
@@ -71,6 +74,8 @@ struct CameraUniform {
     float4 shadowCascadeTexelWorldSize;
     float4 shadowCascadeDepthSpan;
     float4 shadowCascadeParams;
+    SpotConeGpu spotCones[64];
+    VegetationWindData vegetationWind;
 #ifdef ATLANTIS_PLANAR_REFLECTION
     float4 planarScreenToUv;
 #endif
@@ -90,6 +95,11 @@ struct PushConstants {
     float3 emissiveFactor;
     // Plan 0042 Milestone 2 (Spec 0042 R6): the C++ struct's former tail pad.
     float alphaCutoff;
+    // Spec 0289 / ADR 0326 D3: per-mesh vegetation wind tail (112 -> 128 B).
+    float windAmplitude;
+    float windHeightAnchor;
+    float windFrequency;
+    float _windPad;
 };
 
 [[vk::push_constant]]
@@ -199,6 +209,10 @@ float3 cofactorNormal(float4x4 objectToWorld, float3 n) {
 Varying vertexMain(VertexInput input) {
     Varying output;
     float4 worldPos4 = mul(pushConstants.objectToWorld, float4(input.position, 1.0));
+    float3 rootWorld = mul(pushConstants.objectToWorld, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+    worldPos4.xyz = applyVegetationWind(worldPos4.xyz, input.position, rootWorld, camera.vegetationWind,
+                                        pushConstants.windAmplitude, pushConstants.windHeightAnchor,
+                                        pushConstants.windFrequency);
     output.position = mul(camera.projection, mul(camera.view, worldPos4));
     output.worldPosition = worldPos4.xyz;
     output.worldNormal = cofactorNormal(pushConstants.objectToWorld, input.normal);
@@ -353,6 +367,9 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFa
             float3 L = toLight / dist;
             float NdotL = max(dot(N, L), 0.0);
             float atten = clamp(1.0 - dist / camera.pointLights[j].range, 0.0, 1.0);
+            if (camera.spotCones[j].packedCones != 0u) {
+                atten *= evaluateSpotAttenuation(camera.spotCones[j], L);
+            }
             // Plan 0061 M3 (Spec 0061 R3, ADR-0121 D1): the BRDF only where atten > 0 --
             // a skipped light's term would be exactly +0, so the sum is bit-identical.
             if (NdotL > 0.0 && atten > 0.0) {

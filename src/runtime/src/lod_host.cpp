@@ -74,6 +74,18 @@ const atlantis::renderer::MeshLodGroup* LodHost::findGroup(
   return it != groups_.end() ? &it->second.group : nullptr;
 }
 
+std::optional<atlantis::asset_system::AssetId> LodHost::findBaseMeshForLevel(
+    atlantis::asset_system::AssetId levelMeshId) const noexcept {
+  if (groups_.empty()) return std::nullopt;
+  if (groups_.contains(levelMeshId)) return levelMeshId;
+  for (const auto& [baseId, entry] : groups_) {
+    for (const auto pinnedId : entry.pinnedMeshIds) {
+      if (pinnedId == levelMeshId) return baseId;
+    }
+  }
+  return std::nullopt;
+}
+
 void LodHost::attachToDrawItem(atlantis::world::ecs::EntityId entity, atlantis::asset_system::AssetId meshAsset,
                                atlantis::renderer::DrawItem& item, bool trackHysteresis) {
   const auto* group = findGroup(meshAsset);

@@ -80,7 +80,7 @@ using atlantis::rhi::VertexInputLayout;
 using atlantis::shader_system::loadShaderManifest;
 using atlantis::shader_system::ShaderManifest;
 
-constexpr std::size_t kCameraUniformBytes = 13632;
+constexpr std::size_t kCameraUniformBytes = 14704;
 
 struct PbrVertex {
   float pos[3];
@@ -413,7 +413,7 @@ TEST_CASE("Hardware GPU instancing matches single-draw push-constant pixels for 
       .vertexInputLayout = pbrNormalMapLayout(),
       .colorFormat = HdrFormat::Rgba16Float,
       .depthFormat = DepthFormat::D32Sfloat,
-      .pushConstantSizeBytes = 112,
+      .pushConstantSizeBytes = 128,
       .sampledTextureBindingCount = 4,
   });
   REQUIRE(singlePbrPipe.isOk());
@@ -423,7 +423,7 @@ TEST_CASE("Hardware GPU instancing matches single-draw push-constant pixels for 
       .vertexInputLayout = SceneRenderPipeline::withInstanceStream(pbrNormalMapLayout()),
       .colorFormat = HdrFormat::Rgba16Float,
       .depthFormat = DepthFormat::D32Sfloat,
-      .pushConstantSizeBytes = 112,
+      .pushConstantSizeBytes = 128,
       .sampledTextureBindingCount = 4,
   });
   REQUIRE(instPbrPipe.isOk());
@@ -676,7 +676,7 @@ TEST_CASE("SceneRenderPipeline lazily allocates instancing resources only on rep
         .vertexInputLayout = pbrNormalMapLayout(),
         .colorFormat = HdrFormat::Rgba16Float,
         .depthFormat = DepthFormat::D32Sfloat,
-        .pushConstantSizeBytes = 112,
+        .pushConstantSizeBytes = 128,
         .sampledTextureBindingCount = 4,
     });
     REQUIRE(p.isOk());
@@ -894,7 +894,7 @@ TEST_CASE("Deferred OpaqueRecords hardware GPU instancing matches single-draw pi
       .vertexInputLayout = pbrNormalMapLayout(),
       .colorFormat = HdrFormat::Rgba16Float,
       .depthFormat = DepthFormat::D32Sfloat,
-      .pushConstantSizeBytes = 112,
+      .pushConstantSizeBytes = 128,
       .sampledTextureBindingCount = 4,
   });
   REQUIRE(basePipe.isOk());
@@ -1093,7 +1093,7 @@ TEST_CASE("Spec 0261: Additive blend commutativity and transparent hardware inst
         .vertexInputLayout = pbrNormalMapLayout(),
         .colorFormat = HdrFormat::Rgba16Float,
         .depthFormat = DepthFormat::D32Sfloat,
-        .pushConstantSizeBytes = 112,
+        .pushConstantSizeBytes = 128,
         .sampledTextureBindingCount = 4,
         .depthWriteEnabled = !(isBlend || isAdditive),
         .colorBlendMode = isBlend      ? atlantis::rhi::ColorBlendMode::PremultipliedAlpha

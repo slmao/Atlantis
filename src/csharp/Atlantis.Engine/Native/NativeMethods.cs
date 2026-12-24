@@ -361,4 +361,19 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_vfx_get_stats(nint runtime, ref NativeVfxStats outStats);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_dynamic_lights(nint runtime, NativeDynamicLight* lights, uint count);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_atmosphere_override(nint runtime, NativeAtmosphereOverride* overrideDesc);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_wind_set_global(nint runtime, in NativeGlobalWind wind);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_wind_register_mesh_profile(nint runtime, in NativeMeshWindProfile profile);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_wind_unregister_mesh_profile(nint runtime, in NativeGuid baseMeshGuid);
 }

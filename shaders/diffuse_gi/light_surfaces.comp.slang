@@ -66,6 +66,10 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         float ndotl = doubleSided ? abs(rawDot) : max(rawDot, 0.0);
         if (ndotl <= 0.0) continue;
         float atten = clamp(1.0 - dist / pt.range, 0.0, 1.0);
+        if (camera.spotCones[i].packedCones != 0u) {
+            atten *= evaluateSpotAttenuation(camera.spotCones[i], lDir);
+            if (atten <= 0.0) continue;
+        }
         if (camera._pad1.x != 0u) {
             atten *= pointShadowVisibility(camera._pad1.x, i, -toLight, pt.range, ndotl);
         }

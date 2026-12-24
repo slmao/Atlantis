@@ -9,6 +9,9 @@
 // base normalMapTexture (Spec 0029/ADR-0074), not a second,
 // clearcoat-only map.
 
+#include "../common/local_light_spot.slang"
+#include "../common/vegetation_wind.slang"
+
 struct Varying {
     float4 position : SV_Position;
     float3 worldPosition;
@@ -73,6 +76,8 @@ struct CameraUniform {
     float4 shadowCascadeTexelWorldSize;
     float4 shadowCascadeDepthSpan;
     float4 shadowCascadeParams;
+    SpotConeGpu spotCones[64];
+    VegetationWindData vegetationWind;
 };
 
 [[vk::binding(0, 0)]]

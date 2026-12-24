@@ -1471,7 +1471,7 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
   CHECK(atlantis_rt_lod_unregister_mesh_group(rt, &lodMeshGuids[0]) == ATLANTIS_RESULT_NOT_FOUND);
   REQUIRE(atlantis_rt_lod_set_global_bias(rt, 0.0f, -1) == ATLANTIS_RESULT_OK);
 
-  // Spec 0287 R4: C ABI v1.18 VFX program/texture registration, batched commands, live render & PNG capture.
+  // Spec 0287 R4: C ABI v1.19 VFX program/texture registration, batched commands, live render & PNG capture.
   {
     const auto impactAvfx = atlantis::asset_system::encodeVfxArtifact(atlantis::asset_system::makeImpactMetalProgram());
     REQUIRE(impactAvfx.isOk());
@@ -1729,6 +1729,100 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
       REQUIRE(atlantis_rt_vfx_release_program(rt, f5Prog) == ATLANTIS_RESULT_OK);
     }
   }
+
+  // Spec 0298 R4: C ABI v1.20 dynamic Point/Spot lights, AtmosphereOverride, GlobalWind, MeshWindProfile, and PNG capture.
+  AtlantisDynamicLight badLight{};
+  badLight.struct_size = 8u;
+  CHECK(atlantis_rt_set_dynamic_lights(rt, &badLight, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_set_dynamic_lights(rt, nullptr, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_set_dynamic_lights(rt, &badLight, ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT + 1u) ==
+        ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  AtlantisAtmosphereOverride badAtmo{};
+  badAtmo.struct_size = 8u;
+  CHECK(atlantis_rt_set_atmosphere_override(rt, &badAtmo) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  AtlantisGlobalWind badWind{};
+  badWind.struct_size = 8u;
+  CHECK(atlantis_rt_wind_set_global(rt, &badWind) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  AtlantisMeshWindProfile badWindProf{};
+  badWindProf.struct_size = 8u;
+  CHECK(atlantis_rt_wind_register_mesh_profile(rt, &badWindProf) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_wind_unregister_mesh_profile(rt, nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  AtlantisDynamicLight dynLights[2]{};
+  dynLights[0].struct_size = sizeof(AtlantisDynamicLight);
+  dynLights[0].kind = ATLANTIS_DYNAMIC_LIGHT_POINT;
+  dynLights[0].position[0] = -1.5f; dynLights[0].position[1] = 1.2f; dynLights[0].position[2] = 0.0f;
+  dynLights[0].range = 8.0f;
+  dynLights[0].color[0] = 1.0f; dynLights[0].color[1] = 0.6f; dynLights[0].color[2] = 0.25f;
+  dynLights[0].intensity = 6.0f;
+  dynLights[0].priority = 5;
+
+  dynLights[1].struct_size = sizeof(AtlantisDynamicLight);
+  dynLights[1].kind = ATLANTIS_DYNAMIC_LIGHT_SPOT;
+  dynLights[1].position[0] = 1.5f; dynLights[1].position[1] = 2.0f; dynLights[1].position[2] = 0.5f;
+  dynLights[1].range = 10.0f;
+  dynLights[1].color[0] = 0.25f; dynLights[1].color[1] = 0.5f; dynLights[1].color[2] = 1.0f;
+  dynLights[1].intensity = 10.0f;
+  dynLights[1].direction[0] = 0.0f; dynLights[1].direction[1] = -1.0f; dynLights[1].direction[2] = 0.0f;
+  dynLights[1].inner_cone_radians = 0.25f;
+  dynLights[1].outer_cone_radians = 0.50f;
+  dynLights[1].priority = 10;
+
+  REQUIRE(atlantis_rt_set_dynamic_lights(rt, dynLights, 2u) == ATLANTIS_RESULT_OK);
+
+  AtlantisAtmosphereOverride atmo{};
+  atmo.struct_size = sizeof(AtlantisAtmosphereOverride);
+  atmo.override_sun_color_intensity = 1u;
+  atmo.sun_color[0] = 1.0f; atmo.sun_color[1] = 0.9f; atmo.sun_color[2] = 0.7f;
+  atmo.sun_intensity = 2.0f;
+  atmo.override_sun_direction = 1u;
+  atmo.sun_direction[0] = 0.2f; atmo.sun_direction[1] = -1.0f; atmo.sun_direction[2] = -0.3f;
+  atmo.override_fog = 1u;
+  atmo.fog_color[0] = 0.4f; atmo.fog_color[1] = 0.55f; atmo.fog_color[2] = 0.7f;
+  atmo.fog_density = 0.03f;
+  atmo.fog_height = 2.0f;
+  atmo.fog_height_falloff = 0.1f;
+  atmo.fog_max_opacity = 0.6f;
+  REQUIRE(atlantis_rt_set_atmosphere_override(rt, &atmo) == ATLANTIS_RESULT_OK);
+
+  AtlantisGlobalWind wind{};
+  wind.struct_size = sizeof(AtlantisGlobalWind);
+  wind.direction_xz[0] = 1.0f; wind.direction_xz[1] = 0.5f;
+  wind.strength = 1.2f;
+  wind.time_seconds = 1.5f;
+  wind.gust_frequency = 1.4f;
+  wind.gust_spatial_scale = 0.25f;
+  wind.flutter_strength = 0.18f;
+  wind.height_scale = 1.5f;
+  REQUIRE(atlantis_rt_wind_set_global(rt, &wind) == ATLANTIS_RESULT_OK);
+
+  AtlantisMeshWindProfile windProf{};
+  windProf.struct_size = sizeof(AtlantisMeshWindProfile);
+  windProf.base_mesh_guid = lodMeshGuids[0];
+  windProf.amplitude = 0.25f;
+  windProf.height_anchor = 0.2f;
+  windProf.frequency_scale = 1.1f;
+  REQUIRE(atlantis_rt_wind_register_mesh_profile(rt, &windProf) == ATLANTIS_RESULT_OK);
+
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+  const std::filesystem::path lightWindCapPng = capDir / "frame_light_wind.png";
+  std::filesystem::create_directories(capDir, capEc);
+  REQUIRE(atlantis_rt_capture_frame_png(rt, lightWindCapPng.generic_string().c_str(), &capW, &capH) ==
+          ATLANTIS_RESULT_OK);
+  CHECK(capW > 0u);
+  CHECK(capH > 0u);
+  std::filesystem::remove_all(capDir, capEc);
+
+  REQUIRE(atlantis_rt_set_dynamic_lights(rt, nullptr, 0u) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_set_atmosphere_override(rt, nullptr) == ATLANTIS_RESULT_OK);
+  CHECK(atlantis_rt_wind_set_global(rt, nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  wind.strength = 0.0f;
+  REQUIRE(atlantis_rt_wind_set_global(rt, &wind) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_wind_unregister_mesh_profile(rt, &lodMeshGuids[0]) == ATLANTIS_RESULT_OK);
+  CHECK(atlantis_rt_wind_unregister_mesh_profile(rt, &lodMeshGuids[0]) == ATLANTIS_RESULT_NOT_FOUND);
 
   REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);

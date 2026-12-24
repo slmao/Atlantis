@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -60,6 +61,9 @@ class LodHost {
 
   [[nodiscard]] const atlantis::renderer::MeshLodGroup* findGroup(
       atlantis::asset_system::AssetId baseMeshId) const noexcept;
+  // Spec 0289 R3: resolves the owning baseMeshId when an entity references any level mesh of a registered MeshLodGroup.
+  [[nodiscard]] std::optional<atlantis::asset_system::AssetId> findBaseMeshForLevel(
+      atlantis::asset_system::AssetId levelMeshId) const noexcept;
 
   // Attaches matching MeshLodGroup and (when trackHysteresis) stable per-entity hysteresis slot onto item.
   void attachToDrawItem(atlantis::world::ecs::EntityId entity, atlantis::asset_system::AssetId meshAsset,

@@ -1,0 +1,128 @@
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+
+namespace Atlantis.Engine;
+
+// Spec 0289 R5 / ADR 0326 D1: immediate-mode runtime dynamic local light kind.
+public enum DynamicLightKind : uint
+{
+    Point = 0,
+    Spot = 1,
+}
+
+// Immediate-mode dynamic Point or Spot light descriptor submitted per frame (linear HDR RGB).
+public readonly record struct DynamicLight(
+    DynamicLightKind Kind,
+    Vector3 Position,
+    float Range,
+    Vector3 Color,
+    float Intensity = 1.0f,
+    Vector3 Direction = default,
+    float InnerConeRadians = 0.4f,
+    float OuterConeRadians = 0.6f,
+    int Priority = 0)
+{
+    public static DynamicLight Point(
+        Vector3 position,
+        float range,
+        Vector3 color,
+        float intensity = 1.0f,
+        int priority = 0) =>
+        new(
+            Kind: DynamicLightKind.Point,
+            Position: position,
+            Range: range,
+            Color: color,
+            Intensity: intensity,
+            Direction: -Vector3.UnitY,
+            InnerConeRadians: 0.0f,
+            OuterConeRadians: 0.0f,
+            Priority: priority);
+
+    public static DynamicLight Spot(
+        Vector3 position,
+        Vector3 direction,
+        float range,
+        Vector3 color,
+        float intensity = 1.0f,
+        float innerConeRadians = 0.35f,
+        float outerConeRadians = 0.55f,
+        int priority = 0) =>
+        new(
+            Kind: DynamicLightKind.Spot,
+            Position: position,
+            Range: range,
+            Color: color,
+            Intensity: intensity,
+            Direction: direction,
+            InnerConeRadians: innerConeRadians,
+            OuterConeRadians: outerConeRadians,
+            Priority: priority);
+}
+
+// Optional per-frame directional sun and height-fog override (Spec 0289 R2, R5).
+public readonly record struct AtmosphereOverride(
+    bool OverrideSunColorIntensity = false,
+    Vector3 SunColor = default,
+    float SunIntensity = 1.0f,
+    bool OverrideSunDirection = false,
+    Vector3 SunDirection = default,
+    bool OverrideFog = false,
+    Vector3 FogColor = default,
+    float FogDensity = 0.0f,
+    float FogHeight = 0.0f,
+    float FogHeightFalloff = 0.0f,
+    float FogMaxOpacity = 1.0f);
+
+// Immediate-mode dynamic local light and atmosphere override surface exposed on IGameContext.Lights (Spec 0289 R5).
+public interface ILightView
+{
+    int MaxLights => 64;
+    int Count { get; }
+    void Clear();
+    void Submit(in DynamicLight light);
+    void SetAtmosphereOverride(in AtmosphereOverride atmosphere);
+    void ClearAtmosphereOverride();
+}
+
+public sealed class EmptyLightView : ILightView
+{
+    public static readonly EmptyLightView Instance = new();
+    private EmptyLightView() { }
+
+    public int Count => 0;
+    public void Clear() { }
+    public void Submit(in DynamicLight light) { }
+    public void SetAtmosphereOverride(in AtmosphereOverride atmosphere) { }
+    public void ClearAtmosphereOverride() { }
+}
+
+// Pure-managed deterministic recorder for ReplayRunner and headless unit tests (Spec 0289 R5).
+public sealed class HeadlessLightView : ILightView
+{
+    private readonly List<DynamicLight> _lights = new(64);
+    private AtmosphereOverride? _atmosphereOverride;
+
+    public int Count => _lights.Count;
+    public IReadOnlyList<DynamicLight> Lights => _lights;
+    public AtmosphereOverride? CurrentAtmosphereOverride => _atmosphereOverride;
+
+    public void Clear() => _lights.Clear();
+
+    public void Submit(in DynamicLight light)
+    {
+        if (_lights.Count < 64)
+            _lights.Add(light);
+    }
+
+    public void SetAtmosphereOverride(in AtmosphereOverride atmosphere) => _atmosphereOverride = atmosphere;
+
+    public void ClearAtmosphereOverride() => _atmosphereOverride = null;
+
+    public void ClearAll()
+    {
+        _lights.Clear();
+        _atmosphereOverride = null;
+    }
+}

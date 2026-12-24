@@ -36,9 +36,11 @@
 #include <atlantis/runtime/decal_host.h>
 #include <atlantis/runtime/vfx_host.h>
 #include <atlantis/runtime/hud_host.h>
+#include <atlantis/runtime/light_host.h>
 #include <atlantis/runtime/lod_host.h>
 #include <atlantis/runtime/ui_render_host.h>
 #include <atlantis/runtime/water_host.h>
+#include <atlantis/runtime/wind_host.h>
 #include <atlantis/runtime/environment_realization.h>
 #include <atlantis/runtime/exit_reason.h>
 #include <atlantis/runtime/frame_overlay.h>
@@ -531,7 +533,7 @@ class RuntimeApplication {
   [[nodiscard]] bool unregisterMeshLodGroup(const atlantis::asset_system::AssetGuid& baseMeshGuid);
   [[nodiscard]] bool setGlobalLodBias(float lodBias, std::int32_t forcedLod) noexcept;
   [[nodiscard]] RuntimeLodStats lodStats() const noexcept;
-  // Hardware-instanced 3D VFX particle & ribbon host (Spec 0287 R3 / Spec 0288 R5 / Spec 0292 R1 / ADR 0324-0329).
+  // Hardware-instanced 3D VFX particle & ribbon host (Spec 0291 R3 / Spec 0292 R5 / Spec 0296 R1 / ADR 0327-0332).
   [[nodiscard]] std::optional<std::uint32_t> registerVfxProgramAvfx(std::span<const std::byte> avfxBytes);
   [[nodiscard]] std::optional<std::uint32_t> registerVfxProgramAsset(const atlantis::asset_system::AssetGuid& assetGuid);
   [[nodiscard]] bool reloadVfxProgramAvfx(std::uint32_t handle, std::span<const std::byte> avfxBytes);
@@ -549,6 +551,19 @@ class RuntimeApplication {
   void syncAttachedVfxInstances();
   [[nodiscard]] VfxHost& vfxHost() noexcept { return vfxHost_; }
   [[nodiscard]] const VfxHost& vfxHost() const noexcept { return vfxHost_; }
+  // Dynamic local Point/Spot lights & runtime atmosphere overrides (Spec 0298 R2 / ADR 0333 D1-D2).
+  [[nodiscard]] bool setDynamicLights(std::span<const DynamicLightCommand> lights);
+  void clearDynamicLights() noexcept;
+  [[nodiscard]] std::size_t dynamicLightCount() const noexcept;
+  [[nodiscard]] bool setAtmosphereOverride(const std::optional<AtmosphereOverrideCommand>& overrideCmd) noexcept;
+  void clearAtmosphereOverride() noexcept;
+  [[nodiscard]] bool hasAtmosphereOverride() const noexcept;
+  // Hardware-instanced vegetation wind sway (Spec 0298 R3 / ADR 0333 D3).
+  [[nodiscard]] bool setGlobalWind(const GlobalWindState& state) noexcept;
+  [[nodiscard]] GlobalWindState globalWind() const noexcept;
+  [[nodiscard]] bool registerMeshWindProfile(const MeshWindProfile& profile);
+  [[nodiscard]] bool unregisterMeshWindProfile(const atlantis::asset_system::AssetGuid& baseMeshGuid) noexcept;
+  [[nodiscard]] std::size_t meshWindProfileCount() const noexcept;
   [[nodiscard]] std::optional<std::uint32_t> loadAudioWav(const std::string& utf8Path);
   [[nodiscard]] bool unloadAudioClip(std::uint32_t clipId);
   [[nodiscard]] bool playAudioSfx(std::uint32_t clipId, float volume, float pitch, float pan = 0.0f);
@@ -758,6 +773,8 @@ class RuntimeApplication {
 
   VfxHost vfxHost_;
   std::vector<VfxEntityAttachment> vfxEntityAttachments_;
+  DynamicLightHost lightHost_;
+  WindHost windHost_;
   AudioHost audioHost_;
   std::unique_ptr<atlantis::rhi::Buffer> cameraBuffer_;
 

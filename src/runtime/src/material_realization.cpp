@@ -319,7 +319,7 @@ struct ShaderPairRef {
     // compile_and_validate.cpp's own note; Runtime may not include a
     // Renderer private header.
     case atlantis::asset_system::MaterialKind::PbrDirectLit:
-      return 112;
+      return 128;
     // Plan 0035 Milestone 2 (ADR-0081): PbrClearcoat's own independent
     // 96-byte layout (PbrClearcoatPushConstants,
     // src/renderer/src/pbr_clearcoat_push_constants.h) -- numerically

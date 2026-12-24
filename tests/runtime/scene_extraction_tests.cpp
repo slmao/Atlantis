@@ -1379,12 +1379,16 @@ TEST_CASE("ClusterLightData and DirectionalShadowCascadeData: camera uniform fit
                  atlantis::runtime::kCameraUniformClusterOffsetBytes + sizeof(atlantis::runtime::ClusterLightData));
   STATIC_REQUIRE(atlantis::runtime::kCameraUniformShadowCascadeOffsetBytes == 13328);
   STATIC_REQUIRE(sizeof(atlantis::runtime::DirectionalShadowCascadeData) == 320);
+  STATIC_REQUIRE(atlantis::runtime::kCameraUniformSpotOffsetBytes == 13648);
+  STATIC_REQUIRE(sizeof(atlantis::runtime::LocalLightSpotData) == 1024);
+  STATIC_REQUIRE(atlantis::runtime::kCameraUniformWindOffsetBytes == 14672);
+  STATIC_REQUIRE(sizeof(atlantis::runtime::VegetationWindData) == 32);
   STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes ==
-                 atlantis::runtime::kCameraUniformShadowCascadeOffsetBytes +
-                     sizeof(atlantis::runtime::DirectionalShadowCascadeData));
-  STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes == 13648);
+                 atlantis::runtime::kCameraUniformWindOffsetBytes +
+                     sizeof(atlantis::runtime::VegetationWindData));
+  STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes == 14704);
   STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes + 16 <= 16384);
-  STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes + 128 == 13776);
+  STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes + 128 == 14832);
 }
 
 TEST_CASE("computeDirectionalShadowCascades(): splits, 8-corner containment, texel snapping, and rotation invariance "

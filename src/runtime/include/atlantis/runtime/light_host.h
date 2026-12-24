@@ -1,0 +1,88 @@
+#pragma once
+
+#include <atlantis/runtime/scene_extraction.h>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace atlantis::runtime {
+
+// Spec 0289 R2 / ADR 0326 D1-D2: immediate-mode runtime dynamic local light kind.
+enum class DynamicLightKind : std::uint32_t {
+  Point = 0,
+  Spot = 1,
+};
+
+// Immediate-mode dynamic Point or Spot light submitted per frame (linear HDR RGB).
+struct DynamicLightCommand {
+  DynamicLightKind kind = DynamicLightKind::Point;
+  std::array<float, 3> position{};
+  float range = 10.0f;
+  std::array<float, 3> color{1.0f, 1.0f, 1.0f};
+  float intensity = 1.0f;
+  std::array<float, 3> direction{0.0f, -1.0f, 0.0f};  // world dir from light toward scene (Spot only)
+  float innerConeRadians = 0.4f;
+  float outerConeRadians = 0.6f;
+  std::int32_t priority = 0;
+};
+
+// Optional per-frame directional sun and height-fog override (Spec 0289 R2 / ADR 0326 D2).
+struct AtmosphereOverrideCommand {
+  bool overrideSunColorIntensity = false;
+  std::array<float, 3> sunColor{1.0f, 1.0f, 1.0f};
+  float sunIntensity = 1.0f;
+  bool overrideSunDirection = false;
+  std::array<float, 3> sunDirection{0.0f, -1.0f, 0.0f};
+  bool overrideFog = false;
+  std::array<float, 3> fogColor{0.6f, 0.7f, 0.8f};
+  float fogDensity = 0.0f;
+  float fogHeight = 0.0f;
+  float fogHeightFalloff = 0.0f;
+  float fogMaxOpacity = 1.0f;
+};
+
+// Pure-CPU, zero-GPU-allocation Runtime host for dynamic Point/Spot lights and live atmosphere overrides.
+// Frame-thread-only; not thread-safe.
+class DynamicLightHost {
+ public:
+  static constexpr std::uint32_t kMaxDynamicLights = kMaxPointLights;
+
+  [[nodiscard]] static bool validateLight(const DynamicLightCommand& cmd) noexcept;
+  [[nodiscard]] static bool validateAtmosphereOverride(const AtmosphereOverrideCommand& cmd) noexcept;
+
+  // Atomically validates and replaces active dynamic lights; leaves prior list untouched on failure.
+  [[nodiscard]] bool setDynamicLights(std::span<const DynamicLightCommand> lights);
+  void clearDynamicLights() noexcept;
+
+  // Atomically validates and replaces atmosphere override; nullopt clears override.
+  [[nodiscard]] bool setAtmosphereOverride(const std::optional<AtmosphereOverrideCommand>& overrideCmd) noexcept;
+  void clearAtmosphereOverride() noexcept;
+
+  void clearAll() noexcept;
+
+  [[nodiscard]] bool hasDynamicLights() const noexcept { return !lights_.empty(); }
+  [[nodiscard]] std::size_t dynamicLightCount() const noexcept { return lights_.size(); }
+  [[nodiscard]] bool hasAtmosphereOverride() const noexcept { return atmosphereOverride_.has_value(); }
+  [[nodiscard]] const std::optional<AtmosphereOverrideCommand>& atmosphereOverride() const noexcept {
+    return atmosphereOverride_;
+  }
+
+  // Merges dynamic lights after static scene lights in FrameLightingData (up to kMaxPointLights = 64)
+  // and populates LocalLightSpotData. When static + dynamic > 64, sorts dynamic lights deterministically
+  // by (priority desc, distanceSqToCamera asc, submissionIndex asc) with 0 heap allocations.
+  void mergeIntoFrameLighting(FrameLightingData& lighting, LocalLightSpotData& spotData,
+                              const std::array<float, 3>& cameraWorldPosition) const noexcept;
+
+  // Applies active sun color/intensity/direction and height-fog overrides onto extracted frame state.
+  void applyAtmosphereOverride(FrameLightingData& lighting, FogData& fog) const noexcept;
+
+ private:
+  std::vector<DynamicLightCommand> lights_;
+  std::optional<AtmosphereOverrideCommand> atmosphereOverride_;
+};
+
+}  // namespace atlantis::runtime

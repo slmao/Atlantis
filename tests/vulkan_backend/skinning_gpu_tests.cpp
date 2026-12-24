@@ -102,7 +102,7 @@ using atlantis::rhi::VertexInputLayout;
 using atlantis::shader_system::loadShaderManifest;
 using atlantis::shader_system::ShaderManifest;
 
-constexpr std::size_t kCameraUniformBytes = 13632;
+constexpr std::size_t kCameraUniformBytes = 14704;
 
 struct MeshVertex60 {
   float pos[3];
@@ -519,7 +519,7 @@ TEST_CASE("VulkanDevice::createPipeline() rejects invalid binding-2 skinning lay
         .vertexInputLayout = bad,
         .colorFormat = HdrFormat::Rgba16Float,
         .depthFormat = DepthFormat::D32Sfloat,
-        .pushConstantSizeBytes = 112,
+        .pushConstantSizeBytes = 128,
         .sampledTextureBindingCount = 4,
         .hasVertexStorageBuffer = true,
     });
@@ -536,7 +536,7 @@ TEST_CASE("VulkanDevice::createPipeline() rejects invalid binding-2 skinning lay
         .vertexInputLayout = bad,
         .colorFormat = HdrFormat::Rgba16Float,
         .depthFormat = DepthFormat::D32Sfloat,
-        .pushConstantSizeBytes = 112,
+        .pushConstantSizeBytes = 128,
         .sampledTextureBindingCount = 4,
         .hasVertexStorageBuffer = true,
     });
@@ -553,7 +553,7 @@ TEST_CASE("VulkanDevice::createPipeline() rejects invalid binding-2 skinning lay
         .vertexInputLayout = bad,
         .colorFormat = HdrFormat::Rgba16Float,
         .depthFormat = DepthFormat::D32Sfloat,
-        .pushConstantSizeBytes = 112,
+        .pushConstantSizeBytes = 128,
         .sampledTextureBindingCount = 4,
         .hasVertexStorageBuffer = true,
     });
@@ -568,7 +568,7 @@ TEST_CASE("VulkanDevice::createPipeline() rejects invalid binding-2 skinning lay
         .vertexInputLayout = validLayout,
         .colorFormat = HdrFormat::Rgba16Float,
         .depthFormat = DepthFormat::D32Sfloat,
-        .pushConstantSizeBytes = 112,
+        .pushConstantSizeBytes = 128,
         .sampledTextureBindingCount = 4,
         .hasVertexStorageBuffer = true,
     });
@@ -633,7 +633,7 @@ TEST_CASE(
       .vertexInputLayout = pbrNormalMapLayout60(),
       .colorFormat = HdrFormat::Rgba16Float,
       .depthFormat = DepthFormat::D32Sfloat,
-      .pushConstantSizeBytes = 112,
+      .pushConstantSizeBytes = 128,
       .sampledTextureBindingCount = 4,
   });
   REQUIRE(basePipe.isOk());
@@ -1016,7 +1016,7 @@ TEST_CASE("Deferred OpaqueRecords + 4-cascade CSM Opaque & Mask GPU vertex skinn
         .vertexInputLayout = pbrNormalMapLayout60(),
         .colorFormat = HdrFormat::Rgba16Float,
         .depthFormat = DepthFormat::D32Sfloat,
-        .pushConstantSizeBytes = 112,
+        .pushConstantSizeBytes = 128,
         .sampledTextureBindingCount = 4,
     });
     REQUIRE(p.isOk());

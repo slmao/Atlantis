@@ -25,6 +25,8 @@ add_library(atlantis_runtime_host STATIC
   src/lod_host.cpp
   src/vfx_evaluator.cpp
   src/vfx_host.cpp
+  src/light_host.cpp
+  src/wind_host.cpp
   src/audio_host.cpp
   src/runtime_application.cpp
   # Plan 0055 P5, P6, P8 (ADR-0106 D3, D5): the RuntimeControl implementation

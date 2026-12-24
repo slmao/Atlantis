@@ -187,6 +187,12 @@ internal static class Program
                 case "render-options":
                     TestRenderOptionsHeadless();
                     break;
+                case "lights-and-wind":
+                    TestLightsAndWindHeadless();
+                    break;
+                case "live-lights-and-wind":
+                    TestLiveLightsAndWind(opts);
+                    break;
                 case "live-render-diagnostics":
                     TestLiveRenderDiagnostics(opts);
                     break;
@@ -8663,5 +8669,215 @@ internal static class Program
         Assert(vfx.GetStats().ActiveInstances == 0u, "Stopped instance removed from active count");
         Assert(vfx.ReleaseTexture(tex) && !vfx.ReleaseTexture(tex), "Texture release is single-use");
         Assert(vfx.ReleaseProgram(prog) && !vfx.ReleaseProgram(prog), "Program release is single-use");
+    }
+
+    private static void TestLightsAndWindHeadless()
+    {
+        // Spec 0298 R5: C ABI v1.20 managed struct layout parity, Empty/Headless contracts, and 0 B steady-state allocation across 120 frames.
+        Assembly engineAsm = typeof(GameHost).Assembly;
+        static int NativeSizeOf(Assembly asm, string fullName)
+        {
+            Type? t = asm.GetType(fullName);
+            Assert(t is not null, $"Missing native interop type {fullName}");
+            return System.Runtime.InteropServices.Marshal.SizeOf(t!);
+        }
+        Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeDynamicLight") == 64, "NativeDynamicLight must be 64 bytes");
+        Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeAtmosphereOverride") == 64, "NativeAtmosphereOverride must be 64 bytes");
+        Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeGlobalWind") == 36, "NativeGlobalWind must be 36 bytes");
+        Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeMeshWindProfile") == 32, "NativeMeshWindProfile must be 32 bytes");
+
+        // Empty views are inert defaults.
+        ILightView emptyLights = EmptyLightView.Instance;
+        Assert(emptyLights.MaxLights == 64 && emptyLights.Count == 0, "EmptyLightView defaults mismatch");
+        DynamicLight samplePoint = DynamicLight.Point(new Vector3(1f, 2f, 3f), 8f, new Vector3(1f, 0.5f, 0.2f), 3f);
+        emptyLights.Submit(in samplePoint);
+        Assert(emptyLights.Count == 0, "EmptyLightView must remain empty");
+        IWindView emptyWind = EmptyWindView.Instance;
+        AssetGuid meshA = AssetGuid.Parse("11111111-1111-4111-8111-111111111111");
+        var profA = new MeshWindProfile(meshA, 0.35f, 0.4f, 1.2f);
+        Assert(!emptyWind.RegisterMeshProfile(in profA), "EmptyWindView.RegisterMeshProfile must return false");
+        Assert(!emptyWind.UnregisterMeshProfile(meshA), "EmptyWindView.UnregisterMeshProfile must return false");
+
+        // HeadlessLightView deterministic capture & 64-light cap.
+        var lights = new HeadlessLightView();
+        for (int i = 0; i < 70; ++i)
+        {
+            var pt = DynamicLight.Point(new Vector3(i, 1f, 0f), 6f, Vector3.One, 2f, priority: i);
+            lights.Submit(in pt);
+        }
+        Assert(lights.Count == 64 && lights.Lights.Count == 64, $"Expected 64 cap, got {lights.Count}");
+        var atmo = new AtmosphereOverride(
+            OverrideSunColorIntensity: true, SunColor: new Vector3(1f, 0.85f, 0.6f), SunIntensity: 2.5f,
+            OverrideSunDirection: true, SunDirection: new Vector3(0.2f, -1f, -0.3f),
+            OverrideFog: true, FogColor: new Vector3(0.3f, 0.45f, 0.6f), FogDensity: 0.04f, FogHeight: 4f, FogHeightFalloff: 0.1f, FogMaxOpacity: 0.7f);
+        lights.SetAtmosphereOverride(in atmo);
+        Assert(lights.CurrentAtmosphereOverride.HasValue && Math.Abs(lights.CurrentAtmosphereOverride.Value.SunIntensity - 2.5f) < 1e-5f,
+            "HeadlessLightView did not record AtmosphereOverride");
+        lights.ClearAtmosphereOverride();
+        Assert(!lights.CurrentAtmosphereOverride.HasValue, "ClearAtmosphereOverride must clear override");
+        lights.ClearAll();
+        Assert(lights.Count == 0, "ClearAll must clear lights");
+
+        // HeadlessWindView validation & CRUD.
+        var wind = new HeadlessWindView();
+        var validWind = new GlobalWind(new Vector2(1f, 0.5f), Strength: 1.2f, TimeSeconds: 0.5f);
+        wind.SetGlobal(in validWind);
+        Assert(Math.Abs(wind.CurrentGlobalWind.Strength - 1.2f) < 1e-5f, "HeadlessWindView did not store GlobalWind");
+        bool threwInvalidWind = false;
+        try
+        {
+            var invalidWind = new GlobalWind(Vector2.Zero, Strength: 1.0f);
+            wind.SetGlobal(in invalidWind);
+        }
+        catch (ArgumentOutOfRangeException) { threwInvalidWind = true; }
+        Assert(threwInvalidWind, "HeadlessWindView must reject active wind with zero DirectionXZ");
+
+        Assert(!wind.RegisterMeshProfile(new MeshWindProfile(default, 0.3f)), "Nil GUID profile must fail");
+        Assert(!wind.RegisterMeshProfile(new MeshWindProfile(meshA, -0.1f)), "Negative amplitude must fail");
+        Assert(!wind.RegisterMeshProfile(new MeshWindProfile(meshA, 0.3f, 0.2f, 0.0f)), "Non-positive frequency must fail");
+        Assert(wind.RegisterMeshProfile(in profA), "Valid MeshWindProfile must register");
+        Assert(wind.RegisteredProfiles.Count == 1, "Expected 1 registered profile");
+        Assert(wind.UnregisterMeshProfile(meshA), "First unregister must return true");
+        Assert(!wind.UnregisterMeshProfile(meshA), "Second unregister must return false");
+
+        // 0 B steady-state managed allocation across 120 frames (Spec 0298 R5 / Plan 0298 verification).
+        void RunOneSteadyFrame(int frame)
+        {
+            lights.Clear();
+            for (int i = 0; i < 16; ++i)
+            {
+                DynamicLight l = (i & 1) == 0
+                    ? DynamicLight.Point(new Vector3(i * 0.5f, 1.5f, 0f), 8f, new Vector3(1f, 0.7f, 0.3f), 4f, i)
+                    : DynamicLight.Spot(new Vector3(i * 0.5f, 2.5f, 1f), new Vector3(0f, -1f, 0f), 10f, new Vector3(0.3f, 0.6f, 1f), 6f, 0.25f, 0.5f, i);
+                lights.Submit(in l);
+            }
+            var frameAtmo = new AtmosphereOverride(
+                OverrideSunColorIntensity: true, SunColor: new Vector3(1f, 0.9f, 0.75f), SunIntensity: 2.0f + (frame & 1) * 0.05f,
+                OverrideFog: true, FogColor: new Vector3(0.25f, 0.35f, 0.45f), FogDensity: 0.02f, FogHeight: 3f, FogHeightFalloff: 0.1f, FogMaxOpacity: 0.6f);
+            lights.SetAtmosphereOverride(in frameAtmo);
+            var frameWind = new GlobalWind(new Vector2(0.8f, 0.6f), Strength: 1.1f, TimeSeconds: frame * (1f / 60f));
+            wind.SetGlobal(in frameWind);
+        }
+
+        for (int w = 0; w < 5; ++w) RunOneSteadyFrame(w);
+        long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int f = 0; f < 120; ++f) RunOneSteadyFrame(f);
+        long allocAfter = GC.GetAllocatedBytesForCurrentThread();
+        long deltaBytes = allocAfter - allocBefore;
+        Assert(deltaBytes == 0L, $"Expected 0 B steady-state allocation across 120 frames, observed {deltaBytes} B");
+
+        Console.WriteLine("PASS engine lights-and-wind (0 B steady-state alloc across 120 frames)");
+    }
+
+    private sealed class LiveLightsAndWindModule : IGameModule
+    {
+        private readonly string _basePng;
+        private readonly string _litPng;
+        private int _frame;
+        private long _steadyAllocStart;
+        public long SteadyAllocBytes { get; private set; } = -1;
+        public bool Completed { get; private set; }
+
+        public LiveLightsAndWindModule(string basePng, string litPng)
+        {
+            _basePng = basePng;
+            _litPng = litPng;
+        }
+
+        public void OnStart(IGameContext context)
+        {
+            Assert(context.Lights.MaxLights == 64, "LiveLightView.MaxLights must be 64");
+        }
+
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime) { }
+
+        public void OnUpdate(IGameContext context, float deltaTime)
+        {
+            _frame++;
+            if (_frame == 2)
+            {
+                Assert(context.Diagnostics.CaptureFramePng(_basePng, out _, out _), "base capture failed");
+                return;
+            }
+            if (_frame == 3)
+            {
+                SubmitFrameLightsAndWind(context, _frame);
+                return;
+            }
+            if (_frame == 4)
+            {
+                Assert(context.Diagnostics.CaptureFramePng(_litPng, out _, out _), "lit+atmo capture failed");
+                // Warm up steady-state P/Invoke buffers.
+                SubmitFrameLightsAndWind(context, _frame);
+                return;
+            }
+            if (_frame == 6)
+            {
+                _steadyAllocStart = GC.GetAllocatedBytesForCurrentThread();
+            }
+            if (_frame >= 6 && _frame < 126)
+            {
+                SubmitFrameLightsAndWind(context, _frame);
+                return;
+            }
+            if (_frame == 126)
+            {
+                SteadyAllocBytes = GC.GetAllocatedBytesForCurrentThread() - _steadyAllocStart;
+                context.Lights.Clear();
+                context.Lights.ClearAtmosphereOverride();
+                GlobalWind calm = GlobalWind.Calm;
+                context.Wind.SetGlobal(in calm);
+                Completed = true;
+                context.RequestExit();
+            }
+        }
+
+        private static void SubmitFrameLightsAndWind(IGameContext context, int frame)
+        {
+            context.Lights.Clear();
+            for (int i = 0; i < 8; ++i)
+            {
+                DynamicLight l = (i & 1) == 0
+                    ? DynamicLight.Point(new Vector3(-2f + i * 0.5f, 1.2f, 1.5f), 10f, new Vector3(1.0f, 0.35f, 0.1f), 14f, i)
+                    : DynamicLight.Spot(new Vector3(2f - i * 0.3f, 2.2f, 1.5f), new Vector3(0f, -1f, -0.3f), 12f, new Vector3(0.15f, 0.45f, 1.0f), 18f, 0.25f, 0.55f, i);
+                context.Lights.Submit(in l);
+            }
+            var atmo = new AtmosphereOverride(
+                OverrideSunColorIntensity: true, SunColor: new Vector3(1.0f, 0.75f, 0.4f), SunIntensity: 3.0f,
+                OverrideFog: true, FogColor: new Vector3(0.15f, 0.65f, 0.75f), FogDensity: 0.12f, FogHeight: 6f, FogHeightFalloff: 0.05f, FogMaxOpacity: 0.8f);
+            context.Lights.SetAtmosphereOverride(in atmo);
+            var wind = new GlobalWind(new Vector2(1.0f, 0.25f), Strength: 1.0f, TimeSeconds: frame * (1f / 60f));
+            context.Wind.SetGlobal(in wind);
+        }
+
+        public void OnShutdown(IGameContext context) { }
+    }
+
+    private static void TestLiveLightsAndWind(Dictionary<string, string> opts)
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_lights_wind_live_{Environment.ProcessId}_{Guid.NewGuid():N}");
+        string basePng = Path.Combine(tmpDir, "base.png");
+        string litPng = Path.Combine(tmpDir, "lit.png");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            var mod = new LiveLightsAndWindModule(basePng, litPng);
+            var liveOpts = BuildLiveOptions(opts, "Atlantis Live Lights & Wind Test", 140);
+            liveOpts.PresentMode = PresentMode.Immediate;
+            using var err = new StringWriter();
+            int rc = GameHost.Run(mod, liveOpts, out _, err);
+            Assert(rc == GameHost.ExitOk, $"live-lights-and-wind failed rc={rc}: {err}");
+            Assert(mod.Completed, "LiveLightsAndWindModule did not complete");
+            Assert(mod.SteadyAllocBytes == 0L, $"Expected 0 B live P/Invoke steady-state allocation across 120 frames, got {mod.SteadyAllocBytes} B");
+            byte[] baseBytes = File.ReadAllBytes(basePng);
+            byte[] litBytes = File.ReadAllBytes(litPng);
+            Assert(baseBytes.Length > 100 && litBytes.Length > 100, "Captured PNGs too small");
+            Assert(!baseBytes.AsSpan().SequenceEqual(litBytes), "Dynamic lights + atmosphere override capture must visually differ from baseline");
+            Console.WriteLine("PASS engine live-lights-and-wind (0 B live P/Invoke steady-state alloc across 120 frames)");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
     }
 }

@@ -1,3 +1,6 @@
+#include "../common/local_light_spot.slang"
+#include "../common/vegetation_wind.slang"
+
 struct DirectionalLightGpu {
     float3 direction;
     float shadowPcf;
@@ -54,6 +57,9 @@ struct CameraUniform {
     float4 shadowCascadeTexelWorldSize;
     float4 shadowCascadeDepthSpan;
     float4 shadowCascadeParams;
+    // Spec 0289 / ADR 0326 D1, D3: spot-cone parameters (1024 B @ 13648) + global wind (32 B @ 14672).
+    SpotConeGpu spotCones[64];
+    VegetationWindData vegetationWind;
 #ifdef ATLANTIS_PLANAR_REFLECTION
     float4 planarScreenToUv;
 #endif

@@ -40,6 +40,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
 
     internal bool SupportsAnimationPoseSubmission => _abiMinor >= 14u;
     internal bool SupportsAnimationLayeredPoses => _abiMinor >= 16u;
+    internal bool SupportsDynamicLightsAndWind => _abiMinor >= 20u;
 
     internal static nint ActiveHandle
     {
@@ -1475,6 +1476,84 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
             st.SpawnRejected, st.TotalTicksStepped, st.CumulativeParticleTicks);
     }
 
+    internal void SetDynamicLights(ReadOnlySpan<NativeDynamicLight> lights)
+    {
+        if (!SupportsDynamicLightsAndWind) return;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc;
+        if (lights.IsEmpty)
+        {
+            rc = NativeMethods.atlantis_rt_set_dynamic_lights(_handle, null, 0u);
+        }
+        else
+        {
+            fixed (NativeDynamicLight* ptr = lights)
+            {
+                rc = NativeMethods.atlantis_rt_set_dynamic_lights(_handle, ptr, (uint)lights.Length);
+            }
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetDynamicLights(count={lights.Length}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void SetAtmosphereOverride(in AtmosphereOverride atmosphere)
+    {
+        if (!SupportsDynamicLightsAndWind) return;
+        NativeAtmosphereOverride native = NativeAtmosphereOverride.From(in atmosphere);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_set_atmosphere_override(_handle, &native);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetAtmosphereOverride failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void ClearAtmosphereOverride()
+    {
+        if (!SupportsDynamicLightsAndWind) return;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_set_atmosphere_override(_handle, null);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"ClearAtmosphereOverride failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void SetGlobalWind(in GlobalWind wind)
+    {
+        if (!SupportsDynamicLightsAndWind) return;
+        NativeGlobalWind native = NativeGlobalWind.From(in wind);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_wind_set_global(_handle, in native);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetGlobalWind failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal bool RegisterMeshWindProfile(in MeshWindProfile profile)
+    {
+        if (!SupportsDynamicLightsAndWind) return false;
+        NativeMeshWindProfile native = NativeMeshWindProfile.From(in profile);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_wind_register_mesh_profile(_handle, in native);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        return rc == (int)NativeResult.Ok;
+    }
+
+    internal bool UnregisterMeshWindProfile(AssetGuid baseMeshGuid)
+    {
+        if (!SupportsDynamicLightsAndWind || baseMeshGuid.IsNil) return false;
+        var guid = NativeGuid.FromAsset(baseMeshGuid);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_wind_unregister_mesh_profile(_handle, in guid);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        return rc == (int)NativeResult.Ok;
+    }
     private static TransformData ToManaged(in NativeTransform tr) =>
         new(new Vector3(tr.PosX, tr.PosY, tr.PosZ),
             new Vector3(tr.EulerX, tr.EulerY, tr.EulerZ),

@@ -78,6 +78,8 @@ add_executable(atlantis_runtime_tests
   decal_host_tests.cpp
   water_host_tests.cpp
   lod_host_tests.cpp
+  light_host_tests.cpp
+  wind_host_tests.cpp
   scene_switch_tests.cpp
   async_asset_loader_tests.cpp
   animation_host_tests.cpp
@@ -196,6 +198,8 @@ add_executable(atlantis_runtime_gpu_tests
   dynamic_catalog_gpu_tests.cpp
   # Review A1-A5: animation short-clip/reclamation/crowd-cache & capture sync/inactive-filter tests.
   animation_capture_correctness_gpu_tests.cpp
+  # Spec 0289 / ADR 0326: dynamic Point/Spot lights, atmosphere override, and hardware-instanced wind sway GPU tests.
+  dynamic_light_and_wind_gpu_tests.cpp
 )
 
 target_link_libraries(atlantis_runtime_gpu_tests

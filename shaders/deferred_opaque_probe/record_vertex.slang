@@ -12,6 +12,9 @@ float3 cofactorNormal(float4x4 objectToWorld, float3 n) {
 Varying vertexMain(VertexInput input) {
     Varying output;
     float4 worldPos4 = mul(material.objectToWorld, float4(input.position, 1.0));
+    float3 rootWorld = mul(material.objectToWorld, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+    worldPos4.xyz = applyVegetationWind(worldPos4.xyz, input.position, rootWorld, camera.vegetationWind,
+                                        material.windAmplitude, material.windHeightAnchor, material.windFrequency);
     output.position = mul(camera.projection, mul(camera.view, worldPos4));
     output.worldPosition = worldPos4.xyz;
     output.worldNormal = cofactorNormal(material.objectToWorld, input.normal);

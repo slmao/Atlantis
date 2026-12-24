@@ -43,9 +43,13 @@ using atlantis::runtime::DirectionalShadowCascadeData;
 using atlantis::runtime::FogData;
 using atlantis::runtime::FrameLightingData;
 using atlantis::runtime::ClusterLightData;
+using atlantis::runtime::LocalLightSpotData;
+using atlantis::runtime::VegetationWindData;
 using atlantis::runtime::kCameraUniformBufferSizeBytes;
 using atlantis::runtime::kCameraUniformClusterOffsetBytes;
 using atlantis::runtime::kCameraUniformShadowCascadeOffsetBytes;
+using atlantis::runtime::kCameraUniformSpotOffsetBytes;
+using atlantis::runtime::kCameraUniformWindOffsetBytes;
 using atlantis::runtime::kClusterCount;
 using atlantis::runtime::kCameraUniformFogOffsetBytes;
 using atlantis::runtime::kCameraUniformIrradianceShOffsetBytes;
@@ -164,9 +168,9 @@ struct FieldLayout {
 }  // namespace
 
 TEST_CASE("PbrPushConstants: real Slang reflection (both stages, ATLANTIS's own transformed schema) reports "
-          "exactly {offset:0, size:112}, matching sizeof(PbrPushConstants)",
+          "exactly {offset:0, size:128}, matching sizeof(PbrPushConstants)",
           "[shader_system][runtime][pbr][reflection]") {
-  static_assert(sizeof(PbrPushConstants) == 112);  // Plan 0041 Milestone 2: 96 + emissiveFactor
+  static_assert(sizeof(PbrPushConstants) == 128);  // Spec 0289: 112 + 16 B vegetation wind tail
 
   auto vertexResult = loadReflectionMetadata(std::string(ATLANTIS_RUNTIME_PBR_DIRECT_LIT_SHADER_DIR) +
                                               "/pbr_direct_lit.vert.refl.json");
@@ -503,7 +507,21 @@ TEST_CASE("CameraUniform: a real slangc reflection of every one of the eleven de
             static_cast<long>(kCameraUniformShadowCascadeOffsetBytes + offsetof(DirectionalShadowCascadeData, params)));
       CHECK(shadowCascadeParams->size == 16);
       CHECK(shadowCascadeParams->offset + shadowCascadeParams->size ==
-            static_cast<long>(kCameraUniformBufferSizeBytes));  // 13648
+            static_cast<long>(kCameraUniformSpotOffsetBytes));  // 13648
+      // Spec 0289 / ADR 0326 D1, D3: LocalLightSpotData (1024 B @ 13648) + VegetationWindData (32 B @ 14672) = 14704 B.
+      const auto spotCones = findFieldLayout(*jsonText, "spotCones");
+      const auto vegetationWind = findFieldLayout(*jsonText, "vegetationWind");
+      REQUIRE(spotCones.has_value());
+      REQUIRE(vegetationWind.has_value());
+      CHECK(spotCones->offset == static_cast<long>(kCameraUniformSpotOffsetBytes));  // 13648
+      CHECK(spotCones->elementStride == static_cast<long>(sizeof(LocalLightSpotData::SpotConeGpu)));  // 16
+      CHECK(spotCones->size == static_cast<long>(sizeof(LocalLightSpotData)));  // 1024
+      CHECK(spotCones->offset + spotCones->size == static_cast<long>(kCameraUniformWindOffsetBytes));  // 14672
+      CHECK(vegetationWind->offset == static_cast<long>(kCameraUniformWindOffsetBytes));  // 14672
+      CHECK(vegetationWind->size == static_cast<long>(sizeof(VegetationWindData)));  // 32
+      CHECK(vegetationWind->offset + vegetationWind->size ==
+            static_cast<long>(kCameraUniformBufferSizeBytes));  // 14704
+      CHECK(kCameraUniformBufferSizeBytes + 16 <= 16384);
       ++fogBlocksChecked;
     }
     ++shadersChecked;
@@ -561,8 +579,8 @@ TEST_CASE("PBR push constants: a real slangc reflection of every one of the ten 
   };
   static_assert(std::size(cases) == 10);
   static_assert(sizeof(PbrSheenPushConstants) == 128);  // exactly the Vulkan-guaranteed maxPushConstantsSize
-  // Plan 0042 Milestone 2: the rename grew nothing.
-  static_assert(sizeof(PbrPushConstants) == 112 && sizeof(PbrClearcoatPushConstants) == 112 &&
+  // Spec 0289: PbrPushConstants reaches 128 B with the 16 B vegetation wind tail; Clearcoat/Aniso stay 112 B.
+  static_assert(sizeof(PbrPushConstants) == 128 && sizeof(PbrClearcoatPushConstants) == 112 &&
                 sizeof(PbrAnisotropicPushConstants) == 112);
 
   const fs::path outputDir = fs::temp_directory_path() / "atlantis_push_constant_10_of_10_cross_check_tests";

@@ -50,7 +50,7 @@ using atlantis::diffuse_gi_oracle::Vec3;
 using atlantis::shader_system::loadShaderManifest;
 using atlantis::shader_system::ShaderManifest;
 
-constexpr std::size_t kCameraUniformBytes = 13632;
+constexpr std::size_t kCameraUniformBytes = 14704;
 constexpr float kPi = 3.14159265358979323846f;
 
 struct MeshVertex60 {
@@ -538,7 +538,7 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
         .vertexInputLayout = pbrLayout60(),
         .colorFormat = HdrFormat::Rgba16Float,
         .depthFormat = DepthFormat::D32Sfloat,
-        .pushConstantSizeBytes = 112,
+        .pushConstantSizeBytes = 128,
         .sampledTextureBindingCount = 3,
     });
     REQUIRE(p.isOk());

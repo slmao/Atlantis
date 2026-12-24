@@ -1521,6 +1521,7 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
   };
   lodHost_.clearGroups();
   lodMeshPins_.clear();
+  lightHost_.clearAll();
   animationHost_.clear();
   if (clearHud) {
     hudHost_.setCommands({});
@@ -1529,6 +1530,7 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
     waterHost_.clearWaterSurfaces();
     vfxEntityAttachments_.clear();
     vfxHost_.setSceneGeneration(sceneGeneration_ + 1U);
+    windHost_.clearAll();
   }
   std::erase_if(meshResourceMap_, unreferenced(meshes));
   std::erase_if(pickGeometry_, unreferenced(meshes));
@@ -1885,7 +1887,8 @@ renderer::PlanarReflectionInput RuntimeApplication::writePlanarReflection(
 
 namespace {
 std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const FrameLightingData& lights,
-                              float shadowOffset, float shadowWidth, float shadowCascadeDistance, const FogData& fog) {
+                              const LocalLightSpotData& spots, float shadowOffset, float shadowWidth,
+                              float shadowCascadeDistance, const FogData& fog) {
   std::uint64_t digest = 14695981039346656037ULL;
   const auto mix = [&](std::uint64_t value) { digest = (digest ^ value) * 1099511628211ULL; };
   for (const auto& draw : draws) {
@@ -1898,6 +1901,9 @@ std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const F
     }
   }
   for (const auto byte : std::as_bytes(std::span(&lights, 1))) mix(std::to_integer<unsigned>(byte));
+  for (std::uint32_t i = 0; i < std::min(lights.pointLightCount, kMaxPointLights); ++i) {
+    for (const auto byte : std::as_bytes(std::span(&spots.spotCones[i], 1))) mix(std::to_integer<unsigned>(byte));
+  }
   for (const auto byte : std::as_bytes(std::span(&fog, 1))) mix(std::to_integer<unsigned>(byte));
   mix(std::bit_cast<std::uint32_t>(shadowOffset));
   mix(std::bit_cast<std::uint32_t>(shadowWidth));
@@ -2299,8 +2305,6 @@ void RuntimeApplication::runFrame() {
   // value-initializes a fresh result every call).
   auto* lightingData = reinterpret_cast<FrameLightingData*>(cameraData + 32);
   FrameLightingData frameLighting = lightingResult.value();
-  ATL_PROFILE_VALUE("lights_directional", lightingResult.value().directionalLightCount);
-  ATL_PROFILE_VALUE("lights_point", lightingResult.value().pointLightCount);
 
   // Plan 0023 Milestone 2 (ADR-0062's own Accepted Amendment): tail-only
   // CameraWorldPositionData write, unconditional every frame like the
@@ -2316,6 +2320,15 @@ void RuntimeApplication::runFrame() {
   // drawFrame()'s back-to-front ordering of blended draws.
   [[maybe_unused]] const std::array<float, 3> cameraWorldPosition{cameraWorldPositionData->x, cameraWorldPositionData->y,
                                                                   cameraWorldPositionData->z};
+
+  // Spec 0289 R2 / ADR 0326 D1-D2: apply live atmosphere overrides and merge dynamic Point/Spot lights
+  // before shadow computation, ClusterLightData build, and temporalContent() digesting.
+  FogData frameFog = extractFogData(cameraComponent.fog);
+  lightHost_.applyAtmosphereOverride(frameLighting, frameFog);
+  LocalLightSpotData spotData{};
+  lightHost_.mergeIntoFrameLighting(frameLighting, spotData, cameraWorldPosition);
+  ATL_PROFILE_VALUE("lights_directional", frameLighting.directionalLightCount);
+  ATL_PROFILE_VALUE("lights_point", frameLighting.pointLightCount);
 
   // Plan 0025/P3: the final 144 bytes are SH9 float4 coefficients. During
   // first-frame realization they come from the still-owned CPU payload; on
@@ -2344,11 +2357,11 @@ void RuntimeApplication::runFrame() {
   // also empty, so neither value is ever actually read by
   // computeShadowFactor() (pbr_direct_lit.slang/pbr_ibl.slang) in that
   // case.
-  const bool hasDirectionalLight = lightingResult.value().directionalLightCount > 0;
+  const bool hasDirectionalLight = frameLighting.directionalLightCount > 0;
   Mat4 lightSpaceView = identityMatrix();
   Mat4 lightSpaceProjection = identityMatrix();
   if (hasDirectionalLight) {
-    const auto& gpuDirection = lightingResult.value().directionalLights[0].direction;
+    const auto& gpuDirection = frameLighting.directionalLights[0].direction;
     const CameraMatrices lightSpaceMatrices =
         computeShadowLightSpaceMatrices(Vec3{gpuDirection[0], gpuDirection[1], gpuDirection[2]}, shadowDepthOffset, shadowWidth);
     lightSpaceView = lightSpaceMatrices.view;
@@ -2362,18 +2375,18 @@ void RuntimeApplication::runFrame() {
   std::memcpy(shadowLightSpaceData + 16, lightSpaceProjection.data(), sizeof(float) * 16);
 
   // Plan 0043 P5 (Spec 0043 R5): the FogData tail, from the active
-  // camera, written unconditionally every frame -- density 0 (off) when
-  // the scene declares no fog.
+  // camera (with optional Spec 0289 AtmosphereOverride applied), written
+  // unconditionally every frame -- density 0 (off) when no fog is active.
   auto* fogData = reinterpret_cast<FogData*>(cameraData + kCameraUniformFogOffsetBytes / sizeof(float));
-  *fogData = extractFogData(cameraComponent.fog);
+  *fogData = frameFog;
 
-  // Plan 0061 Stage 2 (ADR-0122 D1-D2): the cluster masks, built on this thread from the lighting and
-  // camera matrices written above, into the region after FogData.
+  // Plan 0061 Stage 2 (ADR-0122 D1-D2): the cluster masks, built on this thread from the merged lighting
+  // and camera matrices written above, into the region after FogData.
   {
     ATL_PROFILE_SCOPE("ClusterBuild");
     // Built into a CPU-side local, then copied once: the mapped block is only ever written, never read back.
     const ClusterLightData clusterLightData =
-        buildClusterLightData(lightingResult.value(), extractionResult.value());
+        buildClusterLightData(frameLighting, extractionResult.value());
     std::memcpy(cameraData + kCameraUniformClusterOffsetBytes / sizeof(float), &clusterLightData, sizeof(clusterLightData));
   }
 
@@ -2624,6 +2637,9 @@ void RuntimeApplication::runFrame() {
       if (lodHost_.hasGroups()) {
         lodHost_.attachToDrawItem(renderable.entity, renderable.renderable.meshAsset, item, /*trackHysteresis=*/true);
       }
+      if (windHost_.hasProfiles()) {
+        windHost_.attachToDrawItem(renderable.renderable.meshAsset, item, &lodHost_);
+      }
       if constexpr (selectReceiver) item.planarReceiver = isPlanarReceiver(renderable);
       drawItems.push_back(item);
     }
@@ -2677,12 +2693,14 @@ void RuntimeApplication::runFrame() {
   };
   if (cameraComponent.temporalAntialiasing) {
     prepareInput.temporalContentDigest =
-        temporalContent(drawItems, frameLighting, shadowDepthOffset, shadowWidth, shadowCascadeDistance, *fogData);
+        temporalContent(drawItems, frameLighting, spotData, shadowDepthOffset, shadowWidth, shadowCascadeDistance,
+                        frameFog);
     if (frameLighting.localShadowPointSlot != 0) {
       FrameLightingData fallbackLighting = frameLighting;
       fallbackLighting.localShadowPointSlot = 0;
       prepareInput.temporalContentDigestFallback =
-          temporalContent(drawItems, fallbackLighting, shadowDepthOffset, shadowWidth, shadowCascadeDistance, *fogData);
+          temporalContent(drawItems, fallbackLighting, spotData, shadowDepthOffset, shadowWidth, shadowCascadeDistance,
+                          frameFog);
     } else {
       prepareInput.temporalContentDigestFallback = prepareInput.temporalContentDigest;
     }
@@ -2727,7 +2745,10 @@ void RuntimeApplication::runFrame() {
   } else {
     frameLighting.directionalShadowCascadeCount = 0;
   }
+  const VegetationWindData windData = windHost_.toUniformData();
   std::memcpy(cameraData + kCameraUniformShadowCascadeOffsetBytes / sizeof(float), &cascadeData, sizeof(cascadeData));
+  std::memcpy(cameraData + kCameraUniformSpotOffsetBytes / sizeof(float), &spotData, sizeof(spotData));
+  std::memcpy(cameraData + kCameraUniformWindOffsetBytes / sizeof(float), &windData, sizeof(windData));
   *lightingData = frameLighting;
   ATL_PROFILE_VALUE("uniform_write_bytes", kCameraUniformBufferSizeBytes + 128);  // camera buffer + light-space buffer
   std::memcpy(cameraData + 16, prepared.beautyCamera.projection.data(), sizeof(Mat4));
@@ -2840,6 +2861,7 @@ void RuntimeApplication::runFrame() {
                                                                      prepared.unjitteredCamera.projection))
                            : std::nullopt,
           .vfxParticles = preparedVfx ? &*preparedVfx : nullptr,
+          .wind = windHost_.isWindActive() ? std::optional(windHost_.toFrameWindParams()) : std::nullopt,
       });
   lodHost_.recordFrameStats(sceneEnd.stats);
   ATL_PROFILE_VALUE("renderables_drawn", sceneEnd.stats.primaryDrawn);
@@ -3990,6 +4012,8 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   uiRenderHost_.releaseGpuResources(device_.get());
   hudHost_.releaseGpuResources();
   lodHost_.clearGroups();
+  lightHost_.clearAll();
+  windHost_.clearAll();
   animationHost_.clear();
   meshResourceMap_.clear();
   // Plan 0028 Human-Approved Implementation Deviation: must release after
@@ -4450,6 +4474,38 @@ void RuntimeApplication::syncAttachedVfxInstances() {
   }
   vfxEntityAttachments_.resize(write);
 }
+
+bool RuntimeApplication::setDynamicLights(std::span<const DynamicLightCommand> lights) {
+  return lightHost_.setDynamicLights(lights);
+}
+
+void RuntimeApplication::clearDynamicLights() noexcept { lightHost_.clearDynamicLights(); }
+
+std::size_t RuntimeApplication::dynamicLightCount() const noexcept { return lightHost_.dynamicLightCount(); }
+
+bool RuntimeApplication::setAtmosphereOverride(const std::optional<AtmosphereOverrideCommand>& overrideCmd) noexcept {
+  return lightHost_.setAtmosphereOverride(overrideCmd);
+}
+
+void RuntimeApplication::clearAtmosphereOverride() noexcept { lightHost_.clearAtmosphereOverride(); }
+
+bool RuntimeApplication::hasAtmosphereOverride() const noexcept { return lightHost_.hasAtmosphereOverride(); }
+
+bool RuntimeApplication::setGlobalWind(const GlobalWindState& state) noexcept {
+  return windHost_.setGlobalWind(state);
+}
+
+GlobalWindState RuntimeApplication::globalWind() const noexcept { return windHost_.globalWind(); }
+
+bool RuntimeApplication::registerMeshWindProfile(const MeshWindProfile& profile) {
+  return windHost_.registerMeshProfile(profile);
+}
+
+bool RuntimeApplication::unregisterMeshWindProfile(const asset_system::AssetGuid& baseMeshGuid) noexcept {
+  return windHost_.unregisterMeshProfile(baseMeshGuid);
+}
+
+std::size_t RuntimeApplication::meshWindProfileCount() const noexcept { return windHost_.profileCount(); }
 
 std::optional<std::uint32_t> RuntimeApplication::loadAudioWav(const std::string& utf8Path) {
   return audioHost_.loadWavFile(utf8Path);

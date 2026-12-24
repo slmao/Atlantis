@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 19u
+#define ATLANTIS_CAPI_VERSION_MINOR 20u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -473,6 +473,62 @@ typedef struct AtlantisLodStats {
   int32_t forced_lod;
 } AtlantisLodStats;
 
+/* Dynamic local Point/Spot lights, atmosphere overrides & vegetation wind C ABI v1.19 types (Spec 0289 R4 / ADR 0326). */
+#define ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT 64u
+
+typedef enum AtlantisDynamicLightKind {
+  ATLANTIS_DYNAMIC_LIGHT_POINT = 0,
+  ATLANTIS_DYNAMIC_LIGHT_SPOT = 1
+} AtlantisDynamicLightKind;
+
+typedef struct AtlantisDynamicLight {
+  uint32_t struct_size;
+  uint32_t kind;
+  float position[3];
+  float range;
+  float color[3];
+  float intensity;
+  float direction[3];
+  float inner_cone_radians;
+  float outer_cone_radians;
+  int32_t priority;
+} AtlantisDynamicLight;
+
+typedef struct AtlantisAtmosphereOverride {
+  uint32_t struct_size;
+  uint8_t override_sun_color_intensity;
+  uint8_t override_sun_direction;
+  uint8_t override_fog;
+  uint8_t reserved;
+  float sun_color[3];
+  float sun_intensity;
+  float sun_direction[3];
+  float fog_color[3];
+  float fog_density;
+  float fog_height;
+  float fog_height_falloff;
+  float fog_max_opacity;
+} AtlantisAtmosphereOverride;
+
+typedef struct AtlantisGlobalWind {
+  uint32_t struct_size;
+  float direction_xz[2];
+  float strength;
+  float time_seconds;
+  float gust_frequency;
+  float gust_spatial_scale;
+  float flutter_strength;
+  float height_scale;
+} AtlantisGlobalWind;
+
+typedef struct AtlantisMeshWindProfile {
+  uint32_t struct_size;
+  AtlantisGuid base_mesh_guid;
+  float amplitude;
+  float height_anchor;
+  float frequency_scale;
+} AtlantisMeshWindProfile;
+
 typedef struct AtlantisRuntimeConfig {
   uint32_t struct_size;
   const char* application_name;
@@ -687,7 +743,7 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_create_ex(const AtlantisRuntimeConfig* con
                                                 const AtlantisRenderOptions* render_options,
                                                 AtlantisRuntime** out_rt);
 
-/* Hardware-instanced 3D VFX particle system C ABI v1.19 types & hooks (Spec 0287-0290 / ADR 0324-0327). */
+/* Hardware-instanced 3D VFX particle system C ABI v1.19 types & hooks (Spec 0291-0296 / ADR 0327-0332). */
 typedef enum AtlantisVfxCommandKind {
   ATLANTIS_VFX_CMD_PLAY_ONESHOT = 0,
   ATLANTIS_VFX_CMD_PLAY_LOOPING = 1,
@@ -698,7 +754,7 @@ typedef enum AtlantisVfxCommandKind {
   ATLANTIS_VFX_CMD_STEP_TICKS = 6,
   ATLANTIS_VFX_CMD_STEP_SECONDS = 7,
   ATLANTIS_VFX_CMD_CLEAR_ALL = 8,
-  /* Spec 0290 R3 / ADR 0327 D4: attach/detach VFX instance to a scene EntityGuid (param_id[0..15] = 16 B RFC GUID,
+  /* Spec 0294 R3 / ADR 0330 D4: attach/detach VFX instance to a scene EntityGuid (param_id[0..15] = 16 B RFC GUID,
      position[0..2] = local_offset, scale = scale, use_seed_override = follow_rotation, stop_mode = auto_drain_on_destroy). */
   ATLANTIS_VFX_CMD_ATTACH_ENTITY = 9,
   ATLANTIS_VFX_CMD_DETACH_ENTITY = 10
@@ -754,7 +810,7 @@ typedef struct AtlantisVfxStats {
 
 ATLANTIS_CAPI_API int32_t atlantis_rt_vfx_register_program_avfx(AtlantisRuntime* rt, const uint8_t* avfx_bytes,
                                                                 uint32_t byte_count, uint32_t* out_program_handle);
-/* Spec 0285 R5: registers a cooked type=vfx asset directly from the runtime's loaded asset catalog. */
+/* Spec 0292 R5: registers a cooked type=vfx asset directly from the runtime's loaded asset catalog. */
 ATLANTIS_CAPI_API int32_t atlantis_rt_vfx_register_program_asset(AtlantisRuntime* rt, const AtlantisGuid* vfx_asset_guid,
                                                                  uint32_t* out_program_handle);
 ATLANTIS_CAPI_API int32_t atlantis_rt_vfx_release_program(AtlantisRuntime* rt, uint32_t program_handle);
@@ -765,6 +821,17 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_vfx_release_texture(AtlantisRuntime* rt, u
 ATLANTIS_CAPI_API int32_t atlantis_rt_vfx_submit_commands(AtlantisRuntime* rt, const AtlantisVfxCommand* commands,
                                                           uint32_t count, AtlantisVfxCommandResult* out_results);
 ATLANTIS_CAPI_API int32_t atlantis_rt_vfx_get_stats(const AtlantisRuntime* rt, AtlantisVfxStats* out_stats);
+
+/* Dynamic local Point/Spot lights, atmosphere overrides & vegetation wind C ABI v1.20 hooks (Spec 0298 R4 / ADR 0333). */
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_dynamic_lights(AtlantisRuntime* rt, const AtlantisDynamicLight* lights,
+                                                         uint32_t count);
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_atmosphere_override(AtlantisRuntime* rt,
+                                                              const AtlantisAtmosphereOverride* override_desc);
+ATLANTIS_CAPI_API int32_t atlantis_rt_wind_set_global(AtlantisRuntime* rt, const AtlantisGlobalWind* wind);
+ATLANTIS_CAPI_API int32_t atlantis_rt_wind_register_mesh_profile(AtlantisRuntime* rt,
+                                                                 const AtlantisMeshWindProfile* profile);
+ATLANTIS_CAPI_API int32_t atlantis_rt_wind_unregister_mesh_profile(AtlantisRuntime* rt,
+                                                                   const AtlantisGuid* base_mesh_guid);
 
 #ifdef __cplusplus
 }

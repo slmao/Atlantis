@@ -155,6 +155,8 @@ public static class GameHost
         var water = new LiveWaterView(bridge);
         var lod = new LiveLodView(bridge);
         var vfx = new LiveVfxView(bridge);
+        var lights = new LiveLightView(bridge);
+        var wind = new LiveWindView(bridge);
         var audio = new LiveAudioView(bridge);
         var scenes = new LiveSceneManager(bridge);
         string saveDir = string.IsNullOrWhiteSpace(options.SaveDirectory)
@@ -171,8 +173,8 @@ public static class GameHost
         PlaytestTrace? activeTrace = !string.IsNullOrWhiteSpace(options.PlaytestTracePath) || options.FailOnAssertionFailure
             ? new PlaytestTrace() : null;
         IPlaytestTrace traceView = activeTrace is not null ? activeTrace : EmptyPlaytestTrace.Instance;
-        var diagnostics = new LiveRenderDiagnostics(bridge, options.PresentMode, hud, decals, water, vfx);
-        var context = new LiveGameContext(bridge, world, commands, animations, hud, ui, decals, water, lod, vfx, audio, scenes, saves, input, actions, components, events, assets, traceView, diagnostics, loop);
+        var diagnostics = new LiveRenderDiagnostics(bridge, options.PresentMode, hud, decals, water, vfx, lights);
+        var context = new LiveGameContext(bridge, world, commands, animations, hud, ui, decals, water, lod, vfx, lights, wind, audio, scenes, saves, input, actions, components, events, assets, traceView, diagnostics, loop);
         InputReplayWriter? replayWriter = hasRecord ? new InputReplayWriter(options.SceneGuid, loop.FixedDeltaTime) : null;
 
         int exitCode = ExitOk;
@@ -220,7 +222,7 @@ public static class GameHost
                 module.OnStart(context);
                 bridge.ApplyWorldCommands();
                 if (!scenes.HasPendingTransition) commands.Flush(world, components);
-                ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, decals, water, components, events, loop,
+                ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, decals, water, lights, components, events, loop,
                     componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
             }
             catch (Exception ex)
@@ -328,7 +330,7 @@ public static class GameHost
 
                     RunFixedTickPhase(module, context, bridge, world, commands, scenes, components, events, input, loop, in snap, ref managedTickTicks, err, ref exitCode);
                     if (exitCode == ExitOk && !context.ExitRequested)
-                        ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, decals, water, components, events, loop,
+                        ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, decals, water, lights, components, events, loop,
                             componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
                     if (exitCode != ExitOk || context.ExitRequested)
                     {
@@ -338,7 +340,7 @@ public static class GameHost
 
                     RunUpdatePhase(module, context, bridge, world, commands, scenes, components, loop.FixedDeltaTime, ref managedUpdateTicks, err, ref exitCode);
                     if (exitCode == ExitOk && !context.ExitRequested)
-                        ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, decals, water, components, events, loop,
+                        ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, decals, water, lights, components, events, loop,
                             componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
                 }
                 else
@@ -364,7 +366,7 @@ public static class GameHost
                             ref managedTickTicks, err, ref exitCode);
                         if (exitCode == ExitOk && !context.ExitRequested && scenes.HasPendingTransition)
                         {
-                            ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, decals, water, components, events, loop,
+                            ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, decals, water, lights, components, events, loop,
                                 componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
                             break;
                         }
@@ -380,7 +382,7 @@ public static class GameHost
                     context.SetInterpolationAlpha(alpha);
                     RunUpdatePhase(module, context, bridge, world, commands, scenes, components, (float)clampedDelta, ref managedUpdateTicks, err, ref exitCode);
                     if (exitCode == ExitOk && !context.ExitRequested)
-                        ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, decals, water, components, events, loop,
+                        ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, decals, water, lights, components, events, loop,
                             componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
                 }
 
@@ -397,6 +399,7 @@ public static class GameHost
                     decals.FlushIfDirty();
                     water.FlushIfDirty();
                     vfx.FlushIfDirty();
+                    lights.FlushIfDirty();
                     nativeFrameTicks += bridge.RunFrameTimed();
                     RenderFrameStats frameStats = bridge.GetRenderStats();
                     diagnostics.UpdateCachedStats(in frameStats);
@@ -737,7 +740,7 @@ public static class GameHost
 
     private static void ApplyPendingSceneTransitions(
         IGameModule module, LiveGameContext context, NativeRuntimeBridge bridge, LiveWorldView world,
-        EntityCommandBuffer commands, LiveSceneManager scenes, LiveHudView hud, LiveDecalView decals, LiveWaterView water, ComponentStore components,
+        EntityCommandBuffer commands, LiveSceneManager scenes, LiveHudView hud, LiveDecalView decals, LiveWaterView water, LiveLightView lights, ComponentStore components,
         EventBus events, FixedStepLoop loop, SceneComponentsManifest? componentsManifest, string? componentsRootDir,
         SceneComponentBinderRegistry? componentBinders, TextWriter err, ref int exitCode)
     {
@@ -801,6 +804,7 @@ public static class GameHost
             hud.Clear();
             decals.Clear();
             water.Clear();
+            lights.ResetAfterSceneTransition();
             loop.ResetAccumulator();
             try
             {
@@ -1111,7 +1115,7 @@ public static class GameHost
         private readonly NativeRuntimeBridge _bridge;
         private readonly FixedStepLoop _loop;
 
-        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IUiView ui, IDecalView decals, IWaterView water, ILodView lod, IVfxView vfx, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader assets, IPlaytestTrace trace, IRenderDiagnostics diagnostics, FixedStepLoop loop)
+        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IUiView ui, IDecalView decals, IWaterView water, ILodView lod, IVfxView vfx, ILightView lights, IWindView wind, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader assets, IPlaytestTrace trace, IRenderDiagnostics diagnostics, FixedStepLoop loop)
         {
             _bridge = bridge;
             World = world;
@@ -1123,6 +1127,8 @@ public static class GameHost
             Water = water;
             Lod = lod;
             Vfx = vfx;
+            Lights = lights;
+            Wind = wind;
             Audio = audio;
             Scenes = scenes;
             Saves = saves;
@@ -1146,6 +1152,8 @@ public static class GameHost
         public IWaterView Water { get; }
         public ILodView Lod { get; }
         public IVfxView Vfx { get; }
+        public ILightView Lights { get; }
+        public IWindView Wind { get; }
         public IAudioView Audio { get; }
         public ISceneManager Scenes { get; }
         public ISaveStore Saves { get; }
@@ -1428,6 +1436,66 @@ public static class GameHost
         }
     }
 
+    private sealed class LiveLightView : ILightView
+    {
+        private const int MaxSupportedLights = 64;
+        private readonly NativeRuntimeBridge _bridge;
+        private readonly NativeDynamicLight[] _buffer = new NativeDynamicLight[MaxSupportedLights];
+        private int _count;
+        private bool _dirty;
+        private bool _submittedNonEmpty;
+
+        public LiveLightView(NativeRuntimeBridge bridge) => _bridge = bridge;
+
+        public int MaxLights => MaxSupportedLights;
+        public int Count => _count;
+
+        public void Clear()
+        {
+            if (_count > 0 || _submittedNonEmpty) _dirty = true;
+            _count = 0;
+        }
+
+        public void Submit(in DynamicLight light)
+        {
+            if (_count >= MaxSupportedLights)
+                throw new InvalidOperationException($"Dynamic light count exceeded limit ({MaxSupportedLights}).");
+            _buffer[_count++] = NativeDynamicLight.From(in light);
+            _dirty = true;
+        }
+
+        public void SetAtmosphereOverride(in AtmosphereOverride atmosphere) => _bridge.SetAtmosphereOverride(in atmosphere);
+
+        public void ClearAtmosphereOverride() => _bridge.ClearAtmosphereOverride();
+
+        internal void ResetAfterSceneTransition()
+        {
+            _count = 0;
+            _dirty = false;
+            _submittedNonEmpty = false;
+        }
+
+        internal void FlushIfDirty()
+        {
+            if (!_dirty) return;
+            _dirty = false;
+            _submittedNonEmpty = _count > 0;
+            _bridge.SetDynamicLights(_count == 0 ? ReadOnlySpan<NativeDynamicLight>.Empty : _buffer.AsSpan(0, _count));
+        }
+    }
+
+    private sealed class LiveWindView : IWindView
+    {
+        private readonly NativeRuntimeBridge _bridge;
+
+        public LiveWindView(NativeRuntimeBridge bridge) => _bridge = bridge;
+
+        public void SetGlobal(in GlobalWind wind) => _bridge.SetGlobalWind(in wind);
+
+        public bool RegisterMeshProfile(in MeshWindProfile profile) => _bridge.RegisterMeshWindProfile(in profile);
+
+        public bool UnregisterMeshProfile(AssetGuid baseMeshGuid) => _bridge.UnregisterMeshWindProfile(baseMeshGuid);
+    }
     private sealed class LiveRenderDiagnostics : IRenderDiagnostics
     {
         private readonly NativeRuntimeBridge _bridge;
@@ -1435,10 +1503,11 @@ public static class GameHost
         private readonly LiveDecalView _decals;
         private readonly LiveWaterView _water;
         private readonly LiveVfxView _vfx;
+        private readonly LiveLightView _lights;
         private RenderFrameStats _lastStats = RenderFrameStats.Empty;
         private PresentMode _preferredMode;
 
-        public LiveRenderDiagnostics(NativeRuntimeBridge bridge, PresentMode initialMode, LiveHudView hud, LiveDecalView decals, LiveWaterView water, LiveVfxView vfx)
+        public LiveRenderDiagnostics(NativeRuntimeBridge bridge, PresentMode initialMode, LiveHudView hud, LiveDecalView decals, LiveWaterView water, LiveVfxView vfx, LiveLightView lights)
         {
             _bridge = bridge;
             _preferredMode = initialMode;
@@ -1446,6 +1515,7 @@ public static class GameHost
             _decals = decals;
             _water = water;
             _vfx = vfx;
+            _lights = lights;
         }
 
         public RenderFrameStats LastFrameStats => _lastStats;
@@ -1466,6 +1536,7 @@ public static class GameHost
             _decals.FlushIfDirty();
             _water.FlushIfDirty();
             _vfx.FlushIfDirty();
+            _lights.FlushIfDirty();
             return _bridge.TryCaptureFramePng(outputPath, out width, out height);
         }
     }

@@ -133,6 +133,9 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
                 float3 light = toLight / distance;
                 float ndotl = max(dot(normal, light), 0.0);
                 float attenuation = clamp(1.0 - distance / point.range, 0.0, 1.0);
+                if (camera.spotCones[index].packedCones != 0u) {
+                    attenuation *= evaluateSpotAttenuation(camera.spotCones[index], light);
+                }
                 if (ndotl > 0.0 && attenuation > 0.0) {
 #if PROBE_LOCAL_SHADOW
                     attenuation *= pointShadowVisibility(camera._pad1.x, index, -toLight, point.range, ndotl);
