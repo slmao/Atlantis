@@ -23,6 +23,8 @@ add_library(atlantis_runtime_host STATIC
   src/decal_host.cpp
   src/water_host.cpp
   src/lod_host.cpp
+  src/vfx_evaluator.cpp
+  src/vfx_host.cpp
   src/light_host.cpp
   src/wind_host.cpp
   src/audio_host.cpp

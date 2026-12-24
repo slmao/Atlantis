@@ -12,6 +12,7 @@
 #include <atlantis/asset_system/scene_source.h>
 #include <atlantis/asset_system/texture_artifact.h>
 #include <atlantis/asset_system/texture_metadata.h>
+#include <atlantis/asset_system/vfx_metadata.h>
 
 #include <algorithm>
 #include <array>
@@ -226,17 +227,6 @@ bool isOcclusionSource(CatalogRoot root, std::string_view path, std::string_view
   return isManagedTextureRole(root, path, subKey, "/occlusion.png");
 }
 
-bool isManagedTextureSource(CatalogRoot root, std::string_view path, std::string_view subKey) noexcept {
-  if (root != CatalogRoot::Content) return false;
-  if (subKey.empty()) {
-    constexpr std::string_view prefix = "texture_";
-    const auto slash = path.find('/');
-    return path.starts_with(prefix) && slash != std::string_view::npos && slash > prefix.size() &&
-           slash + 1 < path.size() && ordinaryManagedName(path.substr(prefix.size(), slash - prefix.size()));
-  }
-  return textured_gltf::producerPath(path) && textured_gltf::textureKey(subKey).has_value();
-}
-
 namespace {
 
 namespace fs = std::filesystem;
@@ -391,6 +381,7 @@ constexpr std::array<std::string_view, kFieldCount> kFieldKeys = {
     case CatalogAssetType::Texture:
     case CatalogAssetType::Environment:
     case CatalogAssetType::GltfImport:
+    case CatalogAssetType::Vfx:
       return false;
   }
   return false;
@@ -473,6 +464,8 @@ constexpr std::array<std::string_view, kFieldCount> kFieldKeys = {
       return guidOf(parseSceneMetadata(*text));
     case CatalogAssetType::Environment:
       return guidOf(parseEnvironmentMetadata(*text));
+    case CatalogAssetType::Vfx:
+      return guidOf(parseVfxMetadata(*text));
     case CatalogAssetType::GltfImport:
       return std::nullopt;
   }

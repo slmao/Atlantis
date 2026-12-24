@@ -303,7 +303,8 @@ class AnimationHost {
   // O(1) hot-path check returning shared mesh skinBuffer + resolved palette offset (null when unskinned/static).
   [[nodiscard]] EntitySkinBinding skinBindingForEntity(atlantis::world::ecs::EntityId entity) const noexcept {
     if (!partSkinBindings_.empty()) {
-      if (const auto pit = partSkinBindings_.find(entity); pit != partSkinBindings_.end()) {
+      if (const auto pit = partSkinBindings_.find(entity);
+          pit != partSkinBindings_.end() && pit->second.generation == partBindingGeneration_) {
         const auto resIt = meshResources_.find(pit->second.meshAsset);
         if (resIt != meshResources_.end() && resIt->second.skinBuffer) {
           return {resIt->second.skinBuffer.get(), pit->second.resolvedJointBase};
@@ -382,6 +383,7 @@ class AnimationHost {
   struct PartSkinBindingEntry {
     atlantis::asset_system::AssetId meshAsset = 0;
     std::uint32_t resolvedJointBase = 0;
+    std::uint64_t generation = 0;
   };
 
   struct EntityAnimator {
@@ -445,8 +447,43 @@ class AnimationHost {
     std::uint32_t stopped = 0;
   };
 
+  [[nodiscard]] static bool isCrowdCacheEligible(const EntityAnimator& anim, bool isCharacterRigRoot,
+                                                 bool hasSockets) noexcept;
   [[nodiscard]] static bool shouldUseStaticCrowdCache(const MeshAnimationResource& res, const EntityAnimator& anim,
                                                       const MeshAnimatorCounts& counts, bool hasSockets = false) noexcept;
+  struct PreviewOverride {
+    atlantis::world::ecs::EntityId entity{};
+    atlantis::asset_system::AssetId meshAsset = 0;
+    std::uint32_t clipIndex = 0;
+    float absoluteTimeSeconds = 0.0f;
+    bool looping = false;
+    bool bindPose = false;
+    bool hasSkinBuffer = false;
+    std::uint32_t resolvedJointBase = 0;
+    std::uint64_t sessionId = 0;
+    std::uint64_t documentRevision = 0;
+    std::uint64_t requestSeq = 0;
+    std::optional<atlantis::world::Transform> savedRigidTransform{};
+  };
+
+  struct CachedJointGlobals {
+    std::vector<std::array<float, 16>> globals;
+    atlantis::world::ecs::EntityId driverEntity{};
+    std::uint64_t poseGeneration = 0;
+    std::uint64_t previewSessionId = 0;
+    std::uint64_t previewRevision = 0;
+    std::uint64_t previewRequestSeq = 0;
+    bool isPreview = false;
+  };
+
+  void markPoseDirty() noexcept {
+    paletteDirty_ = true;
+    ++poseGeneration_;
+  }
+  void cacheEntityGlobals(atlantis::world::ecs::EntityId entity,
+                          atlantis::world::ecs::EntityId driverEntity,
+                          std::span<const std::array<float, 16>> globals,
+                          const PreviewOverride* preview);
   [[nodiscard]] bool ensureMeshSkinBuffer(MeshAnimationResource& res, atlantis::rhi::Device& device);
   void compactStaticPalette();
   void bakeCrowdClipCache(MeshAnimationResource& res);
@@ -466,21 +503,6 @@ class AnimationHost {
   void evaluateSkinnedPoseToPalette(const MeshAnimationResource& res, const EntityAnimator& anim,
                                     SkinMatrix3x4* outJoints);
 
-  struct PreviewOverride {
-    atlantis::world::ecs::EntityId entity{};
-    atlantis::asset_system::AssetId meshAsset = 0;
-    std::uint32_t clipIndex = 0;
-    float absoluteTimeSeconds = 0.0f;
-    bool looping = false;
-    bool bindPose = false;
-    bool hasSkinBuffer = false;
-    std::uint32_t resolvedJointBase = 0;
-    std::uint64_t sessionId = 0;
-    std::uint64_t documentRevision = 0;
-    std::uint64_t requestSeq = 0;
-    std::optional<atlantis::world::Transform> savedRigidTransform{};
-  };
-
   std::unordered_map<atlantis::asset_system::AssetId, MeshAnimationResource> meshResources_;
   std::unordered_map<atlantis::world::ecs::EntityId, EntityAnimator, EntityIdHash> animators_;
   std::unordered_map<atlantis::world::ecs::EntityId, PreviewOverride, EntityIdHash> previewOverrides_;
@@ -489,8 +511,7 @@ class AnimationHost {
   std::unordered_map<atlantis::world::ecs::EntityId, PartSkinBindingEntry, EntityIdHash> partSkinBindings_;
   std::unordered_map<std::uint32_t, std::vector<float>> boneMasks_;
   std::unordered_map<atlantis::world::ecs::EntityId, std::vector<SocketEntry>, EntityIdHash> entitySockets_;
-  std::unordered_map<atlantis::world::ecs::EntityId, std::vector<std::array<float, 16>>, EntityIdHash>
-      entityCachedGlobals_;
+  std::unordered_map<atlantis::world::ecs::EntityId, CachedJointGlobals, EntityIdHash> entityCachedGlobals_;
   std::unordered_map<atlantis::world::ecs::EntityId, SocketAttachment, EntityIdHash> socketAttachments_;
   std::unordered_map<atlantis::asset_system::AssetId, MeshAnimatorCounts> scratchMeshCounts_;
 
@@ -498,6 +519,8 @@ class AnimationHost {
   bool staticPaletteDirty_ = false;
   bool staticPaletteNeedsCompaction_ = false;
   bool paletteDirty_ = false;
+  std::uint64_t poseGeneration_ = 1;
+  std::uint64_t partBindingGeneration_ = 1;
   std::uint64_t crowdBakeCount_ = 0;
   std::uint32_t lastEvaluatedPoseCount_ = 0;
   std::uint32_t lastSharedPalettePartCount_ = 0;
@@ -513,9 +536,11 @@ class AnimationHost {
   std::vector<atlantis::asset_system::JointPoseTrs> scratchOverlayBlended_;
   std::vector<atlantis::asset_system::JointPoseTrs> scratchLayerBase_;
   std::vector<std::array<float, 16>> scratchGlobals_;
+  std::vector<std::array<float, 16>> scratchPartGlobals_;
   std::vector<std::array<float, 16>> scratchSkinMatrices_;
   std::vector<atlantis::asset_system::NodePoseSample> scratchNodeSamples_;
   std::vector<atlantis::asset_system::NodePoseSample> scratchPrevNodeSamples_;
+  std::unordered_map<atlantis::world::ecs::EntityId, std::uint8_t, EntityIdHash> scratchSocketSyncState_;
 };
 
 }  // namespace atlantis::runtime

@@ -32,6 +32,7 @@ namespace atlantis::tools::asset_cooker::test {
   if (endsWith(".material.txt")) return CatalogAssetType::Material;
   if (endsWith(".png") || endsWith(".dds")) return CatalogAssetType::Texture;
   if (endsWith(".hdr")) return CatalogAssetType::Environment;
+  if (endsWith(".vfx.json")) return CatalogAssetType::Vfx;
   return std::nullopt;
 }
 

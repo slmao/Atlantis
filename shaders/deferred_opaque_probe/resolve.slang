@@ -27,11 +27,11 @@ struct ResolvePush {
 [[vk::binding(8 + PROBE_LOCAL_SHADOW, 0)]] Sampler2D visibilitySampler;
 #endif
 #if PROBE_DIFFUSE_GI
-#include "../diffuse_gi/roma_common.slang"
+#include "../diffuse_gi/surfel_common.slang"
 [[vk::binding(10, 0)]] StructuredBuffer<WorldProbeParams> probeParamsBuf;
 [[vk::binding(11, 0)]] StructuredBuffer<WorldProbeSlot> probeSlots;
-[[vk::binding(12, 0)]] StructuredBuffer<ScreenProbeParams> screenParamsBuf;
-[[vk::binding(13, 0)]] StructuredBuffer<ScreenProbeAnchor> screenAnchors;
+[[vk::binding(12, 0)]] StructuredBuffer<uint> screenOrSurfelIndexBuf;
+[[vk::binding(13, 0)]] StructuredBuffer<uint4> screenOrSurfelDataBuf;
 #endif
 
 #include "lighting.slang"
@@ -169,11 +169,27 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
                                   float3(0.0)) / nearMargin;
             nearScreenFade = saturate(1.0 - max(nearOver.x, max(nearOver.y, nearOver.z)));
         }
-        if ((wp.surfaceCacheInfo.w & 1u) != 0u && nearScreenFade > 0.0) {
-            ScreenProbeParams sp = screenParamsBuf[0];
-            float4 screenIrr = evaluateScreenProbeIrradiance(screenAnchors, sp, int2(position.xy),
-                                                             worldPosition, normal, viewDistance);
-            ws = saturate(screenIrr.a * sp.projectionOffsetAndPad.z) * nearScreenFade;
+        if ((wp.surfaceCacheInfo.w & 8u) != 0u && nearScreenFade > 0.0) {
+            float3 geoCross = cross(dWorldDx, dWorldDy);
+            float geoLen2 = dot(geoCross, geoCross);
+            float3 pixelGeoN = normal;
+            if (isfinite(geoLen2) && geoLen2 > 1e-12) {
+                float3 candGeoN = geoCross * rsqrt(geoLen2);
+                if (dot(candGeoN, normal) < 0.0) candGeoN = -candGeoN;
+                if (dot(candGeoN, normal) >= 0.45) pixelGeoN = candGeoN;
+            }
+            float surfelBlendScale = 1.0;
+            float4 surfelIrr = evaluateSurfelIrradiance(screenOrSurfelIndexBuf, screenOrSurfelDataBuf,
+                                                        int2(position.xy), worldPosition, pixelGeoN, normal,
+                                                        surfelBlendScale);
+            ws = saturate(surfelIrr.a * surfelBlendScale) * nearScreenFade;
+            screenIrrRgb = surfelIrr.rgb;
+        } else if ((wp.surfaceCacheInfo.w & 1u) != 0u && nearScreenFade > 0.0) {
+            float screenBlendScale = 1.0;
+            float4 screenIrr = evaluateScreenProbeIrradiancePacked(screenOrSurfelIndexBuf, screenOrSurfelDataBuf,
+                                                                   int2(position.xy), worldPosition, normal,
+                                                                   viewDistance, screenBlendScale);
+            ws = saturate(screenIrr.a * screenBlendScale) * nearScreenFade;
             screenIrrRgb = screenIrr.rgb;
         }
         if (ws < 1.0) {

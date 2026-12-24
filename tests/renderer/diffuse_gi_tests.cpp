@@ -76,6 +76,18 @@ TEST_CASE("Spec 0260 R1/R5: DiffuseGiMode defaults, GPU struct layouts, and 26 M
   CHECK(estTwoCascade1080p < kDeferredGiBudget);
   CHECK(estimateProbeWorldBudgetBytes({1920, 1080}, bistro128, true, nullptr) == estBistroHybrid128);
 
+  // Spec 0290 / ADR 0326: Wave 10A persistent world-space Surfel GI structs & 1080p Near+Far budget (< 18.5 MiB < 26 MiB).
+  static_assert(sizeof(SurfelGpu) == 64);
+  static_assert(sizeof(SurfelParamsGpu) == 256);
+  static_assert(sizeof(SurfelPrefixPush) == 4);
+  const std::uint64_t estSurfelNear1080p = estimateProbeWorldBudgetBytes({1920, 1080}, bistro128, false, nullptr, true);
+  const std::uint64_t estSurfelTwoCascade1080p =
+      estimateProbeWorldBudgetBytes({1920, 1080}, bistro128, false, &bistroFar, true);
+  CHECK(estSurfelNear1080p < 15ULL * 1024ULL * 1024ULL);
+  CHECK(estSurfelTwoCascade1080p < 18ULL * 1024ULL * 1024ULL);
+  CHECK(estSurfelTwoCascade1080p < kDeferredGiBudget);
+  CHECK(estSurfelTwoCascade1080p - estSurfelNear1080p == farDeltaBytes);
+
   // Spec 0270 R2/R3: signed int8x3 scroll-shift packing & multi-bounce beta default (0 B extra VRAM).
   CHECK(empty.multiBounceBeta == 0.5f);
   const std::uint32_t packedPos = 3U | packProbeScrollShift({3, -1, 2});

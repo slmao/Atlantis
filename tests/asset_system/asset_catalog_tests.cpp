@@ -10,6 +10,7 @@
 #include <atlantis/asset_system/scene_source.h>
 #include <atlantis/asset_system/texture_artifact.h>
 #include <atlantis/asset_system/texture_metadata.h>
+#include <atlantis/asset_system/vfx_metadata.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -93,6 +94,17 @@ void writeText(const fs::path& path, const std::string& text) {
       metadata.schemaVersion = kSceneArtifactSchemaVersion;
       metadata.nodeCount = 1;
       return serializeSceneMetadata(metadata);
+    }
+    case CatalogAssetType::Vfx: {
+      VfxMetadata metadata;
+      metadata.assetGuid = guid;
+      metadata.assetId = assetKey(guid);
+      metadata.sourceLogicalPath = "vfx/test.vfx.json";
+      metadata.artifactSchema = 2;
+      metadata.emitterCount = 1;
+      metadata.parameterCount = 0;
+      metadata.tickHz = 60;
+      return serializeVfxMetadata(metadata);
     }
     case CatalogAssetType::Environment:
     case CatalogAssetType::GltfImport:

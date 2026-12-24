@@ -13,7 +13,6 @@ namespace atlantis::asset_system {
 
 inline constexpr std::uint32_t kCombinedMaterialSourceSchemaVersion = 13;
 inline constexpr std::uint32_t kMirrorMaterialSourceSchemaVersion = 14;
-inline constexpr std::uint32_t kMappedMirrorMaterialSourceSchemaVersion = 15;
 
 // Plan 0018 Section P4: the authoring-facing, not-yet-cooked
 // representation of one material -- textureLogicalPath is still a

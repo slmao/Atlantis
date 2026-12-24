@@ -1121,6 +1121,33 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
       if (waterVs.has_value() && waterFs.has_value() && copyVs.has_value() && copyFs.has_value()) {
         waterHost_.setShaderPaths(waterVs->string(), waterFs->string(), copyVs->string(), copyFs->string());
       }
+      const auto vfxVs = manifest.value().resolveVertexSpirv("vfx_particle");
+      const auto vfxFs = manifest.value().resolveFragmentSpirv("vfx_particle");
+      if (vfxVs.has_value() && vfxFs.has_value()) {
+        vfxHost_.setShaderPaths(vfxVs->string(), vfxFs->string());
+      }
+      const auto vfxSoftVs = manifest.value().resolveVertexSpirv("vfx_particle_soft");
+      const auto vfxSoftFs = manifest.value().resolveFragmentSpirv("vfx_particle_soft");
+      const auto vfxRibVs = manifest.value().resolveVertexSpirv("vfx_ribbon");
+      const auto vfxRibFs = manifest.value().resolveFragmentSpirv("vfx_ribbon");
+      const auto vfxRibSoftVs = manifest.value().resolveVertexSpirv("vfx_ribbon_soft");
+      const auto vfxRibSoftFs = manifest.value().resolveFragmentSpirv("vfx_ribbon_soft");
+      vfxHost_.setF2ShaderPaths(
+          vfxSoftVs ? vfxSoftVs->string() : std::string{}, vfxSoftFs ? vfxSoftFs->string() : std::string{},
+          vfxRibVs ? vfxRibVs->string() : std::string{}, vfxRibFs ? vfxRibFs->string() : std::string{},
+          vfxRibSoftVs ? vfxRibSoftVs->string() : std::string{}, vfxRibSoftFs ? vfxRibSoftFs->string() : std::string{},
+          copyVs ? copyVs->string() : std::string{}, copyFs ? copyFs->string() : std::string{});
+      const auto vfxMeshVs = manifest.value().resolveVertexSpirv("vfx_mesh");
+      const auto vfxMeshFs = manifest.value().resolveFragmentSpirv("vfx_mesh");
+      if (vfxMeshVs.has_value() && vfxMeshFs.has_value()) {
+        vfxHost_.setMeshShaderPaths(vfxMeshVs->string(), vfxMeshFs->string());
+      }
+      const auto vfxGpuSimCs = manifest.value().resolveComputeSpirv("vfx/gpu_sim");
+      const auto vfxGpuVs = manifest.value().resolveVertexSpirv("vfx_gpu_particle");
+      const auto vfxGpuFs = manifest.value().resolveFragmentSpirv("vfx_gpu_particle");
+      if (vfxGpuSimCs.has_value() && vfxGpuVs.has_value() && vfxGpuFs.has_value()) {
+        vfxHost_.setGpuShaderPaths(vfxGpuSimCs->string(), vfxGpuVs->string(), vfxGpuFs->string());
+      }
     }
   } else {
     const auto* decalArt = renderPipeline_->shaders().findArtifact("projected_decal");
@@ -1134,6 +1161,37 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
       waterHost_.setShaderPaths(waterArt->vertexSpirv.string(), waterArt->fragmentSpirv.string(),
                                 copyArt->vertexSpirv.string(), copyArt->fragmentSpirv.string());
     }
+    const auto* vfxArt = renderPipeline_->shaders().findArtifact("vfx_particle");
+    if (vfxArt != nullptr) {
+      vfxHost_.setShaderPaths(vfxArt->vertexSpirv.string(), vfxArt->fragmentSpirv.string());
+    }
+    const auto* vfxSoftArt = renderPipeline_->shaders().findArtifact("vfx_particle_soft");
+    const auto* vfxRibArt = renderPipeline_->shaders().findArtifact("vfx_ribbon");
+    const auto* vfxRibSoftArt = renderPipeline_->shaders().findArtifact("vfx_ribbon_soft");
+    vfxHost_.setF2ShaderPaths(
+        vfxSoftArt ? vfxSoftArt->vertexSpirv.string() : std::string{},
+        vfxSoftArt ? vfxSoftArt->fragmentSpirv.string() : std::string{},
+        vfxRibArt ? vfxRibArt->vertexSpirv.string() : std::string{},
+        vfxRibArt ? vfxRibArt->fragmentSpirv.string() : std::string{},
+        vfxRibSoftArt ? vfxRibSoftArt->vertexSpirv.string() : std::string{},
+        vfxRibSoftArt ? vfxRibSoftArt->fragmentSpirv.string() : std::string{},
+        copyArt ? copyArt->vertexSpirv.string() : std::string{},
+        copyArt ? copyArt->fragmentSpirv.string() : std::string{});
+    const auto* vfxMeshArt = renderPipeline_->shaders().findArtifact("vfx_mesh");
+    if (vfxMeshArt != nullptr) {
+      vfxHost_.setMeshShaderPaths(vfxMeshArt->vertexSpirv.string(), vfxMeshArt->fragmentSpirv.string());
+    }
+    const auto* vfxGpuArt = renderPipeline_->shaders().findArtifact("vfx_gpu_particle");
+    if (vfxGpuArt != nullptr) {
+      const auto simPath = vfxGpuArt->vertexSpirv.parent_path() / "vfx_gpu_sim.comp.spv";
+      if (std::filesystem::exists(simPath)) {
+        vfxHost_.setGpuShaderPaths(simPath.string(), vfxGpuArt->vertexSpirv.string(),
+                                   vfxGpuArt->fragmentSpirv.string());
+      }
+    }
+  }
+  if (!assetCatalogPath_.empty()) {
+    vfxHost_.setAssetCatalogPath(assetCatalogPath_);
   }
 
   lifecycle_.markRunning();
@@ -1470,6 +1528,8 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
     uiRenderHost_.clearBatches();
     decalHost_.clearDecals();
     waterHost_.clearWaterSurfaces();
+    vfxEntityAttachments_.clear();
+    vfxHost_.setSceneGeneration(sceneGeneration_ + 1U);
     windHost_.clearAll();
   }
   std::erase_if(meshResourceMap_, unreferenced(meshes));
@@ -2621,14 +2681,15 @@ void RuntimeApplication::runFrame() {
       .enableDeferredPath = kEnableDeferredPath,
 #ifdef ATLANTIS_OPAQUE_PROBE
       .allowPlanar = false,
-      .preserveSampleableDepth = probeDeferred_ || decalHost_.hasDecals() || waterHost_.hasWaterSurfaces(),
+      .preserveSampleableDepth = probeDeferred_ || decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() || vfxHost_.needsSampleableDepth(),
 #else
       .allowPlanar = true,
-      .preserveSampleableDepth = decalHost_.hasDecals() || waterHost_.hasWaterSurfaces(),
+      .preserveSampleableDepth = decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() || vfxHost_.needsSampleableDepth(),
 #endif
       .diffuseGiSurfaceCache = (diffuseGiSurfaceCache_ && !diffuseGiSurfaceCache_->bomWords.empty())
                                    ? &*diffuseGiSurfaceCache_
                                    : nullptr,
+      .hasVfxParticles = vfxHost_.hasVisibleParticles(),
   };
   if (cameraComponent.temporalAntialiasing) {
     prepareInput.temporalContentDigest =
@@ -2718,7 +2779,7 @@ void RuntimeApplication::runFrame() {
   std::optional<renderer::WaterSurfacesInput> preparedWater;
   const bool sampleableLiveDepth = liveView_.depthTexture && liveView_.depthTexture->isSampleable();
   if (sampleableLiveDepth && (decalHost_.hasDecals() || waterHost_.hasWaterSurfaces())) {
-    const bool hasTransparentDraw = std::ranges::any_of(drawItems, [](const DrawItem& item) {
+    const bool hasTransparentDraw = vfxHost_.hasVisibleParticles() || std::ranges::any_of(drawItems, [](const DrawItem& item) {
       return renderer::isTransparentAlphaMode(item.material->alphaMode());
     });
     const bool needLateBlend = !prepared.deferredActive && hasTransparentDraw &&
@@ -2738,6 +2799,14 @@ void RuntimeApplication::runFrame() {
                                               decalBlendCont)) {
         preparedDecals.emplace(*d);
       }
+    }
+  }
+  syncAttachedVfxInstances();
+  std::optional<renderer::VfxRenderInput> preparedVfx;
+  if (vfxHost_.hasVisibleParticles()) {
+    if (auto v = vfxHost_.prepareForFrame(*device_, prepared.unjitteredCamera.worldPosition,
+                                          prepared.primaryFrustumClip, currentExtent, sampleableLiveDepth)) {
+      preparedVfx.emplace(*v);
     }
   }
 #ifdef ATLANTIS_OPAQUE_PROBE
@@ -2791,6 +2860,7 @@ void RuntimeApplication::runFrame() {
                            ? std::optional(lodHost_.makeCameraParams(prepared.unjitteredCamera.worldPosition,
                                                                      prepared.unjitteredCamera.projection))
                            : std::nullopt,
+          .vfxParticles = preparedVfx ? &*preparedVfx : nullptr,
           .wind = windHost_.isWindActive() ? std::optional(windHost_.toFrameWindParams()) : std::nullopt,
       });
   lodHost_.recordFrameStats(sceneEnd.stats);
@@ -3938,6 +4008,7 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   audioHost_.shutdown();
   waterHost_.releaseGpuResources(device_.get());
   decalHost_.releaseGpuResources(device_.get());
+  vfxHost_.releaseGpuResources(device_.get());
   uiRenderHost_.releaseGpuResources(device_.get());
   hudHost_.releaseGpuResources();
   lodHost_.clearGroups();
@@ -4258,6 +4329,151 @@ bool RuntimeApplication::setGlobalLodBias(float lodBias, std::int32_t forcedLod)
 }
 
 RuntimeLodStats RuntimeApplication::lodStats() const noexcept { return lodHost_.stats(); }
+
+std::optional<std::uint32_t> RuntimeApplication::registerVfxProgramAvfx(std::span<const std::byte> avfxBytes) {
+  return vfxHost_.registerProgramAvfx(avfxBytes);
+}
+
+std::optional<std::uint32_t> RuntimeApplication::registerVfxProgramAsset(
+    const atlantis::asset_system::AssetGuid& assetGuid) {
+  if (assetCatalogPath_.empty()) return std::nullopt;
+  const auto catalog = atlantis::asset_system::loadAssetCatalog(assetCatalogPath_);
+  if (catalog.isErr()) return std::nullopt;
+  const std::filesystem::path catalogDir = std::filesystem::path(assetCatalogPath_).parent_path();
+  return vfxHost_.registerProgramFromCatalog(catalog.value(), catalogDir, assetGuid);
+}
+
+bool RuntimeApplication::reloadVfxProgramAvfx(std::uint32_t handle, std::span<const std::byte> avfxBytes) {
+  return vfxHost_.reloadProgramAvfx(handle, avfxBytes);
+}
+
+bool RuntimeApplication::releaseVfxProgram(std::uint32_t handle) noexcept {
+  return vfxHost_.releaseProgram(handle);
+}
+
+std::optional<std::uint32_t> RuntimeApplication::registerVfxTextureRgba8(std::uint32_t width, std::uint32_t height,
+                                                                         std::span<const std::uint8_t> rgbaPixels,
+                                                                         bool nearestFilter) {
+  return vfxHost_.registerTextureRgba8(width, height, rgbaPixels, nearestFilter);
+}
+
+bool RuntimeApplication::releaseVfxTexture(std::uint32_t handle) {
+  return vfxHost_.releaseTexture(handle, device_.get());
+}
+
+bool RuntimeApplication::attachVfxToEntity(std::uint64_t instanceHandle,
+                                           const atlantis::asset_system::EntityGuid& entityGuid,
+                                           std::array<float, 3> localOffset, float scale, bool followRotation,
+                                           bool autoDrainOnDestroy) {
+  if (!scene_ || !vfxHost_.evaluator().isHandleAlive(instanceHandle)) return false;
+  for (float v : localOffset) {
+    if (!std::isfinite(v)) return false;
+  }
+  if (!std::isfinite(scale) || scale <= 0.0f) return false;
+  std::optional<atlantis::world::ecs::EntityId> entity;
+  if (const auto it = entityLifecycle_.find(entityGuid); it != entityLifecycle_.end()) {
+    entity = it->second.entityId;
+  } else {
+    entity = scene_->entities.find(entityGuid);
+  }
+  if (!entity.has_value() || !scene_->world.isValid(*entity) || isEntityInactive(*entity)) return false;
+  if (scene_->world.get<atlantis::world::WorldMatrix>(*entity).isErr()) return false;
+
+  for (auto& existing : vfxEntityAttachments_) {
+    if (existing.instanceHandle == instanceHandle) {
+      existing.entityGuid = entityGuid;
+      existing.localOffset = localOffset;
+      existing.scale = scale;
+      existing.followRotation = followRotation;
+      existing.autoDrainOnDestroy = autoDrainOnDestroy;
+      syncAttachedVfxInstances();
+      return true;
+    }
+  }
+  vfxEntityAttachments_.push_back(VfxEntityAttachment{
+      .instanceHandle = instanceHandle,
+      .entityGuid = entityGuid,
+      .localOffset = localOffset,
+      .scale = scale,
+      .followRotation = followRotation,
+      .autoDrainOnDestroy = autoDrainOnDestroy,
+  });
+  syncAttachedVfxInstances();
+  return true;
+}
+
+bool RuntimeApplication::detachVfxFromEntity(std::uint64_t instanceHandle) noexcept {
+  const auto it = std::ranges::find_if(
+      vfxEntityAttachments_, [instanceHandle](const auto& a) { return a.instanceHandle == instanceHandle; });
+  if (it == vfxEntityAttachments_.end()) return false;
+  vfxEntityAttachments_.erase(it);
+  return true;
+}
+
+void RuntimeApplication::clearVfxEntityAttachments() noexcept {
+  vfxEntityAttachments_.clear();
+}
+
+void RuntimeApplication::syncAttachedVfxInstances() {
+  if (vfxEntityAttachments_.empty()) return;
+  if (!scene_) {
+    for (const auto& a : vfxEntityAttachments_) {
+      if (a.autoDrainOnDestroy) static_cast<void>(vfxHost_.stop(a.instanceHandle, VfxStopMode::Drain));
+    }
+    vfxEntityAttachments_.clear();
+    return;
+  }
+  std::size_t write = 0U;
+  for (std::size_t i = 0U; i < vfxEntityAttachments_.size(); ++i) {
+    const auto& a = vfxEntityAttachments_[i];
+    if (!vfxHost_.evaluator().isHandleAlive(a.instanceHandle)) continue;
+    std::optional<atlantis::world::ecs::EntityId> entity;
+    if (const auto it = entityLifecycle_.find(a.entityGuid); it != entityLifecycle_.end()) {
+      entity = it->second.entityId;
+    } else {
+      entity = scene_->entities.find(a.entityGuid);
+    }
+    if (!entity.has_value() || !scene_->world.isValid(*entity) || isEntityInactive(*entity)) {
+      if (a.autoDrainOnDestroy) {
+        static_cast<void>(vfxHost_.stop(a.instanceHandle, VfxStopMode::Drain));
+      }
+      continue;
+    }
+    const auto wm = scene_->world.get<atlantis::world::WorldMatrix>(*entity);
+    if (wm.isErr()) {
+      if (a.autoDrainOnDestroy) {
+        static_cast<void>(vfxHost_.stop(a.instanceHandle, VfxStopMode::Drain));
+      }
+      continue;
+    }
+    const auto m = atlantis::world::toColumnMajor(wm.value());
+    const float ox = a.localOffset[0];
+    const float oy = a.localOffset[1];
+    const float oz = a.localOffset[2];
+    VfxTransform tr{};
+    tr.scale = a.scale;
+    if (a.followRotation) {
+      tr.position = {
+          m[0] * ox + m[4] * oy + m[8] * oz + m[12],
+          m[1] * ox + m[5] * oy + m[9] * oz + m[13],
+          m[2] * ox + m[6] * oy + m[10] * oz + m[14],
+      };
+      const float nyLen = std::sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]);
+      if (std::isfinite(nyLen) && nyLen > 1e-6f) {
+        tr.normal = {m[4] / nyLen, m[5] / nyLen, m[6] / nyLen};
+      } else {
+        tr.normal = {0.0f, 1.0f, 0.0f};
+      }
+    } else {
+      tr.position = {m[12] + ox, m[13] + oy, m[14] + oz};
+      tr.normal = {0.0f, 1.0f, 0.0f};
+    }
+    static_cast<void>(vfxHost_.setTransform(a.instanceHandle, tr));
+    if (write != i) vfxEntityAttachments_[write] = a;
+    ++write;
+  }
+  vfxEntityAttachments_.resize(write);
+}
 
 bool RuntimeApplication::setDynamicLights(std::span<const DynamicLightCommand> lights) {
   return lightHost_.setDynamicLights(lights);

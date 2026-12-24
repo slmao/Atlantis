@@ -18,13 +18,14 @@ constexpr std::string_view kEntryCountPrefix = "entry_count: ";
 constexpr std::string_view kEntryPrefix = "asset: ";
 constexpr std::array<std::string_view, 4> kFieldPrefixes = {"guid=", "type=", "root=", "path="};
 
-constexpr std::array<std::pair<CatalogAssetType, std::string_view>, 6> kTypeTokens = {{
+constexpr std::array<std::pair<CatalogAssetType, std::string_view>, 7> kTypeTokens = {{
     {CatalogAssetType::Mesh, "mesh"},
     {CatalogAssetType::Texture, "texture"},
     {CatalogAssetType::Material, "material"},
     {CatalogAssetType::Scene, "scene"},
     {CatalogAssetType::Environment, "environment"},
     {CatalogAssetType::GltfImport, "gltf_import"},
+    {CatalogAssetType::Vfx, "vfx"},
 }};
 
 constexpr std::array<std::pair<CatalogRoot, std::string_view>, 2> kRootTokens = {{

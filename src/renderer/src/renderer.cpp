@@ -1130,6 +1130,10 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       (params.projectedDecals != nullptr && !params.projectedDecals->batches.empty()) ? params.projectedDecals : nullptr;
   const WaterSurfacesInput* waterSurfaces =
       (params.waterSurfaces != nullptr && params.waterSurfaces->instanceCount > 0U) ? params.waterSurfaces : nullptr;
+  const VfxRenderInput* vfxParticles =
+      (!opaqueOnly && params.vfxParticles != nullptr && params.vfxParticles->hasVisibleParticles())
+          ? params.vfxParticles
+          : nullptr;
   FrameDrawStats drawStats{};
   std::uint32_t instanceCursor = 0;
   std::uint32_t skinCursor = 0;
@@ -1637,6 +1641,125 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       else record.template operator()<DrawView::Main, false>(nullptr);
     }
   };
+  const auto drawBlends = [&, planar, localShadow, vfxParticles](rhi::CommandList& cmd) {
+    const auto begin = std::ranges::find_if(drawOrder, [&](auto index) { return isBlended(drawItems[index]); });
+    std::size_t cursor = static_cast<std::size_t>(begin - drawOrder.begin());
+    std::size_t blendEnd = cursor;
+    while (blendEnd < drawOrder.size() &&
+           drawItems[drawOrder[blendEnd]].material->alphaMode() != MaterialAlphaMode::Additive) {
+      ++blendEnd;
+    }
+
+    const auto emitSceneRun = [&](std::size_t& cur, std::size_t limit) {
+      const std::uint32_t index = drawOrder[cur];
+      const DrawItem& item = drawItems[index];
+      const bool receivesPlanar = (planar != nullptr) && item.planarReceiver;
+      rhi::Pipeline* instPipeline =
+          (!receivesPlanar && item.skinBuffer == nullptr && instancing &&
+           index < instancing->mainPipelinesByDrawItem.size())
+              ? instancing->mainPipelinesByDrawItem[index]
+              : nullptr;
+      if (instPipeline != nullptr) {
+        std::size_t runEnd = cur + 1;
+        while (runEnd < limit) {
+          const std::uint32_t nextIdx = drawOrder[runEnd];
+          const DrawItem& nextItem = drawItems[nextIdx];
+          if (nextItem.skinBuffer != nullptr) break;
+          if (planar != nullptr && nextItem.planarReceiver) break;
+          if (nextIdx >= instancing->mainPipelinesByDrawItem.size() ||
+              instancing->mainPipelinesByDrawItem[nextIdx] != instPipeline) {
+            break;
+          }
+          if (nextItem.material != item.material || nextItem.mesh != item.mesh) break;
+          if (localShadow && nextItem.localShadowPipeline != item.localShadowPipeline) break;
+          ++runEnd;
+        }
+        const std::span<const std::uint32_t> run{drawOrder.data() + cur, runEnd - cur};
+        if (const auto firstInstance = writeInstanceMatrices(instancing, instanceCursor, drawItems, run)) {
+          if (planar) {
+            drawInstancedBatch<DrawView::MainWithPlanar>(
+                cmd, *instPipeline, *instancing->instanceBuffer, item, static_cast<std::uint32_t>(run.size()),
+                *firstInstance, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler, localShadow,
+                nullptr, nullptr);
+          } else {
+            drawInstancedBatch<DrawView::Main>(cmd, *instPipeline, *instancing->instanceBuffer, item,
+                                               static_cast<std::uint32_t>(run.size()), *firstInstance,
+                                               cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
+                                               localShadow, nullptr, nullptr);
+          }
+          ++drawStats.mainPassDrawCalls;
+          cur = runEnd;
+          return;
+        }
+      }
+      if (planar)
+        drawOne<DrawView::MainWithPlanar>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
+                                          shadowMapSampler, localShadow, planar, nullptr);
+      else
+        drawOne<DrawView::Main>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
+                                shadowMapSampler, localShadow, nullptr, nullptr);
+      ++drawStats.mainPassDrawCalls;
+      ++cur;
+    };
+
+    const auto meshDistSq = [&](std::uint32_t drawIndex) -> float {
+      if (!cameraWorldPosition.has_value()) return 0.0f;
+      const DrawItem& item = drawItems[drawIndex];
+      const auto p = transformPoint(item.objectToWorld, item.mesh->localBoundsCentre());
+      const auto& c = *cameraWorldPosition;
+      const float dx = p[0] - c[0];
+      const float dy = p[1] - c[1];
+      const float dz = p[2] - c[2];
+      return dx * dx + dy * dy + dz * dz;
+    };
+
+    // Spec 0290 R2 / ADR 0327 D3: hardware-instanced 3D VFX Mesh particles (PremultipliedAlpha).
+    if (vfxParticles != nullptr && !vfxParticles->blendMeshBatches.empty()) {
+      drawStats.mainPassDrawCalls +=
+          recordVfxMeshBatches(cmd, cameraUniformBuffer, *vfxParticles, vfxParticles->blendMeshBatches);
+    }
+
+    // Spec 0278 R2: two-pointer back-to-front merge interleaving scene Blend meshes and Blend VFX particles.
+    const std::size_t vfxBlendCount = vfxParticles != nullptr ? vfxParticles->blendParticles.size() : 0U;
+    std::size_t vfxBlendIdx = 0U;
+    const std::size_t vfxRibbonCount = vfxParticles != nullptr ? vfxParticles->blendRibbonBatches.size() : 0U;
+    std::size_t vfxRibbonIdx = 0U;
+    while (cursor < blendEnd || vfxBlendIdx < vfxBlendCount || vfxRibbonIdx < vfxRibbonCount) {
+      const float meshD = cursor < blendEnd ? meshDistSq(drawOrder[cursor]) : -1.0f;
+      const float sprD = vfxBlendIdx < vfxBlendCount ? vfxParticles->blendParticles[vfxBlendIdx].sortDistanceSq : -1.0f;
+      const float ribD = vfxRibbonIdx < vfxRibbonCount ? vfxParticles->blendRibbonBatches[vfxRibbonIdx].sortDistanceSq : -1.0f;
+      if (vfxBlendIdx < vfxBlendCount && sprD >= meshD && sprD >= ribD) {
+        const float barrier = std::max(meshD, ribD);
+        std::size_t vfxRunEnd = vfxBlendIdx + 1U;
+        while (vfxRunEnd < vfxBlendCount &&
+               vfxParticles->blendParticles[vfxRunEnd].sortDistanceSq >= barrier) {
+          ++vfxRunEnd;
+        }
+        drawStats.mainPassDrawCalls +=
+            recordVfxBlendRange(cmd, cameraUniformBuffer, *vfxParticles, vfxBlendIdx, vfxRunEnd);
+        vfxBlendIdx = vfxRunEnd;
+      } else if (vfxRibbonIdx < vfxRibbonCount && ribD >= meshD) {
+        drawStats.mainPassDrawCalls += recordVfxRibbonRange(
+            cmd, cameraUniformBuffer, *vfxParticles, vfxParticles->blendRibbonBatches, vfxRibbonIdx, vfxRibbonIdx + 1U);
+        ++vfxRibbonIdx;
+      } else {
+        const float barrier = std::max(sprD, ribD);
+        std::size_t meshRunLimit = cursor + 1U;
+        while (meshRunLimit < blendEnd && meshDistSq(drawOrder[meshRunLimit]) > barrier) {
+          ++meshRunLimit;
+        }
+        emitSceneRun(cursor, meshRunLimit);
+      }
+    }
+
+    // Scene Additive meshes followed by state-sorted Additive VFX particle batches.
+    while (cursor < drawOrder.size()) {
+      emitSceneRun(cursor, drawOrder.size());
+    }
+    if (vfxParticles != nullptr) {
+      drawStats.mainPassDrawCalls += recordVfxAdditiveBatches(cmd, cameraUniformBuffer, *vfxParticles);
+    }
+  };
   if (opaqueProbe) {
     builder.setExecute(drawPass, [&](rhi::CommandList& cmd) {
       if (!opaqueProbe->mixedMaterials) {
@@ -1791,67 +1914,17 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true, true>(cmd); });
   } else if (opaqueOnly || temporal || depthOfField || projectedDecals || waterSurfaces) {
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true>(cmd); });
+  } else if (vfxParticles != nullptr && vfxParticles->hasBlendPassVfx()) {
+    builder.setExecute(drawPass, [recordScene, drawBlends](rhi::CommandList& cmd) {
+      recordScene.template operator()<true>(cmd);
+      drawBlends(cmd);
+    });
   } else {
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<false>(cmd); });
   }
 
   auto postResource = hdrResource;
   auto* postColor = &hdrColorTarget;
-  const auto drawBlends = [&, planar, localShadow](rhi::CommandList& cmd) {
-    const auto begin = std::ranges::find_if(drawOrder, [&](auto index) { return isBlended(drawItems[index]); });
-    std::size_t cursor = static_cast<std::size_t>(begin - drawOrder.begin());
-    while (cursor < drawOrder.size()) {
-      const std::uint32_t index = drawOrder[cursor];
-      const DrawItem& item = drawItems[index];
-      const bool receivesPlanar = (planar != nullptr) && item.planarReceiver;
-      rhi::Pipeline* instPipeline =
-          (!receivesPlanar && item.skinBuffer == nullptr && instancing &&
-           index < instancing->mainPipelinesByDrawItem.size())
-              ? instancing->mainPipelinesByDrawItem[index]
-              : nullptr;
-      if (instPipeline != nullptr) {
-        std::size_t runEnd = cursor + 1;
-        while (runEnd < drawOrder.size()) {
-          const std::uint32_t nextIdx = drawOrder[runEnd];
-          const DrawItem& nextItem = drawItems[nextIdx];
-          if (nextItem.skinBuffer != nullptr) break;
-          if (planar != nullptr && nextItem.planarReceiver) break;
-          if (nextIdx >= instancing->mainPipelinesByDrawItem.size() ||
-              instancing->mainPipelinesByDrawItem[nextIdx] != instPipeline) {
-            break;
-          }
-          if (nextItem.material != item.material || nextItem.mesh != item.mesh) break;
-          if (localShadow && nextItem.localShadowPipeline != item.localShadowPipeline) break;
-          ++runEnd;
-        }
-        const std::span<const std::uint32_t> run{drawOrder.data() + cursor, runEnd - cursor};
-        if (const auto firstInstance = writeInstanceMatrices(instancing, instanceCursor, drawItems, run)) {
-          if (planar) {
-            drawInstancedBatch<DrawView::MainWithPlanar>(
-                cmd, *instPipeline, *instancing->instanceBuffer, item, static_cast<std::uint32_t>(run.size()),
-                *firstInstance, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler, localShadow,
-                nullptr, nullptr);
-          } else {
-            drawInstancedBatch<DrawView::Main>(cmd, *instPipeline, *instancing->instanceBuffer, item,
-                                               static_cast<std::uint32_t>(run.size()), *firstInstance,
-                                               cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
-                                               localShadow, nullptr, nullptr);
-          }
-          ++drawStats.mainPassDrawCalls;
-          cursor = runEnd;
-          continue;
-        }
-      }
-      if (planar)
-        drawOne<DrawView::MainWithPlanar>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
-                                          shadowMapSampler, localShadow, planar, nullptr);
-      else
-        drawOne<DrawView::Main>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
-                                shadowMapSampler, localShadow, nullptr, nullptr);
-      ++drawStats.mainPassDrawCalls;
-      ++cursor;
-    }
-  };
   const auto diffuseGiResourceBase = bloomResourceBase;
   if (diffuseGi) {
     const auto diffuseResponse = builder.declareResource("ssgi_diffuse_response");
@@ -1927,6 +2000,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                            pw.screenTilesX > 0U && pw.screenTilesY > 0U;
     const bool runFilter = runScreen && pw.screenProbeFilterPipeline != nullptr &&
                            pw.filteredScreenProbeBuffer != nullptr;
+    const auto& sf = pw.surfel;
+    const bool runSurfel = !runScreen && pw.useSurfaceCache && sf.maintainPipeline != nullptr &&
+                           sf.tilePrefixPipeline != nullptr && sf.binScatterPipeline != nullptr &&
+                           sf.spawnPipeline != nullptr && sf.lightPipeline != nullptr && sf.paramsBuffer != nullptr &&
+                           sf.poolBuffer != nullptr && sf.metaBuffer != nullptr && sf.tileIndexBuffer != nullptr &&
+                           sf.tileScratchBuffer != nullptr && sf.tilesX > 0U && sf.tilesY > 0U;
     const auto& far = pw.farCascade;
     const bool runFar = pw.useSurfaceCache && far.probeSlotCount > 0U && far.bomBuffer != nullptr &&
                         far.axisBuffer != nullptr && far.romaBuffer != nullptr &&
@@ -1955,6 +2034,28 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     if (runFarRotate) farBomRes = builder.declareResource("probe_world_far_bom");
     if (runFar) farRomaRes = builder.declareResource("probe_world_far_roma");
     if (runFarLight) farSurfaceLitRes = builder.declareResource("probe_world_far_surface_lit");
+    std::optional<render_graph::ResourceHandle> sfMetaClearRes, sfScratchClearRes;
+    std::optional<render_graph::ResourceHandle> sfPoolMaintRes, sfMetaMaintRes, sfScratchMaintRes;
+    std::optional<render_graph::ResourceHandle> sfMetaPrefixRes, sfScratchPrefixRes, sfIndexPrefixRes;
+    std::optional<render_graph::ResourceHandle> sfScratchScatterRes, sfIndexScatterRes;
+    std::optional<render_graph::ResourceHandle> sfPoolSpawnRes, sfMetaSpawnRes;
+    std::optional<render_graph::ResourceHandle> sfPoolLightRes, sfMetaLightRes;
+    if (runSurfel) {
+      sfMetaClearRes = builder.declareResource("surfel_meta_clear");
+      sfScratchClearRes = builder.declareResource("surfel_scratch_clear");
+      sfPoolMaintRes = builder.declareResource("surfel_pool_maintain");
+      sfMetaMaintRes = builder.declareResource("surfel_meta_maintain");
+      sfScratchMaintRes = builder.declareResource("surfel_scratch_maintain");
+      sfMetaPrefixRes = builder.declareResource("surfel_meta_prefix");
+      sfScratchPrefixRes = builder.declareResource("surfel_scratch_prefix");
+      sfIndexPrefixRes = builder.declareResource("surfel_index_prefix");
+      sfScratchScatterRes = builder.declareResource("surfel_scratch_scatter");
+      sfIndexScatterRes = builder.declareResource("surfel_index_scatter");
+      sfPoolSpawnRes = builder.declareResource("surfel_pool_spawn");
+      sfMetaSpawnRes = builder.declareResource("surfel_meta_spawn");
+      sfPoolLightRes = builder.declareResource("surfel_pool_light");
+      sfMetaLightRes = builder.declareResource("surfel_meta_light");
+    }
 
     if (runRotate) {
       const auto rotPass = builder.declarePass("roma_rotate");
@@ -2148,16 +2249,155 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       }
     }
 
+    if (runSurfel) {
+      const std::uint32_t surfelGroups = (sf.maxSurfels + 63U) / 64U;
+      const std::uint32_t totalTiles = sf.tilesX * sf.tilesY;
+      const std::uint32_t prefixBlocks = (totalTiles + 255U) / 256U;
+
+      const auto clearPass = builder.declarePass("surfel_clear");
+      builder.writes(clearPass, *sfMetaClearRes, rhi::ResourceState::TransferDestination);
+      builder.writes(clearPass, *sfScratchClearRes, rhi::ResourceState::TransferDestination);
+      builder.setExecute(clearPass, [&pw](rhi::CommandList& cmd) {
+        const auto& s = pw.surfel;
+        // Zero transient counters [4..15] while preserving persistent [0..3] (freeTop, freeSnapshot, lastNearRev, sceneGen).
+        cmd.fillBuffer(*s.metaBuffer, 16U, 48U, 0U);
+        cmd.fillBuffer(*s.tileScratchBuffer, 0U, s.tileScratchBuffer->sizeBytes(), 0U);
+      });
+
+      const auto maintPass = builder.declarePass("surfel_maintain");
+      builder.reads(maintPass, *sfMetaClearRes, rhi::ResourceState::ComputeShaderRead);
+      builder.reads(maintPass, *sfScratchClearRes, rhi::ResourceState::ComputeShaderRead);
+      builder.writes(maintPass, *sfPoolMaintRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.writes(maintPass, *sfMetaMaintRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.writes(maintPass, *sfScratchMaintRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.setExecute(maintPass, [&pw, surfelGroups](rhi::CommandList& cmd) {
+        const auto& s = pw.surfel;
+        cmd.bindComputePipeline(*s.maintainPipeline);
+        cmd.bindComputeStorageBuffer(0, pw.paramsBuffer);
+        cmd.bindComputeStorageBuffer(1, *s.paramsBuffer);
+        cmd.bindComputeStorageBuffer(2, pw.bomBuffer);
+        cmd.bindComputeStorageBuffer(3, *s.poolBuffer);
+        cmd.bindComputeStorageBuffer(4, *s.metaBuffer);
+        cmd.bindComputeStorageBuffer(5, *s.tileScratchBuffer);
+        cmd.dispatch(surfelGroups, 1U, 1U);
+      });
+
+      const auto prefixPass = builder.declarePass("surfel_tile_prefix");
+      builder.reads(prefixPass, *sfMetaMaintRes, rhi::ResourceState::ComputeShaderRead);
+      builder.reads(prefixPass, *sfScratchMaintRes, rhi::ResourceState::ComputeShaderRead);
+      builder.writes(prefixPass, *sfMetaPrefixRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.writes(prefixPass, *sfScratchPrefixRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.writes(prefixPass, *sfIndexPrefixRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.setExecute(prefixPass, [&pw, prefixBlocks](rhi::CommandList& cmd) {
+        const auto& s = pw.surfel;
+        const auto dispatchStage = [&](std::uint32_t stage, std::uint32_t groups) {
+          cmd.bindComputePipeline(*s.tilePrefixPipeline);
+          cmd.bindComputeStorageBuffer(0, *s.paramsBuffer);
+          cmd.bindComputeStorageBuffer(1, *s.metaBuffer);
+          cmd.bindComputeStorageBuffer(2, *s.tileScratchBuffer);
+          cmd.bindComputeStorageBuffer(3, *s.tileIndexBuffer);
+          const SurfelPrefixPush push{.stage = stage};
+          cmd.pushComputeConstant(&push, sizeof(push));
+          cmd.dispatch(groups, 1U, 1U);
+        };
+        dispatchStage(0U, prefixBlocks);
+        cmd.transitionResource(*s.tileScratchBuffer, rhi::ResourceState::ComputeShaderWrite,
+                               rhi::ResourceState::ComputeShaderWrite);
+        dispatchStage(1U, 1U);
+        cmd.transitionResource(*s.tileScratchBuffer, rhi::ResourceState::ComputeShaderWrite,
+                               rhi::ResourceState::ComputeShaderWrite);
+        cmd.transitionResource(*s.tileIndexBuffer, rhi::ResourceState::ComputeShaderWrite,
+                               rhi::ResourceState::ComputeShaderWrite);
+        dispatchStage(2U, prefixBlocks);
+      });
+
+      const auto scatterPass = builder.declarePass("surfel_bin_scatter");
+      builder.reads(scatterPass, *sfPoolMaintRes, rhi::ResourceState::ComputeShaderRead);
+      builder.reads(scatterPass, *sfScratchPrefixRes, rhi::ResourceState::ComputeShaderRead);
+      builder.reads(scatterPass, *sfIndexPrefixRes, rhi::ResourceState::ComputeShaderRead);
+      builder.writes(scatterPass, *sfScratchScatterRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.writes(scatterPass, *sfIndexScatterRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.setExecute(scatterPass, [&pw, surfelGroups](rhi::CommandList& cmd) {
+        const auto& s = pw.surfel;
+        cmd.bindComputePipeline(*s.binScatterPipeline);
+        cmd.bindComputeStorageBuffer(0, *s.paramsBuffer);
+        cmd.bindComputeStorageBuffer(1, *s.poolBuffer);
+        cmd.bindComputeStorageBuffer(2, *s.tileScratchBuffer);
+        cmd.bindComputeStorageBuffer(3, *s.tileIndexBuffer);
+        cmd.dispatch(surfelGroups, 1U, 1U);
+      });
+
+      const auto spawnPass = builder.declarePass("surfel_spawn");
+      builder.reads(spawnPass, depthResource, rhi::ResourceState::ComputeShaderSampledRead);
+      builder.reads(spawnPass, deferredRecords[1], rhi::ResourceState::ComputeShaderSampledRead);
+      builder.reads(spawnPass, deferredRecords[2], rhi::ResourceState::ComputeShaderSampledRead);
+      builder.reads(spawnPass, *sfIndexScatterRes, rhi::ResourceState::ComputeShaderRead);
+      builder.reads(spawnPass, *sfPoolMaintRes, rhi::ResourceState::ComputeShaderRead);
+      builder.reads(spawnPass, *sfMetaPrefixRes, rhi::ResourceState::ComputeShaderRead);
+      builder.writes(spawnPass, *sfPoolSpawnRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.writes(spawnPass, *sfMetaSpawnRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.setExecute(spawnPass, [&, opaqueProbe](rhi::CommandList& cmd) {
+        const auto& input = *opaqueProbe->probeWorldGi;
+        const auto& s = input.surfel;
+        auto& sampler = opaqueProbe->recordSampler;
+        cmd.bindComputePipeline(*s.spawnPipeline);
+        cmd.bindComputeDepthTexture(0, depthTarget, sampler);
+        cmd.bindComputeTexture(1, *opaqueProbe->records[1], sampler);
+        cmd.bindComputeTexture(2, *opaqueProbe->records[2], sampler);
+        cmd.bindComputeStorageBuffer(3, input.paramsBuffer);
+        cmd.bindComputeStorageBuffer(4, *s.paramsBuffer);
+        cmd.bindComputeStorageBuffer(5, input.bomBuffer);
+        cmd.bindComputeStorageBuffer(6, *s.tileIndexBuffer);
+        cmd.bindComputeStorageBuffer(7, *s.poolBuffer);
+        cmd.bindComputeStorageBuffer(8, *s.metaBuffer);
+        cmd.dispatch(s.tilesX, s.tilesY, 1U);
+      });
+
+      const auto lightPass = builder.declarePass("surfel_light");
+      builder.reads(lightPass, romaRes, rhi::ResourceState::ComputeShaderRead);
+      if (runLight) builder.reads(lightPass, *surfaceLitRes, rhi::ResourceState::ComputeShaderRead);
+      builder.reads(lightPass, prevProbeRes, rhi::ResourceState::ComputeShaderRead);
+      builder.reads(lightPass, *sfMetaSpawnRes, rhi::ResourceState::ComputeShaderRead);
+      builder.reads(lightPass, *sfPoolSpawnRes, rhi::ResourceState::ComputeShaderRead);
+      builder.writes(lightPass, *sfPoolLightRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.writes(lightPass, *sfMetaLightRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.setExecute(lightPass, [&, opaqueProbe, environmentLighting](rhi::CommandList& cmd) {
+        const auto& input = *opaqueProbe->probeWorldGi;
+        const auto& s = input.surfel;
+        const auto& skyTex =
+            environmentLighting ? environmentLighting->prefilteredEnvironment : *input.fallbackBlackCube;
+        const auto& skySmp =
+            environmentLighting ? environmentLighting->environmentSampler : *input.fallbackCubeSampler;
+        cmd.bindComputePipeline(*s.lightPipeline);
+        cmd.bindComputeTexture(0, skyTex, skySmp);
+        cmd.bindComputeStorageBuffer(1, input.paramsBuffer);
+        cmd.bindComputeStorageBuffer(2, *s.paramsBuffer);
+        cmd.bindComputeStorageBuffer(3, input.axisBuffer);
+        cmd.bindComputeStorageBuffer(4, input.bomBuffer);
+        cmd.bindComputeStorageBuffer(5, input.romaBuffer);
+        cmd.bindComputeStorageBuffer(6, *input.columnOffsetsBuffer);
+        cmd.bindComputeStorageBuffer(7, *input.surfaceStaticBuffer);
+        cmd.bindComputeStorageBuffer(8, *input.surfaceLitBuffer);
+        cmd.bindComputeStorageBuffer(9, input.prevProbeBuffer);
+        cmd.bindComputeStorageBuffer(10, *s.metaBuffer);
+        cmd.bindComputeStorageBuffer(11, *s.poolBuffer);
+        cmd.dispatch(std::max(s.maxUpdatesPerFrame, 1U), 1U, 1U);
+      });
+    }
+
     // Spec 0269 / ADR 0306 D1: GI composition is merged into DeferredResolve (zero extra compose pass/target).
     builder.reads(*deferredResolvePass, currProbeRes, rhi::ResourceState::FragmentStorageRead);
-    if (runFilter) {
+    if (runSurfel) {
+      builder.reads(*deferredResolvePass, *sfIndexScatterRes, rhi::ResourceState::FragmentStorageRead);
+      builder.reads(*deferredResolvePass, *sfPoolLightRes, rhi::ResourceState::FragmentStorageRead);
+    } else if (runFilter) {
       builder.reads(*deferredResolvePass, *filteredScreenRes, rhi::ResourceState::FragmentStorageRead);
     } else if (runScreen) {
       builder.reads(*deferredResolvePass, *currScreenRes, rhi::ResourceState::FragmentStorageRead);
     }
     bloomResourceBase += 3U + (runRotate ? 1U : 0U) + (runLight ? 1U : 0U) + (runScreen ? 2U : 0U) +
                          (runFilter ? 1U : 0U) + (runFarRotate ? 1U : 0U) + (runFar ? 1U : 0U) +
-                         (runFarLight ? 1U : 0U);
+                         (runFarLight ? 1U : 0U) + (runSurfel ? 14U : 0U);
   } else if (opaqueProbe && opaqueProbe->diffuseGi) {
     const auto& gi = *opaqueProbe->diffuseGi;
     const auto traceTarget = builder.declareResource("deferred_ssgi_half_radiance");
@@ -2361,7 +2601,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   }
 
   const bool hasTransparentDraw =
-      std::ranges::any_of(drawOrder, [&](auto index) { return isBlended(drawItems[index]); });
+      std::ranges::any_of(drawOrder, [&](auto index) { return isBlended(drawItems[index]); }) ||
+      (vfxParticles != nullptr && vfxParticles->hasBlendPassVfx());
   const bool waterBlendContinuation =
       !opaqueProbe && waterSurfaces != nullptr && hasTransparentDraw &&
       waterSurfaces->blendContinuation != nullptr && waterSurfaces->blendCopyPipeline != nullptr &&
@@ -2417,6 +2658,103 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     ++bloomResourceBase;
     postResource = composed;
     postColor = blendTarget;
+  }
+
+  // Spec 0285 R3 / ADR 0322 D3: optional post-transparent Depth Soft Particles & Soft Ribbons pass.
+  // Omitted completely (0 B, 0 passes) unless vfxParticles->hasSoftVfx() is true.
+  const bool runSoftVfx = vfxParticles != nullptr && vfxParticles->hasSoftVfx();
+  const auto vfxSoftResource = bloomResourceBase;
+  if (runSoftVfx) {
+    ATLANTIS_CHECK_MSG(depthTarget.isSampleable(), "vfx_soft_particles requires a sampleable main depthTarget");
+    ATLANTIS_CHECK_MSG(vfxParticles->softHdrTarget != nullptr && vfxParticles->softCopyPipeline != nullptr &&
+                       vfxParticles->depthSampler != nullptr,
+                       "vfx_soft_particles requires softHdrTarget, softCopyPipeline, and depthSampler");
+    const auto softHdr = builder.declareResource("vfx_soft_hdr");
+    const auto softPass = builder.declarePass("vfx_soft_particles");
+    builder.reads(softPass, postResource, rhi::ResourceState::ShaderRead);
+    builder.reads(softPass, depthResource, rhi::ResourceState::ShaderRead);
+    builder.writes(softPass, softHdr, rhi::ResourceState::ColorAttachmentOutput);
+    builder.setExecute(softPass, [&, vfxParticles, input = postColor](rhi::CommandList& cmd) {
+      {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+        ATL_PROFILE_GPU_SCOPE(cmd, "VFX soft HDR copy");
+#endif
+        cmd.bindPipeline(*vfxParticles->softCopyPipeline);
+        cmd.bindTexture(0, *input, *vfxParticles->depthSampler);
+        cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+        cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+        cmd.drawIndexed(3);
+      }
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "VFX soft particles & ribbons");
+#endif
+      drawStats.mainPassDrawCalls += recordVfxSoftPass(cmd, cameraUniformBuffer, depthTarget, *vfxParticles);
+    });
+    ++bloomResourceBase;
+    postResource = softHdr;
+    postColor = vfxParticles->softHdrTarget;
+  }
+
+  // Spec 0291 R4 / Spec 0292 R2 / ADR 0328-0329: optional GPU Compute particle simulation +
+  // alive-list compaction + vkCmdDrawIndexedIndirect (0 B, 0 passes when unused).
+  const bool runGpuVfx = vfxParticles != nullptr && vfxParticles->hasGpuComputeVfx();
+  const auto vfxGpuResourceBase = bloomResourceBase;
+  if (runGpuVfx) {
+    ATLANTIS_CHECK_MSG(depthTarget.isSampleable(), "vfx_gpu_sim requires a sampleable main depthTarget");
+    const auto gpuStateRes = builder.declareResource("vfx_gpu_state");
+    const auto gpuInstRes = builder.declareResource("vfx_gpu_instances");
+    const auto gpuHdr = builder.declareResource("vfx_gpu_hdr");
+    const auto gpuIndirectResetRes = builder.declareResource("vfx_gpu_indirect_reset");
+    const auto gpuIndirectRes = builder.declareResource("vfx_gpu_indirect");
+
+    const auto gpuResetPass = builder.declarePass("vfx_gpu_indirect_reset");
+    builder.writes(gpuResetPass, gpuIndirectResetRes, rhi::ResourceState::TransferDestination);
+    builder.setExecute(gpuResetPass, [vfxParticles](rhi::CommandList& cmd) {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "VFX GPU indirect reset");
+#endif
+      cmd.copyBuffer(*vfxParticles->gpuIndirectInitBuffer, *vfxParticles->gpuIndirectBuffer,
+                     vfxParticles->gpuIndirectResetBytes);
+    });
+
+    const auto gpuSimPass = builder.declarePass("vfx_gpu_sim");
+    builder.reads(gpuSimPass, depthResource, rhi::ResourceState::ComputeShaderSampledRead);
+    builder.reads(gpuSimPass, gpuIndirectResetRes);
+    builder.writes(gpuSimPass, gpuStateRes, rhi::ResourceState::ComputeShaderWrite);
+    builder.writes(gpuSimPass, gpuInstRes, rhi::ResourceState::ComputeShaderWrite);
+    builder.writes(gpuSimPass, gpuIndirectRes, rhi::ResourceState::ComputeShaderWrite);
+    builder.setExecute(gpuSimPass, [&, vfxParticles](rhi::CommandList& cmd) {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "VFX GPU compute simulation");
+#endif
+      recordVfxGpuSimPass(cmd, cameraUniformBuffer, depthTarget, *vfxParticles);
+    });
+
+    const auto gpuDrawPass = builder.declarePass("vfx_gpu_particles");
+    builder.reads(gpuDrawPass, postResource, rhi::ResourceState::ShaderRead);
+    builder.reads(gpuDrawPass, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
+    builder.reads(gpuDrawPass, gpuInstRes, rhi::ResourceState::VertexStorageRead);
+    builder.reads(gpuDrawPass, gpuIndirectRes, rhi::ResourceState::IndirectArgumentRead);
+    builder.writes(gpuDrawPass, gpuHdr, rhi::ResourceState::ColorAttachmentOutput);
+    builder.setExecute(gpuDrawPass, [&, vfxParticles, input = postColor](rhi::CommandList& cmd) {
+      {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+        ATL_PROFILE_GPU_SCOPE(cmd, "VFX GPU HDR copy");
+#endif
+        cmd.bindPipeline(*vfxParticles->gpuCopyPipeline);
+        cmd.bindTexture(0, *input, *vfxParticles->depthSampler);
+        cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+        cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+        cmd.drawIndexed(3);
+      }
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "VFX GPU indirect particles");
+#endif
+      drawStats.mainPassDrawCalls += recordVfxGpuDrawPass(cmd, cameraUniformBuffer, *vfxParticles);
+    });
+    bloomResourceBase += 5U;
+    postResource = gpuHdr;
+    postColor = vfxParticles->gpuHdrTarget;
   }
 
   // Plan 0044 Milestone 2 (ADR-0092): bloom's twelve-pass chain --
@@ -2741,6 +3079,74 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                             .buffer = far.surfaceLitBuffer});
       }
     }
+    const bool hasScreen = pw.screenProbeUpdatePipeline != nullptr && pw.screenParamsBuffer != nullptr &&
+                           pw.prevScreenProbeBuffer != nullptr && pw.currScreenProbeBuffer != nullptr &&
+                           pw.screenTilesX > 0U && pw.screenTilesY > 0U;
+    const auto& sf = pw.surfel;
+    const bool runSurfel = !hasScreen && pw.useSurfaceCache && sf.maintainPipeline != nullptr &&
+                           sf.tilePrefixPipeline != nullptr && sf.binScatterPipeline != nullptr &&
+                           sf.spawnPipeline != nullptr && sf.lightPipeline != nullptr && sf.paramsBuffer != nullptr &&
+                           sf.poolBuffer != nullptr && sf.metaBuffer != nullptr && sf.tileIndexBuffer != nullptr &&
+                           sf.tileScratchBuffer != nullptr && sf.tilesX > 0U && sf.tilesY > 0U;
+    if (runSurfel) {
+      // 14 SSA aliases across 4 physical DeviceLocal buffers; only the final alias of each sets finalState.
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = sf.metaIncoming,
+                          .finalState = std::nullopt,
+                          .buffer = sf.metaBuffer});
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = sf.tileScratchIncoming,
+                          .finalState = std::nullopt,
+                          .buffer = sf.tileScratchBuffer});
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = sf.poolIncoming,
+                          .finalState = std::nullopt,
+                          .buffer = sf.poolBuffer});
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = rhi::ResourceState::ComputeShaderWrite,
+                          .finalState = std::nullopt,
+                          .buffer = sf.metaBuffer});
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = rhi::ResourceState::ComputeShaderWrite,
+                          .finalState = std::nullopt,
+                          .buffer = sf.tileScratchBuffer});
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = rhi::ResourceState::ComputeShaderWrite,
+                          .finalState = std::nullopt,
+                          .buffer = sf.metaBuffer});
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = rhi::ResourceState::ComputeShaderWrite,
+                          .finalState = std::nullopt,
+                          .buffer = sf.tileScratchBuffer});
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = sf.tileIndexIncoming,
+                          .finalState = std::nullopt,
+                          .buffer = sf.tileIndexBuffer});
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = rhi::ResourceState::ComputeShaderWrite,
+                          .finalState = rhi::ResourceState::ComputeShaderRead,
+                          .buffer = sf.tileScratchBuffer});
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = rhi::ResourceState::ComputeShaderWrite,
+                          .finalState = rhi::ResourceState::ComputeShaderRead,
+                          .buffer = sf.tileIndexBuffer});
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = rhi::ResourceState::ComputeShaderWrite,
+                          .finalState = std::nullopt,
+                          .buffer = sf.poolBuffer});
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = rhi::ResourceState::ComputeShaderWrite,
+                          .finalState = std::nullopt,
+                          .buffer = sf.metaBuffer});
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = rhi::ResourceState::ComputeShaderWrite,
+                          .finalState = rhi::ResourceState::ComputeShaderRead,
+                          .buffer = sf.poolBuffer});
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = rhi::ResourceState::ComputeShaderWrite,
+                          .finalState = rhi::ResourceState::ComputeShaderRead,
+                          .buffer = sf.metaBuffer});
+    }
   } else if (opaqueProbe && opaqueProbe->diffuseGi) {
     const auto& gi = *opaqueProbe->diffuseGi;
     bindings.push_back({.resource = compileResult.value().resourceAt(deferredGiResourceBase),
@@ -2775,6 +3181,32 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   if (blendTarget)
     bindings.push_back({.resource = compileResult.value().resourceAt(blendResource),
                         .hdrColorTarget = blendTarget, .finalState = std::nullopt});
+  if (runSoftVfx) {
+    bindings.push_back({.resource = compileResult.value().resourceAt(vfxSoftResource),
+                        .hdrColorTarget = vfxParticles->softHdrTarget,
+                        .finalState = std::nullopt});
+  }
+  if (runGpuVfx) {
+    bindings.push_back({.resource = compileResult.value().resourceAt(vfxGpuResourceBase),
+                        .incomingState = vfxParticles->gpuStateIncoming,
+                        .finalState = rhi::ResourceState::ComputeShaderRead,
+                        .buffer = vfxParticles->gpuStateBuffer});
+    bindings.push_back({.resource = compileResult.value().resourceAt(vfxGpuResourceBase + 1U),
+                        .incomingState = rhi::ResourceState::Undefined,
+                        .finalState = std::nullopt,
+                        .buffer = vfxParticles->gpuInstanceBuffer});
+    bindings.push_back({.resource = compileResult.value().resourceAt(vfxGpuResourceBase + 2U),
+                        .hdrColorTarget = vfxParticles->gpuHdrTarget,
+                        .finalState = std::nullopt});
+    bindings.push_back({.resource = compileResult.value().resourceAt(vfxGpuResourceBase + 3U),
+                        .incomingState = rhi::ResourceState::Undefined,
+                        .finalState = std::nullopt,
+                        .buffer = vfxParticles->gpuIndirectBuffer});
+    bindings.push_back({.resource = compileResult.value().resourceAt(vfxGpuResourceBase + 4U),
+                        .incomingState = rhi::ResourceState::TransferDestination,
+                        .finalState = std::nullopt,
+                        .buffer = vfxParticles->gpuIndirectBuffer});
+  }
   // Plan 0044 M2: bloom resource bindings (each is an HdrColorTarget; no
   // clear -- bloom passes write over every pixel of their small targets).
   // Plan 0044 M2: bloom resource bindings by declaration index -- the four

@@ -1,34 +1,34 @@
-# Spec 0289 — Dynamic Local Point/Spot Lights, Runtime Atmosphere Overrides, and Hardware-Instanced Vegetation Wind Sway (C ABI v1.19)
+# Spec 0298 — Dynamic Local Point/Spot Lights, Runtime Atmosphere Overrides, and Hardware-Instanced Vegetation Wind Sway (C ABI v1.20)
 
 - **Status:** Approved
 - **Author:** Antigravity
 - **Created:** 2026-12-24
-- **Related Plan(s):** [Plan 0289](../plans/0289-dynamic-local-lights-and-vegetation-wind.md)
-- **Approval:** Approved (user, 2026-12-24; Q1/Q2/Q3 confirmed as recommended)
-- **Related ADR(s):** [ADR 0326](../adr/0326-dynamic-local-lights-camera-ubo-tail-and-instanced-vegetation-wind.md) (extends [ADR-0088](../adr/0088-point-light-capacity-and-uniform-budget.md), [ADR-0091](../adr/0091-height-fog-and-camera-uniform-tail.md), [ADR-0122](../adr/0122-clustered-point-light-culling.md), [ADR 0238](../adr/0238-shader-variant-governance-specialization-constants-and-manifest.md), [ADR 0288](../adr/0288-hardware-instanced-static-mesh-rendering.md), [ADR 0318](../adr/0318-water-surface-pass-and-capi-v1-15.md), [ADR 0320](../adr/0320-renderer-native-mesh-lod-groups-and-capi-v1-17.md), [ADR 0325](../adr/0325-project-pbr-map-roles-neutral-ibl-occlusion-and-masked-backface-normals.md))
+- **Related Plan(s):** [Plan 0298](../plans/0298-dynamic-local-lights-and-vegetation-wind.md)
+- **Approval:** Approved (user, 2026-12-24; Q1/Q2/Q3 confirmed as recommended; renumbered from Spec 0289 / ADR 0326 / C ABI v1.19 to Spec 0298 / ADR 0333 / C ABI v1.20 on merge with `main` after PRs #706–#709)
+- **Related ADR(s):** [ADR 0333](../adr/0333-dynamic-local-lights-camera-ubo-tail-and-instanced-vegetation-wind.md) (extends [ADR-0088](../adr/0088-point-light-capacity-and-uniform-budget.md), [ADR-0091](../adr/0091-height-fog-and-camera-uniform-tail.md), [ADR-0122](../adr/0122-clustered-point-light-culling.md), [ADR 0238](../adr/0238-shader-variant-governance-specialization-constants-and-manifest.md), [ADR 0288](../adr/0288-hardware-instanced-static-mesh-rendering.md), [ADR 0318](../adr/0318-water-surface-pass-and-capi-v1-15.md), [ADR 0320](../adr/0320-renderer-native-mesh-lod-groups-and-capi-v1-17.md))
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
 ## Summary
 
-Exposes two high-impact runtime rendering capabilities to C ABI v1.19 and `Atlantis.Engine` managed games with **zero new render passes**, **zero new shader variants (`ADR 0238`)**, **zero extra draw calls**, and **0 B steady-state managed allocation**:
+Exposes two high-impact runtime rendering capabilities to C ABI v1.20 and `Atlantis.Engine` managed games with **zero new render passes**, **zero new shader variants (`ADR 0238`)**, **zero extra draw calls**, and **0 B steady-state managed allocation**:
 
 1. **Immediate-mode Dynamic Local Lights (Point + Spot) & Frame Atmosphere/Fog Overrides (`ILightView` / `DynamicLightHost`):** Allows games to submit per-frame dynamic point and spot lights (e.g., muzzle flashes, AT mine explosions, harbor floodlight towers, vehicle headlights, navigation buoy beacons) merged cleanly into Atlantis's existing 64-light `ClusterLightData` (`12×7×16` clustered culling) pipeline across both Forward PBR and Deferred Resolve, plus optional per-frame directional-light color/intensity/direction and height-fog overrides for smooth weather/time-of-day transitions without reloading `.ascene`.
-2. **Lightweight Vertex-Shader Vegetation Wind Sway (`IWindView` / `WindHost`):** Allows games to register per-mesh wind profiles (`baseMeshGuid` inherited automatically across `MeshLodGroup` LOD0/1/2) and drive global wind direction, strength, gusting, and flutter via the existing `CameraUniform` UBO and `PbrPushConstants` (112 → 128 B universal Vulkan floor), animating hardware-instanced trees, reeds, grasses, and `Spec 0288 v15` double-sided masked ferns — together with synchronized 4-cascade CSM shadow casters — in a single draw call per mesh/material batch.
+2. **Lightweight Vertex-Shader Vegetation Wind Sway (`IWindView` / `WindHost`):** Allows games to register per-mesh wind profiles (`baseMeshGuid` inherited automatically across `MeshLodGroup` LOD0/1/2) and drive global wind direction, strength, gusting, and flutter via the existing `CameraUniform` UBO and `PbrPushConstants` (112 → 128 B universal Vulkan floor), animating hardware-instanced trees, reeds, grasses, and masked foliage — together with synchronized 4-cascade CSM shadow casters — in a single draw call per mesh/material batch.
 
 ## Motivation / Problem Statement
 
-Atlantis already has a high-performance `kMaxPointLights = 64` clustered light evaluation pipeline (`CameraUniform.pointLights[64]` + `clusterMasks[672]`) shared across Forward PBR and Deferred Resolve, as well as hardware-instanced foliage rendering with `MeshLodGroup` LODs and `v15` double-sided masked normals (`Spec 0288`). However, game modules running over `atlantis_runtime_capi` / `Atlantis.Engine` currently face three gaps:
+Atlantis already has a high-performance `kMaxPointLights = 64` clustered light evaluation pipeline (`CameraUniform.pointLights[64]` + `clusterMasks[672]`) shared across Forward PBR and Deferred Resolve, as well as hardware-instanced foliage rendering with `MeshLodGroup` LODs. However, game modules running over `atlantis_runtime_capi` / `Atlantis.Engine` currently face three gaps:
 
 1. **No runtime local-light submission:** `extractFrameLightingData()` only extracts static `world::Light` components baked into `.ascene`. Managed games cannot spawn transient combat lights (muzzle flashes, blasts, fires) or toggle/aim floodlights and vehicle headlights at frame rate without mutating scene authoring documents.
 2. **No spot-light cone attenuation or live fog/sun color modulation:** `PointLightGpu` only models omnidirectional spheres, and camera `fog` / directional `color` & `intensity` remain fixed at `.ascene` load time — preventing dynamic dusk/storm/night transitions.
-3. **Static vegetation:** Coastal trees, reeds, ferns, and grasses (`Spec 0288 v15`) are completely frozen even during stormy weather with animated water waves (`Spec 0281`), because vertices have no lightweight GPU wind displacement path compatible with hardware instancing and CSM shadows.
+3. **Static vegetation:** Coastal trees, reeds, ferns, and grasses are completely frozen even during stormy weather with animated water waves (`Spec 0281`), because vertices have no lightweight GPU wind displacement path compatible with hardware instancing and CSM shadows.
 
 ## Goals
 
-- Provide an immediate-mode, frame-atomic, zero-allocation steady-state `ILightView` (`IGameContext.Lights`) and C ABI v1.19 API (`atlantis_rt_set_dynamic_lights`, `atlantis_rt_set_atmosphere_override`) supporting up to `64` combined static + dynamic local lights (both **Point** and **Spot** cones) with deterministic priority/overflow handling and full Forward + Deferred clustered shading parity.
+- Provide an immediate-mode, frame-atomic, zero-allocation steady-state `ILightView` (`IGameContext.Lights`) and C ABI v1.20 API (`atlantis_rt_set_dynamic_lights`, `atlantis_rt_set_atmosphere_override`) supporting up to `64` combined static + dynamic local lights (both **Point** and **Spot** cones) with deterministic priority/overflow handling and full Forward + Deferred clustered shading parity.
 - Keep `CameraUniform` strictly within Vulkan's guaranteed `16,384`-byte `maxUniformBufferRange` floor (`13,648 → 14,704` B; `14,720` B with `planarScreenToUv` — `1,664` B spare on desktop and Android) with compile-time `static_assert` and live `slangc` reflection cross-checks.
-- Provide a mesh-GUID-keyed `IWindView` (`IGameContext.Wind`) and C ABI v1.19 API (`atlantis_rt_wind_set_global`, `atlantis_rt_wind_register_mesh_profile`, `atlantis_rt_wind_unregister_mesh_profile`) that displaces foliage vertices smoothly in `PbrDirectLit` primary geometry (Forward, Deferred, non-instanced, and Spec 0247 instanced) and synchronized CSM shadow casters (`instanced_shadow.slang`), preserving zero root detachment (`localPos.y <= heightAnchor => disp = 0`), per-instance phase variation, and **zero extra draw calls**.
+- Provide a mesh-GUID-keyed `IWindView` (`IGameContext.Wind`) and C ABI v1.20 API (`atlantis_rt_wind_set_global`, `atlantis_rt_wind_register_mesh_profile`, `atlantis_rt_wind_unregister_mesh_profile`) that displaces foliage vertices smoothly in `PbrDirectLit` primary geometry (Forward, Deferred, non-instanced, and Spec 0247 instanced) and synchronized CSM shadow casters (`instanced_shadow.slang`), preserving zero root detachment (`localPos.y <= heightAnchor => disp = 0`), per-instance phase variation, and **zero extra draw calls**.
 - Preserve **100% bit-identical output** on all existing scenes and image-regression goldens when dynamic lights, atmosphere overrides, and vegetation wind are unused (`spotCones[i].packedCones == 0`, `windStrength == 0`, `windAmplitude == 0`).
 
 ## Non-Goals
@@ -79,8 +79,8 @@ Atlantis already has a high-performance `kMaxPointLights = 64` clustered light e
     - Hardware-instanced directional shadow casters (`shaders/instanced/instanced_shadow.slang` `ATLANTIS_INSTANCED_SHADOW_CLIP` and `ATLANTIS_INSTANCED_SHADOW_MASK`, carrying 32 bytes of wind globals + mesh profile inside the existing unused push-constant headroom: `64+32 = 96 B <= 128 B` and `80+32 = 112 B <= 128 B`). In `renderer.cpp`, route any shadow caster with `windAmplitude > 0.0f` and `windStrength > 0.0f` through the 1-or-N-instance `instanced_shadow` path so even single trees cast sway-synchronized shadows with **zero** changes to non-instanced `shadow_cast.slang`!
   - Preserve Spec 0247 batching: `DrawItem` items sharing `(mesh, material)` share identical `windParams` when registered per mesh, adding **zero** extra draw calls.
 
-- **R4 (C ABI v1.19 Additive Surface):**
-  - Bump `ATLANTIS_CAPI_VERSION_MINOR` from `18u` to `19u` (`1.19.0`), preserving 100% backward compatibility with v1.0–v1.18 callers.
+- **R4 (C ABI v1.20 Additive Surface):**
+  - Bump `ATLANTIS_CAPI_VERSION_MINOR` from `19u` to `20u` (`1.20.0`), preserving 100% backward compatibility with v1.0–v1.19 callers.
   - Add versioned structs (`struct_size` validated fail-closed):
     - `AtlantisDynamicLightKind` (`POINT = 0`, `SPOT = 1`)
     - `AtlantisDynamicLight`
@@ -102,7 +102,7 @@ Atlantis already has a high-performance `kMaxPointLights = 64` clustered light e
 - **R6 (Verification & Regression Coverage):**
   - Pure-CPU unit tests (`tests/runtime/light_host_tests.cpp`, `tests/runtime/wind_host_tests.cpp`): validation/refusals, deterministic priority + nearest-camera truncation above 64 lights, IEEE-754 `f16` spot cone pack/unpack accuracy, `MeshLodGroup` wind inheritance, and zero-leak clear on scene reset.
   - Live `slangc` reflection tests (`tests/runtime/pbr_reflection_cross_check_tests.cpp`): exact byte offsets & sizes for `LocalLightSpotData` (`13,648`), `VegetationWindData` (`14,672`), `kCameraUniformBufferSizeBytes` (`14,704`), and `PbrPushConstants` (`128`).
-  - C ABI v1.19 & managed `Atlantis.Engine.Tests` (`LightTypesTests`, `WindTypesTests`): ABI version check, `struct_size` guards, headless recorder tests, and **0 B** steady-state allocation verification (`GC.GetAllocatedBytesForCurrentThread()`).
+  - C ABI v1.20 & managed `Atlantis.Engine.Tests` (`lights-and-wind`, `live-lights-and-wind`): ABI version check, `struct_size` guards, headless recorder tests, and **0 B** steady-state allocation verification (`GC.GetAllocatedBytesForCurrentThread()`).
   - Fatal-VVL (`VVL = 0`) GPU tests (`tests/runtime/dynamic_light_and_wind_gpu_tests.cpp`):
     1. Dynamic point light + directional spot light cone illuminates dark surfaces identically across **Forward IBL** and **Deferred** paths (verifying cone inside vs outside radiance delta and zero illumination outside `outerCone`).
     2. Runtime `AtmosphereOverride` visibly modulates sun radiance and height fog without scene reload.
@@ -123,10 +123,10 @@ Atlantis already has a high-performance `kMaxPointLights = 64` clustered light e
 
 ## Architectural Impact
 
-- **Public API & C ABI:** Extends `atlantis_runtime_capi.h` to **v1.19** (`5` new additive functions, `5` versioned structs) and `Atlantis.Engine` (`IGameContext.Lights`, `IGameContext.Wind`).
+- **Public API & C ABI:** Extends `atlantis_runtime_capi.h` to **v1.20** (`5` new additive functions, `5` versioned structs) and `Atlantis.Engine` (`IGameContext.Lights`, `IGameContext.Wind`).
 - **GPU Uniform & Push-Constant Layouts:** Extends `CameraUniform` (`13,648 → 14,704` B, strictly `<= 16,384` B) and `PbrPushConstants` (`112 → 128` B, strictly `<= 128` B) plus `instanced_shadow.slang` push constants (`<= 112` B).
 - **Module Boundaries:** Zero new inter-module dependencies (`Renderer` remains Core + RHI + RenderGraph only; `Runtime` owns `DynamicLightHost` and `WindHost`; `AssetSystem`, `World`, `RHI`, `VulkanBackend`, `RenderGraph` remain untouched).
-- **ADR:** Recorded in [ADR 0326](../adr/0326-dynamic-local-lights-camera-ubo-tail-and-instanced-vegetation-wind.md).
+- **ADR:** Recorded in [ADR 0333](../adr/0333-dynamic-local-lights-camera-ubo-tail-and-instanced-vegetation-wind.md).
 
 ## Alternatives Considered
 
@@ -136,13 +136,13 @@ Atlantis already has a high-performance `kMaxPointLights = 64` clustered light e
 
 ## Testing & Verification Plan
 
-See [Plan 0289](../plans/0289-dynamic-local-lights-and-vegetation-wind.md) Verification Checklist mapping every requirement `R1–R6` to CPU unit tests, live `slangc` reflection cross-checks, managed `.NET` zero-alloc tests, Fatal-VVL GPU Forward/Deferred/Shadow tests, existing `atlantis_image_regression_gpu_tests`, and the Bistro performance gate (`--gate`).
+See [Plan 0298](../plans/0298-dynamic-local-lights-and-vegetation-wind.md) Verification Checklist mapping every requirement `R1–R6` to CPU unit tests, live `slangc` reflection cross-checks, managed `.NET` zero-alloc tests, Fatal-VVL GPU Forward/Deferred/Shadow tests, existing `atlantis_image_regression_gpu_tests`, and the Bistro performance gate (`--gate`).
 
 ## Risks & Open Questions
 
 - **Q1 (Spot-light cone packing in `CameraUniform` tail — 1,024 B):** Append `LocalLightSpotData` (`64 × 16 B`, `f16` `cosOuter` + `invCosSpan`, `packedCones == 0u` for omnidirectional point lights) + `VegetationWindData` (`32 B`) after `DirectionalShadowCascadeData`, bringing `CameraUniform` to `14,704` B (`14,720` B planar, leaving `1,664` B spare under Vulkan's 16 KB floor)? **(Recommended: yes)**
 - **Q2 (Mesh-GUID `WindHost` registration + `PbrPushConstants` 128 B instead of material schema `v16`):** Register `MeshWindProfile` by `baseMeshGuid` (automatically inherited by `MeshLodGroup` LODs, matching Spec 0283 `LodHost`) and pass the 16-byte wind tuple in `PbrPushConstants` (`112 → 128` B) + `instanced_shadow.slang` push constants so **zero** new shader variants or material schemas are required? **(Recommended: yes)**
-- **Q3 (Include lightweight `AtmosphereOverride` in `ILightView` / C ABI v1.19):** Expose optional per-frame directional sun color/intensity/direction and height-fog overrides alongside dynamic point/spot lights so games can transition weather/time-of-day smoothly without reloading `.ascene`? **(Recommended: yes)**
+- **Q3 (Include lightweight `AtmosphereOverride` in `ILightView` / C ABI v1.20):** Expose optional per-frame directional sun color/intensity/direction and height-fog overrides alongside dynamic point/spot lights so games can transition weather/time-of-day smoothly without reloading `.ascene`? **(Recommended: yes)**
 
 ## Out of Scope / Future Work
 

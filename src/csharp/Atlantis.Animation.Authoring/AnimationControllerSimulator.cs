@@ -747,9 +747,11 @@ public sealed class AnimationControllerSimInstance
         {
             CompiledBlend1DChildDef ch = st.BlendChildren[c];
             float w = (c == i0) ? w0 : ((active == 2 && c == i1) ? w1 : 0.0f);
+            float dur = _childDurations[_currentState][c];
+            float phase = st.Loop ? Wrap01(_sharedPhase + ch.PhaseOffset) : Math.Clamp(_sharedPhase + ch.PhaseOffset, 0.0f, 1.0f);
             float sampleT = st.SyncNormalizedPhase
-                ? Wrap01(_sharedPhase + ch.PhaseOffset) * _childDurations[_currentState][c]
-                : _stateTime * ch.TimeScale;
+                ? phase * dur
+                : (st.Loop ? _stateTime * ch.TimeScale : Math.Clamp(_stateTime * ch.TimeScale, 0.0f, dur));
             list.Add(new AnimSimBlendWeight(ch.ClipId, ch.ClipName, ch.Threshold, w, sampleT));
         }
         return list;

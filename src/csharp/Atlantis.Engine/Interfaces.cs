@@ -104,9 +104,11 @@ public interface IGameContext
     IWaterView Water => EmptyWaterView.Instance;
     // Renderer-native screen-coverage MeshLodGroup registry & stats (Spec 0283 R5 / ADR 0320 D4).
     ILodView Lod => EmptyLodView.Instance;
-    // Immediate-mode dynamic Point/Spot lights & atmosphere overrides (Spec 0289 R5 / ADR 0326).
+    // Hardware-instanced 3D VFX particle system (Spec 0291 R4 / ADR 0327 D4).
+    IVfxView Vfx => EmptyVfxView.Instance;
+    // Immediate-mode dynamic Point/Spot lights & atmosphere overrides (Spec 0298 R5 / ADR 0333).
     ILightView Lights => EmptyLightView.Instance;
-    // Hardware-instanced vegetation wind sway controls (Spec 0289 R5 / ADR 0326).
+    // Hardware-instanced vegetation wind sway controls (Spec 0298 R5 / ADR 0333).
     IWindView Wind => EmptyWindView.Instance;
     IAudioView Audio { get; }
     ISceneManager Scenes { get; }

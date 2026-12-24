@@ -213,9 +213,10 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
     uniqueFragmentSpirv.insert(entry.fragmentSpirv);
   }
 
-  // Spec 0197/0247/0251/0260/0263/0269 artifact budgets: <= 54 unique vertex SPIR-Vs, <= 213 total graphics SPIR-Vs.
-  CHECK(uniqueVertexSpirv.size() <= 54);
-  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 213);
+  // Spec 0197/0247/0251/0260/0263/0269/0274/0281/0291-0296 artifact budgets:
+  // <= 61 unique vertex SPIR-Vs (+1 main decal/water, +6 VFX), <= 228 total graphics SPIR-Vs (+3 main, +12 VFX).
+  CHECK(uniqueVertexSpirv.size() <= 61);
+  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 228);
 
   // Spec 0247 / ADR 0288 D3: all 7 canonical instanced vertex-only variants exist and reuse canonical fragments.
   for (const char* id : {"instanced/minimal_mesh", "instanced/unlit_textured", "instanced/lit_pbr",
@@ -239,9 +240,11 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
 
   // Android group closure check: every entry in "android" must resolve cleanly to existing files.
   // Spec 0230 adds shadow_cast/mask (40 -> 41); Spec 0238 adds ui_batch (41 -> 42);
-  // Spec 0247 adds 7 instanced vertex variants (42 -> 49); Spec 0251 adds 7 skinned vertex variants (49 -> 56).
+  // Spec 0247 adds 7 instanced vertex variants (42 -> 49); Spec 0251 adds 7 skinned vertex variants (49 -> 56);
+  // Spec 0274/0281 add projected_decal + water_surface (56 -> 58);
+  // Specs 0291-0295 add 5 Android VFX shaders (vfx_particle, vfx_particle_soft, vfx_ribbon, vfx_ribbon_soft, vfx_mesh; 58 -> 63; vfx_gpu_particle stays Windows-only with vfx/gpu_sim).
   const auto androidEntries = manifest.entriesInGroup("android");
-  CHECK(androidEntries.size() == 56);
+  CHECK(androidEntries.size() == 63);
   for (const auto* entry : androidEntries) {
     CHECK(entry->id.find("deferred/") == std::string::npos);
     CHECK(entry->id.find("diagnostic/") == std::string::npos);
@@ -259,7 +262,7 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
     uniqueComputeSpirv.insert(entry.computeSpirv);
   }
   CHECK(manifest.computeEntriesInGroup("android").empty());
-  CHECK(uniqueComputeSpirv.size() <= 8);
+  CHECK(uniqueComputeSpirv.size() <= 14);
 #ifdef _WIN32
   CHECK(manifest.findCompute("compute/smoke_buffer_add") != nullptr);
   CHECK(manifest.findCompute("diffuse_gi/roma_rotate") != nullptr);
@@ -269,6 +272,12 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
   CHECK(manifest.findCompute("diffuse_gi/world_probe_update_scene") != nullptr);
   CHECK(manifest.findCompute("diffuse_gi/screen_probe_update_scene") != nullptr);
   CHECK(manifest.findCompute("diffuse_gi/screen_probe_filter") != nullptr);
+  CHECK(manifest.findCompute("diffuse_gi/surfel_maintain") != nullptr);
+  CHECK(manifest.findCompute("diffuse_gi/surfel_tile_prefix") != nullptr);
+  CHECK(manifest.findCompute("diffuse_gi/surfel_bin_scatter") != nullptr);
+  CHECK(manifest.findCompute("diffuse_gi/surfel_spawn") != nullptr);
+  CHECK(manifest.findCompute("diffuse_gi/surfel_light") != nullptr);
+  CHECK(manifest.findCompute("vfx/gpu_sim") != nullptr);
   for (const char* id : {"deferred/resolve_gi_0", "deferred/resolve_gi_1", "deferred/resolve_gi_2",
                          "deferred/resolve_gi_3", "deferred/resolve_gi_5", "deferred/resolve_gi_7"}) {
     CHECK(manifest.find(id) != nullptr);

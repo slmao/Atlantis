@@ -14,11 +14,11 @@ namespace atlantis::asset_system {
 // Plan 0047 P6 / ADR-0098 D1: the committed catalog source
 // (assets/asset_catalog.txt), the only place a root GUID is written.
 
-enum class CatalogAssetType { Mesh, Texture, Material, Scene, Environment, GltfImport };
+enum class CatalogAssetType { Mesh, Texture, Material, Scene, Environment, GltfImport, Vfx };
 enum class CatalogRoot { Assets, Content };
 
 // Tokens as written in the catalog source: mesh, texture, material, scene,
-// environment, gltf_import; assets, content.
+// environment, gltf_import, vfx; assets, content.
 [[nodiscard]] std::string_view toString(CatalogAssetType type) noexcept;
 [[nodiscard]] std::string_view toString(CatalogRoot root) noexcept;
 [[nodiscard]] std::optional<CatalogAssetType> parseCatalogAssetType(std::string_view token) noexcept;

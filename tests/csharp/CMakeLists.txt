@@ -137,7 +137,22 @@ if(ATLANTIS_CSHARP_ENABLED)
     set_tests_properties("csharp: ${suite}" PROPERTIES LABELS csharp TIMEOUT 120)
   endforeach()
 
-  foreach(suite IN ITEMS fixed-step game-module actions-replay components-physics scene-components scene-physics-headless entity-lifecycle-headless query-scheduler-events behaviour-profiler anim-sm-async-assets playtest-trace-polish touch-lifecycle-headless animation-headless hud-audio-headless ui-hud-probe ui-replay-safe-area render-diagnostics render-options lights-and-wind save-scene-headless)
+  # Spec 0291: zero-NuGet VFX V1 F0+F1+ Authoring, Simulator, Selective Undo & CLI test suite.
+  atlantis_add_dotnet_project(
+    NAME atlantis_csharp_vfx_tests
+    PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Vfx.Tests/Atlantis.Vfx.Tests.csproj"
+    SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Vfx.Tests"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Vfx.Authoring"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Engine"
+    DEPENDS atlantis_csharp_vfx_authoring atlantis_csharp_vfx_cli atlantis_csharp_engine)
+  foreach(suite IN ITEMS vfx-codec-sim vfx-session-guards vfx-selective-undo vfx-loopback-cli)
+    add_test(NAME "csharp: ${suite}"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_vfx_tests_DLL}" ${suite}
+              --cli-dll "${ATLANTIS_CSHARP_VFX_CLI_DLL}")
+    set_tests_properties("csharp: ${suite}" PROPERTIES LABELS csharp TIMEOUT 120)
+  endforeach()
+
+  foreach(suite IN ITEMS fixed-step game-module actions-replay components-physics scene-components scene-physics-headless entity-lifecycle-headless query-scheduler-events behaviour-profiler anim-sm-async-assets playtest-trace-polish touch-lifecycle-headless animation-headless hud-audio-headless ui-hud-probe ui-replay-safe-area render-diagnostics render-options lights-and-wind save-scene-headless vfx-headless)
     add_test(NAME "csharp: engine ${suite}"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ${suite})
     set_tests_properties("csharp: engine ${suite}" PROPERTIES LABELS csharp TIMEOUT 300)

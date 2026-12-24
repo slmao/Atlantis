@@ -154,8 +154,14 @@ internal interface IAnimationTickScopedView
     void EndFixedTick();
 }
 
+// Internal monotonic clip/joint catalog version for zero-alloc late-arrival and replacement rebinding.
+internal interface IAnimationCatalogVersionView
+{
+    ulong GetCatalogVersion(EntityGuid entity);
+}
+
 // Pure-managed deterministic animation simulator for ReplayRunner and GPU-free unit tests (Spec 0211 R4 / Spec 0271 / Spec 0279 / Spec 0282).
-public sealed class HeadlessAnimationView : IAnimationView, IAnimationPoseView, IAnimationLayerView, IAnimationTickScopedView
+public sealed class HeadlessAnimationView : IAnimationView, IAnimationPoseView, IAnimationLayerView, IAnimationTickScopedView, IAnimationCatalogVersionView
 {
     private readonly Dictionary<EntityGuid, List<AnimationClipInfo>> _clips = new();
     private readonly Dictionary<EntityGuid, List<AnimationJointInfo>> _joints = new();
@@ -169,6 +175,7 @@ public sealed class HeadlessAnimationView : IAnimationView, IAnimationPoseView, 
     private bool _inFixedTick;
     private ulong _currentTick;
     private bool _steppedInCurrentTick;
+    private ulong _catalogVersion;
 
     private sealed class AnimatorEntry
     {
@@ -206,6 +213,9 @@ public sealed class HeadlessAnimationView : IAnimationView, IAnimationPoseView, 
     public bool TryGetBoneMask(uint maskId, out float[] weights) =>
         _boneMasks.TryGetValue(maskId, out weights!);
 
+    public bool TryGetSocketDesc(EntityGuid entity, string socketName, out AnimationSocketDesc desc) =>
+        _sockets.TryGetValue((entity, socketName), out desc);
+
     public bool TryGetAttachedHostSocket(EntityGuid attachedEntity, out EntityGuid hostEntity, out string socketName)
     {
         if (_socketAttachments.TryGetValue(attachedEntity, out var link))
@@ -222,6 +232,7 @@ public sealed class HeadlessAnimationView : IAnimationView, IAnimationPoseView, 
     public void RegisterJoints(EntityGuid entity, IReadOnlyList<AnimationJointInfo> joints)
     {
         _joints[entity] = new List<AnimationJointInfo>(joints);
+        ++_catalogVersion;
     }
 
     public AnimationJointInfo GetJointInfo(EntityGuid entity, uint jointIndex)
@@ -367,10 +378,21 @@ public sealed class HeadlessAnimationView : IAnimationView, IAnimationPoseView, 
         }
         if (!_sockets.ContainsKey((hostEntity, socketName)))
             throw new KeyNotFoundException($"Socket '{socketName}' not registered on entity {hostEntity}.");
+        EntityGuid cur = hostEntity;
+        int maxHops = _socketAttachments.Count + 1;
+        for (int hop = 0; hop < maxHops; ++hop)
+        {
+            if (cur == attachedEntity)
+                throw new InvalidOperationException($"Attaching {attachedEntity} to {hostEntity} would create a socket cycle.");
+            if (!_socketAttachments.TryGetValue(cur, out var parent)) break;
+            cur = parent.Host;
+        }
         _socketAttachments[attachedEntity] = (hostEntity, socketName);
     }
 
     internal void AttachWorld(HeadlessWorldView? world) => _activeWorld = world;
+
+    ulong IAnimationCatalogVersionView.GetCatalogVersion(EntityGuid entity) => _catalogVersion;
 
     void IAnimationTickScopedView.BeginFixedTick(ulong tick)
     {
@@ -389,6 +411,20 @@ public sealed class HeadlessAnimationView : IAnimationView, IAnimationPoseView, 
             _clips[entity] = list;
         }
         list.Add(clip);
+        ++_catalogVersion;
+    }
+
+    public void ReplaceClip(EntityGuid entity, uint clipIndex, AnimationClipInfo clip)
+    {
+        if (!_clips.TryGetValue(entity, out List<AnimationClipInfo>? list) || clipIndex >= (uint)list.Count)
+            throw new KeyNotFoundException($"Animation clip {clipIndex} not found for entity {entity}.");
+        list[(int)clipIndex] = clip;
+        ++_catalogVersion;
+    }
+
+    public void ClearClips(EntityGuid entity)
+    {
+        if (_clips.Remove(entity)) ++_catalogVersion;
     }
 
     public uint GetClipCount(EntityGuid entity) =>

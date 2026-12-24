@@ -144,7 +144,8 @@ public sealed record AnimationBoneMaskDef(
     IReadOnlyList<string>? ExcludeBones = null,
     float Weight = 1.0f,
     IReadOnlyDictionary<string, float>? BoneWeightOverrides = null,
-    float[]? PrecomputedWeights = null);
+    float[]? PrecomputedWeights = null,
+    bool IncludeSubtree = true);
 
 public sealed record AnimationSocketDef(
     string Name,
@@ -667,6 +668,10 @@ public sealed class AnimatorHost
         public bool ClipBindingsResolved;
         public bool ForceDynamicPath;
         public uint LastObservedClipCount;
+        public ulong LastObservedCatalogVersion;
+        public ulong LastLayerCatalogVersion;
+        public bool PoseControlActive;
+        public bool PoseControlLayered;
         public int ForcedState = -1;
         public float ForcedBlend;
         // Pose-driven crossfade source state (used when Graph.HasBlend1D || ForceDynamicPath).
@@ -676,6 +681,13 @@ public sealed class AnimatorHost
         public float PrevSharedPhase;
         public float BlendElapsedSeconds;
         public float BlendDurationSeconds;
+        // Inline frozen blend-source snapshot for A -> B -> C interrupts (0 B/tick steady-state alloc).
+        public bool HasFrozenBlendFrom;
+        public int FrozenFromSampleCount;
+        public AnimationPoseSample FrozenFrom0;
+        public AnimationPoseSample FrozenFrom1;
+        public AnimationPoseSample FrozenFrom2;
+        public AnimationPoseSample FrozenFrom3;
         // Spec 0282 A5 R2: single prioritized UpperBody overlay slot & native mask/socket registration state.
         public bool LayerResourcesRegistered;
         public Dictionary<string, uint>? MaskIdsByName;
@@ -750,6 +762,7 @@ public sealed class AnimatorHost
     private ulong _nextOverlaySerial;
     private uint _nextBoneMaskId = 1u;
     private readonly List<AnimationOverlayEndedEvent> _pendingOverlayEnded = new();
+    private readonly List<(EntityGuid Entity, bool Layered)> _pendingPoseReleases = new(4);
 
     public int Count => _entries.Count;
     public AnimatorTraceRecorder? TraceRecorder { get; set; }
@@ -771,6 +784,12 @@ public sealed class AnimatorHost
     public bool Detach(EntityGuid entity)
     {
         if (!_indexByEntity.TryGetValue(entity, out int idx)) return false;
+        AnimatorInstance inst = _entries[idx];
+        if (inst.PoseControlActive)
+        {
+            _pendingPoseReleases.Add((inst.Entity, inst.PoseControlLayered));
+            inst.PoseControlActive = false;
+        }
         RemoveAtSwap(idx);
         return true;
     }
@@ -1054,6 +1073,10 @@ public sealed class AnimatorHost
 
     public void Step(IGameContext context, float fixedDeltaTime)
     {
+        IAnimationPoseView? poseView = context.Animations as IAnimationPoseView;
+        IAnimationLayerView? layerView = context.Animations as IAnimationLayerView;
+        FlushPendingPoseReleases(context, poseView, layerView);
+
         int count = _entries.Count;
         if (count == 0) return;
 
@@ -1072,8 +1095,7 @@ public sealed class AnimatorHost
         _poseBatchCount = 0;
         _layeredBatchCount = 0;
         FlushPendingOverlayEnded(context);
-        IAnimationPoseView? poseView = context.Animations as IAnimationPoseView;
-        IAnimationLayerView? layerView = context.Animations as IAnimationLayerView;
+        IAnimationCatalogVersionView? versionView = context.Animations as IAnimationCatalogVersionView;
         AnimatorTraceRecorder? recorder = TraceRecorder;
         for (int i = 0; i < count; ++i)
         {
@@ -1112,11 +1134,13 @@ public sealed class AnimatorHost
                 throw new NotSupportedException(
                     "AnimationGraph with Blend1D or ForceDynamicPath requires a runtime supporting C ABI >= 1.14 (IAnimationPoseView).");
             }
-            if (inst.UsesLayeredSubmission && !inst.LayerResourcesRegistered && layerView is not null)
+            ulong catalogVer = versionView is not null ? versionView.GetCatalogVersion(inst.Entity) : 0UL;
+            if (inst.UsesLayeredSubmission && layerView is not null &&
+                (!inst.LayerResourcesRegistered || (versionView is not null && inst.LastLayerCatalogVersion != catalogVer)))
             {
-                RegisterLayerResourcesOnce(inst, context.Animations, layerView);
+                RegisterLayerResourcesOnce(inst, context.Animations, layerView, catalogVer);
             }
-            StepInstance(inst, context, fixedDeltaTime, recorder);
+            StepInstance(inst, context, poseView, layerView, versionView, catalogVer, fixedDeltaTime, recorder);
         }
 
         if (_poseBatchCount > 0 && poseView is not null)
@@ -1146,12 +1170,90 @@ public sealed class AnimatorHost
         _entries.Clear();
         _indexByEntity.Clear();
         _bindingDiagnostics.Clear();
+        _pendingPoseReleases.Clear();
     }
 
-    private void StepInstance(AnimatorInstance inst, IGameContext context, float dt, AnimatorTraceRecorder? recorder)
+    private void FlushPendingPoseReleases(IGameContext context, IAnimationPoseView? poseView, IAnimationLayerView? layerView)
+    {
+        if (_pendingPoseReleases.Count == 0) return;
+        Span<AnimationPoseCommand> relPose = stackalloc AnimationPoseCommand[1];
+        Span<AnimationLayeredPoseCommand> relLayered = stackalloc AnimationLayeredPoseCommand[1];
+        for (int i = 0; i < _pendingPoseReleases.Count; ++i)
+        {
+            (EntityGuid entity, bool layered) = _pendingPoseReleases[i];
+            if (!context.World.Exists(entity)) continue;
+            if (layered && layerView is { SupportsLayeredPoses: true })
+            {
+                relLayered[0] = AnimationLayeredPoseCommand.Release(entity);
+                layerView.SubmitLayeredPoses(relLayered);
+            }
+            else if (poseView is { SupportsPoseSubmission: true })
+            {
+                relPose[0] = AnimationPoseCommand.Release(entity);
+                poseView.SubmitPoses(relPose);
+            }
+        }
+        _pendingPoseReleases.Clear();
+    }
+
+    private static void ReleasePoseControlAndSyncIfNeeded(
+        AnimatorInstance inst, IGameContext context, IAnimationPoseView? poseView, IAnimationLayerView? layerView)
+    {
+        if (!inst.PoseControlActive || inst.UsesPoseSubmission) return;
+        if (inst.PoseControlLayered && layerView is { SupportsLayeredPoses: true })
+        {
+            Span<AnimationLayeredPoseCommand> rel = stackalloc AnimationLayeredPoseCommand[1];
+            rel[0] = AnimationLayeredPoseCommand.Release(inst.Entity);
+            layerView.SubmitLayeredPoses(rel);
+        }
+        else if (poseView is { SupportsPoseSubmission: true })
+        {
+            Span<AnimationPoseCommand> rel = stackalloc AnimationPoseCommand[1];
+            rel[0] = AnimationPoseCommand.Release(inst.Entity);
+            poseView.SubmitPoses(rel);
+        }
+        inst.PoseControlActive = false;
+        inst.PoseControlLayered = false;
+        ClearBlendFrom(inst);
+        SyncDirectPlaybackPhase(inst, context);
+    }
+
+    private static void SyncDirectPlaybackPhase(AnimatorInstance inst, IGameContext context)
+    {
+        if (!inst.Started || inst.UsesPoseSubmission) return;
+        if (inst.ClipBindingStates[inst.CurrentState] != AnimationClipBindingStatus.Bound) return;
+        AnimationStateDef state = inst.Graph.StateArray[inst.CurrentState];
+        if (state.MotionKind != AnimationMotionKind.SingleClip) return;
+        Span<AnimationPlayCommand> cmd = stackalloc AnimationPlayCommand[1];
+        cmd[0] = new AnimationPlayCommand(
+            inst.Entity,
+            inst.ClipIndices[inst.CurrentState],
+            MathF.Max(0.0f, inst.StateTimeSeconds),
+            state.Speed,
+            0.0f,
+            state.Loop,
+            RestartIfSameClip: true);
+        context.Animations.PlayBatch(cmd);
+    }
+
+    private void StepInstance(
+        AnimatorInstance inst, IGameContext context, IAnimationPoseView? poseView, IAnimationLayerView? layerView,
+        IAnimationCatalogVersionView? versionView, ulong catalogVersion, float dt, AnimatorTraceRecorder? recorder)
     {
         AnimationGraph graph = inst.Graph;
-        if (!inst.ClipBindingsResolved) ResolveClipBindings(inst, context.Animations);
+        bool catalogChanged = !inst.ClipBindingsResolved
+            || (versionView is not null
+                ? catalogVersion != inst.LastObservedCatalogVersion
+                : context.Animations.GetClipCount(inst.Entity) != inst.LastObservedClipCount);
+        bool currentBecameBound = false;
+        bool currentClipReplaced = false;
+        if (catalogChanged)
+        {
+            ResolveClipBindings(inst, context.Animations, catalogVersion, out currentBecameBound, out currentClipReplaced);
+        }
+
+        // Release native pose ownership and synchronize phase before evaluating transitions or advancing clocks (R02).
+        ReleasePoseControlAndSyncIfNeeded(inst, context, poseView, layerView);
 
         bool trace = recorder is not null && recorder.Accepts(inst.Entity);
         List<AnimationEvent>? traceEvents = trace ? new List<AnimationEvent>() : null;
@@ -1171,11 +1273,43 @@ public sealed class AnimatorHost
                 EnterState(inst, context, fromState: -1, toState: initial, blendDuration: 0.0f, traceEvents);
                 AdvanceClockAndEmitEvents(inst, context, dt, traceEvents);
                 AdvanceOverlaySlot(inst, context, dt, traceEvents);
+                ReleasePoseControlAndSyncIfNeeded(inst, context, poseView, layerView);
                 QueuePoseCommandIfNeeded(inst);
             }
             RecordTraceIfNeeded(recorder, trace, context.TickCount, inst, fromState, transitioned: false,
                 winningTransitionIndex: -1, blendUsed: 0.0f, traceEvents, traceCandidates);
             return;
+        }
+
+        if (currentBecameBound)
+        {
+            AnimationStateDef reboundState = graph.StateArray[inst.CurrentState];
+            inst.StateTimeSeconds = 0.0f;
+            inst.SharedPhase = 0.0f;
+            inst.CompletedLoops = 0;
+            inst.Playing = true;
+            inst.EffectiveDurationSeconds = reboundState.MotionKind == AnimationMotionKind.Blend1D
+                ? ComputeBlend1DEffectiveDuration(inst, inst.CurrentState)
+                : inst.ClipDurations[inst.CurrentState];
+            if (reboundState.MotionKind == AnimationMotionKind.SingleClip && !inst.UsesPoseSubmission)
+                context.Animations.Play(inst.Entity, reboundState.ClipName, reboundState.Loop, reboundState.Speed, 0.0f);
+            EmitStateEventsInRange(inst, context, inst.CurrentState, minInclusive: 0.0f, maxInclusive: 0.0f, includeMin: true, traceEvents);
+        }
+        else if (currentClipReplaced)
+        {
+            AnimationStateDef replacedState = graph.StateArray[inst.CurrentState];
+            if (replacedState.MotionKind == AnimationMotionKind.Blend1D)
+            {
+                inst.EffectiveDurationSeconds = ComputeBlend1DEffectiveDuration(inst, inst.CurrentState);
+                inst.StateTimeSeconds = inst.SharedPhase * inst.EffectiveDurationSeconds;
+            }
+            else
+            {
+                float newDur = inst.ClipDurations[inst.CurrentState];
+                inst.EffectiveDurationSeconds = newDur;
+                inst.StateTimeSeconds = newDur > 0.0f ? Math.Clamp(inst.StateTimeSeconds, 0.0f, newDur) : 0.0f;
+                if (inst.Playing) SyncDirectPlaybackPhase(inst, context);
+            }
         }
 
         if (inst.ForcedState >= 0)
@@ -1189,6 +1323,7 @@ public sealed class AnimatorHost
             EnterState(inst, context, prev, target, blend, traceEvents);
             AdvanceClockAndEmitEvents(inst, context, dt, traceEvents);
             AdvanceOverlaySlot(inst, context, dt, traceEvents);
+            ReleasePoseControlAndSyncIfNeeded(inst, context, poseView, layerView);
             QueuePoseCommandIfNeeded(inst);
             RecordTraceIfNeeded(recorder, trace, context.TickCount, inst, prev, transitioned,
                 winningTransitionIndex: -1, blendUsed, traceEvents, traceCandidates);
@@ -1230,6 +1365,7 @@ public sealed class AnimatorHost
             EnterState(inst, context, prev, chosen.ToStateIndex, chosen.BlendDurationSeconds, traceEvents);
             AdvanceClockAndEmitEvents(inst, context, dt, traceEvents);
             AdvanceOverlaySlot(inst, context, dt, traceEvents);
+            ReleasePoseControlAndSyncIfNeeded(inst, context, poseView, layerView);
             QueuePoseCommandIfNeeded(inst);
             RecordTraceIfNeeded(recorder, trace, context.TickCount, inst, prev, transitioned,
                 winningTransitionIndex, blendUsed, traceEvents, traceCandidates);
@@ -1238,6 +1374,7 @@ public sealed class AnimatorHost
 
         AdvanceClockAndEmitEvents(inst, context, dt, traceEvents);
         AdvanceOverlaySlot(inst, context, dt, traceEvents);
+        ReleasePoseControlAndSyncIfNeeded(inst, context, poseView, layerView);
         QueuePoseCommandIfNeeded(inst);
         RecordTraceIfNeeded(recorder, trace, context.TickCount, inst, fromState, transitioned: false,
             winningTransitionIndex: -1, blendUsed: 0.0f, traceEvents, traceCandidates);
@@ -1265,11 +1402,22 @@ public sealed class AnimatorHost
             inst.LastOverlayReason));
     }
 
-    private void ResolveClipBindings(AnimatorInstance inst, IAnimationView anims)
+    private void ResolveClipBindings(
+        AnimatorInstance inst, IAnimationView anims, ulong catalogVersion,
+        out bool currentBecameBound, out bool currentClipReplaced)
     {
+        currentBecameBound = false;
+        currentClipReplaced = false;
         AnimationStateDef[] states = inst.Graph.StateArray;
+        int curState = inst.CurrentState;
+        AnimationClipBindingStatus prevCurStatus = inst.ClipBindingStates[curState];
+        uint prevCurClip = inst.ClipIndices[curState];
+        float prevCurDur = inst.ClipDurations[curState];
+        bool hadPreviousBind = inst.ClipBindingsResolved;
+
         uint clipCount = anims.GetClipCount(inst.Entity);
         inst.LastObservedClipCount = clipCount;
+        inst.LastObservedCatalogVersion = catalogVersion;
         if (clipCount == 0u)
         {
             for (int s = 0; s < states.Length; ++s)
@@ -1277,10 +1425,13 @@ public sealed class AnimatorHost
                 inst.ClipDurations[s] = 0.0f;
                 inst.ClipBindingStates[s] = AnimationClipBindingStatus.Unbound;
             }
+            inst.ClipBindingsResolved = false;
             return;
         }
 
-        AnimationClipBindingStatus ResolveSingleClip(int stateIdx, string stateName, string clipName, out uint clipIdx, out float duration)
+        AnimationClipBindingStatus ResolveSingleClip(
+            int stateIdx, string stateName, string clipName, AnimationClipBindingStatus prevStateStatus,
+            out uint clipIdx, out float duration)
         {
             int matches = 0;
             uint matchedIndex = 0u;
@@ -1312,26 +1463,35 @@ public sealed class AnimatorHost
             clipIdx = 0u;
             duration = 0.0f;
             AnimationClipBindingStatus status = matches == 0 ? AnimationClipBindingStatus.Missing : AnimationClipBindingStatus.Ambiguous;
-            var diag = new AnimationBindingDiagnostic(
-                inst.Entity, stateIdx, stateName, clipName, status, matches,
-                candidateDurations?.ToArray());
-            _bindingDiagnostics.Add(diag);
-            OnBindingDiagnostic?.Invoke(diag);
+            if (status != prevStateStatus)
+            {
+                var diag = new AnimationBindingDiagnostic(
+                    inst.Entity, stateIdx, stateName, clipName, status, matches,
+                    candidateDurations?.ToArray());
+                _bindingDiagnostics.Add(diag);
+                OnBindingDiagnostic?.Invoke(diag);
+            }
             return status;
         }
 
+        bool blendChildChanged = false;
         for (int s = 0; s < states.Length; ++s)
         {
             AnimationStateDef st = states[s];
+            AnimationClipBindingStatus prevSt = inst.ClipBindingStates[s];
             if (st.MotionKind == AnimationMotionKind.Blend1D && st.Blend1D is not null)
             {
                 AnimationClipBindingStatus worst = AnimationClipBindingStatus.Bound;
                 for (int c = 0; c < st.Blend1D.Children.Count; ++c)
                 {
+                    uint prevCi = inst.ChildClipIndices[s][c];
+                    float prevCd = inst.ChildClipDurations[s][c];
                     AnimationClipBindingStatus cst = ResolveSingleClip(
-                        s, st.Name, st.Blend1D.Children[c].ClipName,
+                        s, st.Name, st.Blend1D.Children[c].ClipName, prevSt,
                         out inst.ChildClipIndices[s][c], out inst.ChildClipDurations[s][c]);
                     if (cst != AnimationClipBindingStatus.Bound) worst = cst;
+                    if (s == curState && (inst.ChildClipIndices[s][c] != prevCi || MathF.Abs(inst.ChildClipDurations[s][c] - prevCd) > 1e-6f))
+                        blendChildChanged = true;
                 }
                 inst.ClipIndices[s] = inst.ChildClipIndices[s][0];
                 inst.ClipDurations[s] = inst.ChildClipDurations[s][0];
@@ -1340,10 +1500,71 @@ public sealed class AnimatorHost
             else
             {
                 inst.ClipBindingStates[s] = ResolveSingleClip(
-                    s, st.Name, st.ClipName, out inst.ClipIndices[s], out inst.ClipDurations[s]);
+                    s, st.Name, st.ClipName, prevSt, out inst.ClipIndices[s], out inst.ClipDurations[s]);
             }
         }
         inst.ClipBindingsResolved = true;
+        if (hadPreviousBind && inst.OverlayActive) inst.OverlayClipResolved = false;
+
+        if (inst.Started && inst.ClipBindingStates[curState] == AnimationClipBindingStatus.Bound)
+        {
+            if (prevCurStatus != AnimationClipBindingStatus.Bound)
+                currentBecameBound = true;
+            else if (inst.ClipIndices[curState] != prevCurClip ||
+                     MathF.Abs(inst.ClipDurations[curState] - prevCurDur) > 1e-6f ||
+                     blendChildChanged)
+                currentClipReplaced = true;
+        }
+    }
+
+    private static void ClearBlendFrom(AnimatorInstance inst)
+    {
+        inst.HasBlendFrom = false;
+        inst.HasFrozenBlendFrom = false;
+        inst.FrozenFromSampleCount = 0;
+        inst.BlendElapsedSeconds = 0.0f;
+        inst.BlendDurationSeconds = 0.0f;
+    }
+
+    private static void CaptureFrozenBlendSnapshot(AnimatorInstance inst, int toState)
+    {
+        Span<AnimationPoseSample> current = stackalloc AnimationPoseSample[AnimationPoseCommand.MaxSamples];
+        int count = CollectBlendedPoseSamples(inst, current);
+        int targetSlots = inst.Graph.StateArray[toState].MotionKind == AnimationMotionKind.Blend1D ? 2 : 1;
+        int maxFrozen = Math.Max(1, AnimationPoseCommand.MaxSamples - targetSlots);
+
+        if (count > maxFrozen)
+        {
+            for (int i = 1; i < count; ++i)
+            {
+                AnimationPoseSample key = current[i];
+                int j = i - 1;
+                while (j >= 0 && current[j].Weight < key.Weight)
+                {
+                    current[j + 1] = current[j];
+                    --j;
+                }
+                current[j + 1] = key;
+            }
+            count = maxFrozen;
+        }
+
+        float weightSum = 0.0f;
+        for (int i = 0; i < count; ++i) weightSum += current[i].Weight;
+        if (count == 0 || weightSum <= 1e-6f)
+        {
+            inst.HasFrozenBlendFrom = false;
+            inst.FrozenFromSampleCount = 0;
+            return;
+        }
+
+        float inv = 1.0f / weightSum;
+        inst.HasFrozenBlendFrom = true;
+        inst.FrozenFromSampleCount = count;
+        inst.FrozenFrom0 = count > 0 ? current[0] with { Weight = current[0].Weight * inv } : default;
+        inst.FrozenFrom1 = count > 1 ? current[1] with { Weight = current[1].Weight * inv } : default;
+        inst.FrozenFrom2 = count > 2 ? current[2] with { Weight = current[2].Weight * inv } : default;
+        inst.FrozenFrom3 = count > 3 ? current[3] with { Weight = current[3].Weight * inv } : default;
     }
 
     private void EnterState(
@@ -1354,18 +1575,31 @@ public sealed class AnimatorHost
         {
             if (fromState >= 0 && blendDuration > 0.0f)
             {
-                inst.HasBlendFrom = true;
-                inst.PrevState = fromState;
-                inst.PrevStateTimeSeconds = inst.StateTimeSeconds;
-                inst.PrevSharedPhase = inst.SharedPhase;
-                inst.BlendElapsedSeconds = 0.0f;
-                inst.BlendDurationSeconds = blendDuration;
+                bool midActiveBlend = inst.HasBlendFrom && inst.BlendDurationSeconds > 0.0f &&
+                                      inst.BlendElapsedSeconds < inst.BlendDurationSeconds;
+                if (midActiveBlend)
+                {
+                    CaptureFrozenBlendSnapshot(inst, toState);
+                    inst.HasBlendFrom = inst.FrozenFromSampleCount > 0;
+                    inst.PrevState = fromState;
+                    inst.BlendElapsedSeconds = 0.0f;
+                    inst.BlendDurationSeconds = inst.HasBlendFrom ? blendDuration : 0.0f;
+                }
+                else
+                {
+                    inst.HasFrozenBlendFrom = false;
+                    inst.FrozenFromSampleCount = 0;
+                    inst.HasBlendFrom = true;
+                    inst.PrevState = fromState;
+                    inst.PrevStateTimeSeconds = inst.StateTimeSeconds;
+                    inst.PrevSharedPhase = inst.SharedPhase;
+                    inst.BlendElapsedSeconds = 0.0f;
+                    inst.BlendDurationSeconds = blendDuration;
+                }
             }
             else
             {
-                inst.HasBlendFrom = false;
-                inst.BlendElapsedSeconds = 0.0f;
-                inst.BlendDurationSeconds = 0.0f;
+                ClearBlendFrom(inst);
             }
         }
 
@@ -1411,20 +1645,21 @@ public sealed class AnimatorHost
     private static void AdvanceClockAndEmitEvents(
         AnimatorInstance inst, IGameContext context, float dt, List<AnimationEvent>? traceEvents)
     {
-        if (!inst.Playing || dt <= 0.0f) return;
+        if (dt <= 0.0f) return;
         if (inst.ClipBindingStates[inst.CurrentState] != AnimationClipBindingStatus.Bound) return;
 
+        // Continue advancing active crossfades even after a short non-looping target clamps at its end frame (R01).
         if (inst.HasBlendFrom && inst.BlendDurationSeconds > 0.0f)
         {
-            AdvanceBlendSourceClock(inst, dt);
+            if (!inst.HasFrozenBlendFrom) AdvanceBlendSourceClock(inst, dt);
             inst.BlendElapsedSeconds += dt;
             if (inst.BlendElapsedSeconds >= inst.BlendDurationSeconds)
             {
-                inst.HasBlendFrom = false;
-                inst.BlendElapsedSeconds = 0.0f;
-                inst.BlendDurationSeconds = 0.0f;
+                ClearBlendFrom(inst);
             }
         }
+
+        if (!inst.Playing) return;
 
         AnimationStateDef state = inst.Graph.StateArray[inst.CurrentState];
         if (state.MotionKind == AnimationMotionKind.Blend1D && state.Blend1D is not null)
@@ -1619,7 +1854,8 @@ public sealed class AnimatorHost
         _pendingOverlayEnded.Clear();
     }
 
-    private void RegisterLayerResourcesOnce(AnimatorInstance inst, IAnimationView anims, IAnimationLayerView layerView)
+    private void RegisterLayerResourcesOnce(
+        AnimatorInstance inst, IAnimationView anims, IAnimationLayerView layerView, ulong catalogVersion)
     {
         uint clipCount = anims.GetClipCount(inst.Entity);
         uint jointCount = clipCount > 0u ? anims.GetClipInfo(inst.Entity, 0u).JointCount : 0u;
@@ -1642,27 +1878,34 @@ public sealed class AnimatorHost
             inst.MaskIdsByName ??= new Dictionary<string, uint>(StringComparer.Ordinal);
             foreach (AnimationBoneMaskDef mask in inst.Graph.BoneMaskArray)
             {
-                float[]? weights = mask.PrecomputedWeights;
-                if (weights is null && joints is not null)
-                    weights = BuildMaskWeightsFromJoints(joints, mask);
+                bool hasNameRules = !string.IsNullOrEmpty(mask.RootBone) || (mask.BoneWeightOverrides is { Count: > 0 });
+                // Prefer live runtime skeleton bone-name resolution over compile-time joint index arrays (N04).
+                float[]? weights = (joints is not null && hasNameRules)
+                    ? BuildMaskWeightsFromJoints(joints, mask)
+                    : mask.PrecomputedWeights ?? (joints is not null ? BuildMaskWeightsFromJoints(joints, mask) : null);
                 if (weights is { Length: > 0 })
                 {
-                    uint id = _nextBoneMaskId++;
+                    if (!inst.MaskIdsByName.TryGetValue(mask.Name, out uint id))
+                    {
+                        id = _nextBoneMaskId++;
+                        inst.MaskIdsByName[mask.Name] = id;
+                    }
                     layerView.SetBoneMask(id, weights);
-                    inst.MaskIdsByName[mask.Name] = id;
                 }
             }
         }
 
         foreach (AnimationSocketDef sock in inst.Graph.SocketArray)
         {
-            int jIdx = sock.JointIndex;
-            if (jIdx < 0 && joints is not null)
+            int jIdx = -1;
+            if (joints is not null && !string.IsNullOrEmpty(sock.BoneName))
             {
-                for (int j = 0; j < joints.Length; ++j)
-                {
-                    if (string.Equals(joints[j].Name, sock.BoneName, StringComparison.Ordinal)) { jIdx = j; break; }
-                }
+                // Always remap sockets by live runtime bone name/path when skeleton metadata is available (N04).
+                jIdx = FindJointIndexByNameOrPath(joints, sock.BoneName);
+            }
+            else
+            {
+                jIdx = sock.JointIndex;
             }
             if (jIdx >= 0)
             {
@@ -1672,46 +1915,89 @@ public sealed class AnimatorHost
                     sock.LocalRotX, sock.LocalRotY, sock.LocalRotZ, sock.LocalRotW,
                     sock.LocalScaleX, sock.LocalScaleY, sock.LocalScaleZ));
             }
+            else if (inst.LayerResourcesRegistered)
+            {
+                layerView.RemoveSocket(inst.Entity, sock.Name);
+            }
         }
-        inst.LayerResourcesRegistered = true;
+        inst.LastLayerCatalogVersion = catalogVersion;
+        if (clipCount > 0u || (inst.Graph.BoneMaskArray.Length == 0 && inst.Graph.SocketArray.Length == 0))
+            inst.LayerResourcesRegistered = true;
+    }
+
+    private static int FindJointIndexByNameOrPath(AnimationJointInfo[] joints, string boneNameOrPath)
+    {
+        if (string.IsNullOrEmpty(boneNameOrPath)) return -1;
+        bool isPath = boneNameOrPath.IndexOf('/') >= 0;
+        if (!isPath)
+        {
+            for (int j = 0; j < joints.Length; ++j)
+                if (string.Equals(joints[j].Name, boneNameOrPath, StringComparison.Ordinal)) return j;
+            return -1;
+        }
+        for (int j = 0; j < joints.Length; ++j)
+            if (string.Equals(BuildJointPath(joints, j), boneNameOrPath, StringComparison.Ordinal)) return j;
+        return -1;
+    }
+
+    private static string BuildJointPath(AnimationJointInfo[] joints, int index)
+    {
+        var chain = new List<string>(8);
+        int cur = index;
+        for (int hops = 0; hops < joints.Length && cur >= 0 && cur < joints.Length; ++hops)
+        {
+            chain.Add(joints[cur].Name);
+            cur = joints[cur].ParentIndex;
+        }
+        chain.Reverse();
+        return string.Join("/", chain);
     }
 
     private static float[] BuildMaskWeightsFromJoints(AnimationJointInfo[] joints, AnimationBoneMaskDef mask)
     {
         int n = joints.Length;
         var weights = new float[n];
-        int rootIdx = -1;
+        int rootIdx = FindJointIndexByNameOrPath(joints, mask.RootBone);
         var excluded = new bool[n];
-        for (int i = 0; i < n; ++i)
+        if (mask.ExcludeBones is not null)
         {
-            if (string.Equals(joints[i].Name, mask.RootBone, StringComparison.Ordinal)) rootIdx = i;
-            if (mask.ExcludeBones is not null)
+            for (int e = 0; e < mask.ExcludeBones.Count; ++e)
             {
-                for (int e = 0; e < mask.ExcludeBones.Count; ++e)
-                    if (string.Equals(joints[i].Name, mask.ExcludeBones[e], StringComparison.Ordinal)) excluded[i] = true;
+                int exIdx = FindJointIndexByNameOrPath(joints, mask.ExcludeBones[e]);
+                if (exIdx >= 0) excluded[exIdx] = true;
             }
         }
         float defW = Math.Clamp(mask.Weight, 0.0f, 1.0f);
-        if (rootIdx >= 0)
+        if (rootIdx >= 0 && defW > 0.0f)
         {
-            for (int i = 0; i < n; ++i)
+            if (!mask.IncludeSubtree)
             {
-                int cur = i;
-                bool hitEx = false, hitRoot = false;
-                for (int hops = 0; hops < n && cur >= 0 && cur < n; ++hops)
+                if (!excluded[rootIdx]) weights[rootIdx] = defW;
+            }
+            else
+            {
+                for (int i = 0; i < n; ++i)
                 {
-                    if (excluded[cur]) { hitEx = true; break; }
-                    if (cur == rootIdx) { hitRoot = true; break; }
-                    cur = joints[cur].ParentIndex;
+                    int cur = i;
+                    bool hitEx = false, hitRoot = false;
+                    for (int hops = 0; hops < n && cur >= 0 && cur < n; ++hops)
+                    {
+                        if (excluded[cur]) { hitEx = true; break; }
+                        if (cur == rootIdx) { hitRoot = true; break; }
+                        cur = joints[cur].ParentIndex;
+                    }
+                    if (hitRoot && !hitEx) weights[i] = defW;
                 }
-                if (hitRoot && !hitEx) weights[i] = defW;
             }
         }
         if (mask.BoneWeightOverrides is not null)
         {
-            for (int i = 0; i < n; ++i)
-                if (mask.BoneWeightOverrides.TryGetValue(joints[i].Name, out float ov))
-                    weights[i] = Math.Clamp(ov, 0.0f, 1.0f);
+            foreach ((string boneKey, float ov) in mask.BoneWeightOverrides)
+            {
+                int ovIdx = FindJointIndexByNameOrPath(joints, boneKey);
+                if (ovIdx >= 0 && float.IsFinite(ov))
+                    weights[ovIdx] = Math.Clamp(ov, 0.0f, 1.0f);
+            }
         }
         return weights;
     }
@@ -1821,30 +2107,59 @@ public sealed class AnimatorHost
         OnOverlayEnded?.Invoke(ev);
     }
 
+    private static int CollectBlendedPoseSamples(AnimatorInstance inst, Span<AnimationPoseSample> buf)
+    {
+        int count = 0;
+        float targetWeight = 1.0f;
+        if (inst.HasBlendFrom && inst.BlendDurationSeconds > 0.0f)
+        {
+            float fade = Math.Clamp(inst.BlendElapsedSeconds / inst.BlendDurationSeconds, 0.0f, 1.0f);
+            float fromWeight = 1.0f - fade;
+            if (inst.HasFrozenBlendFrom && inst.FrozenFromSampleCount > 0)
+            {
+                targetWeight = fade;
+                if (fromWeight > 1e-5f)
+                {
+                    for (int i = 0; i < inst.FrozenFromSampleCount && count < buf.Length; ++i)
+                    {
+                        AnimationPoseSample smp = i switch
+                        {
+                            0 => inst.FrozenFrom0,
+                            1 => inst.FrozenFrom1,
+                            2 => inst.FrozenFrom2,
+                            _ => inst.FrozenFrom3,
+                        };
+                        float w = smp.Weight * fromWeight;
+                        if (w > 1e-5f) buf[count++] = smp with { Weight = w };
+                    }
+                }
+            }
+            else if (inst.ClipBindingStates[inst.PrevState] == AnimationClipBindingStatus.Bound)
+            {
+                targetWeight = fade;
+                if (fromWeight > 1e-5f)
+                {
+                    count += CollectStatePoseSamples(inst, inst.PrevState, inst.PrevStateTimeSeconds, inst.PrevSharedPhase, fromWeight, buf.Slice(count));
+                }
+            }
+        }
+        if (targetWeight > 1e-5f && count < buf.Length && inst.ClipBindingStates[inst.CurrentState] == AnimationClipBindingStatus.Bound)
+        {
+            count += CollectStatePoseSamples(inst, inst.CurrentState, inst.StateTimeSeconds, inst.SharedPhase, targetWeight, buf.Slice(count));
+        }
+        return count;
+    }
+
     private void QueuePoseCommandIfNeeded(AnimatorInstance inst)
     {
         if (!inst.UsesPoseSubmission || inst.ClipBindingStates[inst.CurrentState] != AnimationClipBindingStatus.Bound) return;
 
         Span<AnimationPoseSample> buf = stackalloc AnimationPoseSample[AnimationPoseCommand.MaxSamples];
-        int count = 0;
-
-        float targetWeight = 1.0f;
-        if (inst.HasBlendFrom && inst.BlendDurationSeconds > 0.0f &&
-            inst.ClipBindingStates[inst.PrevState] == AnimationClipBindingStatus.Bound)
-        {
-            float fade = Math.Clamp(inst.BlendElapsedSeconds / inst.BlendDurationSeconds, 0.0f, 1.0f);
-            float fromWeight = 1.0f - fade;
-            targetWeight = fade;
-            if (fromWeight > 1e-5f)
-            {
-                count += CollectStatePoseSamples(inst, inst.PrevState, inst.PrevStateTimeSeconds, inst.PrevSharedPhase, fromWeight, buf.Slice(count));
-            }
-        }
-        if (targetWeight > 1e-5f && count < AnimationPoseCommand.MaxSamples)
-        {
-            count += CollectStatePoseSamples(inst, inst.CurrentState, inst.StateTimeSeconds, inst.SharedPhase, targetWeight, buf.Slice(count));
-        }
+        int count = CollectBlendedPoseSamples(inst, buf);
         if (count == 0) return;
+
+        inst.PoseControlActive = true;
+        inst.PoseControlLayered = inst.UsesLayeredSubmission;
 
         if (inst.UsesLayeredSubmission)
         {
@@ -1908,16 +2223,24 @@ public sealed class AnimatorHost
             int active = AnimationBlend1DMath.Evaluate(st.Blend1D.Children, pv, out int i0, out float w0, out int i1, out float w1);
             int written = 0;
             AnimationBlend1DChild c0 = st.Blend1D.Children[i0];
+            float d0 = inst.ChildClipDurations[stateIndex][i0];
+            float p0 = st.Loop
+                ? AnimationBlend1DMath.Wrap01(sharedPhase + c0.PhaseOffset)
+                : Math.Clamp(sharedPhase + c0.PhaseOffset, 0.0f, 1.0f);
             float t0 = st.Blend1D.SyncNormalizedPhase
-                ? AnimationBlend1DMath.Wrap01(sharedPhase + c0.PhaseOffset) * inst.ChildClipDurations[stateIndex][i0]
-                : stateTimeSeconds * c0.TimeScale;
+                ? p0 * d0
+                : (st.Loop ? stateTimeSeconds * c0.TimeScale : Math.Clamp(stateTimeSeconds * c0.TimeScale, 0.0f, d0));
             dst[written++] = new AnimationPoseSample(inst.ChildClipIndices[stateIndex][i0], t0, w0 * stateWeight, st.Loop);
             if (active == 2 && dst.Length > 1)
             {
                 AnimationBlend1DChild c1 = st.Blend1D.Children[i1];
+                float d1 = inst.ChildClipDurations[stateIndex][i1];
+                float p1 = st.Loop
+                    ? AnimationBlend1DMath.Wrap01(sharedPhase + c1.PhaseOffset)
+                    : Math.Clamp(sharedPhase + c1.PhaseOffset, 0.0f, 1.0f);
                 float t1 = st.Blend1D.SyncNormalizedPhase
-                    ? AnimationBlend1DMath.Wrap01(sharedPhase + c1.PhaseOffset) * inst.ChildClipDurations[stateIndex][i1]
-                    : stateTimeSeconds * c1.TimeScale;
+                    ? p1 * d1
+                    : (st.Loop ? stateTimeSeconds * c1.TimeScale : Math.Clamp(stateTimeSeconds * c1.TimeScale, 0.0f, d1));
                 dst[written++] = new AnimationPoseSample(inst.ChildClipIndices[stateIndex][i1], t1, w1 * stateWeight, st.Loop);
             }
             return written;

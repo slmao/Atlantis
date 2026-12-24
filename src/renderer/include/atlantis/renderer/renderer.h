@@ -10,6 +10,7 @@
 #include <atlantis/renderer/draw_item.h>
 #include <atlantis/renderer/environment_lighting.h>
 #include <atlantis/renderer/projected_decals.h>
+#include <atlantis/renderer/vfx_particles.h>
 #include <atlantis/renderer/ui_overlay.h>
 #include <atlantis/renderer/viewport_overlay.h>
 #include <atlantis/renderer/water_surfaces.h>
@@ -333,7 +334,9 @@ struct FrameRenderParams {
   const WaterSurfacesInput* waterSurfaces = nullptr;
   // Spec 0283 / ADR 0320: optional camera projection metrics & global bias for MeshLodGroup selection.
   std::optional<LodCameraParams> lodCamera = std::nullopt;
-  // Spec 0289 / ADR 0326 D3: optional global wind parameters for synchronized CSM shadow casters.
+  // Spec 0287 / ADR 0324: optional hardware-instanced 3D VFX sprite particles (merged into transparent pass).
+  const VfxRenderInput* vfxParticles = nullptr;
+  // Spec 0298 / ADR 0333 D3: optional global wind parameters for synchronized CSM shadow casters.
   std::optional<FrameWindParams> wind = std::nullopt;
 };
 

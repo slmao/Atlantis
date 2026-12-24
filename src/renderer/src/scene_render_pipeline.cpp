@@ -683,7 +683,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
                                           input.materialsAddedThisFrame,
                                           input.localShadowLight.has_value() && !out.localShadow, input.camera,
                                           input.sceneGeneration, out.fatalMaterialRestoreFailure,
-                                          input.diffuseGiSurfaceCache);
+                                          input.diffuseGiSurfaceCache, input.hasVfxParticles);
       if (out.fatalMaterialRestoreFailure) return out;
     } else if (!view.deferredForwardReported) {
       reportRenderPath("live", input.extent, RenderPath::Forward, false,
@@ -703,9 +703,10 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     if (input.enableDeferredPath && deferredFrame) {
       ready = true;
     } else {
-      const bool blend = std::ranges::any_of(input.drawItems, [](const auto& item) {
-        return isTransparentAlphaMode(item.material->alphaMode());
-      });
+      const bool blend =
+          input.hasVfxParticles || std::ranges::any_of(input.drawItems, [](const auto& item) {
+            return isTransparentAlphaMode(item.material->alphaMode());
+          });
       rhi::AllocationLimit* limit = nullptr;
       rhi::AllocationLimit fallbackBudget{};
       if (input.enableDeferredPath && input.renderPathRequest == RenderPath::Deferred) {
@@ -815,7 +816,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     if (auto prepared = prepareDiffuseGi(
             view.diffuseGi, view.diffuseGiDraws, view.depthTexture, input.drawItems, out.beautyCamera, input.extent,
             out.ambientOcclusion ? &*out.ambientOcclusion : nullptr, out.localShadow.has_value(),
-            out.temporal.has_value(), false, giLimit)) {
+            out.temporal.has_value(), false, giLimit, input.hasVfxParticles)) {
       out.diffuseGi.emplace(*prepared);
     }
   }
@@ -877,7 +878,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
   if (wantsDof) {
     if (auto prepared = prepareDepthOfField(view.depthOfField, view.depthTexture, input.extent,
                                             input.effects.depthOfField, out.beautyCamera, input.drawItems,
-                                            existingBlendTarget, false, dofLimit)) {
+                                            existingBlendTarget, false, dofLimit, input.hasVfxParticles)) {
       out.depthOfField.emplace(*prepared);
     }
   }
@@ -1031,7 +1032,13 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
           pw.writeFarParams(pw.makeFarSceneParams(hasSky, 0.80f, -1.0f));
         }
       }
-      if (pw.screenProbeEnabled) {
+      if (pw.surfelEnabled) {
+        if (pw.lastSceneGeneration != input.sceneGeneration) {
+          pw.resetSurfelPool();
+        }
+        pw.writeSurfelParams(pw.makeSurfelParams(out.beautyCamera.view, out.beautyCamera.projection,
+                                                 out.beautyCamera.worldPosition, input.sceneGeneration));
+      } else if (pw.screenProbeEnabled) {
         if (pw.lastSceneGeneration != input.sceneGeneration || pw.lastCameraIdentity != input.cameraIdentity ||
             (pw.hasPreviousViewProj &&
              temporalCut(pw.previousCameraWorld, out.unjitteredCamera.worldMatrix, pw.previousView,
@@ -1164,6 +1171,7 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
       .projectedDecals = bindings.projectedDecals,
       .waterSurfaces = bindings.waterSurfaces,
       .lodCamera = bindings.lodCamera,
+      .vfxParticles = bindings.vfxParticles,
       .wind = bindings.wind,
   });
 }
@@ -1198,6 +1206,9 @@ void SceneRenderPipeline::commitLiveView(SceneRenderView& view, const PreparedLi
       pw.commitCameraHistory(cameraViewProjection(prepared.unjitteredCamera.view, prepared.unjitteredCamera.projection),
                              prepared.unjitteredCamera.view, prepared.unjitteredCamera.worldMatrix,
                              prepared.sceneGeneration, prepared.cameraIdentity);
+    } else if (pw.surfelEnabled) {
+      pw.lastSceneGeneration = prepared.sceneGeneration;
+      pw.lastCameraIdentity = prepared.cameraIdentity;
     }
     pw.advanceFrame();
   }

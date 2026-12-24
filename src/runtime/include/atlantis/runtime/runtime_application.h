@@ -34,6 +34,7 @@
 #include <atlantis/runtime/audio_host.h>
 #include <atlantis/runtime/bootstrap_config.h>
 #include <atlantis/runtime/decal_host.h>
+#include <atlantis/runtime/vfx_host.h>
 #include <atlantis/runtime/hud_host.h>
 #include <atlantis/runtime/light_host.h>
 #include <atlantis/runtime/lod_host.h>
@@ -532,14 +533,32 @@ class RuntimeApplication {
   [[nodiscard]] bool unregisterMeshLodGroup(const atlantis::asset_system::AssetGuid& baseMeshGuid);
   [[nodiscard]] bool setGlobalLodBias(float lodBias, std::int32_t forcedLod) noexcept;
   [[nodiscard]] RuntimeLodStats lodStats() const noexcept;
-  // Dynamic local Point/Spot lights & runtime atmosphere overrides (Spec 0289 R2 / ADR 0326 D1-D2).
+  // Hardware-instanced 3D VFX particle & ribbon host (Spec 0291 R3 / Spec 0292 R5 / Spec 0296 R1 / ADR 0327-0332).
+  [[nodiscard]] std::optional<std::uint32_t> registerVfxProgramAvfx(std::span<const std::byte> avfxBytes);
+  [[nodiscard]] std::optional<std::uint32_t> registerVfxProgramAsset(const atlantis::asset_system::AssetGuid& assetGuid);
+  [[nodiscard]] bool reloadVfxProgramAvfx(std::uint32_t handle, std::span<const std::byte> avfxBytes);
+  [[nodiscard]] bool releaseVfxProgram(std::uint32_t handle) noexcept;
+  [[nodiscard]] std::optional<std::uint32_t> registerVfxTextureRgba8(std::uint32_t width, std::uint32_t height,
+                                                                     std::span<const std::uint8_t> rgbaPixels,
+                                                                     bool nearestFilter = false);
+  [[nodiscard]] bool releaseVfxTexture(std::uint32_t handle);
+  [[nodiscard]] bool attachVfxToEntity(std::uint64_t instanceHandle,
+                                       const atlantis::asset_system::EntityGuid& entityGuid,
+                                       std::array<float, 3> localOffset = {0.0f, 0.0f, 0.0f}, float scale = 1.0f,
+                                       bool followRotation = true, bool autoDrainOnDestroy = true);
+  [[nodiscard]] bool detachVfxFromEntity(std::uint64_t instanceHandle) noexcept;
+  void clearVfxEntityAttachments() noexcept;
+  void syncAttachedVfxInstances();
+  [[nodiscard]] VfxHost& vfxHost() noexcept { return vfxHost_; }
+  [[nodiscard]] const VfxHost& vfxHost() const noexcept { return vfxHost_; }
+  // Dynamic local Point/Spot lights & runtime atmosphere overrides (Spec 0298 R2 / ADR 0333 D1-D2).
   [[nodiscard]] bool setDynamicLights(std::span<const DynamicLightCommand> lights);
   void clearDynamicLights() noexcept;
   [[nodiscard]] std::size_t dynamicLightCount() const noexcept;
   [[nodiscard]] bool setAtmosphereOverride(const std::optional<AtmosphereOverrideCommand>& overrideCmd) noexcept;
   void clearAtmosphereOverride() noexcept;
   [[nodiscard]] bool hasAtmosphereOverride() const noexcept;
-  // Hardware-instanced vegetation wind sway (Spec 0289 R3 / ADR 0326 D3).
+  // Hardware-instanced vegetation wind sway (Spec 0298 R3 / ADR 0333 D3).
   [[nodiscard]] bool setGlobalWind(const GlobalWindState& state) noexcept;
   [[nodiscard]] GlobalWindState globalWind() const noexcept;
   [[nodiscard]] bool registerMeshWindProfile(const MeshWindProfile& profile);
@@ -743,6 +762,17 @@ class RuntimeApplication {
   DecalHost decalHost_;
   WaterHost waterHost_;
   LodHost lodHost_;
+  struct VfxEntityAttachment {
+    std::uint64_t instanceHandle = 0U;
+    atlantis::asset_system::EntityGuid entityGuid{};
+    std::array<float, 3> localOffset{0.0f, 0.0f, 0.0f};
+    float scale = 1.0f;
+    bool followRotation = true;
+    bool autoDrainOnDestroy = true;
+  };
+
+  VfxHost vfxHost_;
+  std::vector<VfxEntityAttachment> vfxEntityAttachments_;
   DynamicLightHost lightHost_;
   WindHost windHost_;
   AudioHost audioHost_;

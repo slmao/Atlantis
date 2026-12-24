@@ -97,6 +97,9 @@ internal static class Program
         TestDeactivation60TickFreezeParity();
         TestHeadlessBlendPrevSpeedAndAmbiguity();
         TestOptInDecisionTraceAndZeroAllocWhenDisabled();
+        TestR01NonLoopingBlend1DShortTargetAndInterruptSnapshot();
+        TestR02DynamicHandoverDetachAndLateClips();
+        TestN04SwappedJointOrderMaskAndSocketRemapping();
     }
 
     private static void TestClipBindingDiagnosticsAndLateArrival()
@@ -2595,46 +2598,59 @@ internal static class Program
         }
     }
 
+    private static string? FindRuinsAdventureAnimationPackageDir()
+    {
+        foreach (string start in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
+        {
+            DirectoryInfo? dir = new(start);
+            while (dir is not null)
+            {
+                string candidate = Path.Combine(dir.FullName, "examples", "csharp", "RuinsAdventure", "assets", "animations");
+                if (File.Exists(Path.Combine(candidate, "anim_package.manifest.json"))) return candidate;
+                dir = dir.Parent;
+            }
+        }
+        return null;
+    }
+
     private static void TestA6RuinsAdventureVisualAndSingleWriterGate()
     {
-        // Decoupled visual hero controller (Idle, Move Blend1D, Jump, Land) + independent single-writer rigid gate clip.
-        var gb = new AnimationGraphBuilder();
-        AnimationParamId pSpeed = gb.AddFloat("Speed", 0.0f);
-        AnimationParamId pGrounded = gb.AddBool("Grounded", true);
-        AnimationStateId stIdle = gb.AddState("Idle", "Idle", loop: true, isDefault: true);
-        AnimationStateId stMove = gb.AddBlend1DState("Move", pSpeed, new[]
-        {
-            new AnimationBlend1DChild("Walk", 1.5f),
-            new AnimationBlend1DChild("Run", 4.5f),
-        }, loop: true);
-        AnimationStateId stJump = gb.AddState("Jump", "Jump", loop: false);
-        AnimationStateId stLand = gb.AddState("Land", "Land", loop: false);
+        // Load the real committed RuinsAdventure standalone animation package (Spec 0289 R5 / T01).
+        string pkgDir = FindRuinsAdventureAnimationPackageDir()
+            ?? throw new DirectoryNotFoundException("Could not locate examples/csharp/RuinsAdventure/assets/animations/anim_package.manifest.json");
+        LoadedAnimationPackageBinding binding = AnimationGraphLoader.LoadPackageBinding(pkgDir, "ruins_hero_visual");
+        AnimationGraph heroGraph = binding.Graph;
+        Assert(binding.EntityGuid == EntityGuid.Parse("21600000-0000-4000-8000-00000000010b"),
+            $"Expected RuinsAdventure PlayerVisualEntity GUID, got {binding.EntityGuid}");
+        Assert(binding.ControllerId == "ruins_hero" && heroGraph.HasBlend1D && heroGraph.HasLayeredFeatures,
+            "RuinsAdventure package must expose ruins_hero with Blend1D locomotion and UpperBody layered features");
 
-        gb.AddTransition(stIdle, stMove, 0.1f, conditions: AnimationCondition.Greater(pSpeed, 0.1f));
-        gb.AddTransition(stMove, stIdle, 0.1f, conditions: AnimationCondition.Less(pSpeed, 0.05f));
-        gb.AddAnyStateTransition(stJump, 0.05f, priority: 1, conditions: AnimationCondition.IsFalse(pGrounded));
-        gb.AddTransition(stJump, stLand, 0.05f, conditions: AnimationCondition.IsTrue(pGrounded));
-        gb.AddTransition(stLand, stIdle, 0.08f, hasExitTime: true, exitTimeNormalized: 0.9f);
-        AnimationGraph heroGraph = gb.Build();
-
-        EntityGuid heroVisual = EntityGuid.Parse("28300009-0000-4000-8000-000000000001");
-        EntityGuid rigidGate = EntityGuid.Parse("28300009-0000-4000-8000-000000000002");
+        EntityGuid heroVisual = binding.EntityGuid;
+        EntityGuid rigidGate = EntityGuid.Parse("21600000-0000-4000-8000-000000000107");
         var world = new HeadlessWorldView();
         world.SeedEntity(heroVisual, TransformData.Identity, active: true);
         world.SeedEntity(rigidGate, TransformData.Identity, active: true);
         var anims = new HeadlessAnimationView();
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Idle", 1.0f, true, 4u));
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Walk", 0.8f, true, 4u));
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Run", 0.5f, true, 4u));
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Jump", 0.5f, true, 4u));
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Land", 0.2f, true, 4u));
+        anims.RegisterJoints(heroVisual, new[]
+        {
+            new AnimationJointInfo("Hips", -1),
+            new AnimationJointInfo("Spine", 0),
+            new AnimationJointInfo("RightHand", 1),
+        });
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Idle", 1.0f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Walk", 0.8f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Run", 0.5f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Jump", 0.5f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Land", 0.2f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Celebrate", 0.4f, true, 3u));
         anims.RegisterClip(rigidGate, new AnimationClipInfo("DoorOpen", 1.0f, false, 0u));
 
         var host = new AnimatorHost();
         var visited = new List<string>();
         bool gateStarted = false;
+        bool celebrateStarted = false;
         var mod = new DelegateModule(
-            onStart: _ => host.Attach(heroVisual, heroGraph),
+            onStart: _ => binding.AttachAndApplyDefaults(host),
             onFixed: (ctx, dt) =>
             {
                 if (ctx.TickCount == 2UL) host.SetFloat(heroVisual, "Speed", 3.0f);
@@ -2644,6 +2660,7 @@ internal static class Program
                 {
                     gateStarted = true;
                     ctx.Animations.Play(rigidGate, "DoorOpen", loop: false, speed: 1.0f);
+                    celebrateStarted = host.TryPlayOverlaySlot(heroVisual, new AnimationOverlayPlayRequest("Celebrate"), out _, out _);
                 }
                 host.Step(ctx, dt);
                 ctx.Animations.Step(dt);
@@ -2655,6 +2672,8 @@ internal static class Program
 
         Assert(visited.SequenceEqual(new[] { "Idle", "Move", "Jump", "Land", "Idle" }),
             $"RuinsAdventure character visual sequence mismatch: {string.Join("->", visited)}");
+        Assert(celebrateStarted && anims.TryGetSocketDesc(heroVisual, "RightHandSocket", out AnimationSocketDesc sock) && sock.JointIndex == 2u,
+            "RuinsAdventure hero package must trigger Celebrate overlay and resolve RightHandSocket to joint 2");
         AnimationState gateSt = anims.GetState(rigidGate);
         Assert(gateSt.TimeSeconds > 0.5f && gateSt.DurationSeconds == 1.0f,
             "Single-writer rigid gate clip advances cleanly alongside skinned character visual controller");
@@ -3365,5 +3384,419 @@ internal static class Program
         AnimSimResult restoredSim = AnimationControllerSimulator.Simulate(restored, script, null, new[] { lib });
         Assert(restoredSim.Ticks.Select(static t => t.ActiveStateName).SequenceEqual(origSim.Ticks.Select(static t => t.ActiveStateName)),
             "C03: Tick-by-tick trajectory must match original (Walk) after Undo");
+    }
+
+    // Batch 3 Regression (R01): non-looping Blend1D clamp, short-target crossfade completion, and A->B->C snapshot.
+    private static void TestR01NonLoopingBlend1DShortTargetAndInterruptSnapshot()
+    {
+        const float dt = 0.1f;
+
+        // 1. Non-looping Blend1D clamps children to end frame instead of wrapping to 0s (AnimatorHost & Simulator parity).
+        {
+            var gb = new AnimationGraphBuilder();
+            AnimationParamId pBlend = gb.AddFloat("Blend", 0.5f);
+            gb.AddBlend1DState("OneShotBlend", pBlend, new[]
+            {
+                new AnimationBlend1DChild("Low", 0.0f, TimeScale: 1.0f, PhaseOffset: 0.0f),
+                new AnimationBlend1DChild("High", 1.0f, TimeScale: 1.0f, PhaseOffset: 0.0f),
+            }, loop: false, speed: 1.0f, syncNormalizedPhase: true, isDefault: true);
+            AnimationGraph graph = gb.Build();
+
+            EntityGuid e = EntityGuid.Parse("30100001-0000-4000-8000-000000000001");
+            var world = new HeadlessWorldView();
+            world.SeedEntity(e, TransformData.Identity, active: true);
+            var anims = new HeadlessAnimationView();
+            anims.RegisterClip(e, new AnimationClipInfo("Low", 1.0f, true, 2u));
+            anims.RegisterClip(e, new AnimationClipInfo("High", 1.0f, true, 2u));
+
+            var host = new AnimatorHost();
+            var mod = new DelegateModule(
+                onStart: _ => host.Attach(e, graph),
+                onFixed: (ctx, stepDt) => host.Step(ctx, stepDt));
+            ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, dt, 12, Array.Empty<InputReplayEvent>()), animations: anims);
+
+            Assert(host.TryGetState(e, out AnimatorSnapshot snap), "R01: Blend1D snapshot available");
+            Assert(MathF.Abs(snap.NormalizedTime - 1.0f) < 1e-4f && !snap.IsPlaying,
+                $"R01: Non-looping Blend1D must finish at norm=1, got norm={snap.NormalizedTime}, playing={snap.IsPlaying}");
+            Assert(anims.TryGetLastPoseCommand(e, out AnimationPoseCommand pose) && pose.SampleCount == 2,
+                "R01: Non-looping Blend1D must emit 2 child pose samples");
+            Assert(MathF.Abs(pose.Sample0.TimeSeconds - 1.0f) < 1e-4f && MathF.Abs(pose.Sample1.TimeSeconds - 1.0f) < 1e-4f,
+                $"R01: Non-looping Blend1D children must clamp to end frame 1.0s (not wrap to 0), got ({pose.Sample0.TimeSeconds}, {pose.Sample1.TimeSeconds})");
+
+            // Authoring Simulator must also clamp both child sample times to 1.0s.
+            var lib = new AnimationLibraryDocument
+            {
+                Skeleton = new SkeletonDescriptorDoc { SkeletonId = "skel_r01", Signature = "skel_r01" },
+                Clips =
+                {
+                    new AnimationLibraryClipDoc { ClipId = "c_low", Name = "Low", DurationSeconds = 1.0f, SkeletonSignature = "skel_r01" },
+                    new AnimationLibraryClipDoc { ClipId = "c_high", Name = "High", DurationSeconds = 1.0f, SkeletonSignature = "skel_r01" },
+                },
+            };
+            var doc = new AnimationControllerDocument
+            {
+                DocumentId = "ctrl_r01_b1d", SkeletonSignature = "skel_r01", DefaultStateId = "st_b1d",
+                Parameters = { new AnimParameterDoc { Id = "p_blend", Name = "Blend", Kind = AnimParamKind.Float, DefaultFloat = 0.5f } },
+                States =
+                {
+                    new AnimStateDoc
+                    {
+                        Id = "st_b1d", Name = "OneShotBlend", MotionKind = AnimMotionKind.Blend1D,
+                        BlendParameterId = "p_blend", Loop = false, SyncNormalizedPhase = true,
+                        BlendChildren =
+                        {
+                            new AnimBlend1DChildDoc { Id = "ch0", ClipId = "c_low", ClipRef = "Low", Threshold = 0.0f },
+                            new AnimBlend1DChildDoc { Id = "ch1", ClipId = "c_high", ClipRef = "High", Threshold = 1.0f },
+                        },
+                    },
+                },
+            };
+            var script = new AnimationInputScript { ScriptId = "r01_b1d", FixedDeltaSeconds = dt, TickCount = 12UL };
+            AnimSimResult sim = AnimationControllerSimulator.Simulate(doc, script, null, new[] { lib });
+            Assert(sim.Ok && sim.Ticks[^1].BlendWeights is { Count: 2 } bw &&
+                   MathF.Abs(bw[0].SampleTimeSeconds - 1.0f) < 1e-4f &&
+                   MathF.Abs(bw[1].SampleTimeSeconds - 1.0f) < 1e-4f,
+                "R01: Simulator must also clamp non-looping Blend1D children to end frame 1.0s");
+        }
+
+        // 2. Short non-looping target B (0.1s) during 0.5s crossfade completes to 100% B and fires end event once.
+        {
+            var gb = new AnimationGraphBuilder();
+            gb.AddState("A", "ClipA", loop: true, speed: 1.0f, isDefault: true);
+            AnimationStateId stB = gb.AddState("B", "ClipB", loop: false, speed: 1.0f,
+                events: new[] { new AnimationTimelineEventDef(1.0f, 77) });
+            AnimationGraph graph = gb.Build();
+
+            EntityGuid e = EntityGuid.Parse("30100002-0000-4000-8000-000000000001");
+            var world = new HeadlessWorldView();
+            world.SeedEntity(e, TransformData.Identity, active: true);
+            var anims = new HeadlessAnimationView();
+            anims.RegisterClip(e, new AnimationClipInfo("ClipA", 1.0f, true, 2u));
+            anims.RegisterClip(e, new AnimationClipInfo("ClipB", 0.1f, true, 2u));
+
+            var host = new AnimatorHost();
+            int endEvents = 0;
+            AnimationPoseCommand pTick1 = default, pTick2 = default, pTick11 = default;
+            int endEventsAfterTick1 = -1;
+            var mod = new DelegateModule(
+                onStart: _ =>
+                {
+                    host.Attach(e, graph);
+                    host.SetForceDynamicPath(e, true);
+                },
+                onFixed: (ctx, stepDt) =>
+                {
+                    if (ctx.TickCount == 1UL) host.ForceState(e, stB, blendDurationSeconds: 0.5f);
+                    host.Step(ctx, stepDt);
+                    foreach (AnimationEvent ev in ctx.Events.Read<AnimationEvent>())
+                        if (ev.EventId == 77) endEvents++;
+                    if (ctx.TickCount == 1UL)
+                    {
+                        anims.TryGetLastPoseCommand(e, out pTick1);
+                        endEventsAfterTick1 = endEvents;
+                    }
+                    else if (ctx.TickCount == 2UL)
+                    {
+                        anims.TryGetLastPoseCommand(e, out pTick2);
+                    }
+                    else if (ctx.TickCount == 11UL)
+                    {
+                        anims.TryGetLastPoseCommand(e, out pTick11);
+                    }
+                });
+            ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, dt, 12, Array.Empty<InputReplayEvent>()), animations: anims);
+
+            Assert(pTick1.SampleCount == 2 &&
+                   MathF.Abs(pTick1.Sample0.Weight - 0.8f) < 1e-4f && MathF.Abs(pTick1.Sample1.Weight - 0.2f) < 1e-4f,
+                $"R01: Tick 1 expected A=0.8/B=0.2, got count={pTick1.SampleCount} w=({pTick1.Sample0.Weight},{pTick1.Sample1.Weight})");
+            Assert(endEventsAfterTick1 == 1, $"R01: End event should fire once on tick 1, got {endEventsAfterTick1}");
+
+            Assert(pTick2.SampleCount == 2 &&
+                   MathF.Abs(pTick2.Sample0.Weight - 0.6f) < 1e-4f && MathF.Abs(pTick2.Sample1.Weight - 0.4f) < 1e-4f &&
+                   MathF.Abs(pTick2.Sample1.TimeSeconds - 0.1f) < 1e-4f,
+                $"R01: Tick 2 crossfade must continue to A=0.6/B=0.4 @ 0.1s, got count={pTick2.SampleCount} w=({pTick2.Sample0.Weight},{pTick2.Sample1.Weight})");
+
+            Assert(pTick11.SampleCount == 1 && pTick11.Sample0.ClipIndex == 1u &&
+                   MathF.Abs(pTick11.Sample0.Weight - 1.0f) < 1e-4f && MathF.Abs(pTick11.Sample0.TimeSeconds - 0.1f) < 1e-4f,
+                $"R01: Tick 11 must finish at 100% B @ 0.1s, got count={pTick11.SampleCount} clip={pTick11.Sample0.ClipIndex} w={pTick11.Sample0.Weight}");
+            Assert(endEvents == 1, $"R01: End event must fire exactly once across 12 ticks, got {endEvents}");
+        }
+
+        // 3. A -> B -> C mid-blend interrupt preserves frozen A+B snapshot smoothly instead of popping A out.
+        {
+            var gb = new AnimationGraphBuilder();
+            gb.AddState("A", "ClipA", loop: true, speed: 1.0f, isDefault: true);
+            AnimationStateId stB = gb.AddState("B", "ClipB", loop: true, speed: 1.0f);
+            AnimationStateId stC = gb.AddState("C", "ClipC", loop: true, speed: 1.0f);
+            AnimationGraph graph = gb.Build();
+
+            EntityGuid e = EntityGuid.Parse("30100003-0000-4000-8000-000000000001");
+            var world = new HeadlessWorldView();
+            world.SeedEntity(e, TransformData.Identity, active: true);
+            var anims = new HeadlessAnimationView();
+            anims.RegisterClip(e, new AnimationClipInfo("ClipA", 1.0f, true, 2u));
+            anims.RegisterClip(e, new AnimationClipInfo("ClipB", 1.0f, true, 2u));
+            anims.RegisterClip(e, new AnimationClipInfo("ClipC", 1.0f, true, 2u));
+
+            var host = new AnimatorHost();
+            AnimationPoseCommand pAB = default, pABC = default, pFinal = default;
+            var mod = new DelegateModule(
+                onStart: _ =>
+                {
+                    host.Attach(e, graph);
+                    host.SetForceDynamicPath(e, true);
+                },
+                onFixed: (ctx, stepDt) =>
+                {
+                    if (ctx.TickCount == 1UL) host.ForceState(e, stB, blendDurationSeconds: 0.5f);
+                    else if (ctx.TickCount == 2UL) host.ForceState(e, stC, blendDurationSeconds: 0.5f);
+                    host.Step(ctx, stepDt);
+                    if (ctx.TickCount == 1UL) anims.TryGetLastPoseCommand(e, out pAB);
+                    else if (ctx.TickCount == 2UL) anims.TryGetLastPoseCommand(e, out pABC);
+                    else if (ctx.TickCount == 7UL) anims.TryGetLastPoseCommand(e, out pFinal);
+                });
+            ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, dt, 8, Array.Empty<InputReplayEvent>()), animations: anims);
+
+            Assert(pAB.SampleCount == 2 && pAB.Sample0.ClipIndex == 0u && MathF.Abs(pAB.Sample0.Weight - 0.8f) < 1e-4f &&
+                   pAB.Sample1.ClipIndex == 1u && MathF.Abs(pAB.Sample1.Weight - 0.2f) < 1e-4f,
+                "R01: Tick 1 pre-interrupt must be A=0.8, B=0.2");
+            Assert(pABC.SampleCount == 3 &&
+                   pABC.Sample0.ClipIndex == 0u && MathF.Abs(pABC.Sample0.Weight - 0.64f) < 1e-4f &&
+                   pABC.Sample1.ClipIndex == 1u && MathF.Abs(pABC.Sample1.Weight - 0.16f) < 1e-4f &&
+                   pABC.Sample2.ClipIndex == 2u && MathF.Abs(pABC.Sample2.Weight - 0.20f) < 1e-4f,
+                $"R01: Expected A=0.64, B=0.16, C=0.20, got count={pABC.SampleCount} ({pABC.Sample0.ClipIndex}:{pABC.Sample0.Weight}, {pABC.Sample1.ClipIndex}:{pABC.Sample1.Weight}, {pABC.Sample2.ClipIndex}:{pABC.Sample2.Weight})");
+            Assert(pFinal.SampleCount == 1 && pFinal.Sample0.ClipIndex == 2u && MathF.Abs(pFinal.Sample0.Weight - 1.0f) < 1e-4f,
+                "R01: Interrupt blend must converge cleanly to pure C 100%");
+        }
+    }
+
+    // Batch 3 Regression (R02): dynamic path release + phase handover, Detach/re-Attach, and late/replaced clip rebinding.
+    private static void TestR02DynamicHandoverDetachAndLateClips()
+    {
+        const float dt = 0.1f;
+
+        // 1. ForceDynamicPath true -> false releases pose control and hands phase smoothly to normal playback.
+        {
+            var gb = new AnimationGraphBuilder();
+            gb.AddState("Idle", "ClipA", loop: true, speed: 1.0f, isDefault: true);
+            AnimationGraph graph = gb.Build();
+
+            EntityGuid e = EntityGuid.Parse("30200001-0000-4000-8000-000000000001");
+            var world = new HeadlessWorldView();
+            world.SeedEntity(e, TransformData.Identity, active: true);
+            var anims = new HeadlessAnimationView();
+            anims.RegisterClip(e, new AnimationClipInfo("ClipA", 2.0f, true, 2u));
+
+            var host = new AnimatorHost();
+            AnimationState afterDynTick = default, afterHandover12 = default, afterReattach = default;
+            AnimationPoseCommand releaseCmd = default;
+            // ReplayRunner steps anims AFTER OnFixedUpdate on each tick.
+            // Ticks 0..11 (12 ticks): tick 0 dynamic (0.1s), ticks 1..11 direct playback -> total 1.2s!
+            ReplayRunner.RunHeadless(
+                new DelegateModule(
+                    onStart: _ =>
+                    {
+                        host.Attach(e, graph);
+                        host.SetForceDynamicPath(e, true);
+                    },
+                    onFixed: (ctx, stepDt) =>
+                    {
+                        if (ctx.TickCount == 1UL) host.SetForceDynamicPath(e, false);
+                        host.Step(ctx, stepDt);
+                        ctx.Animations.Step(stepDt);
+                        if (ctx.TickCount == 0UL) afterDynTick = anims.GetState(e);
+                        else if (ctx.TickCount == 1UL) anims.TryGetLastPoseCommand(e, out releaseCmd);
+                    }),
+                world, new InputReplay(TestScene, dt, 12, Array.Empty<InputReplayEvent>()), animations: anims);
+            afterHandover12 = anims.GetState(e);
+
+            Assert(MathF.Abs(afterDynTick.TimeSeconds - 0.1f) < 1e-4f, "R02: Tick 0 pose-driven at 0.1s");
+            Assert(releaseCmd.SampleCount == 0, "R02: Turning off ForceDynamicPath must emit 0-sample pose release command");
+            Assert(afterHandover12.Playing && MathF.Abs(afterHandover12.TimeSeconds - 1.2f) < 1e-3f,
+                $"R02: Direct playback must advance cleanly to 1.2s after release, got playing={afterHandover12.Playing} t={afterHandover12.TimeSeconds}");
+
+            // Detach while pose-driven + re-Attach plain graph must flush release before Play() without throwing.
+            var host2 = new AnimatorHost();
+            var anims2 = new HeadlessAnimationView();
+            anims2.RegisterClip(e, new AnimationClipInfo("ClipA", 2.0f, true, 2u));
+            ReplayRunner.RunHeadless(
+                new DelegateModule(
+                    onStart: _ =>
+                    {
+                        host2.Attach(e, graph);
+                        host2.SetForceDynamicPath(e, true);
+                    },
+                    onFixed: (ctx, stepDt) =>
+                    {
+                        if (ctx.TickCount == 1UL)
+                        {
+                            Assert(host2.Detach(e), "R02: Detach succeeds");
+                            host2.Attach(e, graph);
+                        }
+                        host2.Step(ctx, stepDt);
+                        ctx.Animations.Step(stepDt);
+                    }),
+                world, new InputReplay(TestScene, dt, 3, Array.Empty<InputReplayEvent>()), animations: anims2);
+            afterReattach = anims2.GetState(e);
+            Assert(afterReattach.Playing && MathF.Abs(afterReattach.TimeSeconds - 0.2f) < 1e-3f,
+                $"R02: Re-attached plain graph after pose-driven Detach must play cleanly to 0.2s, got t={afterReattach.TimeSeconds}");
+
+            // Detach leaving AnimatorHost empty (Count == 0) must still flush 0-sample release on Step().
+            var host3 = new AnimatorHost();
+            var anims3 = new HeadlessAnimationView();
+            anims3.RegisterClip(e, new AnimationClipInfo("ClipA", 2.0f, true, 2u));
+            ReplayRunner.RunHeadless(
+                new DelegateModule(
+                    onStart: _ =>
+                    {
+                        host3.Attach(e, graph);
+                        host3.SetForceDynamicPath(e, true);
+                    },
+                    onFixed: (ctx, stepDt) =>
+                    {
+                        if (ctx.TickCount == 1UL) Assert(host3.Detach(e) && host3.Count == 0, "R02: Detach empties host");
+                        host3.Step(ctx, stepDt);
+                        ctx.Animations.Step(stepDt);
+                    }),
+                world, new InputReplay(TestScene, dt, 2, Array.Empty<InputReplayEvent>()), animations: anims3);
+            anims3.Play(e, "ClipA", loop: true, speed: 1.0f, blendDurationSeconds: 0.0f); // Throws if still pose-driven!
+            Assert(anims3.GetState(e).Playing, "R02: Direct Play succeeds after empty-host Detach flush");
+        }
+
+        // 2. Partial late-arriving clips (A, B initial -> C registered later) and same-count clip replacement.
+        {
+            var gb = new AnimationGraphBuilder();
+            gb.AddState("A", "ClipA", loop: true, speed: 1.0f, isDefault: true);
+            gb.AddState("B", "ClipB", loop: true, speed: 1.0f);
+            AnimationStateId stC = gb.AddState("C", "ClipC", loop: true, speed: 1.0f);
+            AnimationGraph graph = gb.Build();
+
+            EntityGuid e = EntityGuid.Parse("30200002-0000-4000-8000-000000000001");
+            var world = new HeadlessWorldView();
+            world.SeedEntity(e, TransformData.Identity, active: true);
+            var anims = new HeadlessAnimationView();
+            anims.RegisterClip(e, new AnimationClipInfo("ClipA", 1.0f, true, 2u));
+            anims.RegisterClip(e, new AnimationClipInfo("ClipB", 1.0f, true, 2u));
+
+            var host = new AnimatorHost();
+            AnimationClipBindingStatus stCBefore = default, stCAfter = default;
+            AnimatorSnapshot snapBeforeC = default, snapAfterC = default, snapReplacedC = default;
+            AnimationPoseCommand poseC = default;
+            var mod = new DelegateModule(
+                onStart: _ =>
+                {
+                    host.Attach(e, graph);
+                    host.SetForceDynamicPath(e, true);
+                },
+                onFixed: (ctx, stepDt) =>
+                {
+                    if (ctx.TickCount == 1UL) host.ForceState(e, stC);
+                    else if (ctx.TickCount == 2UL) anims.RegisterClip(e, new AnimationClipInfo("ClipC", 1.5f, true, 2u));
+                    else if (ctx.TickCount == 4UL) anims.ReplaceClip(e, 2u, new AnimationClipInfo("ClipC", 3.0f, true, 2u));
+
+                    host.Step(ctx, stepDt);
+
+                    if (ctx.TickCount == 0UL) host.TryGetBindingStatus(e, stC.Index, out stCBefore);
+                    else if (ctx.TickCount == 1UL) host.TryGetState(e, out snapBeforeC);
+                    else if (ctx.TickCount == 3UL)
+                    {
+                        host.TryGetBindingStatus(e, stC.Index, out stCAfter);
+                        host.TryGetState(e, out snapAfterC);
+                        anims.TryGetLastPoseCommand(e, out poseC);
+                    }
+                    else if (ctx.TickCount == 4UL) host.TryGetState(e, out snapReplacedC);
+                });
+            ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, dt, 5, Array.Empty<InputReplayEvent>()), animations: anims);
+
+            Assert(stCBefore == AnimationClipBindingStatus.Missing, "R02: C starts Missing when only A and B are registered");
+            Assert(snapBeforeC.StateIndex == stC.Index && !snapBeforeC.IsPlaying,
+                "R02: Unbound state C does not pretend to play before clip arrives");
+            Assert(stCAfter == AnimationClipBindingStatus.Bound, "R02: Late-arriving clip C must rebind cleanly");
+            Assert(snapAfterC.StateIndex == stC.Index && snapAfterC.IsPlaying &&
+                   MathF.Abs(snapAfterC.ClipDurationSeconds - 1.5f) < 1e-4f,
+                $"R02: State C must start playing at duration 1.5s once registered, got playing={snapAfterC.IsPlaying} dur={snapAfterC.ClipDurationSeconds}");
+            Assert(poseC.Sample0.ClipIndex == 2u, $"R02: Pose submission must switch to late clip C (idx 2), got {poseC.Sample0.ClipIndex}");
+            Assert(MathF.Abs(snapReplacedC.ClipDurationSeconds - 3.0f) < 1e-4f,
+                $"R02: Same-count clip replacement must rebind duration to 3.0s, got {snapReplacedC.ClipDurationSeconds}");
+        }
+    }
+
+    // Batch 3 Regression (N04): swapped runtime joint array order remaps bone mask and sockets by bone name.
+    private static void TestN04SwappedJointOrderMaskAndSocketRemapping()
+    {
+        // Compile against skeleton [Hips=0, Hand=1, Foot=2].
+        var skelCompile = new SkeletonDescriptorDoc
+        {
+            SkeletonId = "n04_skel",
+            Signature = "skel_n04_shared",
+            Bones =
+            {
+                new SkeletonBoneDoc { Name = "Hips", Path = "Hips", ParentIndex = -1 },
+                new SkeletonBoneDoc { Name = "Hand", Path = "Hips/Hand", ParentIndex = 0 },
+                new SkeletonBoneDoc { Name = "Foot", Path = "Hips/Foot", ParentIndex = 0 },
+            },
+        };
+        var lib = new AnimationLibraryDocument
+        {
+            Skeleton = skelCompile,
+            Clips =
+            {
+                new AnimationLibraryClipDoc { ClipId = "c_idle", Name = "Idle", DurationSeconds = 1.0f, SkeletonSignature = skelCompile.Signature },
+                new AnimationLibraryClipDoc { ClipId = "c_wave", Name = "Wave", DurationSeconds = 0.5f, SkeletonSignature = skelCompile.Signature },
+            },
+        };
+        var doc = new AnimationControllerDocument
+        {
+            DocumentId = "ctrl_n04", SkeletonSignature = skelCompile.Signature, DefaultStateId = "st_idle",
+            States = { new AnimStateDoc { Id = "st_idle", Name = "Idle", ClipId = "c_idle", ClipRef = "Idle", Loop = true } },
+            BoneMasks =
+            {
+                new AnimBoneMaskDoc
+                {
+                    Id = "mask_upper", Name = "UpperBody", RootBone = "Hand", IncludeSubtree = false,
+                    DefaultWeight = 1.0f, BoneWeightOverrides = { ["Hand"] = 0.75f },
+                },
+            },
+            Sockets =
+            {
+                new AnimBoneSocketDoc { Id = "sock_hand", Name = "RightHandSocket", BoneName = "Hand", LocalPosition = new[] { 0.1f, 0.2f, 0.3f } },
+            },
+            OverlaySlot = new AnimOverlaySlotDoc { Name = "UpperBody", MaskId = "mask_upper" },
+        };
+
+        AnimationCompileResult comp = AnimationControllerCompiler.Compile(doc, new[] { lib });
+        Assert(comp.Ok && comp.Compiled is not null, "N04: Compile succeeds");
+        Assert(comp.Compiled!.Sockets[0].JointIndex == 1 &&
+               comp.Compiled.BoneMasks[0].JointWeights.SequenceEqual(new[] { 0.0f, 0.75f, 0.0f }),
+            "N04: Precompiled artifact has compile-time order [Hips=0, Hand=1, Foot=2]");
+
+        // Runtime loads compiled JSON and attaches to an entity with swapped joint array [Hips=0, Foot=1, Hand=2].
+        AnimationGraph graph = AnimationGraphLoader.LoadCompiledJson(comp.Compiled.Serialize());
+        EntityGuid e = EntityGuid.Parse("30400001-0000-4000-8000-000000000001");
+        var world = new HeadlessWorldView();
+        world.SeedEntity(e, TransformData.Identity, active: true);
+        var anims = new HeadlessAnimationView();
+        anims.RegisterClip(e, new AnimationClipInfo("Idle", 1.0f, true, 3u));
+        anims.RegisterClip(e, new AnimationClipInfo("Wave", 0.5f, true, 3u));
+        anims.RegisterJoints(e, new[]
+        {
+            new AnimationJointInfo("Hips", -1),
+            new AnimationJointInfo("Foot", 0),
+            new AnimationJointInfo("Hand", 0),
+        });
+
+        var host = new AnimatorHost();
+        var mod = new DelegateModule(
+            onStart: _ => host.Attach(e, graph),
+            onFixed: (ctx, stepDt) => host.Step(ctx, stepDt));
+        ReplayRunner.RunHeadless(mod, world, new InputReplay(TestScene, 0.05f, 1, Array.Empty<InputReplayEvent>()), animations: anims);
+
+        Assert(anims.TryGetSocketDesc(e, "RightHandSocket", out AnimationSocketDesc sockDesc) && sockDesc.JointIndex == 2u,
+            $"N04: Socket must remap to live runtime Hand joint index 2 (not stale Foot index 1), got {sockDesc.JointIndex}");
+        Assert(anims.TryGetBoneMask(1u, out float[] maskWeights) && maskWeights.Length == 3 &&
+               MathF.Abs(maskWeights[0] - 0.0f) < 1e-5f &&
+               MathF.Abs(maskWeights[1] - 0.0f) < 1e-5f &&
+               MathF.Abs(maskWeights[2] - 0.75f) < 1e-5f,
+            $"N04: Bone mask must remap to live runtime Hand index 2 with painted override 0.75 (Foot=0), got [{string.Join(", ", maskWeights ?? Array.Empty<float>())}]");
     }
 }

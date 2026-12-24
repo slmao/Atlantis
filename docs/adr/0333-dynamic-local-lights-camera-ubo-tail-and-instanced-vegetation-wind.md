@@ -1,15 +1,15 @@
-# ADR 0326 — Dynamic Local Lights, Spot-Cone UBO Tail, and Zero-Variant Instanced Vegetation Wind
+# ADR 0333 — Dynamic Local Lights, Spot-Cone UBO Tail, and Zero-Variant Instanced Vegetation Wind
 
 - **Status:** Accepted
 - **Date:** 2026-12-24
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Accepted (user, 2026-12-24)
-- **Related Spec:** [Spec 0289](../specs/0289-dynamic-local-lights-and-vegetation-wind.md)
-- **Extends:** [ADR-0088](0088-point-light-capacity-and-uniform-budget.md), [ADR-0091](0091-height-fog-and-camera-uniform-tail.md), [ADR-0122](0122-clustered-point-light-culling.md), [ADR 0238](0238-shader-variant-governance-specialization-constants-and-manifest.md), [ADR 0288](0288-hardware-instanced-static-mesh-rendering.md), [ADR 0318](0318-water-surface-pass-and-capi-v1-15.md), [ADR 0320](0320-renderer-native-mesh-lod-groups-and-capi-v1-17.md), [ADR 0325](0325-project-pbr-map-roles-neutral-ibl-occlusion-and-masked-backface-normals.md)
+- **Acceptance:** Accepted (user, 2026-12-24; renumbered from ADR 0326 / Spec 0289 / C ABI v1.19 to ADR 0333 / Spec 0298 / C ABI v1.20 on merge with `main` after PRs #706–#709)
+- **Related Spec:** [Spec 0298](../specs/0298-dynamic-local-lights-and-vegetation-wind.md)
+- **Extends:** [ADR-0088](0088-point-light-capacity-and-uniform-budget.md), [ADR-0091](0091-height-fog-and-camera-uniform-tail.md), [ADR-0122](0122-clustered-point-light-culling.md), [ADR 0238](0238-shader-variant-governance-specialization-constants-and-manifest.md), [ADR 0288](0288-hardware-instanced-static-mesh-rendering.md), [ADR 0318](0318-water-surface-pass-and-capi-v1-15.md), [ADR 0320](0320-renderer-native-mesh-lod-groups-and-capi-v1-17.md)
 
 ## Context
 
-Managed games built on `Atlantis.Engine` (C ABI v1.18) can render realistic PBR worlds with hardware instancing, `MeshLodGroup` LODs, live water surfaces, and double-sided masked foliage (`Spec 0288`), and Atlantis's shaders already evaluate up to `kMaxPointLights = 64` clustered lights in both Forward PBR and Deferred Resolve. However:
+Managed games built on `Atlantis.Engine` (C ABI v1.19) can render realistic PBR worlds with hardware instancing, `MeshLodGroup` LODs, live water surfaces, and VFX particles, and Atlantis's shaders already evaluate up to `kMaxPointLights = 64` clustered lights in both Forward PBR and Deferred Resolve. However:
 
 1. Local lights can only come from static `.ascene` entities, cannot express directional spot cones, and sun color/intensity and height fog cannot be modulated dynamically at runtime.
 2. Vegetation meshes cannot sway in the wind without breaking hardware instancing or proliferating shader variants.
@@ -22,7 +22,7 @@ Managed games built on `Atlantis.Engine` (C ABI v1.18) can render realistic PBR 
    - Encode spot cones as two IEEE-754 `f16` scalars (`cosOuter`, `invCosSpan`) inside `packedCones`; `packedCones == 0u` bypasses spot evaluation completely so omnidirectional point lights and all existing goldens remain bit-identical.
    - Reuse the existing `pointLights[64]` array and `ClusterLightData` 64-bit sphere masks across both Forward PBR and Deferred Resolve — adding **zero** new render passes, descriptor sets, or shader variants.
 
-2. **Runtime-owned `DynamicLightHost` and `WindHost` exposed via additive C ABI v1.19 (`ILightView` / `IWindView`).**
+2. **Runtime-owned `DynamicLightHost` and `WindHost` exposed via additive C ABI v1.20 (`ILightView` / `IWindView`).**
    - `DynamicLightHost` follows `WaterHost`/`DecalHost` (`ADR 0318`): atomic per-frame immediate-mode submission of dynamic point/spot lights (merged with static scene lights up to 64 via deterministic `(priority desc, distanceSq asc, index asc)` truncation) plus optional per-frame sun/fog atmosphere overrides.
    - `WindHost` follows `LodHost` (`ADR 0320`): `AssetGuid`-keyed `MeshWindProfile` registration (automatically inherited across `MeshLodGroup` LOD0/1/2) plus per-frame `GlobalWindState`. This works immediately on all existing cooked glTF/GLB assets without introducing a `v16` material artifact schema.
 

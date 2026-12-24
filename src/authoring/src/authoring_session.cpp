@@ -208,6 +208,7 @@ atlantis::Result<DocumentSource, LocateError> locateDocument(const asset_system:
     case asset_system::CatalogAssetType::Texture:
     case asset_system::CatalogAssetType::Material:
     case asset_system::CatalogAssetType::Environment:
+    case asset_system::CatalogAssetType::Vfx:
       return ResultT::Err(LocateError::NotASceneEntry);
   }
   return ResultT::Err(LocateError::NotASceneEntry);

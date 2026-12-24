@@ -1,0 +1,27 @@
+{
+  "schemaVersion": "atlantis.anim_package/1",
+  "packageId": "ruins_adventure_anim",
+  "controllers": [
+    {
+      "controllerId": "ruins_hero",
+      "overrideId": "",
+      "artifactRelativePath": "ruins_hero.animcompiled.json"
+    }
+  ],
+  "bindings": [
+    {
+      "bindingId": "ruins_hero_visual",
+      "entityGuid": "21600000-0000-4000-8000-00000000010b",
+      "controllerId": "ruins_hero",
+      "overrideMapId": "",
+      "skeletonSignature": "ruins_hero_v1",
+      "artifactRelativePath": "ruins_hero.animcompiled.json",
+      "defaultBoolOverrides": {
+        "Grounded": true
+      },
+      "defaultFloatOverrides": {
+        "Speed": 0.0
+      }
+    }
+  ]
+}

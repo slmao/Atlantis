@@ -12,6 +12,7 @@
 #include <atlantis/asset_system/scene_artifact.h>
 #include <atlantis/asset_system/environment_artifact.h>
 #include <atlantis/asset_system/texture_artifact.h>
+#include <atlantis/asset_system/vfx_artifact.h>
 #include <atlantis/log.h>
 #include <atlantis/renderer/mesh.h>
 #include <atlantis/world/scene_instantiation.h>
@@ -50,8 +51,7 @@ using atlantis::asset_system::CatalogAssetType;
              schema == atlantis::asset_system::kMappedMaterialArtifactSchemaVersion ||
              schema == atlantis::asset_system::kOcclusionMaterialArtifactSchemaVersion ||
              schema == atlantis::asset_system::kCombinedMaterialArtifactSchemaVersion ||
-             schema == atlantis::asset_system::kMirrorMaterialArtifactSchemaVersion ||
-             schema == atlantis::asset_system::kMappedMirrorMaterialArtifactSchemaVersion;
+             schema == atlantis::asset_system::kMirrorMaterialArtifactSchemaVersion;
     case CatalogAssetType::Scene:
       return schema == atlantis::asset_system::kSceneArtifactSchemaVersion ||
              schema == atlantis::asset_system::kSceneEnvironmentArtifactSchemaVersion ||
@@ -72,6 +72,9 @@ using atlantis::asset_system::CatalogAssetType;
              schema == atlantis::asset_system::kSceneShadowCascadesArtifactSchemaVersion;
     case CatalogAssetType::Environment:
       return schema == atlantis::asset_system::kEnvironmentArtifactSchemaVersion;
+    case CatalogAssetType::Vfx:
+      return schema == atlantis::asset_system::kVfxArtifactSchemaVersionV1 ||
+             schema == atlantis::asset_system::kVfxArtifactSchemaVersion;
     case CatalogAssetType::GltfImport:
       return false;
   }
@@ -379,27 +382,21 @@ struct LoadedDependencies {
       const auto resolved = resolveDependency(catalog, packedId, CatalogAssetType::Texture);
       if (resolved.isErr()) return ResultT::Err(resolved.error());
       const auto& packed = *resolved.value();
-      const bool managedPacked = as::isManagedTextureSource(packed.source);
-      if ((managedPacked && !as::isMetallicRoughnessSource(packed.source)) || !packed.dependencies.empty() ||
-          std::ranges::count(materialEntry.dependencies, packed.guid) != 1) {
-        ATLANTIS_LOG_ERROR("Packed metallic-roughness texture has no matching role and unique dependency edge");
+      if (!as::isMetallicRoughnessSource(packed.source) || !packed.dependencies.empty() ||
+          std::find(materialEntry.dependencies.begin(), materialEntry.dependencies.end(), packed.guid) ==
+              materialEntry.dependencies.end()) {
+        ATLANTIS_LOG_ERROR("Packed metallic-roughness texture has no matching role and dependency edge");
         return ResultT::Err(RuntimeInitError::SceneDependencyLoadFailed);
       }
       if (!haveTexture(packedId)) {
-        if (managedPacked) {
-          auto decoded = as::loadPreviewBaseColorTexture(packed);
-          if (decoded.isErr()) return ResultT::Err(RuntimeInitError::SceneDependencyLoadFailed);
-          textureDataMap.emplace(packedId, std::move(decoded.value()));
-        } else {
-          auto decoded = as::loadTextureAsset(packed.artifact, packed.metadata);
-          if (decoded.isErr()) return ResultT::Err(RuntimeInitError::SceneDependencyLoadFailed);
-          textureDataMap.emplace(packedId, std::move(decoded.value()));
-        }
+        auto decoded = as::loadPreviewBaseColorTexture(packed);
+        if (decoded.isErr()) return ResultT::Err(RuntimeInitError::SceneDependencyLoadFailed);
+        textureDataMap.emplace(packedId, std::move(decoded.value()));
       }
       const auto& texture = textureOf(packedId);
-      if (texture.colorSpace != as::TextureColorSpace::Unorm ||
-          (managedPacked && (texture.layout != as::TextureDataLayout::Rgba8 || texture.mipCount != 1))) {
-        ATLANTIS_LOG_ERROR("Packed metallic-roughness texture must be UNORM (and single-mip RGBA8 when managed)");
+      if (texture.colorSpace != as::TextureColorSpace::Unorm || texture.layout != as::TextureDataLayout::Rgba8 ||
+          texture.mipCount != 1) {
+        ATLANTIS_LOG_ERROR("Packed metallic-roughness texture must be single-mip RGBA8 UNORM");
         return ResultT::Err(RuntimeInitError::SceneDependencyLoadFailed);
       }
     }
@@ -407,27 +404,20 @@ struct LoadedDependencies {
       const auto resolved = resolveDependency(catalog, occlusionId, CatalogAssetType::Texture);
       if (resolved.isErr()) return ResultT::Err(resolved.error());
       const auto& occlusion = *resolved.value();
-      const bool managedOcclusion = as::isManagedTextureSource(occlusion.source);
-      if ((managedOcclusion && !as::isOcclusionSource(occlusion.source)) || !occlusion.dependencies.empty() ||
+      if (!as::isOcclusionSource(occlusion.source) || !occlusion.dependencies.empty() ||
           std::ranges::count(materialEntry.dependencies, occlusion.guid) != 1) {
         ATLANTIS_LOG_ERROR("Occlusion texture has no matching role and unique dependency edge");
         return ResultT::Err(RuntimeInitError::SceneDependencyLoadFailed);
       }
       if (!haveTexture(occlusionId)) {
-        if (managedOcclusion) {
-          auto decoded = as::loadPreviewBaseColorTexture(occlusion);
-          if (decoded.isErr()) return ResultT::Err(RuntimeInitError::SceneDependencyLoadFailed);
-          textureDataMap.emplace(occlusionId, std::move(decoded.value()));
-        } else {
-          auto decoded = as::loadTextureAsset(occlusion.artifact, occlusion.metadata);
-          if (decoded.isErr()) return ResultT::Err(RuntimeInitError::SceneDependencyLoadFailed);
-          textureDataMap.emplace(occlusionId, std::move(decoded.value()));
-        }
+        auto decoded = as::loadPreviewBaseColorTexture(occlusion);
+        if (decoded.isErr()) return ResultT::Err(RuntimeInitError::SceneDependencyLoadFailed);
+        textureDataMap.emplace(occlusionId, std::move(decoded.value()));
       }
       const auto& texture = textureOf(occlusionId);
-      if (texture.colorSpace != as::TextureColorSpace::Unorm ||
-          (managedOcclusion && (texture.layout != as::TextureDataLayout::Rgba8 || texture.mipCount != 1))) {
-        ATLANTIS_LOG_ERROR("Occlusion texture must be UNORM (and single-mip RGBA8 when managed)");
+      if (texture.colorSpace != as::TextureColorSpace::Unorm || texture.layout != as::TextureDataLayout::Rgba8 ||
+          texture.mipCount != 1) {
+        ATLANTIS_LOG_ERROR("Occlusion texture must be single-mip RGBA8 UNORM");
         return ResultT::Err(RuntimeInitError::SceneDependencyLoadFailed);
       }
     }
@@ -569,10 +559,12 @@ std::vector<SceneRigCandidate> collectSceneRigCandidates(const asset_system::Val
   std::unordered_map<std::size_t, std::vector<asset_system::EntityGuid>> partsByRoot;
   for (std::size_t i = 0; i < n; ++i) {
     if (!scene.node(i).renderable.has_value()) continue;
-    // Walk ancestors and attach this renderable part to every non-Renderable ancestor root candidate.
+    // Attach each renderable part only to its nearest non-Renderable ancestor root candidate
+    // so every skinned part has a single deterministic owning rig root (N02).
     for (auto p = scene.parentOf(i); p.has_value(); p = scene.parentOf(*p)) {
       if (!scene.node(*p).renderable.has_value()) {
         partsByRoot[*p].push_back(scene.entityGuid(i));
+        break;
       }
     }
   }

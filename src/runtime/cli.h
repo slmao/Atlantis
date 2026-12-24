@@ -17,6 +17,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace atlantis::runtime::cli {
 
@@ -108,6 +109,15 @@ struct CanaryRequest {
   std::optional<std::string> outputPath;  // the document to a file (stdout too with --json; stdout alone without)
   bool json = false;
   bool pinProcess = false;  // --pin-process on|off, as for --benchmark
+};
+
+// Spec 0289 R4 / ADR 0326 D3: executable-private live Vulkan VFX preview or deterministic
+// multi-keyframe PNG capture mode (`--vfx-preview <avfx-path> [--vfx-capture-dir <dir>] ...`).
+struct VfxPreviewRequest {
+  std::string avfxPath;
+  std::optional<std::string> captureDir;
+  std::vector<std::uint32_t> captureTicks;
+  std::optional<std::uint32_t> seed;
 };
 
 // Plan 0060 M3 (ADR-0119 D5): `--gate [...]`, `--gate --record ...` and `--gate --applies`.
@@ -208,6 +218,8 @@ struct CommandLineResult {
   // Spec 0060 Correction 2026-10-15: populated only when outcome == RunScene and --canary was given; then
   // selectedScene, benchmark and gate are empty.
   std::optional<CanaryRequest> canary;
+  // Spec 0289 R4 / ADR 0326 D3: populated only when outcome == RunScene and --vfx-preview was given.
+  std::optional<VfxPreviewRequest> vfxPreview;
 };
 
 // Pure function: no I/O, no std::exit, no read of any CMake macro,

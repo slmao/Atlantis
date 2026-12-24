@@ -512,11 +512,11 @@ atlantis_declare_base_shader(
   UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 2
   VERTEX_PUSH_BYTES 80 FRAGMENT_PUSH_BYTES 80
   VERTEX_STORAGE_BUFFER FRAGMENT_STORAGE_BUFFER_COUNT 1
-  SOURCE_DEPENDENCY "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+  SOURCE_DEPENDENCY "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang" "${_atlantis_common_spot}" "${_atlantis_common_wind}"
   GROUPS core runtime android
 )
 
-# Spec 0278 / ADR 0315 D1: depth-absorbing, refracting, shoreline-foam water surface pass.
+# Spec 0281 / ADR 0318 D1: depth-absorbing, refracting, shoreline-foam water surface pass.
 atlantis_declare_base_shader(
   ID water_surface NAME water_surface SUBDIR water_surface
   SOURCE "${_atlantis_shader_src_root}/water_surface/water_surface.slang"
@@ -526,7 +526,99 @@ atlantis_declare_base_shader(
   SOURCE_DEPENDENCY
     "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
     "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
+    "${_atlantis_common_spot}"
+    "${_atlantis_common_wind}"
   GROUPS core runtime android
+)
+
+# Spec 0291 / Spec 0292 / ADR 0327-0328: hardware-instanced 3D VFX sprite particles (Billboard & StretchedBillboard).
+atlantis_declare_base_shader(
+  ID vfx_particle NAME vfx_particle SUBDIR vfx_particle
+  SOURCE "${_atlantis_shader_src_root}/vfx_particle/vfx_particle.slang"
+  UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 1
+  VERTEX_PUSH_BYTES 32 FRAGMENT_PUSH_BYTES 32
+  SOURCE_DEPENDENCY
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
+    "${_atlantis_shader_src_root}/vfx_common/vfx_lighting.slang"
+    "${_atlantis_common_spot}"
+    "${_atlantis_common_wind}"
+  GROUPS core runtime android
+)
+
+# Spec 0292 / Spec 0293 / ADR 0328-0329: depth-faded soft 3D VFX sprite particles (sampling scene opaque depth).
+atlantis_declare_base_shader(
+  ID vfx_particle_soft NAME vfx_particle_soft SUBDIR vfx_particle_soft
+  SOURCE "${_atlantis_shader_src_root}/vfx_particle_soft/vfx_particle_soft.slang"
+  UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 2
+  VERTEX_PUSH_BYTES 32 FRAGMENT_PUSH_BYTES 32
+  SOURCE_DEPENDENCY
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
+    "${_atlantis_shader_src_root}/vfx_common/vfx_lighting.slang"
+    "${_atlantis_common_spot}"
+    "${_atlantis_common_wind}"
+  GROUPS core runtime android
+)
+
+# Spec 0292 / Spec 0293 / ADR 0328-0329: CPU-tessellated camera-facing VFX Ribbon / Trail (hard & soft depth-faded).
+atlantis_declare_base_shader(
+  ID vfx_ribbon NAME vfx_ribbon SUBDIR vfx_ribbon
+  SOURCE "${_atlantis_shader_src_root}/vfx_ribbon/vfx_ribbon.slang"
+  UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 1
+  VERTEX_PUSH_BYTES 32 FRAGMENT_PUSH_BYTES 32
+  SOURCE_DEPENDENCY
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
+    "${_atlantis_shader_src_root}/vfx_common/vfx_lighting.slang"
+    "${_atlantis_common_spot}"
+    "${_atlantis_common_wind}"
+  GROUPS core runtime android
+)
+
+atlantis_declare_base_shader(
+  ID vfx_ribbon_soft NAME vfx_ribbon_soft SUBDIR vfx_ribbon_soft
+  SOURCE "${_atlantis_shader_src_root}/vfx_ribbon_soft/vfx_ribbon_soft.slang"
+  UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 2
+  VERTEX_PUSH_BYTES 32 FRAGMENT_PUSH_BYTES 32
+  SOURCE_DEPENDENCY
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
+    "${_atlantis_shader_src_root}/vfx_common/vfx_lighting.slang"
+    "${_atlantis_common_spot}"
+    "${_atlantis_common_wind}"
+  GROUPS core runtime android
+)
+
+# Spec 0294 / Spec 0295 / ADR 0330-0331: hardware-instanced 3D VFX mesh particles (procedural & custom StaticMesh).
+atlantis_declare_base_shader(
+  ID vfx_mesh NAME vfx_mesh SUBDIR vfx_mesh
+  SOURCE "${_atlantis_shader_src_root}/vfx_mesh/vfx_mesh.slang"
+  UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 1
+  VERTEX_PUSH_BYTES 32 FRAGMENT_PUSH_BYTES 32
+  SOURCE_DEPENDENCY
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
+    "${_atlantis_shader_src_root}/vfx_common/vfx_lighting.slang"
+    "${_atlantis_common_spot}"
+    "${_atlantis_common_wind}"
+  GROUPS core runtime android
+)
+
+# Spec 0295 / ADR 0331 D2: GPU compute SSBO-driven instanced 3D VFX sprite particles (vertex RO SSBO at binding 9).
+atlantis_declare_base_shader(
+  ID vfx_gpu_particle NAME vfx_gpu_particle SUBDIR vfx_gpu
+  SOURCE "${_atlantis_shader_src_root}/vfx_gpu/vfx_gpu_particle.slang"
+  UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 1
+  VERTEX_PUSH_BYTES 32 FRAGMENT_PUSH_BYTES 32
+  VERTEX_STORAGE_BUFFER
+  SOURCE_DEPENDENCY
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
+    "${_atlantis_shader_src_root}/vfx_common/vfx_lighting.slang"
+    "${_atlantis_common_spot}"
+    "${_atlantis_common_wind}"
+  GROUPS core runtime
 )
 
 # Spec 0247 / ADR 0288 D3: 7 canonical vertex-only hardware-instanced static-mesh shaders.
@@ -1208,6 +1300,7 @@ if(WIN32)
   set(_deferred_resolve_gi_deps
     ${_deferred_resolve_deps}
     "${_atlantis_shader_src_root}/diffuse_gi/roma_common.slang"
+    "${_atlantis_shader_src_root}/diffuse_gi/surfel_common.slang"
   )
   foreach(key IN ITEMS 0 1 2 3 5 7)
     math(EXPR has_env "${key} & 1")
@@ -1363,6 +1456,20 @@ if(WIN32)
     GROUPS windows_compute
   )
 
+  # Spec 0295 R4 / Spec 0296 R2 / ADR 0331-0332: GPU Compute high-density VFX particle simulator with alive-list compaction & indirect draw.
+  atlantis_declare_compute_shader(
+    ID "vfx/gpu_sim" NAME "vfx_gpu_sim"
+    SUBDIR vfx_gpu
+    SOURCE "${_atlantis_shader_src_root}/vfx_gpu/vfx_gpu_sim.comp.slang"
+    COMPUTE_BINDINGS "0:ubo,1:sampler,2:ro_ssbo,3:rw_ssbo,4:rw_ssbo,5:rw_ssbo"
+    COMPUTE_PUSH_BYTES 16
+    SOURCE_DEPENDENCY
+      "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+      "${_atlantis_common_spot}"
+      "${_atlantis_common_wind}"
+    GROUPS windows_compute runtime
+  )
+
   # Spec 0260 / ADR 0297: GPU ROMA rotation, World Probe update, and Deferred fragment composition.
   set(_diffuse_gi_src "${_atlantis_shader_src_root}/diffuse_gi")
   atlantis_declare_compute_shader(
@@ -1445,6 +1552,62 @@ if(WIN32)
     SOURCE "${_diffuse_gi_src}/screen_probe_filter.comp.slang"
     COMPUTE_BINDINGS "0:ro_ssbo,1:ro_ssbo,2:rw_ssbo"
     SOURCE_DEPENDENCY "${_diffuse_gi_src}/roma_common.slang"
+    GROUPS windows_compute runtime
+  )
+  # Spec 0290 / ADR 0326: Wave 10A persistent world-space Surfel GI compute passes (Windows-only).
+  atlantis_declare_compute_shader(
+    ID "diffuse_gi/surfel_maintain" NAME "diffuse_gi_surfel_maintain"
+    SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/surfel_maintain.comp.slang"
+    COMPUTE_BINDINGS "0:ro_ssbo,1:ro_ssbo,2:ro_ssbo,3:rw_ssbo,4:rw_ssbo,5:rw_ssbo"
+    SOURCE_DEPENDENCY
+      "${_diffuse_gi_src}/roma_common.slang"
+      "${_diffuse_gi_src}/roma_trace.slang"
+      "${_diffuse_gi_src}/surfel_common.slang"
+    GROUPS windows_compute runtime
+  )
+  atlantis_declare_compute_shader(
+    ID "diffuse_gi/surfel_tile_prefix" NAME "diffuse_gi_surfel_tile_prefix"
+    SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/surfel_tile_prefix.comp.slang"
+    COMPUTE_BINDINGS "0:ro_ssbo,1:rw_ssbo,2:rw_ssbo,3:rw_ssbo"
+    COMPUTE_PUSH_BYTES 4
+    SOURCE_DEPENDENCY
+      "${_diffuse_gi_src}/roma_common.slang"
+      "${_diffuse_gi_src}/surfel_common.slang"
+    GROUPS windows_compute runtime
+  )
+  atlantis_declare_compute_shader(
+    ID "diffuse_gi/surfel_bin_scatter" NAME "diffuse_gi_surfel_bin_scatter"
+    SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/surfel_bin_scatter.comp.slang"
+    COMPUTE_BINDINGS "0:ro_ssbo,1:ro_ssbo,2:rw_ssbo,3:rw_ssbo"
+    SOURCE_DEPENDENCY
+      "${_diffuse_gi_src}/roma_common.slang"
+      "${_diffuse_gi_src}/surfel_common.slang"
+    GROUPS windows_compute runtime
+  )
+  atlantis_declare_compute_shader(
+    ID "diffuse_gi/surfel_spawn" NAME "diffuse_gi_surfel_spawn"
+    SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/surfel_spawn.comp.slang"
+    COMPUTE_BINDINGS "0:sampler,1:sampler,2:sampler,3:ro_ssbo,4:ro_ssbo,5:ro_ssbo,6:ro_ssbo,7:rw_ssbo,8:rw_ssbo"
+    SOURCE_DEPENDENCY
+      "${_diffuse_gi_src}/roma_common.slang"
+      "${_diffuse_gi_src}/roma_trace.slang"
+      "${_diffuse_gi_src}/surfel_common.slang"
+      "${_deferred_src}/records.slang"
+    GROUPS windows_compute runtime
+  )
+  atlantis_declare_compute_shader(
+    ID "diffuse_gi/surfel_light" NAME "diffuse_gi_surfel_light"
+    SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/surfel_light.comp.slang"
+    COMPUTE_BINDINGS "0:sampler,1:ro_ssbo,2:ro_ssbo,3:ro_ssbo,4:ro_ssbo,5:ro_ssbo,6:ro_ssbo,7:ro_ssbo,8:ro_ssbo,9:ro_ssbo,10:rw_ssbo,11:rw_ssbo"
+    SOURCE_DEPENDENCY
+      "${_diffuse_gi_src}/roma_common.slang"
+      "${_diffuse_gi_src}/roma_trace.slang"
+      "${_diffuse_gi_src}/surfel_common.slang"
     GROUPS windows_compute runtime
   )
 endif()

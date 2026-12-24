@@ -37,17 +37,16 @@ Material::Material(std::unique_ptr<atlantis::rhi::Pipeline> pipeline, MaterialPu
       mirrorBackfaceNormal_(mirrorBackfaceNormal) {
   ATLANTIS_CHECK(!mirrorBackfaceNormal_ ||
                  (pushConstantLayout_ == MaterialPushConstantLayout::PbrDirectLit &&
-                  alphaMode_ == MaterialAlphaMode::Mask && normalMapTexture_ && clearcoatFactor_ == 0 &&
-                  clearcoatRoughness_ == 0 && sheenColor_ == std::array<float, 3>{} && sheenRoughness_ == 0 &&
+                  alphaMode_ == MaterialAlphaMode::Mask && normalMapTexture_ && !metallicRoughnessMap_ &&
+                  !occlusionMap_ && clearcoatFactor_ == 0 && clearcoatRoughness_ == 0 &&
+                  sheenColor_ == std::array<float, 3>{} && sheenRoughness_ == 0 &&
                   anisotropyFactor_ == 0 && anisotropyRotation_ == 0));
   ATLANTIS_CHECK(!occlusionMap || (environmentBinding_ == MaterialEnvironmentBinding::Ibl &&
                  pushConstantLayout_ == MaterialPushConstantLayout::PbrDirectLit &&
-                 (alphaMode_ == MaterialAlphaMode::Opaque || alphaMode_ == MaterialAlphaMode::Mask) &&
-                 sampledTexture_));
+                 alphaMode_ == MaterialAlphaMode::Opaque && sampledTexture_));
   ATLANTIS_CHECK(metallicRoughnessMap == nullptr ||
                  (pushConstantLayout_ == MaterialPushConstantLayout::PbrDirectLit &&
-                  (environmentBinding_ == MaterialEnvironmentBinding::None || occlusionMap) &&
-                  (alphaMode_ == MaterialAlphaMode::Opaque || alphaMode_ == MaterialAlphaMode::Mask) &&
+                  (environmentBinding_ == MaterialEnvironmentBinding::None || occlusionMap) && alphaMode_ == MaterialAlphaMode::Opaque &&
                   sampledTexture_ != nullptr));
   ATLANTIS_CHECK((sampledTexture_ == nullptr) == (sampler_ == nullptr));
   // Plan 0029 Section P14 (ADR-0074 Section 2): a normal map may never

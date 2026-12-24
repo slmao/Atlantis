@@ -549,7 +549,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
                                      : captureForwardReason;
     if (captureReason.empty()) {
       renderer::DeferredTargets candidate;
-      const bool blend = std::ranges::any_of(view.items, [](const auto& item) {
+      const bool blend = vfxHost_.hasVisibleParticles() || std::ranges::any_of(view.items, [](const auto& item) {
         return renderer::isTransparentAlphaMode(item.material->alphaMode());
       });
       const unsigned key = (environmentLightingResources_ ? 1U : 0U) | (view.lighting.localShadowPointSlot ? 2U : 0U);
@@ -738,6 +738,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     if (!screenshotAlreadyWaitedIdle && device_->waitIdle().isErr()) return E::CaptureFailed;
     preparedAo.resize(variants.size());
   }
+  std::optional<renderer::VfxRenderInput> captureLookVfx;
   for (auto& variant : variants) {
     if (planarView) cullPrimaryForPlanar(variant);
     const auto variantCam = toRendererCameraState(
@@ -765,7 +766,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     add(renderPipeline_->skyPipeline());
     const bool temporalReady = temporalResolveNeeded(variant.camera.camera) &&
         renderPipeline_->prepareTemporalResources(captureTemporal, captureTemporalDepth,
-          extent, std::ranges::any_of(variant.items, [](const auto& item) {
+          extent, vfxHost_.hasVisibleParticles() || std::ranges::any_of(variant.items, [](const auto& item) {
             return renderer::isTransparentAlphaMode(item.material->alphaMode());
           }));
     if (temporalReady) {
@@ -982,6 +983,43 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       }
     }
 #endif
+    syncAttachedVfxInstances();
+    if (vfxHost_.hasVisibleParticles()) {
+      const auto clip = renderer::cameraViewProjection(camera.view, camera.projection);
+      const auto vfxClip =
+          temporalReady ? renderer::temporalFrustumClip(clip, static_cast<float>(extent.width),
+                                                        static_cast<float>(extent.height))
+                        : clip;
+#ifdef ATLANTIS_DEFERRED_FRAME
+      const bool depthWillBeSampleable =
+          sceneScreenshot ? (scratch->deferred.depth ? scratch->deferred.depth->isSampleable() : vfxHost_.needsSampleableDepth())
+                          : (captureTemporalDepth != nullptr);
+#else
+      const bool depthWillBeSampleable = (captureTemporalDepth != nullptr);
+#endif
+      if (auto v = vfxHost_.prepareForFrame(*device_, variantCam.worldPosition, vfxClip, extent, depthWillBeSampleable)) {
+        captureLookVfx.emplace(*v);
+        add(&v->blendPipeline);
+        add(&v->additivePipeline);
+        add(v->softCopyPipeline);
+        add(v->softBlendPipeline);
+        add(v->softAdditivePipeline);
+        add(v->gpuCopyPipeline);
+        add(v->gpuBlendPipeline);
+        add(v->gpuAdditivePipeline);
+        for (const auto& b : v->blendParticles) add(b.pipeline);
+        for (const auto& b : v->additiveBatches) add(b.pipeline);
+        for (const auto& b : v->softBlendParticles) add(b.pipeline);
+        for (const auto& b : v->softAdditiveBatches) add(b.pipeline);
+        for (const auto& b : v->blendRibbonBatches) add(b.pipeline);
+        for (const auto& b : v->additiveRibbonBatches) add(b.pipeline);
+        for (const auto& b : v->softBlendRibbonBatches) add(b.pipeline);
+        for (const auto& b : v->softAdditiveRibbonBatches) add(b.pipeline);
+        for (const auto& b : v->blendMeshBatches) add(b.pipeline);
+        for (const auto& b : v->additiveMeshBatches) add(b.pipeline);
+        for (const auto& b : v->gpuBatches) add(b.pipeline);
+      }
+    }
     if (rhi::Buffer* skinPalette = animationHost_.jointPaletteBuffer();
         skinPalette != nullptr &&
         std::ranges::any_of(variant.items, [](const DrawItem& item) { return item.skinBuffer != nullptr; })) {
@@ -1133,7 +1171,8 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       scratch->depth = std::move(scratch->deferred.depth);
     } else if (!hasDofDepth && !scratch->depth) {
       auto depth = device_->createTexture({.extent = extent,
-                                          .sampled = screenshotDecals.has_value() || screenshotWater.has_value(),
+                                          .sampled = screenshotDecals.has_value() || screenshotWater.has_value() ||
+                                                     vfxHost_.needsSampleableDepth(),
                                           .debugName = ATL_DEBUG_NAME("deferred_capture_forward_depth"),
                                           .allocation = limit});
       if (depth.isErr()) return scratchFailure(depth.error() == rhi::TextureCreateError::BudgetExceeded ? "budget" : "capture-depth");
@@ -1280,7 +1319,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     std::optional<renderer::TemporalAntialiasingInput> temporal;
     if (temporalResolveNeeded(active.camera) && renderPipeline_->prepareTemporalResources(
         captureTemporal, captureTemporalDepth, extent,
-        std::ranges::any_of(variant.items, [](const auto& item) {
+        vfxHost_.hasVisibleParticles() || std::ranges::any_of(variant.items, [](const auto& item) {
           return renderer::isTransparentAlphaMode(item.material->alphaMode());
         }))) {
       temporal.emplace(renderPipeline_->temporalInput(
@@ -1340,6 +1379,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
                               : std::span<rhi::Pipeline* const>(variant.maskShadowPipelines),
       });
     }
+    // captureLookVfx was prepared before checkIsolatedBindings() so its pipelines are included in the isolated pool.
 #ifdef ATLANTIS_DEFERRED_FRAME
     const bool drawUi =
         sceneScreenshot && uiRenderHost_.hasBatches() && uiRenderHost_.prepareForFormat(*device_, *lastSeenFormat_);
@@ -1398,6 +1438,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
                          ? std::optional(lodHost_.makeCameraParams(
                                std::array<float, 3>{position.x, position.y, position.z}, camera.projection))
                          : std::nullopt,
+        .vfxParticles = captureLookVfx ? &*captureLookVfx : nullptr,
         .wind = variant.wind,
     });
 #ifdef ATLANTIS_DEFERRED_FRAME
@@ -1955,13 +1996,11 @@ connection::MetallicEnvironmentDiagnosticResult RuntimeApplication::captureMetal
 
   const auto environment = sceneEnvironment();
   const bool ibl = material.environmentBinding() == renderer::MaterialEnvironmentBinding::Ibl;
-  // Spec 0288 / ADR 0325: packed MR-only recipes under IBL bind the 1x1 white
-  // defaultEmissiveTexture as neutral AO when no authored occlusion map exists.
-  const bool expectsNeutralAo = environment.enabled && packed != nullptr && basis.recipe->occlusionMap == 0 &&
-                                ao == defaultEmissiveTexture_.get();
-  const bool expectsIbl = environment.enabled && (!packed || basis.recipe->occlusionMap != 0 || expectsNeutralAo);
+  // The existing material path uses DirectLit for packed recipes with no AO,
+  // even when the scene has IBL. Report the draw's actual contribution.
+  const bool expectsIbl = environment.enabled && (!packed || basis.recipe->occlusionMap != 0);
   if (environment.enabled != environmentLightingResources_.has_value() ||
-      ibl != expectsIbl || (ibl && ((basis.recipe->occlusionMap != 0 || expectsNeutralAo) != (ao != nullptr))))
+      ibl != expectsIbl || (ibl && ((basis.recipe->occlusionMap != 0) != (ao != nullptr))))
     return R::Err(E::Unavailable);
 
   const std::string_view numeric = packed ? "metallic_map" : "metallic";
@@ -2263,10 +2302,11 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
         .cameraIdentity = cameraIdentity,
         .enableDeferredPath = true,
         .allowPlanar = true,
-        .preserveSampleableDepth = decalHost_.hasDecals() || waterHost_.hasWaterSurfaces(),
+        .preserveSampleableDepth = decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() || vfxHost_.needsSampleableDepth(),
         .diffuseGiSurfaceCache = (diffuseGiSurfaceCache_ && !diffuseGiSurfaceCache_->bomWords.empty())
                                      ? &*diffuseGiSurfaceCache_
                                      : nullptr,
+        .hasVfxParticles = vfxHost_.hasVisibleParticles(),
     };
     const renderer::PreparedLiveView prepared = renderPipeline_->prepareLiveView(liveView_, prepInput);
     if (prepared.fatalMaterialRestoreFailure || prepared.shadowGradeFailed) {
@@ -2357,7 +2397,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     std::optional<renderer::WaterSurfacesInput> captureGiWater;
     if ((decalHost_.hasDecals() || waterHost_.hasWaterSurfaces()) && liveView_.depthTexture &&
         liveView_.depthTexture->isSampleable()) {
-      const bool hasTransparentDraw = std::ranges::any_of(drawItems, [](const DrawItem& item) {
+      const bool hasTransparentDraw = vfxHost_.hasVisibleParticles() || std::ranges::any_of(drawItems, [](const DrawItem& item) {
         return renderer::isTransparentAlphaMode(item.material->alphaMode());
       });
       const bool needLateBlend = !prepared.deferredActive && hasTransparentDraw &&
@@ -2377,6 +2417,15 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                                                 decalBlendCont)) {
           captureGiDecals.emplace(*d);
         }
+      }
+    }
+    std::optional<renderer::VfxRenderInput> captureGiVfx;
+    syncAttachedVfxInstances();
+    if (vfxHost_.hasVisibleParticles()) {
+      const bool sampleableGiDepth = liveView_.depthTexture && liveView_.depthTexture->isSampleable();
+      if (auto v = vfxHost_.prepareForFrame(*device_, prepared.unjitteredCamera.worldPosition,
+                                            prepared.primaryFrustumClip, extent, sampleableGiDepth)) {
+        captureGiVfx.emplace(*v);
       }
     }
     const auto sceneEnd = renderPipeline_->recordLiveView(
@@ -2402,6 +2451,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                              ? std::optional(lodHost_.makeCameraParams(prepared.unjitteredCamera.worldPosition,
                                                                        prepared.unjitteredCamera.projection))
                              : std::nullopt,
+            .vfxParticles = captureGiVfx ? &*captureGiVfx : nullptr,
             .wind = screenshotFrameWind,
         });
     if (overlayList) {
@@ -2644,7 +2694,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   std::optional<renderer::TemporalAntialiasingInput> temporal;
   if (activeCamera->camera.temporalAntialiasing && renderPipeline_->prepareTemporalResources(
       captureTemporal, captureTemporalDepth, extent,
-      std::ranges::any_of(drawItems, [](const auto& item) {
+      vfxHost_.hasVisibleParticles() || std::ranges::any_of(drawItems, [](const auto& item) {
         return renderer::isTransparentAlphaMode(item.material->alphaMode());
       }))) {
     temporal.emplace(renderPipeline_->temporalInput(
@@ -2654,15 +2704,17 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   std::vector<rhi::Pipeline*> captureGiDraws;
   const auto gi = activeCamera->camera.screenSpaceDiffuseGi
       ? renderPipeline_->prepareDiffuseGi(captureGi, captureGiDraws, captureTemporalDepth, drawItems, activeCam, extent,
-                                          ao ? &*ao : nullptr, localShadow.has_value(), temporal.has_value(), false)
+                                          ao ? &*ao : nullptr, localShadow.has_value(), temporal.has_value(), false,
+                                          nullptr, vfxHost_.hasVisibleParticles())
       : std::nullopt;
   const auto lookLut = prepareLookLutOutput(*lastSeenFormat_, activeCamera->camera);
   renderer::DepthOfFieldResources captureDof;
   const auto dof = activeCamera->camera.depthOfField.active()
       ? renderPipeline_->prepareDepthOfField(captureDof, captureTemporalDepth, extent, activeEffects.depthOfField,
-                                             activeCam, drawItems, temporal && temporal->composition)
+                                             activeCam, drawItems, temporal && temporal->composition, false, nullptr,
+                                             vfxHost_.hasVisibleParticles())
       : std::nullopt;
-  if ((decalHost_.hasDecals() || waterHost_.hasWaterSurfaces()) && !captureTemporalDepth &&
+  if ((decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() || vfxHost_.needsSampleableDepth()) && !captureTemporalDepth &&
       (!liveView_.depthTexture || !liveView_.depthTexture->isSampleable())) {
     if (auto sampled = device_->createTexture(
             {.extent = extent, .sampled = true, .debugName = ATL_DEBUG_NAME("capture_decal_depth")});
@@ -2679,7 +2731,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   std::optional<renderer::ProjectedDecalsInput> captureForwardDecals;
   std::optional<renderer::WaterSurfacesInput> captureForwardWater;
   if ((decalHost_.hasDecals() || waterHost_.hasWaterSurfaces()) && captureDepth.isSampleable()) {
-    const bool hasTransparentDraw = std::ranges::any_of(drawItems, [](const DrawItem& item) {
+    const bool hasTransparentDraw = vfxHost_.hasVisibleParticles() || std::ranges::any_of(drawItems, [](const DrawItem& item) {
       return renderer::isTransparentAlphaMode(item.material->alphaMode());
     });
     const bool needLateBlend =
@@ -2696,6 +2748,14 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                                               primaryClip, decalBlendCont)) {
         captureForwardDecals.emplace(*d);
       }
+    }
+  }
+  syncAttachedVfxInstances();
+  std::optional<renderer::VfxRenderInput> captureForwardVfx;
+  if (vfxHost_.hasVisibleParticles()) {
+    if (auto v = vfxHost_.prepareForFrame(*device_, cameraWorldPosition, primaryClip, extent,
+                                          captureDepth.isSampleable())) {
+      captureForwardVfx.emplace(*v);
     }
   }
   if (activeLensOn) {
@@ -2771,6 +2831,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       .lodCamera = lodHost_.hasGroups()
                        ? std::optional(lodHost_.makeCameraParams(cameraWorldPosition, camera.value().projection))
                        : std::nullopt,
+      .vfxParticles = captureForwardVfx ? &*captureForwardVfx : nullptr,
       .wind = screenshotFrameWind,
   });
   if (overlayList) {

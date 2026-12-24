@@ -202,6 +202,9 @@ internal static class Program
                 case "save-scene-headless":
                     TestSaveAndSceneHeadless();
                     break;
+                case "vfx-headless":
+                    TestVfxHeadless();
+                    break;
                 case "live-save-scene":
                     TestLiveSaveAndSceneSwitch(opts);
                     break;
@@ -2314,11 +2317,31 @@ internal static class Program
     {
         var w = new HeadlessWorldView();
         w.SeedEntity(RuinsAdventureLevel.PlayerEntity, TransformData.Identity);
+        w.SeedEntity(RuinsAdventureLevel.PlayerVisualEntity, TransformData.Identity);
         w.SeedEntity(RuinsAdventureLevel.ExitGateEntity, TransformData.Identity);
         w.SeedEntity(RuinsAdventureLevel.CameraEntity, TransformData.Identity, isActiveCamera: true);
         for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
             w.SeedEntity(RuinsAdventureLevel.CrystalEntities[i], TransformData.Identity);
         return w;
+    }
+
+    private static HeadlessAnimationView CreateRuinsHeroAnimationView()
+    {
+        var anims = new HeadlessAnimationView();
+        EntityGuid heroVisual = RuinsAdventureLevel.PlayerVisualEntity;
+        anims.RegisterJoints(heroVisual, new[]
+        {
+            new AnimationJointInfo("Hips", -1),
+            new AnimationJointInfo("Spine", 0),
+            new AnimationJointInfo("RightHand", 1),
+        });
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Idle", 1.0f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Walk", 0.8f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Run", 0.5f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Jump", 0.5f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Land", 0.2f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Celebrate", 0.4f, true, 3u));
+        return anims;
     }
 
     // Parses .scene.txt nodes directly from disk so headless and live share one coordinate source (Spec 0218 R6).
@@ -2814,6 +2837,55 @@ internal static class Program
                     foreach (ParameterInfo p in m.GetParameters())
                         Assert(!p.ParameterType.IsPointer, $"Pointer parameter forbidden in {t.FullName}.{m.Name}({p.Name})");
                 }
+            }
+
+            // 5. Spec 0289 R5 (T01): real RuinsAdventureModule standalone animation package replay (full_clear + save/load restore).
+            string animPkgDir = Path.Combine(sampleDir, "assets", "animations");
+            Assert(File.Exists(Path.Combine(animPkgDir, "anim_package.manifest.json")), "RuinsAdventure animation manifest missing");
+            {
+                var animFullView = CreateRuinsHeroAnimationView();
+                var modAnimFull = new RuinsAdventureModule(animationPackageDirectory: animPkgDir);
+                var scenesAnimFull = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
+                ReplayRunner.RunHeadless(modAnimFull, CreateRuinsAdventureWorld(), fullClear, actions,
+                    animations: animFullView, scenes: scenesAnimFull, saves: new MemorySaveStore(),
+                    componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
+                Assert(modAnimFull.HeroAnimationPackageLoaded, "RuinsAdventureModule must load standalone animation package");
+                Assert(modAnimFull.HeroOverlayTriggeredCount == 1, $"expected gate-open Celebrate overlay count=1, got {modAnimFull.HeroOverlayTriggeredCount}");
+                Assert(modAnimFull.PlayerPosition == modA.PlayerPosition, "visual animation package must not perturb gameplay physics determinism");
+                Assert(animFullView.TryGetSocketDesc(RuinsAdventureLevel.PlayerVisualEntity, "RightHandSocket", out AnimationSocketDesc sock) && sock.JointIndex == 2u,
+                    "RightHandSocket must resolve by bone name onto PlayerVisualEntity");
+                Assert(animFullView.TryGetBoneMask(1u, out float[]? mask) && mask is { Length: 3 } &&
+                       mask[0] == 0.0f && mask[1] == 1.0f && mask[2] == 1.0f,
+                    "UpperBody bone mask must resolve Spine+RightHand onto PlayerVisualEntity");
+
+                var animSaves = new MemorySaveStore();
+                var modAnimSave = new RuinsAdventureModule(animationPackageDirectory: animPkgDir);
+                var scenesAnimSave = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
+                ReplayRunner.RunHeadless(modAnimSave, CreateRuinsAdventureWorld(), saveQuit, actions,
+                    animations: CreateRuinsHeroAnimationView(), scenes: scenesAnimSave, saves: animSaves,
+                    componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
+                Assert(modAnimSave.HeroAnimationVisitedStates.Contains("Idle") &&
+                       modAnimSave.HeroAnimationVisitedStates.Contains("Move") &&
+                       modAnimSave.HeroAnimationVisitedStates.Contains("Jump") &&
+                       modAnimSave.HeroAnimationVisitedStates.Contains("Land"),
+                    $"save_quit replay must visit Idle/Move/Jump/Land, got [{string.Join(", ", modAnimSave.HeroAnimationVisitedStates)}]");
+
+                var worldAnimCont = CreateRuinsAdventureWorld();
+                var modAnimCont = new RuinsAdventureModule(animationPackageDirectory: animPkgDir);
+                var scenesAnimCont = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
+                ReplayRunner.RunHeadless(modAnimCont, worldAnimCont, cont, actions,
+                    animations: CreateRuinsHeroAnimationView(), scenes: scenesAnimCont, saves: animSaves,
+                    componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
+                Assert(modAnimCont.RestoredFromSaveCount == 1 && modAnimCont.Screen == AdventureScreen.Victory &&
+                       modAnimCont.HeroOverlayTriggeredCount == 1,
+                    $"continue replay must restore cleanly and trigger gate-open overlay once, got restore={modAnimCont.RestoredFromSaveCount} ov={modAnimCont.HeroOverlayTriggeredCount}");
+                Assert(modAnimCont.HeroAnimationVisitedStates.Contains("Idle") &&
+                       modAnimCont.HeroAnimationVisitedStates.Contains("Move") &&
+                       modAnimCont.HeroAnimationVisitedStates.Contains("Jump") &&
+                       modAnimCont.HeroAnimationVisitedStates.Contains("Land"),
+                    $"continue replay must visit Idle/Move/Jump/Land after save restore, got [{string.Join(", ", modAnimCont.HeroAnimationVisitedStates)}]");
+                Assert(worldAnimCont.GetTransform(RuinsAdventureLevel.ExitGateEntity).Position.Y > RuinsAdventureLevel.GateClosedY,
+                    "ExitGateEntity single-writer transform must open cleanly alongside PlayerVisualEntity animation");
             }
         }
         finally
@@ -8559,9 +8631,49 @@ internal static class Program
         Console.WriteLine("PASS engine render-options");
     }
 
+    // Spec 0287 R4: Headless IVfxView contract, EmptyVfxView default, HeadlessVfxView recording & validation.
+    private static void TestVfxHeadless()
+    {
+        // EmptyVfxView safe no-ops
+        IVfxView empty = EmptyVfxView.Instance;
+        Assert(!empty.RegisterProgramAvfx(ReadOnlySpan<byte>.Empty).IsValid, "EmptyVfxView returns invalid handle");
+        Assert(empty.GetStats() == VfxStats.Empty, "EmptyVfxView stats are empty");
+
+        // HeadlessVfxView validates .avfx magic header and records batched commands deterministically.
+        var vfx = new HeadlessVfxView();
+        bool threwOnBadMagic = false;
+        try { vfx.RegisterProgramAvfx(new byte[] { 1, 2, 3, 4 }); }
+        catch (ArgumentException) { threwOnBadMagic = true; }
+        Assert(threwOnBadMagic, "HeadlessVfxView rejects invalid .avfx bytes");
+
+        byte[] fakeAvfx = new byte[48];
+        fakeAvfx[0] = (byte)'A'; fakeAvfx[1] = (byte)'V'; fakeAvfx[2] = (byte)'F'; fakeAvfx[3] = (byte)'X';
+        VfxProgramHandle prog = vfx.RegisterProgramAvfx(fakeAvfx);
+        Assert(prog.IsValid, "HeadlessVfxView accepts valid .avfx magic");
+
+        VfxTextureHandle tex = vfx.UploadTextureRgba8(2, 2, new byte[16]);
+        Assert(tex.IsValid, "HeadlessVfxView uploads 2x2 RGBA8 texture");
+
+        VfxInstanceHandle inst = vfx.PlayOneShot(prog, new Vector3(1, 2, 3), Vector3.UnitY, 1.5f, seed: 42u);
+        Assert(inst.IsValid && vfx.Plays.Count == 1 && vfx.Plays[0].Seed == 42u, "PlayOneShot recorded");
+        var hostEntity = new EntityGuid(Guid.Parse("f4e02900-0001-4a2b-8c3d-100000000001"));
+        vfx.AttachToEntity(inst, hostEntity, new Vector3(0, 1.5f, 0), scale: 1.25f, followRotation: true, autoDrainOnDestroy: true);
+        Assert(vfx.Attachments.TryGetValue(inst.Value, out VfxEmitterBinding binding) && binding.Entity == hostEntity && binding.LocalOffset.Y == 1.5f,
+            "AttachToEntity recorded on HeadlessVfxView");
+        vfx.DetachFromEntity(inst);
+        Assert(!vfx.Attachments.ContainsKey(inst.Value), "DetachFromEntity cleared attachment");
+        vfx.StepTicks(10u);
+        Assert(vfx.TicksStepped == 10UL, "StepTicks recorded");
+        vfx.Stop(inst, VfxStopMode.Drain);
+        Assert(vfx.Stops.Count == 1 && vfx.Stops[0].Mode == VfxStopMode.Drain, "Stop Drain recorded");
+        Assert(vfx.GetStats().ActiveInstances == 0u, "Stopped instance removed from active count");
+        Assert(vfx.ReleaseTexture(tex) && !vfx.ReleaseTexture(tex), "Texture release is single-use");
+        Assert(vfx.ReleaseProgram(prog) && !vfx.ReleaseProgram(prog), "Program release is single-use");
+    }
+
     private static void TestLightsAndWindHeadless()
     {
-        // Spec 0289 R5: C ABI v1.19 managed struct layout parity, Empty/Headless contracts, and 0 B steady-state allocation across 120 frames.
+        // Spec 0298 R5: C ABI v1.20 managed struct layout parity, Empty/Headless contracts, and 0 B steady-state allocation across 120 frames.
         Assembly engineAsm = typeof(GameHost).Assembly;
         static int NativeSizeOf(Assembly asm, string fullName)
         {
@@ -8628,7 +8740,7 @@ internal static class Program
         Assert(wind.UnregisterMeshProfile(meshA), "First unregister must return true");
         Assert(!wind.UnregisterMeshProfile(meshA), "Second unregister must return false");
 
-        // 0 B steady-state managed allocation across 120 frames (Spec 0289 R5 / Plan 0289 verification).
+        // 0 B steady-state managed allocation across 120 frames (Spec 0298 R5 / Plan 0298 verification).
         void RunOneSteadyFrame(int frame)
         {
             lights.Clear();

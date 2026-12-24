@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Text;
 using Atlantis.Animation.Authoring;
 
 namespace Atlantis.Editor.Model.AnimationEditor;
@@ -47,12 +49,19 @@ public sealed record AnimSocketPreviewPose(
     float[] WorldPosition,
     string PreviewPropName);
 
+public sealed record AnimLivePosePreview(
+    IReadOnlyList<float[]> JointPositions,
+    IReadOnlyList<int> JointParents,
+    IReadOnlyList<AnimSocketPreviewPose> SocketPoses,
+    bool IsLiveEvaluated);
+
 // Headless, Avalonia-free Controller Graph Editor workspace model sharing AnimationAuthoringSession & loopback server (Spec 0277 A3 R4).
 public sealed class AnimationControllerWorkspaceModel : IDisposable
 {
     private readonly AnimationAuthoringSession _session = new();
     private readonly List<AnimationLibraryDocument> _libraries = new();
     private readonly List<AnimationClipMetadataDocument> _clipMetadata = new();
+    private readonly List<string> _projectControllerFiles = new();
     private AnimationAuthoringServer? _server;
     private ulong _reqCounter;
     private string? _activeDocId;
@@ -79,6 +88,7 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     private AnimationControllerDocument? _observedDocument;
     private ulong _observedRevision;
     private string _observedSemanticHash = string.Empty;
+    private AnimVerificationReport? _activeReport;
 
     public AnimationControllerWorkspaceModel(AnimSessionPolicy? policy = null)
     {
@@ -129,6 +139,39 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     public AnimVerificationPlaytestTick? CurrentPlaytestTick =>
         _playtestCursor >= 0 && _playtestCursor < _filteredPlaytestTicks.Count ? _filteredPlaytestTicks[_playtestCursor] : null;
     public AnimReportJumpTarget? LastJumpTarget => _lastJumpTarget;
+    public IReadOnlyList<string> ProjectControllerFiles => _projectControllerFiles;
+    public AnimVerificationReport? ActiveReport => _activeReport;
+    public IReadOnlyList<AnimReportJumpTarget> ReportJumpTargets => (IReadOnlyList<AnimReportJumpTarget>?)_activeReport?.JumpTargets ?? Array.Empty<AnimReportJumpTarget>();
+    public IReadOnlyList<AnimBatchCharacterVerification> ReportCharacters => (IReadOnlyList<AnimBatchCharacterVerification>?)_activeReport?.Characters ?? Array.Empty<AnimBatchCharacterVerification>();
+
+    public int LoadProjectDirectory(string projectRoot, bool openFirstController = true)
+    {
+        if (string.IsNullOrWhiteSpace(projectRoot) || !Directory.Exists(projectRoot)) return 0;
+        _projectControllerFiles.Clear();
+        foreach (string libPath in AnimationEditorWorkspaceModel.EnumerateProjectFiles(projectRoot, "*.animlib.json"))
+        {
+            try { AddOrReplaceLibrary(AnimationLibraryDocument.Deserialize(File.ReadAllText(libPath, Encoding.UTF8))); } catch { }
+        }
+        foreach (string metaPath in AnimationEditorWorkspaceModel.EnumerateProjectFiles(projectRoot, "*.clipmeta.json"))
+        {
+            try { AddOrReplaceClipMetadata(AnimationClipMetadataDocument.Deserialize(File.ReadAllText(metaPath, Encoding.UTF8))); } catch { }
+        }
+        if (AnimationAssetPoseEvaluator.FromDirectory(projectRoot, _libraries) is { } loadedEval)
+            _poseEvaluator = loadedEval;
+
+        foreach (string ctrlPath in AnimationEditorWorkspaceModel.EnumerateProjectFiles(projectRoot, "*.animcontroller.json"))
+            _projectControllerFiles.Add(ctrlPath);
+
+        if (openFirstController && _cachedDoc is null && _projectControllerFiles.Count > 0)
+        {
+            try { OpenControllerFile(_projectControllerFiles[0]); } catch { }
+        }
+        else
+        {
+            StateChanged?.Invoke();
+        }
+        return _projectControllerFiles.Count;
+    }
 
     public AnimationAuthoringServer StartLoopbackServer(string? projectRoot = null, string? discoveryFilePath = null)
     {
@@ -425,6 +468,42 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
 
         float[] worldPos = { worldMat[12], worldMat[13], worldMat[14] };
         return new AnimSocketPreviewPose(sock.Id, sock.Name, sock.BoneName, worldPos, sock.PreviewPropName);
+    }
+
+    // Evaluates current FK skeleton joints & socket world positions for Controller Live Pose PiP (Spec 0297 R1).
+    public AnimLivePosePreview? EvaluateLivePosePreview()
+    {
+        SkeletonDescriptorDoc? skel = ActiveSkeleton;
+        if (skel is null || skel.Bones.Count == 0) return null;
+
+        float[][]? liveGlobals = TryEvaluateCurrentLiveBoneGlobals(skel);
+        bool isLive = liveGlobals is not null;
+        float[][] globals = liveGlobals ?? AnimPoseMath.ComputeBindBoneGlobalMatrices(skel);
+
+        int n = skel.Bones.Count;
+        var jointPos = new float[n][];
+        var jointParents = new int[n];
+        for (int j = 0; j < n; ++j)
+        {
+            float[] m = j < globals.Length ? globals[j] : AnimPoseMath.IdentityMat4();
+            jointPos[j] = new[] { m[12], m[13], m[14] };
+            jointParents[j] = skel.Bones[j].ParentIndex;
+        }
+
+        var sockets = new List<AnimSocketPreviewPose>();
+        if (_cachedDoc is not null)
+        {
+            foreach (AnimBoneSocketDoc sk in _cachedDoc.Sockets)
+            {
+                int boneIdx = skel.Bones.FindIndex(b => string.Equals(b.Name, sk.BoneName, StringComparison.Ordinal));
+                if (boneIdx < 0 || boneIdx >= globals.Length) continue;
+                AnimJointTrs offset = AnimJointTrs.FromArrays(sk.LocalPosition, sk.LocalRotationXyzw, sk.LocalScale);
+                float[] worldMat = AnimPoseMath.MulMat4(globals[boneIdx], AnimPoseMath.ComposeTrsMat4(in offset));
+                sockets.Add(new AnimSocketPreviewPose(sk.Id, sk.Name, sk.BoneName,
+                    new[] { worldMat[12], worldMat[13], worldMat[14] }, sk.PreviewPropName));
+            }
+        }
+        return new AnimLivePosePreview(jointPos, jointParents, sockets, isLive);
     }
 
     private float[][]? TryEvaluateCurrentLiveBoneGlobals(SkeletonDescriptorDoc skel)
@@ -845,6 +924,7 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
         _observedDocument = _cachedDoc?.Clone();
         _observedRevision = _cachedDoc?.Revision ?? 0UL;
         _observedSemanticHash = _cachedDoc?.ComputeSemanticHash() ?? string.Empty;
+        _activeReport = report;
         _mode = AnimationEditorMode.PlaytestObserve;
         _allPlaytestTicks = report.RecordedTicks;
         _selectedPlaytestEntity = _allPlaytestTicks.FirstOrDefault()?.EntityGuid;
@@ -857,6 +937,70 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     public bool EnterPlaytestObservationJson(string reportJson, string? cameraState = null) =>
         EnterPlaytestObservation(AnimVerificationReport.Deserialize(reportJson), cameraState);
 
+    // Spec 0289 R2 (E03): import CLI verification report into PlaytestObserve and auto-jump to first failure target.
+    public bool ImportVerificationReport(AnimVerificationReport report, string? cameraState = null)
+    {
+        if (!EnterPlaytestObservation(report, cameraState)) return false;
+        if (report.JumpTargets.Count > 0)
+        {
+            JumpToReportTarget(report.JumpTargets[0]);
+        }
+        else if (report.Characters.FirstOrDefault(static c => !c.Ok) is { } failedChar &&
+                 !string.IsNullOrWhiteSpace(failedChar.EntityGuid))
+        {
+            SelectPlaytestEntity(failedChar.EntityGuid);
+        }
+        return true;
+    }
+
+    public bool ImportVerificationReportFile(string reportFilePath, string? cameraState = null)
+    {
+        if (string.IsNullOrWhiteSpace(reportFilePath) || !File.Exists(reportFilePath))
+        {
+            LastCommitResult = new AnimCommitResult
+            {
+                Ok = false, Revision = Revision,
+                Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.IoError, Message: $"Verification report not found: '{reportFilePath}'.") },
+            };
+            StateChanged?.Invoke();
+            return false;
+        }
+        try
+        {
+            AnimVerificationReport report = AnimVerificationReport.Deserialize(File.ReadAllText(reportFilePath, Encoding.UTF8));
+            return ImportVerificationReport(report, cameraState);
+        }
+        catch (Exception ex)
+        {
+            LastCommitResult = new AnimCommitResult
+            {
+                Ok = false, Revision = Revision,
+                Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.ValidationFailed, Message: $"Failed to parse verification report: {ex.Message}") },
+            };
+            StateChanged?.Invoke();
+            return false;
+        }
+    }
+
+    public AnimVerificationReport? RunLocalVerification(AnimationInputScript? script = null, string? expectedFinalState = null)
+    {
+        if (_cachedDoc is null) return null;
+        AnimationInputScript activeScript = script ?? new AnimationInputScript
+        {
+            ScriptId = $"{_cachedDoc.DocumentId}_verify",
+            FixedDeltaSeconds = 1.0f / 60.0f,
+            TickCount = 30UL,
+        };
+        AnimVerificationReport report = AnimationBatchVerifier.Run(
+            new[] { _cachedDoc },
+            _libraries,
+            activeScript,
+            clipMetadata: _clipMetadata,
+            options: new AnimBatchVerifyOptions(ExpectedFinalState: expectedFinalState, PoseEvaluator: _poseEvaluator));
+        ImportVerificationReport(report);
+        return report;
+    }
+
     public void ExitPlaytestObservation()
     {
         if (_mode != AnimationEditorMode.PlaytestObserve) return;
@@ -864,6 +1008,8 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
         _observedDocument = null;
         _observedRevision = 0UL;
         _observedSemanticHash = string.Empty;
+        _activeReport = null;
+        _lastJumpTarget = null;
         SelectedStateId = _prePlaytestSelectedStateId;
         SelectedTransitionId = _prePlaytestSelectedTransitionId;
         _savedCameraState = _prePlaytestCameraState;
@@ -937,13 +1083,14 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
                 matched = true;
             }
         }
+        if (!string.IsNullOrWhiteSpace(target.EntityGuid) && _allPlaytestTicks.Count > 0)
+        {
+            _selectedPlaytestEntity = target.EntityGuid;
+            RebuildFilteredPlaytestTicks();
+            matched = true;
+        }
         if (target.Tick.HasValue && _filteredPlaytestTicks.Count > 0)
         {
-            if (!string.IsNullOrWhiteSpace(target.EntityGuid))
-            {
-                _selectedPlaytestEntity = target.EntityGuid;
-                RebuildFilteredPlaytestTicks();
-            }
             int idx = _filteredPlaytestTicks.FindIndex(t => t.Tick == target.Tick.Value);
             if (idx >= 0)
             {

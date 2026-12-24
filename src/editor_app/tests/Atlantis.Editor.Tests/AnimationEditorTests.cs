@@ -462,5 +462,244 @@ public static partial class Program
         ulong nextSession = a5Ws.RecoverPreviewSession();
         Check(nextSession == prevSession + 1UL && a5Ws.Revision == revAfterEdit && a5Ws.LastCompile.Ok,
             "anim-a6: RecoverPreviewSession rebuilds preview session without losing unsaved edits");
+
+        AnimationEditorE03Checks();
+    }
+
+    // Spec 0289 R1-R2 (E03): real project clip discovery, live .aanim pose+socket scrub, and CLI report import -> PlaytestObserve.
+    private static void AnimationEditorE03Checks()
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), "atlantis_editor_e03_" + Guid.NewGuid().ToString("N"));
+        string animDir = Path.Combine(tmpDir, "assets", "animations");
+        Directory.CreateDirectory(animDir);
+        try
+        {
+            var lib = new AnimationLibraryDocument
+            {
+                SourceGuid = "src-e03-hero",
+                Skeleton = AnimationLibraryDocument.BuildSkeletonDescriptor("hero_e03", new[]
+                {
+                    new SkeletonBoneDoc { Name = "Hips", ParentIndex = -1, BindTranslation = new[] { 0.0f, 1.0f, 0.0f } },
+                    new SkeletonBoneDoc { Name = "Spine", ParentIndex = 0, BindTranslation = new[] { 0.0f, 0.4f, 0.0f } },
+                    new SkeletonBoneDoc { Name = "RightHand", ParentIndex = 1, BindTranslation = new[] { 0.5f, 0.0f, 0.0f } },
+                }),
+            };
+            lib.Clips.Add(new AnimationLibraryClipDoc
+            {
+                ClipId = "clip_swing", SourceKey = "Swing", Name = "Swing",
+                DurationSeconds = 1.0f, SkeletonSignature = lib.Skeleton.Signature, LoopDefault = true,
+            });
+            lib.Clips.Add(new AnimationLibraryClipDoc
+            {
+                ClipId = "clip_idle", SourceKey = "Idle", Name = "Idle",
+                DurationSeconds = 1.0f, SkeletonSignature = lib.Skeleton.Signature, LoopDefault = true,
+            });
+            File.WriteAllText(Path.Combine(animDir, "hero.animlib.json"), lib.Serialize());
+
+            // Real .aanim binary clip moving RightHand local X from 0.5 -> 1.5 over [0, 1]s.
+            byte[] aanim = AnimationAssetPoseEvaluator.EncodeAanim(new[]
+            {
+                new AnimClipTrackData
+                {
+                    ClipId = "clip_swing", ClipName = "Swing", DurationSeconds = 1.0f,
+                    Channels =
+                    {
+                        new AnimClipChannelData
+                        {
+                            TargetJointIndex = 2, TargetBoneName = "RightHand",
+                            Property = AnimTrackProperty.Translation,
+                            Times = new[] { 0.0f, 1.0f },
+                            Values = new[] { 0.5f, 0.0f, 0.0f, 1.5f, 0.0f, 0.0f },
+                        },
+                    },
+                },
+            });
+            File.WriteAllBytes(Path.Combine(animDir, "hero.aanim"), aanim);
+
+            var ctrlDoc = new AnimationControllerDocument
+            {
+                DocumentId = "e03_hero_ctrl",
+                SkeletonSignature = lib.Skeleton.Signature,
+                DefaultStateId = "st_idle",
+                Parameters = { new AnimParameterDoc { Id = "p_speed", Name = "Speed", Kind = AnimParamKind.Float, DefaultFloat = 0.0f } },
+                States =
+                {
+                    new AnimStateDoc { Id = "st_idle", Name = "Idle", ClipId = "clip_idle", ClipRef = "Idle", Loop = true },
+                    new AnimStateDoc { Id = "st_swing", Name = "Swing", ClipId = "clip_swing", ClipRef = "Swing", Loop = true },
+                },
+                Transitions =
+                {
+                    new AnimTransitionDoc
+                    {
+                        Id = "tr_idle_swing", FromStateId = "st_idle", ToStateId = "st_swing", BlendDurationSeconds = 0.1f,
+                        Conditions = { new AnimConditionDoc { ParamId = "p_speed", Op = AnimConditionOp.Greater, ThresholdFloat = 10.0f } },
+                    },
+                },
+                Sockets =
+                {
+                    new AnimBoneSocketDoc
+                    {
+                        Id = "sock_hand", Name = "RightHandSocket", BoneName = "RightHand",
+                        LocalPosition = new[] { 0.25f, 0.0f, 0.0f }, PreviewPropName = "Sword",
+                    },
+                },
+            };
+            File.WriteAllText(Path.Combine(animDir, "hero.animcontroller.json"), ctrlDoc.Serialize());
+
+            using var ctrlWs = new AnimationControllerWorkspaceModel();
+            var clipWs = new AnimationEditorWorkspaceModel(sessionId: 303UL);
+            int ctrlLoaded = ctrlWs.LoadProjectDirectory(tmpDir);
+            int clipLoaded = clipWs.LoadProjectAssets(tmpDir);
+            clipWs.PreviewSocketsProvider = () => (IReadOnlyList<AnimBoneSocketDoc>?)ctrlWs.Document?.Sockets ?? Array.Empty<AnimBoneSocketDoc>();
+
+            Check(ctrlLoaded >= 1 && ctrlWs.Document?.DocumentId == "e03_hero_ctrl", "anim-e03: project discovery opens controller");
+            Check(clipLoaded >= 1 && clipWs.Document?.ClipId == "clip_swing", "anim-e03: project discovery opens real project clip (not placeholder)");
+
+            // 1. Live scrub updates RightHand joint + attached Sword socket prop together; BindPose snaps both back.
+            clipWs.ScrubToSeconds(0.0f);
+            Check(clipWs.LastIssuedPreviewSeq > 0UL && clipWs.LastAcceptedPreviewSeq == clipWs.LastIssuedPreviewSeq,
+                "anim-e03: scrub dispatches and accepts live preview sample");
+            Check(clipWs.LatestJointPositions.Count == 3 && MathF.Abs(clipWs.LatestJointPositions[2][0] - 0.5f) < 1e-3f,
+                "anim-e03: t=0 RightHand joint at X=0.5");
+            Check(clipWs.LatestSocketPoses.Count == 1 && clipWs.LatestSocketPoses[0].PreviewPropName == "Sword" &&
+                  MathF.Abs(clipWs.LatestSocketPoses[0].WorldPosition[0] - 0.75f) < 1e-3f,
+                "anim-e03: t=0 Sword socket prop at X=0.75");
+
+            clipWs.ScrubToSeconds(0.5f);
+            Check(MathF.Abs(clipWs.LatestJointPositions[2][0] - 1.0f) < 1e-3f &&
+                  MathF.Abs(clipWs.LatestSocketPoses[0].WorldPosition[0] - 1.25f) < 1e-3f,
+                "anim-e03: t=0.5 RightHand (1.0) and Sword socket prop (1.25) move together");
+
+            clipWs.ScrubToSeconds(1.0f);
+            Check(MathF.Abs(clipWs.LatestJointPositions[2][0] - 1.5f) < 1e-3f &&
+                  MathF.Abs(clipWs.LatestSocketPoses[0].WorldPosition[0] - 1.75f) < 1e-3f,
+                "anim-e03: t=1.0 RightHand (1.5) and Sword socket prop (1.75) reach end pose");
+
+            clipWs.SetShowBindPose(true);
+            Check(MathF.Abs(clipWs.LatestJointPositions[2][0] - 0.5f) < 1e-3f &&
+                  MathF.Abs(clipWs.LatestSocketPoses[0].WorldPosition[0] - 0.75f) < 1e-3f,
+                "anim-e03: SetShowBindPose(true) snaps both joint and socket prop back to bind pose");
+
+            // 2. Import failing CLI verification report JSON -> PlaytestObserve auto-jump -> explain edge -> Exit restores state & draft.
+            var failScript = new AnimationInputScript
+            {
+                ScriptId = "e03_fail_script", FixedDeltaSeconds = 0.05f, TickCount = 10UL,
+                InitialFloats = { ["Speed"] = 3.0f }, // fails Speed > 10.0
+            };
+            AnimVerificationReport report = AnimationBatchVerifier.Run(
+                new[] { ctrlWs.Document! }, ctrlWs.Libraries, failScript,
+                options: new AnimBatchVerifyOptions(ExpectedFinalState: "Swing"));
+            Check(!report.Ok && report.JumpTargets.Count > 0 && report.RecordedTicks.Count > 0,
+                "anim-e03: verifier produces failing report with jump targets and ticks");
+
+            string reportPath = Path.Combine(tmpDir, "verify_report.json");
+            File.WriteAllText(reportPath, report.Serialize());
+
+            ctrlWs.SelectState("st_swing");
+            ctrlWs.SavedCameraState = "cam_pre_debug";
+            ulong revBefore = ctrlWs.Revision;
+            string hashBefore = ctrlWs.SemanticHash;
+            Check(ctrlWs.ImportVerificationReportFile(reportPath, cameraState: "cam_playtest"),
+                "anim-e03: ImportVerificationReportFile enters PlaytestObserve");
+            Check(ctrlWs.Mode == AnimationEditorMode.PlaytestObserve && ctrlWs.ActiveReport is { Ok: false } &&
+                  ctrlWs.SavedCameraState == "cam_playtest",
+                "anim-e03: active report loaded in read-only PlaytestObserve");
+            Check(!string.IsNullOrEmpty(ctrlWs.SelectedPlaytestEntity) && ctrlWs.CurrentPlaytestTick is not null,
+                "anim-e03: auto-selected failing character and tick from jump target");
+            Check(ctrlWs.SelectedStateId == "st_idle" && ctrlWs.LastJumpTarget is not null,
+                "anim-e03: auto-jumped to failing state");
+            AnimSimEdgeEval? edgeExplain = ctrlWs.ExplainTransitionAtCurrentTick("tr_idle_swing");
+            Check(edgeExplain is { ConditionsMet: false, Reason: "ConditionFailed" },
+                "anim-e03: ExplainTransitionAtCurrentTick surfaces ConditionFailed on failing transition");
+            Check(!ctrlWs.SetStateField("st_idle", "speed", "2.0").Ok,
+                "anim-e03: PlaytestObserve blocks draft mutation");
+
+            ctrlWs.ScrubPlaytestTick(0);
+            Check(ctrlWs.PlaytestCursorIndex == 0, "anim-e03: playtest tick scrub moves cursor");
+
+            ctrlWs.ExitPlaytestObservation();
+            Check(ctrlWs.Mode == AnimationEditorMode.Edit && ctrlWs.ActiveReport is null &&
+                  ctrlWs.SelectedStateId == "st_swing" && ctrlWs.SavedCameraState == "cam_pre_debug" &&
+                  ctrlWs.Revision == revBefore && ctrlWs.SemanticHash == hashBefore,
+                "anim-e03: ExitPlaytestObservation restores selection/camera and preserves draft revision/hash");
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+        }
+
+        AnimationStudioRedesignChecks();
+    }
+
+    // Spec 0297 R1/R6: additive Studio Animation Editor headless state, Controller live FK PiP preview & --anim CLI parsing.
+    private static void AnimationStudioRedesignChecks()
+    {
+        var clipWs = new AnimationEditorWorkspaceModel();
+        clipWs.OpenClipMetadata(new AnimationClipMetadataDocument
+        {
+            DocumentId = "studio_test.clipmeta",
+            ClipId = "clip_walk",
+            ClipName = "Walk",
+            SourceDurationSeconds = 1.0f,
+            PreviewFps = 30.0f,
+        });
+
+        Check(clipWs.ShowSockets, "anim-0297: ShowSockets defaults to true");
+        clipWs.SetShowSockets(false);
+        Check(!clipWs.ShowSockets, "anim-0297: SetShowSockets toggles socket overlay");
+
+        clipWs.SetClipSearchFilter("  walk ");
+        Check(clipWs.ClipSearchFilter == "walk", "anim-0297: SetClipSearchFilter trims query");
+
+        Check(clipWs.AddEvent(new AnimClipEventDoc { Id = "ev_1", TrackName = "footsteps", TimeSeconds = 0.25f, EventId = 1, Name = "FootL" }).Ok,
+            "anim-0297: AddEvent succeeds and selects new event");
+        Check(clipWs.SelectedEventId == "ev_1", "anim-0297: SelectedEventId tracks added event");
+
+        ulong revBeforeEdit = clipWs.Revision;
+        int undoBeforeEdit = clipWs.UndoDepth;
+        Check(clipWs.SetEventField("ev_1", "name", "FootLeft").Ok, "anim-0297: SetEventField commits cleanly");
+        Check(clipWs.Revision == revBeforeEdit + 1UL && clipWs.UndoDepth == undoBeforeEdit + 1 &&
+              clipWs.Document!.Events[0].Name == "FootLeft",
+            "anim-0297: SetEventField updates event in 1 undoable transaction");
+        Check(clipWs.Undo().Ok && clipWs.Document!.Events[0].Name == "FootL",
+            "anim-0297: single Undo reverts SetEventField");
+
+        clipWs.SelectEvent(null);
+        Check(clipWs.SelectedEventId is null, "anim-0297: SelectEvent(null) clears selection");
+
+        // Controller EvaluateLivePosePreview returns FK joints & socket world pose without Avalonia.
+        using var ctrlWs = new AnimationControllerWorkspaceModel();
+        var skel = AnimationLibraryDocument.BuildSkeletonDescriptor("hero", new[]
+        {
+            new SkeletonBoneDoc { Name = "Hips", ParentIndex = -1, BindTranslation = new[] { 0.0f, 1.0f, 0.0f } },
+            new SkeletonBoneDoc { Name = "RightHand", ParentIndex = 0, BindTranslation = new[] { 0.5f, 0.2f, 0.0f } },
+        });
+        var lib = new AnimationLibraryDocument
+        {
+            SourceGuid = "src_0297",
+            Skeleton = skel,
+            Clips =
+            {
+                new AnimationLibraryClipDoc { ClipId = "c_idle", SourceKey = "Idle", Name = "Idle", DurationSeconds = 1.0f, SkeletonSignature = skel.Signature, LoopDefault = true },
+                new AnimationLibraryClipDoc { ClipId = "c_walk", SourceKey = "Walk", Name = "Walk", DurationSeconds = 0.8f, SkeletonSignature = skel.Signature, LoopDefault = true },
+                new AnimationLibraryClipDoc { ClipId = "c_run", SourceKey = "Run", Name = "Run", DurationSeconds = 0.5f, SkeletonSignature = skel.Signature, LoopDefault = true },
+                new AnimationLibraryClipDoc { ClipId = "c_hit", SourceKey = "Hit", Name = "Hit", DurationSeconds = 0.6f, SkeletonSignature = skel.Signature, LoopDefault = false },
+            },
+        };
+        ctrlWs.AddOrReplaceLibrary(lib);
+        ctrlWs.GenerateFullV1LocomotionTemplate("ctrl_0297", skel.Signature, lib.Clips[0], lib.Clips[1], lib.Clips[2], lib.Clips[3], "Hips", "RightHand");
+        AnimLivePosePreview? pip = ctrlWs.EvaluateLivePosePreview();
+        Check(pip is not null && pip.JointPositions.Count == 2 && pip.JointParents.Count == 2 && pip.SocketPoses.Count >= 1,
+            "anim-0297: EvaluateLivePosePreview returns FK joints, parents, and socket poses");
+
+        // Standalone CLI parsing for --anim, --anim-tab, --anim-smoke.
+        Atlantis.Editor.Program.ParsedArgs parsedAnim = Atlantis.Editor.Program.ParseArgs(new[] { "--anim", "--anim-tab", "controller" });
+        Check(parsedAnim.Error is null && parsedAnim.AnimMode && !parsedAnim.AnimSmoke &&
+              parsedAnim.AnimInitialTab == AnimationWorkspaceTab.Controller,
+            "anim-0297: ParseArgs handles --anim --anim-tab controller");
+
+        Atlantis.Editor.Program.ParsedArgs parsedSmoke = Atlantis.Editor.Program.ParseArgs(new[] { "--anim-smoke" });
+        Check(parsedSmoke.Error is null && parsedSmoke.AnimMode && parsedSmoke.AnimSmoke,
+            "anim-0297: ParseArgs handles --anim-smoke");
     }
 }

@@ -1,0 +1,185 @@
+{
+  "schemaVersion": "atlantis.anim_compiled/1",
+  "controllerId": "ruins_hero",
+  "overrideId": "",
+  "defaultStateIndex": 0,
+  "parameters": [
+    {
+      "name": "Speed",
+      "kind": "float",
+      "defaultFloat": 0.0
+    },
+    {
+      "name": "Grounded",
+      "kind": "bool",
+      "defaultBool": true
+    }
+  ],
+  "states": [
+    {
+      "name": "Idle",
+      "clipName": "Idle",
+      "loop": true,
+      "speed": 1.0,
+      "motionKind": "singleClip",
+      "cancelsOverlay": false
+    },
+    {
+      "name": "Move",
+      "clipName": "Walk",
+      "loop": true,
+      "speed": 1.0,
+      "motionKind": "blend1D",
+      "blendParamIndex": 0,
+      "syncNormalizedPhase": true,
+      "eventSourceMode": "sharedPhaseTrack",
+      "cancelsOverlay": false,
+      "blendChildren": [
+        {
+          "clipName": "Walk",
+          "threshold": 1.5,
+          "timeScale": 1.0,
+          "phaseOffset": 0.0
+        },
+        {
+          "clipName": "Run",
+          "threshold": 4.5,
+          "timeScale": 1.0,
+          "phaseOffset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "Jump",
+      "clipName": "Jump",
+      "loop": false,
+      "speed": 1.0,
+      "motionKind": "singleClip",
+      "cancelsOverlay": false
+    },
+    {
+      "name": "Land",
+      "clipName": "Land",
+      "loop": false,
+      "speed": 1.0,
+      "motionKind": "singleClip",
+      "cancelsOverlay": false
+    }
+  ],
+  "transitions": [
+    {
+      "fromStateIndex": 0,
+      "toStateIndex": 1,
+      "blendDurationSeconds": 0.1,
+      "hasExitTime": false,
+      "exitTimeNormalized": 1.0,
+      "priority": 0,
+      "canTransitionToSelf": false,
+      "conditions": [
+        {
+          "paramIndex": 0,
+          "op": "greater",
+          "thresholdFloat": 0.1
+        }
+      ]
+    },
+    {
+      "fromStateIndex": 1,
+      "toStateIndex": 0,
+      "blendDurationSeconds": 0.1,
+      "hasExitTime": false,
+      "exitTimeNormalized": 1.0,
+      "priority": 0,
+      "canTransitionToSelf": false,
+      "conditions": [
+        {
+          "paramIndex": 0,
+          "op": "less",
+          "thresholdFloat": 0.05
+        }
+      ]
+    },
+    {
+      "fromStateIndex": -1,
+      "toStateIndex": 2,
+      "blendDurationSeconds": 0.05,
+      "hasExitTime": false,
+      "exitTimeNormalized": 1.0,
+      "priority": 0,
+      "canTransitionToSelf": false,
+      "conditions": [
+        {
+          "paramIndex": 1,
+          "op": "isFalse"
+        }
+      ]
+    },
+    {
+      "fromStateIndex": 2,
+      "toStateIndex": 3,
+      "blendDurationSeconds": 0.05,
+      "hasExitTime": false,
+      "exitTimeNormalized": 1.0,
+      "priority": 0,
+      "canTransitionToSelf": false,
+      "conditions": [
+        {
+          "paramIndex": 1,
+          "op": "isTrue"
+        }
+      ]
+    },
+    {
+      "fromStateIndex": 3,
+      "toStateIndex": 1,
+      "blendDurationSeconds": 0.08,
+      "hasExitTime": true,
+      "exitTimeNormalized": 0.85,
+      "priority": 0,
+      "canTransitionToSelf": false,
+      "conditions": [
+        {
+          "paramIndex": 0,
+          "op": "greater",
+          "thresholdFloat": 0.1
+        }
+      ]
+    },
+    {
+      "fromStateIndex": 3,
+      "toStateIndex": 0,
+      "blendDurationSeconds": 0.08,
+      "hasExitTime": true,
+      "exitTimeNormalized": 0.85,
+      "priority": 1,
+      "canTransitionToSelf": false,
+      "conditions": []
+    }
+  ],
+  "boneMasks": [
+    {
+      "name": "UpperBody",
+      "rootBone": "Spine",
+      "includeSubtree": true,
+      "defaultWeight": 1.0,
+      "excludeBones": []
+    }
+  ],
+  "sockets": [
+    {
+      "name": "RightHandSocket",
+      "boneName": "RightHand",
+      "jointIndex": -1,
+      "localPosition": [0.0, 0.0, 0.0],
+      "localRotationXyzw": [0.0, 0.0, 0.0, 1.0],
+      "localScale": [1.0, 1.0, 1.0]
+    }
+  ],
+  "overlaySlot": {
+    "name": "UpperBody",
+    "maskName": "UpperBody",
+    "defaultBlendInSeconds": 0.08,
+    "defaultBlendOutSeconds": 0.12,
+    "defaultPriority": 0
+  }
+}

@@ -1,0 +1,149 @@
+// Spec 0290 / ADR 0326: Surfel lifecycle maintenance, dynamic BOM recycling, tile counting & update queueing.
+#include "surfel_common.slang"
+#include "roma_trace.slang"
+
+[[vk::binding(0, 0)]] StructuredBuffer<WorldProbeParams> worldParamsBuf;
+[[vk::binding(1, 0)]] StructuredBuffer<SurfelParams> surfelParamsBuf;
+[[vk::binding(2, 0)]] StructuredBuffer<uint> bomWords;
+[[vk::binding(3, 0)]] RWStructuredBuffer<SurfelGpu> surfelPool;
+[[vk::binding(4, 0)]] RWStructuredBuffer<uint> surfelMeta;
+[[vk::binding(5, 0)]] RWStructuredBuffer<uint> surfelTileScratch;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void computeMain(uint3 tid : SV_DispatchThreadID) {
+    SurfelParams sp = surfelParamsBuf[0];
+    uint id = tid.x;
+    uint maxSurfels = min(sp.poolAndBudget.x, kSurfelMaxCount);
+    if (id >= maxSurfels) return;
+
+    uint flags = sp.frameAndFlags.w;
+    bool resetPool = (flags & 1u) != 0u;
+    uint sceneGenLow8 = (flags >> 8u) & 0xFFu;
+    uint frameIdx = sp.frameAndFlags.x;
+    uint nearRev = sp.frameAndFlags.z;
+
+    if (resetPool) {
+        SurfelGpu emptyS;
+        emptyS.posAndRadius = float4(0.0);
+        emptyS.geomAndState = uint4(0u);
+        emptyS.irradianceAndStats = uint4(0u);
+        emptyS.originAndPad = float4(0.0);
+        surfelPool[id] = emptyS;
+        surfelMeta[kMetaFreeStackBase + id] = maxSurfels - 1u - id;
+        if (id == 0u) {
+            surfelMeta[kMetaFreeTop] = maxSurfels;
+            surfelMeta[kMetaFreeSnapshot] = maxSurfels;
+            surfelMeta[kMetaLastNearRev] = nearRev;
+            surfelMeta[kMetaLastSceneGen] = sceneGenLow8;
+        }
+        return;
+    }
+
+    bool bomRevChanged = (surfelMeta[kMetaLastNearRev] != nearRev);
+
+    SurfelGpu s = surfelPool[id];
+    uint state = s.geomAndState.y;
+    if (s.posAndRadius.w <= 0.0 || (state & kSurfelFlagActive) == 0u) return;
+
+    WorldProbeParams wp = worldParamsBuf[0];
+    float3 nearCenter = wp.volumeCenterAndHalf.xyz;
+    float3 nearHalf = (wp.volumeHalfExtentsAndBeta.x > 0.0) ? wp.volumeHalfExtentsAndBeta.xyz
+                                                            : float3(wp.volumeCenterAndHalf.w);
+    uint freeSnap = surfelMeta[kMetaFreeSnapshot];
+    bool highPressure = freeSnap < (maxSurfels / 5u);
+    uint maxOffscreen = uint(max(highPressure ? sp.lifecycleAndCoverage.y : sp.lifecycleAndCoverage.x, 4.0));
+
+    uint sSceneGen = (state >> 16u) & 0xFFu;
+    bool outOfVolume = any(abs(s.posAndRadius.xyz - nearCenter) > (nearHalf - float3(0.05)));
+    uint ageSinceVisible = (frameIdx >= s.geomAndState.z) ? (frameIdx - s.geomAndState.z) : 0u;
+    bool expired = ageSinceVisible > maxOffscreen;
+    bool floating = false;
+    bool needsUpdate = (state & kSurfelFlagDirty) != 0u || (asuint(s.originAndPad.w) != sp.frameAndFlags.y);
+
+    if (!outOfVolume && !expired && bomRevChanged) {
+        // Verify backing geometry still exists in updated BOM; recycle floating surfels immediately.
+        uint n = max(wp.romaInfo.x, 1u);
+        uint wpc = max(wp.romaInfo.y, 1u);
+        float3 cellSize = (2.0 * nearHalf) / float(n);
+        float3 geoN = unpackOctNormal16(s.geomAndState.x);
+        float h = max(dot(abs(geoN), cellSize), 1e-3);
+        int3 tmpV;
+        bool occAt = bomPointToVoxel(bomWords, s.posAndRadius.xyz, nearCenter, nearHalf, n, wpc, tmpV);
+        bool occBack = bomPointToVoxel(bomWords, s.posAndRadius.xyz - geoN * (0.65 * h), nearCenter, nearHalf, n, wpc, tmpV);
+        bool occBack2 = bomPointToVoxel(bomWords, s.posAndRadius.xyz - geoN * (1.35 * h), nearCenter, nearHalf, n, wpc, tmpV);
+        if (!occAt && !occBack && !occBack2) {
+            floating = true;
+        } else {
+            needsUpdate = true;
+        }
+    }
+
+    if (sSceneGen != sceneGenLow8 || outOfVolume || expired || floating) {
+        s.posAndRadius.w = 0.0;
+        s.geomAndState.y = 0u;
+        surfelPool[id] = s;
+        uint pushSlot;
+        InterlockedAdd(surfelMeta[kMetaFreeTop], 1u, pushSlot);
+        if (pushSlot < maxSurfels) {
+            surfelMeta[kMetaFreeStackBase + pushSlot] = id;
+        }
+        uint dummy;
+        InterlockedAdd(surfelMeta[kMetaRecycleCount], 1u, dummy);
+        return;
+    }
+
+    uint dummyAct;
+    InterlockedAdd(surfelMeta[kMetaActiveCount], 1u, dummyAct);
+
+    int2 tMin, tMax;
+    bool visible = computeSurfelTileBounds(sp, s.posAndRadius.xyz, s.posAndRadius.w, tMin, tMax);
+    bool hasValidIrr = (state & kSurfelFlagHasValidIrr) != 0u;
+
+    if (visible) {
+        state |= kSurfelFlagVisible;
+        s.geomAndState.z = frameIdx;
+        uint dummyVis;
+        InterlockedAdd(surfelMeta[kMetaVisibleCount], 1u, dummyVis);
+
+        if (hasValidIrr) {
+            uint tilesX = sp.screenAndTiles.z;
+            for (int ty = tMin.y; ty <= tMax.y; ++ty) {
+                uint rowBase = uint(ty) * tilesX;
+                for (int tx = tMin.x; tx <= tMax.x; ++tx) {
+                    uint prevCnt;
+                    InterlockedAdd(surfelTileScratch[rowBase + uint(tx)], 1u, prevCnt);
+                }
+            }
+        }
+
+        // Priority lighting queue: [0..priorityBudget) for dirty/new/sticky/low-sample; [priorityBudget..maxUpdates) rotation.
+        uint maxUpdates = min(sp.poolAndBudget.z, kSurfelMaxUpdates);
+        uint priorityBudget = min(sp.poolAndBudget.w, maxUpdates);
+        uint rotateBudget = maxUpdates - priorityBudget;
+        uint stickyCd = (state >> 5u) & 7u;
+        uint samples = (state >> 8u) & 0xFFu;
+        uint ageSinceLit = (frameIdx >= s.geomAndState.w) ? (frameIdx - s.geomAndState.w) : 0u;
+
+        bool isPriority = (!hasValidIrr) || needsUpdate || (stickyCd > 0u) || (samples < 6u);
+        if (isPriority && priorityBudget > 0u) {
+            uint qSlot;
+            InterlockedAdd(surfelMeta[kMetaUpdatePriorityCount], 1u, qSlot);
+            if (qSlot < priorityBudget) {
+                surfelMeta[kMetaUpdateQueueBase + qSlot] = id;
+            }
+        } else if (rotateBudget > 0u && (((id + frameIdx) & 3u) == 0u || ageSinceLit >= 6u)) {
+            uint rSlot;
+            InterlockedAdd(surfelMeta[kMetaUpdateRotateCount], 1u, rSlot);
+            if (rSlot < rotateBudget) {
+                surfelMeta[kMetaUpdateQueueBase + priorityBudget + rSlot] = id;
+            }
+        }
+    } else {
+        state &= ~kSurfelFlagVisible;
+    }
+
+    if (needsUpdate) state |= kSurfelFlagDirty;
+    s.geomAndState.y = state;
+    surfelPool[id] = s;
+}
