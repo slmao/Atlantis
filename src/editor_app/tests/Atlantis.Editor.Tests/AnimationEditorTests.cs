@@ -627,5 +627,79 @@ public static partial class Program
         {
             if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
         }
+
+        AnimationStudioRedesignChecks();
+    }
+
+    // Spec 0297 R1/R6: additive Studio Animation Editor headless state, Controller live FK PiP preview & --anim CLI parsing.
+    private static void AnimationStudioRedesignChecks()
+    {
+        var clipWs = new AnimationEditorWorkspaceModel();
+        clipWs.OpenClipMetadata(new AnimationClipMetadataDocument
+        {
+            DocumentId = "studio_test.clipmeta",
+            ClipId = "clip_walk",
+            ClipName = "Walk",
+            SourceDurationSeconds = 1.0f,
+            PreviewFps = 30.0f,
+        });
+
+        Check(clipWs.ShowSockets, "anim-0297: ShowSockets defaults to true");
+        clipWs.SetShowSockets(false);
+        Check(!clipWs.ShowSockets, "anim-0297: SetShowSockets toggles socket overlay");
+
+        clipWs.SetClipSearchFilter("  walk ");
+        Check(clipWs.ClipSearchFilter == "walk", "anim-0297: SetClipSearchFilter trims query");
+
+        Check(clipWs.AddEvent(new AnimClipEventDoc { Id = "ev_1", TrackName = "footsteps", TimeSeconds = 0.25f, EventId = 1, Name = "FootL" }).Ok,
+            "anim-0297: AddEvent succeeds and selects new event");
+        Check(clipWs.SelectedEventId == "ev_1", "anim-0297: SelectedEventId tracks added event");
+
+        ulong revBeforeEdit = clipWs.Revision;
+        int undoBeforeEdit = clipWs.UndoDepth;
+        Check(clipWs.SetEventField("ev_1", "name", "FootLeft").Ok, "anim-0297: SetEventField commits cleanly");
+        Check(clipWs.Revision == revBeforeEdit + 1UL && clipWs.UndoDepth == undoBeforeEdit + 1 &&
+              clipWs.Document!.Events[0].Name == "FootLeft",
+            "anim-0297: SetEventField updates event in 1 undoable transaction");
+        Check(clipWs.Undo().Ok && clipWs.Document!.Events[0].Name == "FootL",
+            "anim-0297: single Undo reverts SetEventField");
+
+        clipWs.SelectEvent(null);
+        Check(clipWs.SelectedEventId is null, "anim-0297: SelectEvent(null) clears selection");
+
+        // Controller EvaluateLivePosePreview returns FK joints & socket world pose without Avalonia.
+        using var ctrlWs = new AnimationControllerWorkspaceModel();
+        var skel = AnimationLibraryDocument.BuildSkeletonDescriptor("hero", new[]
+        {
+            new SkeletonBoneDoc { Name = "Hips", ParentIndex = -1, BindTranslation = new[] { 0.0f, 1.0f, 0.0f } },
+            new SkeletonBoneDoc { Name = "RightHand", ParentIndex = 0, BindTranslation = new[] { 0.5f, 0.2f, 0.0f } },
+        });
+        var lib = new AnimationLibraryDocument
+        {
+            SourceGuid = "src_0297",
+            Skeleton = skel,
+            Clips =
+            {
+                new AnimationLibraryClipDoc { ClipId = "c_idle", SourceKey = "Idle", Name = "Idle", DurationSeconds = 1.0f, SkeletonSignature = skel.Signature, LoopDefault = true },
+                new AnimationLibraryClipDoc { ClipId = "c_walk", SourceKey = "Walk", Name = "Walk", DurationSeconds = 0.8f, SkeletonSignature = skel.Signature, LoopDefault = true },
+                new AnimationLibraryClipDoc { ClipId = "c_run", SourceKey = "Run", Name = "Run", DurationSeconds = 0.5f, SkeletonSignature = skel.Signature, LoopDefault = true },
+                new AnimationLibraryClipDoc { ClipId = "c_hit", SourceKey = "Hit", Name = "Hit", DurationSeconds = 0.6f, SkeletonSignature = skel.Signature, LoopDefault = false },
+            },
+        };
+        ctrlWs.AddOrReplaceLibrary(lib);
+        ctrlWs.GenerateFullV1LocomotionTemplate("ctrl_0297", skel.Signature, lib.Clips[0], lib.Clips[1], lib.Clips[2], lib.Clips[3], "Hips", "RightHand");
+        AnimLivePosePreview? pip = ctrlWs.EvaluateLivePosePreview();
+        Check(pip is not null && pip.JointPositions.Count == 2 && pip.JointParents.Count == 2 && pip.SocketPoses.Count >= 1,
+            "anim-0297: EvaluateLivePosePreview returns FK joints, parents, and socket poses");
+
+        // Standalone CLI parsing for --anim, --anim-tab, --anim-smoke.
+        Atlantis.Editor.Program.ParsedArgs parsedAnim = Atlantis.Editor.Program.ParseArgs(new[] { "--anim", "--anim-tab", "controller" });
+        Check(parsedAnim.Error is null && parsedAnim.AnimMode && !parsedAnim.AnimSmoke &&
+              parsedAnim.AnimInitialTab == AnimationWorkspaceTab.Controller,
+            "anim-0297: ParseArgs handles --anim --anim-tab controller");
+
+        Atlantis.Editor.Program.ParsedArgs parsedSmoke = Atlantis.Editor.Program.ParseArgs(new[] { "--anim-smoke" });
+        Check(parsedSmoke.Error is null && parsedSmoke.AnimMode && parsedSmoke.AnimSmoke,
+            "anim-0297: ParseArgs handles --anim-smoke");
     }
 }

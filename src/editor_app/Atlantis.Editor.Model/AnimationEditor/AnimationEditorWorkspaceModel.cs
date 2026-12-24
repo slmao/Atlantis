@@ -106,11 +106,14 @@ public sealed class AnimationEditorWorkspaceModel
     public bool ShowBindPose { get; private set; }
     public bool ShowSkeletonOverlay { get; private set; } = true;
     public bool ShowRootTrajectory { get; private set; } = true;
+    public bool ShowSockets { get; private set; } = true;
+    public string ClipSearchFilter { get; private set; } = string.Empty;
     public string? ActiveSliceId { get; private set; }
     public float CurrentTimeSeconds { get; private set; }
     public AnimClipPreviewFrame? CurrentFrame => _currentFrame;
     public AnimEventDragState? ActiveDrag => _activeDrag;
 
+    public string? SelectedEventId { get; private set; }
     public string? SelectedObjectId { get; private set; }
     public string? HighlightedField { get; private set; }
 
@@ -285,6 +288,8 @@ public sealed class AnimationEditorWorkspaceModel
         _activeDocId = documentId;
         _cachedDoc = doc;
         _activeDrag = null;
+        SelectedEventId = null;
+        SelectedObjectId = null;
         ActiveSliceId = null;
         Loop = doc.LoopDefault;
         CurrentTimeSeconds = 0.0f;
@@ -339,6 +344,9 @@ public sealed class AnimationEditorWorkspaceModel
     }
     public void SetShowSkeletonOverlay(bool show) { ShowSkeletonOverlay = show; StateChanged?.Invoke(); }
     public void SetShowRootTrajectory(bool show) { ShowRootTrajectory = show; StateChanged?.Invoke(); }
+    public void SetShowSockets(bool show) { ShowSockets = show; StateChanged?.Invoke(); }
+    public void SetClipSearchFilter(string? query) { ClipSearchFilter = query?.Trim() ?? string.Empty; StateChanged?.Invoke(); }
+    public void SelectEvent(string? eventId) { SelectedEventId = eventId; SelectedObjectId = eventId; StateChanged?.Invoke(); }
 
     public void SelectSlice(string? sliceId)
     {
@@ -558,6 +566,7 @@ public sealed class AnimationEditorWorkspaceModel
         AnimClipEventDoc? ev = _cachedDoc.Events.Find(e => string.Equals(e.Id, eventId, StringComparison.Ordinal));
         if (ev is null) return false;
         _activeDrag = new AnimEventDragState(ev.Id, ev.TimeSeconds, ev.TrackName, ev.TimeSeconds, ev.TrackName);
+        SelectedEventId = ev.Id;
         SelectedObjectId = ev.Id;
         StateChanged?.Invoke();
         return true;
@@ -607,11 +616,27 @@ public sealed class AnimationEditorWorkspaceModel
     public AnimCommitResult RemoveSlice(string sliceId, AnimActorKind actor = AnimActorKind.Human) =>
         CommitOps(new[] { AnimClipOperation.RemoveSlice(sliceId) }, actor, $"Remove slice {sliceId}");
 
-    public AnimCommitResult AddEvent(AnimClipEventDoc ev, AnimActorKind actor = AnimActorKind.Human, bool allowInvalidDraft = false) =>
-        CommitOps(new[] { AnimClipOperation.AddEvent(ev) }, actor, $"Add event {ev.Id}", allowInvalidDraft);
+    public AnimCommitResult AddEvent(AnimClipEventDoc ev, AnimActorKind actor = AnimActorKind.Human, bool allowInvalidDraft = false)
+    {
+        AnimCommitResult res = CommitOps(new[] { AnimClipOperation.AddEvent(ev) }, actor, $"Add event {ev.Id}", allowInvalidDraft);
+        if (res.Ok) { SelectedEventId = ev.Id; SelectedObjectId = ev.Id; StateChanged?.Invoke(); }
+        return res;
+    }
 
-    public AnimCommitResult RemoveEvent(string eventId, AnimActorKind actor = AnimActorKind.Human) =>
-        CommitOps(new[] { AnimClipOperation.RemoveEvent(eventId) }, actor, $"Remove event {eventId}");
+    public AnimCommitResult SetEventField(string eventId, string field, string value, AnimActorKind actor = AnimActorKind.Human) =>
+        CommitOps(new[] { AnimClipOperation.SetEventField(eventId, field, value) }, actor, $"Set {eventId}.{field}");
+
+    public AnimCommitResult RemoveEvent(string eventId, AnimActorKind actor = AnimActorKind.Human)
+    {
+        AnimCommitResult res = CommitOps(new[] { AnimClipOperation.RemoveEvent(eventId) }, actor, $"Remove event {eventId}");
+        if (res.Ok && string.Equals(SelectedEventId, eventId, StringComparison.Ordinal))
+        {
+            SelectedEventId = null;
+            SelectedObjectId = null;
+            StateChanged?.Invoke();
+        }
+        return res;
+    }
 
     public AnimCommitResult SetTrackLocked(string trackName, bool locked, string reason = "Human locked track") =>
         CommitOps(new[]
@@ -706,6 +731,8 @@ public sealed class AnimationEditorWorkspaceModel
         IReadOnlyList<AnimDiagnostic> list = Diagnostics;
         if (index < 0 || index >= list.Count) return;
         SelectedObjectId = list[index].ObjectId;
+        if (_cachedDoc?.Events.Any(e => string.Equals(e.Id, SelectedObjectId, StringComparison.Ordinal)) == true)
+            SelectedEventId = SelectedObjectId;
         HighlightedField = list[index].Field;
         StateChanged?.Invoke();
     }
