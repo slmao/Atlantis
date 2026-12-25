@@ -12,6 +12,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Atlantis.Editor.Model;
+using Atlantis.Editor.Model.VfxEditor;
 using Atlantis.Gameplay;
 
 namespace Atlantis.Editor;
@@ -21,7 +22,12 @@ internal sealed record SceneEntityChoice(EntityGuid Guid, string DisplayName)
     public override string ToString() => DisplayName;
 }
 
-// Inspector UI section rendering attached Gameplay Components with typed editors and diagnostics (Spec 0222 R4).
+internal sealed record VfxAssetChoice(AssetGuid Guid, string DisplayName, VfxProjectAssetEntry? Entry)
+{
+    public override string ToString() => DisplayName;
+}
+
+// Inspector UI section rendering attached Gameplay Components with typed editors and diagnostics (Spec 0222 R4, Spec 0314 R3).
 internal sealed class GameplayComponentsInspectorControl : StackPanel
 {
     private readonly EntityGuid _subject;
@@ -35,6 +41,13 @@ internal sealed class GameplayComponentsInspectorControl : StackPanel
     private readonly Action _onRemoveOrphans;
     private readonly Action<EntityGuid> _onSelectEntity;
     private readonly Action<string> _onCopyText;
+    private readonly VfxProjectAssetIndex? _vfxIndex;
+    private readonly Func<AssetGuid, bool>? _isVfxLiveDraft;
+    private readonly bool _vfxPreviewActive;
+    private readonly Action<string>? _onEditVfxInStudio;
+    private readonly Action? _onToggleVfxPreview;
+    private readonly Action? _onReplayVfxPreview;
+    private readonly Action<string>? _onLaunchVfxVulkanPreview;
 
     public GameplayComponentsInspectorControl(
         EntityGuid subject,
@@ -46,7 +59,14 @@ internal sealed class GameplayComponentsInspectorControl : StackPanel
         Action<string, string, GameplayFieldValue> onSetField,
         Action onRemoveOrphans,
         Action<EntityGuid> onSelectEntity,
-        Action<string> onCopyText)
+        Action<string> onCopyText,
+        VfxProjectAssetIndex? vfxIndex = null,
+        Func<AssetGuid, bool>? isVfxLiveDraft = null,
+        bool vfxPreviewActive = false,
+        Action<string>? onEditVfxInStudio = null,
+        Action? onToggleVfxPreview = null,
+        Action? onReplayVfxPreview = null,
+        Action<string>? onLaunchVfxVulkanPreview = null)
     {
         _subject = subject;
         _session = session;
@@ -59,6 +79,13 @@ internal sealed class GameplayComponentsInspectorControl : StackPanel
         _onRemoveOrphans = onRemoveOrphans;
         _onSelectEntity = onSelectEntity;
         _onCopyText = onCopyText;
+        _vfxIndex = vfxIndex;
+        _isVfxLiveDraft = isVfxLiveDraft;
+        _vfxPreviewActive = vfxPreviewActive;
+        _onEditVfxInStudio = onEditVfxInStudio;
+        _onToggleVfxPreview = onToggleVfxPreview;
+        _onReplayVfxPreview = onReplayVfxPreview;
+        _onLaunchVfxVulkanPreview = onLaunchVfxVulkanPreview;
 
         Spacing = 8;
         Margin = new Thickness(0, 8, 0, 0);
@@ -221,6 +248,13 @@ internal sealed class GameplayComponentsInspectorControl : StackPanel
                 var fieldDiag = diags.FirstOrDefault(d => string.Equals(d.Field, fs.Name, StringComparison.Ordinal));
                 body.Children.Add(BuildFieldEditor(comp.TypeName, fs, val, fieldDiag));
             }
+            if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInVfxEmitterTypeName, StringComparison.Ordinal))
+            {
+                AssetGuid effectGuid = comp.Fields.TryGetValue("EffectAsset", out GameplayFieldValue egVal)
+                    ? egVal.AssetGuidValue
+                    : default;
+                body.Children.Add(BuildVfxEmitterActionBar(effectGuid));
+            }
         }
 
         foreach (GameplayComponentValidationDiagnostic d in diags.Where(d => d.Field is null))
@@ -257,9 +291,16 @@ internal sealed class GameplayComponentsInspectorControl : StackPanel
     {
         var container = new StackPanel { Spacing = 2 };
         Control editorControl;
-        if (GameplayComponentsCodec.IsBuiltInPhysicsFlag(typeName, fs.Name) && value.Kind == GameplayFieldKind.UInt8)
+        if ((GameplayComponentsCodec.IsBuiltInPhysicsFlag(typeName, fs.Name) ||
+             GameplayComponentsCodec.IsBuiltInVfxFlag(typeName, fs.Name)) &&
+            value.Kind == GameplayFieldKind.UInt8)
         {
             editorControl = BuildFlagCheckBox(typeName, fs.Name, value);
+        }
+        else if (string.Equals(typeName, GameplaySchemaInspectorModel.BuiltInVfxEmitterTypeName, StringComparison.Ordinal) &&
+                 fs.Name == "EffectAsset" && value.Kind == GameplayFieldKind.AssetGuid)
+        {
+            editorControl = BuildVfxAssetPicker(typeName, fs.Name, value);
         }
         else if (value.Kind is GameplayFieldKind.Vector2 or GameplayFieldKind.Vector3 or GameplayFieldKind.Vector4 or GameplayFieldKind.Quaternion)
         {
@@ -302,6 +343,145 @@ internal sealed class GameplayComponentsInspectorControl : StackPanel
                 _onSetField(typeName, fieldName, GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, next));
         };
         return cb;
+    }
+
+    private Control BuildVfxAssetPicker(string typeName, string fieldName, GameplayFieldValue value)
+    {
+        AssetGuid current = value.AssetGuidValue;
+        var choices = new List<VfxAssetChoice> { new(default, "(None — pick project VFX)", null) };
+        VfxProjectAssetEntry? resolved = null;
+        if (_vfxIndex is not null)
+        {
+            foreach (VfxProjectAssetEntry entry in _vfxIndex.Entries)
+            {
+                choices.Add(new VfxAssetChoice(entry.EffectGuid, entry.PickerLabel, entry));
+            }
+            _vfxIndex.TryFindByGuid(current, out resolved);
+        }
+
+        int selectedIndex = 0;
+        if (resolved is not null)
+        {
+            for (int i = 1; i < choices.Count; ++i)
+            {
+                if (choices[i].Entry is { } e && string.Equals(e.FullPath, resolved.FullPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    selectedIndex = i;
+                    break;
+                }
+            }
+        }
+        else if (!current.IsNil)
+        {
+            choices.Add(new VfxAssetChoice(current, $"Unresolved ({current})", null));
+            selectedIndex = choices.Count - 1;
+        }
+
+        var combo = new ComboBox
+        {
+            ItemsSource = choices,
+            SelectedIndex = selectedIndex,
+            IsEnabled = !_readOnlyUi,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            FontSize = 12,
+        };
+        AutomationProperties.SetName(combo, "VfxEmitter EffectAsset Picker");
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (_readOnlyUi || combo.SelectedItem is not VfxAssetChoice picked) return;
+            if (picked.Guid != current)
+                _onSetField(typeName, fieldName, GameplayFieldValue.FromAssetGuid(picked.Guid));
+        };
+
+        var stack = new StackPanel { Spacing = 3 };
+        stack.Children.Add(combo);
+
+        if (resolved is not null)
+        {
+            bool liveDraft = _isVfxLiveDraft?.Invoke(current) == true;
+            string status = $"{resolved.EmitterCount} emitter{(resolved.EmitterCount == 1 ? "" : "s")} · {resolved.BudgetBadge}" +
+                (liveDraft ? " · Live Draft" : "");
+            var badge = new TextBlock
+            {
+                Text = status,
+                FontSize = 11,
+                Foreground = !string.IsNullOrEmpty(resolved.ParseError)
+                    ? EditorVisuals.Error
+                    : liveDraft
+                        ? EditorVisuals.Success
+                        : resolved.MobileBudgetPass
+                            ? EditorVisuals.Subtle
+                            : EditorVisuals.Warning,
+                TextWrapping = TextWrapping.Wrap,
+            };
+            stack.Children.Add(badge);
+        }
+        else if (!current.IsNil)
+        {
+            stack.Children.Add(BuildInlineError($"Unresolved VFX asset GUID '{current}' not found under assets/vfx/."));
+        }
+        return stack;
+    }
+
+    private Control BuildVfxEmitterActionBar(AssetGuid effectGuid)
+    {
+        VfxProjectAssetEntry? entry = null;
+        if (!effectGuid.IsNil) _vfxIndex?.TryFindByGuid(effectGuid, out entry);
+        bool hasValidFile = entry is not null && !string.IsNullOrWhiteSpace(entry.FullPath);
+
+        var editBtn = new Button
+        {
+            Content = "Edit in VFX Studio",
+            IsEnabled = hasValidFile && !_readOnlyUi && _onEditVfxInStudio is not null,
+            Padding = new Thickness(8, 3),
+            MinHeight = 26,
+            Focusable = false,
+        };
+        editBtn.Classes.Add("workspace-command");
+        AutomationProperties.SetName(editBtn, "Edit VFX in VFX Studio");
+        editBtn.Click += (_, _) => { if (entry is not null) _onEditVfxInStudio?.Invoke(entry.FullPath); };
+
+        var previewBtn = new Button
+        {
+            Content = _vfxPreviewActive ? "Stop Preview" : "Preview",
+            IsEnabled = !_readOnlyUi && _onToggleVfxPreview is not null,
+            Padding = new Thickness(8, 3),
+            MinHeight = 26,
+            Focusable = false,
+        };
+        previewBtn.Classes.Add("workspace-command");
+        AutomationProperties.SetName(previewBtn, "Toggle VFX Viewport Preview");
+        previewBtn.Click += (_, _) => _onToggleVfxPreview?.Invoke();
+
+        var replayBtn = new Button
+        {
+            Content = "Replay",
+            IsEnabled = hasValidFile && !_readOnlyUi && _onReplayVfxPreview is not null,
+            Padding = new Thickness(8, 3),
+            MinHeight = 26,
+            Focusable = false,
+        };
+        replayBtn.Classes.Add("workspace-command");
+        AutomationProperties.SetName(replayBtn, "Replay VFX Viewport Preview");
+        replayBtn.Click += (_, _) => _onReplayVfxPreview?.Invoke();
+
+        var vulkanBtn = new Button
+        {
+            Content = "Vulkan Preview",
+            IsEnabled = hasValidFile && !_readOnlyUi && _onLaunchVfxVulkanPreview is not null,
+            Padding = new Thickness(8, 3),
+            MinHeight = 26,
+            Focusable = false,
+        };
+        vulkanBtn.Classes.Add("workspace-command");
+        AutomationProperties.SetName(vulkanBtn, "Launch VFX Vulkan Preview");
+        vulkanBtn.Click += (_, _) => { if (entry is not null) _onLaunchVfxVulkanPreview?.Invoke(entry.FullPath); };
+
+        return new WrapPanel
+        {
+            Margin = new Thickness(0, 4, 0, 0),
+            Children = { editBtn, previewBtn, replayBtn, vulkanBtn },
+        };
     }
 
     private Control BuildScalarEditor(string typeName, string fieldName, GameplayFieldValue value)

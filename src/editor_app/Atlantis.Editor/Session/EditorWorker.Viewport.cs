@@ -25,6 +25,7 @@ using PropertyChanged = Atlantis.Gameplay.Authoring.PropertyChanged;
 using ComponentAdded = Atlantis.Gameplay.Authoring.ComponentAdded;
 using ComponentRemoved = Atlantis.Gameplay.Authoring.ComponentRemoved;
 using Atlantis.Editor.Model;
+using Atlantis.Editor.Model.VfxEditor;
 
 namespace Atlantis.Editor;
 
@@ -1221,6 +1222,19 @@ public sealed partial class EditorWorker : IDisposable
         throw new RemoteException(RemoteError.ProtocolError, "Malformed viewport overlay reply.");
     }
 
+    private IReadOnlyList<SceneVfxResolvedEmitter>? _sceneVfxEmitters;
+    private int _sceneVfxTick;
+    private bool _sceneVfxShowParticles;
+
+    // Spec 0314 R3: Additive live VFX preview overlay composed into the existing ViewportOverlay path (zero protocol change).
+    public void SetSceneVfxPreview(IReadOnlyList<SceneVfxResolvedEmitter>? emitters, int tick, bool showParticles) => Enqueue(session =>
+    {
+        _sceneVfxEmitters = emitters;
+        _sceneVfxTick = tick;
+        _sceneVfxShowParticles = showParticles;
+        SendOverlay(session);
+    });
+
     private MeshPlacementHit? SendOverlay(RemoteSession session, GroupGrab? retiring = null, Action<bool>? observeAdmission = null)
     {
         OverlayGroup? gizmo = null;
@@ -1263,6 +1277,24 @@ public sealed partial class EditorWorker : IDisposable
         ViewportOverlay overlay = _selectedNodes.Count > 1
             ? GizmoOverlay.ForMultiselection(visible, markers, gizmo, preview)
             : GizmoOverlay.ForSelection(visible.Count == 1 ? visible[0] : null, gizmo, markers);
+        if (_document is not null && _sceneVfxEmitters is { Count: > 0 })
+        {
+            var resolvedVfx = new List<(SceneVfxResolvedEmitter Emitter, float[] WorldMatrix)>(_sceneVfxEmitters.Count);
+            foreach (SceneVfxResolvedEmitter item in _sceneVfxEmitters)
+            {
+                if (!_tree.Contains(item.Entity) || (membership is not null && !membership.Visible(item.Entity)))
+                    continue;
+                float[] world = _gizmo is { Dragging: true, LatestWorld: { } latest } && _selected == item.Entity
+                    ? latest
+                    : _transforms.WorldOf(_document, _tree, item.Entity);
+                resolvedVfx.Add((item, world));
+            }
+            if (resolvedVfx.Count > 0 &&
+                SceneVfxPreviewOverlay.BuildResolved(resolvedVfx, _sceneVfxTick, _sceneVfxShowParticles).Group is { } vfxGroup)
+            {
+                overlay = overlay with { Groups = [.. overlay.Groups, vfxGroup] };
+            }
+        }
         var guides = _selected is EntityGuid subject && membership?.Visible(subject) == false ? null : _guides;
         lock (_lock)
         {

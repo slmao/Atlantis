@@ -190,6 +190,7 @@ public static class BuiltInComponents
 {
     public const string BoxColliderTypeName = "Atlantis.Engine.BoxCollider";
     public const string TriggerBoxTypeName = "Atlantis.Engine.TriggerBox";
+    public const string VfxEmitterTypeName = "Atlantis.Engine.VfxEmitter";
 
     public static ComponentLayoutDescriptor BoxColliderLayout { get; } = ComponentLayout.ComputeC11Layout(
         BoxColliderTypeName,
@@ -216,8 +217,22 @@ public static class BuiltInComponents
             new("Enabled", ComponentFieldKind.UInt8, 1, 1),
         });
 
+    public static ComponentLayoutDescriptor VfxEmitterLayout { get; } = ComponentLayout.ComputeC11Layout(
+        VfxEmitterTypeName,
+        new ComponentFieldSpec[]
+        {
+            new("EffectAsset", ComponentFieldKind.AssetGuid, 16, 4),
+            new("LocalOffset", ComponentFieldKind.Vector3, 12, 4),
+            new("Scale", ComponentFieldKind.Float32, 4, 4),
+            new("Seed", ComponentFieldKind.UInt32, 4, 4),
+            new("AutoPlay", ComponentFieldKind.UInt8, 1, 1),
+            new("Loop", ComponentFieldKind.UInt8, 1, 1),
+            new("FollowRotation", ComponentFieldKind.UInt8, 1, 1),
+            new("Enabled", ComponentFieldKind.UInt8, 1, 1),
+        });
+
     public static IReadOnlyList<ComponentLayoutDescriptor> Layouts { get; } =
-        new[] { BoxColliderLayout, TriggerBoxLayout };
+        new[] { BoxColliderLayout, TriggerBoxLayout, VfxEmitterLayout };
 
     public static GameplaySchemaDocument SchemaDocument { get; } =
         new(ComponentLayout.SchemaId, Layouts);
@@ -226,6 +241,7 @@ public static class BuiltInComponents
     {
         ComponentLayout.VerifyLayout<BoxCollider>(BoxColliderLayout);
         ComponentLayout.VerifyLayout<TriggerBox>(TriggerBoxLayout);
+        ComponentLayout.VerifyLayout<VfxEmitter>(VfxEmitterLayout);
     }
 
     public static void RegisterAll(SceneComponentBinderRegistry registry)
@@ -235,6 +251,8 @@ public static class BuiltInComponents
             registry.Register(BoxColliderLayout, BindBoxCollider);
         if (!registry.TryGet(TriggerBoxTypeName, out _, out _))
             registry.Register(TriggerBoxLayout, BindTriggerBox);
+        if (!registry.TryGet(VfxEmitterTypeName, out _, out _))
+            registry.Register(VfxEmitterLayout, BindVfxEmitter);
     }
 
     public static SceneComponentBinderRegistry CreateDefaultRegistry()
@@ -314,6 +332,22 @@ public static class BuiltInComponents
             TagId = fields.ReadUInt32("TagId"),
             InheritScale = fields.ReadUInt8("InheritScale"),
             InheritRotation = fields.ReadUInt8("InheritRotation"),
+            Enabled = fields.ReadUInt8("Enabled"),
+        };
+        target.Set(entity, in value);
+    }
+
+    private static void BindVfxEmitter(ComponentStore target, EntityGuid entity, in ValidatedComponentFields fields)
+    {
+        var value = new VfxEmitter
+        {
+            EffectAsset = fields.ReadAssetGuid("EffectAsset"),
+            LocalOffset = fields.ReadVector3("LocalOffset"),
+            Scale = fields.ReadFloat32("Scale"),
+            Seed = fields.ReadUInt32("Seed"),
+            AutoPlay = fields.ReadUInt8("AutoPlay"),
+            Loop = fields.ReadUInt8("Loop"),
+            FollowRotation = fields.ReadUInt8("FollowRotation"),
             Enabled = fields.ReadUInt8("Enabled"),
         };
         target.Set(entity, in value);
@@ -845,9 +879,14 @@ public static class SceneComponents
         public readonly ComponentBinderAction? Binder;
         public readonly bool HasUnsupportedFields;
         public readonly bool IsBuiltInPhysics;
+        public readonly bool IsBuiltInVfx;
         public readonly int LocalHalfExtentsIndex = -1;
         public readonly int InheritScaleIndex = -1;
         public readonly int InheritRotationIndex = -1;
+        public readonly int ScaleIndex = -1;
+        public readonly int AutoPlayIndex = -1;
+        public readonly int LoopIndex = -1;
+        public readonly int FollowRotationIndex = -1;
         public readonly int EnabledIndex = -1;
         private readonly int[] _utf8Slots;
         private readonly int[] _nameSlots;
@@ -859,6 +898,7 @@ public static class SceneComponents
             TypeNameUtf8 = Encoding.UTF8.GetBytes(layout.TypeName);
             Binder = binder;
             IsBuiltInPhysics = TypeName == BuiltInComponents.BoxColliderTypeName || TypeName == BuiltInComponents.TriggerBoxTypeName;
+            IsBuiltInVfx = TypeName == BuiltInComponents.VfxEmitterTypeName;
             int n = layout.Fields.Count;
             Fields = new ComponentFieldDescriptor[n];
             FieldNames = new string[n];
@@ -885,6 +925,14 @@ public static class SceneComponents
                     if (fd.Name == "LocalHalfExtents") LocalHalfExtentsIndex = i;
                     else if (fd.Name == "InheritScale") InheritScaleIndex = i;
                     else if (fd.Name == "InheritRotation") InheritRotationIndex = i;
+                    else if (fd.Name == "Enabled") EnabledIndex = i;
+                }
+                else if (IsBuiltInVfx)
+                {
+                    if (fd.Name == "Scale") ScaleIndex = i;
+                    else if (fd.Name == "AutoPlay") AutoPlayIndex = i;
+                    else if (fd.Name == "Loop") LoopIndex = i;
+                    else if (fd.Name == "FollowRotation") FollowRotationIndex = i;
                     else if (fd.Name == "Enabled") EnabledIndex = i;
                 }
 
@@ -1843,6 +1891,22 @@ public static class SceneComponents
             }
             ValidateBinaryFlagIndexed(targetValues, plan.InheritScaleIndex, seenLo, seenOverflow, "InheritScale", logicalPath, sceneStr, entityGuid, validEntityGuid, ref entityStr, plan.TypeName, ei, ci, diags);
             ValidateBinaryFlagIndexed(targetValues, plan.InheritRotationIndex, seenLo, seenOverflow, "InheritRotation", logicalPath, sceneStr, entityGuid, validEntityGuid, ref entityStr, plan.TypeName, ei, ci, diags);
+            ValidateBinaryFlagIndexed(targetValues, plan.EnabledIndex, seenLo, seenOverflow, "Enabled", logicalPath, sceneStr, entityGuid, validEntityGuid, ref entityStr, plan.TypeName, ei, ci, diags);
+        }
+        else if (plan.IsBuiltInVfx)
+        {
+            if (plan.ScaleIndex >= 0 && IsSeen(plan.ScaleIndex, seenLo, seenOverflow))
+            {
+                SceneComponentFieldValue sc = targetValues[plan.ScaleIndex];
+                if (sc.Kind == ComponentFieldKind.Float32 && (!double.IsFinite(sc.FloatValue) || sc.FloatValue <= 0.0))
+                {
+                    diags.Add(Diag("GSC005", logicalPath, sceneStr, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, plan.TypeName,
+                        FieldPtr(ei, ci, "Scale"), "Field 'Scale' must be a finite positive number."));
+                }
+            }
+            ValidateBinaryFlagIndexed(targetValues, plan.AutoPlayIndex, seenLo, seenOverflow, "AutoPlay", logicalPath, sceneStr, entityGuid, validEntityGuid, ref entityStr, plan.TypeName, ei, ci, diags);
+            ValidateBinaryFlagIndexed(targetValues, plan.LoopIndex, seenLo, seenOverflow, "Loop", logicalPath, sceneStr, entityGuid, validEntityGuid, ref entityStr, plan.TypeName, ei, ci, diags);
+            ValidateBinaryFlagIndexed(targetValues, plan.FollowRotationIndex, seenLo, seenOverflow, "FollowRotation", logicalPath, sceneStr, entityGuid, validEntityGuid, ref entityStr, plan.TypeName, ei, ci, diags);
             ValidateBinaryFlagIndexed(targetValues, plan.EnabledIndex, seenLo, seenOverflow, "Enabled", logicalPath, sceneStr, entityGuid, validEntityGuid, ref entityStr, plan.TypeName, ei, ci, diags);
         }
 

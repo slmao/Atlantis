@@ -18,27 +18,32 @@ public static partial class Program
         Directory.CreateDirectory(tmp);
         try
         {
-            // R1: Built-in physics component schema descriptors, merge, collision rejection, and persistability.
+            // R1: Built-in physics & VFX component schema descriptors, merge, collision rejection, and persistability.
             GameplayComponentSchema boxSchema = GameplaySchemaInspectorModel.BuiltInBoxColliderSchema;
             GameplayComponentSchema trigSchema = GameplaySchemaInspectorModel.BuiltInTriggerBoxSchema;
+            GameplayComponentSchema vfxSchema = GameplaySchemaInspectorModel.BuiltInVfxEmitterSchema;
             Check(boxSchema.SizeBytes == 32 && boxSchema.AlignmentBytes == 4 && boxSchema.Fields.Count == 6,
                 $"0222 R1: BoxCollider schema C11 parity (size={boxSchema.SizeBytes} align={boxSchema.AlignmentBytes})");
             Check(trigSchema.SizeBytes == 36 && trigSchema.AlignmentBytes == 4 && trigSchema.Fields.Count == 7,
                 $"0222 R1: TriggerBox schema C11 parity (size={trigSchema.SizeBytes} align={trigSchema.AlignmentBytes})");
+            Check(vfxSchema.SizeBytes == 40 && vfxSchema.AlignmentBytes == 4 && vfxSchema.Fields.Count == 8,
+                $"0314 R2: VfxEmitter schema C11 parity (size={vfxSchema.SizeBytes} align={vfxSchema.AlignmentBytes})");
             Check(boxSchema.TypeId == GameplaySchemaInspectorModel.ComputeTypeId("Atlantis.Engine.BoxCollider") &&
-                  trigSchema.TypeId == GameplaySchemaInspectorModel.ComputeTypeId("Atlantis.Engine.TriggerBox"),
-                "0222 R1: built-in TypeId FNV-1a hashes match contract");
+                  trigSchema.TypeId == GameplaySchemaInspectorModel.ComputeTypeId("Atlantis.Engine.TriggerBox") &&
+                  vfxSchema.TypeId == GameplaySchemaInspectorModel.ComputeTypeId("Atlantis.Engine.VfxEmitter"),
+                "0222/0314 R1: built-in TypeId FNV-1a hashes match contract");
 
             var emptyPe = new GameplaySchemaSnapshot(GameplaySchemaStatus.NoSchemaMetadata, "GameLogic.dll", DateTime.UtcNow,
                 null, Array.Empty<GameplayComponentSchema>(), "none");
             GameplaySchemaSnapshot mergedEmpty = GameplaySchemaInspectorModel.MergeWithBuiltIns(emptyPe);
-            Check(mergedEmpty.Status == GameplaySchemaStatus.Loaded && mergedEmpty.Components.Count == 2 &&
+            Check(mergedEmpty.Status == GameplaySchemaStatus.Loaded && mergedEmpty.Components.Count == 3 &&
                   mergedEmpty.Components[0].Name == GameplaySchemaInspectorModel.BuiltInBoxColliderTypeName &&
-                  mergedEmpty.Components[1].Name == GameplaySchemaInspectorModel.BuiltInTriggerBoxTypeName,
-                "0222 R1: MergeWithBuiltIns exposes BoxCollider & TriggerBox when PE has zero user components");
+                  mergedEmpty.Components[1].Name == GameplaySchemaInspectorModel.BuiltInTriggerBoxTypeName &&
+                  mergedEmpty.Components[2].Name == GameplaySchemaInspectorModel.BuiltInVfxEmitterTypeName,
+                "0222/0314 R1: MergeWithBuiltIns exposes BoxCollider, TriggerBox & VfxEmitter when PE has zero user components");
             GameplaySchemaSnapshot mergedTwice = GameplaySchemaInspectorModel.MergeWithBuiltIns(mergedEmpty);
-            Check(mergedTwice.Status == GameplaySchemaStatus.Loaded && mergedTwice.Components.Count == 2,
-                "0222 R1: MergeWithBuiltIns is idempotent");
+            Check(mergedTwice.Status == GameplaySchemaStatus.Loaded && mergedTwice.Components.Count == 3,
+                "0222/0314 R1: MergeWithBuiltIns is idempotent");
 
             var collidingComp = new GameplayComponentSchema(
                 GameplaySchemaInspectorModel.BuiltInBoxColliderTypeName, "0x0000000000000001", 1UL, 4, 4,
@@ -65,12 +70,15 @@ public static partial class Program
                 {
                     object? engBox = builtInType.GetProperty("BoxColliderLayout")?.GetValue(null);
                     object? engTrig = builtInType.GetProperty("TriggerBoxLayout")?.GetValue(null);
-                    Check(engBox is not null && engTrig is not null &&
+                    object? engVfx = builtInType.GetProperty("VfxEmitterLayout")?.GetValue(null);
+                    Check(engBox is not null && engTrig is not null && engVfx is not null &&
                           (ulong)engBox.GetType().GetProperty("TypeId")!.GetValue(engBox)! == boxSchema.TypeId &&
                           (int)engBox.GetType().GetProperty("SizeBytes")!.GetValue(engBox)! == boxSchema.SizeBytes &&
                           (ulong)engTrig.GetType().GetProperty("TypeId")!.GetValue(engTrig)! == trigSchema.TypeId &&
-                          (int)engTrig.GetType().GetProperty("SizeBytes")!.GetValue(engTrig)! == trigSchema.SizeBytes,
-                        "0222 R1: cross-assembly TypeId & SizeBytes match Atlantis.Engine.BuiltInComponents exactly");
+                          (int)engTrig.GetType().GetProperty("SizeBytes")!.GetValue(engTrig)! == trigSchema.SizeBytes &&
+                          (ulong)engVfx.GetType().GetProperty("TypeId")!.GetValue(engVfx)! == vfxSchema.TypeId &&
+                          (int)engVfx.GetType().GetProperty("SizeBytes")!.GetValue(engVfx)! == vfxSchema.SizeBytes,
+                        "0222/0314 R1: cross-assembly TypeId & SizeBytes match Atlantis.Engine.BuiltInComponents exactly (incl. VfxEmitter)");
                 }
             }
 

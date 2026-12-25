@@ -175,11 +175,16 @@ public static class GameplayComponentsCodec
          string.Equals(componentTypeName, GameplaySchemaInspectorModel.BuiltInTriggerBoxTypeName, StringComparison.Ordinal)) &&
         fieldName is "Enabled" or "InheritScale" or "InheritRotation";
 
+    public static bool IsBuiltInVfxFlag(string componentTypeName, string fieldName) =>
+        string.Equals(componentTypeName, GameplaySchemaInspectorModel.BuiltInVfxEmitterTypeName, StringComparison.Ordinal) &&
+        fieldName is "AutoPlay" or "Loop" or "FollowRotation" or "Enabled";
+
     public static GameplayComponentData CreateDefaultComponent(GameplayComponentSchema schema, EntityGuid ownerEntity)
     {
         var fields = new Dictionary<string, GameplayFieldValue>(schema.Fields.Count, StringComparer.Ordinal);
         bool isBox = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInBoxColliderTypeName, StringComparison.Ordinal);
         bool isTrig = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInTriggerBoxTypeName, StringComparison.Ordinal);
+        bool isVfx = string.Equals(schema.Name, GameplaySchemaInspectorModel.BuiltInVfxEmitterTypeName, StringComparison.Ordinal);
 
         foreach (GameplayFieldSchema f in schema.Fields)
         {
@@ -193,6 +198,12 @@ public static class GameplayComponentsCodec
                 if (f.Name == "Enabled") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, 1UL); continue; }
                 if (f.Name == "InheritScale") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, isBox ? 1UL : 0UL); continue; }
                 if (f.Name == "InheritRotation") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, isBox ? 1UL : 0UL); continue; }
+            }
+            else if (isVfx)
+            {
+                if (f.Name == "Scale") { fields[f.Name] = GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, 1.0); continue; }
+                if (f.Name is "AutoPlay" or "Loop" or "Enabled") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, 1UL); continue; }
+                if (f.Name == "FollowRotation") { fields[f.Name] = GameplayFieldValue.FromUInt(GameplayFieldKind.UInt8, 0UL); continue; }
             }
 
             fields[f.Name] = kind switch
@@ -578,6 +589,20 @@ public static class GameplayComponentsCodec
                             "LocalHalfExtents must have non-negative components."));
                     }
                     foreach (string flag in new[] { "Enabled", "InheritScale", "InheritRotation" })
+                    {
+                        if (comp.Fields.TryGetValue(flag, out GameplayFieldValue fv) && fv.UIntValue > 1UL)
+                            diags.Add(new("GSC005", entStr, comp.TypeName, flag, $"{cPtr}/fields/{flag}", $"Field '{flag}' must be 0 or 1."));
+                    }
+                }
+                else if (string.Equals(comp.TypeName, GameplaySchemaInspectorModel.BuiltInVfxEmitterTypeName, StringComparison.Ordinal))
+                {
+                    if (comp.Fields.TryGetValue("Scale", out GameplayFieldValue sc) &&
+                        (!double.IsFinite(sc.FloatValue) || sc.FloatValue <= 0.0))
+                    {
+                        diags.Add(new("GSC005", entStr, comp.TypeName, "Scale", $"{cPtr}/fields/Scale",
+                            "Field 'Scale' must be a finite positive number."));
+                    }
+                    foreach (string flag in new[] { "AutoPlay", "Loop", "FollowRotation", "Enabled" })
                     {
                         if (comp.Fields.TryGetValue(flag, out GameplayFieldValue fv) && fv.UIntValue > 1UL)
                             diags.Add(new("GSC005", entStr, comp.TypeName, flag, $"{cPtr}/fields/{flag}", $"Field '{flag}' must be 0 or 1."));

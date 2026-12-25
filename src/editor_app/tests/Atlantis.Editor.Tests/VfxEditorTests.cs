@@ -1,7 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
+using Atlantis.Editor.Model;
 using Atlantis.Editor.Model.VfxEditor;
+using Atlantis.Gameplay;
 using Atlantis.Vfx.Authoring;
 
 namespace Atlantis.Editor.Tests;
@@ -366,6 +370,100 @@ public static partial class Program
             Check(!dirMobile.Passed && dirMobile.TargetTier == "mobile" &&
                   dirMobile.FailedAssets == 1 && wsReopen.StatusIsWarning,
                 "vfx-0310: RunDirectoryReleaseCheck mobile tier flags gpu_ember_storm without mutating draft");
+
+            // Spec 0314 R2-R3: VfxProjectAssetIndex, OpenOrActivateProjectFile draft safety,
+            // VfxEmitter session authoring, and SceneVfxPreviewOverlay live in-memory draft hot-reload + primitive caps.
+            string coeditProj = Path.Combine(tmpDir, "coedit_proj");
+            string coeditVfxDir = Path.Combine(coeditProj, "assets", "vfx");
+            Directory.CreateDirectory(coeditVfxDir);
+            string trailPath = Path.Combine(coeditVfxDir, "trail.vfx.json");
+            string sparkPath = Path.Combine(coeditVfxDir, "spark.vfx.json");
+            VfxEffectDocument trailDoc = VfxEffectDocument.CreateRibbonTrail();
+            trailDoc.Id = "fx.coedit.trail";
+            VfxEffectDocument sparkDoc = VfxEffectDocument.CreateImpactMetal();
+            sparkDoc.Id = "fx.coedit.spark";
+            File.WriteAllText(trailPath, trailDoc.Serialize(true));
+            File.WriteAllText(sparkPath, sparkDoc.Serialize(true));
+
+            AssetGuid explicitCatGuid = AssetGuid.Parse("31300000-0000-4000-8000-000000000099");
+            string coeditCatPath = Path.Combine(coeditProj, "assets", "asset_catalog.txt");
+            File.WriteAllText(coeditCatPath,
+                $"atlantis_asset_catalog_source_version: 1\nasset: guid={explicitCatGuid} type=vfx root=assets path=vfx/spark.vfx.json\n");
+
+            VfxProjectAssetIndex idx = VfxProjectAssetIndex.Scan(coeditProj, coeditCatPath);
+            AssetGuid derivedTrail = VfxProjectAssetIndex.DeriveEffectGuid("fx.coedit.trail");
+            AssetGuid derivedSpark = VfxProjectAssetIndex.DeriveEffectGuid("fx.coedit.spark");
+            Check(idx.Entries.Count == 2 &&
+                  idx.TryFindByGuid(derivedTrail, out VfxProjectAssetEntry? eTrail) && eTrail!.DocumentId == "fx.coedit.trail" &&
+                  idx.TryFindByGuid(explicitCatGuid, out VfxProjectAssetEntry? eSparkCat) && eSparkCat!.DocumentId == "fx.coedit.spark" &&
+                  idx.TryFindByGuid(derivedSpark, out VfxProjectAssetEntry? eSparkDer) && eSparkDer!.FullPath == eSparkCat.FullPath,
+                "vfx-0314: VfxProjectAssetIndex scans assets/vfx and indexes derived + catalog GUIDs");
+
+            // GameplayComponentsSession VfxEmitter authoring (defaults, GSC005 scale validation, undo/redo, save/reopen).
+            string sidecarPath = Path.Combine(coeditProj, "gameplay", "scenes", "31300000-0000-4000-8000-000000000001.components.json");
+            AssetGuid sceneGuid = AssetGuid.Parse("31300000-0000-4000-8000-000000000001");
+            EntityGuid emitterEnt = EntityGuid.Parse("31300000-0000-4000-8000-000000000101");
+            var rawEmpty = new GameplaySchemaSnapshot(GameplaySchemaStatus.NoSchemaMetadata, "GameLogic.dll", DateTime.UtcNow,
+                null, Array.Empty<GameplayComponentSchema>(), null);
+            GameplayComponentsSession vfxSess = GameplayComponentsSession.Load(sceneGuid, sidecarPath, rawEmpty);
+            Check(vfxSess.TryAddComponent(emitterEnt, GameplaySchemaInspectorModel.BuiltInVfxEmitterTypeName, out _) &&
+                  vfxSess.TrySetField(emitterEnt, GameplaySchemaInspectorModel.BuiltInVfxEmitterTypeName, "EffectAsset",
+                      GameplayFieldValue.FromAssetGuid(derivedTrail), out _) &&
+                  vfxSess.Validate(new HashSet<EntityGuid> { emitterEnt }).Count == 0,
+                "vfx-0314: GameplayComponentsSession authors built-in VfxEmitter cleanly");
+            vfxSess.TrySetField(emitterEnt, GameplaySchemaInspectorModel.BuiltInVfxEmitterTypeName, "Scale",
+                GameplayFieldValue.FromFloat(GameplayFieldKind.Float32, -1.0), out _);
+            Check(vfxSess.Validate(new HashSet<EntityGuid> { emitterEnt }).Any(d => d.Code == "GSC005" && d.Field == "Scale"),
+                "vfx-0314: GameplayComponentsSession flags non-positive VfxEmitter.Scale with GSC005");
+            Check(vfxSess.Undo(out _) && vfxSess.Validate(new HashSet<EntityGuid> { emitterEnt }).Count == 0 &&
+                  vfxSess.TrySave(new HashSet<EntityGuid> { emitterEnt }, out _, out _),
+                "vfx-0314: VfxEmitter Undo restores valid Scale and TrySave persists sidecar");
+
+            // SceneVfxPreviewOverlay disk fallback -> OpenOrActivateProjectFile -> unsaved edit live-draft hot-reload!
+            var overlayBuilder = new SceneVfxPreviewOverlay();
+            float[] identityWorld =
+            [
+                1, 0, 0, 0,
+                0, 1, 0, 0,
+                0, 0, 1, 0,
+                2, 1, 0, 1,
+            ];
+            var singleInput = new[]
+            {
+                new SceneVfxEntityInput(emitterEnt, identityWorld, explicitCatGuid, Vector3.Zero, 1.0f, 0u, true, false, true, true),
+            };
+            using var wsCoedit = new VfxEditorWorkspaceModel();
+            SceneVfxPreviewBuildResult diskPrev = overlayBuilder.Build(singleInput, idx, wsCoedit, tick: 10, showParticles: true);
+            Check(diskPrev.Group is not null && diskPrev.ActiveEmitterCount == 1 && diskPrev.LiveDraftCount == 0 && diskPrev.PointCount > 1,
+                "vfx-0314: SceneVfxPreviewOverlay simulates disk .vfx.json into depth-tested OverlayGroup");
+
+            bool savedEventFired = false;
+            wsCoedit.DocumentSaved += _ => savedEventFired = true;
+            wsCoedit.OpenOrActivateProjectFile(sparkPath, coeditCatPath);
+            wsCoedit.CommitHumanFieldEdit("smoke", "burstCount", 4.0);
+            Check(wsCoedit.IsActiveDocumentDirty, "vfx-0314: Studio draft is dirty before save");
+            // Re-activating same file must preserve dirty edit (Spec 0298 asset safety).
+            wsCoedit.OpenOrActivateProjectFile(sparkPath, coeditCatPath);
+            Check(wsCoedit.ActiveDocument.FindEmitter("smoke")!.BurstCount == 4u && wsCoedit.IsActiveDocumentDirty,
+                "vfx-0314: OpenOrActivateProjectFile preserves unsaved draft edits");
+
+            SceneVfxPreviewBuildResult livePrev = overlayBuilder.Build(singleInput, idx, wsCoedit, tick: 10, showParticles: true);
+            Check(livePrev.Group is not null && livePrev.LiveDraftCount == 1 && livePrev.PointCount < diskPrev.PointCount,
+                "vfx-0314: SceneVfxPreviewOverlay hot-reloads unsaved Studio draft live before Save");
+            Check(wsCoedit.SaveActive().Ok && savedEventFired,
+                "vfx-0314: SaveActive fires DocumentSaved event for MainWindow refresh");
+
+            // Primitive cap enforcement under heavy multi-emitter stress.
+            var stressInputs = Enumerable.Range(0, 24).Select(i =>
+                new SceneVfxEntityInput(emitterEnt, identityWorld, explicitCatGuid, new Vector3(i, 0, 0), 1.0f, (uint)(i + 1), true, false, true, false)).ToArray();
+            SceneVfxPreviewBuildResult stressPrev = overlayBuilder.Build(stressInputs, idx, wsCoedit, tick: 10, showParticles: true);
+            Check(stressPrev.Group is not null &&
+                  stressPrev.PointCount <= SceneVfxPreviewOverlay.MaxPreviewPoints &&
+                  stressPrev.SegmentCount <= SceneVfxPreviewOverlay.MaxPreviewSegments &&
+                  stressPrev.Group.Points.All(static p =>
+                      float.IsFinite(p.P.X) && float.IsFinite(p.P.Y) && float.IsFinite(p.P.Z) &&
+                      p.SizePixels > 0f && p.Color.R >= 0f && p.Color.R <= 1f && p.Color.A >= 0f && p.Color.A <= 1f),
+                "vfx-0314: SceneVfxPreviewOverlay enforces primitive caps and well-formed overlay invariants under load");
         }
         finally
         {

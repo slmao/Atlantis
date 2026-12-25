@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 using Atlantis.Vfx.Authoring;
@@ -148,6 +149,8 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
     public bool StatusIsWarning { get; private set; }
 
     public event Action? StateChanged;
+    public event Action<string>? DocumentSaved;
+    private string? _loadedCatalogPath;
 
     public VfxEditorWorkspaceModel()
     {
@@ -162,6 +165,7 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
     public int LoadCatalogMeshes(string catalogPath)
     {
         _catalogMeshes = VfxCatalogAssetBrowser.LoadMeshes(catalogPath);
+        _loadedCatalogPath = string.IsNullOrWhiteSpace(catalogPath) ? null : Path.GetFullPath(catalogPath);
         SetStatus($"Loaded {_catalogMeshes.Count} StaticMesh entries from catalog.", warning: false);
         StateChanged?.Invoke();
         return _catalogMeshes.Count;
@@ -387,6 +391,71 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         return doc;
     }
 
+    // Spec 0314 R2: Non-destructive jump from Scene Editor / Project Assets into VFX Studio (preserves dirty drafts).
+    public VfxEffectDocument OpenOrActivateProjectFile(string filePath, string? catalogPath = null)
+    {
+        if (!string.IsNullOrWhiteSpace(catalogPath) && File.Exists(catalogPath))
+        {
+            string fullCatalog = Path.GetFullPath(catalogPath);
+            if (!string.Equals(_loadedCatalogPath, fullCatalog, StringComparison.OrdinalIgnoreCase))
+            {
+                _catalogMeshes = VfxCatalogAssetBrowser.LoadMeshes(fullCatalog);
+                _loadedCatalogPath = fullCatalog;
+            }
+        }
+        return OpenFile(filePath, reload: false);
+    }
+
+    // Spec 0314 R2: Resolves an open in-memory draft (by canonical path first, then documentId) for live Scene Viewport hot-reload.
+    public bool TryGetOpenDocument(string? documentId, string? filePath, out VfxEffectDocument? document, out bool isDirty)
+    {
+        string? fullPath = null;
+        if (!string.IsNullOrWhiteSpace(filePath))
+        {
+            try { fullPath = Path.GetFullPath(filePath); }
+            catch (Exception) { fullPath = null; }
+        }
+
+        if (fullPath is not null)
+        {
+            foreach (string id in _session.DocumentIds)
+            {
+                if (_session.TryGetDocument(id, out VfxEffectDocument candidate, out _, out string? docPath, out _) &&
+                    !string.IsNullOrWhiteSpace(docPath) &&
+                    string.Equals(Path.GetFullPath(docPath), fullPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    document = candidate;
+                    isDirty = _session.IsDocumentDirty(id);
+                    return true;
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(documentId))
+        {
+            if (_session.TryGetDocument(documentId, out VfxEffectDocument exact, out _, out _, out _))
+            {
+                document = exact;
+                isDirty = _session.IsDocumentDirty(documentId);
+                return true;
+            }
+            foreach (string id in _session.DocumentIds)
+            {
+                if (_session.TryGetDocument(id, out VfxEffectDocument candidate, out _, out _, out _) &&
+                    string.Equals(candidate.Id, documentId, StringComparison.Ordinal))
+                {
+                    document = candidate;
+                    isDirty = _session.IsDocumentDirty(id);
+                    return true;
+                }
+            }
+        }
+
+        document = null;
+        isDirty = false;
+        return false;
+    }
+
     public VfxSaveResult SaveActive(string? targetPath = null, bool forceOverwrite = false, string? expectedTargetSha256 = null) =>
         SaveDocumentById(ActiveDocument.Id, targetPath, forceOverwrite, expectedTargetSha256);
 
@@ -396,6 +465,8 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         AppendProtocolLog(res.Ok ? "ok" : "warn", "vfx.save", res.Ok ? $"saved {documentId} -> {res.SavedPath} rev={res.Revision}" : $"{res.ErrorCode}: {res.Message}");
         SetStatus(res.Ok ? res.Message : $"{res.ErrorCode}: {res.Message}", warning: !res.Ok);
         StateChanged?.Invoke();
+        if (res.Ok && !string.IsNullOrWhiteSpace(res.SavedPath))
+            DocumentSaved?.Invoke(res.SavedPath);
         return res;
     }
 
