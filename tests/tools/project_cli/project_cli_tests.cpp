@@ -765,3 +765,72 @@ TEST_CASE("computeAnimCacheStamp, isAnimCacheFresh, iteration_report anim fields
   REQUIRE(foundCli.has_value());
   CHECK(*foundCli == "Atlantis.Animation.Cli.dll");
 }
+
+TEST_CASE("computeVfxCacheStamp, isVfxCacheFresh, iteration_report vfx fields, and VFX publish leak guard (Spec 0310 R3)", "[project_cli]") {
+  TempDir tmp("vfx_stamp_test");
+  const fs::path sdkRoot = tmp.path / "sdk";
+  const fs::path projRoot = tmp.path / "proj";
+  const fs::path vfxSrc = projRoot / "assets" / "vfx";
+  const fs::path vfxOut = projRoot / "cooked" / "vfx_package";
+  REQUIRE(writeFile(sdkRoot / "sdk" / "dotnet" / "vfx_tool" / "Atlantis.Vfx.Cli.dll", "vfx-tool-v1"));
+  REQUIRE(writeFile(projRoot / "assets" / "asset_catalog.txt", "atlantis_asset_catalog_source_version: 1\nentry_count: 0\n"));
+  REQUIRE(writeFile(vfxSrc / "impact_metal.vfx.json", "{\"schema\":\"atlantis.vfx/1\",\"id\":\"fx.impact_metal\"}"));
+
+  pm::SdkManifest sdk;
+  sdk.engineVersion = {0, 1, 0};
+  sdk.tools.vfxTool = "sdk/dotnet/vfx_tool/Atlantis.Vfx.Cli.dll";
+
+  const std::string stamp1 = pcli::computeVfxCacheStamp(sdkRoot, sdk, projRoot);
+  CHECK_FALSE(pcli::isVfxCacheFresh(vfxOut, stamp1));
+  REQUIRE(writeFile(vfxOut / "vfx_package.manifest.json", "{\"schema\":\"atlantis.vfx_package/1\"}"));
+  CHECK_FALSE(pcli::isVfxCacheFresh(vfxOut, stamp1));  // requires vfx_dependencies.json too
+  REQUIRE(writeFile(vfxOut / "vfx_dependencies.json", "{\"schema\":\"atlantis.vfx_dependencies/1\"}"));
+  REQUIRE(writeFile(vfxOut.parent_path() / ".atlantis_vfx_stamp", stamp1));
+  CHECK(pcli::isVfxCacheFresh(vfxOut, stamp1));
+
+  // Mutating a .vfx.json source file invalidates cache stamp immediately.
+  REQUIRE(writeFile(vfxSrc / "impact_metal.vfx.json", "{\"schema\":\"atlantis.vfx/1\",\"id\":\"fx.impact_metal\",\"seed\":99}"));
+  const std::string stamp2 = pcli::computeVfxCacheStamp(sdkRoot, sdk, projRoot);
+  CHECK(stamp2 != stamp1);
+  CHECK_FALSE(pcli::isVfxCacheFresh(vfxOut, stamp2));
+
+  // Mutating assets/asset_catalog.txt also invalidates cache stamp (StaticMesh GUID dependency).
+  REQUIRE(writeFile(projRoot / "assets" / "asset_catalog.txt",
+                    "atlantis_asset_catalog_source_version: 1\nentry_count: 1\n"));
+  const std::string stamp3 = pcli::computeVfxCacheStamp(sdkRoot, sdk, projRoot);
+  CHECK(stamp3 != stamp2);
+
+  pcli::IterationTimingReport rep;
+  rep.command = "build";
+  rep.ok = true;
+  rep.vfxMs = 6.75;
+  rep.vfxCached = true;
+  const std::string json = pcli::serializeIterationReportJson(rep);
+  CHECK(json.find("\"vfxMs\":6.75") != std::string::npos);
+  CHECK(json.find("\"vfxCached\":true") != std::string::npos);
+
+  // Publish boundary enforcement for VFX authoring/CLI binaries and raw .vfx.json sources (ADR 0344).
+  const fs::path cleanPkg = tmp.path / "clean_vfx_pkg";
+  REQUIRE(writeFile(cleanPkg / "Atlantis.Engine.dll", "ok"));
+  REQUIRE(writeFile(cleanPkg / "cooked" / "vfx_package" / "vfx_package.manifest.json", "{}"));
+  REQUIRE(writeFile(cleanPkg / "cooked" / "vfx_package" / "fx_impact_metal.avfx", "AVFX"));
+  CHECK_FALSE(pcli::findForbiddenPublishedAuthoringBinary(cleanPkg).has_value());
+
+  const fs::path badVfxAuth = tmp.path / "bad_vfx_auth";
+  REQUIRE(writeFile(badVfxAuth / "Atlantis.Vfx.Authoring.dll", "forbidden"));
+  auto foundVfxAuth = pcli::findForbiddenPublishedAuthoringBinary(badVfxAuth);
+  REQUIRE(foundVfxAuth.has_value());
+  CHECK(*foundVfxAuth == "Atlantis.Vfx.Authoring.dll");
+
+  const fs::path badVfxCli = tmp.path / "bad_vfx_cli";
+  REQUIRE(writeFile(badVfxCli / "tools" / "Atlantis.Vfx.Cli.dll", "forbidden"));
+  auto foundVfxCli = pcli::findForbiddenPublishedAuthoringBinary(badVfxCli);
+  REQUIRE(foundVfxCli.has_value());
+  CHECK(*foundVfxCli == "Atlantis.Vfx.Cli.dll");
+
+  const fs::path badVfxSrc = tmp.path / "bad_vfx_src";
+  REQUIRE(writeFile(badVfxSrc / "cooked" / "vfx_package" / "impact_metal.vfx.json", "{}"));
+  auto foundVfxSrc = pcli::findForbiddenPublishedAuthoringBinary(badVfxSrc);
+  REQUIRE(foundVfxSrc.has_value());
+  CHECK(*foundVfxSrc == "impact_metal.vfx.json");
+}

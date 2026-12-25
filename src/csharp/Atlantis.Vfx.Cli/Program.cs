@@ -36,6 +36,8 @@ internal static class Program
         string? ticksCsv = null;
         string? renderPath = null;
         string? catalogPath = null;
+        string? cookedCatalogPath = null;
+        string? isolatedPackageDir = null;
         string? tier = null;
         uint? seedOverride = null;
         double? value = null;
@@ -65,6 +67,8 @@ internal static class Program
             else if (a == "--ticks" && i + 1 < args.Length) ticksCsv = args[++i];
             else if (a == "--render-path" && i + 1 < args.Length) renderPath = args[++i];
             else if (a == "--catalog" && i + 1 < args.Length) catalogPath = args[++i];
+            else if (a == "--cooked-catalog" && i + 1 < args.Length) cookedCatalogPath = args[++i];
+            else if (a == "--isolated-package" && i + 1 < args.Length) isolatedPackageDir = args[++i];
             else if (a == "--tier" && i + 1 < args.Length) tier = args[++i];
             else if (a == "--seed" && i + 1 < args.Length && uint.TryParse(args[++i], out uint sd)) seedOverride = sd;
             else if (a == "--value" && i + 1 < args.Length && double.TryParse(args[++i], out double v)) value = v;
@@ -88,6 +92,19 @@ internal static class Program
             if (command == "release-audit")
             {
                 return RunReleaseAudit(dirPath, catalogPath, outPath, (uint)Math.Max(0, maxTick), tier ?? "desktop");
+            }
+            if (command == "validate" && !string.IsNullOrWhiteSpace(dirPath) && string.IsNullOrWhiteSpace(sessionPath) &&
+                string.IsNullOrWhiteSpace(filePath) && string.IsNullOrWhiteSpace(docId))
+            {
+                return RunValidateDirectory(dirPath, catalogPath, cookedCatalogPath, (uint)Math.Max(0, maxTick), tier ?? "desktop");
+            }
+            if (command == "package")
+            {
+                return RunPackage(dirPath, outPath, catalogPath, cookedCatalogPath, (uint)Math.Max(0, maxTick), tier ?? "desktop");
+            }
+            if (command == "release-check")
+            {
+                return RunReleaseCheck(isolatedPackageDir, dirPath, catalogPath, cookedCatalogPath, outPath, (uint)Math.Max(0, maxTick), tier ?? "desktop");
             }
             if (command == "preview-vulkan")
             {
@@ -208,6 +225,83 @@ internal static class Program
         }
         Console.WriteLine(json);
         return report.Passed ? 0 : 1;
+    }
+
+    private static int RunValidateDirectory(
+        string dirPath,
+        string? catalogPath,
+        string? cookedCatalogPath,
+        uint maxTick,
+        string targetTier)
+    {
+        VfxDirectoryValidationResult res = VfxPackageBuilder.ValidateDirectory(
+            dirPath, catalogPath, cookedCatalogPath, maxTick, targetTier);
+        Console.WriteLine(VfxPackageBuilder.SerializeCompact(res));
+        return res.Ok ? 0 : 1;
+    }
+
+    private static int RunPackage(
+        string? dirPath,
+        string? outDir,
+        string? catalogPath,
+        string? cookedCatalogPath,
+        uint maxTick,
+        string targetTier)
+    {
+        if (string.IsNullOrWhiteSpace(dirPath) || string.IsNullOrWhiteSpace(outDir))
+        {
+            throw new ArgumentException("package requires --dir <projectOrVfxDir> --out <packageDir> [--catalog <path>] [--cooked-catalog <path>] [--tier desktop|mobile].");
+        }
+        VfxPackageBuildResult res = VfxPackageBuilder.BuildPackage(
+            dirPath, outDir, catalogPath, cookedCatalogPath, maxTick, targetTier);
+        Console.WriteLine(VfxPackageBuilder.SerializeCompact(new
+        {
+            ok = res.Ok,
+            outputDirectory = res.OutputDirectory,
+            targetTier = res.TargetTier,
+            manifestPath = res.ManifestPath,
+            dependenciesManifestPath = res.DependenciesManifestPath,
+            dependencyDigest = res.DependencyDigest,
+            effectCount = res.Manifest?.Effects.Count ?? 0,
+            meshDependencyCount = res.Dependencies?.MeshDependencyCount ?? 0,
+            textureSlotDependencyCount = res.Dependencies?.TextureSlotDependencyCount ?? 0,
+            errors = res.Errors,
+            warnings = res.Warnings,
+        }));
+        return res.Ok ? 0 : 1;
+    }
+
+    private static int RunReleaseCheck(
+        string? isolatedPackageDir,
+        string? dirPath,
+        string? catalogPath,
+        string? cookedCatalogPath,
+        string? outPath,
+        uint maxTick,
+        string targetTier)
+    {
+        VfxReleaseCheckReport report;
+        if (!string.IsNullOrWhiteSpace(isolatedPackageDir))
+        {
+            report = VfxPackageBuilder.VerifyIsolatedPackage(isolatedPackageDir, targetTier, cookedCatalogPath);
+        }
+        else if (!string.IsNullOrWhiteSpace(dirPath))
+        {
+            report = VfxPackageBuilder.VerifyDirectoryRelease(dirPath, catalogPath, cookedCatalogPath, maxTick, targetTier);
+        }
+        else
+        {
+            throw new ArgumentException("release-check requires --isolated-package <pkgDir> or --dir <projectOrVfxDir> [--cooked-catalog <path>] [--tier desktop|mobile].");
+        }
+
+        if (!string.IsNullOrWhiteSpace(outPath))
+        {
+            string? dir = Path.GetDirectoryName(Path.GetFullPath(outPath));
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(outPath, VfxPackageBuilder.SerializeIndented(report), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+        Console.WriteLine(VfxPackageBuilder.SerializeCompact(report));
+        return report.Ok ? 0 : 1;
     }
 
     private static int RunPreviewVulkan(
@@ -335,9 +429,9 @@ internal static class Program
 
     private static void PrintUsage()
     {
-        Console.WriteLine("Atlantis VFX CLI (Spec 0291-0296)");
-        Console.WriteLine("Commands: describe | create | validate | propose | preview | review | history | compile | batch-verify | release-audit | preview-vulkan | save");
-        Console.WriteLine("Options:  --session <vfx-session.json> | --dir <dir> | --file <file.vfx.json> | --catalog <asset_catalog.txt>");
+        Console.WriteLine("Atlantis VFX CLI (Spec 0291-0296, 0310)");
+        Console.WriteLine("Commands: describe | create | validate | package | release-check | propose | preview | review | history | compile | batch-verify | release-audit | preview-vulkan | save");
+        Console.WriteLine("Options:  --session <vfx-session.json> | --dir <dir> | --file <file.vfx.json> | --isolated-package <pkgDir> | --catalog <asset_catalog.txt> | --cooked-catalog <cooked/asset_catalog.txt>");
         Console.WriteLine("          --doc <id> --template <impact_metal|muzzle_flash|smoke_column|fire_loop|ribbon_trail|firework_burst|arcane_vortex|debris_shatter|gpu_ember_storm|custom_mesh_barrage|blank>");
         Console.WriteLine("          --emitter <id> --field <name> --value <num> --ops <json> --expected-rev <n> --request-id <id>");
         Console.WriteLine("          --proposal-id <id> --accept --max-tick <n> --out <path> --allow-writes --allow-save");

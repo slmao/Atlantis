@@ -835,6 +835,127 @@ struct AnimCliResult {
   return R::Ok(std::move(res));
 }
 
+[[nodiscard]] bool isVfxAuthoringFileName(std::string_view fname) noexcept {
+  return fname.ends_with(".vfx.json");
+}
+
+[[nodiscard]] bool hasProjectVfxAssets(const fs::path& projectRoot) {
+  std::error_code ec;
+  const fs::path assetsDir = projectRoot / "assets";
+  if (!fs::is_directory(assetsDir, ec)) return false;
+  for (const auto& entry : fs::recursive_directory_iterator(assetsDir, ec)) {
+    if (!entry.is_regular_file(ec)) continue;
+    if (isVfxAuthoringFileName(entry.path().filename().string())) return true;
+  }
+  return false;
+}
+
+struct VfxCliResult {
+  bool ok = true;
+  bool cached = false;
+  std::string diagnosticsArray = "[]";
+  std::string rawOutput;
+};
+
+[[nodiscard]] atlantis::Result<VfxCliResult, std::string> runVfxCliCheck(
+    const fs::path& sdkRoot, const pm::SdkManifest& sdk, const fs::path& projectRoot) {
+  using R = atlantis::Result<VfxCliResult, std::string>;
+  if (!hasProjectVfxAssets(projectRoot)) return R::Ok(VfxCliResult{});
+  if (!sdk.tools.vfxTool.has_value()) return R::Err("SDK vfxTool unavailable for VFX asset validation");
+  const fs::path toolDll = sdkRoot / fs::path(*sdk.tools.vfxTool);
+  std::error_code ec;
+  if (!fs::is_regular_file(toolDll, ec)) return R::Err("SDK vfxTool not found: " + toolDll.generic_string());
+
+  std::vector<std::string> args = {toolDll.generic_string(), "validate", "--dir", projectRoot.generic_string()};
+  const fs::path catalogPath = projectRoot / "assets" / "asset_catalog.txt";
+  if (fs::is_regular_file(catalogPath, ec)) {
+    args.push_back("--catalog");
+    args.push_back(catalogPath.generic_string());
+  }
+  const auto proc = detail::runChildProcess("dotnet", args, projectRoot, {}, true);
+  if (!proc.started) return R::Err("failed to launch Atlantis.Vfx.Cli: " + proc.launchError);
+  VfxCliResult res;
+  res.ok = (proc.exitCode == 0);
+  res.rawOutput = proc.output;
+  res.diagnosticsArray = extractJsonArrayField(proc.output, "errors");
+  return R::Ok(std::move(res));
+}
+
+[[nodiscard]] atlantis::Result<VfxCliResult, std::string> runVfxCliBuildPackage(
+    const fs::path& sdkRoot, const pm::SdkManifest& sdk, const fs::path& projectRoot,
+    const fs::path& vfxOutDir, std::string_view tier = "desktop",
+    const std::optional<fs::path>& cookedCatalog = std::nullopt,
+    CookCacheMode cacheMode = CookCacheMode::FreshNoStamp) {
+  using R = atlantis::Result<VfxCliResult, std::string>;
+  if (!hasProjectVfxAssets(projectRoot)) return R::Ok(VfxCliResult{});
+  if (!sdk.tools.vfxTool.has_value()) return R::Err("SDK vfxTool unavailable for VFX asset packaging");
+  const fs::path toolDll = sdkRoot / fs::path(*sdk.tools.vfxTool);
+  std::error_code ec;
+  if (!fs::is_regular_file(toolDll, ec)) return R::Err("SDK vfxTool not found: " + toolDll.generic_string());
+
+  std::string vfxStamp;
+  if (cacheMode != CookCacheMode::FreshNoStamp) {
+    vfxStamp = computeVfxCacheStamp(sdkRoot, sdk, projectRoot);
+    if (cacheMode == CookCacheMode::Incremental && isVfxCacheFresh(vfxOutDir, vfxStamp)) {
+      VfxCliResult cached;
+      cached.ok = true;
+      cached.cached = true;
+      return R::Ok(std::move(cached));
+    }
+  }
+
+  std::vector<std::string> args = {
+      toolDll.generic_string(), "package",
+      "--dir", projectRoot.generic_string(),
+      "--out", vfxOutDir.generic_string(),
+      "--tier", std::string(tier)};
+  const fs::path catalogPath = projectRoot / "assets" / "asset_catalog.txt";
+  if (fs::is_regular_file(catalogPath, ec)) {
+    args.push_back("--catalog");
+    args.push_back(catalogPath.generic_string());
+  }
+  if (cookedCatalog.has_value() && fs::is_regular_file(*cookedCatalog, ec)) {
+    args.push_back("--cooked-catalog");
+    args.push_back(cookedCatalog->generic_string());
+  }
+  const auto proc = detail::runChildProcess("dotnet", args, projectRoot, {}, true);
+  if (!proc.started) return R::Err("failed to launch Atlantis.Vfx.Cli: " + proc.launchError);
+  VfxCliResult res;
+  res.ok = (proc.exitCode == 0);
+  res.rawOutput = proc.output;
+  res.diagnosticsArray = extractJsonArrayField(proc.output, "errors");
+  if (res.ok && cacheMode != CookCacheMode::FreshNoStamp && !vfxStamp.empty()) {
+    (void)writeFileText(vfxOutDir.parent_path() / ".atlantis_vfx_stamp", vfxStamp);
+  }
+  return R::Ok(std::move(res));
+}
+
+[[nodiscard]] atlantis::Result<VfxCliResult, std::string> runVfxCliIsolatedVerify(
+    const fs::path& sdkRoot, const pm::SdkManifest& sdk, const fs::path& vfxPackageDir,
+    std::string_view tier = "desktop", const std::optional<fs::path>& cookedCatalog = std::nullopt) {
+  using R = atlantis::Result<VfxCliResult, std::string>;
+  if (!sdk.tools.vfxTool.has_value()) return R::Err("SDK vfxTool unavailable for isolated VFX package verification");
+  const fs::path toolDll = sdkRoot / fs::path(*sdk.tools.vfxTool);
+  std::error_code ec;
+  if (!fs::is_regular_file(toolDll, ec)) return R::Err("SDK vfxTool not found: " + toolDll.generic_string());
+
+  std::vector<std::string> args = {
+      toolDll.generic_string(), "release-check",
+      "--isolated-package", vfxPackageDir.generic_string(),
+      "--tier", std::string(tier)};
+  if (cookedCatalog.has_value() && fs::is_regular_file(*cookedCatalog, ec)) {
+    args.push_back("--cooked-catalog");
+    args.push_back(cookedCatalog->generic_string());
+  }
+  const auto proc = detail::runChildProcess("dotnet", args, vfxPackageDir, {}, true);
+  if (!proc.started) return R::Err("failed to launch Atlantis.Vfx.Cli: " + proc.launchError);
+  VfxCliResult res;
+  res.ok = (proc.exitCode == 0);
+  res.rawOutput = proc.output;
+  res.diagnosticsArray = extractJsonArrayField(proc.output, "errors");
+  return R::Ok(std::move(res));
+}
+
 [[nodiscard]] bool hasValidationOrRuntimeError(std::string_view output) noexcept {
   return output.find("[ERROR]") != std::string_view::npos ||
          output.find("Validation Error") != std::string_view::npos ||
@@ -1168,6 +1289,51 @@ bool isAnimCacheFresh(const fs::path& animOutDir, std::string_view expectedStamp
   return readFileText(stampFile) == expectedStamp;
 }
 
+std::string computeVfxCacheStamp(const fs::path& sdkRoot, const pm::SdkManifest& sdk, const fs::path& projectRoot) {
+  std::ostringstream ss;
+  ss << "vfx_stamp_v1\n";
+  ss << "engine=" << pm::toString(sdk.engineVersion) << '\n';
+  if (sdk.tools.vfxTool.has_value()) {
+    ss << "tool=" << fileStampToken(sdkRoot / fs::path(*sdk.tools.vfxTool)) << '\n';
+  }
+  std::error_code ec;
+  const fs::path projManifest = projectRoot / "atlantis.project.json";
+  if (fs::is_regular_file(projManifest, ec)) {
+    ss << "manifest=" << fileStampToken(projManifest) << '\n';
+  }
+  const fs::path assetCatalog = projectRoot / "assets" / "asset_catalog.txt";
+  if (fs::is_regular_file(assetCatalog, ec)) {
+    ss << "catalog=" << fileStampToken(assetCatalog) << '\n';
+  }
+  std::vector<fs::path> files;
+  for (const char* sub : {"assets", "content"}) {
+    const fs::path dir = projectRoot / sub;
+    if (!fs::is_directory(dir, ec)) continue;
+    for (const auto& entry : fs::recursive_directory_iterator(dir, ec)) {
+      if (!entry.is_regular_file(ec)) continue;
+      if (isVfxAuthoringFileName(entry.path().filename().string())) {
+        files.push_back(entry.path());
+      }
+    }
+  }
+  std::sort(files.begin(), files.end());
+  for (const fs::path& f : files) {
+    ss << "vfx=" << fs::relative(f, projectRoot, ec).generic_string() << '|' << fileStampToken(f) << '\n';
+  }
+  return ss.str();
+}
+
+bool isVfxCacheFresh(const fs::path& vfxOutDir, std::string_view expectedStamp) {
+  std::error_code ec;
+  const fs::path manifest = vfxOutDir / "vfx_package.manifest.json";
+  const fs::path deps = vfxOutDir / "vfx_dependencies.json";
+  const fs::path stampFile = vfxOutDir.parent_path() / ".atlantis_vfx_stamp";
+  if (!fs::is_regular_file(manifest, ec) || !fs::is_regular_file(deps, ec) || !fs::is_regular_file(stampFile, ec)) {
+    return false;
+  }
+  return readFileText(stampFile) == expectedStamp;
+}
+
 std::optional<std::string> findForbiddenPublishedAuthoringBinary(const fs::path& rootDir) {
   std::error_code ec;
   if (!fs::is_directory(rootDir, ec)) return std::nullopt;
@@ -1175,7 +1341,9 @@ std::optional<std::string> findForbiddenPublishedAuthoringBinary(const fs::path&
     if (!entry.is_regular_file(ec)) continue;
     const std::string fname = entry.path().filename().string();
     if (fname.starts_with("Atlantis.Ui.Authoring") || fname.starts_with("Atlantis.Ui.Cli") ||
-        fname.starts_with("Atlantis.Animation.Authoring") || fname.starts_with("Atlantis.Animation.Cli")) {
+        fname.starts_with("Atlantis.Animation.Authoring") || fname.starts_with("Atlantis.Animation.Cli") ||
+        fname.starts_with("Atlantis.Vfx.Authoring") || fname.starts_with("Atlantis.Vfx.Cli") ||
+        fname.ends_with(".vfx.json")) {
       return fname;
     }
   }
@@ -1302,6 +1470,7 @@ std::string serializeIterationReportJson(const IterationTimingReport& report) {
      << ",\"componentsMs\":" << formatFixed2(report.componentsMs)
      << ",\"uiMs\":" << formatFixed2(report.uiMs)
      << ",\"animMs\":" << formatFixed2(report.animMs)
+     << ",\"vfxMs\":" << formatFixed2(report.vfxMs)
      << ",\"launchMs\":" << formatFixed2(report.launchMs)
      << ",\"totalMs\":" << formatFixed2(report.totalMs)
      << ",\"cookCached\":" << (report.cookCached ? "true" : "false")
@@ -1310,6 +1479,7 @@ std::string serializeIterationReportJson(const IterationTimingReport& report) {
      << ",\"componentsCached\":" << (report.componentsCached ? "true" : "false")
      << ",\"uiCached\":" << (report.uiCached ? "true" : "false")
      << ",\"animCached\":" << (report.animCached ? "true" : "false")
+     << ",\"vfxCached\":" << (report.vfxCached ? "true" : "false")
      << ",\"diagnostics\":";
   appendDiagnosticsJson(ss, report.diagnostics);
   ss << "}\n";
@@ -1838,13 +2008,38 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       animRawOutput = animRes.value().rawOutput;
     }
 
-    const bool overallHealthy = report.healthy() && componentsHealthy && uiHealthy && animHealthy;
+    // Validate optional VFX authoring documents via SDK-staged Atlantis.Vfx.Cli (Spec 0310 / ADR 0344).
+    bool vfxHealthy = true;
+    std::string vfxDiagArr = "[]";
+    std::string vfxRawOutput;
+    const bool hasVfx = hasProjectVfxAssets(projectRoot);
+    if (hasVfx) {
+      if (sdkRootOpt.isErr()) {
+        err << "atlantis_project: VFX assets found, but SDK could not be resolved (" << sdkRootOpt.error() << ")\n";
+        return kExitCommandFailed;
+      }
+      auto sdkMan = pm::loadSdkManifest(sdkRootOpt.value() / "sdk_manifest.json");
+      if (sdkMan.isErr() || !sdkMan.value().tools.vfxTool.has_value()) {
+        err << "atlantis_project: SDK vfxTool unavailable for VFX asset validation\n";
+        return kExitCommandFailed;
+      }
+      auto vfxRes = runVfxCliCheck(sdkRootOpt.value(), sdkMan.value(), projectRoot);
+      if (vfxRes.isErr()) {
+        err << "atlantis_project: VFX check failed: " << vfxRes.error() << '\n';
+        return kExitCommandFailed;
+      }
+      vfxHealthy = vfxRes.value().ok;
+      vfxDiagArr = vfxRes.value().diagnosticsArray;
+      vfxRawOutput = vfxRes.value().rawOutput;
+    }
+
+    const bool overallHealthy = report.healthy() && componentsHealthy && uiHealthy && animHealthy && vfxHealthy;
     if (command.json) {
       std::string diagJson = pm::serializeDiagnosticsJson(
-          report, impactView, impactPtr, componentsHealthy && uiHealthy && animHealthy,
+          report, impactView, impactPtr, componentsHealthy && uiHealthy && animHealthy && vfxHealthy,
           compDiagArr.has_value() ? std::optional<std::string_view>(*compDiagArr) : std::nullopt,
           compImpactArr.has_value() ? std::optional<std::string_view>(*compImpactArr) : std::nullopt);
-      if ((hasUi || hasAnim) && diagJson.size() >= 2 && diagJson.rfind("}\n") == diagJson.size() - 2) {
+      if ((hasUi || hasAnim || hasVfx) && diagJson.size() >= 2 && diagJson.rfind("}\n") == diagJson.size() - 2) {
         diagJson.resize(diagJson.size() - 2);
         if (hasUi) {
           diagJson += ",\"uiHealthy\":";
@@ -1857,6 +2052,12 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
           diagJson += (animHealthy ? "true" : "false");
           diagJson += ",\"animDiagnostics\":";
           diagJson += animDiagArr;
+        }
+        if (hasVfx) {
+          diagJson += ",\"vfxHealthy\":";
+          diagJson += (vfxHealthy ? "true" : "false");
+          diagJson += ",\"vfxDiagnostics\":";
+          diagJson += vfxDiagArr;
         }
         diagJson += "}\n";
       }
@@ -1883,6 +2084,9 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
         }
         if (!animHealthy) {
           out << "[ERROR] anim-diagnostics: " << (!animDiagArr.empty() ? animDiagArr : animRawOutput) << '\n';
+        }
+        if (!vfxHealthy) {
+          out << "[ERROR] vfx-diagnostics: " << (!vfxDiagArr.empty() ? vfxDiagArr : vfxRawOutput) << '\n';
         }
       }
       if (command.impactQuery.has_value()) {
@@ -2204,6 +2408,18 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       }
       report.animCached = animRes.value().cached;
     }
+    if (hasProjectVfxAssets(ctx.projectRoot)) {
+      const auto vfxStart = Clock::now();
+      auto vfxRes = runVfxCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, cookedDir / "vfx_package",
+                                          "desktop", cookedDir / "asset_catalog.txt", cacheMode);
+      report.vfxMs = elapsedMs(vfxStart);
+      if (vfxRes.isErr() || !vfxRes.value().ok) {
+        const std::string detail = vfxRes.isErr() ? vfxRes.error() : vfxRes.value().diagnosticsArray;
+        report.diagnostics.push_back(ScriptDiagnostic{"vfx", "error", "VFX", detail, "", 0, 0, detail});
+        return finishBuild(false, cooked.value().assetCount, "VFX validation/packaging failed: " + detail);
+      }
+      report.vfxCached = vfxRes.value().cached;
+    }
     return finishBuild(true, cooked.value().assetCount, "");
   }
 
@@ -2296,6 +2512,21 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
         return kExitCommandFailed;
       }
       report.animCached = animRes.value().cached;
+    }
+    if (!command.skipBuild && hasProjectVfxAssets(ctx.projectRoot)) {
+      const auto vfxStart = Clock::now();
+      auto vfxRes = runVfxCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, cookedDir / "vfx_package",
+                                          "desktop", cookedDir / "asset_catalog.txt", cacheMode);
+      report.vfxMs = elapsedMs(vfxStart);
+      if (vfxRes.isErr() || !vfxRes.value().ok) {
+        const std::string detail = vfxRes.isErr() ? vfxRes.error() : vfxRes.value().diagnosticsArray;
+        report.totalMs = elapsedMs(totalStart);
+        report.diagnostics.push_back(ScriptDiagnostic{"vfx", "error", "VFX", detail, "", 0, 0, detail});
+        writeIterationReportIfRequested(command, report);
+        err << "atlantis_project: VFX validation/packaging failed: " << detail << '\n';
+        return kExitCommandFailed;
+      }
+      report.vfxCached = vfxRes.value().cached;
     }
 
     const fs::path exe = builtExecutablePath(ctx, command.config);
@@ -2527,6 +2758,21 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       }
       report.animCached = animRes.value().cached;
     }
+    if (hasProjectVfxAssets(ctx.projectRoot)) {
+      const auto vfxStart = Clock::now();
+      auto vfxRes = runVfxCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, cookedDir / "vfx_package",
+                                          "desktop", cookedDir / "asset_catalog.txt", cacheMode);
+      report.vfxMs = elapsedMs(vfxStart);
+      if (vfxRes.isErr() || !vfxRes.value().ok) {
+        allOk = false;
+        const std::string detail = vfxRes.isErr() ? vfxRes.error() : vfxRes.value().diagnosticsArray;
+        report.diagnostics.push_back(ScriptDiagnostic{"vfx", "error", "VFX", detail, "", 0, 0, detail});
+        stages.push_back({"vfx", false, detail});
+        emitSummary();
+        return kExitCommandFailed;
+      }
+      report.vfxCached = vfxRes.value().cached;
+    }
     stages.push_back({"build", true,
                       "dotnet build (" + command.config + ") " +
                           (report.buildCached ? "cached" : (report.noRestoreUsed ? "succeeded (--no-restore)" : "succeeded"))});
@@ -2717,6 +2963,23 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
         }
         hasAnimPackage = true;
       }
+      bool hasVfxPackage = false;
+      if (hasProjectVfxAssets(ctx.projectRoot)) {
+        const fs::path vfxPkgDir = assetsBundle / "cooked" / "vfx_package";
+        const fs::path cookedCatalog = assetsBundle / "cooked" / "asset_catalog.txt";
+        auto vfxRes = runVfxCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, vfxPkgDir,
+                                            "mobile", cookedCatalog, CookCacheMode::FreshNoStamp);
+        if (vfxRes.isErr() || !vfxRes.value().ok) {
+          return failPublish("VFX validation/packaging failed: " +
+                             (vfxRes.isErr() ? vfxRes.error() : vfxRes.value().diagnosticsArray));
+        }
+        auto isoRes = runVfxCliIsolatedVerify(ctx.sdkRoot, ctx.sdk, vfxPkgDir, "mobile", cookedCatalog);
+        if (isoRes.isErr() || !isoRes.value().ok) {
+          return failPublish("isolated VFX package verification failed: " +
+                             (isoRes.isErr() ? isoRes.error() : isoRes.value().diagnosticsArray));
+        }
+        hasVfxPackage = true;
+      }
       if (auto forbidden = findForbiddenPublishedAuthoringBinary(assetsBundle); forbidden.has_value()) {
         return failPublish("forbidden authoring binary found in published Android bundle: " + *forbidden);
       }
@@ -2736,6 +2999,9 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
               << "  \"componentsManifest\": \"cooked/scene_components_manifest.json\"";
       if (hasAnimPackage) {
         pkgJson << ",\n  \"animPackage\": \"cooked/anim_package/anim_package.manifest.json\"";
+      }
+      if (hasVfxPackage) {
+        pkgJson << ",\n  \"vfxPackage\": \"cooked/vfx_package/vfx_package.manifest.json\"";
       }
       pkgJson << "\n}\n";
       if (!writeFileText(assetsBundle / "package_manifest.json", pkgJson.str()) ||
@@ -2960,7 +3226,24 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       }
       hasAnimPackage = true;
     }
-    // Enforce ADR 0278/0286/0339: published standalone games never ship UI or Animation authoring/CLI binaries.
+    bool hasVfxPackage = false;
+    if (hasProjectVfxAssets(ctx.projectRoot)) {
+      const fs::path vfxPkgDir = stagingDir / "cooked" / "vfx_package";
+      const fs::path cookedCatalog = stagingDir / "cooked" / "asset_catalog.txt";
+      auto vfxRes = runVfxCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, vfxPkgDir,
+                                          "desktop", cookedCatalog, CookCacheMode::FreshNoStamp);
+      if (vfxRes.isErr() || !vfxRes.value().ok) {
+        return failPublish("VFX validation/packaging failed: " +
+                           (vfxRes.isErr() ? vfxRes.error() : vfxRes.value().diagnosticsArray));
+      }
+      auto isoRes = runVfxCliIsolatedVerify(ctx.sdkRoot, ctx.sdk, vfxPkgDir, "desktop", cookedCatalog);
+      if (isoRes.isErr() || !isoRes.value().ok) {
+        return failPublish("isolated VFX package verification failed: " +
+                           (isoRes.isErr() ? isoRes.error() : isoRes.value().diagnosticsArray));
+      }
+      hasVfxPackage = true;
+    }
+    // Enforce ADR 0278/0286/0339/0344: published standalone games never ship UI, Animation, or VFX authoring/CLI binaries or .vfx.json sources.
     if (auto forbidden = findForbiddenPublishedAuthoringBinary(stagingDir); forbidden.has_value()) {
       return failPublish("forbidden authoring binary found in published package: " + *forbidden);
     }
@@ -2980,6 +3263,9 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
             << "  \"componentsManifest\": \"cooked/scene_components_manifest.json\"";
     if (hasAnimPackage) {
       pkgJson << ",\n  \"animPackage\": \"cooked/anim_package/anim_package.manifest.json\"";
+    }
+    if (hasVfxPackage) {
+      pkgJson << ",\n  \"vfxPackage\": \"cooked/vfx_package/vfx_package.manifest.json\"";
     }
     pkgJson << "\n}\n";
     if (!writeFileText(stagingDir / "package_manifest.json", pkgJson.str())) {

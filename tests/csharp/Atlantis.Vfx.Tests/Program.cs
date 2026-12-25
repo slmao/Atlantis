@@ -1055,11 +1055,207 @@ internal static class Program
                       mobileAudit.Assets.Any(a => a.DocumentId == "fx.gpu_ember_storm" && !a.Passed &&
                                                   a.Messages.Any(m => m.Contains("MobileBudgetExceeded"))),
                     "Mobile tier fails gpu_ember_storm with MobileBudgetExceeded");
+
+                // Spec 0310 R1-R2 / ADR 0344 D1: Project packaging, StaticMesh/texture dependency isolation,
+                // deleted-source isolated release-check, tamper/leak guards, and desktop vs mobile tier gates.
+                TestVfxProjectPackagingAndIsolation(cliDll);
             }
         }
         finally
         {
             if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+        }
+    }
+
+    private static void TestVfxProjectPackagingAndIsolation(string? cliDll)
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"atlantis_vfx_pkg_{Guid.NewGuid():N}");
+        string srcProject = Path.Combine(root, "source_project");
+        string isolatedBundle = Path.Combine(root, "isolated_bundle");
+        try
+        {
+            string assetsDir = Path.Combine(srcProject, "assets");
+            string vfxDir = Path.Combine(assetsDir, "vfx");
+            string cookedDir = Path.Combine(srcProject, "cooked");
+            string cookedMeshesDir = Path.Combine(cookedDir, "meshes");
+            Directory.CreateDirectory(vfxDir);
+            Directory.CreateDirectory(cookedMeshesDir);
+
+            const string sphereGuid = "2a7871dd-c3f2-4561-8d94-2a5d4982bc06";
+            const string impactGuid = "a1f20285-0001-4a2b-8c3d-100000000001";
+            string srcCatalog = Path.Combine(assetsDir, "asset_catalog.txt");
+            File.WriteAllText(srcCatalog,
+                "atlantis_asset_catalog_source_version: 1\n" +
+                "entry_count: 2\n" +
+                $"asset: guid={sphereGuid} type=mesh root=assets path=meshes/pbr_dimpled_sphere.mesh.txt\n" +
+                $"asset: guid={impactGuid} type=vfx root=assets path=vfx/impact_metal.vfx.json\n",
+                new UTF8Encoding(false));
+
+            string cookedMeshFile = Path.Combine(cookedMeshesDir, "pbr_dimpled_sphere.amesh");
+            File.WriteAllBytes(cookedMeshFile, [0x41, 0x4D, 0x53, 0x48, 0x01, 0x00, 0x00, 0x00]);
+            string cookedCatalog = Path.Combine(cookedDir, "asset_catalog.txt");
+            File.WriteAllText(cookedCatalog,
+                "atlantis_asset_catalog_version: 1\n" +
+                "record_count: 1\n" +
+                $"record: guid={sphereGuid} asset_id=0000000000000001 type=mesh source=assets:meshes/pbr_dimpled_sphere.mesh.txt artifact=meshes/pbr_dimpled_sphere.amesh metadata=meshes/pbr_dimpled_sphere.amesh.meta artifact_schema=1 source_schema=1 tool=cooker deps=0\n",
+                new UTF8Encoding(false));
+
+            // 1. Write mobile-clean ribbon_trail + textured custom effect + custom_mesh_barrage.
+            VfxEffectDocument texDoc = VfxEffectDocument.CreateImpactMetal();
+            texDoc.Emitters[0].ProceduralShape = VfxProceduralKind.Texture;
+            texDoc.Emitters[0].TextureSlotIndex = 3u;
+            File.WriteAllText(Path.Combine(vfxDir, "impact_metal.vfx.json"), texDoc.Serialize(true), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(vfxDir, "ribbon_trail.vfx.json"), VfxEffectDocument.CreateRibbonTrail().Serialize(true), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(vfxDir, "custom_mesh_barrage.vfx.json"), VfxEffectDocument.CreateCustomMeshBarrage().Serialize(true), new UTF8Encoding(false));
+
+            // 2. Directory validation & packaging via API + CLI.
+            VfxDirectoryValidationResult valOk = VfxPackageBuilder.ValidateDirectory(srcProject, srcCatalog, cookedCatalog, 72u, "desktop");
+            Check(valOk.Ok && valOk.TotalAssets == 3 && valOk.PassedAssets == 3 && valOk.Errors.Count == 0,
+                "Spec 0310: ValidateDirectory passes 3-asset project with StaticMesh & texture slot");
+
+            string pkgDir = Path.Combine(cookedDir, "vfx_package");
+            VfxPackageBuildResult built = VfxPackageBuilder.BuildPackage(srcProject, pkgDir, srcCatalog, cookedCatalog, 72u, "desktop");
+            Check(built.Ok && built.Manifest is not null && built.Dependencies is not null &&
+                  !string.IsNullOrEmpty(built.DependencyDigest),
+                "Spec 0310: BuildPackage succeeds and emits manifests + dependencyDigest");
+            Check(built.Manifest!.Effects.Count == 3 &&
+                  built.Dependencies!.MeshDependencyCount == 1 &&
+                  built.Dependencies.MeshDependencies[0].Guid == sphereGuid &&
+                  built.Dependencies.MeshDependencies[0].CookedArtifactPath == "meshes/pbr_dimpled_sphere.amesh" &&
+                  built.Dependencies.TextureSlotDependencies.Any(static t => t.SlotIndex == 0u && t.ReferencedBy.Contains("fx.ribbon_trail")) &&
+                  built.Dependencies.TextureSlotDependencies.Any(static t => t.SlotIndex == 3u && t.ReferencedBy.Contains("fx.impact_metal")),
+                "Spec 0310: Dependencies manifest records StaticMesh GUID + cooked artifact path + texture slots 0 & 3");
+            Check(Directory.GetFiles(pkgDir, "*.vfx.json", SearchOption.AllDirectories).Length == 0,
+                "Spec 0310: No raw .vfx.json files copied into cooked/vfx_package");
+
+            // 3. Duplicate documentId and unresolved StaticMesh GUID rejection.
+            string dupPath = Path.Combine(vfxDir, "impact_metal_copy.vfx.json");
+            File.WriteAllText(dupPath, texDoc.Serialize(true), new UTF8Encoding(false));
+            VfxDirectoryValidationResult valDup = VfxPackageBuilder.ValidateDirectory(srcProject, srcCatalog, cookedCatalog);
+            Check(!valDup.Ok && valDup.Errors.Any(static e => e.Code == "DuplicateDocumentId"),
+                "Spec 0310: DuplicateDocumentId rejected during directory validation");
+            File.Delete(dupPath);
+
+            VfxEffectDocument missingMeshDoc = VfxEffectDocument.CreateCustomMeshBarrage();
+            missingMeshDoc.Id = "fx.missing_mesh_test";
+            missingMeshDoc.Emitters[0].CustomMeshAssetGuid = "99999999-9999-4999-8999-999999999999";
+            string missingMeshPath = Path.Combine(vfxDir, "missing_mesh.vfx.json");
+            File.WriteAllText(missingMeshPath, missingMeshDoc.Serialize(true), new UTF8Encoding(false));
+            VfxDirectoryValidationResult valMissingMesh = VfxPackageBuilder.ValidateDirectory(srcProject, srcCatalog, cookedCatalog);
+            Check(!valMissingMesh.Ok &&
+                  valMissingMesh.Errors.Any(static e => e.Code == "UnresolvedCustomMeshGuid") &&
+                  valMissingMesh.Errors.Any(static e => e.Code == "MissingCookedMeshDependency"),
+                "Spec 0310: Unresolved/uncooked customMeshAssetGuid fails with exact error codes");
+            File.Delete(missingMeshPath);
+
+            // 4. Mobile tier rejects GpuCompute asset while desktop passes it.
+            string gpuPath = Path.Combine(vfxDir, "gpu_ember_storm.vfx.json");
+            File.WriteAllText(gpuPath, VfxEffectDocument.CreateGpuEmberStorm().Serialize(true), new UTF8Encoding(false));
+            VfxPackageBuildResult mobileFail = VfxPackageBuilder.BuildPackage(srcProject, Path.Combine(root, "mobile_fail_pkg"), srcCatalog, cookedCatalog, 72u, "mobile");
+            Check(!mobileFail.Ok && mobileFail.Errors.Any(static e => e.Code == "MobileBudgetExceeded"),
+                "Spec 0310: BuildPackage --tier mobile rejects gpu_ember_storm");
+            File.Delete(gpuPath);
+
+            // 5. CLI validate --dir, package, and release-check --isolated-package after DELETING source project!
+            if (!string.IsNullOrWhiteSpace(cliDll) && File.Exists(cliDll))
+            {
+                string cliValOut = RunCli(cliDll, ["validate", "--dir", srcProject, "--catalog", srcCatalog]);
+                using (JsonDocument j = JsonDocument.Parse(cliValOut))
+                    Check(j.RootElement.GetProperty("ok").GetBoolean() && j.RootElement.GetProperty("errors").GetArrayLength() == 0,
+                        "Spec 0310: CLI validate --dir returns compact JSON ok=true");
+
+                string cliPkgDir = Path.Combine(cookedDir, "vfx_package");
+                string cliPkgOut = RunCli(cliDll, ["package", "--dir", srcProject, "--out", cliPkgDir, "--catalog", srcCatalog, "--cooked-catalog", cookedCatalog, "--tier", "desktop"]);
+                using (JsonDocument j = JsonDocument.Parse(cliPkgOut))
+                    Check(j.RootElement.GetProperty("ok").GetBoolean() &&
+                          j.RootElement.GetProperty("effectCount").GetInt32() == 3 &&
+                          j.RootElement.GetProperty("meshDependencyCount").GetInt32() == 1,
+                        "Spec 0310: CLI package builds vfx_package with dependency metadata");
+
+                // Copy ONLY cooked/ into isolatedBundle, then DELETE srcProject completely!
+                string isoCooked = Path.Combine(isolatedBundle, "cooked");
+                CopyDirectoryRecursive(cookedDir, isoCooked);
+                Directory.Delete(srcProject, recursive: true);
+                Check(!Directory.Exists(srcProject), "Spec 0310: Original source project directory deleted before isolated check");
+
+                string isoPkgDir = Path.Combine(isoCooked, "vfx_package");
+                string isoReportPath = Path.Combine(isolatedBundle, "vfx_release_check.json");
+                string isoOut = RunCli(cliDll, ["release-check", "--isolated-package", isoPkgDir, "--tier", "desktop", "--out", isoReportPath]);
+                using (JsonDocument j = JsonDocument.Parse(isoOut))
+                {
+                    Check(j.RootElement.GetProperty("schema").GetString() == VfxPackageBuilder.ReleaseCheckSchema &&
+                          j.RootElement.GetProperty("ok").GetBoolean() &&
+                          j.RootElement.GetProperty("mode").GetString() == "isolated_package" &&
+                          j.RootElement.GetProperty("verifiedEffects").GetInt32() == 3 &&
+                          File.Exists(isoReportPath),
+                        "Spec 0310: CLI release-check --isolated-package passes after deleting source project");
+                }
+
+                // 6. Negative isolated checks: missing cooked .amesh, tampered .avfx, digest mismatch, leaked .vfx.json / authoring DLL.
+                string isoMesh = Path.Combine(isoCooked, "meshes", "pbr_dimpled_sphere.amesh");
+                byte[] savedMesh = File.ReadAllBytes(isoMesh);
+                File.Delete(isoMesh);
+                VfxReleaseCheckReport missingCookedRes = VfxPackageBuilder.VerifyIsolatedPackage(isoPkgDir, "desktop");
+                Check(!missingCookedRes.Ok && missingCookedRes.Errors.Any(static e => e.Code == "MissingCookedMeshDependency"),
+                    "Spec 0310: Deleting cooked .amesh fails isolated release-check with MissingCookedMeshDependency");
+                File.WriteAllBytes(isoMesh, savedMesh);
+
+                // Tamper .avfx byte -> AvfxHashMismatch.
+                string firstAvfx = Directory.GetFiles(isoPkgDir, "*.avfx").OrderBy(static p => p, StringComparer.Ordinal).First();
+                byte[] origAvfx = File.ReadAllBytes(firstAvfx);
+                byte[] badAvfx = (byte[])origAvfx.Clone();
+                badAvfx[^1] ^= 0xFF;
+                File.WriteAllBytes(firstAvfx, badAvfx);
+                VfxReleaseCheckReport hashMismatchRes = VfxPackageBuilder.VerifyIsolatedPackage(isoPkgDir, "desktop");
+                Check(!hashMismatchRes.Ok && hashMismatchRes.Errors.Any(static e => e.Code == "AvfxHashMismatch"),
+                    "Spec 0310: Tampering .avfx byte triggers AvfxHashMismatch");
+                File.WriteAllBytes(firstAvfx, origAvfx);
+
+                // Corrupt dependencyDigest -> DependencyDigestMismatch.
+                string depsFile = Path.Combine(isoPkgDir, VfxPackageBuilder.DependenciesManifestFileName);
+                string origDepsJson = File.ReadAllText(depsFile, Encoding.UTF8);
+                File.WriteAllText(depsFile, origDepsJson.Replace(built.DependencyDigest!, new string('0', 64)), new UTF8Encoding(false));
+                VfxReleaseCheckReport digestRes = VfxPackageBuilder.VerifyIsolatedPackage(isoPkgDir, "desktop");
+                Check(!digestRes.Ok && digestRes.Errors.Any(static e => e.Code == "DependencyDigestMismatch"),
+                    "Spec 0310: Tampering dependencyDigest triggers DependencyDigestMismatch");
+                File.WriteAllText(depsFile, origDepsJson, new UTF8Encoding(false));
+
+                // Leak .vfx.json and authoring DLL -> ForbiddenSourceOrAuthoringLeak.
+                string leakedSrc = Path.Combine(isoPkgDir, "leaked.vfx.json");
+                File.WriteAllText(leakedSrc, "{}", new UTF8Encoding(false));
+                VfxReleaseCheckReport leakSrcRes = VfxPackageBuilder.VerifyIsolatedPackage(isoPkgDir, "desktop");
+                Check(!leakSrcRes.Ok && leakSrcRes.Errors.Any(static e => e.Code == "ForbiddenSourceOrAuthoringLeak"),
+                    "Spec 0310: Leaked .vfx.json inside vfx_package triggers ForbiddenSourceOrAuthoringLeak");
+                File.Delete(leakedSrc);
+
+                string leakedDll = Path.Combine(isoPkgDir, "Atlantis.Vfx.Authoring.dll");
+                File.WriteAllText(leakedDll, "forbidden", new UTF8Encoding(false));
+                VfxReleaseCheckReport leakDllRes = VfxPackageBuilder.VerifyIsolatedPackage(isoPkgDir, "desktop");
+                Check(!leakDllRes.Ok && leakDllRes.Errors.Any(static e => e.Code == "ForbiddenSourceOrAuthoringLeak"),
+                    "Spec 0310: Leaked Atlantis.Vfx.Authoring.dll triggers ForbiddenSourceOrAuthoringLeak");
+                File.Delete(leakedDll);
+
+                // Clean again after restoring all negative mutations.
+                VfxReleaseCheckReport restoredRes = VfxPackageBuilder.VerifyIsolatedPackage(isoPkgDir, "desktop");
+                Check(restoredRes.Ok, "Spec 0310: Restored isolated package passes verification cleanly");
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static void CopyDirectoryRecursive(string srcDir, string dstDir)
+    {
+        Directory.CreateDirectory(dstDir);
+        foreach (string file in Directory.GetFiles(srcDir, "*", SearchOption.TopDirectoryOnly))
+        {
+            File.Copy(file, Path.Combine(dstDir, Path.GetFileName(file)), overwrite: true);
+        }
+        foreach (string sub in Directory.GetDirectories(srcDir))
+        {
+            CopyDirectoryRecursive(sub, Path.Combine(dstDir, Path.GetFileName(sub)));
         }
     }
 

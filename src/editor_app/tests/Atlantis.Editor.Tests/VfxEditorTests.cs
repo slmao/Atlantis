@@ -342,6 +342,30 @@ public static partial class Program
                   wsReopen.ActiveDocumentPath == Path.GetFullPath(loopFile) &&
                   !wsReopen.IsActiveDocumentDirty,
                 "vfx-0307: reopening saved .vfx.json restores authored emitters and clean state");
+
+            // Spec 0310 R4: Non-mutating project directory release check in VfxEditorWorkspaceModel.
+            string auditProjDir = Path.Combine(tmpDir, "audit_project");
+            Directory.CreateDirectory(auditProjDir);
+            string ribbonDisk = Path.Combine(auditProjDir, "ribbon_trail.vfx.json");
+            string gpuDisk = Path.Combine(auditProjDir, "gpu_ember_storm.vfx.json");
+            File.WriteAllText(ribbonDisk, VfxEffectDocument.CreateRibbonTrail().Serialize(true));
+            File.WriteAllText(gpuDisk, VfxEffectDocument.CreateGpuEmberStorm().Serialize(true));
+
+            string beforeDocId = wsReopen.ActiveDocument.Id;
+            int beforeRev = wsReopen.CurrentRevision;
+            VfxReleaseAuditReport dirDesktop = wsReopen.RunDirectoryReleaseCheck(auditProjDir, catalogPath: null, tierOverride: VfxAuditTier.Desktop);
+            Check(dirDesktop.Passed && dirDesktop.TotalAssets == 2 &&
+                  wsReopen.LastDirectoryAuditReport == dirDesktop &&
+                  wsReopen.AuditEntries.Count == 2 &&
+                  wsReopen.AuditEntries.All(static e => !string.IsNullOrWhiteSpace(e.FilePath)),
+                "vfx-0310: RunDirectoryReleaseCheck audits disk VFX directory for desktop tier and records FilePath");
+            Check(wsReopen.ActiveDocument.Id == beforeDocId && wsReopen.CurrentRevision == beforeRev,
+                "vfx-0310: RunDirectoryReleaseCheck never mutates open active draft or revision");
+
+            VfxReleaseAuditReport dirMobile = wsReopen.RunDirectoryReleaseCheck(auditProjDir, catalogPath: null, tierOverride: VfxAuditTier.Mobile);
+            Check(!dirMobile.Passed && dirMobile.TargetTier == "mobile" &&
+                  dirMobile.FailedAssets == 1 && wsReopen.StatusIsWarning,
+                "vfx-0310: RunDirectoryReleaseCheck mobile tier flags gpu_ember_storm without mutating draft");
         }
         finally
         {
