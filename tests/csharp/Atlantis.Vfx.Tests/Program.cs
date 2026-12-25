@@ -1238,12 +1238,157 @@ internal static class Program
                 // Clean again after restoring all negative mutations.
                 VfxReleaseCheckReport restoredRes = VfxPackageBuilder.VerifyIsolatedPackage(isoPkgDir, "desktop");
                 Check(restoredRes.Ok, "Spec 0310: Restored isolated package passes verification cleanly");
+
+                // Spec 0312 R1: Runtime VfxPackageLoader against the deleted-source isolated package (zero Authoring runtime dependency).
+                TestRuntimeVfxPackageLoaderAndRuinsAdventureAssets(isoPkgDir, cliDll);
             }
         }
         finally
         {
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
+    }
+
+    private static void TestRuntimeVfxPackageLoaderAndRuinsAdventureAssets(string isoPkgDir, string cliDll)
+    {
+        // 1. Valid load, TryLoadAndRegister, PlayOneShot/PlayAttachedLooping, and Dispose handle release.
+        Check(!VfxPackageLoader.TryLoadAndRegister(EmptyVfxView.Instance, isoPkgDir, out LoadedVfxPackage? skipped) && skipped is null,
+            "Spec 0312: TryLoadAndRegister skips cleanly on EmptyVfxView");
+
+        var hv = new HeadlessVfxView();
+        Check(VfxPackageLoader.TryLoadAndRegister(hv, isoPkgDir, out LoadedVfxPackage? loaded) && loaded is not null,
+            "Spec 0312: TryLoadAndRegister loads deleted-source isolated VFX package on HeadlessVfxView");
+        LoadedVfxPackage pkg = loaded!;
+        using (pkg)
+        {
+            Check(pkg.EffectCount == 3 && pkg.TryGetProgram("fx.impact_metal", out VfxProgramHandle impactProg) && impactProg.IsValid,
+                "Spec 0312: LoadedVfxPackage registers all 3 compiled .avfx programs by documentId");
+            VfxInstanceHandle oneShot = pkg.PlayOneShot("fx.impact_metal", new System.Numerics.Vector3(1, 2, 3), System.Numerics.Vector3.UnitY);
+            EntityGuid dummyEnt = EntityGuid.Parse("21600000-0000-4000-8000-000000000108");
+            VfxInstanceHandle trail = pkg.PlayAttachedLooping("fx.ribbon_trail", dummyEnt, new System.Numerics.Vector3(0, 0.5f, 0));
+            Check(oneShot.IsValid && trail.IsValid && hv.Plays.Count == 2 && hv.Attachments.ContainsKey(trail.Value),
+                "Spec 0312: PlayOneShot and PlayAttachedLooping dispatch through IVfxView cleanly");
+            Check(!pkg.PlayOneShot("fx.does_not_exist", System.Numerics.Vector3.Zero, System.Numerics.Vector3.UnitY).IsValid,
+                "Spec 0312: Unknown documentId returns VfxInstanceHandle.Invalid");
+        }
+        Check(pkg.IsDisposed && pkg.EffectCount == 0, "Spec 0312: Dispose releases all registered handles idempotently");
+        pkg.Dispose();
+
+        // 2. Path-traversal rejection, SHA-256 tamper rejection, and transactional rollback.
+        string negRoot = Path.Combine(Path.GetTempPath(), $"atlantis_vfx_loader_neg_{Guid.NewGuid():N}");
+        try
+        {
+            CopyDirectoryRecursive(isoPkgDir, negRoot);
+            string manifestPath = Path.Combine(negRoot, VfxPackageLoader.PackageManifestFileName);
+            string origManifest = File.ReadAllText(manifestPath, Encoding.UTF8);
+
+            // Path escape check.
+            File.WriteAllText(manifestPath, origManifest.Replace("fx_impact_metal.avfx", "../escape.avfx"), new UTF8Encoding(false));
+            bool threwEscape = false;
+            try { VfxPackageLoader.LoadManifest(negRoot); }
+            catch (InvalidDataException) { threwEscape = true; }
+            Check(threwEscape, "Spec 0312: VfxPackageLoader rejects relative path escaping package directory");
+            File.WriteAllText(manifestPath, origManifest, new UTF8Encoding(false));
+
+            // Tamper the LAST .avfx file -> LoadAndRegister must throw InvalidDataException AND roll back earlier registered programs!
+            string[] avfxFiles = Directory.GetFiles(negRoot, "*.avfx").OrderBy(static p => p, StringComparer.Ordinal).ToArray();
+            string lastAvfx = avfxFiles[^1];
+            byte[] origBytes = File.ReadAllBytes(lastAvfx);
+            byte[] badBytes = (byte[])origBytes.Clone();
+            badBytes[^1] ^= 0x55;
+            File.WriteAllBytes(lastAvfx, badBytes);
+
+            var rollbackView = new HeadlessVfxView();
+            bool threwTamper = false;
+            try { VfxPackageLoader.LoadAndRegister(rollbackView, negRoot, verifySha256: true); }
+            catch (InvalidDataException) { threwTamper = true; }
+            Check(threwTamper, "Spec 0312: VfxPackageLoader rejects tampered .avfx SHA-256");
+            // Verify earlier handles (1 and 2) were released on rollback!
+            Check(!rollbackView.ReleaseProgram(new VfxProgramHandle(1u)) && !rollbackView.ReleaseProgram(new VfxProgramHandle(2u)),
+                "Spec 0312: Transactional rollback released earlier registered programs after tamper failure");
+        }
+        finally
+        {
+            if (Directory.Exists(negRoot)) Directory.Delete(negRoot, recursive: true);
+        }
+
+        // 3. Official examples/csharp/RuinsAdventure/assets/vfx/ 5-asset desktop + mobile packaging + deleted-source verification!
+        string? ruinsDir = FindRepoRuinsAdventureDir();
+        if (ruinsDir is not null)
+        {
+            string ruinsTmp = Path.Combine(Path.GetTempPath(), $"atlantis_ruins_vfx_pkg_{Guid.NewGuid():N}");
+            string srcCopy = Path.Combine(ruinsTmp, "RuinsSrc");
+            string isoCopy = Path.Combine(ruinsTmp, "RuinsIso");
+            try
+            {
+                CopyDirectoryRecursive(Path.Combine(ruinsDir, "assets"), Path.Combine(srcCopy, "assets"));
+                string cookedDir = Path.Combine(srcCopy, "cooked");
+                string cookedMeshes = Path.Combine(cookedDir, "meshes");
+                Directory.CreateDirectory(cookedMeshes);
+                File.WriteAllBytes(Path.Combine(cookedMeshes, "block.amesh"), [0x41, 0x4D, 0x53, 0x48, 0x01, 0x00, 0x00, 0x00]);
+                const string blockGuid = "21600000-0000-4000-8000-000000000003";
+                string cookedCat = Path.Combine(cookedDir, "asset_catalog.txt");
+                File.WriteAllText(cookedCat,
+                    "atlantis_asset_catalog_version: 1\nrecord_count: 1\n" +
+                    $"record: guid={blockGuid} asset_id=0000000000000003 type=mesh source=assets:meshes/block.mesh.txt artifact=meshes/block.amesh metadata=meshes/block.amesh.meta artifact_schema=1 source_schema=1 tool=cooker deps=0\n",
+                    new UTF8Encoding(false));
+
+                string pkgDir = Path.Combine(cookedDir, "vfx_package");
+                string srcCat = Path.Combine(srcCopy, "assets", "asset_catalog.txt");
+                string mobilePkgOut = RunCli(cliDll, ["package", "--dir", srcCopy, "--out", pkgDir, "--catalog", srcCat, "--cooked-catalog", cookedCat, "--tier", "mobile"]);
+                using (JsonDocument j = JsonDocument.Parse(mobilePkgOut))
+                {
+                    Check(j.RootElement.GetProperty("ok").GetBoolean() &&
+                          j.RootElement.GetProperty("effectCount").GetInt32() == 5 &&
+                          j.RootElement.GetProperty("meshDependencyCount").GetInt32() == 1,
+                        "Spec 0312: RuinsAdventure 5 VFX assets pass mobile-tier packaging with StaticMesh dependency");
+                }
+
+                // Copy ONLY cooked/ into isoCopy, delete srcCopy completely, verify mobile release-check + runtime VfxPackageLoader!
+                CopyDirectoryRecursive(cookedDir, Path.Combine(isoCopy, "cooked"));
+                Directory.Delete(srcCopy, recursive: true);
+
+                string isoPkg = Path.Combine(isoCopy, "cooked", "vfx_package");
+                string isoCheckOut = RunCli(cliDll, ["release-check", "--isolated-package", isoPkg, "--tier", "mobile"]);
+                using (JsonDocument j = JsonDocument.Parse(isoCheckOut))
+                {
+                    Check(j.RootElement.GetProperty("ok").GetBoolean() &&
+                          j.RootElement.GetProperty("verifiedEffects").GetInt32() == 5 &&
+                          j.RootElement.GetProperty("meshDependencyCount").GetInt32() == 1,
+                        "Spec 0312: RuinsAdventure isolated package passes mobile release-check after deleting source project");
+                }
+
+                string? foundPkg = VfxPackageLoader.TryFindPackageDirectory(isoCopy);
+                Check(foundPkg is not null && string.Equals(Path.GetFullPath(foundPkg), Path.GetFullPath(isoPkg), StringComparison.OrdinalIgnoreCase),
+                    "Spec 0312: VfxPackageLoader.TryFindPackageDirectory resolves cooked/vfx_package automatically");
+                using LoadedVfxPackage ruinsLoaded = VfxPackageLoader.LoadAndRegister(new HeadlessVfxView(), isoPkg);
+                Check(ruinsLoaded.EffectCount == 5 &&
+                      ruinsLoaded.TryGetProgram("fx.ruins.crystal_pickup", out _) &&
+                      ruinsLoaded.TryGetProgram("fx.ruins.checkpoint_activate", out _) &&
+                      ruinsLoaded.TryGetProgram("fx.ruins.player_trail", out _) &&
+                      ruinsLoaded.TryGetProgram("fx.ruins.hazard_respawn", out _) &&
+                      ruinsLoaded.TryGetProgram("fx.ruins.victory_fireworks", out _),
+                    "Spec 0312: VfxPackageLoader registers all 5 RuinsAdventure runtime VFX programs");
+            }
+            finally
+            {
+                if (Directory.Exists(ruinsTmp)) Directory.Delete(ruinsTmp, recursive: true);
+            }
+        }
+    }
+
+    private static string? FindRepoRuinsAdventureDir()
+    {
+        foreach (string start in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
+        {
+            DirectoryInfo? dir = new(start);
+            for (int i = 0; dir is not null && i < 10; ++i, dir = dir.Parent)
+            {
+                string candidate = Path.Combine(dir.FullName, "examples", "csharp", "RuinsAdventure");
+                if (Directory.Exists(Path.Combine(candidate, "assets", "vfx"))) return candidate;
+            }
+        }
+        return null;
     }
 
     private static void CopyDirectoryRecursive(string srcDir, string dstDir)

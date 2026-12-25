@@ -205,6 +205,15 @@ internal static class Program
                 case "vfx-headless":
                     TestVfxHeadless();
                     break;
+                case "live-vfx-package":
+                    TestLiveVfxPackage(opts);
+                    break;
+                case "live-vfx-package-all-child":
+                    TestLiveVfxPackageAllChild(opts);
+                    break;
+                case "live-vfx-package-ruins-child":
+                    TestLiveVfxPackageRuinsChild(opts);
+                    break;
                 case "live-save-scene":
                     TestLiveSaveAndSceneSwitch(opts);
                     break;
@@ -2887,6 +2896,42 @@ internal static class Program
                 Assert(worldAnimCont.GetTransform(RuinsAdventureLevel.ExitGateEntity).Position.Y > RuinsAdventureLevel.GateClosedY,
                     "ExitGateEntity single-writer transform must open cleanly alongside PlayerVisualEntity animation");
             }
+
+            // 6. Spec 0312 R3-R4: RuinsAdventureModule runtime VfxPackageLoader replay parity (full_clear + checkpoint_b_fall).
+            string vfxPkgStage = Path.Combine(tmpStage, "vfx_pkg");
+            StageRuinsAdventureVfxPackage(sampleDir, vfxPkgStage, opts.TryGetValue("--vfx-cli", out string? vfxCliPath) ? vfxCliPath : null);
+            {
+                var vfxFullView = new HeadlessVfxView();
+                var modVfxFull = new RuinsAdventureModule(vfxPackageDirectory: vfxPkgStage);
+                var scenesVfxFull = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
+                ulong vfxTicks = ReplayRunner.RunHeadless(modVfxFull, CreateRuinsAdventureWorld(), fullClear, actions,
+                    scenes: scenesVfxFull, saves: new MemorySaveStore(),
+                    componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders,
+                    vfx: vfxFullView);
+                Assert(vfxTicks == fullClear.TickCount, $"VFX full_clear tick mismatch: {vfxTicks}/{fullClear.TickCount}");
+                Assert(modVfxFull.VfxPackageLoaded == false && modVfxFull.VfxLoadedEffectCount == 0,
+                    "OnShutdown must dispose LoadedVfxPackage cleanly");
+                Assert(modVfxFull.VfxBurstTriggerCount >= 13,
+                    $"expected >= 13 VFX bursts during full_clear (10 crystals + checkpoint B + respawn + victory), got {modVfxFull.VfxBurstTriggerCount}");
+                Assert(vfxFullView.Plays.Count >= 15,
+                    $"expected >= 15 HeadlessVfxView plays (trail + bursts), got {vfxFullView.Plays.Count}");
+                Assert(vfxFullView.TicksStepped == fullClear.TickCount,
+                    $"HeadlessVfxView stepped ticks mismatch: {vfxFullView.TicksStepped}/{fullClear.TickCount}");
+                Assert(modVfxFull.PlayerPosition == modA.PlayerPosition,
+                    "runtime VFX package playback must not perturb gameplay physics determinism");
+
+                var vfxFallView = new HeadlessVfxView();
+                var modVfxFall = new RuinsAdventureModule(vfxPackageDirectory: vfxPkgStage);
+                var scenesVfxFall = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
+                ReplayRunner.RunHeadless(modVfxFall, CreateRuinsAdventureWorld(), bFall, actions,
+                    scenes: scenesVfxFall, saves: new MemorySaveStore(),
+                    componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders,
+                    vfx: vfxFallView);
+                Assert(modVfxFall.VfxBurstTriggerCount >= 2,
+                    $"checkpoint_b_fall must fire checkpoint/respawn VFX bursts, got {modVfxFall.VfxBurstTriggerCount}");
+                Assert(modVfxFall.PlayerPosition == modBaseFall.PlayerPosition,
+                    "checkpoint_b_fall VFX must stay bit-identical to baseline physics");
+            }
         }
         finally
         {
@@ -2928,7 +2973,14 @@ internal static class Program
             var (manifest, rootDir, manifestPath) = StageRuinsAdventureManifest(sampleDir, tmpDir);
             var binders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry();
 
-            var liveMod = new RuinsAdventureModule(audioDir);
+            string? liveVfxPkgDir = null;
+            if (opts.TryGetValue("--vfx-cli", out string? liveVfxCli) && File.Exists(liveVfxCli))
+            {
+                liveVfxPkgDir = Path.Combine(cookedDir, "vfx_package");
+                RunDotnetTool(liveVfxCli, $"package --dir \"{sampleDir}\" --out \"{liveVfxPkgDir}\" --catalog \"{catalogSource}\" --cooked-catalog \"{cookedCatalog}\" --tier mobile");
+            }
+
+            var liveMod = new RuinsAdventureModule(audioDir, vfxPackageDirectory: liveVfxPkgDir);
             var liveObserver = new RuinsCrystalActiveObserver(liveMod);
             var liveOpts = new GameHostOptions
             {
@@ -2955,6 +3007,13 @@ internal static class Program
                        timing.PeakWorkingSetBytes > 0, $"invalid additive timing metrics: {timing}");
                 Assert(liveObserver.VerifiedAllInactiveAtVictory, "expected all 10 crystals inactive at Victory on live Vulkan");
                 Assert(liveObserver.VerifiedAllActiveAfterRestart, "expected all 10 crystals active after Play Again on live Vulkan");
+                if (liveVfxPkgDir is not null)
+                {
+                    Assert(liveObserver.VerifiedVfxLoaded && liveMod.VfxBurstTriggerCount >= 13,
+                        $"expected live Vulkan VFX loaded with >=13 bursts, got loaded={liveObserver.VerifiedVfxLoaded} bursts={liveMod.VfxBurstTriggerCount}");
+                    Assert(liveObserver.MaxObservedVfxTicksStepped > 0 && liveObserver.MaxObservedVfxCumulativeParticleTicks > 0,
+                        $"expected non-zero native Vulkan VfxStats, got ticks={liveObserver.MaxObservedVfxTicksStepped} particleTicks={liveObserver.MaxObservedVfxCumulativeParticleTicks}");
+                }
             }
 
             InputReplay replay = InputReplay.Load(replayPath);
@@ -3975,15 +4034,31 @@ internal static class Program
         public RuinsCrystalActiveObserver(RuinsAdventureModule inner) => _inner = inner;
         public bool VerifiedAllInactiveAtVictory { get; private set; }
         public bool VerifiedAllActiveAfterRestart { get; private set; }
+        public bool VerifiedVfxLoaded { get; private set; }
+        public ulong MaxObservedVfxTicksStepped { get; private set; }
+        public ulong MaxObservedVfxCumulativeParticleTicks { get; private set; }
 
-        public void OnStart(IGameContext context) => _inner.OnStart(context);
+        public void OnStart(IGameContext context)
+        {
+            _inner.OnStart(context);
+            VerifiedVfxLoaded = _inner.VfxPackageLoaded && _inner.VfxLoadedEffectCount == 5;
+        }
         public void OnSceneLoaded(IGameContext context, SceneTransitionInfo transition) => _inner.OnSceneLoaded(context, transition);
-        public void OnShutdown(IGameContext context) => _inner.OnShutdown(context);
+        public void OnShutdown(IGameContext context)
+        {
+            VfxStats st = context.Vfx.GetStats();
+            if (st.TotalTicksStepped > MaxObservedVfxTicksStepped) MaxObservedVfxTicksStepped = st.TotalTicksStepped;
+            if (st.CumulativeParticleTicks > MaxObservedVfxCumulativeParticleTicks) MaxObservedVfxCumulativeParticleTicks = st.CumulativeParticleTicks;
+            _inner.OnShutdown(context);
+        }
 
         public void OnFixedTick(IGameContext context, float fixedDeltaTime)
         {
             if (_inner.Screen == AdventureScreen.Victory && _inner.VictoriesCount == 1 && !VerifiedAllInactiveAtVictory)
             {
+                VfxStats vst = context.Vfx.GetStats();
+                if (vst.TotalTicksStepped > MaxObservedVfxTicksStepped) MaxObservedVfxTicksStepped = vst.TotalTicksStepped;
+                if (vst.CumulativeParticleTicks > MaxObservedVfxCumulativeParticleTicks) MaxObservedVfxCumulativeParticleTicks = vst.CumulativeParticleTicks;
                 for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
                 {
                     EntityGuid c = RuinsAdventureLevel.CrystalEntities[i];
@@ -8673,6 +8748,384 @@ internal static class Program
         Assert(vfx.GetStats().ActiveInstances == 0u, "Stopped instance removed from active count");
         Assert(vfx.ReleaseTexture(tex) && !vfx.ReleaseTexture(tex), "Texture release is single-use");
         Assert(vfx.ReleaseProgram(prog) && !vfx.ReleaseProgram(prog), "Program release is single-use");
+
+        // Spec 0312 R1: Pure-Engine VfxPackageLoader (zero Authoring reference) manifest + SHA-256 + Dispose.
+        string pkgTmp = Path.Combine(Path.GetTempPath(), $"atlantis_engine_vfx_pkg_{Environment.ProcessId}_{Guid.NewGuid():N}");
+        try
+        {
+            StageSyntheticVfxPackage(pkgTmp, new[] { "fx.test.burst", "fx.test.trail" });
+            using LoadedVfxPackage loaded = VfxPackageLoader.LoadAndRegister(vfx, pkgTmp);
+            Assert(loaded.EffectCount == 2 && loaded.TryGetProgram("fx.test.burst", out VfxProgramHandle bH) && bH.IsValid,
+                "VfxPackageLoader registers synthetic .avfx v5 package cleanly");
+            VfxInstanceHandle played = loaded.PlayOneShot("fx.test.burst", Vector3.Zero, Vector3.UnitY);
+            Assert(played.IsValid, "LoadedVfxPackage.PlayOneShot dispatches valid handle");
+        }
+        finally
+        {
+            try { Directory.Delete(pkgTmp, recursive: true); } catch { }
+        }
+    }
+
+    private static void StageRuinsAdventureVfxPackage(string sampleDir, string outDir, string? vfxCliDll)
+    {
+        if (!string.IsNullOrWhiteSpace(vfxCliDll) && File.Exists(vfxCliDll))
+        {
+            string srcCat = Path.Combine(sampleDir, "assets", "asset_catalog.txt");
+            RunDotnetTool(vfxCliDll, $"package --dir \"{sampleDir}\" --out \"{outDir}\" --catalog \"{srcCat}\" --tier mobile");
+            return;
+        }
+        StageSyntheticVfxPackage(outDir, new[]
+        {
+            RuinsAdventureLevel.VfxCrystalPickupId,
+            RuinsAdventureLevel.VfxCheckpointActivateId,
+            RuinsAdventureLevel.VfxPlayerTrailId,
+            RuinsAdventureLevel.VfxHazardRespawnId,
+            RuinsAdventureLevel.VfxVictoryFireworksId,
+        });
+    }
+
+    private static void StageSyntheticVfxPackage(string outDir, IReadOnlyList<string> effectIds)
+    {
+        Directory.CreateDirectory(outDir);
+        var entriesJson = new StringBuilder();
+        for (int i = 0; i < effectIds.Count; ++i)
+        {
+            string id = effectIds[i];
+            string safe = id.Replace('.', '_') + ".avfx";
+            byte[] bytes = new byte[48];
+            bytes[0] = (byte)'A'; bytes[1] = (byte)'V'; bytes[2] = (byte)'F'; bytes[3] = (byte)'X';
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4, 4), 5u);   // version = 5
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(8, 4), 60u);  // tickHz = 60
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(20, 4), 1u);  // emitterCount = 1
+            bytes[32] = (byte)(i + 1);
+            File.WriteAllBytes(Path.Combine(outDir, safe), bytes);
+            string sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+            if (i > 0) entriesJson.Append(',');
+            entriesJson.Append($"{{\"documentId\":\"{id}\",\"relativeAvfxPath\":\"{safe}\",\"avfxBytes\":{bytes.Length},\"avfxSha256\":\"{sha}\",\"semanticHash\":\"{sha}\",\"emitterCount\":1,\"desktopBudgetPass\":true,\"mobileBudgetPass\":true,\"customMeshGuids\":[],\"textureSlots\":[]}}");
+        }
+        string manifest = $"{{\"schema\":\"atlantis.vfx_package/1\",\"avfxVersion\":5,\"targetTier\":\"mobile\",\"dependencyDigest\":\"0000000000000000000000000000000000000000000000000000000000000001\",\"effects\":[{entriesJson}]}}";
+        File.WriteAllText(Path.Combine(outDir, VfxPackageLoader.PackageManifestFileName), manifest, new UTF8Encoding(false));
+    }
+
+    private static void RunDotnetTool(string toolDll, string arguments)
+    {
+        var psi = new ProcessStartInfo("dotnet", $"\"{toolDll}\" {arguments}")
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+        using Process proc = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to launch dotnet {toolDll}");
+        string stdout = proc.StandardOutput.ReadToEnd();
+        string stderr = proc.StandardError.ReadToEnd();
+        proc.WaitForExit(30000);
+        Assert(proc.ExitCode == 0, $"dotnet {Path.GetFileName(toolDll)} failed (exit={proc.ExitCode}): {stdout}\n{stderr}");
+    }
+
+    // Spec 0312 R3-R4: Live Vulkan (VVL=0) verification of packaged mobile-tier RuinsAdventure VFX
+    // (all 5 effects incl. StaticMesh shards + entity-attached Ribbon + OnDeath sub-emitters, plus real RuinsAdventureModule replay parity).
+    private static void TestLiveVfxPackage(Dictionary<string, string> opts)
+    {
+        string sampleDir = opts["--sample-dir"];
+        string cookerExe = opts["--cooker"];
+        string vfxCliDll = opts["--vfx-cli"];
+        Assert(File.Exists(vfxCliDll), $"missing --vfx-cli: {vfxCliDll}");
+
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_vfx_live_{Environment.ProcessId}_{Guid.NewGuid():N}");
+        string cookedDir = Path.Combine(tmpDir, "cooked");
+        string isolatedRuntimeDir = Path.Combine(tmpDir, "isolated_runtime");
+        string isolatedCookedDir = Path.Combine(isolatedRuntimeDir, "cooked");
+        Directory.CreateDirectory(cookedDir);
+        try
+        {
+            string assetsRoot = Path.Combine(sampleDir, "assets");
+            string catalogSource = Path.Combine(assetsRoot, "asset_catalog.txt");
+            RunCooker(cookerExe, $"--kind=mesh --source=\"{Path.Combine(assetsRoot, "meshes", "block.mesh.txt")}\" --asset-root=\"{assetsRoot}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
+            RunCooker(cookerExe, $"--kind=scene --source=\"{Path.Combine(assetsRoot, "scenes", "ruins_level.scene.txt")}\" --asset-root=\"{assetsRoot}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
+            RunCooker(cookerExe, $"--kind=scene --source=\"{Path.Combine(assetsRoot, "scenes", "title.scene.txt")}\" --asset-root=\"{assetsRoot}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
+
+            string declPath = Path.Combine(cookedDir, "declarations.txt");
+            string fragPath = Path.Combine(cookedDir, "fragments.txt");
+            string cookedCatalog = Path.Combine(cookedDir, "asset_catalog.txt");
+            File.WriteAllText(declPath,
+                "mesh\tassets\tmeshes/block.mesh.txt\nscene\tassets\tscenes/ruins_level.scene.txt\nscene\tassets\tscenes/title.scene.txt\n",
+                new UTF8Encoding(false));
+            string[] frags = Directory.GetFiles(cookedDir, "*.catalog.txt", SearchOption.AllDirectories);
+            Array.Sort(frags, StringComparer.Ordinal);
+            File.WriteAllText(fragPath, string.Join("\n", frags) + "\n", new UTF8Encoding(false));
+            RunCooker(cookerExe, $"--kind=assemble-catalog --catalog-source=\"{catalogSource}\" --declarations=\"{declPath}\" --fragment-list=\"{fragPath}\" --out=\"{cookedCatalog}\"");
+
+            string vfxOutDir = Path.Combine(cookedDir, "vfx_package");
+            RunDotnetTool(vfxCliDll, $"package --dir \"{sampleDir}\" --out \"{vfxOutDir}\" --catalog \"{catalogSource}\" --cooked-catalog \"{cookedCatalog}\" --tier mobile");
+
+            // Copy ONLY cooked/ into an isolated directory (zero .vfx.json sources present) + stage scene components manifest.
+            CopyDirectoryRecursive(cookedDir, isolatedCookedDir);
+            Assert(Directory.GetFiles(isolatedRuntimeDir, "*.vfx.json", SearchOption.AllDirectories).Length == 0,
+                "isolated runtime dir must contain zero .vfx.json source files");
+            var (manifest, rootDir, manifestPath) = StageRuinsAdventureManifest(sampleDir, isolatedRuntimeDir);
+            string isolatedCatalog = Path.Combine(isolatedCookedDir, "asset_catalog.txt");
+            string isolatedVfxPkg = Path.Combine(isolatedCookedDir, "vfx_package");
+
+            // Pass A: Exercise all 5 real mobile-tier .avfx effects on live Vulkan (VVL=0).
+            RunChildLiveTest("live-vfx-package-all-child", new[]
+            {
+                "--catalog", isolatedCatalog,
+                "--vfx-package", isolatedVfxPkg,
+                "--shader-manifest", opts["--shader-manifest"],
+                "--env", opts["--env"],
+                "--env-meta", opts["--env-meta"],
+            });
+
+            // Pass B: Run real RuinsAdventureModule platform-jump replay on live Vulkan with packaged VFX and assert bit-identical headless parity.
+            InputReplay jumpReplay = BuildPlatformJumpReplay();
+            string jumpReplayPath = Path.Combine(isolatedRuntimeDir, "platform_jump.atlantis-replay.jsonl");
+            jumpReplay.Save(jumpReplayPath);
+            var binders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry();
+            var headlessVfx = new HeadlessVfxView();
+            var headlessMod = new RuinsAdventureModule(vfxPackageDirectory: isolatedVfxPkg);
+            var headlessScenes = new HeadlessSceneManager(RuinsAdventureLevel.RuinsLevelSceneGuid, new[] { RuinsAdventureLevel.TitleSceneGuid });
+            ReplayRunner.RunHeadless(headlessMod, CreateRuinsAdventureWorld(), jumpReplay, RuinsAdventureModule.CreateDefaultInputActions(),
+                scenes: headlessScenes, saves: new MemorySaveStore(),
+                componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders,
+                vfx: headlessVfx);
+            Assert(headlessMod.VfxBurstTriggerCount >= 1,
+                $"expected headless jump replay to collect >= 1 crystal with VFX burst, got {headlessMod.VfxBurstTriggerCount}");
+
+            RunChildLiveTest("live-vfx-package-ruins-child", new[]
+            {
+                "--catalog", isolatedCatalog,
+                "--vfx-package", isolatedVfxPkg,
+                "--replay", jumpReplayPath,
+                "--components-manifest", manifestPath,
+                "--save-dir", Path.Combine(isolatedRuntimeDir, "saves"),
+                "--expected-x", headlessMod.PlayerPosition.X.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+                "--expected-y", headlessMod.PlayerPosition.Y.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+                "--expected-z", headlessMod.PlayerPosition.Z.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+                "--expected-bursts", headlessMod.VfxBurstTriggerCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "--shader-manifest", opts["--shader-manifest"],
+                "--env", opts["--env"],
+                "--env-meta", opts["--env-meta"],
+            });
+
+            Console.WriteLine("PASS engine live-vfx-package (all 5 RuinsAdventure mobile-tier .avfx + RuinsAdventureModule live Vulkan VVL=0)");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+    }
+
+    private static void CopyDirectoryRecursive(string sourceDir, string destDir)
+    {
+        Directory.CreateDirectory(destDir);
+        foreach (string file in Directory.GetFiles(sourceDir))
+            File.Copy(file, Path.Combine(destDir, Path.GetFileName(file)), overwrite: true);
+        foreach (string sub in Directory.GetDirectories(sourceDir))
+            CopyDirectoryRecursive(sub, Path.Combine(destDir, Path.GetFileName(sub)));
+    }
+
+    private sealed class LiveAllFiveVfxModule : IGameModule
+    {
+        private readonly string _vfxPkgDir;
+        private LoadedVfxPackage? _pkg;
+        private VfxInstanceHandle _trail = VfxInstanceHandle.Invalid;
+        private int _tick;
+
+        public uint PeakLiveParticles { get; private set; }
+        public uint PeakActiveInstances { get; private set; }
+        public ulong MaxTicksStepped { get; private set; }
+        public ulong MaxCumulativeParticleTicks { get; private set; }
+        public bool DisposedCleanly { get; private set; }
+
+        public LiveAllFiveVfxModule(string vfxPkgDir) => _vfxPkgDir = vfxPkgDir;
+
+        public void OnStart(IGameContext context)
+        {
+            _pkg = VfxPackageLoader.LoadAndRegister(context.Vfx, _vfxPkgDir);
+            Assert(_pkg.EffectCount == 5, $"expected 5 packaged effects, got {_pkg.EffectCount}");
+            Assert(string.Equals(_pkg.Catalog.TargetTier, "mobile", StringComparison.Ordinal),
+                $"expected mobile tier manifest, got {_pkg.Catalog.TargetTier}");
+            Assert(_pkg.TryGetProgram(RuinsAdventureLevel.VfxCrystalPickupId, out _), "missing crystal_pickup");
+            Assert(_pkg.TryGetProgram(RuinsAdventureLevel.VfxCheckpointActivateId, out _), "missing checkpoint_activate");
+            Assert(_pkg.TryGetProgram(RuinsAdventureLevel.VfxPlayerTrailId, out _), "missing player_trail");
+            Assert(_pkg.TryGetProgram(RuinsAdventureLevel.VfxHazardRespawnId, out _), "missing hazard_respawn");
+            Assert(_pkg.TryGetProgram(RuinsAdventureLevel.VfxVictoryFireworksId, out _), "missing victory_fireworks");
+
+            _trail = _pkg.PlayAttachedLooping(
+                RuinsAdventureLevel.VfxPlayerTrailId,
+                RuinsAdventureLevel.PlayerEntity,
+                new Vector3(0f, 0.5f, 0f),
+                scale: 1.0f,
+                followRotation: false,
+                autoDrainOnDestroy: true);
+            Assert(_trail.IsValid, "failed to attach player_trail ribbon");
+
+            // Fire all 4 one-shot effects (including StaticMesh shards + OnDeath sub-emitter fireworks).
+            Assert(_pkg.PlayOneShot(RuinsAdventureLevel.VfxCrystalPickupId, new Vector3(-2.0f, 1.0f, 0.0f), Vector3.UnitY).IsValid, "crystal_pickup failed");
+            Assert(_pkg.PlayOneShot(RuinsAdventureLevel.VfxCheckpointActivateId, new Vector3(0.0f, 0.5f, 0.0f), Vector3.UnitY).IsValid, "checkpoint_activate failed");
+            Assert(_pkg.PlayOneShot(RuinsAdventureLevel.VfxHazardRespawnId, new Vector3(2.0f, 0.5f, 0.0f), Vector3.UnitY).IsValid, "hazard_respawn failed");
+            Assert(_pkg.PlayOneShot(RuinsAdventureLevel.VfxVictoryFireworksId, new Vector3(0.0f, 2.2f, 0.0f), Vector3.UnitY).IsValid, "victory_fireworks failed");
+        }
+
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+        {
+            _tick++;
+            if (context.World.Exists(RuinsAdventureLevel.PlayerEntity))
+            {
+                float x = -2.5f + _tick * 0.08f;
+                context.World.SetTransform(RuinsAdventureLevel.PlayerEntity,
+                    new TransformData(new Vector3(x, 0.8f, 0f), Vector3.Zero, new Vector3(0.7f, 1.6f, 0.7f)));
+            }
+            if (_tick == 30 && _pkg is not null)
+            {
+                // Re-trigger StaticMesh burst + fireworks mid-run to guarantee live particle overlap during frame stepping.
+                _pkg.PlayOneShot(RuinsAdventureLevel.VfxCrystalPickupId, new Vector3(0.0f, 1.0f, 0.0f), Vector3.UnitY);
+                _pkg.PlayOneShot(RuinsAdventureLevel.VfxVictoryFireworksId, new Vector3(1.0f, 2.0f, 0.0f), Vector3.UnitY);
+            }
+            SampleStats(context);
+        }
+
+        public void OnUpdate(IGameContext context, float deltaTime) => SampleStats(context);
+
+        private void SampleStats(IGameContext context)
+        {
+            VfxStats st = context.Vfx.GetStats();
+            if (st.PeakLiveParticles > PeakLiveParticles) PeakLiveParticles = st.PeakLiveParticles;
+            if (st.ActiveInstances > PeakActiveInstances) PeakActiveInstances = st.ActiveInstances;
+            if (st.TotalTicksStepped > MaxTicksStepped) MaxTicksStepped = st.TotalTicksStepped;
+            if (st.CumulativeParticleTicks > MaxCumulativeParticleTicks) MaxCumulativeParticleTicks = st.CumulativeParticleTicks;
+        }
+
+        public void OnShutdown(IGameContext context)
+        {
+            SampleStats(context);
+            if (_trail.IsValid)
+            {
+                context.Vfx.DetachFromEntity(_trail);
+                context.Vfx.Stop(_trail, VfxStopMode.Kill);
+                _trail = VfxInstanceHandle.Invalid;
+            }
+            context.Vfx.ClearAll();
+            if (_pkg is not null)
+            {
+                _pkg.Dispose();
+                DisposedCleanly = _pkg.IsDisposed;
+                _pkg = null;
+            }
+        }
+    }
+
+    private sealed class LiveRuinsVfxObserver : IGameModule
+    {
+        private readonly RuinsAdventureModule _inner;
+        public LiveRuinsVfxObserver(RuinsAdventureModule inner) => _inner = inner;
+        public bool ObservedPackageLoaded { get; private set; }
+        public bool ObservedTrailActive { get; private set; }
+        public uint PeakLiveParticles { get; private set; }
+        public ulong MaxTicksStepped { get; private set; }
+        public ulong MaxCumulativeParticleTicks { get; private set; }
+
+        public void OnStart(IGameContext context)
+        {
+            _inner.OnStart(context);
+            ObservedPackageLoaded = _inner.VfxPackageLoaded && _inner.VfxLoadedEffectCount == 5;
+            ObservedTrailActive = _inner.VfxPlayerTrailActive;
+        }
+
+        public void OnSceneLoaded(IGameContext context, SceneTransitionInfo transition) => _inner.OnSceneLoaded(context, transition);
+
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+        {
+            _inner.OnFixedTick(context, fixedDeltaTime);
+            if (_inner.VfxPlayerTrailActive) ObservedTrailActive = true;
+            Sample(context);
+        }
+
+        public void OnUpdate(IGameContext context, float deltaTime)
+        {
+            ((IGameModule)_inner).OnUpdate(context, deltaTime);
+            Sample(context);
+        }
+
+        public void OnShutdown(IGameContext context)
+        {
+            Sample(context);
+            _inner.OnShutdown(context);
+        }
+
+        private void Sample(IGameContext context)
+        {
+            VfxStats st = context.Vfx.GetStats();
+            if (st.PeakLiveParticles > PeakLiveParticles) PeakLiveParticles = st.PeakLiveParticles;
+            if (st.TotalTicksStepped > MaxTicksStepped) MaxTicksStepped = st.TotalTicksStepped;
+            if (st.CumulativeParticleTicks > MaxCumulativeParticleTicks) MaxCumulativeParticleTicks = st.CumulativeParticleTicks;
+        }
+    }
+
+    private static void TestLiveVfxPackageAllChild(Dictionary<string, string> opts)
+    {
+        var mod = new LiveAllFiveVfxModule(opts["--vfx-package"]);
+        var hostOpts = new GameHostOptions
+        {
+            ApplicationName = "Atlantis Live VFX Package All-5 Test",
+            CatalogPath = opts["--catalog"],
+            SceneGuid = RuinsAdventureLevel.RuinsLevelSceneGuid,
+            ShaderManifestPath = opts["--shader-manifest"],
+            DefaultEnvironmentPath = opts["--env"],
+            DefaultEnvironmentMetaPath = opts["--env-meta"],
+            EnableValidationLayers = true,
+            MaxFrames = 90,
+            PresentMode = PresentMode.Immediate,
+            ComponentBinders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry(),
+        };
+        using var err = new StringWriter();
+        int rc = GameHost.Run(mod, hostOpts, out _, err);
+        Assert(rc == GameHost.ExitOk, $"live-vfx-package-all-child failed rc={rc}: {err}");
+        Assert(mod.DisposedCleanly, "LoadedVfxPackage must dispose cleanly on shutdown");
+        Assert(mod.MaxTicksStepped > 0 && mod.MaxCumulativeParticleTicks > 0 && mod.PeakLiveParticles > 0,
+            $"expected non-zero native Vulkan VFX stats, got ticks={mod.MaxTicksStepped} particleTicks={mod.MaxCumulativeParticleTicks} peak={mod.PeakLiveParticles}");
+        Console.WriteLine($"PASS live-vfx-package-all-child ticks={mod.MaxTicksStepped} particleTicks={mod.MaxCumulativeParticleTicks} peak={mod.PeakLiveParticles} peakInst={mod.PeakActiveInstances}");
+    }
+
+    private static void TestLiveVfxPackageRuinsChild(Dictionary<string, string> opts)
+    {
+        var inner = new RuinsAdventureModule(vfxPackageDirectory: opts["--vfx-package"]);
+        var observer = new LiveRuinsVfxObserver(inner);
+        var hostOpts = new GameHostOptions
+        {
+            ApplicationName = "RuinsAdventure Live VFX Parity Test",
+            CatalogPath = opts["--catalog"],
+            SceneGuid = RuinsAdventureLevel.RuinsLevelSceneGuid,
+            ShaderManifestPath = opts["--shader-manifest"],
+            DefaultEnvironmentPath = opts["--env"],
+            DefaultEnvironmentMetaPath = opts["--env-meta"],
+            EnableValidationLayers = true,
+            InputActions = RuinsAdventureModule.CreateDefaultInputActions(),
+            PlaybackReplayPath = opts["--replay"],
+            SaveDirectory = opts["--save-dir"],
+            ComponentsManifestPath = opts["--components-manifest"],
+            ComponentBinders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry(),
+            PresentMode = PresentMode.Immediate,
+        };
+        using var err = new StringWriter();
+        int rc = GameHost.Run(observer, hostOpts, out _, err);
+        Assert(rc == GameHost.ExitOk, $"live-vfx-package-ruins-child failed rc={rc}: {err}");
+        Assert(observer.ObservedPackageLoaded, "RuinsAdventureModule must load all 5 VFX effects on live Vulkan");
+        Assert(observer.ObservedTrailActive, "RuinsAdventureModule must attach player trail ribbon on live Vulkan");
+        Assert(!inner.VfxPackageLoaded && inner.VfxLoadedEffectCount == 0, "OnShutdown must dispose LoadedVfxPackage");
+        int expectedBursts = int.Parse(opts["--expected-bursts"], System.Globalization.CultureInfo.InvariantCulture);
+        Assert(inner.VfxBurstTriggerCount == expectedBursts,
+            $"live vs headless VFX burst count mismatch: live={inner.VfxBurstTriggerCount} headless={expectedBursts}");
+        Assert(observer.MaxTicksStepped > 0 && observer.MaxCumulativeParticleTicks > 0 && observer.PeakLiveParticles > 0,
+            $"expected non-zero native Vulkan VfxStats during RuinsAdventure replay, got ticks={observer.MaxTicksStepped} particleTicks={observer.MaxCumulativeParticleTicks} peak={observer.PeakLiveParticles}");
+        var expectedPos = new Vector3(
+            float.Parse(opts["--expected-x"], System.Globalization.CultureInfo.InvariantCulture),
+            float.Parse(opts["--expected-y"], System.Globalization.CultureInfo.InvariantCulture),
+            float.Parse(opts["--expected-z"], System.Globalization.CultureInfo.InvariantCulture));
+        Assert(inner.PlayerPosition == expectedPos,
+            $"live vs headless RuinsAdventure position diverged with VFX: live={inner.PlayerPosition} headless={expectedPos}");
+        Console.WriteLine($"PASS live-vfx-package-ruins-child bursts={inner.VfxBurstTriggerCount} ticks={observer.MaxTicksStepped} particleTicks={observer.MaxCumulativeParticleTicks} peak={observer.PeakLiveParticles}");
     }
 
     private static void TestLightsAndWindHeadless()

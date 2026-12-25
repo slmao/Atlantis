@@ -48,6 +48,9 @@ public sealed class RuinsAdventureModule : IGameModule
     private readonly string? _audioRootOverride;
     private readonly string? _uiRootOverride;
     private readonly string? _animationPackageOverride;
+    private readonly string? _vfxPackageOverride;
+    private LoadedVfxPackage? _vfxPackage;
+    private VfxInstanceHandle _playerTrailInstance = VfxInstanceHandle.Invalid;
     private readonly AnimatorHost _heroAnimator = new();
     private readonly List<string> _heroVisitedStates = new(16);
     private LoadedAnimationPackageBinding? _heroAnimBinding;
@@ -86,11 +89,13 @@ public sealed class RuinsAdventureModule : IGameModule
     public RuinsAdventureModule(
         string? audioRootDirectory = null,
         string? uiRootDirectory = null,
-        string? animationPackageDirectory = null)
+        string? animationPackageDirectory = null,
+        string? vfxPackageDirectory = null)
     {
         _audioRootOverride = audioRootDirectory;
         _uiRootOverride = uiRootDirectory;
         _animationPackageOverride = animationPackageDirectory;
+        _vfxPackageOverride = vfxPackageDirectory;
         _syncGuids[0] = RuinsAdventureLevel.PlayerEntity;
         _syncGuids[1] = RuinsAdventureLevel.ExitGateEntity;
         _syncGuids[2] = RuinsAdventureLevel.CameraEntity;
@@ -119,6 +124,10 @@ public sealed class RuinsAdventureModule : IGameModule
     public string ActiveHeroAnimationState { get; private set; } = string.Empty;
     public int HeroOverlayTriggeredCount { get; private set; }
     public IReadOnlyList<string> HeroAnimationVisitedStates => _heroVisitedStates;
+    public bool VfxPackageLoaded => _vfxPackage is not null;
+    public int VfxLoadedEffectCount => _vfxPackage?.EffectCount ?? 0;
+    public int VfxBurstTriggerCount { get; private set; }
+    public bool VfxPlayerTrailActive => _playerTrailInstance.IsValid;
 
     public void SetUiLocale(string locale)
     {
@@ -139,6 +148,7 @@ public sealed class RuinsAdventureModule : IGameModule
         LoadUiAssets(context);
         LoadAudioAssets(context);
         LoadAnimationPackage();
+        LoadVfxPackage(context);
 
         if (context.Scenes.CurrentSceneGuid == RuinsAdventureLevel.RuinsLevelSceneGuid)
         {
@@ -192,6 +202,10 @@ public sealed class RuinsAdventureModule : IGameModule
 
     public void OnShutdown(IGameContext context)
     {
+        StopPlayerTrail(context, VfxStopMode.Kill);
+        context.Vfx.ClearAll();
+        _vfxPackage?.Dispose();
+        _vfxPackage = null;
         _heroAnimator.Shutdown();
         DisposeActiveUi(context);
         _uiTextures?.Dispose();
@@ -287,6 +301,50 @@ public sealed class RuinsAdventureModule : IGameModule
         _hasHeroGroundedParam = _heroAnimBinding.Graph.TryGetParameter("Grounded", out _pHeroGrounded);
     }
 
+    private void LoadVfxPackage(IGameContext context)
+    {
+        _vfxPackage?.Dispose();
+        _vfxPackage = null;
+        string? siblingRoot = !string.IsNullOrWhiteSpace(_audioRootOverride)
+            ? Path.GetFullPath(Path.Combine(_audioRootOverride, "..", ".."))
+            : null;
+        string? vfxDir = VfxPackageLoader.TryFindPackageDirectory(
+            _vfxPackageOverride,
+            AppContext.BaseDirectory,
+            Directory.GetCurrentDirectory(),
+            siblingRoot);
+        if (vfxDir is null) return;
+        VfxPackageLoader.TryLoadAndRegister(context.Vfx, vfxDir, out _vfxPackage);
+    }
+
+    private void StartPlayerTrail(IGameContext context)
+    {
+        StopPlayerTrail(context, VfxStopMode.Kill);
+        if (_vfxPackage is null || !context.World.Exists(RuinsAdventureLevel.PlayerEntity)) return;
+        _playerTrailInstance = _vfxPackage.PlayAttachedLooping(
+            RuinsAdventureLevel.VfxPlayerTrailId,
+            RuinsAdventureLevel.PlayerEntity,
+            localOffset: new Vector3(0.0f, 0.45f, 0.0f),
+            scale: 1.0f,
+            followRotation: false,
+            autoDrainOnDestroy: true);
+    }
+
+    private void StopPlayerTrail(IGameContext context, VfxStopMode mode)
+    {
+        if (!_playerTrailInstance.IsValid) return;
+        context.Vfx.DetachFromEntity(_playerTrailInstance);
+        context.Vfx.Stop(_playerTrailInstance, mode);
+        _playerTrailInstance = VfxInstanceHandle.Invalid;
+    }
+
+    private void TriggerVfxOneShot(string effectId, Vector3 position)
+    {
+        if (_vfxPackage is null) return;
+        VfxInstanceHandle inst = _vfxPackage.PlayOneShot(effectId, position, Vector3.UnitY);
+        if (inst.IsValid) VfxBurstTriggerCount++;
+    }
+
     private void LoadUiAssets(IGameContext context)
     {
         string? uiDir = ResolveUiDirectory();
@@ -350,6 +408,8 @@ public sealed class RuinsAdventureModule : IGameModule
 
     private void EnterTitleScreen(IGameContext context)
     {
+        StopPlayerTrail(context, VfxStopMode.Kill);
+        context.Vfx.ClearAll();
         _heroAnimator.ResetForSceneTransition();
         ActiveHeroAnimationState = string.Empty;
         Screen = AdventureScreen.Title;
@@ -484,6 +544,9 @@ public sealed class RuinsAdventureModule : IGameModule
 
         Screen = AdventureScreen.Playing;
         SyncLevelTransforms(context);
+        StopPlayerTrail(context, VfxStopMode.Kill);
+        context.Vfx.ClearAll();
+        StartPlayerTrail(context);
         ActivateUiScreen(context, "gameplay_hud.ui.json");
         DrawGameplayHud(context);
     }
@@ -561,10 +624,13 @@ public sealed class RuinsAdventureModule : IGameModule
                 context.Components.TryGet(ev.TriggerEntity, out AdventureCheckpoint cp) &&
                 cp.Index >= progress.CheckpointIndex)
             {
+                bool advancedCheckpoint = cp.Index > progress.CheckpointIndex;
                 progress.CheckpointIndex = cp.Index;
                 progress.ActiveCheckpoint = ResolveRespawn(context, ev.TriggerEntity);
                 _activeCheckpointEntity = ev.TriggerEntity;
                 CheckpointId = cp.Index == 0 ? "checkpoint_a" : "checkpoint_b";
+                if (advancedCheckpoint)
+                    TriggerVfxOneShot(RuinsAdventureLevel.VfxCheckpointActivateId, progress.ActiveCheckpoint);
             }
             else if (ev.Tag == "Hazard" && ev.Kind == TriggerEventKind.Enter)
             {
@@ -577,6 +643,7 @@ public sealed class RuinsAdventureModule : IGameModule
                     "[RuinsAdventure] Respawn checkpoint={0} target=({1:G},{2:G},{3:G})",
                     CheckpointId, respawn.X, respawn.Y, respawn.Z));
                 _controller.Teleport(respawn);
+                TriggerVfxOneShot(RuinsAdventureLevel.VfxHazardRespawnId, respawn);
             }
             else if (ev.Tag == "Crystal" && ev.Kind == TriggerEventKind.Enter &&
                      context.Components.TryGet(ev.TriggerEntity, out AdventureCrystal crystal) &&
@@ -589,6 +656,7 @@ public sealed class RuinsAdventureModule : IGameModule
                 progress.CrystalsCollected++;
                 CrystalsCollected = progress.CrystalsCollected;
                 if (_pickupClip.IsValid) context.Audio.PlaySfx(_pickupClip, volume: 0.85f, pitch: 1.0f);
+                TriggerVfxOneShot(RuinsAdventureLevel.VfxCrystalPickupId, _crystalBasePositions[crystal.Index]);
             }
             else if (ev.Tag == "Exit" && ev.Kind is TriggerEventKind.Enter or TriggerEventKind.Stay)
             {
@@ -622,6 +690,8 @@ public sealed class RuinsAdventureModule : IGameModule
         if (wonThisTick)
         {
             VictoriesCount++;
+            StopPlayerTrail(context, VfxStopMode.Drain);
+            TriggerVfxOneShot(RuinsAdventureLevel.VfxVictoryFireworksId, new Vector3(37.5f, 2.0f, 0.0f));
             Screen = AdventureScreen.Victory;
             string summary = string.Format(CultureInfo.InvariantCulture, "TIME {0:F1}S  RETRIES {1}", PlayTimeSeconds, RetryCount);
             if (_uiCatalog is not null)
