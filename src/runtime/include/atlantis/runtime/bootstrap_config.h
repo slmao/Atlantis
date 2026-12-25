@@ -28,6 +28,7 @@ namespace atlantis::runtime {
 // Atlantis::RuntimeHost.
 using RenderPath = atlantis::renderer::RenderPath;
 using DiffuseGiMode = atlantis::renderer::DiffuseGiMode;
+using SpecularGiMode = atlantis::renderer::SpecularGiMode;
 
 struct BootstrapConfig {
   // Spec 0197 / ADR 0238 D3: single portable shader_manifest.json path.
@@ -36,6 +37,7 @@ struct BootstrapConfig {
   std::string shaderManifestPath;
   std::optional<RenderPath> renderPath;
   DiffuseGiMode diffuseGiMode = DiffuseGiMode::Legacy;
+  SpecularGiMode specularGiMode = SpecularGiMode::Off;
   std::string deferredShaderDirectory;
 #ifdef ATLANTIS_OPAQUE_PROBE
   bool probeDeferred = false;

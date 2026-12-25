@@ -699,7 +699,8 @@ class RuntimeApplication {
       const CameraMatrices& camera, const Mat4& worldMatrix, const CameraWorldPositionData& position) noexcept;
   [[nodiscard]] static renderer::ViewEffectsSettings toRendererEffects(
       const world::Camera& camera, const rhi::SampledTexture* lookLutTexture, bool blackSkyBackground,
-      DiffuseGiMode diffuseGiMode = DiffuseGiMode::Legacy) noexcept;
+      DiffuseGiMode diffuseGiMode = DiffuseGiMode::Legacy,
+      SpecularGiMode specularGiMode = SpecularGiMode::Off) noexcept;
   [[nodiscard]] static renderer::PlanarSurface toRendererPlanarSurface(const PlanarSurface& surface) noexcept;
   [[nodiscard]] static std::optional<renderer::ViewLocalShadowLight> toRendererLocalShadowLight(
       const FrameLightingData& lighting) noexcept;
@@ -847,6 +848,7 @@ class RuntimeApplication {
 
   std::optional<RenderPath> renderPathRequest_;
   DiffuseGiMode diffuseGiMode_ = DiffuseGiMode::Legacy;
+  SpecularGiMode specularGiMode_ = SpecularGiMode::Off;
   std::uint64_t environmentRevision_ = 0;
   std::optional<atlantis::renderer::DiffuseGiLightingSnapshot> lastDiffuseGiLighting_;
   [[nodiscard]] atlantis::renderer::DiffuseGiLightingChange trackDiffuseGiLightingChange(

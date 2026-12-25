@@ -182,4 +182,22 @@ TEST_CASE("Spec 0260 R1/R5: DiffuseGiMode defaults, GPU struct layouts, and 26 M
   const auto boostSurfel = giState.makeSurfelParams(idMat, idMat, {0, 0, 0});
   CHECK(boostSurfel.poolAndBudget[2] == kSurfelWarmupUpdates);
   CHECK(boostSurfel.poolAndBudget[3] == 512U);  // 256 spawn + 3,840 relight drain
+
+  // Spec 0309 / ADR 0343: Hybrid Real-Time Specular GI defaults, struct layouts & 30 MiB 1080p budget.
+  CHECK(defaults.specularGiMode == SpecularGiMode::Off);
+  SpecularGiResources emptySpec{};
+  CHECK_FALSE(emptySpec.ready());
+  CHECK(emptySpec.bytes == 0U);
+  static_assert(sizeof(SpecularGiParamsGpu) == 256);
+  static_assert(sizeof(SpecularComposePush) == 64);
+  const std::uint64_t estSpec1080p = estimateSpecularGiBudgetBytes({1920, 1080});
+  CHECK(estSpec1080p < 29ULL * 1024ULL * 1024ULL);  // ~27.69 MiB at 1080p
+  CHECK(estSpec1080p <= kDeferredSpecularGiBudget);  // <= 30 MiB ceiling
+  emptySpec.resetHistoryPending = false;
+  emptySpec.applyLightingChange(DiffuseGiLightingChange::Continuous);
+  CHECK(emptySpec.lightingVersion == 1U);
+  CHECK_FALSE(emptySpec.resetHistoryPending);
+  emptySpec.applyLightingChange(DiffuseGiLightingChange::Step);
+  CHECK(emptySpec.lightingVersion == 2U);
+  CHECK(emptySpec.resetHistoryPending);
 }

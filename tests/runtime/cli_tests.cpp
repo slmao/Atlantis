@@ -1191,6 +1191,43 @@ TEST_CASE("parseCommandLine(): Spec 0260 --diffuse-gi mode selection and validat
   requireError(parse({"--help", "--diffuse-gi", "probe-world"}), "--diffuse-gi requires scene or benchmark mode");
 }
 
+TEST_CASE("parseCommandLine(): Spec 0309 --specular-gi mode selection and validation", "[runtime][cli]") {
+  const auto whitelist = makeFixtureWhitelist();
+  const auto parse = [&](std::initializer_list<std::string_view> args) {
+    FakeArgv fa{args};
+    return parseCommandLine(fa.argc(), fa.argv(), whitelist);
+  };
+
+  CHECK_FALSE(parse({}).specularGiMode.has_value());
+
+  const auto off = parse({"--specular-gi", "off"});
+  REQUIRE(off.outcome == CommandLineOutcome::RunScene);
+  CHECK(off.specularGiMode == std::optional<atlantis::runtime::SpecularGiMode>{atlantis::runtime::SpecularGiMode::Off});
+
+  const auto hybrid = parse({"--render-path", "deferred", "--specular-gi", "hybrid"});
+  REQUIRE(hybrid.outcome == CommandLineOutcome::RunScene);
+  CHECK(hybrid.specularGiMode ==
+        std::optional<atlantis::runtime::SpecularGiMode>{atlantis::runtime::SpecularGiMode::Hybrid});
+
+  const auto benchHybrid = parse({"--benchmark", "integrated_showcase_demo", "--render-path", "deferred",
+                                  "--diffuse-gi", "probe-surfel", "--specular-gi", "hybrid"});
+  REQUIRE(benchHybrid.outcome == CommandLineOutcome::RunScene);
+  REQUIRE(benchHybrid.benchmark.has_value());
+  CHECK(benchHybrid.specularGiMode ==
+        std::optional<atlantis::runtime::SpecularGiMode>{atlantis::runtime::SpecularGiMode::Hybrid});
+
+  requireError(parse({"--specular-gi"}), "--specular-gi requires off or hybrid");
+  requireError(parse({"--specular-gi", "rt"}), "unrecognized --specular-gi value: rt");
+  requireError(parse({"--render-path", "deferred", "--specular-gi", "off", "--specular-gi", "hybrid"}),
+               "--specular-gi supplied more than once");
+  requireError(parse({"--specular-gi", "hybrid"}), "--specular-gi hybrid requires --render-path deferred");
+  requireError(parse({"--render-path", "forward", "--specular-gi", "hybrid"}),
+               "--specular-gi hybrid requires --render-path deferred");
+  requireError(parse({"--gate", "--render-path", "deferred", "--specular-gi", "hybrid"}),
+               "--render-path requires scene or benchmark mode");
+  requireError(parse({"--help", "--specular-gi", "off"}), "--specular-gi requires scene or benchmark mode");
+}
+
 TEST_CASE("parseCommandLine(): Spec 0289 --vfx-preview live and capture CLI validation", "[runtime][cli]") {
   const auto whitelist = makeFixtureWhitelist();
   const auto parse = [&](std::initializer_list<std::string_view> args) {

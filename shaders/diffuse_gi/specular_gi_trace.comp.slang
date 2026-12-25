@@ -1,0 +1,504 @@
+// Spec 0309 / ADR 0343: Half-res Hybrid Specular GI compute trace:
+// Roughness-adaptive GGX VNDF SSR + 4-word ROMA-2Z Near 128^3 fallback + Far 64^3 WorldProbe + parallax reprojection.
+#include "../deferred_opaque_probe/records.slang"
+#include "specular_gi_common.slang"
+#include "roma_trace.slang"
+
+[[vk::binding(0, 0)]] Sampler2D<float> sceneDepth;
+[[vk::binding(1, 0)]] Sampler2D<float4> sceneShading;
+[[vk::binding(2, 0)]] Sampler2D<float4> scenePayload;
+[[vk::binding(3, 0)]] Sampler2D<float4> sceneColor;
+[[vk::binding(4, 0)]] Sampler2D<float4> prevColorHistory;
+[[vk::binding(5, 0)]] StructuredBuffer<SpecularGiParams> specParamsBuf;
+[[vk::binding(6, 0)]] StructuredBuffer<uint2> prevSpecHistory;
+[[vk::binding(7, 0)]] RWStructuredBuffer<uint2> currSpecHistory;
+[[vk::binding(8, 0)]] StructuredBuffer<WorldProbeParams> worldParamsBuf;
+[[vk::binding(9, 0)]] StructuredBuffer<RomaAxisGpu> axes;
+[[vk::binding(10, 0)]] StructuredBuffer<uint> bomWords;
+[[vk::binding(11, 0)]] StructuredBuffer<uint> romaWords;
+[[vk::binding(12, 0)]] StructuredBuffer<uint> columnOffsets;
+[[vk::binding(13, 0)]] StructuredBuffer<SurfaceVoxelStatic> surfaceStatic;
+[[vk::binding(14, 0)]] StructuredBuffer<uint> surfaceLitRadiance;
+[[vk::binding(15, 0)]] StructuredBuffer<WorldProbeSlot> prevWorldSlots;
+
+static const float kSpecInvalidPrevDepth = -65504.0;
+
+float specViewDepth(SpecularGiParams sp, float hwDepth) {
+    return sp.projection.w / (hwDepth + sp.projection.z);
+}
+
+float2 specProjOffset(SpecularGiParams sp) {
+    return float2(sp.camPosAndProjOffX.w, sp.tuningAndProjOffY.z);
+}
+
+float3 specViewPos(SpecularGiParams sp, int2 fullPx, float dist) {
+    float2 ndc = (float2(fullPx) + 0.5) / float2(sp.extentAndHalf.xy) * 2.0 - 1.0;
+    return float3((ndc + specProjOffset(sp)) * sp.projection.xy, -1.0) * dist;
+}
+
+float2 specProjectToUv(SpecularGiParams sp, float3 viewPt) {
+    float2 ndc = viewPt.xy / (-viewPt.z * sp.projection.xy) - specProjOffset(sp);
+    return ndc * 0.5 + 0.5;
+}
+
+float3 specWorldToView(SpecularGiParams sp, float3 v) {
+    return float3(dot(sp.viewRow0AndExposure.xyz, v),
+                  dot(sp.viewRow1AndMaxRough.xyz, v),
+                  dot(sp.viewRow2AndOverride.xyz, v));
+}
+
+float3 specViewToWorld(SpecularGiParams sp, float3 v) {
+    return sp.viewRow0AndExposure.xyz * v.x +
+           sp.viewRow1AndMaxRough.xyz * v.y +
+           sp.viewRow2AndOverride.xyz * v.z;
+}
+
+float specEdgeFade(float2 uv) {
+    float2 m = min(uv, 1.0 - uv);
+    return smoothstep(0.005, 0.045, min(m.x, m.y));
+}
+
+bool fetchSsrDonor(SpecularGiParams sp, int2 hitPx, float3 donorViewPos, float maxVal, out float3 outColor) {
+    outColor = float3(0.0);
+    if ((sp.frameAndFlags.z & kSpecFlagColorHistoryValid) != 0u) {
+        float4 prev = mul(sp.prevClipFromCurrentView, float4(donorViewPos, 1.0));
+        if (all(isfinite(prev)) && prev.w > 0.0 && prev.z >= 0.0 && prev.z < prev.w) {
+            float2 prevUv = (prev.xy / prev.w) * 0.5 + 0.5;
+            float2 invExt = 1.0 / float2(sp.extentAndHalf.xy);
+            if (all(prevUv >= 0.5 * invExt) && all(prevUv <= 1.0 - 0.5 * invExt)) {
+                int2 prevPx = clamp(int2(prevUv * float2(sp.extentAndHalf.xy)), int2(0), int2(sp.extentAndHalf.xy) - 1);
+                float4 prevCol = prevColorHistory.Load(int3(prevPx, 0));
+                float expectedLogZ = log2(prev.w);
+                if (isfinite(prevCol.a) && prevCol.a != kSpecInvalidPrevDepth &&
+                    abs(prevCol.a - expectedLogZ) < 0.14 && all(isfinite(prevCol.rgb))) {
+                    outColor = specClampRadianceHsv(prevCol.rgb, maxVal);
+                    return true;
+                }
+            }
+        }
+    }
+    float3 c = sceneColor.Load(int3(hitPx, 0)).rgb;
+    if (!all(isfinite(c))) return false;
+    outColor = specClampRadianceHsv(c, maxVal);
+    return true;
+}
+
+// Roughness-adaptive screen-space GGX march with bisection, relative thickness validation & behind-surface miss.
+bool traceScreenSpaceSpecular(SpecularGiParams sp, int2 startPx, float3 centerView, float3 viewN, float3 viewDir,
+                              float roughness, float maxVal, float stepJitter,
+                              out float3 outRad, out float outConf, out float outDist) {
+    outRad = float3(0.0);
+    outConf = 0.0;
+    outDist = sp.tuningAndProjOffY.x;
+
+    float maxDist = max(sp.tuningAndProjOffY.x, 4.0);
+    int baseSteps = int(clamp(sp.frameAndFlags.w, 8u, 24u));
+    int kSteps = (roughness < 0.22) ? baseSteps : ((roughness < 0.38) ? min(baseSteps, 14) : min(baseSteps, 10));
+    int kBisect = (roughness < 0.22) ? 3 : 2;
+
+    float3 Vrec = normalize(-centerView);
+    float ndvRec = max(dot(viewN, Vrec), 0.12);
+    float3 P0 = centerView * (1.0 - min(0.004, 0.001 / ndvRec)) + viewN * max(0.006, -centerView.z * 0.0008);
+    if (P0.z >= -0.05) return false;
+
+    float rayLen = maxDist;
+    if (viewDir.z > 1e-4) {
+        float tNear = (-0.08 - P0.z) / viewDir.z;
+        if (tNear <= 0.03) return false;
+        rayLen = min(rayLen, tNear);
+    }
+    float3 P1 = P0 + viewDir * rayLen;
+    float2 uv0 = specProjectToUv(sp, P0);
+    float2 uv1 = specProjectToUv(sp, P1);
+    float2 duv = uv1 - uv0;
+    float duvLen = length(duv);
+    if (duvLen < 1e-5) return false;
+
+    float maxUv = lerp(0.82, 0.14, smoothstep(0.0, 0.25, viewDir.z));
+    float tClip = min(1.0, maxUv / duvLen);
+    if (abs(duv.x) > 1e-6) {
+        float tx = duv.x > 0.0 ? (0.998 - uv0.x) / duv.x : (0.002 - uv0.x) / duv.x;
+        tClip = min(tClip, max(tx, 0.0));
+    }
+    if (abs(duv.y) > 1e-6) {
+        float ty = duv.y > 0.0 ? (0.998 - uv0.y) / duv.y : (0.002 - uv0.y) / duv.y;
+        tClip = min(tClip, max(ty, 0.0));
+    }
+    if (tClip <= 0.002) return false;
+
+    float invZ0 = 1.0 / (-P0.z);
+    float invZ1 = 1.0 / (-P1.z);
+    float2 uvEnd = uv0 + duv * tClip;
+    float invZEnd = lerp(invZ0, invZ1, tClip);
+    float thickRel = clamp(sp.tuningAndProjOffY.y, 0.03, 0.20);
+
+    float prevS = 0.0;
+    bool prevBehind = false;
+    int2 lastPx = startPx;
+    int2 ext = int2(sp.extentAndHalf.xy);
+
+    [loop]
+    for (int step = 1; step <= kSteps; ++step) {
+        float u = (float(step) - 0.5 + 0.5 * stepJitter) / float(kSteps);
+        float s = u * u;
+        float2 uv = lerp(uv0, uvEnd, s);
+        int2 px = int2(uv * float2(ext));
+        if (px.x < 0 || px.y < 0 || px.x >= ext.x || px.y >= ext.y || all(px == lastPx)) {
+            prevS = s;
+            continue;
+        }
+        lastPx = px;
+        float d = sceneDepth.Load(int3(px, 0));
+        if (d >= 1.0) {
+            prevBehind = false;
+            prevS = s;
+            continue;
+        }
+        float sceneZ = specViewDepth(sp, d);
+        float rayZ = 1.0 / max(lerp(invZ0, invZEnd, s), 1e-6);
+        float gap = rayZ - sceneZ;
+        if (gap < 0.0) {
+            prevBehind = false;
+            prevS = s;
+            continue;
+        }
+
+        float prevRayZ = 1.0 / max(lerp(invZ0, invZEnd, prevS), 1e-6);
+        float forwardDz = max(rayZ - prevRayZ, 0.0);
+        float fineThick = clamp(sceneZ * thickRel, 0.03, 0.85);
+        float coarseThick = fineThick + forwardDz * 1.15;
+        if (gap > coarseThick) {
+            prevBehind = true;
+            prevS = s;
+            continue;
+        }
+        if (prevBehind) break;
+
+        float lo = prevS;
+        float hi = s;
+        int2 hitPx = px;
+        float hitSceneZ = sceneZ;
+        float hitRayZ = rayZ;
+        float2 hitUv = uv;
+        for (int b = 0; b < kBisect; ++b) {
+            float mid = 0.5 * (lo + hi);
+            float2 mUv = lerp(uv0, uvEnd, mid);
+            int2 mPx = int2(mUv * float2(ext));
+            if (mPx.x >= 0 && mPx.y >= 0 && mPx.x < ext.x && mPx.y < ext.y) {
+                float md = sceneDepth.Load(int3(mPx, 0));
+                if (md < 1.0) {
+                    float mSceneZ = specViewDepth(sp, md);
+                    float mRayZ = 1.0 / max(lerp(invZ0, invZEnd, mid), 1e-6);
+                    if (mRayZ - mSceneZ >= 0.0) {
+                        hi = mid;
+                        hitPx = mPx;
+                        hitSceneZ = mSceneZ;
+                        hitRayZ = mRayZ;
+                        hitUv = mUv;
+                    } else {
+                        lo = mid;
+                    }
+                } else {
+                    lo = mid;
+                }
+            }
+        }
+        float refinedThick = clamp(hitSceneZ * thickRel, 0.03, 0.85);
+        if (hitRayZ - hitSceneZ > refinedThick) {
+            prevBehind = true;
+            prevS = s;
+            continue;
+        }
+
+        float3 donorPos = specViewPos(sp, hitPx, hitSceneZ);
+        float hitDist = length(donorPos - centerView);
+        if (hitDist < 0.02 || hitDist > maxDist * 1.1) break;
+        if (scenePayload.Load(int3(hitPx, 0)).a == 0.0) break;
+
+        float3 hitColor;
+        if (!fetchSsrDonor(sp, hitPx, donorPos, maxVal, hitColor)) break;
+
+        float distFade = 1.0 - smoothstep(maxDist * 0.80, maxDist, hitDist);
+        outRad = hitColor;
+        outConf = specEdgeFade(hitUv) * distFade;
+        outDist = hitDist;
+        return outConf > 0.01;
+    }
+    return false;
+}
+
+float3 computeSafeRomaOrigin(WorldProbeParams wp, float3 worldPos, float3 worldN) {
+    uint n = max(wp.romaInfo.x, 1u);
+    uint wpc = max(wp.romaInfo.y, 1u);
+    float3 center = wp.volumeCenterAndHalf.xyz;
+    float3 halfExtents = wp.volumeHalfExtentsAndBeta.x > 0.0 ? wp.volumeHalfExtentsAndBeta.xyz
+                                                             : float3(wp.volumeCenterAndHalf.w);
+    float3 cellSize = (2.0 * halfExtents) / float(n);
+    float h = max(dot(abs(worldN), cellSize), 1e-3);
+    int3 tmpV;
+    float offs[3] = { 0.65 * h, 1.15 * h, 1.65 * h };
+    [unroll]
+    for (int i = 0; i < 3; ++i) {
+        float3 cand = worldPos + worldN * offs[i];
+        if (!bomPointToVoxel(bomWords, cand, center, halfExtents, n, wpc, tmpV)) {
+            return cand;
+        }
+    }
+    return worldPos + worldN * (1.35 * h);
+}
+
+// Direct Far 64^3 WorldProbe directional fallback returning float4(radiance, confidence).
+float4 evaluateSpecFarFallback(WorldProbeParams farParams, uint farSlotOffset, float3 rayOrigin, float3 dir,
+                               float3 nearCenter, float3 nearHalfExtents) {
+    int3 dims = int3(farParams.gridDimsAndTotal.xyz);
+    if (dims.x <= 1 || dims.y <= 1 || dims.z <= 1) return float4(0.0);
+
+    float3 safeDir = float3(
+        abs(dir.x) > 1e-6 ? dir.x : (dir.x >= 0.0 ? 1e-6 : -1e-6),
+        abs(dir.y) > 1e-6 ? dir.y : (dir.y >= 0.0 ? 1e-6 : -1e-6),
+        abs(dir.z) > 1e-6 ? dir.z : (dir.z >= 0.0 ? 1e-6 : -1e-6));
+    float3 invDir = 1.0 / safeDir;
+    float3 tMax3 = max((nearCenter - nearHalfExtents - rayOrigin) * invDir,
+                       (nearCenter + nearHalfExtents - rayOrigin) * invDir);
+    float tExit = min(tMax3.x, min(tMax3.y, tMax3.z));
+    float3 exitPos = rayOrigin + dir * max(tExit - 0.5, 0.0);
+
+    float spacing = max(farParams.gridOriginAndSpacing.w, 1e-4);
+    float3 gridCoord = (exitPos - farParams.gridOriginAndSpacing.xyz) / spacing;
+    float3 maxGrid = float3(dims - 1);
+    float3 over = max(max(-gridCoord, gridCoord - maxGrid), float3(0.0));
+    float domainFade = saturate(1.0 - max(max(over.x, max(over.y, over.z)) - 0.5, 0.0) / 1.5);
+    if (domainFade <= 0.0) return float4(0.0);
+
+    int3 cell = clamp(int3(round(gridCoord)), int3(0), dims - 1);
+    uint slotIdx = farSlotOffset + uint(cell.x + dims.x * (cell.y + dims.y * cell.z));
+    if ((asuint(prevWorldSlots[slotIdx].posAndFlags.w) & 3u) != 3u) {
+        int3 altCell = clamp(int3(round((rayOrigin - farParams.gridOriginAndSpacing.xyz) / spacing)), int3(0), dims - 1);
+        slotIdx = farSlotOffset + uint(altCell.x + dims.x * (altCell.y + dims.y * altCell.z));
+        if ((asuint(prevWorldSlots[slotIdx].posAndFlags.w) & 3u) != 3u) return float4(0.0);
+    }
+
+    int2 ic = clamp(int2(floor(octEncode(dir) * 6.0)), int2(0), int2(5));
+    float4 irrAndConf = unpackHalf4(prevWorldSlots[slotIdx].irradiance[uint(ic.y * 6 + ic.x)]);
+    float conf = saturate(irrAndConf.a * domainFade);
+    return float4(max(irrAndConf.rgb, float3(0.0)) / kRomaPi, conf);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void computeMain(uint3 tid : SV_DispatchThreadID) {
+    SpecularGiParams sp = specParamsBuf[0];
+    uint halfW = sp.extentAndHalf.z;
+    uint halfH = sp.extentAndHalf.w;
+    if (tid.x >= halfW || tid.y >= halfH) return;
+    uint outIdx = tid.y * halfW + tid.x;
+
+    uint frameIdx = sp.frameAndFlags.x;
+    uint flags = sp.frameAndFlags.z;
+    int2 ext = int2(sp.extentAndHalf.xy);
+    float maxRough = sp.viewRow1AndMaxRough.w;
+
+    // Probe base full-res pixel first: rough surfaces exit immediately before touching depth/payload/history.
+    int2 basePx = min(int2(tid.xy) * 2, ext - 1);
+    float baseRough = sceneShading.Load(int3(basePx, 0)).z;
+    int2 jitterOff = (baseRough < 0.12) ? int2(0, 0) : int2(int(frameIdx & 1u), int((frameIdx >> 1u) & 1u));
+    int2 fullPx = min(int2(tid.xy) * 2 + jitterOff, ext - 1);
+    int3 addr = int3(fullPx, 0);
+
+    float4 shading = sceneShading.Load(addr);
+    float roughness = clamp(shading.z, 0.0, 1.0);
+    if (roughness > maxRough) {
+        currSpecHistory[outIdx] = uint2(0u, 0u);
+        return;
+    }
+
+    float hwDepth = sceneDepth.Load(addr);
+    float matClass = scenePayload.Load(addr).a;
+    bool validMat = (matClass == 1.0 || matClass == 2.0 || matClass == 4.0);
+    if (hwDepth >= 1.0 || !validMat) {
+        currSpecHistory[outIdx] = uint2(0u, 0u);
+        return;
+    }
+
+    float viewZ = specViewDepth(sp, hwDepth);
+    if (!isfinite(viewZ) || viewZ <= 0.0 || viewZ > 65000.0) {
+        currSpecHistory[outIdx] = uint2(0u, 0u);
+        return;
+    }
+
+    float3 worldN = decodeOctahedralNormal(shading.xy);
+    if (!all(isfinite(worldN)) || dot(worldN, worldN) < 0.5) {
+        currSpecHistory[outIdx] = uint2(0u, 0u);
+        return;
+    }
+
+    float3 viewPos = specViewPos(sp, fullPx, viewZ);
+    float3 worldRel = specViewToWorld(sp, viewPos);
+    float3 worldPos = sp.camPosAndProjOffX.xyz + worldRel;
+    float3 worldV = normalize(-worldRel);
+    float3 viewN = normalize(specWorldToView(sp, worldN));
+
+    float constOverride = sp.viewRow2AndOverride.w;
+    float3 currRad = float3(0.0);
+    float currConf = 0.0;
+    float currHitDist = sp.tuningAndProjOffY.x;
+    uint currHitSrc = kSpecHitSky;
+    float3 worldR = reflect(-worldV, worldN);
+
+    if (constOverride >= 0.0) {
+        currRad = float3(constOverride);
+        currConf = 1.0;
+        currHitDist = 4.0;
+        currHitSrc = kSpecHitRoma;
+    } else {
+        float2 xi = specHashR2(tid.xy, frameIdx);
+        worldR = sampleGgxVndfWorld(worldN, worldV, roughness, xi);
+        float3 viewR = normalize(specWorldToView(sp, worldR));
+        float maxVal = sp.tuningAndProjOffY.w / max(sp.viewRow0AndExposure.w, 1e-3);
+
+        // 1. Roughness-adaptive SSR for smooth/glossy surfaces (smooth handoff across roughness 0.38..0.50).
+        float ssrRoughGate = 1.0 - smoothstep(0.38, 0.50, roughness);
+        float3 ssrRad = float3(0.0);
+        float ssrConf = 0.0;
+        float ssrDist = sp.tuningAndProjOffY.x;
+        if (ssrRoughGate > 0.02) {
+            float stepJitter = frac(xi.x * 1.6180339 + xi.y * 2.7182818) - 0.5;
+            if (traceScreenSpaceSpecular(sp, fullPx, viewPos, viewN, viewR, roughness, maxVal, stepJitter,
+                                         ssrRad, ssrConf, ssrDist)) {
+                ssrConf *= ssrRoughGate;
+            }
+        }
+
+        // 2. O(4-word) ROMA-2Z Near 128^3 + Far 64^3 WorldProbe fallback on SSR miss / screen edge / glossy surfaces.
+        float3 worldRad = float3(0.0);
+        float worldConf = 0.0;
+        float worldDist = sp.tuningAndProjOffY.x;
+        uint worldSrc = kSpecHitSky;
+        bool hasSurfaceCache = (flags & kSpecFlagHasSurfaceCache) != 0u;
+        if (ssrConf < 0.99 && hasSurfaceCache) {
+            WorldProbeParams wp = worldParamsBuf[0];
+            uint n = max(wp.romaInfo.x, 1u);
+            uint wpc = max(wp.romaInfo.y, 1u);
+            float3 nearCenter = wp.volumeCenterAndHalf.xyz;
+            float3 nearHalf = wp.volumeHalfExtentsAndBeta.x > 0.0 ? wp.volumeHalfExtentsAndBeta.xyz
+                                                                  : float3(wp.volumeCenterAndHalf.w);
+            float3 safeOrigin = computeSafeRomaOrigin(wp, worldPos, worldN);
+
+            // Pick best-aligned of the 16 ROMA-2Z axes (32 signed directions) for O(4-word) bit-scan traversal.
+            uint bestAxis = 0u;
+            int bestSign = 1;
+            float bestDot = -1.0;
+            [unroll]
+            for (uint a = 0u; a < 16u; ++a) {
+                float d = dot(worldR, axes[a].wAndDw.xyz);
+                float ad = abs(d);
+                if (ad > bestDot) {
+                    bestDot = ad;
+                    bestAxis = a;
+                    bestSign = (d >= 0.0) ? 1 : -1;
+                }
+            }
+            RomaAxisGpu axis = axes[bestAxis];
+            RomaTraceHit hit = traceRomaAxis(romaWords, axis, bestAxis, n, wpc, safeOrigin, bestSign);
+            if (hit.status == kTraceHit) {
+                float4 s = evaluateSurfaceCacheHit(wp, axis, hit, bestSign, worldR, bomWords,
+                                                   columnOffsets, surfaceStatic, surfaceLitRadiance);
+                if (s.a > 0.01) {
+                    worldRad = specClampRadianceHsv(s.rgb, maxVal);
+                    worldConf = saturate(s.a);
+                    worldDist = max(hit.tWorld, 0.05);
+                    worldSrc = kSpecHitRoma;
+                }
+            } else if ((flags & kSpecFlagHasFarCascade) != 0u) {
+                // Far 64^3 WorldProbe continuation for glossy horizontal/ground-facing reflections (preserves sky IBL).
+                float farGate = smoothstep(0.16, 0.42, roughness) * (1.0 - smoothstep(0.20, 0.55, worldR.y));
+                if (farGate > 0.02) {
+                    float4 farS = evaluateSpecFarFallback(worldParamsBuf[1], wp.gridDimsAndTotal.w, safeOrigin,
+                                                          worldR, nearCenter, nearHalf);
+                    if (farS.a > 0.05) {
+                        worldRad = specClampRadianceHsv(farS.rgb, maxVal);
+                        worldConf = saturate(farS.a * farGate * 0.85);
+                        worldDist = max(wp.volumeCenterAndHalf.w, 8.0);
+                        worldSrc = kSpecHitFar;
+                    }
+                }
+            }
+        }
+
+        if (ssrConf >= 0.99) {
+            currRad = ssrRad;
+            currConf = 1.0;
+            currHitDist = ssrDist;
+            currHitSrc = kSpecHitSsr;
+        } else if (ssrConf > 0.01 && worldConf > 0.01) {
+            float totalW = ssrConf + (1.0 - ssrConf) * worldConf;
+            currRad = (ssrRad * ssrConf + worldRad * ((1.0 - ssrConf) * worldConf)) / max(totalW, 1e-5);
+            currConf = saturate(totalW);
+            currHitDist = lerp(worldDist, ssrDist, ssrConf);
+            currHitSrc = (ssrConf >= 0.5) ? kSpecHitSsr : worldSrc;
+        } else if (ssrConf > 0.01) {
+            currRad = ssrRad;
+            currConf = ssrConf;
+            currHitDist = ssrDist;
+            currHitSrc = kSpecHitSsr;
+        } else if (worldConf > 0.01) {
+            currRad = worldRad;
+            currConf = worldConf;
+            currHitDist = worldDist;
+            currHitSrc = worldSrc;
+        }
+    }
+
+    // 3. Parallax-aware virtual-hit temporal reprojection.
+    float3 outRad = currRad;
+    float outConf = currConf;
+    float outDist = currHitDist;
+    uint outAge = (currConf > 0.01) ? 1u : 0u;
+    uint outSrc = currHitSrc;
+
+    bool allowHistory = ((flags & kSpecFlagHistoryValid) != 0u) && ((flags & kSpecFlagResetHistory) == 0u) &&
+                        (constOverride < 0.0);
+    if (allowHistory) {
+        float virtMix = 1.0 - smoothstep(0.06, 0.35, roughness);
+        float3 reprojWorld = worldPos + worldR * (clamp(currHitDist, 0.05, 64.0) * virtMix);
+        float4 prevClip = mul(sp.prevViewProj, float4(reprojWorld, 1.0));
+        if (all(isfinite(prevClip)) && prevClip.w > 0.05 && prevClip.z >= 0.0 && prevClip.z < prevClip.w) {
+            float2 prevUv = (prevClip.xy / prevClip.w) * 0.5 + 0.5;
+            if (prevUv.x > 0.002 && prevUv.y > 0.002 && prevUv.x < 0.998 && prevUv.y < 0.998) {
+                int2 prevHp = clamp(int2(prevUv * float2(halfW, halfH)), int2(0), int2(int(halfW) - 1, int(halfH) - 1));
+                UnpackedSpecSample prev = unpackSpecSample(prevSpecHistory[uint(prevHp.y) * halfW + uint(prevHp.x)]);
+                if (prev.age > 0u && all(isfinite(prev.radiance))) {
+                    float distRel = abs(prev.hitDist - currHitDist) / max(max(prev.hitDist, currHitDist), 0.5);
+                    bool distOk = (roughness >= 0.25) || (distRel < 0.45);
+                    if (distOk && prev.confidence > 0.01) {
+                        uint nextAge = min(prev.age + 1u, 32u);
+                        float minAlpha = lerp(0.35, 0.14, smoothstep(0.05, 0.35, roughness));
+                        float currLum = dot(currRad, float3(0.2126, 0.7152, 0.0722));
+                        float prevLum = dot(prev.radiance, float3(0.2126, 0.7152, 0.0722));
+                        float lumJump = abs(currLum - prevLum) / max(max(currLum, prevLum), 0.15);
+                        if (lumJump > 0.70) minAlpha = max(minAlpha, 0.45);
+                        float alpha = max(1.0 / float(nextAge), minAlpha);
+                        if (currConf > 0.01) {
+                            outRad = lerp(prev.radiance, currRad, alpha);
+                            outConf = lerp(prev.confidence, currConf, alpha);
+                            outDist = lerp(prev.hitDist, currHitDist, alpha);
+                            outAge = nextAge;
+                        } else {
+                            outRad = prev.radiance;
+                            outConf = prev.confidence * 0.5;
+                            outDist = prev.hitDist;
+                            outAge = max(prev.age / 2u, 1u);
+                            outSrc = prev.hitSource;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (!all(isfinite(outRad))) {
+        outRad = float3(0.0);
+        outConf = 0.0;
+    }
+    currSpecHistory[outIdx] = packSpecSample(outRad, outDist, outConf, outAge, outSrc);
+}

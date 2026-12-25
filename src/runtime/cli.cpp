@@ -23,6 +23,7 @@ constexpr std::string_view kUsageText =
     "       atlantis_runtime --list-scenes\n"
     "       atlantis_runtime --help\n"
     "       scene and benchmark modes accept --render-path forward|deferred [--diffuse-gi legacy|probe-world|probe-hybrid|probe-surfel]\n"
+    "                                       [--specular-gi off|hybrid]\n"
     "       atlantis_runtime --benchmark <scene> [--warmup <n>] [--frames <n>] [--resolution <W>x<H>]\n"
     "                        [--variant <v>] [--json] [--output <path>] [--baseline <path>] [--series]\n"
     "                        [--gpu-timing=on|off] [--warmup-seconds <s>] [--pin-process on|off]\n"
@@ -140,6 +141,7 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
   bool projectAssets = false;
   std::optional<RenderPath> renderPath;
   std::optional<DiffuseGiMode> diffuseGiMode;
+  std::optional<SpecularGiMode> specularGiMode;
   // Spec 0059 / ADR-0117 D1: --benchmark and its options.
   int benchmarkCount = 0, warmupCount = 0, framesCount = 0, resolutionCount = 0, variantCount = 0;
   int jsonCount = 0, outputCount = 0, baselineCount = 0, seriesCount = 0, gpuTimingCount = 0;
@@ -253,6 +255,13 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
       else if (mode == "probe-hybrid") diffuseGiMode = DiffuseGiMode::ProbeHybrid;
       else if (mode == "probe-surfel") diffuseGiMode = DiffuseGiMode::ProbeSurfel;
       else return makeError(std::string("unrecognized --diffuse-gi value: ").append(mode));
+    } else if (arg == "--specular-gi") {
+      if (specularGiMode) return makeError("--specular-gi supplied more than once");
+      if (i + 1 >= argc) return makeError("--specular-gi requires off or hybrid");
+      const std::string_view mode = argv[++i];
+      if (mode == "off") specularGiMode = SpecularGiMode::Off;
+      else if (mode == "hybrid") specularGiMode = SpecularGiMode::Hybrid;
+      else return makeError(std::string("unrecognized --specular-gi value: ").append(mode));
     } else if (arg == "--benchmark") {
       if (++benchmarkCount > 1) return makeError("--benchmark supplied more than once");
       if (i + 1 >= argc) return makeError("--benchmark requires a scene name");
@@ -456,6 +465,10 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
     return makeError("--render-path requires scene or benchmark mode");
   if (diffuseGiMode && (gateCount || canaryCount || helpCount || listScenesCount))
     return makeError("--diffuse-gi requires scene or benchmark mode");
+  if (specularGiMode && (gateCount || canaryCount || helpCount || listScenesCount))
+    return makeError("--specular-gi requires scene or benchmark mode");
+  if (specularGiMode && *specularGiMode != SpecularGiMode::Off && renderPath != RenderPath::Deferred)
+    return makeError("--specular-gi hybrid requires --render-path deferred");
   if (assetBuildProfile && (benchmarkCount || gateCount || canaryCount || helpCount || listScenesCount))
     return makeError("--asset-build-profile is only available when running a scene");
   if (allowSceneSaveAs && (benchmarkCount || gateCount || canaryCount || helpCount || listScenesCount))
@@ -732,6 +745,7 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
     result.outcome = CommandLineOutcome::RunScene;
     result.renderPath = renderPath;
     result.diffuseGiMode = diffuseGiMode;
+    result.specularGiMode = specularGiMode;
     result.shaderManifestPath = std::move(shaderManifestPath);
     result.defaultEnvironmentPath = std::move(defaultEnvironmentPath);
     result.defaultEnvironmentMetaPath = std::move(defaultEnvironmentMetaPath);
@@ -800,6 +814,7 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
   result.outcome = CommandLineOutcome::RunScene;
   result.renderPath = renderPath;
   result.diffuseGiMode = diffuseGiMode;
+  result.specularGiMode = specularGiMode;
   result.selectedScene = selectedScene;
   result.catalogPath = std::move(catalogPath);
   result.sceneGuid = sceneGuid;

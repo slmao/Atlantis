@@ -95,6 +95,7 @@ add_executable(atlantis_vulkan_backend_gpu_tests
   screen_probe_hybrid_gpu_tests.cpp
   scene_surface_cache_gpu_tests.cpp
   surfel_gi_gpu_tests.cpp
+  specular_gi_gpu_tests.cpp
   projected_decal_gpu_tests.cpp
   water_surface_gpu_tests.cpp
   mesh_lod_gpu_tests.cpp

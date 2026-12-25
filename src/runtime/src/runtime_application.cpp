@@ -382,6 +382,7 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   BootstrapConfig config = launch;
   renderPathRequest_ = config.renderPath;
   diffuseGiMode_ = config.diffuseGiMode;
+  specularGiMode_ = config.specularGiMode;
   renderer::RenderPipelineShaderSet shaderSet{};
   shaderSet.cameraUniformBufferBytes = kCameraUniformBufferSizeBytes;
   bool includeDeferred = false;
@@ -1822,7 +1823,7 @@ renderer::ViewCameraState RuntimeApplication::toRendererCameraState(
 
 renderer::ViewEffectsSettings RuntimeApplication::toRendererEffects(
     const world::Camera& camera, const rhi::SampledTexture* lookLutTexture, bool blackSkyBackground,
-    DiffuseGiMode diffuseGiMode) noexcept {
+    DiffuseGiMode diffuseGiMode, SpecularGiMode specularGiMode) noexcept {
   return {
       .exposureCompensationEv = camera.exposureCompensationEv,
       .bloom = {camera.bloom.strength, camera.bloom.threshold},
@@ -1833,6 +1834,7 @@ renderer::ViewEffectsSettings RuntimeApplication::toRendererEffects(
       .temporalAntialiasing = camera.temporalAntialiasing,
       .screenSpaceDiffuseGi = camera.screenSpaceDiffuseGi,
       .diffuseGiMode = diffuseGiMode,
+      .specularGiMode = specularGiMode,
       .depthOfField = {camera.depthOfField.active(), camera.depthOfField.focusDistance,
                        camera.depthOfField.farTransition, camera.depthOfField.farBlurRadius},
       .lookLutStrength = camera.lookLutStrength,
@@ -1918,7 +1920,9 @@ std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const F
 
 renderer::DiffuseGiLightingChange RuntimeApplication::trackDiffuseGiLightingChange(
     const FrameLightingData& lighting, const LocalLightSpotData& spots, bool hasSky) noexcept {
-  if (diffuseGiMode_ == DiffuseGiMode::Legacy) return renderer::DiffuseGiLightingChange::None;
+  if (diffuseGiMode_ == DiffuseGiMode::Legacy && specularGiMode_ == SpecularGiMode::Off) {
+    return renderer::DiffuseGiLightingChange::None;
+  }
   renderer::DiffuseGiLightingSnapshot curr{};
   curr.hasSky = hasSky;
   curr.environmentRevision = environmentRevision_;
@@ -2711,7 +2715,7 @@ void RuntimeApplication::runFrame() {
       .targetFormat = currentFormat,
       .renderPathRequest = renderPathRequest_,
       .camera = toRendererCameraState(extractionResult.value(), cameraWorldMatrix, *cameraWorldPositionData),
-      .effects = toRendererEffects(cameraComponent, lookLutTexture, blackSkyBackground_, diffuseGiMode_),
+      .effects = toRendererEffects(cameraComponent, lookLutTexture, blackSkyBackground_, diffuseGiMode_, specularGiMode_),
       .hasEnvironment = frameHasEnvironment,
       .environmentUploadingThisFrame = environmentCandidate.has_value(),
       .hasDirectionalLight = hasDirectionalLight,

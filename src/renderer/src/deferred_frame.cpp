@@ -569,6 +569,7 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
   const bool wantsProbeHybrid = effects.diffuseGiMode == DiffuseGiMode::ProbeHybrid;
   const bool wantsProbeSurfel = effects.diffuseGiMode == DiffuseGiMode::ProbeSurfel;
   const bool wantsProbeGi = effects.diffuseGiMode == DiffuseGiMode::ProbeWorld || wantsProbeHybrid || wantsProbeSurfel;
+  const bool wantsSpecularGi = effects.specularGiMode == SpecularGiMode::Hybrid;
   const bool wantsGi = (effects.screenSpaceDiffuseGi && !wantsProbeGi) || wantsProbeGi;
   const bool hasSurfaceCache = wantsProbeGi && diffuseGiSurfaceCache != nullptr && !diffuseGiSurfaceCache->bomWords.empty();
   const bool hasFarCascade = hasSurfaceCache && diffuseGiSurfaceCache->farCascade != nullptr &&
@@ -587,6 +588,7 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
                         wantsDof,
                         wantsGi,
                         effects.diffuseGiMode,
+                        effects.specularGiMode,
                         hasSurfaceCache,
                         giRomaKey,
                         refusal};
@@ -602,7 +604,7 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
   const auto oldBytes = view.deferredLiveBytes;
   const bool wasDeferred = view.deferredLive.resolve != nullptr;
   auto retainedDepthBytes =
-      effects.temporalAntialiasing || wantsDof || wantsGi
+      effects.temporalAntialiasing || wantsDof || wantsGi || wantsSpecularGi
           ? (view.depthTexture && view.depthTexture->isSampleable()
                  ? std::max({view.ordinaryDepthBytes, view.deferredLive.depthBytes, view.deferredFallbackDepthBytes})
                  : view.ordinaryDepthBytes)
@@ -614,7 +616,7 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
   view.deferredLive.retire();
   view.deferredLiveBytes = 0;
   if (wasDeferred && view.depthTexture && view.depthTexture->isSampleable() &&
-      !((wantsDof || wantsGi) && refusal.empty())) {
+      !((wantsDof || wantsGi || wantsSpecularGi) && refusal.empty())) {
     rhi::AllocationLimit receipt{kDeferredPeakBudget - oldBytes};
     auto ordinary = device_->createTexture(
         {.extent = extent, .debugName = ATL_DEBUG_NAME("depth"), .allocation = &receipt});
@@ -622,7 +624,9 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
       view.ordinaryDepthBytes = receipt.committedBytes;
       view.depthTexture = std::move(ordinary.value());
       view.deferredFallbackDepthBytes = 0;
-      if (effects.temporalAntialiasing || wantsDof || wantsGi) retainedDepthBytes = view.ordinaryDepthBytes;
+      if (effects.temporalAntialiasing || wantsDof || wantsGi || wantsSpecularGi) {
+        retainedDepthBytes = view.ordinaryDepthBytes;
+      }
     } else {
       refusal = "allocation-depth-restore";
     }
@@ -638,7 +642,7 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
   }
   if (wasDeferred || wantsDof) view.depthOfField = {};
   if (refusal.empty()) {
-    if (effects.ambientOcclusion || effects.temporalAntialiasing || wantsDof || wantsGi) {
+    if (effects.ambientOcclusion || effects.temporalAntialiasing || wantsDof || wantsGi || wantsSpecularGi) {
       view.ambientOcclusion.retire();
     }
     DeferredTargets candidate;
@@ -699,6 +703,19 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
         candidate.gi.refusal = "ssgi-no-receiver";
       }
     }
+    if (refusal.empty() && wantsSpecularGi) {
+      view.depthTexture.reset();
+      view.deferredFallbackDepthBytes = 0;
+      const auto usedBytes = sharedBytes + candidateDof.colorBytes + candidate.gi.bytes + candidate.probeWorld.bytes;
+      const auto specCap = kDeferredExtendedPeakBudget + kDeferredSpecularGiBudget;
+      const auto room = usedBytes < specCap ? std::min(kDeferredSpecularGiBudget, specCap - usedBytes) : 0ULL;
+      if (candidate.specularGi.prepare(*device_, shaders_, extent, room, false)) {
+        preparationPeak = std::max(preparationPeak, usedBytes + candidate.specularGi.bytes);
+      }
+      ATLANTIS_LOG_INFO("Deferred SpecularGI preparation spec_bytes={} peak_bytes={} reason={}",
+                        candidate.specularGi.bytes, preparationPeak,
+                        candidate.specularGi.refusal.empty() ? "ready" : candidate.specularGi.refusal);
+    }
     if (refusal.empty()) {
       const bool pointReceiver = (lighting & 2U) != 0;
       std::unordered_set<const Material*> distinct;
@@ -745,7 +762,8 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
         }
       }
       if (refusal.empty()) {
-        const auto grossBytes = sharedBytes + candidateDof.colorBytes + candidate.gi.bytes + candidate.probeWorld.bytes;
+        const auto grossBytes = sharedBytes + candidateDof.colorBytes + candidate.gi.bytes +
+                                candidate.probeWorld.bytes + candidate.specularGi.bytes;
         view.deferredLiveBytes = grossBytes - std::min(view.ordinaryDepthBytes, candidate.depthBytes);
         ATLANTIS_LOG_INFO(
             "Deferred live allocations gross_bytes={} peak_bytes={} ordinary_depth_bytes={} sampled_depth_bytes={} "
