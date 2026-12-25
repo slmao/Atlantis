@@ -141,7 +141,25 @@ public interface IAnimationLayerView
     void AttachEntityToSocket(EntityGuid hostEntity, string? socketName, EntityGuid attachedEntity);
 }
 
-// Managed animation playback interface exposed on IGameContext (Spec 0211 R4 / Spec 0251 R5).
+// Plain-data animation runtime telemetry snapshot mirroring AtlantisAnimationStats (Spec 0311 R4 / C ABI v1.23, 0 B query).
+public readonly record struct AnimationRuntimeStats(
+    uint ActiveRoots,
+    uint CrowdCachedEntities,
+    uint SharedPaletteParts,
+    uint FramePoseEvaluations,
+    uint FramePoseCacheHits,
+    uint RegisteredSockets,
+    uint ActiveSocketAttachments,
+    uint SocketOrderRebuilds,
+    ulong CrowdBakeCount,
+    ulong TotalPoseEvaluations,
+    ulong TotalPoseCacheHits,
+    ulong PaletteCapacityBytes)
+{
+    public static readonly AnimationRuntimeStats Empty = new(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0UL, 0UL, 0UL, 0UL);
+}
+
+// Managed animation playback interface exposed on IGameContext (Spec 0211 R4 / Spec 0251 R5 / Spec 0311 R4).
 public interface IAnimationView
 {
     uint GetClipCount(EntityGuid entity);
@@ -151,6 +169,7 @@ public interface IAnimationView
     void Stop(EntityGuid entity);
     void Step(float deltaSeconds);
     AnimationState GetState(EntityGuid entity);
+    AnimationRuntimeStats GetStats() => AnimationRuntimeStats.Empty;
 }
 
 // Internal fixed-tick single-step scope implemented by HeadlessAnimationView and LiveAnimationView (Spec 0271 R3).
@@ -209,6 +228,20 @@ public sealed class HeadlessAnimationView : IAnimationView, IAnimationPoseView, 
     public bool SupportsLayeredPoses { get; set; } = true;
     public int SubmittedPoseBatchCount { get; private set; }
     public int SubmittedLayeredPoseBatchCount { get; private set; }
+
+    public AnimationRuntimeStats GetStats() => new(
+        ActiveRoots: (uint)_animators.Count,
+        CrowdCachedEntities: 0u,
+        SharedPaletteParts: 0u,
+        FramePoseEvaluations: (uint)_animators.Count,
+        FramePoseCacheHits: 0u,
+        RegisteredSockets: (uint)_sockets.Count,
+        ActiveSocketAttachments: (uint)_socketAttachments.Count,
+        SocketOrderRebuilds: 0u,
+        CrowdBakeCount: 0UL,
+        TotalPoseEvaluations: (ulong)(SubmittedPoseBatchCount + SubmittedLayeredPoseBatchCount),
+        TotalPoseCacheHits: 0UL,
+        PaletteCapacityBytes: 0UL);
 
     public bool TryGetLastPoseCommand(EntityGuid entity, out AnimationPoseCommand command) =>
         _lastPoseCommands.TryGetValue(entity, out command);

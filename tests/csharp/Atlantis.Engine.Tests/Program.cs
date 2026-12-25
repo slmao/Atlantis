@@ -8689,6 +8689,23 @@ internal static class Program
         Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeAtmosphereOverride") == 64, "NativeAtmosphereOverride must be 64 bytes");
         Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeGlobalWind") == 36, "NativeGlobalWind must be 36 bytes");
         Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeMeshWindProfile") == 32, "NativeMeshWindProfile must be 32 bytes");
+        Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeAnimationStats") == 72, "NativeAnimationStats must be 72 bytes (C ABI v1.23)");
+
+        // Spec 0311 R4: HeadlessAnimationView.GetStats() reports live counts with 0 B steady allocation.
+        var hAnim = new HeadlessAnimationView();
+        EntityGuid animHero = EntityGuid.Parse("30900001-0000-4000-8000-000000000001");
+        EntityGuid animProp = EntityGuid.Parse("30900001-0000-4000-8000-000000000002");
+        hAnim.RegisterClip(animHero, new AnimationClipInfo("Run", 1.0f, true, 4u));
+        hAnim.Play(animHero, "Run");
+        hAnim.SetSocket(new AnimationSocketDesc(animHero, "Hand", 0u));
+        hAnim.AttachEntityToSocket(animHero, "Hand", animProp);
+        AnimationRuntimeStats hAnimStats = hAnim.GetStats();
+        Assert(hAnimStats.ActiveRoots == 1u && hAnimStats.RegisteredSockets == 1u && hAnimStats.ActiveSocketAttachments == 1u,
+            "HeadlessAnimationView.GetStats() must report active roots, sockets, and attachments");
+        long animStatsBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int k = 0; k < 64; ++k) _ = hAnim.GetStats();
+        Assert(GC.GetAllocatedBytesForCurrentThread() - animStatsBefore == 0L,
+            "IAnimationView.GetStats() must allocate 0 B in steady state");
 
         // Empty views are inert defaults.
         ILightView emptyLights = EmptyLightView.Instance;

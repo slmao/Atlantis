@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 22u
+#define ATLANTIS_CAPI_VERSION_MINOR 23u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -839,6 +839,26 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_animation_get_clip_identity(const Atlantis
                                                                   uint32_t clip_index, char* out_clip_id,
                                                                   uint32_t clip_id_cap, char* out_source_guid,
                                                                   uint32_t source_guid_cap);
+
+/* Fixed-size 72-byte animation runtime telemetry snapshot (C ABI v1.23, Spec 0311 R4 / ADR 0345 D4). */
+typedef struct AtlantisAnimationStats {
+  uint32_t struct_size;
+  uint32_t active_roots;
+  uint32_t crowd_cached_entities;
+  uint32_t shared_palette_parts;
+  uint32_t frame_pose_evaluations;
+  uint32_t frame_pose_cache_hits;
+  uint32_t registered_sockets;
+  uint32_t active_socket_attachments;
+  uint32_t socket_order_rebuilds;
+  uint32_t reserved;
+  uint64_t crowd_bake_count;
+  uint64_t total_pose_evaluations;
+  uint64_t total_pose_cache_hits;
+  uint64_t palette_capacity_bytes;
+} AtlantisAnimationStats;
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_animation_get_stats(const AtlantisRuntime* rt, AtlantisAnimationStats* out_stats);
 
 #ifdef __cplusplus
 }

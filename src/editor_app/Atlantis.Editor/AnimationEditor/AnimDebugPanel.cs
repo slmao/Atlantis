@@ -178,6 +178,7 @@ internal sealed class AnimDebugPanel : DockPanel
                     Foreground = UiEditorTheme.Muted,
                     TextWrapping = TextWrapping.Wrap,
                 }));
+                AddRuntimeTelemetryCard();
                 _rightCards.Children.Add(UiEditorTheme.CreateCard("OBSERVATION CONTEXT", $"r{_ctrl.Revision}", UiEditorTheme.Muted, new TextBlock
                 {
                     Text = $"Controller: {_ctrl.DocumentId ?? "none"}\nDraft Revision: r{_ctrl.Revision}\nMode: {_ctrl.Mode}",
@@ -283,6 +284,7 @@ internal sealed class AnimDebugPanel : DockPanel
                 jumpsStack.Children.Add(new TextBlock { Text = "Zero failure jump targets — all assertions passed.", FontSize = 11, Foreground = UiEditorTheme.SuccessText });
             _leftCards.Children.Add(UiEditorTheme.CreateCard("FAILURE JUMP TARGETS", $"{_ctrl.ReportJumpTargets.Count}",
                 _ctrl.ReportJumpTargets.Count > 0 ? UiEditorTheme.ErrorText : UiEditorTheme.SuccessText, jumpsStack));
+            AddRuntimeTelemetryCard();
 
             // Center tick timeline controls.
             _tickSlider.Maximum = Math.Max(0, _ctrl.PlaytestTicks.Count - 1);
@@ -385,6 +387,35 @@ internal sealed class AnimDebugPanel : DockPanel
         {
             _syncing = false;
         }
+    }
+
+    private void AddRuntimeTelemetryCard()
+    {
+        AnimRuntimePerfSnapshot t = _ctrl.RuntimeTelemetry;
+        var body = new StackPanel { Spacing = 3 };
+        body.Children.Add(new TextBlock
+        {
+            Text = string.Create(CultureInfo.InvariantCulture, $"Active Roots: {t.ActiveRoots}  ·  Pose Evals: {t.FramePoseEvaluations}"),
+            FontFamily = UiEditorTheme.MonoFont,
+            FontSize = 10.5,
+            Foreground = UiEditorTheme.Ink,
+        });
+        body.Children.Add(new TextBlock
+        {
+            Text = string.Create(CultureInfo.InvariantCulture, $"Sockets: {t.RegisteredSockets} (Attached: {t.ActiveSocketAttachments})  ·  Cache Hits: {t.FramePoseCacheHits}"),
+            FontFamily = UiEditorTheme.MonoFont,
+            FontSize = 10.5,
+            Foreground = UiEditorTheme.Subtle,
+        });
+        body.Children.Add(new TextBlock
+        {
+            Text = string.Create(CultureInfo.InvariantCulture, $"Shared Parts: {t.SharedPaletteParts}  ·  Rebuilds: {t.SocketOrderRebuilds}  ·  Allocs: {t.SteadyAllocBytes} B"),
+            FontFamily = UiEditorTheme.MonoFont,
+            FontSize = 10.5,
+            Foreground = t.SteadyAllocBytes == 0L ? UiEditorTheme.SuccessText : UiEditorTheme.WarningText,
+        });
+        _leftCards.Children.Add(UiEditorTheme.CreateCard("ANIMATION TELEMETRY", t.IsLiveRuntime ? "LIVE" : "LOCAL",
+            t.IsLiveRuntime ? UiEditorTheme.SuccessText : UiEditorTheme.CyanText, body));
     }
 
     private sealed class TickStripSurface : Control

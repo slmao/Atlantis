@@ -78,39 +78,111 @@ constexpr std::uint32_t kMaxCrowdFramesPerClip = 3600U;
   return r;
 }
 
-void remapPrimaryGlobalsToPart(const SkinAssetData& pSkin, std::span<const std::int32_t> partToPrimaryJoint,
-                               std::span<const std::array<float, 16>> primaryGlobals,
-                               std::vector<std::array<float, 16>>& outPartGlobals) {
-  constexpr std::array<float, 16> kIdentity{
-      1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
-      0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
-  const std::size_t pJoints = pSkin.joints.size();
-  outPartGlobals.resize(pJoints);
-  for (std::size_t j = 0; j < pJoints; ++j) {
-    const std::int32_t mappedIdx = (j < partToPrimaryJoint.size()) ? partToPrimaryJoint[j] : -1;
-    if (mappedIdx >= 0 && static_cast<std::size_t>(mappedIdx) < primaryGlobals.size()) {
-      outPartGlobals[j] = primaryGlobals[static_cast<std::size_t>(mappedIdx)];
-    } else {
-      outPartGlobals[j] = kIdentity;
-    }
+void writeSkinPaletteFromGlobals(const SkinAssetData& skin, std::span<const std::array<float, 16>> globals,
+                                 SkinMatrix3x4* outJoints) noexcept {
+  const std::size_t n = std::min(skin.joints.size(), globals.size());
+  for (std::size_t j = 0; j < n; ++j) {
+    outJoints[j] = packSkinMatrix3x4(mulMat4ColMajor(globals[j], skin.joints[j].inverseBindMatrix));
   }
 }
 
 }  // namespace
 
-void AnimationHost::cacheEntityGlobals(atlantis::world::ecs::EntityId entity,
-                                       atlantis::world::ecs::EntityId driverEntity,
-                                       std::span<const std::array<float, 16>> globals,
-                                       const PreviewOverride* preview) {
-  if (!entitySockets_.contains(entity)) return;
-  CachedJointGlobals& entry = entityCachedGlobals_[entity];
-  entry.globals.assign(globals.begin(), globals.end());
-  entry.driverEntity = driverEntity;
-  entry.poseGeneration = poseGeneration_;
-  entry.isPreview = (preview != nullptr);
-  entry.previewSessionId = (preview != nullptr) ? preview->sessionId : 0;
-  entry.previewRevision = (preview != nullptr) ? preview->documentRevision : 0;
-  entry.previewRequestSeq = (preview != nullptr) ? preview->requestSeq : 0;
+const std::vector<std::array<float, 16>>* AnimationHost::ensureDriverGlobals(
+    atlantis::world::ecs::EntityId driverEntity, AssetId driverMeshAsset, const MeshAnimationResource& driverRes,
+    const EntityAnimator* driverAnim, const PreviewOverride* driverPreview) {
+  if (!driverRes.skin.has_value()) return nullptr;
+  const std::uint64_t expectedPoseVer =
+      (driverPreview != nullptr) ? driverPreview->poseVersion
+                                 : ((driverAnim != nullptr) ? driverAnim->poseVersion : 0U);
+  const bool wantPreview = (driverPreview != nullptr);
+
+  if (const auto it = driverPoseCache_.find(driverEntity); it != driverPoseCache_.end()) {
+    const CachedDriverPose& c = it->second;
+    const bool previewMatch = (c.isPreview == wantPreview) &&
+                              (!wantPreview ||
+                               (c.previewSessionId == driverPreview->sessionId &&
+                                c.previewRevision == driverPreview->documentRevision &&
+                                c.previewRequestSeq == driverPreview->requestSeq));
+    if (c.valid && c.meshAsset == driverMeshAsset &&
+        c.skeletonLayoutVersion == driverRes.skeletonLayoutVersion &&
+        c.driverPoseVersion == expectedPoseVer &&
+        c.globalInvalidationGen == globalPoseInvalidationGen_ &&
+        c.globals.size() == driverRes.skin->joints.size() && previewMatch) {
+      ++framePoseCacheHits_;
+      ++totalPoseCacheHits_;
+      return &c.globals;
+    }
+  }
+
+  if (driverPreview != nullptr) {
+    initializeBindPose(*driverRes.skin, scratchBlendedPose_);
+    if (!driverPreview->bindPose && driverPreview->clipIndex < driverRes.clips.clips.size()) {
+      sampleSkinClip(driverRes.clips.clips[driverPreview->clipIndex], driverPreview->absoluteTimeSeconds,
+                     driverPreview->looping, scratchBlendedPose_);
+    }
+  } else if (driverAnim != nullptr) {
+    sampleCurrentSkinnedPose(driverRes, *driverAnim, scratchBlendedPose_);
+  } else {
+    initializeBindPose(*driverRes.skin, scratchBlendedPose_);
+  }
+
+  CachedDriverPose& entry = driverPoseCache_[driverEntity];
+  computeSkinMatrices(*driverRes.skin, scratchBlendedPose_, entry.globals, scratchSkinMatrices_);
+  entry.meshAsset = driverMeshAsset;
+  entry.skeletonLayoutVersion = driverRes.skeletonLayoutVersion;
+  entry.driverPoseVersion = expectedPoseVer;
+  entry.globalInvalidationGen = globalPoseInvalidationGen_;
+  entry.isPreview = wantPreview;
+  entry.previewSessionId = wantPreview ? driverPreview->sessionId : 0U;
+  entry.previewRevision = wantPreview ? driverPreview->documentRevision : 0U;
+  entry.previewRequestSeq = wantPreview ? driverPreview->requestSeq : 0U;
+  entry.valid = true;
+
+  ++framePoseEvaluations_;
+  ++totalPoseEvaluations_;
+  return &entry.globals;
+}
+
+void AnimationHost::invalidatePoseCache(atlantis::world::ecs::EntityId entity) noexcept {
+  atlantis::world::ecs::EntityId driver = entity;
+  if (const auto partIt = partToRigRoot_.find(entity); partIt != partToRigRoot_.end()) {
+    driver = partIt->second;
+  }
+  if (auto anIt = animators_.find(driver); anIt != animators_.end()) ++anIt->second.poseVersion;
+  if (auto pvIt = previewOverrides_.find(driver); pvIt != previewOverrides_.end()) {
+    pvIt->second.poseVersion = ++nextPreviewPoseVersion_;
+  }
+  if (auto cIt = driverPoseCache_.find(driver); cIt != driverPoseCache_.end()) cIt->second.valid = false;
+  markPaletteDirtyOnly();
+}
+
+void AnimationHost::beginFrameStats() noexcept {
+  framePoseEvaluations_ = 0;
+  framePoseCacheHits_ = 0;
+  frameStatsExplicitlyStarted_ = true;
+  paletteCompletedSinceReset_ = false;
+}
+
+AnimationHostStats AnimationHost::stats() const noexcept {
+  std::uint32_t regSockets = 0;
+  for (const auto& [_, list] : entitySockets_) {
+    regSockets += static_cast<std::uint32_t>(list.size());
+  }
+  return AnimationHostStats{
+      .activeRoots = lastActiveRootCount_,
+      .crowdCachedEntities = lastCrowdCachedEntityCount_,
+      .sharedPaletteParts = lastSharedPalettePartCount_,
+      .framePoseEvaluations = framePoseEvaluations_,
+      .framePoseCacheHits = framePoseCacheHits_,
+      .registeredSockets = regSockets,
+      .activeSocketAttachments = static_cast<std::uint32_t>(socketAttachments_.size()),
+      .socketOrderRebuilds = socketOrderRebuildCount_,
+      .crowdBakeCount = crowdBakeCount_,
+      .totalPoseEvaluations = totalPoseEvaluations_,
+      .totalPoseCacheHits = totalPoseCacheHits_,
+      .paletteCapacityBytes = static_cast<std::uint64_t>(jointPaletteCapacityJoints_) * sizeof(SkinMatrix3x4),
+  };
 }
 
 void AnimationHost::clear() noexcept {
@@ -121,20 +193,29 @@ void AnimationHost::clear() noexcept {
   partSkinBindings_.clear();
   boneMasks_.clear();
   entitySockets_.clear();
-  entityCachedGlobals_.clear();
+  driverPoseCache_.clear();
   socketAttachments_.clear();
+  socketSyncOrder_.clear();
+  socketSyncOrderDirty_ = false;
+  socketOrderRebuildCount_ = 0;
   scratchSocketSyncState_.clear();
-  scratchPartGlobals_.clear();
   scratchMeshCounts_.clear();
   meshResources_.clear();
   staticPaletteHost_.clear();
   staticPaletteDirty_ = false;
   staticPaletteNeedsCompaction_ = false;
   paletteDirty_ = false;
-  poseGeneration_ = 1;
+  frameStatsExplicitlyStarted_ = false;
+  paletteCompletedSinceReset_ = false;
+  globalPoseInvalidationGen_ = 1;
   partBindingGeneration_ = 1;
   crowdBakeCount_ = 0;
-  lastEvaluatedPoseCount_ = 0;
+  lastActiveRootCount_ = 0;
+  lastCrowdCachedEntityCount_ = 0;
+  framePoseEvaluations_ = 0;
+  framePoseCacheHits_ = 0;
+  totalPoseEvaluations_ = 0;
+  totalPoseCacheHits_ = 0;
   lastSharedPalettePartCount_ = 0;
   jointPaletteBuffer_.reset();
   jointPaletteCapacityJoints_ = 0;
@@ -142,24 +223,29 @@ void AnimationHost::clear() noexcept {
 
 void AnimationHost::removeEntity(atlantis::world::ecs::EntityId entity) noexcept {
   if (const auto partIt = partToRigRoot_.find(entity); partIt != partToRigRoot_.end()) {
-    const auto rigIt = characterRigs_.find(partIt->second);
+    const atlantis::world::ecs::EntityId root = partIt->second;
+    const auto rigIt = characterRigs_.find(root);
     if (rigIt != characterRigs_.end()) {
       std::erase_if(rigIt->second.parts, [entity](const CharacterRigPart& p) { return p.entity == entity; });
     }
     partToRigRoot_.erase(partIt);
     partSkinBindings_.erase(entity);
-    markPoseDirty();
+    invalidatePoseCache(root);
   }
   if (characterRigs_.contains(entity)) unbindCharacterRig(entity);
-  entitySockets_.erase(entity);
-  entityCachedGlobals_.erase(entity);
-  socketAttachments_.erase(entity);
-  std::erase_if(socketAttachments_, [entity](const auto& kv) { return kv.second.hostEntity == entity; });
-  if (previewOverrides_.erase(entity) > 0) {
-    markPoseDirty();
+  bool socketTopologyChanged = false;
+  if (entitySockets_.erase(entity) > 0U) socketTopologyChanged = true;
+  driverPoseCache_.erase(entity);
+  if (socketAttachments_.erase(entity) > 0U) socketTopologyChanged = true;
+  if (std::erase_if(socketAttachments_, [entity](const auto& kv) { return kv.second.hostEntity == entity; }) > 0U) {
+    socketTopologyChanged = true;
   }
-  if (animators_.erase(entity) > 0) {
-    markPoseDirty();
+  if (socketTopologyChanged) socketSyncOrderDirty_ = true;
+  if (previewOverrides_.erase(entity) > 0U) {
+    markPaletteDirtyOnly();
+  }
+  if (animators_.erase(entity) > 0U) {
+    markPaletteDirtyOnly();
   }
 }
 
@@ -175,7 +261,9 @@ void AnimationHost::registerMeshResource(AssetId meshAsset, std::optional<SkinAs
   MeshAnimationResource res;
   res.skin = std::move(skin);
   res.clips = std::move(clips);
+  res.skeletonLayoutVersion = ++nextSkeletonLayoutVersion_;
   meshResources_.insert_or_assign(meshAsset, std::move(res));
+  markPaletteDirtyOnly();
 }
 
 void AnimationHost::registerClipIds(AssetId meshAsset, std::vector<std::string> clipIds) {
@@ -217,7 +305,7 @@ void AnimationHost::unregisterMeshResource(AssetId meshAsset) noexcept {
     meshResources_.erase(it);
   }
   scratchMeshCounts_.erase(meshAsset);
-  markPoseDirty();
+  markGlobalPoseDirty();
 }
 
 bool AnimationHost::bindCharacterRig(const atlantis::world::BakedScene& scene,
@@ -274,10 +362,15 @@ bool AnimationHost::bindCharacterRig(const atlantis::world::BakedScene& scene,
   if (rig.parts.empty()) return false;
   for (const CharacterRigPart& p : rig.parts) {
     partToRigRoot_[p.entity] = rootEntity;
-    entityCachedGlobals_.erase(p.entity);
+    if (p.entity != rootEntity) {
+      animators_.erase(p.entity);
+      previewOverrides_.erase(p.entity);
+    }
+    driverPoseCache_.erase(p.entity);
   }
+  driverPoseCache_.erase(rootEntity);
   characterRigs_.insert_or_assign(rootEntity, std::move(rig));
-  markPoseDirty();
+  markPaletteDirtyOnly();
   return true;
 }
 
@@ -309,9 +402,14 @@ bool AnimationHost::addCharacterRigPart(const atlantis::world::BakedScene& scene
     part.partToPrimaryJoint = remap.sourceToTarget;
   }
   partToRigRoot_[partEntity] = rootEntity;
-  entityCachedGlobals_.erase(partEntity);
+  if (partEntity != rootEntity) {
+    animators_.erase(partEntity);
+    previewOverrides_.erase(partEntity);
+  }
+  driverPoseCache_.erase(partEntity);
+  driverPoseCache_.erase(rootEntity);
   rigIt->second.parts.push_back(std::move(part));
-  markPoseDirty();
+  markPaletteDirtyOnly();
   return true;
 }
 
@@ -320,11 +418,11 @@ void AnimationHost::unbindCharacterRig(atlantis::world::ecs::EntityId rootEntity
     for (const CharacterRigPart& p : it->second.parts) {
       partToRigRoot_.erase(p.entity);
       partSkinBindings_.erase(p.entity);
-      entityCachedGlobals_.erase(p.entity);
+      driverPoseCache_.erase(p.entity);
     }
-    entityCachedGlobals_.erase(rootEntity);
+    driverPoseCache_.erase(rootEntity);
     characterRigs_.erase(it);
-    markPoseDirty();
+    markPaletteDirtyOnly();
   }
 }
 
@@ -652,6 +750,7 @@ void AnimationHost::loadForScene(
           res.clipSourceGuids.push_back(m.sourceGuid);
         }
       }
+      res.skeletonLayoutVersion = ++nextSkeletonLayoutVersion_;
       meshResources_.emplace(rec.assetId, std::move(res));
     }
   }
@@ -695,6 +794,7 @@ bool AnimationHost::ensureMeshSkinLoaded(const std::string& assetCatalogPath, As
 
     MeshAnimationResource res;
     res.skin = std::move(decodedSkin.value());
+    res.skeletonLayoutVersion = ++nextSkeletonLayoutVersion_;
     if (!ensureMeshSkinBuffer(res, device) || res.skinBuffer == nullptr) return false;
     meshResources_.emplace(meshAsset, std::move(res));
     return true;
@@ -934,6 +1034,10 @@ bool AnimationHost::playAnimationAtClipIndex(atlantis::world::BakedScene& scene,
                                              atlantis::world::ecs::EntityId entity, AssetId meshAsset,
                                              MeshAnimationResource& res, std::uint32_t clipIndex,
                                              bool loop, float speed, float blendDurationSeconds) {
+  if (atlantis::world::ecs::EntityId owningRoot{}; isDrivenRigPart(entity, &owningRoot)) {
+    ATLANTIS_LOG_WARN("AnimationHost: refusing direct playAnimation on driven rig part (drive owning root instead)");
+    return false;
+  }
   if (res.skin.has_value() && !ensureMeshSkinBuffer(res, device)) return false;
   if (const auto rigIt = characterRigs_.find(entity); rigIt != characterRigs_.end()) {
     if (!ensureRigSkinBuffers(rigIt->second, device)) return false;
@@ -961,9 +1065,11 @@ bool AnimationHost::playAnimationAtClipIndex(atlantis::world::BakedScene& scene,
   anim.looping = loop;
   anim.playing = true;
   anim.hasSkinBuffer = res.skin.has_value() && res.skinBuffer != nullptr;
+  ++anim.poseVersion;
 
   if (anim.hasSkinBuffer) {
-    markPoseDirty();
+    resetFrameCountersIfNextFrame();
+    markPaletteDirtyOnly();
   } else {
     evaluateRigidAnimator(scene, res, anim);
   }
@@ -1034,6 +1140,10 @@ bool AnimationHost::playAnimationBatch(
     AssetId meshAsset = 0;
     MeshAnimationResource* res = mutableResourceForEntity(scene, item.entity, resolved, &entity, &meshAsset);
     if (res == nullptr || item.clipIndex >= res->clips.clips.size()) return false;
+    if (isDrivenRigPart(entity)) {
+      ATLANTIS_LOG_WARN("AnimationHost: refusing direct playAnimationBatch on driven rig part");
+      return false;
+    }
     if (const auto existing = animators_.find(entity); existing != animators_.end() && existing->second.poseDriven) {
       ATLANTIS_LOG_WARN("AnimationHost: refusing direct playAnimationBatch on pose-driven entity");
       return false;
@@ -1076,9 +1186,11 @@ bool AnimationHost::playAnimationBatch(
     anim.looping = item.loop;
     anim.playing = true;
     anim.hasSkinBuffer = res->skin.has_value() && res->skinBuffer != nullptr;
+    ++anim.poseVersion;
 
     if (anim.hasSkinBuffer) {
-      markPoseDirty();
+      resetFrameCountersIfNextFrame();
+      markPaletteDirtyOnly();
     } else {
       evaluateRigidAnimator(scene, *res, anim);
     }
@@ -1100,12 +1212,20 @@ bool AnimationHost::submitAnimationPoses(
     if (cmd.sampleCount == 0U) {
       const auto entityOpt = resolved.has_value() ? resolved : scene.entities.find(cmd.entity);
       if (!entityOpt.has_value()) return false;
+      if (isDrivenRigPart(*entityOpt)) {
+        ATLANTIS_LOG_WARN("AnimationHost: refusing submitAnimationPoses release on driven rig part");
+        return false;
+      }
       continue;
     }
     atlantis::world::ecs::EntityId entity{};
     AssetId meshAsset = 0;
     MeshAnimationResource* res = mutableResourceForEntity(scene, cmd.entity, resolved, &entity, &meshAsset);
     if (res == nullptr || res->clips.clips.empty()) return false;
+    if (isDrivenRigPart(entity)) {
+      ATLANTIS_LOG_WARN("AnimationHost: refusing direct submitAnimationPoses on driven rig part");
+      return false;
+    }
     float weightSum = 0.0f;
     for (std::uint32_t s = 0; s < cmd.sampleCount; ++s) {
       const AnimationPoseSample& smp = cmd.samples[s];
@@ -1136,8 +1256,12 @@ bool AnimationHost::submitAnimationPoses(
         it->second.overlayMaskId = 0;
         it->second.overlayWeight = 0.0f;
         it->second.playing = false;
-        entityCachedGlobals_.erase(*entityOpt);
-        if (it->second.hasSkinBuffer) markPoseDirty();
+        ++it->second.poseVersion;
+        if (auto cIt = driverPoseCache_.find(*entityOpt); cIt != driverPoseCache_.end()) cIt->second.valid = false;
+        if (it->second.hasSkinBuffer) {
+          resetFrameCountersIfNextFrame();
+          markPaletteDirtyOnly();
+        }
       }
       continue;
     }
@@ -1176,8 +1300,10 @@ bool AnimationHost::submitAnimationPoses(
     anim.blendElapsed = 0.0f;
     anim.blendDuration = 0.0f;
     anim.hasSkinBuffer = res->skin.has_value() && res->skinBuffer != nullptr;
+    ++anim.poseVersion;
     if (anim.hasSkinBuffer) {
-      markPoseDirty();
+      resetFrameCountersIfNextFrame();
+      markPaletteDirtyOnly();
     } else {
       evaluateRigidAnimator(scene, *res, anim);
     }
@@ -1197,7 +1323,7 @@ std::optional<AnimationJointInfo> AnimationHost::jointInfoForEntity(
 bool AnimationHost::setBoneMask(std::uint32_t maskId, std::span<const float> jointWeights) {
   if (maskId == 0U || jointWeights.size() > kMaxSkinJoints) return false;
   if (jointWeights.empty()) {
-    if (boneMasks_.erase(maskId) > 0U) markPoseDirty();
+    if (boneMasks_.erase(maskId) > 0U) markGlobalPoseDirty();
     return true;
   }
   std::vector<float> clamped;
@@ -1207,7 +1333,7 @@ bool AnimationHost::setBoneMask(std::uint32_t maskId, std::span<const float> joi
     clamped.push_back(std::clamp(w, 0.0f, 1.0f));
   }
   boneMasks_.insert_or_assign(maskId, std::move(clamped));
-  markPoseDirty();
+  markGlobalPoseDirty();
   return true;
 }
 
@@ -1226,12 +1352,20 @@ bool AnimationHost::submitAnimationLayeredPoses(
     if (cmd.baseSampleCount == 0U) {
       const auto entityOpt = resolved.has_value() ? resolved : scene.entities.find(cmd.entity);
       if (!entityOpt.has_value()) return false;
+      if (isDrivenRigPart(*entityOpt)) {
+        ATLANTIS_LOG_WARN("AnimationHost: refusing submitAnimationLayeredPoses release on driven rig part");
+        return false;
+      }
       continue;
     }
     atlantis::world::ecs::EntityId entity{};
     AssetId meshAsset = 0;
     MeshAnimationResource* res = mutableResourceForEntity(scene, cmd.entity, resolved, &entity, &meshAsset);
     if (res == nullptr || res->clips.clips.empty()) return false;
+    if (isDrivenRigPart(entity)) {
+      ATLANTIS_LOG_WARN("AnimationHost: refusing direct submitAnimationLayeredPoses on driven rig part");
+      return false;
+    }
     float baseWeightSum = 0.0f;
     for (std::uint32_t s = 0; s < cmd.baseSampleCount; ++s) {
       const AnimationPoseSample& smp = cmd.baseSamples[s];
@@ -1275,8 +1409,12 @@ bool AnimationHost::submitAnimationLayeredPoses(
         it->second.overlayMaskId = 0;
         it->second.overlayWeight = 0.0f;
         it->second.playing = false;
-        entityCachedGlobals_.erase(*entityOpt);
-        if (it->second.hasSkinBuffer) markPoseDirty();
+        ++it->second.poseVersion;
+        if (auto cIt = driverPoseCache_.find(*entityOpt); cIt != driverPoseCache_.end()) cIt->second.valid = false;
+        if (it->second.hasSkinBuffer) {
+          resetFrameCountersIfNextFrame();
+          markPaletteDirtyOnly();
+        }
       }
       continue;
     }
@@ -1321,8 +1459,10 @@ bool AnimationHost::submitAnimationLayeredPoses(
     anim.blendElapsed = 0.0f;
     anim.blendDuration = 0.0f;
     anim.hasSkinBuffer = res->skin.has_value() && res->skinBuffer != nullptr;
+    ++anim.poseVersion;
     if (anim.hasSkinBuffer) {
-      markPoseDirty();
+      resetFrameCountersIfNextFrame();
+      markPaletteDirtyOnly();
     } else {
       evaluateRigidAnimator(scene, *res, anim);
     }
@@ -1342,17 +1482,18 @@ bool AnimationHost::setSocket(const atlantis::world::BakedScene& scene, const An
   for (int k = 0; k < 4; ++k) {
     if (!std::isfinite(desc.localOffset.rotation[k])) return false;
   }
+  const bool hadSockets = entitySockets_.contains(entity);
   auto& list = entitySockets_[entity];
   for (SocketEntry& existing : list) {
     if (existing.name == desc.socketName) {
       existing.jointIndex = desc.jointIndex;
       existing.localOffset = desc.localOffset;
-      markPoseDirty();
       return true;
     }
   }
   list.push_back(SocketEntry{.name = desc.socketName, .jointIndex = desc.jointIndex, .localOffset = desc.localOffset});
-  markPoseDirty();
+  socketSyncOrderDirty_ = true;
+  if (!hadSockets) markPaletteDirtyOnly();
   return true;
 }
 
@@ -1368,34 +1509,24 @@ bool AnimationHost::removeSocket(const atlantis::world::BakedScene& scene, const
   if (removed == 0U) return false;
   if (it->second.empty()) {
     entitySockets_.erase(it);
-    entityCachedGlobals_.erase(*entityOpt);
+    markPaletteDirtyOnly();
   }
   std::erase_if(socketAttachments_, [&](const auto& kv) {
     return kv.second.hostEntity == *entityOpt && kv.second.socketName == socketName;
   });
-  markPoseDirty();
+  socketSyncOrderDirty_ = true;
   return true;
 }
 
-std::optional<AnimationSocketPose> AnimationHost::evaluateSocketWorldPose(
-    const atlantis::world::BakedScene& scene, const EntityGuid& entityGuid, std::string_view socketName,
-    std::optional<atlantis::world::ecs::EntityId> resolvedEntity) {
-  atlantis::world::ecs::EntityId entity{};
-  const MeshAnimationResource* res = resourceForEntity(scene, entityGuid, resolvedEntity, &entity);
-  if (res == nullptr || !res->skin.has_value()) return std::nullopt;
-  const auto sockMapIt = entitySockets_.find(entity);
-  if (sockMapIt == entitySockets_.end()) return std::nullopt;
-  const SocketEntry* socket = nullptr;
-  for (const SocketEntry& s : sockMapIt->second) {
-    if (s.name == socketName) {
-      socket = &s;
-      break;
-    }
-  }
-  if (socket == nullptr || socket->jointIndex >= res->skin->joints.size()) return std::nullopt;
+std::optional<AnimationSocketPose> AnimationHost::evaluateSocketWorldPoseEntry(
+    const atlantis::world::BakedScene& scene, atlantis::world::ecs::EntityId entity, const SocketEntry& socket) {
+  AssetId entityMeshAsset = 0;
+  const MeshAnimationResource* res = resourceForEntity(scene, EntityGuid{}, entity, nullptr, &entityMeshAsset);
+  if (res == nullptr || !res->skin.has_value() || socket.jointIndex >= res->skin->joints.size()) return std::nullopt;
 
-  // Resolve driving root/preview/animator identically to prepareGpuPalette() so skin and sockets never diverge (N01).
+  // Resolve driving root/preview/animator identically to prepareGpuPalette() so skin and sockets never diverge (Spec 0311 R1).
   atlantis::world::ecs::EntityId driverEntity = entity;
+  AssetId driverMeshAsset = entityMeshAsset;
   const MeshAnimationResource* driverRes = res;
   const PreviewOverride* driverPreview = nullptr;
   const EntityAnimator* driverAnim = nullptr;
@@ -1409,6 +1540,7 @@ std::optional<AnimationSocketPose> AnimationHost::evaluateSocketWorldPose(
         if (const auto primaryResIt = meshResources_.find(rigIt->second.primaryMeshAsset);
             primaryResIt != meshResources_.end() && primaryResIt->second.skin.has_value()) {
           driverEntity = rootIt->second;
+          driverMeshAsset = rigIt->second.primaryMeshAsset;
           driverRes = &primaryResIt->second;
           if (pvIt != previewOverrides_.end()) {
             driverPreview = &pvIt->second;
@@ -1433,41 +1565,18 @@ std::optional<AnimationSocketPose> AnimationHost::evaluateSocketWorldPose(
     }
   }
 
-  // Compute or reuse versioned, driver-keyed forward-kinematics global bone transforms (pre-IBM, Spec 0282 A5 R1).
-  const std::vector<std::array<float, 16>>* globalsPtr = nullptr;
-  if (const auto cachedIt = entityCachedGlobals_.find(entity); cachedIt != entityCachedGlobals_.end()) {
-    const CachedJointGlobals& c = cachedIt->second;
-    const bool previewMatch = (c.isPreview == (driverPreview != nullptr)) &&
-                              (driverPreview == nullptr ||
-                               (c.previewSessionId == driverPreview->sessionId &&
-                                c.previewRevision == driverPreview->documentRevision &&
-                                c.previewRequestSeq == driverPreview->requestSeq));
-    if (c.globals.size() == res->skin->joints.size() && c.poseGeneration == poseGeneration_ &&
-        c.driverEntity == driverEntity && previewMatch) {
-      globalsPtr = &c.globals;
-    }
-  }
-  if (globalsPtr == nullptr) {
-    if (driverPreview != nullptr) {
-      initializeBindPose(*driverRes->skin, scratchBlendedPose_);
-      if (!driverPreview->bindPose && driverPreview->clipIndex < driverRes->clips.clips.size()) {
-        sampleSkinClip(driverRes->clips.clips[driverPreview->clipIndex], driverPreview->absoluteTimeSeconds,
-                       driverPreview->looping, scratchBlendedPose_);
-      }
-    } else if (driverAnim != nullptr) {
-      sampleCurrentSkinnedPose(*driverRes, *driverAnim, scratchBlendedPose_);
-    } else {
-      initializeBindPose(*driverRes->skin, scratchBlendedPose_);
-    }
-    computeSkinMatrices(*driverRes->skin, scratchBlendedPose_, scratchGlobals_, scratchSkinMatrices_);
-    if (rigPart != nullptr && !rigPart->sharePrimaryPalette) {
-      remapPrimaryGlobalsToPart(*res->skin, rigPart->partToPrimaryJoint, scratchGlobals_, scratchPartGlobals_);
-      cacheEntityGlobals(entity, driverEntity, scratchPartGlobals_, driverPreview);
-      globalsPtr = &scratchPartGlobals_;
-    } else {
-      cacheEntityGlobals(entity, driverEntity, scratchGlobals_, driverPreview);
-      globalsPtr = &scratchGlobals_;
-    }
+  const std::vector<std::array<float, 16>>* globalsPtr =
+      ensureDriverGlobals(driverEntity, driverMeshAsset, *driverRes, driverAnim, driverPreview);
+  if (globalsPtr == nullptr) return std::nullopt;
+
+  std::uint32_t resolvedJointIndex = socket.jointIndex;
+  if (rigPart != nullptr && !rigPart->sharePrimaryPalette) {
+    const std::int32_t mappedIdx =
+        (socket.jointIndex < rigPart->partToPrimaryJoint.size()) ? rigPart->partToPrimaryJoint[socket.jointIndex] : -1;
+    resolvedJointIndex =
+        (mappedIdx >= 0 && static_cast<std::size_t>(mappedIdx) < globalsPtr->size())
+            ? static_cast<std::uint32_t>(mappedIdx)
+            : static_cast<std::uint32_t>(globalsPtr->size());
   }
 
   std::array<float, 16> entityWorld{1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
@@ -1479,7 +1588,7 @@ std::optional<AnimationSocketPose> AnimationHost::evaluateSocketWorldPose(
   }
 
   const std::array<float, 16> worldMat =
-      evaluateSocketWorldMatrix(entityWorld, *globalsPtr, socket->jointIndex, socket->localOffset);
+      evaluateSocketWorldMatrix(entityWorld, *globalsPtr, resolvedJointIndex, socket.localOffset);
   const JointPoseTrs trs = decomposeAffineMat4ToTrs(worldMat);
   const auto euler = quaternionToEulerYxz(trs.rotation);
   AnimationSocketPose out{};
@@ -1491,6 +1600,21 @@ std::optional<AnimationSocketPose> AnimationHost::evaluateSocketWorldPose(
   return out;
 }
 
+std::optional<AnimationSocketPose> AnimationHost::evaluateSocketWorldPose(
+    const atlantis::world::BakedScene& scene, const EntityGuid& entityGuid, std::string_view socketName,
+    std::optional<atlantis::world::ecs::EntityId> resolvedEntity) {
+  const auto entityOpt = resolvedEntity.has_value() ? resolvedEntity : scene.entities.find(entityGuid);
+  if (!entityOpt.has_value() || !scene.world.isValid(*entityOpt)) return std::nullopt;
+  const auto sockMapIt = entitySockets_.find(*entityOpt);
+  if (sockMapIt == entitySockets_.end()) return std::nullopt;
+  for (const SocketEntry& s : sockMapIt->second) {
+    if (s.name == socketName) {
+      return evaluateSocketWorldPoseEntry(scene, *entityOpt, s);
+    }
+  }
+  return std::nullopt;
+}
+
 bool AnimationHost::attachEntityToSocket(const atlantis::world::BakedScene& scene, const EntityGuid& hostEntityGuid,
                                          std::string_view socketName, const EntityGuid& attachedEntityGuid,
                                          std::optional<atlantis::world::ecs::EntityId> resolvedHost,
@@ -1498,7 +1622,7 @@ bool AnimationHost::attachEntityToSocket(const atlantis::world::BakedScene& scen
   const auto attachedOpt = resolvedAttached.has_value() ? resolvedAttached : scene.entities.find(attachedEntityGuid);
   if (!attachedOpt.has_value() || !scene.world.isValid(*attachedOpt)) return false;
   if (socketName.empty()) {
-    socketAttachments_.erase(*attachedOpt);
+    if (socketAttachments_.erase(*attachedOpt) > 0U) socketSyncOrderDirty_ = true;
     return true;
   }
   const auto hostOpt = resolvedHost.has_value() ? resolvedHost : scene.entities.find(hostEntityGuid);
@@ -1518,18 +1642,19 @@ bool AnimationHost::attachEntityToSocket(const atlantis::world::BakedScene& scen
     cur = parentIt->second.hostEntity;
   }
   socketAttachments_[*attachedOpt] = SocketAttachment{.hostEntity = *hostOpt, .socketName = std::string(socketName)};
+  socketSyncOrderDirty_ = true;
   return true;
 }
 
 void AnimationHost::detachEntityFromSocket(atlantis::world::ecs::EntityId attachedEntity) noexcept {
-  socketAttachments_.erase(attachedEntity);
+  if (socketAttachments_.erase(attachedEntity) > 0U) socketSyncOrderDirty_ = true;
 }
 
-void AnimationHost::syncSocketAttachments(atlantis::world::BakedScene& scene) {
-  if (socketAttachments_.empty()) return;
-  // Topological DFS sync so parent hosts update before nested attached children on the same frame (N02).
+void AnimationHost::rebuildSocketSyncOrder() {
+  socketSyncOrder_.clear();
+  socketSyncOrder_.reserve(socketAttachments_.size());
   scratchSocketSyncState_.clear();
-  auto syncOne = [&](auto& self, atlantis::world::ecs::EntityId attached) -> void {
+  auto visit = [&](auto& self, atlantis::world::ecs::EntityId attached) -> void {
     if (scratchSocketSyncState_.contains(attached)) return;
     const auto linkIt = socketAttachments_.find(attached);
     if (linkIt == socketAttachments_.end()) return;
@@ -1538,17 +1663,40 @@ void AnimationHost::syncSocketAttachments(atlantis::world::BakedScene& scene) {
     if (socketAttachments_.contains(link.hostEntity)) {
       self(self, link.hostEntity);
     }
-    if (scene.world.isValid(attached) && scene.world.isValid(link.hostEntity)) {
-      const auto pose = evaluateSocketWorldPose(scene, EntityGuid{}, link.socketName, link.hostEntity);
-      if (pose.has_value() && pose->valid) {
-        (void)scene.world.set<atlantis::world::Transform>(attached, pose->transform);
-        (void)scene.world.set<atlantis::world::WorldMatrix>(attached, atlantis::world::toWorldMatrix(pose->worldMatrix));
+    if (const auto sockIt = entitySockets_.find(link.hostEntity); sockIt != entitySockets_.end()) {
+      for (std::uint32_t i = 0; i < sockIt->second.size(); ++i) {
+        if (sockIt->second[i].name == link.socketName) {
+          socketSyncOrder_.push_back(SocketSyncEntry{
+              .attachedEntity = attached,
+              .hostEntity = link.hostEntity,
+              .socketIndex = i,
+          });
+          break;
+        }
       }
     }
     scratchSocketSyncState_[attached] = 2U;
   };
   for (const auto& [attached, _] : socketAttachments_) {
-    syncOne(syncOne, attached);
+    visit(visit, attached);
+  }
+  socketSyncOrderDirty_ = false;
+  ++socketOrderRebuildCount_;
+}
+
+void AnimationHost::syncSocketAttachments(atlantis::world::BakedScene& scene) {
+  if (socketAttachments_.empty()) return;
+  if (socketSyncOrderDirty_) rebuildSocketSyncOrder();
+  for (const SocketSyncEntry& item : socketSyncOrder_) {
+    if (!scene.world.isValid(item.attachedEntity) || !scene.world.isValid(item.hostEntity)) continue;
+    const auto sockIt = entitySockets_.find(item.hostEntity);
+    if (sockIt == entitySockets_.end() || item.socketIndex >= sockIt->second.size()) continue;
+    const auto pose = evaluateSocketWorldPoseEntry(scene, item.hostEntity, sockIt->second[item.socketIndex]);
+    if (pose.has_value() && pose->valid) {
+      (void)scene.world.set<atlantis::world::Transform>(item.attachedEntity, pose->transform);
+      (void)scene.world.set<atlantis::world::WorldMatrix>(
+          item.attachedEntity, atlantis::world::toWorldMatrix(pose->worldMatrix));
+    }
   }
 }
 
@@ -1556,6 +1704,10 @@ bool AnimationHost::stopAnimation(const atlantis::world::BakedScene& scene, cons
                                   std::optional<atlantis::world::ecs::EntityId> resolvedEntity) noexcept {
   const auto entityOpt = resolvedEntity.has_value() ? resolvedEntity : scene.entities.find(entityGuid);
   if (!entityOpt.has_value()) return false;
+  if (isDrivenRigPart(*entityOpt)) {
+    ATLANTIS_LOG_WARN("AnimationHost: refusing direct stopAnimation on driven rig part");
+    return false;
+  }
   const auto it = animators_.find(*entityOpt);
   if (it == animators_.end()) return false;
   it->second.playing = false;
@@ -1570,8 +1722,12 @@ bool AnimationHost::stopAnimation(const atlantis::world::BakedScene& scene, cons
   it->second.hasFrozenFromNode = false;
   it->second.blendElapsed = 0.0f;
   it->second.blendDuration = 0.0f;
-  entityCachedGlobals_.erase(*entityOpt);
-  if (it->second.hasSkinBuffer) markPoseDirty();
+  ++it->second.poseVersion;
+  if (auto cIt = driverPoseCache_.find(*entityOpt); cIt != driverPoseCache_.end()) cIt->second.valid = false;
+  if (it->second.hasSkinBuffer) {
+    resetFrameCountersIfNextFrame();
+    markPaletteDirtyOnly();
+  }
   return true;
 }
 
@@ -1615,12 +1771,20 @@ void AnimationHost::stepAnimations(atlantis::world::BakedScene& scene, float del
       }
     }
     if (anim.hasSkinBuffer) {
+      ++anim.poseVersion;
       anySkinnedStepped = true;
     } else if (!previewOverrides_.contains(anim.entity)) {
       evaluateRigidAnimator(scene, resIt->second, anim);
     }
   }
-  if (anySkinnedStepped) markPoseDirty();
+  if (anySkinnedStepped) {
+    if (!frameStatsExplicitlyStarted_) {
+      framePoseEvaluations_ = 0;
+      framePoseCacheHits_ = 0;
+      paletteCompletedSinceReset_ = false;
+    }
+    markPaletteDirtyOnly();
+  }
 }
 
 atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& device) {
@@ -1731,16 +1895,17 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
     partSkinBindings_.clear();
     partBindingGeneration_ = 1U;
   }
-  lastEvaluatedPoseCount_ = 0;
+  lastActiveRootCount_ = 0;
+  lastCrowdCachedEntityCount_ = 0;
   lastSharedPalettePartCount_ = 0;
 
   std::uint32_t dynamicCursor = staticJointCount;
-  auto writeRigParts = [&](CharacterRig& rig, std::uint32_t primaryBase, const PreviewOverride* preview) {
+  auto writeRigParts = [&](CharacterRig& rig, std::uint32_t primaryBase,
+                           std::span<const std::array<float, 16>> primaryGlobals) {
     for (CharacterRigPart& part : rig.parts) {
       if (part.sharePrimaryPalette) {
         part.resolvedJointBase = primaryBase;
         partSkinBindings_[part.entity] = {part.meshAsset, primaryBase, partBindingGeneration_};
-        cacheEntityGlobals(part.entity, rig.rootEntity, scratchGlobals_, preview);
         ++lastSharedPalettePartCount_;
       } else if (const auto pResIt = meshResources_.find(part.meshAsset);
                  pResIt != meshResources_.end() && pResIt->second.skin.has_value()) {
@@ -1750,17 +1915,13 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
         for (std::uint32_t j = 0; j < pJoints; ++j) {
           const std::int32_t mappedIdx =
               (j < part.partToPrimaryJoint.size()) ? part.partToPrimaryJoint[j] : -1;
-          if (mappedIdx >= 0 && static_cast<std::size_t>(mappedIdx) < scratchGlobals_.size()) {
-            const auto skinMat = mulMat4ColMajor(scratchGlobals_[static_cast<std::size_t>(mappedIdx)],
+          if (mappedIdx >= 0 && static_cast<std::size_t>(mappedIdx) < primaryGlobals.size()) {
+            const auto skinMat = mulMat4ColMajor(primaryGlobals[static_cast<std::size_t>(mappedIdx)],
                                                  pSkin.joints[j].inverseBindMatrix);
             dst[j] = packSkinMatrix3x4(skinMat);
           } else {
             dst[j] = SkinMatrix3x4{};
           }
-        }
-        if (entitySockets_.contains(part.entity)) {
-          remapPrimaryGlobalsToPart(pSkin, part.partToPrimaryJoint, scratchGlobals_, scratchPartGlobals_);
-          cacheEntityGlobals(part.entity, rig.rootEntity, scratchPartGlobals_, preview);
         }
         part.resolvedJointBase = dynamicCursor;
         partSkinBindings_[part.entity] = {part.meshAsset, dynamicCursor, partBindingGeneration_};
@@ -1781,11 +1942,14 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
     if (const auto rigIt = characterRigs_.find(entity); rigIt != characterRigs_.end()) {
       const std::uint32_t primaryJointCount = static_cast<std::uint32_t>(res.skin->joints.size());
       const std::uint32_t primaryBase = dynamicCursor;
-      evaluateSkinnedPoseToPalette(res, anim, mapped + primaryBase);
-      ++lastEvaluatedPoseCount_;
-      anim.resolvedJointBase = primaryBase;
-      dynamicCursor += primaryJointCount;
-      writeRigParts(rigIt->second, primaryBase, nullptr);
+      const auto* globals = ensureDriverGlobals(entity, anim.meshAsset, res, &anim, nullptr);
+      if (globals != nullptr) {
+        writeSkinPaletteFromGlobals(*res.skin, *globals, mapped + primaryBase);
+        ++lastActiveRootCount_;
+        anim.resolvedJointBase = primaryBase;
+        dynamicCursor += primaryJointCount;
+        writeRigParts(rigIt->second, primaryBase, *globals);
+      }
       continue;
     }
 
@@ -1800,41 +1964,41 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
                                   : 0U;
       if (frameIdx >= range.frameCount) frameIdx = range.frameCount - 1U;
       anim.resolvedJointBase = range.baseJointOffset + frameIdx * res.crowdCache.jointCount;
+      ++lastCrowdCachedEntityCount_;
     } else {
       const std::uint32_t jCount = static_cast<std::uint32_t>(res.skin->joints.size());
-      evaluateSkinnedPoseToPalette(res, anim, mapped + dynamicCursor);
-      ++lastEvaluatedPoseCount_;
-      anim.resolvedJointBase = dynamicCursor;
-      dynamicCursor += jCount;
+      const auto* globals = ensureDriverGlobals(entity, anim.meshAsset, res, &anim, nullptr);
+      if (globals != nullptr) {
+        writeSkinPaletteFromGlobals(*res.skin, *globals, mapped + dynamicCursor);
+        ++lastActiveRootCount_;
+        anim.resolvedJointBase = dynamicCursor;
+        dynamicCursor += jCount;
+      }
     }
   }
 
-  // Isolated absolute-time Clip Preview overrides (Spec 0276 A2 R1 / ADR 0313).
+  // Isolated absolute-time Clip Preview overrides (Spec 0276 A2 R1 / Spec 0311 R1).
   for (auto& [entity, pv] : previewOverrides_) {
     if (!pv.hasSkinBuffer) continue;
     const auto resIt = meshResources_.find(pv.meshAsset);
     if (resIt == meshResources_.end() || !resIt->second.skin.has_value()) continue;
     const MeshAnimationResource& res = resIt->second;
-    initializeBindPose(*res.skin, scratchPose_);
-    if (!pv.bindPose && pv.clipIndex < res.clips.clips.size()) {
-      sampleSkinClip(res.clips.clips[pv.clipIndex], pv.absoluteTimeSeconds, pv.looping, scratchPose_);
-    }
-    computeSkinMatrices(*res.skin, scratchPose_, scratchGlobals_, scratchSkinMatrices_);
-    cacheEntityGlobals(entity, entity, scratchGlobals_, &pv);
+    const auto* globals = ensureDriverGlobals(entity, pv.meshAsset, res, nullptr, &pv);
+    if (globals == nullptr) continue;
     const std::uint32_t primaryJointCount = static_cast<std::uint32_t>(res.skin->joints.size());
     const std::uint32_t primaryBase = dynamicCursor;
-    for (std::size_t j = 0; j < scratchSkinMatrices_.size(); ++j) {
-      mapped[primaryBase + j] = packSkinMatrix3x4(scratchSkinMatrices_[j]);
-    }
-    ++lastEvaluatedPoseCount_;
+    writeSkinPaletteFromGlobals(*res.skin, *globals, mapped + primaryBase);
+    ++lastActiveRootCount_;
     pv.resolvedJointBase = primaryBase;
     dynamicCursor += primaryJointCount;
     if (const auto rigIt = characterRigs_.find(entity); rigIt != characterRigs_.end()) {
-      writeRigParts(rigIt->second, primaryBase, &pv);
+      writeRigParts(rigIt->second, primaryBase, *globals);
     }
   }
 
   paletteDirty_ = false;
+  frameStatsExplicitlyStarted_ = false;
+  paletteCompletedSinceReset_ = true;
   return jointPaletteBuffer_.get();
 }
 
@@ -2058,16 +2222,6 @@ bool AnimationHost::sampleCurrentRigidPose(const MeshAnimationResource& res, con
   return true;
 }
 
-void AnimationHost::evaluateSkinnedPoseToPalette(const MeshAnimationResource& res, const EntityAnimator& anim,
-                                                 SkinMatrix3x4* outJoints) {
-  sampleCurrentSkinnedPose(res, anim, scratchBlendedPose_);
-  computeSkinMatrices(*res.skin, scratchBlendedPose_, scratchGlobals_, scratchSkinMatrices_);
-  cacheEntityGlobals(anim.entity, anim.entity, scratchGlobals_, nullptr);
-  for (std::size_t j = 0; j < scratchSkinMatrices_.size(); ++j) {
-    outJoints[j] = packSkinMatrix3x4(scratchSkinMatrices_[j]);
-  }
-}
-
 void AnimationHost::evaluateRigidAnimator(atlantis::world::BakedScene& scene, const MeshAnimationResource& res,
                                           const EntityAnimator& anim) {
   NodePoseSample sample{};
@@ -2125,6 +2279,10 @@ PreviewSampleOutcome AnimationHost::sampleClipPreview(atlantis::world::BakedScen
   AssetId meshAsset = 0;
   MeshAnimationResource* res = mutableResourceForEntity(scene, req.entityGuid, req.resolvedEntity, &entity, &meshAsset);
   if (res == nullptr) return out;
+  if (isDrivenRigPart(entity)) {
+    ATLANTIS_LOG_WARN("AnimationHost: refusing direct sampleClipPreview on driven rig part");
+    return out;
+  }
 
   // Discard stale out-of-order preview requests for the same session (Spec 0276 A2 R1).
   if (req.sessionId != 0) {
@@ -2187,21 +2345,23 @@ PreviewSampleOutcome AnimationHost::sampleClipPreview(atlantis::world::BakedScen
   pv.sessionId = req.sessionId;
   pv.documentRevision = req.documentRevision;
   pv.requestSeq = req.requestSeq;
+  pv.poseVersion = ++nextPreviewPoseVersion_;
 
   out.sampledTimeSeconds = pv.absoluteTimeSeconds;
   out.normalizedTime = (duration > 0.0f && !req.bindPose) ? std::clamp(pv.absoluteTimeSeconds / duration, 0.0f, 1.0f) : 0.0f;
 
   if (res->skin.has_value()) {
-    initializeBindPose(*res->skin, scratchPose_);
-    if (!req.bindPose) sampleSkinClip(res->clips.clips[clipIndex], pv.absoluteTimeSeconds, req.looping, scratchPose_);
-    computeSkinMatrices(*res->skin, scratchPose_, scratchGlobals_, scratchSkinMatrices_);
-    out.jointWorldPositions.reserve(scratchGlobals_.size());
-    out.jointParents.reserve(res->skin->joints.size());
-    for (std::size_t j = 0; j < res->skin->joints.size(); ++j) {
-      out.jointWorldPositions.push_back({scratchGlobals_[j][12], scratchGlobals_[j][13], scratchGlobals_[j][14]});
-      out.jointParents.push_back(res->skin->joints[j].parentIndex);
+    resetFrameCountersIfNextFrame();
+    const auto* globals = ensureDriverGlobals(entity, meshAsset, *res, nullptr, &pv);
+    if (globals != nullptr) {
+      out.jointWorldPositions.reserve(globals->size());
+      out.jointParents.reserve(res->skin->joints.size());
+      for (std::size_t j = 0; j < res->skin->joints.size() && j < globals->size(); ++j) {
+        out.jointWorldPositions.push_back({(*globals)[j][12], (*globals)[j][13], (*globals)[j][14]});
+        out.jointParents.push_back(res->skin->joints[j].parentIndex);
+      }
     }
-    markPoseDirty();
+    markPaletteDirtyOnly();
   } else if (auto cur = scene.world.get<atlantis::world::Transform>(entity); cur.isOk()) {
     atlantis::world::Transform t = pv.savedRigidTransform.value_or(cur.value());
     if (!req.bindPose) {
@@ -2237,13 +2397,12 @@ void AnimationHost::clearClipPreview(atlantis::world::BakedScene& scene,
   }
   const bool wasSkinned = it->second.hasSkinBuffer;
   previewOverrides_.erase(it);
-  entityCachedGlobals_.erase(entity);
-  if (const auto rigIt = characterRigs_.find(entity); rigIt != characterRigs_.end()) {
-    for (const CharacterRigPart& p : rigIt->second.parts) entityCachedGlobals_.erase(p.entity);
-  }
+  if (auto cIt = driverPoseCache_.find(entity); cIt != driverPoseCache_.end()) cIt->second.valid = false;
+  if (auto anIt = animators_.find(entity); anIt != animators_.end()) ++anIt->second.poseVersion;
   if (wasSkinned) {
     if (animators_.empty() && previewOverrides_.empty()) partSkinBindings_.clear();
-    markPoseDirty();
+    resetFrameCountersIfNextFrame();
+    markPaletteDirtyOnly();
   } else if (const auto animIt = animators_.find(entity); animIt != animators_.end()) {
     if (const auto resIt = meshResources_.find(animIt->second.meshAsset); resIt != meshResources_.end()) {
       evaluateRigidAnimator(scene, resIt->second, animIt->second);

@@ -65,6 +65,22 @@ public sealed record AnimLivePosePreview(
     IReadOnlyList<AnimSocketPreviewPose> SocketPoses,
     bool IsLiveEvaluated);
 
+// Spec 0311 R4 / ADR 0345 D4: animation runtime telemetry snapshot surfaced in Studio Debug panel.
+public sealed record AnimRuntimePerfSnapshot(
+    uint ActiveRoots,
+    uint FramePoseEvaluations,
+    uint FramePoseCacheHits,
+    uint RegisteredSockets,
+    uint ActiveSocketAttachments,
+    uint SocketOrderRebuilds,
+    uint SharedPaletteParts,
+    ulong PaletteCapacityBytes,
+    long SteadyAllocBytes = 0L,
+    bool IsLiveRuntime = false)
+{
+    public static readonly AnimRuntimePerfSnapshot Empty = new(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0UL, 0L, false);
+}
+
 // Spec 0308 R2 / ADR 0342 D1: staged AI/Agent candidate proposal held for Human side-by-side Review.
 public sealed class AnimStagedProposal
 {
@@ -105,6 +121,7 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     private AnimPreviewSourceKind _previewSourceKind = AnimPreviewSourceKind.None;
     private AnimStagedProposal? _stagedProposal;
     private ulong? _lastAiCommitRevision;
+    private AnimRuntimePerfSnapshot? _liveRuntimeTelemetry;
     private bool _disposed;
     // Spec 0285 A6 R3 / ADR 0322: strict 3-mode separation, read-only Playtest observation & preview session recovery.
     private AnimationEditorMode _mode = AnimationEditorMode.Edit;
@@ -148,6 +165,23 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     public IReadOnlyList<string> MissingAssetPrompts => _missingAssetPrompts;
     public AnimStagedProposal? StagedProposal => _stagedProposal;
     public ulong? LastAiCommitRevision => _lastAiCommitRevision;
+    public AnimRuntimePerfSnapshot RuntimeTelemetry => _liveRuntimeTelemetry ?? new AnimRuntimePerfSnapshot(
+        ActiveRoots: _cachedDoc is not null ? 1u : 0u,
+        FramePoseEvaluations: _cachedDoc is not null && _poseEvaluator is not null ? 1u : 0u,
+        FramePoseCacheHits: 0u,
+        RegisteredSockets: (uint)(_cachedDoc?.Sockets.Count ?? 0),
+        ActiveSocketAttachments: 0u,
+        SocketOrderRebuilds: 0u,
+        SharedPaletteParts: 0u,
+        PaletteCapacityBytes: 0UL,
+        SteadyAllocBytes: 0L,
+        IsLiveRuntime: false);
+
+    public void UpdateRuntimeTelemetry(AnimRuntimePerfSnapshot? telemetry)
+    {
+        _liveRuntimeTelemetry = telemetry;
+        StateChanged?.Invoke();
+    }
     public string? DocumentId => _activeDocId;
     public string? FilePath => _activeDocId is null ? null : RunSession(s => s.GetFilePath(_activeDocId));
     public AnimationControllerDocument? Document => _cachedDoc;

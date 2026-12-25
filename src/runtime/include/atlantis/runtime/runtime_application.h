@@ -491,6 +491,7 @@ class RuntimeApplication {
   void stepAnimations(float deltaSeconds);
   [[nodiscard]] std::optional<RuntimeAnimationState> animationState(
       const atlantis::asset_system::EntityGuid& entityGuid) const noexcept;
+  [[nodiscard]] AnimationHostStats animationStats() const noexcept;
 
   // Two-stage async asset loading, budgeted frame-thread commit, cancel & ref-counted release (Spec 0232 R2).
   [[nodiscard]] atlantis::Result<std::uint64_t, EntityLifecycleError> beginAsyncAssetLoad(

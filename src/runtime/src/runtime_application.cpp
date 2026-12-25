@@ -2455,6 +2455,7 @@ void RuntimeApplication::runFrame() {
   // Spec 0051 (Plan 0051 P3): one collection per frame feeds both the
   // referenced-material list and the DrawItem walk below.
   ATL_PROFILE_SCOPE_NAMED(extractionZone2, "RenderExtraction");
+  animationHost_.beginFrameStats();
   animationHost_.syncSocketAttachments(*scene_);
   const std::vector<RenderableExtractionInput> renderables = collectRenderables(*scene_);
   ATL_PROFILE_VALUE("renderables_total", renderables.size());
@@ -4228,6 +4229,8 @@ std::optional<RuntimeAnimationState> RuntimeApplication::animationState(
   if (const auto it = entityLifecycle_.find(entityGuid); it != entityLifecycle_.end()) resolved = it->second.entityId;
   return animationHost_.animationStateForEntity(*scene_, entityGuid, resolved);
 }
+
+AnimationHostStats RuntimeApplication::animationStats() const noexcept { return animationHost_.stats(); }
 
 void RuntimeApplication::setHudCommands(std::vector<HudCommand> commands) { hudHost_.setCommands(std::move(commands)); }
 

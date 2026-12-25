@@ -42,6 +42,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     internal bool SupportsAnimationLayeredPoses => _abiMinor >= 16u;
     internal bool SupportsDynamicLightsAndWind => _abiMinor >= 20u;
     internal bool SupportsAnimationClipIdentity => _abiMinor >= 21u;
+    internal bool SupportsAnimationStats => _abiMinor >= 23u;
 
     internal static nint ActiveHandle
     {
@@ -1497,6 +1498,24 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
             st.ActiveInstances, st.ActiveEmitters, st.LiveParticles, st.VisibleParticles, st.CulledParticles,
             st.PeakLiveParticles, st.LastBlendRuns, st.LastAdditiveBatches, st.UploadedBytes,
             st.SpawnRejected, st.TotalTicksStepped, st.CumulativeParticleTicks);
+    }
+
+    internal AnimationRuntimeStats GetAnimationStats()
+    {
+        if (!SupportsAnimationStats) return AnimationRuntimeStats.Empty;
+        var st = new NativeAnimationStats { StructSize = (uint)sizeof(NativeAnimationStats) };
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_animation_get_stats(_handle, ref st);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"GetAnimationStats failed ({(NativeResult)rc}): {LastError()}");
+        return new AnimationRuntimeStats(
+            st.ActiveRoots, st.CrowdCachedEntities, st.SharedPaletteParts,
+            st.FramePoseEvaluations, st.FramePoseCacheHits,
+            st.RegisteredSockets, st.ActiveSocketAttachments, st.SocketOrderRebuilds,
+            st.CrowdBakeCount, st.TotalPoseEvaluations, st.TotalPoseCacheHits,
+            st.PaletteCapacityBytes);
     }
 
     internal void SetDynamicLights(ReadOnlySpan<NativeDynamicLight> lights)
