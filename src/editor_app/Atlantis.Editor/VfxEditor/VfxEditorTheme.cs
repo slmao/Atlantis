@@ -53,6 +53,8 @@ internal static class VfxEditorTheme
     internal const string IconTerminal = "M4 17l6-6-6-6 M12 19h8";
     internal const string IconChevronDown = "M6 9l6 6 6-6";
     internal const string IconChevronUp = "M18 15l-6-6-6 6";
+    internal const string IconCopy = "M8 8h12v12H8z M4 16V4h12";
+    internal const string IconTrash = "M3 6h18 M8 6V4h8v2 M6 6l1 14h10l1-14";
 
     internal static IBrush RenderModeBrush(VfxRenderKind mode) => mode switch
     {

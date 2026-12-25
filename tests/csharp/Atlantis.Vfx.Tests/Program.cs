@@ -409,6 +409,74 @@ internal static class Program
         {
             if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
         }
+
+        // 9. Spec 0307 / ADR 0341: renderMode/blendMode canonical fields, CreatePreset, structural emitter transactions, DAG & selective undo guards.
+        var structSess = new VfxAuthoringSession();
+        VfxEffectDocument fwDoc = structSess.CreateFromTemplate("firework_burst");
+        Check(fwDoc.Emitters.Count == 3, "0307: firework_burst opens with 3 emitters");
+
+        // All 5 presets compile & simulate cleanly.
+        foreach (string preset in new[] { "Billboard", "Stretched", "Ribbon", "Mesh", "GpuCompute" })
+        {
+            VfxEmitterModel p = VfxEmitterModel.CreatePreset(preset, $"preset_{preset.ToLowerInvariant()}");
+            VfxEffectDocument testDoc = VfxEffectDocument.CreateBlank($"fx.test_{preset}");
+            testDoc.Emitters[0] = p;
+            VfxCompileResult comp = VfxBinaryCompiler.Compile(testDoc);
+            Check(comp.IsOk && comp.AvfxBytes is { Length: > 64 }, $"0307: CreatePreset({preset}) compiles cleanly to .avfx");
+        }
+
+        // Add + Undo + Redo.
+        VfxEmitterModel added = VfxEmitterModel.CreatePreset("Mesh", "extra_mesh");
+        VfxOperationResult addRes = structSess.CommitAddEmitter(fwDoc.Id, 1, "add-1", added);
+        Check(addRes.Ok && addRes.CurrentRevision == 2, "0307: CommitAddEmitter appends new emitter at rev 2");
+        Check(structSess.TryGetDocument(fwDoc.Id, out VfxEffectDocument afterAdd, out _, out _, out _) &&
+              afterAdd.FindEmitter("extra_mesh") is not null, "0307: added emitter exists in draft");
+
+        // Duplicate + unlocked copy.
+        VfxOperationResult dupRes = structSess.CommitDuplicateEmitter(fwDoc.Id, 2, "dup-1", "extra_mesh");
+        Check(dupRes.Ok && dupRes.CurrentRevision == 3 &&
+              structSess.TryGetDocument(fwDoc.Id, out VfxEffectDocument afterDup, out _, out _, out _) &&
+              afterDup.FindEmitter("extra_mesh_2") is { AiLocked: false }, "0307: CommitDuplicateEmitter creates unlocked unique copy");
+
+        // SelectiveUndo refuses structural transaction cleanly (ADR 0341 D2).
+        VfxOperationResult badSel = structSess.SelectiveUndo(fwDoc.Id, addRes.Transaction!.TransactionId);
+        Check(!badSel.Ok && badSel.ErrorCode == "StructuralSelectiveUndoUnsupported",
+            "0307: SelectiveUndo refuses structural emitter.add with StructuralSelectiveUndoUnsupported");
+
+        // SubEmitterDependency prevents removing target referenced by shell's OnDeath rule.
+        VfxOperationResult depRefused = structSess.CommitRemoveEmitter(fwDoc.Id, 3, "rem-dep", "sub_sparks");
+        Check(!depRefused.Ok && depRefused.ErrorCode == "SubEmitterDependency",
+            "0307: CommitRemoveEmitter refuses removing emitter referenced by parent sub-emitter rule");
+
+        // Removing independent emitter succeeds & linear Undo restores it.
+        VfxOperationResult remRes = structSess.CommitRemoveEmitter(fwDoc.Id, 3, "rem-ok", "extra_mesh_2");
+        Check(remRes.Ok && remRes.CurrentRevision == 4 &&
+              structSess.TryGetDocument(fwDoc.Id, out VfxEffectDocument afterRem, out _, out _, out _) &&
+              afterRem.FindEmitter("extra_mesh_2") is null, "0307: CommitRemoveEmitter removes independent emitter");
+        Check(structSess.UndoLast(fwDoc.Id).Ok &&
+              structSess.TryGetDocument(fwDoc.Id, out VfxEffectDocument afterUndoRem, out _, out _, out _) &&
+              afterUndoRem.FindEmitter("extra_mesh_2") is not null, "0307: linear Undo restores removed emitter");
+
+        // LastEmitterProtected refuses removing the sole emitter in blank doc.
+        VfxEffectDocument blankDoc = structSess.CreateFromTemplate("blank");
+        VfxOperationResult lastRefused = structSess.CommitRemoveEmitter(blankDoc.Id, 1, "rem-last", blankDoc.Emitters[0].Id);
+        Check(!lastRefused.Ok && lastRefused.ErrorCode == "LastEmitterProtected",
+            "0307: CommitRemoveEmitter refuses deleting last remaining emitter");
+
+        // Canonical renderMode & blendMode edits (switching to Mesh auto-defaults MeshShape=Cube) + SelectiveUndo.
+        string blankEmId = blankDoc.Emitters[0].Id;
+        VfxOperationResult modeRes = structSess.CommitDirectEdit(blankDoc.Id, 1, "rm-1",
+            [new VfxEditOp("set", blankEmId, "renderMode", (double)VfxRenderKind.Mesh),
+             new VfxEditOp("set", blankEmId, "blendMode", (double)VfxBlendKind.Additive)]);
+        Check(modeRes.Ok && structSess.TryGetDocument(blankDoc.Id, out VfxEffectDocument afterMode, out _, out _, out _) &&
+              afterMode.Emitters[0].RenderMode == VfxRenderKind.Mesh &&
+              afterMode.Emitters[0].MeshShape == VfxMeshShapeKind.Cube &&
+              afterMode.Emitters[0].BlendMode == VfxBlendKind.Additive,
+            "0307: renderMode=Mesh auto-defaults MeshShape=Cube and updates blendMode");
+        Check(structSess.SelectiveUndo(blankDoc.Id, modeRes.Transaction!.TransactionId).Ok &&
+              structSess.TryGetDocument(blankDoc.Id, out VfxEffectDocument revertedMode, out _, out _, out _) &&
+              revertedMode.Emitters[0].RenderMode == VfxRenderKind.Billboard,
+            "0307: SelectiveUndo cleanly reverts renderMode & blendMode");
     }
 
     private static void TestVfxReviewRegressions()

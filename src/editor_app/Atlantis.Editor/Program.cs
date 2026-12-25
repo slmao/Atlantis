@@ -832,6 +832,11 @@ public sealed class VfxEditorApplication : Application
             {
                 win.Opened += (_, _) =>
                 {
+                    ws.AddEmitterFromPreset("Mesh");
+                    ws.DuplicateSelectedEmitter();
+                    ws.CommitRenderMode(ws.SelectedEmitterId, Atlantis.Vfx.Authoring.VfxRenderKind.StretchedBillboard);
+                    ws.RemoveSelectedEmitter();
+                    ws.Undo();
                     ws.SetShowOverdraw(true);
                     ws.SetShowBounds(true);
                     ws.SetInspectorSubTab(VfxInspectorSubTab.CurvesAndColor);

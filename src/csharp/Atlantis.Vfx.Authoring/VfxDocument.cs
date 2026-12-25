@@ -314,6 +314,168 @@ public sealed class VfxEmitterModel
         return arr;
     }
 
+    // Spec 0307 R1: Creates a compiler-clean, simulation-ready emitter preset for interactive Studio authoring.
+    public static VfxEmitterModel CreatePreset(string presetKind, string emitterId)
+    {
+        string id = string.IsNullOrWhiteSpace(emitterId) ? "emitter" : emitterId.Trim();
+        string norm = (presetKind ?? "Billboard").Trim().ToLowerInvariant();
+        VfxEmitterModel em = norm switch
+        {
+            "stretched" or "stretchedbillboard" or "sparks" => new VfxEmitterModel
+            {
+                Id = id,
+                DisplayName = id,
+                EmitShape = VfxShapeKind.Cone,
+                RenderMode = VfxRenderKind.StretchedBillboard,
+                BlendMode = VfxBlendKind.Additive,
+                ProceduralShape = VfxProceduralKind.SparkStreak,
+                BurstCount = 24,
+                Capacity = 64,
+                LifeTicksMin = 18,
+                LifeTicksMax = 34,
+                SpeedMin = 3.0f,
+                SpeedMax = 6.0f,
+                SizeMin = 0.08f,
+                SizeMax = 0.14f,
+                Gravity = [0.0f, -9.8f, 0.0f],
+                CollisionMode = VfxCollisionKind.Bounce,
+                CollisionBounce = 0.55f,
+                HdrIntensity = 2.4f,
+                BaseColorRgba = [1.0f, 0.78f, 0.36f, 1.0f],
+                ColorStops =
+                [
+                    new(0.0f, 1.0f, 0.96f, 0.80f, 1.0f),
+                    new(0.45f, 1.0f, 0.58f, 0.20f, 0.92f),
+                    new(1.0f, 0.55f, 0.14f, 0.06f, 0.0f),
+                ],
+            },
+            "ribbon" or "trail" => new VfxEmitterModel
+            {
+                Id = id,
+                DisplayName = id,
+                EmitShape = VfxShapeKind.Point,
+                RenderMode = VfxRenderKind.Ribbon,
+                BlendMode = VfxBlendKind.Additive,
+                ProceduralShape = VfxProceduralKind.SoftRadialGlow,
+                BurstCount = 1,
+                Capacity = 8,
+                LifeTicksMin = 42,
+                LifeTicksMax = 42,
+                SpeedMin = 2.2f,
+                SpeedMax = 2.6f,
+                SizeMin = 0.24f,
+                SizeMax = 0.24f,
+                VortexStrength = 4.0f,
+                RibbonMaxPoints = 32,
+                RibbonWidth = 0.26f,
+                HdrIntensity = 2.0f,
+                BaseColorRgba = [0.42f, 0.84f, 1.0f, 1.0f],
+                ColorStops =
+                [
+                    new(0.0f, 0.92f, 0.98f, 1.0f, 1.0f),
+                    new(0.55f, 0.35f, 0.78f, 1.0f, 0.82f),
+                    new(1.0f, 0.20f, 0.38f, 0.95f, 0.0f),
+                ],
+            },
+            "mesh" or "3dmesh" => new VfxEmitterModel
+            {
+                Id = id,
+                DisplayName = id,
+                EmitShape = VfxShapeKind.Cone,
+                RenderMode = VfxRenderKind.Mesh,
+                MeshShape = VfxMeshShapeKind.Cube,
+                BlendMode = VfxBlendKind.PremultipliedAlpha,
+                ProceduralShape = VfxProceduralKind.Texture,
+                BurstCount = 12,
+                Capacity = 32,
+                LifeTicksMin = 36,
+                LifeTicksMax = 56,
+                SpeedMin = 2.5f,
+                SpeedMax = 4.8f,
+                SizeMin = 0.22f,
+                SizeMax = 0.34f,
+                Gravity = [0.0f, -9.8f, 0.0f],
+                CollisionMode = VfxCollisionKind.Bounce,
+                CollisionBounce = 0.48f,
+                LightingInfluence = 0.85f,
+                HdrIntensity = 1.1f,
+                BaseColorRgba = [0.55f, 0.88f, 0.72f, 1.0f],
+                ColorStops =
+                [
+                    new(0.0f, 0.78f, 0.98f, 0.86f, 1.0f),
+                    new(0.65f, 0.36f, 0.74f, 0.95f, 0.95f),
+                    new(1.0f, 0.28f, 0.38f, 0.62f, 0.0f),
+                ],
+            },
+            "gpucompute" or "gpu" => new VfxEmitterModel
+            {
+                Id = id,
+                DisplayName = id,
+                EmitShape = VfxShapeKind.Sphere,
+                ShapeRadius = 0.6f,
+                RenderMode = VfxRenderKind.StretchedBillboard,
+                SimulationTier = VfxSimulationTierKind.GpuCompute,
+                BlendMode = VfxBlendKind.Additive,
+                ProceduralShape = VfxProceduralKind.SparkStreak,
+                BurstCount = 128,
+                RatePerSecond = 180.0f,
+                EmitDurationTicks = 60,
+                Capacity = 512,
+                LifeTicksMin = 32,
+                LifeTicksMax = 54,
+                SpeedMin = 1.6f,
+                SpeedMax = 3.8f,
+                SizeMin = 0.08f,
+                SizeMax = 0.14f,
+                Gravity = [0.0f, 1.4f, 0.0f],
+                TurbulenceStrength = 2.2f,
+                VortexStrength = 3.0f,
+                DepthCollisionMode = VfxDepthCollisionKind.Bounce,
+                DepthCollisionThickness = 0.25f,
+                HdrIntensity = 2.4f,
+                BaseColorRgba = [1.0f, 0.62f, 0.22f, 1.0f],
+                ColorStops =
+                [
+                    new(0.0f, 1.0f, 0.92f, 0.70f, 1.0f),
+                    new(0.45f, 1.0f, 0.50f, 0.16f, 0.92f),
+                    new(1.0f, 0.45f, 0.10f, 0.06f, 0.0f),
+                ],
+            },
+            _ => new VfxEmitterModel
+            {
+                Id = id,
+                DisplayName = id,
+                EmitShape = VfxShapeKind.Cone,
+                RenderMode = VfxRenderKind.Billboard,
+                BlendMode = VfxBlendKind.Additive,
+                ProceduralShape = VfxProceduralKind.SoftRadialGlow,
+                BurstCount = 16,
+                Capacity = 64,
+                LifeTicksMin = 24,
+                LifeTicksMax = 38,
+                SpeedMin = 1.2f,
+                SpeedMax = 3.2f,
+                SizeMin = 0.24f,
+                SizeMax = 0.42f,
+                Gravity = [0.0f, 0.4f, 0.0f],
+                HdrIntensity = 1.6f,
+                BaseColorRgba = [0.46f, 0.82f, 1.0f, 0.92f],
+                ColorStops =
+                [
+                    new(0.0f, 0.92f, 0.98f, 1.0f, 0.95f),
+                    new(0.5f, 0.36f, 0.76f, 1.0f, 0.72f),
+                    new(1.0f, 0.18f, 0.36f, 0.85f, 0.0f),
+                ],
+            },
+        };
+        if (em.ColorStops is { Count: >= 2 })
+        {
+            em.ColorOverLifeLut = BuildColorLutFromStops(em.ColorStops);
+        }
+        em.AiEditableFields = ["count", "lifeTicks", "hdrIntensity"];
+        return em;
+    }
+
     public static float[] BuildColorLutFromStops(IReadOnlyList<VfxGradientStop> stops)
     {
         var lut = new float[CurveSampleCount * 4];

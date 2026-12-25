@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Atlantis.Editor.Model.VfxEditor;
 using Atlantis.Editor.UiEditor;
@@ -21,9 +24,13 @@ public sealed class VfxEditorWindow : Window
     private readonly DispatcherTimer _playTimer;
     private double _playAccumulator;
     private bool _syncingUi;
+    private bool _allowCloseWithoutPrompt;
 
     // Row 1: Studio Titlebar & Document Tabs.
     private readonly StackPanel _docTabsStrip = new() { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Bottom };
+    private readonly Button _openBtn;
+    private readonly Button _saveBtn;
+    private readonly Button _saveAsBtn;
     private readonly Border _loopbackPill;
     private readonly TextBlock _loopbackText = new() { FontSize = 11, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.SuccessText };
     private readonly ToggleButton _autoHotReloadToggle;
@@ -85,7 +92,7 @@ public sealed class VfxEditorWindow : Window
 
     public VfxEditorWindow(VfxEditorWorkspaceModel model, bool suppressClosePrompt = false)
     {
-        _ = suppressClosePrompt;
+        _allowCloseWithoutPrompt = suppressClosePrompt;
         _model = model;
         Title = "Atlantis VFX Editor · Studio";
         Width = 1420;
@@ -98,6 +105,13 @@ public sealed class VfxEditorWindow : Window
 
         _playTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
         _playTimer.Tick += OnPlayTick;
+
+        _openBtn = VfxEditorTheme.MakeToolButton(UiEditorTheme.IconFolder, "Open…", async () => await ExecuteOpenFileAsync(), tooltip: "Open .vfx.json source (Ctrl+O)");
+        _openBtn.Height = 24; _openBtn.MinHeight = 24;
+        _saveBtn = VfxEditorTheme.MakeToolButton(UiEditorTheme.IconSave, "Save", async () => await ExecuteSaveAsync(saveAs: false), primary: true, tooltip: "Save active .vfx.json atomically (Ctrl+S)");
+        _saveBtn.Height = 24; _saveBtn.MinHeight = 24;
+        _saveAsBtn = VfxEditorTheme.MakeToolButton(null, "Save As…", async () => await ExecuteSaveAsync(saveAs: true), tooltip: "Save active .vfx.json to a new file");
+        _saveAsBtn.Height = 24; _saveAsBtn.MinHeight = 24;
 
         _loopbackPill = new Border
         {
@@ -286,6 +300,7 @@ public sealed class VfxEditorWindow : Window
         Content = shell;
 
         KeyDown += OnStudioKeyDown;
+        Closing += OnWindowClosing;
         _model.StateChanged += OnModelStateChanged;
         Closed += (_, _) =>
         {
@@ -364,9 +379,9 @@ public sealed class VfxEditorWindow : Window
         var rightStrip = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 7,
+            Spacing = 6,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { _autoHotReloadToggle, _loopbackPill },
+            Children = { _openBtn, _saveBtn, _saveAsBtn, UiEditorTheme.CreateSeparatorV(), _autoHotReloadToggle, _loopbackPill },
         };
 
         var dock = new DockPanel { LastChildFill = true };
@@ -528,12 +543,28 @@ public sealed class VfxEditorWindow : Window
             },
         };
 
+        var addEmitterWrap = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 7, 0, 0) };
+        foreach ((string label, string preset) in new[]
+                 {
+                     ("+ Billboard", "Billboard"),
+                     ("+ Stretched", "Stretched"),
+                     ("+ Ribbon", "Ribbon"),
+                     ("+ 3D Mesh", "Mesh"),
+                     ("+ GPU", "GpuCompute"),
+                 })
+        {
+            string capturedPreset = preset;
+            Button chip = VfxEditorTheme.MakeMiniChip(label, () => _model.AddEmitterFromPreset(capturedPreset));
+            chip.Margin = new Thickness(0, 0, 4, 4);
+            addEmitterWrap.Children.Add(chip);
+        }
+
         var catalogWrap = new Border
         {
             Padding = new Thickness(8),
             BorderBrush = UiEditorTheme.Line,
             BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = new StackPanel { Children = { _catalogGrid, extraRow } },
+            Child = new StackPanel { Children = { _catalogGrid, extraRow, addEmitterWrap } },
         };
 
         var searchWrap = new Border
@@ -542,9 +573,21 @@ public sealed class VfxEditorWindow : Window
             Child = _emitterSearchBox,
         };
 
+        Button dupEmBtn = VfxEditorTheme.MakeIconButton(VfxEditorTheme.IconCopy, "Duplicate Selected Emitter", () => _model.DuplicateSelectedEmitter());
+        dupEmBtn.Width = 22; dupEmBtn.Height = 22; dupEmBtn.MinWidth = 22; dupEmBtn.MinHeight = 22;
+        Button delEmBtn = VfxEditorTheme.MakeIconButton(VfxEditorTheme.IconTrash, "Remove Selected Emitter", () => _model.RemoveSelectedEmitter());
+        delEmBtn.Width = 22; delEmBtn.Height = 22; delEmBtn.MinWidth = 22; delEmBtn.MinHeight = 22;
+        var treeHeaderRight = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { _emitterCountBadge, dupEmBtn, delEmBtn },
+        };
+
         var dock = new DockPanel { LastChildFill = true };
         Border catHead = UiEditorTheme.CreatePaneHeader("EFFECT LIBRARY (7)", new TextBlock { Text = ".vfx.json", FontSize = 10, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.Dim, VerticalAlignment = VerticalAlignment.Center });
-        Border treeHead = UiEditorTheme.CreatePaneHeader("EMITTERS & SUB-DAG", _emitterCountBadge);
+        Border treeHead = UiEditorTheme.CreatePaneHeader("EMITTERS & SUB-DAG", treeHeaderRight);
         DockPanel.SetDock(catHead, Dock.Top);
         DockPanel.SetDock(catalogWrap, Dock.Top);
         DockPanel.SetDock(treeHead, Dock.Top);
@@ -625,7 +668,7 @@ public sealed class VfxEditorWindow : Window
         };
         var shortcuts = new TextBlock
         {
-            Text = "Space Play · ,/. Step · 1/2/3 Mode · Ctrl+Z/Y",
+            Text = "Space Play · ,/. Step · 1/2/3 Mode · Ctrl+O/S/Z/Y",
             FontSize = 10.5,
             FontFamily = UiEditorTheme.MonoFont,
             Foreground = UiEditorTheme.Dim,
@@ -694,6 +737,8 @@ public sealed class VfxEditorWindow : Window
         {
             if (e.Key == Key.Z) { _model.Undo(); e.Handled = true; }
             else if (e.Key == Key.Y) { _model.Redo(); e.Handled = true; }
+            else if (e.Key == Key.S) { _ = ExecuteSaveAsync(saveAs: e.KeyModifiers.HasFlag(KeyModifiers.Shift)); e.Handled = true; }
+            else if (e.Key == Key.O) { _ = ExecuteOpenFileAsync(); e.Handled = true; }
             return;
         }
         switch (e.Key)
@@ -766,6 +811,8 @@ public sealed class VfxEditorWindow : Window
             _loopbackText.Text = _model.LoopbackServer is { } srv
                 ? $"Loopback :{srv.Discovery.Port}"
                 : "Local Session";
+            _saveBtn.Background = _model.IsActiveDocumentDirty ? UiEditorTheme.Primary : UiEditorTheme.RaisedBg;
+            _saveBtn.BorderBrush = _model.IsActiveDocumentDirty ? UiEditorTheme.PrimaryBorder : UiEditorTheme.LineStrong;
             _autoHotReloadToggle.IsChecked = _model.AutoHotReloadEnabled;
             VfxEditorTheme.ApplyToggleStyle(_autoHotReloadToggle);
             RebuildDocTabs(doc.Id);
@@ -1167,6 +1214,175 @@ public sealed class VfxEditorWindow : Window
                 });
             }
         }
+    }
+
+    private async Task ExecuteOpenFileAsync()
+    {
+        StopPlayback();
+        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Open Atlantis VFX Source (.vfx.json)",
+            AllowMultiple = false,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("Atlantis VFX Source") { Patterns = ["*.vfx.json", "*.json"] },
+            ],
+        });
+        string? localPath = files.FirstOrDefault()?.TryGetLocalPath();
+        if (string.IsNullOrWhiteSpace(localPath)) return;
+        try
+        {
+            _model.OpenFile(localPath);
+        }
+        catch (Exception ex)
+        {
+            _model.AppendProtocolLog("err", "vfx.open", ex.Message);
+            RefreshView();
+        }
+    }
+
+    private async Task<bool> ExecuteSaveAsync(bool saveAs) =>
+        await SaveDocumentTabAsync(_model.ActiveDocument.Id, saveAs);
+
+    private async Task<bool> SaveDocumentTabAsync(string documentId, bool forceSaveAs)
+    {
+        StopPlayback();
+        string? boundPath = _model.GetDocumentPath(documentId);
+        string? targetPath = boundPath;
+        if (forceSaveAs || string.IsNullOrWhiteSpace(targetPath))
+        {
+            string suggested = documentId.Replace("fx.", "", StringComparison.OrdinalIgnoreCase);
+            if (!suggested.EndsWith(".vfx.json", StringComparison.OrdinalIgnoreCase))
+                suggested += ".vfx.json";
+            IStorageFile? picked = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = $"Save VFX Source ({documentId})",
+                SuggestedFileName = suggested,
+                DefaultExtension = "json",
+                FileTypeChoices =
+                [
+                    new FilePickerFileType("Atlantis VFX Source") { Patterns = ["*.vfx.json"] },
+                ],
+            });
+            targetPath = picked?.TryGetLocalPath();
+            if (string.IsNullOrWhiteSpace(targetPath)) return false;
+        }
+
+        VfxSaveResult res = _model.SaveDocumentById(documentId, targetPath, forceOverwrite: false);
+        if (res.Ok) return true;
+
+        if (res.ErrorCode is "FileAlreadyExists" or "FileChanged" or "FileDeletedExternally")
+        {
+            bool overwrite = await ShowOverwriteConfirmDialogAsync(res.ErrorCode, targetPath, res.Message);
+            if (!overwrite) return false;
+            VfxSaveResult retry = _model.SaveDocumentById(
+                documentId,
+                targetPath,
+                forceOverwrite: true,
+                expectedTargetSha256: res.DiskSha256);
+            return retry.Ok;
+        }
+        return false;
+    }
+
+    private async void OnWindowClosing(object? sender, WindowClosingEventArgs e)
+    {
+        if (_allowCloseWithoutPrompt) return;
+        IReadOnlyList<string> dirtyIds = _model.GetDirtyDocumentIds();
+        if (dirtyIds.Count == 0) return;
+
+        e.Cancel = true;
+        int choice = await ShowDirtyCloseDialogAsync(dirtyIds);
+        if (choice == 0) return; // Cancel
+        if (choice == 1) // Save All
+        {
+            foreach (string id in dirtyIds)
+            {
+                if (!await SaveDocumentTabAsync(id, forceSaveAs: false)) return;
+            }
+        }
+        _allowCloseWithoutPrompt = true;
+        Close();
+    }
+
+    private async Task<bool> ShowOverwriteConfirmDialogAsync(string errorCode, string targetPath, string detail)
+    {
+        bool confirmed = false;
+        var dlg = new Window
+        {
+            Title = $"Confirm Overwrite ({errorCode})",
+            Width = 460,
+            Height = 178,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = UiEditorTheme.DockBg,
+            Foreground = UiEditorTheme.Ink,
+            FontFamily = UiEditorTheme.UiFont,
+        };
+        Button overwriteBtn = VfxEditorTheme.MakeToolButton(UiEditorTheme.IconSave, "Overwrite File", () => { confirmed = true; dlg.Close(); }, primary: true);
+        Button cancelBtn = VfxEditorTheme.MakeToolButton(null, "Cancel", () => dlg.Close());
+        dlg.Content = new StackPanel
+        {
+            Margin = new Thickness(16),
+            Spacing = 12,
+            Children =
+            {
+                new TextBlock { Text = $"{detail}\nTarget: {Path.GetFileName(targetPath)}", TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = UiEditorTheme.WarningText },
+                new TextBlock { Text = "Overwrite is bound to the inspected disk SHA-256 so concurrent external writes remain protected.", TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = UiEditorTheme.Muted },
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Spacing = 8,
+                    Children = { cancelBtn, overwriteBtn },
+                },
+            },
+        };
+        await dlg.ShowDialog(this);
+        return confirmed;
+    }
+
+    private async Task<int> ShowDirtyCloseDialogAsync(IReadOnlyList<string> dirtyIds)
+    {
+        int choice = 0; // 0 = Cancel, 1 = Save All, 2 = Discard
+        var dlg = new Window
+        {
+            Title = "Unsaved VFX Drafts",
+            Width = 440,
+            Height = 164,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = UiEditorTheme.DockBg,
+            Foreground = UiEditorTheme.Ink,
+            FontFamily = UiEditorTheme.UiFont,
+        };
+        Button saveBtn = VfxEditorTheme.MakeToolButton(UiEditorTheme.IconSave, "Save All", () => { choice = 1; dlg.Close(); }, primary: true);
+        Button discardBtn = VfxEditorTheme.MakeToolButton(null, "Discard", () => { choice = 2; dlg.Close(); }, dangerAccent: true);
+        Button cancelBtn = VfxEditorTheme.MakeToolButton(null, "Cancel", () => { choice = 0; dlg.Close(); });
+        dlg.Content = new StackPanel
+        {
+            Margin = new Thickness(16),
+            Spacing = 14,
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = $"Unsaved changes in: {string.Join(", ", dirtyIds)}.\nSave all dirty drafts before closing?",
+                    TextWrapping = TextWrapping.Wrap,
+                    FontSize = 12,
+                    Foreground = UiEditorTheme.Ink,
+                },
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Spacing = 8,
+                    Children = { cancelBtn, discardBtn, saveBtn },
+                },
+            },
+        };
+        await dlg.ShowDialog(this);
+        return choice;
     }
 
     private static void StyleDrawerTab(Button btn, bool active)

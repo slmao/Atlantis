@@ -38,10 +38,30 @@ internal sealed class VfxInspectorPanel : DockPanel
     private readonly Button _heroLockBtn;
     private readonly Border _lockBanner;
 
-    private readonly Slider _countSlider = new() { Minimum = 1, Maximum = 96 };
+    private readonly ComboBox _renderModeCombo = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Height = 26, FontSize = 11.5, ItemsSource = new[] { "Billboard", "StretchedBillboard", "Ribbon", "Mesh" } };
+    private readonly ComboBox _blendModeCombo = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Height = 26, FontSize = 11.5, ItemsSource = new[] { "PremultipliedAlpha", "Additive" } };
+    private readonly ComboBox _simTierCombo = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Height = 26, FontSize = 11.5, ItemsSource = new[] { "CpuDeterministic", "GpuCompute" } };
+
+    private readonly Slider _countSlider = new() { Minimum = 0, Maximum = 96 };
     private readonly TextBlock _countValue = new();
+    private readonly Slider _rateSlider = new() { Minimum = 0, Maximum = 600 };
+    private readonly TextBlock _rateValue = new();
+    private readonly Slider _emitDurSlider = new() { Minimum = 0, Maximum = 180 };
+    private readonly TextBlock _emitDurValue = new();
+    private readonly Slider _lifeMinSlider = new() { Minimum = 1, Maximum = 72 };
+    private readonly TextBlock _lifeMinValue = new();
     private readonly Slider _lifeSlider = new() { Minimum = 1, Maximum = 72 };
     private readonly TextBlock _lifeValue = new();
+    private readonly Slider _sizeMinSlider = new() { Minimum = 0.02, Maximum = 3.0 };
+    private readonly TextBlock _sizeMinValue = new();
+    private readonly Slider _sizeMaxSlider = new() { Minimum = 0.02, Maximum = 3.0 };
+    private readonly TextBlock _sizeMaxValue = new();
+    private readonly Slider _speedMaxSlider = new() { Minimum = 0.0, Maximum = 20.0 };
+    private readonly TextBlock _speedMaxValue = new();
+    private readonly Slider _gravityYSlider = new() { Minimum = -25.0, Maximum = 15.0 };
+    private readonly TextBlock _gravityYValue = new();
+    private readonly Slider _dragSlider = new() { Minimum = 0.0, Maximum = 10.0 };
+    private readonly TextBlock _dragValue = new();
     private readonly Slider _intensitySlider = new() { Minimum = 0.2, Maximum = 8.0 };
     private readonly TextBlock _intensityValue = new();
     private readonly Slider _lightingSlider = new() { Minimum = 0.0, Maximum = 1.0 };
@@ -82,6 +102,8 @@ internal sealed class VfxInspectorPanel : DockPanel
     private readonly TextBlock _stopAVal = new();
     private List<VfxColorStop> _stops = [];
     private int _selectedStopIdx;
+    private int _draggingStopIdx = -1;
+    private bool _draggedStopMoved;
 
     private bool _syncing;
 
@@ -226,6 +248,30 @@ internal sealed class VfxInspectorPanel : DockPanel
         });
         _propsHost.Children.Add(_lockBanner);
 
+        // Rendering & Simulation Tier Card (Spec 0307 R5).
+        var modeGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 6 };
+        var renderBox = new StackPanel
+        {
+            Spacing = 3,
+            Children = { new TextBlock { Text = "Render Mode", FontSize = 10.5, Foreground = UiEditorTheme.Subtle }, _renderModeCombo },
+        };
+        var blendBox = new StackPanel
+        {
+            Spacing = 3,
+            Children = { new TextBlock { Text = "Blend Mode", FontSize = 10.5, Foreground = UiEditorTheme.Subtle }, _blendModeCombo },
+        };
+        Grid.SetColumn(renderBox, 0);
+        Grid.SetColumn(blendBox, 1);
+        modeGrid.Children.Add(renderBox);
+        modeGrid.Children.Add(blendBox);
+        var tierRow = new StackPanel
+        {
+            Spacing = 3,
+            Children = { new TextBlock { Text = "Simulation Tier", FontSize = 10.5, Foreground = UiEditorTheme.Subtle }, _simTierCombo },
+        };
+        _propsHost.Children.Add(UiEditorTheme.CreateCard("RENDERING & SIMULATION TIER", "Output", UiEditorTheme.CyanText,
+            new StackPanel { Spacing = 8, Children = { modeGrid, tierRow } }));
+
         // Spawn & Timing Card.
         var spawnBody = new StackPanel
         {
@@ -233,7 +279,12 @@ internal sealed class VfxInspectorPanel : DockPanel
             Children =
             {
                 BuildSliderRow("Burst Count", _countSlider, _countValue),
-                BuildSliderRow("Lifetime (60 Hz ticks)", _lifeSlider, _lifeValue),
+                BuildSliderRow("Emit Rate / s", _rateSlider, _rateValue),
+                BuildSliderRow("Emit Duration (0 = Burst Only)", _emitDurSlider, _emitDurValue),
+                BuildSliderRow("Life Min (60 Hz ticks)", _lifeMinSlider, _lifeMinValue),
+                BuildSliderRow("Life Max (60 Hz ticks)", _lifeSlider, _lifeValue),
+                BuildSliderRow("Size Min (m)", _sizeMinSlider, _sizeMinValue),
+                BuildSliderRow("Size Max (m)", _sizeMaxSlider, _sizeMaxValue),
             },
         };
         _propsHost.Children.Add(UiEditorTheme.CreateCard("SPAWN & TIMING (60 HZ)", "Deterministic", UiEditorTheme.AccentLight, spawnBody));
@@ -244,6 +295,9 @@ internal sealed class VfxInspectorPanel : DockPanel
             Spacing = 8,
             Children =
             {
+                BuildSliderRow("Speed Max (m/s)", _speedMaxSlider, _speedMaxValue),
+                BuildSliderRow("Gravity Y (m/s²)", _gravityYSlider, _gravityYValue),
+                BuildSliderRow("Drag (1/s)", _dragSlider, _dragValue),
                 BuildSliderRow("HDR Intensity", _intensitySlider, _intensityValue),
                 BuildSliderRow("Scene Lighting Influence", _lightingSlider, _lightingValue),
                 BuildSliderRow("Height Fog Influence", _fogSlider, _fogValue),
@@ -385,8 +439,32 @@ internal sealed class VfxInspectorPanel : DockPanel
             };
         }
 
+        _renderModeCombo.SelectionChanged += (_, _) =>
+        {
+            if (_syncing || _renderModeCombo.SelectedIndex < 0) return;
+            _model.CommitRenderMode(_model.SelectedEmitterId, (VfxRenderKind)_renderModeCombo.SelectedIndex);
+        };
+        _blendModeCombo.SelectionChanged += (_, _) =>
+        {
+            if (_syncing || _blendModeCombo.SelectedIndex < 0) return;
+            _model.CommitBlendMode(_model.SelectedEmitterId, (VfxBlendKind)_blendModeCombo.SelectedIndex);
+        };
+        _simTierCombo.SelectionChanged += (_, _) =>
+        {
+            if (_syncing || _simTierCombo.SelectedIndex < 0) return;
+            _model.CommitSimulationTier(_model.SelectedEmitterId, (VfxSimulationTierKind)_simTierCombo.SelectedIndex);
+        };
+
         BindSlider(_countSlider, "count", roundInt: true);
-        BindSlider(_lifeSlider, "lifeTicks", roundInt: true);
+        BindSlider(_rateSlider, "ratePerSecond", roundInt: false);
+        BindSlider(_emitDurSlider, "emitDurationTicks", roundInt: true);
+        BindSlider(_lifeMinSlider, "lifeTicksMin", roundInt: true);
+        BindSlider(_lifeSlider, "lifeTicksMax", roundInt: true);
+        BindSlider(_sizeMinSlider, "sizeMin", roundInt: false);
+        BindSlider(_sizeMaxSlider, "sizeMax", roundInt: false);
+        BindSlider(_speedMaxSlider, "speedMax", roundInt: false);
+        BindSlider(_gravityYSlider, "gravityY", roundInt: false);
+        BindSlider(_dragSlider, "drag", roundInt: false);
         BindSlider(_intensitySlider, "hdrIntensity", roundInt: false);
         BindSlider(_lightingSlider, "lightingInfluence", roundInt: false);
         BindSlider(_fogSlider, "fogInfluence", roundInt: false);
@@ -408,6 +486,8 @@ internal sealed class VfxInspectorPanel : DockPanel
         _curveCanvas.PointerReleased += OnCurveReleased;
         _curveCanvas.SizeChanged += (_, _) => RenderCurveCanvas();
         _gradCanvas.PointerPressed += OnGradCanvasPressed;
+        _gradCanvas.PointerMoved += OnGradCanvasMoved;
+        _gradCanvas.PointerReleased += OnGradCanvasReleased;
         _gradCanvas.SizeChanged += (_, _) => RenderGradientCanvas();
 
         _stopCombo.SelectionChanged += (_, _) =>
@@ -485,11 +565,31 @@ internal sealed class VfxInspectorPanel : DockPanel
                 _heroLockBtn.Foreground = sel.AiLocked ? UiEditorTheme.WarningText : UiEditorTheme.Subtle;
                 _lockBanner.IsVisible = sel.AiLocked;
 
+                _renderModeCombo.SelectedIndex = Math.Clamp((int)sel.RenderMode, 0, 3);
+                _blendModeCombo.SelectedIndex = Math.Clamp((int)sel.BlendMode, 0, 1);
+                _simTierCombo.SelectedIndex = Math.Clamp((int)sel.SimulationTier, 0, 1);
+
                 _countSlider.Maximum = Math.Max(96, sel.Capacity);
                 _countSlider.Value = sel.BurstCount;
                 _countValue.Text = sel.BurstCount.ToString();
+                _rateSlider.Value = Math.Clamp(sel.RatePerSecond, 0.0f, 600.0f);
+                _rateValue.Text = $"{sel.RatePerSecond:0.#}/s";
+                _emitDurSlider.Value = Math.Clamp(sel.EmitDurationTicks, 0u, 180u);
+                _emitDurValue.Text = sel.EmitDurationTicks == 0 ? "0 (Burst)" : $"{sel.EmitDurationTicks} F";
+                _lifeMinSlider.Value = Math.Clamp(sel.LifeTicksMin, 1u, 72u);
+                _lifeMinValue.Text = $"{sel.LifeTicksMin} F";
                 _lifeSlider.Value = Math.Clamp(sel.LifeTicksMax, 1u, 72u);
                 _lifeValue.Text = $"{sel.LifeTicksMax} F · {sel.LifeTicksMax / 60.0:0.00}s";
+                _sizeMinSlider.Value = Math.Clamp(sel.SizeMin, 0.02f, 3.0f);
+                _sizeMinValue.Text = $"{sel.SizeMin:0.00} m";
+                _sizeMaxSlider.Value = Math.Clamp(sel.SizeMax, 0.02f, 3.0f);
+                _sizeMaxValue.Text = $"{sel.SizeMax:0.00} m";
+                _speedMaxSlider.Value = Math.Clamp(sel.SpeedMax, 0.0f, 20.0f);
+                _speedMaxValue.Text = $"{sel.SpeedMax:0.00} m/s";
+                _gravityYSlider.Value = Math.Clamp(sel.Gravity[1], -25.0f, 15.0f);
+                _gravityYValue.Text = $"{sel.Gravity[1]:0.00}";
+                _dragSlider.Value = Math.Clamp(sel.Drag, 0.0f, 10.0f);
+                _dragValue.Text = $"{sel.Drag:0.00}";
                 _intensitySlider.Value = Math.Clamp(sel.HdrIntensity, 0.2f, 8.0f);
                 _intensityValue.Text = $"{sel.HdrIntensity:0.00}×";
                 _lightingSlider.Value = Math.Clamp(sel.LightingInfluence, 0.0f, 1.0f);
@@ -959,12 +1059,59 @@ internal sealed class VfxInspectorPanel : DockPanel
             double d = Math.Abs(_stops[i].Position - clickPos);
             if (d < best) { best = d; nearest = i; }
         }
-        if (best <= 0.08)
+        if (best <= 0.075)
         {
             _selectedStopIdx = nearest;
+            _draggingStopIdx = nearest;
+            _draggedStopMoved = false;
+            e.Pointer.Capture(_gradCanvas);
             SyncStopCombo();
             SyncStopSliders();
             RenderGradientCanvas();
+        }
+        else if (_stops.Count < 8)
+        {
+            // Click empty region on bar to insert a new interpolated color stop.
+            float[] lut = VfxEditorWorkspaceModel.BuildColorLutFromStops(_stops);
+            int sampleIdx = Math.Clamp((int)Math.Round(clickPos * (VfxEmitterModel.CurveSampleCount - 1)), 0, VfxEmitterModel.CurveSampleCount - 1);
+            _stops.Add(new VfxColorStop(
+                MathF.Round((float)clickPos, 2),
+                lut[sampleIdx * 4 + 0],
+                lut[sampleIdx * 4 + 1],
+                lut[sampleIdx * 4 + 2],
+                lut[sampleIdx * 4 + 3]));
+            _selectedStopIdx = _stops.Count - 1;
+            _model.CommitColorStops(_model.SelectedEmitterId, _stops);
+        }
+    }
+
+    private void OnGradCanvasMoved(object? sender, PointerEventArgs e)
+    {
+        if (_draggingStopIdx < 0 || _draggingStopIdx >= _stops.Count) return;
+        double w = _gradCanvas.Bounds.Width;
+        if (w < 20) return;
+        double x = e.GetPosition(_gradCanvas).X;
+        float pos = MathF.Round((float)Math.Clamp((x - 6.0) / Math.Max(12.0, w - 12.0), 0.0, 1.0), 2);
+        VfxColorStop cur = _stops[_draggingStopIdx];
+        if (MathF.Abs(pos - cur.Position) > 0.004f)
+        {
+            _stops[_draggingStopIdx] = cur with { Position = pos };
+            _draggedStopMoved = true;
+            SyncStopSliders();
+            RenderGradientCanvas();
+        }
+    }
+
+    private void OnGradCanvasReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_draggingStopIdx < 0) return;
+        bool shouldCommit = _draggedStopMoved;
+        _draggingStopIdx = -1;
+        _draggedStopMoved = false;
+        e.Pointer.Capture(null);
+        if (shouldCommit)
+        {
+            _model.CommitColorStops(_model.SelectedEmitterId, _stops);
         }
     }
 

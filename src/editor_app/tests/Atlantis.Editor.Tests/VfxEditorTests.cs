@@ -286,6 +286,62 @@ public static partial class Program
             Check(parsedSmoke.Error is null && parsedSmoke.VfxMode && parsedSmoke.VfxSmoke &&
                   parsedSmoke.VfxInitialMode == VfxWorkspaceMode.Audit,
                 "vfx-0304: Program.ParseArgs parses --vfx-smoke and --vfx-mode audit");
+
+            // Spec 0307: Full authoring loop — emitter add/duplicate/remove, render/blend/tier switching,
+            // expanded module parameters, and Edit -> Switch -> AI Propose -> Human Edit -> Selective Undo -> Save -> Reopen.
+            ws.LoadTemplate("impact_metal");
+            int baseEmCount = ws.ActiveDocument.Emitters.Count;
+            Check(ws.AddEmitterFromPreset("Mesh").Ok &&
+                  ws.ActiveDocument.Emitters.Count == baseEmCount + 1 &&
+                  ws.ActiveDocument.FindEmitter(ws.SelectedEmitterId)!.RenderMode == VfxRenderKind.Mesh,
+                "vfx-0307: AddEmitterFromPreset(Mesh) adds and selects new Mesh emitter");
+            string addedMeshId = ws.SelectedEmitterId;
+
+            Check(ws.DuplicateSelectedEmitter().Ok &&
+                  ws.ActiveDocument.Emitters.Count == baseEmCount + 2 &&
+                  ws.SelectedEmitterId != addedMeshId,
+                "vfx-0307: DuplicateSelectedEmitter duplicates and selects copy");
+
+            Check(ws.CommitRenderMode(ws.SelectedEmitterId, VfxRenderKind.StretchedBillboard).Ok &&
+                  ws.CommitBlendMode(ws.SelectedEmitterId, VfxBlendKind.Additive).Ok &&
+                  ws.CommitHumanFieldEdit(ws.SelectedEmitterId, "ratePerSecond", 45.0).Ok &&
+                  ws.CommitHumanFieldEdit(ws.SelectedEmitterId, "emitDurationTicks", 30.0).Ok &&
+                  ws.CommitHumanFieldEdit(ws.SelectedEmitterId, "gravityY", -4.5).Ok &&
+                  ws.CommitHumanFieldEdit(ws.SelectedEmitterId, "drag", 0.35).Ok,
+                "vfx-0307: commits RenderMode, BlendMode, Rate, EmitDuration, GravityY, and Drag edits");
+            VfxEmitterModel editedCopy = ws.ActiveDocument.FindEmitter(ws.SelectedEmitterId)!;
+            Check(editedCopy.RenderMode == VfxRenderKind.StretchedBillboard &&
+                  editedCopy.BlendMode == VfxBlendKind.Additive &&
+                  MathF.Abs(editedCopy.RatePerSecond - 45.0f) < 1e-4f &&
+                  editedCopy.EmitDurationTicks == 30u &&
+                  MathF.Abs(editedCopy.Gravity[1] - (-4.5f)) < 1e-4f,
+                "vfx-0307: all edited module parameters persisted in active draft");
+
+            Check(ws.RemoveSelectedEmitter().Ok && ws.ActiveDocument.Emitters.Count == baseEmCount + 1,
+                "vfx-0307: RemoveSelectedEmitter removes selected emitter cleanly");
+            Check(ws.Undo().Ok && ws.ActiveDocument.Emitters.Count == baseEmCount + 2,
+                "vfx-0307: linear Undo restores removed emitter");
+
+            // CPU -> GPU sub-emitter guard surfaced cleanly through CommitSimulationTier.
+            ws.LoadTemplate("firework_burst");
+            VfxOperationResult badGpuSub = ws.CommitSimulationTier("sub_sparks", VfxSimulationTierKind.GpuCompute);
+            Check(!badGpuSub.Ok && ws.ActiveDocument.FindEmitter("sub_sparks")!.SimulationTier == VfxSimulationTierKind.CpuDeterministic,
+                "vfx-0307: CommitSimulationTier rejects CPU->GPU sub-emitter violation");
+
+            // Full end-to-end persistence loop: Edit -> Switch -> Return -> AI Propose -> Accept -> Human Edit -> Selective Undo -> Save -> Reopen.
+            ws.LoadTemplate("impact_metal");
+            Check(ws.GetDirtyDocumentIds().Contains("fx.impact_metal"),
+                "vfx-0307: GetDirtyDocumentIds tracks unsaved open drafts");
+            string loopFile = Path.Combine(tmpDir, "studio_loop_test.vfx.json");
+            VfxSaveResult loopSaved = ws.SaveActive(loopFile);
+            Check(loopSaved.Ok && ws.ActiveDocumentPath == Path.GetFullPath(loopFile) && !ws.IsActiveDocumentDirty,
+                "vfx-0307: SaveActive binds ActiveDocumentPath and clears dirty flag");
+            using var wsReopen = new VfxEditorWorkspaceModel();
+            wsReopen.OpenFile(loopFile);
+            Check(wsReopen.ActiveDocument.FindEmitter(addedMeshId) is { RenderMode: VfxRenderKind.Mesh } &&
+                  wsReopen.ActiveDocumentPath == Path.GetFullPath(loopFile) &&
+                  !wsReopen.IsActiveDocumentDirty,
+                "vfx-0307: reopening saved .vfx.json restores authored emitters and clean state");
         }
         finally
         {

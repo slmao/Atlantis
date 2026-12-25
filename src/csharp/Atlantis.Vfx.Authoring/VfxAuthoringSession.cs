@@ -922,6 +922,200 @@ public sealed class VfxAuthoringSession
         }
     }
 
+    // Spec 0307 R2 / ADR 0341 D1: Transactional emitter add (validated on copy, linear Undo/Redo).
+    public VfxOperationResult CommitAddEmitter(
+        string? documentId,
+        int expectedRevision,
+        string requestId,
+        VfxEmitterModel newEmitter,
+        VfxActorKind actor = VfxActorKind.Human,
+        string? summary = null)
+    {
+        lock (_syncRoot)
+        {
+            DocumentSlot? slot = GetSlotLocked(documentId);
+            if (slot is null) return new(false, "DocumentNotFound", $"Unknown document '{documentId}'.", 0);
+            if (string.IsNullOrWhiteSpace(requestId) || !RequestIdPattern.IsMatch(requestId))
+                return new(false, "InvalidRequestId", "requestId must be 1..64 ASCII letters, digits, '.', '_', or '-'.", slot.Revision, slot.SessionId);
+            if (slot.Document.IsReadOnly)
+                return new(false, "UnknownSchemaReadOnly", slot.Document.ReadOnlyReason ?? "Document is read-only.", slot.Revision, slot.SessionId);
+            if (actor == VfxActorKind.Agent && !Policy.AllowAiDraftWrites)
+                return new(false, "WriteNotAuthorized", "AI structural writes require explicit authorization.", slot.Revision, slot.SessionId);
+            if (actor == VfxActorKind.Agent && slot.Document.IsSharedTemplate && !Policy.AllowSharedTemplateWrites)
+                return new(false, "SharedAssetProtected", "Shared template is protected against AI modification.", slot.Revision, slot.SessionId);
+            if (expectedRevision != slot.Revision)
+                return new(false, "StaleRevision", $"Expected revision {expectedRevision}, but current draft is revision {slot.Revision}.", slot.Revision, slot.SessionId);
+            if (newEmitter is null || string.IsNullOrWhiteSpace(newEmitter.Id))
+                return new(false, "InvalidEmitterId", "New emitter must have a non-empty Id.", slot.Revision, slot.SessionId);
+
+            VfxEffectDocument candidate = slot.Document.Clone();
+            if (candidate.FindEmitter(newEmitter.Id) is not null)
+                return new(false, "DuplicateEmitterId", $"Emitter '{newEmitter.Id}' already exists.", slot.Revision, slot.SessionId);
+
+            VfxEmitterModel copy = newEmitter.Clone();
+            candidate.Emitters.Add(copy);
+
+            IReadOnlyList<VfxDiagnostic> diags = VfxBinaryCompiler.Validate(candidate, Policy.MobileSmokeTickBudget);
+            if (diags.Any(static d => d.Severity == VfxDiagnosticSeverity.Error))
+                return new(false, "ValidationFailed", $"Candidate failed validation after adding emitter '{copy.Id}'.", slot.Revision, slot.SessionId, Diagnostics: diags);
+
+            slot.UndoSnapshots.Push(CaptureUndoFrame(slot));
+            slot.RedoSnapshots.Clear();
+            slot.Document = candidate;
+            slot.Revision++;
+            slot.StagedProposal = null;
+
+            var tx = new VfxHistoryTransaction(
+                $"tx-{++_txSeq:000}",
+                slot.Revision,
+                actor,
+                requestId,
+                summary ?? $"Add emitter '{copy.Id}' ({copy.RenderMode})",
+                [new VfxFieldChange(copy.Id, "emitter.add", 0.0, 1.0, NewText: copy.Id)],
+                Undone: false);
+            slot.History.Add(tx);
+
+            return new(true, null, $"Added emitter '{copy.Id}' (rev {slot.Revision}).",
+                slot.Revision, slot.SessionId, slot.Document.ComputeSemanticHash(), Transaction: tx, Diagnostics: diags);
+        }
+    }
+
+    // Spec 0307 R2 / ADR 0341 D1: Transactional emitter duplicate with unique ID allocation & unlocked copy.
+    public VfxOperationResult CommitDuplicateEmitter(
+        string? documentId,
+        int expectedRevision,
+        string requestId,
+        string sourceEmitterId,
+        string? newEmitterId = null,
+        VfxActorKind actor = VfxActorKind.Human,
+        string? summary = null)
+    {
+        lock (_syncRoot)
+        {
+            DocumentSlot? slot = GetSlotLocked(documentId);
+            if (slot is null) return new(false, "DocumentNotFound", $"Unknown document '{documentId}'.", 0);
+            VfxEmitterModel? src = slot.Document.FindEmitter(sourceEmitterId);
+            if (src is null)
+                return new(false, "EmitterNotFound", $"Emitter '{sourceEmitterId}' not found.", slot.Revision, slot.SessionId);
+
+            string targetId = string.IsNullOrWhiteSpace(newEmitterId)
+                ? AllocateUniqueEmitterId(slot.Document, src.Id)
+                : newEmitterId.Trim();
+            VfxEmitterModel clone = src.Clone();
+            clone.Id = targetId;
+            clone.DisplayName = targetId;
+            clone.AiLocked = false;
+            return CommitAddEmitter(
+                slot.SessionId,
+                expectedRevision,
+                requestId,
+                clone,
+                actor,
+                summary ?? $"Duplicate emitter '{src.Id}' -> '{targetId}'");
+        }
+    }
+
+    // Spec 0307 R2 / ADR 0341 D1: Transactional emitter removal with LastEmitterProtected & SubEmitterDependency guards.
+    public VfxOperationResult CommitRemoveEmitter(
+        string? documentId,
+        int expectedRevision,
+        string requestId,
+        string emitterId,
+        VfxActorKind actor = VfxActorKind.Human,
+        string? summary = null)
+    {
+        lock (_syncRoot)
+        {
+            DocumentSlot? slot = GetSlotLocked(documentId);
+            if (slot is null) return new(false, "DocumentNotFound", $"Unknown document '{documentId}'.", 0);
+            if (string.IsNullOrWhiteSpace(requestId) || !RequestIdPattern.IsMatch(requestId))
+                return new(false, "InvalidRequestId", "requestId must be 1..64 ASCII letters, digits, '.', '_', or '-'.", slot.Revision, slot.SessionId);
+            if (slot.Document.IsReadOnly)
+                return new(false, "UnknownSchemaReadOnly", slot.Document.ReadOnlyReason ?? "Document is read-only.", slot.Revision, slot.SessionId);
+            if (actor == VfxActorKind.Agent && !Policy.AllowAiDraftWrites)
+                return new(false, "WriteNotAuthorized", "AI structural writes require explicit authorization.", slot.Revision, slot.SessionId);
+            if (actor == VfxActorKind.Agent && slot.Document.IsSharedTemplate && !Policy.AllowSharedTemplateWrites)
+                return new(false, "SharedAssetProtected", "Shared template is protected against AI modification.", slot.Revision, slot.SessionId);
+            if (expectedRevision != slot.Revision)
+                return new(false, "StaleRevision", $"Expected revision {expectedRevision}, but current draft is revision {slot.Revision}.", slot.Revision, slot.SessionId);
+
+            int removeIdx = slot.Document.Emitters.FindIndex(e => string.Equals(e.Id, emitterId, StringComparison.Ordinal));
+            if (removeIdx < 0)
+                return new(false, "EmitterNotFound", $"Emitter '{emitterId}' not found.", slot.Revision, slot.SessionId);
+            if (slot.Document.Emitters.Count <= 1)
+                return new(false, "LastEmitterProtected", "A VFX document must retain at least one emitter.", slot.Revision, slot.SessionId);
+
+            VfxEmitterModel target = slot.Document.Emitters[removeIdx];
+            if (actor == VfxActorKind.Agent && target.AiLocked)
+                return new(false, "ScopeDenied", $"Emitter '{target.Id}' is locked against AI edits.", slot.Revision, slot.SessionId);
+
+            // Prevent dangling sub-emitter DAG edges.
+            foreach (VfxEmitterModel other in slot.Document.Emitters)
+            {
+                if (string.Equals(other.Id, target.Id, StringComparison.Ordinal)) continue;
+                foreach (VfxSubEmitterRuleModel rule in other.SubEmitters)
+                {
+                    bool matchesId = !string.IsNullOrWhiteSpace(rule.TargetEmitterId) &&
+                                     string.Equals(rule.TargetEmitterId, target.Id, StringComparison.Ordinal);
+                    bool matchesIdx = rule.TargetEmitterIndex.HasValue && rule.TargetEmitterIndex.Value == removeIdx;
+                    if (matchesId || matchesIdx)
+                    {
+                        return new(false, "SubEmitterDependency",
+                            $"Cannot remove emitter '{target.Id}' while '{other.Id}' triggers it via {rule.Trigger}.",
+                            slot.Revision, slot.SessionId);
+                    }
+                }
+            }
+
+            VfxEffectDocument candidate = slot.Document.Clone();
+            candidate.Emitters.RemoveAt(removeIdx);
+            foreach (VfxEmitterModel other in candidate.Emitters)
+            {
+                foreach (VfxSubEmitterRuleModel rule in other.SubEmitters)
+                {
+                    if (rule.TargetEmitterIndex.HasValue && rule.TargetEmitterIndex.Value > removeIdx)
+                    {
+                        rule.TargetEmitterIndex = rule.TargetEmitterIndex.Value - 1;
+                    }
+                }
+            }
+
+            IReadOnlyList<VfxDiagnostic> diags = VfxBinaryCompiler.Validate(candidate, Policy.MobileSmokeTickBudget);
+            if (diags.Any(static d => d.Severity == VfxDiagnosticSeverity.Error))
+                return new(false, "ValidationFailed", $"Candidate failed validation after removing emitter '{target.Id}'.", slot.Revision, slot.SessionId, Diagnostics: diags);
+
+            slot.UndoSnapshots.Push(CaptureUndoFrame(slot));
+            slot.RedoSnapshots.Clear();
+            slot.Document = candidate;
+            slot.Revision++;
+            slot.StagedProposal = null;
+
+            var tx = new VfxHistoryTransaction(
+                $"tx-{++_txSeq:000}",
+                slot.Revision,
+                actor,
+                requestId,
+                summary ?? $"Remove emitter '{target.Id}'",
+                [new VfxFieldChange(target.Id, "emitter.remove", 1.0, 0.0, OldText: target.Id)],
+                Undone: false);
+            slot.History.Add(tx);
+
+            return new(true, null, $"Removed emitter '{target.Id}' (rev {slot.Revision}).",
+                slot.Revision, slot.SessionId, slot.Document.ComputeSemanticHash(), Transaction: tx, Diagnostics: diags);
+        }
+    }
+
+    private static string AllocateUniqueEmitterId(VfxEffectDocument doc, string baseId)
+    {
+        string prefix = string.IsNullOrWhiteSpace(baseId) ? "emitter" : baseId.Trim();
+        for (int n = 2; n < 1000; ++n)
+        {
+            string candidate = $"{prefix}_{n}";
+            if (doc.FindEmitter(candidate) is null) return candidate;
+        }
+        return $"{prefix}_{Guid.NewGuid():N}"[..Math.Min(32, prefix.Length + 9)];
+    }
+
     // Spec 0298 R5 / ADR 0333 D4: Session-level emitter lock policy (human-only, preserved across Undo/Redo).
     public VfxOperationResult SetEmitterAiLock(string? documentId, string emitterId, bool locked, VfxActorKind actor = VfxActorKind.Human)
     {
@@ -1009,6 +1203,10 @@ public sealed class VfxAuthoringSession
             VfxHistoryTransaction target = slot.History[idx];
             if (target.Undone)
                 return new(false, "AlreadyUndone", $"Transaction '{transactionId}' was already undone.", slot.Revision, slot.SessionId);
+            if (target.Changes.Any(static c => c.Field is "emitter.add" or "emitter.remove"))
+                return new(false, "StructuralSelectiveUndoUnsupported",
+                    $"Transaction '{transactionId}' is a structural emitter change; use linear Undo instead of SelectiveUndo.",
+                    slot.Revision, slot.SessionId);
 
             var rawOverlaps = new List<(VfxFieldChange Change, VfxOverlapConflict Conflict)>();
             var revertChanges = new List<VfxFieldChange>();
@@ -1555,6 +1753,8 @@ public sealed class VfxAuthoringSession
         "depthCollisionMode" => (double)emitter.DepthCollisionMode,
         "depthCollisionThickness" => emitter.DepthCollisionThickness,
         "simulationTier" => (double)emitter.SimulationTier,
+        "renderMode" => (double)emitter.RenderMode,
+        "blendMode" => (double)emitter.BlendMode,
         _ => double.NaN,
     };
 
@@ -1937,6 +2137,18 @@ public sealed class VfxAuthoringSession
             case "simulationTier":
                 emitter.SimulationTier = (VfxSimulationTierKind)(byte)Math.Round(value);
                 recordedChanges.Add(new VfxFieldChange(emitter.Id, canonicalField, oldValue, (double)emitter.SimulationTier));
+                return true;
+            case "renderMode":
+                emitter.RenderMode = (VfxRenderKind)(byte)Math.Round(value);
+                if (emitter.RenderMode == VfxRenderKind.Mesh && emitter.MeshShape == VfxMeshShapeKind.None)
+                {
+                    emitter.MeshShape = VfxMeshShapeKind.Cube;
+                }
+                recordedChanges.Add(new VfxFieldChange(emitter.Id, canonicalField, oldValue, (double)emitter.RenderMode));
+                return true;
+            case "blendMode":
+                emitter.BlendMode = (VfxBlendKind)(byte)Math.Round(value);
+                recordedChanges.Add(new VfxFieldChange(emitter.Id, canonicalField, oldValue, (double)emitter.BlendMode));
                 return true;
             default:
                 errorCode = "UnknownField";

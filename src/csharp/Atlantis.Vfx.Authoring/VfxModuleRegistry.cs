@@ -128,6 +128,8 @@ public static class VfxModuleRegistry
                 new("lightingInfluence", "float", "0..1", 0.0, 0.0, 1.0, "Scene directional + SH sky irradiance influence (0 = unlit, 1 = full)."),
                 new("fogInfluence", "float", "0..1", 0.0, 0.0, 1.0, "Scene exponential height fog influence (0 = fog-exempt, 1 = full)."),
                 new("simulationTier", "int", "0|1", 0, 0, 1, "Particle simulation tier (0 = CpuDeterministic, 1 = GpuCompute)."),
+                new("renderMode", "int", "0..3", 0, 0, 3, "Particle render geometry mode (0 = Billboard, 1 = StretchedBillboard, 2 = Ribbon, 3 = Mesh)."),
+                new("blendMode", "int", "0|1", 0, 0, 1, "Particle blend mode (0 = PremultipliedAlpha, 1 = Additive)."),
             ]),
         new(
             "output.ribbon",
