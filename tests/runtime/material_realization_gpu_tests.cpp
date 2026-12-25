@@ -5,6 +5,8 @@
 #include <atlantis/asset_system/cook_material.h>
 #include <atlantis/asset_system/cook_scene.h>
 #include <atlantis/asset_system/cook_texture.h>
+#include <atlantis/asset_system/material_artifact.h>
+#include <atlantis/asset_system/material_source.h>
 #include <atlantis/asset_system/material_types.h>
 #include <atlantis/asset_system/mesh_artifact.h>
 #include <atlantis/asset_system/texture_types.h>
@@ -17,6 +19,7 @@
 #include <atlantis/runtime/bootstrap_config.h>
 #include <atlantis/runtime/init_error.h>
 #include <atlantis/runtime/material_realization.h>
+#include <atlantis/runtime/runtime_application.h>
 #include <atlantis/runtime/scene_load.h>
 #include <atlantis/runtime/scene_extraction.h>
 #include <atlantis/shader_system/reflection_loader.h>
@@ -1477,4 +1480,475 @@ TEST_CASE("A real Vulkan Device's own descriptor pool grows past its own histori
     }
     REQUIRE(device->waitIdle().isOk());
   }
+}
+
+TEST_CASE("Spec 0288: loadAndBakeScene accepts standalone shared ARM & v15 foliage and rejects sRGB or wrong managed roles",
+          "[runtime][gpu][scene][material][spec0288]") {
+  namespace as = atlantis::asset_system;
+  auto deviceResult = atlantis::vulkan_backend::createDevice(
+      {.applicationName = "Atlantis Spec 0288 Scene Load GPU Tests", .enableValidationLayers = true});
+  REQUIRE(deviceResult.isOk());
+  std::unique_ptr<atlantis::rhi::Device> device = std::move(deviceResult.value());
+
+  TempDirGuard dir("spec0288_scene_load");
+  const CookedMeshFixture mesh = cookFixtureMesh(dir.path, "meshes/quad.mesh.txt");
+
+  const auto cookColoredTex = [&](const std::string& logicalPath, as::TextureColorSpace cs,
+                                  std::array<std::uint8_t, 4> rgba) {
+    constexpr std::uint32_t kExtent = 2;
+    std::vector<std::uint8_t> pixels(kExtent * kExtent * 4);
+    for (std::size_t i = 0; i < pixels.size(); i += 4) {
+      for (std::size_t c = 0; c < 4; ++c) pixels[i + c] = rgba[c];
+    }
+    const fs::path artifactPath = dir.path / (logicalPath + ".atex");
+    const fs::path metadataPath = dir.path / (logicalPath + ".atex.meta.txt");
+    REQUIRE(cookTexture(pixels.data(), kExtent, kExtent, 4, cs, logicalPath, testAssetGuid(logicalPath), artifactPath,
+                        metadataPath)
+                .isOk());
+    return CookedTextureFixture{artifactPath, metadataPath};
+  };
+
+  const auto baseTex = cookColoredTex("textures/leaf_base.png", as::TextureColorSpace::Srgb, {110, 160, 80, 255});
+  const auto normalTex = cookColoredTex("textures/leaf_nor.png", as::TextureColorSpace::Unorm, {128, 128, 255, 255});
+  const auto armTex = cookColoredTex("textures/leaf_arm.png", as::TextureColorSpace::Unorm, {210, 170, 0, 255});
+  const auto badSrgbArm = cookColoredTex("textures/bad_srgb.png", as::TextureColorSpace::Srgb, {210, 170, 0, 255});
+
+  const auto cookCustomMat = [&](const std::string& logicalPath, const std::string& sourceText) {
+    const fs::path sourcePath = dir.path / "mat_src" / (logicalPath + ".txt");
+    writeFile(sourcePath, sourceText);
+    const fs::path artifactPath = dir.path / (logicalPath + ".amaterial");
+    const fs::path metadataPath = dir.path / (logicalPath + ".amaterial.meta.txt");
+    REQUIRE(cookMaterial(sourcePath.string(), logicalPath, testAssetGuid(logicalPath), artifactPath.string(),
+                         metadataPath.string())
+                .isOk());
+    return CookedMaterialFixture{artifactPath, metadataPath};
+  };
+
+  // 1. Happy path: standalone assets:* v15 (Mask + normal + shared ARM + mirrorBackfaceNormal).
+  const auto foliageMat = cookCustomMat(
+      "materials/fern.material.txt",
+      "atlantis_material_source_version: 15\n"
+      "kind: pbr_direct_lit\n"
+      "texture: " + as::toString(testAssetGuid("textures/leaf_base.png")) + "\n"
+      "filter: linear\naddress_mode: repeat\n"
+      "base_color_factor: 1 1 1 1\nmetallic_factor: 1\nroughness_factor: 1\n"
+      "alpha_mode: mask\nalpha_cutoff: 0.45\n"
+      "normal_map: " + as::toString(testAssetGuid("textures/leaf_nor.png")) + "\n"
+      "metallic_roughness_map_asset: " + as::toString(testAssetGuid("textures/leaf_arm.png")) + "\n"
+      "occlusion_map_asset: " + as::toString(testAssetGuid("textures/leaf_arm.png")) + "\n"
+      "backface_normal: mirror\n");
+  const auto scene = cookFixtureSceneWithMaterials(dir.path, {"meshes/quad.mesh.txt"}, {"materials/fern.material.txt"});
+
+  const auto writeCatalog = [&](const std::vector<as::AssetCatalogRecord>& records, const std::string& name) {
+    const fs::path path = dir.path / name;
+    writeFile(path, as::serializeAssetCatalog(records));
+    return path;
+  };
+  const auto makeRec = [&](as::CatalogAssetType type, as::CatalogRoot root, const std::string& logicalPath,
+                           const fs::path& artifact, const fs::path& meta, std::uint32_t artSchema,
+                           std::optional<std::uint32_t> srcSchema, std::vector<as::AssetGuid> deps) {
+    as::AssetCatalogRecord r;
+    r.guid = testAssetGuid(logicalPath);
+    r.assetId = as::assetKey(r.guid);
+    r.type = type;
+    r.source = {root, logicalPath, ""};
+    r.artifact = fs::relative(artifact, dir.path).generic_string();
+    r.metadata = fs::relative(meta, dir.path).generic_string();
+    r.artifactSchema = artSchema;
+    r.sourceSchema = srcSchema;
+    r.tool = "test";
+    r.dependencies = std::move(deps);
+    return r;
+  };
+
+  const fs::path okCatalog = writeCatalog(
+      {makeRec(as::CatalogAssetType::Scene, as::CatalogRoot::Assets, "scene", scene.artifactPath, scene.metadataPath,
+               as::kSceneArtifactSchemaVersion, std::nullopt,
+               {testAssetGuid("meshes/quad.mesh.txt"), testAssetGuid("materials/fern.material.txt")}),
+       makeRec(as::CatalogAssetType::Mesh, as::CatalogRoot::Assets, "meshes/quad.mesh.txt", mesh.artifactPath,
+               mesh.metadataPath, as::kMeshArtifactSchemaVersion, std::nullopt, {}),
+       makeRec(as::CatalogAssetType::Material, as::CatalogRoot::Assets, "materials/fern.material.txt",
+               foliageMat.artifactPath, foliageMat.metadataPath, as::kMappedMirrorMaterialArtifactSchemaVersion,
+               as::kMappedMirrorMaterialSourceSchemaVersion,
+               {testAssetGuid("textures/leaf_base.png"), testAssetGuid("textures/leaf_nor.png"),
+                testAssetGuid("textures/leaf_arm.png")}),
+       makeRec(as::CatalogAssetType::Texture, as::CatalogRoot::Assets, "textures/leaf_base.png", baseTex.artifactPath,
+               baseTex.metadataPath, as::kTextureArtifactSchemaVersion, std::nullopt, {}),
+       makeRec(as::CatalogAssetType::Texture, as::CatalogRoot::Assets, "textures/leaf_nor.png", normalTex.artifactPath,
+               normalTex.metadataPath, as::kTextureArtifactSchemaVersion, std::nullopt, {}),
+       makeRec(as::CatalogAssetType::Texture, as::CatalogRoot::Assets, "textures/leaf_arm.png", armTex.artifactPath,
+               armTex.metadataPath, as::kTextureArtifactSchemaVersion, std::nullopt, {})},
+      "ok_catalog.txt");
+
+  const auto loaded = loadAndBakeScene(makeSceneConfig(okCatalog), device.get(), meshArtifactPositionLayout());
+  REQUIRE(loaded.isOk());
+  CHECK(loaded.value().textureDataMap.size() == 3);  // shared ARM deduplicated to one entry
+  const auto& loadedMat = loaded.value().materialDataMap.at(as::assetKey(testAssetGuid("materials/fern.material.txt")));
+  CHECK(loadedMat.metallicRoughnessMap == as::assetKey(testAssetGuid("textures/leaf_arm.png")));
+  CHECK(loadedMat.occlusionMap == loadedMat.metallicRoughnessMap);
+  CHECK(loadedMat.mirrorBackfaceNormal == as::MirrorBackfaceSwitch::On);
+
+  // 2. sRGB texture in metallicRoughnessMap slot must fail closed with SceneDependencyLoadFailed.
+  const auto srgbBadMat = cookCustomMat(
+      "materials/bad_srgb.material.txt",
+      "atlantis_material_source_version: 11\n"
+      "kind: pbr_direct_lit\n"
+      "texture: " + as::toString(testAssetGuid("textures/leaf_base.png")) + "\n"
+      "filter: linear\naddress_mode: repeat\n"
+      "base_color_factor: 1 1 1 1\nmetallic_factor: 1\nroughness_factor: 1\n"
+      "metallic_roughness_map_asset: " + as::toString(testAssetGuid("textures/bad_srgb.png")) + "\n");
+  const auto srgbScene =
+      cookFixtureSceneWithMaterials(dir.path, {"meshes/quad.mesh.txt"}, {"materials/bad_srgb.material.txt"});
+  const fs::path srgbBadCatalog = writeCatalog(
+      {makeRec(as::CatalogAssetType::Scene, as::CatalogRoot::Assets, "scene", srgbScene.artifactPath,
+               srgbScene.metadataPath, as::kSceneArtifactSchemaVersion, std::nullopt,
+               {testAssetGuid("meshes/quad.mesh.txt"), testAssetGuid("materials/bad_srgb.material.txt")}),
+       makeRec(as::CatalogAssetType::Mesh, as::CatalogRoot::Assets, "meshes/quad.mesh.txt", mesh.artifactPath,
+               mesh.metadataPath, as::kMeshArtifactSchemaVersion, std::nullopt, {}),
+       makeRec(as::CatalogAssetType::Material, as::CatalogRoot::Assets, "materials/bad_srgb.material.txt",
+               srgbBadMat.artifactPath, srgbBadMat.metadataPath, as::kMappedMaterialArtifactSchemaVersion, 11u,
+               {testAssetGuid("textures/leaf_base.png"), testAssetGuid("textures/bad_srgb.png")}),
+       makeRec(as::CatalogAssetType::Texture, as::CatalogRoot::Assets, "textures/leaf_base.png", baseTex.artifactPath,
+               baseTex.metadataPath, as::kTextureArtifactSchemaVersion, std::nullopt, {}),
+       makeRec(as::CatalogAssetType::Texture, as::CatalogRoot::Assets, "textures/bad_srgb.png", badSrgbArm.artifactPath,
+               badSrgbArm.metadataPath, as::kTextureArtifactSchemaVersion, std::nullopt, {})},
+      "srgb_bad_catalog.txt");
+  const auto srgbResult = loadAndBakeScene(makeSceneConfig(srgbBadCatalog), device.get(), meshArtifactPositionLayout());
+  REQUIRE(srgbResult.isErr());
+  CHECK(srgbResult.error() == RuntimeInitError::SceneDependencyLoadFailed);
+
+  // 3. Managed content:texture_sample/source.png in metallicRoughnessMap slot must still fail closed.
+  const auto managedWrongTex = cookColoredTex("texture_sample/source.png", as::TextureColorSpace::Unorm, {255, 128, 0, 255});
+  const auto managedBadMat = cookCustomMat(
+      "materials/bad_managed.material.txt",
+      "atlantis_material_source_version: 11\n"
+      "kind: pbr_direct_lit\n"
+      "texture: " + as::toString(testAssetGuid("textures/leaf_base.png")) + "\n"
+      "filter: linear\naddress_mode: repeat\n"
+      "base_color_factor: 1 1 1 1\nmetallic_factor: 1\nroughness_factor: 1\n"
+      "metallic_roughness_map_asset: " + as::toString(testAssetGuid("texture_sample/source.png")) + "\n");
+  const auto managedScene =
+      cookFixtureSceneWithMaterials(dir.path, {"meshes/quad.mesh.txt"}, {"materials/bad_managed.material.txt"});
+  const fs::path managedBadCatalog = writeCatalog(
+      {makeRec(as::CatalogAssetType::Scene, as::CatalogRoot::Assets, "scene", managedScene.artifactPath,
+               managedScene.metadataPath, as::kSceneArtifactSchemaVersion, std::nullopt,
+               {testAssetGuid("meshes/quad.mesh.txt"), testAssetGuid("materials/bad_managed.material.txt")}),
+       makeRec(as::CatalogAssetType::Mesh, as::CatalogRoot::Assets, "meshes/quad.mesh.txt", mesh.artifactPath,
+               mesh.metadataPath, as::kMeshArtifactSchemaVersion, std::nullopt, {}),
+       makeRec(as::CatalogAssetType::Material, as::CatalogRoot::Assets, "materials/bad_managed.material.txt",
+               managedBadMat.artifactPath, managedBadMat.metadataPath, as::kMappedMaterialArtifactSchemaVersion, 11u,
+               {testAssetGuid("textures/leaf_base.png"), testAssetGuid("texture_sample/source.png")}),
+       makeRec(as::CatalogAssetType::Texture, as::CatalogRoot::Assets, "textures/leaf_base.png", baseTex.artifactPath,
+               baseTex.metadataPath, as::kTextureArtifactSchemaVersion, std::nullopt, {}),
+       makeRec(as::CatalogAssetType::Texture, as::CatalogRoot::Content, "texture_sample/source.png",
+               managedWrongTex.artifactPath, managedWrongTex.metadataPath, as::kTextureArtifactSchemaVersion,
+               std::nullopt, {})},
+      "managed_bad_catalog.txt");
+  const auto managedResult =
+      loadAndBakeScene(makeSceneConfig(managedBadCatalog), device.get(), meshArtifactPositionLayout());
+  REQUIRE(managedResult.isErr());
+  CHECK(managedResult.error() == RuntimeInitError::SceneDependencyLoadFailed);
+  REQUIRE(device->waitIdle().isOk());
+}
+
+TEST_CASE("Spec 0288: shared ARM uploads once, MR-only IBL binds neutral white AO, and Forward + Deferred run clean under Fatal VVL",
+          "[runtime][gpu][material_realization][spec0288]") {
+  namespace as = atlantis::asset_system;
+  // Part A: Direct realizePendingMaterials() invariants (single upload for shared ARM + neutral AO for MR-only IBL).
+  {
+    auto deviceResult = atlantis::vulkan_backend::createDevice(
+        {.applicationName = "Atlantis Spec 0288 Material Realization GPU Tests", .enableValidationLayers = true});
+    REQUIRE(deviceResult.isOk());
+    std::unique_ptr<atlantis::rhi::Device> device = std::move(deviceResult.value());
+
+    auto offscreenResult = device->createOffscreenTarget({.extent = Extent2D{64, 64}, .format = Format::Rgba8Unorm});
+    REQUIRE(offscreenResult.isOk());
+    auto offscreenTarget = std::move(offscreenResult.value());
+
+    const auto pbrIblVert = loadSpirvFile(std::string(ATLANTIS_RUNTIME_PBR_IBL_SHADER_DIR) + "/pbr_ibl.vert.spv");
+    const auto pbrIblFrag = loadSpirvFile(std::string(ATLANTIS_RUNTIME_PBR_IBL_SHADER_DIR) + "/pbr_ibl.frag.spv");
+    const auto pbrIblOccPackedFrag =
+        loadSpirvFile(std::string(ATLANTIS_RUNTIME_PBR_IBL_SHADER_DIR) + "/pbr_ibl_occlusion_packed.frag.spv");
+    auto pbrIblRefl = loadReflectionMetadata(std::string(ATLANTIS_RUNTIME_PBR_IBL_SHADER_DIR) + "/pbr_ibl.vert.refl.json");
+    REQUIRE(pbrIblVert.has_value());
+    REQUIRE(pbrIblFrag.has_value());
+    REQUIRE(pbrIblOccPackedFrag.has_value());
+    REQUIRE(pbrIblRefl.isOk());
+    const auto pbrIblLayout = pbrDirectLitVertexLayout(pbrIblRefl.value());
+    REQUIRE(pbrIblLayout.has_value());
+
+    const auto pbrIblNorVert =
+        loadSpirvFile(std::string(ATLANTIS_RUNTIME_PBR_IBL_NORMAL_MAP_SHADER_DIR) + "/pbr_ibl_normal_map.vert.spv");
+    const auto pbrIblNorFrag =
+        loadSpirvFile(std::string(ATLANTIS_RUNTIME_PBR_IBL_NORMAL_MAP_SHADER_DIR) + "/pbr_ibl_normal_map.frag.spv");
+    const auto pbrIblNorOccPackedFrag = loadSpirvFile(
+        std::string(ATLANTIS_RUNTIME_PBR_IBL_NORMAL_MAP_SHADER_DIR) + "/pbr_ibl_normal_map_occlusion_packed.frag.spv");
+    auto pbrIblNorRefl = loadReflectionMetadata(
+        std::string(ATLANTIS_RUNTIME_PBR_IBL_NORMAL_MAP_SHADER_DIR) + "/pbr_ibl_normal_map.vert.refl.json");
+    REQUIRE(pbrIblNorVert.has_value());
+    REQUIRE(pbrIblNorFrag.has_value());
+    REQUIRE(pbrIblNorOccPackedFrag.has_value());
+    REQUIRE(pbrIblNorRefl.isOk());
+    const auto pbrIblNorLayout = pbrDirectLitNormalMapVertexLayout(pbrIblNorRefl.value());
+    REQUIRE(pbrIblNorLayout.has_value());
+
+    std::unique_ptr<atlantis::rhi::SampledTexture> defaultEmissive;
+    {
+      auto cmdRes = device->createCommandList();
+      REQUIRE(cmdRes.isOk());
+      auto defRes = atlantis::runtime::createDefaultEmissiveTexture(*device, *cmdRes.value());
+      REQUIRE(defRes.isOk());
+      defaultEmissive = std::move(defRes.value().texture);
+      auto targetRes = offscreenTarget->acquireTarget();
+      REQUIRE(targetRes.isOk());
+      REQUIRE(device->submit(std::move(cmdRes.value()), *targetRes.value()).isOk());
+      REQUIRE(device->waitIdle().isOk());
+    }
+
+    constexpr AssetId kBaseId = 0x28801ULL;
+    constexpr AssetId kNormalId = 0x28802ULL;
+    constexpr AssetId kArmId = 0x28803ULL;
+    constexpr AssetId kMrOnlyId = 0x28804ULL;
+    constexpr AssetId kMatFoliage = 0x28811ULL;
+    constexpr AssetId kMatMrOnly = 0x28812ULL;
+
+    const auto makeTex = [](TextureColorSpace cs, std::array<std::uint8_t, 4> px) {
+      TextureAssetData t;
+      t.width = 2;
+      t.height = 2;
+      t.colorSpace = cs;
+      t.pixelBytes.resize(16);
+      for (std::size_t i = 0; i < 16; i += 4)
+        for (std::size_t c = 0; c < 4; ++c) t.pixelBytes[i + c] = px[c];
+      return t;
+    };
+    std::unordered_map<AssetId, TextureAssetData> textureDataMap{
+        {kBaseId, makeTex(TextureColorSpace::Srgb, {140, 180, 90, 255})},
+        {kNormalId, makeTex(TextureColorSpace::Unorm, {128, 128, 255, 255})},
+        {kArmId, makeTex(TextureColorSpace::Unorm, {200, 150, 0, 255})},
+        {kMrOnlyId, makeTex(TextureColorSpace::Unorm, {255, 90, 240, 255})},
+    };
+
+    MaterialAssetData foliage;
+    foliage.kind = MaterialKind::PbrDirectLit;
+    foliage.textureAsset = kBaseId;
+    foliage.normalMapTexture = kNormalId;
+    foliage.metallicRoughnessMap = kArmId;
+    foliage.occlusionMap = kArmId;  // shared packed ARM
+    foliage.alphaMode = as::MaterialAlphaMode::Mask;
+    foliage.alphaCutoff = 0.45f;
+    foliage.mirrorBackfaceNormal = as::MirrorBackfaceSwitch::On;
+
+    MaterialAssetData mrOnly;
+    mrOnly.kind = MaterialKind::PbrDirectLit;
+    mrOnly.textureAsset = kBaseId;
+    mrOnly.normalMapTexture = kNormalId;
+    mrOnly.metallicRoughnessMap = kMrOnlyId;  // no occlusionMap -> neutral white AO fallback under IBL
+
+    std::unordered_map<AssetId, MaterialAssetData> materialDataMap{
+        {kMatFoliage, foliage},
+        {kMatMrOnly, mrOnly},
+    };
+    std::unordered_map<AssetId, std::unique_ptr<atlantis::rhi::SampledTexture>> sampledTextures;
+
+    auto cmdRes = device->createCommandList();
+    REQUIRE(cmdRes.isOk());
+    auto realized = realizePendingMaterials(
+        *device, *cmdRes.value(), *pbrIblLayout, *pbrIblVert, *pbrIblFrag, *pbrIblLayout, *pbrIblVert,
+        *pbrIblFrag, *pbrIblLayout, *pbrIblVert, *pbrIblFrag, *pbrIblLayout, *pbrIblVert, *pbrIblFrag,
+        *pbrIblNorLayout, *pbrIblNorVert, *pbrIblNorFrag, *pbrIblNorLayout, *pbrIblNorVert,
+        *pbrIblNorFrag, *pbrIblLayout, *pbrIblVert, *pbrIblFrag, *pbrIblNorLayout, *pbrIblNorVert,
+        *pbrIblNorFrag, *pbrIblLayout, *pbrIblVert, *pbrIblFrag, *pbrIblNorLayout, *pbrIblNorVert,
+        *pbrIblNorFrag, *pbrIblLayout, *pbrIblVert, *pbrIblFrag, *pbrIblNorLayout, *pbrIblNorVert,
+        *pbrIblNorFrag, /*environmentEnabled=*/true, {kMatFoliage, kMatMrOnly}, sampledTextures, materialDataMap,
+        textureDataMap, *defaultEmissive, {}, {}, {}, *pbrIblOccPackedFrag, {}, *pbrIblNorOccPackedFrag);
+
+    REQUIRE(realized.size() == 2);
+    const auto& foliageCand = realized.at(kMatFoliage);
+    REQUIRE(foliageCand.material != nullptr);
+    CHECK(foliageCand.newPackedTexture != nullptr);
+    CHECK(foliageCand.newOcclusionTexture == nullptr);  // shared ARM uploaded only once
+    CHECK(foliageCand.material->metallicRoughnessMap() == foliageCand.newPackedTexture.get());
+    CHECK(foliageCand.material->occlusionMap() == foliageCand.newPackedTexture.get());
+    CHECK(foliageCand.material->alphaMode() == atlantis::renderer::MaterialAlphaMode::Mask);
+    CHECK(foliageCand.material->mirrorBackfaceNormal());
+    CHECK(foliageCand.material->environmentBinding() == atlantis::renderer::MaterialEnvironmentBinding::Ibl);
+
+    const auto& mrCand = realized.at(kMatMrOnly);
+    REQUIRE(mrCand.material != nullptr);
+    CHECK(mrCand.newPackedTexture != nullptr);
+    CHECK(mrCand.newOcclusionTexture == nullptr);
+    CHECK(mrCand.material->environmentBinding() == atlantis::renderer::MaterialEnvironmentBinding::Ibl);
+    CHECK(mrCand.material->metallicRoughnessMap() == mrCand.newPackedTexture.get());
+    CHECK(mrCand.material->occlusionMap() == defaultEmissive.get());  // neutral 1x1 white AO fallback
+
+    auto targetRes = offscreenTarget->acquireTarget();
+    REQUIRE(targetRes.isOk());
+    REQUIRE(device->submit(std::move(cmdRes.value()), *targetRes.value()).isOk());
+    REQUIRE(device->waitIdle().isOk());
+  }
+}
+
+namespace {
+
+void runSpec0288RuntimeE2e(atlantis::runtime::RenderPath pathMode, atlantis::runtime::DiffuseGiMode giMode) {
+  namespace as = atlantis::asset_system;
+  TempDirGuard dir(pathMode == atlantis::runtime::RenderPath::Deferred ? "spec0288_e2e_deferred"
+                                                                       : "spec0288_e2e_forward");
+  const CookedMeshFixture mesh = cookFixtureMesh(dir.path, "meshes/tri.mesh.txt");
+  const auto cookTex = [&](const std::string& logicalPath, as::TextureColorSpace cs,
+                           std::array<std::uint8_t, 4> rgba) {
+    constexpr std::uint32_t kExtent = 4;
+    std::vector<std::uint8_t> pixels(kExtent * kExtent * 4);
+    for (std::size_t i = 0; i < pixels.size(); i += 4)
+      for (std::size_t c = 0; c < 4; ++c) pixels[i + c] = rgba[c];
+    const fs::path artifactPath = dir.path / (logicalPath + ".atex");
+    const fs::path metadataPath = dir.path / (logicalPath + ".atex.meta.txt");
+    REQUIRE(cookTexture(pixels.data(), kExtent, kExtent, 4, cs, logicalPath, testAssetGuid(logicalPath), artifactPath,
+                        metadataPath)
+                .isOk());
+    return CookedTextureFixture{artifactPath, metadataPath};
+  };
+  const auto baseTex = cookTex("textures/base.png", as::TextureColorSpace::Srgb, {180, 160, 140, 255});
+  const auto norTex = cookTex("textures/nor.png", as::TextureColorSpace::Unorm, {128, 128, 255, 255});
+  const auto armTex = cookTex("textures/arm.png", as::TextureColorSpace::Unorm, {200, 130, 20, 255});
+
+  const auto cookMat = [&](const std::string& logicalPath, const std::string& text) {
+    const fs::path src = dir.path / "src" / (logicalPath + ".txt");
+    writeFile(src, text);
+    const fs::path art = dir.path / (logicalPath + ".amaterial");
+    const fs::path meta = dir.path / (logicalPath + ".amaterial.meta.txt");
+    REQUIRE(cookMaterial(src.string(), logicalPath, testAssetGuid(logicalPath), art.string(), meta.string()).isOk());
+    return CookedMaterialFixture{art, meta};
+  };
+  const auto matArmOpaque = cookMat(
+      "materials/arm_opaque.material.txt",
+      "atlantis_material_source_version: 13\nkind: pbr_direct_lit\n"
+      "texture: " + as::toString(testAssetGuid("textures/base.png")) + "\n"
+      "filter: linear\naddress_mode: repeat\nbase_color_factor: 1 1 1 1\nmetallic_factor: 1\nroughness_factor: 1\n"
+      "normal_map: " + as::toString(testAssetGuid("textures/nor.png")) + "\n"
+      "metallic_roughness_map_asset: " + as::toString(testAssetGuid("textures/arm.png")) + "\n"
+      "occlusion_map_asset: " + as::toString(testAssetGuid("textures/arm.png")) + "\n");
+  const auto matMrOnly = cookMat(
+      "materials/mr_only.material.txt",
+      "atlantis_material_source_version: 11\nkind: pbr_direct_lit\n"
+      "texture: " + as::toString(testAssetGuid("textures/base.png")) + "\n"
+      "filter: linear\naddress_mode: repeat\nbase_color_factor: 1 1 1 1\nmetallic_factor: 1\nroughness_factor: 1\n"
+      "normal_map: " + as::toString(testAssetGuid("textures/nor.png")) + "\n"
+      "metallic_roughness_map_asset: " + as::toString(testAssetGuid("textures/arm.png")) + "\n");
+  const auto matFoliageV15 = cookMat(
+      "materials/foliage_v15.material.txt",
+      "atlantis_material_source_version: 15\nkind: pbr_direct_lit\n"
+      "texture: " + as::toString(testAssetGuid("textures/base.png")) + "\n"
+      "filter: linear\naddress_mode: repeat\nbase_color_factor: 1 1 1 1\nmetallic_factor: 1\nroughness_factor: 1\n"
+      "alpha_mode: mask\nalpha_cutoff: 0.45\n"
+      "normal_map: " + as::toString(testAssetGuid("textures/nor.png")) + "\n"
+      "metallic_roughness_map_asset: " + as::toString(testAssetGuid("textures/arm.png")) + "\n"
+      "occlusion_map_asset: " + as::toString(testAssetGuid("textures/arm.png")) + "\n"
+      "backface_normal: mirror\n");
+
+  const std::string sceneSrc =
+      "atlantis_scene_source_version: 7\nnode_count: 5\nactive_camera: 1\n"
+      "node: node_id=1" + testNodeGuidToken(1) +
+      " parent=none position=0.0 0.5 3.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 "
+      "camera_fov_y=1.0472 camera_near_z=0.1 camera_far_z=100.0\n"
+      "node: node_id=2" + testNodeGuidToken(2) +
+      " parent=none position=-1.2 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=" +
+      as::toString(testAssetGuid("meshes/tri.mesh.txt")) + " material=" +
+      as::toString(testAssetGuid("materials/arm_opaque.material.txt")) + "\n"
+      "node: node_id=3" + testNodeGuidToken(3) +
+      " parent=none position=0.0 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=" +
+      as::toString(testAssetGuid("meshes/tri.mesh.txt")) + " material=" +
+      as::toString(testAssetGuid("materials/mr_only.material.txt")) + "\n"
+      "node: node_id=4" + testNodeGuidToken(4) +
+      " parent=none position=1.2 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=" +
+      as::toString(testAssetGuid("meshes/tri.mesh.txt")) + " material=" +
+      as::toString(testAssetGuid("materials/foliage_v15.material.txt")) + "\n"
+      "node: node_id=5" + testNodeGuidToken(5) +
+      " parent=none position=0.0 0.0 0.0 rotation=0.5 -0.6 0.0 scale=1.0 1.0 1.0 "
+      "light=directional color=1.0 0.95 0.9 intensity=2.0\n";
+  const fs::path sceneSrcPath = dir.path / "e2e.scene.txt";
+  writeFile(sceneSrcPath, sceneSrc);
+  const fs::path sceneArt = dir.path / "e2e.ascene";
+  const fs::path sceneMeta = dir.path / "e2e.ascene.meta.txt";
+  REQUIRE(cookScene(sceneSrcPath.string(), testAssetGuid("scene"), sceneArt.string(), sceneMeta.string()).isOk());
+
+  const auto makeRec = [&](as::CatalogAssetType type, const std::string& logicalPath, const fs::path& artifact,
+                           const fs::path& meta, std::uint32_t artSchema, std::optional<std::uint32_t> srcSchema,
+                           std::vector<as::AssetGuid> deps) {
+    as::AssetCatalogRecord r;
+    r.guid = testAssetGuid(logicalPath);
+    r.assetId = as::assetKey(r.guid);
+    r.type = type;
+    r.source = {as::CatalogRoot::Assets, logicalPath, ""};
+    r.artifact = fs::relative(artifact, dir.path).generic_string();
+    r.metadata = fs::relative(meta, dir.path).generic_string();
+    r.artifactSchema = artSchema;
+    r.sourceSchema = srcSchema;
+    r.tool = "test";
+    r.dependencies = std::move(deps);
+    return r;
+  };
+  const fs::path catalogPath = dir.path / "catalog.txt";
+  writeFile(catalogPath, as::serializeAssetCatalog({
+      makeRec(as::CatalogAssetType::Scene, "scene", sceneArt, sceneMeta, as::kSceneArtifactSchemaVersion, std::nullopt,
+              {testAssetGuid("meshes/tri.mesh.txt"), testAssetGuid("materials/arm_opaque.material.txt"),
+               testAssetGuid("materials/mr_only.material.txt"), testAssetGuid("materials/foliage_v15.material.txt")}),
+      makeRec(as::CatalogAssetType::Mesh, "meshes/tri.mesh.txt", mesh.artifactPath, mesh.metadataPath,
+              as::kMeshArtifactSchemaVersion, std::nullopt, {}),
+      makeRec(as::CatalogAssetType::Material, "materials/arm_opaque.material.txt", matArmOpaque.artifactPath,
+              matArmOpaque.metadataPath, as::kCombinedMaterialArtifactSchemaVersion,
+              as::kCombinedMaterialSourceSchemaVersion,
+              {testAssetGuid("textures/base.png"), testAssetGuid("textures/nor.png"),
+               testAssetGuid("textures/arm.png")}),
+      makeRec(as::CatalogAssetType::Material, "materials/mr_only.material.txt", matMrOnly.artifactPath,
+              matMrOnly.metadataPath, as::kMappedMaterialArtifactSchemaVersion, 11u,
+              {testAssetGuid("textures/base.png"), testAssetGuid("textures/nor.png"),
+               testAssetGuid("textures/arm.png")}),
+      makeRec(as::CatalogAssetType::Material, "materials/foliage_v15.material.txt", matFoliageV15.artifactPath,
+              matFoliageV15.metadataPath, as::kMappedMirrorMaterialArtifactSchemaVersion,
+              as::kMappedMirrorMaterialSourceSchemaVersion,
+              {testAssetGuid("textures/base.png"), testAssetGuid("textures/nor.png"),
+               testAssetGuid("textures/arm.png")}),
+      makeRec(as::CatalogAssetType::Texture, "textures/base.png", baseTex.artifactPath, baseTex.metadataPath,
+              as::kTextureArtifactSchemaVersion, std::nullopt, {}),
+      makeRec(as::CatalogAssetType::Texture, "textures/nor.png", norTex.artifactPath, norTex.metadataPath,
+              as::kTextureArtifactSchemaVersion, std::nullopt, {}),
+      makeRec(as::CatalogAssetType::Texture, "textures/arm.png", armTex.artifactPath, armTex.metadataPath,
+              as::kTextureArtifactSchemaVersion, std::nullopt, {}),
+  }));
+
+  BootstrapConfig cfg;
+  cfg.applicationName = "Spec 0288 E2E";
+  cfg.shaderManifestPath = ATLANTIS_RUNTIME_SHADER_MANIFEST_PATH;
+  cfg.assetArtifactPath = ATLANTIS_RUNTIME_ASSET_ARTIFACT_PATH;
+  cfg.assetMetadataPath = ATLANTIS_RUNTIME_ASSET_METADATA_PATH;
+  cfg.assetCatalogPath = catalogPath.string();
+  cfg.sceneAsset = testAssetGuid("scene");
+  cfg.environmentArtifactPath = ATLANTIS_RUNTIME_ENVIRONMENT_ARTIFACT_PATH;
+  cfg.environmentMetadataPath = ATLANTIS_RUNTIME_ENVIRONMENT_METADATA_PATH;
+  cfg.renderPath = pathMode;
+  cfg.diffuseGiMode = giMode;
+  cfg.enableValidationLayers = true;
+  cfg.requestedClientWidth = 320;
+  cfg.requestedClientHeight = 180;
+  auto appResult = atlantis::runtime::createRuntimeApplication(cfg);
+  REQUIRE(appResult.isOk());
+  auto app = std::move(appResult.value());
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  REQUIRE(app.shutdown() == atlantis::runtime::RuntimeExitReason::Success);
+}
+
+}  // namespace
+
+TEST_CASE("Spec 0288: Forward IBL renders shared ARM, MR-only neutral AO, and v15 masked foliage cleanly under Fatal VVL",
+          "[runtime][gpu][material_realization][spec0288_forward]") {
+  runSpec0288RuntimeE2e(atlantis::runtime::RenderPath::Forward, atlantis::runtime::DiffuseGiMode::Legacy);
+}
+
+TEST_CASE("Spec 0288: Deferred + ProbeHybrid renders shared ARM, MR-only neutral AO, and v15 masked foliage cleanly under Fatal VVL",
+          "[runtime][gpu][material_realization][spec0288_deferred]") {
+  runSpec0288RuntimeE2e(atlantis::runtime::RenderPath::Deferred, atlantis::runtime::DiffuseGiMode::ProbeHybrid);
 }

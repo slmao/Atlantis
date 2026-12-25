@@ -19,6 +19,7 @@
 #include <atlantis/asset_system/mesh_artifact.h>
 #include <atlantis/asset_system/scene_artifact.h>
 #include <atlantis/asset_system/texture_artifact.h>
+#include <atlantis/asset_system/texture_metadata.h>
 #include <atlantis/asset_system/logical_path.h>
 #include <atlantis/asset_system/material_source.h>
 #include <atlantis/asset_system/scene_source.h>
@@ -388,11 +389,29 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
     return entry && entry->type == CatalogAssetType::Texture && isOcclusionSource(entry->root, entry->path, {});
   };
   const auto reserved = [&](const AssetGuid& id) { return isPacked(id) || isOcclusion(id); };
+  const auto validDataMap = [&](const AssetGuid& id, auto managedRolePredicate) {
+    const auto* entry = source.value().find(id);
+    if (!entry || entry->type != CatalogAssetType::Texture) return false;
+    if (isManagedTextureSource(entry->root, entry->path, {})) {
+      return managedRolePredicate(entry->root, entry->path, {});
+    }
+    // Spec 0288 / ADR 0325: standalone root=assets textures (including shared packed ARM/ORM)
+    // may bind to metallicRoughnessMapAsset and/or occlusionMapAsset; Runtime validates UNORM.
+    return entry->root == CatalogRoot::Assets;
+  };
   return !reserved(material.textureAsset) &&
       (!material.normalMapAsset || !reserved(*material.normalMapAsset)) &&
       (!material.emissiveTextureAsset || !reserved(*material.emissiveTextureAsset)) &&
-      (!material.metallicRoughnessMapAsset || isPacked(*material.metallicRoughnessMapAsset)) &&
-      (!material.occlusionMapAsset || isOcclusion(*material.occlusionMapAsset));
+      (!material.metallicRoughnessMapAsset ||
+       validDataMap(*material.metallicRoughnessMapAsset,
+                    [](CatalogRoot r, std::string_view p, std::string_view s) {
+                      return isMetallicRoughnessSource(r, p, s);
+                    })) &&
+      (!material.occlusionMapAsset ||
+       validDataMap(*material.occlusionMapAsset,
+                    [](CatalogRoot r, std::string_view p, std::string_view s) {
+                      return isOcclusionSource(r, p, s);
+                    }));
 }
 
 // Where a per-asset cook writes its artifact -- the same names each cook
@@ -897,6 +916,7 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
 
 // Only verified preceding steps of this manifest can establish a texture role.
 using CookedGltfRoles = std::map<AssetGuid, std::size_t>;
+using ManifestTextureColorSpaces = std::map<AssetGuid, TextureColorSpace>;
 constexpr std::size_t kWhiteRole = textured_gltf::kRoles.size();
 
 bool validGltfMapRoles(const ParsedMaterialSource& material, const CookedGltfRoles& roles) {
@@ -912,7 +932,17 @@ bool validGltfMapRoles(const ParsedMaterialSource& material, const CookedGltfRol
          (!material.metallicRoughnessMapAsset || has(*material.metallicRoughnessMapAsset, 2));
 }
 
-[[nodiscard]] int runCookMaterialMode(const CookCommandRequest& request, const CookedGltfRoles* roles = nullptr) {
+bool validManifestDataMaps(const ParsedMaterialSource& material, const ManifestTextureColorSpaces& textures) {
+  const auto isUnorm = [&textures](const AssetGuid& guid) {
+    const auto entry = textures.find(guid);
+    return entry != textures.end() && entry->second == TextureColorSpace::Unorm;
+  };
+  return (!material.metallicRoughnessMapAsset || isUnorm(*material.metallicRoughnessMapAsset)) &&
+         (!material.occlusionMapAsset || isUnorm(*material.occlusionMapAsset));
+}
+
+[[nodiscard]] int runCookMaterialMode(const CookCommandRequest& request, const CookedGltfRoles* roles = nullptr,
+                                      const ManifestTextureColorSpaces* manifestTextures = nullptr) {
   const std::string relativePath = computeRelativePathString(request.sourcePath, request.assetRoot);
   const std::string base = stripAuthoringExtension(relativePath, kMaterialAuthoringExtension);
 
@@ -922,7 +952,10 @@ bool validGltfMapRoles(const ParsedMaterialSource& material, const CookedGltfRol
   const auto guid = resolveCookGuid(request, atlantis::asset_system::CatalogAssetType::Material);
   if (!guid) return 1;
   const auto material = readMaterialSource(request.sourcePath);
-  if (!material || !(roles ? validGltfMapRoles(*material, *roles) : validManagedMapRoles(request, *material))) {
+  const bool validRoles = material && (roles ? validGltfMapRoles(*material, *roles)
+                                             : manifestTextures ? validManifestDataMaps(*material, *manifestTextures)
+                                                                : validManagedMapRoles(request, *material));
+  if (!validRoles) {
     std::cerr << "atlantis_asset_cooker: invalid material source or managed texture role\n";
     return 1;
   }
@@ -932,21 +965,33 @@ bool validGltfMapRoles(const ParsedMaterialSource& material, const CookedGltfRol
     std::cerr << "atlantis_asset_cooker: cook failed: " << materialCookErrorMessage(result.error()) << "\n";
     return 1;
   }
-  std::vector<AssetGuid> dependencies{material->textureAsset};
-  if (material->normalMapAsset) dependencies.push_back(*material->normalMapAsset);
-  if (material->emissiveTextureAsset) dependencies.push_back(*material->emissiveTextureAsset);
+  std::vector<AssetGuid> dependencies;
+  const auto addDependency = [&dependencies](const AssetGuid& dep) {
+    if (std::ranges::find(dependencies, dep) == dependencies.end()) dependencies.push_back(dep);
+  };
+  addDependency(material->textureAsset);
+  if (material->normalMapAsset) addDependency(*material->normalMapAsset);
+  if (material->emissiveTextureAsset) addDependency(*material->emissiveTextureAsset);
   const bool mapped = material->metallicRoughnessMapAsset.has_value();
-  if (mapped) dependencies.push_back(*material->metallicRoughnessMapAsset);
+  if (mapped) addDependency(*material->metallicRoughnessMapAsset);
   const bool occluded = material->occlusionMapAsset.has_value();
-  if (occluded) dependencies.push_back(*material->occlusionMapAsset);
-  const bool combined = occluded && (mapped || material->normalMapAsset);
-  if (!writeCookFragment(request, CatalogAssetType::Material, *guid, artifactPath, metadataPath,
-      material->mirrorBackfaceNormal ? kMirrorMaterialArtifactSchemaVersion :
-      combined ? kCombinedMaterialArtifactSchemaVersion : occluded ? kOcclusionMaterialArtifactSchemaVersion :
-          mapped ? kMappedMaterialArtifactSchemaVersion : kMaterialArtifactSchemaVersion,
-      material->mirrorBackfaceNormal ? kMirrorMaterialSourceSchemaVersion :
-      combined ? kCombinedMaterialSourceSchemaVersion : occluded ? kOcclusionMaterialSourceSchema :
-          mapped ? kMappedMaterialSourceSchema : kMaterialSourceSchema, std::move(dependencies))) {
+  if (occluded) addDependency(*material->occlusionMapAsset);
+  const bool mappedMirror = material->mirrorBackfaceNormal && (mapped || occluded);
+  const bool combined = !mappedMirror && occluded && (mapped || material->normalMapAsset);
+  const std::uint32_t artifactSchema = mappedMirror ? kMappedMirrorMaterialArtifactSchemaVersion
+      : material->mirrorBackfaceNormal ? kMirrorMaterialArtifactSchemaVersion
+      : combined ? kCombinedMaterialArtifactSchemaVersion
+      : occluded ? kOcclusionMaterialArtifactSchemaVersion
+      : mapped ? kMappedMaterialArtifactSchemaVersion
+      : kMaterialArtifactSchemaVersion;
+  const std::uint32_t sourceSchema = mappedMirror ? kMappedMirrorMaterialSourceSchemaVersion
+      : material->mirrorBackfaceNormal ? kMirrorMaterialSourceSchemaVersion
+      : combined ? kCombinedMaterialSourceSchemaVersion
+      : occluded ? kOcclusionMaterialSourceSchema
+      : mapped ? kMappedMaterialSourceSchema
+      : kMaterialSourceSchema;
+  if (!writeCookFragment(request, CatalogAssetType::Material, *guid, artifactPath, metadataPath, artifactSchema,
+                         sourceSchema, std::move(dependencies))) {
     return 1;
   }
 
@@ -985,6 +1030,7 @@ bool validGltfMapRoles(const ParsedMaterialSource& material, const CookedGltfRol
 
   std::optional<textured_gltf::Seal> seal;
   CookedGltfRoles roles;
+  ManifestTextureColorSpaces manifestTextures;
   std::set<std::string> cookedUris;
   if (!request.managedGltfSealPath.empty()) {
     std::ifstream file(request.managedGltfSealPath, std::ios::binary | std::ios::ate);
@@ -1052,7 +1098,8 @@ bool validGltfMapRoles(const ParsedMaterialSource& material, const CookedGltfRol
         }
       }
     }
-    const int result = seal && lineRequest.kind == AssetKind::Material ? runCookMaterialMode(lineRequest, &roles)
+    const int result = lineRequest.kind == AssetKind::Material
+        ? (seal ? runCookMaterialMode(lineRequest, &roles) : runCookMaterialMode(lineRequest, nullptr, &manifestTextures))
         : key ? runCookTextureMode(lineRequest, true) : runCookCommand(lineRequest);
     if (result != 0) {
       std::cerr << "atlantis_asset_cooker: cook manifest line " << lineNumber << " failed: " << line << "\n";
@@ -1062,6 +1109,14 @@ bool validGltfMapRoles(const ParsedMaterialSource& material, const CookedGltfRol
     const fs::path artifact = cookArtifactPath(lineRequest);
     const fs::path fragment = artifact.string() + ".catalog.txt";
     fragmentPaths.push_back(fragment);
+    if (!seal && lineRequest.kind == AssetKind::Texture) {
+      const auto parsedGuid = parseAssetGuid(lineRequest.guid);
+      const auto metaText = readTextFile(artifact.string() + ".meta.txt");
+      if (parsedGuid.isOk() && metaText) {
+        const auto parsedMeta = parseTextureMetadata(*metaText);
+        if (parsedMeta.isOk()) manifestTextures.emplace(parsedGuid.value(), parsedMeta.value().format);
+      }
+    }
     if (seal && lineRequest.kind == AssetKind::Texture) {
       const auto text = readTextFile(fragment);
       if (!text) return 1;

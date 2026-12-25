@@ -1996,11 +1996,13 @@ connection::MetallicEnvironmentDiagnosticResult RuntimeApplication::captureMetal
 
   const auto environment = sceneEnvironment();
   const bool ibl = material.environmentBinding() == renderer::MaterialEnvironmentBinding::Ibl;
-  // The existing material path uses DirectLit for packed recipes with no AO,
-  // even when the scene has IBL. Report the draw's actual contribution.
-  const bool expectsIbl = environment.enabled && (!packed || basis.recipe->occlusionMap != 0);
+  // Spec 0288 / ADR 0325: packed MR-only recipes under IBL bind the 1x1 white
+  // defaultEmissiveTexture as neutral AO when no authored occlusion map exists.
+  const bool expectsNeutralAo = environment.enabled && packed != nullptr && basis.recipe->occlusionMap == 0 &&
+                                ao == defaultEmissiveTexture_.get();
+  const bool expectsIbl = environment.enabled && (!packed || basis.recipe->occlusionMap != 0 || expectsNeutralAo);
   if (environment.enabled != environmentLightingResources_.has_value() ||
-      ibl != expectsIbl || (ibl && ((basis.recipe->occlusionMap != 0) != (ao != nullptr))))
+      ibl != expectsIbl || (ibl && ((basis.recipe->occlusionMap != 0 || expectsNeutralAo) != (ao != nullptr))))
     return R::Err(E::Unavailable);
 
   const std::string_view numeric = packed ? "metallic_map" : "metallic";
