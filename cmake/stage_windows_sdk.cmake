@@ -117,6 +117,19 @@ if(DEFINED ANIM_CLI_DLL AND NOT "${ANIM_CLI_DLL}" STREQUAL "" AND EXISTS "${ANIM
   endforeach()
   set(_anim_tool_json "\"sdk/dotnet/anim_tool/Atlantis.Animation.Cli.dll\"")
 endif()
+# Stage Atlantis.Vfx.Cli + authoring deps in isolated sdk/dotnet/vfx_tool/ (Spec 0310 / ADR 0344).
+set(_vfx_tool_json "null")
+if(DEFINED VFX_CLI_DLL AND NOT "${VFX_CLI_DLL}" STREQUAL "" AND EXISTS "${VFX_CLI_DLL}")
+  get_filename_component(_vfxcli_dir "${VFX_CLI_DLL}" DIRECTORY)
+  file(MAKE_DIRECTORY "${DIST_ROOT}/sdk/dotnet/vfx_tool")
+  foreach(_vf IN ITEMS Atlantis.Vfx.Cli.dll Atlantis.Vfx.Cli.runtimeconfig.json Atlantis.Vfx.Cli.deps.json
+                       Atlantis.Vfx.Authoring.dll)
+    if(EXISTS "${_vfxcli_dir}/${_vf}")
+      file(COPY_FILE "${_vfxcli_dir}/${_vf}" "${DIST_ROOT}/sdk/dotnet/vfx_tool/${_vf}")
+    endif()
+  endforeach()
+  set(_vfx_tool_json "\"sdk/dotnet/vfx_tool/Atlantis.Vfx.Cli.dll\"")
+endif()
 file(COPY_FILE "${SDK_PROPS}" "${DIST_ROOT}/sdk/dotnet/Atlantis.Sdk.props")
 file(COPY "${TEMPLATE_DIR}" DESTINATION "${DIST_ROOT}/templates")
 
@@ -159,7 +172,8 @@ string(CONCAT _manifest_content "{\n"
   "    \"editor\": ${_editor_json},\n"
   "    \"componentsTool\": ${_components_tool_json},\n"
   "    \"uiTool\": ${_ui_tool_json},\n"
-  "    \"animTool\": ${_anim_tool_json}\n"
+  "    \"animTool\": ${_anim_tool_json},\n"
+  "    \"vfxTool\": ${_vfx_tool_json}\n"
   "  },\n"
   "  \"assets\": {\n"
   "    \"minimalCube\": \"assets/minimal_cube.amesh\",\n"

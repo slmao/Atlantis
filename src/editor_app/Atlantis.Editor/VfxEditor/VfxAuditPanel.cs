@@ -219,10 +219,18 @@ internal sealed class VfxAuditPanel : ScrollViewer
         g.Children.Add(verdict);
 
         string tpl = entry.TemplateName;
+        string? diskPath = entry.FilePath;
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
         actions.Children.Add(VfxEditorTheme.MakeMiniChip("Edit", () =>
         {
-            _model.LoadTemplate(tpl, stageDefaultMobileProposal: tpl == "impact_metal");
+            if (!string.IsNullOrWhiteSpace(diskPath) && System.IO.File.Exists(diskPath))
+            {
+                _model.OpenFile(diskPath);
+            }
+            else
+            {
+                _model.LoadTemplate(tpl, stageDefaultMobileProposal: tpl == "impact_metal");
+            }
             _model.SetWorkspaceMode(VfxWorkspaceMode.Author);
         }));
         if (!pass && tpl == "impact_metal")

@@ -21,6 +21,7 @@ struct SdkToolsPaths {
   std::optional<std::string> componentsTool;
   std::optional<std::string> uiTool;
   std::optional<std::string> animTool;
+  std::optional<std::string> vfxTool;
 };
 
 struct SdkAssetsPaths {

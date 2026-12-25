@@ -60,7 +60,8 @@ public sealed record VfxAuditEntry(
     bool MobileBudgetPass,
     int AvfxBytes,
     string SemanticHash,
-    bool CompilePassed);
+    bool CompilePassed,
+    string? FilePath = null);
 
 public sealed record VfxProtocolLogEntry(
     string Timestamp,
@@ -116,6 +117,7 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
     public VfxAuthoringServer? LoopbackServer => _loopbackServer;
     public IReadOnlyList<VfxCatalogAssetEntry> CatalogMeshes => _catalogMeshes;
     public IReadOnlyList<VfxAuditEntry> AuditEntries => _auditEntries;
+    public VfxReleaseAuditReport? LastDirectoryAuditReport { get; private set; }
     public IReadOnlyList<VfxProtocolLogEntry> ProtocolLog => _protocolLog;
     public bool AutoHotReloadEnabled { get; set; }
     public string? HotReloadOutputDir { get; set; }
@@ -695,6 +697,58 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         SetStatus($"Local release audit complete ({AuditTier}): {passCount}/{_auditEntries.Count} assets within budget.", warning: passCount < _auditEntries.Count);
         StateChanged?.Invoke();
         return _auditEntries;
+    }
+
+    // Spec 0310 R4 / ADR 0344 D3: Non-mutating project directory release audit over disk *.vfx.json assets.
+    public VfxReleaseAuditReport RunDirectoryReleaseCheck(
+        string directoryPath,
+        string? catalogPath = null,
+        VfxAuditTier? tierOverride = null,
+        uint maxTick = MaxTimelineTick)
+    {
+        VfxAuditTier effectiveTier = tierOverride ?? AuditTier;
+        if (tierOverride.HasValue)
+        {
+            AuditTier = tierOverride.Value;
+        }
+        string tierName = effectiveTier == VfxAuditTier.Mobile ? "mobile" : "desktop";
+        VfxReleaseAuditReport report = VfxReleaseAuditor.RunReleaseAudit(directoryPath, catalogPath, maxTick, tierName);
+        LastDirectoryAuditReport = report;
+
+        _auditEntries.Clear();
+        foreach (VfxReleaseAuditAssetResult asset in report.Assets)
+        {
+            string baseName = System.IO.Path.GetFileName(asset.FilePath);
+            if (baseName.EndsWith(".vfx.json", StringComparison.OrdinalIgnoreCase))
+            {
+                baseName = baseName[..^".vfx.json".Length];
+            }
+            string shortHash = asset.AvfxSha256 is { Length: >= 8 } h ? h[..8] : "invalid";
+            _auditEntries.Add(new VfxAuditEntry(
+                baseName,
+                asset.DocumentId,
+                asset.EmitterCount,
+                asset.PeakLiveParticles,
+                asset.EstimatedPeakOverdraw,
+                asset.GpuComputeEmitterCount,
+                asset.CustomMeshEmitterCount,
+                asset.DesktopBudgetPass,
+                asset.MobileBudgetPass,
+                asset.AvfxBytes,
+                shortHash,
+                asset.CompilePass,
+                asset.FilePath));
+        }
+
+        AppendProtocolLog(
+            report.Passed ? "ok" : "warn",
+            "vfx.release_check",
+            $"dir={directoryPath} tier={tierName} pass={report.PassedAssets}/{report.TotalAssets}");
+        SetStatus(
+            $"Directory release check ({tierName}): {report.PassedAssets}/{report.TotalAssets} VFX assets passed.",
+            warning: !report.Passed);
+        StateChanged?.Invoke();
+        return report;
     }
 
     public void AppendProtocolLog(string kind, string method, string detail)
