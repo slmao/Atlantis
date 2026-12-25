@@ -1,11 +1,11 @@
-# Plan 0304 — Surfel GI Productization: C ABI v1.22, C# SDK, Editor Selector & Dynamic Light GI Linkage (Wave 10C)
+# Plan 0313 — Surfel GI Productization: C ABI v1.22, C# SDK, Editor Selector & Dynamic Light GI Linkage (Wave 10C)
 
-- **Spec:** [Spec 0304](../specs/0304-surfel-gi-capi-editor-and-dynamic-light-linkage.md)
-- **ADR:** [ADR 0339](../adr/0339-capi-v1-22-surfel-gi-editor-selection-and-dynamic-lighting-reactivity.md)
+- **Spec:** [Spec 0313](../specs/0313-surfel-gi-capi-editor-and-dynamic-light-linkage.md)
+- **ADR:** [ADR 0347](../adr/0347-capi-v1-22-surfel-gi-editor-selection-and-dynamic-lighting-reactivity.md)
 - **Status:** Approved
 - **Author:** Antigravity
 - **Created:** 2026-12-24
-- **Joint Human Review:** Approved (user, 2026-12-25; Q1/Q2 confirmed as recommended)
+- **Joint Human Review:** Approved (user, 2026-12-25; Q1/Q2 confirmed as recommended; merged via PR #718; renumbered `0304/0339 -> 0313/0347` post-merge to deduplicate concurrent PR #716/#717 numbering)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
