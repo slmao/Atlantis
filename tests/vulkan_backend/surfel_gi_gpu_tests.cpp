@@ -875,6 +875,65 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
     const auto sweepMeta = readbackSurfelMetaHeader(gpu, *view.deferredLive.probeWorld.surfelMetaBuffer);
     CHECK(sweepMeta[0] + sweepMeta[5] == kSurfelMaxCount);
     CHECK(sweepMeta[12] == 0U);
+
+    // 7. Anti-starvation regression: under tight bounded rotation budget (64/frame, rotateBudget=16),
+    // verify workgroup-coalesced bijection re-lights both low-ID and high-ID (>= 64) active visible surfels.
+    const std::uint32_t savedUpdates = view.deferredLive.probeWorld.surfelMaxUpdates;
+    const std::uint32_t rotateStartFrame = view.deferredLive.probeWorld.frameIndex;
+    view.deferredLive.probeWorld.surfelMaxUpdates = 64U;
+    view.deferredLive.probeWorld.surfelFreezeSpawn = true;
+    static_cast<void>(runSurfelFrames(neutralUpload, drawsNoBaffle, camFront, 4U, 32, sweep,
+                                      WorldProbeDebugMode::GiOnly, -1.0f, false, DiffuseGiLightingChange::None));
+    view.deferredLive.probeWorld.surfelFreezeSpawn = false;
+    view.deferredLive.probeWorld.surfelMaxUpdates = savedUpdates;
+
+    constexpr std::uint32_t kInspectSurfels = 512U;
+    constexpr std::size_t kPoolBytes = std::size_t{kInspectSurfels} * 64U;
+    auto poolRb = gpu.createBuffer({.purpose = BufferPurpose::Readback, .sizeBytes = kPoolBytes});
+    auto poolCmd = gpu.createCommandList();
+    REQUIRE((poolRb.isOk() && poolCmd.isOk()));
+    RenderGraphBuilder pg;
+    const auto rPool = pg.declareResource("pool_src");
+    const auto pPoolCopy = pg.declarePass("pool_copy");
+    pg.reads(pPoolCopy, rPool, ResourceState::TransferSource);
+    pg.setExecute(pPoolCopy, [&](CommandList& c) {
+      c.copyBuffer(*view.deferredLive.probeWorld.surfelPoolBuffer, *poolRb.value(), kPoolBytes, 0U, 0U);
+    });
+    const auto poolCompiled = pg.compile();
+    REQUIRE(poolCompiled.isOk());
+    execute(poolCompiled.value(),
+            {{.resource = poolCompiled.value().resourceAt(0),
+              .incomingState = ResourceState::ComputeShaderRead,
+              .finalState = ResourceState::ComputeShaderRead,
+              .buffer = view.deferredLive.probeWorld.surfelPoolBuffer.get()}},
+            *poolCmd.value());
+    REQUIRE((gpu.submitCompute(std::move(poolCmd.value())).isOk() && gpu.waitIdle().isOk()));
+
+    const auto* rawBytes = static_cast<const std::uint8_t*>(poolRb.value()->mappedData());
+    std::uint32_t activeVis = 0U;
+    std::uint32_t relit = 0U;
+    std::uint32_t activeVisHigh = 0U;
+    std::uint32_t relitHigh = 0U;
+    for (std::uint32_t i = 0U; i < kInspectSurfels; ++i) {
+      float rad = 0.0f;
+      std::uint32_t state = 0U;
+      std::uint32_t lastLitFrame = 0U;
+      std::memcpy(&rad, rawBytes + std::size_t{i} * 64U + 12U, sizeof(rad));
+      std::memcpy(&state, rawBytes + std::size_t{i} * 64U + 20U, sizeof(state));
+      std::memcpy(&lastLitFrame, rawBytes + std::size_t{i} * 64U + 28U, sizeof(lastLitFrame));
+      if (rad > 0.0f && (state & 5U) == 5U) {
+        ++activeVis;
+        if (lastLitFrame >= rotateStartFrame) ++relit;
+        if (i >= 64U) {
+          ++activeVisHigh;
+          if (lastLitFrame >= rotateStartFrame) ++relitHigh;
+        }
+      }
+    }
+    REQUIRE(activeVis >= 32U);
+    REQUIRE(activeVisHigh >= 32U);
+    CHECK(double(relit) / double(activeVis) >= 0.75);
+    CHECK(double(relitHigh) / double(activeVisHigh) >= 0.65);
   }
 
   // Clean GPU teardown.

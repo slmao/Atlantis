@@ -193,12 +193,13 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
 
         uint state = gSurfel.geomAndState.y;
         uint prevSticky = (state >> 5u) & 7u;
+        uint prevSamples = (state >> 8u) & 0xFFu;
         bool prevCosine = (state & kSurfelFlagCosineMode) != 0u;
         bool enableCosine = (sp.frameAndFlags.w & 4u) != 0u;
         bool highVar = (nValid >= 4u) && (maxRayLum > max(q75Lum * 2.5, 0.75));
-        bool periodicProbe = ((gSurfelId + frameIdx) & 3u) == 0u;
+        bool periodicProbe = (prevSamples & 3u) == 0u;
         bool runSupp = enableCosine && (wp.surfaceCacheInfo.z == 0u) && (constOverride < 0.0) &&
-                       (highVar || (prevSticky > 0u) || periodicProbe);
+                       (highVar || (prevSticky > 0u) || prevCosine || periodicProbe);
 
         gRomaIrrAndSuppFlag = float4(romaIrr, runSupp ? 1.0 : 0.0);
         gStickyHighVarMeta = prevSticky | (highVar ? 0x100u : 0u) | (prevCosine ? 0x200u : 0u);
@@ -286,13 +287,16 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
 
             float romaLum = dot(gRomaIrrAndSuppFlag.rgb, float3(0.2126, 0.7152, 0.0722));
             float ddaLum = dot(ddaIrr, float3(0.2126, 0.7152, 0.0722));
-            bool mismatch = abs(ddaLum - romaLum) > max(0.30 * romaLum, 0.15);
+            float3 diffRgb = abs(ddaIrr - gRomaIrrAndSuppFlag.rgb);
+            float maxDiffC = max(diffRgb.r, max(diffRgb.g, diffRgb.b));
+            float romaRef = max(romaLum, max(gRomaIrrAndSuppFlag.r, max(gRomaIrrAndSuppFlag.g, gRomaIrrAndSuppFlag.b)));
+            bool mismatch = (abs(ddaLum - romaLum) > max(0.25 * romaLum, 0.015)) ||
+                            (maxDiffC > max(0.30 * romaRef, 0.02));
             stickyCooldown = (highVar || mismatch) ? 7u : (prevSticky > 0u ? (prevSticky - 1u) : 0u);
-            useCosine = (stickyCooldown > 0u) || mismatch || prevCosine;
-            if (useCosine) {
-                currIrr = ddaIrr;
-                coverage = ddaCov;
-            }
+            useCosine = (stickyCooldown > 0u) || mismatch;
+            // Always commit computed cosine BOM-DDA irradiance (matching ScreenProbe) instead of discarding paid rays.
+            currIrr = ddaIrr;
+            coverage = ddaCov;
         } else {
             useCosine = false;
         }
@@ -304,8 +308,8 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         bool modeChanged = (useCosine != prevCosine);
         uint prevSamples = (state >> 8u) & 0xFFu;
 
-        // Clean distribution/lighting reset prevents biased 16-axis energy or stale lights from contaminating cosine history.
-        bool resetHistory = (!hasPrev) || litVersionChanged || (constOverride >= 0.0) || (useCosine && modeChanged);
+        // Preserve accumulated temporal history across ROMA <-> cosine transitions (blend smoothly instead of wiping to 1 sample).
+        bool resetHistory = (!hasPrev) || litVersionChanged || (constOverride >= 0.0);
         uint newSamples = resetHistory ? 1u : min(prevSamples + 1u, 64u);
 
         float currLum = dot(currIrr, float3(0.2126, 0.7152, 0.0722));
@@ -321,7 +325,9 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             bool dynamicLight = (sp.frameAndFlags.w & 8u) != 0u;
             float relJump = abs(currLum - prevLum.x) / max(max(currLum, prevLum.x), 0.15);
             float minAlpha =
-                (dirty || relJump > 0.65) ? 0.45 : (dynamicLight ? 0.25 : (useCosine ? 0.08 : 0.18));
+                (dirty || relJump > 0.65) ? 0.45
+                                          : (dynamicLight ? 0.25
+                                                          : (modeChanged ? 0.30 : (useCosine ? 0.05 : 0.14)));
             float alpha = max(1.0 / float(newSamples), minAlpha);
 
             if (useCosine && !dynamicLight && prevSamples >= 4u && currLum > 1e-5 && relJump <= 0.65) {

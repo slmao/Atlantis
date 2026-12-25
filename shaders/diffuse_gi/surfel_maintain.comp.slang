@@ -13,9 +13,9 @@
 [numthreads(64, 1, 1)]
 void computeMain(uint3 tid : SV_DispatchThreadID) {
     SurfelParams sp = surfelParamsBuf[0];
-    uint id = tid.x;
+    uint rawIdx = tid.x;
     uint maxSurfels = min(sp.poolAndBudget.x, kSurfelMaxCount);
-    if (id >= maxSurfels) return;
+    if (rawIdx >= maxSurfels) return;
 
     uint flags = sp.frameAndFlags.w;
     bool resetPool = (flags & 1u) != 0u;
@@ -29,15 +29,26 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         emptyS.geomAndState = uint4(0u);
         emptyS.irradianceAndStats = uint4(0u);
         emptyS.originAndPad = float4(0.0);
-        surfelPool[id] = emptyS;
-        surfelMeta[kMetaFreeStackBase + id] = maxSurfels - 1u - id;
-        if (id == 0u) {
+        surfelPool[rawIdx] = emptyS;
+        surfelMeta[kMetaFreeStackBase + rawIdx] = maxSurfels - 1u - rawIdx;
+        if (rawIdx == 0u) {
             surfelMeta[kMetaFreeTop] = maxSurfels;
             surfelMeta[kMetaFreeSnapshot] = maxSurfels;
             surfelMeta[kMetaLastNearRev] = nearRev;
             surfelMeta[kMetaLastSceneGen] = sceneGenLow8;
         }
         return;
+    }
+
+    // Workgroup-coalesced Van der Corput bit-reversal XOR bijection over 64-surfel blocks:
+    // spreads any active prefix uniformly across GPU dispatch order and rotates first-in-line round-robin.
+    uint id = rawIdx;
+    if (maxSurfels == kSurfelMaxCount) {
+        uint permGroup = (reversebits(rawIdx >> 6u) >> 23u) ^ (frameIdx & 511u);
+        uint permLane = ((rawIdx & 63u) + frameIdx * 17u) & 63u;
+        id = (permGroup << 6u) | permLane;
+    } else if (maxSurfels > 0u) {
+        id = (rawIdx + frameIdx * 4099u) % maxSurfels;
     }
 
     bool bomRevChanged = (surfelMeta[kMetaLastNearRev] != nearRev);
@@ -153,13 +164,14 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         uint ageSinceLit = (frameIdx >= s.geomAndState.w) ? (frameIdx - s.geomAndState.w) : 0u;
 
         bool isUrgent = (!hasValidIrr) || needsUpdate;
-        bool isWarmOrSticky = (stickyCd > 0u) || (samples < 6u);
+        bool isWarmup = samples < 4u;
+        bool isWarmOrSticky = (samples < 6u) || ((stickyCd > 0u) && (ageSinceLit >= 2u));
         bool dynamicLight = (flags & 8u) != 0u;
         uint rotateMask = dynamicLight ? 3u : 7u;
         uint rotateAge = dynamicLight ? 3u : 8u;
         if (anyDepthTile || !hasValidIrr) {
             bool queued = false;
-            if (isUrgent && maintPrioBudget > 0u) {
+            if ((isUrgent || isWarmup) && maintPrioBudget > 0u) {
                 uint qSlot;
                 InterlockedAdd(surfelMeta[kMetaUpdatePriorityCount], 1u, qSlot);
                 if (qSlot < maintPrioBudget) {
