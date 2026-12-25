@@ -996,6 +996,16 @@ struct VfxCliResult {
       return R::Err("failed to copy staged shader artifact into package");
     }
   }
+  for (const auto& entry : loaded.value().computeEntries) {
+    if (requiredGroup.has_value()) {
+      const bool match = std::any_of(entry.groups.begin(), entry.groups.end(),
+                                     [&](const std::string& g) { return g == *requiredGroup; });
+      if (!match) continue;
+    }
+    if (!copyOne(entry.computeSpirv) || !copyOne(entry.computeReflection)) {
+      return R::Err("failed to copy staged compute shader artifact into package");
+    }
+  }
   return R::Ok(std::monostate{});
 }
 

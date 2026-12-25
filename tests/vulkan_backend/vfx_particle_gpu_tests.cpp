@@ -876,7 +876,8 @@ struct VfxGpuFixture {
                       std::span<const atlantis::renderer::VfxMeshBatch> blendMeshBatches = {},
                       std::span<const atlantis::renderer::VfxMeshBatch> addMeshBatches = {},
                       std::span<const atlantis::renderer::VfxGpuComputeBatch> gpuBatches = {},
-                      bool gpuStateInitialized = false) {
+                      bool gpuStateInitialized = false,
+                      std::span<const VfxAdditiveBatch> softAdditiveBatches = {}) {
     const auto lightView = makeLookAt({4.0f, 12.0f, 4.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}).view;
     const auto lightProj = makeOrtho(10.0f, 10.0f, 1.0f, 30.0f);
     writeCameraAndLightUniform(*cameraBuf, pipeline->shadowLightSpaceBuffer(), cam, proj, lightView, lightProj, env);
@@ -894,7 +895,7 @@ struct VfxGpuFixture {
       std::memcpy(meshInstVb->mappedData(), meshInstances.data(), meshInstances.size_bytes());
     }
 
-    const bool hasSoft = !softBlendRefs.empty() || !softBlendRibbons.empty();
+    const bool hasSoft = !softBlendRefs.empty() || !softBlendRibbons.empty() || !softAdditiveBatches.empty();
     const bool hasMeshes = !blendMeshBatches.empty() || !addMeshBatches.empty();
     const bool hasGpuCompute = !gpuBatches.empty() && vfxGpuSimPipeline != nullptr;
     const bool hasVfx = !blendRefs.empty() || !additiveBatches.empty() || !hardAddRibbons.empty() || hasSoft || hasMeshes || hasGpuCompute;
@@ -941,6 +942,7 @@ struct VfxGpuFixture {
           .softBlendPipeline = hasSoft ? vfxSoftBlendPipeline.get() : nullptr,
           .softAdditivePipeline = hasSoft ? vfxSoftAdditivePipeline.get() : nullptr,
           .softBlendParticles = softBlendRefs,
+          .softAdditiveBatches = softAdditiveBatches,
           .softBlendRibbonBatches = softBlendRibbons,
           .gpuSimPipeline = hasGpuCompute ? vfxGpuSimPipeline.get() : nullptr,
           .gpuParamsBuffer = hasGpuCompute ? vfxGpuParamsBuf.get() : nullptr,
@@ -1852,6 +1854,91 @@ TEST_CASE("Spec 0302 R2: RenderGraph GPU particle state buffer growth migration 
   const auto indAfterB = fx.readbackIndirectCommand(1U);
   CHECK(indAfterA.instanceCount == 256U);
   CHECK(indAfterB.instanceCount == 128U);
+
+  fx.shutdown();
+}
+
+TEST_CASE("Multiple soft-blend and soft-additive VFX runs sharing one pipeline reuse memoized depth binding cleanly (VVL=0)",
+          "[vulkan_backend][gpu][vfx_particle]") {
+  VfxGpuFixture fx;
+  fx.init("Atlantis VFX Multi-Run Soft Depth Memo Test");
+
+  Mesh wall = createVerticalQuadMesh(*fx.device, -8.0f, 8.0f, -8.0f, 8.0f, -4.0f);
+  const std::vector<DrawItem> sceneItems{
+      {.mesh = &wall, .material = fx.opaqueMat.get(), .objectToWorld = makeIdentity()},
+  };
+  const CameraRig cam = makeLookAt({0.0f, 0.0f, 5.0f}, {0.0f, 0.0f, -5.0f}, {0.0f, 1.0f, 0.0f});
+  const auto proj = makePerspective(0.85f, 1.0f, 0.2f, 40.0f);
+
+  // Two soft-blend particles sharing the default softBlendPipeline with distinct
+  // lightingInfluence/fogInfluence (forcing 2 separate runs in recordBlendSpriteSpan),
+  // plus two soft-additive batches sharing the default softAdditivePipeline in the
+  // same CommandList recording. Before memoizing bindDepthTexture(), the 2nd draw
+  // updated vfx_particle_soft_pma/set without UPDATE_AFTER_BIND and invalidated the
+  // recording VkCommandBuffer under Fatal VVL.
+  const std::array<VfxParticleInstance, 4> instances{{
+      // 0: Left soft-blend red smoke (run 1)
+      {.centerWidth = {-1.3f, 0.0f, 1.2f, 1.8f},
+       .axisOrAngleHeight = {0.0f, 0.0f, 0.0f, 1.8f},
+       .rgbAlpha = {2.4f, 0.2f, 0.2f, 0.92f},
+       .uvRect = {0.0f, 0.0f, 1.0f, 1.0f},
+       .nextUvAndParams = {0.0f, 0.0f, 0.0f, 1.0f}},
+      // 1: Right soft-blend green smoke (run 2: distinct lightingInfluence breaks batching)
+      {.centerWidth = {+1.3f, 0.0f, 1.2f, 1.8f},
+       .axisOrAngleHeight = {0.0f, 0.0f, 0.0f, 1.8f},
+       .rgbAlpha = {0.2f, 2.4f, 0.2f, 0.92f},
+       .uvRect = {0.0f, 0.0f, 1.0f, 1.0f},
+       .nextUvAndParams = {0.0f, 0.0f, 0.0f, 1.0f}},
+      // 2: Top soft-additive cyan glow (batch 1)
+      {.centerWidth = {0.0f, +1.3f, 1.2f, 1.2f},
+       .axisOrAngleHeight = {0.0f, 0.0f, 0.0f, 1.2f},
+       .rgbAlpha = {0.1f, 1.6f, 2.2f, 0.90f},
+       .uvRect = {0.0f, 0.0f, 1.0f, 1.0f},
+       .nextUvAndParams = {0.0f, 0.0f, 0.0f, 0.8f}},
+      // 3: Bottom soft-additive amber glow (batch 2)
+      {.centerWidth = {0.0f, -1.3f, 1.2f, 1.2f},
+       .axisOrAngleHeight = {0.0f, 0.0f, 0.0f, 1.2f},
+       .rgbAlpha = {2.2f, 1.3f, 0.1f, 0.90f},
+       .uvRect = {0.0f, 0.0f, 1.0f, 1.0f},
+       .nextUvAndParams = {0.0f, 0.0f, 0.0f, 0.8f}},
+  }};
+
+  const std::array<VfxBlendParticleRef, 2> softBlendRefs{{
+      {.sortDistanceSq = distSq(cam.position, {-1.3f, 0.0f, 1.2f}),
+       .instanceIndex = 0U,
+       .renderMode = 0U,
+       .proceduralShape = 0U,
+       .lightingInfluence = 0.92f,
+       .fogInfluence = 0.85f},
+      {.sortDistanceSq = distSq(cam.position, {+1.3f, 0.0f, 1.2f}),
+       .instanceIndex = 1U,
+       .renderMode = 0U,
+       .proceduralShape = 0U,
+       .lightingInfluence = 0.70f,
+       .fogInfluence = 0.55f},
+  }};
+  const std::array<VfxAdditiveBatch, 2> softAddBatches{{
+      {.firstInstance = 2U, .instanceCount = 1U, .renderMode = 0U, .proceduralShape = 0U, .lightingInfluence = 0.0f, .fogInfluence = 0.2f},
+      {.firstInstance = 3U, .instanceCount = 1U, .renderMode = 0U, .proceduralShape = 0U, .lightingInfluence = 0.1f, .fogInfluence = 0.4f},
+  }};
+
+  for (const RenderPath path : {RenderPath::Forward, RenderPath::Deferred}) {
+    const auto out = fx.render(path, cam, proj, sceneItems, instances, {}, {}, softBlendRefs, {}, {}, {}, {}, {},
+                               {}, {}, {}, {}, false, softAddBatches);
+    const auto leftPx = samplePixel(out.rgba, VfxGpuFixture::kExtent, 26U, 64U);
+    const auto rightPx = samplePixel(out.rgba, VfxGpuFixture::kExtent, 102U, 64U);
+    const auto topPx = samplePixel(out.rgba, VfxGpuFixture::kExtent, 64U, 26U);
+    const auto bottomPx = samplePixel(out.rgba, VfxGpuFixture::kExtent, 64U, 102U);
+    INFO("path=" << (path == RenderPath::Forward ? "Forward" : "Deferred")
+                 << " left=(" << int(leftPx[0]) << "," << int(leftPx[1]) << "," << int(leftPx[2]) << ")"
+                 << " right=(" << int(rightPx[0]) << "," << int(rightPx[1]) << "," << int(rightPx[2]) << ")"
+                 << " top=(" << int(topPx[0]) << "," << int(topPx[1]) << "," << int(topPx[2]) << ")"
+                 << " bottom=(" << int(bottomPx[0]) << "," << int(bottomPx[1]) << "," << int(bottomPx[2]) << ")");
+    CHECK(static_cast<int>(leftPx[0]) > static_cast<int>(leftPx[1]) + 80);
+    CHECK(static_cast<int>(rightPx[1]) > static_cast<int>(rightPx[0]) + 80);
+    CHECK(static_cast<int>(topPx[2]) > static_cast<int>(topPx[0]) + 60);
+    CHECK(static_cast<int>(bottomPx[0]) > static_cast<int>(bottomPx[2]) + 60);
+  }
 
   fx.shutdown();
 }

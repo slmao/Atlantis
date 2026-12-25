@@ -23,6 +23,7 @@ class VulkanSampledTexture;
 class VulkanSampler;
 class VulkanHdrColorTarget;
 class VulkanShadowMap;
+class VulkanTexture;
 class VulkanComputePipeline;
 
 // Spec 0059 / ADR-0115 D3: borrowed from the Device that creates the list; both
@@ -336,10 +337,11 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
     const void* colorSource = nullptr;
     // Plan 0027 Milestone 2 (ADR-0072 D-4/D-7): a binding index is always
     // exclusively one resource kind for any given Pipeline's own
-    // descriptor layout (the shadow-map slot never coincides with a
-    // SampledTexture binding), so this parallel field shares the same
-    // per-binding memo slot rather than needing a second array.
+    // descriptor layout (the shadow-map and depth-texture slots never
+    // coincide with a SampledTexture binding), so these parallel fields
+    // share the same per-binding memo slot rather than needing extra arrays.
     const VulkanShadowMap* shadowMap = nullptr;
+    const VulkanTexture* depthTexture = nullptr;
     const VulkanSampler* sampler = nullptr;
   };
   // Plan 0027 Milestone 6 (ADR-0072 D-7): widened from 4 to 5 --
