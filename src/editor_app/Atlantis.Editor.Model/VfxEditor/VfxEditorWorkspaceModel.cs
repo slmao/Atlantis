@@ -359,24 +359,137 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         return res;
     }
 
+    public string? ActiveDocumentPath
+    {
+        get
+        {
+            _session.TryGetDocument(null, out _, out _, out string? path, out _);
+            return path;
+        }
+    }
+
+    public string? GetDocumentPath(string documentId) =>
+        _session.TryGetDocument(documentId, out _, out _, out string? path, out _) ? path : null;
+
+    public IReadOnlyList<string> GetDirtyDocumentIds() =>
+        _session.DocumentIds.Where(id => _session.IsDocumentDirty(id)).ToList();
+
     public VfxEffectDocument OpenFile(string filePath, bool reload = false)
     {
         VfxEffectDocument doc = _session.OpenFile(filePath, reload);
         SyncSelection();
         PreviewMode = StagedProposal is not null ? VfxPreviewMode.SideBySideAB : VfxPreviewMode.DraftA;
+        AppendProtocolLog("ok", "vfx.open", $"opened {doc.Id} from {filePath} (rev {CurrentRevision})");
         SetStatus($"Opened '{doc.Id}' from '{filePath}'.", warning: false);
         StateChanged?.Invoke();
         return doc;
     }
 
-    public VfxSaveResult SaveActive(string? targetPath = null, bool forceOverwrite = false, string? expectedTargetSha256 = null)
+    public VfxSaveResult SaveActive(string? targetPath = null, bool forceOverwrite = false, string? expectedTargetSha256 = null) =>
+        SaveDocumentById(ActiveDocument.Id, targetPath, forceOverwrite, expectedTargetSha256);
+
+    public VfxSaveResult SaveDocumentById(string documentId, string? targetPath = null, bool forceOverwrite = false, string? expectedTargetSha256 = null)
     {
-        VfxSaveResult res = _session.Save(null, targetPath, VfxActorKind.Human, forceOverwrite, expectedTargetSha256);
-        AppendProtocolLog(res.Ok ? "ok" : "warn", "vfx.save", res.Ok ? $"saved {res.SavedPath} rev={res.Revision}" : $"{res.ErrorCode}: {res.Message}");
+        VfxSaveResult res = _session.Save(documentId, targetPath, VfxActorKind.Human, forceOverwrite, expectedTargetSha256);
+        AppendProtocolLog(res.Ok ? "ok" : "warn", "vfx.save", res.Ok ? $"saved {documentId} -> {res.SavedPath} rev={res.Revision}" : $"{res.ErrorCode}: {res.Message}");
         SetStatus(res.Ok ? res.Message : $"{res.ErrorCode}: {res.Message}", warning: !res.Ok);
         StateChanged?.Invoke();
         return res;
     }
+
+    public VfxOperationResult AddEmitterFromPreset(string presetKind)
+    {
+        VfxEffectDocument doc = ActiveDocument;
+        string prefix = (presetKind ?? "billboard").Trim().ToLowerInvariant() switch
+        {
+            "stretched" or "stretchedbillboard" => "sparks",
+            "ribbon" => "ribbon",
+            "mesh" or "3dmesh" => "mesh",
+            "gpucompute" or "gpu" => "gpu_layer",
+            _ => "glow",
+        };
+        string newId = prefix;
+        int n = doc.Emitters.Count + 1;
+        while (doc.FindEmitter(newId) is not null)
+        {
+            newId = $"{prefix}_{n++}";
+        }
+
+        VfxEmitterModel em = VfxEmitterModel.CreatePreset(presetKind ?? "Billboard", newId);
+        int rev = CurrentRevision;
+        string reqId = $"add-em-{++_humanEditSeq:0000}";
+        VfxOperationResult res = _session.CommitAddEmitter(null, rev, reqId, em, VfxActorKind.Human, $"Add {presetKind} emitter '{newId}'");
+        if (res.Ok)
+        {
+            SelectedEmitterId = newId;
+            PreviewMode = VfxPreviewMode.DraftA;
+            AppendProtocolLog("ok", "vfx.add_emitter", $"added {newId} ({em.RenderMode}/{em.SimulationTier}) rev={res.CurrentRevision}");
+            SetStatus($"Added emitter '{newId}' (rev {res.CurrentRevision}).", warning: false);
+            MaybeAutoHotReload();
+        }
+        else
+        {
+            AppendProtocolLog("warn", "vfx.add_emitter", $"{res.ErrorCode}: {res.Message}");
+            SetStatus($"{res.ErrorCode}: {res.Message}", warning: true);
+        }
+        StateChanged?.Invoke();
+        return res;
+    }
+
+    public VfxOperationResult DuplicateSelectedEmitter()
+    {
+        int rev = CurrentRevision;
+        string reqId = $"dup-em-{++_humanEditSeq:0000}";
+        VfxOperationResult res = _session.CommitDuplicateEmitter(null, rev, reqId, SelectedEmitterId, actor: VfxActorKind.Human);
+        if (res.Ok)
+        {
+            string? addedId = res.Transaction?.Changes.FirstOrDefault()?.EmitterId;
+            if (!string.IsNullOrWhiteSpace(addedId)) SelectedEmitterId = addedId;
+            PreviewMode = VfxPreviewMode.DraftA;
+            AppendProtocolLog("ok", "vfx.duplicate_emitter", $"duplicated -> {SelectedEmitterId} rev={res.CurrentRevision}");
+            SetStatus($"Duplicated emitter as '{SelectedEmitterId}' (rev {res.CurrentRevision}).", warning: false);
+            MaybeAutoHotReload();
+        }
+        else
+        {
+            AppendProtocolLog("warn", "vfx.duplicate_emitter", $"{res.ErrorCode}: {res.Message}");
+            SetStatus($"{res.ErrorCode}: {res.Message}", warning: true);
+        }
+        StateChanged?.Invoke();
+        return res;
+    }
+
+    public VfxOperationResult RemoveSelectedEmitter()
+    {
+        string targetId = SelectedEmitterId;
+        int rev = CurrentRevision;
+        string reqId = $"rem-em-{++_humanEditSeq:0000}";
+        VfxOperationResult res = _session.CommitRemoveEmitter(null, rev, reqId, targetId, VfxActorKind.Human);
+        if (res.Ok)
+        {
+            SyncSelection();
+            PreviewMode = VfxPreviewMode.DraftA;
+            AppendProtocolLog("warn", "vfx.remove_emitter", $"removed {targetId} rev={res.CurrentRevision}");
+            SetStatus($"Removed emitter '{targetId}' (rev {res.CurrentRevision}).", warning: false);
+            MaybeAutoHotReload();
+        }
+        else
+        {
+            AppendProtocolLog("warn", "vfx.remove_emitter", $"{res.ErrorCode}: {res.Message}");
+            SetStatus($"{res.ErrorCode}: {res.Message}", warning: true);
+        }
+        StateChanged?.Invoke();
+        return res;
+    }
+
+    public VfxOperationResult CommitRenderMode(string emitterId, VfxRenderKind mode) =>
+        CommitHumanFieldEdit(emitterId, "renderMode", (double)mode);
+
+    public VfxOperationResult CommitBlendMode(string emitterId, VfxBlendKind blend) =>
+        CommitHumanFieldEdit(emitterId, "blendMode", (double)blend);
+
+    public VfxOperationResult CommitSimulationTier(string emitterId, VfxSimulationTierKind tier) =>
+        CommitHumanFieldEdit(emitterId, "simulationTier", (double)tier);
 
     public void SelectEmitter(string emitterId)
     {
