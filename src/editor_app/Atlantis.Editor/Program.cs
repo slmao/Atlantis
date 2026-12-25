@@ -71,6 +71,7 @@ public static class Program
         string? UiProjectRoot = null,
         bool AnimMode = false,
         bool AnimSmoke = false,
+        bool AnimDemo = false,
         string? AnimPath = null,
         AnimationWorkspaceTab AnimInitialTab = AnimationWorkspaceTab.Clip,
         bool VfxMode = false,
@@ -108,6 +109,7 @@ public static class Program
         string? uiSessionPath = null;
         bool animMode = false;
         bool animSmoke = false;
+        bool animDemo = false;
         string? animPath = null;
         AnimationWorkspaceTab animTab = AnimationWorkspaceTab.Clip;
         bool vfxMode = false;
@@ -260,6 +262,10 @@ public static class Program
                     animMode = true;
                     animSmoke = true;
                     break;
+                case "--anim-demo":
+                    animMode = true;
+                    animDemo = true;
+                    break;
                 case "--vfx":
                     vfxMode = true;
                     if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
@@ -296,7 +302,7 @@ public static class Program
         if (animMode)
         {
             return new(null, null, outPath, sessionPath, 0, false, false, scene, "",
-                AnimMode: true, AnimSmoke: animSmoke,
+                AnimMode: true, AnimSmoke: animSmoke, AnimDemo: animDemo,
                 AnimPath: animPath is null ? null : Path.GetFullPath(animPath),
                 AnimInitialTab: animTab);
         }
@@ -462,7 +468,7 @@ public static class Program
         }
         if (parsed.AnimMode)
         {
-            return AppBuilder.Configure(() => new AnimEditorApplication(parsed.AnimPath, parsed.AnimInitialTab, parsed.AnimSmoke))
+            return AppBuilder.Configure(() => new AnimEditorApplication(parsed.AnimPath, parsed.AnimInitialTab, parsed.AnimSmoke, parsed.AnimDemo))
                 .UsePlatformDetect()
                 .StartWithClassicDesktopLifetime(Array.Empty<string>());
         }
@@ -588,12 +594,14 @@ public sealed class AnimEditorApplication : Application
     private readonly string? _path;
     private readonly AnimationWorkspaceTab _initialTab;
     private readonly bool _smoke;
+    private readonly bool _demo;
 
-    public AnimEditorApplication(string? path, AnimationWorkspaceTab initialTab, bool smoke)
+    public AnimEditorApplication(string? path, AnimationWorkspaceTab initialTab, bool smoke, bool demo = false)
     {
         _path = path;
         _initialTab = initialTab;
         _smoke = smoke;
+        _demo = demo;
     }
 
     public override void Initialize()
@@ -602,42 +610,58 @@ public sealed class AnimEditorApplication : Application
         EditorVisuals.Install(this);
     }
 
+    // Spec 0308 R3 / ADR 0342 D2: opening a real path never falls back to showcase demo assets or procedural pose math.
+    internal static void ConfigureWorkspaces(
+        AnimationEditorWorkspaceModel clipWs,
+        AnimationControllerWorkspaceModel ctrlWs,
+        string? path,
+        AnimationWorkspaceTab initialTab,
+        bool explicitDemo)
+    {
+        clipWs.PreviewSocketsProvider = () =>
+            (IReadOnlyList<AnimBoneSocketDoc>?)ctrlWs.Document?.Sockets ?? Array.Empty<AnimBoneSocketDoc>();
+        clipWs.ClipApplied += meta => ctrlWs.AddOrReplaceClipMetadata(meta);
+
+        bool hasRealPath = !string.IsNullOrWhiteSpace(path);
+        if (hasRealPath)
+        {
+            if (Directory.Exists(path))
+            {
+                ctrlWs.LoadProjectDirectory(path);
+                clipWs.LoadProjectAssets(path);
+            }
+            else if (File.Exists(path))
+            {
+                string lower = path.ToLowerInvariant();
+                if (lower.EndsWith(".animcontroller.json", StringComparison.Ordinal))
+                    ctrlWs.OpenControllerFile(path);
+                else if (AnimationProjectIndex.IsClipMetadataFileName(lower))
+                    clipWs.OpenClipMetadataFile(path);
+                else if (lower.EndsWith(".animlib.json", StringComparison.Ordinal))
+                {
+                    if (clipWs.LoadLibraryFile(path) is { } lib) ctrlWs.AddOrReplaceLibrary(lib);
+                }
+            }
+            clipWs.RefreshPreviewSourceKind();
+            ctrlWs.RefreshPreviewSourceKind();
+        }
+        else if (explicitDemo || !hasRealPath)
+        {
+            BootstrapShowcaseWorkspace(clipWs, ctrlWs);
+        }
+
+        clipWs.ActiveTab = initialTab;
+        if (initialTab == AnimationWorkspaceTab.Debug && ctrlWs.ActiveReport is null && ctrlWs.Document is not null)
+            ctrlWs.RunLocalVerification(expectedFinalState: explicitDemo || !hasRealPath ? "Attack" : null);
+    }
+
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var clipWs = new AnimationEditorWorkspaceModel();
             var ctrlWs = new AnimationControllerWorkspaceModel();
-            clipWs.PreviewSocketsProvider = () =>
-                (IReadOnlyList<AnimBoneSocketDoc>?)ctrlWs.Document?.Sockets ?? Array.Empty<AnimBoneSocketDoc>();
-
-            if (!string.IsNullOrWhiteSpace(_path))
-            {
-                if (Directory.Exists(_path))
-                {
-                    ctrlWs.LoadProjectDirectory(_path);
-                    clipWs.LoadProjectAssets(_path);
-                }
-                else if (File.Exists(_path))
-                {
-                    string lower = _path.ToLowerInvariant();
-                    if (lower.EndsWith(".animcontroller.json", StringComparison.Ordinal))
-                        ctrlWs.OpenControllerFile(_path);
-                    else if (AnimationProjectIndex.IsClipMetadataFileName(lower))
-                        clipWs.OpenClipMetadataFile(_path);
-                    else if (lower.EndsWith(".animlib.json", StringComparison.Ordinal))
-                    {
-                        if (clipWs.LoadLibraryFile(_path) is { } lib) ctrlWs.AddOrReplaceLibrary(lib);
-                    }
-                }
-            }
-
-            if (clipWs.Document is null || ctrlWs.Document is null)
-                BootstrapShowcaseWorkspace(clipWs, ctrlWs);
-
-            clipWs.ActiveTab = _initialTab;
-            if (_initialTab == AnimationWorkspaceTab.Debug && ctrlWs.ActiveReport is null)
-                ctrlWs.RunLocalVerification(expectedFinalState: "Attack");
+            ConfigureWorkspaces(clipWs, ctrlWs, _path, _initialTab, _demo);
 
             var win = new AnimationEditorWindow(clipWs, ctrlWs, suppressClosePrompt: _smoke);
             win.Closed += (_, _) => ctrlWs.Dispose();
@@ -697,6 +721,8 @@ public sealed class AnimEditorApplication : Application
         var evaluator = new ShowcaseProceduralPoseEvaluator();
         clipWs.PoseEvaluator = evaluator;
         ctrlWs.SetPoseEvaluator(evaluator);
+        clipWs.MarkShowcaseDemoMode();
+        ctrlWs.MarkShowcaseDemoMode();
 
         if (ctrlWs.Document is null)
         {

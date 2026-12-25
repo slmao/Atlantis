@@ -15,6 +15,16 @@ public enum AnimationWorkspaceTab : byte
     Debug = 2,
 }
 
+// Spec 0308 R3 / ADR 0342 D2: explicit preview source preventing silent showcase fallback on real projects.
+public enum AnimPreviewSourceKind : byte
+{
+    None = 0,
+    DemoShowcase = 1,
+    BindPose = 2,
+    RealTrack = 3,
+    RuntimePreview = 4,
+}
+
 public sealed record AnimPreviewSampleEnvelope(
     ulong SessionId,
     ulong DocumentRevision,
@@ -67,8 +77,11 @@ public sealed class AnimationEditorWorkspaceModel
     private readonly Dictionary<string, string> _indexedClipMetaByClipId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TabInfo> _tabs = new(StringComparer.Ordinal);
     private readonly List<string> _tabOrder = new();
+    private readonly List<string> _missingAssetPrompts = new();
     private IReadOnlyList<AnimDiagnostic> _indexDiagnostics = Array.Empty<AnimDiagnostic>();
     private IAnimPoseEvaluator? _poseEvaluator;
+    private bool _isDemoShowcase;
+    private AnimPreviewSourceKind _previewSourceKind = AnimPreviewSourceKind.None;
     private ulong _reqCounter;
     private ulong _previewReqSeq;
     private ulong _lastAcceptedPreviewSeq;
@@ -103,6 +116,8 @@ public sealed class AnimationEditorWorkspaceModel
     public IReadOnlyList<AnimOpenClipTab> GetDirtyTabs() => GetOpenTabs().Where(static t => t.HasUnsavedChanges).ToArray();
     public AnimSaveResult? LastSaveResult { get; private set; }
     public IReadOnlyList<AnimDiagnostic> IndexDiagnostics => _indexDiagnostics;
+    public AnimPreviewSourceKind PreviewSourceKind => _previewSourceKind;
+    public IReadOnlyList<string> MissingAssetPrompts => _missingAssetPrompts;
     public int UndoDepth => _activeDocId is null ? 0 : _session.GetUndoCount(_activeDocId);
     public int RedoDepth => _activeDocId is null ? 0 : _session.GetRedoCount(_activeDocId);
     public AnimClipValidationReport Validation => _validation;
@@ -140,6 +155,7 @@ public sealed class AnimationEditorWorkspaceModel
         set
         {
             _poseEvaluator = value;
+            RefreshPreviewSourceKind();
             DispatchLivePreviewSample();
             StateChanged?.Invoke();
         }
@@ -147,14 +163,48 @@ public sealed class AnimationEditorWorkspaceModel
     public Func<AnimPreviewSampleEnvelope, AnimPreviewSampleResponse?>? PreviewSampleProvider { get; set; }
     public Func<IReadOnlyList<AnimBoneSocketDoc>>? PreviewSocketsProvider { get; set; }
 
+    public void MarkShowcaseDemoMode()
+    {
+        _isDemoShowcase = true;
+        _missingAssetPrompts.Clear();
+        RefreshPreviewSourceKind();
+        StateChanged?.Invoke();
+    }
+
+    public void RefreshPreviewSourceKind()
+    {
+        if (_isDemoShowcase)
+        {
+            _previewSourceKind = AnimPreviewSourceKind.DemoShowcase;
+        }
+        else if (PreviewSampleProvider is not null)
+        {
+            _previewSourceKind = AnimPreviewSourceKind.RuntimePreview;
+        }
+        else if (_poseEvaluator is not null && !ShowBindPose)
+        {
+            _previewSourceKind = AnimPreviewSourceKind.RealTrack;
+        }
+        else if (_libraries.Any(static l => l.Skeleton.Bones.Count > 0))
+        {
+            _previewSourceKind = AnimPreviewSourceKind.BindPose;
+        }
+        else
+        {
+            _previewSourceKind = AnimPreviewSourceKind.None;
+        }
+    }
+
     public int LoadProjectAssets(string projectRoot, bool openFirstClip = true)
     {
         if (string.IsNullOrWhiteSpace(projectRoot) || (!Directory.Exists(projectRoot) && !File.Exists(projectRoot))) return 0;
         AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(
             projectRoot, new AnimationProjectIndexOptions { TolerateMalformedFiles = true });
 
+        _isDemoShowcase = false;
         ProjectRoot = snapshot.ProjectRoot;
         _indexDiagnostics = snapshot.Errors.Concat(snapshot.Warnings).ToArray();
+        _missingAssetPrompts.Clear();
         _projectClipMetaFiles.Clear();
         _indexedClipMetaByKey.Clear();
         _indexedClipMetaByClipId.Clear();
@@ -171,6 +221,14 @@ public sealed class AnimationEditorWorkspaceModel
 
         if (AnimationProjectIndex.CreatePoseEvaluator(snapshot) is { } loadedEval)
             _poseEvaluator = loadedEval;
+        else
+            _poseEvaluator = null;
+
+        if (snapshot.Libraries.Count == 0)
+            _missingAssetPrompts.Add("Missing animation library (*.animlib.json): import a skeletal glTF/GLB asset.");
+        if (snapshot.AanimFiles.Count == 0)
+            _missingAssetPrompts.Add("Missing cooked clip tracks (*.aanim): preview shows BindPose only until tracks exist.");
+        RefreshPreviewSourceKind();
 
         if (openFirstClip && _cachedDoc is null)
         {
@@ -258,6 +316,7 @@ public sealed class AnimationEditorWorkspaceModel
         int idx = _libraries.FindIndex(l => string.Equals(l.SourceGuid, library.SourceGuid, StringComparison.Ordinal));
         if (idx >= 0) _libraries[idx] = library.Clone();
         else _libraries.Add(library.Clone());
+        RefreshPreviewSourceKind();
         StateChanged?.Invoke();
     }
 
@@ -387,6 +446,7 @@ public sealed class AnimationEditorWorkspaceModel
     public void SetShowBindPose(bool show)
     {
         ShowBindPose = show;
+        RefreshPreviewSourceKind();
         DispatchLivePreviewSample();
         StateChanged?.Invoke();
     }
@@ -541,7 +601,7 @@ public sealed class AnimationEditorWorkspaceModel
         }
         else
         {
-            var sample = new AnimPoseEvalSample(env.ClipId, _cachedDoc?.ClipName ?? string.Empty, env.AbsoluteTimeSeconds, 1.0f, Looping: false);
+            var sample = new AnimPoseEvalSample(env.ClipId, _cachedDoc?.ClipName ?? string.Empty, env.AbsoluteTimeSeconds, 1.0f, Looping: false, _cachedDoc?.SourceGuid ?? string.Empty);
             if (!_poseEvaluator.TryEvaluateTick(skel, new[] { sample }, null, null, 0.0f, out _, out AnimEvaluatedPose finalPose, out _))
             {
                 globals = AnimPoseMath.ComputeBindBoneGlobalMatrices(skel);
@@ -572,7 +632,7 @@ public sealed class AnimationEditorWorkspaceModel
                 for (int k = 0; k < 16; ++k)
                 {
                     float t = start + (end - start) * (k / 15.0f);
-                    var ts = new AnimPoseEvalSample(env.ClipId, _cachedDoc.ClipName, t, 1.0f, Looping: false);
+                    var ts = new AnimPoseEvalSample(env.ClipId, _cachedDoc.ClipName, t, 1.0f, Looping: false, _cachedDoc.SourceGuid);
                     if (_poseEvaluator.TryEvaluateTick(skel, new[] { ts }, null, null, 0.0f, out _, out AnimEvaluatedPose tp, out _) &&
                         tp.GlobalMatrices.Length > 0)
                     {

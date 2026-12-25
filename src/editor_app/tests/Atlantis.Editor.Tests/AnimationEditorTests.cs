@@ -913,5 +913,248 @@ public static partial class Program
               ws.ReportMatchStatus == AnimDebugReportMatchStatus.Matched && !ws.IsHistoricalReadOnlyReport,
             "anim-0305: RunLocalVerification honors tickCount override and matches provenance");
         ws.ExitPlaytestObservation();
+
+        AnimationV11Batch4CoAuthoringAndPreviewSourceChecks();
+    }
+
+    // Spec 0308 / ADR 0342 (V1.1 Batch 4): end-to-end Human-Agent co-authoring acceptance script,
+    // staged review conflict handling, Studio editing parity, and explicit AnimPreviewSourceKind separation.
+    private static void AnimationV11Batch4CoAuthoringAndPreviewSourceChecks()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "atlantis_editor_0308_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            var utf8 = new System.Text.UTF8Encoding(false);
+
+            // 1. CLI --anim-demo parsing and explicit AnimPreviewSourceKind separation (zero silent showcase fallback).
+            Atlantis.Editor.Program.ParsedArgs parsedDemo = Atlantis.Editor.Program.ParseArgs(new[] { "--anim-demo" });
+            Check(parsedDemo.Error is null && parsedDemo.AnimMode && parsedDemo.AnimDemo,
+                "anim-0308: ParseArgs handles --anim-demo");
+
+            string emptyRealDir = Path.Combine(tmp, "empty_real");
+            Directory.CreateDirectory(emptyRealDir);
+            var emptyClipWs = new AnimationEditorWorkspaceModel();
+            using var emptyCtrlWs = new AnimationControllerWorkspaceModel();
+            Atlantis.Editor.AnimEditorApplication.ConfigureWorkspaces(
+                emptyClipWs, emptyCtrlWs, emptyRealDir, AnimationWorkspaceTab.Clip, explicitDemo: false);
+            Check(emptyClipWs.PreviewSourceKind == AnimPreviewSourceKind.None &&
+                  emptyCtrlWs.PreviewSourceKind == AnimPreviewSourceKind.None &&
+                  emptyClipWs.PoseEvaluator is null &&
+                  emptyClipWs.MissingAssetPrompts.Count > 0 &&
+                  emptyCtrlWs.MissingAssetPrompts.Count > 0,
+                "anim-0308: opening empty real project never falls back to DemoShowcase and surfaces missing-asset prompts");
+
+            var demoClipWs = new AnimationEditorWorkspaceModel();
+            using var demoCtrlWs = new AnimationControllerWorkspaceModel();
+            Atlantis.Editor.AnimEditorApplication.ConfigureWorkspaces(
+                demoClipWs, demoCtrlWs, path: null, AnimationWorkspaceTab.Controller, explicitDemo: true);
+            Check(demoClipWs.PreviewSourceKind == AnimPreviewSourceKind.DemoShowcase &&
+                  demoCtrlWs.PreviewSourceKind == AnimPreviewSourceKind.DemoShowcase &&
+                  demoClipWs.PoseEvaluator is not null,
+                "anim-0308: explicitDemo mode explicitly reports DemoShowcase preview source");
+
+            // 2. Full Human-Agent end-to-end co-authoring acceptance script on a real project directory.
+            string projDir = Path.Combine(tmp, "coauthor_proj");
+            Directory.CreateDirectory(projDir);
+            var skel = AnimationLibraryDocument.BuildSkeletonDescriptor("hero", new[]
+            {
+                new SkeletonBoneDoc { Name = "Hips", ParentIndex = -1, BindTranslation = new[] { 0.0f, 1.0f, 0.0f } },
+                new SkeletonBoneDoc { Name = "Spine", ParentIndex = 0, BindTranslation = new[] { 0.0f, 0.3f, 0.0f } },
+                new SkeletonBoneDoc { Name = "RightHand", ParentIndex = 1, BindTranslation = new[] { 0.4f, 0.1f, 0.0f } },
+            });
+            var lib = new AnimationLibraryDocument
+            {
+                SourceGuid = "55000001-0000-4000-8000-000000000308",
+                Skeleton = skel,
+                Clips =
+                {
+                    new AnimationLibraryClipDoc { ClipId = "clip_idle", SourceKey = "Idle", Name = "Idle", DurationSeconds = 1.0f, SkeletonSignature = skel.Signature, LoopDefault = true },
+                    new AnimationLibraryClipDoc { ClipId = "clip_walk", SourceKey = "Walk", Name = "Walk", DurationSeconds = 0.8f, SkeletonSignature = skel.Signature, LoopDefault = true },
+                    new AnimationLibraryClipDoc { ClipId = "clip_run", SourceKey = "Run", Name = "Run", DurationSeconds = 0.5f, SkeletonSignature = skel.Signature, LoopDefault = true },
+                },
+            };
+            AnimationControllerDocument ctrl = AnimationControllerCompiler.CreateLocomotionTemplate(
+                "ctrl_coauthor", skel.Signature, lib.Clips[0], lib.Clips[1], lib.Clips[2]);
+            ctrl.Sockets.Add(new AnimBoneSocketDoc
+            {
+                Id = "sock_hand", Name = "RightHandSocket", BoneName = "RightHand",
+                LocalPosition = new[] { 0.0f, 0.0f, 0.05f }, LocalRotationXyzw = new[] { 0f, 0f, 0f, 1f }, LocalScale = new[] { 1f, 1f, 1f },
+            });
+            var walkMeta = new AnimationClipMetadataDocument
+            {
+                SourceGuid = lib.SourceGuid,
+                DocumentId = "clip_walk.clipmeta",
+                ClipId = "clip_walk",
+                ClipName = "Walk",
+                SourceDurationSeconds = 0.8f,
+                Events = { new AnimClipEventDoc { Id = "ev_step", Name = "FootL", TrackName = "footsteps", TimeSeconds = 0.2f, EventId = 11 } },
+            };
+            var binding = new AnimatorBindingDocument
+            {
+                BindingId = "hero_bind",
+                EntityGuid = "11111111-2222-4333-8444-555555550308",
+                ControllerId = "ctrl_coauthor",
+                SkeletonSignature = skel.Signature,
+            };
+            File.WriteAllText(Path.Combine(projDir, "hero.animlib.json"), lib.Serialize(), utf8);
+            File.WriteAllText(Path.Combine(projDir, "ctrl_coauthor.animcontroller.json"), ctrl.Serialize(), utf8);
+            File.WriteAllText(Path.Combine(projDir, "walk.clipmeta.json"), walkMeta.Serialize(), utf8);
+            File.WriteAllText(Path.Combine(projDir, "hero.animbinding.json"), binding.Serialize(), utf8);
+
+            var clipWs = new AnimationEditorWorkspaceModel();
+            using var ctrlWs = new AnimationControllerWorkspaceModel(
+                new AnimSessionPolicy { Mode = AnimPolicyMode.ProposeOnly, AllowAiDiskSave = false, AllowAiUndoHumanCommits = false });
+            Atlantis.Editor.AnimEditorApplication.ConfigureWorkspaces(
+                clipWs, ctrlWs, projDir, AnimationWorkspaceTab.Controller, explicitDemo: false);
+
+            Check(clipWs.PreviewSourceKind == AnimPreviewSourceKind.BindPose &&
+                  ctrlWs.PreviewSourceKind == AnimPreviewSourceKind.BindPose &&
+                  ctrlWs.Bindings.Count == 1 && ctrlWs.ActiveBindingId == "hero_bind",
+                "anim-0308: real project without .aanim shows explicit BindPose preview source and loads binding");
+
+            // Studio helpers: create BoneMask, paint weight, create Socket, edit Binding.
+            Check(ctrlWs.CreateBoneMask("UpperBody", "Spine").Ok && ctrlWs.Document!.BoneMasks.Count == 1,
+                "anim-0308: CreateBoneMask commits cleanly");
+            Check(ctrlWs.SetBoneMaskWeight(ctrlWs.Document!.BoneMasks[0].Id, "RightHand", 0.75f).Ok,
+                "anim-0308: SetBoneMaskWeight paints bone override");
+            Check(ctrlWs.CreateSocket("LeftProp", "Hips", new[] { 0.1f, 0.2f, 0.3f }).Ok && ctrlWs.Document!.Sockets.Count == 2,
+                "anim-0308: CreateSocket commits cleanly");
+            Check(ctrlWs.SelectBinding("hero_bind") && ctrlWs.SetBindingController("hero_bind", "ctrl_coauthor").Ok,
+                "anim-0308: SelectBinding & SetBindingController commit through AssetSession");
+
+            // Human locks footsteps track on Walk clip metadata and applies to Controller workspace.
+            Check(clipWs.SetTrackLocked("footsteps", true).Ok && clipWs.TryApplyPublish(out _),
+                "anim-0308: Human locks footsteps track and applies to controller session");
+
+            // Start loopback server sharing both ClipSession and AssetSession.
+            string sessionFile = Path.Combine(tmp, "studio-session.json");
+            AnimationAuthoringServer srv = ctrlWs.StartLoopbackServer(projDir, sessionFile, clipSession: clipWs.Session);
+            using var agent = new AnimationAuthoringClient(srv.Discovery);
+            string AgentCall(string method, string paramsJson) => agent.CallRaw(method, w =>
+            {
+                using JsonDocument pd = JsonDocument.Parse(paramsJson);
+                foreach (JsonProperty prop in pd.RootElement.EnumerateObject()) prop.WriteTo(w);
+            });
+
+            // Agent inspects workspace and proposes Walk->Run threshold 3.0 -> 2.8 via anim.compare(stageForReview=true).
+            using (JsonDocument desc = JsonDocument.Parse(AgentCall("anim.describe", "{}")))
+            {
+                Check(desc.RootElement.GetProperty("ok").GetBoolean() &&
+                      desc.RootElement.GetProperty("libraries")[0].GetProperty("clips").GetArrayLength() == 3 &&
+                      desc.RootElement.GetProperty("clipMetadata").GetArrayLength() == 1 &&
+                      desc.RootElement.GetProperty("bindings").GetArrayLength() == 1,
+                    "anim-0308: Agent anim.describe discovers clips, clipMetadata, and bindings from Studio");
+            }
+
+            var rampScript = new AnimationInputScript
+            {
+                ScriptId = "coauthor_ramp",
+                FixedDeltaSeconds = 0.05f,
+                TickCount = 20UL,
+                InitialBools = { ["Grounded"] = true },
+                InitialFloats = { ["Speed"] = 1.5f },
+                Events =
+                {
+                    new AnimInputEvent { Tick = 5UL, Action = AnimInputActionKind.SetFloat, TargetName = "Speed", FloatValue = 2.9f },
+                    new AnimInputEvent { Tick = 14UL, Action = AnimInputActionKind.SetFloat, TargetName = "Speed", FloatValue = 3.5f },
+                },
+            };
+            string stageReq = $$$"""
+                {
+                  "document": "ctrl_coauthor",
+                  "actor": "Ai",
+                  "stageForReview": true,
+                  "summary": "Tune Walk->Run threshold 3.0 -> 2.8",
+                  "operations": [
+                    {
+                      "kind": "setTransitionField",
+                      "targetId": "tr_walk_run",
+                      "field": "conditions",
+                      "value": "[{\"paramId\":\"p_speed\",\"op\":\"GreaterOrEqual\",\"thresholdFloat\":2.8}]"
+                    }
+                  ],
+                  "script": {{{rampScript.Serialize()}}}
+                }
+                """;
+            using (JsonDocument cmp = JsonDocument.Parse(AgentCall("anim.compare", stageReq)))
+            {
+                Check(cmp.RootElement.GetProperty("ok").GetBoolean() && cmp.RootElement.GetProperty("stagedForReview").GetBoolean(),
+                    "anim-0308: Agent stages Walk->Run proposal under ProposeOnly");
+            }
+
+            Check(ctrlWs.StagedProposal is not null && !ctrlWs.StagedProposal.IsStale &&
+                  ctrlWs.StagedProposal.CompareReport is not null &&
+                  ctrlWs.StagedProposal.CompareReport.StateFirstEntryDiffs.Any(static d => d.StateName == "Run" && d.DeltaTicks < 0L) &&
+                  ctrlWs.StagedProposal.CompareReport.DuplicateEventTicksB.Count == 0,
+                "anim-0308: Studio StagedProposal surfaces earlier Run entry and zero duplicate footsteps");
+
+            // Agent disk save is denied under AllowAiDiskSave=false.
+            using (JsonDocument saveDeny = JsonDocument.Parse(AgentCall("anim.save", """{"document":"ctrl_coauthor","actor":"Ai"}""")))
+            {
+                Check(!saveDeny.RootElement.GetProperty("ok").GetBoolean() &&
+                      saveDeny.RootElement.GetProperty("error").GetString() == "ScopeDenied",
+                    "anim-0308: Agent disk save denied by policy");
+            }
+
+            // Human accepts staged proposal -> Walk->Run threshold becomes 2.8 with Actor=Ai recorded for selective undo.
+            AnimCommitResult accepted = ctrlWs.AcceptStagedProposal();
+            Check(accepted.Ok && ctrlWs.StagedProposal is null && ctrlWs.LastAiCommitRevision == accepted.Revision &&
+                  MathF.Abs(ctrlWs.Document!.Transitions.Single(static t => t.Id == "tr_walk_run").Conditions[0].ThresholdFloat - 2.8f) < 1e-4f,
+                "anim-0308: Human accepts staged proposal under ProposeOnly and records LastAiCommitRevision");
+
+            // Even under ScopedAutoApply, Agent cannot mutate Human-locked footsteps track on Walk clip metadata.
+            ctrlWs.Session.Policy = new AnimSessionPolicy { Mode = AnimPolicyMode.ScopedAutoApply, AllowAiDiskSave = false, AllowAiUndoHumanCommits = false };
+            using (JsonDocument clipLockRes = JsonDocument.Parse(AgentCall("anim.commit",
+                $$$"""{"documentKind":"clip","document":"clip_walk.clipmeta","expectedRevision":{{{clipWs.Revision}}},"requestId":"ai-foot-deny","actor":"Ai","operations":[{"kind":"addEvent","event":{"id":"ev_bad","name":"Bad","trackName":"footsteps","timeSeconds":0.4,"eventId":99}}]}""")))
+            {
+                Check(!clipLockRes.RootElement.GetProperty("ok").GetBoolean() &&
+                      clipLockRes.RootElement.GetProperty("diagnostics")[0].GetProperty("code").GetString() == "TargetLocked",
+                    "anim-0308: Agent blocked from mutating Human-locked footsteps track with TargetLocked");
+            }
+
+            // Human concurrently edits RightHandSocket LocalPosition, then selectively undoes ONLY the AI transaction!
+            AnimBoneSocketDoc movedSocket = ctrlWs.Document!.Sockets.Single(static s => s.Id == "sock_hand").Clone();
+            movedSocket.LocalPosition = new[] { 0.0f, 0.0f, 0.25f };
+            Check(ctrlWs.SetSocket(movedSocket).Ok, "anim-0308: Human edits RightHandSocket concurrently");
+
+            AnimCommitResult undoAi = ctrlWs.UndoAiTransaction();
+            Check(undoAi.Ok &&
+                  MathF.Abs(ctrlWs.Document!.Transitions.Single(static t => t.Id == "tr_walk_run").Conditions[0].ThresholdFloat - 3.0f) < 1e-4f &&
+                  MathF.Abs(ctrlWs.Document!.Sockets.Single(static s => s.Id == "sock_hand").LocalPosition[2] - 0.25f) < 1e-4f &&
+                  clipWs.Document!.Events.Count == 1 && clipWs.Document!.Locks.Any(static l => l.TrackName == "footsteps"),
+                "anim-0308: UndoAiTransaction reverts AI threshold to 3.0 while preserving Human RightHandSocket edit and locked footsteps");
+
+            // 3. Stale proposal conflict detection & rejection.
+            using (JsonDocument cmp2 = JsonDocument.Parse(AgentCall("anim.compare", stageReq)))
+                Check(cmp2.RootElement.GetProperty("stagedForReview").GetBoolean(), "anim-0308: second proposal staged");
+            Check(ctrlWs.SetStateField("st_idle", "speed", "1.1").Ok, "anim-0308: Human advances controller revision");
+            Check(ctrlWs.StagedProposal is { IsStale: true }, "anim-0308: advancing revision marks StagedProposal stale");
+            AnimCommitResult staleAccept = ctrlWs.AcceptStagedProposal();
+            Check(!staleAccept.Ok && staleAccept.Diagnostics.Any(static d => d.Code == AnimErrorCode.StaleRevision),
+                "anim-0308: AcceptStagedProposal blocks stale proposal with StaleRevision");
+            ctrlWs.RejectStagedProposal();
+            Check(ctrlWs.StagedProposal is null, "anim-0308: RejectStagedProposal clears stale proposal");
+
+            // 4. Human applies 2.8 threshold, saves atomically, reopens fresh workspace, and verifies CLI/Editor parity!
+            Check(ctrlWs.SetTransitionConditions("tr_walk_run", new[] { new AnimConditionDoc { ParamId = "p_speed", Op = AnimConditionOp.GreaterOrEqual, ThresholdFloat = 2.8f } }).Ok,
+                "anim-0308: SetTransitionConditions applies 2.8 threshold");
+            Check(ctrlWs.Save().Ok && clipWs.Save().Ok, "anim-0308: Human atomic save succeeds for controller and clip metadata");
+
+            using var reopenedCtrl = new AnimationControllerWorkspaceModel();
+            reopenedCtrl.LoadProjectDirectory(projDir);
+            AnimVerificationReport? studioRep = reopenedCtrl.RunLocalVerification(rampScript, expectedFinalState: "Run");
+            AnimVerificationReport batchRep = AnimationBatchVerifier.RunOnDirectory(
+                projDir, rampScript, new AnimBatchVerifyOptions(ExpectedFinalState: "Run", AllowUnmeasuredPose: true));
+            Check(studioRep is not null && studioRep.Ok && batchRep.Ok &&
+                  studioRep.RecordedTicks.Select(static t => t.ActiveStateName).SequenceEqual(batchRep.RecordedTicks.Select(static t => t.ActiveStateName)) &&
+                  studioRep.RecordedTicks.Sum(static t => t.FiredEventCount) == batchRep.RecordedTicks.Sum(static t => t.FiredEventCount),
+                "anim-0308: reopened Studio RunLocalVerification matches AnimationBatchVerifier.RunOnDirectory state and event trajectories");
+            reopenedCtrl.ExitPlaytestObservation();
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
     }
 }

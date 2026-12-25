@@ -159,6 +159,9 @@ public sealed class AnimationClipMetadataSession
         return doc.Clone();
     }
 
+    public IReadOnlyList<string> ListDocumentIds() =>
+        _docs.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToArray();
+
     public AnimationClipMetadataDocument? Read(string documentId) =>
         _docs.TryGetValue(documentId, out DocEntry? e) ? e.Document.Clone() : null;
 
@@ -328,17 +331,21 @@ public sealed class AnimationClipMetadataSession
         return receipt;
     }
 
-    public AnimCommitResult Undo(string documentId, AnimActorKind actor = AnimActorKind.Human)
+    public AnimCommitResult Undo(string documentId, AnimActorKind actor = AnimActorKind.Human, bool allowAiUndoHuman = false)
     {
         if (!_docs.TryGetValue(documentId, out DocEntry? e))
         {
             return new AnimCommitResult { Ok = false, Actor = actor, Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.DocumentNotFound, documentId, Message: "Document not open.") } };
         }
+        if (actor == AnimActorKind.Ai && AiPolicyMode != AnimPolicyMode.ScopedAutoApply)
+            return new AnimCommitResult { Ok = false, Revision = e.Document.Revision, Actor = actor, Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.ScopeDenied, documentId, "policy", Message: $"AI undo denied under policy mode {AiPolicyMode}.") } };
         TxRecord? tx = e.History.LastOrDefault(static h => !h.IsUndone);
         if (tx is null)
         {
             return new AnimCommitResult { Ok = false, Revision = e.Document.Revision, Actor = actor, Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.NothingToUndo, documentId, Message: "Nothing to undo.") } };
         }
+        if (actor == AnimActorKind.Ai && tx.Actor == AnimActorKind.Human && !allowAiUndoHuman)
+            return new AnimCommitResult { Ok = false, Revision = e.Document.Revision, Actor = actor, Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.ScopeDenied, documentId, "actor", Message: "AI cannot undo a Human clip transaction.") } };
         ApplyOutcome o = ApplyOperationsToClone(e.Document, tx.InverseOps, AnimActorKind.Human, allowInvalidDraft: true);
         if (o.Candidate is null)
         {
@@ -355,17 +362,21 @@ public sealed class AnimationClipMetadataSession
         return new AnimCommitResult { Ok = true, Revision = e.Document.Revision, Actor = actor, SemanticHash = e.Document.ComputeSemanticHash(), Diffs = o.Diffs };
     }
 
-    public AnimCommitResult Redo(string documentId, AnimActorKind actor = AnimActorKind.Human)
+    public AnimCommitResult Redo(string documentId, AnimActorKind actor = AnimActorKind.Human, bool allowAiUndoHuman = false)
     {
         if (!_docs.TryGetValue(documentId, out DocEntry? e))
         {
             return new AnimCommitResult { Ok = false, Actor = actor, Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.DocumentNotFound, documentId, Message: "Document not open.") } };
         }
+        if (actor == AnimActorKind.Ai && AiPolicyMode != AnimPolicyMode.ScopedAutoApply)
+            return new AnimCommitResult { Ok = false, Revision = e.Document.Revision, Actor = actor, Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.ScopeDenied, documentId, "policy", Message: $"AI redo denied under policy mode {AiPolicyMode}.") } };
         TxRecord? tx = e.History.FirstOrDefault(static h => h.IsUndone);
         if (tx is null)
         {
             return new AnimCommitResult { Ok = false, Revision = e.Document.Revision, Actor = actor, Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.NothingToRedo, documentId, Message: "Nothing to redo.") } };
         }
+        if (actor == AnimActorKind.Ai && tx.Actor == AnimActorKind.Human && !allowAiUndoHuman)
+            return new AnimCommitResult { Ok = false, Revision = e.Document.Revision, Actor = actor, Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.ScopeDenied, documentId, "actor", Message: "AI cannot redo a Human clip transaction.") } };
         ApplyOutcome o = ApplyOperationsToClone(e.Document, tx.ForwardOps, AnimActorKind.Human, allowInvalidDraft: true);
         if (o.Candidate is null)
         {

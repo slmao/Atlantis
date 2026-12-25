@@ -62,6 +62,9 @@ internal static class Program
                 case "anim-v11-b3":
                     RunV11Batch3VerificationAndPublishSuite(cliDll);
                     break;
+                case "anim-v11-b4":
+                    RunV11Batch4CoAuthoringSuite();
+                    break;
                 case "all":
                     RunClockEventsSuite();
                     RunAuthoringSuite();
@@ -73,6 +76,7 @@ internal static class Program
                     RunA6ReleaseAcceptanceSuite(cliDll);
                     RunV11Batch2ClipIdSuite();
                     RunV11Batch3VerificationAndPublishSuite(cliDll);
+                    RunV11Batch4CoAuthoringSuite();
                     break;
                 default:
                     Console.Error.WriteLine($"Unknown suite '{args[0]}'.");
@@ -4471,6 +4475,307 @@ internal static class Program
                 var (rcTamper, outTamper) = RunCli(cliDll, "release-check", "--isolated-package", isolatedPkg, "--script", scriptPath);
                 Assert(rcTamper == 2 && !AnimVerificationReport.Deserialize(outTamper).Ok,
                     "0305: tampered anim_dependencies.json digest must fail isolated release-check");
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Spec 0308 / ADR 0342 (V1.1 Batch 4): AssetDocumentSession, loopback parity,
+    // clip-metadata-aware anim.compare stateFirstEntryDiffs & stageForReview.
+    // -------------------------------------------------------------------------
+    private static void RunV11Batch4CoAuthoringSuite()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "atlantis_anim_b4_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            var utf8 = new UTF8Encoding(false);
+
+            // 1. AnimationAssetDocumentSession: binding & override single-writer, policy, selective undo, atomic save.
+            var assetSession = new AnimationAssetDocumentSession
+            {
+                Policy = new AnimSessionPolicy { Mode = AnimPolicyMode.ProposeOnly, AllowAiDiskSave = false, AllowAiUndoHumanCommits = false },
+            };
+            string bindPath = Path.Combine(tmp, "hero.animbinding.json");
+            var binding = new AnimatorBindingDocument
+            {
+                BindingId = "hero_bind",
+                EntityGuid = "11111111-2222-4333-8444-555555550308",
+                ControllerId = "ctrl_old",
+                SkeletonSignature = "humanoid_v1",
+            };
+            File.WriteAllText(bindPath, binding.Serialize(), utf8);
+            assetSession.OpenBindingFile(bindPath);
+
+            AnimPreviewResult bindPrev = assetSession.PreviewDiff(new AnimAssetCommitRequest
+            {
+                DocumentId = "hero_bind", Kind = AnimAssetDocKind.Binding, ExpectedRevision = 1UL, Actor = AnimActorKind.Human,
+                Operations = new[] { AnimAssetOperation.SetControllerId("ctrl_hero") },
+            });
+            Assert(bindPrev.Ok && bindPrev.Diffs.Count == 1 && assetSession.GetRevision(AnimAssetDocKind.Binding, "hero_bind") == 1UL,
+                "0308: asset PreviewDiff returns diff without mutating revision");
+
+            AnimCommitResult bindC1 = assetSession.Commit(new AnimAssetCommitRequest
+            {
+                DocumentId = "hero_bind", Kind = AnimAssetDocKind.Binding, ExpectedRevision = 1UL, RequestId = "b-c1",
+                Actor = AnimActorKind.Human, Summary = "bind hero",
+                Operations = new[] { AnimAssetOperation.SetControllerId("ctrl_hero") },
+            });
+            Assert(bindC1.Ok && bindC1.Revision == 2UL && !bindC1.Replayed && assetSession.ReadBinding("hero_bind")!.ControllerId == "ctrl_hero",
+                "0308: Human binding commit advances to rev 2");
+
+            AnimCommitResult bindReplay = assetSession.Commit(new AnimAssetCommitRequest
+            {
+                DocumentId = "hero_bind", Kind = AnimAssetDocKind.Binding, ExpectedRevision = 1UL, RequestId = "b-c1",
+                Actor = AnimActorKind.Human, Summary = "bind hero",
+                Operations = new[] { AnimAssetOperation.SetControllerId("ctrl_hero") },
+            });
+            Assert(bindReplay.Ok && bindReplay.Replayed && bindReplay.Revision == 2UL, "0308: asset commit idempotent replay");
+
+            AnimCommitResult bindStale = assetSession.Commit(new AnimAssetCommitRequest
+            {
+                DocumentId = "hero_bind", Kind = AnimAssetDocKind.Binding, ExpectedRevision = 1UL, RequestId = "b-stale",
+                Actor = AnimActorKind.Human, Operations = new[] { AnimAssetOperation.SetControllerId("ctrl_other") },
+            });
+            Assert(!bindStale.Ok && bindStale.Diagnostics.Any(static d => d.Code == AnimErrorCode.StaleRevision),
+                "0308: asset commit rejects stale revision");
+
+            AnimCommitResult aiProposeDenied = assetSession.Commit(new AnimAssetCommitRequest
+            {
+                DocumentId = "hero_bind", Kind = AnimAssetDocKind.Binding, ExpectedRevision = 2UL, RequestId = "b-ai-deny",
+                Actor = AnimActorKind.Ai, Operations = new[] { AnimAssetOperation.SetOverrideMapId("ov_boss") },
+            });
+            Assert(!aiProposeDenied.Ok && aiProposeDenied.Diagnostics.Any(static d => d.Code == AnimErrorCode.ScopeDenied),
+                "0308: ProposeOnly blocks AI commit on binding");
+
+            assetSession.Policy = new AnimSessionPolicy { Mode = AnimPolicyMode.ScopedAutoApply, AllowAiDiskSave = false, AllowAiUndoHumanCommits = false };
+            AnimCommitResult aiBindCommit = assetSession.Commit(new AnimAssetCommitRequest
+            {
+                DocumentId = "hero_bind", Kind = AnimAssetDocKind.Binding, ExpectedRevision = 2UL, RequestId = "b-ai-ok",
+                Actor = AnimActorKind.Ai, Summary = "set override",
+                Operations = new[] { AnimAssetOperation.SetOverrideMapId("ov_boss") },
+            });
+            Assert(aiBindCommit.Ok && aiBindCommit.Revision == 3UL && assetSession.ReadBinding("hero_bind")!.OverrideMapId == "ov_boss",
+                "0308: ScopedAutoApply allows AI commit on binding");
+
+            AnimCommitResult aiUndoHumanDenied = assetSession.Undo(new AnimAssetUndoRequest
+            {
+                DocumentId = "hero_bind", Kind = AnimAssetDocKind.Binding, ExpectedRevision = 3UL, RequestId = "b-ai-u-human",
+                Actor = AnimActorKind.Ai, TargetRevision = 2UL,
+            });
+            Assert(!aiUndoHumanDenied.Ok && aiUndoHumanDenied.Diagnostics.Any(static d => d.Code == AnimErrorCode.ScopeDenied),
+                "0308: AI cannot undo Human binding commit when AllowAiUndoHumanCommits=false");
+
+            AnimCommitResult aiUndoOwn = assetSession.Undo(new AnimAssetUndoRequest
+            {
+                DocumentId = "hero_bind", Kind = AnimAssetDocKind.Binding, ExpectedRevision = 3UL, RequestId = "b-ai-u-own",
+                Actor = AnimActorKind.Ai, TargetRevision = 3UL,
+            });
+            Assert(aiUndoOwn.Ok && aiUndoOwn.Revision == 4UL && assetSession.ReadBinding("hero_bind")!.OverrideMapId == string.Empty &&
+                   assetSession.ReadBinding("hero_bind")!.ControllerId == "ctrl_hero",
+                "0308: AI selective undo reverts AI binding edit while preserving Human edit");
+
+            AnimCommitResult aiRedo = assetSession.Redo(new AnimAssetUndoRequest
+            {
+                DocumentId = "hero_bind", Kind = AnimAssetDocKind.Binding, ExpectedRevision = 4UL, RequestId = "b-ai-redo",
+                Actor = AnimActorKind.Ai, TargetRevision = 3UL,
+            });
+            Assert(aiRedo.Ok && aiRedo.Revision == 5UL && assetSession.ReadBinding("hero_bind")!.OverrideMapId == "ov_boss",
+                "0308: asset Redo restores undone commit");
+
+            AnimSaveResult aiSaveDenied = assetSession.Save(AnimAssetDocKind.Binding, "hero_bind", actor: AnimActorKind.Ai);
+            Assert(!aiSaveDenied.Ok && aiSaveDenied.Diagnostics.Any(static d => d.Code == AnimErrorCode.ScopeDenied),
+                "0308: AI disk save denied on asset session when AllowAiDiskSave=false");
+            AnimSaveResult humanSave = assetSession.Save(AnimAssetDocKind.Binding, "hero_bind", actor: AnimActorKind.Human);
+            Assert(humanSave.Ok && humanSave.SavedRevision == 5UL, "0308: Human atomic binding save succeeds");
+            File.WriteAllText(bindPath, File.ReadAllText(bindPath, utf8) + " ", utf8);
+            AnimSaveResult extConflict = assetSession.Save(AnimAssetDocKind.Binding, "hero_bind", actor: AnimActorKind.Human);
+            Assert(!extConflict.Ok && extConflict.Diagnostics.Any(static d => d.Code == AnimErrorCode.DiskModifiedExternally),
+                "0308: asset save detects DiskModifiedExternally");
+            Assert(assetSession.Save(AnimAssetDocKind.Binding, "hero_bind", forceOverwrite: true, actor: AnimActorKind.Human).Ok,
+                "0308: asset save forceOverwrite succeeds");
+
+            var ovDoc = new AnimatorOverrideMapDocument
+            {
+                OverrideId = "ov_boss", BaseControllerId = "ctrl_hero", SkeletonSignature = "humanoid_v1",
+            };
+            assetSession.OpenOverride(ovDoc, Path.Combine(tmp, "boss.animoverride.json"));
+            AnimCommitResult ovC1 = assetSession.Commit(new AnimAssetCommitRequest
+            {
+                DocumentId = "ov_boss", Kind = AnimAssetDocKind.Override, ExpectedRevision = 1UL, RequestId = "ov-c1",
+                Actor = AnimActorKind.Human,
+                Operations = new[] { AnimAssetOperation.UpsertOverrideEntry(new AnimClipOverrideEntry { StateId = "st_walk", TargetClipId = "clip_run", TargetClipRef = "Run" }) },
+            });
+            Assert(ovC1.Ok && assetSession.ReadOverride("ov_boss")!.Entries.Count == 1, "0308: override upsert commits cleanly");
+
+            // 2. Enriched anim.describe, documentKind routing, clip-metadata-aware anim.compare & stageForReview over loopback.
+            var skel = AnimationLibraryDocument.BuildSkeletonDescriptor("hero", new[]
+            {
+                new SkeletonBoneDoc { Name = "Hips", ParentIndex = -1, BindTranslation = new[] { 0f, 1f, 0f } },
+                new SkeletonBoneDoc { Name = "Spine", ParentIndex = 0, BindTranslation = new[] { 0f, 0.3f, 0f } },
+                new SkeletonBoneDoc { Name = "RightHand", ParentIndex = 1, BindTranslation = new[] { 0.4f, 0.1f, 0f } },
+            });
+            var lib = new AnimationLibraryDocument
+            {
+                SourceGuid = "55000001-0000-4000-8000-000000000308",
+                Skeleton = skel,
+                Clips =
+                {
+                    new AnimationLibraryClipDoc { ClipId = "clip_idle", SourceKey = "Idle", Name = "Idle", DurationSeconds = 1.0f, SkeletonSignature = skel.Signature, LoopDefault = true },
+                    new AnimationLibraryClipDoc { ClipId = "clip_walk", SourceKey = "Walk", Name = "Walk", DurationSeconds = 0.8f, SkeletonSignature = skel.Signature, LoopDefault = true },
+                    new AnimationLibraryClipDoc { ClipId = "clip_run", SourceKey = "Run", Name = "Run", DurationSeconds = 0.5f, SkeletonSignature = skel.Signature, LoopDefault = true },
+                },
+            };
+            AnimationControllerDocument ctrl = AnimationControllerCompiler.CreateLocomotionTemplate(
+                "ctrl_hero", skel.Signature, lib.Clips[0], lib.Clips[1], lib.Clips[2]);
+
+            var ctrlSession = new AnimationAuthoringSession
+            {
+                Policy = new AnimSessionPolicy { Mode = AnimPolicyMode.ScopedAutoApply, AllowAiDiskSave = false, AllowAiUndoHumanCommits = false },
+            };
+            ctrlSession.Open(ctrl);
+
+            var clipSession = new AnimationClipMetadataSession();
+            var walkMeta = new AnimationClipMetadataDocument
+            {
+                SourceGuid = lib.SourceGuid,
+                DocumentId = "clip_walk.clipmeta",
+                ClipId = "clip_walk",
+                ClipName = "Walk",
+                SourceDurationSeconds = 0.8f,
+                Events = { new AnimClipEventDoc { Id = "ev_step_l", Name = "FootL", TrackName = "footsteps", TimeSeconds = 0.2f, EventId = 11 } },
+            };
+            clipSession.Open(walkMeta);
+            Assert(clipSession.Commit(new AnimClipCommitRequest
+            {
+                DocumentId = "clip_walk.clipmeta", ExpectedRevision = 1UL, RequestId = "lock-foot", Actor = AnimActorKind.Human,
+                Operations = new[] { AnimClipOperation.SetLock(new AnimClipLockEntry { TargetKind = AnimClipLockTargetKind.EventTrack, TargetId = "footsteps", TrackName = "footsteps", Owner = "Human", Reason = "Locked" }) },
+            }).Ok, "0308: Human locks footsteps track on Walk clip metadata");
+
+            AnimStagedProposalHandoff? receivedHandoff = null;
+            string sessionFile = Path.Combine(tmp, "b4-session.json");
+            using var server = new AnimationAuthoringServer(ctrlSession, tmp, sessionFile)
+            {
+                LibrariesProvider = () => new[] { lib },
+                ClipSession = clipSession,
+                AssetSession = assetSession,
+                ProposalStaged = h => receivedHandoff = h,
+            };
+            using var client = new AnimationAuthoringClient(server.Discovery);
+            string CallLoopback(string method, string paramsJson) => client.CallRaw(method, w =>
+            {
+                using JsonDocument pd = JsonDocument.Parse(paramsJson);
+                foreach (JsonProperty prop in pd.RootElement.EnumerateObject()) prop.WriteTo(w);
+            });
+
+            using (JsonDocument desc = JsonDocument.Parse(CallLoopback("anim.describe", "{}")))
+            {
+                JsonElement r = desc.RootElement;
+                Assert(r.GetProperty("ok").GetBoolean(), "0308: anim.describe succeeds");
+                Assert(r.GetProperty("documentKinds").GetArrayLength() == 4, "0308: anim.describe exposes 4 documentKinds");
+                Assert(r.GetProperty("operationKinds").GetArrayLength() == Enum.GetValues<AnimOperationKind>().Length,
+                    "0308: anim.describe exposes exact closed controller operationKinds");
+                JsonElement firstLib = r.GetProperty("libraries")[0];
+                Assert(firstLib.GetProperty("clips").GetArrayLength() == 3 &&
+                       firstLib.GetProperty("clips")[1].GetProperty("clipId").GetString() == "clip_walk" &&
+                       firstLib.GetProperty("bones").GetArrayLength() == 3,
+                    "0308: anim.describe exposes library clips and skeleton bones");
+                Assert(r.GetProperty("clipMetadata").GetArrayLength() == 1 &&
+                       r.GetProperty("bindings").GetArrayLength() == 1 &&
+                       r.GetProperty("overrides").GetArrayLength() == 1,
+                    "0308: anim.describe exposes clipMetadata, bindings, and overrides");
+            }
+
+            // Locked footsteps track rejects AI clip commit via loopback server.
+            using (JsonDocument lockedClip = JsonDocument.Parse(CallLoopback("anim.commit",
+                """{"documentKind":"clip","document":"clip_walk.clipmeta","expectedRevision":2,"requestId":"ai-foot-bad","actor":"Ai","operations":[{"kind":"addEvent","event":{"id":"ev_bad","name":"Bad","trackName":"footsteps","timeSeconds":0.4,"eventId":99}}]}""")))
+            {
+                Assert(!lockedClip.RootElement.GetProperty("ok").GetBoolean() &&
+                       lockedClip.RootElement.GetProperty("diagnostics")[0].GetProperty("code").GetString() == "TargetLocked",
+                    "0308: AI clip commit on Human-locked footsteps track rejected with TargetLocked");
+            }
+
+            // Unlocked track succeeds on clip metadata via loopback server, then undoes cleanly.
+            using (JsonDocument okClip = JsonDocument.Parse(CallLoopback("anim.commit",
+                """{"documentKind":"clip","document":"clip_walk.clipmeta","expectedRevision":2,"requestId":"ai-vfx-ok","actor":"Ai","operations":[{"kind":"addEvent","event":{"id":"ev_vfx","name":"Dust","trackName":"vfx","timeSeconds":0.4,"eventId":22}}]}""")))
+            {
+                Assert(okClip.RootElement.GetProperty("ok").GetBoolean() && okClip.RootElement.GetProperty("revision").GetUInt64() == 3UL,
+                    "0308: AI clip commit on unlocked vfx track succeeds");
+            }
+            using (JsonDocument undoClip = JsonDocument.Parse(CallLoopback("anim.undo",
+                """{"documentKind":"clip","document":"clip_walk.clipmeta","expectedRevision":3,"requestId":"ai-vfx-undo","actor":"Ai"}""")))
+            {
+                Assert(undoClip.RootElement.GetProperty("ok").GetBoolean() &&
+                       clipSession.Read("clip_walk.clipmeta")!.Events.Count == 1,
+                    "0308: AI clip undo reverts unlocked vfx event");
+            }
+
+            // anim.compare uses ClipMetadataProvider/ClipSession events, computes stateFirstEntryDiffs, and stages proposal without mutating live revision.
+            string compareReq = """
+                {
+                  "document": "ctrl_hero",
+                  "actor": "Ai",
+                  "stageForReview": true,
+                  "summary": "Lower Walk->Run threshold to 2.8",
+                  "operations": [
+                    {
+                      "kind": "setTransitionField",
+                      "targetId": "tr_walk_run",
+                      "field": "conditions",
+                      "value": "[{\"paramId\":\"p_speed\",\"op\":\"GreaterOrEqual\",\"thresholdFloat\":2.8}]"
+                    }
+                  ],
+                  "script": {
+                    "schema": "atlantis.anim_input_script/1",
+                    "scriptId": "ramp_b4",
+                    "fixedDeltaSeconds": 0.05,
+                    "tickCount": 20,
+                    "initialBools": { "Grounded": true },
+                    "initialFloats": { "Speed": 1.5 },
+                    "events": [
+                      { "tick": 5, "action": "setFloat", "targetName": "Speed", "floatValue": 2.9 },
+                      { "tick": 14, "action": "setFloat", "targetName": "Speed", "floatValue": 3.5 }
+                    ]
+                  }
+                }
+                """;
+            using (JsonDocument cmpDoc = JsonDocument.Parse(CallLoopback("anim.compare", compareReq)))
+            {
+                JsonElement r = cmpDoc.RootElement;
+                Assert(r.GetProperty("ok").GetBoolean() &&
+                       r.GetProperty("stagedForReview").GetBoolean() &&
+                       !string.IsNullOrEmpty(r.GetProperty("proposalId").GetString()) &&
+                       r.GetProperty("totalEventsA").GetInt32() > 0 &&
+                       r.GetProperty("duplicateEventTicksB").GetArrayLength() == 0,
+                    "0308: anim.compare evaluates Walk footsteps events and stages proposal");
+                JsonElement runDiff = r.GetProperty("stateFirstEntryDiffs").EnumerateArray()
+                    .First(static e => e.GetProperty("stateName").GetString() == "Run");
+                Assert(runDiff.GetProperty("deltaTicks").GetInt64() < 0L,
+                    $"0308: Run must enter earlier in B, got deltaTicks={runDiff.GetProperty("deltaTicks").GetInt64()}");
+                Assert(receivedHandoff is not null && receivedHandoff.ExpectedRevision == 1UL &&
+                       ctrlSession.Read("ctrl_hero")!.Revision == 1UL,
+                    "0308: stageForReview fires ProposalStaged without advancing live revision");
+            }
+
+            // Locking tr_walk_run blocks AI stageForReview on that locked transition!
+            Assert(ctrlSession.Commit(new AnimCommitRequest
+            {
+                DocumentId = "ctrl_hero", ExpectedRevision = 1UL, RequestId = "lock-edge", Actor = AnimActorKind.Human,
+                Operations = new[] { AnimOperation.SetLock(new AnimLockEntry { TargetKind = AnimLockTargetKind.Transition, TargetId = "tr_walk_run", Owner = "Human" }) },
+            }).Ok, "0308: Human locks tr_walk_run");
+            receivedHandoff = null;
+            using (JsonDocument lockedStage = JsonDocument.Parse(CallLoopback("anim.compare", compareReq)))
+            {
+                bool stagedFlag = lockedStage.RootElement.TryGetProperty("stagedForReview", out JsonElement sf) && sf.GetBoolean();
+                Assert(!lockedStage.RootElement.GetProperty("ok").GetBoolean() &&
+                       !stagedFlag &&
+                       lockedStage.RootElement.GetProperty("diagnostics")[0].GetProperty("code").GetString() == "TargetLocked" &&
+                       receivedHandoff is null,
+                    "0308: stageForReview respects TargetLocked and does not stage locked mutation");
             }
         }
         finally
