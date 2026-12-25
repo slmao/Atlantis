@@ -1,9 +1,9 @@
-# ADR 0339 — Additive C ABI v1.22 `ProbeSurfel`, Editor Owned-Runtime GI Restart & Two-Tier Dynamic Lighting Reactivity
+# ADR 0347 — Additive C ABI v1.22 `ProbeSurfel`, Editor Owned-Runtime GI Restart & Two-Tier Dynamic Lighting Reactivity
 
 - **Status:** Accepted
 - **Date:** 2026-12-24
-- **Spec:** [Spec 0304](../specs/0304-surfel-gi-capi-editor-and-dynamic-light-linkage.md)
-- **Approval:** Accepted (user, 2026-12-25; joint Spec 0304 + Plan 0304 + ADR 0339 sign-off)
+- **Spec:** [Spec 0313](../specs/0313-surfel-gi-capi-editor-and-dynamic-light-linkage.md)
+- **Approval:** Accepted (user, 2026-12-25; joint sign-off, merged via PR #718; renumbered `0339 -> 0347` post-merge to deduplicate concurrent PR #717 `ADR 0339`, decision content unchanged)
 - **Extends:** [ADR 0323](0323-capi-v1-18-render-options-and-managed-host-selection.md), [ADR 0326](0326-persistent-world-space-surfel-gi-and-packed-resolve-bindings.md), [ADR 0334](0334-dynamic-local-lights-camera-ubo-tail-and-instanced-vegetation-wind.md), [ADR 0336](0336-surfel-tile-depth-mask-culling-and-uncontaminated-spatial-filter.md)
 
 ## Context

@@ -1,11 +1,11 @@
-# Spec 0304 — Surfel GI Productization: C ABI v1.22, C# SDK, Editor Selector & Dynamic Light GI Linkage (Wave 10C)
+# Spec 0313 — Surfel GI Productization: C ABI v1.22, C# SDK, Editor Selector & Dynamic Light GI Linkage (Wave 10C)
 
 - **Status:** Approved
 - **Author:** Antigravity
 - **Created:** 2026-12-24
-- **Approval:** Approved (user, 2026-12-25; Q1/Q2 confirmed as recommended)
-- **Related Plan(s):** [Plan 0304](../plans/0304-surfel-gi-capi-editor-and-dynamic-light-linkage.md)
-- **Related ADR(s):** [ADR 0339](../adr/0339-capi-v1-22-surfel-gi-editor-selection-and-dynamic-lighting-reactivity.md) (extends [ADR 0323](../adr/0323-capi-v1-18-render-options-and-managed-host-selection.md), [ADR 0326](../adr/0326-persistent-world-space-surfel-gi-and-packed-resolve-bindings.md), [ADR 0334](../adr/0334-dynamic-local-lights-camera-ubo-tail-and-instanced-vegetation-wind.md), [ADR 0336](../adr/0336-surfel-tile-depth-mask-culling-and-uncontaminated-spatial-filter.md))
+- **Approval:** Approved (user, 2026-12-25; Q1/Q2 confirmed as recommended; merged via PR #718; renumbered `0304/0339 -> 0313/0347` post-merge to resolve concurrent PR #716/#717 numbering overlap; historical PR #718 code/test comments retain original `0304/0339` tags)
+- **Related Plan(s):** [Plan 0313](../plans/0313-surfel-gi-capi-editor-and-dynamic-light-linkage.md)
+- **Related ADR(s):** [ADR 0347](../adr/0347-capi-v1-22-surfel-gi-editor-selection-and-dynamic-lighting-reactivity.md) (extends [ADR 0323](../adr/0323-capi-v1-18-render-options-and-managed-host-selection.md), [ADR 0326](../adr/0326-persistent-world-space-surfel-gi-and-packed-resolve-bindings.md), [ADR 0334](../adr/0334-dynamic-local-lights-camera-ubo-tail-and-instanced-vegetation-wind.md), [ADR 0336](../adr/0336-surfel-tile-depth-mask-culling-and-uncontaminated-spatial-filter.md))
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
@@ -81,7 +81,7 @@ Wave 10B (`Spec 0301`, PR #712) brought `ProbeSurfel` to production quality and 
 
 ## Architectural Impact
 
-Extends [ADR 0323](../adr/0323-capi-v1-18-render-options-and-managed-host-selection.md) (additive C ABI v1.22 enumerator on frozen `AtlantisRenderOptions`), reuses `Atlantis.Editor`'s owned-Runtime restart architecture without modifying `atlantis.remote/1`, and connects [ADR 0334](../adr/0334-dynamic-local-lights-camera-ubo-tail-and-instanced-vegetation-wind.md) dynamic lights to [ADR 0326](../adr/0326-persistent-world-space-surfel-gi-and-packed-resolve-bindings.md)/[ADR 0336](../adr/0336-surfel-tile-depth-mask-culling-and-uncontaminated-spatial-filter.md) GI invalidation via CPU `DiffuseGiLightingChange` classification; recorded in [ADR 0339](../adr/0339-capi-v1-22-surfel-gi-editor-selection-and-dynamic-lighting-reactivity.md). Introduces no new module dependencies, shaders, GPU buffers, or NuGet packages.
+Extends [ADR 0323](../adr/0323-capi-v1-18-render-options-and-managed-host-selection.md) (additive C ABI v1.22 enumerator on frozen `AtlantisRenderOptions`), reuses `Atlantis.Editor`'s owned-Runtime restart architecture without modifying `atlantis.remote/1`, and connects [ADR 0334](../adr/0334-dynamic-local-lights-camera-ubo-tail-and-instanced-vegetation-wind.md) dynamic lights to [ADR 0326](../adr/0326-persistent-world-space-surfel-gi-and-packed-resolve-bindings.md)/[ADR 0336](../adr/0336-surfel-tile-depth-mask-culling-and-uncontaminated-spatial-filter.md) GI invalidation via CPU `DiffuseGiLightingChange` classification; recorded in [ADR 0347](../adr/0347-capi-v1-22-surfel-gi-editor-selection-and-dynamic-lighting-reactivity.md). Introduces no new module dependencies, shaders, GPU buffers, or NuGet packages.
 
 ## Risks & Open Questions
 
