@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 21u
+#define ATLANTIS_CAPI_VERSION_MINOR 22u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -545,7 +545,7 @@ typedef struct AtlantisRuntimeConfig {
   const char* session_file_path;
 } AtlantisRuntimeConfig;
 
-/* Startup render-path and diffuse-GI selection C ABI v1.18 types (Spec 0286 R1 / ADR 0323 D1). */
+/* Startup render-path and diffuse-GI selection C ABI v1.18/v1.22 types (Specs 0286/0304 / ADRs 0323/0339). */
 typedef enum AtlantisRenderPath {
   ATLANTIS_RENDER_PATH_DEFAULT = 0,
   ATLANTIS_RENDER_PATH_FORWARD = 1,
@@ -555,7 +555,8 @@ typedef enum AtlantisRenderPath {
 typedef enum AtlantisDiffuseGiMode {
   ATLANTIS_DIFFUSE_GI_LEGACY = 0,
   ATLANTIS_DIFFUSE_GI_PROBE_WORLD = 1,
-  ATLANTIS_DIFFUSE_GI_PROBE_HYBRID = 2
+  ATLANTIS_DIFFUSE_GI_PROBE_HYBRID = 2,
+  ATLANTIS_DIFFUSE_GI_PROBE_SURFEL = 3
 } AtlantisDiffuseGiMode;
 
 typedef struct AtlantisRenderOptions {

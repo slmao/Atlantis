@@ -915,6 +915,17 @@ public static class AnimationControllerSimulator
                     case AnimInputActionKind.ForceState: sim.ForceState(ev.TargetName); break;
                     case AnimInputActionKind.PlaySlot: sim.TryPlayOverlaySlot(ev.TargetName, ev.BlendInSeconds, ev.BlendOutSeconds, ev.Priority, out _, out _); break;
                     case AnimInputActionKind.CancelSlot: sim.CancelOverlaySlot(ev.BlendOutSeconds >= 0.0f ? ev.BlendOutSeconds : 0.0f); break;
+                    case AnimInputActionKind.SetActive:
+                    default:
+                        diags.Add(new AnimDiagnostic(
+                            AnimErrorCode.ValidationFailed,
+                            controller.DocumentId,
+                            "script.action",
+                            Tick: tick,
+                            Actual: ev.Action.ToString(),
+                            Suggestion: "Remove unsupported action from controller verification script or use a supported AnimInputActionKind.",
+                            Message: $"Unsupported input script action '{ev.Action}' at tick {tick} in controller simulation."));
+                        return new AnimSimResult { Ticks = snapshots, Diagnostics = diags };
                 }
             }
             snapshots.Add(sim.Step(script.FixedDeltaSeconds));
@@ -1067,17 +1078,22 @@ public static class AnimationControllerSimulator
             {
                 bool baseLoop = stateById.TryGetValue(snap.ActiveStateId, out CompiledStateDef? activeCs) && activeCs.Loop;
                 var baseSamples = new List<AnimPoseEvalSample>();
-                if (snap.BlendWeights is { Count: > 0 })
+                if (snap.BlendWeights is { Count: > 0 } && activeCs is not null)
                 {
                     foreach (AnimSimBlendWeight bw in snap.BlendWeights)
                     {
                         if (bw.Weight > 1e-6f)
-                            baseSamples.Add(new AnimPoseEvalSample(bw.ClipId, bw.ClipName, bw.SampleTimeSeconds, bw.Weight, baseLoop));
+                        {
+                            string sg = activeCs.BlendChildren.Find(c =>
+                                (!string.IsNullOrEmpty(bw.ClipId) && string.Equals(c.ClipId, bw.ClipId, StringComparison.Ordinal)) ||
+                                string.Equals(c.ClipName, bw.ClipName, StringComparison.Ordinal))?.SourceGuid ?? string.Empty;
+                            baseSamples.Add(new AnimPoseEvalSample(bw.ClipId, bw.ClipName, bw.SampleTimeSeconds, bw.Weight, baseLoop, sg));
+                        }
                     }
                 }
                 else if (activeCs is not null)
                 {
-                    baseSamples.Add(new AnimPoseEvalSample(activeCs.ClipId, activeCs.ClipName, snap.StateTimeSeconds, 1.0f, baseLoop));
+                    baseSamples.Add(new AnimPoseEvalSample(activeCs.ClipId, activeCs.ClipName, snap.StateTimeSeconds, 1.0f, baseLoop, activeCs.SourceGuid));
                 }
 
                 AnimPoseEvalSample? ovSample = null;

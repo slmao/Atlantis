@@ -2289,13 +2289,16 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     const auto camWorldPos = extractCameraWorldPosition(activeCamera->worldMatrix);
     std::optional<renderer::PlanarSurface> planarSurface;
     if (planarReceiver_) planarSurface = toRendererPlanarSurface(planarReceiver_->surface);
+    const bool captureHasEnv = environmentLightingResources_.has_value();
+    const auto captureLightingChange = trackDiffuseGiLightingChange(
+        lighting.value(), screenshotSpotData, captureHasEnv && !blackSkyBackground_);
     const renderer::LiveViewPrepareInput prepInput{
         .extent = extent,
         .targetFormat = *lastSeenFormat_,
         .renderPathRequest = RenderPath::Deferred,
         .camera = toRendererCameraState(camera.value(), activeCamera->worldMatrix, camWorldPos),
         .effects = toRendererEffects(activeCamera->camera, lookLutTexture_.get(), blackSkyBackground_, diffuseGiMode_),
-        .hasEnvironment = environmentLightingResources_.has_value(),
+        .hasEnvironment = captureHasEnv,
         .hasDirectionalLight = hasDirectionalLight,
         .localShadowLight = toRendererLocalShadowLight(lighting.value()),
         .planarSurface = planarSurface ? &*planarSurface : nullptr,
@@ -2308,6 +2311,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
         .diffuseGiSurfaceCache = (diffuseGiSurfaceCache_ && !diffuseGiSurfaceCache_->bomWords.empty())
                                      ? &*diffuseGiSurfaceCache_
                                      : nullptr,
+        .diffuseGiLightingChange = captureLightingChange,
         .hasVfxParticles = vfxHost_.hasVisibleParticles(),
     };
     const renderer::PreparedLiveView prepared = renderPipeline_->prepareLiveView(liveView_, prepInput);

@@ -83,6 +83,7 @@ struct IterationTimingReport {
   double buildMs = 0.0;
   double componentsMs = 0.0;
   double uiMs = 0.0;
+  double animMs = 0.0;
   double launchMs = 0.0;
   double totalMs = 0.0;
   bool cookCached = false;
@@ -90,6 +91,7 @@ struct IterationTimingReport {
   bool noRestoreUsed = false;
   bool componentsCached = false;
   bool uiCached = false;
+  bool animCached = false;
   std::vector<ScriptDiagnostic> diagnostics;
 };
 
@@ -127,6 +129,11 @@ struct IterationTimingReport {
                                               const atlantis::tools::project_model::SdkManifest& sdk,
                                               const std::filesystem::path& projectRoot);
 [[nodiscard]] bool isUiCacheFresh(const std::filesystem::path& uiOutDir, std::string_view expectedStamp);
+[[nodiscard]] std::string computeAnimCacheStamp(const std::filesystem::path& sdkRoot,
+                                                const atlantis::tools::project_model::SdkManifest& sdk,
+                                                const std::filesystem::path& projectRoot);
+[[nodiscard]] bool isAnimCacheFresh(const std::filesystem::path& animOutDir, std::string_view expectedStamp);
+[[nodiscard]] std::optional<std::string> findForbiddenPublishedAuthoringBinary(const std::filesystem::path& rootDir);
 
 // Plans offline asset-cook steps from a project's committed asset_catalog.txt (including content/ gltf_import).
 [[nodiscard]] atlantis::Result<std::vector<CookStep>, std::string> buildCookPlan(

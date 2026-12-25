@@ -91,6 +91,7 @@ public static class Program
         string? sessionPath = null;
         string? assetBuildProfile = null, assetGeneration = null;
         string? renderPath = null;
+        string? diffuseGiMode = null;
         string? savedCheckout = null, savedCMake = null;
         int measureFrames = 0;
         bool allowSceneSaveAs = false;
@@ -180,6 +181,12 @@ public static class Program
                     if (renderPath is not null || i + 1 >= args.Length) return Err("--render-path accepts one value");
                     renderPath = Next();
                     if (renderPath is not ("forward" or "deferred")) return Err("--render-path accepts forward or deferred");
+                    break;
+                case "--diffuse-gi":
+                    if (diffuseGiMode is not null || i + 1 >= args.Length) return Err("--diffuse-gi accepts one value");
+                    diffuseGiMode = Next();
+                    if (diffuseGiMode is not ("legacy" or "probe-world" or "probe-hybrid" or "probe-surfel"))
+                        return Err("--diffuse-gi accepts legacy, probe-world, probe-hybrid, or probe-surfel");
                     break;
                 case "--allow-scene-save-as": allowSceneSaveAs = true; break;
                 case "--project-assets": projectAssets = true; break;
@@ -345,6 +352,10 @@ public static class Program
 
         if (renderPath is not null && (attach is not null || smoke || measureEdit || measureFrames > 0))
             return Err("--render-path requires an Editor-owned Runtime");
+        if (diffuseGiMode is not null && (attach is not null || smoke || measureEdit || measureFrames > 0))
+            return Err("--diffuse-gi requires an Editor-owned Runtime");
+        if (diffuseGiMode is not null && diffuseGiMode != "legacy" && renderPath != "deferred")
+            return Err("--diffuse-gi " + diffuseGiMode + " requires --render-path deferred");
         if (assetGeneration is not null && (assetBuildProfile is null ||
             !Atlantis.Gameplay.AssetGuid.TryParse(assetGeneration, out var generation) || generation.IsNil))
             return Err("--asset-generation requires a canonical GUID and --asset-build-profile");
@@ -395,6 +406,7 @@ public static class Program
             ProjectManifest = projectManifest,
             ProjectCliPath = resolvedProjectCli,
             RenderPath = renderPath,
+            DiffuseGiMode = diffuseGiMode,
             AssetBuildProfile = assetBuildProfile is null ? null : Path.GetFullPath(assetBuildProfile),
             AssetGeneration = assetGeneration,
             AllowSceneSaveAs = allowSceneSaveAs,
@@ -472,7 +484,7 @@ public static class Program
         Console.Error.WriteLine(
             "usage: Atlantis.Editor [--project <dir-or-manifest> [--project-cli <exe>]] [--runtime <exe>]\n" +
             "                       [--scene <name> | --scene-guid <guid> | --catalog <path> --scene-guid <guid> [--catalog-source <path> --assets-root <dir>]]\n" +
-            "                       [--render-path forward|deferred] [--renderdoc] [--asset-build-profile <file> [--asset-generation <guid>]] [--allow-scene-save-as]\n" +
+            "                       [--render-path forward|deferred] [--diffuse-gi legacy|probe-world|probe-hybrid|probe-surfel] [--renderdoc] [--asset-build-profile <file> [--asset-generation <guid>]] [--allow-scene-save-as]\n" +
             "                       [--saved-scene-checkout <absolute path> --saved-scene-cmake <absolute exe>]\n" +
             "       Atlantis.Editor --smoke [--runtime <exe>] [--scene <name>] [--out <file>]\n" +
             "       Atlantis.Editor --measure-edit [--runtime <exe>] [--scene <name>] [--out <file>]\n" +

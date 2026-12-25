@@ -1026,10 +1026,13 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
         }
       }
       if (pw.useSurfaceCache) {
+        pw.applyLightingChange(input.diffuseGiLightingChange);
         const bool hasSky = input.hasEnvironment && !input.effects.blackSkyBackground;
-        pw.writeParams(pw.makeSceneParams(hasSky, 0.75f, -1.0f));
+        const float worldBlend = pw.dynamicLightingActive ? 0.55f : 0.75f;
+        const float farBlend = pw.dynamicLightingActive ? 0.55f : 0.80f;
+        pw.writeParams(pw.makeSceneParams(hasSky, worldBlend, -1.0f));
         if (pw.farCascadeEnabled) {
-          pw.writeFarParams(pw.makeFarSceneParams(hasSky, 0.80f, -1.0f));
+          pw.writeFarParams(pw.makeFarSceneParams(hasSky, farBlend, -1.0f));
         }
       }
       if (pw.surfelEnabled) {
@@ -1046,8 +1049,9 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
           pw.resetScreenHistory();
         }
         const std::uint32_t screenRays = pw.useSurfaceCache ? 16U : 8U;
+        const float screenBlend = pw.dynamicLightingActive ? 0.55f : 0.70f;
         pw.writeScreenParams(pw.makeScreenParams(out.beautyCamera.view, out.beautyCamera.projection,
-                                                 out.beautyCamera.worldPosition, true, screenRays));
+                                                 out.beautyCamera.worldPosition, true, screenRays, screenBlend));
       }
       out.deferredHasProbeWorldGi = true;
     } else if (view.deferredLive.gi.trace[0]) {

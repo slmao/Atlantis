@@ -541,10 +541,13 @@ public static partial class Program
             .Single(b => AutomationProperties.GetName(b) == path);
 
         var pathText = FindText("Scene Render Path text");
+        var giCombo = rows.GetVisualDescendants().OfType<ComboBox>()
+            .Single(c => AutomationProperties.GetName(c) == "Scene Diffuse GI");
         var envButton = FindButton("Open Scene Environment");
         var reflStatus = FindText("Planar Reflection Status");
-        Verify("R3 Scene Rendering overview displays render path, Scene Environment button, and Planar Reflection status",
-            pathText.Text is "Forward" or "Deferred" && envButton.IsEnabled &&
+        Verify("R3 Scene Rendering overview displays render path, Diffuse GI selector, Scene Environment button, and Planar Reflection status",
+            pathText.Text is "Forward" or "Deferred" && giCombo.ItemCount == 4 && giCombo.IsEnabled &&
+            envButton.IsEnabled &&
             (reflStatus.Text?.StartsWith("Planar reflection:", StringComparison.Ordinal) == true));
 
         string[] switchPaths =

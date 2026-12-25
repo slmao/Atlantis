@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 21u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 22u) return 6;
   if (ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT != 64u) return 145;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
@@ -75,6 +75,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (offsetof(AtlantisRenderOptions, render_path) != 4u) return 125;
   if (offsetof(AtlantisRenderOptions, diffuse_gi_mode) != 8u) return 126;
   if (offsetof(AtlantisRenderOptions, reserved) != 12u) return 127;
+  if (ATLANTIS_DIFFUSE_GI_PROBE_SURFEL != 3) return 179;
   if (sizeof(AtlantisVfxCommand) != 128u) return 129;
   if (offsetof(AtlantisVfxCommand, struct_size) != 0u) return 130;
   if (offsetof(AtlantisVfxCommand, kind) != 4u) return 131;

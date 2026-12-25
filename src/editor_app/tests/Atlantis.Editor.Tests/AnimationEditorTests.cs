@@ -817,5 +817,101 @@ public static partial class Program
         {
             if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
         }
+
+        AnimationV11Batch3DebugProvenanceChecks();
+    }
+
+    // Spec 0305 R4 (V1.1 Batch 3): matched vs DocumentMismatch / VersionMismatch / DependencyMismatch report import.
+    private static void AnimationV11Batch3DebugProvenanceChecks()
+    {
+        const string srcGuid = "55000001-0000-4000-8000-000000000305";
+        var lib = new AnimationLibraryDocument { SourceGuid = srcGuid };
+        lib.Skeleton.Signature = "humanoid_v1";
+        lib.Skeleton.Bones.Add(new SkeletonBoneDoc { Name = "Hips", ParentIndex = -1 });
+        foreach (string name in new[] { "Idle", "Walk", "Run" })
+        {
+            lib.Clips.Add(new AnimationLibraryClipDoc
+            {
+                ClipId = "clip_" + name, Name = name, DurationSeconds = 1.0f,
+                SkeletonSignature = "humanoid_v1", ChannelCount = 1u, TargetKind = "skinned",
+            });
+        }
+        var clipMeta = new AnimationClipMetadataDocument
+        {
+            SourceGuid = srcGuid, DocumentId = "clip_Idle.clipmeta", ClipId = "clip_Idle",
+            ClipName = "Idle", SourceDurationSeconds = 1.0f,
+            Events = { new AnimClipEventDoc { Id = "ev_1", Name = "Step", TimeSeconds = 0.25f, TrackName = "footsteps", EventId = 7 } },
+        };
+
+        using var ws = new AnimationControllerWorkspaceModel();
+        ws.AddOrReplaceLibrary(lib);
+        ws.AddOrReplaceClipMetadata(clipMeta);
+        ws.GenerateLocomotionTemplate("ctrl_b3_hero", "humanoid_v1", lib.Clips[0], lib.Clips[1], lib.Clips[2]);
+        ws.SelectState("st_run");
+
+        var failScript = new AnimationInputScript
+        {
+            ScriptId = "b3_editor_fail", FixedDeltaSeconds = 0.05f, TickCount = 8UL,
+            InitialBools = { ["Grounded"] = true }, InitialFloats = { ["Speed"] = 0.01f },
+        };
+        AnimVerificationReport report = AnimationBatchVerifier.Run(
+            new[] { ws.Document! }, ws.Libraries, failScript, clipMetadata: new[] { clipMeta },
+            options: new AnimBatchVerifyOptions(ExpectedFinalState: "Run"));
+        Check(!report.Ok && report.JumpTargets.Count > 0 && !string.IsNullOrEmpty(report.Characters[0].ControllerSemanticHash) &&
+              !string.IsNullOrEmpty(report.Characters[0].DependencyDigest),
+            "anim-0305: report includes ControllerSemanticHash and DependencyDigest provenance");
+
+        // 1. Exact match -> auto-jumps to failing state st_idle without historical fallback.
+        Check(ws.ImportVerificationReport(report), "anim-0305: matched report import enters PlaytestObserve");
+        Check(ws.ReportMatchStatus == AnimDebugReportMatchStatus.Matched && !ws.IsHistoricalReadOnlyReport &&
+              ws.ObservedDocument is not null && ws.SelectedStateId == "st_idle" && ws.LastJumpTarget is not null,
+            "anim-0305: matched report binds ObservedDocument and jumps to failing state");
+        ws.ExitPlaytestObservation();
+        Check(ws.SelectedStateId == "st_run", "anim-0305: exit restores prior state selection");
+
+        // 2. VersionMismatch -> edit controller semantics, re-import stale report -> historical read-only without mis-highlighting!
+        Check(ws.SetStateField("st_idle", "speed", "1.5").Ok, "anim-0305: mutate open controller semantics");
+        ws.SelectState("st_run");
+        Check(ws.ImportVerificationReport(report), "anim-0305: stale report still opens in PlaytestObserve");
+        Check(ws.ReportMatchStatus == AnimDebugReportMatchStatus.VersionMismatch &&
+              ws.IsHistoricalReadOnlyReport &&
+              ws.ObservedDocument is null &&
+              !string.IsNullOrEmpty(ws.ReportMismatchSummary) &&
+              ws.SelectedStateId == "st_run" &&
+              ws.LastJumpTarget is null,
+            "anim-0305: VersionMismatch opens read-only historical view and refuses to mis-highlight live graph");
+        Check(!ws.JumpToReportTarget(report.JumpTargets[0]), "anim-0305: JumpToReportTarget blocked on historical mismatched report");
+        _ = ws.ScrubPlaytestTick(2);
+        Check(ws.PlaytestCursorIndex == 2 && ws.SelectedStateId == "st_run",
+            "anim-0305: scrubbing historical report moves tick cursor without altering live graph selection");
+        ws.ExitPlaytestObservation();
+
+        // 3. DependencyMismatch -> matching controller semantics, changed clip metadata -> historical read-only!
+        Check(ws.SetStateField("st_idle", "speed", "1.0").Ok, "anim-0305: restore controller speed to original semantics");
+        AnimationClipMetadataDocument changedMeta = clipMeta.Clone();
+        changedMeta.Events.Add(new AnimClipEventDoc { Id = "ev_2", Name = "Step2", TimeSeconds = 0.75f, TrackName = "footsteps", EventId = 8 });
+        ws.AddOrReplaceClipMetadata(changedMeta);
+        ws.SelectState("st_run");
+        Check(ws.ImportVerificationReport(report), "anim-0305: dependency-mismatched report enters PlaytestObserve");
+        Check(ws.ReportMatchStatus == AnimDebugReportMatchStatus.DependencyMismatch &&
+              ws.IsHistoricalReadOnlyReport && ws.SelectedStateId == "st_run",
+            "anim-0305: DependencyMismatch opens historical read-only mode without mis-highlighting live graph");
+        ws.ExitPlaytestObservation();
+
+        // 4. DocumentMismatch -> different open controller document -> historical read-only!
+        ws.GenerateLocomotionTemplate("ctrl_b3_boss", "humanoid_v1", lib.Clips[0], lib.Clips[1], lib.Clips[2]);
+        ws.SelectState("st_walk");
+        Check(ws.ImportVerificationReport(report), "anim-0305: different-document report enters PlaytestObserve");
+        Check(ws.ReportMatchStatus == AnimDebugReportMatchStatus.DocumentMismatch &&
+              ws.IsHistoricalReadOnlyReport && ws.SelectedStateId == "st_walk",
+            "anim-0305: DocumentMismatch opens historical read-only mode without mis-highlighting live graph");
+        ws.ExitPlaytestObservation();
+
+        // 5. RunLocalVerification honors configurable tickCount and populates provenance cleanly.
+        AnimVerificationReport? localRep = ws.RunLocalVerification(tickCount: 12UL);
+        Check(localRep is not null && localRep.Ok && localRep.RecordedTicks.Count == 12 &&
+              ws.ReportMatchStatus == AnimDebugReportMatchStatus.Matched && !ws.IsHistoricalReadOnlyReport,
+            "anim-0305: RunLocalVerification honors tickCount override and matches provenance");
+        ws.ExitPlaytestObservation();
     }
 }

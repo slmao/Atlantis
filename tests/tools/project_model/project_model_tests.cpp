@@ -466,7 +466,7 @@ TEST_CASE("atlantis_doctor reports usage error (exit 2), missing SDK (exit 1), a
     REQUIRE_FALSE(ec);
     std::string liveJson;
     (void)runCapture("--sdk \"" + liveSdk.string() + "\" --json", liveSdk / "doctor_live.json", liveJson);
-    CHECK(liveJson.find("\"name\":\"runtime_capi\",\"passed\":true,\"detail\":\"atlantis_runtime_capi 1.21.") !=
+    CHECK(liveJson.find("\"name\":\"runtime_capi\",\"passed\":true,\"detail\":\"atlantis_runtime_capi 1.22.") !=
           std::string::npos);
     std::string androidJson;
     (void)runCapture("--sdk \"" + liveSdk.string() + "\" --android --json", liveSdk / "doctor_android.json", androidJson);
@@ -515,4 +515,41 @@ TEST_CASE("sdk_manifest parses optional tools.uiTool cleanly (Spec 0245 R3)", "[
   REQUIRE(parsed.isOk());
   REQUIRE(parsed.value().tools.uiTool.has_value());
   CHECK(*parsed.value().tools.uiTool == "sdk/dotnet/ui_tool/Atlantis.Ui.Cli.dll");
+  CHECK_FALSE(parsed.value().tools.animTool.has_value());
+}
+
+TEST_CASE("sdk_manifest parses optional tools.animTool cleanly (Spec 0305 R3)", "[project_model]") {
+  const std::string json = R"({
+    "schemaVersion": 1,
+    "engineVersion": "0.1.0",
+    "gitCommit": "abc1234",
+    "platform": "win-x64",
+    "configuration": "Release",
+    "dotnetSdk": "10.0.100",
+    "shaderManifest": "shaders/shader_manifest.json",
+    "tools": {
+      "runtime": "bin/atlantis_runtime.exe",
+      "cli": "bin/atlantis.exe",
+      "assetCooker": "bin/atlantis_asset_cooker.exe",
+      "gltfImporter": "bin/atlantis_gltf_importer.exe",
+      "doctor": "bin/atlantis_doctor.exe",
+      "uiTool": "sdk/dotnet/ui_tool/Atlantis.Ui.Cli.dll",
+      "animTool": "sdk/dotnet/anim_tool/Atlantis.Animation.Cli.dll"
+    },
+    "assets": {
+      "minimalCube": "assets/minimal_cube.amesh",
+      "minimalCubeMeta": "assets/minimal_cube.amesh.meta",
+      "defaultEnvironment": "assets/default_environment.aenv",
+      "defaultEnvironmentMeta": "assets/default_environment.aenv.meta"
+    },
+    "managedAssemblies": {
+      "gameplay": "sdk/dotnet/Atlantis.Gameplay.dll",
+      "msbuildProps": "sdk/dotnet/Atlantis.Sdk.props"
+    },
+    "templates": { "blankCsharp": "templates/blank_csharp" }
+  })";
+  auto parsed = parseSdkManifest(json);
+  REQUIRE(parsed.isOk());
+  REQUIRE(parsed.value().tools.animTool.has_value());
+  CHECK(*parsed.value().tools.animTool == "sdk/dotnet/anim_tool/Atlantis.Animation.Cli.dll");
 }

@@ -1,11 +1,11 @@
-# Spec 0305 — Standalone & glTF PBR Metallic-Roughness / Occlusion Maps, Neutral IBL Occlusion, and Masked Backface Normals
+# Spec 0306 — Standalone & glTF PBR Metallic-Roughness / Occlusion Maps, Neutral IBL Occlusion, and Masked Backface Normals
 
 - **Status:** Approved
 - **Author:** Antigravity
 - **Created:** 2026-12-24
-- **Approval:** Approved (user, 2026-12-24; Q1/Q2/Q3 confirmed as recommended; re-landed from reverted Spec 0288 / ADR 0325 / PR #703 and renumbered to Spec 0305 / ADR 0339 on `main` `2c7f5e4d` per explicit user authorization)
-- **Related Plan(s):** [Plan 0305](../plans/0305-project-pbr-maps-and-masked-foliage.md)
-- **Related ADR(s):** [ADR 0339](../adr/0339-project-pbr-map-roles-neutral-ibl-occlusion-and-masked-backface-normals.md) (extends [ADR 0241](../adr/0241-masked-backface-normals.md), [ADR-0096](../adr/0096-emissive-texture-slot.md), [ADR-0083](../adr/0083-gltf-importer-scope-and-design-rulings.md), [ADR 0238](../adr/0238-shader-variant-governance-specialization-constants-and-manifest.md), [ADR 0281](../adr/0281-standalone-texture-color-space-and-glb-embedded-image-import.md))
+- **Approval:** Approved (user, 2026-12-24; Q1/Q2/Q3 confirmed as recommended; re-landed from reverted Spec 0288 / ADR 0325 / PR #703 and renumbered to Spec 0306 / ADR 0340 on merge with `main` `d83feaa5` per explicit user authorization)
+- **Related Plan(s):** [Plan 0306](../plans/0306-project-pbr-maps-and-masked-foliage.md)
+- **Related ADR(s):** [ADR 0340](../adr/0340-project-pbr-map-roles-neutral-ibl-occlusion-and-masked-backface-normals.md) (extends [ADR 0241](../adr/0241-masked-backface-normals.md), [ADR-0096](../adr/0096-emissive-texture-slot.md), [ADR-0083](../adr/0083-gltf-importer-scope-and-design-rulings.md), [ADR 0238](../adr/0238-shader-variant-governance-specialization-constants-and-manifest.md), [ADR 0281](../adr/0281-standalone-texture-color-space-and-glb-embedded-image-import.md))
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
@@ -118,7 +118,7 @@ However, five upstream CPU-side gates currently block standalone game projects (
 
 ## Architectural Impact
 
-Extends [ADR 0241](../adr/0241-masked-backface-normals.md) (additive `source v15` / `artifact v14` / `metadata v14` material schema combining masked backface normal mirroring with MR/AO maps), [ADR-0083](../adr/0083-gltf-importer-scope-and-design-rulings.md) (standard glTF/GLB MR/AO and masked `doubleSided` mapping), and [ADR-0096](../adr/0096-emissive-texture-slot.md) (reusing the 1×1 white `defaultEmissiveTexture` as neutral AO for MR-only IBL materials under [ADR 0238](../adr/0238-shader-variant-governance-specialization-constants-and-manifest.md)), recorded in [ADR 0339](../adr/0339-project-pbr-map-roles-neutral-ibl-occlusion-and-masked-backface-normals.md). Introduces no new module dependencies, shaders, RHI/Vulkan/RenderGraph APIs, C ABI symbols, threads, or third-party dependencies.
+Extends [ADR 0241](../adr/0241-masked-backface-normals.md) (additive `source v15` / `artifact v14` / `metadata v14` material schema combining masked backface normal mirroring with MR/AO maps), [ADR-0083](../adr/0083-gltf-importer-scope-and-design-rulings.md) (standard glTF/GLB MR/AO and masked `doubleSided` mapping), and [ADR-0096](../adr/0096-emissive-texture-slot.md) (reusing the 1×1 white `defaultEmissiveTexture` as neutral AO for MR-only IBL materials under [ADR 0238](../adr/0238-shader-variant-governance-specialization-constants-and-manifest.md)), recorded in [ADR 0340](../adr/0340-project-pbr-map-roles-neutral-ibl-occlusion-and-masked-backface-normals.md). Introduces no new module dependencies, shaders, RHI/Vulkan/RenderGraph APIs, C ABI symbols, threads, or third-party dependencies.
 
 ## Risks & Open Questions
 

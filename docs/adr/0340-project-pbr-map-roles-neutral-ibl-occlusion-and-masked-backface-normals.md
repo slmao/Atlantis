@@ -1,10 +1,10 @@
-# ADR 0339 — Project PBR Map Roles, Neutral IBL Occlusion Binding, and Masked Mapped Backface Normals
+# ADR 0340 — Project PBR Map Roles, Neutral IBL Occlusion Binding, and Masked Mapped Backface Normals
 
 - **Status:** Accepted
 - **Date:** 2026-12-24
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Accepted (user, 2026-12-24; re-landed from reverted ADR 0325 / Spec 0288 / PR #703 and renumbered to ADR 0339 / Spec 0305 on `main` `2c7f5e4d` per explicit user authorization)
-- **Related Spec:** [Spec 0305](../specs/0305-project-pbr-maps-and-masked-foliage.md)
+- **Acceptance:** Accepted (user, 2026-12-24; re-landed from reverted ADR 0325 / Spec 0288 / PR #703 and renumbered to ADR 0340 / Spec 0306 on merge with `main` `d83feaa5` per explicit user authorization)
+- **Related Spec:** [Spec 0306](../specs/0306-project-pbr-maps-and-masked-foliage.md)
 - **Extends:** [ADR 0241](0241-masked-backface-normals.md), [ADR-0096](0096-emissive-texture-slot.md), [ADR-0083](0083-gltf-importer-scope-and-design-rulings.md), [ADR 0238](0238-shader-variant-governance-specialization-constants-and-manifest.md), [ADR 0281](0281-standalone-texture-color-space-and-glb-embedded-image-import.md)
 
 ## Context

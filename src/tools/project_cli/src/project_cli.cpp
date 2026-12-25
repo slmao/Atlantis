@@ -732,6 +732,109 @@ struct UiCliResult {
   return R::Ok(std::move(res));
 }
 
+[[nodiscard]] bool isAnimationAuthoringFileName(std::string_view fname) noexcept {
+  return fname.ends_with(".animcontroller.json") || fname.ends_with(".animbinding.json") ||
+         fname.ends_with(".animoverride.json") || fname.ends_with(".clipmeta.json") ||
+         fname.ends_with(".animclip.json");
+}
+
+[[nodiscard]] bool isAnimationCacheInputFileName(std::string_view fname) noexcept {
+  return isAnimationAuthoringFileName(fname) || fname.ends_with(".animlib.json") || fname.ends_with(".aanim");
+}
+
+[[nodiscard]] bool hasProjectAnimationAssets(const fs::path& projectRoot) {
+  std::error_code ec;
+  const fs::path assetsDir = projectRoot / "assets";
+  if (!fs::is_directory(assetsDir, ec)) return false;
+  for (const auto& entry : fs::recursive_directory_iterator(assetsDir, ec)) {
+    if (!entry.is_regular_file(ec)) continue;
+    if (isAnimationAuthoringFileName(entry.path().filename().string())) return true;
+  }
+  return false;
+}
+
+struct AnimCliResult {
+  bool ok = true;
+  bool cached = false;
+  std::string diagnosticsArray = "[]";
+  std::string rawOutput;
+};
+
+[[nodiscard]] atlantis::Result<AnimCliResult, std::string> runAnimCliCheck(
+    const fs::path& sdkRoot, const pm::SdkManifest& sdk, const fs::path& projectRoot) {
+  using R = atlantis::Result<AnimCliResult, std::string>;
+  if (!hasProjectAnimationAssets(projectRoot)) return R::Ok(AnimCliResult{});
+  if (!sdk.tools.animTool.has_value()) return R::Err("SDK animTool unavailable for animation asset validation");
+  const fs::path toolDll = sdkRoot / fs::path(*sdk.tools.animTool);
+  std::error_code ec;
+  if (!fs::is_regular_file(toolDll, ec)) return R::Err("SDK animTool not found: " + toolDll.generic_string());
+
+  const std::vector<std::string> args = {toolDll.generic_string(), "validate", "--dir", projectRoot.generic_string()};
+  const auto proc = detail::runChildProcess("dotnet", args, projectRoot, {}, true);
+  if (!proc.started) return R::Err("failed to launch Atlantis.Animation.Cli: " + proc.launchError);
+  AnimCliResult res;
+  res.ok = (proc.exitCode == 0);
+  res.rawOutput = proc.output;
+  res.diagnosticsArray = extractJsonArrayField(proc.output, "errors");
+  return R::Ok(std::move(res));
+}
+
+[[nodiscard]] atlantis::Result<AnimCliResult, std::string> runAnimCliBuildPackage(
+    const fs::path& sdkRoot, const pm::SdkManifest& sdk, const fs::path& projectRoot,
+    const fs::path& animOutDir, CookCacheMode cacheMode = CookCacheMode::FreshNoStamp) {
+  using R = atlantis::Result<AnimCliResult, std::string>;
+  if (!hasProjectAnimationAssets(projectRoot)) return R::Ok(AnimCliResult{});
+  if (!sdk.tools.animTool.has_value()) return R::Err("SDK animTool unavailable for animation asset packaging");
+  const fs::path toolDll = sdkRoot / fs::path(*sdk.tools.animTool);
+  std::error_code ec;
+  if (!fs::is_regular_file(toolDll, ec)) return R::Err("SDK animTool not found: " + toolDll.generic_string());
+
+  std::string animStamp;
+  if (cacheMode != CookCacheMode::FreshNoStamp) {
+    animStamp = computeAnimCacheStamp(sdkRoot, sdk, projectRoot);
+    if (cacheMode == CookCacheMode::Incremental && isAnimCacheFresh(animOutDir, animStamp)) {
+      AnimCliResult cached;
+      cached.ok = true;
+      cached.cached = true;
+      return R::Ok(std::move(cached));
+    }
+  }
+
+  const std::vector<std::string> args = {
+      toolDll.generic_string(), "package",
+      "--dir", projectRoot.generic_string(),
+      "--out", animOutDir.generic_string()};
+  const auto proc = detail::runChildProcess("dotnet", args, projectRoot, {}, true);
+  if (!proc.started) return R::Err("failed to launch Atlantis.Animation.Cli: " + proc.launchError);
+  AnimCliResult res;
+  res.ok = (proc.exitCode == 0);
+  res.rawOutput = proc.output;
+  res.diagnosticsArray = extractJsonArrayField(proc.output, "errors");
+  if (res.ok && cacheMode != CookCacheMode::FreshNoStamp && !animStamp.empty()) {
+    (void)writeFileText(animOutDir.parent_path() / ".atlantis_anim_stamp", animStamp);
+  }
+  return R::Ok(std::move(res));
+}
+
+[[nodiscard]] atlantis::Result<AnimCliResult, std::string> runAnimCliIsolatedVerify(
+    const fs::path& sdkRoot, const pm::SdkManifest& sdk, const fs::path& animPackageDir) {
+  using R = atlantis::Result<AnimCliResult, std::string>;
+  if (!sdk.tools.animTool.has_value()) return R::Err("SDK animTool unavailable for isolated animation package verification");
+  const fs::path toolDll = sdkRoot / fs::path(*sdk.tools.animTool);
+  std::error_code ec;
+  if (!fs::is_regular_file(toolDll, ec)) return R::Err("SDK animTool not found: " + toolDll.generic_string());
+
+  const std::vector<std::string> args = {
+      toolDll.generic_string(), "release-check", "--isolated-package", animPackageDir.generic_string()};
+  const auto proc = detail::runChildProcess("dotnet", args, animPackageDir, {}, true);
+  if (!proc.started) return R::Err("failed to launch Atlantis.Animation.Cli: " + proc.launchError);
+  AnimCliResult res;
+  res.ok = (proc.exitCode == 0);
+  res.rawOutput = proc.output;
+  res.diagnosticsArray = extractJsonArrayField(proc.output, "diagnostics");
+  return R::Ok(std::move(res));
+}
+
 [[nodiscard]] bool hasValidationOrRuntimeError(std::string_view output) noexcept {
   return output.find("[ERROR]") != std::string_view::npos ||
          output.find("Validation Error") != std::string_view::npos ||
@@ -1024,6 +1127,61 @@ bool isUiCacheFresh(const fs::path& uiOutDir, std::string_view expectedStamp) {
   return readFileText(stampFile) == expectedStamp;
 }
 
+std::string computeAnimCacheStamp(const fs::path& sdkRoot, const pm::SdkManifest& sdk, const fs::path& projectRoot) {
+  std::ostringstream ss;
+  ss << "anim_stamp_v1\n";
+  ss << "engine=" << pm::toString(sdk.engineVersion) << '\n';
+  if (sdk.tools.animTool.has_value()) {
+    ss << "tool=" << fileStampToken(sdkRoot / fs::path(*sdk.tools.animTool)) << '\n';
+  }
+  std::error_code ec;
+  const fs::path projManifest = projectRoot / "atlantis.project.json";
+  if (fs::is_regular_file(projManifest, ec)) {
+    ss << "manifest=" << fileStampToken(projManifest) << '\n';
+  }
+  std::vector<fs::path> files;
+  for (const char* sub : {"assets", "content"}) {
+    const fs::path dir = projectRoot / sub;
+    if (!fs::is_directory(dir, ec)) continue;
+    for (const auto& entry : fs::recursive_directory_iterator(dir, ec)) {
+      if (!entry.is_regular_file(ec)) continue;
+      if (isAnimationCacheInputFileName(entry.path().filename().string())) {
+        files.push_back(entry.path());
+      }
+    }
+  }
+  std::sort(files.begin(), files.end());
+  for (const fs::path& f : files) {
+    ss << "anim=" << fs::relative(f, projectRoot, ec).generic_string() << '|' << fileStampToken(f) << '\n';
+  }
+  return ss.str();
+}
+
+bool isAnimCacheFresh(const fs::path& animOutDir, std::string_view expectedStamp) {
+  std::error_code ec;
+  const fs::path manifest = animOutDir / "anim_package.manifest.json";
+  const fs::path deps = animOutDir / "anim_dependencies.json";
+  const fs::path stampFile = animOutDir.parent_path() / ".atlantis_anim_stamp";
+  if (!fs::is_regular_file(manifest, ec) || !fs::is_regular_file(deps, ec) || !fs::is_regular_file(stampFile, ec)) {
+    return false;
+  }
+  return readFileText(stampFile) == expectedStamp;
+}
+
+std::optional<std::string> findForbiddenPublishedAuthoringBinary(const fs::path& rootDir) {
+  std::error_code ec;
+  if (!fs::is_directory(rootDir, ec)) return std::nullopt;
+  for (const auto& entry : fs::recursive_directory_iterator(rootDir, ec)) {
+    if (!entry.is_regular_file(ec)) continue;
+    const std::string fname = entry.path().filename().string();
+    if (fname.starts_with("Atlantis.Ui.Authoring") || fname.starts_with("Atlantis.Ui.Cli") ||
+        fname.starts_with("Atlantis.Animation.Authoring") || fname.starts_with("Atlantis.Animation.Cli")) {
+      return fname;
+    }
+  }
+  return std::nullopt;
+}
+
 std::vector<ScriptDiagnostic> parseScriptDiagnostics(std::string_view rawOutput) {
   std::vector<ScriptDiagnostic> out;
   if (rawOutput.empty()) return out;
@@ -1143,6 +1301,7 @@ std::string serializeIterationReportJson(const IterationTimingReport& report) {
      << ",\"buildMs\":" << formatFixed2(report.buildMs)
      << ",\"componentsMs\":" << formatFixed2(report.componentsMs)
      << ",\"uiMs\":" << formatFixed2(report.uiMs)
+     << ",\"animMs\":" << formatFixed2(report.animMs)
      << ",\"launchMs\":" << formatFixed2(report.launchMs)
      << ",\"totalMs\":" << formatFixed2(report.totalMs)
      << ",\"cookCached\":" << (report.cookCached ? "true" : "false")
@@ -1150,6 +1309,7 @@ std::string serializeIterationReportJson(const IterationTimingReport& report) {
      << ",\"noRestoreUsed\":" << (report.noRestoreUsed ? "true" : "false")
      << ",\"componentsCached\":" << (report.componentsCached ? "true" : "false")
      << ",\"uiCached\":" << (report.uiCached ? "true" : "false")
+     << ",\"animCached\":" << (report.animCached ? "true" : "false")
      << ",\"diagnostics\":";
   appendDiagnosticsJson(ss, report.diagnostics);
   ss << "}\n";
@@ -1653,18 +1813,51 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       uiRawOutput = uiRes.value().rawOutput;
     }
 
-    const bool overallHealthy = report.healthy() && componentsHealthy && uiHealthy;
+    // Validate optional animation authoring documents via SDK-staged Atlantis.Animation.Cli (Spec 0305 / ADR 0339).
+    bool animHealthy = true;
+    std::string animDiagArr = "[]";
+    std::string animRawOutput;
+    const bool hasAnim = hasProjectAnimationAssets(projectRoot);
+    if (hasAnim) {
+      if (sdkRootOpt.isErr()) {
+        err << "atlantis_project: animation assets found, but SDK could not be resolved (" << sdkRootOpt.error() << ")\n";
+        return kExitCommandFailed;
+      }
+      auto sdkMan = pm::loadSdkManifest(sdkRootOpt.value() / "sdk_manifest.json");
+      if (sdkMan.isErr() || !sdkMan.value().tools.animTool.has_value()) {
+        err << "atlantis_project: SDK animTool unavailable for animation asset validation\n";
+        return kExitCommandFailed;
+      }
+      auto animRes = runAnimCliCheck(sdkRootOpt.value(), sdkMan.value(), projectRoot);
+      if (animRes.isErr()) {
+        err << "atlantis_project: animation check failed: " << animRes.error() << '\n';
+        return kExitCommandFailed;
+      }
+      animHealthy = animRes.value().ok;
+      animDiagArr = animRes.value().diagnosticsArray;
+      animRawOutput = animRes.value().rawOutput;
+    }
+
+    const bool overallHealthy = report.healthy() && componentsHealthy && uiHealthy && animHealthy;
     if (command.json) {
       std::string diagJson = pm::serializeDiagnosticsJson(
-          report, impactView, impactPtr, componentsHealthy && uiHealthy,
+          report, impactView, impactPtr, componentsHealthy && uiHealthy && animHealthy,
           compDiagArr.has_value() ? std::optional<std::string_view>(*compDiagArr) : std::nullopt,
           compImpactArr.has_value() ? std::optional<std::string_view>(*compImpactArr) : std::nullopt);
-      if (hasUi && diagJson.size() >= 2 && diagJson.rfind("}\n") == diagJson.size() - 2) {
+      if ((hasUi || hasAnim) && diagJson.size() >= 2 && diagJson.rfind("}\n") == diagJson.size() - 2) {
         diagJson.resize(diagJson.size() - 2);
-        diagJson += ",\"uiHealthy\":";
-        diagJson += (uiHealthy ? "true" : "false");
-        diagJson += ",\"uiDiagnostics\":";
-        diagJson += uiDiagArr;
+        if (hasUi) {
+          diagJson += ",\"uiHealthy\":";
+          diagJson += (uiHealthy ? "true" : "false");
+          diagJson += ",\"uiDiagnostics\":";
+          diagJson += uiDiagArr;
+        }
+        if (hasAnim) {
+          diagJson += ",\"animHealthy\":";
+          diagJson += (animHealthy ? "true" : "false");
+          diagJson += ",\"animDiagnostics\":";
+          diagJson += animDiagArr;
+        }
         diagJson += "}\n";
       }
       out << diagJson;
@@ -1687,6 +1880,9 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
         }
         if (!uiHealthy) {
           out << "[ERROR] ui-diagnostics: " << (!uiDiagArr.empty() ? uiDiagArr : uiRawOutput) << '\n';
+        }
+        if (!animHealthy) {
+          out << "[ERROR] anim-diagnostics: " << (!animDiagArr.empty() ? animDiagArr : animRawOutput) << '\n';
         }
       }
       if (command.impactQuery.has_value()) {
@@ -1997,6 +2193,17 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       }
       report.uiCached = uiRes.value().cached;
     }
+    if (hasProjectAnimationAssets(ctx.projectRoot)) {
+      const auto animStart = Clock::now();
+      auto animRes = runAnimCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, cookedDir / "anim_package", cacheMode);
+      report.animMs = elapsedMs(animStart);
+      if (animRes.isErr() || !animRes.value().ok) {
+        const std::string detail = animRes.isErr() ? animRes.error() : animRes.value().diagnosticsArray;
+        report.diagnostics.push_back(ScriptDiagnostic{"anim", "error", "ANIM", detail, "", 0, 0, detail});
+        return finishBuild(false, cooked.value().assetCount, "animation validation/packaging failed: " + detail);
+      }
+      report.animCached = animRes.value().cached;
+    }
     return finishBuild(true, cooked.value().assetCount, "");
   }
 
@@ -2075,6 +2282,20 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
         return kExitCommandFailed;
       }
       report.uiCached = uiRes.value().cached;
+    }
+    if (!command.skipBuild && hasProjectAnimationAssets(ctx.projectRoot)) {
+      const auto animStart = Clock::now();
+      auto animRes = runAnimCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, cookedDir / "anim_package", cacheMode);
+      report.animMs = elapsedMs(animStart);
+      if (animRes.isErr() || !animRes.value().ok) {
+        const std::string detail = animRes.isErr() ? animRes.error() : animRes.value().diagnosticsArray;
+        report.totalMs = elapsedMs(totalStart);
+        report.diagnostics.push_back(ScriptDiagnostic{"anim", "error", "ANIM", detail, "", 0, 0, detail});
+        writeIterationReportIfRequested(command, report);
+        err << "atlantis_project: animation validation/packaging failed: " << detail << '\n';
+        return kExitCommandFailed;
+      }
+      report.animCached = animRes.value().cached;
     }
 
     const fs::path exe = builtExecutablePath(ctx, command.config);
@@ -2292,6 +2513,20 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       }
       report.uiCached = uiRes.value().cached;
     }
+    if (hasProjectAnimationAssets(ctx.projectRoot)) {
+      const auto animStart = Clock::now();
+      auto animRes = runAnimCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, cookedDir / "anim_package", cacheMode);
+      report.animMs = elapsedMs(animStart);
+      if (animRes.isErr() || !animRes.value().ok) {
+        allOk = false;
+        const std::string detail = animRes.isErr() ? animRes.error() : animRes.value().diagnosticsArray;
+        report.diagnostics.push_back(ScriptDiagnostic{"anim", "error", "ANIM", detail, "", 0, 0, detail});
+        stages.push_back({"anim", false, detail});
+        emitSummary();
+        return kExitCommandFailed;
+      }
+      report.animCached = animRes.value().cached;
+    }
     stages.push_back({"build", true,
                       "dotnet build (" + command.config + ") " +
                           (report.buildCached ? "cached" : (report.noRestoreUsed ? "succeeded (--no-restore)" : "succeeded"))});
@@ -2466,6 +2701,25 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
                              (uiRes.isErr() ? uiRes.error() : uiRes.value().diagnosticsArray));
         }
       }
+      bool hasAnimPackage = false;
+      if (hasProjectAnimationAssets(ctx.projectRoot)) {
+        const fs::path animPkgDir = assetsBundle / "cooked" / "anim_package";
+        auto animRes = runAnimCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, animPkgDir,
+                                              CookCacheMode::FreshNoStamp);
+        if (animRes.isErr() || !animRes.value().ok) {
+          return failPublish("animation validation/packaging failed: " +
+                             (animRes.isErr() ? animRes.error() : animRes.value().diagnosticsArray));
+        }
+        auto isoRes = runAnimCliIsolatedVerify(ctx.sdkRoot, ctx.sdk, animPkgDir);
+        if (isoRes.isErr() || !isoRes.value().ok) {
+          return failPublish("isolated animation package verification failed: " +
+                             (isoRes.isErr() ? isoRes.error() : isoRes.value().diagnosticsArray));
+        }
+        hasAnimPackage = true;
+      }
+      if (auto forbidden = findForbiddenPublishedAuthoringBinary(assetsBundle); forbidden.has_value()) {
+        return failPublish("forbidden authoring binary found in published Android bundle: " + *forbidden);
+      }
 
       const std::string apkName = ctx.project.name + "-android-arm64.apk";
       std::ostringstream pkgJson;
@@ -2479,8 +2733,11 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
               << "  \"entrySceneGuid\": \"" << as::toString(ctx.project.entrySceneGuid) << "\",\n"
               << "  \"catalog\": \"cooked/asset_catalog.txt\",\n"
               << "  \"shaderManifest\": \"shaders/shader_manifest.json\",\n"
-              << "  \"componentsManifest\": \"cooked/scene_components_manifest.json\"\n"
-              << "}\n";
+              << "  \"componentsManifest\": \"cooked/scene_components_manifest.json\"";
+      if (hasAnimPackage) {
+        pkgJson << ",\n  \"animPackage\": \"cooked/anim_package/anim_package.manifest.json\"";
+      }
+      pkgJson << "\n}\n";
       if (!writeFileText(assetsBundle / "package_manifest.json", pkgJson.str()) ||
           !writeFileText(finalStage / "package_manifest.json", pkgJson.str())) {
         return failPublish("failed to write Android package_manifest.json");
@@ -2687,13 +2944,25 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
                            (uiRes.isErr() ? uiRes.error() : uiRes.value().diagnosticsArray));
       }
     }
-    // Enforce ADR 0278/0286: published standalone games never ship Atlantis.Ui.Authoring or Atlantis.Ui.Cli.
-    for (const auto& entry : fs::recursive_directory_iterator(stagingDir, ec)) {
-      if (!entry.is_regular_file(ec)) continue;
-      const std::string fname = entry.path().filename().string();
-      if (fname.starts_with("Atlantis.Ui.Authoring") || fname.starts_with("Atlantis.Ui.Cli")) {
-        return failPublish("forbidden UI authoring binary found in published package: " + fname);
+    bool hasAnimPackage = false;
+    if (hasProjectAnimationAssets(ctx.projectRoot)) {
+      const fs::path animPkgDir = stagingDir / "cooked" / "anim_package";
+      auto animRes = runAnimCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, animPkgDir,
+                                            CookCacheMode::FreshNoStamp);
+      if (animRes.isErr() || !animRes.value().ok) {
+        return failPublish("animation validation/packaging failed: " +
+                           (animRes.isErr() ? animRes.error() : animRes.value().diagnosticsArray));
       }
+      auto isoRes = runAnimCliIsolatedVerify(ctx.sdkRoot, ctx.sdk, animPkgDir);
+      if (isoRes.isErr() || !isoRes.value().ok) {
+        return failPublish("isolated animation package verification failed: " +
+                           (isoRes.isErr() ? isoRes.error() : isoRes.value().diagnosticsArray));
+      }
+      hasAnimPackage = true;
+    }
+    // Enforce ADR 0278/0286/0339: published standalone games never ship UI or Animation authoring/CLI binaries.
+    if (auto forbidden = findForbiddenPublishedAuthoringBinary(stagingDir); forbidden.has_value()) {
+      return failPublish("forbidden authoring binary found in published package: " + *forbidden);
     }
 
     std::ostringstream pkgJson;
@@ -2708,8 +2977,11 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
             << "  \"entrySceneGuid\": \"" << as::toString(ctx.project.entrySceneGuid) << "\",\n"
             << "  \"catalog\": \"cooked/asset_catalog.txt\",\n"
             << "  \"shaderManifest\": \"shaders/shader_manifest.json\",\n"
-            << "  \"componentsManifest\": \"cooked/scene_components_manifest.json\"\n"
-            << "}\n";
+            << "  \"componentsManifest\": \"cooked/scene_components_manifest.json\"";
+    if (hasAnimPackage) {
+      pkgJson << ",\n  \"animPackage\": \"cooked/anim_package/anim_package.manifest.json\"";
+    }
+    pkgJson << "\n}\n";
     if (!writeFileText(stagingDir / "package_manifest.json", pkgJson.str())) {
       return failPublish("failed to write package_manifest.json");
     }

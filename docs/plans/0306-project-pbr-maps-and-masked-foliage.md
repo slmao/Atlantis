@@ -1,11 +1,11 @@
-# Plan 0305 — Standalone & glTF PBR Metallic-Roughness / Occlusion Maps, Neutral IBL Occlusion, and Masked Backface Normals
+# Plan 0306 — Standalone & glTF PBR Metallic-Roughness / Occlusion Maps, Neutral IBL Occlusion, and Masked Backface Normals
 
-- **Spec:** [Spec 0305](../specs/0305-project-pbr-maps-and-masked-foliage.md)
-- **ADR:** [ADR 0339](../adr/0339-project-pbr-map-roles-neutral-ibl-occlusion-and-masked-backface-normals.md)
+- **Spec:** [Spec 0306](../specs/0306-project-pbr-maps-and-masked-foliage.md)
+- **ADR:** [ADR 0340](../adr/0340-project-pbr-map-roles-neutral-ibl-occlusion-and-masked-backface-normals.md)
 - **Status:** Approved
 - **Author:** Antigravity
 - **Created:** 2026-12-24
-- **Joint Human Review:** Approved (user, 2026-12-24; Q1/Q2/Q3 confirmed as recommended; re-landed from reverted Spec 0288 / PR #703 and renumbered to Spec 0305 / Plan 0305 / ADR 0339 on `main` `2c7f5e4d` per explicit user authorization)
+- **Joint Human Review:** Approved (user, 2026-12-24; Q1/Q2/Q3 confirmed as recommended; re-landed from reverted Spec 0288 / PR #703 and renumbered to Spec 0306 / Plan 0306 / ADR 0340 on merge with `main` `d83feaa5` per explicit user authorization)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
@@ -36,7 +36,7 @@ Implement standalone `root=assets` and standard `.gltf`/`.glb` PBR `metallicRoug
 
 | File / Module | Change | Maps to |
 |---|---|---|
-| `docs/specs/0305-project-pbr-maps-and-masked-foliage.md`, `docs/plans/0305-project-pbr-maps-and-masked-foliage.md`, `docs/adr/0339-project-pbr-map-roles-neutral-ibl-occlusion-and-masked-backface-normals.md`, `docs/specs/README.md` | Governance spec, plan, ADR, and spec index row | Governance |
+| `docs/specs/0306-project-pbr-maps-and-masked-foliage.md`, `docs/plans/0306-project-pbr-maps-and-masked-foliage.md`, `docs/adr/0340-project-pbr-map-roles-neutral-ibl-occlusion-and-masked-backface-normals.md`, `docs/specs/README.md` | Governance spec, plan, ADR, and spec index row | Governance |
 | `src/asset_system/include/atlantis/asset_system/asset_catalog.h`, `src/asset_system/src/asset_catalog.cpp` | Add `isManagedTextureSource()` predicate | R1, R2, R4 |
 | `src/asset_system/include/atlantis/asset_system/{material_source.h,material_artifact.h}`, `src/asset_system/src/{material_source.cpp,material_artifact.cpp,material_metadata.cpp,load_material.cpp}` | Allow `Mask` on `v11..v13`/`v10..v12`; add additive `source v15` / `artifact v14` (144 B) / `metadata v14` mapped-mirror schema & catalog cross-check | R1 |
 | `src/tools/asset_cooker/cook_command.cpp` | Standalone `root=assets` & standard manifest UNORM MR/AO validation, dependency dedup, `v15`/`v14` catalog schema emission, preserved managed-role isolation | R2 |

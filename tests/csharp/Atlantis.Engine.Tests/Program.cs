@@ -8601,7 +8601,8 @@ internal static class Program
         Assert(defaults.DiffuseGiMode == DiffuseGiMode.Legacy, "expected default DiffuseGiMode.Legacy");
         Assert((uint)RenderPath.Default == 0u && (uint)RenderPath.Forward == 1u && (uint)RenderPath.Deferred == 2u,
             "RenderPath ordinal mismatch");
-        Assert((uint)DiffuseGiMode.Legacy == 0u && (uint)DiffuseGiMode.ProbeWorld == 1u && (uint)DiffuseGiMode.ProbeHybrid == 2u,
+        Assert((uint)DiffuseGiMode.Legacy == 0u && (uint)DiffuseGiMode.ProbeWorld == 1u &&
+               (uint)DiffuseGiMode.ProbeHybrid == 2u && (uint)DiffuseGiMode.ProbeSurfel == 3u,
             "DiffuseGiMode ordinal mismatch");
 
         var module = new DummyNoOpModule();
@@ -8625,8 +8626,11 @@ internal static class Program
 
         ExpectConfigFailure((RenderPath)99u, DiffuseGiMode.Legacy, "Invalid options.RenderPath");
         ExpectConfigFailure(RenderPath.Deferred, (DiffuseGiMode)99u, "Invalid options.DiffuseGiMode");
+        ExpectConfigFailure(RenderPath.Deferred, (DiffuseGiMode)4u, "Invalid options.DiffuseGiMode");
         ExpectConfigFailure(RenderPath.Default, DiffuseGiMode.ProbeWorld, "requires RenderPath.Deferred");
         ExpectConfigFailure(RenderPath.Forward, DiffuseGiMode.ProbeHybrid, "requires RenderPath.Deferred");
+        ExpectConfigFailure(RenderPath.Default, DiffuseGiMode.ProbeSurfel, "requires RenderPath.Deferred");
+        ExpectConfigFailure(RenderPath.Forward, DiffuseGiMode.ProbeSurfel, "requires RenderPath.Deferred");
 
         Console.WriteLine("PASS engine render-options");
     }

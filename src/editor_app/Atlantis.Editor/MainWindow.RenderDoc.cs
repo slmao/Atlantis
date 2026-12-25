@@ -230,7 +230,76 @@ public sealed partial class MainWindow
         await dialog.ShowDialog(this);
     }
 
-    private async Task<bool> RestartRuntimeWithRenderDocAsync(EditorWorker origin, EditorCamera? savedCamera)
+    internal static string FormatDiffuseGiLabel(string? mode) => mode switch
+    {
+        "probe-world" => "ProbeWorld (ROMA-2Z)",
+        "probe-hybrid" => "ProbeHybrid (World + Screen)",
+        "probe-surfel" => "ProbeSurfel (Persistent Surfels)",
+        _ => "Legacy (SSGI)",
+    };
+
+    private async Task<bool> RestartRuntimeWithRenderDocAsync(EditorWorker origin, EditorCamera? savedCamera) =>
+        await RestartOwnedRuntimeAsync(
+            origin,
+            savedCamera,
+            launch => launch with { EnableRenderDoc = true },
+            "Restarting Runtime with RenderDoc…",
+            "Could not enable RenderDoc: ",
+            "renderdoc",
+            requireRenderDocReady: true);
+
+    private async Task<bool> RestartRuntimeWithDiffuseGiAsync(EditorWorker origin, EditorCamera? savedCamera, string targetMode)
+    {
+        string normalized = targetMode is ("probe-world" or "probe-hybrid" or "probe-surfel") ? targetMode : "legacy";
+        string label = FormatDiffuseGiLabel(normalized);
+        return await RestartOwnedRuntimeAsync(
+            origin,
+            savedCamera,
+            launch => launch with
+            {
+                RenderPath = normalized != "legacy" ? "deferred" : launch.RenderPath,
+                DiffuseGiMode = normalized,
+            },
+            $"Restarting Runtime with Diffuse GI ({label})…",
+            "Could not switch Diffuse GI: ",
+            "diffuse-gi",
+            requireRenderDocReady: false);
+    }
+
+    internal async Task<bool> SwitchDiffuseGiModeAsync(string targetMode)
+    {
+        if (_runtime is not { HasExited: false } || _worker is null || _shuttingDown ||
+            _referenceSessionFailed || _leaveInProgress || _recoveryDecision || PlaytestActive ||
+            _renderDocRestarting || _renderDocBusy)
+        {
+            return false;
+        }
+        string active = _runtime.Launch.DiffuseGiMode ?? _options.DiffuseGiMode ?? "legacy";
+        if (string.Equals(active, targetMode, StringComparison.OrdinalIgnoreCase)) return true;
+
+        EditorCamera? savedCamera = _sceneProjection is null && _cameraInitialized ? _camera.Copy() : null;
+        string label = FormatDiffuseGiLabel(targetMode);
+        bool restarted = false;
+        await AskToLeave(
+            reopen: false,
+            transfer: null,
+            onRenderDocRestart: async origin =>
+            {
+                restarted = await RestartRuntimeWithDiffuseGiAsync(origin, savedCamera, targetMode);
+                return restarted;
+            },
+            restartConsequence: $"Restarting the Runtime with Diffuse GI ({label}) replaces the running session.");
+        return restarted;
+    }
+
+    private async Task<bool> RestartOwnedRuntimeAsync(
+        EditorWorker origin,
+        EditorCamera? savedCamera,
+        Func<RuntimeLaunch, RuntimeLaunch> mutateLaunch,
+        string progressMessage,
+        string failurePrefix,
+        string logTag,
+        bool requireRenderDocReady)
     {
         if (_runtime is not { HasExited: false } currentRuntime || !ReferenceEquals(_worker, origin) || _shuttingDown)
             return false;
@@ -238,8 +307,8 @@ public sealed partial class MainWindow
         _renderDocRestarting = true;
         _renderDocBusy = true;
         UpdateRenderDocButton();
-        _editLine.Text = "Restarting Runtime with RenderDoc…";
-        _log.Write("renderdoc: restarting Runtime with ENABLE_VULKAN_RENDERDOC_CAPTURE=1");
+        _editLine.Text = progressMessage;
+        _log.Write($"{logTag}: restarting owned Runtime");
 
         long started = Stopwatch.GetTimestamp();
         ViewportWindow? stagedViewport = null;
@@ -247,16 +316,16 @@ public sealed partial class MainWindow
         SceneWorkerPosts? posts = null;
         EditorWorker? nextWorker = null;
         bool promoted = false;
+        bool reopenPostProcessing = _postProcessingVisible;
 
         try
         {
             stagedViewport = _viewport.Stage();
             ulong handle = (ulong)stagedViewport.Handle.ToInt64();
-            RuntimeLaunch nextLaunch = currentRuntime.Launch with
+            RuntimeLaunch nextLaunch = mutateLaunch(currentRuntime.Launch) with
             {
                 ParentWindow = handle,
                 WorkDirectory = RuntimeProcess.NewWorkDirectory(),
-                EnableRenderDoc = true,
             };
 
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
@@ -267,7 +336,7 @@ public sealed partial class MainWindow
             if (info.Pid != nextRuntime.Pid || info.Window is not ulong child ||
                 !_viewport.IsStaged(stagedViewport) || !stagedViewport.BindOwnedRuntimeChild(child, nextRuntime.Pid))
             {
-                throw new IOException("The RenderDoc-enabled Runtime did not bind its viewport cleanly.");
+                throw new IOException("The restarted Runtime did not bind its viewport cleanly.");
             }
 
             posts = new SceneWorkerPosts(this);
@@ -279,15 +348,18 @@ public sealed partial class MainWindow
             };
             nextWorker.Start();
 
-            bool attached = await nextWorker.WaitRenderDocReady().WaitAsync(TimeSpan.FromSeconds(60));
-            if (!attached)
+            if (requireRenderDocReady)
             {
-                throw new IOException("atlantis_runtime started without attaching RenderDoc. Verify RenderDoc's Vulkan implicit layer is installed.");
+                bool attached = await nextWorker.WaitRenderDocReady().WaitAsync(TimeSpan.FromSeconds(60));
+                if (!attached)
+                {
+                    throw new IOException("atlantis_runtime started without attaching RenderDoc. Verify RenderDoc's Vulkan implicit layer is installed.");
+                }
             }
             if (_shuttingDown || !ReferenceEquals(_worker, origin) || nextRuntime.HasExited ||
                 posts.Overflowed || !_viewport.IsStaged(stagedViewport) || !stagedViewport.RuntimeChildIsHosted())
             {
-                throw new IOException("The RenderDoc Runtime restart expired before promotion.");
+                throw new IOException("The Runtime restart expired before promotion.");
             }
 
             var priorRuntime = _runtime!;
@@ -297,7 +369,7 @@ public sealed partial class MainWindow
             var retired = _viewport.Promote(stagedViewport);
             WireViewportWindow(stagedViewport);
             _runtime = nextRuntime;
-            _renderDocEnabled = true;
+            _renderDocEnabled = nextLaunch.EnableRenderDoc;
             double ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             OnSession(_runtime, info, ms, _runtime.SessionPath, nextWorker);
             posts.Publish(nextWorker);
@@ -308,17 +380,19 @@ public sealed partial class MainWindow
                 _sceneProjection = null;
                 _viewportCameraIntent = nextWorker.SetCamera(_camera.Copy(), Stopwatch.GetTimestamp());
             }
+            if (reopenPostProcessing) nextWorker.ShowPostProcessing(true);
             // Keep _activeBuildPin alive (same scene build directory) when retiring the previous Runtime.
             _sceneRetirement = RetireScene(priorRuntime, priorWorker, retired, pin: null, staged: false);
             promoted = true;
             _log.Write(string.Format(CultureInfo.InvariantCulture,
-                "renderdoc: promoted RenderDoc-enabled Runtime pid {0} in {1:F0} ms", _runtime.Pid, ms));
+                "{0}: promoted Runtime pid {1} (renderPath={2}, diffuseGi={3}) in {4:F0} ms",
+                logTag, _runtime.Pid, nextLaunch.RenderPath ?? "default", nextLaunch.DiffuseGiMode ?? "legacy", ms));
             return true;
         }
         catch (Exception error) when (error is IOException or TimeoutException or OperationCanceledException or GameplayException or InvalidOperationException)
         {
-            _editLine.Text = "Could not enable RenderDoc: " + error.Message;
-            _log.Write("renderdoc: restart failed: " + error.Message);
+            _editLine.Text = failurePrefix + error.Message;
+            _log.Write($"{logTag}: restart failed: " + error.Message);
             return false;
         }
         finally

@@ -332,7 +332,32 @@ struct LightSetup {
   float ptRange = 8.0f;
   std::array<float, 3> ptColor{1.0f, 1.0f, 1.0f};
   float ptIntensity = 0.0f;
+  bool spotEnabled = false;
+  std::array<float, 3> spotDirection{0.0f, 0.0f, -1.0f};
+  std::uint32_t packedSpotCones = 0U;  // 0 = omnidirectional point; else (f16(invCosSpan) << 16) | f16(cosOuter)
 };
+
+constexpr std::size_t kCameraUniformSpotOffset = 13648;
+
+[[nodiscard]] std::uint16_t floatToHalf16(float value) noexcept {
+  const std::uint32_t bits = std::bit_cast<std::uint32_t>(value);
+  const std::uint32_t sign = (bits >> 16U) & 0x8000U;
+  const std::uint32_t exp = (bits >> 23U) & 0xFFU;
+  const std::uint32_t mant = bits & 0x7FFFFFU;
+  if (exp == 0xFFU) return static_cast<std::uint16_t>(sign | 0x7C00U | (mant != 0U ? 0x0200U : 0U));
+  const int halfExp = static_cast<int>(exp) - 127 + 15;
+  if (halfExp >= 31) return static_cast<std::uint16_t>(sign | 0x7BFFU);
+  if (halfExp <= 0) return static_cast<std::uint16_t>(sign);
+  return static_cast<std::uint16_t>(sign | (static_cast<std::uint32_t>(halfExp) << 10U) | (mant >> 13U));
+}
+
+[[nodiscard]] std::uint32_t packSpotCone(float innerRad, float outerRad) noexcept {
+  const float cosOuter = std::cos(outerRad);
+  const float cosInner = std::cos(innerRad);
+  const float invSpan = 1.0f / std::max(cosInner - cosOuter, 1e-4f);
+  return static_cast<std::uint32_t>(floatToHalf16(cosOuter)) |
+         (static_cast<std::uint32_t>(floatToHalf16(invSpan)) << 16U);
+}
 
 void writeCameraAndLights(Buffer& cameraBuf, Buffer& shadowLightBuf, const CornellCamera& cam, double aspect,
                           const LightSetup& lights) {
@@ -367,6 +392,12 @@ void writeCameraAndLights(Buffer& cameraBuf, Buffer& shadowLightBuf, const Corne
     const float pBlock[8] = {lights.ptPosition[0], lights.ptPosition[1], lights.ptPosition[2], lights.ptRange,
                              lights.ptColor[0], lights.ptColor[1], lights.ptColor[2], lights.ptIntensity};
     std::memcpy(dst + 176, pBlock, sizeof(pBlock));
+    if (lights.spotEnabled && lights.packedSpotCones != 0U) {
+      const Vec3 sDir = Vec3{lights.spotDirection[0], lights.spotDirection[1], lights.spotDirection[2]}.normalized();
+      const float dir3[3] = {float(sDir.x), float(sDir.y), float(sDir.z)};
+      std::memcpy(dst + kCameraUniformSpotOffset, dir3, sizeof(dir3));
+      std::memcpy(dst + kCameraUniformSpotOffset + 12, &lights.packedSpotCones, sizeof(lights.packedSpotCones));
+    }
   }
 }
 
@@ -606,7 +637,8 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
   auto runSurfelFrames = [&](const SceneSurfaceCacheUpload& activeUpload, std::vector<DrawItem>& activeDraws,
                              const CornellCamera& cam, std::uint64_t sceneGen, int count, const LightSetup& lights,
                              WorldProbeDebugMode debugMode, float constOverride = -1.0f,
-                             bool bumpLightVersion = false) {
+                             bool bumpLightVersion = false,
+                             DiffuseGiLightingChange lightingChange = DiffuseGiLightingChange::None) {
     const auto viewM = cam.viewMatrix();
     const auto projM = cam.projectionMatrix(aspect);
     const ViewCameraState camState{viewM, projM, cameraWorldFromView(viewM, cam.eye),
@@ -616,6 +648,8 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
       ViewEffectsSettings fx{};
       fx.diffuseGiMode = DiffuseGiMode::ProbeSurfel;
       fx.blackSkyBackground = true;
+      const DiffuseGiLightingChange frameChange =
+          (lightingChange == DiffuseGiLightingChange::Step && f > 0) ? DiffuseGiLightingChange::None : lightingChange;
       auto prep = pipeline.prepareLiveView(view, LiveViewPrepareInput{
                                                      .extent = kExt,
                                                      .targetFormat = Format::Rgba8Unorm,
@@ -629,6 +663,7 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
                                                      .sceneGeneration = sceneGen,
                                                      .cameraIdentity = 1,
                                                      .diffuseGiSurfaceCache = &activeUpload,
+                                                     .diffuseGiLightingChange = frameChange,
                                                  });
       materialsAdded = false;
       REQUIRE((prep.deferredActive && prep.deferredHasProbeWorldGi));
@@ -796,6 +831,51 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
   CHECK(recycleMeta[7] > 0U);  // Floating baffle surfels recycled on BOM revision change!
   CHECK(recycleMeta[0] + recycleMeta[5] == kSurfelMaxCount);
   CHECK(recycleMeta[12] == 0U);
+
+  // 6. Spec 0304 R4: Dynamic Spot-light Step (T90 <= 6 frames via applyLightingChange) & Continuous smooth sweep.
+  {
+    const auto neutralUpload = buildRoomSurfaceCache(cfg, std::span(slabsWithBaffle).first(4), 4U, 5U);
+    LightSetup spotLeft{};
+    spotLeft.ptEnabled = true;
+    spotLeft.ptPosition = {0.0f, 0.2f, 0.0f};
+    spotLeft.ptRange = 9.0f;
+    spotLeft.ptColor = {1.0f, 0.85f, 0.75f};
+    spotLeft.ptIntensity = 24.0f;
+    spotLeft.spotEnabled = true;
+    spotLeft.spotDirection = {-1.0f, 0.0f, 0.0f};  // Aimed at red left wall -> warm red indirect bounce on back wall
+    spotLeft.packedSpotCones = packSpotCone(0.35f, 0.65f);
+
+    const auto spotLeftGi = runSurfelFrames(neutralUpload, drawsNoBaffle, camFront, 4U, 10, spotLeft,
+                                            WorldProbeDebugMode::GiOnly, -1.0f, false, DiffuseGiLightingChange::None);
+    const auto leftBounce = regionMean(spotLeftGi, kExt, 38, 45, 62, 75);
+    CHECK(leftBounce[0] > leftBounce[1] * 1.4f);  // Red wall bounce dominates green
+
+    // Step switch: flip Spot direction onto green right wall -> must converge T90 <= 6 frames cleanly!
+    LightSetup spotRight = spotLeft;
+    spotRight.spotDirection = {1.0f, 0.0f, 0.0f};
+    const auto spotRightGi = runSurfelFrames(neutralUpload, drawsNoBaffle, camFront, 4U, 6, spotRight,
+                                             WorldProbeDebugMode::GiOnly, -1.0f, false, DiffuseGiLightingChange::Step);
+    const auto rightBounce = regionMean(spotRightGi, kExt, 38, 45, 62, 75);
+    CHECK(rightBounce[1] > rightBounce[0] * 1.4f);  // Green bounce flipped within <= 6 frames
+
+    // Continuous smooth sweep: small per-frame move/intensity shift keeps lightingVersion stable, finite, 0 overflow.
+    const std::uint32_t verBeforeSweep = view.deferredLive.probeWorld.lightingVersion;
+    LightSetup sweep = spotRight;
+    std::vector<std::array<float, 4>> sweepGi;
+    for (int s = 0; s < 4; ++s) {
+      sweep.ptPosition[2] += 0.12f;
+      sweep.ptIntensity = 24.0f + float(s + 1) * 1.0f;
+      sweepGi = runSurfelFrames(neutralUpload, drawsNoBaffle, camFront, 4U, 1, sweep, WorldProbeDebugMode::GiOnly,
+                                -1.0f, false, DiffuseGiLightingChange::Continuous);
+    }
+    CHECK(view.deferredLive.probeWorld.lightingVersion == verBeforeSweep);
+    for (const auto& px : sweepGi) {
+      REQUIRE((std::isfinite(px[0]) && std::isfinite(px[1]) && std::isfinite(px[2])));
+    }
+    const auto sweepMeta = readbackSurfelMetaHeader(gpu, *view.deferredLive.probeWorld.surfelMetaBuffer);
+    CHECK(sweepMeta[0] + sweepMeta[5] == kSurfelMaxCount);
+    CHECK(sweepMeta[12] == 0U);
+  }
 
   // Clean GPU teardown.
   view = {};

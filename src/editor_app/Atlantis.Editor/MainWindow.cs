@@ -59,6 +59,7 @@ public sealed record EditorOptions(string RuntimePath, string? Scene)
     public StandaloneProjectManifest? ProjectManifest { get; init; }
     public string? ProjectCliPath { get; init; }
     public string? RenderPath { get; init; }
+    public string? DiffuseGiMode { get; init; }
     public string? AssetBuildProfile { get; init; }
     public string? AssetGeneration { get; init; }
     public bool AllowSceneSaveAs { get; init; }

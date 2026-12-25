@@ -18,12 +18,13 @@ public enum RenderPath : uint
     Deferred = 2u,
 }
 
-// Startup real-time diffuse GI mode mirroring AtlantisDiffuseGiMode (Spec 0286 R3 / C ABI v1.18).
+// Startup real-time diffuse GI mode mirroring AtlantisDiffuseGiMode (Specs 0286/0304 / C ABI v1.18/v1.22).
 public enum DiffuseGiMode : uint
 {
     Legacy = 0u,
     ProbeWorld = 1u,
     ProbeHybrid = 2u,
+    ProbeSurfel = 3u,
 }
 
 // Plain-data per-frame main-view render telemetry snapshot (Spec 0243 R2/R4, 0 B steady-state query).

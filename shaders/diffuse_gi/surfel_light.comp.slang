@@ -317,12 +317,14 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             float4 prevIrrRel = unpackHalf4(surfelRawIrr[gSurfelId]);
             float2 prevLum = unpackHalf2(gSurfel.irradianceAndStats.z);
 
-            // Fast luminance-jump detector accelerates response to moving lights/shadows even without version bump.
+            // Fast luminance-jump detector & continuous dynamic-light floor accelerate tracking without history resets.
+            bool dynamicLight = (sp.frameAndFlags.w & 8u) != 0u;
             float relJump = abs(currLum - prevLum.x) / max(max(currLum, prevLum.x), 0.15);
-            float minAlpha = (dirty || relJump > 0.65) ? 0.45 : (useCosine ? 0.08 : 0.18);
+            float minAlpha =
+                (dirty || relJump > 0.65) ? 0.45 : (dynamicLight ? 0.25 : (useCosine ? 0.08 : 0.18));
             float alpha = max(1.0 / float(newSamples), minAlpha);
 
-            if (useCosine && prevSamples >= 4u && currLum > 1e-5 && relJump <= 0.65) {
+            if (useCosine && !dynamicLight && prevSamples >= 4u && currLum > 1e-5 && relJump <= 0.65) {
                 float sigma = sqrt(max(prevLum.y - prevLum.x * prevLum.x, 0.0));
                 float maxCurrLum = max(prevLum.x + 3.0 * sigma + 0.15, prevLum.x * 2.5 + 0.25);
                 if (currLum > maxCurrLum) {

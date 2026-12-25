@@ -32,6 +32,7 @@ internal static class Program
                 "compare" => RunCompare(args),
                 "commit" => RunCommit(args),
                 "batch-verify" => RunBatchVerify(args),
+                "release-check" => RunReleaseCheck(args),
                 _ => UsageError($"Unknown command '{args[0]}'."),
             };
         }
@@ -111,8 +112,12 @@ internal static class Program
             return IsOkJson(raw) ? 0 : 2;
         }
 
+        string? dirOpt = GetOpt(args, "--dir");
+        if (!string.IsNullOrWhiteSpace(dirOpt))
+            return RunValidateDirectory(dirOpt);
+
         string? ctrlPath = GetPositional(args, 1) ?? GetOpt(args, "--controller");
-        if (string.IsNullOrWhiteSpace(ctrlPath)) return UsageError("validate requires <controller.json> or --session <path>.");
+        if (string.IsNullOrWhiteSpace(ctrlPath)) return UsageError("validate requires <controller.json>, --dir <project_dir>, or --session <path>.");
 
         AnimationControllerDocument doc = AnimationControllerDocument.Deserialize(File.ReadAllText(ctrlPath, Encoding.UTF8));
         var libs = LoadLibraries(GetAllOpts(args, "--library"));
@@ -187,6 +192,8 @@ internal static class Program
             w.WriteBoolean("ok", pkg.Ok);
             w.WriteString("outputDirectory", Path.GetFullPath(pkg.OutputDirectory));
             if (!string.IsNullOrEmpty(pkg.ManifestPath)) w.WriteString("manifestPath", Path.GetFullPath(pkg.ManifestPath));
+            if (!string.IsNullOrEmpty(pkg.DependenciesManifestPath)) w.WriteString("dependenciesManifestPath", Path.GetFullPath(pkg.DependenciesManifestPath));
+            if (!string.IsNullOrEmpty(pkg.DependencyDigest)) w.WriteString("dependencyDigest", pkg.DependencyDigest);
             w.WriteNumber("compiledControllerCount", pkg.Manifest?.Controllers.Count ?? 0);
             w.WriteNumber("bindingCount", pkg.Manifest?.Bindings.Count ?? 0);
             WriteDiagArray(w, "errors", pkg.Errors);
@@ -315,12 +322,71 @@ internal static class Program
         return IsOkJson(raw) ? 0 : 2;
     }
 
+    private static int RunValidateDirectory(string dir)
+    {
+        AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(dir);
+        var errors = new List<AnimDiagnostic>(snapshot.Errors);
+        var warnings = new List<AnimDiagnostic>(snapshot.Warnings);
+
+        var ctrlById = new Dictionary<string, AnimationControllerDocument>(StringComparer.Ordinal);
+        foreach (AnimationControllerDocument c in snapshot.ControllerDocuments)
+        {
+            if (!ctrlById.TryAdd(c.DocumentId, c))
+                errors.Add(new AnimDiagnostic(AnimErrorCode.DuplicateId, c.DocumentId, "documentId", Actual: c.DocumentId, Message: $"Duplicate controller DocumentId '{c.DocumentId}'."));
+        }
+        var ovById = new Dictionary<string, AnimatorOverrideMapDocument>(StringComparer.Ordinal);
+        foreach (AnimatorOverrideMapDocument o in snapshot.OverrideDocuments)
+        {
+            if (!ovById.TryAdd(o.OverrideId, o))
+                errors.Add(new AnimDiagnostic(AnimErrorCode.DuplicateId, o.OverrideId, "overrideId", Actual: o.OverrideId, Message: $"Duplicate override OverrideId '{o.OverrideId}'."));
+        }
+
+        IReadOnlyList<AnimationLibraryDocument>? libs = snapshot.Libraries.Count > 0 ? snapshot.LibraryDocuments : null;
+        IReadOnlyList<AnimationClipMetadataDocument>? meta = snapshot.ClipMetadata.Count > 0 ? snapshot.ClipMetadataDocuments : null;
+        foreach (AnimationControllerDocument c in ctrlById.Values)
+        {
+            AnimationCompileResult res = AnimationControllerCompiler.Compile(c, libs, null, meta);
+            errors.AddRange(res.Errors);
+            warnings.AddRange(res.Warnings);
+        }
+        foreach (AnimatorBindingDocument b in snapshot.BindingDocuments)
+        {
+            ctrlById.TryGetValue(b.ControllerId, out AnimationControllerDocument? ctrl);
+            AnimatorOverrideMapDocument? ov = string.IsNullOrWhiteSpace(b.OverrideMapId) ? null : (ovById.TryGetValue(b.OverrideMapId, out var found) ? found : null);
+            errors.AddRange(AnimationControllerCompiler.ValidateBinding(b, ctrl, snapshot.LibraryDocuments, ov, meta));
+        }
+
+        bool ok = errors.Count == 0;
+        WriteJson(w =>
+        {
+            w.WriteStartObject();
+            w.WriteBoolean("ok", ok);
+            w.WriteString("directory", Path.GetFullPath(dir));
+            w.WriteNumber("controllerCount", snapshot.Controllers.Count);
+            w.WriteNumber("libraryCount", snapshot.Libraries.Count);
+            w.WriteNumber("bindingCount", snapshot.Bindings.Count);
+            WriteDiagArray(w, "errors", errors);
+            WriteDiagArray(w, "warnings", warnings);
+            w.WriteEndObject();
+        });
+        return ok ? 0 : 2;
+    }
+
     private static int RunBatchVerify(string[] args)
     {
         string? inDir = GetOpt(args, "--dir") ?? GetPositional(args, 1);
         string? scriptPath = GetOpt(args, "--script");
         if (string.IsNullOrWhiteSpace(inDir) || string.IsNullOrWhiteSpace(scriptPath))
-            return UsageError("batch-verify requires --dir <input_dir> --script <input_script.json> [--out-package <dir>] [--out-report <file>] [--expect-final <state>] [--pose-assets <dir>] [--allow-unmeasured-pose].");
+            return UsageError("batch-verify requires --dir <input_dir> --script <input_script.json> [--tier logic|replay|asset-pose|release] [--out-package <dir>] [--out-report <file>] [--expect-final <state>] [--pose-assets <dir>] [--allow-unmeasured-pose].");
+
+        AnimVerificationTier? requestedTier = null;
+        string? tierStr = GetOpt(args, "--tier");
+        if (!string.IsNullOrWhiteSpace(tierStr))
+        {
+            if (!TryParseTier(tierStr, out AnimVerificationTier parsedTier))
+                return UsageError($"Invalid --tier '{tierStr}'. Expected: logic | replay | asset-pose | release.");
+            requestedTier = parsedTier;
+        }
 
         AnimationInputScript script = AnimationInputScript.Deserialize(File.ReadAllText(scriptPath, Encoding.UTF8));
         string? poseDir = GetOpt(args, "--pose-assets");
@@ -331,17 +397,127 @@ internal static class Program
             poseEvaluator = AnimationAssetPoseEvaluator.FromDirectory(poseDir, snapshot.LibraryDocuments);
         }
 
+        bool useReplay = requestedTier is null || requestedTier >= AnimVerificationTier.PackageReplay;
         var opts = new AnimBatchVerifyOptions(
             OutputPackageDirectory: GetOpt(args, "--out-package"),
             ExpectedFinalState: GetOpt(args, "--expect-final"),
-            RequireZeroOutOfMaskDelta: !HasFlag(args, "--allow-unmeasured-pose"),
-            PackageReplayRunner: new EnginePackageReplayRunner(),
+            RequireZeroOutOfMaskDelta: true,
+            PackageReplayRunner: useReplay ? new EnginePackageReplayRunner() : null,
             PoseEvaluator: poseEvaluator,
-            RequirePackageReplay: true);
+            RequirePackageReplay: useReplay,
+            VerificationTier: requestedTier,
+            AllowUnmeasuredPose: HasFlag(args, "--allow-unmeasured-pose"));
         AnimVerificationReport report = AnimationBatchVerifier.RunOnDirectory(inDir, script, opts);
-        string json = report.Serialize();
+        return EmitVerificationReport(report, GetOpt(args, "--out-report"));
+    }
 
+    private static int RunReleaseCheck(string[] args)
+    {
+        string? isolatedPkg = GetOpt(args, "--isolated-package");
+        string? scriptPath = GetOpt(args, "--script");
+        string? expectFinal = GetOpt(args, "--expect-final");
         string? outReport = GetOpt(args, "--out-report");
+        AnimationInputScript script = !string.IsNullOrWhiteSpace(scriptPath)
+            ? AnimationInputScript.Deserialize(File.ReadAllText(scriptPath, Encoding.UTF8))
+            : EnginePackageReplayRunner.CreateDefaultReleaseScript();
+        var runner = new EnginePackageReplayRunner();
+
+        if (!string.IsNullOrWhiteSpace(isolatedPkg))
+        {
+            AnimVerificationReport isoReport = runner.ReplayIsolatedPackage(isolatedPkg, script, expectFinal);
+            return EmitVerificationReport(isoReport, outReport);
+        }
+
+        string? inDir = GetOpt(args, "--dir") ?? GetPositional(args, 1);
+        if (string.IsNullOrWhiteSpace(inDir))
+            return UsageError("release-check requires --dir <input_dir> or --isolated-package <pkg_dir>.");
+
+        string? poseDir = GetOpt(args, "--pose-assets");
+        IAnimPoseEvaluator? poseEvaluator = null;
+        if (!string.IsNullOrWhiteSpace(poseDir))
+        {
+            AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(inDir);
+            poseEvaluator = AnimationAssetPoseEvaluator.FromDirectory(poseDir, snapshot.LibraryDocuments);
+        }
+
+        string? explicitOutPkg = GetOpt(args, "--out-package");
+        string? tempPkg = null;
+        string pkgDir = explicitOutPkg ?? (tempPkg = Path.Combine(Path.GetTempPath(), "atlantis_anim_release_" + Guid.NewGuid().ToString("N")[..12]));
+        try
+        {
+            var opts = new AnimBatchVerifyOptions(
+                OutputPackageDirectory: pkgDir,
+                ExpectedFinalState: expectFinal,
+                RequireZeroOutOfMaskDelta: true,
+                PackageReplayRunner: runner,
+                PoseEvaluator: poseEvaluator,
+                RequirePackageReplay: true,
+                VerificationTier: AnimVerificationTier.IsolatedPublish,
+                AllowUnmeasuredPose: false);
+            AnimVerificationReport report = AnimationBatchVerifier.RunOnDirectory(inDir, script, opts);
+
+            if (report.Ok && Directory.Exists(pkgDir))
+            {
+                AnimVerificationReport isoCheck = runner.ReplayIsolatedPackage(pkgDir, script, expectFinal);
+                if (!isoCheck.Ok)
+                {
+                    var mergedDiags = new List<AnimDiagnostic>(report.Diagnostics);
+                    mergedDiags.AddRange(isoCheck.Diagnostics);
+                    var mergedJumps = new List<AnimReportJumpTarget>(report.JumpTargets);
+                    mergedJumps.AddRange(isoCheck.JumpTargets);
+                    report = new AnimVerificationReport
+                    {
+                        Ok = false,
+                        RequestedTier = AnimVerificationTier.IsolatedPublish,
+                        AchievedTier = AnimVerificationTier.AssetPose,
+                        ReleaseCheckPassed = false,
+                        ScriptId = report.ScriptId,
+                        ScriptSchemaVersion = report.ScriptSchemaVersion,
+                        FixedDeltaSeconds = report.FixedDeltaSeconds,
+                        DependencyDigest = report.DependencyDigest,
+                        FirstDivergence = report.FirstDivergence,
+                        PackageDirectory = explicitOutPkg is not null ? report.PackageDirectory : string.Empty,
+                        ManifestPath = explicitOutPkg is not null ? report.ManifestPath : string.Empty,
+                        Characters = report.Characters,
+                        Diagnostics = mergedDiags,
+                        JumpTargets = mergedJumps,
+                        RecordedTicks = report.RecordedTicks,
+                    };
+                }
+            }
+            if (explicitOutPkg is null && !string.IsNullOrEmpty(report.PackageDirectory))
+            {
+                report = new AnimVerificationReport
+                {
+                    Ok = report.Ok,
+                    RequestedTier = report.RequestedTier,
+                    AchievedTier = report.AchievedTier,
+                    ReleaseCheckPassed = report.ReleaseCheckPassed,
+                    ScriptId = report.ScriptId,
+                    ScriptSchemaVersion = report.ScriptSchemaVersion,
+                    FixedDeltaSeconds = report.FixedDeltaSeconds,
+                    DependencyDigest = report.DependencyDigest,
+                    FirstDivergence = report.FirstDivergence,
+                    Characters = report.Characters,
+                    Diagnostics = report.Diagnostics,
+                    JumpTargets = report.JumpTargets,
+                    RecordedTicks = report.RecordedTicks,
+                };
+            }
+            return EmitVerificationReport(report, outReport);
+        }
+        finally
+        {
+            if (tempPkg is not null && Directory.Exists(tempPkg))
+            {
+                try { Directory.Delete(tempPkg, recursive: true); } catch { }
+            }
+        }
+    }
+
+    private static int EmitVerificationReport(AnimVerificationReport report, string? outReport)
+    {
+        string json = report.Serialize();
         if (!string.IsNullOrWhiteSpace(outReport))
         {
             string? dir = Path.GetDirectoryName(Path.GetFullPath(outReport));
@@ -353,6 +529,34 @@ internal static class Program
 
         Console.WriteLine(json);
         return report.Ok ? 0 : 2;
+    }
+
+    private static bool TryParseTier(string raw, out AnimVerificationTier tier)
+    {
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "logic":
+            case "logicsimulation":
+                tier = AnimVerificationTier.LogicSimulation;
+                return true;
+            case "replay":
+            case "packagereplay":
+                tier = AnimVerificationTier.PackageReplay;
+                return true;
+            case "asset-pose":
+            case "assetpose":
+                tier = AnimVerificationTier.AssetPose;
+                return true;
+            case "release":
+            case "isolated":
+            case "isolatedpublish":
+            case "isolated-publish":
+                tier = AnimVerificationTier.IsolatedPublish;
+                return true;
+            default:
+                tier = AnimVerificationTier.LogicSimulation;
+                return false;
+        }
     }
 
     private static List<AnimationLibraryDocument> LoadLibraries(IReadOnlyList<string> paths)
@@ -446,5 +650,5 @@ internal static class Program
     }
 
     private static void PrintUsage() => Console.WriteLine(
-        "Usage: Atlantis.Animation.Cli <describe|validate|compile|package|simulate|compare|commit|batch-verify> [options]");
+        "Usage: Atlantis.Animation.Cli <describe|validate|compile|package|simulate|compare|commit|batch-verify|release-check> [options]");
 }
