@@ -7,6 +7,11 @@ public static class RuinsAdventureLevel
 {
     public const string SaveSlotName = "ruins";
     public const string HeroAnimationBindingId = "ruins_hero_visual";
+    public const string VfxCrystalPickupId = "fx.ruins.crystal_pickup";
+    public const string VfxCheckpointActivateId = "fx.ruins.checkpoint_activate";
+    public const string VfxPlayerTrailId = "fx.ruins.player_trail";
+    public const string VfxHazardRespawnId = "fx.ruins.hazard_respawn";
+    public const string VfxVictoryFireworksId = "fx.ruins.victory_fireworks";
     public const int TotalCrystals = 10;
     public const float CrystalY = 0.85f;
     public const float GateClosedY = 1.5f;

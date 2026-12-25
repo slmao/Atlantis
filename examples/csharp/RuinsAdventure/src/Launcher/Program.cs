@@ -22,6 +22,9 @@ public static class Program
         };
 
         string? projectRoot = FindProjectRoot();
+        string? vfxPackageDir = projectRoot is not null
+            ? VfxPackageLoader.TryFindPackageDirectory(projectRoot)
+            : null;
         if (projectRoot is not null) LoadManifestDefaults(projectRoot, options);
 
         for (int i = 0; i < args.Length; ++i)
@@ -72,6 +75,7 @@ public static class Program
             else if (arg == "--timing-json" && i + 1 < args.Length) options.TimingReportPath = args[++i];
             else if (arg == "--save-dir" && i + 1 < args.Length) options.SaveDirectory = args[++i];
             else if (arg == "--components-manifest" && i + 1 < args.Length) options.ComponentsManifestPath = args[++i];
+            else if (arg == "--vfx-package" && i + 1 < args.Length) vfxPackageDir = args[++i];
             else if (arg == "--input-actions" && i + 1 < args.Length)
             {
                 options.InputActions = null;
@@ -85,7 +89,7 @@ public static class Program
             }
         }
 
-        return GameHost.Run(new RuinsAdventureModule(), options);
+        return GameHost.Run(new RuinsAdventureModule(vfxPackageDirectory: vfxPackageDir), options);
     }
 
     private static string? FindProjectRoot()

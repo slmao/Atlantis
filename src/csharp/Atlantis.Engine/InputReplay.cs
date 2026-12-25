@@ -313,10 +313,11 @@ public static class ReplayRunner
         Func<AssetGuid, bool>? sceneSwapHook = null,
         IAssetLoader? assets = null,
         PlaytestTrace? trace = null,
-        IReadOnlyList<(ulong Tick, HostLifecycleEvent Event)>? lifecycleEvents = null) =>
+        IReadOnlyList<(ulong Tick, HostLifecycleEvent Event)>? lifecycleEvents = null,
+        IVfxView? vfx = null) =>
         RunHeadlessCore(
             module, world, replay, collectTiming: false, out _, actions, components, animations, hud, audio, scenes, saves,
-            componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook, assets, trace, lifecycleEvents);
+            componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook, assets, trace, lifecycleEvents, vfx);
 
     // Zero-GPU deterministic headless replay returning timing and GC attribution (Specs 0207/0225 R1).
     public static ulong RunHeadless(
@@ -338,10 +339,11 @@ public static class ReplayRunner
         Func<AssetGuid, bool>? sceneSwapHook = null,
         IAssetLoader? assets = null,
         PlaytestTrace? trace = null,
-        IReadOnlyList<(ulong Tick, HostLifecycleEvent Event)>? lifecycleEvents = null) =>
+        IReadOnlyList<(ulong Tick, HostLifecycleEvent Event)>? lifecycleEvents = null,
+        IVfxView? vfx = null) =>
         RunHeadlessCore(
             module, world, replay, collectTiming: true, out timing, actions, components, animations, hud, audio, scenes, saves,
-            componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook, assets, trace, lifecycleEvents);
+            componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook, assets, trace, lifecycleEvents, vfx);
 
     private static ulong RunHeadlessCore(
         IGameModule module,
@@ -363,7 +365,8 @@ public static class ReplayRunner
         Func<AssetGuid, bool>? sceneSwapHook,
         IAssetLoader? assets,
         PlaytestTrace? trace,
-        IReadOnlyList<(ulong Tick, HostLifecycleEvent Event)>? lifecycleEvents)
+        IReadOnlyList<(ulong Tick, HostLifecycleEvent Event)>? lifecycleEvents,
+        IVfxView? vfx)
     {
         timing = default;
         var input = new SnapshotInputState();
@@ -378,9 +381,10 @@ public static class ReplayRunner
         var events = new EventBus();
         IPlaytestTrace activeTrace = trace is not null ? trace : EmptyPlaytestTrace.Instance;
         IAnimationView activeAnimations = animations ?? new HeadlessAnimationView();
+        IVfxView activeVfx = vfx ?? EmptyVfxView.Instance;
         if (activeAnimations is HeadlessAnimationView headlessAnims && world is HeadlessWorldView headlessWorld)
             headlessAnims.AttachWorld(headlessWorld);
-        var ctx = new HeadlessContext(world, commands, activeAnimations, activeHud, audio ?? new HeadlessAudioView(), activeScenes, activeSaves, input, actionEval, activeComponents, events, assets, activeTrace, replay.FixedDeltaTime);
+        var ctx = new HeadlessContext(world, commands, activeAnimations, activeHud, audio ?? new HeadlessAudioView(), activeVfx, activeScenes, activeSaves, input, actionEval, activeComponents, events, assets, activeTrace, replay.FixedDeltaTime);
 
         if (componentsManifest is not null)
         {
@@ -469,6 +473,7 @@ public static class ReplayRunner
                 {
                     scopedAnim?.EndFixedTick();
                 }
+                if (activeVfx is HeadlessVfxView headlessVfx) headlessVfx.StepTicks(1u);
                 ctx.TickCount = tick + 1;
                 if (!ctx.ExitRequested && !activeScenes.HasPendingTransition) commands.Flush(backend, activeComponents);
                 if (!ctx.ExitRequested)
@@ -653,13 +658,14 @@ public static class ReplayRunner
     {
         private readonly float _fixedDt;
         private IAssetLoader? _assets;
-        public HeadlessContext(IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader? assets, IPlaytestTrace trace, float fixedDt)
+        public HeadlessContext(IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IAudioView audio, IVfxView vfx, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader? assets, IPlaytestTrace trace, float fixedDt)
         {
             World = world;
             Commands = commands;
             Animations = animations;
             Hud = hud;
             Audio = audio;
+            Vfx = vfx;
             Scenes = scenes;
             Saves = saves;
             Input = input;
@@ -675,6 +681,7 @@ public static class ReplayRunner
         public IAnimationView Animations { get; }
         public IHudView Hud { get; }
         public IAudioView Audio { get; }
+        public IVfxView Vfx { get; }
         public ISceneManager Scenes { get; }
         public ISaveStore Saves { get; }
         public IInputState Input { get; }
