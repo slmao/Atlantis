@@ -140,12 +140,12 @@ public static partial class Program
             string assetsRoot = Path.Combine(checkout, "assets");
             var child = SavedSceneWorkspace.ChildStart(Path.Combine(root, "Editor App", "Atlantis.Editor.exe"), parentRuntime,
                 catalogFile, sampleGuid, catalogSourceFile, assetsRoot, allowPrefabRegistration: true, projectAssets: true,
-                renderPath: "deferred", enableRenderDoc: true);
+                renderPath: "deferred", enableRenderDoc: true, diffuseGiMode: "probe-surfel");
             Check(!child.UseShellExecute && child.ArgumentList.SequenceEqual(new[]
             {
                 "--runtime", parentRuntime, "--catalog", catalogFile, "--scene-guid", sampleGuid,
                 "--catalog-source", catalogSourceFile, "--assets-root", assetsRoot,
-                "--render-path", "deferred", "--project-assets", "--allow-prefab-registration", "--renderdoc"
+                "--render-path", "deferred", "--diffuse-gi", "probe-surfel", "--project-assets", "--allow-prefab-registration", "--renderdoc"
             }),
                 "child launch uses parent Runtime with explicit cooked catalog, scene GUID, paired source roots, and forwarded options");
 

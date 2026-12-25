@@ -1057,7 +1057,7 @@ public sealed partial class MainWindow
     }
 
     private async Task AskToLeave(bool reopen, SceneSwitchIntent? transfer = null,
-        Func<EditorWorker, Task<bool>>? onRenderDocRestart = null)
+        Func<EditorWorker, Task<bool>>? onRenderDocRestart = null, string? restartConsequence = null)
     {
         if (_leaveInProgress || _recoveryDecision || _shuttingDown || (_savedAttempts.Busy && transfer is null)) return;
         _leaveArmed = false;
@@ -1122,7 +1122,7 @@ public sealed partial class MainWindow
                     string consequence = transfer is not null
                         ? "The current scene stays open until " + transfer.Identity.Name + " is ready."
                         : onRenderDocRestart is not null
-                            ? "Restarting the Runtime with RenderDoc enabled replaces the running session."
+                            ? (restartConsequence ?? "Restarting the Runtime with RenderDoc enabled replaces the running session.")
                             : reopen ? "Reopen replaces the current document and clears its undo history."
                             : _options.AttachSession is null ? "Closing stops this Editor’s Runtime."
                             : "Closing leaves the attached Runtime and shared document running.";

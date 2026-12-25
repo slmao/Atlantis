@@ -244,7 +244,9 @@ public sealed partial class MainWindow
 
     private Control BuildSceneRenderingCard(PostProcessingView view)
     {
-        bool isDeferred = string.Equals(_options.RenderPath, "deferred", StringComparison.OrdinalIgnoreCase);
+        string activeRenderPath = _runtime?.Launch.RenderPath ?? _options.RenderPath ?? "forward";
+        string activeDiffuseGi = _runtime?.Launch.DiffuseGiMode ?? _options.DiffuseGiMode ?? "legacy";
+        bool isDeferred = string.Equals(activeRenderPath, "deferred", StringComparison.OrdinalIgnoreCase);
         string pathText = isDeferred ? "Deferred" : "Forward";
         var pathLabel = new TextBlock
         {
@@ -267,8 +269,50 @@ public sealed partial class MainWindow
         AutomationProperties.SetName(pathPill, "Scene Render Path");
         AutomationProperties.SetName(pathLabel, "Scene Render Path text");
         ToolTip.SetTip(pathPill,
-            "Launch render path (--render-path forward|deferred, read-only while running).\n" +
+            "Active render path (--render-path forward|deferred).\n" +
+            "Selecting a Probe Diffuse GI mode restarts the owned Runtime in Deferred mode.\n" +
             "Reflections use IBL environment lighting + single-pane Planar Reflection (SSR is not implemented).");
+
+        string[] giModes = ["legacy", "probe-world", "probe-hybrid", "probe-surfel"];
+        int activeGiIndex = Array.FindIndex(giModes, m => string.Equals(m, activeDiffuseGi, StringComparison.OrdinalIgnoreCase));
+        if (activeGiIndex < 0) activeGiIndex = 0;
+
+        var giLabel = EditorVisuals.Secondary("Diffuse GI");
+        giLabel.VerticalAlignment = VerticalAlignment.Center;
+        bool canSwitchGi = _runtime is { HasExited: false } && _worker is not null && !_referenceSessionFailed &&
+            !_leaveInProgress && !_recoveryDecision && !PlaytestActive && !_renderDocRestarting && !_renderDocBusy;
+        var giCombo = new ComboBox
+        {
+            ItemsSource = giModes.Select(FormatDiffuseGiLabel).ToArray(),
+            SelectedIndex = activeGiIndex,
+            MinHeight = 24,
+            FontSize = 11,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            IsEnabled = canSwitchGi,
+        };
+        AutomationProperties.SetName(giCombo, "Scene Diffuse GI");
+        ToolTip.SetShowOnDisabled(giCombo, true);
+        ToolTip.SetTip(giCombo, canSwitchGi
+            ? "Real-time Diffuse GI mode (--diffuse-gi). Changing mode restarts the Editor's Runtime while preserving camera pose (Probe modes automatically enable Deferred)."
+            : "Diffuse GI switching requires an idle Editor-owned Runtime.");
+        bool syncingGiCombo = false;
+        giCombo.SelectionChanged += async (_, _) =>
+        {
+            if (syncingGiCombo || giCombo.SelectedIndex < 0 || giCombo.SelectedIndex >= giModes.Length) return;
+            string targetMode = giModes[giCombo.SelectedIndex];
+            string currentMode = _runtime?.Launch.DiffuseGiMode ?? _options.DiffuseGiMode ?? "legacy";
+            if (string.Equals(targetMode, currentMode, StringComparison.OrdinalIgnoreCase)) return;
+            bool ok = await SwitchDiffuseGiModeAsync(targetMode);
+            if (!ok && !_shuttingDown)
+            {
+                syncingGiCombo = true;
+                string reverted = _runtime?.Launch.DiffuseGiMode ?? _options.DiffuseGiMode ?? "legacy";
+                int revertIdx = Array.FindIndex(giModes, m => string.Equals(m, reverted, StringComparison.OrdinalIgnoreCase));
+                giCombo.SelectedIndex = revertIdx >= 0 ? revertIdx : 0;
+                syncingGiCombo = false;
+            }
+        };
+        var giRow = EditorVisuals.Columns("Auto,*", giLabel, giCombo);
 
         var envLabel = EditorVisuals.Secondary("Environment (IBL)");
         envLabel.VerticalAlignment = VerticalAlignment.Center;
@@ -355,7 +399,7 @@ public sealed partial class MainWindow
         }
 
         var cardHeader = EditorVisuals.Columns("*,Auto", EditorVisuals.Heading("Scene Rendering", 14), pathPill);
-        return EditorVisuals.Group(cardHeader, EditorVisuals.Stack(8, envRow, new Separator(), reflBlock));
+        return EditorVisuals.Group(cardHeader, EditorVisuals.Stack(8, giRow, envRow, new Separator(), reflBlock));
     }
 
     private void SubmitPlanarReflection(PostProcessingView view, EntityGuid targetNode, bool enable)

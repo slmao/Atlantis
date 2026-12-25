@@ -126,10 +126,11 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
             else
             {
                 NativeMethods.atlantis_rt_abi_version(out uint abiMajor, out uint abiMinor, out _);
-                if (abiMajor != NativeMethods.ExpectedAbiMajor || abiMinor < 18u)
+                uint requiredMinor = options.DiffuseGiMode == DiffuseGiMode.ProbeSurfel ? 22u : 18u;
+                if (abiMajor != NativeMethods.ExpectedAbiMajor || abiMinor < requiredMinor)
                 {
                     return (null,
-                        $"RenderPath.{options.RenderPath} / DiffuseGiMode.{options.DiffuseGiMode} requires atlantis_runtime_capi >= 1.18 (found {abiMajor}.{abiMinor}).");
+                        $"RenderPath.{options.RenderPath} / DiffuseGiMode.{options.DiffuseGiMode} requires atlantis_runtime_capi >= 1.{requiredMinor} (found {abiMajor}.{abiMinor}).");
                 }
                 var renderOpts = new NativeRenderOptions
                 {

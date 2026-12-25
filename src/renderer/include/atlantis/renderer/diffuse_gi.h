@@ -29,6 +29,37 @@ enum class DiffuseGiMode : std::uint8_t {
   ProbeSurfel,
 };
 
+// Spec 0304 R4 / ADR 0339 D3: two-tier dynamic lighting change signal for ProbeWorld / ProbeHybrid / ProbeSurfel.
+enum class DiffuseGiLightingChange : std::uint8_t {
+  None = 0,
+  Continuous = 1,
+  Step = 2,
+};
+
+struct DiffuseGiLocalLightSample {
+  std::array<float, 3> position{};
+  float range = 0.0f;
+  std::array<float, 3> color{};
+  float intensity = 0.0f;
+  std::array<float, 3> spotDirection{};
+  std::uint32_t packedSpotCones = 0;  // 0 = point light; else (f16(invCosSpan) << 16) | f16(cosOuter)
+};
+
+struct DiffuseGiLightingSnapshot {
+  bool hasSky = false;
+  std::uint64_t environmentRevision = 0;
+  std::uint32_t localShadowPointSlot = 0;
+  std::uint32_t directionalCount = 0;
+  std::array<float, 3> sunDirection{0.0f, -1.0f, 0.0f};
+  std::array<float, 3> sunColor{1.0f, 1.0f, 1.0f};
+  float sunIntensity = 0.0f;
+  std::uint32_t localLightCount = 0;
+  std::array<DiffuseGiLocalLightSample, 64> localLights{};
+};
+
+[[nodiscard]] DiffuseGiLightingChange classifyDiffuseGiLightingChange(
+    const DiffuseGiLightingSnapshot& prev, const DiffuseGiLightingSnapshot& curr) noexcept;
+
 enum class WorldProbeDebugMode : std::uint32_t {
   Final = 0,
   GiOnly = 1,
@@ -447,6 +478,9 @@ struct ProbeWorldGiResources {
   std::uint32_t dirtyAxisMask = 0xFFFFU;
   std::uint32_t frameIndex = 0;
   std::uint32_t lightingVersion = 1;
+  std::uint32_t surfelRelightBoostFrames = 0;
+  std::uint32_t worldProbeFastFrames = 0;
+  bool dynamicLightingActive = false;
   // Spec 0284 / ADR 0321: optional far-field Cascade 1 state (allocated only when farCfg != nullptr).
   bool farCascadeEnabled = false;
   WorldProbeGridConfig farConfig{};
@@ -538,6 +572,7 @@ struct ProbeWorldGiResources {
   void writeFarParams(const WorldProbeParamsGpu& params) noexcept;
   void writeScreenParams(const ScreenProbeParamsGpu& params) noexcept;
   void writeSurfelParams(const SurfelParamsGpu& params) noexcept;
+  void applyLightingChange(DiffuseGiLightingChange change) noexcept;
   void resetSurfelPool() noexcept { surfelResetPending = true; }
   [[nodiscard]] SurfelParamsGpu makeSurfelParams(const std::array<float, 16>& view,
                                                  const std::array<float, 16>& projection,

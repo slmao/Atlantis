@@ -519,7 +519,8 @@ public sealed partial class MainWindow
         {
             var opened = await Task.Run(() => workspace.Open(result, _options.SavedSceneAppHost!, _options.RuntimePath, recent,
                 allowPrefabRegistration: _options.AllowPrefabRegistration, projectAssets: _options.ProjectAssets,
-                renderPath: _options.RenderPath, enableRenderDoc: _renderDocEnabled));
+                renderPath: _runtime?.Launch.RenderPath ?? _options.RenderPath, enableRenderDoc: _renderDocEnabled,
+                diffuseGiMode: _runtime?.Launch.DiffuseGiMode ?? _options.DiffuseGiMode));
             child = opened.Child;
             if (opened.Refusal is { } refusal)
             {

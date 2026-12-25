@@ -695,6 +695,7 @@ public sealed partial class MainWindow
             CatalogSourcePath = _options.CatalogSourcePath,
             AssetsRoot = _options.AssetsRoot,
             RenderPath = _options.RenderPath,
+            DiffuseGiMode = _options.DiffuseGiMode,
             AssetBuildProfile = _options.AssetBuildProfile, AssetGeneration = _options.AssetGeneration,
             AllowSceneSaveAs = _options.AllowSceneSaveAs,
             AllowPrefabRegistration = _options.AllowPrefabRegistration,

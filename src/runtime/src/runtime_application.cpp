@@ -1035,6 +1035,7 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
         return InitResult::Err(RuntimeInitError::EnvironmentLoadFailed);
       }
       environmentLightingResources_.emplace(std::move(realized.value()));
+      ++environmentRevision_;
       loadedEnvironment.reset();
     }
   }
@@ -1552,8 +1553,10 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
   if (newEnvironment) {
     environmentData_.reset();
     environmentLightingResources_.emplace(std::move(*newEnvironment));
+    ++environmentRevision_;
     activeEnvironment_ = std::move(environment);
   }
+  lastDiffuseGiLighting_.reset();
   sceneWantsBloom_ = wantsBloom;
   clearViewportVisibility();
   blackSkyBackground_ = scene.blackSkyBackground();
@@ -1912,6 +1915,43 @@ std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const F
   return digest;
 }
 }  // namespace
+
+renderer::DiffuseGiLightingChange RuntimeApplication::trackDiffuseGiLightingChange(
+    const FrameLightingData& lighting, const LocalLightSpotData& spots, bool hasSky) noexcept {
+  if (diffuseGiMode_ == DiffuseGiMode::Legacy) return renderer::DiffuseGiLightingChange::None;
+  renderer::DiffuseGiLightingSnapshot curr{};
+  curr.hasSky = hasSky;
+  curr.environmentRevision = environmentRevision_;
+  curr.localShadowPointSlot = lighting.localShadowPointSlot;
+  curr.directionalCount =
+      std::min<std::uint32_t>(lighting.directionalLightCount, static_cast<std::uint32_t>(std::size(lighting.directionalLights)));
+  if (curr.directionalCount > 0U) {
+    const auto& sun = lighting.directionalLights[0];
+    curr.sunDirection = {sun.direction[0], sun.direction[1], sun.direction[2]};
+    curr.sunColor = {sun.color[0], sun.color[1], sun.color[2]};
+    curr.sunIntensity = sun.intensity;
+  }
+  curr.localLightCount = std::min(lighting.pointLightCount, kMaxPointLights);
+  for (std::uint32_t i = 0; i < curr.localLightCount; ++i) {
+    const auto& pt = lighting.pointLights[i];
+    const auto& sp = spots.spotCones[i];
+    curr.localLights[i] = renderer::DiffuseGiLocalLightSample{
+        .position = {pt.position[0], pt.position[1], pt.position[2]},
+        .range = pt.range,
+        .color = {pt.color[0], pt.color[1], pt.color[2]},
+        .intensity = pt.intensity,
+        .spotDirection = {sp.direction[0], sp.direction[1], sp.direction[2]},
+        .packedSpotCones = sp.packedCones,
+    };
+  }
+  if (!lastDiffuseGiLighting_.has_value()) {
+    lastDiffuseGiLighting_ = curr;
+    return renderer::DiffuseGiLightingChange::None;
+  }
+  const auto change = renderer::classifyDiffuseGiLightingChange(*lastDiffuseGiLighting_, curr);
+  lastDiffuseGiLighting_ = curr;
+  return change;
+}
 
 std::unique_ptr<rhi::SampledTexture> RuntimeApplication::uploadLookLut(asset_system::AssetId id) {
   const auto catalog = asset_system::loadAssetCatalog(assetCatalogPath_);
@@ -2663,13 +2703,16 @@ void RuntimeApplication::runFrame() {
   }
   syncDynamicDiffuseGi(visible ? *visible : renderables, /*waitForCompletion=*/false);
   maybeScrollDiffuseGiVolume(cameraWorldMatrix, /*waitForCompletion=*/false);
+  const bool frameHasEnvironment = environmentCandidate.has_value() || environmentLightingResources_.has_value();
+  const auto diffuseGiLightingChange =
+      trackDiffuseGiLightingChange(frameLighting, spotData, frameHasEnvironment && !blackSkyBackground_);
   renderer::LiveViewPrepareInput prepareInput{
       .extent = currentExtent,
       .targetFormat = currentFormat,
       .renderPathRequest = renderPathRequest_,
       .camera = toRendererCameraState(extractionResult.value(), cameraWorldMatrix, *cameraWorldPositionData),
       .effects = toRendererEffects(cameraComponent, lookLutTexture, blackSkyBackground_, diffuseGiMode_),
-      .hasEnvironment = environmentCandidate.has_value() || environmentLightingResources_.has_value(),
+      .hasEnvironment = frameHasEnvironment,
       .environmentUploadingThisFrame = environmentCandidate.has_value(),
       .hasDirectionalLight = hasDirectionalLight,
       .localShadowLight = toRendererLocalShadowLight(frameLighting),
@@ -2690,6 +2733,7 @@ void RuntimeApplication::runFrame() {
       .diffuseGiSurfaceCache = (diffuseGiSurfaceCache_ && !diffuseGiSurfaceCache_->bomWords.empty())
                                    ? &*diffuseGiSurfaceCache_
                                    : nullptr,
+      .diffuseGiLightingChange = diffuseGiLightingChange,
       .hasVfxParticles = vfxHost_.hasVisibleParticles(),
   };
   if (cameraComponent.temporalAntialiasing) {
@@ -2963,6 +3007,7 @@ void RuntimeApplication::runFrame() {
     }
     if (environmentCandidate.has_value()) {
       environmentLightingResources_.emplace(std::move(environmentCandidate->resources));
+      ++environmentRevision_;
       environmentData_.reset();
     }
   }
@@ -4022,6 +4067,7 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   // declared reverse-destruction-order intent (runtime_application.h) --
   // shutdown()'s own explicit sequence previously omitted this line.
   environmentLightingResources_.reset();
+  lastDiffuseGiLighting_.reset();
   presentation_.reset();
   device_.reset();
   // platformSession_ is deliberately NOT touched here -- its own
