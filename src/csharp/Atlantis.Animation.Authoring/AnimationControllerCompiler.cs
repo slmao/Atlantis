@@ -23,6 +23,9 @@ public sealed class AnimationPackageBuildResult
     public string OutputDirectory { get; init; } = string.Empty;
     public string ManifestPath { get; init; } = string.Empty;
     public AnimationPackageManifest? Manifest { get; init; }
+    public string DependenciesManifestPath { get; init; } = string.Empty;
+    public string DependencyDigest { get; init; } = string.Empty;
+    public AnimDependencyManifest? Dependencies { get; init; }
     public IReadOnlyList<AnimDiagnostic> Errors { get; init; } = Array.Empty<AnimDiagnostic>();
     public IReadOnlyList<AnimDiagnostic> Warnings { get; init; } = Array.Empty<AnimDiagnostic>();
 }
@@ -801,14 +804,208 @@ public static class AnimationControllerCompiler
         File.WriteAllText(tmpManifest, manifest.Serialize(), utf8);
         File.Move(tmpManifest, manifestPath, overwrite: true);
 
+        AnimDependencyManifest deps = BuildDependencyManifest(
+            compiledOutputs.Select(static x => (x.RelPath, x.Compiled)).ToArray(),
+            libraries,
+            bindingEntries,
+            clipMetadata);
+        string depsPath = Path.Combine(outputDirectory, AnimDependencyManifest.DefaultFileName);
+        string tmpDeps = depsPath + ".tmp." + Guid.NewGuid().ToString("N");
+        File.WriteAllText(tmpDeps, deps.Serialize(), utf8);
+        File.Move(tmpDeps, depsPath, overwrite: true);
+
         return new AnimationPackageBuildResult
         {
             OutputDirectory = outputDirectory,
             ManifestPath = manifestPath,
             Manifest = manifest,
+            DependenciesManifestPath = depsPath,
+            DependencyDigest = deps.DependencyDigest,
+            Dependencies = deps,
             Errors = errors,
             Warnings = warnings,
         };
+    }
+
+    // Deterministic dependency manifest and digest shared across BuildPackage, BatchVerifier, and Studio (Spec 0305 / ADR 0339).
+    public static AnimDependencyManifest BuildDependencyManifest(
+        IReadOnlyList<(string RelPath, CompiledAnimationController Compiled)> compiledArtifacts,
+        IReadOnlyList<AnimationLibraryDocument>? libraries = null,
+        IReadOnlyList<PackagedBindingEntry>? bindings = null,
+        IReadOnlyList<AnimationClipMetadataDocument>? clipMetadata = null)
+    {
+        var durationByKey = new Dictionary<string, float>(StringComparer.Ordinal);
+        if (libraries is not null)
+        {
+            foreach (AnimationLibraryDocument lib in libraries)
+            {
+                foreach (AnimationLibraryClipDoc c in lib.Clips)
+                {
+                    if (c.DurationSeconds <= 0.0f) continue;
+                    string k = AnimationProjectIndex.ClipIdentityKey(lib.SourceGuid, c.ClipId);
+                    if (!string.IsNullOrEmpty(k)) durationByKey.TryAdd(k, c.DurationSeconds);
+                    if (!string.IsNullOrEmpty(c.ClipId)) durationByKey.TryAdd(c.ClipId, c.DurationSeconds);
+                }
+            }
+        }
+
+        var depControllers = new List<AnimDependencyControllerEntry>(compiledArtifacts.Count);
+        var clipsByKey = new Dictionary<string, AnimDependencyClipEntry>(StringComparer.Ordinal);
+        var referencedClipIds = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var (relPath, compiled) in compiledArtifacts)
+        {
+            depControllers.Add(new AnimDependencyControllerEntry
+            {
+                ControllerId = compiled.ControllerId,
+                OverrideId = compiled.OverrideId,
+                ArtifactRelativePath = relPath,
+                SkeletonSignature = compiled.SkeletonSignature,
+                SemanticHash = compiled.SemanticHash,
+            });
+            foreach (CompiledClipBindingDef cb in compiled.ClipBindings)
+            {
+                string key = AnimationProjectIndex.ClipIdentityKey(cb.SourceGuid, cb.ClipId);
+                if (!string.IsNullOrEmpty(cb.ClipId)) referencedClipIds.Add(cb.ClipId);
+                if (string.IsNullOrEmpty(key) || clipsByKey.ContainsKey(key)) continue;
+                float dur = durationByKey.TryGetValue(key, out float d1)
+                    ? d1
+                    : (!string.IsNullOrEmpty(cb.ClipId) && durationByKey.TryGetValue(cb.ClipId, out float d2) ? d2 : 0.0f);
+                clipsByKey[key] = new AnimDependencyClipEntry
+                {
+                    SourceGuid = cb.SourceGuid,
+                    ClipId = cb.ClipId,
+                    ClipName = cb.ClipName,
+                    SkeletonSignature = cb.SkeletonSignature,
+                    ArtifactPath = cb.ArtifactPath,
+                    TargetKind = cb.TargetKind,
+                    ContentHash = cb.ContentHash,
+                    DurationSeconds = dur,
+                };
+            }
+            foreach (CompiledStateDef st in compiled.States)
+            {
+                if (!string.IsNullOrEmpty(st.ClipId)) referencedClipIds.Add(st.ClipId);
+                foreach (CompiledBlend1DChildDef ch in st.BlendChildren)
+                    if (!string.IsNullOrEmpty(ch.ClipId)) referencedClipIds.Add(ch.ClipId);
+            }
+        }
+
+        var controllerSkelSigs = new HashSet<string>(StringComparer.Ordinal);
+        bool anyOverlaySlot = false;
+        foreach (var (_, compiled) in compiledArtifacts)
+        {
+            if (!string.IsNullOrEmpty(compiled.SkeletonSignature)) controllerSkelSigs.Add(compiled.SkeletonSignature);
+            if (compiled.OverlaySlot is not null) anyOverlaySlot = true;
+        }
+        if (anyOverlaySlot && libraries is not null)
+        {
+            foreach (AnimationLibraryDocument lib in libraries)
+            {
+                if (controllerSkelSigs.Count > 0 && !string.IsNullOrEmpty(lib.Skeleton.Signature) &&
+                    !controllerSkelSigs.Contains(lib.Skeleton.Signature))
+                    continue;
+                foreach (AnimationLibraryClipDoc c in lib.Clips)
+                {
+                    string key = AnimationProjectIndex.ClipIdentityKey(lib.SourceGuid, c.ClipId);
+                    if (string.IsNullOrEmpty(key) || clipsByKey.ContainsKey(key)) continue;
+                    if (!string.IsNullOrEmpty(c.ClipId)) referencedClipIds.Add(c.ClipId);
+                    clipsByKey[key] = new AnimDependencyClipEntry
+                    {
+                        SourceGuid = lib.SourceGuid,
+                        ClipId = c.ClipId,
+                        ClipName = c.Name,
+                        SkeletonSignature = c.SkeletonSignature,
+                        ArtifactPath = c.ArtifactPath,
+                        TargetKind = c.TargetKind,
+                        ContentHash = c.ContentHash,
+                        DurationSeconds = c.DurationSeconds,
+                    };
+                }
+            }
+        }
+
+        var depBindings = new List<AnimDependencyBindingEntry>();
+        if (bindings is not null)
+        {
+            foreach (PackagedBindingEntry b in bindings)
+            {
+                depBindings.Add(new AnimDependencyBindingEntry
+                {
+                    BindingId = b.BindingId,
+                    EntityGuid = b.EntityGuid,
+                    ControllerId = b.ControllerId,
+                    OverrideMapId = b.OverrideMapId,
+                    SkeletonSignature = b.SkeletonSignature,
+                    PartEntityGuids = new List<string>(b.PartEntityGuids),
+                });
+            }
+        }
+
+        var depMeta = new List<AnimDependencyMetadataEntry>();
+        if (clipMetadata is not null)
+        {
+            foreach (AnimationClipMetadataDocument m in clipMetadata)
+            {
+                if (referencedClipIds.Count > 0 && !string.IsNullOrEmpty(m.ClipId) && !referencedClipIds.Contains(m.ClipId))
+                    continue;
+                depMeta.Add(new AnimDependencyMetadataEntry
+                {
+                    SourceGuid = m.SourceGuid,
+                    ClipId = m.ClipId,
+                    SemanticHash = m.ComputeSemanticHash(),
+                });
+            }
+        }
+
+        var deps = new AnimDependencyManifest
+        {
+            Controllers = depControllers
+                .OrderBy(static c => c.ControllerId, StringComparer.Ordinal)
+                .ThenBy(static c => c.OverrideId, StringComparer.Ordinal)
+                .ToList(),
+            Bindings = depBindings
+                .OrderBy(static b => b.BindingId, StringComparer.Ordinal)
+                .ThenBy(static b => b.EntityGuid, StringComparer.Ordinal)
+                .ToList(),
+            RequiredClips = clipsByKey.Values
+                .OrderBy(static c => c.SourceGuid, StringComparer.Ordinal)
+                .ThenBy(static c => c.ClipId, StringComparer.Ordinal)
+                .ThenBy(static c => c.ClipName, StringComparer.Ordinal)
+                .ToList(),
+            ClipMetadata = depMeta
+                .OrderBy(static m => m.SourceGuid, StringComparer.Ordinal)
+                .ThenBy(static m => m.ClipId, StringComparer.Ordinal)
+                .ToList(),
+        };
+        deps.DependencyDigest = deps.ComputeDigest();
+        return deps;
+    }
+
+    public static string ComputeControllerDependencyDigest(
+        AnimationControllerDocument controller,
+        IReadOnlyList<AnimationLibraryDocument>? libraries = null,
+        AnimatorOverrideMapDocument? overrideMap = null,
+        IReadOnlyList<AnimationClipMetadataDocument>? clipMetadata = null,
+        AnimatorBindingDocument? binding = null)
+    {
+        AnimationCompileResult comp = Compile(controller, libraries, overrideMap, clipMetadata);
+        if (comp.Compiled is null) return string.Empty;
+        PackagedBindingEntry[]? bArr = binding is null
+            ? null
+            : new[]
+            {
+                new PackagedBindingEntry
+                {
+                    BindingId = binding.BindingId,
+                    EntityGuid = binding.EntityGuid,
+                    ControllerId = binding.ControllerId,
+                    OverrideMapId = binding.OverrideMapId,
+                    SkeletonSignature = binding.SkeletonSignature,
+                    PartEntityGuids = new List<string>(binding.PartEntityGuids),
+                },
+            };
+        return BuildDependencyManifest(new[] { (string.Empty, comp.Compiled) }, libraries, bArr, clipMetadata).DependencyDigest;
     }
 
     // Generates an editable discrete Idle -> Walk -> Run locomotion controller template with clean layout (Spec 0277 A3 R1).

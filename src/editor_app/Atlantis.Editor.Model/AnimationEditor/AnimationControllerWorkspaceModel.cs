@@ -22,6 +22,15 @@ public enum AnimDirtyDraftAction : byte
     DiscardAndContinue = 2,
 }
 
+// Spec 0305 R4 / ADR 0339 D3: provenance match status when importing a verification report into Debug/PlaytestObserve.
+public enum AnimDebugReportMatchStatus : byte
+{
+    Matched = 0,
+    DocumentMismatch = 1,
+    VersionMismatch = 2,
+    DependencyMismatch = 3,
+}
+
 public sealed record AnimNodeDragState(
     string StateId,
     float OriginalX,
@@ -90,6 +99,9 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     private ulong _observedRevision;
     private string _observedSemanticHash = string.Empty;
     private AnimVerificationReport? _activeReport;
+    private AnimDebugReportMatchStatus _reportMatchStatus = AnimDebugReportMatchStatus.Matched;
+    private string _reportMismatchSummary = string.Empty;
+    private bool _isHistoricalReadOnlyReport;
 
     public AnimationControllerWorkspaceModel(AnimSessionPolicy? policy = null)
     {
@@ -143,6 +155,9 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     public IReadOnlyList<string> ProjectControllerFiles => _projectControllerFiles;
     public IReadOnlyList<AnimDiagnostic> IndexDiagnostics => _indexDiagnostics;
     public AnimVerificationReport? ActiveReport => _activeReport;
+    public AnimDebugReportMatchStatus ReportMatchStatus => _reportMatchStatus;
+    public string ReportMismatchSummary => _reportMismatchSummary;
+    public bool IsHistoricalReadOnlyReport => _isHistoricalReadOnlyReport;
     public IReadOnlyList<AnimReportJumpTarget> ReportJumpTargets => (IReadOnlyList<AnimReportJumpTarget>?)_activeReport?.JumpTargets ?? Array.Empty<AnimReportJumpTarget>();
     public IReadOnlyList<AnimBatchCharacterVerification> ReportCharacters => (IReadOnlyList<AnimBatchCharacterVerification>?)_activeReport?.Characters ?? Array.Empty<AnimBatchCharacterVerification>();
 
@@ -910,7 +925,7 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
         return _lastSimSnapshot;
     }
 
-    // Spec 0285 A6 R3: strict read-only Playtest observation mode with selection/camera snapshot & restore.
+    // Spec 0285 A6 R3 + Spec 0305 R4: strict read-only Playtest observation mode with provenance-matched report guard.
     public bool EnterPlaytestObservation(AnimVerificationReport report, string? cameraState = null)
     {
         if (report is null) return false;
@@ -922,9 +937,23 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
         }
         if (cameraState is not null) _savedCameraState = cameraState;
         _activeDrag = null;
-        _observedDocument = _cachedDoc?.Clone();
-        _observedRevision = _cachedDoc?.Revision ?? 0UL;
-        _observedSemanticHash = _cachedDoc?.ComputeSemanticHash() ?? string.Empty;
+
+        EvaluateReportProvenance(report, out _reportMatchStatus, out _reportMismatchSummary);
+        _isHistoricalReadOnlyReport = _reportMatchStatus != AnimDebugReportMatchStatus.Matched;
+        if (_isHistoricalReadOnlyReport)
+        {
+            _observedDocument = null;
+            _observedRevision = 0UL;
+            _observedSemanticHash = report.Characters.FirstOrDefault()?.ControllerSemanticHash ?? string.Empty;
+            _lastJumpTarget = null;
+        }
+        else
+        {
+            _observedDocument = _cachedDoc?.Clone();
+            _observedRevision = _cachedDoc?.Revision ?? 0UL;
+            _observedSemanticHash = _cachedDoc?.ComputeSemanticHash() ?? string.Empty;
+        }
+
         _activeReport = report;
         _mode = AnimationEditorMode.PlaytestObserve;
         _allPlaytestTicks = report.RecordedTicks;
@@ -938,10 +967,14 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     public bool EnterPlaytestObservationJson(string reportJson, string? cameraState = null) =>
         EnterPlaytestObservation(AnimVerificationReport.Deserialize(reportJson), cameraState);
 
-    // Spec 0289 R2 (E03): import CLI verification report into PlaytestObserve and auto-jump to first failure target.
+    // Spec 0289 R2 (E03) + Spec 0305 R4: import verification report; auto-jump only when provenance matches open controller.
     public bool ImportVerificationReport(AnimVerificationReport report, string? cameraState = null)
     {
         if (!EnterPlaytestObservation(report, cameraState)) return false;
+        if (_isHistoricalReadOnlyReport)
+        {
+            return true;
+        }
         if (report.JumpTargets.Count > 0)
         {
             JumpToReportTarget(report.JumpTargets[0]);
@@ -952,6 +985,61 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
             SelectPlaytestEntity(failedChar.EntityGuid);
         }
         return true;
+    }
+
+    private void EvaluateReportProvenance(
+        AnimVerificationReport report,
+        out AnimDebugReportMatchStatus status,
+        out string summary)
+    {
+        status = AnimDebugReportMatchStatus.Matched;
+        summary = string.Empty;
+
+        if (_cachedDoc is null)
+        {
+            if (report.Characters.Count > 0)
+            {
+                status = AnimDebugReportMatchStatus.DocumentMismatch;
+                summary = "No controller document is open; viewing imported report in read-only historical mode.";
+            }
+            return;
+        }
+
+        if (report.Characters.Count == 0) return;
+
+        AnimBatchCharacterVerification? matchedChar = report.Characters.FirstOrDefault(c =>
+            string.Equals(c.ControllerId, _cachedDoc.DocumentId, StringComparison.Ordinal));
+        if (matchedChar is null)
+        {
+            string repIds = string.Join(", ", report.Characters.Select(static c => c.ControllerId).Distinct(StringComparer.Ordinal));
+            status = AnimDebugReportMatchStatus.DocumentMismatch;
+            summary = $"Imported report belongs to controller [{repIds}], not open controller '{_cachedDoc.DocumentId}'. Opened as read-only historical report.";
+            return;
+        }
+
+        string currentHash = _cachedDoc.ComputeSemanticHash();
+        if (!string.IsNullOrEmpty(matchedChar.ControllerSemanticHash) &&
+            !string.Equals(matchedChar.ControllerSemanticHash, currentHash, StringComparison.Ordinal))
+        {
+            string repShort = matchedChar.ControllerSemanticHash[..Math.Min(12, matchedChar.ControllerSemanticHash.Length)];
+            string curShort = currentHash[..Math.Min(12, currentHash.Length)];
+            status = AnimDebugReportMatchStatus.VersionMismatch;
+            summary = $"Imported report semantic hash ({repShort}) differs from open controller '{_cachedDoc.DocumentId}' ({curShort}). Opened as read-only historical report.";
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(matchedChar.DependencyDigest))
+        {
+            string currentDep = AnimationControllerCompiler.ComputeControllerDependencyDigest(_cachedDoc, _libraries, null, _clipMetadata);
+            if (!string.IsNullOrEmpty(currentDep) &&
+                !string.Equals(matchedChar.DependencyDigest, currentDep, StringComparison.Ordinal))
+            {
+                string repShort = matchedChar.DependencyDigest[..Math.Min(12, matchedChar.DependencyDigest.Length)];
+                string curShort = currentDep[..Math.Min(12, currentDep.Length)];
+                status = AnimDebugReportMatchStatus.DependencyMismatch;
+                summary = $"Imported report dependency digest ({repShort}) differs from current libraries/clip metadata ({curShort}). Opened as read-only historical report.";
+            }
+        }
     }
 
     public bool ImportVerificationReportFile(string reportFilePath, string? cameraState = null)
@@ -983,14 +1071,17 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
         }
     }
 
-    public AnimVerificationReport? RunLocalVerification(AnimationInputScript? script = null, string? expectedFinalState = null)
+    public AnimVerificationReport? RunLocalVerification(
+        AnimationInputScript? script = null,
+        string? expectedFinalState = null,
+        ulong tickCount = 30UL)
     {
         if (_cachedDoc is null) return null;
         AnimationInputScript activeScript = script ?? new AnimationInputScript
         {
             ScriptId = $"{_cachedDoc.DocumentId}_verify",
             FixedDeltaSeconds = 1.0f / 60.0f,
-            TickCount = 30UL,
+            TickCount = tickCount > 0UL ? tickCount : 30UL,
         };
         AnimVerificationReport report = AnimationBatchVerifier.Run(
             new[] { _cachedDoc },
@@ -1010,6 +1101,9 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
         _observedRevision = 0UL;
         _observedSemanticHash = string.Empty;
         _activeReport = null;
+        _reportMatchStatus = AnimDebugReportMatchStatus.Matched;
+        _reportMismatchSummary = string.Empty;
+        _isHistoricalReadOnlyReport = false;
         _lastJumpTarget = null;
         SelectedStateId = _prePlaytestSelectedStateId;
         SelectedTransitionId = _prePlaytestSelectedTransitionId;
@@ -1036,7 +1130,8 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
         if (_mode != AnimationEditorMode.PlaytestObserve || _filteredPlaytestTicks.Count == 0) return null;
         _playtestCursor = Math.Clamp(index, 0, _filteredPlaytestTicks.Count - 1);
         AnimVerificationPlaytestTick cur = _filteredPlaytestTicks[_playtestCursor];
-        if (!string.IsNullOrEmpty(cur.ActiveStateId)) SelectedStateId = cur.ActiveStateId;
+        if (!_isHistoricalReadOnlyReport && !string.IsNullOrEmpty(cur.ActiveStateId))
+            SelectedStateId = cur.ActiveStateId;
         StateChanged?.Invoke();
         return cur;
     }
@@ -1055,6 +1150,7 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
 
     public bool JumpToReportTarget(AnimReportJumpTarget target)
     {
+        if (_isHistoricalReadOnlyReport) return false;
         AnimationControllerDocument? viewDoc = ActiveViewDocument;
         if (target is null || viewDoc is null) return false;
         _lastJumpTarget = target;

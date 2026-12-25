@@ -59,6 +59,9 @@ internal static class Program
                 case "anim-v11-b2":
                     RunV11Batch2ClipIdSuite();
                     break;
+                case "anim-v11-b3":
+                    RunV11Batch3VerificationAndPublishSuite(cliDll);
+                    break;
                 case "all":
                     RunClockEventsSuite();
                     RunAuthoringSuite();
@@ -69,6 +72,7 @@ internal static class Program
                     RunA5LayersSlotsSocketsSuite(cliDll);
                     RunA6ReleaseAcceptanceSuite(cliDll);
                     RunV11Batch2ClipIdSuite();
+                    RunV11Batch3VerificationAndPublishSuite(cliDll);
                     break;
                 default:
                     Console.Error.WriteLine($"Unknown suite '{args[0]}'.");
@@ -4255,5 +4259,232 @@ internal static class Program
         {
             if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // Spec 0305 (Animation V1.1 Batch 3): Four-tier verification evidence, release-check,
+    // --allow-unmeasured-pose vs measured leak separation, unsupported script action errors,
+    // and isolated published package replay after deleting source project directory.
+    // -------------------------------------------------------------------------
+    private static void RunV11Batch3VerificationAndPublishSuite(string? cliDll)
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "atlantis_anim_0305_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmp);
+        var utf8 = new UTF8Encoding(false);
+        try
+        {
+            AnimationLibraryDocument humanoidLib = MakeA5Library();
+            AnimationControllerDocument ctrl = AnimationControllerCompiler.CreateFullV1LocomotionTemplate(
+                "hero_b3", humanoidLib.Skeleton.Signature,
+                humanoidLib.Clips[0], humanoidLib.Clips[1], humanoidLib.Clips[2], humanoidLib.Clips[3]);
+            var binding = new AnimatorBindingDocument
+            {
+                BindingId = "hero_b3_bind",
+                EntityGuid = "30400000-0000-4000-8000-000000000001",
+                ControllerId = ctrl.DocumentId,
+                SkeletonSignature = humanoidLib.Skeleton.Signature,
+                PartEntityGuids = { "30400000-0000-4000-8000-000000000010" },
+            };
+            var script = new AnimationInputScript
+            {
+                ScriptId = "b3_release_script",
+                FixedDeltaSeconds = 0.05f,
+                TickCount = 14UL,
+                InitialBools = { ["Grounded"] = true },
+                Events =
+                {
+                    new AnimInputEvent { Tick = 1UL, Action = AnimInputActionKind.SetFloat, TargetName = "Speed", FloatValue = 2.0f },
+                    new AnimInputEvent { Tick = 3UL, Action = AnimInputActionKind.PlaySlot, TargetName = "Wave", BlendInSeconds = 0.05f, BlendOutSeconds = 0.05f, Priority = 1 },
+                },
+            };
+
+            string projDir = Path.Combine(tmp, "project");
+            Directory.CreateDirectory(projDir);
+            string libPath = Path.Combine(projDir, "hero.animlib.json");
+            string ctrlPath = Path.Combine(projDir, "hero_b3.animcontroller.json");
+            string bindPath = Path.Combine(projDir, "hero_b3.animbinding.json");
+            string aanimPath = Path.Combine(projDir, "hero.aanim");
+            string scriptPath = Path.Combine(tmp, "b3_script.json");
+
+            byte[] aanimBytes = AnimationAssetPoseEvaluator.EncodeAanim(MakeA5ClipTracks());
+            File.WriteAllText(libPath, humanoidLib.Serialize(), utf8);
+            File.WriteAllText(ctrlPath, ctrl.Serialize(), utf8);
+            File.WriteAllText(bindPath, binding.Serialize(), utf8);
+            File.WriteAllBytes(aanimPath, aanimBytes);
+            File.WriteAllText(scriptPath, script.Serialize(), utf8);
+
+            // 1. Orthogonal --allow-unmeasured-pose vs RequireZeroOutOfMaskDelta:
+            //    AllowUnmeasuredPose=true must NEVER waive a measured out-of-mask bone leak!
+            AnimationAssetPoseEvaluator realEval = MakeA5PoseEvaluator();
+            AnimVerificationReport unmeasuredOk = AnimationBatchVerifier.Run(
+                new[] { ctrl }, new[] { humanoidLib }, script, bindings: new[] { binding },
+                options: new AnimBatchVerifyOptions(ExpectedFinalState: "Move", AllowUnmeasuredPose: true, RequireZeroOutOfMaskDelta: true));
+            Assert(unmeasuredOk.Ok && unmeasuredOk.Characters.Single().PoseAuditStatus == AnimPoseAuditStatus.NotMeasured,
+                "0305: AllowUnmeasuredPose=true must allow NotMeasured when no pose evaluator is provided");
+
+            AnimVerificationReport leakyStillFails = AnimationBatchVerifier.Run(
+                new[] { ctrl }, new[] { humanoidLib }, script, bindings: new[] { binding },
+                options: new AnimBatchVerifyOptions(
+                    ExpectedFinalState: "Move",
+                    AllowUnmeasuredPose: true,
+                    RequireZeroOutOfMaskDelta: true,
+                    PoseEvaluator: new FaultInjectingPoseEvaluator(realEval, faultTick: 4UL, leakBoneIndex: 1, leakDy: 0.05f)));
+            Assert(!leakyStillFails.Ok &&
+                   leakyStillFails.Characters.Single().PoseAuditStatus == AnimPoseAuditStatus.Measured &&
+                   leakyStillFails.Characters.Single().WorstOutOfMaskBone == "LeftLeg" &&
+                   leakyStillFails.Characters.Single().WorstOutOfMaskTick == 4UL,
+                "0305: AllowUnmeasuredPose=true must STILL fail when pose IS measured and out-of-mask delta > 0");
+
+            // 2. Unsupported script actions (SetActive and unknown enum) are diagnosed explicitly, never silently dropped.
+            var setActiveScript = new AnimationInputScript
+            {
+                ScriptId = "b3_unsupported_setactive",
+                FixedDeltaSeconds = 0.05f,
+                TickCount = 6UL,
+                Events = { new AnimInputEvent { Tick = 2UL, Action = AnimInputActionKind.SetActive, BoolValue = false } },
+            };
+            AnimSimResult setActiveSim = AnimationControllerSimulator.Simulate(ctrl, setActiveScript, libraries: new[] { humanoidLib });
+            Assert(!setActiveSim.Ok && setActiveSim.Diagnostics.Any(static d => d.Field == "script.action" && d.Tick == 2UL),
+                "0305: Simulator must fail with structured script.action diagnostic on SetActive");
+
+            var unknownActionScript = new AnimationInputScript
+            {
+                ScriptId = "b3_unsupported_enum",
+                FixedDeltaSeconds = 0.05f,
+                TickCount = 4UL,
+                Events = { new AnimInputEvent { Tick = 1UL, Action = (AnimInputActionKind)99, TargetName = "x" } },
+            };
+            AnimSimResult unknownSim = AnimationControllerSimulator.Simulate(ctrl, unknownActionScript, libraries: new[] { humanoidLib });
+            Assert(!unknownSim.Ok && unknownSim.Diagnostics.Any(static d => d.Field == "script.action" && d.Tick == 1UL),
+                "0305: Simulator must fail with structured script.action diagnostic on unknown enum action");
+
+            if (!string.IsNullOrWhiteSpace(cliDll) && File.Exists(cliDll))
+            {
+                string badScriptPath = Path.Combine(tmp, "bad_action_script.json");
+                File.WriteAllText(badScriptPath, setActiveScript.Serialize(), utf8);
+                var (rcBadAct, outBadAct) = RunCli(cliDll, "batch-verify", "--dir", projDir, "--script", badScriptPath, "--allow-unmeasured-pose");
+                Assert(rcBadAct == 2, $"0305: CLI batch-verify must reject SetActive script action (exit 2), got {rcBadAct}: {outBadAct}");
+                AnimVerificationReport badActRep = AnimVerificationReport.Deserialize(outBadAct);
+                Assert(!badActRep.Ok && badActRep.Diagnostics.Any(static d => d.Field == "script.action"),
+                    "0305: CLI batch-verify report must surface script.action diagnostic");
+
+                // 3. Full release-check passes with IsolatedPublish tier + deterministic anim_dependencies.json.
+                string emittedPkg = Path.Combine(tmp, "emitted_pkg");
+                string relReportPath = Path.Combine(tmp, "release_report.json");
+                var (rcRel, outRel) = RunCli(cliDll, "release-check", "--dir", projDir, "--script", scriptPath,
+                    "--out-package", emittedPkg, "--out-report", relReportPath, "--expect-final", "Move");
+                Assert(rcRel == 0 && File.Exists(relReportPath), $"0305: CLI release-check failed rc={rcRel}: {outRel}");
+                AnimVerificationReport relRep = AnimVerificationReport.Deserialize(outRel);
+                Assert(relRep.Ok &&
+                       relRep.RequestedTier == AnimVerificationTier.IsolatedPublish &&
+                       relRep.AchievedTier == AnimVerificationTier.IsolatedPublish &&
+                       relRep.ReleaseCheckPassed &&
+                       !string.IsNullOrEmpty(relRep.DependencyDigest) &&
+                       relRep.ScriptId == "b3_release_script" &&
+                       relRep.Characters.Single().PoseAuditStatus == AnimPoseAuditStatus.Measured &&
+                       !relRep.Characters.Single().SyntheticClipFallbackUsed &&
+                       !string.IsNullOrEmpty(relRep.Characters.Single().ControllerSemanticHash),
+                    "0305: release-check must achieve IsolatedPublish tier with measured pose, provenance, and zero synthetic fallback");
+
+                string depsPath = Path.Combine(emittedPkg, AnimDependencyManifest.DefaultFileName);
+                Assert(File.Exists(depsPath), "0305: BuildPackage must emit anim_dependencies.json beside anim_package.manifest.json");
+                AnimDependencyManifest deps = AnimDependencyManifest.Deserialize(File.ReadAllText(depsPath, utf8));
+                Assert(deps.DependencyDigest == deps.ComputeDigest() && deps.DependencyDigest == relRep.DependencyDigest &&
+                       deps.RequiredClips.Count >= 5,
+                    "0305: anim_dependencies.json digest and required clip entries must match release report");
+
+                // 4. Missing-dependency failure matrix vs pure LogicSimulation pass:
+                //    4a. Delete .aanim -> release-check fails with exact objectId + suggestion, while --tier logic passes!
+                File.Delete(aanimPath);
+                var (rcNoAanim, outNoAanim) = RunCli(cliDll, "release-check", "--dir", projDir, "--script", scriptPath, "--expect-final", "Move");
+                Assert(rcNoAanim == 2, $"0305: deleting .aanim must fail release-check (exit 2), got {rcNoAanim}");
+                AnimVerificationReport repNoAanim = AnimVerificationReport.Deserialize(outNoAanim);
+                Assert(!repNoAanim.Ok && !repNoAanim.ReleaseCheckPassed &&
+                       repNoAanim.Diagnostics.Any(static d => d.Field == "aanimTracks" && !string.IsNullOrEmpty(d.ObjectId) && !string.IsNullOrEmpty(d.Suggestion)),
+                    "0305: deleting .aanim must emit objectId + remediation suggestion");
+
+                var (rcLogicNoAanim, outLogicNoAanim) = RunCli(cliDll, "batch-verify", "--dir", projDir, "--script", scriptPath,
+                    "--tier", "logic", "--expect-final", "Move");
+                Assert(rcLogicNoAanim == 0, $"0305: pure --tier logic must still pass without .aanim, got {rcLogicNoAanim}: {outLogicNoAanim}");
+                Assert(AnimVerificationReport.Deserialize(outLogicNoAanim).AchievedTier == AnimVerificationTier.LogicSimulation,
+                    "0305: --tier logic must report AchievedTier=LogicSimulation");
+
+                //    Also verify --allow-unmeasured-pose allows missing .aanim in non-release batch-verify.
+                var (rcAllowUnm, _) = RunCli(cliDll, "batch-verify", "--dir", projDir, "--script", scriptPath, "--expect-final", "Move", "--allow-unmeasured-pose");
+                Assert(rcAllowUnm == 0, "0305: batch-verify --allow-unmeasured-pose must pass when .aanim is absent");
+
+                //    4b. Delete .animlib.json -> release-check fails with libraries diagnostic; --tier logic still passes!
+                File.WriteAllBytes(aanimPath, aanimBytes);
+                File.Delete(libPath);
+                var (rcNoLib, outNoLib) = RunCli(cliDll, "release-check", "--dir", projDir, "--script", scriptPath, "--expect-final", "Move");
+                Assert(rcNoLib == 2, $"0305: deleting .animlib.json must fail release-check (exit 2), got {rcNoLib}");
+                Assert(AnimVerificationReport.Deserialize(outNoLib).Diagnostics.Any(static d => d.Field == "libraries" && !string.IsNullOrEmpty(d.Suggestion)),
+                    "0305: deleting .animlib.json must diagnose missing libraries with suggestion");
+                var (rcLogicNoLib, _) = RunCli(cliDll, "batch-verify", "--dir", projDir, "--script", scriptPath, "--tier", "logic", "--expect-final", "Move");
+                Assert(rcLogicNoLib == 0, "0305: pure --tier logic must still pass without .animlib.json");
+
+                //    4c. Delete .animbinding.json -> release-check fails with bindings diagnostic; --tier logic still passes!
+                File.WriteAllText(libPath, humanoidLib.Serialize(), utf8);
+                File.Delete(bindPath);
+                var (rcNoBind, outNoBind) = RunCli(cliDll, "release-check", "--dir", projDir, "--script", scriptPath, "--expect-final", "Move");
+                Assert(rcNoBind == 2, $"0305: deleting .animbinding.json must fail release-check (exit 2), got {rcNoBind}");
+                Assert(AnimVerificationReport.Deserialize(outNoBind).Diagnostics.Any(static d => d.Field == "bindings" && !string.IsNullOrEmpty(d.Suggestion)),
+                    "0305: deleting .animbinding.json must diagnose missing bindings with suggestion");
+                var (rcLogicNoBind, _) = RunCli(cliDll, "batch-verify", "--dir", projDir, "--script", scriptPath, "--tier", "logic", "--expect-final", "Move");
+                Assert(rcLogicNoBind == 0, "0305: pure --tier logic must still pass without .animbinding.json");
+
+                //    4d. Break bone mask rootBone -> release-check fails with exact mask_upper_body objectId + suggestion!
+                File.WriteAllText(bindPath, binding.Serialize(), utf8);
+                AnimationControllerDocument brokenMaskCtrl = ctrl.Clone();
+                brokenMaskCtrl.BoneMasks[0].RootBone = "MissingSpineBone";
+                File.WriteAllText(ctrlPath, brokenMaskCtrl.Serialize(), utf8);
+                var (rcBadMask, outBadMask) = RunCli(cliDll, "release-check", "--dir", projDir, "--script", scriptPath, "--expect-final", "Move");
+                Assert(rcBadMask == 2, $"0305: broken bone mask must fail release-check (exit 2), got {rcBadMask}");
+                Assert(AnimVerificationReport.Deserialize(outBadMask).Diagnostics.Any(static d => d.ObjectId == "mask_upper_body" && !string.IsNullOrEmpty(d.Suggestion)),
+                    "0305: broken bone mask must report exact mask_upper_body objectId and suggestion");
+
+                // 5. Isolated published package survives copying outside AND deleting the entire source project directory!
+                string isolatedPkg = Path.Combine(tmp, "isolated_published_pkg");
+                CopyDirectoryRecursive(emittedPkg, isolatedPkg);
+                Directory.Delete(projDir, recursive: true);
+                Directory.Delete(emittedPkg, recursive: true);
+                Assert(!Directory.Exists(projDir), "0305: source project directory deleted before isolated replay");
+
+                var (rcIso, outIso) = RunCli(cliDll, "release-check", "--isolated-package", isolatedPkg,
+                    "--script", scriptPath, "--expect-final", "Move");
+                Assert(rcIso == 0, $"0305: isolated package release-check failed after deleting source project: rc={rcIso} {outIso}");
+                AnimVerificationReport isoRep = AnimVerificationReport.Deserialize(outIso);
+                Assert(isoRep.Ok &&
+                       isoRep.RequestedTier == AnimVerificationTier.IsolatedPublish &&
+                       isoRep.AchievedTier == AnimVerificationTier.IsolatedPublish &&
+                       isoRep.ReleaseCheckPassed &&
+                       !isoRep.Characters.Single().SyntheticClipFallbackUsed,
+                    "0305: isolated package release-check must achieve IsolatedPublish without source project directory");
+
+                LoadedAnimationPackageBinding loadedIso = AnimationGraphLoader.LoadPackageBinding(isolatedPkg, binding.BindingId);
+                Assert(loadedIso.ControllerId == ctrl.DocumentId && loadedIso.Graph.States.Count == ctrl.States.Count,
+                    "0305: pure Atlantis.Engine AnimationGraphLoader must load isolated package without source project");
+
+                // Tampering with anim_dependencies.json digest fails isolated release-check!
+                string isoDepsPath = Path.Combine(isolatedPkg, AnimDependencyManifest.DefaultFileName);
+                File.WriteAllText(isoDepsPath, File.ReadAllText(isoDepsPath, utf8).Replace(deps.DependencyDigest, new string('0', 64)), utf8);
+                var (rcTamper, outTamper) = RunCli(cliDll, "release-check", "--isolated-package", isolatedPkg, "--script", scriptPath);
+                Assert(rcTamper == 2 && !AnimVerificationReport.Deserialize(outTamper).Ok,
+                    "0305: tampered anim_dependencies.json digest must fail isolated release-check");
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    private static void CopyDirectoryRecursive(string srcDir, string dstDir)
+    {
+        Directory.CreateDirectory(dstDir);
+        foreach (string file in Directory.GetFiles(srcDir))
+            File.Copy(file, Path.Combine(dstDir, Path.GetFileName(file)), overwrite: true);
+        foreach (string sub in Directory.GetDirectories(srcDir))
+            CopyDirectoryRecursive(sub, Path.Combine(dstDir, Path.GetFileName(sub)));
     }
 }
