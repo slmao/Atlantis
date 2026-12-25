@@ -611,3 +611,19 @@ TEST_CASE("AssetCatalog: two scenes sharing a mesh resolve it to one record", "[
     CHECK(catalog.value().find(scene->dependencies[0]) == viaGuid);
   }
 }
+
+TEST_CASE("Spec 0288: isManagedTextureSource isolates content:texture_* and sealed managed glTF roles from assets:*",
+          "[runtime][scene][spec0288]") {
+  namespace as = atlantis::asset_system;
+  CHECK(as::isManagedTextureSource(as::CatalogRoot::Content, "texture_sample/source.png", ""));
+  CHECK(as::isManagedTextureSource(as::CatalogRoot::Content, "texture_sample/normal.png", ""));
+  CHECK(as::isManagedTextureSource(as::CatalogRoot::Content, "texture_sample/metallic-roughness.png", ""));
+  CHECK(as::isManagedTextureSource(as::CatalogRoot::Content, "texture_sample/occlusion.png", ""));
+  CHECK(as::isManagedTextureSource(as::CatalogRoot::Content, "managed_store/source.gltf",
+                                   "texture-role/metallic-roughness/textures/packed.png"));
+
+  CHECK_FALSE(as::isManagedTextureSource(as::CatalogRoot::Assets, "textures/terrain_arm.png", ""));
+  CHECK_FALSE(as::isManagedTextureSource(as::CatalogRoot::Assets, "texture_sample/source.png", ""));
+  CHECK_FALSE(as::isManagedTextureSource(as::CatalogRoot::Content, "harbor/crate.glb", "embedded_image/2"));
+  CHECK_FALSE(as::isManagedTextureSource(as::CatalogRoot::Content, "bistro/textures/wall.dds", ""));
+}
