@@ -59,6 +59,7 @@ public sealed partial class MainWindow
     {
         if (!HasStandaloneProject) return;
         EnsureGameplayComponentsLoaded(_documentState.State?.Source, forceReload: true);
+        SyncSceneVfxPreviewAfterComponentsChanged();
         if (_inspectorShown is { } shown && _selection.Nodes.Count == 1 && _selection.Node == shown.Subject)
             BuildInspector(shown);
         ShowDocumentState(_documentState);
@@ -93,7 +94,14 @@ public sealed partial class MainWindow
             {
                 if (!string.IsNullOrEmpty(text) && Clipboard is { } cb)
                     await cb.SetTextAsync(text);
-            });
+            },
+            vfxIndex: EnsureVfxProjectIndex(),
+            isVfxLiveDraft: IsVfxEffectOpenAsLiveDraft,
+            vfxPreviewActive: _vfxPreviewToggle.IsChecked == true,
+            onEditVfxInStudio: OpenVfxAssetInStudio,
+            onToggleVfxPreview: ToggleSceneVfxPreviewFromInspector,
+            onReplayVfxPreview: ReplaySceneVfxPreviewFromInspector,
+            onLaunchVfxVulkanPreview: LaunchVfxVulkanPreviewFromInspector);
         _inspectorPanel.Children.Add(section);
     }
 
@@ -151,6 +159,7 @@ public sealed partial class MainWindow
     {
         UpdateCombinedUndoButtons();
         ShowDocumentState(_documentState);
+        SyncSceneVfxPreviewAfterComponentsChanged();
         if (_inspectorShown is { } shown && _selection.Nodes.Count == 1 && _selection.Node == shown.Subject)
             BuildInspector(shown);
     }

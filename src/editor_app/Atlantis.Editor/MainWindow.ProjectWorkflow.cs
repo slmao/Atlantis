@@ -122,14 +122,8 @@ public sealed partial class MainWindow
             existing.Activate();
             return;
         }
-        _vfxWorkspace ??= new Atlantis.Editor.Model.VfxEditor.VfxEditorWorkspaceModel();
-        if (HasStandaloneProject && _options.ProjectManifest is { } manifest && _vfxWorkspace.LoopbackServer is null)
-        {
-            _vfxWorkspace.StartLoopbackServer(
-                manifest.ProjectRoot,
-                Path.Combine(manifest.ProjectRoot, ".atlantis", "vfx-session.json"));
-        }
-        _vfxEditorWindow = new Atlantis.Editor.VfxEditor.VfxEditorWindow(_vfxWorkspace);
+        EnsureVfxWorkspaceSubscribed();
+        _vfxEditorWindow = new Atlantis.Editor.VfxEditor.VfxEditorWindow(_vfxWorkspace!);
         _vfxEditorWindow.Closed += (_, _) => _vfxEditorWindow = null;
         _vfxEditorWindow.Show(this);
     }

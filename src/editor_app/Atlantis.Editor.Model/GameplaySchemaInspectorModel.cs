@@ -77,6 +77,7 @@ public static class GameplaySchemaInspectorModel
     public const string ExpectedSchemaId = "atlantis.gameplay_schema/1";
     public const string BuiltInBoxColliderTypeName = "Atlantis.Engine.BoxCollider";
     public const string BuiltInTriggerBoxTypeName = "Atlantis.Engine.TriggerBox";
+    public const string BuiltInVfxEmitterTypeName = "Atlantis.Engine.VfxEmitter";
 
     public static ulong ComputeTypeId(string fullTypeName)
     {
@@ -121,8 +122,25 @@ public static class GameplaySchemaInspectorModel
             new("Enabled", "UInt8", 34, 1, 1),
         });
 
+    // Contract-matched built-in VFX emitter component layout (40 B, align 4, Spec 0314 R1-R2 / ADR 0348 D1).
+    public static GameplayComponentSchema BuiltInVfxEmitterSchema { get; } = CreateBuiltInSchema(
+        BuiltInVfxEmitterTypeName,
+        sizeBytes: 40,
+        alignmentBytes: 4,
+        new GameplayFieldSchema[]
+        {
+            new("EffectAsset", "AssetGuid", 0, 16, 4),
+            new("LocalOffset", "Vector3", 16, 12, 4),
+            new("Scale", "Float32", 28, 4, 4),
+            new("Seed", "UInt32", 32, 4, 4),
+            new("AutoPlay", "UInt8", 36, 1, 1),
+            new("Loop", "UInt8", 37, 1, 1),
+            new("FollowRotation", "UInt8", 38, 1, 1),
+            new("Enabled", "UInt8", 39, 1, 1),
+        });
+
     public static IReadOnlyList<GameplayComponentSchema> BuiltInComponents { get; } =
-        new[] { BuiltInBoxColliderSchema, BuiltInTriggerBoxSchema };
+        new[] { BuiltInBoxColliderSchema, BuiltInTriggerBoxSchema, BuiltInVfxEmitterSchema };
 
     public static bool IsFieldKindPersistable(string kind) =>
         GameplayComponentsCodec.TryParseKind(kind, out GameplayFieldKind parsed) && parsed != GameplayFieldKind.Struct;

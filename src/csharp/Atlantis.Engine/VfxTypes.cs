@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Atlantis.Gameplay;
 
 namespace Atlantis.Engine;
@@ -56,6 +57,20 @@ public readonly record struct VfxEmitterBinding(
     float Scale = 1.0f,
     bool FollowRotation = true,
     bool AutoDrainOnDestroy = true);
+
+// Scene-persisted C11-blittable built-in VFX emitter attachment component (40 B, align 4, Spec 0314 R1 / ADR 0348 D1).
+[StructLayout(LayoutKind.Sequential)]
+public struct VfxEmitter
+{
+    public AssetGuid EffectAsset;
+    public Vector3 LocalOffset;
+    public float Scale;
+    public uint Seed;
+    public byte AutoPlay;
+    public byte Loop;
+    public byte FollowRotation;
+    public byte Enabled;
+}
 
 // High-level batched 3D VFX gameplay surface exposed on IGameContext.Vfx (Spec 0287-0290 / ADR 0324-0327).
 public interface IVfxView

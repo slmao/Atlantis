@@ -1369,6 +1369,25 @@ internal static class Program
                       ruinsLoaded.TryGetProgram("fx.ruins.hazard_respawn", out _) &&
                       ruinsLoaded.TryGetProgram("fx.ruins.victory_fireworks", out _),
                     "Spec 0312: VfxPackageLoader registers all 5 RuinsAdventure runtime VFX programs");
+
+                // Spec 0314 R1: Cross-assembly DeriveEffectGuid parity (Atlantis.Engine vs Atlantis.Vfx.Authoring) & AssetGuid lookup.
+                foreach (string docId in new[]
+                {
+                    "fx.ruins.crystal_pickup",
+                    "fx.ruins.checkpoint_activate",
+                    "fx.ruins.player_trail",
+                    "fx.ruins.hazard_respawn",
+                    "fx.ruins.victory_fireworks",
+                })
+                {
+                    AssetGuid engGuid = VfxPackageLoader.DeriveEffectGuid(docId);
+                    string authGuidStr = VfxEffectDocument.DeriveEffectGuidString(docId);
+                    Check(string.Equals(engGuid.ToString(), authGuidStr, StringComparison.Ordinal) &&
+                          ruinsLoaded.Catalog.TryGetEffect(engGuid, out VfxPackageEffectMetadata? meta) &&
+                          meta is not null && meta.DocumentId == docId &&
+                          ruinsLoaded.TryGetProgram(engGuid, out VfxProgramHandle guidHandle) && guidHandle.IsValid,
+                        $"Spec 0314: DeriveEffectGuid parity & AssetGuid program lookup for '{docId}'");
+                }
             }
             finally
             {

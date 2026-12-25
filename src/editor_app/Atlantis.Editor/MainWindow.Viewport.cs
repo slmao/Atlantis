@@ -342,6 +342,7 @@ public sealed partial class MainWindow
         _focusSelection.MinWidth = 28;
         EditorVisuals.WorkspaceGlyph(_resetCamera, EditorVisuals.Camera);
         ConfigureRenderDocButton();
+        ConfigureVfxPreviewToggle();
         var viewActions = EditorVisuals.Stack(3);
         var surfaceActions = EditorVisuals.Stack(3);
         var moreActions = EditorVisuals.Stack(3);
@@ -394,7 +395,7 @@ public sealed partial class MainWindow
 
         var divider = EditorVisuals.Divider(18);
         var tools = new WrapPanel { VerticalAlignment = VerticalAlignment.Center,
-            Children = { modeSegment, spaceSegment, _snapToggle, divider, _focusSelection, _isolateViewport } };
+            Children = { modeSegment, spaceSegment, _snapToggle, divider, _focusSelection, _isolateViewport, _vfxPreviewToggle } };
         var views = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
             Children = { _resetCamera } };
         var bar = new Border

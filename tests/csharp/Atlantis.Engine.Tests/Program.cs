@@ -3278,16 +3278,19 @@ internal static class Program
             $"BoxCollider C11 layout mismatch: size={BuiltInComponents.BoxColliderLayout.SizeBytes} align={BuiltInComponents.BoxColliderLayout.AlignmentBytes}");
         Assert(BuiltInComponents.TriggerBoxLayout.SizeBytes == 36 && BuiltInComponents.TriggerBoxLayout.AlignmentBytes == 4,
             $"TriggerBox C11 layout mismatch: size={BuiltInComponents.TriggerBoxLayout.SizeBytes} align={BuiltInComponents.TriggerBoxLayout.AlignmentBytes}");
+        Assert(BuiltInComponents.VfxEmitterLayout.SizeBytes == 40 && BuiltInComponents.VfxEmitterLayout.AlignmentBytes == 4,
+            $"VfxEmitter C11 layout mismatch: size={BuiltInComponents.VfxEmitterLayout.SizeBytes} align={BuiltInComponents.VfxEmitterLayout.AlignmentBytes}");
 
         var genBinders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry();
         Assert(genBinders.TryGet(BuiltInComponents.BoxColliderTypeName, out _, out _), "generated registry missing BoxCollider");
         Assert(genBinders.TryGet(BuiltInComponents.TriggerBoxTypeName, out _, out _), "generated registry missing TriggerBox");
+        Assert(genBinders.TryGet(BuiltInComponents.VfxEmitterTypeName, out _, out _), "generated registry missing VfxEmitter");
         BuiltInComponents.RegisterAll(genBinders);
 
         GameplaySchemaDocument builtInOnly = BuiltInComponents.MergeIntoSchema(null);
-        Assert(builtInOnly.Components.Count == 2, $"expected 2 built-in layouts, got {builtInOnly.Components.Count}");
+        Assert(builtInOnly.Components.Count == 3, $"expected 3 built-in layouts, got {builtInOnly.Components.Count}");
         GameplaySchemaDocument idempotent = BuiltInComponents.MergeIntoSchema(builtInOnly);
-        Assert(idempotent.Components.Count == 2, "MergeIntoSchema must be idempotent");
+        Assert(idempotent.Components.Count == 3, "MergeIntoSchema must be idempotent");
 
         var collidingLayout = ComponentLayout.ComputeC11Layout(
             BuiltInComponents.BoxColliderTypeName,
@@ -8755,10 +8758,87 @@ internal static class Program
         {
             StageSyntheticVfxPackage(pkgTmp, new[] { "fx.test.burst", "fx.test.trail" });
             using LoadedVfxPackage loaded = VfxPackageLoader.LoadAndRegister(vfx, pkgTmp);
-            Assert(loaded.EffectCount == 2 && loaded.TryGetProgram("fx.test.burst", out VfxProgramHandle bH) && bH.IsValid,
-                "VfxPackageLoader registers synthetic .avfx v5 package cleanly");
+            Assert(loaded.EffectCount == 2, "VfxPackageLoader expected 2 synthetic effects");
+            VfxProgramHandle bH = loaded.GetProgram("fx.test.burst");
+            Assert(bH.IsValid, "VfxPackageLoader registers synthetic .avfx v5 package cleanly");
             VfxInstanceHandle played = loaded.PlayOneShot("fx.test.burst", Vector3.Zero, Vector3.UnitY);
             Assert(played.IsValid, "LoadedVfxPackage.PlayOneShot dispatches valid handle");
+
+            // Spec 0314 R1: Built-in VfxEmitter sidecar validation/binding + SceneVfxEmitterHost lifecycle.
+            AssetGuid burstGuid = VfxPackageLoader.DeriveEffectGuid("fx.test.burst");
+            AssetGuid trailGuid = VfxPackageLoader.DeriveEffectGuid("fx.test.trail");
+            Assert(loaded.TryGetProgram(burstGuid, out VfxProgramHandle bGuidH) && bGuidH == bH,
+                "LoadedVfxPackage resolves DeriveEffectGuid(documentId) identically");
+
+            AssetGuid vfxScene = AssetGuid.Parse("31300000-0000-4000-8000-000000000001");
+            EntityGuid eTrail = EntityGuid.Parse("31300000-0000-4000-8000-000000000101");
+            EntityGuid eManual = EntityGuid.Parse("31300000-0000-4000-8000-000000000102");
+            var entSet = new HashSet<EntityGuid> { eTrail, eManual };
+            string badVfxSidecar = $$"""
+                {
+                  "schema": "atlantis.scene_components/1",
+                  "scene": "{{vfxScene}}",
+                  "entities": [
+                    {
+                      "entity": "{{eTrail}}",
+                      "components": [
+                        {
+                          "type": "Atlantis.Engine.VfxEmitter",
+                          "fields": {
+                            "AutoPlay": 2,
+                            "EffectAsset": "{{trailGuid}}",
+                            "Enabled": 1,
+                            "FollowRotation": 0,
+                            "LocalOffset": [0, 0.5, 0],
+                            "Loop": 1,
+                            "Scale": 0.0,
+                            "Seed": 7
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+                """;
+            SceneComponentParseResult badRes = SceneComponents.ParseAndValidate(badVfxSidecar, "bad_vfx.components.json", BuiltInComponents.SchemaDocument, entSet, vfxScene);
+            Assert(!badRes.IsOk && badRes.Diagnostics.Any(d => d.Code == "GSC005" && d.Pointer?.EndsWith("/Scale", StringComparison.Ordinal) == true) &&
+                   badRes.Diagnostics.Any(d => d.Code == "GSC005" && d.Pointer?.EndsWith("/AutoPlay", StringComparison.Ordinal) == true),
+                "VfxEmitter GSC005 validation rejects Scale<=0 and AutoPlay>1");
+
+            string okVfxSidecar = badVfxSidecar.Replace("\"AutoPlay\": 2", "\"AutoPlay\": 1").Replace("\"Scale\": 0.0", "\"Scale\": 1.25");
+            PreparedSceneComponents prepVfx = SceneComponents.PrepareFromUtf8(Encoding.UTF8.GetBytes(okVfxSidecar), "ok_vfx.components.json", entSet, BuiltInComponents.CreateDefaultRegistry(), vfxScene);
+            Assert(prepVfx.IsOk, "valid VfxEmitter sidecar binds via BuiltInComponents");
+            var compStore = new ComponentStore();
+            prepVfx.CommitTo(compStore);
+            compStore.Set(eManual, new VfxEmitter
+            {
+                EffectAsset = burstGuid,
+                LocalOffset = new Vector3(0f, 1f, 0f),
+                Scale = 1.0f,
+                Seed = 99u,
+                AutoPlay = 0,
+                Loop = 0,
+                FollowRotation = 1,
+                Enabled = 1,
+            });
+
+            var hWorld = new HeadlessWorldView();
+            hWorld.SeedEntity(eTrail, TransformData.Identity);
+            hWorld.SeedEntity(eManual, TransformData.Identity);
+            using var emitterHost = new SceneVfxEmitterHost();
+            emitterHost.Sync(hWorld, compStore, vfx, loaded);
+            Assert(emitterHost.ActiveBindingCount == 1 && emitterHost.TryGetInstance(eTrail, out VfxInstanceHandle trailInst) &&
+                   vfx.Attachments.TryGetValue(trailInst.Value, out VfxEmitterBinding tb) && tb.Entity == eTrail && tb.Scale == 1.25f,
+                "SceneVfxEmitterHost auto-spawns AutoPlay=1 attached VfxEmitter and skips AutoPlay=0");
+
+            VfxInstanceHandle manualInst = emitterHost.Trigger(eManual, hWorld, compStore, vfx, loaded);
+            Assert(manualInst.IsValid && emitterHost.ActiveBindingCount == 2, "SceneVfxEmitterHost.Trigger spawns manual AutoPlay=0 emitter");
+
+            // Disabling emitter drains and detaches automatically on next Sync.
+            compStore.GetRef<VfxEmitter>(eTrail).Enabled = 0;
+            emitterHost.Sync(hWorld, compStore, vfx, loaded);
+            Assert(emitterHost.ActiveBindingCount == 0 && !emitterHost.TryGetInstance(eTrail, out _),
+                "SceneVfxEmitterHost drains disabled/non-autoplay emitters cleanly on Sync");
         }
         finally
         {
@@ -8929,7 +9009,7 @@ internal static class Program
     {
         private readonly string _vfxPkgDir;
         private LoadedVfxPackage? _pkg;
-        private VfxInstanceHandle _trail = VfxInstanceHandle.Invalid;
+        private readonly SceneVfxEmitterHost _emitterHost = new();
         private int _tick;
 
         public uint PeakLiveParticles { get; private set; }
@@ -8952,17 +9032,25 @@ internal static class Program
             Assert(_pkg.TryGetProgram(RuinsAdventureLevel.VfxHazardRespawnId, out _), "missing hazard_respawn");
             Assert(_pkg.TryGetProgram(RuinsAdventureLevel.VfxVictoryFireworksId, out _), "missing victory_fireworks");
 
-            _trail = _pkg.PlayAttachedLooping(
-                RuinsAdventureLevel.VfxPlayerTrailId,
-                RuinsAdventureLevel.PlayerEntity,
-                new Vector3(0f, 0.5f, 0f),
-                scale: 1.0f,
-                followRotation: false,
-                autoDrainOnDestroy: true);
-            Assert(_trail.IsValid, "failed to attach player_trail ribbon");
+            // Spec 0314 R1: Declaratively attach player_trail via built-in VfxEmitter component + SceneVfxEmitterHost!
+            AssetGuid trailGuid = VfxPackageLoader.DeriveEffectGuid(RuinsAdventureLevel.VfxPlayerTrailId);
+            context.Components.Set(RuinsAdventureLevel.PlayerEntity, new VfxEmitter
+            {
+                EffectAsset = trailGuid,
+                LocalOffset = new Vector3(0f, 0.5f, 0f),
+                Scale = 1.0f,
+                Seed = 0u,
+                AutoPlay = 1,
+                Loop = 1,
+                FollowRotation = 0,
+                Enabled = 1,
+            });
+            _emitterHost.Sync(context.World, context.Components, context.Vfx, _pkg);
+            Assert(_emitterHost.ActiveBindingCount == 1 && _emitterHost.TryGetInstance(RuinsAdventureLevel.PlayerEntity, out VfxInstanceHandle boundTrail) && boundTrail.IsValid,
+                "SceneVfxEmitterHost failed to attach declarative VfxEmitter player_trail on live Vulkan");
 
             // Fire all 4 one-shot effects (including StaticMesh shards + OnDeath sub-emitter fireworks).
-            Assert(_pkg.PlayOneShot(RuinsAdventureLevel.VfxCrystalPickupId, new Vector3(-2.0f, 1.0f, 0.0f), Vector3.UnitY).IsValid, "crystal_pickup failed");
+            Assert(_pkg.PlayOneShot(VfxPackageLoader.DeriveEffectGuid(RuinsAdventureLevel.VfxCrystalPickupId), new Vector3(-2.0f, 1.0f, 0.0f), Vector3.UnitY).IsValid, "crystal_pickup failed");
             Assert(_pkg.PlayOneShot(RuinsAdventureLevel.VfxCheckpointActivateId, new Vector3(0.0f, 0.5f, 0.0f), Vector3.UnitY).IsValid, "checkpoint_activate failed");
             Assert(_pkg.PlayOneShot(RuinsAdventureLevel.VfxHazardRespawnId, new Vector3(2.0f, 0.5f, 0.0f), Vector3.UnitY).IsValid, "hazard_respawn failed");
             Assert(_pkg.PlayOneShot(RuinsAdventureLevel.VfxVictoryFireworksId, new Vector3(0.0f, 2.2f, 0.0f), Vector3.UnitY).IsValid, "victory_fireworks failed");
@@ -8977,6 +9065,7 @@ internal static class Program
                 context.World.SetTransform(RuinsAdventureLevel.PlayerEntity,
                     new TransformData(new Vector3(x, 0.8f, 0f), Vector3.Zero, new Vector3(0.7f, 1.6f, 0.7f)));
             }
+            _emitterHost.Sync(context.World, context.Components, context.Vfx, _pkg);
             if (_tick == 30 && _pkg is not null)
             {
                 // Re-trigger StaticMesh burst + fireworks mid-run to guarantee live particle overlap during frame stepping.
@@ -9000,17 +9089,12 @@ internal static class Program
         public void OnShutdown(IGameContext context)
         {
             SampleStats(context);
-            if (_trail.IsValid)
-            {
-                context.Vfx.DetachFromEntity(_trail);
-                context.Vfx.Stop(_trail, VfxStopMode.Kill);
-                _trail = VfxInstanceHandle.Invalid;
-            }
+            _emitterHost.Dispose();
             context.Vfx.ClearAll();
             if (_pkg is not null)
             {
                 _pkg.Dispose();
-                DisposedCleanly = _pkg.IsDisposed;
+                DisposedCleanly = _pkg.IsDisposed && _emitterHost.ActiveBindingCount == 0;
                 _pkg = null;
             }
         }

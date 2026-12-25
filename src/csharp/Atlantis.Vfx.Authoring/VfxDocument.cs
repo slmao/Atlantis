@@ -787,6 +787,20 @@ public sealed class VfxEffectDocument
         return hash == 0u ? 1u : hash;
     }
 
+    // Deterministic RFC-4122 v5 UUID string derived from a VFX documentId (Spec 0314 R1 / ADR 0348 D2).
+    // Matches Atlantis.Engine.VfxPackageLoader.DeriveEffectGuid byte-for-byte without cross-assembly reference.
+    public static string DeriveEffectGuidString(string documentId)
+    {
+        if (string.IsNullOrWhiteSpace(documentId))
+            throw new ArgumentException("VFX documentId must be non-empty.", nameof(documentId));
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes("atlantis.vfx.effect.guid/1:" + documentId.Trim()));
+        Span<byte> bytes = stackalloc byte[16];
+        hash.AsSpan(0, 16).CopyTo(bytes);
+        bytes[6] = (byte)((bytes[6] & 0x0F) | 0x50);
+        bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80);
+        return new Guid(bytes, bigEndian: true).ToString("D");
+    }
+
     // Reference Tidefront Metal Impact template matching Atlantis_VFX_V1_Plan.md Table 8.1 and Coediting Demo.
     public static VfxEffectDocument CreateImpactMetal(uint smokeCount = 24u, uint smokeLifeTicks = 54u, bool isSharedTemplate = false)
     {

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Atlantis.Editor.Model;
+using Atlantis.Editor.Model.VfxEditor;
 using Atlantis.Gameplay;
 using Atlantis.Gameplay.Assets;
 using Avalonia;
@@ -152,8 +153,48 @@ public sealed partial class MainWindow
         var heading = EditorVisuals.Bar(EditorVisuals.Stack(5,
             EditorVisuals.Columns("*,Auto", EditorVisuals.Heading("Project sources"), _projectRefresh),
             _projectSearch, _projectKind, _projectStatus));
+
+        // Spec 0314 R3: Quick-open section for standalone project assets/vfx/**/*.vfx.json -> VFX Studio.
+        var vfxList = new ListBox { MaxHeight = 132 };
+        AutomationProperties.SetName(vfxList, "Project VFX assets");
+        vfxList.ItemTemplate = new FuncDataTemplate<VfxProjectAssetEntry>((item, _) =>
+        {
+            if (item is null) return new TextBlock();
+            var name = new TextBlock { Text = item.DocumentId, TextTrimming = TextTrimming.CharacterEllipsis };
+            ToolTip.SetTip(name, $"{item.RelativePath} · {item.BudgetBadge}");
+            return EditorVisuals.Columns("*,Auto", name, EditorVisuals.Secondary(item.BudgetBadge));
+        });
+        var editVfxBtn = new Button { Content = "Edit in VFX Studio", IsEnabled = false };
+        editVfxBtn.Classes.Add("workspace-command");
+        AutomationProperties.SetName(editVfxBtn, "Edit selected project VFX in VFX Studio");
+        var refreshVfxBtn = new Button { Content = "Rescan VFX" };
+        refreshVfxBtn.Classes.Add("workspace-command");
+        vfxList.SelectionChanged += (_, _) => editVfxBtn.IsEnabled = vfxList.SelectedItem is VfxProjectAssetEntry;
+        vfxList.DoubleTapped += (_, _) =>
+        {
+            if (vfxList.SelectedItem is VfxProjectAssetEntry picked) OpenVfxAssetInStudio(picked.FullPath);
+        };
+        editVfxBtn.Click += (_, _) =>
+        {
+            if (vfxList.SelectedItem is VfxProjectAssetEntry picked) OpenVfxAssetInStudio(picked.FullPath);
+        };
+        var vfxSection = EditorVisuals.Stack(4,
+            new Separator(),
+            EditorVisuals.Columns("*,Auto", EditorVisuals.Heading("Project VFX (assets/vfx)", 12), refreshVfxBtn),
+            vfxList,
+            EditorVisuals.Actions(editVfxBtn));
+        vfxSection.IsVisible = HasStandaloneProject;
+        _refreshProjectVfxAssetsUi = () =>
+        {
+            VfxProjectAssetIndex? idx = _vfxProjectIndex;
+            vfxList.ItemsSource = idx?.Entries ?? Array.Empty<VfxProjectAssetEntry>();
+            editVfxBtn.IsEnabled = vfxList.SelectedItem is VfxProjectAssetEntry;
+        };
+        refreshVfxBtn.Click += (_, _) => EnsureVfxProjectIndex(forceRescan: true);
+        if (HasStandaloneProject) EnsureVfxProjectIndex(forceRescan: false);
+
         var body = EditorVisuals.Stack(7, _projectDirectoryTree, _projectRows, _projectEntryState, _projectOutputs,
-            EditorVisuals.Actions(_showRuntimeAsset, _openProjectImport));
+            EditorVisuals.Actions(_showRuntimeAsset, _openProjectImport), vfxSection);
         body.Margin = new Thickness(8);
         var panel = new DockPanel();
         AddDocked(panel, heading, Dock.Top);
