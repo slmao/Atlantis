@@ -1139,6 +1139,8 @@ void VulkanCommandList::bindTexture(std::uint32_t binding, const atlantis::rhi::
     vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
     ATL_PROFILE_ADD("descriptor_writes", 1);
     memo.colorSource = &vulkanTexture;
+    memo.shadowMap = nullptr;
+    memo.depthTexture = nullptr;
     memo.sampler = &vulkanSampler;
     descriptorWritesDirty_ = true;
   }
@@ -1198,6 +1200,7 @@ void VulkanCommandList::bindDepthTexture(std::uint32_t binding, const atlantis::
   ATLANTIS_CHECK(boundDescriptorSet_ != VK_NULL_HANDLE);
   ATLANTIS_CHECK(isSampledTextureBindingInRange(boundSampledTextureFirstBinding_,
                                                 boundSampledTextureBindingCount_, binding));
+  ATLANTIS_CHECK(binding < kMaxTextureBindingSlots);
   const auto& vulkanDepth = static_cast<const VulkanTexture&>(texture);
   const auto& vulkanSampler = static_cast<const VulkanSampler&>(sampler);
 
@@ -1214,17 +1217,31 @@ void VulkanCommandList::bindDepthTexture(std::uint32_t binding, const atlantis::
     return;
   }
 
-  VkWriteDescriptorSet write{};
-  write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-  write.dstSet = boundDescriptorSet_;
-  write.dstBinding = binding;
-  write.descriptorCount = 1;
-  write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-  write.pImageInfo = &imageInfo;
+  // Memoize identical (depthTexture, sampler) writes per (descriptor set,
+  // binding), matching bindTexture(SampledTexture&) and bindTexture(ShadowMap&):
+  // soft VFX sprite/ribbon runs and projected decals sharing one pipeline
+  // re-bind the same scene depth texture for every draw in a recording, and
+  // re-writing a non-UPDATE_AFTER_BIND descriptor set invalidates the
+  // recording VkCommandBuffer (VUID-vkCmdPushConstants-commandBuffer-recording).
+  TextureBindingMemo& memo = textureDescriptorMemos_[boundDescriptorSet_][binding];
+  if (&vulkanDepth != memo.depthTexture || &vulkanSampler != memo.sampler) {
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = boundDescriptorSet_;
+    write.dstBinding = binding;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    write.pImageInfo = &imageInfo;
 
-  vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
-  ATL_PROFILE_ADD("descriptor_writes", 1);
-  descriptorWritesDirty_ = true;
+    vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+    ATL_PROFILE_ADD("descriptor_writes", 1);
+    memo.colorSource = nullptr;
+    memo.shadowMap = nullptr;
+    memo.depthTexture = &vulkanDepth;
+    memo.sampler = &vulkanSampler;
+    descriptorWritesDirty_ = true;
+  }
+
   descriptorBindRequested_ = true;
 }
 
@@ -1275,7 +1292,9 @@ void VulkanCommandList::bindTexture(std::uint32_t binding, const atlantis::rhi::
 
     vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
     ATL_PROFILE_ADD("descriptor_writes", 1);
+    memo.colorSource = nullptr;
     memo.shadowMap = &vulkanShadowMap;
+    memo.depthTexture = nullptr;
     memo.sampler = &vulkanSampler;
     descriptorWritesDirty_ = true;
   }
@@ -1397,6 +1416,8 @@ void VulkanCommandList::bindTexture(std::uint32_t binding, const atlantis::rhi::
     vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
     ATL_PROFILE_ADD("descriptor_writes", 1);
     memo.colorSource = offscreen;
+    memo.shadowMap = nullptr;
+    memo.depthTexture = nullptr;
     memo.sampler = &vulkanSampler;
     descriptorWritesDirty_ = true;
   }
