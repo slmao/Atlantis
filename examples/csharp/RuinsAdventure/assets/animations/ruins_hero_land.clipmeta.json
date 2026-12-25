@@ -1,0 +1,25 @@
+{
+  "schemaVersion": "atlantis.anim_clip_meta/1",
+  "documentId": "ruins_hero_land",
+  "clipId": "clip_bdc26d8032855a91",
+  "sourceGuid": "21600000-0000-4000-8000-000000000011",
+  "clipName": "Land",
+  "sourceDurationSeconds": 0.25,
+  "previewFps": 30.0,
+  "loopDefault": false,
+  "loopSeamDeltaTranslation": 0.0,
+  "loopSeamDeltaRotationRad": 0.0,
+  "revision": 1,
+  "slices": [],
+  "events": [
+    {
+      "id": "ev_land_dust",
+      "trackName": "footsteps",
+      "timeSeconds": 0.05,
+      "eventId": 1001,
+      "payload": 3,
+      "name": "LandImpact"
+    }
+  ],
+  "locks": []
+}

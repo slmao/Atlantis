@@ -252,6 +252,26 @@ struct CookResult {
 
 enum class CookCacheMode { Incremental, ForceRecookAndStamp, FreshNoStamp };
 
+[[nodiscard]] std::vector<fs::path> collectSiblingAnimAppendGltfs(const fs::path& baseGltfPath) {
+  std::vector<fs::path> out;
+  std::error_code ec;
+  const fs::path parent = baseGltfPath.parent_path();
+  if (!fs::is_directory(parent, ec)) return out;
+  const fs::path normBase = fs::weakly_canonical(baseGltfPath, ec);
+  for (const auto& entry : fs::directory_iterator(parent, ec)) {
+    if (!entry.is_regular_file(ec)) continue;
+    const std::string fname = entry.path().filename().generic_string();
+    if (fname.size() <= 10u || !fname.ends_with(".anim.gltf")) continue;
+    const fs::path normEntry = fs::weakly_canonical(entry.path(), ec);
+    if (normEntry == normBase) continue;
+    out.push_back(entry.path());
+  }
+  std::sort(out.begin(), out.end(), [](const fs::path& a, const fs::path& b) {
+    return a.filename().generic_string() < b.filename().generic_string();
+  });
+  return out;
+}
+
 [[nodiscard]] atlantis::Result<CookResult, std::string> cookProjectAssets(
     const LoadedContext& ctx,
     const fs::path& cookedOutDir,
@@ -304,6 +324,48 @@ enum class CookCacheMode { Incremental, ForceRecookAndStamp, FreshNoStamp };
       if (impProc.exitCode != 0) {
         return R::Err("atlantis_gltf_importer failed for " + step.logicalPath + " (exit " +
                       std::to_string(impProc.exitCode) + ")");
+      }
+
+      // Spec 0315 R4 / ADR 0349 D2: auto-append sorted sibling *.anim.gltf clips into the character's .animlib.json.
+      const fs::path libPath = importDir / (slug + ".animlib.json");
+      if (fs::is_regular_file(libPath, ec)) {
+        const auto baseGuidParsed = as::parseAssetGuid(step.guid);
+        for (const fs::path& animGltf : collectSiblingAnimAppendGltfs(step.sourcePath)) {
+          const std::string fname = animGltf.filename().generic_string();
+          const std::string animSlug = sanitizeSlug(fname.substr(0, fname.size() - 10u));
+          const fs::path appendOutDir = importDir / ("_append_" + animSlug);
+          fs::remove_all(appendOutDir, ec);
+          std::vector<std::string> appendArgs = {
+              "--input=" + animGltf.generic_string(),
+              "--append-to-library=" + libPath.generic_string(),
+              "--output-dir=" + appendOutDir.generic_string(),
+              "--name=" + animSlug,
+              "--content-root=" + step.sourcePath.parent_path().generic_string(),
+              "--catalog-source=" + catalogSource.generic_string(),
+          };
+          if (baseGuidParsed.isOk()) {
+            appendArgs.push_back("--source-guid=" + as::toString(baseGuidParsed.value()));
+          }
+          const auto appProc = detail::runChildProcess(importer, appendArgs, ctx.projectRoot, {}, captureOutput);
+          capturedLog += appProc.output;
+          if (!appProc.started) return R::Err(appProc.launchError);
+          if (appProc.exitCode != 0) {
+            return R::Err("atlantis_gltf_importer --append-to-library failed for " + animGltf.generic_string() +
+                          " (exit " + std::to_string(appProc.exitCode) + ")");
+          }
+          const fs::path appendedAanim = appendOutDir / (animSlug + ".aanim");
+          const fs::path appendedLib = appendOutDir / (animSlug + ".animlib.json");
+          if (fs::is_regular_file(appendedAanim, ec)) {
+            fs::copy_file(appendedAanim, importDir / (animSlug + ".aanim"),
+                          fs::copy_options::overwrite_existing, ec);
+            if (ec) return R::Err("failed to stage appended .aanim for " + animSlug);
+          }
+          if (fs::is_regular_file(appendedLib, ec)) {
+            fs::copy_file(appendedLib, libPath, fs::copy_options::overwrite_existing, ec);
+            if (ec) return R::Err("failed to update merged .animlib.json for " + slug);
+          }
+          fs::remove_all(appendOutDir, ec);
+        }
       }
 
       const std::vector<std::string> cookManifestArgs = {
@@ -781,7 +843,8 @@ struct AnimCliResult {
 
 [[nodiscard]] atlantis::Result<AnimCliResult, std::string> runAnimCliBuildPackage(
     const fs::path& sdkRoot, const pm::SdkManifest& sdk, const fs::path& projectRoot,
-    const fs::path& animOutDir, CookCacheMode cacheMode = CookCacheMode::FreshNoStamp) {
+    const fs::path& animOutDir, const fs::path& cookedDir = {},
+    CookCacheMode cacheMode = CookCacheMode::FreshNoStamp) {
   using R = atlantis::Result<AnimCliResult, std::string>;
   if (!hasProjectAnimationAssets(projectRoot)) return R::Ok(AnimCliResult{});
   if (!sdk.tools.animTool.has_value()) return R::Err("SDK animTool unavailable for animation asset packaging");
@@ -800,10 +863,14 @@ struct AnimCliResult {
     }
   }
 
-  const std::vector<std::string> args = {
+  std::vector<std::string> args = {
       toolDll.generic_string(), "package",
       "--dir", projectRoot.generic_string(),
       "--out", animOutDir.generic_string()};
+  if (!cookedDir.empty()) {
+    args.push_back("--cooked-dir");
+    args.push_back(cookedDir.generic_string());
+  }
   const auto proc = detail::runChildProcess("dotnet", args, projectRoot, {}, true);
   if (!proc.started) return R::Err("failed to launch Atlantis.Animation.Cli: " + proc.launchError);
   AnimCliResult res;
@@ -1111,6 +1178,9 @@ std::string computeCookCacheStamp(const fs::path& projectRoot,
           ss << "  uri=" << u << '|' << fileStampToken(parent / fs::path(u)) << '\n';
         }
       }
+      for (const fs::path& animGltf : collectSiblingAnimAppendGltfs(step->sourcePath)) {
+        ss << "  anim_append=" << animGltf.filename().generic_string() << '|' << fileStampToken(animGltf) << '\n';
+      }
     }
   }
   return ss.str();
@@ -1271,8 +1341,8 @@ std::string computeAnimCacheStamp(const fs::path& sdkRoot, const pm::SdkManifest
     ss << "manifest=" << fileStampToken(projManifest) << '\n';
   }
   std::vector<fs::path> files;
-  for (const char* sub : {"assets", "content"}) {
-    const fs::path dir = projectRoot / sub;
+  for (const fs::path& dir : {projectRoot / "assets", projectRoot / "content",
+                              projectRoot / ".atlantis" / "cooked" / "imports"}) {
     if (!fs::is_directory(dir, ec)) continue;
     for (const auto& entry : fs::recursive_directory_iterator(dir, ec)) {
       if (!entry.is_regular_file(ec)) continue;
@@ -2409,7 +2479,8 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     }
     if (hasProjectAnimationAssets(ctx.projectRoot)) {
       const auto animStart = Clock::now();
-      auto animRes = runAnimCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, cookedDir / "anim_package", cacheMode);
+      auto animRes = runAnimCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, cookedDir / "anim_package",
+                                            cookedDir, cacheMode);
       report.animMs = elapsedMs(animStart);
       if (animRes.isErr() || !animRes.value().ok) {
         const std::string detail = animRes.isErr() ? animRes.error() : animRes.value().diagnosticsArray;
@@ -2511,7 +2582,8 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     }
     if (!command.skipBuild && hasProjectAnimationAssets(ctx.projectRoot)) {
       const auto animStart = Clock::now();
-      auto animRes = runAnimCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, cookedDir / "anim_package", cacheMode);
+      auto animRes = runAnimCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, cookedDir / "anim_package",
+                                            cookedDir, cacheMode);
       report.animMs = elapsedMs(animStart);
       if (animRes.isErr() || !animRes.value().ok) {
         const std::string detail = animRes.isErr() ? animRes.error() : animRes.value().diagnosticsArray;
@@ -2756,7 +2828,8 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     }
     if (hasProjectAnimationAssets(ctx.projectRoot)) {
       const auto animStart = Clock::now();
-      auto animRes = runAnimCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, cookedDir / "anim_package", cacheMode);
+      auto animRes = runAnimCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, cookedDir / "anim_package",
+                                            cookedDir, cacheMode);
       report.animMs = elapsedMs(animStart);
       if (animRes.isErr() || !animRes.value().ok) {
         allOk = false;
@@ -2961,7 +3034,7 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       if (hasProjectAnimationAssets(ctx.projectRoot)) {
         const fs::path animPkgDir = assetsBundle / "cooked" / "anim_package";
         auto animRes = runAnimCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, animPkgDir,
-                                              CookCacheMode::FreshNoStamp);
+                                              assetsBundle / "cooked", CookCacheMode::FreshNoStamp);
         if (animRes.isErr() || !animRes.value().ok) {
           return failPublish("animation validation/packaging failed: " +
                              (animRes.isErr() ? animRes.error() : animRes.value().diagnosticsArray));
@@ -3224,7 +3297,7 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     if (hasProjectAnimationAssets(ctx.projectRoot)) {
       const fs::path animPkgDir = stagingDir / "cooked" / "anim_package";
       auto animRes = runAnimCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, animPkgDir,
-                                            CookCacheMode::FreshNoStamp);
+                                            stagingDir / "cooked", CookCacheMode::FreshNoStamp);
       if (animRes.isErr() || !animRes.value().ok) {
         return failPublish("animation validation/packaging failed: " +
                            (animRes.isErr() ? animRes.error() : animRes.value().diagnosticsArray));

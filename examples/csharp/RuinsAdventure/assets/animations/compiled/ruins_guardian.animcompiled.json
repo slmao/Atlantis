@@ -1,0 +1,110 @@
+{
+  "schemaVersion": "atlantis.anim_compiled/1",
+  "controllerId": "ruins_guardian",
+  "overrideId": "",
+  "skeletonSignature": "skel_a2653f5172accca5",
+  "semanticHash": "a0a16960b61ee468f3514fca3162f3d093a10a89d6eed138c605d43ec90410e9",
+  "defaultStateIndex": 0,
+  "parameters": [
+    {
+      "name": "Patrolling",
+      "kind": "bool",
+      "defaultBool": true,
+      "defaultInt": 0,
+      "defaultFloat": 0
+    }
+  ],
+  "states": [
+    {
+      "id": "st_patrol",
+      "name": "Patrol",
+      "sourceGuid": "21600000-0000-4000-8000-000000000012",
+      "clipId": "clip_6b86fa6fe21f10f4",
+      "clipName": "Walk",
+      "loop": true,
+      "speed": 1,
+      "motionKind": "singleClip",
+      "blendParamIndex": -1,
+      "syncNormalizedPhase": true,
+      "eventSourceMode": "sharedPhaseTrack",
+      "cancelsOverlay": false,
+      "blendChildren": [],
+      "events": []
+    },
+    {
+      "id": "st_stand",
+      "name": "Stand",
+      "sourceGuid": "21600000-0000-4000-8000-000000000012",
+      "clipId": "clip_0a4b1a0f02fb36b1",
+      "clipName": "Idle",
+      "loop": true,
+      "speed": 1,
+      "motionKind": "singleClip",
+      "blendParamIndex": -1,
+      "syncNormalizedPhase": true,
+      "eventSourceMode": "sharedPhaseTrack",
+      "cancelsOverlay": false,
+      "blendChildren": [],
+      "events": []
+    }
+  ],
+  "transitions": [
+    {
+      "fromStateIndex": 0,
+      "toStateIndex": 1,
+      "blendDurationSeconds": 0.15,
+      "hasExitTime": false,
+      "exitTimeNormalized": 1,
+      "priority": 0,
+      "canTransitionToSelf": false,
+      "conditions": [
+        {
+          "paramIndex": 0,
+          "op": "isFalse",
+          "thresholdFloat": 0,
+          "thresholdInt": 0
+        }
+      ]
+    },
+    {
+      "fromStateIndex": 1,
+      "toStateIndex": 0,
+      "blendDurationSeconds": 0.15,
+      "hasExitTime": false,
+      "exitTimeNormalized": 1,
+      "priority": 0,
+      "canTransitionToSelf": false,
+      "conditions": [
+        {
+          "paramIndex": 0,
+          "op": "isTrue",
+          "thresholdFloat": 0,
+          "thresholdInt": 0
+        }
+      ]
+    }
+  ],
+  "boneMasks": [],
+  "sockets": [],
+  "overlaySlot": null,
+  "clipBindings": [
+    {
+      "sourceGuid": "21600000-0000-4000-8000-000000000012",
+      "clipId": "clip_0a4b1a0f02fb36b1",
+      "clipName": "Idle",
+      "skeletonSignature": "skel_a2653f5172accca5",
+      "artifactPath": "ruins_guardian_mesh_0_0.amesh.aanim",
+      "targetKind": "skinned",
+      "contentHash": ""
+    },
+    {
+      "sourceGuid": "21600000-0000-4000-8000-000000000012",
+      "clipId": "clip_6b86fa6fe21f10f4",
+      "clipName": "Walk",
+      "skeletonSignature": "skel_a2653f5172accca5",
+      "artifactPath": "ruins_guardian_mesh_0_0.amesh.aanim",
+      "targetKind": "skinned",
+      "contentHash": ""
+    }
+  ]
+}

@@ -1339,9 +1339,9 @@ internal static class Program
                 using (JsonDocument j = JsonDocument.Parse(mobilePkgOut))
                 {
                     Check(j.RootElement.GetProperty("ok").GetBoolean() &&
-                          j.RootElement.GetProperty("effectCount").GetInt32() == 5 &&
+                          j.RootElement.GetProperty("effectCount").GetInt32() == 6 &&
                           j.RootElement.GetProperty("meshDependencyCount").GetInt32() == 1,
-                        "Spec 0312: RuinsAdventure 5 VFX assets pass mobile-tier packaging with StaticMesh dependency");
+                        "Spec 0312/0315: RuinsAdventure 6 VFX assets pass mobile-tier packaging with StaticMesh dependency");
                 }
 
                 // Copy ONLY cooked/ into isoCopy, delete srcCopy completely, verify mobile release-check + runtime VfxPackageLoader!
@@ -1353,22 +1353,23 @@ internal static class Program
                 using (JsonDocument j = JsonDocument.Parse(isoCheckOut))
                 {
                     Check(j.RootElement.GetProperty("ok").GetBoolean() &&
-                          j.RootElement.GetProperty("verifiedEffects").GetInt32() == 5 &&
+                          j.RootElement.GetProperty("verifiedEffects").GetInt32() == 6 &&
                           j.RootElement.GetProperty("meshDependencyCount").GetInt32() == 1,
-                        "Spec 0312: RuinsAdventure isolated package passes mobile release-check after deleting source project");
+                        "Spec 0312/0315: RuinsAdventure isolated package passes mobile release-check after deleting source project");
                 }
 
                 string? foundPkg = VfxPackageLoader.TryFindPackageDirectory(isoCopy);
                 Check(foundPkg is not null && string.Equals(Path.GetFullPath(foundPkg), Path.GetFullPath(isoPkg), StringComparison.OrdinalIgnoreCase),
                     "Spec 0312: VfxPackageLoader.TryFindPackageDirectory resolves cooked/vfx_package automatically");
                 using LoadedVfxPackage ruinsLoaded = VfxPackageLoader.LoadAndRegister(new HeadlessVfxView(), isoPkg);
-                Check(ruinsLoaded.EffectCount == 5 &&
+                Check(ruinsLoaded.EffectCount == 6 &&
                       ruinsLoaded.TryGetProgram("fx.ruins.crystal_pickup", out _) &&
                       ruinsLoaded.TryGetProgram("fx.ruins.checkpoint_activate", out _) &&
                       ruinsLoaded.TryGetProgram("fx.ruins.player_trail", out _) &&
                       ruinsLoaded.TryGetProgram("fx.ruins.hazard_respawn", out _) &&
-                      ruinsLoaded.TryGetProgram("fx.ruins.victory_fireworks", out _),
-                    "Spec 0312: VfxPackageLoader registers all 5 RuinsAdventure runtime VFX programs");
+                      ruinsLoaded.TryGetProgram("fx.ruins.victory_fireworks", out _) &&
+                      ruinsLoaded.TryGetProgram("fx.ruins.footstep_dust", out _),
+                    "Spec 0312/0315: VfxPackageLoader registers all 6 RuinsAdventure runtime VFX programs");
 
                 // Spec 0314 R1: Cross-assembly DeriveEffectGuid parity (Atlantis.Engine vs Atlantis.Vfx.Authoring) & AssetGuid lookup.
                 foreach (string docId in new[]
@@ -1378,6 +1379,7 @@ internal static class Program
                     "fx.ruins.player_trail",
                     "fx.ruins.hazard_respawn",
                     "fx.ruins.victory_fireworks",
+                    "fx.ruins.footstep_dust",
                 })
                 {
                     AssetGuid engGuid = VfxPackageLoader.DeriveEffectGuid(docId);

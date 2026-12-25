@@ -834,3 +834,58 @@ TEST_CASE("computeVfxCacheStamp, isVfxCacheFresh, iteration_report vfx fields, a
   REQUIRE(foundVfxSrc.has_value());
   CHECK(*foundVfxSrc == "impact_metal.vfx.json");
 }
+
+TEST_CASE("computeCookCacheStamp tracks sibling *.anim.gltf and computeAnimCacheStamp tracks cooked imports (Spec 0315 R4)", "[project_cli]") {
+  TempDir tmp("anim_append_stamp");
+  const fs::path sdkRoot = tmp.path / "sdk";
+  const fs::path projRoot = tmp.path / "proj";
+  const fs::path heroDir = projRoot / "content" / "ruins_hero";
+  const fs::path heroGltf = heroDir / "ruins_hero.gltf";
+  const fs::path celAnimGltf = heroDir / "ruins_hero_celebrate.anim.gltf";
+  REQUIRE(writeFile(sdkRoot / "bin" / "atlantis_asset_cooker.exe", "cooker"));
+  REQUIRE(writeFile(sdkRoot / "bin" / "atlantis_gltf_importer.exe", "importer"));
+  REQUIRE(writeFile(sdkRoot / "sdk" / "dotnet" / "anim_tool" / "Atlantis.Animation.Cli.dll", "animtool"));
+  REQUIRE(writeFile(projRoot / "atlantis.project.json", "{\"schemaVersion\":1,\"name\":\"Demo\"}"));
+  REQUIRE(writeFile(projRoot / "assets" / "asset_catalog.txt",
+                    "atlantis_asset_catalog_source_version: 1\nentry_count: 1\n"
+                    "asset: guid=21600000-0000-4000-8000-000000000011 type=gltf_import root=content path=ruins_hero/ruins_hero.gltf\n"));
+  REQUIRE(writeFile(heroGltf, "{\"asset\":{\"version\":\"2.0\"}}"));
+
+  pm::ProjectManifest proj;
+  proj.name = "Demo";
+  proj.assetsRoot = "assets";
+  proj.catalogSource = "assets/asset_catalog.txt";
+  proj.cookedDir = ".atlantis/cooked";
+  pm::SdkManifest sdk;
+  sdk.engineVersion = {0, 1, 0};
+  sdk.tools.assetCooker = "bin/atlantis_asset_cooker.exe";
+  sdk.tools.gltfImporter = "bin/atlantis_gltf_importer.exe";
+  sdk.tools.animTool = "sdk/dotnet/anim_tool/Atlantis.Animation.Cli.dll";
+
+  const std::vector<pcli::CookStep> steps = {
+      pcli::CookStep{.kind = "gltf_import",
+                     .rootToken = "content",
+                     .logicalPath = "ruins_hero/ruins_hero.gltf",
+                     .sourcePath = heroGltf,
+                     .guid = "21600000-0000-4000-8000-000000000011",
+                     .colorSpace = ""}};
+  const std::string stampNoAppend = pcli::computeCookCacheStamp(projRoot, proj, sdkRoot, sdk, steps);
+  REQUIRE(writeFile(celAnimGltf, "{\"asset\":{\"version\":\"2.0\"},\"animations\":[{\"name\":\"Celebrate\"}]}"));
+  const std::string stampWithAppend = pcli::computeCookCacheStamp(projRoot, proj, sdkRoot, sdk, steps);
+  CHECK(stampWithAppend != stampNoAppend);
+  CHECK(stampWithAppend.find("anim_append=ruins_hero_celebrate.anim.gltf|") != std::string::npos);
+
+  REQUIRE(writeFile(celAnimGltf, "{\"asset\":{\"version\":\"2.0\"},\"animations\":[{\"name\":\"CelebrateV2\"}]}"));
+  const std::string stampUpdatedAppend = pcli::computeCookCacheStamp(projRoot, proj, sdkRoot, sdk, steps);
+  CHECK(stampUpdatedAppend != stampWithAppend);
+
+  // computeAnimCacheStamp tracks cooked .animlib.json and appended .aanim under .atlantis/cooked/imports.
+  const fs::path cookedImportDir = projRoot / ".atlantis" / "cooked" / "imports" / "ruins_hero" / "import";
+  const std::string animStamp0 = pcli::computeAnimCacheStamp(sdkRoot, sdk, projRoot);
+  REQUIRE(writeFile(cookedImportDir / "ruins_hero.animlib.json", "{\"schemaVersion\":\"atlantis.anim_library/1\"}"));
+  const std::string animStamp1 = pcli::computeAnimCacheStamp(sdkRoot, sdk, projRoot);
+  CHECK(animStamp1 != animStamp0);
+  REQUIRE(writeFile(cookedImportDir / "ruins_hero_celebrate.aanim", "AANM_V1"));
+  const std::string animStamp2 = pcli::computeAnimCacheStamp(sdkRoot, sdk, projRoot);
+  CHECK(animStamp2 != animStamp1);
+}

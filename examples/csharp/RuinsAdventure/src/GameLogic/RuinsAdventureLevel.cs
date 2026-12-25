@@ -7,11 +7,15 @@ public static class RuinsAdventureLevel
 {
     public const string SaveSlotName = "ruins";
     public const string HeroAnimationBindingId = "ruins_hero_visual";
+    public const string GuardianAnimationBindingId = "ruins_guardian_visual";
+    public const string HeroRightHandSocket = "RightHandSocket";
     public const string VfxCrystalPickupId = "fx.ruins.crystal_pickup";
     public const string VfxCheckpointActivateId = "fx.ruins.checkpoint_activate";
     public const string VfxPlayerTrailId = "fx.ruins.player_trail";
     public const string VfxHazardRespawnId = "fx.ruins.hazard_respawn";
     public const string VfxVictoryFireworksId = "fx.ruins.victory_fireworks";
+    public const string VfxFootstepDustId = "fx.ruins.footstep_dust";
+    public const int FootstepEventId = 1001;
     public const int TotalCrystals = 10;
     public const float CrystalY = 0.85f;
     public const float GateClosedY = 1.5f;
@@ -35,6 +39,8 @@ public static class RuinsAdventureLevel
     public static readonly EntityGuid ExitGateEntity = EntityGuid.Parse("21600000-0000-4000-8000-000000000107");
     public static readonly EntityGuid PlayerEntity = EntityGuid.Parse("21600000-0000-4000-8000-000000000108");
     public static readonly EntityGuid PlayerVisualEntity = EntityGuid.Parse("21600000-0000-4000-8000-00000000010b");
+    public static readonly EntityGuid PlayerPropEntity = EntityGuid.Parse("21600000-0000-4000-8000-00000000010c");
+    public static readonly EntityGuid GuardianVisualEntity = EntityGuid.Parse("21600000-0000-4000-8000-00000000010d");
     public static readonly EntityGuid CameraEntity = EntityGuid.Parse("21600000-0000-4000-8000-00000000010a");
 
     public static readonly EntityGuid HazardTriggerEntity = EntityGuid.Parse("21600000-0000-4000-8000-000000000301");

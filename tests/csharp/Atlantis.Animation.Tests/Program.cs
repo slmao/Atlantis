@@ -65,6 +65,9 @@ internal static class Program
                 case "anim-v11-b4":
                     RunV11Batch4CoAuthoringSuite();
                     break;
+                case "anim-v11-b6":
+                    RunV11Batch6PublishParityAndIsolationSuite(cliDll);
+                    break;
                 case "all":
                     RunClockEventsSuite();
                     RunAuthoringSuite();
@@ -77,6 +80,7 @@ internal static class Program
                     RunV11Batch2ClipIdSuite();
                     RunV11Batch3VerificationAndPublishSuite(cliDll);
                     RunV11Batch4CoAuthoringSuite();
+                    RunV11Batch6PublishParityAndIsolationSuite(cliDll);
                     break;
                 default:
                     Console.Error.WriteLine($"Unknown suite '{args[0]}'.");
@@ -2633,8 +2637,8 @@ internal static class Program
             ?? throw new DirectoryNotFoundException("Could not locate examples/csharp/RuinsAdventure/assets/animations/anim_package.manifest.json");
         LoadedAnimationPackageBinding binding = AnimationGraphLoader.LoadPackageBinding(pkgDir, "ruins_hero_visual");
         AnimationGraph heroGraph = binding.Graph;
-        Assert(binding.EntityGuid == EntityGuid.Parse("21600000-0000-4000-8000-00000000010b"),
-            $"Expected RuinsAdventure PlayerVisualEntity GUID, got {binding.EntityGuid}");
+        Assert(binding.EntityGuid == EntityGuid.Parse("21600000-0000-4000-8000-000000000108"),
+            $"Expected RuinsAdventure PlayerEntity rig root GUID, got {binding.EntityGuid}");
         Assert(binding.ControllerId == "ruins_hero" && heroGraph.HasBlend1D && heroGraph.HasLayeredFeatures,
             "RuinsAdventure package must expose ruins_hero with Blend1D locomotion and UpperBody layered features");
 
@@ -2643,6 +2647,7 @@ internal static class Program
         var world = new HeadlessWorldView();
         world.SeedEntity(heroVisual, TransformData.Identity, active: true);
         world.SeedEntity(rigidGate, TransformData.Identity, active: true);
+        const string heroSrc = "21600000-0000-4000-8000-000000000011";
         var anims = new HeadlessAnimationView();
         anims.RegisterJoints(heroVisual, new[]
         {
@@ -2650,12 +2655,12 @@ internal static class Program
             new AnimationJointInfo("Spine", 0),
             new AnimationJointInfo("RightHand", 1),
         });
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Idle", 1.0f, true, 3u));
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Walk", 0.8f, true, 3u));
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Run", 0.5f, true, 3u));
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Jump", 0.5f, true, 3u));
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Land", 0.2f, true, 3u));
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Celebrate", 0.4f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Idle", 1.0f, true, 3u, "clip_99d97d288bd3625c", heroSrc));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Walk", 0.8f, true, 3u, "clip_2c83071bee896a3d", heroSrc));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Run", 0.5f, true, 3u, "clip_4b6a9fbff999e881", heroSrc));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Jump", 0.5f, true, 3u, "clip_f9e80902f3f3ebbe", heroSrc));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Land", 0.25f, true, 3u, "clip_bdc26d8032855a91", heroSrc));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Celebrate", 0.5f, true, 3u, "clip_753b94ae842d1b29", heroSrc));
         anims.RegisterClip(rigidGate, new AnimationClipInfo("DoorOpen", 1.0f, false, 0u));
 
         var host = new AnimatorHost();
@@ -4776,6 +4781,132 @@ internal static class Program
                        lockedStage.RootElement.GetProperty("diagnostics")[0].GetProperty("code").GetString() == "TargetLocked" &&
                        receivedHandoff is null,
                     "0308: stageForReview respects TargetLocked and does not stage locked mutation");
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    // Spec 0315 R2/R4/R5: --cooked-dir staged publish indexing, dual-character Walk (0.8s vs 1.6s) isolation,
+    // and missing-dependency release-check failure localization.
+    private static void RunV11Batch6PublishParityAndIsolationSuite(string? cliDll)
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "atlantis_anim_b6_" + Guid.NewGuid().ToString("N")[..10]);
+        string projDir = Path.Combine(tmp, "proj");
+        string assetsAnim = Path.Combine(projDir, "assets", "animations");
+        string stagedCooked = Path.Combine(tmp, "staging", "cooked");
+        string pkgOut = Path.Combine(tmp, "isolated_pkg");
+        Directory.CreateDirectory(assetsAnim);
+        Directory.CreateDirectory(Path.Combine(stagedCooked, "imports", "hero", "import"));
+        Directory.CreateDirectory(Path.Combine(stagedCooked, "imports", "guardian", "import"));
+        try
+        {
+            File.WriteAllText(Path.Combine(projDir, "atlantis.project.json"),
+                "{\"schemaVersion\":1,\"name\":\"B6Demo\",\"assetsRoot\":\"assets\",\"cookedDir\":\".atlantis/cooked\"}",
+                new UTF8Encoding(false));
+
+            const string heroGuid = "21600000-0000-4000-8000-000000000011";
+            const string guardGuid = "21600000-0000-4000-8000-000000000012";
+            var heroLib = new AnimationLibraryDocument
+            {
+                SourceGuid = heroGuid,
+                Skeleton = new SkeletonDescriptorDoc
+                {
+                    SkeletonId = "hero_skel", Signature = "skel_hero_b6",
+                    Bones = new List<SkeletonBoneDoc> { new() { Name = "Hips", Path = "Hips", ParentIndex = -1 } },
+                },
+                Clips = new List<AnimationLibraryClipDoc>
+                {
+                    new() { ClipId = "clip_hero_walk", SourceKey = "Walk", Name = "Walk", DurationSeconds = 0.8f, ChannelCount = 1u, SkeletonSignature = "skel_hero_b6", ArtifactPath = "hero.aanim" },
+                },
+            };
+            var guardLib = new AnimationLibraryDocument
+            {
+                SourceGuid = guardGuid,
+                Skeleton = new SkeletonDescriptorDoc
+                {
+                    SkeletonId = "guard_skel", Signature = "skel_guard_b6",
+                    Bones = new List<SkeletonBoneDoc> { new() { Name = "Hips", Path = "Hips", ParentIndex = -1 } },
+                },
+                Clips = new List<AnimationLibraryClipDoc>
+                {
+                    new() { ClipId = "clip_guard_walk", SourceKey = "Walk", Name = "Walk", DurationSeconds = 1.6f, ChannelCount = 1u, SkeletonSignature = "skel_guard_b6", ArtifactPath = "guard.aanim" },
+                },
+            };
+            File.WriteAllText(Path.Combine(stagedCooked, "imports", "hero", "import", "hero.animlib.json"), heroLib.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(stagedCooked, "imports", "guardian", "import", "guardian.animlib.json"), guardLib.Serialize(), new UTF8Encoding(false));
+
+            var heroCtrl = new AnimationControllerDocument
+            {
+                DocumentId = "hero_ctrl", SkeletonSignature = "skel_hero_b6", DefaultStateId = "st_walk",
+                States = new List<AnimStateDoc> { new() { Id = "st_walk", Name = "Walk", ClipId = "clip_hero_walk", ClipRef = "Walk", Loop = true } },
+            };
+            var guardCtrl = new AnimationControllerDocument
+            {
+                DocumentId = "guard_ctrl", SkeletonSignature = "skel_guard_b6", DefaultStateId = "st_walk",
+                States = new List<AnimStateDoc> { new() { Id = "st_walk", Name = "Walk", ClipId = "clip_guard_walk", ClipRef = "Walk", Loop = true } },
+            };
+            var heroBind = new AnimatorBindingDocument
+            {
+                BindingId = "hero_bind", EntityGuid = "21600000-0000-4000-8000-000000000108",
+                PartEntityGuids = new List<string> { "21600000-0000-4000-8000-00000000010b" },
+                ControllerId = "hero_ctrl", SkeletonSignature = "skel_hero_b6",
+            };
+            var guardBind = new AnimatorBindingDocument
+            {
+                BindingId = "guard_bind", EntityGuid = "21600000-0000-4000-8000-00000000010d",
+                PartEntityGuids = new List<string> { "21600000-0000-4000-8000-00000000010d" },
+                ControllerId = "guard_ctrl", SkeletonSignature = "skel_guard_b6",
+            };
+            File.WriteAllText(Path.Combine(assetsAnim, "hero.animcontroller.json"), heroCtrl.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(assetsAnim, "guard.animcontroller.json"), guardCtrl.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(assetsAnim, "hero.animbinding.json"), heroBind.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(assetsAnim, "guard.animbinding.json"), guardBind.Serialize(), new UTF8Encoding(false));
+
+            // Without CookedDirOverride, .atlantis/cooked is absent -> 0 libraries found.
+            AnimationProjectSnapshot withoutOverride = AnimationProjectIndex.Load(projDir);
+            Assert(withoutOverride.Libraries.Count == 0, "0315: clean checkout without .atlantis/cooked finds 0 libraries");
+
+            // With CookedDirOverride pointing at external staging/cooked -> discovers both libraries cleanly.
+            AnimationProjectSnapshot withOverride = AnimationProjectIndex.Load(
+                projDir, new AnimationProjectIndexOptions { CookedDirOverride = stagedCooked });
+            Assert(!withOverride.HasBlockingErrors && withOverride.Libraries.Count == 2 && withOverride.Controllers.Count == 2,
+                $"0315: CookedDirOverride must index staged libraries, got libs={withOverride.Libraries.Count}");
+
+            if (!string.IsNullOrWhiteSpace(cliDll) && File.Exists(cliDll))
+            {
+                var (valRc, valOut) = RunCli(cliDll, "validate", "--dir", projDir, "--cooked-dir", stagedCooked);
+                Assert(valRc == 0 && valOut.Contains("\"libraryCount\":2", StringComparison.Ordinal),
+                    $"0315: CLI validate --cooked-dir must pass with 2 libraries: rc={valRc} out={valOut}");
+
+                var (pkgRc, pkgOutJson) = RunCli(cliDll, "package", "--dir", projDir, "--cooked-dir", stagedCooked, "--out", pkgOut);
+                Assert(pkgRc == 0 && pkgOutJson.Contains("\"compiledControllerCount\":2", StringComparison.Ordinal),
+                    $"0315: CLI package --cooked-dir must compile both controllers: rc={pkgRc} out={pkgOutJson}");
+
+                // Verify Hero Walk (0.8s, heroGuid) and Guardian Walk (1.6s, guardGuid) stayed isolated in compiled package.
+                string heroCompiledJson = File.ReadAllText(Path.Combine(pkgOut, "compiled", "hero_ctrl.animcompiled.json"), Encoding.UTF8);
+                string guardCompiledJson = File.ReadAllText(Path.Combine(pkgOut, "compiled", "guard_ctrl.animcompiled.json"), Encoding.UTF8);
+                Assert(heroCompiledJson.Contains(heroGuid, StringComparison.Ordinal) && heroCompiledJson.Contains("clip_hero_walk", StringComparison.Ordinal) &&
+                       !heroCompiledJson.Contains("clip_guard_walk", StringComparison.Ordinal),
+                    "0315: Hero compiled controller must bind only heroGuid + clip_hero_walk");
+                Assert(guardCompiledJson.Contains(guardGuid, StringComparison.Ordinal) && guardCompiledJson.Contains("clip_guard_walk", StringComparison.Ordinal) &&
+                       !guardCompiledJson.Contains("clip_hero_walk", StringComparison.Ordinal),
+                    "0315: Guardian compiled controller must bind only guardGuid + clip_guard_walk");
+
+                // Isolated release-check passes with project root deleted!
+                Directory.Delete(projDir, recursive: true);
+                var (isoRc, isoOut) = RunCli(cliDll, "release-check", "--isolated-package", pkgOut);
+                Assert(isoRc == 0 && isoOut.Contains("\"releaseCheckPassed\": true", StringComparison.Ordinal),
+                    $"0315: isolated release-check must pass after deleting source project: rc={isoRc} out={isoOut}");
+
+                // Failure-report localization: removing one compiled controller fails isolated release-check with actionable diagnostic.
+                File.Delete(Path.Combine(pkgOut, "compiled", "guard_ctrl.animcompiled.json"));
+                var (failRc, failOut) = RunCli(cliDll, "release-check", "--isolated-package", pkgOut);
+                Assert(failRc == 2 && failOut.Contains("\"ok\": false", StringComparison.Ordinal) &&
+                       failOut.Contains("guard_ctrl", StringComparison.Ordinal),
+                    $"0315: missing dependency must fail isolated release-check with diagnostic naming guard_ctrl: rc={failRc} out={failOut}");
             }
         }
         finally

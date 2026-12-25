@@ -1,5 +1,7 @@
 #include "import_command.h"
 
+#include <atlantis/asset_system/asset_guid.h>
+
 #include <filesystem>
 #include <iostream>
 #include <optional>
@@ -29,12 +31,46 @@ int main(int argc, char** argv) {
   std::string name;
   std::string contentRoot;
   std::string catalogSource;
+  std::string appendLib;
+  const bool isAppendOnly = parseArgumentValue(argc, argv, "append-to-library", appendLib);
+  std::string sourceGuidArg;
+  const bool hasSourceGuid = parseArgumentValue(argc, argv, "source-guid", sourceGuidArg);
   if (!parseArgumentValue(argc, argv, "input", input) || !parseArgumentValue(argc, argv, "output-dir", outputDir) ||
       !parseArgumentValue(argc, argv, "name", name) || !parseArgumentValue(argc, argv, "content-root", contentRoot) ||
-      !parseArgumentValue(argc, argv, "catalog-source", catalogSource)) {
+      (!parseArgumentValue(argc, argv, "catalog-source", catalogSource) && !(isAppendOnly && hasSourceGuid))) {
     std::cerr << "usage: atlantis_gltf_importer --input=<file.gltf> --output-dir=<dir> --name=<slug>"
                  " --content-root=<dir> --catalog-source=<asset_catalog.txt> [--overlay=<file.scene.txt>]\n";
     return 2;
+  }
+  if (isAppendOnly) {
+    atlantis::asset_system::AssetGuid appendSourceGuid{};
+    if (hasSourceGuid) {
+      const auto parsed = atlantis::asset_system::parseAssetGuid(sourceGuidArg);
+      if (parsed.isErr()) {
+        std::cerr << "atlantis_gltf_importer: invalid --source-guid: " << sourceGuidArg << "\n";
+        return 2;
+      }
+      appendSourceGuid = parsed.value();
+    } else {
+      const auto importRoot =
+          atlantis::gltf_importer::resolveImportRoot(fs::path(catalogSource), fs::path(input), fs::path(contentRoot));
+      if (importRoot.isErr()) {
+        std::cerr << "atlantis_gltf_importer: " << atlantis::gltf_importer::gltfImportErrorMessage(importRoot.error())
+                  << "\n";
+        return 1;
+      }
+      appendSourceGuid = importRoot.value();
+    }
+    const auto appendRes = atlantis::gltf_importer::importAnimationOnlyGltf(
+        fs::path(input), fs::path(contentRoot), fs::path(appendLib), fs::path(outputDir), name, appendSourceGuid);
+    if (appendRes.isErr()) {
+      std::cerr << "atlantis_gltf_importer: " << atlantis::gltf_importer::gltfImportErrorMessage(appendRes.error())
+                << "\n";
+      return 1;
+    }
+    std::cout << "atlantis_gltf_importer: animation-only append (" << appendRes.value().animationClipCount
+              << " clips, skeleton=" << appendRes.value().skeletonSignature << ") -> " << outputDir << "\n";
+    return 0;
   }
   // Plan 0047 P7: the glTF's own GUID, from its catalog-source entry.
   const auto importRoot =
@@ -61,20 +97,6 @@ int main(int argc, char** argv) {
   std::string existingLib;
   std::optional<fs::path> existingLibPath;
   if (parseArgumentValue(argc, argv, "existing-library", existingLib)) existingLibPath = fs::path(existingLib);
-
-  std::string appendLib;
-  if (parseArgumentValue(argc, argv, "append-to-library", appendLib)) {
-    const auto appendRes = atlantis::gltf_importer::importAnimationOnlyGltf(
-        fs::path(input), fs::path(contentRoot), fs::path(appendLib), fs::path(outputDir), name, importRoot.value());
-    if (appendRes.isErr()) {
-      std::cerr << "atlantis_gltf_importer: " << atlantis::gltf_importer::gltfImportErrorMessage(appendRes.error())
-                << "\n";
-      return 1;
-    }
-    std::cout << "atlantis_gltf_importer: animation-only append (" << appendRes.value().animationClipCount
-              << " clips, skeleton=" << appendRes.value().skeletonSignature << ") -> " << outputDir << "\n";
-    return 0;
-  }
 
   const auto result = atlantis::gltf_importer::importGltf(fs::path(input), fs::path(contentRoot),
                                                                 fs::path(outputDir), name, importRoot.value(),

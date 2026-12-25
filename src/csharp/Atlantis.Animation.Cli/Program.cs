@@ -65,7 +65,7 @@ internal static class Program
         }
 
         string dir = GetOpt(args, "--dir") ?? Directory.GetCurrentDirectory();
-        AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(dir);
+        AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(dir, BuildIndexOptions(args));
         WriteJson(w =>
         {
             w.WriteStartObject();
@@ -114,7 +114,7 @@ internal static class Program
 
         string? dirOpt = GetOpt(args, "--dir");
         if (!string.IsNullOrWhiteSpace(dirOpt))
-            return RunValidateDirectory(dirOpt);
+            return RunValidateDirectory(dirOpt, BuildIndexOptions(args));
 
         string? ctrlPath = GetPositional(args, 1) ?? GetOpt(args, "--controller");
         if (string.IsNullOrWhiteSpace(ctrlPath)) return UsageError("validate requires <controller.json>, --dir <project_dir>, or --session <path>.");
@@ -160,7 +160,7 @@ internal static class Program
         if (string.IsNullOrWhiteSpace(inDir) || string.IsNullOrWhiteSpace(outDir))
             return UsageError("package requires --dir <input_dir> --out <package_dir>.");
 
-        AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(inDir);
+        AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(inDir, BuildIndexOptions(args));
         if (snapshot.HasBlockingErrors)
         {
             WriteJson(w =>
@@ -322,9 +322,9 @@ internal static class Program
         return IsOkJson(raw) ? 0 : 2;
     }
 
-    private static int RunValidateDirectory(string dir)
+    private static int RunValidateDirectory(string dir, AnimationProjectIndexOptions? indexOptions = null)
     {
-        AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(dir);
+        AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(dir, indexOptions);
         var errors = new List<AnimDiagnostic>(snapshot.Errors);
         var warnings = new List<AnimDiagnostic>(snapshot.Warnings);
 
@@ -389,11 +389,12 @@ internal static class Program
         }
 
         AnimationInputScript script = AnimationInputScript.Deserialize(File.ReadAllText(scriptPath, Encoding.UTF8));
+        string? cookedDir = GetOpt(args, "--cooked-dir");
         string? poseDir = GetOpt(args, "--pose-assets");
         IAnimPoseEvaluator? poseEvaluator = null;
         if (!string.IsNullOrWhiteSpace(poseDir))
         {
-            AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(inDir);
+            AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(inDir, BuildIndexOptions(args));
             poseEvaluator = AnimationAssetPoseEvaluator.FromDirectory(poseDir, snapshot.LibraryDocuments);
         }
 
@@ -406,7 +407,8 @@ internal static class Program
             PoseEvaluator: poseEvaluator,
             RequirePackageReplay: useReplay,
             VerificationTier: requestedTier,
-            AllowUnmeasuredPose: HasFlag(args, "--allow-unmeasured-pose"));
+            AllowUnmeasuredPose: HasFlag(args, "--allow-unmeasured-pose"),
+            CookedDirOverride: cookedDir);
         AnimVerificationReport report = AnimationBatchVerifier.RunOnDirectory(inDir, script, opts);
         return EmitVerificationReport(report, GetOpt(args, "--out-report"));
     }
@@ -432,11 +434,12 @@ internal static class Program
         if (string.IsNullOrWhiteSpace(inDir))
             return UsageError("release-check requires --dir <input_dir> or --isolated-package <pkg_dir>.");
 
+        string? cookedDir = GetOpt(args, "--cooked-dir");
         string? poseDir = GetOpt(args, "--pose-assets");
         IAnimPoseEvaluator? poseEvaluator = null;
         if (!string.IsNullOrWhiteSpace(poseDir))
         {
-            AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(inDir);
+            AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(inDir, BuildIndexOptions(args));
             poseEvaluator = AnimationAssetPoseEvaluator.FromDirectory(poseDir, snapshot.LibraryDocuments);
         }
 
@@ -453,7 +456,8 @@ internal static class Program
                 PoseEvaluator: poseEvaluator,
                 RequirePackageReplay: true,
                 VerificationTier: AnimVerificationTier.IsolatedPublish,
-                AllowUnmeasuredPose: false);
+                AllowUnmeasuredPose: false,
+                CookedDirOverride: cookedDir);
             AnimVerificationReport report = AnimationBatchVerifier.RunOnDirectory(inDir, script, opts);
 
             if (report.Ok && Directory.Exists(pkgDir))
@@ -612,6 +616,12 @@ internal static class Program
         for (int i = 1; i < args.Length; ++i)
             if (string.Equals(args[i], flag, StringComparison.Ordinal)) return true;
         return false;
+    }
+
+    private static AnimationProjectIndexOptions? BuildIndexOptions(string[] args)
+    {
+        string? cookedDir = GetOpt(args, "--cooked-dir");
+        return string.IsNullOrWhiteSpace(cookedDir) ? null : new AnimationProjectIndexOptions { CookedDirOverride = cookedDir };
     }
 
     private static string? GetOpt(string[] args, string flag)

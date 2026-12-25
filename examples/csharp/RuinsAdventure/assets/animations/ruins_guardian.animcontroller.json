@@ -1,0 +1,96 @@
+{
+  "schemaVersion": "atlantis.anim_controller/1",
+  "documentId": "ruins_guardian",
+  "skeletonSignature": "skel_a2653f5172accca5",
+  "revision": 1,
+  "defaultStateId": "st_patrol",
+  "parameters": [
+    {
+      "id": "p_patrolling",
+      "name": "Patrolling",
+      "kind": "bool",
+      "unit": "",
+      "defaultBool": true,
+      "defaultInt": 0,
+      "defaultFloat": 0.0
+    }
+  ],
+  "states": [
+    {
+      "id": "st_patrol",
+      "name": "Patrol",
+      "clipRef": "Walk",
+      "clipId": "clip_6b86fa6fe21f10f4",
+      "loop": true,
+      "speed": 1.0,
+      "motionKind": "singleClip",
+      "blendParameterId": "",
+      "syncNormalizedPhase": true,
+      "eventSourceMode": "sharedPhaseTrack",
+      "cancelsOverlay": false,
+      "blendChildren": [],
+      "events": []
+    },
+    {
+      "id": "st_stand",
+      "name": "Stand",
+      "clipRef": "Idle",
+      "clipId": "clip_0a4b1a0f02fb36b1",
+      "loop": true,
+      "speed": 1.0,
+      "motionKind": "singleClip",
+      "blendParameterId": "",
+      "syncNormalizedPhase": true,
+      "eventSourceMode": "sharedPhaseTrack",
+      "cancelsOverlay": false,
+      "blendChildren": [],
+      "events": []
+    }
+  ],
+  "transitions": [
+    {
+      "id": "tr_patrol_stand",
+      "fromStateId": "st_patrol",
+      "toStateId": "st_stand",
+      "blendDurationSeconds": 0.15,
+      "hasExitTime": false,
+      "exitTimeNormalized": 1.0,
+      "priority": 0,
+      "canTransitionToSelf": false,
+      "conditions": [
+        {
+          "paramId": "p_patrolling",
+          "op": "isFalse",
+          "thresholdFloat": 0.0,
+          "thresholdInt": 0
+        }
+      ]
+    },
+    {
+      "id": "tr_stand_patrol",
+      "fromStateId": "st_stand",
+      "toStateId": "st_patrol",
+      "blendDurationSeconds": 0.15,
+      "hasExitTime": false,
+      "exitTimeNormalized": 1.0,
+      "priority": 0,
+      "canTransitionToSelf": false,
+      "conditions": [
+        {
+          "paramId": "p_patrolling",
+          "op": "isTrue",
+          "thresholdFloat": 0.0,
+          "thresholdInt": 0
+        }
+      ]
+    }
+  ],
+  "boneMasks": [],
+  "sockets": [],
+  "overlaySlot": null,
+  "locks": [],
+  "layout": [
+    { "stateId": "st_patrol", "x": 100.0, "y": 120.0 },
+    { "stateId": "st_stand", "x": 360.0, "y": 120.0 }
+  ]
+}
