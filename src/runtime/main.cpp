@@ -244,6 +244,7 @@ int main(int argc, char** argv) {
                                                          ATLANTIS_RUNTIME_SHADER_MANIFEST_PATH);
   config.renderPath = cliResult.renderPath;
   config.diffuseGiMode = cliResult.diffuseGiMode.value_or(atlantis::runtime::DiffuseGiMode::Legacy);
+  config.specularGiMode = cliResult.specularGiMode.value_or(atlantis::runtime::SpecularGiMode::Off);
 #ifdef ATLANTIS_OPAQUE_PROBE
   config.probeDeferred = probeMode == "--probe-deferred";
   config.probeShaderDirectory = ATLANTIS_OPAQUE_PROBE_SHADER_DIR;

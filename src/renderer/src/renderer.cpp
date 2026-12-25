@@ -1407,7 +1407,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     const auto aoDepth = ao.depth ? builder.declareResource("ao_camera_depth") : depthResource;
     const auto aoHalf = builder.declareResource("ao_half_visibility");
     const auto aoVisibility = builder.declareResource("ao_visibility");
-    if (opaqueProbe && opaqueProbe->diffuseGi) deferredGiVisibility = aoVisibility;
+    if (opaqueProbe && (opaqueProbe->diffuseGi || opaqueProbe->specularGi)) deferredGiVisibility = aoVisibility;
     if (ao.depth) {
       const auto prepass = builder.declarePass("ao_camera_depth");
       builder.writes(prepass, aoDepth, rhi::ResourceState::DepthAttachmentReadWrite);
@@ -1989,6 +1989,10 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     sharedTemporalPrevious = builder.declareResource("taa_history_previous");
   }
   const auto deferredGiResourceBase = bloomResourceBase;
+  std::optional<render_graph::ResourceHandle> pwBomRes;
+  std::optional<render_graph::ResourceHandle> pwRomaRes;
+  std::optional<render_graph::ResourceHandle> pwSurfaceLitRes;
+  std::optional<render_graph::ResourceHandle> pwCurrProbeRes;
   if (opaqueProbe && opaqueProbe->probeWorldGi) {
     ATLANTIS_CHECK_MSG(opaqueProbe->diffuseGi == nullptr, "Deferred SSGI and ProbeWorld GI are mutually exclusive");
     const auto& pw = *opaqueProbe->probeWorldGi;
@@ -2022,6 +2026,10 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     const auto currProbeRes = builder.declareResource("probe_world_slots_curr");
     std::optional<render_graph::ResourceHandle> surfaceLitRes;
     if (runLight) surfaceLitRes = builder.declareResource("probe_world_surface_lit");
+    pwBomRes = bomRes;
+    pwRomaRes = romaRes;
+    pwSurfaceLitRes = surfaceLitRes;
+    pwCurrProbeRes = currProbeRes;
     std::optional<render_graph::ResourceHandle> prevScreenRes;
     std::optional<render_graph::ResourceHandle> currScreenRes;
     std::optional<render_graph::ResourceHandle> filteredScreenRes;
@@ -2492,6 +2500,123 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     postResource = composeTarget;
     postColor = &gi.composition;
     bloomResourceBase += gi.previousTrace ? 3 : 2;
+  }
+  const auto specularGiResourceBase = bloomResourceBase;
+  if (opaqueProbe && opaqueProbe->specularGi) {
+    const auto& sg = *opaqueProbe->specularGi;
+    std::optional<render_graph::ResourceHandle> specPrevRes;
+    if (sg.prevSpecBuffer != nullptr) specPrevRes = builder.declareResource("specular_gi_history_prev");
+    const auto specCurrRes = builder.declareResource("specular_gi_history_curr");
+    const auto specFilteredRes = builder.declareResource("specular_gi_filtered");
+    const auto specComposeRes = builder.declareResource("specular_gi_composition");
+    const auto* inputColor = postColor;
+
+    const auto specTracePass = builder.declarePass("specular_gi_trace");
+    builder.reads(specTracePass, depthResource, rhi::ResourceState::ComputeShaderSampledRead);
+    builder.reads(specTracePass, deferredRecords[1], rhi::ResourceState::ComputeShaderSampledRead);
+    builder.reads(specTracePass, deferredRecords[2], rhi::ResourceState::ComputeShaderSampledRead);
+    builder.reads(specTracePass, postResource, rhi::ResourceState::ComputeShaderSampledRead);
+    if (sharedTemporalPrevious) {
+      builder.reads(specTracePass, *sharedTemporalPrevious, rhi::ResourceState::ComputeShaderSampledRead);
+    }
+    if (specPrevRes) builder.reads(specTracePass, *specPrevRes, rhi::ResourceState::ComputeShaderRead);
+    if (pwBomRes) builder.reads(specTracePass, *pwBomRes, rhi::ResourceState::ComputeShaderRead);
+    if (pwRomaRes) builder.reads(specTracePass, *pwRomaRes, rhi::ResourceState::ComputeShaderRead);
+    if (pwSurfaceLitRes) builder.reads(specTracePass, *pwSurfaceLitRes, rhi::ResourceState::ComputeShaderRead);
+    if (pwCurrProbeRes) builder.reads(specTracePass, *pwCurrProbeRes, rhi::ResourceState::ComputeShaderRead);
+    builder.writes(specTracePass, specCurrRes, rhi::ResourceState::ComputeShaderWrite);
+    builder.setExecute(specTracePass, [&, opaqueProbe, temporal, inputColor,
+                                       hasSharedPrev = sharedTemporalPrevious.has_value()](rhi::CommandList& cmd) {
+      const auto& s = *opaqueProbe->specularGi;
+      const auto* pw = opaqueProbe->probeWorldGi;
+      const bool hasWorldCache = pw != nullptr && pw->useSurfaceCache && pw->columnOffsetsBuffer != nullptr &&
+                                 pw->surfaceStaticBuffer != nullptr && pw->surfaceLitBuffer != nullptr;
+      auto& sampler = opaqueProbe->recordSampler;
+      cmd.bindComputePipeline(s.tracePipeline);
+      cmd.bindComputeDepthTexture(0, depthTarget, sampler);
+      cmd.bindComputeTexture(1, *opaqueProbe->records[1], sampler);
+      cmd.bindComputeTexture(2, *opaqueProbe->records[2], sampler);
+      cmd.bindComputeTexture(3, *inputColor, sampler);
+      cmd.bindComputeTexture(4, (hasSharedPrev && temporal && temporal->previous) ? *temporal->previous : *inputColor,
+                             s.linearSampler);
+      cmd.bindComputeStorageBuffer(5, s.paramsBuffer);
+      cmd.bindComputeStorageBuffer(6, s.prevSpecBuffer ? *s.prevSpecBuffer : s.dummyUintBuffer);
+      cmd.bindComputeStorageBuffer(7, s.currSpecBuffer);
+      cmd.bindComputeStorageBuffer(8, hasWorldCache ? pw->paramsBuffer : s.dummyWorldParamsBuffer);
+      cmd.bindComputeStorageBuffer(9, hasWorldCache ? pw->axisBuffer : s.dummyAxisBuffer);
+      cmd.bindComputeStorageBuffer(10, hasWorldCache ? pw->bomBuffer : s.dummyUintBuffer);
+      cmd.bindComputeStorageBuffer(11, hasWorldCache ? pw->romaBuffer : s.dummyUintBuffer);
+      cmd.bindComputeStorageBuffer(12, hasWorldCache ? *pw->columnOffsetsBuffer : s.dummyUintBuffer);
+      cmd.bindComputeStorageBuffer(13, hasWorldCache ? *pw->surfaceStaticBuffer : s.dummyUintBuffer);
+      cmd.bindComputeStorageBuffer(14, hasWorldCache ? *pw->surfaceLitBuffer : s.dummyUintBuffer);
+      cmd.bindComputeStorageBuffer(15, hasWorldCache ? pw->currProbeBuffer : s.dummySlotBuffer);
+      cmd.dispatch((s.halfExtent.width + 7U) / 8U, (s.halfExtent.height + 7U) / 8U, 1U);
+    });
+
+    const auto specFilterPass = builder.declarePass("specular_gi_filter");
+    builder.reads(specFilterPass, depthResource, rhi::ResourceState::ComputeShaderSampledRead);
+    builder.reads(specFilterPass, deferredRecords[1], rhi::ResourceState::ComputeShaderSampledRead);
+    builder.reads(specFilterPass, specCurrRes, rhi::ResourceState::ComputeShaderRead);
+    builder.writes(specFilterPass, specFilteredRes, rhi::ResourceState::ComputeShaderWrite);
+    builder.setExecute(specFilterPass, [&, opaqueProbe](rhi::CommandList& cmd) {
+      const auto& s = *opaqueProbe->specularGi;
+      auto& sampler = opaqueProbe->recordSampler;
+      cmd.bindComputePipeline(s.filterPipeline);
+      cmd.bindComputeDepthTexture(0, depthTarget, sampler);
+      cmd.bindComputeTexture(1, *opaqueProbe->records[1], sampler);
+      cmd.bindComputeStorageBuffer(2, s.paramsBuffer);
+      cmd.bindComputeStorageBuffer(3, s.currSpecBuffer);
+      cmd.bindComputeStorageBuffer(4, s.filteredSpecBuffer);
+      cmd.dispatch((s.halfExtent.width + 7U) / 8U, (s.halfExtent.height + 7U) / 8U, 1U);
+    });
+
+    const auto specComposePass = builder.declarePass("specular_gi_compose");
+    builder.reads(specComposePass, depthResource, rhi::ResourceState::ShaderRead);
+    builder.reads(specComposePass, postResource, rhi::ResourceState::ShaderRead);
+    builder.reads(specComposePass, deferredRecords[0], rhi::ResourceState::ShaderRead);
+    builder.reads(specComposePass, deferredRecords[1], rhi::ResourceState::ShaderRead);
+    builder.reads(specComposePass, deferredRecords[2], rhi::ResourceState::ShaderRead);
+    if (deferredGiVisibility) builder.reads(specComposePass, *deferredGiVisibility, rhi::ResourceState::ShaderRead);
+    builder.reads(specComposePass, specFilteredRes, rhi::ResourceState::FragmentStorageRead);
+    builder.writes(specComposePass, specComposeRes, rhi::ResourceState::ColorAttachmentOutput);
+    builder.setExecute(specComposePass, [&, opaqueProbe, ambientOcclusion, environmentLighting, blackSkyBackground,
+                                         inputColor, hasAoVis = deferredGiVisibility.has_value()](rhi::CommandList& cmd) {
+      const auto& s = *opaqueProbe->specularGi;
+      auto& sampler = opaqueProbe->recordSampler;
+      const bool hasAo = ambientOcclusion != nullptr && hasAoVis && !opaqueProbe->aoReceivers.empty();
+      const auto& envTex = environmentLighting ? environmentLighting->prefilteredEnvironment : s.fallbackBlackCube;
+      const auto& envSmp = environmentLighting ? environmentLighting->environmentSampler : s.fallbackCubeSampler;
+      cmd.bindPipeline(s.composePipeline);
+      cmd.bindUniformBuffer(cameraUniformBuffer);
+      cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+      cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+      cmd.bindDepthTexture(1, depthTarget, sampler);
+      cmd.bindTexture(2, *inputColor, sampler);
+      cmd.bindTexture(3, *opaqueProbe->records[0], sampler);
+      cmd.bindTexture(4, *opaqueProbe->records[1], sampler);
+      cmd.bindTexture(5, *opaqueProbe->records[2], sampler);
+      cmd.bindTexture(6, envTex, envSmp);
+      if (environmentLighting) {
+        cmd.bindTexture(7, environmentLighting->dfgLut, environmentLighting->dfgSampler);
+      } else {
+        cmd.bindTexture(7, *opaqueProbe->records[0], sampler);
+      }
+      if (hasAo) {
+        cmd.bindTexture(8, ambientOcclusion->visibility, ambientOcclusion->sampler);
+      } else {
+        cmd.bindTexture(8, *opaqueProbe->records[0], sampler);
+      }
+      cmd.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding, s.filteredSpecBuffer);
+      auto push = s.composePush;
+      push.flagsAndDebug[0] = (environmentLighting != nullptr ? 1U : 0U) | (hasAo ? 2U : 0U) |
+                              (blackSkyBackground ? 4U : 0U);
+      cmd.pushConstant(&push, sizeof(push));
+      cmd.drawIndexed(3);
+    });
+
+    postResource = specComposeRes;
+    postColor = &sg.composition;
+    bloomResourceBase += sg.prevSpecBuffer != nullptr ? 4U : 3U;
   }
   const auto decalResourceIndex = bloomResourceBase;
   if (projectedDecals) {
@@ -3224,6 +3349,27 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                           .hdrColorTarget = gi.previousTrace, .incomingState = rhi::ResourceState::ShaderRead,
                           .finalState = std::nullopt});
     }
+  }
+  if (opaqueProbe && opaqueProbe->specularGi) {
+    const auto& sg = *opaqueProbe->specularGi;
+    std::size_t idx = specularGiResourceBase;
+    if (sg.prevSpecBuffer != nullptr) {
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = sg.prevSpecIncoming,
+                          .finalState = std::nullopt,
+                          .buffer = sg.prevSpecBuffer});
+    }
+    bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                        .incomingState = sg.currSpecIncoming,
+                        .finalState = rhi::ResourceState::ComputeShaderRead,
+                        .buffer = &sg.currSpecBuffer});
+    bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                        .incomingState = sg.filteredSpecIncoming,
+                        .finalState = rhi::ResourceState::ComputeShaderRead,
+                        .buffer = &sg.filteredSpecBuffer});
+    bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                        .hdrColorTarget = &sg.composition,
+                        .finalState = std::nullopt});
   }
   if (projectedDecals) {
     bindings.push_back({.resource = compileResult.value().resourceAt(decalResourceIndex),

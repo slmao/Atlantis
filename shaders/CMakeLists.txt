@@ -1356,6 +1356,21 @@ if(WIN32)
     SOURCE_DEPENDENCY ${_deferred_ssgi_deps}
     GROUPS windows_deferred runtime
   )
+  # Spec 0309 / ADR 0343: Wave 11 full-resolution Specular GI compose (fragment-only, 1 Frag RO SSBO at b10).
+  atlantis_declare_fragment_variant(
+    ID deferred/specular_gi_compose NAME deferred_specular_gi_compose SUBDIR deferred_opaque_probe
+    SOURCE "${_atlantis_shader_src_root}/diffuse_gi/specular_gi_compose.slang"
+    VERTEX_ID ambient_occlusion/ao
+    UNIFORM_STAGES fragment SAMPLER_COUNT 8 FRAGMENT_PUSH_BYTES 64 FRAGMENT_STORAGE_BUFFER_COUNT 1
+    SOURCE_DEPENDENCY
+      "${_atlantis_shader_src_root}/common/pbr_surface.slang"
+      "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+      "${_atlantis_shader_src_root}/deferred_opaque_probe/records.slang"
+      "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
+      "${_atlantis_shader_src_root}/diffuse_gi/roma_common.slang"
+      "${_atlantis_shader_src_root}/diffuse_gi/specular_gi_common.slang"
+    GROUPS windows_deferred runtime
+  )
 
   # 5f. Deferred full-resolution temporal GTAO (2 fragment-only variants sharing ambient_occlusion/ao vertex)
   set(_deferred_ao_src "${_atlantis_shader_src_root}/ambient_occlusion/deferred_ambient_occlusion.slang")
@@ -1628,6 +1643,30 @@ if(WIN32)
     SOURCE_DEPENDENCY
       "${_diffuse_gi_src}/roma_common.slang"
       "${_diffuse_gi_src}/surfel_common.slang"
+    GROUPS windows_compute runtime
+  )
+  # Spec 0309 / ADR 0343: Wave 11 Hybrid Specular GI compute passes (Windows-only, pure Vulkan 1.0).
+  atlantis_declare_compute_shader(
+    ID "diffuse_gi/specular_gi_trace" NAME "diffuse_gi_specular_gi_trace"
+    SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/specular_gi_trace.comp.slang"
+    COMPUTE_BINDINGS "0:sampler,1:sampler,2:sampler,3:sampler,4:sampler,5:ro_ssbo,6:ro_ssbo,7:rw_ssbo,8:ro_ssbo,9:ro_ssbo,10:ro_ssbo,11:ro_ssbo,12:ro_ssbo,13:ro_ssbo,14:ro_ssbo,15:ro_ssbo"
+    SOURCE_DEPENDENCY
+      "${_atlantis_shader_src_root}/deferred_opaque_probe/records.slang"
+      "${_diffuse_gi_src}/roma_common.slang"
+      "${_diffuse_gi_src}/roma_trace.slang"
+      "${_diffuse_gi_src}/specular_gi_common.slang"
+    GROUPS windows_compute runtime
+  )
+  atlantis_declare_compute_shader(
+    ID "diffuse_gi/specular_gi_filter" NAME "diffuse_gi_specular_gi_filter"
+    SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/specular_gi_filter.comp.slang"
+    COMPUTE_BINDINGS "0:sampler,1:sampler,2:ro_ssbo,3:ro_ssbo,4:rw_ssbo"
+    SOURCE_DEPENDENCY
+      "${_atlantis_shader_src_root}/deferred_opaque_probe/records.slang"
+      "${_diffuse_gi_src}/roma_common.slang"
+      "${_diffuse_gi_src}/specular_gi_common.slang"
     GROUPS windows_compute runtime
   )
 endif()

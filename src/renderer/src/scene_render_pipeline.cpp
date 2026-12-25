@@ -930,7 +930,10 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
                                    view.temporal.compositionBytes + view.deferredFallbackDepthBytes +
                                    view.depthOfField.colorBytes + view.depthOfField.continuationBytes +
                                    view.diffuseGi.imageBytes;
-        planarRoom = kDeferredExtendedPeakBudget - std::min(planarOccupied, kDeferredExtendedPeakBudget);
+        const std::uint64_t peakCap =
+            kDeferredExtendedPeakBudget +
+            (deferredFrame && view.deferredLive.specularGi.bytes != 0 ? kDeferredSpecularGiBudget : std::uint64_t{0});
+        planarRoom = peakCap - std::min<std::uint64_t>(planarOccupied, peakCap);
       }
     }
     const auto previousPlanarBytes = view.planarResources.allocationBytes();
@@ -1073,6 +1076,36 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
           gi.frameIndex, hasPrevGi, hasPrevColor);
       out.deferredHasGi = true;
     }
+    if (view.deferredLive.specularGi.ready()) {
+      auto& sg = view.deferredLive.specularGi;
+      sg.applyLightingChange(input.diffuseGiLightingChange);
+      if (sg.lastSceneGeneration != input.sceneGeneration || sg.lastCameraIdentity != input.cameraIdentity ||
+          (out.temporal && !view.temporal.valid) ||
+          (sg.hasPreviousViewProj &&
+           temporalCut(sg.previousCameraWorld, out.unjitteredCamera.worldMatrix, sg.previousView,
+                       out.unjitteredCamera.view))) {
+        sg.resetHistory();
+      }
+      const bool hasPrevColor = out.temporal && out.temporal->previous != nullptr;
+      const std::array<float, 16> prevClipFromView =
+          hasPrevColor
+              ? out.temporal->constants.previousClipFromCurrentView
+              : (sg.hasPreviousViewProj
+                     ? previousClipFromView(sg.previousViewProj, out.beautyCamera.view, out.beautyCamera.worldPosition)
+                     : std::array<float, 16>{});
+      const bool hasWorldCache = out.deferredHasProbeWorldGi && view.deferredLive.probeWorld.ready() &&
+                                 view.deferredLive.probeWorld.useSurfaceCache;
+      const bool hasFarCascade = hasWorldCache && view.deferredLive.probeWorld.farCascadeEnabled;
+      const bool hasSky = input.hasEnvironment && !input.effects.blackSkyBackground;
+      const bool hasPrevSpec = sg.hasPreviousViewProj && !sg.resetHistoryPending && sg.historyInitialized[1U - sg.next];
+      sg.writeParams(sg.makeParams(out.beautyCamera.view, out.beautyCamera.projection, prevClipFromView,
+                                   out.beautyCamera.worldPosition, std::exp2(input.effects.exposureCompensationEv),
+                                   hasWorldCache, hasFarCascade, hasSky, hasPrevSpec, hasPrevColor));
+      out.deferredSpecularComposePush =
+          sg.makeComposePush(out.beautyCamera.projection, input.hasEnvironment, out.ambientOcclusion.has_value(),
+                             input.effects.blackSkyBackground, out.specularGiDebugMode);
+      out.deferredHasSpecularGi = true;
+    }
     auto inverseProjection = inverseRelativeProjection(out.beautyCamera.view, out.beautyCamera.projection);
     if (out.jitter != std::array<float, 2>{}) {
       inverseProjection = offsetRelativeProjection(inverseProjection, out.beautyCamera.projection);
@@ -1096,6 +1129,7 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
                                                    const LiveViewRecordBindings& bindings) {
   std::optional<DeferredDiffuseGiInput> deferredGi;
   std::optional<DeferredProbeWorldGiInput> deferredProbeWorldGi;
+  std::optional<DeferredSpecularGiInput> deferredSpecularGi;
   std::optional<DeferredFrameInput> deferredBuilt;
   if (!bindings.deferredOverride && prepared.deferredActive && view.deferredLive.resolve) {
     if (prepared.deferredHasProbeWorldGi && view.deferredLive.probeWorld.ready()) {
@@ -1119,6 +1153,11 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
           .constants = prepared.deferredGiConstants,
       });
     }
+    if (prepared.deferredHasSpecularGi && view.deferredLive.specularGi.ready()) {
+      auto composePush = prepared.deferredSpecularComposePush;
+      composePush.flagsAndDebug[1] = static_cast<std::uint32_t>(prepared.specularGiDebugMode);
+      deferredSpecularGi.emplace(view.deferredLive.specularGi.makeFrameInput(composePush));
+    }
     std::array<rhi::HdrColorTarget*, 3> records{};
     std::ranges::transform(view.deferredLive.records, records.begin(), [](const auto& ptr) { return ptr.get(); });
     const auto receivers = prepared.ambientOcclusion ? std::span<const std::uint8_t>(view.deferredAoDraws.receivers)
@@ -1127,7 +1166,8 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
         records, *view.deferredLive.resolve, *view.deferredLive.sampler, prepared.deferredConstants,
         view.deferredLive.blend.get(), view.deferredLive.copy.get(), true, receivers,
         deferredGi ? &*deferredGi : nullptr,
-        deferredProbeWorldGi ? &*deferredProbeWorldGi : nullptr});
+        deferredProbeWorldGi ? &*deferredProbeWorldGi : nullptr,
+        deferredSpecularGi ? &*deferredSpecularGi : nullptr});
   }
   const DeferredFrameInput* deferredInput =
       bindings.deferredOverride ? bindings.deferredOverride : (deferredBuilt ? &*deferredBuilt : nullptr);
@@ -1189,6 +1229,7 @@ void SceneRenderPipeline::commitLiveView(SceneRenderView& view, const PreparedLi
     view.deferredLive.gi.valid = false;
     view.deferredLive.gi.frameIndex = 0;
     view.deferredLive.probeWorld.resetScreenHistory();
+    view.deferredLive.specularGi.resetHistory();
     return;
   }
   if (prepared.deferredActive && view.deferredLive.ao.deferredFullRes && view.deferredLive.ao.halfImage) {
@@ -1215,6 +1256,13 @@ void SceneRenderPipeline::commitLiveView(SceneRenderView& view, const PreparedLi
       pw.lastCameraIdentity = prepared.cameraIdentity;
     }
     pw.advanceFrame();
+  }
+  if (prepared.deferredHasSpecularGi && view.deferredLive.specularGi.ready()) {
+    auto& sg = view.deferredLive.specularGi;
+    sg.commitCameraHistory(cameraViewProjection(prepared.unjitteredCamera.view, prepared.unjitteredCamera.projection),
+                           prepared.unjitteredCamera.view, prepared.unjitteredCamera.worldMatrix,
+                           prepared.sceneGeneration, prepared.cameraIdentity);
+    sg.advanceFrame();
   }
   if (prepared.deferredHasGi && view.deferredLive.gi.trace[0]) {
     auto& gi = view.deferredLive.gi;

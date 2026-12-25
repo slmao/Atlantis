@@ -45,6 +45,7 @@ inline constexpr std::uint64_t kDeferredPeakBudget = 144ULL * 1024 * 1024;
 inline constexpr std::uint64_t kDeferredTemporalBudget = 34ULL * 1024 * 1024;
 inline constexpr std::uint64_t kDeferredDofBudget = 17ULL * 1024 * 1024;
 inline constexpr std::uint64_t kDeferredGiBudget = 26ULL * 1024 * 1024;
+inline constexpr std::uint64_t kDeferredSpecularGiBudget = 30ULL * 1024 * 1024;
 inline constexpr std::uint64_t kDeferredExtendedPeakBudget = 168ULL * 1024 * 1024;
 inline constexpr std::uint64_t kPlanarContextBudget = 8ULL * 1024 * 1024;
 
@@ -182,6 +183,7 @@ struct ViewEffectsSettings {
   bool temporalAntialiasing = false;
   bool screenSpaceDiffuseGi = false;
   DiffuseGiMode diffuseGiMode = DiffuseGiMode::Legacy;
+  SpecularGiMode specularGiMode = SpecularGiMode::Off;
   ViewDepthOfFieldSettings depthOfField{};
   float lookLutStrength = 0.0f;
   const rhi::SampledTexture* lookLutTexture = nullptr;
@@ -342,12 +344,14 @@ struct DeferredTargets {
   AmbientOcclusionResources ao;
   DeferredGiResources gi;
   ProbeWorldGiResources probeWorld;
+  SpecularGiResources specularGi;
   std::uint64_t imageBytes = 0;
   std::uint64_t depthBytes = 0;
 
   void retire() {
     ao.retire();
     probeWorld.retire();
+    specularGi.retire();
     *this = {};
   }
 };
@@ -363,6 +367,7 @@ struct DeferredKey {
   bool dof = false;
   bool gi = false;
   DiffuseGiMode giMode = DiffuseGiMode::Legacy;
+  SpecularGiMode specularGiMode = SpecularGiMode::Off;
   bool giSurfaceCache = false;
   std::uint32_t giRomaResolution = 0;
   std::string_view refusal;
@@ -566,7 +571,8 @@ struct SceneRenderView {
   }
 
   [[nodiscard]] bool hasExtendedPeakResidency() const noexcept {
-    return deferredLive.gi.bytes != 0 || deferredLive.probeWorld.bytes != 0 || diffuseGi.imageBytes != 0 ||
+    return deferredLive.gi.bytes != 0 || deferredLive.probeWorld.bytes != 0 ||
+           deferredLive.specularGi.bytes != 0 || diffuseGi.imageBytes != 0 ||
            planarResources.allocationBytes() != 0;
   }
 
@@ -638,6 +644,9 @@ struct PreparedLiveView {
   bool deferredHasGi = false;
   WorldProbeDebugMode probeWorldDebugMode = WorldProbeDebugMode::Final;
   bool deferredHasProbeWorldGi = false;
+  SpecularGiDebugMode specularGiDebugMode = SpecularGiDebugMode::Final;
+  SpecularComposePush deferredSpecularComposePush{};
+  bool deferredHasSpecularGi = false;
   std::optional<std::array<float, 16>> primaryFrustumClip;
 };
 

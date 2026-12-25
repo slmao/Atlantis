@@ -213,10 +213,10 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
     uniqueFragmentSpirv.insert(entry.fragmentSpirv);
   }
 
-  // Spec 0197/0247/0251/0260/0263/0269/0274/0281/0291-0296 artifact budgets:
-  // <= 61 unique vertex SPIR-Vs (+1 main decal/water, +6 VFX), <= 228 total graphics SPIR-Vs (+3 main, +12 VFX).
+  // Spec 0197/0247/0251/0260/0263/0269/0274/0281/0291-0296/0309 artifact budgets:
+  // <= 61 unique vertex SPIR-Vs, <= 229 total graphics SPIR-Vs (+1 Wave 11 specular_gi_compose).
   CHECK(uniqueVertexSpirv.size() <= 61);
-  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 228);
+  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 229);
 
   // Spec 0247 / ADR 0288 D3: all 7 canonical instanced vertex-only variants exist and reuse canonical fragments.
   for (const char* id : {"instanced/minimal_mesh", "instanced/unlit_textured", "instanced/lit_pbr",
@@ -262,7 +262,7 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
     uniqueComputeSpirv.insert(entry.computeSpirv);
   }
   CHECK(manifest.computeEntriesInGroup("android").empty());
-  CHECK(uniqueComputeSpirv.size() <= 16);
+  CHECK(uniqueComputeSpirv.size() <= 18);
 #ifdef _WIN32
   CHECK(manifest.findCompute("compute/smoke_buffer_add") != nullptr);
   CHECK(manifest.findCompute("diffuse_gi/roma_rotate") != nullptr);
@@ -279,7 +279,10 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
   CHECK(manifest.findCompute("diffuse_gi/surfel_spawn") != nullptr);
   CHECK(manifest.findCompute("diffuse_gi/surfel_light") != nullptr);
   CHECK(manifest.findCompute("diffuse_gi/surfel_spatial_filter") != nullptr);
+  CHECK(manifest.findCompute("diffuse_gi/specular_gi_trace") != nullptr);
+  CHECK(manifest.findCompute("diffuse_gi/specular_gi_filter") != nullptr);
   CHECK(manifest.findCompute("vfx/gpu_sim") != nullptr);
+  CHECK(manifest.find("deferred/specular_gi_compose") != nullptr);
   for (const char* id : {"deferred/resolve_gi_0", "deferred/resolve_gi_1", "deferred/resolve_gi_2",
                          "deferred/resolve_gi_3", "deferred/resolve_gi_5", "deferred/resolve_gi_7"}) {
     CHECK(manifest.find(id) != nullptr);

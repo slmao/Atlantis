@@ -2263,7 +2263,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   };
 
 #ifdef ATLANTIS_DEFERRED_FRAME
-  if (renderPathRequest_ == RenderPath::Deferred && diffuseGiMode_ != DiffuseGiMode::Legacy) {
+  if (renderPathRequest_ == RenderPath::Deferred &&
+      (diffuseGiMode_ != DiffuseGiMode::Legacy || specularGiMode_ != SpecularGiMode::Off)) {
     // Spec 0269 / ADR 0306 D4: reuse liveView_'s Deferred + Probe GI resources directly (0 B duplicate G-buffer).
     if (device_->waitIdle().isErr()) {
       lifecycle_.markFailed();
@@ -2297,7 +2298,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
         .targetFormat = *lastSeenFormat_,
         .renderPathRequest = RenderPath::Deferred,
         .camera = toRendererCameraState(camera.value(), activeCamera->worldMatrix, camWorldPos),
-        .effects = toRendererEffects(activeCamera->camera, lookLutTexture_.get(), blackSkyBackground_, diffuseGiMode_),
+        .effects = toRendererEffects(activeCamera->camera, lookLutTexture_.get(), blackSkyBackground_, diffuseGiMode_,
+                                     specularGiMode_),
         .hasEnvironment = captureHasEnv,
         .hasDirectionalLight = hasDirectionalLight,
         .localShadowLight = toRendererLocalShadowLight(lighting.value()),

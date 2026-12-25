@@ -3,6 +3,7 @@
 #include <atlantis/rhi/buffer.h>
 #include <atlantis/rhi/compute_pipeline.h>
 #include <atlantis/rhi/device.h>
+#include <atlantis/rhi/hdr_color_target.h>
 #include <atlantis/rhi/pipeline.h>
 #include <atlantis/rhi/sampled_texture.h>
 #include <atlantis/rhi/sampler.h>
@@ -605,6 +606,147 @@ struct ProbeWorldGiResources {
 
   [[nodiscard]] DeferredProbeWorldGiInput makeFrameInput(
       WorldProbeDebugMode debugMode = WorldProbeDebugMode::Final) noexcept;
+
+  void advanceFrame() noexcept;
+};
+
+// Spec 0309 / ADR 0343: Hybrid Real-Time Specular GI mode, debug views, GPU layouts & resources.
+enum class SpecularGiMode : std::uint8_t {
+  Off = 0,
+  Hybrid = 1,
+};
+
+enum class SpecularGiDebugMode : std::uint32_t {
+  Final = 0,
+  SpecularGiOnly = 1,
+  SpecularWeight = 2,
+  HitSource = 3,
+};
+
+struct SpecularGiParamsGpu {
+  std::array<float, 16> prevViewProj{};
+  std::array<float, 16> prevClipFromCurrentView{};
+  std::array<float, 4> viewRow0AndExposure{};
+  std::array<float, 4> viewRow1AndMaxRough{};
+  std::array<float, 4> viewRow2AndOverride{};
+  std::array<float, 4> projection{};
+  std::array<float, 4> camPosAndProjOffX{};
+  std::array<std::uint32_t, 4> extentAndHalf{};
+  std::array<std::uint32_t, 4> frameAndFlags{};
+  std::array<float, 4> tuningAndProjOffY{};
+};
+static_assert(sizeof(SpecularGiParamsGpu) == 256);
+
+struct SpecularComposePush {
+  std::array<std::uint32_t, 4> extentAndHalf{};
+  std::array<float, 4> projection{};
+  std::array<float, 4> offsetAndMaxRough{};
+  std::array<std::uint32_t, 4> flagsAndDebug{};
+};
+static_assert(sizeof(SpecularComposePush) == 64);
+
+struct DeferredSpecularGiInput {
+  rhi::ComputePipeline& tracePipeline;
+  rhi::ComputePipeline& filterPipeline;
+  rhi::Pipeline& composePipeline;
+  rhi::Buffer& paramsBuffer;
+  rhi::Buffer* prevSpecBuffer = nullptr;
+  rhi::Buffer& currSpecBuffer;
+  rhi::Buffer& filteredSpecBuffer;
+  rhi::Buffer& dummyWorldParamsBuffer;
+  rhi::Buffer& dummyAxisBuffer;
+  rhi::Buffer& dummyUintBuffer;
+  rhi::Buffer& dummySlotBuffer;
+  rhi::HdrColorTarget& composition;
+  rhi::SampledTexture& fallbackBlackCube;
+  rhi::Sampler& fallbackCubeSampler;
+  rhi::Sampler& linearSampler;
+  rhi::ResourceState prevSpecIncoming = rhi::ResourceState::ComputeShaderRead;
+  rhi::ResourceState currSpecIncoming = rhi::ResourceState::Undefined;
+  rhi::ResourceState filteredSpecIncoming = rhi::ResourceState::Undefined;
+  rhi::Extent2D halfExtent{};
+  SpecularComposePush composePush{};
+};
+
+[[nodiscard]] std::uint64_t estimateSpecularGiBudgetBytes(rhi::Extent2D extent) noexcept;
+
+struct SpecularGiResources {
+  rhi::Extent2D extent{};
+  rhi::Extent2D halfExtent{};
+  std::unique_ptr<rhi::ComputePipeline> tracePipeline;
+  std::unique_ptr<rhi::ComputePipeline> filterPipeline;
+  std::unique_ptr<rhi::Pipeline> composePipeline;
+  std::array<std::unique_ptr<rhi::Buffer>, 2> historyBuffers;
+  std::unique_ptr<rhi::Buffer> filteredBuffer;
+  std::unique_ptr<rhi::Buffer> paramsBuffer;
+  std::unique_ptr<rhi::Buffer> dummyWorldParamsBuffer;
+  std::unique_ptr<rhi::Buffer> dummyAxisBuffer;
+  std::unique_ptr<rhi::Buffer> dummyUintBuffer;
+  std::unique_ptr<rhi::Buffer> dummySlotBuffer;
+  std::unique_ptr<rhi::HdrColorTarget> composition;
+  std::unique_ptr<rhi::SampledTexture> fallbackBlackCube;
+  std::unique_ptr<rhi::Sampler> fallbackCubeSampler;
+  std::unique_ptr<rhi::Sampler> linearSampler;
+  std::array<bool, 2> historyInitialized{};
+  bool filteredInitialized = false;
+  std::uint32_t next = 0;
+  std::uint32_t frameIndex = 0;
+  std::uint32_t lightingVersion = 1;
+  bool resetHistoryPending = true;
+  bool hasPreviousViewProj = false;
+  std::array<float, 16> previousViewProj{};
+  std::array<float, 16> previousView{};
+  std::array<float, 16> previousCameraWorld{};
+  std::uint64_t lastSceneGeneration = 0;
+  std::uint64_t lastCameraIdentity = 0;
+  SpecularComposePush lastComposePush{};
+  float maxRoughness = 0.60f;
+  std::uint32_t maxSsrSteps = 20U;
+  std::uint64_t bytes = 0;
+  std::string_view refusal;
+
+  [[nodiscard]] bool ready() const noexcept {
+    return tracePipeline && filterPipeline && composePipeline && historyBuffers[0] && historyBuffers[1] &&
+           filteredBuffer && paramsBuffer && dummyWorldParamsBuffer && dummyAxisBuffer && dummyUintBuffer &&
+           dummySlotBuffer && composition && fallbackBlackCube && fallbackCubeSampler && linearSampler;
+  }
+
+  void retire() { *this = {}; }
+
+  [[nodiscard]] bool prepare(rhi::Device& device, const RenderPipelineShaderSet& shaders, rhi::Extent2D ext,
+                             std::uint64_t maxBudgetBytes, bool isolated = false);
+
+  void writeParams(const SpecularGiParamsGpu& params) noexcept;
+  void applyLightingChange(DiffuseGiLightingChange change) noexcept;
+  void resetHistory() noexcept {
+    hasPreviousViewProj = false;
+    resetHistoryPending = true;
+  }
+  void commitCameraHistory(const std::array<float, 16>& viewProj, const std::array<float, 16>& view,
+                           const std::array<float, 16>& cameraWorld, std::uint64_t sceneGeneration = 0,
+                           std::uint64_t cameraIdentity = 0) noexcept {
+    previousViewProj = viewProj;
+    previousView = view;
+    previousCameraWorld = cameraWorld;
+    lastSceneGeneration = sceneGeneration;
+    lastCameraIdentity = cameraIdentity;
+    hasPreviousViewProj = true;
+  }
+
+  [[nodiscard]] SpecularGiParamsGpu makeParams(const std::array<float, 16>& view,
+                                               const std::array<float, 16>& projection,
+                                               const std::array<float, 16>& prevClipFromCurrView,
+                                               const std::array<float, 3>& camWorldPos, float exposureScale,
+                                               bool hasSurfaceCache, bool hasFarCascade, bool hasSkyEnv,
+                                               bool historyValid, bool colorHistoryValid,
+                                               float constantOverride = -1.0f) const noexcept;
+
+  [[nodiscard]] SpecularComposePush makeComposePush(const std::array<float, 16>& projection, bool hasEnv, bool hasAo,
+                                                    bool blackSky,
+                                                    SpecularGiDebugMode debugMode = SpecularGiDebugMode::Final) const noexcept;
+
+  [[nodiscard]] DeferredSpecularGiInput makeFrameInput(
+      const SpecularComposePush& composePush) noexcept;
 
   void advanceFrame() noexcept;
 };
