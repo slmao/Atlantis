@@ -15,6 +15,17 @@ namespace Atlantis.Animation.Authoring;
 
 public sealed record AnimSessionDiscovery(string Protocol, int Port, string Token, int Pid, string? ProjectRoot);
 
+// Spec 0308 R1 / ADR 0342 D1: staged candidate proposal delivered from anim.compare (stageForReview=true) to Studio Review.
+public sealed record AnimStagedProposalHandoff(
+    string ProposalId,
+    string DocumentId,
+    ulong ExpectedRevision,
+    AnimActorKind Actor,
+    string Summary,
+    IReadOnlyList<AnimOperation> Operations,
+    IReadOnlyList<AnimDiffEntry> Diffs,
+    AnimSimCompareReport? CompareReport);
+
 // Loopback 127.0.0.1 single-writer JSON-lines server shared by Editor, CLI, and MCP (Spec 0277 A3 R3, ADR 0314).
 public sealed class AnimationAuthoringServer : IDisposable
 {
@@ -49,7 +60,11 @@ public sealed class AnimationAuthoringServer : IDisposable
     public AnimSessionDiscovery Discovery { get; }
     public Func<(string? ActiveDocumentId, string? SelectedStateId)>? EditorContextProvider { get; set; }
     public Func<IReadOnlyList<AnimationLibraryDocument>>? LibrariesProvider { get; set; }
+    public Func<IReadOnlyList<AnimationClipMetadataDocument>>? ClipMetadataProvider { get; set; }
     public Func<IReadOnlyDictionary<string, float>?>? ClipDurationsProvider { get; set; }
+    public AnimationClipMetadataSession? ClipSession { get; set; }
+    public AnimationAssetDocumentSession? AssetSession { get; set; }
+    public Action<AnimStagedProposalHandoff>? ProposalStaged { get; set; }
     public event Action<string, ulong>? DocumentChanged;
     public event Action<string, ulong, string?>? DocumentSaved;
 
@@ -119,6 +134,7 @@ public sealed class AnimationAuthoringServer : IDisposable
         string response;
         (string Doc, ulong Rev)? changed = null;
         (string Doc, ulong Rev, string? Path)? saved = null;
+        AnimStagedProposalHandoff? stagedHandoff = null;
         try
         {
             using JsonDocument jdoc = JsonDocument.Parse(line);
@@ -139,7 +155,7 @@ public sealed class AnimationAuthoringServer : IDisposable
                     "anim.validate" => HandleValidate(p),
                     "anim.previewDiff" => HandlePreviewDiff(p),
                     "anim.simulate" => HandleSimulate(p),
-                    "anim.compare" => HandleCompare(p),
+                    "anim.compare" => HandleCompare(p, out stagedHandoff),
                     "anim.inspect" => HandleInspect(p),
                     "anim.commit" => HandleCommit(p, out changed),
                     "anim.undo" => HandleUndo(p, out changed),
@@ -156,6 +172,7 @@ public sealed class AnimationAuthoringServer : IDisposable
 
         if (changed is { } c) { try { DocumentChanged?.Invoke(c.Doc, c.Rev); } catch { } }
         if (saved is { } sv) { try { DocumentSaved?.Invoke(sv.Doc, sv.Rev, sv.Path); } catch { } }
+        if (stagedHandoff is { } sh) { try { ProposalStaged?.Invoke(sh); } catch { } }
         return response;
     }
 
@@ -174,6 +191,29 @@ public sealed class AnimationAuthoringServer : IDisposable
         if (!string.IsNullOrWhiteSpace(selectedState)) w.WriteString("selectedStateId", selectedState);
         w.WriteString("policyMode", _session.Policy.Mode.ToString());
         w.WriteBoolean("allowAiDiskSave", _session.Policy.AllowAiDiskSave);
+        w.WriteBoolean("allowAiUndoHumanCommits", _session.Policy.AllowAiUndoHumanCommits);
+        if (_session.Policy.AllowedScope is { } allowedScope)
+        {
+            w.WritePropertyName("allowedScope");
+            JsonSerializer.Serialize(w, allowedScope, AnimationControllerDocument.JsonOptions);
+        }
+
+        w.WritePropertyName("documentKinds");
+        w.WriteStartArray();
+        w.WriteStringValue("controller");
+        w.WriteStringValue("clip");
+        w.WriteStringValue("binding");
+        w.WriteStringValue("override");
+        w.WriteEndArray();
+
+        w.WritePropertyName("operationKinds");
+        w.WriteStartArray();
+        foreach (AnimOperationKind okind in Enum.GetValues<AnimOperationKind>())
+        {
+            string s = okind.ToString();
+            w.WriteStringValue(char.ToLowerInvariant(s[0]) + s[1..]);
+        }
+        w.WriteEndArray();
 
         w.WritePropertyName("documents");
         w.WriteStartArray();
@@ -192,6 +232,18 @@ public sealed class AnimationAuthoringServer : IDisposable
             w.WriteNumber("stateCount", doc.States.Count);
             w.WriteNumber("transitionCount", doc.Transitions.Count);
             w.WriteNumber("lockCount", doc.Locks.Count);
+            w.WritePropertyName("locks");
+            w.WriteStartArray();
+            foreach (AnimLockEntry lk in doc.Locks)
+            {
+                w.WriteStartObject();
+                w.WriteString("targetKind", lk.TargetKind.ToString());
+                w.WriteString("targetId", lk.TargetId);
+                if (!string.IsNullOrEmpty(lk.TrackName)) w.WriteString("trackName", lk.TrackName);
+                w.WriteString("owner", lk.Owner);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
             w.WriteEndObject();
         }
         w.WriteEndArray();
@@ -204,7 +256,91 @@ public sealed class AnimationAuthoringServer : IDisposable
             w.WriteString("sourceGuid", lib.SourceGuid);
             w.WriteString("skeletonSignature", lib.Skeleton.Signature);
             w.WriteNumber("clipCount", lib.Clips.Count);
+            w.WritePropertyName("clips");
+            w.WriteStartArray();
+            foreach (AnimationLibraryClipDoc cl in lib.Clips)
+            {
+                w.WriteStartObject();
+                w.WriteString("clipId", cl.ClipId);
+                w.WriteString("sourceGuid", lib.SourceGuid);
+                w.WriteString("name", cl.Name);
+                w.WriteNumber("durationSeconds", cl.DurationSeconds);
+                w.WriteString("skeletonSignature", cl.SkeletonSignature);
+                w.WriteString("targetKind", cl.TargetKind);
+                if (!string.IsNullOrEmpty(cl.ArtifactPath)) w.WriteString("artifactPath", cl.ArtifactPath);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            w.WritePropertyName("bones");
+            w.WriteStartArray();
+            foreach (SkeletonBoneDoc bone in lib.Skeleton.Bones)
+            {
+                w.WriteStartObject();
+                w.WriteString("name", bone.Name);
+                w.WriteNumber("parentIndex", bone.ParentIndex);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
             w.WriteEndObject();
+        }
+        w.WriteEndArray();
+
+        IReadOnlyList<AnimationClipMetadataDocument> clipsMeta = GetEffectiveClipMetadata();
+        w.WritePropertyName("clipMetadata");
+        w.WriteStartArray();
+        foreach (AnimationClipMetadataDocument cm in clipsMeta)
+        {
+            w.WriteStartObject();
+            w.WriteString("documentId", cm.DocumentId);
+            w.WriteString("clipId", cm.ClipId);
+            w.WriteString("sourceGuid", cm.SourceGuid);
+            w.WriteString("clipName", cm.ClipName);
+            w.WriteNumber("revision", cm.Revision);
+            w.WriteString("semanticHash", cm.ComputeSemanticHash());
+            w.WriteNumber("eventCount", cm.Events.Count);
+            w.WriteNumber("lockCount", cm.Locks.Count);
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+
+        w.WritePropertyName("bindings");
+        w.WriteStartArray();
+        if (AssetSession is not null)
+        {
+            foreach (string bid in AssetSession.ListDocumentIds(AnimAssetDocKind.Binding))
+            {
+                AnimatorBindingDocument? b = AssetSession.ReadBinding(bid);
+                if (b is null) continue;
+                w.WriteStartObject();
+                w.WriteString("documentId", bid);
+                w.WriteString("entityGuid", b.EntityGuid);
+                w.WriteString("controllerId", b.ControllerId);
+                w.WriteString("overrideMapId", b.OverrideMapId);
+                w.WriteString("skeletonSignature", b.SkeletonSignature);
+                w.WriteNumber("revision", AssetSession.GetRevision(AnimAssetDocKind.Binding, bid));
+                w.WriteString("semanticHash", AssetSession.GetSemanticHash(AnimAssetDocKind.Binding, bid));
+                w.WriteEndObject();
+            }
+        }
+        w.WriteEndArray();
+
+        w.WritePropertyName("overrides");
+        w.WriteStartArray();
+        if (AssetSession is not null)
+        {
+            foreach (string oid in AssetSession.ListDocumentIds(AnimAssetDocKind.Override))
+            {
+                AnimatorOverrideMapDocument? ov = AssetSession.ReadOverride(oid);
+                if (ov is null) continue;
+                w.WriteStartObject();
+                w.WriteString("documentId", oid);
+                w.WriteString("baseControllerId", ov.BaseControllerId);
+                w.WriteString("skeletonSignature", ov.SkeletonSignature);
+                w.WriteNumber("entryCount", ov.Entries.Count);
+                w.WriteNumber("revision", AssetSession.GetRevision(AnimAssetDocKind.Override, oid));
+                w.WriteString("semanticHash", AssetSession.GetSemanticHash(AnimAssetDocKind.Override, oid));
+                w.WriteEndObject();
+            }
         }
         w.WriteEndArray();
         w.WriteEndObject();
@@ -212,6 +348,10 @@ public sealed class AnimationAuthoringServer : IDisposable
 
     private string HandleRead(JsonElement p)
     {
+        string docKind = ResolveDocumentKind(p);
+        if (docKind == "clip") return HandleReadClip(p);
+        if (docKind is "binding" or "override") return HandleReadAsset(p, docKind == "binding" ? AnimAssetDocKind.Binding : AnimAssetDocKind.Override);
+
         string docId = ResolveDocumentId(p);
         AnimationControllerDocument? doc = _session.Read(docId);
         if (doc is null) return MakeError("DocumentNotFound", $"Document '{docId}' is not open.");
@@ -219,6 +359,7 @@ public sealed class AnimationAuthoringServer : IDisposable
         {
             w.WriteStartObject();
             w.WriteBoolean("ok", true);
+            w.WriteString("documentKind", "controller");
             w.WriteString("document", doc.DocumentId);
             w.WriteNumber("revision", doc.Revision);
             w.WriteString("semanticHash", doc.ComputeSemanticHash());
@@ -229,11 +370,32 @@ public sealed class AnimationAuthoringServer : IDisposable
 
     private string HandleValidate(JsonElement p)
     {
+        string docKind = ResolveDocumentKind(p);
+        if (docKind == "clip")
+        {
+            if (ClipSession is null) return MakeError("DocumentNotFound", "No clip metadata session attached.");
+            string cid = GetString(p, "document") ?? GetString(p, "documentId") ?? string.Empty;
+            AnimClipValidationReport vr = ClipSession.Validate(cid);
+            return WriteJson(w =>
+            {
+                w.WriteStartObject();
+                w.WriteBoolean("ok", vr.IsValid);
+                w.WriteString("documentKind", "clip");
+                w.WriteString("document", cid);
+                w.WritePropertyName("errors");
+                WriteDiagnostics(w, vr.Errors);
+                w.WritePropertyName("warnings");
+                WriteDiagnostics(w, vr.Warnings);
+                w.WriteEndObject();
+            });
+        }
+
         string docId = ResolveDocumentId(p);
         AnimationControllerDocument? doc = _session.Read(docId);
         if (doc is null) return MakeError("DocumentNotFound", $"Document '{docId}' is not open.");
         IReadOnlyList<AnimationLibraryDocument>? libs = LibrariesProvider?.Invoke();
-        AnimationCompileResult compiled = AnimationControllerCompiler.Compile(doc, libs);
+        IReadOnlyList<AnimationClipMetadataDocument> clipMeta = GetEffectiveClipMetadata();
+        AnimationCompileResult compiled = AnimationControllerCompiler.Compile(doc, libs, null, clipMeta.Count > 0 ? clipMeta : null);
         return WriteJson(w =>
         {
             w.WriteStartObject();
@@ -255,6 +417,10 @@ public sealed class AnimationAuthoringServer : IDisposable
 
     private string HandlePreviewDiff(JsonElement p)
     {
+        string docKind = ResolveDocumentKind(p);
+        if (docKind == "clip") return HandlePreviewDiffClip(p);
+        if (docKind is "binding" or "override") return HandlePreviewDiffAsset(p, docKind == "binding" ? AnimAssetDocKind.Binding : AnimAssetDocKind.Override);
+
         string docId = ResolveDocumentId(p);
         ulong expected = GetUInt64(p, "expectedRevision");
         string reqId = GetString(p, "requestId") ?? string.Empty;
@@ -331,7 +497,8 @@ public sealed class AnimationAuthoringServer : IDisposable
             clipDurs = merged;
         }
 
-        AnimSimResult res = AnimationControllerSimulator.Simulate(doc, script, clipDurs, LibrariesProvider?.Invoke());
+        IReadOnlyList<AnimationClipMetadataDocument> clipMeta = GetEffectiveClipMetadata();
+        AnimSimResult res = AnimationControllerSimulator.Simulate(doc, script, clipDurs, LibrariesProvider?.Invoke(), null, clipMeta.Count > 0 ? clipMeta : null);
         return WriteJson(w =>
         {
             w.WriteStartObject();
@@ -434,13 +601,15 @@ public sealed class AnimationAuthoringServer : IDisposable
         });
     }
 
-    private string HandleCompare(JsonElement p)
+    private string HandleCompare(JsonElement p, out AnimStagedProposalHandoff? stagedHandoff)
     {
+        stagedHandoff = null;
         string docId = ResolveDocumentId(p);
         AnimationControllerDocument? docA = _session.Read(docId);
         if (docA is null) return MakeError("DocumentNotFound", $"Document '{docId}' is not open.");
 
         AnimationControllerDocument? docB = null;
+        List<AnimOperation>? candidateOps = null;
         if (p.TryGetProperty("candidateJson", out JsonElement cj) && cj.ValueKind == JsonValueKind.String)
         {
             docB = AnimationControllerDocument.Deserialize(cj.GetString() ?? "{}");
@@ -451,12 +620,13 @@ public sealed class AnimationAuthoringServer : IDisposable
         }
         else if (p.TryGetProperty("operations", out JsonElement opsEl) && opsEl.ValueKind == JsonValueKind.Array)
         {
+            candidateOps = ParseOperations(p);
             var tmpSession = new AnimationAuthoringSession { Policy = new AnimSessionPolicy { Mode = AnimPolicyMode.ScopedAutoApply } };
             tmpSession.Open(docA);
             AnimCommitResult applied = tmpSession.Commit(new AnimCommitRequest
             {
                 DocumentId = docA.DocumentId, ExpectedRevision = docA.Revision, RequestId = "cmp_tmp",
-                Actor = ParseActor(p), Operations = ParseOperations(p),
+                Actor = ParseActor(p), Operations = candidateOps,
             });
             if (!applied.Ok)
                 return WriteCommitResult(docA.DocumentId, applied);
@@ -466,7 +636,50 @@ public sealed class AnimationAuthoringServer : IDisposable
 
         AnimationInputScript script = ParseInputScript(p);
         IReadOnlyDictionary<string, float>? clipDurs = ParseClipDurations(p);
-        AnimSimCompareReport cmp = AnimationControllerSimulator.Compare(docA, docB, script, clipDurs, LibrariesProvider?.Invoke());
+        IReadOnlyList<AnimationClipMetadataDocument> clipMeta = GetEffectiveClipMetadata();
+        AnimSimCompareReport cmp = AnimationControllerSimulator.Compare(docA, docB, script, clipDurs, LibrariesProvider?.Invoke(), clipMeta.Count > 0 ? clipMeta : null);
+
+        bool stageRequested = p.TryGetProperty("stageForReview", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.True;
+        bool staged = false;
+        string? proposalId = null;
+        if (stageRequested && candidateOps is { Count: > 0 } && cmp.Ok)
+        {
+            AnimActorKind actor = ParseActor(p);
+            AnimPreviewResult prevRes = _session.PreviewDiff(new AnimPreviewRequest
+            {
+                DocumentId = docA.DocumentId,
+                ExpectedRevision = docA.Revision,
+                RequestId = GetString(p, "requestId") ?? string.Empty,
+                Actor = actor,
+                Scope = ParseScope(p),
+                Operations = candidateOps,
+            });
+            if (!prevRes.Ok)
+            {
+                return WriteJson(w =>
+                {
+                    w.WriteStartObject();
+                    w.WriteBoolean("ok", false);
+                    w.WriteString("document", docA.DocumentId);
+                    w.WriteBoolean("stagedForReview", false);
+                    w.WritePropertyName("diagnostics");
+                    WriteDiagnostics(w, prevRes.Diagnostics);
+                    w.WriteEndObject();
+                });
+            }
+            proposalId = "prop_" + Guid.NewGuid().ToString("N")[..10];
+            stagedHandoff = new AnimStagedProposalHandoff(
+                proposalId,
+                docA.DocumentId,
+                docA.Revision,
+                actor,
+                GetString(p, "summary") ?? "AI compare proposal",
+                candidateOps,
+                prevRes.Diffs,
+                cmp);
+            staged = true;
+        }
+
         return WriteJson(w =>
         {
             w.WriteStartObject();
@@ -478,6 +691,10 @@ public sealed class AnimationAuthoringServer : IDisposable
             w.WriteNumber("maxPhaseDelta", cmp.MaxPhaseDelta);
             w.WriteNumber("overlayWeightMaxDelta", cmp.OverlayWeightMaxDelta);
             w.WriteNumber("overlayInterruptionDiffCount", cmp.OverlayInterruptionDiffCount);
+            w.WriteNumber("totalEventsA", cmp.TotalEventsA);
+            w.WriteNumber("totalEventsB", cmp.TotalEventsB);
+            w.WriteBoolean("stagedForReview", staged);
+            if (!string.IsNullOrEmpty(proposalId)) w.WriteString("proposalId", proposalId);
             w.WritePropertyName("duplicateEventTicksA");
             w.WriteStartArray();
             foreach (ulong t in cmp.DuplicateEventTicksA) w.WriteNumberValue(t);
@@ -485,6 +702,18 @@ public sealed class AnimationAuthoringServer : IDisposable
             w.WritePropertyName("duplicateEventTicksB");
             w.WriteStartArray();
             foreach (ulong t in cmp.DuplicateEventTicksB) w.WriteNumberValue(t);
+            w.WriteEndArray();
+            w.WritePropertyName("stateFirstEntryDiffs");
+            w.WriteStartArray();
+            foreach (AnimStateFirstEntryDiff sd in cmp.StateFirstEntryDiffs)
+            {
+                w.WriteStartObject();
+                w.WriteString("stateName", sd.StateName);
+                if (sd.FirstTickA.HasValue) w.WriteNumber("firstTickA", sd.FirstTickA.Value);
+                if (sd.FirstTickB.HasValue) w.WriteNumber("firstTickB", sd.FirstTickB.Value);
+                if (sd.DeltaTicks.HasValue) w.WriteNumber("deltaTicks", sd.DeltaTicks.Value);
+                w.WriteEndObject();
+            }
             w.WriteEndArray();
             w.WritePropertyName("tickDiffs");
             w.WriteStartArray();
@@ -627,7 +856,8 @@ public sealed class AnimationAuthoringServer : IDisposable
             {
                 ulong targetTick = tickEl.GetUInt64();
                 AnimationInputScript script = ParseInputScript(p);
-                AnimSimResult sim = AnimationControllerSimulator.Simulate(doc, script, ParseClipDurations(p), LibrariesProvider?.Invoke());
+                IReadOnlyList<AnimationClipMetadataDocument> clipMeta = GetEffectiveClipMetadata();
+                AnimSimResult sim = AnimationControllerSimulator.Simulate(doc, script, ParseClipDurations(p), LibrariesProvider?.Invoke(), null, clipMeta.Count > 0 ? clipMeta : null);
                 AnimSimTickSnapshot? snap = sim.Ticks.FirstOrDefault(t => t.Tick == targetTick);
                 if (snap is not null)
                 {
@@ -717,6 +947,10 @@ public sealed class AnimationAuthoringServer : IDisposable
 
     private string HandleCommit(JsonElement p, out (string Doc, ulong Rev)? changed)
     {
+        string docKind = ResolveDocumentKind(p);
+        if (docKind == "clip") return HandleCommitClip(p, out changed);
+        if (docKind is "binding" or "override") return HandleCommitAsset(p, docKind == "binding" ? AnimAssetDocKind.Binding : AnimAssetDocKind.Override, out changed);
+
         string docId = ResolveDocumentId(p);
         AnimCommitResult res = _session.Commit(new AnimCommitRequest
         {
@@ -734,6 +968,10 @@ public sealed class AnimationAuthoringServer : IDisposable
 
     private string HandleUndo(JsonElement p, out (string Doc, ulong Rev)? changed)
     {
+        string docKind = ResolveDocumentKind(p);
+        if (docKind == "clip") return HandleUndoRedoClip(p, isUndo: true, out changed);
+        if (docKind is "binding" or "override") return HandleUndoRedoAsset(p, docKind == "binding" ? AnimAssetDocKind.Binding : AnimAssetDocKind.Override, isUndo: true, out changed);
+
         string docId = ResolveDocumentId(p);
         ulong? targetRev = p.TryGetProperty("targetRevision", out JsonElement tr) && tr.ValueKind == JsonValueKind.Number ? tr.GetUInt64() : null;
         AnimActorKind? filter = p.TryGetProperty("actorFilter", out JsonElement af) && af.ValueKind == JsonValueKind.String &&
@@ -755,6 +993,10 @@ public sealed class AnimationAuthoringServer : IDisposable
 
     private string HandleRedo(JsonElement p, out (string Doc, ulong Rev)? changed)
     {
+        string docKind = ResolveDocumentKind(p);
+        if (docKind == "clip") return HandleUndoRedoClip(p, isUndo: false, out changed);
+        if (docKind is "binding" or "override") return HandleUndoRedoAsset(p, docKind == "binding" ? AnimAssetDocKind.Binding : AnimAssetDocKind.Override, isUndo: false, out changed);
+
         string docId = ResolveDocumentId(p);
         ulong? targetRev = p.TryGetProperty("targetRevision", out JsonElement tr) && tr.ValueKind == JsonValueKind.Number ? tr.GetUInt64() : null;
         AnimActorKind? filter = p.TryGetProperty("actorFilter", out JsonElement af) && af.ValueKind == JsonValueKind.String &&
@@ -776,6 +1018,10 @@ public sealed class AnimationAuthoringServer : IDisposable
 
     private string HandleSave(JsonElement p, out (string Doc, ulong Rev, string? Path)? saved)
     {
+        string docKind = ResolveDocumentKind(p);
+        if (docKind == "clip") return HandleSaveClip(p, out saved);
+        if (docKind is "binding" or "override") return HandleSaveAsset(p, docKind == "binding" ? AnimAssetDocKind.Binding : AnimAssetDocKind.Override, out saved);
+
         saved = null;
         string docId = ResolveDocumentId(p);
         AnimActorKind actor = ParseActor(p);
@@ -786,18 +1032,277 @@ public sealed class AnimationAuthoringServer : IDisposable
         bool force = p.TryGetProperty("forceOverwrite", out JsonElement fo) && fo.ValueKind == JsonValueKind.True;
         AnimSaveResult res = _session.Save(docId, path, force);
         if (res.Ok) saved = (docId, res.SavedRevision, res.Path);
+        return WriteSaveResult(docId, res);
+    }
+
+    private static string ResolveDocumentKind(JsonElement p) =>
+        (GetString(p, "documentKind") ?? "controller").Trim().ToLowerInvariant();
+
+    private IReadOnlyList<AnimationClipMetadataDocument> GetEffectiveClipMetadata()
+    {
+        var byKey = new Dictionary<string, AnimationClipMetadataDocument>(StringComparer.Ordinal);
+        if (ClipMetadataProvider is not null)
+        {
+            foreach (AnimationClipMetadataDocument m in ClipMetadataProvider.Invoke())
+                byKey[AnimationProjectIndex.ClipIdentityKey(m.SourceGuid, m.ClipId)] = m;
+        }
+        if (ClipSession is not null)
+        {
+            foreach (string id in ClipSession.ListDocumentIds())
+            {
+                if (ClipSession.Read(id) is { } doc)
+                    byKey[AnimationProjectIndex.ClipIdentityKey(doc.SourceGuid, doc.ClipId)] = doc;
+            }
+        }
+        return byKey.Values.ToArray();
+    }
+
+    private string HandleReadClip(JsonElement p)
+    {
+        if (ClipSession is null) return MakeError("DocumentNotFound", "No clip metadata session attached.");
+        string docId = GetString(p, "document") ?? GetString(p, "documentId") ?? string.Empty;
+        AnimationClipMetadataDocument? doc = ClipSession.Read(docId);
+        if (doc is null) return MakeError("DocumentNotFound", $"Clip metadata '{docId}' is not open.");
+        return WriteJson(w =>
+        {
+            w.WriteStartObject();
+            w.WriteBoolean("ok", true);
+            w.WriteString("documentKind", "clip");
+            w.WriteString("document", doc.DocumentId);
+            w.WriteNumber("revision", doc.Revision);
+            w.WriteString("semanticHash", doc.ComputeSemanticHash());
+            w.WriteString("json", doc.Serialize());
+            w.WriteEndObject();
+        });
+    }
+
+    private string HandlePreviewDiffClip(JsonElement p)
+    {
+        if (ClipSession is null) return MakeError("DocumentNotFound", "No clip metadata session attached.");
+        string docId = GetString(p, "document") ?? GetString(p, "documentId") ?? string.Empty;
+        AnimPreviewResult res = ClipSession.PreviewDiff(new AnimClipCommitRequest
+        {
+            DocumentId = docId,
+            ExpectedRevision = GetUInt64(p, "expectedRevision"),
+            RequestId = GetString(p, "requestId") ?? string.Empty,
+            Actor = ParseActor(p),
+            Operations = ParseClipOperations(p),
+        });
         return WriteJson(w =>
         {
             w.WriteStartObject();
             w.WriteBoolean("ok", res.Ok);
+            w.WriteString("documentKind", "clip");
             w.WriteString("document", docId);
-            w.WriteNumber("savedRevision", res.SavedRevision);
-            if (!string.IsNullOrEmpty(res.Path)) w.WriteString("path", res.Path);
-            if (!string.IsNullOrEmpty(res.FileDigest)) w.WriteString("fileDigest", res.FileDigest);
+            w.WriteNumber("currentRevision", res.CurrentRevision);
+            w.WriteString("candidateSemanticHash", res.CandidateSemanticHash);
+            w.WritePropertyName("diffs");
+            WriteDiffs(w, res.Diffs);
             w.WritePropertyName("diagnostics");
             WriteDiagnostics(w, res.Diagnostics);
             w.WriteEndObject();
         });
+    }
+
+    private string HandleCommitClip(JsonElement p, out (string Doc, ulong Rev)? changed)
+    {
+        changed = null;
+        if (ClipSession is null) return MakeError("DocumentNotFound", "No clip metadata session attached.");
+        ClipSession.AiPolicyMode = _session.Policy.Mode;
+        string docId = GetString(p, "document") ?? GetString(p, "documentId") ?? string.Empty;
+        AnimCommitResult res = ClipSession.Commit(new AnimClipCommitRequest
+        {
+            DocumentId = docId,
+            ExpectedRevision = GetUInt64(p, "expectedRevision"),
+            RequestId = GetString(p, "requestId") ?? string.Empty,
+            Actor = ParseActor(p),
+            Summary = GetString(p, "summary") ?? string.Empty,
+            Operations = ParseClipOperations(p),
+        });
+        changed = res.Ok && !res.Replayed ? (docId, res.Revision) : null;
+        return WriteCommitResult(docId, res);
+    }
+
+    private string HandleUndoRedoClip(JsonElement p, bool isUndo, out (string Doc, ulong Rev)? changed)
+    {
+        changed = null;
+        if (ClipSession is null) return MakeError("DocumentNotFound", "No clip metadata session attached.");
+        ClipSession.AiPolicyMode = _session.Policy.Mode;
+        string docId = GetString(p, "document") ?? GetString(p, "documentId") ?? string.Empty;
+        AnimationClipMetadataDocument? cur = ClipSession.Read(docId);
+        if (cur is null) return MakeError("DocumentNotFound", $"Clip metadata '{docId}' is not open.");
+        ulong expected = GetUInt64(p, "expectedRevision");
+        if (expected != 0UL && expected != cur.Revision)
+        {
+            return WriteCommitResult(docId, new AnimCommitResult
+            {
+                Ok = false, Revision = cur.Revision, Actor = ParseActor(p),
+                Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.StaleRevision, docId, "revision", Expected: expected.ToString(CultureInfo.InvariantCulture), Actual: cur.Revision.ToString(CultureInfo.InvariantCulture), Message: $"Expected revision {expected}, current is {cur.Revision}.") },
+            });
+        }
+        AnimCommitResult res = isUndo
+            ? ClipSession.Undo(docId, ParseActor(p), _session.Policy.AllowAiUndoHumanCommits)
+            : ClipSession.Redo(docId, ParseActor(p), _session.Policy.AllowAiUndoHumanCommits);
+        changed = res.Ok ? (docId, res.Revision) : null;
+        return WriteCommitResult(docId, res);
+    }
+
+    private string HandleSaveClip(JsonElement p, out (string Doc, ulong Rev, string? Path)? saved)
+    {
+        saved = null;
+        if (ClipSession is null) return MakeError("DocumentNotFound", "No clip metadata session attached.");
+        string docId = GetString(p, "document") ?? GetString(p, "documentId") ?? string.Empty;
+        if (ParseActor(p) == AnimActorKind.Ai && !_session.Policy.AllowAiDiskSave)
+            return MakeError("ScopeDenied", "AI disk save is disabled by session policy.");
+        string? path = GetString(p, "path");
+        bool force = p.TryGetProperty("forceOverwrite", out JsonElement fo) && fo.ValueKind == JsonValueKind.True;
+        AnimSaveResult res = ClipSession.Save(docId, path, force);
+        if (res.Ok) saved = (docId, res.SavedRevision, res.Path);
+        return WriteSaveResult(docId, res);
+    }
+
+    private string HandleReadAsset(JsonElement p, AnimAssetDocKind kind)
+    {
+        if (AssetSession is null) return MakeError("DocumentNotFound", "No binding/override asset session attached.");
+        string docId = GetString(p, "document") ?? GetString(p, "documentId") ?? string.Empty;
+        string? json = kind == AnimAssetDocKind.Binding
+            ? AssetSession.ReadBinding(docId)?.Serialize()
+            : AssetSession.ReadOverride(docId)?.Serialize();
+        if (json is null) return MakeError("DocumentNotFound", $"{kind} '{docId}' is not open.");
+        return WriteJson(w =>
+        {
+            w.WriteStartObject();
+            w.WriteBoolean("ok", true);
+            w.WriteString("documentKind", kind == AnimAssetDocKind.Binding ? "binding" : "override");
+            w.WriteString("document", docId);
+            w.WriteNumber("revision", AssetSession.GetRevision(kind, docId));
+            w.WriteString("semanticHash", AssetSession.GetSemanticHash(kind, docId));
+            w.WriteString("json", json);
+            w.WriteEndObject();
+        });
+    }
+
+    private string HandlePreviewDiffAsset(JsonElement p, AnimAssetDocKind kind)
+    {
+        if (AssetSession is null) return MakeError("DocumentNotFound", "No binding/override asset session attached.");
+        string docId = GetString(p, "document") ?? GetString(p, "documentId") ?? string.Empty;
+        AnimPreviewResult res = AssetSession.PreviewDiff(new AnimAssetCommitRequest
+        {
+            DocumentId = docId, Kind = kind,
+            ExpectedRevision = GetUInt64(p, "expectedRevision"),
+            RequestId = GetString(p, "requestId") ?? string.Empty,
+            Actor = ParseActor(p),
+            Operations = ParseAssetOperations(p),
+        });
+        return WriteJson(w =>
+        {
+            w.WriteStartObject();
+            w.WriteBoolean("ok", res.Ok);
+            w.WriteString("documentKind", kind == AnimAssetDocKind.Binding ? "binding" : "override");
+            w.WriteString("document", docId);
+            w.WriteNumber("currentRevision", res.CurrentRevision);
+            w.WriteString("candidateSemanticHash", res.CandidateSemanticHash);
+            w.WritePropertyName("diffs");
+            WriteDiffs(w, res.Diffs);
+            w.WritePropertyName("diagnostics");
+            WriteDiagnostics(w, res.Diagnostics);
+            w.WriteEndObject();
+        });
+    }
+
+    private string HandleCommitAsset(JsonElement p, AnimAssetDocKind kind, out (string Doc, ulong Rev)? changed)
+    {
+        changed = null;
+        if (AssetSession is null) return MakeError("DocumentNotFound", "No binding/override asset session attached.");
+        AssetSession.Policy = _session.Policy;
+        string docId = GetString(p, "document") ?? GetString(p, "documentId") ?? string.Empty;
+        AnimCommitResult res = AssetSession.Commit(new AnimAssetCommitRequest
+        {
+            DocumentId = docId, Kind = kind,
+            ExpectedRevision = GetUInt64(p, "expectedRevision"),
+            RequestId = GetString(p, "requestId") ?? string.Empty,
+            Actor = ParseActor(p),
+            Summary = GetString(p, "summary") ?? string.Empty,
+            Operations = ParseAssetOperations(p),
+        });
+        changed = res.Ok && !res.Replayed ? (docId, res.Revision) : null;
+        return WriteCommitResult(docId, res);
+    }
+
+    private string HandleUndoRedoAsset(JsonElement p, AnimAssetDocKind kind, bool isUndo, out (string Doc, ulong Rev)? changed)
+    {
+        changed = null;
+        if (AssetSession is null) return MakeError("DocumentNotFound", "No binding/override asset session attached.");
+        AssetSession.Policy = _session.Policy;
+        string docId = GetString(p, "document") ?? GetString(p, "documentId") ?? string.Empty;
+        ulong? targetRev = p.TryGetProperty("targetRevision", out JsonElement tr) && tr.ValueKind == JsonValueKind.Number ? tr.GetUInt64() : null;
+        AnimActorKind? filter = p.TryGetProperty("actorFilter", out JsonElement af) && af.ValueKind == JsonValueKind.String &&
+            Enum.TryParse<AnimActorKind>(af.GetString(), ignoreCase: true, out AnimActorKind parsed) ? parsed : null;
+        var req = new AnimAssetUndoRequest
+        {
+            DocumentId = docId, Kind = kind,
+            ExpectedRevision = GetUInt64(p, "expectedRevision"),
+            RequestId = GetString(p, "requestId") ?? string.Empty,
+            Actor = ParseActor(p),
+            TargetRevision = targetRev,
+            ActorFilter = filter,
+        };
+        AnimCommitResult res = isUndo ? AssetSession.Undo(req) : AssetSession.Redo(req);
+        changed = res.Ok && !res.Replayed ? (docId, res.Revision) : null;
+        return WriteCommitResult(docId, res);
+    }
+
+    private string HandleSaveAsset(JsonElement p, AnimAssetDocKind kind, out (string Doc, ulong Rev, string? Path)? saved)
+    {
+        saved = null;
+        if (AssetSession is null) return MakeError("DocumentNotFound", "No binding/override asset session attached.");
+        AssetSession.Policy = _session.Policy;
+        string docId = GetString(p, "document") ?? GetString(p, "documentId") ?? string.Empty;
+        AnimActorKind actor = ParseActor(p);
+        if (actor == AnimActorKind.Ai && !_session.Policy.AllowAiDiskSave)
+            return MakeError("ScopeDenied", "AI disk save is disabled by session policy.");
+        string? path = GetString(p, "path");
+        bool force = p.TryGetProperty("forceOverwrite", out JsonElement fo) && fo.ValueKind == JsonValueKind.True;
+        AnimSaveResult res = AssetSession.Save(kind, docId, path, force, actor);
+        if (res.Ok) saved = (docId, res.SavedRevision, res.Path);
+        return WriteSaveResult(docId, res);
+    }
+
+    private static string WriteSaveResult(string docId, AnimSaveResult res) => WriteJson(w =>
+    {
+        w.WriteStartObject();
+        w.WriteBoolean("ok", res.Ok);
+        w.WriteString("document", docId);
+        w.WriteNumber("savedRevision", res.SavedRevision);
+        if (!string.IsNullOrEmpty(res.Path)) w.WriteString("path", res.Path);
+        if (!string.IsNullOrEmpty(res.FileDigest)) w.WriteString("fileDigest", res.FileDigest);
+        w.WritePropertyName("diagnostics");
+        WriteDiagnostics(w, res.Diagnostics);
+        w.WriteEndObject();
+    });
+
+    private static List<AnimClipOperation> ParseClipOperations(JsonElement p)
+    {
+        var ops = new List<AnimClipOperation>();
+        if (!p.TryGetProperty("operations", out JsonElement arr) || arr.ValueKind != JsonValueKind.Array) return ops;
+        foreach (JsonElement item in arr.EnumerateArray())
+        {
+            AnimClipOperation? op = JsonSerializer.Deserialize<AnimClipOperation>(item.GetRawText(), AnimationControllerDocument.JsonOptions);
+            if (op is not null) ops.Add(op);
+        }
+        return ops;
+    }
+
+    private static List<AnimAssetOperation> ParseAssetOperations(JsonElement p)
+    {
+        var ops = new List<AnimAssetOperation>();
+        if (!p.TryGetProperty("operations", out JsonElement arr) || arr.ValueKind != JsonValueKind.Array) return ops;
+        foreach (JsonElement item in arr.EnumerateArray())
+        {
+            AnimAssetOperation? op = JsonSerializer.Deserialize<AnimAssetOperation>(item.GetRawText(), AnimationControllerDocument.JsonOptions);
+            if (op is not null) ops.Add(op);
+        }
+        return ops;
     }
 
     private string ResolveDocumentId(JsonElement p)

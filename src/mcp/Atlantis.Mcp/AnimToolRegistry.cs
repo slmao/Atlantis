@@ -45,6 +45,8 @@ internal sealed class LoopbackAnimMcpBackend : IAnimMcpBackend
 internal sealed class LocalDirectoryAnimMcpBackend : IAnimMcpBackend
 {
     private readonly AnimationAuthoringSession _session = new();
+    private readonly AnimationClipMetadataSession _clipSession = new();
+    private readonly AnimationAssetDocumentSession _assetSession = new();
     private readonly List<AnimationLibraryDocument> _libraries = new();
     private readonly AnimationAuthoringServer _server;
     private readonly AnimationAuthoringClient _client;
@@ -56,15 +58,26 @@ internal sealed class LocalDirectoryAnimMcpBackend : IAnimMcpBackend
             throw new DirectoryNotFoundException($"Animation directory not found: {animDir}");
 
         _session.Policy = policy ?? new AnimSessionPolicy();
+        _clipSession.AiPolicyMode = _session.Policy.Mode;
+        _assetSession.Policy = _session.Policy;
+
         AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(animDir);
         foreach (AnimIndexedFile<AnimationControllerDocument> ctrl in snapshot.Controllers)
             _ = _session.OpenFile(ctrl.Path);
         foreach (AnimIndexedFile<AnimationLibraryDocument> lib in snapshot.Libraries)
             _libraries.Add(lib.Document);
+        foreach (AnimIndexedFile<AnimationClipMetadataDocument> cm in snapshot.ClipMetadata)
+            _clipSession.Open(cm.Document, string.IsNullOrWhiteSpace(cm.Path) ? null : cm.Path);
+        foreach (AnimIndexedFile<AnimatorBindingDocument> b in snapshot.Bindings)
+            _assetSession.OpenBinding(b.Document, string.IsNullOrWhiteSpace(b.Path) ? null : b.Path);
+        foreach (AnimIndexedFile<AnimatorOverrideMapDocument> o in snapshot.Overrides)
+            _assetSession.OpenOverride(o.Document, string.IsNullOrWhiteSpace(o.Path) ? null : o.Path);
 
         _server = new AnimationAuthoringServer(_session, projectRoot: animDir)
         {
             LibrariesProvider = () => _libraries,
+            ClipSession = _clipSession,
+            AssetSession = _assetSession,
         };
         _client = new AnimationAuthoringClient(_server.Discovery);
     }
@@ -96,38 +109,38 @@ internal sealed class AnimToolRegistry
     private static readonly (string Name, string WireMethod, string Description, string SchemaJson)[] Specs =
     [
         ("anim.describe", "anim.describe",
-            "List open animation controller documents, revisions, semantic hashes, libraries, and policy.",
+            "List open animation documents (controllers, clips, bindings, overrides), revisions, semantic hashes, library clips, skeleton bones, legal operationKinds, and policy.",
             """{"type":"object","properties":{"document":{"type":"string"}},"additionalProperties":false}"""),
         ("anim.read", "anim.read",
-            "Read one animation controller document's canonical JSON, revision, and semantic hash.",
-            """{"type":"object","properties":{"document":{"type":"string"}},"required":["document"],"additionalProperties":false}"""),
+            "Read one animation document's canonical JSON, revision, and semantic hash (controller by default, or clip/binding/override via documentKind).",
+            """{"type":"object","properties":{"document":{"type":"string"},"documentKind":{"type":"string","enum":["controller","clip","binding","override"]}},"required":["document"],"additionalProperties":false}"""),
         ("anim.validate", "anim.validate",
-            "Validate and dry-compile an animation controller, returning structured errors, warnings, and required clip IDs.",
-            """{"type":"object","properties":{"document":{"type":"string"}},"required":["document"],"additionalProperties":false}"""),
+            "Validate and dry-compile an animation controller or clip metadata document, returning structured errors, warnings, and required clip IDs.",
+            """{"type":"object","properties":{"document":{"type":"string"},"documentKind":{"type":"string","enum":["controller","clip"]}},"required":["document"],"additionalProperties":false}"""),
         ("anim.preview_diff", "anim.previewDiff",
-            "Dry-run a candidate animation controller transaction without advancing revision.",
-            """{"type":"object","properties":{"document":{"type":"string"},"expectedRevision":{"type":"integer"},"requestId":{"type":"string"},"operations":{"type":"array"},"scope":{"type":"object"}},"required":["document","expectedRevision","operations"],"additionalProperties":false}"""),
+            "Dry-run a candidate animation transaction without advancing revision (controller, clip, binding, or override via documentKind).",
+            """{"type":"object","properties":{"document":{"type":"string"},"documentKind":{"type":"string","enum":["controller","clip","binding","override"]},"expectedRevision":{"type":"integer"},"requestId":{"type":"string"},"operations":{"type":"array"},"scope":{"type":"object"}},"required":["document","expectedRevision","operations"],"additionalProperties":false}"""),
         ("anim.simulate", "anim.simulate",
             "Run deterministic fixed-step state-machine simulation with an input script or inline parameter sequence.",
             """{"type":"object","properties":{"document":{"type":"string"},"script":{"type":"object"},"scriptJson":{"type":"string"},"fixedDeltaSeconds":{"type":"number"},"tickCount":{"type":"integer"},"initialFloats":{"type":"object"},"initialInts":{"type":"object"},"initialBools":{"type":"object"},"events":{"type":"array"},"clipDurations":{"type":"object"}},"required":["document"],"additionalProperties":false}"""),
         ("anim.compare", "anim.compare",
-            "Run deterministic A/B comparison of current document against candidate operations/JSON over the same speed curve, reporting per-tick weight, phase, and duplicate-event diffs.",
-            """{"type":"object","properties":{"document":{"type":"string"},"candidateDocument":{"type":"string"},"candidateJson":{"type":"string"},"operations":{"type":"array"},"script":{"type":"object"},"scriptJson":{"type":"string"},"fixedDeltaSeconds":{"type":"number"},"tickCount":{"type":"integer"},"initialFloats":{"type":"object"},"initialInts":{"type":"object"},"initialBools":{"type":"object"},"events":{"type":"array"},"clipDurations":{"type":"object"}},"required":["document"],"additionalProperties":false}"""),
+            "Run deterministic A/B comparison of current document against candidate operations/JSON over the same speed curve, reporting state entry tick deltas, weight/phase/duplicate-event diffs, and optional stageForReview handoff.",
+            """{"type":"object","properties":{"document":{"type":"string"},"candidateDocument":{"type":"string"},"candidateJson":{"type":"string"},"operations":{"type":"array"},"stageForReview":{"type":"boolean"},"summary":{"type":"string"},"requestId":{"type":"string"},"scope":{"type":"object"},"script":{"type":"object"},"scriptJson":{"type":"string"},"fixedDeltaSeconds":{"type":"number"},"tickCount":{"type":"integer"},"initialFloats":{"type":"object"},"initialInts":{"type":"object"},"initialBools":{"type":"object"},"events":{"type":"array"},"clipDurations":{"type":"object"}},"required":["document"],"additionalProperties":false}"""),
         ("anim.inspect", "anim.inspect",
             "Inspect a state, transition, bone mask, socket, overlay slot, or missed-edge condition explanation at a tick.",
             """{"type":"object","properties":{"document":{"type":"string"},"stateId":{"type":"string"},"transitionId":{"type":"string"},"maskId":{"type":"string"},"socketId":{"type":"string"},"tick":{"type":"integer"},"script":{"type":"object"},"scriptJson":{"type":"string"}},"required":["document"],"additionalProperties":false}"""),
         ("anim.commit", "anim.commit",
-            "Commit one atomic scoped animation controller transaction with optimistic revision and idempotent requestId.",
-            """{"type":"object","properties":{"document":{"type":"string"},"expectedRevision":{"type":"integer"},"requestId":{"type":"string"},"summary":{"type":"string"},"operations":{"type":"array"},"scope":{"type":"object"}},"required":["document","expectedRevision","requestId","operations"],"additionalProperties":false}"""),
+            "Commit one atomic scoped animation transaction with optimistic revision and idempotent requestId (controller, clip, binding, or override via documentKind).",
+            """{"type":"object","properties":{"document":{"type":"string"},"documentKind":{"type":"string","enum":["controller","clip","binding","override"]},"expectedRevision":{"type":"integer"},"requestId":{"type":"string"},"summary":{"type":"string"},"operations":{"type":"array"},"scope":{"type":"object"}},"required":["document","expectedRevision","requestId","operations"],"additionalProperties":false}"""),
         ("anim.undo", "anim.undo",
-            "Selectively undo an animation controller transaction via forward-revision inverse without reverting unrelated edits.",
-            """{"type":"object","properties":{"document":{"type":"string"},"expectedRevision":{"type":"integer"},"requestId":{"type":"string"},"targetRevision":{"type":"integer"},"actorFilter":{"type":"string"}},"required":["document","expectedRevision","requestId"],"additionalProperties":false}"""),
+            "Selectively undo an animation transaction via forward-revision inverse without reverting unrelated edits.",
+            """{"type":"object","properties":{"document":{"type":"string"},"documentKind":{"type":"string","enum":["controller","clip","binding","override"]},"expectedRevision":{"type":"integer"},"requestId":{"type":"string"},"targetRevision":{"type":"integer"},"actorFilter":{"type":"string"}},"required":["document","expectedRevision","requestId"],"additionalProperties":false}"""),
         ("anim.redo", "anim.redo",
-            "Redo a previously undone animation controller transaction via forward-revision replay.",
-            """{"type":"object","properties":{"document":{"type":"string"},"expectedRevision":{"type":"integer"},"requestId":{"type":"string"},"targetRevision":{"type":"integer"},"actorFilter":{"type":"string"}},"required":["document","expectedRevision","requestId"],"additionalProperties":false}"""),
+            "Redo a previously undone animation transaction via forward-revision replay.",
+            """{"type":"object","properties":{"document":{"type":"string"},"documentKind":{"type":"string","enum":["controller","clip","binding","override"]},"expectedRevision":{"type":"integer"},"requestId":{"type":"string"},"targetRevision":{"type":"integer"},"actorFilter":{"type":"string"}},"required":["document","expectedRevision","requestId"],"additionalProperties":false}"""),
         ("anim.save", "anim.save",
-            "Atomically save one animation controller document to disk (never implicit on commit).",
-            """{"type":"object","properties":{"document":{"type":"string"},"path":{"type":"string"},"forceOverwrite":{"type":"boolean"}},"required":["document"],"additionalProperties":false}"""),
+            "Atomically save one animation document to disk (never implicit on commit; requires AllowAiDiskSave).",
+            """{"type":"object","properties":{"document":{"type":"string"},"documentKind":{"type":"string","enum":["controller","clip","binding","override"]},"path":{"type":"string"},"forceOverwrite":{"type":"boolean"}},"required":["document"],"additionalProperties":false}"""),
     ];
 
     internal static ImmutableArray<Tool> Tools { get; } = Specs.Select(static s => new Tool

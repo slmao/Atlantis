@@ -1244,6 +1244,22 @@ public sealed class AnimationAuthoringSession
                     return Fail(o, AnimErrorCode.ValidationFailed, t.Id, op.Field, $"Invalid bool '{newVal}'.");
                 t.CanTransitionToSelf = self;
                 break;
+            case "conditions":
+                oldVal = JsonSerializer.Serialize(t.Conditions, AnimationControllerDocument.JsonOptions);
+                if (!CheckExpected(op.ExpectedValue, oldVal, t.Id, op.Field, o)) return false;
+                try
+                {
+                    List<AnimConditionDoc>? parsedConds = JsonSerializer.Deserialize<List<AnimConditionDoc>>(
+                        newVal ?? "[]", AnimationControllerDocument.JsonOptions);
+                    if (parsedConds is null)
+                        return Fail(o, AnimErrorCode.ValidationFailed, t.Id, op.Field, "Invalid conditions JSON array.");
+                    t.Conditions = parsedConds.Select(static c => c.Clone()).ToList();
+                }
+                catch (Exception ex)
+                {
+                    return Fail(o, AnimErrorCode.ValidationFailed, t.Id, op.Field, $"Invalid conditions JSON: {ex.Message}");
+                }
+                break;
             default:
                 return Fail(o, AnimErrorCode.ValidationFailed, t.Id, op.Field, $"Unknown transition field '{op.Field}'.");
         }

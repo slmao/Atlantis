@@ -739,7 +739,7 @@ public sealed class AnimationEditorWindow : Window
         RebuildClipInspectorCards();
 
         string validity = _ws.Validation.IsValid ? "Valid" : $"Draft Errors ({_ws.Validation.Errors.Count})";
-        _sbLeft.Text = $"● {validity}";
+        _sbLeft.Text = $"● {validity} · Source: {_ws.PreviewSourceKind}";
         _sbLeft.Foreground = _ws.Validation.IsValid ? UiEditorTheme.SuccessText : UiEditorTheme.ErrorText;
         _sbCenter.Text = $"Clip: {_ws.Document?.ClipName ?? "none"}  ·  {_ws.Document?.Events.Count ?? 0} events  ·  {_ws.Document?.Slices.Count ?? 0} slices";
         _sbRight.Text = $"Rev r{_ws.Revision} (LastGood r{_ws.LastGoodRevision})  ·  Undo {_ws.UndoDepth} / Redo {_ws.RedoDepth}";
@@ -920,6 +920,11 @@ public sealed class AnimationEditorWindow : Window
                 diagCount++;
             }
         }
+        foreach (string missing in _ws.MissingAssetPrompts)
+        {
+            diagBody.Children.Add(MakeDiagRow($"[MISSING] {missing}", isError: false, null));
+            diagCount++;
+        }
         foreach (AnimDiagnostic d in _ws.IndexDiagnostics)
         {
             bool isConflict = string.Equals(d.Field, "clipMetadata.conflict", StringComparison.Ordinal);
@@ -958,7 +963,7 @@ public sealed class AnimationEditorWindow : Window
         RebuildControllerRightCards(doc);
 
         string compileStatus = _ctrl.LastCompile.Ok ? $"Compiled OK ({_ctrl.Warnings.Count} warn)" : $"Compile Errors ({_ctrl.Errors.Count})";
-        _sbLeft.Text = _ctrl.LastCompile.Ok ? $"● {compileStatus}" : $"● {compileStatus}";
+        _sbLeft.Text = $"● {compileStatus} · Source: {_ctrl.PreviewSourceKind}";
         _sbLeft.Foreground = _ctrl.LastCompile.Ok ? UiEditorTheme.SuccessText : UiEditorTheme.ErrorText;
         string saveInfo = _lastSaveBanner is not null ? $"  ·  {_lastSaveBanner}" : string.Empty;
         _sbCenter.Text = $"Controller: {doc?.DocumentId ?? "none"}{(_ctrl.HasUnsavedChanges ? "*" : "")}  ·  Mode: {_ctrl.Mode}  ·  Preview #{_ctrl.PreviewSessionId}{saveInfo}";
@@ -1042,7 +1047,42 @@ public sealed class AnimationEditorWindow : Window
         {
             paramsStack.Children.Add(new TextBlock { Text = "No parameters defined.", FontSize = 11, Foreground = UiEditorTheme.Dim });
         }
+        if (doc is not null)
+        {
+            var addParamRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            addParamRow.Children.Add(AnimEditorTheme.MakeToolButton(AnimEditorTheme.IconPlus, "Float", () =>
+            {
+                string pName = $"Param{doc.Parameters.Count + 1}";
+                _ctrl.AddParameter(new AnimParameterDoc { Id = "p_" + pName.ToLowerInvariant(), Name = pName, Kind = AnimParamKind.Float });
+            }, height: 22));
+            addParamRow.Children.Add(AnimEditorTheme.MakeToolButton(AnimEditorTheme.IconPlus, "Bool", () =>
+            {
+                string pName = $"Flag{doc.Parameters.Count + 1}";
+                _ctrl.AddParameter(new AnimParameterDoc { Id = "p_" + pName.ToLowerInvariant(), Name = pName, Kind = AnimParamKind.Bool });
+            }, height: 22));
+            addParamRow.Children.Add(AnimEditorTheme.MakeToolButton(AnimEditorTheme.IconPlus, "Trigger", () =>
+            {
+                string pName = $"Trig{doc.Parameters.Count + 1}";
+                _ctrl.AddParameter(new AnimParameterDoc { Id = "p_" + pName.ToLowerInvariant(), Name = pName, Kind = AnimParamKind.Trigger });
+            }, height: 22));
+            paramsStack.Children.Add(addParamRow);
+        }
         _ctrlLeftCards.Children.Add(UiEditorTheme.CreateCard("LIVE PARAMETERS", $"{doc?.Parameters.Count ?? 0}", UiEditorTheme.CyanText, paramsStack));
+
+        // Optional Character Binding selector card (Spec 0308 R2).
+        if (_ctrl.Bindings.Count > 0)
+        {
+            var bindStack = new StackPanel { Spacing = 4 };
+            foreach (AnimatorBindingDocument b in _ctrl.Bindings)
+            {
+                string bid = b.BindingId;
+                bool active = string.Equals(_ctrl.ActiveBindingId, bid, StringComparison.Ordinal);
+                var bBtn = AnimEditorTheme.MakeToolButton(null, $"{bid} -> {b.ControllerId}", () => _ctrl.SelectBinding(bid), primary: active, height: 24);
+                bBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+                bindStack.Children.Add(bBtn);
+            }
+            _ctrlLeftCards.Children.Add(UiEditorTheme.CreateCard("CHARACTER BINDINGS", $"{_ctrl.Bindings.Count}", UiEditorTheme.ComponentText, bindStack));
+        }
 
         // Card 3: Library Clips (+ Add State).
         var clipsStack = new StackPanel { Spacing = 4 };
@@ -1095,9 +1135,73 @@ public sealed class AnimationEditorWindow : Window
             return;
         }
 
+        if (_ctrl.StagedProposal is { } staged)
+            BuildStagedProposalReviewCard(staged);
+        else if (_ctrl.LastAiCommitRevision.HasValue)
+        {
+            var aiRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            aiRow.Children.Add(AnimEditorTheme.MakeToolButton(UiEditorTheme.IconUndo, $"Undo AI Tx r{_ctrl.LastAiCommitRevision.Value}", () => _ctrl.UndoAiTransaction(), height: 24));
+            _ctrlRightCards.Children.Add(UiEditorTheme.CreateCard("AI CO-AUTHORING", "COMMITTED", UiEditorTheme.ComponentText, aiRow));
+        }
+
         if (_ctrlSubTab == 0) BuildControllerInspectorSubTab(doc);
         else if (_ctrlSubTab == 1) BuildControllerMasksSubTab(doc);
         else BuildControllerSocketsSubTab(doc);
+    }
+
+    private void BuildStagedProposalReviewCard(AnimStagedProposal proposal)
+    {
+        var body = new StackPanel { Spacing = 6 };
+        body.Children.Add(new TextBlock
+        {
+            Text = $"{proposal.Summary} (base r{proposal.ExpectedRevision}, {proposal.Diffs.Count} diff)",
+            FontSize = 11,
+            Foreground = UiEditorTheme.Ink,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        foreach (AnimDiffEntry d in proposal.Diffs.Take(4))
+        {
+            body.Children.Add(new TextBlock
+            {
+                Text = $"• {d.ObjectId}.{d.Field}: {d.OldValue ?? "-"} → {d.NewValue ?? "-"}",
+                FontFamily = UiEditorTheme.MonoFont,
+                FontSize = 10,
+                Foreground = UiEditorTheme.CyanText,
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+        if (proposal.CompareReport is { } cmp)
+        {
+            foreach (AnimStateFirstEntryDiff sd in cmp.StateFirstEntryDiffs.Where(static x => x.DeltaTicks is not null and not 0))
+            {
+                body.Children.Add(new TextBlock
+                {
+                    Text = $"Entry {sd.StateName}: tick {sd.FirstTickA} → {sd.FirstTickB} ({sd.DeltaTicks:+#;-#;0} ticks)",
+                    FontFamily = UiEditorTheme.MonoFont,
+                    FontSize = 10,
+                    Foreground = UiEditorTheme.SuccessText,
+                });
+            }
+            body.Children.Add(new TextBlock
+            {
+                Text = $"Events: {cmp.TotalEventsA} → {cmp.TotalEventsB} · Dupes: {cmp.DuplicateEventTicksB.Count}",
+                FontFamily = UiEditorTheme.MonoFont,
+                FontSize = 10,
+                Foreground = cmp.DuplicateEventTicksB.Count == 0 ? UiEditorTheme.SuccessText : UiEditorTheme.ErrorText,
+            });
+        }
+        if (proposal.IsStale)
+            body.Children.Add(MakeDiagRow($"[CONFLICT] {proposal.ConflictSummary}", isError: true, null));
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var acceptBtn = AnimEditorTheme.MakeToolButton(AnimEditorTheme.IconCheck, "Accept", () => _ctrl.AcceptStagedProposal(), primary: true, height: 24);
+        acceptBtn.IsEnabled = !proposal.IsStale;
+        actions.Children.Add(acceptBtn);
+        actions.Children.Add(AnimEditorTheme.MakeToolButton(AnimEditorTheme.IconTrash, "Reject", () => _ctrl.RejectStagedProposal(), height: 24));
+        body.Children.Add(actions);
+
+        _ctrlRightCards.Children.Add(UiEditorTheme.CreateCard("AI PROPOSAL REVIEW", proposal.IsStale ? "STALE" : "PENDING",
+            proposal.IsStale ? UiEditorTheme.ErrorText : UiEditorTheme.ComponentText, body));
     }
 
     private void BuildControllerInspectorSubTab(AnimationControllerDocument doc)
@@ -1213,6 +1317,43 @@ public sealed class AnimationEditorWindow : Window
             if (edgesBody.Children.Count == 0)
                 edgesBody.Children.Add(new TextBlock { Text = "No outgoing transitions.", FontSize = 11, Foreground = UiEditorTheme.Dim });
             _ctrlRightCards.Children.Add(UiEditorTheme.CreateCard("ORDERED TRANSITIONS", $"{edgesBody.Children.Count}", UiEditorTheme.CyanText, edgesBody));
+
+            // Editable Transition Inspector for selected edge (blend duration, priority, condition threshold).
+            AnimTransitionDoc? selTr = string.IsNullOrEmpty(_ctrl.SelectedTransitionId)
+                ? null
+                : doc.Transitions.Find(t => string.Equals(t.Id, _ctrl.SelectedTransitionId, StringComparison.Ordinal));
+            if (selTr is not null)
+            {
+                AnimTransitionDoc capTr = selTr;
+                var trBody = new StackPanel { Spacing = 6 };
+                var blendBox = new TextBox { Text = selTr.BlendDurationSeconds.ToString("0.###", CultureInfo.InvariantCulture) };
+                blendBox.LostFocus += (_, _) => { if (!string.IsNullOrWhiteSpace(blendBox.Text)) _ctrl.SetTransitionField(capTr.Id, "blendDurationSeconds", blendBox.Text.Trim()); };
+                var prioBox = new TextBox { Text = selTr.Priority.ToString(CultureInfo.InvariantCulture) };
+                prioBox.LostFocus += (_, _) => { if (!string.IsNullOrWhiteSpace(prioBox.Text)) _ctrl.SetTransitionField(capTr.Id, "priority", prioBox.Text.Trim()); };
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,6,*") };
+                Border bf = UiEditorTheme.CreateAxisField("Blend", UiEditorTheme.Cyan, blendBox);
+                Border pf = UiEditorTheme.CreateAxisField("Prio", UiEditorTheme.ComponentAccent, prioBox);
+                Grid.SetColumn(bf, 0); Grid.SetColumn(pf, 2);
+                row.Children.Add(bf); row.Children.Add(pf);
+                trBody.Children.Add(row);
+
+                if (selTr.Conditions.Count > 0)
+                {
+                    AnimConditionDoc c0 = selTr.Conditions[0];
+                    var thrBox = new TextBox { Text = c0.ThresholdFloat.ToString("0.###", CultureInfo.InvariantCulture) };
+                    thrBox.LostFocus += (_, _) =>
+                    {
+                        if (float.TryParse(thrBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out float nt) && MathF.Abs(nt - c0.ThresholdFloat) > 1e-4f)
+                        {
+                            var updated = capTr.Conditions.Select(static x => x.Clone()).ToList();
+                            updated[0].ThresholdFloat = nt;
+                            _ctrl.SetTransitionConditions(capTr.Id, updated);
+                        }
+                    };
+                    trBody.Children.Add(UiEditorTheme.CreateAxisField($"Thr ({c0.Op})", UiEditorTheme.AccentLight, thrBox));
+                }
+                _ctrlRightCards.Children.Add(UiEditorTheme.CreateCard($"EDGE · {selTr.Id}", $"{selTr.FromStateId}→{selTr.ToStateId}", UiEditorTheme.AccentLight, trBody));
+            }
         }
 
         // Compile & Edit Diagnostics Card.
@@ -1231,6 +1372,8 @@ public sealed class AnimationEditorWindow : Window
             AnimDiagnostic cap = warn;
             diagBody.Children.Add(MakeDiagRow($"[WARN] {warn.ObjectId}.{warn.Field}: {warn.Message}", isError: false, () => _ctrl.JumpToDiagnostic(cap)));
         }
+        foreach (string missing in _ctrl.MissingAssetPrompts)
+            diagBody.Children.Add(MakeDiagRow($"[MISSING] {missing}", isError: false, null));
         foreach (AnimDiagnostic idxDiag in _ctrl.IndexDiagnostics)
         {
             bool isErr = string.Equals(idxDiag.Field, "clipMetadata.conflict", StringComparison.Ordinal);
@@ -1244,10 +1387,21 @@ public sealed class AnimationEditorWindow : Window
 
     private void BuildControllerMasksSubTab(AnimationControllerDocument doc)
     {
-        // Overlay Slot live test card.
+        // Overlay Slot live test card using real library clips (Spec 0308 R2).
         var slotBody = new StackPanel { Spacing = 7 };
+        string[] clipNames = _ctrl.Libraries.Concat(_ws.Libraries)
+            .SelectMany(static l => l.Clips.Select(static c => c.Name))
+            .Where(static n => !string.IsNullOrWhiteSpace(n))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        string defaultSlotClip = clipNames.FirstOrDefault(static n => string.Equals(n, "Wave", StringComparison.Ordinal))
+            ?? clipNames.FirstOrDefault() ?? "Wave";
+        var slotClipCombo = AnimEditorTheme.MakeCompactCombo(clipNames.Length > 0 ? clipNames : new[] { defaultSlotClip },
+            Math.Max(0, Array.IndexOf(clipNames, defaultSlotClip)), 140);
         var slotBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        slotBtns.Children.Add(AnimEditorTheme.MakeToolButton(UiEditorTheme.IconPlay, "Play Wave", () => _ctrl.TriggerSimOverlaySlot("Wave"), primary: true, filledIcon: true, height: 25));
+        slotBtns.Children.Add(slotClipCombo);
+        slotBtns.Children.Add(AnimEditorTheme.MakeToolButton(UiEditorTheme.IconPlay, "Play", () =>
+            _ctrl.TriggerSimOverlaySlot(slotClipCombo.SelectedItem?.ToString() ?? defaultSlotClip), primary: true, filledIcon: true, height: 25));
         slotBtns.Children.Add(AnimEditorTheme.MakeToolButton(UiEditorTheme.IconStop, "Cancel", () => _ctrl.CancelSimOverlaySlot(0.08f), height: 25));
         slotBody.Children.Add(slotBtns);
         if (_ctrl.SimOverlayStatus is { } ov)
@@ -1313,6 +1467,7 @@ public sealed class AnimationEditorWindow : Window
         else
         {
             maskBody.Children.Add(new TextBlock { Text = "No bone masks authored on this controller.", FontSize = 11, Foreground = UiEditorTheme.Dim });
+            maskBody.Children.Add(AnimEditorTheme.MakeToolButton(AnimEditorTheme.IconPlus, "New UpperBody Mask", () => _ctrl.CreateBoneMask("UpperBodyMask", "Spine", 1.0f), height: 24));
             _ctrlRightCards.Children.Add(UiEditorTheme.CreateCard("BONE MASKS", "0", UiEditorTheme.Dim, maskBody));
         }
     }
@@ -1321,12 +1476,15 @@ public sealed class AnimationEditorWindow : Window
     {
         if (doc.Sockets.Count == 0)
         {
-            _ctrlRightCards.Children.Add(UiEditorTheme.CreateCard("BONE SOCKETS", "0", UiEditorTheme.Dim, new TextBlock
+            var emptyBody = new StackPanel { Spacing = 6 };
+            emptyBody.Children.Add(new TextBlock
             {
                 Text = "No sockets authored on this controller yet.",
                 FontSize = 11.5,
                 Foreground = UiEditorTheme.Muted,
-            }));
+            });
+            emptyBody.Children.Add(AnimEditorTheme.MakeToolButton(AnimEditorTheme.IconPlus, "New RightHand Socket", () => _ctrl.CreateSocket("RightHandSocket", "RightHand", new[] { 0.0f, 0.0f, 0.1f }, previewPropName: "Prop_Item"), height: 24));
+            _ctrlRightCards.Children.Add(UiEditorTheme.CreateCard("BONE SOCKETS", "0", UiEditorTheme.Dim, emptyBody));
             return;
         }
 

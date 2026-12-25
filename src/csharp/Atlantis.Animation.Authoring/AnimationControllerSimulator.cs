@@ -111,6 +111,12 @@ public sealed record AnimSimTickDiff(
     string WeightsSummaryA,
     string WeightsSummaryB);
 
+public sealed record AnimStateFirstEntryDiff(
+    string StateName,
+    ulong? FirstTickA,
+    ulong? FirstTickB,
+    long? DeltaTicks);
+
 public sealed class AnimSimCompareReport
 {
     public bool Ok => Diagnostics.Count == 0;
@@ -120,8 +126,11 @@ public sealed class AnimSimCompareReport
     public float MaxPhaseDelta { get; init; }
     public float OverlayWeightMaxDelta { get; init; }
     public int OverlayInterruptionDiffCount { get; init; }
+    public int TotalEventsA { get; init; }
+    public int TotalEventsB { get; init; }
     public IReadOnlyList<ulong> DuplicateEventTicksA { get; init; } = Array.Empty<ulong>();
     public IReadOnlyList<ulong> DuplicateEventTicksB { get; init; } = Array.Empty<ulong>();
+    public IReadOnlyList<AnimStateFirstEntryDiff> StateFirstEntryDiffs { get; init; } = Array.Empty<AnimStateFirstEntryDiff>();
     public IReadOnlyList<AnimSimTickDiff> TickDiffs { get; init; } = Array.Empty<AnimSimTickDiff>();
     public IReadOnlyList<AnimDiagnostic> Diagnostics { get; init; } = Array.Empty<AnimDiagnostic>();
 }
@@ -956,6 +965,10 @@ public static class AnimationControllerSimulator
         float maxPhaseDelta = 0.0f;
         float maxOverlayWeightDelta = 0.0f;
         int overlayInterruptDiffs = 0;
+        int totalEventsA = 0;
+        int totalEventsB = 0;
+        var firstEntryA = new Dictionary<string, ulong>(StringComparer.Ordinal);
+        var firstEntryB = new Dictionary<string, ulong>(StringComparer.Ordinal);
         var dupA = new List<ulong>();
         var dupB = new List<ulong>();
         var tickDiffs = new List<AnimSimTickDiff>();
@@ -964,6 +977,10 @@ public static class AnimationControllerSimulator
         {
             AnimSimTickSnapshot a = resA.Ticks[i];
             AnimSimTickSnapshot b = resB.Ticks[i];
+            if (!string.IsNullOrEmpty(a.ActiveStateName)) firstEntryA.TryAdd(a.ActiveStateName, a.Tick);
+            if (!string.IsNullOrEmpty(b.ActiveStateName)) firstEntryB.TryAdd(b.ActiveStateName, b.Tick);
+            totalEventsA += a.FiredEvents.Count;
+            totalEventsB += b.FiredEvents.Count;
             if (HasDuplicateEvent(a.FiredEvents)) dupA.Add(a.Tick);
             if (HasDuplicateEvent(b.FiredEvents)) dupB.Add(b.Tick);
 
@@ -992,6 +1009,15 @@ public static class AnimationControllerSimulator
             }
         }
 
+        var entryDiffs = new List<AnimStateFirstEntryDiff>();
+        foreach (string stateName in firstEntryA.Keys.Union(firstEntryB.Keys, StringComparer.Ordinal).OrderBy(static s => s, StringComparer.Ordinal))
+        {
+            ulong? ta = firstEntryA.TryGetValue(stateName, out ulong va) ? va : null;
+            ulong? tb = firstEntryB.TryGetValue(stateName, out ulong vb) ? vb : null;
+            long? delta = ta.HasValue && tb.HasValue ? (long)tb.Value - (long)ta.Value : null;
+            entryDiffs.Add(new AnimStateFirstEntryDiff(stateName, ta, tb, delta));
+        }
+
         return new AnimSimCompareReport
         {
             TotalTicks = n,
@@ -1000,8 +1026,11 @@ public static class AnimationControllerSimulator
             MaxPhaseDelta = maxPhaseDelta,
             OverlayWeightMaxDelta = maxOverlayWeightDelta,
             OverlayInterruptionDiffCount = overlayInterruptDiffs,
+            TotalEventsA = totalEventsA,
+            TotalEventsB = totalEventsB,
             DuplicateEventTicksA = dupA,
             DuplicateEventTicksB = dupB,
+            StateFirstEntryDiffs = entryDiffs,
             TickDiffs = tickDiffs,
         };
     }

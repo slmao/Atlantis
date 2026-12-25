@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using Atlantis.Animation.Authoring;
 
 namespace Atlantis.Editor.Model.AnimationEditor;
@@ -64,17 +65,35 @@ public sealed record AnimLivePosePreview(
     IReadOnlyList<AnimSocketPreviewPose> SocketPoses,
     bool IsLiveEvaluated);
 
+// Spec 0308 R2 / ADR 0342 D1: staged AI/Agent candidate proposal held for Human side-by-side Review.
+public sealed class AnimStagedProposal
+{
+    public required string ProposalId { get; init; }
+    public required string DocumentId { get; init; }
+    public ulong ExpectedRevision { get; init; }
+    public AnimActorKind Actor { get; init; } = AnimActorKind.Ai;
+    public string Summary { get; init; } = string.Empty;
+    public IReadOnlyList<AnimOperation> Operations { get; init; } = Array.Empty<AnimOperation>();
+    public IReadOnlyList<AnimDiffEntry> Diffs { get; init; } = Array.Empty<AnimDiffEntry>();
+    public AnimSimCompareReport? CompareReport { get; init; }
+    public bool IsStale { get; set; }
+    public string ConflictSummary { get; set; } = string.Empty;
+}
+
 // Headless, Avalonia-free Controller Graph Editor workspace model sharing AnimationAuthoringSession & loopback server (Spec 0277 A3 R4).
 public sealed class AnimationControllerWorkspaceModel : IDisposable
 {
     private readonly AnimationAuthoringSession _session = new();
+    private readonly AnimationAssetDocumentSession _assetSession = new();
     private readonly List<AnimationLibraryDocument> _libraries = new();
     private readonly List<AnimationClipMetadataDocument> _clipMetadata = new();
     private readonly List<string> _projectControllerFiles = new();
+    private readonly List<string> _missingAssetPrompts = new();
     private IReadOnlyList<AnimDiagnostic> _indexDiagnostics = Array.Empty<AnimDiagnostic>();
     private AnimationAuthoringServer? _server;
     private ulong _reqCounter;
     private string? _activeDocId;
+    private string? _activeBindingId;
     private AnimationControllerDocument? _cachedDoc;
     private ulong _lastSavedRevision;
     private AnimNodeDragState? _activeDrag;
@@ -82,6 +101,10 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     private AnimationControllerSimInstance? _sim;
     private AnimSimTickSnapshot? _lastSimSnapshot;
     private IAnimPoseEvaluator? _poseEvaluator;
+    private bool _isDemoShowcase;
+    private AnimPreviewSourceKind _previewSourceKind = AnimPreviewSourceKind.None;
+    private AnimStagedProposal? _stagedProposal;
+    private ulong? _lastAiCommitRevision;
     private bool _disposed;
     // Spec 0285 A6 R3 / ADR 0322: strict 3-mode separation, read-only Playtest observation & preview session recovery.
     private AnimationEditorMode _mode = AnimationEditorMode.Edit;
@@ -111,8 +134,20 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     public event Action? StateChanged;
 
     public AnimationAuthoringSession Session => _session;
+    public AnimationAssetDocumentSession AssetSession => _assetSession;
     public AnimationAuthoringServer? LoopbackServer => _server;
     public IReadOnlyList<AnimationLibraryDocument> Libraries => _libraries;
+    public IReadOnlyList<AnimatorBindingDocument> Bindings =>
+        _assetSession.ListDocumentIds(AnimAssetDocKind.Binding)
+            .Select(id => _assetSession.ReadBinding(id))
+            .Where(static b => b is not null)
+            .Select(static b => b!)
+            .ToArray();
+    public string? ActiveBindingId => _activeBindingId;
+    public AnimPreviewSourceKind PreviewSourceKind => _previewSourceKind;
+    public IReadOnlyList<string> MissingAssetPrompts => _missingAssetPrompts;
+    public AnimStagedProposal? StagedProposal => _stagedProposal;
+    public ulong? LastAiCommitRevision => _lastAiCommitRevision;
     public string? DocumentId => _activeDocId;
     public string? FilePath => _activeDocId is null ? null : RunSession(s => s.GetFilePath(_activeDocId));
     public AnimationControllerDocument? Document => _cachedDoc;
@@ -161,22 +196,65 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     public IReadOnlyList<AnimReportJumpTarget> ReportJumpTargets => (IReadOnlyList<AnimReportJumpTarget>?)_activeReport?.JumpTargets ?? Array.Empty<AnimReportJumpTarget>();
     public IReadOnlyList<AnimBatchCharacterVerification> ReportCharacters => (IReadOnlyList<AnimBatchCharacterVerification>?)_activeReport?.Characters ?? Array.Empty<AnimBatchCharacterVerification>();
 
+    public void MarkShowcaseDemoMode()
+    {
+        _isDemoShowcase = true;
+        _missingAssetPrompts.Clear();
+        RefreshPreviewSourceKind();
+        StateChanged?.Invoke();
+    }
+
+    public void RefreshPreviewSourceKind()
+    {
+        if (_isDemoShowcase)
+            _previewSourceKind = AnimPreviewSourceKind.DemoShowcase;
+        else if (_poseEvaluator is not null)
+            _previewSourceKind = AnimPreviewSourceKind.RealTrack;
+        else if (_libraries.Any(static l => l.Skeleton.Bones.Count > 0))
+            _previewSourceKind = AnimPreviewSourceKind.BindPose;
+        else
+            _previewSourceKind = AnimPreviewSourceKind.None;
+    }
+
     public int LoadProjectDirectory(string projectRoot, bool openFirstController = true)
     {
         if (string.IsNullOrWhiteSpace(projectRoot) || (!Directory.Exists(projectRoot) && !File.Exists(projectRoot))) return 0;
         AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(
             projectRoot, new AnimationProjectIndexOptions { TolerateMalformedFiles = true });
 
+        _isDemoShowcase = false;
         _indexDiagnostics = snapshot.Errors.Concat(snapshot.Warnings).ToArray();
+        _missingAssetPrompts.Clear();
         _projectControllerFiles.Clear();
         foreach (AnimIndexedFile<AnimationLibraryDocument> lib in snapshot.Libraries)
             AddOrReplaceLibrary(lib.Document);
         foreach (AnimIndexedFile<AnimationClipMetadataDocument> meta in snapshot.ClipMetadata)
             AddOrReplaceClipMetadata(meta.Document);
+        foreach (AnimIndexedFile<AnimatorBindingDocument> b in snapshot.Bindings)
+        {
+            _assetSession.OpenBinding(b.Document, string.IsNullOrWhiteSpace(b.Path) ? null : b.Path);
+            _activeBindingId ??= b.Document.BindingId;
+        }
+        foreach (AnimIndexedFile<AnimatorOverrideMapDocument> o in snapshot.Overrides)
+            _assetSession.OpenOverride(o.Document, string.IsNullOrWhiteSpace(o.Path) ? null : o.Path);
+
         if (AnimationProjectIndex.CreatePoseEvaluator(snapshot) is { } loadedEval)
             _poseEvaluator = loadedEval;
+        else
+            _poseEvaluator = null;
+
         foreach (AnimIndexedFile<AnimationControllerDocument> ctrl in snapshot.Controllers)
             _projectControllerFiles.Add(ctrl.Path);
+
+        if (snapshot.Libraries.Count == 0)
+            _missingAssetPrompts.Add("Missing *.animlib.json library in project.");
+        if (snapshot.AanimFiles.Count == 0)
+            _missingAssetPrompts.Add("Missing *.aanim pose tracks in project (Controller preview falls back to BindPose).");
+        if (snapshot.Controllers.Count == 0)
+            _missingAssetPrompts.Add("No *.animcontroller.json found; create one from Templates or open a controller file.");
+        if (snapshot.Bindings.Count == 0)
+            _missingAssetPrompts.Add("No *.animbinding.json found; release-check requires at least one character binding.");
+        RefreshPreviewSourceKind();
 
         if (openFirstController && _cachedDoc is null && _projectControllerFiles.Count > 0)
         {
@@ -189,17 +267,187 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
         return _projectControllerFiles.Count;
     }
 
-    public AnimationAuthoringServer StartLoopbackServer(string? projectRoot = null, string? discoveryFilePath = null)
+    public AnimationAuthoringServer StartLoopbackServer(
+        string? projectRoot = null,
+        string? discoveryFilePath = null,
+        AnimationClipMetadataSession? clipSession = null)
     {
-        if (_server is not null) return _server;
+        if (_server is not null)
+        {
+            if (clipSession is not null) _server.ClipSession = clipSession;
+            return _server;
+        }
+        _assetSession.Policy = _session.Policy;
         _server = new AnimationAuthoringServer(_session, projectRoot, discoveryFilePath)
         {
             EditorContextProvider = () => (_activeDocId, SelectedStateId),
             LibrariesProvider = () => _libraries,
+            ClipMetadataProvider = () => _clipMetadata,
+            ClipSession = clipSession,
+            AssetSession = _assetSession,
+            ProposalStaged = StageProposal,
         };
         _server.DocumentChanged += OnServerDocumentChanged;
         _server.DocumentSaved += OnServerDocumentSaved;
         return _server;
+    }
+
+    // Spec 0308 R2: Human–Agent proposal staging, accept, reject, and selective AI undo.
+    public void StageProposal(AnimStagedProposalHandoff handoff)
+    {
+        if (handoff is null) return;
+        bool stale = string.Equals(handoff.DocumentId, _activeDocId, StringComparison.Ordinal) &&
+                     _cachedDoc is not null && _cachedDoc.Revision != handoff.ExpectedRevision;
+        _stagedProposal = new AnimStagedProposal
+        {
+            ProposalId = handoff.ProposalId,
+            DocumentId = handoff.DocumentId,
+            ExpectedRevision = handoff.ExpectedRevision,
+            Actor = handoff.Actor,
+            Summary = handoff.Summary,
+            Operations = handoff.Operations.ToArray(),
+            Diffs = handoff.Diffs.ToArray(),
+            CompareReport = handoff.CompareReport,
+            IsStale = stale,
+            ConflictSummary = stale ? $"Controller revision changed (expected r{handoff.ExpectedRevision}, current r{_cachedDoc?.Revision ?? 0})." : string.Empty,
+        };
+        StateChanged?.Invoke();
+    }
+
+    public AnimCommitResult AcceptStagedProposal()
+    {
+        if (_mode == AnimationEditorMode.PlaytestObserve) return FailPlaytestReadOnly();
+        if (_stagedProposal is null)
+        {
+            var err = new AnimCommitResult
+            {
+                Ok = false, Revision = Revision,
+                Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.ValidationFailed, _activeDocId ?? string.Empty, "proposal", Message: "No staged proposal to accept.") },
+            };
+            LastCommitResult = err;
+            StateChanged?.Invoke();
+            return err;
+        }
+        if (_cachedDoc is null || !string.Equals(_stagedProposal.DocumentId, _activeDocId, StringComparison.Ordinal))
+        {
+            var err = new AnimCommitResult
+            {
+                Ok = false, Revision = Revision,
+                Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.DocumentNotFound, _stagedProposal.DocumentId, "proposal", Message: $"Staged proposal targets '{_stagedProposal.DocumentId}', not active controller '{_activeDocId}'.") },
+            };
+            LastCommitResult = err;
+            StateChanged?.Invoke();
+            return err;
+        }
+        if (_stagedProposal.IsStale || _cachedDoc.Revision != _stagedProposal.ExpectedRevision)
+        {
+            _stagedProposal.IsStale = true;
+            _stagedProposal.ConflictSummary = $"Controller advanced from r{_stagedProposal.ExpectedRevision} to r{_cachedDoc.Revision}; re-propose before accepting.";
+            var err = new AnimCommitResult
+            {
+                Ok = false, Revision = _cachedDoc.Revision,
+                Diagnostics = new[] { new AnimDiagnostic(AnimErrorCode.StaleRevision, _activeDocId ?? string.Empty, "proposal", Expected: _stagedProposal.ExpectedRevision.ToString(CultureInfo.InvariantCulture), Actual: _cachedDoc.Revision.ToString(CultureInfo.InvariantCulture), Message: _stagedProposal.ConflictSummary) },
+            };
+            LastCommitResult = err;
+            StateChanged?.Invoke();
+            return err;
+        }
+
+        AnimStagedProposal prop = _stagedProposal;
+        AnimCommitResult res = RunSession(s =>
+        {
+            AnimSessionPolicy prevPolicy = s.Policy;
+            bool tempPromote = prop.Actor == AnimActorKind.Ai && prevPolicy.Mode == AnimPolicyMode.ProposeOnly;
+            if (tempPromote)
+            {
+                s.Policy = new AnimSessionPolicy
+                {
+                    Mode = AnimPolicyMode.ScopedAutoApply,
+                    AllowedScope = prevPolicy.AllowedScope,
+                    AllowAiDiskSave = prevPolicy.AllowAiDiskSave,
+                    AllowAiUndoHumanCommits = prevPolicy.AllowAiUndoHumanCommits,
+                };
+            }
+            try
+            {
+                return s.Commit(new AnimCommitRequest
+                {
+                    DocumentId = prop.DocumentId,
+                    ExpectedRevision = prop.ExpectedRevision,
+                    RequestId = NextRequestId("review_" + prop.ProposalId),
+                    Actor = prop.Actor,
+                    Summary = string.IsNullOrWhiteSpace(prop.Summary) ? $"Accept proposal {prop.ProposalId}" : prop.Summary,
+                    Operations = prop.Operations,
+                });
+            }
+            finally
+            {
+                if (tempPromote) s.Policy = prevPolicy;
+            }
+        });
+        LastCommitResult = res;
+        if (res.Ok)
+        {
+            if (prop.Actor == AnimActorKind.Ai) _lastAiCommitRevision = res.Revision;
+            _stagedProposal = null;
+        }
+        RefreshFromSession();
+        return res;
+    }
+
+    public void RejectStagedProposal()
+    {
+        if (_stagedProposal is null) return;
+        _stagedProposal = null;
+        StateChanged?.Invoke();
+    }
+
+    public AnimCommitResult UndoAiTransaction(ulong? targetRevision = null)
+    {
+        if (_mode == AnimationEditorMode.PlaytestObserve) return FailPlaytestReadOnly();
+        if (_activeDocId is null || _cachedDoc is null) return FailNoDoc();
+        ulong? target = targetRevision ?? _lastAiCommitRevision;
+        AnimCommitResult res = RunSession(s => s.Undo(new AnimUndoRequest
+        {
+            DocumentId = _activeDocId,
+            ExpectedRevision = _cachedDoc.Revision,
+            RequestId = NextRequestId("undo_ai"),
+            Actor = AnimActorKind.Human,
+            TargetRevision = target,
+            ActorFilter = AnimActorKind.Ai,
+        }));
+        LastCommitResult = res;
+        if (res.Ok && target.HasValue && _lastAiCommitRevision == target.Value)
+            _lastAiCommitRevision = null;
+        RefreshFromSession();
+        return res;
+    }
+
+    public bool SelectBinding(string bindingId)
+    {
+        if (_assetSession.ReadBinding(bindingId) is null) return false;
+        _activeBindingId = bindingId;
+        StateChanged?.Invoke();
+        return true;
+    }
+
+    public AnimCommitResult SetBindingController(string bindingId, string controllerId)
+    {
+        if (_mode == AnimationEditorMode.PlaytestObserve) return FailPlaytestReadOnly();
+        ulong rev = _assetSession.GetRevision(AnimAssetDocKind.Binding, bindingId);
+        AnimCommitResult res = _assetSession.Commit(new AnimAssetCommitRequest
+        {
+            DocumentId = bindingId,
+            Kind = AnimAssetDocKind.Binding,
+            ExpectedRevision = rev,
+            RequestId = NextRequestId("bind_ctrl"),
+            Actor = AnimActorKind.Human,
+            Summary = $"Bind {bindingId} -> {controllerId}",
+            Operations = new[] { AnimAssetOperation.SetControllerId(controllerId) },
+        });
+        LastCommitResult = res;
+        StateChanged?.Invoke();
+        return res;
     }
 
     public void AddOrReplaceLibrary(AnimationLibraryDocument library)
@@ -430,7 +678,7 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
         CommitHuman($"Remove socket {socketId}", AnimOperation.RemoveSocket(socketId));
 
     public AnimCommitResult SetOverlaySlot(AnimOverlaySlotDoc? slot) =>
-        CommitHuman("Set overlay slot", AnimOperation.SetOverlaySlot(slot));
+        CommitHuman(slot is null ? "Clear overlay slot" : $"Set overlay slot {slot.Name}", AnimOperation.SetOverlaySlot(slot));
 
     public IReadOnlyList<AnimMaskBoneWeightRow> GetResolvedMaskBoneRows(string maskId)
     {
@@ -452,6 +700,7 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     public void SetPoseEvaluator(IAnimPoseEvaluator? evaluator)
     {
         _poseEvaluator = evaluator;
+        RefreshPreviewSourceKind();
         StateChanged?.Invoke();
     }
 
@@ -705,6 +954,44 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
 
     public AnimCommitResult SetTransitionField(string transitionId, string field, string value) =>
         CommitHuman($"Set {transitionId}.{field}", AnimOperation.SetTransitionField(transitionId, field, value));
+
+    public AnimCommitResult SetTransitionConditions(string transitionId, IReadOnlyList<AnimConditionDoc> conditions) =>
+        CommitHuman($"Set {transitionId}.conditions", AnimOperation.SetTransitionField(
+            transitionId, "conditions", JsonSerializer.Serialize(conditions, AnimationControllerDocument.JsonOptions)));
+
+    public AnimCommitResult CreateBoneMask(string name, string rootBone, float defaultWeight = 1.0f)
+    {
+        if (_cachedDoc is null) return FailNoDoc();
+        string id = UniqueId("mask_" + SanitizeId(name), _cachedDoc.BoneMasks.Select(static m => m.Id));
+        return CommitHuman($"Create bone mask {name}", AnimOperation.SetBoneMask(new AnimBoneMaskDoc
+        {
+            Id = id, Name = name, RootBone = rootBone, IncludeSubtree = true, DefaultWeight = Math.Clamp(defaultWeight, 0.0f, 1.0f),
+        }));
+    }
+
+    public AnimCommitResult SetBoneMaskWeight(string maskId, string boneName, float weight) =>
+        ToggleBoneMaskWeight(maskId, boneName, Math.Clamp(weight, 0.0f, 1.0f));
+
+    public AnimCommitResult CreateSocket(
+        string name,
+        string boneName,
+        float[]? localPosition = null,
+        float[]? localRotationXyzw = null,
+        string previewPropName = "")
+    {
+        if (_cachedDoc is null) return FailNoDoc();
+        string id = UniqueId("sock_" + SanitizeId(name), _cachedDoc.Sockets.Select(static s => s.Id));
+        return CommitHuman($"Create socket {name}", AnimOperation.SetSocket(new AnimBoneSocketDoc
+        {
+            Id = id,
+            Name = name,
+            BoneName = boneName,
+            LocalPosition = localPosition is { Length: >= 3 } ? new[] { localPosition[0], localPosition[1], localPosition[2] } : new[] { 0.0f, 0.0f, 0.0f },
+            LocalRotationXyzw = localRotationXyzw is { Length: >= 4 } ? new[] { localRotationXyzw[0], localRotationXyzw[1], localRotationXyzw[2], localRotationXyzw[3] } : new[] { 0.0f, 0.0f, 0.0f, 1.0f },
+            LocalScale = new[] { 1.0f, 1.0f, 1.0f },
+            PreviewPropName = previewPropName,
+        }));
+    }
 
     public AnimCommitResult SetLock(AnimLockEntry entry, bool unlock = false) =>
         CommitHuman(unlock ? $"Unlock {entry.TargetId}" : $"Lock {entry.TargetId}", AnimOperation.SetLock(entry, unlock));
@@ -1074,7 +1361,8 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     public AnimVerificationReport? RunLocalVerification(
         AnimationInputScript? script = null,
         string? expectedFinalState = null,
-        ulong tickCount = 30UL)
+        ulong tickCount = 30UL,
+        bool? allowUnmeasuredPose = null)
     {
         if (_cachedDoc is null) return null;
         AnimationInputScript activeScript = script ?? new AnimationInputScript
@@ -1088,7 +1376,10 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
             _libraries,
             activeScript,
             clipMetadata: _clipMetadata,
-            options: new AnimBatchVerifyOptions(ExpectedFinalState: expectedFinalState, PoseEvaluator: _poseEvaluator));
+            options: new AnimBatchVerifyOptions(
+                ExpectedFinalState: expectedFinalState,
+                PoseEvaluator: _poseEvaluator,
+                AllowUnmeasuredPose: allowUnmeasuredPose ?? (_poseEvaluator is null)));
         ImportVerificationReport(report);
         return report;
     }
@@ -1244,6 +1535,7 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
         {
             _server.DocumentChanged -= OnServerDocumentChanged;
             _server.DocumentSaved -= OnServerDocumentSaved;
+            _server.ProposalStaged = null;
             _server.Dispose();
             _server = null;
         }
@@ -1303,8 +1595,16 @@ public sealed class AnimationControllerWorkspaceModel : IDisposable
     {
         string? prevHash = _cachedDoc?.ComputeSemanticHash();
         _cachedDoc = _activeDocId is null ? null : RunSession(s => s.Read(_activeDocId));
+        if (_stagedProposal is not null && _cachedDoc is not null &&
+            string.Equals(_stagedProposal.DocumentId, _cachedDoc.DocumentId, StringComparison.Ordinal) &&
+            _cachedDoc.Revision != _stagedProposal.ExpectedRevision)
+        {
+            _stagedProposal.IsStale = true;
+            _stagedProposal.ConflictSummary = $"Controller advanced from r{_stagedProposal.ExpectedRevision} to r{_cachedDoc.Revision}; re-propose before accepting.";
+        }
         bool semanticChanged = !string.Equals(prevHash, _cachedDoc?.ComputeSemanticHash(), StringComparison.Ordinal);
         RecompileAndResetSimIfNeeded(resetSim || semanticChanged);
+        RefreshPreviewSourceKind();
         StateChanged?.Invoke();
     }
 

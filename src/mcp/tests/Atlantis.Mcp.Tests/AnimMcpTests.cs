@@ -46,19 +46,25 @@ internal static class AnimMcpTests
 
     private static (AnimationLibraryDocument Lib, AnimationControllerDocument Ctrl) CreateSampleAssets()
     {
+        var skel = AnimationLibraryDocument.BuildSkeletonDescriptor("hero", new[]
+        {
+            new SkeletonBoneDoc { Name = "Hips", ParentIndex = -1, BindTranslation = new[] { 0.0f, 1.0f, 0.0f } },
+            new SkeletonBoneDoc { Name = "Spine", ParentIndex = 0, BindTranslation = new[] { 0.0f, 0.3f, 0.0f } },
+            new SkeletonBoneDoc { Name = "RightHand", ParentIndex = 1, BindTranslation = new[] { 0.4f, 0.1f, 0.0f } },
+        });
         var lib = new AnimationLibraryDocument
         {
             SourceGuid = "src-mcp",
-            Skeleton = new SkeletonDescriptorDoc { SkeletonId = "hero", Signature = "humanoid_v1" },
+            Skeleton = skel,
             Clips =
             {
-                new AnimationLibraryClipDoc { ClipId = "clip_idle", SourceKey = "Idle", Name = "Idle", DurationSeconds = 1.0f, SkeletonSignature = "humanoid_v1", LoopDefault = true },
-                new AnimationLibraryClipDoc { ClipId = "clip_walk", SourceKey = "Walk", Name = "Walk", DurationSeconds = 0.8f, SkeletonSignature = "humanoid_v1", LoopDefault = true },
-                new AnimationLibraryClipDoc { ClipId = "clip_run", SourceKey = "Run", Name = "Run", DurationSeconds = 0.5f, SkeletonSignature = "humanoid_v1", LoopDefault = true },
+                new AnimationLibraryClipDoc { ClipId = "clip_idle", SourceKey = "Idle", Name = "Idle", DurationSeconds = 1.0f, SkeletonSignature = skel.Signature, LoopDefault = true },
+                new AnimationLibraryClipDoc { ClipId = "clip_walk", SourceKey = "Walk", Name = "Walk", DurationSeconds = 0.8f, SkeletonSignature = skel.Signature, LoopDefault = true },
+                new AnimationLibraryClipDoc { ClipId = "clip_run", SourceKey = "Run", Name = "Run", DurationSeconds = 0.5f, SkeletonSignature = skel.Signature, LoopDefault = true },
             },
         };
         AnimationControllerDocument ctrl = AnimationControllerCompiler.CreateLocomotionTemplate(
-            "hero_mcp", "humanoid_v1", lib.Clips[0], lib.Clips[1], lib.Clips[2]);
+            "hero_mcp", skel.Signature, lib.Clips[0], lib.Clips[1], lib.Clips[2]);
         return (lib, ctrl);
     }
 
@@ -74,8 +80,28 @@ internal static class AnimMcpTests
             Directory.CreateDirectory(cookedImportDir);
             string libPath = Path.Combine(cookedImportDir, "hero.animlib.json");
             string ctrlPath = Path.Combine(tmpDir, "hero_mcp.animcontroller.json");
+            string clipMetaPath = Path.Combine(tmpDir, "walk.clipmeta.json");
+            string bindingPath = Path.Combine(tmpDir, "hero.animbinding.json");
+            var walkMeta = new AnimationClipMetadataDocument
+            {
+                SourceGuid = lib.SourceGuid,
+                DocumentId = "clip_walk.clipmeta",
+                ClipId = "clip_walk",
+                ClipName = "Walk",
+                SourceDurationSeconds = 0.8f,
+                Events = { new AnimClipEventDoc { Id = "ev_step", Name = "Step", TrackName = "footsteps", TimeSeconds = 0.2f, EventId = 7 } },
+            };
+            var binding = new AnimatorBindingDocument
+            {
+                BindingId = "hero_bind",
+                EntityGuid = "11111111-2222-4333-8444-555555550308",
+                ControllerId = "hero_mcp",
+                SkeletonSignature = lib.Skeleton.Signature,
+            };
             File.WriteAllText(libPath, lib.Serialize(), new UTF8Encoding(false));
             File.WriteAllText(ctrlPath, ctrl.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(clipMetaPath, walkMeta.Serialize(), new UTF8Encoding(false));
+            File.WriteAllText(bindingPath, binding.Serialize(), new UTF8Encoding(false));
 
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             await using McpClient client = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
@@ -89,9 +115,35 @@ internal static class AnimMcpTests
             var tools = await client.ListToolsAsync(cancellationToken: cts.Token);
             check(tools.Select(static t => t.Name).Order().SequenceEqual(ExpectedAnimTools.Order()), "tools/list exposes exact 11 anim.* tools");
 
-            // 2. anim.describe & anim.read & anim.validate & anim.inspect.
+            // 2. anim.describe & anim.read & anim.validate & anim.inspect (Spec 0308 enriched describe + multi-document routing).
             JsonElement desc = await CallJson(client, "anim.describe", "{}", false, cts.Token);
-            check(desc.GetProperty("ok").GetBoolean() && desc.GetProperty("documents").GetArrayLength() == 1, "anim.describe lists hero_mcp");
+            check(desc.GetProperty("ok").GetBoolean() && desc.GetProperty("documents").GetArrayLength() == 1 &&
+                  desc.GetProperty("libraries")[0].GetProperty("clips").GetArrayLength() == 3 &&
+                  desc.GetProperty("libraries")[0].GetProperty("bones").GetArrayLength() == 3 &&
+                  desc.GetProperty("operationKinds").GetArrayLength() == Enum.GetValues<AnimOperationKind>().Length &&
+                  desc.GetProperty("clipMetadata").GetArrayLength() == 1 &&
+                  desc.GetProperty("bindings").GetArrayLength() == 1,
+                "anim.describe lists controller, library clips/bones, operationKinds, clipMetadata, and bindings");
+
+            JsonElement bindRead = await CallJson(client, "anim.read", """{"documentKind":"binding","document":"hero_bind"}""", false, cts.Token);
+            check(bindRead.GetProperty("ok").GetBoolean() && bindRead.GetProperty("documentKind").GetString() == "binding",
+                "anim.read supports documentKind=binding");
+            JsonElement bindCommit = await CallJson(client, "anim.commit",
+                """{"documentKind":"binding","document":"hero_bind","expectedRevision":1,"requestId":"mcp-bind-1","operations":[{"kind":"setOverrideMapId","value":"ov_alt"}]}""",
+                false, cts.Token);
+            check(bindCommit.GetProperty("ok").GetBoolean() && bindCommit.GetProperty("revision").GetUInt64() == 2UL,
+                "anim.commit supports documentKind=binding");
+            JsonElement bindUndo = await CallJson(client, "anim.undo",
+                """{"documentKind":"binding","document":"hero_bind","expectedRevision":2,"requestId":"mcp-bind-u1"}""",
+                false, cts.Token);
+            check(bindUndo.GetProperty("ok").GetBoolean() && bindUndo.GetProperty("revision").GetUInt64() == 3UL,
+                "anim.undo supports documentKind=binding");
+
+            JsonElement clipCommit = await CallJson(client, "anim.commit",
+                """{"documentKind":"clip","document":"clip_walk.clipmeta","expectedRevision":1,"requestId":"mcp-clip-1","operations":[{"kind":"addEvent","event":{"id":"ev_dust","name":"Dust","trackName":"vfx","timeSeconds":0.4,"eventId":15}}]}""",
+                false, cts.Token);
+            check(clipCommit.GetProperty("ok").GetBoolean() && clipCommit.GetProperty("revision").GetUInt64() == 2UL,
+                "anim.commit supports documentKind=clip");
 
             JsonElement read = await CallJson(client, "anim.read", """{"document":"hero_mcp"}""", false, cts.Token);
             check(read.GetProperty("ok").GetBoolean() && read.GetProperty("revision").GetUInt64() == 1UL, "anim.read returns rev 1");
@@ -168,8 +220,40 @@ internal static class AnimMcpTests
             });
             check(lockRes.Ok && lockRes.Revision == 2UL, "Human locked st_idle at rev 2");
 
+            var clipSession = new AnimationClipMetadataSession();
+            clipSession.Open(new AnimationClipMetadataDocument
+            {
+                SourceGuid = lib.SourceGuid,
+                DocumentId = "clip_walk.clipmeta",
+                ClipId = "clip_walk",
+                ClipName = "Walk",
+                SourceDurationSeconds = 0.8f,
+                Events = { new AnimClipEventDoc { Id = "ev_step", Name = "Step", TrackName = "footsteps", TimeSeconds = 0.2f, EventId = 7 } },
+            });
+            check(clipSession.Commit(new AnimClipCommitRequest
+            {
+                DocumentId = "clip_walk.clipmeta", ExpectedRevision = 1UL, RequestId = "h-lock-foot", Actor = AnimActorKind.Human,
+                Operations = new[] { AnimClipOperation.SetLock(new AnimClipLockEntry { TargetKind = AnimClipLockTargetKind.EventTrack, TargetId = "footsteps", TrackName = "footsteps", Owner = "Human", Reason = "Locked" }) },
+            }).Ok, "Human locked footsteps track in clip session");
+
+            var assetSession = new AnimationAssetDocumentSession { Policy = session.Policy };
+            assetSession.OpenBinding(new AnimatorBindingDocument
+            {
+                BindingId = "hero_bind",
+                EntityGuid = "11111111-2222-4333-8444-555555550308",
+                ControllerId = "hero_mcp",
+                SkeletonSignature = lib.Skeleton.Signature,
+            });
+
+            AnimStagedProposalHandoff? staged = null;
             string sessionFile = Path.Combine(tmpDir, "anim-session.json");
-            using var server = new AnimationAuthoringServer(session, tmpDir, sessionFile) { LibrariesProvider = () => new[] { lib } };
+            using var server = new AnimationAuthoringServer(session, tmpDir, sessionFile)
+            {
+                LibrariesProvider = () => new[] { lib },
+                ClipSession = clipSession,
+                AssetSession = assetSession,
+                ProposalStaged = h => staged = h,
+            };
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
             await using McpClient client = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
@@ -233,6 +317,32 @@ internal static class AnimMcpTests
                   inspMissed.GetProperty("jumpTarget").GetProperty("transitionId").GetString() == "tr_idle_walk" &&
                   inspMissed.GetProperty("jumpTarget").GetProperty("tick").GetUInt64() == 2UL,
                 "MCP anim.inspect returns missed-edge condition explanation and Editor jumpTarget");
+
+            // Spec 0308 R1/R2: locked clip track protection, binding save denial, and anim.compare stageForReview handoff.
+            JsonElement clipLocked = await CallJson(client, "anim.commit",
+                """{"documentKind":"clip","document":"clip_walk.clipmeta","expectedRevision":2,"requestId":"mcp-foot-bad","operations":[{"kind":"addEvent","event":{"id":"ev_bad","name":"Bad","trackName":"footsteps","timeSeconds":0.4,"eventId":88}}]}""",
+                expectError: true, cts.Token);
+            check(!clipLocked.GetProperty("ok").GetBoolean() &&
+                  clipLocked.GetProperty("diagnostics")[0].GetProperty("code").GetString() == "TargetLocked",
+                "MCP AI commit on Human-locked clip footsteps track rejected with TargetLocked");
+
+            JsonElement bindSaveDenied = await CallJson(client, "anim.save",
+                """{"documentKind":"binding","document":"hero_bind"}""",
+                expectError: true, cts.Token);
+            check(!bindSaveDenied.GetProperty("ok").GetBoolean() && bindSaveDenied.GetProperty("error").GetString() == "ScopeDenied",
+                "MCP AI save on binding denied when AllowAiDiskSave=false");
+
+            ulong revBeforeCompare = session.Read("hero_mcp")!.Revision;
+            JsonElement stageCmp = await CallJson(client, "anim.compare",
+                """{"document":"hero_mcp","stageForReview":true,"summary":"Tune Walk->Run threshold to 2.8","operations":[{"kind":"setTransitionField","targetId":"tr_walk_run","field":"conditions","value":"[{\"paramId\":\"p_speed\",\"op\":\"GreaterOrEqual\",\"thresholdFloat\":2.8}]"}],"script":{"schema":"atlantis.anim_input_script/1","scriptId":"mcp_ramp","fixedDeltaSeconds":0.05,"tickCount":20,"initialBools":{"Grounded":true},"initialFloats":{"Speed":1.5},"events":[{"tick":5,"action":"setFloat","targetName":"Speed","floatValue":2.9},{"tick":14,"action":"setFloat","targetName":"Speed","floatValue":3.5}]}}""",
+                expectError: false, cts.Token);
+            check(stageCmp.GetProperty("ok").GetBoolean() &&
+                  stageCmp.GetProperty("stagedForReview").GetBoolean() &&
+                  stageCmp.GetProperty("totalEventsA").GetInt32() > 0 &&
+                  stageCmp.GetProperty("stateFirstEntryDiffs").EnumerateArray().Any(static e => e.GetProperty("stateName").GetString() == "Run" && e.GetProperty("deltaTicks").GetInt64() < 0L) &&
+                  staged is not null &&
+                  session.Read("hero_mcp")!.Revision == revBeforeCompare,
+                "MCP anim.compare stageForReview stages proposal with Run stateFirstEntryDiffs without advancing revision");
         }
         finally
         {
