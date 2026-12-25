@@ -918,6 +918,7 @@ public static class GameHost
             _bridge.StepAnimations(deltaSeconds);
         }
         public AnimationState GetState(EntityGuid entity) => _bridge.GetAnimationState(entity);
+        public AnimationRuntimeStats GetStats() => _bridge.GetAnimationStats();
     }
 
     private sealed class LiveHudView : IHudView

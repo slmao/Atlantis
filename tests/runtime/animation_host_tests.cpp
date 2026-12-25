@@ -1024,11 +1024,16 @@ TEST_CASE("AnimationHost A6 R4: active CPU workload matrix (1 hero, 64x13-part 0
 
     std::vector<double> frameMs;
     frameMs.reserve(20u);
+    std::size_t steadyAllocTotal = 0u;
     for (int f = 0; f < 20; ++f) {
       const auto t0 = std::chrono::steady_clock::now();
       host.stepAnimations(scene, 1.0f / 60.0f);
-      REQUIRE(host.prepareGpuPalette(device) != nullptr);
-      host.syncSocketAttachments(scene);
+      {
+        ScopedHeapAllocCounter counter;
+        REQUIRE(host.prepareGpuPalette(device) != nullptr);
+        host.syncSocketAttachments(scene);
+        steadyAllocTotal += counter.count();
+      }
       const auto t1 = std::chrono::steady_clock::now();
       frameMs.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
     }
@@ -1036,8 +1041,15 @@ TEST_CASE("AnimationHost A6 R4: active CPU workload matrix (1 hero, 64x13-part 0
     const double p95 = frameMs[(frameMs.size() * 95u) / 100u];
     const float endPropX = scene.world.get<world::Transform>(prop).value().localPosition.x;
 
+    const rt::AnimationHostStats crowdStats = host.stats();
+    CHECK(steadyAllocTotal == 0u);
     CHECK(host.crowdBakeCount() == 1u);
     CHECK(host.lastEvaluatedPoseCount() == 1u);
+    CHECK(crowdStats.activeRoots == 1u);
+    CHECK(crowdStats.crowdCachedEntities == kCrowdCount);
+    CHECK(crowdStats.framePoseEvaluations == 1u);
+    CHECK(crowdStats.framePoseCacheHits == 1u);
+    CHECK(crowdStats.socketOrderRebuilds == 1u);
     CHECK(endPropX > startPropX + 0.5f);
     CHECK(p95 < 25.0);
   }
@@ -1208,4 +1220,279 @@ TEST_CASE("AnimationHost Spec 0303 R4: deterministic animlib selection, external
   CHECK(readSkinJointTx(host, entA, 1u) == Catch::Approx(9.5f).margin(1e-4f));
 
   fs::remove_all(tmpDir, ec);
+}
+
+TEST_CASE("AnimationHost Spec 0311 (Batch 5): unified pose cache, 0-alloc 64x13+64 socket sync, chains, preview & part ownership",
+          "[runtime][animation][0311]") {
+  auto makeBenchSkin4 = []() {
+    as::SkinAssetData skin{};
+    const std::array<const char*, 4> names{"Hips", "Spine", "RightArm", "RightHand"};
+    for (std::int32_t j = 0; j < 4; ++j) {
+      as::SkinJoint sj{};
+      sj.name = names[static_cast<std::size_t>(j)];
+      sj.parentIndex = j - 1;
+      sj.bindTranslation = {0.0f, j == 0 ? 0.0f : 0.4f, 0.0f};
+      skin.joints.push_back(sj);
+    }
+    skin.vertices.push_back(as::SkinVertexInfluence{.joints = {0, 0, 0, 0}, .weights = {1.0f, 0.0f, 0.0f, 0.0f}});
+    return skin;
+  };
+  auto makeBenchClips4 = []() {
+    as::AnimationClipSet set;
+    set.clips.push_back(as::AnimationClip{
+        .name = "Run",
+        .durationSeconds = 1.0f,
+        .channels = {as::AnimationChannel{
+            .targetKind = as::AnimationTargetKind::SkinJoint,
+            .targetJointIndex = 3u,
+            .property = as::AnimationProperty::Translation,
+            .interpolation = as::AnimationInterpolation::Linear,
+            .times = {0.0f, 1.0f},
+            .values = {0.0f, 0.4f, 0.0f, 2.0f, 0.4f, 0.0f},
+        }},
+    });
+    set.clips.push_back(as::AnimationClip{
+        .name = "PreviewClip",
+        .durationSeconds = 1.0f,
+        .channels = {as::AnimationChannel{
+            .targetKind = as::AnimationTargetKind::SkinJoint,
+            .targetJointIndex = 3u,
+            .property = as::AnimationProperty::Translation,
+            .interpolation = as::AnimationInterpolation::Linear,
+            .times = {0.0f, 1.0f},
+            .values = {6.0f, 0.4f, 0.0f, 8.0f, 0.4f, 0.0f},
+        }},
+    });
+    return set;
+  };
+
+  // 1. 64 roots x 13 parts + 64 socketed props: <= 64 primary evals total across syncSocketAttachments + prepareGpuPalette,
+  //    strictly 0 heap allocations in both stages on steady frames, and 0 evals on world-move-only frames!
+  {
+    InMemoryDevice device;
+    constexpr std::uint32_t kChars = 64u;
+    constexpr std::uint32_t kParts = 13u;
+    constexpr as::AssetId kBaseMesh = 30900u;
+
+    rt::AnimationHost host;
+    for (std::uint32_t p = 0; p < kParts; ++p) {
+      host.registerMeshResource(kBaseMesh + p, makeBenchSkin4(), std::nullopt,
+                                p == 0u ? makeBenchClips4() : as::AnimationClipSet{});
+    }
+
+    world::BakedScene scene;
+    std::vector<ecs::EntityId> roots;
+    std::vector<ecs::EntityId> props;
+    roots.reserve(kChars);
+    props.reserve(kChars);
+
+    for (std::uint32_t c = 0; c < kChars; ++c) {
+      const ecs::EntityId root = scene.world.createEntity();
+      REQUIRE(scene.world.add<world::Transform>(root, world::Transform{}).isOk());
+      REQUIRE(scene.world.add<world::WorldMatrix>(root, world::WorldMatrix{}).isOk());
+      std::array<ecs::EntityId, kParts> parts{};
+      for (std::uint32_t p = 0; p < kParts; ++p) {
+        const ecs::EntityId pe = scene.world.createEntity();
+        REQUIRE(scene.world.add<world::Transform>(pe, world::Transform{}).isOk());
+        REQUIRE(scene.world.add<world::WorldMatrix>(pe, world::WorldMatrix{}).isOk());
+        REQUIRE(scene.world.add<world::Renderable>(pe, world::Renderable{kBaseMesh + p, std::nullopt}).isOk());
+        parts[p] = pe;
+      }
+      REQUIRE(host.bindCharacterRig(scene, root, parts));
+      REQUIRE(host.playAnimation(scene, device, makeGuid(30900u + c), "Run", true, 1.0f, 0.0f, root));
+
+      const ecs::EntityId prop = scene.world.createEntity();
+      REQUIRE(scene.world.add<world::Transform>(prop, world::Transform{}).isOk());
+      REQUIRE(scene.world.add<world::WorldMatrix>(prop, world::WorldMatrix{}).isOk());
+      REQUIRE(host.setSocket(scene, rt::AnimationSocketDesc{.entity = makeGuid(30900u + c), .socketName = "Hand", .jointIndex = 3u}, root));
+      REQUIRE(host.attachEntityToSocket(scene, makeGuid(30900u + c), "Hand", makeGuid(31900u + c), root, prop));
+
+      roots.push_back(root);
+      props.push_back(prop);
+    }
+
+    // Warmup frame: builds socketSyncOrder_ once and warms driverPoseCache_ + GPU palette.
+    host.beginFrameStats();
+    host.syncSocketAttachments(scene);
+    REQUIRE(host.prepareGpuPalette(device) != nullptr);
+    const rt::AnimationHostStats warmStats = host.stats();
+    CHECK(warmStats.activeRoots == kChars);
+    CHECK(warmStats.sharedPaletteParts == kChars * kParts);
+    CHECK(warmStats.framePoseEvaluations == kChars);
+    CHECK(warmStats.framePoseCacheHits == kChars);
+    CHECK(warmStats.activeSocketAttachments == kChars);
+    CHECK(warmStats.socketOrderRebuilds == 1u);
+    CHECK(warmStats.crowdBakeCount == 0u);
+
+    // 3 steady frames matching RuntimeApplication order (syncSocketAttachments -> prepareGpuPalette):
+    // must perform <= 64 primary evals total and strictly 0 heap allocations in BOTH stages!
+    for (int f = 0; f < 3; ++f) {
+      const std::uint64_t evalsBefore = host.stats().totalPoseEvaluations;
+      host.stepAnimations(scene, 0.1f);
+      std::size_t syncAllocs = 0u;
+      std::size_t paletteAllocs = 0u;
+      {
+        ScopedHeapAllocCounter counter;
+        host.beginFrameStats();
+        host.syncSocketAttachments(scene);
+        syncAllocs = counter.count();
+      }
+      {
+        ScopedHeapAllocCounter counter;
+        REQUIRE(host.prepareGpuPalette(device) != nullptr);
+        paletteAllocs = counter.count();
+      }
+      const rt::AnimationHostStats st = host.stats();
+      CHECK(syncAllocs == 0u);
+      CHECK(paletteAllocs == 0u);
+      CHECK((st.totalPoseEvaluations - evalsBefore) == kChars);
+      CHECK(st.framePoseEvaluations == kChars);
+      CHECK(st.framePoseCacheHits == kChars);
+      CHECK(st.socketOrderRebuilds == 1u);
+      CHECK(st.crowdBakeCount == 0u);
+    }
+    const float propXBeforeMove = scene.world.get<world::Transform>(props[0]).value().localPosition.x;
+    CHECK(propXBeforeMove == Catch::Approx(0.6f).margin(1e-3f));
+
+    // World-matrix-only frame (poseVersion unchanged): 0 skeleton evals, 0 allocs, props follow +10 X world shift!
+    for (ecs::EntityId r : roots) {
+      world::WorldMatrix wm{};
+      wm.column3[0] = 10.0f;  // column-major translation X = 10.0
+      REQUIRE(scene.world.set<world::WorldMatrix>(r, wm).isOk());
+    }
+    std::size_t moveAllocs = 0u;
+    {
+      ScopedHeapAllocCounter counter;
+      host.beginFrameStats();
+      host.syncSocketAttachments(scene);
+      REQUIRE(host.prepareGpuPalette(device) != nullptr);
+      moveAllocs = counter.count();
+    }
+    const rt::AnimationHostStats moveStats = host.stats();
+    CHECK(moveAllocs == 0u);
+    CHECK(moveStats.framePoseEvaluations == 0u);
+    CHECK(moveStats.framePoseCacheHits == kChars);
+    CHECK(scene.world.get<world::Transform>(props[0]).value().localPosition.x ==
+          Catch::Approx(propXBeforeMove + 10.0f).margin(1e-3f));
+  }
+
+  // 2. Two props on one root, 2-hop socket chain (Root -> PropA -> PropB), preview override + gameplay return,
+  //    explicit invalidatePoseCache(), and driven-part control ownership refusal!
+  {
+    InMemoryDevice device;
+    constexpr as::AssetId kHeroMesh = 30980u;
+    rt::AnimationHost host;
+    host.registerMeshResource(kHeroMesh, makeBenchSkin4(), std::nullopt, makeBenchClips4());
+    host.registerClipIds(kHeroMesh, {"clip_run", "clip_preview"});
+
+    world::BakedScene scene;
+    const ecs::EntityId root = scene.world.createEntity();
+    const ecs::EntityId partBody = scene.world.createEntity();
+    const ecs::EntityId propA = scene.world.createEntity();
+    const ecs::EntityId propB = scene.world.createEntity();
+    const ecs::EntityId prop2 = scene.world.createEntity();
+    for (const ecs::EntityId e : {root, partBody, propA, propB, prop2}) {
+      REQUIRE(scene.world.add<world::Transform>(e, world::Transform{}).isOk());
+      REQUIRE(scene.world.add<world::WorldMatrix>(e, world::WorldMatrix{}).isOk());
+    }
+    REQUIRE(scene.world.add<world::Renderable>(partBody, world::Renderable{kHeroMesh, std::nullopt}).isOk());
+    REQUIRE(scene.world.add<world::Renderable>(propA, world::Renderable{kHeroMesh, std::nullopt}).isOk());
+
+    const std::array<ecs::EntityId, 1> rigParts{partBody};
+    REQUIRE(host.bindCharacterRig(scene, root, rigParts));
+
+    const as::EntityGuid rootGuid = makeGuid(32901u);
+    const as::EntityGuid partGuid = makeGuid(32902u);
+    const as::EntityGuid propAGuid = makeGuid(32903u);
+    const as::EntityGuid propBGuid = makeGuid(32904u);
+    const as::EntityGuid prop2Guid = makeGuid(32905u);
+
+    // Driven-part control ownership: direct playback/pose/stop/preview on rig-owned partBody MUST be refused!
+    CHECK_FALSE(host.playAnimation(scene, device, partGuid, "Run", true, 1.0f, 0.0f, partBody));
+    CHECK_FALSE(host.playAnimationByClipId(scene, device, partGuid, "clip_run", true, 1.0f, 0.0f, partBody));
+    const std::array<rt::PlayAnimationBatchItem, 1> badBatch{rt::PlayAnimationBatchItem{.entity = partGuid, .clipIndex = 0u}};
+    const std::array<std::optional<ecs::EntityId>, 1> badRes{partBody};
+    CHECK_FALSE(host.playAnimationBatch(scene, device, badBatch, badRes));
+    rt::AnimationPoseCommand badPose{.entity = partGuid, .sampleCount = 1u};
+    badPose.samples[0] = {.clipIndex = 0u, .timeSeconds = 0.2f, .weight = 1.0f, .looping = true};
+    CHECK_FALSE(host.submitAnimationPoses(scene, device, std::span<const rt::AnimationPoseCommand>(&badPose, 1u), badRes));
+    rt::AnimationLayeredPoseCommand badLayered{.entity = partGuid, .baseSampleCount = 1u};
+    badLayered.baseSamples[0] = {.clipIndex = 0u, .timeSeconds = 0.2f, .weight = 1.0f, .looping = true};
+    CHECK_FALSE(host.submitAnimationLayeredPoses(
+        scene, device, std::span<const rt::AnimationLayeredPoseCommand>(&badLayered, 1u), badRes));
+    CHECK_FALSE(host.stopAnimation(scene, partGuid, partBody));
+    CHECK_FALSE(host.sampleClipPreview(scene, device, rt::PreviewSampleRequest{
+        .entityGuid = partGuid, .resolvedEntity = partBody, .clipId = "clip_preview", .absoluteTimeSeconds = 0.5f,
+        .sessionId = 1u, .documentRevision = 1u, .requestSeq = 1u,
+    }).ok);
+
+    // Driving the owning root succeeds; mount 2 props on root/part + nested propB on propA!
+    REQUIRE(host.playAnimation(scene, device, rootGuid, "Run", true, 1.0f, 0.0f, root));
+    REQUIRE(host.setSocket(scene, rt::AnimationSocketDesc{.entity = rootGuid, .socketName = "RightHand", .jointIndex = 3u}, root));
+    rt::AnimationSocketDesc s2{.entity = partGuid, .socketName = "ArmorBadge", .jointIndex = 3u};
+    s2.localOffset.translation = {0.5f, 0.0f, 0.0f};
+    REQUIRE(host.setSocket(scene, s2, partBody));
+    rt::AnimationSocketDesc sPropA{.entity = propAGuid, .socketName = "Tip", .jointIndex = 0u};
+    sPropA.localOffset.translation = {1.0f, 0.0f, 0.0f};
+    REQUIRE(host.setSocket(scene, sPropA, propA));
+
+    REQUIRE(host.attachEntityToSocket(scene, rootGuid, "RightHand", propAGuid, root, propA));
+    REQUIRE(host.attachEntityToSocket(scene, partGuid, "ArmorBadge", prop2Guid, partBody, prop2));
+    REQUIRE(host.attachEntityToSocket(scene, propAGuid, "Tip", propBGuid, propA, propB));
+
+    // Step to t=0.5s (Run joint 3 X = 1.0): PropA = 1.0, Prop2 = 1.5, PropB (nested on PropA) = 2.0!
+    host.stepAnimations(scene, 0.5f);
+    host.beginFrameStats();
+    host.syncSocketAttachments(scene);
+    REQUIRE(host.prepareGpuPalette(device) != nullptr);
+    CHECK(scene.world.get<world::Transform>(propA).value().localPosition.x == Catch::Approx(1.0f).margin(1e-3f));
+    CHECK(scene.world.get<world::Transform>(prop2).value().localPosition.x == Catch::Approx(1.5f).margin(1e-3f));
+    CHECK(scene.world.get<world::Transform>(propB).value().localPosition.x == Catch::Approx(2.0f).margin(1e-3f));
+    // Root evaluated ONCE (shared by PropA, Prop2 on partBody, and prepareGpuPalette), PropA static bind evaluated once.
+    CHECK(host.stats().framePoseEvaluations == 2u);
+    CHECK(host.stats().framePoseCacheHits >= 2u);
+
+    // Steady frame with 2 props + 2-hop chain must allocate 0 bytes!
+    host.stepAnimations(scene, 0.25f);  // t=0.75s -> Run X=1.5
+    std::size_t chainAllocs = 0u;
+    {
+      ScopedHeapAllocCounter counter;
+      host.beginFrameStats();
+      host.syncSocketAttachments(scene);
+      REQUIRE(host.prepareGpuPalette(device) != nullptr);
+      chainAllocs = counter.count();
+    }
+    CHECK(chainAllocs == 0u);
+    CHECK(scene.world.get<world::Transform>(propA).value().localPosition.x == Catch::Approx(1.5f).margin(1e-3f));
+    CHECK(scene.world.get<world::Transform>(propB).value().localPosition.x == Catch::Approx(2.5f).margin(1e-3f));
+
+    // Preview override replaces both skin & attached props; clearClipPreview returns cleanly to gameplay pose!
+    host.beginFrameStats();
+    const rt::PreviewSampleOutcome pvOut = host.sampleClipPreview(scene, device, rt::PreviewSampleRequest{
+        .entityGuid = rootGuid, .resolvedEntity = root, .clipId = "clip_preview", .absoluteTimeSeconds = 0.5f,
+        .looping = false, .sessionId = 7u, .documentRevision = 1u, .requestSeq = 1u,
+    });
+    REQUIRE(pvOut.ok);
+    const std::uint32_t evalsAfterSample = host.stats().framePoseEvaluations;
+    host.syncSocketAttachments(scene);
+    REQUIRE(host.prepareGpuPalette(device) != nullptr);
+    CHECK(host.stats().framePoseEvaluations == evalsAfterSample);  // Reused preview cache with 0 extra evals!
+    CHECK(scene.world.get<world::Transform>(propA).value().localPosition.x == Catch::Approx(7.0f).margin(1e-3f));
+    CHECK(scene.world.get<world::Transform>(propB).value().localPosition.x == Catch::Approx(8.0f).margin(1e-3f));
+
+    host.clearClipPreview(scene, root);
+    host.beginFrameStats();
+    host.syncSocketAttachments(scene);
+    REQUIRE(host.prepareGpuPalette(device) != nullptr);
+    CHECK(scene.world.get<world::Transform>(propA).value().localPosition.x == Catch::Approx(1.5f).margin(1e-3f));
+    CHECK(scene.world.get<world::Transform>(propB).value().localPosition.x == Catch::Approx(2.5f).margin(1e-3f));
+
+    // Explicit invalidatePoseCache() forces fresh re-evaluation on next query (ready for future physics/IK writers).
+    host.beginFrameStats();
+    host.invalidatePoseCache(partBody);  // Invalidating a part invalidates its owning rig root!
+    host.syncSocketAttachments(scene);
+    REQUIRE(host.prepareGpuPalette(device) != nullptr);
+    CHECK(host.stats().framePoseEvaluations == 1u);
+    CHECK(host.stats().framePoseCacheHits >= 2u);
+  }
 }

@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 22u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 23u) return 6;
   if (ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT != 64u) return 145;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
@@ -114,6 +114,12 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (offsetof(AtlantisMeshWindProfile, base_mesh_guid) != 4u) return 170;
   if (offsetof(AtlantisMeshWindProfile, amplitude) != 20u) return 171;
   if (offsetof(AtlantisMeshWindProfile, frequency_scale) != 28u) return 172;
+  /* Spec 0311 R4 / C ABI v1.23 animation runtime telemetry layout parity. */
+  if (sizeof(AtlantisAnimationStats) != 72u) return 180;
+  if (offsetof(AtlantisAnimationStats, struct_size) != 0u) return 181;
+  if (offsetof(AtlantisAnimationStats, active_roots) != 4u) return 182;
+  if (offsetof(AtlantisAnimationStats, crowd_bake_count) != 40u) return 183;
+  if (offsetof(AtlantisAnimationStats, palette_capacity_bytes) != 64u) return 184;
   /* Reference v1.1-v1.8 function pointers for C11 linkage verification. */
   if (&atlantis_rt_get_entity_transforms == NULL) return 7;
   if (&atlantis_rt_set_entity_transforms == NULL) return 8;
@@ -187,5 +193,6 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (&atlantis_rt_wind_register_mesh_profile == NULL) return 176;
   if (&atlantis_rt_wind_unregister_mesh_profile == NULL) return 177;
   if (&atlantis_rt_animation_get_clip_identity == NULL) return 178;
+  if (&atlantis_rt_animation_get_stats == NULL) return 185;
   return 0;
 }

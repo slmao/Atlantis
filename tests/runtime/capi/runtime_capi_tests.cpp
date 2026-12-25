@@ -657,6 +657,19 @@ TEST_CASE("live Vulkan runtime C ABI v1.2 skinned and rigid scene-node animation
   REQUIRE(atlantis_rt_play_animation(rt, &rigidGuid, "Slide", 1u, 1.0f, 0.0f) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
 
+  // Spec 0311 R4 / ADR 0345 D4: C ABI v1.23 additive animation runtime telemetry validation.
+  AtlantisAnimationStats badAnimStats{};
+  badAnimStats.struct_size = 8u;
+  CHECK(atlantis_rt_animation_get_stats(nullptr, &badAnimStats) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_animation_get_stats(rt, nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_animation_get_stats(rt, &badAnimStats) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  AtlantisAnimationStats animStats{};
+  animStats.struct_size = sizeof(AtlantisAnimationStats);
+  REQUIRE(atlantis_rt_animation_get_stats(rt, &animStats) == ATLANTIS_RESULT_OK);
+  CHECK(animStats.active_roots >= 1u);
+  CHECK(animStats.total_pose_evaluations >= 1u);
+  CHECK(animStats.palette_capacity_bytes > 0u);
+
   REQUIRE(atlantis_rt_step_animations(rt, 0.5f) == ATLANTIS_RESULT_OK);
   AtlantisAnimationState state{};
   state.struct_size = sizeof(AtlantisAnimationState);

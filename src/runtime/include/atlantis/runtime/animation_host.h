@@ -156,6 +156,22 @@ struct PreviewSampleOutcome {
   std::vector<std::int32_t> jointParents;
 };
 
+// Spec 0311 R4 / ADR 0345 D4: per-frame and cumulative animation evaluation, cache, and socket telemetry.
+struct AnimationHostStats {
+  std::uint32_t activeRoots = 0;
+  std::uint32_t crowdCachedEntities = 0;
+  std::uint32_t sharedPaletteParts = 0;
+  std::uint32_t framePoseEvaluations = 0;
+  std::uint32_t framePoseCacheHits = 0;
+  std::uint32_t registeredSockets = 0;
+  std::uint32_t activeSocketAttachments = 0;
+  std::uint32_t socketOrderRebuilds = 0;
+  std::uint64_t crowdBakeCount = 0;
+  std::uint64_t totalPoseEvaluations = 0;
+  std::uint64_t totalPoseCacheHits = 0;
+  std::uint64_t paletteCapacityBytes = 0;
+};
+
 class AnimationHost {
  public:
   // Above this active animator count on a single skinned mesh, steady non-blending poses share a
@@ -278,6 +294,11 @@ class AnimationHost {
 
   void syncSocketAttachments(atlantis::world::BakedScene& scene);
 
+  // Spec 0311 R1/R4: explicit pose cache invalidation hook (for future physics/IK writers) and per-frame telemetry.
+  void invalidatePoseCache(atlantis::world::ecs::EntityId entity) noexcept;
+  void beginFrameStats() noexcept;
+  [[nodiscard]] AnimationHostStats stats() const noexcept;
+
   [[nodiscard]] bool isPoseDriven(atlantis::world::ecs::EntityId entity) const noexcept {
     const auto it = animators_.find(entity);
     return it != animators_.end() && it->second.poseDriven;
@@ -344,7 +365,7 @@ class AnimationHost {
   [[nodiscard]] std::size_t staticPaletteJointCount() const noexcept { return staticPaletteHost_.size(); }
   [[nodiscard]] std::uint64_t crowdBakeCount() const noexcept { return crowdBakeCount_; }
   [[nodiscard]] std::size_t crowdCachedMeshCount() const noexcept;
-  [[nodiscard]] std::uint32_t lastEvaluatedPoseCount() const noexcept { return lastEvaluatedPoseCount_; }
+  [[nodiscard]] std::uint32_t lastEvaluatedPoseCount() const noexcept { return framePoseEvaluations_; }
   [[nodiscard]] std::uint32_t lastSharedPalettePartCount() const noexcept { return lastSharedPalettePartCount_; }
   [[nodiscard]] std::size_t characterRigCount() const noexcept { return characterRigs_.size(); }
 
@@ -375,6 +396,7 @@ class AnimationHost {
     std::vector<std::string> clipIds;
     std::vector<std::string> clipSourceGuids;
     CrowdClipCache crowdCache;
+    std::uint64_t skeletonLayoutVersion = 1;
   };
 
   struct CharacterRigPart {
@@ -429,6 +451,8 @@ class AnimationHost {
     std::uint32_t overlayMaskId = 0;
     float overlayWeight = 0.0f;
     std::array<AnimationPoseSample, kMaxOverlayPoseSamples> overlaySamples{};
+    // Spec 0311 R1: per-driver pose version invalidating only this driver's cached pre-IBM globals.
+    std::uint64_t poseVersion = 1;
   };
 
   struct SocketEntry {
@@ -440,6 +464,12 @@ class AnimationHost {
   struct SocketAttachment {
     atlantis::world::ecs::EntityId hostEntity{};
     std::string socketName;
+  };
+
+  struct SocketSyncEntry {
+    atlantis::world::ecs::EntityId attachedEntity{};
+    atlantis::world::ecs::EntityId hostEntity{};
+    std::uint32_t socketIndex = 0;
   };
 
   [[nodiscard]] MeshAnimationResource* mutableResourceForEntity(
@@ -475,27 +505,51 @@ class AnimationHost {
     std::uint64_t sessionId = 0;
     std::uint64_t documentRevision = 0;
     std::uint64_t requestSeq = 0;
+    std::uint64_t poseVersion = 1;
     std::optional<atlantis::world::Transform> savedRigidTransform{};
   };
 
-  struct CachedJointGlobals {
+  // Spec 0311 R1 / ADR 0345 D1: unified driver-keyed pre-IBM global joint matrix cache shared by sockets and GPU skinning.
+  struct CachedDriverPose {
     std::vector<std::array<float, 16>> globals;
-    atlantis::world::ecs::EntityId driverEntity{};
-    std::uint64_t poseGeneration = 0;
+    atlantis::asset_system::AssetId meshAsset = 0;
+    std::uint64_t skeletonLayoutVersion = 0;
+    std::uint64_t driverPoseVersion = 0;
+    std::uint64_t globalInvalidationGen = 0;
     std::uint64_t previewSessionId = 0;
     std::uint64_t previewRevision = 0;
     std::uint64_t previewRequestSeq = 0;
     bool isPreview = false;
+    bool valid = false;
   };
 
-  void markPoseDirty() noexcept {
-    paletteDirty_ = true;
-    ++poseGeneration_;
+  void resetFrameCountersIfNextFrame() noexcept {
+    if (paletteCompletedSinceReset_ && !frameStatsExplicitlyStarted_) {
+      framePoseEvaluations_ = 0;
+      framePoseCacheHits_ = 0;
+      paletteCompletedSinceReset_ = false;
+    }
   }
-  void cacheEntityGlobals(atlantis::world::ecs::EntityId entity,
-                          atlantis::world::ecs::EntityId driverEntity,
-                          std::span<const std::array<float, 16>> globals,
-                          const PreviewOverride* preview);
+  void markGlobalPoseDirty() noexcept {
+    paletteDirty_ = true;
+    ++globalPoseInvalidationGen_;
+  }
+  void markPaletteDirtyOnly() noexcept { paletteDirty_ = true; }
+  [[nodiscard]] bool isDrivenRigPart(atlantis::world::ecs::EntityId entity,
+                                     atlantis::world::ecs::EntityId* outRoot = nullptr) const noexcept {
+    const auto it = partToRigRoot_.find(entity);
+    if (it == partToRigRoot_.end() || it->second == entity) return false;
+    if (outRoot != nullptr) *outRoot = it->second;
+    return true;
+  }
+  [[nodiscard]] const std::vector<std::array<float, 16>>* ensureDriverGlobals(
+      atlantis::world::ecs::EntityId driverEntity, atlantis::asset_system::AssetId driverMeshAsset,
+      const MeshAnimationResource& driverRes, const EntityAnimator* driverAnim,
+      const PreviewOverride* driverPreview);
+  [[nodiscard]] std::optional<AnimationSocketPose> evaluateSocketWorldPoseEntry(
+      const atlantis::world::BakedScene& scene, atlantis::world::ecs::EntityId entity,
+      const SocketEntry& socket);
+  void rebuildSocketSyncOrder();
   [[nodiscard]] bool ensureMeshSkinBuffer(MeshAnimationResource& res, atlantis::rhi::Device& device);
   void compactStaticPalette();
   void bakeCrowdClipCache(MeshAnimationResource& res);
@@ -512,8 +566,6 @@ class AnimationHost {
                                               MeshAnimationResource& res, std::uint32_t clipIndex,
                                               bool loop, float speed, float blendDurationSeconds);
   [[nodiscard]] bool ensureRigSkinBuffers(const CharacterRig& rig, atlantis::rhi::Device& device);
-  void evaluateSkinnedPoseToPalette(const MeshAnimationResource& res, const EntityAnimator& anim,
-                                    SkinMatrix3x4* outJoints);
 
   std::unordered_map<atlantis::asset_system::AssetId, MeshAnimationResource> meshResources_;
   std::unordered_map<atlantis::world::ecs::EntityId, EntityAnimator, EntityIdHash> animators_;
@@ -523,18 +575,30 @@ class AnimationHost {
   std::unordered_map<atlantis::world::ecs::EntityId, PartSkinBindingEntry, EntityIdHash> partSkinBindings_;
   std::unordered_map<std::uint32_t, std::vector<float>> boneMasks_;
   std::unordered_map<atlantis::world::ecs::EntityId, std::vector<SocketEntry>, EntityIdHash> entitySockets_;
-  std::unordered_map<atlantis::world::ecs::EntityId, CachedJointGlobals, EntityIdHash> entityCachedGlobals_;
+  std::unordered_map<atlantis::world::ecs::EntityId, CachedDriverPose, EntityIdHash> driverPoseCache_;
   std::unordered_map<atlantis::world::ecs::EntityId, SocketAttachment, EntityIdHash> socketAttachments_;
+  std::vector<SocketSyncEntry> socketSyncOrder_;
+  bool socketSyncOrderDirty_ = false;
+  std::uint32_t socketOrderRebuildCount_ = 0;
   std::unordered_map<atlantis::asset_system::AssetId, MeshAnimatorCounts> scratchMeshCounts_;
 
   std::vector<SkinMatrix3x4> staticPaletteHost_;
   bool staticPaletteDirty_ = false;
   bool staticPaletteNeedsCompaction_ = false;
   bool paletteDirty_ = false;
-  std::uint64_t poseGeneration_ = 1;
+  bool frameStatsExplicitlyStarted_ = false;
+  bool paletteCompletedSinceReset_ = false;
+  std::uint64_t nextSkeletonLayoutVersion_ = 1;
+  std::uint64_t nextPreviewPoseVersion_ = 1;
+  std::uint64_t globalPoseInvalidationGen_ = 1;
   std::uint64_t partBindingGeneration_ = 1;
   std::uint64_t crowdBakeCount_ = 0;
-  std::uint32_t lastEvaluatedPoseCount_ = 0;
+  std::uint32_t lastActiveRootCount_ = 0;
+  std::uint32_t lastCrowdCachedEntityCount_ = 0;
+  std::uint32_t framePoseEvaluations_ = 0;
+  std::uint32_t framePoseCacheHits_ = 0;
+  std::uint64_t totalPoseEvaluations_ = 0;
+  std::uint64_t totalPoseCacheHits_ = 0;
   std::uint32_t lastSharedPalettePartCount_ = 0;
   std::unique_ptr<atlantis::rhi::Buffer> jointPaletteBuffer_;
   std::uint32_t jointPaletteCapacityJoints_ = 0;
@@ -548,7 +612,6 @@ class AnimationHost {
   std::vector<atlantis::asset_system::JointPoseTrs> scratchOverlayBlended_;
   std::vector<atlantis::asset_system::JointPoseTrs> scratchLayerBase_;
   std::vector<std::array<float, 16>> scratchGlobals_;
-  std::vector<std::array<float, 16>> scratchPartGlobals_;
   std::vector<std::array<float, 16>> scratchSkinMatrices_;
   std::vector<atlantis::asset_system::NodePoseSample> scratchNodeSamples_;
   std::vector<atlantis::asset_system::NodePoseSample> scratchPrevNodeSamples_;

@@ -381,4 +381,7 @@ internal static unsafe partial class NativeMethods
     internal static partial int atlantis_rt_animation_get_clip_identity(nint runtime, in NativeGuid entity, uint clipIndex,
                                                                         byte* outClipId, uint clipIdCap,
                                                                         byte* outSourceGuid, uint sourceGuidCap);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_animation_get_stats(nint runtime, ref NativeAnimationStats outStats);
 }

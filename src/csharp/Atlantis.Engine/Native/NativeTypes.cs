@@ -842,6 +842,26 @@ internal struct NativeVfxStats
     public ulong CumulativeParticleTicks;
 }
 
+// 72-byte sequential layout matching AtlantisAnimationStats (Spec 0311 R4 / C ABI v1.23).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeAnimationStats
+{
+    public uint StructSize;
+    public uint ActiveRoots;
+    public uint CrowdCachedEntities;
+    public uint SharedPaletteParts;
+    public uint FramePoseEvaluations;
+    public uint FramePoseCacheHits;
+    public uint RegisteredSockets;
+    public uint ActiveSocketAttachments;
+    public uint SocketOrderRebuilds;
+    public uint Reserved;
+    public ulong CrowdBakeCount;
+    public ulong TotalPoseEvaluations;
+    public ulong TotalPoseCacheHits;
+    public ulong PaletteCapacityBytes;
+}
+
 // 64-byte sequential layout matching AtlantisDynamicLight in atlantis_runtime_capi.h (Spec 0298 R4 / C ABI v1.20).
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct NativeDynamicLight

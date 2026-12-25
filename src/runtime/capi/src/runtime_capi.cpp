@@ -3095,4 +3095,34 @@ int32_t atlantis_rt_animation_get_clip_identity(const AtlantisRuntime* rt, const
   }
 }
 
+int32_t atlantis_rt_animation_get_stats(const AtlantisRuntime* rt, AtlantisAnimationStats* out_stats) {
+  static_assert(sizeof(AtlantisAnimationStats) == 72u);
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_stats == nullptr || out_stats->struct_size != sizeof(AtlantisAnimationStats)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisAnimationStats is null or has invalid struct_size");
+    }
+    const atlantis::runtime::AnimationHostStats st = rt->app->animationStats();
+    out_stats->active_roots = st.activeRoots;
+    out_stats->crowd_cached_entities = st.crowdCachedEntities;
+    out_stats->shared_palette_parts = st.sharedPaletteParts;
+    out_stats->frame_pose_evaluations = st.framePoseEvaluations;
+    out_stats->frame_pose_cache_hits = st.framePoseCacheHits;
+    out_stats->registered_sockets = st.registeredSockets;
+    out_stats->active_socket_attachments = st.activeSocketAttachments;
+    out_stats->socket_order_rebuilds = st.socketOrderRebuilds;
+    out_stats->reserved = 0u;
+    out_stats->crowd_bake_count = st.crowdBakeCount;
+    out_stats->total_pose_evaluations = st.totalPoseEvaluations;
+    out_stats->total_pose_cache_hits = st.totalPoseCacheHits;
+    out_stats->palette_capacity_bytes = st.paletteCapacityBytes;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_animation_get_stats");
+  }
+}
+
 }  // extern "C"

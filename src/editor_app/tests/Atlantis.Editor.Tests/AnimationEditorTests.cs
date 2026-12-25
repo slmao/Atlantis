@@ -1151,6 +1151,19 @@ public static partial class Program
                   studioRep.RecordedTicks.Sum(static t => t.FiredEventCount) == batchRep.RecordedTicks.Sum(static t => t.FiredEventCount),
                 "anim-0308: reopened Studio RunLocalVerification matches AnimationBatchVerifier.RunOnDirectory state and event trajectories");
             reopenedCtrl.ExitPlaytestObservation();
+
+            // Spec 0311 R4: Studio Debug Animation Runtime Telemetry local fallback + live snapshot round-trip.
+            AnimRuntimePerfSnapshot localTelemetry = reopenedCtrl.RuntimeTelemetry;
+            Check(!localTelemetry.IsLiveRuntime && localTelemetry.ActiveRoots == 1u &&
+                  localTelemetry.RegisteredSockets == (uint)reopenedCtrl.Document!.Sockets.Count,
+                "anim-0311: RuntimeTelemetry reports local root and socket counts when detached");
+            var liveSnap = new AnimRuntimePerfSnapshot(
+                ActiveRoots: 64u, FramePoseEvaluations: 64u, FramePoseCacheHits: 64u,
+                RegisteredSockets: 64u, ActiveSocketAttachments: 64u, SocketOrderRebuilds: 1u,
+                SharedPaletteParts: 832u, PaletteCapacityBytes: 12288UL, SteadyAllocBytes: 0L, IsLiveRuntime: true);
+            reopenedCtrl.UpdateRuntimeTelemetry(liveSnap);
+            Check(reopenedCtrl.RuntimeTelemetry == liveSnap && reopenedCtrl.RuntimeTelemetry.IsLiveRuntime,
+                "anim-0311: UpdateRuntimeTelemetry surfaces live runtime telemetry snapshot");
         }
         finally
         {
