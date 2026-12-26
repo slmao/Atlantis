@@ -299,4 +299,61 @@ TEST_CASE("Spec 0289: DynamicLightHost applies AtmosphereOverride onto existing 
   CHECK_FALSE(host.hasDynamicLights());
   CHECK(host.dynamicLightCount() == 0u);
   CHECK_FALSE(host.hasAtmosphereOverride());
+  CHECK_FALSE(host.hasContactShadows());
+}
+
+TEST_CASE("Spec 0315: DynamicLightHost validates and stores ContactShadowSettings atomically",
+          "[runtime][light_host][spec0315]") {
+  const float kNaN = std::numeric_limits<float>::quiet_NaN();
+  DynamicLightHost host;
+  CHECK_FALSE(host.hasContactShadows());
+  CHECK(host.contactShadows().strength == Catch::Approx(0.0f));
+  CHECK(host.contactShadows().lengthMeters == Catch::Approx(0.8f));
+  CHECK(host.contactShadows().thicknessMeters == Catch::Approx(0.25f));
+  CHECK(host.contactShadows().distanceScale == Catch::Approx(0.012f));
+
+  atlantis::runtime::ContactShadowSettings valid{0.75f, 1.2f, 0.3f, 0.015f};
+  REQUIRE(host.setContactShadows(valid));
+  CHECK(host.hasContactShadows());
+  CHECK(host.contactShadows().strength == Catch::Approx(0.75f));
+  CHECK(host.contactShadows().lengthMeters == Catch::Approx(1.2f));
+  CHECK(host.contactShadows().thicknessMeters == Catch::Approx(0.3f));
+  CHECK(host.contactShadows().distanceScale == Catch::Approx(0.015f));
+
+  // Invalid ranges rejected atomically without mutating prior settings.
+  auto bad = valid;
+  bad.strength = 1.05f;
+  CHECK_FALSE(host.setContactShadows(bad));
+  bad = valid;
+  bad.strength = -0.1f;
+  CHECK_FALSE(host.setContactShadows(bad));
+  bad = valid;
+  bad.lengthMeters = 0.01f;
+  CHECK_FALSE(host.setContactShadows(bad));
+  bad = valid;
+  bad.lengthMeters = 10.0f;
+  CHECK_FALSE(host.setContactShadows(bad));
+  bad = valid;
+  bad.thicknessMeters = 0.0f;
+  CHECK_FALSE(host.setContactShadows(bad));
+  bad = valid;
+  bad.thicknessMeters = 5.0f;
+  CHECK_FALSE(host.setContactShadows(bad));
+  bad = valid;
+  bad.distanceScale = 0.2f;
+  CHECK_FALSE(host.setContactShadows(bad));
+  bad = valid;
+  bad.strength = kNaN;
+  CHECK_FALSE(host.setContactShadows(bad));
+
+  CHECK(host.contactShadows().strength == Catch::Approx(0.75f));
+  CHECK(host.contactShadows().lengthMeters == Catch::Approx(1.2f));
+
+  host.clearContactShadows();
+  CHECK_FALSE(host.hasContactShadows());
+  CHECK(host.contactShadows().strength == Catch::Approx(0.0f));
+
+  REQUIRE(host.setContactShadows(valid));
+  host.clearAll();
+  CHECK_FALSE(host.hasContactShadows());
 }

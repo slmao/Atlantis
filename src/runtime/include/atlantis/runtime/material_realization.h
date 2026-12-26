@@ -97,8 +97,33 @@ struct RealizedMaterialCandidate {
   std::unique_ptr<atlantis::rhi::SampledTexture> newOcclusionTexture;
   std::optional<std::unique_ptr<atlantis::rhi::Buffer>> occlusionStagingBuffer;
   std::vector<atlantis::rhi::SampledTextureUploadRegion> occlusionUploadRegions;
+  // Spec 0313 / ADR 0347: PbrTerrainSplat additional texture uploads (macro tint + 3 packed 2x2 atlases).
+  atlantis::asset_system::AssetId macroTintTextureAssetId = 0;
+  std::unique_ptr<atlantis::rhi::SampledTexture> newMacroTintTexture;
+  std::optional<std::unique_ptr<atlantis::rhi::Buffer>> macroTintStagingBuffer;
+  std::vector<atlantis::rhi::SampledTextureUploadRegion> macroTintUploadRegions;
+  atlantis::asset_system::AssetId layerAlbedoHeightTextureAssetId = 0;
+  std::unique_ptr<atlantis::rhi::SampledTexture> newLayerAlbedoHeightTexture;
+  std::optional<std::unique_ptr<atlantis::rhi::Buffer>> layerAlbedoHeightStagingBuffer;
+  std::vector<atlantis::rhi::SampledTextureUploadRegion> layerAlbedoHeightUploadRegions;
+  atlantis::asset_system::AssetId layerNormalTextureAssetId = 0;
+  std::unique_ptr<atlantis::rhi::SampledTexture> newLayerNormalTexture;
+  std::optional<std::unique_ptr<atlantis::rhi::Buffer>> layerNormalStagingBuffer;
+  std::vector<atlantis::rhi::SampledTextureUploadRegion> layerNormalUploadRegions;
+  atlantis::asset_system::AssetId layerArmTextureAssetId = 0;
+  std::unique_ptr<atlantis::rhi::SampledTexture> newLayerArmTexture;
+  std::optional<std::unique_ptr<atlantis::rhi::Buffer>> layerArmStagingBuffer;
+  std::vector<atlantis::rhi::SampledTextureUploadRegion> layerArmUploadRegions;
   std::unique_ptr<atlantis::rhi::Sampler> sampler;                       // always new -- keyed per material
   std::unique_ptr<atlantis::renderer::Material> material;                // always new -- keyed per material
+};
+
+// Spec 0313 / ADR 0347: optional terrain splat shader bundle threaded to material realization.
+struct TerrainSplatShaderSet {
+  const atlantis::rhi::VertexInputLayout* vertexInputLayout = nullptr;
+  const std::vector<std::uint32_t>* vertexSpirv = nullptr;
+  const std::vector<std::uint32_t>* iblFragmentSpirv = nullptr;
+  const std::vector<std::uint32_t>* directLitFragmentSpirv = nullptr;
 };
 
 // Step 2 of Spec 0018 D8: attempts one material's own full realization
@@ -235,6 +260,11 @@ struct RealizedMaterialCandidate {
 #ifdef ATLANTIS_OPAQUE_PROBE
     , const std::vector<std::uint32_t>* opaqueRecordSpirv = nullptr
 #endif
+    , const TerrainSplatShaderSet* terrainSplatShaders = nullptr,
+    const atlantis::asset_system::TextureAssetData* macroTintTextureData = nullptr,
+    const atlantis::asset_system::TextureAssetData* layerAlbedoHeightTextureData = nullptr,
+    const atlantis::asset_system::TextureAssetData* layerNormalTextureData = nullptr,
+    const atlantis::asset_system::TextureAssetData* layerArmTextureData = nullptr
     );
 
 // Step 1 of Spec 0018 D8: the pending set is a pure function of current
@@ -343,6 +373,7 @@ struct RealizedMaterialCandidate {
 #ifdef ATLANTIS_OPAQUE_PROBE
     , const std::array<std::vector<std::uint32_t>, 8>* opaqueRecordShaders = nullptr
 #endif
+    , const TerrainSplatShaderSet* terrainSplatShaders = nullptr
     );
 
 // Compatibility overload for every no-environment composition root. It keeps

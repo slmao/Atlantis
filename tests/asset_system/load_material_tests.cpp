@@ -706,3 +706,125 @@ TEST_CASE("Spec 0288: mapped mirrored Mask material uses exact 144-byte artifact
     CHECK(rejected.error() == MaterialLoadError::ArtifactDecodeFailed);
   }
 }
+
+TEST_CASE("Spec 0313: pbr_terrain_splat uses source v16, 188-byte artifact v15, metadata v15, and catalog 16/15",
+          "[asset_system][material][spec0313]") {
+  TempDirGuard dir("terrain_splat");
+  const auto guid = testAssetGuid("materials/valley_terrain.material.txt");
+  const auto splatWeight = testAssetGuid("textures/valley_splat.png");
+  const auto macroTint = testAssetGuid("textures/valley_macro.png");
+  const auto albedoHeight = testAssetGuid("textures/terrain_albedo_height_atlas.png");
+  const auto normalAtlas = testAssetGuid("textures/terrain_normal_atlas.png");
+  const auto armAtlas = testAssetGuid("textures/terrain_arm_atlas.png");
+
+  ParsedMaterialSource recipe;
+  recipe.kind = MaterialKind::PbrTerrainSplat;
+  recipe.textureAsset = splatWeight;
+  recipe.filter = MaterialSamplerFilter::Linear;
+  recipe.addressMode = MaterialSamplerAddressMode::ClampToEdge;
+  recipe.baseColorFactor[0] = 0.95f;
+  recipe.baseColorFactor[1] = 0.98f;
+  recipe.baseColorFactor[2] = 0.96f;
+  recipe.baseColorFactor[3] = 1.0f;
+  recipe.metallicFactor = 0.0f;
+  recipe.roughnessFactor = 1.0f;
+  recipe.macroTintMapAsset = macroTint;
+  recipe.layerAlbedoHeightAtlasAsset = albedoHeight;
+  recipe.layerNormalAtlasAsset = normalAtlas;
+  recipe.layerArmAtlasAsset = armAtlas;
+  recipe.layerTiling[0] = 0.18f;
+  recipe.layerTiling[1] = 0.14f;
+  recipe.layerTiling[2] = 0.35f;
+  recipe.layerTiling[3] = 0.22f;
+  recipe.heightContrast = 0.18f;
+  recipe.macroStrength = 0.90f;
+  recipe.normalStrength = 1.15f;
+  recipe.tilingSpace = MaterialTerrainTilingSpace::WorldXz;
+
+  const std::string text = serializeMaterialSource(recipe);
+  REQUIRE(text.starts_with("atlantis_material_source_version: 16\n"));
+  const auto reparsed = parseMaterialSource(text);
+  REQUIRE(reparsed.isOk());
+  CHECK(serializeMaterialSource(reparsed.value()) == text);
+  CHECK(reparsed.value().kind == MaterialKind::PbrTerrainSplat);
+  CHECK(reparsed.value().macroTintMapAsset == macroTint);
+  CHECK(reparsed.value().layerAlbedoHeightAtlasAsset == albedoHeight);
+  CHECK(reparsed.value().layerNormalAtlasAsset == normalAtlas);
+  CHECK(reparsed.value().layerArmAtlasAsset == armAtlas);
+  CHECK(reparsed.value().layerTiling[2] == 0.35f);
+  CHECK(reparsed.value().heightContrast == 0.18f);
+  CHECK(reparsed.value().macroStrength == 0.90f);
+  CHECK(reparsed.value().normalStrength == 1.15f);
+  CHECK(reparsed.value().tilingSpace == MaterialTerrainTilingSpace::WorldXz);
+
+  // Reject forbidden fields and non-terrain kind on v16.
+  CHECK(parseMaterialSource(text + "alpha_mode: mask\n").isErr());
+  CHECK(parseMaterialSource(text + "normal_map: " + toString(normalAtlas) + "\n").isErr());
+  std::string wrongKind = text;
+  wrongKind.replace(wrongKind.find("pbr_terrain_splat"), 17, "pbr_direct_lit");
+  const auto wrongKindRes = parseMaterialSource(wrongKind);
+  REQUIRE(wrongKindRes.isErr());
+  CHECK(wrongKindRes.error() == MaterialSourceParseError::TerrainSplatFieldsNotSupportedForKind);
+
+  const auto source = dir.path / "valley_terrain.material.txt";
+  const auto artifact = dir.path / "valley_terrain.amaterial";
+  const auto meta = dir.path / "valley_terrain.meta.txt";
+  writeFile(source, text);
+  REQUIRE(cookMaterial(source.string(), "materials/valley_terrain.material.txt", guid, artifact.string(), meta.string())
+              .isOk());
+
+  // Out-of-range height_contrast must be rejected at cook time.
+  auto badRecipe = recipe;
+  badRecipe.heightContrast = 0.0f;
+  const auto badSource = dir.path / "bad_terrain.material.txt";
+  writeFile(badSource, serializeMaterialSource(badRecipe));
+  CHECK(cookMaterial(badSource.string(), "materials/bad_terrain.material.txt", guid, artifact.string(), meta.string())
+            .isErr());
+
+  std::ifstream in(artifact, std::ios::binary);
+  const std::string bytes(std::istreambuf_iterator<char>(in), {});
+  REQUIRE(bytes.size() == kTerrainSplatMaterialArtifactSizeBytes);
+  CHECK(static_cast<unsigned char>(bytes[8]) == kTerrainSplatMaterialArtifactSchemaVersion);
+  CHECK(static_cast<unsigned char>(bytes[12]) == 6);
+
+  std::ifstream metaIn(meta, std::ios::binary);
+  const std::string metaText(std::istreambuf_iterator<char>(metaIn), {});
+  CHECK(metaText.starts_with("atlantis_material_metadata_version: 15\n"));
+  const auto parsedMeta = parseMaterialMetadata(metaText);
+  REQUIRE(parsedMeta.isOk());
+  CHECK(serializeMaterialMetadata(parsedMeta.value()) == metaText);
+
+  AssetCatalogRecord expected{};
+  expected.guid = guid;
+  expected.assetId = assetKey(guid);
+  expected.type = CatalogAssetType::Material;
+  expected.sourceSchema = kTerrainSplatMaterialSourceSchemaVersion;
+  expected.artifactSchema = kTerrainSplatMaterialArtifactSchemaVersion;
+  const auto loaded = loadMaterialAsset(artifact, meta, &expected);
+  REQUIRE(loaded.isOk());
+  CHECK(loaded.value().kind == MaterialKind::PbrTerrainSplat);
+  CHECK(loaded.value().textureAsset == assetKey(splatWeight));
+  CHECK(loaded.value().macroTintMap == assetKey(macroTint));
+  CHECK(loaded.value().layerAlbedoHeightAtlas == assetKey(albedoHeight));
+  CHECK(loaded.value().layerNormalAtlas == assetKey(normalAtlas));
+  CHECK(loaded.value().layerArmAtlas == assetKey(armAtlas));
+  CHECK(loaded.value().layerTiling[0] == 0.18f);
+  CHECK(loaded.value().layerTiling[3] == 0.22f);
+  CHECK(loaded.value().heightContrast == 0.18f);
+  CHECK(loaded.value().macroStrength == 0.90f);
+  CHECK(loaded.value().normalStrength == 1.15f);
+  CHECK(loaded.value().tilingSpace == MaterialTerrainTilingSpace::WorldXz);
+
+  // Catalog schema mismatch must fail closed.
+  expected.sourceSchema = kMappedMirrorMaterialSourceSchemaVersion;
+  CHECK(loadMaterialAsset(artifact, meta, &expected).isErr());
+
+  // Artifact corruptions: truncated, extra byte, zeroed atlas id, invalid tiling space.
+  for (auto bad : {bytes.substr(0, 187), bytes + "x", std::string(bytes).replace(124, 8, 8, '\0'),
+                   std::string(bytes).replace(184, 1, 1, '\x02')}) {
+    writeFile(artifact, bad);
+    const auto rejected = loadMaterialAsset(artifact, meta);
+    REQUIRE(rejected.isErr());
+    CHECK(rejected.error() == MaterialLoadError::ArtifactDecodeFailed);
+  }
+}

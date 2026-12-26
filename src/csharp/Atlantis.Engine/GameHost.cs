@@ -1263,6 +1263,7 @@ public static class GameHost
         private const int MaxSupportedWaterSurfaces = 16;
         private readonly NativeRuntimeBridge _bridge;
         private readonly NativeWaterSurface[] _buffer = new NativeWaterSurface[MaxSupportedWaterSurfaces];
+        private readonly NativeWaterSurfaceV2[] _bufferV2 = new NativeWaterSurfaceV2[MaxSupportedWaterSurfaces];
         private int _count;
         private bool _dirty;
         private bool _submittedNonEmpty;
@@ -1282,7 +1283,10 @@ public static class GameHost
         {
             if (_count >= MaxSupportedWaterSurfaces)
                 throw new InvalidOperationException($"Water surface count exceeded limit ({MaxSupportedWaterSurfaces}).");
-            _buffer[_count++] = NativeWaterSurface.From(in surface);
+            if (_bridge.SupportsWaterReflectionsAndContactShadows)
+                _bufferV2[_count++] = NativeWaterSurfaceV2.From(in surface);
+            else
+                _buffer[_count++] = NativeWaterSurface.From(in surface);
             _dirty = true;
         }
 
@@ -1291,7 +1295,10 @@ public static class GameHost
             if (!_dirty) return;
             _dirty = false;
             _submittedNonEmpty = _count > 0;
-            _bridge.SetWaterSurfaces(_count == 0 ? ReadOnlySpan<NativeWaterSurface>.Empty : _buffer.AsSpan(0, _count));
+            if (_bridge.SupportsWaterReflectionsAndContactShadows)
+                _bridge.SetWaterSurfacesV2(_count == 0 ? ReadOnlySpan<NativeWaterSurfaceV2>.Empty : _bufferV2.AsSpan(0, _count));
+            else
+                _bridge.SetWaterSurfaces(_count == 0 ? ReadOnlySpan<NativeWaterSurface>.Empty : _buffer.AsSpan(0, _count));
         }
     }
 
@@ -1479,6 +1486,10 @@ public static class GameHost
         public void SetAtmosphereOverride(in AtmosphereOverride atmosphere) => _bridge.SetAtmosphereOverride(in atmosphere);
 
         public void ClearAtmosphereOverride() => _bridge.ClearAtmosphereOverride();
+
+        public void SetContactShadows(in ContactShadowSettings settings) => _bridge.SetContactShadows(in settings);
+
+        public void ClearContactShadows() => _bridge.ClearContactShadows();
 
         internal void ResetAfterSceneTransition()
         {

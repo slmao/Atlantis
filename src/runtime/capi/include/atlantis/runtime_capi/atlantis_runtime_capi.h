@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 24u
+#define ATLANTIS_CAPI_VERSION_MINOR 25u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -864,6 +864,56 @@ typedef struct AtlantisAnimationStats {
 } AtlantisAnimationStats;
 
 ATLANTIS_CAPI_API int32_t atlantis_rt_animation_get_stats(const AtlantisRuntime* rt, AtlantisAnimationStats* out_stats);
+
+/* Water surface inline SSR + IBL reflection descriptor (C ABI v1.25, Spec 0321 R3 / ADR 0355). */
+typedef struct AtlantisWaterSurfaceV2 {
+  uint32_t struct_size;
+  float position[3];
+  float euler_radians[3];
+  float half_extents[2];
+  float shallow_color[3];
+  float shallow_depth_meters;
+  float deep_color[3];
+  float max_opacity;
+  float foam_color[3];
+  float foam_intensity;
+  float depth_absorption;
+  float foam_depth_meters;
+  float foam_scale;
+  float shore_wash_speed;
+  float wave_scale;
+  float wave_strength;
+  float wave_speed;
+  float vertex_wave_amplitude;
+  float flow_direction[2];
+  float refraction_strength;
+  float fresnel_bias;
+  float roughness;
+  float sun_specular_strength;
+  float time_seconds;
+  float edge_fade_depth;
+  int32_t sort_order;
+  float reflection_strength;
+  float reflection_max_distance;
+  float reflection_thickness;
+  float reflection_distortion;
+} AtlantisWaterSurfaceV2;
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_water_surfaces_v2(AtlantisRuntime* rt,
+                                                            const AtlantisWaterSurfaceV2* surfaces, uint32_t count);
+
+/* Directional screen-space contact shadow descriptor (C ABI v1.25, Spec 0322 R4 / ADR 0356). */
+typedef struct AtlantisContactShadowSettings {
+  uint32_t struct_size;
+  float strength;
+  float length_meters;
+  float thickness_meters;
+  float distance_scale;
+  uint32_t flags;
+} AtlantisContactShadowSettings;
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_contact_shadows(AtlantisRuntime* rt,
+                                                          const AtlantisContactShadowSettings* settings);
 
 #ifdef __cplusplus
 }

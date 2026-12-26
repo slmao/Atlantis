@@ -1103,6 +1103,24 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::BloomConfigInvalid);
   }
   detail::populateShaderArtifactTable(config, renderPipeline_->shaders(), includeDeferred);
+  // Spec 0313 / ADR 0347: load terrain splatting Forward IBL & DirectLit shader pairs from the manifest table.
+  {
+    auto& sh = renderPipeline_->shaders();
+    if (const auto* iblArt = sh.findArtifact("pbr_terrain_splat_ibl")) {
+      auto vs = loadSpirvFile(iblArt->vertexSpirv.string());
+      auto fs = loadSpirvFile(iblArt->fragmentSpirv.string());
+      if (vs.has_value() && fs.has_value()) {
+        sh.pbrTerrainSplatIbl = {sh.pbrDirectLitNormalMap.layout, std::move(*vs), std::move(*fs)};
+      }
+    }
+    if (const auto* directArt = sh.findArtifact("pbr_terrain_splat_direct_lit")) {
+      auto vs = loadSpirvFile(directArt->vertexSpirv.string());
+      auto fs = loadSpirvFile(directArt->fragmentSpirv.string());
+      if (vs.has_value() && fs.has_value()) {
+        sh.pbrTerrainSplatDirectLit = {sh.pbrDirectLitNormalMap.layout, std::move(*vs), std::move(*fs)};
+      }
+    }
+  }
   if (!config.shaderManifestPath.empty()) {
     if (auto manifest = atlantis::shader_system::loadShaderManifest(config.shaderManifestPath); manifest.isOk()) {
       const auto vs = manifest.value().resolveVertexSpirv("editor_ui");
@@ -1823,7 +1841,8 @@ renderer::ViewCameraState RuntimeApplication::toRendererCameraState(
 
 renderer::ViewEffectsSettings RuntimeApplication::toRendererEffects(
     const world::Camera& camera, const rhi::SampledTexture* lookLutTexture, bool blackSkyBackground,
-    DiffuseGiMode diffuseGiMode, SpecularGiMode specularGiMode) noexcept {
+    DiffuseGiMode diffuseGiMode, SpecularGiMode specularGiMode,
+    const renderer::ViewContactShadowSettings& contactShadows) noexcept {
   return {
       .exposureCompensationEv = camera.exposureCompensationEv,
       .bloom = {camera.bloom.strength, camera.bloom.threshold},
@@ -1843,6 +1862,7 @@ renderer::ViewEffectsSettings RuntimeApplication::toRendererEffects(
       .lens = {camera.lens.vignetteIntensity, camera.lens.vignetteSmoothness, camera.lens.vignetteRoundness,
                camera.lens.vignetteRounded == world::VignetteRoundedSwitch::On,
                camera.lens.chromaticAberrationIntensity},
+      .contactShadows = contactShadows,
   };
 }
 
@@ -2523,6 +2543,12 @@ void RuntimeApplication::runFrame() {
       defaultEmissiveStagingBuffer = std::move(defaultEmissiveResult.value().stagingBuffer);
     }
     const auto& sh = renderPipeline_->shaders();
+    const TerrainSplatShaderSet terrainShaders{
+        .vertexInputLayout = &sh.pbrTerrainSplatIbl.layout,
+        .vertexSpirv = &sh.pbrTerrainSplatIbl.vertexSpirv,
+        .iblFragmentSpirv = &sh.pbrTerrainSplatIbl.fragmentSpirv,
+        .directLitFragmentSpirv = &sh.pbrTerrainSplatDirectLit.fragmentSpirv,
+    };
     realizedCandidates =
         realizePendingMaterials(*device_, *commandList, sh.unlitTextured.layout, sh.unlitTextured.vertexSpirv,
                                 sh.unlitTextured.fragmentSpirv, sh.litTextured.layout,
@@ -2548,6 +2574,7 @@ void RuntimeApplication::runFrame() {
 #ifdef ATLANTIS_OPAQUE_PROBE
                                 , probeDeferred_ ? &probeWriterShaders_ : nullptr
 #endif
+                                , sh.pbrTerrainSplatIbl.populated() ? &terrainShaders : nullptr
                                 );
 #ifdef ATLANTIS_OPAQUE_PROBE
     if (realizedCandidates.size() != pendingMaterialIds.size()) {
@@ -2716,7 +2743,14 @@ void RuntimeApplication::runFrame() {
       .targetFormat = currentFormat,
       .renderPathRequest = renderPathRequest_,
       .camera = toRendererCameraState(extractionResult.value(), cameraWorldMatrix, *cameraWorldPositionData),
-      .effects = toRendererEffects(cameraComponent, lookLutTexture, blackSkyBackground_, diffuseGiMode_, specularGiMode_),
+      .effects = toRendererEffects(cameraComponent, lookLutTexture, blackSkyBackground_, diffuseGiMode_,
+                                   specularGiMode_,
+                                   renderer::ViewContactShadowSettings{
+                                       lightHost_.contactShadows().strength,
+                                       lightHost_.contactShadows().lengthMeters,
+                                       lightHost_.contactShadows().thicknessMeters,
+                                       lightHost_.contactShadows().distanceScale,
+                                   }),
       .hasEnvironment = frameHasEnvironment,
       .environmentUploadingThisFrame = environmentCandidate.has_value(),
       .hasDirectionalLight = hasDirectionalLight,
@@ -2871,7 +2905,11 @@ void RuntimeApplication::runFrame() {
     std::ranges::transform(probeRecords_, records.begin(), [](const auto& ptr) { return ptr.get(); });
     const renderer::DeferredFrameConstants constants{
         renderer::inverseRelativeProjection(prepared.beautyCamera.view, prepared.beautyCamera.projection),
-        {1.0f / currentExtent.width, 1.0f / currentExtent.height}};
+        {1.0f / currentExtent.width, 1.0f / currentExtent.height},
+        0u,
+        0u,
+        {lightHost_.contactShadows().strength, lightHost_.contactShadows().lengthMeters,
+         lightHost_.contactShadows().thicknessMeters, lightHost_.contactShadows().distanceScale}};
     opaqueProbe.emplace(renderer::DeferredFrameInput{records, *probeResolvers_[resolveKey], *probeSampler_, constants});
   } else if (!prepareOpaqueProbe(currentExtent, drawItems, 0)) {
     lifecycle_.markFailed();
@@ -3006,6 +3044,20 @@ void RuntimeApplication::runFrame() {
       }
       if (candidate.newOcclusionTexture) {
         sampledTextureResourceMap_.emplace(candidate.occlusionTextureAssetId, std::move(candidate.newOcclusionTexture));
+      }
+      if (candidate.newMacroTintTexture) {
+        sampledTextureResourceMap_.emplace(candidate.macroTintTextureAssetId, std::move(candidate.newMacroTintTexture));
+      }
+      if (candidate.newLayerAlbedoHeightTexture) {
+        sampledTextureResourceMap_.emplace(candidate.layerAlbedoHeightTextureAssetId,
+                                           std::move(candidate.newLayerAlbedoHeightTexture));
+      }
+      if (candidate.newLayerNormalTexture) {
+        sampledTextureResourceMap_.emplace(candidate.layerNormalTextureAssetId,
+                                           std::move(candidate.newLayerNormalTexture));
+      }
+      if (candidate.newLayerArmTexture) {
+        sampledTextureResourceMap_.emplace(candidate.layerArmTextureAssetId, std::move(candidate.newLayerArmTexture));
       }
       samplerResourceMap_.emplace(assetId, std::move(candidate.sampler));
       materialResourceMap_.emplace(assetId, std::move(candidate.material));
@@ -4544,6 +4596,16 @@ bool RuntimeApplication::setAtmosphereOverride(const std::optional<AtmosphereOve
 void RuntimeApplication::clearAtmosphereOverride() noexcept { lightHost_.clearAtmosphereOverride(); }
 
 bool RuntimeApplication::hasAtmosphereOverride() const noexcept { return lightHost_.hasAtmosphereOverride(); }
+
+bool RuntimeApplication::setContactShadows(const ContactShadowSettings& settings) noexcept {
+  return lightHost_.setContactShadows(settings);
+}
+
+void RuntimeApplication::clearContactShadows() noexcept { lightHost_.clearContactShadows(); }
+
+const ContactShadowSettings& RuntimeApplication::contactShadows() const noexcept {
+  return lightHost_.contactShadows();
+}
 
 bool RuntimeApplication::setGlobalWind(const GlobalWindState& state) noexcept {
   return windHost_.setGlobalWind(state);

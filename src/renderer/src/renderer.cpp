@@ -24,6 +24,7 @@
 #include "pbr_clearcoat_push_constants.h"
 #include "pbr_push_constants.h"
 #include "pbr_sheen_push_constants.h"
+#include "pbr_terrain_splat_push_constants.h"
 
 namespace atlantis::renderer {
 
@@ -751,10 +752,19 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
   // one MaterialPushConstantLayout::PbrDirectLit value and are
   // distinguished only by environmentBinding() (None vs Ibl), which
   // already drove the texture(2)/texture(3) binds immediately above.
-  if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit) {
+  if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit ||
+      item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat) {
     const std::uint32_t shadowBinding =
         item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 4U : 2U;
     cmd.bindTexture(shadowBinding, shadowMap, shadowMapSampler);
+  }
+  if (const auto* terrain = item.material->terrainSplat()) {
+    const std::uint32_t baseBinding =
+        item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 5U : 3U;
+    cmd.bindTexture(baseBinding + 0U, *terrain->macroTintMap, *item.material->sampler());
+    cmd.bindTexture(baseBinding + 1U, *terrain->layerAlbedoHeightAtlas, *item.material->sampler());
+    cmd.bindTexture(baseBinding + 2U, *terrain->layerNormalAtlas, *item.material->sampler());
+    cmd.bindTexture(baseBinding + 3U, *terrain->layerArmAtlas, *item.material->sampler());
   }
   // Plan 0029 Section P14 (ADR-0074 Section 2): the normal-map
   // binding, at the same conditional-index pattern the shadow map
@@ -891,6 +901,26 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
       cmd.pushConstant(&payload, sizeof(payload));
       break;
     }
+    case MaterialPushConstantLayout::PbrTerrainSplat: {
+      const auto* terrain = item.material->terrainSplat();
+      ATLANTIS_CHECK(terrain != nullptr);
+      PbrTerrainSplatPushConstants payload{};
+      std::copy(item.objectToWorld.begin(), item.objectToWorld.end(), std::begin(payload.objectToWorld));
+      std::copy(terrain->layerTiling.begin(), terrain->layerTiling.end(), std::begin(payload.layerTiling));
+      payload.splatParams[0] = terrain->heightContrast;
+      payload.splatParams[1] = terrain->macroStrength;
+      payload.splatParams[2] = terrain->normalStrength;
+      payload.splatParams[3] =
+          item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 2.0f : 1.0f;
+      const auto& baseColorFactor = item.material->baseColorFactor();
+      std::copy(baseColorFactor.begin(), baseColorFactor.end(), std::begin(payload.baseColorFactor));
+      payload.pbrFactors[0] = item.material->metallicFactor();
+      payload.pbrFactors[1] = item.material->roughnessFactor();
+      payload.pbrFactors[2] = terrain->meshUvTiling ? 1.0f : 0.0f;
+      payload.pbrFactors[3] = 0.0f;
+      cmd.pushConstant(&payload, sizeof(payload));
+      break;
+    }
   }
   cmd.drawIndexed(item.mesh->indexCount());
 }
@@ -940,10 +970,19 @@ void drawInstancedBatch(rhi::CommandList& cmd, rhi::Pipeline& instancedPipeline,
       }
       break;
   }
-  if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit) {
+  if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit ||
+      item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat) {
     const std::uint32_t shadowBinding =
         item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 4U : 2U;
     cmd.bindTexture(shadowBinding, shadowMap, shadowMapSampler);
+  }
+  if (const auto* terrain = item.material->terrainSplat()) {
+    const std::uint32_t baseBinding =
+        item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 5U : 3U;
+    cmd.bindTexture(baseBinding + 0U, *terrain->macroTintMap, *item.material->sampler());
+    cmd.bindTexture(baseBinding + 1U, *terrain->layerAlbedoHeightAtlas, *item.material->sampler());
+    cmd.bindTexture(baseBinding + 2U, *terrain->layerNormalAtlas, *item.material->sampler());
+    cmd.bindTexture(baseBinding + 3U, *terrain->layerArmAtlas, *item.material->sampler());
   }
   if (item.material->normalMapTexture() != nullptr) {
     std::uint32_t normalMapBinding = 0;
@@ -1059,6 +1098,9 @@ void drawInstancedBatch(rhi::CommandList& cmd, rhi::Pipeline& instancedPipeline,
       }
       break;
     }
+    case MaterialPushConstantLayout::PbrTerrainSplat:
+      ATLANTIS_CHECK_MSG(false, "PbrTerrainSplat materials are never instanced or skinned");
+      break;
   }
   cmd.drawIndexedInstanced(item.mesh->indexCount(), instanceCount, 0, 0, firstInstance);
 }
@@ -1772,11 +1814,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         const auto index = drawOrder[cursor];
         const auto& item = drawItems[index];
         if (isBlended(item)) break;
-        if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit) {
+        const auto layout = item.material->pushConstantLayout();
+        if (layout == MaterialPushConstantLayout::PbrDirectLit ||
+            layout == MaterialPushConstantLayout::PbrTerrainSplat) {
           const bool excluded = !opaqueProbe->aoReceivers.empty() && !opaqueProbe->aoReceivers[index];
           rhi::Pipeline* skinPipeline =
-              (item.skinBuffer != nullptr && skinning && skinning->jointPaletteBuffer &&
-               index < skinning->mainPipelinesByDrawItem.size())
+              (layout == MaterialPushConstantLayout::PbrDirectLit && item.skinBuffer != nullptr && skinning &&
+               skinning->jointPaletteBuffer && index < skinning->mainPipelinesByDrawItem.size())
                   ? skinning->mainPipelinesByDrawItem[index]
                   : nullptr;
           if (skinPipeline != nullptr) {
@@ -1809,7 +1853,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
             }
           }
           rhi::Pipeline* instPipeline =
-              (item.skinBuffer == nullptr && instancing && index < instancing->mainPipelinesByDrawItem.size())
+              (layout == MaterialPushConstantLayout::PbrDirectLit && item.skinBuffer == nullptr && instancing &&
+               index < instancing->mainPipelinesByDrawItem.size())
                   ? instancing->mainPipelinesByDrawItem[index]
                   : nullptr;
           if (instPipeline != nullptr) {
@@ -1852,7 +1897,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
               const auto nextIdx = drawOrder[runEnd];
               const auto& nextItem = drawItems[nextIdx];
               if (isBlended(nextItem)) break;
-              if (nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit) break;
+              if (nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit ||
+                  nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat) break;
               if (nextIdx >= skinning->mainPipelinesByDrawItem.size() ||
                   skinning->mainPipelinesByDrawItem[nextIdx] != skinPipeline) {
                 break;
@@ -1875,7 +1921,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
             }
           }
           rhi::Pipeline* instPipeline =
-              (item.skinBuffer == nullptr && instancing && index < instancing->mainPipelinesByDrawItem.size())
+              (layout == MaterialPushConstantLayout::PbrDirectLit && item.skinBuffer == nullptr && instancing &&
+               index < instancing->mainPipelinesByDrawItem.size())
                   ? instancing->mainPipelinesByDrawItem[index]
                   : nullptr;
           if (instPipeline != nullptr) {
@@ -1884,7 +1931,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
               const auto nextIdx = drawOrder[runEnd];
               const auto& nextItem = drawItems[nextIdx];
               if (isBlended(nextItem) || nextItem.skinBuffer != nullptr) break;
-              if (nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit) break;
+              if (nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit ||
+                  nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat) break;
               if (nextIdx >= instancing->mainPipelinesByDrawItem.size() ||
                   instancing->mainPipelinesByDrawItem[nextIdx] != instPipeline) {
                 break;
@@ -2671,7 +2719,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       ATL_PROFILE_GPU_SCOPE(cmd, "Water surfaces");
 #endif
       drawStats.mainPassDrawCalls +=
-          recordWaterSurfaces(cmd, cameraUniformBuffer, *input, depthTarget, *waterSurfaces);
+          recordWaterSurfaces(cmd, cameraUniformBuffer, *input, depthTarget, *waterSurfaces, environmentLighting);
     });
     ++bloomResourceBase;
     postResource = waterHdr;

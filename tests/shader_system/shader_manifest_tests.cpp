@@ -213,10 +213,10 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
     uniqueFragmentSpirv.insert(entry.fragmentSpirv);
   }
 
-  // Spec 0197/0247/0251/0260/0263/0269/0274/0281/0291-0296/0309 artifact budgets:
-  // <= 61 unique vertex SPIR-Vs, <= 229 total graphics SPIR-Vs (+1 Wave 11 specular_gi_compose).
-  CHECK(uniqueVertexSpirv.size() <= 61);
-  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 229);
+  // Spec 0197/0247/0251/0260/0263/0269/0274/0281/0291-0296/0309/0313 artifact budgets:
+  // <= 62 unique vertex SPIR-Vs (+1 terrain_splat), <= 233 total graphics SPIR-Vs (+1 VS, +3 FS).
+  CHECK(uniqueVertexSpirv.size() <= 62);
+  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 233);
 
   // Spec 0247 / ADR 0288 D3: all 7 canonical instanced vertex-only variants exist and reuse canonical fragments.
   for (const char* id : {"instanced/minimal_mesh", "instanced/unlit_textured", "instanced/lit_pbr",
@@ -243,8 +243,9 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
   // Spec 0247 adds 7 instanced vertex variants (42 -> 49); Spec 0251 adds 7 skinned vertex variants (49 -> 56);
   // Spec 0274/0281 add projected_decal + water_surface (56 -> 58);
   // Specs 0291-0295 add 5 Android VFX shaders (vfx_particle, vfx_particle_soft, vfx_ribbon, vfx_ribbon_soft, vfx_mesh; 58 -> 63; vfx_gpu_particle stays Windows-only with vfx/gpu_sim).
+  // Spec 0313 adds 2 Android terrain splat shaders (pbr_terrain_splat_ibl, pbr_terrain_splat_direct_lit; 63 -> 65; deferred/terrain_splat stays Windows-only).
   const auto androidEntries = manifest.entriesInGroup("android");
-  CHECK(androidEntries.size() == 63);
+  CHECK(androidEntries.size() == 65);
   for (const auto* entry : androidEntries) {
     CHECK(entry->id.find("deferred/") == std::string::npos);
     CHECK(entry->id.find("diagnostic/") == std::string::npos);

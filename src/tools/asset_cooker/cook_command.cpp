@@ -402,6 +402,10 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
   return !reserved(material.textureAsset) &&
       (!material.normalMapAsset || !reserved(*material.normalMapAsset)) &&
       (!material.emissiveTextureAsset || !reserved(*material.emissiveTextureAsset)) &&
+      (!material.macroTintMapAsset || !reserved(*material.macroTintMapAsset)) &&
+      (!material.layerAlbedoHeightAtlasAsset || !reserved(*material.layerAlbedoHeightAtlasAsset)) &&
+      (!material.layerNormalAtlasAsset || !reserved(*material.layerNormalAtlasAsset)) &&
+      (!material.layerArmAtlasAsset || !reserved(*material.layerArmAtlasAsset)) &&
       (!material.metallicRoughnessMapAsset ||
        validDataMap(*material.metallicRoughnessMapAsset,
                     [](CatalogRoot r, std::string_view p, std::string_view s) {
@@ -938,7 +942,11 @@ bool validManifestDataMaps(const ParsedMaterialSource& material, const ManifestT
     return entry != textures.end() && entry->second == TextureColorSpace::Unorm;
   };
   return (!material.metallicRoughnessMapAsset || isUnorm(*material.metallicRoughnessMapAsset)) &&
-         (!material.occlusionMapAsset || isUnorm(*material.occlusionMapAsset));
+         (!material.occlusionMapAsset || isUnorm(*material.occlusionMapAsset)) &&
+         (material.kind != MaterialKind::PbrTerrainSplat ||
+          (isUnorm(material.textureAsset) &&
+           (!material.layerNormalAtlasAsset || isUnorm(*material.layerNormalAtlasAsset)) &&
+           (!material.layerArmAtlasAsset || isUnorm(*material.layerArmAtlasAsset))));
 }
 
 [[nodiscard]] int runCookMaterialMode(const CookCommandRequest& request, const CookedGltfRoles* roles = nullptr,
@@ -972,19 +980,26 @@ bool validManifestDataMaps(const ParsedMaterialSource& material, const ManifestT
   addDependency(material->textureAsset);
   if (material->normalMapAsset) addDependency(*material->normalMapAsset);
   if (material->emissiveTextureAsset) addDependency(*material->emissiveTextureAsset);
+  if (material->macroTintMapAsset) addDependency(*material->macroTintMapAsset);
+  if (material->layerAlbedoHeightAtlasAsset) addDependency(*material->layerAlbedoHeightAtlasAsset);
+  if (material->layerNormalAtlasAsset) addDependency(*material->layerNormalAtlasAsset);
+  if (material->layerArmAtlasAsset) addDependency(*material->layerArmAtlasAsset);
+  const bool terrainSplat = material->kind == MaterialKind::PbrTerrainSplat;
   const bool mapped = material->metallicRoughnessMapAsset.has_value();
   if (mapped) addDependency(*material->metallicRoughnessMapAsset);
   const bool occluded = material->occlusionMapAsset.has_value();
   if (occluded) addDependency(*material->occlusionMapAsset);
-  const bool mappedMirror = material->mirrorBackfaceNormal && (mapped || occluded);
-  const bool combined = !mappedMirror && occluded && (mapped || material->normalMapAsset);
-  const std::uint32_t artifactSchema = mappedMirror ? kMappedMirrorMaterialArtifactSchemaVersion
+  const bool mappedMirror = !terrainSplat && material->mirrorBackfaceNormal && (mapped || occluded);
+  const bool combined = !terrainSplat && !mappedMirror && occluded && (mapped || material->normalMapAsset);
+  const std::uint32_t artifactSchema = terrainSplat ? kTerrainSplatMaterialArtifactSchemaVersion
+      : mappedMirror ? kMappedMirrorMaterialArtifactSchemaVersion
       : material->mirrorBackfaceNormal ? kMirrorMaterialArtifactSchemaVersion
       : combined ? kCombinedMaterialArtifactSchemaVersion
       : occluded ? kOcclusionMaterialArtifactSchemaVersion
       : mapped ? kMappedMaterialArtifactSchemaVersion
       : kMaterialArtifactSchemaVersion;
-  const std::uint32_t sourceSchema = mappedMirror ? kMappedMirrorMaterialSourceSchemaVersion
+  const std::uint32_t sourceSchema = terrainSplat ? kTerrainSplatMaterialSourceSchemaVersion
+      : mappedMirror ? kMappedMirrorMaterialSourceSchemaVersion
       : material->mirrorBackfaceNormal ? kMirrorMaterialSourceSchemaVersion
       : combined ? kCombinedMaterialSourceSchemaVersion
       : occluded ? kOcclusionMaterialSourceSchema

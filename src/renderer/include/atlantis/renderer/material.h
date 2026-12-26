@@ -2,6 +2,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 
 #include <atlantis/result.h>
 #include <atlantis/rhi/device.h>
@@ -25,7 +26,27 @@ namespace atlantis::renderer {
 // src/renderer/src/pbr_sheen_push_constants.h). PbrAnisotropic added by
 // Plan 0035 Milestone 4/ADR-0081 -- same shape again
 // (PbrAnisotropicPushConstants, src/renderer/src/pbr_anisotropic_push_constants.h).
-enum class MaterialPushConstantLayout { ObjectToWorldOnly, PbrDirectLit, PbrClearcoat, PbrSheen, PbrAnisotropic };
+enum class MaterialPushConstantLayout {
+  ObjectToWorldOnly,
+  PbrDirectLit,
+  PbrClearcoat,
+  PbrSheen,
+  PbrAnisotropic,
+  PbrTerrainSplat,
+};
+
+// Spec 0313 / ADR 0347: borrowed 2x2 packed-atlas terrain splatting inputs owned by caller.
+struct TerrainSplatBinding {
+  const atlantis::rhi::SampledTexture* macroTintMap = nullptr;
+  const atlantis::rhi::SampledTexture* layerAlbedoHeightAtlas = nullptr;
+  const atlantis::rhi::SampledTexture* layerNormalAtlas = nullptr;
+  const atlantis::rhi::SampledTexture* layerArmAtlas = nullptr;
+  std::array<float, 4> layerTiling{0.2f, 0.2f, 0.2f, 0.2f};
+  float heightContrast = 0.2f;
+  float macroStrength = 1.0f;
+  float normalStrength = 1.0f;
+  bool meshUvTiling = false;
+};
 
 enum class MaterialEnvironmentBinding { None, Ibl };
 
@@ -107,7 +128,8 @@ class Material {
                      const atlantis::rhi::SampledTexture* emissiveTexture = nullptr,
                      const atlantis::rhi::SampledTexture* metallicRoughnessMap = nullptr,
                      const atlantis::rhi::SampledTexture* occlusionMap = nullptr,
-                     bool mirrorBackfaceNormal = false) noexcept;
+                     bool mirrorBackfaceNormal = false,
+                     std::optional<TerrainSplatBinding> terrainSplat = std::nullopt) noexcept;
   ~Material() = default;
 
   Material(const Material&) = delete;
@@ -177,6 +199,9 @@ class Material {
   [[nodiscard]] const atlantis::rhi::SampledTexture* metallicRoughnessMap() const noexcept {
     return metallicRoughnessMap_;
   }
+  [[nodiscard]] const TerrainSplatBinding* terrainSplat() const noexcept {
+    return terrainSplat_.has_value() ? &*terrainSplat_ : nullptr;
+  }
 
  private:
   bool deferredPipeline_ = false;
@@ -203,6 +228,7 @@ class Material {
   const atlantis::rhi::SampledTexture* metallicRoughnessMap_ = nullptr;
   const atlantis::rhi::SampledTexture* occlusionMap_ = nullptr;
   bool mirrorBackfaceNormal_ = false;
+  std::optional<TerrainSplatBinding> terrainSplat_;
 };
 
 enum class CreateMaterialError {
@@ -247,7 +273,8 @@ enum class CreateMaterialError {
     MaterialAlphaMode alphaMode = MaterialAlphaMode::Opaque, float alphaCutoff = 0.0f,
     const atlantis::rhi::SampledTexture* emissiveTexture = nullptr,
     const atlantis::rhi::SampledTexture* metallicRoughnessMap = nullptr,
-                     const atlantis::rhi::SampledTexture* occlusionMap = nullptr,
-                     bool mirrorBackfaceNormal = false);
+    const atlantis::rhi::SampledTexture* occlusionMap = nullptr,
+    bool mirrorBackfaceNormal = false,
+    std::optional<TerrainSplatBinding> terrainSplat = std::nullopt);
 
 }  // namespace atlantis::renderer

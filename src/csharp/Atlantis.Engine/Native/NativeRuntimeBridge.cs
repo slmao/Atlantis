@@ -43,6 +43,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     internal bool SupportsDynamicLightsAndWind => _abiMinor >= 20u;
     internal bool SupportsAnimationClipIdentity => _abiMinor >= 21u;
     internal bool SupportsAnimationStats => _abiMinor >= 23u;
+    internal bool SupportsWaterReflectionsAndContactShadows => _abiMinor >= 25u;
 
     internal static nint ActiveHandle
     {
@@ -1361,6 +1362,28 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
             throw new InvalidOperationException($"SetWaterSurfaces(count={surfaces.Length}) failed ({(NativeResult)rc}): {LastError()}");
     }
 
+    internal void SetWaterSurfacesV2(ReadOnlySpan<NativeWaterSurfaceV2> surfaces)
+    {
+        if (!SupportsWaterReflectionsAndContactShadows) return;
+        int rc;
+        long t0 = Stopwatch.GetTimestamp();
+        if (surfaces.IsEmpty)
+        {
+            rc = NativeMethods.atlantis_rt_set_water_surfaces_v2(_handle, null, 0u);
+        }
+        else
+        {
+            fixed (NativeWaterSurfaceV2* ptr = surfaces)
+            {
+                rc = NativeMethods.atlantis_rt_set_water_surfaces_v2(_handle, ptr, (uint)surfaces.Length);
+            }
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetWaterSurfacesV2(count={surfaces.Length}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
     internal bool RegisterMeshLodGroup(in MeshLodGroupDesc group)
     {
         var nativeDesc = NativeMeshLodGroupDesc.From(in group);
@@ -1564,6 +1587,29 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         _boundaryCrossings++;
         if (rc != (int)NativeResult.Ok)
             throw new InvalidOperationException($"ClearAtmosphereOverride failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void SetContactShadows(in ContactShadowSettings settings)
+    {
+        if (!SupportsWaterReflectionsAndContactShadows) return;
+        NativeContactShadowSettings native = NativeContactShadowSettings.From(in settings);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_set_contact_shadows(_handle, &native);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetContactShadows failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void ClearContactShadows()
+    {
+        if (!SupportsWaterReflectionsAndContactShadows) return;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_set_contact_shadows(_handle, null);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"ClearContactShadows failed ({(NativeResult)rc}): {LastError()}");
     }
 
     internal void SetGlobalWind(in GlobalWind wind)

@@ -1514,6 +1514,48 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
 
   REQUIRE(atlantis_rt_set_water_surfaces(rt, nullptr, 0u) == ATLANTIS_RESULT_OK);
 
+  // Spec 0314 R3: C ABI v1.24 water surfaces v2 (inline SSR + IBL reflection) validation, live frame & clear.
+  AtlantisWaterSurfaceV2 badWaterV2{};
+  badWaterV2.struct_size = 8u;
+  CHECK(atlantis_rt_set_water_surfaces_v2(rt, &badWaterV2, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_set_water_surfaces_v2(rt, nullptr, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  AtlantisWaterSurfaceV2 waterV2{};
+  waterV2.struct_size = sizeof(AtlantisWaterSurfaceV2);
+  waterV2.position[0] = 0.0f; waterV2.position[1] = -0.25f; waterV2.position[2] = 0.0f;
+  waterV2.half_extents[0] = 6.0f; waterV2.half_extents[1] = 6.0f;
+  waterV2.shallow_color[0] = 0.09f; waterV2.shallow_color[1] = 0.24f; waterV2.shallow_color[2] = 0.28f;
+  waterV2.shallow_depth_meters = 1.6f;
+  waterV2.deep_color[0] = 0.03f; waterV2.deep_color[1] = 0.08f; waterV2.deep_color[2] = 0.13f;
+  waterV2.max_opacity = 0.96f;
+  waterV2.foam_color[0] = 0.84f; waterV2.foam_color[1] = 0.88f; waterV2.foam_color[2] = 0.90f;
+  waterV2.foam_intensity = 0.55f;
+  waterV2.depth_absorption = 0.78f;
+  waterV2.foam_depth_meters = 0.55f;
+  waterV2.foam_scale = 0.34f;
+  waterV2.shore_wash_speed = 1.6f;
+  waterV2.wave_scale = 0.24f;
+  waterV2.wave_strength = 0.20f;
+  waterV2.wave_speed = 0.90f;
+  waterV2.vertex_wave_amplitude = 0.02f;
+  waterV2.flow_direction[0] = 0.0f; waterV2.flow_direction[1] = -1.0f;
+  waterV2.refraction_strength = 0.014f;
+  waterV2.fresnel_bias = 0.22f;
+  waterV2.roughness = 0.06f;
+  waterV2.sun_specular_strength = 1.25f;
+  waterV2.time_seconds = 1.25f;
+  waterV2.edge_fade_depth = 0.16f;
+  waterV2.sort_order = 0;
+  waterV2.reflection_strength = 1.5f;  // out of [0, 1] -> rejected
+  waterV2.reflection_max_distance = 65.0f;
+  waterV2.reflection_thickness = 1.4f;
+  waterV2.reflection_distortion = 0.28f;
+  CHECK(atlantis_rt_set_water_surfaces_v2(rt, &waterV2, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  waterV2.reflection_strength = 0.85f;
+  REQUIRE(atlantis_rt_set_water_surfaces_v2(rt, &waterV2, 1u) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_set_water_surfaces_v2(rt, nullptr, 0u) == ATLANTIS_RESULT_OK);
+
   // Spec 0283 R4: C ABI v1.17 MeshLodGroup registration, bias, stats, live render, PNG capture & unregister.
   AtlantisMeshLodGroupDesc badLod{};
   badLod.struct_size = 8u;
@@ -1889,6 +1931,24 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
   atmo.fog_max_opacity = 0.6f;
   REQUIRE(atlantis_rt_set_atmosphere_override(rt, &atmo) == ATLANTIS_RESULT_OK);
 
+  // Spec 0315 R4: C ABI v1.24 directional screen-space contact shadows validation, live frame & nullptr reset.
+  AtlantisContactShadowSettings badCs{};
+  badCs.struct_size = 8u;
+  CHECK(atlantis_rt_set_contact_shadows(rt, &badCs) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  AtlantisContactShadowSettings cs{};
+  cs.struct_size = sizeof(AtlantisContactShadowSettings);
+  cs.strength = 0.72f;
+  cs.length_meters = 0.85f;
+  cs.thickness_meters = 0.28f;
+  cs.distance_scale = 0.014f;
+  cs.flags = 1u;  // reserved non-zero flags -> rejected
+  CHECK(atlantis_rt_set_contact_shadows(rt, &cs) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  cs.flags = 0u;
+  cs.strength = 1.5f;  // out of [0, 1] -> rejected
+  CHECK(atlantis_rt_set_contact_shadows(rt, &cs) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  cs.strength = 0.72f;
+  REQUIRE(atlantis_rt_set_contact_shadows(rt, &cs) == ATLANTIS_RESULT_OK);
+
   AtlantisGlobalWind wind{};
   wind.struct_size = sizeof(AtlantisGlobalWind);
   wind.direction_xz[0] = 1.0f; wind.direction_xz[1] = 0.5f;
@@ -1919,6 +1979,7 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
 
   REQUIRE(atlantis_rt_set_dynamic_lights(rt, nullptr, 0u) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_set_atmosphere_override(rt, nullptr) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_set_contact_shadows(rt, nullptr) == ATLANTIS_RESULT_OK);
   CHECK(atlantis_rt_wind_set_global(rt, nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   wind.strength = 0.0f;
   REQUIRE(atlantis_rt_wind_set_global(rt, &wind) == ATLANTIS_RESULT_OK);
@@ -2086,6 +2147,24 @@ TEST_CASE("Spec 0304 C ABI v1.22 live Vulkan Deferred ProbeSurfel with dynamic S
   atmo.sun_direction[2] = -0.48f;
   REQUIRE(atlantis_rt_set_atmosphere_override(rt, &atmo) == ATLANTIS_RESULT_OK);
 
+  // Spec 0315 R4: C ABI v1.24 directional screen-space contact shadows validation, live frame & nullptr reset.
+  AtlantisContactShadowSettings badCs{};
+  badCs.struct_size = 8u;
+  CHECK(atlantis_rt_set_contact_shadows(rt, &badCs) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  AtlantisContactShadowSettings cs{};
+  cs.struct_size = sizeof(AtlantisContactShadowSettings);
+  cs.strength = 0.72f;
+  cs.length_meters = 0.85f;
+  cs.thickness_meters = 0.28f;
+  cs.distance_scale = 0.014f;
+  cs.flags = 1u;  // reserved non-zero flags -> rejected
+  CHECK(atlantis_rt_set_contact_shadows(rt, &cs) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  cs.flags = 0u;
+  cs.strength = 1.5f;  // out of [0, 1] -> rejected
+  CHECK(atlantis_rt_set_contact_shadows(rt, &cs) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  cs.strength = 0.72f;
+  REQUIRE(atlantis_rt_set_contact_shadows(rt, &cs) == ATLANTIS_RESULT_OK);
+
   for (int i = 0; i < 6; ++i) {
     // Also exercise smooth Continuous motion on frames 3..5.
     if (i >= 3) {
@@ -2117,6 +2196,7 @@ TEST_CASE("Spec 0304 C ABI v1.22 live Vulkan Deferred ProbeSurfel with dynamic S
 
   REQUIRE(atlantis_rt_set_dynamic_lights(rt, nullptr, 0u) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_set_atmosphere_override(rt, nullptr) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_set_contact_shadows(rt, nullptr) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
 
   REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);

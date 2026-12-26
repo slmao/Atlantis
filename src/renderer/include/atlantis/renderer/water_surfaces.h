@@ -1,9 +1,11 @@
 #pragma once
 
+#include <atlantis/renderer/environment_lighting.h>
 #include <atlantis/rhi/buffer.h>
 #include <atlantis/rhi/command_list.h>
 #include <atlantis/rhi/hdr_color_target.h>
 #include <atlantis/rhi/pipeline.h>
+#include <atlantis/rhi/sampled_texture.h>
 #include <atlantis/rhi/sampler.h>
 #include <atlantis/rhi/texture.h>
 #include <atlantis/rhi/types.h>
@@ -15,7 +17,7 @@
 
 namespace atlantis::renderer {
 
-// Spec 0281 / ADR 0318: normative 176-byte std430 record read by
+// Spec 0281 / ADR 0318; Spec 0314 / ADR 0348: normative 192-byte std430 record read by
 // shaders/water_surface/water_surface.slang at set 0 binding 9 (vertex) and binding 10 (fragment).
 struct WaterSurfaceGpuRecord {
   std::array<float, 16> surfaceToWorld{};                // column-major unit XZ plane [-0.5, 0.5]^2 -> world
@@ -30,8 +32,10 @@ struct WaterSurfaceGpuRecord {
   std::array<float, 4> flowAndOptics{0.0f, -1.0f, 0.018f, 0.02f};
   // x: roughness, y: sunSpecularStrength, z: timeSeconds, w: edgeFadeDepth
   std::array<float, 4> lightingAndTime{0.08f, 1.35f, 0.0f, 0.14f};
+  // x: reflectionStrength [0,1], y: reflectionMaxDistance (>0), z: reflectionThickness (>0), w: reflectionDistortion [0,1]
+  std::array<float, 4> reflectionParams{0.0f, 60.0f, 1.2f, 0.35f};
 };
-static_assert(sizeof(WaterSurfaceGpuRecord) == 176);
+static_assert(sizeof(WaterSurfaceGpuRecord) == 192);
 static_assert(offsetof(WaterSurfaceGpuRecord, shallowColorAndDepth) == 64);
 static_assert(offsetof(WaterSurfaceGpuRecord, deepColorAndOpacity) == 80);
 static_assert(offsetof(WaterSurfaceGpuRecord, foamColorAndIntensity) == 96);
@@ -39,6 +43,9 @@ static_assert(offsetof(WaterSurfaceGpuRecord, absorptionAndFoam) == 112);
 static_assert(offsetof(WaterSurfaceGpuRecord, waveParams) == 128);
 static_assert(offsetof(WaterSurfaceGpuRecord, flowAndOptics) == 144);
 static_assert(offsetof(WaterSurfaceGpuRecord, lightingAndTime) == 160);
+static_assert(offsetof(WaterSurfaceGpuRecord, reflectionParams) == 176);
+
+inline constexpr std::uint32_t kWaterSurfaceFlagHasEnvironment = 1u << 0;
 
 // Normative 80-byte push constant payload for shaders/water_surface/water_surface.slang.
 struct WaterSurfacePushConstants {
@@ -68,6 +75,9 @@ struct WaterSurfacesInput {
   rhi::Buffer& gridVertexBuffer;
   rhi::Buffer& gridIndexBuffer;
   rhi::Buffer& instanceStorageBuffer;
+  // Spec 0314 / ADR 0348: 1x1x6 fallback cubemap bound at slot 3 when EnvironmentLighting is absent.
+  const rhi::SampledTexture* fallbackEnvironmentCube = nullptr;
+  const rhi::Sampler* fallbackEnvironmentSampler = nullptr;
   WaterSurfacePushConstants pushConstants{};
   std::uint32_t instanceCount = 0;
 };
@@ -91,6 +101,7 @@ inline constexpr std::uint32_t kWaterSurfaceGridIndexCount =
 [[nodiscard]] std::uint32_t recordWaterSurfaces(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
                                                 const rhi::HdrColorTarget& sceneColor,
                                                 const rhi::Texture& depthTarget,
-                                                const WaterSurfacesInput& water);
+                                                const WaterSurfacesInput& water,
+                                                const EnvironmentLighting* environmentLighting = nullptr);
 
 }  // namespace atlantis::renderer

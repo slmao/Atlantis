@@ -297,7 +297,11 @@ struct LoadedDependencies {
     };
     if (usesManagedDataMapInOtherSlot(materialAssetData.textureAsset) ||
         usesManagedDataMapInOtherSlot(materialAssetData.normalMapTexture) ||
-        usesManagedDataMapInOtherSlot(materialAssetData.emissiveTexture)) {
+        usesManagedDataMapInOtherSlot(materialAssetData.emissiveTexture) ||
+        usesManagedDataMapInOtherSlot(materialAssetData.macroTintMap) ||
+        usesManagedDataMapInOtherSlot(materialAssetData.layerAlbedoHeightAtlas) ||
+        usesManagedDataMapInOtherSlot(materialAssetData.layerNormalAtlas) ||
+        usesManagedDataMapInOtherSlot(materialAssetData.layerArmAtlas)) {
       ATLANTIS_LOG_ERROR("Managed data map is used in another material slot");
       return ResultT::Err(RuntimeInitError::SceneDependencyLoadFailed);
     }
@@ -331,6 +335,44 @@ struct LoadedDependencies {
         ATLANTIS_LOG_ERROR("PbrDirectLit material's own base-color texture is not Rgba8Srgb");
         return ResultT::Err(RuntimeInitError::PbrBaseColorTextureNotSrgb);
       }
+    }
+    if (materialAssetData.kind == atlantis::asset_system::MaterialKind::PbrTerrainSplat) {
+      const auto& splatWeightData = textureOf(materialAssetData.textureAsset);
+      if (splatWeightData.colorSpace != atlantis::asset_system::TextureColorSpace::Unorm) {
+        ATLANTIS_LOG_ERROR("PbrTerrainSplat splat weight map texture must be Unorm");
+        return ResultT::Err(RuntimeInitError::SceneDependencyLoadFailed);
+      }
+      const auto loadTerrainTex = [&](atlantis::asset_system::AssetId texId,
+                                      atlantis::asset_system::TextureColorSpace expectedSpace,
+                                      const char* roleName) -> std::optional<RuntimeInitError> {
+        if (!haveTexture(texId)) {
+          auto resolved = resolveDependency(catalog, texId, CatalogAssetType::Texture);
+          if (resolved.isErr()) return resolved.error();
+          const AssetCatalogRecord* entry = resolved.value();
+          auto decoded = atlantis::asset_system::loadTextureAsset(entry->artifact, entry->metadata);
+          if (decoded.isErr()) {
+            ATLANTIS_LOG_ERROR("loadTextureAsset() failed for PbrTerrainSplat {} texture", roleName);
+            return RuntimeInitError::SceneDependencyLoadFailed;
+          }
+          textureDataMap.emplace(texId, std::move(decoded.value()));
+        }
+        if (textureOf(texId).colorSpace != expectedSpace) {
+          ATLANTIS_LOG_ERROR("PbrTerrainSplat {} texture color space mismatch", roleName);
+          return RuntimeInitError::SceneDependencyLoadFailed;
+        }
+        return std::nullopt;
+      };
+      if (const auto err = loadTerrainTex(materialAssetData.macroTintMap, as::TextureColorSpace::Srgb, "macro_tint_map"))
+        return ResultT::Err(*err);
+      if (const auto err = loadTerrainTex(materialAssetData.layerAlbedoHeightAtlas, as::TextureColorSpace::Srgb,
+                                          "layer_albedo_height_atlas"))
+        return ResultT::Err(*err);
+      if (const auto err =
+              loadTerrainTex(materialAssetData.layerNormalAtlas, as::TextureColorSpace::Unorm, "layer_normal_atlas"))
+        return ResultT::Err(*err);
+      if (const auto err =
+              loadTerrainTex(materialAssetData.layerArmAtlas, as::TextureColorSpace::Unorm, "layer_arm_atlas"))
+        return ResultT::Err(*err);
     }
 
     // Plan 0029 Section P8 (ADR-0074 Section 1 item 6): the optional
@@ -440,6 +482,10 @@ struct LoadedDependencies {
     referenceTexture(materialAssetData.textureAsset);
     referenceTexture(materialAssetData.normalMapTexture);
     referenceTexture(materialAssetData.emissiveTexture);
+    referenceTexture(materialAssetData.macroTintMap);
+    referenceTexture(materialAssetData.layerAlbedoHeightAtlas);
+    referenceTexture(materialAssetData.layerNormalAtlas);
+    referenceTexture(materialAssetData.layerArmAtlas);
     materialDataMap.emplace(distinctMaterialIds[i], materialAssetData);
   }
 

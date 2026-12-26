@@ -33,7 +33,7 @@ std::array<float, 16> makeIdentity() {
 }  // namespace
 
 TEST_CASE("WaterHost validates water surface commands atomically and enforces capacity", "[runtime][water]") {
-  static_assert(sizeof(WaterSurfaceGpuRecord) == 176);
+  static_assert(sizeof(WaterSurfaceGpuRecord) == 192);
   static_assert(sizeof(WaterSurfacePushConstants) == 80);
 
   WaterHost host;
@@ -74,7 +74,34 @@ TEST_CASE("WaterHost validates water surface commands atomically and enforces ca
   WaterSurfaceCommand badRough = valid;
   badRough.roughness = 1.5f;
   CHECK(!host.setWaterSurfaces(std::span(&badRough, 1)));
+  // Spec 0314 reflection parameter range validation (atomic rejection).
+  WaterSurfaceCommand badReflStrength = valid;
+  badReflStrength.reflectionStrength = 1.25f;
+  CHECK(!host.setWaterSurfaces(std::span(&badReflStrength, 1)));
+  WaterSurfaceCommand badReflDist = valid;
+  badReflDist.reflectionMaxDistance = 0.0f;
+  CHECK(!host.setWaterSurfaces(std::span(&badReflDist, 1)));
+  WaterSurfaceCommand badReflThick = valid;
+  badReflThick.reflectionThickness = -0.5f;
+  CHECK(!host.setWaterSurfaces(std::span(&badReflThick, 1)));
+  WaterSurfaceCommand badReflDistort = valid;
+  badReflDistort.reflectionDistortion = 1.1f;
+  CHECK(!host.setWaterSurfaces(std::span(&badReflDistort, 1)));
   CHECK(host.waterSurfaceCount() == 1u);
+
+  // Valid reflection parameters pack verbatim into WaterSurfaceGpuRecord::reflectionParams.
+  WaterSurfaceCommand reflective = valid;
+  reflective.reflectionStrength = 0.85f;
+  reflective.reflectionMaxDistance = 75.0f;
+  reflective.reflectionThickness = 1.6f;
+  reflective.reflectionDistortion = 0.25f;
+  REQUIRE(host.setWaterSurfaces(std::span(&reflective, 1)));
+  const auto packed = host.buildPreparedRecords(std::nullopt);
+  REQUIRE(packed.size() == 1u);
+  CHECK(packed[0].reflectionParams[0] == Catch::Approx(0.85f));
+  CHECK(packed[0].reflectionParams[1] == Catch::Approx(75.0f));
+  CHECK(packed[0].reflectionParams[2] == Catch::Approx(1.6f));
+  CHECK(packed[0].reflectionParams[3] == Catch::Approx(0.25f));
 
   host.clearWaterSurfaces();
   CHECK(!host.hasWaterSurfaces());

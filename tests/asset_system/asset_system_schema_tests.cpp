@@ -57,6 +57,8 @@ template <>
 constexpr std::string_view kQualifiedName<MaterialSamplerFilter> = "asset_system::MaterialSamplerFilter";
 template <>
 constexpr std::string_view kQualifiedName<MaterialSamplerAddressMode> = "asset_system::MaterialSamplerAddressMode";
+template <>
+constexpr std::string_view kQualifiedName<MaterialTerrainTilingSpace> = "asset_system::MaterialTerrainTilingSpace";
 
 template <typename T>
 constexpr std::optional<PrimitiveKind> primitiveKindOf() {
@@ -124,6 +126,7 @@ void expectField(const TypeDescriptor& owner, const Probe<Scope, Member>& probe,
     case MaterialKind::PbrClearcoat: return ATLANTIS_SCHEMA_PROBE(MaterialKind, PbrClearcoat);
     case MaterialKind::PbrSheen: return ATLANTIS_SCHEMA_PROBE(MaterialKind, PbrSheen);
     case MaterialKind::PbrAnisotropic: return ATLANTIS_SCHEMA_PROBE(MaterialKind, PbrAnisotropic);
+    case MaterialKind::PbrTerrainSplat: return ATLANTIS_SCHEMA_PROBE(MaterialKind, PbrTerrainSplat);
   }
   return {};
 }
@@ -156,6 +159,15 @@ void expectField(const TypeDescriptor& owner, const Probe<Scope, Member>& probe,
   return {};
 }
 
+[[nodiscard]] Probe<MaterialTerrainTilingSpace, MaterialTerrainTilingSpace> terrainTilingSpaceProbe(
+    MaterialTerrainTilingSpace space) {
+  switch (space) {
+    case MaterialTerrainTilingSpace::WorldXz: return ATLANTIS_SCHEMA_PROBE(MaterialTerrainTilingSpace, WorldXz);
+    case MaterialTerrainTilingSpace::MeshUv: return ATLANTIS_SCHEMA_PROBE(MaterialTerrainTilingSpace, MeshUv);
+  }
+  return {};
+}
+
 template <typename Enum, typename ProbeFn>
 void expectEnum(const TypeDescriptor& type, ProbeFn probeOf) {
   REQUIRE(type.kind == TypeKind::Enum);
@@ -176,7 +188,7 @@ constexpr FieldFlags kAssetRef = FieldFlags::Serializable | FieldFlags::AssetRef
 }  // namespace
 
 TEST_CASE("asset system schema: listing order and table check", "[asset_system][schema]") {
-  constexpr std::array<std::string_view, 27> kExpected{
+  constexpr std::array<std::string_view, 28> kExpected{
       "asset_system::MaterialAssetData",     "asset_system::MaterialKind",
       "asset_system::MaterialAlphaMode",     "asset_system::MaterialSamplerFilter",
       "asset_system::MaterialSamplerAddressMode", "asset_system::EntityRef",
@@ -196,6 +208,7 @@ TEST_CASE("asset system schema: listing order and table check", "[asset_system][
       "asset_system::scene::PlanarReflectionSwitch",
       "asset_system::MirrorBackfaceSwitch",
       "asset_system::scene::ShadowPcfSwitch",
+      "asset_system::MaterialTerrainTilingSpace",
   };
   const auto schema = assetSystemSchema();
   REQUIRE(schema.size() == kExpected.size());
@@ -204,7 +217,8 @@ TEST_CASE("asset system schema: listing order and table check", "[asset_system][
     const auto name = schema[i].name;
     const auto version = name == "asset_system::scene::Camera" ? 7U :
         name == "asset_system::scene::Light" ? 5U :
-        (name == "asset_system::scene::Renderable" || name == "asset_system::MaterialAssetData") ? 2U : 1U;
+        name == "asset_system::MaterialAssetData" ? 3U :
+        name == "asset_system::scene::Renderable" ? 2U : 1U;
     CHECK(schema[i].schemaVersion == version);
   }
   CHECK(atlantis::schema::isWellFormed(schema));
@@ -215,9 +229,11 @@ TEST_CASE("asset system schema: MaterialAssetData", "[asset_system][schema]") {
                                 roughnessFactor, normalMapTexture, clearcoatFactor, clearcoatRoughness, sheenColor,
                                 sheenRoughness, anisotropyFactor, anisotropyRotation, emissiveFactor, alphaMode,
                                 alphaCutoff, emissiveTexture, metallicRoughnessMap, occlusionMap,
-                                mirrorBackfaceNormal] = MaterialAssetData{};
+                                mirrorBackfaceNormal, macroTintMap, layerAlbedoHeightAtlas, layerNormalAtlas,
+                                layerArmAtlas, layerTiling, heightContrast, macroStrength, normalStrength,
+                                tilingSpace] = MaterialAssetData{};
   const TypeDescriptor& type = requireType("asset_system::MaterialAssetData");
-  CHECK(type.fields.size() == 21);
+  CHECK(type.fields.size() == 30);
   expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, kind), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, textureAsset), kAssetRef);
   expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, filter), kData);
@@ -239,6 +255,15 @@ TEST_CASE("asset system schema: MaterialAssetData", "[asset_system][schema]") {
   expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, metallicRoughnessMap), kAssetRef);
   expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, occlusionMap), kAssetRef);
   expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, mirrorBackfaceNormal), kData);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, macroTintMap), kAssetRef);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, layerAlbedoHeightAtlas), kAssetRef);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, layerNormalAtlas), kAssetRef);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, layerArmAtlas), kAssetRef);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, layerTiling), kData);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, heightContrast), kData);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, macroStrength), kData);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, normalStrength), kData);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, tilingSpace), kData);
   const auto& mirror = requireType(kQualifiedName<MirrorBackfaceSwitch>);
   REQUIRE(mirror.constants.size() == 2);
   CHECK(mirror.constants[0].name == "Off");
@@ -252,6 +277,8 @@ TEST_CASE("asset system schema: material enums", "[asset_system][schema]") {
   expectEnum<MaterialAlphaMode>(requireType("asset_system::MaterialAlphaMode"), alphaModeProbe);
   expectEnum<MaterialSamplerFilter>(requireType("asset_system::MaterialSamplerFilter"), samplerFilterProbe);
   expectEnum<MaterialSamplerAddressMode>(requireType("asset_system::MaterialSamplerAddressMode"), addressModeProbe);
+  expectEnum<MaterialTerrainTilingSpace>(requireType("asset_system::MaterialTerrainTilingSpace"),
+                                         terrainTilingSpaceProbe);
 }
 
 TEST_CASE("asset system schema: EntityRef", "[asset_system][schema]") {

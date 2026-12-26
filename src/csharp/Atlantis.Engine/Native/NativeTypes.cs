@@ -990,3 +990,105 @@ internal unsafe struct NativeMeshWindProfile
             FrequencyScale = profile.FrequencyScale,
         };
 }
+
+// 168-byte sequential layout matching AtlantisWaterSurfaceV2 in atlantis_runtime_capi.h (Spec 0321 R3 / C ABI v1.25).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeWaterSurfaceV2
+{
+    public uint StructSize;
+    public float PosX, PosY, PosZ;
+    public float EulerX, EulerY, EulerZ;
+    public float HalfExtentX, HalfExtentZ;
+    public float ShallowR, ShallowG, ShallowB, ShallowDepthMeters;
+    public float DeepR, DeepG, DeepB, MaxOpacity;
+    public float FoamR, FoamG, FoamB, FoamIntensity;
+    public float DepthAbsorption;
+    public float FoamDepthMeters;
+    public float FoamScale;
+    public float ShoreWashSpeed;
+    public float WaveScale;
+    public float WaveStrength;
+    public float WaveSpeed;
+    public float VertexWaveAmplitude;
+    public float FlowDirX, FlowDirZ;
+    public float RefractionStrength;
+    public float FresnelBias;
+    public float Roughness;
+    public float SunSpecularStrength;
+    public float TimeSeconds;
+    public float EdgeFadeDepth;
+    public int SortOrder;
+    public float ReflectionStrength;
+    public float ReflectionMaxDistance;
+    public float ReflectionThickness;
+    public float ReflectionDistortion;
+
+    internal static unsafe NativeWaterSurfaceV2 From(in WaterSurface surface) => new()
+    {
+        StructSize = (uint)sizeof(NativeWaterSurfaceV2),
+        PosX = surface.Position.X,
+        PosY = surface.Position.Y,
+        PosZ = surface.Position.Z,
+        EulerX = surface.EulerRadians.X,
+        EulerY = surface.EulerRadians.Y,
+        EulerZ = surface.EulerRadians.Z,
+        HalfExtentX = surface.HalfExtents.X,
+        HalfExtentZ = surface.HalfExtents.Y,
+        ShallowR = surface.ShallowColor.X,
+        ShallowG = surface.ShallowColor.Y,
+        ShallowB = surface.ShallowColor.Z,
+        ShallowDepthMeters = surface.ShallowDepthMeters,
+        DeepR = surface.DeepColor.X,
+        DeepG = surface.DeepColor.Y,
+        DeepB = surface.DeepColor.Z,
+        MaxOpacity = surface.MaxOpacity,
+        FoamR = surface.FoamColor.X,
+        FoamG = surface.FoamColor.Y,
+        FoamB = surface.FoamColor.Z,
+        FoamIntensity = surface.FoamIntensity,
+        DepthAbsorption = surface.DepthAbsorption,
+        FoamDepthMeters = surface.FoamDepthMeters,
+        FoamScale = surface.FoamScale,
+        ShoreWashSpeed = surface.ShoreWashSpeed,
+        WaveScale = surface.WaveScale,
+        WaveStrength = surface.WaveStrength,
+        WaveSpeed = surface.WaveSpeed,
+        VertexWaveAmplitude = surface.VertexWaveAmplitude,
+        FlowDirX = surface.FlowDirection.X,
+        FlowDirZ = surface.FlowDirection.Y,
+        RefractionStrength = surface.RefractionStrength,
+        FresnelBias = surface.FresnelBias,
+        Roughness = surface.Roughness,
+        SunSpecularStrength = surface.SunSpecularStrength,
+        TimeSeconds = surface.TimeSeconds,
+        EdgeFadeDepth = surface.EdgeFadeDepth,
+        SortOrder = surface.SortOrder,
+        ReflectionStrength = surface.ReflectionStrength,
+        ReflectionMaxDistance = surface.ReflectionMaxDistance,
+        ReflectionThickness = surface.ReflectionThickness,
+        ReflectionDistortion = surface.ReflectionDistortion,
+    };
+}
+
+// 24-byte sequential layout matching AtlantisContactShadowSettings in atlantis_runtime_capi.h (Spec 0322 R4 / C ABI v1.25).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeContactShadowSettings
+{
+    public uint StructSize;
+    public float Strength;
+    public float LengthMeters;
+    public float ThicknessMeters;
+    public float DistanceScale;
+    public uint Flags;
+
+    public static NativeContactShadowSettings From(in ContactShadowSettings settings) =>
+        new()
+        {
+            StructSize = (uint)sizeof(NativeContactShadowSettings),
+            Strength = settings.Strength,
+            LengthMeters = settings.LengthMeters,
+            ThicknessMeters = settings.ThicknessMeters,
+            DistanceScale = settings.DistanceScale,
+            Flags = 0u,
+        };
+}

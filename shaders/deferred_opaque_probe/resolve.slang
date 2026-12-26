@@ -7,6 +7,8 @@ struct ResolvePush {
     float2 inverseExtent;
     uint blackSkyBackground;
     uint padding;
+    // Spec 0315 / ADR 0349: x=strength [0,1], y=lengthMeters, z=thicknessMeters, w=distanceScale.
+    float4 contactShadowParams;
 };
 [[vk::push_constant]] ConstantBuffer<ResolvePush> resolve;
 
@@ -35,6 +37,79 @@ struct ResolvePush {
 #endif
 
 #include "lighting.slang"
+
+// Spec 0315 / ADR 0349: full-resolution directional screen-space contact shadow trace against opaque depthImage.
+float evaluateContactShadow(float3 worldPosition, float3 normal, float3 lightDir, float2 fragPixel, float4 params) {
+    float strength = clamp(params.x, 0.0, 1.0);
+    if (strength <= 0.0) {
+        return 1.0;
+    }
+
+    float viewDist = length(worldPosition - camera.cameraWorldPosition);
+    float baseLen = clamp(params.y, 0.05, 8.0);
+    float baseThick = clamp(params.z, 0.01, 4.0);
+    float distScale = clamp(params.w, 0.0, 0.1);
+    float rayLen = clamp(baseLen + viewDist * distScale, baseLen, 6.0);
+    float thick = max(baseThick, rayLen * 0.25);
+
+    float3 startWorld = worldPosition + normal * (0.015 + 0.0005 * viewDist);
+    float3 startView = mul(camera.view, float4(startWorld, 1.0)).xyz;
+    if (startView.z >= -0.05) {
+        return 1.0;
+    }
+
+    float3 endWorld = startWorld + lightDir * rayLen;
+    float3 endView = mul(camera.view, float4(endWorld, 1.0)).xyz;
+    if (endView.z > -0.05) {
+        float denom = endView.z - startView.z;
+        if (abs(denom) < 1e-5) {
+            return 1.0;
+        }
+        float tClip = saturate((-0.05 - startView.z) / denom);
+        if (tClip <= 0.01) {
+            return 1.0;
+        }
+        endView = lerp(startView, endView, tClip);
+    }
+
+    float4 startClip = mul(camera.projection, float4(startView, 1.0));
+    float4 endClip = mul(camera.projection, float4(endView, 1.0));
+
+    float jitter = frac(52.9829189 * frac(dot(fragPixel, float2(0.06711056, 0.00583715))));
+    static const int kContactSteps = 12;
+    float hitFactor = 0.0;
+
+    for (int i = 0; i < kContactSteps; ++i) {
+        float t = (float(i) + 0.25 + jitter * 0.75) / float(kContactSteps);
+        float4 sampleClip = lerp(startClip, endClip, t);
+        if (sampleClip.w <= 1e-4) {
+            break;
+        }
+        float2 uv = (sampleClip.xy / sampleClip.w) * 0.5 + 0.5;
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+            break;
+        }
+
+        float sampledDepth = depthImage.SampleLevel(uv, 0.0);
+        if (sampledDepth < 0.999999) {
+            float sceneZ = camera.projection[2][3] / (sampledDepth + camera.projection[2][2]);
+            float rayZ = -lerp(startView.z, endView.z, t);
+            float delta = rayZ - sceneZ;
+            float depthBias = max(0.01, 0.001 * rayZ);
+            if (delta > depthBias && delta < thick) {
+                float tailFade = 1.0 - smoothstep(0.7, 1.0, t);
+                float2 edgeDist = min(uv, 1.0 - uv);
+                float edgeFade = saturate(min(edgeDist.x, edgeDist.y) / 0.04);
+                hitFactor = max(hitFactor, tailFade * edgeFade);
+                if (hitFactor >= 0.99) {
+                    break;
+                }
+            }
+        }
+    }
+
+    return 1.0 - hitFactor * strength;
+}
 
 struct VertexInput {
     [[vk::location(0)]] float2 position;
@@ -115,7 +190,12 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
             if (ndotl > 0.0) {
                 float3 radiance = camera.directionalLights[i].color * camera.directionalLights[i].intensity;
                 float3 brdf = evaluatePbrDirect(surface, view, light, ndotl, alpha, f0, diffuseColor, energyComp);
-                accumulated += computeShadowFactor(worldPosition, normal, ndotl, dWorldDx, dWorldDy) * brdf * radiance * ndotl;
+                float shadow = computeShadowFactor(worldPosition, normal, ndotl, dWorldDx, dWorldDy);
+                if (i == 0u && shadow > 0.001 && resolve.contactShadowParams.x > 0.0) {
+                    shadow *= evaluateContactShadow(worldPosition, normal, normalize(light), position.xy,
+                                                    resolve.contactShadowParams);
+                }
+                accumulated += shadow * brdf * radiance * ndotl;
             }
         }
 

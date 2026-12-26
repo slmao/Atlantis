@@ -84,6 +84,9 @@ struct RenderPipelineShaderSet {
   ShaderPairBlob pbrSheenIblNormalMap;
   ShaderPairBlob pbrAnisotropicIbl;
   ShaderPairBlob pbrAnisotropicIblNormalMap;
+  // Spec 0313 / ADR 0347: 4-layer height-blended terrain splatting shaders (Forward IBL + DirectLit).
+  ShaderPairBlob pbrTerrainSplatIbl;
+  ShaderPairBlob pbrTerrainSplatDirectLit;
 
   std::vector<std::uint32_t> packedFragmentSpirv;
   std::vector<std::uint32_t> packedNormalFragmentSpirv;
@@ -174,6 +177,14 @@ struct ViewAmbientOcclusionSettings {
   float maxRadiusPixels = 80.0f;
 };
 
+// Spec 0315 / ADR 0349: DeferredResolve directional screen-space contact shadow controls.
+struct ViewContactShadowSettings {
+  float strength = 0.0f;
+  float lengthMeters = 0.8f;
+  float thicknessMeters = 0.25f;
+  float distanceScale = 0.012f;
+};
+
 struct ViewEffectsSettings {
   float exposureCompensationEv = 0.0f;
   ViewBloomSettings bloom{};
@@ -189,6 +200,7 @@ struct ViewEffectsSettings {
   const rhi::SampledTexture* lookLutTexture = nullptr;
   bool blackSkyBackground = false;
   ViewLensSettings lens{};
+  ViewContactShadowSettings contactShadows{};
 };
 
 struct ViewLocalShadowLight {

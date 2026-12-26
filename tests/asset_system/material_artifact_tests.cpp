@@ -180,7 +180,7 @@ TEST_CASE("decodeMaterialArtifact rejects an unknown kind value", "[asset_system
   auto bytes =
       encodeMaterialArtifact(MaterialKind::UnlitTextured, 1ULL, MaterialSamplerFilter::Linear,
                               MaterialSamplerAddressMode::Repeat, kDefaultBaseColorFactor, 1.0f, 1.0f, 0ULL, 0.0f, 0.0f, kDefaultSheenColor, 0.0f, 0.0f, 0.0f);
-  bytes[12] = std::byte{0x06};  // kind's low byte, offset 12: 0 -> 6 (unknown)
+  bytes[12] = std::byte{0x07};  // kind's low byte, offset 12: 0 -> 7 (unknown; 6 is PbrTerrainSplat)
   const auto result = decodeMaterialArtifact(bytes);
   REQUIRE(result.isErr());
   CHECK(result.error() == MaterialArtifactDecodeError::UnknownMaterialKind);
@@ -228,12 +228,34 @@ TEST_CASE("kindToField()'s own C4062 protection: each MaterialKind decodes to it
   const auto anisotropic =
       encodeMaterialArtifact(MaterialKind::PbrAnisotropic, 1ULL, MaterialSamplerFilter::Linear,
                               MaterialSamplerAddressMode::Repeat, kDefaultBaseColorFactor, 1.0f, 1.0f, 0ULL, 0.0f, 0.0f, kDefaultSheenColor, 0.0f, 0.0f, 0.0f);
+  const float terrainTiling[4] = {0.18f, 0.14f, 0.35f, 0.22f};
+  const auto terrain = encodeMaterialArtifact(
+      MaterialKind::PbrTerrainSplat, 1ULL, MaterialSamplerFilter::Linear, MaterialSamplerAddressMode::ClampToEdge,
+      kDefaultBaseColorFactor, 1.0f, 1.0f, 0ULL, 0.0f, 0.0f, kDefaultSheenColor, 0.0f, 0.0f, 0.0f, kNoEmissiveFactor,
+      MaterialAlphaMode::Opaque, 0.5f, 0ULL, 0ULL, 0ULL, false, 2ULL, 3ULL, 4ULL, 5ULL, terrainTiling, 0.2f, 0.85f,
+      1.15f, MaterialTerrainTilingSpace::WorldXz);
   CHECK(unlit[12] == std::byte{0x00});
   CHECK(lit[12] == std::byte{0x01});
   CHECK(pbr[12] == std::byte{0x02});
   CHECK(clearcoat[12] == std::byte{0x03});
   CHECK(sheen[12] == std::byte{0x04});
   CHECK(anisotropic[12] == std::byte{0x05});
+  CHECK(terrain[12] == std::byte{0x06});
+  REQUIRE(terrain.size() == kTerrainSplatMaterialArtifactSizeBytes);
+  const auto decodedTerrain = decodeMaterialArtifact(terrain);
+  REQUIRE(decodedTerrain.isOk());
+  CHECK(decodedTerrain.value().schemaVersion == kTerrainSplatMaterialArtifactSchemaVersion);
+  CHECK(decodedTerrain.value().kind == MaterialKind::PbrTerrainSplat);
+  CHECK(decodedTerrain.value().macroTintMap == 2ULL);
+  CHECK(decodedTerrain.value().layerAlbedoHeightAtlas == 3ULL);
+  CHECK(decodedTerrain.value().layerNormalAtlas == 4ULL);
+  CHECK(decodedTerrain.value().layerArmAtlas == 5ULL);
+  CHECK(decodedTerrain.value().layerTiling[0] == 0.18f);
+  CHECK(decodedTerrain.value().layerTiling[2] == 0.35f);
+  CHECK(decodedTerrain.value().heightContrast == 0.2f);
+  CHECK(decodedTerrain.value().macroStrength == 0.85f);
+  CHECK(decodedTerrain.value().normalStrength == 1.15f);
+  CHECK(decodedTerrain.value().tilingSpace == MaterialTerrainTilingSpace::WorldXz);
 }
 
 TEST_CASE("decodeMaterialArtifact rejects an unknown filter value", "[asset_system][material]") {

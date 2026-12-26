@@ -16,6 +16,7 @@ constexpr std::string_view kVersionLine = "atlantis_material_source_version: 10"
 constexpr std::string_view kMappedVersionLine = "atlantis_material_source_version: 11";
 constexpr std::string_view kMirrorVersionLine = "atlantis_material_source_version: 14";
 constexpr std::string_view kMappedMirrorVersionLine = "atlantis_material_source_version: 15";
+constexpr std::string_view kTerrainSplatVersionLine = "atlantis_material_source_version: 16";
 constexpr std::string_view kMirrorLine = "backface_normal: mirror";
 constexpr std::string_view kCombinedVersionLine = "atlantis_material_source_version: 13";
 constexpr std::string_view kOcclusionVersionLine = "atlantis_material_source_version: 12";
@@ -61,6 +62,16 @@ constexpr std::string_view kAlphaCutoffPrefix = "alpha_cutoff: ";
 // Plan 0046 Milestone 1 (ADR-0096): the v9 grammar's one new optional
 // line, after alpha_cutoff -- a logical path, like normal_map.
 constexpr std::string_view kEmissiveTexturePrefix = "emissive_texture: ";
+// Spec 0313 / ADR 0347: PbrTerrainSplat v16 fields.
+constexpr std::string_view kMacroTintMapPrefix = "macro_tint_map: ";
+constexpr std::string_view kLayerAlbedoHeightAtlasPrefix = "layer_albedo_height_atlas: ";
+constexpr std::string_view kLayerNormalAtlasPrefix = "layer_normal_atlas: ";
+constexpr std::string_view kLayerArmAtlasPrefix = "layer_arm_atlas: ";
+constexpr std::string_view kLayerTilingPrefix = "layer_tiling: ";
+constexpr std::string_view kHeightContrastPrefix = "height_contrast: ";
+constexpr std::string_view kMacroStrengthPrefix = "macro_strength: ";
+constexpr std::string_view kNormalStrengthPrefix = "normal_strength: ";
+constexpr std::string_view kTilingSpacePrefix = "tiling_space: ";
 
 constexpr std::string_view kKindUnlitTextured = "unlit_textured";
 constexpr std::string_view kKindLitTextured = "lit_textured";
@@ -71,6 +82,10 @@ constexpr std::string_view kKindPbrClearcoat = "pbr_clearcoat";
 constexpr std::string_view kKindPbrSheen = "pbr_sheen";
 // Plan 0035 Milestone 4/ADR-0081: MaterialKind's sixth enumerator.
 constexpr std::string_view kKindPbrAnisotropic = "pbr_anisotropic";
+// Spec 0313 / ADR 0347: MaterialKind's seventh enumerator.
+constexpr std::string_view kKindPbrTerrainSplat = "pbr_terrain_splat";
+constexpr std::string_view kTilingSpaceWorldXz = "world_xz";
+constexpr std::string_view kTilingSpaceMeshUv = "mesh_uv";
 constexpr std::string_view kFilterNearest = "nearest";
 constexpr std::string_view kFilterLinear = "linear";
 constexpr std::string_view kAddressModeRepeat = "repeat";
@@ -242,6 +257,8 @@ constexpr std::size_t kOptionalLineCount = std::size(kOptionalLines);
     out = MaterialKind::PbrSheen;
   } else if (value == kKindPbrAnisotropic) {
     out = MaterialKind::PbrAnisotropic;
+  } else if (value == kKindPbrTerrainSplat) {
+    out = MaterialKind::PbrTerrainSplat;
   } else {
     return false;
   }
@@ -252,6 +269,143 @@ atlantis::Result<ParsedMaterialSource, MaterialSourceParseError> parseMaterialSo
   using ResultT = atlantis::Result<ParsedMaterialSource, MaterialSourceParseError>;
 
   std::vector<std::string_view> lines = splitLines(text);
+  // Spec 0313 / ADR 0347: dedicated v16 grammar branch for kind: pbr_terrain_splat.
+  if (!lines.empty() && lines.front() == kTerrainSplatVersionLine) {
+    if (lines.size() < 9) return ResultT::Err(MaterialSourceParseError::MissingTerrainSplatFields);
+    ParsedMaterialSource parsed;
+    std::string_view value;
+    if (!matchField(lines[1], kKindPrefix, value)) return ResultT::Err(MaterialSourceParseError::FieldOrderMismatch);
+    MaterialKind parsedKind{};
+    if (!kindFromValue(value, parsedKind)) return ResultT::Err(MaterialSourceParseError::UnknownKind);
+    if (parsedKind != MaterialKind::PbrTerrainSplat) {
+      return ResultT::Err(MaterialSourceParseError::TerrainSplatFieldsNotSupportedForKind);
+    }
+    parsed.kind = MaterialKind::PbrTerrainSplat;
+
+    const auto parseRequiredGuid = [](std::string_view line, std::string_view prefix,
+                                      AssetGuid& outGuid) -> std::optional<MaterialSourceParseError> {
+      std::string_view v;
+      if (!matchField(line, prefix, v)) return MaterialSourceParseError::FieldOrderMismatch;
+      if (v.empty()) return MaterialSourceParseError::MissingField;
+      const auto g = parseAssetGuid(v);
+      if (g.isErr() || g.value() == AssetGuid{}) return MaterialSourceParseError::MalformedGuid;
+      outGuid = g.value();
+      return std::nullopt;
+    };
+
+    if (const auto err = parseRequiredGuid(lines[2], kTexturePrefix, parsed.textureAsset)) return ResultT::Err(*err);
+
+    if (!matchField(lines[3], kFilterPrefix, value)) return ResultT::Err(MaterialSourceParseError::FieldOrderMismatch);
+    if (value == kFilterNearest) {
+      parsed.filter = MaterialSamplerFilter::Nearest;
+    } else if (value == kFilterLinear) {
+      parsed.filter = MaterialSamplerFilter::Linear;
+    } else {
+      return ResultT::Err(MaterialSourceParseError::UnknownFilter);
+    }
+
+    if (!matchField(lines[4], kAddressModePrefix, value)) {
+      return ResultT::Err(MaterialSourceParseError::FieldOrderMismatch);
+    }
+    if (value == kAddressModeRepeat) {
+      parsed.addressMode = MaterialSamplerAddressMode::Repeat;
+    } else if (value == kAddressModeClampToEdge) {
+      parsed.addressMode = MaterialSamplerAddressMode::ClampToEdge;
+    } else {
+      return ResultT::Err(MaterialSourceParseError::UnknownAddressMode);
+    }
+
+    std::size_t idx = 5;
+    if (idx < lines.size() && matchField(lines[idx], kBaseColorFactorPrefix, value)) {
+      if (idx + 2 >= lines.size()) return ResultT::Err(MaterialSourceParseError::MissingField);
+      const std::vector<std::string_view> baseColorTokens = splitOnSpace(value);
+      if (baseColorTokens.size() != 4) return ResultT::Err(MaterialSourceParseError::MalformedNumber);
+      for (std::size_t i = 0; i < 4; ++i) {
+        if (!parseFloatToken(baseColorTokens[i], parsed.baseColorFactor[i])) {
+          return ResultT::Err(MaterialSourceParseError::MalformedNumber);
+        }
+      }
+      if (!matchField(lines[idx + 1], kMetallicFactorPrefix, value)) {
+        return ResultT::Err(MaterialSourceParseError::FieldOrderMismatch);
+      }
+      if (!parseFloatToken(value, parsed.metallicFactor)) {
+        return ResultT::Err(MaterialSourceParseError::MalformedNumber);
+      }
+      if (!matchField(lines[idx + 2], kRoughnessFactorPrefix, value)) {
+        return ResultT::Err(MaterialSourceParseError::FieldOrderMismatch);
+      }
+      if (!parseFloatToken(value, parsed.roughnessFactor)) {
+        return ResultT::Err(MaterialSourceParseError::MalformedNumber);
+      }
+      idx += 3;
+    }
+
+    if (idx + 4 > lines.size()) return ResultT::Err(MaterialSourceParseError::MissingTerrainSplatFields);
+    AssetGuid macroGuid{};
+    AssetGuid albedoHeightGuid{};
+    AssetGuid normalGuid{};
+    AssetGuid armGuid{};
+    if (const auto err = parseRequiredGuid(lines[idx++], kMacroTintMapPrefix, macroGuid)) return ResultT::Err(*err);
+    if (const auto err = parseRequiredGuid(lines[idx++], kLayerAlbedoHeightAtlasPrefix, albedoHeightGuid)) {
+      return ResultT::Err(*err);
+    }
+    if (const auto err = parseRequiredGuid(lines[idx++], kLayerNormalAtlasPrefix, normalGuid)) {
+      return ResultT::Err(*err);
+    }
+    if (const auto err = parseRequiredGuid(lines[idx++], kLayerArmAtlasPrefix, armGuid)) return ResultT::Err(*err);
+    parsed.macroTintMapAsset = macroGuid;
+    parsed.layerAlbedoHeightAtlasAsset = albedoHeightGuid;
+    parsed.layerNormalAtlasAsset = normalGuid;
+    parsed.layerArmAtlasAsset = armGuid;
+
+    if (idx < lines.size() && matchField(lines[idx], kLayerTilingPrefix, value)) {
+      const std::vector<std::string_view> tokens = splitOnSpace(value);
+      if (tokens.size() != 4) return ResultT::Err(MaterialSourceParseError::MalformedNumber);
+      for (std::size_t i = 0; i < 4; ++i) {
+        if (!parseFloatToken(tokens[i], parsed.layerTiling[i])) {
+          return ResultT::Err(MaterialSourceParseError::MalformedNumber);
+        }
+      }
+      ++idx;
+    }
+    if (idx < lines.size() && matchField(lines[idx], kHeightContrastPrefix, value)) {
+      if (!parseFloatToken(value, parsed.heightContrast)) return ResultT::Err(MaterialSourceParseError::MalformedNumber);
+      ++idx;
+    }
+    if (idx < lines.size() && matchField(lines[idx], kMacroStrengthPrefix, value)) {
+      if (!parseFloatToken(value, parsed.macroStrength)) return ResultT::Err(MaterialSourceParseError::MalformedNumber);
+      ++idx;
+    }
+    if (idx < lines.size() && matchField(lines[idx], kNormalStrengthPrefix, value)) {
+      if (!parseFloatToken(value, parsed.normalStrength)) return ResultT::Err(MaterialSourceParseError::MalformedNumber);
+      ++idx;
+    }
+    if (idx < lines.size() && matchField(lines[idx], kTilingSpacePrefix, value)) {
+      if (value == kTilingSpaceWorldXz) {
+        parsed.tilingSpace = MaterialTerrainTilingSpace::WorldXz;
+      } else if (value == kTilingSpaceMeshUv) {
+        parsed.tilingSpace = MaterialTerrainTilingSpace::MeshUv;
+      } else {
+        return ResultT::Err(MaterialSourceParseError::UnknownTilingSpace);
+      }
+      ++idx;
+    }
+    if (idx < lines.size()) {
+      const std::string_view extra = lines[idx];
+      if (matchField(extra, kAlphaModePrefix, value) || matchField(extra, kAlphaCutoffPrefix, value)) {
+        return ResultT::Err(MaterialSourceParseError::AlphaModeNotSupportedForKind);
+      }
+      if (matchField(extra, kNormalMapPrefix, value)) {
+        return ResultT::Err(MaterialSourceParseError::NormalMapNotSupportedForKind);
+      }
+      if (matchField(extra, kEmissiveFactorPrefix, value) || matchField(extra, kEmissiveTexturePrefix, value)) {
+        return ResultT::Err(MaterialSourceParseError::EmissiveNotSupportedForKind);
+      }
+      return ResultT::Err(MaterialSourceParseError::TrailingContent);
+    }
+    return ResultT::Ok(std::move(parsed));
+  }
+
   const bool mirror = !lines.empty() && lines.front() == kMirrorVersionLine;
   const bool mappedMirror = !lines.empty() && lines.front() == kMappedMirrorVersionLine;
   if (mirror) {
@@ -395,6 +549,8 @@ atlantis::Result<ParsedMaterialSource, MaterialSourceParseError> parseMaterialSo
     parsed.kind = MaterialKind::PbrSheen;
   } else if (value == kKindPbrAnisotropic) {
     parsed.kind = MaterialKind::PbrAnisotropic;
+  } else if (value == kKindPbrTerrainSplat) {
+    return ResultT::Err(MaterialSourceParseError::MissingTerrainSplatFields);
   } else {
     return ResultT::Err(MaterialSourceParseError::UnknownKind);
   }
@@ -598,6 +754,66 @@ atlantis::Result<ParsedMaterialSource, MaterialSourceParseError> parseMaterialSo
 
 std::string serializeMaterialSource(const ParsedMaterialSource& source) {
   std::string out;
+  if (source.kind == MaterialKind::PbrTerrainSplat) {
+    out += kTerrainSplatVersionLine;
+    out += '\n';
+    out += kKindPrefix;
+    out += kKindPbrTerrainSplat;
+    out += '\n';
+    out += kTexturePrefix;
+    out += toString(source.textureAsset);
+    out += '\n';
+    out += kFilterPrefix;
+    out += (source.filter == MaterialSamplerFilter::Nearest ? kFilterNearest : kFilterLinear);
+    out += '\n';
+    out += kAddressModePrefix;
+    out += (source.addressMode == MaterialSamplerAddressMode::Repeat ? kAddressModeRepeat : kAddressModeClampToEdge);
+    out += '\n';
+    out += kBaseColorFactorPrefix;
+    for (std::size_t i = 0; i < 4; ++i) {
+      if (i != 0) out += ' ';
+      out += formatFloat(source.baseColorFactor[i]);
+    }
+    out += '\n';
+    out += kMetallicFactorPrefix;
+    out += formatFloat(source.metallicFactor);
+    out += '\n';
+    out += kRoughnessFactorPrefix;
+    out += formatFloat(source.roughnessFactor);
+    out += '\n';
+    out += kMacroTintMapPrefix;
+    out += toString(source.macroTintMapAsset.value_or(AssetGuid{}));
+    out += '\n';
+    out += kLayerAlbedoHeightAtlasPrefix;
+    out += toString(source.layerAlbedoHeightAtlasAsset.value_or(AssetGuid{}));
+    out += '\n';
+    out += kLayerNormalAtlasPrefix;
+    out += toString(source.layerNormalAtlasAsset.value_or(AssetGuid{}));
+    out += '\n';
+    out += kLayerArmAtlasPrefix;
+    out += toString(source.layerArmAtlasAsset.value_or(AssetGuid{}));
+    out += '\n';
+    out += kLayerTilingPrefix;
+    for (std::size_t i = 0; i < 4; ++i) {
+      if (i != 0) out += ' ';
+      out += formatFloat(source.layerTiling[i]);
+    }
+    out += '\n';
+    out += kHeightContrastPrefix;
+    out += formatFloat(source.heightContrast);
+    out += '\n';
+    out += kMacroStrengthPrefix;
+    out += formatFloat(source.macroStrength);
+    out += '\n';
+    out += kNormalStrengthPrefix;
+    out += formatFloat(source.normalStrength);
+    out += '\n';
+    out += kTilingSpacePrefix;
+    out += (source.tilingSpace == MaterialTerrainTilingSpace::MeshUv ? kTilingSpaceMeshUv : kTilingSpaceWorldXz);
+    out += '\n';
+    return out;
+  }
+
   const bool mappedMirror =
       source.mirrorBackfaceNormal && (source.metallicRoughnessMapAsset || source.occlusionMapAsset);
   const bool combined = source.occlusionMapAsset && (source.normalMapAsset || source.metallicRoughnessMapAsset);

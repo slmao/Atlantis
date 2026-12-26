@@ -68,6 +68,7 @@ constexpr EnumConstantDescriptor constant(std::string_view name, Enum value) {
 
 constexpr std::string_view kMaterial = "asset_system::MaterialAssetData";
 constexpr std::string_view kMaterialKind = "asset_system::MaterialKind";
+constexpr std::string_view kTerrainTilingSpace = "asset_system::MaterialTerrainTilingSpace";
 constexpr std::string_view kMirrorSwitch = "asset_system::MirrorBackfaceSwitch";
 constexpr std::string_view kAlphaMode = "asset_system::MaterialAlphaMode";
 constexpr std::string_view kSamplerFilter = "asset_system::MaterialSamplerFilter";
@@ -97,12 +98,28 @@ constexpr std::array kMaterialFields{
     primitive(kMaterial, "metallicRoughnessMap", PrimitiveKind::UInt64, kAssetRef, offsetof(M, metallicRoughnessMap)),
     primitive(kMaterial, "occlusionMap", PrimitiveKind::UInt64, kAssetRef, offsetof(M, occlusionMap)),
     enumField(kMaterial, "mirrorBackfaceNormal", kMirrorSwitch, offsetof(M, mirrorBackfaceNormal)),
+    primitive(kMaterial, "macroTintMap", PrimitiveKind::UInt64, kAssetRef, offsetof(M, macroTintMap)),
+    primitive(kMaterial, "layerAlbedoHeightAtlas", PrimitiveKind::UInt64, kAssetRef,
+              offsetof(M, layerAlbedoHeightAtlas)),
+    primitive(kMaterial, "layerNormalAtlas", PrimitiveKind::UInt64, kAssetRef, offsetof(M, layerNormalAtlas)),
+    primitive(kMaterial, "layerArmAtlas", PrimitiveKind::UInt64, kAssetRef, offsetof(M, layerArmAtlas)),
+    primitive(kMaterial, "layerTiling", PrimitiveKind::Vec4Float32, kData, offsetof(M, layerTiling)),
+    primitive(kMaterial, "heightContrast", PrimitiveKind::Float32, kData, offsetof(M, heightContrast)),
+    primitive(kMaterial, "macroStrength", PrimitiveKind::Float32, kData, offsetof(M, macroStrength)),
+    primitive(kMaterial, "normalStrength", PrimitiveKind::Float32, kData, offsetof(M, normalStrength)),
+    enumField(kMaterial, "tilingSpace", kTerrainTilingSpace, offsetof(M, tilingSpace)),
 };
 
 constexpr std::array kMaterialKindConstants{
     constant("UnlitTextured", MaterialKind::UnlitTextured), constant("LitTextured", MaterialKind::LitTextured),
     constant("PbrDirectLit", MaterialKind::PbrDirectLit),   constant("PbrClearcoat", MaterialKind::PbrClearcoat),
     constant("PbrSheen", MaterialKind::PbrSheen),           constant("PbrAnisotropic", MaterialKind::PbrAnisotropic),
+    constant("PbrTerrainSplat", MaterialKind::PbrTerrainSplat),
+};
+
+constexpr std::array kTerrainTilingSpaceConstants{
+    constant("WorldXz", MaterialTerrainTilingSpace::WorldXz),
+    constant("MeshUv", MaterialTerrainTilingSpace::MeshUv),
 };
 
 constexpr std::array kMirrorConstants{
@@ -304,7 +321,7 @@ constexpr std::array kShadowPcfSwitchConstants{
 };
 
 constexpr std::array kAssetSystemSchema{
-    structType(kMaterial, kMaterialFields, 2),
+    structType(kMaterial, kMaterialFields, 3),
     enumType(kMaterialKind, kMaterialKindConstants),
     enumType(kAlphaMode, kAlphaModeConstants),
     enumType(kSamplerFilter, kSamplerFilterConstants),
@@ -331,6 +348,7 @@ constexpr std::array kAssetSystemSchema{
     enumType(kPlanarReflectionSwitch, kPlanarReflectionSwitchConstants),
     enumType(kMirrorSwitch, kMirrorConstants),
     enumType(kShadowPcfSwitch, kShadowPcfSwitchConstants),
+    enumType(kTerrainTilingSpace, kTerrainTilingSpaceConstants),
 };
 
 static_assert(schema::isWellFormed(kAssetSystemSchema));

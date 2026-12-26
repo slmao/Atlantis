@@ -117,6 +117,12 @@ atlantis::Result<std::monostate, MaterialCookError> cookMaterial(const std::stri
   const AssetId packedMap = parsed.metallicRoughnessMapAsset ? assetKey(*parsed.metallicRoughnessMapAsset) : 0;
   const AssetId emissiveTextureAssetId =
       parsed.emissiveTextureAsset.has_value() ? assetKey(*parsed.emissiveTextureAsset) : 0;
+  const AssetId macroTintMapAssetId = parsed.macroTintMapAsset.has_value() ? assetKey(*parsed.macroTintMapAsset) : 0;
+  const AssetId layerAlbedoHeightAtlasAssetId =
+      parsed.layerAlbedoHeightAtlasAsset.has_value() ? assetKey(*parsed.layerAlbedoHeightAtlasAsset) : 0;
+  const AssetId layerNormalAtlasAssetId =
+      parsed.layerNormalAtlasAsset.has_value() ? assetKey(*parsed.layerNormalAtlasAsset) : 0;
+  const AssetId layerArmAtlasAssetId = parsed.layerArmAtlasAsset.has_value() ? assetKey(*parsed.layerArmAtlasAsset) : 0;
 
   // Step 3.5 (Plan 0023 Milestone 1, ADR-0066 item 5; Plan 0035
   // Milestone 2/ADR-0081 widening): value-range validation, both
@@ -166,6 +172,21 @@ atlantis::Result<std::monostate, MaterialCookError> cookMaterial(const std::stri
   // Plan 0042 Milestone 1 (Spec 0042 R1): the cutoff is an ordinary [0, 1]
   // factor, validated whatever the mode (its 0.5 default is in range).
   if (!isValidFactor(parsed.alphaCutoff)) return ResultT::Err(MaterialCookError::MaterialFactorOutOfRange);
+  // Spec 0313 / ADR 0347: PbrTerrainSplat range validation.
+  if (parsed.kind == MaterialKind::PbrTerrainSplat) {
+    if (macroTintMapAssetId == 0 || layerAlbedoHeightAtlasAssetId == 0 || layerNormalAtlasAssetId == 0 ||
+        layerArmAtlasAssetId == 0) {
+      return ResultT::Err(MaterialCookError::MaterialFactorOutOfRange);
+    }
+    for (float t : parsed.layerTiling) {
+      if (!std::isfinite(t) || t <= 0.0f) return ResultT::Err(MaterialCookError::MaterialFactorOutOfRange);
+    }
+    if (!std::isfinite(parsed.heightContrast) || parsed.heightContrast < 0.01f || parsed.heightContrast > 1.0f ||
+        !isValidFactor(parsed.macroStrength) || !std::isfinite(parsed.normalStrength) ||
+        parsed.normalStrength < 0.0f || parsed.normalStrength > 2.0f) {
+      return ResultT::Err(MaterialCookError::MaterialFactorOutOfRange);
+    }
+  }
 
   // Step 4: encode + atomic write.
   const std::vector<std::byte> artifactBytes = encodeMaterialArtifact(
@@ -173,7 +194,9 @@ atlantis::Result<std::monostate, MaterialCookError> cookMaterial(const std::stri
       parsed.roughnessFactor, normalMapTextureAssetId, parsed.clearcoatFactor, parsed.clearcoatRoughness,
       parsed.sheenColor, parsed.sheenRoughness, parsed.anisotropyFactor, parsed.anisotropyRotation,
       parsed.emissiveFactor, parsed.alphaMode, parsed.alphaCutoff, emissiveTextureAssetId, packedMap, occlusionMap,
-      parsed.mirrorBackfaceNormal);
+      parsed.mirrorBackfaceNormal, macroTintMapAssetId, layerAlbedoHeightAtlasAssetId, layerNormalAtlasAssetId,
+      layerArmAtlasAssetId, parsed.layerTiling, parsed.heightContrast, parsed.macroStrength, parsed.normalStrength,
+      parsed.tilingSpace);
 
   MaterialMetadata metadata;
   metadata.assetGuid = assetGuid;
@@ -198,6 +221,15 @@ atlantis::Result<std::monostate, MaterialCookError> cookMaterial(const std::stri
   metadata.metallicRoughnessMap = packedMap;
   metadata.occlusionMap = occlusionMap;
   metadata.mirrorBackfaceNormal = parsed.mirrorBackfaceNormal;
+  metadata.macroTintMap = macroTintMapAssetId;
+  metadata.layerAlbedoHeightAtlas = layerAlbedoHeightAtlasAssetId;
+  metadata.layerNormalAtlas = layerNormalAtlasAssetId;
+  metadata.layerArmAtlas = layerArmAtlasAssetId;
+  for (std::size_t i = 0; i < 4; ++i) metadata.layerTiling[i] = parsed.layerTiling[i];
+  metadata.heightContrast = parsed.heightContrast;
+  metadata.macroStrength = parsed.macroStrength;
+  metadata.normalStrength = parsed.normalStrength;
+  metadata.tilingSpace = parsed.tilingSpace;
   const std::string metadataText = serializeMaterialMetadata(metadata);
 
   if (!writeBytesAtomically(artifactOutputPath, reinterpret_cast<const char*>(artifactBytes.data()),

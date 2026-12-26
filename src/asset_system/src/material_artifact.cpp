@@ -54,6 +54,8 @@ void appendFloatLE(std::vector<std::byte>& out, float value) { appendU32LE(out, 
       return 4;
     case MaterialKind::PbrAnisotropic:
       return 5;
+    case MaterialKind::PbrTerrainSplat:
+      return 6;
   }
   return 0;
 }
@@ -103,18 +105,27 @@ std::vector<std::byte> encodeMaterialArtifact(MaterialKind kind, AssetId texture
                                                float anisotropyFactor, float anisotropyRotation,
                                                const float (&emissiveFactor)[3], MaterialAlphaMode alphaMode,
                                                float alphaCutoff, AssetId emissiveTexture, AssetId metallicRoughnessMap,
-                                               AssetId occlusionMap, bool mirrorBackfaceNormal) {
+                                               AssetId occlusionMap, bool mirrorBackfaceNormal, AssetId macroTintMap,
+                                               AssetId layerAlbedoHeightAtlas, AssetId layerNormalAtlas,
+                                               AssetId layerArmAtlas, const float (&layerTiling)[4],
+                                               float heightContrast, float macroStrength, float normalStrength,
+                                               MaterialTerrainTilingSpace tilingSpace) {
   std::vector<std::byte> out;
-  const bool mappedMirror = mirrorBackfaceNormal && (metallicRoughnessMap || occlusionMap);
-  const bool combined = !mappedMirror && occlusionMap && (normalMapTexture || metallicRoughnessMap);
-  out.reserve(kMaterialArtifactHeaderSizeBytes +
-              (mappedMirror ? (sizeof(AssetId) * 2 + sizeof(std::uint32_t))
-                            : mirrorBackfaceNormal
-                                  ? sizeof(std::uint32_t)
-                                  : sizeof(AssetId) * (combined ? 2 : (metallicRoughnessMap || occlusionMap ? 1 : 0))));
+  const bool terrainSplat = kind == MaterialKind::PbrTerrainSplat;
+  const bool mappedMirror = !terrainSplat && mirrorBackfaceNormal && (metallicRoughnessMap || occlusionMap);
+  const bool combined = !terrainSplat && !mappedMirror && occlusionMap && (normalMapTexture || metallicRoughnessMap);
+  out.reserve(terrainSplat
+                  ? kTerrainSplatMaterialArtifactSizeBytes
+                  : kMaterialArtifactHeaderSizeBytes +
+                        (mappedMirror
+                             ? (sizeof(AssetId) * 2 + sizeof(std::uint32_t))
+                             : mirrorBackfaceNormal
+                                   ? sizeof(std::uint32_t)
+                                   : sizeof(AssetId) * (combined ? 2 : (metallicRoughnessMap || occlusionMap ? 1 : 0))));
 
   for (char c : kMagic) out.push_back(static_cast<std::byte>(c));
-  appendU32LE(out, mappedMirror ? kMappedMirrorMaterialArtifactSchemaVersion
+  appendU32LE(out, terrainSplat ? kTerrainSplatMaterialArtifactSchemaVersion
+      : mappedMirror ? kMappedMirrorMaterialArtifactSchemaVersion
       : mirrorBackfaceNormal ? kMirrorMaterialArtifactSchemaVersion
       : combined ? kCombinedMaterialArtifactSchemaVersion
       : occlusionMap ? kOcclusionMaterialArtifactSchemaVersion
@@ -138,7 +149,17 @@ std::vector<std::byte> encodeMaterialArtifact(MaterialKind kind, AssetId texture
   appendU32LE(out, alphaModeToField(alphaMode));
   appendFloatLE(out, alphaCutoff);
   appendU64LE(out, emissiveTexture);
-  if (mappedMirror) {
+  if (terrainSplat) {
+    appendU64LE(out, macroTintMap);
+    appendU64LE(out, layerAlbedoHeightAtlas);
+    appendU64LE(out, layerNormalAtlas);
+    appendU64LE(out, layerArmAtlas);
+    for (float t : layerTiling) appendFloatLE(out, t);
+    appendFloatLE(out, heightContrast);
+    appendFloatLE(out, macroStrength);
+    appendFloatLE(out, normalStrength);
+    appendU32LE(out, static_cast<std::uint32_t>(tilingSpace));
+  } else if (mappedMirror) {
     appendU64LE(out, metallicRoughnessMap);
     appendU64LE(out, occlusionMap);
     appendU32LE(out, 1);
@@ -170,15 +191,18 @@ atlantis::Result<DecodedMaterialArtifact, MaterialArtifactDecodeError> decodeMat
   const bool combined = schemaVersion == kCombinedMaterialArtifactSchemaVersion;
   const bool mirror = schemaVersion == kMirrorMaterialArtifactSchemaVersion;
   const bool mappedMirror = schemaVersion == kMappedMirrorMaterialArtifactSchemaVersion;
-  if (!mapped && !occluded && !combined && !mirror && !mappedMirror &&
+  const bool terrainSplat = schemaVersion == kTerrainSplatMaterialArtifactSchemaVersion;
+  if (!mapped && !occluded && !combined && !mirror && !mappedMirror && !terrainSplat &&
       schemaVersion != kMaterialArtifactSchemaVersion) {
     return ResultT::Err(MaterialArtifactDecodeError::UnsupportedSchemaVersion);
   }
 
-  const auto expectedSize = kMaterialArtifactHeaderSizeBytes +
-      (mappedMirror ? (sizeof(AssetId) * 2 + sizeof(std::uint32_t))
-                    : mirror ? sizeof(std::uint32_t)
-                             : sizeof(AssetId) * (combined ? 2 : (mapped || occluded ? 1 : 0)));
+  const auto expectedSize = terrainSplat
+      ? kTerrainSplatMaterialArtifactSizeBytes
+      : kMaterialArtifactHeaderSizeBytes +
+            (mappedMirror ? (sizeof(AssetId) * 2 + sizeof(std::uint32_t))
+                          : mirror ? sizeof(std::uint32_t)
+                                   : sizeof(AssetId) * (combined ? 2 : (mapped || occluded ? 1 : 0)));
   if (bytes.size() != expectedSize)
     return ResultT::Err(bytes.size() < expectedSize ? MaterialArtifactDecodeError::TruncatedHeader
                                                     : MaterialArtifactDecodeError::UnexpectedSize);
@@ -199,6 +223,8 @@ atlantis::Result<DecodedMaterialArtifact, MaterialArtifactDecodeError> decodeMat
     decoded.kind = MaterialKind::PbrSheen;
   } else if (kindField == 5) {
     decoded.kind = MaterialKind::PbrAnisotropic;
+  } else if (kindField == 6) {
+    decoded.kind = MaterialKind::PbrTerrainSplat;
   } else {
     return ResultT::Err(MaterialArtifactDecodeError::UnknownMaterialKind);
   }
@@ -379,6 +405,45 @@ atlantis::Result<DecodedMaterialArtifact, MaterialArtifactDecodeError> decodeMat
         decoded.sheenRoughness != 0 || decoded.anisotropyFactor != 0 || decoded.anisotropyRotation != 0)
       return ResultT::Err(MaterialArtifactDecodeError::MaterialFactorOutOfRange);
     decoded.mirrorBackfaceNormal = true;
+  }
+  if (terrainSplat) {
+    if (decoded.kind != MaterialKind::PbrTerrainSplat || decoded.alphaMode != MaterialAlphaMode::Opaque ||
+        decoded.textureAsset == 0 || decoded.normalMapTexture != 0 || decoded.emissiveTexture != 0 ||
+        decoded.clearcoatFactor != 0.0f || decoded.clearcoatRoughness != 0.0f || decoded.sheenColor[0] != 0.0f ||
+        decoded.sheenColor[1] != 0.0f || decoded.sheenColor[2] != 0.0f || decoded.sheenRoughness != 0.0f ||
+        decoded.anisotropyFactor != 0.0f || decoded.anisotropyRotation != 0.0f) {
+      return ResultT::Err(MaterialArtifactDecodeError::MaterialFactorOutOfRange);
+    }
+    const std::byte* tail = bytes.data() + kMaterialArtifactHeaderSizeBytes;
+    decoded.macroTintMap = readU64LE(tail + 0);
+    decoded.layerAlbedoHeightAtlas = readU64LE(tail + 8);
+    decoded.layerNormalAtlas = readU64LE(tail + 16);
+    decoded.layerArmAtlas = readU64LE(tail + 24);
+    if (decoded.macroTintMap == 0 || decoded.layerAlbedoHeightAtlas == 0 || decoded.layerNormalAtlas == 0 ||
+        decoded.layerArmAtlas == 0) {
+      return ResultT::Err(MaterialArtifactDecodeError::MaterialFactorOutOfRange);
+    }
+    for (std::size_t i = 0; i < 4; ++i) {
+      const float t = readFloatLE(tail + 32 + i * 4);
+      if (!std::isfinite(t) || t <= 0.0f) return ResultT::Err(MaterialArtifactDecodeError::MaterialFactorOutOfRange);
+      decoded.layerTiling[i] = t;
+    }
+    const float heightContrast = readFloatLE(tail + 48);
+    const float macroStrength = readFloatLE(tail + 52);
+    const float normalStrength = readFloatLE(tail + 56);
+    const std::uint32_t tilingSpaceField = readU32LE(tail + 60);
+    if (!std::isfinite(heightContrast) || heightContrast < 0.01f || heightContrast > 1.0f ||
+        !std::isfinite(macroStrength) || macroStrength < 0.0f || macroStrength > 1.0f ||
+        !std::isfinite(normalStrength) || normalStrength < 0.0f || normalStrength > 2.0f || tilingSpaceField > 1u) {
+      return ResultT::Err(MaterialArtifactDecodeError::MaterialFactorOutOfRange);
+    }
+    decoded.heightContrast = heightContrast;
+    decoded.macroStrength = macroStrength;
+    decoded.normalStrength = normalStrength;
+    decoded.tilingSpace =
+        tilingSpaceField == 1u ? MaterialTerrainTilingSpace::MeshUv : MaterialTerrainTilingSpace::WorldXz;
+  } else if (decoded.kind == MaterialKind::PbrTerrainSplat) {
+    return ResultT::Err(MaterialArtifactDecodeError::MaterialFactorOutOfRange);
   }
   return ResultT::Ok(std::move(decoded));
 }
