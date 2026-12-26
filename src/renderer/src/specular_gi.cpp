@@ -368,7 +368,7 @@ SpecularComposePush SpecularGiResources::makeComposePush(const std::array<float,
       .extentAndHalf = {extent.width, extent.height, halfExtent.width, halfExtent.height},
       .projection = {1.0f / proj[0], 1.0f / proj[5], proj[10], proj[14]},
       .offsetAndMaxRough = {proj[8], proj[9], maxRoughness, 0.0f},
-      .flagsAndDebug = {flags, static_cast<std::uint32_t>(debugMode), 0U, 0U},
+      .flagsAndDebug = {flags, static_cast<std::uint32_t>(debugMode), frameIndex, 0U},
   };
 }
 

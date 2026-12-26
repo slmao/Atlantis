@@ -147,11 +147,14 @@ bool bomPointToVoxel(StructuredBuffer<uint> bomWords, float3 p, float3 center, f
     return true;
 }
 
-// O(1) prefix-sum + popcount surface record lookup (Spec 0265 / ADR 0302 D2).
-float4 lookupSurfaceCacheVoxel(StructuredBuffer<uint> bomWords, StructuredBuffer<uint> columnOffsets,
-                               StructuredBuffer<SurfaceVoxelStatic> surfaceStatic,
-                               StructuredBuffer<uint> surfaceLitRadiance,
-                               int3 v, uint n, uint wpc, uint maxRecords, float3 rayDir) {
+// O(1) prefix-sum + popcount surface record lookup with surface normal output (Spec 0265 / ADR 0302 D2).
+float4 lookupSurfaceCacheVoxelWithNormal(StructuredBuffer<uint> bomWords, StructuredBuffer<uint> columnOffsets,
+                                         StructuredBuffer<SurfaceVoxelStatic> surfaceStatic,
+                                         StructuredBuffer<uint> surfaceLitRadiance,
+                                         int3 v, uint n, uint wpc, uint maxRecords, float3 rayDir,
+                                         out float3 outSurfN) {
+    outSurfN = float3(0.0);
+    if (v.x < 0 || v.y < 0 || v.z < 0 || v.x >= int(n) || v.y >= int(n) || v.z >= int(n)) return float4(0.0);
     uint colIdx = uint(v.x) + n * uint(v.y);
     uint base = colIdx * wpc;
     uint zWord = uint(v.z) >> 5u;
@@ -171,6 +174,7 @@ float4 lookupSurfaceCacheVoxel(StructuredBuffer<uint> bomWords, StructuredBuffer
 
     SurfaceVoxelStatic st = surfaceStatic[recIdx];
     float3 surfN = unpackOctNormal16(st.octNormal);
+    outSurfN = surfN;
     uint flags = (st.albedoAndFlags >> 24u) & 0xFFu;
     bool doubleSided = (flags & 1u) != 0u;
     bool conflict = (flags & 2u) != 0u;
@@ -183,6 +187,16 @@ float4 lookupSurfaceCacheVoxel(StructuredBuffer<uint> bomWords, StructuredBuffer
     if (!all(isfinite(rad))) rad = float3(0.0);
     float conf = conflict ? 0.6 : 1.0;
     return float4(max(rad, float3(0.0)), conf);
+}
+
+// O(1) prefix-sum + popcount surface record lookup (Spec 0265 / ADR 0302 D2).
+float4 lookupSurfaceCacheVoxel(StructuredBuffer<uint> bomWords, StructuredBuffer<uint> columnOffsets,
+                               StructuredBuffer<SurfaceVoxelStatic> surfaceStatic,
+                               StructuredBuffer<uint> surfaceLitRadiance,
+                               int3 v, uint n, uint wpc, uint maxRecords, float3 rayDir) {
+    float3 ignoredN;
+    return lookupSurfaceCacheVoxelWithNormal(bomWords, columnOffsets, surfaceStatic, surfaceLitRadiance,
+                                             v, n, wpc, maxRecords, rayDir, ignoredN);
 }
 
 // Front-to-back 2Z source-voxel verification for ROMA hits or direct voxel lookup for BOM-DDA.

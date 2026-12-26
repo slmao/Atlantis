@@ -62,9 +62,11 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
         return (debugMode != 0u) ? float4(0.0, 0.0, 0.0, 1.0) : base;
     }
 
-    // 2x2 depth/normal/roughness-aware bilateral upsample; skips GBuffer loads for empty/miss taps.
+    // 2x2 depth/normal/roughness-aware bilateral upsample aligned to trace's sub-pixel jitter offset,
+    // plus grazing-rim nearest-valid fallback to avoid sky-IBL dark rings on curved silhouettes.
     int2 ext = int2(push.extentAndHalf.xy);
     int2 halfExt = int2(push.extentAndHalf.zw);
+    int2 tapOff = specTraceSubpixelOffset(roughness, push.flagsAndDebug.z);
     float2 hf = (float2(px) + 0.5) * 0.5 - 0.5;
     int2 h0 = int2(floor(hf));
     float2 hFrac = saturate(hf - float2(h0));
@@ -74,6 +76,10 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     float sumW = 0.0;
     float bestTapW = -1.0;
     uint bestSrc = kSpecHitSky;
+    float3 fallbackRad = float3(0.0);
+    float fallbackConf = 0.0;
+    float fallbackScore = -1.0;
+    uint fallbackSrc = kSpecHitSky;
 
     [unroll]
     for (int dy = 0; dy <= 1; ++dy) {
@@ -85,18 +91,30 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
             UnpackedSpecSample s = unpackSpecSample(packed);
             if (s.confidence <= 0.005) continue;
 
-            int2 tapFull = min(hp * 2, ext - 1);
+            int2 tapFull = min(hp * 2 + tapOff, ext - 1);
             float tHwZ = sceneDepth.Load(int3(tapFull, 0));
             if (tHwZ >= 1.0) continue;
+            float4 tShading = sceneShading.Load(int3(tapFull, 0));
             float tZ = push.projection.w / (tHwZ + push.projection.z);
             float zRel = abs(tZ - viewZ) / max(viewZ, 0.1);
-            float zW = saturate(1.0 - zRel / 0.10);
-            if (zW <= 1e-4) continue;
-
-            float4 tShading = sceneShading.Load(int3(tapFull, 0));
             float3 tN = decodeOctahedralNormal(tShading.xy);
-            float nW = smoothstep(0.75, 0.98, dot(worldN, tN));
-            float rW = saturate(1.0 - abs(clamp(tShading.z, 0.0, 1.0) - roughness) / 0.25);
+            float nDot = dot(worldN, tN);
+            float rDiff = abs(clamp(tShading.z, 0.0, 1.0) - roughness);
+
+            if (zRel < 0.25 && nDot > 0.35 && rDiff < 0.35) {
+                float score = (1.0 - zRel * 4.0) * max(nDot, 0.0) * s.confidence;
+                if (score > fallbackScore) {
+                    fallbackScore = score;
+                    fallbackRad = s.radiance;
+                    fallbackConf = s.confidence;
+                    fallbackSrc = s.hitSource;
+                }
+            }
+
+            float zW = saturate(1.0 - zRel / 0.12);
+            if (zW <= 1e-4) continue;
+            float nW = smoothstep(0.70, 0.98, nDot);
+            float rW = saturate(1.0 - rDiff / 0.25);
             float bilW = ((dx == 0) ? (1.0 - hFrac.x) : hFrac.x) * ((dy == 0) ? (1.0 - hFrac.y) : hFrac.y);
             float w = max(bilW, 0.05) * zW * nW * rW;
             if (w <= 1e-5) continue;
@@ -111,8 +129,9 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
         }
     }
 
-    float conf = (sumW > 1e-5) ? saturate(sumConf / sumW) : 0.0;
-    float3 specGiRad = (sumConf > 1e-5) ? max(sumRad / sumConf, float3(0.0)) : float3(0.0);
+    float conf = (sumW > 1e-5) ? saturate(sumConf / sumW) : fallbackConf;
+    float3 specGiRad = (sumConf > 1e-5) ? max(sumRad / sumConf, float3(0.0)) : max(fallbackRad, float3(0.0));
+    if (sumW <= 1e-5 && fallbackScore >= 0.0) bestSrc = fallbackSrc;
     float specWeight = saturate(roughWeight * conf);
 
     if (debugMode == 2u) {

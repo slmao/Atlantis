@@ -23,6 +23,9 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
     uint localLinear = gtid.y * 8u + gtid.x;
 
     // Cooperatively load the 12x12 tile once (2..3 loads/thread -> zero redundant VRAM fetches in the filter loop).
+    uint frameIdx = sp.frameAndFlags.x;
+    int2 jitterOff = int2(int(frameIdx & 1u), int((frameIdx >> 1u) & 1u));
+    bool hasJitter = (jitterOff.x != 0 || jitterOff.y != 0);
     for (uint i = localLinear; i < 144u; i += 64u) {
         int lx = int(i % 12u);
         int ly = int(i / 12u);
@@ -33,14 +36,23 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
             gZ[i] = -1.0;
             gNormRough[i] = float4(0.0, 0.0, 0.0, 1.0);
         } else {
-            int2 fullPx = min(hp * 2, ext - 1);
+            // Speculatively load jittered subpixel (matches 99% glossy pixels in 1 fetch; mirror <0.06 reloads base).
+            int2 fullPx = min(hp * 2 + jitterOff, ext - 1);
+            float4 sh = sceneShading.Load(int3(fullPx, 0));
+            if (hasJitter && sh.z < 0.06) {
+                int2 basePx = min(hp * 2, ext - 1);
+                float4 baseSh = sceneShading.Load(int3(basePx, 0));
+                if (baseSh.z < 0.06) {
+                    fullPx = basePx;
+                    sh = baseSh;
+                }
+            }
             float hwZ = sceneDepth.Load(int3(fullPx, 0));
             if (hwZ >= 1.0) {
                 gZ[i] = -1.0;
                 gNormRough[i] = float4(0.0, 0.0, 0.0, 1.0);
             } else {
                 gZ[i] = sp.projection.w / (hwZ + sp.projection.z);
-                float4 sh = sceneShading.Load(int3(fullPx, 0));
                 gNormRough[i] = float4(decodeOctahedralNormal(sh.xy), clamp(sh.z, 0.0, 1.0));
             }
         }
@@ -64,18 +76,62 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
     float4 selfNR = gNormRough[cIdx];
     float3 selfN = selfNR.xyz;
     float selfRough = selfNR.w;
-
-    // Contact-hardening & mirror bypass: preserve razor-sharp mirror edges and near-contact reflections.
-    float contactScale = saturate((self.hitDist - 0.18) / 1.5);
-    float roughScale = smoothstep(0.05, 0.30, selfRough);
-    float blurStrength = roughScale * (0.25 + 0.75 * contactScale);
-    if (blurStrength <= 0.02 || !all(isfinite(selfN)) || dot(selfN, selfN) < 0.5) {
+    if (!all(isfinite(selfN)) || dot(selfN, selfN) < 0.5) {
         filteredSpecOut[outIdx] = selfPacked;
         return;
     }
 
-    int stride = (selfRough >= 0.28) ? 2 : 1;
-    float sigma2 = max(1.1 * blurStrength * 2.0, 0.35);
+    // Smooth mirrors (< 0.08): preserve razor-sharp edges, only suppress isolated 1-texel rim/SSR speckles.
+    if (selfRough < 0.08) {
+        float3 nbSum = float3(0.0);
+        float nbW = 0.0;
+        uint nbCnt = 0u;
+        float selfLum = dot(self.radiance, float3(0.2126, 0.7152, 0.0722));
+        float nbMinLum = 1e30;
+        float nbMaxLum = 0.0;
+        [unroll]
+        for (int dy = -1; dy <= 1; ++dy) {
+            [unroll]
+            for (int dx = -1; dx <= 1; ++dx) {
+                if (dx == 0 && dy == 0) continue;
+                uint nIdx = uint((cy + dy) * 12 + (cx + dx));
+                float nbZ = gZ[nIdx];
+                if (nbZ <= 0.0) continue;
+                if (abs(nbZ - selfZ) / max(selfZ, 0.1) > 0.10) continue;
+                float4 nbNR = gNormRough[nIdx];
+                if (abs(nbNR.w - selfRough) > 0.10 || dot(selfN, nbNR.xyz) < 0.80) continue;
+                UnpackedSpecSample nb = unpackSpecSample(gSpec[nIdx]);
+                if (nb.confidence <= 0.01 || !all(isfinite(nb.radiance))) continue;
+                float l = dot(nb.radiance, float3(0.2126, 0.7152, 0.0722));
+                nbMinLum = min(nbMinLum, l);
+                nbMaxLum = max(nbMaxLum, l);
+                nbSum += nb.radiance * nb.confidence;
+                nbW += nb.confidence;
+                ++nbCnt;
+            }
+        }
+        float3 outMirror = self.radiance;
+        if (nbCnt >= 4u && nbW > 1e-5) {
+            float3 nbMean = nbSum / nbW;
+            if (selfLum > nbMaxLum * 2.2 + 0.25 && selfLum > 1e-5) {
+                outMirror = lerp(self.radiance, nbMean, 0.75);
+            } else if (selfLum < nbMinLum * 0.35 && nbMinLum > 0.10) {
+                outMirror = lerp(self.radiance, nbMean, 0.75);
+            }
+        }
+        filteredSpecOut[outIdx] = packSpecSample(max(outMirror, float3(0.0)), self.hitDist, self.confidence, self.age, self.hitSource);
+        return;
+    }
+
+    // Contact-hardening & roughness-adaptive LDS filter (3x3 for mid-gloss, 12-tap diamond r<=2 for rough >=0.16).
+    float contactScale = saturate((self.hitDist - 0.15) / 1.4);
+    float roughScale = smoothstep(0.07, 0.32, selfRough);
+    float blurStrength = roughScale * (0.35 + 0.65 * contactScale);
+    bool wideKernel = (selfRough >= 0.16);
+    float sigma2 = max((wideKernel ? 3.2 : 1.4) * max(blurStrength, 0.25), 0.40);
+    float minNDot = lerp(0.88, 0.62, smoothstep(0.08, 0.35, selfRough));
+    float maxZRel = lerp(0.09, 0.15, smoothstep(0.08, 0.35, selfRough));
+
     float centerW = max(self.confidence, 0.15);
     float3 sumRad = self.radiance * centerW;
     float sumConf = self.confidence * centerW;
@@ -85,40 +141,45 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
     float nbOnlyW = 0.0;
     uint nbCount = 0u;
 
-    [unroll]
-    for (int dy = -1; dy <= 1; ++dy) {
-        [unroll]
-        for (int dx = -1; dx <= 1; ++dx) {
-            if (dx == 0 && dy == 0) continue;
-            uint nIdx = uint((cy + dy * stride) * 12 + (cx + dx * stride));
-            float nbZ = gZ[nIdx];
-            if (nbZ <= 0.0) continue;
+    static const int2 kOffsets[12] = {
+        int2(-1, -1), int2(0, -1), int2(1, -1),
+        int2(-1,  0),              int2(1,  0),
+        int2(-1,  1), int2(0,  1), int2(1,  1),
+        int2(-2,  0), int2(2,  0), int2(0, -2), int2(0,  2),
+    };
+    uint tapLimit = wideKernel ? 12u : 8u;
 
-            float zRel = abs(nbZ - selfZ) / max(selfZ, 0.1);
-            if (zRel > 0.08) continue;
+    [loop]
+    for (uint t = 0u; t < tapLimit; ++t) {
+        int2 d = kOffsets[t];
+        uint nIdx = uint((cy + d.y) * 12 + (cx + d.x));
+        float nbZ = gZ[nIdx];
+        if (nbZ <= 0.0) continue;
 
-            float4 nbNR = gNormRough[nIdx];
-            if (abs(nbNR.w - selfRough) > 0.18) continue;
-            float nDot = dot(selfN, nbNR.xyz);
-            if (nDot < 0.85) continue;
+        float zRel = abs(nbZ - selfZ) / max(selfZ, 0.1);
+        if (zRel > maxZRel) continue;
 
-            UnpackedSpecSample nb = unpackSpecSample(gSpec[nIdx]);
-            if (nb.confidence <= 0.01 || !all(isfinite(nb.radiance))) continue;
+        float4 nbNR = gNormRough[nIdx];
+        if (abs(nbNR.w - selfRough) > 0.18) continue;
+        float nDot = dot(selfN, nbNR.xyz);
+        if (nDot < minNDot) continue;
 
-            float spW = exp(-float(dx * dx + dy * dy) / sigma2);
-            float zW = saturate(1.0 - zRel / 0.08);
-            float nW = smoothstep(0.85, 0.98, nDot);
-            float rW = saturate(1.0 - abs(nbNR.w - selfRough) / 0.18);
-            float w = spW * zW * nW * rW * nb.confidence;
-            if (w <= 1e-5) continue;
+        UnpackedSpecSample nb = unpackSpecSample(gSpec[nIdx]);
+        if (nb.confidence <= 0.01 || !all(isfinite(nb.radiance))) continue;
 
-            sumRad += nb.radiance * w;
-            sumConf += nb.confidence * w;
-            sumW += w;
-            nbOnlySum += nb.radiance * w;
-            nbOnlyW += w;
-            ++nbCount;
-        }
+        float spW = exp(-float(d.x * d.x + d.y * d.y) / sigma2);
+        float zW = saturate(1.0 - zRel / maxZRel);
+        float nW = smoothstep(minNDot, min(minNDot + 0.25, 0.99), nDot);
+        float rW = saturate(1.0 - abs(nbNR.w - selfRough) / 0.18);
+        float w = spW * zW * nW * rW * nb.confidence;
+        if (w <= 1e-5) continue;
+
+        sumRad += nb.radiance * w;
+        sumConf += nb.confidence * w;
+        sumW += w;
+        nbOnlySum += nb.radiance * w;
+        nbOnlyW += w;
+        ++nbCount;
     }
 
     float3 outRad = (sumW > 1e-5) ? (sumRad / sumW) : self.radiance;
@@ -129,7 +190,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
         float3 nbMean = nbOnlySum / nbOnlyW;
         float selfLum = dot(outRad, float3(0.2126, 0.7152, 0.0722));
         float nbLum = dot(nbMean, float3(0.2126, 0.7152, 0.0722));
-        float maxLum = nbLum * 3.0 + 0.25;
+        float maxLum = nbLum * 2.5 + 0.20;
         if (selfLum > maxLum && selfLum > 1e-5) {
             outRad *= (maxLum / selfLum);
         }

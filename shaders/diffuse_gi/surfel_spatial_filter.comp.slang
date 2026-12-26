@@ -90,7 +90,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
     float3 selfN = unpackOctNormal16(gs.x);
     float selfR = posRad.w;
     uint selfLitVer = asuint(surfelPool[id].originAndPad.w);
-    float filterDepthHalf = computeSurfelDiskHalfDepth(sp, selfN, 2.8 * selfR);
+    float filterDepthHalf = computeSurfelDiskHalfDepth(sp, selfN, min(3.2 * selfR, 0.85));
     uint selfZMinQ = encodeSurfelLogDepth8(zView - filterDepthHalf, false);
     uint selfZMaxQ = encodeSurfelLogDepth8(zView + filterDepthHalf, true);
 
@@ -112,11 +112,11 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
             uint offset = surfelTileIndex[kSurfelIndexHeaderUints + tileIdx * 2u];
             uint count = min(surfelTileIndex[kSurfelIndexHeaderUints + tileIdx * 2u + 1u] & 0x7FFFFFFFu, kSurfelMaxPerTile);
             if (count == 0u || offset >= maxEntries) continue;
-            count = min(min(count, maxEntries - offset), (ox == 0 && oy == 0) ? 16u : 8u);
+            count = min(min(count, maxEntries - offset), (ox == 0 && oy == 0) ? 20u : 10u);
 
             [loop]
             for (uint k = 0u; k < count; ++k) {
-                if (nbCount >= 16u) break;
+                if (nbCount >= 24u) break;
                 uint entry = surfelTileIndex[listBase + offset + k];
                 uint zMinQ = (entry >> 16u) & 0xFFu;
                 uint zMaxQ = (entry >> 24u) & 0xFFu;
@@ -131,7 +131,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 float3 d = nPosRad.xyz - posRad.xyz;
                 float d2 = dot(d, d);
                 float maxR = max(selfR, nR);
-                float filterR = 2.8 * maxR;
+                float filterR = min(3.2 * maxR, 0.85);
                 if (d2 >= filterR * filterR) continue;
 
                 uint4 nGs = surfelPool[nid].geomAndState;
@@ -163,7 +163,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
 
                 float h = dot(d, selfN);
                 float tang2 = max(d2 - h * h, 0.0);
-                float spW = exp(-1.6 * tang2 / max(filterR * filterR, 1e-6));
+                float spW = exp(-0.95 * tang2 / max(filterR * filterR, 1e-6));
                 float nW = smoothstep(0.86, 0.97, nDot);
                 float pW = smoothstep(planeTol, 0.25 * planeTol, planeErr);
                 float nSamp = float((nGs.y >> 8u) & 0xFFu);
@@ -175,9 +175,9 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 nbSumW += w;
                 ++nbCount;
             }
-            if (nbCount >= 16u) break;
+            if (nbCount >= 24u) break;
         }
-        if (nbCount >= 16u) break;
+        if (nbCount >= 24u) break;
     }
 
     float3 outIrr = selfIrr;
@@ -186,15 +186,15 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         float selfLum = dot(selfIrr, float3(0.2126, 0.7152, 0.0722));
         float nbLum = dot(nbMean, float3(0.2126, 0.7152, 0.0722));
         float selfSamp = float((gs.y >> 8u) & 0xFFu);
-        float selfW = max(selfRel, 0.20) * (0.45 + 0.55 * saturate(selfSamp * 0.125));
+        float selfW = max(selfRel, 0.15) * (0.30 + 0.55 * saturate(selfSamp * 0.125));
         float3 clampedSelf = selfIrr;
         // Damp isolated bright fireflies or dark Monte Carlo misses on coplanar flat surfaces.
         if (nbCount >= 2u) {
-            if (selfLum > nbLum * 2.2 + 0.10 && selfLum > 1e-5) {
-                float targetLum = nbLum * 1.65 + 0.06;
+            if (selfLum > nbLum * 1.80 + 0.08 && selfLum > 1e-5) {
+                float targetLum = nbLum * 1.45 + 0.05;
                 clampedSelf = selfIrr * (targetLum / selfLum);
-            } else if (nbLum > 0.004 && selfLum < nbLum * 0.50) {
-                clampedSelf = lerp(selfIrr, nbMean, 0.80);
+            } else if (nbLum > 0.004 && selfLum < nbLum * 0.60) {
+                clampedSelf = lerp(selfIrr, nbMean, 0.85);
             }
         }
         outIrr = (clampedSelf * selfW + nbSumIrr) / (selfW + nbSumW);

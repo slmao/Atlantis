@@ -165,7 +165,8 @@ bool traceScreenSpaceSpecular(SpecularGiParams sp, int2 startPx, float3 centerVi
 
         float prevRayZ = 1.0 / max(lerp(invZ0, invZEnd, prevS), 1e-6);
         float forwardDz = max(rayZ - prevRayZ, 0.0);
-        float fineThick = clamp(sceneZ * thickRel, 0.03, 0.85);
+        float distThickScale = lerp(0.35, 1.0, saturate(s * 6.0));
+        float fineThick = clamp(sceneZ * thickRel * distThickScale, 0.025, 0.85);
         float coarseThick = fineThick + forwardDz * 1.15;
         if (gap > coarseThick) {
             prevBehind = true;
@@ -203,7 +204,7 @@ bool traceScreenSpaceSpecular(SpecularGiParams sp, int2 startPx, float3 centerVi
                 }
             }
         }
-        float refinedThick = clamp(hitSceneZ * thickRel, 0.03, 0.85);
+        float refinedThick = clamp(hitSceneZ * thickRel * lerp(0.35, 1.0, saturate(hi * 6.0)), 0.025, 0.85);
         if (hitRayZ - hitSceneZ > refinedThick) {
             prevBehind = true;
             prevS = s;
@@ -236,9 +237,11 @@ float3 computeSafeRomaOrigin(WorldProbeParams wp, float3 worldPos, float3 worldN
     float3 cellSize = (2.0 * halfExtents) / float(n);
     float h = max(dot(abs(worldN), cellSize), 1e-3);
     int3 tmpV;
-    float offs[3] = { 0.65 * h, 1.15 * h, 1.65 * h };
+    // Prefer 0.95h (> 0.5*sqrt(3)*h conservative voxel shell half-diagonal) so curved mirrors never self-hit,
+    // falling back to 0.55h when a close contact surface occupies 0.95h..1.35h.
+    float offs[4] = { 0.95 * h, 1.35 * h, 0.55 * h, 1.75 * h };
     [unroll]
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
         float3 cand = worldPos + worldN * offs[i];
         if (!bomPointToVoxel(bomWords, cand, center, halfExtents, n, wpc, tmpV)) {
             return cand;
@@ -301,7 +304,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
     // Probe base full-res pixel first: rough surfaces exit immediately before touching depth/payload/history.
     int2 basePx = min(int2(tid.xy) * 2, ext - 1);
     float baseRough = sceneShading.Load(int3(basePx, 0)).z;
-    int2 jitterOff = (baseRough < 0.12) ? int2(0, 0) : int2(int(frameIdx & 1u), int((frameIdx >> 1u) & 1u));
+    int2 jitterOff = specTraceSubpixelOffset(baseRough, frameIdx);
     int2 fullPx = min(int2(tid.xy) * 2 + jitterOff, ext - 1);
     int3 addr = int3(fullPx, 0);
 
@@ -362,7 +365,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         float ssrConf = 0.0;
         float ssrDist = sp.tuningAndProjOffY.x;
         if (ssrRoughGate > 0.02) {
-            float stepJitter = frac(xi.x * 1.6180339 + xi.y * 2.7182818) - 0.5;
+            float stepJitter = (roughness < 0.06) ? 0.0 : (frac(xi.x * 1.6180339 + xi.y * 2.7182818) - 0.5);
             if (traceScreenSpaceSpecular(sp, fullPx, viewPos, viewN, viewR, roughness, maxVal, stepJitter,
                                          ssrRad, ssrConf, ssrDist)) {
                 ssrConf *= ssrRoughGate;
@@ -437,12 +440,54 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 }
             }
 
-            // Single unified Surface Cache lookup preserves VGPR occupancy across BOM-DDA and ROMA-2Z paths.
+            // Unified Surface Cache lookup with coplanar 2x2 sub-voxel tangent filtering on BOM-DDA mirror hits.
             if (hasHitVoxel && wp.surfaceCacheInfo.x > 0u) {
-                float4 s = lookupSurfaceCacheVoxel(bomWords, columnOffsets, surfaceStatic, surfaceLitRadiance,
-                                                   hitVoxel, n, wpc, wp.surfaceCacheInfo.x, worldR);
+                float3 hitN;
+                float4 s = lookupSurfaceCacheVoxelWithNormal(bomWords, columnOffsets, surfaceStatic, surfaceLitRadiance,
+                                                             hitVoxel, n, wpc, wp.surfaceCacheInfo.x, worldR, hitN);
                 if (s.a > 0.01) {
-                    worldRad = specClampRadianceHsv(s.rgb, maxVal);
+                    float3 filtRad = s.rgb;
+                    if (nearResolved && roughness < 0.26 && all(isfinite(hitN)) && dot(hitN, hitN) > 0.5) {
+                        float3 cellSize = (2.0 * nearHalf) / float(n);
+                        float3 hitPos = safeOrigin + worldR * hitT;
+                        float3 g = (hitPos - (nearCenter - nearHalf)) / cellSize - 0.5;
+                        float3 absN = abs(hitN);
+                        int3 axisA, axisB;
+                        float dA, dB;
+                        if (absN.x >= absN.y && absN.x >= absN.z) {
+                            axisA = int3(0, 1, 0); axisB = int3(0, 0, 1);
+                            dA = g.y - float(hitVoxel.y); dB = g.z - float(hitVoxel.z);
+                        } else if (absN.y >= absN.z) {
+                            axisA = int3(1, 0, 0); axisB = int3(0, 0, 1);
+                            dA = g.x - float(hitVoxel.x); dB = g.z - float(hitVoxel.z);
+                        } else {
+                            axisA = int3(1, 0, 0); axisB = int3(0, 1, 0);
+                            dA = g.x - float(hitVoxel.x); dB = g.y - float(hitVoxel.y);
+                        }
+                        int sA = (dA >= 0.0) ? 1 : -1;
+                        int sB = (dB >= 0.0) ? 1 : -1;
+                        float wA = clamp(abs(dA), 0.0, 0.5);
+                        float wB = clamp(abs(dB), 0.0, 0.5);
+                        float w00 = (1.0 - wA) * (1.0 - wB);
+                        float3 sumR = s.rgb * w00;
+                        float sumW = w00;
+                        for (int tap = 1; tap < 4; ++tap) {
+                            int3 nbV = hitVoxel + ((tap & 1) != 0 ? axisA * sA : int3(0)) +
+                                                  ((tap & 2) != 0 ? axisB * sB : int3(0));
+                            float tw = ((tap & 1) != 0 ? wA : (1.0 - wA)) * ((tap & 2) != 0 ? wB : (1.0 - wB));
+                            if (tw <= 1e-4) continue;
+                            float3 nbN;
+                            float4 nbS = lookupSurfaceCacheVoxelWithNormal(bomWords, columnOffsets, surfaceStatic,
+                                                                           surfaceLitRadiance, nbV, n, wpc,
+                                                                           wp.surfaceCacheInfo.x, worldR, nbN);
+                            if (nbS.a > 0.01 && dot(nbN, hitN) > 0.70) {
+                                sumR += nbS.rgb * (tw * nbS.a);
+                                sumW += tw * nbS.a;
+                            }
+                        }
+                        if (sumW > 1e-5) filtRad = sumR / sumW;
+                    }
+                    worldRad = specClampRadianceHsv(filtRad, maxVal);
                     worldConf = saturate(s.a);
                     worldDist = max(hitT, 0.05);
                     worldSrc = kSpecHitRoma;
@@ -489,7 +534,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         }
     }
 
-    // 3. Parallax-aware virtual-hit temporal reprojection.
+    // 3. Parallax-aware virtual-hit temporal reprojection along outgoing view ray (-worldV), with surface fallback.
     float3 outRad = currRad;
     float outConf = currConf;
     float outDist = currHitDist;
@@ -500,38 +545,59 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                         (constOverride < 0.0);
     if (allowHistory) {
         float virtMix = 1.0 - smoothstep(0.06, 0.35, roughness);
-        float3 reprojWorld = worldPos + worldR * (clamp(currHitDist, 0.05, 64.0) * virtMix);
-        float4 prevClip = mul(sp.prevViewProj, float4(reprojWorld, 1.0));
-        if (all(isfinite(prevClip)) && prevClip.w > 0.05 && prevClip.z >= 0.0 && prevClip.z < prevClip.w) {
-            float2 prevUv = (prevClip.xy / prevClip.w) * 0.5 + 0.5;
-            if (prevUv.x > 0.002 && prevUv.y > 0.002 && prevUv.x < 0.998 && prevUv.y < 0.998) {
-                int2 prevHp = clamp(int2(prevUv * float2(halfW, halfH)), int2(0), int2(int(halfW) - 1, int(halfH) - 1));
-                UnpackedSpecSample prev = unpackSpecSample(prevSpecHistory[uint(prevHp.y) * halfW + uint(prevHp.x)]);
-                if (prev.age > 0u && all(isfinite(prev.radiance))) {
-                    float distRel = abs(prev.hitDist - currHitDist) / max(max(prev.hitDist, currHitDist), 0.5);
-                    bool distOk = (roughness >= 0.25) || (distRel < 0.45);
-                    if (distOk && prev.confidence > 0.01) {
-                        uint nextAge = min(prev.age + 1u, 32u);
-                        float minAlpha = lerp(0.35, 0.14, smoothstep(0.05, 0.35, roughness));
-                        float currLum = dot(currRad, float3(0.2126, 0.7152, 0.0722));
-                        float prevLum = dot(prev.radiance, float3(0.2126, 0.7152, 0.0722));
-                        float lumJump = abs(currLum - prevLum) / max(max(currLum, prevLum), 0.15);
-                        if (lumJump > 0.70) minAlpha = max(minAlpha, 0.45);
-                        float alpha = max(1.0 / float(nextAge), minAlpha);
-                        if (currConf > 0.01) {
-                            outRad = lerp(prev.radiance, currRad, alpha);
-                            outConf = lerp(prev.confidence, currConf, alpha);
-                            outDist = lerp(prev.hitDist, currHitDist, alpha);
-                            outAge = nextAge;
-                        } else {
-                            outRad = prev.radiance;
-                            outConf = prev.confidence * 0.5;
-                            outDist = prev.hitDist;
-                            outAge = max(prev.age / 2u, 1u);
-                            outSrc = prev.hitSource;
+        float3 reprojVirt = worldPos - worldV * (clamp(currHitDist, 0.05, 64.0) * virtMix);
+        bool foundPrev = false;
+        UnpackedSpecSample prev;
+        prev.radiance = float3(0.0);
+        prev.hitDist = 0.0;
+        prev.confidence = 0.0;
+        prev.age = 0u;
+        prev.hitSource = kSpecHitSky;
+
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            float3 rpWorld = (attempt == 0) ? reprojVirt : worldPos;
+            float4 prevClip = mul(sp.prevViewProj, float4(rpWorld, 1.0));
+            if (all(isfinite(prevClip)) && prevClip.w > 0.05 && prevClip.z >= 0.0 && prevClip.z < prevClip.w) {
+                float2 prevUv = (prevClip.xy / prevClip.w) * 0.5 + 0.5;
+                if (prevUv.x > 0.002 && prevUv.y > 0.002 && prevUv.x < 0.998 && prevUv.y < 0.998) {
+                    int2 prevHp = clamp(int2(prevUv * float2(halfW, halfH)), int2(0), int2(int(halfW) - 1, int(halfH) - 1));
+                    UnpackedSpecSample cand = unpackSpecSample(prevSpecHistory[uint(prevHp.y) * halfW + uint(prevHp.x)]);
+                    if (cand.age > 0u && cand.confidence > 0.01 && all(isfinite(cand.radiance))) {
+                        float distRel = abs(cand.hitDist - currHitDist) / max(max(cand.hitDist, currHitDist), 0.5);
+                        bool distOk = (roughness >= 0.20) || (distRel < 0.45);
+                        if (distOk) {
+                            prev = cand;
+                            foundPrev = true;
+                            break;
                         }
                     }
                 }
+            }
+            if (virtMix < 0.01) break;
+        }
+
+        if (foundPrev) {
+            uint nextAge = min(prev.age + 1u, 32u);
+            float minAlpha = lerp(0.18, 0.06, smoothstep(0.04, 0.30, roughness));
+            // Only boost alpha on sudden brightness jumps for deterministic mirrors; keep glossy Monte Carlo accumulation intact.
+            if (roughness < 0.10) {
+                float currLum = dot(currRad, float3(0.2126, 0.7152, 0.0722));
+                float prevLum = dot(prev.radiance, float3(0.2126, 0.7152, 0.0722));
+                float lumJump = abs(currLum - prevLum) / max(max(currLum, prevLum), 0.15);
+                if (lumJump > 0.65) minAlpha = max(minAlpha, 0.40);
+            }
+            float alpha = max(1.0 / float(nextAge), minAlpha);
+            if (currConf > 0.01) {
+                outRad = lerp(prev.radiance, currRad, alpha);
+                outConf = lerp(prev.confidence, currConf, alpha);
+                outDist = lerp(prev.hitDist, currHitDist, alpha);
+                outAge = nextAge;
+            } else {
+                outRad = prev.radiance;
+                outConf = prev.confidence * 0.5;
+                outDist = prev.hitDist;
+                outAge = max(prev.age / 2u, 1u);
+                outSrc = prev.hitSource;
             }
         }
     }
