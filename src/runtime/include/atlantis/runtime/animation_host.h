@@ -130,6 +130,11 @@ struct SceneRigCandidate {
   std::vector<atlantis::asset_system::EntityGuid> partGuids;
 };
 
+struct SceneNodeParentLink {
+  atlantis::asset_system::EntityGuid childGuid{};
+  atlantis::asset_system::EntityGuid parentGuid{};
+};
+
 // Spec 0276 A2 R1: isolated absolute-time Clip Preview sampling with stale-request guard (ADR 0313).
 struct PreviewSampleRequest {
   atlantis::asset_system::EntityGuid entityGuid{};
@@ -200,6 +205,8 @@ class AnimationHost {
   void unbindCharacterRig(atlantis::world::ecs::EntityId rootEntity) noexcept;
   void autoBindSceneCharacterRigs(const atlantis::world::BakedScene& scene,
                                   std::span<const SceneRigCandidate> candidates);
+  void registerSceneHierarchy(const atlantis::world::BakedScene& scene,
+                              std::span<const SceneNodeParentLink> parentLinks);
 
   // Opportunistically loads sibling .askin/.aanim/.animlib.json files for meshes in loadedMeshes (fast no-op for static scenes).
   void loadForScene(const std::string& assetCatalogPath,
@@ -558,6 +565,10 @@ class AnimationHost {
                                 std::vector<atlantis::asset_system::JointPoseTrs>& outPose);
   [[nodiscard]] bool sampleCurrentRigidPose(const MeshAnimationResource& res, const EntityAnimator& anim,
                                             atlantis::asset_system::NodePoseSample& outNode);
+  [[nodiscard]] std::array<float, 16> composeRigidWorldMatrix(
+      const atlantis::world::BakedScene& scene, atlantis::world::ecs::EntityId entity,
+      const atlantis::world::Transform& localTransform) const noexcept;
+  void syncRigidParentTransforms(atlantis::world::BakedScene& scene);
   void evaluateRigidAnimator(atlantis::world::BakedScene& scene, const MeshAnimationResource& res,
                              const EntityAnimator& anim);
   [[nodiscard]] bool playAnimationAtClipIndex(atlantis::world::BakedScene& scene, atlantis::rhi::Device& device,
@@ -571,6 +582,7 @@ class AnimationHost {
   std::unordered_map<atlantis::world::ecs::EntityId, EntityAnimator, EntityIdHash> animators_;
   std::unordered_map<atlantis::world::ecs::EntityId, PreviewOverride, EntityIdHash> previewOverrides_;
   std::unordered_map<atlantis::world::ecs::EntityId, CharacterRig, EntityIdHash> characterRigs_;
+  std::unordered_map<atlantis::world::ecs::EntityId, atlantis::world::ecs::EntityId, EntityIdHash> parentEntities_;
   std::unordered_map<atlantis::world::ecs::EntityId, atlantis::world::ecs::EntityId, EntityIdHash> partToRigRoot_;
   std::unordered_map<atlantis::world::ecs::EntityId, PartSkinBindingEntry, EntityIdHash> partSkinBindings_;
   std::unordered_map<std::uint32_t, std::vector<float>> boneMasks_;

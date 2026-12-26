@@ -1496,3 +1496,70 @@ TEST_CASE("AnimationHost Spec 0311 (Batch 5): unified pose cache, 0-alloc 64x13+
     CHECK(host.stats().framePoseCacheHits >= 2u);
   }
 }
+
+TEST_CASE("AnimationHost composes rigid-body child animations with live parent WorldMatrix",
+          "[runtime][animation_host][rigid_parent]") {
+  InMemoryDevice device;
+  constexpr as::AssetId kRigidMesh = 29100u;
+  as::AnimationClipSet set;
+  set.clips.push_back(makeRigidMoveXClip("Slide", 2.0f, 0.0f, 4.0f));  // local X = 2*t
+
+  rt::AnimationHost host;
+  host.registerMeshResource(kRigidMesh, std::nullopt, std::nullopt, std::move(set));
+
+  world::BakedScene scene;
+  const as::EntityGuid parentGuid = makeGuid(9101u);
+  const as::EntityGuid childGuid = makeGuid(9102u);
+  auto created = ecs::createEntities(scene.world, std::array<as::EntityGuid, 2>{parentGuid, childGuid});
+  REQUIRE(created.isOk());
+  scene.entities = std::move(created.value());
+  const ecs::EntityId parent = scene.entities.find(parentGuid).value();
+  const ecs::EntityId child = scene.entities.find(childGuid).value();
+
+  // Parent at (30, -3.5, 20) rotated +90 deg around Y (local +X maps to world -Z).
+  world::Transform parentTr{};
+  parentTr.localPosition = {30.0f, -3.5f, 20.0f};
+  parentTr.localEulerAnglesRadians = {0.0f, 1.57079632679f, 0.0f};
+  const std::array<float, 16> parentWm = {
+      0.0f, 0.0f, -1.0f, 0.0f,
+      0.0f, 1.0f,  0.0f, 0.0f,
+      1.0f, 0.0f,  0.0f, 0.0f,
+      30.0f, -3.5f, 20.0f, 1.0f,
+  };
+  REQUIRE(scene.world.add<world::Transform>(parent, parentTr).isOk());
+  REQUIRE(scene.world.add<world::WorldMatrix>(parent, world::toWorldMatrix(parentWm)).isOk());
+  REQUIRE(scene.world.add<world::Transform>(child, world::Transform{}).isOk());
+  REQUIRE(scene.world.add<world::WorldMatrix>(child, world::toWorldMatrix(parentWm)).isOk());
+  REQUIRE(scene.world.add<world::Renderable>(child, world::Renderable{kRigidMesh, std::nullopt}).isOk());
+
+  const std::array<rt::SceneNodeParentLink, 1> links{rt::SceneNodeParentLink{childGuid, parentGuid}};
+  host.registerSceneHierarchy(scene, links);
+
+  // 1. Pose submission at t=1.0s -> local X = +2.0 -> rotated +90 deg Y -> world (30, -3.5, 18.0).
+  const rt::AnimationPoseCommand poseCmd{
+      .entity = childGuid,
+      .sampleCount = 1u,
+      .samples = {rt::AnimationPoseSample{.clipIndex = 0u, .timeSeconds = 1.0f, .weight = 1.0f, .looping = true}},
+  };
+  REQUIRE(host.submitAnimationPoses(scene, device, std::span<const rt::AnimationPoseCommand>(&poseCmd, 1u)));
+  auto wm = world::toColumnMajor(scene.world.get<world::WorldMatrix>(child).value());
+  CHECK(wm[12] == Catch::Approx(30.0f).margin(1e-3f));
+  CHECK(wm[13] == Catch::Approx(-3.5f).margin(1e-3f));
+  CHECK(wm[14] == Catch::Approx(18.0f).margin(1e-3f));
+
+  // 2. Parent moves vertically (e.g. tide rising to -2.4m) while child holds pose -> syncSocketAttachments composes cleanly with 0 allocs!
+  std::array<float, 16> raisedWm = parentWm;
+  raisedWm[13] = -2.4f;
+  parentTr.localPosition.y = -2.4f;
+  REQUIRE(scene.world.set<world::Transform>(parent, parentTr).isOk());
+  REQUIRE(scene.world.set<world::WorldMatrix>(parent, world::toWorldMatrix(raisedWm)).isOk());
+  {
+    ScopedHeapAllocCounter counter;
+    host.syncSocketAttachments(scene);
+    CHECK(counter.count() == 0u);
+  }
+  wm = world::toColumnMajor(scene.world.get<world::WorldMatrix>(child).value());
+  CHECK(wm[12] == Catch::Approx(30.0f).margin(1e-3f));
+  CHECK(wm[13] == Catch::Approx(-2.4f).margin(1e-3f));
+  CHECK(wm[14] == Catch::Approx(18.0f).margin(1e-3f));
+}
