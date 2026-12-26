@@ -1414,6 +1414,57 @@ if(WIN32)
     GROUPS windows_deferred runtime
   )
 
+  # Spec 0325 / ADR 0359: Wave 12A Water GI/SSR (+1) & Transparent PBR WorldProbe GI (+20) fragment-only variants.
+  atlantis_declare_fragment_variant(
+    ID deferred/water_surface_gi NAME deferred_water_surface_gi SUBDIR water_surface
+    SOURCE "${_atlantis_shader_src_root}/water_surface/water_surface.slang"
+    VERTEX_ID water_surface
+    DEFINES ATLANTIS_WATER_GI=1
+    UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 3 FRAGMENT_PUSH_BYTES 80 FRAGMENT_STORAGE_BUFFER_COUNT 3
+    SOURCE_DEPENDENCY
+      "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+      "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"
+      "${_atlantis_shader_src_root}/diffuse_gi/roma_common.slang"
+      "${_atlantis_common_spot}"
+      "${_atlantis_common_wind}"
+    GROUPS windows_deferred runtime
+  )
+  foreach(spec IN LISTS _atlantis_pbr_variants)
+    string(REPLACE "|" ";" fields "${spec}")
+    list(GET fields 0 stem)
+    list(GET fields 1 v_id)
+    list(GET fields 2 src_rel)
+    list(GET fields 3 base_samplers)
+    list(GET fields 5 defines_csv)
+    set(base_defines "")
+    if(defines_csv)
+      string(REPLACE "," ";" base_defines "${defines_csv}")
+    endif()
+    set(src_path "${_atlantis_shader_src_root}/${src_rel}")
+    math(EXPR samplers_plus1 "${base_samplers} + 1")
+
+    atlantis_declare_fragment_variant(
+      ID "deferred/probe_gi/${stem}" NAME "deferred_probe_gi_${stem}" SUBDIR deferred_opaque_probe
+      SOURCE "${src_path}" VERTEX_ID "${v_id}"
+      DEFINES ${base_defines} ATLANTIS_TRANSPARENT_GI=1
+      UNIFORM_STAGES vertex+fragment SAMPLER_COUNT ${base_samplers} FRAGMENT_PUSH_BYTES 128 FRAGMENT_STORAGE_BUFFER_COUNT 2
+      SOURCE_DEPENDENCY
+        "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}"
+        "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_shader_src_root}/diffuse_gi/roma_common.slang"
+      GROUPS windows_deferred runtime
+    )
+    atlantis_declare_fragment_variant(
+      ID "deferred/probe_gi/local_shadow/${stem}" NAME "deferred_probe_gi_local_shadow_${stem}" SUBDIR deferred_opaque_probe
+      SOURCE "${src_path}" VERTEX_ID "${v_id}"
+      DEFINES ${base_defines} ATLANTIS_TRANSPARENT_GI=1 ATLANTIS_LOCAL_SHADOW=1
+      UNIFORM_STAGES vertex+fragment SAMPLER_COUNT ${samplers_plus1} FRAGMENT_PUSH_BYTES 128 FRAGMENT_STORAGE_BUFFER_COUNT 2
+      SOURCE_DEPENDENCY
+        "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_ls}"
+        "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_shader_src_root}/diffuse_gi/roma_common.slang"
+      GROUPS windows_deferred runtime
+    )
+  endforeach()
+
   # 5f. Deferred full-resolution temporal GTAO (2 fragment-only variants sharing ambient_occlusion/ao vertex)
   set(_deferred_ao_src "${_atlantis_shader_src_root}/ambient_occlusion/deferred_ambient_occlusion.slang")
   set(_deferred_ao_deps

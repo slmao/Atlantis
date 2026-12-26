@@ -35,6 +35,9 @@ struct WaterSurfaceGpuRecord {
 };
 
 static const uint kWaterFlagHasEnvironment = 1u;
+static const uint kWaterFlagProbeGi = 2u;
+static const uint kWaterFlagSpecularGi = 4u;
+static const uint kWaterFlagBlackSky = 8u;
 
 struct WaterSurfacePush {
     float4x4 inverseRelativeProjection;
@@ -60,6 +63,14 @@ StructuredBuffer<WaterSurfaceGpuRecord> waterRecordsVert;
 
 [[vk::binding(10, 0)]]
 StructuredBuffer<WaterSurfaceGpuRecord> waterRecordsFrag;
+
+#ifdef ATLANTIS_WATER_GI
+#include "../diffuse_gi/roma_common.slang"
+[[vk::binding(11, 0)]]
+StructuredBuffer<WorldProbeParams> probeParamsBuf;
+[[vk::binding(12, 0)]]
+StructuredBuffer<WorldProbeSlot> probeSlots;
+#endif
 
 static const float kWaterPi = 3.14159265359;
 
@@ -417,6 +428,47 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     float3 fallbackSky = lerp(float3(0.32, 0.42, 0.52), float3(0.14, 0.24, 0.38), skyGrad);
     float3 skyReflection = (shMag > 1e-4) ? (shRefl * 1.15) : fallbackSky;
 
+#ifdef ATLANTIS_WATER_GI
+    float3 rEnv = normalize(float3(R.x, max(R.y, 0.01), R.z));
+    float3 envReflection = ((push.flags & kWaterFlagBlackSky) != 0u)
+        ? float3(0.0)
+        : (((push.flags & kWaterFlagHasEnvironment) != 0u)
+               ? environmentSampler.SampleLevel(rEnv, roughness * 4.0).rgb
+               : skyReflection);
+    float3 waterDiffuseIrr = float3(0.0);
+    float waterDiffuseW = 0.0;
+    bool hasProbeGi = (push.flags & kWaterFlagProbeGi) != 0u;
+    bool hasSpecGi = (push.flags & kWaterFlagSpecularGi) != 0u;
+    if (hasProbeGi) {
+        float localOcc = 0.0;
+        float4 probeRefl = evaluateWorldProbeDualCascadeReflection(
+            probeParamsBuf, probeSlots, input.worldPos, baseUp, R, V, localOcc);
+        if ((push.flags & kWaterFlagBlackSky) != 0u) localOcc = probeRefl.a;
+        envReflection = lerp(envReflection, probeRefl.rgb, saturate(localOcc));
+        float4 probeDiff = evaluateWorldProbeDualCascade(
+            probeParamsBuf, probeSlots, input.worldPos, baseUp, V);
+        waterDiffuseIrr = probeDiff.rgb;
+        waterDiffuseW = probeDiff.a;
+    }
+    float3 reflectionColor = envReflection;
+    float reflMix = saturate(fresnel * 0.88);
+    float effReflStrength = hasSpecGi ? max(reflStrength, 1.0) : reflStrength;
+    if (effReflStrength > 0.0) {
+        float reflDistortion = (reflStrength > 0.0) ? clamp(rec.reflectionParams.w, 0.0, 1.0) : 1.0;
+        float3 nRefl = normalize(lerp(baseUp, N, reflDistortion));
+        float3 rRefl = reflect(-V, nRefl);
+        rRefl = normalize(float3(rRefl.x, max(rRefl.y, 0.01), rRefl.z));
+        float maxDist = max(rec.reflectionParams.y, 0.5);
+        float baseThick = max(rec.reflectionParams.z, 0.05);
+        float4 ssr = traceWaterSsr(input.worldPos, rRefl, fragCoord.xy, maxDist, baseThick);
+        reflectionColor = lerp(envReflection, ssr.rgb, saturate(ssr.a * effReflStrength));
+        reflMix = saturate(lerp(fresnel * 0.88, fresnel, reflStrength));
+    }
+    float3 surfaceRgb = lerp(underwaterColor, reflectionColor, reflMix);
+    if (hasProbeGi && waterDiffuseW > 1e-4) {
+        surfaceRgb += shallowTint * (waterDiffuseIrr / kWaterPi) * (shallowWeight * 0.22 * waterDiffuseW);
+    }
+#else
     float3 reflectionColor = skyReflection;
     float reflMix = saturate(fresnel * 0.88);
     if (reflStrength > 0.0) {
@@ -437,6 +489,7 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     }
 
     float3 surfaceRgb = lerp(underwaterColor, reflectionColor, reflMix);
+#endif
 
     // Direct sun GGX specular sparkle + gentle diffuse scattering on wave crests.
     float sunSpecStrength = max(rec.lightingAndTime.y, 0.0);
@@ -482,6 +535,16 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
 
     // Lit foam color incorporates scene directional/ambient brightness softly so it never glows unnaturally at night.
     float3 foamBase = rec.foamColorAndIntensity.rgb;
+#ifdef ATLANTIS_WATER_GI
+    if ((push.flags & kWaterFlagProbeGi) != 0u && waterDiffuseW > 1e-4) {
+        float3 giScale = max(waterDiffuseIrr / kWaterPi, float3(0.0));
+        if (camera.directionalLightCount > 0u) {
+            float3 L = normalize(-camera.directionalLights[0].direction);
+            giScale += camera.directionalLights[0].color * (0.45 * max(dot(baseUp, L), 0.0));
+        }
+        foamBase *= lerp(float3(1.0, 1.0, 1.0), min(giScale + float3(0.08), float3(2.5)), 0.65 * waterDiffuseW);
+    } else
+#endif
     if (camera.directionalLightCount > 0u) {
         float3 L = normalize(-camera.directionalLights[0].direction);
         float foamLight = 0.45 + 0.55 * max(dot(baseUp, L), 0.0);

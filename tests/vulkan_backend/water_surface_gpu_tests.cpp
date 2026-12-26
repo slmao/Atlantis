@@ -6,7 +6,9 @@
 
 #include <atlantis/render_graph/execution.h>
 #include <atlantis/render_graph/render_graph_builder.h>
+#include <atlantis/renderer/diffuse_gi.h>
 #include <atlantis/renderer/draw_item.h>
+#include <atlantis/renderer/environment_lighting.h>
 #include <atlantis/renderer/material.h>
 #include <atlantis/renderer/mesh.h>
 #include <atlantis/renderer/planar_reflection.h>
@@ -16,6 +18,7 @@
 #include <atlantis/renderer/water_surfaces.h>
 #include <atlantis/rhi/buffer.h>
 #include <atlantis/rhi/command_list.h>
+#include <atlantis/rhi/compute_pipeline.h>
 #include <atlantis/rhi/device.h>
 #include <atlantis/rhi/hdr_color_target.h>
 #include <atlantis/rhi/offscreen_target.h>
@@ -30,6 +33,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -1127,4 +1131,727 @@ TEST_CASE("Spec 0314: Water surface inline SSR reflects overhead pillar, ignores
   }
 
   fx.shutdown();
+}
+
+namespace {
+
+constexpr float kGiPi = 3.14159265358979323846f;
+
+[[nodiscard]] VertexInputLayout pbrNoNormalLayout() {
+  return {sizeof(PbrVertex),
+          {{0, offsetof(PbrVertex, pos), VertexAttributeFormat::Float3},
+           {1, offsetof(PbrVertex, uv), VertexAttributeFormat::Float2},
+           {2, offsetof(PbrVertex, normal), VertexAttributeFormat::Float3}}};
+}
+
+[[nodiscard]] Mesh createVerticalQuadZMesh(Device& device, float minX, float maxX, float minY, float maxY, float z) {
+  const std::array<PbrVertex, 4> verts{{
+      {{minX, minY, z}, {0.0f, 1.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{maxX, minY, z}, {1.0f, 1.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{maxX, maxY, z}, {1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{minX, maxY, z}, {0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+  }};
+  const std::array<std::uint16_t, 6> indices{0, 1, 2, 0, 2, 3};
+  return makeMesh(device, verts, indices, {minX, minY, z - 0.05f}, {maxX, maxY, z + 0.05f});
+}
+
+[[nodiscard]] std::uint32_t packOctN16(std::array<float, 3> n) noexcept {
+  const float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+  if (len <= 1e-6f) n = {0.0f, 1.0f, 0.0f};
+  else n = {n[0] / len, n[1] / len, n[2] / len};
+  const float l1 = std::abs(n[0]) + std::abs(n[1]) + std::abs(n[2]);
+  float ox = n[0] / l1, oy = n[1] / l1;
+  if (n[2] < 0.0f) {
+    const float tx = (1.0f - std::abs(oy)) * (ox >= 0.0f ? 1.0f : -1.0f);
+    const float ty = (1.0f - std::abs(ox)) * (oy >= 0.0f ? 1.0f : -1.0f);
+    ox = tx;
+    oy = ty;
+  }
+  const auto enc = [](float v) noexcept -> std::uint32_t {
+    return static_cast<std::uint32_t>(std::lround(std::clamp(v * 0.5f + 0.5f, 0.0f, 1.0f) * 65535.0f));
+  };
+  return (enc(ox) & 0xFFFFU) | ((enc(oy) & 0xFFFFU) << 16U);
+}
+
+[[nodiscard]] std::uint32_t packRgb8F(std::array<float, 3> rgb, std::uint32_t flags) noexcept {
+  const auto q = [](float v) noexcept -> std::uint32_t {
+    return static_cast<std::uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
+  };
+  return q(rgb[0]) | (q(rgb[1]) << 8U) | (q(rgb[2]) << 16U) | ((flags & 0xFFU) << 24U);
+}
+
+[[nodiscard]] std::uint32_t packRgb9e5(std::array<float, 3> rgb) noexcept {
+  const float r = std::clamp(std::max(rgb[0], 0.0f), 0.0f, 65408.0f);
+  const float g = std::clamp(std::max(rgb[1], 0.0f), 0.0f, 65408.0f);
+  const float b = std::clamp(std::max(rgb[2], 0.0f), 0.0f, 65408.0f);
+  const float maxC = std::max({r, g, b});
+  if (maxC <= 1e-7f) return 0U;
+  int expShared = std::clamp(std::max(-16, static_cast<int>(std::floor(std::log2(maxC)))) + 16, 0, 31);
+  float denom = std::exp2(static_cast<float>(expShared - 24));
+  if (static_cast<int>(std::floor(maxC / denom + 0.5f)) == 512 && expShared < 31) {
+    ++expShared;
+    denom *= 2.0f;
+  }
+  const auto q = [&](float c) { return std::min<std::uint32_t>(static_cast<std::uint32_t>(std::floor(c / denom + 0.5f)), 511U); };
+  return q(r) | (q(g) << 9U) | (q(b) << 18U) | (static_cast<std::uint32_t>(expShared) << 27U);
+}
+
+struct GiRoomSlab {
+  std::array<float, 3> bmin;
+  std::array<float, 3> bmax;
+  std::array<float, 3> normal;
+  std::array<float, 3> albedo;
+  std::array<float, 3> emissive{0.0f, 0.0f, 0.0f};
+  std::uint32_t flags = 0U;
+};
+
+[[nodiscard]] atlantis::renderer::SceneSurfaceCacheUpload buildGiRoomCache(
+    const atlantis::renderer::WorldProbeGridConfig& cfg, std::span<const GiRoomSlab> slabs,
+    std::uint64_t sceneGen, std::uint64_t uploadRev) {
+  using namespace atlantis::renderer;
+  SceneSurfaceCacheUpload up{};
+  up.config = cfg;
+  up.sceneGeneration = sceneGen;
+  up.uploadRevision = uploadRev;
+  const std::uint32_t n = cfg.romaResolution;
+  const std::uint32_t wpc = cfg.wordsPerColumn();
+  const auto he = cfg.effectiveHalfExtents();
+  const std::array<float, 3> vmin{cfg.volumeCenter[0] - he[0], cfg.volumeCenter[1] - he[1], cfg.volumeCenter[2] - he[2]};
+  const std::array<float, 3> step{(2.0f * he[0]) / float(n), (2.0f * he[1]) / float(n), (2.0f * he[2]) / float(n)};
+
+  up.bomWords.assign(std::size_t{n} * n * wpc, 0U);
+  up.columnOffsets.assign(std::size_t{n} * n, 0U);
+  std::vector<int> slabAt(std::size_t{n} * n * n, -1);
+
+  for (int sIdx = 0; sIdx < static_cast<int>(slabs.size()); ++sIdx) {
+    const auto& s = slabs[sIdx];
+    const auto toCell = [&](int axis, float v) {
+      return std::clamp(static_cast<int>(std::floor((v - vmin[axis]) / step[axis])), 0, static_cast<int>(n) - 1);
+    };
+    const int x0 = toCell(0, s.bmin[0]), x1 = toCell(0, s.bmax[0]);
+    const int y0 = toCell(1, s.bmin[1]), y1 = toCell(1, s.bmax[1]);
+    const int z0 = toCell(2, s.bmin[2]), z1 = toCell(2, s.bmax[2]);
+    for (int y = y0; y <= y1; ++y) {
+      for (int x = x0; x <= x1; ++x) {
+        for (int z = z0; z <= z1; ++z) {
+          const std::size_t col = std::size_t(y) * n + std::size_t(x);
+          up.bomWords[col * wpc + std::size_t(z >> 5)] |= (1U << (z & 31));
+          slabAt[(std::size_t(y) * n + std::size_t(x)) * n + std::size_t(z)] = sIdx;
+        }
+      }
+    }
+  }
+
+  std::uint32_t running = 0U;
+  for (std::uint32_t y = 0; y < n; ++y) {
+    for (std::uint32_t x = 0; x < n; ++x) {
+      const std::size_t col = std::size_t(y) * n + x;
+      up.columnOffsets[col] = running;
+      for (std::uint32_t z = 0; z < n; ++z) {
+        if ((up.bomWords[col * wpc + (z >> 5U)] & (1U << (z & 31U))) == 0U) continue;
+        const auto& s = slabs[slabAt[(std::size_t(y) * n + x) * n + z]];
+        up.surfaceStatic.push_back(SurfaceVoxelStaticGpu{
+            .octNormal = packOctN16(s.normal),
+            .albedoAndFlags = packRgb8F(s.albedo, s.flags),
+            .emissiveRgb9e5 = packRgb9e5(s.emissive),
+            .packedVoxelCoord = (x & 0xFFU) | ((y & 0xFFU) << 8U) | ((z & 0xFFU) << 16U),
+        });
+        ++running;
+      }
+    }
+  }
+  REQUIRE(running <= cfg.maxSurfaceRecords);
+
+  up.axes.resize(16U);
+  const float fn = static_cast<float>(n);
+  const float goldenAngle = kGiPi * (3.0f - std::sqrt(5.0f));
+  for (std::uint32_t i = 0; i < 16U; ++i) {
+    const float z = (static_cast<float>(i) + 0.5f) / 16.0f;
+    const float r = std::sqrt(std::max(0.0f, 1.0f - z * z));
+    const float phi = static_cast<float>(i) * goldenAngle;
+    const std::array<float, 3> w{r * std::cos(phi), z, r * std::sin(phi)};
+    const std::array<float, 3> upAxis = (std::abs(w[1]) < 0.9f) ? std::array<float, 3>{0, 1, 0} : std::array<float, 3>{1, 0, 0};
+    auto cross = [](std::array<float, 3> a, std::array<float, 3> b) {
+      return std::array<float, 3>{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+    };
+    auto norm = [](std::array<float, 3> v) {
+      const float l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+      return std::array<float, 3>{v[0] / l, v[1] / l, v[2] / l};
+    };
+    const auto u = norm(cross(upAxis, w));
+    const auto v = norm(cross(w, u));
+    auto projHalf = [&](std::array<float, 3> d) {
+      return std::abs(d[0]) * he[0] + std::abs(d[1]) * he[1] + std::abs(d[2]) * he[2];
+    };
+    up.axes[i] = RomaAxisGpu{
+        .uAndDu = {u[0], u[1], u[2], 2.0f * projHalf(u) / fn},
+        .vAndDv = {v[0], v[1], v[2], 2.0f * projHalf(v) / fn},
+        .wAndDw = {w[0], w[1], w[2], 2.0f * projHalf(w) / fn},
+        .centerAndHalf = {cfg.volumeCenter[0], cfg.volumeCenter[1], cfg.volumeCenter[2], std::max({he[0], he[1], he[2]})},
+    };
+  }
+
+  up.initialSlots.resize(cfg.totalSlots());
+  for (std::uint32_t gz = 0; gz < cfg.gridDims[2]; ++gz) {
+    for (std::uint32_t gy = 0; gy < cfg.gridDims[1]; ++gy) {
+      for (std::uint32_t gx = 0; gx < cfg.gridDims[0]; ++gx) {
+        const std::uint32_t idx = gx + cfg.gridDims[0] * (gy + cfg.gridDims[1] * gz);
+        up.initialSlots[idx].posAndFlags = {
+            cfg.gridOrigin[0] + float(gx) * cfg.spacing,
+            cfg.gridOrigin[1] + float(gy) * cfg.spacing,
+            cfg.gridOrigin[2] + float(gz) * cfg.spacing,
+            std::bit_cast<float>(1U),
+        };
+      }
+    }
+  }
+  return up;
+}
+
+[[nodiscard]] std::unique_ptr<SampledTexture> uploadSolidCubeGi(Device& device, std::array<std::uint8_t, 4> px) {
+  auto tex = device.createSampledTexture({.extent = {1, 1},
+                                          .format = SampledTextureFormat::Rgba8Unorm,
+                                          .dimension = atlantis::rhi::SampledTextureDimension::TextureCube,
+                                          .mipLevelCount = 1});
+  auto staging = device.createBuffer({.purpose = BufferPurpose::Staging, .sizeBytes = 24U});
+  auto cmd = device.createCommandList();
+  REQUIRE((tex.isOk() && staging.isOk() && cmd.isOk()));
+  auto* dst = static_cast<std::uint8_t*>(staging.value()->mappedData());
+  for (std::size_t layer = 0; layer < 6U; ++layer) {
+    std::memcpy(dst + layer * 4U, px.data(), 4U);
+  }
+  atlantis::render_graph::RenderGraphBuilder g;
+  const auto r = g.declareResource("cube");
+  const auto p = g.declarePass("upload_cube");
+  g.writes(p, r, ResourceState::TransferDestination);
+  g.setExecute(p, [&](atlantis::rhi::CommandList& c) {
+    std::array<atlantis::rhi::SampledTextureUploadRegion, 6> regions{};
+    for (std::uint32_t layer = 0; layer < 6U; ++layer) {
+      regions[layer] = {.bufferOffsetBytes = std::size_t{layer} * 4U, .mipLevel = 0, .arrayLayer = layer, .extent = {1, 1}};
+    }
+    c.copyBufferToTexture(*staging.value(), *tex.value(), regions);
+  });
+  const auto compiled = g.compile();
+  REQUIRE(compiled.isOk());
+  atlantis::render_graph::execute(compiled.value(),
+                                  {{.resource = compiled.value().resourceAt(0),
+                                    .sampledTexture = tex.value().get(),
+                                    .finalState = ResourceState::ShaderRead}},
+                                  *cmd.value());
+  REQUIRE((device.submitCompute(std::move(cmd.value())).isOk() && device.waitIdle().isOk()));
+  return std::move(tex.value());
+}
+
+[[nodiscard]] std::vector<std::array<float, 4>> readbackHdrLinear(Device& device,
+                                                                  atlantis::rhi::ComputePipeline& readbackPipe,
+                                                                  HdrColorTarget& hdr, Sampler& sampler,
+                                                                  Extent2D extent) {
+  const std::size_t count = std::size_t{extent.width} * extent.height;
+  const std::size_t bytes = count * 4U * sizeof(float);
+  auto gpuOut = device.createBuffer({.purpose = BufferPurpose::StorageReadWrite,
+                                     .sizeBytes = bytes,
+                                     .memoryUsage = atlantis::rhi::BufferMemoryUsage::DeviceLocal});
+  auto readback = device.createBuffer({.purpose = BufferPurpose::Readback, .sizeBytes = bytes});
+  auto cmd = device.createCommandList();
+  REQUIRE((gpuOut.isOk() && readback.isOk() && cmd.isOk()));
+  atlantis::render_graph::RenderGraphBuilder g;
+  const auto rHdr = g.declareResource("hdr_src");
+  const auto rOut = g.declareResource("hdr_buf");
+  const auto pDump = g.declarePass("hdr_dump");
+  g.reads(pDump, rHdr, ResourceState::ComputeShaderSampledRead);
+  g.writes(pDump, rOut, ResourceState::ComputeShaderWrite);
+  g.setExecute(pDump, [&](atlantis::rhi::CommandList& c) {
+    const std::array<std::uint32_t, 2> dims{extent.width, extent.height};
+    c.bindComputePipeline(readbackPipe);
+    c.bindComputeTexture(0, hdr, sampler);
+    c.bindComputeStorageBuffer(1, *gpuOut.value());
+    c.pushComputeConstant(dims.data(), sizeof(dims));
+    c.dispatch((extent.width + 7U) / 8U, (extent.height + 7U) / 8U, 1U);
+  });
+  const auto pCopy = g.declarePass("hdr_copy");
+  g.reads(pCopy, rOut, ResourceState::TransferSource);
+  g.setExecute(pCopy, [&](atlantis::rhi::CommandList& c) { c.copyBuffer(*gpuOut.value(), *readback.value(), bytes); });
+  const auto compiled = g.compile();
+  REQUIRE(compiled.isOk());
+  atlantis::render_graph::execute(compiled.value(),
+                                  {{.resource = compiled.value().resourceAt(0),
+                                    .hdrColorTarget = &hdr,
+                                    .incomingState = ResourceState::ShaderRead,
+                                    .finalState = ResourceState::ShaderRead},
+                                   {.resource = compiled.value().resourceAt(1), .buffer = gpuOut.value().get()}},
+                                  *cmd.value());
+  REQUIRE((device.submitCompute(std::move(cmd.value())).isOk() && device.waitIdle().isOk()));
+  std::vector<std::array<float, 4>> out(count);
+  std::memcpy(out.data(), readback.value()->mappedData(), bytes);
+  return out;
+}
+
+[[nodiscard]] std::array<float, 3> hdrRegionMean(const std::vector<std::array<float, 4>>& img, Extent2D ext,
+                                                 int x0, int y0, int x1, int y1) {
+  double r = 0.0, g = 0.0, b = 0.0;
+  int n = 0;
+  for (int y = y0; y < y1; ++y) {
+    for (int x = x0; x < x1; ++x) {
+      const auto& p = img[std::size_t(y) * ext.width + std::size_t(x)];
+      REQUIRE((std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2])));
+      r += p[0];
+      g += p[1];
+      b += p[2];
+      ++n;
+    }
+  }
+  REQUIRE(n > 0);
+  return {float(r / n), float(g / n), float(b / n)};
+}
+
+void writeCameraNoDirectWithSh(Buffer& cameraBuf, const CameraRig& cam, const std::array<float, 16>& proj,
+                               std::array<float, 3> uniformSkyRadiance) {
+  std::memset(cameraBuf.mappedData(), 0, cameraBuf.sizeBytes());
+  auto* dst = static_cast<std::uint8_t*>(cameraBuf.mappedData());
+  std::memcpy(dst + 0, cam.view.data(), 64);
+  std::memcpy(dst + 64, proj.data(), 64);
+  std::memcpy(dst + 2224, cam.position.data(), 12);
+  constexpr float kY00 = 0.282095f;
+  const std::array<float, 4> sh0{uniformSkyRadiance[0] * kGiPi / kY00, uniformSkyRadiance[1] * kGiPi / kY00,
+                                 uniformSkyRadiance[2] * kGiPi / kY00, 0.0f};
+  std::memcpy(dst + 2240, sh0.data(), sizeof(sh0));
+}
+
+}  // namespace
+
+TEST_CASE("Spec 0325: Water GI/SSR and Transparent Blend PBR WorldProbe GI",
+          "[vulkan_backend][gpu][water_surface][diffuse_gi]") {
+  using namespace atlantis::renderer;
+  using namespace atlantis::rhi;
+
+  auto manifestRes = loadShaderManifest(ATLANTIS_TEST_SHADER_MANIFEST_PATH);
+  REQUIRE(manifestRes.isOk());
+  const ShaderManifest& manifest = manifestRes.value();
+
+  auto devRes = atlantis::vulkan_backend::createDevice(
+      {.applicationName = "Atlantis Spec 0320 Water & Transparent GI GPU Test", .enableValidationLayers = true});
+  REQUIRE(devRes.isOk());
+  Device& gpu = *devRes.value();
+
+  RenderPipelineShaderSet shaders{};
+  for (const auto& e : manifest.entries) {
+    shaders.artifacts[e.id] = {manifest.rootDirectory / e.vertexSpirv, manifest.rootDirectory / e.fragmentSpirv};
+  }
+  for (const auto& c : manifest.computeEntries) {
+    shaders.computeArtifacts[c.id] = manifest.rootDirectory / c.computeSpirv;
+  }
+  const auto loadPair = [&](const char* id, const VertexInputLayout& layout) -> ShaderPairBlob {
+    return {layout, readSpirv(*manifest.resolveVertexSpirv(id)), readSpirv(*manifest.resolveFragmentSpirv(id))};
+  };
+  shaders.pbrDirectLit = loadPair("pbr_direct_lit", pbrNoNormalLayout());
+  shaders.pbrIbl = loadPair("pbr_ibl", pbrNoNormalLayout());
+  shaders.pbrDirectLitNormalMap = loadPair("pbr_direct_lit_normal_map", pbrNormalMapLayout());
+  shaders.pbrIblNormalMap = loadPair("pbr_ibl_normal_map", pbrNormalMapLayout());
+  shaders.shadowCast = loadPair("shadow_cast", shadowPosLayout());
+  shaders.outputTransformUnorm = loadPair("output_transform_unorm", fullscreenLayout());
+  shaders.outputTransformSrgb = loadPair("output_transform_srgb", fullscreenLayout());
+  shaders.cameraUniformBufferBytes = kCameraUniformBytes;
+
+  auto pipeRes = SceneRenderPipeline::create(gpu, shaders, false);
+  REQUIRE(pipeRes.isOk());
+  SceneRenderPipeline pipeline = std::move(pipeRes.value());
+  auto outPipe = pipeline.createOutputTransformPipeline(Format::Rgba8Unorm);
+  REQUIRE(outPipe != nullptr);
+  Pipeline* outPipePtr = outPipe.get();
+  pipeline.commitOutputTransformPipeline(Format::Rgba8Unorm, std::move(outPipe));
+
+  const auto readbackSpv =
+      readSpirv(std::filesystem::path(ATLANTIS_COMPUTE_FIXTURE_SHADER_DIR) / "hdr_linear_readback.comp.spv");
+  const std::array<ComputeBindingDesc, 2> rbBindings = {{
+      {.binding = 0, .type = ComputeDescriptorType::SampledTexture},
+      {.binding = 1, .type = ComputeDescriptorType::StorageBuffer},
+  }};
+  auto rbPipe = gpu.createComputePipeline({
+      .computeShader = {readbackSpv.data(), readbackSpv.size()},
+      .bindings = rbBindings,
+      .pushConstantSizeBytes = 8,
+  });
+  REQUIRE(rbPipe.isOk());
+
+  constexpr Extent2D kExt{160, 128};
+  const float aspect = float(kExt.width) / float(kExt.height);
+  const auto proj = makePerspective(1.04719755f, aspect, 0.1f, 40.0f);
+
+  const std::array<std::uint8_t, 4> whitePx{255, 255, 255, 255};
+  const std::array<std::uint8_t, 4> dfgPx{250, 5, 0, 255};
+  auto whiteTex = uploadTexture(gpu, SampledTextureFormat::Rgba8Srgb, {1, 1}, whitePx);
+  auto dfgTex = uploadTexture(gpu, SampledTextureFormat::Rgba8Unorm, {1, 1}, dfgPx);
+  auto blueCube = uploadSolidCubeGi(gpu, {13, 64, 255, 255});
+  auto whiteCube = uploadSolidCubeGi(gpu, {192, 192, 192, 255});
+  auto blackCube = uploadSolidCubeGi(gpu, {0, 0, 0, 255});
+  auto matSampler = gpu.createSampler({.filter = Filter::Nearest, .addressMode = AddressMode::ClampToEdge});
+  auto envSampler = gpu.createSampler({.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge});
+  REQUIRE((matSampler.isOk() && envSampler.isOk()));
+  const EnvironmentLighting blueEnv{*blueCube, *envSampler.value(), *dfgTex, *envSampler.value()};
+  const EnvironmentLighting whiteEnv{*whiteCube, *envSampler.value(), *dfgTex, *envSampler.value()};
+  constexpr std::array<float, 3> kBlueSkyRad{13.0f / 255.0f, 64.0f / 255.0f, 1.0f};
+  constexpr float kFurnaceL = 192.0f / 255.0f;
+  constexpr std::array<float, 3> kWhiteSkyRad{kFurnaceL, kFurnaceL, kFurnaceL};
+
+  const std::array<SpecializationConstant, 1> premultSpec{SpecializationConstant{.constantId = 1, .value = 1U}};
+  auto makeMat = [&](std::array<float, 4> baseColor, float metallic, float roughness, std::array<float, 3> emissive,
+                     bool withIbl, MaterialAlphaMode alphaMode) {
+    const auto& blob = withIbl ? shaders.pbrIbl : shaders.pbrDirectLit;
+    const bool isBlend = (alphaMode == MaterialAlphaMode::Blend);
+    auto p = gpu.createPipeline({
+        .vertexShader = {blob.vertexSpirv.data(), blob.vertexSpirv.size()},
+        .fragmentShader = {blob.fragmentSpirv.data(), blob.fragmentSpirv.size()},
+        .vertexInputLayout = pbrNoNormalLayout(),
+        .colorFormat = HdrFormat::Rgba16Float,
+        .depthFormat = DepthFormat::D32Sfloat,
+        .pushConstantSizeBytes = 128,
+        .sampledTextureBindingCount = withIbl ? 5U : 3U,
+        .depthWriteEnabled = !isBlend,
+        .colorBlendMode = isBlend ? ColorBlendMode::PremultipliedAlpha : ColorBlendMode::Disabled,
+        .cullMode = CullMode::Back,
+        .fragmentSpecializationConstants = isBlend ? std::span<const SpecializationConstant>(premultSpec)
+                                                   : std::span<const SpecializationConstant>{},
+    });
+    REQUIRE(p.isOk());
+    return Material(std::move(p.value()), MaterialPushConstantLayout::PbrDirectLit, whiteTex.get(),
+                    matSampler.value().get(), baseColor, metallic, roughness,
+                    withIbl ? MaterialEnvironmentBinding::Ibl : MaterialEnvironmentBinding::None, nullptr, 0.0f, 0.0f,
+                    {0.0f, 0.0f, 0.0f}, 0.0f, 0.0f, 0.0f, emissive, alphaMode, 0.0f, whiteTex.get());
+  };
+
+  Material darkOpaqueMat = makeMat({0.04f, 0.04f, 0.04f, 1.0f}, 0.0f, 0.90f, {0.0f, 0.0f, 0.0f}, false, MaterialAlphaMode::Opaque);
+  Material whiteOpaqueIblMat = makeMat({0.85f, 0.85f, 0.85f, 1.0f}, 0.0f, 0.85f, {0.0f, 0.0f, 0.0f}, true, MaterialAlphaMode::Opaque);
+  Material redEmissiveMat = makeMat({0.9f, 0.05f, 0.05f, 1.0f}, 0.0f, 0.90f, {4.5f, 0.04f, 0.04f}, false, MaterialAlphaMode::Opaque);
+  Material glossyGlassMat = makeMat({0.06f, 0.06f, 0.06f, 0.25f}, 0.0f, 0.08f, {0.0f, 0.0f, 0.0f}, true, MaterialAlphaMode::Blend);
+  Material frostedGlassIblMat = makeMat({0.85f, 0.85f, 0.85f, 0.65f}, 0.0f, 0.35f, {0.0f, 0.0f, 0.0f}, true, MaterialAlphaMode::Blend);
+  Material frostedGlassDirectMat = makeMat({0.85f, 0.85f, 0.85f, 0.65f}, 0.0f, 0.35f, {0.0f, 0.0f, 0.0f}, false, MaterialAlphaMode::Blend);
+  Material furnaceGlassIblMat = makeMat({0.85f, 0.85f, 0.85f, 0.55f}, 0.0f, 0.25f, {0.0f, 0.0f, 0.0f}, true, MaterialAlphaMode::Blend);
+
+  // Water GPU resources (legacy + Spec 0320 GI variant).
+  auto waterHdr = gpu.createHdrColorTarget({.extent = kExt, .format = HdrFormat::Rgba16Float});
+  auto nearestSamp = gpu.createSampler({.filter = Filter::Nearest, .addressMode = AddressMode::ClampToEdge});
+  auto linearSamp = gpu.createSampler({.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge});
+  REQUIRE((waterHdr.isOk() && nearestSamp.isOk() && linearSamp.isOk()));
+
+  const auto copyVert = readSpirv(*manifest.resolveVertexSpirv("temporal_antialiasing/composite"));
+  const auto copyFrag = readSpirv(*manifest.resolveFragmentSpirv("temporal_antialiasing/composite"));
+  const std::array<SpecializationConstant, 1> exactLoadSpec{SpecializationConstant{.constantId = 0, .value = 1U}};
+  auto waterCopyPipe = gpu.createPipeline({
+      .vertexShader = {copyVert.data(), copyVert.size()},
+      .fragmentShader = {copyFrag.data(), copyFrag.size()},
+      .vertexInputLayout = fullscreenLayout(),
+      .colorFormat = HdrFormat::Rgba16Float,
+      .pushConstantSizeBytes = 0,
+      .sampledTextureBindingCount = 1,
+      .hasCameraUniformBinding = false,
+      .hasDepthAttachment = false,
+      .depthWriteEnabled = false,
+      .depthTestEnabled = false,
+      .fragmentSpecializationConstants = exactLoadSpec,
+  });
+  REQUIRE(waterCopyPipe.isOk());
+
+  const auto waterVert = readSpirv(*manifest.resolveVertexSpirv("water_surface"));
+  const auto waterFrag = readSpirv(*manifest.resolveFragmentSpirv("water_surface"));
+  const auto waterGiFrag = readSpirv(*manifest.resolveFragmentSpirv("deferred/water_surface_gi"));
+  auto makeWaterPipe = [&](const std::vector<std::uint32_t>& fragSpv, std::uint32_t fragSsbos) {
+    auto r = gpu.createPipeline({
+        .vertexShader = {waterVert.data(), waterVert.size()},
+        .fragmentShader = {fragSpv.data(), fragSpv.size()},
+        .vertexInputLayout = waterSurfaceVertexInputLayout(),
+        .colorFormat = HdrFormat::Rgba16Float,
+        .pushConstantSizeBytes = sizeof(WaterSurfacePushConstants),
+        .sampledTextureBindingCount = 3,
+        .hasCameraUniformBinding = true,
+        .hasDepthAttachment = false,
+        .depthWriteEnabled = false,
+        .depthTestEnabled = false,
+        .colorBlendMode = ColorBlendMode::AlphaBlend,
+        .cullMode = CullMode::None,
+        .hasVertexStorageBuffer = true,
+        .fragmentStorageBufferCount = fragSsbos,
+    });
+    REQUIRE(r.isOk());
+    return std::move(r.value());
+  };
+  auto waterLegacyPipe = makeWaterPipe(waterFrag, 1U);
+  auto waterGiPipe = makeWaterPipe(waterGiFrag, 3U);
+
+  const auto gridV = waterSurfaceGridVertices();
+  const auto gridI = waterSurfaceGridIndices();
+  auto gridVb = gpu.createBuffer({.purpose = BufferPurpose::Vertex, .sizeBytes = gridV.size() * sizeof(float)});
+  auto gridIb = gpu.createBuffer({.purpose = BufferPurpose::Index, .sizeBytes = gridI.size() * sizeof(std::uint16_t), .indexType = IndexType::Uint16});
+  auto waterSsbo = gpu.createBuffer({.purpose = BufferPurpose::Storage, .sizeBytes = sizeof(WaterSurfaceGpuRecord) * 4U});
+  auto camBuf = gpu.createBuffer({.purpose = BufferPurpose::Uniform, .sizeBytes = kCameraUniformBytes});
+  auto offscreen = gpu.createOffscreenTarget({.extent = kExt, .format = Format::Rgba8Unorm});
+  REQUIRE((gridVb.isOk() && gridIb.isOk() && waterSsbo.isOk() && camBuf.isOk() && offscreen.isOk()));
+  std::memcpy(gridVb.value()->mappedData(), gridV.data(), gridV.size() * sizeof(float));
+  std::memcpy(gridIb.value()->mappedData(), gridI.data(), gridI.size() * sizeof(std::uint16_t));
+
+  WaterSurfaceGpuRecord waterRec{};
+  waterRec.surfaceToWorld = makeWaterSurfaceMatrix({0.0f, -1.5f, 0.0f}, {2.9f, 2.9f});
+  waterRec.shallowColorAndDepth = {0.02f, 0.04f, 0.05f, 0.4f};
+  waterRec.deepColorAndOpacity = {0.01f, 0.01f, 0.01f, 0.98f};
+  waterRec.foamColorAndIntensity = {0.9f, 0.9f, 0.9f, 0.0f};
+  waterRec.absorptionAndFoam = {3.2f, 0.1f, 0.5f, 1.0f};
+  waterRec.waveParams = {0.25f, 0.02f, 0.2f, 0.0f};
+  waterRec.flowAndOptics = {0.0f, -1.0f, 0.0f, 0.45f};
+  waterRec.lightingAndTime = {0.04f, 0.0f, 0.0f, 0.02f};
+  std::memcpy(waterSsbo.value()->mappedData(), &waterRec, sizeof(waterRec));
+
+  Mesh floorMesh = createHorizontalQuadMesh(gpu, -3.0f, 3.0f, -3.0f, 3.0f, -2.0f);
+  Mesh backWallMesh = createVerticalQuadZMesh(gpu, -3.0f, 3.0f, -2.0f, 2.0f, -2.8f);
+  Mesh glassPaneMesh = createVerticalQuadZMesh(gpu, -2.4f, 2.4f, -1.6f, 1.6f, -2.2f);
+  const auto idMat = makeIdentity();
+
+  const auto cfg = WorldProbeGridConfig::bistroLocal96();
+  const std::array<GiRoomSlab, 6> slabsDarkClosed{{
+      {.bmin = {-3.2f, -2.2f, -3.2f}, .bmax = {3.2f, -1.95f, 3.2f}, .normal = {0, 1, 0}, .albedo = {0.04f, 0.04f, 0.04f}},
+      {.bmin = {-3.2f, 1.95f, -3.2f}, .bmax = {3.2f, 2.2f, 3.2f}, .normal = {0, -1, 0}, .albedo = {0.04f, 0.04f, 0.04f}},
+      {.bmin = {-3.2f, -2.0f, -3.2f}, .bmax = {3.2f, 2.0f, -2.95f}, .normal = {0, 0, 1}, .albedo = {0.04f, 0.04f, 0.04f}},
+      {.bmin = {-3.2f, -2.0f, 2.95f}, .bmax = {3.2f, 2.0f, 3.2f}, .normal = {0, 0, -1}, .albedo = {0.04f, 0.04f, 0.04f}, .flags = 1U},
+      {.bmin = {-3.2f, -2.0f, -3.2f}, .bmax = {-2.95f, 2.0f, 3.2f}, .normal = {1, 0, 0}, .albedo = {0.04f, 0.04f, 0.04f}},
+      {.bmin = {2.95f, -2.0f, -3.2f}, .bmax = {3.2f, 2.0f, 3.2f}, .normal = {-1, 0, 0}, .albedo = {0.04f, 0.04f, 0.04f}},
+  }};
+  const std::array<GiRoomSlab, 6> slabsGreenCeiling{{
+      {.bmin = {-3.2f, -2.2f, -3.2f}, .bmax = {3.2f, -1.95f, 3.2f}, .normal = {0, 1, 0}, .albedo = {0.04f, 0.04f, 0.04f}},
+      {.bmin = {-3.2f, 1.95f, -3.2f}, .bmax = {3.2f, 2.2f, 3.2f}, .normal = {0, -1, 0},
+       .albedo = {0.05f, 0.9f, 0.05f}, .emissive = {0.03f, 4.5f, 0.03f}, .flags = 1U},
+      {.bmin = {-3.2f, -2.0f, -3.2f}, .bmax = {3.2f, 2.0f, -2.95f}, .normal = {0, 0, 1},
+       .albedo = {0.05f, 0.9f, 0.05f}, .emissive = {0.03f, 4.5f, 0.03f}, .flags = 1U},
+      {.bmin = {-3.2f, -2.0f, 2.95f}, .bmax = {3.2f, 2.0f, 3.2f}, .normal = {0, 0, -1},
+       .albedo = {0.05f, 0.9f, 0.05f}, .emissive = {0.03f, 4.5f, 0.03f}, .flags = 1U},
+      {.bmin = {-3.2f, -2.0f, -3.2f}, .bmax = {-2.95f, 2.0f, 3.2f}, .normal = {1, 0, 0}, .albedo = {0.04f, 0.04f, 0.04f}},
+      {.bmin = {2.95f, -2.0f, -3.2f}, .bmax = {3.2f, 2.0f, 3.2f}, .normal = {-1, 0, 0}, .albedo = {0.04f, 0.04f, 0.04f}},
+  }};
+  const auto cacheDarkClosed = buildGiRoomCache(cfg, slabsDarkClosed, 1U, 1U);
+  const auto cacheGreenBounce = buildGiRoomCache(cfg, slabsGreenCeiling, 2U, 2U);
+
+  const CameraRig camWater = makeLookAt({0.0f, 0.25f, 2.1f}, {0.0f, -1.35f, -1.8f}, {0.0f, 1.0f, 0.0f});
+  const CameraRig camFront = makeLookAt({0.0f, 0.0f, 1.5f}, {0.0f, 0.0f, -2.5f}, {0.0f, 1.0f, 0.0f});
+
+  SceneRenderView view;
+  pipeline.ensureLiveAttachments(view, kExt, false, RenderPath::Deferred, true);
+
+  struct RunOutput {
+    std::vector<std::array<float, 4>> hdr;
+    std::vector<std::uint8_t> rgba;
+    bool hadBlendGiDraws = false;
+  };
+
+  auto runCase = [&](const SceneSurfaceCacheUpload* cache, std::vector<DrawItem> draws, const CameraRig& cam,
+                     std::uint64_t sceneGen, int frames, DiffuseGiMode diffMode, SpecularGiMode specMode,
+                     const EnvironmentLighting* env, std::array<float, 3> shRad, bool withWater,
+                     bool provideWaterGiPipe = true, float probeConstOverride = -1.0f) -> RunOutput {
+    std::vector<std::uint8_t> lastRgba;
+    bool hasBlend = false;
+    for (const auto& d : draws) {
+      if (d.material->alphaMode() == MaterialAlphaMode::Blend) hasBlend = true;
+    }
+    for (int f = 0; f < frames; ++f) {
+      writeCameraNoDirectWithSh(*camBuf.value(), cam, proj, shRad);
+      ViewEffectsSettings fx{};
+      fx.diffuseGiMode = diffMode;
+      fx.specularGiMode = specMode;
+      fx.blackSkyBackground = (env == nullptr);
+
+      auto prep = pipeline.prepareLiveView(
+          view, LiveViewPrepareInput{
+                    .extent = kExt,
+                    .targetFormat = Format::Rgba8Unorm,
+                    .renderPathRequest = RenderPath::Deferred,
+                    .camera = {.view = cam.view, .projection = proj, .worldMatrix = cam.world, .worldPosition = cam.position},
+                    .effects = fx,
+                    .hasEnvironment = (env != nullptr),
+                    .drawItems = draws,
+                    .materialsAddedThisFrame = (f == 0),
+                    .sceneGeneration = sceneGen,
+                    .cameraIdentity = 1,
+                    .enableDeferredPath = true,
+                    .preserveSampleableDepth = withWater,
+                    .diffuseGiSurfaceCache = cache,
+                });
+      REQUIRE(prep.deferredActive);
+      if (probeConstOverride >= 0.0f && prep.deferredHasProbeWorldGi) {
+        view.deferredLive.probeWorld.writeParams(
+            view.deferredLive.probeWorld.makeSceneParams(env != nullptr, 0.0f, probeConstOverride));
+      }
+
+      std::optional<WaterSurfacesInput> waterInput;
+      if (withWater) {
+        waterInput.emplace(WaterSurfacesInput{
+            .hdrTarget = *waterHdr.value(),
+            .copyPipeline = *waterCopyPipe.value(),
+            .waterPipeline = *waterLegacyPipe,
+            .linearSampler = *linearSamp.value(),
+            .depthSampler = *nearestSamp.value(),
+            .gridVertexBuffer = *gridVb.value(),
+            .gridIndexBuffer = *gridIb.value(),
+            .instanceStorageBuffer = *waterSsbo.value(),
+            .fallbackEnvironmentCube = blackCube.get(),
+            .fallbackEnvironmentSampler = linearSamp.value().get(),
+            .pushConstants =
+                WaterSurfacePushConstants{
+                    .inverseRelativeProjection = inverseRelativeProjection(cam.view, proj),
+                    .inverseExtent = {1.0f / float(kExt.width), 1.0f / float(kExt.height)},
+                    .firstInstance = 0,
+                    .flags = 0,
+                },
+            .instanceCount = 1U,
+            .waterGiPipeline = provideWaterGiPipe ? waterGiPipe.get() : nullptr,
+        });
+      }
+
+      auto target = offscreen.value()->acquireTarget();
+      auto cmd = gpu.createCommandList();
+      REQUIRE((target.isOk() && cmd.isOk()));
+      static_cast<void>(pipeline.recordLiveView(
+          view, prep, *cmd.value(), *target.value(),
+          LiveViewRecordBindings{
+              .cameraUniformBuffer = *camBuf.value(),
+              .outputTransformPipeline = *outPipePtr,
+              .drawItems = draws,
+              .shadowCasterDrawItems = draws,
+              .environmentLighting = env,
+              .finalColorState = ResourceState::TransferSource,
+              .blackSkyBackground = (env == nullptr),
+              .waterSurfaces = waterInput ? &*waterInput : nullptr,
+          }));
+      REQUIRE((gpu.submit(std::move(cmd.value()), *target.value()).isOk() && gpu.waitIdle().isOk()));
+      pipeline.commitLiveView(view, prep, true);
+      if (f + 1 == frames) {
+        lastRgba = readbackTarget(gpu, *target.value(), kExt);
+      }
+    }
+    HdrColorTarget& finalHdr = hasBlend && view.deferredLive.blend
+                                   ? *view.deferredLive.blend
+                                   : withWater ? *waterHdr.value() : *view.hdrColorTarget;
+    return {
+        .hdr = readbackHdrLinear(gpu, *rbPipe.value(), finalHdr, *view.deferredLive.sampler, kExt),
+        .rgba = std::move(lastRgba),
+        .hadBlendGiDraws = !view.deferredBlendGiDraws.empty(),
+    };
+  };
+
+  // 1. Water GI: indoor sky-leak suppression, off-screen green bounce, Water SSR, and Legacy bit-identity.
+  {
+    const std::vector<DrawItem> waterFloorOnly{
+        {.mesh = &floorMesh, .material = &darkOpaqueMat, .objectToWorld = idMat}};
+    const std::vector<DrawItem> waterWithRedBack{
+        {.mesh = &floorMesh, .material = &darkOpaqueMat, .objectToWorld = idMat},
+        {.mesh = &backWallMesh, .material = &redEmissiveMat, .objectToWorld = idMat}};
+
+    // 1a. Legacy + SpecOff bit-identity with vs without waterGiPipeline.
+    const auto legNull = runCase(nullptr, waterFloorOnly, camWater, 1U, 1, DiffuseGiMode::Legacy,
+                                 SpecularGiMode::Off, &blueEnv, kBlueSkyRad, true, false);
+    const auto legWithPipe = runCase(nullptr, waterFloorOnly, camWater, 1U, 1, DiffuseGiMode::Legacy,
+                                     SpecularGiMode::Off, &blueEnv, kBlueSkyRad, true, true);
+    CHECK(legNull.rgba == legWithPipe.rgba);
+    const auto waterLegMean = hdrRegionMean(legWithPipe.hdr, kExt, 50, 78, 110, 112);
+    CHECK(waterLegMean[2] > 0.25f);
+    CHECK(waterLegMean[2] > waterLegMean[0] * 3.0f);
+
+    // 1b. Closed dark room + blue sky: ProbeSurfel water_surface_gi blocks indoor sky leak (>75% drop).
+    const auto waterClosedGi = runCase(&cacheDarkClosed, waterFloorOnly, camWater, 1U, 4, DiffuseGiMode::ProbeSurfel,
+                                       SpecularGiMode::Off, &blueEnv, kBlueSkyRad, true);
+    const auto waterClosedMean = hdrRegionMean(waterClosedGi.hdr, kExt, 50, 78, 110, 112);
+    CHECK(waterClosedMean[2] < waterLegMean[2] * 0.25f);
+
+    // 1c. Off-screen green ceiling/walls (no green mesh drawn): ProbeSurfel reflects green bounce on water.
+    const auto waterGreenGi = runCase(&cacheGreenBounce, waterFloorOnly, camWater, 2U, 4, DiffuseGiMode::ProbeSurfel,
+                                      SpecularGiMode::Off, &blueEnv, kBlueSkyRad, true);
+    const auto waterGreenMean = hdrRegionMean(waterGreenGi.hdr, kExt, 50, 78, 110, 112);
+    CHECK(waterGreenMean[1] > 0.25f);
+    CHECK(waterGreenMean[1] > waterGreenMean[0] * 3.0f);
+    CHECK(waterGreenMean[1] > waterGreenMean[2] * 3.0f);
+
+    // 1d. Water SSR: on-screen red back wall reflected under both Legacy+SpecHybrid and ProbeSurfel+SpecHybrid.
+    const auto waterNoSsr = runCase(&cacheDarkClosed, waterWithRedBack, camWater, 1U, 2, DiffuseGiMode::Legacy,
+                                    SpecularGiMode::Off, nullptr, {0.0f, 0.0f, 0.0f}, true);
+    const auto waterLegSsr = runCase(nullptr, waterWithRedBack, camWater, 1U, 2, DiffuseGiMode::Legacy,
+                                     SpecularGiMode::Hybrid, nullptr, {0.0f, 0.0f, 0.0f}, true);
+    const auto waterFullSsr = runCase(&cacheDarkClosed, waterWithRedBack, camWater, 1U, 3, DiffuseGiMode::ProbeSurfel,
+                                      SpecularGiMode::Hybrid, nullptr, {0.0f, 0.0f, 0.0f}, true);
+    const auto noSsrMean = hdrRegionMean(waterNoSsr.hdr, kExt, 55, 72, 105, 104);
+    const auto legSsrMean = hdrRegionMean(waterLegSsr.hdr, kExt, 55, 72, 105, 104);
+    const auto fullSsrMean = hdrRegionMean(waterFullSsr.hdr, kExt, 55, 72, 105, 104);
+    CHECK(legSsrMean[0] > noSsrMean[0] + 0.35f);
+    CHECK(legSsrMean[0] > legSsrMean[1] * 3.0f);
+    CHECK(fullSsrMean[0] > noSsrMean[0] + 0.35f);
+    CHECK(fullSsrMean[0] > fullSsrMean[1] * 3.0f);
+  }
+
+  // 2. Transparent Blend PBR GI: indoor sky-IBL occlusion, off-screen bounce bleed, furnace <2%, Legacy parity.
+  {
+    const std::vector<DrawItem> glossyDraws{
+        {.mesh = &backWallMesh, .material = &darkOpaqueMat, .objectToWorld = idMat},
+        {.mesh = &glassPaneMesh, .material = &glossyGlassMat, .objectToWorld = idMat}};
+    const std::vector<DrawItem> frostedIblDraws{
+        {.mesh = &backWallMesh, .material = &darkOpaqueMat, .objectToWorld = idMat},
+        {.mesh = &glassPaneMesh, .material = &frostedGlassIblMat, .objectToWorld = idMat}};
+    const std::vector<DrawItem> frostedDirectDraws{
+        {.mesh = &backWallMesh, .material = &darkOpaqueMat, .objectToWorld = idMat},
+        {.mesh = &glassPaneMesh, .material = &frostedGlassDirectMat, .objectToWorld = idMat}};
+    const std::vector<DrawItem> furnaceDraws{
+        {.mesh = &backWallMesh, .material = &whiteOpaqueIblMat, .objectToWorld = idMat},
+        {.mesh = &glassPaneMesh, .material = &furnaceGlassIblMat, .objectToWorld = idMat}};
+
+    // 2a. Indoor glossy glass sky-IBL occlusion vs Legacy.
+    const auto glassLeg = runCase(&cacheDarkClosed, glossyDraws, camFront, 1U, 2, DiffuseGiMode::Legacy,
+                                  SpecularGiMode::Off, &blueEnv, kBlueSkyRad, false);
+    CHECK_FALSE(glassLeg.hadBlendGiDraws);
+    const auto glassLegMean = hdrRegionMean(glassLeg.hdr, kExt, 55, 42, 105, 86);
+    CHECK(glassLegMean[2] > 0.04f);
+
+    const auto glassGi = runCase(&cacheDarkClosed, glossyDraws, camFront, 1U, 4, DiffuseGiMode::ProbeSurfel,
+                                 SpecularGiMode::Off, &blueEnv, kBlueSkyRad, false);
+    CHECK(glassGi.hadBlendGiDraws);
+    const auto glassGiMean = hdrRegionMean(glassGi.hdr, kExt, 55, 42, 105, 86);
+    CHECK(glassGiMean[2] < glassLegMean[2] * 0.25f);
+
+    // 2b. Frosted Blend PBR (both pbr_ibl and pbr_direct_lit) receives behind-camera green bounce.
+    const auto frostedIblGi = runCase(&cacheGreenBounce, frostedIblDraws, camFront, 2U, 4, DiffuseGiMode::ProbeSurfel,
+                                      SpecularGiMode::Off, &blueEnv, kBlueSkyRad, false);
+    CHECK(frostedIblGi.hadBlendGiDraws);
+    const auto fIblMean = hdrRegionMean(frostedIblGi.hdr, kExt, 55, 42, 105, 86);
+    CHECK(fIblMean[1] > 0.25f);
+    CHECK(fIblMean[1] > fIblMean[0] * 3.0f);
+    CHECK(fIblMean[1] > fIblMean[2] * 3.0f);
+
+    const auto frostedDirGi = runCase(&cacheGreenBounce, frostedDirectDraws, camFront, 2U, 4, DiffuseGiMode::ProbeSurfel,
+                                      SpecularGiMode::Off, nullptr, {0.0f, 0.0f, 0.0f}, false);
+    CHECK(frostedDirGi.hadBlendGiDraws);
+    const auto fDirMean = hdrRegionMean(frostedDirGi.hdr, kExt, 55, 42, 105, 86);
+    CHECK(fDirMean[1] > 0.20f);
+    CHECK(fDirMean[1] > fDirMean[0] * 3.0f);
+    CHECK(fDirMean[1] > fDirMean[2] * 3.0f);
+
+    // 2c. Uniform white furnace energy conservation (< 2% vs Legacy).
+    const auto furnaceLeg = runCase(&cacheDarkClosed, furnaceDraws, camFront, 1U, 2, DiffuseGiMode::Legacy,
+                                    SpecularGiMode::Off, &whiteEnv, kWhiteSkyRad, false);
+    const auto furnaceGi = runCase(&cacheDarkClosed, furnaceDraws, camFront, 1U, 3, DiffuseGiMode::ProbeWorld,
+                                   SpecularGiMode::Off, &whiteEnv, kWhiteSkyRad, false, true, kFurnaceL);
+    CHECK(furnaceGi.hadBlendGiDraws);
+    const auto fLegMean = hdrRegionMean(furnaceLeg.hdr, kExt, 55, 42, 105, 86);
+    const auto fGiMean = hdrRegionMean(furnaceGi.hdr, kExt, 55, 42, 105, 86);
+    for (int c = 0; c < 3; ++c) {
+      CHECK(fLegMean[c] > 0.30f);
+      CHECK(std::abs(fGiMean[c] - fLegMean[c]) / fLegMean[c] < 0.02f);
+    }
+
+    // 2d. Combined Water + Transparent Blend + ProbeSurfel + SpecHybrid (barrier & Fatal-VVL verification).
+    const std::vector<DrawItem> combinedDraws{
+        {.mesh = &floorMesh, .material = &darkOpaqueMat, .objectToWorld = idMat},
+        {.mesh = &backWallMesh, .material = &redEmissiveMat, .objectToWorld = idMat},
+        {.mesh = &glassPaneMesh, .material = &frostedGlassIblMat, .objectToWorld = idMat}};
+    const auto combinedRes = runCase(&cacheGreenBounce, combinedDraws, camWater, 2U, 3, DiffuseGiMode::ProbeSurfel,
+                                     SpecularGiMode::Hybrid, &blueEnv, kBlueSkyRad, true);
+    CHECK(combinedRes.hadBlendGiDraws);
+    const auto combMean = hdrRegionMean(combinedRes.hdr, kExt, 50, 40, 110, 100);
+    CHECK(combMean[0] + combMean[1] + combMean[2] > 0.1f);
+  }
+
+  view.retire();
+  pipeline.shutdown();
+  REQUIRE(gpu.waitIdle().isOk());
 }

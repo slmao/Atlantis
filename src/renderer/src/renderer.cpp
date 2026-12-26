@@ -691,12 +691,17 @@ struct AmbientOcclusionDrawBinding {
 };
 
 // The ordinary and reflected draw instantiations have no per-draw AO arguments.
-template <DrawView view, bool diffuseGi = false, class... AoBinding>
+struct BlendProbeGiBinding {
+  rhi::Pipeline* pipeline = nullptr;
+  const DeferredProbeWorldGiInput* probeGi = nullptr;
+};
+
+template <DrawView view, bool diffuseGi = false, class... ExtraBinding>
 void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUniformBuffer,
              const EnvironmentLighting* environmentLighting, rhi::ShadowMap& shadowMap,
              rhi::Sampler& shadowMapSampler, const LocalShadowInput* localShadow,
-             const PlanarReflectionInput* planar, rhi::Pipeline* giPipeline, const AoBinding&... aoBinding) {
-  static_assert(sizeof...(AoBinding) <= 1);
+             const PlanarReflectionInput* planar, rhi::Pipeline* giPipeline, const ExtraBinding&... extraBinding) {
+  static_assert(sizeof...(ExtraBinding) <= 1);
   bool receivesPlanar = false;
   if constexpr (view == DrawView::MainWithPlanar) receivesPlanar = item.planarReceiver;
   const bool receivesLocalShadow = localShadow && !receivesPlanar &&
@@ -706,9 +711,14 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
   } else {
     rhi::Pipeline* pipeline = receivesPlanar ? &planar->receiverPipeline
         : receivesLocalShadow ? item.localShadowPipeline : &item.material->pipeline();
-    if constexpr (sizeof...(AoBinding) != 0) {
-      const auto& ao = (aoBinding, ...);
-      if (ao.receiver.pipeline && !receivesPlanar) pipeline = ao.receiver.pipeline;
+    if constexpr (sizeof...(ExtraBinding) != 0) {
+      const auto& extra = (extraBinding, ...);
+      using ExtraT = std::decay_t<decltype(extra)>;
+      if constexpr (std::is_same_v<ExtraT, BlendProbeGiBinding>) {
+        if (extra.pipeline && !receivesPlanar) pipeline = extra.pipeline;
+      } else {
+        if (extra.receiver.pipeline && !receivesPlanar) pipeline = extra.receiver.pipeline;
+      }
     }
     if constexpr (diffuseGi) pipeline = giPipeline;
     if constexpr (view == DrawView::DeferredPassthrough) pipeline = &item.material->pipeline();
@@ -720,10 +730,16 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
   if (receivesPlanar) cmd.bindTexture(planar->textureBinding, planar->color, planar->sampler);
   if (receivesLocalShadow)
     cmd.bindTexture(view == DrawView::DeferredPassthrough ? 2U : item.localShadowBinding, localShadow->atlas, localShadow->sampler);
-  if constexpr (sizeof...(AoBinding) != 0) {
-    const auto& ao = (aoBinding, ...);
-    if (ao.receiver.pipeline && !receivesPlanar) {
-      cmd.bindTexture(ao.receiver.binding, ao.input.visibility, ao.input.sampler);
+  if constexpr (sizeof...(ExtraBinding) != 0) {
+    const auto& extra = (extraBinding, ...);
+    using ExtraT = std::decay_t<decltype(extra)>;
+    if constexpr (std::is_same_v<ExtraT, BlendProbeGiBinding>) {
+      if (extra.pipeline && extra.probeGi && !receivesPlanar) {
+        cmd.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding, extra.probeGi->paramsBuffer);
+        cmd.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding + 1U, extra.probeGi->currProbeBuffer);
+      }
+    } else if (extra.receiver.pipeline && !receivesPlanar) {
+      cmd.bindTexture(extra.receiver.binding, extra.input.visibility, extra.input.sampler);
     }
   }
   // Spec 0016/D3: an untextured Material (sampledTexture() == nullptr)
@@ -1696,8 +1712,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       const std::uint32_t index = drawOrder[cur];
       const DrawItem& item = drawItems[index];
       const bool receivesPlanar = (planar != nullptr) && item.planarReceiver;
+      rhi::Pipeline* blendGiPipe =
+          (!receivesPlanar && item.skinBuffer == nullptr && opaqueProbe && opaqueProbe->probeWorldGi &&
+           index < opaqueProbe->blendGiPipelines.size())
+              ? opaqueProbe->blendGiPipelines[index]
+              : nullptr;
       rhi::Pipeline* instPipeline =
-          (!receivesPlanar && item.skinBuffer == nullptr && instancing &&
+          (!receivesPlanar && blendGiPipe == nullptr && item.skinBuffer == nullptr && instancing &&
            index < instancing->mainPipelinesByDrawItem.size())
               ? instancing->mainPipelinesByDrawItem[index]
               : nullptr;
@@ -1734,7 +1755,11 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
           return;
         }
       }
-      if (planar)
+      if (blendGiPipe != nullptr)
+        drawOne<DrawView::Main>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
+                                localShadow, nullptr, nullptr,
+                                BlendProbeGiBinding{blendGiPipe, opaqueProbe->probeWorldGi});
+      else if (planar)
         drawOne<DrawView::MainWithPlanar>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
                                           shadowMapSampler, localShadow, planar, nullptr);
       else
@@ -2701,10 +2726,17 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     ATLANTIS_CHECK_MSG(depthTarget.isSampleable(), "water_surfaces requires a sampleable main depthTarget");
     const auto waterHdr = builder.declareResource("water_surface_hdr");
     const auto waterPass = builder.declarePass("water_surfaces");
+    const bool waterHasProbe = opaqueProbe && opaqueProbe->probeWorldGi != nullptr;
+    const bool waterHasSsr = opaqueProbe && opaqueProbe->specularGi != nullptr;
+    const bool waterUseGi = (waterHasProbe || waterHasSsr) && waterSurfaces->waterGiPipeline != nullptr;
     builder.reads(waterPass, postResource, rhi::ResourceState::ShaderRead);
     builder.reads(waterPass, depthResource, rhi::ResourceState::ShaderRead);
+    if (waterUseGi && waterHasProbe && pwCurrProbeRes) {
+      builder.reads(waterPass, *pwCurrProbeRes, rhi::ResourceState::FragmentStorageRead);
+    }
     builder.writes(waterPass, waterHdr, rhi::ResourceState::ColorAttachmentOutput);
-    builder.setExecute(waterPass, [&, waterSurfaces, input = postColor](rhi::CommandList& cmd) {
+    builder.setExecute(waterPass, [&, waterSurfaces, opaqueProbe, waterUseGi, waterHasProbe, waterHasSsr,
+                                   blackSkyBackground, input = postColor](rhi::CommandList& cmd) {
       {
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
         ATL_PROFILE_GPU_SCOPE(cmd, "Water surfaces HDR copy");
@@ -2718,8 +2750,23 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
       ATL_PROFILE_GPU_SCOPE(cmd, "Water surfaces");
 #endif
-      drawStats.mainPassDrawCalls +=
-          recordWaterSurfaces(cmd, cameraUniformBuffer, *input, depthTarget, *waterSurfaces, environmentLighting);
+      rhi::Buffer* giParams = nullptr;
+      rhi::Buffer* giSlots = nullptr;
+      std::uint32_t giFlags = 0U;
+      if (waterUseGi) {
+        if (waterHasProbe) {
+          giParams = &opaqueProbe->probeWorldGi->paramsBuffer;
+          giSlots = &opaqueProbe->probeWorldGi->currProbeBuffer;
+          giFlags |= kWaterSurfaceFlagProbeGi;
+        } else {
+          giParams = &opaqueProbe->specularGi->dummyWorldParamsBuffer;
+          giSlots = &opaqueProbe->specularGi->dummySlotBuffer;
+        }
+        if (waterHasSsr) giFlags |= kWaterSurfaceFlagSpecularGi;
+        if (blackSkyBackground) giFlags |= kWaterSurfaceFlagBlackSky;
+      }
+      drawStats.mainPassDrawCalls += recordWaterSurfaces(cmd, cameraUniformBuffer, *input, depthTarget, *waterSurfaces,
+                                                         environmentLighting, giParams, giSlots, giFlags);
     });
     ++bloomResourceBase;
     postResource = waterHdr;
@@ -2781,6 +2828,9 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.reads(blend, shadowMapResource, rhi::ResourceState::ShaderRead);
     if (opaqueProbeAtlas) builder.reads(blend, *opaqueProbeAtlas, rhi::ResourceState::ShaderRead);
     if (deferredBlendReflection) builder.reads(blend, *deferredBlendReflection, rhi::ResourceState::ShaderRead);
+    if (pwCurrProbeRes && !opaqueProbe->blendGiPipelines.empty()) {
+      builder.reads(blend, *pwCurrProbeRes, rhi::ResourceState::FragmentStorageRead);
+    }
     builder.writes(blend, afterBlend, rhi::ResourceState::ColorAttachmentOutput);
     auto& copy = temporal ? temporal->composite : *opaqueProbe->blendCopy;
     auto& sampler = temporal ? temporal->point : opaqueProbe->recordSampler;

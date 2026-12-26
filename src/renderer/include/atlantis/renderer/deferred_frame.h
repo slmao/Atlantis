@@ -71,6 +71,8 @@ struct DeferredFrameInput {
   const DeferredDiffuseGiInput* diffuseGi = nullptr;
   const DeferredProbeWorldGiInput* probeWorldGi = nullptr;
   const DeferredSpecularGiInput* specularGi = nullptr;
+  // Spec 0320 / ADR 0354: per-draw-item WorldProbe GI pipelines for eligible MaterialAlphaMode::Blend draws.
+  std::span<rhi::Pipeline* const> blendGiPipelines{};
 };
 
 }  // namespace atlantis::renderer

@@ -151,6 +151,13 @@ Sampler2D metallicRoughnessSampler;
 static const float kPointLightDistanceEpsilon = 1e-4;
 [[vk::constant_id(1)]] const bool kPremultiplyDiffuseAlpha = false;
 #include "../common/pbr_surface.slang"
+#ifdef ATLANTIS_TRANSPARENT_GI
+#include "../diffuse_gi/roma_common.slang"
+[[vk::binding(10, 0)]]
+StructuredBuffer<WorldProbeParams> probeParamsBuf;
+[[vk::binding(11, 0)]]
+StructuredBuffer<WorldProbeSlot> probeSlots;
+#endif
 
 #include "../common/directional_shadow.slang"
 
@@ -356,6 +363,13 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFa
     float NoV = saturate(dot(N, V));
     float3 fresnel = F0 + (1.0 - F0) * pow(1.0 - NoV, 5.0);
     accumulated += planarReflection(input.position.xy, float3(0.0)) * fresnel;
+#elif defined(ATLANTIS_TRANSPARENT_GI)
+    float4 worldDiff = evaluateWorldProbeDualCascade(probeParamsBuf, probeSlots, input.worldPosition, N, V);
+    float3 diffuseGi = (diffuseColor / kPi) * (worldDiff.rgb * saturate(worldDiff.a));
+    accumulated += diffuseGi;
+    if (kPremultiplyDiffuseAlpha) {
+        premultDiffuse += diffuseGi;
+    }
 #endif
     surface.emissive = evaluatePbrEmission(pushConstants.emissiveFactor, emissiveSampler.Sample(input.uv).rgb);
     float3 color = accumulated + surface.emissive;

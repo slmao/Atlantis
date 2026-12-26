@@ -46,6 +46,9 @@ static_assert(offsetof(WaterSurfaceGpuRecord, lightingAndTime) == 160);
 static_assert(offsetof(WaterSurfaceGpuRecord, reflectionParams) == 176);
 
 inline constexpr std::uint32_t kWaterSurfaceFlagHasEnvironment = 1u << 0;
+inline constexpr std::uint32_t kWaterSurfaceFlagProbeGi = 1u << 1;
+inline constexpr std::uint32_t kWaterSurfaceFlagSpecularGi = 1u << 2;
+inline constexpr std::uint32_t kWaterSurfaceFlagBlackSky = 1u << 3;
 
 // Normative 80-byte push constant payload for shaders/water_surface/water_surface.slang.
 struct WaterSurfacePushConstants {
@@ -80,6 +83,8 @@ struct WaterSurfacesInput {
   const rhi::Sampler* fallbackEnvironmentSampler = nullptr;
   WaterSurfacePushConstants pushConstants{};
   std::uint32_t instanceCount = 0;
+  // Spec 0325 / ADR 0359: optional GI-enabled water pipeline (fragmentStorageBufferCount = 3).
+  rhi::Pipeline* waterGiPipeline = nullptr;
 };
 
 inline constexpr std::uint32_t kWaterSurfaceGridCells = 64U;
@@ -102,6 +107,9 @@ inline constexpr std::uint32_t kWaterSurfaceGridIndexCount =
                                                 const rhi::HdrColorTarget& sceneColor,
                                                 const rhi::Texture& depthTarget,
                                                 const WaterSurfacesInput& water,
-                                                const EnvironmentLighting* environmentLighting = nullptr);
+                                                const EnvironmentLighting* environmentLighting = nullptr,
+                                                rhi::Buffer* giProbeParams = nullptr,
+                                                rhi::Buffer* giProbeSlots = nullptr,
+                                                std::uint32_t giFlags = 0U);
 
 }  // namespace atlantis::renderer

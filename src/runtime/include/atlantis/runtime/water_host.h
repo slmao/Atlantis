@@ -63,7 +63,8 @@ class WaterHost {
   static constexpr std::uint32_t kMaxWaterSurfaces = 16;
 
   void setShaderPaths(std::string waterVertexSpirvPath, std::string waterFragmentSpirvPath,
-                      std::string copyVertexSpirvPath, std::string copyFragmentSpirvPath);
+                      std::string copyVertexSpirvPath, std::string copyFragmentSpirvPath,
+                      std::string waterGiFragmentSpirvPath = {});
 
   // Atomically validates and replaces active water surfaces; leaves existing list untouched on failure.
   [[nodiscard]] bool setWaterSurfaces(std::span<const WaterSurfaceCommand> commands);
@@ -97,6 +98,7 @@ class WaterHost {
 
   std::string waterVertexSpirvPath_;
   std::string waterFragmentSpirvPath_;
+  std::string waterGiFragmentSpirvPath_;
   std::string copyVertexSpirvPath_;
   std::string copyFragmentSpirvPath_;
 
@@ -112,6 +114,7 @@ class WaterHost {
   std::unique_ptr<atlantis::rhi::Pipeline> copyPipeline_;
   std::unique_ptr<atlantis::rhi::Pipeline> blendCopyPipeline_;
   std::unique_ptr<atlantis::rhi::Pipeline> waterPipeline_;
+  std::unique_ptr<atlantis::rhi::Pipeline> waterGiPipeline_;
   std::unique_ptr<atlantis::rhi::HdrColorTarget> waterHdrTarget_;
   std::unique_ptr<atlantis::rhi::HdrColorTarget> blendContinuationTarget_;
   atlantis::rhi::Extent2D targetExtent_{};
