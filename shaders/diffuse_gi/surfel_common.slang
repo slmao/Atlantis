@@ -52,12 +52,105 @@ static const uint kMetaTileOverflowCount = 12u;
 static const uint kMetaFreeStackBase = 16u;
 static const uint kMetaUpdateQueueBase = 16u + kSurfelMaxCount;
 
-// SurfelGpu::geomAndState.y flag bits.
+// SurfelGpu::geomAndState.y flag bits (bits[24..31] = attached dynamic rigid-body slot in [0..255], Spec 0326).
 static const uint kSurfelFlagActive = 1u;
 static const uint kSurfelFlagDirty = 2u;
 static const uint kSurfelFlagVisible = 4u;
 static const uint kSurfelFlagHasValidIrr = 8u;
 static const uint kSurfelFlagCosineMode = 16u;
+
+// Spec 0326 / ADR 0360: Dynamic rigid-body Surfel attachment constants & 128-byte table entry.
+static const uint kSurfelMaxDynamicBodies = 255u;
+static const uint kSurfelBodyFlagActive = 1u;
+static const uint kSurfelBodyFlagMoved = 2u;
+static const uint kSurfelBodyFlagRecycled = 4u;
+static const uint kSurfelBodyFlagNewlyPromoted = 8u;
+static const uint kSurfelFrameFlagHasNewlyPromoted = 16u;
+
+struct SurfelDynamicBodyGpu {
+    float4 deltaRow0;
+    float4 deltaRow1;
+    float4 deltaRow2;
+    float4 worldToLocalRow0;
+    float4 worldToLocalRow1;
+    float4 worldToLocalRow2;
+    float4 localBoundsMinAndFlags;    // xyz = localMin, w = asfloat(flags)
+    float4 localBoundsMaxAndMoveMag;  // xyz = localMax, w = moveMag
+};
+
+float3 transformPoint3x4(float4 r0, float4 r1, float4 r2, float3 p) {
+    float4 p4 = float4(p, 1.0);
+    return float3(dot(r0, p4), dot(r1, p4), dot(r2, p4));
+}
+
+float3 transformNormal3x3(float3 r0, float3 r1, float3 r2, float3 n) {
+    float3 c0 = float3(r0.x, r1.x, r2.x);
+    float3 c1 = float3(r0.y, r1.y, r2.y);
+    float3 c2 = float3(r0.z, r1.z, r2.z);
+    float3 k0 = cross(c1, c2);
+    float3 k1 = cross(c2, c0);
+    float3 k2 = cross(c0, c1);
+    float det = dot(c0, k0);
+    float3 outN = k0 * n.x + k1 * n.y + k2 * n.z;
+    if (det < 0.0) outN = -outN;
+    float len2 = dot(outN, outN);
+    return (isfinite(len2) && len2 > 1e-12) ? (outN * rsqrt(len2)) : n;
+}
+
+bool pointInsideBodyObb(SurfelDynamicBodyGpu body, float3 worldPos, float3 worldN, out float outVolume) {
+    outVolume = 1e30;
+    float3 bMin = body.localBoundsMinAndFlags.xyz;
+    float3 bMax = body.localBoundsMaxAndMoveMag.xyz;
+    float3 size = max(bMax - bMin, float3(1e-4));
+    float3 lp = transformPoint3x4(body.worldToLocalRow0, body.worldToLocalRow1, body.worldToLocalRow2, worldPos);
+    float3 pad = float3(length(body.worldToLocalRow0.xyz),
+                        length(body.worldToLocalRow1.xyz),
+                        length(body.worldToLocalRow2.xyz)) * 0.025;
+    if (any(lp < (bMin - pad)) || any(lp > (bMax + pad))) return false;
+
+    // Outer-face inward-normal guard: reject static floor/wall surfels touching the exterior of thick OBBs.
+    float3 ln = transformNormal3x3(body.worldToLocalRow0.xyz, body.worldToLocalRow1.xyz,
+                                   body.worldToLocalRow2.xyz, worldN);
+    float3 center = 0.5 * (bMin + bMax);
+    float3 halfExt = 0.5 * size;
+    float3 rel = lp - center;
+    float3 faceTol = min(pad * 2.0, halfExt * 0.35 + 1e-4);
+    if (halfExt.x > pad.x * 2.5) {
+        if (rel.x <= -halfExt.x + faceTol.x && ln.x > 0.5) return false;
+        if (rel.x >=  halfExt.x - faceTol.x && ln.x < -0.5) return false;
+    }
+    if (halfExt.y > pad.y * 2.5) {
+        if (rel.y <= -halfExt.y + faceTol.y && ln.y > 0.5) return false;
+        if (rel.y >=  halfExt.y - faceTol.y && ln.y < -0.5) return false;
+    }
+    if (halfExt.z > pad.z * 2.5) {
+        if (rel.z <= -halfExt.z + faceTol.z && ln.z > 0.5) return false;
+        if (rel.z >=  halfExt.z - faceTol.z && ln.z < -0.5) return false;
+    }
+
+    float detInv = abs(dot(body.worldToLocalRow0.xyz,
+                           cross(body.worldToLocalRow1.xyz, body.worldToLocalRow2.xyz)));
+    outVolume = (size.x * size.y * size.z) / max(detInv, 1e-6);
+    return true;
+}
+
+uint findTightestDynamicBody(StructuredBuffer<SurfelDynamicBodyGpu> dynamicBodies, uint maxSlot,
+                             float3 worldPos, float3 worldN) {
+    uint bestSlot = 0u;
+    float bestVol = 1e30;
+    [loop]
+    for (uint slot = 1u; slot <= maxSlot; ++slot) {
+        SurfelDynamicBodyGpu body = dynamicBodies[slot];
+        uint bFlags = asuint(body.localBoundsMinAndFlags.w);
+        if ((bFlags & kSurfelBodyFlagActive) == 0u || (bFlags & kSurfelBodyFlagRecycled) != 0u) continue;
+        float vol;
+        if (pointInsideBodyObb(body, worldPos, worldN, vol) && vol < bestVol) {
+            bestVol = vol;
+            bestSlot = slot;
+        }
+    }
+    return bestSlot;
+}
 
 // 64-byte persistent world-space Surfel (4 x uint4 for coalesced fragment/compute access).
 struct SurfelGpu {

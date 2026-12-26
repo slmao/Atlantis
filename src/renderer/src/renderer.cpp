@@ -2370,6 +2370,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         cmd.bindComputeStorageBuffer(3, *s.poolBuffer);
         cmd.bindComputeStorageBuffer(4, *s.metaBuffer);
         cmd.bindComputeStorageBuffer(5, *s.tileScratchBuffer);
+        cmd.bindComputeStorageBuffer(6, *s.dynamicBodiesBuffer);
         cmd.dispatch(surfelGroups, 1U, 1U);
       });
 
@@ -2443,6 +2444,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         cmd.bindComputeStorageBuffer(7, *s.poolBuffer);
         cmd.bindComputeStorageBuffer(8, *s.metaBuffer);
         cmd.bindComputeStorageBuffer(9, *s.rawIrrBuffer);
+        cmd.bindComputeStorageBuffer(10, *s.dynamicBodiesBuffer);
         cmd.dispatch(s.tilesX, s.tilesY, 1U);
       });
 

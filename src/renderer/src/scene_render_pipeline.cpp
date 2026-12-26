@@ -1076,6 +1076,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
         if (pw.lastSceneGeneration != input.sceneGeneration) {
           pw.resetSurfelPool();
         }
+        pw.updateSurfelDynamicBodies(input.drawItems, input.sceneGeneration);
         pw.writeSurfelParams(pw.makeSurfelParams(out.beautyCamera.view, out.beautyCamera.projection,
                                                  out.beautyCamera.worldPosition, input.sceneGeneration));
       } else if (pw.screenProbeEnabled) {
