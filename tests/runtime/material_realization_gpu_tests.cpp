@@ -1952,3 +1952,139 @@ TEST_CASE("Spec 0288: Deferred + ProbeHybrid renders shared ARM, MR-only neutral
           "[runtime][gpu][material_realization][spec0288_deferred]") {
   runSpec0288RuntimeE2e(atlantis::runtime::RenderPath::Deferred, atlantis::runtime::DiffuseGiMode::ProbeHybrid);
 }
+
+namespace {
+
+void runSpec0320TerrainSplatRuntimeE2e(atlantis::runtime::RenderPath pathMode, atlantis::runtime::DiffuseGiMode giMode) {
+  namespace as = atlantis::asset_system;
+  TempDirGuard dir(pathMode == atlantis::runtime::RenderPath::Deferred ? "spec0320_terrain_e2e_deferred"
+                                                                       : "spec0320_terrain_e2e_forward");
+  const CookedMeshFixture mesh = cookFixtureMesh(dir.path, "meshes/terrain.mesh.txt");
+  const auto cookTex = [&](const std::string& logicalPath, as::TextureColorSpace cs,
+                           std::array<std::uint8_t, 4> rgba) {
+    constexpr std::uint32_t kExtent = 8;
+    std::vector<std::uint8_t> pixels(kExtent * kExtent * 4);
+    for (std::size_t i = 0; i < pixels.size(); i += 4)
+      for (std::size_t c = 0; c < 4; ++c) pixels[i + c] = rgba[c];
+    const fs::path artifactPath = dir.path / (logicalPath + ".atex");
+    const fs::path metadataPath = dir.path / (logicalPath + ".atex.meta.txt");
+    REQUIRE(cookTexture(pixels.data(), kExtent, kExtent, 4, cs, logicalPath, testAssetGuid(logicalPath), artifactPath,
+                        metadataPath)
+                .isOk());
+    return CookedTextureFixture{artifactPath, metadataPath};
+  };
+  const auto splatTex = cookTex("textures/splat_unorm.png", as::TextureColorSpace::Unorm, {200, 55, 0, 0});
+  const auto macroTex = cookTex("textures/macro_srgb.png", as::TextureColorSpace::Srgb, {188, 188, 188, 255});
+  const auto albedoAtlas = cookTex("textures/albedo_height_srgb.png", as::TextureColorSpace::Srgb, {140, 150, 110, 180});
+  const auto normalAtlas = cookTex("textures/normal_unorm.png", as::TextureColorSpace::Unorm, {128, 128, 255, 255});
+  const auto armAtlas = cookTex("textures/arm_unorm.png", as::TextureColorSpace::Unorm, {220, 210, 0, 255});
+
+  const fs::path matSrc = dir.path / "src/terrain.material.txt";
+  writeFile(matSrc,
+            "atlantis_material_source_version: 16\nkind: pbr_terrain_splat\n"
+            "texture: " + as::toString(testAssetGuid("textures/splat_unorm.png")) + "\n"
+            "filter: linear\naddress_mode: clamp_to_edge\nbase_color_factor: 1 1 1 1\n"
+            "metallic_factor: 0\nroughness_factor: 1\n"
+            "macro_tint_map: " + as::toString(testAssetGuid("textures/macro_srgb.png")) + "\n"
+            "layer_albedo_height_atlas: " + as::toString(testAssetGuid("textures/albedo_height_srgb.png")) + "\n"
+            "layer_normal_atlas: " + as::toString(testAssetGuid("textures/normal_unorm.png")) + "\n"
+            "layer_arm_atlas: " + as::toString(testAssetGuid("textures/arm_unorm.png")) + "\n"
+            "layer_tiling: 0.15 0.2 0.25 0.18\nheight_contrast: 0.14\nmacro_strength: 1\n"
+            "normal_strength: 1\ntiling_space: world_xz\n");
+  const fs::path matArt = dir.path / "materials/terrain.amaterial";
+  const fs::path matMeta = dir.path / "materials/terrain.amaterial.meta.txt";
+  REQUIRE(cookMaterial(matSrc.string(), "materials/terrain.material.txt",
+                       testAssetGuid("materials/terrain.material.txt"), matArt.string(), matMeta.string())
+              .isOk());
+
+  const std::string sceneSrc =
+      "atlantis_scene_source_version: 7\nnode_count: 3\nactive_camera: 1\n"
+      "node: node_id=1" + testNodeGuidToken(1) +
+      " parent=none position=0.0 0.5 3.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 "
+      "camera_fov_y=1.0472 camera_near_z=0.1 camera_far_z=100.0\n"
+      "node: node_id=2" + testNodeGuidToken(2) +
+      " parent=none position=0.0 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=" +
+      as::toString(testAssetGuid("meshes/terrain.mesh.txt")) + " material=" +
+      as::toString(testAssetGuid("materials/terrain.material.txt")) + "\n"
+      "node: node_id=3" + testNodeGuidToken(3) +
+      " parent=none position=0.0 0.0 0.0 rotation=0.5 -0.6 0.0 scale=1.0 1.0 1.0 "
+      "light=directional color=1.0 0.95 0.9 intensity=2.0\n";
+  const fs::path sceneSrcPath = dir.path / "terrain_e2e.scene.txt";
+  writeFile(sceneSrcPath, sceneSrc);
+  const fs::path sceneArt = dir.path / "terrain_e2e.ascene";
+  const fs::path sceneMeta = dir.path / "terrain_e2e.ascene.meta.txt";
+  REQUIRE(cookScene(sceneSrcPath.string(), testAssetGuid("scene"), sceneArt.string(), sceneMeta.string()).isOk());
+
+  const auto makeRec = [&](as::CatalogAssetType type, const std::string& logicalPath, const fs::path& artifact,
+                           const fs::path& meta, std::uint32_t artSchema, std::optional<std::uint32_t> srcSchema,
+                           std::vector<as::AssetGuid> deps) {
+    as::AssetCatalogRecord r;
+    r.guid = testAssetGuid(logicalPath);
+    r.assetId = as::assetKey(r.guid);
+    r.type = type;
+    r.source = {as::CatalogRoot::Assets, logicalPath, ""};
+    r.artifact = fs::relative(artifact, dir.path).generic_string();
+    r.metadata = fs::relative(meta, dir.path).generic_string();
+    r.artifactSchema = artSchema;
+    r.sourceSchema = srcSchema;
+    r.tool = "test";
+    r.dependencies = std::move(deps);
+    return r;
+  };
+  const fs::path catalogPath = dir.path / "catalog.txt";
+  writeFile(catalogPath, as::serializeAssetCatalog({
+      makeRec(as::CatalogAssetType::Scene, "scene", sceneArt, sceneMeta, as::kSceneArtifactSchemaVersion, std::nullopt,
+              {testAssetGuid("meshes/terrain.mesh.txt"), testAssetGuid("materials/terrain.material.txt")}),
+      makeRec(as::CatalogAssetType::Mesh, "meshes/terrain.mesh.txt", mesh.artifactPath, mesh.metadataPath,
+              as::kMeshArtifactSchemaVersion, std::nullopt, {}),
+      makeRec(as::CatalogAssetType::Material, "materials/terrain.material.txt", matArt, matMeta,
+              as::kTerrainSplatMaterialArtifactSchemaVersion, as::kTerrainSplatMaterialSourceSchemaVersion,
+              {testAssetGuid("textures/splat_unorm.png"), testAssetGuid("textures/macro_srgb.png"),
+               testAssetGuid("textures/albedo_height_srgb.png"), testAssetGuid("textures/normal_unorm.png"),
+               testAssetGuid("textures/arm_unorm.png")}),
+      makeRec(as::CatalogAssetType::Texture, "textures/splat_unorm.png", splatTex.artifactPath, splatTex.metadataPath,
+              as::kTextureArtifactSchemaVersion, std::nullopt, {}),
+      makeRec(as::CatalogAssetType::Texture, "textures/macro_srgb.png", macroTex.artifactPath, macroTex.metadataPath,
+              as::kTextureArtifactSchemaVersion, std::nullopt, {}),
+      makeRec(as::CatalogAssetType::Texture, "textures/albedo_height_srgb.png", albedoAtlas.artifactPath,
+              albedoAtlas.metadataPath, as::kTextureArtifactSchemaVersion, std::nullopt, {}),
+      makeRec(as::CatalogAssetType::Texture, "textures/normal_unorm.png", normalAtlas.artifactPath,
+              normalAtlas.metadataPath, as::kTextureArtifactSchemaVersion, std::nullopt, {}),
+      makeRec(as::CatalogAssetType::Texture, "textures/arm_unorm.png", armAtlas.artifactPath, armAtlas.metadataPath,
+              as::kTextureArtifactSchemaVersion, std::nullopt, {}),
+  }));
+
+  BootstrapConfig cfg;
+  cfg.applicationName = "Spec 0320 Terrain Splat E2E";
+  cfg.shaderManifestPath = ATLANTIS_RUNTIME_SHADER_MANIFEST_PATH;
+  cfg.assetArtifactPath = ATLANTIS_RUNTIME_ASSET_ARTIFACT_PATH;
+  cfg.assetMetadataPath = ATLANTIS_RUNTIME_ASSET_METADATA_PATH;
+  cfg.assetCatalogPath = catalogPath.string();
+  cfg.sceneAsset = testAssetGuid("scene");
+  cfg.environmentArtifactPath = ATLANTIS_RUNTIME_ENVIRONMENT_ARTIFACT_PATH;
+  cfg.environmentMetadataPath = ATLANTIS_RUNTIME_ENVIRONMENT_METADATA_PATH;
+  cfg.renderPath = pathMode;
+  cfg.diffuseGiMode = giMode;
+  cfg.enableValidationLayers = true;
+  cfg.requestedClientWidth = 320;
+  cfg.requestedClientHeight = 180;
+  auto appResult = atlantis::runtime::createRuntimeApplication(cfg);
+  REQUIRE(appResult.isOk());
+  auto app = std::move(appResult.value());
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  REQUIRE(app.shutdown() == atlantis::runtime::RuntimeExitReason::Success);
+}
+
+}  // namespace
+
+TEST_CASE("Spec 0320: Forward IBL loads and renders cooked v16 pbr_terrain_splat through AssetCatalog under Fatal VVL",
+          "[runtime][gpu][material_realization][spec0320_forward]") {
+  runSpec0320TerrainSplatRuntimeE2e(atlantis::runtime::RenderPath::Forward, atlantis::runtime::DiffuseGiMode::Legacy);
+}
+
+TEST_CASE("Spec 0320: Deferred + ProbeHybrid loads and renders cooked v16 pbr_terrain_splat through AssetCatalog under Fatal VVL",
+          "[runtime][gpu][material_realization][spec0320_deferred]") {
+  runSpec0320TerrainSplatRuntimeE2e(atlantis::runtime::RenderPath::Deferred, atlantis::runtime::DiffuseGiMode::ProbeHybrid);
+}
