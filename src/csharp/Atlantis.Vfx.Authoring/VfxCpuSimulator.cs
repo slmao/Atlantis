@@ -25,6 +25,21 @@ public sealed record VfxSimulatedParticle(
     float NormalizedAge = 0.0f,
     float AgeSeconds = 0.0f);
 
+public sealed record VfxCollisionEventMarker(
+    string EmitterId,
+    Vector3 Position,
+    VfxCollisionKind Mode,
+    float ImpactSpeed,
+    uint Tick = 0u);
+
+public sealed record VfxSubEmitterEventMarker(
+    string SourceEmitterId,
+    string TargetEmitterId,
+    VfxSubEmitterTriggerKind Trigger,
+    Vector3 OriginPosition,
+    uint SpawnCount,
+    uint Tick = 0u);
+
 public sealed record VfxTickSnapshot(
     uint Tick,
     int TotalLive,
@@ -33,7 +48,9 @@ public sealed record VfxTickSnapshot(
     IReadOnlyDictionary<string, ulong> EmitterTrajectoryHashes,
     uint SpawnRejected,
     ulong SubEmitterSpawns = 0UL,
-    ulong TotalCollisions = 0UL);
+    ulong TotalCollisions = 0UL,
+    IReadOnlyList<VfxCollisionEventMarker>? CollisionMarkers = null,
+    IReadOnlyList<VfxSubEmitterEventMarker>? SubEmitterMarkers = null);
 
 public sealed record VfxSimulationSummary(
     string DocumentId,
@@ -253,6 +270,9 @@ public static class VfxCpuSimulator
                 tintOverride = new Vector3(param.DefaultValue[0], param.DefaultValue[1], param.DefaultValue[2]);
         }
 
+        const int MaxWindowMarkers = 64;
+        const uint MarkerWindowTicks = 5u;
+
         int peakLive = 0;
         long totalCumulative = 0L;
         uint spawnRejected = 0u;
@@ -260,8 +280,22 @@ public static class VfxCpuSimulator
         ulong collisionEvents = 0UL;
         var snapshots = new Dictionary<int, VfxTickSnapshot>();
         var pendingSubEmits = new List<SubEmitEvent>();
+        var recentCollisions = new List<VfxCollisionEventMarker>();
+        var recentSubEmits = new List<VfxSubEmitterEventMarker>();
 
-        void EnqueueSubEmits(int srcIdx, in LiveParticle parentPt, VfxSubEmitterTriggerKind trigger)
+        void RecordCollisionMarker(VfxCollisionEventMarker marker)
+        {
+            if (recentCollisions.Count >= MaxWindowMarkers) recentCollisions.RemoveAt(0);
+            recentCollisions.Add(marker);
+        }
+
+        void RecordSubEmitMarker(VfxSubEmitterEventMarker marker)
+        {
+            if (recentSubEmits.Count >= MaxWindowMarkers) recentSubEmits.RemoveAt(0);
+            recentSubEmits.Add(marker);
+        }
+
+        void EnqueueSubEmits(int srcIdx, in LiveParticle parentPt, VfxSubEmitterTriggerKind trigger, uint tick)
         {
             if (parentPt.Depth >= VfxBinaryCompiler.MaxSubEmitterDepth) return;
             VfxEmitterModel srcEm = doc.Emitters[srcIdx];
@@ -291,6 +325,8 @@ public static class VfxCpuSimulator
                     InheritVelocity = rule.InheritVelocity,
                     InheritColor = rule.InheritColor,
                 });
+                RecordSubEmitMarker(new VfxSubEmitterEventMarker(
+                    srcEm.Id, tgtEm.Id, trigger, parentPt.Position, rule.SpawnCount, tick));
             }
         }
 
@@ -385,12 +421,20 @@ public static class VfxCpuSimulator
             };
             st.Particles.Add(pt);
             if (subEv.HasValue) subEmitterSpawns++;
-            EnqueueSubEmits(emitterIdx, in pt, VfxSubEmitterTriggerKind.OnBirth);
+            EnqueueSubEmits(emitterIdx, in pt, VfxSubEmitterTriggerKind.OnBirth, tick);
         }
 
         for (uint t = 0u; t <= maxTick; ++t)
         {
             pendingSubEmits.Clear();
+            if (recentCollisions.Count > 0)
+            {
+                recentCollisions.RemoveAll(m => m.Tick + MarkerWindowTicks <= t);
+            }
+            if (recentSubEmits.Count > 0)
+            {
+                recentSubEmits.RemoveAll(m => m.Tick + MarkerWindowTicks <= t);
+            }
             for (int eIdx = 0; eIdx < doc.Emitters.Count; ++eIdx)
             {
                 VfxEmitterModel em = doc.Emitters[eIdx];
@@ -404,7 +448,7 @@ public static class VfxCpuSimulator
                     if (pt.BirthTick + pt.LifeTicks <= t)
                     {
                         if (em.RenderMode != VfxRenderKind.Ribbon)
-                            EnqueueSubEmits(eIdx, in pt, VfxSubEmitterTriggerKind.OnDeath);
+                            EnqueueSubEmits(eIdx, in pt, VfxSubEmitterTriggerKind.OnDeath, t);
                         continue;
                     }
                     st.Particles[write++] = pt;
@@ -490,10 +534,12 @@ public static class VfxCpuSimulator
                         {
                             float impactVy = -pt.Velocity.Y;
                             collisionEvents++;
+                            var impactPos = new Vector3(pt.Position.X, floorY, pt.Position.Z);
+                            RecordCollisionMarker(new VfxCollisionEventMarker(em.Id, impactPos, em.CollisionMode, impactVy, t));
                             if (em.CollisionMode == VfxCollisionKind.Kill)
                             {
-                                pt.Position = new Vector3(pt.Position.X, floorY, pt.Position.Z);
-                                EnqueueSubEmits(eIdx, in pt, VfxSubEmitterTriggerKind.OnCollision);
+                                pt.Position = impactPos;
+                                EnqueueSubEmits(eIdx, in pt, VfxSubEmitterTriggerKind.OnCollision, t);
                                 killedByCollision = true;
                             }
                             else
@@ -501,12 +547,12 @@ public static class VfxCpuSimulator
                                 float tangKeep = 1.0f - em.CollisionFriction;
                                 float newVy = impactVy * em.CollisionBounce;
                                 if (newVy < 0.15f) newVy = 0.0f;
-                                pt.Position = new Vector3(pt.Position.X, floorY, pt.Position.Z);
+                                pt.Position = impactPos;
                                 pt.Velocity = new Vector3(pt.Velocity.X * tangKeep, newVy, pt.Velocity.Z * tangKeep);
                                 pt.AngularVelocity *= tangKeep;
                                 if (impactVy >= 0.45f)
                                 {
-                                    EnqueueSubEmits(eIdx, in pt, VfxSubEmitterTriggerKind.OnCollision);
+                                    EnqueueSubEmits(eIdx, in pt, VfxSubEmitterTriggerKind.OnCollision, t);
                                 }
                             }
                         }
@@ -572,7 +618,15 @@ public static class VfxCpuSimulator
 
             if (requestedKeyframes.Contains((int)t))
             {
-                snapshots[(int)t] = BuildSnapshot(doc, states, t, spawnRejected, subEmitterSpawns, collisionEvents, intensityOverride, tintOverride);
+                IReadOnlyList<VfxCollisionEventMarker> colSnap = recentCollisions.Count == 0
+                    ? Array.Empty<VfxCollisionEventMarker>()
+                    : recentCollisions.ToArray();
+                IReadOnlyList<VfxSubEmitterEventMarker> subSnap = recentSubEmits.Count == 0
+                    ? Array.Empty<VfxSubEmitterEventMarker>()
+                    : recentSubEmits.ToArray();
+                snapshots[(int)t] = BuildSnapshot(
+                    doc, states, t, spawnRejected, subEmitterSpawns, collisionEvents, intensityOverride, tintOverride,
+                    colSnap, subSnap);
             }
         }
 
@@ -599,7 +653,9 @@ public static class VfxCpuSimulator
         ulong subEmitterSpawns,
         ulong collisionEvents,
         float intensityOverride,
-        Vector3 tintOverride)
+        Vector3 tintOverride,
+        IReadOnlyList<VfxCollisionEventMarker> collisionMarkers,
+        IReadOnlyList<VfxSubEmitterEventMarker> subEmitterMarkers)
     {
         var liveByEmitter = new Dictionary<string, int>(StringComparer.Ordinal);
         var particles = new List<VfxSimulatedParticle>();
@@ -659,7 +715,9 @@ public static class VfxCpuSimulator
             hashes[em.Id] = trajHash;
         }
 
-        return new VfxTickSnapshot(tick, particles.Count, liveByEmitter, particles, hashes, spawnRejected, subEmitterSpawns, collisionEvents);
+        return new VfxTickSnapshot(
+            tick, particles.Count, liveByEmitter, particles, hashes, spawnRejected, subEmitterSpawns, collisionEvents,
+            collisionMarkers, subEmitterMarkers);
     }
 
     private static float Lerp(float a, float b, float t) => a + (b - a) * t;

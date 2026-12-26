@@ -260,6 +260,26 @@ internal sealed class VfxViewportPanel : Border
         return count;
     }
 
+    private static int CountCollisionEmitters(VfxEffectDocument doc)
+    {
+        int count = 0;
+        for (int i = 0; i < doc.Emitters.Count; ++i)
+        {
+            if (doc.Emitters[i].Enabled && doc.Emitters[i].CollisionMode != VfxCollisionKind.None) count++;
+        }
+        return count;
+    }
+
+    private static int CountSubEmitterLinks(VfxEffectDocument doc)
+    {
+        int count = 0;
+        for (int i = 0; i < doc.Emitters.Count; ++i)
+        {
+            if (doc.Emitters[i].Enabled) count += doc.Emitters[i].SubEmitters.Count;
+        }
+        return count;
+    }
+
     internal void Render()
     {
         VfxEffectDocument doc = _model.ActiveDocument;
@@ -282,6 +302,8 @@ internal sealed class VfxViewportPanel : Border
         (VfxSimulationSummary sumA, VfxSimulationSummary? sumB) = _model.SimulateSummaries();
         (double odA, int gpuA, _, bool deskA, bool mobA) = VfxBatchVerifier.EvaluateBudget(doc, sumA);
         int texA = CountBoundTextures(doc);
+        int colA = CountCollisionEmitters(doc);
+        int dagA = CountSubEmitterLinks(doc);
 
         _camReadout.Text = $"Yaw {Math.Round(_model.OrbitYaw * 57.3f)}° · Pitch {Math.Round(_model.OrbitPitch * 57.3f)}° · {_model.OrbitZoom:0.00}×";
 
@@ -308,6 +330,14 @@ internal sealed class VfxViewportPanel : Border
             if (texA > 0)
             {
                 _hudTlA.Children.Add(VfxEditorTheme.CreateHudPill($"TEX {texA}", UiEditorTheme.CyanBorder, UiEditorTheme.CyanText));
+            }
+            if (colA > 0)
+            {
+                _hudTlA.Children.Add(VfxEditorTheme.CreateHudPill($"COL {colA}", VfxEditorTheme.OrangeBorder, VfxEditorTheme.OrangeText));
+            }
+            if (dagA > 0)
+            {
+                _hudTlA.Children.Add(VfxEditorTheme.CreateHudPill($"DAG {dagA}", VfxEditorTheme.VioletBorder, VfxEditorTheme.VioletText));
             }
 
             _hudTrA.Children.Add(VfxEditorTheme.CreateHudPill(
@@ -752,6 +782,13 @@ internal sealed class VfxViewportPanel : Border
             }
         }
 
+        // Spec 0324 R3: Analytic collision planes & selected emitter emit-shape wireframe gizmo (hidden in Overdraw mode).
+        if (_model.ShowGizmos && !_model.ShowOverdraw)
+        {
+            RenderCollisionPlanes(canvas, doc, filterHidden, Project);
+            RenderSelectedEmitShapeGizmo(canvas, doc, filterHidden, Project);
+        }
+
         // Resolve per-emitter decoded texture atlases once per frame.
         var emitterAtlases = new DecodedAtlasEntry?[doc.Emitters.Count];
         if (!_model.ShowOverdraw)
@@ -999,6 +1036,19 @@ internal sealed class VfxViewportPanel : Border
             canvas.Children.Add(dot);
         }
 
+        // Spec 0324 R3: Fading 3D collision impact rings and sub-emitter DAG links + trigger pulses.
+        if (!_model.ShowOverdraw)
+        {
+            if (_model.ShowGizmos)
+            {
+                RenderCollisionImpactMarkers(canvas, snapshot, filterHidden, Project);
+            }
+            if (_model.ShowSubEmitters)
+            {
+                RenderSubEmitterDagAndPulses(canvas, doc, snapshot, filterHidden, Project);
+            }
+        }
+
         // Thermal legend pill when Overdraw mode is active.
         if (_model.ShowOverdraw)
         {
@@ -1043,6 +1093,444 @@ internal sealed class VfxViewportPanel : Border
             Canvas.SetLeft(leg, Math.Max(10, w - 172));
             Canvas.SetTop(leg, Math.Max(10, h - 68));
             canvas.Children.Add(leg);
+        }
+    }
+
+    private void RenderCollisionPlanes(
+        Canvas canvas,
+        VfxEffectDocument doc,
+        bool filterHidden,
+        Func<Vector3, (double x, double y, double s, double dist)?> project)
+    {
+        var dash = new Avalonia.Collections.AvaloniaList<double> { 5, 4 };
+        var drawnPlanes = new HashSet<(int YMm, VfxCollisionKind Mode, bool Selected)>();
+        foreach (VfxEmitterModel em in doc.Emitters)
+        {
+            if (!em.Enabled || em.CollisionMode == VfxCollisionKind.None) continue;
+            if (filterHidden && !_model.IsEmitterVisible(em.Id)) continue;
+
+            bool isSelected = string.Equals(em.Id, _model.SelectedEmitterId, StringComparison.Ordinal);
+            int yKey = (int)MathF.Round(em.CollisionPlaneY * 1000.0f);
+            if (!drawnPlanes.Add((yKey, em.CollisionMode, isSelected))) continue;
+
+            float y = em.CollisionPlaneY;
+            const float half = 2.8f;
+            var c0 = project(new Vector3(-half, y, -half));
+            var c1 = project(new Vector3(half, y, -half));
+            var c2 = project(new Vector3(half, y, half));
+            var c3 = project(new Vector3(-half, y, half));
+            if (!c0.HasValue || !c1.HasValue || !c2.HasValue || !c3.HasValue) continue;
+
+            bool isKill = em.CollisionMode == VfxCollisionKind.Kill;
+            uint rgbHex = isKill ? 0xF05D5Eu : 0xF59E0Bu;
+            byte fillAlpha = isSelected ? (byte)0x26 : (byte)0x16;
+            byte lineAlpha = isSelected ? (byte)0xB8 : (byte)0x68;
+            IBrush fillBrush = UiEditorTheme.Alpha(fillAlpha, rgbHex);
+            IBrush edgeBrush = UiEditorTheme.Alpha(lineAlpha, rgbHex);
+            IBrush gridBrush = UiEditorTheme.Alpha((byte)(lineAlpha / 2), rgbHex);
+
+            canvas.Children.Add(new Polygon
+            {
+                Points =
+                [
+                    new Point(c0.Value.x, c0.Value.y),
+                    new Point(c1.Value.x, c1.Value.y),
+                    new Point(c2.Value.x, c2.Value.y),
+                    new Point(c3.Value.x, c3.Value.y),
+                ],
+                Fill = fillBrush,
+                Stroke = edgeBrush,
+                StrokeThickness = isSelected ? 1.4 : 1.0,
+                StrokeDashArray = dash,
+                IsHitTestVisible = false,
+            });
+
+            for (int g = -2; g <= 2; ++g)
+            {
+                if (g == -2 || g == 2) continue;
+                float off = g * (half * 0.5f);
+                var p0 = project(new Vector3(off, y, -half));
+                var p1 = project(new Vector3(off, y, half));
+                if (p0.HasValue && p1.HasValue)
+                {
+                    canvas.Children.Add(new Line
+                    {
+                        StartPoint = new Point(p0.Value.x, p0.Value.y),
+                        EndPoint = new Point(p1.Value.x, p1.Value.y),
+                        Stroke = gridBrush,
+                        StrokeThickness = 0.85,
+                        StrokeDashArray = dash,
+                        IsHitTestVisible = false,
+                    });
+                }
+                var q0 = project(new Vector3(-half, y, off));
+                var q1 = project(new Vector3(half, y, off));
+                if (q0.HasValue && q1.HasValue)
+                {
+                    canvas.Children.Add(new Line
+                    {
+                        StartPoint = new Point(q0.Value.x, q0.Value.y),
+                        EndPoint = new Point(q1.Value.x, q1.Value.y),
+                        Stroke = gridBrush,
+                        StrokeThickness = 0.85,
+                        StrokeDashArray = dash,
+                        IsHitTestVisible = false,
+                    });
+                }
+            }
+
+            var tag = new Border
+            {
+                Background = VfxEditorTheme.HudBg,
+                BorderBrush = edgeBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(5, 1.5),
+                IsHitTestVisible = false,
+                Child = new TextBlock
+                {
+                    Text = $"{em.CollisionMode} Y={y:0.00}",
+                    FontSize = 9.5,
+                    FontFamily = UiEditorTheme.MonoFont,
+                    Foreground = isKill ? UiEditorTheme.ErrorText : VfxEditorTheme.OrangeText,
+                },
+            };
+            Canvas.SetLeft(tag, c2.Value.x - 58);
+            Canvas.SetTop(tag, c2.Value.y - 10);
+            canvas.Children.Add(tag);
+        }
+    }
+
+    private void RenderSelectedEmitShapeGizmo(
+        Canvas canvas,
+        VfxEffectDocument doc,
+        bool filterHidden,
+        Func<Vector3, (double x, double y, double s, double dist)?> project)
+    {
+        VfxEmitterModel? sel = doc.FindEmitter(_model.SelectedEmitterId);
+        if (sel is null || !sel.Enabled) return;
+        if (filterHidden && !_model.IsEmitterVisible(sel.Id)) return;
+
+        var origin = new Vector3(sel.LocalOffset[0], sel.LocalOffset[1], sel.LocalOffset[2]);
+        IBrush wireBrush = UiEditorTheme.Alpha(0xA8, 0x38BDF8);
+        IBrush subtleBrush = UiEditorTheme.Alpha(0x66, 0x38BDF8);
+
+        void DrawRing(Vector3 center, Vector3 axisU, Vector3 axisV, float radius, IBrush stroke, double thickness = 1.2)
+        {
+            const int segs = 20;
+            var pts = new Points();
+            for (int i = 0; i <= segs; ++i)
+            {
+                float ang = (i / (float)segs) * MathF.Tau;
+                Vector3 p = center + (axisU * MathF.Cos(ang) + axisV * MathF.Sin(ang)) * radius;
+                var pr = project(p);
+                if (!pr.HasValue) return;
+                pts.Add(new Point(pr.Value.x, pr.Value.y));
+            }
+            canvas.Children.Add(new Polyline
+            {
+                Points = pts,
+                Stroke = stroke,
+                StrokeThickness = thickness,
+                IsHitTestVisible = false,
+            });
+        }
+
+        // Origin triad crosshair.
+        const float axisLen = 0.24f;
+        var po = project(origin);
+        if (po.HasValue)
+        {
+            void DrawAxis(Vector3 dir, IBrush brush)
+            {
+                var p1 = project(origin + dir * axisLen);
+                if (!p1.HasValue) return;
+                canvas.Children.Add(new Line
+                {
+                    StartPoint = new Point(po.Value.x, po.Value.y),
+                    EndPoint = new Point(p1.Value.x, p1.Value.y),
+                    Stroke = brush,
+                    StrokeThickness = 1.4,
+                    IsHitTestVisible = false,
+                });
+            }
+            DrawAxis(Vector3.UnitX, UiEditorTheme.Alpha(0xB0, 0xF05D5E));
+            DrawAxis(Vector3.UnitY, UiEditorTheme.Alpha(0xB0, 0x34C77B));
+            DrawAxis(Vector3.UnitZ, UiEditorTheme.Alpha(0xB0, 0x38BDF8));
+        }
+
+        if (sel.EmitShape == VfxShapeKind.Sphere)
+        {
+            float r = MathF.Max(0.16f, sel.ShapeRadius);
+            DrawRing(origin, Vector3.UnitX, Vector3.UnitZ, r, wireBrush, 1.3);
+            DrawRing(origin, Vector3.UnitX, Vector3.UnitY, r, subtleBrush, 1.0);
+            DrawRing(origin, Vector3.UnitZ, Vector3.UnitY, r, subtleBrush, 1.0);
+        }
+        else if (sel.EmitShape == VfxShapeKind.Cone)
+        {
+            float baseR = MathF.Max(0.08f, sel.ShapeRadius);
+            const float coneH = 0.85f;
+            float angle = Math.Clamp(sel.ConeAngleRadians, 0.05f, 1.32f);
+            float topR = baseR + coneH * MathF.Tan(angle);
+            Vector3 topCenter = origin + Vector3.UnitY * coneH;
+            DrawRing(origin, Vector3.UnitX, Vector3.UnitZ, baseR, wireBrush, 1.3);
+            DrawRing(topCenter, Vector3.UnitX, Vector3.UnitZ, topR, subtleBrush, 1.1);
+            Vector3[] cardinals = [Vector3.UnitX, -Vector3.UnitX, Vector3.UnitZ, -Vector3.UnitZ];
+            foreach (Vector3 d in cardinals)
+            {
+                var p0 = project(origin + d * baseR);
+                var p1 = project(topCenter + d * topR);
+                if (p0.HasValue && p1.HasValue)
+                {
+                    canvas.Children.Add(new Line
+                    {
+                        StartPoint = new Point(p0.Value.x, p0.Value.y),
+                        EndPoint = new Point(p1.Value.x, p1.Value.y),
+                        Stroke = subtleBrush,
+                        StrokeThickness = 1.0,
+                        IsHitTestVisible = false,
+                    });
+                }
+            }
+        }
+    }
+
+    private void RenderCollisionImpactMarkers(
+        Canvas canvas,
+        VfxTickSnapshot snapshot,
+        bool filterHidden,
+        Func<Vector3, (double x, double y, double s, double dist)?> project)
+    {
+        if (snapshot.CollisionMarkers is null || snapshot.CollisionMarkers.Count == 0) return;
+        foreach (VfxCollisionEventMarker m in snapshot.CollisionMarkers)
+        {
+            if (filterHidden && !_model.IsEmitterVisible(m.EmitterId)) continue;
+            var pr = project(m.Position);
+            if (!pr.HasValue) continue;
+
+            uint age = snapshot.Tick >= m.Tick ? snapshot.Tick - m.Tick : 0u;
+            float fade = Math.Clamp(1.0f - age * 0.18f, 0.18f, 1.0f);
+            byte a = (byte)Math.Clamp(fade * 230.0f, 36.0f, 235.0f);
+            double rad = Math.Clamp((5.5 + age * 2.4) * (pr.Value.s / 130.0), 4.5, 22.0);
+            bool isKill = m.Mode == VfxCollisionKind.Kill;
+            var stroke = new SolidColorBrush(isKill ? Color.FromArgb(a, 240, 93, 94) : Color.FromArgb(a, 251, 191, 36));
+
+            var ring = new Ellipse
+            {
+                Width = rad * 2.2,
+                Height = rad * 1.0,
+                Stroke = stroke,
+                StrokeThickness = 1.5,
+                IsHitTestVisible = false,
+            };
+            Canvas.SetLeft(ring, pr.Value.x - rad * 1.1);
+            Canvas.SetTop(ring, pr.Value.y - rad * 0.5);
+            canvas.Children.Add(ring);
+
+            if (isKill)
+            {
+                double xr = Math.Clamp(rad * 0.55, 3.0, 9.0);
+                canvas.Children.Add(new Line
+                {
+                    StartPoint = new Point(pr.Value.x - xr, pr.Value.y - xr),
+                    EndPoint = new Point(pr.Value.x + xr, pr.Value.y + xr),
+                    Stroke = stroke,
+                    StrokeThickness = 1.4,
+                    IsHitTestVisible = false,
+                });
+                canvas.Children.Add(new Line
+                {
+                    StartPoint = new Point(pr.Value.x + xr, pr.Value.y - xr),
+                    EndPoint = new Point(pr.Value.x - xr, pr.Value.y + xr),
+                    Stroke = stroke,
+                    StrokeThickness = 1.4,
+                    IsHitTestVisible = false,
+                });
+            }
+            else
+            {
+                double tickH = Math.Clamp(6.0 + m.ImpactSpeed * 1.2, 6.0, 18.0);
+                canvas.Children.Add(new Line
+                {
+                    StartPoint = new Point(pr.Value.x, pr.Value.y),
+                    EndPoint = new Point(pr.Value.x, pr.Value.y - tickH),
+                    Stroke = stroke,
+                    StrokeThickness = 1.4,
+                    IsHitTestVisible = false,
+                });
+            }
+        }
+    }
+
+    private void RenderSubEmitterDagAndPulses(
+        Canvas canvas,
+        VfxEffectDocument doc,
+        VfxTickSnapshot snapshot,
+        bool filterHidden,
+        Func<Vector3, (double x, double y, double s, double dist)?> project)
+    {
+        static Color TriggerColor(VfxSubEmitterTriggerKind trig) => trig switch
+        {
+            VfxSubEmitterTriggerKind.OnBirth => Color.FromRgb(56, 189, 248),
+            VfxSubEmitterTriggerKind.OnCollision => Color.FromRgb(251, 146, 60),
+            _ => Color.FromRgb(192, 132, 252),
+        };
+
+        // Compute per-emitter anchor (live centroid when particles exist, otherwise LocalOffset).
+        var anchors = new Vector3[doc.Emitters.Count];
+        var counts = new int[doc.Emitters.Count];
+        for (int i = 0; i < doc.Emitters.Count; ++i)
+        {
+            VfxEmitterModel em = doc.Emitters[i];
+            anchors[i] = new Vector3(em.LocalOffset[0], em.LocalOffset[1], em.LocalOffset[2]);
+        }
+        foreach (VfxSimulatedParticle p in snapshot.Particles)
+        {
+            if (p.EmitterIndex >= 0 && p.EmitterIndex < doc.Emitters.Count)
+            {
+                if (counts[p.EmitterIndex] == 0) anchors[p.EmitterIndex] = p.Position;
+                else anchors[p.EmitterIndex] += p.Position;
+                counts[p.EmitterIndex]++;
+            }
+        }
+        for (int i = 0; i < doc.Emitters.Count; ++i)
+        {
+            if (counts[i] > 1) anchors[i] /= counts[i];
+        }
+
+        var dash = new Avalonia.Collections.AvaloniaList<double> { 5, 3 };
+        for (int srcIdx = 0; srcIdx < doc.Emitters.Count; ++srcIdx)
+        {
+            VfxEmitterModel src = doc.Emitters[srcIdx];
+            if (!src.Enabled || src.SubEmitters.Count == 0) continue;
+            if (filterHidden && !_model.IsEmitterVisible(src.Id)) continue;
+
+            for (int rIdx = 0; rIdx < src.SubEmitters.Count; ++rIdx)
+            {
+                VfxSubEmitterRuleModel rule = src.SubEmitters[rIdx];
+                int tgtIdx = VfxBinaryCompiler.ResolveSubEmitterTargetIndex(doc, rule);
+                if (tgtIdx < 0 || tgtIdx >= doc.Emitters.Count) continue;
+                VfxEmitterModel tgt = doc.Emitters[tgtIdx];
+                if (!tgt.Enabled || (filterHidden && !_model.IsEmitterVisible(tgt.Id))) continue;
+
+                Vector3 pStart = anchors[srcIdx];
+                Vector3 pEnd = anchors[tgtIdx];
+                float dist = Vector3.Distance(pStart, pEnd);
+                Vector3 ctrl = dist < 0.25f
+                    ? pStart + new Vector3(0.45f * (rIdx % 2 == 0 ? 1.0f : -1.0f), 0.72f + rIdx * 0.22f, 0.2f)
+                    : (pStart + pEnd) * 0.5f + new Vector3(0.0f, MathF.Max(0.45f, dist * 0.35f), 0.0f);
+                if (dist < 0.25f)
+                {
+                    pEnd = pStart + new Vector3(0.28f * (rIdx % 2 == 0 ? 1.0f : -1.0f), 0.12f, 0.0f);
+                }
+
+                Color baseCol = TriggerColor(rule.Trigger);
+                var stroke = new SolidColorBrush(Color.FromArgb(205, baseCol.R, baseCol.G, baseCol.B));
+                var pts = new Points();
+                Point? midPt = null;
+                Point? prevLast = null;
+                Point? lastPt = null;
+                const int steps = 10;
+                for (int s = 0; s <= steps; ++s)
+                {
+                    float t = s / (float)steps;
+                    float omt = 1.0f - t;
+                    Vector3 wp = omt * omt * pStart + 2.0f * omt * t * ctrl + t * t * pEnd;
+                    var pr = project(wp);
+                    if (!pr.HasValue) continue;
+                    var pt2 = new Point(pr.Value.x, pr.Value.y);
+                    pts.Add(pt2);
+                    if (s == steps / 2) midPt = pt2;
+                    prevLast = lastPt;
+                    lastPt = pt2;
+                }
+                if (pts.Count < 2) continue;
+
+                canvas.Children.Add(new Polyline
+                {
+                    Points = pts,
+                    Stroke = stroke,
+                    StrokeThickness = 1.6,
+                    StrokeDashArray = dash,
+                    IsHitTestVisible = false,
+                });
+
+                // Arrowhead at end of DAG arc.
+                if (prevLast.HasValue && lastPt.HasValue)
+                {
+                    double dx = lastPt.Value.X - prevLast.Value.X;
+                    double dy = lastPt.Value.Y - prevLast.Value.Y;
+                    double len = Math.Sqrt(dx * dx + dy * dy);
+                    if (len > 1e-3)
+                    {
+                        double ux = dx / len;
+                        double uy = dy / len;
+                        const double head = 7.5;
+                        var a1 = new Point(lastPt.Value.X - ux * head - uy * 4.0, lastPt.Value.Y - uy * head + ux * 4.0);
+                        var a2 = new Point(lastPt.Value.X - ux * head + uy * 4.0, lastPt.Value.Y - uy * head - ux * 4.0);
+                        canvas.Children.Add(new Polygon
+                        {
+                            Points = [lastPt.Value, a1, a2],
+                            Fill = stroke,
+                            IsHitTestVisible = false,
+                        });
+                    }
+                }
+
+                if (midPt.HasValue)
+                {
+                    var badge = new Border
+                    {
+                        Background = VfxEditorTheme.HudBg,
+                        BorderBrush = stroke,
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(999),
+                        Padding = new Thickness(5, 1),
+                        IsHitTestVisible = false,
+                        Child = new TextBlock
+                        {
+                            Text = $"{rule.Trigger} ×{rule.SpawnCount} → {tgt.Id}",
+                            FontSize = 9.0,
+                            FontFamily = UiEditorTheme.MonoFont,
+                            Foreground = new SolidColorBrush(baseCol),
+                        },
+                    };
+                    Canvas.SetLeft(badge, midPt.Value.X - 42);
+                    Canvas.SetTop(badge, midPt.Value.Y - 12);
+                    canvas.Children.Add(badge);
+                }
+            }
+        }
+
+        // Render live 3D sub-emitter trigger origin pulses.
+        if (snapshot.SubEmitterMarkers is null || snapshot.SubEmitterMarkers.Count == 0) return;
+        foreach (VfxSubEmitterEventMarker m in snapshot.SubEmitterMarkers)
+        {
+            if (filterHidden && (!_model.IsEmitterVisible(m.SourceEmitterId) || !_model.IsEmitterVisible(m.TargetEmitterId))) continue;
+            var pr = project(m.OriginPosition);
+            if (!pr.HasValue) continue;
+
+            uint age = snapshot.Tick >= m.Tick ? snapshot.Tick - m.Tick : 0u;
+            float fade = Math.Clamp(1.0f - age * 0.18f, 0.2f, 1.0f);
+            byte a = (byte)Math.Clamp(fade * 240.0f, 40.0f, 240.0f);
+            Color baseCol = TriggerColor(m.Trigger);
+            var stroke = new SolidColorBrush(Color.FromArgb(a, baseCol.R, baseCol.G, baseCol.B));
+            double d = 5.0 + age * 2.2;
+
+            canvas.Children.Add(new Polygon
+            {
+                Points =
+                [
+                    new Point(pr.Value.x, pr.Value.y - d),
+                    new Point(pr.Value.x + d, pr.Value.y),
+                    new Point(pr.Value.x, pr.Value.y + d),
+                    new Point(pr.Value.x - d, pr.Value.y),
+                ],
+                Stroke = stroke,
+                StrokeThickness = 1.5,
+                Fill = new SolidColorBrush(Color.FromArgb((byte)(a / 4), baseCol.R, baseCol.G, baseCol.B)),
+                IsHitTestVisible = false,
+            });
         }
     }
 }

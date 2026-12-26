@@ -109,12 +109,26 @@ internal sealed class VfxInspectorPanel : DockPanel
     private readonly List<string?> _customMeshGuids = [];
     private readonly TextBlock _moduleStackText = new() { FontSize = 10.5, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.Muted, TextWrapping = TextWrapping.Wrap };
 
-    // Persistent interactive controls for Curves & Color subtab.
-    private readonly Canvas _curveCanvas = new() { Height = 148, ClipToBounds = true, Background = UiEditorTheme.InsetBg };
-    private readonly float[] _curveHandles = [0.6f, 1.0f, 1.0f, 0.8f, 0.25f];
-    private int _draggingCurveHandle = -1;
+    // Persistent interactive controls for Curves & Color subtab (Spec 0324 R4: 2-8 keyframe curve + Alpha-overlaid gradient).
+    private readonly Canvas _curveCanvas = new() { Height = 156, ClipToBounds = true, Background = UiEditorTheme.InsetBg };
+    private readonly ComboBox _sizeKeyCombo = new() { Width = 128, Height = 25, FontSize = 11 };
+    private readonly Slider _sizeKeyTimeSlider = new() { Minimum = 0.0, Maximum = 1.0 };
+    private readonly TextBlock _sizeKeyTimeVal = new();
+    private readonly Slider _sizeKeyScaleSlider = new() { Minimum = 0.02, Maximum = 3.0 };
+    private readonly TextBlock _sizeKeyScaleVal = new();
+    private List<VfxCurveKey> _sizeKeys =
+    [
+        new(0.0f, 0.6f),
+        new(0.25f, 1.0f),
+        new(0.75f, 0.8f),
+        new(1.0f, 0.25f),
+    ];
+    private int _selectedSizeKeyIdx;
+    private int _draggingSizeKeyIdx = -1;
+    private int _hoveredSizeKeyIdx = -1;
+    private bool _draggedSizeKeyMoved;
 
-    private readonly Canvas _gradCanvas = new() { Height = 38, ClipToBounds = true, Background = UiEditorTheme.InsetBg };
+    private readonly Canvas _gradCanvas = new() { Height = 44, ClipToBounds = true, Background = UiEditorTheme.InsetBg };
     private readonly ComboBox _stopCombo = new() { Width = 120, Height = 25, FontSize = 11 };
     private readonly Border _stopSwatch = new() { Width = 22, Height = 22, CornerRadius = new CornerRadius(4), BorderBrush = UiEditorTheme.Edge, BorderThickness = new Thickness(1) };
     private readonly Slider _stopPosSlider = new() { Minimum = 0.0, Maximum = 1.0 };
@@ -448,24 +462,36 @@ internal sealed class VfxInspectorPanel : DockPanel
 
     private void BuildCurvesTab()
     {
-        // Size-over-Life 2D Curve Card.
+        // Size-over-Life Interactive 2-8 Keyframe 2D Curve Card (Spec 0324 R4).
+        var keyTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        keyTools.Children.Add(_sizeKeyCombo);
+        keyTools.Children.Add(VfxEditorTheme.MakeMiniChip("+ Key", AddSizeKey));
+        keyTools.Children.Add(VfxEditorTheme.MakeMiniChip("− Key", RemoveSelectedSizeKey));
+        Button applyKeysBtn = VfxEditorTheme.MakeToolButton(null, "Apply", () => _model.CommitSizeKeys(_model.SelectedEmitterId, _sizeKeys), primary: true);
+        applyKeysBtn.Height = 24;
+        applyKeysBtn.MinHeight = 24;
+        keyTools.Children.Add(applyKeysBtn);
+
         var curvePresets = new WrapPanel { Orientation = Orientation.Horizontal };
-        void AddCurvePreset(string label, float[] pts)
+        void AddCurvePreset(string label, VfxCurveKey[] pts)
         {
             Button b = VfxEditorTheme.MakeMiniChip(label, () =>
             {
-                Array.Copy(pts, _curveHandles, 5);
+                _sizeKeys = pts.Select(static k => k with { }).ToList();
+                _selectedSizeKeyIdx = 0;
+                SyncSizeKeyCombo();
+                SyncSizeKeySliders();
                 RenderCurveCanvas();
-                _model.CommitSizeCurve(_model.SelectedEmitterId, BuildSizeLutFromHandles());
+                _model.CommitSizeKeys(_model.SelectedEmitterId, _sizeKeys);
             });
             b.Margin = new Thickness(0, 0, 4, 4);
             curvePresets.Children.Add(b);
         }
-        AddCurvePreset("Bell", [0.25f, 0.95f, 1.2f, 0.7f, 0.08f]);
-        AddCurvePreset("FadeOut", [1.1f, 0.9f, 0.58f, 0.25f, 0.04f]);
-        AddCurvePreset("Pop", [0.15f, 1.35f, 0.9f, 0.45f, 0.05f]);
-        AddCurvePreset("Grow", [0.3f, 0.65f, 1.0f, 1.25f, 1.4f]);
-        AddCurvePreset("Reset 1.0", [1.0f, 1.0f, 1.0f, 1.0f, 1.0f]);
+        AddCurvePreset("Bell", [new(0.0f, 0.25f), new(0.32f, 1.05f), new(0.55f, 1.22f), new(0.82f, 0.65f), new(1.0f, 0.08f)]);
+        AddCurvePreset("FadeOut", [new(0.0f, 1.15f), new(0.35f, 0.88f), new(0.75f, 0.35f), new(1.0f, 0.04f)]);
+        AddCurvePreset("Pop", [new(0.0f, 0.14f), new(0.18f, 1.42f), new(0.55f, 0.88f), new(1.0f, 0.05f)]);
+        AddCurvePreset("Grow", [new(0.0f, 0.28f), new(0.50f, 0.96f), new(1.0f, 1.45f)]);
+        AddCurvePreset("Reset 1.0", [new(0.0f, 1.0f), new(1.0f, 1.0f)]);
 
         var curveBody = new StackPanel
         {
@@ -481,11 +507,14 @@ internal sealed class VfxInspectorPanel : DockPanel
                     Padding = new Thickness(2),
                     Child = _curveCanvas,
                 },
-                new TextBlock { Text = "Drag handles vertically to edit 16-sample LUT (1 Drag = 1 Undo).", FontSize = 10.5, Foreground = UiEditorTheme.Subtle },
+                new TextBlock { Text = "Drag keys in 2D (t, scale) · Click canvas to insert · Right-click key to delete (1 Drag = 1 Undo).", FontSize = 10.5, Foreground = UiEditorTheme.Subtle, TextWrapping = TextWrapping.Wrap },
+                keyTools,
+                BuildSliderRow("Key Time (t)", _sizeKeyTimeSlider, _sizeKeyTimeVal),
+                BuildSliderRow("Key Scale (×)", _sizeKeyScaleSlider, _sizeKeyScaleVal),
                 curvePresets,
             },
         };
-        _curvesHost.Children.Add(UiEditorTheme.CreateCard("SIZE OVER LIFE · 2D CURVE", "16-Sample LUT", UiEditorTheme.CyanText, curveBody));
+        _curvesHost.Children.Add(UiEditorTheme.CreateCard("SIZE OVER LIFE · LOSSLESS KEYS", "2–8 Keys · 16-LUT", UiEditorTheme.CyanText, curveBody));
 
         // Color-over-Life Lossless Multi-Stop Gradient Card.
         var stopTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
@@ -629,11 +658,36 @@ internal sealed class VfxInspectorPanel : DockPanel
         _curveCanvas.PointerPressed += OnCurvePressed;
         _curveCanvas.PointerMoved += OnCurveMoved;
         _curveCanvas.PointerReleased += OnCurveReleased;
+        _curveCanvas.PointerExited += OnCurveExited;
         _curveCanvas.SizeChanged += (_, _) => RenderCurveCanvas();
         _gradCanvas.PointerPressed += OnGradCanvasPressed;
         _gradCanvas.PointerMoved += OnGradCanvasMoved;
         _gradCanvas.PointerReleased += OnGradCanvasReleased;
         _gradCanvas.SizeChanged += (_, _) => RenderGradientCanvas();
+
+        _sizeKeyCombo.SelectionChanged += (_, _) =>
+        {
+            if (_syncing) return;
+            if (_sizeKeyCombo.SelectedIndex >= 0 && _sizeKeyCombo.SelectedIndex < _sizeKeys.Count)
+            {
+                _selectedSizeKeyIdx = _sizeKeyCombo.SelectedIndex;
+                SyncSizeKeySliders();
+                RenderCurveCanvas();
+            }
+        };
+
+        void OnSizeKeySliderChanged(AvaloniaPropertyChangedEventArgs e)
+        {
+            if (_syncing || e.Property != Slider.ValueProperty) return;
+            if (_selectedSizeKeyIdx < 0 || _selectedSizeKeyIdx >= _sizeKeys.Count) return;
+            _sizeKeys[_selectedSizeKeyIdx] = new VfxCurveKey(
+                MathF.Round((float)Math.Clamp(_sizeKeyTimeSlider.Value, 0.0, 1.0), 2),
+                MathF.Round((float)Math.Clamp(_sizeKeyScaleSlider.Value, 0.02, 16.0), 2));
+            UpdateSizeKeyReadouts();
+            RenderCurveCanvas();
+        }
+        _sizeKeyTimeSlider.PropertyChanged += (_, e) => OnSizeKeySliderChanged(e);
+        _sizeKeyScaleSlider.PropertyChanged += (_, e) => OnSizeKeySliderChanged(e);
 
         _stopCombo.SelectionChanged += (_, _) =>
         {
@@ -1275,70 +1329,232 @@ internal sealed class VfxInspectorPanel : DockPanel
 
     private void SyncCurveHandles(VfxEmitterModel em)
     {
-        if (em.SizeOverLifeLut.Length != VfxEmitterModel.CurveSampleCount) return;
-        int[] indices = [0, 4, 8, 11, 15];
-        for (int i = 0; i < 5; ++i)
-            _curveHandles[i] = Math.Clamp(em.SizeOverLifeLut[indices[i]], 0.0f, 2.0f);
+        _sizeKeys = VfxEditorWorkspaceModel.ExtractSizeKeysFromEmitter(em);
+        _selectedSizeKeyIdx = Math.Clamp(_selectedSizeKeyIdx, 0, Math.Max(0, _sizeKeys.Count - 1));
+        SyncSizeKeyCombo();
+        SyncSizeKeySliders();
     }
 
-    private float[] BuildSizeLutFromHandles()
+    private float GetCurveYMax()
     {
-        var lut = new float[VfxEmitterModel.CurveSampleCount];
-        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        float peak = 0.0f;
+        for (int i = 0; i < _sizeKeys.Count; ++i)
         {
-            float t = (i / (float)(VfxEmitterModel.CurveSampleCount - 1)) * 4.0f;
-            int seg = Math.Clamp((int)t, 0, 3);
-            float f = t - seg;
-            lut[i] = MathF.Max(0.02f, _curveHandles[seg] + (_curveHandles[seg + 1] - _curveHandles[seg]) * f);
+            if (_sizeKeys[i].Value > peak) peak = _sizeKeys[i].Value;
         }
-        return lut;
+        return Math.Clamp(MathF.Max(2.0f, peak * 1.15f), 2.0f, 16.0f);
+    }
+
+    private void AddSizeKey()
+    {
+        if (_sizeKeys.Count >= 8) return;
+        float t = _sizeKeys.Count == 0
+            ? 0.5f
+            : Math.Clamp(_sizeKeys[Math.Clamp(_selectedSizeKeyIdx, 0, _sizeKeys.Count - 1)].Time + 0.14f, 0.04f, 0.96f);
+        float[] lut = VfxEmitterModel.BuildSizeLutFromKeys(_sizeKeys);
+        int idx = Math.Clamp((int)Math.Round(t * (VfxEmitterModel.CurveSampleCount - 1)), 0, VfxEmitterModel.CurveSampleCount - 1);
+        _sizeKeys.Add(new VfxCurveKey(MathF.Round(t, 2), MathF.Round(Math.Clamp(lut[idx], 0.02f, 16.0f), 2)));
+        _sizeKeys.Sort(static (a, b) => a.Time.CompareTo(b.Time));
+        _selectedSizeKeyIdx = Math.Clamp(_sizeKeys.FindIndex(k => MathF.Abs(k.Time - MathF.Round(t, 2)) < 0.005f), 0, _sizeKeys.Count - 1);
+        SyncSizeKeyCombo();
+        SyncSizeKeySliders();
+        RenderCurveCanvas();
+        _model.CommitSizeKeys(_model.SelectedEmitterId, _sizeKeys);
+    }
+
+    private void RemoveSelectedSizeKey()
+    {
+        if (_sizeKeys.Count <= 2) return;
+        _sizeKeys.RemoveAt(Math.Clamp(_selectedSizeKeyIdx, 0, _sizeKeys.Count - 1));
+        _selectedSizeKeyIdx = Math.Clamp(_selectedSizeKeyIdx, 0, _sizeKeys.Count - 1);
+        SyncSizeKeyCombo();
+        SyncSizeKeySliders();
+        RenderCurveCanvas();
+        _model.CommitSizeKeys(_model.SelectedEmitterId, _sizeKeys);
+    }
+
+    private void SyncSizeKeyCombo()
+    {
+        bool prev = _syncing;
+        _syncing = true;
+        try
+        {
+            _sizeKeyCombo.ItemsSource = _sizeKeys.Select((k, i) => $"Key {i + 1} @ {k.Time:0.00}").ToArray();
+            if (_sizeKeys.Count > 0) _sizeKeyCombo.SelectedIndex = Math.Clamp(_selectedSizeKeyIdx, 0, _sizeKeys.Count - 1);
+        }
+        finally { _syncing = prev; }
+    }
+
+    private void SyncSizeKeySliders()
+    {
+        if (_selectedSizeKeyIdx < 0 || _selectedSizeKeyIdx >= _sizeKeys.Count) return;
+        bool prev = _syncing;
+        _syncing = true;
+        try
+        {
+            VfxCurveKey k = _sizeKeys[_selectedSizeKeyIdx];
+            _sizeKeyScaleSlider.Maximum = Math.Max(3.0, Math.Ceiling(k.Value + 0.5));
+            _sizeKeyTimeSlider.Value = Math.Clamp(k.Time, 0.0f, 1.0f);
+            _sizeKeyScaleSlider.Value = Math.Clamp(k.Value, 0.02f, (float)_sizeKeyScaleSlider.Maximum);
+            UpdateSizeKeyReadouts();
+        }
+        finally { _syncing = prev; }
+    }
+
+    private void UpdateSizeKeyReadouts()
+    {
+        _sizeKeyTimeVal.Text = $"{_sizeKeyTimeSlider.Value:0.00}";
+        _sizeKeyScaleVal.Text = $"{_sizeKeyScaleSlider.Value:0.00}×";
     }
 
     private void OnCurvePressed(object? sender, PointerPressedEventArgs e)
     {
         double w = _curveCanvas.Bounds.Width;
         double h = _curveCanvas.Bounds.Height;
-        if (w < 20 || h < 20) return;
+        if (w < 24 || h < 24) return;
+        const double pad = 14.0;
+        double pw = w - pad * 2;
+        double ph = h - pad * 2;
+        float yMax = GetCurveYMax();
         Point p = e.GetPosition(_curveCanvas);
+        bool isRightClick = e.GetCurrentPoint(_curveCanvas).Properties.IsRightButtonPressed;
+
         int best = -1;
-        double bestDist = 20.0;
-        for (int i = 0; i < 5; ++i)
+        double bestDist = 15.0;
+        for (int i = 0; i < _sizeKeys.Count; ++i)
         {
-            double hx = 14.0 + (w - 28.0) * (i / 4.0);
-            double hy = (h - 14.0) - (h - 28.0) * (_curveHandles[i] / 2.0);
-            double dx = p.X - hx;
-            double dy = p.Y - hy;
-            double d = Math.Sqrt(dx * dx + dy * dy);
+            double hx = pad + pw * Math.Clamp(_sizeKeys[i].Time, 0.0f, 1.0f);
+            double hy = (h - pad) - ph * Math.Clamp(_sizeKeys[i].Value / yMax, 0.0f, 1.0f);
+            double d = Math.Sqrt((p.X - hx) * (p.X - hx) + (p.Y - hy) * (p.Y - hy));
             if (d < bestDist) { bestDist = d; best = i; }
         }
+
         if (best >= 0)
         {
-            _draggingCurveHandle = best;
+            if (isRightClick)
+            {
+                if (_sizeKeys.Count > 2)
+                {
+                    _sizeKeys.RemoveAt(best);
+                    _selectedSizeKeyIdx = Math.Clamp(best - 1, 0, _sizeKeys.Count - 1);
+                    _hoveredSizeKeyIdx = -1;
+                    SyncSizeKeyCombo();
+                    SyncSizeKeySliders();
+                    RenderCurveCanvas();
+                    _model.CommitSizeKeys(_model.SelectedEmitterId, _sizeKeys);
+                }
+                return;
+            }
+
+            _selectedSizeKeyIdx = best;
+            _draggingSizeKeyIdx = best;
+            _draggedSizeKeyMoved = false;
             e.Pointer.Capture(_curveCanvas);
+            SyncSizeKeyCombo();
+            SyncSizeKeySliders();
             UpdateDraggedCurve(p);
+            return;
+        }
+
+        if (!isRightClick && _sizeKeys.Count < 8)
+        {
+            float t = MathF.Round((float)Math.Clamp((p.X - pad) / Math.Max(12.0, pw), 0.0, 1.0), 2);
+            float val = MathF.Round((float)Math.Clamp(((h - pad) - p.Y) / Math.Max(12.0, ph), 0.01, 1.0) * yMax, 2);
+            val = MathF.Max(0.02f, val);
+            var inserted = new VfxCurveKey(t, val);
+            _sizeKeys.Add(inserted);
+            _sizeKeys.Sort(static (a, b) => a.Time.CompareTo(b.Time));
+            int insertedIdx = _sizeKeys.IndexOf(inserted);
+            if (insertedIdx < 0) insertedIdx = _sizeKeys.Count - 1;
+            _selectedSizeKeyIdx = insertedIdx;
+            _draggingSizeKeyIdx = insertedIdx;
+            _draggedSizeKeyMoved = true;
+            e.Pointer.Capture(_curveCanvas);
+            SyncSizeKeyCombo();
+            SyncSizeKeySliders();
+            RenderCurveCanvas();
         }
     }
 
     private void OnCurveMoved(object? sender, PointerEventArgs e)
     {
-        if (_draggingCurveHandle >= 0) UpdateDraggedCurve(e.GetPosition(_curveCanvas));
+        Point p = e.GetPosition(_curveCanvas);
+        if (_draggingSizeKeyIdx >= 0)
+        {
+            UpdateDraggedCurve(p);
+            return;
+        }
+
+        double w = _curveCanvas.Bounds.Width;
+        double h = _curveCanvas.Bounds.Height;
+        if (w < 24 || h < 24) return;
+        const double pad = 14.0;
+        double pw = w - pad * 2;
+        double ph = h - pad * 2;
+        float yMax = GetCurveYMax();
+        int hover = -1;
+        double bestDist = 14.0;
+        for (int i = 0; i < _sizeKeys.Count; ++i)
+        {
+            double hx = pad + pw * Math.Clamp(_sizeKeys[i].Time, 0.0f, 1.0f);
+            double hy = (h - pad) - ph * Math.Clamp(_sizeKeys[i].Value / yMax, 0.0f, 1.0f);
+            double d = Math.Sqrt((p.X - hx) * (p.X - hx) + (p.Y - hy) * (p.Y - hy));
+            if (d < bestDist) { bestDist = d; hover = i; }
+        }
+        if (hover != _hoveredSizeKeyIdx)
+        {
+            _hoveredSizeKeyIdx = hover;
+            RenderCurveCanvas();
+        }
+    }
+
+    private void OnCurveExited(object? sender, PointerEventArgs e)
+    {
+        if (_draggingSizeKeyIdx < 0 && _hoveredSizeKeyIdx >= 0)
+        {
+            _hoveredSizeKeyIdx = -1;
+            RenderCurveCanvas();
+        }
     }
 
     private void OnCurveReleased(object? sender, PointerReleasedEventArgs e)
     {
-        if (_draggingCurveHandle < 0) return;
-        _draggingCurveHandle = -1;
+        if (_draggingSizeKeyIdx < 0) return;
+        bool shouldCommit = _draggedSizeKeyMoved;
+        _draggingSizeKeyIdx = -1;
+        _draggedSizeKeyMoved = false;
         e.Pointer.Capture(null);
-        _model.CommitSizeCurve(_model.SelectedEmitterId, BuildSizeLutFromHandles());
+        if (shouldCommit)
+        {
+            _sizeKeys.Sort(static (a, b) => a.Time.CompareTo(b.Time));
+            _model.CommitSizeKeys(_model.SelectedEmitterId, _sizeKeys);
+        }
+        else
+        {
+            RenderCurveCanvas();
+        }
     }
 
     private void UpdateDraggedCurve(Point p)
     {
+        double w = _curveCanvas.Bounds.Width;
         double h = _curveCanvas.Bounds.Height;
-        if (h < 20) return;
-        double normY = Math.Clamp(((h - 14.0) - p.Y) / (h - 28.0), 0.01, 1.0);
-        _curveHandles[_draggingCurveHandle] = (float)(normY * 2.0);
-        RenderCurveCanvas();
+        if (w < 24 || h < 24 || _draggingSizeKeyIdx < 0 || _draggingSizeKeyIdx >= _sizeKeys.Count) return;
+        const double pad = 14.0;
+        double pw = w - pad * 2;
+        double ph = h - pad * 2;
+        float yMax = GetCurveYMax();
+
+        float t = MathF.Round((float)Math.Clamp((p.X - pad) / Math.Max(12.0, pw), 0.0, 1.0), 2);
+        float val = MathF.Round(MathF.Max(0.02f, (float)Math.Clamp(((h - pad) - p.Y) / Math.Max(12.0, ph), 0.0, 1.0) * yMax), 2);
+        VfxCurveKey cur = _sizeKeys[_draggingSizeKeyIdx];
+        if (MathF.Abs(t - cur.Time) > 0.004f || MathF.Abs(val - cur.Value) > 0.004f)
+        {
+            _sizeKeys[_draggingSizeKeyIdx] = new VfxCurveKey(t, val);
+            _draggedSizeKeyMoved = true;
+            SyncSizeKeySliders();
+            RenderCurveCanvas();
+        }
     }
 
     private void RenderCurveCanvas()
@@ -1350,6 +1566,7 @@ internal sealed class VfxInspectorPanel : DockPanel
         const double pad = 14.0;
         double pw = w - pad * 2;
         double ph = h - pad * 2;
+        float yMax = GetCurveYMax();
 
         // Gridlines.
         IBrush gridCol = UiEditorTheme.Solid(0x20232E);
@@ -1362,7 +1579,7 @@ internal sealed class VfxInspectorPanel : DockPanel
         }
 
         // 1.0x reference line.
-        double y1 = (h - pad) - ph * 0.5;
+        double y1 = (h - pad) - ph * Math.Clamp(1.0 / yMax, 0.0, 1.0);
         _curveCanvas.Children.Add(new Line
         {
             StartPoint = new Point(pad, y1),
@@ -1371,14 +1588,18 @@ internal sealed class VfxInspectorPanel : DockPanel
             StrokeThickness = 1,
             StrokeDashArray = new Avalonia.Collections.AvaloniaList<double> { 3, 3 },
         });
+        var yLabel = new TextBlock { Text = $"{yMax:0.0}×", FontSize = 8.5, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.Dim, IsHitTestVisible = false };
+        Canvas.SetLeft(yLabel, pad + 2);
+        Canvas.SetTop(yLabel, pad - 1);
+        _curveCanvas.Children.Add(yLabel);
 
-        float[] lut = BuildSizeLutFromHandles();
+        float[] lut = VfxEmitterModel.BuildSizeLutFromKeys(_sizeKeys);
         var pts = new Points();
         var fillPts = new Points { new Point(pad, h - pad) };
         for (int i = 0; i < lut.Length; ++i)
         {
             double x = pad + pw * (i / (double)(lut.Length - 1));
-            double y = (h - pad) - ph * Math.Clamp(lut[i] / 2.0, 0.0, 1.0);
+            double y = (h - pad) - ph * Math.Clamp(lut[i] / yMax, 0.0, 1.0);
             pts.Add(new Point(x, y));
             fillPts.Add(new Point(x, y));
         }
@@ -1388,30 +1609,80 @@ internal sealed class VfxInspectorPanel : DockPanel
         {
             Points = fillPts,
             Fill = UiEditorTheme.Alpha(0x38, 0x2867EB),
+            IsHitTestVisible = false,
         });
         _curveCanvas.Children.Add(new Polyline
         {
             Points = pts,
             Stroke = UiEditorTheme.PrimaryBorder,
             StrokeThickness = 2.2,
+            IsHitTestVisible = false,
         });
 
-        for (int i = 0; i < 5; ++i)
+        // Synchronized timeline normalized-age playhead line.
+        VfxEmitterModel? sel = _model.ActiveDocument.FindEmitter(_model.SelectedEmitterId);
+        float? normAge = VfxEditorWorkspaceModel.ComputeEmitterNormalizedAge(sel, _model.CurrentTick);
+        if (normAge.HasValue)
         {
-            double hx = pad + pw * (i / 4.0);
-            double hy = (h - pad) - ph * Math.Clamp(_curveHandles[i] / 2.0, 0.0, 1.0);
-            bool active = i == _draggingCurveHandle;
+            double px = pad + pw * Math.Clamp(normAge.Value, 0.0f, 1.0f);
+            _curveCanvas.Children.Add(new Line
+            {
+                StartPoint = new Point(px, pad - 2),
+                EndPoint = new Point(px, h - pad + 2),
+                Stroke = UiEditorTheme.Alpha(0xB8, 0x38BDF8),
+                StrokeThickness = 1.4,
+                StrokeDashArray = new Avalonia.Collections.AvaloniaList<double> { 3, 2 },
+                IsHitTestVisible = false,
+            });
+        }
+
+        int badgeIdx = _draggingSizeKeyIdx >= 0 ? _draggingSizeKeyIdx : _hoveredSizeKeyIdx;
+        for (int i = 0; i < _sizeKeys.Count; ++i)
+        {
+            double hx = pad + pw * Math.Clamp(_sizeKeys[i].Time, 0.0f, 1.0f);
+            double hy = (h - pad) - ph * Math.Clamp(_sizeKeys[i].Value / yMax, 0.0f, 1.0f);
+            bool dragging = i == _draggingSizeKeyIdx;
+            bool selected = i == _selectedSizeKeyIdx;
+            bool hovered = i == _hoveredSizeKeyIdx;
+            double dia = dragging ? 12 : (selected || hovered ? 10 : 8.5);
             var el = new Ellipse
             {
-                Width = active ? 11 : 9,
-                Height = active ? 11 : 9,
-                Fill = active ? UiEditorTheme.WarningText : UiEditorTheme.Ink,
-                Stroke = active ? UiEditorTheme.Warning : UiEditorTheme.Primary,
-                StrokeThickness = 2,
+                Width = dia,
+                Height = dia,
+                Fill = dragging ? UiEditorTheme.WarningText : (selected ? UiEditorTheme.Cyan : UiEditorTheme.Ink),
+                Stroke = dragging ? UiEditorTheme.Warning : UiEditorTheme.Primary,
+                StrokeThickness = dragging || selected ? 2.0 : 1.6,
+                IsHitTestVisible = false,
             };
-            Canvas.SetLeft(el, hx - el.Width * 0.5);
-            Canvas.SetTop(el, hy - el.Height * 0.5);
+            Canvas.SetLeft(el, hx - dia * 0.5);
+            Canvas.SetTop(el, hy - dia * 0.5);
             _curveCanvas.Children.Add(el);
+        }
+
+        if (badgeIdx >= 0 && badgeIdx < _sizeKeys.Count)
+        {
+            VfxCurveKey bk = _sizeKeys[badgeIdx];
+            double bx = pad + pw * Math.Clamp(bk.Time, 0.0f, 1.0f);
+            double by = (h - pad) - ph * Math.Clamp(bk.Value / yMax, 0.0f, 1.0f);
+            var tip = new Border
+            {
+                Background = VfxEditorTheme.HudBg,
+                BorderBrush = _draggingSizeKeyIdx >= 0 ? UiEditorTheme.WarningBorder : UiEditorTheme.CyanBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(5, 1.5),
+                IsHitTestVisible = false,
+                Child = new TextBlock
+                {
+                    Text = $"t={bk.Time:0.00} · {bk.Value:0.00}×",
+                    FontSize = 9.5,
+                    FontFamily = UiEditorTheme.MonoFont,
+                    Foreground = _draggingSizeKeyIdx >= 0 ? UiEditorTheme.WarningText : UiEditorTheme.CyanText,
+                },
+            };
+            Canvas.SetLeft(tip, Math.Clamp(bx - 42, 4, Math.Max(4, w - 98)));
+            Canvas.SetTop(tip, by > 30 ? by - 26 : by + 10);
+            _curveCanvas.Children.Add(tip);
         }
     }
 
@@ -1421,6 +1692,7 @@ internal sealed class VfxInspectorPanel : DockPanel
         if (w < 20 || _stops.Count == 0) return;
         double x = e.GetPosition(_gradCanvas).X;
         double clickPos = Math.Clamp((x - 6.0) / Math.Max(12.0, w - 12.0), 0.0, 1.0);
+        bool isRightClick = e.GetCurrentPoint(_gradCanvas).Properties.IsRightButtonPressed;
         int nearest = 0;
         double best = double.MaxValue;
         for (int i = 0; i < _stops.Count; ++i)
@@ -1430,6 +1702,19 @@ internal sealed class VfxInspectorPanel : DockPanel
         }
         if (best <= 0.075)
         {
+            if (isRightClick)
+            {
+                if (_stops.Count > 2)
+                {
+                    _stops.RemoveAt(nearest);
+                    _selectedStopIdx = Math.Clamp(nearest - 1, 0, _stops.Count - 1);
+                    SyncStopCombo();
+                    SyncStopSliders();
+                    RenderGradientCanvas();
+                    _model.CommitColorStops(_model.SelectedEmitterId, _stops);
+                }
+                return;
+            }
             _selectedStopIdx = nearest;
             _draggingStopIdx = nearest;
             _draggedStopMoved = false;
@@ -1438,7 +1723,7 @@ internal sealed class VfxInspectorPanel : DockPanel
             SyncStopSliders();
             RenderGradientCanvas();
         }
-        else if (_stops.Count < 8)
+        else if (!isRightClick && _stops.Count < 8)
         {
             // Click empty region on bar to insert a new interpolated color stop.
             float[] lut = VfxEditorWorkspaceModel.BuildColorLutFromStops(_stops);
@@ -1575,6 +1860,38 @@ internal sealed class VfxInspectorPanel : DockPanel
             _gradCanvas.Children.Add(rect);
         }
 
+        // Spec 0324 R4: Overlaid Alpha (0..1) curve polyline across gradient bar.
+        var alphaPts = new Points();
+        for (int i = 0; i < VfxEmitterModel.CurveSampleCount; ++i)
+        {
+            double ax = (i / (double)(VfxEmitterModel.CurveSampleCount - 1)) * w;
+            double ay = (barH - 2.0) - Math.Clamp(lut[i * 4 + 3], 0.0f, 1.0f) * Math.Max(4.0, barH - 4.0);
+            alphaPts.Add(new Point(ax, ay));
+        }
+        _gradCanvas.Children.Add(new Polyline
+        {
+            Points = alphaPts,
+            Stroke = UiEditorTheme.Alpha(0xCC, 0xFFFFFF),
+            StrokeThickness = 1.4,
+            IsHitTestVisible = false,
+        });
+
+        // Synchronized normalized-age playhead line.
+        float? normAge = VfxEditorWorkspaceModel.ComputeEmitterNormalizedAge(sel, _model.CurrentTick);
+        if (normAge.HasValue)
+        {
+            double px = Math.Clamp(normAge.Value, 0.0f, 1.0f) * w;
+            _gradCanvas.Children.Add(new Line
+            {
+                StartPoint = new Point(px, 0),
+                EndPoint = new Point(px, h),
+                Stroke = UiEditorTheme.Alpha(0xC0, 0x38BDF8),
+                StrokeThickness = 1.4,
+                StrokeDashArray = new Avalonia.Collections.AvaloniaList<double> { 2, 2 },
+                IsHitTestVisible = false,
+            });
+        }
+
         for (int i = 0; i < _stops.Count; ++i)
         {
             double mx = 6.0 + Math.Clamp(_stops[i].Position, 0.0f, 1.0f) * Math.Max(8.0, w - 12.0);
@@ -1590,6 +1907,31 @@ internal sealed class VfxInspectorPanel : DockPanel
             Canvas.SetLeft(marker, mx - marker.Width * 0.5);
             Canvas.SetTop(marker, h - marker.Height - 1.0);
             _gradCanvas.Children.Add(marker);
+        }
+
+        if (_draggingStopIdx >= 0 && _draggingStopIdx < _stops.Count)
+        {
+            VfxColorStop ds = _stops[_draggingStopIdx];
+            double mx = 6.0 + Math.Clamp(ds.Position, 0.0f, 1.0f) * Math.Max(8.0, w - 12.0);
+            var tip = new Border
+            {
+                Background = VfxEditorTheme.HudBg,
+                BorderBrush = UiEditorTheme.CyanBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(5, 1),
+                IsHitTestVisible = false,
+                Child = new TextBlock
+                {
+                    Text = $"t={ds.Position:0.00} · A={ds.A:0.00}",
+                    FontSize = 9.0,
+                    FontFamily = UiEditorTheme.MonoFont,
+                    Foreground = UiEditorTheme.CyanText,
+                },
+            };
+            Canvas.SetLeft(tip, Math.Clamp(mx - 44, 2, Math.Max(2, w - 92)));
+            Canvas.SetTop(tip, 2);
+            _gradCanvas.Children.Add(tip);
         }
     }
 

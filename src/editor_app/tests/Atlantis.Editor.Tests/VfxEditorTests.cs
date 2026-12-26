@@ -550,6 +550,90 @@ public static partial class Program
             (bool hrClearOk, string? hrClearAvfx, _) = wsTex.ExportHotReloadAvfx(prevOutDir);
             Check(hrClearOk && hrClearAvfx == hrAvfx && !File.Exists(hrSidecar),
                 "vfx-0318: ExportHotReloadAvfx removes stale .avfx.textures sidecar when texture binding is undone");
+
+            // Spec 0324 R2/R3/R4: Studio 3D viewport Gizmos/Links toggles, lossless 2-8 keyframe SizeKeys commit/undo,
+            // normalized-age playhead helper, and collision/sub-emitter event markers on live showcase templates.
+            using var wsGiz = new VfxEditorWorkspaceModel();
+            int gizStateChanges = 0;
+            wsGiz.StateChanged += () => gizStateChanges++;
+            Check(wsGiz.ShowGizmos && wsGiz.ShowSubEmitters,
+                "vfx-0324: ShowGizmos and ShowSubEmitters default to enabled");
+            wsGiz.SetShowGizmos(false);
+            wsGiz.SetShowSubEmitters(false);
+            Check(!wsGiz.ShowGizmos && !wsGiz.ShowSubEmitters && gizStateChanges >= 2,
+                "vfx-0324: SetShowGizmos and SetShowSubEmitters update state and emit StateChanged");
+            wsGiz.SetShowGizmos(true);
+            wsGiz.SetShowSubEmitters(true);
+
+            // Debris_Shatter produces live 3D collision markers on the analytic floor plane.
+            wsGiz.LoadTemplate("debris_shatter", stageDefaultMobileProposal: false);
+            bool sawCollisionMarker = false;
+            for (int tick = 4; tick <= 48; tick += 2)
+            {
+                wsGiz.SeekTick(tick);
+                (VfxTickSnapshot snapDebris, _) = wsGiz.EvaluateCurrentTick();
+                if (snapDebris.CollisionMarkers is { Count: > 0 })
+                {
+                    sawCollisionMarker = true;
+                    break;
+                }
+            }
+            Check(sawCollisionMarker,
+                "vfx-0324: debris_shatter exposes 3D CollisionMarkers for Studio collision-plane impact rings");
+
+            // Firework_Burst produces live 3D sub-emitter trigger markers.
+            wsGiz.LoadTemplate("firework_burst", stageDefaultMobileProposal: false);
+            bool sawSubMarker = false;
+            for (int tick = 2; tick <= 44; tick += 2)
+            {
+                wsGiz.SeekTick(tick);
+                (VfxTickSnapshot snapFw, _) = wsGiz.EvaluateCurrentTick();
+                if (snapFw.SubEmitterMarkers is { Count: > 0 })
+                {
+                    sawSubMarker = true;
+                    break;
+                }
+            }
+            Check(sawSubMarker,
+                "vfx-0324: firework_burst exposes 3D SubEmitterMarkers for Studio DAG trigger pulses");
+
+            // Lossless 2-8 keyframe SizeKeys commit, Undo/Redo, ExtractSizeKeysFromEmitter & normalized-age playhead.
+            string fwEmId = wsGiz.ActiveDocument.Emitters[0].Id;
+            VfxCurveKey[] customKeys =
+            [
+                new(0.0f, 0.18f),
+                new(0.22f, 1.48f),
+                new(0.68f, 0.92f),
+                new(1.0f, 0.06f),
+            ];
+            VfxOperationResult keyCommit = wsGiz.CommitSizeKeys(fwEmId, customKeys);
+            VfxEmitterModel fwEmAfter = wsGiz.ActiveDocument.FindEmitter(fwEmId)!;
+            List<VfxCurveKey> extractedKeys = VfxEditorWorkspaceModel.ExtractSizeKeysFromEmitter(fwEmAfter);
+            Check(keyCommit.Ok &&
+                  fwEmAfter.SizeKeys is { Count: 4 } &&
+                  MathF.Abs(fwEmAfter.SizeKeys[1].Time - 0.22f) < 1e-4f &&
+                  MathF.Abs(fwEmAfter.SizeKeys[1].Value - 1.48f) < 1e-4f &&
+                  extractedKeys.Count == 4 &&
+                  MathF.Abs(fwEmAfter.SizeOverLifeLut[0] - 0.18f) < 1e-3f &&
+                  MathF.Abs(fwEmAfter.SizeOverLifeLut[15] - 0.06f) < 1e-3f,
+                "vfx-0324: CommitSizeKeys stores lossless SizeKeys and rasterizes 16-sample SizeOverLifeLut");
+
+            wsGiz.Undo();
+            Check(wsGiz.ActiveDocument.FindEmitter(fwEmId)!.SizeKeys is null,
+                "vfx-0324: Undo cleanly reverts SizeKeys back to legacy null");
+            wsGiz.Redo();
+            Check(wsGiz.ActiveDocument.FindEmitter(fwEmId)!.SizeKeys is { Count: 4 } &&
+                  MathF.Abs(wsGiz.ActiveDocument.FindEmitter(fwEmId)!.SizeKeys![1].Value - 1.48f) < 1e-4f,
+                "vfx-0324: Redo cleanly restores lossless 4-key SizeKeys");
+
+            var playheadEm = new VfxEmitterModel { StartTick = 5u, LifeTicksMin = 20u, LifeTicksMax = 20u, LoopCount = 0u, LoopPeriodTicks = 30u };
+            float? beforeStart = VfxEditorWorkspaceModel.ComputeEmitterNormalizedAge(playheadEm, 4);
+            float? midAge = VfxEditorWorkspaceModel.ComputeEmitterNormalizedAge(playheadEm, 15);
+            float? loopedAge = VfxEditorWorkspaceModel.ComputeEmitterNormalizedAge(playheadEm, 40);
+            Check(beforeStart is null &&
+                  midAge.HasValue && MathF.Abs(midAge.Value - 0.5f) < 1e-4f &&
+                  loopedAge.HasValue && MathF.Abs(loopedAge.Value - 0.25f) < 1e-4f,
+                "vfx-0324: ComputeEmitterNormalizedAge returns null before StartTick and wraps cleanly across loops");
         }
         finally
         {
