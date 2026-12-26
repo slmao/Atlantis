@@ -29,7 +29,7 @@ struct WorldProbeSlot {
     uint2 irradiance[36];      // 6x6 oct RGBA16F (rgb = linear E, a = confidence)
     uint distanceMoments[64];  // 8x8 oct RG16F (r = mean s, g = mean s^2)
     float4 posAndFlags;        // xyz = probePos, w = asfloat(flags: bit0=active, bit1=validHistory)
-    uint4 state;               // x = lastUpdateFrame, y = lightingVersion, z = asuint(validCoverage), w = pad
+    uint4 state;               // x = lastUpdateFrame, y = lightingVersion, z = asuint(validCoverage), w = packed 6-face skyVis (Spec 0320)
 };
 
 struct WorldProbeParams {
@@ -303,6 +303,196 @@ float4 evaluateWorldProbeIrradiance(StructuredBuffer<WorldProbeSlot> probeSlots,
 
     if (sumWeight <= 1e-6) return float4(0.0);
     return float4(max(sumIrr / sumWeight, float3(0.0)), saturate(sumValidSlotWeight * domainFade));
+}
+
+// Spec 0320 / ADR 0354: Single call-site Near (16m) + Far (64m) dual-cascade diffuse irradiance lookup.
+float4 evaluateWorldProbeDualCascade(StructuredBuffer<WorldProbeParams> probeParamsBuf,
+                                     StructuredBuffer<WorldProbeSlot> probeSlots,
+                                     float3 worldPos, float3 worldN, float3 viewDir) {
+    WorldProbeParams wp = probeParamsBuf[0];
+    bool hasFar = (wp.surfaceCacheInfo.w & 4u) != 0u;
+    uint firstCascade = 0u;
+    uint lastCascade = 0u;
+    if (hasFar) {
+        float3 biasedNear = worldPos + worldN * wp.biasAndTemporal.x + viewDir * wp.biasAndTemporal.y;
+        float3 gcNear = (biasedNear - wp.gridOriginAndSpacing.xyz) / max(wp.gridOriginAndSpacing.w, 1e-4);
+        float3 overNear = max(max(-gcNear, gcNear - float3(int3(wp.gridDimsAndTotal.xyz) - 1)), float3(0.0));
+        float nearGeo = saturate(1.0 - max(max(overNear.x, max(overNear.y, overNear.z)) - 0.5, 0.0) / 1.5);
+        firstCascade = (nearGeo > 0.001) ? 0u : 1u;
+        lastCascade = (nearGeo < 0.999) ? 1u : 0u;
+    }
+    float4 worldIrr = float4(0.0);
+    [loop]
+    for (uint c = firstCascade; c <= lastCascade; ++c) {
+        WorldProbeParams cp = (c == 0u) ? wp : probeParamsBuf[1];
+        uint slotOff = (c == 0u) ? 0u : wp.gridDimsAndTotal.w;
+        float4 cIrr = evaluateWorldProbeIrradiance(probeSlots, cp, slotOff, worldPos, worldN, viewDir, c != 0u);
+        if (c == 0u) {
+            worldIrr = cIrr;
+        } else {
+            float farW = (1.0 - worldIrr.a) * cIrr.a;
+            float combW = worldIrr.a + farW;
+            if (combW > 1e-6) {
+                worldIrr = float4((worldIrr.rgb * worldIrr.a + cIrr.rgb * farW) / combW, saturate(combW));
+            }
+        }
+    }
+    return worldIrr;
+}
+
+// Spec 0320 / ADR 0354: Single-cascade directional reflection radiance (E(R)/pi) + directional sky occlusion along R.
+// Surface bias and Chebyshev visibility use surfaceN; octahedral irradiance & sky occlusion sample reflDir.
+float4 evaluateWorldProbeReflectionCascade(StructuredBuffer<WorldProbeSlot> probeSlots, WorldProbeParams params,
+                                           uint slotOffset, float3 worldPos, float3 surfaceN, float3 reflDir,
+                                           float3 viewDir, bool fastFar, out float outOcc) {
+    outOcc = 0.0;
+    float spacing = max(params.gridOriginAndSpacing.w, 1e-4);
+    float3 gridOrigin = params.gridOriginAndSpacing.xyz;
+    int3 dims = int3(params.gridDimsAndTotal.xyz);
+    if (dims.x <= 1 || dims.y <= 1 || dims.z <= 1) return float4(0.0);
+
+    float3 biasedPos = worldPos + surfaceN * params.biasAndTemporal.x + viewDir * params.biasAndTemporal.y;
+    float3 gridCoord = (biasedPos - gridOrigin) / spacing;
+    float3 maxGrid = float3(dims - 1);
+
+    float3 over = max(max(-gridCoord, gridCoord - maxGrid), float3(0.0));
+    float maxOver = max(over.x, max(over.y, over.z));
+    float domainFade = saturate(1.0 - max(maxOver - 0.5, 0.0) / 1.5);
+    if (domainFade <= 0.0) return float4(0.0);
+
+    float3 clampedCoord = clamp(gridCoord, float3(0.0), maxGrid - 1e-4);
+    int3 baseCell = int3(floor(clampedCoord));
+    float3 alpha = clampedCoord - float3(baseCell);
+
+    float dMax = max(params.probeTuning.x, 1e-3);
+    float gamma = max(params.probeTuning.z, 0.5);
+    float varianceFloor = max(params.probeTuning.w, 1e-5);
+
+    float2 irrUv = octEncode(reflDir);
+    float2 irrCoord = irrUv * 6.0 - 0.5;
+    int2 irrI0 = int2(floor(irrCoord));
+    float2 irrFrac = irrCoord - float2(irrI0);
+    int2 ic00 = wrapOctCoord(irrI0, 6);
+    int2 ic10 = wrapOctCoord(irrI0 + int2(1, 0), 6);
+    int2 ic01 = wrapOctCoord(irrI0 + int2(0, 1), 6);
+    int2 ic11 = wrapOctCoord(irrI0 + int2(1, 1), 6);
+    uint iIdx00 = uint(ic00.y * 6 + ic00.x);
+    uint iIdx10 = uint(ic10.y * 6 + ic10.x);
+    uint iIdx01 = uint(ic01.y * 6 + ic01.x);
+    uint iIdx11 = uint(ic11.y * 6 + ic11.x);
+    float3 reflSq = reflDir * reflDir;
+    uint xShift = reflDir.x >= 0.0 ? 0u : 5u;
+    uint yShift = reflDir.y >= 0.0 ? 10u : 15u;
+    uint zShift = reflDir.z >= 0.0 ? 20u : 25u;
+
+    float3 sumRad = float3(0.0);
+    float sumOcc = 0.0;
+    float sumWeight = 0.0;
+    float sumValidSlotWeight = 0.0;
+
+    for (int i = 0; i < 8; ++i) {
+        int3 off = int3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+        float3 trilin3 = lerp(1.0 - alpha, alpha, float3(off));
+        float trilin = trilin3.x * trilin3.y * trilin3.z;
+        if (trilin <= 1e-6) continue;
+
+        int3 cell = clamp(baseCell + off, int3(0), dims - 1);
+        uint slotIdx = slotOffset + uint(cell.x + dims.x * (cell.y + dims.y * cell.z));
+        float4 posAndFlags = probeSlots[slotIdx].posAndFlags;
+        uint flags = asuint(posAndFlags.w);
+        if ((flags & 3u) != 3u) continue;
+
+        float3 probePos = posAndFlags.xyz;
+        float3 toPoint = biasedPos - probePos;
+        float dist = length(toPoint);
+        float3 probeToPoint = dist > 1e-5 ? (toPoint / dist) : -surfaceN;
+        float normalFacing = pow(saturate(dot(surfaceN, -probeToPoint) * 0.5 + 0.5), 2.0) + 0.05;
+
+        float r = saturate(dist / dMax);
+        float2 mom = fastFar ? sampleProbeMomentsNearest(probeSlots, slotIdx, probeToPoint)
+                             : sampleProbeMoments(probeSlots, slotIdx, probeToPoint);
+        float vis = 1.0;
+        if (r > mom.x) {
+            float variance = max(mom.y - mom.x * mom.x, varianceFloor);
+            float diff = r - mom.x;
+            vis = variance / (variance + diff * diff);
+        }
+        float visW = pow(saturate(vis), gamma);
+        float baseW = trilin * normalFacing * visW;
+        if (fastFar && baseW <= 1e-3) {
+            sumValidSlotWeight += trilin;
+            continue;
+        }
+
+        float4 v00 = unpackHalf4(probeSlots[slotIdx].irradiance[iIdx00]);
+        float4 v10 = unpackHalf4(probeSlots[slotIdx].irradiance[iIdx10]);
+        float4 v01 = unpackHalf4(probeSlots[slotIdx].irradiance[iIdx01]);
+        float4 v11 = unpackHalf4(probeSlots[slotIdx].irradiance[iIdx11]);
+        float4 irrAndConf = lerp(lerp(v00, v10, irrFrac.x), lerp(v01, v11, irrFrac.x), irrFrac.y);
+        float w = baseW * saturate(irrAndConf.a);
+        float2 reflMom = sampleProbeMomentsNearest(probeSlots, slotIdx, reflDir);
+        float slotOcc = smoothstep(0.94, 0.52, saturate(reflMom.x));
+        uint skyState = probeSlots[slotIdx].state.w;
+        if ((skyState & (1u << 30u)) != 0u) {
+            float vx = float((skyState >> xShift) & 31u) / 31.0;
+            float vy = float((skyState >> yShift) & 31u) / 31.0;
+            float vz = float((skyState >> zShift) & 31u) / 31.0;
+            float skyVis = saturate(reflSq.x * vx + reflSq.y * vy + reflSq.z * vz);
+            slotOcc = max(slotOcc, saturate(1.0 - skyVis));
+        }
+        sumRad += (irrAndConf.rgb / kRomaPi) * w;
+        sumOcc += slotOcc * w;
+        sumWeight += w;
+        sumValidSlotWeight += trilin * saturate(irrAndConf.a);
+    }
+
+    if (sumWeight <= 1e-6) return float4(0.0);
+    outOcc = saturate(sumOcc / sumWeight);
+    return float4(max(sumRad / sumWeight, float3(0.0)), saturate(sumValidSlotWeight * domainFade));
+}
+
+// Spec 0320 / ADR 0354: Dual-cascade directional reflection radiance + sky-IBL local occlusion in [0, 1].
+float4 evaluateWorldProbeDualCascadeReflection(StructuredBuffer<WorldProbeParams> probeParamsBuf,
+                                               StructuredBuffer<WorldProbeSlot> probeSlots,
+                                               float3 worldPos, float3 surfaceN, float3 reflDir, float3 viewDir,
+                                               out float outLocalOcc) {
+    WorldProbeParams wp = probeParamsBuf[0];
+    bool hasFar = (wp.surfaceCacheInfo.w & 4u) != 0u;
+    uint firstCascade = 0u;
+    uint lastCascade = 0u;
+    if (hasFar) {
+        float3 biasedNear = worldPos + surfaceN * wp.biasAndTemporal.x + viewDir * wp.biasAndTemporal.y;
+        float3 gcNear = (biasedNear - wp.gridOriginAndSpacing.xyz) / max(wp.gridOriginAndSpacing.w, 1e-4);
+        float3 overNear = max(max(-gcNear, gcNear - float3(int3(wp.gridDimsAndTotal.xyz) - 1)), float3(0.0));
+        float nearGeo = saturate(1.0 - max(max(overNear.x, max(overNear.y, overNear.z)) - 0.5, 0.0) / 1.5);
+        firstCascade = (nearGeo > 0.001) ? 0u : 1u;
+        lastCascade = (nearGeo < 0.999) ? 1u : 0u;
+    }
+    float4 worldRefl = float4(0.0);
+    float occ = 0.0;
+    [loop]
+    for (uint c = firstCascade; c <= lastCascade; ++c) {
+        WorldProbeParams cp = (c == 0u) ? wp : probeParamsBuf[1];
+        uint slotOff = (c == 0u) ? 0u : wp.gridDimsAndTotal.w;
+        float cOcc = 0.0;
+        float4 cRefl = evaluateWorldProbeReflectionCascade(probeSlots, cp, slotOff, worldPos, surfaceN, reflDir,
+                                                           viewDir, c != 0u, cOcc);
+        if (c == 0u) {
+            worldRefl = cRefl;
+            occ = cOcc;
+        } else {
+            float nearA = worldRefl.a;
+            float farW = (1.0 - nearA) * cRefl.a;
+            float combW = nearA + farW;
+            if (combW > 1e-6) {
+                worldRefl = float4((worldRefl.rgb * nearA + cRefl.rgb * farW) / combW, saturate(combW));
+                occ = (occ * nearA + cOcc * farW) / combW;
+            }
+        }
+    }
+    bool forceLocal = (wp.surfaceCacheInfo.y == 0u) || (wp.biasAndTemporal.w >= 0.0);
+    outLocalOcc = saturate(worldRefl.a * (forceLocal ? 1.0 : occ));
+    return worldRefl;
 }
 
 // Spec 0287 / ADR 0324 D1: Acyclic 1-frame-lagged Near->Far probe continuation at analytical Near AABB exit.

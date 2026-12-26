@@ -1632,6 +1632,11 @@ std::optional<InstancingInput> SceneRenderPipeline::prepareInstancing(SceneRende
     if (item.skinBuffer != nullptr) return std::nullopt;
     if (bindings.planar != nullptr && item.planarReceiver) return std::nullopt;
     if (isTransparentAlphaMode(item.material->alphaMode())) {
+      // Spec 0320 / ADR 0354: eligible Blend PbrDirectLit items draw via drawOne with their WorldProbe GI pipeline.
+      if (prepared.deferredHasProbeWorldGi && item.material->alphaMode() == MaterialAlphaMode::Blend &&
+          item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit) {
+        return std::nullopt;
+      }
       // Spec 0261 R4 / ADR 0298 D3: transparent items render in Forward or drawBlends()
       // (DeferredBlend / TAA / DoF / SSGI) using Forward pipelines regardless of deferredActive.
       const bool hasLs = prepared.localShadow.has_value() && item.localShadowPipeline != nullptr;

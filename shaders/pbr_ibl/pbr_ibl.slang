@@ -173,6 +173,13 @@ Sampler2D<float4> screenAoSampler;
 #endif
 
 #include "../common/pbr_surface.slang"
+#ifdef ATLANTIS_TRANSPARENT_GI
+#include "../diffuse_gi/roma_common.slang"
+[[vk::binding(10, 0)]]
+StructuredBuffer<WorldProbeParams> probeParamsBuf;
+[[vk::binding(11, 0)]]
+StructuredBuffer<WorldProbeSlot> probeSlots;
+#endif
 // Spec 0099 adds this binding only to the opaque occlusion variant.
 #ifdef ATLANTIS_OCCLUSION
 #ifdef ATLANTIS_METALLIC_ROUGHNESS
@@ -393,6 +400,11 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFa
     float3 kD = evaluatePbrDiffuseIblWeight(specAlbedo, surface.metallic);
     float3 irradiance = max(evaluateIrradianceSH(N), float3(0.0, 0.0, 0.0));
     float3 diffuseIbl = kD * surface.baseColor * irradiance / kPi;
+#ifdef ATLANTIS_TRANSPARENT_GI
+    float4 worldDiff = evaluateWorldProbeDualCascade(probeParamsBuf, probeSlots, input.worldPosition, N, V);
+    float3 diffuseGi = kD * surface.baseColor * worldDiff.rgb / kPi;
+    diffuseIbl = lerp(diffuseIbl, diffuseGi, saturate(worldDiff.a));
+#endif
     float3 specularIbl = float3(0.0, 0.0, 0.0);
     if (!kOmitEnvironmentSpecular) {
         float3 dominantDir = evaluatePbrSpecularDominantDirection(N, V, surface.roughness);
@@ -400,6 +412,11 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFa
         float3 prefiltered = environmentSampler.SampleLevel(dominantDir, lod).rgb;
 #ifdef ATLANTIS_PLANAR_REFLECTION
         prefiltered = planarReflection(input.position.xy, prefiltered);
+#elif defined(ATLANTIS_TRANSPARENT_GI)
+        float localOcc = 0.0;
+        float4 worldRefl = evaluateWorldProbeDualCascadeReflection(
+            probeParamsBuf, probeSlots, input.worldPosition, N, dominantDir, V, localOcc);
+        prefiltered = lerp(prefiltered, worldRefl.rgb, saturate(localOcc));
 #endif
         specularIbl = prefiltered * specAlbedo;
     }

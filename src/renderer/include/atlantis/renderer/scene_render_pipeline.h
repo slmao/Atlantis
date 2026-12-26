@@ -219,7 +219,13 @@ struct MaterialVariantRequest {
     bool ambientOcclusion = false;
     bool omitSpecular = false;
   };
-  std::optional<DiffuseGi> diffuseGi;
+  std::optional<DiffuseGi> diffuseGi = std::nullopt;
+  // Spec 0320 / ADR 0354: DeferredBlend transparent WorldProbe GI variant (fragmentStorageBufferCount = 2).
+  struct TransparentProbeGi {
+    bool localShadow = false;
+    bool omitSpecular = false;
+  };
+  std::optional<TransparentProbeGi> transparentProbeGi = std::nullopt;
 };
 
 enum class SceneRenderPipelineError {
@@ -320,6 +326,25 @@ struct InstancedPipelineKeyHash {
 
 using InstancedMaterialPipelineCache =
     std::unordered_map<InstancedPipelineKey, std::unique_ptr<rhi::Pipeline>, InstancedPipelineKeyHash>;
+
+// Spec 0320 / ADR 0354: per-(Material, localShadow, omitEnvSpecular) cache for DeferredBlend WorldProbe GI pipelines.
+struct BlendGiPipelineKey {
+  const Material* material = nullptr;
+  bool localShadow = false;
+  bool omitEnvironmentSpecular = false;
+  friend bool operator==(const BlendGiPipelineKey&, const BlendGiPipelineKey&) = default;
+};
+
+struct BlendGiPipelineKeyHash {
+  std::size_t operator()(const BlendGiPipelineKey& key) const noexcept {
+    const auto h1 = std::hash<const void*>{}(key.material);
+    const auto h2 = (key.localShadow ? std::size_t{1} : 0U) | (key.omitEnvironmentSpecular ? std::size_t{2} : 0U);
+    return h1 ^ (h2 + 0x9e3779b97f4a7c15ULL + (h1 << 6) + (h1 >> 2));
+  }
+};
+
+using BlendGiPipelineCache =
+    std::unordered_map<BlendGiPipelineKey, std::unique_ptr<rhi::Pipeline>, BlendGiPipelineKeyHash>;
 
 struct DeferredGiResources {
   std::array<std::unique_ptr<rhi::HdrColorTarget>, 2> trace;
@@ -486,6 +511,8 @@ struct SceneRenderView {
   std::optional<DeferredKey> deferredKey;
   DeferredTargets deferredLive;
   DeferredAoDraws deferredAoDraws;
+  BlendGiPipelineCache deferredBlendGiPipelines;
+  std::vector<rhi::Pipeline*> deferredBlendGiDraws;
   std::vector<Material*> deferredLiveMaterials;
   std::uint64_t deferredLiveBytes = 0;
   std::uint64_t deferredFallbackDepthBytes = 0;
@@ -571,6 +598,8 @@ struct SceneRenderView {
     ambientOcclusion.retire();
     ambientOcclusionDraws = {};
     deferredLiveMaterials.clear();
+    deferredBlendGiPipelines.clear();
+    deferredBlendGiDraws.clear();
     deferredLive.retire();
     deferredAoDraws = {};
     deferredKey.reset();

@@ -1133,13 +1133,15 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
       const auto decalFs = manifest.value().resolveFragmentSpirv("projected_decal");
       const auto waterVs = manifest.value().resolveVertexSpirv("water_surface");
       const auto waterFs = manifest.value().resolveFragmentSpirv("water_surface");
+      const auto waterGiFs = manifest.value().resolveFragmentSpirv("deferred/water_surface_gi");
       const auto copyVs = manifest.value().resolveVertexSpirv("temporal_antialiasing/composite");
       const auto copyFs = manifest.value().resolveFragmentSpirv("temporal_antialiasing/composite");
       if (decalVs.has_value() && decalFs.has_value() && copyVs.has_value() && copyFs.has_value()) {
         decalHost_.setShaderPaths(decalVs->string(), decalFs->string(), copyVs->string(), copyFs->string());
       }
       if (waterVs.has_value() && waterFs.has_value() && copyVs.has_value() && copyFs.has_value()) {
-        waterHost_.setShaderPaths(waterVs->string(), waterFs->string(), copyVs->string(), copyFs->string());
+        waterHost_.setShaderPaths(waterVs->string(), waterFs->string(), copyVs->string(), copyFs->string(),
+                                  waterGiFs ? waterGiFs->string() : std::string{});
       }
       const auto vfxVs = manifest.value().resolveVertexSpirv("vfx_particle");
       const auto vfxFs = manifest.value().resolveFragmentSpirv("vfx_particle");
@@ -1178,8 +1180,10 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
                                 copyArt->vertexSpirv.string(), copyArt->fragmentSpirv.string());
     }
     if (waterArt != nullptr && copyArt != nullptr) {
+      const auto* waterGiArt = renderPipeline_->shaders().findArtifact("deferred/water_surface_gi");
       waterHost_.setShaderPaths(waterArt->vertexSpirv.string(), waterArt->fragmentSpirv.string(),
-                                copyArt->vertexSpirv.string(), copyArt->fragmentSpirv.string());
+                                copyArt->vertexSpirv.string(), copyArt->fragmentSpirv.string(),
+                                waterGiArt ? waterGiArt->fragmentSpirv.string() : std::string{});
     }
     const auto* vfxArt = renderPipeline_->shaders().findArtifact("vfx_particle");
     if (vfxArt != nullptr) {

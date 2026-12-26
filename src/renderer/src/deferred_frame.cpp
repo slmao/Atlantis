@@ -653,6 +653,8 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
   view.liveDofDisposition = {};
   view.liveGiDisposition = {};
   view.deferredLive.retire();
+  view.deferredBlendGiPipelines.clear();
+  view.deferredBlendGiDraws.clear();
   view.deferredLiveBytes = 0;
   if (wasDeferred && view.depthTexture && view.depthTexture->isSampleable() &&
       !((wantsDof || wantsGi || wantsSpecularGi) && refusal.empty())) {

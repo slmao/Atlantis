@@ -466,8 +466,11 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildMaterialVariantPipeline
   std::optional<Words> receiverVertex;
   std::optional<Words> receiverFragment;
   std::vector<rhi::SpecializationConstant> fragmentSpecConstants;
-  if (request.planarReceiver || request.diffuseGi) {
-    if (request.planarReceiver && material.pushConstantLayout() != Layout::PbrDirectLit) return {};
+  if (request.planarReceiver || request.diffuseGi || request.transparentProbeGi) {
+    if ((request.planarReceiver || request.transparentProbeGi) &&
+        material.pushConstantLayout() != Layout::PbrDirectLit) {
+      return {};
+    }
     std::string shader;
     switch (material.pushConstantLayout()) {
       case Layout::ObjectToWorldOnly:
@@ -499,7 +502,17 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildMaterialVariantPipeline
       shader += "_metallic_roughness";
     }
     std::string logicalId;
-    if (request.diffuseGi) {
+    if (request.transparentProbeGi) {
+      if (request.transparentProbeGi->omitSpecular && ibl) {
+        fragmentSpecConstants.push_back(rhi::SpecializationConstant{.constantId = 0, .value = 1U});
+      }
+      logicalId = "deferred/probe_gi/";
+      if (request.transparentProbeGi->localShadow) {
+        logicalId += "local_shadow/";
+        ++count;
+      }
+      logicalId += shader;
+    } else if (request.diffuseGi) {
       if (request.diffuseGi->omitSpecular && ibl && material.pushConstantLayout() == Layout::PbrDirectLit) {
         fragmentSpecConstants.push_back(rhi::SpecializationConstant{.constantId = 0, .value = 1U});
       }
@@ -555,8 +568,10 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildMaterialVariantPipeline
   }
 
   if (vertex->empty() || fragment->empty()) return {};
-  const bool premultipliedPlanar = request.planarReceiver && material.alphaMode() == MaterialAlphaMode::Blend;
-  if (premultipliedPlanar) {
+  const bool transparentBlend =
+      (request.planarReceiver || request.transparentProbeGi.has_value()) &&
+      material.alphaMode() == MaterialAlphaMode::Blend;
+  if (transparentBlend) {
     fragmentSpecConstants.push_back(rhi::SpecializationConstant{.constantId = 1, .value = 1U});
   }
   auto pipeline = device_->createPipeline({
@@ -567,19 +582,23 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildMaterialVariantPipeline
       .depthFormat = rhi::DepthFormat::D32Sfloat,
       .pushConstantSizeBytes = push,
       .sampledTextureBindingCount = count,
-      .depthWriteEnabled = !request.planarReceiver,
-      .colorBlendMode = premultipliedPlanar
+      .depthWriteEnabled = !(request.planarReceiver || request.transparentProbeGi.has_value()),
+      .colorBlendMode = transparentBlend
                             ? rhi::ColorBlendMode::PremultipliedAlpha
                             : (request.planarReceiver ? rhi::ColorBlendMode::AlphaBlend : rhi::ColorBlendMode::Disabled),
-      .cullMode = premultipliedPlanar ? rhi::CullMode::Back : rhi::CullMode::None,
+      .cullMode = transparentBlend ? rhi::CullMode::Back : rhi::CullMode::None,
       .isolatedBindingsOnly = request.isolated,
       .hasDiffuseGiAttachments = request.diffuseGi.has_value(),
       .colorAttachmentLayout =
           request.deferred ? rhi::ColorAttachmentLayout::ThreeHdr : rhi::ColorAttachmentLayout::Default,
       .fragmentSpecializationConstants = fragmentSpecConstants,
-      .debugName = ATL_DEBUG_NAME(request.diffuseGi ? "pipeline:ssgi_material"
-                                                    : (request.planarReceiver ? "pipeline:planar_receiver"
-                                                                              : "pipeline:planar_producer")),
+      .fragmentStorageBufferCount = request.transparentProbeGi ? 2U : 0U,
+      .debugName = ATL_DEBUG_NAME(request.transparentProbeGi
+                                      ? "pipeline:transparent_probe_gi"
+                                      : (request.diffuseGi
+                                             ? "pipeline:ssgi_material"
+                                             : (request.planarReceiver ? "pipeline:planar_receiver"
+                                                                       : "pipeline:planar_producer"))),
   });
   if (request.diffuseGi && pipeline.isErr()) {
     ATLANTIS_LOG_WARN("Screen-space diffuse GI material pipeline creation failed ({})",
@@ -713,7 +732,8 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
   const bool wantsDof = input.effects.depthOfField.active;
   if (input.effects.temporalAntialiasing) {
     bool ready = false;
-    if (input.enableDeferredPath && deferredFrame) {
+    view.deferredBlendGiDraws.clear();
+  if (input.enableDeferredPath && deferredFrame) {
       ready = true;
     } else {
       const bool blend =
@@ -1003,6 +1023,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     out.lensOutputPipeline = prepareLensOutputPipeline(input.targetFormat);
   }
 
+  view.deferredBlendGiDraws.clear();
   if (input.enableDeferredPath && deferredFrame) {
     if (view.deferredLive.ao.deferredFullRes && view.deferredLive.ao.halfImage) {
       auto& ao = view.deferredLive.ao;
@@ -1070,7 +1091,32 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
                                                  out.beautyCamera.worldPosition, true, screenRays, screenBlend));
       }
       out.deferredHasProbeWorldGi = true;
+      // Spec 0320 / ADR 0354: lazily cache per-Material WorldProbe GI pipelines for Blend PbrDirectLit meshes.
+      view.deferredBlendGiDraws.assign(input.drawItems.size(), nullptr);
+      for (std::size_t i = 0; i < input.drawItems.size(); ++i) {
+        const DrawItem& item = input.drawItems[i];
+        if (item.skinBuffer != nullptr || (out.planarView.has_value() && item.planarReceiver)) continue;
+        const Material& mat = *item.material;
+        if (mat.alphaMode() != MaterialAlphaMode::Blend ||
+            mat.pushConstantLayout() != MaterialPushConstantLayout::PbrDirectLit) {
+          continue;
+        }
+        const bool hasLs = out.localShadow.has_value() && item.localShadowPipeline != nullptr;
+        const BlendGiPipelineKey key{&mat, hasLs, item.omitEnvironmentSpecular};
+        auto [it, inserted] = view.deferredBlendGiPipelines.try_emplace(key);
+        if (inserted) {
+          std::uint32_t unusedBinding = 0;
+          MaterialVariantRequest req{};
+          req.transparentProbeGi = MaterialVariantRequest::TransparentProbeGi{
+              .localShadow = hasLs,
+              .omitSpecular = item.omitEnvironmentSpecular,
+          };
+          it->second = buildMaterialVariantPipeline(mat, req, unusedBinding);
+        }
+        view.deferredBlendGiDraws[i] = it->second.get();
+      }
     } else if (view.deferredLive.gi.trace[0]) {
+      view.deferredBlendGiDraws.clear();
       auto& gi = view.deferredLive.gi;
       if (gi.scene != input.sceneGeneration || gi.cameraIdentity != input.cameraIdentity ||
           (out.temporal && !view.temporal.valid)) {
@@ -1180,12 +1226,15 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
     std::ranges::transform(view.deferredLive.records, records.begin(), [](const auto& ptr) { return ptr.get(); });
     const auto receivers = prepared.ambientOcclusion ? std::span<const std::uint8_t>(view.deferredAoDraws.receivers)
                                                      : std::span<const std::uint8_t>{};
+    const auto blendGi = deferredProbeWorldGi ? std::span<rhi::Pipeline* const>(view.deferredBlendGiDraws)
+                                              : std::span<rhi::Pipeline* const>{};
     deferredBuilt.emplace(DeferredFrameInput{
         records, *view.deferredLive.resolve, *view.deferredLive.sampler, prepared.deferredConstants,
         view.deferredLive.blend.get(), view.deferredLive.copy.get(), true, receivers,
         deferredGi ? &*deferredGi : nullptr,
         deferredProbeWorldGi ? &*deferredProbeWorldGi : nullptr,
-        deferredSpecularGi ? &*deferredSpecularGi : nullptr});
+        deferredSpecularGi ? &*deferredSpecularGi : nullptr,
+        blendGi});
   }
   const DeferredFrameInput* deferredInput =
       bindings.deferredOverride ? bindings.deferredOverride : (deferredBuilt ? &*deferredBuilt : nullptr);
@@ -1316,6 +1365,8 @@ bool SceneRenderPipeline::resetViewForSceneReload(SceneRenderView& view, bool ha
   if (!restoreForwardMaterials(view)) return false;
   view.deferredFallbackDepthBytes = std::max(view.deferredFallbackDepthBytes, view.deferredLive.depthBytes);
   view.deferredLive.retire();
+  view.deferredBlendGiPipelines.clear();
+  view.deferredBlendGiDraws.clear();
   view.deferredKey.reset();
   view.deferredLiveBytes = 0;
   view.depthOfField = {};

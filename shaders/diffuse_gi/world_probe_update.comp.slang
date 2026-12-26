@@ -27,6 +27,8 @@
 
 groupshared float4 gRayRadianceAndValid[32];  // rgb = Lhit, w = valid (1 valid, 0 invalid/outside)
 groupshared float4 gRayDirAndDist[32];        // xyz = rayDir, w = normalized distance s in [0, 1]
+groupshared float gRaySkyEscape[32];          // 1.0 if ray escaped to sky environment, 0.0 on geometry hit
+groupshared uint gSkyVis6[6];                 // Spec 0320: 5-bit sky visibility per cube face (+X,-X,+Y,-Y,+Z,-Z)
 groupshared float4 gSlotPosAndFlags;
 groupshared uint4 gSlotMeta;  // x = srcSlotIndex, y = prevFlags, z = isActive, w = hasHistory
 
@@ -128,6 +130,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         float3 rad = float3(0.0);
         float valid = 1.0;
         float normDist = 1.0;
+        float skyEsc = 0.0;
 
         if (constOverride >= 0.0) {
             rad = float3(constOverride);
@@ -155,6 +158,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                           : skyRad;
                 valid = 1.0;
                 normDist = 1.0;
+                skyEsc = (params.surfaceCacheInfo.y != 0u) ? 1.0 : 0.0;
             } else {
                 rad = float3(0.0);
                 valid = 0.0;
@@ -174,6 +178,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                 rad = float3(0.0);
                 valid = 1.0;
                 normDist = 1.0;
+                skyEsc = (params.surfaceCacheInfo.y != 0u) ? 1.0 : 0.0;
             } else {
                 rad = float3(0.0);
                 valid = 0.0;
@@ -183,6 +188,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         }
         gRayRadianceAndValid[tid] = float4(rad, valid);
         gRayDirAndDist[tid] = float4(dir, normDist);
+        gRaySkyEscape[tid] = skyEsc;
     }
 
     GroupMemoryBarrierWithGroupSync();
@@ -217,6 +223,30 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         float blendedConf = lerp(coverage, oldVal.a, hHist);
         if (!all(isfinite(blendedIrr))) blendedIrr = float3(0.0);
         currSlots[globalSlot].irradiance[tid] = packHalf4(float4(max(blendedIrr, float3(0.0)), saturate(blendedConf)));
+    } else if (tid < 42u) {
+        // Spec 0320: threads 36..41 compute 6-face directional sky visibility in parallel while idle.
+        uint face = tid - 36u;
+        float3 faceDir = (face == 0u) ? float3(1.0, 0.0, 0.0)
+                       : (face == 1u) ? float3(-1.0, 0.0, 0.0)
+                       : (face == 2u) ? float3(0.0, 1.0, 0.0)
+                       : (face == 3u) ? float3(0.0, -1.0, 0.0)
+                       : (face == 4u) ? float3(0.0, 0.0, 1.0)
+                                      : float3(0.0, 0.0, -1.0);
+        float sumEsc = 0.0;
+        float sumW = 0.0;
+        for (uint r = 0u; r < 32u; ++r) {
+            float ndw = max(dot(faceDir, gRayDirAndDist[r].xyz), 0.0);
+            float w = ndw * gRayRadianceAndValid[r].w;
+            sumEsc += gRaySkyEscape[r] * w;
+            sumW += w;
+        }
+        float skyVis = sumW > 1e-6 ? saturate(sumEsc / sumW) : 0.0;
+        uint oldStateW = hasHistory ? prevSlots[srcSlotIndex].state.w : 0u;
+        if (hasHistory && ((oldStateW & (1u << 30u)) != 0u)) {
+            float oldVis = float((oldStateW >> (face * 5u)) & 31u) / 31.0;
+            skyVis = lerp(skyVis, oldVis, hHist);
+        }
+        gSkyVis6[face] = uint(round(saturate(skyVis) * 31.0)) & 31u;
     }
 
     // All 64 threads convolve 8x8 octahedral normalized distance moments in FP32.
@@ -248,8 +278,13 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         currSlots[globalSlot].distanceMoments[tid] = packHalf2(saturate(blendedMom));
     }
 
+    GroupMemoryBarrierWithGroupSync();
+
     if (tid == 0u) {
+        uint packedSkyVis = (1u << 30u)
+                          | (gSkyVis6[0] << 0u)  | (gSkyVis6[1] << 5u)  | (gSkyVis6[2] << 10u)
+                          | (gSkyVis6[3] << 15u) | (gSkyVis6[4] << 20u) | (gSkyVis6[5] << 25u);
         currSlots[globalSlot].posAndFlags = float4(probePos, asfloat(prevFlags | 2u));
-        currSlots[globalSlot].state = uint4(params.frameState.x, params.frameState.y, asuint(1.0), 0u);
+        currSlots[globalSlot].state = uint4(params.frameState.x, params.frameState.y, asuint(1.0), packedSkyVis);
     }
 }

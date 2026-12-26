@@ -44,9 +44,11 @@ namespace {
 }  // namespace
 
 void WaterHost::setShaderPaths(std::string waterVertexSpirvPath, std::string waterFragmentSpirvPath,
-                               std::string copyVertexSpirvPath, std::string copyFragmentSpirvPath) {
+                               std::string copyVertexSpirvPath, std::string copyFragmentSpirvPath,
+                               std::string waterGiFragmentSpirvPath) {
   waterVertexSpirvPath_ = std::move(waterVertexSpirvPath);
   waterFragmentSpirvPath_ = std::move(waterFragmentSpirvPath);
+  waterGiFragmentSpirvPath_ = std::move(waterGiFragmentSpirvPath);
   copyVertexSpirvPath_ = std::move(copyVertexSpirvPath);
   copyFragmentSpirvPath_ = std::move(copyFragmentSpirvPath);
   initFailed_ = false;
@@ -344,6 +346,29 @@ bool WaterHost::ensureBaseGpuResources(atlantis::rhi::Device& device) {
     return false;
   }
 
+  std::unique_ptr<atlantis::rhi::Pipeline> waterGiPipe;
+  if (const std::vector<std::uint32_t> waterGiFrag = loadSpirvWords(waterGiFragmentSpirvPath_);
+      !waterGiFrag.empty()) {
+    auto giPipe = device.createPipeline({
+        .vertexShader = {waterVert.data(), waterVert.size()},
+        .fragmentShader = {waterGiFrag.data(), waterGiFrag.size()},
+        .vertexInputLayout = atlantis::renderer::waterSurfaceVertexInputLayout(),
+        .colorFormat = atlantis::rhi::HdrFormat::Rgba16Float,
+        .pushConstantSizeBytes = sizeof(atlantis::renderer::WaterSurfacePushConstants),
+        .sampledTextureBindingCount = 3u,
+        .hasCameraUniformBinding = true,
+        .hasDepthAttachment = false,
+        .depthWriteEnabled = false,
+        .depthTestEnabled = false,
+        .colorBlendMode = atlantis::rhi::ColorBlendMode::AlphaBlend,
+        .cullMode = atlantis::rhi::CullMode::None,
+        .hasVertexStorageBuffer = true,
+        .fragmentStorageBufferCount = 3u,
+        .debugName = ATL_DEBUG_NAME("pipeline:water_surface_gi"),
+    });
+    if (giPipe.isOk()) waterGiPipe = std::move(giPipe.value());
+  }
+
   linearSampler_ = std::move(lin.value());
   nearestSampler_ = std::move(near.value());
   fallbackEnvironmentCube_ = std::move(fallbackCube.value());
@@ -353,6 +378,7 @@ bool WaterHost::ensureBaseGpuResources(atlantis::rhi::Device& device) {
   copyPipeline_ = std::move(copyPipe.value());
   blendCopyPipeline_ = std::move(blendCopyPipe.value());
   waterPipeline_ = std::move(waterPipe.value());
+  waterGiPipeline_ = std::move(waterGiPipe);
   return true;
 }
 
@@ -424,6 +450,7 @@ std::optional<atlantis::renderer::WaterSurfacesInput> WaterHost::prepareForFrame
       .fallbackEnvironmentSampler = linearSampler_.get(),
       .pushConstants = push,
       .instanceCount = static_cast<std::uint32_t>(records.size()),
+      .waterGiPipeline = waterGiPipeline_.get(),
   };
 }
 
@@ -431,6 +458,7 @@ void WaterHost::releaseGpuResources(atlantis::rhi::Device* device) noexcept {
   if (device != nullptr) static_cast<void>(device->waitIdle());
   blendContinuationTarget_.reset();
   waterHdrTarget_.reset();
+  waterGiPipeline_.reset();
   waterPipeline_.reset();
   blendCopyPipeline_.reset();
   copyPipeline_.reset();
