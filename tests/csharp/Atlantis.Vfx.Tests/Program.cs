@@ -1623,6 +1623,89 @@ internal static class Program
             VfxDirectoryValidationResult bc7Res = VfxPackageBuilder.ValidateDirectory(mobProj, targetTier: "desktop");
             Check(!bc7Res.Ok && bc7Res.Errors.Any(static e => e.Code == "UnsupportedAtexDataLayout"),
                 "Spec 0316 R2: BC7 .atex fails validation explicitly with UnsupportedAtexDataLayout");
+
+            // 6. Spec 0318 R1 & R3: Atomic .avfx.textures preview sidecar emission, stale sidecar removal,
+            //    error safety without clobbering prior .avfx, and EvaluateFlipbookFrame C++ parity.
+            string prevDir = Path.Combine(tmp, "preview_stage");
+            (bool prevOk, string? prevAvfx, string prevMsg) = VfxRuntimePreviewLauncher.WritePreviewAvfx(
+                effB, prevDir, projectRoot: projDir, catalogPath: srcCatPath);
+            string expectedSidecar = VfxRuntimePreviewLauncher.GetPreviewTextureSidecarPath(prevAvfx ?? "");
+            Check(prevOk && prevAvfx is not null && File.Exists(prevAvfx) && File.Exists(expectedSidecar),
+                $"Spec 0318 R1: WritePreviewAvfx writes both .avfx and sibling .avfx.textures sidecar ({prevMsg})");
+
+            byte[] sidecarBytes = File.ReadAllBytes(expectedSidecar);
+            Check(sidecarBytes.Length >= 32 &&
+                  Encoding.ASCII.GetString(sidecarBytes, 0, 7) == "ATLVFXT" &&
+                  sidecarBytes[7] == 0 &&
+                  BitConverter.ToUInt32(sidecarBytes, 8) == 1u &&
+                  BitConverter.ToUInt32(sidecarBytes, 12) == 1u &&
+                  BitConverter.ToUInt32(sidecarBytes, 16) == 2u && // skipped legacy manual raw slot 1!
+                  BitConverter.ToUInt32(sidecarBytes, 20) == 64u &&
+                  BitConverter.ToUInt32(sidecarBytes, 24) == 32u &&
+                  BitConverter.ToUInt32(sidecarBytes, 28) == 0u &&
+                  sidecarBytes.Length == 16 + 16 + 64 * 32 * 4,
+                "Spec 0318 R1: Sidecar header, skipped manual slot 2, dimensions, flags, and RGBA8 byte size match spec");
+
+            // Failure (missing texture or BC7 .atex) must NOT clobber the previous valid .avfx!
+            byte[] priorAvfxBytes = File.ReadAllBytes(prevAvfx!);
+            VfxEffectDocument brokenPreview = effB.Clone();
+            brokenPreview.Emitters[0].TextureAssetGuid = bc7TexGuid;
+            (bool badOk, _, string badMsg) = VfxRuntimePreviewLauncher.WritePreviewAvfx(
+                brokenPreview, prevDir, projectRoot: projDir, catalogPath: srcCatPath);
+            Check(!badOk && badMsg.Contains("UnsupportedAtexDataLayout", StringComparison.Ordinal) &&
+                  File.ReadAllBytes(prevAvfx!).SequenceEqual(priorAvfxBytes),
+                "Spec 0318 R1: Failed preview texture decode rejects cleanly without overwriting prior valid .avfx");
+
+            // Switching to untextured draft deletes stale .avfx.textures sidecar cleanly.
+            VfxEffectDocument untexPreview = effB.Clone();
+            untexPreview.Emitters[0].TextureAssetGuid = null;
+            untexPreview.Emitters[0].TextureAssetPath = null;
+            (bool untexOk, string? untexAvfx, _) = VfxRuntimePreviewLauncher.WritePreviewAvfx(
+                untexPreview, prevDir, projectRoot: projDir, catalogPath: srcCatPath);
+            Check(untexOk && untexAvfx == prevAvfx && !File.Exists(expectedSidecar),
+                "Spec 0318 R1: Untextured preview draft deletes stale .avfx.textures sidecar");
+
+            // RuinsAdventure crystal_pickup.vfx.json & player_trail.vfx.json preview sidecar staging.
+            if (ruinsSrcDir is not null)
+            {
+                string ruinsPrevDir = Path.Combine(tmp, "ruins_prev");
+                foreach (string fxName in new[] { "crystal_pickup.vfx.json", "player_trail.vfx.json" })
+                {
+                    string fxPath = Path.Combine(ruinsSrcDir, "assets", "vfx", fxName);
+                    VfxEffectDocument? rDoc = VfxEffectDocument.Deserialize(File.ReadAllText(fxPath));
+                    Check(rDoc is not null, $"Spec 0318 R1: Deserialize RuinsAdventure {fxName}");
+                    (bool rOk, string? rAvfx, string rMsg) = VfxRuntimePreviewLauncher.WritePreviewAvfx(
+                        rDoc!, ruinsPrevDir, projectRoot: ruinsSrcDir, catalogPath: Path.Combine(ruinsSrcDir, "assets", "asset_catalog.txt"));
+                    string rSidecar = VfxRuntimePreviewLauncher.GetPreviewTextureSidecarPath(rAvfx ?? "");
+                    Check(rOk && rAvfx is not null && File.Exists(rSidecar),
+                        $"Spec 0318 R1: RuinsAdventure {fxName} emits valid .avfx.textures sidecar ({rMsg})");
+                }
+            }
+
+            // EvaluateFlipbookFrame exact parity with C++ vfx_evaluator.cpp:1345-1363 + NormalizedAge/AgeSeconds fields.
+            VfxEmitterModel fbEm = VfxEmitterModel.CreatePreset("Billboard", "fb");
+            fbEm.FlipbookCols = 4;
+            fbEm.FlipbookRows = 2; // 8 frames
+            fbEm.FlipbookFps = 0.0f;
+            fbEm.FlipbookBlend = false;
+            Check(VfxCpuSimulator.EvaluateFlipbookFrame(fbEm, 0.0f, 0.0f) == (0, 0, 0.0f) &&
+                  VfxCpuSimulator.EvaluateFlipbookFrame(fbEm, 0.5f, 0.5f) == (4, 4, 0.0f) &&
+                  VfxCpuSimulator.EvaluateFlipbookFrame(fbEm, 1.0f, 1.0f) == (7, 7, 0.0f),
+                "Spec 0318 R3: Lifetime-mapped discrete Flipbook matches C++ vfx_evaluator");
+
+            fbEm.FlipbookBlend = true;
+            var (bf0, bf1, bFrac) = VfxCpuSimulator.EvaluateFlipbookFrame(fbEm, 0.5f, 0.5f); // 0.5 * 7 = 3.5 -> (3, 4, 0.5)
+            Check(bf0 == 3 && bf1 == 4 && MathF.Abs(bFrac - 0.5f) < 1e-5f,
+                "Spec 0318 R3: Lifetime-mapped blended Flipbook computes exact frame0/frame1/blend");
+
+            fbEm.FlipbookFps = 10.0f;
+            var (ff0, ff1, fFrac) = VfxCpuSimulator.EvaluateFlipbookFrame(fbEm, 0.2f, 0.85f); // 0.85 * 10 = 8.5 -> 8%8=0, next=1, blend=0.5
+            Check(ff0 == 0 && ff1 == 1 && MathF.Abs(fFrac - 0.5f) < 1e-5f,
+                "Spec 0318 R3: Fixed-FPS blended Flipbook wraps cleanly across totalFrames");
+
+            VfxTickSnapshot ageSnap = VfxCpuSimulator.EvaluateAtTick(VfxEffectDocument.CreateImpactMetal(), 10u);
+            Check(ageSnap.Particles.Count > 0 && ageSnap.Particles.All(static p => p.NormalizedAge >= 0.0f && p.NormalizedAge <= 1.0f && p.AgeSeconds >= 0.0f),
+                "Spec 0318 R3: VfxSimulatedParticle populates NormalizedAge and AgeSeconds");
         }
         finally
         {

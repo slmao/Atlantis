@@ -84,6 +84,7 @@ add_executable(atlantis_runtime_tests
   async_asset_loader_tests.cpp
   animation_host_tests.cpp
   vfx_host_tests.cpp
+  ../../src/runtime/vfx_preview_textures.cpp
 )
 target_compile_definitions(atlantis_runtime_tests PRIVATE
   ATLANTIS_REBUILD_TEST_CMAKE="${CMAKE_COMMAND}"

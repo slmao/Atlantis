@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -208,9 +209,16 @@ public sealed record VfxVulkanPreviewLaunchResult(
     string? RuntimeExecutable,
     int? ExitCode = null);
 
-// Compiles a VfxEffectDocument to .avfx v3 and launches `atlantis_runtime --vfx-preview` (Spec 0289 R4 / ADR 0326 D3).
+// Compiles a VfxEffectDocument to .avfx v5 + optional atomic .avfx.textures preview sidecar and launches
+// `atlantis_runtime --vfx-preview` (Spec 0289 R4 / Spec 0318 R1 / ADR 0326 D3 / ADR 0352 D1).
 public static class VfxRuntimePreviewLauncher
 {
+    public const uint PreviewTextureSidecarVersion = 1u;
+    private static ReadOnlySpan<byte> PreviewTextureSidecarMagic =>
+        new byte[] { (byte)'A', (byte)'T', (byte)'L', (byte)'V', (byte)'F', (byte)'X', (byte)'T', 0 };
+
+    public static string GetPreviewTextureSidecarPath(string avfxPath) => avfxPath + ".textures";
+
     public static string? FindRuntimeExecutable(string? explicitPath = null)
     {
         if (!string.IsNullOrWhiteSpace(explicitPath))
@@ -245,29 +253,256 @@ public static class VfxRuntimePreviewLauncher
         return null;
     }
 
-    public static (bool Ok, string? AvfxPath, string Message) WritePreviewAvfx(VfxEffectDocument doc, string outputDir)
+    private sealed record PreviewTextureEntry(
+        uint LogicalSlot,
+        int Width,
+        int Height,
+        bool NearestFilter,
+        byte[] RgbaPixels);
+
+    private static (bool Ok, VfxEffectDocument? ReboundDoc, List<PreviewTextureEntry> Textures, string? Error)
+        PreparePreviewTextures(VfxEffectDocument doc, string? projectRoot, string? catalogPath)
     {
-        VfxCompileResult compile = VfxBinaryCompiler.Compile(doc);
+        bool anyBound = doc.Emitters.Any(static e =>
+            !string.IsNullOrWhiteSpace(e.TextureAssetPath) || !string.IsNullOrWhiteSpace(e.TextureAssetGuid));
+        if (!anyBound)
+        {
+            return (true, doc, [], null);
+        }
+
+        string? resolvedRoot = !string.IsNullOrWhiteSpace(projectRoot) && Directory.Exists(projectRoot)
+            ? Path.GetFullPath(projectRoot)
+            : null;
+        string? resolvedCatalog = !string.IsNullOrWhiteSpace(catalogPath) && File.Exists(catalogPath)
+            ? Path.GetFullPath(catalogPath)
+            : (resolvedRoot is not null && File.Exists(Path.Combine(resolvedRoot, "assets", "asset_catalog.txt"))
+                ? Path.Combine(resolvedRoot, "assets", "asset_catalog.txt")
+                : null);
+        if (resolvedRoot is null && resolvedCatalog is not null)
+        {
+            DirectoryInfo? catDir = new FileInfo(resolvedCatalog).Directory;
+            resolvedRoot = catDir is not null && catDir.Name.Equals("assets", StringComparison.OrdinalIgnoreCase) && catDir.Parent is not null
+                ? catDir.Parent.FullName
+                : catDir?.FullName;
+        }
+
+        Dictionary<string, VfxCatalogAssetEntry> catalogTextures = resolvedCatalog is not null
+            ? VfxCatalogAssetBrowser.LoadTextures(resolvedCatalog)
+                .ToDictionary(static e => e.Guid, static e => e, StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, VfxCatalogAssetEntry>(StringComparer.OrdinalIgnoreCase);
+        string? catalogDir = resolvedCatalog is not null ? Path.GetDirectoryName(resolvedCatalog) : null;
+
+        var reservedManualSlots = new HashSet<uint>();
+        foreach (VfxEmitterModel em in doc.Emitters)
+        {
+            if (string.IsNullOrWhiteSpace(em.TextureAssetPath) && string.IsNullOrWhiteSpace(em.TextureAssetGuid) &&
+                em.TextureSlotIndex > 0u && em.TextureSlotIndex <= VfxTextureCodec.MaxPackageTextureSlots)
+            {
+                reservedManualSlots.Add(em.TextureSlotIndex);
+            }
+        }
+
+        var decodedByKey = new Dictionary<string, (string Sha256, bool Nearest, int W, int H, byte[] Rgba)>(StringComparer.Ordinal);
+        var keyByEmitterIdx = new Dictionary<int, string>();
+        for (int i = 0; i < doc.Emitters.Count; ++i)
+        {
+            VfxEmitterModel em = doc.Emitters[i];
+            bool hasPath = !string.IsNullOrWhiteSpace(em.TextureAssetPath);
+            bool hasGuid = !string.IsNullOrWhiteSpace(em.TextureAssetGuid);
+            if (!hasPath && !hasGuid) continue;
+            if (hasPath && hasGuid)
+            {
+                return (false, null, [], $"Emitter '{em.Id}' sets both textureAssetPath and textureAssetGuid.");
+            }
+
+            string? resolvedFile = null;
+            string label;
+            if (hasPath)
+            {
+                string normPath = em.TextureAssetPath!.Trim().Replace('\\', '/');
+                label = normPath;
+                if (!VfxPackageBuilder.IsSafeRelativePath(normPath) || !VfxTextureCodec.IsSupportedTextureFileName(normPath))
+                {
+                    return (false, null, [], $"Emitter '{em.Id}' has invalid textureAssetPath '{em.TextureAssetPath}'.");
+                }
+                resolvedFile = ResolvePreviewTextureFile(resolvedRoot, normPath);
+                if (resolvedFile is null)
+                {
+                    return (false, null, [], $"Emitter '{em.Id}' textureAssetPath '{normPath}' was not found under project root '{resolvedRoot ?? "(none)"}'.");
+                }
+            }
+            else
+            {
+                string guidNorm = em.TextureAssetGuid!.Trim().ToLowerInvariant();
+                label = guidNorm;
+                if (!catalogTextures.TryGetValue(guidNorm, out VfxCatalogAssetEntry? catEntry))
+                {
+                    return (false, null, [], $"Emitter '{em.Id}' textureAssetGuid '{guidNorm}' was not found in catalog as type=texture.");
+                }
+                resolvedFile = ResolvePreviewCatalogTextureFile(catalogDir, resolvedRoot, catEntry.Path);
+                if (resolvedFile is null)
+                {
+                    return (false, null, [], $"Emitter '{em.Id}' catalog texture '{catEntry.Path}' (GUID '{guidNorm}') was not found on disk.");
+                }
+            }
+
+            byte[] fileBytes = File.ReadAllBytes(resolvedFile);
+            if (!VfxTextureCodec.TryDecodeRgba8(fileBytes, resolvedFile, out VfxTextureInfo? info, out byte[] rgba, out string? errCode, out string? errMsg) ||
+                info is null)
+            {
+                return (false, null, [], $"Emitter '{em.Id}' texture '{label}' failed decode ({errCode ?? "InvalidTextureAsset"}): {errMsg}");
+            }
+            string sha = Convert.ToHexStringLower(SHA256.HashData(fileBytes));
+            string dedupKey = $"{sha}|{(em.TextureNearestFilter ? '1' : '0')}";
+            if (!decodedByKey.ContainsKey(dedupKey))
+            {
+                decodedByKey[dedupKey] = (sha, em.TextureNearestFilter, info.Width, info.Height, rgba);
+            }
+            keyByEmitterIdx[i] = dedupKey;
+        }
+
+        var slotByKey = new Dictionary<string, uint>(StringComparer.Ordinal);
+        var textures = new List<PreviewTextureEntry>(decodedByKey.Count);
+        uint nextSlot = 1u;
+        foreach (KeyValuePair<string, (string Sha256, bool Nearest, int W, int H, byte[] Rgba)> kv in decodedByKey
+                     .OrderBy(static x => x.Value.Sha256, StringComparer.Ordinal)
+                     .ThenBy(static x => x.Value.Nearest ? 1 : 0))
+        {
+            while (nextSlot <= VfxTextureCodec.MaxPackageTextureSlots && reservedManualSlots.Contains(nextSlot))
+                nextSlot++;
+            if (nextSlot > VfxTextureCodec.MaxPackageTextureSlots)
+            {
+                return (false, null, [], $"Preview requires more than {VfxTextureCodec.MaxPackageTextureSlots} unique texture slots.");
+            }
+            uint slot = nextSlot++;
+            slotByKey[kv.Key] = slot;
+            textures.Add(new PreviewTextureEntry(slot, kv.Value.W, kv.Value.H, kv.Value.Nearest, kv.Value.Rgba));
+        }
+
+        VfxEffectDocument rebound = doc.Clone();
+        foreach (KeyValuePair<int, string> kv in keyByEmitterIdx)
+        {
+            rebound.Emitters[kv.Key].TextureSlotIndex = slotByKey[kv.Value];
+        }
+        return (true, rebound, textures, null);
+    }
+
+    private static string? ResolvePreviewTextureFile(string? projectRoot, string safeRelativePath)
+    {
+        string osRel = safeRelativePath.Replace('/', Path.DirectorySeparatorChar);
+        StringComparison cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var roots = new List<string>(3);
+        if (!string.IsNullOrWhiteSpace(projectRoot))
+        {
+            roots.Add(projectRoot);
+            roots.Add(Path.Combine(projectRoot, "assets"));
+        }
+        roots.Add(Environment.CurrentDirectory);
+        foreach (string root in roots)
+        {
+            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) continue;
+            string fullRoot = Path.GetFullPath(root);
+            string prefix = fullRoot.EndsWith(Path.DirectorySeparatorChar) ? fullRoot : fullRoot + Path.DirectorySeparatorChar;
+            string candidate = Path.GetFullPath(Path.Combine(fullRoot, osRel));
+            if (candidate.StartsWith(prefix, cmp) && File.Exists(candidate))
+                return candidate;
+        }
+        return null;
+    }
+
+    private static string? ResolvePreviewCatalogTextureFile(string? catalogDir, string? projectRoot, string catalogPath)
+    {
+        string osRel = catalogPath.Replace('/', Path.DirectorySeparatorChar);
+        if (!string.IsNullOrWhiteSpace(catalogDir))
+        {
+            string inCat = Path.GetFullPath(Path.Combine(catalogDir, osRel));
+            if (File.Exists(inCat)) return inCat;
+        }
+        return ResolvePreviewTextureFile(projectRoot, catalogPath.Replace('\\', '/'));
+    }
+
+    private static byte[] SerializePreviewTextureSidecar(IReadOnlyList<PreviewTextureEntry> textures)
+    {
+        long totalBytes = 16L;
+        foreach (PreviewTextureEntry t in textures)
+        {
+            totalBytes += 16L + t.RgbaPixels.Length;
+        }
+        byte[] buf = new byte[checked((int)totalBytes)];
+        PreviewTextureSidecarMagic.CopyTo(buf.AsSpan(0, 8));
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(8, 4), PreviewTextureSidecarVersion);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(12, 4), (uint)textures.Count);
+        int pos = 16;
+        foreach (PreviewTextureEntry t in textures)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(pos, 4), t.LogicalSlot);
+            BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(pos + 4, 4), (uint)t.Width);
+            BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(pos + 8, 4), (uint)t.Height);
+            BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(pos + 12, 4), t.NearestFilter ? 1u : 0u);
+            pos += 16;
+            Buffer.BlockCopy(t.RgbaPixels, 0, buf, pos, t.RgbaPixels.Length);
+            pos += t.RgbaPixels.Length;
+        }
+        return buf;
+    }
+
+    public static (bool Ok, string? AvfxPath, string Message) WritePreviewAvfx(
+        VfxEffectDocument doc,
+        string outputDir,
+        string? projectRoot = null,
+        string? catalogPath = null)
+    {
+        (bool texOk, VfxEffectDocument? compileDoc, List<PreviewTextureEntry> textures, string? texErr) =
+            PreparePreviewTextures(doc, projectRoot, catalogPath);
+        if (!texOk || compileDoc is null)
+        {
+            return (false, null, $"Cannot preview '{doc.Id}': {texErr}");
+        }
+
+        VfxCompileResult compile = VfxBinaryCompiler.Compile(compileDoc);
         if (!compile.IsOk || compile.AvfxBytes is null)
         {
             string detail = compile.Diagnostics.FirstOrDefault()?.Message ?? "Compilation failed.";
             return (false, null, $"Cannot preview '{doc.Id}': {detail}");
         }
+
         Directory.CreateDirectory(outputDir);
         string safeName = string.Concat(doc.Id.Select(static c =>
             (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c is '_' or '-' ? c : '_'));
         string avfxPath = Path.Combine(outputDir, $"{safeName}.avfx");
+        string sidecarPath = GetPreviewTextureSidecarPath(avfxPath);
+
+        // Spec 0318 R1 / ADR 0352 D1: Commit (or clear) <avfxPath>.textures atomically BEFORE committing <avfxPath>
+        // so atlantis_runtime's 250 ms hot-reload watcher never observes a new .avfx paired with a stale/partial sidecar.
+        if (textures.Count > 0)
+        {
+            byte[] sidecarBytes = SerializePreviewTextureSidecar(textures);
+            string tmpSidecar = sidecarPath + $".tmp.{Guid.NewGuid():N}";
+            File.WriteAllBytes(tmpSidecar, sidecarBytes);
+            File.Move(tmpSidecar, sidecarPath, overwrite: true);
+        }
+        else if (File.Exists(sidecarPath))
+        {
+            File.Delete(sidecarPath);
+        }
+
         string tmpPath = avfxPath + $".tmp.{Guid.NewGuid():N}";
         File.WriteAllBytes(tmpPath, compile.AvfxBytes);
         File.Move(tmpPath, avfxPath, overwrite: true);
-        return (true, avfxPath, $"Compiled '{doc.Id}' ({compile.AvfxBytes.Length} B) -> '{avfxPath}'.");
+
+        string texNote = textures.Count > 0 ? $", {textures.Count} preview texture(s)" : "";
+        return (true, avfxPath, $"Compiled '{doc.Id}' ({compile.AvfxBytes.Length} B{texNote}) -> '{avfxPath}'.");
     }
 
-    public static (bool Ok, string? AvfxPath, string Message) WriteHotReloadAvfx(VfxEffectDocument doc, string outputDir)
+    public static (bool Ok, string? AvfxPath, string Message) WriteHotReloadAvfx(
+        VfxEffectDocument doc,
+        string outputDir,
+        string? projectRoot = null,
+        string? catalogPath = null)
     {
-        (bool ok, string? avfxPath, string msg) = WritePreviewAvfx(doc, outputDir);
+        (bool ok, string? avfxPath, string msg) = WritePreviewAvfx(doc, outputDir, projectRoot, catalogPath);
         return ok
-            ? (true, avfxPath, $"Hot-reload .avfx exported atomically -> '{avfxPath}'.")
+            ? (true, avfxPath, $"Hot-reload .avfx exported atomically -> '{avfxPath}'. ({msg})")
             : (false, null, msg);
     }
 
@@ -309,12 +544,14 @@ public static class VfxRuntimePreviewLauncher
         string? captureDir = null,
         IReadOnlyList<int>? captureTicks = null,
         uint? seed = null,
-        string? renderPath = null)
+        string? renderPath = null,
+        string? projectRoot = null,
+        string? catalogPath = null)
     {
         string outDir = string.IsNullOrWhiteSpace(tempDir)
             ? Path.Combine(Path.GetTempPath(), "atlantis_vfx_preview")
             : Path.GetFullPath(tempDir);
-        (bool compiled, string? avfxPath, string compileMsg) = WritePreviewAvfx(doc, outDir);
+        (bool compiled, string? avfxPath, string compileMsg) = WritePreviewAvfx(doc, outDir, projectRoot, catalogPath);
         if (!compiled || avfxPath is null)
         {
             return new VfxVulkanPreviewLaunchResult(false, compileMsg, null, null);

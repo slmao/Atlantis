@@ -21,7 +21,9 @@ public sealed record VfxSimulatedParticle(
     VfxProceduralKind ProceduralShape,
     VfxMeshShapeKind MeshShape = VfxMeshShapeKind.None,
     Quaternion Orientation = default,
-    string? CustomMeshAssetGuid = null);
+    string? CustomMeshAssetGuid = null,
+    float NormalizedAge = 0.0f,
+    float AgeSeconds = 0.0f);
 
 public sealed record VfxTickSnapshot(
     uint Tick,
@@ -175,6 +177,46 @@ public static class VfxCpuSimulator
         public uint NextBirthSeq;
         public ulong RateAccumFixed;
         public readonly List<LiveParticle> Particles = [];
+    }
+
+    // Spec 0318 R3: Deterministic Flipbook frame & cross-fade evaluation matching C++ vfx_evaluator.cpp:1345-1363.
+    public static (int Frame0, int Frame1, float BlendFactor) EvaluateFlipbookFrame(
+        VfxEmitterModel em,
+        float normalizedAge,
+        float ageSeconds)
+    {
+        int cols = Math.Max(1, (int)em.FlipbookCols);
+        int rows = Math.Max(1, (int)em.FlipbookRows);
+        int totalFrames = cols * rows;
+        if (totalFrames <= 1)
+        {
+            return (0, 0, 0.0f);
+        }
+
+        float normAge = Math.Clamp(normalizedAge, 0.0f, 1.0f);
+        float ageSec = MathF.Max(0.0f, ageSeconds);
+        if (em.FlipbookFps > 0.0f)
+        {
+            float exact = ageSec * em.FlipbookFps;
+            float floored = MathF.Floor(exact);
+            int frame0 = (int)((uint)floored % (uint)totalFrames);
+            int frame1 = (frame0 + 1) % totalFrames;
+            float blend = em.FlipbookBlend ? Math.Clamp(exact - floored, 0.0f, 1.0f) : 0.0f;
+            return (frame0, frame1, blend);
+        }
+
+        if (em.FlipbookBlend)
+        {
+            float exact = normAge * (totalFrames - 1);
+            float floored = MathF.Floor(exact);
+            int frame0 = Math.Min(totalFrames - 1, (int)(uint)floored);
+            int frame1 = Math.Min(totalFrames - 1, frame0 + 1);
+            float blend = frame0 < frame1 ? Math.Clamp(exact - floored, 0.0f, 1.0f) : 0.0f;
+            return (frame0, frame1, blend);
+        }
+
+        int discrete = Math.Min(totalFrames - 1, (int)(uint)(normAge * totalFrames));
+        return (discrete, discrete, 0.0f);
     }
 
     public static VfxTickSnapshot EvaluateAtTick(VfxEffectDocument doc, uint targetTick, uint? seedOverride = null)
@@ -579,10 +621,12 @@ public static class VfxCpuSimulator
                 Lerp(1.0f, tintOverride.Z, tintW));
 
             ulong trajHash = 14695981039346656037UL;
+            float tickHz = Math.Max(1u, doc.TickHz);
             foreach (LiveParticle pt in st.Particles)
             {
                 uint age = tick >= pt.BirthTick ? tick - pt.BirthTick : 0u;
                 float u = Math.Clamp(age / (float)Math.Max(1u, pt.LifeTicks), 0.0f, 1.0f);
+                float ageSeconds = age / tickHz;
                 float sizeMul = SampleScalar(em.SizeOverLifeLut, u);
                 Vector4 colMul = SampleColor(em.ColorOverLifeLut, u);
 
@@ -601,7 +645,8 @@ public static class VfxCpuSimulator
 
                 particles.Add(new VfxSimulatedParticle(
                     em.Id, eIdx, pt.BirthSeq, pt.Position, pt.Velocity, width, height, pt.Rotation,
-                    rgb, alpha, em.RenderMode, em.BlendMode, em.ProceduralShape, em.MeshShape, pt.Orientation, em.CustomMeshAssetGuid));
+                    rgb, alpha, em.RenderMode, em.BlendMode, em.ProceduralShape, em.MeshShape, pt.Orientation, em.CustomMeshAssetGuid,
+                    NormalizedAge: u, AgeSeconds: ageSeconds));
 
                 trajHash = MixUInt(trajHash, pt.BirthSeq);
                 trajHash = MixFloat(trajHash, pt.Position.X);

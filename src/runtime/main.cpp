@@ -20,6 +20,7 @@
 #include "editor_attachment.h"
 #include "renderdoc_capture.h"
 #include "scene_save_as.h"
+#include "vfx_preview_textures.h"
 
 #include <atlantis/cli/script_runner.h>
 #include <atlantis/connection/runtime_connection.h>
@@ -378,19 +379,43 @@ int main(int argc, char** argv) {
       (void)app.shutdown();
       return toProcessExitCode(RuntimeExitReason::InitializationFailed);
     }
-    const auto decodedProgram = atlantis::asset_system::decodeVfxArtifact(avfxBytes);
+    auto decodedProgram = atlantis::asset_system::decodeVfxArtifact(avfxBytes);
     if (decodedProgram.isErr()) {
       std::cerr << "atlantis_runtime: --vfx-preview: invalid .avfx artifact ("
                 << atlantis::asset_system::toString(decodedProgram.error()) << "): " << req.avfxPath << "\n";
       (void)app.shutdown();
       return toProcessExitCode(RuntimeExitReason::InitializationFailed);
     }
+    const std::filesystem::path watchedAvfxPath = utf8Path(req.avfxPath);
+    const std::string initialProgramId = decodedProgram.value().id;
     bool hasRibbonEmitter = std::any_of(
         decodedProgram.value().emitters.begin(), decodedProgram.value().emitters.end(),
         [](const auto& em) { return em.renderMode == atlantis::asset_system::VfxRenderMode::Ribbon; });
-    const auto programHandle = app.registerVfxProgramAvfx(avfxBytes);
+
+    // Spec 0318 R2 / ADR 0352: load optional executable-private `<avfxPath>.textures` sidecar,
+    // upload RGBA8 textures into VfxHost, and rebind emitter slots before registering the program.
+    std::vector<std::uint32_t> previewTextureHandles;
+    const auto releaseAllPreviewTextures = [&](std::vector<std::uint32_t>& handles) {
+      for (const std::uint32_t h : handles) {
+        (void)app.releaseVfxTexture(h);
+      }
+      handles.clear();
+    };
+    const auto sidecarUpload = atlantis::runtime::uploadAndRebindPreviewTextures(
+        app.vfxHost(), watchedAvfxPath, decodedProgram.value(), previewTextureHandles);
+    if (sidecarUpload.isErr()) {
+      std::cerr << "atlantis_runtime: --vfx-preview: invalid texture sidecar ("
+                << atlantis::runtime::toString(sidecarUpload.error()) << "): "
+                << atlantis::runtime::vfxPreviewTextureSidecarPath(watchedAvfxPath).generic_string() << "\n";
+      (void)app.shutdown();
+      return toProcessExitCode(RuntimeExitReason::InitializationFailed);
+    }
+    const std::size_t uploadedTextureCount = sidecarUpload.value();
+
+    const auto programHandle = app.vfxHost().registerProgram(std::move(decodedProgram.value()));
     if (!programHandle.has_value()) {
       std::cerr << "atlantis_runtime: --vfx-preview: failed to register .avfx program\n";
+      releaseAllPreviewTextures(previewTextureHandles);
       (void)app.shutdown();
       return toProcessExitCode(RuntimeExitReason::InitializationFailed);
     }
@@ -415,6 +440,7 @@ int main(int argc, char** argv) {
       if (ec) {
         std::cerr << "atlantis_runtime: --vfx-capture-dir: cannot create directory: " << *req.captureDir << "\n";
         (void)app.releaseVfxProgram(*programHandle);
+        releaseAllPreviewTextures(previewTextureHandles);
         (void)app.shutdown();
         return toProcessExitCode(RuntimeExitReason::InitializationFailed);
       }
@@ -424,6 +450,7 @@ int main(int argc, char** argv) {
       if (!instanceHandle.has_value()) {
         std::cerr << "atlantis_runtime: --vfx-preview: failed to spawn preview instance\n";
         (void)app.releaseVfxProgram(*programHandle);
+        releaseAllPreviewTextures(previewTextureHandles);
         (void)app.shutdown();
         return toProcessExitCode(RuntimeExitReason::InitializationFailed);
       }
@@ -510,8 +537,9 @@ int main(int argc, char** argv) {
           report << "{\n"
                  << "  \"schema\": \"atlantis.vfx_preview_report/1\",\n"
                  << "  \"stepMode\": \"per_tick_replay\",\n"
-                 << "  \"programId\": \"" << jsonEscape(decodedProgram.value().id) << "\",\n"
+                 << "  \"programId\": \"" << jsonEscape(initialProgramId) << "\",\n"
                  << "  \"avfxPath\": \"" << jsonEscape(req.avfxPath) << "\",\n"
+                 << "  \"uploadedTextures\": " << uploadedTextureCount << ",\n"
                  << "  \"peakLiveParticles\": " << finalStats.peakLiveParticles << ",\n"
                  << "  \"subEmitterSpawns\": " << finalStats.subEmitterSpawns << ",\n"
                  << "  \"spawnRejected\": " << finalStats.spawnRejected << ",\n"
@@ -533,22 +561,24 @@ int main(int argc, char** argv) {
       }
 
       (void)app.releaseVfxProgram(*programHandle);
+      releaseAllPreviewTextures(previewTextureHandles);
       const RuntimeExitReason reason = app.shutdown();
       return captureOk ? toProcessExitCode(reason) : toProcessExitCode(RuntimeExitReason::InitializationFailed);
     }
 
     // Interactive live Vulkan preview loop until user closes the window.
-    // Spec 0292 R1: Polls the .avfx file every 250 ms and atomically hot-reloads on change.
+    // Spec 0292 R1 + Spec 0318 R2: Polls the .avfx file every 250 ms and atomically hot-reloads
+    // both the compiled .avfx program and its sibling `<avfxPath>.textures` sidecar (rolling back on error).
     const auto instanceHandle = app.vfxHost().playLooping(
         *programHandle, previewTransformForTick(0.0), req.seed.value_or(0U), req.seed.has_value());
     if (!instanceHandle.has_value()) {
       std::cerr << "atlantis_runtime: --vfx-preview: failed to spawn looping preview instance\n";
       (void)app.releaseVfxProgram(*programHandle);
+      releaseAllPreviewTextures(previewTextureHandles);
       (void)app.shutdown();
       return toProcessExitCode(RuntimeExitReason::InitializationFailed);
     }
     std::error_code watchEc;
-    const std::filesystem::path watchedAvfxPath = utf8Path(req.avfxPath);
     auto lastWriteTime = std::filesystem::last_write_time(watchedAvfxPath, watchEc);
     std::uintmax_t lastFileSize = std::filesystem::file_size(watchedAvfxPath, watchEc);
     auto lastWatchPoll = std::chrono::steady_clock::now();
@@ -576,16 +606,38 @@ int main(int argc, char** argv) {
               if (reloadIn.read(reinterpret_cast<char*>(reloadBytes.data()), reloadBytesLen)) {
                 lastWriteTime = curWriteTime;
                 lastFileSize = curFileSize;
-                const auto previewDecoded = atlantis::asset_system::decodeVfxArtifact(reloadBytes);
-                if (previewDecoded.isOk() && app.reloadVfxProgramAvfx(*programHandle, reloadBytes)) {
-                  hasRibbonEmitter = std::any_of(
+                auto previewDecoded = atlantis::asset_system::decodeVfxArtifact(reloadBytes);
+                bool reloadOk = false;
+                std::string reloadedId;
+                std::size_t reloadedEmitters = 0U;
+                std::size_t reloadedTextures = 0U;
+                if (previewDecoded.isOk()) {
+                  reloadedId = previewDecoded.value().id;
+                  reloadedEmitters = previewDecoded.value().emitters.size();
+                  const bool nextHasRibbon = std::any_of(
                       previewDecoded.value().emitters.begin(), previewDecoded.value().emitters.end(),
                       [](const auto& em) { return em.renderMode == atlantis::asset_system::VfxRenderMode::Ribbon; });
-                  elapsedSec = 0.0;
-                  (void)app.vfxHost().setTransform(*instanceHandle, previewTransformForTick(0.0));
+                  std::vector<std::uint32_t> nextTextureHandles;
+                  const auto nextUpload = atlantis::runtime::uploadAndRebindPreviewTextures(
+                      app.vfxHost(), watchedAvfxPath, previewDecoded.value(), nextTextureHandles);
+                  if (nextUpload.isOk()) {
+                    reloadedTextures = nextUpload.value();
+                    if (app.vfxHost().reloadProgram(*programHandle, std::move(previewDecoded.value()))) {
+                      releaseAllPreviewTextures(previewTextureHandles);
+                      previewTextureHandles = std::move(nextTextureHandles);
+                      hasRibbonEmitter = nextHasRibbon;
+                      elapsedSec = 0.0;
+                      (void)app.vfxHost().setTransform(*instanceHandle, previewTransformForTick(0.0));
+                      reloadOk = true;
+                    } else {
+                      releaseAllPreviewTextures(nextTextureHandles);
+                    }
+                  }
+                }
+                if (reloadOk) {
                   std::cerr << "atlantis_runtime: --vfx-preview: hot-reloaded " << req.avfxPath
-                            << " (program=" << previewDecoded.value().id
-                            << ", emitters=" << previewDecoded.value().emitters.size() << ")\n";
+                            << " (program=" << reloadedId << ", emitters=" << reloadedEmitters
+                            << ", textures=" << reloadedTextures << ")\n";
                 } else {
                   std::cerr << "atlantis_runtime: --vfx-preview: ignored invalid hot-reload of " << req.avfxPath
                             << " (retaining last valid program)\n";
@@ -603,6 +655,7 @@ int main(int argc, char** argv) {
       app.runFrame();
     }
     (void)app.releaseVfxProgram(*programHandle);
+    releaseAllPreviewTextures(previewTextureHandles);
     const RuntimeExitReason reason = app.shutdown();
     return toProcessExitCode(reason);
   }

@@ -173,7 +173,10 @@ public sealed partial class MainWindow
                 return;
             }
             string outDir = Path.Combine(Path.GetTempPath(), "atlantis_vfx_scene_preview");
-            (bool ok, string? avfxPath, string message) = VfxRuntimePreviewLauncher.WriteHotReloadAvfx(doc, outDir);
+            string? projectRoot = _options.ProjectManifest?.ProjectRoot;
+            string? catalogPath = _options.ProjectManifest?.CatalogSourcePath;
+            (bool ok, string? avfxPath, string message) = VfxRuntimePreviewLauncher.WriteHotReloadAvfx(
+                doc, outDir, projectRoot: projectRoot, catalogPath: catalogPath);
             if (!ok || string.IsNullOrWhiteSpace(avfxPath))
             {
                 _editLine.Text = "Vulkan Preview compile failed: " + message;

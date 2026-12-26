@@ -1297,12 +1297,16 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         return res;
     }
 
+    private string? ResolvePreviewProjectRoot() =>
+        _projectRoot ?? InferProjectRootFromFile(ActiveDocumentPath);
+
     public (bool Ok, string? AvfxPath, string Message) PrepareVulkanPreviewAvfx(string? outputDir = null)
     {
         string dir = string.IsNullOrWhiteSpace(outputDir)
             ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "atlantis_vfx_preview")
             : outputDir;
-        (bool ok, string? path, string msg) = VfxRuntimePreviewLauncher.WritePreviewAvfx(ActiveDocument, dir);
+        (bool ok, string? path, string msg) = VfxRuntimePreviewLauncher.WritePreviewAvfx(
+            ActiveDocument, dir, ResolvePreviewProjectRoot(), _loadedCatalogPath);
         SetStatus(msg, warning: !ok);
         StateChanged?.Invoke();
         return (ok, path, msg);
@@ -1313,7 +1317,9 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         VfxVulkanPreviewLaunchResult res = VfxRuntimePreviewLauncher.LaunchPreview(
             ActiveDocument,
             runtimeExecutable: runtimeExecutable,
-            tempDir: outputDir);
+            tempDir: outputDir,
+            projectRoot: ResolvePreviewProjectRoot(),
+            catalogPath: _loadedCatalogPath);
         SetStatus(res.Message, warning: !res.Ok);
         StateChanged?.Invoke();
         return res;
@@ -1326,7 +1332,8 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
                 ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "atlantis_vfx_preview")
                 : HotReloadOutputDir)
             : outputDir;
-        (bool ok, string? path, string msg) = VfxRuntimePreviewLauncher.WriteHotReloadAvfx(ActiveDocument, dir);
+        (bool ok, string? path, string msg) = VfxRuntimePreviewLauncher.WriteHotReloadAvfx(
+            ActiveDocument, dir, ResolvePreviewProjectRoot(), _loadedCatalogPath);
         if (ok) LastHotReloadAvfxPath = path;
         SetStatus(msg, warning: !ok);
         StateChanged?.Invoke();
@@ -1339,7 +1346,8 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         string dir = string.IsNullOrWhiteSpace(HotReloadOutputDir)
             ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "atlantis_vfx_preview")
             : HotReloadOutputDir;
-        (bool ok, string? path, _) = VfxRuntimePreviewLauncher.WriteHotReloadAvfx(ActiveDocument, dir);
+        (bool ok, string? path, _) = VfxRuntimePreviewLauncher.WriteHotReloadAvfx(
+            ActiveDocument, dir, ResolvePreviewProjectRoot(), _loadedCatalogPath);
         if (ok) LastHotReloadAvfxPath = path;
     }
 
