@@ -63,6 +63,11 @@ float specularGiRoughnessWeight(float roughness, float maxRoughness) {
     return 1.0 - smoothstep(fadeStart, maxRoughness, roughness);
 }
 
+// Shared half-res sub-pixel offset ensuring trace, filter, and compose read identical G-buffer samples.
+int2 specTraceSubpixelOffset(float baseRough, uint frameIdx) {
+    return (baseRough < 0.12) ? int2(0, 0) : int2(int(frameIdx & 1u), int((frameIdx >> 1u) & 1u));
+}
+
 float2 specHashR2(uint2 p, uint frameIdx) {
     uint h = (p.x * 73856093u) ^ (p.y * 19349663u);
     h = (h ^ (h >> 16u)) * 0x45d9f3bu;
@@ -73,7 +78,7 @@ float2 specHashR2(uint2 p, uint frameIdx) {
 
 // Heitz (2018) isotropic GGX VNDF reflection direction with 0.85 lobe trim for firefly suppression.
 float3 sampleGgxVndfWorld(float3 N, float3 V, float roughness, float2 u) {
-    if (roughness < 0.03) return reflect(-V, N);
+    if (roughness < 0.05) return reflect(-V, N);
     float alpha = clamp(roughness * roughness, 0.002, 0.95);
     float3 up = abs(N.y) < 0.999 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
     float3 T = normalize(cross(up, N));

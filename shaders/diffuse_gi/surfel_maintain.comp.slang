@@ -45,7 +45,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
     uint id = rawIdx;
     if (maxSurfels == kSurfelMaxCount) {
         uint permGroup = (reversebits(rawIdx >> 6u) >> 23u) ^ (frameIdx & 511u);
-        uint permLane = ((rawIdx & 63u) + frameIdx * 17u) & 63u;
+        uint permLane = ((rawIdx & 63u) + frameIdx * 17u + ((frameIdx >> 2u) << 4u)) & 63u;
         id = (permGroup << 6u) | permLane;
     } else if (maxSurfels > 0u) {
         id = (rawIdx + frameIdx * 4099u) % maxSurfels;

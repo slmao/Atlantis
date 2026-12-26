@@ -222,10 +222,15 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                     }
 
                     float spawnThreshold = max(sp.tuning.w, 0.15);
-                    if (cov < spawnThreshold && !(nearEdge && tileCount >= 10u)) {
+                    if (cov < spawnThreshold && !(nearEdge && tileCount >= 10u && cov > 0.01)) {
                         float tanHalfFovY = max(abs(sp.projection.y), 0.1);
                         float radiusPx = max(sp.tuning.x, 4.0);
+                        float3 toCam = sp.camWorldPosAndBias.xyz - worldPos;
+                        float camDist = max(length(toCam), 1e-3);
+                        float ndv = clamp(abs(dot(geoN, toCam / camDist)), 0.35, 1.0);
                         float rBase = 2.0 * depth * tanHalfFovY * (radiusPx / max(float(extent.y), 1.0));
+                        // Mild grazing footprint boost for fine high-res tiles so oblique walls stay hole-free.
+                        rBase = min(rBase * rsqrt(ndv), max(rBase, 0.25));
                         if (nearEdge) rBase *= 0.65;
                         worldRadius = clamp(rBase, max(sp.tuning.y, 0.03), max(sp.tuning.z, 0.25));
 

@@ -701,7 +701,7 @@ struct SpecularGiResources {
   std::uint64_t lastCameraIdentity = 0;
   SpecularComposePush lastComposePush{};
   float maxRoughness = 0.60f;
-  std::uint32_t maxSsrSteps = 20U;
+  std::uint32_t maxSsrSteps = 24U;
   std::uint64_t bytes = 0;
   std::string_view refusal;
 

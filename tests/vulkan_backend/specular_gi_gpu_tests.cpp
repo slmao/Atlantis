@@ -737,6 +737,46 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
     CHECK(meanLeft[0] > 3.0f * meanLeft[1]);
     CHECK(meanRight[1] > 1.0f);
     CHECK(meanRight[1] > 3.0f * meanRight[0]);
+
+    // 9. Virtual-hit temporal reprojection regression: on a static camera looking at a mirror reflecting
+    // behind the camera (+Z), virtual reflection point lies along -worldV so history age accumulates cleanly (>= 4).
+    auto& sg = view.deferredLive.specularGi;
+    auto& latestHist = *sg.historyBuffers[1U - sg.next];
+    auto stageHist = gpu.createBuffer({.purpose = BufferPurpose::Readback, .sizeBytes = latestHist.sizeBytes()});
+    REQUIRE(stageHist.isOk());
+    {
+      auto cmd = gpu.createCommandList();
+      REQUIRE(cmd.isOk());
+      RenderGraphBuilder g;
+      const auto rSrc = g.declareResource("spec_hist_src");
+      const auto p = g.declarePass("spec_hist_readback");
+      g.reads(p, rSrc, ResourceState::TransferSource);
+      g.setExecute(p, [&](CommandList& c) { c.copyBuffer(latestHist, *stageHist.value(), latestHist.sizeBytes()); });
+      const auto comp = g.compile();
+      REQUIRE(comp.isOk());
+      const std::vector<ResourceBinding> b = {
+          {.resource = comp.value().resourceAt(0),
+           .incomingState = ResourceState::ComputeShaderRead,
+           .finalState = ResourceState::ComputeShaderRead,
+           .buffer = &latestHist},
+      };
+      execute(comp.value(), b, *cmd.value());
+      REQUIRE((gpu.submitCompute(std::move(cmd.value())).isOk() && gpu.waitIdle().isOk()));
+    }
+    const auto* rawHist = static_cast<const std::uint32_t*>(stageHist.value()->mappedData());
+    const std::uint32_t hw = sg.halfExtent.width;
+    const std::uint32_t hh = sg.halfExtent.height;
+    std::uint32_t ageSum = 0U, ageCount = 0U;
+    for (std::uint32_t y = hh / 3U; y < (2U * hh) / 3U; ++y) {
+      for (std::uint32_t x = hw / 3U; x < (2U * hw) / 3U; ++x) {
+        const std::uint32_t w1 = rawHist[(y * hw + x) * 2U + 1U];
+        const std::uint32_t age = (w1 >> 24U) & 0x3FU;
+        ageSum += age;
+        ++ageCount;
+      }
+    }
+    REQUIRE(ageCount > 0U);
+    CHECK(static_cast<double>(ageSum) / static_cast<double>(ageCount) >= 3.5);
   }
 
   view.retire();
