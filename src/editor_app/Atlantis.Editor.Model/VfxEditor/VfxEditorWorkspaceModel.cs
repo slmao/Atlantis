@@ -365,7 +365,7 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
     public void StartLoopbackServer(string projectRoot, string discoveryPath)
     {
         _loopbackServer?.Dispose();
-        _loopbackServer = new VfxAuthoringServer(_session, projectRoot, discoveryPath);
+        _loopbackServer = new VfxAuthoringServer(_session, projectRoot, discoveryPath, _loadedCatalogPath);
         if (!string.IsNullOrWhiteSpace(projectRoot) && Directory.Exists(projectRoot))
         {
             LoadProjectTextures(projectRoot, notify: false);
