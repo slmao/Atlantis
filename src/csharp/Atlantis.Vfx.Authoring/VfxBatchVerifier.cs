@@ -369,9 +369,23 @@ public sealed record VfxCatalogAssetEntry(
     string Path,
     string DisplayName);
 
-// Pure managed parser for assets/asset_catalog.txt (Spec 0292 R4-R5 / ADR 0329 D4). Zero NuGet dependencies.
+public sealed record VfxProjectTextureEntry(
+    string DisplayName,
+    string? RelativePath,
+    string? CatalogGuid,
+    string FullFilePath,
+    string Format,
+    int Width,
+    int Height);
+
+// Pure managed parser for assets/asset_catalog.txt (Spec 0292 R4-R5 / Spec 0316 R2 / ADR 0329 D4). Zero NuGet dependencies.
 public static class VfxCatalogAssetBrowser
 {
+    private static readonly HashSet<string> ExcludedDirs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "cooked", "build", "bin", "obj", ".git", "dist",
+    };
+
     public static IReadOnlyList<VfxCatalogAssetEntry> LoadFromFile(string catalogPath)
     {
         if (string.IsNullOrWhiteSpace(catalogPath) || !File.Exists(catalogPath))
@@ -423,6 +437,147 @@ public static class VfxCatalogAssetBrowser
         LoadFromFile(catalogPath)
             .Where(static e => e.Type is "mesh" or "static_mesh")
             .ToArray();
+
+    public static IReadOnlyList<VfxCatalogAssetEntry> LoadTextures(string catalogPath) =>
+        LoadFromFile(catalogPath)
+            .Where(static e => e.Type is "texture" or "texture2d")
+            .ToArray();
+
+    public static IReadOnlyList<VfxProjectTextureEntry> DiscoverProjectTextures(
+        string? projectRoot,
+        string? catalogPath = null)
+    {
+        var results = new List<VfxProjectTextureEntry>();
+        var seenFullPaths = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        string? fullRoot = string.IsNullOrWhiteSpace(projectRoot) || !Directory.Exists(projectRoot)
+            ? null
+            : Path.GetFullPath(projectRoot);
+
+        string? resolvedCatalog = !string.IsNullOrWhiteSpace(catalogPath) && File.Exists(catalogPath)
+            ? Path.GetFullPath(catalogPath)
+            : (fullRoot is not null && File.Exists(Path.Combine(fullRoot, "assets", "asset_catalog.txt"))
+                ? Path.Combine(fullRoot, "assets", "asset_catalog.txt")
+                : null);
+
+        // 1. Scan project texture directories (assets/vfx/textures, assets/textures, and assets/vfx top-level).
+        if (fullRoot is not null)
+        {
+            string[] candidateDirs =
+            [
+                Path.Combine(fullRoot, "assets", "vfx", "textures"),
+                Path.Combine(fullRoot, "assets", "textures"),
+                Path.Combine(fullRoot, "assets", "vfx"),
+            ];
+            var foundFiles = new List<string>();
+            foreach (string dir in candidateDirs)
+            {
+                if (!Directory.Exists(dir)) continue;
+                CollectTextureFiles(dir, foundFiles);
+            }
+            foundFiles.Sort(StringComparer.OrdinalIgnoreCase);
+
+            foreach (string fullFile in foundFiles)
+            {
+                string canonical = Path.GetFullPath(fullFile);
+                if (!seenFullPaths.Add(canonical)) continue;
+                TryAddDiscoveredTexture(canonical, fullRoot, catalogGuid: null, results);
+            }
+        }
+
+        // 2. Include catalog type=texture entries (preserving catalog GUID bindings).
+        if (resolvedCatalog is not null)
+        {
+            string catalogDir = Path.GetDirectoryName(resolvedCatalog) ?? fullRoot ?? Environment.CurrentDirectory;
+            foreach (VfxCatalogAssetEntry entry in LoadTextures(resolvedCatalog))
+            {
+                string? candidate = ResolveCatalogTextureFile(catalogDir, fullRoot, entry.Path);
+                if (candidate is null || !File.Exists(candidate)) continue;
+                string canonical = Path.GetFullPath(candidate);
+                // If already discovered as a path entry, also attach a catalog-GUID entry when not identical, or keep catalog entry distinct.
+                if (seenFullPaths.Add(canonical))
+                {
+                    TryAddDiscoveredTexture(canonical, fullRoot, catalogGuid: entry.Guid, results);
+                }
+                else
+                {
+                    // Replace path-only entry if it matches this catalog texture, or add a dedicated GUID entry?
+                    // Keeping a dedicated GUID option lets artists bind either by path or by catalog GUID explicitly.
+                    TryAddDiscoveredTexture(canonical, fullRoot, catalogGuid: entry.Guid, results, preferGuidOnly: true);
+                }
+            }
+        }
+
+        return results
+            .OrderBy(static e => e.RelativePath ?? e.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static e => e.CatalogGuid ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    private static void CollectTextureFiles(string dir, List<string> dst)
+    {
+        foreach (string file in Directory.GetFiles(dir, "*", SearchOption.TopDirectoryOnly))
+        {
+            if (VfxTextureCodec.IsSupportedTextureFileName(file))
+                dst.Add(file);
+        }
+        foreach (string sub in Directory.GetDirectories(dir))
+        {
+            string name = Path.GetFileName(sub);
+            if (ExcludedDirs.Contains(name)) continue;
+            CollectTextureFiles(sub, dst);
+        }
+    }
+
+    private static string? ResolveCatalogTextureFile(string catalogDir, string? projectRoot, string catalogPath)
+    {
+        string norm = catalogPath.Replace('/', Path.DirectorySeparatorChar);
+        string inCatalogDir = Path.Combine(catalogDir, norm);
+        if (File.Exists(inCatalogDir)) return inCatalogDir;
+        if (projectRoot is not null)
+        {
+            string inRoot = Path.Combine(projectRoot, norm);
+            if (File.Exists(inRoot)) return inRoot;
+            string inAssets = Path.Combine(projectRoot, "assets", norm);
+            if (File.Exists(inAssets)) return inAssets;
+        }
+        return null;
+    }
+
+    private static void TryAddDiscoveredTexture(
+        string fullFile,
+        string? projectRoot,
+        string? catalogGuid,
+        List<VfxProjectTextureEntry> dst,
+        bool preferGuidOnly = false)
+    {
+        try
+        {
+            byte[] bytes = File.ReadAllBytes(fullFile);
+            if (!VfxTextureCodec.TryInspect(bytes, fullFile, out VfxTextureInfo? info, out _, out _) || info is null)
+                return;
+
+            string? relPath = null;
+            if (!preferGuidOnly && projectRoot is not null && fullFile.StartsWith(projectRoot, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            {
+                string rel = Path.GetRelativePath(projectRoot, fullFile).Replace('\\', '/');
+                if (VfxPackageBuilder.IsSafeRelativePath(rel))
+                    relPath = rel;
+            }
+            string display = Path.GetFileNameWithoutExtension(fullFile);
+            dst.Add(new VfxProjectTextureEntry(
+                display,
+                preferGuidOnly ? null : relPath,
+                preferGuidOnly ? catalogGuid : (relPath is null ? catalogGuid : null),
+                fullFile,
+                info.Format,
+                info.Width,
+                info.Height));
+        }
+        catch
+        {
+            // Ignore unreadable transient files during discovery.
+        }
+    }
 
     public static string? FindDefaultCatalogPath(string? startDirectory = null)
     {

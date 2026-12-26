@@ -30,11 +30,26 @@ public sealed class VfxPackageEffectMetadata
     public IReadOnlyList<uint> TextureSlots { get; init; } = Array.Empty<uint>();
 }
 
-// Parsed read-only atlantis.vfx_package/1 manifest catalog loaded without Authoring assembly references (Spec 0312 R1, Spec 0314 R1).
+// Read-only runtime metadata for one staged texture entry inside atlantis.vfx_package/1 (Spec 0316 R3 / ADR 0350 D1-D2).
+public sealed class VfxPackageTextureMetadata
+{
+    public uint SlotIndex { get; init; }
+    public string RelativeTexturePath { get; init; } = string.Empty;
+    public string Format { get; init; } = "png";
+    public int TextureBytes { get; init; }
+    public string TextureSha256 { get; init; } = string.Empty;
+    public int Width { get; init; }
+    public int Height { get; init; }
+    public bool NearestFilter { get; init; }
+    public string? CatalogGuid { get; init; }
+}
+
+// Parsed read-only atlantis.vfx_package/1 manifest catalog loaded without Authoring assembly references (Spec 0312 R1, Spec 0314 R1, Spec 0316 R3).
 public sealed class VfxPackageCatalog
 {
     private readonly Dictionary<string, VfxPackageEffectMetadata> _byId;
     private readonly Dictionary<AssetGuid, VfxPackageEffectMetadata> _byGuid;
+    private readonly Dictionary<uint, VfxPackageTextureMetadata> _texturesBySlot;
 
     internal VfxPackageCatalog(
         string packageDirectory,
@@ -42,7 +57,9 @@ public sealed class VfxPackageCatalog
         string dependencyDigest,
         IReadOnlyList<VfxPackageEffectMetadata> effects,
         Dictionary<string, VfxPackageEffectMetadata> byId,
-        Dictionary<AssetGuid, VfxPackageEffectMetadata> byGuid)
+        Dictionary<AssetGuid, VfxPackageEffectMetadata> byGuid,
+        IReadOnlyList<VfxPackageTextureMetadata> textures,
+        Dictionary<uint, VfxPackageTextureMetadata> texturesBySlot)
     {
         PackageDirectory = packageDirectory;
         TargetTier = targetTier;
@@ -50,12 +67,15 @@ public sealed class VfxPackageCatalog
         Effects = effects;
         _byId = byId;
         _byGuid = byGuid;
+        Textures = textures;
+        _texturesBySlot = texturesBySlot;
     }
 
     public string PackageDirectory { get; }
     public string TargetTier { get; }
     public string DependencyDigest { get; }
     public IReadOnlyList<VfxPackageEffectMetadata> Effects { get; }
+    public IReadOnlyList<VfxPackageTextureMetadata> Textures { get; }
 
     public bool TryGetEffect(string documentId, out VfxPackageEffectMetadata? entry) =>
         _byId.TryGetValue(documentId, out entry);
@@ -69,34 +89,52 @@ public sealed class VfxPackageCatalog
         }
         return _byGuid.TryGetValue(effectGuid, out entry);
     }
+
+    public bool TryGetTexture(uint slotIndex, out VfxPackageTextureMetadata? entry) =>
+        _texturesBySlot.TryGetValue(slotIndex, out entry);
 }
 
-// Owns registered native/headless VfxProgramHandles for a loaded atlantis.vfx_package/1 bundle (Spec 0312 R1 / ADR 0346 D1, Spec 0314 R1).
+// Owns registered native/headless VfxProgramHandles & uploaded VfxTextureHandles for a loaded atlantis.vfx_package/1 bundle
+// (Spec 0312 R1 / ADR 0346 D1, Spec 0314 R1, Spec 0316 R3 / ADR 0350 D2).
 public sealed class LoadedVfxPackage : IDisposable
 {
     private readonly IVfxView _vfx;
     private readonly Dictionary<string, VfxProgramHandle> _programs;
     private readonly Dictionary<AssetGuid, VfxProgramHandle> _programsByGuid;
+    private readonly Dictionary<uint, VfxTextureHandle> _textures;
     private bool _disposed;
 
     internal LoadedVfxPackage(
         IVfxView vfx,
         VfxPackageCatalog catalog,
         Dictionary<string, VfxProgramHandle> programs,
-        Dictionary<AssetGuid, VfxProgramHandle> programsByGuid)
+        Dictionary<AssetGuid, VfxProgramHandle> programsByGuid,
+        Dictionary<uint, VfxTextureHandle> textures)
     {
         _vfx = vfx;
         Catalog = catalog;
         _programs = programs;
         _programsByGuid = programsByGuid;
+        _textures = textures;
     }
 
     public VfxPackageCatalog Catalog { get; }
     public string PackageDirectory => Catalog.PackageDirectory;
     public string DependencyDigest => Catalog.DependencyDigest;
     public int EffectCount => _programs.Count;
+    public int TextureCount => _textures.Count;
     public bool IsDisposed => _disposed;
     public IReadOnlyCollection<string> RegisteredEffectIds => _programs.Keys;
+
+    public bool TryGetTexture(uint slotIndex, out VfxTextureHandle handle)
+    {
+        if (_disposed || slotIndex == 0u)
+        {
+            handle = VfxTextureHandle.White;
+            return false;
+        }
+        return _textures.TryGetValue(slotIndex, out handle);
+    }
 
     public bool TryGetProgram(string documentId, out VfxProgramHandle handle)
     {
@@ -241,6 +279,14 @@ public sealed class LoadedVfxPackage : IDisposable
         }
         _programs.Clear();
         _programsByGuid.Clear();
+        foreach (VfxTextureHandle texHandle in _textures.Values)
+        {
+            if (texHandle.IsValid)
+            {
+                _vfx.ReleaseTexture(texHandle);
+            }
+        }
+        _textures.Clear();
     }
 }
 
@@ -251,7 +297,9 @@ public static class VfxPackageLoader
     public const string PackageSchemaVersion = "atlantis.vfx_package/1";
     public const string PackageManifestFileName = "vfx_package.manifest.json";
     public const uint ExpectedAvfxVersion = 5u;
+    private const uint MaxParameters = 64u;
     private const uint MaxEmitters = 32u;
+    private const uint MaxPackageTextureSlots = 63u;
     private const string EffectGuidPrefix = "atlantis.vfx.effect.guid/1:";
 
     // Deterministic RFC-4122 v5 UUID derived from a VFX documentId (Spec 0314 R1 / ADR 0348 D2).
@@ -373,7 +421,64 @@ public static class VfxPackageLoader
             effects.Add(meta);
         }
 
-        return new VfxPackageCatalog(fullDir, targetTier, dependencyDigest, effects.ToArray(), byId, byGuid);
+        // Optional additive staged textures array (Spec 0316 R3 / ADR 0350 D1-D2). Missing array defaults cleanly to empty.
+        var textures = new List<VfxPackageTextureMetadata>();
+        var texturesBySlot = new Dictionary<uint, VfxPackageTextureMetadata>();
+        if (root.TryGetProperty("textures", out JsonElement texturesEl) && texturesEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement t in texturesEl.EnumerateArray())
+            {
+                if (!t.TryGetProperty("slotIndex", out JsonElement slotEl) || !slotEl.TryGetUInt32(out uint slotIndex) ||
+                    slotIndex == 0u || slotIndex > MaxPackageTextureSlots)
+                {
+                    throw new InvalidDataException($"Invalid VFX texture slotIndex in '{manifestPath}' (expected 1..{MaxPackageTextureSlots}).");
+                }
+                string relTexPath = ReadRequiredString(t, "relativeTexturePath", manifestPath);
+                _ = ResolvePackageArtifactPath(fullDir, relTexPath);
+                if (!relTexPath.EndsWith(".png", StringComparison.OrdinalIgnoreCase) &&
+                    !relTexPath.EndsWith(".atex", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException($"VFX texture artifact path '{relTexPath}' must end with '.png' or '.atex'.");
+                }
+                int texBytes = t.TryGetProperty("textureBytes", out JsonElement tbEl) && tbEl.TryGetInt32(out int tbVal) && tbVal >= 33
+                    ? tbVal
+                    : throw new InvalidDataException($"Invalid textureBytes for slot {slotIndex} in '{manifestPath}'.");
+                string texSha = ReadRequiredString(t, "textureSha256", manifestPath);
+                int width = t.TryGetProperty("width", out JsonElement wEl) && wEl.TryGetInt32(out int wVal) &&
+                            wVal > 0 && wVal <= VfxTextureDecoder.MaxTextureDimension
+                    ? wVal
+                    : throw new InvalidDataException($"Invalid texture width for slot {slotIndex} in '{manifestPath}'.");
+                int height = t.TryGetProperty("height", out JsonElement hEl) && hEl.TryGetInt32(out int hVal) &&
+                             hVal > 0 && hVal <= VfxTextureDecoder.MaxTextureDimension
+                    ? hVal
+                    : throw new InvalidDataException($"Invalid texture height for slot {slotIndex} in '{manifestPath}'.");
+                string format = t.TryGetProperty("format", out JsonElement fmtEl) && fmtEl.ValueKind == JsonValueKind.String
+                    ? (fmtEl.GetString() ?? "png")
+                    : (relTexPath.EndsWith(".atex", StringComparison.OrdinalIgnoreCase) ? "atex" : "png");
+                bool nearestFilter = t.TryGetProperty("nearestFilter", out JsonElement nfEl) && nfEl.ValueKind == JsonValueKind.True;
+                string? texCatalogGuid = t.TryGetProperty("catalogGuid", out JsonElement tcgEl) && tcgEl.ValueKind == JsonValueKind.String
+                    ? tcgEl.GetString()
+                    : null;
+
+                var texMeta = new VfxPackageTextureMetadata
+                {
+                    SlotIndex = slotIndex,
+                    RelativeTexturePath = relTexPath,
+                    Format = format,
+                    TextureBytes = texBytes,
+                    TextureSha256 = texSha,
+                    Width = width,
+                    Height = height,
+                    NearestFilter = nearestFilter,
+                    CatalogGuid = texCatalogGuid,
+                };
+                if (!texturesBySlot.TryAdd(slotIndex, texMeta))
+                    throw new InvalidDataException($"Duplicate VFX texture slotIndex {slotIndex} in '{manifestPath}'.");
+                textures.Add(texMeta);
+            }
+        }
+
+        return new VfxPackageCatalog(fullDir, targetTier, dependencyDigest, effects.ToArray(), byId, byGuid, textures.ToArray(), texturesBySlot);
     }
 
     public static byte[] ReadEffectAvfxBytes(
@@ -406,6 +511,97 @@ public static class VfxPackageLoader
         return bytes;
     }
 
+    // Walks the exact .avfx v5 binary layout and patches each emitter's 4-byte LE textureSlotIndex from logical slot (1..63)
+    // to the runtime generational VfxTextureHandle.Value in memory (Spec 0316 R3 / ADR 0350 D2). Zero .avfx format bump, zero C++ change.
+    public static byte[] RebindAvfxTextureSlots(
+        ReadOnlySpan<byte> avfxBytes,
+        IReadOnlyDictionary<uint, VfxTextureHandle> slotToHandle,
+        string documentId = "")
+    {
+        ArgumentNullException.ThrowIfNull(slotToHandle);
+        if (avfxBytes.Length < 32 || avfxBytes[0] != (byte)'A' || avfxBytes[1] != (byte)'V' ||
+            avfxBytes[2] != (byte)'F' || avfxBytes[3] != (byte)'X')
+        {
+            throw new InvalidDataException($"Invalid .avfx magic header while rebinding textures for '{documentId}'.");
+        }
+        uint version = BinaryPrimitives.ReadUInt32LittleEndian(avfxBytes.Slice(4, 4));
+        if (version != ExpectedAvfxVersion)
+        {
+            throw new InvalidDataException($"Unsupported .avfx version {version} while rebinding textures for '{documentId}' (expected {ExpectedAvfxVersion}).");
+        }
+        uint paramCount = BinaryPrimitives.ReadUInt32LittleEndian(avfxBytes.Slice(16, 4));
+        uint emitterCount = BinaryPrimitives.ReadUInt32LittleEndian(avfxBytes.Slice(20, 4));
+        if (paramCount > MaxParameters || emitterCount == 0u || emitterCount > MaxEmitters)
+        {
+            throw new InvalidDataException($"Invalid .avfx counts (params={paramCount}, emitters={emitterCount}) in '{documentId}'.");
+        }
+
+        byte[] output = avfxBytes.ToArray();
+        int pos = 32;
+
+        static void SkipUtf8String(ReadOnlySpan<byte> buf, ref int offset, string label)
+        {
+            if (offset + 4 > buf.Length)
+                throw new InvalidDataException($"Truncated .avfx string length at {label}.");
+            uint len = BinaryPrimitives.ReadUInt32LittleEndian(buf.Slice(offset, 4));
+            offset += 4;
+            if (len > 4096u || offset + (int)len > buf.Length)
+                throw new InvalidDataException($"Invalid .avfx string length {len} at {label}.");
+            offset += (int)len;
+        }
+
+        // Program ID + BoundsMin[3] + BoundsMax[3] (24 B).
+        SkipUtf8String(avfxBytes, ref pos, "program.id");
+        if (pos + 24 > avfxBytes.Length)
+            throw new InvalidDataException($"Truncated .avfx program bounds in '{documentId}'.");
+        pos += 24;
+
+        // Parameters: string id + 28 B fixed payload (u8 type + 3 pad + f32[4] default + f32 min + f32 max).
+        for (uint p = 0u; p < paramCount; ++p)
+        {
+            SkipUtf8String(avfxBytes, ref pos, $"parameter[{p}].id");
+            if (pos + 28 > avfxBytes.Length)
+                throw new InvalidDataException($"Truncated .avfx parameter[{p}] payload in '{documentId}'.");
+            pos += 28;
+        }
+
+        // Emitters: string id + 480 B prefix -> u32 textureSlotIndex (4 B) -> 16 B tail -> F2 (32 B) -> F3 (16 B + subCount*20 B) -> F4 (64 B) -> F5 (24 B).
+        const int PrefixBeforeTextureSlotBytes = 480;
+        const int AfterTextureSlotToF3HeaderBytes = 16 + 32; // 4x u32/f32 tail (16 B) + F2 block (32 B)
+        const int F3HeaderBytes = 16;
+        const int F3RuleBytes = 20;
+        const int F4AndF5Bytes = 64 + 24;
+
+        for (uint e = 0u; e < emitterCount; ++e)
+        {
+            SkipUtf8String(avfxBytes, ref pos, $"emitter[{e}].id");
+            if (pos + PrefixBeforeTextureSlotBytes + 4 + AfterTextureSlotToF3HeaderBytes + F3HeaderBytes > avfxBytes.Length)
+                throw new InvalidDataException($"Truncated .avfx emitter[{e}] body in '{documentId}'.");
+
+            int texSlotOffset = pos + PrefixBeforeTextureSlotBytes;
+            uint logicalSlot = BinaryPrimitives.ReadUInt32LittleEndian(avfxBytes.Slice(texSlotOffset, 4));
+            if (logicalSlot != 0u && slotToHandle.TryGetValue(logicalSlot, out VfxTextureHandle liveHandle) && liveHandle.IsValid)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan(texSlotOffset, 4), liveHandle.Value);
+            }
+
+            int f3HeaderOffset = texSlotOffset + 4 + AfterTextureSlotToF3HeaderBytes;
+            byte subEmitterCount = avfxBytes[f3HeaderOffset + 1];
+            int afterF3Offset = f3HeaderOffset + F3HeaderBytes + (subEmitterCount * F3RuleBytes);
+            if (afterF3Offset + F4AndF5Bytes > avfxBytes.Length)
+                throw new InvalidDataException($"Truncated .avfx emitter[{e}] F3/F4/F5 extension block in '{documentId}'.");
+            pos = afterF3Offset + F4AndF5Bytes;
+        }
+
+        if (pos != avfxBytes.Length)
+        {
+            throw new InvalidDataException(
+                $"Trailing .avfx bytes detected while rebinding textures for '{documentId}' (parsed {pos} B != {avfxBytes.Length} B).");
+        }
+
+        return output;
+    }
+
     public static LoadedVfxPackage LoadAndRegister(
         IVfxView vfx,
         string packageDirectory,
@@ -413,14 +609,64 @@ public static class VfxPackageLoader
     {
         ArgumentNullException.ThrowIfNull(vfx);
         VfxPackageCatalog catalog = LoadManifest(packageDirectory);
+        var uploadedTextures = new Dictionary<uint, VfxTextureHandle>(catalog.Textures.Count);
         var registered = new Dictionary<string, VfxProgramHandle>(catalog.Effects.Count, StringComparer.Ordinal);
         var registeredByGuid = new Dictionary<AssetGuid, VfxProgramHandle>(catalog.Effects.Count * 2);
         try
         {
+            // 1. Verify, decode (.png or .atex v3 RGBA8), and upload all staged package textures.
+            foreach (VfxPackageTextureMetadata tex in catalog.Textures)
+            {
+                string fullTexPath = ResolvePackageArtifactPath(catalog.PackageDirectory, tex.RelativeTexturePath);
+                if (!File.Exists(fullTexPath))
+                {
+                    throw new FileNotFoundException(
+                        $"Staged VFX texture '{tex.RelativeTexturePath}' (slot {tex.SlotIndex}) not found.", fullTexPath);
+                }
+
+                byte[] texBytes = File.ReadAllBytes(fullTexPath);
+                if (texBytes.Length != tex.TextureBytes)
+                {
+                    throw new InvalidDataException(
+                        $"VFX texture '{tex.RelativeTexturePath}' size mismatch: actual {texBytes.Length} B != declared {tex.TextureBytes} B.");
+                }
+                if (verifySha256)
+                {
+                    string actualTexSha = Convert.ToHexStringLower(SHA256.HashData(texBytes));
+                    if (!string.Equals(actualTexSha, tex.TextureSha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new InvalidDataException(
+                            $"VFX texture '{tex.RelativeTexturePath}' SHA-256 mismatch: actual '{actualTexSha}', expected '{tex.TextureSha256}'.");
+                    }
+                }
+
+                if (!VfxTextureDecoder.TryDecodeRgba8(texBytes, tex.RelativeTexturePath, out int w, out int h, out byte[] rgba, out string? decErr))
+                {
+                    throw new InvalidDataException(decErr ?? $"Failed to decode VFX texture '{tex.RelativeTexturePath}'.");
+                }
+                if (w != tex.Width || h != tex.Height)
+                {
+                    throw new InvalidDataException(
+                        $"VFX texture '{tex.RelativeTexturePath}' decoded dimensions {w}x{h} != manifest {tex.Width}x{tex.Height}.");
+                }
+
+                VfxTextureHandle texHandle = vfx.UploadTextureRgba8((uint)w, (uint)h, rgba, tex.NearestFilter);
+                if (!texHandle.IsValid)
+                {
+                    throw new InvalidOperationException(
+                        $"Failed to upload VFX texture '{tex.RelativeTexturePath}' (slot {tex.SlotIndex}, {w}x{h}) to runtime VFX host.");
+                }
+                uploadedTextures[tex.SlotIndex] = texHandle;
+            }
+
+            // 2. Verify each .avfx v5 binary, rebind logical texture slots -> generational VfxTextureHandles in memory, and register.
             foreach (VfxPackageEffectMetadata effect in catalog.Effects)
             {
                 byte[] avfxBytes = ReadEffectAvfxBytes(catalog.PackageDirectory, effect, verifySha256);
-                VfxProgramHandle handle = vfx.RegisterProgramAvfx(avfxBytes);
+                byte[] bytesToRegister = uploadedTextures.Count > 0
+                    ? RebindAvfxTextureSlots(avfxBytes, uploadedTextures, effect.DocumentId)
+                    : avfxBytes;
+                VfxProgramHandle handle = vfx.RegisterProgramAvfx(bytesToRegister);
                 if (!handle.IsValid)
                 {
                     throw new InvalidOperationException(
@@ -434,7 +680,7 @@ public static class VfxPackageLoader
                     registeredByGuid[explicitGuid] = handle;
                 }
             }
-            return new LoadedVfxPackage(vfx, catalog, registered, registeredByGuid);
+            return new LoadedVfxPackage(vfx, catalog, registered, registeredByGuid, uploadedTextures);
         }
         catch
         {
@@ -443,6 +689,13 @@ public static class VfxPackageLoader
                 if (prior.IsValid)
                 {
                     vfx.ReleaseProgram(prior);
+                }
+            }
+            foreach (VfxTextureHandle priorTex in uploadedTextures.Values)
+            {
+                if (priorTex.IsValid)
+                {
+                    vfx.ReleaseTexture(priorTex);
                 }
             }
             throw;

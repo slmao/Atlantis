@@ -464,6 +464,65 @@ public static partial class Program
                       float.IsFinite(p.P.X) && float.IsFinite(p.P.Y) && float.IsFinite(p.P.Z) &&
                       p.SizePixels > 0f && p.Color.R >= 0f && p.Color.R <= 1f && p.Color.A >= 0f && p.Color.A <= 1f),
                 "vfx-0314: SceneVfxPreviewOverlay enforces primitive caps and well-formed overlay invariants under load");
+
+            // Spec 0316 R4: VFX Studio project texture discovery (.png + .atex v3 RGBA8), transactional binding, Flipbook controls & Undo/Redo.
+            string texProj = Path.Combine(tmpDir, "tex_studio_proj");
+            string texSub = Path.Combine(texProj, "assets", "vfx", "textures");
+            Directory.CreateDirectory(texSub);
+            byte[] sampleAtex = new byte[40 + 32 * 16 * 4];
+            sampleAtex[0] = (byte)'A'; sampleAtex[1] = (byte)'T'; sampleAtex[2] = (byte)'L'; sampleAtex[3] = (byte)'T';
+            sampleAtex[4] = (byte)'E'; sampleAtex[5] = (byte)'X';
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(sampleAtex.AsSpan(8, 4), 3u);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(sampleAtex.AsSpan(12, 4), 32u);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(sampleAtex.AsSpan(16, 4), 16u);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(sampleAtex.AsSpan(20, 4), 1u);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(sampleAtex.AsSpan(24, 4), 1u);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(sampleAtex.AsSpan(28, 4), 40u);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(sampleAtex.AsSpan(32, 4), 32u * 16u * 4u);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(sampleAtex.AsSpan(36, 4), 0u);
+            File.WriteAllBytes(Path.Combine(texSub, "rune_grid.atex"), sampleAtex);
+            string texCatGuid = "31500000-0000-4000-8000-0000000000aa";
+            string texCatPath = Path.Combine(texProj, "assets", "asset_catalog.txt");
+            File.WriteAllText(texCatPath,
+                $"atlantis_asset_catalog_source_version: 1\nentry_count: 1\nasset: guid={texCatGuid} type=texture root=assets path=vfx/textures/rune_grid.atex\n",
+                new System.Text.UTF8Encoding(false));
+
+            using var wsTex = new VfxEditorWorkspaceModel();
+            int texCount = wsTex.LoadProjectTextures(texProj, texCatPath);
+            Check(texCount >= 1 &&
+                  wsTex.ProjectTextures.Any(static t => t.RelativePath == "assets/vfx/textures/rune_grid.atex" && t.Width == 32 && t.Height == 16 && t.Format == "atex") &&
+                  wsTex.ProjectTextures.Any(t => t.CatalogGuid == texCatGuid),
+                "vfx-0316: VfxEditorWorkspaceModel discovers project .atex textures and catalog type=texture GUIDs");
+
+            wsTex.LoadTemplate("fire_loop", stageDefaultMobileProposal: false);
+            string texEmId = wsTex.ActiveDocument.Emitters[0].Id;
+            VfxOperationResult bindTexRes = wsTex.CommitTextureBinding(texEmId, "assets/vfx/textures/rune_grid.atex", null, autoSetTextureMode: true);
+            Check(bindTexRes.Ok &&
+                  wsTex.ActiveDocument.FindEmitter(texEmId)!.TextureAssetPath == "assets/vfx/textures/rune_grid.atex" &&
+                  wsTex.ActiveDocument.FindEmitter(texEmId)!.ProceduralShape == VfxProceduralKind.Texture,
+                "vfx-0316: CommitTextureBinding binds project texture and switches ProceduralShape to Texture");
+
+            string? resolvedTexFile = wsTex.ResolveEmitterTextureFilePath(wsTex.ActiveDocument.FindEmitter(texEmId));
+            Check(resolvedTexFile is not null && File.Exists(resolvedTexFile) &&
+                  VfxTextureCodec.TryDecodeRgba8(File.ReadAllBytes(resolvedTexFile), resolvedTexFile, out VfxTextureInfo? decInfo, out byte[] decRgba, out _, out _) &&
+                  decInfo is not null && decInfo.Width == 32 && decInfo.Height == 16 && decRgba.Length == 32 * 16 * 4,
+                "vfx-0316: ResolveEmitterTextureFilePath resolves bound .atex for Studio WriteableBitmap thumbnail preview");
+
+            VfxOperationResult flipCommit = wsTex.CommitFlipbookSettings(texEmId, 4, 2, 18.0f, true);
+            VfxOperationResult nearCommit = wsTex.CommitTextureNearestFilter(texEmId, true);
+            VfxEmitterModel updatedEm = wsTex.ActiveDocument.FindEmitter(texEmId)!;
+            Check(flipCommit.Ok && nearCommit.Ok &&
+                  updatedEm.FlipbookCols == 4 && updatedEm.FlipbookRows == 2 &&
+                  MathF.Abs(updatedEm.FlipbookFps - 18.0f) < 1e-3f && updatedEm.FlipbookBlend && updatedEm.TextureNearestFilter,
+                "vfx-0316: CommitFlipbookSettings + CommitTextureNearestFilter commit atomically");
+
+            wsTex.Undo(); // undo nearest
+            wsTex.Undo(); // undo flipbook
+            wsTex.Undo(); // undo texture binding
+            Check(wsTex.ActiveDocument.FindEmitter(texEmId)!.TextureAssetPath is null &&
+                  wsTex.ActiveDocument.FindEmitter(texEmId)!.FlipbookCols == 1 &&
+                  !wsTex.ActiveDocument.FindEmitter(texEmId)!.TextureNearestFilter,
+                "vfx-0316: Undo cleanly reverts nearest filter, flipbook settings, and texture binding");
         }
         finally
         {

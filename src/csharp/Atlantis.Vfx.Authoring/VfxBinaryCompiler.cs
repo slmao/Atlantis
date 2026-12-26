@@ -221,6 +221,45 @@ public static class VfxBinaryCompiler
                 diags.Add(new("OutOfRange", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "output.sprite", "flipbookCols", null, e.FlipbookCols, 32,
                     $"Emitter '{e.Id}' flipbook grid dimensions must be in 1..32."));
             }
+            if (e.TextureSlotIndex > VfxTextureCodec.MaxPackageTextureSlots)
+            {
+                diags.Add(new("OutOfRange", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "output.sprite", "textureSlotIndex", null,
+                    e.TextureSlotIndex, VfxTextureCodec.MaxPackageTextureSlots,
+                    $"Emitter '{e.Id}' textureSlotIndex ({e.TextureSlotIndex}) exceeds maximum logical slot {VfxTextureCodec.MaxPackageTextureSlots}."));
+            }
+            bool hasTexPath = !string.IsNullOrWhiteSpace(e.TextureAssetPath);
+            bool hasTexGuid = !string.IsNullOrWhiteSpace(e.TextureAssetGuid);
+            if (hasTexPath && hasTexGuid)
+            {
+                diags.Add(new("AmbiguousTextureBinding", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "output.sprite", "textureAssetPath", null, null, null,
+                    $"Emitter '{e.Id}' sets both textureAssetPath and textureAssetGuid; specify only one texture binding.",
+                    "Clear either textureAssetPath or textureAssetGuid."));
+            }
+            if (hasTexPath)
+            {
+                string normTexPath = e.TextureAssetPath!.Trim();
+                if (!VfxPackageBuilder.IsSafeRelativePath(normTexPath) || !VfxTextureCodec.IsSupportedTextureFileName(normTexPath))
+                {
+                    diags.Add(new("InvalidTextureAssetPath", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "output.sprite", "textureAssetPath", null, null, null,
+                        $"Emitter '{e.Id}' textureAssetPath '{e.TextureAssetPath}' must be a safe forward-slash relative '.png' or '.atex' path.",
+                        "Use a project-relative path such as 'assets/vfx/textures/spark_atlas.png'."));
+                }
+            }
+            if (hasTexGuid)
+            {
+                string normTexGuid = e.TextureAssetGuid!.Trim();
+                if (!TryParseCanonicalGuidBytes(normTexGuid, out byte[] texGuidBytes) || !texGuidBytes.Any(static b => b != 0))
+                {
+                    diags.Add(new("InvalidTextureAssetGuid", VfxDiagnosticSeverity.Error, doc.Id, e.Id, "output.sprite", "textureAssetGuid", null, null, null,
+                        $"Emitter '{e.Id}' textureAssetGuid '{e.TextureAssetGuid}' must be a non-zero canonical lowercase 8-4-4-4-12 GUID."));
+                }
+            }
+            if ((hasTexPath || hasTexGuid) && e.ProceduralShape != VfxProceduralKind.Texture)
+            {
+                diags.Add(new("TextureWithProceduralMask", VfxDiagnosticSeverity.Warning, doc.Id, e.Id, "output.sprite", "proceduralShape", null, null, null,
+                    $"Emitter '{e.Id}' binds a project texture while proceduralShape is '{e.ProceduralShape}'; shader output multiplies texture by procedural mask.",
+                    "Set proceduralShape to Texture (0) unless additional procedural radial/smoke masking is intentional."));
+            }
             if (e.LocalOffset.Length != 3 || e.LocalOffset.Any(v => !float.IsFinite(v)) ||
                 e.Gravity.Length != 3 || e.Gravity.Any(v => !float.IsFinite(v)) ||
                 e.BaseColorRgba.Length != 4 || e.BaseColorRgba.Any(v => !float.IsFinite(v) || v < 0.0f) || e.BaseColorRgba[3] > 1.0f ||

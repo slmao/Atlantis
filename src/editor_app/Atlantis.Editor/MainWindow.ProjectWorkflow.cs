@@ -123,6 +123,11 @@ public sealed partial class MainWindow
             return;
         }
         EnsureVfxWorkspaceSubscribed();
+        if (HasStandaloneProject && _options.ProjectManifest is { } vfxManifest && _vfxWorkspace is not null &&
+            !string.Equals(_vfxWorkspace.ProjectRoot, vfxManifest.ProjectRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            _vfxWorkspace.LoadProjectTextures(vfxManifest.ProjectRoot, vfxManifest.CatalogSourcePath, notify: false);
+        }
         _vfxEditorWindow = new Atlantis.Editor.VfxEditor.VfxEditorWindow(_vfxWorkspace!);
         _vfxEditorWindow.Closed += (_, _) => _vfxEditorWindow = null;
         _vfxEditorWindow.Show(this);

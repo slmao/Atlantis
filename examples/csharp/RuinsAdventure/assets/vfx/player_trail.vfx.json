@@ -62,10 +62,11 @@
         1.0, 1.0, 1.0, 0.09, 1.0, 1.0, 1.0, 0.05, 1.0, 1.0, 1.0, 0.02, 1.0, 1.0, 1.0, 0.0
       ],
       "textureSlotIndex": 0,
+      "textureAssetPath": "assets/vfx/textures/trail_beam.png",
       "intensityParamWeight": 1.0,
       "tintParamWeight": 1.0,
       "flipbookBlend": false,
-      "softFadeMeters": 0.0,
+      "softFadeMeters": 0.25,
       "ribbonMaxPoints": 36,
       "ribbonMinSegmentDist": 0.08,
       "ribbonTeleportDist": 3.0,

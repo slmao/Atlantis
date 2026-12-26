@@ -922,6 +922,104 @@ public sealed class VfxAuthoringSession
         }
     }
 
+    // Spec 0316 R1: atomic undoable project texture binding (path or catalog GUID) + optional auto-switch to ProceduralShape.Texture.
+    public VfxOperationResult CommitTextureBindingEdit(
+        string? documentId,
+        int expectedRevision,
+        string requestId,
+        string emitterId,
+        string? textureAssetPath,
+        string? textureAssetGuid,
+        bool autoSetTextureMode = true,
+        VfxActorKind actor = VfxActorKind.Human,
+        string? summary = null)
+    {
+        lock (_syncRoot)
+        {
+            DocumentSlot? slot = GetSlotLocked(documentId);
+            if (slot is null) return new(false, "DocumentNotFound", $"Unknown document '{documentId}'.", 0);
+            if (string.IsNullOrWhiteSpace(requestId) || !RequestIdPattern.IsMatch(requestId))
+                return new(false, "InvalidRequestId", "requestId must be 1..64 ASCII letters, digits, '.', '_', or '-'.", slot.Revision, slot.SessionId);
+            if (slot.Document.IsReadOnly)
+                return new(false, "UnknownSchemaReadOnly", slot.Document.ReadOnlyReason ?? "Document is read-only.", slot.Revision, slot.SessionId);
+            if (actor == VfxActorKind.Agent && !Policy.AllowAiDraftWrites)
+                return new(false, "WriteNotAuthorized", "AI texture binding writes require explicit authorization.", slot.Revision, slot.SessionId);
+            if (actor == VfxActorKind.Agent && slot.Document.IsSharedTemplate && !Policy.AllowSharedTemplateWrites)
+                return new(false, "SharedAssetProtected", "Shared template is protected against AI modification.", slot.Revision, slot.SessionId);
+            if (expectedRevision != slot.Revision)
+                return new(false, "StaleRevision", $"Expected revision {expectedRevision}, but current draft is revision {slot.Revision}.", slot.Revision, slot.SessionId);
+
+            string? normPath = string.IsNullOrWhiteSpace(textureAssetPath) ? null : textureAssetPath.Trim().Replace('\\', '/');
+            string? normGuid = string.IsNullOrWhiteSpace(textureAssetGuid) ? null : textureAssetGuid.Trim().ToLowerInvariant();
+            if (normPath is not null && normGuid is not null)
+                return new(false, "AmbiguousTextureBinding", "Specify either textureAssetPath or textureAssetGuid, not both.", slot.Revision, slot.SessionId);
+            if (normPath is not null && (!VfxPackageBuilder.IsSafeRelativePath(normPath) || !VfxTextureCodec.IsSupportedTextureFileName(normPath)))
+                return new(false, "InvalidTextureAssetPath", $"TextureAssetPath '{textureAssetPath}' must be a safe relative '.png' or '.atex' path.", slot.Revision, slot.SessionId);
+            if (normGuid is not null && (!VfxBinaryCompiler.TryParseCanonicalGuidBytes(normGuid, out byte[] gb) || !gb.Any(static b => b != 0)))
+                return new(false, "InvalidTextureAssetGuid", $"TextureAssetGuid '{textureAssetGuid}' is not a non-zero canonical UUID.", slot.Revision, slot.SessionId);
+
+            VfxEffectDocument candidate = slot.Document.Clone();
+            VfxEmitterModel? emitter = candidate.FindEmitter(emitterId);
+            if (emitter is null)
+                return new(false, "EmitterNotFound", $"Emitter '{emitterId}' not found.", slot.Revision, slot.SessionId);
+            if (actor == VfxActorKind.Agent && emitter.AiLocked)
+                return new(false, "ScopeDenied", $"Emitter '{emitter.Id}' is locked against AI edits.", slot.Revision, slot.SessionId);
+
+            string? oldPath = string.IsNullOrWhiteSpace(emitter.TextureAssetPath) ? null : emitter.TextureAssetPath;
+            string? oldGuid = string.IsNullOrWhiteSpace(emitter.TextureAssetGuid) ? null : emitter.TextureAssetGuid;
+            VfxProceduralKind oldShape = emitter.ProceduralShape;
+
+            emitter.TextureAssetPath = normPath;
+            emitter.TextureAssetGuid = normGuid;
+            var changes = new List<VfxFieldChange>(3);
+            if (!string.Equals(oldPath, normPath, StringComparison.Ordinal))
+            {
+                changes.Add(new VfxFieldChange(emitter.Id, "textureAssetPath",
+                    oldPath is null ? 0.0 : 1.0, normPath is null ? 0.0 : 1.0,
+                    OldText: oldPath, NewText: normPath));
+            }
+            if (!string.Equals(oldGuid, normGuid, StringComparison.Ordinal))
+            {
+                changes.Add(new VfxFieldChange(emitter.Id, "textureAssetGuid",
+                    oldGuid is null ? 0.0 : 1.0, normGuid is null ? 0.0 : 1.0,
+                    OldText: oldGuid, NewText: normGuid));
+            }
+            if (autoSetTextureMode && (normPath is not null || normGuid is not null) && emitter.ProceduralShape != VfxProceduralKind.Texture)
+            {
+                emitter.ProceduralShape = VfxProceduralKind.Texture;
+                changes.Add(new VfxFieldChange(emitter.Id, "proceduralShape", (double)oldShape, (double)emitter.ProceduralShape));
+            }
+            if (changes.Count == 0)
+            {
+                return new(true, null, $"Texture binding on {emitter.Id} unchanged.", slot.Revision, slot.SessionId, slot.Document.ComputeSemanticHash());
+            }
+
+            IReadOnlyList<VfxDiagnostic> diags = VfxBinaryCompiler.Validate(candidate, Policy.MobileSmokeTickBudget);
+            if (diags.Any(static d => d.Severity == VfxDiagnosticSeverity.Error))
+                return new(false, "ValidationFailed", "Candidate failed validation after texture binding update.", slot.Revision, slot.SessionId, Diagnostics: diags);
+
+            slot.UndoSnapshots.Push(CaptureUndoFrame(slot));
+            slot.RedoSnapshots.Clear();
+            slot.Document = candidate;
+            slot.Revision++;
+            slot.StagedProposal = null;
+
+            string displayTarget = normPath ?? normGuid ?? "(none)";
+            var tx = new VfxHistoryTransaction(
+                $"tx-{++_txSeq:000}",
+                slot.Revision,
+                actor,
+                requestId,
+                summary ?? $"Set {emitter.Id} texture -> {displayTarget}",
+                changes,
+                Undone: false);
+            slot.History.Add(tx);
+
+            return new(true, null, $"Updated {emitter.Id} texture binding -> {displayTarget} (rev {slot.Revision}).",
+                slot.Revision, slot.SessionId, slot.Document.ComputeSemanticHash(), Transaction: tx, Diagnostics: diags);
+        }
+    }
+
     // Spec 0307 R2 / ADR 0341 D1: Transactional emitter add (validated on copy, linear Undo/Redo).
     public VfxOperationResult CommitAddEmitter(
         string? documentId,
@@ -1640,6 +1738,24 @@ public sealed class VfxAuthoringSession
                 inverse = new VfxFieldChange(em.Id, ch.Field, curHas, ch.OldValue, OldText: curGuid, NewText: ch.OldText);
                 return true;
             }
+            case "textureAssetPath":
+            {
+                string? curPath = string.IsNullOrWhiteSpace(em.TextureAssetPath) ? null : em.TextureAssetPath;
+                double curHas = curPath is null ? 0.0 : 1.0;
+                modifiedLater = !string.Equals(curPath, ch.NewText, StringComparison.Ordinal);
+                conflict = new VfxOverlapConflict(em.Id, ch.Field, ch.OldValue, ch.NewValue, curHas);
+                inverse = new VfxFieldChange(em.Id, ch.Field, curHas, ch.OldValue, OldText: curPath, NewText: ch.OldText);
+                return true;
+            }
+            case "textureAssetGuid":
+            {
+                string? curGuid = string.IsNullOrWhiteSpace(em.TextureAssetGuid) ? null : em.TextureAssetGuid;
+                double curHas = curGuid is null ? 0.0 : 1.0;
+                modifiedLater = !string.Equals(curGuid, ch.NewText, StringComparison.Ordinal);
+                conflict = new VfxOverlapConflict(em.Id, ch.Field, ch.OldValue, ch.NewValue, curHas);
+                inverse = new VfxFieldChange(em.Id, ch.Field, curHas, ch.OldValue, OldText: curGuid, NewText: ch.OldText);
+                return true;
+            }
             default:
             {
                 double current = ReadFieldValue(em, ch.Field);
@@ -1731,7 +1847,10 @@ public sealed class VfxAuthoringSession
         "stretchFactor" => emitter.StretchFactor,
         "flipbookCols" => emitter.FlipbookCols,
         "flipbookRows" => emitter.FlipbookRows,
+        "flipbookFps" => emitter.FlipbookFps,
         "flipbookBlend" => emitter.FlipbookBlend ? 1.0 : 0.0,
+        "proceduralShape" => (double)emitter.ProceduralShape,
+        "textureNearestFilter" => emitter.TextureNearestFilter ? 1.0 : 0.0,
         "softFadeMeters" => emitter.SoftFadeMeters,
         "ribbonMaxPoints" => emitter.RibbonMaxPoints,
         "ribbonMinSegmentDist" => emitter.RibbonMinSegmentDist,
@@ -1790,6 +1909,12 @@ public sealed class VfxAuthoringSession
                 return true;
             case "customMeshAssetGuid":
                 emitter.CustomMeshAssetGuid = string.IsNullOrWhiteSpace(change.NewText) ? null : change.NewText;
+                return true;
+            case "textureAssetPath":
+                emitter.TextureAssetPath = string.IsNullOrWhiteSpace(change.NewText) ? null : change.NewText;
+                return true;
+            case "textureAssetGuid":
+                emitter.TextureAssetGuid = string.IsNullOrWhiteSpace(change.NewText) ? null : change.NewText;
                 return true;
             case "count":
                 if (!double.IsFinite(change.NewValue) || change.NewValue < 0.0)
@@ -2050,9 +2175,21 @@ public sealed class VfxAuthoringSession
                 emitter.FlipbookRows = (byte)Math.Round(value);
                 recordedChanges.Add(new VfxFieldChange(emitter.Id, canonicalField, oldValue, emitter.FlipbookRows));
                 return true;
+            case "flipbookFps":
+                emitter.FlipbookFps = (float)value;
+                recordedChanges.Add(new VfxFieldChange(emitter.Id, canonicalField, oldValue, emitter.FlipbookFps));
+                return true;
             case "flipbookBlend":
                 emitter.FlipbookBlend = Math.Round(value) != 0.0;
                 recordedChanges.Add(new VfxFieldChange(emitter.Id, canonicalField, oldValue, emitter.FlipbookBlend ? 1.0 : 0.0));
+                return true;
+            case "proceduralShape":
+                emitter.ProceduralShape = (VfxProceduralKind)(byte)Math.Round(value);
+                recordedChanges.Add(new VfxFieldChange(emitter.Id, canonicalField, oldValue, (double)emitter.ProceduralShape));
+                return true;
+            case "textureNearestFilter":
+                emitter.TextureNearestFilter = Math.Round(value) != 0.0;
+                recordedChanges.Add(new VfxFieldChange(emitter.Id, canonicalField, oldValue, emitter.TextureNearestFilter ? 1.0 : 0.0));
                 return true;
             case "softFadeMeters":
                 emitter.SoftFadeMeters = (float)value;
