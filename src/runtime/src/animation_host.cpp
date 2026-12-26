@@ -189,6 +189,7 @@ void AnimationHost::clear() noexcept {
   animators_.clear();
   previewOverrides_.clear();
   characterRigs_.clear();
+  parentEntities_.clear();
   partToRigRoot_.clear();
   partSkinBindings_.clear();
   boneMasks_.clear();
@@ -233,6 +234,8 @@ void AnimationHost::removeEntity(atlantis::world::ecs::EntityId entity) noexcept
     invalidatePoseCache(root);
   }
   if (characterRigs_.contains(entity)) unbindCharacterRig(entity);
+  parentEntities_.erase(entity);
+  std::erase_if(parentEntities_, [entity](const auto& kv) { return kv.second == entity; });
   bool socketTopologyChanged = false;
   if (entitySockets_.erase(entity) > 0U) socketTopologyChanged = true;
   driverPoseCache_.erase(entity);
@@ -457,6 +460,18 @@ std::size_t AnimationHost::crowdCachedMeshCount() const noexcept {
     if (res.crowdCache.baked) ++count;
   }
   return count;
+}
+
+void AnimationHost::registerSceneHierarchy(const atlantis::world::BakedScene& scene,
+                                           std::span<const SceneNodeParentLink> parentLinks) {
+  parentEntities_.clear();
+  parentEntities_.reserve(parentLinks.size());
+  for (const SceneNodeParentLink& link : parentLinks) {
+    const auto child = scene.entities.find(link.childGuid);
+    const auto parent = scene.entities.find(link.parentGuid);
+    if (!child.has_value() || !parent.has_value() || *child == *parent) continue;
+    parentEntities_[*child] = *parent;
+  }
 }
 
 void AnimationHost::loadForScene(
@@ -1684,7 +1699,26 @@ void AnimationHost::rebuildSocketSyncOrder() {
   ++socketOrderRebuildCount_;
 }
 
+void AnimationHost::syncRigidParentTransforms(atlantis::world::BakedScene& scene) {
+  if (parentEntities_.empty()) return;
+  for (const auto& [entity, anim] : animators_) {
+    if (anim.hasSkinBuffer || !scene.world.isValid(entity) || !parentEntities_.contains(entity)) continue;
+    if (const auto cur = scene.world.get<atlantis::world::Transform>(entity); cur.isOk()) {
+      (void)scene.world.set<atlantis::world::WorldMatrix>(
+          entity, atlantis::world::toWorldMatrix(composeRigidWorldMatrix(scene, entity, cur.value())));
+    }
+  }
+  for (const auto& [entity, pv] : previewOverrides_) {
+    if (pv.hasSkinBuffer || !scene.world.isValid(entity) || !parentEntities_.contains(entity)) continue;
+    if (const auto cur = scene.world.get<atlantis::world::Transform>(entity); cur.isOk()) {
+      (void)scene.world.set<atlantis::world::WorldMatrix>(
+          entity, atlantis::world::toWorldMatrix(composeRigidWorldMatrix(scene, entity, cur.value())));
+    }
+  }
+}
+
 void AnimationHost::syncSocketAttachments(atlantis::world::BakedScene& scene) {
+  syncRigidParentTransforms(scene);
   if (socketAttachments_.empty()) return;
   if (socketSyncOrderDirty_) rebuildSocketSyncOrder();
   for (const SocketSyncEntry& item : socketSyncOrder_) {
@@ -2222,6 +2256,32 @@ bool AnimationHost::sampleCurrentRigidPose(const MeshAnimationResource& res, con
   return true;
 }
 
+std::array<float, 16> AnimationHost::composeRigidWorldMatrix(
+    const atlantis::world::BakedScene& scene, atlantis::world::ecs::EntityId entity,
+    const atlantis::world::Transform& localTransform) const noexcept {
+  std::array<float, 16> worldM = composeWorldMatrixColumnMajor(localTransform);
+  auto parentIt = parentEntities_.find(entity);
+  if (parentIt == parentEntities_.end()) return worldM;
+  atlantis::world::ecs::EntityId cur = parentIt->second;
+  for (std::uint32_t depth = 0U; depth < 32U && scene.world.isValid(cur); ++depth) {
+    const auto grandIt = parentEntities_.find(cur);
+    if (grandIt == parentEntities_.end()) {
+      if (const auto wm = scene.world.get<atlantis::world::WorldMatrix>(cur); wm.isOk()) {
+        return mulMat4ColMajor(atlantis::world::toColumnMajor(wm.value()), worldM);
+      }
+      if (const auto pt = scene.world.get<atlantis::world::Transform>(cur); pt.isOk()) {
+        return mulMat4ColMajor(composeWorldMatrixColumnMajor(pt.value()), worldM);
+      }
+      break;
+    }
+    if (const auto pt = scene.world.get<atlantis::world::Transform>(cur); pt.isOk()) {
+      worldM = mulMat4ColMajor(composeWorldMatrixColumnMajor(pt.value()), worldM);
+    }
+    cur = grandIt->second;
+  }
+  return worldM;
+}
+
 void AnimationHost::evaluateRigidAnimator(atlantis::world::BakedScene& scene, const MeshAnimationResource& res,
                                           const EntityAnimator& anim) {
   NodePoseSample sample{};
@@ -2240,7 +2300,7 @@ void AnimationHost::evaluateRigidAnimator(atlantis::world::BakedScene& scene, co
     }
     (void)scene.world.set<atlantis::world::Transform>(anim.entity, t);
     (void)scene.world.set<atlantis::world::WorldMatrix>(
-        anim.entity, atlantis::world::toWorldMatrix(composeWorldMatrixColumnMajor(t)));
+        anim.entity, atlantis::world::toWorldMatrix(composeRigidWorldMatrix(scene, anim.entity, t)));
   }
 }
 
@@ -2378,7 +2438,7 @@ PreviewSampleOutcome AnimationHost::sampleClipPreview(atlantis::world::BakedScen
     }
     (void)scene.world.set<atlantis::world::Transform>(entity, t);
     (void)scene.world.set<atlantis::world::WorldMatrix>(
-        entity, atlantis::world::toWorldMatrix(composeWorldMatrixColumnMajor(t)));
+        entity, atlantis::world::toWorldMatrix(composeRigidWorldMatrix(scene, entity, t)));
   }
 
   out.ok = true;
@@ -2393,7 +2453,7 @@ void AnimationHost::clearClipPreview(atlantis::world::BakedScene& scene,
     const auto t = *it->second.savedRigidTransform;
     (void)scene.world.set<atlantis::world::Transform>(entity, t);
     (void)scene.world.set<atlantis::world::WorldMatrix>(
-        entity, atlantis::world::toWorldMatrix(composeWorldMatrixColumnMajor(t)));
+        entity, atlantis::world::toWorldMatrix(composeRigidWorldMatrix(scene, entity, t)));
   }
   const bool wasSkinned = it->second.hasSkinBuffer;
   previewOverrides_.erase(it);

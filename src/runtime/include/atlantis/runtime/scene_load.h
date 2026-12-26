@@ -113,9 +113,13 @@ struct SceneLoadOutcome {
   std::optional<StaticVoxelSceneCache> diffuseGiVoxelCache;
   // Spec 0273 A1 R4: non-Renderable root nodes with descendant Renderables for automatic multi-part rig binding.
   std::vector<SceneRigCandidate> rigCandidates;
+  // Authored scene node parent links so rigid-body animated children compose with live parent WorldMatrix.
+  std::vector<SceneNodeParentLink> parentLinks;
 };
 
 [[nodiscard]] std::vector<SceneRigCandidate> collectSceneRigCandidates(
+    const atlantis::asset_system::ValidatedSceneData& scene);
+[[nodiscard]] std::vector<SceneNodeParentLink> collectSceneParentLinks(
     const atlantis::asset_system::ValidatedSceneData& scene);
 
 // Plan 0015 Section D10, steps (a)-(g) -- factored out of

@@ -1087,6 +1087,9 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   assetCatalogPath_ = config.assetCatalogPath;  // Plan 0065 P4: a reload resolves through it
   environmentData_ = std::move(loadedEnvironment);
   animationHost_.loadForScene(assetCatalogPath_, meshResourceMap_);
+  if (!outcome.parentLinks.empty()) {
+    animationHost_.registerSceneHierarchy(*scene_, outcome.parentLinks);
+  }
   if (!outcome.rigCandidates.empty()) {
     animationHost_.autoBindSceneCharacterRigs(*scene_, outcome.rigCandidates);
   }
@@ -1569,6 +1572,9 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
   for (auto& [id, material] : outcome.newMaterials) materialDataMap_.emplace(id, std::move(material));
   for (auto& [id, texture] : outcome.newTextures) textureDataMap_.emplace(id, std::move(texture));
   animationHost_.loadForScene(assetCatalogPath_, meshResourceMap_);
+  if (const auto parentLinks = collectSceneParentLinks(scene); !parentLinks.empty()) {
+    animationHost_.registerSceneHierarchy(*scene_, parentLinks);
+  }
   if (const auto rigCandidates = collectSceneRigCandidates(scene); !rigCandidates.empty()) {
     animationHost_.autoBindSceneCharacterRigs(*scene_, rigCandidates);
   }

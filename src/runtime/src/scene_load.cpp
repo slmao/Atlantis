@@ -639,6 +639,18 @@ std::vector<SceneRigCandidate> collectSceneRigCandidates(const asset_system::Val
   return out;
 }
 
+std::vector<SceneNodeParentLink> collectSceneParentLinks(const asset_system::ValidatedSceneData& scene) {
+  std::vector<SceneNodeParentLink> out;
+  const std::size_t n = scene.nodeCount();
+  out.reserve(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    if (const auto parent = scene.parentOf(i); parent.has_value()) {
+      out.push_back(SceneNodeParentLink{scene.entityGuid(i), scene.entityGuid(*parent)});
+    }
+  }
+  return out;
+}
+
 atlantis::Result<SceneLoadOutcome, RuntimeInitError> loadAndBakeScene(
     const BootstrapConfig& config, atlantis::rhi::Device* device,
     const atlantis::rhi::VertexInputLayout& vertexInputLayout, const AssetCatalog* catalog,
@@ -673,10 +685,12 @@ atlantis::Result<SceneLoadOutcome, RuntimeInitError> loadAndBakeScene(
   }
 
   auto rigCandidates = collectSceneRigCandidates(parts.scene);
+  auto parentLinks = collectSceneParentLinks(parts.scene);
   return ResultT::Ok(SceneLoadOutcome{std::move(baked), std::move(parts.meshResourceMap),
                                        std::move(parts.materialDataMap), std::move(parts.textureDataMap),
                                        config.sceneAsset, std::move(parts.pickGeometry), localShadowLight, receiver,
-                                       std::move(giCache), std::move(voxelCache), std::move(rigCandidates)});
+                                       std::move(giCache), std::move(voxelCache), std::move(rigCandidates),
+                                       std::move(parentLinks)});
 }
 
 atlantis::Result<SceneReloadOutcome, RuntimeInitError> loadSceneForReload(
