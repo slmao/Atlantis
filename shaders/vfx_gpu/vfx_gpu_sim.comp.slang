@@ -17,7 +17,7 @@ ConstantBuffer<VfxGpuSimPush> push;
 
 struct VfxGpuEmitterParamsGpu {
     uint4 meta0;                 // capacity, spawnBegin, spawnCount, seed
-    uint4 meta1;                 // tickIndex, flags (b0=world,b1=reset,b2=stretched,b3=depthValid), shapes/col, lifeMin|lifeMax<<16
+    uint4 meta1;                 // tickIndex, flags (b0=world,b1=reset,b2=stretched,b3=depthValid,b4=flipbookBlend), shapes/col, lifeMin|lifeMax<<16
     float4 emitterPosScale;      // worldPos.xyz, emitterScale
     float4 emitterNormalAndDt;   // worldNormal.xyz, dtSeconds
     float4 localOffsetRadius;    // localOffset.xyz, shapeRadius
@@ -175,6 +175,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
     bool resetFlag = (push.resetAll != 0u) || ((flags & 2u) != 0u);
     bool stretched = (flags & 4u) != 0u;
     bool depthValid = (flags & 8u) != 0u;
+    bool flipbookBlend = (flags & 16u) != 0u;
     uint emitShape = ep.meta1.z & 0xFu;
     uint planeColMode = (ep.meta1.z >> 4u) & 0xFu;
     uint depthColMode = (ep.meta1.z >> 8u) & 0xFu;
@@ -260,7 +261,8 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
             return;
         }
 
-        float3 pos = st.posAge.xyz;
+        float3 prevPos = st.posAge.xyz;
+        float3 pos = prevPos;
         float3 vel = st.velLife.xyz;
         float3 accel = ep.gravityAndTime.xyz + float3(0.0, ep.stretchBuoyDragHdr.y, 0.0);
 
@@ -306,7 +308,8 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 } else {
                     float corrY = planeY + colRadius;
                     pos.y = worldSpace ? corrY : (corrY - emPos.y);
-                    vel.y = -vel.y * bounce;
+                    float outVy = -vel.y * bounce;
+                    vel.y = (outVy < 0.15) ? 0.0 : outVy;
                     vel.x *= (1.0 - friction);
                     vel.z *= (1.0 - friction);
                     st.misc.x += 1.0;
@@ -314,39 +317,78 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
             }
         }
 
-        // Spec 0291 R4: Screen-space depth-buffer collision with 4-tap normal reconstruction.
+        // Spec 0291 R4 / Spec 0323 R3: Swept screen-space depth-buffer collision with
+        // foreground-occluder rejection, 4-tap normal reconstruction, perpendicular surface-plane
+        // push-out, and 0.15 m/s rest-settle damping.
         if (depthValid && depthColMode != 0u) {
             int2 depthExt = int2(int(ep.depthExtentAndFlipFps.x), int(ep.depthExtentAndFlipFps.y));
             if (depthExt.x >= 4 && depthExt.y >= 4) {
+                float thickness = max(ep.collisionAndFlip.y, 0.02);
+                float3 prevWorldP = worldSpace ? prevPos : (emPos + prevPos);
                 float3 worldP = worldSpace ? pos : (emPos + pos);
-                float4 clip = mul(camera.projection, mul(camera.view, float4(worldP, 1.0)));
-                if (clip.w > 0.05) {
-                    float3 ndc = clip.xyz / clip.w;
-                    if (abs(ndc.x) <= 0.99 && abs(ndc.y) <= 0.99 && ndc.z > 0.0 && ndc.z < 0.99999) {
+
+                bool startedOccluded = false;
+                float4 prevClip = mul(camera.projection, mul(camera.view, float4(prevWorldP, 1.0)));
+                if (prevClip.w > 0.05) {
+                    float3 prevNdc = prevClip.xyz / prevClip.w;
+                    if (abs(prevNdc.x) <= 0.99 && abs(prevNdc.y) <= 0.99 &&
+                        prevNdc.z > 0.0 && prevNdc.z < 0.99999) {
+                        float2 prevUv = prevNdc.xy * 0.5 + 0.5;
+                        int2 prevPx = clamp(int2(prevUv * float2(depthExt)), int2(0, 0), depthExt - int2(1, 1));
+                        float3 prevSurfWorld;
+                        float prevSurfLinZ;
+                        if (reconstructWorldPosFromDepth(prevPx, depthExt, prevSurfWorld, prevSurfLinZ)) {
+                            float prevPartLinZ = linearViewDist(prevNdc.z);
+                            if (prevPartLinZ - prevSurfLinZ > thickness) {
+                                startedOccluded = true;
+                            }
+                        }
+                    }
+                }
+
+                if (!startedOccluded) {
+                    float stepDist = length(worldP - prevWorldP);
+                    float sweepStride = max(0.5 * thickness, max(colRadius, 0.05));
+                    uint subSteps = clamp(uint(ceil(stepDist / sweepStride)), 1u, 4u);
+                    for (uint s = 1u; s <= subSteps; ++s) {
+                        float t = float(s) / float(subSteps);
+                        float3 probeWorldP = lerp(prevWorldP, worldP, t);
+                        float4 clip = mul(camera.projection, mul(camera.view, float4(probeWorldP, 1.0)));
+                        if (clip.w <= 0.05) continue;
+                        float3 ndc = clip.xyz / clip.w;
+                        if (abs(ndc.x) > 0.99 || abs(ndc.y) > 0.99 || ndc.z <= 0.0 || ndc.z >= 0.99999) continue;
                         float2 uv = ndc.xy * 0.5 + 0.5;
                         int2 px = clamp(int2(uv * float2(depthExt)), int2(0, 0), depthExt - int2(1, 1));
                         float3 surfWorld;
                         float surfLinZ;
-                        if (reconstructWorldPosFromDepth(px, depthExt, surfWorld, surfLinZ)) {
-                            float partLinZ = linearViewDist(ndc.z);
-                            float pen = partLinZ - surfLinZ;
-                            float thickness = max(ep.collisionAndFlip.y, 0.02);
-                            if (pen > -colRadius && pen <= thickness) {
-                                if (depthColMode == 2u) {
-                                    st.posAge.w = -1.0;
-                                    particleStates[globalSlot] = st;
-                                    return;
-                                } else {
-                                    float3 toCam = normalize(camera.cameraWorldPosition - worldP);
-                                    float3 surfN = reconstructDepthNormal(px, depthExt, surfWorld, surfLinZ, toCam);
-                                    float vn = dot(vel, surfN);
-                                    if (vn < 0.0) {
-                                        float3 vt = vel - surfN * vn;
-                                        vel = vt * (1.0 - friction) - surfN * (vn * bounce);
-                                        float3 pushOut = surfN * (max(pen, 0.0) + colRadius + 0.015);
-                                        pos += pushOut;
-                                        st.misc.x += 1.0;
-                                    }
+                        if (!reconstructWorldPosFromDepth(px, depthExt, surfWorld, surfLinZ)) continue;
+                        float partLinZ = linearViewDist(ndc.z);
+                        float pen = partLinZ - surfLinZ;
+                        if (pen > -colRadius && pen <= thickness) {
+                            if (depthColMode == 2u) {
+                                st.posAge.w = -1.0;
+                                particleStates[globalSlot] = st;
+                                return;
+                            } else {
+                                float3 toCamVec = camera.cameraWorldPosition - probeWorldP;
+                                float toCamLen = length(toCamVec);
+                                float3 toCam = (toCamLen > 1e-4) ? (toCamVec / toCamLen) : float3(0.0, 1.0, 0.0);
+                                float velLen = length(vel);
+                                float3 antiVel = (velLen > 1e-4) ? (-vel / velLen) : toCam;
+                                float3 fallbackN = (dot(antiVel, toCam) > 0.05) ? antiVel : toCam;
+                                float3 surfN = reconstructDepthNormal(px, depthExt, surfWorld, surfLinZ, fallbackN);
+                                float vn = dot(vel, surfN);
+                                if (vn < 0.0) {
+                                    float3 vt = vel - surfN * vn;
+                                    float outVn = -vn * bounce;
+                                    if (outVn < 0.15) outVn = 0.0;
+                                    vel = vt * (1.0 - friction) + surfN * outVn;
+                                    float signedHeight = dot(probeWorldP - surfWorld, surfN);
+                                    float pushDist = clamp(colRadius + 0.004 - signedHeight, 0.0, thickness + colRadius);
+                                    float3 resolvedWorldP = probeWorldP + surfN * pushDist + vel * ((1.0 - t) * stepDt);
+                                    pos = worldSpace ? resolvedWorldP : (resolvedWorldP - emPos);
+                                    st.misc.x += 1.0;
+                                    break;
                                 }
                             }
                         }
@@ -386,15 +428,33 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         width = max(partSize * (1.0 + speed * ep.rotAngStretch.w), ep.stretchBuoyDragHdr.x);
     }
 
-    float cols = max(ep.collisionAndFlip.z, 1.0);
-    float rows = max(ep.collisionAndFlip.w, 1.0);
-    float totalFrames = cols * rows;
-    float frameF = (ep.depthExtentAndFlipFps.z > 0.0) ? fmod(age * ep.depthExtentAndFlipFps.z, totalFrames) : 0.0;
-    uint f0 = uint(floor(frameF)) % uint(totalFrames);
-    uint f1 = (f0 + 1u) % uint(totalFrames);
-    float fBlend = (totalFrames > 1.0) ? frac(frameF) : 0.0;
-    uint uCols = max(uint(cols), 1u);
-    float2 uvScale = float2(1.0 / cols, 1.0 / rows);
+    // Spec 0323 R2 / ADR 0357 D1: 3-branch Flipbook parity with CPU vfx_evaluator.cpp & Studio VfxCpuSimulator.
+    uint uCols = max(uint(ep.collisionAndFlip.z + 0.5), 1u);
+    uint uRows = max(uint(ep.collisionAndFlip.w + 0.5), 1u);
+    uint totalFrames = uCols * uRows;
+    uint f0 = 0u;
+    uint f1 = 0u;
+    float fBlend = 0.0;
+    if (totalFrames > 1u) {
+        if (ep.depthExtentAndFlipFps.z > 0.0) {
+            float exact = max(age, 0.0) * ep.depthExtentAndFlipFps.z;
+            float floored = floor(exact);
+            f0 = uint(floored) % totalFrames;
+            f1 = (f0 + 1u) % totalFrames;
+            fBlend = flipbookBlend ? saturate(exact - floored) : 0.0;
+        } else if (flipbookBlend) {
+            float exact = uLife * float(totalFrames - 1u);
+            float floored = floor(exact);
+            f0 = min(totalFrames - 1u, uint(floored));
+            f1 = min(totalFrames - 1u, f0 + 1u);
+            fBlend = (f0 < f1) ? saturate(exact - floored) : 0.0;
+        } else {
+            f0 = min(totalFrames - 1u, uint(uLife * float(totalFrames)));
+            f1 = f0;
+            fBlend = 0.0;
+        }
+    }
+    float2 uvScale = float2(1.0 / float(uCols), 1.0 / float(uRows));
     float2 uv0 = float2(float(f0 % uCols) * uvScale.x, float(f0 / uCols) * uvScale.y);
     float2 uv1 = float2(float(f1 % uCols) * uvScale.x, float(f1 / uCols) * uvScale.y);
 

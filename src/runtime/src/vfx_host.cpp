@@ -375,6 +375,62 @@ void VfxGpuPoolAllocator::clear() noexcept {
   highWater_ = 0U;
 }
 
+renderer::VfxGpuEmitterParams packVfxGpuEmitterParams(
+    const VfxSnapshotGpuEmitter& g, std::uint32_t slotCapacity, bool doReset, rhi::Extent2D renderExtent,
+    bool depthSampleable) noexcept {
+  renderer::VfxGpuEmitterParams ep{};
+  if (g.emitter == nullptr) return ep;
+  const auto& em = *g.emitter;
+
+  const float dtSec =
+      static_cast<float>(g.pendingTicks) / static_cast<float>(std::max<std::uint32_t>(1U, g.tickHz));
+  const float elapsedSec =
+      static_cast<float>(g.instanceTick) / static_cast<float>(std::max<std::uint32_t>(1U, g.tickHz));
+  std::uint32_t flags = 0U;
+  if (em.space == asset_system::VfxSimulationSpace::World) flags |= kVfxGpuFlagWorldSpace;
+  if (doReset) flags |= kVfxGpuFlagReset;
+  if (em.renderMode == asset_system::VfxRenderMode::StretchedBillboard) flags |= kVfxGpuFlagStretched;
+  if (depthSampleable && renderExtent.width > 0U && renderExtent.height > 0U) flags |= kVfxGpuFlagDepthValid;
+  if (em.flipbookBlend) flags |= kVfxGpuFlagFlipbookBlend;
+
+  const std::uint32_t shapeColBits =
+      (static_cast<std::uint32_t>(em.emitShape) & 0xFU) |
+      ((static_cast<std::uint32_t>(em.collisionMode) & 0xFU) << 4U) |
+      ((static_cast<std::uint32_t>(em.depthCollisionMode) & 0xFU) << 8U);
+  const std::uint32_t lifePacked =
+      (std::min<std::uint32_t>(em.lifeTicksMin, 0xFFFFU)) |
+      ((std::min<std::uint32_t>(em.lifeTicksMax, 0xFFFFU)) << 16U);
+
+  ep.meta0 = {slotCapacity, g.spawnBegin, g.pendingSpawnCount, g.seed};
+  ep.meta1 = {g.instanceTick, flags, shapeColBits, lifePacked};
+  ep.emitterPosScale = {g.transform.position[0], g.transform.position[1], g.transform.position[2],
+                        g.transform.scale > 0.0f ? g.transform.scale : 1.0f};
+  ep.emitterNormalAndDt = {g.transform.normal[0], g.transform.normal[1], g.transform.normal[2], dtSec};
+  ep.localOffsetRadius = {em.localOffset[0], em.localOffset[1], em.localOffset[2], em.shapeRadius};
+  ep.coneSpeedTilt = {em.coneAngleRadians, em.speedMin, em.speedMax, em.tiltMinRadians};
+  ep.tiltSizeRot = {em.tiltMaxRadians, em.sizeMin, em.sizeMax, em.rotationMinRadians};
+  ep.rotAngStretch = {em.rotationMaxRadians, em.angularVelocityMin, em.angularVelocityMax, em.stretchFactor};
+  ep.stretchBuoyDragHdr = {em.stretchMinLength, em.buoyancy, em.drag, g.effectiveHdrIntensity};
+  ep.baseColorRgba = g.tintedBaseColorRgba;
+  ep.gravityAndTime = {em.gravity[0], em.gravity[1], em.gravity[2], elapsedSec};
+  ep.turbulenceAndVortex = {em.turbulenceStrength, em.turbulenceFrequency, em.turbulenceScrollSpeed,
+                            em.vortexStrength};
+  ep.vortexAndPlane = {em.vortexPull, em.collisionPlaneY, em.collisionBounce, em.collisionFriction};
+  ep.collisionAndFlip = {em.collisionRadius, em.depthCollisionThickness, static_cast<float>(em.flipbookCols),
+                         static_cast<float>(em.flipbookRows)};
+  ep.depthExtentAndFlipFps = {static_cast<float>(renderExtent.width), static_cast<float>(renderExtent.height),
+                              em.flipbookFps, em.softFadeMeters};
+  for (std::size_t i = 0U; i < 4U; ++i) {
+    ep.sizeLut[i] = {em.sizeOverLifeLut[i * 4U + 0U], em.sizeOverLifeLut[i * 4U + 1U],
+                     em.sizeOverLifeLut[i * 4U + 2U], em.sizeOverLifeLut[i * 4U + 3U]};
+  }
+  for (std::size_t i = 0U; i < 16U; ++i) {
+    ep.colorLut[i] = {em.colorOverLifeLut[i * 4U + 0U], em.colorOverLifeLut[i * 4U + 1U],
+                      em.colorOverLifeLut[i * 4U + 2U], em.colorOverLifeLut[i * 4U + 3U]};
+  }
+  return ep;
+}
+
 void VfxHost::setShaderPaths(std::string vertexSpirvPath, std::string fragmentSpirvPath) {
   vertexSpirvPath_ = std::move(vertexSpirvPath);
   fragmentSpirvPath_ = std::move(fragmentSpirvPath);
@@ -2262,51 +2318,8 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
           const bool doReset = g.needsReset || poolSlot.forceReset;
           poolSlot.forceReset = false;
 
-          const float dtSec = static_cast<float>(g.pendingTicks) / static_cast<float>(std::max<std::uint32_t>(1U, g.tickHz));
-          const float elapsedSec =
-              static_cast<float>(g.instanceTick) / static_cast<float>(std::max<std::uint32_t>(1U, g.tickHz));
-          std::uint32_t flags = 0U;
-          if (em.space == asset_system::VfxSimulationSpace::World) flags |= 1U;
-          if (doReset) flags |= 2U;
-          if (em.renderMode == asset_system::VfxRenderMode::StretchedBillboard) flags |= 4U;
-          if (depthSampleable && renderExtent.width > 0U && renderExtent.height > 0U) flags |= 8U;
-
-          const std::uint32_t shapeColBits =
-              (static_cast<std::uint32_t>(em.emitShape) & 0xFU) |
-              ((static_cast<std::uint32_t>(em.collisionMode) & 0xFU) << 4U) |
-              ((static_cast<std::uint32_t>(em.depthCollisionMode) & 0xFU) << 8U);
-          const std::uint32_t lifePacked =
-              (std::min<std::uint32_t>(em.lifeTicksMin, 0xFFFFU)) |
-              ((std::min<std::uint32_t>(em.lifeTicksMax, 0xFFFFU)) << 16U);
-
-          renderer::VfxGpuEmitterParams ep{};
-          ep.meta0 = {poolSlot.slotCapacity, g.spawnBegin, g.pendingSpawnCount, g.seed};
-          ep.meta1 = {g.instanceTick, flags, shapeColBits, lifePacked};
-          ep.emitterPosScale = {g.transform.position[0], g.transform.position[1], g.transform.position[2],
-                                g.transform.scale > 0.0f ? g.transform.scale : 1.0f};
-          ep.emitterNormalAndDt = {g.transform.normal[0], g.transform.normal[1], g.transform.normal[2], dtSec};
-          ep.localOffsetRadius = {em.localOffset[0], em.localOffset[1], em.localOffset[2], em.shapeRadius};
-          ep.coneSpeedTilt = {em.coneAngleRadians, em.speedMin, em.speedMax, em.tiltMinRadians};
-          ep.tiltSizeRot = {em.tiltMaxRadians, em.sizeMin, em.sizeMax, em.rotationMinRadians};
-          ep.rotAngStretch = {em.rotationMaxRadians, em.angularVelocityMin, em.angularVelocityMax, em.stretchFactor};
-          ep.stretchBuoyDragHdr = {em.stretchMinLength, em.buoyancy, em.drag, g.effectiveHdrIntensity};
-          ep.baseColorRgba = g.tintedBaseColorRgba;
-          ep.gravityAndTime = {em.gravity[0], em.gravity[1], em.gravity[2], elapsedSec};
-          ep.turbulenceAndVortex = {em.turbulenceStrength, em.turbulenceFrequency, em.turbulenceScrollSpeed,
-                                    em.vortexStrength};
-          ep.vortexAndPlane = {em.vortexPull, em.collisionPlaneY, em.collisionBounce, em.collisionFriction};
-          ep.collisionAndFlip = {em.collisionRadius, em.depthCollisionThickness, static_cast<float>(em.flipbookCols),
-                                 static_cast<float>(em.flipbookRows)};
-          ep.depthExtentAndFlipFps = {static_cast<float>(renderExtent.width), static_cast<float>(renderExtent.height),
-                                      em.flipbookFps, em.softFadeMeters};
-          for (std::size_t i = 0U; i < 4U; ++i) {
-            ep.sizeLut[i] = {em.sizeOverLifeLut[i * 4U + 0U], em.sizeOverLifeLut[i * 4U + 1U],
-                             em.sizeOverLifeLut[i * 4U + 2U], em.sizeOverLifeLut[i * 4U + 3U]};
-          }
-          for (std::size_t i = 0U; i < 16U; ++i) {
-            ep.colorLut[i] = {em.colorOverLifeLut[i * 4U + 0U], em.colorOverLifeLut[i * 4U + 1U],
-                              em.colorOverLifeLut[i * 4U + 2U], em.colorOverLifeLut[i * 4U + 3U]};
-          }
+          const renderer::VfxGpuEmitterParams ep =
+              packVfxGpuEmitterParams(g, poolSlot.slotCapacity, doReset, renderExtent, depthSampleable);
 
           const auto paramIdx = static_cast<std::uint32_t>(scratchGpuParams_.size());
           scratchGpuParams_.push_back(ep);

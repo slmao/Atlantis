@@ -182,6 +182,18 @@ struct VfxRuntimeStats {
   VfxGpuFallbackReason gpuFallbackReason = VfxGpuFallbackReason::None;
 };
 
+// Spec 0323 R1 / ADR 0357 D1: Reserved meta1.y flag bits for frozen 560 B VfxGpuEmitterParams.
+inline constexpr std::uint32_t kVfxGpuFlagWorldSpace = 1U << 0U;
+inline constexpr std::uint32_t kVfxGpuFlagReset = 1U << 1U;
+inline constexpr std::uint32_t kVfxGpuFlagStretched = 1U << 2U;
+inline constexpr std::uint32_t kVfxGpuFlagDepthValid = 1U << 3U;
+inline constexpr std::uint32_t kVfxGpuFlagFlipbookBlend = 1U << 4U;
+
+// Pure-CPU GPU emitter parameter packer (unit-testable without a Vulkan device).
+[[nodiscard]] renderer::VfxGpuEmitterParams packVfxGpuEmitterParams(
+    const VfxSnapshotGpuEmitter& dispatch, std::uint32_t slotCapacity, bool doReset, rhi::Extent2D renderExtent,
+    bool depthSampleable) noexcept;
+
 // Runtime-owned VFX particle & ribbon host (Spec 0284 R3 / Spec 0285 R2-R5 / ADR 0321-0322).
 // Owns generational compiled programs, generational RGBA8 sRGB textures, pure-CPU fixed-step
 // VfxEvaluator, read-only per-view culling/sorting/tessellation, and lazy GPU resources (0 B until visible).
