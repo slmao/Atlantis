@@ -36,6 +36,7 @@ internal static class Program
         bool animAllowSave = false;
         string? vfxSessionPath = null;
         string? vfxDirPath = null;
+        string? vfxCatalogPath = null;
         bool vfxAllowWrites = false;
         bool vfxAllowSave = false;
         for (int i = 0; i < args.Length; ++i)
@@ -51,6 +52,7 @@ internal static class Program
             else if (args[i] == "--anim-allow-save") animAllowSave = true;
             else if (args[i] == "--vfx-session" && i + 1 < args.Length) vfxSessionPath = args[++i];
             else if (args[i] == "--vfx-dir" && i + 1 < args.Length) vfxDirPath = args[++i];
+            else if (args[i] == "--vfx-catalog" && i + 1 < args.Length) vfxCatalogPath = args[++i];
             else if (args[i] == "--vfx-allow-writes") vfxAllowWrites = true;
             else if (args[i] == "--vfx-allow-save") vfxAllowSave = true;
         }
@@ -117,7 +119,7 @@ internal static class Program
                 };
                 vfxBackend = !string.IsNullOrWhiteSpace(vfxSessionPath)
                     ? new LoopbackVfxMcpBackend(VfxAuthoringServer.LoadDiscoveryFile(vfxSessionPath))
-                    : new LocalDirectoryVfxMcpBackend(vfxDirPath!, vfxPolicy);
+                    : new LocalDirectoryVfxMcpBackend(vfxDirPath!, vfxPolicy, vfxCatalogPath);
                 vfxRegistry = new VfxToolRegistry(vfxBackend);
             }
             catch (Exception e)

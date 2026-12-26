@@ -26,7 +26,8 @@ public sealed record VfxEditOp(
     string Op,
     string EmitterId,
     string Field,
-    double Value);
+    double Value,
+    string? TextValue = null);
 
 public sealed record VfxFieldChange(
     string EmitterId,
@@ -486,6 +487,203 @@ public sealed class VfxAuthoringSession
         }
     }
 
+    // Spec 0319 R1: Document validation extended with real project .png/.atex texture & catalog resolution + tier budgets.
+    public VfxOperationResult ValidateDocumentWithProjectAssets(
+        string? documentId,
+        string? projectRoot,
+        string? catalogPath = null,
+        string targetTier = "desktop")
+    {
+        string normalizedTier = string.IsNullOrWhiteSpace(targetTier) ? "desktop" : targetTier.Trim().ToLowerInvariant();
+        if (normalizedTier is not ("desktop" or "mobile"))
+        {
+            return new(false, "InvalidValue", $"Unsupported targetTier '{targetTier}'. Expected 'desktop' or 'mobile'.", 0);
+        }
+
+        lock (_syncRoot)
+        {
+            DocumentSlot? slot = GetSlotLocked(documentId);
+            if (slot is null) return new(false, "DocumentNotFound", "No open VFX document matches the request.", 0);
+
+            VfxEffectDocument doc = slot.Document;
+            var diags = new List<VfxDiagnostic>(VfxBinaryCompiler.Validate(doc, Policy.MobileSmokeTickBudget));
+
+            string? resolvedRoot = !string.IsNullOrWhiteSpace(projectRoot) && Directory.Exists(projectRoot)
+                ? Path.GetFullPath(projectRoot)
+                : null;
+            string? resolvedCatalog = !string.IsNullOrWhiteSpace(catalogPath) && File.Exists(catalogPath)
+                ? Path.GetFullPath(catalogPath)
+                : (resolvedRoot is not null && File.Exists(Path.Combine(resolvedRoot, "assets", "asset_catalog.txt"))
+                    ? Path.Combine(resolvedRoot, "assets", "asset_catalog.txt")
+                    : null);
+            string? catalogDir = resolvedCatalog is not null ? Path.GetDirectoryName(resolvedCatalog) : null;
+
+            Dictionary<string, VfxCatalogAssetEntry> catalogTextures = resolvedCatalog is not null
+                ? VfxCatalogAssetBrowser.LoadTextures(resolvedCatalog)
+                    .GroupBy(static e => e.Guid, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(static g => g.Key, static g => g.First(), StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, VfxCatalogAssetEntry>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> catalogMeshes = resolvedCatalog is not null
+                ? new HashSet<string>(VfxCatalogAssetBrowser.LoadMeshes(resolvedCatalog).Select(static m => m.Guid), StringComparer.OrdinalIgnoreCase)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            bool isMobile = normalizedTier == "mobile";
+            int maxDim = isMobile ? VfxTextureCodec.MobileMaxTextureDimension : VfxTextureCodec.MaxTextureDimension;
+            long maxTotalBytes = isMobile ? VfxTextureCodec.MobileMaxPackageTextureVramBytes : VfxTextureCodec.DesktopMaxPackageTextureVramBytes;
+            long totalUniqueBytes = 0L;
+            var seenUniqueTexSha = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (VfxEmitterModel em in doc.Emitters)
+            {
+                if (!string.IsNullOrWhiteSpace(em.CustomMeshAssetGuid) &&
+                    VfxBinaryCompiler.TryParseCanonicalGuidBytes(em.CustomMeshAssetGuid, out byte[] meshBytes) &&
+                    meshBytes.Any(static b => b != 0))
+                {
+                    if (catalogMeshes.Count == 0 || !catalogMeshes.Contains(em.CustomMeshAssetGuid.Trim()))
+                    {
+                        diags.Add(new VfxDiagnostic(
+                            "UnresolvedCustomMeshGuid", VfxDiagnosticSeverity.Error, doc.Id, em.Id, "output.mesh", "customMeshAssetGuid",
+                            null, null, null,
+                            $"Emitter '{em.Id}' customMeshAssetGuid '{em.CustomMeshAssetGuid}' was not found in catalog as type=mesh."));
+                    }
+                }
+
+                bool hasPath = !string.IsNullOrWhiteSpace(em.TextureAssetPath);
+                bool hasGuid = !string.IsNullOrWhiteSpace(em.TextureAssetGuid);
+                if (!hasPath && !hasGuid) continue;
+                if (hasPath && hasGuid) continue; // Already flagged as AmbiguousTextureBinding by compiler.
+
+                string? resolvedFile = null;
+                string fieldName = hasPath ? "textureAssetPath" : "textureAssetGuid";
+                string label = hasPath ? em.TextureAssetPath!.Trim() : em.TextureAssetGuid!.Trim().ToLowerInvariant();
+                if (hasPath)
+                {
+                    string normPath = label.Replace('\\', '/');
+                    if (!VfxPackageBuilder.IsSafeRelativePath(normPath) || !VfxTextureCodec.IsSupportedTextureFileName(normPath))
+                        continue; // Already flagged by VfxBinaryCompiler.Validate.
+                    resolvedFile = ResolveProjectAssetFile(resolvedRoot, normPath);
+                }
+                else
+                {
+                    if (!catalogTextures.TryGetValue(label, out VfxCatalogAssetEntry? catTex))
+                    {
+                        diags.Add(new VfxDiagnostic(
+                            "UnresolvedTextureAsset", VfxDiagnosticSeverity.Error, doc.Id, em.Id, "output.sprite", fieldName,
+                            null, null, null,
+                            $"Emitter '{em.Id}' textureAssetGuid '{label}' was not found in catalog as type=texture."));
+                        continue;
+                    }
+                    resolvedFile = ResolveCatalogAssetFile(catalogDir, resolvedRoot, catTex.Path);
+                }
+
+                if (resolvedFile is null || !File.Exists(resolvedFile))
+                {
+                    diags.Add(new VfxDiagnostic(
+                        "UnresolvedTextureAsset", VfxDiagnosticSeverity.Error, doc.Id, em.Id, "output.sprite", fieldName,
+                        null, null, null,
+                        $"Emitter '{em.Id}' bound texture '{label}' was not found under project root '{resolvedRoot ?? "(none)"}'."));
+                    continue;
+                }
+
+                byte[] fileBytes = File.ReadAllBytes(resolvedFile);
+                if (!VfxTextureCodec.TryDecodeRgba8(fileBytes, resolvedFile, out VfxTextureInfo? info, out _, out string? errCode, out string? errMsg) ||
+                    info is null)
+                {
+                    diags.Add(new VfxDiagnostic(
+                        errCode ?? "InvalidTextureAsset", VfxDiagnosticSeverity.Error, doc.Id, em.Id, "output.sprite", fieldName,
+                        null, null, null,
+                        $"Emitter '{em.Id}' texture '{label}' failed validation: {errMsg}"));
+                    continue;
+                }
+
+                string sha = Convert.ToHexStringLower(SHA256.HashData(fileBytes));
+                if (seenUniqueTexSha.Add(sha))
+                {
+                    totalUniqueBytes += (long)info.Width * info.Height * 4L;
+                }
+
+                if (info.Width > maxDim || info.Height > maxDim)
+                {
+                    diags.Add(new VfxDiagnostic(
+                        isMobile ? "MobileTextureBudgetExceeded" : "TextureDimensionExceeded",
+                        VfxDiagnosticSeverity.Error, doc.Id, em.Id, "output.sprite", fieldName,
+                        null, Math.Max(info.Width, info.Height), maxDim,
+                        $"Emitter '{em.Id}' texture '{label}' ({info.Width}x{info.Height}) exceeds {normalizedTier} limit ({maxDim}x{maxDim})."));
+                }
+
+                if ((em.FlipbookCols > 1 || em.FlipbookRows > 1) &&
+                    (info.Width % em.FlipbookCols != 0 || info.Height % em.FlipbookRows != 0))
+                {
+                    diags.Add(new VfxDiagnostic(
+                        "FlipbookAtlasNotDivisible", VfxDiagnosticSeverity.Warning, doc.Id, em.Id, "output.sprite", "flipbookCols",
+                        null, null, null,
+                        $"Emitter '{em.Id}' texture '{label}' ({info.Width}x{info.Height}) is not evenly divisible by {em.FlipbookCols}x{em.FlipbookRows}."));
+                }
+            }
+
+            if (totalUniqueBytes > maxTotalBytes)
+            {
+                diags.Add(new VfxDiagnostic(
+                    isMobile ? "MobileTextureBudgetExceeded" : "PackageTextureBudgetExceeded",
+                    VfxDiagnosticSeverity.Error, doc.Id, null, "output.sprite", "textureAssetPath",
+                    null, totalUniqueBytes, maxTotalBytes,
+                    $"Effect '{doc.Id}' bound textures total {totalUniqueBytes} B, exceeding {normalizedTier} limit ({maxTotalBytes} B)."));
+            }
+
+            if (!diags.Any(static d => d.Severity == VfxDiagnosticSeverity.Error))
+            {
+                VfxSimulationSummary sim = VfxCpuSimulator.Simulate(doc, 72u);
+                (double overdraw, int gpuCount, _, bool desktopPass, bool mobilePass) = VfxBatchVerifier.EvaluateBudget(doc, sim);
+                if (!desktopPass)
+                {
+                    diags.Add(new VfxDiagnostic(
+                        "DesktopBudgetExceeded", VfxDiagnosticSeverity.Error, doc.Id, null, null, null,
+                        null, overdraw, 24.0,
+                        $"Effect '{doc.Id}' exceeds desktop budget (peak={sim.PeakLiveParticles}, overdraw={overdraw:0.00}x)."));
+                }
+                else if (isMobile && !mobilePass)
+                {
+                    diags.Add(new VfxDiagnostic(
+                        "MobileBudgetExceeded", VfxDiagnosticSeverity.Error, doc.Id, null, null, null,
+                        null, overdraw, 4.0,
+                        $"Effect '{doc.Id}' exceeds mobile budget (peak={sim.PeakLiveParticles}, overdraw={overdraw:0.00}x, gpuEmitters={gpuCount})."));
+                }
+            }
+
+            bool ok = !diags.Any(static d => d.Severity == VfxDiagnosticSeverity.Error);
+            return new(ok, ok ? null : "ValidationFailed",
+                ok ? $"Validation passed ({normalizedTier}, project assets verified)." : $"Validation reported errors ({normalizedTier}).",
+                slot.Revision, slot.SessionId, doc.ComputeSemanticHash(), Diagnostics: diags);
+        }
+    }
+
+    private static string? ResolveProjectAssetFile(string? projectRoot, string safeRelativePath)
+    {
+        if (string.IsNullOrWhiteSpace(projectRoot) || !Directory.Exists(projectRoot)) return null;
+        string osRel = safeRelativePath.Replace('/', Path.DirectorySeparatorChar);
+        foreach (string root in new[] { projectRoot, Path.Combine(projectRoot, "assets") })
+        {
+            if (!Directory.Exists(root)) continue;
+            string fullRoot = Path.GetFullPath(root);
+            string prefix = fullRoot.EndsWith(Path.DirectorySeparatorChar) ? fullRoot : fullRoot + Path.DirectorySeparatorChar;
+            string candidate = Path.GetFullPath(Path.Combine(fullRoot, osRel));
+            if (candidate.StartsWith(prefix, PathComparison) && File.Exists(candidate))
+                return candidate;
+        }
+        return null;
+    }
+
+    private static string? ResolveCatalogAssetFile(string? catalogDir, string? projectRoot, string catalogRelPath)
+    {
+        string osRel = catalogRelPath.Replace('/', Path.DirectorySeparatorChar);
+        if (!string.IsNullOrWhiteSpace(catalogDir))
+        {
+            string inCat = Path.GetFullPath(Path.Combine(catalogDir, osRel));
+            if (File.Exists(inCat)) return inCat;
+        }
+        return ResolveProjectAssetFile(projectRoot, catalogRelPath.Replace('\\', '/'));
+    }
+
     // Stages a validated candidate proposal on a cloned copy without mutating the active draft.
     public VfxOperationResult Propose(
         string? documentId,
@@ -534,6 +732,28 @@ public sealed class VfxAuthoringSession
             var changes = new List<VfxFieldChange>(ops.Count * 2);
             var seenTargets = new HashSet<(string Emitter, string Field)>();
 
+            // Reject simultaneous non-empty textureAssetPath + textureAssetGuid on the same emitter in one proposal.
+            var proposedNonEmptyTexBindings = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            foreach (VfxEditOp op in ops)
+            {
+                string f = VfxModuleRegistry.CanonicalizeField(op.Field);
+                if (f is "textureAssetPath" or "textureAssetGuid" && !string.IsNullOrWhiteSpace(op.TextValue))
+                {
+                    if (!proposedNonEmptyTexBindings.TryGetValue(op.EmitterId, out HashSet<string>? set))
+                    {
+                        set = new HashSet<string>(StringComparer.Ordinal);
+                        proposedNonEmptyTexBindings[op.EmitterId] = set;
+                    }
+                    set.Add(f);
+                    if (set.Count > 1)
+                    {
+                        return new(false, "AmbiguousTextureBinding",
+                            $"Emitter '{op.EmitterId}' cannot set both non-empty textureAssetPath and textureAssetGuid in one proposal.",
+                            slot.Revision, slot.SessionId);
+                    }
+                }
+            }
+
             foreach (VfxEditOp op in ops)
             {
                 if (!string.Equals(op.Op, "set", StringComparison.Ordinal))
@@ -560,7 +780,7 @@ public sealed class VfxAuthoringSession
                         return new(false, "ScopeDenied", $"Field '{canonicalField}' is outside task scope.", slot.Revision, slot.SessionId);
                 }
 
-                if (!TryApplyFieldSet(emitter, canonicalField, op.Value, changes, out string? errorCode, out string? errorMessage))
+                if (!TryApplyFieldSet(emitter, canonicalField, op.Value, changes, out string? errorCode, out string? errorMessage, op.TextValue))
                     return new(false, errorCode ?? "InvalidValue", errorMessage ?? "Invalid field assignment.", slot.Revision, slot.SessionId);
             }
 
@@ -1971,21 +2191,34 @@ public sealed class VfxAuthoringSession
         double value,
         List<VfxFieldChange> recordedChanges,
         out string? errorCode,
-        out string? errorMessage)
+        out string? errorMessage,
+        string? textValue = null)
     {
         errorCode = null;
         errorMessage = null;
+
+        if (!VfxModuleRegistry.TryGetField(canonicalField, out VfxFieldDescriptor desc))
+        {
+            errorCode = "UnknownField";
+            errorMessage = $"Unknown VFX emitter field '{canonicalField}'.";
+            return false;
+        }
+
+        if (desc.ValueType == "string")
+        {
+            if (!double.IsFinite(value))
+            {
+                errorCode = "InvalidValue";
+                errorMessage = $"Field '{canonicalField}' requires a string or null value.";
+                return false;
+            }
+            return TryApplyStringFieldSet(emitter, canonicalField, textValue, recordedChanges, out errorCode, out errorMessage);
+        }
 
         if (!double.IsFinite(value))
         {
             errorCode = "InvalidValue";
             errorMessage = $"Value for '{canonicalField}' must be finite.";
-            return false;
-        }
-        if (!VfxModuleRegistry.TryGetField(canonicalField, out VfxFieldDescriptor desc))
-        {
-            errorCode = "UnknownField";
-            errorMessage = $"Unknown VFX emitter field '{canonicalField}'.";
             return false;
         }
         if (value < desc.MinValue || value > desc.MaxValue)
@@ -2290,6 +2523,104 @@ public sealed class VfxAuthoringSession
             default:
                 errorCode = "UnknownField";
                 errorMessage = $"Unsupported field '{canonicalField}'.";
+                return false;
+        }
+    }
+
+    private static bool TryApplyStringFieldSet(
+        VfxEmitterModel emitter,
+        string canonicalField,
+        string? rawText,
+        List<VfxFieldChange> recordedChanges,
+        out string? errorCode,
+        out string? errorMessage)
+    {
+        errorCode = null;
+        errorMessage = null;
+
+        switch (canonicalField)
+        {
+            case "textureAssetPath":
+            {
+                string? normPath = string.IsNullOrWhiteSpace(rawText) ? null : rawText.Trim().Replace('\\', '/');
+                if (normPath is not null && (!VfxPackageBuilder.IsSafeRelativePath(normPath) || !VfxTextureCodec.IsSupportedTextureFileName(normPath)))
+                {
+                    errorCode = "InvalidTextureAssetPath";
+                    errorMessage = $"TextureAssetPath '{rawText}' must be a safe forward-slash relative '.png' or '.atex' path.";
+                    return false;
+                }
+                string? oldPath = string.IsNullOrWhiteSpace(emitter.TextureAssetPath) ? null : emitter.TextureAssetPath;
+                emitter.TextureAssetPath = normPath;
+                if (!string.Equals(oldPath, normPath, StringComparison.Ordinal))
+                {
+                    recordedChanges.Add(new VfxFieldChange(
+                        emitter.Id, "textureAssetPath",
+                        oldPath is null ? 0.0 : 1.0, normPath is null ? 0.0 : 1.0,
+                        OldText: oldPath, NewText: normPath));
+                }
+                if (normPath is not null && !string.IsNullOrWhiteSpace(emitter.TextureAssetGuid))
+                {
+                    string oldGuid = emitter.TextureAssetGuid;
+                    emitter.TextureAssetGuid = null;
+                    recordedChanges.Add(new VfxFieldChange(
+                        emitter.Id, "textureAssetGuid",
+                        1.0, 0.0,
+                        OldText: oldGuid, NewText: null));
+                }
+                return true;
+            }
+            case "textureAssetGuid":
+            {
+                string? normGuid = string.IsNullOrWhiteSpace(rawText) ? null : rawText.Trim().ToLowerInvariant();
+                if (normGuid is not null && (!VfxBinaryCompiler.TryParseCanonicalGuidBytes(normGuid, out byte[] gb) || !gb.Any(static b => b != 0)))
+                {
+                    errorCode = "InvalidTextureAssetGuid";
+                    errorMessage = $"TextureAssetGuid '{rawText}' is not a non-zero canonical UUID.";
+                    return false;
+                }
+                string? oldGuid = string.IsNullOrWhiteSpace(emitter.TextureAssetGuid) ? null : emitter.TextureAssetGuid;
+                emitter.TextureAssetGuid = normGuid;
+                if (!string.Equals(oldGuid, normGuid, StringComparison.Ordinal))
+                {
+                    recordedChanges.Add(new VfxFieldChange(
+                        emitter.Id, "textureAssetGuid",
+                        oldGuid is null ? 0.0 : 1.0, normGuid is null ? 0.0 : 1.0,
+                        OldText: oldGuid, NewText: normGuid));
+                }
+                if (normGuid is not null && !string.IsNullOrWhiteSpace(emitter.TextureAssetPath))
+                {
+                    string oldPath = emitter.TextureAssetPath;
+                    emitter.TextureAssetPath = null;
+                    recordedChanges.Add(new VfxFieldChange(
+                        emitter.Id, "textureAssetPath",
+                        1.0, 0.0,
+                        OldText: oldPath, NewText: null));
+                }
+                return true;
+            }
+            case "customMeshAssetGuid":
+            {
+                string? normGuid = string.IsNullOrWhiteSpace(rawText) ? null : rawText.Trim().ToLowerInvariant();
+                if (normGuid is not null && (!VfxBinaryCompiler.TryParseCanonicalGuidBytes(normGuid, out byte[] gb) || !gb.Any(static b => b != 0)))
+                {
+                    errorCode = "InvalidMeshAssetGuid";
+                    errorMessage = $"CustomMeshAssetGuid '{rawText}' is not a non-zero canonical UUID.";
+                    return false;
+                }
+                string? oldGuid = string.IsNullOrWhiteSpace(emitter.CustomMeshAssetGuid) ? null : emitter.CustomMeshAssetGuid;
+                emitter.CustomMeshAssetGuid = normGuid;
+                if (!string.Equals(oldGuid, normGuid, StringComparison.Ordinal))
+                {
+                    recordedChanges.Add(new VfxFieldChange(
+                        emitter.Id, "customMeshAssetGuid",
+                        oldGuid is null ? 0.0 : 1.0, normGuid is null ? 0.0 : 1.0,
+                        OldText: oldGuid, NewText: normGuid));
+                }
+                return true;
+            }
+            default:
+                errorCode = "UnknownField";
+                errorMessage = $"Unsupported string field '{canonicalField}'.";
                 return false;
         }
     }

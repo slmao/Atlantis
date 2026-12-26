@@ -1706,6 +1706,149 @@ internal static class Program
             VfxTickSnapshot ageSnap = VfxCpuSimulator.EvaluateAtTick(VfxEffectDocument.CreateImpactMetal(), 10u);
             Check(ageSnap.Particles.Count > 0 && ageSnap.Particles.All(static p => p.NormalizedAge >= 0.0f && p.NormalizedAge <= 1.0f && p.AgeSeconds >= 0.0f),
                 "Spec 0318 R3: VfxSimulatedParticle populates NormalizedAge and AgeSeconds");
+
+            // 7. Spec 0319 R1-R3: VfxEditOp.TextValue proposals, mutual exclusivity, lock/idempotency, SelectiveUndo,
+            //    ValidateDocumentWithProjectAssets, vfx.listAssets, and vfx.package (validate / auth-gated + jailed build / releaseCheck).
+            var mcpSess = new VfxAuthoringSession
+            {
+                Policy = new VfxSessionPolicy { AllowAiDraftWrites = true, AllowAiDiskSave = false },
+            };
+            string mcpProjDir = Path.Combine(tmp, "mcp_0319_proj");
+            string mcpVfxDir = Path.Combine(mcpProjDir, "assets", "vfx");
+            string mcpTexDir = Path.Combine(mcpVfxDir, "textures");
+            Directory.CreateDirectory(mcpTexDir);
+            File.WriteAllText(Path.Combine(mcpProjDir, "atlantis.project.json"), """{"schemaVersion":1,"name":"McpVfxTest"}""", new UTF8Encoding(false));
+            File.WriteAllBytes(Path.Combine(mcpTexDir, "spark.atex"), MakeSyntheticAtexV3(64u, 32u, dataLayout: 0u, mipCount: 2u));
+            File.WriteAllBytes(Path.Combine(mcpTexDir, "bad_bc7.atex"), MakeSyntheticAtexV3(32u, 32u, dataLayout: 1u, mipCount: 1u));
+            File.WriteAllBytes(Path.Combine(mcpTexDir, "huge_mob.atex"), MakeSyntheticAtexV3(1536u, 1536u, dataLayout: 0u, mipCount: 1u));
+            string mcpMeshGuid = "31900000-0000-4000-8000-000000000001";
+            string mcpTexGuid = "31900000-0000-4000-8000-000000000002";
+            string mcpCatPath = Path.Combine(mcpProjDir, "assets", "asset_catalog.txt");
+            File.WriteAllText(mcpCatPath,
+                $"atlantis_asset_catalog_source_version: 1\nentry_count: 2\n" +
+                $"asset: guid={mcpMeshGuid} type=mesh root=assets path=meshes/shard.mesh\n" +
+                $"asset: guid={mcpTexGuid} type=texture root=assets path=vfx/textures/spark.atex\n",
+                new UTF8Encoding(false));
+
+            VfxEffectDocument mcpDoc = VfxEffectDocument.CreateFromTemplate("fire_loop", "fx.mcp.demo");
+            string mcpDocPath = Path.Combine(mcpVfxDir, "fx_demo.vfx.json");
+            File.WriteAllText(mcpDocPath, mcpDoc.Serialize(true), new UTF8Encoding(false));
+            mcpSess.OpenFile(mcpDocPath);
+            string mcpEmId = mcpDoc.Emitters[0].Id;
+
+            // Ambiguous simultaneous path + GUID rejected.
+            VfxOperationResult ambig = mcpSess.Propose(mcpDoc.Id, 1, "req-ambig",
+                [new("set", mcpEmId, "textureAssetPath", 0.0, "assets/vfx/textures/spark.atex"),
+                 new("set", mcpEmId, "textureAssetGuid", 0.0, mcpTexGuid)],
+                VfxActorKind.Agent);
+            Check(!ambig.Ok && ambig.ErrorCode == "AmbiguousTextureBinding",
+                "Spec 0319 R1: Propose rejects simultaneous non-empty textureAssetPath + textureAssetGuid");
+
+            // Propose path + Flipbook + proceduralShape atomically, then test idempotency conflict on different TextValue.
+            VfxOperationResult pPath = mcpSess.Propose(mcpDoc.Id, 1, "req-tex-1",
+                [new("set", mcpEmId, "textureAssetPath", 0.0, "assets/vfx/textures/spark.atex"),
+                 new("set", mcpEmId, "proceduralShape", 0.0),
+                 new("set", mcpEmId, "flipbookCols", 4.0),
+                 new("set", mcpEmId, "flipbookRows", 2.0)],
+                VfxActorKind.Agent);
+            Check(pPath.Ok && pPath.Proposal is not null, "Spec 0319 R1: Propose accepts VfxEditOp.TextValue with Flipbook ops");
+            VfxOperationResult pConflict = mcpSess.Propose(mcpDoc.Id, 1, "req-tex-1",
+                [new("set", mcpEmId, "textureAssetPath", 0.0, "assets/vfx/textures/huge_mob.atex")],
+                VfxActorKind.Agent);
+            Check(!pConflict.Ok && pConflict.ErrorCode == "RequestIdConflict",
+                "Spec 0319 R1: RequestId digest includes TextValue and rejects conflicting reuse");
+
+            VfxOperationResult rPath = mcpSess.Review(mcpDoc.Id, pPath.Proposal!.ProposalId, accept: true, VfxActorKind.Agent);
+            Check(rPath.Ok && rPath.CurrentRevision == 2, "Spec 0319 R1: Accepting text-op proposal advances to rev 2");
+
+            // Switching to textureAssetGuid auto-clears textureAssetPath; SelectiveUndo restores textureAssetPath losslessly!
+            VfxOperationResult pGuid = mcpSess.Propose(mcpDoc.Id, 2, "req-tex-2",
+                [new("set", mcpEmId, "textureAssetGuid", 0.0, mcpTexGuid)],
+                VfxActorKind.Agent);
+            Check(pGuid.Ok && pGuid.Proposal is not null, "Spec 0319 R1: Propose switching to textureAssetGuid succeeds");
+            VfxOperationResult rGuid = mcpSess.Review(mcpDoc.Id, pGuid.Proposal!.ProposalId, accept: true, VfxActorKind.Agent);
+            Check(rGuid.Ok && rGuid.Transaction is not null &&
+                  mcpSess.TryGetDocument(mcpDoc.Id, out VfxEffectDocument afterGuidDoc, out _, out _, out _) &&
+                  afterGuidDoc.FindEmitter(mcpEmId)!.TextureAssetPath is null &&
+                  afterGuidDoc.FindEmitter(mcpEmId)!.TextureAssetGuid == mcpTexGuid,
+                "Spec 0319 R1: Switching to textureAssetGuid atomically clears prior textureAssetPath");
+
+            VfxOperationResult selBack = mcpSess.SelectiveUndo(mcpDoc.Id, rGuid.Transaction!.TransactionId, VfxSelectiveUndoPolicy.AbortOnOverlap, VfxActorKind.Agent);
+            Check(selBack.Ok &&
+                  mcpSess.TryGetDocument(mcpDoc.Id, out VfxEffectDocument restoredPathDoc, out _, out _, out _) &&
+                  restoredPathDoc.FindEmitter(mcpEmId)!.TextureAssetPath == "assets/vfx/textures/spark.atex" &&
+                  restoredPathDoc.FindEmitter(mcpEmId)!.TextureAssetGuid is null,
+                "Spec 0319 R1: SelectiveUndo restores prior textureAssetPath and clears textureAssetGuid losslessly");
+
+            // ValidateDocumentWithProjectAssets passes on valid 64x32 .atex, rejects BC7 and 1536x1536 on mobile.
+            VfxOperationResult valOk = mcpSess.ValidateDocumentWithProjectAssets(mcpDoc.Id, mcpProjDir, mcpCatPath, "mobile");
+            Check(valOk.Ok, "Spec 0319 R1: ValidateDocumentWithProjectAssets passes valid 64x32 .atex on mobile");
+
+            VfxOperationResult pBc7 = mcpSess.CommitDirectEdit(mcpDoc.Id, valOk.CurrentRevision, "req-bc7",
+                [new("set", mcpEmId, "textureAssetPath", 0.0, "assets/vfx/textures/bad_bc7.atex")], VfxActorKind.Agent);
+            Check(pBc7.Ok, "Commit BC7 texture path for project validation test");
+            VfxOperationResult valBc7 = mcpSess.ValidateDocumentWithProjectAssets(mcpDoc.Id, mcpProjDir, mcpCatPath, "desktop");
+            Check(!valBc7.Ok && valBc7.Diagnostics is not null && valBc7.Diagnostics.Any(static d => d.Code == "UnsupportedAtexDataLayout"),
+                "Spec 0319 R1: ValidateDocumentWithProjectAssets rejects BC7 .atex with UnsupportedAtexDataLayout");
+
+            VfxOperationResult pHuge = mcpSess.CommitDirectEdit(mcpDoc.Id, valBc7.CurrentRevision, "req-huge",
+                [new("set", mcpEmId, "textureAssetPath", 0.0, "assets/vfx/textures/huge_mob.atex")], VfxActorKind.Agent);
+            Check(pHuge.Ok, "Commit 1536x1536 texture path for mobile budget validation test");
+            VfxOperationResult valMobHuge = mcpSess.ValidateDocumentWithProjectAssets(mcpDoc.Id, mcpProjDir, mcpCatPath, "mobile");
+            Check(!valMobHuge.Ok && valMobHuge.Diagnostics is not null && valMobHuge.Diagnostics.Any(static d => d.Code == "MobileTextureBudgetExceeded"),
+                "Spec 0319 R1: ValidateDocumentWithProjectAssets rejects 1536x1536 texture on mobile tier");
+
+            // Restore valid texture path and test VfxAuthoringServer wire methods (vfx.listAssets, vfx.package, enriched describe/preview).
+            Check(mcpSess.CommitDirectEdit(mcpDoc.Id, valMobHuge.CurrentRevision, "req-fix",
+                [new("set", mcpEmId, "textureAssetPath", 0.0, "assets/vfx/textures/spark.atex")], VfxActorKind.Agent).Ok,
+                "Restore valid spark.atex binding");
+            using var mcpServer = new VfxAuthoringServer(mcpSess, projectRoot: mcpProjDir, catalogPath: mcpCatPath);
+            using var mcpClient = new VfxAuthoringClient(mcpServer.Discovery);
+
+            using (var descJson = JsonDocument.Parse(mcpClient.CallRaw("vfx.describe")))
+            {
+                JsonElement em0 = descJson.RootElement.GetProperty("emitters")[0];
+                Check(descJson.RootElement.GetProperty("ok").GetBoolean() &&
+                      descJson.RootElement.GetProperty("availableTemplates").GetArrayLength() == 11 &&
+                      em0.GetProperty("textureAssetPath").GetString() == "assets/vfx/textures/spark.atex" &&
+                      em0.GetProperty("flipbookCols").GetInt32() == 4,
+                    "Spec 0319 R1: vfx.describe exposes enriched texture/flipbook emitter fields and 11 templates");
+            }
+            using (var assetsJson = JsonDocument.Parse(mcpClient.CallRaw("vfx.listAssets")))
+            {
+                JsonElement root = assetsJson.RootElement;
+                Check(root.GetProperty("ok").GetBoolean() &&
+                      root.GetProperty("meshes").GetArrayLength() == 1 &&
+                      root.GetProperty("textures").EnumerateArray().Any(static t => t.GetProperty("valid").GetBoolean() && t.GetProperty("relativePath").GetString() == "assets/vfx/textures/spark.atex") &&
+                      root.GetProperty("textures").EnumerateArray().Any(static t => !t.GetProperty("valid").GetBoolean() && t.GetProperty("errorCode").GetString() == "UnsupportedAtexDataLayout"),
+                    "Spec 0319 R2: vfx.listAssets discovers valid textures, invalid BC7 .atex, and catalog meshes");
+            }
+            using (var pkgDenied = JsonDocument.Parse(mcpClient.CallRaw("vfx.package", w => w.WriteString("action", "build"))))
+            {
+                Check(!pkgDenied.RootElement.GetProperty("ok").GetBoolean() &&
+                      pkgDenied.RootElement.GetProperty("errorCode").GetString() == "SaveNotAuthorized",
+                    "Spec 0319 R3: vfx.package build blocked with SaveNotAuthorized when AllowAiDiskSave=false");
+            }
+            mcpSess.Policy.AllowAiDiskSave = true;
+            Check(mcpSess.Save(mcpDoc.Id, null, VfxActorKind.Agent).Ok, "Save updated fx_demo.vfx.json before package build");
+            using (var pkgEscape = JsonDocument.Parse(mcpClient.CallRaw("vfx.package", w => { w.WriteString("action", "build"); w.WriteString("outputDir", "../outside_pkg"); })))
+            {
+                Check(!pkgEscape.RootElement.GetProperty("ok").GetBoolean() &&
+                      pkgEscape.RootElement.GetProperty("errorCode").GetString() == "InvalidPath",
+                    "Spec 0319 R3: vfx.package build rejects path escape outside projectRoot");
+            }
+            using (var pkgBuilt = JsonDocument.Parse(mcpClient.CallRaw("vfx.package", w => { w.WriteString("action", "build"); w.WriteString("outputDir", "cooked/mcp_pkg"); w.WriteString("targetTier", "mobile"); })))
+            {
+                Check(pkgBuilt.RootElement.GetProperty("ok").GetBoolean() &&
+                      pkgBuilt.RootElement.GetProperty("manifest").GetProperty("textures").GetArrayLength() == 1,
+                    "Spec 0319 R3: vfx.package build packages project VFX + textures cleanly inside projectRoot");
+            }
+            using (var pkgCheck = JsonDocument.Parse(mcpClient.CallRaw("vfx.package", w => { w.WriteString("action", "releaseCheck"); w.WriteString("packageDir", "cooked/mcp_pkg"); w.WriteString("targetTier", "mobile"); })))
+            {
+                Check(pkgCheck.RootElement.GetProperty("ok").GetBoolean() &&
+                      pkgCheck.RootElement.GetProperty("verifiedEffects").GetInt32() == 1,
+                    "Spec 0319 R3: vfx.package releaseCheck verifies isolated built package");
+            }
         }
         finally
         {

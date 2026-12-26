@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -12,13 +13,13 @@ using ModelContextProtocol.Protocol;
 
 namespace Atlantis.Mcp.Tests;
 
-// Spec 0278 R5: real stdio MCP client tests covering all 8 closed vfx.* tools (--vfx-dir and --vfx-session loopback).
+// Spec 0291 R5 / Spec 0319: real stdio MCP client tests covering all 10 closed vfx.* tools (--vfx-dir and --vfx-session loopback).
 internal static class VfxMcpTests
 {
     private static readonly string[] ExpectedVfxTools =
     [
-        "vfx.create", "vfx.describe", "vfx.history", "vfx.preview",
-        "vfx.propose", "vfx.review", "vfx.save", "vfx.validate",
+        "vfx.create", "vfx.describe", "vfx.history", "vfx.list_assets", "vfx.package",
+        "vfx.preview", "vfx.propose", "vfx.review", "vfx.save", "vfx.validate",
     ];
 
     public static async Task<int> Run(string hostDll)
@@ -33,6 +34,7 @@ internal static class VfxMcpTests
         try
         {
             await TestStandaloneVfxDirMode(hostDll, Check);
+            await TestTextureAssetAndPackageWorkflow(hostDll, Check);
             await TestLoopbackSessionCoAuthoring(hostDll, Check);
             Console.WriteLine($"VFX MCP: {passed} checks passed, 0 failed");
             return 0;
@@ -62,14 +64,15 @@ internal static class VfxMcpTests
                 Arguments = [hostDll, "--vfx-dir", tmpDir, "--vfx-allow-writes", "--vfx-allow-save"],
             }), cancellationToken: cts.Token);
 
-            // 1. Exact closed 8-tool vfx.* list (zero leakage into 3D/UI/Anim tools).
+            // 1. Exact closed 10-tool vfx.* list (zero leakage into 3D/UI/Anim tools).
             var tools = await client.ListToolsAsync(cancellationToken: cts.Token);
             check(tools.Select(static t => t.Name).Order().SequenceEqual(ExpectedVfxTools.Order()),
-                "tools/list exposes exact 8 vfx.* tools");
+                "tools/list exposes exact 10 vfx.* tools");
 
             // 2. vfx.describe + vfx.validate
             JsonElement desc = await CallJson(client, "vfx.describe", "{}", cts.Token);
             check(desc.GetProperty("ok").GetBoolean() && desc.GetProperty("revision").GetInt32() == 1, "vfx.describe rev=1");
+            check(desc.GetProperty("availableTemplates").GetArrayLength() == 11, "vfx.describe lists all 11 templates");
 
             JsonElement val = await CallJson(client, "vfx.validate", "{}", cts.Token);
             check(val.GetProperty("ok").GetBoolean(), "vfx.validate passes");
@@ -87,7 +90,7 @@ internal static class VfxMcpTests
             check(staged.GetProperty("ok").GetBoolean(), "vfx.propose stages smoke 12x36");
             string proposalId = staged.GetProperty("proposal").GetProperty("proposalId").GetString()!;
 
-            // 5. vfx.preview verifies Table 8.1 exact counts and unedited emitter invariance!
+            // 5. vfx.preview verifies Table 8.1 exact counts, budgets, and unedited emitter invariance!
             JsonElement prev = await CallJson(client, "vfx.preview", """{"maxTick":72,"includeCandidate":true}""", cts.Token);
             check(prev.GetProperty("ok").GetBoolean() &&
                   prev.GetProperty("flashTrajectoryIdentical").GetBoolean() &&
@@ -97,6 +100,8 @@ internal static class VfxMcpTests
                 "vfx.preview draft smokeTicks=1296");
             check(prev.GetProperty("candidate").GetProperty("cumulativeParticleTicksByEmitter").GetProperty("smoke").GetInt64() == 432L,
                 "vfx.preview candidate smokeTicks=432");
+            check(prev.TryGetProperty("draftBudget", out JsonElement db) && db.TryGetProperty("desktopBudgetPass", out _),
+                "vfx.preview includes draftBudget summary");
 
             // 6. vfx.review accepts proposal -> rev 2, then vfx.history undo -> rev 3, redo -> rev 4, save persists!
             JsonElement acc = await CallJson(client, "vfx.review",
@@ -157,15 +162,129 @@ internal static class VfxMcpTests
         }
     }
 
+    // Spec 0319 R1-R4: End-to-end stdio MCP workflow over a project subdirectory (--vfx-dir <proj>/assets/vfx)
+    // exercising vfx.list_assets, transactional texture + flipbook propose/validate/preview/review/selectiveUndo,
+    // and vfx.package (validate, path-jailed build, isolated releaseCheck).
+    private static async Task TestTextureAssetAndPackageWorkflow(string hostDll, Action<bool, string> check)
+    {
+        string projDir = Path.Combine(Path.GetTempPath(), $"atlantis_vfx_mcp_0319_{Guid.NewGuid():N}");
+        string vfxDir = Path.Combine(projDir, "assets", "vfx");
+        string texDir = Path.Combine(vfxDir, "textures");
+        Directory.CreateDirectory(texDir);
+        try
+        {
+            File.WriteAllText(Path.Combine(projDir, "atlantis.project.json"),
+                """{"schemaVersion":1,"name":"VfxMcp0319Demo"}""", new UTF8Encoding(false));
+            File.WriteAllBytes(Path.Combine(texDir, "spark_4x2.atex"), MakeSyntheticAtexV3(64u, 32u, dataLayout: 0u));
+            File.WriteAllBytes(Path.Combine(texDir, "bad_bc7.atex"), MakeSyntheticAtexV3(32u, 32u, dataLayout: 1u));
+
+            const string meshGuid = "31900000-0000-4000-8000-0000000000aa";
+            const string texGuid = "31900000-0000-4000-8000-0000000000bb";
+            string catPath = Path.Combine(projDir, "assets", "asset_catalog.txt");
+            File.WriteAllText(catPath,
+                $"atlantis_asset_catalog_source_version: 1\nentry_count: 2\n" +
+                $"asset: guid={meshGuid} type=mesh root=assets path=meshes/crystal.mesh\n" +
+                $"asset: guid={texGuid} type=texture root=assets path=vfx/textures/spark_4x2.atex\n",
+                new UTF8Encoding(false));
+
+            VfxEffectDocument fx = VfxEffectDocument.CreateFromTemplate("fire_loop", "fx.mcp.atlas");
+            string fxPath = Path.Combine(vfxDir, "fx_atlas.vfx.json");
+            File.WriteAllText(fxPath, fx.Serialize(true), new UTF8Encoding(false));
+            string emId = fx.Emitters[0].Id;
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            // Pass the nested assets/vfx directory to verify automatic projectRoot + catalog inference.
+            await using McpClient client = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
+            {
+                Name = "Atlantis VFX MCP 0319",
+                Command = "dotnet",
+                Arguments = [hostDll, "--vfx-dir", vfxDir, "--vfx-allow-writes", "--vfx-allow-save"],
+            }), cancellationToken: cts.Token);
+
+            // 1. vfx.list_assets discovers valid spark_4x2.atex, invalid bad_bc7.atex, and catalog mesh.
+            JsonElement listed = await CallJson(client, "vfx.list_assets", """{"kind":"all"}""", cts.Token);
+            check(listed.GetProperty("ok").GetBoolean() &&
+                  string.Equals(Path.GetFullPath(listed.GetProperty("projectRoot").GetString()!), Path.GetFullPath(projDir), StringComparison.OrdinalIgnoreCase) &&
+                  listed.GetProperty("meshes").GetArrayLength() == 1 &&
+                  listed.GetProperty("textures").EnumerateArray().Any(static t => t.GetProperty("valid").GetBoolean() && t.GetProperty("relativePath").GetString() == "assets/vfx/textures/spark_4x2.atex") &&
+                  listed.GetProperty("textures").EnumerateArray().Any(static t => !t.GetProperty("valid").GetBoolean() && t.GetProperty("errorCode").GetString() == "UnsupportedAtexDataLayout"),
+                "Spec 0319: vfx.list_assets infers projectRoot from assets/vfx and reports valid + invalid textures & meshes");
+
+            // 2. vfx.propose binds project texture + Flipbook 4x2 + Texture proceduralShape atomically.
+            string bindArgs = $$$"""{"expectedRevision":1,"requestId":"bind-atlas-1","summary":"Bind 4x2 spark atlas","ops":[{"op":"set","emitterId":"{{{emId}}}","field":"textureAssetPath","value":"assets/vfx/textures/spark_4x2.atex"},{"op":"set","emitterId":"{{{emId}}}","field":"proceduralShape","value":0},{"op":"set","emitterId":"{{{emId}}}","field":"flipbookCols","value":4},{"op":"set","emitterId":"{{{emId}}}","field":"flipbookRows","value":2},{"op":"set","emitterId":"{{{emId}}}","field":"flipbookBlend","value":1}]}""";
+            JsonElement prop = await CallJson(client, "vfx.propose", bindArgs, cts.Token);
+            check(prop.GetProperty("ok").GetBoolean(), "Spec 0319: vfx.propose stages texture + flipbook binding");
+            string propId = prop.GetProperty("proposal").GetProperty("proposalId").GetString()!;
+
+            JsonElement acc = await CallJson(client, "vfx.review", $$$"""{"proposalId":"{{{propId}}}","accept":true}""", cts.Token);
+            check(acc.GetProperty("ok").GetBoolean() && acc.GetProperty("currentRevision").GetInt32() == 2,
+                "Spec 0319: vfx.review accepts texture binding as rev 2");
+            string txId = acc.GetProperty("transaction").GetProperty("transactionId").GetString()!;
+
+            // 3. vfx.describe + vfx.validate(checkProjectAssets=true) + vfx.preview confirm live texture binding.
+            JsonElement desc = await CallJson(client, "vfx.describe", "{}", cts.Token);
+            JsonElement em0 = desc.GetProperty("emitters")[0];
+            check(em0.GetProperty("textureAssetPath").GetString() == "assets/vfx/textures/spark_4x2.atex" &&
+                  em0.GetProperty("flipbookCols").GetInt32() == 4 &&
+                  em0.GetProperty("flipbookRows").GetInt32() == 2 &&
+                  em0.GetProperty("flipbookBlend").GetBoolean(),
+                "Spec 0319: vfx.describe reflects bound textureAssetPath and Flipbook settings");
+
+            JsonElement valProj = await CallJson(client, "vfx.validate", """{"checkProjectAssets":true,"targetTier":"mobile"}""", cts.Token);
+            check(valProj.GetProperty("ok").GetBoolean(),
+                "Spec 0319: vfx.validate(checkProjectAssets=true, mobile) passes bound 64x32 atlas");
+
+            JsonElement prev = await CallJson(client, "vfx.preview", """{"maxTick":24}""", cts.Token);
+            check(prev.GetProperty("ok").GetBoolean() &&
+                  prev.GetProperty("textureBindings")[0].GetProperty("textureAssetPath").GetString() == "assets/vfx/textures/spark_4x2.atex",
+                "Spec 0319: vfx.preview reports bound textureBindings metadata");
+
+            // 4. vfx.save -> vfx.package(validate) -> vfx.package(build, escape denied) -> vfx.package(build, ok) -> vfx.package(releaseCheck, ok).
+            JsonElement saved = await CallJson(client, "vfx.save", "{}", cts.Token);
+            check(saved.GetProperty("ok").GetBoolean(), "Spec 0319: vfx.save persists textured effect");
+
+            JsonElement pkgVal = await CallJson(client, "vfx.package", """{"action":"validate","targetTier":"mobile"}""", cts.Token);
+            check(pkgVal.GetProperty("ok").GetBoolean() && pkgVal.GetProperty("passedAssets").GetInt32() == 1,
+                "Spec 0319: vfx.package(validate, mobile) passes project directory");
+
+            JsonElement pkgEsc = await CallJson(client, "vfx.package", """{"action":"build","outputDir":"../escape_out","targetTier":"mobile"}""", cts.Token, expectToolError: true);
+            check(!pkgEsc.GetProperty("ok").GetBoolean() && pkgEsc.GetProperty("errorCode").GetString() == "InvalidPath",
+                "Spec 0319: vfx.package(build) rejects escaping outputDir with InvalidPath");
+
+            JsonElement pkgBuild = await CallJson(client, "vfx.package", """{"action":"build","outputDir":"cooked/vfx_pkg","targetTier":"mobile"}""", cts.Token);
+            check(pkgBuild.GetProperty("ok").GetBoolean() &&
+                  pkgBuild.GetProperty("manifest").GetProperty("textures").GetArrayLength() == 1,
+                "Spec 0319: vfx.package(build) stages compiled .avfx + deduplicated .atex inside projectRoot");
+
+            JsonElement pkgRel = await CallJson(client, "vfx.package", """{"action":"releaseCheck","packageDir":"cooked/vfx_pkg","targetTier":"mobile"}""", cts.Token);
+            check(pkgRel.GetProperty("ok").GetBoolean() && pkgRel.GetProperty("verifiedEffects").GetInt32() == 1,
+                "Spec 0319: vfx.package(releaseCheck) verifies isolated built package cleanly");
+
+            // 5. vfx.history(selectiveUndo) cleanly reverts the texture binding transaction.
+            JsonElement selUndo = await CallJson(client, "vfx.history", $$$"""{"action":"selectiveUndo","transactionId":"{{{txId}}}","overlapPolicy":"abort"}""", cts.Token);
+            check(selUndo.GetProperty("ok").GetBoolean(), "Spec 0319: vfx.history(selectiveUndo) reverts texture binding");
+            JsonElement descAfterUndo = await CallJson(client, "vfx.describe", "{}", cts.Token);
+            JsonElement emAfter = descAfterUndo.GetProperty("emitters")[0];
+            check(!emAfter.TryGetProperty("textureAssetPath", out JsonElement tp) || tp.ValueKind == JsonValueKind.Null,
+                "Spec 0319: vfx.describe confirms textureAssetPath cleared after selectiveUndo");
+        }
+        finally
+        {
+            if (Directory.Exists(projDir)) Directory.Delete(projDir, recursive: true);
+        }
+    }
+
     private static async Task TestLoopbackSessionCoAuthoring(string hostDll, Action<bool, string> check)
     {
         string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_vfx_mcp_lb_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tmpDir);
         try
         {
-            // Live Editor session with AI draft writes enabled, AI disk save DISABLED.
+            // Live Editor session with AI draft writes & AI disk save DISABLED.
             var session = new VfxAuthoringSession { Policy = new VfxSessionPolicy { AllowAiDraftWrites = false, AllowAiDiskSave = false } };
-            session.CreateFromTemplate("impact_metal", savePath: Path.Combine(tmpDir, "impact.vfx.json"));
+            string fxFile = Path.Combine(tmpDir, "impact.vfx.json");
+            VfxEffectDocument created = session.CreateFromTemplate("impact_metal", savePath: fxFile);
+            File.WriteAllText(fxFile, created.Serialize(true), new UTF8Encoding(false));
             string discPath = Path.Combine(tmpDir, "vfx_session.json");
             using var server = new VfxAuthoringServer(session, tmpDir, discPath);
 
@@ -176,6 +295,18 @@ internal static class VfxMcpTests
                 Command = "dotnet",
                 Arguments = [hostDll, "--vfx-session", discPath],
             }), cancellationToken: cts.Token);
+
+            // Read-only vfx.list_assets and vfx.package(validate) succeed even when AllowAiDraftWrites/AllowAiDiskSave=false!
+            JsonElement lbAssets = await CallJson(client, "vfx.list_assets", "{}", cts.Token);
+            check(lbAssets.GetProperty("ok").GetBoolean(), "Loopback read-only vfx.list_assets succeeds with writes disabled");
+
+            JsonElement lbPkgVal = await CallJson(client, "vfx.package", """{"action":"validate","targetTier":"desktop"}""", cts.Token);
+            check(lbPkgVal.GetProperty("ok").GetBoolean(), "Loopback read-only vfx.package(validate) succeeds with saves disabled");
+
+            // Disk-mutating vfx.package(build) is blocked by SaveNotAuthorized when AllowAiDiskSave=false!
+            JsonElement lbPkgBuildDenied = await CallJson(client, "vfx.package", """{"action":"build","outputDir":"out_pkg"}""", cts.Token, expectToolError: true);
+            check(!lbPkgBuildDenied.GetProperty("ok").GetBoolean() && lbPkgBuildDenied.GetProperty("errorCode").GetString() == "SaveNotAuthorized",
+                "Loopback vfx.package(build) blocked with SaveNotAuthorized when AllowAiDiskSave=false");
 
             // Agent can stage proposal...
             JsonElement prop = await CallJson(client, "vfx.propose",
@@ -222,6 +353,24 @@ internal static class VfxMcpTests
         {
             if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
         }
+    }
+
+    private static byte[] MakeSyntheticAtexV3(uint width, uint height, uint dataLayout)
+    {
+        uint payloadBytes = dataLayout == 0u ? width * height * 4u : 64u;
+        byte[] bytes = new byte[40 + payloadBytes];
+        bytes[0] = (byte)'A'; bytes[1] = (byte)'T'; bytes[2] = (byte)'L'; bytes[3] = (byte)'T';
+        bytes[4] = (byte)'E'; bytes[5] = (byte)'X';
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(8, 4), 3u);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(12, 4), width);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(16, 4), height);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(20, 4), 1u);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(24, 4), 1u);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(28, 4), 40u);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(32, 4), payloadBytes);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(36, 4), dataLayout);
+        for (int i = 40; i < bytes.Length; ++i) bytes[i] = 255;
+        return bytes;
     }
 
     private static async Task<JsonElement> CallJson(McpClient client, string tool, string argsJson, CancellationToken ct, bool expectToolError = false)

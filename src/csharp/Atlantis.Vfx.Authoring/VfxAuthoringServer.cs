@@ -17,12 +17,35 @@ public sealed record VfxSessionDiscovery(
     int Port,
     string Token,
     string? ProjectRoot,
-    string? DiscoveryPath);
+    string? DiscoveryPath,
+    string? CatalogPath = null);
 
-// Loopback TCP single-writer co-authoring server (atlantis.vfx.authoring/1) mirroring UiAuthoringServer & AnimationAuthoringServer (Spec 0278 R5).
+// Loopback TCP single-writer co-authoring server (atlantis.vfx.authoring/1) mirroring UiAuthoringServer & AnimationAuthoringServer (Spec 0291 R5 / Spec 0319).
 public sealed class VfxAuthoringServer : IDisposable
 {
     public const string ProtocolVersion = "atlantis.vfx.authoring/1";
+
+    public static readonly string[] AvailableTemplates =
+    [
+        "impact_metal",
+        "gpu_ember_storm",
+        "firework_burst",
+        "arcane_vortex",
+        "custom_mesh_barrage",
+        "ribbon_trail",
+        "debris_shatter",
+        "muzzle_flash",
+        "smoke_column",
+        "fire_loop",
+        "blank",
+    ];
+
+    private static readonly StringComparison PathComparison = OperatingSystem.IsWindows()
+        ? StringComparison.OrdinalIgnoreCase
+        : StringComparison.Ordinal;
+    private static readonly StringComparer PathComparer = OperatingSystem.IsWindows()
+        ? StringComparer.OrdinalIgnoreCase
+        : StringComparer.Ordinal;
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -36,21 +59,29 @@ public sealed class VfxAuthoringServer : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly Thread _acceptThread;
     private readonly string _token;
+    private readonly string? _projectRoot;
+    private readonly string? _catalogPath;
     private readonly string? _discoveryPath;
     private bool _disposed;
 
     public VfxSessionDiscovery Discovery { get; }
     public event Action? SessionMutated;
 
-    public VfxAuthoringServer(VfxAuthoringSession session, string? projectRoot = null, string? discoveryPath = null)
+    public VfxAuthoringServer(
+        VfxAuthoringSession session,
+        string? projectRoot = null,
+        string? discoveryPath = null,
+        string? catalogPath = null)
     {
         _session = session;
         _token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         _listener = new TcpListener(IPAddress.Loopback, 0);
         _listener.Start();
         int port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+        _projectRoot = string.IsNullOrWhiteSpace(projectRoot) ? null : Path.GetFullPath(projectRoot);
+        _catalogPath = string.IsNullOrWhiteSpace(catalogPath) ? null : Path.GetFullPath(catalogPath);
         _discoveryPath = discoveryPath;
-        Discovery = new VfxSessionDiscovery(ProtocolVersion, port, _token, projectRoot, discoveryPath);
+        Discovery = new VfxSessionDiscovery(ProtocolVersion, port, _token, _projectRoot, discoveryPath, _catalogPath);
 
         if (!string.IsNullOrWhiteSpace(discoveryPath))
         {
@@ -68,6 +99,23 @@ public sealed class VfxAuthoringServer : IDisposable
         string text = File.ReadAllText(path, Encoding.UTF8);
         return JsonSerializer.Deserialize<VfxSessionDiscovery>(text, JsonOpts)
                ?? throw new InvalidDataException($"Invalid VFX session discovery file: {path}");
+    }
+
+    // Spec 0319 R4: Infers a project root from a subdirectory or file path by walking up for atlantis.project.json or assets/.
+    public static string? InferProjectRoot(string? directoryOrFilePath)
+    {
+        if (string.IsNullOrWhiteSpace(directoryOrFilePath)) return null;
+        string full = Path.GetFullPath(directoryOrFilePath);
+        DirectoryInfo? dir = File.Exists(full) ? new FileInfo(full).Directory : new DirectoryInfo(full);
+        for (int i = 0; dir is not null && i < 6; ++i, dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "atlantis.project.json")) ||
+                Directory.Exists(Path.Combine(dir.FullName, "assets")))
+            {
+                return dir.FullName;
+            }
+        }
+        return Directory.Exists(full) ? full : Path.GetDirectoryName(full);
     }
 
     private void AcceptLoop()
@@ -146,12 +194,17 @@ public sealed class VfxAuthoringServer : IDisposable
             case "vfx.describe":
             {
                 bool found = _session.TryGetDocumentDetails(docId, out string sessionId, out VfxEffectDocument doc, out int rev, out string? path, out VfxProposalRecord? staged, out bool isDirty);
+                string? effRoot = ResolveEffectiveProjectRoot(path);
+                string? effCatalog = ResolveEffectiveCatalogPath(null, effRoot);
                 if (!found)
                 {
                     return JsonSerializer.Serialize(new
                     {
                         ok = true,
                         protocol = ProtocolVersion,
+                        projectRoot = effRoot,
+                        catalogPath = effCatalog,
+                        availableTemplates = AvailableTemplates,
                         openDocuments = _session.DocumentIds,
                         modules = VfxModuleRegistry.Modules,
                         policy = _session.Policy,
@@ -162,6 +215,9 @@ public sealed class VfxAuthoringServer : IDisposable
                 {
                     ok = true,
                     protocol = ProtocolVersion,
+                    projectRoot = effRoot,
+                    catalogPath = effCatalog,
+                    availableTemplates = AvailableTemplates,
                     documentId = sessionId,
                     sourceDocumentId = doc.Id,
                     assetGuid = doc.AssetGuid,
@@ -185,6 +241,8 @@ public sealed class VfxAuthoringServer : IDisposable
                         aiEditableFields = e.AiEditableFields,
                         renderMode = e.RenderMode,
                         blendMode = e.BlendMode,
+                        proceduralShape = e.ProceduralShape,
+                        simulationTier = e.SimulationTier,
                         count = e.BurstCount,
                         lifeTicks = e.LifeTicksMax,
                         lifeTicksMin = e.LifeTicksMin,
@@ -197,6 +255,19 @@ public sealed class VfxAuthoringServer : IDisposable
                         hdrIntensity = e.HdrIntensity,
                         drag = e.Drag,
                         gravityY = e.Gravity[1],
+                        textureAssetPath = e.TextureAssetPath,
+                        textureAssetGuid = e.TextureAssetGuid,
+                        textureSlotIndex = e.TextureSlotIndex,
+                        textureNearestFilter = e.TextureNearestFilter,
+                        flipbookCols = e.FlipbookCols,
+                        flipbookRows = e.FlipbookRows,
+                        flipbookFps = e.FlipbookFps,
+                        flipbookBlend = e.FlipbookBlend,
+                        softFadeMeters = e.SoftFadeMeters,
+                        customMeshAssetGuid = e.CustomMeshAssetGuid,
+                        ribbonWidth = e.RibbonWidth,
+                        lightingInfluence = e.LightingInfluence,
+                        fogInfluence = e.FogInfluence,
                     }),
                     pendingProposal = staged is null ? null : new
                     {
@@ -210,7 +281,7 @@ public sealed class VfxAuthoringServer : IDisposable
                     modules = VfxModuleRegistry.Modules,
                     policy = _session.Policy,
                     policyAuthority = "session",
-                    capabilities = new { simulate = true, render = false, avfxCompile = true },
+                    capabilities = new { simulate = true, render = false, avfxCompile = true, listAssets = true, package = true },
                 }, JsonOpts);
             }
 
@@ -238,8 +309,18 @@ public sealed class VfxAuthoringServer : IDisposable
 
             case "vfx.validate":
             {
-                VfxOperationResult res = _session.ValidateDocument(docId);
-                return JsonSerializer.Serialize(res, JsonOpts);
+                bool checkAssets = TryGetBool(args, "checkProjectAssets") ?? false;
+                string targetTier = TryGetString(args, "targetTier") ?? "desktop";
+                if (!checkAssets)
+                {
+                    VfxOperationResult res = _session.ValidateDocument(docId);
+                    return JsonSerializer.Serialize(res, JsonOpts);
+                }
+                _session.TryGetDocumentDetails(docId, out _, out _, out _, out string? docPath, out _, out _);
+                string? effRoot = ResolveEffectiveProjectRoot(docPath);
+                string? effCat = ResolveEffectiveCatalogPath(TryGetString(args, "catalogPath"), effRoot);
+                VfxOperationResult fullRes = _session.ValidateDocumentWithProjectAssets(docId, effRoot, effCat, targetTier);
+                return JsonSerializer.Serialize(fullRes, JsonOpts);
             }
 
             case "vfx.propose":
@@ -309,7 +390,10 @@ public sealed class VfxAuthoringServer : IDisposable
                     documentId = sessionId,
                     revision = rev,
                     draft = FormatSummary(draftSummary),
+                    draftBudget = FormatBudget(doc, draftSummary),
                     candidate = candidateSummary is null ? null : FormatSummary(candidateSummary),
+                    candidateBudget = candidateSummary is null ? null : FormatBudget(staged!.CandidateDocument, candidateSummary),
+                    textureBindings = FormatTextureBindings(doc),
                     proposalId = includeCandidate ? staged?.ProposalId : null,
                     candidateHash = includeCandidate ? staged?.CandidateHash : null,
                     flashTrajectoryIdentical = flashUnchanged,
@@ -369,8 +453,416 @@ public sealed class VfxAuthoringServer : IDisposable
                 return JsonSerializer.Serialize(res, JsonOpts);
             }
 
+            case "vfx.listAssets":
+                return HandleListAssets(args);
+
+            case "vfx.package":
+                return HandlePackage(args);
+
             default:
                 return JsonSerializer.Serialize(new { ok = false, errorCode = "UnknownMethod", message = $"Unknown method '{method}'." }, JsonOpts);
+        }
+    }
+
+    // Spec 0319 R2: Read-only project .png/.atex texture and catalog type=mesh discovery.
+    private string HandleListAssets(JsonElement args)
+    {
+        string kind = (TryGetString(args, "kind") ?? "all").Trim().ToLowerInvariant();
+        if (kind is not ("all" or "texture" or "mesh"))
+        {
+            return JsonSerializer.Serialize(new
+            {
+                ok = false,
+                errorCode = "InvalidValue",
+                message = $"Unsupported asset kind '{kind}'. Expected 'all', 'texture', or 'mesh'.",
+            }, JsonOpts);
+        }
+
+        _session.TryGetDocumentDetails(null, out _, out _, out _, out string? activePath, out _, out _);
+        string? effRoot = ResolveEffectiveProjectRoot(activePath);
+        string? rawCatalogOverride = TryGetString(args, "catalogPath");
+        if (!TryResolveCatalogPath(effRoot, rawCatalogOverride, out string? resolvedCatalog, out string? catErr))
+        {
+            return JsonSerializer.Serialize(new { ok = false, errorCode = "InvalidPath", message = catErr }, JsonOpts);
+        }
+
+        var textures = new List<object>();
+        if (kind is "all" or "texture")
+        {
+            IReadOnlyList<VfxProjectTextureEntry> discovered = VfxCatalogAssetBrowser.DiscoverProjectTextures(effRoot, resolvedCatalog);
+            var seenFull = new HashSet<string>(PathComparer);
+            foreach (VfxProjectTextureEntry t in discovered)
+            {
+                string full = Path.GetFullPath(t.FullFilePath);
+                seenFull.Add(full);
+                int mipCount = 1;
+                long fileBytes = 0;
+                try
+                {
+                    byte[] raw = File.ReadAllBytes(full);
+                    fileBytes = raw.Length;
+                    if (VfxTextureCodec.TryInspect(raw, full, out VfxTextureInfo? info, out _, out _) && info is not null)
+                    {
+                        mipCount = info.MipCount;
+                    }
+                }
+                catch
+                {
+                    fileBytes = 0;
+                }
+                textures.Add(new
+                {
+                    relativePath = t.RelativePath,
+                    catalogGuid = t.CatalogGuid,
+                    format = t.Format,
+                    width = t.Width,
+                    height = t.Height,
+                    mipCount,
+                    bytes = fileBytes,
+                    valid = true,
+                    errorCode = (string?)null,
+                });
+            }
+
+            // Surface unreadable or unsupported (e.g., BC7 .atex) textures under project VFX/texture roots with valid=false.
+            if (effRoot is not null && Directory.Exists(effRoot))
+            {
+                string[] scanRoots =
+                [
+                    Path.Combine(effRoot, "assets", "vfx"),
+                    Path.Combine(effRoot, "assets", "textures"),
+                    Path.Combine(effRoot, "content", "vfx"),
+                    Path.Combine(effRoot, "content", "textures"),
+                ];
+                var invalidCandidates = new List<string>();
+                foreach (string root in scanRoots)
+                {
+                    if (!Directory.Exists(root)) continue;
+                    foreach (string file in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
+                    {
+                        if (!VfxTextureCodec.IsSupportedTextureFileName(file)) continue;
+                        string full = Path.GetFullPath(file);
+                        if (seenFull.Add(full)) invalidCandidates.Add(full);
+                    }
+                }
+                invalidCandidates.Sort(StringComparer.OrdinalIgnoreCase);
+                foreach (string full in invalidCandidates)
+                {
+                    try
+                    {
+                        byte[] raw = File.ReadAllBytes(full);
+                        bool ok = VfxTextureCodec.TryInspect(raw, full, out VfxTextureInfo? info, out string? errCode, out _);
+                        string rel = Path.GetRelativePath(effRoot, full).Replace('\\', '/');
+                        textures.Add(new
+                        {
+                            relativePath = rel,
+                            catalogGuid = (string?)null,
+                            format = info?.Format ?? Path.GetExtension(full).TrimStart('.').ToLowerInvariant(),
+                            width = info?.Width ?? 0,
+                            height = info?.Height ?? 0,
+                            mipCount = info?.MipCount ?? 0,
+                            bytes = raw.Length,
+                            valid = ok,
+                            errorCode = ok ? null : (errCode ?? "InvalidTextureAsset"),
+                        });
+                    }
+                    catch
+                    {
+                        string rel = Path.GetRelativePath(effRoot, full).Replace('\\', '/');
+                        textures.Add(new
+                        {
+                            relativePath = rel,
+                            catalogGuid = (string?)null,
+                            format = Path.GetExtension(full).TrimStart('.').ToLowerInvariant(),
+                            width = 0,
+                            height = 0,
+                            mipCount = 0,
+                            bytes = 0,
+                            valid = false,
+                            errorCode = "IoFailed",
+                        });
+                    }
+                }
+            }
+        }
+
+        var meshes = new List<object>();
+        if (kind is "all" or "mesh" && resolvedCatalog is not null && File.Exists(resolvedCatalog))
+        {
+            foreach (VfxCatalogAssetEntry m in VfxCatalogAssetBrowser.LoadMeshes(resolvedCatalog))
+            {
+                meshes.Add(new { guid = m.Guid, path = m.Path, displayName = m.DisplayName });
+            }
+        }
+
+        return JsonSerializer.Serialize(new
+        {
+            ok = true,
+            projectRoot = effRoot,
+            catalogPath = resolvedCatalog,
+            kind,
+            textures,
+            meshes,
+        }, JsonOpts);
+    }
+
+    // Spec 0319 R3: Project-level VFX validate, isolated releaseCheck (read-only), and policy-gated path-jailed build.
+    private string HandlePackage(JsonElement args)
+    {
+        string rawAction = (TryGetString(args, "action") ?? "").Trim();
+        string action = rawAction.ToLowerInvariant() switch
+        {
+            "validate" => "validate",
+            "build" => "build",
+            "releasecheck" or "release_check" => "releaseCheck",
+            _ => "",
+        };
+        if (string.IsNullOrEmpty(action))
+        {
+            return JsonSerializer.Serialize(new
+            {
+                ok = false,
+                errorCode = "InvalidValue",
+                message = $"Unsupported package action '{rawAction}'. Expected 'validate', 'build', or 'releaseCheck'.",
+            }, JsonOpts);
+        }
+
+        string targetTier = (TryGetString(args, "targetTier") ?? "desktop").Trim().ToLowerInvariant();
+        if (targetTier is not ("desktop" or "mobile"))
+        {
+            return JsonSerializer.Serialize(new
+            {
+                ok = false,
+                errorCode = "InvalidValue",
+                message = $"Unsupported targetTier '{targetTier}'. Expected 'desktop' or 'mobile'.",
+            }, JsonOpts);
+        }
+
+        _session.TryGetDocumentDetails(null, out _, out _, out _, out string? activePath, out _, out _);
+        string? effRoot = ResolveEffectiveProjectRoot(activePath);
+        if (effRoot is null || !Directory.Exists(effRoot))
+        {
+            return JsonSerializer.Serialize(new
+            {
+                ok = false,
+                errorCode = "NoProjectRoot",
+                message = "No project root directory is bound to this VFX session.",
+            }, JsonOpts);
+        }
+
+        if (!TryResolveCatalogPath(effRoot, TryGetString(args, "catalogPath"), out string? resolvedCatalog, out string? catErr))
+        {
+            return JsonSerializer.Serialize(new { ok = false, errorCode = "InvalidPath", message = catErr }, JsonOpts);
+        }
+        if (!TryResolveCatalogPath(effRoot, TryGetString(args, "cookedCatalogPath"), out string? resolvedCookedCatalog, out string? cookedCatErr))
+        {
+            return JsonSerializer.Serialize(new { ok = false, errorCode = "InvalidPath", message = cookedCatErr }, JsonOpts);
+        }
+
+        if (action == "validate")
+        {
+            VfxDirectoryValidationResult val = VfxPackageBuilder.ValidateDirectory(
+                effRoot, resolvedCatalog, resolvedCookedCatalog, targetTier: targetTier);
+            return JsonSerializer.Serialize(new
+            {
+                ok = val.Ok,
+                errorCode = val.Ok ? null : "ValidationFailed",
+                action = "validate",
+                projectRoot = effRoot,
+                catalogPath = val.CatalogPath,
+                targetTier = val.TargetTier,
+                totalAssets = val.TotalAssets,
+                passedAssets = val.PassedAssets,
+                failedAssets = val.FailedAssets,
+                errors = val.Errors,
+                warnings = val.Warnings,
+            }, JsonOpts);
+        }
+
+        if (action == "releaseCheck")
+        {
+            string? rawPkgDir = TryGetString(args, "packageDir");
+            if (!string.IsNullOrWhiteSpace(rawPkgDir))
+            {
+                if (!TryResolveContainedPath(effRoot, rawPkgDir, allowRoot: true, out string resolvedPkgDir) ||
+                    !Directory.Exists(resolvedPkgDir))
+                {
+                    return JsonSerializer.Serialize(new
+                    {
+                        ok = false,
+                        errorCode = "InvalidPath",
+                        message = $"packageDir '{rawPkgDir}' must exist inside projectRoot '{effRoot}'.",
+                    }, JsonOpts);
+                }
+                VfxReleaseCheckReport iso = VfxPackageBuilder.VerifyIsolatedPackage(
+                    resolvedPkgDir, targetTier, resolvedCookedCatalog);
+                return JsonSerializer.Serialize(new
+                {
+                    ok = iso.Ok,
+                    errorCode = iso.Ok ? null : "ReleaseCheckFailed",
+                    action = "releaseCheck",
+                    mode = iso.Mode,
+                    targetTier = iso.TargetTier,
+                    targetDirectory = iso.TargetDirectory,
+                    dependencyDigest = iso.DependencyDigest,
+                    totalEffects = iso.TotalEffects,
+                    verifiedEffects = iso.VerifiedEffects,
+                    meshDependencyCount = iso.MeshDependencyCount,
+                    textureSlotDependencyCount = iso.TextureSlotDependencyCount,
+                    errors = iso.Errors,
+                    warnings = iso.Warnings,
+                    effects = iso.Effects,
+                }, JsonOpts);
+            }
+
+            VfxDirectoryValidationResult dirVal = VfxPackageBuilder.ValidateDirectory(
+                effRoot, resolvedCatalog, resolvedCookedCatalog, targetTier: targetTier);
+            return JsonSerializer.Serialize(new
+            {
+                ok = dirVal.Ok,
+                errorCode = dirVal.Ok ? null : "ReleaseCheckFailed",
+                action = "releaseCheck",
+                mode = "directory",
+                targetTier = dirVal.TargetTier,
+                targetDirectory = effRoot,
+                totalEffects = dirVal.TotalAssets,
+                verifiedEffects = dirVal.PassedAssets,
+                errors = dirVal.Errors,
+                warnings = dirVal.Warnings,
+            }, JsonOpts);
+        }
+
+        // action == "build": disk-mutating operation gated by AllowAiDiskSave and strictly jailed inside projectRoot.
+        if (!_session.Policy.AllowAiDiskSave)
+        {
+            return JsonSerializer.Serialize(new
+            {
+                ok = false,
+                errorCode = "SaveNotAuthorized",
+                message = "AI VFX package build requires explicit disk save authorization (AllowAiDiskSave / --vfx-allow-save).",
+            }, JsonOpts);
+        }
+
+        string rawOutDir = TryGetString(args, "outputDir") ?? Path.Combine(".atlantis", "vfx_package_mcp");
+        if (!TryResolveContainedPath(effRoot, rawOutDir, allowRoot: false, out string resolvedOutDir))
+        {
+            return JsonSerializer.Serialize(new
+            {
+                ok = false,
+                errorCode = "InvalidPath",
+                message = $"outputDir '{rawOutDir}' must resolve strictly inside projectRoot '{effRoot}'.",
+            }, JsonOpts);
+        }
+
+        VfxPackageBuildResult built = VfxPackageBuilder.BuildPackage(
+            effRoot, resolvedOutDir, resolvedCatalog, resolvedCookedCatalog, targetTier: targetTier);
+        return JsonSerializer.Serialize(new
+        {
+            ok = built.Ok,
+            errorCode = built.Ok ? null : "PackageBuildFailed",
+            action = "build",
+            outputDirectory = built.OutputDirectory,
+            targetTier = built.TargetTier,
+            manifestPath = built.ManifestPath,
+            dependenciesManifestPath = built.DependenciesManifestPath,
+            dependencyDigest = built.DependencyDigest,
+            manifest = built.Manifest,
+            dependencies = built.Dependencies,
+            errors = built.Errors,
+            warnings = built.Warnings,
+        }, JsonOpts);
+    }
+
+    private string? ResolveEffectiveProjectRoot(string? docPath)
+    {
+        if (!string.IsNullOrWhiteSpace(_projectRoot) && Directory.Exists(_projectRoot))
+        {
+            return _projectRoot;
+        }
+        return InferProjectRoot(docPath);
+    }
+
+    private string? ResolveEffectiveCatalogPath(string? overrideCatalog, string? projectRoot)
+    {
+        if (!string.IsNullOrWhiteSpace(overrideCatalog) && File.Exists(overrideCatalog))
+            return Path.GetFullPath(overrideCatalog);
+        if (!string.IsNullOrWhiteSpace(_catalogPath) && File.Exists(_catalogPath))
+            return _catalogPath;
+        if (!string.IsNullOrWhiteSpace(projectRoot))
+        {
+            string defaultCat = Path.Combine(projectRoot, "assets", "asset_catalog.txt");
+            if (File.Exists(defaultCat)) return Path.GetFullPath(defaultCat);
+        }
+        return null;
+    }
+
+    private bool TryResolveCatalogPath(string? projectRoot, string? rawOverride, out string? resolvedCatalog, out string? errorMessage)
+    {
+        errorMessage = null;
+        if (string.IsNullOrWhiteSpace(rawOverride))
+        {
+            resolvedCatalog = ResolveEffectiveCatalogPath(null, projectRoot);
+            return true;
+        }
+
+        string candidate;
+        if (Path.IsPathRooted(rawOverride))
+        {
+            candidate = Path.GetFullPath(rawOverride);
+            bool matchesServerCat = _catalogPath is not null && string.Equals(candidate, _catalogPath, PathComparison);
+            bool insideRoot = projectRoot is not null && TryResolveContainedPath(projectRoot, candidate, allowRoot: false, out _);
+            if (!matchesServerCat && !insideRoot)
+            {
+                resolvedCatalog = null;
+                errorMessage = $"Catalog path '{rawOverride}' is outside projectRoot '{projectRoot ?? "(none)"}'.";
+                return false;
+            }
+        }
+        else
+        {
+            if (projectRoot is null || !TryResolveContainedPath(projectRoot, rawOverride, allowRoot: false, out candidate))
+            {
+                resolvedCatalog = null;
+                errorMessage = $"Catalog path '{rawOverride}' escapes projectRoot '{projectRoot ?? "(none)"}'.";
+                return false;
+            }
+        }
+
+        if (!File.Exists(candidate))
+        {
+            resolvedCatalog = null;
+            errorMessage = $"Catalog file not found: '{rawOverride}'.";
+            return false;
+        }
+        resolvedCatalog = candidate;
+        return true;
+    }
+
+    public static bool TryResolveContainedPath(string projectRoot, string rawPath, bool allowRoot, out string resolvedFullPath)
+    {
+        resolvedFullPath = "";
+        if (string.IsNullOrWhiteSpace(projectRoot) || string.IsNullOrWhiteSpace(rawPath)) return false;
+        try
+        {
+            string fullRoot = Path.GetFullPath(projectRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string candidate = Path.IsPathRooted(rawPath)
+                ? Path.GetFullPath(rawPath)
+                : Path.GetFullPath(Path.Combine(fullRoot, rawPath));
+            string trimmedCandidate = candidate.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (string.Equals(trimmedCandidate, fullRoot, PathComparison))
+            {
+                if (!allowRoot) return false;
+                resolvedFullPath = fullRoot;
+                return true;
+            }
+            string rootPrefix = fullRoot + Path.DirectorySeparatorChar;
+            if (!trimmedCandidate.StartsWith(rootPrefix, PathComparison)) return false;
+            resolvedFullPath = trimmedCandidate;
+            return true;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -428,6 +920,37 @@ public sealed class VfxAuthoringServer : IDisposable
             k => new { k.Value.Tick, k.Value.TotalLive, k.Value.LiveByEmitter }),
     };
 
+    private static object FormatBudget(VfxEffectDocument doc, VfxSimulationSummary s)
+    {
+        (double overdraw, int gpuCount, int customMeshCount, bool desktopPass, bool mobilePass) =
+            VfxBatchVerifier.EvaluateBudget(doc, s);
+        return new
+        {
+            peakLiveParticles = s.PeakLiveParticles,
+            estimatedPeakOverdraw = overdraw,
+            gpuComputeEmitterCount = gpuCount,
+            customMeshEmitterCount = customMeshCount,
+            desktopBudgetPass = desktopPass,
+            mobileBudgetPass = mobilePass,
+        };
+    }
+
+    private static object[] FormatTextureBindings(VfxEffectDocument doc) =>
+        doc.Emitters.Select(static e => (object)new
+        {
+            emitterId = e.Id,
+            proceduralShape = e.ProceduralShape,
+            textureAssetPath = e.TextureAssetPath,
+            textureAssetGuid = e.TextureAssetGuid,
+            textureSlotIndex = e.TextureSlotIndex,
+            textureNearestFilter = e.TextureNearestFilter,
+            flipbookCols = e.FlipbookCols,
+            flipbookRows = e.FlipbookRows,
+            flipbookFps = e.FlipbookFps,
+            flipbookBlend = e.FlipbookBlend,
+            softFadeMeters = e.SoftFadeMeters,
+        }).ToArray();
+
     private static List<VfxEditOp> ParseOps(JsonElement args)
     {
         var list = new List<VfxEditOp>();
@@ -441,8 +964,39 @@ public sealed class VfxAuthoringServer : IDisposable
             string op = TryGetString(item, "op") ?? "set";
             string emitterId = TryGetString(item, "emitterId") ?? "";
             string field = TryGetString(item, "field") ?? "";
-            double val = item.TryGetProperty("value", out JsonElement vEl) && vEl.ValueKind == JsonValueKind.Number
-                ? vEl.GetDouble()
+            string canonicalField = VfxModuleRegistry.CanonicalizeField(field);
+            bool isStringField = VfxModuleRegistry.TryGetField(canonicalField, out VfxFieldDescriptor desc) &&
+                                 desc.ValueType == "string";
+
+            if (isStringField)
+            {
+                if (item.TryGetProperty("textValue", out JsonElement tvEl))
+                {
+                    if (tvEl.ValueKind == JsonValueKind.String)
+                        list.Add(new VfxEditOp(op, emitterId, field, 0.0, tvEl.GetString()));
+                    else if (tvEl.ValueKind == JsonValueKind.Null)
+                        list.Add(new VfxEditOp(op, emitterId, field, 0.0, null));
+                    else
+                        list.Add(new VfxEditOp(op, emitterId, field, double.NaN, null));
+                }
+                else if (item.TryGetProperty("value", out JsonElement vEl))
+                {
+                    if (vEl.ValueKind == JsonValueKind.String)
+                        list.Add(new VfxEditOp(op, emitterId, field, 0.0, vEl.GetString()));
+                    else if (vEl.ValueKind == JsonValueKind.Null)
+                        list.Add(new VfxEditOp(op, emitterId, field, 0.0, null));
+                    else
+                        list.Add(new VfxEditOp(op, emitterId, field, double.NaN, null));
+                }
+                else
+                {
+                    list.Add(new VfxEditOp(op, emitterId, field, double.NaN, null));
+                }
+                continue;
+            }
+
+            double val = item.TryGetProperty("value", out JsonElement numEl) && numEl.ValueKind == JsonValueKind.Number
+                ? numEl.GetDouble()
                 : double.NaN;
             list.Add(new VfxEditOp(op, emitterId, field, val));
         }
@@ -481,6 +1035,11 @@ public sealed class VfxAuthoringServer : IDisposable
     private static int? TryGetInt(JsonElement obj, string name) =>
         obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out JsonElement el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int v)
             ? v
+            : null;
+
+    private static bool? TryGetBool(JsonElement obj, string name) =>
+        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out JsonElement el) && el.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? el.GetBoolean()
             : null;
 
     public void Dispose()
