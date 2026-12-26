@@ -384,32 +384,72 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                                                                   : float3(wp.volumeCenterAndHalf.w);
             float3 safeOrigin = computeSafeRomaOrigin(wp, worldPos, worldN);
 
-            // Pick best-aligned of the 16 ROMA-2Z axes (32 signed directions) for O(4-word) bit-scan traversal.
-            uint bestAxis = 0u;
-            int bestSign = 1;
-            float bestDot = -1.0;
-            [unroll]
-            for (uint a = 0u; a < 16u; ++a) {
-                float d = dot(worldR, axes[a].wAndDw.xyz);
-                float ad = abs(d);
-                if (ad > bestDot) {
-                    bestDot = ad;
-                    bestAxis = a;
-                    bestSign = (d >= 0.0) ? 1 : -1;
+            bool nearResolved = false;
+            bool hasHitVoxel = false;
+            int3 hitVoxel = int3(0, 0, 0);
+            float hitT = 0.0;
+
+            // Exact continuous per-ray bounded BOM-DDA for smooth/glossy off-screen reflections (roughness < 0.26)
+            // eliminates 16-axis ROMA directional Voronoi faceting on curved mirrors, falling back to ROMA-2Z on maxSteps.
+            if (roughness < 0.26) {
+                RomaTraceHit ddaHit = traceBomDdaBounded(bomWords, nearCenter, nearHalf, n, wpc,
+                                                         safeOrigin, worldR, 96u);
+                if (ddaHit.status == kTraceHit) {
+                    hitVoxel = ddaHit.cell;
+                    hitT = ddaHit.tWorld;
+                    hasHitVoxel = true;
+                    nearResolved = true;
+                } else if (ddaHit.status == kTraceEscape || ddaHit.status == kTraceOutside) {
+                    nearResolved = true;
                 }
             }
-            RomaAxisGpu axis = axes[bestAxis];
-            RomaTraceHit hit = traceRomaAxis(romaWords, axis, bestAxis, n, wpc, safeOrigin, bestSign);
-            if (hit.status == kTraceHit) {
-                float4 s = evaluateSurfaceCacheHit(wp, axis, hit, bestSign, worldR, bomWords,
-                                                   columnOffsets, surfaceStatic, surfaceLitRadiance);
+
+            if (!nearResolved) {
+                // Pick best-aligned of the 16 ROMA-2Z axes (32 signed directions) for O(4-word) bit-scan traversal.
+                uint bestAxis = 0u;
+                int bestSign = 1;
+                float bestDot = -1.0;
+                [unroll]
+                for (uint a = 0u; a < 16u; ++a) {
+                    float d = dot(worldR, axes[a].wAndDw.xyz);
+                    float ad = abs(d);
+                    if (ad > bestDot) {
+                        bestDot = ad;
+                        bestAxis = a;
+                        bestSign = (d >= 0.0) ? 1 : -1;
+                    }
+                }
+                RomaAxisGpu axis = axes[bestAxis];
+                RomaTraceHit hit = traceRomaAxis(romaWords, axis, bestAxis, n, wpc, safeOrigin, bestSign);
+                if (hit.status == kTraceHit) {
+                    float halfN = 0.5 * float(n);
+                    float3 aPos = axis.centerAndHalf.xyz +
+                                  axis.uAndDu.xyz * ((float(hit.cell.x) + 0.5 - halfN) * axis.uAndDu.w) +
+                                  axis.vAndDv.xyz * ((float(hit.cell.y) + 0.5 - halfN) * axis.vAndDv.w) +
+                                  axis.wAndDw.xyz * ((float(hit.cell.z) + 0.5 - halfN) * axis.wAndDw.w);
+                    float3 step2Z = axis.wAndDw.xyz * (0.25 * axis.wAndDw.w * float(bestSign));
+                    if (bomPointToVoxel(bomWords, aPos - step2Z, nearCenter, nearHalf, n, wpc, hitVoxel) ||
+                        bomPointToVoxel(bomWords, aPos + step2Z, nearCenter, nearHalf, n, wpc, hitVoxel) ||
+                        bomPointToVoxel(bomWords, aPos, nearCenter, nearHalf, n, wpc, hitVoxel)) {
+                        hitT = hit.tWorld;
+                        hasHitVoxel = true;
+                    }
+                }
+            }
+
+            // Single unified Surface Cache lookup preserves VGPR occupancy across BOM-DDA and ROMA-2Z paths.
+            if (hasHitVoxel && wp.surfaceCacheInfo.x > 0u) {
+                float4 s = lookupSurfaceCacheVoxel(bomWords, columnOffsets, surfaceStatic, surfaceLitRadiance,
+                                                   hitVoxel, n, wpc, wp.surfaceCacheInfo.x, worldR);
                 if (s.a > 0.01) {
                     worldRad = specClampRadianceHsv(s.rgb, maxVal);
                     worldConf = saturate(s.a);
-                    worldDist = max(hit.tWorld, 0.05);
+                    worldDist = max(hitT, 0.05);
                     worldSrc = kSpecHitRoma;
                 }
-            } else if ((flags & kSpecFlagHasFarCascade) != 0u) {
+            }
+
+            if (worldSrc == kSpecHitSky && (flags & kSpecFlagHasFarCascade) != 0u) {
                 // Far 64^3 WorldProbe continuation for glossy horizontal/ground-facing reflections (preserves sky IBL).
                 float farGate = smoothstep(0.16, 0.42, roughness) * (1.0 - smoothstep(0.20, 0.55, worldR.y));
                 if (farGate > 0.02) {
