@@ -172,6 +172,44 @@ struct CameraRig {
               MeshLocalBounds{{-halfW, -halfH, z}, {halfW, halfH, z}});
 }
 
+[[nodiscard]] Mesh createHorizontalFloorQuad(Device& device, float halfW, float zMin, float zMax, float y) {
+  const std::array<PbrVertex, 4> verts{{
+      {{-halfW, y, zMax}, {0.0f, 1.0f}, {0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{halfW, y, zMax}, {1.0f, 1.0f}, {0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{halfW, y, zMin}, {1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{-halfW, y, zMin}, {0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+  }};
+  const std::array<std::uint16_t, 6> indices{0, 1, 2, 0, 2, 3};
+  auto vb = device.createBuffer({.purpose = BufferPurpose::Vertex, .sizeBytes = sizeof(verts)});
+  REQUIRE(vb.isOk());
+  std::memcpy(vb.value()->mappedData(), verts.data(), sizeof(verts));
+  auto ib = device.createBuffer(
+      {.purpose = BufferPurpose::Index, .sizeBytes = sizeof(indices), .indexType = IndexType::Uint16});
+  REQUIRE(ib.isOk());
+  std::memcpy(ib.value()->mappedData(), indices.data(), sizeof(indices));
+  return Mesh(std::move(vb.value()), std::move(ib.value()), 6U, {0.0f, y, 0.5f * (zMin + zMax)},
+              MeshLocalBounds{{-halfW, y - 0.01f, zMin}, {halfW, y + 0.01f, zMax}});
+}
+
+[[nodiscard]] Mesh createVerticalQuad(Device& device, float minX, float maxX, float minY, float maxY, float z) {
+  const std::array<PbrVertex, 4> verts{{
+      {{minX, minY, z}, {0.0f, 1.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{maxX, minY, z}, {1.0f, 1.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{maxX, maxY, z}, {1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{minX, maxY, z}, {0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+  }};
+  const std::array<std::uint16_t, 6> indices{0, 1, 2, 0, 2, 3};
+  auto vb = device.createBuffer({.purpose = BufferPurpose::Vertex, .sizeBytes = sizeof(verts)});
+  REQUIRE(vb.isOk());
+  std::memcpy(vb.value()->mappedData(), verts.data(), sizeof(verts));
+  auto ib = device.createBuffer(
+      {.purpose = BufferPurpose::Index, .sizeBytes = sizeof(indices), .indexType = IndexType::Uint16});
+  REQUIRE(ib.isOk());
+  std::memcpy(ib.value()->mappedData(), indices.data(), sizeof(indices));
+  return Mesh(std::move(vb.value()), std::move(ib.value()), 6U, {0.5f * (minX + maxX), 0.5f * (minY + maxY), z},
+              MeshLocalBounds{{minX, minY, z - 0.01f}, {maxX, maxY, z + 0.01f}});
+}
+
 [[nodiscard]] std::unique_ptr<SampledTexture> uploadTexture(Device& device, SampledTextureFormat fmt, Extent2D ext,
                                                             std::span<const std::uint8_t> rgba) {
   auto tex = device.createSampledTexture({.extent = ext, .format = fmt, .mipLevelCount = 1});
@@ -391,7 +429,7 @@ struct VfxRegressionHarness {
     configureVfxHostShaders(vfxHost, manifest);
   }
 
-  PixelBuffer renderFrame(RenderPath path) {
+  PixelBuffer renderFrame(RenderPath path, std::span<const DrawItem> extraItems = {}) {
     const CameraRig cam = makeLookAt({0.0f, 0.5f, 4.8f}, {0.0f, 0.2f, -1.0f}, {0.0f, 1.0f, 0.0f});
     const auto proj = makePerspective(0.85f, 1.0f, 0.2f, 40.0f);
     const auto lightView = makeLookAt({4.0f, 12.0f, 4.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}).view;
@@ -400,6 +438,9 @@ struct VfxRegressionHarness {
 
     std::vector<DrawItem> items{
         {.mesh = &*backdropMesh, .material = backdropMat.get(), .objectToWorld = makeIdentity()}};
+    for (const auto& extra : extraItems) {
+      items.push_back(extra);
+    }
 
     const bool needsDepth = vfxHost.needsSampleableDepth();
     const auto vfxInput = vfxHost.prepareForFrame(*device, cam.position, std::nullopt, kExtent, true);
@@ -786,5 +827,488 @@ TEST_CASE("Spec 0302 R2 & R5: VfxHost live GPU pool migration preserves burst-on
 
   REQUIRE(h.vfxHost.releaseProgram(*handleA));
   REQUIRE(h.vfxHost.releaseProgram(*handleB));
+  h.shutdown();
+}
+
+namespace {
+
+[[nodiscard]] std::array<float, 3> sampleRegionMeanRgb(const PixelBuffer& img, std::uint32_t x0, std::uint32_t y0,
+                                                       std::uint32_t x1, std::uint32_t y1) {
+  double sumR = 0.0;
+  double sumG = 0.0;
+  double sumB = 0.0;
+  std::uint64_t n = 0U;
+  const std::uint32_t xe = std::min(x1, img.width);
+  const std::uint32_t ye = std::min(y1, img.height);
+  for (std::uint32_t y = y0; y < ye; ++y) {
+    for (std::uint32_t x = x0; x < xe; ++x) {
+      const std::size_t idx = (static_cast<std::size_t>(y) * img.width + x) * 4U;
+      sumR += img.rgba8[idx + 0U];
+      sumG += img.rgba8[idx + 1U];
+      sumB += img.rgba8[idx + 2U];
+      ++n;
+    }
+  }
+  if (n == 0U) return {0.0f, 0.0f, 0.0f};
+  return {static_cast<float>(sumR / static_cast<double>(n)), static_cast<float>(sumG / static_cast<double>(n)),
+          static_cast<float>(sumB / static_cast<double>(n))};
+}
+
+[[nodiscard]] std::uint32_t countRegionIlluminated(const PixelBuffer& img, std::uint32_t x0, std::uint32_t y0,
+                                                   std::uint32_t x1, std::uint32_t y1, std::uint8_t threshold) {
+  std::uint32_t count = 0U;
+  const std::uint32_t xe = std::min(x1, img.width);
+  const std::uint32_t ye = std::min(y1, img.height);
+  for (std::uint32_t y = y0; y < ye; ++y) {
+    for (std::uint32_t x = x0; x < xe; ++x) {
+      const std::size_t idx = (static_cast<std::size_t>(y) * img.width + x) * 4U;
+      const std::uint8_t peak = std::max({img.rgba8[idx], img.rgba8[idx + 1U], img.rgba8[idx + 2U]});
+      if (peak >= threshold) ++count;
+    }
+  }
+  return count;
+}
+
+[[nodiscard]] std::vector<std::uint8_t> makeColorCoded4x2FlipbookRgba8() {
+  constexpr std::uint32_t kCellW = 32U;
+  constexpr std::uint32_t kCellH = 32U;
+  constexpr std::uint32_t kCols = 4U;
+  constexpr std::uint32_t kRows = 2U;
+  constexpr std::uint32_t kWidth = kCellW * kCols;
+  constexpr std::uint32_t kHeight = kCellH * kRows;
+  // 8 unmistakable cell colors: 0=Red, 1=Green, 2=Blue, 3=Yellow, 4=Cyan, 5=Magenta, 6=Orange, 7=White.
+  constexpr std::array<std::array<std::uint8_t, 4>, 8> kCells{{
+      {255, 20, 20, 255},
+      {20, 255, 20, 255},
+      {20, 40, 255, 255},
+      {255, 255, 20, 255},
+      {20, 255, 255, 255},
+      {255, 20, 255, 255},
+      {255, 140, 20, 255},
+      {255, 255, 255, 255},
+  }};
+  std::vector<std::uint8_t> rgba(static_cast<std::size_t>(kWidth) * kHeight * 4U, 255U);
+  for (std::uint32_t y = 0U; y < kHeight; ++y) {
+    const std::uint32_t row = y / kCellH;
+    for (std::uint32_t x = 0U; x < kWidth; ++x) {
+      const std::uint32_t col = x / kCellW;
+      const auto& c = kCells[row * kCols + col];
+      const std::size_t idx = (static_cast<std::size_t>(y) * kWidth + x) * 4U;
+      rgba[idx + 0U] = c[0];
+      rgba[idx + 1U] = c[1];
+      rgba[idx + 2U] = c[2];
+      rgba[idx + 3U] = c[3];
+    }
+  }
+  return rgba;
+}
+
+[[nodiscard]] VfxProgram makeStationaryGpuFlipbookProgram(std::uint32_t textureHandle, float flipbookFps,
+                                                          bool flipbookBlend, std::uint32_t lifeTicks = 48U) {
+  VfxProgram prog;
+  prog.id = "gpu_flipbook_test";
+  prog.defaultSeed = 404U;
+  prog.tickHz = 60U;
+
+  VfxEmitterProgram em{};
+  em.id = "gpu_sprite";
+  em.stableHash = computeVfxStableHash("gpu_sprite");
+  em.enabled = true;
+  em.simulationTier = VfxSimulationTier::GpuCompute;
+  em.space = VfxSimulationSpace::World;
+  em.renderMode = VfxRenderMode::Billboard;
+  em.blendMode = VfxBlendMode::PremultipliedAlpha;
+  em.proceduralShape = VfxProceduralShape::Texture;
+  em.textureSlotIndex = textureHandle;
+  em.flipbookCols = 4U;
+  em.flipbookRows = 2U;
+  em.flipbookFps = flipbookFps;
+  em.flipbookBlend = flipbookBlend;
+  em.capacity = 8U;
+  em.burstCount = 1U;
+  em.ratePerSecond = 0.0f;
+  em.emitDurationTicks = 0U;
+  em.emitShape = VfxEmitShape::Point;
+  em.shapeRadius = 0.0f;
+  em.speedMin = 0.0f;
+  em.speedMax = 0.0f;
+  em.lifeTicksMin = lifeTicks;
+  em.lifeTicksMax = lifeTicks;
+  em.sizeMin = 1.6f;
+  em.sizeMax = 1.6f;
+  em.baseColorRgba = {1.0f, 1.0f, 1.0f, 1.0f};
+  em.hdrIntensity = 2.0f;
+  em.gravity = {0.0f, 0.0f, 0.0f};
+  em.lightingInfluence = 0.0f;
+  em.fogInfluence = 0.0f;
+  em.sizeOverLifeLut.fill(1.0f);
+  for (std::size_t i = 0U; i < kVfxCurveSampleCount; ++i) {
+    em.colorOverLifeLut[i * 4U + 0U] = 1.0f;
+    em.colorOverLifeLut[i * 4U + 1U] = 1.0f;
+    em.colorOverLifeLut[i * 4U + 2U] = 1.0f;
+    em.colorOverLifeLut[i * 4U + 3U] = 1.0f;
+  }
+  prog.emitters.push_back(std::move(em));
+  REQUIRE(validateVfxProgram(prog).isOk());
+  return prog;
+}
+
+}  // namespace
+
+TEST_CASE("Spec 0323 R2 & R4: GPU Compute textured 4x2 Flipbook (lifetime & FPS, blend off/on), multi-texture Nearest/Linear batching & hot-reload (VVL=0)",
+          "[image_regression][gpu][vfx_regression]") {
+  VfxRegressionHarness h;
+  h.init("Atlantis VFX Spec 0323 GPU Flipbook & Textures Test");
+  REQUIRE(h.device->computeCapabilities().supported);
+
+  const std::vector<std::uint8_t> atlasRgba = makeColorCoded4x2FlipbookRgba8();
+  const auto atlasTex = h.vfxHost.registerTextureRgba8(128U, 64U, atlasRgba, /*nearestFilter=*/true);
+  REQUIRE(atlasTex.has_value());
+
+  std::vector<std::uint8_t> cyanRgba(16U * 16U * 4U);
+  for (std::size_t i = 0U; i < cyanRgba.size(); i += 4U) {
+    cyanRgba[i + 0U] = 20U;
+    cyanRgba[i + 1U] = 245U;
+    cyanRgba[i + 2U] = 255U;
+    cyanRgba[i + 3U] = 255U;
+  }
+  const auto cyanTex = h.vfxHost.registerTextureRgba8(16U, 16U, cyanRgba, /*nearestFilter=*/false);
+  REQUIRE(cyanTex.has_value());
+
+  const VfxTransform centerXf{.position = {0.0f, 0.25f, 0.0f}, .normal = {0.0f, 1.0f, 0.0f}, .scale = 1.0f};
+
+  for (const RenderPath path : {RenderPath::Forward, RenderPath::Deferred}) {
+    // 1. Lifetime-mapped Flipbook (flipbookFps == 0, flipbookBlend == false): advances through cells 0->1->2->5->7.
+    {
+      h.vfxHost.clearInstances();
+      const auto progH =
+          h.vfxHost.registerProgram(makeStationaryGpuFlipbookProgram(*atlasTex, 0.0f, /*flipbookBlend=*/false, 48U));
+      REQUIRE(progH.has_value());
+      const auto inst = h.vfxHost.playOneShot(*progH, centerXf, 11U, true);
+      REQUIRE(inst.has_value());
+
+      auto stepToTick = [&](int& curTick, int targetTick) -> PixelBuffer {
+        PixelBuffer out;
+        while (curTick < targetTick) {
+          h.vfxHost.stepExactTicks(1U);
+          out = h.renderFrame(path);
+          ++curTick;
+        }
+        return out;
+      };
+
+      int tick = -1;
+      const PixelBuffer f1 = stepToTick(tick, 1);    // u = 1/48 -> cell 0 (Red)
+      const PixelBuffer f8 = stepToTick(tick, 8);    // u = 8/48 -> cell 1 (Green)
+      const PixelBuffer f14 = stepToTick(tick, 14);  // u = 14/48 -> cell 2 (Blue)
+      const PixelBuffer f32 = stepToTick(tick, 32);  // u = 32/48 -> cell 5 (Magenta)
+      const PixelBuffer f44 = stepToTick(tick, 44);  // u = 44/48 -> cell 7 (White)
+
+      const auto c1 = sampleRegionMeanRgb(f1, 118U, 118U, 138U, 138U);
+      const auto c8 = sampleRegionMeanRgb(f8, 118U, 118U, 138U, 138U);
+      const auto c14 = sampleRegionMeanRgb(f14, 118U, 118U, 138U, 138U);
+      const auto c32 = sampleRegionMeanRgb(f32, 118U, 118U, 138U, 138U);
+      const auto c44 = sampleRegionMeanRgb(f44, 118U, 118U, 138U, 138U);
+
+      INFO("Lifetime Flipbook (blend=off) c1=" << c1[0] << "," << c1[1] << "," << c1[2] << " c8=" << c8[0] << ","
+                                              << c8[1] << "," << c8[2] << " c14=" << c14[0] << "," << c14[1] << ","
+                                              << c14[2] << " c32=" << c32[0] << "," << c32[1] << "," << c32[2]
+                                              << " c44=" << c44[0] << "," << c44[1] << "," << c44[2]);
+      // Cell 0 = Red
+      CHECK(c1[0] > 180.0f);
+      CHECK(c1[1] < 80.0f);
+      CHECK(c1[2] < 80.0f);
+      // Cell 1 = Green
+      CHECK(c8[1] > 180.0f);
+      CHECK(c8[0] < 80.0f);
+      CHECK(c8[2] < 80.0f);
+      // Cell 2 = Blue
+      CHECK(c14[2] > 180.0f);
+      CHECK(c14[0] < 80.0f);
+      CHECK(c14[1] < 100.0f);
+      // Cell 5 = Magenta
+      CHECK(c32[0] > 180.0f);
+      CHECK(c32[2] > 180.0f);
+      CHECK(c32[1] < 80.0f);
+      // Cell 7 = White (no wrap back to Red)
+      CHECK(c44[0] > 180.0f);
+      CHECK(c44[1] > 180.0f);
+      CHECK(c44[2] > 180.0f);
+
+      REQUIRE(h.vfxHost.releaseProgram(*progH));
+    }
+
+    // 2. Lifetime-mapped Flipbook with flipbookBlend == true clamps final cell without wrapping to cell 0 (Red).
+    {
+      h.vfxHost.clearInstances();
+      const auto progH =
+          h.vfxHost.registerProgram(makeStationaryGpuFlipbookProgram(*atlasTex, 0.0f, /*flipbookBlend=*/true, 48U));
+      REQUIRE(progH.has_value());
+      REQUIRE(h.vfxHost.playOneShot(*progH, centerXf, 12U, true).has_value());
+      PixelBuffer f46;
+      for (int t = 0; t <= 46; ++t) {
+        h.vfxHost.stepExactTicks(1U);
+        f46 = h.renderFrame(path);
+      }
+      // u = 46/48 -> exact = 6.708 -> blends cell 6 (Orange) & cell 7 (White): all channels stay bright!
+      const auto c46 = sampleRegionMeanRgb(f46, 118U, 118U, 138U, 138U);
+      INFO("Lifetime Flipbook (blend=on) tick 46 rgb=" << c46[0] << "," << c46[1] << "," << c46[2]);
+      CHECK(c46[0] > 180.0f);
+      CHECK(c46[1] > 160.0f);
+      CHECK(c46[2] > 130.0f);
+      REQUIRE(h.vfxHost.releaseProgram(*progH));
+    }
+
+    // 3. FPS-driven Flipbook (10 FPS -> 6 ticks/frame) at half-frame tick 3 (age = 0.05 s, exact = 0.5):
+    //    blend == false must stay crisp Cell 0 Red; blend == true must cross-fade Cell 0 Red + Cell 1 Green!
+    {
+      auto runFpsHalfFrame = [&](bool blend) -> std::array<float, 3> {
+        h.vfxHost.clearInstances();
+        const auto progH = h.vfxHost.registerProgram(makeStationaryGpuFlipbookProgram(*atlasTex, 10.0f, blend, 48U));
+        REQUIRE(progH.has_value());
+        REQUIRE(h.vfxHost.playOneShot(*progH, centerXf, 13U, true).has_value());
+        PixelBuffer frame;
+        for (int t = 0; t <= 3; ++t) {
+          h.vfxHost.stepExactTicks(1U);
+          frame = h.renderFrame(path);
+        }
+        const auto rgb = sampleRegionMeanRgb(frame, 118U, 118U, 138U, 138U);
+        REQUIRE(h.vfxHost.releaseProgram(*progH));
+        return rgb;
+      };
+      const auto crispRgb = runFpsHalfFrame(false);
+      const auto blendedRgb = runFpsHalfFrame(true);
+      INFO("FPS Flipbook tick 3 crisp=" << crispRgb[0] << "," << crispRgb[1] << "," << crispRgb[2]
+                                        << " blended=" << blendedRgb[0] << "," << blendedRgb[1] << ","
+                                        << blendedRgb[2]);
+      CHECK(crispRgb[0] > 180.0f);
+      CHECK(crispRgb[1] < 80.0f);
+      CHECK(blendedRgb[0] > 140.0f);
+      CHECK(blendedRgb[1] > 140.0f);
+      CHECK(blendedRgb[2] < 80.0f);
+    }
+
+    // 4. Simultaneous dual-texture GPU batching (Nearest atlas + Linear cyan) & live texture hot-reload.
+    {
+      h.vfxHost.clearInstances();
+      VfxProgram progLeft = makeStationaryGpuFlipbookProgram(*atlasTex, 0.0f, false, 60U);
+      progLeft.id = "gpu_multi_tex_left";
+      progLeft.emitters[0].sizeMin = 1.2f;
+      progLeft.emitters[0].sizeMax = 1.2f;
+
+      VfxProgram progRight = makeStationaryGpuFlipbookProgram(*cyanTex, 0.0f, false, 60U);
+      progRight.id = "gpu_multi_tex_right";
+      progRight.emitters[0].flipbookCols = 1U;
+      progRight.emitters[0].flipbookRows = 1U;
+      progRight.emitters[0].sizeMin = 1.2f;
+      progRight.emitters[0].sizeMax = 1.2f;
+
+      const auto hLeft = h.vfxHost.registerProgram(progLeft);
+      const auto hRight = h.vfxHost.registerProgram(progRight);
+      REQUIRE(hLeft.has_value());
+      REQUIRE(hRight.has_value());
+      REQUIRE(h.vfxHost.playOneShot(*hLeft, {.position = {-1.05f, 0.25f, 0.0f}}, 21U, true).has_value());
+      REQUIRE(h.vfxHost.playOneShot(*hRight, {.position = {1.05f, 0.25f, 0.0f}}, 22U, true).has_value());
+
+      h.vfxHost.stepExactTicks(1U);
+      (void)h.renderFrame(path);
+      h.vfxHost.stepExactTicks(1U);
+      const PixelBuffer dualFrame = h.renderFrame(path);
+
+      // Left particle projects around x ~ 66, y ~ 128; right particle projects around x ~ 190, y ~ 128.
+      const auto leftRgb = sampleRegionMeanRgb(dualFrame, 56U, 118U, 76U, 138U);
+      const auto rightRgb = sampleRegionMeanRgb(dualFrame, 180U, 118U, 200U, 138U);
+      INFO("Dual-tex GPU batch left=" << leftRgb[0] << "," << leftRgb[1] << "," << leftRgb[2]
+                                      << " right=" << rightRgb[0] << "," << rightRgb[1] << "," << rightRgb[2]);
+      CHECK(leftRgb[0] > 180.0f);
+      CHECK(leftRgb[1] < 80.0f);
+      CHECK(rightRgb[1] > 170.0f);
+      CHECK(rightRgb[2] > 180.0f);
+      CHECK(rightRgb[0] < 80.0f);
+
+      // Hot-reload left program to bind cyanTex (1x1) and verify live texture switch.
+      VfxProgram progLeftCyan = progLeft;
+      progLeftCyan.emitters[0].textureSlotIndex = *cyanTex;
+      progLeftCyan.emitters[0].flipbookCols = 1U;
+      progLeftCyan.emitters[0].flipbookRows = 1U;
+      REQUIRE(h.vfxHost.reloadProgram(*hLeft, std::move(progLeftCyan)));
+      h.vfxHost.stepExactTicks(1U);
+      const PixelBuffer reloadedFrame = h.renderFrame(path);
+      const auto leftReloadedRgb = sampleRegionMeanRgb(reloadedFrame, 56U, 118U, 76U, 138U);
+      CHECK(leftReloadedRgb[1] > 170.0f);
+      CHECK(leftReloadedRgb[2] > 180.0f);
+      CHECK(leftReloadedRgb[0] < 80.0f);
+
+      REQUIRE(h.vfxHost.releaseProgram(*hLeft));
+      REQUIRE(h.vfxHost.releaseProgram(*hRight));
+    }
+  }
+
+  CHECK(h.vfxHost.releaseTexture(*atlasTex, h.device.get()));
+  CHECK(h.vfxHost.releaseTexture(*cyanTex, h.device.get()));
+  h.shutdown();
+}
+
+TEST_CASE("Spec 0323 R3 & R4: GPU Compute swept depth-buffer collision (anti-tunnel Bounce, Kill, rest settling & foreground-occluder guard) across Forward & Deferred (VVL=0)",
+          "[image_regression][gpu][vfx_regression]") {
+  VfxRegressionHarness h;
+  h.init("Atlantis VFX Spec 0323 GPU Depth Collision Test");
+  REQUIRE(h.device->computeCapabilities().supported);
+
+  // Horizontal opaque floor at y = -0.50 viewed at shallow ~11.8 deg camera angle (1/sin ~ 4.9x view-ray stretch).
+  Mesh floorMesh = createHorizontalFloorQuad(*h.device, 4.5f, -3.5f, 2.5f, -0.50f);
+  const std::array<DrawItem, 1> floorOnly{{
+      {.mesh = &floorMesh, .material = h.backdropMat.get(), .objectToWorld = makeIdentity()},
+  }};
+
+  // Foreground opaque vertical occluder on the left half at z = +2.2 (3.2 m closer than the z = -1.0 stream).
+  Mesh occluderMesh = createVerticalQuad(*h.device, -1.8f, -0.15f, -1.5f, 1.8f, 2.2f);
+  const std::array<DrawItem, 1> occluderOnly{{
+      {.mesh = &occluderMesh, .material = h.backdropMat.get(), .objectToWorld = makeIdentity()},
+  }};
+
+  auto makeFallingGpuProg = [](VfxDepthCollisionMode mode, float speed, float bounce, float thickness,
+                               float size = 0.28f) -> VfxProgram {
+    VfxProgram prog;
+    prog.id = "gpu_depth_col_test";
+    prog.defaultSeed = 505U;
+    prog.tickHz = 60U;
+
+    VfxEmitterProgram em{};
+    em.id = "gpu_drop";
+    em.stableHash = computeVfxStableHash("gpu_drop");
+    em.enabled = true;
+    em.simulationTier = VfxSimulationTier::GpuCompute;
+    em.space = VfxSimulationSpace::World;
+    em.renderMode = VfxRenderMode::Billboard;
+    em.blendMode = VfxBlendMode::Additive;
+    em.proceduralShape = VfxProceduralShape::SoftRadialGlow;
+    em.capacity = 64U;
+    em.burstCount = 24U;
+    em.ratePerSecond = 0.0f;
+    em.emitDurationTicks = 0U;
+    em.emitShape = VfxEmitShape::Cone;
+    em.coneAngleRadians = 0.05f;
+    em.shapeRadius = 0.08f;
+    em.speedMin = speed;
+    em.speedMax = speed;
+    em.lifeTicksMin = 90U;
+    em.lifeTicksMax = 90U;
+    em.sizeMin = size;
+    em.sizeMax = size;
+    em.baseColorRgba = {1.0f, 0.55f, 0.12f, 1.0f};
+    em.hdrIntensity = 4.5f;
+    em.gravity = {0.0f, -9.8f, 0.0f};
+    em.drag = 0.0f;
+    em.collisionMode = VfxCollisionMode::None;
+    em.depthCollisionMode = mode;
+    em.depthCollisionThickness = thickness;
+    em.collisionRadius = 0.05f;
+    em.collisionBounce = bounce;
+    em.collisionFriction = 0.15f;
+    em.sizeOverLifeLut.fill(1.0f);
+    for (std::size_t i = 0U; i < kVfxCurveSampleCount; ++i) {
+      em.colorOverLifeLut[i * 4U + 0U] = 1.0f;
+      em.colorOverLifeLut[i * 4U + 1U] = 1.0f;
+      em.colorOverLifeLut[i * 4U + 2U] = 1.0f;
+      em.colorOverLifeLut[i * 4U + 3U] = 1.0f;
+    }
+    prog.emitters.push_back(std::move(em));
+    REQUIRE(validateVfxProgram(prog).isOk());
+    return prog;
+  };
+
+  for (const RenderPath path : {RenderPath::Forward, RenderPath::Deferred}) {
+    // 1. Swept anti-tunneling Bounce vs Off vs Kill on high-speed downward particles (10 m/s, thickness 0.14 m).
+    //    At 11.8 deg grazing angle, a single 0.167 m drop spans ~0.82 m along the view ray >> 0.14 m thickness,
+    //    so only swept sub-stepping reliably catches the floor contact!
+    const VfxTransform dropXf{.position = {0.0f, 0.45f, 0.0f}, .normal = {0.0f, -1.0f, 0.0f}, .scale = 1.0f};
+    auto runDrop = [&](VfxDepthCollisionMode mode, int targetTick) -> PixelBuffer {
+      h.vfxHost.clearInstances();
+      const auto ph = h.vfxHost.registerProgram(makeFallingGpuProg(mode, 10.0f, 0.78f, 0.14f));
+      REQUIRE(ph.has_value());
+      REQUIRE(h.vfxHost.playOneShot(*ph, dropXf, 301U, true).has_value());
+      PixelBuffer out;
+      for (int t = 0; t <= targetTick; ++t) {
+        h.vfxHost.stepExactTicks(1U);
+        out = h.renderFrame(path, floorOnly);
+      }
+      REQUIRE(h.vfxHost.releaseProgram(*ph));
+      return out;
+    };
+
+    const PixelBuffer preHitKill = runDrop(VfxDepthCollisionMode::Kill, 2);
+    const PixelBuffer postOff = runDrop(VfxDepthCollisionMode::Off, 12);
+    const PixelBuffer postBounce = runDrop(VfxDepthCollisionMode::Bounce, 12);
+    const PixelBuffer postKill = runDrop(VfxDepthCollisionMode::Kill, 12);
+
+    const std::uint32_t pxPreKill = countRegionIlluminated(preHitKill, 64U, 40U, 192U, 190U, 140U);
+    const std::uint32_t pxPostOff = countRegionIlluminated(postOff, 64U, 40U, 192U, 190U, 140U);
+    const std::uint32_t pxPostBounce = countRegionIlluminated(postBounce, 64U, 40U, 192U, 190U, 140U);
+    const std::uint32_t pxPostKill = countRegionIlluminated(postKill, 64U, 40U, 192U, 190U, 140U);
+    INFO("Swept depth drop preKill=" << pxPreKill << " postOff=" << pxPostOff << " postBounce=" << pxPostBounce
+                                     << " postKill=" << pxPostKill);
+    CHECK(pxPreKill > 120U);
+    CHECK(pxPostOff < 15U);     // Without depth collision, fast particles tunnel below the opaque floor.
+    CHECK(pxPostBounce > 120U); // Swept Bounce catches the thin floor and rebounds particles back into view.
+    CHECK(pxPostKill < 15U);    // Swept Kill eliminates particles cleanly on floor contact.
+
+    // 2. Low-bounce rest settling: particles settle onto the floor band (y ~ -0.45, px.y ~ 140..195)
+    //    without grazing-angle upward pop (upper region px.y < 100 stays dark) or sinking below floor.
+    {
+      h.vfxHost.clearInstances();
+      const auto ph = h.vfxHost.registerProgram(makeFallingGpuProg(VfxDepthCollisionMode::Bounce, 1.5f, 0.20f, 0.30f));
+      REQUIRE(ph.has_value());
+      REQUIRE(h.vfxHost.playOneShot(*ph, {.position = {0.0f, -0.10f, 0.0f}, .normal = {0.0f, -1.0f, 0.0f}, .scale = 1.0f},
+                                    302U, true)
+                  .has_value());
+      PixelBuffer settled;
+      for (int t = 0; t <= 32; ++t) {
+        h.vfxHost.stepExactTicks(1U);
+        settled = h.renderFrame(path, floorOnly);
+      }
+      const std::uint32_t pxFloorBand = countRegionIlluminated(settled, 64U, 130U, 192U, 200U, 120U);
+      const std::uint32_t pxHighPop = countRegionIlluminated(settled, 64U, 20U, 192U, 100U, 120U);
+      INFO("Depth rest settle floorBand=" << pxFloorBand << " highPop=" << pxHighPop);
+      CHECK(pxFloorBand > 100U);
+      CHECK(pxHighPop < 10U);
+      REQUIRE(h.vfxHost.releaseProgram(*ph));
+    }
+
+    // 3. Foreground-occluder guard: Kill-mode GPU stream starting behind a 3.2 m-closer occluder (z = +2.2)
+    //    at (-0.85, 0.25, -1.0) moving +X must NOT be falsely killed by the occluder and must emerge visibly on the right!
+    {
+      h.vfxHost.clearInstances();
+      VfxProgram streamProg = makeFallingGpuProg(VfxDepthCollisionMode::Kill, 4.0f, 0.0f, 0.35f, 0.32f);
+      streamProg.id = "gpu_occluder_stream";
+      streamProg.emitters[0].gravity = {0.0f, 0.0f, 0.0f};
+      streamProg.emitters[0].coneAngleRadians = 0.02f;
+      streamProg.emitters[0].baseColorRgba = {0.10f, 0.90f, 1.0f, 1.0f};
+      REQUIRE(validateVfxProgram(streamProg).isOk());
+
+      const auto ph = h.vfxHost.registerProgram(std::move(streamProg));
+      REQUIRE(ph.has_value());
+      REQUIRE(h.vfxHost.playOneShot(*ph, {.position = {-0.85f, 0.25f, -1.0f}, .normal = {1.0f, 0.0f, 0.0f}, .scale = 1.0f},
+                                    303U, true)
+                  .has_value());
+      PixelBuffer occludedEarly;
+      PixelBuffer emergedLate;
+      for (int t = 0; t <= 22; ++t) {
+        h.vfxHost.stepExactTicks(1U);
+        PixelBuffer f = h.renderFrame(path, occluderOnly);
+        if (t == 4) occludedEarly = std::move(f);
+        if (t == 22) emergedLate = std::move(f);
+      }
+      // At tick 4, stream is still behind the left foreground occluder (x ~ -0.58) -> hidden by depth test.
+      // At tick 22, stream has crossed to x ~ +0.62 in the right half -> must emerge brightly illuminated!
+      const std::uint32_t pxEarlyLeft = countRegionIlluminated(occludedEarly, 20U, 80U, 120U, 175U, 120U);
+      const std::uint32_t pxEmergedRight = countRegionIlluminated(emergedLate, 132U, 80U, 236U, 175U, 120U);
+      INFO("Foreground occluder guard earlyLeft=" << pxEarlyLeft << " emergedRight=" << pxEmergedRight);
+      CHECK(pxEarlyLeft < 15U);
+      CHECK(pxEmergedRight > 100U);
+      REQUIRE(h.vfxHost.releaseProgram(*ph));
+    }
+  }
+
   h.shutdown();
 }

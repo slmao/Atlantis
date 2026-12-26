@@ -1211,3 +1211,72 @@ TEST_CASE("Spec 0318 R2: Preview texture upload, emitter slot rebinding, hot-rel
   releasePreviewTextures(host, fillerHandles);
   CHECK_FALSE(host.isValidTextureHandle(genHandle2));
 }
+
+TEST_CASE("Spec 0323 R1: packVfxGpuEmitterParams packs flipbookBlend flag bit 4 and depth/flipbook fields in frozen 560 B struct",
+          "[runtime][vfx]") {
+  static_assert(sizeof(atlantis::renderer::VfxGpuEmitterParams) == 560U);
+
+  VfxEmitterProgram em{};
+  em.id = "gpu_flipbook_col";
+  em.simulationTier = VfxSimulationTier::GpuCompute;
+  em.space = VfxSimulationSpace::World;
+  em.renderMode = VfxRenderMode::StretchedBillboard;
+  em.emitShape = VfxEmitShape::Cone;
+  em.collisionMode = VfxCollisionMode::Bounce;
+  em.depthCollisionMode = VfxDepthCollisionMode::Kill;
+  em.collisionRadius = 0.09f;
+  em.depthCollisionThickness = 0.28f;
+  em.flipbookCols = 4U;
+  em.flipbookRows = 2U;
+  em.flipbookFps = 12.5f;
+  em.flipbookBlend = true;
+  em.softFadeMeters = 0.4f;
+  em.lifeTicksMin = 36U;
+  em.lifeTicksMax = 72U;
+
+  VfxSnapshotGpuEmitter dispatch{};
+  dispatch.emitter = &em;
+  dispatch.seed = 9876U;
+  dispatch.tickHz = 60U;
+  dispatch.instanceTick = 30U;
+  dispatch.spawnBegin = 12U;
+  dispatch.pendingSpawnCount = 64U;
+  dispatch.pendingTicks = 2U;
+  dispatch.transform = {.position = {1.0f, 2.0f, 3.0f}, .normal = {0.0f, 1.0f, 0.0f}, .scale = 1.5f};
+  dispatch.tintedBaseColorRgba = {0.9f, 0.5f, 0.2f, 0.8f};
+  dispatch.effectiveHdrIntensity = 3.25f;
+
+  const auto epBlendOn = packVfxGpuEmitterParams(dispatch, 512U, true, {1280U, 720U}, true);
+  CHECK(epBlendOn.meta0 == std::array<std::uint32_t, 4>{512U, 12U, 64U, 9876U});
+  CHECK(epBlendOn.meta1[0] == 30U);
+  const std::uint32_t expectedAllFlags = kVfxGpuFlagWorldSpace | kVfxGpuFlagReset | kVfxGpuFlagStretched |
+                                         kVfxGpuFlagDepthValid | kVfxGpuFlagFlipbookBlend;
+  CHECK(epBlendOn.meta1[1] == expectedAllFlags);
+  CHECK((epBlendOn.meta1[2] & 0xFU) == static_cast<std::uint32_t>(VfxEmitShape::Cone));
+  CHECK(((epBlendOn.meta1[2] >> 4U) & 0xFU) == static_cast<std::uint32_t>(VfxCollisionMode::Bounce));
+  CHECK(((epBlendOn.meta1[2] >> 8U) & 0xFU) == static_cast<std::uint32_t>(VfxDepthCollisionMode::Kill));
+  CHECK(epBlendOn.meta1[3] == (36U | (72U << 16U)));
+  CHECK(epBlendOn.collisionAndFlip[0] == Catch::Approx(0.09f));
+  CHECK(epBlendOn.collisionAndFlip[1] == Catch::Approx(0.28f));
+  CHECK(epBlendOn.collisionAndFlip[2] == Catch::Approx(4.0f));
+  CHECK(epBlendOn.collisionAndFlip[3] == Catch::Approx(2.0f));
+  CHECK(epBlendOn.depthExtentAndFlipFps[0] == Catch::Approx(1280.0f));
+  CHECK(epBlendOn.depthExtentAndFlipFps[1] == Catch::Approx(720.0f));
+  CHECK(epBlendOn.depthExtentAndFlipFps[2] == Catch::Approx(12.5f));
+  CHECK(epBlendOn.depthExtentAndFlipFps[3] == Catch::Approx(0.4f));
+
+  // flipbookBlend == false, Local space, Billboard, no reset, non-sampleable depth clears all 5 flag bits.
+  em.space = VfxSimulationSpace::Local;
+  em.renderMode = VfxRenderMode::Billboard;
+  em.flipbookBlend = false;
+  em.flipbookFps = 0.0f;
+  const auto epBlendOff = packVfxGpuEmitterParams(dispatch, 256U, false, {1280U, 720U}, false);
+  CHECK(epBlendOff.meta1[1] == 0U);
+  CHECK(epBlendOff.depthExtentAndFlipFps[2] == Catch::Approx(0.0f));
+
+  // Null emitter returns zeroed struct safely.
+  VfxSnapshotGpuEmitter emptyDispatch{};
+  const auto epNull = packVfxGpuEmitterParams(emptyDispatch, 64U, true, {640U, 480U}, true);
+  CHECK(epNull.meta0[0] == 0U);
+  CHECK(epNull.meta1[1] == 0U);
+}
