@@ -320,6 +320,65 @@ internal static class Program
         var (emberOverdraw, emberGpuCnt, _, emberDesk, emberMob) = VfxBatchVerifier.EvaluateBudget(emberDoc, emberSim);
         Check(emberGpuCnt == 1 && emberOverdraw > 0.0 && emberDesk && !emberMob,
             "gpu_ember_storm passes Desktop budget and flags Mobile budget due to GPU compute tier");
+
+        // Spec 0324 R1: Bounded 3D CollisionMarkers & SubEmitterMarkers (5-tick sliding window, <=64 cap, bit-identical trajectory hashes).
+        VfxEffectDocument debrisColDoc = VfxEffectDocument.CreateFromTemplate("debris_shatter");
+        VfxSimulationSummary debrisSimA = VfxCpuSimulator.Simulate(debrisColDoc, 48, Enumerable.Range(0, 49));
+        VfxSimulationSummary debrisSimB = VfxCpuSimulator.Simulate(debrisColDoc, 48, Enumerable.Range(0, 49));
+        var anyColSnap = debrisSimA.KeyframeSnapshots.Values.FirstOrDefault(static s => s.CollisionMarkers is { Count: > 0 });
+        Check(anyColSnap is not null && anyColSnap.CollisionMarkers is { Count: > 0 and <= 64 },
+            "Spec 0324 R1: debris_shatter records bounded 3D CollisionMarkers on analytic plane contacts");
+        Check(anyColSnap!.CollisionMarkers!.All(m =>
+                m.Tick <= anyColSnap.Tick && anyColSnap.Tick - m.Tick < 5u &&
+                MathF.Abs(m.Position.Y - (debrisColDoc.FindEmitter(m.EmitterId)!.CollisionPlaneY + debrisColDoc.FindEmitter(m.EmitterId)!.CollisionRadius)) < 1e-3f &&
+                m.ImpactSpeed > 0.0f),
+            "Spec 0324 R1: CollisionMarkers lie on exact analytic planeY+radius within 5-tick sliding window");
+        Check(debrisSimA.KeyframeSnapshots[24].EmitterTrajectoryHashes.SequenceEqual(debrisSimB.KeyframeSnapshots[24].EmitterTrajectoryHashes),
+            "Spec 0324 R1: CollisionMarkers preserve deterministic trajectory hashes bit-for-bit");
+
+        // Kill-mode collision records Kill markers too.
+        VfxEffectDocument killColDoc = debrisColDoc.Clone();
+        killColDoc.Emitters[0].CollisionMode = VfxCollisionKind.Kill;
+        VfxSimulationSummary killSim = VfxCpuSimulator.Simulate(killColDoc, 48, Enumerable.Range(0, 49));
+        Check(killSim.KeyframeSnapshots.Values.Any(static s => s.CollisionMarkers is { Count: > 0 } && s.CollisionMarkers.Any(static m => m.Mode == VfxCollisionKind.Kill)),
+            "Spec 0324 R1: Kill-mode analytic plane emits VfxCollisionKind.Kill markers");
+
+        VfxEffectDocument fwMarkerDoc = VfxEffectDocument.CreateFromTemplate("firework_burst");
+        VfxSimulationSummary fwMarkerSim = VfxCpuSimulator.Simulate(fwMarkerDoc, 48, Enumerable.Range(0, 49));
+        var anySubSnap = fwMarkerSim.KeyframeSnapshots.Values.FirstOrDefault(static s => s.SubEmitterMarkers is { Count: > 0 });
+        Check(anySubSnap is not null && anySubSnap.SubEmitterMarkers is { Count: > 0 and <= 64 } &&
+              anySubSnap.SubEmitterMarkers.All(m => m.Tick <= anySubSnap.Tick && anySubSnap.Tick - m.Tick < 5u && m.SpawnCount > 0u),
+            "Spec 0324 R1: firework_burst records bounded 3D SubEmitterMarkers within 5-tick window");
+
+        // Spec 0324 R2: Optional lossless SizeKeys JSON omission/round-trip, BuildSizeLutFromKeys, ExtractAdaptiveSizeKeys.
+        VfxEffectDocument legacyNoKeys = VfxEffectDocument.CreateFromTemplate("impact_metal");
+        string legacyJson = legacyNoKeys.Serialize(indented: false);
+        Check(!legacyJson.Contains("\"sizeKeys\"", StringComparison.Ordinal),
+            "Spec 0324 R2: null SizeKeys omitted from serialized JSON for bit-identical legacy hashes");
+
+        VfxCurveKey[] unsortedKeys = [new(1.0f, 0.1f), new(0.20f, 1.85f), new(0.0f, 0.25f), new(0.65f, 0.75f)];
+        float[] rasterizedSize = VfxEmitterModel.BuildSizeLutFromKeys(unsortedKeys);
+        Check(rasterizedSize.Length == VfxEmitterModel.CurveSampleCount &&
+              MathF.Abs(rasterizedSize[0] - 0.25f) < 1e-4f &&
+              MathF.Abs(rasterizedSize[3] - 1.85f) < 1e-3f &&
+              MathF.Abs(rasterizedSize[15] - 0.1f) < 1e-4f,
+            "Spec 0324 R2: BuildSizeLutFromKeys sorts keys and rasterizes 16-sample LUT accurately");
+
+        List<VfxCurveKey> adaptiveKeys = VfxEmitterModel.ExtractAdaptiveSizeKeys(rasterizedSize, maxKeys: 8);
+        Check(adaptiveKeys.Count is >= 3 and <= 8 &&
+              MathF.Abs(adaptiveKeys[0].Time) < 1e-4f &&
+              MathF.Abs(adaptiveKeys[^1].Time - 1.0f) < 1e-4f &&
+              adaptiveKeys.Any(static k => k.Value > 1.75f),
+            "Spec 0324 R2: ExtractAdaptiveSizeKeys preserves curve peak and endpoints within 2..8 keys");
+
+        VfxEffectDocument withSizeKeys = legacyNoKeys.Clone();
+        withSizeKeys.Emitters[0].SizeKeys = [.. unsortedKeys.OrderBy(static k => k.Time)];
+        withSizeKeys.Emitters[0].SizeOverLifeLut = rasterizedSize;
+        VfxEffectDocument roundTrippedKeys = VfxEffectDocument.Deserialize(withSizeKeys.Serialize(indented: true));
+        Check(roundTrippedKeys.Emitters[0].SizeKeys is { Count: 4 } &&
+              MathF.Abs(roundTrippedKeys.Emitters[0].SizeKeys![1].Time - 0.20f) < 1e-4f &&
+              MathF.Abs(roundTrippedKeys.Emitters[0].SizeKeys![1].Value - 1.85f) < 1e-4f,
+            "Spec 0324 R2: SizeKeys round-trips losslessly through JSON serialize/deserialize");
     }
 
     // Covers Plan R05: idempotent RequestId, RequestIdConflict, StaleRevision, ScopeDenied (locked sparks),
@@ -922,6 +981,50 @@ internal static class Program
         session2.TryGetDocument(null, out VfxEffectDocument afterB, out _, out _, out _);
         Check(afterB.FindEmitter("smoke")!.BurstCount == 24, "Non-overlapping smoke.count reverted to 24");
         Check(afterB.FindEmitter("smoke")!.LifeTicksMax == 42, "Human-edited overlapping smoke.lifeTicks=42 preserved!");
+
+        // Spec 0324 R2: SizeKeys validation (<2, >8, NaN) and typed SelectiveUndo overlap/revert fidelity.
+        var session3 = new VfxAuthoringSession();
+        session3.CreateFromTemplate("impact_metal");
+        VfxCurveKey[] keysA = [new(0.0f, 0.3f), new(0.40f, 1.5f), new(1.0f, 0.1f)];
+        VfxCurveKey[] keysB = [new(0.0f, 0.3f), new(0.60f, 1.5f), new(1.0f, 0.1f)];
+        float[] lutA = VfxEmitterModel.BuildSizeLutFromKeys(keysA);
+        float[] lutB = VfxEmitterModel.BuildSizeLutFromKeys(keysB);
+
+        Check(!session3.CommitSizeCurveEdit(null, 1, "sk-bad-1", "smoke", lutA, VfxActorKind.Human, sizeKeys: [new(0.0f, 1.0f)]).Ok,
+            "Spec 0324 R2: CommitSizeCurveEdit rejects <2 SizeKeys");
+        Check(!session3.CommitSizeCurveEdit(null, 1, "sk-bad-9", "smoke", lutA, VfxActorKind.Human,
+                sizeKeys: Enumerable.Range(0, 9).Select(i => new VfxCurveKey(i / 8.0f, 1.0f)).ToArray()).Ok,
+            "Spec 0324 R2: CommitSizeCurveEdit rejects >8 SizeKeys");
+        Check(!session3.CommitSizeCurveEdit(null, 1, "sk-bad-nan", "smoke", lutA, VfxActorKind.Human,
+                sizeKeys: [new(0.0f, float.NaN), new(1.0f, 1.0f)]).Ok,
+            "Spec 0324 R2: CommitSizeCurveEdit rejects NaN SizeKeys");
+
+        VfxOperationResult aiCurve = session3.CommitSizeCurveEdit(null, 1, "ai-sk-1", "smoke", lutA, VfxActorKind.Agent, sizeKeys: keysA);
+        Check(aiCurve.Ok && aiCurve.Transaction is not null, "Spec 0324 R2: Agent CommitSizeCurveEdit with SizeKeys succeeds");
+        string aiCurveTx = aiCurve.Transaction!.TransactionId;
+        // Independent human edit on smoke.count should not block selective undo of SizeKeys.
+        Check(session3.CommitDirectEdit(null, 2, "h-cnt-1", [new VfxEditOp("set", "smoke", "count", 18)], VfxActorKind.Human).Ok,
+            "Independent human count edit committed after SizeKeys");
+        VfxOperationResult selClean = session3.SelectiveUndo(null, aiCurveTx, VfxSelectiveUndoPolicy.AbortOnOverlap);
+        Check(selClean.Ok, "Spec 0324 R2: SelectiveUndo reverts SizeKeys cleanly when later edit is independent");
+        session3.TryGetDocument(null, out VfxEffectDocument afterSelClean, out _, out _, out _);
+        Check(afterSelClean.FindEmitter("smoke")!.SizeKeys is null && afterSelClean.FindEmitter("smoke")!.BurstCount == 18,
+            "Spec 0324 R2: SelectiveUndo restores null SizeKeys while preserving independent count=18");
+
+        // Overlapping human SizeKeys edit must trigger SelectiveUndoConflict under AbortOnOverlap and preserve under PreserveHumanOverlap.
+        VfxOperationResult aiCurve2 = session3.CommitSizeCurveEdit(null, selClean.CurrentRevision, "ai-sk-2", "smoke", lutA, VfxActorKind.Agent, sizeKeys: keysA);
+        Check(aiCurve2.Ok, "Second AI SizeKeys edit committed");
+        VfxOperationResult humanCurve = session3.CommitSizeCurveEdit(null, aiCurve2.CurrentRevision, "h-sk-2", "smoke", lutB, VfxActorKind.Human, sizeKeys: keysB);
+        Check(humanCurve.Ok, "Overlapping human SizeKeys edit committed");
+        VfxOperationResult abortSk = session3.SelectiveUndo(null, aiCurve2.Transaction!.TransactionId, VfxSelectiveUndoPolicy.AbortOnOverlap);
+        Check(!abortSk.Ok && abortSk.ErrorCode == "SelectiveUndoConflict",
+            "Spec 0324 R2: AbortOnOverlap detects overlapping SizeKeys modification");
+        VfxOperationResult preserveSk = session3.SelectiveUndo(null, aiCurve2.Transaction!.TransactionId, VfxSelectiveUndoPolicy.PreserveHumanOverlap);
+        Check(preserveSk.Ok, "Spec 0324 R2: PreserveHumanOverlap keeps later human SizeKeys edit");
+        session3.TryGetDocument(null, out VfxEffectDocument afterPreserveSk, out _, out _, out _);
+        Check(afterPreserveSk.FindEmitter("smoke")!.SizeKeys is { Count: 3 } &&
+              MathF.Abs(afterPreserveSk.FindEmitter("smoke")!.SizeKeys![1].Time - 0.60f) < 1e-4f,
+            "Spec 0324 R2: Human SizeKeys (t=0.60) preserved after PreserveHumanOverlap");
     }
 
     // Covers loopback VfxAuthoringServer + VfxAuthoringClient + Atlantis.Vfx.Cli subprocess.

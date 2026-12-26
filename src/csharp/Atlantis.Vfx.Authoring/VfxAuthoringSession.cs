@@ -40,7 +40,9 @@ public sealed record VfxFieldChange(
     string? NewText = null,
     IReadOnlyList<VfxGradientStop>? OldColorStops = null,
     IReadOnlyList<VfxGradientStop>? NewColorStops = null,
-    string? GroupField = null);
+    string? GroupField = null,
+    IReadOnlyList<VfxCurveKey>? OldSizeKeys = null,
+    IReadOnlyList<VfxCurveKey>? NewSizeKeys = null);
 
 public sealed record VfxScope(
     IReadOnlySet<string>? AllowedEmitters = null,
@@ -905,7 +907,7 @@ public sealed class VfxAuthoringSession
         }
     }
 
-    // Spec 0295 R5 / Spec 0298 R3: atomic undoable curve commit recording full 16-sample before/after arrays.
+    // Spec 0295 R5 / Spec 0298 R3 / Spec 0324 R2: atomic undoable curve commit recording full 16-sample before/after arrays & optional lossless SizeKeys.
     public VfxOperationResult CommitSizeCurveEdit(
         string? documentId,
         int expectedRevision,
@@ -913,7 +915,8 @@ public sealed class VfxAuthoringSession
         string emitterId,
         float[] newSizeLut16,
         VfxActorKind actor = VfxActorKind.Human,
-        string? summary = null)
+        string? summary = null,
+        IReadOnlyList<VfxCurveKey>? sizeKeys = null)
     {
         lock (_syncRoot)
         {
@@ -929,6 +932,26 @@ public sealed class VfxAuthoringSession
                 return new(false, "SharedAssetProtected", "Shared template is protected against AI modification.", slot.Revision, slot.SessionId);
             if (expectedRevision != slot.Revision)
                 return new(false, "StaleRevision", $"Expected revision {expectedRevision}, but current draft is revision {slot.Revision}.", slot.Revision, slot.SessionId);
+
+            List<VfxCurveKey>? normalizedKeys = null;
+            if (sizeKeys is not null)
+            {
+                if (sizeKeys.Count < 2 || sizeKeys.Count > 8)
+                    return new(false, "InvalidCurve", "SizeKeys must contain between 2 and 8 keyframes.", slot.Revision, slot.SessionId);
+                normalizedKeys = new List<VfxCurveKey>(sizeKeys.Count);
+                foreach (VfxCurveKey k in sizeKeys)
+                {
+                    if (!float.IsFinite(k.Time) || !float.IsFinite(k.Value) ||
+                        k.Time < 0.0f || k.Time > 1.0f ||
+                        k.Value < 0.0f || k.Value > 16.0f)
+                    {
+                        return new(false, "InvalidCurve", "SizeKeys values must be finite with Time in [0, 1] and Value in [0, 16].", slot.Revision, slot.SessionId);
+                    }
+                    normalizedKeys.Add(k with { });
+                }
+                normalizedKeys.Sort(static (a, b) => a.Time.CompareTo(b.Time));
+            }
+
             if (newSizeLut16 is null || newSizeLut16.Length != VfxEmitterModel.CurveSampleCount ||
                 newSizeLut16.Any(static v => !float.IsFinite(v) || v < 0.0f || v > 16.0f))
             {
@@ -944,8 +967,11 @@ public sealed class VfxAuthoringSession
 
             float[] oldLut = (float[])emitter.SizeOverLifeLut.Clone();
             float[] newLut = (float[])newSizeLut16.Clone();
+            IReadOnlyList<VfxCurveKey>? oldKeys = emitter.SizeKeys?.Select(static k => k with { }).ToList();
+            IReadOnlyList<VfxCurveKey>? newKeys = normalizedKeys?.Select(static k => k with { }).ToList();
             double oldMid = oldLut[VfxEmitterModel.CurveSampleCount / 2];
             emitter.SizeOverLifeLut = (float[])newLut.Clone();
+            emitter.SizeKeys = normalizedKeys;
             double newMid = newLut[VfxEmitterModel.CurveSampleCount / 2];
 
             IReadOnlyList<VfxDiagnostic> diags = VfxBinaryCompiler.Validate(candidate, Policy.MobileSmokeTickBudget);
@@ -964,7 +990,10 @@ public sealed class VfxAuthoringSession
                 actor,
                 requestId,
                 summary ?? $"Edit {emitter.Id}.sizeOverLifeLut",
-                [new VfxFieldChange(emitter.Id, "sizeOverLifeLut", oldMid, newMid, OldArray: oldLut, NewArray: newLut)],
+                [new VfxFieldChange(
+                    emitter.Id, "sizeOverLifeLut", oldMid, newMid,
+                    OldArray: oldLut, NewArray: newLut,
+                    OldSizeKeys: oldKeys, NewSizeKeys: newKeys)],
                 Undone: false);
             slot.History.Add(tx);
 
@@ -1894,6 +1923,21 @@ public sealed class VfxAuthoringSession
         return true;
     }
 
+    private static bool SizeKeysEqual(IReadOnlyList<VfxCurveKey>? a, IReadOnlyList<VfxCurveKey>? b)
+    {
+        if (a is null && b is null) return true;
+        if (a is null || b is null || a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; ++i)
+        {
+            if (MathF.Abs(a[i].Time - b[i].Time) > 1e-4f ||
+                MathF.Abs(a[i].Value - b[i].Value) > 1e-4f)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static bool TryInspectFieldOverlap(
         VfxEmitterModel em,
         VfxFieldChange ch,
@@ -1922,10 +1966,14 @@ public sealed class VfxAuthoringSession
                     return false;
                 }
                 float[] cur = (float[])em.SizeOverLifeLut.Clone();
+                IReadOnlyList<VfxCurveKey>? curKeys = em.SizeKeys?.Select(static k => k with { }).ToList();
                 double curMid = cur[VfxEmitterModel.CurveSampleCount / 2];
-                modifiedLater = !FloatArraysEqual(cur, ch.NewArray);
+                modifiedLater = !FloatArraysEqual(cur, ch.NewArray) || !SizeKeysEqual(curKeys, ch.NewSizeKeys);
                 conflict = new VfxOverlapConflict(em.Id, ch.Field, ch.OldValue, ch.NewValue, curMid);
-                inverse = new VfxFieldChange(em.Id, ch.Field, curMid, ch.OldValue, OldArray: cur, NewArray: (float[])ch.OldArray.Clone());
+                inverse = new VfxFieldChange(
+                    em.Id, ch.Field, curMid, ch.OldValue,
+                    OldArray: cur, NewArray: (float[])ch.OldArray.Clone(),
+                    OldSizeKeys: curKeys, NewSizeKeys: ch.OldSizeKeys?.Select(static k => k with { }).ToList());
                 return true;
             }
             case "colorOverLifeLut":
@@ -2116,6 +2164,7 @@ public sealed class VfxAuthoringSession
                     return false;
                 }
                 emitter.SizeOverLifeLut = (float[])change.NewArray.Clone();
+                emitter.SizeKeys = change.NewSizeKeys?.Select(static k => k with { }).ToList();
                 return true;
             case "colorOverLifeLut":
                 if (change.NewArray is null || change.NewArray.Length != VfxEmitterModel.CurveSampleCount * 4)

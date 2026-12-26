@@ -146,6 +146,8 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
     public bool ShowBounds { get; private set; }
     public bool ShowOverdraw { get; private set; }
     public bool ShowLighting { get; private set; } = true;
+    public bool ShowGizmos { get; private set; } = true;
+    public bool ShowSubEmitters { get; private set; } = true;
     public string EmitterSearchFilter { get; private set; } = string.Empty;
     public bool IsPlaying { get; set; }
     public string SelectedEmitterId { get; private set; } = "smoke";
@@ -775,6 +777,18 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         StateChanged?.Invoke();
     }
 
+    public void SetShowGizmos(bool show)
+    {
+        ShowGizmos = show;
+        StateChanged?.Invoke();
+    }
+
+    public void SetShowSubEmitters(bool show)
+    {
+        ShowSubEmitters = show;
+        StateChanged?.Invoke();
+    }
+
     public void SetLoopPlayback(bool loop)
     {
         LoopPlayback = loop;
@@ -981,6 +995,69 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         }
         StateChanged?.Invoke();
         return res;
+    }
+
+    // Spec 0324 R2: Lossless 2-8 keyframe Size-over-Life curve commit + 16-sample LUT rasterization.
+    public VfxOperationResult CommitSizeKeys(string emitterId, IReadOnlyList<VfxCurveKey> keys)
+    {
+        int rev = CurrentRevision;
+        string reqId = $"curve-keys-{++_humanEditSeq:0000}";
+        VfxCurveKey[] normalizedKeys = keys
+            .Select(static k => new VfxCurveKey(
+                Math.Clamp(float.IsFinite(k.Time) ? k.Time : 0.0f, 0.0f, 1.0f),
+                Math.Clamp(float.IsFinite(k.Value) ? k.Value : 1.0f, 0.02f, 16.0f)))
+            .OrderBy(static k => k.Time)
+            .ToArray();
+        float[] lut16 = VfxEmitterModel.BuildSizeLutFromKeys(normalizedKeys);
+        VfxOperationResult res = _session.CommitSizeCurveEdit(
+            null, rev, reqId, emitterId, lut16, VfxActorKind.Human,
+            summary: $"Edited {emitterId} {normalizedKeys.Length}-key Size-Over-Life curve",
+            sizeKeys: normalizedKeys);
+        if (res.Ok)
+        {
+            PreviewMode = VfxPreviewMode.DraftA;
+            SetStatus($"Committed {emitterId} {normalizedKeys.Length}-key size curve (rev {res.CurrentRevision}, lossless & undoable).", warning: false);
+            MaybeAutoHotReload();
+        }
+        else
+        {
+            SetStatus($"{res.ErrorCode}: {res.Message}", warning: true);
+        }
+        StateChanged?.Invoke();
+        return res;
+    }
+
+    public static List<VfxCurveKey> ExtractSizeKeysFromEmitter(VfxEmitterModel? emitter)
+    {
+        if (emitter is null)
+        {
+            return [new VfxCurveKey(0.0f, 1.0f), new VfxCurveKey(1.0f, 1.0f)];
+        }
+        if (emitter.SizeKeys is { Count: >= 2 })
+        {
+            return emitter.SizeKeys
+                .Select(static k => k with { })
+                .OrderBy(static k => k.Time)
+                .ToList();
+        }
+        return VfxEmitterModel.ExtractAdaptiveSizeKeys(emitter.SizeOverLifeLut, maxKeys: 8);
+    }
+
+    // Spec 0324 R4: Computes emitter normalized age in [0, 1] at currentTick for synchronized curve/gradient playhead.
+    public static float? ComputeEmitterNormalizedAge(VfxEmitterModel? emitter, int currentTick)
+    {
+        if (emitter is null || currentTick < (int)emitter.StartTick) return null;
+        uint life = Math.Max(1u, Math.Max(emitter.LifeTicksMin, emitter.LifeTicksMax));
+        uint elapsed = (uint)(currentTick - (int)emitter.StartTick);
+        if (emitter.LoopCount != 1u && emitter.LoopPeriodTicks > 0u)
+        {
+            uint loopIdx = elapsed / emitter.LoopPeriodTicks;
+            if (emitter.LoopCount == 0u || loopIdx < emitter.LoopCount)
+            {
+                elapsed %= emitter.LoopPeriodTicks;
+            }
+        }
+        return Math.Clamp(elapsed / (float)life, 0.0f, 1.0f);
     }
 
     public VfxOperationResult CommitColorGradient(string emitterId, float[] lut64)

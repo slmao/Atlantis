@@ -184,6 +184,9 @@ public sealed class VfxSubEmitterRuleModel
 
 public sealed record VfxGradientStop(float Position, float R, float G, float B, float A);
 
+// Spec 0324 R2 / ADR 0358 D2: lossless scalar keyframe for Size-over-Life curves.
+public sealed record VfxCurveKey(float Time, float Value);
+
 public sealed class VfxParameterModel
 {
     public string Id { get; set; } = "intensity";
@@ -259,6 +262,10 @@ public sealed class VfxEmitterModel
     // Spec 0298 R7 / ADR 0333 D5: optional lossless multi-stop RGBA source (omitted when null for bit-identical .vfx.json/.avfx v5).
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<VfxGradientStop>? ColorStops { get; set; }
+
+    // Spec 0324 R2 / ADR 0358 D2: optional lossless 2-8 keyframe Size-over-Life source (omitted when null for bit-identical legacy JSON & semantic hash).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<VfxCurveKey>? SizeKeys { get; set; }
 
     public uint TextureSlotIndex { get; set; }
     // Spec 0316 R1 / ADR 0350 D1: optional project texture bindings (omitted when null/default for bit-identical legacy JSON & semantic hash).
@@ -603,6 +610,110 @@ public sealed class VfxEmitterModel
         return stops;
     }
 
+    // Spec 0324 R2 / ADR 0358 D2: Deterministic 2-8 keyframe scalar curve rasterizer -> 16-sample SizeOverLifeLut.
+    public static float[] BuildSizeLutFromKeys(IReadOnlyList<VfxCurveKey>? keys)
+    {
+        if (keys is null || keys.Count == 0)
+        {
+            return MakeConstantCurve(1.0f);
+        }
+
+        VfxCurveKey[] sorted = keys
+            .Select(static k => new VfxCurveKey(
+                Math.Clamp(float.IsFinite(k.Time) ? k.Time : 0.0f, 0.0f, 1.0f),
+                Math.Clamp(float.IsFinite(k.Value) ? k.Value : 1.0f, 0.02f, 16.0f)))
+            .OrderBy(static k => k.Time)
+            .ToArray();
+
+        var lut = new float[CurveSampleCount];
+        for (int i = 0; i < CurveSampleCount; ++i)
+        {
+            float u = i / (float)(CurveSampleCount - 1);
+            VfxCurveKey left = sorted[0];
+            VfxCurveKey right = sorted[^1];
+            if (u <= left.Time)
+            {
+                right = left;
+            }
+            else if (u >= right.Time)
+            {
+                left = right;
+            }
+            else
+            {
+                for (int k = 0; k + 1 < sorted.Length; ++k)
+                {
+                    if (u >= sorted[k].Time && u <= sorted[k + 1].Time)
+                    {
+                        left = sorted[k];
+                        right = sorted[k + 1];
+                        break;
+                    }
+                }
+            }
+
+            float span = right.Time - left.Time;
+            float t = span > 1e-5f ? Math.Clamp((u - left.Time) / span, 0.0f, 1.0f) : 0.0f;
+            lut[i] = MathF.Max(0.02f, left.Value + (right.Value - left.Value) * t);
+        }
+        return lut;
+    }
+
+    // Spec 0324 R2: Peak-preserving adaptive keyframe extraction for legacy LUT-only emitters without SizeKeys.
+    public static List<VfxCurveKey> ExtractAdaptiveSizeKeys(float[]? lut16, int maxKeys = 8)
+    {
+        if (lut16 is null || lut16.Length != CurveSampleCount)
+        {
+            return
+            [
+                new VfxCurveKey(0.0f, 1.0f),
+                new VfxCurveKey(1.0f, 1.0f),
+            ];
+        }
+
+        int cap = Math.Clamp(maxKeys, 2, CurveSampleCount);
+        var selected = new List<int> { 0, CurveSampleCount - 1 };
+
+        while (selected.Count < cap)
+        {
+            int bestIdx = -1;
+            float bestErr = 0.02f;
+
+            for (int seg = 0; seg + 1 < selected.Count; ++seg)
+            {
+                int i0 = selected[seg];
+                int i1 = selected[seg + 1];
+                float v0 = Math.Clamp(float.IsFinite(lut16[i0]) ? lut16[i0] : 1.0f, 0.02f, 16.0f);
+                float v1 = Math.Clamp(float.IsFinite(lut16[i1]) ? lut16[i1] : 1.0f, 0.02f, 16.0f);
+                for (int i = i0 + 1; i < i1; ++i)
+                {
+                    float t = (i - i0) / (float)(i1 - i0);
+                    float pred = v0 + (v1 - v0) * t;
+                    float actual = Math.Clamp(float.IsFinite(lut16[i]) ? lut16[i] : 1.0f, 0.02f, 16.0f);
+                    float err = MathF.Abs(actual - pred);
+                    if (err > bestErr)
+                    {
+                        bestErr = err;
+                        bestIdx = i;
+                    }
+                }
+            }
+
+            if (bestIdx < 0) break;
+            selected.Add(bestIdx);
+            selected.Sort();
+        }
+
+        var keys = new List<VfxCurveKey>(selected.Count);
+        foreach (int idx in selected)
+        {
+            float t = MathF.Round(idx / (float)(CurveSampleCount - 1), 3);
+            float v = Math.Clamp(float.IsFinite(lut16[idx]) ? lut16[idx] : 1.0f, 0.02f, 16.0f);
+            keys.Add(new VfxCurveKey(t, MathF.Round(v, 3)));
+        }
+        return keys;
+    }
+
     public VfxEmitterModel Clone() => new()
     {
         Id = Id,
@@ -650,6 +761,7 @@ public sealed class VfxEmitterModel
         SizeOverLifeLut = (float[])SizeOverLifeLut.Clone(),
         ColorOverLifeLut = (float[])ColorOverLifeLut.Clone(),
         ColorStops = ColorStops?.Select(static s => s with { }).ToList(),
+        SizeKeys = SizeKeys?.Select(static k => k with { }).ToList(),
         TextureSlotIndex = TextureSlotIndex,
         TextureAssetPath = TextureAssetPath,
         TextureAssetGuid = TextureAssetGuid,

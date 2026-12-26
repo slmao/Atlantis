@@ -48,6 +48,8 @@ public sealed class VfxEditorWindow : Window
     private readonly TextBlock _timecodeText = new() { FontSize = 11.5, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.AccentLight, VerticalAlignment = VerticalAlignment.Center };
     private readonly ToggleButton _gridToggle;
     private readonly ToggleButton _boundsToggle;
+    private readonly ToggleButton _gizmosToggle;
+    private readonly ToggleButton _subEmittersToggle;
     private readonly ToggleButton _overdrawToggle;
     private readonly ToggleButton _lightingToggle;
     private readonly Button _auditDesktopBtn;
@@ -186,6 +188,10 @@ public sealed class VfxEditorWindow : Window
         _loopToggle = VfxEditorTheme.MakeOverlayToggle("Loop", _model.LoopPlayback, on => { if (!_syncingUi) _model.SetLoopPlayback(on); }, VfxEditorTheme.IconLoop);
         _gridToggle = VfxEditorTheme.MakeOverlayToggle("Grid", _model.ShowGrid, on => { if (!_syncingUi) _model.SetShowGrid(on); }, VfxEditorTheme.IconGrid);
         _boundsToggle = VfxEditorTheme.MakeOverlayToggle("Bounds", _model.ShowBounds, on => { if (!_syncingUi) _model.SetShowBounds(on); }, VfxEditorTheme.IconCube);
+        _gizmosToggle = VfxEditorTheme.MakeOverlayToggle("Gizmos", _model.ShowGizmos, on => { if (!_syncingUi) _model.SetShowGizmos(on); }, VfxEditorTheme.IconGizmo);
+        ToolTip.SetTip(_gizmosToggle, "Show Emit-Shape Wireframe, Analytic Collision Plane & Impact Rings");
+        _subEmittersToggle = VfxEditorTheme.MakeOverlayToggle("Links", _model.ShowSubEmitters, on => { if (!_syncingUi) _model.SetShowSubEmitters(on); }, VfxEditorTheme.IconLink);
+        ToolTip.SetTip(_subEmittersToggle, "Show Sub-Emitter DAG Links & Trigger Origin Pulses");
         _overdrawToggle = VfxEditorTheme.MakeOverlayToggle("Overdraw", _model.ShowOverdraw, on => { if (!_syncingUi) _model.SetShowOverdraw(on); }, VfxEditorTheme.IconFlame, warnAccent: true);
         _lightingToggle = VfxEditorTheme.MakeOverlayToggle("Lighting", _model.ShowLighting, on => { if (!_syncingUi) _model.SetShowLighting(on); }, VfxEditorTheme.IconSun);
 
@@ -439,7 +445,7 @@ public sealed class VfxEditorWindow : Window
                  {
                      _playBtn, stepBack, stepFwd, _speedCombo, _loopToggle, timecodeChip,
                      UiEditorTheme.CreateSeparatorV(),
-                     _gridToggle, _boundsToggle, _overdrawToggle, _lightingToggle, resetCam,
+                     _gridToggle, _boundsToggle, _gizmosToggle, _subEmittersToggle, _overdrawToggle, _lightingToggle, resetCam,
                  })
         {
             _authorToolbarGroup.Children.Add(c);
@@ -830,6 +836,8 @@ public sealed class VfxEditorWindow : Window
             _loopToggle.IsChecked = _model.LoopPlayback; VfxEditorTheme.ApplyToggleStyle(_loopToggle);
             _gridToggle.IsChecked = _model.ShowGrid; VfxEditorTheme.ApplyToggleStyle(_gridToggle);
             _boundsToggle.IsChecked = _model.ShowBounds; VfxEditorTheme.ApplyToggleStyle(_boundsToggle);
+            _gizmosToggle.IsChecked = _model.ShowGizmos; VfxEditorTheme.ApplyToggleStyle(_gizmosToggle);
+            _subEmittersToggle.IsChecked = _model.ShowSubEmitters; VfxEditorTheme.ApplyToggleStyle(_subEmittersToggle);
             _overdrawToggle.IsChecked = _model.ShowOverdraw; VfxEditorTheme.ApplyToggleStyle(_overdrawToggle, warnAccent: true);
             _lightingToggle.IsChecked = _model.ShowLighting; VfxEditorTheme.ApplyToggleStyle(_lightingToggle);
 
