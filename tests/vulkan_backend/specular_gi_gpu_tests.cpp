@@ -716,6 +716,29 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
     CHECK(meanFloor[0] > 5.0f * meanFloor[2]);
   }
 
+  // 8. Continuous per-ray BOM-DDA off-screen mirror accuracy (no 16-axis ROMA Voronoi snapping):
+  // Split behind-camera wall into left-red (x < 0) and right-green (x >= 0); narrow +/-7.5 deg reflection rays
+  // across the mirror center must resolve symmetrically to red on the left and green on the right.
+  {
+    const std::array<RoomBox, 4> slabsSplitBehind{{
+        {.bmin = {-3.2f, -2.2f, -3.2f}, .bmax = {3.2f, -1.95f, 3.2f}, .normal = {0, 1, 0}, .albedo = {0.7f, 0.7f, 0.7f}},
+        {.bmin = {-3.2f, -2.0f, -3.2f}, .bmax = {3.2f, 2.0f, -2.95f}, .normal = {0, 0, 1}, .albedo = {0.5f, 0.5f, 0.5f}},
+        {.bmin = {-3.2f, -2.0f, 2.95f}, .bmax = {-0.05f, 2.0f, 3.2f}, .normal = {0, 0, -1},
+         .albedo = {0.9f, 0.05f, 0.05f}, .emissive = {4.0f, 0.04f, 0.04f}, .flags = 1U},
+        {.bmin = {0.05f, -2.0f, 2.95f}, .bmax = {3.2f, 2.0f, 3.2f}, .normal = {0, 0, -1},
+         .albedo = {0.05f, 0.9f, 0.05f}, .emissive = {0.04f, 4.0f, 0.04f}, .flags = 1U},
+    }};
+    const auto uploadSplit = buildRoomSurfaceCache(cfg, slabsSplitBehind, 4U, 4U);
+    const auto splitRad = runFrames(&uploadSplit, drawsMirrorBack, camFrontWall, 4U, 4, DiffuseGiMode::ProbeSurfel,
+                                    SpecularGiMode::Hybrid, SpecularGiDebugMode::SpecularGiOnly, nullptr);
+    const auto meanLeft = regionMean(splitRad, kExt, 56, 48, 70, 80);
+    const auto meanRight = regionMean(splitRad, kExt, 90, 48, 104, 80);
+    CHECK(meanLeft[0] > 1.0f);
+    CHECK(meanLeft[0] > 3.0f * meanLeft[1]);
+    CHECK(meanRight[1] > 1.0f);
+    CHECK(meanRight[1] > 3.0f * meanRight[0]);
+  }
+
   view.retire();
   pipeline.shutdown();
 }
