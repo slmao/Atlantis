@@ -238,6 +238,12 @@ public sealed partial class MainWindow
         _ => "Legacy (SSGI)",
     };
 
+    internal static string FormatSpecularGiLabel(string? mode) => mode switch
+    {
+        "hybrid" => "Hybrid (SSR + ROMA-2Z)",
+        _ => "Off (IBL Only)",
+    };
+
     private async Task<bool> RestartRuntimeWithRenderDocAsync(EditorWorker origin, EditorCamera? savedCamera) =>
         await RestartOwnedRuntimeAsync(
             origin,
@@ -289,6 +295,50 @@ public sealed partial class MainWindow
                 return restarted;
             },
             restartConsequence: $"Restarting the Runtime with Diffuse GI ({label}) replaces the running session.");
+        return restarted;
+    }
+
+    private async Task<bool> RestartRuntimeWithSpecularGiAsync(EditorWorker origin, EditorCamera? savedCamera, string targetMode)
+    {
+        string normalized = string.Equals(targetMode, "hybrid", StringComparison.OrdinalIgnoreCase) ? "hybrid" : "off";
+        string label = FormatSpecularGiLabel(normalized);
+        return await RestartOwnedRuntimeAsync(
+            origin,
+            savedCamera,
+            launch => launch with
+            {
+                RenderPath = normalized != "off" ? "deferred" : launch.RenderPath,
+                SpecularGiMode = normalized,
+            },
+            $"Restarting Runtime with Specular GI ({label})…",
+            "Could not switch Specular GI: ",
+            "specular-gi",
+            requireRenderDocReady: false);
+    }
+
+    internal async Task<bool> SwitchSpecularGiModeAsync(string targetMode)
+    {
+        if (_runtime is not { HasExited: false } || _worker is null || _shuttingDown ||
+            _referenceSessionFailed || _leaveInProgress || _recoveryDecision || PlaytestActive ||
+            _renderDocRestarting || _renderDocBusy)
+        {
+            return false;
+        }
+        string active = _runtime.Launch.SpecularGiMode ?? _options.SpecularGiMode ?? "off";
+        if (string.Equals(active, targetMode, StringComparison.OrdinalIgnoreCase)) return true;
+
+        EditorCamera? savedCamera = _sceneProjection is null && _cameraInitialized ? _camera.Copy() : null;
+        string label = FormatSpecularGiLabel(targetMode);
+        bool restarted = false;
+        await AskToLeave(
+            reopen: false,
+            transfer: null,
+            onRenderDocRestart: async origin =>
+            {
+                restarted = await RestartRuntimeWithSpecularGiAsync(origin, savedCamera, targetMode);
+                return restarted;
+            },
+            restartConsequence: $"Restarting the Runtime with Specular GI ({label}) replaces the running session.");
         return restarted;
     }
 
@@ -385,8 +435,9 @@ public sealed partial class MainWindow
             _sceneRetirement = RetireScene(priorRuntime, priorWorker, retired, pin: null, staged: false);
             promoted = true;
             _log.Write(string.Format(CultureInfo.InvariantCulture,
-                "{0}: promoted Runtime pid {1} (renderPath={2}, diffuseGi={3}) in {4:F0} ms",
-                logTag, _runtime.Pid, nextLaunch.RenderPath ?? "default", nextLaunch.DiffuseGiMode ?? "legacy", ms));
+                "{0}: promoted Runtime pid {1} (renderPath={2}, diffuseGi={3}, specularGi={4}) in {5:F0} ms",
+                logTag, _runtime.Pid, nextLaunch.RenderPath ?? "default", nextLaunch.DiffuseGiMode ?? "legacy",
+                nextLaunch.SpecularGiMode ?? "off", ms));
             return true;
         }
         catch (Exception error) when (error is IOException or TimeoutException or OperationCanceledException or GameplayException or InvalidOperationException)

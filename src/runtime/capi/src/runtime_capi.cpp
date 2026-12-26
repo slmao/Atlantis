@@ -364,12 +364,10 @@ void observePlatformEvent(const atlantis::platform::PlatformEvent& event, void* 
     }
     std::optional<atlantis::runtime::RenderPath> requestedRenderPath;
     atlantis::runtime::DiffuseGiMode requestedDiffuseGi = atlantis::runtime::DiffuseGiMode::Legacy;
+    atlantis::runtime::SpecularGiMode requestedSpecularGi = atlantis::runtime::SpecularGiMode::Off;
     if (render_options != nullptr) {
       if (render_options->struct_size != sizeof(AtlantisRenderOptions)) {
         return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "render_options.struct_size mismatch");
-      }
-      if (render_options->reserved != 0u) {
-        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "render_options.reserved must be 0");
       }
       switch (render_options->render_path) {
         case ATLANTIS_RENDER_PATH_DEFAULT:
@@ -400,10 +398,25 @@ void observePlatformEvent(const atlantis::platform::PlatformEvent& event, void* 
         default:
           return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "render_options.diffuse_gi_mode out of range");
       }
+      switch (render_options->specular_gi_mode) {
+        case ATLANTIS_SPECULAR_GI_OFF:
+          requestedSpecularGi = atlantis::runtime::SpecularGiMode::Off;
+          break;
+        case ATLANTIS_SPECULAR_GI_HYBRID:
+          requestedSpecularGi = atlantis::runtime::SpecularGiMode::Hybrid;
+          break;
+        default:
+          return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "render_options.specular_gi_mode out of range");
+      }
       if (requestedDiffuseGi != atlantis::runtime::DiffuseGiMode::Legacy &&
           requestedRenderPath != atlantis::runtime::RenderPath::Deferred) {
         return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
                         "ProbeWorld/ProbeHybrid/ProbeSurfel diffuse GI requires ATLANTIS_RENDER_PATH_DEFERRED");
+      }
+      if (requestedSpecularGi != atlantis::runtime::SpecularGiMode::Off &&
+          requestedRenderPath != atlantis::runtime::RenderPath::Deferred) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                        "Hybrid specular GI requires ATLANTIS_RENDER_PATH_DEFERRED");
       }
     }
     if (!isNonEmpty(config->catalog_path)) {
@@ -433,6 +446,7 @@ void observePlatformEvent(const atlantis::platform::PlatformEvent& event, void* 
     }
     boot.renderPath = requestedRenderPath;
     boot.diffuseGiMode = requestedDiffuseGi;
+    boot.specularGiMode = requestedSpecularGi;
     boot.assetArtifactPath = resolveSdk(nullptr, "assets/minimal_cube.amesh");
     boot.assetMetadataPath = resolveSdk(nullptr, "assets/minimal_cube.amesh.meta");
     boot.assetCatalogPath = config->catalog_path;

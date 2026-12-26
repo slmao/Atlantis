@@ -117,7 +117,8 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
             int rc;
             nint handle;
             bool useExtendedCreate = options.RenderPath != RenderPath.Default ||
-                                     options.DiffuseGiMode != DiffuseGiMode.Legacy;
+                                     options.DiffuseGiMode != DiffuseGiMode.Legacy ||
+                                     options.SpecularGiMode != SpecularGiMode.Off;
             if (!useExtendedCreate)
             {
                 rc = NativeMethods.atlantis_rt_create(in cfg, out handle);
@@ -127,18 +128,20 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
             else
             {
                 NativeMethods.atlantis_rt_abi_version(out uint abiMajor, out uint abiMinor, out _);
-                uint requiredMinor = options.DiffuseGiMode == DiffuseGiMode.ProbeSurfel ? 22u : 18u;
+                uint requiredMinor = options.SpecularGiMode != SpecularGiMode.Off
+                    ? 24u
+                    : (options.DiffuseGiMode == DiffuseGiMode.ProbeSurfel ? 22u : 18u);
                 if (abiMajor != NativeMethods.ExpectedAbiMajor || abiMinor < requiredMinor)
                 {
                     return (null,
-                        $"RenderPath.{options.RenderPath} / DiffuseGiMode.{options.DiffuseGiMode} requires atlantis_runtime_capi >= 1.{requiredMinor} (found {abiMajor}.{abiMinor}).");
+                        $"RenderPath.{options.RenderPath} / DiffuseGiMode.{options.DiffuseGiMode} / SpecularGiMode.{options.SpecularGiMode} requires atlantis_runtime_capi >= 1.{requiredMinor} (found {abiMajor}.{abiMinor}).");
                 }
                 var renderOpts = new NativeRenderOptions
                 {
                     StructSize = (uint)sizeof(NativeRenderOptions),
                     RenderPath = (uint)options.RenderPath,
                     DiffuseGiMode = (uint)options.DiffuseGiMode,
-                    Reserved = 0u,
+                    SpecularGiMode = (uint)options.SpecularGiMode,
                 };
                 rc = NativeMethods.atlantis_rt_create_ex(in cfg, in renderOpts, out handle);
                 if (rc != (int)NativeResult.Ok || handle == nint.Zero)

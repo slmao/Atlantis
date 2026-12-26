@@ -618,14 +618,14 @@ internal struct NativeLodStats
             PrimaryLodCulled, GlobalLodBias, ForcedLod);
 }
 
-// 16-byte sequential layout matching AtlantisRenderOptions in atlantis_runtime_capi.h (Spec 0286 R1 / C ABI v1.18).
+// 16-byte sequential layout matching AtlantisRenderOptions in atlantis_runtime_capi.h (Specs 0286/0317 / C ABI v1.18/v1.24).
 [StructLayout(LayoutKind.Sequential)]
 internal struct NativeRenderOptions
 {
     public uint StructSize;
     public uint RenderPath;
     public uint DiffuseGiMode;
-    public uint Reserved;
+    public uint SpecularGiMode;
 }
 
 internal enum NativeVfxCommandKind : uint

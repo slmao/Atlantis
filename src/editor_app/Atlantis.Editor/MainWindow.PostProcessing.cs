@@ -246,6 +246,7 @@ public sealed partial class MainWindow
     {
         string activeRenderPath = _runtime?.Launch.RenderPath ?? _options.RenderPath ?? "forward";
         string activeDiffuseGi = _runtime?.Launch.DiffuseGiMode ?? _options.DiffuseGiMode ?? "legacy";
+        string activeSpecularGi = _runtime?.Launch.SpecularGiMode ?? _options.SpecularGiMode ?? "off";
         bool isDeferred = string.Equals(activeRenderPath, "deferred", StringComparison.OrdinalIgnoreCase);
         string pathText = isDeferred ? "Deferred" : "Forward";
         var pathLabel = new TextBlock
@@ -270,8 +271,8 @@ public sealed partial class MainWindow
         AutomationProperties.SetName(pathLabel, "Scene Render Path text");
         ToolTip.SetTip(pathPill,
             "Active render path (--render-path forward|deferred).\n" +
-            "Selecting a Probe Diffuse GI mode restarts the owned Runtime in Deferred mode.\n" +
-            "Reflections use IBL environment lighting + single-pane Planar Reflection (SSR is not implemented).");
+            "Selecting Probe Diffuse GI or Hybrid Specular GI restarts the owned Runtime in Deferred mode.\n" +
+            "Reflections support IBL, Deferred Hybrid Specular GI (SSR + ROMA-2Z), and single-pane Planar Reflection.");
 
         string[] giModes = ["legacy", "probe-world", "probe-hybrid", "probe-surfel"];
         int activeGiIndex = Array.FindIndex(giModes, m => string.Equals(m, activeDiffuseGi, StringComparison.OrdinalIgnoreCase));
@@ -313,6 +314,45 @@ public sealed partial class MainWindow
             }
         };
         var giRow = EditorVisuals.Columns("Auto,*", giLabel, giCombo);
+
+        string[] specGiModes = ["off", "hybrid"];
+        int activeSpecGiIndex = Array.FindIndex(specGiModes, m => string.Equals(m, activeSpecularGi, StringComparison.OrdinalIgnoreCase));
+        if (activeSpecGiIndex < 0) activeSpecGiIndex = 0;
+
+        var specGiLabel = EditorVisuals.Secondary("Specular GI");
+        specGiLabel.VerticalAlignment = VerticalAlignment.Center;
+        var specGiCombo = new ComboBox
+        {
+            ItemsSource = specGiModes.Select(FormatSpecularGiLabel).ToArray(),
+            SelectedIndex = activeSpecGiIndex,
+            MinHeight = 24,
+            FontSize = 11,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            IsEnabled = canSwitchGi,
+        };
+        AutomationProperties.SetName(specGiCombo, "Scene Specular GI");
+        ToolTip.SetShowOnDisabled(specGiCombo, true);
+        ToolTip.SetTip(specGiCombo, canSwitchGi
+            ? "Real-time Specular GI mode (--specular-gi). Changing mode restarts the Editor's Runtime while preserving camera pose (Hybrid automatically enables Deferred)."
+            : "Specular GI switching requires an idle Editor-owned Runtime.");
+        bool syncingSpecGiCombo = false;
+        specGiCombo.SelectionChanged += async (_, _) =>
+        {
+            if (syncingSpecGiCombo || specGiCombo.SelectedIndex < 0 || specGiCombo.SelectedIndex >= specGiModes.Length) return;
+            string targetMode = specGiModes[specGiCombo.SelectedIndex];
+            string currentMode = _runtime?.Launch.SpecularGiMode ?? _options.SpecularGiMode ?? "off";
+            if (string.Equals(targetMode, currentMode, StringComparison.OrdinalIgnoreCase)) return;
+            bool ok = await SwitchSpecularGiModeAsync(targetMode);
+            if (!ok && !_shuttingDown)
+            {
+                syncingSpecGiCombo = true;
+                string reverted = _runtime?.Launch.SpecularGiMode ?? _options.SpecularGiMode ?? "off";
+                int revertIdx = Array.FindIndex(specGiModes, m => string.Equals(m, reverted, StringComparison.OrdinalIgnoreCase));
+                specGiCombo.SelectedIndex = revertIdx >= 0 ? revertIdx : 0;
+                syncingSpecGiCombo = false;
+            }
+        };
+        var specGiRow = EditorVisuals.Columns("Auto,*", specGiLabel, specGiCombo);
 
         var envLabel = EditorVisuals.Secondary("Environment (IBL)");
         envLabel.VerticalAlignment = VerticalAlignment.Center;
@@ -399,7 +439,7 @@ public sealed partial class MainWindow
         }
 
         var cardHeader = EditorVisuals.Columns("*,Auto", EditorVisuals.Heading("Scene Rendering", 14), pathPill);
-        return EditorVisuals.Group(cardHeader, EditorVisuals.Stack(8, giRow, envRow, new Separator(), reflBlock));
+        return EditorVisuals.Group(cardHeader, EditorVisuals.Stack(8, giRow, specGiRow, envRow, new Separator(), reflBlock));
     }
 
     private void SubmitPlanarReflection(PostProcessingView view, EntityGuid targetNode, bool enable)
