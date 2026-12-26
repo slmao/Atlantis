@@ -906,6 +906,20 @@ struct AnimCliResult {
   return fname.ends_with(".vfx.json");
 }
 
+[[nodiscard]] bool isVfxTextureFileName(std::string_view fname) noexcept {
+  const auto endsWithCaseInsensitive = [](std::string_view s, std::string_view suffix) noexcept {
+    if (s.size() < suffix.size()) return false;
+    const std::size_t off = s.size() - suffix.size();
+    for (std::size_t i = 0U; i < suffix.size(); ++i) {
+      const char c = s[off + i];
+      const char lower = (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+      if (lower != suffix[i]) return false;
+    }
+    return true;
+  };
+  return endsWithCaseInsensitive(fname, ".png") || endsWithCaseInsensitive(fname, ".atex");
+}
+
 [[nodiscard]] bool hasProjectVfxAssets(const fs::path& projectRoot) {
   std::error_code ec;
   const fs::path assetsDir = projectRoot / "assets";
@@ -1371,7 +1385,7 @@ bool isAnimCacheFresh(const fs::path& animOutDir, std::string_view expectedStamp
 
 std::string computeVfxCacheStamp(const fs::path& sdkRoot, const pm::SdkManifest& sdk, const fs::path& projectRoot) {
   std::ostringstream ss;
-  ss << "vfx_stamp_v1\n";
+  ss << "vfx_stamp_v2\n";
   ss << "engine=" << pm::toString(sdk.engineVersion) << '\n';
   if (sdk.tools.vfxTool.has_value()) {
     ss << "tool=" << fileStampToken(sdkRoot / fs::path(*sdk.tools.vfxTool)) << '\n';
@@ -1399,6 +1413,29 @@ std::string computeVfxCacheStamp(const fs::path& sdkRoot, const pm::SdkManifest&
   std::sort(files.begin(), files.end());
   for (const fs::path& f : files) {
     ss << "vfx=" << fs::relative(f, projectRoot, ec).generic_string() << '|' << fileStampToken(f) << '\n';
+  }
+  // Spec 0318 R4 / ADR 0352: Track .png and .atex texture assets under VFX/texture roots
+  // so texture-only edits invalidate the incremental VFX package cache without letting
+  // unrelated assets/ui/** PNG edits thrash VFX builds.
+  std::vector<fs::path> texFiles;
+  const std::array<fs::path, 4> texRoots = {
+      projectRoot / "assets" / "vfx",
+      projectRoot / "assets" / "textures",
+      projectRoot / "content" / "vfx",
+      projectRoot / "content" / "textures",
+  };
+  for (const fs::path& dir : texRoots) {
+    if (!fs::is_directory(dir, ec)) continue;
+    for (const auto& entry : fs::recursive_directory_iterator(dir, ec)) {
+      if (!entry.is_regular_file(ec)) continue;
+      if (isVfxTextureFileName(entry.path().filename().string())) {
+        texFiles.push_back(entry.path());
+      }
+    }
+  }
+  std::sort(texFiles.begin(), texFiles.end());
+  for (const fs::path& f : texFiles) {
+    ss << "vfx_tex=" << fs::relative(f, projectRoot, ec).generic_string() << '|' << fileStampToken(f) << '\n';
   }
   return ss.str();
 }

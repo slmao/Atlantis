@@ -516,6 +516,28 @@ public static partial class Program
                   MathF.Abs(updatedEm.FlipbookFps - 18.0f) < 1e-3f && updatedEm.FlipbookBlend && updatedEm.TextureNearestFilter,
                 "vfx-0316: CommitFlipbookSettings + CommitTextureNearestFilter commit atomically");
 
+            // Spec 0318 R1 & R3: Workspace PrepareVulkanPreviewAvfx + ExportHotReloadAvfx emit .avfx.textures sidecar
+            // with loaded projectRoot/catalog, and Flipbook evaluator progresses across simulated ticks.
+            string prevOutDir = Path.Combine(tmpDir, "studio_preview_out");
+            (bool prepOk, string? prepAvfx, string prepMsg) = wsTex.PrepareVulkanPreviewAvfx(prevOutDir);
+            string prepSidecar = VfxRuntimePreviewLauncher.GetPreviewTextureSidecarPath(prepAvfx ?? "");
+            Check(prepOk && prepAvfx is not null && File.Exists(prepAvfx) && File.Exists(prepSidecar),
+                $"vfx-0318: PrepareVulkanPreviewAvfx stages sibling .avfx.textures sidecar ({prepMsg})");
+
+            (bool hrOk, string? hrAvfx, string hrMsg) = wsTex.ExportHotReloadAvfx(prevOutDir);
+            string hrSidecar = VfxRuntimePreviewLauncher.GetPreviewTextureSidecarPath(hrAvfx ?? "");
+            Check(hrOk && hrAvfx is not null && File.Exists(hrAvfx) && File.Exists(hrSidecar),
+                $"vfx-0318: ExportHotReloadAvfx stages sibling .avfx.textures sidecar ({hrMsg})");
+
+            wsTex.SeekTick(12);
+            (VfxTickSnapshot texSnap, _) = wsTex.EvaluateCurrentTick();
+            Check(texSnap.Particles.Count > 0 && texSnap.Particles.Any(static p => p.AgeSeconds > 0.0f),
+                "vfx-0318: EvaluateCurrentTick exposes non-zero AgeSeconds/NormalizedAge for Flipbook viewport");
+            VfxSimulatedParticle sampleP = texSnap.Particles.First(static p => p.AgeSeconds > 0.0f);
+            var (fbF0, fbF1, _) = VfxCpuSimulator.EvaluateFlipbookFrame(updatedEm, sampleP.NormalizedAge, sampleP.AgeSeconds);
+            Check(fbF0 >= 0 && fbF0 < 8 && fbF1 == (fbF0 + 1) % 8,
+                "vfx-0318: EvaluateFlipbookFrame computes valid wrapped Flipbook frame pair on live simulated particle");
+
             wsTex.Undo(); // undo nearest
             wsTex.Undo(); // undo flipbook
             wsTex.Undo(); // undo texture binding
@@ -523,6 +545,11 @@ public static partial class Program
                   wsTex.ActiveDocument.FindEmitter(texEmId)!.FlipbookCols == 1 &&
                   !wsTex.ActiveDocument.FindEmitter(texEmId)!.TextureNearestFilter,
                 "vfx-0316: Undo cleanly reverts nearest filter, flipbook settings, and texture binding");
+
+            // After Undo removes the texture binding, ExportHotReloadAvfx clears the stale .avfx.textures sidecar.
+            (bool hrClearOk, string? hrClearAvfx, _) = wsTex.ExportHotReloadAvfx(prevOutDir);
+            Check(hrClearOk && hrClearAvfx == hrAvfx && !File.Exists(hrSidecar),
+                "vfx-0318: ExportHotReloadAvfx removes stale .avfx.textures sidecar when texture binding is undone");
         }
         finally
         {

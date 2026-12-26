@@ -1,3 +1,5 @@
+#include "../../src/runtime/vfx_preview_textures.h"
+
 #include <atlantis/asset_system/vfx_artifact.h>
 #include <atlantis/runtime/vfx_evaluator.h>
 #include <atlantis/runtime/vfx_host.h>
@@ -6,8 +8,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 using namespace atlantis::asset_system;
@@ -979,4 +985,229 @@ TEST_CASE("Spec 0302 R5 & R7: Early device compute capability fallback, split CP
     CHECK(host.snapshot().gpuEmitters.empty());
     CHECK(afterStats.gpuFallbackReason == VfxGpuFallbackReason::DeviceComputeUnsupported);
   }
+}
+
+namespace {
+
+void appendU32Le(std::vector<std::byte>& out, std::uint32_t v) {
+  out.push_back(static_cast<std::byte>(v & 0xFFU));
+  out.push_back(static_cast<std::byte>((v >> 8U) & 0xFFU));
+  out.push_back(static_cast<std::byte>((v >> 16U) & 0xFFU));
+  out.push_back(static_cast<std::byte>((v >> 24U) & 0xFFU));
+}
+
+std::vector<std::byte> buildPreviewSidecar(
+    const std::vector<VfxPreviewTextureEntry>& entries, std::uint32_t version = kVfxPreviewTextureSidecarVersion) {
+  std::vector<std::byte> buf;
+  constexpr std::array<char, 8> kMagic = {'A', 'T', 'L', 'V', 'F', 'X', 'T', '\0'};
+  for (char c : kMagic) {
+    buf.push_back(static_cast<std::byte>(static_cast<unsigned char>(c)));
+  }
+  appendU32Le(buf, version);
+  appendU32Le(buf, static_cast<std::uint32_t>(entries.size()));
+  for (const auto& e : entries) {
+    appendU32Le(buf, e.logicalSlot);
+    appendU32Le(buf, e.width);
+    appendU32Le(buf, e.height);
+    appendU32Le(buf, e.nearestFilter ? kVfxPreviewTextureFlagNearest : 0U);
+    for (std::uint8_t px : e.rgbaPixels) {
+      buf.push_back(static_cast<std::byte>(px));
+    }
+  }
+  return buf;
+}
+
+}  // namespace
+
+TEST_CASE("Spec 0318 R2: Preview texture sidecar parser validates format, slots, dimensions, flags, and bounds",
+          "[runtime][vfx]") {
+  // 1. Valid two-entry sidecar (linear + nearest).
+  VfxPreviewTextureEntry e1{.logicalSlot = 1U, .width = 2U, .height = 2U, .nearestFilter = false, .rgbaPixels = std::vector<std::uint8_t>(16U, 0xAAU)};
+  VfxPreviewTextureEntry e2{.logicalSlot = 4U, .width = 1U, .height = 2U, .nearestFilter = true, .rgbaPixels = std::vector<std::uint8_t>(8U, 0x55U)};
+  const std::vector<std::byte> validBytes = buildPreviewSidecar({e1, e2});
+  const auto parsed = parseVfxPreviewTextureSidecar(validBytes);
+  REQUIRE(parsed.isOk());
+  REQUIRE(parsed.value().size() == 2U);
+  CHECK(parsed.value()[0].logicalSlot == 1U);
+  CHECK_FALSE(parsed.value()[0].nearestFilter);
+  CHECK(parsed.value()[0].rgbaPixels.size() == 16U);
+  CHECK(parsed.value()[1].logicalSlot == 4U);
+  CHECK(parsed.value()[1].nearestFilter);
+  CHECK(parsed.value()[1].rgbaPixels.size() == 8U);
+
+  // 2. TooSmall & BadMagic & UnsupportedVersion.
+  CHECK(parseVfxPreviewTextureSidecar(std::span<const std::byte>(validBytes.data(), 12U)).error() ==
+        VfxPreviewTextureError::TooSmall);
+  std::vector<std::byte> badMagic = validBytes;
+  badMagic[0] = std::byte{'X'};
+  CHECK(parseVfxPreviewTextureSidecar(badMagic).error() == VfxPreviewTextureError::BadMagic);
+  CHECK(parseVfxPreviewTextureSidecar(buildPreviewSidecar({e1}, 2U)).error() ==
+        VfxPreviewTextureError::UnsupportedVersion);
+
+  // 3. TooManyEntries (>63).
+  std::vector<std::byte> tooMany = buildPreviewSidecar({});
+  tooMany[12] = std::byte{64};
+  CHECK(parseVfxPreviewTextureSidecar(tooMany).error() == VfxPreviewTextureError::TooManyEntries);
+
+  // 4. InvalidSlot (0 and 64) & DuplicateSlot.
+  VfxPreviewTextureEntry slotZero = e1;
+  slotZero.logicalSlot = 0U;
+  CHECK(parseVfxPreviewTextureSidecar(buildPreviewSidecar({slotZero})).error() == VfxPreviewTextureError::InvalidSlot);
+  VfxPreviewTextureEntry slot64 = e1;
+  slot64.logicalSlot = 64U;
+  CHECK(parseVfxPreviewTextureSidecar(buildPreviewSidecar({slot64})).error() == VfxPreviewTextureError::InvalidSlot);
+  CHECK(parseVfxPreviewTextureSidecar(buildPreviewSidecar({e1, e1})).error() == VfxPreviewTextureError::DuplicateSlot);
+
+  // 5. InvalidDimensions (0 or >2048).
+  VfxPreviewTextureEntry badDim = e1;
+  badDim.width = 0U;
+  badDim.rgbaPixels.clear();
+  CHECK(parseVfxPreviewTextureSidecar(buildPreviewSidecar({badDim})).error() ==
+        VfxPreviewTextureError::InvalidDimensions);
+  badDim.width = VfxHost::kMaxTextureDim + 1U;
+  CHECK(parseVfxPreviewTextureSidecar(buildPreviewSidecar({badDim})).error() ==
+        VfxPreviewTextureError::InvalidDimensions);
+
+  // 6. InvalidFlags (reserved upper bit set).
+  std::vector<std::byte> badFlags = buildPreviewSidecar({e1});
+  badFlags[16U + 12U] = std::byte{0x02};
+  CHECK(parseVfxPreviewTextureSidecar(badFlags).error() == VfxPreviewTextureError::InvalidFlags);
+
+  // 7. TruncatedData & TrailingData.
+  CHECK(parseVfxPreviewTextureSidecar(std::span<const std::byte>(validBytes.data(), validBytes.size() - 1U)).error() ==
+        VfxPreviewTextureError::TruncatedData);
+  std::vector<std::byte> withTrail = validBytes;
+  withTrail.push_back(std::byte{0});
+  CHECK(parseVfxPreviewTextureSidecar(withTrail).error() == VfxPreviewTextureError::TrailingData);
+}
+
+TEST_CASE("Spec 0318 R2: Preview texture upload, emitter slot rebinding, hot-reload swap, and rollback",
+          "[runtime][vfx]") {
+  const auto uniqueSuffix = std::to_string(
+      std::chrono::steady_clock::now().time_since_epoch().count());
+  const std::filesystem::path tmpDir =
+      std::filesystem::temp_directory_path() / ("atlantis_vfx_0318_rt_" + uniqueSuffix);
+  std::filesystem::create_directories(tmpDir);
+  struct Cleanup {
+    std::filesystem::path dir;
+    ~Cleanup() {
+      std::error_code ec;
+      std::filesystem::remove_all(dir, ec);
+    }
+  } cleanup{tmpDir};
+
+  const std::filesystem::path avfxPath = tmpDir / "preview_fx.avfx";
+  const std::filesystem::path sidecarPath = vfxPreviewTextureSidecarPath(avfxPath);
+
+  VfxHost host;
+  VfxProgram prog = makeSmokeColumnProgram();
+  prog.emitters[0].proceduralShape = VfxProceduralShape::Texture;
+  prog.emitters[0].textureSlotIndex = 1U;
+
+  // 1. Missing sidecar succeeds with 0 uploaded textures and preserves emitter slot index.
+  std::vector<std::uint32_t> handles;
+  {
+    VfxProgram copy = prog;
+    const auto res = uploadAndRebindPreviewTextures(host, avfxPath, copy, handles);
+    REQUIRE(res.isOk());
+    CHECK(res.value() == 0U);
+    CHECK(handles.empty());
+    CHECK(copy.emitters[0].textureSlotIndex == 1U);
+  }
+
+  // 2. Valid sidecar uploads RGBA8 into VfxHost, rebinds logical slot 1 -> live generational handle,
+  // and passes the live handle through buildPreparedViewCpu().
+  const VfxPreviewTextureEntry texA{
+      .logicalSlot = 1U,
+      .width = 4U,
+      .height = 4U,
+      .nearestFilter = false,
+      .rgbaPixels = std::vector<std::uint8_t>(4U * 4U * 4U, 255U),
+  };
+  {
+    const std::vector<std::byte> sidecarBytes = buildPreviewSidecar({texA});
+    std::ofstream out(sidecarPath, std::ios::binary | std::ios::trunc);
+    REQUIRE(out.good());
+    out.write(reinterpret_cast<const char*>(sidecarBytes.data()), static_cast<std::streamsize>(sidecarBytes.size()));
+  }
+
+  VfxProgram boundProg = prog;
+  const auto up1 = uploadAndRebindPreviewTextures(host, avfxPath, boundProg, handles);
+  REQUIRE(up1.isOk());
+  REQUIRE(up1.value() == 1U);
+  REQUIRE(handles.size() == 1U);
+  const std::uint32_t genHandle1 = handles[0];
+  CHECK(host.isValidTextureHandle(genHandle1));
+  CHECK(boundProg.emitters[0].textureSlotIndex == genHandle1);
+
+  const auto progHandle = host.registerProgram(std::move(boundProg));
+  REQUIRE(progHandle.has_value());
+  REQUIRE(host.playOneShot(*progHandle, {}).has_value());
+  host.stepExactTicks(5U);
+  const PreparedVfxViewCpu view1 = host.buildPreparedViewCpu({0.0f, 1.5f, 4.0f});
+  REQUIRE_FALSE(view1.blendEntries.empty());
+  CHECK(view1.blendEntries[0].textureHandle == genHandle1);
+
+  // 3. Hot-reload swap: replace sidecar with a new nearest-filtered texture, reloadProgram, release old handles.
+  const VfxPreviewTextureEntry texB{
+      .logicalSlot = 1U,
+      .width = 2U,
+      .height = 2U,
+      .nearestFilter = true,
+      .rgbaPixels = std::vector<std::uint8_t>(2U * 2U * 4U, 180U),
+  };
+  {
+    const std::vector<std::byte> sidecarBytes = buildPreviewSidecar({texB});
+    std::ofstream out(sidecarPath, std::ios::binary | std::ios::trunc);
+    REQUIRE(out.good());
+    out.write(reinterpret_cast<const char*>(sidecarBytes.data()), static_cast<std::streamsize>(sidecarBytes.size()));
+  }
+  VfxProgram reloadProg = prog;
+  std::vector<std::uint32_t> nextHandles;
+  const auto up2 = uploadAndRebindPreviewTextures(host, avfxPath, reloadProg, nextHandles);
+  REQUIRE(up2.isOk());
+  REQUIRE(nextHandles.size() == 1U);
+  const std::uint32_t genHandle2 = nextHandles[0];
+  CHECK(genHandle2 != genHandle1);
+  CHECK(reloadProg.emitters[0].textureSlotIndex == genHandle2);
+  REQUIRE(host.reloadProgram(*progHandle, std::move(reloadProg)));
+  releasePreviewTextures(host, handles);
+  handles = std::move(nextHandles);
+  CHECK_FALSE(host.isValidTextureHandle(genHandle1));
+  CHECK(host.isValidTextureHandle(genHandle2));
+
+  // 4. Upload capacity exhaustion rolls back partial uploads cleanly (no leaked VfxHost slots).
+  std::vector<std::uint32_t> fillerHandles;
+  const std::vector<std::uint8_t> px1(4U, 255U);
+  // Leave exactly 1 free slot out of kMaxTextures (128), while sidecar requests 2 textures.
+  while (fillerHandles.size() + handles.size() + 1U < VfxHost::kMaxTextures) {
+    const auto fh = host.registerTextureRgba8(1U, 1U, px1, false);
+    REQUIRE(fh.has_value());
+    fillerHandles.push_back(*fh);
+  }
+  {
+    VfxPreviewTextureEntry t1 = texB;
+    t1.logicalSlot = 1U;
+    VfxPreviewTextureEntry t2 = texB;
+    t2.logicalSlot = 2U;
+    const std::vector<std::byte> twoBytes = buildPreviewSidecar({t1, t2});
+    std::ofstream out(sidecarPath, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(twoBytes.data()), static_cast<std::streamsize>(twoBytes.size()));
+  }
+  VfxProgram failProg = prog;
+  std::vector<std::uint32_t> failedHandles;
+  const auto upFail = uploadAndRebindPreviewTextures(host, avfxPath, failProg, failedHandles);
+  REQUIRE(upFail.isErr());
+  CHECK(upFail.error() == VfxPreviewTextureError::UploadFailed);
+  CHECK(failedHandles.empty());
+  // That 1 remaining free slot must still be available (proving rollback freed the first entry!).
+  const auto probe = host.registerTextureRgba8(1U, 1U, px1, false);
+  REQUIRE(probe.has_value());
+  CHECK(host.releaseTexture(*probe));
+
+  // Clean shutdown teardown: release program first, then textures.
+  CHECK(host.releaseProgram(*progHandle));
+  releasePreviewTextures(host, handles);
+  releasePreviewTextures(host, fillerHandles);
+  CHECK_FALSE(host.isValidTextureHandle(genHandle2));
 }

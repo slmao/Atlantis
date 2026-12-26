@@ -794,11 +794,38 @@ TEST_CASE("computeVfxCacheStamp, isVfxCacheFresh, iteration_report vfx fields, a
   CHECK(stamp2 != stamp1);
   CHECK_FALSE(pcli::isVfxCacheFresh(vfxOut, stamp2));
 
-  // Mutating assets/asset_catalog.txt also invalidates cache stamp (StaticMesh GUID dependency).
+  // Mutating assets/asset_catalog.txt also invalidates cache stamp (StaticMesh / texture GUID dependency).
   REQUIRE(writeFile(projRoot / "assets" / "asset_catalog.txt",
                     "atlantis_asset_catalog_source_version: 1\nentry_count: 1\n"));
   const std::string stamp3 = pcli::computeVfxCacheStamp(sdkRoot, sdk, projRoot);
   CHECK(stamp3 != stamp2);
+  CHECK(stamp3.starts_with("vfx_stamp_v2\n"));
+
+  // Spec 0318 R4: Adding or mutating .png/.atex textures under assets/vfx, assets/textures, or content/vfx
+  // invalidates the VFX incremental cache stamp, while unrelated assets/ui/*.png edits do NOT thrash it.
+  REQUIRE(writeFile(vfxSrc / "textures" / "spark.png", "png-v1"));
+  const std::string stamp4 = pcli::computeVfxCacheStamp(sdkRoot, sdk, projRoot);
+  CHECK(stamp4 != stamp3);
+  CHECK(stamp4.find("vfx_tex=assets/vfx/textures/spark.png|") != std::string::npos);
+
+  REQUIRE(writeFile(vfxSrc / "textures" / "spark.png", "png-v2-modified-bytes"));
+  const std::string stamp5 = pcli::computeVfxCacheStamp(sdkRoot, sdk, projRoot);
+  CHECK(stamp5 != stamp4);
+
+  REQUIRE(writeFile(projRoot / "assets" / "textures" / "beam.ATEX", "atex-v1"));
+  const std::string stamp6 = pcli::computeVfxCacheStamp(sdkRoot, sdk, projRoot);
+  CHECK(stamp6 != stamp5);
+  CHECK(stamp6.find("vfx_tex=assets/textures/beam.ATEX|") != std::string::npos);
+
+  REQUIRE(writeFile(projRoot / "content" / "vfx" / "smoke.png", "content-vfx-png"));
+  const std::string stamp7 = pcli::computeVfxCacheStamp(sdkRoot, sdk, projRoot);
+  CHECK(stamp7 != stamp6);
+  CHECK(stamp7.find("vfx_tex=content/vfx/smoke.png|") != std::string::npos);
+
+  // Unrelated UI PNG under assets/ui/ must NOT invalidate the VFX cache stamp!
+  REQUIRE(writeFile(projRoot / "assets" / "ui" / "hud_icon.png", "ui-png-v1"));
+  const std::string stamp8 = pcli::computeVfxCacheStamp(sdkRoot, sdk, projRoot);
+  CHECK(stamp8 == stamp7);
 
   pcli::IterationTimingReport rep;
   rep.command = "build";
@@ -809,11 +836,14 @@ TEST_CASE("computeVfxCacheStamp, isVfxCacheFresh, iteration_report vfx fields, a
   CHECK(json.find("\"vfxMs\":6.75") != std::string::npos);
   CHECK(json.find("\"vfxCached\":true") != std::string::npos);
 
-  // Publish boundary enforcement for VFX authoring/CLI binaries and raw .vfx.json sources (ADR 0344).
+  // Publish boundary enforcement for VFX authoring/CLI binaries and raw .vfx.json sources (ADR 0344),
+  // while explicitly allowing staged cooked/vfx_package/textures/*.{png,atex} (Spec 0316-0318).
   const fs::path cleanPkg = tmp.path / "clean_vfx_pkg";
   REQUIRE(writeFile(cleanPkg / "Atlantis.Engine.dll", "ok"));
   REQUIRE(writeFile(cleanPkg / "cooked" / "vfx_package" / "vfx_package.manifest.json", "{}"));
   REQUIRE(writeFile(cleanPkg / "cooked" / "vfx_package" / "fx_impact_metal.avfx", "AVFX"));
+  REQUIRE(writeFile(cleanPkg / "cooked" / "vfx_package" / "textures" / "spark.png", "PNG"));
+  REQUIRE(writeFile(cleanPkg / "cooked" / "vfx_package" / "textures" / "beam.atex", "ATLTEX"));
   CHECK_FALSE(pcli::findForbiddenPublishedAuthoringBinary(cleanPkg).has_value());
 
   const fs::path badVfxAuth = tmp.path / "bad_vfx_auth";

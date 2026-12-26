@@ -108,7 +108,7 @@ internal static class Program
             }
             if (command == "preview-vulkan")
             {
-                return RunPreviewVulkan(filePath, template, runtimePath, captureDir, ticksCsv, seedOverride, renderPath);
+                return RunPreviewVulkan(filePath, template, runtimePath, captureDir, ticksCsv, seedOverride, renderPath, dirPath, catalogPath);
             }
 
             if (!string.IsNullOrWhiteSpace(sessionPath))
@@ -311,11 +311,22 @@ internal static class Program
         string? captureDir,
         string? ticksCsv,
         uint? seedOverride,
-        string? renderPath)
+        string? renderPath,
+        string? projectDir,
+        string? catalogPath)
     {
         VfxEffectDocument doc = !string.IsNullOrWhiteSpace(filePath)
             ? VfxEffectDocument.Deserialize(File.ReadAllText(filePath, Encoding.UTF8))
             : VfxEffectDocument.CreateFromTemplate(template ?? "firework_burst");
+
+        string? resolvedProjectRoot = !string.IsNullOrWhiteSpace(projectDir) && Directory.Exists(projectDir)
+            ? Path.GetFullPath(projectDir)
+            : InferProjectRootFromVfxFile(filePath);
+        string? resolvedCatalog = !string.IsNullOrWhiteSpace(catalogPath) && File.Exists(catalogPath)
+            ? Path.GetFullPath(catalogPath)
+            : (resolvedProjectRoot is not null && File.Exists(Path.Combine(resolvedProjectRoot, "assets", "asset_catalog.txt"))
+                ? Path.Combine(resolvedProjectRoot, "assets", "asset_catalog.txt")
+                : null);
 
         int[]? ticks = null;
         if (!string.IsNullOrWhiteSpace(ticksCsv))
@@ -331,7 +342,9 @@ internal static class Program
             captureDir: captureDir,
             captureTicks: ticks,
             seed: seedOverride,
-            renderPath: renderPath);
+            renderPath: renderPath,
+            projectRoot: resolvedProjectRoot,
+            catalogPath: resolvedCatalog);
 
         Console.WriteLine(JsonSerializer.Serialize(new
         {
@@ -342,6 +355,21 @@ internal static class Program
             exitCode = res.ExitCode,
         }));
         return res.Ok ? 0 : 1;
+    }
+
+    private static string? InferProjectRootFromVfxFile(string? filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return null;
+        DirectoryInfo? dir = new FileInfo(Path.GetFullPath(filePath)).Directory;
+        for (int i = 0; dir is not null && i < 6; ++i, dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "atlantis.project.json")) ||
+                Directory.Exists(Path.Combine(dir.FullName, "assets")))
+            {
+                return dir.FullName;
+            }
+        }
+        return null;
     }
 
     private static int DispatchOverClient(
