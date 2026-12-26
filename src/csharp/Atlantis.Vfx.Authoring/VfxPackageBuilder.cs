@@ -36,12 +36,27 @@ public sealed record VfxPackageEffectEntry(
     IReadOnlyList<string> CustomMeshGuids,
     IReadOnlyList<uint> TextureSlots);
 
+public sealed record VfxPackageTextureEntry(
+    uint SlotIndex,
+    string RelativeTexturePath,
+    string Format,
+    int TextureBytes,
+    string TextureSha256,
+    int Width,
+    int Height,
+    bool NearestFilter,
+    string? SourcePath,
+    string? CatalogGuid,
+    IReadOnlyList<string> ReferencedBy);
+
 public sealed record VfxPackageManifest(
     string Schema,
     uint AvfxVersion,
     string TargetTier,
     string DependencyDigest,
-    IReadOnlyList<VfxPackageEffectEntry> Effects);
+    IReadOnlyList<VfxPackageEffectEntry> Effects,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<VfxPackageTextureEntry>? Textures = null);
 
 public sealed record VfxEffectDependencyEntry(
     string DocumentId,
@@ -60,7 +75,23 @@ public sealed record VfxMeshDependencyEntry(
 
 public sealed record VfxTextureSlotDependencyEntry(
     uint SlotIndex,
-    IReadOnlyList<string> ReferencedBy);
+    IReadOnlyList<string> ReferencedBy,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? RelativeTexturePath = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Format = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? TextureSha256 = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? Width = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? Height = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    bool? NearestFilter = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? SourcePath = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? CatalogGuid = null);
 
 public sealed record VfxDependenciesManifest(
     string Schema,
@@ -162,6 +193,10 @@ public static class VfxPackageBuilder
         byte[] AvfxBytes,
         bool UsesProceduralOnly);
 
+    private sealed record StagedProjectTexture(
+        VfxPackageTextureEntry Entry,
+        byte[] Bytes);
+
     private sealed record AnalysisOutcome(
         string RootDirectory,
         string TargetTier,
@@ -170,6 +205,7 @@ public static class VfxPackageBuilder
         int PassedFiles,
         int FailedFiles,
         List<CompiledProjectEffect> CompiledEffects,
+        List<StagedProjectTexture> StagedTextures,
         VfxPackageManifest? Manifest,
         VfxDependenciesManifest? Dependencies,
         List<VfxPackageDiagnostic> Errors,
@@ -284,7 +320,9 @@ public static class VfxPackageBuilder
             .ToArray();
     }
 
-    public static string ComputeDependencyDigest(IEnumerable<VfxPackageEffectEntry> effects)
+    public static string ComputeDependencyDigest(
+        IEnumerable<VfxPackageEffectEntry> effects,
+        IEnumerable<VfxPackageTextureEntry>? textures = null)
     {
         var sb = new StringBuilder(512);
         sb.Append("vfx_deps_v1\n");
@@ -300,6 +338,18 @@ public static class VfxPackageBuilder
               .Append("|meshes=").Append(meshes)
               .Append("|texSlots=").Append(texSlots)
               .Append('\n');
+        }
+        if (textures is not null)
+        {
+            foreach (VfxPackageTextureEntry t in textures.OrderBy(static x => x.SlotIndex))
+            {
+                sb.Append("tex=").Append(t.SlotIndex)
+                  .Append('|').Append(t.RelativeTexturePath)
+                  .Append('|').Append(t.TextureSha256.ToLowerInvariant())
+                  .Append('|').Append(t.Width).Append('x').Append(t.Height)
+                  .Append("|nearest=").Append(t.NearestFilter ? '1' : '0')
+                  .Append('\n');
+            }
         }
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
     }
@@ -389,6 +439,14 @@ public static class VfxPackageBuilder
         {
             File.Delete(staleAvfx);
         }
+        string texturesOutDir = Path.Combine(fullOutDir, "textures");
+        if (Directory.Exists(texturesOutDir))
+        {
+            foreach (string staleTex in Directory.GetFiles(texturesOutDir, "*", SearchOption.TopDirectoryOnly))
+            {
+                File.Delete(staleTex);
+            }
+        }
         string manifestPath = Path.Combine(fullOutDir, PackageManifestFileName);
         string depsPath = Path.Combine(fullOutDir, DependenciesManifestFileName);
 
@@ -396,6 +454,11 @@ public static class VfxPackageBuilder
         {
             string dstAvfx = Path.Combine(fullOutDir, compiled.Entry.RelativeAvfxPath);
             WriteBytesAtomic(dstAvfx, compiled.AvfxBytes);
+        }
+        foreach (StagedProjectTexture stagedTex in outcome.StagedTextures)
+        {
+            string dstTex = Path.Combine(fullOutDir, stagedTex.Entry.RelativeTexturePath.Replace('/', Path.DirectorySeparatorChar));
+            WriteBytesAtomic(dstTex, stagedTex.Bytes);
         }
 
         WriteTextAtomic(depsPath, JsonSerializer.Serialize(outcome.Dependencies, IndentedJsonOptions));
@@ -550,7 +613,8 @@ public static class VfxPackageBuilder
         }
 
         // 2. Verify canonical dependencyDigest parity and manifest/dependencies cross-consistency.
-        string expectedDigest = ComputeDependencyDigest(manifest.Effects);
+        IReadOnlyList<VfxPackageTextureEntry> manifestTextures = manifest.Textures ?? Array.Empty<VfxPackageTextureEntry>();
+        string expectedDigest = ComputeDependencyDigest(manifest.Effects, manifestTextures);
         if (!string.Equals(manifest.DependencyDigest, expectedDigest, StringComparison.OrdinalIgnoreCase))
         {
             errors.Add(new("DependencyDigestMismatch", "error",
@@ -581,6 +645,131 @@ public static class VfxPackageBuilder
             }
         }
         var declaredMeshDepGuids = new HashSet<string>(deps.MeshDependencies.Select(static m => m.Guid), StringComparer.OrdinalIgnoreCase);
+        var depTexBySlot = deps.TextureSlotDependencies
+            .GroupBy(static t => t.SlotIndex)
+            .ToDictionary(static g => g.Key, static g => g.First());
+
+        // 2b. Verify all staged texture artifacts (path containment, size, SHA-256, PNG/.atex decode, tier budgets).
+        var seenTexSlots = new HashSet<uint>();
+        long totalStagedTexVramBytes = 0L;
+        if (manifestTextures.Count > VfxTextureCodec.MaxPackageTextureSlots)
+        {
+            errors.Add(new("TooManyPackageTextures", "error",
+                $"Package declares {manifestTextures.Count} staged textures, exceeding limit {VfxTextureCodec.MaxPackageTextureSlots}.",
+                FilePath: manifestPath));
+        }
+        foreach (VfxPackageTextureEntry tex in manifestTextures)
+        {
+            if (tex.SlotIndex == 0u || tex.SlotIndex > VfxTextureCodec.MaxPackageTextureSlots)
+            {
+                errors.Add(new("InvalidTextureSlot", "error",
+                    $"Staged texture '{tex.RelativeTexturePath}' uses invalid slotIndex {tex.SlotIndex} (expected 1..{VfxTextureCodec.MaxPackageTextureSlots}).",
+                    FilePath: manifestPath));
+            }
+            else if (!seenTexSlots.Add(tex.SlotIndex))
+            {
+                errors.Add(new("DuplicateTextureSlot", "error",
+                    $"Duplicate staged texture slotIndex {tex.SlotIndex} in '{PackageManifestFileName}'.",
+                    FilePath: manifestPath));
+            }
+
+            if (depTexBySlot.TryGetValue(tex.SlotIndex, out VfxTextureSlotDependencyEntry? depTex))
+            {
+                if (!string.IsNullOrWhiteSpace(depTex.TextureSha256) &&
+                    !string.Equals(depTex.TextureSha256, tex.TextureSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    errors.Add(new("DependencyManifestMismatch", "error",
+                        $"Dependencies manifest SHA-256 for texture slot {tex.SlotIndex} does not match package manifest.",
+                        FilePath: depsPath));
+                }
+            }
+            else
+            {
+                errors.Add(new("DependencyManifestMismatch", "error",
+                    $"Staged texture slot {tex.SlotIndex} ('{tex.RelativeTexturePath}') is missing from '{DependenciesManifestFileName}'.",
+                    FilePath: depsPath));
+            }
+
+            if (!IsSafeRelativePath(tex.RelativeTexturePath) || !VfxTextureCodec.IsSupportedTextureFileName(tex.RelativeTexturePath))
+            {
+                errors.Add(new("InvalidTexturePath", "error",
+                    $"Unsafe or invalid relativeTexturePath '{tex.RelativeTexturePath}' for slot {tex.SlotIndex}.",
+                    FilePath: manifestPath));
+                continue;
+            }
+
+            string texFilePath = Path.GetFullPath(Path.Combine(fullPkgDir, tex.RelativeTexturePath.Replace('/', Path.DirectorySeparatorChar)));
+            string pkgPrefix = fullPkgDir.EndsWith(Path.DirectorySeparatorChar) ? fullPkgDir : fullPkgDir + Path.DirectorySeparatorChar;
+            if (!texFilePath.StartsWith(pkgPrefix, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            {
+                errors.Add(new("InvalidTexturePath", "error",
+                    $"Staged texture path '{tex.RelativeTexturePath}' escapes package directory.",
+                    FilePath: manifestPath));
+                continue;
+            }
+            if (!File.Exists(texFilePath))
+            {
+                errors.Add(new("MissingStagedTexture", "error",
+                    $"Staged texture artifact '{tex.RelativeTexturePath}' (slot {tex.SlotIndex}) is missing.",
+                    FilePath: texFilePath, Hint: "Rebuild the VFX package via 'Atlantis.Vfx.Cli package'."));
+                continue;
+            }
+
+            byte[] texBytes = File.ReadAllBytes(texFilePath);
+            if (texBytes.Length != tex.TextureBytes)
+            {
+                errors.Add(new("TextureHashMismatch", "error",
+                    $"Staged texture '{tex.RelativeTexturePath}' size mismatch: actual {texBytes.Length} B != declared {tex.TextureBytes} B.",
+                    FilePath: texFilePath));
+            }
+            string actualTexSha = Convert.ToHexStringLower(SHA256.HashData(texBytes));
+            if (!string.Equals(actualTexSha, tex.TextureSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                errors.Add(new("TextureHashMismatch", "error",
+                    $"Staged texture '{tex.RelativeTexturePath}' SHA-256 mismatch (actual {actualTexSha}, expected {tex.TextureSha256}).",
+                    FilePath: texFilePath, Hint: "Re-package VFX assets; staged texture was modified after packaging."));
+            }
+
+            if (!VfxTextureCodec.TryDecodeRgba8(texBytes, tex.RelativeTexturePath, out VfxTextureInfo? texInfo, out _, out string? decErrCode, out string? decErrMsg) ||
+                texInfo is null)
+            {
+                errors.Add(new(decErrCode ?? "InvalidStagedTexture", "error",
+                    $"Staged texture '{tex.RelativeTexturePath}' failed decode: {decErrMsg}",
+                    FilePath: texFilePath));
+                continue;
+            }
+            if (texInfo.Width != tex.Width || texInfo.Height != tex.Height)
+            {
+                errors.Add(new("TextureMetadataMismatch", "error",
+                    $"Staged texture '{tex.RelativeTexturePath}' dimensions {texInfo.Width}x{texInfo.Height} != manifest {tex.Width}x{tex.Height}.",
+                    FilePath: texFilePath));
+            }
+            if (texInfo.Width > VfxTextureCodec.MaxTextureDimension || texInfo.Height > VfxTextureCodec.MaxTextureDimension)
+            {
+                errors.Add(new("TextureDimensionExceeded", "error",
+                    $"Staged texture '{tex.RelativeTexturePath}' ({texInfo.Width}x{texInfo.Height}) exceeds max dimension {VfxTextureCodec.MaxTextureDimension}.",
+                    FilePath: texFilePath));
+            }
+            if (enforceMobile && (texInfo.Width > VfxTextureCodec.MobileMaxTextureDimension || texInfo.Height > VfxTextureCodec.MobileMaxTextureDimension))
+            {
+                errors.Add(new("MobileTextureBudgetExceeded", "error",
+                    $"Staged texture '{tex.RelativeTexturePath}' ({texInfo.Width}x{texInfo.Height}) exceeds mobile max dimension {VfxTextureCodec.MobileMaxTextureDimension}.",
+                    FilePath: texFilePath, Hint: "Resize VFX textures to <= 1024x1024 for mobile publish."));
+            }
+            totalStagedTexVramBytes += (long)texInfo.Width * texInfo.Height * 4L;
+        }
+        if (totalStagedTexVramBytes > VfxTextureCodec.DesktopMaxPackageTextureVramBytes)
+        {
+            errors.Add(new("TextureBudgetExceeded", "error",
+                $"Total staged VFX texture RGBA8 footprint ({totalStagedTexVramBytes / (1024.0 * 1024.0):0.00} MiB) exceeds desktop budget ({VfxTextureCodec.DesktopMaxPackageTextureVramBytes / (1024 * 1024)} MiB).",
+                FilePath: manifestPath));
+        }
+        if (enforceMobile && totalStagedTexVramBytes > VfxTextureCodec.MobileMaxPackageTextureVramBytes)
+        {
+            errors.Add(new("MobileTextureBudgetExceeded", "error",
+                $"Total staged VFX texture RGBA8 footprint ({totalStagedTexVramBytes / (1024.0 * 1024.0):0.00} MiB) exceeds mobile budget ({VfxTextureCodec.MobileMaxPackageTextureVramBytes / (1024 * 1024)} MiB).",
+                FilePath: manifestPath));
+        }
 
         // 3. Verify each effect's compiled .avfx v5 binary, SHA-256, dependency parity, and tier budget.
         var seenDocIds = new HashSet<string>(StringComparer.Ordinal);
@@ -785,6 +974,23 @@ public static class VfxPackageBuilder
     public static string SerializeCompact<T>(T value) => JsonSerializer.Serialize(value, CompactJsonOptions);
     public static string SerializeIndented<T>(T value) => JsonSerializer.Serialize(value, IndentedJsonOptions);
 
+    private sealed record ResolvedEmitterTexture(
+        string Key,
+        string Sha256,
+        bool NearestFilter,
+        string Format,
+        int Width,
+        int Height,
+        byte[] Bytes,
+        string? SourcePath,
+        string? CatalogGuid);
+
+    private sealed record ParsedVfxInput(
+        string FullFile,
+        VfxEffectDocument Doc,
+        string AvfxFileName,
+        int ErrorBaseline);
+
     private static AnalysisOutcome AnalyzeDirectory(
         string directoryPath,
         string? catalogPath,
@@ -798,23 +1004,30 @@ public static class VfxPackageBuilder
         var errors = new List<VfxPackageDiagnostic>();
         var warnings = new List<VfxPackageDiagnostic>();
         var compiled = new List<CompiledProjectEffect>();
+        var stagedTextures = new List<StagedProjectTexture>();
 
         if (!Directory.Exists(fullDir))
         {
             errors.Add(new("VfxDirectoryNotFound", "error", $"VFX directory not found: '{fullDir}'.", FilePath: fullDir));
-            return new AnalysisOutcome(fullDir, normalizedTier, null, 0, 0, 0, compiled, null, null, errors, warnings);
+            return new AnalysisOutcome(fullDir, normalizedTier, null, 0, 0, 0, compiled, stagedTextures, null, null, errors, warnings);
         }
 
+        string projectRootForTextures = InferProjectRoot(fullDir);
         string? resolvedCatalog = ResolveSourceCatalogPath(fullDir, catalogPath, cookedCatalogPath);
+        string? sourceCatalogDir = resolvedCatalog is not null ? Path.GetDirectoryName(resolvedCatalog) : null;
         IReadOnlyList<VfxCatalogAssetEntry> sourceCatalogEntries = LoadCatalogEntries(resolvedCatalog);
         var sourceMeshes = sourceCatalogEntries
             .Where(static e => e.Type is "mesh" or "static_mesh")
+            .ToDictionary(static e => e.Guid, static e => e, StringComparer.OrdinalIgnoreCase);
+        var sourceTextures = sourceCatalogEntries
+            .Where(static e => e.Type is "texture" or "texture2d")
             .ToDictionary(static e => e.Guid, static e => e, StringComparer.OrdinalIgnoreCase);
         var sourceVfxByPath = sourceCatalogEntries
             .Where(static e => e.Type == "vfx")
             .ToDictionary(static e => e.Path, static e => e.Guid, StringComparer.OrdinalIgnoreCase);
 
         Dictionary<string, VfxCatalogAssetEntry>? cookedMeshes = null;
+        Dictionary<string, VfxCatalogAssetEntry>? cookedTextures = null;
         string? cookedCatalogDir = null;
         if (!string.IsNullOrWhiteSpace(cookedCatalogPath))
         {
@@ -827,8 +1040,12 @@ public static class VfxPackageBuilder
             else
             {
                 cookedCatalogDir = Path.GetDirectoryName(fullCooked) ?? fullDir;
-                cookedMeshes = LoadCatalogEntries(fullCooked)
+                IReadOnlyList<VfxCatalogAssetEntry> cookedEntries = LoadCatalogEntries(fullCooked);
+                cookedMeshes = cookedEntries
                     .Where(static e => e.Type is "mesh" or "static_mesh")
+                    .ToDictionary(static e => e.Guid, static e => e, StringComparer.OrdinalIgnoreCase);
+                cookedTextures = cookedEntries
+                    .Where(static e => e.Type is "texture" or "texture2d")
                     .ToDictionary(static e => e.Guid, static e => e, StringComparer.OrdinalIgnoreCase);
             }
         }
@@ -837,15 +1054,19 @@ public static class VfxPackageBuilder
         if (files.Count == 0)
         {
             errors.Add(new("NoVfxAssetsFound", "error", $"No *.vfx.json files found under '{fullDir}'.", FilePath: fullDir));
-            return new AnalysisOutcome(fullDir, normalizedTier, resolvedCatalog, 0, 0, 0, compiled, null, null, errors, warnings);
+            return new AnalysisOutcome(fullDir, normalizedTier, resolvedCatalog, 0, 0, 0, compiled, stagedTextures, null, null, errors, warnings);
         }
 
         var seenDocIds = new Dictionary<string, string>(StringComparer.Ordinal);
         var seenAvfxNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        int[] keyframes = [0, 6, 10, 18, 26, 36, 44, 54, (int)Math.Min(maxTick, 72u)];
-        int passedFiles = 0;
+        var parsedInputs = new List<ParsedVfxInput>(files.Count);
+        var reservedManualSlots = new HashSet<uint>();
+        var resolvedTexPool = new Dictionary<string, ResolvedEmitterTexture>(StringComparer.Ordinal);
+        var emitterTexKeyByDocAndEmitter = new Dictionary<(string DocId, string EmitterId), string>();
+        var texRefDocsByKey = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
         int failedFiles = 0;
 
+        // Pass 1: Deserialize documents, validate document-level uniqueness, and resolve/validate all referenced textures.
         foreach (string file in files)
         {
             string fullFile = Path.GetFullPath(file);
@@ -880,7 +1101,250 @@ public static class VfxPackageBuilder
                     seenAvfxNames[avfxFileName] = doc.Id;
                 }
 
-                VfxCompileResult compile = VfxBinaryCompiler.Compile(doc);
+                foreach (VfxEmitterModel em in doc.Emitters)
+                {
+                    bool hasPath = !string.IsNullOrWhiteSpace(em.TextureAssetPath);
+                    bool hasGuid = !string.IsNullOrWhiteSpace(em.TextureAssetGuid);
+                    if (!hasPath && !hasGuid)
+                    {
+                        if (em.TextureSlotIndex > 0u && em.TextureSlotIndex <= VfxTextureCodec.MaxPackageTextureSlots)
+                        {
+                            reservedManualSlots.Add(em.TextureSlotIndex);
+                        }
+                        continue;
+                    }
+                    if (hasPath && hasGuid)
+                    {
+                        // VfxBinaryCompiler.Validate reports AmbiguousTextureBinding in Pass 2.
+                        continue;
+                    }
+
+                    string? resolvedFile = null;
+                    string? sourceRelDisplay = null;
+                    string? boundGuid = null;
+                    string fieldName = hasGuid ? "textureAssetGuid" : "textureAssetPath";
+
+                    if (hasPath)
+                    {
+                        string normPath = em.TextureAssetPath!.Trim();
+                        if (!IsSafeRelativePath(normPath) || !VfxTextureCodec.IsSupportedTextureFileName(normPath))
+                        {
+                            // VfxBinaryCompiler.Validate reports InvalidTextureAssetPath in Pass 2.
+                            continue;
+                        }
+                        sourceRelDisplay = normPath;
+                        resolvedFile = ResolveProjectTexturePath(fullDir, projectRootForTextures, normPath);
+                        if (resolvedFile is null)
+                        {
+                            errors.Add(new("MissingTextureAsset", "error",
+                                $"Emitter '{em.Id}' in '{doc.Id}' references textureAssetPath '{normPath}' which does not exist inside project root.",
+                                DocumentId: doc.Id, FilePath: fullFile, Field: fieldName,
+                                Hint: "Place the .png or .atex texture under assets/vfx/textures/ (or assets/textures/) and update textureAssetPath."));
+                            continue;
+                        }
+                    }
+                    else
+                    {
+                        string guidNorm = em.TextureAssetGuid!.Trim().ToLowerInvariant();
+                        if (!VfxBinaryCompiler.TryParseCanonicalGuidBytes(guidNorm, out byte[] gb) || !gb.Any(static b => b != 0))
+                        {
+                            // VfxBinaryCompiler.Validate reports InvalidTextureAssetGuid in Pass 2.
+                            continue;
+                        }
+                        boundGuid = guidNorm;
+                        if (!sourceTextures.TryGetValue(guidNorm, out VfxCatalogAssetEntry? srcTex))
+                        {
+                            errors.Add(new("UnresolvedTextureGuid", "error",
+                                $"Emitter '{em.Id}' in '{doc.Id}' references textureAssetGuid '{guidNorm}' not found in catalog as type=texture.",
+                                DocumentId: doc.Id, FilePath: fullFile, Field: fieldName,
+                                Hint: "Declare the texture in assets/asset_catalog.txt (type=texture) or bind via textureAssetPath."));
+                            continue;
+                        }
+                        sourceRelDisplay = srcTex.Path;
+                        if (cookedTextures is not null && cookedCatalogDir is not null)
+                        {
+                            if (!cookedTextures.TryGetValue(guidNorm, out VfxCatalogAssetEntry? cookedTex))
+                            {
+                                errors.Add(new("MissingCookedTextureDependency", "error",
+                                    $"Emitter '{em.Id}' in '{doc.Id}' references textureAssetGuid '{guidNorm}' absent from cooked catalog.",
+                                    DocumentId: doc.Id, FilePath: fullFile, Field: fieldName,
+                                    Hint: "Ensure project texture assets are cooked before packaging VFX."));
+                                continue;
+                            }
+                            string cookedTexFile = Path.Combine(cookedCatalogDir, cookedTex.Path.Replace('/', Path.DirectorySeparatorChar));
+                            if (!File.Exists(cookedTexFile))
+                            {
+                                errors.Add(new("MissingCookedTextureDependency", "error",
+                                    $"Cooked texture artifact '{cookedTex.Path}' for GUID '{guidNorm}' is missing on disk.",
+                                    DocumentId: doc.Id, FilePath: cookedTexFile, Field: fieldName));
+                                continue;
+                            }
+                            resolvedFile = Path.GetFullPath(cookedTexFile);
+                        }
+                        else
+                        {
+                            resolvedFile = ResolveCatalogTextureFilePath(sourceCatalogDir, fullDir, projectRootForTextures, srcTex.Path);
+                            if (resolvedFile is null)
+                            {
+                                errors.Add(new("MissingTextureAsset", "error",
+                                    $"Catalog texture '{srcTex.Path}' for GUID '{guidNorm}' does not exist on disk.",
+                                    DocumentId: doc.Id, FilePath: fullFile, Field: fieldName));
+                                continue;
+                            }
+                        }
+                    }
+
+                    byte[] texBytes = File.ReadAllBytes(resolvedFile);
+                    if (!VfxTextureCodec.TryInspect(texBytes, resolvedFile, out VfxTextureInfo? texInfo, out string? texErrCode, out string? texErrMsg) ||
+                        texInfo is null)
+                    {
+                        errors.Add(new(texErrCode ?? "InvalidTextureAsset", "error",
+                            $"Emitter '{em.Id}' in '{doc.Id}' texture '{sourceRelDisplay}' failed validation: {texErrMsg}",
+                            DocumentId: doc.Id, FilePath: resolvedFile, Field: fieldName,
+                            Hint: texErrCode == "UnsupportedAtexDataLayout"
+                                ? "Cook VFX texture with uncompressed RGBA8 layout or reference an 8-bit .png via textureAssetPath."
+                                : "Provide a valid non-interlaced 8-bit PNG or schema v3 RGBA8 .atex file."));
+                        continue;
+                    }
+
+                    if (texInfo.Width > VfxTextureCodec.MaxTextureDimension || texInfo.Height > VfxTextureCodec.MaxTextureDimension)
+                    {
+                        errors.Add(new("TextureDimensionExceeded", "error",
+                            $"Emitter '{em.Id}' in '{doc.Id}' texture '{sourceRelDisplay}' ({texInfo.Width}x{texInfo.Height}) exceeds max dimension {VfxTextureCodec.MaxTextureDimension}.",
+                            DocumentId: doc.Id, FilePath: resolvedFile, Field: fieldName,
+                            Hint: "Resize VFX textures to <= 2048x2048 (<= 1024x1024 for mobile)."));
+                        continue;
+                    }
+                    if (enforceMobile && (texInfo.Width > VfxTextureCodec.MobileMaxTextureDimension || texInfo.Height > VfxTextureCodec.MobileMaxTextureDimension))
+                    {
+                        errors.Add(new("MobileTextureBudgetExceeded", "error",
+                            $"Emitter '{em.Id}' in '{doc.Id}' texture '{sourceRelDisplay}' ({texInfo.Width}x{texInfo.Height}) exceeds mobile max dimension {VfxTextureCodec.MobileMaxTextureDimension}.",
+                            DocumentId: doc.Id, FilePath: resolvedFile, Field: fieldName,
+                            Hint: "Resize VFX texture atlases to <= 1024x1024 for mobile publish."));
+                        continue;
+                    }
+                    if ((em.FlipbookCols > 1 || em.FlipbookRows > 1) &&
+                        (texInfo.Width % em.FlipbookCols != 0 || texInfo.Height % em.FlipbookRows != 0))
+                    {
+                        warnings.Add(new("FlipbookAtlasNotDivisible", "warning",
+                            $"Emitter '{em.Id}' in '{doc.Id}' texture '{sourceRelDisplay}' ({texInfo.Width}x{texInfo.Height}) is not evenly divisible by flipbook grid {em.FlipbookCols}x{em.FlipbookRows}.",
+                            DocumentId: doc.Id, FilePath: resolvedFile, Field: "flipbookCols",
+                            Hint: "Align atlas pixel dimensions to multiples of flipbookCols and flipbookRows to prevent UV seam bleeding."));
+                    }
+
+                    string sha256 = Convert.ToHexStringLower(SHA256.HashData(texBytes));
+                    string dedupKey = $"{sha256}|{(em.TextureNearestFilter ? '1' : '0')}";
+                    if (!resolvedTexPool.ContainsKey(dedupKey))
+                    {
+                        resolvedTexPool[dedupKey] = new ResolvedEmitterTexture(
+                            dedupKey,
+                            sha256,
+                            em.TextureNearestFilter,
+                            texInfo.Format,
+                            texInfo.Width,
+                            texInfo.Height,
+                            texBytes,
+                            sourceRelDisplay,
+                            boundGuid);
+                    }
+                    emitterTexKeyByDocAndEmitter[(doc.Id, em.Id)] = dedupKey;
+                    if (!texRefDocsByKey.TryGetValue(dedupKey, out SortedSet<string>? refSet))
+                    {
+                        refSet = new SortedSet<string>(StringComparer.Ordinal);
+                        texRefDocsByKey[dedupKey] = refSet;
+                    }
+                    refSet.Add(doc.Id);
+                }
+
+                parsedInputs.Add(new ParsedVfxInput(fullFile, doc, avfxFileName, errorBaseline));
+            }
+            catch (Exception ex)
+            {
+                failedFiles++;
+                errors.Add(new("ParseOrCompileException", "error",
+                    $"Failed to process '{fullFile}': {ex.Message}", FilePath: fullFile));
+            }
+        }
+
+        // Assign deterministic canonical logical slot indices (1..63) to deduplicated textures, skipping manual raw slots.
+        var slotByTexKey = new Dictionary<string, uint>(StringComparer.Ordinal);
+        long totalStagedTexVramBytes = 0L;
+        uint nextAutoSlot = 1u;
+        foreach (ResolvedEmitterTexture tex in resolvedTexPool.Values
+                     .OrderBy(static t => t.Sha256, StringComparer.Ordinal)
+                     .ThenBy(static t => t.NearestFilter ? 1 : 0))
+        {
+            while (nextAutoSlot <= VfxTextureCodec.MaxPackageTextureSlots && reservedManualSlots.Contains(nextAutoSlot))
+            {
+                nextAutoSlot++;
+            }
+            if (nextAutoSlot > VfxTextureCodec.MaxPackageTextureSlots)
+            {
+                errors.Add(new("TooManyPackageTextures", "error",
+                    $"VFX package requires more than {VfxTextureCodec.MaxPackageTextureSlots} unique texture slots.",
+                    FilePath: fullDir, Hint: "Consolidate VFX sprite sheets into texture atlases (<= 63 unique texture slots per package)."));
+                break;
+            }
+
+            uint assignedSlot = nextAutoSlot++;
+            slotByTexKey[tex.Key] = assignedSlot;
+            totalStagedTexVramBytes += (long)tex.Width * tex.Height * 4L;
+            string ext = tex.Format == "atex" ? ".atex" : ".png";
+            string relTexPath = $"textures/tex_{assignedSlot:D2}_{tex.Sha256[..8]}{ext}";
+            string[] refDocs = texRefDocsByKey.TryGetValue(tex.Key, out SortedSet<string>? set)
+                ? set.ToArray()
+                : Array.Empty<string>();
+            var texEntry = new VfxPackageTextureEntry(
+                assignedSlot,
+                relTexPath,
+                tex.Format,
+                tex.Bytes.Length,
+                tex.Sha256,
+                tex.Width,
+                tex.Height,
+                tex.NearestFilter,
+                tex.SourcePath,
+                tex.CatalogGuid,
+                refDocs);
+            stagedTextures.Add(new StagedProjectTexture(texEntry, tex.Bytes));
+        }
+
+        if (totalStagedTexVramBytes > VfxTextureCodec.DesktopMaxPackageTextureVramBytes)
+        {
+            errors.Add(new("TextureBudgetExceeded", "error",
+                $"Total VFX package RGBA8 texture footprint ({totalStagedTexVramBytes / (1024.0 * 1024.0):0.00} MiB) exceeds desktop budget ({VfxTextureCodec.DesktopMaxPackageTextureVramBytes / (1024 * 1024)} MiB).",
+                FilePath: fullDir));
+        }
+        if (enforceMobile && totalStagedTexVramBytes > VfxTextureCodec.MobileMaxPackageTextureVramBytes)
+        {
+            errors.Add(new("MobileTextureBudgetExceeded", "error",
+                $"Total VFX package RGBA8 texture footprint ({totalStagedTexVramBytes / (1024.0 * 1024.0):0.00} MiB) exceeds mobile budget ({VfxTextureCodec.MobileMaxPackageTextureVramBytes / (1024 * 1024)} MiB).",
+                FilePath: fullDir, Hint: "Downscale mobile VFX atlases so combined RGBA8 memory stays <= 16 MiB."));
+        }
+
+        // Pass 2: Compile cloned documents with assigned logical texture slots, verify determinism/finiteness/budgets & mesh deps.
+        int[] keyframes = [0, 6, 10, 18, 26, 36, 44, 54, (int)Math.Min(maxTick, 72u)];
+        int passedFiles = 0;
+
+        foreach (ParsedVfxInput input in parsedInputs)
+        {
+            string fullFile = input.FullFile;
+            VfxEffectDocument doc = input.Doc;
+            string avfxFileName = input.AvfxFileName;
+            int errorBaseline = input.ErrorBaseline;
+            try
+            {
+                VfxEffectDocument compileDoc = doc.Clone();
+                foreach (VfxEmitterModel em in compileDoc.Emitters)
+                {
+                    if (emitterTexKeyByDocAndEmitter.TryGetValue((doc.Id, em.Id), out string? key) &&
+                        slotByTexKey.TryGetValue(key, out uint assignedSlot))
+                    {
+                        em.TextureSlotIndex = assignedSlot;
+                    }
+                }
+
+                VfxCompileResult compile = VfxBinaryCompiler.Compile(compileDoc);
                 foreach (VfxDiagnostic d in compile.Diagnostics)
                 {
                     var pkgDiag = new VfxPackageDiagnostic(
@@ -902,8 +1366,8 @@ public static class VfxPackageBuilder
                 }
 
                 // Determinism & finite particle verification across 60 Hz keyframes.
-                VfxSimulationSummary sim1 = VfxCpuSimulator.Simulate(doc, maxTick, keyframes);
-                VfxSimulationSummary sim2 = VfxCpuSimulator.Simulate(doc, maxTick, keyframes);
+                VfxSimulationSummary sim1 = VfxCpuSimulator.Simulate(compileDoc, maxTick, keyframes);
+                VfxSimulationSummary sim2 = VfxCpuSimulator.Simulate(compileDoc, maxTick, keyframes);
                 if (!AreSimulationsDeterministic(sim1, sim2))
                 {
                     errors.Add(new("NonDeterministicSimulation", "error",
@@ -933,9 +1397,10 @@ public static class VfxPackageBuilder
                 var effectMeshGuids = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
                 var effectTexSlots = new SortedSet<uint>();
                 bool usesProceduralOnly = true;
-                foreach (VfxEmitterModel em in doc.Emitters)
+                foreach (VfxEmitterModel em in compileDoc.Emitters)
                 {
-                    if (em.ProceduralShape == VfxProceduralKind.Texture)
+                    bool hasTexBinding = !string.IsNullOrWhiteSpace(em.TextureAssetPath) || !string.IsNullOrWhiteSpace(em.TextureAssetGuid);
+                    if (em.ProceduralShape == VfxProceduralKind.Texture || hasTexBinding)
                     {
                         usesProceduralOnly = false;
                         effectTexSlots.Add(em.TextureSlotIndex);
@@ -977,7 +1442,7 @@ public static class VfxPackageBuilder
                 }
 
                 (double overdraw, int gpuCount, int customMeshCount, bool desktopPass, bool mobilePass) =
-                    VfxBatchVerifier.EvaluateBudget(doc, sim1);
+                    VfxBatchVerifier.EvaluateBudget(compileDoc, sim1);
                 if (!desktopPass)
                 {
                     errors.Add(new("DesktopBudgetExceeded", "error",
@@ -995,7 +1460,7 @@ public static class VfxPackageBuilder
 
                 string? catalogGuid = FindVfxCatalogGuid(fullDir, fullFile, sourceVfxByPath);
                 string avfxSha = Convert.ToHexStringLower(SHA256.HashData(compile.AvfxBytes));
-                string semanticHash = compile.SemanticHash ?? doc.ComputeSemanticHash();
+                string semanticHash = doc.ComputeSemanticHash();
                 var entry = new VfxPackageEffectEntry(
                     doc.Id,
                     avfxFileName,
@@ -1033,12 +1498,17 @@ public static class VfxPackageBuilder
 
         if (errors.Count > 0 || compiled.Count == 0)
         {
-            return new AnalysisOutcome(fullDir, normalizedTier, resolvedCatalog, files.Count, passedFiles, failedFiles, compiled, null, null, errors, warnings);
+            return new AnalysisOutcome(fullDir, normalizedTier, resolvedCatalog, files.Count, passedFiles, failedFiles, compiled, stagedTextures, null, null, errors, warnings);
         }
 
         var orderedCompiled = compiled.OrderBy(static c => c.Entry.DocumentId, StringComparer.Ordinal).ToList();
         var orderedEntries = orderedCompiled.Select(static c => c.Entry).ToArray();
-        string digest = ComputeDependencyDigest(orderedEntries);
+        var orderedTexEntries = stagedTextures
+            .OrderBy(static t => t.Entry.SlotIndex)
+            .Select(static t => t.Entry)
+            .ToArray();
+        var stagedTexBySlot = orderedTexEntries.ToDictionary(static t => t.SlotIndex);
+        string digest = ComputeDependencyDigest(orderedEntries, orderedTexEntries);
 
         var meshRefs = new Dictionary<string, SortedSet<string>>(StringComparer.OrdinalIgnoreCase);
         var texSlotRefs = new Dictionary<uint, SortedSet<string>>();
@@ -1085,7 +1555,24 @@ public static class VfxPackageBuilder
 
         var texDeps = texSlotRefs
             .OrderBy(static kv => kv.Key)
-            .Select(kv => new VfxTextureSlotDependencyEntry(kv.Key, kv.Value.ToArray()))
+            .Select(kv =>
+            {
+                if (stagedTexBySlot.TryGetValue(kv.Key, out VfxPackageTextureEntry? staged))
+                {
+                    return new VfxTextureSlotDependencyEntry(
+                        kv.Key,
+                        kv.Value.ToArray(),
+                        staged.RelativeTexturePath,
+                        staged.Format,
+                        staged.TextureSha256,
+                        staged.Width,
+                        staged.Height,
+                        staged.NearestFilter,
+                        staged.SourcePath,
+                        staged.CatalogGuid);
+                }
+                return new VfxTextureSlotDependencyEntry(kv.Key, kv.Value.ToArray());
+            })
             .ToArray();
 
         string? relCatalog = resolvedCatalog is not null && resolvedCatalog.StartsWith(fullDir, StringComparison.OrdinalIgnoreCase)
@@ -1097,7 +1584,8 @@ public static class VfxPackageBuilder
             VfxBinaryCompiler.AvfxSchemaVersion,
             normalizedTier,
             digest,
-            orderedEntries);
+            orderedEntries,
+            orderedTexEntries.Length > 0 ? orderedTexEntries : null);
 
         var depsManifest = new VfxDependenciesManifest(
             DependenciesSchema,
@@ -1113,7 +1601,59 @@ public static class VfxPackageBuilder
 
         return new AnalysisOutcome(
             fullDir, normalizedTier, resolvedCatalog, files.Count, passedFiles, failedFiles,
-            orderedCompiled, manifest, depsManifest, errors, warnings);
+            orderedCompiled, stagedTextures, manifest, depsManifest, errors, warnings);
+    }
+
+    private static string InferProjectRoot(string fullDir)
+    {
+        var dirInfo = new DirectoryInfo(fullDir);
+        if (dirInfo.Name.Equals("vfx", StringComparison.OrdinalIgnoreCase) &&
+            dirInfo.Parent is { } parent &&
+            parent.Name.Equals("assets", StringComparison.OrdinalIgnoreCase) &&
+            parent.Parent is { } grandParent)
+        {
+            return grandParent.FullName;
+        }
+        if (dirInfo.Name.Equals("assets", StringComparison.OrdinalIgnoreCase) && dirInfo.Parent is { } p)
+        {
+            return p.FullName;
+        }
+        return fullDir;
+    }
+
+    private static string? ResolveProjectTexturePath(string scanDir, string projectRoot, string safeRelativePath)
+    {
+        string osRel = safeRelativePath.Replace('/', Path.DirectorySeparatorChar);
+        StringComparison cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        string[] roots =
+        [
+            scanDir,
+            projectRoot,
+            Path.Combine(projectRoot, "assets"),
+        ];
+        foreach (string root in roots)
+        {
+            if (string.IsNullOrWhiteSpace(root)) continue;
+            string fullRoot = Path.GetFullPath(root);
+            string prefix = fullRoot.EndsWith(Path.DirectorySeparatorChar) ? fullRoot : fullRoot + Path.DirectorySeparatorChar;
+            string candidate = Path.GetFullPath(Path.Combine(fullRoot, osRel));
+            if (candidate.StartsWith(prefix, cmp) && File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private static string? ResolveCatalogTextureFilePath(string? catalogDir, string scanDir, string projectRoot, string catalogPath)
+    {
+        string osRel = catalogPath.Replace('/', Path.DirectorySeparatorChar);
+        if (!string.IsNullOrWhiteSpace(catalogDir))
+        {
+            string inCat = Path.GetFullPath(Path.Combine(catalogDir, osRel));
+            if (File.Exists(inCat)) return inCat;
+        }
+        return ResolveProjectTexturePath(scanDir, projectRoot, catalogPath.Replace('\\', '/'));
     }
 
     private static List<string> CollectVfxFilesRecursive(string rootDir, string currentDir)

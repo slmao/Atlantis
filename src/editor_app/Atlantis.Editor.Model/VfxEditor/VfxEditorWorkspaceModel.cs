@@ -110,13 +110,17 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
     private int _humanEditSeq;
     private int _trialSeq;
     private IReadOnlyList<VfxCatalogAssetEntry> _catalogMeshes = Array.Empty<VfxCatalogAssetEntry>();
+    private IReadOnlyList<VfxProjectTextureEntry> _projectTextures = Array.Empty<VfxProjectTextureEntry>();
+    private string? _projectRoot;
     private readonly Dictionary<string, HashSet<string>> _hiddenEmittersByDoc = new(StringComparer.Ordinal);
     private readonly List<VfxAuditEntry> _auditEntries = [];
     private readonly List<VfxProtocolLogEntry> _protocolLog = [];
 
     public VfxAuthoringSession Session => _session;
     public VfxAuthoringServer? LoopbackServer => _loopbackServer;
+    public string? ProjectRoot => _projectRoot;
     public IReadOnlyList<VfxCatalogAssetEntry> CatalogMeshes => _catalogMeshes;
+    public IReadOnlyList<VfxProjectTextureEntry> ProjectTextures => _projectTextures;
     public IReadOnlyList<VfxAuditEntry> AuditEntries => _auditEntries;
     public VfxReleaseAuditReport? LastDirectoryAuditReport { get; private set; }
     public IReadOnlyList<VfxProtocolLogEntry> ProtocolLog => _protocolLog;
@@ -169,6 +173,111 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         SetStatus($"Loaded {_catalogMeshes.Count} StaticMesh entries from catalog.", warning: false);
         StateChanged?.Invoke();
         return _catalogMeshes.Count;
+    }
+
+    // Spec 0316 R4: Discovers project .png / .atex textures & catalog type=texture entries for VFX Studio picker & preview.
+    public int LoadProjectTextures(string? projectRoot, string? catalogPath = null, bool notify = true)
+    {
+        string? resolvedRoot = !string.IsNullOrWhiteSpace(projectRoot) && Directory.Exists(projectRoot)
+            ? Path.GetFullPath(projectRoot)
+            : InferProjectRootFromCatalog(catalogPath);
+        if (resolvedRoot is not null)
+        {
+            _projectRoot = resolvedRoot;
+        }
+
+        string? resolvedCatalog = !string.IsNullOrWhiteSpace(catalogPath) && File.Exists(catalogPath)
+            ? Path.GetFullPath(catalogPath)
+            : (_projectRoot is not null && File.Exists(Path.Combine(_projectRoot, "assets", "asset_catalog.txt"))
+                ? Path.Combine(_projectRoot, "assets", "asset_catalog.txt")
+                : _loadedCatalogPath);
+
+        if (resolvedCatalog is not null &&
+            !string.Equals(_loadedCatalogPath, resolvedCatalog, StringComparison.OrdinalIgnoreCase))
+        {
+            _catalogMeshes = VfxCatalogAssetBrowser.LoadMeshes(resolvedCatalog);
+            _loadedCatalogPath = resolvedCatalog;
+        }
+
+        _projectTextures = VfxCatalogAssetBrowser.DiscoverProjectTextures(_projectRoot, resolvedCatalog);
+        if (notify)
+        {
+            SetStatus($"Discovered {_projectTextures.Count} VFX project texture(s).", warning: false);
+            StateChanged?.Invoke();
+        }
+        return _projectTextures.Count;
+    }
+
+    public int RefreshProjectTextures() => LoadProjectTextures(_projectRoot, _loadedCatalogPath, notify: true);
+
+    public string? ResolveEmitterTextureFilePath(VfxEmitterModel? emitter)
+    {
+        if (emitter is null) return null;
+        string? normPath = string.IsNullOrWhiteSpace(emitter.TextureAssetPath)
+            ? null
+            : emitter.TextureAssetPath.Trim().Replace('\\', '/');
+        string? normGuid = string.IsNullOrWhiteSpace(emitter.TextureAssetGuid)
+            ? null
+            : emitter.TextureAssetGuid.Trim().ToLowerInvariant();
+        if (normPath is null && normGuid is null) return null;
+
+        foreach (VfxProjectTextureEntry entry in _projectTextures)
+        {
+            if (normPath is not null && !string.IsNullOrWhiteSpace(entry.RelativePath) &&
+                string.Equals(entry.RelativePath, normPath, StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(entry.FullFilePath))
+            {
+                return entry.FullFilePath;
+            }
+            if (normGuid is not null && !string.IsNullOrWhiteSpace(entry.CatalogGuid) &&
+                string.Equals(entry.CatalogGuid, normGuid, StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(entry.FullFilePath))
+            {
+                return entry.FullFilePath;
+            }
+        }
+
+        string? root = _projectRoot ?? InferProjectRootFromFile(ActiveDocumentPath);
+        if (normPath is not null && root is not null && VfxPackageBuilder.IsSafeRelativePath(normPath))
+        {
+            string osRel = normPath.Replace('/', Path.DirectorySeparatorChar);
+            string[] candidates =
+            [
+                Path.Combine(root, osRel),
+                Path.Combine(root, "assets", osRel),
+            ];
+            foreach (string c in candidates)
+            {
+                string full = Path.GetFullPath(c);
+                if (File.Exists(full)) return full;
+            }
+        }
+        return null;
+    }
+
+    private static string? InferProjectRootFromCatalog(string? catalogPath)
+    {
+        if (string.IsNullOrWhiteSpace(catalogPath)) return null;
+        DirectoryInfo? dir = new FileInfo(Path.GetFullPath(catalogPath)).Directory;
+        if (dir is null) return null;
+        return dir.Name.Equals("assets", StringComparison.OrdinalIgnoreCase) && dir.Parent is not null
+            ? dir.Parent.FullName
+            : dir.FullName;
+    }
+
+    private static string? InferProjectRootFromFile(string? filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return null;
+        DirectoryInfo? dir = new FileInfo(Path.GetFullPath(filePath)).Directory;
+        for (int i = 0; dir is not null && i < 6; ++i, dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "atlantis.project.json")) ||
+                Directory.Exists(Path.Combine(dir.FullName, "assets")))
+            {
+                return dir.FullName;
+            }
+        }
+        return null;
     }
 
     // Spec 0296 R4 / Spec 0298 R7: Multi-stop RGBA gradient rasterizer -> 16-sample (64-float) ColorOverLifeLut.
@@ -257,6 +366,10 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
     {
         _loopbackServer?.Dispose();
         _loopbackServer = new VfxAuthoringServer(_session, projectRoot, discoveryPath);
+        if (!string.IsNullOrWhiteSpace(projectRoot) && Directory.Exists(projectRoot))
+        {
+            LoadProjectTextures(projectRoot, notify: false);
+        }
         AppendProtocolLog("ok", "vfx.listen", $"loopback 127.0.0.1:{_loopbackServer.Discovery.Port} ({VfxAuthoringServer.ProtocolVersion})");
         _loopbackServer.SessionMutated += () =>
         {
@@ -391,17 +504,13 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         return doc;
     }
 
-    // Spec 0314 R2: Non-destructive jump from Scene Editor / Project Assets into VFX Studio (preserves dirty drafts).
+    // Spec 0314 R2 / Spec 0316 R4: Non-destructive jump from Scene Editor / Project Assets into VFX Studio (preserves dirty drafts).
     public VfxEffectDocument OpenOrActivateProjectFile(string filePath, string? catalogPath = null)
     {
-        if (!string.IsNullOrWhiteSpace(catalogPath) && File.Exists(catalogPath))
+        string? inferredRoot = InferProjectRootFromCatalog(catalogPath) ?? InferProjectRootFromFile(filePath);
+        if (inferredRoot is not null || !string.IsNullOrWhiteSpace(catalogPath))
         {
-            string fullCatalog = Path.GetFullPath(catalogPath);
-            if (!string.Equals(_loadedCatalogPath, fullCatalog, StringComparison.OrdinalIgnoreCase))
-            {
-                _catalogMeshes = VfxCatalogAssetBrowser.LoadMeshes(fullCatalog);
-                _loadedCatalogPath = fullCatalog;
-            }
+            LoadProjectTextures(inferredRoot, catalogPath, notify: false);
         }
         return OpenFile(filePath, reload: false);
     }
@@ -932,6 +1041,67 @@ public sealed class VfxEditorWorkspaceModel : IDisposable
         {
             PreviewMode = VfxPreviewMode.DraftA;
             SetStatus(res.Message, warning: false);
+            MaybeAutoHotReload();
+        }
+        else
+        {
+            SetStatus($"{res.ErrorCode}: {res.Message}", warning: true);
+        }
+        StateChanged?.Invoke();
+        return res;
+    }
+
+    // Spec 0316 R4: Transactional project texture binding, procedural mode, sampler filter, and Flipbook atlas controls.
+    public VfxOperationResult CommitTextureBinding(
+        string emitterId,
+        string? relativePath,
+        string? catalogGuid,
+        bool autoSetTextureMode = true)
+    {
+        int rev = CurrentRevision;
+        string reqId = $"tex-{++_humanEditSeq:0000}";
+        VfxOperationResult res = _session.CommitTextureBindingEdit(
+            null, rev, reqId, emitterId, relativePath, catalogGuid, autoSetTextureMode,
+            VfxActorKind.Human,
+            summary: $"Bind {emitterId} texture -> {relativePath ?? catalogGuid ?? "(none)"}");
+        if (res.Ok)
+        {
+            PreviewMode = VfxPreviewMode.DraftA;
+            SetStatus(res.Message, warning: false);
+            MaybeAutoHotReload();
+        }
+        else
+        {
+            SetStatus($"{res.ErrorCode}: {res.Message}", warning: true);
+        }
+        StateChanged?.Invoke();
+        return res;
+    }
+
+    public VfxOperationResult CommitProceduralShape(string emitterId, VfxProceduralKind shape) =>
+        CommitHumanFieldEdit(emitterId, "proceduralShape", (double)shape);
+
+    public VfxOperationResult CommitTextureNearestFilter(string emitterId, bool nearest) =>
+        CommitHumanFieldEdit(emitterId, "textureNearestFilter", nearest ? 1.0 : 0.0);
+
+    public VfxOperationResult CommitFlipbookSettings(string emitterId, byte cols, byte rows, float fps, bool blend)
+    {
+        int rev = CurrentRevision;
+        string reqId = $"flip-{++_humanEditSeq:0000}";
+        VfxEditOp[] ops =
+        [
+            new("set", emitterId, "flipbookCols", cols),
+            new("set", emitterId, "flipbookRows", rows),
+            new("set", emitterId, "flipbookFps", fps),
+            new("set", emitterId, "flipbookBlend", blend ? 1.0 : 0.0),
+        ];
+        VfxOperationResult res = _session.CommitDirectEdit(
+            null, rev, reqId, ops, VfxActorKind.Human,
+            summary: $"Set {emitterId} flipbook {cols}x{rows} @ {fps:0.#} fps (blend={(blend ? "on" : "off")})");
+        if (res.Ok)
+        {
+            PreviewMode = VfxPreviewMode.DraftA;
+            SetStatus($"Updated {emitterId} flipbook {cols}x{rows} @ {fps:0.#} fps (rev {res.CurrentRevision}).", warning: false);
             MaybeAutoHotReload();
         }
         else

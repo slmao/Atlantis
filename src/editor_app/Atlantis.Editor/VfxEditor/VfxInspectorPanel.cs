@@ -1,12 +1,16 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Atlantis.Editor.Model.VfxEditor;
 using Atlantis.Editor.UiEditor;
 using Atlantis.Vfx.Authoring;
@@ -41,6 +45,29 @@ internal sealed class VfxInspectorPanel : DockPanel
     private readonly ComboBox _renderModeCombo = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Height = 26, FontSize = 11.5, ItemsSource = new[] { "Billboard", "StretchedBillboard", "Ribbon", "Mesh" } };
     private readonly ComboBox _blendModeCombo = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Height = 26, FontSize = 11.5, ItemsSource = new[] { "PremultipliedAlpha", "Additive" } };
     private readonly ComboBox _simTierCombo = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Height = 26, FontSize = 11.5, ItemsSource = new[] { "CpuDeterministic", "GpuCompute" } };
+
+    // Spec 0316 R4: Texture & Flipbook Atlas Inspector controls + live WriteableBitmap thumbnail preview.
+    private readonly ComboBox _proceduralShapeCombo = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Height = 26, FontSize = 11.5, ItemsSource = new[] { "Texture", "SoftRadialGlow", "SparkStreak", "SoftSmokePuff" } };
+    private readonly ComboBox _texturePickerCombo = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Height = 27, FontSize = 11.5 };
+    private readonly List<(string? Path, string? Guid)> _textureChoices = [];
+    private readonly Image _texPreviewImage = new() { Width = 92, Height = 92, Stretch = Stretch.Uniform };
+    private readonly Canvas _texGridCanvas = new() { Width = 92, Height = 92, IsHitTestVisible = false, ClipToBounds = true };
+    private readonly TextBlock _texPlaceholderText = new() { Text = "1×1\nWhite", FontSize = 10, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.Dim, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _texInfoText = new() { FontSize = 10.5, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.CyanText, TextWrapping = TextWrapping.Wrap };
+    private readonly Slider _flipColsSlider = new() { Minimum = 1, Maximum = 16 };
+    private readonly TextBlock _flipColsValue = new();
+    private readonly Slider _flipRowsSlider = new() { Minimum = 1, Maximum = 16 };
+    private readonly TextBlock _flipRowsValue = new();
+    private readonly Slider _flipFpsSlider = new() { Minimum = 0, Maximum = 60 };
+    private readonly TextBlock _flipFpsValue = new();
+    private readonly CheckBox _flipBlendCheck = new() { Content = "Flipbook Cross-Fade", FontSize = 11, Foreground = UiEditorTheme.Ink };
+    private readonly CheckBox _texNearestCheck = new() { Content = "Nearest Filter", FontSize = 11, Foreground = UiEditorTheme.Ink };
+    private readonly Slider _softFadeSlider = new() { Minimum = 0.0, Maximum = 4.0 };
+    private readonly TextBlock _softFadeValue = new();
+    private string? _cachedTexPreviewKey;
+    private WriteableBitmap? _cachedTexBitmap;
+    private int _cachedTexWidth;
+    private int _cachedTexHeight;
 
     private readonly Slider _countSlider = new() { Minimum = 0, Maximum = 96 };
     private readonly TextBlock _countValue = new();
@@ -272,6 +299,95 @@ internal sealed class VfxInspectorPanel : DockPanel
         _propsHost.Children.Add(UiEditorTheme.CreateCard("RENDERING & SIMULATION TIER", "Output", UiEditorTheme.CyanText,
             new StackPanel { Spacing = 8, Children = { modeGrid, tierRow } }));
 
+        // Spec 0316 R4: Texture & Flipbook Atlas Card (project .png/.atex picker + live thumbnail + grid overlay + soft fade).
+        var shapeRow = new StackPanel
+        {
+            Spacing = 3,
+            Children = { new TextBlock { Text = "Sprite Shape Mode", FontSize = 10.5, Foreground = UiEditorTheme.Subtle }, _proceduralShapeCombo },
+        };
+        var texHeaderRow = new DockPanel();
+        var texBtns = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            Children =
+            {
+                VfxEditorTheme.MakeMiniChip("Refresh", () => _model.RefreshProjectTextures()),
+                VfxEditorTheme.MakeMiniChip("Clear", () => _model.CommitTextureBinding(_model.SelectedEmitterId, null, null, autoSetTextureMode: false)),
+            },
+        };
+        DockPanel.SetDock(texBtns, Dock.Right);
+        texHeaderRow.Children.Add(texBtns);
+        texHeaderRow.Children.Add(new TextBlock
+        {
+            Text = "Project Texture (.png / .atex)",
+            FontSize = 10.5,
+            Foreground = UiEditorTheme.Subtle,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        var previewHost = new Grid
+        {
+            Width = 92,
+            Height = 92,
+            Children =
+            {
+                BuildCheckerboardCanvas(92, 92, 8),
+                _texPlaceholderText,
+                _texPreviewImage,
+                _texGridCanvas,
+            },
+        };
+        var previewFrame = new Border
+        {
+            Width = 96,
+            Height = 96,
+            Padding = new Thickness(1),
+            Background = UiEditorTheme.InsetBg,
+            BorderBrush = UiEditorTheme.LineStrong,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = previewHost,
+        };
+        var previewRow = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(previewFrame, Dock.Left);
+        previewRow.Children.Add(previewFrame);
+        previewRow.Children.Add(new Border
+        {
+            Margin = new Thickness(8, 0, 0, 0),
+            Background = UiEditorTheme.InsetBg,
+            BorderBrush = UiEditorTheme.LineSubtle,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(7),
+            Child = _texInfoText,
+        });
+
+        var texToggleRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 6 };
+        Grid.SetColumn(_flipBlendCheck, 0);
+        Grid.SetColumn(_texNearestCheck, 1);
+        texToggleRow.Children.Add(_flipBlendCheck);
+        texToggleRow.Children.Add(_texNearestCheck);
+
+        var texBody = new StackPanel
+        {
+            Spacing = 8,
+            Children =
+            {
+                shapeRow,
+                texHeaderRow,
+                _texturePickerCombo,
+                previewRow,
+                BuildSliderRow("Flipbook Cols", _flipColsSlider, _flipColsValue),
+                BuildSliderRow("Flipbook Rows", _flipRowsSlider, _flipRowsValue),
+                BuildSliderRow("Flipbook FPS (0 = Lifetime)", _flipFpsSlider, _flipFpsValue),
+                texToggleRow,
+                BuildSliderRow("Soft Depth Fade (m)", _softFadeSlider, _softFadeValue),
+            },
+        };
+        _propsHost.Children.Add(UiEditorTheme.CreateCard("TEXTURE & FLIPBOOK ATLAS", "PNG / ATEX", UiEditorTheme.CyanText, texBody));
+
         // Spawn & Timing Card.
         var spawnBody = new StackPanel
         {
@@ -454,6 +570,35 @@ internal sealed class VfxInspectorPanel : DockPanel
             if (_syncing || _simTierCombo.SelectedIndex < 0) return;
             _model.CommitSimulationTier(_model.SelectedEmitterId, (VfxSimulationTierKind)_simTierCombo.SelectedIndex);
         };
+        _proceduralShapeCombo.SelectionChanged += (_, _) =>
+        {
+            if (_syncing || _proceduralShapeCombo.SelectedIndex < 0) return;
+            _model.CommitProceduralShape(_model.SelectedEmitterId, (VfxProceduralKind)_proceduralShapeCombo.SelectedIndex);
+        };
+        _texturePickerCombo.SelectionChanged += (_, _) =>
+        {
+            if (_syncing) return;
+            int idx = _texturePickerCombo.SelectedIndex;
+            if (idx >= 0 && idx < _textureChoices.Count)
+            {
+                (string? path, string? guid) = _textureChoices[idx];
+                _model.CommitTextureBinding(_model.SelectedEmitterId, path, guid, autoSetTextureMode: path is not null || guid is not null);
+            }
+        };
+        _flipBlendCheck.IsCheckedChanged += (_, _) =>
+        {
+            if (_syncing) return;
+            _model.CommitHumanFieldEdit(_model.SelectedEmitterId, "flipbookBlend", _flipBlendCheck.IsChecked == true ? 1.0 : 0.0);
+        };
+        _texNearestCheck.IsCheckedChanged += (_, _) =>
+        {
+            if (_syncing) return;
+            _model.CommitTextureNearestFilter(_model.SelectedEmitterId, _texNearestCheck.IsChecked == true);
+        };
+        BindSlider(_flipColsSlider, "flipbookCols", roundInt: true);
+        BindSlider(_flipRowsSlider, "flipbookRows", roundInt: true);
+        BindSlider(_flipFpsSlider, "flipbookFps", roundInt: false);
+        BindSlider(_softFadeSlider, "softFadeMeters", roundInt: false);
 
         BindSlider(_countSlider, "count", roundInt: true);
         BindSlider(_rateSlider, "ratePerSecond", roundInt: false);
@@ -568,6 +713,18 @@ internal sealed class VfxInspectorPanel : DockPanel
                 _renderModeCombo.SelectedIndex = Math.Clamp((int)sel.RenderMode, 0, 3);
                 _blendModeCombo.SelectedIndex = Math.Clamp((int)sel.BlendMode, 0, 1);
                 _simTierCombo.SelectedIndex = Math.Clamp((int)sel.SimulationTier, 0, 1);
+                _proceduralShapeCombo.SelectedIndex = Math.Clamp((int)sel.ProceduralShape, 0, 3);
+                _flipColsSlider.Value = Math.Clamp(sel.FlipbookCols, (byte)1, (byte)16);
+                _flipColsValue.Text = sel.FlipbookCols.ToString();
+                _flipRowsSlider.Value = Math.Clamp(sel.FlipbookRows, (byte)1, (byte)16);
+                _flipRowsValue.Text = sel.FlipbookRows.ToString();
+                _flipFpsSlider.Value = Math.Clamp(sel.FlipbookFps, 0.0f, 60.0f);
+                _flipFpsValue.Text = sel.FlipbookFps <= 0.01f ? "0 (Life)" : $"{sel.FlipbookFps:0.#} fps";
+                _flipBlendCheck.IsChecked = sel.FlipbookBlend;
+                _texNearestCheck.IsChecked = sel.TextureNearestFilter;
+                _softFadeSlider.Value = Math.Clamp(sel.SoftFadeMeters, 0.0f, 4.0f);
+                _softFadeValue.Text = sel.SoftFadeMeters <= 0.001f ? "0.00 (Hard)" : $"{sel.SoftFadeMeters:0.00} m";
+                SyncTexturePickerAndPreview(sel);
 
                 _countSlider.Maximum = Math.Max(96, sel.Capacity);
                 _countSlider.Value = sel.BurstCount;
@@ -902,6 +1059,218 @@ internal sealed class VfxInspectorPanel : DockPanel
         }
         _customMeshCombo.ItemsSource = labels;
         _customMeshCombo.SelectedIndex = selIdx;
+    }
+
+    private static Canvas BuildCheckerboardCanvas(int width, int height, int tile)
+    {
+        var c = new Canvas { Width = width, Height = height, ClipToBounds = true, IsHitTestVisible = false };
+        var dark = new SolidColorBrush(Color.FromRgb(22, 26, 36));
+        var light = new SolidColorBrush(Color.FromRgb(34, 40, 54));
+        for (int y = 0; y < height; y += tile)
+        {
+            for (int x = 0; x < width; x += tile)
+            {
+                var r = new Rectangle
+                {
+                    Width = Math.Min(tile, width - x),
+                    Height = Math.Min(tile, height - y),
+                    Fill = (((x / tile) + (y / tile)) & 1) == 0 ? dark : light,
+                };
+                Canvas.SetLeft(r, x);
+                Canvas.SetTop(r, y);
+                c.Children.Add(r);
+            }
+        }
+        return c;
+    }
+
+    private void SyncTexturePickerAndPreview(VfxEmitterModel em)
+    {
+        var labels = new List<string> { "(None / 1×1 White)" };
+        _textureChoices.Clear();
+        _textureChoices.Add((null, null));
+
+        string? curPath = string.IsNullOrWhiteSpace(em.TextureAssetPath) ? null : em.TextureAssetPath.Trim().Replace('\\', '/');
+        string? curGuid = string.IsNullOrWhiteSpace(em.TextureAssetGuid) ? null : em.TextureAssetGuid.Trim().ToLowerInvariant();
+        int selIdx = 0;
+
+        foreach (VfxProjectTextureEntry tex in _model.ProjectTextures)
+        {
+            string tag = tex.CatalogGuid is not null ? $"GUID:{tex.CatalogGuid[..Math.Min(8, tex.CatalogGuid.Length)]}" : tex.Format.ToUpperInvariant();
+            labels.Add($"{tex.DisplayName} · {tex.Width}×{tex.Height} [{tag}]");
+            _textureChoices.Add((tex.RelativePath, tex.CatalogGuid));
+            if (curPath is not null && tex.RelativePath is not null &&
+                string.Equals(curPath, tex.RelativePath, StringComparison.OrdinalIgnoreCase))
+            {
+                selIdx = _textureChoices.Count - 1;
+            }
+            else if (curGuid is not null && tex.CatalogGuid is not null &&
+                     string.Equals(curGuid, tex.CatalogGuid, StringComparison.OrdinalIgnoreCase))
+            {
+                selIdx = _textureChoices.Count - 1;
+            }
+        }
+
+        if ((curPath is not null || curGuid is not null) && selIdx == 0)
+        {
+            string missingLabel = curPath is not null
+                ? curPath
+                : $"GUID {curGuid![..Math.Min(8, curGuid!.Length)]}…";
+            labels.Add($"(Bound) {missingLabel}");
+            _textureChoices.Add((curPath, curGuid));
+            selIdx = _textureChoices.Count - 1;
+        }
+
+        _texturePickerCombo.ItemsSource = labels;
+        _texturePickerCombo.SelectedIndex = selIdx;
+
+        UpdateTextureThumbnailAndGrid(em);
+    }
+
+    private void UpdateTextureThumbnailAndGrid(VfxEmitterModel em)
+    {
+        _texGridCanvas.Children.Clear();
+        string? fullPath = _model.ResolveEmitterTextureFilePath(em);
+        if (string.IsNullOrWhiteSpace(fullPath) || !File.Exists(fullPath))
+        {
+            _texPreviewImage.Source = null;
+            _texPlaceholderText.IsVisible = true;
+            if (!string.IsNullOrWhiteSpace(em.TextureAssetPath) || !string.IsNullOrWhiteSpace(em.TextureAssetGuid))
+            {
+                _texInfoText.Foreground = UiEditorTheme.WarningText;
+                _texInfoText.Text = $"Unresolved texture:\n{em.TextureAssetPath ?? em.TextureAssetGuid}\nCheck project root or catalog.";
+            }
+            else
+            {
+                _texInfoText.Foreground = UiEditorTheme.Muted;
+                _texInfoText.Text = $"Mode: {em.ProceduralShape}\nSlot: {em.TextureSlotIndex} (1×1 White)\nFlipbook: {em.FlipbookCols}×{em.FlipbookRows} · Soft: {em.SoftFadeMeters:0.00} m";
+            }
+            return;
+        }
+
+        var fileInfo = new FileInfo(fullPath);
+        string cacheKey = $"{fullPath}|{fileInfo.Length}|{fileInfo.LastWriteTimeUtc.Ticks}";
+        if (!string.Equals(_cachedTexPreviewKey, cacheKey, StringComparison.Ordinal))
+        {
+            _cachedTexBitmap?.Dispose();
+            _cachedTexBitmap = null;
+            _cachedTexPreviewKey = null;
+            _cachedTexWidth = 0;
+            _cachedTexHeight = 0;
+
+            try
+            {
+                byte[] bytes = File.ReadAllBytes(fullPath);
+                if (VfxTextureCodec.TryDecodeRgba8(bytes, fullPath, out VfxTextureInfo? info, out byte[] rgba, out _, out _) &&
+                    info is not null && info.Width > 0 && info.Height > 0)
+                {
+                    var bmp = new WriteableBitmap(
+                        new PixelSize(info.Width, info.Height),
+                        new Vector(96, 96),
+                        PixelFormat.Rgba8888,
+                        AlphaFormat.Unpremul);
+                    using (ILockedFramebuffer fb = bmp.Lock())
+                    {
+                        int srcStride = info.Width * 4;
+                        if (fb.RowBytes == srcStride)
+                        {
+                            Marshal.Copy(rgba, 0, fb.Address, rgba.Length);
+                        }
+                        else
+                        {
+                            for (int y = 0; y < info.Height; ++y)
+                            {
+                                Marshal.Copy(rgba, y * srcStride, fb.Address + y * fb.RowBytes, srcStride);
+                            }
+                        }
+                    }
+                    _cachedTexBitmap = bmp;
+                    _cachedTexPreviewKey = cacheKey;
+                    _cachedTexWidth = info.Width;
+                    _cachedTexHeight = info.Height;
+                }
+            }
+            catch
+            {
+                _cachedTexBitmap = null;
+            }
+        }
+
+        if (_cachedTexBitmap is null || _cachedTexWidth <= 0 || _cachedTexHeight <= 0)
+        {
+            _texPreviewImage.Source = null;
+            _texPlaceholderText.IsVisible = true;
+            _texInfoText.Foreground = UiEditorTheme.WarningText;
+            _texInfoText.Text = $"Decode failed:\n{System.IO.Path.GetFileName(fullPath)}";
+            return;
+        }
+
+        _texPreviewImage.Source = _cachedTexBitmap;
+        _texPlaceholderText.IsVisible = false;
+
+        int cols = Math.Max(1, (int)em.FlipbookCols);
+        int rows = Math.Max(1, (int)em.FlipbookRows);
+        bool divisible = (_cachedTexWidth % cols == 0) && (_cachedTexHeight % rows == 0);
+        bool mobileWarn = _cachedTexWidth > VfxTextureCodec.MobileMaxTextureDimension ||
+                          _cachedTexHeight > VfxTextureCodec.MobileMaxTextureDimension;
+        string fmt = System.IO.Path.GetExtension(fullPath).TrimStart('.').ToUpperInvariant();
+        string cellNote = cols > 1 || rows > 1
+            ? $"\nGrid: {cols}×{rows} ({_cachedTexWidth / cols}×{_cachedTexHeight / rows} px)"
+            : "\nSingle frame (1×1)";
+        string warnNote = "";
+        if (!divisible) warnNote += "\n⚠ Not divisible by grid";
+        if (mobileWarn) warnNote += "\n⚠ >1024px (mobile limit)";
+        if (em.ProceduralShape != VfxProceduralKind.Texture) warnNote += $"\nℹ Masked by {em.ProceduralShape}";
+
+        _texInfoText.Foreground = (!divisible || mobileWarn) ? UiEditorTheme.WarningText : UiEditorTheme.CyanText;
+        _texInfoText.Text = $"{System.IO.Path.GetFileName(fullPath)}\n{_cachedTexWidth}×{_cachedTexHeight} [{fmt}] · {(em.TextureNearestFilter ? "Nearest" : "Linear")}{cellNote}{warnNote}";
+
+        if (cols > 1 || rows > 1)
+        {
+            double box = 92.0;
+            double scale = Math.Min(box / _cachedTexWidth, box / _cachedTexHeight);
+            double drawW = _cachedTexWidth * scale;
+            double drawH = _cachedTexHeight * scale;
+            double offX = (box - drawW) * 0.5;
+            double offY = (box - drawH) * 0.5;
+            IBrush gridBrush = divisible
+                ? new SolidColorBrush(Color.FromArgb(190, 56, 189, 248))
+                : new SolidColorBrush(Color.FromArgb(210, 245, 158, 11));
+
+            var border = new Rectangle
+            {
+                Width = drawW,
+                Height = drawH,
+                Stroke = gridBrush,
+                StrokeThickness = 1.0,
+            };
+            Canvas.SetLeft(border, offX);
+            Canvas.SetTop(border, offY);
+            _texGridCanvas.Children.Add(border);
+
+            for (int c = 1; c < cols; ++c)
+            {
+                double x = offX + (drawW * c / cols);
+                _texGridCanvas.Children.Add(new Line
+                {
+                    StartPoint = new Point(x, offY),
+                    EndPoint = new Point(x, offY + drawH),
+                    Stroke = gridBrush,
+                    StrokeThickness = 1.0,
+                });
+            }
+            for (int r = 1; r < rows; ++r)
+            {
+                double y = offY + (drawH * r / rows);
+                _texGridCanvas.Children.Add(new Line
+                {
+                    StartPoint = new Point(offX, y),
+                    EndPoint = new Point(offX + drawW, y),
+                    Stroke = gridBrush,
+                    StrokeThickness = 1.0,
+                });
+            }
+        }
     }
 
     private void SyncCurveHandles(VfxEmitterModel em)

@@ -261,6 +261,13 @@ public sealed class VfxEmitterModel
     public List<VfxGradientStop>? ColorStops { get; set; }
 
     public uint TextureSlotIndex { get; set; }
+    // Spec 0316 R1 / ADR 0350 D1: optional project texture bindings (omitted when null/default for bit-identical legacy JSON & semantic hash).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TextureAssetPath { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TextureAssetGuid { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TextureNearestFilter { get; set; }
     public float IntensityParamWeight { get; set; } = 1.0f;
     public float TintParamWeight { get; set; } = 1.0f;
 
@@ -644,6 +651,9 @@ public sealed class VfxEmitterModel
         ColorOverLifeLut = (float[])ColorOverLifeLut.Clone(),
         ColorStops = ColorStops?.Select(static s => s with { }).ToList(),
         TextureSlotIndex = TextureSlotIndex,
+        TextureAssetPath = TextureAssetPath,
+        TextureAssetGuid = TextureAssetGuid,
+        TextureNearestFilter = TextureNearestFilter,
         IntensityParamWeight = IntensityParamWeight,
         TintParamWeight = TintParamWeight,
         FlipbookBlend = FlipbookBlend,

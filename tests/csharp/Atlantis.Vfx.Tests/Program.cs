@@ -1363,13 +1363,16 @@ internal static class Program
                     "Spec 0312: VfxPackageLoader.TryFindPackageDirectory resolves cooked/vfx_package automatically");
                 using LoadedVfxPackage ruinsLoaded = VfxPackageLoader.LoadAndRegister(new HeadlessVfxView(), isoPkg);
                 Check(ruinsLoaded.EffectCount == 6 &&
+                      ruinsLoaded.TextureCount == 2 &&
+                      ruinsLoaded.TryGetTexture(1u, out VfxTextureHandle rt1) && rt1.IsValid &&
+                      ruinsLoaded.TryGetTexture(2u, out VfxTextureHandle rt2) && rt2.IsValid &&
                       ruinsLoaded.TryGetProgram("fx.ruins.crystal_pickup", out _) &&
                       ruinsLoaded.TryGetProgram("fx.ruins.checkpoint_activate", out _) &&
                       ruinsLoaded.TryGetProgram("fx.ruins.player_trail", out _) &&
                       ruinsLoaded.TryGetProgram("fx.ruins.hazard_respawn", out _) &&
                       ruinsLoaded.TryGetProgram("fx.ruins.victory_fireworks", out _) &&
                       ruinsLoaded.TryGetProgram("fx.ruins.footstep_dust", out _),
-                    "Spec 0312/0315: VfxPackageLoader registers all 6 RuinsAdventure runtime VFX programs");
+                    "Spec 0312/0315/0316: VfxPackageLoader registers all 6 RuinsAdventure runtime VFX programs and 2 staged textures");
 
                 // Spec 0314 R1: Cross-assembly DeriveEffectGuid parity (Atlantis.Engine vs Atlantis.Vfx.Authoring) & AssetGuid lookup.
                 foreach (string docId in new[]
@@ -1396,11 +1399,240 @@ internal static class Program
                 if (Directory.Exists(ruinsTmp)) Directory.Delete(ruinsTmp, recursive: true);
             }
         }
+
+        // Spec 0316: VFX Texture Atlas & Material Texture Pipeline (.png/.atex codec, validation, selective undo, staging, budgets, tamper checks).
+        RunSpec0316TexturePipelineTests(FindRepoRuinsAdventureDir());
+    }
+
+    private static byte[] MakeSyntheticAtexV3(uint width, uint height, uint dataLayout = 0u, uint mipCount = 1u)
+    {
+        ulong payloadBytes = 0UL;
+        for (uint i = 0u; i < mipCount; ++i)
+        {
+            uint mw = Math.Max(1u, width >> (int)i);
+            uint mh = Math.Max(1u, height >> (int)i);
+            payloadBytes += dataLayout == 1u
+                ? (((ulong)mw + 3UL) / 4UL) * (((ulong)mh + 3UL) / 4UL) * 16UL
+                : (ulong)mw * mh * 4UL;
+        }
+        byte[] buf = new byte[40 + (int)payloadBytes];
+        buf[0] = (byte)'A'; buf[1] = (byte)'T'; buf[2] = (byte)'L'; buf[3] = (byte)'T';
+        buf[4] = (byte)'E'; buf[5] = (byte)'X'; buf[6] = 0; buf[7] = 0;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(8, 4), 3u);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(12, 4), width);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(16, 4), height);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(20, 4), 1u); // srgb
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(24, 4), mipCount);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(28, 4), 40u);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(32, 4), (uint)payloadBytes);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(36, 4), dataLayout);
+        for (int i = 40; i < buf.Length; i += 4)
+        {
+            if (i + 3 < buf.Length)
+            {
+                buf[i] = 240; buf[i + 1] = 180; buf[i + 2] = 60; buf[i + 3] = 255;
+            }
+        }
+        return buf;
+    }
+
+    private static void RunSpec0316TexturePipelineTests(string? ruinsSrcDir)
+    {
+        // 1. Legacy texture-less document serialization omits new optional texture fields (bit-identical compat).
+        VfxEffectDocument legacyDoc = VfxEffectDocument.CreateFromTemplate("impact_metal");
+        string legacyJson = legacyDoc.Serialize(indented: false);
+        Check(!legacyJson.Contains("textureAssetPath", StringComparison.Ordinal) &&
+              !legacyJson.Contains("textureAssetGuid", StringComparison.Ordinal) &&
+              !legacyJson.Contains("textureNearestFilter", StringComparison.Ordinal),
+            "Spec 0316 R1: texture-less .vfx.json omits optional texture properties for bit-identical compatibility");
+
+        // 2. Authoring validation rules.
+        VfxEffectDocument badTexDoc = VfxEffectDocument.CreateFromTemplate("fire_loop");
+        badTexDoc.Emitters[0].TextureSlotIndex = 64u;
+        Check(VfxBinaryCompiler.Validate(badTexDoc).Any(static d => d.Code == "OutOfRange" && d.Field == "textureSlotIndex"),
+            "Spec 0316 R1: rejects textureSlotIndex > 63");
+
+        badTexDoc.Emitters[0].TextureSlotIndex = 0u;
+        badTexDoc.Emitters[0].TextureAssetPath = "../escape.png";
+        Check(VfxBinaryCompiler.Validate(badTexDoc).Any(static d => d.Code == "InvalidTextureAssetPath"),
+            "Spec 0316 R1: rejects path-escaping textureAssetPath");
+
+        badTexDoc.Emitters[0].TextureAssetPath = "assets/vfx/textures/ok.png";
+        badTexDoc.Emitters[0].TextureAssetGuid = "00000000-0000-0000-0000-000000000001";
+        Check(VfxBinaryCompiler.Validate(badTexDoc).Any(static d => d.Code == "AmbiguousTextureBinding"),
+            "Spec 0316 R1: rejects simultaneous textureAssetPath + textureAssetGuid");
+
+        badTexDoc.Emitters[0].TextureAssetGuid = null;
+        badTexDoc.Emitters[0].ProceduralShape = VfxProceduralKind.SoftRadialGlow;
+        Check(VfxBinaryCompiler.Validate(badTexDoc).Any(static d => d.Code == "TextureWithProceduralMask" && d.Severity == VfxDiagnosticSeverity.Warning),
+            "Spec 0316 R1: emits TextureWithProceduralMask warning when texture bound with non-Texture proceduralShape");
+
+        // 3. Transactional CommitTextureBindingEdit + flipbook fields + Undo/Redo + Selective Undo.
+        var texSession = new VfxAuthoringSession();
+        VfxEffectDocument editDoc = texSession.CreateFromTemplate("fire_loop");
+        string emId = editDoc.Emitters[0].Id;
+        VfxOperationResult bindRes = texSession.CommitTextureBindingEdit(editDoc.Id, 1, "bind-1", emId,
+            "assets/vfx/textures/atlas.png", null, autoSetTextureMode: true);
+        Check(bindRes.Ok && bindRes.Transaction is not null, "Spec 0316 R1: CommitTextureBindingEdit succeeds");
+        texSession.TryGetDocument(editDoc.Id, out VfxEffectDocument afterBind, out int revAfterBind, out _, out _);
+        Check(afterBind.FindEmitter(emId)!.TextureAssetPath == "assets/vfx/textures/atlas.png" &&
+              afterBind.FindEmitter(emId)!.ProceduralShape == VfxProceduralKind.Texture,
+            "Spec 0316 R1: CommitTextureBindingEdit sets path and auto-switches proceduralShape -> Texture");
+
+        VfxOperationResult flipRes = texSession.CommitDirectEdit(editDoc.Id, revAfterBind, "flip-1",
+            [new("set", emId, "flipbookCols", 4), new("set", emId, "flipbookRows", 2), new("set", emId, "flipbookFps", 24), new("set", emId, "textureNearestFilter", 1)],
+            VfxActorKind.Human);
+        Check(flipRes.Ok, "Spec 0316 R1: flipbookFps + textureNearestFilter transactional edit succeeds");
+        VfxOperationResult selUndo = texSession.SelectiveUndo(editDoc.Id, bindRes.Transaction!.TransactionId, VfxSelectiveUndoPolicy.PreserveHumanOverlap);
+        Check(selUndo.Ok, "Spec 0316 R1: SelectiveUndo cleanly reverts CommitTextureBindingEdit without clobbering flipbook edits");
+        texSession.TryGetDocument(editDoc.Id, out VfxEffectDocument afterSelUndo, out _, out _, out _);
+        Check(afterSelUndo.FindEmitter(emId)!.TextureAssetPath is null &&
+              afterSelUndo.FindEmitter(emId)!.FlipbookCols == 4 &&
+              afterSelUndo.FindEmitter(emId)!.TextureNearestFilter,
+            "Spec 0316 R1: SelectiveUndo cleared textureAssetPath while preserving flipbookCols=4 and textureNearestFilter");
+
+        // 4. VfxTextureCodec: .atex v3 RGBA8 multi-mip decode & BC7 rejection + RuinsAdventure PNG decode.
+        byte[] atexRgba = MakeSyntheticAtexV3(32u, 16u, dataLayout: 0u, mipCount: 3u);
+        Check(VfxTextureCodec.TryDecodeRgba8(atexRgba, "spark.atex", out VfxTextureInfo? atexInfo, out byte[] atexPixels, out _, out _) &&
+              atexInfo is not null && atexInfo.Format == "atex" && atexInfo.Width == 32 && atexInfo.Height == 16 &&
+              atexInfo.MipCount == 3 && atexPixels.Length == 32 * 16 * 4 && atexPixels[0] == 240 && atexPixels[3] == 255,
+            "Spec 0316 R2: VfxTextureCodec decodes multi-mip .atex v3 RGBA8 Level 0 accurately");
+
+        byte[] atexBc7 = MakeSyntheticAtexV3(32u, 32u, dataLayout: 1u, mipCount: 1u);
+        Check(!VfxTextureCodec.TryInspect(atexBc7, "bc7.atex", out _, out string? bc7Err, out _) &&
+              bc7Err == "UnsupportedAtexDataLayout",
+            "Spec 0316 R2: VfxTextureCodec rejects BC7 .atex with UnsupportedAtexDataLayout");
+
+        if (ruinsSrcDir is not null)
+        {
+            string runePng = Path.Combine(ruinsSrcDir, "assets", "vfx", "textures", "rune_spark_4x2.png");
+            Check(File.Exists(runePng) &&
+                  VfxTextureCodec.TryDecodeRgba8(File.ReadAllBytes(runePng), runePng, out VfxTextureInfo? pInfo, out byte[] pRgba, out _, out _) &&
+                  pInfo is not null && pInfo.Width == 128 && pInfo.Height == 64 && pRgba.Length == 128 * 64 * 4,
+                "Spec 0316 R2/R5: RuinsAdventure rune_spark_4x2.png decodes cleanly as 128x64 RGBA8");
+        }
+
+        // 5. End-to-end VfxPackageBuilder: PNG + catalog .atex v3 + dedup (linear vs nearest) + manual raw slot skip + mobile budget + tamper detection.
+        string tmp = Path.Combine(Path.GetTempPath(), $"atlantis_vfx_0316_{Environment.ProcessId}_{Guid.NewGuid():N}");
+        try
+        {
+            string projDir = Path.Combine(tmp, "proj");
+            string assetsDir = Path.Combine(projDir, "assets");
+            string vfxDir = Path.Combine(assetsDir, "vfx");
+            string texDir = Path.Combine(vfxDir, "textures");
+            string cookedDir = Path.Combine(tmp, "cooked");
+            string outDir = Path.Combine(tmp, "pkg_out");
+            Directory.CreateDirectory(texDir);
+            Directory.CreateDirectory(Path.Combine(cookedDir, "textures"));
+
+            // Copy real PNG (or use synthetic .atex if ruins unavailable) and write .atex catalog texture.
+            string atexTexGuid = "31500000-0000-4000-8000-000000000010";
+            string bc7TexGuid = "31500000-0000-4000-8000-000000000011";
+            string bigTexGuid = "31500000-0000-4000-8000-000000000012";
+            File.WriteAllBytes(Path.Combine(texDir, "spark.atex"), MakeSyntheticAtexV3(64u, 32u, dataLayout: 0u, mipCount: 2u));
+            File.WriteAllBytes(Path.Combine(cookedDir, "textures", "spark.atex"), MakeSyntheticAtexV3(64u, 32u, dataLayout: 0u, mipCount: 2u));
+            File.WriteAllBytes(Path.Combine(texDir, "bad_bc7.atex"), MakeSyntheticAtexV3(32u, 32u, dataLayout: 1u, mipCount: 1u));
+            File.WriteAllBytes(Path.Combine(texDir, "huge_mobile.atex"), MakeSyntheticAtexV3(1536u, 1536u, dataLayout: 0u, mipCount: 1u));
+            string pngRel = "assets/vfx/textures/rune_spark_4x2.png";
+            if (ruinsSrcDir is not null)
+            {
+                File.Copy(Path.Combine(ruinsSrcDir, "assets", "vfx", "textures", "rune_spark_4x2.png"), Path.Combine(texDir, "rune_spark_4x2.png"));
+            }
+            else
+            {
+                File.WriteAllBytes(Path.Combine(texDir, "rune_spark_4x2.png"), MakeSyntheticAtexV3(64u, 32u));
+                pngRel = "assets/vfx/textures/spark.atex";
+            }
+
+            string srcCatPath = Path.Combine(assetsDir, "asset_catalog.txt");
+            File.WriteAllText(srcCatPath,
+                $"atlantis_asset_catalog_source_version: 1\nentry_count: 3\n" +
+                $"asset: guid={atexTexGuid} type=texture root=assets path=vfx/textures/spark.atex\n" +
+                $"asset: guid={bc7TexGuid} type=texture root=assets path=vfx/textures/bad_bc7.atex\n" +
+                $"asset: guid={bigTexGuid} type=texture root=assets path=vfx/textures/huge_mobile.atex\n",
+                new UTF8Encoding(false));
+            string cookedCatPath = Path.Combine(cookedDir, "asset_catalog.txt");
+            File.WriteAllText(cookedCatPath,
+                $"record: guid={atexTexGuid} asset_id=1 type=texture source=vfx/textures/spark.atex artifact=textures/spark.atex\n",
+                new UTF8Encoding(false));
+
+            // Effect A: uses PNG path (linear, flipbook 4x2) + same PNG path again (dedup!) + emitter with nearest=true (distinct slot!).
+            VfxEffectDocument effA = VfxEffectDocument.CreateFromTemplate("fire_loop", "fx.tex.a");
+            effA.Emitters[0].ProceduralShape = VfxProceduralKind.Texture;
+            effA.Emitters[0].TextureAssetPath = pngRel;
+            effA.Emitters[0].FlipbookCols = 4;
+            effA.Emitters[0].FlipbookRows = 2;
+            effA.Emitters[0].FlipbookBlend = true;
+            effA.Emitters[0].SoftFadeMeters = 0.25f;
+            VfxEmitterModel emA2 = effA.Emitters[0].Clone();
+            emA2.Id = "nearest_layer";
+            emA2.TextureNearestFilter = true;
+            emA2.FlipbookCols = 3; // 128 % 3 != 0 -> FlipbookAtlasNotDivisible warning!
+            emA2.FlipbookRows = 3;
+            effA.Emitters.Add(emA2);
+            File.WriteAllText(Path.Combine(vfxDir, "eff_a.vfx.json"), effA.Serialize(), new UTF8Encoding(false));
+
+            // Effect B: binds catalog .atex GUID + manual raw slot 1 on a 2nd emitter (auto-slots must skip manual slot 1!).
+            VfxEffectDocument effB = VfxEffectDocument.CreateFromTemplate("ribbon_trail", "fx.tex.b");
+            effB.Emitters[0].ProceduralShape = VfxProceduralKind.Texture;
+            effB.Emitters[0].TextureAssetGuid = atexTexGuid;
+            VfxEmitterModel rawEm = VfxEmitterModel.CreatePreset("Billboard", "legacy_raw");
+            rawEm.ProceduralShape = VfxProceduralKind.Texture;
+            rawEm.TextureSlotIndex = 1u;
+            effB.Emitters.Add(rawEm);
+            File.WriteAllText(Path.Combine(vfxDir, "eff_b.vfx.json"), effB.Serialize(), new UTF8Encoding(false));
+
+            VfxPackageBuildResult built = VfxPackageBuilder.BuildPackage(projDir, outDir, srcCatPath, cookedCatPath, targetTier: "mobile");
+            Check(built.Ok && built.Manifest is not null && built.Manifest.Textures is { Count: 3 } &&
+                  built.Manifest.Textures.All(static t => t.SlotIndex != 1u) &&
+                  built.Warnings.Any(static w => w.Code == "FlipbookAtlasNotDivisible"),
+                "Spec 0316 R2: BuildPackage stages 3 deduped textures (PNG linear, PNG nearest, cooked .atex), skips manual slot 1, and warns on non-divisible flipbook");
+
+            VfxReleaseCheckReport isoOk = VfxPackageBuilder.VerifyIsolatedPackage(outDir, targetTier: "mobile");
+            Check(isoOk.Ok && isoOk.VerifiedEffects == 2,
+                "Spec 0316 R2: isolated release-check passes staged PNG + .atex package");
+
+            // Tamper with a staged texture byte -> isolated release-check MUST fail with TextureHashMismatch!
+            string stagedTex0 = Path.Combine(outDir, built.Manifest!.Textures![0].RelativeTexturePath.Replace('/', Path.DirectorySeparatorChar));
+            byte[] origTex = File.ReadAllBytes(stagedTex0);
+            byte[] tamperedTex = (byte[])origTex.Clone();
+            tamperedTex[^1] ^= 0xFF;
+            File.WriteAllBytes(stagedTex0, tamperedTex);
+            VfxReleaseCheckReport isoTamper = VfxPackageBuilder.VerifyIsolatedPackage(outDir, targetTier: "mobile");
+            Check(!isoTamper.Ok && isoTamper.Errors.Any(static e => e.Code == "TextureHashMismatch"),
+                "Spec 0316 R2: isolated release-check rejects tampered staged texture with TextureHashMismatch");
+            File.WriteAllBytes(stagedTex0, origTex);
+
+            // Mobile budget rejection on 1536x1536 .atex (passes desktop, fails mobile).
+            string mobProj = Path.Combine(tmp, "mob_proj");
+            Directory.CreateDirectory(Path.Combine(mobProj, "assets", "vfx", "textures"));
+            File.Copy(Path.Combine(texDir, "huge_mobile.atex"), Path.Combine(mobProj, "assets", "vfx", "textures", "huge_mobile.atex"));
+            VfxEffectDocument bigEff = VfxEffectDocument.CreateFromTemplate("fire_loop", "fx.tex.big");
+            bigEff.Emitters[0].ProceduralShape = VfxProceduralKind.Texture;
+            bigEff.Emitters[0].TextureAssetPath = "assets/vfx/textures/huge_mobile.atex";
+            File.WriteAllText(Path.Combine(mobProj, "assets", "vfx", "big.vfx.json"), bigEff.Serialize(), new UTF8Encoding(false));
+            VfxDirectoryValidationResult deskBig = VfxPackageBuilder.ValidateDirectory(mobProj, targetTier: "desktop");
+            VfxDirectoryValidationResult mobBig = VfxPackageBuilder.ValidateDirectory(mobProj, targetTier: "mobile");
+            Check(deskBig.Ok && !mobBig.Ok && mobBig.Errors.Any(static e => e.Code == "MobileTextureBudgetExceeded"),
+                "Spec 0316 R2: 1536x1536 texture passes desktop tier and fails mobile tier with MobileTextureBudgetExceeded");
+
+            // BC7 .atex rejection during validation.
+            File.Copy(Path.Combine(texDir, "bad_bc7.atex"), Path.Combine(mobProj, "assets", "vfx", "textures", "bad_bc7.atex"));
+            bigEff.Emitters[0].TextureAssetPath = "assets/vfx/textures/bad_bc7.atex";
+            File.WriteAllText(Path.Combine(mobProj, "assets", "vfx", "big.vfx.json"), bigEff.Serialize(), new UTF8Encoding(false));
+            VfxDirectoryValidationResult bc7Res = VfxPackageBuilder.ValidateDirectory(mobProj, targetTier: "desktop");
+            Check(!bc7Res.Ok && bc7Res.Errors.Any(static e => e.Code == "UnsupportedAtexDataLayout"),
+                "Spec 0316 R2: BC7 .atex fails validation explicitly with UnsupportedAtexDataLayout");
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
     }
 
     private static string? FindRepoRuinsAdventureDir()
     {
-        foreach (string start in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
+        foreach (string start in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() })
         {
             DirectoryInfo? dir = new(start);
             for (int i = 0; dir is not null && i < 10; ++i, dir = dir.Parent)

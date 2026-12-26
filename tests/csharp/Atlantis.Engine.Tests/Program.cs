@@ -8985,11 +8985,230 @@ internal static class Program
             emitterHost.Sync(hWorld, compStore, vfx, loaded);
             Assert(emitterHost.ActiveBindingCount == 0 && !emitterHost.TryGetInstance(eTrail, out _),
                 "SceneVfxEmitterHost drains disabled/non-autoplay emitters cleanly on Sync");
+
+            // Spec 0316 R3: Pure-Engine VfxTextureDecoder (.atex v3 RGBA8 + BC7 reject), .avfx v5 RebindAvfxTextureSlots,
+            // auto-upload, transactional rollback on failure, and idempotent Dispose releasing textures + programs.
+            byte[] atexV3 = BuildSyntheticAtexV3(16u, 8u, dataLayout: 0u, mipCount: 2u);
+            Assert(VfxTextureDecoder.TryDecodeRgba8(atexV3, "atlas.atex", out int aw, out int ah, out byte[] argba, out _) &&
+                   aw == 16 && ah == 8 && argba.Length == 16 * 8 * 4 && argba[0] == 210 && argba[3] == 255,
+                "Spec 0316: VfxTextureDecoder decodes multi-mip .atex v3 RGBA8 Level 0");
+            byte[] atexBc7 = BuildSyntheticAtexV3(16u, 16u, dataLayout: 1u, mipCount: 1u);
+            Assert(!VfxTextureDecoder.TryDecodeRgba8(atexBc7, "bc7.atex", out _, out _, out _, out string? bc7Err) &&
+                   bc7Err is not null && bc7Err.Contains("UnsupportedAtexDataLayout", StringComparison.Ordinal),
+                "Spec 0316: VfxTextureDecoder rejects BC7 .atex with UnsupportedAtexDataLayout");
+
+            byte[] twoEmAvfx = BuildSyntheticFullAvfxV5("fx.tex.rebind", new (string, uint, byte)[] { ("em0", 1u, 1), ("em1", 2u, 0) });
+            var genMap = new Dictionary<uint, VfxTextureHandle>
+            {
+                [1u] = new VfxTextureHandle(0x0001_0005u),
+                [2u] = new VfxTextureHandle(0x0002_000Au),
+            };
+            byte[] rebound = VfxPackageLoader.RebindAvfxTextureSlots(twoEmAvfx, genMap, "fx.tex.rebind");
+            Assert(rebound.Length == twoEmAvfx.Length, "Spec 0316: RebindAvfxTextureSlots preserves exact byte length");
+            Assert(ReadAvfxEmitterSlot(rebound, 0) == 0x0001_0005u && ReadAvfxEmitterSlot(rebound, 1) == 0x0002_000Au,
+                "Spec 0316: RebindAvfxTextureSlots patches emitter 0 (with 1 sub-emitter) and emitter 1 textureSlotIndex to generational handles");
+
+            bool threwOnTruncated = false;
+            try { _ = VfxPackageLoader.RebindAvfxTextureSlots(twoEmAvfx.AsSpan(0, twoEmAvfx.Length - 4), genMap, "trunc"); }
+            catch (InvalidDataException) { threwOnTruncated = true; }
+            Assert(threwOnTruncated, "Spec 0316: RebindAvfxTextureSlots rejects truncated .avfx v5 bytes");
+
+            string texPkgDir = Path.Combine(pkgTmp, "tex_pkg");
+            Directory.CreateDirectory(Path.Combine(texPkgDir, "textures"));
+            File.WriteAllBytes(Path.Combine(texPkgDir, "textures", "tex_01.atex"), atexV3);
+            File.WriteAllBytes(Path.Combine(texPkgDir, "textures", "tex_02.atex"), BuildSyntheticAtexV3(8u, 8u, dataLayout: 0u, mipCount: 1u));
+            File.WriteAllBytes(Path.Combine(texPkgDir, "fx_tex_rebind.avfx"), twoEmAvfx);
+            string shaTex1 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(atexV3));
+            byte[] atex2 = File.ReadAllBytes(Path.Combine(texPkgDir, "textures", "tex_02.atex"));
+            string shaTex2 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(atex2));
+            string shaAvfx = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(twoEmAvfx));
+            string texManifest = $$"""
+                {
+                  "schema": "atlantis.vfx_package/1",
+                  "avfxVersion": 5,
+                  "targetTier": "mobile",
+                  "dependencyDigest": "0000000000000000000000000000000000000000000000000000000000000002",
+                  "effects": [
+                    {
+                      "documentId": "fx.tex.rebind",
+                      "relativeAvfxPath": "fx_tex_rebind.avfx",
+                      "avfxBytes": {{twoEmAvfx.Length}},
+                      "avfxSha256": "{{shaAvfx}}",
+                      "semanticHash": "{{shaAvfx}}",
+                      "emitterCount": 2,
+                      "desktopBudgetPass": true,
+                      "mobileBudgetPass": true,
+                      "customMeshGuids": [],
+                      "textureSlots": [1, 2]
+                    }
+                  ],
+                  "textures": [
+                    {
+                      "slotIndex": 1,
+                      "relativeTexturePath": "textures/tex_01.atex",
+                      "format": "atex",
+                      "textureBytes": {{atexV3.Length}},
+                      "textureSha256": "{{shaTex1}}",
+                      "width": 16,
+                      "height": 8,
+                      "nearestFilter": false
+                    },
+                    {
+                      "slotIndex": 2,
+                      "relativeTexturePath": "textures/tex_02.atex",
+                      "format": "atex",
+                      "textureBytes": {{atex2.Length}},
+                      "textureSha256": "{{shaTex2}}",
+                      "width": 8,
+                      "height": 8,
+                      "nearestFilter": true
+                    }
+                  ]
+                }
+                """;
+            File.WriteAllText(Path.Combine(texPkgDir, VfxPackageLoader.PackageManifestFileName), texManifest, new UTF8Encoding(false));
+
+            var texVfxView = new HeadlessVfxView();
+            using (LoadedVfxPackage texLoaded = VfxPackageLoader.LoadAndRegister(texVfxView, texPkgDir))
+            {
+                bool got1 = texLoaded.TryGetTexture(1u, out VfxTextureHandle th1);
+                bool got2 = texLoaded.TryGetTexture(2u, out VfxTextureHandle th2);
+                Assert(texLoaded.EffectCount == 1 && texLoaded.TextureCount == 2 &&
+                       got1 && th1.IsValid && got2 && th2.IsValid,
+                    "Spec 0316: VfxPackageLoader auto-uploads both staged textures and registers rebound .avfx");
+                texLoaded.Dispose();
+                texLoaded.Dispose(); // idempotent
+                Assert(!texVfxView.ReleaseTexture(th1) && !texVfxView.ReleaseTexture(th2),
+                    "Spec 0316: LoadedVfxPackage.Dispose releases all uploaded VfxTextureHandles cleanly");
+            }
+
+            // Fault injection: corrupt .avfx SHA-256 -> LoadAndRegister must roll back uploaded textures (zero leaked handles).
+            var faultVfx = new TrackingVfxView();
+            File.WriteAllText(Path.Combine(texPkgDir, VfxPackageLoader.PackageManifestFileName),
+                texManifest.Replace(shaAvfx, "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"),
+                new UTF8Encoding(false));
+            bool threwOnBadAvfx = false;
+            try { _ = VfxPackageLoader.LoadAndRegister(faultVfx, texPkgDir); }
+            catch (InvalidDataException) { threwOnBadAvfx = true; }
+            Assert(threwOnBadAvfx && faultVfx.LiveTextureCount == 0 && faultVfx.LiveProgramCount == 0 && faultVfx.TotalTexturesUploaded == 2,
+                $"Spec 0316: transactional rollback released all {faultVfx.TotalTexturesUploaded} uploaded textures on .avfx verification failure");
         }
         finally
         {
             try { Directory.Delete(pkgTmp, recursive: true); } catch { }
         }
+    }
+
+    private sealed class TrackingVfxView : IVfxView
+    {
+        private readonly HeadlessVfxView _inner = new();
+        private readonly HashSet<uint> _liveProgs = new();
+        private readonly HashSet<uint> _liveTex = new();
+        public int LiveProgramCount => _liveProgs.Count;
+        public int LiveTextureCount => _liveTex.Count;
+        public int TotalTexturesUploaded { get; private set; }
+        public VfxProgramHandle RegisterProgramAvfx(ReadOnlySpan<byte> avfxBytes)
+        {
+            VfxProgramHandle h = _inner.RegisterProgramAvfx(avfxBytes);
+            if (h.IsValid) _liveProgs.Add(h.Value);
+            return h;
+        }
+        public bool ReleaseProgram(VfxProgramHandle handle) { _liveProgs.Remove(handle.Value); return _inner.ReleaseProgram(handle); }
+        public VfxTextureHandle UploadTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter = false)
+        {
+            VfxTextureHandle h = _inner.UploadTextureRgba8(width, height, rgbaPixels, nearestFilter);
+            if (h.IsValid) { _liveTex.Add(h.Value); TotalTexturesUploaded++; }
+            return h;
+        }
+        public bool ReleaseTexture(VfxTextureHandle handle) { _liveTex.Remove(handle.Value); return _inner.ReleaseTexture(handle); }
+        public VfxInstanceHandle PlayOneShot(VfxProgramHandle p, Vector3 pos, Vector3 n, float s = 1f, uint? seed = null) => _inner.PlayOneShot(p, pos, n, s, seed);
+        public VfxInstanceHandle PlayLooping(VfxProgramHandle p, Vector3 pos, Vector3 n, float s = 1f, uint? seed = null) => _inner.PlayLooping(p, pos, n, s, seed);
+        public void SetTransform(VfxInstanceHandle i, Vector3 p, Vector3 n, float s = 1f) => _inner.SetTransform(i, p, n, s);
+        public void AttachToEntity(VfxInstanceHandle i, EntityGuid e, Vector3 o = default, float s = 1f, bool fr = true, bool ad = true) => _inner.AttachToEntity(i, e, o, s, fr, ad);
+        public void DetachFromEntity(VfxInstanceHandle i) => _inner.DetachFromEntity(i);
+        public void SetFloat(VfxInstanceHandle i, string k, float v) => _inner.SetFloat(i, k, v);
+        public void SetColor(VfxInstanceHandle i, string k, Vector3 rgb) => _inner.SetColor(i, k, rgb);
+        public void Stop(VfxInstanceHandle i, VfxStopMode m = VfxStopMode.Drain) => _inner.Stop(i, m);
+        public void ClearAll() => _inner.ClearAll();
+        public void StepTicks(uint ticks) => _inner.StepTicks(ticks);
+        public VfxStats GetStats() => _inner.GetStats();
+    }
+
+    private static byte[] BuildSyntheticAtexV3(uint width, uint height, uint dataLayout, uint mipCount)
+    {
+        ulong payloadBytes = 0UL;
+        for (uint i = 0u; i < mipCount; ++i)
+        {
+            uint mw = Math.Max(1u, width >> (int)i);
+            uint mh = Math.Max(1u, height >> (int)i);
+            payloadBytes += dataLayout == 1u
+                ? (((ulong)mw + 3UL) / 4UL) * (((ulong)mh + 3UL) / 4UL) * 16UL
+                : (ulong)mw * mh * 4UL;
+        }
+        byte[] buf = new byte[40 + (int)payloadBytes];
+        buf[0] = (byte)'A'; buf[1] = (byte)'T'; buf[2] = (byte)'L'; buf[3] = (byte)'T';
+        buf[4] = (byte)'E'; buf[5] = (byte)'X'; buf[6] = 0; buf[7] = 0;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(8, 4), 3u);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(12, 4), width);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(16, 4), height);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(20, 4), 1u);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(24, 4), mipCount);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(28, 4), 40u);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(32, 4), (uint)payloadBytes);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(36, 4), dataLayout);
+        for (int i = 40; i + 3 < buf.Length; i += 4)
+        {
+            buf[i] = 210; buf[i + 1] = 160; buf[i + 2] = 90; buf[i + 3] = 255;
+        }
+        return buf;
+    }
+
+    private static byte[] BuildSyntheticFullAvfxV5(string docId, (string Id, uint Slot, byte SubCount)[] emitters)
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true);
+        w.Write((byte)'A'); w.Write((byte)'V'); w.Write((byte)'F'); w.Write((byte)'X');
+        w.Write(5u); w.Write(60u); w.Write(42u); w.Write(1u); w.Write((uint)emitters.Length); w.Write(0u); w.Write(0u);
+        byte[] docBytes = Encoding.UTF8.GetBytes(docId);
+        w.Write((uint)docBytes.Length); w.Write(docBytes);
+        w.Write(new byte[24]); // bounds
+        // 1 parameter ("intensity")
+        byte[] pBytes = Encoding.UTF8.GetBytes("intensity");
+        w.Write((uint)pBytes.Length); w.Write(pBytes);
+        w.Write(new byte[28]);
+        foreach (var (id, slot, subCount) in emitters)
+        {
+            byte[] idBytes = Encoding.UTF8.GetBytes(id);
+            w.Write((uint)idBytes.Length); w.Write(idBytes);
+            w.Write(new byte[480]);
+            w.Write(slot);
+            w.Write(new byte[16 + 32]); // tail + F2
+            w.Write((byte)0); w.Write(subCount); w.Write((byte)0); w.Write((byte)0);
+            w.Write(new byte[12 + subCount * 20]); // rest of F3
+            w.Write(new byte[64 + 24]); // F4 + F5
+        }
+        w.Flush();
+        return ms.ToArray();
+    }
+
+    private static uint ReadAvfxEmitterSlot(byte[] avfx, int targetEmitter)
+    {
+        int pos = 32;
+        uint paramCount = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(avfx.AsSpan(16, 4));
+        pos += 4 + (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(avfx.AsSpan(pos, 4)) + 24;
+        for (uint p = 0; p < paramCount; ++p)
+            pos += 4 + (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(avfx.AsSpan(pos, 4)) + 28;
+        for (int e = 0; e <= targetEmitter; ++e)
+        {
+            pos += 4 + (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(avfx.AsSpan(pos, 4));
+            int slotOff = pos + 480;
+            if (e == targetEmitter)
+                return System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(avfx.AsSpan(slotOff, 4));
+            int f3Off = slotOff + 4 + 16 + 32;
+            byte sub = avfx[f3Off + 1];
+            pos = f3Off + 16 + sub * 20 + 64 + 24;
+        }
+        return 0u;
     }
 
     private static void StageRuinsAdventureVfxPackage(string sampleDir, string outDir, string? vfxCliDll)
@@ -9201,6 +9420,11 @@ internal static class Program
         {
             _pkg = VfxPackageLoader.LoadAndRegister(context.Vfx, _vfxPkgDir);
             Assert(_pkg.EffectCount == 6, $"expected 6 packaged effects, got {_pkg.EffectCount}");
+            Assert(_pkg.TextureCount == 2, $"Spec 0316: expected 2 staged RuinsAdventure VFX textures, got {_pkg.TextureCount}");
+            Assert(_pkg.TryGetTexture(1u, out VfxTextureHandle liveTex1) && liveTex1.IsValid &&
+                   _pkg.TryGetTexture(2u, out VfxTextureHandle liveTex2) && liveTex2.IsValid &&
+                   liveTex1 != liveTex2,
+                "Spec 0316: VfxPackageLoader uploaded 2 distinct generational VfxTextureHandles to live Vulkan VfxHost");
             Assert(string.Equals(_pkg.Catalog.TargetTier, "mobile", StringComparison.Ordinal),
                 $"expected mobile tier manifest, got {_pkg.Catalog.TargetTier}");
             Assert(_pkg.TryGetProgram(RuinsAdventureLevel.VfxCrystalPickupId, out _), "missing crystal_pickup");
