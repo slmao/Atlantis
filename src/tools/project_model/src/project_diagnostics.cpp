@@ -235,6 +235,19 @@ atlantis::Result<ProjectReferenceReport, std::string> analyzeProjectReferences(
       if (parsed.value().occlusionMapAsset.has_value()) {
         checkReference(ownerLabel, "material", 0, {}, "occlusion_map", *parsed.value().occlusionMapAsset);
       }
+      if (parsed.value().macroTintMapAsset.has_value()) {
+        checkReference(ownerLabel, "material", 0, {}, "macro_tint_map", *parsed.value().macroTintMapAsset);
+      }
+      if (parsed.value().layerAlbedoHeightAtlasAsset.has_value()) {
+        checkReference(ownerLabel, "material", 0, {}, "layer_albedo_height_atlas",
+                       *parsed.value().layerAlbedoHeightAtlasAsset);
+      }
+      if (parsed.value().layerNormalAtlasAsset.has_value()) {
+        checkReference(ownerLabel, "material", 0, {}, "layer_normal_atlas", *parsed.value().layerNormalAtlasAsset);
+      }
+      if (parsed.value().layerArmAtlasAsset.has_value()) {
+        checkReference(ownerLabel, "material", 0, {}, "layer_arm_atlas", *parsed.value().layerArmAtlasAsset);
+      }
     }
   }
 

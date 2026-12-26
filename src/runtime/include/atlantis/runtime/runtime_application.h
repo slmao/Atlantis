@@ -559,6 +559,10 @@ class RuntimeApplication {
   [[nodiscard]] bool setAtmosphereOverride(const std::optional<AtmosphereOverrideCommand>& overrideCmd) noexcept;
   void clearAtmosphereOverride() noexcept;
   [[nodiscard]] bool hasAtmosphereOverride() const noexcept;
+  // Directional screen-space contact shadows in DeferredResolve (Spec 0315 / ADR 0349).
+  [[nodiscard]] bool setContactShadows(const ContactShadowSettings& settings) noexcept;
+  void clearContactShadows() noexcept;
+  [[nodiscard]] const ContactShadowSettings& contactShadows() const noexcept;
   // Hardware-instanced vegetation wind sway (Spec 0298 R3 / ADR 0333 D3).
   [[nodiscard]] bool setGlobalWind(const GlobalWindState& state) noexcept;
   [[nodiscard]] GlobalWindState globalWind() const noexcept;
@@ -701,7 +705,8 @@ class RuntimeApplication {
   [[nodiscard]] static renderer::ViewEffectsSettings toRendererEffects(
       const world::Camera& camera, const rhi::SampledTexture* lookLutTexture, bool blackSkyBackground,
       DiffuseGiMode diffuseGiMode = DiffuseGiMode::Legacy,
-      SpecularGiMode specularGiMode = SpecularGiMode::Off) noexcept;
+      SpecularGiMode specularGiMode = SpecularGiMode::Off,
+      const renderer::ViewContactShadowSettings& contactShadows = {}) noexcept;
   [[nodiscard]] static renderer::PlanarSurface toRendererPlanarSurface(const PlanarSurface& surface) noexcept;
   [[nodiscard]] static std::optional<renderer::ViewLocalShadowLight> toRendererLocalShadowLight(
       const FrameLightingData& lighting) noexcept;

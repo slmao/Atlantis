@@ -2,6 +2,8 @@
 
 #include <atlantis/asset_system/asset_id.h>
 
+#include <cstdint>
+
 namespace atlantis::asset_system {
 
 // Plan 0018 Section P1 / ADR-0059 Decision items 1/2: Asset System's own,
@@ -48,6 +50,13 @@ enum class MaterialKind {
   PbrClearcoat,
   PbrSheen,
   PbrAnisotropic,
+  PbrTerrainSplat,
+};
+
+// Spec 0313 / ADR 0347: coordinate domain for PbrTerrainSplat per-layer tiling.
+enum class MaterialTerrainTilingSpace : std::uint32_t {
+  WorldXz = 0,
+  MeshUv = 1,
 };
 
 // Plan 0042 Milestone 1 (Spec 0042 R1, ADR-0090 Decision 4), extended by
@@ -136,6 +145,16 @@ struct MaterialAssetData {
   AssetId metallicRoughnessMap = 0;
   AssetId occlusionMap = 0;
   MirrorBackfaceSwitch mirrorBackfaceNormal = MirrorBackfaceSwitch::Off;
+  // Spec 0313 / ADR 0347: trailing PbrTerrainSplat fields (inert defaults for every other kind).
+  AssetId macroTintMap = 0;
+  AssetId layerAlbedoHeightAtlas = 0;
+  AssetId layerNormalAtlas = 0;
+  AssetId layerArmAtlas = 0;
+  float layerTiling[4] = {0.2f, 0.2f, 0.2f, 0.2f};
+  float heightContrast = 0.2f;
+  float macroStrength = 1.0f;
+  float normalStrength = 1.0f;
+  MaterialTerrainTilingSpace tilingSpace = MaterialTerrainTilingSpace::WorldXz;
 };
 
 }  // namespace atlantis::asset_system

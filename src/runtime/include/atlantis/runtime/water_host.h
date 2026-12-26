@@ -5,6 +5,7 @@
 #include <atlantis/rhi/device.h>
 #include <atlantis/rhi/hdr_color_target.h>
 #include <atlantis/rhi/pipeline.h>
+#include <atlantis/rhi/sampled_texture.h>
 #include <atlantis/rhi/sampler.h>
 #include <atlantis/rhi/types.h>
 
@@ -46,6 +47,11 @@ struct WaterSurfaceCommand {
   float sunSpecularStrength = 1.35f;
   float timeSeconds = 0.0f;
   float edgeFadeDepth = 0.14f;
+  // Spec 0314 / ADR 0348: inline water SSR + IBL reflection controls (defaults preserve v1.15 legacy output).
+  float reflectionStrength = 0.0f;
+  float reflectionMaxDistance = 60.0f;
+  float reflectionThickness = 1.2f;
+  float reflectionDistortion = 0.35f;
   std::int32_t sortOrder = 0;
 };
 
@@ -99,6 +105,7 @@ class WaterHost {
   bool initFailed_ = false;
   std::unique_ptr<atlantis::rhi::Sampler> linearSampler_;
   std::unique_ptr<atlantis::rhi::Sampler> nearestSampler_;
+  std::unique_ptr<atlantis::rhi::SampledTexture> fallbackEnvironmentCube_;
   std::unique_ptr<atlantis::rhi::Buffer> gridVertexBuffer_;
   std::unique_ptr<atlantis::rhi::Buffer> gridIndexBuffer_;
   std::unique_ptr<atlantis::rhi::Buffer> instanceBuffer_;

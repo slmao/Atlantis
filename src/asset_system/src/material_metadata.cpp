@@ -13,6 +13,7 @@ constexpr std::string_view kVersionLine = "atlantis_material_metadata_version: 9
 constexpr std::string_view kMappedVersionLine = "atlantis_material_metadata_version: 10";
 constexpr std::string_view kMirrorVersionLine = "atlantis_material_metadata_version: 13";
 constexpr std::string_view kMappedMirrorVersionLine = "atlantis_material_metadata_version: 14";
+constexpr std::string_view kTerrainSplatVersionLine = "atlantis_material_metadata_version: 15";
 constexpr std::string_view kMirrorLine = "backface_normal: mirror";
 constexpr std::string_view kCombinedVersionLine = "atlantis_material_metadata_version: 12";
 constexpr std::string_view kOcclusionVersionLine = "atlantis_material_metadata_version: 11";
@@ -51,6 +52,18 @@ constexpr std::string_view kAlphaCutoffPrefix = "alpha_cutoff: ";
 // line after alpha_cutoff (`0000000000000000` when absent), the
 // normal_map_texture discipline.
 constexpr std::string_view kEmissiveTexturePrefix = "emissive_texture: ";
+// Spec 0313 / ADR 0347: metadata v15 trailing fields for pbr_terrain_splat.
+constexpr std::string_view kMacroTintMapPrefix = "macro_tint_map: ";
+constexpr std::string_view kLayerAlbedoHeightAtlasPrefix = "layer_albedo_height_atlas: ";
+constexpr std::string_view kLayerNormalAtlasPrefix = "layer_normal_atlas: ";
+constexpr std::string_view kLayerArmAtlasPrefix = "layer_arm_atlas: ";
+constexpr std::string_view kLayerTilingPrefix = "layer_tiling: ";
+constexpr std::string_view kHeightContrastPrefix = "height_contrast: ";
+constexpr std::string_view kMacroStrengthPrefix = "macro_strength: ";
+constexpr std::string_view kNormalStrengthPrefix = "normal_strength: ";
+constexpr std::string_view kTilingSpacePrefix = "tiling_space: ";
+constexpr std::string_view kTilingSpaceWorldXz = "world_xz";
+constexpr std::string_view kTilingSpaceMeshUv = "mesh_uv";
 constexpr std::string_view kAlphaModeOpaque = "opaque";
 constexpr std::string_view kAlphaModeMask = "mask";
 constexpr std::string_view kAlphaModeBlend = "blend";
@@ -96,6 +109,8 @@ constexpr std::string_view kKindPbrSheen = "pbr_sheen";
 // Plan 0035 Milestone 4/ADR-0081: MaterialKind's sixth enumerator --
 // mirrors kKindPbrSheen's own widening exactly.
 constexpr std::string_view kKindPbrAnisotropic = "pbr_anisotropic";
+// Spec 0313 / ADR 0347: MaterialKind's seventh enumerator.
+constexpr std::string_view kKindPbrTerrainSplat = "pbr_terrain_splat";
 
 // Duplicated from texture_metadata.cpp's own identical helpers rather
 // than shared, matching that file's own file-local, not-exported
@@ -184,9 +199,16 @@ atlantis::Result<MaterialMetadata, MetadataParseError> parseMaterialMetadata(std
   std::vector<std::string_view> lines = splitLines(text);
   const bool mirror = !lines.empty() && lines.front() == kMirrorVersionLine;
   const bool mappedMirror = !lines.empty() && lines.front() == kMappedMirrorVersionLine;
+  const bool terrainSplat = !lines.empty() && lines.front() == kTerrainSplatVersionLine;
   AssetId mappedMirrorPacked = 0;
   AssetId mappedMirrorOcclusion = 0;
-  if (mirror) {
+  std::vector<std::string_view> terrainTail;
+  if (terrainSplat) {
+    if (lines.size() != kExpectedLineCount + 9) return ResultT::Err(MetadataParseError::WrongLineCount);
+    terrainTail.assign(lines.begin() + static_cast<std::ptrdiff_t>(kExpectedLineCount), lines.end());
+    lines.resize(kExpectedLineCount);
+    lines.front() = kVersionLine;
+  } else if (mirror) {
     if (lines.back() != kMirrorLine) return ResultT::Err(MetadataParseError::MalformedValue);
     lines.pop_back();
     lines.front() = kVersionLine;
@@ -249,6 +271,8 @@ atlantis::Result<MaterialMetadata, MetadataParseError> parseMaterialMetadata(std
     metadata.kind = MaterialKind::PbrSheen;
   } else if (value == kKindPbrAnisotropic) {
     metadata.kind = MaterialKind::PbrAnisotropic;
+  } else if (value == kKindPbrTerrainSplat) {
+    metadata.kind = MaterialKind::PbrTerrainSplat;
   } else {
     return ResultT::Err(MetadataParseError::MalformedValue);
   }
@@ -356,14 +380,66 @@ atlantis::Result<MaterialMetadata, MetadataParseError> parseMaterialMetadata(std
        metadata.sheenRoughness != 0 || metadata.anisotropyFactor != 0 || metadata.anisotropyRotation != 0))
     return ResultT::Err(MetadataParseError::MalformedValue);
   metadata.mirrorBackfaceNormal = mirror || mappedMirror;
+  if (terrainSplat) {
+    if (metadata.kind != MaterialKind::PbrTerrainSplat) return ResultT::Err(MetadataParseError::MalformedValue);
+    if (!matchField(terrainTail[0], kMacroTintMapPrefix, value) || !parseAssetIdHex(value, metadata.macroTintMap) ||
+        metadata.macroTintMap == 0) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    if (!matchField(terrainTail[1], kLayerAlbedoHeightAtlasPrefix, value) ||
+        !parseAssetIdHex(value, metadata.layerAlbedoHeightAtlas) || metadata.layerAlbedoHeightAtlas == 0) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    if (!matchField(terrainTail[2], kLayerNormalAtlasPrefix, value) ||
+        !parseAssetIdHex(value, metadata.layerNormalAtlas) || metadata.layerNormalAtlas == 0) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    if (!matchField(terrainTail[3], kLayerArmAtlasPrefix, value) || !parseAssetIdHex(value, metadata.layerArmAtlas) ||
+        metadata.layerArmAtlas == 0) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    if (!matchField(terrainTail[4], kLayerTilingPrefix, value)) return ResultT::Err(MetadataParseError::FieldNameMismatch);
+    const std::vector<std::string_view> tilingTokens = splitOnSpace(value);
+    if (tilingTokens.size() != 4) return ResultT::Err(MetadataParseError::MalformedValue);
+    for (std::size_t i = 0; i < 4; ++i) {
+      if (!parseFloatToken(tilingTokens[i], metadata.layerTiling[i])) {
+        return ResultT::Err(MetadataParseError::MalformedValue);
+      }
+    }
+    if (!matchField(terrainTail[5], kHeightContrastPrefix, value) ||
+        !parseFloatToken(value, metadata.heightContrast)) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    if (!matchField(terrainTail[6], kMacroStrengthPrefix, value) || !parseFloatToken(value, metadata.macroStrength)) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    if (!matchField(terrainTail[7], kNormalStrengthPrefix, value) ||
+        !parseFloatToken(value, metadata.normalStrength)) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    if (!matchField(terrainTail[8], kTilingSpacePrefix, value)) return ResultT::Err(MetadataParseError::FieldNameMismatch);
+    if (value == kTilingSpaceWorldXz) {
+      metadata.tilingSpace = MaterialTerrainTilingSpace::WorldXz;
+    } else if (value == kTilingSpaceMeshUv) {
+      metadata.tilingSpace = MaterialTerrainTilingSpace::MeshUv;
+    } else {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+  } else if (metadata.kind == MaterialKind::PbrTerrainSplat) {
+    return ResultT::Err(MetadataParseError::MalformedValue);
+  }
   return ResultT::Ok(std::move(metadata));
 }
 
 std::string serializeMaterialMetadata(const MaterialMetadata& metadata) {
   std::string out;
-  const bool mappedMirror = metadata.mirrorBackfaceNormal && (metadata.metallicRoughnessMap || metadata.occlusionMap);
-  const bool combined = metadata.occlusionMap && (metadata.normalMapTexture || metadata.metallicRoughnessMap);
-  out += mappedMirror ? kMappedMirrorVersionLine
+  const bool terrainSplat = metadata.kind == MaterialKind::PbrTerrainSplat;
+  const bool mappedMirror = !terrainSplat && metadata.mirrorBackfaceNormal &&
+                            (metadata.metallicRoughnessMap || metadata.occlusionMap);
+  const bool combined = !terrainSplat && metadata.occlusionMap &&
+                        (metadata.normalMapTexture || metadata.metallicRoughnessMap);
+  out += terrainSplat ? kTerrainSplatVersionLine
+      : mappedMirror ? kMappedMirrorVersionLine
       : metadata.mirrorBackfaceNormal ? kMirrorVersionLine
       : combined ? kCombinedVersionLine
       : metadata.occlusionMap ? kOcclusionVersionLine
@@ -390,8 +466,10 @@ std::string serializeMaterialMetadata(const MaterialMetadata& metadata) {
     out += kKindPbrClearcoat;
   } else if (metadata.kind == MaterialKind::PbrSheen) {
     out += kKindPbrSheen;
-  } else {
+  } else if (metadata.kind == MaterialKind::PbrAnisotropic) {
     out += kKindPbrAnisotropic;
+  } else {
+    out += kKindPbrTerrainSplat;
   }
   out += '\n';
   out += kTextureAssetPrefix;
@@ -456,19 +534,52 @@ std::string serializeMaterialMetadata(const MaterialMetadata& metadata) {
   out += kEmissiveTexturePrefix;
   out += toHexString(metadata.emissiveTexture);
   out += '\n';
-  if (metadata.metallicRoughnessMap) {
-    out += kMetallicRoughnessMapPrefix;
-    out += toHexString(metadata.metallicRoughnessMap);
+  if (terrainSplat) {
+    out += kMacroTintMapPrefix;
+    out += toHexString(metadata.macroTintMap);
     out += '\n';
-  }
-  if (metadata.occlusionMap) {
-    out += kOcclusionMapPrefix;
-    out += toHexString(metadata.occlusionMap);
+    out += kLayerAlbedoHeightAtlasPrefix;
+    out += toHexString(metadata.layerAlbedoHeightAtlas);
     out += '\n';
-  }
-  if (metadata.mirrorBackfaceNormal) {
-    out += kMirrorLine;
+    out += kLayerNormalAtlasPrefix;
+    out += toHexString(metadata.layerNormalAtlas);
     out += '\n';
+    out += kLayerArmAtlasPrefix;
+    out += toHexString(metadata.layerArmAtlas);
+    out += '\n';
+    out += kLayerTilingPrefix;
+    for (std::size_t i = 0; i < 4; ++i) {
+      if (i != 0) out += ' ';
+      out += formatFloat(metadata.layerTiling[i]);
+    }
+    out += '\n';
+    out += kHeightContrastPrefix;
+    out += formatFloat(metadata.heightContrast);
+    out += '\n';
+    out += kMacroStrengthPrefix;
+    out += formatFloat(metadata.macroStrength);
+    out += '\n';
+    out += kNormalStrengthPrefix;
+    out += formatFloat(metadata.normalStrength);
+    out += '\n';
+    out += kTilingSpacePrefix;
+    out += (metadata.tilingSpace == MaterialTerrainTilingSpace::MeshUv ? kTilingSpaceMeshUv : kTilingSpaceWorldXz);
+    out += '\n';
+  } else {
+    if (metadata.metallicRoughnessMap) {
+      out += kMetallicRoughnessMapPrefix;
+      out += toHexString(metadata.metallicRoughnessMap);
+      out += '\n';
+    }
+    if (metadata.occlusionMap) {
+      out += kOcclusionMapPrefix;
+      out += toHexString(metadata.occlusionMap);
+      out += '\n';
+    }
+    if (metadata.mirrorBackfaceNormal) {
+      out += kMirrorLine;
+      out += '\n';
+    }
   }
   return out;
 }

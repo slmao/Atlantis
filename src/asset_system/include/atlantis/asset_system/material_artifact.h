@@ -83,7 +83,12 @@ inline constexpr std::uint32_t kCombinedMaterialArtifactSchemaVersion = 12;
 inline constexpr std::uint32_t kMirrorMaterialArtifactSchemaVersion = 13;
 // Spec 0288 / ADR 0325: v9 header (124 B) + metallicRoughnessMap (8 B) + occlusionMap (8 B) + mirror flag 1 (4 B) = 144 B.
 inline constexpr std::uint32_t kMappedMirrorMaterialArtifactSchemaVersion = 14;
+// Spec 0313 / ADR 0347: v9 header (124 B) + 4 AssetIds (32 B) + layerTiling[4] (16 B) +
+// heightContrast/macroStrength/normalStrength (12 B) + tilingSpace (4 B) = 188 B.
+inline constexpr std::uint32_t kTerrainSplatMaterialArtifactSchemaVersion = 15;
 inline constexpr std::size_t kMaterialArtifactHeaderSizeBytes = 124;
+inline constexpr std::size_t kTerrainSplatMaterialArtifactSizeBytes = 188;
+inline constexpr float kDefaultTerrainLayerTiling[4] = {0.2f, 0.2f, 0.2f, 0.2f};
 
 // The value encodeMaterialArtifact()'s trailing emissive argument
 // defaults to, so every pre-existing caller encodes "no emissive".
@@ -134,6 +139,16 @@ struct DecodedMaterialArtifact {
   AssetId occlusionMap = 0;
   std::uint32_t schemaVersion = kMaterialArtifactSchemaVersion;
   bool mirrorBackfaceNormal = false;
+  // Spec 0313 / ADR 0347: PbrTerrainSplat artifact fields (schema 15, inert on v9..v14).
+  AssetId macroTintMap = 0;
+  AssetId layerAlbedoHeightAtlas = 0;
+  AssetId layerNormalAtlas = 0;
+  AssetId layerArmAtlas = 0;
+  float layerTiling[4] = {0.2f, 0.2f, 0.2f, 0.2f};
+  float heightContrast = 0.2f;
+  float macroStrength = 1.0f;
+  float normalStrength = 1.0f;
+  MaterialTerrainTilingSpace tilingSpace = MaterialTerrainTilingSpace::WorldXz;
 };
 
 // kind/textureAsset/filter/addressMode/baseColorFactor/metallicFactor/
@@ -158,7 +173,16 @@ struct DecodedMaterialArtifact {
                                                              AssetId emissiveTexture = 0,
                                                              AssetId metallicRoughnessMap = 0,
                                                              AssetId occlusionMap = 0,
-                                                             bool mirrorBackfaceNormal = false);
+                                                             bool mirrorBackfaceNormal = false,
+                                                             AssetId macroTintMap = 0,
+                                                             AssetId layerAlbedoHeightAtlas = 0,
+                                                             AssetId layerNormalAtlas = 0,
+                                                             AssetId layerArmAtlas = 0,
+                                                             const float (&layerTiling)[4] = kDefaultTerrainLayerTiling,
+                                                             float heightContrast = 0.2f, float macroStrength = 1.0f,
+                                                             float normalStrength = 1.0f,
+                                                             MaterialTerrainTilingSpace tilingSpace =
+                                                                 MaterialTerrainTilingSpace::WorldXz);
 
 [[nodiscard]] atlantis::Result<DecodedMaterialArtifact, MaterialArtifactDecodeError> decodeMaterialArtifact(
     const std::vector<std::byte>& bytes);

@@ -53,7 +53,8 @@ std::vector<std::uint16_t> waterSurfaceGridIndices() {
 
 std::uint32_t recordWaterSurfaces(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
                                   const rhi::HdrColorTarget& sceneColor, const rhi::Texture& depthTarget,
-                                  const WaterSurfacesInput& water) {
+                                  const WaterSurfacesInput& water,
+                                  const EnvironmentLighting* environmentLighting) {
   ATLANTIS_CHECK_MSG(depthTarget.isSampleable(), "recordWaterSurfaces(): depthTarget must be sampleable");
   if (water.instanceCount == 0U) return 0U;
 
@@ -61,12 +62,25 @@ std::uint32_t recordWaterSurfaces(rhi::CommandList& commandList, rhi::Buffer& ca
   commandList.bindUniformBuffer(cameraUniformBuffer);
   commandList.bindTexture(1U, sceneColor, water.linearSampler);
   commandList.bindDepthTexture(2U, depthTarget, water.depthSampler);
+
+  WaterSurfacePushConstants push = water.pushConstants;
+  if (environmentLighting != nullptr) {
+    commandList.bindTexture(3U, environmentLighting->prefilteredEnvironment, environmentLighting->environmentSampler);
+    push.flags |= kWaterSurfaceFlagHasEnvironment;
+  } else {
+    ATLANTIS_CHECK_MSG(water.fallbackEnvironmentCube != nullptr,
+                       "recordWaterSurfaces(): fallbackEnvironmentCube required when environmentLighting is null");
+    const rhi::Sampler& fallbackSampler =
+        (water.fallbackEnvironmentSampler != nullptr) ? *water.fallbackEnvironmentSampler : water.linearSampler;
+    commandList.bindTexture(3U, *water.fallbackEnvironmentCube, fallbackSampler);
+    push.flags &= ~kWaterSurfaceFlagHasEnvironment;
+  }
+
   commandList.bindStorageBuffer(water.instanceStorageBuffer);
   commandList.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding, water.instanceStorageBuffer);
   commandList.bindVertexBuffer(water.gridVertexBuffer);
   commandList.bindIndexBuffer(water.gridIndexBuffer);
 
-  WaterSurfacePushConstants push = water.pushConstants;
   commandList.pushConstant(&push, sizeof(push));
   commandList.drawIndexedInstanced(kWaterSurfaceGridIndexCount, water.instanceCount, 0U, 0, 0U);
   return 1U;

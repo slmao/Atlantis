@@ -1351,7 +1351,11 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       }
       const renderer::DeferredFrameConstants constants{
           renderer::inverseRelativeProjection(camera.view, camera.projection),
-          {1.0f / extent.width, 1.0f / extent.height}};
+          {1.0f / extent.width, 1.0f / extent.height},
+          0u,
+          0u,
+          {lightHost_.contactShadows().strength, lightHost_.contactShadows().lengthMeters,
+           lightHost_.contactShadows().thicknessMeters, lightHost_.contactShadows().distanceScale}};
       const auto receivers = resources.ao.halfImage ? std::span<const std::uint8_t>(deferredAoDraws.receivers)
                                                    : std::span<const std::uint8_t>{};
       deferred.emplace(renderer::DeferredFrameInput{
@@ -2299,7 +2303,13 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
         .renderPathRequest = RenderPath::Deferred,
         .camera = toRendererCameraState(camera.value(), activeCamera->worldMatrix, camWorldPos),
         .effects = toRendererEffects(activeCamera->camera, lookLutTexture_.get(), blackSkyBackground_, diffuseGiMode_,
-                                     specularGiMode_),
+                                     specularGiMode_,
+                                     renderer::ViewContactShadowSettings{
+                                         lightHost_.contactShadows().strength,
+                                         lightHost_.contactShadows().lengthMeters,
+                                         lightHost_.contactShadows().thicknessMeters,
+                                         lightHost_.contactShadows().distanceScale,
+                                     }),
         .hasEnvironment = captureHasEnv,
         .hasDirectionalLight = hasDirectionalLight,
         .localShadowLight = toRendererLocalShadowLight(lighting.value()),

@@ -45,6 +45,14 @@ struct AtmosphereOverrideCommand {
   float fogMaxOpacity = 1.0f;
 };
 
+// Spec 0315 / ADR 0349: opt-in DeferredResolve directional screen-space contact shadow controls.
+struct ContactShadowSettings {
+  float strength = 0.0f;
+  float lengthMeters = 0.8f;
+  float thicknessMeters = 0.25f;
+  float distanceScale = 0.012f;
+};
+
 // Pure-CPU, zero-GPU-allocation Runtime host for dynamic Point/Spot lights and live atmosphere overrides.
 // Frame-thread-only; not thread-safe.
 class DynamicLightHost {
@@ -53,6 +61,7 @@ class DynamicLightHost {
 
   [[nodiscard]] static bool validateLight(const DynamicLightCommand& cmd) noexcept;
   [[nodiscard]] static bool validateAtmosphereOverride(const AtmosphereOverrideCommand& cmd) noexcept;
+  [[nodiscard]] static bool validateContactShadows(const ContactShadowSettings& settings) noexcept;
 
   // Atomically validates and replaces active dynamic lights; leaves prior list untouched on failure.
   [[nodiscard]] bool setDynamicLights(std::span<const DynamicLightCommand> lights);
@@ -61,6 +70,12 @@ class DynamicLightHost {
   // Atomically validates and replaces atmosphere override; nullopt clears override.
   [[nodiscard]] bool setAtmosphereOverride(const std::optional<AtmosphereOverrideCommand>& overrideCmd) noexcept;
   void clearAtmosphereOverride() noexcept;
+
+  // Atomically validates and updates contact shadow settings; clear resets to strength == 0.0 (Off).
+  [[nodiscard]] bool setContactShadows(const ContactShadowSettings& settings) noexcept;
+  void clearContactShadows() noexcept;
+  [[nodiscard]] const ContactShadowSettings& contactShadows() const noexcept { return contactShadows_; }
+  [[nodiscard]] bool hasContactShadows() const noexcept { return contactShadows_.strength > 0.0f; }
 
   void clearAll() noexcept;
 
@@ -83,6 +98,7 @@ class DynamicLightHost {
  private:
   std::vector<DynamicLightCommand> lights_;
   std::optional<AtmosphereOverrideCommand> atmosphereOverride_;
+  ContactShadowSettings contactShadows_{};
 };
 
 }  // namespace atlantis::runtime

@@ -2,6 +2,8 @@
 
 #include <atlantis/log.h>
 #include <atlantis/profile.h>
+#include <atlantis/render_graph/execution.h>
+#include <atlantis/render_graph/render_graph_builder.h>
 #include <atlantis/renderer/frustum_culling.h>
 #include <atlantis/renderer/planar_reflection.h>
 
@@ -76,6 +78,15 @@ bool WaterHost::setWaterSurfaces(std::span<const WaterSurfaceCommand> commands) 
     if (!std::isfinite(cmd.sunSpecularStrength) || cmd.sunSpecularStrength < 0.0f) return false;
     if (!std::isfinite(cmd.timeSeconds)) return false;
     if (!std::isfinite(cmd.edgeFadeDepth) || cmd.edgeFadeDepth < 0.0f) return false;
+    if (!std::isfinite(cmd.reflectionStrength) || cmd.reflectionStrength < 0.0f || cmd.reflectionStrength > 1.0f) {
+      return false;
+    }
+    if (!std::isfinite(cmd.reflectionMaxDistance) || cmd.reflectionMaxDistance <= 0.0f) return false;
+    if (!std::isfinite(cmd.reflectionThickness) || cmd.reflectionThickness <= 0.0f) return false;
+    if (!std::isfinite(cmd.reflectionDistortion) || cmd.reflectionDistortion < 0.0f ||
+        cmd.reflectionDistortion > 1.0f) {
+      return false;
+    }
   }
   commands_.assign(commands.begin(), commands.end());
   return true;
@@ -155,6 +166,8 @@ std::vector<atlantis::renderer::WaterSurfaceGpuRecord> WaterHost::buildPreparedR
     rec.waveParams = {cmd.waveScale, cmd.waveStrength, cmd.waveSpeed, cmd.vertexWaveAmplitude};
     rec.flowAndOptics = {cmd.flowDirection[0], cmd.flowDirection[1], cmd.refractionStrength, cmd.fresnelBias};
     rec.lightingAndTime = {cmd.roughness, cmd.sunSpecularStrength, cmd.timeSeconds, cmd.edgeFadeDepth};
+    rec.reflectionParams = {cmd.reflectionStrength, cmd.reflectionMaxDistance, cmd.reflectionThickness,
+                            cmd.reflectionDistortion};
     out.push_back(rec);
   }
   return out;
@@ -253,7 +266,7 @@ bool WaterHost::ensureBaseGpuResources(atlantis::rhi::Device& device) {
       .vertexInputLayout = atlantis::renderer::waterSurfaceVertexInputLayout(),
       .colorFormat = atlantis::rhi::HdrFormat::Rgba16Float,
       .pushConstantSizeBytes = sizeof(atlantis::renderer::WaterSurfacePushConstants),
-      .sampledTextureBindingCount = 2u,
+      .sampledTextureBindingCount = 3u,
       .hasCameraUniformBinding = true,
       .hasDepthAttachment = false,
       .depthWriteEnabled = false,
@@ -269,8 +282,71 @@ bool WaterHost::ensureBaseGpuResources(atlantis::rhi::Device& device) {
     return false;
   }
 
+  // Spec 0314 / ADR 0348: 1x1x6 RGBA8 fallback cubemap (24 B VRAM) bound at slot 3 when EnvironmentLighting is absent.
+  auto fallbackCube = device.createSampledTexture({
+      .extent = {1u, 1u},
+      .format = atlantis::rhi::SampledTextureFormat::Rgba8Unorm,
+      .dimension = atlantis::rhi::SampledTextureDimension::TextureCube,
+      .mipLevelCount = 1u,
+      .debugName = ATL_DEBUG_NAME("water_fallback_env_cube"),
+  });
+  constexpr std::size_t kFallbackCubeBytes = 6u * 4u;
+  auto cubeStaging = device.createBuffer({
+      .purpose = atlantis::rhi::BufferPurpose::Staging,
+      .sizeBytes = kFallbackCubeBytes,
+      .debugName = ATL_DEBUG_NAME("water_fallback_env_cube_staging"),
+  });
+  auto uploadTarget = device.createOffscreenTarget({
+      .extent = {1u, 1u},
+      .debugName = ATL_DEBUG_NAME("water_fallback_cube_upload_target"),
+  });
+  auto uploadCmd = device.createCommandList();
+  if (fallbackCube.isErr() || cubeStaging.isErr() || uploadTarget.isErr() || uploadCmd.isErr()) {
+    initFailed_ = true;
+    return false;
+  }
+  std::memset(cubeStaging.value()->mappedData(), 0, kFallbackCubeBytes);
+  auto borrowedUploadTarget = uploadTarget.value()->acquireTarget();
+  if (borrowedUploadTarget.isErr()) {
+    initFailed_ = true;
+    return false;
+  }
+  std::array<atlantis::rhi::SampledTextureUploadRegion, 6> cubeRegions{};
+  for (std::uint32_t face = 0u; face < 6u; ++face) {
+    cubeRegions[face] = atlantis::rhi::SampledTextureUploadRegion{
+        .bufferOffsetBytes = static_cast<std::size_t>(face) * 4u,
+        .mipLevel = 0u,
+        .arrayLayer = face,
+        .extent = {1u, 1u},
+    };
+  }
+  atlantis::render_graph::RenderGraphBuilder cubeBuilder;
+  const auto cubeRes = cubeBuilder.declareResource("water-fallback-cube-upload");
+  const auto cubePass = cubeBuilder.declarePass("water-fallback-cube-upload");
+  cubeBuilder.writes(cubePass, cubeRes, atlantis::rhi::ResourceState::TransferDestination);
+  atlantis::rhi::Buffer& cubeStagingRef = *cubeStaging.value();
+  atlantis::rhi::SampledTexture& cubeDestRef = *fallbackCube.value();
+  cubeBuilder.setExecute(cubePass, [&cubeStagingRef, &cubeDestRef, cubeRegions](atlantis::rhi::CommandList& cmd) {
+    cmd.copyBufferToTexture(cubeStagingRef, cubeDestRef, cubeRegions);
+  });
+  auto cubeCompiled = cubeBuilder.compile();
+  if (cubeCompiled.isErr()) {
+    initFailed_ = true;
+    return false;
+  }
+  atlantis::render_graph::execute(cubeCompiled.value(),
+                                  {{.resource = cubeCompiled.value().resourceAt(0),
+                                    .sampledTexture = &cubeDestRef,
+                                    .finalState = atlantis::rhi::ResourceState::ShaderRead}},
+                                  *uploadCmd.value());
+  if (device.submit(std::move(uploadCmd.value()), *borrowedUploadTarget.value()).isErr() || device.waitIdle().isErr()) {
+    initFailed_ = true;
+    return false;
+  }
+
   linearSampler_ = std::move(lin.value());
   nearestSampler_ = std::move(near.value());
+  fallbackEnvironmentCube_ = std::move(fallbackCube.value());
   gridVertexBuffer_ = std::move(vb.value());
   gridIndexBuffer_ = std::move(ib.value());
   instanceBuffer_ = std::move(ssbo.value());
@@ -344,6 +420,8 @@ std::optional<atlantis::renderer::WaterSurfacesInput> WaterHost::prepareForFrame
       .gridVertexBuffer = *gridVertexBuffer_,
       .gridIndexBuffer = *gridIndexBuffer_,
       .instanceStorageBuffer = *instanceBuffer_,
+      .fallbackEnvironmentCube = fallbackEnvironmentCube_.get(),
+      .fallbackEnvironmentSampler = linearSampler_.get(),
       .pushConstants = push,
       .instanceCount = static_cast<std::uint32_t>(records.size()),
   };
@@ -359,6 +437,7 @@ void WaterHost::releaseGpuResources(atlantis::rhi::Device* device) noexcept {
   instanceBuffer_.reset();
   gridIndexBuffer_.reset();
   gridVertexBuffer_.reset();
+  fallbackEnvironmentCube_.reset();
   nearestSampler_.reset();
   linearSampler_.reset();
   targetExtent_ = {};

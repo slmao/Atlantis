@@ -50,6 +50,7 @@ using atlantis::renderer::DecalBlendMode;
 using atlantis::renderer::DecalGpuRecord;
 using atlantis::renderer::DecalShape;
 using atlantis::renderer::DrawItem;
+using atlantis::renderer::EnvironmentLighting;
 using atlantis::renderer::LiveViewPrepareInput;
 using atlantis::renderer::LiveViewRecordBindings;
 using atlantis::renderer::Material;
@@ -85,7 +86,9 @@ using atlantis::rhi::IndexType;
 using atlantis::rhi::Pipeline;
 using atlantis::rhi::ResourceState;
 using atlantis::rhi::SampledTexture;
+using atlantis::rhi::SampledTextureDimension;
 using atlantis::rhi::SampledTextureFormat;
+using atlantis::rhi::SampledTextureUploadRegion;
 using atlantis::rhi::Sampler;
 using atlantis::rhi::SpecializationConstant;
 using atlantis::rhi::VertexAttributeFormat;
@@ -272,6 +275,67 @@ void fillDecalBox(DecalGpuRecord& rec, std::array<float, 3> center, std::array<f
   return makeMesh(device, verts, indices, {minX, y, minZ}, {maxX, y, maxZ});
 }
 
+[[nodiscard]] Mesh createVerticalWallMesh(Device& device, float minX, float maxX, float minY, float maxY, float z) {
+  const std::array<PbrVertex, 4> verts{{
+      {{minX, minY, z}, {0.0f, 1.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{maxX, minY, z}, {1.0f, 1.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{maxX, maxY, z}, {1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{minX, maxY, z}, {0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+  }};
+  const std::array<std::uint16_t, 6> indices{0, 1, 2, 0, 2, 3};
+  return makeMesh(device, verts, indices, {minX, minY, z - 0.05f}, {maxX, maxY, z + 0.05f});
+}
+
+[[nodiscard]] std::unique_ptr<SampledTexture> uploadSolidCubemap(Device& device, std::array<std::uint8_t, 4> rgba) {
+  auto tex = device.createSampledTexture({
+      .extent = {1u, 1u},
+      .format = SampledTextureFormat::Rgba8Unorm,
+      .dimension = SampledTextureDimension::TextureCube,
+      .mipLevelCount = 1u,
+  });
+  REQUIRE(tex.isOk());
+  std::array<std::uint8_t, 24> pixels{};
+  std::array<SampledTextureUploadRegion, 6> regions{};
+  for (std::uint32_t face = 0u; face < 6u; ++face) {
+    std::memcpy(pixels.data() + static_cast<std::size_t>(face) * 4u, rgba.data(), 4u);
+    regions[face] = SampledTextureUploadRegion{
+        .bufferOffsetBytes = static_cast<std::size_t>(face) * 4u,
+        .mipLevel = 0u,
+        .arrayLayer = face,
+        .extent = {1u, 1u},
+    };
+  }
+  auto staging = device.createBuffer({.purpose = BufferPurpose::Staging, .sizeBytes = pixels.size()});
+  REQUIRE(staging.isOk());
+  std::memcpy(staging.value()->mappedData(), pixels.data(), pixels.size());
+
+  auto target = device.createOffscreenTarget({.extent = {4, 4}, .format = Format::Rgba8Unorm});
+  REQUIRE(target.isOk());
+  auto acquired = target.value()->acquireTarget();
+  REQUIRE(acquired.isOk());
+  auto cmd = device.createCommandList();
+  REQUIRE(cmd.isOk());
+
+  atlantis::render_graph::RenderGraphBuilder builder;
+  const auto res = builder.declareResource("cube");
+  const auto pass = builder.declarePass("upload-cube");
+  builder.writes(pass, res, ResourceState::TransferDestination);
+  builder.setExecute(pass, [&](atlantis::rhi::CommandList& c) {
+    c.copyBufferToTexture(*staging.value(), *tex.value(), regions);
+  });
+  const auto compiled = builder.compile();
+  REQUIRE(compiled.isOk());
+  atlantis::render_graph::execute(compiled.value(),
+                                  {{.resource = compiled.value().resourceAt(0),
+                                    .sampledTexture = tex.value().get(),
+                                    .incomingState = ResourceState::Undefined,
+                                    .finalState = ResourceState::ShaderRead}},
+                                  *cmd.value());
+  REQUIRE(device.submit(std::move(cmd.value()), *acquired.value()).isOk());
+  REQUIRE(device.waitIdle().isOk());
+  return std::move(tex.value());
+}
+
 [[nodiscard]] std::unique_ptr<SampledTexture> uploadTexture(Device& device, SampledTextureFormat fmt, Extent2D ext,
                                                             std::span<const std::uint8_t> rgba) {
   auto tex = device.createSampledTexture({.extent = ext, .format = fmt, .mipLevelCount = 1});
@@ -393,7 +457,11 @@ struct WaterGpuFixture {
   std::unique_ptr<SampledTexture> sandTex;
   std::unique_ptr<SampledTexture> flatNormalTex;
   std::unique_ptr<SampledTexture> whiteTex;
+  std::unique_ptr<SampledTexture> fallbackEnvCube;
+  std::unique_ptr<SampledTexture> goldEnvCube;
+  std::unique_ptr<SampledTexture> dfgLutTex;
   std::unique_ptr<Material> opaqueMat;
+  std::unique_ptr<Material> brightRedMat;
   std::unique_ptr<Material> transparentGreenMat;
 
   // Shared copy + water GPU resources
@@ -474,24 +542,36 @@ struct WaterGpuFixture {
     sandTex = uploadTexture(*device, SampledTextureFormat::Rgba8Srgb, {1, 1}, sandPx);
     flatNormalTex = uploadTexture(*device, SampledTextureFormat::Rgba8Unorm, {1, 1}, normalPx);
     whiteTex = uploadTexture(*device, SampledTextureFormat::Rgba8Srgb, {1, 1}, whitePx);
+    fallbackEnvCube = uploadSolidCubemap(*device, {0, 0, 0, 255});
+    goldEnvCube = uploadSolidCubemap(*device, {245, 195, 75, 255});
+    const std::array<std::uint8_t, 4> dfgPx{220, 40, 0, 255};
+    dfgLutTex = uploadTexture(*device, SampledTextureFormat::Rgba8Unorm, {1, 1}, dfgPx);
 
-    auto opaquePipe = device->createPipeline({
-        .vertexShader = {pipeline->shaders().pbrDirectLitNormalMap.vertexSpirv.data(),
-                         pipeline->shaders().pbrDirectLitNormalMap.vertexSpirv.size()},
-        .fragmentShader = {pipeline->shaders().pbrDirectLitNormalMap.fragmentSpirv.data(),
-                           pipeline->shaders().pbrDirectLitNormalMap.fragmentSpirv.size()},
-        .vertexInputLayout = pbrNormalMapLayout(),
-        .colorFormat = HdrFormat::Rgba16Float,
-        .depthFormat = DepthFormat::D32Sfloat,
-        .pushConstantSizeBytes = 128,
-        .sampledTextureBindingCount = 4,
-    });
-    REQUIRE(opaquePipe.isOk());
+    auto makeOpaquePipe = [&]() {
+      auto p = device->createPipeline({
+          .vertexShader = {pipeline->shaders().pbrDirectLitNormalMap.vertexSpirv.data(),
+                           pipeline->shaders().pbrDirectLitNormalMap.vertexSpirv.size()},
+          .fragmentShader = {pipeline->shaders().pbrDirectLitNormalMap.fragmentSpirv.data(),
+                             pipeline->shaders().pbrDirectLitNormalMap.fragmentSpirv.size()},
+          .vertexInputLayout = pbrNormalMapLayout(),
+          .colorFormat = HdrFormat::Rgba16Float,
+          .depthFormat = DepthFormat::D32Sfloat,
+          .pushConstantSizeBytes = 128,
+          .sampledTextureBindingCount = 4,
+      });
+      REQUIRE(p.isOk());
+      return std::move(p.value());
+    };
     opaqueMat = std::make_unique<Material>(
-        std::move(opaquePipe.value()), MaterialPushConstantLayout::PbrDirectLit, sandTex.get(), matSampler.get(),
+        makeOpaquePipe(), MaterialPushConstantLayout::PbrDirectLit, sandTex.get(), matSampler.get(),
         std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f}, 0.0f, 0.88f, MaterialEnvironmentBinding::None,
         flatNormalTex.get(), 0.0f, 0.0f, std::array<float, 3>{0, 0, 0}, 0.0f, 0.0f, 0.0f,
         std::array<float, 3>{0, 0, 0}, MaterialAlphaMode::Opaque, 0.0f, whiteTex.get());
+    brightRedMat = std::make_unique<Material>(
+        makeOpaquePipe(), MaterialPushConstantLayout::PbrDirectLit, whiteTex.get(), matSampler.get(),
+        std::array<float, 4>{1.0f, 0.08f, 0.05f, 1.0f}, 0.0f, 0.85f, MaterialEnvironmentBinding::None,
+        flatNormalTex.get(), 0.0f, 0.0f, std::array<float, 3>{0, 0, 0}, 0.0f, 0.0f, 0.0f,
+        std::array<float, 3>{2.4f, 0.08f, 0.04f}, MaterialAlphaMode::Opaque, 0.0f, whiteTex.get());
 
     auto transPipe = device->createPipeline({
         .vertexShader = {pipeline->shaders().pbrDirectLitNormalMap.vertexSpirv.data(),
@@ -589,7 +669,7 @@ struct WaterGpuFixture {
           .vertexInputLayout = atlantis::renderer::waterSurfaceVertexInputLayout(),
           .colorFormat = HdrFormat::Rgba16Float,
           .pushConstantSizeBytes = sizeof(WaterSurfacePushConstants),
-          .sampledTextureBindingCount = 2,
+          .sampledTextureBindingCount = 3,
           .hasCameraUniformBinding = true,
           .hasDepthAttachment = false,
           .depthWriteEnabled = false,
@@ -681,7 +761,8 @@ struct WaterGpuFixture {
   RenderResult render(RenderPath path, const CameraRig& cam, const std::array<float, 16>& proj,
                       std::vector<DrawItem> items, std::span<const WaterSurfaceGpuRecord> waterRecords,
                       bool passEmptyWaterStruct = false, std::span<const DecalGpuRecord> decalRecords = {},
-                      std::span<const ProjectedDecalBatch> decalBatches = {}) {
+                      std::span<const ProjectedDecalBatch> decalBatches = {},
+                      const EnvironmentLighting* environmentLighting = nullptr) {
     const auto lightView = makeLookAt({4.0f, 12.0f, 4.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}).view;
     const auto lightProj = makeOrtho(10.0f, 10.0f, 1.0f, 30.0f);
     writeCameraAndLightUniform(*cameraBuf, pipeline->shadowLightSpaceBuffer(), cam, proj, lightView, lightProj);
@@ -702,6 +783,7 @@ struct WaterGpuFixture {
             .targetFormat = Format::Rgba8Unorm,
             .renderPathRequest = path,
             .camera = {.view = cam.view, .projection = proj, .worldMatrix = cam.world, .worldPosition = cam.position},
+            .hasEnvironment = (environmentLighting != nullptr),
             .hasDirectionalLight = true,
             .drawItems = items,
             .materialsAddedThisFrame = true,
@@ -730,6 +812,8 @@ struct WaterGpuFixture {
           .gridVertexBuffer = *gridVb,
           .gridIndexBuffer = *gridIb,
           .instanceStorageBuffer = *waterSsbo,
+          .fallbackEnvironmentCube = fallbackEnvCube.get(),
+          .fallbackEnvironmentSampler = linearClampSampler.get(),
           .pushConstants =
               WaterSurfacePushConstants{
                   .inverseRelativeProjection = invRelProj,
@@ -778,6 +862,7 @@ struct WaterGpuFixture {
             .outputTransformPipeline = *pipeline->outputTransformPipelineFor(Format::Rgba8Unorm),
             .drawItems = items,
             .shadowCasterDrawItems = items,
+            .environmentLighting = environmentLighting,
             .finalColorState = ResourceState::TransferSource,
             .projectedDecals = decalsInput ? &*decalsInput : nullptr,
             .waterSurfaces = waterInput ? &*waterInput : nullptr,
@@ -967,6 +1052,78 @@ TEST_CASE("Spec 0281: Submerged projected decals tint beneath water while above-
     const auto combinedQuadPx = samplePixel(combined.rgba, WaterGpuFixture::kExtent, aboveQuadX, aboveQuadY);
     CHECK(static_cast<int>(combinedQuadPx[1]) > static_cast<int>(waterAtQuadPx[1]) + 35);
     CHECK(static_cast<int>(combinedQuadPx[1]) > static_cast<int>(combinedQuadPx[2]) + 30);
+  }
+
+  fx.shutdown();
+}
+
+TEST_CASE("Spec 0314: Water surface inline SSR reflects overhead pillar, ignores submerged riverbed, and falls back to IBL cubemap",
+          "[vulkan_backend][gpu][water_surface][spec0314]") {
+  WaterGpuFixture fx;
+  fx.init("Atlantis Water Surface SSR IBL GPU Test");
+
+  Mesh seabedMesh = createHorizontalQuadMesh(*fx.device, -10.0f, 10.0f, -10.0f, 10.0f, -1.6f);
+  // Bright emissive red vertical pillar rising above water at Z = -2.2, X in [-1.2, +1.2], Y in [0.1, 3.2].
+  Mesh pillarWall = createVerticalWallMesh(*fx.device, -1.2f, 1.2f, 0.1f, 3.2f, -2.2f);
+  // Bright red slab resting on the submerged riverbed at Y = -1.5, X in [+2.4, +4.4] (must NOT false-reflect via SSR).
+  Mesh submergedRedSlab = createHorizontalQuadMesh(*fx.device, 2.4f, 4.4f, -0.4f, 2.0f, -1.5f);
+
+  const std::vector<DrawItem> items{
+      {.mesh = &seabedMesh, .material = fx.opaqueMat.get(), .objectToWorld = makeIdentity()},
+      {.mesh = &pillarWall, .material = fx.brightRedMat.get(), .objectToWorld = makeIdentity()},
+      {.mesh = &submergedRedSlab, .material = fx.brightRedMat.get(), .objectToWorld = makeIdentity()},
+  };
+
+  // Grazing view across water toward the pillar at Z = -2.2: reflection from (0, 0, +0.8) hits pillar at Y ~= +1.5.
+  const CameraRig cam = makeLookAt({0.0f, 2.2f, 5.2f}, {0.0f, 0.5f, -1.5f}, {0.0f, 1.0f, 0.0f});
+  const auto proj = makePerspective(0.90f, 1.0f, 0.2f, 60.0f);
+
+  WaterSurfaceGpuRecord legacyWater{};
+  legacyWater.surfaceToWorld = makeWaterSurfaceMatrix({0.0f, 0.0f, 0.0f}, {9.0f, 9.0f});
+  legacyWater.shallowColorAndDepth = {0.04f, 0.12f, 0.16f, 0.6f};
+  legacyWater.deepColorAndOpacity = {0.01f, 0.04f, 0.08f, 0.99f};
+  legacyWater.foamColorAndIntensity = {0.85f, 0.90f, 0.92f, 0.0f};
+  legacyWater.absorptionAndFoam = {3.2f, 0.2f, 0.4f, 1.0f};
+  legacyWater.waveParams = {0.25f, 0.02f, 0.8f, 0.0f};
+  legacyWater.flowAndOptics = {0.0f, -1.0f, 0.005f, 0.45f};
+  legacyWater.lightingAndTime = {0.04f, 0.2f, 1.0f, 0.05f};
+  legacyWater.reflectionParams = {0.0f, 60.0f, 1.2f, 0.15f};
+
+  WaterSurfaceGpuRecord ssrWater = legacyWater;
+  ssrWater.reflectionParams = {1.0f, 60.0f, 1.2f, 0.15f};
+
+  const EnvironmentLighting goldEnv{
+      .prefilteredEnvironment = *fx.goldEnvCube,
+      .environmentSampler = *fx.linearClampSampler,
+      .dfgLut = *fx.dfgLutTex,
+      .dfgSampler = *fx.linearClampSampler,
+  };
+
+  const auto [reflX, reflY] = projectToPixel(cam, proj, WaterGpuFixture::kExtent, {0.0f, 0.0f, 0.8f});
+  const auto [openX, openY] = projectToPixel(cam, proj, WaterGpuFixture::kExtent, {-3.4f, 0.0f, 0.8f});
+  const auto [subX, subY] = projectToPixel(cam, proj, WaterGpuFixture::kExtent, {3.4f, 0.0f, 0.8f});
+
+  for (const RenderPath path : {RenderPath::Forward, RenderPath::Deferred}) {
+    const auto legacyImg = fx.render(path, cam, proj, items, std::span(&legacyWater, 1));
+    const auto ssrNoEnvImg = fx.render(path, cam, proj, items, std::span(&ssrWater, 1));
+    const auto ssrGoldEnvImg =
+        fx.render(path, cam, proj, items, std::span(&ssrWater, 1), false, {}, {}, &goldEnv);
+
+    // 1. Overhead bright red pillar reflects strongly onto the water pixel at (0, 0, +0.8) only when SSR is active.
+    const auto legacyReflPx = samplePixel(legacyImg.rgba, WaterGpuFixture::kExtent, reflX, reflY);
+    const auto ssrReflPx = samplePixel(ssrNoEnvImg.rgba, WaterGpuFixture::kExtent, reflX, reflY);
+    CHECK(static_cast<int>(ssrReflPx[0]) > static_cast<int>(legacyReflPx[0]) + 45);
+    CHECK(static_cast<int>(ssrReflPx[0]) > static_cast<int>(ssrReflPx[2]) + 20);
+
+    // 2. Submerged red slab on riverbed beneath deep opaque water must NOT false-reflect onto the water surface.
+    const auto ssrSubPx = samplePixel(ssrNoEnvImg.rgba, WaterGpuFixture::kExtent, subX, subY);
+    CHECK(static_cast<int>(ssrSubPx[0]) < static_cast<int>(ssrReflPx[0]) - 40);
+
+    // 3. Open water pixels missing SSR geometry reflect the prefiltered gold environment cubemap when bound.
+    const auto openNoEnvPx = samplePixel(ssrNoEnvImg.rgba, WaterGpuFixture::kExtent, openX, openY);
+    const auto openGoldEnvPx = samplePixel(ssrGoldEnvImg.rgba, WaterGpuFixture::kExtent, openX, openY);
+    CHECK(static_cast<int>(openGoldEnvPx[0]) > static_cast<int>(openNoEnvPx[0]) + 40);
+    CHECK(static_cast<int>(openGoldEnvPx[1]) > static_cast<int>(openNoEnvPx[1]) + 25);
   }
 
   fx.shutdown();

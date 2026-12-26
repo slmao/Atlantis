@@ -40,6 +40,8 @@ std::uint32_t baseSampledTextureBindingCount(const Material& material) noexcept 
     case MaterialPushConstantLayout::PbrAnisotropic:
       if (normal) return ibl ? 5U : 4U;
       return ibl ? 4U : 3U;
+    case MaterialPushConstantLayout::PbrTerrainSplat:
+      return ibl ? 8U : 6U;
   }
   ATLANTIS_CHECK_MSG(false, "unreachable MaterialPushConstantLayout");
   return 0U;
@@ -452,6 +454,13 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildMaterialVariantPipeline
         select(shaders_.pbrAnisotropicIbl, shaders_.pbrAnisotropicIbl.fragmentSpirv, 112);
       }
       break;
+    case Layout::PbrTerrainSplat:
+      if (ibl) {
+        select(shaders_.pbrTerrainSplatIbl, shaders_.pbrTerrainSplatIbl.fragmentSpirv, 128);
+      } else {
+        select(shaders_.pbrTerrainSplatDirectLit, shaders_.pbrTerrainSplatDirectLit.fragmentSpirv, 128);
+      }
+      break;
   }
 
   std::optional<Words> receiverVertex;
@@ -480,6 +489,8 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildMaterialVariantPipeline
       case Layout::PbrAnisotropic:
         shader = "pbr_anisotropic_ibl";
         break;
+      case Layout::PbrTerrainSplat:
+        return {};
     }
     if (normal) shader += "_normal_map";
     if (ibl && occlusion) {
@@ -524,6 +535,8 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildMaterialVariantPipeline
   if (request.deferred) {
     if (material.pushConstantLayout() == Layout::PbrDirectLit) {
       count = 2U + (normal ? 1U : 0U) + (packed ? 1U : 0U) + (occlusion ? 1U : 0U);
+    } else if (material.pushConstantLayout() == Layout::PbrTerrainSplat) {
+      count = 5U;
     }
     if (material.pushConstantLayout() == Layout::ObjectToWorldOnly && material.isLitTextured() &&
         request.deferredPointReceiver) {
@@ -1111,8 +1124,13 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
       inverseProjection = offsetRelativeProjection(inverseProjection, out.beautyCamera.projection);
     }
     out.deferredConstants = DeferredFrameConstants{
-        inverseProjection, {1.0f / static_cast<float>(input.extent.width),
-                            1.0f / static_cast<float>(input.extent.height)}};
+        inverseProjection,
+        {1.0f / static_cast<float>(input.extent.width), 1.0f / static_cast<float>(input.extent.height)},
+        0u,
+        0u,
+        {input.effects.contactShadows.strength, input.effects.contactShadows.lengthMeters,
+         input.effects.contactShadows.thicknessMeters, input.effects.contactShadows.distanceScale},
+    };
   }
 
   const auto unjitteredClip = cameraViewProjection(out.unjitteredCamera.view, out.unjitteredCamera.projection);

@@ -64,6 +64,8 @@ atlantis::Result<MaterialAssetData, MaterialLoadError> decodeLoadedMaterial(
                        (expected->sourceSchema == kMirrorMaterialSourceSchemaVersion) ||
                    (artifact.schemaVersion == kMappedMirrorMaterialArtifactSchemaVersion) !=
                        (expected->sourceSchema == kMappedMirrorMaterialSourceSchemaVersion) ||
+                   (artifact.schemaVersion == kTerrainSplatMaterialArtifactSchemaVersion) !=
+                       (expected->sourceSchema == kTerrainSplatMaterialSourceSchemaVersion) ||
                    (artifact.schemaVersion == kCombinedMaterialArtifactSchemaVersion) !=
                        (expected->sourceSchema == kCombinedMaterialSourceSchemaVersion))) {
     return ResultT::Err(MaterialLoadError::MetadataArtifactMismatch);
@@ -124,8 +126,18 @@ atlantis::Result<MaterialAssetData, MaterialLoadError> decodeLoadedMaterial(
   // identically.
   if (artifact.emissiveTexture != metadata.emissiveTexture ||
       artifact.metallicRoughnessMap != metadata.metallicRoughnessMap ||
-      artifact.occlusionMap != metadata.occlusionMap || artifact.mirrorBackfaceNormal != metadata.mirrorBackfaceNormal) {
+      artifact.occlusionMap != metadata.occlusionMap || artifact.mirrorBackfaceNormal != metadata.mirrorBackfaceNormal ||
+      artifact.macroTintMap != metadata.macroTintMap ||
+      artifact.layerAlbedoHeightAtlas != metadata.layerAlbedoHeightAtlas ||
+      artifact.layerNormalAtlas != metadata.layerNormalAtlas || artifact.layerArmAtlas != metadata.layerArmAtlas ||
+      artifact.heightContrast != metadata.heightContrast || artifact.macroStrength != metadata.macroStrength ||
+      artifact.normalStrength != metadata.normalStrength || artifact.tilingSpace != metadata.tilingSpace) {
     return ResultT::Err(MaterialLoadError::MetadataArtifactMismatch);
+  }
+  for (std::size_t i = 0; i < 4; ++i) {
+    if (artifact.layerTiling[i] != metadata.layerTiling[i]) {
+      return ResultT::Err(MaterialLoadError::MetadataArtifactMismatch);
+    }
   }
 
   // Self-consistency, not just artifact-vs-metadata agreement: the
@@ -157,6 +169,15 @@ atlantis::Result<MaterialAssetData, MaterialLoadError> decodeLoadedMaterial(
   data.metallicRoughnessMap = artifact.metallicRoughnessMap;
   data.occlusionMap = artifact.occlusionMap;
   data.mirrorBackfaceNormal = artifact.mirrorBackfaceNormal ? MirrorBackfaceSwitch::On : MirrorBackfaceSwitch::Off;
+  data.macroTintMap = artifact.macroTintMap;
+  data.layerAlbedoHeightAtlas = artifact.layerAlbedoHeightAtlas;
+  data.layerNormalAtlas = artifact.layerNormalAtlas;
+  data.layerArmAtlas = artifact.layerArmAtlas;
+  for (std::size_t i = 0; i < 4; ++i) data.layerTiling[i] = artifact.layerTiling[i];
+  data.heightContrast = artifact.heightContrast;
+  data.macroStrength = artifact.macroStrength;
+  data.normalStrength = artifact.normalStrength;
+  data.tilingSpace = artifact.tilingSpace;
   return ResultT::Ok(std::move(data));
 }
 

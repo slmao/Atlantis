@@ -75,6 +75,17 @@ public readonly record struct AtmosphereOverride(
     float FogHeightFalloff = 0.0f,
     float FogMaxOpacity = 1.0f);
 
+// Opt-in DeferredResolve directional screen-space contact shadow controls (Spec 0322 R4 / C ABI v1.25).
+public readonly record struct ContactShadowSettings(
+    float Strength = 0.0f,
+    float LengthMeters = 0.8f,
+    float ThicknessMeters = 0.25f,
+    float DistanceScale = 0.012f)
+{
+    public static ContactShadowSettings Off => new(0.0f, 0.8f, 0.25f, 0.012f);
+    public static ContactShadowSettings TacticalOutdoor => new(0.72f, 0.85f, 0.28f, 0.014f);
+}
+
 // Immediate-mode dynamic local light and atmosphere override surface exposed on IGameContext.Lights (Spec 0289 R5).
 public interface ILightView
 {
@@ -84,6 +95,8 @@ public interface ILightView
     void Submit(in DynamicLight light);
     void SetAtmosphereOverride(in AtmosphereOverride atmosphere);
     void ClearAtmosphereOverride();
+    void SetContactShadows(in ContactShadowSettings settings) { }
+    void ClearContactShadows() { }
 }
 
 public sealed class EmptyLightView : ILightView
@@ -96,6 +109,8 @@ public sealed class EmptyLightView : ILightView
     public void Submit(in DynamicLight light) { }
     public void SetAtmosphereOverride(in AtmosphereOverride atmosphere) { }
     public void ClearAtmosphereOverride() { }
+    public void SetContactShadows(in ContactShadowSettings settings) { }
+    public void ClearContactShadows() { }
 }
 
 // Pure-managed deterministic recorder for ReplayRunner and headless unit tests (Spec 0289 R5).
@@ -103,10 +118,12 @@ public sealed class HeadlessLightView : ILightView
 {
     private readonly List<DynamicLight> _lights = new(64);
     private AtmosphereOverride? _atmosphereOverride;
+    private ContactShadowSettings _contactShadows = ContactShadowSettings.Off;
 
     public int Count => _lights.Count;
     public IReadOnlyList<DynamicLight> Lights => _lights;
     public AtmosphereOverride? CurrentAtmosphereOverride => _atmosphereOverride;
+    public ContactShadowSettings CurrentContactShadows => _contactShadows;
 
     public void Clear() => _lights.Clear();
 
@@ -120,9 +137,14 @@ public sealed class HeadlessLightView : ILightView
 
     public void ClearAtmosphereOverride() => _atmosphereOverride = null;
 
+    public void SetContactShadows(in ContactShadowSettings settings) => _contactShadows = settings;
+
+    public void ClearContactShadows() => _contactShadows = ContactShadowSettings.Off;
+
     public void ClearAll()
     {
         _lights.Clear();
         _atmosphereOverride = null;
+        _contactShadows = ContactShadowSettings.Off;
     }
 }

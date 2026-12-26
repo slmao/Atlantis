@@ -63,6 +63,16 @@ struct MaterialMetadata {
   AssetId metallicRoughnessMap = 0;
   AssetId occlusionMap = 0;
   bool mirrorBackfaceNormal = false;
+  // Spec 0313 / ADR 0347: PbrTerrainSplat metadata fields (metadata v15, inert on v9..v14).
+  AssetId macroTintMap = 0;
+  AssetId layerAlbedoHeightAtlas = 0;
+  AssetId layerNormalAtlas = 0;
+  AssetId layerArmAtlas = 0;
+  float layerTiling[4] = {0.2f, 0.2f, 0.2f, 0.2f};
+  float heightContrast = 0.2f;
+  float macroStrength = 1.0f;
+  float normalStrength = 1.0f;
+  MaterialTerrainTilingSpace tilingSpace = MaterialTerrainTilingSpace::WorldXz;
 };
 
 [[nodiscard]] atlantis::Result<MaterialMetadata, MetadataParseError> parseMaterialMetadata(std::string_view text);

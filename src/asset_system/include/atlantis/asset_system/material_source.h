@@ -14,6 +14,8 @@ namespace atlantis::asset_system {
 inline constexpr std::uint32_t kCombinedMaterialSourceSchemaVersion = 13;
 inline constexpr std::uint32_t kMirrorMaterialSourceSchemaVersion = 14;
 inline constexpr std::uint32_t kMappedMirrorMaterialSourceSchemaVersion = 15;
+// Spec 0313 / ADR 0347: additive v16 source schema for kind: pbr_terrain_splat.
+inline constexpr std::uint32_t kTerrainSplatMaterialSourceSchemaVersion = 16;
 
 // Plan 0018 Section P4: the authoring-facing, not-yet-cooked
 // representation of one material -- textureLogicalPath is still a
@@ -92,6 +94,16 @@ struct ParsedMaterialSource {
   std::optional<AssetGuid> metallicRoughnessMapAsset;
   std::optional<AssetGuid> occlusionMapAsset;
   bool mirrorBackfaceNormal = false;
+  // Spec 0313 / ADR 0347: PbrTerrainSplat source fields (inert for every other kind).
+  std::optional<AssetGuid> macroTintMapAsset;
+  std::optional<AssetGuid> layerAlbedoHeightAtlasAsset;
+  std::optional<AssetGuid> layerNormalAtlasAsset;
+  std::optional<AssetGuid> layerArmAtlasAsset;
+  float layerTiling[4] = {0.2f, 0.2f, 0.2f, 0.2f};
+  float heightContrast = 0.2f;
+  float macroStrength = 1.0f;
+  float normalStrength = 1.0f;
+  MaterialTerrainTilingSpace tilingSpace = MaterialTerrainTilingSpace::WorldXz;
 };
 
 // Plan 0018 Section P2/P4: parse/decode-error conditions specific to the
@@ -164,6 +176,10 @@ enum class MaterialSourceParseError {
   // Plan 0047 P9: a texture:, normal_map: or emissive_texture: value that
   // is not a canonical, non-nil GUID.
   MalformedGuid,
+  // Spec 0313 / ADR 0347: PbrTerrainSplat source grammar errors.
+  MissingTerrainSplatFields,
+  TerrainSplatFieldsNotSupportedForKind,
+  UnknownTilingSpace,
 };
 
 // Strict, fixed-field-order, plain-text grammar extending

@@ -26,9 +26,12 @@ struct DeferredFrameConstants {
   std::array<float, 2> inverseExtent{};
   std::uint32_t blackSkyBackground = 0;
   std::uint32_t padding = 0;
+  // Spec 0315 / ADR 0349: x=strength [0,1], y=lengthMeters, z=thicknessMeters, w=distanceScale.
+  std::array<float, 4> contactShadowParams{0.0f, 0.8f, 0.25f, 0.012f};
 };
-static_assert(sizeof(DeferredFrameConstants) == 80);
+static_assert(sizeof(DeferredFrameConstants) == 96);
 static_assert(offsetof(DeferredFrameConstants, blackSkyBackground) == 72);
+static_assert(offsetof(DeferredFrameConstants, contactShadowParams) == 80);
 
 struct DeferredDiffuseGiConstants {
   std::array<float, 4> projection{};

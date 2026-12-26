@@ -278,12 +278,16 @@ bool AsyncAssetLoader::decodeMaterial(const AssetCatalog& catalog, const AssetGu
   out.material = mat;
 
   std::unordered_set<AssetId> seenTex;
-  const std::array<std::pair<AssetId, bool>, 5> slots{{
+  const std::array<std::pair<AssetId, bool>, 9> slots{{
       {mat.textureAsset, false},
       {mat.normalMapTexture, false},
       {mat.emissiveTexture, false},
       {mat.metallicRoughnessMap, true},
       {mat.occlusionMap, true},
+      {mat.macroTintMap, false},
+      {mat.layerAlbedoHeightAtlas, false},
+      {mat.layerNormalAtlas, false},
+      {mat.layerArmAtlas, false},
   }};
   for (const auto& [texId, usePreview] : slots) {
     if (control.cancelled.load(std::memory_order_acquire)) return false;

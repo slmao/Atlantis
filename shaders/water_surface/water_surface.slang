@@ -29,7 +29,12 @@ struct WaterSurfaceGpuRecord {
     float4 flowAndOptics;
     // x: roughness, y: sunSpecularStrength, z: timeSeconds, w: edgeFadeDepth
     float4 lightingAndTime;
+    // Spec 0314 / ADR 0348: x: reflectionStrength [0,1], y: reflectionMaxDistance (>0),
+    // z: reflectionThickness (>0), w: reflectionDistortion [0,1].
+    float4 reflectionParams;
 };
+
+static const uint kWaterFlagHasEnvironment = 1u;
 
 struct WaterSurfacePush {
     float4x4 inverseRelativeProjection;
@@ -46,6 +51,9 @@ Sampler2D<float4> sceneColor;
 
 [[vk::binding(2, 0)]]
 Sampler2D<float> depthImage;
+
+[[vk::binding(3, 0)]]
+SamplerCube environmentSampler;
 
 [[vk::binding(9, 0)]]
 StructuredBuffer<WaterSurfaceGpuRecord> waterRecordsVert;
@@ -153,6 +161,173 @@ float3 evaluateWaveHeightAndGrad(float2 xz, float waveScale, float2 flowDir, flo
     return float3(h0 + h1 + h2 + h3, g.x, g.y);
 }
 
+// Spec 0314: 2-band domain-warped ripple normals with camera-distance high-frequency attenuation
+// to eliminate parallel tiling stripes from mid-altitude RTS cameras.
+float3 evaluateDomainWarpedWaveHeightAndGrad(float2 xz, float waveScale, float2 flowDir, float phase, float camDist) {
+    float2 p = xz * waveScale;
+    float2 drift = flowDir * phase;
+
+    // Low-frequency domain warp breaks periodic grid alignment across wide river reaches.
+    float2 warpCoord = p * 0.19 - drift * 0.14;
+    float2 warp = float2(
+        valueNoise2D(warpCoord) - 0.5,
+        valueNoise2D(warpCoord + float2(31.7, 14.2)) - 0.5
+    ) * 1.35;
+    float2 pw = p + warp;
+
+    // Band 1: medium river swells along golden-angle-separated wavevectors.
+    float2 d0 = float2(0.891, 0.454);
+    float2 d1 = float2(-0.574, 0.819);
+    float2 d2 = float2(0.174, -0.985);
+
+    float ph0 = dot(pw - drift * 0.82, d0) * 0.92 + phase * 1.05;
+    float ph1 = dot(pw - drift * 1.08, d1) * 1.61 - phase * 1.36;
+    float ph2 = dot(pw - drift * 1.32, d2) * 2.53 + phase * 1.82;
+
+    float h = sin(ph0) * 0.42 + sin(ph1) * 0.27 + sin(ph2) * 0.16;
+    float2 g = d0 * (cos(ph0) * 0.42 * 0.92)
+             + d1 * (cos(ph1) * 0.27 * 1.61)
+             + d2 * (cos(ph2) * 0.16 * 2.53);
+
+    // Band 2: fine capillary ripples attenuated smoothly with camera distance.
+    float detailFade = 1.0 - smoothstep(25.0, 140.0, camDist);
+    if (detailFade > 1e-3) {
+        float2 d3 = float2(-0.883, -0.469);
+        float2 d4 = float2(0.423, -0.906);
+        float ph3 = dot(pw - drift * 1.55, d3) * 3.89 - phase * 2.35;
+        float ph4 = dot(pw - drift * 1.85, d4) * 5.71 + phase * 2.95;
+        h += (sin(ph3) * 0.10 + sin(ph4) * 0.05) * detailFade;
+        g += (d3 * (cos(ph3) * 0.10 * 3.89) + d4 * (cos(ph4) * 0.05 * 5.71)) * detailFade;
+    }
+
+    return float3(h, g.x, g.y);
+}
+
+float waterInterleavedGradientNoise(float2 pixelCoord) {
+    return frac(52.9829189 * frac(dot(pixelCoord, float2(0.06711056, 0.00583715))));
+}
+
+// Spec 0314 / ADR 0348: inline screen-space reflection ray-march against opaque depthImage + sceneColor.
+float4 traceWaterSsr(float3 worldOrigin, float3 reflDir, float2 fragPixel, float maxDistance, float baseThickness) {
+    float3 startView = mul(camera.view, float4(worldOrigin, 1.0)).xyz;
+    if (startView.z >= -0.15) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+
+    float3 endWorld = worldOrigin + reflDir * maxDistance;
+    float3 endView = mul(camera.view, float4(endWorld, 1.0)).xyz;
+    float effectiveMaxDist = maxDistance;
+    if (endView.z > -0.15) {
+        float denom = endView.z - startView.z;
+        if (abs(denom) < 1e-5) {
+            return float4(0.0, 0.0, 0.0, 0.0);
+        }
+        float tClip = saturate((-0.15 - startView.z) / denom);
+        if (tClip <= 0.01) {
+            return float4(0.0, 0.0, 0.0, 0.0);
+        }
+        endView = lerp(startView, endView, tClip);
+        effectiveMaxDist = maxDistance * tClip;
+    }
+
+    float4 startClip = mul(camera.projection, float4(startView, 1.0));
+    float4 endClip = mul(camera.projection, float4(endView, 1.0));
+
+    float jitter = waterInterleavedGradientNoise(fragPixel);
+    static const int kLinearSteps = 24;
+    static const int kBinarySteps = 5;
+
+    float prevS = 0.0;
+    bool hit = false;
+    float hitS = 0.0;
+    float2 hitUv = float2(0.0, 0.0);
+
+    for (int i = 0; i < kLinearSteps; ++i) {
+        float u = (float(i) + 0.35 + jitter * 0.65) / float(kLinearSteps);
+        float s = lerp(u, u * u, 0.30);
+        float4 sampleClip = lerp(startClip, endClip, s);
+        if (sampleClip.w <= 1e-4) {
+            break;
+        }
+        float2 uv = (sampleClip.xy / sampleClip.w) * 0.5 + 0.5;
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+            break;
+        }
+
+        float sampledDepth = depthImage.SampleLevel(uv, 0.0);
+        if (sampledDepth < 0.999999) {
+            float sceneDist = camera.projection[2][3] / (sampledDepth + camera.projection[2][2]);
+            float rayDist = -lerp(startView.z, endView.z, s);
+            float depthDiff = rayDist - sceneDist;
+            float travelDist = s * effectiveMaxDist;
+            float thick = baseThickness * (1.0 + 0.08 * travelDist);
+            float stepViewDelta = abs(endView.z - startView.z) * max(s - prevS, 1.0 / float(kLinearSteps));
+            float coarseThick = max(thick, stepViewDelta * 1.25);
+
+            if (depthDiff > 0.0 && depthDiff < coarseThick) {
+                float lo = prevS;
+                float hi = s;
+                float refinedS = s;
+                float2 refinedUv = uv;
+                float refinedSceneDist = sceneDist;
+                float refinedDiff = depthDiff;
+
+                for (int b = 0; b < kBinarySteps; ++b) {
+                    float mid = 0.5 * (lo + hi);
+                    float4 midClip = lerp(startClip, endClip, mid);
+                    if (midClip.w <= 1e-4) {
+                        hi = mid;
+                        continue;
+                    }
+                    float2 midUv = (midClip.xy / midClip.w) * 0.5 + 0.5;
+                    float midDepth = depthImage.SampleLevel(midUv, 0.0);
+                    if (midDepth < 0.999999) {
+                        float midSceneDist = camera.projection[2][3] / (midDepth + camera.projection[2][2]);
+                        float midRayDist = -lerp(startView.z, endView.z, mid);
+                        float midDiff = midRayDist - midSceneDist;
+                        if (midDiff > 0.0) {
+                            hi = mid;
+                            refinedS = mid;
+                            refinedUv = midUv;
+                            refinedSceneDist = midSceneDist;
+                            refinedDiff = midDiff;
+                        } else {
+                            lo = mid;
+                        }
+                    } else {
+                        lo = mid;
+                    }
+                }
+
+                float finalTravel = refinedS * effectiveMaxDist;
+                float finalThick = baseThickness * (1.0 + 0.08 * finalTravel);
+                float2 refinedNdc = refinedUv * 2.0 - 1.0;
+                float3 hitRel = mul(push.inverseRelativeProjection, float4(refinedNdc, 0.0, 1.0)).xyz * refinedSceneDist;
+                float hitWorldY = camera.cameraWorldPosition.y + hitRel.y;
+
+                if (refinedDiff >= 0.0 && refinedDiff <= finalThick && hitWorldY >= worldOrigin.y - 0.15) {
+                    hit = true;
+                    hitS = refinedS;
+                    hitUv = refinedUv;
+                    break;
+                }
+            }
+        }
+        prevS = s;
+    }
+
+    if (!hit) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+
+    float2 edgeDist = min(hitUv, 1.0 - hitUv);
+    float edgeFade = saturate(min(edgeDist.x, edgeDist.y) / 0.08);
+    float distFade = 1.0 - smoothstep(0.75, 1.0, (hitS * effectiveMaxDist) / maxDistance);
+    float confidence = edgeFade * distFade;
+    float3 color = sceneColor.SampleLevel(hitUv, 0.0).rgb;
+    return float4(color, confidence);
+}
+
 float ggxDistribution(float NoH, float alpha) {
     float a2 = alpha * alpha;
     float denom = NoH * NoH * (a2 - 1.0) + 1.0;
@@ -186,19 +361,25 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     float waterDepth = isSky ? 50.0 : max(0.0, input.worldPos.y - underwaterWorldPos.y);
     float rayThickness = isSky ? 50.0 : max(0.0, length(input.worldPos - underwaterWorldPos));
 
-    // Analytical 4-octave animated wave ripples and flowing surface normal.
+    // Analytical wave ripples and flowing surface normal.
+    // Legacy reflectionStrength == 0 keeps exact 4-octave wave normal; reflectionStrength > 0 uses Spec 0314 domain-warped ripples.
+    float reflStrength = clamp(rec.reflectionParams.x, 0.0, 1.0);
     float waveScale = max(rec.waveParams.x, 0.01);
     float waveStrength = max(rec.waveParams.y, 0.0);
     float wavePhase = rec.lightingAndTime.z * rec.waveParams.z;
     float2 flowDir = rec.flowAndOptics.xy;
-    float3 waveHG = evaluateWaveHeightAndGrad(input.worldPos.xz, waveScale, flowDir, wavePhase);
+    float3 toCamera = camera.cameraWorldPosition - input.worldPos;
+    float camDist = length(toCamera);
+    float3 waveHG = (reflStrength > 0.0)
+        ? evaluateDomainWarpedWaveHeightAndGrad(input.worldPos.xz, waveScale, flowDir, wavePhase, camDist)
+        : evaluateWaveHeightAndGrad(input.worldPos.xz, waveScale, flowDir, wavePhase);
 
     // Gently damp wave slope right at the 0-depth shoreline contact for clean edge readability.
     float depthSlopeMask = saturate(waterDepth * 2.5 + 0.25);
     float3 baseUp = normalize(input.baseUp);
     float3 N = normalize(baseUp + float3(-waveHG.y, 0.0, -waveHG.z) * (waveStrength * depthSlopeMask));
 
-    float3 V = normalize(camera.cameraWorldPosition - input.worldPos);
+    float3 V = toCamera / max(camDist, 1e-5);
     float NoV = max(dot(N, V), 0.001);
 
     // Depth-rejected screen-space underwater refraction (prevents foreground pier/unit smearing).
@@ -225,7 +406,8 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     float3 tintedSeabed = refractedScene * lerp(float3(1.0, 1.0, 1.0), saturate(shallowTint * 1.4 + 0.35), saturate(1.0 - shallowWeight * 0.75));
     float3 underwaterColor = lerp(waterBodyTint, tintedSeabed, transmittance);
 
-    // Schlick Fresnel sky reflection (evaluating scene SH irradiance with clean fallback when SH is unset).
+    // Schlick Fresnel reflection: legacy SH sky when reflectionStrength == 0; inline SSR + IBL cubemap fallback when > 0 (Spec 0314).
+    float roughness = clamp(rec.lightingAndTime.x, 0.02, 0.95);
     float F0 = clamp(rec.flowAndOptics.w, 0.0, 1.0);
     float fresnel = F0 + (1.0 - F0) * pow(1.0 - NoV, 5.0);
     float3 R = reflect(-V, N);
@@ -235,10 +417,28 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     float3 fallbackSky = lerp(float3(0.32, 0.42, 0.52), float3(0.14, 0.24, 0.38), skyGrad);
     float3 skyReflection = (shMag > 1e-4) ? (shRefl * 1.15) : fallbackSky;
 
-    float3 surfaceRgb = lerp(underwaterColor, skyReflection, saturate(fresnel * 0.88));
+    float3 reflectionColor = skyReflection;
+    float reflMix = saturate(fresnel * 0.88);
+    if (reflStrength > 0.0) {
+        float reflDistortion = clamp(rec.reflectionParams.w, 0.0, 1.0);
+        float3 nRefl = normalize(lerp(baseUp, N, reflDistortion));
+        float3 rRefl = reflect(-V, nRefl);
+        rRefl = normalize(float3(rRefl.x, max(rRefl.y, 0.01), rRefl.z));
+
+        float3 envFallback = ((push.flags & kWaterFlagHasEnvironment) != 0u)
+            ? environmentSampler.SampleLevel(rRefl, roughness * 4.0).rgb
+            : skyReflection;
+
+        float maxDist = max(rec.reflectionParams.y, 0.5);
+        float baseThick = max(rec.reflectionParams.z, 0.05);
+        float4 ssr = traceWaterSsr(input.worldPos, rRefl, fragCoord.xy, maxDist, baseThick);
+        reflectionColor = lerp(envFallback, ssr.rgb, saturate(ssr.a * reflStrength));
+        reflMix = saturate(lerp(fresnel * 0.88, fresnel, reflStrength));
+    }
+
+    float3 surfaceRgb = lerp(underwaterColor, reflectionColor, reflMix);
 
     // Direct sun GGX specular sparkle + gentle diffuse scattering on wave crests.
-    float roughness = clamp(rec.lightingAndTime.x, 0.02, 0.95);
     float sunSpecStrength = max(rec.lightingAndTime.y, 0.0);
     if (camera.directionalLightCount > 0u) {
         float3 L = normalize(-camera.directionalLights[0].direction);

@@ -65,6 +65,21 @@ bool DynamicLightHost::validateAtmosphereOverride(const AtmosphereOverrideComman
   return true;
 }
 
+bool DynamicLightHost::validateContactShadows(const ContactShadowSettings& settings) noexcept {
+  if (!std::isfinite(settings.strength) || settings.strength < 0.0f || settings.strength > 1.0f) return false;
+  if (!std::isfinite(settings.lengthMeters) || settings.lengthMeters < 0.05f || settings.lengthMeters > 8.0f) {
+    return false;
+  }
+  if (!std::isfinite(settings.thicknessMeters) || settings.thicknessMeters < 0.01f ||
+      settings.thicknessMeters > 4.0f) {
+    return false;
+  }
+  if (!std::isfinite(settings.distanceScale) || settings.distanceScale < 0.0f || settings.distanceScale > 0.1f) {
+    return false;
+  }
+  return true;
+}
+
 bool DynamicLightHost::setDynamicLights(std::span<const DynamicLightCommand> lights) {
   if (lights.size() > kMaxDynamicLights) return false;
   for (const auto& cmd : lights) {
@@ -105,9 +120,18 @@ bool DynamicLightHost::setAtmosphereOverride(const std::optional<AtmosphereOverr
 
 void DynamicLightHost::clearAtmosphereOverride() noexcept { atmosphereOverride_.reset(); }
 
+bool DynamicLightHost::setContactShadows(const ContactShadowSettings& settings) noexcept {
+  if (!validateContactShadows(settings)) return false;
+  contactShadows_ = settings;
+  return true;
+}
+
+void DynamicLightHost::clearContactShadows() noexcept { contactShadows_ = ContactShadowSettings{}; }
+
 void DynamicLightHost::clearAll() noexcept {
   lights_.clear();
   atmosphereOverride_.reset();
+  contactShadows_ = ContactShadowSettings{};
 }
 
 void DynamicLightHost::mergeIntoFrameLighting(FrameLightingData& lighting, LocalLightSpotData& spotData,

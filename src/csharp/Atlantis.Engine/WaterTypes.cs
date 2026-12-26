@@ -30,7 +30,11 @@ public readonly record struct WaterSurface(
     float SunSpecularStrength = 1.35f,
     float TimeSeconds = 0.0f,
     float EdgeFadeDepth = 0.14f,
-    int SortOrder = 0)
+    int SortOrder = 0,
+    float ReflectionStrength = 0.0f,
+    float ReflectionMaxDistance = 60.0f,
+    float ReflectionThickness = 1.2f,
+    float ReflectionDistortion = 0.35f)
 {
     // Coastal harbor / tidal estuary preset with linear HDR shallow turquoise -> deep navy grading & shore foam.
     public static WaterSurface CreateCoastalEstuary(
@@ -64,6 +68,44 @@ public readonly record struct WaterSurface(
             TimeSeconds: timeSeconds,
             EdgeFadeDepth: 0.14f,
             SortOrder: 0);
+
+    // Reflective river / estuary mirror preset enabling Spec 0314 inline SSR, IBL sky reflection, and domain-warped ripples.
+    public static WaterSurface CreateRiverMirror(
+        Vector3 position,
+        Vector2 halfExtents,
+        float timeSeconds = 0.0f,
+        Vector2? flowDirection = null,
+        float reflectionStrength = 0.85f) =>
+        new(
+            Position: position,
+            EulerRadians: Vector3.Zero,
+            HalfExtents: halfExtents,
+            ShallowColor: new Vector3(0.09f, 0.24f, 0.28f),
+            ShallowDepthMeters: 1.6f,
+            DeepColor: new Vector3(0.03f, 0.08f, 0.13f),
+            MaxOpacity: 0.96f,
+            FoamColor: new Vector3(0.84f, 0.88f, 0.90f),
+            FoamIntensity: 0.55f,
+            DepthAbsorption: 0.78f,
+            FoamDepthMeters: 0.55f,
+            FoamScale: 0.34f,
+            ShoreWashSpeed: 1.6f,
+            WaveScale: 0.24f,
+            WaveStrength: 0.20f,
+            WaveSpeed: 0.90f,
+            VertexWaveAmplitude: 0.02f,
+            FlowDirection: flowDirection ?? new Vector2(0.0f, -1.0f),
+            RefractionStrength: 0.014f,
+            FresnelBias: 0.22f,
+            Roughness: 0.06f,
+            SunSpecularStrength: 1.25f,
+            TimeSeconds: timeSeconds,
+            EdgeFadeDepth: 0.16f,
+            SortOrder: 0,
+            ReflectionStrength: reflectionStrength,
+            ReflectionMaxDistance: 65.0f,
+            ReflectionThickness: 1.4f,
+            ReflectionDistortion: 0.28f);
 }
 
 // Immediate-mode water surface submission surface exposed on IGameContext.Water (Spec 0281 R5).

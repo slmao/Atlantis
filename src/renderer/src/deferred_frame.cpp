@@ -9,6 +9,7 @@
 #include <atlantis/rhi/command_list.h>
 
 #include "pbr_push_constants.h"
+#include "pbr_terrain_splat_push_constants.h"
 
 #include <algorithm>
 #include <fstream>
@@ -35,8 +36,12 @@ bool receivesAmbientOcclusion(const DrawItem& item, bool localShadow) noexcept {
   // depth before AO runs, so eligible PbrDirectLit+Ibl Mask surfaces receive AO like Opaque.
   if (isTransparentAlphaMode(material.alphaMode()) ||
       material.environmentBinding() != MaterialEnvironmentBinding::Ibl ||
-      material.pushConstantLayout() != MaterialPushConstantLayout::PbrDirectLit) {
+      (material.pushConstantLayout() != MaterialPushConstantLayout::PbrDirectLit &&
+       material.pushConstantLayout() != MaterialPushConstantLayout::PbrTerrainSplat)) {
     return false;
+  }
+  if (material.pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat) {
+    return true;
   }
   const bool packed = material.metallicRoughnessMap() != nullptr;
   const bool materialAo = material.occlusionMap() != nullptr;
@@ -58,6 +63,36 @@ void recordOpaqueMaterial(rhi::CommandList& commands, rhi::Buffer& camera, const
   commands.bindUniformBuffer(camera);
   commands.bindVertexBuffer(item.mesh->vertexBuffer());
   commands.bindIndexBuffer(item.mesh->indexBuffer());
+
+  if (material.pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat) {
+    const auto* terrain = material.terrainSplat();
+    ATLANTIS_CHECK(terrain != nullptr);
+    commands.bindTexture(1, *material.sampledTexture(), *material.sampler());
+    commands.bindTexture(2, *terrain->macroTintMap, *material.sampler());
+    commands.bindTexture(3, *terrain->layerAlbedoHeightAtlas, *material.sampler());
+    commands.bindTexture(4, *terrain->layerNormalAtlas, *material.sampler());
+    commands.bindTexture(5, *terrain->layerArmAtlas, *material.sampler());
+
+    PbrTerrainSplatPushConstants constants{};
+    std::ranges::copy(item.objectToWorld, constants.objectToWorld);
+    std::ranges::copy(terrain->layerTiling, constants.layerTiling);
+    float materialClass = 1.0f;
+    if (material.environmentBinding() == MaterialEnvironmentBinding::Ibl) {
+      materialClass = excludesAmbientOcclusion ? 4.0f : 2.0f;
+    }
+    constants.splatParams[0] = terrain->heightContrast;
+    constants.splatParams[1] = terrain->macroStrength;
+    constants.splatParams[2] = terrain->normalStrength;
+    constants.splatParams[3] = materialClass;
+    std::ranges::copy(material.baseColorFactor(), constants.baseColorFactor);
+    constants.pbrFactors[0] = material.metallicFactor();
+    constants.pbrFactors[1] = material.roughnessFactor();
+    constants.pbrFactors[2] = terrain->meshUvTiling ? 1.0f : 0.0f;
+    constants.pbrFactors[3] = 0.0f;
+    commands.pushConstant(&constants, sizeof(constants));
+    commands.drawIndexed(item.mesh->indexCount());
+    return;
+  }
 
   std::uint32_t binding = 1;
   for (const auto* texture : {material.sampledTexture(), material.normalMapTexture(), material.metallicRoughnessMap(),
@@ -288,7 +323,8 @@ std::string_view SceneRenderPipeline::deferredRefusal(const ViewEffectsSettings&
 bool SceneRenderPipeline::supportsDeferredGi(std::span<const DrawItem> items) noexcept {
   return std::ranges::any_of(items, [](const auto& item) {
     return !isTransparentAlphaMode(item.material->alphaMode()) &&
-           item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit;
+           (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit ||
+            item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat);
   });
 }
 
@@ -302,6 +338,8 @@ std::string SceneRenderPipeline::deferredMaterialShader(const Material& material
                            (material.occlusionMap() ? 4U : 0U);
       return "deferred/records_" + std::to_string(key);
     }
+    case Layout::PbrTerrainSplat:
+      return "deferred/terrain_splat";
     case Layout::ObjectToWorldOnly:
       if (material.isLitTextured()) {
         name = pointReceiver ? "local_shadow/lit_textured" : "lit_textured";
@@ -350,6 +388,7 @@ void SceneRenderPipeline::classifyDeferredAo(DeferredAoDraws& draws, std::span<c
     // Spec 0228 / ADR 0269: PbrDirectLit Mask draws already populate deferred_depth with
     // alpha-tested geometry, so only visible non-PbrDirectLit passthrough draws need Filtered.
     if (material.pushConstantLayout() != MaterialPushConstantLayout::PbrDirectLit &&
+        material.pushConstantLayout() != MaterialPushConstantLayout::PbrTerrainSplat &&
         mayContributeCameraDepth(item, clip)) {
       filteredDepth = true;
     }

@@ -9638,6 +9638,16 @@ internal static class Program
         Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeGlobalWind") == 36, "NativeGlobalWind must be 36 bytes");
         Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeMeshWindProfile") == 32, "NativeMeshWindProfile must be 32 bytes");
         Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeAnimationStats") == 72, "NativeAnimationStats must be 72 bytes (C ABI v1.23)");
+        Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeWaterSurfaceV2") == 168, "NativeWaterSurfaceV2 must be 168 bytes (C ABI v1.25)");
+        Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeContactShadowSettings") == 24, "NativeContactShadowSettings must be 24 bytes (C ABI v1.25)");
+
+        // Spec 0314 R4: WaterSurface.CreateRiverMirror & optional reflection defaults.
+        WaterSurface legacyEstuary = WaterSurface.CreateCoastalEstuary(Vector3.Zero, new Vector2(10f, 10f));
+        Assert(legacyEstuary.ReflectionStrength == 0.0f && legacyEstuary.ReflectionMaxDistance == 60.0f,
+            "CreateCoastalEstuary must preserve legacy ReflectionStrength == 0.0");
+        WaterSurface riverMirror = WaterSurface.CreateRiverMirror(new Vector3(0f, -0.5f, 0f), new Vector2(20f, 40f), timeSeconds: 2.0f);
+        Assert(MathF.Abs(riverMirror.ReflectionStrength - 0.85f) < 1e-6f && riverMirror.ReflectionMaxDistance > 0f && riverMirror.FresnelBias > 0.1f,
+            "CreateRiverMirror must populate tuned reflection parameters");
 
         // Spec 0311 R4: HeadlessAnimationView.GetStats() reports live counts with 0 B steady allocation.
         var hAnim = new HeadlessAnimationView();
@@ -9684,8 +9694,16 @@ internal static class Program
             "HeadlessLightView did not record AtmosphereOverride");
         lights.ClearAtmosphereOverride();
         Assert(!lights.CurrentAtmosphereOverride.HasValue, "ClearAtmosphereOverride must clear override");
+        ContactShadowSettings csPreset = ContactShadowSettings.TacticalOutdoor;
+        Assert(csPreset.Strength > 0.5f && ContactShadowSettings.Off.Strength == 0.0f, "ContactShadowSettings presets mismatch");
+        lights.SetContactShadows(in csPreset);
+        Assert(MathF.Abs(lights.CurrentContactShadows.Strength - csPreset.Strength) < 1e-6f,
+            "HeadlessLightView did not record ContactShadowSettings");
+        lights.ClearContactShadows();
+        Assert(lights.CurrentContactShadows.Strength == 0.0f, "ClearContactShadows must reset to Off");
+        lights.SetContactShadows(in csPreset);
         lights.ClearAll();
-        Assert(lights.Count == 0, "ClearAll must clear lights");
+        Assert(lights.Count == 0 && lights.CurrentContactShadows.Strength == 0.0f, "ClearAll must clear lights and contact shadows");
 
         // HeadlessWindView validation & CRUD.
         var wind = new HeadlessWindView();

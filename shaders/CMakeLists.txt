@@ -14,6 +14,7 @@ set(_atlantis_common_grade "${_atlantis_shader_src_root}/common/shadow_grade.sla
 set(_atlantis_common_lut "${_atlantis_shader_src_root}/common/look_lut.slang")
 set(_atlantis_common_spot "${_atlantis_shader_src_root}/common/local_light_spot.slang")
 set(_atlantis_common_wind "${_atlantis_shader_src_root}/common/vegetation_wind.slang")
+set(_atlantis_common_terrain_splat "${_atlantis_shader_src_root}/common/terrain_splat.slang")
 set(_atlantis_deferred_records "${_atlantis_shader_src_root}/deferred_opaque_probe/records.slang")
 
 set(_atlantis_all_shader_targets "")
@@ -476,6 +477,37 @@ foreach(brdf IN ITEMS clearcoat sheen anisotropic)
   )
 endforeach()
 
+# Spec 0313 / ADR 0347: 4-layer height-blended terrain splatting (Forward IBL + DirectLit; Android-compatible).
+atlantis_declare_base_shader(
+  ID pbr_terrain_splat_ibl NAME pbr_terrain_splat_ibl SUBDIR pbr_terrain_splat
+  SOURCE "${_atlantis_shader_src_root}/pbr_terrain_splat/pbr_terrain_splat.slang"
+  DEFINES ATLANTIS_TERRAIN_IBL=1
+  UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 8 VERTEX_PUSH_BYTES 128 FRAGMENT_PUSH_BYTES 128
+  SOURCE_DEPENDENCY
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+    "${_atlantis_common_directional}"
+    "${_atlantis_common_pbr}"
+    "${_atlantis_common_spot}"
+    "${_atlantis_common_wind}"
+    "${_atlantis_common_terrain_splat}"
+  GROUPS core runtime android
+)
+
+atlantis_declare_fragment_variant(
+  ID pbr_terrain_splat_direct_lit NAME pbr_terrain_splat_direct_lit SUBDIR pbr_terrain_splat
+  SOURCE "${_atlantis_shader_src_root}/pbr_terrain_splat/pbr_terrain_splat.slang"
+  VERTEX_ID pbr_terrain_splat_ibl
+  UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 6 FRAGMENT_PUSH_BYTES 128
+  SOURCE_DEPENDENCY
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+    "${_atlantis_common_directional}"
+    "${_atlantis_common_pbr}"
+    "${_atlantis_common_spot}"
+    "${_atlantis_common_wind}"
+    "${_atlantis_common_terrain_splat}"
+  GROUPS core runtime android
+)
+
 atlantis_declare_base_shader(
   ID sky NAME sky SUBDIR sky
   SOURCE "${_atlantis_shader_src_root}/sky/sky.slang"
@@ -516,11 +548,11 @@ atlantis_declare_base_shader(
   GROUPS core runtime android
 )
 
-# Spec 0281 / ADR 0318 D1: depth-absorbing, refracting, shoreline-foam water surface pass.
+# Spec 0281 / ADR 0318 D1; Spec 0314 / ADR 0348: depth-absorbing, refracting, SSR + IBL reflecting water surface pass.
 atlantis_declare_base_shader(
   ID water_surface NAME water_surface SUBDIR water_surface
   SOURCE "${_atlantis_shader_src_root}/water_surface/water_surface.slang"
-  UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 2
+  UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 3
   VERTEX_PUSH_BYTES 80 FRAGMENT_PUSH_BYTES 80
   VERTEX_STORAGE_BUFFER FRAGMENT_STORAGE_BUFFER_COUNT 1
   SOURCE_DEPENDENCY
@@ -1268,6 +1300,16 @@ if(WIN32)
     endif()
   endforeach()
 
+  # Spec 0313 / ADR 0347: Deferred G-Buffer writer for MaterialKind::PbrTerrainSplat (shares pbr_terrain_splat_ibl VS).
+  atlantis_declare_fragment_variant(
+    ID "deferred/terrain_splat" NAME "deferred_terrain_splat" SUBDIR deferred_opaque_probe
+    SOURCE "${_deferred_src}/terrain_splat.slang"
+    VERTEX_ID pbr_terrain_splat_ibl
+    UNIFORM_STAGES vertex SAMPLER_COUNT 5 FRAGMENT_PUSH_BYTES 128
+    SOURCE_DEPENDENCY "${_deferred_src}/records.slang" "${_atlantis_common_terrain_splat}"
+    GROUPS windows_deferred runtime
+  )
+
   # 5c. Deferred lighting resolve (6 fragment-only variants sharing ambient_occlusion/ao vertex)
   set(_deferred_resolve_deps
     "${_deferred_src}/records.slang"
@@ -1291,7 +1333,7 @@ if(WIN32)
       VERTEX_ID ambient_occlusion/ao
       DEFINES "PROBE_ENVIRONMENT=${has_env}" "PROBE_LOCAL_SHADOW=${has_ls}" "PROBE_SCREEN_AO=${has_ao}"
               ATLANTIS_SCREEN_AO_STRENGTH=1.0
-      UNIFORM_STAGES fragment SAMPLER_COUNT ${sampled} FRAGMENT_PUSH_BYTES 80
+      UNIFORM_STAGES fragment SAMPLER_COUNT ${sampled} FRAGMENT_PUSH_BYTES 96
       SOURCE_DEPENDENCY ${_deferred_resolve_deps}
       GROUPS windows_deferred runtime
     )
@@ -1313,7 +1355,7 @@ if(WIN32)
       VERTEX_ID ambient_occlusion/ao
       DEFINES "PROBE_ENVIRONMENT=${has_env}" "PROBE_LOCAL_SHADOW=${has_ls}" "PROBE_SCREEN_AO=${has_ao}"
               PROBE_DIFFUSE_GI=1 ATLANTIS_SCREEN_AO_STRENGTH=1.0
-      UNIFORM_STAGES fragment SAMPLER_COUNT ${sampled} FRAGMENT_PUSH_BYTES 80 FRAGMENT_STORAGE_BUFFER_COUNT 4
+      UNIFORM_STAGES fragment SAMPLER_COUNT ${sampled} FRAGMENT_PUSH_BYTES 96 FRAGMENT_STORAGE_BUFFER_COUNT 4
       SOURCE_DEPENDENCY ${_deferred_resolve_gi_deps}
       GROUPS windows_deferred runtime
     )

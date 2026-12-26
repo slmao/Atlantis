@@ -1192,6 +1192,8 @@ class FlatBatchCounter {
     case MaterialPushConstantLayout::PbrSheen:
     case MaterialPushConstantLayout::PbrAnisotropic:
       return normal ? 5U : 4U;
+    case MaterialPushConstantLayout::PbrTerrainSplat:
+      return ibl ? 8U : 6U;
   }
   return 0U;
 }
@@ -1246,6 +1248,7 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildInstancedMaterialPipeli
                                                                                    InstancedPassVariant variant,
                                                                                    bool omitEnvironmentSpecular,
                                                                                    bool skinned) {
+  if (material.pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat) return {};
   const bool blend = material.alphaMode() == MaterialAlphaMode::Blend;
   const bool additive = material.alphaMode() == MaterialAlphaMode::Additive;
   const bool transparent = blend || additive;
@@ -1306,6 +1309,8 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildInstancedMaterialPipeli
         baseLayout = ibl ? &shaders_.pbrIbl.layout : &shaders_.pbrDirectLit.layout;
       }
       break;
+    case Layout::PbrTerrainSplat:
+      return {};
   }
   if (!vertex || !baseLayout || baseLayout->attributes.empty()) return {};
 
@@ -1332,6 +1337,8 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildInstancedMaterialPipeli
       case Layout::PbrClearcoat:
       case Layout::PbrAnisotropic:
         return 112U;
+      case Layout::PbrTerrainSplat:
+        return 128U;
     }
     return 0U;
   };
@@ -1373,6 +1380,8 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildInstancedMaterialPipeli
         fragment =
             normal ? &shaders_.pbrAnisotropicIblNormalMap.fragmentSpirv : &shaders_.pbrAnisotropicIbl.fragmentSpirv;
         break;
+      case Layout::PbrTerrainSplat:
+        return {};
     }
     samplerCount = baseMaterialSamplerCount(material) + (packed ? 1U : 0U) + (occlusion ? 1U : 0U);
   } else if (variant == InstancedPassVariant::ForwardLocalShadow) {

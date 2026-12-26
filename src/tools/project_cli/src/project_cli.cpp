@@ -1902,11 +1902,19 @@ atlantis::Result<std::vector<CookStep>, std::string> buildCookPlan(const fs::pat
     auto parsedMat = as::parseMaterialSource(matText);
     if (parsedMat.isErr()) continue;
     const as::ParsedMaterialSource& mat = parsedMat.value();
-    if (mat.textureAsset != as::AssetGuid{}) colorTexRefs.insert(mat.textureAsset);
-    if (mat.emissiveTextureAsset.has_value()) colorTexRefs.insert(*mat.emissiveTextureAsset);
-    if (mat.normalMapAsset.has_value()) dataTexRefs.insert(*mat.normalMapAsset);
-    if (mat.metallicRoughnessMapAsset.has_value()) dataTexRefs.insert(*mat.metallicRoughnessMapAsset);
-    if (mat.occlusionMapAsset.has_value()) dataTexRefs.insert(*mat.occlusionMapAsset);
+    if (mat.kind == as::MaterialKind::PbrTerrainSplat) {
+      if (mat.textureAsset != as::AssetGuid{}) dataTexRefs.insert(mat.textureAsset);
+      if (mat.macroTintMapAsset.has_value()) colorTexRefs.insert(*mat.macroTintMapAsset);
+      if (mat.layerAlbedoHeightAtlasAsset.has_value()) colorTexRefs.insert(*mat.layerAlbedoHeightAtlasAsset);
+      if (mat.layerNormalAtlasAsset.has_value()) dataTexRefs.insert(*mat.layerNormalAtlasAsset);
+      if (mat.layerArmAtlasAsset.has_value()) dataTexRefs.insert(*mat.layerArmAtlasAsset);
+    } else {
+      if (mat.textureAsset != as::AssetGuid{}) colorTexRefs.insert(mat.textureAsset);
+      if (mat.emissiveTextureAsset.has_value()) colorTexRefs.insert(*mat.emissiveTextureAsset);
+      if (mat.normalMapAsset.has_value()) dataTexRefs.insert(*mat.normalMapAsset);
+      if (mat.metallicRoughnessMapAsset.has_value()) dataTexRefs.insert(*mat.metallicRoughnessMapAsset);
+      if (mat.occlusionMapAsset.has_value()) dataTexRefs.insert(*mat.occlusionMapAsset);
+    }
   }
 
   std::vector<CookStep> steps;

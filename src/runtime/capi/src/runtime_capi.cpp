@@ -3139,4 +3139,102 @@ int32_t atlantis_rt_animation_get_stats(const AtlantisRuntime* rt, AtlantisAnima
   }
 }
 
+int32_t atlantis_rt_set_water_surfaces_v2(AtlantisRuntime* rt, const AtlantisWaterSurfaceV2* surfaces, uint32_t count) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisWaterSurfaceV2) == 168u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (count == 0u) {
+      rt->app->clearWaterSurfaces();
+      return ATLANTIS_RESULT_OK;
+    }
+    if (surfaces == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "water surfaces pointer is null");
+    }
+    if (count > atlantis::runtime::WaterHost::kMaxWaterSurfaces) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "water surface count exceeds limit");
+    }
+    std::vector<atlantis::runtime::WaterSurfaceCommand> converted;
+    converted.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+      const AtlantisWaterSurfaceV2& src = surfaces[i];
+      if (src.struct_size != sizeof(AtlantisWaterSurfaceV2)) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisWaterSurfaceV2 struct_size mismatch");
+      }
+      converted.push_back(atlantis::runtime::WaterSurfaceCommand{
+          .position = {src.position[0], src.position[1], src.position[2]},
+          .eulerRadians = {src.euler_radians[0], src.euler_radians[1], src.euler_radians[2]},
+          .halfExtents = {src.half_extents[0], src.half_extents[1]},
+          .shallowColor = {src.shallow_color[0], src.shallow_color[1], src.shallow_color[2]},
+          .shallowDepthMeters = src.shallow_depth_meters,
+          .deepColor = {src.deep_color[0], src.deep_color[1], src.deep_color[2]},
+          .maxOpacity = src.max_opacity,
+          .foamColor = {src.foam_color[0], src.foam_color[1], src.foam_color[2]},
+          .foamIntensity = src.foam_intensity,
+          .depthAbsorption = src.depth_absorption,
+          .foamDepthMeters = src.foam_depth_meters,
+          .foamScale = src.foam_scale,
+          .shoreWashSpeed = src.shore_wash_speed,
+          .waveScale = src.wave_scale,
+          .waveStrength = src.wave_strength,
+          .waveSpeed = src.wave_speed,
+          .vertexWaveAmplitude = src.vertex_wave_amplitude,
+          .flowDirection = {src.flow_direction[0], src.flow_direction[1]},
+          .refractionStrength = src.refraction_strength,
+          .fresnelBias = src.fresnel_bias,
+          .roughness = src.roughness,
+          .sunSpecularStrength = src.sun_specular_strength,
+          .timeSeconds = src.time_seconds,
+          .edgeFadeDepth = src.edge_fade_depth,
+          .reflectionStrength = src.reflection_strength,
+          .reflectionMaxDistance = src.reflection_max_distance,
+          .reflectionThickness = src.reflection_thickness,
+          .reflectionDistortion = src.reflection_distortion,
+          .sortOrder = src.sort_order,
+      });
+    }
+    if (!rt->app->setWaterSurfaces(converted)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                      "water surface v2 contains non-finite field, non-positive extents, or out-of-range optical/reflection parameter");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_water_surfaces_v2");
+  }
+}
+
+int32_t atlantis_rt_set_contact_shadows(AtlantisRuntime* rt, const AtlantisContactShadowSettings* settings) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisContactShadowSettings) == 24u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (settings == nullptr) {
+      rt->app->clearContactShadows();
+      return ATLANTIS_RESULT_OK;
+    }
+    if (settings->struct_size != sizeof(AtlantisContactShadowSettings)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisContactShadowSettings struct_size mismatch");
+    }
+    if (settings->flags != 0u) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisContactShadowSettings flags must be 0");
+    }
+    const atlantis::runtime::ContactShadowSettings cmd{
+        .strength = settings->strength,
+        .lengthMeters = settings->length_meters,
+        .thicknessMeters = settings->thickness_meters,
+        .distanceScale = settings->distance_scale,
+    };
+    if (!rt->app->setContactShadows(cmd)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid contact shadow parameters");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_contact_shadows");
+  }
+}
+
 }  // extern "C"
