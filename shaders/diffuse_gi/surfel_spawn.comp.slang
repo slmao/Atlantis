@@ -13,6 +13,7 @@
 [[vk::binding(7, 0)]] RWStructuredBuffer<SurfelGpu> surfelPool;
 [[vk::binding(8, 0)]] RWStructuredBuffer<uint> surfelMeta;
 [[vk::binding(9, 0)]] RWStructuredBuffer<uint2> surfelRawIrr;
+[[vk::binding(10, 0)]] StructuredBuffer<SurfelDynamicBodyGpu> dynamicBodies;
 
 groupshared uint gBestKey[64];
 groupshared uint gBestIdx[64];
@@ -284,6 +285,9 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                     : computeSurfelSafeOrigin(wp, wPos, wGeoN, sp.camWorldPosAndBias.w);
 
                 uint sceneGenLow8 = (sp.frameAndFlags.w >> 8u) & 0xFFu;
+                uint maxDynSlot = min(asuint(sp.lifecycleAndCoverage.w), kSurfelMaxDynamicBodies);
+                uint bodySlot = (maxDynSlot > 0u) ? findTightestDynamicBody(dynamicBodies, maxDynSlot, wPos, wGeoN) : 0u;
+                uint highMetaBits = (sceneGenLow8 << 16u) | (bodySlot << 24u);
                 float4 winSeed = gCandSeedIrrW[win];
                 bool useSeed = (winSeed.w >= 0.15) && (sp.projectionOffsetScale.w < 0.0) && all(isfinite(winSeed.rgb));
                 SurfelGpu ns;
@@ -296,7 +300,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                     ns.geomAndState = uint4(
                         packOctNormal16(wGeoN),
                         kSurfelFlagActive | kSurfelFlagDirty | kSurfelFlagVisible | validBit | (1u << 8u) |
-                            (sceneGenLow8 << 16u),
+                            highMetaBits,
                         frameIdx,
                         frameIdx);
                     ns.irradianceAndStats = uint4(
@@ -308,7 +312,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                 } else {
                     ns.geomAndState = uint4(
                         packOctNormal16(wGeoN),
-                        kSurfelFlagActive | kSurfelFlagDirty | kSurfelFlagVisible | (sceneGenLow8 << 16u),
+                        kSurfelFlagActive | kSurfelFlagDirty | kSurfelFlagVisible | highMetaBits,
                         frameIdx,
                         frameIdx);
                     ns.irradianceAndStats = uint4(0u, 0u, 0u, packHalf2(float2(0.0, saturate(safeOrigin.w))));

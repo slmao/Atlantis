@@ -1,6 +1,9 @@
 #include <atlantis/renderer/diffuse_gi.h>
 #include <atlantis/renderer/scene_render_pipeline.h>
 
+#include <bit>
+#include <cmath>
+
 #include <catch2/catch_test_macros.hpp>
 
 using namespace atlantis::renderer;
@@ -200,4 +203,97 @@ TEST_CASE("Spec 0260 R1/R5: DiffuseGiMode defaults, GPU struct layouts, and 26 M
   emptySpec.applyLightingChange(DiffuseGiLightingChange::Step);
   CHECK(emptySpec.lightingVersion == 2U);
   CHECK(emptySpec.resetHistoryPending);
+}
+
+TEST_CASE("Spec 0326 R1: SurfelDynamicBodyTracker promotion, delta/inverse math, cooldown, teleport & despawn",
+          "[renderer][diffuse_gi]") {
+  static_assert(sizeof(SurfelDynamicBodyGpu) == 128);
+  SurfelDynamicBodyTracker tracker;
+  const std::array<float, 3> nearCenter{0.0f, 0.0f, 0.0f};
+  const std::array<float, 3> nearHalf{8.0f, 4.0f, 8.0f};
+  const auto makeTr = [](float tx, float ty, float tz, float yawRad) -> std::array<float, 16> {
+    const float c = std::cos(yawRad);
+    const float s = std::sin(yawRad);
+    return {c, 0.0f, -s, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, s, 0.0f, c, 0.0f, tx, ty, tz, 1.0f};
+  };
+
+  // Frame 1: first observation (static -> not promoted, zero upload).
+  SurfelDynamicBodyInput body{.bodyId = 77ULL, .objectToWorld = makeTr(1.0f, 0.0f, 0.0f, 0.0f)};
+  auto r1 = tracker.update(std::span(&body, 1), nearCenter, nearHalf, 1U);
+  CHECK(r1.maxActiveSlot == 0U);
+  CHECK_FALSE(r1.hasNewlyPromoted);
+  CHECK_FALSE(r1.bufferDirty);
+  CHECK(tracker.slotForBody(77ULL) == 0U);
+
+  // Frame 2: translate +0.5 X and rotate +90 deg Y -> promoted to slot 1 with exact delta & worldToLocal.
+  constexpr float kHalfPi = 1.57079632679f;
+  body.objectToWorld = makeTr(1.5f, 0.0f, 0.0f, kHalfPi);
+  auto r2 = tracker.update(std::span(&body, 1), nearCenter, nearHalf, 1U);
+  CHECK(r2.maxActiveSlot == 1U);
+  CHECK(r2.hasNewlyPromoted);
+  CHECK(r2.bufferDirty);
+  CHECK(tracker.slotForBody(77ULL) == 1U);
+  const auto& g2 = tracker.table()[1];
+  const std::uint32_t f2 = std::bit_cast<std::uint32_t>(g2.localBoundsMinAndFlags[3]);
+  CHECK(f2 == (kSurfelBodyFlagActive | kSurfelBodyFlagMoved | kSurfelBodyFlagNewlyPromoted));
+
+  // Verify delta maps old world point (1.5, 0.25, 0) [local (+0.5, 0.25, 0)] -> new world (1.5, 0.25, -0.5).
+  const auto mul3x4 = [](const std::array<float, 4>& r0, const std::array<float, 4>& r1,
+                         const std::array<float, 4>& r2, std::array<float, 3> p) -> std::array<float, 3> {
+    return {r0[0] * p[0] + r0[1] * p[1] + r0[2] * p[2] + r0[3],
+            r1[0] * p[0] + r1[1] * p[1] + r1[2] * p[2] + r1[3],
+            r2[0] * p[0] + r2[1] * p[1] + r2[2] * p[2] + r2[3]};
+  };
+  const auto newP = mul3x4(g2.deltaRow0, g2.deltaRow1, g2.deltaRow2, {1.5f, 0.25f, 0.0f});
+  CHECK(std::fabs(newP[0] - 1.5f) < 1e-4f);
+  CHECK(std::fabs(newP[1] - 0.25f) < 1e-4f);
+  CHECK(std::fabs(newP[2] - (-0.5f)) < 1e-4f);
+  const auto locP = mul3x4(g2.worldToLocalRow0, g2.worldToLocalRow1, g2.worldToLocalRow2, newP);
+  CHECK(std::fabs(locP[0] - 0.5f) < 1e-4f);
+  CHECK(std::fabs(locP[1] - 0.25f) < 1e-4f);
+  CHECK(std::fabs(locP[2] - 0.0f) < 1e-4f);
+
+  // Frame 3..122: resting keeps slot active for 120 frames, then recycles on frame 121 of rest.
+  for (std::uint32_t i = 0; i < kSurfelDynamicBodyIdleFrames; ++i) {
+    auto rIdle = tracker.update(std::span(&body, 1), nearCenter, nearHalf, 1U);
+    CHECK(rIdle.maxActiveSlot == 1U);
+    CHECK_FALSE(rIdle.hasNewlyPromoted);
+    CHECK(std::bit_cast<std::uint32_t>(tracker.table()[1].localBoundsMinAndFlags[3]) == kSurfelBodyFlagActive);
+  }
+  auto rExpire = tracker.update(std::span(&body, 1), nearCenter, nearHalf, 1U);
+  CHECK(rExpire.maxActiveSlot == 1U);
+  CHECK(std::bit_cast<std::uint32_t>(tracker.table()[1].localBoundsMinAndFlags[3]) == kSurfelBodyFlagRecycled);
+  CHECK(tracker.slotForBody(77ULL) == 0U);
+
+  // Next resting frame clears recycled pulse; subsequent static frame reports bufferDirty == false.
+  auto rClear = tracker.update(std::span(&body, 1), nearCenter, nearHalf, 1U);
+  CHECK(rClear.maxActiveSlot == 0U);
+  CHECK(rClear.bufferDirty);
+  auto rQuiet = tracker.update(std::span(&body, 1), nearCenter, nearHalf, 1U);
+  CHECK(rQuiet.maxActiveSlot == 0U);
+  CHECK_FALSE(rQuiet.bufferDirty);
+
+  // Promote again, then teleport > 4 m -> immediate Recycled pulse.
+  body.objectToWorld = makeTr(1.8f, 0.0f, 0.0f, kHalfPi);
+  auto rPromo = tracker.update(std::span(&body, 1), nearCenter, nearHalf, 1U);
+  CHECK(rPromo.hasNewlyPromoted);
+  CHECK(tracker.slotForBody(77ULL) == 1U);
+  body.objectToWorld = makeTr(7.0f, 0.0f, 0.0f, kHalfPi);
+  auto rTele = tracker.update(std::span(&body, 1), nearCenter, nearHalf, 1U);
+  CHECK(std::bit_cast<std::uint32_t>(tracker.table()[1].localBoundsMinAndFlags[3]) == kSurfelBodyFlagRecycled);
+  CHECK(tracker.slotForBody(77ULL) == 0U);
+
+  // Promote new body 88, then despawn -> immediate Recycled pulse, then clean slot reuse on next frame.
+  SurfelDynamicBodyInput body2{.bodyId = 88ULL, .objectToWorld = makeTr(0.0f, 0.0f, 0.0f, 0.0f)};
+  static_cast<void>(tracker.update(std::span(&body2, 1), nearCenter, nearHalf, 1U));
+  body2.objectToWorld = makeTr(0.25f, 0.0f, 0.0f, 0.0f);
+  auto rP2 = tracker.update(std::span(&body2, 1), nearCenter, nearHalf, 1U);
+  const std::uint32_t slot2 = tracker.slotForBody(88ULL);
+  REQUIRE(slot2 >= 1U);
+  CHECK(rP2.hasNewlyPromoted);
+  auto rDesp = tracker.update({}, nearCenter, nearHalf, 1U);
+  CHECK(std::bit_cast<std::uint32_t>(tracker.table()[slot2].localBoundsMinAndFlags[3]) == kSurfelBodyFlagRecycled);
+  CHECK(tracker.slotForBody(88ULL) == 0U);
+  auto rAfter = tracker.update({}, nearCenter, nearHalf, 1U);
+  CHECK(rAfter.maxActiveSlot == 0U);
 }

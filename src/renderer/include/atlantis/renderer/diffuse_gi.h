@@ -12,14 +12,17 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <memory>
 #include <span>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace atlantis::renderer {
 
+struct DrawItem;
 struct RenderPipelineShaderSet;
 
 // Spec 0260 / ADR 0297 D1, extended by Spec 0263 / ADR 0300 & Spec 0290 / ADR 0326: diffuse GI mode switch.
@@ -186,6 +189,77 @@ struct SurfelPrefixPush {
   std::uint32_t stage = 0;
 };
 static_assert(sizeof(SurfelPrefixPush) == 4);
+
+// Spec 0326 / ADR 0360: Dynamic rigid-body Surfel attachment constants, GPU table entry (128 B), and CPU tracker.
+inline constexpr std::uint32_t kSurfelMaxDynamicBodies = 255U;
+inline constexpr std::uint32_t kSurfelDynamicBodySlots = 256U;  // slot 0 = static sentinel
+inline constexpr std::uint32_t kSurfelBodyFlagActive = 1U << 0;
+inline constexpr std::uint32_t kSurfelBodyFlagMoved = 1U << 1;
+inline constexpr std::uint32_t kSurfelBodyFlagRecycled = 1U << 2;
+inline constexpr std::uint32_t kSurfelBodyFlagNewlyPromoted = 1U << 3;
+inline constexpr std::uint32_t kSurfelDynamicBodyIdleFrames = 120U;
+inline constexpr float kSurfelDynamicBodyTeleportMeters = 4.0f;
+
+struct SurfelDynamicBodyGpu {
+  std::array<float, 4> deltaRow0{};
+  std::array<float, 4> deltaRow1{};
+  std::array<float, 4> deltaRow2{};
+  std::array<float, 4> worldToLocalRow0{};
+  std::array<float, 4> worldToLocalRow1{};
+  std::array<float, 4> worldToLocalRow2{};
+  std::array<float, 4> localBoundsMinAndFlags{};
+  std::array<float, 4> localBoundsMaxAndMoveMag{};
+};
+static_assert(sizeof(SurfelDynamicBodyGpu) == 128);
+
+struct SurfelDynamicBodyInput {
+  std::uint64_t bodyId = 0;
+  std::array<float, 16> objectToWorld{};
+  std::array<float, 3> localMin{-0.5f, -0.5f, -0.5f};
+  std::array<float, 3> localMax{0.5f, 0.5f, 0.5f};
+};
+
+struct SurfelDynamicBodyUpdateResult {
+  std::uint32_t maxActiveSlot = 0;
+  bool hasNewlyPromoted = false;
+  bool bufferDirty = false;
+  std::uint32_t uploadSlotCount = 0;
+};
+
+class SurfelDynamicBodyTracker {
+ public:
+  void reset() noexcept;
+
+  [[nodiscard]] SurfelDynamicBodyUpdateResult update(std::span<const SurfelDynamicBodyInput> inputs,
+                                                     const std::array<float, 3>& nearCenter,
+                                                     const std::array<float, 3>& nearHalfExtents,
+                                                     std::uint64_t sceneGeneration);
+
+  [[nodiscard]] std::span<const SurfelDynamicBodyGpu> table() const noexcept {
+    return gpuTable_;
+  }
+  [[nodiscard]] std::uint32_t slotForBody(std::uint64_t bodyId) const noexcept;
+
+ private:
+  struct PrevEntry {
+    std::array<float, 16> objectToWorld{};
+    std::uint64_t lastSeenTick = 0;
+  };
+  struct SlotState {
+    std::uint64_t bodyId = 0;
+    std::uint64_t lastSeenTick = 0;
+    std::uint32_t idleFrames = 0;
+    bool recycledThisFrame = false;
+  };
+
+  std::unordered_map<std::uint64_t, PrevEntry> prevTransforms_;
+  std::unordered_map<std::uint64_t, std::uint32_t> bodyToSlot_;
+  std::vector<SlotState> slots_;
+  std::vector<SurfelDynamicBodyGpu> gpuTable_;
+  std::uint64_t lastSceneGeneration_ = 0;
+  std::uint64_t tick_ = 0;
+  std::uint32_t prevMaxActiveSlot_ = 0;
+};
 
 struct WorldProbeGridConfig {
   std::array<std::uint32_t, 3> gridDims{11, 11, 11};
@@ -392,6 +466,7 @@ struct DeferredProbeWorldGiInput {
     rhi::Buffer* tileIndexBuffer = nullptr;
     rhi::Buffer* tileScratchBuffer = nullptr;
     rhi::Buffer* rawIrrBuffer = nullptr;
+    rhi::Buffer* dynamicBodiesBuffer = nullptr;
     rhi::ResourceState poolIncoming = rhi::ResourceState::Undefined;
     rhi::ResourceState metaIncoming = rhi::ResourceState::Undefined;
     rhi::ResourceState tileIndexIncoming = rhi::ResourceState::Undefined;
@@ -522,6 +597,11 @@ struct ProbeWorldGiResources {
   std::unique_ptr<rhi::Buffer> surfelTileIndexBuffer;
   std::unique_ptr<rhi::Buffer> surfelTileScratchBuffer;
   std::unique_ptr<rhi::Buffer> surfelRawIrrBuffer;
+  std::unique_ptr<rhi::Buffer> surfelDynamicBodiesBuffer;
+  SurfelDynamicBodyTracker surfelDynamicBodies;
+  std::vector<SurfelDynamicBodyInput> surfelDynamicInputsScratch;
+  std::uint32_t surfelDynamicMaxSlot = 0;
+  bool surfelHasNewlyPromotedBodies = false;
   bool surfelInitialized = false;
   std::uint64_t bytes = 0;
   std::string_view refusal;
@@ -543,7 +623,7 @@ struct ProbeWorldGiResources {
         (!surfelTileDepthPipeline || !surfelMaintainPipeline || !surfelTilePrefixPipeline ||
          !surfelBinScatterPipeline || !surfelSpawnPipeline || !surfelLightPipeline || !surfelSpatialFilterPipeline ||
          !surfelParamsBuffer || !surfelPoolBuffer || !surfelMetaBuffer || !surfelTileIndexBuffer ||
-         !surfelTileScratchBuffer || !surfelRawIrrBuffer)) {
+         !surfelTileScratchBuffer || !surfelRawIrrBuffer || !surfelDynamicBodiesBuffer)) {
       return false;
     }
     return !screenProbeEnabled ||
@@ -574,7 +654,16 @@ struct ProbeWorldGiResources {
   void writeScreenParams(const ScreenProbeParamsGpu& params) noexcept;
   void writeSurfelParams(const SurfelParamsGpu& params) noexcept;
   void applyLightingChange(DiffuseGiLightingChange change) noexcept;
-  void resetSurfelPool() noexcept { surfelResetPending = true; }
+  void resetSurfelPool() noexcept {
+    surfelResetPending = true;
+    surfelDynamicBodies.reset();
+    surfelDynamicMaxSlot = 0;
+    surfelHasNewlyPromotedBodies = false;
+    if (surfelDynamicBodiesBuffer && surfelDynamicBodiesBuffer->mappedData() != nullptr) {
+      std::memset(surfelDynamicBodiesBuffer->mappedData(), 0, surfelDynamicBodiesBuffer->sizeBytes());
+    }
+  }
+  void updateSurfelDynamicBodies(std::span<const DrawItem> drawItems, std::uint64_t sceneGeneration);
   [[nodiscard]] SurfelParamsGpu makeSurfelParams(const std::array<float, 16>& view,
                                                  const std::array<float, 16>& projection,
                                                  const std::array<float, 3>& camWorldPos,

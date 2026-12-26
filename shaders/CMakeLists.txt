@@ -1677,7 +1677,7 @@ if(WIN32)
     ID "diffuse_gi/surfel_maintain" NAME "diffuse_gi_surfel_maintain"
     SUBDIR diffuse_gi
     SOURCE "${_diffuse_gi_src}/surfel_maintain.comp.slang"
-    COMPUTE_BINDINGS "0:ro_ssbo,1:ro_ssbo,2:ro_ssbo,3:rw_ssbo,4:rw_ssbo,5:rw_ssbo"
+    COMPUTE_BINDINGS "0:ro_ssbo,1:ro_ssbo,2:ro_ssbo,3:rw_ssbo,4:rw_ssbo,5:rw_ssbo,6:ro_ssbo"
     SOURCE_DEPENDENCY
       "${_diffuse_gi_src}/roma_common.slang"
       "${_diffuse_gi_src}/roma_trace.slang"
@@ -1709,7 +1709,7 @@ if(WIN32)
     ID "diffuse_gi/surfel_spawn" NAME "diffuse_gi_surfel_spawn"
     SUBDIR diffuse_gi
     SOURCE "${_diffuse_gi_src}/surfel_spawn.comp.slang"
-    COMPUTE_BINDINGS "0:sampler,1:sampler,2:sampler,3:ro_ssbo,4:ro_ssbo,5:ro_ssbo,6:ro_ssbo,7:rw_ssbo,8:rw_ssbo,9:rw_ssbo"
+    COMPUTE_BINDINGS "0:sampler,1:sampler,2:sampler,3:ro_ssbo,4:ro_ssbo,5:ro_ssbo,6:ro_ssbo,7:rw_ssbo,8:rw_ssbo,9:rw_ssbo,10:ro_ssbo"
     SOURCE_DEPENDENCY
       "${_diffuse_gi_src}/roma_common.slang"
       "${_diffuse_gi_src}/roma_trace.slang"

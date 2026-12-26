@@ -351,13 +351,13 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         float reliability = saturate(coverage * safeOriginConf * sampleRamp);
         if (constOverride >= 0.0) reliability = 1.0;
 
-        uint sceneGenBits = state & 0x00FF0000u;
+        uint sceneAndBodyBits = state & 0xFFFF0000u;
         uint newState = (state & (kSurfelFlagActive | kSurfelFlagVisible)) |
                         kSurfelFlagHasValidIrr |
                         (useCosine ? kSurfelFlagCosineMode : 0u) |
                         ((stickyCooldown & 7u) << 5u) |
                         ((newSamples & 0xFFu) << 8u) |
-                        sceneGenBits;
+                        sceneAndBodyBits;
 
         uint2 packedIrr = packHalf4(float4(max(finalIrr, float3(0.0)), reliability));
         gSurfel.geomAndState.y = newState;

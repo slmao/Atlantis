@@ -36,6 +36,8 @@ struct DrawItem {
   float windAmplitude = 0.0f;
   float windHeightAnchor = 0.0f;
   float windFrequency = 1.0f;
+  // Spec 0326 / ADR 0360: stable non-zero rigid-body identity for ProbeSurfel dynamic attachment (0 = static/skinned).
+  std::uint64_t dynamicBodyId = 0;
 };
 
 }  // namespace atlantis::renderer

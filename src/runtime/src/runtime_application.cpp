@@ -2723,6 +2723,13 @@ void RuntimeApplication::runFrame() {
       if (windHost_.hasProfiles()) {
         windHost_.attachToDrawItem(renderable.renderable.meshAsset, item, &lodHost_);
       }
+      if (item.skinBuffer == nullptr &&
+          resolvedMaterial->alphaMode() != renderer::MaterialAlphaMode::Blend &&
+          resolvedMaterial->alphaMode() != renderer::MaterialAlphaMode::Additive) {
+        item.dynamicBodyId =
+            (static_cast<std::uint64_t>(renderable.entity.generation() & 0xFFFFFFFFULL) << 32U) |
+            (static_cast<std::uint64_t>(renderable.entity.index()) + 1ULL);
+      }
       if constexpr (selectReceiver) item.planarReceiver = isPlanarReceiver(renderable);
       drawItems.push_back(item);
     }

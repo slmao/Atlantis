@@ -89,6 +89,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
 
     float3 selfN = unpackOctNormal16(gs.x);
     float selfR = posRad.w;
+    uint selfBodySlot = (gs.y >> 24u) & 0xFFu;
     uint selfLitVer = asuint(surfelPool[id].originAndPad.w);
     float filterDepthHalf = computeSurfelDiskHalfDepth(sp, selfN, min(3.2 * selfR, 0.85));
     uint selfZMinQ = encodeSurfelLogDepth8(zView - filterDepthHalf, false);
@@ -138,6 +139,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 if ((nGs.y & (kSurfelFlagActive | kSurfelFlagHasValidIrr)) != (kSurfelFlagActive | kSurfelFlagHasValidIrr)) {
                     continue;
                 }
+                if (((nGs.y >> 24u) & 0xFFu) != selfBodySlot) continue;
                 if (asuint(surfelPool[nid].originAndPad.w) != selfLitVer) continue;
 
                 float3 nN = unpackOctNormal16(nGs.x);
