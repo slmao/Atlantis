@@ -2327,6 +2327,8 @@ internal static class Program
         var w = new HeadlessWorldView();
         w.SeedEntity(RuinsAdventureLevel.PlayerEntity, TransformData.Identity);
         w.SeedEntity(RuinsAdventureLevel.PlayerVisualEntity, TransformData.Identity);
+        w.SeedEntity(RuinsAdventureLevel.PlayerPropEntity, TransformData.Identity);
+        w.SeedEntity(RuinsAdventureLevel.GuardianVisualEntity, TransformData.Identity);
         w.SeedEntity(RuinsAdventureLevel.ExitGateEntity, TransformData.Identity);
         w.SeedEntity(RuinsAdventureLevel.CameraEntity, TransformData.Identity, isActiveCamera: true);
         for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
@@ -2336,20 +2338,42 @@ internal static class Program
 
     private static HeadlessAnimationView CreateRuinsHeroAnimationView()
     {
+        const string heroSrc = "21600000-0000-4000-8000-000000000011";
+        const string guardianSrc = "21600000-0000-4000-8000-000000000012";
         var anims = new HeadlessAnimationView();
-        EntityGuid heroVisual = RuinsAdventureLevel.PlayerVisualEntity;
+        EntityGuid heroVisual = RuinsAdventureLevel.PlayerEntity;
         anims.RegisterJoints(heroVisual, new[]
         {
             new AnimationJointInfo("Hips", -1),
             new AnimationJointInfo("Spine", 0),
-            new AnimationJointInfo("RightHand", 1),
+            new AnimationJointInfo("Head", 1),
+            new AnimationJointInfo("LeftArm", 1),
+            new AnimationJointInfo("RightArm", 1),
+            new AnimationJointInfo("RightHand", 4),
+            new AnimationJointInfo("LeftFoot", 0),
+            new AnimationJointInfo("RightFoot", 0),
         });
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Idle", 1.0f, true, 3u));
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Walk", 0.8f, true, 3u));
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Run", 0.5f, true, 3u));
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Jump", 0.5f, true, 3u));
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Land", 0.2f, true, 3u));
-        anims.RegisterClip(heroVisual, new AnimationClipInfo("Celebrate", 0.4f, true, 3u));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Idle", 1.0f, true, 8u, "clip_99d97d288bd3625c", heroSrc));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Walk", 0.8f, true, 8u, "clip_2c83071bee896a3d", heroSrc));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Run", 0.5f, true, 8u, "clip_4b6a9fbff999e881", heroSrc));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Jump", 0.5f, true, 8u, "clip_f9e80902f3f3ebbe", heroSrc));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Land", 0.25f, true, 8u, "clip_bdc26d8032855a91", heroSrc));
+        anims.RegisterClip(heroVisual, new AnimationClipInfo("Celebrate", 0.5f, true, 8u, "clip_753b94ae842d1b29", heroSrc));
+
+        // Second character with same-named "Walk" (1.6 s vs Hero 0.8 s) proving (SourceGuid, ClipId) isolation (Spec 0315 R2).
+        EntityGuid guardianVisual = RuinsAdventureLevel.GuardianVisualEntity;
+        anims.RegisterJoints(guardianVisual, new[]
+        {
+            new AnimationJointInfo("Hips", -1),
+            new AnimationJointInfo("Spine", 0),
+            new AnimationJointInfo("Head", 1),
+            new AnimationJointInfo("LeftArm", 1),
+            new AnimationJointInfo("RightArm", 1),
+            new AnimationJointInfo("LeftFoot", 0),
+            new AnimationJointInfo("RightFoot", 0),
+        });
+        anims.RegisterClip(guardianVisual, new AnimationClipInfo("Idle", 1.2f, true, 7u, "clip_0a4b1a0f02fb36b1", guardianSrc));
+        anims.RegisterClip(guardianVisual, new AnimationClipInfo("Walk", 1.6f, true, 7u, "clip_6b86fa6fe21f10f4", guardianSrc));
         return anims;
     }
 
@@ -2848,46 +2872,95 @@ internal static class Program
                 }
             }
 
-            // 5. Spec 0289 R5 (T01): real RuinsAdventureModule standalone animation package replay (full_clear + save/load restore).
+            // 5. Spec 0289 R5 (T01) + Spec 0315 R1-R3: real RuinsAdventureModule standalone animation package replay,
+            //    held prop socket sync, dual-character Walk isolation, and gameplay-layer footstep -> VFX determinism.
             string animPkgDir = Path.Combine(sampleDir, "assets", "animations");
             Assert(File.Exists(Path.Combine(animPkgDir, "anim_package.manifest.json")), "RuinsAdventure animation manifest missing");
+            string animVfxPkgDir = Path.Combine(tmpStage, "anim_vfx_pkg");
+            StageRuinsAdventureVfxPackage(sampleDir, animVfxPkgDir, opts.TryGetValue("--vfx-cli", out string? animVfxCli) ? animVfxCli : null);
             {
                 var animFullView = CreateRuinsHeroAnimationView();
-                var modAnimFull = new RuinsAdventureModule(animationPackageDirectory: animPkgDir);
+                var vfxFullView = new HeadlessVfxView();
+                var modAnimFull = new RuinsAdventureModule(animationPackageDirectory: animPkgDir, vfxPackageDirectory: animVfxPkgDir);
                 var scenesAnimFull = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
                 ReplayRunner.RunHeadless(modAnimFull, CreateRuinsAdventureWorld(), fullClear, actions,
                     animations: animFullView, scenes: scenesAnimFull, saves: new MemorySaveStore(),
-                    componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
-                Assert(modAnimFull.HeroAnimationPackageLoaded, "RuinsAdventureModule must load standalone animation package");
+                    componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders, vfx: vfxFullView);
+                Assert(modAnimFull.HeroAnimationPackageLoaded && modAnimFull.GuardianAnimationPackageLoaded,
+                    "RuinsAdventureModule must load both Hero and Guardian animation bindings");
+                Assert(modAnimFull.HeroPropAttachCount >= 1 && !modAnimFull.HeroPropAttached,
+                    "PlayerPropEntity must attach to Hero RightHandSocket during gameplay and detach cleanly on shutdown");
+                Assert(modAnimFull.FootstepVfxLoaded, "RuinsAdventureModule must load footstep VFX program via VfxPackageLoader");
                 Assert(modAnimFull.HeroOverlayTriggeredCount == 1, $"expected gate-open Celebrate overlay count=1, got {modAnimFull.HeroOverlayTriggeredCount}");
+                Assert(modAnimFull.TotalFootstepEventCount > 0 && modAnimFull.TotalFootstepVfxTriggeredCount == modAnimFull.TotalFootstepEventCount &&
+                       vfxFullView.Plays.Count >= modAnimFull.TotalFootstepVfxTriggeredCount + 15,
+                    $"footstep events must dispatch 1:1 to VFX PlayOneShot alongside gameplay VFX, got events={modAnimFull.TotalFootstepEventCount} vfx={modAnimFull.TotalFootstepVfxTriggeredCount} recorded={vfxFullView.Plays.Count}");
+                Assert(modAnimFull.ActiveGuardianAnimationState == "Patrol",
+                    $"Guardian must stay in Patrol (1.6 s Walk), got '{modAnimFull.ActiveGuardianAnimationState}'");
                 Assert(modAnimFull.PlayerPosition == modA.PlayerPosition, "visual animation package must not perturb gameplay physics determinism");
-                Assert(animFullView.TryGetSocketDesc(RuinsAdventureLevel.PlayerVisualEntity, "RightHandSocket", out AnimationSocketDesc sock) && sock.JointIndex == 2u,
-                    "RightHandSocket must resolve by bone name onto PlayerVisualEntity");
-                Assert(animFullView.TryGetBoneMask(1u, out float[]? mask) && mask is { Length: 3 } &&
-                       mask[0] == 0.0f && mask[1] == 1.0f && mask[2] == 1.0f,
-                    "UpperBody bone mask must resolve Spine+RightHand onto PlayerVisualEntity");
+                Assert(animFullView.TryGetSocketDesc(RuinsAdventureLevel.PlayerEntity, "RightHandSocket", out AnimationSocketDesc sock) && sock.JointIndex == 5u,
+                    "RightHandSocket must resolve by bone name onto 8-bone PlayerEntity rig root (RightHand=5)");
+                Assert(animFullView.TryGetBoneMask(1u, out float[]? mask) && mask is { Length: 8 } &&
+                       mask[0] == 0.0f && mask[1] == 1.0f && mask[5] == 1.0f && mask[6] == 0.0f && mask[7] == 0.0f,
+                    "UpperBody bone mask must select Spine subtree while zeroing Hips/LeftFoot/RightFoot");
+
+                // Determinism check: second identical full_clear produces exact same footstep VFX count & seeds.
+                var vfxFullViewB = new HeadlessVfxView();
+                var modAnimFullB = new RuinsAdventureModule(animationPackageDirectory: animPkgDir, vfxPackageDirectory: animVfxPkgDir);
+                var scenesAnimFullB = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
+                ReplayRunner.RunHeadless(modAnimFullB, CreateRuinsAdventureWorld(), fullClear, actions,
+                    animations: CreateRuinsHeroAnimationView(), scenes: scenesAnimFullB, saves: new MemorySaveStore(),
+                    componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders, vfx: vfxFullViewB);
+                Assert(modAnimFullB.TotalFootstepVfxTriggeredCount == modAnimFull.TotalFootstepVfxTriggeredCount &&
+                       vfxFullViewB.Plays.Count == vfxFullView.Plays.Count,
+                    "footstep VFX dispatch must be deterministic across repeated replays");
+                for (int i = 0; i < vfxFullView.Plays.Count; ++i)
+                {
+                    Assert(vfxFullView.Plays[i].Seed == vfxFullViewB.Plays[i].Seed &&
+                           vfxFullView.Plays[i].Position == vfxFullViewB.Plays[i].Position,
+                        $"footstep VFX play #{i} diverged between deterministic runs");
+                }
+
+                // Dual-character Walk clip duration isolation: Hero Walk = 0.8 s vs Guardian Walk = 1.6 s.
+                Assert(animFullView.GetClipInfo(RuinsAdventureLevel.PlayerEntity, 1u).DurationSeconds == 0.8f &&
+                       animFullView.GetClipInfo(RuinsAdventureLevel.GuardianVisualEntity, 1u).DurationSeconds == 1.6f,
+                    "Hero Walk (0.8s) and Guardian Walk (1.6s) must stay isolated by (SourceGuid, ClipId)");
 
                 var animSaves = new MemorySaveStore();
-                var modAnimSave = new RuinsAdventureModule(animationPackageDirectory: animPkgDir);
+                var vfxSaveView = new HeadlessVfxView();
+                var modAnimSave = new RuinsAdventureModule(animationPackageDirectory: animPkgDir, vfxPackageDirectory: animVfxPkgDir);
                 var scenesAnimSave = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
                 ReplayRunner.RunHeadless(modAnimSave, CreateRuinsAdventureWorld(), saveQuit, actions,
                     animations: CreateRuinsHeroAnimationView(), scenes: scenesAnimSave, saves: animSaves,
-                    componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
+                    componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders, vfx: vfxSaveView);
                 Assert(modAnimSave.HeroAnimationVisitedStates.Contains("Idle") &&
                        modAnimSave.HeroAnimationVisitedStates.Contains("Move") &&
                        modAnimSave.HeroAnimationVisitedStates.Contains("Jump") &&
                        modAnimSave.HeroAnimationVisitedStates.Contains("Land"),
                     $"save_quit replay must visit Idle/Move/Jump/Land, got [{string.Join(", ", modAnimSave.HeroAnimationVisitedStates)}]");
+                Assert(modAnimSave.FootstepVfxTriggeredCount > 0, "save_quit replay must emit footstep VFX bursts");
+                var saveTickSet = new HashSet<ulong>();
+                foreach ((ulong tick, int _) in modAnimSave.FootstepEventLog)
+                    Assert(saveTickSet.Add(tick), $"duplicate footstep event on same tick {tick} during save_quit");
 
                 var worldAnimCont = CreateRuinsAdventureWorld();
-                var modAnimCont = new RuinsAdventureModule(animationPackageDirectory: animPkgDir);
+                var vfxContView = new HeadlessVfxView();
+                var modAnimCont = new RuinsAdventureModule(animationPackageDirectory: animPkgDir, vfxPackageDirectory: animVfxPkgDir);
                 var scenesAnimCont = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
                 ReplayRunner.RunHeadless(modAnimCont, worldAnimCont, cont, actions,
                     animations: CreateRuinsHeroAnimationView(), scenes: scenesAnimCont, saves: animSaves,
-                    componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
+                    componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders, vfx: vfxContView);
                 Assert(modAnimCont.RestoredFromSaveCount == 1 && modAnimCont.Screen == AdventureScreen.Victory &&
                        modAnimCont.HeroOverlayTriggeredCount == 1,
                     $"continue replay must restore cleanly and trigger gate-open overlay once, got restore={modAnimCont.RestoredFromSaveCount} ov={modAnimCont.HeroOverlayTriggeredCount}");
+                Assert(modAnimCont.HeroPropAttachCount >= 1 && !modAnimCont.HeroPropAttached && modAnimCont.FootstepVfxTriggeredCount > 0,
+                    "continue replay must re-attach held prop, emit footstep VFX after save restore, and detach cleanly on shutdown");
+                var contTickSet = new HashSet<ulong>();
+                foreach ((ulong tick, int _) in modAnimCont.FootstepEventLog)
+                {
+                    Assert(tick > 0UL, "save restore must not emit spurious footstep on tick 0");
+                    Assert(contTickSet.Add(tick), $"duplicate footstep event on same tick {tick} after save restore");
+                }
                 Assert(modAnimCont.HeroAnimationVisitedStates.Contains("Idle") &&
                        modAnimCont.HeroAnimationVisitedStates.Contains("Move") &&
                        modAnimCont.HeroAnimationVisitedStates.Contains("Jump") &&
@@ -2954,33 +3027,71 @@ internal static class Program
         try
         {
             string assetsRoot = Path.Combine(sampleDir, "assets");
+            string contentRoot = Path.Combine(sampleDir, "content");
             string catalogSource = Path.Combine(assetsRoot, "asset_catalog.txt");
+            string importerExe = opts.TryGetValue("--importer", out string? impOpt) && !string.IsNullOrWhiteSpace(impOpt)
+                ? impOpt
+                : Path.Combine(Path.GetDirectoryName(cookerExe)!, "..", "..", "gltf_importer", Path.GetFileName(Path.GetDirectoryName(cookerExe)!), "atlantis_gltf_importer.exe");
+            Assert(File.Exists(importerExe), $"atlantis_gltf_importer not found at {importerExe}");
+
             RunCooker(cookerExe, $"--kind=mesh --source=\"{Path.Combine(assetsRoot, "meshes", "block.mesh.txt")}\" --asset-root=\"{assetsRoot}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
+            RunCooker(cookerExe, $"--kind=mesh --source=\"{Path.Combine(assetsRoot, "meshes", "relic_torch.mesh.txt")}\" --asset-root=\"{assetsRoot}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
             RunCooker(cookerExe, $"--kind=scene --source=\"{Path.Combine(assetsRoot, "scenes", "ruins_level.scene.txt")}\" --asset-root=\"{assetsRoot}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
             RunCooker(cookerExe, $"--kind=scene --source=\"{Path.Combine(assetsRoot, "scenes", "title.scene.txt")}\" --asset-root=\"{assetsRoot}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
+
+            // Spec 0315 R1/R2: import RuinsHero (+ external appended Celebrate) and RuinsGuardian skinned glTFs.
+            string heroImportDir = Path.Combine(cookedDir, "imports", "ruins_hero", "import");
+            string heroCookedDir = Path.Combine(cookedDir, "imports", "ruins_hero", "cooked");
+            string heroCelDir = Path.Combine(heroImportDir, "_append_ruins_hero_celebrate");
+            string guardianImportDir = Path.Combine(cookedDir, "imports", "ruins_guardian", "import");
+            string guardianCookedDir = Path.Combine(cookedDir, "imports", "ruins_guardian", "cooked");
+            Directory.CreateDirectory(heroImportDir);
+            Directory.CreateDirectory(heroCookedDir);
+            Directory.CreateDirectory(guardianImportDir);
+            Directory.CreateDirectory(guardianCookedDir);
+
+            RunTool(importerExe, $"--input=\"{Path.Combine(contentRoot, "ruins_hero", "ruins_hero.gltf")}\" --output-dir=\"{heroImportDir}\" --name=ruins_hero --content-root=\"{Path.Combine(contentRoot, "ruins_hero")}\" --catalog-source=\"{catalogSource}\"", "atlantis_gltf_importer");
+            RunTool(importerExe, $"--input=\"{Path.Combine(contentRoot, "ruins_hero", "ruins_hero_celebrate.anim.gltf")}\" --append-to-library=\"{Path.Combine(heroImportDir, "ruins_hero.animlib.json")}\" --output-dir=\"{heroCelDir}\" --name=ruins_hero_celebrate --content-root=\"{Path.Combine(contentRoot, "ruins_hero")}\" --source-guid=21600000-0000-4000-8000-000000000011", "atlantis_gltf_importer");
+            File.Copy(Path.Combine(heroCelDir, "ruins_hero_celebrate.aanim"), Path.Combine(heroImportDir, "ruins_hero_celebrate.aanim"), overwrite: true);
+            File.Copy(Path.Combine(heroCelDir, "ruins_hero_celebrate.animlib.json"), Path.Combine(heroImportDir, "ruins_hero.animlib.json"), overwrite: true);
+            Directory.Delete(heroCelDir, recursive: true);
+            RunCooker(cookerExe, $"--kind=cook-manifest --import-dir=\"{heroImportDir}\" --cooked-dir=\"{heroCookedDir}\" --content-parent=\"{contentRoot}\"");
+
+            RunTool(importerExe, $"--input=\"{Path.Combine(contentRoot, "ruins_guardian", "ruins_guardian.gltf")}\" --output-dir=\"{guardianImportDir}\" --name=ruins_guardian --content-root=\"{Path.Combine(contentRoot, "ruins_guardian")}\" --catalog-source=\"{catalogSource}\"", "atlantis_gltf_importer");
+            RunCooker(cookerExe, $"--kind=cook-manifest --import-dir=\"{guardianImportDir}\" --cooked-dir=\"{guardianCookedDir}\" --content-parent=\"{contentRoot}\"");
 
             string declPath = Path.Combine(cookedDir, "declarations.txt");
             string fragPath = Path.Combine(cookedDir, "fragments.txt");
             string cookedCatalog = Path.Combine(cookedDir, "asset_catalog.txt");
             File.WriteAllText(declPath,
-                "mesh\tassets\tmeshes/block.mesh.txt\nscene\tassets\tscenes/ruins_level.scene.txt\nscene\tassets\tscenes/title.scene.txt\n",
+                "mesh\tassets\tmeshes/block.mesh.txt\nmesh\tassets\tmeshes/relic_torch.mesh.txt\nscene\tassets\tscenes/ruins_level.scene.txt\nscene\tassets\tscenes/title.scene.txt\ngltf_import\tcontent\truins_guardian/ruins_guardian.gltf\ngltf_import\tcontent\truins_hero/ruins_hero.gltf\n",
                 new UTF8Encoding(false));
-            string[] frags = Directory.GetFiles(cookedDir, "*.catalog.txt", SearchOption.AllDirectories);
-            Array.Sort(frags, StringComparer.Ordinal);
-            File.WriteAllText(fragPath, string.Join("\n", frags) + "\n", new UTF8Encoding(false));
+            string importsRoot = Path.Combine(cookedDir, "imports");
+            var fragList = new List<string>
+            {
+                Path.Combine(heroImportDir, "import.catalog.txt"),
+                Path.Combine(guardianImportDir, "import.catalog.txt"),
+            };
+            foreach (string f in Directory.GetFiles(cookedDir, "*.catalog.txt", SearchOption.AllDirectories))
+            {
+                if (!f.StartsWith(importsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    fragList.Add(f);
+            }
+            fragList.Sort(StringComparer.Ordinal);
+            File.WriteAllText(fragPath, string.Join("\n", fragList) + "\n", new UTF8Encoding(false));
             RunCooker(cookerExe, $"--kind=assemble-catalog --catalog-source=\"{catalogSource}\" --declarations=\"{declPath}\" --fragment-list=\"{fragPath}\" --out=\"{cookedCatalog}\"");
 
             var (manifest, rootDir, manifestPath) = StageRuinsAdventureManifest(sampleDir, tmpDir);
             var binders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry();
 
-            string? liveVfxPkgDir = null;
-            if (opts.TryGetValue("--vfx-cli", out string? liveVfxCli) && File.Exists(liveVfxCli))
+            string? liveVfxPkgDir = opts.TryGetValue("--vfx-dir", out string? vd) && !string.IsNullOrWhiteSpace(vd) ? vd : null;
+            if (liveVfxPkgDir is null && opts.TryGetValue("--vfx-cli", out string? liveVfxCli) && File.Exists(liveVfxCli))
             {
                 liveVfxPkgDir = Path.Combine(cookedDir, "vfx_package");
                 RunDotnetTool(liveVfxCli, $"package --dir \"{sampleDir}\" --out \"{liveVfxPkgDir}\" --catalog \"{catalogSource}\" --cooked-catalog \"{cookedCatalog}\" --tier mobile");
             }
 
-            var liveMod = new RuinsAdventureModule(audioDir, vfxPackageDirectory: liveVfxPkgDir);
+            var liveMod = new RuinsAdventureModule(audioDir, animationPackageDirectory: Path.Combine(assetsRoot, "animations"), vfxPackageDirectory: liveVfxPkgDir);
             var liveObserver = new RuinsCrystalActiveObserver(liveMod);
             var liveOpts = new GameHostOptions
             {
@@ -3007,10 +3118,24 @@ internal static class Program
                        timing.PeakWorkingSetBytes > 0, $"invalid additive timing metrics: {timing}");
                 Assert(liveObserver.VerifiedAllInactiveAtVictory, "expected all 10 crystals inactive at Victory on live Vulkan");
                 Assert(liveObserver.VerifiedAllActiveAfterRestart, "expected all 10 crystals active after Play Again on live Vulkan");
+                Assert(liveMod.HeroAnimationPackageLoaded && liveMod.GuardianAnimationPackageLoaded,
+                    "live RuinsAdventure must load both Hero and Guardian animation bindings");
+                Assert(liveMod.HeroPropAttachCount >= 1 && !liveMod.HeroPropAttached,
+                    "live RuinsAdventure must attach PlayerPropEntity to Hero RightHandSocket and detach cleanly on shutdown");
+                Assert(liveMod.HeroOverlayTriggeredCount == 1,
+                    $"live RuinsAdventure must trigger external Celebrate overlay once, got {liveMod.HeroOverlayTriggeredCount}");
+                Assert(liveMod.TotalFootstepEventCount > 0,
+                    $"live RuinsAdventure must emit footstep events, got {liveMod.TotalFootstepEventCount}");
+                Assert(liveMod.ActiveGuardianAnimationState == "Patrol",
+                    $"live RuinsAdventure Guardian must remain in Patrol, got '{liveMod.ActiveGuardianAnimationState}'");
+                Assert(liveMod.LastAnimationStats.ActiveRoots >= 2u && liveMod.LastAnimationStats.ActiveSocketAttachments >= 1u,
+                    $"live C ABI v1.23 GetStats() must report >=2 skinned roots and >=1 socket attachment, got {liveMod.LastAnimationStats}");
                 if (liveVfxPkgDir is not null)
                 {
                     Assert(liveObserver.VerifiedVfxLoaded && liveMod.VfxBurstTriggerCount >= 13,
                         $"expected live Vulkan VFX loaded with >=13 bursts, got loaded={liveObserver.VerifiedVfxLoaded} bursts={liveMod.VfxBurstTriggerCount}");
+                    Assert(liveMod.FootstepVfxLoaded && liveMod.TotalFootstepVfxTriggeredCount == liveMod.TotalFootstepEventCount,
+                        $"live footstep VFX must fire 1:1 with footsteps, got vfx={liveMod.TotalFootstepVfxTriggeredCount} events={liveMod.TotalFootstepEventCount}");
                     Assert(liveObserver.MaxObservedVfxTicksStepped > 0 && liveObserver.MaxObservedVfxCumulativeParticleTicks > 0,
                         $"expected non-zero native Vulkan VfxStats, got ticks={liveObserver.MaxObservedVfxTicksStepped} particleTicks={liveObserver.MaxObservedVfxCumulativeParticleTicks}");
                 }
@@ -3091,6 +3216,7 @@ internal static class Program
             Directory.CreateDirectory(raisedCookedDir);
             File.Copy(Path.Combine(assetsRoot, "asset_catalog.txt"), Path.Combine(raisedAssetsRoot, "asset_catalog.txt"), overwrite: true);
             File.Copy(Path.Combine(assetsRoot, "meshes", "block.mesh.txt"), Path.Combine(raisedAssetsRoot, "meshes", "block.mesh.txt"), overwrite: true);
+            File.Copy(Path.Combine(assetsRoot, "meshes", "relic_torch.mesh.txt"), Path.Combine(raisedAssetsRoot, "meshes", "relic_torch.mesh.txt"), overwrite: true);
             File.Copy(Path.Combine(assetsRoot, "scenes", "title.scene.txt"), Path.Combine(raisedAssetsRoot, "scenes", "title.scene.txt"), overwrite: true);
             string baseSceneTxt = File.ReadAllText(Path.Combine(assetsRoot, "scenes", "ruins_level.scene.txt"), Encoding.UTF8);
             string raisedSceneTxtPath = Path.Combine(raisedAssetsRoot, "scenes", "ruins_level.scene.txt");
@@ -3102,16 +3228,36 @@ internal static class Program
                 new UTF8Encoding(false));
             string raisedCatalogSource = Path.Combine(raisedAssetsRoot, "asset_catalog.txt");
             RunCooker(cookerExe, $"--kind=mesh --source=\"{Path.Combine(raisedAssetsRoot, "meshes", "block.mesh.txt")}\" --asset-root=\"{raisedAssetsRoot}\" --output-dir=\"{raisedCookedDir}\" --catalog-source=\"{raisedCatalogSource}\"");
+            RunCooker(cookerExe, $"--kind=mesh --source=\"{Path.Combine(raisedAssetsRoot, "meshes", "relic_torch.mesh.txt")}\" --asset-root=\"{raisedAssetsRoot}\" --output-dir=\"{raisedCookedDir}\" --catalog-source=\"{raisedCatalogSource}\"");
             RunCooker(cookerExe, $"--kind=scene --source=\"{raisedSceneTxtPath}\" --asset-root=\"{raisedAssetsRoot}\" --output-dir=\"{raisedCookedDir}\" --catalog-source=\"{raisedCatalogSource}\"");
             RunCooker(cookerExe, $"--kind=scene --source=\"{Path.Combine(raisedAssetsRoot, "scenes", "title.scene.txt")}\" --asset-root=\"{raisedAssetsRoot}\" --output-dir=\"{raisedCookedDir}\" --catalog-source=\"{raisedCatalogSource}\"");
+            string raisedImportsDir = Path.Combine(raisedCookedDir, "imports");
+            foreach (string srcFile in Directory.GetFiles(importsRoot, "*", SearchOption.AllDirectories))
+            {
+                string rel = Path.GetRelativePath(importsRoot, srcFile);
+                string dst = Path.Combine(raisedImportsDir, rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
+                File.Copy(srcFile, dst, overwrite: true);
+            }
+            RunCooker(cookerExe, $"--kind=cook-manifest --import-dir=\"{Path.Combine(raisedImportsDir, "ruins_hero", "import")}\" --cooked-dir=\"{Path.Combine(raisedImportsDir, "ruins_hero", "cooked")}\" --content-parent=\"{contentRoot}\"");
+            RunCooker(cookerExe, $"--kind=cook-manifest --import-dir=\"{Path.Combine(raisedImportsDir, "ruins_guardian", "import")}\" --cooked-dir=\"{Path.Combine(raisedImportsDir, "ruins_guardian", "cooked")}\" --content-parent=\"{contentRoot}\"");
             string raisedDeclPath = Path.Combine(raisedCookedDir, "declarations.txt");
             string raisedFragPath = Path.Combine(raisedCookedDir, "fragments.txt");
             string raisedCookedCatalog = Path.Combine(raisedCookedDir, "asset_catalog.txt");
             File.WriteAllText(raisedDeclPath,
-                "mesh\tassets\tmeshes/block.mesh.txt\nscene\tassets\tscenes/ruins_level.scene.txt\nscene\tassets\tscenes/title.scene.txt\n",
+                "mesh\tassets\tmeshes/block.mesh.txt\nmesh\tassets\tmeshes/relic_torch.mesh.txt\nscene\tassets\tscenes/ruins_level.scene.txt\nscene\tassets\tscenes/title.scene.txt\ngltf_import\tcontent\truins_guardian/ruins_guardian.gltf\ngltf_import\tcontent\truins_hero/ruins_hero.gltf\n",
                 new UTF8Encoding(false));
-            string[] raisedFrags = Directory.GetFiles(raisedCookedDir, "*.catalog.txt", SearchOption.AllDirectories);
-            Array.Sort(raisedFrags, StringComparer.Ordinal);
+            var raisedFrags = new List<string>
+            {
+                Path.Combine(raisedImportsDir, "ruins_hero", "import", "import.catalog.txt"),
+                Path.Combine(raisedImportsDir, "ruins_guardian", "import", "import.catalog.txt"),
+            };
+            foreach (string f in Directory.GetFiles(raisedCookedDir, "*.catalog.txt", SearchOption.AllDirectories))
+            {
+                if (!f.StartsWith(raisedImportsDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    raisedFrags.Add(f);
+            }
+            raisedFrags.Sort(StringComparer.Ordinal);
             File.WriteAllText(raisedFragPath, string.Join("\n", raisedFrags) + "\n", new UTF8Encoding(false));
             RunCooker(cookerExe, $"--kind=assemble-catalog --catalog-source=\"{raisedCatalogSource}\" --declarations=\"{raisedDeclPath}\" --fragment-list=\"{raisedFragPath}\" --out=\"{raisedCookedCatalog}\"");
             var (_, _, raisedManifestPath) = StageRuinsAdventureManifest(sampleDir, raisedLiveDir, levelSceneOverridePath: raisedSceneTxtPath);
@@ -4044,7 +4190,7 @@ internal static class Program
         public void OnStart(IGameContext context)
         {
             _inner.OnStart(context);
-            VerifiedVfxLoaded = _inner.VfxPackageLoaded && _inner.VfxLoadedEffectCount == 5;
+            VerifiedVfxLoaded = _inner.VfxPackageLoaded && _inner.VfxLoadedEffectCount == 6;
         }
         public void OnSceneLoaded(IGameContext context, SceneTransitionInfo transition) => _inner.OnSceneLoaded(context, transition);
         public void OnShutdown(IGameContext context)
@@ -8861,6 +9007,7 @@ internal static class Program
             RuinsAdventureLevel.VfxPlayerTrailId,
             RuinsAdventureLevel.VfxHazardRespawnId,
             RuinsAdventureLevel.VfxVictoryFireworksId,
+            RuinsAdventureLevel.VfxFootstepDustId,
         });
     }
 
@@ -8920,20 +9067,50 @@ internal static class Program
         try
         {
             string assetsRoot = Path.Combine(sampleDir, "assets");
+            string contentRoot = Path.Combine(sampleDir, "content");
             string catalogSource = Path.Combine(assetsRoot, "asset_catalog.txt");
+            string importerExe = opts.TryGetValue("--importer", out string? impOpt) && !string.IsNullOrWhiteSpace(impOpt)
+                ? impOpt
+                : Path.Combine(Path.GetDirectoryName(cookerExe)!, "..", "..", "gltf_importer", Path.GetFileName(Path.GetDirectoryName(cookerExe)!), "atlantis_gltf_importer.exe");
+            Assert(File.Exists(importerExe), $"atlantis_gltf_importer not found at {importerExe}");
+
             RunCooker(cookerExe, $"--kind=mesh --source=\"{Path.Combine(assetsRoot, "meshes", "block.mesh.txt")}\" --asset-root=\"{assetsRoot}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
+            RunCooker(cookerExe, $"--kind=mesh --source=\"{Path.Combine(assetsRoot, "meshes", "relic_torch.mesh.txt")}\" --asset-root=\"{assetsRoot}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
             RunCooker(cookerExe, $"--kind=scene --source=\"{Path.Combine(assetsRoot, "scenes", "ruins_level.scene.txt")}\" --asset-root=\"{assetsRoot}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
             RunCooker(cookerExe, $"--kind=scene --source=\"{Path.Combine(assetsRoot, "scenes", "title.scene.txt")}\" --asset-root=\"{assetsRoot}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
+
+            string heroImportDir = Path.Combine(cookedDir, "imports", "ruins_hero", "import");
+            string heroCookedDir = Path.Combine(cookedDir, "imports", "ruins_hero", "cooked");
+            string guardianImportDir = Path.Combine(cookedDir, "imports", "ruins_guardian", "import");
+            string guardianCookedDir = Path.Combine(cookedDir, "imports", "ruins_guardian", "cooked");
+            Directory.CreateDirectory(heroImportDir);
+            Directory.CreateDirectory(heroCookedDir);
+            Directory.CreateDirectory(guardianImportDir);
+            Directory.CreateDirectory(guardianCookedDir);
+            RunTool(importerExe, $"--input=\"{Path.Combine(contentRoot, "ruins_hero", "ruins_hero.gltf")}\" --output-dir=\"{heroImportDir}\" --name=ruins_hero --content-root=\"{Path.Combine(contentRoot, "ruins_hero")}\" --catalog-source=\"{catalogSource}\"", "atlantis_gltf_importer");
+            RunCooker(cookerExe, $"--kind=cook-manifest --import-dir=\"{heroImportDir}\" --cooked-dir=\"{heroCookedDir}\" --content-parent=\"{contentRoot}\"");
+            RunTool(importerExe, $"--input=\"{Path.Combine(contentRoot, "ruins_guardian", "ruins_guardian.gltf")}\" --output-dir=\"{guardianImportDir}\" --name=ruins_guardian --content-root=\"{Path.Combine(contentRoot, "ruins_guardian")}\" --catalog-source=\"{catalogSource}\"", "atlantis_gltf_importer");
+            RunCooker(cookerExe, $"--kind=cook-manifest --import-dir=\"{guardianImportDir}\" --cooked-dir=\"{guardianCookedDir}\" --content-parent=\"{contentRoot}\"");
 
             string declPath = Path.Combine(cookedDir, "declarations.txt");
             string fragPath = Path.Combine(cookedDir, "fragments.txt");
             string cookedCatalog = Path.Combine(cookedDir, "asset_catalog.txt");
             File.WriteAllText(declPath,
-                "mesh\tassets\tmeshes/block.mesh.txt\nscene\tassets\tscenes/ruins_level.scene.txt\nscene\tassets\tscenes/title.scene.txt\n",
+                "mesh\tassets\tmeshes/block.mesh.txt\nmesh\tassets\tmeshes/relic_torch.mesh.txt\nscene\tassets\tscenes/ruins_level.scene.txt\nscene\tassets\tscenes/title.scene.txt\ngltf_import\tcontent\truins_guardian/ruins_guardian.gltf\ngltf_import\tcontent\truins_hero/ruins_hero.gltf\n",
                 new UTF8Encoding(false));
-            string[] frags = Directory.GetFiles(cookedDir, "*.catalog.txt", SearchOption.AllDirectories);
-            Array.Sort(frags, StringComparer.Ordinal);
-            File.WriteAllText(fragPath, string.Join("\n", frags) + "\n", new UTF8Encoding(false));
+            string importsRoot = Path.Combine(cookedDir, "imports");
+            var fragList = new List<string>
+            {
+                Path.Combine(heroImportDir, "import.catalog.txt"),
+                Path.Combine(guardianImportDir, "import.catalog.txt"),
+            };
+            foreach (string f in Directory.GetFiles(cookedDir, "*.catalog.txt", SearchOption.AllDirectories))
+            {
+                if (!f.StartsWith(importsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    fragList.Add(f);
+            }
+            fragList.Sort(StringComparer.Ordinal);
+            File.WriteAllText(fragPath, string.Join("\n", fragList) + "\n", new UTF8Encoding(false));
             RunCooker(cookerExe, $"--kind=assemble-catalog --catalog-source=\"{catalogSource}\" --declarations=\"{declPath}\" --fragment-list=\"{fragPath}\" --out=\"{cookedCatalog}\"");
 
             string vfxOutDir = Path.Combine(cookedDir, "vfx_package");
@@ -9023,7 +9200,7 @@ internal static class Program
         public void OnStart(IGameContext context)
         {
             _pkg = VfxPackageLoader.LoadAndRegister(context.Vfx, _vfxPkgDir);
-            Assert(_pkg.EffectCount == 5, $"expected 5 packaged effects, got {_pkg.EffectCount}");
+            Assert(_pkg.EffectCount == 6, $"expected 6 packaged effects, got {_pkg.EffectCount}");
             Assert(string.Equals(_pkg.Catalog.TargetTier, "mobile", StringComparison.Ordinal),
                 $"expected mobile tier manifest, got {_pkg.Catalog.TargetTier}");
             Assert(_pkg.TryGetProgram(RuinsAdventureLevel.VfxCrystalPickupId, out _), "missing crystal_pickup");
@@ -9031,6 +9208,7 @@ internal static class Program
             Assert(_pkg.TryGetProgram(RuinsAdventureLevel.VfxPlayerTrailId, out _), "missing player_trail");
             Assert(_pkg.TryGetProgram(RuinsAdventureLevel.VfxHazardRespawnId, out _), "missing hazard_respawn");
             Assert(_pkg.TryGetProgram(RuinsAdventureLevel.VfxVictoryFireworksId, out _), "missing victory_fireworks");
+            Assert(_pkg.TryGetProgram(RuinsAdventureLevel.VfxFootstepDustId, out _), "missing footstep_dust");
 
             // Spec 0314 R1: Declaratively attach player_trail via built-in VfxEmitter component + SceneVfxEmitterHost!
             AssetGuid trailGuid = VfxPackageLoader.DeriveEffectGuid(RuinsAdventureLevel.VfxPlayerTrailId);
@@ -9054,6 +9232,7 @@ internal static class Program
             Assert(_pkg.PlayOneShot(RuinsAdventureLevel.VfxCheckpointActivateId, new Vector3(0.0f, 0.5f, 0.0f), Vector3.UnitY).IsValid, "checkpoint_activate failed");
             Assert(_pkg.PlayOneShot(RuinsAdventureLevel.VfxHazardRespawnId, new Vector3(2.0f, 0.5f, 0.0f), Vector3.UnitY).IsValid, "hazard_respawn failed");
             Assert(_pkg.PlayOneShot(RuinsAdventureLevel.VfxVictoryFireworksId, new Vector3(0.0f, 2.2f, 0.0f), Vector3.UnitY).IsValid, "victory_fireworks failed");
+            Assert(_pkg.PlayOneShot(RuinsAdventureLevel.VfxFootstepDustId, new Vector3(-1.0f, 0.0f, 0.0f), Vector3.UnitY).IsValid, "footstep_dust failed");
         }
 
         public void OnFixedTick(IGameContext context, float fixedDeltaTime)
@@ -9113,7 +9292,7 @@ internal static class Program
         public void OnStart(IGameContext context)
         {
             _inner.OnStart(context);
-            ObservedPackageLoaded = _inner.VfxPackageLoaded && _inner.VfxLoadedEffectCount == 5;
+            ObservedPackageLoaded = _inner.VfxPackageLoaded && _inner.VfxLoadedEffectCount == 6;
             ObservedTrailActive = _inner.VfxPlayerTrailActive;
         }
 

@@ -14,6 +14,8 @@ public sealed class AnimationProjectIndexOptions
     public IReadOnlyList<AnimationClipMetadataDocument>? UnsavedClipOverlays { get; init; }
     public IReadOnlyList<AnimationControllerDocument>? UnsavedControllerOverlays { get; init; }
     public bool TolerateMalformedFiles { get; init; }
+    // Spec 0315 R4 / ADR 0349 D1: explicit cooked output override (e.g. staged publish dir).
+    public string? CookedDirOverride { get; init; }
 }
 
 public sealed class AnimationProjectSnapshot
@@ -86,6 +88,10 @@ public static class AnimationProjectIndex
         {
             manifestPath = candidateManifest;
             TryReadProjectManifest(candidateManifest, projectRoot, out assetsRoot, out cookedDir, warnings);
+        }
+        if (!string.IsNullOrWhiteSpace(options?.CookedDirOverride))
+        {
+            cookedDir = Path.GetFullPath(options.CookedDirOverride);
         }
 
         // Collect JSON & .aanim files from authored root(s) + explicitly declared cookedDir.

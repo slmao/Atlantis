@@ -1,0 +1,18 @@
+{
+  "schemaVersion": "atlantis.anim_binding/1",
+  "bindingId": "ruins_hero_visual",
+  "entityGuid": "21600000-0000-4000-8000-000000000108",
+  "controllerId": "ruins_hero",
+  "skeletonSignature": "skel_6fa095f68a9b0cc0",
+  "partEntityGuids": [
+    "21600000-0000-4000-8000-00000000010b"
+  ],
+  "overrideMapId": "",
+  "defaultBoolOverrides": {
+    "Grounded": true
+  },
+  "defaultIntOverrides": {},
+  "defaultFloatOverrides": {
+    "Speed": 0.0
+  }
+}

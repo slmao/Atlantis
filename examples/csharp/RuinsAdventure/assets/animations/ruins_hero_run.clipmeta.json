@@ -1,0 +1,33 @@
+{
+  "schemaVersion": "atlantis.anim_clip_meta/1",
+  "documentId": "ruins_hero_run",
+  "clipId": "clip_4b6a9fbff999e881",
+  "sourceGuid": "21600000-0000-4000-8000-000000000011",
+  "clipName": "Run",
+  "sourceDurationSeconds": 0.5,
+  "previewFps": 30.0,
+  "loopDefault": true,
+  "loopSeamDeltaTranslation": 0.0,
+  "loopSeamDeltaRotationRad": 0.0,
+  "revision": 1,
+  "slices": [],
+  "events": [
+    {
+      "id": "ev_run_foot_l",
+      "trackName": "footsteps",
+      "timeSeconds": 0.125,
+      "eventId": 1001,
+      "payload": 1,
+      "name": "FootstepLeft"
+    },
+    {
+      "id": "ev_run_foot_r",
+      "trackName": "footsteps",
+      "timeSeconds": 0.375,
+      "eventId": 1001,
+      "payload": 2,
+      "name": "FootstepRight"
+    }
+  ],
+  "locks": []
+}

@@ -1,0 +1,141 @@
+{
+  "schemaVersion": "atlantis.anim_dependencies/1",
+  "dependencyDigest": "e159d105eb49559567b4e0d52b4e5c8b454268aedd5e3ce06e75a7d829583d3e",
+  "controllers": [
+    {
+      "controllerId": "ruins_guardian",
+      "overrideId": "",
+      "artifactRelativePath": "compiled/ruins_guardian.animcompiled.json",
+      "skeletonSignature": "skel_a2653f5172accca5",
+      "semanticHash": "a0a16960b61ee468f3514fca3162f3d093a10a89d6eed138c605d43ec90410e9"
+    },
+    {
+      "controllerId": "ruins_hero",
+      "overrideId": "",
+      "artifactRelativePath": "compiled/ruins_hero.animcompiled.json",
+      "skeletonSignature": "skel_6fa095f68a9b0cc0",
+      "semanticHash": "62059c64a381368f699039b8dc1f295aa0a76f34cfa2134ca33e4815a5e76768"
+    }
+  ],
+  "bindings": [
+    {
+      "bindingId": "ruins_guardian_visual",
+      "entityGuid": "21600000-0000-4000-8000-00000000010d",
+      "controllerId": "ruins_guardian",
+      "overrideMapId": "",
+      "skeletonSignature": "skel_a2653f5172accca5",
+      "partEntityGuids": [
+        "21600000-0000-4000-8000-00000000010d"
+      ]
+    },
+    {
+      "bindingId": "ruins_hero_visual",
+      "entityGuid": "21600000-0000-4000-8000-000000000108",
+      "controllerId": "ruins_hero",
+      "overrideMapId": "",
+      "skeletonSignature": "skel_6fa095f68a9b0cc0",
+      "partEntityGuids": [
+        "21600000-0000-4000-8000-00000000010b"
+      ]
+    }
+  ],
+  "requiredClips": [
+    {
+      "sourceGuid": "21600000-0000-4000-8000-000000000011",
+      "clipId": "clip_2c83071bee896a3d",
+      "clipName": "Walk",
+      "skeletonSignature": "skel_6fa095f68a9b0cc0",
+      "artifactPath": "ruins_hero_mesh_0_0.amesh.aanim",
+      "targetKind": "skinned",
+      "contentHash": "",
+      "durationSeconds": 0.8
+    },
+    {
+      "sourceGuid": "21600000-0000-4000-8000-000000000011",
+      "clipId": "clip_4b6a9fbff999e881",
+      "clipName": "Run",
+      "skeletonSignature": "skel_6fa095f68a9b0cc0",
+      "artifactPath": "ruins_hero_mesh_0_0.amesh.aanim",
+      "targetKind": "skinned",
+      "contentHash": "",
+      "durationSeconds": 0.5
+    },
+    {
+      "sourceGuid": "21600000-0000-4000-8000-000000000011",
+      "clipId": "clip_753b94ae842d1b29",
+      "clipName": "Celebrate",
+      "skeletonSignature": "skel_6fa095f68a9b0cc0",
+      "artifactPath": "ruins_hero_celebrate.aanim",
+      "targetKind": "skinned",
+      "contentHash": "",
+      "durationSeconds": 0.5
+    },
+    {
+      "sourceGuid": "21600000-0000-4000-8000-000000000011",
+      "clipId": "clip_99d97d288bd3625c",
+      "clipName": "Idle",
+      "skeletonSignature": "skel_6fa095f68a9b0cc0",
+      "artifactPath": "ruins_hero_mesh_0_0.amesh.aanim",
+      "targetKind": "skinned",
+      "contentHash": "",
+      "durationSeconds": 1
+    },
+    {
+      "sourceGuid": "21600000-0000-4000-8000-000000000011",
+      "clipId": "clip_bdc26d8032855a91",
+      "clipName": "Land",
+      "skeletonSignature": "skel_6fa095f68a9b0cc0",
+      "artifactPath": "ruins_hero_mesh_0_0.amesh.aanim",
+      "targetKind": "skinned",
+      "contentHash": "",
+      "durationSeconds": 0.25
+    },
+    {
+      "sourceGuid": "21600000-0000-4000-8000-000000000011",
+      "clipId": "clip_f9e80902f3f3ebbe",
+      "clipName": "Jump",
+      "skeletonSignature": "skel_6fa095f68a9b0cc0",
+      "artifactPath": "ruins_hero_mesh_0_0.amesh.aanim",
+      "targetKind": "skinned",
+      "contentHash": "",
+      "durationSeconds": 0.5
+    },
+    {
+      "sourceGuid": "21600000-0000-4000-8000-000000000012",
+      "clipId": "clip_0a4b1a0f02fb36b1",
+      "clipName": "Idle",
+      "skeletonSignature": "skel_a2653f5172accca5",
+      "artifactPath": "ruins_guardian_mesh_0_0.amesh.aanim",
+      "targetKind": "skinned",
+      "contentHash": "",
+      "durationSeconds": 1.2
+    },
+    {
+      "sourceGuid": "21600000-0000-4000-8000-000000000012",
+      "clipId": "clip_6b86fa6fe21f10f4",
+      "clipName": "Walk",
+      "skeletonSignature": "skel_a2653f5172accca5",
+      "artifactPath": "ruins_guardian_mesh_0_0.amesh.aanim",
+      "targetKind": "skinned",
+      "contentHash": "",
+      "durationSeconds": 1.6
+    }
+  ],
+  "clipMetadata": [
+    {
+      "sourceGuid": "21600000-0000-4000-8000-000000000011",
+      "clipId": "clip_2c83071bee896a3d",
+      "semanticHash": "a00074b18b010c2a46be9a3030642e5c4d8586f94fde84e1e4102848b33edbd1"
+    },
+    {
+      "sourceGuid": "21600000-0000-4000-8000-000000000011",
+      "clipId": "clip_4b6a9fbff999e881",
+      "semanticHash": "54ea461d05843ddaaf96f3f36e0ace43aa56c4ee75d9ee4f9e67ee6aa3b3fe82"
+    },
+    {
+      "sourceGuid": "21600000-0000-4000-8000-000000000011",
+      "clipId": "clip_bdc26d8032855a91",
+      "semanticHash": "d4c12a049ef7f609a57f8ba16d25063c8c608e3ae00ff515fd40e990177ee020"
+    }
+  ]
+}

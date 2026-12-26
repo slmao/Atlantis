@@ -1,0 +1,333 @@
+{
+  "schemaVersion": "atlantis.anim_compiled/1",
+  "controllerId": "ruins_hero",
+  "overrideId": "",
+  "skeletonSignature": "skel_6fa095f68a9b0cc0",
+  "semanticHash": "62059c64a381368f699039b8dc1f295aa0a76f34cfa2134ca33e4815a5e76768",
+  "defaultStateIndex": 0,
+  "parameters": [
+    {
+      "name": "Speed",
+      "kind": "float",
+      "defaultBool": false,
+      "defaultInt": 0,
+      "defaultFloat": 0
+    },
+    {
+      "name": "Grounded",
+      "kind": "bool",
+      "defaultBool": true,
+      "defaultInt": 0,
+      "defaultFloat": 0
+    }
+  ],
+  "states": [
+    {
+      "id": "st_idle",
+      "name": "Idle",
+      "sourceGuid": "21600000-0000-4000-8000-000000000011",
+      "clipId": "clip_99d97d288bd3625c",
+      "clipName": "Idle",
+      "loop": true,
+      "speed": 1,
+      "motionKind": "singleClip",
+      "blendParamIndex": -1,
+      "syncNormalizedPhase": true,
+      "eventSourceMode": "sharedPhaseTrack",
+      "cancelsOverlay": false,
+      "blendChildren": [],
+      "events": []
+    },
+    {
+      "id": "st_move",
+      "name": "Move",
+      "sourceGuid": "21600000-0000-4000-8000-000000000011",
+      "clipId": "clip_2c83071bee896a3d",
+      "clipName": "Walk",
+      "loop": true,
+      "speed": 1,
+      "motionKind": "blend1D",
+      "blendParamIndex": 0,
+      "syncNormalizedPhase": true,
+      "eventSourceMode": "dominantChildOnly",
+      "cancelsOverlay": false,
+      "blendChildren": [
+        {
+          "sourceGuid": "21600000-0000-4000-8000-000000000011",
+          "clipId": "clip_2c83071bee896a3d",
+          "clipName": "Walk",
+          "threshold": 1.5,
+          "timeScale": 1,
+          "phaseOffset": 0,
+          "events": [
+            {
+              "normalizedTime": 0.25,
+              "eventId": 1001,
+              "payload": 1
+            },
+            {
+              "normalizedTime": 0.75,
+              "eventId": 1001,
+              "payload": 2
+            }
+          ]
+        },
+        {
+          "sourceGuid": "21600000-0000-4000-8000-000000000011",
+          "clipId": "clip_4b6a9fbff999e881",
+          "clipName": "Run",
+          "threshold": 4.5,
+          "timeScale": 1,
+          "phaseOffset": 0,
+          "events": [
+            {
+              "normalizedTime": 0.25,
+              "eventId": 1001,
+              "payload": 1
+            },
+            {
+              "normalizedTime": 0.75,
+              "eventId": 1001,
+              "payload": 2
+            }
+          ]
+        }
+      ],
+      "events": []
+    },
+    {
+      "id": "st_jump",
+      "name": "Jump",
+      "sourceGuid": "21600000-0000-4000-8000-000000000011",
+      "clipId": "clip_f9e80902f3f3ebbe",
+      "clipName": "Jump",
+      "loop": false,
+      "speed": 1,
+      "motionKind": "singleClip",
+      "blendParamIndex": -1,
+      "syncNormalizedPhase": true,
+      "eventSourceMode": "sharedPhaseTrack",
+      "cancelsOverlay": false,
+      "blendChildren": [],
+      "events": []
+    },
+    {
+      "id": "st_land",
+      "name": "Land",
+      "sourceGuid": "21600000-0000-4000-8000-000000000011",
+      "clipId": "clip_bdc26d8032855a91",
+      "clipName": "Land",
+      "loop": false,
+      "speed": 1,
+      "motionKind": "singleClip",
+      "blendParamIndex": -1,
+      "syncNormalizedPhase": true,
+      "eventSourceMode": "sharedPhaseTrack",
+      "cancelsOverlay": false,
+      "blendChildren": [],
+      "events": [
+        {
+          "normalizedTime": 0.2,
+          "eventId": 1001,
+          "payload": 3
+        }
+      ]
+    }
+  ],
+  "transitions": [
+    {
+      "fromStateIndex": 0,
+      "toStateIndex": 1,
+      "blendDurationSeconds": 0.1,
+      "hasExitTime": false,
+      "exitTimeNormalized": 1,
+      "priority": 0,
+      "canTransitionToSelf": false,
+      "conditions": [
+        {
+          "paramIndex": 0,
+          "op": "greater",
+          "thresholdFloat": 0.1,
+          "thresholdInt": 0
+        }
+      ]
+    },
+    {
+      "fromStateIndex": 1,
+      "toStateIndex": 0,
+      "blendDurationSeconds": 0.1,
+      "hasExitTime": false,
+      "exitTimeNormalized": 1,
+      "priority": 0,
+      "canTransitionToSelf": false,
+      "conditions": [
+        {
+          "paramIndex": 0,
+          "op": "less",
+          "thresholdFloat": 0.05,
+          "thresholdInt": 0
+        }
+      ]
+    },
+    {
+      "fromStateIndex": -1,
+      "toStateIndex": 2,
+      "blendDurationSeconds": 0.05,
+      "hasExitTime": false,
+      "exitTimeNormalized": 1,
+      "priority": 0,
+      "canTransitionToSelf": false,
+      "conditions": [
+        {
+          "paramIndex": 1,
+          "op": "isFalse",
+          "thresholdFloat": 0,
+          "thresholdInt": 0
+        }
+      ]
+    },
+    {
+      "fromStateIndex": 2,
+      "toStateIndex": 3,
+      "blendDurationSeconds": 0.05,
+      "hasExitTime": false,
+      "exitTimeNormalized": 1,
+      "priority": 0,
+      "canTransitionToSelf": false,
+      "conditions": [
+        {
+          "paramIndex": 1,
+          "op": "isTrue",
+          "thresholdFloat": 0,
+          "thresholdInt": 0
+        }
+      ]
+    },
+    {
+      "fromStateIndex": 3,
+      "toStateIndex": 1,
+      "blendDurationSeconds": 0.08,
+      "hasExitTime": true,
+      "exitTimeNormalized": 0.85,
+      "priority": 0,
+      "canTransitionToSelf": false,
+      "conditions": [
+        {
+          "paramIndex": 0,
+          "op": "greater",
+          "thresholdFloat": 0.1,
+          "thresholdInt": 0
+        }
+      ]
+    },
+    {
+      "fromStateIndex": 3,
+      "toStateIndex": 0,
+      "blendDurationSeconds": 0.08,
+      "hasExitTime": true,
+      "exitTimeNormalized": 0.85,
+      "priority": 1,
+      "canTransitionToSelf": false,
+      "conditions": []
+    }
+  ],
+  "boneMasks": [
+    {
+      "id": "mask_upper",
+      "name": "UpperBody",
+      "rootBone": "Spine",
+      "includeSubtree": true,
+      "defaultWeight": 1,
+      "excludeBones": [],
+      "boneWeightOverrides": {},
+      "jointWeights": [
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0
+      ]
+    }
+  ],
+  "sockets": [
+    {
+      "id": "sock_rhand",
+      "name": "RightHandSocket",
+      "boneName": "RightHand",
+      "jointIndex": 5,
+      "localPosition": [
+        0,
+        0.02,
+        0.05
+      ],
+      "localRotationXyzw": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "localScale": [
+        1,
+        1,
+        1
+      ]
+    }
+  ],
+  "overlaySlot": {
+    "name": "UpperBody",
+    "maskName": "UpperBody",
+    "defaultBlendInSeconds": 0.08,
+    "defaultBlendOutSeconds": 0.12,
+    "defaultPriority": 0
+  },
+  "clipBindings": [
+    {
+      "sourceGuid": "21600000-0000-4000-8000-000000000011",
+      "clipId": "clip_2c83071bee896a3d",
+      "clipName": "Walk",
+      "skeletonSignature": "skel_6fa095f68a9b0cc0",
+      "artifactPath": "ruins_hero_mesh_0_0.amesh.aanim",
+      "targetKind": "skinned",
+      "contentHash": ""
+    },
+    {
+      "sourceGuid": "21600000-0000-4000-8000-000000000011",
+      "clipId": "clip_4b6a9fbff999e881",
+      "clipName": "Run",
+      "skeletonSignature": "skel_6fa095f68a9b0cc0",
+      "artifactPath": "ruins_hero_mesh_0_0.amesh.aanim",
+      "targetKind": "skinned",
+      "contentHash": ""
+    },
+    {
+      "sourceGuid": "21600000-0000-4000-8000-000000000011",
+      "clipId": "clip_99d97d288bd3625c",
+      "clipName": "Idle",
+      "skeletonSignature": "skel_6fa095f68a9b0cc0",
+      "artifactPath": "ruins_hero_mesh_0_0.amesh.aanim",
+      "targetKind": "skinned",
+      "contentHash": ""
+    },
+    {
+      "sourceGuid": "21600000-0000-4000-8000-000000000011",
+      "clipId": "clip_bdc26d8032855a91",
+      "clipName": "Land",
+      "skeletonSignature": "skel_6fa095f68a9b0cc0",
+      "artifactPath": "ruins_hero_mesh_0_0.amesh.aanim",
+      "targetKind": "skinned",
+      "contentHash": ""
+    },
+    {
+      "sourceGuid": "21600000-0000-4000-8000-000000000011",
+      "clipId": "clip_f9e80902f3f3ebbe",
+      "clipName": "Jump",
+      "skeletonSignature": "skel_6fa095f68a9b0cc0",
+      "artifactPath": "ruins_hero_mesh_0_0.amesh.aanim",
+      "targetKind": "skinned",
+      "contentHash": ""
+    }
+  ]
+}

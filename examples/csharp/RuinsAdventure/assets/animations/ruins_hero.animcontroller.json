@@ -1,0 +1,245 @@
+{
+  "schemaVersion": "atlantis.anim_controller/1",
+  "documentId": "ruins_hero",
+  "skeletonSignature": "skel_6fa095f68a9b0cc0",
+  "revision": 1,
+  "defaultStateId": "st_idle",
+  "parameters": [
+    {
+      "id": "p_speed",
+      "name": "Speed",
+      "kind": "float",
+      "unit": "m/s",
+      "defaultBool": false,
+      "defaultInt": 0,
+      "defaultFloat": 0.0
+    },
+    {
+      "id": "p_grounded",
+      "name": "Grounded",
+      "kind": "bool",
+      "unit": "",
+      "defaultBool": true,
+      "defaultInt": 0,
+      "defaultFloat": 0.0
+    }
+  ],
+  "states": [
+    {
+      "id": "st_idle",
+      "name": "Idle",
+      "clipRef": "Idle",
+      "clipId": "clip_99d97d288bd3625c",
+      "loop": true,
+      "speed": 1.0,
+      "motionKind": "singleClip",
+      "blendParameterId": "",
+      "syncNormalizedPhase": true,
+      "eventSourceMode": "sharedPhaseTrack",
+      "cancelsOverlay": false,
+      "blendChildren": [],
+      "events": []
+    },
+    {
+      "id": "st_move",
+      "name": "Move",
+      "clipRef": "Walk",
+      "clipId": "clip_2c83071bee896a3d",
+      "loop": true,
+      "speed": 1.0,
+      "motionKind": "blend1D",
+      "blendParameterId": "p_speed",
+      "syncNormalizedPhase": true,
+      "eventSourceMode": "dominantChildOnly",
+      "cancelsOverlay": false,
+      "blendChildren": [
+        {
+          "id": "ch_walk",
+          "clipId": "clip_2c83071bee896a3d",
+          "clipRef": "Walk",
+          "threshold": 1.5,
+          "timeScale": 1.0,
+          "phaseOffset": 0.0
+        },
+        {
+          "id": "ch_run",
+          "clipId": "clip_4b6a9fbff999e881",
+          "clipRef": "Run",
+          "threshold": 4.5,
+          "timeScale": 1.0,
+          "phaseOffset": 0.0
+        }
+      ],
+      "events": []
+    },
+    {
+      "id": "st_jump",
+      "name": "Jump",
+      "clipRef": "Jump",
+      "clipId": "clip_f9e80902f3f3ebbe",
+      "loop": false,
+      "speed": 1.0,
+      "motionKind": "singleClip",
+      "blendParameterId": "",
+      "syncNormalizedPhase": true,
+      "eventSourceMode": "sharedPhaseTrack",
+      "cancelsOverlay": false,
+      "blendChildren": [],
+      "events": []
+    },
+    {
+      "id": "st_land",
+      "name": "Land",
+      "clipRef": "Land",
+      "clipId": "clip_bdc26d8032855a91",
+      "loop": false,
+      "speed": 1.0,
+      "motionKind": "singleClip",
+      "blendParameterId": "",
+      "syncNormalizedPhase": true,
+      "eventSourceMode": "sharedPhaseTrack",
+      "cancelsOverlay": false,
+      "blendChildren": [],
+      "events": []
+    }
+  ],
+  "transitions": [
+    {
+      "id": "tr_idle_move",
+      "fromStateId": "st_idle",
+      "toStateId": "st_move",
+      "blendDurationSeconds": 0.1,
+      "hasExitTime": false,
+      "exitTimeNormalized": 1.0,
+      "priority": 0,
+      "canTransitionToSelf": false,
+      "conditions": [
+        {
+          "paramId": "p_speed",
+          "op": "greater",
+          "thresholdFloat": 0.1,
+          "thresholdInt": 0
+        }
+      ]
+    },
+    {
+      "id": "tr_move_idle",
+      "fromStateId": "st_move",
+      "toStateId": "st_idle",
+      "blendDurationSeconds": 0.1,
+      "hasExitTime": false,
+      "exitTimeNormalized": 1.0,
+      "priority": 0,
+      "canTransitionToSelf": false,
+      "conditions": [
+        {
+          "paramId": "p_speed",
+          "op": "less",
+          "thresholdFloat": 0.05,
+          "thresholdInt": 0
+        }
+      ]
+    },
+    {
+      "id": "tr_any_jump",
+      "fromStateId": "__any__",
+      "toStateId": "st_jump",
+      "blendDurationSeconds": 0.05,
+      "hasExitTime": false,
+      "exitTimeNormalized": 1.0,
+      "priority": 0,
+      "canTransitionToSelf": false,
+      "conditions": [
+        {
+          "paramId": "p_grounded",
+          "op": "isFalse",
+          "thresholdFloat": 0.0,
+          "thresholdInt": 0
+        }
+      ]
+    },
+    {
+      "id": "tr_jump_land",
+      "fromStateId": "st_jump",
+      "toStateId": "st_land",
+      "blendDurationSeconds": 0.05,
+      "hasExitTime": false,
+      "exitTimeNormalized": 1.0,
+      "priority": 0,
+      "canTransitionToSelf": false,
+      "conditions": [
+        {
+          "paramId": "p_grounded",
+          "op": "isTrue",
+          "thresholdFloat": 0.0,
+          "thresholdInt": 0
+        }
+      ]
+    },
+    {
+      "id": "tr_land_move",
+      "fromStateId": "st_land",
+      "toStateId": "st_move",
+      "blendDurationSeconds": 0.08,
+      "hasExitTime": true,
+      "exitTimeNormalized": 0.85,
+      "priority": 0,
+      "canTransitionToSelf": false,
+      "conditions": [
+        {
+          "paramId": "p_speed",
+          "op": "greater",
+          "thresholdFloat": 0.1,
+          "thresholdInt": 0
+        }
+      ]
+    },
+    {
+      "id": "tr_land_idle",
+      "fromStateId": "st_land",
+      "toStateId": "st_idle",
+      "blendDurationSeconds": 0.08,
+      "hasExitTime": true,
+      "exitTimeNormalized": 0.85,
+      "priority": 1,
+      "canTransitionToSelf": false,
+      "conditions": []
+    }
+  ],
+  "boneMasks": [
+    {
+      "id": "mask_upper",
+      "name": "UpperBody",
+      "rootBone": "Spine",
+      "includeSubtree": true,
+      "excludeBones": [],
+      "defaultWeight": 1.0,
+      "boneWeightOverrides": {}
+    }
+  ],
+  "sockets": [
+    {
+      "id": "sock_rhand",
+      "name": "RightHandSocket",
+      "boneName": "RightHand",
+      "localPosition": [0.0, 0.02, 0.05],
+      "localRotationXyzw": [0.0, 0.0, 0.0, 1.0],
+      "localScale": [1.0, 1.0, 1.0],
+      "previewPropName": "relic_torch"
+    }
+  ],
+  "overlaySlot": {
+    "name": "UpperBody",
+    "maskId": "mask_upper",
+    "defaultBlendInSeconds": 0.08,
+    "defaultBlendOutSeconds": 0.12,
+    "defaultPriority": 0
+  },
+  "locks": [],
+  "layout": [
+    { "stateId": "st_idle", "x": 80.0, "y": 120.0 },
+    { "stateId": "st_move", "x": 340.0, "y": 120.0 },
+    { "stateId": "st_jump", "x": 210.0, "y": 280.0 },
+    { "stateId": "st_land", "x": 450.0, "y": 280.0 }
+  ]
+}

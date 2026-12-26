@@ -219,6 +219,7 @@ if(ATLANTIS_CSHARP_ENABLED)
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ruins-adventure-live
               --sample-dir "${CMAKE_SOURCE_DIR}/examples/csharp/RuinsAdventure"
               --cooker "$<TARGET_FILE:atlantis_asset_cooker>"
+              --importer "$<TARGET_FILE:atlantis_gltf_importer>"
               --shader-manifest "${ATLANTIS_SHADER_MANIFEST_PATH}"
               --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
               --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")

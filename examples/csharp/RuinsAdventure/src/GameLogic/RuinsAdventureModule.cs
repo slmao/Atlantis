@@ -32,7 +32,7 @@ public sealed class RuinsAdventureModule : IGameModule
         "CRYSTALS 10/10",
     };
 
-    private static readonly Vector3 PlayerScale = new(0.7f, 1.6f, 0.7f);
+    private static readonly Vector3 PlayerRigEuler = new(0.0f, 1.5707963f, 0.0f);
     private static readonly Vector3 CrystalScale = new(0.55f, 0.85f, 0.55f);
     private static readonly Vector3 GateScale = new(0.6f, 3.0f, 2.2f);
     private static readonly Vector3 CameraEuler = new(-0.28f, 0.0f, 0.0f);
@@ -53,12 +53,16 @@ public sealed class RuinsAdventureModule : IGameModule
     private VfxInstanceHandle _playerTrailInstance = VfxInstanceHandle.Invalid;
     private readonly AnimatorHost _heroAnimator = new();
     private readonly List<string> _heroVisitedStates = new(16);
+    private readonly List<(ulong Tick, int Payload)> _footstepEventLog = new(64);
     private LoadedAnimationPackageBinding? _heroAnimBinding;
+    private LoadedAnimationPackageBinding? _guardianAnimBinding;
     private AnimationParamId _pHeroSpeed;
     private AnimationParamId _pHeroGrounded;
     private bool _hasHeroSpeedParam;
     private bool _hasHeroGroundedParam;
     private bool _heroCelebrateTriggered;
+    private bool _heroPropAttached;
+    private ulong _gameplayTick;
     private readonly UiInputAdapter _uiInput = new();
     private readonly UiFontRegistry _uiFonts = new();
     private readonly UiDataContext _uiData = new();
@@ -121,8 +125,19 @@ public sealed class RuinsAdventureModule : IGameModule
     public int UiDisposedCount { get; private set; }
     public string UiLocale { get; private set; } = "en";
     public bool HeroAnimationPackageLoaded => _heroAnimBinding is not null;
+    public bool GuardianAnimationPackageLoaded => _guardianAnimBinding is not null;
     public string ActiveHeroAnimationState { get; private set; } = string.Empty;
+    public string ActiveGuardianAnimationState { get; private set; } = string.Empty;
     public int HeroOverlayTriggeredCount { get; private set; }
+    public bool HeroPropAttached => _heroPropAttached;
+    public int HeroPropAttachCount { get; private set; }
+    public bool FootstepVfxLoaded { get; private set; }
+    public int FootstepEventCount { get; private set; }
+    public int FootstepVfxTriggeredCount { get; private set; }
+    public int TotalFootstepEventCount { get; private set; }
+    public int TotalFootstepVfxTriggeredCount { get; private set; }
+    public AnimationRuntimeStats LastAnimationStats { get; private set; }
+    public IReadOnlyList<(ulong Tick, int Payload)> FootstepEventLog => _footstepEventLog;
     public IReadOnlyList<string> HeroAnimationVisitedStates => _heroVisitedStates;
     public bool VfxPackageLoaded => _vfxPackage is not null;
     public int VfxLoadedEffectCount => _vfxPackage?.EffectCount ?? 0;
@@ -206,6 +221,7 @@ public sealed class RuinsAdventureModule : IGameModule
         context.Vfx.ClearAll();
         _vfxPackage?.Dispose();
         _vfxPackage = null;
+        DetachHeroProp(context);
         _heroAnimator.Shutdown();
         DisposeActiveUi(context);
         _uiTextures?.Dispose();
@@ -299,6 +315,25 @@ public sealed class RuinsAdventureModule : IGameModule
         _heroAnimBinding = AnimationGraphLoader.LoadPackageBinding(animDir, RuinsAdventureLevel.HeroAnimationBindingId);
         _hasHeroSpeedParam = _heroAnimBinding.Graph.TryGetParameter("Speed", out _pHeroSpeed);
         _hasHeroGroundedParam = _heroAnimBinding.Graph.TryGetParameter("Grounded", out _pHeroGrounded);
+        try
+        {
+            _guardianAnimBinding = AnimationGraphLoader.LoadPackageBinding(animDir, RuinsAdventureLevel.GuardianAnimationBindingId);
+        }
+        catch (KeyNotFoundException)
+        {
+            _guardianAnimBinding = null;
+        }
+    }
+
+    private void DetachHeroProp(IGameContext context)
+    {
+        if (!_heroPropAttached) return;
+        _heroPropAttached = false;
+        if (_heroAnimBinding is not null && context.Animations is IAnimationLayerView layerView)
+        {
+            try { layerView.AttachEntityToSocket(_heroAnimBinding.EntityGuid, null, RuinsAdventureLevel.PlayerPropEntity); }
+            catch { }
+        }
     }
 
     private void LoadVfxPackage(IGameContext context)
@@ -315,6 +350,7 @@ public sealed class RuinsAdventureModule : IGameModule
             siblingRoot);
         if (vfxDir is null) return;
         VfxPackageLoader.TryLoadAndRegister(context.Vfx, vfxDir, out _vfxPackage);
+        FootstepVfxLoaded = _vfxPackage is not null && _vfxPackage.TryGetProgram(RuinsAdventureLevel.VfxFootstepDustId, out _);
     }
 
     private void StartPlayerTrail(IGameContext context)
@@ -387,6 +423,7 @@ public sealed class RuinsAdventureModule : IGameModule
         if (controllerName is not null && controllerPage is not null)
             _activeUi.SetControllerPage(controllerName, controllerPage);
         _activeUi.UpdateLayout();
+        _activeUi.EnsureInitialFocus();
         context.Hud.Clear();
         context.Ui.Submit(_activeUi.BuildBatches());
         return true;
@@ -410,8 +447,10 @@ public sealed class RuinsAdventureModule : IGameModule
     {
         StopPlayerTrail(context, VfxStopMode.Kill);
         context.Vfx.ClearAll();
+        DetachHeroProp(context);
         _heroAnimator.ResetForSceneTransition();
         ActiveHeroAnimationState = string.Empty;
+        ActiveGuardianAnimationState = string.Empty;
         Screen = AdventureScreen.Title;
         _syncWorldNodes = false;
         HasSaveSlot = context.Saves.Exists(RuinsAdventureLevel.SaveSlotName);
@@ -531,15 +570,26 @@ public sealed class RuinsAdventureModule : IGameModule
                           context.World.Exists(RuinsAdventureLevel.ExitGateEntity) &&
                           context.World.Exists(RuinsAdventureLevel.CameraEntity);
 
-        // Attach compiled animation package onto decoupled visual child without touching physics or ExitGate single-writer logic.
+        // Attach compiled animation package onto decoupled visual children without touching physics or ExitGate single-writer logic.
+        DetachHeroProp(context);
         _heroAnimator.ResetForSceneTransition();
         _heroVisitedStates.Clear();
+        _footstepEventLog.Clear();
+        FootstepEventCount = 0;
+        FootstepVfxTriggeredCount = 0;
+        _gameplayTick = 0;
         ActiveHeroAnimationState = string.Empty;
+        ActiveGuardianAnimationState = string.Empty;
         _heroCelebrateTriggered = CrystalsCollected >= RuinsAdventureLevel.TotalCrystals;
         if (_heroAnimBinding is not null && context.World.Exists(_heroAnimBinding.EntityGuid))
         {
             _heroAnimBinding.AttachAndApplyDefaults(_heroAnimator);
             ActiveHeroAnimationState = _heroAnimBinding.Graph.States[_heroAnimBinding.Graph.DefaultStateIndex].Name;
+        }
+        if (_guardianAnimBinding is not null && context.World.Exists(_guardianAnimBinding.EntityGuid))
+        {
+            _guardianAnimBinding.AttachAndApplyDefaults(_heroAnimator);
+            ActiveGuardianAnimationState = _guardianAnimBinding.Graph.States[_guardianAnimBinding.Graph.DefaultStateIndex].Name;
         }
 
         Screen = AdventureScreen.Playing;
@@ -799,7 +849,7 @@ public sealed class RuinsAdventureModule : IGameModule
     {
         if (!_syncWorldNodes) return;
         Vector3 feet = _controller.Position;
-        _syncTransforms[0] = new TransformData(new Vector3(feet.X, feet.Y + 0.8f, feet.Z), Vector3.Zero, PlayerScale);
+        _syncTransforms[0] = new TransformData(feet, PlayerRigEuler, Vector3.One);
 
         float t = GateOpenProgress * GateOpenProgress * (3.0f - 2.0f * GateOpenProgress);
         float gateY = RuinsAdventureLevel.GateClosedY + (RuinsAdventureLevel.GateOpenY - RuinsAdventureLevel.GateClosedY) * t;
@@ -818,6 +868,7 @@ public sealed class RuinsAdventureModule : IGameModule
 
     private void StepHeroAnimation(IGameContext context, in CharacterMoveResult step, float fixedDeltaTime)
     {
+        ulong tick = _gameplayTick++;
         if (_heroAnimBinding is null || _heroAnimator.Count == 0) return;
         EntityGuid heroVisual = _heroAnimBinding.EntityGuid;
         if (_hasHeroSpeedParam) _heroAnimator.SetFloat(heroVisual, _pHeroSpeed, MathF.Abs(step.Velocity.X));
@@ -829,14 +880,56 @@ public sealed class RuinsAdventureModule : IGameModule
                 HeroOverlayTriggeredCount++;
         }
 
+        int eventOffsetBefore = context.Events.Count<AnimationEvent>();
         _heroAnimator.Step(context, fixedDeltaTime);
+
+        // Attach held relic prop onto RightHandSocket once graph sockets are registered on the visual entity.
+        if (!_heroPropAttached && context.World.Exists(RuinsAdventureLevel.PlayerPropEntity) &&
+            context.Animations.GetClipCount(heroVisual) > 0u &&
+            context.Animations is IAnimationLayerView layerView &&
+            layerView.TryGetSocketPose(heroVisual, RuinsAdventureLevel.HeroRightHandSocket, out _))
+        {
+            layerView.AttachEntityToSocket(heroVisual, RuinsAdventureLevel.HeroRightHandSocket, RuinsAdventureLevel.PlayerPropEntity);
+            _heroPropAttached = true;
+            HeroPropAttachCount++;
+        }
+
+        // Gameplay-layer animation event -> VFX dispatch (ADR 0349 D3: animation module has zero VFX dependency).
+        ReadOnlySpan<AnimationEvent> animEvents = context.Events.Read<AnimationEvent>();
+        for (int i = eventOffsetBefore; i < animEvents.Length; ++i)
+        {
+            ref readonly AnimationEvent ev = ref animEvents[i];
+            if (ev.Entity != heroVisual || ev.EventId != RuinsAdventureLevel.FootstepEventId) continue;
+            FootstepEventCount++;
+            TotalFootstepEventCount++;
+            _footstepEventLog.Add((tick, ev.Payload));
+            if (_vfxPackage is not null)
+            {
+                float burstScale = ev.Payload == 3 ? 1.35f : 1.0f;
+                uint seed = unchecked(1001u + (uint)tick * 31u + (uint)ev.Payload);
+                if (_vfxPackage.PlayOneShot(RuinsAdventureLevel.VfxFootstepDustId, _controller.Position, Vector3.UnitY, burstScale, seed).IsValid)
+                {
+                    FootstepVfxTriggeredCount++;
+                    TotalFootstepVfxTriggeredCount++;
+                    VfxBurstTriggerCount++;
+                }
+            }
+        }
+
         context.Animations.Step(fixedDeltaTime);
+        LastAnimationStats = context.Animations.GetStats();
         if (context.Animations.GetClipCount(heroVisual) > 0u && _heroAnimator.TryGetState(heroVisual, out AnimatorSnapshot snap))
         {
             string stateName = _heroAnimBinding.Graph.States[snap.StateIndex].Name;
             ActiveHeroAnimationState = stateName;
             if (_heroVisitedStates.Count == 0 || !string.Equals(_heroVisitedStates[^1], stateName, StringComparison.Ordinal))
                 _heroVisitedStates.Add(stateName);
+        }
+        if (_guardianAnimBinding is not null &&
+            context.Animations.GetClipCount(_guardianAnimBinding.EntityGuid) > 0u &&
+            _heroAnimator.TryGetState(_guardianAnimBinding.EntityGuid, out AnimatorSnapshot gSnap))
+        {
+            ActiveGuardianAnimationState = _guardianAnimBinding.Graph.States[gSnap.StateIndex].Name;
         }
     }
 

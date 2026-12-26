@@ -158,7 +158,8 @@ public sealed record AnimBatchVerifyOptions(
     IAnimPoseEvaluator? PoseEvaluator = null,
     bool RequirePackageReplay = false,
     AnimVerificationTier? VerificationTier = null,
-    bool AllowUnmeasuredPose = false);
+    bool AllowUnmeasuredPose = false,
+    string? CookedDirOverride = null);
 
 // Windowless clean-room batch validator, packager, package-replayer, simulator, and pose/socket auditor (Spec 0285 A6 R2).
 public static class AnimationBatchVerifier
@@ -637,7 +638,11 @@ public static class AnimationBatchVerifier
         AnimationInputScript script,
         AnimBatchVerifyOptions? options = null)
     {
-        AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(inputDirectory);
+        AnimationProjectSnapshot snapshot = AnimationProjectIndex.Load(
+            inputDirectory,
+            string.IsNullOrWhiteSpace(options?.CookedDirOverride)
+                ? null
+                : new AnimationProjectIndexOptions { CookedDirOverride = options.CookedDirOverride });
         if (snapshot.HasBlockingErrors)
         {
             return new AnimVerificationReport

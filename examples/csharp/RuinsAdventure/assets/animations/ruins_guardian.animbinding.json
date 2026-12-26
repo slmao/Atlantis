@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "atlantis.anim_binding/1",
+  "bindingId": "ruins_guardian_visual",
+  "entityGuid": "21600000-0000-4000-8000-00000000010d",
+  "controllerId": "ruins_guardian",
+  "skeletonSignature": "skel_a2653f5172accca5",
+  "partEntityGuids": [
+    "21600000-0000-4000-8000-00000000010d"
+  ],
+  "overrideMapId": "",
+  "defaultBoolOverrides": {
+    "Patrolling": true
+  },
+  "defaultIntOverrides": {},
+  "defaultFloatOverrides": {}
+}

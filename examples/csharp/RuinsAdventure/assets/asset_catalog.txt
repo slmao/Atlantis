@@ -1,5 +1,8 @@
 atlantis_asset_catalog_source_version: 1
-entry_count: 3
+entry_count: 6
 asset: guid=21600000-0000-4000-8000-000000000003 type=mesh root=assets path=meshes/block.mesh.txt
+asset: guid=21600000-0000-4000-8000-000000000004 type=mesh root=assets path=meshes/relic_torch.mesh.txt
 asset: guid=21600000-0000-4000-8000-000000000002 type=scene root=assets path=scenes/ruins_level.scene.txt
 asset: guid=21600000-0000-4000-8000-000000000001 type=scene root=assets path=scenes/title.scene.txt
+asset: guid=21600000-0000-4000-8000-000000000012 type=gltf_import root=content path=ruins_guardian/ruins_guardian.gltf
+asset: guid=21600000-0000-4000-8000-000000000011 type=gltf_import root=content path=ruins_hero/ruins_hero.gltf

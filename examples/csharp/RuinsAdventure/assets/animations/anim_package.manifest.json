@@ -1,26 +1,65 @@
 {
   "schemaVersion": "atlantis.anim_package/1",
-  "packageId": "ruins_adventure_anim",
   "controllers": [
+    {
+      "controllerId": "ruins_guardian",
+      "overrideId": "",
+      "artifactRelativePath": "compiled/ruins_guardian.animcompiled.json",
+      "skeletonSignature": "skel_a2653f5172accca5",
+      "semanticHash": "a0a16960b61ee468f3514fca3162f3d093a10a89d6eed138c605d43ec90410e9",
+      "requiredClipIds": [
+        "clip_0a4b1a0f02fb36b1",
+        "clip_6b86fa6fe21f10f4"
+      ]
+    },
     {
       "controllerId": "ruins_hero",
       "overrideId": "",
-      "artifactRelativePath": "ruins_hero.animcompiled.json"
+      "artifactRelativePath": "compiled/ruins_hero.animcompiled.json",
+      "skeletonSignature": "skel_6fa095f68a9b0cc0",
+      "semanticHash": "62059c64a381368f699039b8dc1f295aa0a76f34cfa2134ca33e4815a5e76768",
+      "requiredClipIds": [
+        "clip_2c83071bee896a3d",
+        "clip_4b6a9fbff999e881",
+        "clip_99d97d288bd3625c",
+        "clip_bdc26d8032855a91",
+        "clip_f9e80902f3f3ebbe"
+      ]
     }
   ],
   "bindings": [
     {
+      "bindingId": "ruins_guardian_visual",
+      "entityGuid": "21600000-0000-4000-8000-00000000010d",
+      "controllerId": "ruins_guardian",
+      "overrideMapId": "",
+      "artifactRelativePath": "compiled/ruins_guardian.animcompiled.json",
+      "skeletonSignature": "skel_a2653f5172accca5",
+      "partEntityGuids": [
+        "21600000-0000-4000-8000-00000000010d"
+      ],
+      "defaultBoolOverrides": {
+        "Patrolling": true
+      },
+      "defaultIntOverrides": {},
+      "defaultFloatOverrides": {}
+    },
+    {
       "bindingId": "ruins_hero_visual",
-      "entityGuid": "21600000-0000-4000-8000-00000000010b",
+      "entityGuid": "21600000-0000-4000-8000-000000000108",
       "controllerId": "ruins_hero",
       "overrideMapId": "",
-      "skeletonSignature": "ruins_hero_v1",
-      "artifactRelativePath": "ruins_hero.animcompiled.json",
+      "artifactRelativePath": "compiled/ruins_hero.animcompiled.json",
+      "skeletonSignature": "skel_6fa095f68a9b0cc0",
+      "partEntityGuids": [
+        "21600000-0000-4000-8000-00000000010b"
+      ],
       "defaultBoolOverrides": {
         "Grounded": true
       },
+      "defaultIntOverrides": {},
       "defaultFloatOverrides": {
-        "Speed": 0.0
+        "Speed": 0
       }
     }
   ]

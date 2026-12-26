@@ -1164,6 +1164,19 @@ public static partial class Program
             reopenedCtrl.UpdateRuntimeTelemetry(liveSnap);
             Check(reopenedCtrl.RuntimeTelemetry == liveSnap && reopenedCtrl.RuntimeTelemetry.IsLiveRuntime,
                 "anim-0311: UpdateRuntimeTelemetry surfaces live runtime telemetry snapshot");
+
+            // Spec 0315 R5: Studio Debug report failure localization jumps to offending state & tick on mismatch.
+            AnimVerificationReport? failingRep = reopenedCtrl.RunLocalVerification(rampScript, expectedFinalState: "NonExistentState");
+            Check(failingRep is not null && !failingRep.Ok && failingRep.JumpTargets.Count > 0,
+                "anim-0315: Studio RunLocalVerification produces failing report with jump targets on state mismatch");
+            if (failingRep is not null)
+            {
+                Check(reopenedCtrl.ActiveReport is { Ok: false } &&
+                      reopenedCtrl.ReportJumpTargets.Count > 0 &&
+                      reopenedCtrl.JumpToReportTarget(reopenedCtrl.ReportJumpTargets[0]),
+                    "anim-0315: Studio Debug JumpToReportTarget navigates cleanly to failing report diagnostic");
+                reopenedCtrl.ExitPlaytestObservation();
+            }
         }
         finally
         {
