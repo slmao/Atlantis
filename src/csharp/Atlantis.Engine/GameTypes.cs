@@ -133,7 +133,8 @@ public sealed class GameHostOptions
     // Swapchain present mode (Fifo default) and opt-in lightweight frame GPU timer (Spec 0243 R1/R2/R4).
     public PresentMode PresentMode { get; set; } = PresentMode.Fifo;
     public bool EnableGpuTiming { get; set; } = true;
-    // Startup render-path and diffuse GI selection (Spec 0286 R3 / C ABI v1.18).
+    // Startup render-path, diffuse GI, and specular GI selection (Specs 0286/0313/0317).
     public RenderPath RenderPath { get; set; } = RenderPath.Default;
     public DiffuseGiMode DiffuseGiMode { get; set; } = DiffuseGiMode.Legacy;
+    public SpecularGiMode SpecularGiMode { get; set; } = SpecularGiMode.Off;
 }

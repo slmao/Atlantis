@@ -275,10 +275,10 @@ internal sealed partial class SavedSceneWorkspace(string checkout, string cmake,
 
     internal SavedSceneOpenResult Open(SavedSceneBuild result, string apphost, string runtimePath, SavedSceneIdentity? recent = null,
         Action? onBuildVerified = null, bool allowPrefabRegistration = false, bool projectAssets = false,
-        string? renderPath = null, bool enableRenderDoc = false, string? diffuseGiMode = null)
+        string? renderPath = null, bool enableRenderDoc = false, string? diffuseGiMode = null, string? specularGiMode = null)
     {
         var started = StartChecked(result, apphost, runtimePath, recent, onBuildVerified, allowPrefabRegistration,
-            projectAssets, renderPath, enableRenderDoc, diffuseGiMode, out var identity);
+            projectAssets, renderPath, enableRenderDoc, diffuseGiMode, specularGiMode, out var identity);
         if (started.Child is null || identity is null) return started;
         try { _recent.Record(identity); }
         catch (Exception e) when (IsLocalFailure(e))
@@ -287,7 +287,7 @@ internal sealed partial class SavedSceneWorkspace(string checkout, string cmake,
     }
 
     private SavedSceneOpenResult StartChecked(SavedSceneBuild result, string apphost, string runtimePath, SavedSceneIdentity? recent, Action? onBuildVerified,
-        bool allowPrefabRegistration, bool projectAssets, string? renderPath, bool enableRenderDoc, string? diffuseGiMode, out SavedSceneIdentity? identity)
+        bool allowPrefabRegistration, bool projectAssets, string? renderPath, bool enableRenderDoc, string? diffuseGiMode, string? specularGiMode, out SavedSceneIdentity? identity)
     {
         identity = null;
         FileStream lease;
@@ -329,7 +329,7 @@ internal sealed partial class SavedSceneWorkspace(string checkout, string cmake,
         catch (Exception e) when (IsLocalFailure(e))
         { return new(null, "Cannot record build protection before opening. " + e.Message); }
         return new(Process.Start(ChildStart(apphost, runtimePath, result.Catalog, result.SceneGuid, result.CatalogSource,
-            Path.Combine(checkout, "assets"), allowPrefabRegistration, projectAssets, renderPath, enableRenderDoc, diffuseGiMode)) ??
+            Path.Combine(checkout, "assets"), allowPrefabRegistration, projectAssets, renderPath, enableRenderDoc, diffuseGiMode, specularGiMode)) ??
             throw new IOException("The Editor process did not start."),
             null, warning);
     }
@@ -567,7 +567,7 @@ internal sealed partial class SavedSceneWorkspace(string checkout, string cmake,
 
     internal static ProcessStartInfo ChildStart(string editor, string runtime, string catalog, string sceneGuid,
         string catalogSource, string assetsRoot, bool allowPrefabRegistration = false, bool projectAssets = false,
-        string? renderPath = null, bool enableRenderDoc = false, string? diffuseGiMode = null)
+        string? renderPath = null, bool enableRenderDoc = false, string? diffuseGiMode = null, string? specularGiMode = null)
     {
         var start = new ProcessStartInfo(editor) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(editor)! };
         start.ArgumentList.Add("--runtime");
@@ -589,6 +589,11 @@ internal sealed partial class SavedSceneWorkspace(string checkout, string cmake,
         {
             start.ArgumentList.Add("--diffuse-gi");
             start.ArgumentList.Add(diffuseGiMode);
+        }
+        if (specularGiMode is not null)
+        {
+            start.ArgumentList.Add("--specular-gi");
+            start.ArgumentList.Add(specularGiMode);
         }
         if (projectAssets) start.ArgumentList.Add("--project-assets");
         if (allowPrefabRegistration) start.ArgumentList.Add("--allow-prefab-registration");

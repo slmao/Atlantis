@@ -49,6 +49,17 @@ public static class GameHost
                 $"[Atlantis.GameHost] DiffuseGiMode.{options.DiffuseGiMode} requires RenderPath.Deferred (got RenderPath.{options.RenderPath}).");
             return ExitInitOrConfigError;
         }
+        if ((uint)options.SpecularGiMode > (uint)SpecularGiMode.Hybrid)
+        {
+            err.WriteLine($"[Atlantis.GameHost] Invalid options.SpecularGiMode value: {(uint)options.SpecularGiMode}.");
+            return ExitInitOrConfigError;
+        }
+        if (options.SpecularGiMode != SpecularGiMode.Off && options.RenderPath != RenderPath.Deferred)
+        {
+            err.WriteLine(
+                $"[Atlantis.GameHost] SpecularGiMode.{options.SpecularGiMode} requires RenderPath.Deferred (got RenderPath.{options.RenderPath}).");
+            return ExitInitOrConfigError;
+        }
 
         bool hasRecord = !string.IsNullOrWhiteSpace(options.RecordReplayPath);
         bool hasPlayback = !string.IsNullOrWhiteSpace(options.PlaybackReplayPath);

@@ -131,6 +131,44 @@ public static partial class Program
         try { _ = RuntimeProcess.BuildArguments(new RuntimeLaunch(fakeRuntime, "bistro", 99UL, "work") { RenderPath = "forward", DiffuseGiMode = "probe-surfel" }, "s.json"); }
         catch (ArgumentException) { rejectedBadGiLaunch = true; }
         Check(rejectedBadGiLaunch, "runtime launch: non-legacy DiffuseGiMode without deferred throws ArgumentException");
+
+        // Spec 0317 R3: --specular-gi CLI parsing, Deferred-only validation, and RuntimeProcess.BuildArguments forwarding.
+        var specHybridCli = Atlantis.Editor.Program.ParseArgs(["--runtime", fakeRuntime, "--render-path", "deferred", "--specular-gi", "hybrid"]);
+        Check(specHybridCli.Error is null && specHybridCli.Options is { RenderPath: "deferred", SpecularGiMode: "hybrid" },
+            "editor cli: --render-path deferred --specular-gi hybrid parses cleanly");
+        var specOffCli = Atlantis.Editor.Program.ParseArgs(["--runtime", fakeRuntime, "--specular-gi", "off"]);
+        Check(specOffCli.Error is null && specOffCli.Options is { SpecularGiMode: "off" },
+            "editor cli: --specular-gi off parses without --render-path");
+        ExpectErr(["--runtime", fakeRuntime, "--specular-gi", "hybrid"], "requires --render-path deferred",
+            "--specular-gi hybrid without --render-path deferred is rejected");
+        ExpectErr(["--runtime", fakeRuntime, "--render-path", "forward", "--specular-gi", "hybrid"], "requires --render-path deferred",
+            "--specular-gi hybrid with --render-path forward is rejected");
+        ExpectErr(["--runtime", fakeRuntime, "--render-path", "deferred", "--specular-gi", "invalid"], "accepts off or hybrid",
+            "unrecognized --specular-gi value is rejected");
+        ExpectErr(["--runtime", fakeRuntime, "--render-path", "deferred", "--specular-gi", "hybrid", "--smoke"], "requires an Editor-owned Runtime",
+            "--specular-gi with --smoke is rejected");
+
+        var specLaunch = new RuntimeLaunch(fakeRuntime, "bistro", 99UL, "work")
+        {
+            RenderPath = "deferred",
+            DiffuseGiMode = "probe-surfel",
+            SpecularGiMode = "hybrid",
+        };
+        var specArgs = RuntimeProcess.BuildArguments(specLaunch, "session.json");
+        Check(specArgs.SequenceEqual([
+            "--scene", "bistro", "--render-path", "deferred", "--diffuse-gi", "probe-surfel", "--specular-gi", "hybrid",
+            "--listen", "0", "--session-file", "session.json", "--parent-window", "99"
+        ]), "runtime launch: --specular-gi hybrid forwarded alongside --render-path deferred and --diffuse-gi");
+
+        bool rejectedBadSpecLaunch = false;
+        try { _ = RuntimeProcess.BuildArguments(new RuntimeLaunch(fakeRuntime, "bistro", 99UL, "work") { RenderPath = "forward", SpecularGiMode = "hybrid" }, "s.json"); }
+        catch (ArgumentException) { rejectedBadSpecLaunch = true; }
+        Check(rejectedBadSpecLaunch, "runtime launch: SpecularGiMode hybrid without deferred throws ArgumentException");
+
+        bool rejectedInvalidSpecLaunch = false;
+        try { _ = RuntimeProcess.BuildArguments(new RuntimeLaunch(fakeRuntime, "bistro", 99UL, "work") { RenderPath = "deferred", SpecularGiMode = "bogus" }, "s.json"); }
+        catch (ArgumentException) { rejectedInvalidSpecLaunch = true; }
+        Check(rejectedInvalidSpecLaunch, "runtime launch: invalid SpecularGiMode throws ArgumentException");
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]

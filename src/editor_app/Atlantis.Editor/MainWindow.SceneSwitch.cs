@@ -140,7 +140,8 @@ public sealed partial class MainWindow
             launch = await Task.Run(() => workspace.StartHere(intent.Build, intent.Recent, _options.RuntimePath, handle,
                 _options.ProjectAssets, _options.AllowPrefabRegistration, cancellation.Token,
                 _runtime?.Launch.RenderPath ?? _options.RenderPath, _renderDocEnabled,
-                _runtime?.Launch.DiffuseGiMode ?? _options.DiffuseGiMode));
+                _runtime?.Launch.DiffuseGiMode ?? _options.DiffuseGiMode,
+                _runtime?.Launch.SpecularGiMode ?? _options.SpecularGiMode));
             _stagedRuntime = launch.Runtime;
             using var untilReady = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
             untilReady.CancelAfter(TimeSpan.FromSeconds(120));

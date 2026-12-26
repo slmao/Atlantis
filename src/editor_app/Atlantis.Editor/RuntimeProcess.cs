@@ -20,6 +20,7 @@ public sealed record RuntimeLaunch(string RuntimePath, string? Scene, ulong? Par
     public string? AssetsRoot { get; init; }
     public string? RenderPath { get; init; }
     public string? DiffuseGiMode { get; init; }
+    public string? SpecularGiMode { get; init; }
     public string? AssetBuildProfile { get; init; }
     public string? AssetGeneration { get; init; }
     public bool AllowSceneSaveAs { get; init; }
@@ -78,6 +79,11 @@ public sealed class RuntimeProcess : IDisposable
         if (launch.DiffuseGiMode is string giModeReq && giModeReq != "legacy" &&
             !string.Equals(launch.RenderPath, "deferred", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Non-legacy DiffuseGiMode requires RenderPath = deferred.", nameof(launch));
+        if (launch.SpecularGiMode is string specCheck && specCheck is not ("off" or "hybrid"))
+            throw new ArgumentException("SpecularGiMode must be off or hybrid.", nameof(launch));
+        if (launch.SpecularGiMode is string specReq && specReq != "off" &&
+            !string.Equals(launch.RenderPath, "deferred", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Non-off SpecularGiMode requires RenderPath = deferred.", nameof(launch));
 
         var args = new System.Collections.Generic.List<string>(24);
         if (launch.SceneGuid is string sceneGuid)
@@ -111,6 +117,11 @@ public sealed class RuntimeProcess : IDisposable
         {
             args.Add("--diffuse-gi");
             args.Add(diffuseGiMode);
+        }
+        if (launch.SpecularGiMode is string specularGiMode)
+        {
+            args.Add("--specular-gi");
+            args.Add(specularGiMode);
         }
         args.Add("--listen");
         args.Add("0");

@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 23u
+#define ATLANTIS_CAPI_VERSION_MINOR 24u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -545,7 +545,7 @@ typedef struct AtlantisRuntimeConfig {
   const char* session_file_path;
 } AtlantisRuntimeConfig;
 
-/* Startup render-path and diffuse-GI selection C ABI v1.18/v1.22 types (Specs 0286/0304 / ADRs 0323/0339). */
+/* Startup render-path, diffuse-GI, and specular-GI selection C ABI v1.18/v1.22/v1.24 types (Specs 0286/0313/0317). */
 typedef enum AtlantisRenderPath {
   ATLANTIS_RENDER_PATH_DEFAULT = 0,
   ATLANTIS_RENDER_PATH_FORWARD = 1,
@@ -559,11 +559,16 @@ typedef enum AtlantisDiffuseGiMode {
   ATLANTIS_DIFFUSE_GI_PROBE_SURFEL = 3
 } AtlantisDiffuseGiMode;
 
+typedef enum AtlantisSpecularGiMode {
+  ATLANTIS_SPECULAR_GI_OFF = 0,
+  ATLANTIS_SPECULAR_GI_HYBRID = 1
+} AtlantisSpecularGiMode;
+
 typedef struct AtlantisRenderOptions {
   uint32_t struct_size;
-  uint32_t render_path;     /* AtlantisRenderPath */
-  uint32_t diffuse_gi_mode; /* AtlantisDiffuseGiMode */
-  uint32_t reserved;        /* must be 0 */
+  uint32_t render_path;      /* AtlantisRenderPath */
+  uint32_t diffuse_gi_mode;  /* AtlantisDiffuseGiMode */
+  uint32_t specular_gi_mode; /* AtlantisSpecularGiMode (v1.24; 0 = Off) */
 } AtlantisRenderOptions;
 
 ATLANTIS_CAPI_API void atlantis_rt_abi_version(uint32_t* out_major, uint32_t* out_minor, uint32_t* out_patch);

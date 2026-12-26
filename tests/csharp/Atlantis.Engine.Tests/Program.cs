@@ -8819,20 +8819,23 @@ internal static class Program
 
     private static void TestRenderOptionsHeadless()
     {
-        // Spec 0286 R3/R4: GameHostOptions defaults, NativeRenderOptions 16 B layout parity, and early invalid-config rejection.
+        // Specs 0286/0313/0317: GameHostOptions defaults, enum ordinals, and early invalid-config rejection.
         var defaults = new GameHostOptions();
         Assert(defaults.RenderPath == RenderPath.Default, "expected default RenderPath.Default");
         Assert(defaults.DiffuseGiMode == DiffuseGiMode.Legacy, "expected default DiffuseGiMode.Legacy");
+        Assert(defaults.SpecularGiMode == SpecularGiMode.Off, "expected default SpecularGiMode.Off");
         Assert((uint)RenderPath.Default == 0u && (uint)RenderPath.Forward == 1u && (uint)RenderPath.Deferred == 2u,
             "RenderPath ordinal mismatch");
         Assert((uint)DiffuseGiMode.Legacy == 0u && (uint)DiffuseGiMode.ProbeWorld == 1u &&
                (uint)DiffuseGiMode.ProbeHybrid == 2u && (uint)DiffuseGiMode.ProbeSurfel == 3u,
             "DiffuseGiMode ordinal mismatch");
+        Assert((uint)SpecularGiMode.Off == 0u && (uint)SpecularGiMode.Hybrid == 1u,
+            "SpecularGiMode ordinal mismatch");
 
         var module = new DummyNoOpModule();
         var validScene = AssetGuid.Parse("05a37f62-c177-43db-a171-5a974592ae42");
 
-        void ExpectConfigFailure(RenderPath rp, DiffuseGiMode gi, string expectedSubstring)
+        void ExpectConfigFailure(RenderPath rp, DiffuseGiMode gi, SpecularGiMode specGi, string expectedSubstring)
         {
             var opts = new GameHostOptions
             {
@@ -8840,21 +8843,26 @@ internal static class Program
                 SceneGuid = validScene,
                 RenderPath = rp,
                 DiffuseGiMode = gi,
+                SpecularGiMode = specGi,
             };
             using var err = new StringWriter();
             int rc = GameHost.Run(module, opts, err);
-            Assert(rc == GameHost.ExitInitOrConfigError, $"expected ExitInitOrConfigError for ({rp}, {gi}), got {rc}");
+            Assert(rc == GameHost.ExitInitOrConfigError, $"expected ExitInitOrConfigError for ({rp}, {gi}, {specGi}), got {rc}");
             Assert(err.ToString().Contains(expectedSubstring, StringComparison.Ordinal),
                 $"expected '{expectedSubstring}' in error output, got: {err}");
         }
 
-        ExpectConfigFailure((RenderPath)99u, DiffuseGiMode.Legacy, "Invalid options.RenderPath");
-        ExpectConfigFailure(RenderPath.Deferred, (DiffuseGiMode)99u, "Invalid options.DiffuseGiMode");
-        ExpectConfigFailure(RenderPath.Deferred, (DiffuseGiMode)4u, "Invalid options.DiffuseGiMode");
-        ExpectConfigFailure(RenderPath.Default, DiffuseGiMode.ProbeWorld, "requires RenderPath.Deferred");
-        ExpectConfigFailure(RenderPath.Forward, DiffuseGiMode.ProbeHybrid, "requires RenderPath.Deferred");
-        ExpectConfigFailure(RenderPath.Default, DiffuseGiMode.ProbeSurfel, "requires RenderPath.Deferred");
-        ExpectConfigFailure(RenderPath.Forward, DiffuseGiMode.ProbeSurfel, "requires RenderPath.Deferred");
+        ExpectConfigFailure((RenderPath)99u, DiffuseGiMode.Legacy, SpecularGiMode.Off, "Invalid options.RenderPath");
+        ExpectConfigFailure(RenderPath.Deferred, (DiffuseGiMode)99u, SpecularGiMode.Off, "Invalid options.DiffuseGiMode");
+        ExpectConfigFailure(RenderPath.Deferred, (DiffuseGiMode)4u, SpecularGiMode.Off, "Invalid options.DiffuseGiMode");
+        ExpectConfigFailure(RenderPath.Default, DiffuseGiMode.ProbeWorld, SpecularGiMode.Off, "requires RenderPath.Deferred");
+        ExpectConfigFailure(RenderPath.Forward, DiffuseGiMode.ProbeHybrid, SpecularGiMode.Off, "requires RenderPath.Deferred");
+        ExpectConfigFailure(RenderPath.Default, DiffuseGiMode.ProbeSurfel, SpecularGiMode.Off, "requires RenderPath.Deferred");
+        ExpectConfigFailure(RenderPath.Forward, DiffuseGiMode.ProbeSurfel, SpecularGiMode.Off, "requires RenderPath.Deferred");
+        ExpectConfigFailure(RenderPath.Deferred, DiffuseGiMode.Legacy, (SpecularGiMode)2u, "Invalid options.SpecularGiMode");
+        ExpectConfigFailure(RenderPath.Deferred, DiffuseGiMode.Legacy, (SpecularGiMode)99u, "Invalid options.SpecularGiMode");
+        ExpectConfigFailure(RenderPath.Default, DiffuseGiMode.Legacy, SpecularGiMode.Hybrid, "requires RenderPath.Deferred");
+        ExpectConfigFailure(RenderPath.Forward, DiffuseGiMode.Legacy, SpecularGiMode.Hybrid, "requires RenderPath.Deferred");
 
         Console.WriteLine("PASS engine render-options");
     }

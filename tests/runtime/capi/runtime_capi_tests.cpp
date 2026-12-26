@@ -69,11 +69,27 @@ TEST_CASE("C11 header conformance and ABI validation errors", "[runtime_capi]") 
   CHECK(atlantis_rt_create_ex(&missingCatalog, &badRenderSize, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(std::string(atlantis_rt_last_error()).find("struct_size") != std::string::npos);
 
-  AtlantisRenderOptions badRenderReserved{};
-  badRenderReserved.struct_size = sizeof(AtlantisRenderOptions);
-  badRenderReserved.reserved = 1u;
-  CHECK(atlantis_rt_create_ex(&missingCatalog, &badRenderReserved, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
-  CHECK(std::string(atlantis_rt_last_error()).find("reserved") != std::string::npos);
+  // Spec 0317 R1: C ABI v1.24 specular_gi_mode (offset 12) strict validation.
+  AtlantisRenderOptions badSpecularGi{};
+  badSpecularGi.struct_size = sizeof(AtlantisRenderOptions);
+  badSpecularGi.render_path = ATLANTIS_RENDER_PATH_DEFERRED;
+  badSpecularGi.specular_gi_mode = 2u;
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &badSpecularGi, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(std::string(atlantis_rt_last_error()).find("specular_gi_mode") != std::string::npos);
+
+  AtlantisRenderOptions specOnDefault{};
+  specOnDefault.struct_size = sizeof(AtlantisRenderOptions);
+  specOnDefault.render_path = ATLANTIS_RENDER_PATH_DEFAULT;
+  specOnDefault.specular_gi_mode = ATLANTIS_SPECULAR_GI_HYBRID;
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &specOnDefault, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(std::string(atlantis_rt_last_error()).find("DEFERRED") != std::string::npos);
+
+  AtlantisRenderOptions specOnForward{};
+  specOnForward.struct_size = sizeof(AtlantisRenderOptions);
+  specOnForward.render_path = ATLANTIS_RENDER_PATH_FORWARD;
+  specOnForward.specular_gi_mode = ATLANTIS_SPECULAR_GI_HYBRID;
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &specOnForward, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(std::string(atlantis_rt_last_error()).find("DEFERRED") != std::string::npos);
 
   AtlantisRenderOptions badRenderPath{};
   badRenderPath.struct_size = sizeof(AtlantisRenderOptions);
@@ -1916,7 +1932,8 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
 
 namespace {
 
-void verifyDeferredCreateAndCapture(uint32_t diffuseGiMode, const char* tag) {
+void verifyDeferredCreateAndCapture(uint32_t diffuseGiMode, const char* tag,
+                                    uint32_t specularGiMode = ATLANTIS_SPECULAR_GI_OFF) {
   AtlantisRuntimeConfig cfg{};
   cfg.struct_size = sizeof(AtlantisRuntimeConfig);
   cfg.application_name = tag;
@@ -1931,7 +1948,7 @@ void verifyDeferredCreateAndCapture(uint32_t diffuseGiMode, const char* tag) {
   opts.struct_size = sizeof(AtlantisRenderOptions);
   opts.render_path = ATLANTIS_RENDER_PATH_DEFERRED;
   opts.diffuse_gi_mode = diffuseGiMode;
-  opts.reserved = 0u;
+  opts.specular_gi_mode = specularGiMode;
 
   AtlantisRuntime* rt = nullptr;
   const int32_t rc = atlantis_rt_create_ex(&cfg, &opts, &rt);
@@ -2000,7 +2017,7 @@ TEST_CASE("Spec 0304 C ABI v1.22 live Vulkan Deferred ProbeSurfel with dynamic S
   opts.struct_size = sizeof(AtlantisRenderOptions);
   opts.render_path = ATLANTIS_RENDER_PATH_DEFERRED;
   opts.diffuse_gi_mode = ATLANTIS_DIFFUSE_GI_PROBE_SURFEL;
-  opts.reserved = 0u;
+  opts.specular_gi_mode = ATLANTIS_SPECULAR_GI_OFF;
 
   AtlantisRuntime* rt = nullptr;
   const int32_t rc = atlantis_rt_create_ex(&cfg, &opts, &rt);
@@ -2105,4 +2122,16 @@ TEST_CASE("Spec 0304 C ABI v1.22 live Vulkan Deferred ProbeSurfel with dynamic S
   REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
   atlantis_rt_destroy(rt);
+}
+
+TEST_CASE("Spec 0317 C ABI v1.24 live Vulkan Deferred Legacy + SpecularGi Hybrid creation and PNG capture",
+          "[runtime_capi][gpu]") {
+  verifyDeferredCreateAndCapture(ATLANTIS_DIFFUSE_GI_LEGACY, "deferred_legacy_spec_hybrid",
+                                 ATLANTIS_SPECULAR_GI_HYBRID);
+}
+
+TEST_CASE("Spec 0317 C ABI v1.24 live Vulkan Deferred ProbeSurfel + SpecularGi Hybrid creation and PNG capture",
+          "[runtime_capi][gpu]") {
+  verifyDeferredCreateAndCapture(ATLANTIS_DIFFUSE_GI_PROBE_SURFEL, "deferred_surfel_spec_hybrid",
+                                 ATLANTIS_SPECULAR_GI_HYBRID);
 }
