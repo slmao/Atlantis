@@ -27,6 +27,9 @@ if [[ ! -f "${SDK_SRC}/sdk_manifest.json" ]]; then
   exit 1
 fi
 
+# Pin .NET 10.0.1xx for temp projects outside the repo when newer major SDKs (e.g. .NET 11) are co-installed.
+cp -f "${REPO_ROOT}/global.json" "${WORK_ROOT}/global.json"
+
 echo "=== 1. Relocate dist/atlantis-sdk-linux-x64 -> ${SDK_REL} ==="
 cp -a "${SDK_SRC}" "${SDK_REL}"
 
