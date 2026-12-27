@@ -495,6 +495,161 @@ float4 evaluateWorldProbeDualCascadeReflection(StructuredBuffer<WorldProbeParams
     return worldRefl;
 }
 
+// Spec 0336 / ADR 0370 D1: Zero-loop 1-probe back-face transmission lookup for thin double-sided foliage.
+// Loads probe grid bounds only inside the cold foliage branch so caller keeps zero extra live VGPRs across GI peak.
+float4 evaluateWorldProbeBackfaceFast(StructuredBuffer<WorldProbeParams> probeParamsBuf,
+                                      StructuredBuffer<WorldProbeSlot> probeSlots,
+                                      float3 worldPos, float3 backDir) {
+    float4 os = probeParamsBuf[0].gridOriginAndSpacing;
+    uint4 dt = probeParamsBuf[0].gridDimsAndTotal;
+    float spacing = max(os.w, 1e-4);
+    float3 gc = (worldPos + backDir * (spacing * 0.5) - os.xyz) / spacing;
+    int3 dims = int3(dt.xyz);
+    uint slotOff = 0u;
+    if ((probeParamsBuf[0].surfaceCacheInfo.w & 4u) != 0u) {
+        float3 overN = max(max(-gc, gc - float3(dims - 1)), float3(0.0));
+        if (max(overN.x, max(overN.y, overN.z)) > 0.5) {
+            float4 farOS = probeParamsBuf[1].gridOriginAndSpacing;
+            float farSpacing = max(farOS.w, 1e-4);
+            gc = (worldPos + backDir * (farSpacing * 0.5) - farOS.xyz) / farSpacing;
+            dims = int3(probeParamsBuf[1].gridDimsAndTotal.xyz);
+            slotOff = dt.w;
+        }
+    }
+    if (dims.x <= 1 || dims.y <= 1 || dims.z <= 1) return float4(0.0);
+    float3 over = max(max(-gc, gc - float3(dims - 1)), float3(0.0));
+    float domainFade = saturate(1.0 - max(max(over.x, max(over.y, over.z)) - 0.5, 0.0) / 1.5);
+    if (domainFade <= 0.0) return float4(0.0);
+
+    int3 cell = clamp(int3(floor(gc + 0.5)), int3(0), dims - 1);
+    uint slotIdx = slotOff + uint(cell.x + dims.x * (cell.y + dims.y * cell.z));
+    if ((asuint(probeSlots[slotIdx].posAndFlags.w) & 3u) != 3u) {
+        cell = clamp(int3(floor(gc + backDir + 0.5)), int3(0), dims - 1);
+        slotIdx = slotOff + uint(cell.x + dims.x * (cell.y + dims.y * cell.z));
+        if ((asuint(probeSlots[slotIdx].posAndFlags.w) & 3u) != 3u) return float4(0.0);
+    }
+    int2 oc = clamp(int2(floor(octEncode(backDir) * 6.0)), int2(0), int2(5));
+    float4 irr = unpackHalf4(probeSlots[slotIdx].irradiance[uint(oc.y * 6 + oc.x)]);
+    return float4(max(irr.rgb, float3(0.0)), saturate(irr.a * domainFade));
+}
+
+// Spec 0336 / ADR 0370 D2: Zero-bias volumetric WorldProbe GI query for translucent VFX puffs/ribbons.
+float4 evaluateWorldProbeVolumetricCascade(StructuredBuffer<WorldProbeSlot> probeSlots, WorldProbeParams params,
+                                           uint slotOffset, float3 worldPos, float3 sampleDir, float backWeight,
+                                           bool fastFar) {
+    float spacing = max(params.gridOriginAndSpacing.w, 1e-4);
+    float3 gridOrigin = params.gridOriginAndSpacing.xyz;
+    int3 dims = int3(params.gridDimsAndTotal.xyz);
+    if (dims.x <= 1 || dims.y <= 1 || dims.z <= 1) return float4(0.0);
+
+    float3 gridCoord = (worldPos - gridOrigin) / spacing;
+    float3 maxGrid = float3(dims - 1);
+    float3 over = max(max(-gridCoord, gridCoord - maxGrid), float3(0.0));
+    float domainFade = saturate(1.0 - max(max(over.x, max(over.y, over.z)) - 0.5, 0.0) / 1.5);
+    if (domainFade <= 0.0) return float4(0.0);
+
+    float3 clampedCoord = clamp(gridCoord, float3(0.0), maxGrid - 1e-4);
+    int3 baseCell = int3(floor(clampedCoord));
+    float3 alpha = clampedCoord - float3(baseCell);
+    float dMax = max(params.probeTuning.x, 1e-3);
+    float gamma = max(params.probeTuning.z, 0.5);
+    float varianceFloor = max(params.probeTuning.w, 1e-5);
+
+    float3 sumIrr = float3(0.0);
+    float sumWeight = 0.0;
+    float sumValid = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        int3 off = int3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+        float3 tr3 = lerp(1.0 - alpha, alpha, float3(off));
+        float trilin = tr3.x * tr3.y * tr3.z;
+        if (trilin <= 1e-6) continue;
+        int3 cell = clamp(baseCell + off, int3(0), dims - 1);
+        uint slotIdx = slotOffset + uint(cell.x + dims.x * (cell.y + dims.y * cell.z));
+        float4 posAndFlags = probeSlots[slotIdx].posAndFlags;
+        if ((asuint(posAndFlags.w) & 3u) != 3u) continue;
+
+        float3 toPoint = worldPos - posAndFlags.xyz;
+        float dist = length(toPoint);
+        float vis = 1.0;
+        if (dist > 1e-5) {
+            float3 probeToPoint = toPoint / dist;
+            float r = saturate(dist / dMax);
+            float2 mom = fastFar ? sampleProbeMomentsNearest(probeSlots, slotIdx, probeToPoint)
+                                 : sampleProbeMoments(probeSlots, slotIdx, probeToPoint);
+            if (r > mom.x) {
+                float variance = max(mom.y - mom.x * mom.x, varianceFloor);
+                float diff = r - mom.x;
+                vis = variance / (variance + diff * diff);
+            }
+        }
+        float baseW = trilin * pow(saturate(vis), gamma);
+        float4 irrF = sampleProbeIrradiance(probeSlots, slotIdx, sampleDir);
+        float4 irrB = sampleProbeIrradiance(probeSlots, slotIdx, -sampleDir);
+        float4 irr = lerp(irrF, irrB, backWeight);
+        float w = baseW * saturate(irr.a);
+        sumIrr += irr.rgb * w;
+        sumWeight += w;
+        sumValid += trilin * saturate(irr.a);
+    }
+    if (sumWeight <= 1e-6) return float4(0.0);
+    return float4(max(sumIrr / sumWeight, float3(0.0)), saturate(sumValid * domainFade));
+}
+
+float4 evaluateWorldProbeVolumetricDualCascade(StructuredBuffer<WorldProbeParams> probeParamsBuf,
+                                               StructuredBuffer<WorldProbeSlot> probeSlots,
+                                               float3 worldPos, float3 sampleDir, float backWeight) {
+    WorldProbeParams wp = probeParamsBuf[0];
+    bool hasFar = (wp.surfaceCacheInfo.w & 4u) != 0u;
+    uint firstCascade = 0u;
+    uint lastCascade = 0u;
+    if (hasFar) {
+        float3 gcNear = (worldPos - wp.gridOriginAndSpacing.xyz) / max(wp.gridOriginAndSpacing.w, 1e-4);
+        float3 overNear = max(max(-gcNear, gcNear - float3(int3(wp.gridDimsAndTotal.xyz) - 1)), float3(0.0));
+        float nearGeo = saturate(1.0 - max(max(overNear.x, max(overNear.y, overNear.z)) - 0.5, 0.0) / 1.5);
+        firstCascade = (nearGeo > 0.001) ? 0u : 1u;
+        lastCascade = (nearGeo < 0.999) ? 1u : 0u;
+    }
+    float4 worldIrr = float4(0.0);
+    [loop]
+    for (uint c = firstCascade; c <= lastCascade; ++c) {
+        WorldProbeParams cp = (c == 0u) ? wp : probeParamsBuf[1];
+        uint slotOff = (c == 0u) ? 0u : wp.gridDimsAndTotal.w;
+        float4 cIrr = evaluateWorldProbeVolumetricCascade(probeSlots, cp, slotOff, worldPos, sampleDir, backWeight,
+                                                          c != 0u);
+        if (c == 0u) {
+            worldIrr = cIrr;
+        } else {
+            float farW = (1.0 - worldIrr.a) * cIrr.a;
+            float combW = worldIrr.a + farW;
+            if (combW > 1e-6) {
+                worldIrr = float4((worldIrr.rgb * worldIrr.a + cIrr.rgb * farW) / combW, saturate(combW));
+            }
+        }
+    }
+    return worldIrr;
+}
+
+// Spec 0336 / ADR 0370 D2: Modulate height-fog in-scattering color from an already-evaluated GI irradiance sample.
+float3 modulateFogColorWithWorldProbe(float3 baseFogColor, float4 volGi, float3 skyAmb) {
+    if (volGi.a <= 1e-4) return baseFogColor;
+    float3 giRad = volGi.rgb / kRomaPi;
+    float skyLum = dot(skyAmb, float3(0.2126, 0.7152, 0.0722));
+    float skyWeight = saturate(skyLum / 0.15);
+    float3 skyRef = max(skyAmb, float3(skyLum * 0.25) + 1e-4);
+    float3 modFactor = lerp(min(giRad, float3(4.0)), clamp(giRad / skyRef, float3(0.0), float3(3.0)), skyWeight);
+    return lerp(baseFogColor, baseFogColor * modFactor, saturate(volGi.a));
+}
+
+// Spec 0336 / ADR 0370 D2: Dual-cascade WorldProbe height-fog in-scattering color (used by VFX shaders).
+float3 evaluateWorldProbeFogColor(StructuredBuffer<WorldProbeParams> probeParamsBuf,
+                                  StructuredBuffer<WorldProbeSlot> probeSlots,
+                                  float3 cameraWorldPos, float3 worldPos, float3 baseFogColor, float3 skyAmb) {
+    float3 fogPos = lerp(cameraWorldPos, worldPos, 0.65);
+    static const float3 kFogDiagDir = float3(0.57735027, 0.57735027, 0.57735027);
+    float4 volGi = evaluateWorldProbeVolumetricDualCascade(probeParamsBuf, probeSlots, fogPos, kFogDiagDir, 0.5);
+    return modulateFogColorWithWorldProbe(baseFogColor, volGi, skyAmb);
+}
+
 // Spec 0287 / ADR 0324 D1: Acyclic 1-frame-lagged Near->Far probe continuation at analytical Near AABB exit.
 float3 evaluateNearToFarContinuation(StructuredBuffer<WorldProbeSlot> prevSlots, WorldProbeParams farParams,
                                      uint farSlotOffset, float3 rayOrigin, float3 dir,

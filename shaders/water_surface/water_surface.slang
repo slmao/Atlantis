@@ -709,7 +709,16 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     // Apply scene height/exponential fog matching deferred resolve.slang.
     if (camera.fog.density > 0.0) {
         float fog = heightFogAmount(input.worldPos);
-        surfaceRgb = surfaceRgb * (1.0 - fog) + camera.fog.color * fog;
+        float3 fogColor = camera.fog.color;
+#ifdef ATLANTIS_WATER_GI
+        if ((push.flags & kWaterFlagProbeGi) != 0u) {
+            float3 fogSkyAmb = ((push.flags & kWaterFlagBlackSky) == 0u)
+                                   ? (max(camera.irradianceSh[0].rgb * 0.282095, float3(0.0)) / kRomaPi)
+                                   : float3(0.0);
+            fogColor = modulateFogColorWithWorldProbe(fogColor, float4(waterDiffuseIrr, waterDiffuseW), fogSkyAmb);
+        }
+#endif
+        surfaceRgb = surfaceRgb * (1.0 - fog) + fogColor * fog;
     }
 
     // Smooth shoreline edge feathering so zero-depth contact never produces jagged triangle intersection seams.

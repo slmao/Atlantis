@@ -24,7 +24,8 @@ groupshared float4 gCandSeedIrrW[64];
 groupshared uint gCandDynMotion[64];
 
 bool isValidSurfelReceiver(float hwDepth, float materialClass, float metallic, float viewDepth) {
-    bool standard = materialClass == 1.0 || materialClass == 2.0 || materialClass == 4.0;
+    float baseClass = baseDeferredMaterialClass(materialClass);
+    bool standard = baseClass == 1.0 || baseClass == 2.0 || baseClass == 4.0;
     return hwDepth < 1.0 && standard && metallic <= 0.95 && isfinite(viewDepth) && viewDepth > 0.0 &&
            viewDepth <= 65000.0;
 }

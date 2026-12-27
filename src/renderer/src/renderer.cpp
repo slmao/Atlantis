@@ -1839,10 +1839,15 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       return dx * dx + dy * dy + dz * dz;
     };
 
+    rhi::Buffer* const vfxGiParams =
+        (opaqueProbe && opaqueProbe->probeWorldGi) ? &opaqueProbe->probeWorldGi->paramsBuffer : nullptr;
+    rhi::Buffer* const vfxGiSlots =
+        (opaqueProbe && opaqueProbe->probeWorldGi) ? &opaqueProbe->probeWorldGi->currProbeBuffer : nullptr;
+
     // Spec 0290 R2 / ADR 0327 D3: hardware-instanced 3D VFX Mesh particles (PremultipliedAlpha).
     if (vfxParticles != nullptr && !vfxParticles->blendMeshBatches.empty()) {
-      drawStats.mainPassDrawCalls +=
-          recordVfxMeshBatches(cmd, cameraUniformBuffer, *vfxParticles, vfxParticles->blendMeshBatches);
+      drawStats.mainPassDrawCalls += recordVfxMeshBatches(cmd, cameraUniformBuffer, *vfxParticles,
+                                                          vfxParticles->blendMeshBatches, vfxGiParams, vfxGiSlots);
     }
 
     // Spec 0278 R2: two-pointer back-to-front merge interleaving scene Blend meshes and Blend VFX particles.
@@ -1862,11 +1867,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
           ++vfxRunEnd;
         }
         drawStats.mainPassDrawCalls +=
-            recordVfxBlendRange(cmd, cameraUniformBuffer, *vfxParticles, vfxBlendIdx, vfxRunEnd);
+            recordVfxBlendRange(cmd, cameraUniformBuffer, *vfxParticles, vfxBlendIdx, vfxRunEnd,
+                                vfxGiParams, vfxGiSlots);
         vfxBlendIdx = vfxRunEnd;
       } else if (vfxRibbonIdx < vfxRibbonCount && ribD >= meshD) {
         drawStats.mainPassDrawCalls += recordVfxRibbonRange(
-            cmd, cameraUniformBuffer, *vfxParticles, vfxParticles->blendRibbonBatches, vfxRibbonIdx, vfxRibbonIdx + 1U);
+            cmd, cameraUniformBuffer, *vfxParticles, vfxParticles->blendRibbonBatches, vfxRibbonIdx, vfxRibbonIdx + 1U,
+            vfxGiParams, vfxGiSlots);
         ++vfxRibbonIdx;
       } else {
         const float barrier = std::max(sprD, ribD);
@@ -1883,7 +1890,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       emitSceneRun(cursor, drawOrder.size());
     }
     if (vfxParticles != nullptr) {
-      drawStats.mainPassDrawCalls += recordVfxAdditiveBatches(cmd, cameraUniformBuffer, *vfxParticles);
+      drawStats.mainPassDrawCalls +=
+          recordVfxAdditiveBatches(cmd, cameraUniformBuffer, *vfxParticles, vfxGiParams, vfxGiSlots);
     }
   };
   if (opaqueProbe) {
@@ -3043,7 +3051,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.reads(blend, shadowMapResource, rhi::ResourceState::ShaderRead);
     if (opaqueProbeAtlas) builder.reads(blend, *opaqueProbeAtlas, rhi::ResourceState::ShaderRead);
     if (deferredBlendReflection) builder.reads(blend, *deferredBlendReflection, rhi::ResourceState::ShaderRead);
-    if (pwCurrProbeRes && !opaqueProbe->blendGiPipelines.empty()) {
+    if (pwCurrProbeRes && (!opaqueProbe->blendGiPipelines.empty() ||
+                           (vfxParticles != nullptr && vfxParticles->hasBlendPassVfx()))) {
       builder.reads(blend, *pwCurrProbeRes, rhi::ResourceState::FragmentStorageRead);
     }
     builder.writes(blend, afterBlend, rhi::ResourceState::ColorAttachmentOutput);
@@ -3168,9 +3177,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       builder.reads(softPass, postResource, rhi::ResourceState::ShaderRead);
     }
     builder.reads(softPass, depthResource, rhi::ResourceState::ShaderRead);
+    if (pwCurrProbeRes) {
+      builder.reads(softPass, *pwCurrProbeRes, rhi::ResourceState::FragmentStorageRead);
+    }
     builder.writes(softPass, softHdr, rhi::ResourceState::ColorAttachmentOutput);
     const std::size_t softInputIdx = postResourceIndex;
-    builder.setExecute(softPass, [&, vfxParticles, softInPlace, softInputIdx, input = postColor](rhi::CommandList& cmd) {
+    builder.setExecute(softPass, [&, vfxParticles, opaqueProbe, softInPlace, softInputIdx, input = postColor](rhi::CommandList& cmd) {
       if (!softInPlace) {
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
         ATL_PROFILE_GPU_SCOPE(cmd, "VFX soft HDR copy");
@@ -3184,7 +3196,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
       ATL_PROFILE_GPU_SCOPE(cmd, "VFX soft particles & ribbons");
 #endif
-      drawStats.mainPassDrawCalls += recordVfxSoftPass(cmd, cameraUniformBuffer, depthTarget, *vfxParticles);
+      rhi::Buffer* const giParams =
+          (opaqueProbe && opaqueProbe->probeWorldGi) ? &opaqueProbe->probeWorldGi->paramsBuffer : nullptr;
+      rhi::Buffer* const giSlots =
+          (opaqueProbe && opaqueProbe->probeWorldGi) ? &opaqueProbe->probeWorldGi->currProbeBuffer : nullptr;
+      drawStats.mainPassDrawCalls +=
+          recordVfxSoftPass(cmd, cameraUniformBuffer, depthTarget, *vfxParticles, giParams, giSlots);
     });
     transientHdrCandidates.push_back(
         {vfxSoftResource, softInPlace ? std::optional<std::size_t>{postResourceIndex} : std::nullopt,
@@ -3260,9 +3277,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.reads(gpuDrawPass, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
     builder.reads(gpuDrawPass, gpuInstRes, rhi::ResourceState::VertexStorageRead);
     builder.reads(gpuDrawPass, gpuIndirectRes, rhi::ResourceState::IndirectArgumentRead);
+    if (pwCurrProbeRes) {
+      builder.reads(gpuDrawPass, *pwCurrProbeRes, rhi::ResourceState::FragmentStorageRead);
+    }
     builder.writes(gpuDrawPass, gpuHdr, rhi::ResourceState::ColorAttachmentOutput);
     const std::size_t gpuInputIdx = postResourceIndex;
-    builder.setExecute(gpuDrawPass, [&, vfxParticles, gpuVfxInPlace, gpuInputIdx, input = postColor](rhi::CommandList& cmd) {
+    builder.setExecute(gpuDrawPass, [&, vfxParticles, opaqueProbe, gpuVfxInPlace, gpuInputIdx, input = postColor](rhi::CommandList& cmd) {
       if (!gpuVfxInPlace) {
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
         ATL_PROFILE_GPU_SCOPE(cmd, "VFX GPU HDR copy");
@@ -3276,7 +3296,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
       ATL_PROFILE_GPU_SCOPE(cmd, "VFX GPU indirect particles");
 #endif
-      drawStats.mainPassDrawCalls += recordVfxGpuDrawPass(cmd, cameraUniformBuffer, *vfxParticles);
+      rhi::Buffer* const giParams =
+          (opaqueProbe && opaqueProbe->probeWorldGi) ? &opaqueProbe->probeWorldGi->paramsBuffer : nullptr;
+      rhi::Buffer* const giSlots =
+          (opaqueProbe && opaqueProbe->probeWorldGi) ? &opaqueProbe->probeWorldGi->currProbeBuffer : nullptr;
+      drawStats.mainPassDrawCalls +=
+          recordVfxGpuDrawPass(cmd, cameraUniformBuffer, *vfxParticles, giParams, giSlots);
     });
     transientHdrCandidates.push_back(
         {vfxGpuResourceBase + 2U, gpuVfxInPlace ? std::optional<std::size_t>{postResourceIndex} : std::nullopt,

@@ -170,6 +170,7 @@ struct VfxGpuComputeBatch {
   std::uint32_t proceduralShape = 0U;    // 0..3
   bool premultipliedAlpha = true;
   rhi::Pipeline* pipeline = nullptr;     // nullptr selects gpuBlendPipeline / gpuAdditivePipeline
+  rhi::Pipeline* giPipeline = nullptr;   // Spec 0336: optional WorldProbe GI variant (b10/b11 Frag RO SSBOs)
   const rhi::SampledTexture* texture = nullptr;
   const rhi::Sampler* sampler = nullptr;
   float lightingInfluence = 0.0f;
@@ -183,6 +184,7 @@ struct VfxBlendParticleRef {
   std::uint32_t renderMode = 0U;
   std::uint32_t proceduralShape = 0U;
   rhi::Pipeline* pipeline = nullptr;             // nullptr selects default blendPipeline (or softBlendPipeline)
+  rhi::Pipeline* giPipeline = nullptr;           // Spec 0336: optional WorldProbe GI variant
   const rhi::SampledTexture* texture = nullptr;  // nullptr selects defaultWhiteTexture
   const rhi::Sampler* sampler = nullptr;         // nullptr selects defaultSampler
   float lightingInfluence = 0.0f;
@@ -196,6 +198,7 @@ struct VfxAdditiveBatch {
   std::uint32_t renderMode = 0U;
   std::uint32_t proceduralShape = 0U;
   rhi::Pipeline* pipeline = nullptr;             // nullptr selects default additivePipeline (or softAdditivePipeline)
+  rhi::Pipeline* giPipeline = nullptr;           // Spec 0336: optional WorldProbe GI variant
   const rhi::SampledTexture* texture = nullptr;  // nullptr selects defaultWhiteTexture
   const rhi::Sampler* sampler = nullptr;         // nullptr selects defaultSampler
   float lightingInfluence = 0.0f;
@@ -209,6 +212,7 @@ struct VfxRibbonBatch {
   std::uint32_t indexCount = 0U;
   bool premultipliedAlpha = true;
   rhi::Pipeline* pipeline = nullptr;
+  rhi::Pipeline* giPipeline = nullptr;           // Spec 0336: optional WorldProbe GI variant
   const rhi::SampledTexture* texture = nullptr;
   const rhi::Sampler* sampler = nullptr;
   float lightingInfluence = 0.0f;
@@ -224,6 +228,7 @@ struct VfxMeshBatch {
   rhi::Buffer* vertexBuffer = nullptr;
   rhi::Buffer* indexBuffer = nullptr;
   rhi::Pipeline* pipeline = nullptr;
+  rhi::Pipeline* giPipeline = nullptr;           // Spec 0336: optional WorldProbe GI variant
   const rhi::SampledTexture* texture = nullptr;
   const rhi::Sampler* sampler = nullptr;
   float lightingInfluence = 0.0f;
@@ -287,6 +292,14 @@ struct VfxRenderInput {
   rhi::Pipeline* gpuAdditivePipeline = nullptr;    // vfx_gpu_particle (Additive, depthTest=true, depthWrite=false)
   std::span<const VfxGpuComputeBatch> gpuBatches{};
 
+  // Spec 0336 / ADR 0370 D3: optional default WorldProbe GI fallback pipelines (b10/b11 Frag RO SSBOs).
+  rhi::Pipeline* blendGiPipeline = nullptr;
+  rhi::Pipeline* additiveGiPipeline = nullptr;
+  rhi::Pipeline* softBlendGiPipeline = nullptr;
+  rhi::Pipeline* softAdditiveGiPipeline = nullptr;
+  rhi::Pipeline* gpuBlendGiPipeline = nullptr;
+  rhi::Pipeline* gpuAdditiveGiPipeline = nullptr;
+
   [[nodiscard]] bool hasBlendPassVfx() const noexcept {
     return !blendParticles.empty() || !additiveBatches.empty() ||
            !blendRibbonBatches.empty() || !additiveRibbonBatches.empty() ||
@@ -339,24 +352,34 @@ inline constexpr std::uint32_t kVfxQuadIndexCount = 6U;
 
 // Records one contiguous range of hard-edge PremultipliedAlpha particles [beginIdx, endIdx) from blendParticles.
 [[nodiscard]] std::uint32_t recordVfxBlendRange(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
-                                                const VfxRenderInput& vfx, std::size_t beginIdx, std::size_t endIdx);
+                                                const VfxRenderInput& vfx, std::size_t beginIdx, std::size_t endIdx,
+                                                rhi::Buffer* giProbeParams = nullptr,
+                                                rhi::Buffer* giProbeSlots = nullptr);
 
 // Records all hard-edge state-sorted Additive VFX batches.
 [[nodiscard]] std::uint32_t recordVfxAdditiveBatches(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
-                                                     const VfxRenderInput& vfx);
+                                                     const VfxRenderInput& vfx,
+                                                     rhi::Buffer* giProbeParams = nullptr,
+                                                     rhi::Buffer* giProbeSlots = nullptr);
 
 // Records one range of hard-edge CPU Ribbon batches [beginIdx, endIdx).
 [[nodiscard]] std::uint32_t recordVfxRibbonRange(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
                                                  const VfxRenderInput& vfx, std::span<const VfxRibbonBatch> batches,
-                                                 std::size_t beginIdx, std::size_t endIdx);
+                                                 std::size_t beginIdx, std::size_t endIdx,
+                                                 rhi::Buffer* giProbeParams = nullptr,
+                                                 rhi::Buffer* giProbeSlots = nullptr);
 
 // Records hardware-instanced 3D VFX Mesh particle batches (Spec 0290 R2 / ADR 0327 D3).
 [[nodiscard]] std::uint32_t recordVfxMeshBatches(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
-                                                 const VfxRenderInput& vfx, std::span<const VfxMeshBatch> batches);
+                                                 const VfxRenderInput& vfx, std::span<const VfxMeshBatch> batches,
+                                                 rhi::Buffer* giProbeParams = nullptr,
+                                                 rhi::Buffer* giProbeSlots = nullptr);
 
 // Records all Depth Soft Particles & Soft Ribbons inside the vfx_soft_particles pass (depthTarget in ShaderRead).
 [[nodiscard]] std::uint32_t recordVfxSoftPass(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
-                                              const rhi::Texture& depthTarget, const VfxRenderInput& vfx);
+                                              const rhi::Texture& depthTarget, const VfxRenderInput& vfx,
+                                              rhi::Buffer* giProbeParams = nullptr,
+                                              rhi::Buffer* giProbeSlots = nullptr);
 
 // Records GPU Compute particle simulation dispatches inside vfx_gpu_sim (depthTarget in ComputeShaderSampledRead).
 void recordVfxGpuSimPass(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
@@ -364,6 +387,8 @@ void recordVfxGpuSimPass(rhi::CommandList& commandList, rhi::Buffer& cameraUnifo
 
 // Records GPU Compute SSBO-driven instanced sprite batches inside vfx_gpu_particles (gpuInstanceBuffer in VertexStorageRead).
 [[nodiscard]] std::uint32_t recordVfxGpuDrawPass(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
-                                                 const VfxRenderInput& vfx);
+                                                 const VfxRenderInput& vfx,
+                                                 rhi::Buffer* giProbeParams = nullptr,
+                                                 rhi::Buffer* giProbeSlots = nullptr);
 
 }  // namespace atlantis::renderer
