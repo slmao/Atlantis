@@ -235,6 +235,18 @@ internal static class Program
                 case "m2a-prototype-live":
                     TestM2APrototypeLive(opts);
                     break;
+                case "physics3d-layout-and-scheduling":
+                    Physics3DTests.TestLayoutAndScheduling(opts);
+                    break;
+                case "physics3d-playground-headless":
+                    Physics3DTests.TestPlaygroundHeadless(opts);
+                    break;
+                case "physics3d-playground-live":
+                    Physics3DTests.TestPlaygroundLive(opts);
+                    break;
+                case "physics3d-stress-1000":
+                    Physics3DTests.TestStress1000Boxes(opts);
+                    break;
                 case "generate-ruins-replays":
                     GenerateRuinsAdventureReplays(opts);
                     break;

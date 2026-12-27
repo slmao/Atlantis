@@ -47,6 +47,8 @@ internal unsafe struct NativeGuid
             return new AssetGuid(new Guid(new ReadOnlySpan<byte>(ptr, 16), bigEndian: true));
         }
     }
+
+    public EntityGuid ToEntity() => new(ToAsset().Value);
 }
 
 [StructLayout(LayoutKind.Sequential)]

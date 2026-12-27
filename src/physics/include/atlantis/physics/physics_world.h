@@ -1,0 +1,54 @@
+#pragma once
+
+#include <atlantis/physics/physics_types.h>
+#include <atlantis/result.h>
+
+#include <cstdint>
+#include <memory>
+#include <span>
+
+namespace atlantis::physics {
+
+// Reports whether native Jolt Physics support was compiled into this binary.
+[[nodiscard]] bool isPhysicsBackendAvailable() noexcept;
+
+// Independent deterministic 3D physics world backed privately by Jolt Physics (ADR 0378 D2).
+// All calls on a given PhysicsWorld instance must execute on its owning thread.
+class PhysicsWorld {
+ public:
+  [[nodiscard]] static Result<std::unique_ptr<PhysicsWorld>, PhysicsError> create(
+      const PhysicsWorldConfig& config);
+
+  ~PhysicsWorld();
+  PhysicsWorld(const PhysicsWorld&) = delete;
+  PhysicsWorld& operator=(const PhysicsWorld&) = delete;
+  PhysicsWorld(PhysicsWorld&&) noexcept;
+  PhysicsWorld& operator=(PhysicsWorld&&) noexcept;
+
+  [[nodiscard]] std::uint32_t worldId() const noexcept;
+  [[nodiscard]] const PhysicsWorldConfig& config() const noexcept;
+
+  // Atomically pre-validates all commands before mutating world state; writes minted handles to outHandles when non-empty.
+  [[nodiscard]] Result<std::uint32_t, PhysicsError> applyCommands(
+      std::span<const PhysicsCommand> commands,
+      std::span<BodyHandle> outHandles = {},
+      std::uint32_t* outFailedIndex = nullptr);
+
+  // Advances simulation by one fixed step; enforces single execution per strictly advancing tickIndex.
+  [[nodiscard]] Result<std::uint32_t, PhysicsError> step(float fixedDt, std::uint64_t tickIndex);
+
+  // Copies deterministic handle-sorted changed body states without re-simulating; returns BufferTooSmall with *outRequired if undersized.
+  [[nodiscard]] Result<std::uint32_t, PhysicsError> readChanges(
+      std::span<BodyState> outStates,
+      std::uint32_t* outRequired = nullptr) const;
+
+  [[nodiscard]] PhysicsWorldStats stats() const noexcept;
+
+ private:
+  struct Impl;
+  explicit PhysicsWorld(std::unique_ptr<Impl> impl) noexcept;
+
+  std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace atlantis::physics

@@ -1,0 +1,5 @@
+atlantis_asset_catalog_source_version: 1
+entry_count: 3
+asset: guid=34400000-0000-4000-8000-000000000002 type=mesh root=assets path=meshes/box.mesh.txt
+asset: guid=34400000-0000-4000-8000-000000000003 type=mesh root=assets path=meshes/ground.mesh.txt
+asset: guid=34400000-0000-4000-8000-000000000001 type=scene root=assets path=scenes/stack_playground.scene.txt

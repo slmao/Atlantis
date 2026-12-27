@@ -1,5 +1,7 @@
 #include <atlantis/runtime_capi/atlantis_runtime_capi.h>
 
+#include "capi_error_internal.h"
+
 #include <atlantis/asset_system/asset_catalog.h>
 #include <atlantis/asset_system/asset_guid.h>
 #include <atlantis/connection/runtime_connection.h>
@@ -52,11 +54,10 @@ namespace {
 
 thread_local std::string g_lastError;
 
-void clearLastError() { g_lastError.clear(); }
+void clearLastError() { atlantis::capi::detail::clearLastError(); }
 
 int32_t failWith(AtlantisResult code, std::string message) {
-  g_lastError = std::move(message);
-  return static_cast<int32_t>(code);
+  return atlantis::capi::detail::failWith(code, std::move(message));
 }
 
 [[nodiscard]] bool isNonEmpty(const char* text) noexcept { return text != nullptr && text[0] != '\0'; }
@@ -640,6 +641,17 @@ void observePlatformEvent(const atlantis::platform::PlatformEvent& event, void* 
 }
 
 }  // namespace
+
+namespace atlantis::capi::detail {
+
+void clearLastError() noexcept { g_lastError.clear(); }
+
+int32_t failWith(AtlantisResult code, std::string message) {
+  g_lastError = std::move(message);
+  return static_cast<int32_t>(code);
+}
+
+}  // namespace atlantis::capi::detail
 
 extern "C" {
 

@@ -178,7 +178,7 @@ Plan → Human Review.
   infrastructure, and don't skip headless once windowed is working — see
   [docs/process/testing-strategy.md](docs/process/testing-strategy.md).
 - **Target platforms — Primary: Windows (`win-x64`) and Android (`arm64-v8a`). Secondary: Linux (`linux-x64`, Headless & AI Ecosystem)** per [Spec 0327](docs/specs/0327-linux-headless-platform-and-ai-ecosystem.md) and [ADR 0361](docs/adr/0361-linux-headless-platform-policy-and-wsi-free-runtime.md) (native C++20 libraries, Forward/Deferred/Compute offscreen Vulkan rendering, `atlantis_runtime --headless`, `libatlantis_runtime_capi.so`, CLI/tools, `.NET 10` SDK, `Atlantis.Mcp`, and `atlantis_linux_sdk_dist`; Linux desktop X11/Wayland WSI, hardware audio backends, and Linux `Atlantis.Editor` remain deferred to dedicated follow-up Specs). **Future: iOS** (not started, not designed; graphics backend MoltenVK vs. native Metal remains undecided; future managed C# hosting keeps `.NET for iOS` Mono AOT + Interpreter hot-update viability per ADR 0243). **Web** is a deferred future candidate and must not shape Phase 1 abstractions.
-- **Linux Stage 1 scope discipline:** Linux builds must remain headless-only and free of X11/Wayland/desktop-windowing or new third-party dependencies until a Stage 2 Linux desktop Spec is approved; see [docs/process/ci-strategy.md](docs/process/ci-strategy.md) and [docs/process/linux-wsl-setup.md](docs/process/linux-wsl-setup.md).
+- **Linux Stage 1 scope discipline:** Linux builds must remain headless-only and free of X11/Wayland/desktop-windowing or new third-party dependencies — except the narrowly approved CPU-only Jolt Physics static library per [ADR 0378](docs/adr/0378-jolt-physics3d-module-capi-and-linux-stage1-amendment.md) D5 — until a Stage 2 Linux desktop Spec is approved; see [docs/process/ci-strategy.md](docs/process/ci-strategy.md) and [docs/process/linux-wsl-setup.md](docs/process/linux-wsl-setup.md).
 - **CI:** Automated Linux headless CI (`.github/workflows/linux-ci.yml`, `ubuntu-24.04` + GCC 13 + Mesa `lavapipe` + Fatal VVL + relocated SDK Tier 3) is active per [Spec 0333](docs/specs/0333-linux-headless-ci-pipeline.md) and [ADR 0367](docs/adr/0367-linux-headless-ci-pipeline-and-fetchcontent-caching.md); Windows and Android CI remain deferred to dedicated Specs. See [docs/process/ci-strategy.md](docs/process/ci-strategy.md).
 - GPU-driven rendering, neural rendering/shading, 3D Gaussian Splatting,
   and world-model workloads are **future phases**. Do not start
@@ -217,7 +217,7 @@ none should ever need to contradict these:
 
 ## Module boundaries
 
-Top-level modules: **Atlantis Core, Atlantis Platform, Atlantis RHI,
+Top-level modules: **Atlantis Core, Atlantis Physics, Atlantis Platform, Atlantis RHI,
 Atlantis Vulkan Backend, Atlantis RenderGraph, Atlantis Renderer, Atlantis
 Shader System, Atlantis Asset System, Atlantis World, Atlantis Connection,
 Atlantis Authoring, Atlantis Remote, Atlantis CLI, Atlantis Editor, Atlantis

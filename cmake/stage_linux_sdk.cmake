@@ -136,6 +136,10 @@ endif()
 
 file(COPY_FILE "${SDK_PROPS}" "${DIST_ROOT}/sdk/dotnet/Atlantis.Sdk.props")
 file(COPY "${TEMPLATE_DIR}" DESTINATION "${DIST_ROOT}/templates")
+if(DEFINED JOLT_LICENSE_PATH AND NOT "${JOLT_LICENSE_PATH}" STREQUAL "" AND EXISTS "${JOLT_LICENSE_PATH}")
+  file(MAKE_DIRECTORY "${DIST_ROOT}/third_party/JoltPhysics")
+  file(COPY_FILE "${JOLT_LICENSE_PATH}" "${DIST_ROOT}/third_party/JoltPhysics/LICENSE")
+endif()
 
 string(CONCAT _manifest_content "{\n"
   "  \"schemaVersion\": 1,\n"

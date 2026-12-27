@@ -1,10 +1,10 @@
 # Spec 0344: 3D Physics Foundation (P0 — Jolt Physics Core, C ABI v1.33 & Deterministic Replay)
 
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** AI Agent
 - **Created:** 2026-12-28
 - **Related Plan(s):** [Plan 0344](../plans/0344-physics3d-jolt-p0-foundation.md)
-- **Approval:** pending
+- **Approval:** Approved by human reviewer (slmao, 2026-12-28, merged [PR #771](https://github.com/slmao/Atlantis/pull/771))
 - **Related ADR(s):** [ADR 0378](../adr/0378-jolt-physics3d-module-capi-and-linux-stage1-amendment.md)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).

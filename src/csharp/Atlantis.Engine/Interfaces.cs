@@ -117,6 +117,8 @@ public interface IGameContext
     ILightView Lights => EmptyLightView.Instance;
     // Hardware-instanced vegetation wind sway controls (Spec 0298 R5 / ADR 0333).
     IWindView Wind => EmptyWindView.Instance;
+    // Opt-in native Jolt 3D physics world (Spec 0344 R4 / ADR 0378 D4; disabled unless module implements IPhysics3DModule).
+    IPhysics3DView Physics3D => DisabledPhysics3DView.Instance;
     IAudioView Audio { get; }
     ISceneManager Scenes { get; }
     ISaveStore Saves { get; }
