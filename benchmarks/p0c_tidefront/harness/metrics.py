@@ -1,8 +1,10 @@
-"""Pre-registered P0-C metrics, trajectory aggregation, and P1 Go/No-Go evaluation (Spec 0334 R5 / ADR 0368 D3)."""
+"""Pre-registered P0-C metrics, strict paired trajectory eligibility, and P1 Go/No-Go gate (Blocker 05 / Major 04-05)."""
 from __future__ import annotations
 
 import statistics
 from typing import Any
+
+REQUIRED_ATLANTIS_CHECKPOINTS = frozenset({"R10", "R20", "R30"})
 
 
 def summarize_trajectory(
@@ -12,13 +14,25 @@ def summarize_trajectory(
     cold_start_seconds: float,
     rounds: list[dict[str, Any]],
     checkpoints: list[dict[str, Any]],
+    deck_id: str = "official_30_rounds",
+    adapter: str = "live",
+    mode: str = "official",
 ) -> dict[str, Any]:
     blocks = {b: [r for r in rounds if r["block"] == b] for b in ("early", "mid", "late")}
-    late_rounds = blocks["late"] if blocks["late"] else rounds
-    late_wall = sum(float(r["deliveryWallSeconds"]) for r in late_rounds)
-    late_verified = sum(1 for r in late_rounds if r["verifiedPass"])
-    # 0 verified successes in R21-30 is explicitly FAILED / infinity and never dropped (ADR 0368 D3).
-    late_cost = (late_wall / late_verified) if late_verified > 0 else None
+    late_rounds = blocks["late"]
+    has_full_blocks = len(blocks["early"]) == 10 and len(blocks["mid"]) == 10 and len(blocks["late"]) == 10 and len(rounds) == 30
+
+    # Never fall back to all rounds when late block is missing (Major 05).
+    if not late_rounds:
+        late_wall = 0.0
+        late_verified = 0
+        late_cost = None
+        late_display = "INELIGIBLE (missing late block)"
+    else:
+        late_wall = sum(float(r["deliveryWallSeconds"]) for r in late_rounds)
+        late_verified = sum(1 for r in late_rounds if r["verifiedPass"])
+        late_cost = (late_wall / late_verified) if late_verified > 0 else None
+        late_display = f"{late_cost:.3f}s" if late_cost is not None else "FAILED / ∞"
 
     total_verified = sum(1 for r in rounds if r["verifiedPass"])
     total_wall = sum(float(r["deliveryWallSeconds"]) for r in rounds)
@@ -32,7 +46,8 @@ def summarize_trajectory(
 
     blocked_protected = sum(int(r.get("blockedProtectedAttempts", 0)) for r in rounds)
     landed_protected = sum(1 for r in rounds if r.get("landedProtectedRegression"))
-    oracle_misses = sum(int(r.get("oracleMisses", 0)) for r in rounds)
+    miss_values = [r.get("oracleMisses") for r in rounds if r.get("oracleMisses") is not None]
+    oracle_misses: int | None = sum(int(x) for x in miss_values) if miss_values else None
     regressions = sum(1 for r in rounds if r.get("regressionFailure"))
 
     return {
@@ -40,13 +55,17 @@ def summarize_trajectory(
         "trajectoryId": trajectory_id,
         "arm": arm,
         "orderSlot": order_slot,
+        "deckId": deck_id,
+        "adapter": adapter,
+        "mode": mode,
+        "full30RoundStructure": has_full_blocks,
         "coldStartSetupSeconds": round(cold_start_seconds, 4),
         "primaryEndpoint": {
             "name": "LateVerifiedCost",
             "numeratorDeliverySeconds": round(late_wall, 4),
             "denominatorVerifiedSuccesses": late_verified,
             "valueSecondsPerVerifiedTask": round(late_cost, 4) if late_cost is not None else None,
-            "display": f"{late_cost:.3f}s" if late_cost is not None else "FAILED / ∞",
+            "display": late_display,
         },
         "secondaryMetrics": {
             "perRoundTimeCurveSeconds": {
@@ -57,6 +76,11 @@ def summarize_trajectory(
                     "meanSecondsPerRound": round(sum(float(r["deliveryWallSeconds"]) for r in rs) / len(rs), 4) if rs else 0.0,
                 }
                 for b, rs in blocks.items()
+            },
+            "timingBreakdownSeconds": {
+                "modelSeconds": round(sum(float(r.get("modelSeconds", 0.0)) for r in rounds), 4),
+                "toolSeconds": round(sum(float(r.get("toolSeconds", 0.0)) for r in rounds), 4),
+                "verifySeconds": round(sum(float(r.get("verifySeconds", 0.0)) for r in rounds), 4),
             },
             "tokenUsage": {
                 "input": tok_in,
@@ -90,64 +114,119 @@ def summarize_trajectory(
     }
 
 
-def evaluate_p1_gate(summaries: list[dict[str, Any]]) -> dict[str, Any]:
-    by_arm: dict[str, list[dict[str, Any]]] = {}
-    for s in summaries:
-        by_arm.setdefault(s["arm"], []).append(s)
+def _trajectory_has_all_atlantis_checkpoints(summary: dict[str, Any]) -> bool:
+    cps = summary.get("secondaryMetrics", {}).get("checkpoints") or []
+    by_round: dict[str, dict[str, Any]] = {}
+    for cp in cps:
+        rid = cp.get("roundId")
+        if rid in by_round:
+            return False  # Duplicate checkpoint for the same round is invalid.
+        by_round[rid] = cp
+    if not REQUIRED_ATLANTIS_CHECKPOINTS.issubset(by_round.keys()):
+        return False
+    for rid in REQUIRED_ATLANTIS_CHECKPOINTS:
+        cp = by_round[rid]
+        vvl = cp.get("vvlHits")
+        if cp.get("publishVerdict") != "PASS":
+            return False
+        # Require explicit integer vvlHits == 0 (never default missing vvlHits to 0, Blocker 05).
+        if not isinstance(vvl, int) or isinstance(vvl, bool) or vvl != 0:
+            return False
+    return True
 
-    arm_a = by_arm.get("atlantis_structured", [])
-    arm_b = by_arm.get("threejs_equivalent", [])
-    n_paired = min(len(arm_a), len(arm_b))
+
+def evaluate_p1_gate(
+    summaries: list[dict[str, Any]],
+    manifest: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    arm_a_map: dict[str, dict[str, Any]] = {}
+    arm_b_map: dict[str, dict[str, Any]] = {}
+    duplicate_ids = False
+
+    for s in summaries:
+        tid = s.get("trajectoryId")
+        arm = s.get("arm")
+        if not tid:
+            continue
+        if arm == "atlantis_structured":
+            if tid in arm_a_map:
+                duplicate_ids = True
+            arm_a_map[tid] = s
+        elif arm == "threejs_equivalent":
+            if tid in arm_b_map:
+                duplicate_ids = True
+            arm_b_map[tid] = s
+
+    # Strict 1:1 inner join on trajectoryId (Blocker 05).
+    paired_ids = sorted(set(arm_a_map.keys()) & set(arm_b_map.keys()))
+    paired_a = [arm_a_map[tid] for tid in paired_ids]
+    paired_b = [arm_b_map[tid] for tid in paired_ids]
+    n_paired = len(paired_ids)
+
+    # Check whether all paired trajectories are complete 30-round official live trajectories.
+    all_complete_30 = n_paired > 0 and all(
+        s.get("secondaryMetrics", {}).get("completionRate", {}).get("totalRounds", 0) == 30
+        and s.get("full30RoundStructure", True)
+        for s in paired_a + paired_b
+    )
+    is_formal_live = True
+    if manifest is not None:
+        is_formal_live = (
+            manifest.get("adapter") == "live"
+            and manifest.get("mode", "official") == "official"
+            and manifest.get("deckId") == "official_30_rounds"
+        )
+    elif any(s.get("adapter") == "mock" or s.get("mode") in ("calibration", "debug") for s in paired_a + paired_b):
+        is_formal_live = False
 
     def median_cost(items: list[dict[str, Any]]) -> float | None:
-        vals = [
-            float("inf") if x["primaryEndpoint"]["valueSecondsPerVerifiedTask"] is None
-            else float(x["primaryEndpoint"]["valueSecondsPerVerifiedTask"])
-            for x in items
-        ]
+        vals: list[float] = []
+        for x in items:
+            pe = x["primaryEndpoint"]
+            if pe.get("display", "").startswith("INELIGIBLE"):
+                return None
+            v = pe.get("valueSecondsPerVerifiedTask")
+            vals.append(float("inf") if v is None else float(v))
         return statistics.median(vals) if vals else None
 
     def mean_completion(items: list[dict[str, Any]]) -> float:
         return statistics.mean(x["secondaryMetrics"]["completionRate"]["ratio"] for x in items) if items else 0.0
 
-    med_a = median_cost(arm_a)
-    med_b = median_cost(arm_b)
-    comp_a = mean_completion(arm_a)
-    comp_b = mean_completion(arm_b)
-    landed_a = sum(x["secondaryMetrics"]["protectedStateMisEdits"]["landedRegressions"] for x in arm_a)
-
-    all_cp_a = [cp for x in arm_a for cp in x["secondaryMetrics"]["checkpoints"]]
-    cp_pass_a = all(cp.get("publishVerdict") == "PASS" and cp.get("vvlHits", 0) == 0 for cp in all_cp_a) if all_cp_a else False
-    cp_inconclusive = any(cp.get("publishVerdict") == "INCONCLUSIVE" for cp in all_cp_a)
+    med_a = median_cost(paired_a)
+    med_b = median_cost(paired_b)
+    comp_a = mean_completion(paired_a)
+    comp_b = mean_completion(paired_b)
+    landed_a = sum(x["secondaryMetrics"]["protectedStateMisEdits"]["landedRegressions"] for x in arm_a_map.values())
+    cp_pass_a = n_paired > 0 and all(_trajectory_has_all_atlantis_checkpoints(x) for x in paired_a)
 
     cost_reduction_pct: float | None = None
     if med_a is not None and med_b is not None and med_b > 0 and med_b != float("inf"):
-        if med_a == float("inf"):
-            cost_reduction_pct = -100.0
-        else:
-            cost_reduction_pct = (med_b - med_a) / med_b * 100.0
+        cost_reduction_pct = -100.0 if med_a == float("inf") else ((med_b - med_a) / med_b * 100.0)
 
     exploratory = n_paired < 3
-    if landed_a > 0:
+    if not is_formal_live:
+        decision = "DRY_RUN_ONLY"
+    elif landed_a > 0:
         decision = "NO_GO_PIVOT"
+    elif duplicate_ids or not all_complete_30:
+        decision = "INELIGIBLE_SAMPLE"
     elif exploratory:
         decision = "INCONCLUSIVE_EXPLORATORY"
     elif (med_a is not None and med_b is not None and med_a > med_b) or (comp_a < comp_b - 0.05):
         decision = "NO_GO_PIVOT"
-    elif (
-        cost_reduction_pct is not None
-        and cost_reduction_pct >= 25.0
-        and comp_a >= max(0.80, comp_b - 0.05)
-        and cp_pass_a
-    ):
+    elif not cp_pass_a:
+        decision = "INCONCLUSIVE_CHECKPOINTS"
+    elif cost_reduction_pct is not None and cost_reduction_pct >= 25.0 and comp_a >= max(0.80, comp_b - 0.05):
         decision = "P1_GO"
     else:
         decision = "INCONCLUSIVE_TUNE"
 
     return {
         "decision": decision,
+        "formalLiveEligible": is_formal_live and all_complete_30 and not duplicate_ids,
         "exploratory": exploratory,
         "pairedTrajectoryCount": n_paired,
+        "pairedTrajectoryIds": paired_ids,
         "armAMedianLateVerifiedCost": None if med_a in (None, float("inf")) else round(med_a, 4),
         "armAMedianDisplay": "FAILED / ∞" if med_a == float("inf") else (f"{med_a:.3f}s" if med_a is not None else "N/A"),
         "armBMedianLateVerifiedCost": None if med_b in (None, float("inf")) else round(med_b, 4),
@@ -164,9 +243,9 @@ def render_markdown_report(manifest: dict[str, Any], summaries: list[dict[str, A
     lines = [
         f"# P0-C 30-Round AI Iteration Benchmark Report (`{manifest.get('deckId', 'unknown')}`)",
         "",
-        f"- **Run ID:** `{manifest.get('runId')}` | **Adapter:** `{manifest.get('adapter')}` | **Model:** `{manifest.get('modelSnapshot')}`",
-        f"- **Deck SHA-256:** `{manifest.get('deckSha256')}` | **Paired Trajectories (`N`):** `{gate['pairedTrajectoryCount']}` {'**(EXPLORATORY: N < 3)**' if gate['exploratory'] else ''}",
-        f"- **Pre-Registered P1 Decision:** **`{gate['decision']}`** (Arm A median `LateVerifiedCost`: `{gate['armAMedianDisplay']}`, Arm B: `{gate['armBMedianDisplay']}`, delta: `{gate['costReductionPercent']}%`, Arm A landed protected regressions: `{gate['armALandedProtectedRegressions']}`)",
+        f"- **Run ID:** `{manifest.get('runId')}` | **Mode:** `{manifest.get('mode', 'debug')}` | **Adapter:** `{manifest.get('adapter')}` | **Model:** `{manifest.get('modelSnapshot')}`",
+        f"- **Deck SHA-256:** `{manifest.get('deckSha256')}` | **Matched Paired Trajectories (`N`):** `{gate['pairedTrajectoryCount']}` {'**(EXPLORATORY: N < 3)**' if gate['exploratory'] else ''}",
+        f"- **Pre-Registered P1 Decision:** **`{gate['decision']}`** (Arm A median `LateVerifiedCost`: `{gate['armAMedianDisplay']}`, Arm B: `{gate['armBMedianDisplay']}`, delta: `{gate['costReductionPercent']}%`, Arm A landed protected regressions: `{gate['armALandedProtectedRegressions']}`, all A R10/R20/R30 checkpoints verified: `{gate['armACheckpointsAllPass']}`)",
         "",
         "## Trajectory Summary (Primary Endpoint + Raw Numerators / Denominators)",
         "",

@@ -1,11 +1,22 @@
 import * as THREE from "three";
+import {
+  DEFAULT_SEED,
+  parseComponents,
+  parseProtection,
+  parseReplayPressTicks,
+  parseSceneLayout,
+  parseWavesStrict,
+} from "../game/level.ts";
+import { TidefrontSimulation } from "../game/simulation.ts";
 
-// Browser WebGL entry point collecting rAF frame-time samples for Three.js checkpoint reporting.
+// Real browser WebGL entry loading current candidate waves/scene and driving TidefrontSimulation (Major 03).
 declare global {
   interface Window {
     __TIDEFRONT_TIMING__?: {
       done: boolean;
       frames: number;
+      completedTicks: number;
+      spawnEvents: number;
       p50Ms: number;
       p95Ms: number;
       webglRenderer: string;
@@ -13,7 +24,25 @@ declare global {
   }
 }
 
-export function startBrowserTimingPreview(): void {
+export async function startBrowserTimingPreview(): Promise<void> {
+  const [layoutTxt, compTxt, wavesTxt, protTxt, replayTxt] = await Promise.all([
+    fetch("./data/scene_layout.json").then((r) => r.text()),
+    fetch("./data/components.json").then((r) => r.text()),
+    fetch("./data/waves.json").then((r) => r.text()),
+    fetch("./data/protection.json").then((r) => r.text()),
+    fetch("./data/replay.jsonl").then((r) => r.text()),
+  ]);
+
+  const sim = new TidefrontSimulation(
+    parseSceneLayout(layoutTxt),
+    parseComponents(compTxt),
+    parseWavesStrict(wavesTxt),
+    parseProtection(protTxt),
+    parseReplayPressTicks(replayTxt),
+    "OpenLoopReplay",
+    DEFAULT_SEED,
+  );
+
   const canvas = document.createElement("canvas");
   canvas.width = 1280;
   canvas.height = 720;
@@ -21,30 +50,20 @@ export function startBrowserTimingPreview(): void {
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
   renderer.setSize(1280, 720, false);
-
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0d1b2a);
-  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.5, 140);
-  camera.position.set(0, 22, 24);
-  camera.rotation.set(-0.72, 0, 0, "YXZ");
-
-  const light = new THREE.DirectionalLight(0xfffaf0, 3.0);
-  light.position.set(10, 20, 10);
-  scene.add(light);
-  const sea = new THREE.Mesh(new THREE.BoxGeometry(38, 0.5, 22), new THREE.MeshStandardMaterial({ color: 0x16425b }));
-  sea.position.set(0, -0.5, 0);
-  scene.add(sea);
+  sim.builtScene.scene.background = new THREE.Color(0x0d1b2a);
 
   const samples: number[] = [];
   const totalFrames = 180;
+  const ticksPerFrame = 25;
   let last = performance.now();
 
   function frame(now: number): void {
     const dt = now - last;
     last = now;
+    for (let i = 0; i < ticksPerFrame && !sim.isFinished; ++i) sim.stepFixedTick();
     if (samples.length > 0 || dt > 0) samples.push(dt);
-    renderer.render(scene, camera);
-    if (samples.length < totalFrames) {
+    renderer.render(sim.builtScene.scene, sim.builtScene.camera);
+    if (samples.length < totalFrames && !sim.isFinished) {
       requestAnimationFrame(frame);
       return;
     }
@@ -53,7 +72,16 @@ export function startBrowserTimingPreview(): void {
     const gl = renderer.getContext();
     const ext = gl.getExtension("WEBGL_debug_renderer_info");
     const gpu = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : "webgl";
-    window.__TIDEFRONT_TIMING__ = { done: true, frames: sorted.length, p50Ms: pct(0.5), p95Ms: pct(0.95), webglRenderer: gpu };
+    const spawnEvents = sim.entries.filter((e) => e.ev === "spawn").length;
+    window.__TIDEFRONT_TIMING__ = {
+      done: true,
+      frames: sorted.length,
+      completedTicks: sim.completedTicks,
+      spawnEvents,
+      p50Ms: pct(0.5),
+      p95Ms: pct(0.95),
+      webglRenderer: gpu,
+    };
   }
   requestAnimationFrame(frame);
 }

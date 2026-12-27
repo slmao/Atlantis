@@ -1,4 +1,4 @@
-"""Arm A: Atlantis Structured P0-B offline snapshot workspace adapter (Spec 0334 R4)."""
+"""Arm A: Atlantis Structured P0-B offline snapshot workspace adapter with tool interface (Spec 0334 R4)."""
 from __future__ import annotations
 
 import json
@@ -41,11 +41,20 @@ class AtlantisStructuredArm:
             raise RuntimeError(f"Atlantis status failed: {res}")
         return res["data"]
 
+    def describe_scope(self) -> dict[str, Any]:
+        rc, res = self._cli("describe", "--workspace", str(self.workspace_dir))
+        if rc != 0 or not isinstance(res, dict):
+            raise RuntimeError(f"Atlantis describe failed: {res}")
+        return res["data"]
+
     def active_version(self) -> int:
         return int(self.status()["active"]["activeVersion"])
 
     def active_version_dir(self) -> Path:
         return self.workspace_dir / "versions" / f"v{self.active_version():04d}"
+
+    def candidate_dir(self, candidate_id: str) -> Path:
+        return self.workspace_dir / "candidates" / candidate_id
 
     def version_dir(self, version: int) -> Path:
         return self.workspace_dir / "versions" / f"v{version:04d}"
@@ -94,9 +103,18 @@ class AtlantisStructuredArm:
             return False, {"ok": False, "code": "NO_EFFECTIVE_CHANGE"}
         return rc == 0, res if isinstance(res, dict) else {"raw": res}
 
+    # Checks CLI exit code AND receipt verdict/oracleExitCode so failed candidates never appear verified (Major 06).
     def verify_candidate(self, candidate_id: str) -> tuple[bool, dict[str, Any]]:
         rc, res = self._cli("verify", "--workspace", str(self.workspace_dir), "--candidate", candidate_id, "--oracle", str(self.oracle_dll))
-        return rc == 0, res if isinstance(res, dict) else {"raw": res}
+        parsed = res if isinstance(res, dict) else {"ok": False, "raw": res}
+        data = parsed.get("data") or {}
+        verified_pass = (
+            rc == 0
+            and bool(parsed.get("ok"))
+            and data.get("verdict") == "PASS"
+            and data.get("oracleExitCode") == 0
+        )
+        return verified_pass, parsed
 
     def accept_candidate(self, candidate_id: str, expected_version: int, request_key: str) -> tuple[bool, dict[str, Any]]:
         rc, res = self._cli(
@@ -130,6 +148,26 @@ class AtlantisStructuredArm:
         if rc != 0:
             raise RuntimeError(f"Atlantis human-edit {injection['id']} failed: {res}")
         return res if isinstance(res, dict) else {"raw": res}
+
+    # Dispatches real structured P0-B tools for live multi-step M5 agents (Major 01 Option A).
+    def execute_agent_tool(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if tool_name == "experiment_status":
+            return {"ok": True, "data": self.status()}
+        if tool_name == "experiment_describe_scope":
+            return {"ok": True, "data": self.describe_scope()}
+        if tool_name == "experiment_propose_wave":
+            ok, res = self.propose(args.get("moves") or [], None, args.get("baseVersion"))
+            return {"ok": ok, "result": res}
+        if tool_name == "experiment_propose_scene":
+            ok, res = self.propose(None, args.get("edits") or [], args.get("baseVersion"))
+            return {"ok": ok, "result": res}
+        if tool_name == "experiment_propose_combined":
+            ok, res = self.propose(args.get("waveMoves") or [], args.get("sceneEdits") or [], args.get("baseVersion"))
+            return {"ok": ok, "result": res}
+        if tool_name == "experiment_verify":
+            ok, res = self.verify_candidate(str(args.get("candidateId", "")))
+            return {"ok": ok, "verifiedPass": ok, "result": res}
+        return {"ok": False, "code": "EX_UNKNOWN_TOOL", "message": f"Unknown Arm A tool '{tool_name}'."}
 
     def record_round_snapshot(self, round_id: str) -> Path:
         self.version_by_round[round_id] = self.active_version()

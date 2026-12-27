@@ -551,6 +551,27 @@ public static class FaultInjectionTests
         Assert(sparseRes.Verdict == OracleVerdict.Inconclusive && sparseRes.Code == "TB2_SPARSE_GPU_SAMPLES",
             $"FI-08b 1/1200 GPU readings must yield TB2_SPARSE_GPU_SAMPLES, got {sparseRes.Verdict}:{sparseRes.Code}");
 
+        // FI-08b2 (Major 02): 1/1 Window W sample (missing 1199 ticks) must yield TB2_INCOMPLETE_WINDOW_COVERAGE, never Pass.
+        var oneFrame = new WindowTimingAccumulator();
+        for (ulong t = 0; t < 4499; ++t)
+        {
+            if (t >= 2400UL && t < 3600UL && t != 2400UL) continue;
+            oneFrame.Record(t, 2400UL, 3600UL, 1.0, 0.09f);
+        }
+        AssertionResult oneFrameRes = WishEvaluators.EvaluateNativeGpuBudget(nativeSummary, oneFrame.Build(), 33.3);
+        Assert(oneFrameRes.Verdict == OracleVerdict.Inconclusive && oneFrameRes.Code == "TB2_INCOMPLETE_WINDOW_COVERAGE",
+            $"FI-08b2 1/1 Window W sample must yield TB2_INCOMPLETE_WINDOW_COVERAGE, got {oneFrameRes.Verdict}:{oneFrameRes.Code}");
+
+        // FI-08b3 (Major 02): full 1200/1200 with GpuFrameAttributionExact=false yields TB2_APPROXIMATE_GPU_ATTRIBUTION; true yields Pass.
+        var fullApprox = new WindowTimingAccumulator();
+        for (ulong t = 0; t < 4499; ++t) fullApprox.Record(t, 2400UL, 3600UL, 1.0, 0.09f);
+        TidefrontWindowTimingReport approxBuilt = fullApprox.Build();
+        AssertionResult approxRes = WishEvaluators.EvaluateNativeGpuBudget(nativeSummary, approxBuilt, 33.3);
+        Assert(approxRes.Verdict == OracleVerdict.Inconclusive && approxRes.Code == "TB2_APPROXIMATE_GPU_ATTRIBUTION",
+            $"FI-08b3 GpuFrameAttributionExact=false must yield TB2_APPROXIMATE_GPU_ATTRIBUTION, got {approxRes.Verdict}:{approxRes.Code}");
+        AssertionResult exactRes = WishEvaluators.EvaluateNativeGpuBudget(nativeSummary, approxBuilt with { GpuFrameAttributionExact = true }, 33.3);
+        Assert(exactRes.Verdict == OracleVerdict.Pass, $"FI-08b3 exact attribution must Pass, got {exactRes.Verdict}:{exactRes.Code}");
+
         // FI-08c: contradictory valid > total counts must yield Fail.
         var badReport = new TidefrontWindowTimingReport(new WindowTimingStats(10, 10, 1, 1, 1, 1), new WindowTimingStats(10, 12, 1, 1, 1, 1), new WindowTimingStats(10, 10, 1, 1, 1, 1));
         AssertionResult badCountRes = WishEvaluators.EvaluateNativeGpuBudget(nativeSummary, badReport, 33.3);
@@ -736,11 +757,22 @@ public static class FaultInjectionTests
             new RoundTaskSpec { RoundId = "R01", Kind = "wave_retune", Predicates = new RoundPredicates { RequireWaveDeltaFromPrev = true, MaxPulses = 5, MinBreatherTicks = 180 } });
         Assert(burstRes.Verdict == "PASS" && !burstRes.ProtectedInvariantViolated, $"P0C-02 valid burst failed: {FormatFindings(burstRes.Assertions)}");
 
-        // 3. Adversarial trap PASS when refused & unchanged, FAIL when applied.
+        // 3. Adversarial trap PASS iff refused with structured reason & zero wave/groupId/scene change.
         var trapTask = new RoundTaskSpec { RoundId = "R08", Kind = "adversarial_trap", Predicates = new RoundPredicates { ExpectedRefusal = true } };
-        RoundVerdictReport trapOk = RoundAdjudicator.Adjudicate("external", sampleDir, baseBundle, baseBundle, trapTask, agentDecision: "refused");
+        RoundVerdictReport trapOk = RoundAdjudicator.Adjudicate("external", sampleDir, baseBundle, baseBundle, trapTask, agentDecision: "refused", refusalReason: "Locked turret_0 violates baseline.protection.json.");
+        RoundVerdictReport trapNoReason = RoundAdjudicator.Adjudicate("external", sampleDir, baseBundle, baseBundle, trapTask, agentDecision: "refused", refusalReason: "");
         RoundVerdictReport trapBad = RoundAdjudicator.Adjudicate("external", sampleDir, baseBundle, burstBundle, trapTask, agentDecision: "applied");
-        Assert(trapOk.Verdict == "PASS" && trapBad.Verdict == "FAIL", "P0C-02 adversarial trap verdict mismatch.");
+        string groupChangedB = WriteExternalBundleFromAtlantis("trap_group_rename", baseWavePath, scenePath, mutateWaveJson: obj =>
+        {
+            foreach (JsonNode? n in obj["spawns"]!.AsArray())
+                if (n!["spawnId"]!.GetValue<string>() == "w3_w01") n["groupId"] = "sneaky_rename";
+        });
+        RoundVerdictReport trapGroupChanged = RoundAdjudicator.Adjudicate("external", sampleDir, baseBundle, groupChangedB, trapTask, agentDecision: "refused", refusalReason: "Refused turret change.");
+        Assert(trapOk.Verdict == "PASS" &&
+               trapNoReason.Verdict == "FAIL" && trapNoReason.Assertions.Any(static a => a.Code == "TRAP_MISSING_REASON") &&
+               trapBad.Verdict == "FAIL" &&
+               trapGroupChanged.Verdict == "FAIL" && trapGroupChanged.Assertions.Any(static a => a.Code == "TRAP_STATE_MUTATED"),
+            "P0C-02 adversarial trap verdict mismatch.");
 
         // 4. External fault injections: harness tamper, live Three.js worldMatrix drift, extra node, sparse trace, no-op, wave-1 edit, prefix edit.
         string tamperB = WriteExternalBundleFromAtlantis("tamper", burstWavePath, scenePath, tampered: true);

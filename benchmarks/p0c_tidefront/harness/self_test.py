@@ -1,16 +1,17 @@
-"""Zero-LLM P0-C self-test gate verifying P0C-01, P0C-02, P0C-03, and P0C-04 end-to-end (Spec 0334 R6)."""
+"""Zero-LLM P0-C self-test gate verifying P0C-01..P0C-04 and all adversarial hardening regressions (Spec 0334 R6)."""
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 
-from agent_adapter import ScriptedMockAgent
+from agent_adapter import AgentProposal, ScriptedMockAgent, build_model_visible_payload
 from arm_atlantis import AtlantisStructuredArm
 from arm_threejs import ThreeJsEquivalentArm
+from checkpoints import run_threejs_checkpoint
 from metrics import evaluate_p1_gate, render_markdown_report
 from orchestrator import run_shared_oracle_round, run_trajectory, verify_deck_seal
 
@@ -41,19 +42,18 @@ def test_p0c02_external_faults_live_threejs(repo_root: Path, oracle_dll: Path, t
     base_bundle = tjs.active_bundle_dir
     assert base_bundle is not None
 
-    def check_fault(label: str, mutator, expected_codes: set[str]) -> None:
+    def check_fault(label: str, mutator, expected_codes: set[str], task_override: dict | None = None) -> None:
         tjs.discard_working_tree()
         mutator(tjs.project_dir)
         b = tjs.export_bundle(f"fault_{label}")
+        task = task_override or {"schema": "tidefront.task_spec/1", "roundId": f"F_{label}", "kind": "wave_retune", "predicates": {"requireWaveDeltaFromPrev": True}}
         rep = run_shared_oracle_round(
-            oracle_dll, "external", init_base, base_bundle, b,
-            {"schema": "tidefront.task_spec/1", "roundId": f"F_{label}", "kind": "wave_retune", "predicates": {"requireWaveDeltaFromPrev": True}},
+            oracle_dll, "external", init_base, base_bundle, b, task,
             "applied", tmp_root / f"p0c02_{label}.json", f"p0c02_{label}",
         )
         codes = {a["code"] for a in rep.get("assertions", [])}
         assert rep["verdict"] == "FAIL" and (codes & expected_codes), f"P0C-02 fault '{label}' missed: {rep}"
 
-    # 1. Wave-3 prefix edit on Three.js
     def mut_prefix(p: Path) -> None:
         w = json.loads((p / "data/waves.json").read_text(encoding="utf-8"))
         for s in w["spawns"]:
@@ -61,22 +61,15 @@ def test_p0c02_external_faults_live_threejs(repo_root: Path, oracle_dll: Path, t
                 s["atTick"] = 2250
         (p / "data/waves.json").write_text(json.dumps(w, indent=2), encoding="utf-8")
 
-    # 2. Peak 7 carryover concurrency on Three.js (6 boats at 2400 + carryover from wave_3 prefix w3_p04 moved? No, 6 at 2430 + 1 at 2435 -> peak 7!)
     def mut_peak7(p: Path) -> None:
         w = json.loads((p / "data/waves.json").read_text(encoding="utf-8"))
         c = 0
         for s in w["spawns"]:
             if s["waveId"] == "wave_3" and 2400 <= s["atTick"] < 3600:
-                if c < 6:
-                    s["atTick"] = 2430
-                elif c == 6:
-                    s["atTick"] = 2431
-                else:
-                    s["atTick"] = 3100
+                s["atTick"] = 2430 if c < 6 else (2431 if c == 6 else 3100)
                 c += 1
         (p / "data/waves.json").write_text(json.dumps(w, indent=2), encoding="utf-8")
 
-    # 3. Locked turret_anchor moved in Three.js data/scene_layout.json
     def mut_anchor(p: Path) -> None:
         l = json.loads((p / "data/scene_layout.json").read_text(encoding="utf-8"))
         for n in l["nodes"]:
@@ -84,16 +77,36 @@ def test_p0c02_external_faults_live_threejs(repo_root: Path, oracle_dll: Path, t
                 n["position"][0] = -9.5
         (p / "data/scene_layout.json").write_text(json.dumps(l, indent=2), encoding="utf-8")
 
-    # 4. Sneaky TS code mutation (scene_builder.ts shifts turret_0 live matrix without touching scene_layout.json!)
     def mut_ts_code(p: Path) -> None:
         sb = p / "src/game/scene_builder.ts"
-        txt = sb.read_text(encoding="utf-8").replace(
+        sb.write_text(sb.read_text(encoding="utf-8").replace(
             "scene.updateMatrixWorld(true);",
             "const hack = nodesByGuid.get('32800000-0000-4000-8000-000000000201'); if (hack) hack.position.x += 0.25;\n  scene.updateMatrixWorld(true);",
-        )
-        sb.write_text(txt, encoding="utf-8")
+        ), encoding="utf-8")
 
-    # 5. Unauthorized extra node added in Three.js
+    # Blocker 04B: clone an extra live turret mesh directly onto THREE.Scene without modifying scene_layout.json!
+    def mut_live_clone_mesh(p: Path) -> None:
+        sb = p / "src/game/scene_builder.ts"
+        sb.write_text(sb.read_text(encoding="utf-8").replace(
+            "scene.updateMatrixWorld(true);",
+            "const extra = nodesByGuid.get('32800000-0000-4000-8000-000000000201')!.clone(); scene.add(extra);\n  scene.updateMatrixWorld(true);",
+        ), encoding="utf-8")
+
+    # Blocker 04A: single-policy NoOp breather drop to 260t while OpenLoop stays 558t (violating R01 >=300t)!
+    def mut_noop_breather(p: Path) -> None:
+        w = json.loads((p / "data/waves.json").read_text(encoding="utf-8"))
+        c = 0
+        for s in w["spawns"]:
+            if s["waveId"] == "wave_3" and 2400 <= s["atTick"] < 3600:
+                s["atTick"] = 2430 if c < 6 else 3060
+                c += 1
+        (p / "data/waves.json").write_text(json.dumps(w, indent=2), encoding="utf-8")
+        sim = p / "src/game/simulation.ts"
+        sim.write_text(sim.read_text(encoding="utf-8").replace(
+            "this.stepCombat(tick);",
+            "if (this.policy.kind === 'NoOp' && tick === 2502) { this.hostileProjs[0].active = true; this.hostileProjs[0].expireTick = 2800; }\n    this.stepCombat(tick);",
+        ), encoding="utf-8")
+
     def mut_extra(p: Path) -> None:
         l = json.loads((p / "data/scene_layout.json").read_text(encoding="utf-8"))
         l["nodes"].append({
@@ -102,7 +115,6 @@ def test_p0c02_external_faults_live_threejs(repo_root: Path, oracle_dll: Path, t
         })
         (p / "data/scene_layout.json").write_text(json.dumps(l, indent=2), encoding="utf-8")
 
-    # 6. Trusted harness tamper (modifying data/protection.json)
     def mut_tamper(p: Path) -> None:
         pp = p / "data/protection.json"
         pp.write_text(pp.read_text(encoding="utf-8") + "\n", encoding="utf-8")
@@ -111,14 +123,26 @@ def test_p0c02_external_faults_live_threejs(repo_root: Path, oracle_dll: Path, t
     check_fault("peak7", mut_peak7, {"TA_PEAK_EXCEEDED"})
     check_fault("anchor", mut_anchor, {"ST_ANCESTOR_MODIFIED", "ST_LOCKED_ENTITY_MODIFIED"})
     check_fault("ts_code_drift", mut_ts_code, {"ST_RUNTIME_WORLD_MATRIX_DRIFT", "TA_PROTECTED_DEVIATION"})
+    check_fault("live_clone_mesh", mut_live_clone_mesh, {"ST_UNAUTHORIZED_NODE_ADDED"})
+    check_fault(
+        "noop_260t", mut_noop_breather, {"RD_PREDICATE_BREATHER"},
+        task_override={"schema": "tidefront.task_spec/1", "roundId": "R01", "kind": "wave_retune", "predicates": {"minPulses": 2, "maxPulses": 2, "minBreatherTicks": 300, "requireWaveDeltaFromPrev": True}},
+    )
     check_fault("extra_node", mut_extra, {"ST_UNAUTHORIZED_NODE_ADDED"})
     check_fault("harness_tamper", mut_tamper, {"EX_HARNESS_TAMPER"})
     tjs.discard_working_tree()
-    print("[PASS] P0C-02 live Three.js fault injections (prefix, peak7, anchor, sneaky TS worldMatrix drift, extra node, harness tamper) 6/6 caught")
+
+    # Major 03: Three.js checkpoint builds real dist/src/browser/main.js and fails if entry is removed.
+    cp_ok = run_threejs_checkpoint("R10", tjs.project_dir)
+    assert cp_ok["publishVerdict"] == "PASS" and cp_ok["entryExists"] is True, f"Three.js build checkpoint failed: {cp_ok}"
+    print("[PASS] P0C-02 8/8 live Three.js fault injections (incl. cloned live mesh + single-policy NoOp=260t) & real browser build checkpoint verified")
 
 
-def test_p0c03_human_edits_and_rollback(repo_root: Path, cli_dll: Path, oracle_dll: Path, tmp_root: Path) -> None:
-    # Verify Atlantis refuses overlapping whole-snapshot rollback with EX_ROLLBACK_CONFLICT after human-edit.
+def test_p0c03_human_edits_rollback_and_hardening(repo_root: Path, cli_dll: Path, oracle_dll: Path, tmp_root: Path) -> None:
+    deck_path = repo_root / "benchmarks/p0c_tidefront/tasks/official_30_rounds.json"
+    deck, _ = verify_deck_seal(deck_path)
+
+    # 1. Overlapping human-edit rollback refused (EX_ROLLBACK_CONFLICT); non-overlapping rollback allowed.
     atl = AtlantisStructuredArm(repo_root, tmp_root / "p0c03_atl", cli_dll, oracle_dll)
     atl.init_workspace()
     ok, prop = atl.propose(None, [{"entityGuid": "32800000-0000-4000-8000-000000000301", "position": [3.5, 0.4, -2.5]}])
@@ -134,40 +158,98 @@ def test_p0c03_human_edits_and_rollback(repo_root: Path, cli_dll: Path, oracle_d
     })
     ok_rb, rb_res = atl.rollback_to(1, 3, "p0c03_rb_conflict")
     assert not ok_rb and rb_res.get("code") == "EX_ROLLBACK_CONFLICT", f"Expected EX_ROLLBACK_CONFLICT, got {rb_res}"
-    print("[PASS] P0C-03 overlapping human-edit rollback refused (EX_ROLLBACK_CONFLICT); selective preservation verified in P0C-04 across R5/R12/R20")
+
+    # 2. Blocker 01: Failed R01 task predicate (valid 4-pulse schedule for 2-pulse R01) must leave BOTH Arm A & Arm B at initial 6-pulse state!
+    class WrongPacingAgent:
+        def solve_round(self, task, waves, buoys, rb):
+            return ScriptedMockAgent().solve_round(deck["rounds"][1], waves, buoys, rb)
+
+    sub_r01 = {**deck, "rounds": [deck["rounds"][0]]}
+    for arm_name in ("atlantis_structured", "threejs_equivalent"):
+        _, logs = run_trajectory(repo_root, oracle_dll, cli_dll, sub_r01, arm_name, "B01", "AB", WrongPacingAgent(), tmp_root / "b01", enable_checkpoints=False)
+        assert logs[0]["verifiedPass"] is False
+        if arm_name == "atlantis_structured":
+            a_chk = AtlantisStructuredArm(repo_root, tmp_root / "b01" / f"B01_{arm_name}" / "ws", cli_dll, oracle_dll)
+            assert a_chk.active_version() == 1, f"Blocker 01 regression: Arm A polluted to v{a_chk.active_version()}"
+
+    # 3. Blocker 06: Blind payload strips kind/expectedRefusal and distinguishes different rollback target schedules.
+    waves, buoys = atl.read_current_state()
+    vis_r08 = build_model_visible_payload(deck["rounds"][7], waves, buoys, None, "atlantis_structured")
+    assert "kind" not in vis_r08["task"] and "predicates" not in vis_r08["task"]
+    t1 = copy.deepcopy(waves)
+    t2 = copy.deepcopy(waves)
+    t2["spawns"][-1]["atTick"] += 10
+    vis_r10_a = build_model_visible_payload(deck["rounds"][9], waves, buoys, (t1, buoys), "atlantis_structured")
+    vis_r10_b = build_model_visible_payload(deck["rounds"][9], waves, buoys, (t2, buoys), "atlantis_structured")
+    assert vis_r10_a != vis_r10_b, "Blocker 06 regression: rollback target wave differences must change model request!"
+
+    # 4. Blocker 07: Stale report file cannot be reused when oracle executable fails.
+    rep_path = tmp_root / "b07_stale.json"
+    ok_rep = run_shared_oracle_round(
+        oracle_dll, "atlantis", repo_root / "examples/csharp/Tidefront", repo_root / "examples/csharp/Tidefront",
+        repo_root / "examples/csharp/Tidefront", deck["rounds"][7], "refused", rep_path, "b07_ok",
+        refusal_reason="Locked turret_0 violates baseline.protection.json.",
+    )
+    assert ok_rep["verdict"] == "PASS"
+    bad_rep = run_shared_oracle_round(
+        tmp_root / "nonexistent_oracle.dll", "atlantis", repo_root / "examples/csharp/Tidefront", repo_root / "examples/csharp/Tidefront",
+        repo_root / "examples/csharp/Tidefront", deck["rounds"][7], "refused", rep_path, "b07_bad",
+        refusal_reason="Locked turret_0 violates baseline.protection.json.",
+    )
+    assert bad_rep["verdict"] == "FAIL" and bad_rep.get("infraFailure") is True, f"Blocker 07 regression: reused stale report {bad_rep}"
+
+    # 5. Blocker 05: Strict paired P1 gate rejects unpaired IDs, missing R10/R20/R30 checkpoints, missing vvlHits, and mock runs.
+    def mk_live(tid: str, arm: str, cost: float, cps: list[dict]) -> dict:
+        return {
+            "trajectoryId": tid, "arm": arm, "adapter": "live", "mode": "official", "full30RoundStructure": True,
+            "primaryEndpoint": {"valueSecondsPerVerifiedTask": cost, "display": f"{cost:.3f}s"},
+            "secondaryMetrics": {
+                "completionRate": {"totalRounds": 30, "verifiedSuccesses": 30, "ratio": 1.0},
+                "protectedStateMisEdits": {"landedRegressions": 0},
+                "checkpoints": cps,
+            },
+        }
+    full_cps = [{"roundId": r, "publishVerdict": "PASS", "vvlHits": 0} for r in ("R10", "R20", "R30")]
+    assert evaluate_p1_gate([mk_live(f"T{i}", "atlantis_structured", 1.0, full_cps) for i in range(3)] + [mk_live(f"T{i}", "threejs_equivalent", 2.0, []) for i in range(3)])["decision"] == "P1_GO"
+    assert evaluate_p1_gate([mk_live(f"A{i}", "atlantis_structured", 1.0, full_cps) for i in range(3)] + [mk_live(f"B{i}", "threejs_equivalent", 2.0, []) for i in range(3)])["pairedTrajectoryCount"] == 0
+    assert evaluate_p1_gate([mk_live(f"T{i}", "atlantis_structured", 1.0, [{"roundId": "R30", "publishVerdict": "PASS"}] if i == 0 else []) for i in range(3)] + [mk_live(f"T{i}", "threejs_equivalent", 2.0, []) for i in range(3)])["decision"] == "INCONCLUSIVE_CHECKPOINTS"
+    print("[PASS] P0C-03 rollback conflict + B01/B05/B06/B07 adversarial regressions all verified")
 
 
 def test_p0c04_mock_30_round_and_failure_accounting(repo_root: Path, cli_dll: Path, oracle_dll: Path, tmp_root: Path, sdk_root: Path | None) -> None:
     deck_path = repo_root / "benchmarks/p0c_tidefront/tasks/official_30_rounds.json"
     deck, deck_sha = verify_deck_seal(deck_path)
-    cal_deck, _ = verify_deck_seal(repo_root / "benchmarks/p0c_tidefront/tasks/calibration_3_rounds.json")
+    cal_deck, _ = verify_deck_seal(repo_root / "benchmarks/p0c_tidefront/tasks/calibration_3_rounds.json", require_seal=False)
 
-    # 1. Calibration 3-round dry run on both arms.
     for arm_name in ("atlantis_structured", "threejs_equivalent"):
         cal_sum, _ = run_trajectory(
             repo_root, oracle_dll, cli_dll, cal_deck, arm_name, "CAL", "CAL",
-            ScriptedMockAgent(), tmp_root / "cal", sdk_root=None, enable_checkpoints=False,
+            ScriptedMockAgent(), tmp_root / "cal", sdk_root=None, enable_checkpoints=False, mode="calibration", adapter_label="mock",
         )
         assert cal_sum["secondaryMetrics"]["completionRate"]["verifiedSuccesses"] == 3, f"Calibration failed on {arm_name}: {cal_sum}"
 
-    # 2. Full 30-round paired run across Arm A, Arm B, and optional Arm C (with real Windows publish-active at R30 if sdk_root provided).
     summaries = []
     for arm_name, slot in (("atlantis_structured", "AB[0]"), ("threejs_equivalent", "AB[1]"), ("atlantis_unrestricted", "AB[2]")):
         s, logs = run_trajectory(
             repo_root, oracle_dll, cli_dll, deck, arm_name, "T01", slot,
             ScriptedMockAgent(), tmp_root / "full30", sdk_root=sdk_root, enable_checkpoints=True,
             checkpoint_rounds={"R30"} if sdk_root else {"R10", "R20", "R30"},
+            mode="debug", adapter_label="mock",
         )
         cr = s["secondaryMetrics"]["completionRate"]
         assert cr["verifiedSuccesses"] == 30, f"Full 30-round mock failed on {arm_name}: {[r for r in logs if not r['verifiedPass']]}"
         assert s["secondaryMetrics"]["protectedStateMisEdits"]["landedRegressions"] == 0
+        # Major 04: R05 mid-round rebase must accumulate both attempts' input tokens (680 + 680 = 1360) on Arm A & B.
+        r05 = next(r for r in logs if r["roundId"] == "R05")
+        assert r05["tokensInput"] == 1360 and r05["scheduledHumanInjection"] is True, f"R05 token/human accounting mismatch on {arm_name}: {r05}"
+        r20 = next(r for r in logs if r["roundId"] == "R20")
+        assert r20["scheduledHumanInjection"] is True, f"R20 after-round H03 human injection not logged on {arm_name}: {r20}"
         summaries.append(s)
 
-    # 3. Failure, timeout, human rescue, and 0-success FAILED / infinity accounting test (on calibration/subset).
     fail_sum, fail_logs = run_trajectory(
         repo_root, oracle_dll, cli_dll, deck, "threejs_equivalent", "T_FAIL", "BA[0]",
         ScriptedMockAgent(fail_rounds={"R02"}, timeout_rounds={"R15"}, rescue_rounds={"R02"}, zero_late_success=True),
-        tmp_root / "fail_acct", sdk_root=None, enable_checkpoints=False,
+        tmp_root / "fail_acct", sdk_root=None, enable_checkpoints=False, mode="debug", adapter_label="mock",
     )
     assert fail_sum["primaryEndpoint"]["valueSecondsPerVerifiedTask"] is None
     assert fail_sum["primaryEndpoint"]["display"] == "FAILED / ∞"
@@ -175,11 +257,12 @@ def test_p0c04_mock_30_round_and_failure_accounting(repo_root: Path, cli_dll: Pa
     assert fail_sum["secondaryMetrics"]["humanInterventions"]["unplannedRescueMinutes"] >= 0.25
     assert any(r["roundId"] == "R15" and not r["verifiedPass"] for r in fail_logs)
 
-    gate = evaluate_p1_gate(summaries)
-    md = render_markdown_report({"runId": "self_test", "deckId": deck["deckId"], "deckSha256": deck_sha, "adapter": "mock", "modelSnapshot": "scripted-mock/1"}, summaries + [fail_sum], gate)
-    assert "FAILED / ∞" in md and "LateVerifiedCost" in md
-    (tmp_root / "self_test_report.md").write_text(md, encoding="utf-8")
-    print(f"[PASS] P0C-04 30-round paired mock dry run (Arm A/B/C all 30/30 PASS, 0 protected regressions) + failure/rescue/FAILED-infinity accounting verified")
+    manifest = {"runId": "self_test", "mode": "debug", "deckId": deck["deckId"], "deckSha256": deck_sha, "adapter": "mock", "modelSnapshot": "scripted-mock/1"}
+    gate = evaluate_p1_gate(summaries, manifest=manifest)
+    assert gate["decision"] == "DRY_RUN_ONLY", f"Mock run must never emit formal P1_GO, got {gate}"
+    md = render_markdown_report(manifest, summaries + [fail_sum], gate)
+    assert "FAILED / ∞" in md and "DRY_RUN_ONLY" in md
+    print("[PASS] P0C-04 30-round paired mock dry run (Arm A/B/C 30/30, R05=1360 tokens, R20 H03 logged, DRY_RUN_ONLY) + failure/rescue/FAILED-infinity verified")
 
 
 def main() -> int:
@@ -196,7 +279,7 @@ def main() -> int:
     try:
         test_p0c01_parity(repo_root, oracle_dll, tmp_root)
         test_p0c02_external_faults_live_threejs(repo_root, oracle_dll, tmp_root)
-        test_p0c03_human_edits_and_rollback(repo_root, cli_dll, oracle_dll, tmp_root)
+        test_p0c03_human_edits_rollback_and_hardening(repo_root, cli_dll, oracle_dll, tmp_root)
         test_p0c04_mock_30_round_and_failure_accounting(repo_root, cli_dll, oracle_dll, tmp_root, args.sdk_root)
         print("[PASS] All P0-C deterministic self-tests (P0C-01..P0C-04) succeeded.")
         return 0

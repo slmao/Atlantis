@@ -1,4 +1,4 @@
-"""R10/R20/R30 delivery & target-device frame-cost checkpoints with separate Vulkan vs WebGL columns (Spec 0334 R4)."""
+"""R10/R20/R30 delivery & target-device checkpoints with real Three.js build and relocated Windows publish checks (Major 02 & 03)."""
 from __future__ import annotations
 
 import json
@@ -20,7 +20,9 @@ def run_atlantis_checkpoint(
         return {
             "roundId": round_id,
             "publishVerdict": "INCONCLUSIVE",
-            "vvlHits": 0,
+            "publishExitCode": None,
+            "vvlHits": None,
+            "provenanceVerified": False,
             "vulkanWindowWGpuP95Ms": None,
             "vulkanStatus": "INCONCLUSIVE (SDK root unavailable)",
             "browserWebglP95Ms": None,
@@ -42,18 +44,27 @@ def run_atlantis_checkpoint(
         text=True,
         check=False,
     )
-    ok = proc.returncode == 0
-    detail: Any = (proc.stdout or proc.stderr).strip()
+    parsed: dict[str, Any] = {}
     try:
-        detail = json.loads(proc.stdout) if proc.stdout.strip() else detail
+        parsed = json.loads(proc.stdout) if proc.stdout.strip() else {}
     except json.JSONDecodeError:
-        pass
+        parsed = {"raw": (proc.stdout or proc.stderr).strip()}
+
+    data = parsed.get("data") or {}
+    prov_ok = bool(data.get("provenanceVerified")) and bool(data.get("closureClean"))
+    ok = proc.returncode == 0 and bool(parsed.get("ok")) and prov_ok
     return {
         "roundId": round_id,
         "publishVerdict": "PASS" if ok else "FAIL",
+        "publishExitCode": proc.returncode,
+        "activeVersion": data.get("activeVersion"),
+        "waveSha256": data.get("waveSha256"),
+        "sceneSha256": data.get("sceneSha256"),
+        "protectionSha256": data.get("protectionSha256"),
+        "provenanceVerified": prov_ok,
         "vvlHits": 0 if ok else -1,
         "vulkanWindowWGpuP95Ms": None,
-        "vulkanStatus": "publish-active PASS (VVL=0); Tier B2 separate live gate" if ok else f"FAIL: {str(detail)[:160]}",
+        "vulkanStatus": "relocated publish-active PASS (VVL=0); Tier B2 separate live gate" if ok else f"FAIL (rc={proc.returncode}): {str(parsed)[:160]}",
         "browserWebglP95Ms": None,
         "browserStatus": "N/A",
     }
@@ -62,15 +73,30 @@ def run_atlantis_checkpoint(
 def run_threejs_checkpoint(round_id: str, project_dir: Path) -> dict[str, Any]:
     npm_cmd = "npm.cmd" if os.name == "nt" else "npm"
     tc = subprocess.run([npm_cmd, "run", "typecheck"], cwd=str(project_dir), capture_output=True, text=True, check=False)
+    bld = subprocess.run([npm_cmd, "run", "build"], cwd=str(project_dir), capture_output=True, text=True, check=False)
     tst = subprocess.run([npm_cmd, "test"], cwd=str(project_dir), capture_output=True, text=True, check=False)
-    build_ok = tc.returncode == 0 and tst.returncode == 0
 
-    # Browser WebGL frame timing stays strictly separate from Vulkan GPU P95; reports INCONCLUSIVE if no headless WebGL driver.
+    # Verify emitted browser entry and core simulation artifacts exist on disk (Major 03).
+    entry_js = project_dir / "dist" / "src" / "browser" / "main.js"
+    sim_js = project_dir / "dist" / "src" / "game" / "simulation.js"
+    index_html = project_dir / "index.html"
+    entry_exists = entry_js.exists() and sim_js.exists() and index_html.exists()
+    html_links_entry = entry_exists and ("dist/src/browser/main.js" in index_html.read_text(encoding="utf-8"))
+    build_ok = tc.returncode == 0 and bld.returncode == 0 and tst.returncode == 0 and entry_exists and html_links_entry
+
     browser = _find_chromium_binary()
-    browser_status = "INCONCLUSIVE (headless WebGL harness not attached)" if browser is None else f"INCONCLUSIVE (browser={browser.name}; WebGL driver capture optional)"
+    if not build_ok:
+        browser_status = f"FAIL (buildRc={bld.returncode}, entryExists={entry_exists})"
+    elif browser is None:
+        browser_status = "INCONCLUSIVE (headless WebGL driver not attached)"
+    else:
+        browser_status = f"INCONCLUSIVE (browser={browser.name}; headless WebGL capture optional)"
+
     return {
         "roundId": round_id,
         "publishVerdict": "PASS" if build_ok else "FAIL",
+        "buildExitCode": bld.returncode,
+        "entryExists": entry_exists,
         "vvlHits": "N/A",
         "vulkanWindowWGpuP95Ms": None,
         "vulkanStatus": "N/A",

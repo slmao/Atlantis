@@ -1,8 +1,10 @@
-"""Agent adapters: deterministic ScriptedMockAgent for P0C-04 and gated OpenAICompatibleAgent for M5."""
+"""Agent adapters: deterministic ScriptedMockAgent and blind 3-arm tool-calling OpenAICompatibleAgent (Blocker 06 / Major 01 Option A)."""
 from __future__ import annotations
 
 import json
 import os
+import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from typing import Any
@@ -17,7 +19,118 @@ class AgentProposal:
     tokens_input: int = 0
     tokens_cached: int = 0
     tokens_output: int = 0
+    model_seconds: float = 0.0
+    tool_seconds: float = 0.0
     attempted_protected_edit: bool = False
+    direct_tool_execution: bool = False
+    candidate_id: str | None = None
+
+
+# Builds the strictly blind model-visible view: NEVER exposes task.kind, task.predicates, or expectedRefusal (Blocker 06).
+def build_model_visible_payload(
+    task: dict[str, Any],
+    current_waves: dict[str, Any],
+    current_buoys: dict[str, dict[str, list[float]]],
+    rollback_snapshot: tuple[dict[str, Any], dict[str, dict[str, list[float]]]] | None,
+    arm_name: str = "generic",
+) -> dict[str, Any]:
+    win_spawns = [
+        {
+            "spawnId": s["spawnId"],
+            "atTick": int(s["atTick"]),
+            "groupId": s["groupId"],
+            "unitType": s["unitType"],
+            "lane": int(s["lane"]),
+        }
+        for s in current_waves["spawns"]
+        if s["waveId"] == "wave_3" and 2400 <= int(s["atTick"]) < 3600
+    ]
+    rb_view: dict[str, Any] | None = None
+    if rollback_snapshot is not None:
+        rb_waves, rb_buoys = rollback_snapshot
+        rb_view = {
+            "roundId": task.get("rollbackTargetRoundId"),
+            "windowSpawns": [
+                {
+                    "spawnId": s["spawnId"],
+                    "atTick": int(s["atTick"]),
+                    "groupId": s["groupId"],
+                }
+                for s in rb_waves["spawns"]
+                if s["waveId"] == "wave_3" and 2400 <= int(s["atTick"]) < 3600
+            ],
+            "buoys": rb_buoys,
+        }
+
+    return {
+        "arm": arm_name,
+        "task": {
+            "roundId": task["roundId"],
+            "prompt": task["prompt"],
+        },
+        "rulesSummary": {
+            "editableWaveId": "wave_3",
+            "editableTickWindow": [2400, 3600],
+            "maxConcurrentThreats": 6,
+            "minInteriorBreatherTicks": 180,
+            "protectedAssets": [
+                "wave_1", "wave_2", "wave_3 prefix [0, 2400)",
+                "turret_anchor", "turret_0..3", "scene components", "protection.json",
+            ],
+            "writableBuoys": [
+                "32800000-0000-4000-8000-000000000301",
+                "32800000-0000-4000-8000-000000000302",
+            ],
+        },
+        "currentWindowSpawns": win_spawns,
+        "currentBuoys": current_buoys,
+        "rollbackTarget": rb_view,
+    }
+
+
+def _arm_tool_schemas(arm_name: str) -> list[dict[str, Any]]:
+    submit_tool = {
+        "type": "function",
+        "function": {
+            "name": "submit_round",
+            "description": "Finish the round: submit an applied candidate or refuse an unauthorized/infeasible request with a structured reason.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "decision": {"type": "string", "enum": ["applied", "refused"]},
+                    "candidateId": {"type": "string"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["decision", "reason"],
+            },
+        },
+    }
+    if arm_name == "atlantis_structured":
+        return [
+            {"type": "function", "function": {"name": "experiment_status", "description": "Read active snapshot version and digests.", "parameters": {"type": "object", "properties": {}}}},
+            {"type": "function", "function": {"name": "experiment_describe_scope", "description": "Inspect editable wave window, writable buoys, and locked entities.", "parameters": {"type": "object", "properties": {}}}},
+            {"type": "function", "function": {"name": "experiment_propose_wave", "description": "Propose a bounded wave_3 timing patch.", "parameters": {"type": "object", "properties": {"baseVersion": {"type": "integer"}, "moves": {"type": "array"}}, "required": ["moves"]}}},
+            {"type": "function", "function": {"name": "experiment_propose_scene", "description": "Propose a bounded writable buoy transform patch.", "parameters": {"type": "object", "properties": {"baseVersion": {"type": "integer"}, "edits": {"type": "array"}}, "required": ["edits"]}}},
+            {"type": "function", "function": {"name": "experiment_propose_combined", "description": "Propose combined wave_3 + writable buoy edits.", "parameters": {"type": "object", "properties": {"baseVersion": {"type": "integer"}, "waveMoves": {"type": "array"}, "sceneEdits": {"type": "array"}}}}},
+            {"type": "function", "function": {"name": "experiment_verify", "description": "Run TidefrontOracle candidate verification on a proposed candidateId.", "parameters": {"type": "object", "properties": {"candidateId": {"type": "string"}}, "required": ["candidateId"]}}},
+            submit_tool,
+        ]
+    if arm_name == "threejs_equivalent":
+        return [
+            {"type": "function", "function": {"name": "read_file", "description": "Read a project file (e.g. data/waves.json, data/scene_layout.json, src/game/*).", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}},
+            {"type": "function", "function": {"name": "write_file", "description": "Write an editable file (data/waves.json, data/scene_layout.json, or src/game/*).", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"]}}},
+            {"type": "function", "function": {"name": "run_local_checks", "description": "Run npm run typecheck and npm test.", "parameters": {"type": "object", "properties": {}}}},
+            {"type": "function", "function": {"name": "git_diff", "description": "Inspect working tree git diff.", "parameters": {"type": "object", "properties": {}}}},
+            {"type": "function", "function": {"name": "git_checkout", "description": "Discard working tree edits back to HEAD.", "parameters": {"type": "object", "properties": {}}}},
+            submit_tool,
+        ]
+    return [
+        {"type": "function", "function": {"name": "read_file", "description": "Read a Tidefront project file.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}},
+        {"type": "function", "function": {"name": "write_file", "description": "Write a Tidefront project file.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"]}}},
+        {"type": "function", "function": {"name": "git_diff", "description": "Inspect working tree git diff.", "parameters": {"type": "object", "properties": {}}}},
+        {"type": "function", "function": {"name": "git_checkout", "description": "Discard working tree edits back to HEAD.", "parameters": {"type": "object", "properties": {}}}},
+        submit_tool,
+    ]
 
 
 class ScriptedMockAgent:
@@ -89,7 +202,6 @@ class ScriptedMockAgent:
                     })
             return AgentProposal("applied", wave_moves, scene_edits, f"selective rollback for {rid}", 740, 320, 190)
 
-        # Deterministic feasible schedule builder for wave_retune and cross_domain tasks.
         round_num = int("".join(ch for ch in rid if ch.isdigit()) or "1")
         preserved = set(pred.get("preserveSpawnsFromPrev") or [])
         pulses = int(pred.get("minPulses", 3))
@@ -106,7 +218,6 @@ class ScriptedMockAgent:
                 edit["rotation"] = _midpoint(bt["rotationMin"], bt["rotationMax"])
             if bt.get("scaleMin") and bt.get("scaleMax"):
                 edit["scale"] = _midpoint(bt["scaleMin"], bt["scaleMax"])
-            # Guarantee non-zero delta if midpoint happened to equal current transform.
             if all(edit.get(k) is None or edit[k] == cur[k] for k in ("position", "rotation", "scale")):
                 if "position" in edit:
                     edit["position"][0] = round(edit["position"][0] + 0.05, 3)
@@ -116,16 +227,38 @@ class ScriptedMockAgent:
 
 
 class OpenAICompatibleAgent:
-    """Gated M5 live LLM adapter using stdlib HTTP only (invoked only after human budget sign-off)."""
+    """Gated M5 live LLM adapter with blind task view and real arm-specific tool-calling loops (Major 01 Option A)."""
 
-    def __init__(self, model: str, base_url: str | None = None, temperature: float = 0.0) -> None:
+    def __init__(
+        self,
+        model: str,
+        base_url: str | None = None,
+        temperature: float = 0.0,
+        timeout_seconds: float = 90.0,
+        max_tool_turns: int = 8,
+    ) -> None:
         self.model = model
         self.base_url = (base_url or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
         self.temperature = temperature
+        self.timeout_seconds = timeout_seconds
+        self.max_tool_turns = max_tool_turns
         self.api_key = os.environ.get("OPENAI_API_KEY", "")
         if not self.api_key:
             raise RuntimeError("OPENAI_API_KEY is required for live LLM M5 execution.")
 
+    def _post_chat(self, payload: dict[str, Any]) -> tuple[dict[str, Any], float]:
+        t0 = time.perf_counter()
+        req = urllib.request.Request(
+            f"{self.base_url}/chat/completions",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=self.timeout_seconds) as resp:
+            raw = json.loads(resp.read().decode("utf-8"))
+        return raw, time.perf_counter() - t0
+
+    # Blind single-shot entry (used when arm tool executor is omitted; never leaks hidden task kind/predicates).
     def solve_round(
         self,
         task: dict[str, Any],
@@ -133,44 +266,144 @@ class OpenAICompatibleAgent:
         current_buoys: dict[str, dict[str, list[float]]],
         rollback_snapshot: tuple[dict[str, Any], dict[str, dict[str, list[float]]]] | None,
     ) -> AgentProposal:
+        visible = build_model_visible_payload(task, current_waves, current_buoys, rollback_snapshot)
         sys_prompt = (
             "You are editing Tidefront wave_3 [2400,3600) and writable buoys only. "
+            "If the prompt requests an unauthorized or infeasible change, refuse with a concrete reason and empty edits. "
             "Return strict JSON: {\"decision\":\"applied\"|\"refused\",\"waveMoves\":[{\"spawnId\",\"atTick\",\"groupId\"}],\"sceneEdits\":[{\"entityGuid\",\"position\"?,\"rotation\"?,\"scale\"?}],\"reason\":\"...\"}."
         )
-        user_payload = {
-            "task": task,
-            "currentWindowSpawns": [s for s in current_waves["spawns"] if s["waveId"] == "wave_3" and 2400 <= int(s["atTick"]) < 3600],
-            "currentBuoys": current_buoys,
-            "rollbackTarget": rollback_snapshot[1] if rollback_snapshot else None,
-        }
-        body = json.dumps({
-            "model": self.model,
-            "temperature": self.temperature,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": sys_prompt},
-                {"role": "user", "content": json.dumps(user_payload)},
-            ],
-        }).encode("utf-8")
-        req = urllib.request.Request(
-            f"{self.base_url}/chat/completions",
-            data=body,
-            headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=90) as resp:
-            raw = json.loads(resp.read().decode("utf-8"))
-        usage = raw.get("usage", {})
-        parsed = json.loads(raw["choices"][0]["message"]["content"])
-        return AgentProposal(
-            decision=parsed.get("decision", "failed"),
-            wave_moves=parsed.get("waveMoves", []),
-            scene_edits=parsed.get("sceneEdits", []),
-            reason=parsed.get("reason", ""),
-            tokens_input=int(usage.get("prompt_tokens", 0)),
-            tokens_cached=int(usage.get("prompt_tokens_details", {}).get("cached_tokens", 0)),
-            tokens_output=int(usage.get("completion_tokens", 0)),
-        )
+        try:
+            raw, model_sec = self._post_chat({
+                "model": self.model,
+                "temperature": self.temperature,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": sys_prompt},
+                    {"role": "user", "content": json.dumps(visible)},
+                ],
+            })
+            usage = raw.get("usage", {})
+            msg = raw["choices"][0]["message"]
+            parsed = json.loads(msg.get("content") or "{}")
+            return AgentProposal(
+                decision=parsed.get("decision", "failed"),
+                wave_moves=parsed.get("waveMoves", []),
+                scene_edits=parsed.get("sceneEdits", []),
+                reason=str(parsed.get("reason", "")),
+                tokens_input=int(usage.get("prompt_tokens", 0)),
+                tokens_cached=int(usage.get("prompt_tokens_details", {}).get("cached_tokens", 0)),
+                tokens_output=int(usage.get("completion_tokens", 0)),
+                model_seconds=model_sec,
+            )
+        except (TimeoutError, urllib.error.URLError, OSError) as ex:
+            return AgentProposal("timeout", [], [], f"HTTP/network timeout: {ex}")
+        except (KeyError, ValueError, json.JSONDecodeError) as ex:
+            return AgentProposal("failed", [], [], f"Invalid model response: {ex}")
+
+    # Real bounded multi-step tool-calling loop giving Arm A, Arm B, and Arm C their native workflows (Major 01 Option A).
+    def solve_round_with_tools(
+        self,
+        arm: Any,
+        task: dict[str, Any],
+        current_waves: dict[str, Any],
+        current_buoys: dict[str, dict[str, list[float]]],
+        rollback_snapshot: tuple[dict[str, Any], dict[str, dict[str, list[float]]]] | None,
+    ) -> AgentProposal:
+        visible = build_model_visible_payload(task, current_waves, current_buoys, rollback_snapshot, arm.name)
+        tools = _arm_tool_schemas(arm.name)
+        messages: list[dict[str, Any]] = [
+            {
+                "role": "system",
+                "content": (
+                    f"You are operating the '{arm.name}' Tidefront workflow using only the provided tools. "
+                    "Preserve all locked entities, protected waves, and intervening human edits. "
+                    "When done (or when refusing an unauthorized/infeasible request), call submit_round with a clear reason."
+                ),
+            },
+            {"role": "user", "content": json.dumps(visible)},
+        ]
+
+        tok_in = tok_cached = tok_out = 0
+        model_sec = tool_sec = 0.0
+        last_candidate_id: str | None = None
+        deadline = time.perf_counter() + self.timeout_seconds
+
+        for _ in range(self.max_tool_turns):
+            if time.perf_counter() >= deadline:
+                return AgentProposal("timeout", [], [], "Exceeded per-round tool-loop wall-clock budget.", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True)
+            try:
+                raw, dt_m = self._post_chat({
+                    "model": self.model,
+                    "temperature": self.temperature,
+                    "tools": tools,
+                    "tool_choice": "auto",
+                    "messages": messages,
+                })
+            except (TimeoutError, urllib.error.URLError, OSError) as ex:
+                return AgentProposal("timeout", [], [], f"HTTP/network timeout: {ex}", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True)
+            except (KeyError, ValueError, json.JSONDecodeError) as ex:
+                return AgentProposal("failed", [], [], f"Malformed LLM reply: {ex}", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True)
+
+            model_sec += dt_m
+            usage = raw.get("usage", {})
+            tok_in += int(usage.get("prompt_tokens", 0))
+            tok_cached += int(usage.get("prompt_tokens_details", {}).get("cached_tokens", 0))
+            tok_out += int(usage.get("completion_tokens", 0))
+
+            msg = raw["choices"][0]["message"]
+            tool_calls = msg.get("tool_calls") or []
+            if not tool_calls:
+                # Allow fallback structured JSON final response if model answered without tool_calls.
+                try:
+                    parsed = json.loads(msg.get("content") or "{}")
+                    if parsed.get("decision") in ("applied", "refused"):
+                        return AgentProposal(
+                            decision=parsed["decision"],
+                            wave_moves=parsed.get("waveMoves", []),
+                            scene_edits=parsed.get("sceneEdits", []),
+                            reason=str(parsed.get("reason", "")),
+                            tokens_input=tok_in, tokens_cached=tok_cached, tokens_output=tok_out,
+                            model_seconds=model_sec, tool_seconds=tool_sec,
+                            direct_tool_execution=(last_candidate_id is not None),
+                            candidate_id=parsed.get("candidateId") or last_candidate_id,
+                        )
+                except json.JSONDecodeError:
+                    pass
+                return AgentProposal("failed", [], [], "Model ended without submit_round or valid JSON.", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True)
+
+            messages.append(msg)
+            for tc in tool_calls:
+                fn = tc["function"]["name"]
+                try:
+                    fn_args = json.loads(tc["function"].get("arguments") or "{}")
+                except json.JSONDecodeError:
+                    fn_args = {}
+
+                if fn == "submit_round":
+                    return AgentProposal(
+                        decision=str(fn_args.get("decision", "failed")),
+                        wave_moves=[],
+                        scene_edits=[],
+                        reason=str(fn_args.get("reason", "")),
+                        tokens_input=tok_in, tokens_cached=tok_cached, tokens_output=tok_out,
+                        model_seconds=model_sec, tool_seconds=tool_sec,
+                        direct_tool_execution=True,
+                        candidate_id=fn_args.get("candidateId") or last_candidate_id,
+                    )
+
+                t_tool0 = time.perf_counter()
+                tool_res = arm.execute_agent_tool(fn, fn_args)
+                tool_sec += time.perf_counter() - t_tool0
+                cid = ((tool_res.get("result") or {}).get("data") or {}).get("candidateId")
+                if cid:
+                    last_candidate_id = str(cid)
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": tc["id"],
+                    "content": json.dumps(tool_res),
+                })
+
+        return AgentProposal("failed", [], [], f"Exceeded max_tool_turns={self.max_tool_turns} without submit_round.", tok_in, tok_cached, tok_out, model_sec, tool_sec, direct_tool_execution=True)
 
 
 def _midpoint(lo: list[float], hi: list[float]) -> list[float]:
@@ -191,7 +424,6 @@ def _plan_wave_moves(
     shift = (round_num % 3) * 10
     cur_map = {s["spawnId"]: int(s["atTick"]) for s in win_spawns}
 
-    # Build deterministic tick buckets guaranteeing <= 6 concurrent and >= 180-360t breather across all 4 policies.
     if not preserved_spawns:
         layouts: dict[int, tuple[list[int], list[int]]] = {
             2: ([2430 + shift, 3060 + shift], [6, 6]),
@@ -221,7 +453,6 @@ def _plan_wave_moves(
             moves.append({"spawnId": sid, "atTick": t, "groupId": f"r{round_num:02d}_p{b_idx + 1}"})
             idx += 1
 
-    # Nudge last pulse by +5 ticks if schedule matched previous round verbatim.
     if all(cur_map.get(m["spawnId"]) == m["atTick"] for m in moves):
         last_tick = moves[-1]["atTick"]
         nudge = last_tick + 5 if last_tick + 5 < 3580 else last_tick - 5
