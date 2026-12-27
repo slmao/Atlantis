@@ -2977,6 +2977,19 @@ void RuntimeApplication::runFrame() {
                                           },
                                           giQualityTier_.value_or(GiQualityTier::High));
   prepareEffects.waterWetness = waterHost_.primaryWetnessState();
+  const ColorGradingSettings& cg = lightHost_.colorGrading();
+  prepareEffects.colorGrading = renderer::ViewColorGradingSettings{
+      .toneMapOperator = static_cast<renderer::ToneMapOperator>(cg.toneMapOperator),
+      .exposureBiasEv = cg.exposureBiasEv,
+      .contrast = cg.contrast,
+      .saturation = cg.saturation,
+      .temperature = cg.temperature,
+      .tint = cg.tint,
+      .agxPunchy = cg.agxPunchy,
+      .liftRgb = cg.liftRgb,
+      .gammaRgb = cg.gammaRgb,
+      .gainRgb = cg.gainRgb,
+  };
   std::uint64_t cameraIdentity = 0;
   if (activeCameraEntity_) {
     cameraIdentity = 14695981039346656037ULL;
@@ -4939,6 +4952,16 @@ void RuntimeApplication::clearContactShadows() noexcept { lightHost_.clearContac
 
 const ContactShadowSettings& RuntimeApplication::contactShadows() const noexcept {
   return lightHost_.contactShadows();
+}
+
+bool RuntimeApplication::setColorGrading(const ColorGradingSettings& settings) noexcept {
+  return lightHost_.setColorGrading(settings);
+}
+
+void RuntimeApplication::clearColorGrading() noexcept { lightHost_.clearColorGrading(); }
+
+const ColorGradingSettings& RuntimeApplication::colorGrading() const noexcept {
+  return lightHost_.colorGrading();
 }
 
 bool RuntimeApplication::ensureDiffuseGiSurfaceCacheReady() {

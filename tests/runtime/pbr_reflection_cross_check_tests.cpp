@@ -456,7 +456,7 @@ TEST_CASE("CameraUniform: a real slangc reflection of every one of the eleven de
           {"height", static_cast<long>(offsetof(FogData, height)), 4},
           {"heightFalloff", static_cast<long>(offsetof(FogData, heightFalloff)), 4},
           {"maxOpacity", static_cast<long>(offsetof(FogData, maxOpacity)), 4},
-          {"_pad", static_cast<long>(offsetof(FogData, _pad)), 4},
+          {"sunInscatter", static_cast<long>(offsetof(FogData, sunInscatter)), 4},
       };
       for (const auto& field : fogFields) {
         INFO("FogData field: " << field.name);

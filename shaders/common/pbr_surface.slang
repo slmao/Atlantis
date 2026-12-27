@@ -1,6 +1,8 @@
 #ifndef ATLANTIS_PBR_SURFACE_SLANG
 #define ATLANTIS_PBR_SURFACE_SLANG
 
+#include "aerial_fog.slang"
+
 static const float kPi = 3.14159265358979323846;
 static const float kMinAlpha = 1e-3;
 static const float kMinDot = 1e-4;

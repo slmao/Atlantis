@@ -1,5 +1,6 @@
 #include "../common/local_light_spot.slang"
 #include "../common/vegetation_wind.slang"
+#include "../common/aerial_fog.slang"
 
 struct DirectionalLightGpu {
     float3 direction;
@@ -24,7 +25,7 @@ struct FogData {
     float height;
     float heightFalloff;
     float maxOpacity;
-    float _pad;
+    float sunInscatter;  // Spec 0342: repurposed trailing pad (0.0 = off, bit-identical)
 };
 
 struct CameraUniform {

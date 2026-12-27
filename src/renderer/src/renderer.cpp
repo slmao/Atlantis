@@ -3660,12 +3660,48 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   const std::size_t outputHdrIdx = bloomOn ? bloomCompositeResourceIndex : postResourceIndex;
   const rhi::HdrColorTarget* outputHdrFallback =
       bloomOn ? (bloom->targets.hasCompositeTarget() ? &bloom->targets.compositeTarget() : nullptr) : postColor;
+  const FilmicOutput* filmicOutput = params.filmicOutput;
+  const float filmicExposureMultiplier =
+      filmicOutput
+          ? computeExposureMultiplier(std::clamp(outputTransformExposureCompensationEv + filmicOutput->exposureBiasEv,
+                                                 kExposureCompensationEvMin, kExposureCompensationEvMax))
+          : exposureMultiplier;
   builder.setExecute(outputTransformPass, [outputHdrIdx, outputHdrFallback, &resolveHdr, &fullscreenTriangleVertexBuffer,
                                             &fullscreenTriangleIndexBuffer, &outputTransformPipeline,
-                                            &outputTransformSampler, exposureMultiplier, shadowGrade,
-                                            lookLut, lensPayload](
+                                            &outputTransformSampler, exposureMultiplier, filmicExposureMultiplier,
+                                            shadowGrade, lookLut, filmicOutput, lensPayload](
                                                atlantis::rhi::CommandList& cmd) {
-    if (lookLut) {
+    auto& hdrInput = resolveHdr(outputHdrIdx, outputHdrFallback);
+    if (filmicOutput) {
+      cmd.bindPipeline(filmicOutput->pipeline);
+      const std::array<float, 28> payload{
+          filmicExposureMultiplier,
+          shadowGrade ? shadowGrade->strength : 0.0f,
+          shadowGrade ? shadowGrade->lower : 0.0f,
+          shadowGrade ? shadowGrade->upper : 0.0f,
+          lookLut ? lookLut->strength : 0.0f,
+          lensPayload[0], lensPayload[1], lensPayload[2], lensPayload[3],
+          lensPayload[4], lensPayload[5], lensPayload[6],
+          filmicOutput->contrast,
+          filmicOutput->saturation,
+          filmicOutput->temperature,
+          filmicOutput->tint,
+          filmicOutput->liftRgb[0], filmicOutput->liftRgb[1], filmicOutput->liftRgb[2], 0.0f,
+          1.0f / std::max(filmicOutput->gammaRgb[0], 0.01f),
+          1.0f / std::max(filmicOutput->gammaRgb[1], 0.01f),
+          1.0f / std::max(filmicOutput->gammaRgb[2], 0.01f), 0.0f,
+          filmicOutput->gainRgb[0], filmicOutput->gainRgb[1], filmicOutput->gainRgb[2],
+          filmicOutput->agxPunchy,
+      };
+      static_assert(sizeof(payload) == 112U);
+      cmd.pushConstant(payload.data(), sizeof(payload));
+      if (lookLut) {
+        cmd.bindTexture(1, lookLut->texture, outputTransformSampler);
+      } else {
+        // Satisfy descriptor completeness for unused binding 1 when kApplyLookLut == false.
+        cmd.bindTexture(1, hdrInput, outputTransformSampler);
+      }
+    } else if (lookLut) {
       cmd.bindPipeline(lookLut->pipeline);
       const std::array<float, 12> payload{
           exposureMultiplier,
@@ -3698,7 +3734,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     }
     cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
     cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
-    cmd.bindTexture(0, resolveHdr(outputHdrIdx, outputHdrFallback), outputTransformSampler);
+    cmd.bindTexture(0, hdrInput, outputTransformSampler);
     cmd.drawIndexed(3);
   });
 
