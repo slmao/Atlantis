@@ -33,7 +33,8 @@ atlantis::rhi::HdrColorTarget& BloomTargets::upsampleTarget(std::size_t level) c
 
 atlantis::Result<BloomTargets, CreateBloomTargetsError> createBloomTargets(atlantis::rhi::Device& device,
                                                                           atlantis::rhi::Extent2D hdrExtent,
-                                                                          std::uint64_t* remainingBytes) {
+                                                                          std::uint64_t* remainingBytes,
+                                                                          bool allocateComposite) {
   using ResultT = atlantis::Result<BloomTargets, CreateBloomTargetsError>;
   if (hdrExtent.width == 0 || hdrExtent.height == 0) return ResultT::Err(CreateBloomTargetsError::ZeroExtent);
 
@@ -59,8 +60,10 @@ atlantis::Result<BloomTargets, CreateBloomTargetsError> createBloomTargets(atlan
     targets.upsample_[level] = create(levelExtents[level], ATL_DEBUG_NAME("bloom_u" + std::to_string(level + 1)));
     if (!targets.upsample_[level]) return ResultT::Err(CreateBloomTargetsError::TargetCreationFailed);
   }
-  targets.composite_ = create(hdrExtent, ATL_DEBUG_NAME("bloom_composite"));
-  if (!targets.composite_) return ResultT::Err(CreateBloomTargetsError::TargetCreationFailed);
+  if (allocateComposite) {
+    targets.composite_ = create(hdrExtent, ATL_DEBUG_NAME("bloom_composite"));
+    if (!targets.composite_) return ResultT::Err(CreateBloomTargetsError::TargetCreationFailed);
+  }
 
   auto samplerResult = device.createSampler({.filter = atlantis::rhi::Filter::Linear,
                                              .addressMode = atlantis::rhi::AddressMode::ClampToEdge,

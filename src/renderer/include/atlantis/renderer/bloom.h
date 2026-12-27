@@ -83,12 +83,14 @@ class BloomTargets {
   [[nodiscard]] atlantis::rhi::HdrColorTarget& downsampleTarget(std::size_t level) const;
   // U(level + 1), level in [0, kBloomLevelCount - 1).
   [[nodiscard]] atlantis::rhi::HdrColorTarget& upsampleTarget(std::size_t level) const;
+  [[nodiscard]] bool hasCompositeTarget() const noexcept { return composite_ != nullptr; }
   [[nodiscard]] atlantis::rhi::HdrColorTarget& compositeTarget() const { return *composite_; }
   [[nodiscard]] atlantis::rhi::Sampler& sampler() const { return *sampler_; }
 
  private:
   friend atlantis::Result<BloomTargets, CreateBloomTargetsError> createBloomTargets(atlantis::rhi::Device&,
-                                                                                    atlantis::rhi::Extent2D, std::uint64_t*);
+                                                                                    atlantis::rhi::Extent2D,
+                                                                                    std::uint64_t*, bool);
   BloomTargets() = default;
 
   atlantis::rhi::Extent2D extent_;
@@ -102,7 +104,8 @@ class BloomTargets {
 // and nothing is returned -- the resize-branch "keep the old one and retry"
 // contract needs exactly that.
 [[nodiscard]] atlantis::Result<BloomTargets, CreateBloomTargetsError> createBloomTargets(
-    atlantis::rhi::Device& device, atlantis::rhi::Extent2D hdrExtent, std::uint64_t* remainingBytes = nullptr);
+    atlantis::rhi::Device& device, atlantis::rhi::Extent2D hdrExtent, std::uint64_t* remainingBytes = nullptr,
+    bool allocateComposite = true);
 
 // drawFrame()'s optional bloom input (Plan 0044 P5, ruling O1: a nullable
 // pointer to a struct of borrowed references -- the EnvironmentLighting

@@ -1644,10 +1644,12 @@ TEST_CASE("Spec 0325: Water GI/SSR and Transparent Blend PBR WorldProbe GI",
                      const EnvironmentLighting* env, std::array<float, 3> shRad, bool withWater,
                      bool provideWaterGiPipe = true, float probeConstOverride = -1.0f) -> RunOutput {
     std::vector<std::uint8_t> lastRgba;
+    HdrColorTarget* lastFinalHdr = nullptr;
     bool hasBlend = false;
     for (const auto& d : draws) {
       if (d.material->alphaMode() == MaterialAlphaMode::Blend) hasBlend = true;
     }
+    static_cast<void>(hasBlend);
     for (int f = 0; f < frames; ++f) {
       writeCameraNoDirectWithSh(*camBuf.value(), cam, proj, shRad);
       ViewEffectsSettings fx{};
@@ -1705,7 +1707,7 @@ TEST_CASE("Spec 0325: Water GI/SSR and Transparent Blend PBR WorldProbe GI",
       auto target = offscreen.value()->acquireTarget();
       auto cmd = gpu.createCommandList();
       REQUIRE((target.isOk() && cmd.isOk()));
-      static_cast<void>(pipeline.recordLiveView(
+      const auto endStates = pipeline.recordLiveView(
           view, prep, *cmd.value(), *target.value(),
           LiveViewRecordBindings{
               .cameraUniformBuffer = *camBuf.value(),
@@ -1716,18 +1718,17 @@ TEST_CASE("Spec 0325: Water GI/SSR and Transparent Blend PBR WorldProbe GI",
               .finalColorState = ResourceState::TransferSource,
               .blackSkyBackground = (env == nullptr),
               .waterSurfaces = waterInput ? &*waterInput : nullptr,
-          }));
+          });
+      lastFinalHdr = endStates.finalHdrColor;
       REQUIRE((gpu.submit(std::move(cmd.value()), *target.value()).isOk() && gpu.waitIdle().isOk()));
       pipeline.commitLiveView(view, prep, true);
       if (f + 1 == frames) {
         lastRgba = readbackTarget(gpu, *target.value(), kExt);
       }
     }
-    HdrColorTarget& finalHdr = hasBlend && view.deferredLive.blend
-                                   ? *view.deferredLive.blend
-                                   : withWater ? *waterHdr.value() : *view.hdrColorTarget;
+    REQUIRE(lastFinalHdr != nullptr);
     return {
-        .hdr = readbackHdrLinear(gpu, *rbPipe.value(), finalHdr, *view.deferredLive.sampler, kExt),
+        .hdr = readbackHdrLinear(gpu, *rbPipe.value(), *lastFinalHdr, *view.deferredLive.sampler, kExt),
         .rgba = std::move(lastRgba),
         .hadBlendGiDraws = !view.deferredBlendGiDraws.empty(),
     };

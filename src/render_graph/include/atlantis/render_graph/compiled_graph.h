@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -142,6 +143,13 @@ struct CompiledResourceUsage {
   CompiledResourceId resource;
   bool isWrite = false;
   std::optional<atlantis::rhi::ResourceState> state;
+};
+
+// Spec 0330 / ADR 0364: inclusive [firstPass, lastPass] compiled-pass span of a logical resource.
+struct CompiledResourceLifetime {
+  std::size_t firstPass = static_cast<std::size_t>(-1);
+  std::size_t lastPass = static_cast<std::size_t>(-1);
+  bool used = false;
 };
 
 // The immutable, independently-owned result of a successful compile()
@@ -291,6 +299,9 @@ class CompiledGraph {
   // resource is a programmer error (assertion); fallback is false.
   [[nodiscard]] bool requiresRhiBinding(CompiledResourceId resource) const noexcept;
 
+  // Inclusive [firstPass, lastPass] compiled pass span of resource (Spec 0330).
+  [[nodiscard]] CompiledResourceLifetime resourceLifetime(CompiledResourceId resource) const noexcept;
+
   // The number of resource usages `pass` declares, in declaration order
   // within that pass. Passing an out-of-range pass is a programmer error
   // (assertion); fallback is 0.
@@ -364,6 +375,13 @@ class CompiledGraph {
                                             // AND the CompiledPassId value
   std::vector<CompiledDependencyEdge> edges_;
   std::vector<ResourceRecord> resources_;
+  std::vector<CompiledResourceLifetime> lifetimes_;
 };
+
+// Deterministic greedy interval coloring for transient resource slot reuse (Spec 0330 / ADR 0364).
+// Unused lifetimes receive slot 0; two used lifetimes share a slot iff prev.lastPass < curr.firstPass.
+[[nodiscard]] std::vector<std::size_t> assignTransientSlots(std::span<const CompiledResourceLifetime> lifetimes);
+[[nodiscard]] std::vector<std::size_t> assignTransientSlots(
+    const CompiledGraph& graph, std::span<const CompiledResourceId> candidates);
 
 }  // namespace atlantis::render_graph

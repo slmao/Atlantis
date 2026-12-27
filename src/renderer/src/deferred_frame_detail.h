@@ -41,6 +41,7 @@ void resolveOpaqueMaterials(rhi::CommandList& commands, const DeferredFrameInput
                             rhi::Sampler& shadowSampler, const LocalShadowInput* local,
                             const EnvironmentLighting* environment, rhi::Buffer& triangleVertices,
                             rhi::Buffer& triangleIndices, const AmbientOcclusionInput* ambientOcclusion,
-                            bool blackSkyBackground);
+                            bool blackSkyBackground,
+                            const std::array<const rhi::HdrColorTarget*, 3>* resolvedRecords = nullptr);
 
 }  // namespace atlantis::renderer

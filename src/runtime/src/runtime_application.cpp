@@ -1478,7 +1478,7 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
   }
   std::optional<atlantis::renderer::BloomTargets> newBloomTargets;
   if (wantsBloom && !liveView_.bloomTargets.has_value() && liveView_.lastSeenExtent.has_value()) {
-    auto created = atlantis::renderer::createBloomTargets(*device_, *liveView_.lastSeenExtent);
+    auto created = atlantis::renderer::createBloomTargets(*device_, *liveView_.lastSeenExtent, nullptr, false);
     if (created.isErr()) {
       return failed(connection::authoring::ReloadError::RenderPreparationFailed, "createBloomTargets() failed");
     }
@@ -2889,7 +2889,7 @@ void RuntimeApplication::runFrame() {
     if (waterHost_.hasWaterSurfaces()) {
       if (auto w = waterHost_.prepareForFrame(*device_, currentExtent, prepared.beautyCamera.view,
                                               prepared.beautyCamera.projection, prepared.primaryFrustumClip,
-                                              needLateBlend)) {
+                                              needLateBlend, liveView_.hdrColorTarget.get())) {
         preparedWater.emplace(*w);
       }
     }
@@ -2897,7 +2897,7 @@ void RuntimeApplication::runFrame() {
       const bool decalBlendCont = needLateBlend && !preparedWater.has_value();
       if (auto d = decalHost_.prepareForFrame(*device_, currentExtent, prepared.beautyCamera.view,
                                               prepared.beautyCamera.projection, prepared.primaryFrustumClip,
-                                              decalBlendCont)) {
+                                              decalBlendCont, liveView_.hdrColorTarget.get())) {
         preparedDecals.emplace(*d);
       }
     }
@@ -2906,7 +2906,8 @@ void RuntimeApplication::runFrame() {
   std::optional<renderer::VfxRenderInput> preparedVfx;
   if (vfxHost_.hasVisibleParticles()) {
     if (auto v = vfxHost_.prepareForFrame(*device_, prepared.unjitteredCamera.worldPosition,
-                                          prepared.primaryFrustumClip, currentExtent, sampleableLiveDepth)) {
+                                          prepared.primaryFrustumClip, currentExtent, sampleableLiveDepth,
+                                          liveView_.hdrColorTarget.get())) {
       preparedVfx.emplace(*v);
     }
   }

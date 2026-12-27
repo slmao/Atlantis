@@ -205,13 +205,88 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
                       "execute(): a color target read must sample a color attachment written by a prior pass");
   }
 
-  // Guard 3 (Plan 0066 P3, ADR-0133 D3): only a target or depthTexture entry
-  // loads, and only from a state an earlier execute() left it in.
+  // Guard 3 & 4 (Plan 0066 P3, ADR-0133 D3; widened by Spec 0330 / ADR 0364 for
+  // HdrColorTarget physical transient aliasing and intra-graph AttachmentLoad::Load).
+  std::unordered_map<const atlantis::rhi::HdrColorTarget*, std::vector<const ResourceBinding*>> hdrAliasGroups;
+  for (const ResourceBinding& binding : bindings) {
+    if (binding.hdrColorTarget != nullptr && binding.resource.index() < graph.resourceCount()) {
+      hdrAliasGroups[binding.hdrColorTarget].push_back(&binding);
+    }
+  }
+
+  auto passHasTaggedUsage = [&](std::size_t passPos, CompiledResourceId res) {
+    const CompiledPassId pid = graph.passOrder(passPos);
+    for (std::size_t i = 0; i < graph.usageCount(pid); ++i) {
+      const auto u = graph.usage(pid, i);
+      if (u.resource == res && u.state.has_value()) return true;
+    }
+    return false;
+  };
+  auto passWritesColor = [&](std::size_t passPos, CompiledResourceId res) {
+    const CompiledPassId pid = graph.passOrder(passPos);
+    for (std::size_t i = 0; i < graph.usageCount(pid); ++i) {
+      const auto u = graph.usage(pid, i);
+      if (u.resource == res && u.isWrite && u.state == ResourceState::ColorAttachmentOutput) return true;
+    }
+    return false;
+  };
+
+  std::unordered_set<std::size_t> hdrIntraGraphLoaded;
+  for (auto& [physHdr, group] : hdrAliasGroups) {
+    (void)physHdr;
+    std::vector<const ResourceBinding*> usedGroup;
+    usedGroup.reserve(group.size());
+    for (const ResourceBinding* b : group) {
+      if (graph.resourceLifetime(b->resource).used) usedGroup.push_back(b);
+    }
+    if (usedGroup.size() < 2) continue;
+    std::sort(usedGroup.begin(), usedGroup.end(), [&](const ResourceBinding* a, const ResourceBinding* b) {
+      const auto la = graph.resourceLifetime(a->resource);
+      const auto lb = graph.resourceLifetime(b->resource);
+      if (la.firstPass != lb.firstPass) return la.firstPass < lb.firstPass;
+      if (la.lastPass != lb.lastPass) return la.lastPass < lb.lastPass;
+      return a->resource.index() < b->resource.index();
+    });
+    for (std::size_t i = 1; i < usedGroup.size(); ++i) {
+      const ResourceBinding* prev = usedGroup[i - 1];
+      const ResourceBinding* curr = usedGroup[i];
+      const auto prevLt = graph.resourceLifetime(prev->resource);
+      const auto currLt = graph.resourceLifetime(curr->resource);
+      const bool disjoint = prevLt.lastPass < currLt.firstPass;
+      const bool validInPlaceHandoff =
+          prevLt.lastPass == currLt.firstPass && curr->load == atlantis::rhi::AttachmentLoad::Load &&
+          passWritesColor(currLt.firstPass, curr->resource) && !passHasTaggedUsage(currLt.firstPass, prev->resource);
+      ATLANTIS_CHECK_MSG(disjoint || validInPlaceHandoff,
+                         "execute(): overlapping lifetimes on aliased HdrColorTarget (Spec 0330)");
+      if ((disjoint || validInPlaceHandoff) && curr->load == atlantis::rhi::AttachmentLoad::Load &&
+          graph.hasProducer(prev->resource)) {
+        hdrIntraGraphLoaded.insert(curr->resource.index());
+      }
+    }
+  }
+
+  // Reject any single pass binding the same physical HdrColorTarget* to multiple tagged usages.
+  for (std::size_t pos = 0; pos < graph.passCount(); ++pos) {
+    const CompiledPassId pid = graph.passOrder(pos);
+    std::unordered_set<const atlantis::rhi::HdrColorTarget*> passTaggedHdr;
+    for (std::size_t i = 0; i < graph.usageCount(pid); ++i) {
+      const auto u = graph.usage(pid, i);
+      if (!u.state.has_value()) continue;
+      const ResourceBinding* b = findBinding(bindings, u.resource);
+      if (!b || b->hdrColorTarget == nullptr) continue;
+      const bool unique = passTaggedHdr.insert(b->hdrColorTarget).second;
+      ATLANTIS_CHECK_MSG(unique, "execute(): same physical HdrColorTarget bound to multiple tagged usages in one pass");
+    }
+  }
+
   for (const ResourceBinding& binding : bindings) {
     if (binding.load != atlantis::rhi::AttachmentLoad::Load) continue;
-    ATLANTIS_CHECK_MSG(binding.target != nullptr || binding.depthTexture != nullptr,
-                       "execute(): only a target or depthTexture binding can load its attachment");
-    ATLANTIS_CHECK_MSG(binding.incomingState != ResourceState::Undefined,
+    ATLANTIS_CHECK_MSG(
+        binding.target != nullptr || binding.depthTexture != nullptr || binding.hdrColorTarget != nullptr,
+        "execute(): only a target, depthTexture, or hdrColorTarget binding can load its attachment");
+    const bool hasIntraGraphProducer =
+        binding.hdrColorTarget != nullptr && hdrIntraGraphLoaded.count(binding.resource.index()) != 0;
+    ATLANTIS_CHECK_MSG(binding.incomingState != ResourceState::Undefined || hasIntraGraphProducer,
                        "execute(): a Load binding enters Undefined -- there is nothing to load");
   }
 
@@ -220,6 +295,7 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
   // this call, and holds every resource some pass used.
   std::unordered_map<std::size_t, ResourceState> currentState;
   std::unordered_map<const atlantis::rhi::Buffer*, ResourceState> physicalBufferState;
+  std::unordered_map<const atlantis::rhi::HdrColorTarget*, ResourceState> physicalHdrState;
   const auto currentStates = [&] {
     std::vector<ResourceState> endStates;
     endStates.reserve(bindings.size());
@@ -305,6 +381,24 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
         }
         currentState[key] = *usage.state;
         physicalBufferState[bufferPtr] = *usage.state;
+        continue;
+      }
+
+      if (hdrColorTargetPtr != nullptr) {
+        const auto physIt = physicalHdrState.find(hdrColorTargetPtr);
+        const ResourceState previous =
+            physIt != physicalHdrState.end()
+                ? physIt->second
+                : (currentState.count(key) ? currentState[key] : binding->incomingState);
+        // Same-state ColorAttachmentOutput write barrier covers both in-place Load and sequential aliased Clear writes.
+        const bool sameColorWriteBarrier =
+            previous == ResourceState::ColorAttachmentOutput &&
+            *usage.state == ResourceState::ColorAttachmentOutput && drawPass && usage.isWrite;
+        if (previous != *usage.state || sameColorWriteBarrier) {
+          commandList.transitionResource(*hdrColorTargetPtr, previous, *usage.state);
+        }
+        currentState[key] = *usage.state;
+        physicalHdrState[hdrColorTargetPtr] = *usage.state;
         continue;
       }
 
@@ -398,20 +492,32 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
           const bool anyLoad =
               colorLoad == atlantis::rhi::AttachmentLoad::Load || depthLoad == atlantis::rhi::AttachmentLoad::Load;
           if (readOnlyDepth) {
-            if (!colorBinding->hdrColorTarget || !depthPtr || anyLoad) {
-              ATLANTIS_CHECK_MSG(false, "read-only depth requires a fresh HDR color attachment");
+            if (!colorBinding->hdrColorTarget || !depthPtr || depthLoad == atlantis::rhi::AttachmentLoad::Load) {
+              ATLANTIS_CHECK_MSG(false, "read-only depth requires an HDR color attachment without depth load");
               continue;
             }
-            commandList.beginRenderingReadOnlyDepth(*colorBinding->hdrColorTarget, *depthPtr, colorBinding->colorClear);
+            if (colorLoad == atlantis::rhi::AttachmentLoad::Load) {
+              commandList.beginRenderingReadOnlyDepth(*colorBinding->hdrColorTarget, *depthPtr,
+                                                      colorBinding->colorClear, colorLoad);
+            } else {
+              commandList.beginRenderingReadOnlyDepth(*colorBinding->hdrColorTarget, *depthPtr,
+                                                      colorBinding->colorClear);
+            }
           } else if (colorBinding->target != nullptr && anyLoad) {
             commandList.beginRendering(*colorBinding->target, depthPtr, colorBinding->colorClear, depthClearValue,
                                         colorLoad, depthLoad);
           } else if (colorBinding->target != nullptr) {
             commandList.beginRendering(*colorBinding->target, depthPtr, colorBinding->colorClear, depthClearValue);
           } else {
-            ATLANTIS_CHECK_MSG(!anyLoad, "execute(): an HdrColorTarget scope cannot load its depth attachment");
-            commandList.beginRendering(*colorBinding->hdrColorTarget, depthPtr, colorBinding->colorClear,
-                                        depthClearValue);
+            ATLANTIS_CHECK_MSG(depthLoad == atlantis::rhi::AttachmentLoad::Clear,
+                               "execute(): an HdrColorTarget scope cannot load its depth attachment");
+            if (colorLoad == atlantis::rhi::AttachmentLoad::Load) {
+              commandList.beginRendering(*colorBinding->hdrColorTarget, depthPtr, colorBinding->colorClear,
+                                          depthClearValue, colorLoad);
+            } else {
+              commandList.beginRendering(*colorBinding->hdrColorTarget, depthPtr, colorBinding->colorClear,
+                                          depthClearValue);
+            }
           }
         }
         if (executeFn) {
@@ -464,13 +570,21 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
       }
       continue;
     }
+    if (binding.hdrColorTarget != nullptr) {
+      const auto physIt = physicalHdrState.find(binding.hdrColorTarget);
+      const ResourceState last = physIt != physicalHdrState.end() ? physIt->second : it->second;
+      if (last != *binding.finalState) {
+        commandList.transitionResource(*binding.hdrColorTarget, last, *binding.finalState);
+        it->second = *binding.finalState;
+        physicalHdrState[binding.hdrColorTarget] = *binding.finalState;
+      }
+      continue;
+    }
     if (it->second != *binding.finalState) {
       if (binding.target != nullptr) {
         commandList.transitionResource(*binding.target, it->second, *binding.finalState);
-      } else if (binding.sampledTexture != nullptr) {
-        commandList.transitionResource(*binding.sampledTexture, it->second, *binding.finalState);
       } else {
-        commandList.transitionResource(*binding.hdrColorTarget, it->second, *binding.finalState);
+        commandList.transitionResource(*binding.sampledTexture, it->second, *binding.finalState);
       }
       it->second = *binding.finalState;
     }

@@ -655,7 +655,7 @@ void SceneRenderPipeline::ensureLiveAttachments(SceneRenderView& view, rhi::Exte
   auto newHdrColorTargetResult =
       device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("hdr_color")});
   std::optional<Result<BloomTargets, CreateBloomTargetsError>> newBloomTargetsResult;
-  if (wantsBloom) newBloomTargetsResult.emplace(createBloomTargets(*device_, extent));
+  if (wantsBloom) newBloomTargetsResult.emplace(createBloomTargets(*device_, extent, nullptr, false));
   const bool bloomTargetsFailed = newBloomTargetsResult.has_value() && newBloomTargetsResult->isErr();
   if (newTextureResult.isErr() || newHdrColorTargetResult.isErr() || bloomTargetsFailed) {
     if (bloomTargetsFailed) {
@@ -677,6 +677,7 @@ void SceneRenderPipeline::ensureLiveAttachments(SceneRenderView& view, rhi::Exte
       view.deferredFallbackDepthBytes = 0;
     }
     view.hdrColorTarget = std::move(newHdrColorTargetResult.value());
+    view.transientHdrExtra.reset();
     if (newBloomTargetsResult.has_value()) {
       view.bloomTargets.reset();
       view.bloomTargets.emplace(std::move(newBloomTargetsResult->value()));
@@ -1229,9 +1230,12 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
                                                      : std::span<const std::uint8_t>{};
     const auto blendGi = deferredProbeWorldGi ? std::span<rhi::Pipeline* const>(view.deferredBlendGiDraws)
                                               : std::span<rhi::Pipeline* const>{};
+    rhi::HdrColorTarget* deferredBlendTarget =
+        view.deferredLive.blend ? view.deferredLive.blend.get()
+                                : (view.deferredLive.hasBlend ? view.hdrColorTarget.get() : nullptr);
     deferredBuilt.emplace(DeferredFrameInput{
         records, *view.deferredLive.resolve, *view.deferredLive.sampler, prepared.deferredConstants,
-        view.deferredLive.blend.get(), view.deferredLive.copy.get(), true, receivers,
+        deferredBlendTarget, view.deferredLive.copy.get(), true, receivers,
         deferredGi ? &*deferredGi : nullptr,
         deferredProbeWorldGi ? &*deferredProbeWorldGi : nullptr,
         deferredSpecularGi ? &*deferredSpecularGi : nullptr,
@@ -1239,6 +1243,35 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
   }
   const DeferredFrameInput* deferredInput =
       bindings.deferredOverride ? bindings.deferredOverride : (deferredBuilt ? &*deferredBuilt : nullptr);
+  std::array<rhi::HdrColorTarget*, 6> transientPoolSlots{};
+  std::size_t transientPoolCount = 0;
+  if (deferredInput != nullptr) {
+    for (rhi::HdrColorTarget* rec : deferredInput->records) {
+      if (rec != nullptr) transientPoolSlots[transientPoolCount++] = rec;
+    }
+    if (view.hdrColorTarget) transientPoolSlots[transientPoolCount++] = view.hdrColorTarget.get();
+    if (deferredInput->diffuseGi != nullptr) {
+      transientPoolSlots[transientPoolCount++] = &deferredInput->diffuseGi->composition;
+    }
+    if (deferredInput->specularGi != nullptr) {
+      transientPoolSlots[transientPoolCount++] = &deferredInput->specularGi->composition;
+    }
+  } else if (view.hdrColorTarget) {
+    transientPoolSlots[transientPoolCount++] = view.hdrColorTarget.get();
+    const bool forwardNeedsSecondHdr =
+        prepared.bloom.has_value() || prepared.depthOfField.has_value() || prepared.temporal.has_value() ||
+        prepared.diffuseGi.has_value() || bindings.projectedDecals != nullptr || bindings.waterSurfaces != nullptr ||
+        (bindings.vfxParticles != nullptr &&
+         (bindings.vfxParticles->hasSoftVfx() || bindings.vfxParticles->hasGpuComputeVfx()));
+    if (forwardNeedsSecondHdr) {
+      if (!view.transientHdrExtra || !(view.transientHdrExtra->extent() == view.hdrColorTarget->extent())) {
+        auto extra = device_->createHdrColorTarget(
+            {.extent = view.hdrColorTarget->extent(), .debugName = ATL_DEBUG_NAME("transient_hdr_pool_1")});
+        if (extra.isOk()) view.transientHdrExtra = std::move(extra.value());
+      }
+      if (view.transientHdrExtra) transientPoolSlots[transientPoolCount++] = view.transientHdrExtra.get();
+    }
+  }
   const std::optional<InstancingInput> instancing = prepareInstancing(view, prepared, bindings);
   const std::optional<SkinningInput> skinning = prepareSkinning(view, prepared, bindings);
   return renderer_.drawFrame(commandList, FrameRenderParams{
@@ -1285,6 +1318,10 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
       .lodCamera = bindings.lodCamera,
       .vfxParticles = bindings.vfxParticles,
       .wind = bindings.wind,
+      .transientHdrPool =
+          (transientPoolCount >= (deferredInput != nullptr ? 4U : 2U))
+              ? std::span<rhi::HdrColorTarget* const>(transientPoolSlots.data(), transientPoolCount)
+              : std::span<rhi::HdrColorTarget* const>{},
   });
 }
 

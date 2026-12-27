@@ -48,6 +48,7 @@ struct FrameEndStates {
   atlantis::rhi::ResourceState color = atlantis::rhi::ResourceState::Undefined;
   atlantis::rhi::ResourceState depth = atlantis::rhi::ResourceState::Undefined;
   FrameDrawStats stats{};
+  atlantis::rhi::HdrColorTarget* finalHdrColor = nullptr;  // Physical HDR image sampled by output_transform (Spec 0330).
 };
 
 inline constexpr std::uint32_t kLocalShadowTileSize = 512;
@@ -338,6 +339,8 @@ struct FrameRenderParams {
   const VfxRenderInput* vfxParticles = nullptr;
   // Spec 0298 / ADR 0333 D3: optional global wind parameters for synchronized CSM shadow casters.
   std::optional<FrameWindParams> wind = std::nullopt;
+  // Spec 0330 / ADR 0364: optional full-res RGBA16F transient HDR target pool for RenderGraph aliasing.
+  std::span<atlantis::rhi::HdrColorTarget* const> transientHdrPool{};
 };
 
 [[nodiscard]] bool intersectsPointLightRange(const DrawItem& item, const std::array<float, 3>& position,

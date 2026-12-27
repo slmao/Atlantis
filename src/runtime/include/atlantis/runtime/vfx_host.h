@@ -277,7 +277,8 @@ class VfxHost {
   [[nodiscard]] std::optional<renderer::VfxRenderInput> prepareForFrame(
       rhi::Device& device, const std::array<float, 3>& cameraWorldPosition,
       const std::optional<std::array<float, 16>>& primaryFrustumClip = std::nullopt,
-      rhi::Extent2D renderExtent = {0U, 0U}, bool depthSampleable = false);
+      rhi::Extent2D renderExtent = {0U, 0U}, bool depthSampleable = false,
+      rhi::HdrColorTarget* externalTransientHdr = nullptr);
 
   void releaseGpuResources(rhi::Device* device = nullptr) noexcept;
 
@@ -318,7 +319,7 @@ class VfxHost {
   [[nodiscard]] bool ensureBaseGpuResources(rhi::Device& device);
   [[nodiscard]] bool ensurePipelinePools(rhi::Device& device, std::size_t blendCount, std::size_t additiveCount);
   [[nodiscard]] bool ensureSoftPipelinePools(rhi::Device& device, rhi::Extent2D extent, std::size_t softBlendCount,
-                                             std::size_t softAdditiveCount);
+                                             std::size_t softAdditiveCount, bool allocateHdrTarget = true);
   [[nodiscard]] bool ensureRibbonPipelinePools(rhi::Device& device, std::size_t hardBlendCount,
                                                std::size_t hardAddCount, std::size_t softBlendCount,
                                                std::size_t softAddCount);
@@ -331,7 +332,8 @@ class VfxHost {
                                                std::size_t addTexCount, std::uint32_t survivingHighWater,
                                                rhi::Buffer*& outPrevStateBuffer,
                                                rhi::ResourceState& outPrevStateIncoming,
-                                               std::size_t& outMigrateBytes, bool& outBuffersRecreated);
+                                               std::size_t& outMigrateBytes, bool& outBuffersRecreated,
+                                               bool allocateHdrTarget = true);
   [[nodiscard]] bool ensureInstanceBuffer(rhi::Device& device, std::size_t instanceCount);
   [[nodiscard]] bool ensureRibbonBuffers(rhi::Device& device, std::size_t vertexCount, std::size_t indexCount);
   [[nodiscard]] bool uploadPendingTexture(rhi::Device& device, TextureSlot& slot, const char* debugName);

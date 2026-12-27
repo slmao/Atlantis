@@ -273,7 +273,7 @@ TEST_CASE("TAA barriers reuse color history and preserve current depth for blend
   CHECK(blend.dstAccessMask == VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT);
   const auto pingPong = planTransition(ResourceState::ShaderRead, ResourceState::ColorAttachmentOutput);
   CHECK(pingPong.srcAccessMask == VK_ACCESS_SHADER_READ_BIT);
-  CHECK(pingPong.dstAccessMask == VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+  CHECK(pingPong.dstAccessMask == (VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT));
 }
 
 TEST_CASE("Spec 0256 compute sampled-image transitions and buffer barriers",

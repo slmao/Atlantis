@@ -562,6 +562,7 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
                        std::uint64_t sceneGen, int count, DiffuseGiMode diffMode, SpecularGiMode specMode,
                        SpecularGiDebugMode specDebug, const EnvironmentLighting* env,
                        float specConstOverride = -1.0f, bool translateCamera = false) {
+    HdrColorTarget* lastFinalHdr = nullptr;
     for (int f = 0; f < count; ++f) {
       CornellCamera frameCam = cam;
       if (translateCamera) {
@@ -607,7 +608,7 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
       auto target = offscreen.value()->acquireTarget();
       auto cmd = gpu.createCommandList();
       REQUIRE((target.isOk() && cmd.isOk()));
-      static_cast<void>(pipeline.recordLiveView(
+      const auto endStates = pipeline.recordLiveView(
           view, prep, *cmd.value(), *target.value(),
           LiveViewRecordBindings{
               .cameraUniformBuffer = *camBuf.value(),
@@ -616,15 +617,13 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
               .shadowCasterDrawItems = draws,
               .environmentLighting = env,
               .blackSkyBackground = (env == nullptr),
-          }));
+          });
+      lastFinalHdr = endStates.finalHdrColor;
       REQUIRE((gpu.submit(std::move(cmd.value()), *target.value()).isOk() && gpu.waitIdle().isOk()));
       pipeline.commitLiveView(view, prep, true);
     }
-    HdrColorTarget& outHdr =
-        (specMode == SpecularGiMode::Hybrid && view.deferredLive.specularGi.ready())
-            ? *view.deferredLive.specularGi.composition
-            : *view.hdrColorTarget;
-    return readbackLinearHdr(gpu, *rbPipe.value(), outHdr, *view.deferredLive.sampler, kExt);
+    REQUIRE(lastFinalHdr != nullptr);
+    return readbackLinearHdr(gpu, *rbPipe.value(), *lastFinalHdr, *view.deferredLive.sampler, kExt);
   };
 
   // 2. Uniform furnace L0=1.75 energy conservation (<2%) & black-field strict zero.
