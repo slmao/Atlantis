@@ -4,7 +4,7 @@
 - **Date:** 2026-12-27
 - **Related Spec:** [Spec 0336](../specs/0336-foliage-vfx-and-fog-worldprobe-gi.md)
 - **Related Plan:** [Plan 0336](../plans/0336-foliage-vfx-and-fog-worldprobe-gi.md)
-- **Extends:** [ADR 0241](0241-mask-mirror-backface-normal.md), [ADR 0294](0294-windows-compute-shader-manifest-group.md), [ADR 0325](0325-vfx-soft-particles-and-ribbons.md), [ADR 0359](0359-water-and-transparent-gi-via-shared-world-probe-and-water-ssr.md)
+- **Extends:** [ADR 0241](0241-masked-backface-normals.md), [ADR 0294](0294-core-vulkan-compute-pipeline-device-local-ssbo-and-rendergraph-buffer-sync.md), [ADR 0328](0328-vfx-catalog-cooking-depth-soft-particles-and-cpu-ribbon-trails.md), [ADR 0359](0359-water-and-transparent-gi-via-shared-world-probe-and-water-ssr.md)
 
 ## Context
 
