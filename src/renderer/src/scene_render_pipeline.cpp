@@ -951,7 +951,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     }
   }
 
-  if (input.allowPlanar && input.planarSurface) {
+  if (input.allowPlanar && (input.planarSurface != nullptr || input.waterPlanar != nullptr)) {
     std::optional<std::uint64_t> planarRoom;
     std::uint64_t planarOccupied = 0;
     bool planarDeferred = false;
@@ -971,8 +971,11 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
       }
     }
     const auto previousPlanarBytes = view.planarResources.allocationBytes();
-    auto pv = preparePlanarReflection(view.planarResources, *input.planarSurface, input.drawItems, input.camera,
-                                      input.extent, false, false, planarRoom);
+    const bool useWaterPlanar = (input.planarSurface == nullptr && input.waterPlanar != nullptr);
+    const PlanarSurface& activeSurface = useWaterPlanar ? input.waterPlanar->surface : *input.planarSurface;
+    auto pv = preparePlanarReflection(view.planarResources, activeSurface, input.drawItems, input.camera,
+                                      input.extent, false, false, planarRoom,
+                                      useWaterPlanar ? input.waterPlanar : nullptr, input.lodCamera);
     if (view.livePlanarDisposition != view.planarResources.disposition ||
         previousPlanarBytes != view.planarResources.allocationBytes()) {
       reportPlanarPath("live", planarDeferred, pv.has_value(), view.planarResources, planarOccupied);
@@ -983,6 +986,9 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
       pv->screenToUv[3] -= out.jitter[1] * pv->screenToUv[1];
       out.planarView.emplace(std::move(*pv));
     }
+  } else if (view.planarResources.allocationBytes() != 0) {
+    view.planarResources = {};
+    view.livePlanarDisposition = {};
   }
 
   if (input.effects.bloom.strength > 0.0f && view.bloomTargets.has_value() && bloomPipelines_[0]) {
@@ -1249,6 +1255,10 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
         0u,
         {input.effects.contactShadows.strength, input.effects.contactShadows.lengthMeters,
          input.effects.contactShadows.thicknessMeters, input.effects.contactShadows.distanceScale},
+        {input.effects.waterWetness.waterLevelY, input.effects.waterWetness.heightMeters,
+         input.effects.waterWetness.darkening, input.effects.waterWetness.roughnessCap},
+        {input.effects.waterWetness.minX, input.effects.waterWetness.minZ,
+         input.effects.waterWetness.maxX, input.effects.waterWetness.maxZ},
     };
   }
 

@@ -224,9 +224,10 @@ struct PlanarReflectionInput {
   rhi::Texture& depth;
   rhi::Buffer& reflectedCamera;
   rhi::Buffer& receiverCamera;
-  rhi::Pipeline& receiverPipeline;
+  // Null when driven solely by water surfaces (Spec 0332 / ADR 0366); non-null for mesh mirror receivers.
+  rhi::Pipeline* receiverPipeline = nullptr;
   rhi::Sampler& sampler;
-  std::uint32_t textureBinding;
+  std::uint32_t textureBinding = 0;
   std::span<const DrawItem> reflectedItems;
 };
 

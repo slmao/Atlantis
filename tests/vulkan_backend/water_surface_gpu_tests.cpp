@@ -476,6 +476,9 @@ struct WaterGpuFixture {
   std::unique_ptr<Pipeline> waterPipeline;
   std::unique_ptr<Sampler> nearestSampler;
   std::unique_ptr<Sampler> linearClampSampler;
+  std::unique_ptr<Sampler> repeatLinearSampler;
+  std::unique_ptr<SampledTexture> neutralNormalTex;
+  std::unique_ptr<SampledTexture> neutralFlowTex;
   std::unique_ptr<Buffer> gridVb;
   std::unique_ptr<Buffer> gridIb;
   std::unique_ptr<Buffer> waterSsbo;
@@ -622,6 +625,16 @@ struct WaterGpuFixture {
       REQUIRE(r.isOk());
       return std::move(r.value());
     }();
+    repeatLinearSampler = [&] {
+      auto r = device->createSampler(
+          {.filter = Filter::Linear, .addressMode = AddressMode::Repeat, .mipFilter = atlantis::rhi::MipFilter::Linear, .maxLod = 8.0f});
+      REQUIRE(r.isOk());
+      return std::move(r.value());
+    }();
+    const std::array<std::uint8_t, 4> neutralNormPx{128, 128, 255, 255};
+    const std::array<std::uint8_t, 4> neutralFlowPx{128, 128, 0, 255};
+    neutralNormalTex = uploadTexture(*device, SampledTextureFormat::Rgba8Unorm, {1, 1}, neutralNormPx);
+    neutralFlowTex = uploadTexture(*device, SampledTextureFormat::Rgba8Unorm, {1, 1}, neutralFlowPx);
 
     const auto copyVert = readSpirv(*manifest.resolveVertexSpirv("temporal_antialiasing/composite"));
     const auto copyFrag = readSpirv(*manifest.resolveFragmentSpirv("temporal_antialiasing/composite"));
@@ -673,7 +686,7 @@ struct WaterGpuFixture {
           .vertexInputLayout = atlantis::renderer::waterSurfaceVertexInputLayout(),
           .colorFormat = HdrFormat::Rgba16Float,
           .pushConstantSizeBytes = sizeof(WaterSurfacePushConstants),
-          .sampledTextureBindingCount = 3,
+          .sampledTextureBindingCount = 6,
           .hasCameraUniformBinding = true,
           .hasDepthAttachment = false,
           .depthWriteEnabled = false,
@@ -766,7 +779,11 @@ struct WaterGpuFixture {
                       std::vector<DrawItem> items, std::span<const WaterSurfaceGpuRecord> waterRecords,
                       bool passEmptyWaterStruct = false, std::span<const DecalGpuRecord> decalRecords = {},
                       std::span<const ProjectedDecalBatch> decalBatches = {},
-                      const EnvironmentLighting* environmentLighting = nullptr) {
+                      const EnvironmentLighting* environmentLighting = nullptr,
+                      const atlantis::renderer::ViewWaterWetnessSettings& waterWetness = {},
+                      const atlantis::renderer::WaterPlanarRequest* waterPlanar = nullptr,
+                      const SampledTexture* normalMapOverride = nullptr,
+                      const SampledTexture* flowMapOverride = nullptr) {
     const auto lightView = makeLookAt({4.0f, 12.0f, 4.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}).view;
     const auto lightProj = makeOrtho(10.0f, 10.0f, 1.0f, 30.0f);
     writeCameraAndLightUniform(*cameraBuf, pipeline->shadowLightSpaceBuffer(), cam, proj, lightView, lightProj);
@@ -780,6 +797,8 @@ struct WaterGpuFixture {
 
     const bool hasWater = !waterRecords.empty();
     const bool hasDecals = !decalBatches.empty();
+    atlantis::renderer::ViewEffectsSettings fxSettings{};
+    fxSettings.waterWetness = waterWetness;
     const PreparedLiveView prepared = pipeline->prepareLiveView(
         view,
         LiveViewPrepareInput{
@@ -787,21 +806,38 @@ struct WaterGpuFixture {
             .targetFormat = Format::Rgba8Unorm,
             .renderPathRequest = path,
             .camera = {.view = cam.view, .projection = proj, .worldMatrix = cam.world, .worldPosition = cam.position},
+            .effects = fxSettings,
             .hasEnvironment = (environmentLighting != nullptr),
             .hasDirectionalLight = true,
+            .waterPlanar = waterPlanar,
             .drawItems = items,
             .materialsAddedThisFrame = true,
             .sceneGeneration = 1,
             .enableDeferredPath = (path == RenderPath::Deferred),
+            .allowPlanar = (waterPlanar != nullptr),
             .preserveSampleableDepth = (hasWater || hasDecals),
         });
     if (path == RenderPath::Deferred) {
       REQUIRE(prepared.deferredActive);
     }
 
+    std::optional<atlantis::renderer::PlanarReflectionInput> planarInput;
+    if (prepared.planarView && waterPlanar != nullptr) {
+      auto* reflected = static_cast<std::byte*>(view.planarResources.reflectedCamera->mappedData());
+      std::memcpy(reflected, cameraBuf->mappedData(), kCameraUniformBytes);
+      std::memcpy(reflected, prepared.planarView->view.data(), sizeof(prepared.planarView->view));
+      std::memcpy(reflected + 64, prepared.planarView->projection.data(), sizeof(prepared.planarView->projection));
+      const std::array<float, 4> reflPos{prepared.planarView->position[0], prepared.planarView->position[1],
+                                         prepared.planarView->position[2], 0.0f};
+      std::memcpy(reflected + 128, reflPos.data(), sizeof(reflPos));
+      planarInput.emplace(SceneRenderPipeline::buildPlanarReflectionInput(view.planarResources));
+    }
+
     const auto invRelProj = atlantis::renderer::inverseRelativeProjection(cam.view, proj);
     const std::array<float, 2> invExt{1.0f / static_cast<float>(kExtent.width),
                                       1.0f / static_cast<float>(kExtent.height)};
+    const std::array<float, 4> planarSt =
+        (prepared.planarView && waterPlanar != nullptr) ? prepared.planarView->screenToUv : std::array<float, 4>{};
 
     std::optional<WaterSurfacesInput> waterInput;
     if (hasWater || passEmptyWaterStruct) {
@@ -824,8 +860,13 @@ struct WaterGpuFixture {
                   .inverseExtent = invExt,
                   .firstInstance = 0,
                   .flags = 0,
+                  .planarScreenToUv = planarSt,
               },
           .instanceCount = static_cast<std::uint32_t>(waterRecords.size()),
+          .repeatLinearSampler = repeatLinearSampler.get(),
+          .defaultNormalMap = (normalMapOverride != nullptr) ? normalMapOverride : neutralNormalTex.get(),
+          .defaultFlowMap = (flowMapOverride != nullptr) ? flowMapOverride : neutralFlowTex.get(),
+          .fallbackPlanarTexture = neutralFlowTex.get(),
       });
     }
 
@@ -867,6 +908,7 @@ struct WaterGpuFixture {
             .drawItems = items,
             .shadowCasterDrawItems = items,
             .environmentLighting = environmentLighting,
+            .planar = planarInput ? &*planarInput : nullptr,
             .finalColorState = ResourceState::TransferSource,
             .projectedDecals = decalsInput ? &*decalsInput : nullptr,
             .waterSurfaces = waterInput ? &*waterInput : nullptr,
@@ -1561,7 +1603,7 @@ TEST_CASE("Spec 0325: Water GI/SSR and Transparent Blend PBR WorldProbe GI",
         .vertexInputLayout = waterSurfaceVertexInputLayout(),
         .colorFormat = HdrFormat::Rgba16Float,
         .pushConstantSizeBytes = sizeof(WaterSurfacePushConstants),
-        .sampledTextureBindingCount = 3,
+        .sampledTextureBindingCount = 6,
         .hasCameraUniformBinding = true,
         .hasDepthAttachment = false,
         .depthWriteEnabled = false,
@@ -1701,6 +1743,10 @@ TEST_CASE("Spec 0325: Water GI/SSR and Transparent Blend PBR WorldProbe GI",
                 },
             .instanceCount = 1U,
             .waterGiPipeline = provideWaterGiPipe ? waterGiPipe.get() : nullptr,
+            .repeatLinearSampler = linearSamp.value().get(),
+            .defaultNormalMap = whiteTex.get(),
+            .defaultFlowMap = whiteTex.get(),
+            .fallbackPlanarTexture = whiteTex.get(),
         });
       }
 
@@ -1855,4 +1901,144 @@ TEST_CASE("Spec 0325: Water GI/SSR and Transparent Blend PBR WorldProbe GI",
   view.retire();
   pipeline.shutdown();
   REQUIRE(gpu.waitIdle().isOk());
+}
+
+TEST_CASE("Spec 0335: Water ripple normal map, flowmap foam, Deferred planar reflection, and shoreline wetness",
+          "[vulkan_backend][gpu][water_surface][spec0335]") {
+  WaterGpuFixture fx;
+  fx.init("Atlantis Spec 0335 Realistic Water GPU Test");
+
+  const auto regionMean = [](const std::vector<std::uint8_t>& rgba, int x0, int y0, int x1, int y1) {
+    std::array<double, 3> sum{0.0, 0.0, 0.0};
+    int count = 0;
+    for (int y = y0; y < y1; ++y) {
+      for (int x = x0; x < x1; ++x) {
+        const std::size_t off = (static_cast<std::size_t>(y) * WaterGpuFixture::kExtent.width + x) * 4U;
+        sum[0] += rgba[off + 0];
+        sum[1] += rgba[off + 1];
+        sum[2] += rgba[off + 2];
+        ++count;
+      }
+    }
+    return std::array<double, 3>{sum[0] / count, sum[1] / count, sum[2] / count};
+  };
+
+  // 1. Deferred water-only Planar Reflection (SSR OFF, no Deferred Blend target) reflects overhead red wall.
+  {
+    Mesh deepFloor = createHorizontalQuadMesh(*fx.device, -8.0f, 8.0f, -8.0f, 8.0f, -2.5f);
+    Mesh overheadRedWall = createVerticalWallMesh(*fx.device, -6.0f, 6.0f, 0.2f, 4.5f, -3.2f);
+    const std::vector<DrawItem> items{
+        {.mesh = &deepFloor, .material = fx.opaqueMat.get(), .objectToWorld = makeIdentity()},
+        {.mesh = &overheadRedWall, .material = fx.brightRedMat.get(), .objectToWorld = makeIdentity()},
+    };
+    const CameraRig cam = makeLookAt({0.0f, 2.2f, 5.5f}, {0.0f, -0.4f, -1.5f}, {0.0f, 1.0f, 0.0f});
+    const auto proj = makePerspective(0.85f, 1.0f, 0.2f, 40.0f);
+
+    WaterSurfaceGpuRecord rec{};
+    rec.surfaceToWorld = makeWaterSurfaceMatrix({0.0f, 0.0f, 0.0f}, {7.5f, 7.5f});
+    rec.shallowColorAndDepth = {0.03f, 0.05f, 0.06f, 0.8f};
+    rec.deepColorAndOpacity = {0.01f, 0.02f, 0.03f, 0.98f};
+    rec.foamColorAndIntensity = {0.9f, 0.9f, 0.9f, 0.0f};
+    rec.absorptionAndFoam = {2.5f, 0.1f, 0.5f, 0.5f};
+    rec.waveParams = {0.2f, 0.02f, 0.0f, 0.0f};
+    rec.flowAndOptics = {0.0f, -1.0f, 0.0f, 0.55f};
+    rec.lightingAndTime = {0.04f, 0.0f, 0.0f, 0.02f};
+    rec.reflectionParams = {0.0f, 40.0f, 1.0f, 0.2f};  // SSR strictly disabled
+    rec.planarAndCausticsParams = {0.0f, 0.01f, 0.45f, 0.0f};
+
+    const auto noPlanar = fx.render(RenderPath::Deferred, cam, proj, items, std::span(&rec, 1));
+
+    rec.planarAndCausticsParams = {0.95f, 0.01f, 0.45f, 0.0f};
+    atlantis::renderer::WaterPlanarRequest planarReq{};
+    planarReq.surface.triangle = {{{-0.5f, 0.0f, -0.5f}, {-0.5f, 0.0f, 0.5f}, {0.5f, 0.0f, 0.5f}}};
+    planarReq.surface.minimum = {-0.5f, 0.0f, -0.5f};
+    planarReq.surface.maximum = {0.5f, 0.0f, 0.5f};
+    planarReq.surfaceToWorld = rec.surfaceToWorld;
+    planarReq.waterLevelY = 0.0f;
+
+    const auto withPlanar =
+        fx.render(RenderPath::Deferred, cam, proj, items, std::span(&rec, 1), false, {}, {}, nullptr, {}, &planarReq);
+
+    // Lower half of screen views the water surface reflecting the red wall above y = 0.
+    const auto offMean = regionMean(noPlanar.rgba, 88, 150, 168, 210);
+    const auto onMean = regionMean(withPlanar.rgba, 88, 150, 168, 210);
+    CHECK(onMean[0] > offMean[0] + 45.0);
+    CHECK(onMean[0] > onMean[1] * 2.0);
+    CHECK(onMean[0] > onMean[2] * 2.0);
+  }
+
+  // 2. Ripple Normal Map + Flowmap whitewater foam boost + shallow caustics.
+  {
+    Mesh seabed = createHorizontalQuadMesh(*fx.device, -6.0f, 6.0f, -6.0f, 6.0f, -0.6f);
+    const std::vector<DrawItem> items{
+        {.mesh = &seabed, .material = fx.opaqueMat.get(), .objectToWorld = makeIdentity()}};
+    const CameraRig cam = makeLookAt({0.0f, 4.5f, 5.5f}, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f});
+    const auto proj = makePerspective(0.85f, 1.0f, 0.2f, 40.0f);
+
+    // High-B flowmap (RG = tilted flow, B = 240 whitewater turbulence mask).
+    const std::array<std::uint8_t, 4> rapidFlowPx{220, 90, 240, 255};
+    auto rapidFlowTex = uploadTexture(*fx.device, SampledTextureFormat::Rgba8Unorm, {1, 1}, rapidFlowPx);
+    // Synthetic tiled ripple normal map (2x2 alternating tilted slopes).
+    const std::array<std::uint8_t, 16> ripplePx{
+        180, 140, 230, 255, 76, 160, 230, 255,
+        140, 76, 230, 255, 110, 180, 230, 255,
+    };
+    auto rippleTex = uploadTexture(*fx.device, SampledTextureFormat::Rgba8Unorm, {2, 2}, ripplePx);
+
+    WaterSurfaceGpuRecord rec{};
+    rec.surfaceToWorld = makeWaterSurfaceMatrix({0.0f, 0.0f, 0.0f}, {5.0f, 5.0f});
+    rec.shallowColorAndDepth = {0.08f, 0.22f, 0.26f, 1.2f};
+    rec.deepColorAndOpacity = {0.02f, 0.06f, 0.10f, 0.94f};
+    rec.foamColorAndIntensity = {0.92f, 0.94f, 0.96f, 0.0f};
+    rec.absorptionAndFoam = {0.9f, 0.3f, 0.4f, 1.0f};
+    rec.waveParams = {0.25f, 0.10f, 0.8f, 0.0f};
+    rec.flowAndOptics = {0.0f, -1.0f, 0.01f, 0.08f};
+    rec.lightingAndTime = {0.08f, 1.0f, 1.5f, 0.05f};
+
+    const auto baseline = fx.render(RenderPath::Deferred, cam, proj, items, std::span(&rec, 1));
+    rec.normalMapParams = {0.5f, 0.7f, 1.73f, 0.6f};
+    rec.flowMapParams = {0.8f, 0.3f, 0.85f, 0.45f};
+    rec.planarAndCausticsParams = {0.0f, 0.02f, 0.8f, 0.0f};
+    const auto flowed = fx.render(RenderPath::Deferred, cam, proj, items, std::span(&rec, 1), false, {}, {}, nullptr,
+                                  {}, nullptr, rippleTex.get(), rapidFlowTex.get());
+    const auto baseMean = regionMean(baseline.rgba, 96, 96, 160, 160);
+    const auto flowMean = regionMean(flowed.rgba, 96, 96, 160, 160);
+    CHECK(flowMean[0] + flowMean[1] + flowMean[2] > baseMean[0] + baseMean[1] + baseMean[2] + 60.0);
+  }
+
+  // 3. Deferred Shoreline Wetness Band darkens bank in [waterY, waterY + 0.85] while leaving dry slope unchanged.
+  {
+    Mesh slope = createCoastalSlopeMesh(*fx.device);
+    const std::vector<DrawItem> items{
+        {.mesh = &slope, .material = fx.opaqueMat.get(), .objectToWorld = makeIdentity()}};
+    const CameraRig cam = makeLookAt({0.0f, 4.6f, 6.2f}, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f});
+    const auto proj = makePerspective(0.90f, 1.0f, 0.2f, 40.0f);
+
+    const auto dryFrame = fx.render(RenderPath::Deferred, cam, proj, items, {});
+    const atlantis::renderer::ViewWaterWetnessSettings wetness{
+        .waterLevelY = 0.0f,
+        .heightMeters = 0.85f,
+        .darkening = 0.55f,
+        .roughnessCap = 0.14f,
+        .minX = -8.0f,
+        .minZ = -8.0f,
+        .maxX = 8.0f,
+        .maxZ = 8.0f,
+    };
+    const auto wetFrame =
+        fx.render(RenderPath::Deferred, cam, proj, items, {}, false, {}, {}, nullptr, wetness);
+
+    // Slope crosses y = 0 at screen center X ~ 128; wet band is just right of center (X ~ 132..148, y ~ 0.1..0.55),
+    // while far-right upper slope (X ~ 215..240, y > 1.4) stays dry.
+    const auto dryWetZone = regionMean(dryFrame.rgba, 132, 112, 148, 144);
+    const auto wetWetZone = regionMean(wetFrame.rgba, 132, 112, 148, 144);
+    const auto dryUpper = regionMean(dryFrame.rgba, 215, 112, 235, 144);
+    const auto wetUpper = regionMean(wetFrame.rgba, 215, 112, 235, 144);
+    CHECK(wetWetZone[0] + wetWetZone[1] + wetWetZone[2] < (dryWetZone[0] + dryWetZone[1] + dryWetZone[2]) * 0.82);
+    CHECK(std::abs(wetUpper[0] - dryUpper[0]) < 1.0);
+    CHECK(std::abs(wetUpper[1] - dryUpper[1]) < 1.0);
+    CHECK(std::abs(wetUpper[2] - dryUpper[2]) < 1.0);
+  }
+
+  fx.shutdown();
 }

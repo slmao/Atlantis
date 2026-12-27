@@ -9,6 +9,9 @@ struct ResolvePush {
     uint padding;
     // Spec 0315 / ADR 0349: x=strength [0,1], y=lengthMeters, z=thicknessMeters, w=distanceScale.
     float4 contactShadowParams;
+    // Spec 0335 / ADR 0369: shoreline wetness band (y <= 0 disables cleanly).
+    float4 waterWetnessParams; // x=waterLevelY, y=heightMeters, z=darkening, w=roughnessCap
+    float4 waterWetnessBounds; // x=minX, y=minZ, z=maxX, w=maxZ
 };
 [[vk::push_constant]] ConstantBuffer<ResolvePush> resolve;
 
@@ -111,6 +114,37 @@ float evaluateContactShadow(float3 worldPosition, float3 normal, float3 lightDir
     return 1.0 - hitFactor * strength;
 }
 
+float wetnessHash21(float2 p) {
+    float3 p3 = frac(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return frac((p3.x + p3.y) * p3.z);
+}
+
+float wetnessNoise2D(float2 p) {
+    float2 i = floor(p);
+    float2 f = frac(p);
+    float2 u = f * f * (3.0 - 2.0 * f);
+    return lerp(lerp(wetnessHash21(i), wetnessHash21(i + float2(1.0, 0.0)), u.x),
+                lerp(wetnessHash21(i + float2(0.0, 1.0)), wetnessHash21(i + float2(1.0, 1.0)), u.x), u.y);
+}
+
+// Physically darken porous albedo and smooth micro-roughness across the capillary/splash band above waterLevelY.
+void applyShorelineWetness(inout PbrSurface surface, float3 worldPosition, float4 params, float4 bounds) {
+    if (params.y <= 0.0) return;
+    float inX = saturate((min(worldPosition.x - bounds.x, bounds.z - worldPosition.x) + 2.0) * 0.5);
+    float inZ = saturate((min(worldPosition.z - bounds.y, bounds.w - worldPosition.z) + 2.0) * 0.5);
+    float inBounds = inX * inZ;
+    if (inBounds <= 0.0) return;
+    float breakup = 0.78 + 0.44 * wetnessNoise2D(worldPosition.xz * 0.75);
+    float dh = worldPosition.y - params.x;
+    float heightMask = 1.0 - smoothstep(0.0, max(params.y * breakup, 0.02), max(dh, 0.0));
+    float porosity = (1.0 - surface.metallic) * saturate(surface.normal.y * 0.45 + 0.70);
+    float wet = saturate(heightMask * inBounds * porosity);
+    if (wet <= 0.0) return;
+    surface.baseColor *= lerp(1.0, 1.0 - clamp(params.z, 0.0, 0.85), wet);
+    surface.roughness = lerp(surface.roughness, min(surface.roughness, clamp(params.w, 0.04, 0.60)), wet);
+}
+
 struct VertexInput {
     [[vk::location(0)]] float2 position;
 };
@@ -161,6 +195,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     surface.roughness = shading.z;
     surface.metallic = shading.w;
     surface.emissive = payload.rgb;
+    applyShorelineWetness(surface, worldPosition, resolve.waterWetnessParams, resolve.waterWetnessBounds);
 
     float alpha = max(surface.roughness * surface.roughness, kMinAlpha);
     float3 f0 = lerp(float3(0.04), surface.baseColor, surface.metallic);

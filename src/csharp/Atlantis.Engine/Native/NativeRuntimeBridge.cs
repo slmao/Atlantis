@@ -45,6 +45,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     internal bool SupportsAnimationStats => _abiMinor >= 23u;
     internal bool SupportsWaterReflectionsAndContactShadows => _abiMinor >= 25u;
     internal bool SupportsHeadlessRenderOptions => _abiMinor >= 26u;
+    internal bool SupportsWaterV3 => _abiMinor >= 27u;
 
     internal static nint ActiveHandle
     {
@@ -1390,6 +1391,58 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         _boundaryCrossings++;
         if (rc != (int)NativeResult.Ok)
             throw new InvalidOperationException($"SetWaterSurfacesV2(count={surfaces.Length}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void SetWaterSurfacesV3(ReadOnlySpan<NativeWaterSurfaceV3> surfaces)
+    {
+        if (!SupportsWaterV3) return;
+        int rc;
+        long t0 = Stopwatch.GetTimestamp();
+        if (surfaces.IsEmpty)
+        {
+            rc = NativeMethods.atlantis_rt_set_water_surfaces_v3(_handle, null, 0u);
+        }
+        else
+        {
+            fixed (NativeWaterSurfaceV3* ptr = surfaces)
+            {
+                rc = NativeMethods.atlantis_rt_set_water_surfaces_v3(_handle, ptr, (uint)surfaces.Length);
+            }
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetWaterSurfacesV3(count={surfaces.Length}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal uint RegisterWaterTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool generateMips)
+    {
+        if (!SupportsWaterV3) return 0u;
+        if (width == 0u || height == 0u || rgbaPixels.IsEmpty)
+            throw new ArgumentException("Water texture dimensions and pixel buffer must be non-empty.");
+        uint handle = 0u;
+        int rc;
+        fixed (byte* ptr = rgbaPixels)
+        {
+            long t0 = Stopwatch.GetTimestamp();
+            rc = NativeMethods.atlantis_rt_register_water_texture_rgba8(
+                _handle, width, height, ptr, (uint)rgbaPixels.Length, generateMips ? 0u : 1u, out handle);
+            _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+            _boundaryCrossings++;
+        }
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"RegisterWaterTextureRgba8({width}x{height}) failed ({(NativeResult)rc}): {LastError()}");
+        return handle;
+    }
+
+    internal bool ReleaseWaterTexture(uint handle)
+    {
+        if (!SupportsWaterV3 || handle == 0u) return false;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_release_water_texture(_handle, handle);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        return rc == (int)NativeResult.Ok;
     }
 
     internal bool RegisterMeshLodGroup(in MeshLodGroupDesc group)

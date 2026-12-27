@@ -585,9 +585,9 @@ constexpr atlantis::rhi::ClearColorValue kBackgroundClearColor{0.05f, 0.05f, 0.0
   if (diffuseGi != nullptr) {
     return index < diffuseGi->materialPipelines.size() ? diffuseGi->materialPipelines[index] : nullptr;
   }
-  const bool receivesPlanar = planar != nullptr && item.planarReceiver;
+  const bool receivesPlanar = planar != nullptr && planar->receiverPipeline != nullptr && item.planarReceiver;
   const bool receivesLocalShadow = localShadow != nullptr && !receivesPlanar && item.localShadowPipeline != nullptr;
-  const rhi::Pipeline* pipeline = receivesPlanar ? &planar->receiverPipeline
+  const rhi::Pipeline* pipeline = receivesPlanar ? planar->receiverPipeline
                                                  : receivesLocalShadow ? item.localShadowPipeline
                                                                        : &item.material->pipeline();
   if (ambientOcclusion != nullptr && !receivesPlanar && index < ambientOcclusion->receivers.size() &&
@@ -704,13 +704,15 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
              const PlanarReflectionInput* planar, rhi::Pipeline* giPipeline, const ExtraBinding&... extraBinding) {
   static_assert(sizeof...(ExtraBinding) <= 1);
   bool receivesPlanar = false;
-  if constexpr (view == DrawView::MainWithPlanar) receivesPlanar = item.planarReceiver;
+  if constexpr (view == DrawView::MainWithPlanar) {
+    receivesPlanar = planar != nullptr && planar->receiverPipeline != nullptr && item.planarReceiver;
+  }
   const bool receivesLocalShadow = localShadow && !receivesPlanar &&
       (view == DrawView::DeferredPassthrough ? item.material->isLitTextured() : item.localShadowPipeline != nullptr);
   if constexpr (view == DrawView::Reflected) {
     cmd.bindPipeline(item.planarProducerPipeline ? *item.planarProducerPipeline : item.material->pipeline());
   } else {
-    rhi::Pipeline* pipeline = receivesPlanar ? &planar->receiverPipeline
+    rhi::Pipeline* pipeline = receivesPlanar ? planar->receiverPipeline
         : receivesLocalShadow ? item.localShadowPipeline : &item.material->pipeline();
     if constexpr (sizeof...(ExtraBinding) != 0) {
       const auto& extra = (extraBinding, ...);
@@ -1148,6 +1150,9 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   const BloomInput* bloom = params.bloom;
   const LocalShadowInput* localShadow = params.localShadow;
   const PlanarReflectionInput* planar = params.planar;
+  const PlanarReflectionInput* meshPlanar =
+      (planar != nullptr && planar->receiverPipeline != nullptr) ? planar : nullptr;
+  const bool planarForWaterOnly = (planar != nullptr && planar->receiverPipeline == nullptr);
   const ShadowGradeOutput* shadowGrade = params.shadowGrade;
   const AmbientOcclusionInput* ambientOcclusion = params.ambientOcclusion;
   const TemporalAntialiasingInput* temporal = params.temporal;
@@ -1273,7 +1278,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   }
 
   std::vector<std::uint32_t> drawOrder =
-      drawOrderFor(drawItems, cameraWorldPosition, params.primaryFrustumClip, localShadow, planar, ambientOcclusion,
+      drawOrderFor(drawItems, cameraWorldPosition, params.primaryFrustumClip, localShadow, meshPlanar, ambientOcclusion,
                    diffuseGi, opaqueProbe, primaryLodCulledMask, primarySelectedLod, drawStats);
   std::vector<std::uint32_t> shadowOrder;
   std::array<CascadeCasterBatch, 4> cascadeBatches{};
@@ -1476,14 +1481,18 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   const std::size_t reflectionResourceBase = bloomResourceBase;
   std::optional<render_graph::ResourceHandle> deferredBlendReflection;
   std::optional<render_graph::ResourceHandle> forwardPlanarReflection;
-  if (planar) {
+  std::optional<render_graph::ResourceHandle> waterPlanarReflection;
+  const bool schedulePlanarPass = (meshPlanar != nullptr) || (planarForWaterOnly && waterSurfaces != nullptr);
+  if (schedulePlanarPass) {
     const auto reflectionColor = builder.declareResource("planar_reflection_hdr");
     const auto reflectionDepth = builder.declareResource("planar_reflection_depth");
     const auto pass = builder.declarePass("planar_reflection");
     builder.reads(pass, shadowMapResource, rhi::ResourceState::ShaderRead);
     builder.writes(pass, reflectionColor, rhi::ResourceState::ColorAttachmentOutput);
     builder.writes(pass, reflectionDepth, rhi::ResourceState::DepthAttachmentReadWrite);
-    if (opaqueProbe) {
+    if (planarForWaterOnly) {
+      waterPlanarReflection = reflectionColor;
+    } else if (opaqueProbe) {
       ATLANTIS_CHECK_MSG(opaqueProbe->blendTarget, "a planar pane needs a Deferred Blend continuation");
       deferredBlendReflection = reflectionColor;
     } else {
@@ -1584,7 +1593,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   const auto recordScene = [&cameraUniformBuffer, drawItems, &drawOrder,
                                 environmentLighting, skyPipeline, blackSkyBackground, &fullscreenTriangleVertexBuffer,
                                 &fullscreenTriangleIndexBuffer, &shadowMap,
-                                &shadowMapSampler, localShadow, planar, ambientOcclusion, diffuseGi, instancing,
+                                &shadowMapSampler, localShadow, meshPlanar, ambientOcclusion, diffuseGi, instancing,
                                 &instanceCursor, skinning, &skinCursor, &drawStats]
       <bool opaqueOnly, bool withGi = false>(atlantis::rhi::CommandList& cmd) {
     // Plan 0026 Milestone 2 (ADR-0071 P5, Proposed Correction): the sky
@@ -1742,14 +1751,14 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       }
     };
     if (ambientOcclusion) {
-      if (planar) record.template operator()<DrawView::MainWithPlanar, true>(planar);
+      if (meshPlanar) record.template operator()<DrawView::MainWithPlanar, true>(meshPlanar);
       else record.template operator()<DrawView::Main, true>(nullptr);
     } else {
-      if (planar) record.template operator()<DrawView::MainWithPlanar, false>(planar);
+      if (meshPlanar) record.template operator()<DrawView::MainWithPlanar, false>(meshPlanar);
       else record.template operator()<DrawView::Main, false>(nullptr);
     }
   };
-  const auto drawBlends = [&, planar, localShadow, vfxParticles](rhi::CommandList& cmd) {
+  const auto drawBlends = [&, planar = meshPlanar, localShadow, vfxParticles](rhi::CommandList& cmd) {
     const auto begin = std::ranges::find_if(drawOrder, [&](auto index) { return isBlended(drawItems[index]); });
     std::size_t cursor = static_cast<std::size_t>(begin - drawOrder.begin());
     std::size_t blendEnd = cursor;
@@ -2907,13 +2916,17 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     const bool waterUseGi = (waterHasProbe || waterHasSsr) && waterSurfaces->waterGiPipeline != nullptr;
     builder.reads(waterPass, postResource, rhi::ResourceState::ShaderRead);
     builder.reads(waterPass, depthResource, rhi::ResourceState::ShaderRead);
+    if (waterPlanarReflection) {
+      builder.reads(waterPass, *waterPlanarReflection, rhi::ResourceState::ShaderRead);
+    }
     if (waterUseGi && waterHasProbe && pwCurrProbeRes) {
       builder.reads(waterPass, *pwCurrProbeRes, rhi::ResourceState::FragmentStorageRead);
     }
     builder.writes(waterPass, waterHdr, rhi::ResourceState::ColorAttachmentOutput);
     const std::size_t waterInputIdx = postResourceIndex;
-    builder.setExecute(waterPass, [&, waterSurfaces, opaqueProbe, waterUseGi, waterHasProbe, waterHasSsr,
-                                   blackSkyBackground, waterInputIdx, input = postColor](rhi::CommandList& cmd) {
+    builder.setExecute(waterPass, [&, waterSurfaces, planar, waterPlanarReflection, opaqueProbe, waterUseGi,
+                                   waterHasProbe, waterHasSsr, blackSkyBackground, waterInputIdx,
+                                   input = postColor](rhi::CommandList& cmd) {
       const auto& sceneHdr = resolveHdr(waterInputIdx, input);
       {
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
@@ -2943,8 +2956,11 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         if (waterHasSsr) giFlags |= kWaterSurfaceFlagSpecularGi;
         if (blackSkyBackground) giFlags |= kWaterSurfaceFlagBlackSky;
       }
+      const rhi::HdrColorTarget* planarColor = waterPlanarReflection ? &planar->color : nullptr;
+      const rhi::Sampler* planarSampler = waterPlanarReflection ? &planar->sampler : nullptr;
       drawStats.mainPassDrawCalls += recordWaterSurfaces(cmd, cameraUniformBuffer, sceneHdr, depthTarget, *waterSurfaces,
-                                                         environmentLighting, giParams, giSlots, giFlags);
+                                                         environmentLighting, giParams, giSlots, giFlags,
+                                                         planarColor, planarSampler);
     });
     transientHdrCandidates.push_back({waterResourceIndex, std::nullopt, &waterSurfaces->hdrTarget});
     ++bloomResourceBase;
@@ -3534,7 +3550,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                         .hdrColorTarget = &opaqueProbe->motionVectors->target,
                         .finalState = std::nullopt});
   }
-  if (planar) {
+  if (schedulePlanarPass) {
     bindings.push_back({.resource = compileResult.value().resourceAt(reflectionResourceBase),
                         .colorClear = {-1, -1, -1, 0}, .hdrColorTarget = &planar->color, .finalState = std::nullopt});
     bindings.push_back({.resource = compileResult.value().resourceAt(reflectionResourceBase + 1),

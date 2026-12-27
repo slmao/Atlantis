@@ -185,6 +185,25 @@ struct ViewContactShadowSettings {
   float distanceScale = 0.012f;
 };
 
+// Spec 0335 / ADR 0369: DeferredResolve shoreline wetness band parameters (heightMeters <= 0 disables).
+struct ViewWaterWetnessSettings {
+  float waterLevelY = 0.0f;
+  float heightMeters = 0.0f;
+  float darkening = 0.45f;
+  float roughnessCap = 0.16f;
+  float minX = 0.0f;
+  float minZ = 0.0f;
+  float maxX = 0.0f;
+  float maxZ = 0.0f;
+};
+
+// Spec 0335 / ADR 0369: horizontal water plane request driving water-only planar reflection.
+struct WaterPlanarRequest {
+  PlanarSurface surface{};
+  std::array<float, 16> surfaceToWorld{};
+  float waterLevelY = 0.0f;
+};
+
 struct ViewEffectsSettings {
   float exposureCompensationEv = 0.0f;
   ViewBloomSettings bloom{};
@@ -201,6 +220,7 @@ struct ViewEffectsSettings {
   bool blackSkyBackground = false;
   ViewLensSettings lens{};
   ViewContactShadowSettings contactShadows{};
+  ViewWaterWetnessSettings waterWetness{};
 };
 
 struct ViewLocalShadowLight {
@@ -690,6 +710,9 @@ struct LiveViewPrepareInput {
   bool hasDirectionalLight = false;
   std::optional<ViewLocalShadowLight> localShadowLight;
   const PlanarSurface* planarSurface = nullptr;
+  // Spec 0335 / ADR 0369: optional water-only planar reflection request (ignored if planarSurface is active).
+  const WaterPlanarRequest* waterPlanar = nullptr;
+  const LodCameraParams* lodCamera = nullptr;
   std::span<DrawItem> drawItems;
   bool materialsAddedThisFrame = false;
   std::uint64_t sceneGeneration = 0;
@@ -931,7 +954,8 @@ class SceneRenderPipeline {
   [[nodiscard]] std::optional<PlanarView> preparePlanarReflection(
       PlanarResources& resources, const PlanarSurface& surface, std::span<const DrawItem> items,
       const ViewCameraState& camera, rhi::Extent2D extent, bool isolated, bool capture = false,
-      std::optional<std::uint64_t> allocationRoom = std::nullopt);
+      std::optional<std::uint64_t> allocationRoom = std::nullopt,
+      const WaterPlanarRequest* waterPlanar = nullptr, const LodCameraParams* lodCamera = nullptr);
   [[nodiscard]] static PlanarReflectionInput buildPlanarReflectionInput(PlanarResources& resources) noexcept;
 
   // High-level live frame orchestration.

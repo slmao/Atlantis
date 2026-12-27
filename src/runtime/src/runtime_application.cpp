@@ -2791,6 +2791,23 @@ void RuntimeApplication::runFrame() {
 
   std::optional<renderer::PlanarSurface> planarSurface;
   if (planarReceiver_) planarSurface = toRendererPlanarSurface(planarReceiver_->surface);
+  const std::optional<renderer::WaterPlanarRequest> waterPlanarRequest =
+      planarSurface ? std::nullopt : waterHost_.primaryPlanarRequest();
+  const auto prepareCameraState =
+      toRendererCameraState(extractionResult.value(), cameraWorldMatrix, *cameraWorldPositionData);
+  const std::optional<renderer::LodCameraParams> precomputedLodCamera =
+      lodHost_.hasGroups()
+          ? std::optional(lodHost_.makeCameraParams(prepareCameraState.worldPosition, prepareCameraState.projection))
+          : std::nullopt;
+  auto prepareEffects = toRendererEffects(cameraComponent, lookLutTexture, blackSkyBackground_, diffuseGiMode_,
+                                          specularGiMode_,
+                                          renderer::ViewContactShadowSettings{
+                                              lightHost_.contactShadows().strength,
+                                              lightHost_.contactShadows().lengthMeters,
+                                              lightHost_.contactShadows().thicknessMeters,
+                                              lightHost_.contactShadows().distanceScale,
+                                          });
+  prepareEffects.waterWetness = waterHost_.primaryWetnessState();
   std::uint64_t cameraIdentity = 0;
   if (activeCameraEntity_) {
     cameraIdentity = 14695981039346656037ULL;
@@ -2807,20 +2824,15 @@ void RuntimeApplication::runFrame() {
       .extent = currentExtent,
       .targetFormat = currentFormat,
       .renderPathRequest = renderPathRequest_,
-      .camera = toRendererCameraState(extractionResult.value(), cameraWorldMatrix, *cameraWorldPositionData),
-      .effects = toRendererEffects(cameraComponent, lookLutTexture, blackSkyBackground_, diffuseGiMode_,
-                                   specularGiMode_,
-                                   renderer::ViewContactShadowSettings{
-                                       lightHost_.contactShadows().strength,
-                                       lightHost_.contactShadows().lengthMeters,
-                                       lightHost_.contactShadows().thicknessMeters,
-                                       lightHost_.contactShadows().distanceScale,
-                                   }),
+      .camera = prepareCameraState,
+      .effects = prepareEffects,
       .hasEnvironment = frameHasEnvironment,
       .environmentUploadingThisFrame = environmentCandidate.has_value(),
       .hasDirectionalLight = hasDirectionalLight,
       .localShadowLight = toRendererLocalShadowLight(frameLighting),
       .planarSurface = planarSurface ? &*planarSurface : nullptr,
+      .waterPlanar = waterPlanarRequest ? &*waterPlanarRequest : nullptr,
+      .lodCamera = precomputedLodCamera ? &*precomputedLodCamera : nullptr,
       .drawItems = drawItems,
       .materialsAddedThisFrame = !realizedCandidates.empty(),
       .sceneGeneration = sceneGeneration_,
@@ -2937,9 +2949,11 @@ void RuntimeApplication::runFrame() {
                                !(prepared.temporal && prepared.temporal->composition) &&
                                !(prepared.depthOfField && prepared.depthOfField->continuation);
     if (waterHost_.hasWaterSurfaces()) {
+      const std::array<float, 4> planarScreenToUv =
+          (prepared.planarView && waterPlanarRequest) ? prepared.planarView->screenToUv : std::array<float, 4>{};
       if (auto w = waterHost_.prepareForFrame(*device_, currentExtent, prepared.beautyCamera.view,
                                               prepared.beautyCamera.projection, prepared.primaryFrustumClip,
-                                              needLateBlend, liveView_.hdrColorTarget.get())) {
+                                              needLateBlend, liveView_.hdrColorTarget.get(), planarScreenToUv)) {
         preparedWater.emplace(*w);
       }
     }
@@ -4404,6 +4418,16 @@ bool RuntimeApplication::setProjectedDecals(std::span<const ProjectedDecalComman
 void RuntimeApplication::clearProjectedDecals() noexcept { decalHost_.clearDecals(); }
 
 std::size_t RuntimeApplication::projectedDecalCount() const noexcept { return decalHost_.decalCount(); }
+
+std::optional<std::uint32_t> RuntimeApplication::registerWaterTextureRgba8(std::uint32_t width, std::uint32_t height,
+                                                                         std::span<const std::uint8_t> rgbaPixels,
+                                                                         bool generateMips) {
+  return waterHost_.registerTextureRgba8(width, height, rgbaPixels, generateMips);
+}
+
+bool RuntimeApplication::releaseWaterTexture(std::uint32_t handle) {
+  return waterHost_.releaseTexture(handle, device_.get());
+}
 
 bool RuntimeApplication::setWaterSurfaces(std::span<const WaterSurfaceCommand> surfaces) {
   return waterHost_.setWaterSurfaces(surfaces);

@@ -3282,4 +3282,128 @@ int32_t atlantis_rt_set_contact_shadows(AtlantisRuntime* rt, const AtlantisConta
   }
 }
 
+int32_t atlantis_rt_set_water_surfaces_v3(AtlantisRuntime* rt, const AtlantisWaterSurfaceV3* surfaces, uint32_t count) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisWaterSurfaceV3) == 232u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (count == 0u) {
+      rt->app->clearWaterSurfaces();
+      return ATLANTIS_RESULT_OK;
+    }
+    if (surfaces == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "water surfaces v3 pointer is null");
+    }
+    if (count > atlantis::runtime::WaterHost::kMaxWaterSurfaces) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "water surface count exceeds limit");
+    }
+    std::vector<atlantis::runtime::WaterSurfaceCommand> converted;
+    converted.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+      const AtlantisWaterSurfaceV3& src = surfaces[i];
+      if (src.struct_size != sizeof(AtlantisWaterSurfaceV3)) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisWaterSurfaceV3 struct_size mismatch");
+      }
+      converted.push_back(atlantis::runtime::WaterSurfaceCommand{
+          .position = {src.position[0], src.position[1], src.position[2]},
+          .eulerRadians = {src.euler_radians[0], src.euler_radians[1], src.euler_radians[2]},
+          .halfExtents = {src.half_extents[0], src.half_extents[1]},
+          .shallowColor = {src.shallow_color[0], src.shallow_color[1], src.shallow_color[2]},
+          .shallowDepthMeters = src.shallow_depth_meters,
+          .deepColor = {src.deep_color[0], src.deep_color[1], src.deep_color[2]},
+          .maxOpacity = src.max_opacity,
+          .foamColor = {src.foam_color[0], src.foam_color[1], src.foam_color[2]},
+          .foamIntensity = src.foam_intensity,
+          .depthAbsorption = src.depth_absorption,
+          .foamDepthMeters = src.foam_depth_meters,
+          .foamScale = src.foam_scale,
+          .shoreWashSpeed = src.shore_wash_speed,
+          .waveScale = src.wave_scale,
+          .waveStrength = src.wave_strength,
+          .waveSpeed = src.wave_speed,
+          .vertexWaveAmplitude = src.vertex_wave_amplitude,
+          .flowDirection = {src.flow_direction[0], src.flow_direction[1]},
+          .refractionStrength = src.refraction_strength,
+          .fresnelBias = src.fresnel_bias,
+          .roughness = src.roughness,
+          .sunSpecularStrength = src.sun_specular_strength,
+          .timeSeconds = src.time_seconds,
+          .edgeFadeDepth = src.edge_fade_depth,
+          .reflectionStrength = src.reflection_strength,
+          .reflectionMaxDistance = src.reflection_max_distance,
+          .reflectionThickness = src.reflection_thickness,
+          .reflectionDistortion = src.reflection_distortion,
+          .sortOrder = src.sort_order,
+          .normalMapScale = src.normal_map_scale,
+          .normalMapStrength = src.normal_map_strength,
+          .normalDetailScale = src.normal_detail_scale,
+          .normalFlowSpeed = src.normal_flow_speed,
+          .normalMapTextureHandle = src.normal_map_texture_handle,
+          .flowMapTextureHandle = src.flow_map_texture_handle,
+          .flowMapStrength = src.flow_map_strength,
+          .flowCycleSpeed = src.flow_cycle_speed,
+          .flowFoamBoost = src.flow_foam_boost,
+          .planarReflectionStrength = src.planar_reflection_strength,
+          .planarReflectionDistortion = src.planar_reflection_distortion,
+          .wetnessHeightMeters = src.wetness_height_meters,
+          .wetnessDarkening = src.wetness_darkening,
+          .wetnessRoughnessCap = src.wetness_roughness_cap,
+          .causticsStrength = src.caustics_strength,
+          .causticsScale = src.caustics_scale,
+      });
+    }
+    if (!rt->app->setWaterSurfaces(converted)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                      "water surface v3 contains invalid optical, normal, flowmap, planar, wetness, or texture handle field");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_water_surfaces_v3");
+  }
+}
+
+int32_t atlantis_rt_register_water_texture_rgba8(AtlantisRuntime* rt, uint32_t width, uint32_t height,
+                                                 const uint8_t* rgba_pixels, uint32_t byte_count, uint32_t flags,
+                                                 uint32_t* out_handle) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_handle == nullptr || rgba_pixels == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "water texture pixels or out_handle is null");
+    }
+    if ((flags & ~1u) != 0u) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "water texture flags only supports bit 0 (disable mipmaps)");
+    }
+    const bool generateMips = (flags & 1u) == 0u;
+    const auto handle =
+        rt->app->registerWaterTextureRgba8(width, height, std::span<const uint8_t>(rgba_pixels, byte_count), generateMips);
+    if (!handle.has_value()) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "water texture dimensions, byte count, or capacity invalid");
+    }
+    *out_handle = *handle;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_register_water_texture_rgba8");
+  }
+}
+
+int32_t atlantis_rt_release_water_texture(AtlantisRuntime* rt, uint32_t handle) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (!rt->app->releaseWaterTexture(handle)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "unknown or already released water texture handle");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_release_water_texture");
+  }
+}
+
 }  // extern "C"

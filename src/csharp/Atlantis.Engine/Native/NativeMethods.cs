@@ -390,4 +390,14 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_set_contact_shadows(nint runtime, NativeContactShadowSettings* settings);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_water_surfaces_v3(nint runtime, NativeWaterSurfaceV3* surfaces, uint count);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_register_water_texture_rgba8(
+        nint runtime, uint width, uint height, byte* rgbaPixels, uint byteCount, uint flags, out uint outHandle);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_release_water_texture(nint runtime, uint handle);
 }
