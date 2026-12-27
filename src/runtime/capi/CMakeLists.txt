@@ -1,6 +1,7 @@
 # Runtime-owned pure-C11 shared library peer entry point (Spec 0205 / Spec 0235 / ADR 0246 / ADR 0276).
 add_library(atlantis_runtime_capi SHARED
   src/runtime_capi.cpp
+  src/physics_capi.cpp
 )
 add_library(Atlantis::RuntimeCapi ALIAS atlantis_runtime_capi)
 
@@ -27,6 +28,7 @@ target_compile_definitions(atlantis_runtime_capi
 
 target_link_libraries(atlantis_runtime_capi
   PRIVATE
+    Atlantis::Physics
     Atlantis::RuntimeHost
     Atlantis::RemoteServer
     atlantis_compiler_warnings

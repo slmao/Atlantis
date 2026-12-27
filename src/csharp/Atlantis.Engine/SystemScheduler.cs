@@ -371,11 +371,14 @@ public sealed class SystemScheduler
     public void RunFixedTick(IGameContext context, float fixedDeltaTime)
     {
         EnsureBuilt();
+        var physicsHost = context as IPhysics3DTickHost;
         GameplayProfiler? profiler = Profiler;
         if (profiler is null)
         {
             RunPhase(_phaseSystems[(int)SystemPhase.FixedPrePhysics], context, fixedDeltaTime);
             RunPhase(_phaseSystems[(int)SystemPhase.FixedSimulation], context, fixedDeltaTime);
+            if (!(physicsHost?.IsExitRequested ?? false) && !context.Scenes.HasPendingTransition)
+                physicsHost?.ExecutePhysics3DStepIfPending();
             RunPhase(_phaseSystems[(int)SystemPhase.FixedPostPhysics], context, fixedDeltaTime);
             return;
         }
@@ -385,6 +388,8 @@ public sealed class SystemScheduler
         {
             RunPhaseProfiled(SystemPhase.FixedPrePhysics, context, fixedDeltaTime, profiler);
             RunPhaseProfiled(SystemPhase.FixedSimulation, context, fixedDeltaTime, profiler);
+            if (!(physicsHost?.IsExitRequested ?? false) && !context.Scenes.HasPendingTransition)
+                physicsHost?.ExecutePhysics3DStepIfPending();
             RunPhaseProfiled(SystemPhase.FixedPostPhysics, context, fixedDeltaTime, profiler);
         }
         finally

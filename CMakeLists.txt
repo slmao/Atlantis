@@ -34,6 +34,7 @@ endif()
 
 option(ATLANTIS_BUILD_TESTS "Build Atlantis unit tests" ON)
 option(ATLANTIS_BUILD_EXAMPLES "Build Atlantis example programs" ON)
+option(ATLANTIS_ENABLE_PHYSICS_JOLT "Build Jolt Physics 3D backend (Spec 0344 / ADR 0378)" ON)
 
 # Spec 0059 / ADR-0114 D3: profiling and GPU debug-marker options. Profiling is
 # off by default, so a default build fetches nothing new and is what it was.
@@ -79,6 +80,8 @@ include(cmake/AtlantisStb.cmake)
 # outside the if(NOT ANDROID) gates below, since Android compiles the editor
 # library too (Plan 0056 J11).
 include(cmake/AtlantisImGui.cmake)
+# Spec 0344 / ADR 0378: Jolt Physics v5.7.0 (MIT, CPU-only, deterministic) for Atlantis::Physics.
+include(cmake/AtlantisJolt.cmake)
 # Plan 0059 M2 (ADR-0116): Tracy's client library, only in a profiling build that
 # asks for it; never on Android, and never fetched by a default build.
 if(ATLANTIS_PROFILING_TRACY_EFFECTIVE AND NOT ANDROID)
@@ -115,6 +118,8 @@ if(NOT ATLANTIS_SPIRV_VAL_EXECUTABLE)
 endif()
 
 add_subdirectory(src/core)
+# Spec 0344 / ADR 0378 D2: Core-only native 3D physics module encapsulating Jolt privately.
+add_subdirectory(src/physics)
 add_subdirectory(src/asset_system)
 # Plan 0014 Section D1: the earliest point both of Atlantis::World's own
 # dependencies (Atlantis::Core, Atlantis::AssetSystem) are already
@@ -248,6 +253,7 @@ if(ATLANTIS_BUILD_TESTS)
   enable_testing()
   include(cmake/AtlantisDependencies.cmake)
   add_subdirectory(tests/core)
+  add_subdirectory(tests/physics)
   add_subdirectory(tests/asset_system)
   add_subdirectory(tests/world)
   add_subdirectory(tests/connection)

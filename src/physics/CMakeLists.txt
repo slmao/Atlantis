@@ -1,0 +1,25 @@
+# Core-only native 3D physics module encapsulating Jolt Physics privately (Spec 0344 R2 / ADR 0378 D2).
+add_library(atlantis_physics STATIC
+  src/jolt_runtime.cpp
+  src/physics_world.cpp
+)
+add_library(Atlantis::Physics ALIAS atlantis_physics)
+
+target_include_directories(atlantis_physics
+  PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+target_link_libraries(atlantis_physics
+  PUBLIC
+    Atlantis::Core
+  PRIVATE
+    atlantis_compiler_warnings
+)
+
+if(ATLANTIS_ENABLE_PHYSICS_JOLT)
+  target_compile_definitions(atlantis_physics PRIVATE ATLANTIS_PHYSICS_HAS_JOLT=1)
+  target_link_libraries(atlantis_physics PRIVATE Jolt::Jolt)
+else()
+  target_compile_definitions(atlantis_physics PRIVATE ATLANTIS_PHYSICS_HAS_JOLT=0)
+endif()

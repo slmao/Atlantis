@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 32u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 33u) return 6;
   if (ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT != 64u) return 145;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
@@ -152,6 +152,40 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (offsetof(AtlantisAreaLight, intensity) != 68u) return 219;
   if (offsetof(AtlantisAreaLight, priority) != 72u) return 220;
   if (offsetof(AtlantisAreaLight, reserved) != 76u) return 221;
+  /* Spec 0344 R3 / C ABI v1.33 standalone 3D physics world blittable layout check. */
+  if (sizeof(AtlantisPhysicsBodyHandle) != 16u) return 223;
+  if (offsetof(AtlantisPhysicsBodyHandle, world_id) != 0u) return 224;
+  if (offsetof(AtlantisPhysicsBodyHandle, slot) != 4u) return 225;
+  if (offsetof(AtlantisPhysicsBodyHandle, generation) != 8u) return 226;
+  if (sizeof(AtlantisPhysicsWorldConfigV1) != 32u) return 227;
+  if (offsetof(AtlantisPhysicsWorldConfigV1, struct_size) != 0u) return 228;
+  if (offsetof(AtlantisPhysicsWorldConfigV1, gravity) != 4u) return 229;
+  if (offsetof(AtlantisPhysicsWorldConfigV1, max_bodies) != 16u) return 230;
+  if (offsetof(AtlantisPhysicsWorldConfigV1, temp_allocator_bytes) != 28u) return 231;
+  if (sizeof(AtlantisPhysicsCommandV1) != 168u) return 232;
+  if (offsetof(AtlantisPhysicsCommandV1, struct_size) != 0u) return 233;
+  if (offsetof(AtlantisPhysicsCommandV1, handle) != 8u) return 234;
+  if (offsetof(AtlantisPhysicsCommandV1, entity_guid) != 24u) return 235;
+  if (offsetof(AtlantisPhysicsCommandV1, entity_generation) != 40u) return 236;
+  if (offsetof(AtlantisPhysicsCommandV1, mass) != 52u) return 237;
+  if (offsetof(AtlantisPhysicsCommandV1, position) != 56u) return 238;
+  if (offsetof(AtlantisPhysicsCommandV1, rotation) != 68u) return 239;
+  if (offsetof(AtlantisPhysicsCommandV1, half_extents) != 84u) return 240;
+  if (offsetof(AtlantisPhysicsCommandV1, scale) != 96u) return 241;
+  if (offsetof(AtlantisPhysicsCommandV1, impulse) != 132u) return 242;
+  if (offsetof(AtlantisPhysicsCommandV1, friction) != 144u) return 243;
+  if (sizeof(AtlantisPhysicsBodyStateV1) != 104u) return 244;
+  if (offsetof(AtlantisPhysicsBodyStateV1, handle) != 0u) return 245;
+  if (offsetof(AtlantisPhysicsBodyStateV1, entity_guid) != 16u) return 246;
+  if (offsetof(AtlantisPhysicsBodyStateV1, entity_generation) != 32u) return 247;
+  if (offsetof(AtlantisPhysicsBodyStateV1, position) != 40u) return 248;
+  if (offsetof(AtlantisPhysicsBodyStateV1, rotation) != 52u) return 249;
+  if (offsetof(AtlantisPhysicsBodyStateV1, linear_velocity) != 68u) return 250;
+  if (offsetof(AtlantisPhysicsBodyStateV1, angular_velocity) != 80u) return 251;
+  if (offsetof(AtlantisPhysicsBodyStateV1, flags) != 92u) return 252;
+  if (sizeof(AtlantisPhysicsWorldStatsV1) != 32u) return 253;
+  if (offsetof(AtlantisPhysicsWorldStatsV1, struct_size) != 0u) return 254;
+  if (offsetof(AtlantisPhysicsWorldStatsV1, step_count) != 24u) return 255;
   /* Reference v1.1-v1.8 function pointers for C11 linkage verification (volatile uintptr_t avoids GCC -Werror=address). */
 #define CAPI_REQUIRE_FN(fn, rc)          \
   do {                                   \
@@ -242,6 +276,13 @@ int atlantis_capi_c11_check_abi_header(void) {
   CAPI_REQUIRE_FN(atlantis_rt_set_foliage_field, 206);
   CAPI_REQUIRE_FN(atlantis_rt_clear_foliage_field, 207);
   CAPI_REQUIRE_FN(atlantis_rt_set_area_lights, 222);
+  CAPI_REQUIRE_FN(atlantis_physics_is_available, 256);
+  CAPI_REQUIRE_FN(atlantis_physics_world_create, 257);
+  CAPI_REQUIRE_FN(atlantis_physics_world_destroy, 258);
+  CAPI_REQUIRE_FN(atlantis_physics_apply_commands, 259);
+  CAPI_REQUIRE_FN(atlantis_physics_step, 260);
+  CAPI_REQUIRE_FN(atlantis_physics_read_changes, 261);
+  CAPI_REQUIRE_FN(atlantis_physics_world_get_stats, 262);
 #undef CAPI_REQUIRE_FN
   return 0;
 }

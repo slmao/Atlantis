@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 32u
+#define ATLANTIS_CAPI_VERSION_MINOR 33u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -1085,6 +1085,109 @@ typedef struct AtlantisAreaLight {
 
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_area_lights(AtlantisRuntime* rt, const AtlantisAreaLight* lights,
                                                       uint32_t count);
+
+/* Standalone 3D Physics World C ABI (v1.33, Spec 0344 R3 / ADR 0378 D3). */
+typedef struct AtlantisPhysicsWorld AtlantisPhysicsWorld;
+
+typedef enum AtlantisPhysicsMotionType {
+  ATLANTIS_PHYSICS_MOTION_STATIC = 0,
+  ATLANTIS_PHYSICS_MOTION_DYNAMIC = 1
+} AtlantisPhysicsMotionType;
+
+typedef enum AtlantisPhysicsCommandKind {
+  ATLANTIS_PHYSICS_CMD_CREATE_BOX_BODY = 1,
+  ATLANTIS_PHYSICS_CMD_DESTROY_BODY = 2,
+  ATLANTIS_PHYSICS_CMD_SET_BODY_ENABLED = 3,
+  ATLANTIS_PHYSICS_CMD_ADD_IMPULSE = 4,
+  ATLANTIS_PHYSICS_CMD_TELEPORT = 5
+} AtlantisPhysicsCommandKind;
+
+#define ATLANTIS_PHYSICS_BODY_FLAG_IS_SLEEPING (1u << 0)
+#define ATLANTIS_PHYSICS_BODY_FLAG_JUST_SLEPT (1u << 1)
+#define ATLANTIS_PHYSICS_BODY_FLAG_TELEPORTED (1u << 2)
+
+typedef struct AtlantisPhysicsBodyHandle {
+  uint32_t world_id;
+  uint32_t slot;
+  uint32_t generation;
+  uint32_t reserved;
+} AtlantisPhysicsBodyHandle;
+
+typedef struct AtlantisPhysicsWorldConfigV1 {
+  uint32_t struct_size;
+  float gravity[3];
+  uint32_t max_bodies;
+  uint32_t max_body_pairs;
+  uint32_t max_contact_constraints;
+  uint32_t temp_allocator_bytes;
+} AtlantisPhysicsWorldConfigV1;
+
+typedef struct AtlantisPhysicsCommandV1 {
+  uint32_t struct_size;
+  uint32_t kind;
+  AtlantisPhysicsBodyHandle handle;
+  AtlantisGuid entity_guid;
+  uint64_t entity_generation;
+  uint8_t motion_type;
+  uint8_t allow_sleep;
+  uint8_t enabled;
+  uint8_t clear_velocity;
+  float mass;
+  float position[3];
+  float rotation[4];
+  float half_extents[3];
+  float scale[3];
+  float linear_velocity[3];
+  float angular_velocity[3];
+  float impulse[3];
+  float friction;
+  float restitution;
+  float linear_damping;
+  float angular_damping;
+  uint32_t reserved;
+  uint32_t reserved2;
+} AtlantisPhysicsCommandV1;
+
+typedef struct AtlantisPhysicsBodyStateV1 {
+  AtlantisPhysicsBodyHandle handle;
+  AtlantisGuid entity_guid;
+  uint64_t entity_generation;
+  float position[3];
+  float rotation[4];
+  float linear_velocity[3];
+  float angular_velocity[3];
+  uint32_t flags;
+  uint32_t reserved;
+  uint32_t reserved2;
+} AtlantisPhysicsBodyStateV1;
+
+typedef struct AtlantisPhysicsWorldStatsV1 {
+  uint32_t struct_size;
+  uint32_t live_bodies;
+  uint32_t active_dynamic_bodies;
+  uint32_t max_bodies;
+  uint32_t temp_allocator_bytes;
+  uint32_t reserved;
+  uint64_t step_count;
+} AtlantisPhysicsWorldStatsV1;
+
+ATLANTIS_CAPI_API uint8_t atlantis_physics_is_available(void);
+ATLANTIS_CAPI_API int32_t atlantis_physics_world_create(const AtlantisPhysicsWorldConfigV1* config,
+                                                        AtlantisPhysicsWorld** out_world);
+ATLANTIS_CAPI_API void atlantis_physics_world_destroy(AtlantisPhysicsWorld* world);
+ATLANTIS_CAPI_API int32_t atlantis_physics_apply_commands(AtlantisPhysicsWorld* world,
+                                                          const AtlantisPhysicsCommandV1* commands,
+                                                          uint32_t count,
+                                                          AtlantisPhysicsBodyHandle* out_handles,
+                                                          uint32_t* out_failed_index);
+ATLANTIS_CAPI_API int32_t atlantis_physics_step(AtlantisPhysicsWorld* world, float fixed_dt, uint64_t tick_index);
+ATLANTIS_CAPI_API int32_t atlantis_physics_read_changes(const AtlantisPhysicsWorld* world,
+                                                        AtlantisPhysicsBodyStateV1* out_states,
+                                                        uint32_t capacity,
+                                                        uint32_t* out_count,
+                                                        uint32_t* out_required);
+ATLANTIS_CAPI_API int32_t atlantis_physics_world_get_stats(const AtlantisPhysicsWorld* world,
+                                                           AtlantisPhysicsWorldStatsV1* out_stats);
 
 #ifdef __cplusplus
 }

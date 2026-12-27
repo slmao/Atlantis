@@ -64,6 +64,22 @@ introduced) are both explicitly *not decided here* — flagged as open in
 
 ---
 
+## Atlantis Physics
+
+**Status: Approved and implemented (P0)** ([Spec 0344](../specs/0344-physics3d-jolt-p0-foundation.md), [ADR 0378](../adr/0378-jolt-physics3d-module-capi-and-linux-stage1-amendment.md)).
+
+**Responsibilities:** deterministic CPU-only 3D rigid-body simulation backed privately by pinned Jolt Physics `v5.7.0` (`cmake/AtlantisJolt.cmake`, MIT, `CROSS_PLATFORM_DETERMINISTIC=ON`, `JobSystemSingleThreaded` default in P0). Owns ref-counted process-global Jolt allocator/Factory registration, independent per-world `PhysicsSystem` instances, generation-validated `(worldId, slot, generation)` handle tables, `EntityRef` associations, atomic pre-validated batch commands (`CreateBoxBody`, `DestroyBody`, `SetBodyEnabled`, `AddImpulse`, `Teleport`), tick-guarded stepping, and handle-sorted change readback (including sleep-transition writeback).
+
+**Depends on:** Atlantis Core only (plus privately linked `Jolt::Jolt` when `ATLANTIS_ENABLE_PHYSICS_JOLT=ON`).
+
+**Depended on by:** `atlantis_runtime_capi` (`src/runtime/capi/`, privately — exposing standalone opaque `AtlantisPhysicsWorld*` over C ABI `v1.33` without `AtlantisRuntime*` or Vulkan) and `tests/physics/`.
+
+**Forbidden:** zero `<Jolt/...>`, Vulkan, RHI, Renderer, RenderGraph, Platform, AssetSystem, World, Runtime, Editor, or OS headers in `src/physics/include/`; zero graphics/platform/world/runtime dependencies in `src/physics/src/` (verified by `tests/physics/module_boundary_tests.cpp`).
+
+**Public/private boundary:** public headers under `src/physics/include/atlantis/physics/` expose Atlantis value/handle/result types only; Jolt types remain strictly private to `src/physics/src/`.
+
+---
+
 ## Atlantis Platform
 
 **Responsibilities:** the per-OS windowing/surface/lifecycle abstraction.

@@ -26,6 +26,7 @@
     <Compile Include="../../../examples/csharp/RpgInventory/src/GameLogic/RpgInventoryDataset.cs" Link="RpgInventoryDataset.cs" />
     <Compile Include="../../../examples/csharp/RpgInventory/src/GameLogic/RpgInventoryState.cs" Link="RpgInventoryState.cs" />
     <Compile Include="../../../examples/csharp/RpgInventory/src/GameLogic/RpgInventoryModule.cs" Link="RpgInventoryModule.cs" />
+    <Compile Include="../../../examples/csharp/PhysicsPlayground/src/GameLogic/PhysicsPlaygroundModule.cs" Link="PhysicsPlaygroundModule.cs" />
   </ItemGroup>
 
 </Project>

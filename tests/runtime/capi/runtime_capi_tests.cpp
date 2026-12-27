@@ -2642,3 +2642,106 @@ TEST_CASE("Spec 0342 C ABI v1.32 local Area Lights & pure GI Emissive Cards live
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
   atlantis_rt_destroy(rt);
 }
+
+TEST_CASE("Standalone C ABI v1.33 3D physics world runs zero-GPU with atomic faults and buffer reread",
+          "[runtime_capi][physics3d]") {
+  REQUIRE(atlantis_physics_is_available() == 1u);
+
+  AtlantisPhysicsWorld* world = nullptr;
+  AtlantisPhysicsWorldConfigV1 badCfg{};
+  badCfg.struct_size = 8u;
+  CHECK(atlantis_physics_world_create(&badCfg, &world) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(world == nullptr);
+
+  AtlantisPhysicsWorldConfigV1 cfg{};
+  cfg.struct_size = sizeof(AtlantisPhysicsWorldConfigV1);
+  cfg.gravity[0] = 0.0f;
+  cfg.gravity[1] = -9.81f;
+  cfg.gravity[2] = 0.0f;
+  cfg.max_bodies = 16u;
+  cfg.max_body_pairs = 128u;
+  cfg.max_contact_constraints = 128u;
+  cfg.temp_allocator_bytes = 256u * 1024u;
+  REQUIRE(atlantis_physics_world_create(&cfg, &world) == ATLANTIS_RESULT_OK);
+  REQUIRE(world != nullptr);
+
+  auto makeBox = [](uint8_t motion, float x, float y, float z, float hx, float hy, float hz, float mass,
+                    uint8_t tag) {
+    AtlantisPhysicsCommandV1 c{};
+    c.struct_size = sizeof(AtlantisPhysicsCommandV1);
+    c.kind = ATLANTIS_PHYSICS_CMD_CREATE_BOX_BODY;
+    c.entity_guid.bytes[0] = 0x34u;
+    c.entity_guid.bytes[15] = tag;
+    c.entity_generation = 7u;
+    c.motion_type = motion;
+    c.allow_sleep = 1u;
+    c.enabled = 1u;
+    c.mass = mass;
+    c.position[0] = x;
+    c.position[1] = y;
+    c.position[2] = z;
+    c.rotation[3] = 1.0f;
+    c.half_extents[0] = hx;
+    c.half_extents[1] = hy;
+    c.half_extents[2] = hz;
+    c.scale[0] = 1.0f;
+    c.scale[1] = 1.0f;
+    c.scale[2] = 1.0f;
+    c.friction = 0.5f;
+    c.linear_damping = 0.05f;
+    c.angular_damping = 0.05f;
+    return c;
+  };
+
+  // Atomic failure index check: cmd[0] valid, cmd[1] invalid negative half-extent -> zero mutation.
+  AtlantisPhysicsCommandV1 badBatch[2] = {
+      makeBox(ATLANTIS_PHYSICS_MOTION_STATIC, 0.0f, -0.5f, 0.0f, 10.0f, 0.5f, 10.0f, 0.0f, 1u),
+      makeBox(ATLANTIS_PHYSICS_MOTION_DYNAMIC, 0.0f, 5.0f, 0.0f, -1.0f, 0.5f, 0.5f, 1.0f, 2u),
+  };
+  uint32_t failedIndex = 99u;
+  CHECK(atlantis_physics_apply_commands(world, badBatch, 2u, nullptr, &failedIndex) ==
+        ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(failedIndex == 1u);
+
+  AtlantisPhysicsWorldStatsV1 stats{};
+  stats.struct_size = sizeof(AtlantisPhysicsWorldStatsV1);
+  REQUIRE(atlantis_physics_world_get_stats(world, &stats) == ATLANTIS_RESULT_OK);
+  CHECK(stats.live_bodies == 0u);
+
+  // Create floor + dynamic box and step once.
+  AtlantisPhysicsCommandV1 goodBatch[2] = {
+      makeBox(ATLANTIS_PHYSICS_MOTION_STATIC, 0.0f, -0.5f, 0.0f, 10.0f, 0.5f, 10.0f, 0.0f, 1u),
+      makeBox(ATLANTIS_PHYSICS_MOTION_DYNAMIC, 0.0f, 5.0f, 0.0f, 0.5f, 0.5f, 0.5f, 1.0f, 2u),
+  };
+  AtlantisPhysicsBodyHandle handles[2]{};
+  REQUIRE(atlantis_physics_apply_commands(world, goodBatch, 2u, handles, &failedIndex) == ATLANTIS_RESULT_OK);
+  CHECK(handles[0].world_id != 0u);
+  CHECK(handles[1].world_id == handles[0].world_id);
+  CHECK(handles[1].generation != 0u);
+
+  REQUIRE(atlantis_physics_step(world, 1.0f / 60.0f, 1u) == ATLANTIS_RESULT_OK);
+  CHECK(atlantis_physics_step(world, 1.0f / 60.0f, 1u) == ATLANTIS_RESULT_REFUSED);
+
+  // Buffer-too-small reread must report out_required without re-simulating.
+  uint32_t count = 99u;
+  uint32_t required = 0u;
+  CHECK(atlantis_physics_read_changes(world, nullptr, 0u, &count, &required) == ATLANTIS_RESULT_REFUSED);
+  CHECK(count == 0u);
+  CHECK(required == 1u);
+
+  AtlantisPhysicsBodyStateV1 state{};
+  REQUIRE(atlantis_physics_read_changes(world, &state, 1u, &count, &required) == ATLANTIS_RESULT_OK);
+  CHECK(count == 1u);
+  CHECK(required == 1u);
+  CHECK(state.handle.slot == handles[1].slot);
+  CHECK(state.handle.generation == handles[1].generation);
+  CHECK(state.entity_guid.bytes[15] == 2u);
+  CHECK(state.entity_generation == 7u);
+  CHECK(state.position[1] < 5.0f);
+
+  REQUIRE(atlantis_physics_world_get_stats(world, &stats) == ATLANTIS_RESULT_OK);
+  CHECK(stats.live_bodies == 2u);
+  CHECK(stats.step_count == 1u);
+
+  atlantis_physics_world_destroy(world);
+}

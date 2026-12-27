@@ -314,10 +314,11 @@ public static class ReplayRunner
         IAssetLoader? assets = null,
         PlaytestTrace? trace = null,
         IReadOnlyList<(ulong Tick, HostLifecycleEvent Event)>? lifecycleEvents = null,
-        IVfxView? vfx = null) =>
+        IVfxView? vfx = null,
+        string? sdkRoot = null) =>
         RunHeadlessCore(
             module, world, replay, collectTiming: false, out _, actions, components, animations, hud, audio, scenes, saves,
-            componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook, assets, trace, lifecycleEvents, vfx);
+            componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook, assets, trace, lifecycleEvents, vfx, sdkRoot);
 
     // Zero-GPU deterministic headless replay returning timing and GC attribution (Specs 0207/0225 R1).
     public static ulong RunHeadless(
@@ -340,10 +341,11 @@ public static class ReplayRunner
         IAssetLoader? assets = null,
         PlaytestTrace? trace = null,
         IReadOnlyList<(ulong Tick, HostLifecycleEvent Event)>? lifecycleEvents = null,
-        IVfxView? vfx = null) =>
+        IVfxView? vfx = null,
+        string? sdkRoot = null) =>
         RunHeadlessCore(
             module, world, replay, collectTiming: true, out timing, actions, components, animations, hud, audio, scenes, saves,
-            componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook, assets, trace, lifecycleEvents, vfx);
+            componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook, assets, trace, lifecycleEvents, vfx, sdkRoot);
 
     private static ulong RunHeadlessCore(
         IGameModule module,
@@ -366,9 +368,26 @@ public static class ReplayRunner
         IAssetLoader? assets,
         PlaytestTrace? trace,
         IReadOnlyList<(ulong Tick, HostLifecycleEvent Event)>? lifecycleEvents,
-        IVfxView? vfx)
+        IVfxView? vfx,
+        string? sdkRoot)
     {
         timing = default;
+        Physics3DHost? physics3D = null;
+        if (module is IPhysics3DModule physics3DModule)
+        {
+            Physics3DWorldConfig physicsCfg = physics3DModule.GetPhysics3DConfig();
+            var (pHost, pErr) = Physics3DHost.Create(physicsCfg, sdkRoot);
+            if (pHost is null)
+            {
+                string msg = $"[Atlantis.ReplayRunner] {pErr}";
+                errorWriter?.WriteLine(msg);
+                throw new InvalidOperationException(msg);
+            }
+            physics3D = pHost;
+        }
+
+        try
+        {
         var input = new SnapshotInputState();
         IInputActions actionEval = (actions ?? new InputActionMap()).CreateEvaluator(input);
         var playback = new InputReplayReader(replay);
@@ -384,7 +403,7 @@ public static class ReplayRunner
         IVfxView activeVfx = vfx ?? EmptyVfxView.Instance;
         if (activeAnimations is HeadlessAnimationView headlessAnims && world is HeadlessWorldView headlessWorld)
             headlessAnims.AttachWorld(headlessWorld);
-        var ctx = new HeadlessContext(world, commands, activeAnimations, activeHud, audio ?? new HeadlessAudioView(), activeVfx, activeScenes, activeSaves, input, actionEval, activeComponents, events, assets, activeTrace, replay.FixedDeltaTime);
+        var ctx = new HeadlessContext(world, commands, activeAnimations, activeHud, audio ?? new HeadlessAudioView(), activeVfx, physics3D, activeScenes, activeSaves, input, actionEval, activeComponents, events, assets, activeTrace, replay.FixedDeltaTime);
 
         if (componentsManifest is not null)
         {
@@ -410,7 +429,9 @@ public static class ReplayRunner
         module.OnStart(ctx);
         if (!activeScenes.HasPendingTransition) commands.Flush(backend, activeComponents);
         ApplyHeadlessSceneTransitions(module, ctx, world, backend, commands, activeScenes, activeHud, activeComponents, events,
-            componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
+            physics3D, sdkRoot, componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
+
+        physics3D?.ResetTimingCounters();
 
         FrameTimeHistogram? frameHistogram = collectTiming ? new FrameTimeHistogram() : null;
         double ticksToMs = 1000.0 / Stopwatch.Frequency;
@@ -462,12 +483,13 @@ public static class ReplayRunner
                 events.AdvanceTick();
                 ctx.PumpHeadlessAssetsIfCreated();
                 trace?.SetClock(ctx.TickCount, ctx.ElapsedFixedTime);
+                long physBoundaryBefore = physics3D?.BoundaryTicks ?? 0L;
                 long t0 = collectTiming ? Stopwatch.GetTimestamp() : 0;
                 var scopedAnim = activeAnimations as IAnimationTickScopedView;
                 scopedAnim?.BeginFixedTick(tick);
                 try
                 {
-                    module.OnFixedTick(ctx, replay.FixedDeltaTime);
+                    FixedStepPhysicsDriver.RunModuleTick(module, ctx, world, activeScenes, physics3D, replay.FixedDeltaTime);
                 }
                 finally
                 {
@@ -478,8 +500,12 @@ public static class ReplayRunner
                 if (!ctx.ExitRequested && !activeScenes.HasPendingTransition) commands.Flush(backend, activeComponents);
                 if (!ctx.ExitRequested)
                     ApplyHeadlessSceneTransitions(module, ctx, world, backend, commands, activeScenes, activeHud, activeComponents, events,
-                        componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
-                if (collectTiming) managedTickTicks += Stopwatch.GetTimestamp() - t0;
+                        physics3D, sdkRoot, componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
+                if (collectTiming)
+                {
+                    long physDelta = (physics3D?.BoundaryTicks ?? 0L) - physBoundaryBefore;
+                    managedTickTicks += Math.Max(0L, (Stopwatch.GetTimestamp() - t0) - physDelta);
+                }
                 if (ctx.ExitRequested)
                 {
                     frameHistogram?.Record((Stopwatch.GetTimestamp() - frameStart) * ticksToMs);
@@ -491,7 +517,7 @@ public static class ReplayRunner
                 if (!ctx.ExitRequested && !activeScenes.HasPendingTransition) commands.Flush(backend, activeComponents);
                 if (!ctx.ExitRequested)
                     ApplyHeadlessSceneTransitions(module, ctx, world, backend, commands, activeScenes, activeHud, activeComponents, events,
-                        componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
+                        physics3D, sdkRoot, componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
                 if (collectTiming)
                 {
                     managedUpdateTicks += Stopwatch.GetTimestamp() - u0;
@@ -523,8 +549,8 @@ public static class ReplayRunner
                     FixedTicks: ctx.TickCount,
                     ManagedTickMs: managedTickTicks * ticksToMs,
                     ManagedUpdateMs: managedUpdateTicks * ticksToMs,
-                    BoundaryMs: 0.0,
-                    BoundaryCrossings: 0,
+                    BoundaryMs: (physics3D?.BoundaryTicks ?? 0L) * ticksToMs,
+                    BoundaryCrossings: physics3D?.BoundaryCrossings ?? 0L,
                     NativeFrameMs: 0.0,
                     TotalAllocatedBytes: loopAllocatedBytes)
                 {
@@ -542,6 +568,11 @@ public static class ReplayRunner
             module.OnShutdown(ctx);
         }
         return ctx.TickCount;
+        }
+        finally
+        {
+            physics3D?.Dispose();
+        }
     }
 
     private static void SeedHeadlessSceneTransforms(IWorldView world, SceneComponentsManifest manifest, AssetGuid sceneGuid)
@@ -557,6 +588,7 @@ public static class ReplayRunner
     private static void ApplyHeadlessSceneTransitions(
         IGameModule module, HeadlessContext ctx, IWorldView world, IEntityLifecycleBackend backend,
         EntityCommandBuffer commands, ISceneManager scenes, IHudView hud, ComponentStore components, EventBus events,
+        Physics3DHost? physics3D, string? sdkRoot,
         SceneComponentsManifest? componentsManifest, string? componentsRootDir, SceneComponentBinderRegistry? componentBinders,
         TextWriter? errorWriter, Func<AssetGuid, bool>? sceneSwapHook)
     {
@@ -588,8 +620,29 @@ public static class ReplayRunner
                 preparedStore = new ComponentStore();
             }
 
+            Native.NativePhysicsBridge? preparedPhysics = null;
+            if (physics3D is not null && module is IPhysics3DModule p3dMod)
+            {
+                Physics3DWorldConfig nextPhysCfg;
+                try
+                {
+                    nextPhysCfg = p3dMod.GetPhysics3DConfig();
+                }
+                catch (Exception ex)
+                {
+                    errorWriter?.WriteLine($"[Atlantis.ReplayRunner] Physics3D config preparation failed ({previous} -> {target}): {ex.Message}; keeping current scene.");
+                    continue;
+                }
+                if (!Physics3DHost.TryPrepareBridge(nextPhysCfg, sdkRoot, out preparedPhysics, out string? pErr))
+                {
+                    errorWriter?.WriteLine($"[Atlantis.ReplayRunner] Physics3D world preparation failed ({previous} -> {target}): {pErr}; keeping current scene.");
+                    continue;
+                }
+            }
+
             if (sceneSwapHook is not null && !sceneSwapHook(target))
             {
+                preparedPhysics?.Dispose();
                 errorWriter?.WriteLine($"[GSC007] Headless scene swap hook failed ({previous} -> {target}); keeping current scene.");
                 continue;
             }
@@ -597,6 +650,7 @@ public static class ReplayRunner
             SceneTransitionInfo info = hs.CommitTransition(target, kind);
             commands.ResetForSceneTransition();
             events.ClearAll();
+            if (physics3D is not null && preparedPhysics is not null) physics3D.CommitPreparedBridge(preparedPhysics);
             ctx.NotifyHeadlessAssetsSceneCommitted();
             if (world is HeadlessWorldView hw && sceneSwapHook is null) hw.ResetForScene();
             if (componentsManifest is not null) SeedHeadlessSceneTransforms(world, componentsManifest, target);
@@ -654,18 +708,21 @@ public static class ReplayRunner
         public Vector2 TouchViewportSize => _viewportSize;
     }
 
-    private sealed class HeadlessContext : IGameContext
+    private sealed class HeadlessContext : IGameContext, IPhysics3DTickHost
     {
+        private readonly Physics3DHost? _physics3D;
         private readonly float _fixedDt;
         private IAssetLoader? _assets;
-        public HeadlessContext(IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IAudioView audio, IVfxView vfx, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader? assets, IPlaytestTrace trace, float fixedDt)
+        public HeadlessContext(IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IAudioView audio, IVfxView vfx, Physics3DHost? physics3D, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader? assets, IPlaytestTrace trace, float fixedDt)
         {
+            _physics3D = physics3D;
             World = world;
             Commands = commands;
             Animations = animations;
             Hud = hud;
             Audio = audio;
             Vfx = vfx;
+            Physics3D = physics3D is not null ? physics3D : DisabledPhysics3DView.Instance;
             Scenes = scenes;
             Saves = saves;
             Input = input;
@@ -682,6 +739,7 @@ public static class ReplayRunner
         public IHudView Hud { get; }
         public IAudioView Audio { get; }
         public IVfxView Vfx { get; }
+        public IPhysics3DView Physics3D { get; }
         public ISceneManager Scenes { get; }
         public ISaveStore Saves { get; }
         public IInputState Input { get; }
@@ -690,6 +748,8 @@ public static class ReplayRunner
         public IEventBus Events { get; }
         public IAssetLoader Assets => _assets ??= new HeadlessAssetLoader();
         public IPlaytestTrace Trace { get; }
+        bool IPhysics3DTickHost.IsExitRequested => ExitRequested;
+        void IPhysics3DTickHost.ExecutePhysics3DStepIfPending() => _physics3D?.ExecuteTickStepIfPending();
         internal void PumpHeadlessAssetsIfCreated() { if (_assets is HeadlessAssetLoader ha) ha.Pump(); }
         internal void NotifyHeadlessAssetsSceneCommitted() { if (_assets is HeadlessAssetLoader ha) ha.OnSceneTransitionCommitted(); }
         public ulong TickCount { get; set; }

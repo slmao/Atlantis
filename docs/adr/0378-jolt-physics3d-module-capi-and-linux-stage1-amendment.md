@@ -1,9 +1,9 @@
 # ADR 0378: Jolt Physics 3D Module Boundary, Standalone C ABI v1.33 & Linux Stage 1 Dependency Amendment
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-28
 - **Deciders:** slmao
-- **Acceptance:** pending
+- **Acceptance:** Accepted by human reviewer (slmao, 2026-12-28, merged [PR #771](https://github.com/slmao/Atlantis/pull/771))
 - **Related Spec:** [Spec 0344](../specs/0344-physics3d-jolt-p0-foundation.md)
 - **Related Plan:** [Plan 0344](../plans/0344-physics3d-jolt-p0-foundation.md)
 - **Amends / Partially Supersedes:** [ADR 0361](0361-linux-headless-platform-policy-and-wsi-free-runtime.md) (D5 zero-new-dependency clause narrowly amended for Jolt CPU static library only); coexists with [ADR 0249](0249-component-source-generator-and-deterministic-physics-boundary.md) and [ADR 0262](0262-builtin-scene-physics-components-and-transform-sync.md)

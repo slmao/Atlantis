@@ -77,6 +77,7 @@ if(ATLANTIS_CSHARP_ENABLED)
                 "${CMAKE_SOURCE_DIR}/examples/csharp/RuinsPrototype/src/GameLogic"
                 "${CMAKE_SOURCE_DIR}/examples/csharp/RuinsAdventure/src/GameLogic"
                 "${CMAKE_SOURCE_DIR}/examples/csharp/TimedRacing/src/GameLogic"
+                "${CMAKE_SOURCE_DIR}/examples/csharp/PhysicsPlayground/src/GameLogic"
     DEPENDS atlantis_csharp_engine atlantis_csharp_engine_generators)
   add_dependencies(atlantis_csharp_engine_tests atlantis_csharp_tests)
 
@@ -255,6 +256,29 @@ if(ATLANTIS_CSHARP_ENABLED)
               --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
               --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
     set_tests_properties("csharp: engine live-anim-sm-async-assets" PROPERTIES LABELS "csharp;gpu" RUN_SERIAL TRUE TIMEOUT 300)
+
+    # Spec 0344 R4/R5: Jolt 3D physics C# layout, T3 scheduling, T4 zero-GPU & Live Vulkan parity, and T5 1,000-box stress.
+    add_test(NAME "csharp: engine physics3d-layout-and-scheduling"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" physics3d-layout-and-scheduling)
+    set_tests_properties("csharp: engine physics3d-layout-and-scheduling" PROPERTIES LABELS "csharp;physics3d" TIMEOUT 180)
+
+    add_test(NAME "csharp: engine physics3d-playground-headless"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" physics3d-playground-headless
+              --sample-dir "${CMAKE_SOURCE_DIR}/examples/csharp/PhysicsPlayground")
+    set_tests_properties("csharp: engine physics3d-playground-headless" PROPERTIES LABELS "csharp;physics3d" TIMEOUT 180)
+
+    add_test(NAME "csharp: engine physics3d-stress-1000"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" physics3d-stress-1000)
+    set_tests_properties("csharp: engine physics3d-stress-1000" PROPERTIES LABELS "csharp;physics3d" TIMEOUT 300)
+
+    add_test(NAME "csharp: engine physics3d-playground-live"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" physics3d-playground-live
+              --sample-dir "${CMAKE_SOURCE_DIR}/examples/csharp/PhysicsPlayground"
+              --cooker "$<TARGET_FILE:atlantis_asset_cooker>"
+              --shader-manifest "${ATLANTIS_SHADER_MANIFEST_PATH}"
+              --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
+              --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
+    set_tests_properties("csharp: engine physics3d-playground-live" PROPERTIES LABELS "csharp;physics3d;gpu" RUN_SERIAL TRUE TIMEOUT 300)
   endif()
 
   # Spec 0328 (P0-A): Tidefront vertical slice verification oracle (Static, Tier A, FI-01..FI-10, Tier B1/B2).

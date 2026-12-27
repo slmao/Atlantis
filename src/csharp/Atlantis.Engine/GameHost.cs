@@ -168,9 +168,33 @@ public static class GameHost
             return ExitInitOrConfigError;
         }
 
+        // Opt-in Jolt 3D physics world created before OnStart when module implements IPhysics3DModule (Spec 0344 R4).
+        Physics3DHost? physics3D = null;
+        if (module is IPhysics3DModule physics3DModule)
+        {
+            Physics3DWorldConfig physicsCfg;
+            try
+            {
+                physicsCfg = physics3DModule.GetPhysics3DConfig();
+            }
+            catch (Exception ex)
+            {
+                err.WriteLine($"[Atlantis.GameHost] Failed to obtain Physics3DWorldConfig: {ex.Message}");
+                return ExitInitOrConfigError;
+            }
+            var (pHost, pErr) = Physics3DHost.Create(physicsCfg, options.SdkRoot);
+            if (pHost is null)
+            {
+                err.WriteLine($"[Atlantis.GameHost] {pErr}");
+                return ExitInitOrConfigError;
+            }
+            physics3D = pHost;
+        }
+
         var (bridge, createError) = NativeRuntimeBridge.Create(options);
         if (bridge is null)
         {
+            physics3D?.Dispose();
             err.WriteLine($"[Atlantis.GameHost] {createError}");
             return ExitInitOrConfigError;
         }
@@ -219,7 +243,7 @@ public static class GameHost
             ? new PlaytestTrace() : null;
         IPlaytestTrace traceView = activeTrace is not null ? activeTrace : EmptyPlaytestTrace.Instance;
         var diagnostics = new LiveRenderDiagnostics(bridge, options.PresentMode, hud, decals, water, vfx, lights);
-        var context = new LiveGameContext(bridge, world, commands, animations, hud, ui, decals, water, terrainBlend, foliage, lod, vfx, lights, wind, audio, scenes, saves, input, actions, components, events, assets, traceView, diagnostics, loop);
+        var context = new LiveGameContext(bridge, world, commands, animations, hud, ui, decals, water, terrainBlend, foliage, lod, vfx, lights, wind, physics3D, audio, scenes, saves, input, actions, components, events, assets, traceView, diagnostics, loop);
         InputReplayWriter? replayWriter = hasRecord ? new InputReplayWriter(options.SceneGuid, loop.FixedDeltaTime) : null;
 
         int exitCode = ExitOk;
@@ -268,7 +292,7 @@ public static class GameHost
                 bridge.ApplyWorldCommands();
                 if (!scenes.HasPendingTransition) commands.Flush(world, components);
                 ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, decals, water, lights, components, events, loop,
-                    componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
+                    physics3D, options.SdkRoot, componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
             }
             catch (Exception ex)
             {
@@ -277,6 +301,7 @@ public static class GameHost
             }
 
             bridge.ResetTimingCounters();
+            physics3D?.ResetTimingCounters();
             long allocBeforeLoop = GC.GetTotalAllocatedBytes(false);
             int gc0Before = GC.CollectionCount(0);
             int gc1Before = GC.CollectionCount(1);
@@ -373,10 +398,10 @@ public static class GameHost
                     }
                     context.SetInterpolationAlpha(0.0f);
 
-                    RunFixedTickPhase(module, context, bridge, world, commands, scenes, components, events, input, loop, in snap, ref managedTickTicks, err, ref exitCode);
+                    RunFixedTickPhase(module, context, bridge, world, commands, scenes, components, events, input, loop, physics3D, in snap, ref managedTickTicks, err, ref exitCode);
                     if (exitCode == ExitOk && !context.ExitRequested)
                         ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, decals, water, lights, components, events, loop,
-                            componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
+                            physics3D, options.SdkRoot, componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
                     if (exitCode != ExitOk || context.ExitRequested)
                     {
                         bridge.RequestClose();
@@ -386,7 +411,7 @@ public static class GameHost
                     RunUpdatePhase(module, context, bridge, world, commands, scenes, components, loop.FixedDeltaTime, ref managedUpdateTicks, err, ref exitCode);
                     if (exitCode == ExitOk && !context.ExitRequested)
                         ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, decals, water, lights, components, events, loop,
-                            componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
+                            physics3D, options.SdkRoot, componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
                 }
                 else
                 {
@@ -407,12 +432,12 @@ public static class GameHost
                     for (int step = 0; step < steps && exitCode == ExitOk && !context.ExitRequested; ++step)
                     {
                         ulong tickIndex = loop.TickCount;
-                        RunLiveFixedTickPhase(module, context, bridge, world, commands, scenes, components, events, input, loop, replayWriter, tickIndex, step == 0,
+                        RunLiveFixedTickPhase(module, context, bridge, world, commands, scenes, components, events, input, loop, physics3D, replayWriter, tickIndex, step == 0,
                             ref managedTickTicks, err, ref exitCode);
                         if (exitCode == ExitOk && !context.ExitRequested && scenes.HasPendingTransition)
                         {
                             ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, decals, water, lights, components, events, loop,
-                                componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
+                                physics3D, options.SdkRoot, componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
                             break;
                         }
                     }
@@ -428,7 +453,7 @@ public static class GameHost
                     RunUpdatePhase(module, context, bridge, world, commands, scenes, components, (float)clampedDelta, ref managedUpdateTicks, err, ref exitCode);
                     if (exitCode == ExitOk && !context.ExitRequested)
                         ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, decals, water, lights, components, events, loop,
-                            componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
+                            physics3D, options.SdkRoot, componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
                 }
 
                 if (exitCode != ExitOk || context.ExitRequested)
@@ -513,8 +538,8 @@ public static class GameHost
                 FixedTicks: loop.TickCount,
                 ManagedTickMs: managedTickTicks * ticksToMs,
                 ManagedUpdateMs: managedUpdateTicks * ticksToMs,
-                BoundaryMs: bridge.BoundaryTicks * ticksToMs,
-                BoundaryCrossings: bridge.BoundaryCrossings,
+                BoundaryMs: (bridge.BoundaryTicks + (physics3D?.BoundaryTicks ?? 0L)) * ticksToMs,
+                BoundaryCrossings: bridge.BoundaryCrossings + (physics3D?.BoundaryCrossings ?? 0L),
                 NativeFrameMs: nativeFrameTicks * ticksToMs,
                 TotalAllocatedBytes: loopAllocatedBytes)
             {
@@ -616,7 +641,8 @@ public static class GameHost
                 }
             }
 
-            // Unconditional native shutdown + destroy ensures Vulkan Validation Layers stay leak-free.
+            // Unconditional native shutdown + destroy ensures Vulkan Validation Layers and Jolt stay leak-free.
+            physics3D?.Dispose();
             bridge.Dispose();
         }
 
@@ -626,10 +652,10 @@ public static class GameHost
     private static void RunFixedTickPhase(
         IGameModule module, LiveGameContext context, NativeRuntimeBridge bridge, LiveWorldView world,
         EntityCommandBuffer commands, LiveSceneManager scenes, ComponentStore components, EventBus events,
-        ReplayRunner.SnapshotInputState input, FixedStepLoop loop, in InputSnapshot snap,
+        ReplayRunner.SnapshotInputState input, FixedStepLoop loop, Physics3DHost? physics3D, in InputSnapshot snap,
         ref long managedTicks, TextWriter err, ref int exitCode)
     {
-        long boundaryBefore = bridge.BoundaryTicks;
+        long boundaryBefore = bridge.BoundaryTicks + (physics3D?.BoundaryTicks ?? 0L);
         long t0 = Stopwatch.GetTimestamp();
         try
         {
@@ -640,7 +666,7 @@ public static class GameHost
             scopedAnim?.BeginFixedTick(loop.TickCount);
             try
             {
-                module.OnFixedTick(context, loop.FixedDeltaTime);
+                FixedStepPhysicsDriver.RunModuleTick(module, context, world, scenes, physics3D, loop.FixedDeltaTime);
             }
             finally
             {
@@ -658,17 +684,18 @@ public static class GameHost
         }
         finally
         {
-            managedTicks += Math.Max(0L, (Stopwatch.GetTimestamp() - t0) - (bridge.BoundaryTicks - boundaryBefore));
+            long boundaryAfter = bridge.BoundaryTicks + (physics3D?.BoundaryTicks ?? 0L);
+            managedTicks += Math.Max(0L, (Stopwatch.GetTimestamp() - t0) - (boundaryAfter - boundaryBefore));
         }
     }
 
     private static void RunLiveFixedTickPhase(
         IGameModule module, LiveGameContext context, NativeRuntimeBridge bridge, LiveWorldView world,
         EntityCommandBuffer commands, LiveSceneManager scenes, ComponentStore components, EventBus events,
-        ReplayRunner.SnapshotInputState input, FixedStepLoop loop, InputReplayWriter? replayWriter,
+        ReplayRunner.SnapshotInputState input, FixedStepLoop loop, Physics3DHost? physics3D, InputReplayWriter? replayWriter,
         ulong tickIndex, bool consumeEdges, ref long managedTicks, TextWriter err, ref int exitCode)
     {
-        long boundaryBefore = bridge.BoundaryTicks;
+        long boundaryBefore = bridge.BoundaryTicks + (physics3D?.BoundaryTicks ?? 0L);
         long t0 = Stopwatch.GetTimestamp();
         try
         {
@@ -688,7 +715,7 @@ public static class GameHost
             scopedAnim?.BeginFixedTick(loop.TickCount);
             try
             {
-                module.OnFixedTick(context, loop.FixedDeltaTime);
+                FixedStepPhysicsDriver.RunModuleTick(module, context, world, scenes, physics3D, loop.FixedDeltaTime);
             }
             finally
             {
@@ -706,7 +733,8 @@ public static class GameHost
         }
         finally
         {
-            managedTicks += Math.Max(0L, (Stopwatch.GetTimestamp() - t0) - (bridge.BoundaryTicks - boundaryBefore));
+            long boundaryAfter = bridge.BoundaryTicks + (physics3D?.BoundaryTicks ?? 0L);
+            managedTicks += Math.Max(0L, (Stopwatch.GetTimestamp() - t0) - (boundaryAfter - boundaryBefore));
         }
     }
 
@@ -786,7 +814,7 @@ public static class GameHost
     private static void ApplyPendingSceneTransitions(
         IGameModule module, LiveGameContext context, NativeRuntimeBridge bridge, LiveWorldView world,
         EntityCommandBuffer commands, LiveSceneManager scenes, LiveHudView hud, LiveDecalView decals, LiveWaterView water, LiveLightView lights, ComponentStore components,
-        EventBus events, FixedStepLoop loop, SceneComponentsManifest? componentsManifest, string? componentsRootDir,
+        EventBus events, FixedStepLoop loop, Physics3DHost? physics3D, string? sdkRoot, SceneComponentsManifest? componentsManifest, string? componentsRootDir,
         SceneComponentBinderRegistry? componentBinders, TextWriter err, ref int exitCode)
     {
         const int maxChained = 4;
@@ -802,7 +830,7 @@ public static class GameHost
 
             AssetGuid previous = scenes.CurrentSceneGuid;
 
-            // Step 1: Prepare target components before invoking native scene swap (Spec 0218 R4).
+            // Step 1: Prepare target components and optional Physics3D world before invoking native scene swap (Spec 0218 R4, Spec 0344 R4).
             ComponentStore preparedStore;
             if (componentsManifest is not null && componentsRootDir is not null)
             {
@@ -828,22 +856,48 @@ public static class GameHost
                 preparedStore = new ComponentStore();
             }
 
-            // Step 2: Native transactional scene swap; discard prepared pool on failure so old scene stays intact.
+            NativePhysicsBridge? preparedPhysics = null;
+            if (physics3D is not null && module is IPhysics3DModule physics3DMod)
+            {
+                Physics3DWorldConfig nextPhysCfg;
+                try
+                {
+                    nextPhysCfg = physics3DMod.GetPhysics3DConfig();
+                }
+                catch (Exception ex)
+                {
+                    string msg = $"[Atlantis.GameHost] Physics3D config preparation failed ({previous} -> {target}): {ex.Message}; keeping current scene.";
+                    err.WriteLine(msg);
+                    NativeRuntimeBridge.Log(NativeLogLevel.Error, msg);
+                    continue;
+                }
+                if (!Physics3DHost.TryPrepareBridge(nextPhysCfg, sdkRoot, out preparedPhysics, out string? pErr))
+                {
+                    string msg = $"[Atlantis.GameHost] Physics3D world preparation failed ({previous} -> {target}): {pErr}; keeping current scene.";
+                    err.WriteLine(msg);
+                    NativeRuntimeBridge.Log(NativeLogLevel.Error, msg);
+                    continue;
+                }
+            }
+
+            // Step 2: Native transactional scene swap; discard prepared state on failure so old scene + physics stay intact.
             try
             {
                 bridge.LoadScene(target);
             }
             catch (Exception ex)
             {
+                preparedPhysics?.Dispose();
                 string msg = $"[Atlantis.GameHost] [GSC007] Native scene swap failed ({previous} -> {target}): {ex.Message}; keeping current scene.";
                 err.WriteLine(msg);
                 NativeRuntimeBridge.Log(NativeLogLevel.Error, msg);
                 continue;
             }
 
-            // Step 3: Discard prior-scene commands and events, swap components, refresh scene view, and invoke OnSceneLoaded.
+            // Step 3: Discard prior-scene commands and events, swap components & physics, refresh scene view, and invoke OnSceneLoaded.
             commands.ResetForSceneTransition();
             events.ClearAll();
+            if (physics3D is not null && preparedPhysics is not null) physics3D.CommitPreparedBridge(preparedPhysics);
             components.SwapFrom(preparedStore);
             scenes.RefreshFromBridge();
             hud.Clear();
@@ -1158,14 +1212,16 @@ public static class GameHost
         }
     }
 
-    private sealed class LiveGameContext : IGameContext
+    private sealed class LiveGameContext : IGameContext, IPhysics3DTickHost
     {
         private readonly NativeRuntimeBridge _bridge;
+        private readonly Physics3DHost? _physics3D;
         private readonly FixedStepLoop _loop;
 
-        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IUiView ui, IDecalView decals, IWaterView water, ITerrainBlendView terrainBlend, IFoliageFieldView foliage, ILodView lod, IVfxView vfx, ILightView lights, IWindView wind, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader assets, IPlaytestTrace trace, IRenderDiagnostics diagnostics, FixedStepLoop loop)
+        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IUiView ui, IDecalView decals, IWaterView water, ITerrainBlendView terrainBlend, IFoliageFieldView foliage, ILodView lod, IVfxView vfx, ILightView lights, IWindView wind, Physics3DHost? physics3D, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader assets, IPlaytestTrace trace, IRenderDiagnostics diagnostics, FixedStepLoop loop)
         {
             _bridge = bridge;
+            _physics3D = physics3D;
             World = world;
             Commands = commands;
             Animations = animations;
@@ -1179,6 +1235,7 @@ public static class GameHost
             Vfx = vfx;
             Lights = lights;
             Wind = wind;
+            Physics3D = physics3D is not null ? physics3D : DisabledPhysics3DView.Instance;
             Audio = audio;
             Scenes = scenes;
             Saves = saves;
@@ -1206,6 +1263,7 @@ public static class GameHost
         public IVfxView Vfx { get; }
         public ILightView Lights { get; }
         public IWindView Wind { get; }
+        public IPhysics3DView Physics3D { get; }
         public IAudioView Audio { get; }
         public ISceneManager Scenes { get; }
         public ISaveStore Saves { get; }
@@ -1216,6 +1274,8 @@ public static class GameHost
         public IAssetLoader Assets { get; }
         public IPlaytestTrace Trace { get; }
         public IRenderDiagnostics Diagnostics { get; }
+        bool IPhysics3DTickHost.IsExitRequested => ExitRequested;
+        void IPhysics3DTickHost.ExecutePhysics3DStepIfPending() => _physics3D?.ExecuteTickStepIfPending();
         internal void SyncTraceClock() { if (Trace is PlaytestTrace pt) pt.SetClock(_loop.TickCount, _loop.ElapsedFixedTime); }
         public ulong TickCount => _loop.TickCount;
         public double ElapsedFixedTime => _loop.ElapsedFixedTime;

@@ -91,6 +91,7 @@ if(WIN32 AND NOT ANDROID AND ATLANTIS_CSHARP_ENABLED)
       "-DANDROID_HOST_ACTIVITY_CS=${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Android/AtlantisGameActivity.cs"
       "-DANDROID_CAPI_SO=${ATLANTIS_ANDROID_CAPI_SO}"
       "-DANDROID_VVL_SO=${_atlantis_android_vvl_so}"
+      "-DJOLT_LICENSE_PATH=${ATLANTIS_JOLT_LICENSE_PATH}"
       -P "${CMAKE_SOURCE_DIR}/cmake/stage_windows_sdk.cmake"
     DEPENDS ${_atlantis_dist_deps}
     COMMENT "Staging precompiled Windows SDK distribution -> ${_atlantis_dist_root}"
@@ -170,6 +171,7 @@ elseif(UNIX AND NOT ANDROID AND NOT APPLE AND ATLANTIS_CSHARP_ENABLED)
       "-DVFX_CLI_DLL=${ATLANTIS_CSHARP_VFX_CLI_DLL}"
       "-DSDK_PROPS=${_atlantis_sdk_props}"
       "-DTEMPLATE_DIR=${CMAKE_SOURCE_DIR}/templates/blank_csharp"
+      "-DJOLT_LICENSE_PATH=${ATLANTIS_JOLT_LICENSE_PATH}"
       -P "${CMAKE_SOURCE_DIR}/cmake/stage_linux_sdk.cmake"
     DEPENDS ${_atlantis_dist_deps}
     COMMENT "Staging precompiled Linux SDK distribution -> ${_atlantis_dist_root}"
