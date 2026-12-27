@@ -9,6 +9,7 @@
 #include "../common/directional_shadow.slang"
 #include "../common/local_shadow.slang"
 #include "roma_common.slang"
+#include "../common/local_light_area.slang"
 
 [[vk::binding(3, 0)]] StructuredBuffer<WorldProbeParams> paramsBuf;
 [[vk::binding(4, 0)]] StructuredBuffer<SurfaceVoxelStatic> surfaceStatic;
@@ -82,6 +83,13 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
             atten *= pointShadowVisibility(camera._pad1.x, i, shadowPos - pt.position, shadowN, pt.range, ndotl);
         }
         directIrr += pt.color * (pt.intensity * atten * ndotl);
+    }
+
+    // 2b. Analytic rectangular Area Lights (Spec 0342 / ADR 0376 D2) driving multi-bounce surface-cache GI.
+    uint areaCount = activeAreaLightCount(params);
+    for (uint ai = 0u; ai < areaCount; ++ai) {
+        AreaLightGpu areaLight = loadAreaLight(paramsBuf, ai);
+        directIrr += evaluateAreaLightSurfaceIrradiance(areaLight, worldPos, surfN, doubleSided);
     }
 
     // 3. Single-bounce diffuse exitant radiance + energy-conserving WorldPrev multi-bounce beta.

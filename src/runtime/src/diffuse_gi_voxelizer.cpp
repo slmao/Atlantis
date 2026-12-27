@@ -910,6 +910,10 @@ namespace {
   return (static_cast<std::uint64_t>(e.generation()) << 32U) | static_cast<std::uint64_t>(e.index());
 }
 
+[[nodiscard]] std::uint64_t voxelInstanceKey(const StaticVoxelInstance& inst) noexcept {
+  return inst.syntheticKey != 0U ? inst.syntheticKey : voxelEntityKey(inst.entity);
+}
+
 [[nodiscard]] bool aabbOverlaps(const std::array<float, 3>& aMin, const std::array<float, 3>& aMax,
                                 const std::array<float, 3>& bMin, const std::array<float, 3>& bMax) noexcept {
   return !(aMax[0] < bMin[0] || aMin[0] > bMax[0] || aMax[1] < bMin[1] || aMin[1] > bMax[1] ||
@@ -1115,7 +1119,7 @@ DynamicVoxelSyncResult syncDynamicVoxelScene(
   };
 
   for (const auto& in : liveInputs) {
-    const std::uint64_t key = voxelEntityKey(in.entity);
+    const std::uint64_t key = voxelInstanceKey(in);
     const auto idxIt = current.entityToIndex.find(key);
     if (idxIt != current.entityToIndex.end() && idxIt->second < origCount) {
       const std::size_t idx = idxIt->second;
@@ -1243,7 +1247,7 @@ DynamicVoxelSyncResult syncDynamicVoxelScene(
     out.nextCache->entityToIndex.clear();
     out.nextCache->entityToIndex.reserve(out.nextCache->instances.size());
     for (std::size_t idx = 0; idx < out.nextCache->instances.size(); ++idx) {
-      out.nextCache->entityToIndex.emplace(voxelEntityKey(out.nextCache->instances[idx].entity), idx);
+      out.nextCache->entityToIndex.emplace(voxelInstanceKey(out.nextCache->instances[idx]), idx);
     }
   }
   return out;
@@ -1407,7 +1411,7 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
     outScrollCache->entityToIndex.clear();
     outScrollCache->entityToIndex.reserve(outScrollCache->instances.size());
     for (std::size_t idx = 0; idx < outScrollCache->instances.size(); ++idx) {
-      outScrollCache->entityToIndex.emplace(voxelEntityKey(outScrollCache->instances[idx].entity), idx);
+      outScrollCache->entityToIndex.emplace(voxelInstanceKey(outScrollCache->instances[idx]), idx);
     }
   }
 

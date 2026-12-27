@@ -295,7 +295,7 @@ std::uint64_t estimateProbeWorldBudgetBytes(rhi::Extent2D extent, const WorldPro
                                             bool enableSurfel, std::uint32_t maxSurfels,
                                             std::uint32_t maxTileEntries) noexcept {
   const std::uint64_t axisBytes = 16ULL * sizeof(RomaAxisGpu);
-  const std::uint64_t paramsBytes = sizeof(WorldProbeParamsGpu);
+  const std::uint64_t paramsBytes = std::uint64_t{kProbeParamsBufferSlots} * sizeof(WorldProbeParamsGpu);
   std::uint64_t surfaceBytes = 0;
   if (config.useSurfaceCache) {
     surfaceBytes = config.columnOffsetsBytes() + config.surfaceStaticBytes() + config.surfaceLitBytes();
@@ -307,7 +307,7 @@ std::uint64_t estimateProbeWorldBudgetBytes(rhi::Extent2D extent, const WorldPro
   if (farConfig != nullptr && config.useSurfaceCache && farConfig->useSurfaceCache) {
     total += farConfig->bomBytes() + farConfig->romaBytes() + 2ULL * farConfig->probeBufferBytes() + axisBytes +
              farConfig->columnOffsetsBytes() + farConfig->surfaceStaticBytes() + farConfig->surfaceLitBytes() +
-             2ULL * paramsBytes;
+             paramsBytes;
   }
   if (enableSurfel && !enableScreenProbe) {
     const std::uint64_t clampedSurfels = std::clamp<std::uint64_t>(maxSurfels, 64ULL, kSurfelMaxCount);
@@ -812,7 +812,10 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   }
   if (err.empty()) {
     err = allocBuf(paramsBuffer, rhi::BufferPurpose::Storage, rhi::BufferMemoryUsage::HostVisible,
-                   (farCascadeEnabled ? 2U : 1U) * sizeof(WorldProbeParamsGpu), "probe_world_params");
+                   std::size_t{kProbeParamsBufferSlots} * sizeof(WorldProbeParamsGpu), "probe_world_params");
+    if (err.empty() && paramsBuffer && paramsBuffer->mappedData() != nullptr) {
+      std::memset(paramsBuffer->mappedData(), 0, paramsBuffer->sizeBytes());
+    }
   }
   if (err.empty() && farCascadeEnabled) {
     err = allocBuf(farBomBuffer, rhi::BufferPurpose::StorageReadWrite, rhi::BufferMemoryUsage::DeviceLocal,
@@ -839,7 +842,10 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
     }
     if (err.empty()) {
       err = allocBuf(farParamsBuffer, rhi::BufferPurpose::Storage, rhi::BufferMemoryUsage::HostVisible,
-                     sizeof(WorldProbeParamsGpu), "probe_world_far_params");
+                     std::size_t{kProbeParamsBufferSlots} * sizeof(WorldProbeParamsGpu), "probe_world_far_params");
+      if (err.empty() && farParamsBuffer && farParamsBuffer->mappedData() != nullptr) {
+        std::memset(farParamsBuffer->mappedData(), 0, farParamsBuffer->sizeBytes());
+      }
     }
   }
   if (err.empty() && enableScreenProbe) {
@@ -1643,6 +1649,7 @@ void ProbeWorldGiResources::writeParams(const WorldProbeParamsGpu& params) noexc
     if (pendingCarryOverRefresh) flags |= 2U | packProbeScrollShift(pendingScrollShift);
     if (farCascadeEnabled) flags |= 4U;
     stamped.surfaceCacheInfo[3] = flags;
+    if (useSurfaceCache) stamped.romaInfo[2] = activeAreaLightCount;
     std::memcpy(paramsBuffer->mappedData(), &stamped, sizeof(stamped));
   }
 }
@@ -1651,8 +1658,9 @@ void ProbeWorldGiResources::writeFarParams(const WorldProbeParamsGpu& params) no
   if (!farCascadeEnabled) return;
   WorldProbeParamsGpu stamped = params;
   std::uint32_t flags = 0U;
-  if (farPendingCarryOverRefresh) flags |= 2U | packProbeScrollShift(farPendingScrollShift);
+  if (farPendingCarryOverRefresh) flags |= 2U | packProbeScrollShift(farPendingCarryOverRefresh ? farPendingScrollShift : std::array<std::int32_t, 3>{});
   stamped.surfaceCacheInfo[3] = flags;
+  stamped.romaInfo[2] = activeAreaLightCount;
   stamped.romaInfo[3] = config.totalSlots();
   if (farParamsBuffer && farParamsBuffer->mappedData() != nullptr) {
     std::memcpy(farParamsBuffer->mappedData(), &stamped, sizeof(stamped));
@@ -1661,6 +1669,21 @@ void ProbeWorldGiResources::writeFarParams(const WorldProbeParamsGpu& params) no
       paramsBuffer->sizeBytes() >= 2U * sizeof(WorldProbeParamsGpu)) {
     std::memcpy(static_cast<std::byte*>(paramsBuffer->mappedData()) + sizeof(WorldProbeParamsGpu), &stamped,
                 sizeof(stamped));
+  }
+}
+
+void ProbeWorldGiResources::writeAreaLights(std::span<const AreaLightGpu> lights) noexcept {
+  const std::uint32_t count = static_cast<std::uint32_t>(std::min<std::size_t>(lights.size(), kMaxAreaLights));
+  activeAreaLightCount = count;
+  const std::size_t areaOffset = 2U * sizeof(WorldProbeParamsGpu);
+  const std::size_t copyBytes = std::size_t{count} * sizeof(AreaLightGpu);
+  if (copyBytes == 0U) return;
+  if (paramsBuffer && paramsBuffer->mappedData() != nullptr && paramsBuffer->sizeBytes() >= areaOffset + copyBytes) {
+    std::memcpy(static_cast<std::byte*>(paramsBuffer->mappedData()) + areaOffset, lights.data(), copyBytes);
+  }
+  if (farCascadeEnabled && farParamsBuffer && farParamsBuffer->mappedData() != nullptr &&
+      farParamsBuffer->sizeBytes() >= areaOffset + copyBytes) {
+    std::memcpy(static_cast<std::byte*>(farParamsBuffer->mappedData()) + areaOffset, lights.data(), copyBytes);
   }
 }
 
@@ -2030,11 +2053,12 @@ DiffuseGiLightingChange classifyDiffuseGiLightingChange(const DiffuseGiLightingS
                                                         const DiffuseGiLightingSnapshot& curr) noexcept {
   if (prev.hasSky != curr.hasSky || prev.environmentRevision != curr.environmentRevision ||
       prev.localShadowPointSlot != curr.localShadowPointSlot ||
-      prev.directionalCount != curr.directionalCount || prev.localLightCount != curr.localLightCount) {
+      prev.directionalCount != curr.directionalCount || prev.localLightCount != curr.localLightCount ||
+      prev.areaLightCount != curr.areaLightCount) {
     return DiffuseGiLightingChange::Step;
   }
 
-  bool anyDiff = false;
+  bool anyDiff = (prev.areaLightDigest != curr.areaLightDigest);
   if (curr.directionalCount > 0U) {
     if (prev.sunDirection != curr.sunDirection || prev.sunColor != curr.sunColor ||
         prev.sunIntensity != curr.sunIntensity) {

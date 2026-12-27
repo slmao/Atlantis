@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 31u
+#define ATLANTIS_CAPI_VERSION_MINOR 32u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -1061,6 +1061,30 @@ typedef struct AtlantisFoliageFieldV1 {
 
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_foliage_field(AtlantisRuntime* rt, const AtlantisFoliageFieldV1* config);
 ATLANTIS_CAPI_API int32_t atlantis_rt_clear_foliage_field(AtlantisRuntime* rt);
+
+/* Local rectangular Area Lights & pure GI Emissive Cards (C ABI v1.32, Spec 0342 R2-R3 / ADR 0376 D2-D3). */
+#define ATLANTIS_AREA_LIGHT_MAX_COUNT 16u
+#define ATLANTIS_AREA_LIGHT_FLAG_TWO_SIDED (1u << 0)
+#define ATLANTIS_AREA_LIGHT_FLAG_AFFECT_DIRECT (1u << 1)
+#define ATLANTIS_AREA_LIGHT_FLAG_AFFECT_GI (1u << 2)
+
+typedef struct AtlantisAreaLight {
+  uint32_t struct_size;
+  uint32_t flags;
+  float position[3];
+  float range;
+  float right[3];
+  float half_width;
+  float up[3];
+  float half_height;
+  float color[3];
+  float intensity;
+  int32_t priority;
+  uint32_t reserved;
+} AtlantisAreaLight;
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_area_lights(AtlantisRuntime* rt, const AtlantisAreaLight* lights,
+                                                      uint32_t count);
 
 #ifdef __cplusplus
 }

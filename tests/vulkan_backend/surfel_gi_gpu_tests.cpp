@@ -342,6 +342,7 @@ struct ReadbackSurfel {
   std::uint32_t state = 0U;
   std::uint32_t lastVisibleFrame = 0U;
   std::uint32_t lastLitFrame = 0U;
+  std::uint32_t bentAndConf = 0U;
 };
 
 std::vector<ReadbackSurfel> readbackSurfelPool(Device& device, Buffer& poolBuf, std::uint32_t count) {
@@ -373,6 +374,7 @@ std::vector<ReadbackSurfel> readbackSurfelPool(Device& device, Buffer& poolBuf, 
     std::memcpy(&out[i].state, p + 20U, 4U);
     std::memcpy(&out[i].lastVisibleFrame, p + 24U, 4U);
     std::memcpy(&out[i].lastLitFrame, p + 28U, 4U);
+    std::memcpy(&out[i].bentAndConf, p + 44U, 4U);
   }
   return out;
 }
@@ -733,7 +735,8 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
                              const CornellCamera& cam, std::uint64_t sceneGen, int count, const LightSetup& lights,
                              WorldProbeDebugMode debugMode, float constOverride = -1.0f,
                              bool bumpLightVersion = false,
-                             DiffuseGiLightingChange lightingChange = DiffuseGiLightingChange::None) {
+                             DiffuseGiLightingChange lightingChange = DiffuseGiLightingChange::None,
+                             std::span<const AreaLightGpu> areaLights = {}) {
     const auto viewM = cam.viewMatrix();
     const auto projM = cam.projectionMatrix(aspect);
     const ViewCameraState camState{viewM, projM, cameraWorldFromView(viewM, cam.eye),
@@ -759,6 +762,7 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
                                                      .cameraIdentity = 1,
                                                      .diffuseGiSurfaceCache = &activeUpload,
                                                      .diffuseGiLightingChange = frameChange,
+                                                     .diffuseGiAreaLights = areaLights,
                                                  });
       materialsAdded = false;
       REQUIRE((prep.deferredActive && prep.deferredHasProbeWorldGi));
@@ -1270,6 +1274,67 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
     const auto skinMeta = readbackSurfelMetaHeader(gpu, *view.deferredLive.probeWorld.surfelMetaBuffer);
     CHECK(skinMeta[0] + skinMeta[5] == kSurfelMaxCount);
     CHECK(skinMeta[12] == 0U);
+  }
+
+  // 9. Spec 0342 R1 & R2: Surfel Bent Normal fine contact occlusion + Analytic Rect Area Light direct & multi-bounce GI.
+  {
+    // 9a. Read back GPU surfel bentAo on scene with baffle/walls: open wall centers > tight corners/junctions.
+    const auto roomOnly = buildRoomSurfaceCache(cfg, std::span(slabsWithBaffle).first(4), 7U, 10U);
+    // Keep neutral non-emissive walls with 1 green Rect Area Light facing -X onto the left wall and back wall.
+    std::array<AreaLightGpu, 1> rectArea{{
+        AreaLightGpu{
+            .centerAndHalfW = {1.5f, 0.2f, 0.5f, 0.9f},
+            .rightAndHalfH = {0.0f, 0.0f, 1.0f, 0.7f},
+            .upAndRange = {0.0f, 1.0f, 0.0f, 9.0f},
+            .colorAndFlags = {0.15f, 8.0f, 0.15f,
+                              std::bit_cast<float>(kAreaLightFlagAffectDirect | kAreaLightFlagAffectGi |
+                                                   kAreaLightFlagTwoSided)},
+        },
+    }};
+    const auto areaFinal =
+        runSurfelFrames(roomOnly, drawsNoBaffle, camFront, 7U, 8, lightsOff, WorldProbeDebugMode::Final, -1.0f, false,
+                        DiffuseGiLightingChange::None, rectArea);
+    const auto areaGi =
+        runSurfelFrames(roomOnly, drawsNoBaffle, camFront, 7U, 2, lightsOff, WorldProbeDebugMode::GiOnly, -1.0f, false,
+                        DiffuseGiLightingChange::None, rectArea);
+
+    // Direct + GI final back wall is strongly green-lit with ZERO point or directional lights!
+    // (Light at (1.5,0.2,0.5) facing -X yields ~0.11 linear Stokes direct + ~0.07 linear GI on z=-3.)
+    const auto finalCenter = regionMean(areaFinal, kExt, 55, 45, 105, 80);
+    const auto giCenter = regionMean(areaGi, kExt, 55, 45, 105, 80);
+    CHECK(finalCenter[1] > 0.15f);
+    CHECK(finalCenter[1] > giCenter[1] + 0.08f);
+    CHECK(finalCenter[1] > 2.5f * finalCenter[0]);
+    // Multi-bounce GI driven by light_surfaces analytical area light evaluation!
+    CHECK(giCenter[1] > 0.06f);
+    CHECK(giCenter[1] > 2.0f * giCenter[0]);
+
+    // Verify GPU Surfel Bent Normal contact AO differentiates open centers vs wall-junction crevices.
+    const auto pool = readbackSurfelPool(gpu, *view.deferredLive.probeWorld.surfelPoolBuffer, 2048U);
+    double openAoSum = 0.0;
+    int openCnt = 0;
+    double cornerAoSum = 0.0;
+    int cornerCnt = 0;
+    for (const auto& sf : pool) {
+      if (sf.radius <= 0.0f || (sf.state & (1U | 8U)) != (1U | 8U)) continue;
+      const float ao = static_cast<float>((sf.bentAndConf >> 16U) & 0xFFU) / 255.0f;
+      CHECK((ao >= 0.0f && ao <= 1.0f));
+      // Back wall center (|x| < 1.2, |y| < 0.8, z < -2.6) vs tight corner/floor junction (|x| > 2.3 or y < -1.4).
+      if (sf.pos[2] < -2.6f && std::abs(sf.pos[0]) < 1.2f && std::abs(sf.pos[1]) < 0.8f) {
+        openAoSum += ao;
+        ++openCnt;
+      } else if (sf.pos[2] < -2.4f && (std::abs(sf.pos[0]) > 2.3f || sf.pos[1] < -1.4f)) {
+        cornerAoSum += ao;
+        ++cornerCnt;
+      }
+    }
+    REQUIRE(openCnt >= 4);
+    REQUIRE(cornerCnt >= 4);
+    const double meanOpenAo = openAoSum / double(openCnt);
+    const double meanCornerAo = cornerAoSum / double(cornerCnt);
+    INFO("Surfel BentAO meanOpen=" << meanOpenAo << " meanCorner=" << meanCornerAo);
+    CHECK(meanOpenAo > 0.72);
+    CHECK(meanCornerAo < meanOpenAo - 0.08);
   }
 
   // Clean GPU teardown.

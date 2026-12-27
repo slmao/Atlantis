@@ -1804,6 +1804,64 @@ void RuntimeApplication::syncDynamicDiffuseGi(std::span<const RenderableExtracti
     diffuseGiSyncScratch_.push_back(inst);
   }
 
+  // Spec 0342 / ADR 0376 D3: inject pure GI Emissive Cards (!affectDirect && affectGi) as synthetic emissive quads
+  // so Wave 15A dirty-column incremental voxelization updates Surfel/WorldProbe/Specular GI with zero waitIdle().
+  static constexpr asset_system::AssetId kEmissiveCardOneSidedMeshId =
+      std::numeric_limits<asset_system::AssetId>::max() - 1ULL;
+  static constexpr asset_system::AssetId kEmissiveCardTwoSidedMeshId =
+      std::numeric_limits<asset_system::AssetId>::max() - 2ULL;
+  const auto areaLights = lightHost_.areaLights();
+  bool hasPureEmissiveCard = false;
+  for (const auto& al : areaLights) {
+    if ((al.flags & kAreaLightFlagAffectDirect) == 0u && (al.flags & kAreaLightFlagAffectGi) != 0u &&
+        al.intensity > 0.0f) {
+      hasPureEmissiveCard = true;
+      break;
+    }
+  }
+  if (hasPureEmissiveCard) {
+    auto ensureCardMeshes = [](StaticVoxelMeshMap& map) {
+      if (!map.contains(kEmissiveCardOneSidedMeshId)) {
+        PickMeshGeometry g1{};
+        g1.positions = {{-1.0f, -1.0f, 0.0f}, {1.0f, -1.0f, 0.0f}, {1.0f, 1.0f, 0.0f}, {-1.0f, 1.0f, 0.0f}};
+        g1.indices = {0, 1, 2, 0, 2, 3};
+        g1.localMin = {-1.0f, -1.0f, 0.0f};
+        g1.localMax = {1.0f, 1.0f, 0.0f};
+        map.emplace(kEmissiveCardOneSidedMeshId, std::move(g1));
+      }
+      if (!map.contains(kEmissiveCardTwoSidedMeshId)) {
+        PickMeshGeometry g2{};
+        g2.positions = {{-1.0f, -1.0f, 0.0f}, {1.0f, -1.0f, 0.0f}, {1.0f, 1.0f, 0.0f}, {-1.0f, 1.0f, 0.0f}};
+        g2.indices = {0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2};
+        g2.localMin = {-1.0f, -1.0f, 0.0f};
+        g2.localMax = {1.0f, 1.0f, 0.0f};
+        map.emplace(kEmissiveCardTwoSidedMeshId, std::move(g2));
+      }
+    };
+    ensureCardMeshes(pickGeometryRetained_ ? pickGeometry_ : diffuseGiExtraMeshes_);
+    for (std::size_t ci = 0; ci < areaLights.size(); ++ci) {
+      const auto& al = areaLights[ci];
+      if ((al.flags & kAreaLightFlagAffectDirect) != 0u || (al.flags & kAreaLightFlagAffectGi) == 0u ||
+          al.intensity <= 0.0f) {
+        continue;
+      }
+      const std::array<float, 3> r{al.right[0] * al.halfWidth, al.right[1] * al.halfWidth, al.right[2] * al.halfWidth};
+      const std::array<float, 3> u{al.up[0] * al.halfHeight, al.up[1] * al.halfHeight, al.up[2] * al.halfHeight};
+      const std::array<float, 3> n{al.right[1] * al.up[2] - al.right[2] * al.up[1],
+                                   al.right[2] * al.up[0] - al.right[0] * al.up[2],
+                                   al.right[0] * al.up[1] - al.right[1] * al.up[0]};
+      StaticVoxelInstance card{};
+      card.syntheticKey = (0xFFFFFFFFULL << 32U) | static_cast<std::uint64_t>(ci + 1U);
+      card.meshAsset =
+          (al.flags & kAreaLightFlagTwoSided) != 0u ? kEmissiveCardTwoSidedMeshId : kEmissiveCardOneSidedMeshId;
+      card.worldMatrix = {r[0], r[1], r[2], 0.0f, u[0], u[1], u[2], 0.0f,
+                          n[0], n[1], n[2], 0.0f, al.position[0], al.position[1], al.position[2], 1.0f};
+      card.linearAlbedo = {0.0f, 0.0f, 0.0f};
+      card.linearEmissive = {al.color[0] * al.intensity, al.color[1] * al.intensity, al.color[2] * al.intensity};
+      diffuseGiSyncScratch_.push_back(card);
+    }
+  }
+
   const auto activeCenter = hasDiffuseGiRequestedCenter_ ? diffuseGiRequestedCenter_
                                                          : diffuseGiSurfaceCache_->config.volumeCenter;
   const auto activeHe = diffuseGiSurfaceCache_->config.effectiveHalfExtents();
@@ -2093,6 +2151,14 @@ renderer::DiffuseGiLightingChange RuntimeApplication::trackDiffuseGiLightingChan
         .packedSpotCones = sp.packedCones,
     };
   }
+  curr.areaLightCount = static_cast<std::uint32_t>(areaLightGpuScratch_.size());
+  std::uint64_t areaHash = 14695981039346656037ULL;
+  for (const auto& al : areaLightGpuScratch_) {
+    for (const auto byte : std::as_bytes(std::span(&al, 1))) {
+      areaHash = (areaHash ^ static_cast<std::uint64_t>(std::to_integer<unsigned>(byte))) * 1099511628211ULL;
+    }
+  }
+  curr.areaLightDigest = curr.areaLightCount > 0U ? areaHash : 0ULL;
   if (!lastDiffuseGiLighting_.has_value()) {
     lastDiffuseGiLighting_ = curr;
     return renderer::DiffuseGiLightingChange::None;
@@ -2920,6 +2986,7 @@ void RuntimeApplication::runFrame() {
   }
   syncDynamicDiffuseGi(visible ? *visible : renderables, /*waitForCompletion=*/false);
   maybeScrollDiffuseGiVolume(cameraWorldMatrix, /*waitForCompletion=*/false);
+  populateAreaLightGpuScratch();
   const bool frameHasEnvironment = environmentCandidate.has_value() || environmentLightingResources_.has_value();
   const auto diffuseGiLightingChange =
       trackDiffuseGiLightingChange(frameLighting, spotData, frameHasEnvironment && !blackSkyBackground_);
@@ -2953,6 +3020,7 @@ void RuntimeApplication::runFrame() {
                                    ? &*diffuseGiSurfaceCache_
                                    : nullptr,
       .diffuseGiLightingChange = diffuseGiLightingChange,
+      .diffuseGiAreaLights = areaLightGpuScratch_,
       .hasVfxParticles = vfxHost_.hasVisibleParticles(),
   };
   if (cameraComponent.temporalAntialiasing) {
@@ -4831,6 +4899,29 @@ bool RuntimeApplication::setDynamicLights(std::span<const DynamicLightCommand> l
 void RuntimeApplication::clearDynamicLights() noexcept { lightHost_.clearDynamicLights(); }
 
 std::size_t RuntimeApplication::dynamicLightCount() const noexcept { return lightHost_.dynamicLightCount(); }
+
+bool RuntimeApplication::setAreaLights(std::span<const AreaLightCommand> lights) {
+  return lightHost_.setAreaLights(lights);
+}
+
+void RuntimeApplication::clearAreaLights() noexcept { lightHost_.clearAreaLights(); }
+
+std::size_t RuntimeApplication::areaLightCount() const noexcept { return lightHost_.areaLightCount(); }
+
+void RuntimeApplication::populateAreaLightGpuScratch() noexcept {
+  areaLightGpuScratch_.clear();
+  for (const auto& al : lightHost_.areaLights()) {
+    if ((al.flags & kAreaLightFlagAffectDirect) == 0u || al.intensity <= 0.0f) continue;
+    if (areaLightGpuScratch_.size() >= renderer::kMaxAreaLights) break;
+    areaLightGpuScratch_.push_back(renderer::AreaLightGpu{
+        .centerAndHalfW = {al.position[0], al.position[1], al.position[2], al.halfWidth},
+        .rightAndHalfH = {al.right[0], al.right[1], al.right[2], al.halfHeight},
+        .upAndRange = {al.up[0], al.up[1], al.up[2], al.range},
+        .colorAndFlags = {al.color[0] * al.intensity, al.color[1] * al.intensity, al.color[2] * al.intensity,
+                          std::bit_cast<float>(al.flags)},
+    });
+  }
+}
 
 bool RuntimeApplication::setAtmosphereOverride(const std::optional<AtmosphereOverrideCommand>& overrideCmd) noexcept {
   return lightHost_.setAtmosphereOverride(overrideCmd);
