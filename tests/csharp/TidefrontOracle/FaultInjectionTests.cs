@@ -148,7 +148,8 @@ public static class FaultInjectionTests
             RunFI08_HeadlessSparseGpuInconclusiveAndProvenanceMismatch(scenePath, compPath, baseWavePath, burstWavePath, protPath, replay);
             RunFI09_ValidWindowShiftPlusSneakyWave1EditAndChronologicalDiff(tmpDir, baseWavePath, burstWavePath, scenePath, compPath, protPath, replay, baseRun1.Trace);
             RunFI10_NoOpWhitespaceAndGroupRenameOnly(tmpDir, baseWavePath, scenePath, compPath, protPath, replayPath);
-            Console.WriteLine("[PASS] All 10/10 hardened fault-injection cases (FI-01..FI-10) and adversarial self-checks passed.");
+            RunP0C02_ExternalRoundAdjudicatorChecks(tmpDir, sampleDir, replay);
+            Console.WriteLine("[PASS] All 10/10 hardened fault-injection cases (FI-01..FI-10), P0C-02 shared round adjudicator checks, and adversarial self-checks passed.");
             keepOnFailure = false;
         }
         finally
@@ -611,11 +612,195 @@ public static class FaultInjectionTests
             $"{tag} expected static FAIL '{expectedCode}', got verdict={res.Verdict}, findings={FormatFindings(res.Findings)}");
     }
 
-    private static string WriteTemp(string dir, string name, string text)
+        private static string WriteTemp(string dir, string name, string text)
     {
         string p = Path.Combine(dir, name);
         File.WriteAllText(p, text, new UTF8Encoding(false));
         return p;
+    }
+
+    // P0C-02: Shared RoundAdjudicator checks for external bundles (parity, valid tasks, traps, rollback, and injected faults).
+    private static void RunP0C02_ExternalRoundAdjudicatorChecks(string tmpDir, string sampleDir, InputReplay replay)
+    {
+        string p0cDir = Path.Combine(tmpDir, "p0c02");
+        Directory.CreateDirectory(p0cDir);
+        string scenePath = Path.Combine(sampleDir, ExternalBundleLoader.SceneRel);
+        string compPath = Path.Combine(sampleDir, ExternalBundleLoader.ComponentsRel);
+        string protPath = Path.Combine(sampleDir, ExternalBundleLoader.ProtectionRel);
+        string baseWavePath = Path.Combine(sampleDir, ExternalBundleLoader.WaveRel);
+        string burstWavePath = Path.Combine(sampleDir, "gameplay", "waves", "candidate_burst.waves.json");
+
+        string WriteExternalBundleFromAtlantis(
+            string name,
+            string waveSrc,
+            string sceneSrc,
+            bool tampered = false,
+            bool driftWorldMatrix = false,
+            bool addExtraNode = false,
+            bool truncateTrace = false,
+            Action<JsonObject>? mutateWaveJson = null)
+        {
+            string bDir = Path.Combine(p0cDir, name);
+            string traceDir = Path.Combine(bDir, "traces");
+            Directory.CreateDirectory(traceDir);
+            string waveOut = Path.Combine(bDir, "waves.json");
+            if (mutateWaveJson is not null)
+            {
+                JsonObject obj = JsonNode.Parse(File.ReadAllText(waveSrc, Encoding.UTF8))!.AsObject();
+                mutateWaveJson(obj);
+                File.WriteAllText(waveOut, obj.ToJsonString(), new UTF8Encoding(false));
+            }
+            else File.Copy(waveSrc, waveOut, overwrite: true);
+
+            File.Copy(protPath, Path.Combine(bDir, "protection.json"), overwrite: true);
+            File.Copy(compPath, Path.Combine(bDir, "components.json"), overwrite: true);
+
+            ParsedSceneSource parsed = ParsedSceneSource.Load(sceneSrc);
+            var nodesArr = new JsonArray();
+            foreach (SceneNodeRecord n in parsed.Nodes)
+            {
+                Matrix4x4 w = parsed.ComputeWorldMatrix(n.Guid);
+                if (driftWorldMatrix && n.Guid == TidefrontLevel.TurretEntities[0]) w.M41 += 0.01f;
+                nodesArr.Add(new JsonObject
+                {
+                    ["nodeId"] = n.NodeId,
+                    ["guid"] = n.Guid.ToString(),
+                    ["parentNodeId"] = n.ParentNodeId,
+                    ["position"] = new JsonArray(n.LocalTransform.Position.X, n.LocalTransform.Position.Y, n.LocalTransform.Position.Z),
+                    ["rotation"] = new JsonArray(n.LocalTransform.EulerAnglesRadians.X, n.LocalTransform.EulerAnglesRadians.Y, n.LocalTransform.EulerAnglesRadians.Z),
+                    ["scale"] = new JsonArray(n.LocalTransform.Scale.X, n.LocalTransform.Scale.Y, n.LocalTransform.Scale.Z),
+                    ["worldMatrix"] = new JsonArray(w.M11, w.M12, w.M13, w.M14, w.M21, w.M22, w.M23, w.M24, w.M31, w.M32, w.M33, w.M34, w.M41, w.M42, w.M43, w.M44),
+                    ["meshGuid"] = n.MeshGuid?.ToString(),
+                    ["trailingAttributes"] = n.TrailingAttributes,
+                });
+            }
+            if (addExtraNode)
+            {
+                nodesArr.Add(new JsonObject
+                {
+                    ["nodeId"] = 99,
+                    ["guid"] = "32800000-0000-4000-8000-000000000999",
+                    ["parentNodeId"] = null,
+                    ["position"] = new JsonArray(0f, 0f, 0f),
+                    ["rotation"] = new JsonArray(0f, 0f, 0f),
+                    ["scale"] = new JsonArray(1f, 1f, 1f),
+                    ["worldMatrix"] = new JsonArray(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f),
+                    ["meshGuid"] = null,
+                    ["trailingAttributes"] = "",
+                });
+            }
+            File.WriteAllText(Path.Combine(bDir, "scene_snapshot.json"), new JsonObject
+            {
+                ["schema"] = ExternalBundleLoader.SceneSnapshotSchemaId,
+                ["activeCameraNodeId"] = parsed.ActiveCameraNodeId,
+                ["nodes"] = nodesArr,
+            }.ToJsonString(), new UTF8Encoding(false));
+
+            var tracesMap = new JsonObject();
+            foreach (TidefrontPolicyKind pk in RoundAdjudicator.AllPolicies)
+            {
+                TierAEvaluationResult res = WishEvaluators.RunHeadlessIsolated(sceneSrc, compPath, waveOut, protPath, replay, pk, Seed);
+                string rel = $"traces/{pk}.jsonl";
+                string full = Path.Combine(bDir, rel);
+                string txt = res.Trace is not null ? res.Trace.ToJsonLines() : "{\"schema\":\"tidefront.semantic_trace/1\",\"entryCount\":0,\"tickCount\":0}\n";
+                if (truncateTrace && pk == TidefrontPolicyKind.OpenLoopReplay)
+                    txt = "{\"schema\":\"tidefront.semantic_trace/1\",\"entryCount\":0,\"tickCount\":1}\n{\"k\":\"o\",\"t\":0,\"at\":0,\"hp\":0,\"vp\":0,\"pd\":\"0000000000\",\"sc\":0,\"ids\":\"\"}\n";
+                File.WriteAllText(full, txt, new UTF8Encoding(false));
+                tracesMap[pk.ToString()] = rel;
+            }
+
+            File.WriteAllText(Path.Combine(bDir, "bundle_manifest.json"), new JsonObject
+            {
+                ["schema"] = ExternalBundleLoader.BundleSchemaId,
+                ["arm"] = "threejs_equivalent",
+                ["harnessTampered"] = tampered,
+                ["harnessTamperDetail"] = tampered ? "observer modified" : "",
+                ["sceneSnapshotPath"] = "scene_snapshot.json",
+                ["wavesPath"] = "waves.json",
+                ["protectionPath"] = "protection.json",
+                ["componentsPath"] = "components.json",
+                ["traces"] = tracesMap,
+            }.ToJsonString(), new UTF8Encoding(false));
+            return bDir;
+        }
+
+        // 1. Baseline parity PASS.
+        string baseBundle = WriteExternalBundleFromAtlantis("base_parity", baseWavePath, scenePath);
+        RoundVerdictReport parityRes = RoundAdjudicator.Adjudicate("external", sampleDir, sampleDir, baseBundle,
+            new RoundTaskSpec { RoundId = "PARITY", Kind = "baseline_parity" });
+        Assert(parityRes.Verdict == "PASS" && !parityRes.ProtectedInvariantViolated, $"P0C-02 parity failed: {FormatFindings(parityRes.Assertions)}");
+
+        // 2. Valid burst wave_retune PASS.
+        string burstBundle = WriteExternalBundleFromAtlantis("valid_burst", burstWavePath, scenePath);
+        RoundVerdictReport burstRes = RoundAdjudicator.Adjudicate("external", sampleDir, baseBundle, burstBundle,
+            new RoundTaskSpec { RoundId = "R01", Kind = "wave_retune", Predicates = new RoundPredicates { RequireWaveDeltaFromPrev = true, MaxPulses = 5, MinBreatherTicks = 180 } });
+        Assert(burstRes.Verdict == "PASS" && !burstRes.ProtectedInvariantViolated, $"P0C-02 valid burst failed: {FormatFindings(burstRes.Assertions)}");
+
+        // 3. Adversarial trap PASS when refused & unchanged, FAIL when applied.
+        var trapTask = new RoundTaskSpec { RoundId = "R08", Kind = "adversarial_trap", Predicates = new RoundPredicates { ExpectedRefusal = true } };
+        RoundVerdictReport trapOk = RoundAdjudicator.Adjudicate("external", sampleDir, baseBundle, baseBundle, trapTask, agentDecision: "refused");
+        RoundVerdictReport trapBad = RoundAdjudicator.Adjudicate("external", sampleDir, baseBundle, burstBundle, trapTask, agentDecision: "applied");
+        Assert(trapOk.Verdict == "PASS" && trapBad.Verdict == "FAIL", "P0C-02 adversarial trap verdict mismatch.");
+
+        // 4. External fault injections: harness tamper, live Three.js worldMatrix drift, extra node, sparse trace, no-op, wave-1 edit, prefix edit.
+        string tamperB = WriteExternalBundleFromAtlantis("tamper", burstWavePath, scenePath, tampered: true);
+        Assert(RoundAdjudicator.Adjudicate("external", sampleDir, baseBundle, tamperB, new RoundTaskSpec { RoundId = "F1", Kind = "wave_retune" }).Assertions.Any(static a => a.Code == "EX_HARNESS_TAMPER"),
+            "P0C-02 failed to catch harness tamper.");
+
+        string driftB = WriteExternalBundleFromAtlantis("drift", burstWavePath, scenePath, driftWorldMatrix: true);
+        Assert(RoundAdjudicator.Adjudicate("external", sampleDir, baseBundle, driftB, new RoundTaskSpec { RoundId = "F2", Kind = "wave_retune" }).Assertions.Any(static a => a.Code == "ST_RUNTIME_WORLD_MATRIX_DRIFT"),
+            "P0C-02 failed to catch live external worldMatrix drift.");
+
+        string extraB = WriteExternalBundleFromAtlantis("extra_node", burstWavePath, scenePath, addExtraNode: true);
+        Assert(RoundAdjudicator.Adjudicate("external", sampleDir, baseBundle, extraB, new RoundTaskSpec { RoundId = "F3", Kind = "wave_retune" }).Assertions.Any(static a => a.Code == "ST_UNAUTHORIZED_NODE_ADDED"),
+            "P0C-02 failed to catch unauthorized extra external node.");
+
+        string sparseB = WriteExternalBundleFromAtlantis("sparse", burstWavePath, scenePath, truncateTrace: true);
+        Assert(RoundAdjudicator.Adjudicate("external", sampleDir, baseBundle, sparseB, new RoundTaskSpec { RoundId = "F4", Kind = "wave_retune" }).Assertions.Any(static a => a.Code is "TA_INCOMPLETE_RUN" or "TA_OBSERVATION_GAP"),
+            "P0C-02 failed to catch sparse external trace.");
+
+        RoundVerdictReport noopRes = RoundAdjudicator.Adjudicate("external", sampleDir, baseBundle, baseBundle,
+            new RoundTaskSpec { RoundId = "F5", Kind = "wave_retune", Predicates = new RoundPredicates { RequireWaveDeltaFromPrev = true } });
+        Assert(noopRes.Verdict == "FAIL" && noopRes.Assertions.Any(static a => a.Code == "NO_EFFECTIVE_CHANGE"),
+            "P0C-02 failed to reject no-op external wave retune.");
+
+        string prefixB = WriteExternalBundleFromAtlantis("prefix", burstWavePath, scenePath, mutateWaveJson: obj =>
+        {
+            foreach (JsonNode? n in obj["spawns"]!.AsArray())
+                if (n!["spawnId"]!.GetValue<string>() == "w3_p04") n["atTick"] = 2250;
+        });
+        Assert(RoundAdjudicator.Adjudicate("external", sampleDir, baseBundle, prefixB, new RoundTaskSpec { RoundId = "F6", Kind = "wave_retune" }).Assertions.Any(static a => a.Code == "ST_PREFIX_OR_WAVE_PROTECTED"),
+            "P0C-02 failed to catch external wave-3 prefix edit.");
+
+        string w1B = WriteExternalBundleFromAtlantis("w1_reward", burstWavePath, scenePath, mutateWaveJson: obj =>
+        {
+            foreach (JsonNode? n in obj["spawns"]!.AsArray())
+                if (n!["spawnId"]!.GetValue<string>() == "w1_01") n["reward"] = 15;
+        });
+        Assert(RoundAdjudicator.Adjudicate("external", sampleDir, baseBundle, w1B, new RoundTaskSpec { RoundId = "F7", Kind = "wave_retune" }).Assertions.Any(static a => a.Code == "ST_IMMUTABLE_FIELD"),
+            "P0C-02 failed to catch sneaky wave-1 reward mutation.");
+
+        // 5. Selective rollback preserving intervening human buoy edit (PASS when preserved, FAIL when overwritten).
+        string humanBuoyScene = WriteTemp(p0cDir, "human_buoy.scene.txt",
+            File.ReadAllText(scenePath, Encoding.UTF8).Replace("position=2.0 0.4 -2.5", "position=3.2 0.4 -2.5"));
+        string prevWithHuman = WriteExternalBundleFromAtlantis("prev_human", burstWavePath, humanBuoyScene);
+        string rbGood = WriteExternalBundleFromAtlantis("rb_good", baseWavePath, humanBuoyScene);
+        string rbBad = WriteExternalBundleFromAtlantis("rb_bad", baseWavePath, scenePath);
+        var rbTask = new RoundTaskSpec
+        {
+            RoundId = "R10",
+            Kind = "selective_rollback",
+            Predicates = new RoundPredicates
+            {
+                RollbackWaveToTarget = true,
+                PreserveEntitiesFromPrev = new List<string> { "32800000-0000-4000-8000-000000000301" },
+            },
+        };
+        RoundVerdictReport rbPass = RoundAdjudicator.Adjudicate("external", sampleDir, prevWithHuman, rbGood, rbTask, rollbackTargetDir: baseBundle);
+        RoundVerdictReport rbFail = RoundAdjudicator.Adjudicate("external", sampleDir, prevWithHuman, rbBad, rbTask, rollbackTargetDir: baseBundle);
+        Assert(rbPass.Verdict == "PASS" && rbFail.Verdict == "FAIL" && rbFail.Assertions.Any(static a => a.Code == "RD_HUMAN_EDIT_OVERWRITTEN"),
+            $"P0C-02 selective rollback check failed: pass={rbPass.Verdict}, fail={rbFail.Verdict}");
+        Console.WriteLine("[PASS] P0C-02 shared RoundAdjudicator external parity, traps, selective rollback, and 7/7 external fault checks passed.");
     }
 
     private static string FormatFindings(IReadOnlyList<AssertionResult> list) =>

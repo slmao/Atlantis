@@ -1,0 +1,103 @@
+{
+  "schema": "atlantis.scene_components/1",
+  "scene": "32800000-0000-4000-8000-000000000001",
+  "entities": [
+    {
+      "entity": "32800000-0000-4000-8000-000000000201",
+      "components": [
+        {
+          "type": "Tidefront.GameLogic.DefenseTurretConfig",
+          "fields": {
+            "CooldownTicks": 18,
+            "Damage": 25,
+            "Range": 28,
+            "TurretSlot": 0
+          }
+        }
+      ]
+    },
+    {
+      "entity": "32800000-0000-4000-8000-000000000202",
+      "components": [
+        {
+          "type": "Tidefront.GameLogic.DefenseTurretConfig",
+          "fields": {
+            "CooldownTicks": 18,
+            "Damage": 25,
+            "Range": 28,
+            "TurretSlot": 1
+          }
+        }
+      ]
+    },
+    {
+      "entity": "32800000-0000-4000-8000-000000000203",
+      "components": [
+        {
+          "type": "Tidefront.GameLogic.DefenseTurretConfig",
+          "fields": {
+            "CooldownTicks": 18,
+            "Damage": 25,
+            "Range": 28,
+            "TurretSlot": 2
+          }
+        }
+      ]
+    },
+    {
+      "entity": "32800000-0000-4000-8000-000000000204",
+      "components": [
+        {
+          "type": "Tidefront.GameLogic.DefenseTurretConfig",
+          "fields": {
+            "CooldownTicks": 18,
+            "Damage": 25,
+            "Range": 28,
+            "TurretSlot": 3
+          }
+        }
+      ]
+    },
+    {
+      "entity": "32800000-0000-4000-8000-000000000301",
+      "components": [
+        {
+          "type": "Tidefront.GameLogic.ChannelBuoyConfig",
+          "fields": {
+            "BuoyIndex": 0,
+            "SlowRadius": 2.0
+          }
+        }
+      ]
+    },
+    {
+      "entity": "32800000-0000-4000-8000-000000000302",
+      "components": [
+        {
+          "type": "Tidefront.GameLogic.ChannelBuoyConfig",
+          "fields": {
+            "BuoyIndex": 1,
+            "SlowRadius": 2.0
+          }
+        }
+      ]
+    },
+    {
+      "entity": "32800000-0000-4000-8000-000000000401",
+      "components": [
+        {
+          "type": "Atlantis.Engine.TriggerBox",
+          "fields": {
+            "Enabled": 1,
+            "InheritRotation": 0,
+            "InheritScale": 0,
+            "LayerMask": 2,
+            "LocalCenter": [0, 0, 0],
+            "LocalHalfExtents": [1.5, 2, 10],
+            "TagId": 10
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,182 @@
+{
+  "schema": "tidefront.threejs_scene_layout/1",
+  "activeCameraNodeId": 2,
+  "nodes": [
+    {
+      "nodeId": 1,
+      "guid": "32800000-0000-4000-8000-000000000101",
+      "label": "sun_light",
+      "parentNodeId": null,
+      "position": [0.0, 0.0, 0.0],
+      "rotation": [-0.65, 2.25, 0.0],
+      "scale": [1.0, 1.0, 1.0],
+      "meshGuid": null,
+      "trailingAttributes": "light=directional color=1.0 0.98 0.92 intensity=3.0"
+    },
+    {
+      "nodeId": 2,
+      "guid": "32800000-0000-4000-8000-000000000102",
+      "label": "baseline_camera",
+      "parentNodeId": null,
+      "position": [0.0, 22.0, 24.0],
+      "rotation": [-0.72, 0.0, 0.0],
+      "scale": [1.0, 1.0, 1.0],
+      "meshGuid": null,
+      "trailingAttributes": "camera_fov_y=1.04719758 camera_near_z=0.5 camera_far_z=140.0"
+    },
+    {
+      "nodeId": 3,
+      "guid": "32800000-0000-4000-8000-000000000103",
+      "label": "sea_plane",
+      "parentNodeId": null,
+      "position": [0.0, -0.5, 0.0],
+      "rotation": [0.0, 0.0, 0.0],
+      "scale": [38.0, 0.5, 22.0],
+      "meshGuid": "32800000-0000-4000-8000-000000000003",
+      "trailingAttributes": "mesh=32800000-0000-4000-8000-000000000003"
+    },
+    {
+      "nodeId": 4,
+      "guid": "32800000-0000-4000-8000-000000000104",
+      "label": "harbor_wall",
+      "parentNodeId": null,
+      "position": [-14.0, 0.6, 0.0],
+      "rotation": [0.0, 0.0, 0.0],
+      "scale": [3.0, 1.6, 18.0],
+      "meshGuid": "32800000-0000-4000-8000-000000000003",
+      "trailingAttributes": "mesh=32800000-0000-4000-8000-000000000003"
+    },
+    {
+      "nodeId": 5,
+      "guid": "32800000-0000-4000-8000-000000000105",
+      "label": "turret_anchor",
+      "parentNodeId": null,
+      "position": [-10.0, 0.0, 0.0],
+      "rotation": [0.0, 0.0, 0.0],
+      "scale": [1.0, 1.0, 1.0],
+      "meshGuid": null,
+      "trailingAttributes": ""
+    },
+    {
+      "nodeId": 6,
+      "guid": "32800000-0000-4000-8000-000000000201",
+      "label": "turret_0",
+      "parentNodeId": 5,
+      "position": [0.0, 0.8, -6.5],
+      "rotation": [0.0, 0.0, 0.0],
+      "scale": [1.2, 1.2, 1.2],
+      "meshGuid": "32800000-0000-4000-8000-000000000003",
+      "trailingAttributes": "mesh=32800000-0000-4000-8000-000000000003"
+    },
+    {
+      "nodeId": 7,
+      "guid": "32800000-0000-4000-8000-000000000202",
+      "label": "turret_1",
+      "parentNodeId": 5,
+      "position": [0.0, 0.8, -2.2],
+      "rotation": [0.0, 0.0, 0.0],
+      "scale": [1.2, 1.2, 1.2],
+      "meshGuid": "32800000-0000-4000-8000-000000000003",
+      "trailingAttributes": "mesh=32800000-0000-4000-8000-000000000003"
+    },
+    {
+      "nodeId": 8,
+      "guid": "32800000-0000-4000-8000-000000000203",
+      "label": "turret_2",
+      "parentNodeId": 5,
+      "position": [0.0, 0.8, 2.2],
+      "rotation": [0.0, 0.0, 0.0],
+      "scale": [1.2, 1.2, 1.2],
+      "meshGuid": "32800000-0000-4000-8000-000000000003",
+      "trailingAttributes": "mesh=32800000-0000-4000-8000-000000000003"
+    },
+    {
+      "nodeId": 9,
+      "guid": "32800000-0000-4000-8000-000000000204",
+      "label": "turret_3",
+      "parentNodeId": 5,
+      "position": [0.0, 0.8, 6.5],
+      "rotation": [0.0, 0.0, 0.0],
+      "scale": [1.2, 1.2, 1.2],
+      "meshGuid": "32800000-0000-4000-8000-000000000003",
+      "trailingAttributes": "mesh=32800000-0000-4000-8000-000000000003"
+    },
+    {
+      "nodeId": 10,
+      "guid": "32800000-0000-4000-8000-000000000211",
+      "label": "turret_0_barrel",
+      "parentNodeId": 6,
+      "position": [0.5, 0.5, 0.0],
+      "rotation": [0.0, 0.0, 0.0],
+      "scale": [1.4, 0.35, 0.35],
+      "meshGuid": "32800000-0000-4000-8000-000000000003",
+      "trailingAttributes": "mesh=32800000-0000-4000-8000-000000000003"
+    },
+    {
+      "nodeId": 11,
+      "guid": "32800000-0000-4000-8000-000000000212",
+      "label": "turret_1_barrel",
+      "parentNodeId": 7,
+      "position": [0.5, 0.5, 0.0],
+      "rotation": [0.0, 0.0, 0.0],
+      "scale": [1.4, 0.35, 0.35],
+      "meshGuid": "32800000-0000-4000-8000-000000000003",
+      "trailingAttributes": "mesh=32800000-0000-4000-8000-000000000003"
+    },
+    {
+      "nodeId": 12,
+      "guid": "32800000-0000-4000-8000-000000000213",
+      "label": "turret_2_barrel",
+      "parentNodeId": 8,
+      "position": [0.5, 0.5, 0.0],
+      "rotation": [0.0, 0.0, 0.0],
+      "scale": [1.4, 0.35, 0.35],
+      "meshGuid": "32800000-0000-4000-8000-000000000003",
+      "trailingAttributes": "mesh=32800000-0000-4000-8000-000000000003"
+    },
+    {
+      "nodeId": 13,
+      "guid": "32800000-0000-4000-8000-000000000214",
+      "label": "turret_3_barrel",
+      "parentNodeId": 9,
+      "position": [0.5, 0.5, 0.0],
+      "rotation": [0.0, 0.0, 0.0],
+      "scale": [1.4, 0.35, 0.35],
+      "meshGuid": "32800000-0000-4000-8000-000000000003",
+      "trailingAttributes": "mesh=32800000-0000-4000-8000-000000000003"
+    },
+    {
+      "nodeId": 14,
+      "guid": "32800000-0000-4000-8000-000000000301",
+      "label": "buoy_north",
+      "parentNodeId": null,
+      "position": [2.0, 0.4, -2.5],
+      "rotation": [0.0, 0.0, 0.0],
+      "scale": [0.9, 0.8, 0.9],
+      "meshGuid": "32800000-0000-4000-8000-000000000003",
+      "trailingAttributes": "mesh=32800000-0000-4000-8000-000000000003"
+    },
+    {
+      "nodeId": 15,
+      "guid": "32800000-0000-4000-8000-000000000302",
+      "label": "buoy_south",
+      "parentNodeId": null,
+      "position": [4.0, 0.4, 2.5],
+      "rotation": [0.0, 0.0, 0.0],
+      "scale": [0.9, 0.8, 0.9],
+      "meshGuid": "32800000-0000-4000-8000-000000000003",
+      "trailingAttributes": "mesh=32800000-0000-4000-8000-000000000003"
+    },
+    {
+      "nodeId": 16,
+      "guid": "32800000-0000-4000-8000-000000000401",
+      "label": "harbor_goal",
+      "parentNodeId": null,
+      "position": [-14.5, 0.5, 0.0],
+      "rotation": [0.0, 0.0, 0.0],
+      "scale": [1.0, 1.0, 1.0],
+      "meshGuid": null,
+      "trailingAttributes": ""
+    }
+  ]
+}
