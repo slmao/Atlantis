@@ -903,6 +903,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
     refusal = err;
     return false;
   }
+  nearStagingBudgetRoom = budget.maxBytes;
 
   std::memset(axisBuffer->mappedData(), 0, axisBuffer->sizeBytes());
   if (surfaceRectBuffer) std::memset(surfaceRectBuffer->mappedData(), 0, surfaceRectBuffer->sizeBytes());
@@ -1439,6 +1440,8 @@ bool ProbeWorldGiResources::uploadSceneSurfaceCache(rhi::Device& device, const S
     surfaceLitInitialized = true;
     romaInitialized = false;
     dirtyAxisMask = 0xFFFFU;
+    romaDirtyAabbActive = false;
+    pendingNearUpload = {};
     if (nearCarryOver) {
       pendingCarryOverRefresh = true;
       pendingScrollShift = scrollShift;
@@ -1468,6 +1471,166 @@ bool ProbeWorldGiResources::uploadSceneSurfaceCache(rhi::Device& device, const S
       farPendingCarryOverRefresh = false;
       farPendingScrollShift = {0, 0, 0};
       farFrameIndex = 0;
+    }
+  }
+  return true;
+}
+
+bool ProbeWorldGiResources::stageInFrameNearUpload(rhi::Device& device, const SceneSurfaceCacheUpload& upload) {
+  if (!ready() || !useSurfaceCache || !bomUploaded || uploadedSceneGeneration != upload.sceneGeneration) return false;
+  if (upload.config.romaResolution != config.romaResolution || upload.axes.size() != 16U) return false;
+  const std::size_t bomBytes = upload.bomWords.size() * sizeof(std::uint32_t);
+  const std::size_t colBytes = upload.columnOffsets.size() * sizeof(std::uint32_t);
+  const std::size_t statBytes = upload.surfaceStatic.size() * sizeof(SurfaceVoxelStaticGpu);
+  const std::size_t slotsBytes = upload.initialSlots.size() * sizeof(WorldProbeSlotGpu);
+  if (bomBytes == 0U || bomBytes > bomBuffer->sizeBytes() || colBytes == 0U ||
+      colBytes > columnOffsetsBuffer->sizeBytes() || statBytes > surfaceStaticBuffer->sizeBytes() ||
+      slotsBytes != config.probeBufferBytes()) {
+    return false;
+  }
+
+  // Compute integer probe-grid carry-over shift identically to uploadSceneSurfaceCache().
+  std::array<std::int32_t, 3> scrollShift{0, 0, 0};
+  bool nearCarryOver = false;
+  if (frameIndex > 0U && upload.config.gridDims == config.gridDims &&
+      std::abs(upload.config.spacing - config.spacing) <= 1e-4f && probeInitialized[1U - next]) {
+    const float invSp = 1.0f / std::max(config.spacing, 1e-4f);
+    const float dxF = (upload.config.gridOrigin[0] - config.gridOrigin[0]) * invSp;
+    const float dyF = (upload.config.gridOrigin[1] - config.gridOrigin[1]) * invSp;
+    const float dzF = (upload.config.gridOrigin[2] - config.gridOrigin[2]) * invSp;
+    const std::int32_t dx = static_cast<std::int32_t>(std::lround(dxF));
+    const std::int32_t dy = static_cast<std::int32_t>(std::lround(dyF));
+    const std::int32_t dz = static_cast<std::int32_t>(std::lround(dzF));
+    if (std::abs(dxF - static_cast<float>(dx)) <= 0.05f && std::abs(dyF - static_cast<float>(dy)) <= 0.05f &&
+        std::abs(dzF - static_cast<float>(dz)) <= 0.05f &&
+        std::abs(dx) < static_cast<std::int32_t>(config.gridDims[0]) &&
+        std::abs(dy) < static_cast<std::int32_t>(config.gridDims[1]) &&
+        std::abs(dz) < static_cast<std::int32_t>(config.gridDims[2]) &&
+        std::abs(dx) <= 127 && std::abs(dy) <= 127 && std::abs(dz) <= 127) {
+      scrollShift = {dx, dy, dz};
+      nearCarryOver = true;
+    }
+  }
+
+  const std::size_t maxStagingBytes =
+      config.bomBytes() + config.columnOffsetsBytes() + config.surfaceStaticBytes() + config.probeBufferBytes();
+  if (!nearStagingBuffer) {
+    if (maxStagingBytes > nearStagingBudgetRoom) return false;
+    rhi::AllocationLimit limit{nearStagingBudgetRoom};
+    auto res = device.createBuffer({.purpose = rhi::BufferPurpose::Staging,
+                                    .sizeBytes = maxStagingBytes,
+                                    .memoryUsage = rhi::BufferMemoryUsage::HostVisible,
+                                    .debugName = ATL_DEBUG_NAME("probe_world_near_staging"),
+                                    .allocation = &limit});
+    if (res.isErr() || res.value()->mappedData() == nullptr) return false;
+    nearStagingBuffer = std::move(res.value());
+    bytes += limit.committedBytes;
+    nearStagingBudgetRoom -= std::min(nearStagingBudgetRoom, limit.committedBytes);
+  }
+
+  auto* dst = static_cast<std::byte*>(nearStagingBuffer->mappedData());
+  DeferredProbeWorldGiInput::NearUploadInput nu{};
+  nu.stagingBuffer = nearStagingBuffer.get();
+
+  const bool sameOrigin = nearCarryOver && scrollShift[0] == 0 && scrollShift[1] == 0 && scrollShift[2] == 0;
+  const bool canMaterialOnly = upload.updateKind == SurfaceCacheUpdateKind::MaterialOnly && sameOrigin &&
+                               romaInitialized && upload.surfaceStatic.size() == surfaceRecordCount;
+  const bool canIncrementalGeom = upload.updateKind == SurfaceCacheUpdateKind::IncrementalGeometry && sameOrigin &&
+                                  romaInitialized;
+
+  if (canMaterialOnly) {
+    const std::size_t totalRecs = upload.surfaceStatic.size();
+    const std::size_t recOff = std::min<std::size_t>(upload.dirtyRecordOffset, totalRecs);
+    const std::size_t recCnt =
+        (upload.dirtyRecordCount > 0U && recOff + upload.dirtyRecordCount <= totalRecs)
+            ? std::size_t{upload.dirtyRecordCount}
+            : (totalRecs - recOff);
+    if (recCnt > 0U) {
+      const std::size_t copyBytes = recCnt * sizeof(SurfaceVoxelStaticGpu);
+      std::memcpy(dst, upload.surfaceStatic.data() + recOff, copyBytes);
+      nu.surfaceStaticSrcOffset = 0U;
+      nu.surfaceStaticDstOffset = recOff * sizeof(SurfaceVoxelStaticGpu);
+      nu.surfaceStaticSizeBytes = copyBytes;
+    }
+    pendingNearUpload = nu;
+    config = upload.config;
+    uploadedRevision = upload.uploadRevision;
+    dirtyAxisMask = 0U;
+    romaDirtyAabbActive = false;
+    pendingCarryOverRefresh = true;
+    pendingScrollShift = {0, 0, 0};
+    worldProbeFastFrames = std::max(worldProbeFastFrames, 4U);
+    surfelRelightBoostFrames = std::max(surfelRelightBoostFrames, 4U);
+    return true;
+  }
+
+  // Update axisBuffer before drawFrame() (safe under single-fence frame sync).
+  std::memcpy(axisBuffer->mappedData(), upload.axes.data(), upload.axes.size() * sizeof(RomaAxisGpu));
+  std::size_t cursor = 0U;
+  std::memcpy(dst + cursor, upload.bomWords.data(), bomBytes);
+  nu.bomSrcOffset = cursor;
+  nu.bomSizeBytes = bomBytes;
+  cursor += bomBytes;
+
+  std::memcpy(dst + cursor, upload.columnOffsets.data(), colBytes);
+  nu.colOffsetsSrcOffset = cursor;
+  nu.colOffsetsSizeBytes = colBytes;
+  cursor += colBytes;
+
+  const std::size_t totalRecs = upload.surfaceStatic.size();
+  const std::size_t recOff =
+      canIncrementalGeom ? std::min<std::size_t>(upload.dirtyRecordOffset, totalRecs) : 0U;
+  const std::size_t recCnt = totalRecs - recOff;
+  if (recCnt > 0U) {
+    const std::size_t copyBytes = recCnt * sizeof(SurfaceVoxelStaticGpu);
+    std::memcpy(dst + cursor, upload.surfaceStatic.data() + recOff, copyBytes);
+    nu.surfaceStaticSrcOffset = cursor;
+    nu.surfaceStaticDstOffset = recOff * sizeof(SurfaceVoxelStaticGpu);
+    nu.surfaceStaticSizeBytes = copyBytes;
+    cursor += copyBytes;
+  }
+
+  std::memcpy(dst + cursor, upload.initialSlots.data(), slotsBytes);
+  nu.probesSrcOffset = cursor;
+  nu.probesSizeBytes = slotsBytes;
+  nu.writeBothProbeBuffers = !nearCarryOver;
+
+  const std::size_t litOff = canIncrementalGeom ? (recOff * sizeof(std::uint32_t)) : 0U;
+  if (litOff < surfaceLitBuffer->sizeBytes()) {
+    nu.clearSurfaceLit = true;
+    nu.clearSurfaceLitOffset = litOff;
+    nu.clearSurfaceLitSizeBytes = surfaceLitBuffer->sizeBytes() - litOff;
+  }
+
+  pendingNearUpload = nu;
+  config = upload.config;
+  surfaceRecordCount = static_cast<std::uint32_t>(totalRecs);
+  uploadedRevision = upload.uploadRevision;
+  surfaceLitInitialized = true;
+  dirtyAxisMask = 0xFFFFU;
+  if (canIncrementalGeom) {
+    // Keep romaInitialized = true so unaffected ROMA words outside dirtyWorldMin/Max stay preserved.
+    romaDirtyAabbActive = true;
+    romaDirtyMin = upload.dirtyWorldMin;
+    romaDirtyMax = upload.dirtyWorldMax;
+    pendingCarryOverRefresh = true;
+    pendingScrollShift = {0, 0, 0};
+    worldProbeFastFrames = std::max(worldProbeFastFrames, 4U);
+    surfelRelightBoostFrames = std::max(surfelRelightBoostFrames, 4U);
+  } else {
+    romaInitialized = false;
+    romaDirtyAabbActive = false;
+    if (nearCarryOver) {
+      pendingCarryOverRefresh = true;
+      pendingScrollShift = scrollShift;
+      worldProbeFastFrames = std::max(worldProbeFastFrames, 4U);
+    } else {
+      pendingCarryOverRefresh = false;
+      pendingScrollShift = {0, 0, 0};
+      if (!farCascadeEnabled) next = 0;
+      frameIndex = 0;
+      resetScreenHistory();
+      if (surfelEnabled) resetSurfelPool();
     }
   }
   return true;
@@ -1678,8 +1841,13 @@ DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(WorldProbeDebugM
       .romaIncoming = romaInitialized ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined,
       .prevProbeIncoming = probeInitialized[prev] ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined,
       .currProbeIncoming = probeInitialized[curr] ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined,
-      .rotatePush = RomaRotatePush{config.romaResolution, config.wordsPerColumn(), dirtyAxisMask, 1U,
-                                   {he[0], he[1], he[2], 0.0f}},
+      .rotatePush = RomaRotatePush{config.romaResolution,
+                                   config.wordsPerColumn(),
+                                   dirtyAxisMask,
+                                   1U | (romaDirtyAabbActive ? 2U : 0U),
+                                   {he[0], he[1], he[2], 0.0f},
+                                   {romaDirtyMin[0], romaDirtyMin[1], romaDirtyMin[2], 0.0f},
+                                   {romaDirtyMax[0], romaDirtyMax[1], romaDirtyMax[2], 0.0f}},
       .probeSlotCount = config.totalSlots(),
       .debugMode = debugMode,
       .screenProbeUpdatePipeline = screenProbeEnabled ? screenProbeUpdatePipeline.get() : nullptr,
@@ -1705,6 +1873,7 @@ DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(WorldProbeDebugM
       .fallbackCubeSampler = useSurfaceCache ? fallbackCubeSampler.get() : nullptr,
       .surfaceLitIncoming = surfaceLitInitialized ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined,
       .surfaceRecordCount = useSurfaceCache ? surfaceRecordCount : 0U,
+      .nearUpload = pendingNearUpload,
   };
   if (farCascadeEnabled) {
     const auto fhe = farConfig.effectiveHalfExtents();
@@ -1767,10 +1936,12 @@ DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(WorldProbeDebugM
 }
 
 void ProbeWorldGiResources::advanceFrame() noexcept {
+  pendingNearUpload = {};
   if (dirtyAxisMask != 0U) {
     romaInitialized = true;
     dirtyAxisMask = 0U;
   }
+  romaDirtyAabbActive = false;
   if (useSurfaceCache) surfaceLitInitialized = true;
   probeInitialized[next] = true;
   pendingCarryOverRefresh = false;

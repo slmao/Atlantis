@@ -861,7 +861,8 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
       std::copy(baseColorFactor.begin(), baseColorFactor.end(), std::begin(payload.baseColorFactor));
       payload.metallicFactor = item.material->metallicFactor();
       payload.roughnessFactor = item.material->roughnessFactor();
-      const auto& emissiveFactor = item.material->emissiveFactor();  // Plan 0041 Milestone 2
+      const auto& emissiveFactor =
+          item.hasEmissiveOverride ? item.emissiveOverride : item.material->emissiveFactor();  // Plan 0041 / Spec 0339
       std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
       payload.alphaCutoff = item.material->alphaCutoff();  // Plan 0042 Milestone 2
       payload.mirrorBackfaceNormal = item.material->mirrorBackfaceNormal() ? 1.0f : 0.0f;
@@ -884,7 +885,7 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
       payload.roughnessFactor = item.material->roughnessFactor();
       payload.clearcoatFactor = item.material->clearcoatFactor();
       payload.clearcoatRoughness = item.material->clearcoatRoughness();
-      const auto& emissiveFactor = item.material->emissiveFactor();
+      const auto& emissiveFactor = item.hasEmissiveOverride ? item.emissiveOverride : item.material->emissiveFactor();
       std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
       payload.alphaCutoff = item.material->alphaCutoff();
       cmd.pushConstant(&payload, sizeof(payload));
@@ -904,7 +905,7 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
       const auto& sheenColor = item.material->sheenColor();
       std::copy(sheenColor.begin(), sheenColor.end(), std::begin(payload.sheenColor));
       payload.sheenRoughness = item.material->sheenRoughness();
-      const auto& emissiveFactor = item.material->emissiveFactor();
+      const auto& emissiveFactor = item.hasEmissiveOverride ? item.emissiveOverride : item.material->emissiveFactor();
       std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
       payload.alphaCutoff = item.material->alphaCutoff();
       cmd.pushConstant(&payload, sizeof(payload));
@@ -924,7 +925,7 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
       payload.roughnessFactor = item.material->roughnessFactor();
       payload.anisotropyFactor = item.material->anisotropyFactor();
       payload.anisotropyRotation = item.material->anisotropyRotation();
-      const auto& emissiveFactor = item.material->emissiveFactor();
+      const auto& emissiveFactor = item.hasEmissiveOverride ? item.emissiveOverride : item.material->emissiveFactor();
       std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
       payload.alphaCutoff = item.material->alphaCutoff();
       cmd.pushConstant(&payload, sizeof(payload));
@@ -1091,7 +1092,7 @@ void drawInstancedBatch(rhi::CommandList& cmd, rhi::Pipeline& instancedPipeline,
       std::copy(baseColorFactor.begin(), baseColorFactor.end(), std::begin(payload.baseColorFactor));
       payload.metallicFactor = item.material->metallicFactor();
       payload.roughnessFactor = item.material->roughnessFactor();
-      const auto& emissiveFactor = item.material->emissiveFactor();
+      const auto& emissiveFactor = item.hasEmissiveOverride ? item.emissiveOverride : item.material->emissiveFactor();
       std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
       payload.alphaCutoff = item.material->alphaCutoff();
       payload.mirrorBackfaceNormal = item.material->mirrorBackfaceNormal() ? 1.0f : 0.0f;
@@ -1110,7 +1111,7 @@ void drawInstancedBatch(rhi::CommandList& cmd, rhi::Pipeline& instancedPipeline,
       payload.roughnessFactor = item.material->roughnessFactor();
       payload.clearcoatFactor = item.material->clearcoatFactor();
       payload.clearcoatRoughness = item.material->clearcoatRoughness();
-      const auto& emissiveFactor = item.material->emissiveFactor();
+      const auto& emissiveFactor = item.hasEmissiveOverride ? item.emissiveOverride : item.material->emissiveFactor();
       std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
       payload.alphaCutoff = item.material->alphaCutoff();
       if (skinBuffer == nullptr) {
@@ -1132,7 +1133,7 @@ void drawInstancedBatch(rhi::CommandList& cmd, rhi::Pipeline& instancedPipeline,
       const auto& sheenColor = item.material->sheenColor();
       std::copy(sheenColor.begin(), sheenColor.end(), std::begin(payload.sheenColor));
       payload.sheenRoughness = item.material->sheenRoughness();
-      const auto& emissiveFactor = item.material->emissiveFactor();
+      const auto& emissiveFactor = item.hasEmissiveOverride ? item.emissiveOverride : item.material->emissiveFactor();
       std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
       payload.alphaCutoff = item.material->alphaCutoff();
       cmd.pushConstant(&payload, sizeof(payload));
@@ -1147,7 +1148,7 @@ void drawInstancedBatch(rhi::CommandList& cmd, rhi::Pipeline& instancedPipeline,
       payload.roughnessFactor = item.material->roughnessFactor();
       payload.anisotropyFactor = item.material->anisotropyFactor();
       payload.anisotropyRotation = item.material->anisotropyRotation();
-      const auto& emissiveFactor = item.material->emissiveFactor();
+      const auto& emissiveFactor = item.hasEmissiveOverride ? item.emissiveOverride : item.material->emissiveFactor();
       std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
       payload.alphaCutoff = item.material->alphaCutoff();
       if (skinBuffer == nullptr) {
@@ -1771,7 +1772,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
           }
         }
         rhi::Pipeline* instPipeline =
-            (!receivesPlanar && !withGi && item.skinBuffer == nullptr && instancing &&
+            (!receivesPlanar && !withGi && item.skinBuffer == nullptr && !item.hasEmissiveOverride && instancing &&
              index < instancing->mainPipelinesByDrawItem.size())
                 ? instancing->mainPipelinesByDrawItem[index]
                 : nullptr;
@@ -1780,7 +1781,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
           while (runEnd < drawOrder.size()) {
             const std::uint32_t nextIdx = drawOrder[runEnd];
             const DrawItem& nextItem = drawItems[nextIdx];
-            if (nextItem.skinBuffer != nullptr) break;
+            if (nextItem.skinBuffer != nullptr || nextItem.hasEmissiveOverride) break;
             if constexpr (view == DrawView::MainWithPlanar) {
               if (nextItem.planarReceiver) break;
             }
@@ -2222,6 +2223,16 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   if (opaqueProbe && opaqueProbe->probeWorldGi) {
     ATLANTIS_CHECK_MSG(opaqueProbe->diffuseGi == nullptr, "Deferred SSGI and ProbeWorld GI are mutually exclusive");
     const auto& pw = *opaqueProbe->probeWorldGi;
+    const auto& nu = pw.nearUpload;
+    const bool runNearUpload = pw.useSurfaceCache && nu.stagingBuffer != nullptr &&
+                               (nu.bomSizeBytes > 0U || nu.colOffsetsSizeBytes > 0U || nu.surfaceStaticSizeBytes > 0U ||
+                                nu.probesSizeBytes > 0U || (nu.clearSurfaceLit && nu.clearSurfaceLitSizeBytes > 0U));
+    const bool nuBom = runNearUpload && nu.bomSizeBytes > 0U;
+    const bool nuCol = runNearUpload && nu.colOffsetsSizeBytes > 0U;
+    const bool nuStat = runNearUpload && nu.surfaceStaticSizeBytes > 0U;
+    const bool nuLit = runNearUpload && nu.clearSurfaceLit && nu.clearSurfaceLitSizeBytes > 0U;
+    const bool nuCurrProbe = runNearUpload && nu.probesSizeBytes > 0U;
+    const bool nuPrevProbe = nuCurrProbe && nu.writeBothProbeBuffers;
     const bool runRotate = pw.romaRotatePipeline != nullptr && pw.rotatePush.axisMask != 0U;
     const bool runLight = pw.useSurfaceCache && pw.lightSurfacesPipeline != nullptr && pw.surfaceLitBuffer != nullptr &&
                           pw.surfaceStaticBuffer != nullptr && pw.surfaceRecordCount > 0U;
@@ -2246,7 +2257,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     const bool runFarRotate = runFar && far.romaRotatePipeline != nullptr && far.rotatePush.axisMask != 0U;
     const bool runFarLight = runFar && pw.lightSurfacesPipeline != nullptr && far.surfaceRecordCount > 0U;
     std::optional<render_graph::ResourceHandle> bomRes;
-    if (runRotate) bomRes = builder.declareResource("probe_world_bom");
+    if (runRotate || nuBom) bomRes = builder.declareResource("probe_world_bom");
+    std::optional<render_graph::ResourceHandle> nearUpColRes, nearUpStatRes, nearUpLitRes, nearUpCurrProbeRes;
+    if (nuCol) nearUpColRes = builder.declareResource("probe_world_upload_col");
+    if (nuStat) nearUpStatRes = builder.declareResource("probe_world_upload_stat");
+    if (nuLit) nearUpLitRes = builder.declareResource("probe_world_upload_lit");
+    if (nuCurrProbe) nearUpCurrProbeRes = builder.declareResource("probe_world_upload_curr_probe");
     const auto romaRes = builder.declareResource("probe_world_roma");
     const auto prevProbeRes = builder.declareResource("probe_world_slots_prev");
     const auto currProbeRes = builder.declareResource("probe_world_slots_curr");
@@ -2297,6 +2313,36 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       sfPoolFilterRes = builder.declareResource("surfel_pool_filter");
     }
 
+    if (runNearUpload) {
+      const auto upPass = builder.declarePass("near_surface_cache_upload");
+      if (nuBom) builder.writes(upPass, *bomRes, rhi::ResourceState::TransferDestination);
+      if (nuCol) builder.writes(upPass, *nearUpColRes, rhi::ResourceState::TransferDestination);
+      if (nuStat) builder.writes(upPass, *nearUpStatRes, rhi::ResourceState::TransferDestination);
+      if (nuLit) builder.writes(upPass, *nearUpLitRes, rhi::ResourceState::TransferDestination);
+      if (nuCurrProbe) builder.writes(upPass, *nearUpCurrProbeRes, rhi::ResourceState::TransferDestination);
+      if (nuPrevProbe) builder.writes(upPass, prevProbeRes, rhi::ResourceState::TransferDestination);
+      builder.setExecute(upPass, [&pw](rhi::CommandList& cmd) {
+        const auto& u = pw.nearUpload;
+        if (u.bomSizeBytes > 0U) cmd.copyBuffer(*u.stagingBuffer, pw.bomBuffer, u.bomSizeBytes, u.bomSrcOffset, 0U);
+        if (u.colOffsetsSizeBytes > 0U) {
+          cmd.copyBuffer(*u.stagingBuffer, *pw.columnOffsetsBuffer, u.colOffsetsSizeBytes, u.colOffsetsSrcOffset, 0U);
+        }
+        if (u.surfaceStaticSizeBytes > 0U) {
+          cmd.copyBuffer(*u.stagingBuffer, *pw.surfaceStaticBuffer, u.surfaceStaticSizeBytes, u.surfaceStaticSrcOffset,
+                         u.surfaceStaticDstOffset);
+        }
+        if (u.clearSurfaceLit && u.clearSurfaceLitSizeBytes > 0U) {
+          cmd.fillBuffer(*pw.surfaceLitBuffer, u.clearSurfaceLitOffset, u.clearSurfaceLitSizeBytes, 0U);
+        }
+        if (u.probesSizeBytes > 0U) {
+          cmd.copyBuffer(*u.stagingBuffer, pw.currProbeBuffer, u.probesSizeBytes, u.probesSrcOffset, 0U);
+          if (u.writeBothProbeBuffers) {
+            cmd.copyBuffer(*u.stagingBuffer, pw.prevProbeBuffer, u.probesSizeBytes, u.probesSrcOffset, 0U);
+          }
+        }
+      });
+    }
+
     if (runRotate) {
       const auto rotPass = builder.declarePass("roma_rotate");
       builder.reads(rotPass, *bomRes, rhi::ResourceState::ComputeShaderRead);
@@ -2316,6 +2362,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       const auto lgtPass = builder.declarePass("light_surfaces");
       builder.reads(lgtPass, shadowMapResource, rhi::ResourceState::ComputeShaderSampledRead);
       if (opaqueProbeAtlas) builder.reads(lgtPass, *opaqueProbeAtlas, rhi::ResourceState::ComputeShaderSampledRead);
+      if (nuStat) builder.reads(lgtPass, *nearUpStatRes, rhi::ResourceState::ComputeShaderRead);
+      if (nuLit) builder.reads(lgtPass, *nearUpLitRes, rhi::ResourceState::ComputeShaderRead);
       builder.reads(lgtPass, prevProbeRes, rhi::ResourceState::ComputeShaderRead);
       builder.writes(lgtPass, *surfaceLitRes, rhi::ResourceState::ComputeShaderWrite);
       builder.setExecute(lgtPass, [&, opaqueProbe, localShadow](rhi::CommandList& cmd) {
@@ -2378,6 +2426,10 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     }
 
     const auto updPass = builder.declarePass("world_probe_update");
+    if (nuBom) builder.reads(updPass, *bomRes, rhi::ResourceState::ComputeShaderRead);
+    if (nuCol) builder.reads(updPass, *nearUpColRes, rhi::ResourceState::ComputeShaderRead);
+    if (nuStat) builder.reads(updPass, *nearUpStatRes, rhi::ResourceState::ComputeShaderRead);
+    if (nuCurrProbe) builder.reads(updPass, *nearUpCurrProbeRes, rhi::ResourceState::ComputeShaderRead);
     builder.reads(updPass, romaRes, rhi::ResourceState::ComputeShaderRead);
     if (runLight) builder.reads(updPass, *surfaceLitRes, rhi::ResourceState::ComputeShaderRead);
     if (runFar) builder.reads(updPass, *farRomaRes, rhi::ResourceState::ComputeShaderRead);
@@ -2431,6 +2483,9 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
 
     if (runScreen) {
       const auto scrPass = builder.declarePass("screen_probe_update");
+      if (nuBom) builder.reads(scrPass, *bomRes, rhi::ResourceState::ComputeShaderRead);
+      if (nuCol) builder.reads(scrPass, *nearUpColRes, rhi::ResourceState::ComputeShaderRead);
+      if (nuStat) builder.reads(scrPass, *nearUpStatRes, rhi::ResourceState::ComputeShaderRead);
       builder.reads(scrPass, depthResource, rhi::ResourceState::ComputeShaderSampledRead);
       builder.reads(scrPass, deferredRecords[1], rhi::ResourceState::ComputeShaderSampledRead);
       builder.reads(scrPass, deferredRecords[2], rhi::ResourceState::ComputeShaderSampledRead);
@@ -2509,6 +2564,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       });
 
       const auto maintPass = builder.declarePass("surfel_maintain");
+      if (nuBom) builder.reads(maintPass, *bomRes, rhi::ResourceState::ComputeShaderRead);
       builder.reads(maintPass, depthResource, rhi::ResourceState::ComputeShaderSampledRead);
       if (motionVectorsRes) {
         builder.reads(maintPass, *motionVectorsRes, rhi::ResourceState::ComputeShaderSampledRead);
@@ -2587,6 +2643,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       });
 
       const auto spawnPass = builder.declarePass("surfel_spawn");
+      if (nuBom) builder.reads(spawnPass, *bomRes, rhi::ResourceState::ComputeShaderRead);
       builder.reads(spawnPass, depthResource, rhi::ResourceState::ComputeShaderSampledRead);
       builder.reads(spawnPass, deferredRecords[1], rhi::ResourceState::ComputeShaderSampledRead);
       builder.reads(spawnPass, deferredRecords[2], rhi::ResourceState::ComputeShaderSampledRead);
@@ -2621,6 +2678,9 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       });
 
       const auto lightPass = builder.declarePass("surfel_light");
+      if (nuBom) builder.reads(lightPass, *bomRes, rhi::ResourceState::ComputeShaderRead);
+      if (nuCol) builder.reads(lightPass, *nearUpColRes, rhi::ResourceState::ComputeShaderRead);
+      if (nuStat) builder.reads(lightPass, *nearUpStatRes, rhi::ResourceState::ComputeShaderRead);
       builder.reads(lightPass, romaRes, rhi::ResourceState::ComputeShaderRead);
       if (runLight) builder.reads(lightPass, *surfaceLitRes, rhi::ResourceState::ComputeShaderRead);
       builder.reads(lightPass, prevProbeRes, rhi::ResourceState::ComputeShaderRead);
@@ -2682,7 +2742,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     } else if (runScreen) {
       builder.reads(*deferredResolvePass, *currScreenRes, rhi::ResourceState::FragmentStorageRead);
     }
-    bloomResourceBase += 3U + (runRotate ? 1U : 0U) + (runLight ? 1U : 0U) + (runScreen ? 2U : 0U) +
+    bloomResourceBase += 3U + ((runRotate || nuBom) ? 1U : 0U) + (nuCol ? 1U : 0U) + (nuStat ? 1U : 0U) +
+                         (nuLit ? 1U : 0U) + (nuCurrProbe ? 1U : 0U) + (runLight ? 1U : 0U) + (runScreen ? 2U : 0U) +
                          (runFilter ? 1U : 0U) + (runFarRotate ? 1U : 0U) + (runFar ? 1U : 0U) +
                          (runFarLight ? 1U : 0U) + (runSurfel ? 17U : 0U);
   } else if (opaqueProbe && opaqueProbe->diffuseGi) {
@@ -3708,12 +3769,48 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   }
   if (opaqueProbe && opaqueProbe->probeWorldGi) {
     const auto& pw = *opaqueProbe->probeWorldGi;
+    const auto& nu = pw.nearUpload;
+    const bool runNearUpload = pw.useSurfaceCache && nu.stagingBuffer != nullptr &&
+                               (nu.bomSizeBytes > 0U || nu.colOffsetsSizeBytes > 0U || nu.surfaceStaticSizeBytes > 0U ||
+                                nu.probesSizeBytes > 0U || (nu.clearSurfaceLit && nu.clearSurfaceLitSizeBytes > 0U));
+    const bool nuBom = runNearUpload && nu.bomSizeBytes > 0U;
+    const bool nuCol = runNearUpload && nu.colOffsetsSizeBytes > 0U;
+    const bool nuStat = runNearUpload && nu.surfaceStaticSizeBytes > 0U;
+    const bool nuLit = runNearUpload && nu.clearSurfaceLit && nu.clearSurfaceLitSizeBytes > 0U;
+    const bool nuCurrProbe = runNearUpload && nu.probesSizeBytes > 0U;
+    const bool nuPrevProbe = nuCurrProbe && nu.writeBothProbeBuffers;
+    const bool runLight = pw.useSurfaceCache && pw.lightSurfacesPipeline != nullptr && pw.surfaceLitBuffer != nullptr &&
+                          pw.surfaceStaticBuffer != nullptr && pw.surfaceRecordCount > 0U;
     std::size_t idx = deferredGiResourceBase;
-    if (pw.romaRotatePipeline != nullptr && pw.rotatePush.axisMask != 0U) {
+    if ((pw.romaRotatePipeline != nullptr && pw.rotatePush.axisMask != 0U) || nuBom) {
       bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
                           .incomingState = pw.bomIncoming,
-                          .finalState = std::nullopt,
+                          .finalState = nuBom ? std::optional{rhi::ResourceState::ComputeShaderRead} : std::nullopt,
                           .buffer = &pw.bomBuffer});
+    }
+    if (nuCol) {
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = rhi::ResourceState::ComputeShaderRead,
+                          .finalState = rhi::ResourceState::ComputeShaderRead,
+                          .buffer = pw.columnOffsetsBuffer});
+    }
+    if (nuStat) {
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = rhi::ResourceState::ComputeShaderRead,
+                          .finalState = rhi::ResourceState::ComputeShaderRead,
+                          .buffer = pw.surfaceStaticBuffer});
+    }
+    if (nuLit) {
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = pw.surfaceLitIncoming,
+                          .finalState = runLight ? std::nullopt : std::optional{rhi::ResourceState::ComputeShaderRead},
+                          .buffer = pw.surfaceLitBuffer});
+    }
+    if (nuCurrProbe) {
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = pw.currProbeIncoming,
+                          .finalState = std::nullopt,
+                          .buffer = &pw.currProbeBuffer});
     }
     bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
                         .incomingState = pw.romaIncoming,
@@ -3721,16 +3818,15 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                         .buffer = &pw.romaBuffer});
     bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
                         .incomingState = pw.prevProbeIncoming,
-                        .finalState = std::nullopt,
+                        .finalState = nuPrevProbe ? std::optional{rhi::ResourceState::ComputeShaderRead} : std::nullopt,
                         .buffer = &pw.prevProbeBuffer});
     bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
-                        .incomingState = pw.currProbeIncoming,
+                        .incomingState = nuCurrProbe ? rhi::ResourceState::ComputeShaderRead : pw.currProbeIncoming,
                         .finalState = rhi::ResourceState::ComputeShaderRead,
                         .buffer = &pw.currProbeBuffer});
-    if (pw.useSurfaceCache && pw.lightSurfacesPipeline != nullptr && pw.surfaceLitBuffer != nullptr &&
-        pw.surfaceStaticBuffer != nullptr && pw.surfaceRecordCount > 0U) {
+    if (runLight) {
       bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
-                          .incomingState = pw.surfaceLitIncoming,
+                          .incomingState = nuLit ? rhi::ResourceState::ComputeShaderRead : pw.surfaceLitIncoming,
                           .finalState = rhi::ResourceState::ComputeShaderRead,
                           .buffer = pw.surfaceLitBuffer});
     }

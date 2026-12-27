@@ -2159,6 +2159,12 @@ std::vector<DrawItem> RuntimeApplication::assembleCaptureDrawItems(
             (static_cast<std::uint64_t>(renderable.entity.generation() & 0xFFFFFFFFULL) << 32U) |
             (static_cast<std::uint64_t>(renderable.entity.index()) + 1ULL);
       }
+      if (!entityEmissiveOverrides_.empty()) {
+        if (const auto oit = entityEmissiveOverrides_.find(renderable.entity); oit != entityEmissiveOverrides_.end()) {
+          item.emissiveOverride = oit->second;
+          item.hasEmissiveOverride = true;
+        }
+      }
       if (inputOrdinal && &renderable == &renderables[*inputOrdinal]) *trackedOrdinal = drawItems.size();
       drawItems.push_back(item);
     }

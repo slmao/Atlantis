@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 29u
+#define ATLANTIS_CAPI_VERSION_MINOR 30u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -1012,6 +1012,13 @@ typedef struct AtlantisTerrainBaseBlendV1 {
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_terrain_base_blend(AtlantisRuntime* rt,
                                                              const AtlantisTerrainBaseBlendV1* config);
 ATLANTIS_CAPI_API int32_t atlantis_rt_clear_terrain_base_blend(AtlantisRuntime* rt);
+
+/* Per-entity runtime linear emissive RGB override feeding both G-buffer/Forward shading and incremental GI
+   Surface Cache updates (C ABI v1.30, Spec 0340 R3 / ADR 0374 D3). Pass linear_rgb3_or_null = NULL to clear. */
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_entity_emissive(AtlantisRuntime* rt, const AtlantisGuid* entity_guid,
+                                                          const float* linear_rgb3_or_null);
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_entity_emissive(const AtlantisRuntime* rt, const AtlantisGuid* entity_guid,
+                                                          uint8_t* out_has_override, float* out_linear_rgb3);
 
 #ifdef __cplusplus
 }

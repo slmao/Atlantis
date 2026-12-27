@@ -8904,6 +8904,15 @@ internal static class Program
         ExpectTierFailure(RenderPath.Deferred, DiffuseGiMode.Legacy, SpecularGiMode.Hybrid, GiQualityTier.Medium,
             "cannot be combined");
 
+        // Spec 0340 R3: IWorldView default per-entity emissive override methods (backward compatible with mocks/v1.29).
+        {
+            IWorldView dummyWorld = new MockEmissiveWorld();
+            var e = EntityGuid.Parse("11111111-2222-3333-4444-555555555555");
+            dummyWorld.SetEntityEmissive(e, new Vector3(4.0f, 0.5f, 0.2f));
+            Assert(dummyWorld.GetEntityEmissive(e) is null, "default IWorldView.GetEntityEmissive must return null");
+            dummyWorld.SetEntityEmissive(e, null);
+        }
+
         // Spec 0327 R8: Headless GameHostOptions defaults and early invalid-config rejection.
         Assert(!defaults.Headless && defaults.HeadlessWidth == 0u && defaults.HeadlessHeight == 0u,
             "expected default Headless=false and 0x0 dimensions");
@@ -9990,5 +9999,12 @@ internal static class Program
         long allocBytes = GC.GetAllocatedBytesForCurrentThread() - allocStart;
         Assert(acc > 0f && allocBytes == 0L, $"Expected 0 B steady-state spline alloc, got {allocBytes} B");
         Console.WriteLine("PASS engine terrain-blend-spline (0 B steady-state alloc across 10,000 spline queries)");
+    }
+
+    private sealed class MockEmissiveWorld : IWorldView
+    {
+        public bool Exists(EntityGuid entity) => false;
+        public TransformData GetTransform(EntityGuid entity) => TransformData.Identity;
+        public void SetTransform(EntityGuid entity, TransformData transform) { }
     }
 }

@@ -13,8 +13,10 @@ struct RomaRotatePush {
     uint resolution;
     uint wordsPerColumn;
     uint axisMask;
-    uint flags;                // bit 0: dualZ (1 = ROMA-2Z, 0 = ROMA-1Z)
+    uint flags;                // bit 0: dualZ (1 = ROMA-2Z, 0 = ROMA-1Z), bit 1: dirtyAabbActive (Spec 0339)
     float4 halfExtentsAndPad;  // xyz = volumeHalfExtents (<=0 falls back to axis.centerAndHalf.w)
+    float4 dirtyMinAndPad;     // xyz = dirty world AABB min (padded by 1 voxel)
+    float4 dirtyMaxAndPad;     // xyz = dirty world AABB max (padded by 1 voxel)
 };
 
 struct CornellRectGpu {

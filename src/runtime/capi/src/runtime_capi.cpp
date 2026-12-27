@@ -3577,4 +3577,60 @@ int32_t atlantis_rt_clear_terrain_base_blend(AtlantisRuntime* rt) {
   }
 }
 
+int32_t atlantis_rt_set_entity_emissive(AtlantisRuntime* rt, const AtlantisGuid* entity_guid,
+                                        const float* linear_rgb3_or_null) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    const auto parsedGuid = parseGuidArg(entity_guid);
+    if (parsedGuid.isErr()) return parsedGuid.error();
+    std::optional<std::array<float, 3>> rgb;
+    if (linear_rgb3_or_null != nullptr) {
+      rgb = std::array<float, 3>{linear_rgb3_or_null[0], linear_rgb3_or_null[1], linear_rgb3_or_null[2]};
+    }
+    const auto res = rt->app->setEntityEmissive(parsedGuid.value(), rgb);
+    if (res.isErr()) return mapLifecycleError(res.error(), "atlantis_rt_set_entity_emissive");
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_entity_emissive");
+  }
+}
+
+int32_t atlantis_rt_get_entity_emissive(const AtlantisRuntime* rt, const AtlantisGuid* entity_guid,
+                                        uint8_t* out_has_override, float* out_linear_rgb3) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_has_override == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_has_override is null");
+    }
+    const auto parsedGuid = parseGuidArg(entity_guid);
+    if (parsedGuid.isErr()) return parsedGuid.error();
+    const auto res = rt->app->entityEmissive(parsedGuid.value());
+    if (res.isErr()) return mapLifecycleError(res.error(), "atlantis_rt_get_entity_emissive");
+    if (res.value().has_value()) {
+      *out_has_override = 1u;
+      if (out_linear_rgb3 != nullptr) {
+        out_linear_rgb3[0] = (*res.value())[0];
+        out_linear_rgb3[1] = (*res.value())[1];
+        out_linear_rgb3[2] = (*res.value())[2];
+      }
+    } else {
+      *out_has_override = 0u;
+      if (out_linear_rgb3 != nullptr) {
+        out_linear_rgb3[0] = 0.0f;
+        out_linear_rgb3[1] = 0.0f;
+        out_linear_rgb3[2] = 0.0f;
+      }
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_entity_emissive");
+  }
+}
+
 }  // extern "C"

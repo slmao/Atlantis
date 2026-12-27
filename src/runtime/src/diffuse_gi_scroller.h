@@ -1,5 +1,7 @@
 #pragma once
 
+#include "diffuse_gi_voxelizer.h"
+
 #include <atlantis/renderer/diffuse_gi.h>
 #include <atlantis/runtime/scene_load.h>
 
@@ -24,6 +26,12 @@ class AsyncDiffuseGiScroller {
     std::array<float, 3> nearTargetCenter{0.0f, 0.0f, 0.0f};
     bool nearSnapCenter = true;
     std::uint64_t nearUploadRevision = 0;
+    // Spec 0340 / ADR 0374: optional dirty-column incremental update metadata (unset -> full Near rebuild).
+    bool nearGeometryDirty = true;
+    bool nearMaterialDirty = false;
+    bool hasNearDirtyBounds = false;
+    std::array<float, 3> nearDirtyMin{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> nearDirtyMax{0.0f, 0.0f, 0.0f};
     bool updateFar = false;
     std::array<float, 3> farTargetCenter{0.0f, 0.0f, 0.0f};
     bool farSnapCenter = true;
@@ -51,6 +59,9 @@ class AsyncDiffuseGiScroller {
   // Discards any pending or completed work for prior scene generations.
   void invalidate(std::uint64_t activeSceneGeneration);
 
+  // Seeds worker's retained Near incremental state right after initial scene load so the first edit is incremental.
+  void seedNearState(const atlantis::renderer::SceneSurfaceCacheUpload& initialUpload);
+
   // Non-blocking poll for completed upload(s) matching activeSceneGeneration.
   [[nodiscard]] std::optional<atlantis::renderer::SceneSurfaceCacheUpload> pollCompleted(
       std::uint64_t activeSceneGeneration);
@@ -77,6 +88,8 @@ class AsyncDiffuseGiScroller {
   std::optional<CascadeRequest> pending_;
   std::optional<atlantis::renderer::SceneSurfaceCacheUpload> completed_;
   std::shared_ptr<atlantis::renderer::SceneSurfaceCacheUpload> completedFar_;
+  std::optional<IncrementalNearVoxelState> seededNearState_;
+  IncrementalNearVoxelState workerNearState_;
 };
 
 }  // namespace atlantis::runtime::detail
