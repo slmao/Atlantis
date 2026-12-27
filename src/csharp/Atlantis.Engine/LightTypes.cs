@@ -86,7 +86,44 @@ public readonly record struct ContactShadowSettings(
     public static ContactShadowSettings TacticalOutdoor => new(0.72f, 0.85f, 0.28f, 0.014f);
 }
 
-// Filmic tone-mapping operators (Spec 0342 / ADR 0376 / C ABI v1.32).
+// Spec 0342 / ADR 0376 D2-D3: immediate-mode local rectangular Area Lights & pure GI Emissive Cards (C ABI v1.32).
+[Flags]
+public enum AreaLightFlags : uint
+{
+    None = 0u,
+    TwoSided = 1u << 0,
+    AffectDirect = 1u << 1,
+    AffectGi = 1u << 2,
+}
+
+public readonly record struct AreaLight(
+    Vector3 Position,
+    float Range,
+    Vector3 Right,
+    float HalfWidth,
+    Vector3 Up,
+    float HalfHeight,
+    Vector3 Color,
+    float Intensity,
+    AreaLightFlags Flags = AreaLightFlags.AffectDirect | AreaLightFlags.AffectGi,
+    int Priority = 0)
+{
+    public static AreaLight Rect(Vector3 position, Vector3 right, float halfWidth, Vector3 up, float halfHeight,
+                                 Vector3 color, float intensity = 4.0f, float range = 10.0f,
+                                 bool twoSided = false, int priority = 0) =>
+        new(position, range, right, halfWidth, up, halfHeight, color, intensity,
+            AreaLightFlags.AffectDirect | AreaLightFlags.AffectGi | (twoSided ? AreaLightFlags.TwoSided : AreaLightFlags.None),
+            priority);
+
+    public static AreaLight EmissiveCard(Vector3 position, Vector3 right, float halfWidth, Vector3 up, float halfHeight,
+                                         Vector3 color, float intensity = 4.0f, float range = 12.0f,
+                                         bool twoSided = true, int priority = 0) =>
+        new(position, range, right, halfWidth, up, halfHeight, color, intensity,
+            AreaLightFlags.AffectGi | (twoSided ? AreaLightFlags.TwoSided : AreaLightFlags.None),
+            priority);
+}
+
+// Filmic tone-mapping operators (Spec 0343 / ADR 0377 / C ABI v1.33).
 public enum ToneMapOperator : uint
 {
     Reinhard = 0,
@@ -94,7 +131,7 @@ public enum ToneMapOperator : uint
     AgX = 2,
 }
 
-// Opt-in filmic tone mapping, analytical color grading, and fog sun in-scattering (Spec 0342 / C ABI v1.32).
+// Opt-in filmic tone mapping, analytical color grading, and fog sun in-scattering (Spec 0343 / C ABI v1.33).
 public readonly record struct ColorGradingSettings(
     ToneMapOperator ToneMapOperator = ToneMapOperator.Reinhard,
     float ExposureBiasEv = 0.0f,
@@ -132,6 +169,10 @@ public interface ILightView
     void ClearAtmosphereOverride();
     void SetContactShadows(in ContactShadowSettings settings) { }
     void ClearContactShadows() { }
+    // Local rectangular Area Lights & pure GI Emissive Cards (Spec 0342 R3 / C ABI v1.32).
+    void SetAreaLights(ReadOnlySpan<AreaLight> lights) { }
+    void ClearAreaLights() { }
+    // Filmic tone mapping, analytical color grading & fog sun in-scattering (Spec 0343 / C ABI v1.33).
     void SetColorGrading(in ColorGradingSettings settings) { }
     void ClearColorGrading() { }
 }
@@ -156,12 +197,14 @@ public sealed class EmptyLightView : ILightView
 public sealed class HeadlessLightView : ILightView
 {
     private readonly List<DynamicLight> _lights = new(64);
+    private readonly List<AreaLight> _areaLights = new(16);
     private AtmosphereOverride? _atmosphereOverride;
     private ContactShadowSettings _contactShadows = ContactShadowSettings.Off;
     private ColorGradingSettings _colorGrading = ColorGradingSettings.Default;
 
     public int Count => _lights.Count;
     public IReadOnlyList<DynamicLight> Lights => _lights;
+    public IReadOnlyList<AreaLight> AreaLights => _areaLights;
     public AtmosphereOverride? CurrentAtmosphereOverride => _atmosphereOverride;
     public ContactShadowSettings CurrentContactShadows => _contactShadows;
     public ColorGradingSettings CurrentColorGrading => _colorGrading;
@@ -182,6 +225,15 @@ public sealed class HeadlessLightView : ILightView
 
     public void ClearContactShadows() => _contactShadows = ContactShadowSettings.Off;
 
+    public void SetAreaLights(ReadOnlySpan<AreaLight> lights)
+    {
+        _areaLights.Clear();
+        int n = Math.Min(lights.Length, 16);
+        for (int i = 0; i < n; ++i) _areaLights.Add(lights[i]);
+    }
+
+    public void ClearAreaLights() => _areaLights.Clear();
+
     public void SetColorGrading(in ColorGradingSettings settings) => _colorGrading = settings;
 
     public void ClearColorGrading() => _colorGrading = ColorGradingSettings.Default;
@@ -189,6 +241,7 @@ public sealed class HeadlessLightView : ILightView
     public void ClearAll()
     {
         _lights.Clear();
+        _areaLights.Clear();
         _atmosphereOverride = null;
         _contactShadows = ContactShadowSettings.Off;
         _colorGrading = ColorGradingSettings.Default;

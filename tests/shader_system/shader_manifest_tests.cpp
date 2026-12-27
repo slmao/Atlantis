@@ -213,7 +213,7 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
     uniqueFragmentSpirv.insert(entry.fragmentSpirv);
   }
 
-  // Spec 0197..0342 artifact budgets:
+  // Spec 0197..0343 artifact budgets:
   // <= 66 unique vertex SPIR-Vs, <= 273 total graphics SPIR-Vs (+1 output_transform_filmic FS).
   CHECK(uniqueVertexSpirv.size() <= 66);
   CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 273);

@@ -565,7 +565,8 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
                        std::uint64_t sceneGen, int count, DiffuseGiMode diffMode, SpecularGiMode specMode,
                        SpecularGiDebugMode specDebug, const EnvironmentLighting* env,
                        float specConstOverride = -1.0f, bool translateCamera = false,
-                       GiQualityTier giTier = GiQualityTier::High, bool materialsAdded = true) {
+                       GiQualityTier giTier = GiQualityTier::High, bool materialsAdded = true,
+                       std::span<const AreaLightGpu> areaLights = {}) {
     HdrColorTarget* lastFinalHdr = nullptr;
     for (int f = 0; f < count; ++f) {
       CornellCamera frameCam = cam;
@@ -597,6 +598,7 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
                                                      .sceneGeneration = sceneGen,
                                                      .cameraIdentity = 1,
                                                      .diffuseGiSurfaceCache = upload,
+                                                     .diffuseGiAreaLights = areaLights,
                                                  });
       REQUIRE(prep.deferredActive);
       if (specMode == SpecularGiMode::Hybrid) {
@@ -981,6 +983,27 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
       if (romaAfterIncremental[i] != romaAfterFull[i]) ++romaMismatches;
     }
     CHECK(romaMismatches == 0U);
+  }
+
+  // 14. Spec 0342 R2: Analytic Karis MRP glossy rectangular Area Light specular reflection in DeferredResolve.
+  {
+    const auto darkCache = buildRoomSurfaceCache(cfg, slabsDarkClosed, 9U, 40U);
+    std::array<AreaLightGpu, 1> redSoftbox{{
+        AreaLightGpu{
+            .centerAndHalfW = {0.0f, 0.0f, 1.5f, 1.0f},
+            .rightAndHalfH = {1.0f, 0.0f, 0.0f, 0.6f},
+            .upAndRange = {0.0f, 1.0f, 0.0f, 10.0f},
+            .colorAndFlags = {6.0f, 0.1f, 0.1f,
+                              std::bit_cast<float>(kAreaLightFlagAffectDirect | kAreaLightFlagTwoSided)},
+        },
+    }};
+    const auto mrpRad = runFrames(&darkCache, drawsGlossyMidBack, camFrontWall, 9U, 2, DiffuseGiMode::ProbeSurfel,
+                                  SpecularGiMode::Hybrid, SpecularGiDebugMode::Final, nullptr, -1.0f, false,
+                                  GiQualityTier::High, true, redSoftbox);
+    const auto meanMrp = regionMean(mrpRad, kExt, 55, 45, 105, 83);
+    CHECK(meanMrp[0] > 0.30f);
+    CHECK(meanMrp[0] > 3.0f * meanMrp[1]);
+    CHECK(meanMrp[0] < 12.0f);  // Energy-bounded MRP highlight (no point-singularity explosion)
   }
 
   view.retire();

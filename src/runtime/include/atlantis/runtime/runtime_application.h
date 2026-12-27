@@ -572,10 +572,13 @@ class RuntimeApplication {
   void syncAttachedVfxInstances();
   [[nodiscard]] VfxHost& vfxHost() noexcept { return vfxHost_; }
   [[nodiscard]] const VfxHost& vfxHost() const noexcept { return vfxHost_; }
-  // Dynamic local Point/Spot lights & runtime atmosphere overrides (Spec 0298 R2 / ADR 0333 D1-D2).
+  // Dynamic local Point/Spot/Area lights & runtime atmosphere overrides (Spec 0298 R2; Spec 0342 R2-R3).
   [[nodiscard]] bool setDynamicLights(std::span<const DynamicLightCommand> lights);
   void clearDynamicLights() noexcept;
   [[nodiscard]] std::size_t dynamicLightCount() const noexcept;
+  [[nodiscard]] bool setAreaLights(std::span<const AreaLightCommand> lights);
+  void clearAreaLights() noexcept;
+  [[nodiscard]] std::size_t areaLightCount() const noexcept;
   [[nodiscard]] bool setAtmosphereOverride(const std::optional<AtmosphereOverrideCommand>& overrideCmd) noexcept;
   void clearAtmosphereOverride() noexcept;
   [[nodiscard]] bool hasAtmosphereOverride() const noexcept;
@@ -914,6 +917,8 @@ class RuntimeApplication {
   std::unordered_map<asset_system::AssetId, std::array<float, 3>> diffuseGiTexColorCache_;
   std::vector<StaticVoxelInstance> diffuseGiSyncScratch_;
   std::vector<std::uint8_t> diffuseGiSeenScratch_;
+  std::vector<atlantis::renderer::AreaLightGpu> areaLightGpuScratch_;
+  void populateAreaLightGpuScratch() noexcept;
   void pollCompletedDiffuseGiUpload();
   void syncDynamicDiffuseGi(std::span<const RenderableExtractionInput> renderables, bool waitForCompletion = false);
   void maybeScrollDiffuseGiVolume(const std::array<float, 16>& cameraWorldMatrix, bool waitForCompletion = false);

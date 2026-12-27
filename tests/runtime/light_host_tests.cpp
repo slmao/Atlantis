@@ -358,8 +358,73 @@ TEST_CASE("Spec 0315: DynamicLightHost validates and stores ContactShadowSetting
   CHECK_FALSE(host.hasContactShadows());
 }
 
-TEST_CASE("Spec 0342: DynamicLightHost validates ColorGradingSettings and propagates FogData::sunInscatter",
+TEST_CASE("Spec 0342: DynamicLightHost validates, orthonormalizes, and orders AreaLights atomically",
           "[runtime][light_host][spec0342]") {
+  const float kNaN = std::numeric_limits<float>::quiet_NaN();
+  DynamicLightHost host;
+  CHECK_FALSE(host.hasAreaLights());
+  CHECK(host.areaLightCount() == 0u);
+
+  atlantis::runtime::AreaLightCommand valid{};
+  valid.position = {0.0f, 2.5f, 0.0f};
+  valid.range = 12.0f;
+  valid.right = {2.0f, 0.0f, 0.0f};       // non-unit on input -> orthonormalized on accept
+  valid.halfWidth = 1.25f;
+  valid.up = {0.3f, 0.0f, -1.0f};         // tilted relative to right -> Gram-Schmidt orthonormalized
+  valid.halfHeight = 0.6f;
+  valid.color = {1.0f, 0.9f, 0.8f};
+  valid.intensity = 6.0f;
+  valid.flags = atlantis::runtime::kAreaLightFlagAffectDirect | atlantis::runtime::kAreaLightFlagAffectGi;
+  valid.priority = 1;
+
+  auto highPrio = valid;
+  highPrio.priority = 10;
+  highPrio.flags = atlantis::runtime::kAreaLightFlagAffectGi | atlantis::runtime::kAreaLightFlagTwoSided;
+
+  const std::array<atlantis::runtime::AreaLightCommand, 2> pair{valid, highPrio};
+  REQUIRE(host.setAreaLights(pair));
+  REQUIRE(host.areaLightCount() == 2u);
+  CHECK(host.areaLights()[0].priority == 10);
+  CHECK(host.areaLights()[1].priority == 1);
+  // Verify Gram-Schmidt orthonormalized unit basis.
+  const auto& r = host.areaLights()[1].right;
+  const auto& u = host.areaLights()[1].up;
+  CHECK(r[0] * r[0] + r[1] * r[1] + r[2] * r[2] == Catch::Approx(1.0f).margin(1e-5f));
+  CHECK(u[0] * u[0] + u[1] * u[1] + u[2] * u[2] == Catch::Approx(1.0f).margin(1e-5f));
+  CHECK(r[0] * u[0] + r[1] * u[1] + r[2] * u[2] == Catch::Approx(0.0f).margin(1e-5f));
+
+  // Invalid inputs rejected atomically without mutating prior stored lights.
+  auto bad = valid;
+  bad.range = 0.0f;
+  CHECK_FALSE(host.setAreaLights(std::span(&bad, 1u)));
+  bad = valid;
+  bad.halfWidth = -0.1f;
+  CHECK_FALSE(host.setAreaLights(std::span(&bad, 1u)));
+  bad = valid;
+  bad.halfHeight = kNaN;
+  CHECK_FALSE(host.setAreaLights(std::span(&bad, 1u)));
+  bad = valid;
+  bad.up = {3.0f, 0.0f, 0.0f};  // collinear with right
+  CHECK_FALSE(host.setAreaLights(std::span(&bad, 1u)));
+  bad = valid;
+  bad.flags = 1u << 7;  // unknown flag bit
+  CHECK_FALSE(host.setAreaLights(std::span(&bad, 1u)));
+  bad = valid;
+  bad.intensity = -1.0f;
+  CHECK_FALSE(host.setAreaLights(std::span(&bad, 1u)));
+  std::vector<atlantis::runtime::AreaLightCommand> tooMany(DynamicLightHost::kMaxAreaLights + 1u, valid);
+  CHECK_FALSE(host.setAreaLights(tooMany));
+  CHECK(host.areaLightCount() == 2u);
+
+  host.clearAreaLights();
+  CHECK_FALSE(host.hasAreaLights());
+  REQUIRE(host.setAreaLights(pair));
+  host.clearAll();
+  CHECK_FALSE(host.hasAreaLights());
+}
+
+TEST_CASE("Spec 0343: DynamicLightHost validates ColorGradingSettings and propagates FogData::sunInscatter",
+          "[runtime][light_host][spec0343]") {
   const float kNaN = std::numeric_limits<float>::quiet_NaN();
   DynamicLightHost host;
   CHECK_FALSE(host.hasColorGrading());

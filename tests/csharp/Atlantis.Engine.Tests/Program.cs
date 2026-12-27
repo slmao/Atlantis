@@ -9727,6 +9727,7 @@ internal static class Program
         Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeWaterSurfaceV2") == 168, "NativeWaterSurfaceV2 must be 168 bytes (C ABI v1.25)");
         Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeWaterSurfaceV3") == 232, "NativeWaterSurfaceV3 must be 232 bytes (C ABI v1.27)");
         Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeContactShadowSettings") == 24, "NativeContactShadowSettings must be 24 bytes (C ABI v1.25)");
+        Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeAreaLight") == 80, "NativeAreaLight must be 80 bytes (C ABI v1.32)");
 
         // Spec 0314 R4 & Spec 0335 R6: WaterSurface presets, defaults & texture handles.
         WaterSurface legacyEstuary = WaterSurface.CreateCoastalEstuary(Vector3.Zero, new Vector2(10f, 10f));
@@ -9782,6 +9783,19 @@ internal static class Program
             lights.Submit(in pt);
         }
         Assert(lights.Count == 64 && lights.Lights.Count == 64, $"Expected 64 cap, got {lights.Count}");
+        // Spec 0342 R3: AreaLight factory helpers, EmptyLightView no-op, and HeadlessLightView 16-light cap.
+        var rectA = AreaLight.Rect(new Vector3(0f, 3f, 0f), Vector3.UnitX, 1.0f, -Vector3.UnitZ, 0.5f, new Vector3(1f, 0.9f, 0.8f), 6.0f, 12.0f);
+        var cardA = AreaLight.EmissiveCard(new Vector3(-2f, 1.5f, 0f), Vector3.UnitZ, 0.8f, Vector3.UnitY, 0.8f, new Vector3(0.2f, 1f, 0.3f), 8.0f);
+        Assert(rectA.Flags == (AreaLightFlags.AffectDirect | AreaLightFlags.AffectGi), "AreaLight.Rect default flags mismatch");
+        Assert(cardA.Flags == (AreaLightFlags.AffectGi | AreaLightFlags.TwoSided), "AreaLight.EmissiveCard default flags mismatch");
+        emptyLights.SetAreaLights(new[] { rectA });
+        emptyLights.ClearAreaLights();
+        var manyAreas = new AreaLight[20];
+        for (int i = 0; i < manyAreas.Length; ++i) manyAreas[i] = (i % 2 == 0) ? rectA : cardA;
+        lights.SetAreaLights(manyAreas);
+        Assert(lights.AreaLights.Count == 16, $"Expected 16 area-light cap, got {lights.AreaLights.Count}");
+        lights.ClearAreaLights();
+        Assert(lights.AreaLights.Count == 0, "Expected ClearAreaLights to empty list");
         var atmo = new AtmosphereOverride(
             OverrideSunColorIntensity: true, SunColor: new Vector3(1f, 0.85f, 0.6f), SunIntensity: 2.5f,
             OverrideSunDirection: true, SunDirection: new Vector3(0.2f, -1f, -0.3f),

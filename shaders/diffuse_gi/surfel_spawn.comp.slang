@@ -346,7 +346,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                     ns.irradianceAndStats = uint4(
                         packedSeed,
                         packHalf2(float2(sLum, sLum * sLum)),
-                        packHalf2(float2(0.0, saturate(safeOrigin.w))));
+                        packSurfelBentAndConf(wGeoN, 1.0, saturate(safeOrigin.w)));
                     ns.originAndPad = float4(safeOrigin.xyz, asfloat(sp.frameAndFlags.y));
                     surfelRawIrr[newId] = packedSeed;
                 } else {
@@ -355,7 +355,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                         kSurfelFlagActive | kSurfelFlagDirty | kSurfelFlagVisible | nearDynBit | highMetaBits,
                         frameIdx,
                         frameIdx);
-                    ns.irradianceAndStats = uint4(0u, 0u, 0u, packHalf2(float2(0.0, saturate(safeOrigin.w))));
+                    ns.irradianceAndStats = uint4(0u, 0u, 0u, packSurfelBentAndConf(wGeoN, 1.0, saturate(safeOrigin.w)));
                     ns.originAndPad = float4(safeOrigin.xyz, asfloat(0u));
                     surfelRawIrr[newId] = uint2(0u, 0u);
                 }

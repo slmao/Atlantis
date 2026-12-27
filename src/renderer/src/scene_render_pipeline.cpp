@@ -1227,6 +1227,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
                 ? DiffuseGiLightingChange::Continuous
                 : input.diffuseGiLightingChange;
         pw.applyLightingChange(pwLightChange);
+        pw.writeAreaLights(input.diffuseGiAreaLights);
         const bool hasSky = input.hasEnvironment && !input.effects.blackSkyBackground;
         const float worldBlend = pw.dynamicLightingActive ? 0.55f : 0.75f;
         const float farBlend = pw.dynamicLightingActive ? 0.55f : 0.80f;

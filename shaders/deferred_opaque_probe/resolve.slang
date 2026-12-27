@@ -33,6 +33,7 @@ struct ResolvePush {
 #endif
 #if PROBE_DIFFUSE_GI
 #include "../diffuse_gi/surfel_common.slang"
+#include "../common/local_light_area.slang"
 [[vk::binding(10, 0)]] StructuredBuffer<WorldProbeParams> probeParamsBuf;
 [[vk::binding(11, 0)]] StructuredBuffer<WorldProbeSlot> probeSlots;
 [[vk::binding(12, 0)]] StructuredBuffer<uint> screenOrSurfelIndexBuf;
@@ -262,6 +263,15 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
                 }
             }
         }
+#if PROBE_DIFFUSE_GI
+        // Spec 0342 / ADR 0376 D2: Analytic rectangular Area Lights (Direct diffuse + Karis MRP glossy specular).
+        uint areaCount = activeAreaLightCount(probeParamsBuf[0]);
+        for (uint ai = 0u; ai < areaCount; ++ai) {
+            AreaLightGpu areaLight = loadAreaLight(probeParamsBuf, ai);
+            accumulated +=
+                evaluateAreaLightDirectPbr(areaLight, surface, worldPosition, view, alpha, f0, diffuseColor, energyComp);
+        }
+#endif
     }
 #if PROBE_DIFFUSE_GI
     bool receivesGi = depth < 1.0 && (baseClass == 1.0 || baseClass == 2.0 || baseClass == 4.0) &&
@@ -272,6 +282,10 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     float3 screenIrrRgb = float3(0.0);
     float3 blendedIrr = float3(0.0);
     float totalGiWeight = 0.0;
+    float3 surfelBentNormal = normal;
+    float surfelBentAo = 1.0;
+    float surfelBentDirMod = 1.0;
+    float surfelBentWeight = 0.0;
     if (receivesGi) {
         WorldProbeParams wp = probeParamsBuf[0];
         bool hasFar = (wp.surfaceCacheInfo.w & 4u) != 0u;
@@ -295,11 +309,20 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
                 if (dot(candGeoN, normal) >= 0.45) pixelGeoN = candGeoN;
             }
             float surfelBlendScale = 1.0;
+            float3 sBentN = pixelGeoN;
+            float sBentAo = 1.0;
             float4 surfelIrr = evaluateSurfelIrradiance(screenOrSurfelIndexBuf, screenOrSurfelDataBuf,
                                                         int2(position.xy), worldPosition, pixelGeoN, normal,
-                                                        viewDistance, surfelBlendScale);
+                                                        viewDistance, surfelBlendScale, sBentN, sBentAo);
             ws = saturate(surfelIrr.a * surfelBlendScale) * nearScreenFade;
             screenIrrRgb = surfelIrr.rgb;
+            surfelBentNormal = sBentN;
+            surfelBentAo = sBentAo;
+            surfelBentWeight = ws;
+            // Subtle normal-map micro-cavity alignment against unoccluded surfel bent normal (Spec 0342 / ADR 0376 D1).
+            float bentAlign = saturate(dot(normal, sBentN));
+            float geoAlign = max(dot(pixelGeoN, sBentN), 0.25);
+            surfelBentDirMod = lerp(1.0, saturate(bentAlign / geoAlign), ws * (1.0 - sBentAo) * 0.45);
         } else if ((wp.surfaceCacheInfo.w & 1u) != 0u && nearScreenFade > 0.0) {
             float screenBlendScale = 1.0;
             float4 screenIrr = evaluateScreenProbeIrradiancePacked(screenOrSurfelIndexBuf, screenOrSurfelDataBuf,
@@ -384,19 +407,32 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
         DEFERRED_DIFFUSE_IBL_TERMS(specAlbedo, surface.metallic, surface.baseColor, normal);
         float lod = evaluatePbrEnvironmentMipLevel(surface.roughness, 8.0);
         float3 dominantDir = evaluatePbrSpecularDominantDirection(normal, view, surface.roughness);
+#if PROBE_DIFFUSE_GI
+        if (surfelBentWeight > 0.0 && surfelBentAo < 0.99) {
+            float bendT = saturate(surfelBentWeight * (1.0 - surfelBentAo) * surface.roughness * 0.45);
+            dominantDir = normalize(lerp(dominantDir, surfelBentNormal, bendT));
+        }
+#endif
         float3 prefiltered = environmentSampler.SampleLevel(dominantDir, lod).rgb;
         float3 specIbl = prefiltered * specAlbedo;
 #if PROBE_DIFFUSE_GI
         float3 diffuseVis = float3(surface.materialVisibility);
         float specularVis = surface.materialVisibility;
+        float combinedAoVis = 1.0;
 #if PROBE_SCREEN_AO
         if (baseClass == 2.0) {
             float visibility = visibilitySampler.Load(address).r;
-            float aoVis = lerp(1.0, visibility, ATLANTIS_SCREEN_AO_STRENGTH);
-            diffuseVis = min(float3(surface.materialVisibility), evaluatePbrMultiBounceAo(aoVis, surface.baseColor));
-            specularVis = min(surface.materialVisibility, evaluatePbrSpecularOcclusion(ndotv, aoVis, surface.roughness));
+            combinedAoVis = lerp(1.0, visibility, ATLANTIS_SCREEN_AO_STRENGTH);
+            diffuseVis = min(float3(surface.materialVisibility), evaluatePbrMultiBounceAo(combinedAoVis, surface.baseColor));
+            specularVis = min(surface.materialVisibility, evaluatePbrSpecularOcclusion(ndotv, combinedAoVis, surface.roughness));
         }
 #endif
+        if (surfelBentWeight > 0.0 && surfelBentAo < 0.995) {
+            float surfelDiffAo = lerp(1.0, surfelBentAo, surfelBentWeight * 0.55);
+            diffuseVis = min(diffuseVis, evaluatePbrMultiBounceAo(surfelDiffAo, surface.baseColor)) * surfelBentDirMod;
+            float surfelSpecAo = min(combinedAoVis, lerp(1.0, surfelBentAo, surfelBentWeight * 0.70));
+            specularVis = min(specularVis, evaluatePbrSpecularOcclusion(ndotv, surfelSpecAo, surface.roughness));
+        }
         float3 diffuseTerm = diffuseVis * diffuse;
         if (receivesGi) {
             float3 responseGi = (kd * surface.baseColor / kRomaPi) * diffuseVis * blendedIrr;
@@ -425,12 +461,18 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     }
 #if PROBE_DIFFUSE_GI
     else if (receivesGi) {
-        accumulated += (diffuseColor / kRomaPi) * blendedIrr;
+        float surfelNoIblVis = (surfelBentWeight > 0.0 && surfelBentAo < 0.995)
+                                   ? (lerp(1.0, surfelBentAo, surfelBentWeight * 0.55) * surfelBentDirMod)
+                                   : 1.0;
+        accumulated += (diffuseColor / kRomaPi) * (blendedIrr * surfelNoIblVis);
     }
 #endif
 #elif PROBE_DIFFUSE_GI
     if (receivesGi) {
-        accumulated += (diffuseColor / kRomaPi) * blendedIrr;
+        float surfelNoIblVis = (surfelBentWeight > 0.0 && surfelBentAo < 0.995)
+                                   ? (lerp(1.0, surfelBentAo, surfelBentWeight * 0.55) * surfelBentDirMod)
+                                   : 1.0;
+        accumulated += (diffuseColor / kRomaPi) * (blendedIrr * surfelNoIblVis);
     }
 #endif
     float3 color = accumulated + surface.emissive;

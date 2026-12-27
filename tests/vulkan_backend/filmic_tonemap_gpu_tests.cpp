@@ -292,8 +292,8 @@ void writeCameraUniform(atlantis::rhi::Buffer& buf, const CameraUniformParams& p
 
 }  // namespace
 
-TEST_CASE("Spec 0342: Filmic tone mapping (ACES/AgX), color grading, and directional fog sun in-scattering",
-          "[vulkan_backend][gpu][filmic_tonemap][spec0342]") {
+TEST_CASE("Spec 0343: Filmic tone mapping (ACES/AgX), color grading, and directional fog sun in-scattering",
+          "[vulkan_backend][gpu][filmic_tonemap][spec0343]") {
   constexpr Extent2D kExtent{128, 128};
 
   auto manifestRes = loadShaderManifest(ATLANTIS_TEST_SHADER_MANIFEST_PATH);

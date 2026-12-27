@@ -1407,6 +1407,7 @@ if(ATLANTIS_HOST_DESKTOP)
     ${_deferred_resolve_deps}
     "${_atlantis_shader_src_root}/diffuse_gi/roma_common.slang"
     "${_atlantis_shader_src_root}/diffuse_gi/surfel_common.slang"
+    "${_atlantis_shader_src_root}/common/local_light_area.slang"
   )
   foreach(key IN ITEMS 0 1 2 3 5 7)
     math(EXPR has_env "${key} & 1")
@@ -1786,6 +1787,7 @@ if(ATLANTIS_HOST_DESKTOP)
     COMPUTE_BINDINGS "0:ubo,1:sampler,2:sampler,3:ro_ssbo,4:ro_ssbo,5:ro_ssbo,6:rw_ssbo"
     SOURCE_DEPENDENCY
       "${_diffuse_gi_src}/roma_common.slang"
+      "${_atlantis_shader_src_root}/common/local_light_area.slang"
       "${_deferred_src}/camera.slang"
       "${_atlantis_common_directional}"
       "${_atlantis_common_ls}"

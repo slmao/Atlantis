@@ -908,6 +908,49 @@ internal unsafe struct NativeDynamicLight
         };
 }
 
+// 80-byte sequential layout matching AtlantisAreaLight in atlantis_runtime_capi.h (Spec 0342 R3 / C ABI v1.32).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeAreaLight
+{
+    public uint StructSize;
+    public uint Flags;
+    public float PosX, PosY, PosZ;
+    public float Range;
+    public float RightX, RightY, RightZ;
+    public float HalfWidth;
+    public float UpX, UpY, UpZ;
+    public float HalfHeight;
+    public float ColorR, ColorG, ColorB;
+    public float Intensity;
+    public int Priority;
+    public uint Reserved;
+
+    public static NativeAreaLight From(in AreaLight light) =>
+        new()
+        {
+            StructSize = (uint)sizeof(NativeAreaLight),
+            Flags = (uint)light.Flags,
+            PosX = light.Position.X,
+            PosY = light.Position.Y,
+            PosZ = light.Position.Z,
+            Range = light.Range,
+            RightX = light.Right.X,
+            RightY = light.Right.Y,
+            RightZ = light.Right.Z,
+            HalfWidth = light.HalfWidth,
+            UpX = light.Up.X,
+            UpY = light.Up.Y,
+            UpZ = light.Up.Z,
+            HalfHeight = light.HalfHeight,
+            ColorR = light.Color.X,
+            ColorG = light.Color.Y,
+            ColorB = light.Color.Z,
+            Intensity = light.Intensity,
+            Priority = light.Priority,
+            Reserved = 0u,
+        };
+}
+
 // 64-byte sequential layout matching AtlantisAtmosphereOverride in atlantis_runtime_capi.h (Spec 0298 R4 / C ABI v1.20).
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct NativeAtmosphereOverride

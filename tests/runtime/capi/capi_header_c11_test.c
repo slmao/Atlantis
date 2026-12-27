@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 32u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 33u) return 6;
   if (ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT != 64u) return 145;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
@@ -137,6 +137,21 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (offsetof(AtlantisTerrainBaseBlendV1, bounds_min_xz) != 4u) return 193;
   if (offsetof(AtlantisTerrainBaseBlendV1, height_min_y) != 20u) return 194;
   if (offsetof(AtlantisTerrainBaseBlendV1, width) != 44u) return 195;
+  /* Spec 0342 R3 / C ABI v1.32 rectangular Area Light blittable layout check. */
+  if (ATLANTIS_AREA_LIGHT_MAX_COUNT != 16u) return 208;
+  if (sizeof(AtlantisAreaLight) != 80u) return 209;
+  if (offsetof(AtlantisAreaLight, struct_size) != 0u) return 210;
+  if (offsetof(AtlantisAreaLight, flags) != 4u) return 211;
+  if (offsetof(AtlantisAreaLight, position) != 8u) return 212;
+  if (offsetof(AtlantisAreaLight, range) != 20u) return 213;
+  if (offsetof(AtlantisAreaLight, right) != 24u) return 214;
+  if (offsetof(AtlantisAreaLight, half_width) != 36u) return 215;
+  if (offsetof(AtlantisAreaLight, up) != 40u) return 216;
+  if (offsetof(AtlantisAreaLight, half_height) != 52u) return 217;
+  if (offsetof(AtlantisAreaLight, color) != 56u) return 218;
+  if (offsetof(AtlantisAreaLight, intensity) != 68u) return 219;
+  if (offsetof(AtlantisAreaLight, priority) != 72u) return 220;
+  if (offsetof(AtlantisAreaLight, reserved) != 76u) return 221;
   /* Reference v1.1-v1.8 function pointers for C11 linkage verification (volatile uintptr_t avoids GCC -Werror=address). */
 #define CAPI_REQUIRE_FN(fn, rc)          \
   do {                                   \
@@ -226,11 +241,12 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (offsetof(AtlantisFoliageFieldV1, struct_size) != 0u) return 205;
   CAPI_REQUIRE_FN(atlantis_rt_set_foliage_field, 206);
   CAPI_REQUIRE_FN(atlantis_rt_clear_foliage_field, 207);
-  if (sizeof(AtlantisColorGradingV1) != 80u) return 208;
-  if (offsetof(AtlantisColorGradingV1, struct_size) != 0u) return 209;
-  if (offsetof(AtlantisColorGradingV1, fog_sun_inscatter) != 44u) return 210;
-  CAPI_REQUIRE_FN(atlantis_rt_set_color_grading, 211);
-  CAPI_REQUIRE_FN(atlantis_rt_clear_color_grading, 212);
+  CAPI_REQUIRE_FN(atlantis_rt_set_area_lights, 222);
+  if (sizeof(AtlantisColorGradingV1) != 80u) return 223;
+  if (offsetof(AtlantisColorGradingV1, struct_size) != 0u) return 224;
+  if (offsetof(AtlantisColorGradingV1, fog_sun_inscatter) != 44u) return 225;
+  CAPI_REQUIRE_FN(atlantis_rt_set_color_grading, 226);
+  CAPI_REQUIRE_FN(atlantis_rt_clear_color_grading, 227);
 #undef CAPI_REQUIRE_FN
   return 0;
 }

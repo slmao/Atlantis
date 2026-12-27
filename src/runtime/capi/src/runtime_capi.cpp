@@ -3715,6 +3715,56 @@ int32_t atlantis_rt_clear_foliage_field(AtlantisRuntime* rt) {
   }
 }
 
+int32_t atlantis_rt_set_area_lights(AtlantisRuntime* rt, const AtlantisAreaLight* lights, uint32_t count) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisAreaLight) == 80u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (count > ATLANTIS_AREA_LIGHT_MAX_COUNT) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "area light count exceeds ATLANTIS_AREA_LIGHT_MAX_COUNT (16)");
+    }
+    if (count == 0u) {
+      rt->app->clearAreaLights();
+      return ATLANTIS_RESULT_OK;
+    }
+    if (lights == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "lights pointer is null with non-zero count");
+    }
+    std::vector<atlantis::runtime::AreaLightCommand> commands;
+    commands.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+      const AtlantisAreaLight& s = lights[i];
+      if (s.struct_size != sizeof(AtlantisAreaLight)) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisAreaLight struct_size mismatch");
+      }
+      if (s.reserved != 0u) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisAreaLight reserved must be 0");
+      }
+      commands.push_back(atlantis::runtime::AreaLightCommand{
+          .position = {s.position[0], s.position[1], s.position[2]},
+          .range = s.range,
+          .right = {s.right[0], s.right[1], s.right[2]},
+          .halfWidth = s.half_width,
+          .up = {s.up[0], s.up[1], s.up[2]},
+          .halfHeight = s.half_height,
+          .color = {s.color[0], s.color[1], s.color[2]},
+          .intensity = s.intensity,
+          .flags = s.flags,
+          .priority = s.priority,
+      });
+    }
+    if (!rt->app->setAreaLights(commands)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                      "area light contains invalid range, half extents, basis vectors, color, intensity, or flags");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_area_lights");
+  }
+}
+
 int32_t atlantis_rt_set_color_grading(AtlantisRuntime* rt, const AtlantisColorGradingV1* settings) {
   clearLastError();
   try {

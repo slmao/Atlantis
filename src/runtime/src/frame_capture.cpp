@@ -2356,6 +2356,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     std::optional<renderer::PlanarSurface> planarSurface;
     if (planarReceiver_) planarSurface = toRendererPlanarSurface(planarReceiver_->surface);
     const bool captureHasEnv = environmentLightingResources_.has_value();
+    populateAreaLightGpuScratch();
     const auto captureLightingChange = trackDiffuseGiLightingChange(
         lighting.value(), screenshotSpotData, captureHasEnv && !blackSkyBackground_);
     auto captureEffects = toRendererEffects(activeCamera->camera, lookLutTexture_.get(), blackSkyBackground_,
@@ -2401,6 +2402,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                                      ? &*diffuseGiSurfaceCache_
                                      : nullptr,
         .diffuseGiLightingChange = captureLightingChange,
+        .diffuseGiAreaLights = areaLightGpuScratch_,
         .hasVfxParticles = vfxHost_.hasVisibleParticles(),
     };
     const renderer::PreparedLiveView prepared = renderPipeline_->prepareLiveView(liveView_, prepInput);

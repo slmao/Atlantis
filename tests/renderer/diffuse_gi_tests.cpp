@@ -41,6 +41,7 @@ TEST_CASE("Spec 0260 R1/R5: DiffuseGiMode defaults, GPU struct layouts, and 26 M
   static_assert(sizeof(SurfaceVoxelStaticGpu) == 16);
   static_assert(sizeof(RomaRotatePush) == 64);
   static_assert(sizeof(WorldProbeParamsGpu) == 192);
+  static_assert(sizeof(AreaLightGpu) == 64);
   const WorldProbeGridConfig bistro96 = WorldProbeGridConfig::bistroLocal96();
   CHECK(bistro96.useSurfaceCache);
   CHECK(bistro96.totalSlots() == 2048U);
@@ -75,7 +76,7 @@ TEST_CASE("Spec 0260 R1/R5: DiffuseGiMode defaults, GPU struct layouts, and 26 M
   CHECK(bistroFar.surfaceLitBytes() == 262144U);      // 0.25 MiB
   const std::uint64_t estTwoCascade1080p = estimateProbeWorldBudgetBytes({1920, 1080}, bistro128, true, &bistroFar);
   const std::uint64_t farDeltaBytes = estTwoCascade1080p - estBistroHybrid128;
-  CHECK(farDeltaBytes == 4244864ULL);  // exact 4.048 MiB
+  CHECK(farDeltaBytes == 4246016ULL);  // exact 4.049 MiB (+1,152 B Spec 0342 AreaLight tail in farParamsBuffer)
   CHECK(estTwoCascade1080p < 16ULL * 1024ULL * 1024ULL);
   CHECK(estTwoCascade1080p < kDeferredGiBudget);
   CHECK(estimateProbeWorldBudgetBytes({1920, 1080}, bistro128, true, nullptr) == estBistroHybrid128);
@@ -466,4 +467,15 @@ TEST_CASE("Spec 0338 R1: GiQualityTier profiles and monotonic 1080p VRAM progres
   CHECK(bytesMedSpec < bytesHighSpec);
   CHECK(bytesHighDiff <= kDeferredGiBudget);
   CHECK(bytesHighSpec <= kDeferredSpecularGiBudget);
+
+  // Spec 0342 R2: AreaLight count change triggers Step; digest edit triggers Continuous.
+  DiffuseGiLightingSnapshot a0{};
+  a0.areaLightCount = 1U;
+  a0.areaLightDigest = 0x1111ULL;
+  DiffuseGiLightingSnapshot a1 = a0;
+  CHECK(classifyDiffuseGiLightingChange(a0, a1) == DiffuseGiLightingChange::None);
+  a1.areaLightDigest = 0x2222ULL;
+  CHECK(classifyDiffuseGiLightingChange(a0, a1) == DiffuseGiLightingChange::Continuous);
+  a1.areaLightCount = 2U;
+  CHECK(classifyDiffuseGiLightingChange(a0, a1) == DiffuseGiLightingChange::Step);
 }
