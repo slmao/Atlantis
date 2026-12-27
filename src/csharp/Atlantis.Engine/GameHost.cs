@@ -197,6 +197,7 @@ public static class GameHost
         var decals = new LiveDecalView(bridge);
         var water = new LiveWaterView(bridge);
         var terrainBlend = new LiveTerrainBlendView(bridge);
+        var foliage = new LiveFoliageFieldView(bridge);
         var lod = new LiveLodView(bridge);
         var vfx = new LiveVfxView(bridge);
         var lights = new LiveLightView(bridge);
@@ -218,7 +219,7 @@ public static class GameHost
             ? new PlaytestTrace() : null;
         IPlaytestTrace traceView = activeTrace is not null ? activeTrace : EmptyPlaytestTrace.Instance;
         var diagnostics = new LiveRenderDiagnostics(bridge, options.PresentMode, hud, decals, water, vfx, lights);
-        var context = new LiveGameContext(bridge, world, commands, animations, hud, ui, decals, water, terrainBlend, lod, vfx, lights, wind, audio, scenes, saves, input, actions, components, events, assets, traceView, diagnostics, loop);
+        var context = new LiveGameContext(bridge, world, commands, animations, hud, ui, decals, water, terrainBlend, foliage, lod, vfx, lights, wind, audio, scenes, saves, input, actions, components, events, assets, traceView, diagnostics, loop);
         InputReplayWriter? replayWriter = hasRecord ? new InputReplayWriter(options.SceneGuid, loop.FixedDeltaTime) : null;
 
         int exitCode = ExitOk;
@@ -1162,7 +1163,7 @@ public static class GameHost
         private readonly NativeRuntimeBridge _bridge;
         private readonly FixedStepLoop _loop;
 
-        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IUiView ui, IDecalView decals, IWaterView water, ITerrainBlendView terrainBlend, ILodView lod, IVfxView vfx, ILightView lights, IWindView wind, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader assets, IPlaytestTrace trace, IRenderDiagnostics diagnostics, FixedStepLoop loop)
+        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IUiView ui, IDecalView decals, IWaterView water, ITerrainBlendView terrainBlend, IFoliageFieldView foliage, ILodView lod, IVfxView vfx, ILightView lights, IWindView wind, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader assets, IPlaytestTrace trace, IRenderDiagnostics diagnostics, FixedStepLoop loop)
         {
             _bridge = bridge;
             World = world;
@@ -1173,6 +1174,7 @@ public static class GameHost
             Decals = decals;
             Water = water;
             TerrainBlend = terrainBlend;
+            Foliage = foliage;
             Lod = lod;
             Vfx = vfx;
             Lights = lights;
@@ -1199,6 +1201,7 @@ public static class GameHost
         public IDecalView Decals { get; }
         public IWaterView Water { get; }
         public ITerrainBlendView TerrainBlend { get; }
+        public IFoliageFieldView Foliage { get; }
         public ILodView Lod { get; }
         public IVfxView Vfx { get; }
         public ILightView Lights { get; }
@@ -1367,6 +1370,29 @@ public static class GameHost
         public void Clear()
         {
             _bridge.ClearTerrainBaseBlend();
+            _active = false;
+        }
+    }
+
+    private sealed class LiveFoliageFieldView : IFoliageFieldView
+    {
+        private readonly NativeRuntimeBridge _bridge;
+        private bool _active;
+
+        public LiveFoliageFieldView(NativeRuntimeBridge bridge) => _bridge = bridge;
+
+        public bool IsActive => _active;
+
+        public void SetFoliageField(in FoliageFieldConfig config, ReadOnlySpan<byte> heightMaskRgba8,
+                                    ReadOnlySpan<byte> densityRgba8, ReadOnlySpan<byte> groundAlbedoSrgbRgba8)
+        {
+            _bridge.SetFoliageField(in config, heightMaskRgba8, densityRgba8, groundAlbedoSrgbRgba8);
+            _active = _bridge.SupportsFoliageScatter;
+        }
+
+        public void Clear()
+        {
+            _bridge.ClearFoliageField();
             _active = false;
         }
     }

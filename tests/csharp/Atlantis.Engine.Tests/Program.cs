@@ -193,6 +193,9 @@ internal static class Program
                 case "terrain-blend-spline":
                     TestTerrainBlendAndSplineHeadless();
                     break;
+                case "foliage-scatter":
+                    TestFoliageScatterHeadless();
+                    break;
                 case "live-lights-and-wind":
                     TestLiveLightsAndWind(opts);
                     break;
@@ -9999,6 +10002,32 @@ internal static class Program
         long allocBytes = GC.GetAllocatedBytesForCurrentThread() - allocStart;
         Assert(acc > 0f && allocBytes == 0L, $"Expected 0 B steady-state spline alloc, got {allocBytes} B");
         Console.WriteLine("PASS engine terrain-blend-spline (0 B steady-state alloc across 10,000 spline queries)");
+    }
+
+    private static void TestFoliageScatterHeadless()
+    {
+        var view = new HeadlessFoliageFieldView();
+        Assert(!view.IsActive, "Expected inactive initially");
+        var s0 = FoliageSpecies.Create(new Vector3(0.08f, 0.14f, 0.05f), new Vector3(0.20f, 0.28f, 0.10f), bladeStyle: FoliageBladeStyle.MeadowTuft);
+        var s1 = FoliageSpecies.Create(new Vector3(0.07f, 0.12f, 0.06f), new Vector3(0.24f, 0.26f, 0.14f), heightMinMeters: 0.7f, heightMaxMeters: 1.35f, bladeStyle: FoliageBladeStyle.RiverbankReed);
+        var s2 = FoliageSpecies.Create(new Vector3(0.11f, 0.13f, 0.06f), new Vector3(0.22f, 0.21f, 0.11f), bladeStyle: FoliageBladeStyle.RoadsideWeed);
+        var s3 = FoliageSpecies.Create(new Vector3(0.26f, 0.21f, 0.09f), new Vector3(0.42f, 0.34f, 0.14f), bladeStyle: FoliageBladeStyle.WheatStalk);
+        var cfg = FoliageFieldConfig.Create(new Vector2(-112f, -88f), new Vector2(112f, 88f), -3f, 12f, 4u, 4u, in s0, in s1, in s2, in s3);
+        byte[] map = new byte[4 * 4 * 4];
+        Array.Fill(map, (byte)200);
+        view.SetFoliageField(in cfg, map, map, map);
+        Assert(view.IsActive && view.LastHeightMaskBytes == 64 && view.LastDensityBytes == 64 && view.LastAlbedoBytes == 64, "Expected active foliage field");
+        bool threw = false;
+        try { view.SetFoliageField(in cfg, map.AsSpan(0, 8), map, map); } catch (ArgumentException) { threw = true; }
+        Assert(threw, "Expected mismatched foliage buffer size to throw");
+        // Verify 0 B steady-state allocation across repeated headless field updates.
+        long allocStart = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 1000; ++i) view.SetFoliageField(in cfg, map, map, map);
+        long allocBytes = GC.GetAllocatedBytesForCurrentThread() - allocStart;
+        Assert(allocBytes == 0L, $"Expected 0 B steady-state alloc in HeadlessFoliageFieldView, got {allocBytes} B");
+        view.Clear();
+        Assert(!view.IsActive, "Expected cleared foliage field");
+        Console.WriteLine("PASS engine foliage-scatter (0 B steady-state alloc across 1,000 field updates)");
     }
 
     private sealed class MockEmissiveWorld : IWorldView

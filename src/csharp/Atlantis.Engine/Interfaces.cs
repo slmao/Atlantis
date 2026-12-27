@@ -107,6 +107,8 @@ public interface IGameContext
     IWaterView Water => EmptyWaterView.Instance;
     // Deferred mesh-to-terrain base blending (Spec 0336 R5 / ADR 0370).
     ITerrainBlendView TerrainBlend => EmptyTerrainBlendView.Instance;
+    // GPU-instanced procedural multi-blade foliage scatter (Spec 0341 R4 / ADR 0375).
+    IFoliageFieldView Foliage => EmptyFoliageFieldView.Instance;
     // Renderer-native screen-coverage MeshLodGroup registry & stats (Spec 0283 R5 / ADR 0320 D4).
     ILodView Lod => EmptyLodView.Instance;
     // Hardware-instanced 3D VFX particle system (Spec 0291 R4 / ADR 0327 D4).

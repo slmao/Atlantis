@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 30u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 31u) return 6;
   if (ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT != 64u) return 145;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
@@ -222,6 +222,10 @@ int atlantis_capi_c11_check_abi_header(void) {
   CAPI_REQUIRE_FN(atlantis_rt_clear_terrain_base_blend, 201);
   CAPI_REQUIRE_FN(atlantis_rt_set_entity_emissive, 202);
   CAPI_REQUIRE_FN(atlantis_rt_get_entity_emissive, 203);
+  if (sizeof(AtlantisFoliageSpeciesV1) != 64u) return 204;
+  if (offsetof(AtlantisFoliageFieldV1, struct_size) != 0u) return 205;
+  CAPI_REQUIRE_FN(atlantis_rt_set_foliage_field, 206);
+  CAPI_REQUIRE_FN(atlantis_rt_clear_foliage_field, 207);
 #undef CAPI_REQUIRE_FN
   return 0;
 }

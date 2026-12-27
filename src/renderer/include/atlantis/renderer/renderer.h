@@ -344,6 +344,8 @@ struct FrameRenderParams {
   std::optional<FrameWindParams> wind = std::nullopt;
   // Spec 0330 / ADR 0364: optional full-res RGBA16F transient HDR target pool for RenderGraph aliasing.
   std::span<atlantis::rhi::HdrColorTarget* const> transientHdrPool{};
+  // Spec 0341 / ADR 0375: optional GPU-instanced procedural foliage scatter (Deferred + Forward).
+  const DeferredFoliageScatterInput* foliageScatter = nullptr;
 };
 
 [[nodiscard]] bool intersectsPointLightRange(const DrawItem& item, const std::array<float, 3>& position,

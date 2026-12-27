@@ -3633,4 +3633,86 @@ int32_t atlantis_rt_get_entity_emissive(const AtlantisRuntime* rt, const Atlanti
   }
 }
 
+int32_t atlantis_rt_set_foliage_field(AtlantisRuntime* rt, const AtlantisFoliageFieldV1* config) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisFoliageSpeciesV1) == 64u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (config == nullptr) {
+      rt->app->clearFoliageField();
+      return ATLANTIS_RESULT_OK;
+    }
+    if (config->struct_size != sizeof(AtlantisFoliageFieldV1)) {
+      return failWith(ATLANTIS_RESULT_ABI_MISMATCH, "AtlantisFoliageFieldV1 struct_size mismatch");
+    }
+    if (config->height_mask_rgba8 == nullptr || config->density_rgba8 == nullptr ||
+        config->ground_albedo_srgb_rgba8 == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "foliage field height/density/albedo buffer is null");
+    }
+    if (config->width < 2u || config->height < 2u || config->width > atlantis::runtime::FoliageFieldHost::kMaxDimension ||
+        config->height > atlantis::runtime::FoliageFieldHost::kMaxDimension) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "foliage field map dimensions out of range");
+    }
+    const std::size_t byteCount =
+        static_cast<std::size_t>(config->width) * static_cast<std::size_t>(config->height) * 4u;
+    atlantis::runtime::FoliageFieldConfig hostCfg{
+        .boundsMinXZ = {config->bounds_min_xz[0], config->bounds_min_xz[1]},
+        .boundsMaxXZ = {config->bounds_max_xz[0], config->bounds_max_xz[1]},
+        .heightMinY = config->height_min_y,
+        .heightMaxY = config->height_max_y,
+        .gridSpacingMeters = config->grid_spacing_meters,
+        .gridHalfCells = config->grid_half_cells,
+        .maxInstances = config->max_instances,
+        .globalDensity = config->global_density,
+        .normalUpBias = config->normal_up_bias,
+        .rootAo = config->root_ao,
+        .windScale = config->wind_scale,
+        .seed = config->seed,
+        .width = config->width,
+        .height = config->height,
+    };
+    for (std::size_t i = 0u; i < 4u; ++i) {
+      const auto& s = config->species[i];
+      hostCfg.species[i] = atlantis::runtime::FoliageSpeciesConfig{
+          .widthMeters = s.width_meters,
+          .heightMinMeters = s.height_min_meters,
+          .heightMaxMeters = s.height_max_meters,
+          .fadeStartMeters = s.fade_start_meters,
+          .maxDistanceMeters = s.max_distance_meters,
+          .windAmplitude = s.wind_amplitude,
+          .rootTerrainBlend = s.root_terrain_blend,
+          .densityScale = s.density_scale,
+          .baseColorLinear = {s.base_color_linear[0], s.base_color_linear[1], s.base_color_linear[2]},
+          .tipColorLinear = {s.tip_color_linear[0], s.tip_color_linear[1], s.tip_color_linear[2]},
+          .roughness = s.roughness,
+          .bladeStyle = s.blade_style,
+      };
+    }
+    if (!rt->app->setFoliageField(
+            hostCfg, std::span<const std::uint8_t>(config->height_mask_rgba8, byteCount),
+            std::span<const std::uint8_t>(config->density_rgba8, byteCount),
+            std::span<const std::uint8_t>(config->ground_albedo_srgb_rgba8, byteCount))) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "foliage field parameters invalid");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_foliage_field");
+  }
+}
+
+int32_t atlantis_rt_clear_foliage_field(AtlantisRuntime* rt) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    rt->app->clearFoliageField();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_clear_foliage_field");
+  }
+}
+
 }  // extern "C"

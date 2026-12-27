@@ -1914,6 +1914,42 @@ if(ATLANTIS_HOST_DESKTOP)
       "${_diffuse_gi_src}/specular_gi_common.slang"
     GROUPS windows_compute runtime
   )
+
+  # Spec 0341 / ADR 0375: GPU compute-culled procedural multi-blade foliage scatter (1 compute + 1 VS + 2 FS).
+  set(_foliage_scatter_src "${_atlantis_shader_src_root}/foliage_scatter")
+  atlantis_declare_compute_shader(
+    ID "foliage_scatter/cull" NAME "foliage_scatter_cull"
+    SUBDIR foliage_scatter
+    SOURCE "${_foliage_scatter_src}/foliage_scatter_cull.comp.slang"
+    COMPUTE_BINDINGS "0:ubo,1:sampler,2:sampler,3:sampler,4:rw_ssbo,5:rw_ssbo"
+    SOURCE_DEPENDENCY "${_foliage_scatter_src}/foliage_scatter_common.slang"
+    GROUPS windows_compute runtime
+  )
+  atlantis_declare_base_shader(
+    ID foliage_scatter/deferred NAME foliage_scatter_deferred SUBDIR foliage_scatter
+    SOURCE "${_foliage_scatter_src}/foliage_scatter.slang"
+    DEFINES ATLANTIS_FOLIAGE_DEFERRED=1
+    UNIFORM_STAGES vertex SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 32 FRAGMENT_PUSH_BYTES 32 VERTEX_STORAGE_BUFFER
+    SOURCE_DEPENDENCY
+      "${_foliage_scatter_src}/foliage_scatter_common.slang"
+      "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+      "${_atlantis_shader_src_root}/deferred_opaque_probe/records.slang"
+      "${_atlantis_common_wind}"
+    GROUPS core runtime
+  )
+  atlantis_declare_fragment_variant(
+    ID foliage_scatter/forward NAME foliage_scatter_forward SUBDIR foliage_scatter
+    SOURCE "${_foliage_scatter_src}/foliage_scatter.slang"
+    VERTEX_ID foliage_scatter/deferred
+    DEFINES ATLANTIS_FOLIAGE_DEFERRED=0
+    UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 0 FRAGMENT_PUSH_BYTES 32 VERTEX_STORAGE_BUFFER
+    SOURCE_DEPENDENCY
+      "${_foliage_scatter_src}/foliage_scatter_common.slang"
+      "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+      "${_atlantis_shader_src_root}/deferred_opaque_probe/records.slang"
+      "${_atlantis_common_wind}"
+    GROUPS core runtime
+  )
 endif()
 
 # =============================================================================

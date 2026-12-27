@@ -49,6 +49,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     internal bool SupportsGiQualityTiers => _abiMinor >= 28u;
     internal bool SupportsTerrainBaseBlend => _abiMinor >= 29u;
     internal bool SupportsEntityEmissiveOverride => _abiMinor >= 30u;
+    internal bool SupportsFoliageScatter => _abiMinor >= 31u;
 
     internal static nint ActiveHandle
     {
@@ -1548,6 +1549,67 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         _boundaryCrossings++;
         if (rc != (int)NativeResult.Ok)
             throw new InvalidOperationException($"ClearTerrainBaseBlend() failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void SetFoliageField(in FoliageFieldConfig config, ReadOnlySpan<byte> heightMaskRgba8,
+                                  ReadOnlySpan<byte> densityRgba8, ReadOnlySpan<byte> groundAlbedoSrgbRgba8)
+    {
+        if (!SupportsFoliageScatter) return;
+        long expected = (long)config.Width * config.Height * 4L;
+        if (config.Width < 2u || config.Height < 2u ||
+            heightMaskRgba8.Length != expected || densityRgba8.Length != expected || groundAlbedoSrgbRgba8.Length != expected)
+            throw new ArgumentException("FoliageFieldConfig dimensions or RGBA8 buffer sizes are invalid.");
+        int rc;
+        fixed (byte* hPtr = heightMaskRgba8)
+        fixed (byte* dPtr = densityRgba8)
+        fixed (byte* aPtr = groundAlbedoSrgbRgba8)
+        {
+            var nativeCfg = new NativeFoliageFieldV1
+            {
+                StructSize = (uint)sizeof(NativeFoliageFieldV1),
+                BoundsMinX = config.BoundsMinXZ.X,
+                BoundsMinZ = config.BoundsMinXZ.Y,
+                BoundsMaxX = config.BoundsMaxXZ.X,
+                BoundsMaxZ = config.BoundsMaxXZ.Y,
+                HeightMinY = config.HeightMinY,
+                HeightMaxY = config.HeightMaxY,
+                GridSpacingMeters = config.GridSpacingMeters,
+                GridHalfCells = config.GridHalfCells,
+                MaxInstances = config.MaxInstances,
+                GlobalDensity = config.GlobalDensity,
+                NormalUpBias = config.NormalUpBias,
+                RootAo = config.RootAo,
+                WindScale = config.WindScale,
+                Seed = config.Seed,
+                Width = config.Width,
+                Height = config.Height,
+                Reserved = 0u,
+                Species0 = NativeFoliageSpeciesV1.From(config.Species0),
+                Species1 = NativeFoliageSpeciesV1.From(config.Species1),
+                Species2 = NativeFoliageSpeciesV1.From(config.Species2),
+                Species3 = NativeFoliageSpeciesV1.From(config.Species3),
+                HeightMaskRgba8 = hPtr,
+                DensityRgba8 = dPtr,
+                GroundAlbedoSrgbRgba8 = aPtr,
+            };
+            long t0 = Stopwatch.GetTimestamp();
+            rc = NativeMethods.atlantis_rt_set_foliage_field(_handle, in nativeCfg);
+            _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+            _boundaryCrossings++;
+        }
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetFoliageField({config.Width}x{config.Height}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void ClearFoliageField()
+    {
+        if (!SupportsFoliageScatter) return;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_clear_foliage_field(_handle);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"ClearFoliageField() failed ({(NativeResult)rc}): {LastError()}");
     }
 
     internal bool RegisterMeshLodGroup(in MeshLodGroupDesc group)

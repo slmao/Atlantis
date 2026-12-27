@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 30u
+#define ATLANTIS_CAPI_VERSION_MINOR 31u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -992,7 +992,7 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_release_water_texture(AtlantisRuntime* rt,
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_gi_quality_tier(AtlantisRuntime* rt, uint32_t gi_quality_tier);
 ATLANTIS_CAPI_API int32_t atlantis_rt_get_gi_quality_tier(const AtlantisRuntime* rt, uint32_t* out_gi_quality_tier);
 
-/* Spec 0339 / ADR 0373 (ABI v1.29): Deferred mesh-to-terrain base blending. */
+/* Spec 0339 / ADR 0373 (ABI v1.30): Deferred mesh-to-terrain base blending. */
 typedef struct AtlantisTerrainBaseBlendV1 {
   uint32_t struct_size;
   float bounds_min_xz[2];
@@ -1019,6 +1019,48 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_set_entity_emissive(AtlantisRuntime* rt, c
                                                           const float* linear_rgb3_or_null);
 ATLANTIS_CAPI_API int32_t atlantis_rt_get_entity_emissive(const AtlantisRuntime* rt, const AtlantisGuid* entity_guid,
                                                           uint8_t* out_has_override, float* out_linear_rgb3);
+
+/* Spec 0341 / ADR 0375 (ABI v1.31): GPU-instanced procedural multi-blade foliage scatter. */
+typedef struct AtlantisFoliageSpeciesV1 {
+  float width_meters;
+  float height_min_meters;
+  float height_max_meters;
+  float fade_start_meters;
+  float max_distance_meters;
+  float wind_amplitude;
+  float root_terrain_blend;
+  float density_scale;
+  float base_color_linear[3];
+  float tip_color_linear[3];
+  float roughness;
+  uint32_t blade_style;
+} AtlantisFoliageSpeciesV1;
+
+typedef struct AtlantisFoliageFieldV1 {
+  uint32_t struct_size;
+  float bounds_min_xz[2];
+  float bounds_max_xz[2];
+  float height_min_y;
+  float height_max_y;
+  float grid_spacing_meters;
+  uint32_t grid_half_cells;
+  uint32_t max_instances;
+  float global_density;
+  float normal_up_bias;
+  float root_ao;
+  float wind_scale;
+  uint32_t seed;
+  uint32_t width;
+  uint32_t height;
+  uint32_t reserved;
+  AtlantisFoliageSpeciesV1 species[4];
+  const uint8_t* height_mask_rgba8;
+  const uint8_t* density_rgba8;
+  const uint8_t* ground_albedo_srgb_rgba8;
+} AtlantisFoliageFieldV1;
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_foliage_field(AtlantisRuntime* rt, const AtlantisFoliageFieldV1* config);
+ATLANTIS_CAPI_API int32_t atlantis_rt_clear_foliage_field(AtlantisRuntime* rt);
 
 #ifdef __cplusplus
 }

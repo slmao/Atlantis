@@ -1474,6 +1474,49 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.setExecute(pass, [localShadow](rhi::CommandList& cmd) { drawLocalShadow(*localShadow, cmd); });
     ++bloomResourceBase;
   }
+  // Spec 0341 / ADR 0375: optional GPU compute-culled foliage scatter (0 cost when disabled).
+  const DeferredFoliageScatterInput* foliageScatter =
+      (opaqueProbe && opaqueProbe->foliageScatter != nullptr) ? opaqueProbe->foliageScatter : params.foliageScatter;
+  const bool runFoliageScatter =
+      foliageScatter != nullptr && foliageScatter->dispatchGroupsX > 0U && foliageScatter->dispatchGroupsY > 0U &&
+      (opaqueProbe != nullptr || (foliageScatter->forwardPipeline != nullptr && diffuseGi == nullptr));
+  const std::size_t foliageResourceBase = bloomResourceBase;
+  if (runFoliageScatter) {
+    const auto foliageIndirectResetRes = builder.declareResource("foliage_indirect_reset");
+    const auto foliageInstancesRes = builder.declareResource("foliage_instances");
+    const auto foliageIndirectRes = builder.declareResource("foliage_indirect");
+
+    const auto foliageResetPass = builder.declarePass("foliage_indirect_reset");
+    builder.writes(foliageResetPass, foliageIndirectResetRes, rhi::ResourceState::TransferDestination);
+    builder.setExecute(foliageResetPass, [foliageScatter](rhi::CommandList& cmd) {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "Foliage indirect reset");
+#endif
+      cmd.fillBuffer(foliageScatter->indirectBuffer, 0U, sizeof(FoliageDrawIndexedIndirectCommand), 0U);
+    });
+
+    const auto foliageCullPass = builder.declarePass("foliage_scatter_cull");
+    builder.reads(foliageCullPass, foliageIndirectResetRes);
+    builder.writes(foliageCullPass, foliageInstancesRes, rhi::ResourceState::ComputeShaderWrite);
+    builder.writes(foliageCullPass, foliageIndirectRes, rhi::ResourceState::ComputeShaderWrite);
+    builder.setExecute(foliageCullPass, [foliageScatter](rhi::CommandList& cmd) {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "Foliage scatter cull");
+#endif
+      cmd.bindComputePipeline(foliageScatter->cullPipeline);
+      cmd.bindComputeUniformBuffer(0U, foliageScatter->fieldUniformBuffer);
+      cmd.bindComputeTexture(1U, foliageScatter->heightMaskMap, foliageScatter->linearSampler);
+      cmd.bindComputeTexture(2U, foliageScatter->densityMap, foliageScatter->linearSampler);
+      cmd.bindComputeTexture(3U, foliageScatter->groundAlbedoMap, foliageScatter->linearSampler);
+      cmd.bindComputeStorageBuffer(4U, foliageScatter->instanceBuffer);
+      cmd.bindComputeStorageBuffer(5U, foliageScatter->indirectBuffer);
+      cmd.dispatch(foliageScatter->dispatchGroupsX, foliageScatter->dispatchGroupsY, 1U);
+    });
+
+    builder.reads(drawPass, foliageInstancesRes, rhi::ResourceState::VertexStorageRead);
+    builder.reads(drawPass, foliageIndirectRes, rhi::ResourceState::IndirectArgumentRead);
+    bloomResourceBase += 3U;
+  }
   const std::size_t opaqueProbeResourceBase = bloomResourceBase;
   std::array<render_graph::ResourceHandle, 3> deferredRecords{};
   std::optional<render_graph::PassHandle> deferredResolvePass;
@@ -1973,11 +2016,26 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
           recordVfxAdditiveBatches(cmd, cameraUniformBuffer, *vfxParticles, vfxGiParams, vfxGiSlots);
     }
   };
+  const auto drawFoliageScatter = [&, foliageScatter, runFoliageScatter, opaqueProbe](rhi::CommandList& cmd) {
+    if (!runFoliageScatter) return;
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+    ATL_PROFILE_GPU_SCOPE(cmd, "GPU Foliage Scatter");
+#endif
+    cmd.bindPipeline(opaqueProbe ? foliageScatter->deferredPipeline : *foliageScatter->forwardPipeline);
+    cmd.bindUniformBuffer(cameraUniformBuffer);
+    cmd.bindVertexBuffer(foliageScatter->tuftVertexBuffer);
+    cmd.bindIndexBuffer(foliageScatter->tuftIndexBuffer);
+    cmd.bindStorageBuffer(foliageScatter->instanceBuffer);
+    cmd.pushConstant(&foliageScatter->pushConstants, sizeof(foliageScatter->pushConstants));
+    cmd.drawIndexedIndirect(foliageScatter->indirectBuffer, 0U);
+    ++drawStats.mainPassDrawCalls;
+  };
   if (opaqueProbe) {
     builder.setExecute(drawPass, [&](rhi::CommandList& cmd) {
       if (!opaqueProbe->mixedMaterials) {
         drawStats.mainPassDrawCalls += recordOpaqueMaterials(cmd, cameraUniformBuffer, drawItems, drawOrder, instancing,
                                                              &instanceCursor, skinning, &skinCursor);
+        drawFoliageScatter(cmd);
         return;
       }
       std::size_t cursor = 0;
@@ -2131,14 +2189,25 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
           ++cursor;
         }
       }
+      drawFoliageScatter(cmd);
     });
   } else if (diffuseGi) {
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true, true>(cmd); });
   } else if (opaqueOnly || temporal || depthOfField || projectedDecals || waterSurfaces) {
-    builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true>(cmd); });
-  } else if (vfxParticles != nullptr && vfxParticles->hasBlendPassVfx()) {
-    builder.setExecute(drawPass, [recordScene, drawBlends](rhi::CommandList& cmd) {
+    builder.setExecute(drawPass, [recordScene, drawFoliageScatter](rhi::CommandList& cmd) {
       recordScene.template operator()<true>(cmd);
+      drawFoliageScatter(cmd);
+    });
+  } else if (vfxParticles != nullptr && vfxParticles->hasBlendPassVfx()) {
+    builder.setExecute(drawPass, [recordScene, drawFoliageScatter, drawBlends](rhi::CommandList& cmd) {
+      recordScene.template operator()<true>(cmd);
+      drawFoliageScatter(cmd);
+      drawBlends(cmd);
+    });
+  } else if (runFoliageScatter) {
+    builder.setExecute(drawPass, [recordScene, drawFoliageScatter, drawBlends](rhi::CommandList& cmd) {
+      recordScene.template operator()<true>(cmd);
+      drawFoliageScatter(cmd);
       drawBlends(cmd);
     });
   } else {
@@ -3704,6 +3773,20 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   if (localShadow) {
     bindings.push_back({.resource = compileResult.value().resourceAt(4),
                         .depthClear = 1.0f, .shadowMap = &localShadow->atlas, .finalState = std::nullopt});
+  }
+  if (runFoliageScatter) {
+    bindings.push_back({.resource = compileResult.value().resourceAt(foliageResourceBase + 0U),
+                        .incomingState = rhi::ResourceState::Undefined,
+                        .finalState = std::nullopt,
+                        .buffer = &foliageScatter->indirectBuffer});
+    bindings.push_back({.resource = compileResult.value().resourceAt(foliageResourceBase + 1U),
+                        .incomingState = rhi::ResourceState::Undefined,
+                        .finalState = std::nullopt,
+                        .buffer = &foliageScatter->instanceBuffer});
+    bindings.push_back({.resource = compileResult.value().resourceAt(foliageResourceBase + 2U),
+                        .incomingState = rhi::ResourceState::TransferDestination,
+                        .finalState = std::nullopt,
+                        .buffer = &foliageScatter->indirectBuffer});
   }
   if (opaqueProbe) {
     for (std::size_t i = 0; i < opaqueProbe->records.size(); ++i) {
