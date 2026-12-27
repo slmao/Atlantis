@@ -164,6 +164,9 @@ struct DiffuseGiLightingSnapshot {
   float sunIntensity = 0.0f;
   std::uint32_t localLightCount = 0;
   std::array<DiffuseGiLocalLightSample, 64> localLights{};
+  // Spec 0342 / ADR 0376 D2: local area-light reactivity tracking (count toggle -> Step, edit -> Continuous).
+  std::uint32_t areaLightCount = 0;
+  std::uint64_t areaLightDigest = 0;
 };
 
 [[nodiscard]] DiffuseGiLightingChange classifyDiffuseGiLightingChange(
@@ -229,6 +232,22 @@ struct WorldProbeParamsGpu {
   std::array<std::uint32_t, 4> surfaceCacheInfo{};
 };
 static_assert(sizeof(WorldProbeParamsGpu) == 192);
+
+// Spec 0342 / ADR 0376 D2: 64-byte rectangular Area Light packed in paramsBuffer slots [2..7] (3 per 192 B slot).
+inline constexpr std::uint32_t kMaxAreaLights = 16U;
+inline constexpr std::uint32_t kProbeParamsBufferSlots = 8U;  // [0]=Near, [1]=Far, [2..7]=up to 18 AreaLightGpu
+inline constexpr std::uint32_t kAreaLightFlagTwoSided = 1U << 0;
+inline constexpr std::uint32_t kAreaLightFlagAffectDirect = 1U << 1;
+inline constexpr std::uint32_t kAreaLightFlagAffectGi = 1U << 2;
+
+struct AreaLightGpu {
+  std::array<float, 4> centerAndHalfW{};  // xyz = center, w = halfWidth (> 0)
+  std::array<float, 4> rightAndHalfH{};   // xyz = unit right tangent U, w = halfHeight (> 0)
+  std::array<float, 4> upAndRange{};      // xyz = unit up tangent V (front N = cross(right, up)), w = range (> 0)
+  std::array<float, 4> colorAndFlags{};   // xyz = linear RGB * intensity, w = bit_cast<float>(flags)
+};
+static_assert(sizeof(AreaLightGpu) == 64);
+static_assert(6U * sizeof(WorldProbeParamsGpu) >= kMaxAreaLights * sizeof(AreaLightGpu));
 
 // Spec 0265 / ADR 0302 D2: 16-byte static occupied-voxel surface record paired with 4-byte RGB9E5 lit radiance.
 struct SurfaceVoxelStaticGpu {
@@ -753,6 +772,7 @@ struct ProbeWorldGiResources {
   std::uint32_t surfelDynamicMaxSlot = 0;
   bool surfelHasNewlyPromotedBodies = false;
   bool surfelInitialized = false;
+  std::uint32_t activeAreaLightCount = 0;
   std::uint64_t bytes = 0;
   std::string_view refusal;
 
@@ -805,6 +825,7 @@ struct ProbeWorldGiResources {
 
   void writeParams(const WorldProbeParamsGpu& params) noexcept;
   void writeFarParams(const WorldProbeParamsGpu& params) noexcept;
+  void writeAreaLights(std::span<const AreaLightGpu> lights) noexcept;
   void writeScreenParams(const ScreenProbeParamsGpu& params) noexcept;
   void writeSurfelParams(const SurfelParamsGpu& params) noexcept;
   void applyLightingChange(DiffuseGiLightingChange change) noexcept;

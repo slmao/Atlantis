@@ -20,8 +20,10 @@ groupshared uint gSurfelId;
 groupshared SurfelGpu gSurfel;
 groupshared float4 gRayRadAndWeight[16];
 groupshared float gRayTotalWeight[16];
-groupshared float4 gRomaIrrAndSuppFlag;  // rgb = ROMA currIrr, w = 1 if run world-seeded cosine BOM-DDA
-groupshared uint gStickyHighVarMeta;     // bits[0..2] = prevSticky, bit 8 = highVar, bit 9 = prevCosineMode
+groupshared float4 gRayBentAndVis[16];     // xyz = dir * w * vis, w = w * vis (Spec 0342 / ADR 0376 D1)
+groupshared float4 gRomaIrrAndSuppFlag;    // rgb = ROMA currIrr, w = 1 if run world-seeded cosine BOM-DDA
+groupshared float4 gRomaBentAndAo;         // xyz = ROMA bentN, w = ROMA bentAo
+groupshared uint gStickyHighVarMeta;       // bits[0..2] = prevSticky, bit 8 = highVar, bit 9 = prevCosineMode
 
 // World-space stable R2 stratified 4x4 cosine hemisphere sampler keyed by (surfelId, frameIdx).
 float3 sampleSurfelCosineDir(float3 n, uint stratumIdx, uint surfelId, uint frameIdx) {
@@ -110,6 +112,8 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     float3 rad = float3(0.0);
     float weight = 0.0;
     float totalW = ndw;
+    float contactR = clamp(3.5 * gSurfel.posAndRadius.w, 0.35, 1.50);
+    float localVis = 1.0;
     if (ndw > 0.0) {
         if (constOverride >= 0.0) {
             rad = float3(constOverride);
@@ -124,6 +128,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                                                    surfaceStatic, surfaceLitRadiance);
                 rad = s.rgb;
                 weight = totalW * saturate(s.a);
+                localVis = smoothstep(0.08 * contactR, contactR, hit.tWorld);
             } else if (hit.status == kTraceEscape) {
                 float3 skyRad = (wp.surfaceCacheInfo.y != 0u) ? max(skyEnvCube.SampleLevel(dir, 0.0).rgb, float3(0.0))
                                                               : float3(0.0);
@@ -138,6 +143,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
 
     gRayRadAndWeight[tid] = float4(rad, weight);
     gRayTotalWeight[tid] = totalW;
+    gRayBentAndVis[tid] = (ndw > 0.0) ? float4(dir * (ndw * localVis), ndw * localVis) : float4(0.0);
     GroupMemoryBarrierWithGroupSync();
 
     // 2. Thread 0 reduces ROMA estimate and decides workgroup-uniform world-seeded cosine BOM-DDA supplement.
@@ -170,6 +176,8 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         float3 sumRad = float3(0.0);
         float sumW = 0.0;
         float sumTotalW = 0.0;
+        float3 romaBentSum = float3(0.0);
+        float romaVisSum = 0.0;
         for (uint r = 0u; r < 16u; ++r) {
             float3 rRad = gRayRadAndWeight[r].rgb;
             float rW = gRayRadAndWeight[r].w;
@@ -184,12 +192,19 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             sumRad += rRad * rW;
             sumW += rW;
             sumTotalW += gRayTotalWeight[r];
+            romaBentSum += gRayBentAndVis[r].xyz;
+            romaVisSum += gRayBentAndVis[r].w;
         }
 
         float3 romaIrr = (sumW > 1e-6) ? (kRomaPi * sumRad / sumW) : float3(0.0);
         if (!all(isfinite(romaIrr))) romaIrr = float3(0.0);
         romaIrr = max(romaIrr, float3(0.0));
         romaCoverage = (sumTotalW > 1e-6) ? saturate(sumW / sumTotalW) : 0.0;
+        float romaBentAo = (constOverride >= 0.0) ? 1.0 : ((sumTotalW > 1e-6) ? saturate(romaVisSum / sumTotalW) : 1.0);
+        float romaBentLen2 = dot(romaBentSum, romaBentSum);
+        float3 romaBentN = (constOverride >= 0.0 || romaBentLen2 <= 1e-8) ? anchorN : (romaBentSum * rsqrt(romaBentLen2));
+        if (dot(romaBentN, anchorN) < 0.05) romaBentN = normalize(lerp(anchorN, romaBentN, 0.5));
+        gRomaBentAndAo = float4(romaBentN, romaBentAo);
 
         uint state = gSurfel.geomAndState.y;
         uint prevSticky = (state >> 5u) & 7u;
@@ -213,11 +228,13 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                                               wp.romaInfo.x, wp.romaInfo.y, rayOrigin, cDir, 64u);
         float3 sRad = float3(0.0);
         float sW = 0.0;
+        float cVis = 1.0;
         if (hit.status == kTraceHit) {
             float4 s = lookupSurfaceCacheVoxel(bomWords, columnOffsets, surfaceStatic, surfaceLitRadiance,
                                                hit.cell, wp.romaInfo.x, wp.romaInfo.y, wp.surfaceCacheInfo.x, cDir);
             sRad = s.rgb;
             sW = saturate(s.a);
+            cVis = smoothstep(0.08 * contactR, contactR, hit.tWorld);
         } else if (hit.status == kTraceEscape) {
             float3 skyRad = (wp.surfaceCacheInfo.y != 0u) ? max(skyEnvCube.SampleLevel(cDir, 0.0).rgb, float3(0.0))
                                                           : float3(0.0);
@@ -231,6 +248,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             sW = 1.0;
         }
         gRayRadAndWeight[tid] = float4(sRad, sW);
+        gRayBentAndVis[tid] = float4(cDir * cVis, cVis);
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -238,6 +256,8 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     if (tid == 0u) {
         float3 currIrr = gRomaIrrAndSuppFlag.rgb;
         float coverage = romaCoverage;
+        float3 currBentN = gRomaBentAndAo.xyz;
+        float currBentAo = gRomaBentAndAo.w;
         uint prevSticky = gStickyHighVarMeta & 7u;
         bool highVar = (gStickyHighVarMeta & 0x100u) != 0u;
         bool prevCosine = (gStickyHighVarMeta & 0x200u) != 0u;
@@ -266,6 +286,8 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
 
             float3 ddaSumRad = float3(0.0);
             float ddaSumW = 0.0;
+            float3 ddaBentSum = float3(0.0);
+            float ddaVisSum = 0.0;
             for (uint r = 0u; r < 16u; ++r) {
                 float3 rRad = gRayRadAndWeight[r].rgb;
                 float rW = gRayRadAndWeight[r].w;
@@ -279,11 +301,17 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                 }
                 ddaSumRad += rRad * rW;
                 ddaSumW += rW;
+                ddaBentSum += gRayBentAndVis[r].xyz;
+                ddaVisSum += gRayBentAndVis[r].w;
             }
             float3 ddaIrr = (ddaSumW > 1e-6) ? (kRomaPi * ddaSumRad / ddaSumW) : float3(0.0);
             if (!all(isfinite(ddaIrr))) ddaIrr = float3(0.0);
             ddaIrr = max(ddaIrr, float3(0.0));
             float ddaCov = saturate(ddaSumW * (1.0 / 16.0));
+            currBentAo = saturate(ddaVisSum * (1.0 / 16.0));
+            float ddaBentLen2 = dot(ddaBentSum, ddaBentSum);
+            currBentN = (ddaBentLen2 > 1e-8) ? (ddaBentSum * rsqrt(ddaBentLen2)) : anchorN;
+            if (dot(currBentN, anchorN) < 0.05) currBentN = normalize(lerp(anchorN, currBentN, 0.5));
 
             float romaLum = dot(gRomaIrrAndSuppFlag.rgb, float3(0.2126, 0.7152, 0.0722));
             float ddaLum = dot(ddaIrr, float3(0.2126, 0.7152, 0.0722));
@@ -302,7 +330,8 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         }
 
         uint state = gSurfel.geomAndState.y;
-        float safeOriginConf = saturate(unpackHalf2(gSurfel.irradianceAndStats.w).y);
+        uint prevBentPacked = gSurfel.irradianceAndStats.w;
+        float safeOriginConf = unpackSurfelSafeOriginConf(prevBentPacked);
         // Preserve prior valid history (or defer brand-new surfel to WorldProbe) when origin is buried in lagging BOM.
         if (constOverride < 0.0 && safeOriginConf <= 0.01) {
             gSurfel.geomAndState.y = (state & ~kSurfelFlagDirty);
@@ -326,6 +355,8 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         float3 finalIrr = currIrr;
         float meanLum = currLum;
         float meanLumSq = currLum * currLum;
+        float3 finalBentN = (constOverride >= 0.0) ? anchorN : currBentN;
+        float finalBentAo = (constOverride >= 0.0) ? 1.0 : currBentAo;
 
         if (!resetHistory) {
             float4 prevIrrRel = unpackHalf4(surfelRawIrr[gSurfelId]);
@@ -364,6 +395,12 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             finalIrr = lerp(prevIrrRel.rgb, currIrr, alpha);
             meanLum = lerp(prevLum.x, currLum, alpha);
             meanLumSq = lerp(prevLum.y, currLum * currLum, alpha);
+            float prevBentAo = unpackSurfelBentAo(prevBentPacked);
+            float3 prevBentN = unpackSurfelBentNormal(prevBentPacked);
+            finalBentAo = lerp(prevBentAo, currBentAo, alpha);
+            float3 blendedBent = lerp(prevBentN * max(prevBentAo, 0.05), currBentN * max(currBentAo, 0.05), alpha);
+            float bLen2 = dot(blendedBent, blendedBent);
+            finalBentN = (isfinite(bLen2) && bLen2 > 1e-8) ? (blendedBent * rsqrt(bLen2)) : anchorN;
         }
 
         float sampleRamp = saturate(float(newSamples) * 0.35 + 0.30);
@@ -384,7 +421,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         gSurfel.irradianceAndStats = uint4(
             packedIrr,
             packHalf2(float2(meanLum, meanLumSq)),
-            packHalf2(float2(maxRayShare, safeOriginConf)));
+            packSurfelBentAndConf(finalBentN, finalBentAo, safeOriginConf));
         gSurfel.originAndPad.w = asfloat(sp.frameAndFlags.y);
         surfelRawIrr[gSurfelId] = packedIrr;
         surfelPool[gSurfelId] = gSurfel;

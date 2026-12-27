@@ -142,9 +142,11 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 float4 safeOrig = (sp.projectionOffsetScale.w >= 0.0)
                     ? float4(newPos + newN * sp.camWorldPosAndBias.w, 1.0)
                     : computeMaintainSafeOrigin(wp, newPos, newN, sp.camWorldPosAndBias.w, true);
+                float3 newBentN = transformNormal3x3(body.deltaRow0.xyz, body.deltaRow1.xyz, body.deltaRow2.xyz,
+                                                     unpackSurfelBentNormal(s.irradianceAndStats.w));
                 s.originAndPad.xyz = safeOrig.xyz;
-                float2 prevSc = unpackHalf2(s.irradianceAndStats.w);
-                s.irradianceAndStats.w = packHalf2(float2(prevSc.x, saturate(safeOrig.w)));
+                s.irradianceAndStats.w =
+                    packSurfelBentAndConf(newBentN, unpackSurfelBentAo(s.irradianceAndStats.w), saturate(safeOrig.w));
                 queueUrgent = true;
             }
         }
@@ -182,9 +184,13 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
             float4 safeOrig = (sp.projectionOffsetScale.w >= 0.0)
                 ? float4(bestPos + bestN * sp.camWorldPosAndBias.w, 1.0)
                 : computeMaintainSafeOrigin(wp, bestPos, bestN, sp.camWorldPosAndBias.w, true);
+            float3 newBentN = transformNormal3x3(dynamicBodies[bestSlot].deltaRow0.xyz,
+                                                 dynamicBodies[bestSlot].deltaRow1.xyz,
+                                                 dynamicBodies[bestSlot].deltaRow2.xyz,
+                                                 unpackSurfelBentNormal(s.irradianceAndStats.w));
             s.originAndPad.xyz = safeOrig.xyz;
-            float2 prevSc = unpackHalf2(s.irradianceAndStats.w);
-            s.irradianceAndStats.w = packHalf2(float2(prevSc.x, saturate(safeOrig.w)));
+            s.irradianceAndStats.w =
+                packSurfelBentAndConf(newBentN, unpackSurfelBentAo(s.irradianceAndStats.w), saturate(safeOrig.w));
             queueUrgent = true;
         }
     }
@@ -207,8 +213,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 ? float4(s.posAndRadius.xyz + geoN * sp.camWorldPosAndBias.w, 1.0)
                 : computeMaintainSafeOrigin(wp, s.posAndRadius.xyz, geoN, sp.camWorldPosAndBias.w, true);
             s.originAndPad.xyz = safeOrig.xyz;
-            float2 prevSc = unpackHalf2(s.irradianceAndStats.w);
-            s.irradianceAndStats.w = packHalf2(float2(prevSc.x, saturate(safeOrig.w)));
+            s.irradianceAndStats.w = updateSurfelSafeOriginConf(s.irradianceAndStats.w, saturate(safeOrig.w));
         } else {
             state &= ~kSurfelFlagNearDynamic;
         }
@@ -223,8 +228,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 ? float4(s.posAndRadius.xyz + geoN * sp.camWorldPosAndBias.w, 1.0)
                 : computeMaintainSafeOrigin(wp, s.posAndRadius.xyz, geoN, sp.camWorldPosAndBias.w, true);
             s.originAndPad.xyz = safeOrig.xyz;
-            float2 prevSc = unpackHalf2(s.irradianceAndStats.w);
-            s.irradianceAndStats.w = packHalf2(float2(prevSc.x, saturate(safeOrig.w)));
+            s.irradianceAndStats.w = updateSurfelSafeOriginConf(s.irradianceAndStats.w, saturate(safeOrig.w));
             queueUrgent = true;
         } else {
             // Verify backing geometry still exists in updated BOM; recycle floating static surfels immediately.
@@ -245,8 +249,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                     ? float4(s.posAndRadius.xyz + geoN * sp.camWorldPosAndBias.w, 1.0)
                     : computeMaintainSafeOrigin(wp, s.posAndRadius.xyz, geoN, sp.camWorldPosAndBias.w, nearDynamic);
                 s.originAndPad.xyz = safeOrig.xyz;
-                float2 prevSc = unpackHalf2(s.irradianceAndStats.w);
-                s.irradianceAndStats.w = packHalf2(float2(prevSc.x, saturate(safeOrig.w)));
+                s.irradianceAndStats.w = updateSurfelSafeOriginConf(s.irradianceAndStats.w, saturate(safeOrig.w));
                 if (maxDynSlot == 0u) queueUrgent = true;
             }
         }

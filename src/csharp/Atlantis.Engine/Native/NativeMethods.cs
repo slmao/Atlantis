@@ -425,4 +425,7 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_clear_foliage_field(nint runtime);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_area_lights(nint runtime, NativeAreaLight* lights, uint count);
 }

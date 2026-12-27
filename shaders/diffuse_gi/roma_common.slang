@@ -1,4 +1,6 @@
 // Shared GPU structures and octahedral/FP16 helpers for ROMA + World Probe GI (Spec 0260 / ADR 0297).
+#ifndef ATLANTIS_ROMA_COMMON_SLANG
+#define ATLANTIS_ROMA_COMMON_SLANG
 
 static const float kRomaPi = 3.14159265358979323846;
 
@@ -830,3 +832,5 @@ float4 evaluateScreenProbeIrradiance(StructuredBuffer<ScreenProbeAnchor> screenA
     if (sumW <= 1e-6 || sumSupport <= 1e-6) return float4(0.0);
     return float4(max(sumIrr / sumW, float3(0.0)), saturate(sumSupport));
 }
+
+#endif

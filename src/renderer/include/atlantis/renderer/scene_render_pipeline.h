@@ -730,6 +730,8 @@ struct LiveViewPrepareInput {
   bool preserveSampleableDepth = false;
   const SceneSurfaceCacheUpload* diffuseGiSurfaceCache = nullptr;
   DiffuseGiLightingChange diffuseGiLightingChange = DiffuseGiLightingChange::None;
+  // Spec 0342 / ADR 0376 D2: optional analytic rectangular Area Lights for Deferred GI + light_surfaces.
+  std::span<const AreaLightGpu> diffuseGiAreaLights{};
   // Spec 0278 / ADR 0315: true when the frame has visible VFX particles requiring a transparent continuation target.
   bool hasVfxParticles = false;
 };

@@ -50,6 +50,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     internal bool SupportsTerrainBaseBlend => _abiMinor >= 29u;
     internal bool SupportsEntityEmissiveOverride => _abiMinor >= 30u;
     internal bool SupportsFoliageScatter => _abiMinor >= 31u;
+    internal bool SupportsAreaLights => _abiMinor >= 32u;
 
     internal static nint ActiveHandle
     {
@@ -1792,6 +1793,28 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         _boundaryCrossings++;
         if (rc != (int)NativeResult.Ok)
             throw new InvalidOperationException($"SetDynamicLights(count={lights.Length}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void SetAreaLights(ReadOnlySpan<NativeAreaLight> lights)
+    {
+        if (!SupportsAreaLights) return;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc;
+        if (lights.IsEmpty)
+        {
+            rc = NativeMethods.atlantis_rt_set_area_lights(_handle, null, 0u);
+        }
+        else
+        {
+            fixed (NativeAreaLight* ptr = lights)
+            {
+                rc = NativeMethods.atlantis_rt_set_area_lights(_handle, ptr, (uint)lights.Length);
+            }
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetAreaLights(count={lights.Length}) failed ({(NativeResult)rc}): {LastError()}");
     }
 
     internal void SetAtmosphereOverride(in AtmosphereOverride atmosphere)

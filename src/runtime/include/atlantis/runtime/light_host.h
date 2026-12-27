@@ -53,19 +53,48 @@ struct ContactShadowSettings {
   float distanceScale = 0.012f;
 };
 
-// Pure-CPU, zero-GPU-allocation Runtime host for dynamic Point/Spot lights and live atmosphere overrides.
+// Spec 0342 / ADR 0376 D2-D3: immediate-mode rectangular Area Lights & pure GI Emissive Cards.
+inline constexpr std::uint32_t kAreaLightFlagTwoSided = 1u << 0;
+inline constexpr std::uint32_t kAreaLightFlagAffectDirect = 1u << 1;
+inline constexpr std::uint32_t kAreaLightFlagAffectGi = 1u << 2;
+inline constexpr std::uint32_t kAreaLightValidFlagsMask =
+    kAreaLightFlagTwoSided | kAreaLightFlagAffectDirect | kAreaLightFlagAffectGi;
+
+struct AreaLightCommand {
+  std::array<float, 3> position{};
+  float range = 10.0f;
+  std::array<float, 3> right{1.0f, 0.0f, 0.0f};
+  float halfWidth = 0.5f;
+  std::array<float, 3> up{0.0f, 1.0f, 0.0f};
+  float halfHeight = 0.5f;
+  std::array<float, 3> color{1.0f, 1.0f, 1.0f};
+  float intensity = 1.0f;
+  std::uint32_t flags = kAreaLightFlagAffectDirect | kAreaLightFlagAffectGi;
+  std::int32_t priority = 0;
+};
+
+// Pure-CPU, zero-GPU-allocation Runtime host for dynamic Point/Spot/Area lights and live atmosphere overrides.
 // Frame-thread-only; not thread-safe.
 class DynamicLightHost {
  public:
   static constexpr std::uint32_t kMaxDynamicLights = kMaxPointLights;
+  static constexpr std::uint32_t kMaxAreaLights = 16u;
 
   [[nodiscard]] static bool validateLight(const DynamicLightCommand& cmd) noexcept;
+  [[nodiscard]] static bool validateAreaLight(const AreaLightCommand& cmd) noexcept;
   [[nodiscard]] static bool validateAtmosphereOverride(const AtmosphereOverrideCommand& cmd) noexcept;
   [[nodiscard]] static bool validateContactShadows(const ContactShadowSettings& settings) noexcept;
 
   // Atomically validates and replaces active dynamic lights; leaves prior list untouched on failure.
   [[nodiscard]] bool setDynamicLights(std::span<const DynamicLightCommand> lights);
   void clearDynamicLights() noexcept;
+
+  // Atomically validates, orthonormalizes, and replaces active rectangular Area Lights / Emissive Cards.
+  [[nodiscard]] bool setAreaLights(std::span<const AreaLightCommand> lights);
+  void clearAreaLights() noexcept;
+  [[nodiscard]] bool hasAreaLights() const noexcept { return !areaLights_.empty(); }
+  [[nodiscard]] std::size_t areaLightCount() const noexcept { return areaLights_.size(); }
+  [[nodiscard]] std::span<const AreaLightCommand> areaLights() const noexcept { return areaLights_; }
 
   // Atomically validates and replaces atmosphere override; nullopt clears override.
   [[nodiscard]] bool setAtmosphereOverride(const std::optional<AtmosphereOverrideCommand>& overrideCmd) noexcept;
@@ -97,6 +126,7 @@ class DynamicLightHost {
 
  private:
   std::vector<DynamicLightCommand> lights_;
+  std::vector<AreaLightCommand> areaLights_;
   std::optional<AtmosphereOverrideCommand> atmosphereOverride_;
   ContactShadowSettings contactShadows_{};
 };

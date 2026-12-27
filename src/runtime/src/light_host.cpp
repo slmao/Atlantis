@@ -46,6 +46,25 @@ bool DynamicLightHost::validateLight(const DynamicLightCommand& cmd) noexcept {
   return true;
 }
 
+bool DynamicLightHost::validateAreaLight(const AreaLightCommand& cmd) noexcept {
+  if ((cmd.flags & ~kAreaLightValidFlagsMask) != 0u) return false;
+  if (!isFinite3(cmd.position) || !isFinite3(cmd.right) || !isFinite3(cmd.up)) return false;
+  if (!std::isfinite(cmd.range) || cmd.range <= 0.0f) return false;
+  if (!std::isfinite(cmd.halfWidth) || cmd.halfWidth <= 0.0f) return false;
+  if (!std::isfinite(cmd.halfHeight) || cmd.halfHeight <= 0.0f) return false;
+  if (!isFinite3(cmd.color) || !isNonNegative3(cmd.color)) return false;
+  if (!std::isfinite(cmd.intensity) || cmd.intensity < 0.0f) return false;
+  std::array<float, 3> r{};
+  std::array<float, 3> u{};
+  if (!normalize3(cmd.right, r) || !normalize3(cmd.up, u)) return false;
+  // Reject collinear basis vectors (|cross(r, u)| <= 1e-4).
+  const float cx = r[1] * u[2] - r[2] * u[1];
+  const float cy = r[2] * u[0] - r[0] * u[2];
+  const float cz = r[0] * u[1] - r[1] * u[0];
+  const float crossLenSq = cx * cx + cy * cy + cz * cz;
+  return std::isfinite(crossLenSq) && crossLenSq > 1e-8f;
+}
+
 bool DynamicLightHost::validateAtmosphereOverride(const AtmosphereOverrideCommand& cmd) noexcept {
   if (cmd.overrideSunColorIntensity) {
     if (!isFinite3(cmd.sunColor) || !isNonNegative3(cmd.sunColor)) return false;
@@ -102,6 +121,32 @@ bool DynamicLightHost::setDynamicLights(std::span<const DynamicLightCommand> lig
 
 void DynamicLightHost::clearDynamicLights() noexcept { lights_.clear(); }
 
+bool DynamicLightHost::setAreaLights(std::span<const AreaLightCommand> lights) {
+  if (lights.size() > kMaxAreaLights) return false;
+  for (const auto& cmd : lights) {
+    if (!validateAreaLight(cmd)) return false;
+  }
+  areaLights_.clear();
+  areaLights_.reserve(lights.size());
+  for (AreaLightCommand cmd : lights) {
+    std::array<float, 3> r{};
+    (void)normalize3(cmd.right, r);
+    const float proj = cmd.up[0] * r[0] + cmd.up[1] * r[1] + cmd.up[2] * r[2];
+    const std::array<float, 3> orthoUp{cmd.up[0] - r[0] * proj, cmd.up[1] - r[1] * proj, cmd.up[2] - r[2] * proj};
+    std::array<float, 3> u{};
+    (void)normalize3(orthoUp, u);
+    cmd.right = r;
+    cmd.up = u;
+    areaLights_.push_back(cmd);
+  }
+  // Stable deterministic ordering: priority desc, submission index asc.
+  std::stable_sort(areaLights_.begin(), areaLights_.end(),
+                   [](const AreaLightCommand& a, const AreaLightCommand& b) { return a.priority > b.priority; });
+  return true;
+}
+
+void DynamicLightHost::clearAreaLights() noexcept { areaLights_.clear(); }
+
 bool DynamicLightHost::setAtmosphereOverride(const std::optional<AtmosphereOverrideCommand>& overrideCmd) noexcept {
   if (!overrideCmd.has_value()) {
     atmosphereOverride_.reset();
@@ -130,6 +175,7 @@ void DynamicLightHost::clearContactShadows() noexcept { contactShadows_ = Contac
 
 void DynamicLightHost::clearAll() noexcept {
   lights_.clear();
+  areaLights_.clear();
   atmosphereOverride_.reset();
   contactShadows_ = ContactShadowSettings{};
 }

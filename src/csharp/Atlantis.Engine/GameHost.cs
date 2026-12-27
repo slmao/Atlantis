@@ -1553,8 +1553,10 @@ public static class GameHost
     private sealed class LiveLightView : ILightView
     {
         private const int MaxSupportedLights = 64;
+        private const int MaxSupportedAreaLights = 16;
         private readonly NativeRuntimeBridge _bridge;
         private readonly NativeDynamicLight[] _buffer = new NativeDynamicLight[MaxSupportedLights];
+        private readonly NativeAreaLight[] _areaBuffer = new NativeAreaLight[MaxSupportedAreaLights];
         private int _count;
         private bool _dirty;
         private bool _submittedNonEmpty;
@@ -1585,6 +1587,16 @@ public static class GameHost
         public void SetContactShadows(in ContactShadowSettings settings) => _bridge.SetContactShadows(in settings);
 
         public void ClearContactShadows() => _bridge.ClearContactShadows();
+
+        public void SetAreaLights(ReadOnlySpan<AreaLight> lights)
+        {
+            if (lights.Length > MaxSupportedAreaLights)
+                throw new InvalidOperationException($"Area light count exceeded limit ({MaxSupportedAreaLights}).");
+            for (int i = 0; i < lights.Length; ++i) _areaBuffer[i] = NativeAreaLight.From(in lights[i]);
+            _bridge.SetAreaLights(lights.Length == 0 ? ReadOnlySpan<NativeAreaLight>.Empty : _areaBuffer.AsSpan(0, lights.Length));
+        }
+
+        public void ClearAreaLights() => _bridge.SetAreaLights(ReadOnlySpan<NativeAreaLight>.Empty);
 
         internal void ResetAfterSceneTransition()
         {

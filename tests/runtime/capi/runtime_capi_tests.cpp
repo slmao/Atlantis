@@ -2531,3 +2531,114 @@ TEST_CASE("Spec 0340 C ABI v1.30 runtime per-entity emissive override & incremen
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
   atlantis_rt_destroy(rt);
 }
+
+TEST_CASE("Spec 0342 C ABI v1.32 local Area Lights & pure GI Emissive Cards live headless Deferred",
+          "[runtime_capi][gpu][headless]") {
+  AtlantisAreaLight rectLight{};
+  rectLight.struct_size = sizeof(AtlantisAreaLight);
+  rectLight.flags = ATLANTIS_AREA_LIGHT_FLAG_AFFECT_DIRECT | ATLANTIS_AREA_LIGHT_FLAG_AFFECT_GI |
+                    ATLANTIS_AREA_LIGHT_FLAG_TWO_SIDED;
+  rectLight.position[0] = -1.3f;
+  rectLight.position[1] = 2.6f;
+  rectLight.position[2] = 1.3f;
+  rectLight.range = 12.0f;
+  rectLight.right[0] = 1.0f;
+  rectLight.half_width = 1.2f;
+  rectLight.up[2] = -1.0f;
+  rectLight.half_height = 0.8f;
+  rectLight.color[0] = 1.0f;
+  rectLight.color[1] = 0.25f;
+  rectLight.color[2] = 0.10f;
+  rectLight.intensity = 10.0f;
+
+  CHECK(atlantis_rt_set_area_lights(nullptr, &rectLight, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  AtlantisRuntimeConfig cfg{};
+  cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+  cfg.application_name = "CAPI Area Lights & Emissive Cards";
+  cfg.catalog_path = ATLANTIS_ASSET_CATALOG_PATH;
+  cfg.scene_guid = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
+  cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+  cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+  cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+  cfg.enable_validation_layers = 1u;
+
+  AtlantisRenderOptions opts{};
+  opts.struct_size = sizeof(AtlantisRenderOptions);
+  opts.render_path = ATLANTIS_RENDER_PATH_DEFERRED;
+  opts.flags = ATLANTIS_RENDER_OPTION_HEADLESS;
+  opts.headless_width = 320u;
+  opts.headless_height = 180u;
+  opts.gi_quality_tier = ATLANTIS_GI_QUALITY_HIGH;
+
+  AtlantisRuntime* rt = nullptr;
+  REQUIRE(atlantis_rt_create_ex(&cfg, &opts, &rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(rt != nullptr);
+
+  // Strict validation checks.
+  CHECK(atlantis_rt_set_area_lights(rt, nullptr, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_set_area_lights(rt, &rectLight, ATLANTIS_AREA_LIGHT_MAX_COUNT + 1u) ==
+        ATLANTIS_RESULT_INVALID_ARGUMENT);
+  AtlantisAreaLight bad = rectLight;
+  bad.struct_size = 16u;
+  CHECK(atlantis_rt_set_area_lights(rt, &bad, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  bad = rectLight;
+  bad.reserved = 1u;
+  CHECK(atlantis_rt_set_area_lights(rt, &bad, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  bad = rectLight;
+  bad.up[0] = 1.0f;
+  bad.up[2] = 0.0f;  // collinear with right
+  CHECK(atlantis_rt_set_area_lights(rt, &bad, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  bad = rectLight;
+  bad.flags = 0x80u;
+  CHECK(atlantis_rt_set_area_lights(rt, &bad, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  const auto capDir = std::filesystem::temp_directory_path() / "atlantis_capi_area_lights_v131";
+  std::error_code ec;
+  std::filesystem::remove_all(capDir, ec);
+  std::filesystem::create_directories(capDir, ec);
+  auto readBytes = [](const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    REQUIRE(in.good());
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+
+  for (int i = 0; i < 4; ++i) REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+  const auto pngBase = capDir / "base.png";
+  uint32_t w = 0u, h = 0u;
+  REQUIRE(atlantis_rt_capture_frame_png(rt, pngBase.generic_string().c_str(), &w, &h) == ATLANTIS_RESULT_OK);
+  CHECK(w == 320u);
+  CHECK(h == 180u);
+
+  // 1. Analytic Rect Area Light (AffectDirect | AffectGi).
+  REQUIRE(atlantis_rt_set_area_lights(rt, &rectLight, 1u) == ATLANTIS_RESULT_OK);
+  for (int i = 0; i < 6; ++i) REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+  const auto pngArea = capDir / "area.png";
+  REQUIRE(atlantis_rt_capture_frame_png(rt, pngArea.generic_string().c_str(), &w, &h) == ATLANTIS_RESULT_OK);
+  CHECK(readBytes(pngArea) != readBytes(pngBase));
+
+  // 2. Pure GI Emissive Card (AffectGi | TwoSided, no AffectDirect) -> Wave 15A incremental Surface Cache update.
+  AtlantisAreaLight card = rectLight;
+  card.flags = ATLANTIS_AREA_LIGHT_FLAG_AFFECT_GI | ATLANTIS_AREA_LIGHT_FLAG_TWO_SIDED;
+  card.color[0] = 0.1f;
+  card.color[1] = 1.0f;
+  card.color[2] = 0.2f;
+  card.intensity = 12.0f;
+  REQUIRE(atlantis_rt_set_area_lights(rt, &card, 1u) == ATLANTIS_RESULT_OK);
+  for (int i = 0; i < 6; ++i) REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+  const auto pngCard = capDir / "card.png";
+  REQUIRE(atlantis_rt_capture_frame_png(rt, pngCard.generic_string().c_str(), &w, &h) == ATLANTIS_RESULT_OK);
+  CHECK(readBytes(pngCard) != readBytes(pngArea));
+
+  // 3. Clear & scene reload clean under Fatal-VVL.
+  REQUIRE(atlantis_rt_set_area_lights(rt, nullptr, 0u) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+  const AtlantisGuid sceneGuid = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
+  REQUIRE(atlantis_rt_load_scene(rt, &sceneGuid) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  std::filesystem::remove_all(capDir, ec);
+  REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
+  atlantis_rt_destroy(rt);
+}

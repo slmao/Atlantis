@@ -187,9 +187,37 @@ struct SurfelGpu {
     uint4  geomAndState;        // x = octNormal16(geoN), y = flags|sticky[5..7]|samples[8..15]|sceneGen[16..23],
                                 // z = lastVisibleFrame, w = lastLitFrame
     uint4  irradianceAndStats;  // xy = half4(irr.rgb, reliability), z = half2(meanLum, meanLumSq),
-                                // w = half2(maxRayShare, safeOriginConf)
+                                // w = bentOctX8 | (bentOctY8<<8) | (bentAo8<<16) | (safeOriginConf8<<24) (Spec 0342)
     float4 originAndPad;        // xyz = cached BOM-checked safe ray origin, w = asfloat(litVersion)
 };
+
+// Spec 0342 / ADR 0376 D1: zero-VRAM bent normal (8+8 oct) + local contact AO (8) + safeOriginConf (8) packing.
+uint packSurfelBentAndConf(float3 bentN, float bentAo, float safeOriginConf) {
+    float2 uv = saturate(octEncode(bentN));
+    uint bx = uint(clamp(round(uv.x * 255.0), 0.0, 255.0));
+    uint by = uint(clamp(round(uv.y * 255.0), 0.0, 255.0));
+    uint ao = uint(clamp(round(saturate(bentAo) * 255.0), 0.0, 255.0));
+    uint sc = uint(clamp(round(saturate(safeOriginConf) * 255.0), 0.0, 255.0));
+    return bx | (by << 8u) | (ao << 16u) | (sc << 24u);
+}
+
+uint updateSurfelSafeOriginConf(uint packed, float safeOriginConf) {
+    uint sc = uint(clamp(round(saturate(safeOriginConf) * 255.0), 0.0, 255.0));
+    return (packed & 0x00FFFFFFu) | (sc << 24u);
+}
+
+float3 unpackSurfelBentNormal(uint packed) {
+    float2 uv = float2(float(packed & 0xFFu), float((packed >> 8u) & 0xFFu)) * (1.0 / 255.0);
+    return octDecode(uv);
+}
+
+float unpackSurfelBentAo(uint packed) {
+    return float((packed >> 16u) & 0xFFu) * (1.0 / 255.0);
+}
+
+float unpackSurfelSafeOriginConf(uint packed) {
+    return float((packed >> 24u) & 0xFFu) * (1.0 / 255.0);
+}
 
 // 256-byte per-frame host-visible parameters buffer for Surfel compute passes.
 struct SurfelParams {
@@ -361,9 +389,12 @@ float4 evaluateScreenProbeIrradiancePacked(StructuredBuffer<uint> indexBuf, Stru
 }
 
 // Per-pixel C1 zero-boundary Surfel reconstruction inside DeferredResolve (b12=surfelTileIndex, b13=surfelPool).
+// Also reconstructs C1-blended Bent Normal + local contact AO from already-fetched irrStats.w (Spec 0342 / ADR 0376 D1).
 float4 evaluateSurfelIrradiance(StructuredBuffer<uint> tileIndexBuf, StructuredBuffer<uint4> surfelPoolBuf,
                                 int2 pixel, float3 worldPos, float3 pixelGeoN, float3 shadingN, float viewDepth,
-                                out float outBlendScale) {
+                                out float outBlendScale, out float3 outBentNormal, out float outBentAo) {
+    outBentNormal = pixelGeoN;
+    outBentAo = 1.0;
     uint tilesX = tileIndexBuf[2];
     uint tilesY = tileIndexBuf[3];
     uint listBase = tileIndexBuf[4];
@@ -384,6 +415,8 @@ float4 evaluateSurfelIrradiance(StructuredBuffer<uint> tileIndexBuf, StructuredB
 
     uint pixLogZ = encodeSurfelLogDepth8(viewDepth, false);
     float3 sumIrr = float3(0.0);
+    float3 sumBentDir = float3(0.0);
+    float sumBentAo = 0.0;
     float sumW = 0.0;
     float sumGeomW = 0.0;
 
@@ -436,6 +469,10 @@ float4 evaluateSurfelIrradiance(StructuredBuffer<uint> tileIndexBuf, StructuredB
 
         float w = geomW * rel;
         sumIrr += irrRel.rgb * w;
+        float sBentAo = unpackSurfelBentAo(irrStats.w);
+        float3 sBentN = unpackSurfelBentNormal(irrStats.w);
+        sumBentDir += sBentN * (max(sBentAo, 0.05) * w);
+        sumBentAo += sBentAo * w;
         sumW += w;
         sumGeomW += geomW;
     }
@@ -447,6 +484,9 @@ float4 evaluateSurfelIrradiance(StructuredBuffer<uint> tileIndexBuf, StructuredB
     float relGate = saturate((avgRel - 0.04) * (1.0 / 0.18));
     float supportConf = saturate(sumGeomW * coverageGain) * relGate;
     if (overflowed) supportConf *= 0.75;
+    float bentLen2 = dot(sumBentDir, sumBentDir);
+    outBentNormal = (isfinite(bentLen2) && bentLen2 > 1e-8) ? (sumBentDir * rsqrt(bentLen2)) : pixelGeoN;
+    outBentAo = saturate(sumBentAo / sumW);
     return float4(max(sumIrr / sumW, float3(0.0)), supportConf);
 }
 
