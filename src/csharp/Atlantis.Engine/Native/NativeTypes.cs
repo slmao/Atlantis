@@ -1346,3 +1346,59 @@ internal unsafe struct NativeFoliageFieldV1
     public byte* DensityRgba8;
     public byte* GroundAlbedoSrgbRgba8;
 }
+
+// 80-byte sequential layout matching AtlantisColorGradingV1 in atlantis_runtime_capi.h (Spec 0342 / C ABI v1.32).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeColorGradingV1
+{
+    public uint StructSize;
+    public uint ToneMapOperator;
+    public float ExposureBiasEv;
+    public float Contrast;
+    public float Saturation;
+    public float Temperature;
+    public float Tint;
+    public float AgxPunchy;
+    public float LiftR;
+    public float LiftG;
+    public float LiftB;
+    public float FogSunInscatter;
+    public float GammaR;
+    public float GammaG;
+    public float GammaB;
+    public uint Flags;
+    public float GainR;
+    public float GainG;
+    public float GainB;
+    public uint Reserved;
+
+    public static NativeColorGradingV1 From(in ColorGradingSettings s)
+    {
+        // Guard zero-initialized default(Vector3) for gamma/gain as identity 1.0.
+        Vector3 gamma = s.GammaRgb == default ? Vector3.One : s.GammaRgb;
+        Vector3 gain = s.GainRgb == default ? Vector3.One : s.GainRgb;
+        return new()
+        {
+            StructSize = (uint)sizeof(NativeColorGradingV1),
+            ToneMapOperator = (uint)s.ToneMapOperator,
+            ExposureBiasEv = s.ExposureBiasEv,
+            Contrast = s.Contrast,
+            Saturation = s.Saturation,
+            Temperature = s.Temperature,
+            Tint = s.Tint,
+            AgxPunchy = s.AgxPunchy,
+            LiftR = s.LiftRgb.X,
+            LiftG = s.LiftRgb.Y,
+            LiftB = s.LiftRgb.Z,
+            FogSunInscatter = s.FogSunInscatter,
+            GammaR = gamma.X,
+            GammaG = gamma.Y,
+            GammaB = gamma.Z,
+            Flags = 0u,
+            GainR = gain.X,
+            GainG = gain.Y,
+            GainB = gain.Z,
+            Reserved = 0u,
+        };
+    }
+}

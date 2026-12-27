@@ -51,6 +51,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     internal bool SupportsEntityEmissiveOverride => _abiMinor >= 30u;
     internal bool SupportsFoliageScatter => _abiMinor >= 31u;
     internal bool SupportsAreaLights => _abiMinor >= 32u;
+    internal bool SupportsColorGrading => _abiMinor >= 33u;
 
     internal static nint ActiveHandle
     {
@@ -1861,6 +1862,29 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         _boundaryCrossings++;
         if (rc != (int)NativeResult.Ok)
             throw new InvalidOperationException($"ClearContactShadows failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void SetColorGrading(in ColorGradingSettings settings)
+    {
+        if (!SupportsColorGrading) return;
+        NativeColorGradingV1 native = NativeColorGradingV1.From(in settings);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_set_color_grading(_handle, &native);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetColorGrading failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void ClearColorGrading()
+    {
+        if (!SupportsColorGrading) return;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_clear_color_grading(_handle);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"ClearColorGrading failed ({(NativeResult)rc}): {LastError()}");
     }
 
     internal void SetGlobalWind(in GlobalWind wind)

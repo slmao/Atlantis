@@ -213,7 +213,11 @@ float4 fragmentMain(Varying input) : SV_Target {
     float3 color = accumulated;
     if (camera.fog.density > 0.0) {
         float fog = heightFogAmount(input.worldPosition);
-        color = color * (1.0 - fog) + camera.fog.color * fog;
+        float3 fogColor = applyFogSunInscattering(
+            camera.fog.color, input.worldPosition, camera.cameraWorldPosition,
+            camera.directionalLightCount, camera.directionalLights[0].direction,
+            camera.directionalLights[0].color, camera.fog.sunInscatter);
+        color = color * (1.0 - fog) + fogColor * fog;
     }
     return float4(color, 1.0);
 }

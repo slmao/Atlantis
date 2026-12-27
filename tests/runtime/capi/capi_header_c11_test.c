@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 32u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 33u) return 6;
   if (ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT != 64u) return 145;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
@@ -242,6 +242,11 @@ int atlantis_capi_c11_check_abi_header(void) {
   CAPI_REQUIRE_FN(atlantis_rt_set_foliage_field, 206);
   CAPI_REQUIRE_FN(atlantis_rt_clear_foliage_field, 207);
   CAPI_REQUIRE_FN(atlantis_rt_set_area_lights, 222);
+  if (sizeof(AtlantisColorGradingV1) != 80u) return 223;
+  if (offsetof(AtlantisColorGradingV1, struct_size) != 0u) return 224;
+  if (offsetof(AtlantisColorGradingV1, fog_sun_inscatter) != 44u) return 225;
+  CAPI_REQUIRE_FN(atlantis_rt_set_color_grading, 226);
+  CAPI_REQUIRE_FN(atlantis_rt_clear_color_grading, 227);
 #undef CAPI_REQUIRE_FN
   return 0;
 }

@@ -122,7 +122,11 @@ float4 fragmentMain(Varying input, bool frontFacing : SV_IsFrontFace) : SV_Targe
         float h = max(input.worldPosition.y - camera.fog.height, 0.0);
         float f = clamp(1.0 - exp(-camera.fog.density * dist * exp(-camera.fog.heightFalloff * h)), 0.0,
                         camera.fog.maxOpacity);
-        color = lerp(color, camera.fog.color, f);
+        float3 fogColor = applyFogSunInscattering(
+            camera.fog.color, input.worldPosition, camera.cameraWorldPosition,
+            camera.directionalLightCount, camera.directionalLights[0].direction,
+            camera.directionalLights[0].color, camera.fog.sunInscatter);
+        color = lerp(color, fogColor, f);
     }
     return float4(color, 1.0);
 }

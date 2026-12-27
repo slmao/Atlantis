@@ -62,7 +62,7 @@ TEST_CASE("Spec 0260 R1/R5: DiffuseGiMode defaults, GPU struct layouts, and 26 M
   CHECK(estBistroHybrid128 < 14ULL * 1024ULL * 1024ULL);
   CHECK(estBistroHybrid128 < kDeferredGiBudget);
 
-  // Spec 0343 / ADR 0377 D2: mobile Forward Near-only preset fits comfortably under 3.0 MiB (~2.82 MiB).
+  // Spec 0345 / ADR 0379 D2: mobile Forward Near-only preset fits comfortably under 3.0 MiB (~2.82 MiB).
   const WorldProbeGridConfig mobile64 = WorldProbeGridConfig::mobileLocal64();
   CHECK(mobile64.useSurfaceCache);
   CHECK(mobile64.romaResolution == 64U);

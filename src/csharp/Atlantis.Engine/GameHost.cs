@@ -1600,6 +1600,10 @@ public static class GameHost
 
         public void ClearAreaLights() => _bridge.SetAreaLights(ReadOnlySpan<NativeAreaLight>.Empty);
 
+        public void SetColorGrading(in ColorGradingSettings settings) => _bridge.SetColorGrading(in settings);
+
+        public void ClearColorGrading() => _bridge.ClearColorGrading();
+
         internal void ResetAfterSceneTransition()
         {
             _count = 0;

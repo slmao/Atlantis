@@ -174,7 +174,7 @@ std::string extractShaderManifest(AAssetManager* mgr, const std::string& interna
     uniqueFiles.insert(entry->fragmentSpirv);
     uniqueFiles.insert(entry->fragmentReflection);
   }
-  // Spec 0343 / ADR 0377 D3: extract mobile Forward ProbeWorld compute shaders tagged "android".
+  // Spec 0345 / ADR 0379 D3: extract mobile Forward ProbeWorld compute shaders tagged "android".
   for (const auto* entry : manifestResult.value().computeEntriesInGroup("android")) {
     uniqueFiles.insert(entry->computeSpirv);
     uniqueFiles.insert(entry->computeReflection);

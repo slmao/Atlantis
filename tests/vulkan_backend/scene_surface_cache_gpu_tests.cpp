@@ -1106,7 +1106,7 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
     CHECK(contScreen.r > contScreen.b * 3.0);
   }
 
-  // Sub-check N (Spec 0343 / ADR 0377): Mobile Forward-path Near-only ProbeWorld GI (mobileLocal64, <= 3.0 MiB VRAM,
+  // Sub-check N (Spec 0345 / ADR 0379): Mobile Forward-path Near-only ProbeWorld GI (mobileLocal64, <= 3.0 MiB VRAM,
   // 0 G-buffers, opaque depth-write preservation, multi-bounce red bleed, Off retirement, and missing-shader fallback).
   {
     const WorldProbeGridConfig mobileCfg = WorldProbeGridConfig::mobileLocal64();

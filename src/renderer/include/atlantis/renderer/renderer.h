@@ -200,6 +200,26 @@ struct ShadowGradeOutput {
   float upper;
 };
 
+// Spec 0342 / ADR 0376: Opt-in filmic tone mapping and analytical color grading in output_transform.
+enum class ToneMapOperator : std::uint32_t {
+  Reinhard = 0,
+  AcesFitted = 1,
+  AgX = 2,
+};
+
+struct FilmicOutput {
+  rhi::Pipeline& pipeline;
+  float exposureBiasEv = 0.0f;
+  float contrast = 1.0f;
+  float saturation = 1.0f;
+  float temperature = 0.0f;
+  float tint = 0.0f;
+  float agxPunchy = 0.0f;
+  std::array<float, 3> liftRgb{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> gammaRgb{1.0f, 1.0f, 1.0f};
+  std::array<float, 3> gainRgb{1.0f, 1.0f, 1.0f};
+};
+
 struct LocalShadowInput {
   rhi::ShadowMap& atlas;
   rhi::Sampler& sampler;
@@ -346,7 +366,9 @@ struct FrameRenderParams {
   std::span<atlantis::rhi::HdrColorTarget* const> transientHdrPool{};
   // Spec 0341 / ADR 0375: optional GPU-instanced procedural foliage scatter (Deferred + Forward).
   const DeferredFoliageScatterInput* foliageScatter = nullptr;
-  // Spec 0343 / ADR 0377: optional Forward-path Near-only ProbeWorld GI (mobile & Forward Low).
+  // Spec 0343 / ADR 0377: optional filmic tone mapping & analytical color grading output transform.
+  const FilmicOutput* filmicOutput = nullptr;
+  // Spec 0345 / ADR 0379: optional Forward-path Near-only ProbeWorld GI (mobile & Forward Low).
   const DeferredProbeWorldGiInput* forwardProbeWorldGi = nullptr;
   std::span<rhi::Pipeline* const> forwardProbeGiPipelines{};
 };

@@ -1,9 +1,8 @@
 <div align="right">📚 <a href="https://github.com/slmao/Atlantis/wiki"><strong>Wiki (English)</strong></a> &nbsp;·&nbsp; 🌐 <a href="https://github.com/slmao/Atlantis/wiki/Home-zh"><strong>中文文档</strong></a></div>
 
 <div align="center">
-  <img src="assets/branding/Atlantis_Logo.png" alt="Atlantis Engine Logo" width="210"/>
-  <h1>Atlantis Engine</h1>
-  <p><strong>Open-Source C++20 &amp; .NET 10 Real-Time 3D Game and Rendering Engine</strong></p>
+  <img src="assets/branding/Atlantis_Banner.png" alt="Atlantis — An open-source 3D game engine built for AI agents to create, playtest, and iterate on games" width="960"/>
+  <p><strong>An open-source 3D game engine built for AI agents to create, playtest, and iterate on games.</strong></p>
   <p>
     <img src="https://img.shields.io/badge/C%2B%2B-20-00599C?style=flat-square&logo=cplusplus&logoColor=white" alt="C++20"/>
     <img src="https://img.shields.io/badge/.NET-10-512BD4?style=flat-square&logo=dotnet&logoColor=white" alt=".NET 10"/>

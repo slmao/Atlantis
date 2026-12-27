@@ -1,9 +1,9 @@
-# ADR 0377: Forward-Path Mobile `ProbeWorld` GI (`mobileLocal64`) & Android Compute Shader Packaging
+# ADR 0379: Forward-Path Mobile `ProbeWorld` GI (`mobileLocal64`) & Android Compute Shader Packaging
 
 - **Status:** Accepted
 - **Date:** 2026-12-27
-- **Spec:** [Spec 0343](../specs/0343-android-lightweight-probe-world-gi.md)
-- **Plan:** [Plan 0343](../plans/0343-android-lightweight-probe-world-gi.md)
+- **Spec:** [Spec 0345](../specs/0345-android-lightweight-probe-world-gi.md)
+- **Plan:** [Plan 0345](../plans/0345-android-lightweight-probe-world-gi.md)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
@@ -19,7 +19,7 @@ Meanwhile, Atlantis already compiles pure-Vulkan-1.0 `ProbeWorld` compute passes
 
 - Admit `GiQualityTier::Low` (and explicit `DiffuseGiMode::ProbeWorld` with `SpecularGiMode::Off`) on `RenderPath::Forward` across Android, Windows, and Linux; keep `Medium` / `High` (`ProbeSurfel` + Hybrid `SpecularGi`) strictly Deferred-only.
 - Execute the existing RenderGraph Near-only `ProbeWorld` compute passes (`nearUpload`, `romaRotate`, `lightSurfaces`, `worldProbeUpdate`) ahead of the Forward Main Pass and bind `deferred/probe_gi/*` (`ATLANTIS_TRANSPARENT_GI=1`, `depthWriteEnabled = true` for opaque/mask, `false` for blend) on `PbrDirectLit` draw items, with graceful fallback to standard Forward shaders for skinned, instanced, or non-`PbrDirectLit` meshes.
-- Keeps **0 G-buffer MRTs**, **+0 new repo shaders**, and **zero C ABI version bump** (`v1.32`), while allowing Windows GPU / Debug Fatal-VVL and Linux CI to execute and verify the exact mobile Forward GI code path.
+- Keeps **0 G-buffer MRTs**, **+0 new repo shaders**, and **zero C ABI version bump** (`v1.33`), while allowing Windows GPU / Debug Fatal-VVL and Linux CI to execute and verify the exact mobile Forward GI code path.
 
 ### D2 — Mobile Near-Only `WorldProbeGridConfig::mobileLocal64()` Preset (`~2.82 MiB` VRAM)
 

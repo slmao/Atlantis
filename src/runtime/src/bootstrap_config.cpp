@@ -212,7 +212,7 @@ void populateShaderArtifactTable(const BootstrapConfig& config, renderer::Render
   const auto& manifest = manifestResult.value();
   shaderSet.artifacts.reserve(manifest.entries.size());
   for (const auto& entry : manifest.entries) {
-    // Spec 0343 / ADR 0377 D3: deferred/probe_gi/* are Forward PBR fragment variants usable without Deferred G-buffers.
+    // Spec 0345 / ADR 0379 D3: deferred/probe_gi/* are Forward PBR fragment variants usable without Deferred G-buffers.
     const bool isForwardProbeGi = entry.id.rfind("deferred/probe_gi/", 0) == 0;
     if (!deferredAllowed && !isForwardProbeGi && entry.id.rfind("deferred/", 0) == 0) continue;
     const auto vSpv = manifest.resolveVertexSpirv(entry.id);

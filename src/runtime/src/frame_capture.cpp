@@ -750,7 +750,27 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     };
     const bool lensActive = variant.camera.camera.lens.active();
     const auto lookLut = prepareLookLutOutput(*lastSeenFormat_, variant.camera.camera);
-    if (lookLut) {
+    const ColorGradingSettings& cg = lightHost_.colorGrading();
+    const renderer::ViewColorGradingSettings viewCg{
+        .toneMapOperator = static_cast<renderer::ToneMapOperator>(cg.toneMapOperator),
+        .exposureBiasEv = cg.exposureBiasEv,
+        .contrast = cg.contrast,
+        .saturation = cg.saturation,
+        .temperature = cg.temperature,
+        .tint = cg.tint,
+        .agxPunchy = cg.agxPunchy,
+        .liftRgb = cg.liftRgb,
+        .gammaRgb = cg.gammaRgb,
+        .gainRgb = cg.gainRgb,
+    };
+    const auto filmic =
+        viewCg.active()
+            ? renderPipeline_->prepareFilmicOutput(*lastSeenFormat_, viewCg, variant.camera.camera.shadowGrade.active(),
+                                                   lookLut.has_value(), lensActive)
+            : std::nullopt;
+    if (filmic) {
+      add(&filmic->pipeline);
+    } else if (lookLut) {
       add(&lookLut->pipeline);
     } else if (variant.camera.camera.shadowGrade.active()) {
       const auto graded =
@@ -1335,6 +1355,24 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
           captureTemporal, activeCam, std::exp2(activeEffects.exposureCompensationEv)));
     }
     const auto lookLut = prepareLookLutOutput(*lastSeenFormat_, active.camera);
+    const ColorGradingSettings& cgExec = lightHost_.colorGrading();
+    const renderer::ViewColorGradingSettings viewCgExec{
+        .toneMapOperator = static_cast<renderer::ToneMapOperator>(cgExec.toneMapOperator),
+        .exposureBiasEv = cgExec.exposureBiasEv,
+        .contrast = cgExec.contrast,
+        .saturation = cgExec.saturation,
+        .temperature = cgExec.temperature,
+        .tint = cgExec.tint,
+        .agxPunchy = cgExec.agxPunchy,
+        .liftRgb = cgExec.liftRgb,
+        .gammaRgb = cgExec.gammaRgb,
+        .gainRgb = cgExec.gainRgb,
+    };
+    const auto filmicOutput =
+        viewCgExec.active()
+            ? renderPipeline_->prepareFilmicOutput(*lastSeenFormat_, viewCgExec, shadowGrade.has_value(),
+                                                   lookLut.has_value(), activeLens.has_value())
+            : std::nullopt;
     const auto* gi = !preparedGi.empty() && preparedGi[i].input ? &*preparedGi[i].input : nullptr;
     const auto* dof = !preparedDof.empty() && preparedDof[i] ? &*preparedDof[i] : nullptr;
 #ifdef ATLANTIS_DEFERRED_FRAME
@@ -1453,6 +1491,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
                          : std::nullopt,
         .vfxParticles = captureLookVfx ? &*captureLookVfx : nullptr,
         .wind = variant.wind,
+        .filmicOutput = filmicOutput ? &*filmicOutput : nullptr,
     });
 #ifdef ATLANTIS_DEFERRED_FRAME
     if (screenshotOverlay) {
@@ -2296,7 +2335,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   if ((allowDeferredGiCapture &&
        (diffuseGiMode_ != DiffuseGiMode::Legacy || specularGiMode_ != SpecularGiMode::Off)) ||
       (!allowDeferredGiCapture && diffuseGiMode_ == DiffuseGiMode::ProbeWorld)) {
-    // Spec 0269 / ADR 0306 D4 & Spec 0343: reuse liveView_'s Deferred/Forward Probe GI resources directly.
+    // Spec 0269 / ADR 0306 D4 & Spec 0345: reuse liveView_'s Deferred/Forward Probe GI resources directly.
     if (device_->waitIdle().isErr()) {
       lifecycle_.markFailed();
       return ResultT::Err(connection::ControlError::CaptureFailed);
@@ -2325,20 +2364,35 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     populateAreaLightGpuScratch();
     const auto captureLightingChange = trackDiffuseGiLightingChange(
         lighting.value(), screenshotSpotData, captureHasEnv && !blackSkyBackground_);
+    auto captureEffects = toRendererEffects(activeCamera->camera, lookLutTexture_.get(), blackSkyBackground_,
+                                            diffuseGiMode_, specularGiMode_,
+                                            renderer::ViewContactShadowSettings{
+                                                lightHost_.contactShadows().strength,
+                                                lightHost_.contactShadows().lengthMeters,
+                                                lightHost_.contactShadows().thicknessMeters,
+                                                lightHost_.contactShadows().distanceScale,
+                                            },
+                                            giQualityTier_.value_or(GiQualityTier::High));
+    captureEffects.waterWetness = waterHost_.primaryWetnessState();
+    const ColorGradingSettings& cgCap = lightHost_.colorGrading();
+    captureEffects.colorGrading = renderer::ViewColorGradingSettings{
+        .toneMapOperator = static_cast<renderer::ToneMapOperator>(cgCap.toneMapOperator),
+        .exposureBiasEv = cgCap.exposureBiasEv,
+        .contrast = cgCap.contrast,
+        .saturation = cgCap.saturation,
+        .temperature = cgCap.temperature,
+        .tint = cgCap.tint,
+        .agxPunchy = cgCap.agxPunchy,
+        .liftRgb = cgCap.liftRgb,
+        .gammaRgb = cgCap.gammaRgb,
+        .gainRgb = cgCap.gainRgb,
+    };
     const renderer::LiveViewPrepareInput prepInput{
         .extent = extent,
         .targetFormat = *lastSeenFormat_,
         .renderPathRequest = renderPathRequest_,
         .camera = toRendererCameraState(camera.value(), activeCamera->worldMatrix, camWorldPos),
-        .effects = toRendererEffects(activeCamera->camera, lookLutTexture_.get(), blackSkyBackground_, diffuseGiMode_,
-                                     specularGiMode_,
-                                     renderer::ViewContactShadowSettings{
-                                         lightHost_.contactShadows().strength,
-                                         lightHost_.contactShadows().lengthMeters,
-                                         lightHost_.contactShadows().thicknessMeters,
-                                         lightHost_.contactShadows().distanceScale,
-                                     },
-                                     giQualityTier_.value_or(GiQualityTier::High)),
+        .effects = captureEffects,
         .hasEnvironment = captureHasEnv,
         .hasDirectionalLight = hasDirectionalLight,
         .localShadowLight = toRendererLocalShadowLight(lighting.value()),
@@ -2819,7 +2873,25 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       captureForwardVfx.emplace(*v);
     }
   }
-  if (activeLensOn) {
+  const ColorGradingSettings& cgShot = lightHost_.colorGrading();
+  const renderer::ViewColorGradingSettings viewCgShot{
+      .toneMapOperator = static_cast<renderer::ToneMapOperator>(cgShot.toneMapOperator),
+      .exposureBiasEv = cgShot.exposureBiasEv,
+      .contrast = cgShot.contrast,
+      .saturation = cgShot.saturation,
+      .temperature = cgShot.temperature,
+      .tint = cgShot.tint,
+      .agxPunchy = cgShot.agxPunchy,
+      .liftRgb = cgShot.liftRgb,
+      .gammaRgb = cgShot.gammaRgb,
+      .gainRgb = cgShot.gainRgb,
+  };
+  const auto captureFilmicOutput =
+      viewCgShot.active()
+          ? renderPipeline_->prepareFilmicOutput(*lastSeenFormat_, viewCgShot, shadowGrade.has_value(),
+                                                 lookLut.has_value(), activeLensOn)
+          : std::nullopt;
+  if (activeLensOn && !captureFilmicOutput) {
     if (auto* lensPipe = renderPipeline_->prepareLensOutputPipeline(*lastSeenFormat_)) {
       outputTransformPipeline = lensPipe;
     }
@@ -2900,6 +2972,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       .vfxParticles = captureForwardVfx ? &*captureForwardVfx : nullptr,
       .wind = screenshotFrameWind,
       .foliageScatter = captureForwardFoliage ? &*captureForwardFoliage : nullptr,
+      .filmicOutput = captureFilmicOutput ? &*captureFilmicOutput : nullptr,
   });
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd,

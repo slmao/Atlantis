@@ -1355,7 +1355,7 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
   if (!explicitConfig.has_value()) {
     const Vec3f span = hasBounds ? (sceneMax - sceneMin) : Vec3f{16.0f, 8.0f, 16.0f};
     if (mobilePreset) {
-      // Spec 0343 / ADR 0377 D2: Near-only mobileLocal64() (~2.82 MiB VRAM, 12x6x12 probes, 64^3 ROMA-2Z).
+      // Spec 0345 / ADR 0379 D2: Near-only mobileLocal64() (~2.82 MiB VRAM, 12x6x12 probes, 64^3 ROMA-2Z).
       cfg = WorldProbeGridConfig::mobileLocal64();
       if (hasBounds && span.x <= 12.0f && span.y <= 8.0f && span.z <= 12.0f) {
         const Vec3f c = (sceneMin + sceneMax) * 0.5f;

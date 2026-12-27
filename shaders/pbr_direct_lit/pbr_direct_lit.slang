@@ -52,7 +52,7 @@ struct FogData {
     float height;
     float heightFalloff;
     float maxOpacity;
-    float _pad;
+    float sunInscatter;
 };
 
 struct CameraUniform {
@@ -411,6 +411,13 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFa
         fogColor = modulateFogColorWithWorldProbe(fogColor, worldDiff, float3(0.0));
 #endif
         color = color * (1.0 - fog) + fogColor * (fog * scatter);
+        if (camera.fog.sunInscatter > 0.0) {
+            color += evaluateFogSunInscatterDelta(
+                         input.worldPosition, camera.cameraWorldPosition,
+                         camera.directionalLightCount, camera.directionalLights[0].direction,
+                         camera.directionalLights[0].color, camera.fog.sunInscatter) *
+                     (fog * scatter);
+        }
     }
 #if defined(ATLANTIS_SSGI)
     float depth = -mul(camera.view, float4(input.worldPosition, 1.0)).z;

@@ -162,7 +162,7 @@ struct alignas(16) FogData {
   float height = 0.0f;                  // offset 16
   float heightFalloff = 0.0f;           // offset 20
   float maxOpacity = 1.0f;              // offset 24
-  float _pad = 0.0f;                    // offset 28 -- explicit, not implicit
+  float sunInscatter = 0.0f;            // offset 28 -- Spec 0342 Mie sun-scatter (0.0 = off)
 };
 static_assert(std::is_standard_layout_v<FogData>);
 static_assert(alignof(FogData) == 16);
@@ -171,7 +171,7 @@ static_assert(offsetof(FogData, density) == 12);
 static_assert(offsetof(FogData, height) == 16);
 static_assert(offsetof(FogData, heightFalloff) == 20);
 static_assert(offsetof(FogData, maxOpacity) == 24);
-static_assert(offsetof(FogData, _pad) == 28);
+static_assert(offsetof(FogData, sunInscatter) == 28);
 static_assert(sizeof(FogData) == 32);
 
 // Plan 0061 Stage 2 (Spec 0061 Revision 1 S2-R1/S2-R3, ADR-0122 D1-D2): the

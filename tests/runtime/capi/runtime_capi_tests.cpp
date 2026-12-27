@@ -2393,7 +2393,7 @@ TEST_CASE("Spec 0338 C ABI v1.28 live headless Deferred GI quality tier switchin
   atlantis_rt_destroy(rt);
 }
 
-TEST_CASE("Spec 0343 C ABI Forward headless runtime admits Low ProbeWorld GI, live Off<->Low switching & refuses Medium..High",
+TEST_CASE("Spec 0345 C ABI Forward headless runtime admits Low ProbeWorld GI, live Off<->Low switching & refuses Medium..High",
           "[runtime_capi][gpu][headless]") {
   AtlantisRuntimeConfig cfg{};
   cfg.struct_size = sizeof(AtlantisRuntimeConfig);
@@ -2427,7 +2427,7 @@ TEST_CASE("Spec 0343 C ABI Forward headless runtime admits Low ProbeWorld GI, li
   REQUIRE(atlantis_rt_capture_frame_png(fwd, offPng.string().c_str(), &outW, &outH) == ATLANTIS_RESULT_OK);
   CHECK((outW == 320u && outH == 180u));
 
-  // Spec 0343 R3: live Off -> Low switch succeeds on Forward; Medium/High remain refused.
+  // Spec 0345 R3: live Off -> Low switch succeeds on Forward; Medium/High remain refused.
   REQUIRE(atlantis_rt_set_gi_quality_tier(fwd, ATLANTIS_GI_QUALITY_LOW) == ATLANTIS_RESULT_OK);
   uint32_t activeTier = 0u;
   REQUIRE(atlantis_rt_get_gi_quality_tier(fwd, &activeTier) == ATLANTIS_RESULT_OK);
@@ -2472,7 +2472,7 @@ TEST_CASE("Spec 0343 C ABI Forward headless runtime admits Low ProbeWorld GI, li
   std::filesystem::remove(lowPng, ec);
 }
 
-TEST_CASE("Spec 0343 C ABI Forward headless runtime direct startup with Low ProbeWorld GI",
+TEST_CASE("Spec 0345 C ABI Forward headless runtime direct startup with Low ProbeWorld GI",
           "[runtime_capi][gpu][headless]") {
   AtlantisRuntimeConfig cfg{};
   cfg.struct_size = sizeof(AtlantisRuntimeConfig);

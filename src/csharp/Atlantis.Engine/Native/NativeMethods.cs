@@ -428,4 +428,10 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_set_area_lights(nint runtime, NativeAreaLight* lights, uint count);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_color_grading(nint runtime, NativeColorGradingV1* settings);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_clear_color_grading(nint runtime);
 }

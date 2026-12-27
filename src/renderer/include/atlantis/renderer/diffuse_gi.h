@@ -448,7 +448,7 @@ struct WorldProbeGridConfig {
     return c;
   }
 
-  // Spec 0343 / ADR 0377 D2: mobile-friendly Near-only 64^3 ROMA-2Z preset (~2.82 MiB GPU VRAM, 864 probes).
+  // Spec 0345 / ADR 0379 D2: mobile-friendly Near-only 64^3 ROMA-2Z preset (~2.82 MiB GPU VRAM, 864 probes).
   [[nodiscard]] static WorldProbeGridConfig mobileLocal64() noexcept {
     WorldProbeGridConfig c{};
     c.gridDims = {12, 6, 12};
@@ -555,7 +555,7 @@ struct SceneSurfaceCacheUpload {
 struct DeferredProbeWorldGiInput {
   rhi::ComputePipeline* romaRotatePipeline = nullptr;  // nullptr or rotatePush.axisMask==0 skips rotation
   rhi::ComputePipeline& worldProbeUpdatePipeline;
-  rhi::Pipeline* resolvePipeline = nullptr;            // null for Forward-only ProbeWorld GI (Spec 0343)
+  rhi::Pipeline* resolvePipeline = nullptr;            // null for Forward-only ProbeWorld GI (Spec 0345)
   rhi::Buffer& bomBuffer;
   rhi::Buffer& axisBuffer;
   rhi::Buffer& romaBuffer;

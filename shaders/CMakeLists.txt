@@ -12,6 +12,8 @@ set(_atlantis_common_ls "${_atlantis_shader_src_root}/common/local_shadow.slang"
 set(_atlantis_common_planar "${_atlantis_shader_src_root}/common/planar_reflection.slang")
 set(_atlantis_common_grade "${_atlantis_shader_src_root}/common/shadow_grade.slang")
 set(_atlantis_common_lut "${_atlantis_shader_src_root}/common/look_lut.slang")
+set(_atlantis_common_filmic "${_atlantis_shader_src_root}/common/filmic_tonemap.slang")
+set(_atlantis_common_aerial_fog "${_atlantis_shader_src_root}/common/aerial_fog.slang")
 set(_atlantis_common_spot "${_atlantis_shader_src_root}/common/local_light_spot.slang")
 set(_atlantis_common_wind "${_atlantis_shader_src_root}/common/vegetation_wind.slang")
 set(_atlantis_common_terrain_splat "${_atlantis_shader_src_root}/common/terrain_splat.slang")
@@ -858,6 +860,16 @@ atlantis_declare_fragment_variant(
   DEFINES ATLANTIS_LOOK_LUT=1
   UNIFORM_STAGES none SAMPLER_COUNT 2 FRAGMENT_PUSH_BYTES 48
   SOURCE_DEPENDENCY "${_atlantis_common_grade}" "${_atlantis_common_lut}"
+  GROUPS core runtime android
+)
+
+atlantis_declare_fragment_variant(
+  ID output_transform_filmic NAME output_transform_filmic SUBDIR output_transform
+  SOURCE "${_atlantis_output_transform_src}"
+  VERTEX_ID output_transform_unorm
+  DEFINES ATLANTIS_FILMIC_GRADE=1
+  UNIFORM_STAGES none SAMPLER_COUNT 2 FRAGMENT_PUSH_BYTES 112
+  SOURCE_DEPENDENCY "${_atlantis_common_grade}" "${_atlantis_common_lut}" "${_atlantis_common_filmic}"
   GROUPS core runtime android
 )
 

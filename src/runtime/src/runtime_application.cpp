@@ -2983,6 +2983,19 @@ void RuntimeApplication::runFrame() {
                                           },
                                           giQualityTier_.value_or(GiQualityTier::High));
   prepareEffects.waterWetness = waterHost_.primaryWetnessState();
+  const ColorGradingSettings& cg = lightHost_.colorGrading();
+  prepareEffects.colorGrading = renderer::ViewColorGradingSettings{
+      .toneMapOperator = static_cast<renderer::ToneMapOperator>(cg.toneMapOperator),
+      .exposureBiasEv = cg.exposureBiasEv,
+      .contrast = cg.contrast,
+      .saturation = cg.saturation,
+      .temperature = cg.temperature,
+      .tint = cg.tint,
+      .agxPunchy = cg.agxPunchy,
+      .liftRgb = cg.liftRgb,
+      .gammaRgb = cg.gammaRgb,
+      .gainRgb = cg.gainRgb,
+  };
   std::uint64_t cameraIdentity = 0;
   if (activeCameraEntity_) {
     cameraIdentity = 14695981039346656037ULL;
@@ -4947,6 +4960,16 @@ const ContactShadowSettings& RuntimeApplication::contactShadows() const noexcept
   return lightHost_.contactShadows();
 }
 
+bool RuntimeApplication::setColorGrading(const ColorGradingSettings& settings) noexcept {
+  return lightHost_.setColorGrading(settings);
+}
+
+void RuntimeApplication::clearColorGrading() noexcept { lightHost_.clearColorGrading(); }
+
+const ColorGradingSettings& RuntimeApplication::colorGrading() const noexcept {
+  return lightHost_.colorGrading();
+}
+
 bool RuntimeApplication::ensureDiffuseGiSurfaceCacheReady() {
   if (diffuseGiSurfaceCache_.has_value() && diffuseGiSurfaceCache_->refusal.empty() &&
       !diffuseGiSurfaceCache_->bomWords.empty()) {
@@ -5014,7 +5037,7 @@ bool RuntimeApplication::ensureDiffuseGiSurfaceCacheReady() {
 
 bool RuntimeApplication::setGiQualityTier(GiQualityTier tier) {
   const auto profile = renderer::giQualityProfile(tier);
-  // Spec 0343 / ADR 0377 D1: Off & Low (Near-only ProbeWorld) run on Forward & Android; Medium/High require Deferred.
+  // Spec 0345 / ADR 0379 D1: Off & Low (Near-only ProbeWorld) run on Forward & Android; Medium/High require Deferred.
   const bool requiresDeferred = (tier == GiQualityTier::Medium || tier == GiQualityTier::High);
 #if defined(__ANDROID__) || !defined(ATLANTIS_DEFERRED_FRAME)
   if (requiresDeferred) return false;
