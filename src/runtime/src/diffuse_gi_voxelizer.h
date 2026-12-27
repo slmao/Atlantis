@@ -67,7 +67,7 @@ struct DynamicVoxelSyncResult {
   std::shared_ptr<StaticVoxelSceneCache> nextCache;
   bool nearDirty = false;
   bool farDirty = false;
-  // Spec 0339 / ADR 0373: incremental dirty classification & world-space dirty union for Near cascade.
+  // Spec 0340 / ADR 0374: incremental dirty classification & world-space dirty union for Near cascade.
   bool nearGeometryDirty = false;
   bool nearMaterialDirty = false;
   bool farGeometryDirty = false;
@@ -77,7 +77,7 @@ struct DynamicVoxelSyncResult {
   std::array<float, 3> nearDirtyMax{0.0f, 0.0f, 0.0f};
 };
 
-// Spec 0339 / ADR 0373: worker-retained Near Surface Cache snapshot enabling dirty-column incremental rebuilds.
+// Spec 0340 / ADR 0374: worker-retained Near Surface Cache snapshot enabling dirty-column incremental rebuilds.
 struct IncrementalNearVoxelState {
   std::uint64_t sceneGeneration = 0;
   atlantis::renderer::WorldProbeGridConfig config{};

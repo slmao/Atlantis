@@ -40,6 +40,7 @@
 #include <atlantis/runtime/lod_host.h>
 #include <atlantis/runtime/ui_render_host.h>
 #include <atlantis/runtime/water_host.h>
+#include <atlantis/runtime/terrain_blend_host.h>
 #include <atlantis/runtime/wind_host.h>
 #include <atlantis/runtime/environment_realization.h>
 #include <atlantis/runtime/exit_reason.h>
@@ -533,6 +534,12 @@ class RuntimeApplication {
   [[nodiscard]] bool setWaterSurfaces(std::span<const WaterSurfaceCommand> surfaces);
   void clearWaterSurfaces() noexcept;
   [[nodiscard]] std::size_t waterSurfaceCount() const noexcept;
+  // Deferred mesh-to-terrain base blending (Spec 0336 R5 / ADR 0370).
+  [[nodiscard]] bool setTerrainBaseBlend(const TerrainBaseBlendConfig& config,
+                                         std::span<const std::uint8_t> heightMaskRgba8,
+                                         std::span<const std::uint8_t> albedoSrgbRgba8);
+  void clearTerrainBaseBlend() noexcept;
+  [[nodiscard]] bool hasTerrainBaseBlend() const noexcept;
   // Renderer-native MeshLodGroup registry (Spec 0283 R3 / ADR 0320 D3).
   [[nodiscard]] atlantis::Result<std::monostate, EntityLifecycleError> registerMeshLodGroup(
       const MeshLodGroupRegistration& registration);
@@ -571,7 +578,7 @@ class RuntimeApplication {
   // Live GI quality tier switching & query (Spec 0338 R3 / ADR 0372 D2).
   [[nodiscard]] bool setGiQualityTier(GiQualityTier tier);
   [[nodiscard]] std::optional<GiQualityTier> giQualityTier() const noexcept { return giQualityTier_; }
-  // Per-entity runtime linear emissive RGB override without mutating immutable Material (Spec 0339 R3 / ADR 0373 D3).
+  // Per-entity runtime linear emissive RGB override without mutating immutable Material (Spec 0340 R3 / ADR 0373 D3).
   [[nodiscard]] Result<std::monostate, EntityLifecycleError> setEntityEmissive(
       const asset_system::EntityGuid& guid, std::optional<std::array<float, 3>> linearRgb);
   [[nodiscard]] Result<std::optional<std::array<float, 3>>, EntityLifecycleError> entityEmissive(
@@ -786,6 +793,7 @@ class RuntimeApplication {
   UiRenderHost uiRenderHost_;
   DecalHost decalHost_;
   WaterHost waterHost_;
+  TerrainBlendHost terrainBlendHost_;
   LodHost lodHost_;
   struct VfxEntityAttachment {
     std::uint64_t instanceHandle = 0U;

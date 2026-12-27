@@ -1253,7 +1253,20 @@ std::string computeCookCacheStamp(const fs::path& projectRoot,
   for (const CookStep* step : sorted) {
     ss << "step=" << step->kind << '|' << step->rootToken << '|' << step->logicalPath << '|' << step->guid << '|'
        << step->colorSpace << '|' << fileStampToken(step->sourcePath) << '\n';
-    if (step->kind == "gltf_import") {
+    if (step->kind == "texture" && step->logicalPath.ends_with(".texarray.txt")) {
+      const std::string listText = readFileText(step->sourcePath);
+      const fs::path parent = step->sourcePath.parent_path();
+      std::istringstream iss(listText);
+      for (std::string line; std::getline(iss, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const auto first = line.find_first_not_of(" \t");
+        if (first == std::string::npos || line[first] == '#') continue;
+        const auto last = line.find_last_not_of(" \t");
+        const std::string sliceRel = line.substr(first, last - first + 1);
+        const fs::path slicePath = fs::path(sliceRel).is_absolute() ? fs::path(sliceRel) : (parent / sliceRel);
+        ss << "  slice=" << sliceRel << '|' << fileStampToken(slicePath) << '\n';
+      }
+    } else if (step->kind == "gltf_import") {
       const std::string gltfBytes = readFileText(step->sourcePath);
       if (auto uris = extractGltfOrGlbExternalUris(step->sourcePath, gltfBytes); uris.isOk()) {
         std::vector<std::string> sortedUris = uris.value();
@@ -1926,7 +1939,8 @@ atlantis::Result<std::string, std::string> resolveStandaloneTextureColorSpace(
   if (ext == ".dds") return R::Ok(std::string{});
   if (ext == ".cube") return R::Ok(std::string("unorm"));
 
-  const std::string stem = toLowerAscii(p.stem().generic_string());
+  std::string stem = toLowerAscii(p.stem().generic_string());
+  if (stem.ends_with(".texarray")) stem.resize(stem.size() - 9u);
   if (stem.ends_with("_unorm") || stem.ends_with("_linear")) return R::Ok(std::string("unorm"));
   if (stem.ends_with("_srgb")) return R::Ok(std::string("srgb"));
 
@@ -1993,6 +2007,13 @@ atlantis::Result<std::vector<CookStep>, std::string> buildCookPlan(const fs::pat
       if (mat.layerAlbedoHeightAtlasAsset.has_value()) colorTexRefs.insert(*mat.layerAlbedoHeightAtlasAsset);
       if (mat.layerNormalAtlasAsset.has_value()) dataTexRefs.insert(*mat.layerNormalAtlasAsset);
       if (mat.layerArmAtlasAsset.has_value()) dataTexRefs.insert(*mat.layerArmAtlasAsset);
+    } else if (mat.kind == as::MaterialKind::PbrTerrainSplatArray) {
+      if (mat.textureAsset != as::AssetGuid{}) dataTexRefs.insert(mat.textureAsset);
+      if (mat.splatWeightMap1Asset.has_value()) dataTexRefs.insert(*mat.splatWeightMap1Asset);
+      if (mat.macroTintMapAsset.has_value()) colorTexRefs.insert(*mat.macroTintMapAsset);
+      if (mat.layerAlbedoHeightArrayAsset.has_value()) colorTexRefs.insert(*mat.layerAlbedoHeightArrayAsset);
+      if (mat.layerNormalArrayAsset.has_value()) dataTexRefs.insert(*mat.layerNormalArrayAsset);
+      if (mat.layerArmArrayAsset.has_value()) dataTexRefs.insert(*mat.layerArmArrayAsset);
     } else {
       if (mat.textureAsset != as::AssetGuid{}) colorTexRefs.insert(mat.textureAsset);
       if (mat.emissiveTextureAsset.has_value()) colorTexRefs.insert(*mat.emissiveTextureAsset);

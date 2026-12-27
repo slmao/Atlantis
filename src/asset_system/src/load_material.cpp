@@ -66,6 +66,8 @@ atlantis::Result<MaterialAssetData, MaterialLoadError> decodeLoadedMaterial(
                        (expected->sourceSchema == kMappedMirrorMaterialSourceSchemaVersion) ||
                    (artifact.schemaVersion == kTerrainSplatMaterialArtifactSchemaVersion) !=
                        (expected->sourceSchema == kTerrainSplatMaterialSourceSchemaVersion) ||
+                   (artifact.schemaVersion == kTerrainSplatArrayMaterialArtifactSchemaVersion) !=
+                       (expected->sourceSchema == kTerrainSplatArrayMaterialSourceSchemaVersion) ||
                    (artifact.schemaVersion == kCombinedMaterialArtifactSchemaVersion) !=
                        (expected->sourceSchema == kCombinedMaterialSourceSchemaVersion))) {
     return ResultT::Err(MaterialLoadError::MetadataArtifactMismatch);
@@ -131,11 +133,19 @@ atlantis::Result<MaterialAssetData, MaterialLoadError> decodeLoadedMaterial(
       artifact.layerAlbedoHeightAtlas != metadata.layerAlbedoHeightAtlas ||
       artifact.layerNormalAtlas != metadata.layerNormalAtlas || artifact.layerArmAtlas != metadata.layerArmAtlas ||
       artifact.heightContrast != metadata.heightContrast || artifact.macroStrength != metadata.macroStrength ||
-      artifact.normalStrength != metadata.normalStrength || artifact.tilingSpace != metadata.tilingSpace) {
+      artifact.normalStrength != metadata.normalStrength || artifact.tilingSpace != metadata.tilingSpace ||
+      artifact.splatWeightMap1 != metadata.splatWeightMap1 ||
+      artifact.layerAlbedoHeightArray != metadata.layerAlbedoHeightArray ||
+      artifact.layerNormalArray != metadata.layerNormalArray || artifact.layerArmArray != metadata.layerArmArray ||
+      artifact.layerCount != metadata.layerCount || artifact.antiTileStrength != metadata.antiTileStrength ||
+      artifact.slopeTriplanarStrength != metadata.slopeTriplanarStrength ||
+      artifact.slopeTriplanarThreshold != metadata.slopeTriplanarThreshold ||
+      artifact.slopeLayerIndex != metadata.slopeLayerIndex) {
     return ResultT::Err(MaterialLoadError::MetadataArtifactMismatch);
   }
   for (std::size_t i = 0; i < 4; ++i) {
-    if (artifact.layerTiling[i] != metadata.layerTiling[i]) {
+    if (artifact.layerTiling[i] != metadata.layerTiling[i] ||
+        artifact.layerTilingHigh[i] != metadata.layerTilingHigh[i]) {
       return ResultT::Err(MaterialLoadError::MetadataArtifactMismatch);
     }
   }
@@ -178,6 +188,16 @@ atlantis::Result<MaterialAssetData, MaterialLoadError> decodeLoadedMaterial(
   data.macroStrength = artifact.macroStrength;
   data.normalStrength = artifact.normalStrength;
   data.tilingSpace = artifact.tilingSpace;
+  data.splatWeightMap1 = artifact.splatWeightMap1;
+  data.layerAlbedoHeightArray = artifact.layerAlbedoHeightArray;
+  data.layerNormalArray = artifact.layerNormalArray;
+  data.layerArmArray = artifact.layerArmArray;
+  for (std::size_t i = 0; i < 4; ++i) data.layerTilingHigh[i] = artifact.layerTilingHigh[i];
+  data.layerCount = artifact.layerCount;
+  data.antiTileStrength = artifact.antiTileStrength;
+  data.slopeTriplanarStrength = artifact.slopeTriplanarStrength;
+  data.slopeTriplanarThreshold = artifact.slopeTriplanarThreshold;
+  data.slopeLayerIndex = artifact.slopeLayerIndex;
   return ResultT::Ok(std::move(data));
 }
 

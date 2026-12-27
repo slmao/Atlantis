@@ -1,16 +1,16 @@
-# Plan 0339: Local Dynamic Occlusion & Dynamic Emissive Incremental Surface Cache (Wave 15A)
+# Plan 0340: Local Dynamic Occlusion & Dynamic Emissive Incremental Surface Cache (Wave 15A)
 
-- **Spec:** [Spec 0339](../specs/0339-incremental-dynamic-surface-cache-and-emissive-gi.md)
-- **ADR:** [ADR 0373](../adr/0373-dirty-column-incremental-voxelization-inframe-upload-and-emissive-override.md)
+- **Spec:** [Spec 0340](../specs/0340-incremental-dynamic-surface-cache-and-emissive-gi.md)
+- **ADR:** [ADR 0374](../adr/0374-dirty-column-incremental-voxelization-inframe-upload-and-emissive-override.md)
 - **Status:** Approved
 - **Author:** AI Agent
-- **Joint Human Review:** Approved (owner, 2026-12-27; joint Spec 0339 + ADR 0373 + Plan 0339 sign-off authorizing implementation through verification and review-ready PR)
+- **Joint Human Review:** Approved (owner, 2026-12-27; joint Spec 0340 + ADR 0374 + Plan 0340 sign-off authorizing implementation through verification and review-ready PR)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
 ## Objective
 
-Implement dirty-column incremental Near voxelization, zero-`waitIdle()` in-frame RenderGraph Surface Cache uploads with dirty-AABB `roma_rotate` culling, and per-entity runtime dynamic emissive overrides across Renderer, Runtime, C ABI `v1.29`, and `Atlantis.Engine` (`+0` new shaders, `+0 B` static VRAM).
+Implement dirty-column incremental Near voxelization, zero-`waitIdle()` in-frame RenderGraph Surface Cache uploads with dirty-AABB `roma_rotate` culling, and per-entity runtime dynamic emissive overrides across Renderer, Runtime, C ABI `v1.30`, and `Atlantis.Engine` (`+0` new shaders, `+0 B` static VRAM).
 
 ## Milestones / Task Breakdown
 
@@ -23,12 +23,12 @@ Implement dirty-column incremental Near voxelization, zero-`waitIdle()` in-frame
    - Extend `DynamicVoxelSyncResult` in `src/runtime/src/diffuse_gi_voxelizer.{h,cpp}` with `nearGeometryDirty`, `nearMaterialDirty`, `farGeometryDirty`, `farMaterialDirty`, and `nearDirtyMin/Max`; ingest `emissiveTexture` representative linear color when present.
    - Implement `IncrementalNearVoxelState` and `updateIncrementalNearVoxelScene()` (`MaterialOnly` and `IncrementalGeometry` fast paths + `Full` fallback) in `src/runtime/src/diffuse_gi_voxelizer.{h,cpp}`.
    - Retain `IncrementalNearVoxelState` in `AsyncDiffuseGiScroller` (`src/runtime/src/diffuse_gi_scroller.{h,cpp}`), coalescing dirty flags and unioned dirty AABBs across queued `CascadeRequest`s.
-3. **M3 — Runtime Emissive Overrides, C ABI `v1.29` & `Atlantis.Engine` (Spec R3; ADR D3):**
+3. **M3 — Runtime Emissive Overrides, C ABI `v1.30` & `Atlantis.Engine` (Spec R3; ADR D3):**
    - Add `entityEmissiveOverrides_` + `setEntityEmissive()` / `entityEmissive()` in `src/runtime/include/atlantis/runtime/runtime_application.h` and `src/runtime/src/runtime_application.cpp`, forwarding overrides to `drawItems` and `syncDynamicDiffuseGi()` and clearing on entity destroy/scene reload.
-   - Bump `ATLANTIS_CAPI_VERSION_MINOR` to `29u` and implement `atlantis_rt_{set,get}_entity_emissive` in `src/runtime/capi/include/atlantis/runtime_capi/atlantis_runtime_capi.h` and `src/runtime/capi/src/runtime_capi.cpp`.
-   - Add `SetEntityEmissive(EntityGuid, Vec3?)` to `IWorldHandle` / `NativeMethods.cs` / `NativeRuntimeBridge.cs` in `src/csharp/Atlantis.Engine/` with selective ABI `>= 1.29` gating.
+   - Bump `ATLANTIS_CAPI_VERSION_MINOR` to `30u` and implement `atlantis_rt_{set,get}_entity_emissive` in `src/runtime/capi/include/atlantis/runtime_capi/atlantis_runtime_capi.h` and `src/runtime/capi/src/runtime_capi.cpp`.
+   - Add `SetEntityEmissive(EntityGuid, Vec3?)` to `IWorldHandle` / `NativeMethods.cs` / `NativeRuntimeBridge.cs` in `src/csharp/Atlantis.Engine/` with selective ABI `>= 1.30` gating.
 4. **M4 — Tests, Verification Gates & Zero-Regression Benchmark (Spec R4):**
-   - Add CPU voxelizer parity & incremental speedup tests, GPU dirty-AABB `roma_rotate` bit-parity + in-frame dynamic occluder & emissive-flip convergence tests (Release + Debug Fatal-VVL), C11 `v1.29` header & live C ABI emissive GI tests, `project_model` version update, and `Atlantis.Engine.Tests` C# tests.
+   - Add CPU voxelizer parity & incremental speedup tests, GPU dirty-AABB `roma_rotate` bit-parity + in-frame dynamic occluder & emissive-flip convergence tests (Release + Debug Fatal-VVL), C11 `v1.30` header & live C ABI emissive GI tests, `project_model` version update, and `Atlantis.Engine.Tests` C# tests.
    - Run all Release, Debug Fatal-VVL, SPIR-V 1.0 purity, Android `arm64-v8a` Clang `-Werror`, docs hygiene, and `build-prof` Bistro `1920×1080` zero-regression checks.
 
 ## Files / Modules Touched (expected)
@@ -62,13 +62,13 @@ Implement dirty-column incremental Near voxelization, zero-`waitIdle()` in-frame
 
 ## Sequencing & Dependencies
 
-`M1` (Renderer + `roma_rotate` + in-frame upload + `DrawItem` override) → `M2` (CPU incremental voxelizer + scroller) → `M3` (Runtime + C ABI `v1.29` + `Atlantis.Engine`) → `M4` (full verification & Bistro benchmark).
+`M1` (Renderer + `roma_rotate` + in-frame upload + `DrawItem` override) → `M2` (CPU incremental voxelizer + scroller) → `M3` (Runtime + C ABI `v1.30` + `Atlantis.Engine`) → `M4` (full verification & Bistro benchmark).
 
 ## Verification Checklist
 
-- [ ] Unit tests: incremental `MaterialOnly` & `IncrementalGeometry` bit-exact parity vs full `recenterVoxelScene()`, dirty AABB clamping, `> 50%` fallback, `capi_header_c11_test` (`v1.29`), `project_model_tests`, `Atlantis.Engine.Tests`, `check_csharp_rules.cmake`.
+- [ ] Unit tests: incremental `MaterialOnly` & `IncrementalGeometry` bit-exact parity vs full `recenterVoxelScene()`, dirty AABB clamping, `> 50%` fallback, `capi_header_c11_test` (`v1.30`), `project_model_tests`, `Atlantis.Engine.Tests`, `check_csharp_rules.cmake`.
 - [ ] Shader manifest & SPIR-V 1.0 purity: `shader_system` (`uniqueVS <= 64`, `totalGfx <= 264`, `uniqueCS <= 18`, Android `65/0`), `spirv-val --target-env vulkan1.0` on `diffuse_gi_roma_rotate.comp.spv`.
-- [ ] GPU & Debug Fatal-VVL tests: dirty-AABB `roma_rotate` bit-parity, zero-`waitIdle()` dynamic occluder & emissive-flip GI convergence (`<= 6` frames), `vulkan_backend -L gpu`, `runtime_capi` (`v1.29` live emissive GI + PNG capture), `0` VVL errors.
+- [ ] GPU & Debug Fatal-VVL tests: dirty-AABB `roma_rotate` bit-parity, zero-`waitIdle()` dynamic occluder & emissive-flip GI convergence (`<= 6` frames), `vulkan_backend -L gpu`, `runtime_capi` (`v1.30` live emissive GI + PNG capture), `0` VVL errors.
 - [ ] Image regression tests: `image_regression -L gpu` (`169/169` pass).
 - [ ] Cross-platform & Docs hygiene: Android `arm64-v8a` Clang `-Werror` clean on all touched TUs; `git diff --check`, LF-only, all relative Markdown links valid.
 - [ ] Performance & VRAM gate: `build-prof` Bistro `1920×1080` confirms `+0 B` static VRAM delta and `<= +0.05 ms` `gpu_span p50` delta across GI tiers.

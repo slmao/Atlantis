@@ -47,7 +47,8 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     internal bool SupportsHeadlessRenderOptions => _abiMinor >= 26u;
     internal bool SupportsWaterV3 => _abiMinor >= 27u;
     internal bool SupportsGiQualityTiers => _abiMinor >= 28u;
-    internal bool SupportsEntityEmissiveOverride => _abiMinor >= 29u;
+    internal bool SupportsTerrainBaseBlend => _abiMinor >= 29u;
+    internal bool SupportsEntityEmissiveOverride => _abiMinor >= 30u;
 
     internal static nint ActiveHandle
     {
@@ -1498,6 +1499,55 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         _boundaryTicks += Stopwatch.GetTimestamp() - t0;
         _boundaryCrossings++;
         return rc == (int)NativeResult.Ok;
+    }
+
+    internal void SetTerrainBaseBlend(in TerrainBaseBlend config, ReadOnlySpan<byte> heightMaskRgba8,
+                                      ReadOnlySpan<byte> albedoSrgbRgba8)
+    {
+        if (!SupportsTerrainBaseBlend) return;
+        long expected = (long)config.Width * config.Height * 4L;
+        if (config.Width < 2u || config.Height < 2u || heightMaskRgba8.Length != expected || albedoSrgbRgba8.Length != expected)
+            throw new ArgumentException("TerrainBaseBlend dimensions or RGBA8 buffer sizes are invalid.");
+        int rc;
+        fixed (byte* hPtr = heightMaskRgba8)
+        fixed (byte* aPtr = albedoSrgbRgba8)
+        {
+            var nativeCfg = new NativeTerrainBaseBlendV1
+            {
+                StructSize = (uint)sizeof(NativeTerrainBaseBlendV1),
+                BoundsMinX = config.BoundsMinXZ.X,
+                BoundsMinZ = config.BoundsMinXZ.Y,
+                BoundsMaxX = config.BoundsMaxXZ.X,
+                BoundsMaxZ = config.BoundsMaxXZ.Y,
+                HeightMinY = config.HeightMinY,
+                HeightMaxY = config.HeightMaxY,
+                BlendHeightMeters = config.BlendHeightMeters,
+                BlendStrength = config.BlendStrength,
+                NoiseScale = config.NoiseScale,
+                ContactDarkening = config.ContactDarkening,
+                Width = config.Width,
+                Height = config.Height,
+                HeightMaskRgba8 = hPtr,
+                AlbedoSrgbRgba8 = aPtr,
+            };
+            long t0 = Stopwatch.GetTimestamp();
+            rc = NativeMethods.atlantis_rt_set_terrain_base_blend(_handle, in nativeCfg);
+            _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+            _boundaryCrossings++;
+        }
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetTerrainBaseBlend({config.Width}x{config.Height}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void ClearTerrainBaseBlend()
+    {
+        if (!SupportsTerrainBaseBlend) return;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_clear_terrain_base_blend(_handle);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"ClearTerrainBaseBlend() failed ({(NativeResult)rc}): {LastError()}");
     }
 
     internal bool RegisterMeshLodGroup(in MeshLodGroupDesc group)

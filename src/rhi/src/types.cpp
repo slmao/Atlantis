@@ -21,7 +21,7 @@ bool operator==(const TextureCreateParams& lhs, const TextureCreateParams& rhs) 
 
 bool operator==(const SampledTextureCreateParams& lhs, const SampledTextureCreateParams& rhs) {
   return lhs.extent == rhs.extent && lhs.format == rhs.format && lhs.dimension == rhs.dimension &&
-         lhs.mipLevelCount == rhs.mipLevelCount;
+         lhs.mipLevelCount == rhs.mipLevelCount && lhs.arrayLayerCount == rhs.arrayLayerCount;
 }
 
 bool operator==(const SamplerCreateParams& lhs, const SamplerCreateParams& rhs) {

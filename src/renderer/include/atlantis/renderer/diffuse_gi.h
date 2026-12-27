@@ -484,7 +484,7 @@ struct WorldProbeGridConfig {
   }
 };
 
-// Spec 0339 / ADR 0373: incremental delta classification for same-generation Near Surface Cache updates.
+// Spec 0340 / ADR 0374: incremental delta classification for same-generation Near Surface Cache updates.
 enum class SurfaceCacheUpdateKind : std::uint8_t {
   Full = 0,
   IncrementalGeometry = 1,
@@ -503,7 +503,7 @@ struct SceneSurfaceCacheUpload {
   std::uint64_t uploadRevision = 0;
   std::string_view refusal;
   std::shared_ptr<SceneSurfaceCacheUpload> farCascade;  // Spec 0284: optional far-field 64x32x64 m cascade
-  // Spec 0339 / ADR 0373: optional incremental Near update metadata (defaults to Full for backward compatibility).
+  // Spec 0340 / ADR 0374: optional incremental Near update metadata (defaults to Full for backward compatibility).
   SurfaceCacheUpdateKind updateKind = SurfaceCacheUpdateKind::Full;
   std::array<float, 3> dirtyWorldMin{0.0f, 0.0f, 0.0f};
   std::array<float, 3> dirtyWorldMax{0.0f, 0.0f, 0.0f};
@@ -553,7 +553,7 @@ struct DeferredProbeWorldGiInput {
   rhi::Sampler* fallbackCubeSampler = nullptr;
   rhi::ResourceState surfaceLitIncoming = rhi::ResourceState::ComputeShaderRead;
   std::uint32_t surfaceRecordCount = 0;
-  // Spec 0339 / ADR 0373: zero-waitIdle in-frame Near Surface Cache transfer spans recorded in RenderGraph.
+  // Spec 0340 / ADR 0374: zero-waitIdle in-frame Near Surface Cache transfer spans recorded in RenderGraph.
   struct NearUploadInput {
     rhi::Buffer* stagingBuffer = nullptr;
     std::size_t bomSrcOffset = 0;
@@ -692,7 +692,7 @@ struct ProbeWorldGiResources {
   std::uint64_t lastCameraIdentity = 0;
   std::uint32_t next = 0;
   std::uint32_t dirtyAxisMask = 0xFFFFU;
-  // Spec 0339 / ADR 0373: dirty world AABB for incremental roma_rotate culling & lazy in-frame Near staging.
+  // Spec 0340 / ADR 0374: dirty world AABB for incremental roma_rotate culling & lazy in-frame Near staging.
   bool romaDirtyAabbActive = false;
   std::array<float, 3> romaDirtyMin{0.0f, 0.0f, 0.0f};
   std::array<float, 3> romaDirtyMax{0.0f, 0.0f, 0.0f};
@@ -800,7 +800,7 @@ struct ProbeWorldGiResources {
 
   // Real-scene compact surface-cache upload (Spec 0265 / ADR 0302).
   [[nodiscard]] bool uploadSceneSurfaceCache(rhi::Device& device, const SceneSurfaceCacheUpload& upload);
-  // Spec 0339 / ADR 0373: zero-waitIdle in-frame Near upload via lazy staging buffer + RenderGraph transfer pass.
+  // Spec 0340 / ADR 0374: zero-waitIdle in-frame Near upload via lazy staging buffer + RenderGraph transfer pass.
   [[nodiscard]] bool stageInFrameNearUpload(rhi::Device& device, const SceneSurfaceCacheUpload& upload);
 
   void writeParams(const WorldProbeParamsGpu& params) noexcept;

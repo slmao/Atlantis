@@ -433,7 +433,8 @@ std::optional<PlanarView> SceneRenderPipeline::preparePlanarReflection(
         const float aboveWater = std::max(0.1f, yMax - waterPlanar->waterLevelY);
         const float horizSpan = std::max(dx * sx, dz * sz);
         visualPriority = aboveWater * std::max(horizSpan, dy * sy);
-        if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat) {
+        if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat ||
+            item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplatArray) {
           visualPriority += 1.0e6f;
         }
       }
@@ -1295,6 +1296,8 @@ class FlatBatchCounter {
       return normal ? 5U : 4U;
     case MaterialPushConstantLayout::PbrTerrainSplat:
       return ibl ? 8U : 6U;
+    case MaterialPushConstantLayout::PbrTerrainSplatArray:
+      return ibl ? 9U : 7U;
   }
   return 0U;
 }
@@ -1349,7 +1352,8 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildInstancedMaterialPipeli
                                                                                    InstancedPassVariant variant,
                                                                                    bool omitEnvironmentSpecular,
                                                                                    bool skinned) {
-  if (material.pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat) return {};
+  if (material.pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat ||
+      material.pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplatArray) return {};
   const bool blend = material.alphaMode() == MaterialAlphaMode::Blend;
   const bool additive = material.alphaMode() == MaterialAlphaMode::Additive;
   const bool transparent = blend || additive;
@@ -1411,6 +1415,7 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildInstancedMaterialPipeli
       }
       break;
     case Layout::PbrTerrainSplat:
+    case Layout::PbrTerrainSplatArray:
       return {};
   }
   if (!vertex || !baseLayout || baseLayout->attributes.empty()) return {};
@@ -1439,6 +1444,7 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildInstancedMaterialPipeli
       case Layout::PbrAnisotropic:
         return 112U;
       case Layout::PbrTerrainSplat:
+      case Layout::PbrTerrainSplatArray:
         return 128U;
     }
     return 0U;
@@ -1482,6 +1488,7 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildInstancedMaterialPipeli
             normal ? &shaders_.pbrAnisotropicIblNormalMap.fragmentSpirv : &shaders_.pbrAnisotropicIbl.fragmentSpirv;
         break;
       case Layout::PbrTerrainSplat:
+      case Layout::PbrTerrainSplatArray:
         return {};
     }
     samplerCount = baseMaterialSamplerCount(material) + (packed ? 1U : 0U) + (occlusion ? 1U : 0U);

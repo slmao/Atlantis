@@ -77,6 +77,7 @@ add_executable(atlantis_runtime_tests
   ui_render_tests.cpp
   decal_host_tests.cpp
   water_host_tests.cpp
+  terrain_blend_host_tests.cpp
   lod_host_tests.cpp
   light_host_tests.cpp
   wind_host_tests.cpp

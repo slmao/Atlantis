@@ -50,7 +50,9 @@ namespace atlantis::asset_system {
 inline constexpr std::uint32_t kTextureArtifactSchemaVersion = 3;
 inline constexpr std::uint32_t kLookLutTextureArtifactSchemaVersion = 4;
 inline constexpr std::uint32_t kAstc4x4TextureArtifactSchemaVersion = 5;  // Spec 0329 / ADR 0363
+inline constexpr std::uint32_t kArrayTextureArtifactSchemaVersion = 6;    // Spec 0336 / ADR 0370
 inline constexpr std::size_t kTextureArtifactHeaderSizeBytes = 40;
+inline constexpr std::size_t kArrayTextureArtifactHeaderSizeBytes = 44;
 inline constexpr std::uint32_t kMaxTextureDimension = 8192;  // 8192*8192*4 = 268,435,456, well within uint32_t
 
 // ceil(width/4) * ceil(height/4) * 16, the exact BC7 payload byte count
@@ -89,7 +91,9 @@ struct DecodedTextureArtifact {
   TextureColorSpace colorSpace = TextureColorSpace::Unorm;
   TextureDataLayout layout = TextureDataLayout::Rgba8;
   std::uint32_t mipCount = 1;  // Spec 0045 (schema v3)
-  std::vector<std::uint8_t> pixelBytes;  // the whole chain, level 0 first
+  bool isArray = false;        // Spec 0336 (schema v6)
+  std::uint32_t arrayLayers = 1;
+  std::vector<std::uint8_t> pixelBytes;  // whole chain (per slice if array), level 0 first
 };
 
 struct TextureArtifactHeader {
@@ -103,6 +107,8 @@ struct TextureContentHeader {
   TextureDataLayout layout;
   std::uint32_t mipCount;
   std::uint32_t pixelPayloadBytes;
+  bool isArray = false;
+  std::uint32_t arrayLayers = 1;
 };
 
 [[nodiscard]] Result<TextureContentHeader, TextureArtifactDecodeError> inspectTextureContentHeader(
@@ -125,6 +131,14 @@ struct TextureContentHeader {
                                                              TextureDataLayout layout, std::uint32_t mipCount,
                                                              const std::uint8_t* pixelBytes,
                                                              std::size_t pixelByteCount);
+
+// Spec 0336: encodes .atex schema v6 (44 B header appending array_layers) with contiguous slice mip chains.
+[[nodiscard]] std::vector<std::byte> encodeTextureArrayArtifact(std::uint32_t width, std::uint32_t height,
+                                                                  std::uint32_t arrayLayers,
+                                                                  TextureColorSpace colorSpace,
+                                                                  TextureDataLayout layout, std::uint32_t mipCount,
+                                                                  const std::uint8_t* pixelBytes,
+                                                                  std::size_t pixelByteCount);
 
 [[nodiscard]] atlantis::Result<DecodedTextureArtifact, TextureArtifactDecodeError> decodeTextureArtifact(
     const std::vector<std::byte>& bytes);

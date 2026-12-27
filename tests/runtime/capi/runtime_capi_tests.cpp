@@ -2417,7 +2417,7 @@ TEST_CASE("Spec 0338 C ABI v1.28 Forward headless runtime refuses Low..High GI q
   atlantis_rt_destroy(fwd);
 }
 
-TEST_CASE("Spec 0339 C ABI v1.29 runtime per-entity emissive override & incremental GI",
+TEST_CASE("Spec 0340 C ABI v1.30 runtime per-entity emissive override & incremental GI",
           "[runtime_capi][gpu][headless]") {
   const AtlantisGuid cubeGuid = makeGuid("05a37f62-c177-43db-a171-5a974592ae42");
   const AtlantisGuid missingGuid = makeGuid("99999999-9999-4999-8999-999999999999");
@@ -2470,7 +2470,7 @@ TEST_CASE("Spec 0339 C ABI v1.29 runtime per-entity emissive override & incremen
   CHECK(outRgb[0] == Catch::Approx(0.0f));
   REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
 
-  const auto capDir = std::filesystem::temp_directory_path() / "atlantis_capi_emissive_gi_v129";
+  const auto capDir = std::filesystem::temp_directory_path() / "atlantis_capi_emissive_gi_v130";
   std::error_code ec;
   std::filesystem::remove_all(capDir, ec);
   std::filesystem::create_directories(capDir, ec);

@@ -753,7 +753,7 @@ TEST_CASE("Spec 0287 R2: syncDynamicVoxelScene handles spawn, despawn, material/
   CHECK(firstSpawn.nextCache->instances.size() == 1U);
 }
 
-TEST_CASE("Spec 0339 R1: dirty-column incremental voxelization matches full rebuild bit-for-bit",
+TEST_CASE("Spec 0340 R1: dirty-column incremental voxelization matches full rebuild bit-for-bit",
           "[runtime][diffuse_gi]") {
   using namespace atlantis::renderer;
   using namespace atlantis::runtime;

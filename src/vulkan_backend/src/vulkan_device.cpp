@@ -2041,9 +2041,11 @@ VulkanDevice::createSampledTexture(const atlantis::rhi::SampledTextureCreatePara
   imageCreateInfo.format = vkFormat;
   imageCreateInfo.extent = VkExtent3D{params.extent.width, params.extent.height, 1};
   const bool isCube = params.dimension == atlantis::rhi::SampledTextureDimension::TextureCube;
+  const bool isArray = params.dimension == atlantis::rhi::SampledTextureDimension::Texture2DArray;
+  const std::uint32_t layerCount = isCube ? 6U : (isArray ? params.arrayLayerCount : 1U);
   imageCreateInfo.flags = isCube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
   imageCreateInfo.mipLevels = params.mipLevelCount;
-  imageCreateInfo.arrayLayers = isCube ? 6U : 1U;
+  imageCreateInfo.arrayLayers = layerCount;
   imageCreateInfo.samples = VK_SAMPLE_COUNT_1_BIT;
   imageCreateInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
   // Shader-sampled, and the copy destination for buildTextureUploadPass()'s
@@ -2102,10 +2104,11 @@ VulkanDevice::createSampledTexture(const atlantis::rhi::SampledTextureCreatePara
   VkImageViewCreateInfo viewCreateInfo{};
   viewCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
   viewCreateInfo.image = image;
-  viewCreateInfo.viewType = isCube ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
+  viewCreateInfo.viewType =
+      isCube ? VK_IMAGE_VIEW_TYPE_CUBE : (isArray ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D);
   viewCreateInfo.format = vkFormat;
   viewCreateInfo.subresourceRange =
-      VkImageSubresourceRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, params.mipLevelCount, 0, isCube ? 6U : 1U};
+      VkImageSubresourceRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, params.mipLevelCount, 0, layerCount};
 
   VkImageView imageView = VK_NULL_HANDLE;
   const VkResult viewResult = vkCreateImageView(device_, &viewCreateInfo, nullptr, &imageView);
@@ -2118,7 +2121,7 @@ VulkanDevice::createSampledTexture(const atlantis::rhi::SampledTextureCreatePara
   nameImageObjects(debugUtils_, device_, image, memory, imageView, params.debugName);
   return ResultT::Ok(
       std::make_unique<VulkanSampledTexture>(device_, image, memory, imageView, params.extent, params.format,
-                                             params.dimension, params.mipLevelCount));
+                                             params.dimension, params.mipLevelCount, layerCount));
 }
 
 // Plan 0024 Milestone 1 (ADR-0068 D-1/D-2): mirrors createOffscreenTarget()/

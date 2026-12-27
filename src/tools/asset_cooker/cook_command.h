@@ -29,6 +29,7 @@ enum class AssetKind {
   StaticMesh,
   Scene,
   Texture,
+  TextureArray,
   Material,
   Environment,
   Vfx,
@@ -68,6 +69,12 @@ struct CookCommandRequest {
   std::string textureUsage;    // "" | "color" | "normal" | "data"
   bool generateMips = false;
   bool strictCompression = false;
+
+  // Spec 0336 R2: cook-texture-array inputs and direct output overrides.
+  std::vector<std::string> arrayInputs;
+  std::string logicalPath;
+  std::string outArtifactPath;
+  std::string outMetaPath;
 
   // Plan 0046 Milestone 2 (Plan 0046 P8): --kind=cook-manifest's inputs.
   std::string importDir;

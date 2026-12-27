@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 29u
+#define ATLANTIS_CAPI_VERSION_MINOR 30u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -992,8 +992,29 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_release_water_texture(AtlantisRuntime* rt,
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_gi_quality_tier(AtlantisRuntime* rt, uint32_t gi_quality_tier);
 ATLANTIS_CAPI_API int32_t atlantis_rt_get_gi_quality_tier(const AtlantisRuntime* rt, uint32_t* out_gi_quality_tier);
 
+/* Spec 0339 / ADR 0373 (ABI v1.29): Deferred mesh-to-terrain base blending. */
+typedef struct AtlantisTerrainBaseBlendV1 {
+  uint32_t struct_size;
+  float bounds_min_xz[2];
+  float bounds_max_xz[2];
+  float height_min_y;
+  float height_max_y;
+  float blend_height_meters;
+  float blend_strength;
+  float noise_scale;
+  float contact_darkening;
+  uint32_t width;
+  uint32_t height;
+  const uint8_t* height_mask_rgba8;
+  const uint8_t* albedo_srgb_rgba8;
+} AtlantisTerrainBaseBlendV1;
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_terrain_base_blend(AtlantisRuntime* rt,
+                                                             const AtlantisTerrainBaseBlendV1* config);
+ATLANTIS_CAPI_API int32_t atlantis_rt_clear_terrain_base_blend(AtlantisRuntime* rt);
+
 /* Per-entity runtime linear emissive RGB override feeding both G-buffer/Forward shading and incremental GI
-   Surface Cache updates (C ABI v1.29, Spec 0339 R3 / ADR 0373 D3). Pass linear_rgb3_or_null = NULL to clear. */
+   Surface Cache updates (C ABI v1.30, Spec 0340 R3 / ADR 0374 D3). Pass linear_rgb3_or_null = NULL to clear. */
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_entity_emissive(AtlantisRuntime* rt, const AtlantisGuid* entity_guid,
                                                           const float* linear_rgb3_or_null);
 ATLANTIS_CAPI_API int32_t atlantis_rt_get_entity_emissive(const AtlantisRuntime* rt, const AtlantisGuid* entity_guid,

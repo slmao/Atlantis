@@ -879,7 +879,7 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
     CHECK(lowDiffBytes < medDiffBytes);
   }
 
-  // 13. Spec 0339 R2: Zero-waitIdle in-frame MaterialOnly (0 roma_rotate) + IncrementalGeometry dirty-AABB roma_rotate
+  // 13. Spec 0340 R2: Zero-waitIdle in-frame MaterialOnly (0 roma_rotate) + IncrementalGeometry dirty-AABB roma_rotate
   // bit-exact parity across all 16 axes + live dynamic occluder blocking reflection.
   {
     const auto uploadGreen = buildRoomSurfaceCache(cfg, slabsGreenBehind, 8U, 30U);

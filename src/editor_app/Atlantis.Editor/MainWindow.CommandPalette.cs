@@ -11,84 +11,70 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 namespace Atlantis.Editor;
 
-// Ctrl+K Quick Command Palette modal + transient status feedback for Scene Editor (Spec 0337 R4).
+// Ctrl+K Quick Command Palette (owned top-level Window to float above Win32 Vulkan HWND) + status toast (Spec 0337 R4).
 public sealed partial class MainWindow
 {
-    private Border? _commandPaletteModal;
-    private readonly TextBox _commandPaletteSearch = new() { PlaceholderText = "Type a command, object, or tool… (Ctrl+K)" };
-    private readonly ListBox _commandPaletteList = new() { MaxHeight = 320 };
+    private const double CommandPaletteWidth = 500;
+    private const double CommandPaletteTopOffset = 72;
+
+    private Window? _commandPaletteWindow;
     private readonly TextBlock _statusEditToast = EditorVisuals.Ellipsis("");
-    private IReadOnlyList<CommandPaletteItem> _paletteAll = Array.Empty<CommandPaletteItem>();
     private bool _commandPaletteOpen;
+    private bool _commandPaletteOpening;
 
-    private Control BuildCommandPaletteOverlay()
+    internal void OpenCommandPalette()
     {
-        _commandPaletteSearch.Classes.Add("workspace-search-inner");
-        AutomationProperties.SetName(_commandPaletteSearch, "Command palette search");
-        AutomationProperties.SetName(_commandPaletteList, "Command palette results");
-        _commandPaletteList.Background = EditorVisuals.Pane;
-        _commandPaletteList.BorderThickness = new Thickness(0);
-        _commandPaletteList.ItemTemplate = new FuncDataTemplate<CommandPaletteItem>((item, _) =>
+        if (PlaytestActive || _leaveInProgress || _recoveryDecision) return;
+        if (_commandPaletteOpen)
         {
-            if (item is null) return new TextBlock();
-            var title = new TextBlock
-            {
-                Text = item.Title, FontSize = 12.5,
-                Foreground = item.Enabled ? EditorVisuals.Ink : EditorVisuals.Subtle,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            var cat = new TextBlock
-            {
-                Text = item.Category, FontSize = 10.5, Foreground = EditorVisuals.Subtle,
-                Margin = new Thickness(8, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center,
-            };
-            Control right = string.IsNullOrEmpty(item.Shortcut)
-                ? new Border()
-                : new Border
-                {
-                    Background = EditorVisuals.Inset,
-                    BorderBrush = EditorVisuals.Line,
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(3),
-                    Padding = new Thickness(5, 1),
-                    Child = new TextBlock
-                    {
-                        Text = item.Shortcut, FontFamily = EditorVisuals.MonoFont,
-                        FontSize = 10.5, Foreground = EditorVisuals.Muted,
-                    },
-                };
-            return EditorVisuals.Columns("*,Auto,Auto", title, cat, right);
-        });
+            CloseCommandPalette();
+            return;
+        }
+        RetireMenuNavigation();
 
-        _commandPaletteSearch.TextChanged += (_, _) => FilterCommandPalette();
-        _commandPaletteSearch.AddHandler(KeyDownEvent, (_, e) =>
+        IReadOnlyList<CommandPaletteItem> all = BuildPaletteCommands();
+        var search = new TextBox { PlaceholderText = "Type a command, object, or tool… (Ctrl+K)" };
+        search.Classes.Add("workspace-search-inner");
+        AutomationProperties.SetName(search, "Command palette search");
+
+        var list = new ListBox
         {
-            if (e.Key == Key.Escape) { CloseCommandPalette(); e.Handled = true; }
-            else if (e.Key == Key.Down && _commandPaletteList.ItemCount > 0)
-            {
-                int next = Math.Min(_commandPaletteList.ItemCount - 1, _commandPaletteList.SelectedIndex + 1);
-                _commandPaletteList.SelectedIndex = next;
-                _commandPaletteList.ScrollIntoView(_commandPaletteList.SelectedItem!);
-                e.Handled = true;
-            }
-            else if (e.Key == Key.Up && _commandPaletteList.ItemCount > 0)
-            {
-                int prev = Math.Max(0, _commandPaletteList.SelectedIndex - 1);
-                _commandPaletteList.SelectedIndex = prev;
-                _commandPaletteList.ScrollIntoView(_commandPaletteList.SelectedItem!);
-                e.Handled = true;
-            }
-            else if (e.Key == Key.Enter)
-            {
-                RunSelectedPaletteCommand();
-                e.Handled = true;
-            }
-        }, RoutingStrategies.Tunnel);
+            MaxHeight = 320,
+            Background = EditorVisuals.Pane,
+            BorderThickness = new Thickness(0),
+            ItemTemplate = BuildCommandPaletteItemTemplate(),
+        };
+        AutomationProperties.SetName(list, "Command palette results");
 
-        _commandPaletteList.DoubleTapped += (_, _) => RunSelectedPaletteCommand();
+        void Filter()
+        {
+            var matches = EditorCommandPalette.Filter(all, search.Text);
+            list.ItemsSource = matches;
+            list.SelectedIndex = matches.Count > 0 ? 0 : -1;
+        }
+
+        void RunSelected()
+        {
+            if (list.SelectedItem is not CommandPaletteItem item || !item.Enabled) return;
+            CloseCommandPalette();
+            item.Execute();
+        }
+
+        search.TextChanged += (_, _) => Filter();
+        list.DoubleTapped += (_, _) => RunSelected();
+        list.PointerReleased += (_, e) =>
+        {
+            if (e.InitialPressMouseButton != MouseButton.Left) return;
+            if ((e.Source as Visual)?.FindAncestorOfType<ListBoxItem>() is { DataContext: CommandPaletteItem { Enabled: true } item })
+            {
+                list.SelectedItem = item;
+                RunSelected();
+            }
+        };
 
         var searchWrap = new Border
         {
@@ -98,7 +84,7 @@ public sealed partial class MainWindow
             Padding = new Thickness(12, 8),
             Child = EditorVisuals.Columns("Auto,*",
                 EditorVisuals.WorkspaceIcon(EditorVisuals.Search, EditorVisuals.Accent, 15),
-                _commandPaletteSearch),
+                search),
         };
         var hint = new Border
         {
@@ -106,71 +92,145 @@ public sealed partial class MainWindow
             BorderBrush = EditorVisuals.Line,
             BorderThickness = new Thickness(0, 1, 0, 0),
             Padding = new Thickness(12, 5),
-            Child = EditorVisuals.Secondary("↑↓ Navigate  ·  Enter Run  ·  Esc Close"),
+            Child = EditorVisuals.Secondary("↑↓ Navigate  ·  Enter / Click Run  ·  Esc Close"),
         };
         var card = new Border
         {
-            Width = 480,
             Background = EditorVisuals.Pane,
             BorderBrush = EditorVisuals.LineStrong,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(8),
             ClipToBounds = true,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 72, 0, 0),
-            Child = EditorVisuals.Stack(0, searchWrap, _commandPaletteList, hint),
+            Child = EditorVisuals.Stack(0, searchWrap, list, hint),
         };
 
-        _commandPaletteModal = new Border
+        // Owned borderless Window renders in its own HWND above the embedded Vulkan child HWND.
+        var win = new Window
         {
-            Background = new SolidColorBrush(Color.FromUInt32(0x7A000000)),
-            Opacity = 0,
-            IsHitTestVisible = false,
-            ZIndex = 60,
-            Child = card,
+            Title = "Quick Command Palette",
+            Width = CommandPaletteWidth,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            ShowInTaskbar = false,
+            WindowDecorations = WindowDecorations.None,
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Background = EditorVisuals.Pane,
+            Content = card,
         };
-        _commandPaletteModal.PointerPressed += (_, e) =>
-        {
-            if (ReferenceEquals(e.Source, _commandPaletteModal)) CloseCommandPalette();
-        };
-        return _commandPaletteModal;
-    }
+        AutomationProperties.SetName(win, "Quick Command Palette");
 
-    internal void OpenCommandPalette()
-    {
-        if (_commandPaletteModal is null || PlaytestActive || _leaveInProgress || _recoveryDecision) return;
-        CloseWorkspaceMenus();
-        _paletteAll = BuildPaletteCommands();
+        win.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.Escape || (e.Key == Key.K && e.KeyModifiers.HasFlag(KeyModifiers.Control)))
+            {
+                CloseCommandPalette();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Down && list.ItemCount > 0)
+            {
+                int next = Math.Min(list.ItemCount - 1, list.SelectedIndex + 1);
+                list.SelectedIndex = next;
+                list.ScrollIntoView(list.SelectedItem!);
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Up && list.ItemCount > 0)
+            {
+                int prev = Math.Max(0, list.SelectedIndex - 1);
+                list.SelectedIndex = prev;
+                list.ScrollIntoView(list.SelectedItem!);
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Enter)
+            {
+                RunSelected();
+                e.Handled = true;
+            }
+        }, RoutingStrategies.Tunnel);
+
+        bool dismissArmed = false;
+        win.Opened += (_, _) => Dispatcher.UIThread.Post(() => dismissArmed = true, DispatcherPriority.Input);
+        win.Deactivated += (_, _) => { if (dismissArmed) CloseCommandPalette(); };
+        win.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_commandPaletteWindow, win))
+            {
+                _commandPaletteWindow = null;
+                _commandPaletteOpen = false;
+            }
+        };
+
+        Filter();
+        double x = Math.Max(16, (Bounds.Width - CommandPaletteWidth) * 0.5);
+        PixelPoint targetPos = this.PointToScreen(new Point(x, CommandPaletteTopOffset));
+        win.Position = targetPos;
+
+        _commandPaletteWindow = win;
         _commandPaletteOpen = true;
-        _commandPaletteSearch.Text = "";
-        FilterCommandPalette();
-        _commandPaletteModal.Opacity = 1;
-        _commandPaletteModal.IsHitTestVisible = true;
-        Dispatcher.UIThread.Post(() => { _commandPaletteSearch.Focus(); _commandPaletteSearch.SelectAll(); }, DispatcherPriority.Loaded);
+        _commandPaletteOpening = true;
+        try
+        {
+            win.Show(this);
+            win.Position = targetPos;
+            win.Activate();
+        }
+        finally
+        {
+            _commandPaletteOpening = false;
+        }
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!ReferenceEquals(_commandPaletteWindow, win)) return;
+            search.Focus();
+            search.SelectAll();
+        }, DispatcherPriority.Loaded);
     }
 
     internal void CloseCommandPalette()
     {
-        if (_commandPaletteModal is null || !_commandPaletteOpen) return;
+        if (_commandPaletteWindow is not { } win) return;
+        _commandPaletteWindow = null;
         _commandPaletteOpen = false;
-        _commandPaletteModal.Opacity = 0;
-        _commandPaletteModal.IsHitTestVisible = false;
+        win.Close();
     }
 
-    private void FilterCommandPalette()
+    // MainWindow.Deactivated fires when the palette window itself activates; avoid self-closing during handoff.
+    private void CloseCommandPaletteIfInactive()
     {
-        var matches = EditorCommandPalette.Filter(_paletteAll, _commandPaletteSearch.Text);
-        _commandPaletteList.ItemsSource = matches;
-        _commandPaletteList.SelectedIndex = matches.Count > 0 ? 0 : -1;
-    }
-
-    private void RunSelectedPaletteCommand()
-    {
-        if (_commandPaletteList.SelectedItem is not CommandPaletteItem item || !item.Enabled) return;
+        if (_commandPaletteOpening || _commandPaletteWindow is not { } win || win.IsActive) return;
         CloseCommandPalette();
-        item.Execute();
     }
+
+    private static IDataTemplate BuildCommandPaletteItemTemplate() => new FuncDataTemplate<CommandPaletteItem>((item, _) =>
+    {
+        if (item is null) return new TextBlock();
+        var title = new TextBlock
+        {
+            Text = item.Title, FontSize = 12.5,
+            Foreground = item.Enabled ? EditorVisuals.Ink : EditorVisuals.Subtle,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var cat = new TextBlock
+        {
+            Text = item.Category, FontSize = 10.5, Foreground = EditorVisuals.Subtle,
+            Margin = new Thickness(8, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center,
+        };
+        Control right = string.IsNullOrEmpty(item.Shortcut)
+            ? new Border()
+            : new Border
+            {
+                Background = EditorVisuals.Inset,
+                BorderBrush = EditorVisuals.Line,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(3),
+                Padding = new Thickness(5, 1),
+                Child = new TextBlock
+                {
+                    Text = item.Shortcut, FontFamily = EditorVisuals.MonoFont,
+                    FontSize = 10.5, Foreground = EditorVisuals.Muted,
+                },
+            };
+        return EditorVisuals.Columns("*,Auto,Auto", title, cat, right);
+    });
 
     private IReadOnlyList<CommandPaletteItem> BuildPaletteCommands()
     {

@@ -15,7 +15,8 @@ Material::Material(std::unique_ptr<atlantis::rhi::Pipeline> pipeline, MaterialPu
                     const atlantis::rhi::SampledTexture* emissiveTexture,
                     const atlantis::rhi::SampledTexture* metallicRoughnessMap,
                     const atlantis::rhi::SampledTexture* occlusionMap, bool mirrorBackfaceNormal,
-                    std::optional<TerrainSplatBinding> terrainSplat) noexcept
+                    std::optional<TerrainSplatBinding> terrainSplat,
+                    std::optional<TerrainSplatArrayBinding> terrainSplatArray) noexcept
     : pipeline_(std::move(pipeline)),
       sampledTexture_(sampledTexture),
       sampler_(sampler),
@@ -36,9 +37,12 @@ Material::Material(std::unique_ptr<atlantis::rhi::Pipeline> pipeline, MaterialPu
       alphaCutoff_(alphaCutoff),
       emissiveTexture_(emissiveTexture), metallicRoughnessMap_(metallicRoughnessMap), occlusionMap_(occlusionMap),
       mirrorBackfaceNormal_(mirrorBackfaceNormal),
-      terrainSplat_(std::move(terrainSplat)) {
+      terrainSplat_(std::move(terrainSplat)),
+      terrainSplatArray_(std::move(terrainSplatArray)) {
   const bool isTerrainSplat = pushConstantLayout_ == MaterialPushConstantLayout::PbrTerrainSplat;
+  const bool isTerrainSplatArray = pushConstantLayout_ == MaterialPushConstantLayout::PbrTerrainSplatArray;
   ATLANTIS_CHECK(isTerrainSplat == terrainSplat_.has_value());
+  ATLANTIS_CHECK(isTerrainSplatArray == terrainSplatArray_.has_value());
   ATLANTIS_CHECK(!isTerrainSplat ||
                  (sampledTexture_ != nullptr && sampler_ != nullptr &&
                   alphaMode_ == MaterialAlphaMode::Opaque && normalMapTexture_ == nullptr &&
@@ -46,6 +50,15 @@ Material::Material(std::unique_ptr<atlantis::rhi::Pipeline> pipeline, MaterialPu
                   !mirrorBackfaceNormal_ && terrainSplat_->macroTintMap != nullptr &&
                   terrainSplat_->layerAlbedoHeightAtlas != nullptr && terrainSplat_->layerNormalAtlas != nullptr &&
                   terrainSplat_->layerArmAtlas != nullptr));
+  ATLANTIS_CHECK(!isTerrainSplatArray ||
+                 (sampledTexture_ != nullptr && sampler_ != nullptr &&
+                  alphaMode_ == MaterialAlphaMode::Opaque && normalMapTexture_ == nullptr &&
+                  emissiveTexture_ == nullptr && metallicRoughnessMap_ == nullptr && occlusionMap_ == nullptr &&
+                  !mirrorBackfaceNormal_ && terrainSplatArray_->splatWeightMap1 != nullptr &&
+                  terrainSplatArray_->macroTintMap != nullptr &&
+                  terrainSplatArray_->layerAlbedoHeightArray != nullptr &&
+                  terrainSplatArray_->layerNormalArray != nullptr && terrainSplatArray_->layerArmArray != nullptr &&
+                  terrainSplatArray_->layerCount >= 1u && terrainSplatArray_->layerCount <= 8u));
   ATLANTIS_CHECK(!mirrorBackfaceNormal_ ||
                  (pushConstantLayout_ == MaterialPushConstantLayout::PbrDirectLit &&
                   alphaMode_ == MaterialAlphaMode::Mask && normalMapTexture_ && clearcoatFactor_ == 0 &&
@@ -98,7 +111,8 @@ atlantis::Result<Material, CreateMaterialError> createMaterial(
     const atlantis::rhi::SampledTexture* emissiveTexture,
     const atlantis::rhi::SampledTexture* metallicRoughnessMap,
     const atlantis::rhi::SampledTexture* occlusionMap, bool mirrorBackfaceNormal,
-    std::optional<TerrainSplatBinding> terrainSplat) {
+    std::optional<TerrainSplatBinding> terrainSplat,
+    std::optional<TerrainSplatArrayBinding> terrainSplatArray) {
   using ResultT = atlantis::Result<Material, CreateMaterialError>;
 
   auto pipelineResult = device.createPipeline(params);
@@ -109,7 +123,8 @@ atlantis::Result<Material, CreateMaterialError> createMaterial(
                                baseColorFactor, metallicFactor, roughnessFactor, environmentBinding, normalMapTexture,
                                clearcoatFactor, clearcoatRoughness, sheenColor, sheenRoughness, anisotropyFactor,
                                anisotropyRotation, emissiveFactor, alphaMode, alphaCutoff, emissiveTexture, metallicRoughnessMap,
-                               occlusionMap, mirrorBackfaceNormal, std::move(terrainSplat)));
+                               occlusionMap, mirrorBackfaceNormal, std::move(terrainSplat),
+                               std::move(terrainSplatArray)));
 }
 
 }  // namespace atlantis::renderer

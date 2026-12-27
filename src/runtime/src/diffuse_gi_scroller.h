@@ -26,7 +26,7 @@ class AsyncDiffuseGiScroller {
     std::array<float, 3> nearTargetCenter{0.0f, 0.0f, 0.0f};
     bool nearSnapCenter = true;
     std::uint64_t nearUploadRevision = 0;
-    // Spec 0339 / ADR 0373: optional dirty-column incremental update metadata (unset -> full Near rebuild).
+    // Spec 0340 / ADR 0374: optional dirty-column incremental update metadata (unset -> full Near rebuild).
     bool nearGeometryDirty = true;
     bool nearMaterialDirty = false;
     bool hasNearDirtyBounds = false;

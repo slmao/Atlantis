@@ -1,9 +1,9 @@
-# ADR 0373: Dirty-Column Incremental Voxelization, In-Frame RenderGraph Upload, and Per-Entity Emissive Override
+# ADR 0374: Dirty-Column Incremental Voxelization, In-Frame RenderGraph Upload, and Per-Entity Emissive Override
 
 - **Status:** Accepted
 - **Date:** 2026-12-27
-- **Spec:** [Spec 0339](../specs/0339-incremental-dynamic-surface-cache-and-emissive-gi.md)
-- **Plan:** [Plan 0339](../plans/0339-incremental-dynamic-surface-cache-and-emissive-gi.md)
+- **Spec:** [Spec 0340](../specs/0340-incremental-dynamic-surface-cache-and-emissive-gi.md)
+- **Plan:** [Plan 0340](../plans/0340-incremental-dynamic-surface-cache-and-emissive-gi.md)
 - **Related:** [ADR 0369](0369-specular-gi-lds-pair-packed-variance-and-two-pass-atrous.md), [ADR 0372](0372-gi-quality-tiers-profile-capi-v1-28-and-quarter-res-specular.md)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
@@ -31,9 +31,9 @@ Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-co
 - On `IncrementalGeometry`, clear `surfaceLitBuffer` from `dirtyRecordOffset` onward (`fillBuffer`) so shifted record indices never sample a neighbor's stale multi-bounce radiance; on `MaterialOnly`, keep `surfaceLitBuffer` intact and set `dirtyAxisMask = 0U` (`0` `roma_rotate` dispatches).
 - Extend `RomaRotatePush` from `32 B` to `64 B` (`dirtyMinAndPad`, `dirtyMaxAndPad`, `flags bit 1`) so `roma_rotate.comp.slang` performs branchless 32-voxel segment AABB culling against `[dirtyMin, dirtyMax]`, preserving bit-exact `romaWords` with `+0` new shaders and pure Vulkan 1.0 `OpCapability Shader`.
 
-### D3 — Per-Entity Dynamic Emissive Override via `DrawItem` & C ABI `v1.29`
+### D3 — Per-Entity Dynamic Emissive Override via `DrawItem` & C ABI `v1.30`
 - Keep `renderer::Material` immutable; carry `emissiveOverride` + `hasEmissiveOverride` on `renderer::DrawItem` (read by PBR push-constant paths in `Renderer`) and store active overrides in `RuntimeApplication::entityEmissiveOverrides_`, forwarded to `syncDynamicDiffuseGi()` so emissive edits trigger `MaterialOnly` patches automatically.
-- Expose `atlantis_rt_{set,get}_entity_emissive` in C ABI `v1.29` (`ATLANTIS_CAPI_VERSION_MINOR = 29u`) and `IWorldHandle.SetEntityEmissive(EntityGuid, Vec3?)` in `Atlantis.Engine` (selectively gated on ABI `>= 1.29`).
+- Expose `atlantis_rt_{set,get}_entity_emissive` in C ABI `v1.30` (`ATLANTIS_CAPI_VERSION_MINOR = 30u`) and `IWorldHandle.SetEntityEmissive(EntityGuid, Vec3?)` in `Atlantis.Engine` (selectively gated on ABI `>= 1.30`).
 
 ## Consequences
 

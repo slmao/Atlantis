@@ -23,6 +23,7 @@ enum class TextureColorSpace {
 // pair into SampledTextureFormat.
 inline constexpr std::uint32_t kLookLutSize = 33;
 inline constexpr std::uint32_t kLookLutAtlasWidth = kLookLutSize * kLookLutSize;
+inline constexpr std::uint32_t kMaxTextureArrayLayers = 64;
 
 enum class TextureDataLayout {
   Rgba8,
@@ -48,6 +49,8 @@ struct TextureAssetData {
   TextureColorSpace colorSpace = TextureColorSpace::Unorm;
   TextureDataLayout layout = TextureDataLayout::Rgba8;
   std::uint32_t mipCount = 1;
+  bool isArray = false;
+  std::uint32_t arrayLayers = 1;
   std::vector<std::uint8_t> pixelBytes;
 };
 

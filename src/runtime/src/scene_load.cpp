@@ -46,7 +46,8 @@ using atlantis::asset_system::CatalogAssetType;
     case CatalogAssetType::Texture:
       return schema == atlantis::asset_system::kTextureArtifactSchemaVersion ||
              schema == atlantis::asset_system::kLookLutTextureArtifactSchemaVersion ||
-             schema == atlantis::asset_system::kAstc4x4TextureArtifactSchemaVersion;
+             schema == atlantis::asset_system::kAstc4x4TextureArtifactSchemaVersion ||
+             schema == atlantis::asset_system::kArrayTextureArtifactSchemaVersion;
     case CatalogAssetType::Material:
       return schema == atlantis::asset_system::kMaterialArtifactSchemaVersion ||
              schema == atlantis::asset_system::kMappedMaterialArtifactSchemaVersion ||
@@ -54,7 +55,8 @@ using atlantis::asset_system::CatalogAssetType;
              schema == atlantis::asset_system::kCombinedMaterialArtifactSchemaVersion ||
              schema == atlantis::asset_system::kMirrorMaterialArtifactSchemaVersion ||
              schema == atlantis::asset_system::kMappedMirrorMaterialArtifactSchemaVersion ||
-             schema == atlantis::asset_system::kTerrainSplatMaterialArtifactSchemaVersion;
+             schema == atlantis::asset_system::kTerrainSplatMaterialArtifactSchemaVersion ||
+             schema == atlantis::asset_system::kTerrainSplatArrayMaterialArtifactSchemaVersion;
     case CatalogAssetType::Scene:
       return schema == atlantis::asset_system::kSceneArtifactSchemaVersion ||
              schema == atlantis::asset_system::kSceneEnvironmentArtifactSchemaVersion ||
@@ -303,7 +305,11 @@ struct LoadedDependencies {
         usesManagedDataMapInOtherSlot(materialAssetData.macroTintMap) ||
         usesManagedDataMapInOtherSlot(materialAssetData.layerAlbedoHeightAtlas) ||
         usesManagedDataMapInOtherSlot(materialAssetData.layerNormalAtlas) ||
-        usesManagedDataMapInOtherSlot(materialAssetData.layerArmAtlas)) {
+        usesManagedDataMapInOtherSlot(materialAssetData.layerArmAtlas) ||
+        usesManagedDataMapInOtherSlot(materialAssetData.splatWeightMap1) ||
+        usesManagedDataMapInOtherSlot(materialAssetData.layerAlbedoHeightArray) ||
+        usesManagedDataMapInOtherSlot(materialAssetData.layerNormalArray) ||
+        usesManagedDataMapInOtherSlot(materialAssetData.layerArmArray)) {
       ATLANTIS_LOG_ERROR("Managed data map is used in another material slot");
       return ResultT::Err(RuntimeInitError::SceneDependencyLoadFailed);
     }
@@ -375,6 +381,58 @@ struct LoadedDependencies {
       if (const auto err =
               loadTerrainTex(materialAssetData.layerArmAtlas, as::TextureColorSpace::Unorm, "layer_arm_atlas"))
         return ResultT::Err(*err);
+    }
+    if (materialAssetData.kind == atlantis::asset_system::MaterialKind::PbrTerrainSplatArray) {
+      const auto& splatWeight0 = textureOf(materialAssetData.textureAsset);
+      if (splatWeight0.colorSpace != as::TextureColorSpace::Unorm || splatWeight0.isArray) {
+        ATLANTIS_LOG_ERROR("PbrTerrainSplatArray splat weight map 0 must be 2D Unorm");
+        return ResultT::Err(RuntimeInitError::SceneDependencyLoadFailed);
+      }
+      const auto loadTerrainArrayTex = [&](as::AssetId texId, as::TextureColorSpace expectedSpace, bool expectArray,
+                                           std::uint32_t minLayers,
+                                           const char* roleName) -> std::optional<RuntimeInitError> {
+        if (!haveTexture(texId)) {
+          auto resolved = resolveDependency(catalog, texId, CatalogAssetType::Texture);
+          if (resolved.isErr()) return resolved.error();
+          const AssetCatalogRecord* entry = resolved.value();
+          auto decoded = as::loadTextureAsset(entry->artifact, entry->metadata);
+          if (decoded.isErr()) {
+            ATLANTIS_LOG_ERROR("loadTextureAsset() failed for PbrTerrainSplatArray {} texture", roleName);
+            return RuntimeInitError::SceneDependencyLoadFailed;
+          }
+          textureDataMap.emplace(texId, std::move(decoded.value()));
+        }
+        const auto& tex = textureOf(texId);
+        if (tex.colorSpace != expectedSpace || tex.isArray != expectArray ||
+            (expectArray && tex.arrayLayers < minLayers)) {
+          ATLANTIS_LOG_ERROR("PbrTerrainSplatArray {} texture format/dimension/layer count mismatch", roleName);
+          return RuntimeInitError::SceneDependencyLoadFailed;
+        }
+        return std::nullopt;
+      };
+      if (materialAssetData.splatWeightMap1 != 0) {
+        if (const auto err = loadTerrainArrayTex(materialAssetData.splatWeightMap1, as::TextureColorSpace::Unorm, false,
+                                                 1u, "splat_weight_map_1")) {
+          return ResultT::Err(*err);
+        }
+      }
+      if (const auto err = loadTerrainArrayTex(materialAssetData.macroTintMap, as::TextureColorSpace::Srgb, false, 1u,
+                                               "macro_tint_map")) {
+        return ResultT::Err(*err);
+      }
+      const std::uint32_t reqLayers = static_cast<std::uint32_t>(materialAssetData.layerCount);
+      if (const auto err = loadTerrainArrayTex(materialAssetData.layerAlbedoHeightArray, as::TextureColorSpace::Srgb,
+                                               true, reqLayers, "layer_albedo_height_array")) {
+        return ResultT::Err(*err);
+      }
+      if (const auto err = loadTerrainArrayTex(materialAssetData.layerNormalArray, as::TextureColorSpace::Unorm, true,
+                                               reqLayers, "layer_normal_array")) {
+        return ResultT::Err(*err);
+      }
+      if (const auto err = loadTerrainArrayTex(materialAssetData.layerArmArray, as::TextureColorSpace::Unorm, true,
+                                               reqLayers, "layer_arm_array")) {
+        return ResultT::Err(*err);
+      }
     }
 
     // Plan 0029 Section P8 (ADR-0074 Section 1 item 6): the optional
@@ -488,6 +546,10 @@ struct LoadedDependencies {
     referenceTexture(materialAssetData.layerAlbedoHeightAtlas);
     referenceTexture(materialAssetData.layerNormalAtlas);
     referenceTexture(materialAssetData.layerArmAtlas);
+    referenceTexture(materialAssetData.splatWeightMap1);
+    referenceTexture(materialAssetData.layerAlbedoHeightArray);
+    referenceTexture(materialAssetData.layerNormalArray);
+    referenceTexture(materialAssetData.layerArmArray);
     materialDataMap.emplace(distinctMaterialIds[i], materialAssetData);
   }
 

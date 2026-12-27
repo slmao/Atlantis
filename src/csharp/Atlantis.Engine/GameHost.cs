@@ -196,6 +196,7 @@ public static class GameHost
         var ui = new LiveUiView(bridge);
         var decals = new LiveDecalView(bridge);
         var water = new LiveWaterView(bridge);
+        var terrainBlend = new LiveTerrainBlendView(bridge);
         var lod = new LiveLodView(bridge);
         var vfx = new LiveVfxView(bridge);
         var lights = new LiveLightView(bridge);
@@ -217,7 +218,7 @@ public static class GameHost
             ? new PlaytestTrace() : null;
         IPlaytestTrace traceView = activeTrace is not null ? activeTrace : EmptyPlaytestTrace.Instance;
         var diagnostics = new LiveRenderDiagnostics(bridge, options.PresentMode, hud, decals, water, vfx, lights);
-        var context = new LiveGameContext(bridge, world, commands, animations, hud, ui, decals, water, lod, vfx, lights, wind, audio, scenes, saves, input, actions, components, events, assets, traceView, diagnostics, loop);
+        var context = new LiveGameContext(bridge, world, commands, animations, hud, ui, decals, water, terrainBlend, lod, vfx, lights, wind, audio, scenes, saves, input, actions, components, events, assets, traceView, diagnostics, loop);
         InputReplayWriter? replayWriter = hasRecord ? new InputReplayWriter(options.SceneGuid, loop.FixedDeltaTime) : null;
 
         int exitCode = ExitOk;
@@ -1161,7 +1162,7 @@ public static class GameHost
         private readonly NativeRuntimeBridge _bridge;
         private readonly FixedStepLoop _loop;
 
-        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IUiView ui, IDecalView decals, IWaterView water, ILodView lod, IVfxView vfx, ILightView lights, IWindView wind, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader assets, IPlaytestTrace trace, IRenderDiagnostics diagnostics, FixedStepLoop loop)
+        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IUiView ui, IDecalView decals, IWaterView water, ITerrainBlendView terrainBlend, ILodView lod, IVfxView vfx, ILightView lights, IWindView wind, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader assets, IPlaytestTrace trace, IRenderDiagnostics diagnostics, FixedStepLoop loop)
         {
             _bridge = bridge;
             World = world;
@@ -1171,6 +1172,7 @@ public static class GameHost
             Ui = ui;
             Decals = decals;
             Water = water;
+            TerrainBlend = terrainBlend;
             Lod = lod;
             Vfx = vfx;
             Lights = lights;
@@ -1196,6 +1198,7 @@ public static class GameHost
         public IUiView Ui { get; }
         public IDecalView Decals { get; }
         public IWaterView Water { get; }
+        public ITerrainBlendView TerrainBlend { get; }
         public ILodView Lod { get; }
         public IVfxView Vfx { get; }
         public ILightView Lights { get; }
@@ -1343,6 +1346,28 @@ public static class GameHost
                 _bridge.SetWaterSurfacesV2(_count == 0 ? ReadOnlySpan<NativeWaterSurfaceV2>.Empty : _bufferV2.AsSpan(0, _count));
             else
                 _bridge.SetWaterSurfaces(_count == 0 ? ReadOnlySpan<NativeWaterSurface>.Empty : _buffer.AsSpan(0, _count));
+        }
+    }
+
+    private sealed class LiveTerrainBlendView : ITerrainBlendView
+    {
+        private readonly NativeRuntimeBridge _bridge;
+        private bool _active;
+
+        public LiveTerrainBlendView(NativeRuntimeBridge bridge) => _bridge = bridge;
+
+        public bool IsActive => _active;
+
+        public void SetBaseBlend(in TerrainBaseBlend config, ReadOnlySpan<byte> heightMaskRgba8, ReadOnlySpan<byte> albedoSrgbRgba8)
+        {
+            _bridge.SetTerrainBaseBlend(in config, heightMaskRgba8, albedoSrgbRgba8);
+            _active = _bridge.SupportsTerrainBaseBlend;
+        }
+
+        public void Clear()
+        {
+            _bridge.ClearTerrainBaseBlend();
+            _active = false;
         }
     }
 

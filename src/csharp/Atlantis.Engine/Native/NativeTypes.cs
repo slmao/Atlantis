@@ -1212,3 +1212,23 @@ internal struct NativeWaterSurfaceV3
         CausticsScale = surface.CausticsScale,
     };
 }
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeTerrainBaseBlendV1
+{
+    public uint StructSize;
+    public float BoundsMinX;
+    public float BoundsMinZ;
+    public float BoundsMaxX;
+    public float BoundsMaxZ;
+    public float HeightMinY;
+    public float HeightMaxY;
+    public float BlendHeightMeters;
+    public float BlendStrength;
+    public float NoiseScale;
+    public float ContactDarkening;
+    public uint Width;
+    public uint Height;
+    public byte* HeightMaskRgba8;
+    public byte* AlbedoSrgbRgba8;
+}

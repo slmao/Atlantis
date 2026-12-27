@@ -86,8 +86,11 @@ inline constexpr std::uint32_t kMappedMirrorMaterialArtifactSchemaVersion = 14;
 // Spec 0313 / ADR 0347: v9 header (124 B) + 4 AssetIds (32 B) + layerTiling[4] (16 B) +
 // heightContrast/macroStrength/normalStrength (12 B) + tilingSpace (4 B) = 188 B.
 inline constexpr std::uint32_t kTerrainSplatMaterialArtifactSchemaVersion = 15;
+// Spec 0336 / ADR 0370: v9 header (124 B) + 5 AssetIds (40 B) + 8 tilings (32 B) + 6 floats (24 B) + 3 u32s (12 B) = 232 B.
+inline constexpr std::uint32_t kTerrainSplatArrayMaterialArtifactSchemaVersion = 16;
 inline constexpr std::size_t kMaterialArtifactHeaderSizeBytes = 124;
 inline constexpr std::size_t kTerrainSplatMaterialArtifactSizeBytes = 188;
+inline constexpr std::size_t kTerrainSplatArrayMaterialArtifactSizeBytes = 232;
 inline constexpr float kDefaultTerrainLayerTiling[4] = {0.2f, 0.2f, 0.2f, 0.2f};
 
 // The value encodeMaterialArtifact()'s trailing emissive argument
@@ -149,6 +152,17 @@ struct DecodedMaterialArtifact {
   float macroStrength = 1.0f;
   float normalStrength = 1.0f;
   MaterialTerrainTilingSpace tilingSpace = MaterialTerrainTilingSpace::WorldXz;
+  // Spec 0336 / ADR 0370: PbrTerrainSplatArray artifact fields (schema 16, inert on v9..v15).
+  AssetId splatWeightMap1 = 0;
+  AssetId layerAlbedoHeightArray = 0;
+  AssetId layerNormalArray = 0;
+  AssetId layerArmArray = 0;
+  float layerTilingHigh[4] = {0.2f, 0.2f, 0.2f, 0.2f};
+  std::uint32_t layerCount = 4;
+  float antiTileStrength = 0.0f;
+  float slopeTriplanarStrength = 0.0f;
+  float slopeTriplanarThreshold = 0.72f;
+  std::uint32_t slopeLayerIndex = 0;
 };
 
 // kind/textureAsset/filter/addressMode/baseColorFactor/metallicFactor/
@@ -183,6 +197,9 @@ struct DecodedMaterialArtifact {
                                                              float normalStrength = 1.0f,
                                                              MaterialTerrainTilingSpace tilingSpace =
                                                                  MaterialTerrainTilingSpace::WorldXz);
+
+// Spec 0336: encodes PbrTerrainSplatArray (schema 16, 232 B) or delegates other kinds cleanly.
+[[nodiscard]] std::vector<std::byte> encodeMaterialArtifact(const MaterialAssetData& data);
 
 [[nodiscard]] atlantis::Result<DecodedMaterialArtifact, MaterialArtifactDecodeError> decodeMaterialArtifact(
     const std::vector<std::byte>& bytes);

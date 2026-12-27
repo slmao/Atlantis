@@ -204,6 +204,8 @@ enum class TextureCookError {
   BlockDataSizeMismatch,  // blockByteCount != the mip chain's byte count
   // Spec 0045: mipCount 0, or more levels than the dimensions have.
   InvalidMipCount,
+  // Spec 0336: Texture2DArray layer count outside 1..kMaxTextureArrayLayers.
+  InvalidArrayLayerCount,
 };
 
 // decodeTextureArtifact()'s own conditions -- never assumes a
@@ -220,6 +222,7 @@ enum class TextureArtifactDecodeError {
   // Spec 0038 (schema v2's appended data_layout field).
   UnknownDataLayout,
   NonAlignedDimensions,  // Bc7 layout with a non-4-aligned base mip
+  UnsupportedArrayLayerCount,
 };
 
 enum class TextureLoadError {

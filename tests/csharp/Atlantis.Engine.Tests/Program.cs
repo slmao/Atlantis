@@ -190,6 +190,9 @@ internal static class Program
                 case "lights-and-wind":
                     TestLightsAndWindHeadless();
                     break;
+                case "terrain-blend-spline":
+                    TestTerrainBlendAndSplineHeadless();
+                    break;
                 case "live-lights-and-wind":
                     TestLiveLightsAndWind(opts);
                     break;
@@ -8901,7 +8904,7 @@ internal static class Program
         ExpectTierFailure(RenderPath.Deferred, DiffuseGiMode.Legacy, SpecularGiMode.Hybrid, GiQualityTier.Medium,
             "cannot be combined");
 
-        // Spec 0339 R3: IWorldView default per-entity emissive override methods (backward compatible with mocks/v1.28).
+        // Spec 0340 R3: IWorldView default per-entity emissive override methods (backward compatible with mocks/v1.29).
         {
             IWorldView dummyWorld = new MockEmissiveWorld();
             var e = EntityGuid.Parse("11111111-2222-3333-4444-555555555555");
@@ -9954,6 +9957,48 @@ internal static class Program
         {
             try { Directory.Delete(tmpDir, recursive: true); } catch { }
         }
+    }
+
+    private static void TestTerrainBlendAndSplineHeadless()
+    {
+        var view = new HeadlessTerrainBlendView();
+        Assert(!view.IsActive, "Expected inactive initially");
+        var cfg = TerrainBaseBlend.Create(new Vector2(-100f, -100f), new Vector2(100f, 100f), -4f, 12f, 4u, 4u,
+            blendHeightMeters: 0.7f, blendStrength: 0.85f, noiseScale: 0.3f, contactDarkening: 0.25f);
+        byte[] hMap = new byte[4 * 4 * 4];
+        byte[] aMap = new byte[4 * 4 * 4];
+        TerrainSplineUtility.EncodeHeightMaskRgba8(4.0f, -4f, 12f, 1.0f, hMap.AsSpan(0, 4));
+        int decodedQ = (hMap[0] << 8) | hMap[1];
+        Assert(Math.Abs(decodedQ - 32768) <= 1, $"Expected mid height ~32768, got {decodedQ}");
+        Assert(hMap[3] == 255, "Expected full mask");
+        view.SetBaseBlend(in cfg, hMap, aMap);
+        Assert(view.IsActive && view.LastHeightMaskBytes == 64 && view.LastAlbedoBytes == 64, "Expected active blend view");
+        view.Clear();
+        Assert(!view.IsActive, "Expected cleared blend view");
+
+        ReadOnlySpan<Vector2> ctrl = stackalloc Vector2[]
+        {
+            new(-10f, 0f), new(0f, 0f), new(10f, 4f), new(20f, 4f)
+        };
+        Span<Vector2> sampled = stackalloc Vector2[3 * 8 + 1];
+        int count = TerrainSplineUtility.SampleCatmullRom(ctrl, 8, sampled);
+        Assert(count == 25, $"Expected 25 spline samples, got {count}");
+        Assert(Vector2.Distance(sampled[0], ctrl[0]) < 1e-4f && Vector2.Distance(sampled[count - 1], ctrl[3]) < 1e-4f,
+            "Spline endpoints must interpolate control endpoints");
+
+        // Warm up and verify 0 B steady-state allocation over 10,000 queries.
+        _ = TerrainSplineUtility.DistanceToPolyline(new Vector2(0f, 1f), sampled.Slice(0, count));
+        _ = TerrainSplineUtility.SmoothBandWeight(1.5f, 1.0f, 2.0f);
+        long allocStart = GC.GetAllocatedBytesForCurrentThread();
+        float acc = 0f;
+        for (int i = 0; i < 10_000; ++i)
+        {
+            float d = TerrainSplineUtility.DistanceToPolyline(new Vector2(-5f + (i & 15), 1.25f), sampled.Slice(0, count));
+            acc += TerrainSplineUtility.SmoothBandWeight(d, 1.5f, 2.0f);
+        }
+        long allocBytes = GC.GetAllocatedBytesForCurrentThread() - allocStart;
+        Assert(acc > 0f && allocBytes == 0L, $"Expected 0 B steady-state spline alloc, got {allocBytes} B");
+        Console.WriteLine("PASS engine terrain-blend-spline (0 B steady-state alloc across 10,000 spline queries)");
     }
 
     private sealed class MockEmissiveWorld : IWorldView

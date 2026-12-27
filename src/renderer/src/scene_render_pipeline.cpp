@@ -42,6 +42,8 @@ std::uint32_t baseSampledTextureBindingCount(const Material& material) noexcept 
       return ibl ? 4U : 3U;
     case MaterialPushConstantLayout::PbrTerrainSplat:
       return ibl ? 8U : 6U;
+    case MaterialPushConstantLayout::PbrTerrainSplatArray:
+      return ibl ? 9U : 7U;
   }
   ATLANTIS_CHECK_MSG(false, "unreachable MaterialPushConstantLayout");
   return 0U;
@@ -461,6 +463,13 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildMaterialVariantPipeline
         select(shaders_.pbrTerrainSplatDirectLit, shaders_.pbrTerrainSplatDirectLit.fragmentSpirv, 128);
       }
       break;
+    case Layout::PbrTerrainSplatArray:
+      if (ibl) {
+        select(shaders_.pbrTerrainSplatArrayIbl, shaders_.pbrTerrainSplatArrayIbl.fragmentSpirv, 128);
+      } else {
+        select(shaders_.pbrTerrainSplatArrayDirectLit, shaders_.pbrTerrainSplatArrayDirectLit.fragmentSpirv, 128);
+      }
+      break;
   }
 
   std::optional<Words> receiverVertex;
@@ -493,6 +502,7 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildMaterialVariantPipeline
         shader = "pbr_anisotropic_ibl";
         break;
       case Layout::PbrTerrainSplat:
+      case Layout::PbrTerrainSplatArray:
         return {};
     }
     if (normal) shader += "_normal_map";
@@ -550,6 +560,8 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildMaterialVariantPipeline
       count = 2U + (normal ? 1U : 0U) + (packed ? 1U : 0U) + (occlusion ? 1U : 0U);
     } else if (material.pushConstantLayout() == Layout::PbrTerrainSplat) {
       count = 5U;
+    } else if (material.pushConstantLayout() == Layout::PbrTerrainSplatArray) {
+      count = 6U;
     }
     if (material.pushConstantLayout() == Layout::ObjectToWorldOnly && material.isLitTextured() &&
         request.deferredPointReceiver) {
@@ -1127,7 +1139,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
                              pw.farUploadedRevision != farUpload->uploadRevision);
       if (pw.useSurfaceCache && (nearDirty || farDirty)) {
         bool uploaded = false;
-        // Spec 0339 / ADR 0373: prefer zero-waitIdle in-frame RenderGraph Near upload on same-generation refreshes.
+        // Spec 0340 / ADR 0374: prefer zero-waitIdle in-frame RenderGraph Near upload on same-generation refreshes.
         if (sameGenNearRefresh && !farDirty &&
             pw.config.romaResolution == input.diffuseGiSurfaceCache->config.romaResolution) {
           uploaded = pw.stageInFrameNearUpload(*device_, *input.diffuseGiSurfaceCache);
@@ -1287,6 +1299,7 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
   std::optional<DeferredProbeWorldGiInput> deferredProbeWorldGi;
   std::optional<DeferredSpecularGiInput> deferredSpecularGi;
   std::optional<DeferredMotionVectorsInput> deferredMotion;
+  std::optional<DeferredTerrainBaseBlendInput> deferredTerrainBlend;
   std::optional<DeferredFrameInput> deferredBuilt;
   if (!bindings.deferredOverride && prepared.deferredActive && view.deferredLive.resolve) {
     if (prepared.deferredHasProbeWorldGi && view.deferredLive.probeWorld.ready()) {
@@ -1332,6 +1345,12 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
           .draws = view.deferredMotionDraws,
       });
     }
+    if (bindings.terrainBaseBlend != nullptr) {
+      deferredTerrainBlend.emplace(*bindings.terrainBaseBlend);
+      deferredTerrainBlend->constants.inverseRelativeProjection =
+          prepared.deferredConstants.inverseRelativeProjection;
+      deferredTerrainBlend->constants.inverseExtent = prepared.deferredConstants.inverseExtent;
+    }
     deferredBuilt.emplace(DeferredFrameInput{
         records, *view.deferredLive.resolve, *view.deferredLive.sampler, prepared.deferredConstants,
         deferredBlendTarget, view.deferredLive.copy.get(), true, receivers,
@@ -1339,7 +1358,8 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
         deferredProbeWorldGi ? &*deferredProbeWorldGi : nullptr,
         deferredSpecularGi ? &*deferredSpecularGi : nullptr,
         blendGi,
-        deferredMotion ? &*deferredMotion : nullptr});
+        deferredMotion ? &*deferredMotion : nullptr,
+        deferredTerrainBlend ? &*deferredTerrainBlend : nullptr});
   }
   const DeferredFrameInput* deferredInput =
       bindings.deferredOverride ? bindings.deferredOverride : (deferredBuilt ? &*deferredBuilt : nullptr);

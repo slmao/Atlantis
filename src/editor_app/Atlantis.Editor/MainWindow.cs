@@ -1303,10 +1303,6 @@ public sealed partial class MainWindow : Window
         Grid.SetRow(_sceneFileModal, 1);
         Grid.SetRowSpan(_sceneFileModal, rows.Count - 1);
         root.Children.Add(_sceneFileModal);
-        Control paletteOverlay = BuildCommandPaletteOverlay();
-        Grid.SetRow(paletteOverlay, 1);
-        Grid.SetRowSpan(paletteOverlay, rows.Count - 1);
-        root.Children.Add(paletteOverlay);
         return root;
     }
 
@@ -1337,6 +1333,7 @@ public sealed partial class MainWindow : Window
         _texturePoll.Stop();
         _materialPoll.Stop(); _materialWindow?.Close(); _materialWindow = null;
         _materialStudioWindow?.Close(); _materialStudioWindow = null;
+        CloseCommandPalette();
         _importPoll.Stop();
         _rebuildPoll.Stop();
         ++_referenceLaunch; _referenceWindow?.Close(); _referenceWindow = null;

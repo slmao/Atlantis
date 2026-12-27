@@ -13,6 +13,7 @@ namespace atlantis::rhi {
 class Buffer;
 class HdrColorTarget;
 class Pipeline;
+class SampledTexture;
 class Sampler;
 }  // namespace atlantis::rhi
 
@@ -189,6 +190,25 @@ class MotionVectorTracker {
   bool hasPrevCamera_ = false;
 };
 
+// Spec 0336 / ADR 0370: pre-resolve Deferred mesh-to-terrain base blend pass parameters (112 B).
+struct TerrainBaseBlendPushConstants {
+  std::array<float, 16> inverseRelativeProjection{};
+  std::array<float, 2> inverseExtent{};
+  float heightMinY = 0.0f;
+  float heightMaxY = 1.0f;
+  std::array<float, 4> boundsMinMaxXZ{0.0f, 0.0f, 1.0f, 1.0f};
+  std::array<float, 4> blendParams{0.6f, 0.85f, 0.35f, 0.25f};
+};
+static_assert(sizeof(TerrainBaseBlendPushConstants) == 112);
+
+struct DeferredTerrainBaseBlendInput {
+  rhi::Pipeline& pipeline;
+  rhi::SampledTexture& heightMap;
+  rhi::SampledTexture& albedoMap;
+  rhi::Sampler& linearSampler;
+  TerrainBaseBlendPushConstants constants{};
+};
+
 // Borrowed per-frame view into a prepared Deferred G-buffer and resolve state.
 // Renderer borrows these only during RenderGraph recording on the frame thread.
 struct DeferredFrameInput {
@@ -207,6 +227,8 @@ struct DeferredFrameInput {
   std::span<rhi::Pipeline* const> blendGiPipelines{};
   // Spec 0332 / ADR 0366: optional selective RG16F motion vectors pass (skipped when draws is empty).
   const DeferredMotionVectorsInput* motionVectors = nullptr;
+  // Spec 0336 / ADR 0370: optional pre-resolve mesh-to-terrain base blending pass (0 B extra RT).
+  const DeferredTerrainBaseBlendInput* terrainBaseBlend = nullptr;
 };
 
 }  // namespace atlantis::renderer

@@ -15,6 +15,7 @@ set(_atlantis_common_lut "${_atlantis_shader_src_root}/common/look_lut.slang")
 set(_atlantis_common_spot "${_atlantis_shader_src_root}/common/local_light_spot.slang")
 set(_atlantis_common_wind "${_atlantis_shader_src_root}/common/vegetation_wind.slang")
 set(_atlantis_common_terrain_splat "${_atlantis_shader_src_root}/common/terrain_splat.slang")
+set(_atlantis_common_terrain_splat_array "${_atlantis_shader_src_root}/common/terrain_splat_array.slang")
 set(_atlantis_deferred_records "${_atlantis_shader_src_root}/deferred_opaque_probe/records.slang")
 
 set(_atlantis_all_shader_targets "")
@@ -505,6 +506,37 @@ atlantis_declare_fragment_variant(
     "${_atlantis_common_spot}"
     "${_atlantis_common_wind}"
     "${_atlantis_common_terrain_splat}"
+  GROUPS core runtime android
+)
+
+# Spec 0336 / ADR 0370: 8-layer Texture2DArray terrain splatting (Forward IBL 9-sampler + DirectLit 7-sampler).
+atlantis_declare_base_shader(
+  ID pbr_terrain_splat_array_ibl NAME pbr_terrain_splat_array_ibl SUBDIR pbr_terrain_splat_array
+  SOURCE "${_atlantis_shader_src_root}/pbr_terrain_splat_array/pbr_terrain_splat_array.slang"
+  DEFINES ATLANTIS_TERRAIN_IBL=1
+  UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 9 VERTEX_PUSH_BYTES 128 FRAGMENT_PUSH_BYTES 128
+  SOURCE_DEPENDENCY
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+    "${_atlantis_common_directional}"
+    "${_atlantis_common_pbr}"
+    "${_atlantis_common_spot}"
+    "${_atlantis_common_wind}"
+    "${_atlantis_common_terrain_splat_array}"
+  GROUPS core runtime android
+)
+
+atlantis_declare_fragment_variant(
+  ID pbr_terrain_splat_array_direct_lit NAME pbr_terrain_splat_array_direct_lit SUBDIR pbr_terrain_splat_array
+  SOURCE "${_atlantis_shader_src_root}/pbr_terrain_splat_array/pbr_terrain_splat_array.slang"
+  VERTEX_ID pbr_terrain_splat_array_ibl
+  UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 7 FRAGMENT_PUSH_BYTES 128
+  SOURCE_DEPENDENCY
+    "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
+    "${_atlantis_common_directional}"
+    "${_atlantis_common_pbr}"
+    "${_atlantis_common_spot}"
+    "${_atlantis_common_wind}"
+    "${_atlantis_common_terrain_splat_array}"
   GROUPS core runtime android
 )
 
@@ -1307,6 +1339,26 @@ if(ATLANTIS_HOST_DESKTOP)
     VERTEX_ID pbr_terrain_splat_ibl
     UNIFORM_STAGES vertex SAMPLER_COUNT 5 FRAGMENT_PUSH_BYTES 128
     SOURCE_DEPENDENCY "${_deferred_src}/records.slang" "${_atlantis_common_terrain_splat}"
+    GROUPS windows_deferred runtime
+  )
+
+  # Spec 0336 / ADR 0370: Deferred G-Buffer writer for MaterialKind::PbrTerrainSplatArray (6 samplers).
+  atlantis_declare_fragment_variant(
+    ID "deferred/terrain_splat_array" NAME "deferred_terrain_splat_array" SUBDIR deferred_opaque_probe
+    SOURCE "${_deferred_src}/terrain_splat_array.slang"
+    VERTEX_ID pbr_terrain_splat_array_ibl
+    UNIFORM_STAGES vertex SAMPLER_COUNT 6 FRAGMENT_PUSH_BYTES 128
+    SOURCE_DEPENDENCY "${_deferred_src}/records.slang" "${_atlantis_common_terrain_splat_array}"
+    GROUPS windows_deferred runtime
+  )
+
+  # Spec 0336 / ADR 0370: Pre-resolve Deferred mesh-to-terrain base blend pass (in-place records[0] AlphaBlend).
+  atlantis_declare_fragment_variant(
+    ID "deferred/terrain_base_blend" NAME "deferred_terrain_base_blend" SUBDIR deferred_opaque_probe
+    SOURCE "${_deferred_src}/terrain_base_blend.slang"
+    VERTEX_ID ambient_occlusion/ao
+    UNIFORM_STAGES fragment SAMPLER_COUNT 5 FRAGMENT_PUSH_BYTES 112
+    SOURCE_DEPENDENCY "${_deferred_src}/records.slang" "${_deferred_src}/camera.slang"
     GROUPS windows_deferred runtime
   )
 

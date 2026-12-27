@@ -1,10 +1,10 @@
-# Spec 0339: Local Dynamic Occlusion & Dynamic Emissive Incremental Surface Cache (Wave 15A)
+# Spec 0340: Local Dynamic Occlusion & Dynamic Emissive Incremental Surface Cache (Wave 15A)
 
 - **Status:** Approved
 - **Author:** AI Agent
 - **Date:** 2026-12-27
-- **Joint Human Review:** Approved (owner, 2026-12-27; Q1 lazy staging & Q2 C ABI v1.29 confirmed)
-- **Related:** [ADR 0373](../adr/0373-dirty-column-incremental-voxelization-inframe-upload-and-emissive-override.md), [Plan 0339](../plans/0339-incremental-dynamic-surface-cache-and-emissive-gi.md), [Spec 0335](0335-specular-gi-svgf-denoiser-and-dynamic-emissive-linkage.md), [Spec 0338](0338-gi-quality-tiers.md)
+- **Joint Human Review:** Approved (owner, 2026-12-27; Q1 lazy staging & Q2 C ABI v1.30 confirmed)
+- **Related:** [ADR 0374](../adr/0374-dirty-column-incremental-voxelization-inframe-upload-and-emissive-override.md), [Plan 0340](../plans/0340-incremental-dynamic-surface-cache-and-emissive-gi.md), [Spec 0335](0335-specular-gi-svgf-denoiser-and-dynamic-emissive-linkage.md), [Spec 0338](0338-gi-quality-tiers.md)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
@@ -16,7 +16,7 @@ Atlantis's `ProbeWorld` / `ProbeSurfel` / `Hybrid Specular` GI stack currently u
 
 1. **Dirty-Column Incremental Near Voxelization (`R1`):** When dynamic occluders move, spawn/despawn, or change emissive/albedo inside an unchanged Near volume (`<= 50%` dirty XY columns), update only dirty XY columns and local probe slots instead of re-rasterizing all static triangles.
 2. **Zero-`waitIdle()` In-Frame GPU Upload & Dirty-AABB `roma_rotate` (`R2`):** Replace same-generation synchronous `device.waitIdle()` Near uploads with an in-frame RenderGraph transfer pass backed by a lazily allocated reusable staging buffer (`+0 B` VRAM on static scenes; fits inside `kDeferredGiBudget = 26 MiB`), skip `roma_rotate` completely on material/emissive-only edits, and AABB-cull `roma_rotate` threads on local geometry edits (`+0` new shaders).
-3. **Runtime Per-Entity Dynamic Emissive Override (`R3`):** Allow runtime per-entity linear emissive RGB overrides without mutating `renderer::Material`, wired through `DrawItem`, `RuntimeApplication`, `syncDynamicVoxelScene()`, C ABI `v1.29`, and `Atlantis.Engine`.
+3. **Runtime Per-Entity Dynamic Emissive Override (`R3`):** Allow runtime per-entity linear emissive RGB overrides without mutating `renderer::Material`, wired through `DrawItem`, `RuntimeApplication`, `syncDynamicVoxelScene()`, C ABI `v1.30`, and `Atlantis.Engine`.
 4. **Zero Static Regression (`R4`):** Keep `+0` new SPIR-V shaders (desktop `64/264/18`, Android `65/0`), `+0 B` VRAM on static scenes, `0` VVL errors, and zero Bistro `1920×1080` static frame-time regression across all 4 GI tiers.
 
 ## Non-Goals
@@ -49,14 +49,14 @@ Atlantis's `ProbeWorld` / `ProbeSurfel` / `Hybrid Specular` GI stack currently u
   - On same-generation `Full` (Near camera scroll): upload full `bom`, `columnOffsets`, `surfaceStatic`, and `initialSlots`, clear `surfaceLitBuffer`, and run full `roma_rotate` (`dirtyAabbActive = false`) — still with **zero `device.waitIdle()`**.
 - Extend `RomaRotatePush` from `32 B` to `64 B` (`dirtyMinAndPad`, `dirtyMaxAndPad`, `flags bit 1 = kRomaRotateFlagDirtyAabb`). When bit 1 is set, `roma_rotate.comp.slang` shall test each 32-voxel thread segment's padded world AABB against `[dirtyMin, dirtyMax]` and early-return without touching `bomWords` or `romaWords` when disjoint, preserving exact bit-identical `romaWords` to full rotation.
 
-### R3 — Per-Entity Runtime Dynamic Emissive Override (Renderer, Runtime, C ABI `v1.29`, `Atlantis.Engine`)
+### R3 — Per-Entity Runtime Dynamic Emissive Override (Renderer, Runtime, C ABI `v1.30`, `Atlantis.Engine`)
 
 - `renderer::Material` remains immutable. Add `std::array<float, 3> emissiveOverride{0, 0, 0}; bool hasEmissiveOverride = false;` to `renderer::DrawItem`; `Renderer` uses `emissiveOverride` in PBR push constants when set.
 - `RuntimeApplication` shall expose `setEntityEmissive(EntityGuid, std::optional<std::array<float, 3>>)` and `entityEmissive(EntityGuid)`, validating finite non-negative RGB (`<= 1000.0f`), clearing automatically on entity destroy or scene reload, and forwarding overrides to both `drawItems` and `syncDynamicDiffuseGi()` (triggering `MaterialOnly` Surface Cache patches and `Continuous` GI adaptation within `<= 6` frames).
-- **C ABI `v1.29`** (`ATLANTIS_CAPI_VERSION_MINOR = 29u`):
+- **C ABI `v1.30`** (`ATLANTIS_CAPI_VERSION_MINOR = 30u`):
   - `int32_t atlantis_rt_set_entity_emissive(AtlantisRuntime* rt, const AtlantisGuid* entity_guid, const float* linear_rgb3_or_null);` (`NULL` clears override; `INVALID_ARGUMENT` on NaN/Inf/negative/`> 1000.0f`; `NOT_FOUND` on unknown entity).
   - `int32_t atlantis_rt_get_entity_emissive(const AtlantisRuntime* rt, const AtlantisGuid* entity_guid, uint8_t* out_has_override, float* out_linear_rgb3);`
-- **`Atlantis.Engine` C# SDK:** Add `SetEntityEmissive(EntityGuid entity, Vec3? linearRgb)` on `IWorldHandle` (default interface implementation + selective C ABI `>= 1.29` gating in `NativeRuntimeBridge` so v1.28 native DLLs continue working).
+- **`Atlantis.Engine` C# SDK:** Add `SetEntityEmissive(EntityGuid entity, Vec3? linearRgb)` on `IWorldHandle` (default interface implementation + selective C ABI `>= 1.30` gating in `NativeRuntimeBridge` so v1.28 native DLLs continue working).
 
 ### R4 — Budget, Shader, and Verification Constraints
 
@@ -66,9 +66,9 @@ Atlantis's `ProbeWorld` / `ProbeSurfel` / `Hybrid Specular` GI stack currently u
 
 ## Architectural Impact
 
-- **ADR required:** [ADR 0373](../adr/0373-dirty-column-incremental-voxelization-inframe-upload-and-emissive-override.md) (CPU dirty-column incremental voxelizer + lazy in-frame RenderGraph staging + dirty-AABB `roma_rotate` + C ABI `v1.29` per-entity emissive override).
+- **ADR required:** [ADR 0374](../adr/0374-dirty-column-incremental-voxelization-inframe-upload-and-emissive-override.md) (CPU dirty-column incremental voxelizer + lazy in-frame RenderGraph staging + dirty-AABB `roma_rotate` + C ABI `v1.30` per-entity emissive override).
 - **Module boundaries:** Unchanged (`Renderer` consumes `DrawItem` and `SceneSurfaceCacheUpload`; `Runtime` owns voxelizer/scroller/overrides; `C API` stays thin over `RuntimeApplication`; `Atlantis.Engine` stays P/Invoke-only).
-- **Android / Linux:** Linux headless inherits full incremental Surface Cache & C ABI `v1.29`; Android compiles cleanly with `-Werror` and keeps `65/0` shader manifest unchanged.
+- **Android / Linux:** Linux headless inherits full incremental Surface Cache & C ABI `v1.30`; Android compiles cleanly with `-Werror` and keeps `65/0` shader manifest unchanged.
 
 ## Acceptance Criteria
 
@@ -76,5 +76,5 @@ Atlantis's `ProbeWorld` / `ProbeSurfel` / `Hybrid Specular` GI stack currently u
 2. GPU & Debug Fatal-VVL tests verify:
    - Dirty-AABB `roma_rotate` matches full rotation bit-for-bit across all 16 axes.
    - Zero-`waitIdle()` in-frame `IncrementalGeometry` (moving occluder door blocking/unblocking bounce) and `MaterialOnly` (`0` `roma_rotate` dispatches; emissive flip green → red → off) converge in `<= 6` frames with `0` VVL errors.
-   - C ABI `v1.29` `atlantis_rt_{set,get}_entity_emissive` validation, live Deferred GI response, PNG capture, and `Atlantis.Engine` C# tests pass.
+   - C ABI `v1.30` `atlantis_rt_{set,get}_entity_emissive` validation, live Deferred GI response, PNG capture, and `Atlantis.Engine` C# tests pass.
 3. All existing suites (`shader_system`, `renderer`, `vulkan_backend -L gpu`, `image_regression -L gpu`, `runtime_capi`, `project_model`, `Atlantis.Engine.Tests`, Android `arm64-v8a` Clang `-Werror`) and Bistro `1920×1080` static zero-regression benchmark pass.
