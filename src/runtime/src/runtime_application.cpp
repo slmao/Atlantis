@@ -1196,6 +1196,19 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
       if (vfxGpuSimCs.has_value() && vfxGpuVs.has_value() && vfxGpuFs.has_value()) {
         vfxHost_.setGpuShaderPaths(vfxGpuSimCs->string(), vfxGpuVs->string(), vfxGpuFs->string());
       }
+      const auto vfxGiFs = manifest.value().resolveFragmentSpirv("deferred/vfx_particle_gi");
+      const auto vfxSoftGiFs = manifest.value().resolveFragmentSpirv("deferred/vfx_particle_soft_gi");
+      const auto vfxRibGiFs = manifest.value().resolveFragmentSpirv("deferred/vfx_ribbon_gi");
+      const auto vfxRibSoftGiFs = manifest.value().resolveFragmentSpirv("deferred/vfx_ribbon_soft_gi");
+      const auto vfxMeshGiFs = manifest.value().resolveFragmentSpirv("deferred/vfx_mesh_gi");
+      const auto vfxGpuGiFs = manifest.value().resolveFragmentSpirv("deferred/vfx_gpu_particle_gi");
+      vfxHost_.setGiFragmentPaths(
+          vfxGiFs ? vfxGiFs->string() : std::string{},
+          vfxSoftGiFs ? vfxSoftGiFs->string() : std::string{},
+          vfxRibGiFs ? vfxRibGiFs->string() : std::string{},
+          vfxRibSoftGiFs ? vfxRibSoftGiFs->string() : std::string{},
+          vfxMeshGiFs ? vfxMeshGiFs->string() : std::string{},
+          vfxGpuGiFs ? vfxGpuGiFs->string() : std::string{});
     }
   } else {
     const auto* decalArt = renderPipeline_->shaders().findArtifact("projected_decal");
@@ -1239,6 +1252,19 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
                                    vfxGpuArt->fragmentSpirv.string());
       }
     }
+    const auto* vfxGiArt = renderPipeline_->shaders().findArtifact("deferred/vfx_particle_gi");
+    const auto* vfxSoftGiArt = renderPipeline_->shaders().findArtifact("deferred/vfx_particle_soft_gi");
+    const auto* vfxRibGiArt = renderPipeline_->shaders().findArtifact("deferred/vfx_ribbon_gi");
+    const auto* vfxRibSoftGiArt = renderPipeline_->shaders().findArtifact("deferred/vfx_ribbon_soft_gi");
+    const auto* vfxMeshGiArt = renderPipeline_->shaders().findArtifact("deferred/vfx_mesh_gi");
+    const auto* vfxGpuGiArt = renderPipeline_->shaders().findArtifact("deferred/vfx_gpu_particle_gi");
+    vfxHost_.setGiFragmentPaths(
+        vfxGiArt ? vfxGiArt->fragmentSpirv.string() : std::string{},
+        vfxSoftGiArt ? vfxSoftGiArt->fragmentSpirv.string() : std::string{},
+        vfxRibGiArt ? vfxRibGiArt->fragmentSpirv.string() : std::string{},
+        vfxRibSoftGiArt ? vfxRibSoftGiArt->fragmentSpirv.string() : std::string{},
+        vfxMeshGiArt ? vfxMeshGiArt->fragmentSpirv.string() : std::string{},
+        vfxGpuGiArt ? vfxGpuGiArt->fragmentSpirv.string() : std::string{});
   }
   vfxHost_.configureDeviceCapabilities(device_->computeCapabilities().supported);
   if (!assetCatalogPath_.empty()) {
@@ -2971,7 +2997,7 @@ void RuntimeApplication::runFrame() {
   if (vfxHost_.hasVisibleParticles()) {
     if (auto v = vfxHost_.prepareForFrame(*device_, prepared.unjitteredCamera.worldPosition,
                                           prepared.primaryFrustumClip, currentExtent, sampleableLiveDepth,
-                                          liveView_.hdrColorTarget.get())) {
+                                          liveView_.hdrColorTarget.get(), prepared.deferredHasProbeWorldGi)) {
       preparedVfx.emplace(*v);
     }
   }

@@ -112,6 +112,11 @@ void recordOpaqueMaterial(rhi::CommandList& commands, rhi::Buffer& camera, const
   if (material.environmentBinding() == MaterialEnvironmentBinding::Ibl) {
     constants.materialClass = excludesAmbientOcclusion ? 4.0f : 2.0f;
   }
+  if (material.mirrorBackfaceNormal()) {
+    constants.materialClass = (constants.materialClass == 1.0f) ? 5.0f
+                            : (constants.materialClass == 2.0f) ? 6.0f
+                                                                : 7.0f;
+  }
   std::ranges::copy(material.emissiveFactor(), constants.emissiveFactor);
   constants.alphaCutoff = material.alphaCutoff();
   constants.windAmplitude = item.windAmplitude;
@@ -154,6 +159,11 @@ void recordOpaqueMaterialBatch(rhi::CommandList& commands, rhi::Buffer& camera, 
   constants.materialClass = 1.0f;
   if (material.environmentBinding() == MaterialEnvironmentBinding::Ibl) {
     constants.materialClass = excludesAmbientOcclusion ? 4.0f : 2.0f;
+  }
+  if (material.mirrorBackfaceNormal()) {
+    constants.materialClass = (constants.materialClass == 1.0f) ? 5.0f
+                            : (constants.materialClass == 2.0f) ? 6.0f
+                                                                : 7.0f;
   }
   std::ranges::copy(material.emissiveFactor(), constants.emissiveFactor);
   constants.alphaCutoff = material.alphaCutoff();

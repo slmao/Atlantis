@@ -406,7 +406,11 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFa
     if (camera.fog.density > 0.0) {
         fog = heightFogAmount(input.worldPosition);
         float scatter = kPremultiplyDiffuseAlpha ? surface.coverageAlpha : 1.0;
-        color = color * (1.0 - fog) + camera.fog.color * (fog * scatter);
+        float3 fogColor = camera.fog.color;
+#ifdef ATLANTIS_TRANSPARENT_GI
+        fogColor = modulateFogColorWithWorldProbe(fogColor, worldDiff, float3(0.0));
+#endif
+        color = color * (1.0 - fog) + fogColor * (fog * scatter);
     }
 #if defined(ATLANTIS_SSGI)
     float depth = -mul(camera.view, float4(input.worldPosition, 1.0)).z;

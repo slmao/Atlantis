@@ -101,7 +101,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
 #ifdef ATLANTIS_DEFERRED_SSGI
     // Deferred trace stores total unbiased indirect radiance (E / pi) with sample count in alpha.
     float3 indirectIrradiance = (sum.rgb / total) * kPi;
-    float materialClass = scenePayload.Load(address).a;
+    float materialClass = baseDeferredMaterialClass(scenePayload.Load(address).a);
     float4 surface = sceneSurface.Load(address);
     float transmittance = worldTransmittance(pixel, -here.z);
     if (materialClass == 1.0) {

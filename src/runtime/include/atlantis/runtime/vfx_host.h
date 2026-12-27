@@ -212,6 +212,10 @@ class VfxHost {
   void setMeshShaderPaths(std::string meshVertexSpirvPath, std::string meshFragmentSpirvPath);
   void setGpuShaderPaths(std::string simComputeSpirvPath, std::string particleVertexSpirvPath,
                          std::string particleFragmentSpirvPath);
+  // Spec 0336 / ADR 0370 D3: optional Windows-deferred WorldProbe GI fragment SPIR-V paths (b10/b11 Frag RO SSBOs).
+  void setGiFragmentPaths(std::string particleGiFragmentSpirvPath, std::string particleSoftGiFragmentSpirvPath,
+                          std::string ribbonGiFragmentSpirvPath, std::string ribbonSoftGiFragmentSpirvPath,
+                          std::string meshGiFragmentSpirvPath, std::string gpuParticleGiFragmentSpirvPath);
   void configureDeviceCapabilities(bool computeSupported);
   void setMaxGpuPoolSlots(std::uint32_t maxSlots) noexcept { gpuPool_.setMaxSlots(maxSlots); }
   void setAssetCatalogPath(std::string catalogPath);
@@ -278,7 +282,7 @@ class VfxHost {
       rhi::Device& device, const std::array<float, 3>& cameraWorldPosition,
       const std::optional<std::array<float, 16>>& primaryFrustumClip = std::nullopt,
       rhi::Extent2D renderExtent = {0U, 0U}, bool depthSampleable = false,
-      rhi::HdrColorTarget* externalTransientHdr = nullptr);
+      rhi::HdrColorTarget* externalTransientHdr = nullptr, bool enableProbeGi = false);
 
   void releaseGpuResources(rhi::Device* device = nullptr) noexcept;
 
@@ -317,14 +321,17 @@ class VfxHost {
   };
 
   [[nodiscard]] bool ensureBaseGpuResources(rhi::Device& device);
-  [[nodiscard]] bool ensurePipelinePools(rhi::Device& device, std::size_t blendCount, std::size_t additiveCount);
+  [[nodiscard]] bool ensurePipelinePools(rhi::Device& device, std::size_t blendCount, std::size_t additiveCount,
+                                         bool enableProbeGi);
   [[nodiscard]] bool ensureSoftPipelinePools(rhi::Device& device, rhi::Extent2D extent, std::size_t softBlendCount,
-                                             std::size_t softAdditiveCount, bool allocateHdrTarget = true);
+                                             std::size_t softAdditiveCount, bool allocateHdrTarget = true,
+                                             bool enableProbeGi = false);
   [[nodiscard]] bool ensureRibbonPipelinePools(rhi::Device& device, std::size_t hardBlendCount,
                                                std::size_t hardAddCount, std::size_t softBlendCount,
-                                               std::size_t softAddCount);
+                                               std::size_t softAddCount, bool enableProbeGi = false);
   [[nodiscard]] bool ensureMeshGpuResources(rhi::Device& device, std::size_t blendCount, std::size_t additiveCount,
-                                            std::size_t instanceCount, std::uint32_t neededShapeMask);
+                                            std::size_t instanceCount, std::uint32_t neededShapeMask,
+                                            bool enableProbeGi = false);
   [[nodiscard]] const ProceduralMeshGpu* resolveCustomMeshGpu(rhi::Device& device,
                                                               const asset_system::AssetGuid& meshGuid);
   [[nodiscard]] bool ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D extent, std::size_t emitterCount,
@@ -333,7 +340,7 @@ class VfxHost {
                                                rhi::Buffer*& outPrevStateBuffer,
                                                rhi::ResourceState& outPrevStateIncoming,
                                                std::size_t& outMigrateBytes, bool& outBuffersRecreated,
-                                               bool allocateHdrTarget = true);
+                                               bool allocateHdrTarget = true, bool enableProbeGi = false);
   [[nodiscard]] bool ensureInstanceBuffer(rhi::Device& device, std::size_t instanceCount);
   [[nodiscard]] bool ensureRibbonBuffers(rhi::Device& device, std::size_t vertexCount, std::size_t indexCount);
   [[nodiscard]] bool uploadPendingTexture(rhi::Device& device, TextureSlot& slot, const char* debugName);
@@ -364,6 +371,12 @@ class VfxHost {
   std::string gpuSimComputeSpirvPath_;
   std::string gpuParticleVertexSpirvPath_;
   std::string gpuParticleFragmentSpirvPath_;
+  std::string particleGiFragmentSpirvPath_;
+  std::string softGiFragmentSpirvPath_;
+  std::string ribbonGiFragmentSpirvPath_;
+  std::string ribbonSoftGiFragmentSpirvPath_;
+  std::string meshGiFragmentSpirvPath_;
+  std::string gpuParticleGiFragmentSpirvPath_;
   std::string assetCatalogPath_;
   std::optional<asset_system::AssetCatalog> cachedCatalog_;
 
@@ -419,6 +432,12 @@ class VfxHost {
   std::vector<std::uint32_t> gpuSimComputeSpirv_;
   std::vector<std::uint32_t> gpuParticleVertexSpirv_;
   std::vector<std::uint32_t> gpuParticleFragmentSpirv_;
+  std::vector<std::uint32_t> particleGiFragmentSpirv_;
+  std::vector<std::uint32_t> softGiFragmentSpirv_;
+  std::vector<std::uint32_t> ribbonGiFragmentSpirv_;
+  std::vector<std::uint32_t> ribbonSoftGiFragmentSpirv_;
+  std::vector<std::uint32_t> meshGiFragmentSpirv_;
+  std::vector<std::uint32_t> gpuParticleGiFragmentSpirv_;
 
   std::unique_ptr<rhi::SampledTexture> whiteTexture_;
   std::unique_ptr<rhi::Sampler> linearSampler_;
@@ -442,6 +461,16 @@ class VfxHost {
   std::vector<std::unique_ptr<rhi::Pipeline>> ribbonSoftAdditivePipelines_;
   std::vector<std::unique_ptr<rhi::Pipeline>> meshBlendPipelines_;
   std::vector<std::unique_ptr<rhi::Pipeline>> meshAdditivePipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> blendGiPipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> additiveGiPipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> softBlendGiPipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> softAdditiveGiPipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> ribbonBlendGiPipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> ribbonAdditiveGiPipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> ribbonSoftBlendGiPipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> ribbonSoftAdditiveGiPipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> meshBlendGiPipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> meshAdditiveGiPipelines_;
 
   std::unique_ptr<rhi::Pipeline> softCopyPipeline_;
   std::unique_ptr<rhi::HdrColorTarget> softHdrTarget_;
@@ -466,6 +495,8 @@ class VfxHost {
   rhi::Extent2D gpuTargetExtent_{0U, 0U};
   std::vector<std::unique_ptr<rhi::Pipeline>> gpuBlendPipelines_;
   std::vector<std::unique_ptr<rhi::Pipeline>> gpuAdditivePipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> gpuBlendGiPipelines_;
+  std::vector<std::unique_ptr<rhi::Pipeline>> gpuAdditiveGiPipelines_;
 };
 
 }  // namespace atlantis::runtime

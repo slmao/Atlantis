@@ -476,6 +476,17 @@ void VfxHost::setGpuShaderPaths(std::string simComputeSpirvPath, std::string par
   }
 }
 
+void VfxHost::setGiFragmentPaths(std::string particleGiFragmentSpirvPath, std::string particleSoftGiFragmentSpirvPath,
+                                 std::string ribbonGiFragmentSpirvPath, std::string ribbonSoftGiFragmentSpirvPath,
+                                 std::string meshGiFragmentSpirvPath, std::string gpuParticleGiFragmentSpirvPath) {
+  particleGiFragmentSpirvPath_ = std::move(particleGiFragmentSpirvPath);
+  softGiFragmentSpirvPath_ = std::move(particleSoftGiFragmentSpirvPath);
+  ribbonGiFragmentSpirvPath_ = std::move(ribbonGiFragmentSpirvPath);
+  ribbonSoftGiFragmentSpirvPath_ = std::move(ribbonSoftGiFragmentSpirvPath);
+  meshGiFragmentSpirvPath_ = std::move(meshGiFragmentSpirvPath);
+  gpuParticleGiFragmentSpirvPath_ = std::move(gpuParticleGiFragmentSpirvPath);
+}
+
 void VfxHost::configureDeviceCapabilities(bool computeSupported) {
   deviceComputeSupported_ = computeSupported;
   const bool canOffload = hasGpuShaderPaths() && deviceComputeSupported_ && !gpuInitFailed_;
@@ -1239,11 +1250,13 @@ bool VfxHost::ensureBaseGpuResources(rhi::Device& device) {
   return true;
 }
 
-bool VfxHost::ensurePipelinePools(rhi::Device& device, std::size_t blendCount, std::size_t additiveCount) {
-  const auto createPipe = [&](rhi::ColorBlendMode blendMode, const char* name) -> std::unique_ptr<rhi::Pipeline> {
+bool VfxHost::ensurePipelinePools(rhi::Device& device, std::size_t blendCount, std::size_t additiveCount,
+                                  bool enableProbeGi) {
+  const auto createPipe = [&](const std::vector<std::uint32_t>& fragSpirv, std::uint32_t fragSsboCount,
+                              rhi::ColorBlendMode blendMode, const char* name) -> std::unique_ptr<rhi::Pipeline> {
     auto p = device.createPipeline({
         .vertexShader = {vertexSpirv_.data(), vertexSpirv_.size()},
-        .fragmentShader = {fragmentSpirv_.data(), fragmentSpirv_.size()},
+        .fragmentShader = {fragSpirv.data(), fragSpirv.size()},
         .vertexInputLayout = renderer::vfxParticleVertexInputLayout(),
         .colorFormat = rhi::HdrFormat::Rgba16Float,
         .depthFormat = rhi::DepthFormat::D32Sfloat,
@@ -1255,26 +1268,47 @@ bool VfxHost::ensurePipelinePools(rhi::Device& device, std::size_t blendCount, s
         .depthTestEnabled = true,
         .colorBlendMode = blendMode,
         .cullMode = rhi::CullMode::None,
+        .fragmentStorageBufferCount = fragSsboCount,
         .debugName = name,
     });
     return p.isOk() ? std::move(p.value()) : nullptr;
   };
 
   while (blendPipelines_.size() < std::max<std::size_t>(1U, blendCount)) {
-    auto p = createPipe(rhi::ColorBlendMode::PremultipliedAlpha, "vfx_particle_pma");
+    auto p = createPipe(fragmentSpirv_, 0U, rhi::ColorBlendMode::PremultipliedAlpha, "vfx_particle_pma");
     if (!p) return false;
     blendPipelines_.push_back(std::move(p));
   }
   while (additivePipelines_.size() < std::max<std::size_t>(1U, additiveCount)) {
-    auto p = createPipe(rhi::ColorBlendMode::Additive, "vfx_particle_additive");
+    auto p = createPipe(fragmentSpirv_, 0U, rhi::ColorBlendMode::Additive, "vfx_particle_additive");
     if (!p) return false;
     additivePipelines_.push_back(std::move(p));
+  }
+  if (enableProbeGi && !particleGiFragmentSpirvPath_.empty()) {
+    if (particleGiFragmentSpirv_.empty()) {
+      if (auto fs = readSpirvWords(particleGiFragmentSpirvPath_); fs && !fs->empty()) {
+        particleGiFragmentSpirv_ = std::move(*fs);
+      }
+    }
+    if (!particleGiFragmentSpirv_.empty()) {
+      while (blendGiPipelines_.size() < std::max<std::size_t>(1U, blendCount)) {
+        auto p = createPipe(particleGiFragmentSpirv_, 2U, rhi::ColorBlendMode::PremultipliedAlpha,
+                            "vfx_particle_gi_pma");
+        if (!p) break;
+        blendGiPipelines_.push_back(std::move(p));
+      }
+      while (additiveGiPipelines_.size() < std::max<std::size_t>(1U, additiveCount)) {
+        auto p = createPipe(particleGiFragmentSpirv_, 2U, rhi::ColorBlendMode::Additive, "vfx_particle_gi_additive");
+        if (!p) break;
+        additiveGiPipelines_.push_back(std::move(p));
+      }
+    }
   }
   return true;
 }
 
 bool VfxHost::ensureSoftPipelinePools(rhi::Device& device, rhi::Extent2D extent, std::size_t softBlendCount,
-                                      std::size_t softAdditiveCount, bool allocateHdrTarget) {
+                                      std::size_t softAdditiveCount, bool allocateHdrTarget, bool enableProbeGi) {
   if (softInitFailed_ || extent.width == 0U || extent.height == 0U) return false;
 
   if (softVertexSpirv_.empty() || softFragmentSpirv_.empty() || copyVertexSpirv_.empty() || copyFragmentSpirv_.empty()) {
@@ -1331,10 +1365,11 @@ bool VfxHost::ensureSoftPipelinePools(rhi::Device& device, rhi::Extent2D extent,
     softTargetExtent_ = extent;
   }
 
-  const auto createSoftPipe = [&](rhi::ColorBlendMode blendMode, const char* name) -> std::unique_ptr<rhi::Pipeline> {
+  const auto createSoftPipe = [&](const std::vector<std::uint32_t>& fragSpirv, std::uint32_t fragSsboCount,
+                                  rhi::ColorBlendMode blendMode, const char* name) -> std::unique_ptr<rhi::Pipeline> {
     auto p = device.createPipeline({
         .vertexShader = {softVertexSpirv_.data(), softVertexSpirv_.size()},
-        .fragmentShader = {softFragmentSpirv_.data(), softFragmentSpirv_.size()},
+        .fragmentShader = {fragSpirv.data(), fragSpirv.size()},
         .vertexInputLayout = renderer::vfxParticleVertexInputLayout(),
         .colorFormat = rhi::HdrFormat::Rgba16Float,
         .pushConstantSizeBytes = sizeof(renderer::VfxParticlePushConstants),
@@ -1345,26 +1380,48 @@ bool VfxHost::ensureSoftPipelinePools(rhi::Device& device, rhi::Extent2D extent,
         .depthTestEnabled = false,
         .colorBlendMode = blendMode,
         .cullMode = rhi::CullMode::None,
+        .fragmentStorageBufferCount = fragSsboCount,
         .debugName = name,
     });
     return p.isOk() ? std::move(p.value()) : nullptr;
   };
 
   while (softBlendPipelines_.size() < std::max<std::size_t>(1U, softBlendCount)) {
-    auto p = createSoftPipe(rhi::ColorBlendMode::PremultipliedAlpha, "vfx_particle_soft_pma");
+    auto p = createSoftPipe(softFragmentSpirv_, 0U, rhi::ColorBlendMode::PremultipliedAlpha, "vfx_particle_soft_pma");
     if (!p) return false;
     softBlendPipelines_.push_back(std::move(p));
   }
   while (softAdditivePipelines_.size() < std::max<std::size_t>(1U, softAdditiveCount)) {
-    auto p = createSoftPipe(rhi::ColorBlendMode::Additive, "vfx_particle_soft_additive");
+    auto p = createSoftPipe(softFragmentSpirv_, 0U, rhi::ColorBlendMode::Additive, "vfx_particle_soft_additive");
     if (!p) return false;
     softAdditivePipelines_.push_back(std::move(p));
+  }
+  if (enableProbeGi && !softGiFragmentSpirvPath_.empty()) {
+    if (softGiFragmentSpirv_.empty()) {
+      if (auto fs = readSpirvWords(softGiFragmentSpirvPath_); fs && !fs->empty()) {
+        softGiFragmentSpirv_ = std::move(*fs);
+      }
+    }
+    if (!softGiFragmentSpirv_.empty()) {
+      while (softBlendGiPipelines_.size() < std::max<std::size_t>(1U, softBlendCount)) {
+        auto p = createSoftPipe(softGiFragmentSpirv_, 2U, rhi::ColorBlendMode::PremultipliedAlpha,
+                                "vfx_particle_soft_gi_pma");
+        if (!p) break;
+        softBlendGiPipelines_.push_back(std::move(p));
+      }
+      while (softAdditiveGiPipelines_.size() < std::max<std::size_t>(1U, softAdditiveCount)) {
+        auto p = createSoftPipe(softGiFragmentSpirv_, 2U, rhi::ColorBlendMode::Additive,
+                                "vfx_particle_soft_gi_additive");
+        if (!p) break;
+        softAdditiveGiPipelines_.push_back(std::move(p));
+      }
+    }
   }
   return true;
 }
 
 bool VfxHost::ensureRibbonPipelinePools(rhi::Device& device, std::size_t hardBlendCount, std::size_t hardAddCount,
-                                        std::size_t softBlendCount, std::size_t softAddCount) {
+                                        std::size_t softBlendCount, std::size_t softAddCount, bool enableProbeGi) {
   if (ribbonInitFailed_) return false;
   if (hardBlendCount + hardAddCount > 0U && (ribbonVertexSpirv_.empty() || ribbonFragmentSpirv_.empty())) {
     const auto rv = readSpirvWords(ribbonVertexSpirvPath_);
@@ -1387,10 +1444,11 @@ bool VfxHost::ensureRibbonPipelinePools(rhi::Device& device, std::size_t hardBle
     ribbonSoftFragmentSpirv_ = *rsf;
   }
 
-  const auto createHardRibbon = [&](rhi::ColorBlendMode mode, const char* name) -> std::unique_ptr<rhi::Pipeline> {
+  const auto createHardRibbon = [&](const std::vector<std::uint32_t>& fragSpirv, std::uint32_t fragSsboCount,
+                                    rhi::ColorBlendMode mode, const char* name) -> std::unique_ptr<rhi::Pipeline> {
     auto p = device.createPipeline({
         .vertexShader = {ribbonVertexSpirv_.data(), ribbonVertexSpirv_.size()},
-        .fragmentShader = {ribbonFragmentSpirv_.data(), ribbonFragmentSpirv_.size()},
+        .fragmentShader = {fragSpirv.data(), fragSpirv.size()},
         .vertexInputLayout = renderer::vfxRibbonVertexInputLayout(),
         .colorFormat = rhi::HdrFormat::Rgba16Float,
         .depthFormat = rhi::DepthFormat::D32Sfloat,
@@ -1402,14 +1460,16 @@ bool VfxHost::ensureRibbonPipelinePools(rhi::Device& device, std::size_t hardBle
         .depthTestEnabled = true,
         .colorBlendMode = mode,
         .cullMode = rhi::CullMode::None,
+        .fragmentStorageBufferCount = fragSsboCount,
         .debugName = name,
     });
     return p.isOk() ? std::move(p.value()) : nullptr;
   };
-  const auto createSoftRibbon = [&](rhi::ColorBlendMode mode, const char* name) -> std::unique_ptr<rhi::Pipeline> {
+  const auto createSoftRibbon = [&](const std::vector<std::uint32_t>& fragSpirv, std::uint32_t fragSsboCount,
+                                    rhi::ColorBlendMode mode, const char* name) -> std::unique_ptr<rhi::Pipeline> {
     auto p = device.createPipeline({
         .vertexShader = {ribbonSoftVertexSpirv_.data(), ribbonSoftVertexSpirv_.size()},
-        .fragmentShader = {ribbonSoftFragmentSpirv_.data(), ribbonSoftFragmentSpirv_.size()},
+        .fragmentShader = {fragSpirv.data(), fragSpirv.size()},
         .vertexInputLayout = renderer::vfxRibbonVertexInputLayout(),
         .colorFormat = rhi::HdrFormat::Rgba16Float,
         .pushConstantSizeBytes = sizeof(renderer::VfxRibbonPushConstants),
@@ -1420,36 +1480,81 @@ bool VfxHost::ensureRibbonPipelinePools(rhi::Device& device, std::size_t hardBle
         .depthTestEnabled = false,
         .colorBlendMode = mode,
         .cullMode = rhi::CullMode::None,
+        .fragmentStorageBufferCount = fragSsboCount,
         .debugName = name,
     });
     return p.isOk() ? std::move(p.value()) : nullptr;
   };
 
   while (ribbonBlendPipelines_.size() < hardBlendCount) {
-    auto p = createHardRibbon(rhi::ColorBlendMode::PremultipliedAlpha, "vfx_ribbon_pma");
+    auto p = createHardRibbon(ribbonFragmentSpirv_, 0U, rhi::ColorBlendMode::PremultipliedAlpha, "vfx_ribbon_pma");
     if (!p) return false;
     ribbonBlendPipelines_.push_back(std::move(p));
   }
   while (ribbonAdditivePipelines_.size() < hardAddCount) {
-    auto p = createHardRibbon(rhi::ColorBlendMode::Additive, "vfx_ribbon_additive");
+    auto p = createHardRibbon(ribbonFragmentSpirv_, 0U, rhi::ColorBlendMode::Additive, "vfx_ribbon_additive");
     if (!p) return false;
     ribbonAdditivePipelines_.push_back(std::move(p));
   }
   while (ribbonSoftBlendPipelines_.size() < softBlendCount) {
-    auto p = createSoftRibbon(rhi::ColorBlendMode::PremultipliedAlpha, "vfx_ribbon_soft_pma");
+    auto p = createSoftRibbon(ribbonSoftFragmentSpirv_, 0U, rhi::ColorBlendMode::PremultipliedAlpha,
+                              "vfx_ribbon_soft_pma");
     if (!p) return false;
     ribbonSoftBlendPipelines_.push_back(std::move(p));
   }
   while (ribbonSoftAdditivePipelines_.size() < softAddCount) {
-    auto p = createSoftRibbon(rhi::ColorBlendMode::Additive, "vfx_ribbon_soft_additive");
+    auto p = createSoftRibbon(ribbonSoftFragmentSpirv_, 0U, rhi::ColorBlendMode::Additive,
+                              "vfx_ribbon_soft_additive");
     if (!p) return false;
     ribbonSoftAdditivePipelines_.push_back(std::move(p));
+  }
+  if (enableProbeGi && hardBlendCount + hardAddCount > 0U && !ribbonGiFragmentSpirvPath_.empty()) {
+    if (ribbonGiFragmentSpirv_.empty()) {
+      if (auto fs = readSpirvWords(ribbonGiFragmentSpirvPath_); fs && !fs->empty()) {
+        ribbonGiFragmentSpirv_ = std::move(*fs);
+      }
+    }
+    if (!ribbonGiFragmentSpirv_.empty()) {
+      while (ribbonBlendGiPipelines_.size() < hardBlendCount) {
+        auto p = createHardRibbon(ribbonGiFragmentSpirv_, 2U, rhi::ColorBlendMode::PremultipliedAlpha,
+                                  "vfx_ribbon_gi_pma");
+        if (!p) break;
+        ribbonBlendGiPipelines_.push_back(std::move(p));
+      }
+      while (ribbonAdditiveGiPipelines_.size() < hardAddCount) {
+        auto p = createHardRibbon(ribbonGiFragmentSpirv_, 2U, rhi::ColorBlendMode::Additive,
+                                  "vfx_ribbon_gi_additive");
+        if (!p) break;
+        ribbonAdditiveGiPipelines_.push_back(std::move(p));
+      }
+    }
+  }
+  if (enableProbeGi && softBlendCount + softAddCount > 0U && !ribbonSoftGiFragmentSpirvPath_.empty()) {
+    if (ribbonSoftGiFragmentSpirv_.empty()) {
+      if (auto fs = readSpirvWords(ribbonSoftGiFragmentSpirvPath_); fs && !fs->empty()) {
+        ribbonSoftGiFragmentSpirv_ = std::move(*fs);
+      }
+    }
+    if (!ribbonSoftGiFragmentSpirv_.empty()) {
+      while (ribbonSoftBlendGiPipelines_.size() < softBlendCount) {
+        auto p = createSoftRibbon(ribbonSoftGiFragmentSpirv_, 2U, rhi::ColorBlendMode::PremultipliedAlpha,
+                                  "vfx_ribbon_soft_gi_pma");
+        if (!p) break;
+        ribbonSoftBlendGiPipelines_.push_back(std::move(p));
+      }
+      while (ribbonSoftAdditiveGiPipelines_.size() < softAddCount) {
+        auto p = createSoftRibbon(ribbonSoftGiFragmentSpirv_, 2U, rhi::ColorBlendMode::Additive,
+                                  "vfx_ribbon_soft_gi_additive");
+        if (!p) break;
+        ribbonSoftAdditiveGiPipelines_.push_back(std::move(p));
+      }
+    }
   }
   return true;
 }
 
 bool VfxHost::ensureMeshGpuResources(rhi::Device& device, std::size_t blendCount, std::size_t additiveCount,
-                                     std::size_t instanceCount, std::uint32_t neededShapeMask) {
+                                     std::size_t instanceCount, std::uint32_t neededShapeMask, bool enableProbeGi) {
   if (meshInitFailed_ || !hasMeshShaderPaths()) return false;
   if (meshVertexSpirv_.empty() || meshFragmentSpirv_.empty()) {
     const auto mv = readSpirvWords(meshVertexSpirvPath_);
@@ -1505,10 +1610,11 @@ bool VfxHost::ensureMeshGpuResources(rhi::Device& device, std::size_t blendCount
     meshInstanceBuffer_ = std::move(buf.value());
   }
 
-  const auto createMeshPipe = [&](rhi::ColorBlendMode mode, const char* name) -> std::unique_ptr<rhi::Pipeline> {
+  const auto createMeshPipe = [&](const std::vector<std::uint32_t>& fragSpirv, std::uint32_t fragSsboCount,
+                                  rhi::ColorBlendMode mode, const char* name) -> std::unique_ptr<rhi::Pipeline> {
     auto p = device.createPipeline({
         .vertexShader = {meshVertexSpirv_.data(), meshVertexSpirv_.size()},
-        .fragmentShader = {meshFragmentSpirv_.data(), meshFragmentSpirv_.size()},
+        .fragmentShader = {fragSpirv.data(), fragSpirv.size()},
         .vertexInputLayout = renderer::vfxMeshVertexInputLayout(),
         .colorFormat = rhi::HdrFormat::Rgba16Float,
         .depthFormat = rhi::DepthFormat::D32Sfloat,
@@ -1520,20 +1626,40 @@ bool VfxHost::ensureMeshGpuResources(rhi::Device& device, std::size_t blendCount
         .depthTestEnabled = true,
         .colorBlendMode = mode,
         .cullMode = rhi::CullMode::Back,
+        .fragmentStorageBufferCount = fragSsboCount,
         .debugName = name,
     });
     return p.isOk() ? std::move(p.value()) : nullptr;
   };
 
   while (meshBlendPipelines_.size() < blendCount) {
-    auto p = createMeshPipe(rhi::ColorBlendMode::PremultipliedAlpha, "vfx_mesh_pma");
+    auto p = createMeshPipe(meshFragmentSpirv_, 0U, rhi::ColorBlendMode::PremultipliedAlpha, "vfx_mesh_pma");
     if (!p) return false;
     meshBlendPipelines_.push_back(std::move(p));
   }
   while (meshAdditivePipelines_.size() < additiveCount) {
-    auto p = createMeshPipe(rhi::ColorBlendMode::Additive, "vfx_mesh_additive");
+    auto p = createMeshPipe(meshFragmentSpirv_, 0U, rhi::ColorBlendMode::Additive, "vfx_mesh_additive");
     if (!p) return false;
     meshAdditivePipelines_.push_back(std::move(p));
+  }
+  if (enableProbeGi && !meshGiFragmentSpirvPath_.empty()) {
+    if (meshGiFragmentSpirv_.empty()) {
+      if (auto fs = readSpirvWords(meshGiFragmentSpirvPath_); fs && !fs->empty()) {
+        meshGiFragmentSpirv_ = std::move(*fs);
+      }
+    }
+    if (!meshGiFragmentSpirv_.empty()) {
+      while (meshBlendGiPipelines_.size() < blendCount) {
+        auto p = createMeshPipe(meshGiFragmentSpirv_, 2U, rhi::ColorBlendMode::PremultipliedAlpha, "vfx_mesh_gi_pma");
+        if (!p) break;
+        meshBlendGiPipelines_.push_back(std::move(p));
+      }
+      while (meshAdditiveGiPipelines_.size() < additiveCount) {
+        auto p = createMeshPipe(meshGiFragmentSpirv_, 2U, rhi::ColorBlendMode::Additive, "vfx_mesh_gi_additive");
+        if (!p) break;
+        meshAdditiveGiPipelines_.push_back(std::move(p));
+      }
+    }
   }
   return true;
 }
@@ -1626,7 +1752,7 @@ bool VfxHost::ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D exten
                                         std::uint32_t totalSlots, std::size_t blendTexCount, std::size_t addTexCount,
                                         std::uint32_t survivingHighWater, rhi::Buffer*& outPrevStateBuffer,
                                         rhi::ResourceState& outPrevStateIncoming, std::size_t& outMigrateBytes,
-                                        bool& outBuffersRecreated, bool allocateHdrTarget) {
+                                        bool& outBuffersRecreated, bool allocateHdrTarget, bool enableProbeGi) {
   outPrevStateBuffer = nullptr;
   outPrevStateIncoming = rhi::ResourceState::Undefined;
   outMigrateBytes = 0U;
@@ -1814,10 +1940,11 @@ bool VfxHost::ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D exten
     outBuffersRecreated = true;
   }
 
-  const auto createGpuDrawPipe = [&](rhi::ColorBlendMode mode, const char* name) -> std::unique_ptr<rhi::Pipeline> {
+  const auto createGpuDrawPipe = [&](const std::vector<std::uint32_t>& fragSpirv, std::uint32_t fragSsboCount,
+                                     rhi::ColorBlendMode mode, const char* name) -> std::unique_ptr<rhi::Pipeline> {
     auto p = device.createPipeline({
         .vertexShader = {gpuParticleVertexSpirv_.data(), gpuParticleVertexSpirv_.size()},
-        .fragmentShader = {gpuParticleFragmentSpirv_.data(), gpuParticleFragmentSpirv_.size()},
+        .fragmentShader = {fragSpirv.data(), fragSpirv.size()},
         .vertexInputLayout = renderer::vfxGpuParticleVertexInputLayout(),
         .colorFormat = rhi::HdrFormat::Rgba16Float,
         .depthFormat = rhi::DepthFormat::D32Sfloat,
@@ -1830,13 +1957,15 @@ bool VfxHost::ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D exten
         .colorBlendMode = mode,
         .cullMode = rhi::CullMode::None,
         .hasVertexStorageBuffer = true,
+        .fragmentStorageBufferCount = fragSsboCount,
         .debugName = name,
     });
     return p.isOk() ? std::move(p.value()) : nullptr;
   };
 
   while (gpuBlendPipelines_.size() < std::max<std::size_t>(1U, blendTexCount)) {
-    auto p = createGpuDrawPipe(rhi::ColorBlendMode::PremultipliedAlpha, "vfx_gpu_particle_pma");
+    auto p = createGpuDrawPipe(gpuParticleFragmentSpirv_, 0U, rhi::ColorBlendMode::PremultipliedAlpha,
+                               "vfx_gpu_particle_pma");
     if (!p) {
       gpuInitFailed_ = true;
       gpuFallbackReason_ = VfxGpuFallbackReason::PipelineInitFailed;
@@ -1845,13 +1974,35 @@ bool VfxHost::ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D exten
     gpuBlendPipelines_.push_back(std::move(p));
   }
   while (gpuAdditivePipelines_.size() < std::max<std::size_t>(1U, addTexCount)) {
-    auto p = createGpuDrawPipe(rhi::ColorBlendMode::Additive, "vfx_gpu_particle_additive");
+    auto p = createGpuDrawPipe(gpuParticleFragmentSpirv_, 0U, rhi::ColorBlendMode::Additive,
+                               "vfx_gpu_particle_additive");
     if (!p) {
       gpuInitFailed_ = true;
       gpuFallbackReason_ = VfxGpuFallbackReason::PipelineInitFailed;
       return false;
     }
     gpuAdditivePipelines_.push_back(std::move(p));
+  }
+  if (enableProbeGi && !gpuParticleGiFragmentSpirvPath_.empty()) {
+    if (gpuParticleGiFragmentSpirv_.empty()) {
+      if (auto fs = readSpirvWords(gpuParticleGiFragmentSpirvPath_); fs && !fs->empty()) {
+        gpuParticleGiFragmentSpirv_ = std::move(*fs);
+      }
+    }
+    if (!gpuParticleGiFragmentSpirv_.empty()) {
+      while (gpuBlendGiPipelines_.size() < std::max<std::size_t>(1U, blendTexCount)) {
+        auto p = createGpuDrawPipe(gpuParticleGiFragmentSpirv_, 2U, rhi::ColorBlendMode::PremultipliedAlpha,
+                                   "vfx_gpu_particle_gi_pma");
+        if (!p) break;
+        gpuBlendGiPipelines_.push_back(std::move(p));
+      }
+      while (gpuAdditiveGiPipelines_.size() < std::max<std::size_t>(1U, addTexCount)) {
+        auto p = createGpuDrawPipe(gpuParticleGiFragmentSpirv_, 2U, rhi::ColorBlendMode::Additive,
+                                   "vfx_gpu_particle_gi_additive");
+        if (!p) break;
+        gpuAdditiveGiPipelines_.push_back(std::move(p));
+      }
+    }
   }
   return true;
 }
@@ -1913,7 +2064,7 @@ bool VfxHost::ensureRibbonBuffers(rhi::Device& device, std::size_t vertexCount, 
 std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
     rhi::Device& device, const std::array<float, 3>& cameraWorldPosition,
     const std::optional<std::array<float, 16>>& primaryFrustumClip, rhi::Extent2D renderExtent,
-    bool depthSampleable, rhi::HdrColorTarget* externalTransientHdr) {
+    bool depthSampleable, rhi::HdrColorTarget* externalTransientHdr, bool enableProbeGi) {
   ATL_PROFILE_SCOPE("VfxHost::prepareForFrame");
   if (!retiredTextures_.empty() || retiredGpuStateBuffer_ != nullptr) {
     static_cast<void>(device.waitIdle());
@@ -2000,13 +2151,13 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
   auto softBlendPipeSlot = assignSlots(cpu.softBlendEntries, [](const auto& x) { return x.textureHandle; });
   auto softAddPipeSlot = assignSlots(cpu.softAdditiveBatches, [](const auto& x) { return x.textureHandle; });
 
-  if (!ensurePipelinePools(device, blendPipeSlot.size(), addPipeSlot.size())) return std::nullopt;
+  if (!ensurePipelinePools(device, blendPipeSlot.size(), addPipeSlot.size(), enableProbeGi)) return std::nullopt;
 
   const bool needsSoftPass = !cpu.softBlendEntries.empty() || !cpu.softAdditiveBatches.empty() ||
                              !cpu.softBlendRibbonBatches.empty() || !cpu.softAdditiveRibbonBatches.empty();
   if (needsSoftPass) {
     if (!ensureSoftPipelinePools(device, renderExtent, softBlendPipeSlot.size(), softAddPipeSlot.size(),
-                                 externalTransientHdr == nullptr)) {
+                                 externalTransientHdr == nullptr, enableProbeGi)) {
       return std::nullopt;
     }
   }
@@ -2019,7 +2170,7 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
   if (hasRibbons) {
     if (!ensureRibbonBuffers(device, cpu.ribbonVertices.size(), cpu.ribbonIndices.size())) return std::nullopt;
     if (!ensureRibbonPipelinePools(device, ribBlendSlot.size(), ribAddSlot.size(), ribSoftBlendSlot.size(),
-                                   ribSoftAddSlot.size())) {
+                                   ribSoftAddSlot.size(), enableProbeGi)) {
       return std::nullopt;
     }
   }
@@ -2050,7 +2201,7 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
       }
     }
     if (!ensureMeshGpuResources(device, meshBlendSlot.size(), meshAddSlot.size(), cpu.meshInstances.size(),
-                                neededShapeMask)) {
+                                neededShapeMask, enableProbeGi)) {
       hasMeshes = false;
       if (cpu.instances.empty() && !hasRibbons && !wantsGpu) return std::nullopt;
     }
@@ -2091,22 +2242,29 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
   }
   lastUploadedBytes_ = static_cast<std::uint32_t>(uploadBytes);
 
+  auto pickGiPipe = [enableProbeGi](const std::vector<std::unique_ptr<rhi::Pipeline>>& giPipes,
+                                    std::size_t slot) -> rhi::Pipeline* {
+    return (enableProbeGi && slot < giPipes.size()) ? giPipes[slot].get() : nullptr;
+  };
   auto fillBlendRefs = [&](const std::vector<PreparedVfxBlendEntry>& src,
                            std::vector<renderer::VfxBlendParticleRef>& dst,
                            std::unordered_map<std::uint32_t, std::size_t>& slotMap,
-                           std::vector<std::unique_ptr<rhi::Pipeline>>& pipes) {
+                           std::vector<std::unique_ptr<rhi::Pipeline>>& pipes,
+                           const std::vector<std::unique_ptr<rhi::Pipeline>>& giPipes) {
     dst.clear();
     dst.reserve(src.size());
     for (const auto& b : src) {
       const rhi::SampledTexture* tex = nullptr;
       const rhi::Sampler* samp = nullptr;
       resolveTexture(b.textureHandle, tex, samp);
+      const std::size_t slot = slotMap[b.textureHandle];
       dst.push_back(renderer::VfxBlendParticleRef{
           .sortDistanceSq = b.sortDistanceSq,
           .instanceIndex = b.instanceIndex,
           .renderMode = b.renderMode,
           .proceduralShape = b.proceduralShape,
-          .pipeline = pipes[slotMap[b.textureHandle]].get(),
+          .pipeline = pipes[slot].get(),
+          .giPipeline = pickGiPipe(giPipes, slot),
           .texture = tex,
           .sampler = samp,
           .lightingInfluence = b.lightingInfluence,
@@ -2117,19 +2275,22 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
   auto fillAddBatches = [&](const std::vector<PreparedVfxAdditivePlan>& src,
                             std::vector<renderer::VfxAdditiveBatch>& dst,
                             std::unordered_map<std::uint32_t, std::size_t>& slotMap,
-                            std::vector<std::unique_ptr<rhi::Pipeline>>& pipes) {
+                            std::vector<std::unique_ptr<rhi::Pipeline>>& pipes,
+                            const std::vector<std::unique_ptr<rhi::Pipeline>>& giPipes) {
     dst.clear();
     dst.reserve(src.size());
     for (const auto& a : src) {
       const rhi::SampledTexture* tex = nullptr;
       const rhi::Sampler* samp = nullptr;
       resolveTexture(a.textureHandle, tex, samp);
+      const std::size_t slot = slotMap[a.textureHandle];
       dst.push_back(renderer::VfxAdditiveBatch{
           .firstInstance = a.firstInstance,
           .instanceCount = a.instanceCount,
           .renderMode = a.renderMode,
           .proceduralShape = a.proceduralShape,
-          .pipeline = pipes[slotMap[a.textureHandle]].get(),
+          .pipeline = pipes[slot].get(),
+          .giPipeline = pickGiPipe(giPipes, slot),
           .texture = tex,
           .sampler = samp,
           .lightingInfluence = a.lightingInfluence,
@@ -2139,19 +2300,22 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
   };
   auto fillRibbons = [&](const std::vector<PreparedVfxRibbonPlan>& src, std::vector<renderer::VfxRibbonBatch>& dst,
                          std::unordered_map<std::uint32_t, std::size_t>& slotMap,
-                         std::vector<std::unique_ptr<rhi::Pipeline>>& pipes) {
+                         std::vector<std::unique_ptr<rhi::Pipeline>>& pipes,
+                         const std::vector<std::unique_ptr<rhi::Pipeline>>& giPipes) {
     dst.clear();
     dst.reserve(src.size());
     for (const auto& r : src) {
       const rhi::SampledTexture* tex = nullptr;
       const rhi::Sampler* samp = nullptr;
       resolveTexture(r.textureHandle, tex, samp);
+      const std::size_t slot = slotMap[r.textureHandle];
       dst.push_back(renderer::VfxRibbonBatch{
           .sortDistanceSq = r.sortDistanceSq,
           .firstIndex = r.firstIndex,
           .indexCount = r.indexCount,
           .premultipliedAlpha = r.premultipliedAlpha,
-          .pipeline = pipes[slotMap[r.textureHandle]].get(),
+          .pipeline = pipes[slot].get(),
+          .giPipeline = pickGiPipe(giPipes, slot),
           .texture = tex,
           .sampler = samp,
           .lightingInfluence = r.lightingInfluence,
@@ -2160,22 +2324,26 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
     }
   };
 
-  fillBlendRefs(cpu.blendEntries, scratchBlendRefs_, blendPipeSlot, blendPipelines_);
-  fillAddBatches(cpu.additiveBatches, scratchAdditiveBatches_, addPipeSlot, additivePipelines_);
+  fillBlendRefs(cpu.blendEntries, scratchBlendRefs_, blendPipeSlot, blendPipelines_, blendGiPipelines_);
+  fillAddBatches(cpu.additiveBatches, scratchAdditiveBatches_, addPipeSlot, additivePipelines_, additiveGiPipelines_);
   if (needsSoftPass) {
-    fillBlendRefs(cpu.softBlendEntries, scratchSoftBlendRefs_, softBlendPipeSlot, softBlendPipelines_);
-    fillAddBatches(cpu.softAdditiveBatches, scratchSoftAdditiveBatches_, softAddPipeSlot, softAdditivePipelines_);
+    fillBlendRefs(cpu.softBlendEntries, scratchSoftBlendRefs_, softBlendPipeSlot, softBlendPipelines_,
+                  softBlendGiPipelines_);
+    fillAddBatches(cpu.softAdditiveBatches, scratchSoftAdditiveBatches_, softAddPipeSlot, softAdditivePipelines_,
+                   softAdditiveGiPipelines_);
   } else {
     scratchSoftBlendRefs_.clear();
     scratchSoftAdditiveBatches_.clear();
   }
   if (hasRibbons) {
-    fillRibbons(cpu.blendRibbonBatches, scratchBlendRibbonBatches_, ribBlendSlot, ribbonBlendPipelines_);
-    fillRibbons(cpu.additiveRibbonBatches, scratchAdditiveRibbonBatches_, ribAddSlot, ribbonAdditivePipelines_);
+    fillRibbons(cpu.blendRibbonBatches, scratchBlendRibbonBatches_, ribBlendSlot, ribbonBlendPipelines_,
+                ribbonBlendGiPipelines_);
+    fillRibbons(cpu.additiveRibbonBatches, scratchAdditiveRibbonBatches_, ribAddSlot, ribbonAdditivePipelines_,
+                ribbonAdditiveGiPipelines_);
     fillRibbons(cpu.softBlendRibbonBatches, scratchSoftBlendRibbonBatches_, ribSoftBlendSlot,
-                ribbonSoftBlendPipelines_);
+                ribbonSoftBlendPipelines_, ribbonSoftBlendGiPipelines_);
     fillRibbons(cpu.softAdditiveRibbonBatches, scratchSoftAdditiveRibbonBatches_, ribSoftAddSlot,
-                ribbonSoftAdditivePipelines_);
+                ribbonSoftAdditivePipelines_, ribbonSoftAdditiveGiPipelines_);
   } else {
     scratchBlendRibbonBatches_.clear();
     scratchAdditiveRibbonBatches_.clear();
@@ -2185,7 +2353,8 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
 
   auto fillMeshes = [&](const std::vector<PreparedVfxMeshPlan>& src, std::vector<renderer::VfxMeshBatch>& dst,
                         std::unordered_map<std::uint32_t, std::size_t>& slotMap,
-                        std::vector<std::unique_ptr<rhi::Pipeline>>& pipes) {
+                        std::vector<std::unique_ptr<rhi::Pipeline>>& pipes,
+                        const std::vector<std::unique_ptr<rhi::Pipeline>>& giPipes) {
     dst.clear();
     dst.reserve(src.size());
     for (const auto& m : src) {
@@ -2203,6 +2372,7 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
       const rhi::SampledTexture* tex = nullptr;
       const rhi::Sampler* samp = nullptr;
       resolveTexture(m.textureHandle, tex, samp);
+      const std::size_t slot = slotMap[m.textureHandle];
       dst.push_back(renderer::VfxMeshBatch{
           .firstInstance = m.firstInstance,
           .instanceCount = m.instanceCount,
@@ -2210,7 +2380,8 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
           .premultipliedAlpha = m.premultipliedAlpha,
           .vertexBuffer = geo->vertexBuffer.get(),
           .indexBuffer = geo->indexBuffer.get(),
-          .pipeline = pipes[slotMap[m.textureHandle]].get(),
+          .pipeline = pipes[slot].get(),
+          .giPipeline = pickGiPipe(giPipes, slot),
           .texture = tex,
           .sampler = samp,
           .lightingInfluence = m.lightingInfluence,
@@ -2219,8 +2390,10 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
     }
   };
   if (hasMeshes) {
-    fillMeshes(cpu.blendMeshBatches, scratchBlendMeshBatches_, meshBlendSlot, meshBlendPipelines_);
-    fillMeshes(cpu.additiveMeshBatches, scratchAdditiveMeshBatches_, meshAddSlot, meshAdditivePipelines_);
+    fillMeshes(cpu.blendMeshBatches, scratchBlendMeshBatches_, meshBlendSlot, meshBlendPipelines_,
+               meshBlendGiPipelines_);
+    fillMeshes(cpu.additiveMeshBatches, scratchAdditiveMeshBatches_, meshAddSlot, meshAdditivePipelines_,
+               meshAdditiveGiPipelines_);
   } else {
     scratchBlendMeshBatches_.clear();
     scratchAdditiveMeshBatches_.clear();
@@ -2297,7 +2470,7 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
       if (ensureGpuComputeResources(device, renderExtent, allocatedGpuEmitters, gpuPool_.highWater(),
                                     gpuBlendTexSlots.size(), gpuAddTexSlots.size(), survivingHighWater,
                                     migratedPrevStateBuffer, migratedPrevStateIncoming, migratedStateBytes,
-                                    buffersRecreated, externalTransientHdr == nullptr)) {
+                                    buffersRecreated, externalTransientHdr == nullptr, enableProbeGi)) {
         if (buffersRecreated && migratedStateBytes == 0U) {
           gpuPool_.markAllForceReset();
         }
@@ -2333,8 +2506,11 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
           const rhi::Sampler* samp = nullptr;
           resolveTexture(texH, tex, samp);
           const bool isPma = em.blendMode == asset_system::VfxBlendMode::PremultipliedAlpha;
-          rhi::Pipeline* drawPipe = isPma ? gpuBlendPipelines_[gpuBlendTexSlots[texH]].get()
-                                          : gpuAdditivePipelines_[gpuAddTexSlots[texH]].get();
+          const std::size_t gpuSlot = isPma ? gpuBlendTexSlots[texH] : gpuAddTexSlots[texH];
+          rhi::Pipeline* drawPipe = isPma ? gpuBlendPipelines_[gpuSlot].get()
+                                          : gpuAdditivePipelines_[gpuSlot].get();
+          rhi::Pipeline* drawGiPipe =
+              isPma ? pickGiPipe(gpuBlendGiPipelines_, gpuSlot) : pickGiPipe(gpuAdditiveGiPipelines_, gpuSlot);
           scratchGpuBatches_.push_back(renderer::VfxGpuComputeBatch{
               .emitterParamIndex = paramIdx,
               .slotOffset = poolSlot.slotOffset,
@@ -2344,6 +2520,7 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
               .proceduralShape = static_cast<std::uint32_t>(em.proceduralShape),
               .premultipliedAlpha = isPma,
               .pipeline = drawPipe,
+              .giPipeline = drawGiPipe,
               .texture = tex,
               .sampler = samp,
               .lightingInfluence = em.lightingInfluence,
@@ -2363,7 +2540,7 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
         evaluator_.fallbackGpuEmittersToCpu();
         gpuPool_.clear();
         return prepareForFrame(device, cameraWorldPosition, primaryFrustumClip, renderExtent, depthSampleable,
-                               externalTransientHdr);
+                               externalTransientHdr, enableProbeGi);
       } else if (cpu.instances.empty() && !hasRibbons && !hasMeshes) {
         return std::nullopt;
       }
@@ -2415,6 +2592,12 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
       .gpuBlendPipeline = gpuActive ? gpuBlendPipelines_[0].get() : nullptr,
       .gpuAdditivePipeline = gpuActive ? gpuAdditivePipelines_[0].get() : nullptr,
       .gpuBatches = scratchGpuBatches_,
+      .blendGiPipeline = pickGiPipe(blendGiPipelines_, 0U),
+      .additiveGiPipeline = pickGiPipe(additiveGiPipelines_, 0U),
+      .softBlendGiPipeline = needsSoftPass ? pickGiPipe(softBlendGiPipelines_, 0U) : nullptr,
+      .softAdditiveGiPipeline = needsSoftPass ? pickGiPipe(softAdditiveGiPipelines_, 0U) : nullptr,
+      .gpuBlendGiPipeline = gpuActive ? pickGiPipe(gpuBlendGiPipelines_, 0U) : nullptr,
+      .gpuAdditiveGiPipeline = gpuActive ? pickGiPipe(gpuAdditiveGiPipelines_, 0U) : nullptr,
   };
 }
 
@@ -2432,8 +2615,20 @@ void VfxHost::releaseGpuResources(rhi::Device* device) noexcept {
   ribbonSoftAdditivePipelines_.clear();
   meshBlendPipelines_.clear();
   meshAdditivePipelines_.clear();
+  blendGiPipelines_.clear();
+  additiveGiPipelines_.clear();
+  softBlendGiPipelines_.clear();
+  softAdditiveGiPipelines_.clear();
+  ribbonBlendGiPipelines_.clear();
+  ribbonAdditiveGiPipelines_.clear();
+  ribbonSoftBlendGiPipelines_.clear();
+  ribbonSoftAdditiveGiPipelines_.clear();
+  meshBlendGiPipelines_.clear();
+  meshAdditiveGiPipelines_.clear();
   gpuBlendPipelines_.clear();
   gpuAdditivePipelines_.clear();
+  gpuBlendGiPipelines_.clear();
+  gpuAdditiveGiPipelines_.clear();
   gpuCopyPipeline_.reset();
   gpuHdrTarget_.reset();
   gpuTargetExtent_ = {0U, 0U};
@@ -2487,6 +2682,12 @@ void VfxHost::releaseGpuResources(rhi::Device* device) noexcept {
   gpuSimComputeSpirv_.clear();
   gpuParticleVertexSpirv_.clear();
   gpuParticleFragmentSpirv_.clear();
+  particleGiFragmentSpirv_.clear();
+  softGiFragmentSpirv_.clear();
+  ribbonGiFragmentSpirv_.clear();
+  ribbonSoftGiFragmentSpirv_.clear();
+  meshGiFragmentSpirv_.clear();
+  gpuParticleGiFragmentSpirv_.clear();
   initFailed_ = false;
   softInitFailed_ = false;
   ribbonInitFailed_ = false;

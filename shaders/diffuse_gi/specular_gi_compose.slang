@@ -46,7 +46,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     }
 
     float hwDepth = sceneDepth.Load(addr);
-    float matClass = scenePayload.Load(addr).a;
+    float matClass = baseDeferredMaterialClass(scenePayload.Load(addr).a);
     bool validMat = (matClass == 1.0 || matClass == 2.0 || matClass == 4.0);
     if (hwDepth >= 1.0 || !validMat) {
         return (debugMode != 0u) ? float4(0.0, 0.0, 0.0, 1.0) : base;

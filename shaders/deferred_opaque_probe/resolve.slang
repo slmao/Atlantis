@@ -204,9 +204,9 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     float3 view = normalize(-relativePosition);
     float ndotv = max(dot(normal, view), kMinDot);
 #if PROBE_ENVIRONMENT
-    bool hasIbl = payload.a == 2.0
+    bool hasIbl = (payload.a == 2.0 || payload.a == 6.0)
 #if PROBE_SCREEN_AO
-        || payload.a == 4.0
+        || (payload.a == 4.0 || payload.a == 7.0)
 #endif
         ;
     float2 dfg = hasIbl ? dfgLutSampler.SampleLevel(float2(ndotv, surface.roughness), 0.0).rg : float2(0.0);
@@ -263,7 +263,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
         }
     }
 #if PROBE_DIFFUSE_GI
-    bool receivesGi = depth < 1.0 && (payload.a == 1.0 || payload.a == 2.0 || payload.a == 4.0) &&
+    bool receivesGi = depth < 1.0 && (payload.a == 1.0 || payload.a == 2.0 || payload.a == 4.0 || payload.a >= 5.0) &&
                       surface.metallic <= 0.95 && isfinite(viewDistance) && viewDistance > 0.0 &&
                       viewDistance <= 65000.0 && all(isfinite(normal)) && dot(normal, normal) >= 0.5;
     float ws = 0.0;
@@ -343,6 +343,15 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
             blendedIrr = screenIrrRgb;
         }
         totalGiWeight = saturate(ws + ww);
+        if (isDeferredFoliageClass(payload.a)) {
+            // Spec 0336 / ADR 0370 D1: lean single-probe back-face transmission keeps Wave 7B VGPR occupancy intact.
+            static const float kFoliageTransmission = 0.35;
+            float4 backIrr = evaluateWorldProbeBackfaceFast(probeParamsBuf, probeSlots, worldPosition, -normal);
+            float tBack = kFoliageTransmission * saturate(backIrr.a);
+            blendedIrr = lerp(blendedIrr, backIrr.rgb, tBack);
+            totalGiWeight = saturate(max(totalGiWeight, tBack));
+            ww = max(ww, tBack * (1.0 - ws));
+        }
     }
     if (resolve.padding != 0u) {
         if (!receivesGi) return float4(0.0, 0.0, 0.0, 1.0);
@@ -355,7 +364,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
             float3 kdDbg = evaluatePbrDiffuseIblWeight(specAlbedoDbg, surface.metallic);
             float3 diffVisDbg = float3(surface.materialVisibility);
 #if PROBE_SCREEN_AO
-            if (payload.a == 2.0) {
+            if (payload.a == 2.0 || payload.a == 6.0) {
                 diffVisDbg = DEFERRED_DIFFUSE_VISIBILITY(surface.materialVisibility,
                                                          visibilitySampler.Load(address).r, surface.baseColor);
             }
@@ -380,7 +389,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
         float3 diffuseVis = float3(surface.materialVisibility);
         float specularVis = surface.materialVisibility;
 #if PROBE_SCREEN_AO
-        if (payload.a == 2.0) {
+        if (payload.a == 2.0 || payload.a == 6.0) {
             float visibility = visibilitySampler.Load(address).r;
             float aoVis = lerp(1.0, visibility, ATLANTIS_SCREEN_AO_STRENGTH);
             diffuseVis = min(float3(surface.materialVisibility), evaluatePbrMultiBounceAo(aoVis, surface.baseColor));
@@ -396,7 +405,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
 #else
         float3 indirect = surface.materialVisibility * (diffuse + specIbl);
 #if PROBE_SCREEN_AO
-        if (payload.a == 2.0) {
+        if (payload.a == 2.0 || payload.a == 6.0) {
             // Full-resolution visibility shares the GBuffer's pixel grid. Use its
             // integer address so AO sampling does not change NDC rounding.
             float visibility = visibilitySampler.Load(address).r;
@@ -426,7 +435,14 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     float3 color = accumulated + surface.emissive;
     if (camera.fog.density > 0.0) {
         float fog = heightFogAmount(worldPosition);
-        color = color * (1.0 - fog) + camera.fog.color * fog;
+        float3 fogColor = camera.fog.color;
+#if PROBE_DIFFUSE_GI
+        float3 fogSkyAmb = (resolve.blackSkyBackground == 0u)
+                               ? (max(camera.irradianceSh[0].rgb * 0.282095, float3(0.0)) / kRomaPi)
+                               : float3(0.0);
+        fogColor = modulateFogColorWithWorldProbe(fogColor, float4(blendedIrr, totalGiWeight), fogSkyAmb);
+#endif
+        color = color * (1.0 - fog) + fogColor * fog;
     }
     return float4(color, 1.0);
 }

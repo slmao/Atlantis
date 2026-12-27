@@ -213,10 +213,10 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
     uniqueFragmentSpirv.insert(entry.fragmentSpirv);
   }
 
-  // Spec 0197/0247/0251/0260/0263/0269/0274/0281/0291-0296/0309/0320/0325/0332 artifact budgets:
-  // <= 64 unique vertex SPIR-Vs (+2 motion_vectors), <= 258 total graphics SPIR-Vs (+4 Wave 13 motion_vectors).
+  // Spec 0197/0247/0251/0260/0263/0269/0274/0281/0291-0296/0309/0320/0325/0332/0336 artifact budgets:
+  // <= 64 unique vertex SPIR-Vs, <= 264 total graphics SPIR-Vs (+6 Wave 14B fragment-only VFX GI).
   CHECK(uniqueVertexSpirv.size() <= 64);
-  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 258);
+  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 264);
 
   // Spec 0247 / ADR 0288 D3: all 7 canonical instanced vertex-only variants exist and reuse canonical fragments.
   for (const char* id : {"instanced/minimal_mesh", "instanced/unlit_textured", "instanced/lit_pbr",
@@ -289,6 +289,10 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
   CHECK(manifest.find("deferred/motion_vectors_skinned") != nullptr);
   CHECK(manifest.find("deferred/motion_vectors_skinned_mask") != nullptr);
   CHECK(manifest.find("deferred/water_surface_gi") != nullptr);
+  for (const char* id : {"deferred/vfx_particle_gi", "deferred/vfx_particle_soft_gi", "deferred/vfx_ribbon_gi",
+                         "deferred/vfx_ribbon_soft_gi", "deferred/vfx_mesh_gi", "deferred/vfx_gpu_particle_gi"}) {
+    CHECK(manifest.find(id) != nullptr);
+  }
   for (const char* id : {"deferred/probe_gi/pbr_ibl", "deferred/probe_gi/local_shadow/pbr_ibl",
                          "deferred/probe_gi/pbr_direct_lit", "deferred/probe_gi/local_shadow/pbr_direct_lit"}) {
     CHECK(manifest.find(id) != nullptr);

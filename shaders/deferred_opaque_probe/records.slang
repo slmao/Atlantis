@@ -20,3 +20,15 @@ float3 decodeOctahedralNormal(float2 encoded) {
     if (normal.z < 0.0) normal.xy = (1.0 - abs(normal.yx)) * nonZeroSign(normal.xy);
     return normalize(normal);
 }
+
+// Spec 0336 / ADR 0370 D1: materialClass 5/6/7 encode double-sided thin foliage for base classes 1/2/4.
+bool isDeferredFoliageClass(float materialClass) {
+    return materialClass >= 4.5;
+}
+
+float baseDeferredMaterialClass(float materialClass) {
+    if (materialClass == 5.0) return 1.0;
+    if (materialClass == 6.0) return 2.0;
+    if (materialClass == 7.0) return 4.0;
+    return materialClass;
+}

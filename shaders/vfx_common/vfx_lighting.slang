@@ -1,7 +1,15 @@
-// Spec 0289 R2 / Spec 0290 R2 / Spec 0291 R2 / ADR 0326-0328:
-// Shared scene lighting (SH irradiance + directional light + up to 64 local point lights)
+// Spec 0289 R2 / Spec 0290 R2 / Spec 0291 R2 / Spec 0336 R3 / ADR 0326-0328, 0370:
+// Shared scene lighting (SH irradiance + optional WorldProbe GI + directional light + up to 64 local point lights)
 // and Premultiplied / Additive exponential height fog for all Atlantis VFX shaders.
 // Requires ../deferred_opaque_probe/camera.slang and ../deferred_opaque_probe/diffuse_lighting.slang.
+
+#ifdef ATLANTIS_VFX_GI
+#include "../diffuse_gi/roma_common.slang"
+[[vk::binding(10, 0)]]
+StructuredBuffer<WorldProbeParams> probeParamsBuf;
+[[vk::binding(11, 0)]]
+StructuredBuffer<WorldProbeSlot> probeSlots;
+#endif
 
 static const float kVfxLightingPi = 3.14159265;
 static const float kVfxPointLightEps = 1e-4;
@@ -13,6 +21,16 @@ float3 evaluateVfxAmbientSh(float3 N) {
     return (shSum > 1e-4) ? sh : lerp(float3(0.08, 0.09, 0.11), float3(0.24, 0.27, 0.32), hemi);
 }
 
+float3 evaluateVfxFogColor(float3 worldPos) {
+    float3 fogColor = camera.fog.color;
+#ifdef ATLANTIS_VFX_GI
+    float3 fogSkyAmb = max(camera.irradianceSh[0].rgb * 0.282095, float3(0.0)) / kRomaPi;
+    fogColor = evaluateWorldProbeFogColor(probeParamsBuf, probeSlots, camera.cameraWorldPosition,
+                                          worldPos, fogColor, fogSkyAmb);
+#endif
+    return fogColor;
+}
+
 // Wrap diffuse + translucent backlight scatter from directional and local scene point lights.
 float3 evaluateVfxSpriteLighting(float3 worldPos, float3 worldNormal) {
     float3 N = normalize(worldNormal);
@@ -21,6 +39,10 @@ float3 evaluateVfxSpriteLighting(float3 worldPos, float3 worldNormal) {
     float3 V = (toCamLen > 1e-4) ? (toCam / toCamLen) : float3(0.0, 0.0, 1.0);
 
     float3 total = evaluateVfxAmbientSh(N);
+#ifdef ATLANTIS_VFX_GI
+    float4 gi = evaluateWorldProbeVolumetricDualCascade(probeParamsBuf, probeSlots, worldPos, N, 0.35);
+    total = lerp(total, gi.rgb / kVfxLightingPi, saturate(gi.a));
+#endif
 
     uint dirCount = min(camera.directionalLightCount, 1u);
     for (uint i = 0u; i < dirCount; ++i) {
@@ -58,7 +80,7 @@ float3 applyVfxSpriteLightingAndFog(float3 rgb, float3 worldPos, float3 worldNor
     if (fi > 1e-4 && camera.fog.density > 0.0) {
         float fog = saturate(heightFogAmount(worldPos) * fi);
         if (premultiplyOutput != 0u) {
-            rgb = lerp(rgb, camera.fog.color, fog);
+            rgb = lerp(rgb, evaluateVfxFogColor(worldPos), fog);
         } else {
             rgb *= (1.0 - fog);
         }
@@ -76,6 +98,10 @@ float3 applyVfxMeshLightingAndFogShared(float3 rgb, float3 worldPos, float3 worl
         float3 V = (toCamLen > 1e-4) ? (toCam / toCamLen) : float3(0.0, 0.0, 1.0);
 
         float3 ambient = evaluateVfxAmbientSh(N);
+#ifdef ATLANTIS_VFX_GI
+        float4 gi = evaluateWorldProbeDualCascade(probeParamsBuf, probeSlots, worldPos, N, V);
+        ambient = lerp(ambient, gi.rgb / kVfxLightingPi, saturate(gi.a));
+#endif
         float3 directDiff = float3(0.0, 0.0, 0.0);
         float3 directSpec = float3(0.0, 0.0, 0.0);
 
@@ -120,7 +146,7 @@ float3 applyVfxMeshLightingAndFogShared(float3 rgb, float3 worldPos, float3 worl
     if (fi > 1e-4 && camera.fog.density > 0.0) {
         float fog = saturate(heightFogAmount(worldPos) * fi);
         if (premultiplyOutput != 0u) {
-            rgb = lerp(rgb, camera.fog.color, fog);
+            rgb = lerp(rgb, evaluateVfxFogColor(worldPos), fog);
         } else {
             rgb *= (1.0 - fog);
         }
