@@ -8858,12 +8858,33 @@ internal static class Program
                 $"expected '{expectedSubstring}' in error output, got: {err}");
         }
 
+        void ExpectAdmittedConfig(RenderPath rp, DiffuseGiMode gi, SpecularGiMode specGi, GiQualityTier tier)
+        {
+            var opts = new GameHostOptions
+            {
+                CatalogPath = "nonexistent_catalog.txt",
+                SceneGuid = validScene,
+                RenderPath = rp,
+                DiffuseGiMode = gi,
+                SpecularGiMode = specGi,
+                GiQualityTier = tier,
+                PlaybackReplayPath = "nonexistent_replay_after_validation.bin",
+            };
+            using var err = new StringWriter();
+            int rc = GameHost.Run(module, opts, err);
+            Assert(rc == GameHost.ExitInitOrConfigError,
+                $"expected ExitInitOrConfigError for admitted ({rp}, {gi}, {specGi}, {tier}), got {rc}");
+            Assert(err.ToString().Contains("Failed to load replay 'nonexistent_replay_after_validation.bin'",
+                StringComparison.Ordinal),
+                $"expected admitted options ({rp}, {gi}, {specGi}, {tier}) to pass validation and reach replay load, got: {err}");
+        }
+
         ExpectConfigFailure((RenderPath)99u, DiffuseGiMode.Legacy, SpecularGiMode.Off, "Invalid options.RenderPath");
         ExpectConfigFailure(RenderPath.Deferred, (DiffuseGiMode)99u, SpecularGiMode.Off, "Invalid options.DiffuseGiMode");
         ExpectConfigFailure(RenderPath.Deferred, (DiffuseGiMode)4u, SpecularGiMode.Off, "Invalid options.DiffuseGiMode");
         // Spec 0343 R3: ProbeWorld (Low) is admitted on Forward/Default; ProbeHybrid/ProbeSurfel/SpecularHybrid require Deferred.
-        ExpectConfigFailure(RenderPath.Default, DiffuseGiMode.ProbeWorld, SpecularGiMode.Off, "nonexistent_catalog");
-        ExpectConfigFailure(RenderPath.Forward, DiffuseGiMode.ProbeWorld, SpecularGiMode.Off, "nonexistent_catalog");
+        ExpectAdmittedConfig(RenderPath.Default, DiffuseGiMode.ProbeWorld, SpecularGiMode.Off, GiQualityTier.Default);
+        ExpectAdmittedConfig(RenderPath.Forward, DiffuseGiMode.ProbeWorld, SpecularGiMode.Off, GiQualityTier.Default);
         ExpectConfigFailure(RenderPath.Forward, DiffuseGiMode.ProbeHybrid, SpecularGiMode.Off, "requires RenderPath.Deferred");
         ExpectConfigFailure(RenderPath.Default, DiffuseGiMode.ProbeSurfel, SpecularGiMode.Off, "requires RenderPath.Deferred");
         ExpectConfigFailure(RenderPath.Forward, DiffuseGiMode.ProbeSurfel, SpecularGiMode.Off, "requires RenderPath.Deferred");
@@ -8900,10 +8921,8 @@ internal static class Program
         }
         ExpectTierFailure(RenderPath.Deferred, DiffuseGiMode.Legacy, SpecularGiMode.Off, (GiQualityTier)5u,
             "Invalid options.GiQualityTier");
-        ExpectTierFailure(RenderPath.Default, DiffuseGiMode.Legacy, SpecularGiMode.Off, GiQualityTier.Low,
-            "nonexistent_catalog");
-        ExpectTierFailure(RenderPath.Forward, DiffuseGiMode.Legacy, SpecularGiMode.Off, GiQualityTier.Low,
-            "nonexistent_catalog");
+        ExpectAdmittedConfig(RenderPath.Default, DiffuseGiMode.Legacy, SpecularGiMode.Off, GiQualityTier.Low);
+        ExpectAdmittedConfig(RenderPath.Forward, DiffuseGiMode.Legacy, SpecularGiMode.Off, GiQualityTier.Low);
         ExpectTierFailure(RenderPath.Default, DiffuseGiMode.Legacy, SpecularGiMode.Off, GiQualityTier.Medium,
             "requires RenderPath.Deferred");
         ExpectTierFailure(RenderPath.Forward, DiffuseGiMode.Legacy, SpecularGiMode.Off, GiQualityTier.High,
