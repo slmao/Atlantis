@@ -441,6 +441,11 @@ void observePlatformEvent(const atlantis::platform::PlatformEvent& event, void* 
           return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "render_options headless dimensions out of range");
         }
       }
+#if defined(__ANDROID__) || !defined(ATLANTIS_DEFERRED_FRAME)
+      const bool deferredSupported = false;
+#else
+      const bool deferredSupported = (requestedRenderPath == atlantis::runtime::RenderPath::Deferred);
+#endif
       if (isV128) {
         switch (render_options->gi_quality_tier) {
           case ATLANTIS_GI_QUALITY_DEFAULT:
@@ -467,21 +472,23 @@ void observePlatformEvent(const atlantis::platform::PlatformEvent& event, void* 
             return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
                             "render_options.gi_quality_tier cannot be combined with explicit diffuse_gi_mode or specular_gi_mode");
           }
-          if (*requestedGiQuality != atlantis::runtime::GiQualityTier::Off &&
-              requestedRenderPath != atlantis::runtime::RenderPath::Deferred) {
+          if ((*requestedGiQuality == atlantis::runtime::GiQualityTier::Medium ||
+               *requestedGiQuality == atlantis::runtime::GiQualityTier::High) &&
+              !deferredSupported) {
             return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
-                            "GI quality tiers Low/Medium/High require ATLANTIS_RENDER_PATH_DEFERRED");
+                            "GI quality tiers Medium/High require ATLANTIS_RENDER_PATH_DEFERRED");
           }
         }
       }
       if (!requestedGiQuality.has_value()) {
-        if (requestedDiffuseGi != atlantis::runtime::DiffuseGiMode::Legacy &&
-            requestedRenderPath != atlantis::runtime::RenderPath::Deferred) {
+        if ((requestedDiffuseGi == atlantis::runtime::DiffuseGiMode::ProbeHybrid ||
+             requestedDiffuseGi == atlantis::runtime::DiffuseGiMode::ProbeSurfel) &&
+            !deferredSupported) {
           return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
-                          "ProbeWorld/ProbeHybrid/ProbeSurfel diffuse GI requires ATLANTIS_RENDER_PATH_DEFERRED");
+                          "ProbeHybrid/ProbeSurfel diffuse GI requires ATLANTIS_RENDER_PATH_DEFERRED");
         }
         if (requestedSpecularGi != atlantis::runtime::SpecularGiMode::Off &&
-            requestedRenderPath != atlantis::runtime::RenderPath::Deferred) {
+            !deferredSupported) {
           return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
                           "Hybrid specular GI requires ATLANTIS_RENDER_PATH_DEFERRED");
         }

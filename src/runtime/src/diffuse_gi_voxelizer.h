@@ -128,6 +128,7 @@ struct IncrementalNearVoxelState {
     const std::unordered_map<atlantis::asset_system::AssetId, atlantis::asset_system::TextureAssetData>& textures,
     std::uint64_t sceneGeneration,
     std::optional<atlantis::renderer::WorldProbeGridConfig> explicitConfig = std::nullopt,
-    StaticVoxelSceneCache* outScrollCache = nullptr, std::uint64_t uploadRevision = 1U);
+    StaticVoxelSceneCache* outScrollCache = nullptr, std::uint64_t uploadRevision = 1U,
+    bool mobilePreset = false);
 
 }  // namespace atlantis::runtime::detail

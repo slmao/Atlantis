@@ -8861,7 +8861,9 @@ internal static class Program
         ExpectConfigFailure((RenderPath)99u, DiffuseGiMode.Legacy, SpecularGiMode.Off, "Invalid options.RenderPath");
         ExpectConfigFailure(RenderPath.Deferred, (DiffuseGiMode)99u, SpecularGiMode.Off, "Invalid options.DiffuseGiMode");
         ExpectConfigFailure(RenderPath.Deferred, (DiffuseGiMode)4u, SpecularGiMode.Off, "Invalid options.DiffuseGiMode");
-        ExpectConfigFailure(RenderPath.Default, DiffuseGiMode.ProbeWorld, SpecularGiMode.Off, "requires RenderPath.Deferred");
+        // Spec 0343 R3: ProbeWorld (Low) is admitted on Forward/Default; ProbeHybrid/ProbeSurfel/SpecularHybrid require Deferred.
+        ExpectConfigFailure(RenderPath.Default, DiffuseGiMode.ProbeWorld, SpecularGiMode.Off, "nonexistent_catalog");
+        ExpectConfigFailure(RenderPath.Forward, DiffuseGiMode.ProbeWorld, SpecularGiMode.Off, "nonexistent_catalog");
         ExpectConfigFailure(RenderPath.Forward, DiffuseGiMode.ProbeHybrid, SpecularGiMode.Off, "requires RenderPath.Deferred");
         ExpectConfigFailure(RenderPath.Default, DiffuseGiMode.ProbeSurfel, SpecularGiMode.Off, "requires RenderPath.Deferred");
         ExpectConfigFailure(RenderPath.Forward, DiffuseGiMode.ProbeSurfel, SpecularGiMode.Off, "requires RenderPath.Deferred");
@@ -8899,6 +8901,10 @@ internal static class Program
         ExpectTierFailure(RenderPath.Deferred, DiffuseGiMode.Legacy, SpecularGiMode.Off, (GiQualityTier)5u,
             "Invalid options.GiQualityTier");
         ExpectTierFailure(RenderPath.Default, DiffuseGiMode.Legacy, SpecularGiMode.Off, GiQualityTier.Low,
+            "nonexistent_catalog");
+        ExpectTierFailure(RenderPath.Forward, DiffuseGiMode.Legacy, SpecularGiMode.Off, GiQualityTier.Low,
+            "nonexistent_catalog");
+        ExpectTierFailure(RenderPath.Default, DiffuseGiMode.Legacy, SpecularGiMode.Off, GiQualityTier.Medium,
             "requires RenderPath.Deferred");
         ExpectTierFailure(RenderPath.Forward, DiffuseGiMode.Legacy, SpecularGiMode.Off, GiQualityTier.High,
             "requires RenderPath.Deferred");

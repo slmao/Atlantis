@@ -448,6 +448,27 @@ struct WorldProbeGridConfig {
     return c;
   }
 
+  // Spec 0343 / ADR 0377 D2: mobile-friendly Near-only 64^3 ROMA-2Z preset (~2.82 MiB GPU VRAM, 864 probes).
+  [[nodiscard]] static WorldProbeGridConfig mobileLocal64() noexcept {
+    WorldProbeGridConfig c{};
+    c.gridDims = {12, 6, 12};
+    c.spacing = 1.0f;
+    c.gridOrigin = {-5.5f, -2.5f, -5.5f};
+    c.volumeCenter = {0.0f, 0.0f, 0.0f};
+    c.volumeHalfExtent = 6.0f;
+    c.volumeHalfExtents = {6.0f, 3.0f, 6.0f};
+    c.romaResolution = 64U;
+    c.maxSurfaceRects = 0U;
+    c.surfaceAtlasRes = 0U;
+    c.surfaceCount = 0U;
+    c.useSurfaceCache = true;
+    c.maxSurfaceRecords = 65536U;
+    c.dMax = 1.5f;
+    c.normalBias = 0.12f;
+    c.viewBias = 0.06f;
+    return c;
+  }
+
   // Spec 0284 / ADR 0321: far-field second ROMA-2Z cascade (64x32x64 m, 4.0 m probe spacing, 64^3 ROMA).
   [[nodiscard]] static WorldProbeGridConfig bistroFar64() noexcept {
     WorldProbeGridConfig c{};
@@ -534,7 +555,7 @@ struct SceneSurfaceCacheUpload {
 struct DeferredProbeWorldGiInput {
   rhi::ComputePipeline* romaRotatePipeline = nullptr;  // nullptr or rotatePush.axisMask==0 skips rotation
   rhi::ComputePipeline& worldProbeUpdatePipeline;
-  rhi::Pipeline& resolvePipeline;
+  rhi::Pipeline* resolvePipeline = nullptr;            // null for Forward-only ProbeWorld GI (Spec 0343)
   rhi::Buffer& bomBuffer;
   rhi::Buffer& axisBuffer;
   rhi::Buffer& romaBuffer;
@@ -664,6 +685,7 @@ struct DeferredProbeWorldGiInput {
 struct ProbeWorldGiResources {
   WorldProbeGridConfig config{};
   rhi::Extent2D extent{};
+  bool forwardOnly = false;
   bool screenProbeEnabled = false;
   bool useSurfaceCache = false;
   std::uint32_t surfaceRecordCount = 0;
@@ -777,7 +799,7 @@ struct ProbeWorldGiResources {
   std::string_view refusal;
 
   [[nodiscard]] bool ready() const noexcept {
-    const bool base = romaRotatePipeline && worldProbeUpdatePipeline && resolvePipeline &&
+    const bool base = romaRotatePipeline && worldProbeUpdatePipeline && (forwardOnly || resolvePipeline) &&
                       bomBuffer && axisBuffer && romaBuffer && paramsBuffer && probeBuffers[0] && probeBuffers[1];
     if (!base) return false;
     const bool surfOk = useSurfaceCache
@@ -809,7 +831,8 @@ struct ProbeWorldGiResources {
                              std::uint64_t maxBudgetBytes, bool enableScreenProbe = false, bool isolated = false,
                              const WorldProbeGridConfig* farCfg = nullptr, bool enableSurfel = false,
                              std::uint32_t maxSurfels = kSurfelMaxCount,
-                             std::uint32_t maxTileEntries = kSurfelMaxTileEntries);
+                             std::uint32_t maxTileEntries = kSurfelMaxTileEntries,
+                             bool forwardOnly = false);
 
   // Cornell analytical path upload (Wave 2/3).
   [[nodiscard]] bool uploadInitialState(rhi::Device& device, std::span<const std::uint32_t> bomWords,

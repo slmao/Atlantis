@@ -442,7 +442,7 @@ void resolveOpaqueMaterials(rhi::CommandList& commands, const DeferredFrameInput
                             bool blackSkyBackground,
                             const std::array<const rhi::HdrColorTarget*, 3>* resolvedRecords) {
   const auto* pw = deferred.probeWorldGi;
-  commands.bindPipeline(pw ? pw->resolvePipeline : deferred.resolve);
+  commands.bindPipeline((pw && pw->resolvePipeline != nullptr) ? *pw->resolvePipeline : deferred.resolve);
   commands.bindUniformBuffer(camera);
   commands.bindVertexBuffer(triangleVertices);
   commands.bindIndexBuffer(triangleIndices);

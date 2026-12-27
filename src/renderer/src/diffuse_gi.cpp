@@ -337,10 +337,15 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
                                     const WorldProbeGridConfig& cfg, unsigned lighting, bool withAo,
                                     std::uint64_t maxBudgetBytes, bool enableScreenProbe, bool isolated,
                                     const WorldProbeGridConfig* farCfg, bool enableSurfel,
-                                    std::uint32_t maxSurfels, std::uint32_t maxTileEntries) {
+                                    std::uint32_t maxSurfels, std::uint32_t maxTileEntries,
+                                    bool forwardOnlyMode) {
   retire();
   if (enableScreenProbe && enableSurfel) {
     refusal = "probe-surfel-config";
+    return false;
+  }
+  if (forwardOnlyMode && (enableScreenProbe || enableSurfel)) {
+    refusal = "probe-world-config";
     return false;
   }
   if (enableSurfel && !cfg.useSurfaceCache) {
@@ -349,6 +354,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   }
   config = cfg;
   extent = ext;
+  forwardOnly = forwardOnlyMode;
   screenProbeEnabled = enableScreenProbe;
   surfelEnabled = enableSurfel;
   surfelMaxCount = std::clamp(maxSurfels, 64U, kSurfelMaxCount);
@@ -405,13 +411,13 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   const bool effectiveAo = withAo && ((maskedLighting & 1U) != 0U);
   const unsigned resolveKey = maskedLighting | (effectiveAo ? 4U : 0U);
   const std::string resolveId = "deferred/resolve_gi_" + std::to_string(resolveKey);
-  const auto* resolveArt = shaders.findArtifact(resolveId);
+  const auto* resolveArt = forwardOnly ? nullptr : shaders.findArtifact(resolveId);
   if (!rotatePath || (useSurfaceCache && !lightPath) || !updatePath ||
       (enableScreenProbe && (!screenPath || !filterPath)) ||
       (enableSurfel &&
        (!surfelTileDepthPath || !surfelMaintainPath || !surfelPrefixPath || !surfelScatterPath || !surfelSpawnPath ||
         !surfelLightPath || !surfelFilterPath)) ||
-      !resolveArt) {
+      (!forwardOnly && !resolveArt)) {
     refusal = enableSurfel ? "probe-surfel-shader" : (enableScreenProbe ? "probe-hybrid-shader" : "probe-world-shader");
     return false;
   }
@@ -428,15 +434,15 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   const auto surfelSpawnWords = enableSurfel ? readSpirvWords(*surfelSpawnPath) : std::vector<std::uint32_t>{};
   const auto surfelLightWords = enableSurfel ? readSpirvWords(*surfelLightPath) : std::vector<std::uint32_t>{};
   const auto surfelFilterWords = enableSurfel ? readSpirvWords(*surfelFilterPath) : std::vector<std::uint32_t>{};
-  const auto resolveVertWords = readSpirvWords(resolveArt->vertexSpirv);
-  const auto resolveFragWords = readSpirvWords(resolveArt->fragmentSpirv);
+  const auto resolveVertWords = forwardOnly ? std::vector<std::uint32_t>{} : readSpirvWords(resolveArt->vertexSpirv);
+  const auto resolveFragWords = forwardOnly ? std::vector<std::uint32_t>{} : readSpirvWords(resolveArt->fragmentSpirv);
   if (rotateWords.empty() || (useSurfaceCache && lightWords.empty()) || updateWords.empty() ||
       (enableScreenProbe && (screenWords.empty() || filterWords.empty())) ||
       (enableSurfel &&
        (surfelDepthWords.empty() || surfelMaintainWords.empty() || surfelPrefixWords.empty() ||
         surfelScatterWords.empty() || surfelSpawnWords.empty() || surfelLightWords.empty() ||
         surfelFilterWords.empty())) ||
-      resolveVertWords.empty() || resolveFragWords.empty()) {
+      (!forwardOnly && (resolveVertWords.empty() || resolveFragWords.empty()))) {
     refusal = enableSurfel ? "probe-surfel-shader" : (enableScreenProbe ? "probe-hybrid-shader" : "probe-world-shader");
     return false;
   }
@@ -699,26 +705,35 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
     sFilterPipe = std::move(rF.value());
   }
 
-  const std::uint32_t resolveSamplers =
-      5U + 2U * (maskedLighting & 1U) + ((maskedLighting >> 1U) & 1U) + (effectiveAo ? 1U : 0U);
-  auto resPipe = device.createPipeline({
-      .vertexShader = {.spirvWords = resolveVertWords.data(), .wordCount = resolveVertWords.size()},
-      .fragmentShader = {.spirvWords = resolveFragWords.data(), .wordCount = resolveFragWords.size()},
-      .vertexInputLayout = {.strideBytes = 2 * sizeof(float),
-                            .attributes = {{.location = 0, .offsetBytes = 0, .format = rhi::VertexAttributeFormat::Float2}}},
-      .colorFormat = rhi::HdrFormat::Rgba16Float,
-      .pushConstantSizeBytes = sizeof(DeferredFrameConstants),
-      .sampledTextureBindingCount = resolveSamplers,
-      .hasCameraUniformBinding = true,
-      .hasDepthAttachment = false,
-      .depthWriteEnabled = false,
-      .depthTestEnabled = false,
-      .isolatedBindingsOnly = isolated,
-      .fragmentStorageBufferCount = 4U,
-      .debugName = ATL_DEBUG_NAME(resolveId),
-  });
+  std::unique_ptr<rhi::Pipeline> builtResolve;
+  if (!forwardOnly) {
+    const std::uint32_t resolveSamplers =
+        5U + 2U * (maskedLighting & 1U) + ((maskedLighting >> 1U) & 1U) + (effectiveAo ? 1U : 0U);
+    auto resPipe = device.createPipeline({
+        .vertexShader = {.spirvWords = resolveVertWords.data(), .wordCount = resolveVertWords.size()},
+        .fragmentShader = {.spirvWords = resolveFragWords.data(), .wordCount = resolveFragWords.size()},
+        .vertexInputLayout = {.strideBytes = 2 * sizeof(float),
+                              .attributes = {{.location = 0, .offsetBytes = 0, .format = rhi::VertexAttributeFormat::Float2}}},
+        .colorFormat = rhi::HdrFormat::Rgba16Float,
+        .pushConstantSizeBytes = sizeof(DeferredFrameConstants),
+        .sampledTextureBindingCount = resolveSamplers,
+        .hasCameraUniformBinding = true,
+        .hasDepthAttachment = false,
+        .depthWriteEnabled = false,
+        .depthTestEnabled = false,
+        .isolatedBindingsOnly = isolated,
+        .fragmentStorageBufferCount = 4U,
+        .debugName = ATL_DEBUG_NAME(resolveId),
+    });
+    if (resPipe.isErr()) {
+      refusal = enableSurfel ? "probe-surfel-pipeline"
+                             : (enableScreenProbe ? "probe-hybrid-pipeline" : "probe-world-pipeline");
+      return false;
+    }
+    builtResolve = std::move(resPipe.value());
+  }
 
-  if (rotPipe.isErr() || updPipe.isErr() || resPipe.isErr()) {
+  if (rotPipe.isErr() || updPipe.isErr()) {
     refusal = enableSurfel ? "probe-surfel-pipeline"
                            : (enableScreenProbe ? "probe-hybrid-pipeline" : "probe-world-pipeline");
     return false;
@@ -735,7 +750,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   surfelSpawnPipeline = std::move(sSpawnPipe);
   surfelLightPipeline = std::move(sLightPipe);
   surfelSpatialFilterPipeline = std::move(sFilterPipe);
-  resolvePipeline = std::move(resPipe.value());
+  resolvePipeline = std::move(builtResolve);
 
   rhi::AllocationLimit budget{std::min(kDeferredGiBudget, maxBudgetBytes)};
   auto allocBuf = [&](std::unique_ptr<rhi::Buffer>& out, rhi::BufferPurpose purpose, rhi::BufferMemoryUsage mem,
@@ -1851,7 +1866,7 @@ DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(WorldProbeDebugM
   DeferredProbeWorldGiInput out{
       .romaRotatePipeline = dirtyAxisMask != 0U ? romaRotatePipeline.get() : nullptr,
       .worldProbeUpdatePipeline = *worldProbeUpdatePipeline,
-      .resolvePipeline = *resolvePipeline,
+      .resolvePipeline = resolvePipeline.get(),
       .bomBuffer = *bomBuffer,
       .axisBuffer = *axisBuffer,
       .romaBuffer = *romaBuffer,

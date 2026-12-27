@@ -594,7 +594,7 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildMaterialVariantPipeline
       .depthFormat = rhi::DepthFormat::D32Sfloat,
       .pushConstantSizeBytes = push,
       .sampledTextureBindingCount = count,
-      .depthWriteEnabled = !(request.planarReceiver || request.transparentProbeGi.has_value()),
+      .depthWriteEnabled = !(request.planarReceiver || transparentBlend),
       .colorBlendMode = transparentBlend
                             ? rhi::ColorBlendMode::PremultipliedAlpha
                             : (request.planarReceiver ? rhi::ColorBlendMode::AlphaBlend : rhi::ColorBlendMode::Disabled),
@@ -1043,8 +1043,14 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
   }
 
   view.deferredBlendGiDraws.clear();
+  view.forwardProbeGiDraws.clear();
   view.deferredMotionDraws.clear();
   if (input.enableDeferredPath && deferredFrame) {
+    if (view.forwardProbeWorld.ready() || view.forwardProbeWorldAttempted) {
+      view.forwardProbeWorld.retire();
+      view.forwardProbeGiPipelines.clear();
+      view.forwardProbeWorldAttempted = false;
+    }
     // Spec 0332 / ADR 0366: evaluate moving rigid & GPU-skinned motion draws before temporal consumers prepare params.
     if (view.deferredLive.motion.ready()) {
       const auto currUnjitteredVp =
@@ -1282,6 +1288,93 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
         {input.effects.waterWetness.minX, input.effects.waterWetness.minZ,
          input.effects.waterWetness.maxX, input.effects.waterWetness.maxZ},
     };
+  } else {
+    // Spec 0343 / ADR 0377: Forward-path Near-only ProbeWorld GI (Android & desktop Forward Low; 0 B when Off).
+    const bool wantsForwardProbeGi = input.effects.diffuseGiMode == DiffuseGiMode::ProbeWorld &&
+                                     input.diffuseGiSurfaceCache != nullptr &&
+                                     !input.diffuseGiSurfaceCache->bomWords.empty() &&
+                                     !out.ambientOcclusion.has_value() && !out.diffuseGi.has_value();
+    if (wantsForwardProbeGi) {
+      if (view.forwardProbeWorld.ready() &&
+          (view.forwardProbeWorld.config.romaResolution != input.diffuseGiSurfaceCache->config.romaResolution ||
+           view.forwardProbeWorld.config.gridDims != input.diffuseGiSurfaceCache->config.gridDims)) {
+        view.forwardProbeWorld.retire();
+        view.forwardProbeWorldAttempted = false;
+      }
+      if (!view.forwardProbeWorld.ready() && !view.forwardProbeWorldAttempted) {
+        view.forwardProbeWorldAttempted = true;
+        const unsigned fwdLighting = (input.hasEnvironment ? 1U : 0U) | (out.localShadow.has_value() ? 2U : 0U);
+        if (view.forwardProbeWorld.prepare(*device_, shaders_, input.extent, input.diffuseGiSurfaceCache->config,
+                                           fwdLighting, false, kDeferredGiBudget, false, false, nullptr, false, 0U, 0U,
+                                           true)) {
+          view.forwardProbeWorld.staggeredStride = 6U;
+        }
+        ATLANTIS_LOG_INFO("Forward ProbeWorld GI preparation gi_bytes={} roma={} probes={}x{}x{} reason={}",
+                          view.forwardProbeWorld.bytes, input.diffuseGiSurfaceCache->config.romaResolution,
+                          input.diffuseGiSurfaceCache->config.gridDims[0],
+                          input.diffuseGiSurfaceCache->config.gridDims[1],
+                          input.diffuseGiSurfaceCache->config.gridDims[2],
+                          view.forwardProbeWorld.refusal.empty() ? "ready" : view.forwardProbeWorld.refusal);
+      }
+      if (view.forwardProbeWorld.ready()) {
+        auto& pw = view.forwardProbeWorld;
+        bool nearSurfaceCacheRefreshed = false;
+        const bool nearDirty = pw.uploadedSceneGeneration != input.diffuseGiSurfaceCache->sceneGeneration ||
+                               pw.uploadedRevision != input.diffuseGiSurfaceCache->uploadRevision;
+        const bool sameGenNearRefresh =
+            nearDirty && pw.bomUploaded && pw.uploadedSceneGeneration == input.diffuseGiSurfaceCache->sceneGeneration &&
+            pw.uploadedRevision != input.diffuseGiSurfaceCache->uploadRevision;
+        if (nearDirty) {
+          bool uploaded = false;
+          if (sameGenNearRefresh && pw.config.romaResolution == input.diffuseGiSurfaceCache->config.romaResolution) {
+            uploaded = pw.stageInFrameNearUpload(*device_, *input.diffuseGiSurfaceCache);
+          }
+          if (!uploaded) {
+            uploaded = pw.uploadSceneSurfaceCache(*device_, *input.diffuseGiSurfaceCache);
+          }
+          if (!uploaded) {
+            ATLANTIS_LOG_WARN("Forward ProbeWorld surface-cache upload failed for scene generation {}",
+                              input.diffuseGiSurfaceCache->sceneGeneration);
+          } else if (sameGenNearRefresh) {
+            nearSurfaceCacheRefreshed = true;
+          }
+        }
+        const auto pwLightChange =
+            (input.diffuseGiLightingChange == DiffuseGiLightingChange::None && nearSurfaceCacheRefreshed)
+                ? DiffuseGiLightingChange::Continuous
+                : input.diffuseGiLightingChange;
+        pw.applyLightingChange(pwLightChange);
+        pw.writeAreaLights(input.diffuseGiAreaLights);
+        const bool hasSky = input.hasEnvironment && !input.effects.blackSkyBackground;
+        const float worldBlend = pw.dynamicLightingActive ? 0.55f : 0.75f;
+        pw.writeParams(pw.makeSceneParams(hasSky, worldBlend, -1.0f));
+        out.forwardHasProbeWorldGi = true;
+        view.forwardProbeGiDraws.assign(input.drawItems.size(), nullptr);
+        for (std::size_t i = 0; i < input.drawItems.size(); ++i) {
+          const DrawItem& item = input.drawItems[i];
+          if (item.skinBuffer != nullptr || (out.planarView.has_value() && item.planarReceiver)) continue;
+          const Material& mat = *item.material;
+          if (mat.pushConstantLayout() != MaterialPushConstantLayout::PbrDirectLit) continue;
+          const bool hasLs = out.localShadow.has_value() && item.localShadowPipeline != nullptr;
+          const BlendGiPipelineKey key{&mat, hasLs, item.omitEnvironmentSpecular};
+          auto [it, inserted] = view.forwardProbeGiPipelines.try_emplace(key);
+          if (inserted) {
+            std::uint32_t unusedBinding = 0;
+            MaterialVariantRequest req{};
+            req.transparentProbeGi = MaterialVariantRequest::TransparentProbeGi{
+                .localShadow = hasLs,
+                .omitSpecular = item.omitEnvironmentSpecular,
+            };
+            it->second = buildMaterialVariantPipeline(mat, req, unusedBinding);
+          }
+          view.forwardProbeGiDraws[i] = it->second.get();
+        }
+      }
+    } else if (view.forwardProbeWorld.ready() || view.forwardProbeWorldAttempted) {
+      view.forwardProbeWorld.retire();
+      view.forwardProbeGiPipelines.clear();
+      view.forwardProbeWorldAttempted = false;
+    }
   }
 
   const auto unjitteredClip = cameraViewProjection(out.unjitteredCamera.view, out.unjitteredCamera.projection);
@@ -1365,6 +1458,10 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
   }
   const DeferredFrameInput* deferredInput =
       bindings.deferredOverride ? bindings.deferredOverride : (deferredBuilt ? &*deferredBuilt : nullptr);
+  std::optional<DeferredProbeWorldGiInput> forwardProbeWorldGi;
+  if (!deferredInput && prepared.forwardHasProbeWorldGi && view.forwardProbeWorld.ready()) {
+    forwardProbeWorldGi.emplace(view.forwardProbeWorld.makeFrameInput(prepared.probeWorldDebugMode));
+  }
   std::array<rhi::HdrColorTarget*, 6> transientPoolSlots{};
   std::size_t transientPoolCount = 0;
   if (deferredInput != nullptr) {
@@ -1445,6 +1542,10 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
               ? std::span<rhi::HdrColorTarget* const>(transientPoolSlots.data(), transientPoolCount)
               : std::span<rhi::HdrColorTarget* const>{},
       .foliageScatter = bindings.foliageScatter,
+      .forwardProbeWorldGi = forwardProbeWorldGi ? &*forwardProbeWorldGi : nullptr,
+      .forwardProbeGiPipelines =
+          forwardProbeWorldGi ? std::span<rhi::Pipeline* const>(view.forwardProbeGiDraws)
+                              : std::span<rhi::Pipeline* const>{},
   });
 }
 
@@ -1491,6 +1592,9 @@ void SceneRenderPipeline::commitLiveView(SceneRenderView& view, const PreparedLi
     }
     pw.advanceFrame();
   }
+  if (prepared.forwardHasProbeWorldGi && view.forwardProbeWorld.ready()) {
+    view.forwardProbeWorld.advanceFrame();
+  }
   if (prepared.deferredHasSpecularGi && view.deferredLive.specularGi.ready()) {
     auto& sg = view.deferredLive.specularGi;
     sg.commitCameraHistory(cameraViewProjection(prepared.unjitteredCamera.view, prepared.unjitteredCamera.projection),
@@ -1534,6 +1638,10 @@ bool SceneRenderPipeline::resetViewForSceneReload(SceneRenderView& view, bool ha
   view.deferredLive.retire();
   view.deferredBlendGiPipelines.clear();
   view.deferredBlendGiDraws.clear();
+  view.forwardProbeWorld.retire();
+  view.forwardProbeGiPipelines.clear();
+  view.forwardProbeGiDraws.clear();
+  view.forwardProbeWorldAttempted = false;
   view.motionTracker.reset();
   view.deferredMotionDraws.clear();
   view.deferredKey.reset();

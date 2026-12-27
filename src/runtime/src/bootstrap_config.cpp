@@ -212,16 +212,18 @@ void populateShaderArtifactTable(const BootstrapConfig& config, renderer::Render
   const auto& manifest = manifestResult.value();
   shaderSet.artifacts.reserve(manifest.entries.size());
   for (const auto& entry : manifest.entries) {
-    if (!deferredAllowed && entry.id.rfind("deferred/", 0) == 0) continue;
+    // Spec 0343 / ADR 0377 D3: deferred/probe_gi/* are Forward PBR fragment variants usable without Deferred G-buffers.
+    const bool isForwardProbeGi = entry.id.rfind("deferred/probe_gi/", 0) == 0;
+    if (!deferredAllowed && !isForwardProbeGi && entry.id.rfind("deferred/", 0) == 0) continue;
     const auto vSpv = manifest.resolveVertexSpirv(entry.id);
     const auto fSpv = manifest.resolveFragmentSpirv(entry.id);
-    if (vSpv && fSpv) {
+    if (vSpv && fSpv && std::filesystem::exists(*vSpv) && std::filesystem::exists(*fSpv)) {
       shaderSet.artifacts.emplace(entry.id, renderer::ShaderArtifactPaths{*vSpv, *fSpv});
     }
   }
   shaderSet.computeArtifacts.reserve(manifest.computeEntries.size());
   for (const auto& entry : manifest.computeEntries) {
-    if (const auto cSpv = manifest.resolveComputeSpirv(entry.id)) {
+    if (const auto cSpv = manifest.resolveComputeSpirv(entry.id); cSpv && std::filesystem::exists(*cSpv)) {
       shaderSet.computeArtifacts.emplace(entry.id, *cSpv);
     }
   }

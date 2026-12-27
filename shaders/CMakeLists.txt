@@ -1568,7 +1568,7 @@ if(ATLANTIS_HOST_DESKTOP)
       SOURCE_DEPENDENCY
         "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}"
         "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_shader_src_root}/diffuse_gi/roma_common.slang"
-      GROUPS windows_deferred runtime
+      GROUPS windows_deferred runtime android
     )
     atlantis_declare_fragment_variant(
       ID "deferred/probe_gi/local_shadow/${stem}" NAME "deferred_probe_gi_local_shadow_${stem}" SUBDIR deferred_opaque_probe
@@ -1578,7 +1578,7 @@ if(ATLANTIS_HOST_DESKTOP)
       SOURCE_DEPENDENCY
         "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_ls}"
         "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_shader_src_root}/diffuse_gi/roma_common.slang"
-      GROUPS windows_deferred runtime
+      GROUPS windows_deferred runtime android
     )
   endforeach()
 
@@ -1739,7 +1739,7 @@ if(ATLANTIS_HOST_DESKTOP)
     COMPUTE_BINDINGS "0:ro_ssbo,1:ro_ssbo,2:rw_ssbo"
     COMPUTE_PUSH_BYTES 64
     SOURCE_DEPENDENCY "${_diffuse_gi_src}/roma_common.slang"
-    GROUPS windows_compute runtime
+    GROUPS windows_compute runtime android
   )
   atlantis_declare_compute_shader(
     ID "diffuse_gi/world_probe_update" NAME "diffuse_gi_world_probe_update"
@@ -1781,7 +1781,7 @@ if(ATLANTIS_HOST_DESKTOP)
       "${_atlantis_common_ls}"
       "${_atlantis_common_spot}"
       "${_atlantis_common_wind}"
-    GROUPS windows_compute runtime
+    GROUPS windows_compute runtime android
   )
   atlantis_declare_compute_shader(
     ID "diffuse_gi/world_probe_update_scene" NAME "diffuse_gi_world_probe_update_scene"
@@ -1792,7 +1792,7 @@ if(ATLANTIS_HOST_DESKTOP)
     SOURCE_DEPENDENCY
       "${_diffuse_gi_src}/roma_common.slang"
       "${_diffuse_gi_src}/roma_trace.slang"
-    GROUPS windows_compute runtime
+    GROUPS windows_compute runtime android
   )
   atlantis_declare_compute_shader(
     ID "diffuse_gi/screen_probe_update_scene" NAME "diffuse_gi_screen_probe_update_scene"

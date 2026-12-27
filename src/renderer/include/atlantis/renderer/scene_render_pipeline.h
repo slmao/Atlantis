@@ -580,6 +580,11 @@ struct SceneRenderView {
   DeferredAoDraws deferredAoDraws;
   BlendGiPipelineCache deferredBlendGiPipelines;
   std::vector<rhi::Pipeline*> deferredBlendGiDraws;
+  // Spec 0343 / ADR 0377: Forward-path Near-only ProbeWorld GI resources & per-material pipeline cache (0 B when Off).
+  ProbeWorldGiResources forwardProbeWorld;
+  BlendGiPipelineCache forwardProbeGiPipelines;
+  std::vector<rhi::Pipeline*> forwardProbeGiDraws;
+  bool forwardProbeWorldAttempted = false;
   std::vector<Material*> deferredLiveMaterials;
   std::uint64_t deferredLiveBytes = 0;
   std::uint64_t deferredFallbackDepthBytes = 0;
@@ -673,6 +678,10 @@ struct SceneRenderView {
     deferredLiveMaterials.clear();
     deferredBlendGiPipelines.clear();
     deferredBlendGiDraws.clear();
+    forwardProbeWorld.retire();
+    forwardProbeGiPipelines.clear();
+    forwardProbeGiDraws.clear();
+    forwardProbeWorldAttempted = false;
     motionTracker.reset();
     motionCandidatesScratch.clear();
     deferredMotionDraws.clear();
@@ -767,6 +776,7 @@ struct PreparedLiveView {
   bool deferredHasGi = false;
   WorldProbeDebugMode probeWorldDebugMode = WorldProbeDebugMode::Final;
   bool deferredHasProbeWorldGi = false;
+  bool forwardHasProbeWorldGi = false;
   SpecularGiDebugMode specularGiDebugMode = SpecularGiDebugMode::Final;
   SpecularComposePush deferredSpecularComposePush{};
   bool deferredHasSpecularGi = false;

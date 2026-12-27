@@ -43,7 +43,8 @@ public static class GameHost
             err.WriteLine($"[Atlantis.GameHost] Invalid options.DiffuseGiMode value: {(uint)options.DiffuseGiMode}.");
             return ExitInitOrConfigError;
         }
-        if (options.DiffuseGiMode != DiffuseGiMode.Legacy && options.RenderPath != RenderPath.Deferred)
+        if ((options.DiffuseGiMode == DiffuseGiMode.ProbeHybrid || options.DiffuseGiMode == DiffuseGiMode.ProbeSurfel) &&
+            options.RenderPath != RenderPath.Deferred)
         {
             err.WriteLine(
                 $"[Atlantis.GameHost] DiffuseGiMode.{options.DiffuseGiMode} requires RenderPath.Deferred (got RenderPath.{options.RenderPath}).");
@@ -67,7 +68,8 @@ public static class GameHost
                     $"[Atlantis.GameHost] GiQualityTier.{options.GiQualityTier} cannot be combined with explicit DiffuseGiMode/SpecularGiMode.");
                 return ExitInitOrConfigError;
             }
-            if (options.GiQualityTier != GiQualityTier.Off && options.RenderPath != RenderPath.Deferred)
+            if ((options.GiQualityTier == GiQualityTier.Medium || options.GiQualityTier == GiQualityTier.High) &&
+                options.RenderPath != RenderPath.Deferred)
             {
                 err.WriteLine(
                     $"[Atlantis.GameHost] GiQualityTier.{options.GiQualityTier} requires RenderPath.Deferred (got RenderPath.{options.RenderPath}).");

@@ -245,14 +245,23 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
   // Specs 0291-0295 add 5 Android VFX shaders (vfx_particle, vfx_particle_soft, vfx_ribbon, vfx_ribbon_soft, vfx_mesh; 58 -> 63; vfx_gpu_particle stays Windows-only with vfx/gpu_sim).
   // Spec 0313 adds 2 Android terrain splat shaders (pbr_terrain_splat_ibl, pbr_terrain_splat_direct_lit; 63 -> 65; deferred/terrain_splat stays Windows-only).
   // Spec 0339 adds 2 Android terrain array shaders (pbr_terrain_splat_array_ibl, pbr_terrain_splat_array_direct_lit; 65 -> 67; deferred/terrain_splat_array & terrain_base_blend stay desktop-only).
+  // Spec 0343 adds 20 existing Forward PBR ProbeWorld GI fragment variants (deferred/probe_gi/*; 67 -> 87, +0 VS) and
+  // 3 existing ProbeWorld compute shaders (roma_rotate, light_surfaces, world_probe_update_scene; 0 -> 3) to "android".
   const auto androidEntries = manifest.entriesInGroup("android");
-  CHECK(androidEntries.size() == 67);
+  CHECK(androidEntries.size() == 87);
+  std::size_t androidProbeGiCount = 0;
   for (const auto* entry : androidEntries) {
-    CHECK(entry->id.find("deferred/") == std::string::npos);
+    const bool isForwardProbeGi = entry->id.rfind("deferred/probe_gi/", 0) == 0;
+    if (isForwardProbeGi) {
+      ++androidProbeGiCount;
+    } else {
+      CHECK(entry->id.find("deferred/") == std::string::npos);
+    }
     CHECK(entry->id.find("diagnostic/") == std::string::npos);
   }
+  CHECK(androidProbeGiCount == 20);
 
-  // Spec 0256 / ADR 0294: audit additive computeEntries (Windows-only, zero Android impact).
+  // Spec 0256 / ADR 0294 + Spec 0343 / ADR 0377: audit additive computeEntries and Android's 3 ProbeWorld compute shaders.
   std::set<std::string> uniqueComputeSpirv;
   for (const auto& entry : manifest.computeEntries) {
     const auto cSpv = manifest.resolveComputeSpirv(entry.id);
@@ -263,7 +272,12 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
     CHECK(std::filesystem::exists(*cRefl));
     uniqueComputeSpirv.insert(entry.computeSpirv);
   }
-  CHECK(manifest.computeEntriesInGroup("android").empty());
+  const auto androidComputeEntries = manifest.computeEntriesInGroup("android");
+  CHECK(androidComputeEntries.size() == 3);
+  std::set<std::string> androidComputeIds;
+  for (const auto* entry : androidComputeEntries) androidComputeIds.insert(entry->id);
+  CHECK(androidComputeIds ==
+        std::set<std::string>{"diffuse_gi/roma_rotate", "diffuse_gi/light_surfaces", "diffuse_gi/world_probe_update_scene"});
   CHECK(uniqueComputeSpirv.size() <= 19);
 #ifdef _WIN32
   CHECK(manifest.findCompute("compute/smoke_buffer_add") != nullptr);

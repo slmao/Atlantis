@@ -60,6 +60,12 @@ tasks.register('packageAtlantisAssets') {
         shaderRelativePaths << "shaders/${entry[field]}".toString()
       }
     }
+    // Spec 0343 / ADR 0377 D3: package mobile Forward ProbeWorld compute SPIR-Vs in the "android" group.
+    (manifest.computeEntries ?: []).findAll { entry -> (entry.groups ?: []).contains('android') }.each { entry ->
+      ['computeSpirv', 'computeReflection'].each { field ->
+        shaderRelativePaths << "shaders/${entry[field]}".toString()
+      }
+    }
 
     (namedAssetRelativePaths + shaderRelativePaths).each { relativePath ->
       def source = new File(atlantisBuildDir, relativePath)
