@@ -361,12 +361,14 @@ RuntimeApplication::createRenderLookBloomPipelines(const BootstrapConfig& config
     return renderPipeline_->createBloomPipelinesFromBlobs(*shaders.bloomDownsample, *shaders.bloomUpsample,
                                                           *shaders.bloomComposite, true);
   }
-  const auto down = loadFullscreenShaderPair(config.bloomDownsampleVertexShaderSpirvPath,
-      config.bloomDownsampleVertexShaderReflectionPath, config.bloomDownsampleFragmentShaderSpirvPath);
-  const auto up = loadFullscreenShaderPair(config.bloomUpsampleVertexShaderSpirvPath,
-      config.bloomUpsampleVertexShaderReflectionPath, config.bloomUpsampleFragmentShaderSpirvPath);
-  const auto composite = loadFullscreenShaderPair(config.bloomCompositeVertexShaderSpirvPath,
-      config.bloomCompositeVertexShaderReflectionPath, config.bloomCompositeFragmentShaderSpirvPath);
+  BootstrapConfig resolved = config;
+  if (!detail::resolveBootstrapPathsFromManifest(resolved)) return std::nullopt;
+  const auto down = loadFullscreenShaderPair(resolved.bloomDownsampleVertexShaderSpirvPath,
+      resolved.bloomDownsampleVertexShaderReflectionPath, resolved.bloomDownsampleFragmentShaderSpirvPath);
+  const auto up = loadFullscreenShaderPair(resolved.bloomUpsampleVertexShaderSpirvPath,
+      resolved.bloomUpsampleVertexShaderReflectionPath, resolved.bloomUpsampleFragmentShaderSpirvPath);
+  const auto composite = loadFullscreenShaderPair(resolved.bloomCompositeVertexShaderSpirvPath,
+      resolved.bloomCompositeVertexShaderReflectionPath, resolved.bloomCompositeFragmentShaderSpirvPath);
   if (!down || !up || !composite) return std::nullopt;
   return renderPipeline_->createBloomPipelinesFromBlobs(*down, *up, *composite, true);
 }

@@ -109,4 +109,8 @@ echo "=== 7. C# Engine live Vulkan tests (8/8) ==="
 ctest --test-dir "${BUILD_DIR}" --output-on-failure \
   -R "^csharp: engine (live-clean|live-hud-audio|live-ui-batches|live-render-diagnostics|live-lights-and-wind|live-entity-lifecycle|m2a-prototype-live|ruins-adventure-live)$"
 
+echo "=== 8. Atlantis.Mcp live integration on integrated_showcase_demo ==="
+ctest --test-dir "${BUILD_DIR}" --output-on-failure \
+  -R "^mcp: live integration on integrated_showcase_demo$"
+
 echo "=== Tier 2 passed (VVL = 0) ==="
