@@ -230,7 +230,7 @@ TEST_CASE("scene semantic schema: v2 retains v1 constraints and adds the node na
 
 TEST_CASE("scene node names validate encoded length and Unicode scalars without normalization",
           "[asset_system][scene][node_name]") {
-  for (const std::string value : {std::string{}, std::string("  duplicate  "), std::string(255, 'a'),
+  for (const std::string& value : {std::string{}, std::string("  duplicate  "), std::string(255, 'a'),
                                  std::string(252, 'a') + "\xe4\xb8\xad", std::string("\xf0\x9f\x98\x80")}) {
     CHECK(scene::isValidNodeName(value));
   }

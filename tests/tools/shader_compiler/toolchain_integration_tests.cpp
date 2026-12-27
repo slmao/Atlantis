@@ -28,6 +28,7 @@ using atlantis::tools::shader_compiler::launchProcess;
 namespace {
 
 [[nodiscard]] std::filesystem::path vulkanSdkBinDir() {
+#ifdef _WIN32
   char* rawValue = nullptr;
   std::size_t length = 0;
   const errno_t error = _dupenv_s(&rawValue, &length, "VULKAN_SDK");
@@ -35,6 +36,27 @@ namespace {
   REQUIRE(error == 0);
   REQUIRE(owned != nullptr);
   return std::filesystem::path(owned.get()) / "Bin";
+#else
+  const char* rawValue = std::getenv("VULKAN_SDK");
+  REQUIRE(rawValue != nullptr);
+  return std::filesystem::path(rawValue) / "bin";
+#endif
+}
+
+[[nodiscard]] std::filesystem::path slangcExe() {
+#ifdef _WIN32
+  return vulkanSdkBinDir() / "slangc.exe";
+#else
+  return vulkanSdkBinDir() / "slangc";
+#endif
+}
+
+[[nodiscard]] std::filesystem::path spirvValExe() {
+#ifdef _WIN32
+  return vulkanSdkBinDir() / "spirv-val.exe";
+#else
+  return vulkanSdkBinDir() / "spirv-val";
+#endif
 }
 
 [[nodiscard]] std::filesystem::path fixturesDir() {
@@ -71,7 +93,7 @@ namespace {
 }  // namespace
 
 TEST_CASE("A real slangc compile with -profile spirv_1_0 emits SPIR-V 1.0", "[tools][shader_compiler][tool]") {
-  const auto slangc = vulkanSdkBinDir() / "slangc.exe";
+  const auto slangc = slangcExe();
   const auto outDir = scratchDir();
   const auto spirvPath = outDir / "profile_1_0.spv";
   const auto reflPath = outDir / "profile_1_0.refl.json";
@@ -99,7 +121,7 @@ TEST_CASE("Missing -profile demonstrably emits a different SPIR-V version (ADR-0
   // slangc's own undecorated default -- deliberately bypasses
   // buildSlangcArgv() (which always includes -profile spirv_1_0) to
   // build a raw argv without it.
-  const auto slangc = vulkanSdkBinDir() / "slangc.exe";
+  const auto slangc = slangcExe();
   const auto outDir = scratchDir();
   const auto spirvPath = outDir / "no_profile.spv";
 
@@ -123,8 +145,8 @@ TEST_CASE("Missing -profile demonstrably emits a different SPIR-V version (ADR-0
 
 TEST_CASE("A real spirv-val --target-env vulkan1.0 run against a compliant artifact exits 0",
           "[tools][shader_compiler][tool]") {
-  const auto slangc = vulkanSdkBinDir() / "slangc.exe";
-  const auto spirvVal = vulkanSdkBinDir() / "spirv-val.exe";
+  const auto slangc = slangcExe();
+  const auto spirvVal = spirvValExe();
   const auto outDir = scratchDir();
   const auto spirvPath = outDir / "for_spirv_val.spv";
   const auto reflPath = outDir / "for_spirv_val.refl.json";
@@ -152,7 +174,7 @@ TEST_CASE("Suppressing warning 50011 produces a byte-identical .spv to the unsup
   // under a name starting with "-warnings-disable" made ctest fail with
   // "Unrecognised token: -warnings-disable" before the test body ever
   // ran).
-  const auto slangc = vulkanSdkBinDir() / "slangc.exe";
+  const auto slangc = slangcExe();
   const auto outDir = scratchDir();
 
   SlangCompileRequest suppressedRequest;
@@ -194,8 +216,8 @@ TEST_CASE("A deliberately-invalid .slang fixture fails compileAndValidate() clea
   std::filesystem::create_directories(outDir);
 
   CompileAndValidateRequest request;
-  request.slangcPath = vulkanSdkBinDir() / "slangc.exe";
-  request.spirvValPath = vulkanSdkBinDir() / "spirv-val.exe";
+  request.slangcPath = slangcExe();
+  request.spirvValPath = spirvValExe();
   request.sourcePath = fixturesDir() / "invalid_probe.slang";
   request.vertexEntry = "vertexMain";
   request.fragmentEntry = "fragmentMain";
@@ -219,8 +241,8 @@ TEST_CASE("compileAndValidate() run twice on identical input produces byte-ident
   std::filesystem::create_directories(outDir);
 
   CompileAndValidateRequest request;
-  request.slangcPath = vulkanSdkBinDir() / "slangc.exe";
-  request.spirvValPath = vulkanSdkBinDir() / "spirv-val.exe";
+  request.slangcPath = slangcExe();
+  request.spirvValPath = spirvValExe();
   request.sourcePath = fixturesDir() / "valid_probe.slang";
   request.vertexEntry = "vertexMain";
   request.fragmentEntry = "fragmentMain";
@@ -248,8 +270,8 @@ TEST_CASE("Partial-publish recovery: a publish failure leaves no stamp, and a su
   std::filesystem::create_directories(outDir);
 
   CompileAndValidateRequest request;
-  request.slangcPath = vulkanSdkBinDir() / "slangc.exe";
-  request.spirvValPath = vulkanSdkBinDir() / "spirv-val.exe";
+  request.slangcPath = slangcExe();
+  request.spirvValPath = spirvValExe();
   request.sourcePath = fixturesDir() / "valid_probe.slang";
   request.vertexEntry = "vertexMain";
   request.fragmentEntry = "fragmentMain";
@@ -285,7 +307,7 @@ TEST_CASE("Missing slangc/spirv-val fails atlantis_shader_compiler itself cleanl
 
   CompileAndValidateRequest request;
   request.slangcPath = outDir / "does_not_exist_slangc.exe";
-  request.spirvValPath = vulkanSdkBinDir() / "spirv-val.exe";
+  request.spirvValPath = spirvValExe();
   request.sourcePath = fixturesDir() / "valid_probe.slang";
   request.vertexEntry = "vertexMain";
   request.fragmentEntry = "fragmentMain";
@@ -305,8 +327,8 @@ TEST_CASE("compileAndValidate() supports --define, explicit contracts, and fragm
 
   // Compile base pair using explicit data-driven contract.
   CompileAndValidateRequest baseReq;
-  baseReq.slangcPath = vulkanSdkBinDir() / "slangc.exe";
-  baseReq.spirvValPath = vulkanSdkBinDir() / "spirv-val.exe";
+  baseReq.slangcPath = slangcExe();
+  baseReq.spirvValPath = spirvValExe();
   baseReq.sourcePath = fixturesDir() / "valid_probe.slang";
   baseReq.vertexEntry = "vertexMain";
   baseReq.fragmentEntry = "fragmentMain";

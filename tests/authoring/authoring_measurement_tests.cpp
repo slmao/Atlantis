@@ -25,7 +25,7 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-[[nodiscard]] double ms(Clock::time_point a, Clock::time_point b) {
+[[maybe_unused]] [[nodiscard]] double ms(Clock::time_point a, Clock::time_point b) {
   return std::chrono::duration<double, std::milli>(b - a).count();
 }
 
@@ -34,7 +34,7 @@ struct Stats {
   double max = 0.0;
 };
 
-[[nodiscard]] Stats statsOf(std::vector<double> samples) {
+[[maybe_unused]] [[nodiscard]] Stats statsOf(std::vector<double> samples) {
   std::sort(samples.begin(), samples.end());
   return {samples[samples.size() / 2], samples.back()};
 }

@@ -10,6 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -45,7 +46,10 @@ constexpr const char* kTriangle =
 // A scratch asset root with one triangle mesh, removed on destruction.
 class Scratch {
  public:
-  Scratch() : root_(fs::temp_directory_path() / "atlantis_catalog_cook_command_tests") {
+  Scratch()
+      : root_(fs::temp_directory_path() /
+              ("atlantis_catalog_cook_command_tests_" +
+               std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))) {
     fs::remove_all(root_);
     fs::create_directories(root_ / "assets" / "meshes");
     std::ofstream(root_ / "assets" / "meshes" / "tri.mesh.txt", std::ios::binary) << kTriangle;

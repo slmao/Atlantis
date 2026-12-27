@@ -68,7 +68,7 @@ ProcessResult runChildProcess(const std::filesystem::path& executable, const std
     }
     if (!cwdStr.empty() && ::chdir(cwdStr.c_str()) != 0) {
       const int err = errno;
-      (void)::write(execErrPipe[1], &err, sizeof(err));
+      if (::write(execErrPipe[1], &err, sizeof(err)) < 0) {}
       ::_exit(127);
     }
     for (const auto& [k, v] : envOverrides) {
@@ -76,7 +76,7 @@ ProcessResult runChildProcess(const std::filesystem::path& executable, const std
     }
     ::execvp(ownedArgs[0].c_str(), argv.data());
     const int err = errno;
-    (void)::write(execErrPipe[1], &err, sizeof(err));
+    if (::write(execErrPipe[1], &err, sizeof(err)) < 0) {}
     ::_exit(127);
   }
 

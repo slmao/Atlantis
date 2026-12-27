@@ -307,8 +307,8 @@ class ProjectedWorldState {
   // Applies `command` to the projection. Requires checkCommand(*this,
   // command) to have passed.
   void project(const Command& command) {
-    const EntityGuid& guid = std::visit(
-        [](const auto& c) -> const EntityGuid& {
+    const EntityGuid guid = std::visit(
+        [](const auto& c) -> EntityGuid {
           if constexpr (std::is_same_v<std::decay_t<decltype(c)>, SetProperty>) {
             return c.address.entity;
           } else {

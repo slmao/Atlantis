@@ -1177,7 +1177,7 @@ TEST_CASE("AnimationHost Spec 0303 R4: deterministic animlib selection, external
   world::BakedScene scene;
   const ecs::EntityId entA = scene.world.createEntity();
   const ecs::EntityId entB = scene.world.createEntity();
-  for (const auto [e, mId] : std::array{std::pair{entA, meshIdA}, std::pair{entB, meshIdB}}) {
+  for (const auto& [e, mId] : std::array{std::pair{entA, meshIdA}, std::pair{entB, meshIdB}}) {
     REQUIRE(scene.world.add<world::Transform>(e, world::Transform{}).isOk());
     REQUIRE(scene.world.add<world::WorldMatrix>(e, world::WorldMatrix{}).isOk());
     REQUIRE(scene.world.add<world::Renderable>(e, world::Renderable{mId, std::nullopt}).isOk());

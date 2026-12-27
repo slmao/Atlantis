@@ -94,7 +94,11 @@ void writeText(const fs::path& path, const std::string& text) {
                                               : argument.substr(0, eq + 1) + quote(argument.substr(eq + 1)));
   }
   if (!errorFile.empty()) command += " 2> " + quote(errorFile.string());
+#ifdef _WIN32
   return std::system(quote(command).c_str());
+#else
+  return std::system(command.c_str());
+#endif
 }
 
 [[nodiscard]] std::string catalogSourceText(const Layout& layout) {

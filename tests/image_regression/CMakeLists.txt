@@ -15,7 +15,10 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ATLANTIS_BISTR
 
 add_subdirectory(support)
 add_subdirectory(fixture)
-add_subdirectory(golden_generator)
+# Windows hardware golden generators use Win32 popen/gmtime_s; Stage 1 Linux keeps golden generation Windows-only (ADR 0361).
+if(WIN32)
+  add_subdirectory(golden_generator)
+endif()
 
 # GPU-independent test executable (Section 5.1/5.3): the pixel-diff
 # algorithm, PNG codec round-trip, provenance parsing, and the golden

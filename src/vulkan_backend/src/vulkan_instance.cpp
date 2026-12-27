@@ -156,7 +156,7 @@ constexpr const char* kGetPhysicalDeviceProperties2Extension = "VK_KHR_get_physi
 // ATLANTIS_LOG_ERROR calls at each such exit below exist solely so a
 // real on-device failure is diagnosable without attaching a debugger.
 // Not a new Atlantis::VulkanBackend public API; no success path touched.
-[[nodiscard]] std::string joinExtensionNames(const std::vector<VkExtensionProperties>& extensions) {
+[[maybe_unused]] [[nodiscard]] std::string joinExtensionNames(const std::vector<VkExtensionProperties>& extensions) {
   std::string joined;
   for (std::size_t i = 0; i < extensions.size(); ++i) {
     if (i != 0) joined += ", ";

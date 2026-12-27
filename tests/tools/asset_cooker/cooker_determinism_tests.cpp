@@ -64,14 +64,22 @@ struct TempDirGuard {
 // project-specific process-launch mechanism (this test uses
 // std::system() deliberately, for its own simplicity, rather than
 // duplicating Shader System's private CreateProcessW wrapper).
+[[nodiscard]] int runShellCommand(const std::string& command) {
+#ifdef _WIN32
+  const std::string wrapped = "\"" + command + "\"";
+  return std::system(wrapped.c_str());
+#else
+  return std::system(command.c_str());
+#endif
+}
+
 [[nodiscard]] int runCooker(const std::string& cookerExecutable, const std::string& sourcePath,
                              const std::string& assetRoot, const std::string& outputDir,
                              const std::string& catalogSource) {
   const std::string command = quoted(cookerExecutable) + " --source=" + quoted(sourcePath) +
                                " --asset-root=" + quoted(assetRoot) + " --output-dir=" + quoted(outputDir) +
                                " --catalog-source=" + quoted(catalogSource);
-  const std::string wrapped = "\"" + command + "\"";
-  return std::system(wrapped.c_str());
+  return runShellCommand(command);
 }
 
 [[nodiscard]] int runEnvironmentCooker(const std::string& cookerExecutable, const std::string& sourcePath,
@@ -82,7 +90,7 @@ struct TempDirGuard {
   const std::string command = quoted(cookerExecutable) + " --kind=environment --source=" + quoted(sourcePath) +
                               " --asset-root=" + quoted(assetRoot) + " --output-dir=" + quoted(outputDir) +
                               " --stamp=" + quoted(stampPath.string()) + " --catalog-source=" + quoted(catalogSource);
-  return std::system(("\"" + command + "\"").c_str());
+  return runShellCommand(command);
 }
 
 [[nodiscard]] std::vector<char> readFileBytes(const fs::path& path) {
@@ -175,7 +183,7 @@ TEST_CASE("The real atlantis_asset_cooker assembles byte-identical catalogs acro
         quoted((build.outDir / ("catalog_" + tag + ".txt")).string()) + " --closure=" +
         atlantis::asset_system::toString(build.scene) + "=" +
         quoted((build.outDir / ("closure_" + tag + ".txt")).string());
-    return std::system(("\"" + command + "\"").c_str());
+    return runShellCommand(command);
   };
   REQUIRE(assemble("a") == 0);
   REQUIRE(assemble("b") == 0);

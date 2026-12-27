@@ -411,11 +411,10 @@ const Value::Object& Value::asObject() const {
 
 bool Value::toFloat(float& out) const {
   if (kind_ != Kind::Number) return false;
-  // strtof in the C locale (Atlantis never calls setlocale), as text.cpp.
-  char* end = nullptr;
-  errno = 0;
-  const float value = std::strtof(text_.c_str(), &end);
-  if (end != text_.c_str() + text_.size() || errno == ERANGE || !std::isfinite(value)) return false;
+  // Locale-independent exact round-trip including subnormals (glibc strtof sets ERANGE on subnormals).
+  float value = 0.0f;
+  const auto [end, ec] = std::from_chars(text_.data(), text_.data() + text_.size(), value);
+  if (ec != std::errc{} || end != text_.data() + text_.size() || !std::isfinite(value)) return false;
   out = value;
   return true;
 }

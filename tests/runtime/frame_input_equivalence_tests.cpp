@@ -143,7 +143,17 @@ void expectEquivalent(const ValidatedSceneData& scene) {
   REQUIRE(expected.lights.size() == lights.size());
   for (std::size_t i = 0; i < lights.size(); ++i) {
     INFO("light " << i);
-    CHECK(bytesEqual(expected.lights[i].light, lights[i].light));
+    // Light includes alignment padding after bool shadowPcf; compare fields directly.
+    const auto& la = expected.lights[i].light;
+    const auto& lb = lights[i].light;
+    CHECK(la.kind == lb.kind);
+    CHECK(bytesEqual(la.color, lb.color));
+    CHECK(la.intensity == lb.intensity);
+    CHECK(la.range == lb.range);
+    CHECK(la.shadowDepthOffset == lb.shadowDepthOffset);
+    CHECK(la.shadowWidth == lb.shadowWidth);
+    CHECK(la.shadowPcf == lb.shadowPcf);
+    CHECK(la.shadowCascadeDistance == lb.shadowCascadeDistance);
     CHECK(bytesEqual(expected.lights[i].worldMatrix, lights[i].worldMatrix));
   }
   expectSameResultBytes(extractFrameLightingData(expected.lights), extractFrameLightingData(lights));

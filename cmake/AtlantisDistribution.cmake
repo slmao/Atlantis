@@ -41,7 +41,7 @@ if(WIN32 AND NOT ANDROID AND ATLANTIS_CSHARP_ENABLED)
     atlantis_gltf_importer
     atlantis_doctor
     atlantis_project
-    atlantis_runtime_shaders
+    atlantis_all_shaders
     atlantis_csharp_gameplay
     atlantis_csharp_ui_core
     atlantis_csharp_engine
@@ -128,7 +128,7 @@ elseif(UNIX AND NOT ANDROID AND NOT APPLE AND ATLANTIS_CSHARP_ENABLED)
     atlantis_gltf_importer
     atlantis_doctor
     atlantis_project
-    atlantis_runtime_shaders
+    atlantis_all_shaders
     atlantis_csharp_gameplay
     atlantis_csharp_ui_core
     atlantis_csharp_engine

@@ -55,7 +55,7 @@ std::vector<std::byte> readBytes(const fs::path& path) {
                                 reinterpret_cast<const std::byte*>(text.data()) + text.size());
 }
 
-std::vector<std::string> lines(const std::string& text) {
+[[maybe_unused]] std::vector<std::string> lines(const std::string& text) {
   std::vector<std::string> out;
   std::istringstream in(text);
   for (std::string line; std::getline(in, line);) {
@@ -75,7 +75,11 @@ int runCooker(const std::vector<std::string>& arguments) {
     command += " " + (eq == std::string::npos ? argument
                                               : argument.substr(0, eq + 1) + "\"" + argument.substr(eq + 1) + "\"");
   }
+#ifdef _WIN32
   return std::system(("\"" + command + "\"").c_str());
+#else
+  return std::system(command.c_str());
+#endif
 }
 
 struct ImportedFixture {

@@ -246,7 +246,8 @@ class RuntimeApplication {
   // swapchain's, or the Viewport's while an overlay is attached -- as last seen
   // by a frame that reached drawing; empty before the first such frame. Read-only.
   [[nodiscard]] std::optional<atlantis::rhi::Extent2D> presentationExtent() const noexcept {
-    return liveView_.lastSeenExtent;
+    if (liveView_.lastSeenExtent.has_value()) return liveView_.lastSeenExtent;
+    return headlessOffscreen_ ? std::optional(headlessExtent_) : std::nullopt;
   }
 
   // Spec 0064 / ADR-0126 D3: the window a frame's Presentation was created on

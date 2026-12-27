@@ -228,7 +228,7 @@ using Mat4 = std::array<float, 16>;
   return {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 }
 
-[[nodiscard]] Mat4 multiply(const Mat4& a, const Mat4& b) {
+[[maybe_unused]] [[nodiscard]] Mat4 multiply(const Mat4& a, const Mat4& b) {
   Mat4 result{};
   for (int col = 0; col < 4; ++col) {
     for (int row = 0; row < 4; ++row) {

@@ -154,7 +154,11 @@ TEST_CASE("shaderManifestPath satisfies shadow, bloom, and environment shader bo
 TEST_CASE("BootstrapConfig headless defaults and FIPS 180-4 SHA-256 test vectors (Spec 0327 R4/R5)",
           "[runtime][bootstrap][sha256]") {
   BootstrapConfig config;
+#if defined(__linux__) && !defined(__ANDROID__)
+  CHECK(config.headless);
+#else
   CHECK_FALSE(config.headless);
+#endif
   CHECK(config.headlessColorFormat == atlantis::rhi::Format::Rgba8Unorm);
 
   CHECK(atlantis::runtime::detail::sha256Hex("") ==

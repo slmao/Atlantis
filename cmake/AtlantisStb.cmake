@@ -30,5 +30,5 @@ FetchContent_MakeAvailable(stb)
 # a plain INTERFACE target, matching this repository's own target-naming
 # convention (Atlantis::* / <Vendor>::<Lib> alias style).
 add_library(stb INTERFACE)
-target_include_directories(stb INTERFACE ${stb_SOURCE_DIR})
+target_include_directories(stb SYSTEM INTERFACE ${stb_SOURCE_DIR})
 add_library(Stb::Stb ALIAS stb)

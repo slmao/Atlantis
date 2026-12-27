@@ -139,7 +139,7 @@ TEST_CASE("Imported node names preserve JSON Unicode and escaping without changi
   REQUIRE(cookedB.isOk());
   CHECK(cookedA.value().artifactBytes == cookedB.value().artifactBytes);
 
-  for (const std::string name : {std::string(256, 'x'), std::string("bad\\u0000tail"), std::string("bad\\nname"),
+  for (const std::string& name : {std::string(256, 'x'), std::string("bad\\u0000tail"), std::string("bad\\nname"),
                                  std::string("\\ud800"), std::string("\\udc00"), std::string("\\u2028")}) {
     spec.nodesJson = "[{\"mesh\":0,\"name\":\"" + name + "\"}]";
     const SceneRun refused = runSceneImport("scene_name_invalid", spec);

@@ -397,7 +397,7 @@ void applySampler(const cgltf_sampler* sampler, ParsedMaterialSource& source) {
   std::string basename = logicalPath.substr(logicalPath.rfind('/') + 1);
   const auto dot = basename.rfind('.');
   if (dot != std::string::npos) basename.resize(dot);
-  char prefix[16];
+  char prefix[32];
   std::snprintf(prefix, sizeof prefix, "t%03zu_", index);
   return prefix + basename;
 }

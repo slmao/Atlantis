@@ -1143,7 +1143,7 @@ bool validManifestDataMaps(const ParsedMaterialSource& material, const ManifestT
       std::ifstream file(artifact, std::ios::binary | std::ios::ate);
       const auto size = file.tellg();
       if (size < static_cast<std::streamoff>(kTextureArtifactHeaderSizeBytes) ||
-          size > 2048 * 2048 * 4 + kTextureArtifactHeaderSizeBytes) return 1;
+          size > static_cast<std::streamoff>(2048u * 2048u * 4u + kTextureArtifactHeaderSizeBytes)) return 1;
       std::vector<std::byte> bytes(static_cast<std::size_t>(size));
       file.seekg(0);
       if (!file.read(reinterpret_cast<char*>(bytes.data()), size)) return 1;

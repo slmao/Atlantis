@@ -12,6 +12,7 @@
 #include "pbr_terrain_splat_push_constants.h"
 
 #include <algorithm>
+#include <cstring>
 #include <fstream>
 #include <unordered_map>
 #include <unordered_set>

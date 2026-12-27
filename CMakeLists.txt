@@ -27,6 +27,10 @@ project(Atlantis VERSION 0.1.0 LANGUAGES CXX C)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+if(UNIX AND NOT APPLE)
+  # Static archives linked into libatlantis_runtime_capi.so require -fPIC on Linux x86_64.
+  set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
 
 option(ATLANTIS_BUILD_TESTS "Build Atlantis unit tests" ON)
 option(ATLANTIS_BUILD_EXAMPLES "Build Atlantis example programs" ON)

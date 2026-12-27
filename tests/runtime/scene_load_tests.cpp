@@ -178,7 +178,7 @@ struct CookedTextureFixture {
   fs::path metadataPath;
 };
 
-[[nodiscard]] CookedTextureFixture cookFixtureTexture(const fs::path& dir, const std::string& logicalPath) {
+[[maybe_unused]] [[nodiscard]] CookedTextureFixture cookFixtureTexture(const fs::path& dir, const std::string& logicalPath) {
   constexpr std::uint32_t kExtent = 2;
   const std::vector<std::uint8_t> pixelBytes(static_cast<std::size_t>(kExtent) * kExtent * 4, 0x7F);
   const fs::path artifactPath = dir / (logicalPath + ".atex");
@@ -199,7 +199,7 @@ struct CookedMaterialFixture {
 // resolvable material must separately cook and manifest-declare that same
 // logical path; callers that want a deliberately-unresolvable texture
 // reference may pass a logical path that is never cooked/declared at all.
-[[nodiscard]] CookedMaterialFixture cookFixtureMaterial(const fs::path& dir, const std::string& logicalPath,
+[[maybe_unused]] [[nodiscard]] CookedMaterialFixture cookFixtureMaterial(const fs::path& dir, const std::string& logicalPath,
                                                           const std::string& textureLogicalPath) {
   const fs::path sourcePath = dir / "material_source" / (logicalPath + ".txt");
   writeFile(sourcePath, "atlantis_material_source_version: 10\n"
