@@ -177,16 +177,8 @@ Plan → Human Review.
   are not the first milestone. Don't block the windowed path on headless
   infrastructure, and don't skip headless once windowed is working — see
   [docs/process/testing-strategy.md](docs/process/testing-strategy.md).
-- **Target platforms — Primary: Windows and Android. Future: iOS** (not
-  started, not designed; graphics backend MoltenVK vs. native Metal remains
-  undecided; future managed C# hosting keeps `.NET for iOS` Mono AOT +
-  Interpreter hot-update viability per ADR 0243). **Web** is a deferred future
-  candidate and must not shape Phase 1 abstractions.
-- **Linux is not a target platform in Phase 1.** Do not add Linux-specific
-  source code, build configuration, CI jobs, or runtime dependencies in Phase 1.
-  Any future Linux headless-CI support is explicitly deferred to a Phase 02
-  governance review amending this file; see
-  [docs/process/ci-strategy.md](docs/process/ci-strategy.md).
+- **Target platforms — Primary: Windows (`win-x64`) and Android (`arm64-v8a`). Secondary: Linux (`linux-x64`, Headless & AI Ecosystem)** per [Spec 0327](docs/specs/0327-linux-headless-platform-and-ai-ecosystem.md) and [ADR 0361](docs/adr/0361-linux-headless-platform-policy-and-wsi-free-runtime.md) (native C++20 libraries, Forward/Deferred/Compute offscreen Vulkan rendering, `atlantis_runtime --headless`, `libatlantis_runtime_capi.so`, CLI/tools, `.NET 10` SDK, `Atlantis.Mcp`, and `atlantis_linux_sdk_dist`; Linux desktop X11/Wayland WSI, hardware audio backends, and Linux `Atlantis.Editor` remain deferred to dedicated follow-up Specs). **Future: iOS** (not started, not designed; graphics backend MoltenVK vs. native Metal remains undecided; future managed C# hosting keeps `.NET for iOS` Mono AOT + Interpreter hot-update viability per ADR 0243). **Web** is a deferred future candidate and must not shape Phase 1 abstractions.
+- **Linux Stage 1 scope discipline:** Linux builds must remain headless-only and free of X11/Wayland/desktop-windowing or new third-party dependencies until a Stage 2 Linux desktop Spec is approved; see [docs/process/ci-strategy.md](docs/process/ci-strategy.md) and [docs/process/linux-wsl-setup.md](docs/process/linux-wsl-setup.md).
 - CI is build-verification only until headless rendering lands; see
   [docs/process/ci-strategy.md](docs/process/ci-strategy.md).
 - GPU-driven rendering, neural rendering/shading, 3D Gaussian Splatting,
@@ -621,8 +613,8 @@ a further frame-path change enumerates its `runFrame()` lines in its PR.
 **Atlantis Platform** is the per-OS windowing/surface/lifecycle
 abstraction — it is to *operating systems* what RHI is to *graphics
 backends*: an interface with concrete per-OS implementations (Windows
-Platform, Android Platform, and — future, not implemented —  iOS
-Platform). It owns Win32/Android NDK/(future) UIKit types so nothing else
+Platform, Android Platform, Linux Headless Platform per ADR 0361, and — future, not implemented — iOS
+Platform). It owns Win32/Android NDK/(future) UIKit/Linux WSI types so nothing else
 has to. Since Spec 0056 its events include pointer, wheel, key and text input
 as plain values (Windows emits them; Android none in v1; ADR-0109) — no
 other module reads OS input. Since Spec 0064 (ADR-0126 D1) Windows Platform has
@@ -767,9 +759,13 @@ default.
   `VK_KHR_android_surface` on Android) happens inside the Vulkan Backend's
   `Presentation` implementation, consuming the opaque native handle
   Atlantis Platform produced — never inside Atlantis Platform itself, and
-  never inside Renderer. Future iOS/MoltenVK (`VK_MVK_ios_surface` /
-  `VK_EXT_metal_surface`) follows the same pattern if that path is chosen;
-  not implemented now.
+  never inside Renderer. Headless device creation (`enablePresentation = false`,
+  ADR 0361) omits `VK_KHR_surface`, platform surface extensions, and
+  `VK_KHR_swapchain` entirely so offscreen Vulkan rendering works on headless
+  Linux (including Mesa `lavapipe`) and Windows without a display server.
+  Future Linux desktop WSI (`VK_KHR_xcb_surface` / `VK_KHR_wayland_surface`)
+  and iOS/MoltenVK (`VK_MVK_ios_surface` / `VK_EXT_metal_surface`) follow the
+  same pattern once approved; not implemented now.
 - GPU memory management strategy (VMA vs. a hand-rolled suballocator) is
   **not yet decided** — an open question for the RHI/Vulkan Backend spec,
   not to be picked implicitly by whichever code needs an allocation first.

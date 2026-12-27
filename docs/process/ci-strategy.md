@@ -7,11 +7,13 @@ decisions (CMake target structure, dependency management) that haven't
 been specced yet. Writing it now would be exactly the kind of uncontrolled
 architectural decision [AGENTS.md](../../AGENTS.md) prohibits.
 
-> **Revised 2026-08-02:** removed Linux-specific CI content. Atlantis's
-> target platforms are Windows and Android (primary) and iOS (future);
-> **Linux is not a target platform** and CI must not add Linux-specific
-> jobs, dependencies, or platform assumptions — see
-> [AGENTS.md](../../AGENTS.md) Phase 1 constraints.
+> **Revised 2026-12-27 (Spec 0327 / ADR 0361):** Linux (`linux-x64`, Headless &
+> AI Ecosystem) is now a supported secondary platform alongside Windows and
+> Android (primary) and iOS (future). Linux Stage 1 builds and verifies
+> headless native + offscreen Vulkan (`lavapipe` / hardware ICDs, `VVL=0`) +
+> `.NET 10` SDK/MCP locally (including WSL2 Ubuntu 24.04); this strategy document
+> still does **not** authorize writing `.github/workflows/*.yml` ahead of a
+> dedicated CI Spec.
 
 ## Sequencing note
 
@@ -33,11 +35,10 @@ not, by itself, resolve either.
 
 ## Baseline requirements, once CI exists
 
-- **Platform:** Windows, the project's primary development platform (see
-  [AGENTS.md](../../AGENTS.md) Phase 1 constraints). Android CI (build
-  verification, most likely via NDK cross-compilation, and however the
-  project decides to validate on-device/emulator) is anticipated but not
-  designed here — see Open Questions.
+- **Platform:** Windows (primary) and Linux (`linux-x64` headless, secondary per
+  [ADR 0361](../adr/0361-linux-headless-platform-policy-and-wsi-free-runtime.md));
+  Android CI (build verification via NDK cross-compilation, and on-device/emulator
+  validation) is anticipated but not designed here — see Open Questions.
 - **Build:** must build from a clean checkout with no manual setup steps
   beyond what's documented in the README.
 - **Vulkan Validation Layers:** enabled in every CI build that touches the
