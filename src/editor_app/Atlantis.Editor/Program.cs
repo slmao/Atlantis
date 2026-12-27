@@ -99,6 +99,7 @@ public static class Program
         string? renderPath = null;
         string? diffuseGiMode = null;
         string? specularGiMode = null;
+        string? giQualityTier = null;
         string? savedCheckout = null, savedCMake = null;
         int measureFrames = 0;
         bool allowSceneSaveAs = false;
@@ -204,6 +205,12 @@ public static class Program
                     specularGiMode = Next();
                     if (specularGiMode is not ("off" or "hybrid"))
                         return Err("--specular-gi accepts off or hybrid");
+                    break;
+                case "--gi-quality":
+                    if (giQualityTier is not null || i + 1 >= args.Length) return Err("--gi-quality accepts one value");
+                    giQualityTier = Next();
+                    if (giQualityTier is not ("off" or "low" or "medium" or "high"))
+                        return Err("--gi-quality accepts off, low, medium, or high");
                     break;
                 case "--allow-scene-save-as": allowSceneSaveAs = true; break;
                 case "--project-assets": projectAssets = true; break;
@@ -397,6 +404,12 @@ public static class Program
             return Err("--specular-gi requires an Editor-owned Runtime");
         if (specularGiMode is not null && specularGiMode != "off" && renderPath != "deferred")
             return Err("--specular-gi " + specularGiMode + " requires --render-path deferred");
+        if (giQualityTier is not null && (attach is not null || smoke || measureEdit || measureFrames > 0))
+            return Err("--gi-quality requires an Editor-owned Runtime");
+        if (giQualityTier is not null && (diffuseGiMode is not null || specularGiMode is not null))
+            return Err("--gi-quality may not be combined with --diffuse-gi or --specular-gi");
+        if (giQualityTier is not null && giQualityTier != "off" && renderPath != "deferred")
+            return Err("--gi-quality " + giQualityTier + " requires --render-path deferred");
         if (assetGeneration is not null && (assetBuildProfile is null ||
             !Atlantis.Gameplay.AssetGuid.TryParse(assetGeneration, out var generation) || generation.IsNil))
             return Err("--asset-generation requires a canonical GUID and --asset-build-profile");
@@ -449,6 +462,7 @@ public static class Program
             RenderPath = renderPath,
             DiffuseGiMode = diffuseGiMode,
             SpecularGiMode = specularGiMode,
+            GiQualityTier = giQualityTier,
             AssetBuildProfile = assetBuildProfile is null ? null : Path.GetFullPath(assetBuildProfile),
             AssetGeneration = assetGeneration,
             AllowSceneSaveAs = allowSceneSaveAs,
@@ -532,7 +546,7 @@ public static class Program
         Console.Error.WriteLine(
             "usage: Atlantis.Editor [--project <dir-or-manifest> [--project-cli <exe>]] [--runtime <exe>]\n" +
             "                       [--scene <name> | --scene-guid <guid> | --catalog <path> --scene-guid <guid> [--catalog-source <path> --assets-root <dir>]]\n" +
-            "                       [--render-path forward|deferred] [--diffuse-gi legacy|probe-world|probe-hybrid|probe-surfel] [--specular-gi off|hybrid] [--renderdoc] [--asset-build-profile <file> [--asset-generation <guid>]] [--allow-scene-save-as]\n" +
+            "                       [--render-path forward|deferred] [--diffuse-gi legacy|probe-world|probe-hybrid|probe-surfel] [--specular-gi off|hybrid] [--gi-quality off|low|medium|high] [--renderdoc] [--asset-build-profile <file> [--asset-generation <guid>]] [--allow-scene-save-as]\n" +
             "                       [--saved-scene-checkout <absolute path> --saved-scene-cmake <absolute exe>]\n" +
             "       Atlantis.Editor --smoke [--runtime <exe>] [--scene <name>] [--out <file>]\n" +
             "       Atlantis.Editor --measure-edit [--runtime <exe>] [--scene <name>] [--out <file>]\n" +

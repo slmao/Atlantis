@@ -66,8 +66,9 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     // plus grazing-rim nearest-valid fallback to avoid sky-IBL dark rings on curved silhouettes.
     int2 ext = int2(push.extentAndHalf.xy);
     int2 halfExt = int2(push.extentAndHalf.zw);
-    int2 tapOff = specTraceSubpixelOffset(roughness, push.flagsAndDebug.z);
-    float2 hf = (float2(px) + 0.5) * 0.5 - 0.5;
+    int scale = ((push.flagsAndDebug.x & 8u) != 0u) ? 4 : 2;
+    int2 tapOff = specTraceSubpixelOffset(roughness, push.flagsAndDebug.z, scale);
+    float2 hf = (float2(px) + 0.5) / float(scale) - 0.5;
     int2 h0 = int2(floor(hf));
     float2 hFrac = saturate(hf - float2(h0));
 
@@ -91,7 +92,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
             UnpackedSpecSample s = unpackSpecSample(packed);
             if (s.confidence <= 0.005) continue;
 
-            int2 tapFull = min(hp * 2 + tapOff, ext - 1);
+            int2 tapFull = min(hp * scale + tapOff, ext - 1);
             float tHwZ = sceneDepth.Load(int3(tapFull, 0));
             if (tHwZ >= 1.0) continue;
             float4 tShading = sceneShading.Load(int3(tapFull, 0));

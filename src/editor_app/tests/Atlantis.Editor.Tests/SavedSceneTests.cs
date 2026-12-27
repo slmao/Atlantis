@@ -149,6 +149,12 @@ public static partial class Program
             }),
                 "child launch uses parent Runtime with explicit cooked catalog, scene GUID, paired source roots, and forwarded options");
 
+            var childTier = SavedSceneWorkspace.ChildStart(Path.Combine(root, "Editor App", "Atlantis.Editor.exe"), parentRuntime,
+                catalogFile, sampleGuid, catalogSourceFile, assetsRoot,
+                renderPath: "deferred", giQualityTier: "medium");
+            Check(childTier.ArgumentList.Contains("--gi-quality") && childTier.ArgumentList.Contains("medium"),
+                "child launch forwards --gi-quality tier");
+
             string slot = Path.Combine(root, "receipt"), recordedAttempts = Path.Combine(root, "attempts");
             var store = new SavedSceneReceiptStore(slot, recordedAttempts, checkout);
             var reopenedStore = new SavedSceneReceiptStore(slot, recordedAttempts, checkout);

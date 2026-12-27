@@ -402,3 +402,68 @@ TEST_CASE("Spec 0335 R1/R3: SpecularGiResources 1080p pair-packed variance budge
   const auto pDecayed = sg.makeParams(id, id, id, {0, 0, 0}, 1.0f, true, false, false, true, false);
   CHECK((pDecayed.frameAndFlags[2] & (1U << 7U)) == 0U);
 }
+
+TEST_CASE("Spec 0338 R1: GiQualityTier profiles and monotonic 1080p VRAM progression",
+          "[renderer][diffuse_gi][gi_quality]") {
+  const auto pOff = giQualityProfile(GiQualityTier::Off);
+  const auto pLow = giQualityProfile(GiQualityTier::Low);
+  const auto pMed = giQualityProfile(GiQualityTier::Medium);
+  const auto pHigh = giQualityProfile(GiQualityTier::High);
+
+  CHECK(pOff.diffuseMode == DiffuseGiMode::Legacy);
+  CHECK(pOff.specularMode == SpecularGiMode::Off);
+  CHECK_FALSE(pOff.farCascadeEnabled);
+
+  CHECK(pLow.diffuseMode == DiffuseGiMode::ProbeWorld);
+  CHECK(pLow.specularMode == SpecularGiMode::Off);
+  CHECK_FALSE(pLow.farCascadeEnabled);
+  CHECK(pLow.surfelMaxCount == 0U);
+
+  CHECK(pMed.diffuseMode == DiffuseGiMode::ProbeSurfel);
+  CHECK(pMed.specularMode == SpecularGiMode::Hybrid);
+  CHECK(pMed.farCascadeEnabled);
+  CHECK(pMed.farProbeStride == 12U);
+  CHECK(pMed.surfelMaxCount == 16384U);
+  CHECK(pMed.surfelMaxTileEntries == 131072U);
+  CHECK(pMed.surfelMaxUpdates == 2048U);
+  CHECK(pMed.surfelWarmupUpdates == 4096U);
+  CHECK(pMed.specularResolutionDivisor == 4U);
+  CHECK(pMed.specularMaxSsrSteps == 12U);
+  CHECK(pMed.specularMaxRoughness == Catch::Approx(0.50f));
+  CHECK_FALSE(pMed.specularTwoPassFilter);
+
+  CHECK(pHigh.diffuseMode == DiffuseGiMode::ProbeSurfel);
+  CHECK(pHigh.specularMode == SpecularGiMode::Hybrid);
+  CHECK(pHigh.farCascadeEnabled);
+  CHECK(pHigh.farProbeStride == 8U);
+  CHECK(pHigh.surfelMaxCount == kSurfelMaxCount);
+  CHECK(pHigh.surfelMaxTileEntries == kSurfelMaxTileEntries);
+  CHECK(pHigh.surfelMaxUpdates == kSurfelDefaultUpdates);
+  CHECK(pHigh.surfelWarmupUpdates == kSurfelWarmupUpdates);
+  CHECK(pHigh.specularResolutionDivisor == 2U);
+  CHECK(pHigh.specularMaxSsrSteps == 24U);
+  CHECK(pHigh.specularMaxRoughness == Catch::Approx(0.60f));
+  CHECK(pHigh.specularTwoPassFilter);
+
+  const atlantis::rhi::Extent2D ext1080{1920U, 1080U};
+  const auto nearCfg = WorldProbeGridConfig::bistroLocal128();
+  const auto farCfg = WorldProbeGridConfig::bistroFar64();
+  const std::uint64_t bytesOff = 0ULL;
+  const std::uint64_t bytesLow = estimateProbeWorldBudgetBytes(ext1080, nearCfg, false, nullptr, false);
+  const std::uint64_t bytesMedDiff = estimateProbeWorldBudgetBytes(
+      ext1080, nearCfg, false, &farCfg, true, pMed.surfelMaxCount, pMed.surfelMaxTileEntries);
+  const std::uint64_t bytesMedSpec = estimateSpecularGiBudgetBytes(ext1080, pMed.specularResolutionDivisor);
+  const std::uint64_t bytesMed = bytesMedDiff + bytesMedSpec;
+  const std::uint64_t bytesHighDiff = estimateProbeWorldBudgetBytes(
+      ext1080, nearCfg, false, &farCfg, true, pHigh.surfelMaxCount, pHigh.surfelMaxTileEntries);
+  const std::uint64_t bytesHighSpec = estimateSpecularGiBudgetBytes(ext1080, pHigh.specularResolutionDivisor);
+  const std::uint64_t bytesHigh = bytesHighDiff + bytesHighSpec;
+
+  CHECK(bytesOff < bytesLow);
+  CHECK(bytesLow < bytesMed);
+  CHECK(bytesMed < bytesHigh);
+  CHECK(bytesMedDiff < bytesHighDiff);
+  CHECK(bytesMedSpec < bytesHighSpec);
+  CHECK(bytesHighDiff <= kDeferredGiBudget);
+  CHECK(bytesHighSpec <= kDeferredSpecularGiBudget);
+}

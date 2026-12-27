@@ -61,6 +61,7 @@ public sealed record EditorOptions(string RuntimePath, string? Scene)
     public string? RenderPath { get; init; }
     public string? DiffuseGiMode { get; init; }
     public string? SpecularGiMode { get; init; }
+    public string? GiQualityTier { get; init; }
     public string? AssetBuildProfile { get; init; }
     public string? AssetGeneration { get; init; }
     public bool AllowSceneSaveAs { get; init; }

@@ -29,7 +29,8 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
     uint localLinear = gtid.y * 8u + gtid.x;
     uint halfW = uint(halfExt.x);
     uint frameIdx = sp.frameAndFlags.x;
-    int2 jitterOff = int2(int(frameIdx & 1u), int((frameIdx >> 1u) & 1u));
+    int scale = specTraceScale(sp.frameAndFlags.z);
+    int2 jitterOff = specTraceSubpixelOffset(0.5, frameIdx, scale);
     bool hasJitter = (jitterOff.x != 0 || jitterOff.y != 0);
 
     bool inBounds = (int(tid.x) < halfExt.x && int(tid.y) < halfExt.y);
@@ -45,7 +46,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
         if (inBounds) {
             centerPacked = rawSpecHistory[outIdx];
             if (((centerPacked.y >> 16u) & 0xFFu) != 0u && sp.viewRow2AndOverride.w < 0.0) {
-                int2 fullPx = min(int2(tid.xy) * 2 + jitterOff, ext - 1);
+                int2 fullPx = min(int2(tid.xy) * scale + jitterOff, ext - 1);
                 float r = clamp(sceneShading.Load(int3(fullPx, 0)).z, 0.0, 1.0);
                 if (r >= 0.14) {
                     UnpackedSpecSample cs = unpackSpecSample(centerPacked);
@@ -81,10 +82,10 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
             gZ[i] = -1.0;
             gNormRough[i] = float4(0.0, 0.0, 0.0, 1.0);
         } else {
-            int2 fullPx = min(hp * 2 + jitterOff, ext - 1);
+            int2 fullPx = min(hp * scale + jitterOff, ext - 1);
             float4 sh = sceneShading.Load(int3(fullPx, 0));
             if (hasJitter && sh.z < 0.12) {
-                int2 basePx = min(hp * 2, ext - 1);
+                int2 basePx = min(hp * scale, ext - 1);
                 float4 baseSh = sceneShading.Load(int3(basePx, 0));
                 if (baseSh.z < 0.12) {
                     fullPx = basePx;
@@ -123,7 +124,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
         if (validCenter) {
             float selfLum = dot(self.radiance, float3(0.2126, 0.7152, 0.0722));
             if (selfRough < 0.08) {
-                if (!isSecondPass) {
+                if (!isSecondPass && (push.flags & kSpecFilterFlagSkipVarWrite) == 0u) {
                     float3 nbSum = float3(0.0);
                     float nbW = 0.0;
                     uint nbCnt = 0u;
@@ -165,7 +166,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
                 bool skipSecondPass = isSecondPass && ((selfRough < 0.14) || (self.age >= 8u && relStd < 0.08));
                 if (!skipSecondPass) {
                     float effVar = max(outVar, 0.0);
-                    if (!isSecondPass) {
+                    if (!isSecondPass && (push.flags & kSpecFilterFlagSkipVarWrite) == 0u) {
                         float vSum = effVar * 0.25;
                         float vW = 0.25;
                         float lSum = selfLum;
@@ -288,7 +289,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
         filteredSpecOut[outIdx] = outPacked;
     }
 
-    if (!isSecondPass) {
+    if (!isSecondPass && (push.flags & kSpecFilterFlagSkipVarWrite) == 0u) {
         gOutVarHalf[localLinear] = encodeSpecVarianceHalf16(outVar);
         GroupMemoryBarrierWithGroupSync();
         if ((gtid.x & 1u) == 0u && inBounds) {

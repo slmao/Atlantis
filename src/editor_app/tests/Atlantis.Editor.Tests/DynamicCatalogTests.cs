@@ -169,6 +169,42 @@ public static partial class Program
         try { _ = RuntimeProcess.BuildArguments(new RuntimeLaunch(fakeRuntime, "bistro", 99UL, "work") { RenderPath = "deferred", SpecularGiMode = "bogus" }, "s.json"); }
         catch (ArgumentException) { rejectedInvalidSpecLaunch = true; }
         Check(rejectedInvalidSpecLaunch, "runtime launch: invalid SpecularGiMode throws ArgumentException");
+
+        // Spec 0338 R6: --gi-quality CLI parsing, mutual exclusion, Deferred-only validation, and RuntimeProcess forwarding.
+        var giMedCli = Atlantis.Editor.Program.ParseArgs(["--runtime", fakeRuntime, "--render-path", "deferred", "--gi-quality", "medium"]);
+        Check(giMedCli.Error is null && giMedCli.Options is { RenderPath: "deferred", GiQualityTier: "medium" },
+            "editor cli: --render-path deferred --gi-quality medium parses cleanly");
+        var giOffCli = Atlantis.Editor.Program.ParseArgs(["--runtime", fakeRuntime, "--gi-quality", "off"]);
+        Check(giOffCli.Error is null && giOffCli.Options is { GiQualityTier: "off" },
+            "editor cli: --gi-quality off parses without --render-path");
+        ExpectErr(["--runtime", fakeRuntime, "--gi-quality", "low"], "requires --render-path deferred",
+            "--gi-quality low without --render-path deferred is rejected");
+        ExpectErr(["--runtime", fakeRuntime, "--render-path", "forward", "--gi-quality", "high"], "requires --render-path deferred",
+            "--gi-quality high with --render-path forward is rejected");
+        ExpectErr(["--runtime", fakeRuntime, "--render-path", "deferred", "--gi-quality", "ultra"], "accepts off, low, medium, or high",
+            "unrecognized --gi-quality value is rejected");
+        ExpectErr(["--runtime", fakeRuntime, "--render-path", "deferred", "--gi-quality", "high", "--diffuse-gi", "probe-surfel"],
+            "may not be combined", "--gi-quality with --diffuse-gi is rejected");
+        ExpectErr(["--runtime", fakeRuntime, "--render-path", "deferred", "--gi-quality", "medium", "--specular-gi", "hybrid"],
+            "may not be combined", "--gi-quality with --specular-gi is rejected");
+        ExpectErr(["--runtime", fakeRuntime, "--render-path", "deferred", "--gi-quality", "high", "--smoke"],
+            "requires an Editor-owned Runtime", "--gi-quality with --smoke is rejected");
+
+        var tierLaunch = new RuntimeLaunch(fakeRuntime, "bistro", 99UL, "work")
+        {
+            RenderPath = "deferred",
+            GiQualityTier = "medium",
+        };
+        var tierArgs = RuntimeProcess.BuildArguments(tierLaunch, "session.json");
+        Check(tierArgs.SequenceEqual([
+            "--scene", "bistro", "--render-path", "deferred", "--gi-quality", "medium",
+            "--listen", "0", "--session-file", "session.json", "--parent-window", "99"
+        ]), "runtime launch: --gi-quality medium forwarded cleanly");
+
+        bool rejectedTierConflict = false;
+        try { _ = RuntimeProcess.BuildArguments(new RuntimeLaunch(fakeRuntime, "bistro", 99UL, "work") { RenderPath = "deferred", GiQualityTier = "high", DiffuseGiMode = "probe-surfel" }, "s.json"); }
+        catch (ArgumentException) { rejectedTierConflict = true; }
+        Check(rejectedTierConflict, "runtime launch: GiQualityTier combined with DiffuseGiMode throws ArgumentException");
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]

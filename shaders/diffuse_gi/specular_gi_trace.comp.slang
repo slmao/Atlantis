@@ -419,10 +419,11 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
 
     if (inBounds) {
         // Probe base full-res pixel first: rough surfaces skip depth/payload/history work cleanly.
-        int2 basePx = min(int2(tid.xy) * 2, ext - 1);
+        int scale = specTraceScale(flags);
+        int2 basePx = min(int2(tid.xy) * scale, ext - 1);
         float baseRough = sceneShading.Load(int3(basePx, 0)).z;
-        int2 jitterOff = specTraceSubpixelOffset(baseRough, frameIdx);
-        fullPx = min(int2(tid.xy) * 2 + jitterOff, ext - 1);
+        int2 jitterOff = specTraceSubpixelOffset(baseRough, frameIdx, scale);
+        fullPx = min(int2(tid.xy) * scale + jitterOff, ext - 1);
         int3 addr = int3(fullPx, 0);
 
         float4 shading = sceneShading.Load(addr);

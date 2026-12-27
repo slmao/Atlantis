@@ -2677,7 +2677,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   const auto specularGiResourceBase = bloomResourceBase;
   if (opaqueProbe && opaqueProbe->specularGi) {
     const auto& sg = *opaqueProbe->specularGi;
-    const bool twoPassFilter = (sg.prevSpecBuffer != nullptr && sg.prevVarianceBuffer != nullptr);
+    const bool twoPassFilter = sg.twoPassFilter && (sg.prevSpecBuffer != nullptr && sg.prevVarianceBuffer != nullptr);
     std::optional<render_graph::ResourceHandle> specPrevRes;
     if (sg.prevSpecBuffer != nullptr) specPrevRes = builder.declareResource("specular_gi_history_prev");
     const auto specCurrRes = builder.declareResource("specular_gi_history_curr");
@@ -2802,7 +2802,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       builder.setExecute(specFilterPass, [&, opaqueProbe](rhi::CommandList& cmd) {
         const auto& s = *opaqueProbe->specularGi;
         auto& sampler = opaqueProbe->recordSampler;
-        const SpecularFilterPush push{.stepSize = 1U, .passIndex = 1U, .flags = 0U, .pad = 0U};
+        // Single-pass SVGF runs Pass 0 with kSpecFilterFlagSkipVarWrite so dummyUintBuffer is never written OOB.
+        const SpecularFilterPush push{.stepSize = 1U, .passIndex = 0U, .flags = 1U, .pad = 0U};
         cmd.bindComputePipeline(s.filterPipeline);
         cmd.bindComputeDepthTexture(0, depthTarget, sampler);
         cmd.bindComputeTexture(1, resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]), sampler);
@@ -2858,7 +2859,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       cmd.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding, s.filteredSpecBuffer);
       auto push = s.composePush;
       push.flagsAndDebug[0] = (environmentLighting != nullptr ? 1U : 0U) | (hasAo ? 2U : 0U) |
-                              (blackSkyBackground ? 4U : 0U);
+                              (blackSkyBackground ? 4U : 0U) | (s.composePush.flagsAndDebug[0] & 8U);
       cmd.pushConstant(&push, sizeof(push));
       cmd.drawIndexed(3);
     });
@@ -3784,7 +3785,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   }
   if (opaqueProbe && opaqueProbe->specularGi) {
     const auto& sg = *opaqueProbe->specularGi;
-    const bool twoPassFilter = (sg.prevSpecBuffer != nullptr && sg.prevVarianceBuffer != nullptr);
+    const bool twoPassFilter = sg.twoPassFilter && (sg.prevSpecBuffer != nullptr && sg.prevVarianceBuffer != nullptr);
     std::size_t idx = specularGiResourceBase;
     if (sg.prevSpecBuffer != nullptr) {
       bindings.push_back({.resource = compileResult.value().resourceAt(idx++),

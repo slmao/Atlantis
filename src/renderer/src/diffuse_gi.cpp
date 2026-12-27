@@ -292,7 +292,8 @@ SurfelDynamicBodyUpdateResult SurfelDynamicBodyTracker::update(std::span<const S
 
 std::uint64_t estimateProbeWorldBudgetBytes(rhi::Extent2D extent, const WorldProbeGridConfig& config,
                                             bool enableScreenProbe, const WorldProbeGridConfig* farConfig,
-                                            bool enableSurfel) noexcept {
+                                            bool enableSurfel, std::uint32_t maxSurfels,
+                                            std::uint32_t maxTileEntries) noexcept {
   const std::uint64_t axisBytes = 16ULL * sizeof(RomaAxisGpu);
   const std::uint64_t paramsBytes = sizeof(WorldProbeParamsGpu);
   std::uint64_t surfaceBytes = 0;
@@ -309,16 +310,18 @@ std::uint64_t estimateProbeWorldBudgetBytes(rhi::Extent2D extent, const WorldPro
              2ULL * paramsBytes;
   }
   if (enableSurfel && !enableScreenProbe) {
+    const std::uint64_t clampedSurfels = std::clamp<std::uint64_t>(maxSurfels, 64ULL, kSurfelMaxCount);
+    const std::uint64_t clampedEntries = std::clamp<std::uint64_t>(maxTileEntries, 1024ULL, kSurfelMaxTileEntries);
     const std::uint64_t tilesX = (std::uint64_t{extent.width} + 15ULL) / 16ULL;
     const std::uint64_t tilesY = (std::uint64_t{extent.height} + 15ULL) / 16ULL;
     const std::uint64_t totalTiles = std::max<std::uint64_t>(tilesX * tilesY, 1ULL);
-    const std::uint64_t poolBytes = std::uint64_t{kSurfelMaxCount} * sizeof(SurfelGpu);
+    const std::uint64_t poolBytes = clampedSurfels * sizeof(SurfelGpu);
     const std::uint64_t metaBytes =
         (std::uint64_t{kSurfelMetaHeaderUints} + kSurfelMaxCount + kSurfelMaxUpdates) * sizeof(std::uint32_t);
     const std::uint64_t tileIndexBytes =
-        (std::uint64_t{kSurfelIndexHeaderUints} + 2ULL * totalTiles + kSurfelMaxTileEntries) * sizeof(std::uint32_t);
+        (std::uint64_t{kSurfelIndexHeaderUints} + 2ULL * totalTiles + clampedEntries) * sizeof(std::uint32_t);
     const std::uint64_t tileScratchBytes = (6ULL * totalTiles + 256ULL) * sizeof(std::uint32_t);
-    const std::uint64_t rawIrrBytes = std::uint64_t{kSurfelMaxCount} * 2ULL * sizeof(std::uint32_t);
+    const std::uint64_t rawIrrBytes = clampedSurfels * 2ULL * sizeof(std::uint32_t);
     const std::uint64_t dynBodyBytes = std::uint64_t{kSurfelDynamicBodySlots} * sizeof(SurfelDynamicBodyGpu);
     total += poolBytes + metaBytes + tileIndexBytes + tileScratchBytes + rawIrrBytes + dynBodyBytes +
              sizeof(SurfelParamsGpu);
@@ -333,7 +336,8 @@ std::uint64_t estimateProbeWorldBudgetBytes(rhi::Extent2D extent, const WorldPro
 bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineShaderSet& shaders, rhi::Extent2D ext,
                                     const WorldProbeGridConfig& cfg, unsigned lighting, bool withAo,
                                     std::uint64_t maxBudgetBytes, bool enableScreenProbe, bool isolated,
-                                    const WorldProbeGridConfig* farCfg, bool enableSurfel) {
+                                    const WorldProbeGridConfig* farCfg, bool enableSurfel,
+                                    std::uint32_t maxSurfels, std::uint32_t maxTileEntries) {
   retire();
   if (enableScreenProbe && enableSurfel) {
     refusal = "probe-surfel-config";
@@ -347,6 +351,8 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   extent = ext;
   screenProbeEnabled = enableScreenProbe;
   surfelEnabled = enableSurfel;
+  surfelMaxCount = std::clamp(maxSurfels, 64U, kSurfelMaxCount);
+  surfelMaxTileEntries = std::clamp(maxTileEntries, 1024U, kSurfelMaxTileEntries);
   useSurfaceCache = cfg.useSurfaceCache;
   farCascadeEnabled = farCfg != nullptr && useSurfaceCache && farCfg->useSurfaceCache;
   if (farCascadeEnabled) farConfig = *farCfg;
@@ -857,13 +863,13 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   }
   if (err.empty() && enableSurfel) {
     const std::size_t totalTiles = std::max<std::size_t>(std::size_t{screenTilesX} * screenTilesY, 1U);
-    const std::size_t poolBytes = std::size_t{kSurfelMaxCount} * sizeof(SurfelGpu);
+    const std::size_t poolBytes = std::size_t{surfelMaxCount} * sizeof(SurfelGpu);
     const std::size_t metaBytes =
         (std::size_t{kSurfelMetaHeaderUints} + kSurfelMaxCount + kSurfelMaxUpdates) * sizeof(std::uint32_t);
     const std::size_t tileIndexBytes =
-        (std::size_t{kSurfelIndexHeaderUints} + 2U * totalTiles + kSurfelMaxTileEntries) * sizeof(std::uint32_t);
+        (std::size_t{kSurfelIndexHeaderUints} + 2U * totalTiles + surfelMaxTileEntries) * sizeof(std::uint32_t);
     const std::size_t tileScratchBytes = (6U * totalTiles + 256U) * sizeof(std::uint32_t);
-    const std::size_t rawIrrBytes = std::size_t{kSurfelMaxCount} * 2U * sizeof(std::uint32_t);
+    const std::size_t rawIrrBytes = std::size_t{surfelMaxCount} * 2U * sizeof(std::uint32_t);
     err = allocBuf(surfelPoolBuffer, rhi::BufferPurpose::StorageReadWrite, rhi::BufferMemoryUsage::DeviceLocal,
                    poolBytes, "surfel_pool");
     if (err.empty()) {
@@ -917,7 +923,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
   if (enableSurfel) {
     SurfelParamsGpu zeroSurfel{};
     zeroSurfel.screenAndTiles = {extent.width, extent.height, screenTilesX, screenTilesY};
-    zeroSurfel.poolAndBudget = {kSurfelMaxCount, kSurfelMaxTileEntries, kSurfelWarmupUpdates, kSurfelWarmupUpdates};
+    zeroSurfel.poolAndBudget = {surfelMaxCount, surfelMaxTileEntries, surfelWarmupUpdates, surfelWarmupUpdates};
     zeroSurfel.frameAndFlags = {0U, lightingVersion, 0U, 1U | 4U};
     zeroSurfel.tuning = {12.5f, 0.08f, 0.60f, 0.26f};
     zeroSurfel.projectionOffsetScale = {0.0f, 0.0f, 1.0f, -1.0f};
@@ -1560,8 +1566,9 @@ SurfelParamsGpu ProbeWorldGiResources::makeSurfelParams(const std::array<float, 
   const float voxelH = (2.0f * config.maxHalfExtent()) / static_cast<float>(std::max(config.romaResolution, 1U));
   const bool initialWarmup = surfelResetPending || frameIndex < 4U;
   const bool relightBoost = !initialWarmup && surfelRelightBoostFrames > 0U;
+  const std::uint32_t warmupCap = std::clamp(surfelWarmupUpdates, 64U, kSurfelMaxUpdates);
   const std::uint32_t maxUpdates =
-      (initialWarmup || relightBoost) ? kSurfelWarmupUpdates
+      (initialWarmup || relightBoost) ? warmupCap
                                       : std::min(std::max(surfelMaxUpdates, 64U), kSurfelMaxUpdates);
   // During Step relight boost, reserve minimal spawn slots (256) so urgent lighting-version updates drain up to 3,840/frame.
   const std::uint32_t priorityBudget =
@@ -1576,7 +1583,7 @@ SurfelParamsGpu ProbeWorldGiResources::makeSurfelParams(const std::array<float, 
       .projection = {1.0f / projection[0], 1.0f / projection[5], projection[10], projection[14]},
       .camWorldPosAndBias = {camWorldPos[0], camWorldPos[1], camWorldPos[2], 1.5f * voxelH},
       .screenAndTiles = {extent.width, extent.height, screenTilesX, screenTilesY},
-      .poolAndBudget = {kSurfelMaxCount, kSurfelMaxTileEntries, maxUpdates, priorityBudget},
+      .poolAndBudget = {surfelMaxCount, surfelMaxTileEntries, maxUpdates, priorityBudget},
       .frameAndFlags = {frameIndex, lightingVersion, static_cast<std::uint32_t>(uploadedRevision), flags},
       .tuning = {12.5f, 0.08f, 0.60f, 0.26f},
       .projectionOffsetScale = {projection[8], projection[9], surfelBlendScale, constantOverride},
@@ -1724,9 +1731,10 @@ DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(WorldProbeDebugM
     };
   }
   if (surfelEnabled) {
-    const bool warmup = surfelResetPending || frameIndex < 4U;
+    const bool warmup = surfelResetPending || frameIndex < 4U || surfelRelightBoostFrames > 0U;
+    const std::uint32_t warmupCap = std::clamp(surfelWarmupUpdates, 64U, kSurfelMaxUpdates);
     const std::uint32_t maxUpdates =
-        warmup ? kSurfelWarmupUpdates : std::min(std::max(surfelMaxUpdates, 64U), kSurfelMaxUpdates);
+        warmup ? warmupCap : std::min(std::max(surfelMaxUpdates, 64U), kSurfelMaxUpdates);
     const rhi::ResourceState surfelState =
         surfelInitialized ? rhi::ResourceState::ComputeShaderRead : rhi::ResourceState::Undefined;
     out.surfel = DeferredProbeWorldGiInput::SurfelInput{
@@ -1751,7 +1759,7 @@ DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(WorldProbeDebugM
         .rawIrrIncoming = surfelState,
         .tilesX = screenTilesX,
         .tilesY = screenTilesY,
-        .maxSurfels = kSurfelMaxCount,
+        .maxSurfels = surfelMaxCount,
         .maxUpdatesPerFrame = maxUpdates,
     };
   }

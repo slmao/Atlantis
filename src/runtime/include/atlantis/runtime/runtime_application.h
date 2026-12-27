@@ -568,6 +568,9 @@ class RuntimeApplication {
   [[nodiscard]] bool setContactShadows(const ContactShadowSettings& settings) noexcept;
   void clearContactShadows() noexcept;
   [[nodiscard]] const ContactShadowSettings& contactShadows() const noexcept;
+  // Live GI quality tier switching & query (Spec 0338 R3 / ADR 0372 D2).
+  [[nodiscard]] bool setGiQualityTier(GiQualityTier tier);
+  [[nodiscard]] std::optional<GiQualityTier> giQualityTier() const noexcept { return giQualityTier_; }
   // Hardware-instanced vegetation wind sway (Spec 0298 R3 / ADR 0333 D3).
   [[nodiscard]] bool setGlobalWind(const GlobalWindState& state) noexcept;
   [[nodiscard]] GlobalWindState globalWind() const noexcept;
@@ -711,7 +714,8 @@ class RuntimeApplication {
       const world::Camera& camera, const rhi::SampledTexture* lookLutTexture, bool blackSkyBackground,
       DiffuseGiMode diffuseGiMode = DiffuseGiMode::Legacy,
       SpecularGiMode specularGiMode = SpecularGiMode::Off,
-      const renderer::ViewContactShadowSettings& contactShadows = {}) noexcept;
+      const renderer::ViewContactShadowSettings& contactShadows = {},
+      GiQualityTier giQualityTier = GiQualityTier::High) noexcept;
   [[nodiscard]] static renderer::PlanarSurface toRendererPlanarSurface(const PlanarSurface& surface) noexcept;
   [[nodiscard]] static std::optional<renderer::ViewLocalShadowLight> toRendererLocalShadowLight(
       const FrameLightingData& lighting) noexcept;
@@ -864,6 +868,8 @@ class RuntimeApplication {
   std::optional<RenderPath> renderPathRequest_;
   DiffuseGiMode diffuseGiMode_ = DiffuseGiMode::Legacy;
   SpecularGiMode specularGiMode_ = SpecularGiMode::Off;
+  std::optional<GiQualityTier> giQualityTier_;
+  [[nodiscard]] bool ensureDiffuseGiSurfaceCacheReady();
   std::uint64_t environmentRevision_ = 0;
   std::optional<atlantis::renderer::DiffuseGiLightingSnapshot> lastDiffuseGiLighting_;
   [[nodiscard]] atlantis::renderer::DiffuseGiLightingChange trackDiffuseGiLightingChange(

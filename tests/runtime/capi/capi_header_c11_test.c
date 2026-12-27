@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 26u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 28u) return 6;
   if (ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT != 64u) return 145;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
@@ -70,7 +70,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (offsetof(AtlantisLodStats, struct_size) != 0u) return 116;
   if (offsetof(AtlantisLodStats, primary_lod_counts) != 8u) return 117;
   if (offsetof(AtlantisLodStats, forced_lod) != 32u) return 118;
-  if (sizeof(AtlantisRenderOptions) != 28u) return 123;
+  if (sizeof(AtlantisRenderOptions) != 32u) return 123;
   if (offsetof(AtlantisRenderOptions, struct_size) != 0u) return 124;
   if (offsetof(AtlantisRenderOptions, render_path) != 4u) return 125;
   if (offsetof(AtlantisRenderOptions, diffuse_gi_mode) != 8u) return 126;
@@ -78,10 +78,16 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (offsetof(AtlantisRenderOptions, flags) != 16u) return 188;
   if (offsetof(AtlantisRenderOptions, headless_width) != 20u) return 189;
   if (offsetof(AtlantisRenderOptions, headless_height) != 24u) return 190;
+  if (offsetof(AtlantisRenderOptions, gi_quality_tier) != 28u) return 192;
   if (ATLANTIS_RENDER_OPTION_HEADLESS != 1u) return 191;
   if (ATLANTIS_DIFFUSE_GI_PROBE_SURFEL != 3) return 179;
   if (ATLANTIS_SPECULAR_GI_OFF != 0) return 186;
   if (ATLANTIS_SPECULAR_GI_HYBRID != 1) return 187;
+  if (ATLANTIS_GI_QUALITY_DEFAULT != 0) return 193;
+  if (ATLANTIS_GI_QUALITY_OFF != 1) return 194;
+  if (ATLANTIS_GI_QUALITY_LOW != 2) return 195;
+  if (ATLANTIS_GI_QUALITY_MEDIUM != 3) return 196;
+  if (ATLANTIS_GI_QUALITY_HIGH != 4) return 197;
   if (sizeof(AtlantisVfxCommand) != 128u) return 129;
   if (offsetof(AtlantisVfxCommand, struct_size) != 0u) return 130;
   if (offsetof(AtlantisVfxCommand, kind) != 4u) return 131;
@@ -205,6 +211,8 @@ int atlantis_capi_c11_check_abi_header(void) {
   CAPI_REQUIRE_FN(atlantis_rt_wind_unregister_mesh_profile, 177);
   CAPI_REQUIRE_FN(atlantis_rt_animation_get_clip_identity, 178);
   CAPI_REQUIRE_FN(atlantis_rt_animation_get_stats, 185);
+  CAPI_REQUIRE_FN(atlantis_rt_set_gi_quality_tier, 198);
+  CAPI_REQUIRE_FN(atlantis_rt_get_gi_quality_tier, 199);
 #undef CAPI_REQUIRE_FN
   return 0;
 }
