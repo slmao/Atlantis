@@ -17,6 +17,8 @@ namespace atlantis::runtime {
 
 namespace {
 
+constexpr float kTwoPi = 6.28318530717958647692f;
+
 [[nodiscard]] std::vector<std::uint32_t> loadSpirvWords(const std::string& path) {
   if (path.empty()) return {};
   std::ifstream in(path, std::ios::binary | std::ios::ate);
@@ -41,6 +43,104 @@ namespace {
   return finite3(v) && v[0] >= 0.0f && v[1] >= 0.0f && v[2] >= 0.0f;
 }
 
+[[nodiscard]] std::uint8_t quantizeUnit(float v) noexcept {
+  const float c = std::clamp(v, 0.0f, 1.0f);
+  return static_cast<std::uint8_t>(std::lround(c * 255.0f));
+}
+
+// Deterministic tileable 256x256 micro-ripple normal map using integer-period non-collinear harmonics.
+[[nodiscard]] std::vector<std::uint8_t> generateDefaultRippleNormalMap(std::uint32_t dim) {
+  struct Wave {
+    int kx;
+    int ky;
+    float amp;
+    float phase;
+  };
+  constexpr std::array<Wave, 14> kWaves{{
+      {1, 2, 0.24f, 0.4f},   {-2, 1, 0.21f, 1.7f},  {3, -1, 0.16f, 2.9f},  {-1, -3, 0.15f, 4.1f},
+      {4, 3, 0.11f, 0.8f},   {-3, 5, 0.10f, 5.2f},  {6, -2, 0.08f, 2.1f},  {-5, -4, 0.075f, 3.6f},
+      {7, 5, 0.055f, 1.2f},  {-8, 3, 0.050f, 4.7f}, {5, -9, 0.042f, 0.3f}, {-10, -7, 0.036f, 2.5f},
+      {13, 6, 0.028f, 5.8f}, {-9, 14, 0.024f, 1.9f},
+  }};
+
+  std::vector<std::uint8_t> pixels(static_cast<std::size_t>(dim) * dim * 4u);
+  const float invDim = 1.0f / static_cast<float>(dim);
+  for (std::uint32_t y = 0u; y < dim; ++y) {
+    const float v = (static_cast<float>(y) + 0.5f) * invDim;
+    for (std::uint32_t x = 0u; x < dim; ++x) {
+      const float u = (static_cast<float>(x) + 0.5f) * invDim;
+      float gx = 0.0f;
+      float gy = 0.0f;
+      for (const Wave& w : kWaves) {
+        const float arg = kTwoPi * (static_cast<float>(w.kx) * u + static_cast<float>(w.ky) * v) + w.phase;
+        const float d = std::cos(arg) * w.amp;
+        gx += d * static_cast<float>(w.kx);
+        gy += d * static_cast<float>(w.ky);
+      }
+      // Normalize derivative scale into crisp tangent-space ripple normals with readable specular glints.
+      const float sx = -gx * 0.56f;
+      const float sy = -gy * 0.56f;
+      const float invLen = 1.0f / std::sqrt(sx * sx + sy * sy + 1.0f);
+      const std::size_t off = (static_cast<std::size_t>(y) * dim + x) * 4u;
+      pixels[off + 0u] = quantizeUnit(sx * invLen * 0.5f + 0.5f);
+      pixels[off + 1u] = quantizeUnit(sy * invLen * 0.5f + 0.5f);
+      pixels[off + 2u] = quantizeUnit(invLen * 0.5f + 0.5f);
+      pixels[off + 3u] = 255u;
+    }
+  }
+  return pixels;
+}
+
+[[nodiscard]] std::uint32_t computeMipCount(std::uint32_t w, std::uint32_t h) noexcept {
+  std::uint32_t mips = 1u;
+  std::uint32_t d = std::max(w, h);
+  while (d > 1u) {
+    d >>= 1u;
+    ++mips;
+  }
+  return mips;
+}
+
+// Downsamples RGBA8 linear texture by 2x (renormalizing XYZ when requested for tangent-space normal maps).
+[[nodiscard]] std::vector<std::uint8_t> downsampleRgba8Box(std::span<const std::uint8_t> src, std::uint32_t srcW,
+                                                           std::uint32_t srcH, std::uint32_t dstW, std::uint32_t dstH,
+                                                           bool renormalizeNormals) {
+  std::vector<std::uint8_t> dst(static_cast<std::size_t>(dstW) * dstH * 4u);
+  for (std::uint32_t y = 0u; y < dstH; ++y) {
+    const std::uint32_t sy0 = std::min(y * 2u, srcH - 1u);
+    const std::uint32_t sy1 = std::min(sy0 + 1u, srcH - 1u);
+    for (std::uint32_t x = 0u; x < dstW; ++x) {
+      const std::uint32_t sx0 = std::min(x * 2u, srcW - 1u);
+      const std::uint32_t sx1 = std::min(sx0 + 1u, srcW - 1u);
+      const std::array<std::size_t, 4> offs{{
+          (static_cast<std::size_t>(sy0) * srcW + sx0) * 4u,
+          (static_cast<std::size_t>(sy0) * srcW + sx1) * 4u,
+          (static_cast<std::size_t>(sy1) * srcW + sx0) * 4u,
+          (static_cast<std::size_t>(sy1) * srcW + sx1) * 4u,
+      }};
+      std::array<float, 4> avg{0.0f, 0.0f, 0.0f, 0.0f};
+      for (const std::size_t o : offs) {
+        for (std::size_t c = 0u; c < 4u; ++c) avg[c] += static_cast<float>(src[o + c]) * (1.0f / 1020.0f);
+      }
+      const std::size_t dstOff = (static_cast<std::size_t>(y) * dstW + x) * 4u;
+      if (renormalizeNormals) {
+        const float nx = avg[0] * 2.0f - 1.0f;
+        const float ny = avg[1] * 2.0f - 1.0f;
+        const float nz = std::max(avg[2] * 2.0f - 1.0f, 0.05f);
+        const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
+        const float inv = len > 1e-5f ? (1.0f / len) : 1.0f;
+        dst[dstOff + 0u] = quantizeUnit(nx * inv * 0.5f + 0.5f);
+        dst[dstOff + 1u] = quantizeUnit(ny * inv * 0.5f + 0.5f);
+        dst[dstOff + 2u] = quantizeUnit(nz * inv * 0.5f + 0.5f);
+        dst[dstOff + 3u] = quantizeUnit(avg[3]);
+      } else {
+        for (std::size_t c = 0u; c < 4u; ++c) dst[dstOff + c] = quantizeUnit(avg[c]);
+      }
+    }
+  }
+  return dst;
+}
+
 }  // namespace
 
 void WaterHost::setShaderPaths(std::string waterVertexSpirvPath, std::string waterFragmentSpirvPath,
@@ -52,6 +152,63 @@ void WaterHost::setShaderPaths(std::string waterVertexSpirvPath, std::string wat
   copyVertexSpirvPath_ = std::move(copyVertexSpirvPath);
   copyFragmentSpirvPath_ = std::move(copyFragmentSpirvPath);
   initFailed_ = false;
+}
+
+std::optional<std::uint32_t> WaterHost::registerTextureRgba8(std::uint32_t width, std::uint32_t height,
+                                                             std::span<const std::uint8_t> rgbaPixels,
+                                                             bool generateMips) {
+  if (width == 0u || height == 0u || width > kMaxTextureDim || height > kMaxTextureDim) return std::nullopt;
+  const std::size_t expectedBytes = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u;
+  if (rgbaPixels.size() != expectedBytes) return std::nullopt;
+
+  for (std::uint32_t i = 0u; i < kMaxTextures; ++i) {
+    TextureSlot& slot = textureSlots_[i];
+    if (slot.occupied) continue;
+    slot.occupied = true;
+    slot.generateMips = generateMips;
+    slot.width = width;
+    slot.height = height;
+    slot.pendingPixels.assign(rgbaPixels.begin(), rgbaPixels.end());
+    slot.gpuTexture.reset();
+    return encodeHandle(i, slot.generation);
+  }
+  return std::nullopt;
+}
+
+bool WaterHost::releaseTexture(std::uint32_t handle, atlantis::rhi::Device* device) {
+  if (!isValidTextureHandle(handle)) return false;
+  TextureSlot& slot = textureSlots_[handleIndex(handle)];
+  if (slot.gpuTexture) {
+    if (device != nullptr) {
+      static_cast<void>(device->waitIdle());
+      slot.gpuTexture.reset();
+    } else {
+      retiredTextures_.push_back(std::move(slot.gpuTexture));
+    }
+  }
+  slot.occupied = false;
+  slot.width = 0u;
+  slot.height = 0u;
+  slot.pendingPixels.clear();
+  slot.generation = (slot.generation >= 0xFFEu) ? 1u : (slot.generation + 1u);
+  return true;
+}
+
+bool WaterHost::isValidTextureHandle(std::uint32_t handle) const noexcept {
+  if (handle == 0u) return false;
+  const std::uint32_t idx = handleIndex(handle);
+  const std::uint32_t gen = handleGeneration(handle);
+  if (idx >= kMaxTextures || gen == 0u) return false;
+  const TextureSlot& slot = textureSlots_[idx];
+  return slot.occupied && slot.generation == gen;
+}
+
+std::uint32_t WaterHost::liveTextureCount() const noexcept {
+  std::uint32_t count = 0u;
+  for (const TextureSlot& slot : textureSlots_) {
+    if (slot.occupied) ++count;
+  }
+  return count;
 }
 
 bool WaterHost::setWaterSurfaces(std::span<const WaterSurfaceCommand> commands) {
@@ -89,6 +246,34 @@ bool WaterHost::setWaterSurfaces(std::span<const WaterSurfaceCommand> commands) 
         cmd.reflectionDistortion > 1.0f) {
       return false;
     }
+    if (!std::isfinite(cmd.normalMapScale) || cmd.normalMapScale <= 0.0f) return false;
+    if (!std::isfinite(cmd.normalMapStrength) || cmd.normalMapStrength < 0.0f || cmd.normalMapStrength > 2.0f) {
+      return false;
+    }
+    if (!std::isfinite(cmd.normalDetailScale) || cmd.normalDetailScale <= 0.0f) return false;
+    if (!std::isfinite(cmd.normalFlowSpeed)) return false;
+    if (cmd.normalMapTextureHandle != 0u && !isValidTextureHandle(cmd.normalMapTextureHandle)) return false;
+    if (cmd.flowMapTextureHandle != 0u && !isValidTextureHandle(cmd.flowMapTextureHandle)) return false;
+    if (!std::isfinite(cmd.flowMapStrength) || cmd.flowMapStrength < 0.0f) return false;
+    if (!std::isfinite(cmd.flowCycleSpeed) || cmd.flowCycleSpeed <= 0.0f) return false;
+    if (!std::isfinite(cmd.flowFoamBoost) || cmd.flowFoamBoost < 0.0f) return false;
+    if (!std::isfinite(cmd.planarReflectionStrength) || cmd.planarReflectionStrength < 0.0f ||
+        cmd.planarReflectionStrength > 1.0f) {
+      return false;
+    }
+    if (!std::isfinite(cmd.planarReflectionDistortion) || cmd.planarReflectionDistortion < 0.0f ||
+        cmd.planarReflectionDistortion > 0.25f) {
+      return false;
+    }
+    if (!std::isfinite(cmd.wetnessHeightMeters) || cmd.wetnessHeightMeters < 0.0f) return false;
+    if (!std::isfinite(cmd.wetnessDarkening) || cmd.wetnessDarkening < 0.0f || cmd.wetnessDarkening > 0.85f) {
+      return false;
+    }
+    if (!std::isfinite(cmd.wetnessRoughnessCap) || cmd.wetnessRoughnessCap < 0.04f || cmd.wetnessRoughnessCap > 1.0f) {
+      return false;
+    }
+    if (!std::isfinite(cmd.causticsStrength) || cmd.causticsStrength < 0.0f) return false;
+    if (!std::isfinite(cmd.causticsScale) || cmd.causticsScale <= 0.0f) return false;
   }
   commands_.assign(commands.begin(), commands.end());
   return true;
@@ -100,7 +285,6 @@ void WaterHost::composeSurfaceTransform(const std::array<float, 3>& position,
                                         const std::array<float, 3>& eulerRadians,
                                         const std::array<float, 2>& halfExtents,
                                         std::array<float, 16>& outSurfaceToWorld) noexcept {
-  // Matches world::Transform (Ry * Rx * Rz) and DecalHost::composeObbTransforms.
   const float cx = std::cos(eulerRadians[0]);
   const float sx = std::sin(eulerRadians[0]);
   const float cy = std::cos(eulerRadians[1]);
@@ -120,7 +304,6 @@ void WaterHost::composeSurfaceTransform(const std::array<float, 3>& position,
   const float r12 = -sx;
   const float r22 = cy * cx;
 
-  // Unit XZ plane [-0.5, +0.5]^2 scaled by (2*halfExtents.x, 1, 2*halfExtents.y).
   const float sx2 = 2.0f * halfExtents[0];
   const float sz2 = 2.0f * halfExtents[1];
 
@@ -132,9 +315,9 @@ void WaterHost::composeSurfaceTransform(const std::array<float, 3>& position,
   };
 }
 
-std::vector<atlantis::renderer::WaterSurfaceGpuRecord> WaterHost::buildPreparedRecords(
+PreparedWaterCpuData WaterHost::buildPreparedBatches(
     const std::optional<std::array<float, 16>>& primaryFrustumClip) const {
-  std::vector<atlantis::renderer::WaterSurfaceGpuRecord> out;
+  PreparedWaterCpuData out;
   if (commands_.empty()) return out;
 
   std::vector<std::size_t> order(commands_.size());
@@ -143,7 +326,7 @@ std::vector<atlantis::renderer::WaterSurfaceGpuRecord> WaterHost::buildPreparedR
     return commands_[a].sortOrder < commands_[b].sortOrder;
   });
 
-  out.reserve(order.size());
+  out.records.reserve(order.size());
   for (const std::size_t idx : order) {
     const WaterSurfaceCommand& cmd = commands_[idx];
     std::array<float, 16> surfaceToWorld{};
@@ -170,19 +353,217 @@ std::vector<atlantis::renderer::WaterSurfaceGpuRecord> WaterHost::buildPreparedR
     rec.lightingAndTime = {cmd.roughness, cmd.sunSpecularStrength, cmd.timeSeconds, cmd.edgeFadeDepth};
     rec.reflectionParams = {cmd.reflectionStrength, cmd.reflectionMaxDistance, cmd.reflectionThickness,
                             cmd.reflectionDistortion};
-    out.push_back(rec);
+    rec.normalMapParams = {cmd.normalMapScale, cmd.normalMapStrength, cmd.normalDetailScale, cmd.normalFlowSpeed};
+    rec.flowMapParams = {cmd.flowMapStrength, cmd.flowCycleSpeed, cmd.flowFoamBoost, cmd.causticsStrength};
+    rec.planarAndCausticsParams = {cmd.planarReflectionStrength, cmd.planarReflectionDistortion, cmd.causticsScale,
+                                   0.0f};
+    const auto recIndex = static_cast<std::uint32_t>(out.records.size());
+    out.records.push_back(rec);
+
+    if (!out.batches.empty() && out.batches.back().normalMapTextureHandle == cmd.normalMapTextureHandle &&
+        out.batches.back().flowMapTextureHandle == cmd.flowMapTextureHandle) {
+      ++out.batches.back().instanceCount;
+    } else {
+      out.batches.push_back(PreparedWaterBatchPlan{
+          .firstInstance = recIndex,
+          .instanceCount = 1u,
+          .normalMapTextureHandle = cmd.normalMapTextureHandle,
+          .flowMapTextureHandle = cmd.flowMapTextureHandle,
+      });
+    }
   }
   return out;
 }
 
-bool WaterHost::ensureBaseGpuResources(atlantis::rhi::Device& device) {
-  if (waterPipeline_) return true;
+std::vector<atlantis::renderer::WaterSurfaceGpuRecord> WaterHost::buildPreparedRecords(
+    const std::optional<std::array<float, 16>>& primaryFrustumClip) const {
+  return buildPreparedBatches(primaryFrustumClip).records;
+}
 
-  const std::vector<std::uint32_t> waterVert = loadSpirvWords(waterVertexSpirvPath_);
-  const std::vector<std::uint32_t> waterFrag = loadSpirvWords(waterFragmentSpirvPath_);
+std::optional<atlantis::renderer::WaterPlanarRequest> WaterHost::primaryPlanarRequest() const noexcept {
+  const WaterSurfaceCommand* best = nullptr;
+  for (const WaterSurfaceCommand& cmd : commands_) {
+    if (cmd.planarReflectionStrength <= 0.0f) continue;
+    if (std::abs(cmd.eulerRadians[0]) >= 0.05f || std::abs(cmd.eulerRadians[2]) >= 0.05f) continue;
+    if (best == nullptr || cmd.sortOrder < best->sortOrder) best = &cmd;
+  }
+  if (best == nullptr) return std::nullopt;
+
+  atlantis::renderer::WaterPlanarRequest req{};
+  // CCW +Y-facing unit quad matching waterSurfaceGridVertices().
+  req.surface.triangle = {{{-0.5f, 0.0f, -0.5f}, {-0.5f, 0.0f, 0.5f}, {0.5f, 0.0f, 0.5f}}};
+  req.surface.minimum = {-0.5f, 0.0f, -0.5f};
+  req.surface.maximum = {0.5f, 0.0f, 0.5f};
+  composeSurfaceTransform(best->position, best->eulerRadians, best->halfExtents, req.surfaceToWorld);
+  req.waterLevelY = best->position[1];
+  return req;
+}
+
+atlantis::renderer::ViewWaterWetnessSettings WaterHost::primaryWetnessState() const noexcept {
+  const WaterSurfaceCommand* best = nullptr;
+  for (const WaterSurfaceCommand& cmd : commands_) {
+    if (cmd.wetnessHeightMeters <= 0.0f) continue;
+    if (best == nullptr || cmd.sortOrder < best->sortOrder) best = &cmd;
+  }
+  if (best == nullptr) return {};
+
+  std::array<float, 16> m{};
+  composeSurfaceTransform(best->position, best->eulerRadians, best->halfExtents, m);
+  const float rx = std::abs(m[0]) * 0.5f + std::abs(m[8]) * 0.5f;
+  const float rz = std::abs(m[2]) * 0.5f + std::abs(m[10]) * 0.5f;
+  return atlantis::renderer::ViewWaterWetnessSettings{
+      .waterLevelY = best->position[1],
+      .heightMeters = best->wetnessHeightMeters,
+      .darkening = best->wetnessDarkening,
+      .roughnessCap = best->wetnessRoughnessCap,
+      .minX = best->position[0] - rx,
+      .minZ = best->position[2] - rz,
+      .maxX = best->position[0] + rx,
+      .maxZ = best->position[2] + rz,
+  };
+}
+
+bool WaterHost::uploadLinearTexture(atlantis::rhi::Device& device, std::uint32_t width, std::uint32_t height,
+                                    std::span<const std::uint8_t> rgbaPixels, bool generateMips,
+                                    bool renormalizeNormals, const char* debugName,
+                                    std::unique_ptr<atlantis::rhi::SampledTexture>& outTexture) {
+  const std::uint32_t mipCount = generateMips ? computeMipCount(width, height) : 1u;
+  std::vector<std::vector<std::uint8_t>> mipData;
+  mipData.reserve(mipCount);
+  mipData.emplace_back(rgbaPixels.begin(), rgbaPixels.end());
+  std::uint32_t mw = width;
+  std::uint32_t mh = height;
+  for (std::uint32_t level = 1u; level < mipCount; ++level) {
+    const std::uint32_t nw = std::max(1u, mw >> 1u);
+    const std::uint32_t nh = std::max(1u, mh >> 1u);
+    mipData.push_back(downsampleRgba8Box(mipData.back(), mw, mh, nw, nh, renormalizeNormals));
+    mw = nw;
+    mh = nh;
+  }
+
+  std::size_t totalBytes = 0u;
+  std::vector<atlantis::rhi::SampledTextureUploadRegion> regions;
+  regions.reserve(mipCount);
+  mw = width;
+  mh = height;
+  for (std::uint32_t level = 0u; level < mipCount; ++level) {
+    regions.push_back(atlantis::rhi::SampledTextureUploadRegion{
+        .bufferOffsetBytes = totalBytes,
+        .mipLevel = level,
+        .arrayLayer = 0u,
+        .extent = {mw, mh},
+    });
+    totalBytes += mipData[level].size();
+    mw = std::max(1u, mw >> 1u);
+    mh = std::max(1u, mh >> 1u);
+  }
+
+  auto tex = device.createSampledTexture({
+      .extent = {width, height},
+      .format = atlantis::rhi::SampledTextureFormat::Rgba8Unorm,
+      .mipLevelCount = mipCount,
+      .debugName = ATL_DEBUG_NAME(debugName),
+  });
+  auto staging = device.createBuffer({
+      .purpose = atlantis::rhi::BufferPurpose::Staging,
+      .sizeBytes = totalBytes,
+      .debugName = ATL_DEBUG_NAME("water_tex_staging"),
+  });
+  auto uploadTarget = device.createOffscreenTarget({
+      .extent = {1u, 1u},
+      .debugName = ATL_DEBUG_NAME("water_tex_upload_target"),
+  });
+  auto cmd = device.createCommandList();
+  if (tex.isErr() || staging.isErr() || uploadTarget.isErr() || cmd.isErr()) return false;
+
+  auto* dst = static_cast<std::uint8_t*>(staging.value()->mappedData());
+  for (std::uint32_t level = 0u; level < mipCount; ++level) {
+    std::memcpy(dst + regions[level].bufferOffsetBytes, mipData[level].data(), mipData[level].size());
+  }
+  auto borrowedTarget = uploadTarget.value()->acquireTarget();
+  if (borrowedTarget.isErr()) return false;
+
+  atlantis::render_graph::RenderGraphBuilder builder;
+  const auto res = builder.declareResource("water-tex-upload");
+  const auto pass = builder.declarePass("water-tex-upload");
+  builder.writes(pass, res, atlantis::rhi::ResourceState::TransferDestination);
+  atlantis::rhi::Buffer& stagingRef = *staging.value();
+  atlantis::rhi::SampledTexture& destRef = *tex.value();
+  builder.setExecute(pass, [&stagingRef, &destRef, &regions](atlantis::rhi::CommandList& c) {
+    c.copyBufferToTexture(stagingRef, destRef, regions);
+  });
+  auto compiled = builder.compile();
+  if (compiled.isErr()) return false;
+  atlantis::render_graph::execute(compiled.value(),
+                                  {{.resource = compiled.value().resourceAt(0),
+                                    .sampledTexture = &destRef,
+                                    .finalState = atlantis::rhi::ResourceState::ShaderRead}},
+                                  *cmd.value());
+  if (device.submit(std::move(cmd.value()), *borrowedTarget.value()).isErr() || device.waitIdle().isErr()) {
+    return false;
+  }
+  outTexture = std::move(tex.value());
+  return true;
+}
+
+bool WaterHost::ensurePipelinePools(atlantis::rhi::Device& device, std::size_t batchCount) {
+  const std::size_t target = std::max<std::size_t>(batchCount, 1u);
+  while (waterPipelines_.size() < target) {
+    auto pipe = device.createPipeline({
+        .vertexShader = {waterVertexSpirv_.data(), waterVertexSpirv_.size()},
+        .fragmentShader = {waterFragmentSpirv_.data(), waterFragmentSpirv_.size()},
+        .vertexInputLayout = atlantis::renderer::waterSurfaceVertexInputLayout(),
+        .colorFormat = atlantis::rhi::HdrFormat::Rgba16Float,
+        .pushConstantSizeBytes = sizeof(atlantis::renderer::WaterSurfacePushConstants),
+        .sampledTextureBindingCount = 6u,
+        .hasCameraUniformBinding = true,
+        .hasDepthAttachment = false,
+        .depthWriteEnabled = false,
+        .depthTestEnabled = false,
+        .colorBlendMode = atlantis::rhi::ColorBlendMode::AlphaBlend,
+        .cullMode = atlantis::rhi::CullMode::None,
+        .hasVertexStorageBuffer = true,
+        .fragmentStorageBufferCount = 1u,
+        .debugName = ATL_DEBUG_NAME("pipeline:water_surface"),
+    });
+    if (pipe.isErr()) return false;
+    waterPipelines_.push_back(std::move(pipe.value()));
+  }
+  if (!waterGiFragmentSpirv_.empty()) {
+    while (waterGiPipelines_.size() < target) {
+      auto giPipe = device.createPipeline({
+          .vertexShader = {waterVertexSpirv_.data(), waterVertexSpirv_.size()},
+          .fragmentShader = {waterGiFragmentSpirv_.data(), waterGiFragmentSpirv_.size()},
+          .vertexInputLayout = atlantis::renderer::waterSurfaceVertexInputLayout(),
+          .colorFormat = atlantis::rhi::HdrFormat::Rgba16Float,
+          .pushConstantSizeBytes = sizeof(atlantis::renderer::WaterSurfacePushConstants),
+          .sampledTextureBindingCount = 6u,
+          .hasCameraUniformBinding = true,
+          .hasDepthAttachment = false,
+          .depthWriteEnabled = false,
+          .depthTestEnabled = false,
+          .colorBlendMode = atlantis::rhi::ColorBlendMode::AlphaBlend,
+          .cullMode = atlantis::rhi::CullMode::None,
+          .hasVertexStorageBuffer = true,
+          .fragmentStorageBufferCount = 3u,
+          .debugName = ATL_DEBUG_NAME("pipeline:water_surface_gi"),
+      });
+      if (giPipe.isErr()) break;
+      waterGiPipelines_.push_back(std::move(giPipe.value()));
+    }
+  }
+  return true;
+}
+
+bool WaterHost::ensureBaseGpuResources(atlantis::rhi::Device& device) {
+  if (!waterPipelines_.empty()) return true;
+
+  waterVertexSpirv_ = loadSpirvWords(waterVertexSpirvPath_);
+  waterFragmentSpirv_ = loadSpirvWords(waterFragmentSpirvPath_);
+  waterGiFragmentSpirv_ = loadSpirvWords(waterGiFragmentSpirvPath_);
   const std::vector<std::uint32_t> copyVert = loadSpirvWords(copyVertexSpirvPath_);
   const std::vector<std::uint32_t> copyFrag = loadSpirvWords(copyFragmentSpirvPath_);
-  if (waterVert.empty() || waterFrag.empty() || copyVert.empty() || copyFrag.empty()) {
+  if (waterVertexSpirv_.empty() || waterFragmentSpirv_.empty() || copyVert.empty() || copyFrag.empty()) {
     ATLANTIS_LOG_WARN("WaterHost: water_surface or copy SPIR-V missing; water surfaces disabled");
     initFailed_ = true;
     return false;
@@ -193,12 +574,19 @@ bool WaterHost::ensureBaseGpuResources(atlantis::rhi::Device& device) {
       .addressMode = atlantis::rhi::AddressMode::ClampToEdge,
       .debugName = ATL_DEBUG_NAME("water_linear_sampler"),
   });
+  auto repLin = device.createSampler({
+      .filter = atlantis::rhi::Filter::Linear,
+      .addressMode = atlantis::rhi::AddressMode::Repeat,
+      .mipFilter = atlantis::rhi::MipFilter::Linear,
+      .maxLod = 12.0f,
+      .debugName = ATL_DEBUG_NAME("water_repeat_linear_sampler"),
+  });
   auto near = device.createSampler({
       .filter = atlantis::rhi::Filter::Nearest,
       .addressMode = atlantis::rhi::AddressMode::ClampToEdge,
       .debugName = ATL_DEBUG_NAME("water_nearest_sampler"),
   });
-  if (lin.isErr() || near.isErr()) {
+  if (lin.isErr() || repLin.isErr() || near.isErr()) {
     initFailed_ = true;
     return false;
   }
@@ -262,29 +650,11 @@ bool WaterHost::ensureBaseGpuResources(atlantis::rhi::Device& device) {
       .fragmentSpecializationConstants = exactLoadSpec,
       .debugName = ATL_DEBUG_NAME("pipeline:water_surface_blend_copy"),
   });
-  auto waterPipe = device.createPipeline({
-      .vertexShader = {waterVert.data(), waterVert.size()},
-      .fragmentShader = {waterFrag.data(), waterFrag.size()},
-      .vertexInputLayout = atlantis::renderer::waterSurfaceVertexInputLayout(),
-      .colorFormat = atlantis::rhi::HdrFormat::Rgba16Float,
-      .pushConstantSizeBytes = sizeof(atlantis::renderer::WaterSurfacePushConstants),
-      .sampledTextureBindingCount = 3u,
-      .hasCameraUniformBinding = true,
-      .hasDepthAttachment = false,
-      .depthWriteEnabled = false,
-      .depthTestEnabled = false,
-      .colorBlendMode = atlantis::rhi::ColorBlendMode::AlphaBlend,
-      .cullMode = atlantis::rhi::CullMode::None,
-      .hasVertexStorageBuffer = true,
-      .fragmentStorageBufferCount = 1u,
-      .debugName = ATL_DEBUG_NAME("pipeline:water_surface"),
-  });
-  if (copyPipe.isErr() || blendCopyPipe.isErr() || waterPipe.isErr()) {
+  if (copyPipe.isErr() || blendCopyPipe.isErr()) {
     initFailed_ = true;
     return false;
   }
 
-  // Spec 0314 / ADR 0348: 1x1x6 RGBA8 fallback cubemap (24 B VRAM) bound at slot 3 when EnvironmentLighting is absent.
   auto fallbackCube = device.createSampledTexture({
       .extent = {1u, 1u},
       .format = atlantis::rhi::SampledTextureFormat::Rgba8Unorm,
@@ -346,39 +716,32 @@ bool WaterHost::ensureBaseGpuResources(atlantis::rhi::Device& device) {
     return false;
   }
 
-  std::unique_ptr<atlantis::rhi::Pipeline> waterGiPipe;
-  if (const std::vector<std::uint32_t> waterGiFrag = loadSpirvWords(waterGiFragmentSpirvPath_);
-      !waterGiFrag.empty()) {
-    auto giPipe = device.createPipeline({
-        .vertexShader = {waterVert.data(), waterVert.size()},
-        .fragmentShader = {waterGiFrag.data(), waterGiFrag.size()},
-        .vertexInputLayout = atlantis::renderer::waterSurfaceVertexInputLayout(),
-        .colorFormat = atlantis::rhi::HdrFormat::Rgba16Float,
-        .pushConstantSizeBytes = sizeof(atlantis::renderer::WaterSurfacePushConstants),
-        .sampledTextureBindingCount = 3u,
-        .hasCameraUniformBinding = true,
-        .hasDepthAttachment = false,
-        .depthWriteEnabled = false,
-        .depthTestEnabled = false,
-        .colorBlendMode = atlantis::rhi::ColorBlendMode::AlphaBlend,
-        .cullMode = atlantis::rhi::CullMode::None,
-        .hasVertexStorageBuffer = true,
-        .fragmentStorageBufferCount = 3u,
-        .debugName = ATL_DEBUG_NAME("pipeline:water_surface_gi"),
-    });
-    if (giPipe.isOk()) waterGiPipe = std::move(giPipe.value());
+  const std::vector<std::uint8_t> ripplePixels = generateDefaultRippleNormalMap(256u);
+  const std::array<std::uint8_t, 4> neutralFlow{128u, 128u, 0u, 255u};
+  std::unique_ptr<atlantis::rhi::SampledTexture> defaultNormal;
+  std::unique_ptr<atlantis::rhi::SampledTexture> defaultFlow;
+  if (!uploadLinearTexture(device, 256u, 256u, ripplePixels, true, true, "water_default_ripple_normal", defaultNormal) ||
+      !uploadLinearTexture(device, 1u, 1u, neutralFlow, false, false, "water_default_flow", defaultFlow)) {
+    initFailed_ = true;
+    return false;
+  }
+
+  if (!ensurePipelinePools(device, 1u)) {
+    initFailed_ = true;
+    return false;
   }
 
   linearSampler_ = std::move(lin.value());
+  repeatLinearSampler_ = std::move(repLin.value());
   nearestSampler_ = std::move(near.value());
   fallbackEnvironmentCube_ = std::move(fallbackCube.value());
+  defaultNormalMap_ = std::move(defaultNormal);
+  defaultFlowMap_ = std::move(defaultFlow);
   gridVertexBuffer_ = std::move(vb.value());
   gridIndexBuffer_ = std::move(ib.value());
   instanceBuffer_ = std::move(ssbo.value());
   copyPipeline_ = std::move(copyPipe.value());
   blendCopyPipeline_ = std::move(blendCopyPipe.value());
-  waterPipeline_ = std::move(waterPipe.value());
-  waterGiPipeline_ = std::move(waterGiPipe);
   return true;
 }
 
@@ -417,23 +780,68 @@ bool WaterHost::ensureTargets(atlantis::rhi::Device& device, atlantis::rhi::Exte
 std::optional<atlantis::renderer::WaterSurfacesInput> WaterHost::prepareForFrame(
     atlantis::rhi::Device& device, atlantis::rhi::Extent2D extent, const std::array<float, 16>& cameraView,
     const std::array<float, 16>& cameraProjection, const std::optional<std::array<float, 16>>& primaryFrustumClip,
-    bool needBlendContinuation, atlantis::rhi::HdrColorTarget* externalTransientHdr) {
+    bool needBlendContinuation, atlantis::rhi::HdrColorTarget* externalTransientHdr,
+    const std::array<float, 4>& planarScreenToUv) {
+  if (!retiredTextures_.empty()) {
+    static_cast<void>(device.waitIdle());
+    retiredTextures_.clear();
+  }
   if (commands_.empty() || initFailed_ || extent.width == 0u || extent.height == 0u) return std::nullopt;
 
-  const std::vector<atlantis::renderer::WaterSurfaceGpuRecord> records = buildPreparedRecords(primaryFrustumClip);
-  if (records.empty()) return std::nullopt;
+  const PreparedWaterCpuData cpu = buildPreparedBatches(primaryFrustumClip);
+  if (cpu.records.empty()) return std::nullopt;
 
   if (!ensureBaseGpuResources(device)) return std::nullopt;
+  if (!ensurePipelinePools(device, cpu.batches.size())) return std::nullopt;
   if (externalTransientHdr == nullptr && !ensureTargets(device, extent, needBlendContinuation)) return std::nullopt;
 
-  std::memcpy(instanceBuffer_->mappedData(), records.data(),
-              records.size() * sizeof(atlantis::renderer::WaterSurfaceGpuRecord));
+  // Upload any lazily registered linear RGBA8 textures referenced by active batches.
+  for (const PreparedWaterBatchPlan& plan : cpu.batches) {
+    for (const std::uint32_t handle : {plan.normalMapTextureHandle, plan.flowMapTextureHandle}) {
+      if (handle == 0u || !isValidTextureHandle(handle)) continue;
+      TextureSlot& slot = textureSlots_[handleIndex(handle)];
+      if (!slot.gpuTexture && !slot.pendingPixels.empty()) {
+        const bool isNormal = (handle == plan.normalMapTextureHandle);
+        if (!uploadLinearTexture(device, slot.width, slot.height, slot.pendingPixels, slot.generateMips, isNormal,
+                                 "water_user_texture", slot.gpuTexture)) {
+          return std::nullopt;
+        }
+        slot.pendingPixels.clear();
+      }
+    }
+  }
+
+  std::memcpy(instanceBuffer_->mappedData(), cpu.records.data(),
+              cpu.records.size() * sizeof(atlantis::renderer::WaterSurfaceGpuRecord));
+
+  scratchBatches_.clear();
+  scratchBatches_.reserve(cpu.batches.size());
+  for (std::size_t i = 0u; i < cpu.batches.size(); ++i) {
+    const PreparedWaterBatchPlan& plan = cpu.batches[i];
+    const atlantis::rhi::SampledTexture* normalTex = defaultNormalMap_.get();
+    if (plan.normalMapTextureHandle != 0u && isValidTextureHandle(plan.normalMapTextureHandle)) {
+      if (const auto& t = textureSlots_[handleIndex(plan.normalMapTextureHandle)].gpuTexture) normalTex = t.get();
+    }
+    const atlantis::rhi::SampledTexture* flowTex = defaultFlowMap_.get();
+    if (plan.flowMapTextureHandle != 0u && isValidTextureHandle(plan.flowMapTextureHandle)) {
+      if (const auto& t = textureSlots_[handleIndex(plan.flowMapTextureHandle)].gpuTexture) flowTex = t.get();
+    }
+    scratchBatches_.push_back(atlantis::renderer::WaterSurfaceBatch{
+        .firstInstance = plan.firstInstance,
+        .instanceCount = plan.instanceCount,
+        .pipeline = waterPipelines_[i].get(),
+        .giPipeline = i < waterGiPipelines_.size() ? waterGiPipelines_[i].get() : nullptr,
+        .normalMap = normalTex,
+        .flowMap = flowTex,
+    });
+  }
 
   atlantis::renderer::WaterSurfacePushConstants push{};
   push.inverseRelativeProjection = atlantis::renderer::inverseRelativeProjection(cameraView, cameraProjection);
   push.inverseExtent = {1.0f / static_cast<float>(extent.width), 1.0f / static_cast<float>(extent.height)};
   push.firstInstance = 0u;
   push.flags = 0u;
+  push.planarScreenToUv = planarScreenToUv;
 
   atlantis::rhi::HdrColorTarget* hdrPtr = externalTransientHdr != nullptr ? externalTransientHdr : waterHdrTarget_.get();
   atlantis::rhi::HdrColorTarget* contPtr =
@@ -444,7 +852,7 @@ std::optional<atlantis::renderer::WaterSurfacesInput> WaterHost::prepareForFrame
       .blendContinuation = contPtr,
       .copyPipeline = *copyPipeline_,
       .blendCopyPipeline = needBlendContinuation ? blendCopyPipeline_.get() : nullptr,
-      .waterPipeline = *waterPipeline_,
+      .waterPipeline = *waterPipelines_[0],
       .linearSampler = *linearSampler_,
       .depthSampler = *nearestSampler_,
       .gridVertexBuffer = *gridVertexBuffer_,
@@ -453,8 +861,13 @@ std::optional<atlantis::renderer::WaterSurfacesInput> WaterHost::prepareForFrame
       .fallbackEnvironmentCube = fallbackEnvironmentCube_.get(),
       .fallbackEnvironmentSampler = linearSampler_.get(),
       .pushConstants = push,
-      .instanceCount = static_cast<std::uint32_t>(records.size()),
-      .waterGiPipeline = waterGiPipeline_.get(),
+      .instanceCount = static_cast<std::uint32_t>(cpu.records.size()),
+      .waterGiPipeline = waterGiPipelines_.empty() ? nullptr : waterGiPipelines_[0].get(),
+      .repeatLinearSampler = repeatLinearSampler_.get(),
+      .defaultNormalMap = defaultNormalMap_.get(),
+      .defaultFlowMap = defaultFlowMap_.get(),
+      .fallbackPlanarTexture = defaultFlowMap_.get(),
+      .batches = scratchBatches_,
   };
 }
 
@@ -462,15 +875,22 @@ void WaterHost::releaseGpuResources(atlantis::rhi::Device* device) noexcept {
   if (device != nullptr) static_cast<void>(device->waitIdle());
   blendContinuationTarget_.reset();
   waterHdrTarget_.reset();
-  waterGiPipeline_.reset();
-  waterPipeline_.reset();
+  waterGiPipelines_.clear();
+  waterPipelines_.clear();
   blendCopyPipeline_.reset();
   copyPipeline_.reset();
   instanceBuffer_.reset();
   gridIndexBuffer_.reset();
   gridVertexBuffer_.reset();
+  retiredTextures_.clear();
+  for (TextureSlot& slot : textureSlots_) {
+    slot.gpuTexture.reset();
+  }
+  defaultFlowMap_.reset();
+  defaultNormalMap_.reset();
   fallbackEnvironmentCube_.reset();
   nearestSampler_.reset();
+  repeatLinearSampler_.reset();
   linearSampler_.reset();
   targetExtent_ = {};
   initFailed_ = false;

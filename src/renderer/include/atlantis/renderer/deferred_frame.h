@@ -28,10 +28,15 @@ struct DeferredFrameConstants {
   std::uint32_t padding = 0;
   // Spec 0315 / ADR 0349: x=strength [0,1], y=lengthMeters, z=thicknessMeters, w=distanceScale.
   std::array<float, 4> contactShadowParams{0.0f, 0.8f, 0.25f, 0.012f};
+  // Spec 0332 / ADR 0366: shoreline wetness band (y <= 0 disables cleanly).
+  std::array<float, 4> waterWetnessParams{0.0f, 0.0f, 0.45f, 0.16f};
+  std::array<float, 4> waterWetnessBounds{0.0f, 0.0f, 0.0f, 0.0f};
 };
-static_assert(sizeof(DeferredFrameConstants) == 96);
+static_assert(sizeof(DeferredFrameConstants) == 128);
 static_assert(offsetof(DeferredFrameConstants, blackSkyBackground) == 72);
 static_assert(offsetof(DeferredFrameConstants, contactShadowParams) == 80);
+static_assert(offsetof(DeferredFrameConstants, waterWetnessParams) == 96);
+static_assert(offsetof(DeferredFrameConstants, waterWetnessBounds) == 112);
 
 struct DeferredDiffuseGiConstants {
   std::array<float, 4> projection{};

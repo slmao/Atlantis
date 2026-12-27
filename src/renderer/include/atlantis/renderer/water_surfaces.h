@@ -34,8 +34,12 @@ struct WaterSurfaceGpuRecord {
   std::array<float, 4> lightingAndTime{0.08f, 1.35f, 0.0f, 0.14f};
   // x: reflectionStrength [0,1], y: reflectionMaxDistance (>0), z: reflectionThickness (>0), w: reflectionDistortion [0,1]
   std::array<float, 4> reflectionParams{0.0f, 60.0f, 1.2f, 0.35f};
+  // Spec 0332 / ADR 0366: ripple normal map, flowmap, planar reflection & shallow caustics.
+  std::array<float, 4> normalMapParams{0.18f, 0.0f, 1.73f, 0.45f};         // scale, strength, detailScale, flowSpeed
+  std::array<float, 4> flowMapParams{0.0f, 0.25f, 0.0f, 0.0f};             // flowStrength, cycleSpeed, foamBoost, causticsStrength
+  std::array<float, 4> planarAndCausticsParams{0.0f, 0.035f, 0.45f, 0.0f}; // planarStrength, planarDistortion, causticsScale, pad
 };
-static_assert(sizeof(WaterSurfaceGpuRecord) == 192);
+static_assert(sizeof(WaterSurfaceGpuRecord) == 240);
 static_assert(offsetof(WaterSurfaceGpuRecord, shallowColorAndDepth) == 64);
 static_assert(offsetof(WaterSurfaceGpuRecord, deepColorAndOpacity) == 80);
 static_assert(offsetof(WaterSurfaceGpuRecord, foamColorAndIntensity) == 96);
@@ -44,22 +48,38 @@ static_assert(offsetof(WaterSurfaceGpuRecord, waveParams) == 128);
 static_assert(offsetof(WaterSurfaceGpuRecord, flowAndOptics) == 144);
 static_assert(offsetof(WaterSurfaceGpuRecord, lightingAndTime) == 160);
 static_assert(offsetof(WaterSurfaceGpuRecord, reflectionParams) == 176);
+static_assert(offsetof(WaterSurfaceGpuRecord, normalMapParams) == 192);
+static_assert(offsetof(WaterSurfaceGpuRecord, flowMapParams) == 208);
+static_assert(offsetof(WaterSurfaceGpuRecord, planarAndCausticsParams) == 224);
 
 inline constexpr std::uint32_t kWaterSurfaceFlagHasEnvironment = 1u << 0;
 inline constexpr std::uint32_t kWaterSurfaceFlagProbeGi = 1u << 1;
 inline constexpr std::uint32_t kWaterSurfaceFlagSpecularGi = 1u << 2;
 inline constexpr std::uint32_t kWaterSurfaceFlagBlackSky = 1u << 3;
+inline constexpr std::uint32_t kWaterSurfaceFlagHasPlanarReflection = 1u << 4;
 
-// Normative 80-byte push constant payload for shaders/water_surface/water_surface.slang.
+// Normative 96-byte push constant payload for shaders/water_surface/water_surface.slang.
 struct WaterSurfacePushConstants {
   std::array<float, 16> inverseRelativeProjection{};
   std::array<float, 2> inverseExtent{};
   std::uint32_t firstInstance = 0;
   std::uint32_t flags = 0;
+  std::array<float, 4> planarScreenToUv{};
 };
-static_assert(sizeof(WaterSurfacePushConstants) == 80);
+static_assert(sizeof(WaterSurfacePushConstants) == 96);
 static_assert(offsetof(WaterSurfacePushConstants, inverseExtent) == 64);
 static_assert(offsetof(WaterSurfacePushConstants, firstInstance) == 72);
+static_assert(offsetof(WaterSurfacePushConstants, planarScreenToUv) == 80);
+
+// Contiguous water instance batch sharing one (normalMap, flowMap) descriptor set (Spec 0332 / ADR 0366).
+struct WaterSurfaceBatch {
+  std::uint32_t firstInstance = 0;
+  std::uint32_t instanceCount = 0;
+  rhi::Pipeline* pipeline = nullptr;
+  rhi::Pipeline* giPipeline = nullptr;
+  const rhi::SampledTexture* normalMap = nullptr;
+  const rhi::SampledTexture* flowMap = nullptr;
+};
 
 // Borrowed per-frame view into prepared water surface GPU resources (Spec 0281 R2 / ADR 0318 D1).
 // Renderer borrows these only during RenderGraph recording on the frame thread.
@@ -85,6 +105,12 @@ struct WaterSurfacesInput {
   std::uint32_t instanceCount = 0;
   // Spec 0325 / ADR 0359: optional GI-enabled water pipeline (fragmentStorageBufferCount = 3).
   rhi::Pipeline* waterGiPipeline = nullptr;
+  // Spec 0332 / ADR 0366: ripple normal map, flowmap, and planar reflection bindings (slots 4..6).
+  const rhi::Sampler* repeatLinearSampler = nullptr;
+  const rhi::SampledTexture* defaultNormalMap = nullptr;
+  const rhi::SampledTexture* defaultFlowMap = nullptr;
+  const rhi::SampledTexture* fallbackPlanarTexture = nullptr;
+  std::span<const WaterSurfaceBatch> batches{};
 };
 
 inline constexpr std::uint32_t kWaterSurfaceGridCells = 64U;
@@ -102,7 +128,7 @@ inline constexpr std::uint32_t kWaterSurfaceGridIndexCount =
 // CCW +Y-facing uint16 triangle indices matching waterSurfaceGridVertices().
 [[nodiscard]] std::vector<std::uint16_t> waterSurfaceGridIndices();
 
-// Records all water surfaces in one instanced draw into commandList and returns GPU draw calls issued.
+// Records all water surfaces in instanced batches into commandList and returns GPU draw calls issued.
 [[nodiscard]] std::uint32_t recordWaterSurfaces(rhi::CommandList& commandList, rhi::Buffer& cameraUniformBuffer,
                                                 const rhi::HdrColorTarget& sceneColor,
                                                 const rhi::Texture& depthTarget,
@@ -110,6 +136,8 @@ inline constexpr std::uint32_t kWaterSurfaceGridIndexCount =
                                                 const EnvironmentLighting* environmentLighting = nullptr,
                                                 rhi::Buffer* giProbeParams = nullptr,
                                                 rhi::Buffer* giProbeSlots = nullptr,
-                                                std::uint32_t giFlags = 0U);
+                                                std::uint32_t giFlags = 0U,
+                                                const rhi::HdrColorTarget* planarReflectionColor = nullptr,
+                                                const rhi::Sampler* planarReflectionSampler = nullptr);
 
 }  // namespace atlantis::renderer

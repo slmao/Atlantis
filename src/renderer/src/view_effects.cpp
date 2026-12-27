@@ -262,26 +262,46 @@ bool SceneRenderPipeline::prepareLocalShadowPipelines(SceneRenderView& view, std
 std::optional<PlanarView> SceneRenderPipeline::preparePlanarReflection(
     PlanarResources& resources, const PlanarSurface& surface, std::span<const DrawItem> items,
     const ViewCameraState& camera, rhi::Extent2D extent, bool isolated, bool capture,
-    std::optional<std::uint64_t> allocationRoom) {
+    std::optional<std::uint64_t> allocationRoom,
+    const WaterPlanarRequest* waterPlanar, const LodCameraParams* lodCamera) {
   resources.preparationPeak = resources.allocationBytes();
-  const auto receiver = std::ranges::find_if(items, [](const auto& item) { return item.planarReceiver; });
-  const auto view =
-      receiver != items.end() && !receiver->omitEnvironmentSpecular
-          ? makePlanarView(surface, receiver->objectToWorld, camera.view, camera.projection, camera.worldPosition,
-                           extent.width, extent.height)
-          : std::nullopt;
+  const bool waterOnly = (waterPlanar != nullptr);
+  const auto receiver = waterOnly ? items.end()
+                                  : std::ranges::find_if(items, [](const auto& item) { return item.planarReceiver; });
+  std::optional<PlanarView> view;
+  if (waterOnly) {
+    view = makePlanarView(waterPlanar->surface, waterPlanar->surfaceToWorld, camera.view, camera.projection,
+                          camera.worldPosition, extent.width, extent.height);
+  } else if (receiver != items.end() && !receiver->omitEnvironmentSpecular) {
+    view = makePlanarView(surface, receiver->objectToWorld, camera.view, camera.projection, camera.worldPosition,
+                          extent.width, extent.height);
+  }
   if (!view) {
     const auto releasedBytes = resources.allocationBytes();
     resources = {};
     resources.preparationPeak = releasedBytes;
-    resources.disposition = receiver == items.end() ? "receiver-ineligible" : "aperture-ineligible";
+    resources.disposition = (!waterOnly && receiver == items.end()) ? "receiver-ineligible" : "aperture-ineligible";
     return std::nullopt;
   }
 
-  const rhi::Extent2D target{view->extent[0], view->extent[1]};
+  rhi::Extent2D target{view->extent[0], view->extent[1]};
   const auto room = allocationRoom ? std::min(*allocationRoom, kPlanarContextBudget) : UINT64_MAX;
+  // Scale water planar target proportionally on high-DPI/4K displays so it fits inside kPlanarContextBudget (8 MB).
+  if (waterOnly && room < UINT64_MAX) {
+    constexpr std::uint64_t kHeadroomBytes = 512ULL * 1024ULL;
+    constexpr std::uint64_t kBytesPerPixel = 12ULL;  // Rgba16Float (8 B) + D32Sfloat (4 B)
+    const std::uint64_t pixelBudget = room > kHeadroomBytes ? (room - kHeadroomBytes) / kBytesPerPixel : 0ULL;
+    const std::uint64_t currentPixels = static_cast<std::uint64_t>(target.width) * target.height;
+    if (pixelBudget > 0ULL && currentPixels > pixelBudget) {
+      const float scale = std::sqrt(static_cast<float>(pixelBudget) / static_cast<float>(currentPixels));
+      target.width = std::max<std::uint32_t>(16U, static_cast<std::uint32_t>(target.width * scale) & ~1U);
+      target.height = std::max<std::uint32_t>(16U, static_cast<std::uint32_t>(target.height * scale) & ~1U);
+      view->extent = {target.width, target.height};
+    }
+  }
+  const Material* receiverMat = waterOnly ? nullptr : receiver->material;
   if (allocationRoom && resources.refusedExtent == target && resources.refusedRoom == room &&
-      resources.receiverMaterial == receiver->material) {
+      resources.receiverMaterial == receiverMat) {
     return std::nullopt;
   }
   const auto decline = [&](std::string_view reason) -> std::optional<PlanarView> {
@@ -291,11 +311,15 @@ std::optional<PlanarView> SceneRenderPipeline::preparePlanarReflection(
     resources.preparationPeak = peak;
     resources.refusedExtent = target;
     resources.refusedRoom = room;
-    resources.receiverMaterial = receiver->material;
+    resources.receiverMaterial = receiverMat;
     return std::nullopt;
   };
 
-  if (!resources.receiverPipeline || resources.receiverMaterial != receiver->material) {
+  if (waterOnly) {
+    resources.receiverPipeline.reset();
+    resources.receiverMaterial = nullptr;
+    resources.binding = 0;
+  } else if (!resources.receiverPipeline || resources.receiverMaterial != receiver->material) {
     MaterialVariantRequest receiverReq{};
     receiverReq.planarReceiver = true;
     receiverReq.isolated = isolated;
@@ -364,10 +388,58 @@ std::optional<PlanarView> SceneRenderPipeline::preparePlanarReflection(
     resources.sampler = std::move(sampler.value());
   }
   resources.reflectedItems.clear();
+  struct WaterPlanarCandidate {
+    const DrawItem* item = nullptr;
+    const Mesh* drawMesh = nullptr;
+    float priority = 0.0f;
+  };
+  std::vector<WaterPlanarCandidate> waterCandidates;
+  if (waterOnly) waterCandidates.reserve(items.size());
+
   for (const auto& item : items) {
     if (isTransparentAlphaMode(item.material->alphaMode())) continue;
-    if (const auto& bounds = item.mesh->localBounds();
-        bounds && !overlapsPlanarFrustum(view->worldToClip, item.objectToWorld, bounds->minimum, bounds->maximum)) {
+    // Static planar producer pipelines use non-skinned vertex layouts; skip skinned meshes safely.
+    if (item.skinBuffer != nullptr) continue;
+    const Mesh* drawMesh = item.mesh;
+    if (waterOnly && item.lodGroup != nullptr && lodCamera != nullptr) {
+      // Reuse shadow-bias LOD selection in half-res reflections without mutating primary hysteresis.
+      const LodSelectionResult sel =
+          selectMeshLod(*item.lodGroup, item.mesh->localBounds(), item.objectToWorld, *lodCamera, nullptr, true);
+      if (sel.culled || sel.mesh == nullptr) continue;
+      drawMesh = sel.mesh;
+    }
+    float visualPriority = 1.0f;
+    if (const auto& bounds = drawMesh->localBounds()) {
+      const auto& m = item.objectToWorld;
+      const float yMax =
+          m[13] +
+          std::max(m[1] * bounds->minimum[0], m[1] * bounds->maximum[0]) +
+          std::max(m[5] * bounds->minimum[1], m[5] * bounds->maximum[1]) +
+          std::max(m[9] * bounds->minimum[2], m[9] * bounds->maximum[2]);
+      if (waterOnly) {
+        // CPU cull meshes lying entirely below the water plane before oblique GPU clipping.
+        if (yMax <= waterPlanar->waterLevelY - 0.05f) continue;
+      }
+      if (!overlapsPlanarFrustum(view->worldToClip, item.objectToWorld, bounds->minimum, bounds->maximum)) {
+        continue;
+      }
+      if (waterOnly) {
+        const float dx = bounds->maximum[0] - bounds->minimum[0];
+        const float dy = bounds->maximum[1] - bounds->minimum[1];
+        const float dz = bounds->maximum[2] - bounds->minimum[2];
+        const float sx = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+        const float sy = std::sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]);
+        const float sz = std::sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);
+        const float aboveWater = std::max(0.1f, yMax - waterPlanar->waterLevelY);
+        const float horizSpan = std::max(dx * sx, dz * sz);
+        visualPriority = aboveWater * std::max(horizSpan, dy * sy);
+        if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat) {
+          visualPriority += 1.0e6f;
+        }
+      }
+    }
+    if (waterOnly) {
+      waterCandidates.push_back({&item, drawMesh, visualPriority});
       continue;
     }
     auto& pipeline = resources.producerPipelines[item.material];
@@ -380,7 +452,36 @@ std::optional<PlanarView> SceneRenderPipeline::preparePlanarReflection(
       if (!pipeline) return decline("variant-producer");
     }
     auto& reflected = resources.reflectedItems.emplace_back(item);
+    reflected.mesh = drawMesh;
     reflected.planarProducerPipeline = pipeline.get();
+  }
+  if (waterOnly) {
+    // Bound planar producer descriptor sets below VulkanDevice's global ceiling while keeping large structures first.
+    constexpr std::size_t kMaxWaterPlanarProducers = 72u;
+    std::stable_sort(waterCandidates.begin(), waterCandidates.end(),
+                     [](const WaterPlanarCandidate& a, const WaterPlanarCandidate& b) {
+                       return a.priority > b.priority;
+                     });
+    for (const WaterPlanarCandidate& c : waterCandidates) {
+      rhi::Pipeline* rawPipeline = nullptr;
+      if (const auto it = resources.producerPipelines.find(c.item->material);
+          it != resources.producerPipelines.end()) {
+        rawPipeline = it->second.get();
+      } else if (resources.producerPipelines.size() < kMaxWaterPlanarProducers) {
+        std::uint32_t unused = 0;
+        MaterialVariantRequest producerReq{};
+        producerReq.planarReceiver = false;
+        producerReq.isolated = isolated;
+        if (auto built = buildMaterialVariantPipeline(*c.item->material, producerReq, unused)) {
+          rawPipeline = built.get();
+          resources.producerPipelines.emplace(c.item->material, std::move(built));
+        }
+      }
+      if (rawPipeline == nullptr) continue;
+      auto& reflected = resources.reflectedItems.emplace_back(*c.item);
+      reflected.mesh = c.drawMesh;
+      reflected.planarProducerPipeline = rawPipeline;
+    }
   }
   resources.refusedExtent = {};
   resources.disposition = "active";
@@ -389,7 +490,7 @@ std::optional<PlanarView> SceneRenderPipeline::preparePlanarReflection(
 
 PlanarReflectionInput SceneRenderPipeline::buildPlanarReflectionInput(PlanarResources& resources) noexcept {
   return {*resources.color, *resources.depth, *resources.reflectedCamera, *resources.receiverCamera,
-          *resources.receiverPipeline, *resources.sampler, resources.binding, resources.reflectedItems};
+          resources.receiverPipeline.get(), *resources.sampler, resources.binding, resources.reflectedItems};
 }
 
 std::optional<DepthOfFieldInput> SceneRenderPipeline::prepareDepthOfField(

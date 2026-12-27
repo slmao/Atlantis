@@ -552,8 +552,8 @@ atlantis_declare_base_shader(
 atlantis_declare_base_shader(
   ID water_surface NAME water_surface SUBDIR water_surface
   SOURCE "${_atlantis_shader_src_root}/water_surface/water_surface.slang"
-  UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 3
-  VERTEX_PUSH_BYTES 80 FRAGMENT_PUSH_BYTES 80
+  UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 6
+  VERTEX_PUSH_BYTES 96 FRAGMENT_PUSH_BYTES 96
   VERTEX_STORAGE_BUFFER FRAGMENT_STORAGE_BUFFER_COUNT 1
   SOURCE_DEPENDENCY
     "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
@@ -1333,7 +1333,7 @@ if(WIN32)
       VERTEX_ID ambient_occlusion/ao
       DEFINES "PROBE_ENVIRONMENT=${has_env}" "PROBE_LOCAL_SHADOW=${has_ls}" "PROBE_SCREEN_AO=${has_ao}"
               ATLANTIS_SCREEN_AO_STRENGTH=1.0
-      UNIFORM_STAGES fragment SAMPLER_COUNT ${sampled} FRAGMENT_PUSH_BYTES 96
+      UNIFORM_STAGES fragment SAMPLER_COUNT ${sampled} FRAGMENT_PUSH_BYTES 128
       SOURCE_DEPENDENCY ${_deferred_resolve_deps}
       GROUPS windows_deferred runtime
     )
@@ -1355,7 +1355,7 @@ if(WIN32)
       VERTEX_ID ambient_occlusion/ao
       DEFINES "PROBE_ENVIRONMENT=${has_env}" "PROBE_LOCAL_SHADOW=${has_ls}" "PROBE_SCREEN_AO=${has_ao}"
               PROBE_DIFFUSE_GI=1 ATLANTIS_SCREEN_AO_STRENGTH=1.0
-      UNIFORM_STAGES fragment SAMPLER_COUNT ${sampled} FRAGMENT_PUSH_BYTES 96 FRAGMENT_STORAGE_BUFFER_COUNT 4
+      UNIFORM_STAGES fragment SAMPLER_COUNT ${sampled} FRAGMENT_PUSH_BYTES 128 FRAGMENT_STORAGE_BUFFER_COUNT 4
       SOURCE_DEPENDENCY ${_deferred_resolve_gi_deps}
       GROUPS windows_deferred runtime
     )
@@ -1420,7 +1420,7 @@ if(WIN32)
     SOURCE "${_atlantis_shader_src_root}/water_surface/water_surface.slang"
     VERTEX_ID water_surface
     DEFINES ATLANTIS_WATER_GI=1
-    UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 3 FRAGMENT_PUSH_BYTES 80 FRAGMENT_STORAGE_BUFFER_COUNT 3
+    UNIFORM_STAGES vertex+fragment SAMPLER_COUNT 6 FRAGMENT_PUSH_BYTES 96 FRAGMENT_STORAGE_BUFFER_COUNT 3
     SOURCE_DEPENDENCY
       "${_atlantis_shader_src_root}/deferred_opaque_probe/camera.slang"
       "${_atlantis_shader_src_root}/deferred_opaque_probe/diffuse_lighting.slang"

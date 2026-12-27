@@ -9639,15 +9639,26 @@ internal static class Program
         Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeMeshWindProfile") == 32, "NativeMeshWindProfile must be 32 bytes");
         Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeAnimationStats") == 72, "NativeAnimationStats must be 72 bytes (C ABI v1.23)");
         Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeWaterSurfaceV2") == 168, "NativeWaterSurfaceV2 must be 168 bytes (C ABI v1.25)");
+        Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeWaterSurfaceV3") == 232, "NativeWaterSurfaceV3 must be 232 bytes (C ABI v1.26)");
         Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeContactShadowSettings") == 24, "NativeContactShadowSettings must be 24 bytes (C ABI v1.25)");
 
-        // Spec 0314 R4: WaterSurface.CreateRiverMirror & optional reflection defaults.
+        // Spec 0314 R4 & Spec 0332 R6: WaterSurface presets, defaults & texture handles.
         WaterSurface legacyEstuary = WaterSurface.CreateCoastalEstuary(Vector3.Zero, new Vector2(10f, 10f));
-        Assert(legacyEstuary.ReflectionStrength == 0.0f && legacyEstuary.ReflectionMaxDistance == 60.0f,
-            "CreateCoastalEstuary must preserve legacy ReflectionStrength == 0.0");
+        Assert(legacyEstuary.ReflectionStrength == 0.0f && legacyEstuary.ReflectionMaxDistance == 60.0f &&
+               legacyEstuary.NormalMapStrength == 0.0f && legacyEstuary.PlanarReflectionStrength == 0.0f &&
+               legacyEstuary.WetnessHeightMeters == 0.0f && legacyEstuary.CausticsStrength == 0.0f,
+            "CreateCoastalEstuary must preserve legacy 0.0 defaults");
         WaterSurface riverMirror = WaterSurface.CreateRiverMirror(new Vector3(0f, -0.5f, 0f), new Vector2(20f, 40f), timeSeconds: 2.0f);
         Assert(MathF.Abs(riverMirror.ReflectionStrength - 0.85f) < 1e-6f && riverMirror.ReflectionMaxDistance > 0f && riverMirror.FresnelBias > 0.1f,
             "CreateRiverMirror must populate tuned reflection parameters");
+        WaterSurface realisticRiver = WaterSurface.CreateRealisticRiver(new Vector3(0f, -0.4f, 0f), new Vector2(40f, 90f), timeSeconds: 1.5f);
+        Assert(realisticRiver.NormalMapStrength > 0.2f && realisticRiver.PlanarReflectionStrength > 0.5f &&
+               realisticRiver.WetnessHeightMeters > 0.2f && realisticRiver.CausticsStrength > 0.1f,
+            "CreateRealisticRiver must enable ripple normals, planar reflection, shore wetness, and caustics");
+        var headlessWater = new HeadlessWaterView();
+        uint texHandle = headlessWater.RegisterTextureRgba8(2u, 2u, new byte[16]);
+        Assert(texHandle != 0u && headlessWater.ReleaseTexture(texHandle) && !headlessWater.ReleaseTexture(texHandle),
+            "HeadlessWaterView texture register/release lifecycle mismatch");
 
         // Spec 0311 R4: HeadlessAnimationView.GetStats() reports live counts with 0 B steady allocation.
         var hAnim = new HeadlessAnimationView();

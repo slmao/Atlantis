@@ -886,7 +886,7 @@ TEST_CASE("Planar reflection moves with its offscreen source and preserves the v
     auto depth = rig.device->createTexture({.extent=extent});
     REQUIRE((color.isOk() && depth.isOk()));
     const atlantis::renderer::PlanarReflectionInput planar{*color.value(),*depth.value(),*reflectionUniform,
-        *receiverUniform,*receiver.value(),*rig.outputTransformSampler,4,reflectedItems};
+        *receiverUniform,receiver.value().get(),*rig.outputTransformSampler,4,reflectedItems};
     return Frame{renderOffscreenItems(rig,primary,{},nullptr,enabled ? &planar : nullptr,
                      std::array<float,3>{eyeX,0,2}),
                  static_cast<std::uint32_t>(.5f*kExtent.width*(1+projection[0]*(sourceX-eyeX)/5))};

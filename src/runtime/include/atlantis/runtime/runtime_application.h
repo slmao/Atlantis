@@ -524,7 +524,11 @@ class RuntimeApplication {
   [[nodiscard]] bool setProjectedDecals(std::span<const ProjectedDecalCommand> decals);
   void clearProjectedDecals() noexcept;
   [[nodiscard]] std::size_t projectedDecalCount() const noexcept;
-  // Water surfaces (Spec 0281 R3 / ADR 0318 D3).
+  // Water surfaces (Spec 0281 / 0321 / 0332).
+  [[nodiscard]] std::optional<std::uint32_t> registerWaterTextureRgba8(std::uint32_t width, std::uint32_t height,
+                                                                       std::span<const std::uint8_t> rgbaPixels,
+                                                                       bool generateMips = true);
+  [[nodiscard]] bool releaseWaterTexture(std::uint32_t handle);
   [[nodiscard]] bool setWaterSurfaces(std::span<const WaterSurfaceCommand> surfaces);
   void clearWaterSurfaces() noexcept;
   [[nodiscard]] std::size_t waterSurfaceCount() const noexcept;

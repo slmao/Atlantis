@@ -1264,6 +1264,7 @@ public static class GameHost
         private readonly NativeRuntimeBridge _bridge;
         private readonly NativeWaterSurface[] _buffer = new NativeWaterSurface[MaxSupportedWaterSurfaces];
         private readonly NativeWaterSurfaceV2[] _bufferV2 = new NativeWaterSurfaceV2[MaxSupportedWaterSurfaces];
+        private readonly NativeWaterSurfaceV3[] _bufferV3 = new NativeWaterSurfaceV3[MaxSupportedWaterSurfaces];
         private int _count;
         private bool _dirty;
         private bool _submittedNonEmpty;
@@ -1283,19 +1284,28 @@ public static class GameHost
         {
             if (_count >= MaxSupportedWaterSurfaces)
                 throw new InvalidOperationException($"Water surface count exceeded limit ({MaxSupportedWaterSurfaces}).");
-            if (_bridge.SupportsWaterReflectionsAndContactShadows)
+            if (_bridge.SupportsWaterV3)
+                _bufferV3[_count++] = NativeWaterSurfaceV3.From(in surface);
+            else if (_bridge.SupportsWaterReflectionsAndContactShadows)
                 _bufferV2[_count++] = NativeWaterSurfaceV2.From(in surface);
             else
                 _buffer[_count++] = NativeWaterSurface.From(in surface);
             _dirty = true;
         }
 
+        public uint RegisterTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool generateMips = true) =>
+            _bridge.RegisterWaterTextureRgba8(width, height, rgbaPixels, generateMips);
+
+        public bool ReleaseTexture(uint handle) => _bridge.ReleaseWaterTexture(handle);
+
         internal void FlushIfDirty()
         {
             if (!_dirty) return;
             _dirty = false;
             _submittedNonEmpty = _count > 0;
-            if (_bridge.SupportsWaterReflectionsAndContactShadows)
+            if (_bridge.SupportsWaterV3)
+                _bridge.SetWaterSurfacesV3(_count == 0 ? ReadOnlySpan<NativeWaterSurfaceV3>.Empty : _bufferV3.AsSpan(0, _count));
+            else if (_bridge.SupportsWaterReflectionsAndContactShadows)
                 _bridge.SetWaterSurfacesV2(_count == 0 ? ReadOnlySpan<NativeWaterSurfaceV2>.Empty : _bufferV2.AsSpan(0, _count));
             else
                 _bridge.SetWaterSurfaces(_count == 0 ? ReadOnlySpan<NativeWaterSurface>.Empty : _buffer.AsSpan(0, _count));

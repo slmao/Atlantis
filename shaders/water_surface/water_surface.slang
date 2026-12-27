@@ -32,18 +32,24 @@ struct WaterSurfaceGpuRecord {
     // Spec 0314 / ADR 0348: x: reflectionStrength [0,1], y: reflectionMaxDistance (>0),
     // z: reflectionThickness (>0), w: reflectionDistortion [0,1].
     float4 reflectionParams;
+    // Spec 0332 / ADR 0366: ripple normal map, flowmap, planar reflection & shallow caustics.
+    float4 normalMapParams;         // x: scale, y: strength, z: detailScale, w: flowSpeed
+    float4 flowMapParams;           // x: flowStrength, y: cycleSpeed, z: foamBoost, w: causticsStrength
+    float4 planarAndCausticsParams; // x: planarStrength, y: planarDistortion, z: causticsScale, w: reserved
 };
 
 static const uint kWaterFlagHasEnvironment = 1u;
 static const uint kWaterFlagProbeGi = 2u;
 static const uint kWaterFlagSpecularGi = 4u;
 static const uint kWaterFlagBlackSky = 8u;
+static const uint kWaterFlagHasPlanarReflection = 16u;
 
 struct WaterSurfacePush {
     float4x4 inverseRelativeProjection;
     float2 inverseExtent;
     uint firstInstance;
     uint flags;
+    float4 planarScreenToUv;
 };
 
 [[vk::push_constant]]
@@ -57,6 +63,15 @@ Sampler2D<float> depthImage;
 
 [[vk::binding(3, 0)]]
 SamplerCube environmentSampler;
+
+[[vk::binding(4, 0)]]
+Sampler2D<float4> normalMapSampler;
+
+[[vk::binding(5, 0)]]
+Sampler2D<float4> flowMapSampler;
+
+[[vk::binding(6, 0)]]
+Sampler2D<float4> planarReflectionSampler;
 
 [[vk::binding(9, 0)]]
 StructuredBuffer<WaterSurfaceGpuRecord> waterRecordsVert;
@@ -88,6 +103,7 @@ struct Varying {
     float3 worldPos : TEXCOORD0;
     float3 baseUp : TEXCOORD1;
     nointerpolation uint recordIndex : TEXCOORD2;
+    float2 localUv : TEXCOORD3;
 };
 
 [shader("vertex")]
@@ -113,6 +129,7 @@ Varying vertexMain(VertexInput input) {
     output.worldPos = worldPos;
     output.baseUp = baseUp;
     output.recordIndex = idx;
+    output.localUv = input.position.xz + float2(0.5, 0.5);
     output.position = mul(camera.projection, mul(camera.view, float4(worldPos, 1.0)));
     return output;
 }
@@ -349,6 +366,63 @@ float schlickG1(float NoX, float k) {
     return NoX / max(NoX * (1.0 - k) + k, 1e-5);
 }
 
+// Dual-layer mip-filtered ripple normal (continuous dual scroll or Valve dual-phase flowmap advection).
+float2 evaluateTexturedRippleSlope(float2 worldXz, float2 localUv, WaterSurfaceGpuRecord rec, out float flowFoam) {
+    flowFoam = 0.0;
+    float sA = max(rec.normalMapParams.x, 0.005);
+    float strength = clamp(rec.normalMapParams.y, 0.0, 2.0);
+    float sB = sA * max(rec.normalMapParams.z, 0.1);
+    float nSpeed = rec.normalMapParams.w;
+    float t = rec.lightingAndTime.z;
+    float2 baseFlow = rec.flowAndOptics.xy;
+    float flowStrength = max(rec.flowMapParams.x, 0.0);
+
+    // Golden-angle rotated domain breaks axis-aligned tiling between Layer A and Layer B.
+    float2 rotXz = float2(0.8387 * worldXz.x - 0.5446 * worldXz.y,
+                          0.5446 * worldXz.x + 0.8387 * worldXz.y);
+    float3 nA;
+    float3 nB;
+    if (flowStrength > 1e-4) {
+        float4 flowSample = flowMapSampler.Sample(localUv);
+        float2 localFlow = baseFlow + (flowSample.rg * 2.0 - 1.0) * flowStrength;
+        flowFoam = flowSample.b * max(rec.flowMapParams.z, 0.0);
+        float cycle = max(rec.flowMapParams.y, 0.05);
+        float p0 = frac(t * cycle);
+        float p1 = frac(t * cycle + 0.5);
+        float wBlend = abs(2.0 * p0 - 1.0);
+        float2 advA = localFlow * (nSpeed * sA);
+        float2 advB = float2(localFlow.y * 0.65 - localFlow.x * 0.55,
+                             -localFlow.x * 0.65 - localFlow.y * 0.55) * (nSpeed * sB);
+        float3 a0 = normalMapSampler.Sample(worldXz * sA - advA * p0).xyz * 2.0 - 1.0;
+        float3 a1 = normalMapSampler.Sample(worldXz * sA - advA * p1).xyz * 2.0 - 1.0;
+        float3 b0 = normalMapSampler.Sample(rotXz * sB - advB * p0).xyz * 2.0 - 1.0;
+        float3 b1 = normalMapSampler.Sample(rotXz * sB - advB * p1).xyz * 2.0 - 1.0;
+        nA = lerp(a0, a1, wBlend);
+        nB = lerp(b0, b1, wBlend);
+    } else {
+        float2 uvA = worldXz * sA - baseFlow * (t * nSpeed * sA);
+        float2 crossFlow = float2(-baseFlow.y * 0.72 + baseFlow.x * 0.69,
+                                  baseFlow.x * 0.72 + baseFlow.y * 0.69);
+        float2 uvB = rotXz * sB - crossFlow * (t * nSpeed * 0.82 * sB);
+        nA = normalMapSampler.Sample(uvA).xyz * 2.0 - 1.0;
+        nB = normalMapSampler.Sample(uvB).xyz * 2.0 - 1.0;
+    }
+    // UDN blend preserves sharp capillary highlights while keeping unit Z positive.
+    float2 slope = (nA.xy + nB.xy) * (0.5 * strength);
+    return slope / max(nA.z * nB.z, 0.35);
+}
+
+// Analytical dual-layer shallow underwater solar caustics.
+float evaluateShallowCaustics(float2 xz, float scale, float t) {
+    float2 p0 = xz * scale;
+    float2 p1 = float2(0.766 * p0.x - 0.643 * p0.y, 0.643 * p0.x + 0.766 * p0.y) * 1.37;
+    float c0 = abs(sin(p0.x + sin(p0.y * 1.25 + t * 1.1)) + cos(p0.y + cos(p0.x * 1.15 - t * 0.9)));
+    float c1 = abs(sin(p1.x - cos(p1.y * 1.18 - t * 1.3)) + cos(p1.y + sin(p1.x * 1.22 + t * 0.85)));
+    float net0 = pow(saturate(1.0 - 0.5 * c0), 3.0);
+    float net1 = pow(saturate(1.0 - 0.5 * c1), 3.0);
+    return saturate(net0 * 0.65 + net1 * 0.55);
+}
+
 [shader("fragment")]
 float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     int3 pixelAddr = int3(int2(fragCoord.xy), 0);
@@ -372,8 +446,7 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     float waterDepth = isSky ? 50.0 : max(0.0, input.worldPos.y - underwaterWorldPos.y);
     float rayThickness = isSky ? 50.0 : max(0.0, length(input.worldPos - underwaterWorldPos));
 
-    // Analytical wave ripples and flowing surface normal.
-    // Legacy reflectionStrength == 0 keeps exact 4-octave wave normal; reflectionStrength > 0 uses Spec 0314 domain-warped ripples.
+    // Analytical wave ripples and optional mip-filtered dual-layer normal map + flowmap.
     float reflStrength = clamp(rec.reflectionParams.x, 0.0, 1.0);
     float waveScale = max(rec.waveParams.x, 0.01);
     float waveStrength = max(rec.waveParams.y, 0.0);
@@ -388,7 +461,16 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     // Gently damp wave slope right at the 0-depth shoreline contact for clean edge readability.
     float depthSlopeMask = saturate(waterDepth * 2.5 + 0.25);
     float3 baseUp = normalize(input.baseUp);
-    float3 N = normalize(baseUp + float3(-waveHG.y, 0.0, -waveHG.z) * (waveStrength * depthSlopeMask));
+    float flowFoam = 0.0;
+    float2 normalSlope = -waveHG.yz * waveStrength;
+    if (rec.normalMapParams.y > 1e-4) {
+        float2 texSlope = evaluateTexturedRippleSlope(input.worldPos.xz, input.localUv, rec, flowFoam);
+        // Keep macro swell subtle when high-frequency textured ripple normals drive micro-detail.
+        normalSlope = normalSlope * 0.25 + texSlope;
+    } else if (rec.flowMapParams.x > 1e-4 && rec.flowMapParams.z > 1e-4) {
+        flowFoam = flowMapSampler.Sample(input.localUv).b * rec.flowMapParams.z;
+    }
+    float3 N = normalize(baseUp + float3(normalSlope.x, 0.0, normalSlope.y) * depthSlopeMask);
 
     float3 V = toCamera / max(camDist, 1e-5);
     float NoV = max(dot(N, V), 0.001);
@@ -415,6 +497,16 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
 
     // Transmit refracted seabed (and submerged projected decals!) modulated by shallow tint, absorbing into deepColor.
     float3 tintedSeabed = refractedScene * lerp(float3(1.0, 1.0, 1.0), saturate(shallowTint * 1.4 + 0.35), saturate(1.0 - shallowWeight * 0.75));
+    float causticsStrength = max(rec.flowMapParams.w, 0.0);
+    if (causticsStrength > 1e-4 && !isSky && camera.directionalLightCount > 0u) {
+        float3 Lc = normalize(-camera.directionalLights[0].direction);
+        float sunUp = saturate(dot(baseUp, Lc));
+        float cScale = max(rec.planarAndCausticsParams.z, 0.05);
+        float caust = evaluateShallowCaustics(underwaterWorldPos.xz, cScale, rec.lightingAndTime.z * max(rec.waveParams.z, 0.2));
+        float depthFade = shallowWeight * smoothstep(0.02, 0.25, waterDepth);
+        float3 sunCol = camera.directionalLights[0].color * min(camera.directionalLights[0].intensity, 4.0);
+        tintedSeabed += sunCol * (caust * causticsStrength * depthFade * sunUp * 0.22);
+    }
     float3 underwaterColor = lerp(waterBodyTint, tintedSeabed, transmittance);
 
     // Schlick Fresnel reflection: legacy SH sky when reflectionStrength == 0; inline SSR + IBL cubemap fallback when > 0 (Spec 0314).
@@ -464,6 +556,20 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
         reflectionColor = lerp(envReflection, ssr.rgb, saturate(ssr.a * effReflStrength));
         reflMix = saturate(lerp(fresnel * 0.88, fresnel, reflStrength));
     }
+    float planarStrength = clamp(rec.planarAndCausticsParams.x, 0.0, 1.0);
+    if (planarStrength > 1e-4 && (push.flags & kWaterFlagHasPlanarReflection) != 0u) {
+        float pDistort = clamp(rec.planarAndCausticsParams.y, 0.0, 0.25) * depthSlopeMask;
+        float2 pUv = fragCoord.xy * push.planarScreenToUv.xy + push.planarScreenToUv.zw + N.xz * pDistort;
+        if (all(pUv >= 0.001) && all(pUv <= 0.999)) {
+            float3 planarRgb = planarReflectionSampler.SampleLevel(pUv, 0.0).rgb;
+            if (all(planarRgb >= 0.0)) {
+                float2 pEdge = min(pUv, 1.0 - pUv);
+                float edgeFade = saturate(min(pEdge.x, pEdge.y) / 0.03);
+                reflectionColor = lerp(reflectionColor, planarRgb, planarStrength * edgeFade);
+                reflMix = max(reflMix, fresnel);
+            }
+        }
+    }
     float3 surfaceRgb = lerp(underwaterColor, reflectionColor, reflMix);
     if (hasProbeGi && waterDiffuseW > 1e-4) {
         surfaceRgb += shallowTint * (waterDiffuseIrr / kWaterPi) * (shallowWeight * 0.22 * waterDiffuseW);
@@ -486,6 +592,20 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
         float4 ssr = traceWaterSsr(input.worldPos, rRefl, fragCoord.xy, maxDist, baseThick);
         reflectionColor = lerp(envFallback, ssr.rgb, saturate(ssr.a * reflStrength));
         reflMix = saturate(lerp(fresnel * 0.88, fresnel, reflStrength));
+    }
+    float planarStrength = clamp(rec.planarAndCausticsParams.x, 0.0, 1.0);
+    if (planarStrength > 1e-4 && (push.flags & kWaterFlagHasPlanarReflection) != 0u) {
+        float pDistort = clamp(rec.planarAndCausticsParams.y, 0.0, 0.25) * depthSlopeMask;
+        float2 pUv = fragCoord.xy * push.planarScreenToUv.xy + push.planarScreenToUv.zw + N.xz * pDistort;
+        if (all(pUv >= 0.001) && all(pUv <= 0.999)) {
+            float3 planarRgb = planarReflectionSampler.SampleLevel(pUv, 0.0).rgb;
+            if (all(planarRgb >= 0.0)) {
+                float2 pEdge = min(pUv, 1.0 - pUv);
+                float edgeFade = saturate(min(pEdge.x, pEdge.y) / 0.03);
+                reflectionColor = lerp(reflectionColor, planarRgb, planarStrength * edgeFade);
+                reflMix = max(reflMix, fresnel);
+            }
+        }
     }
 
     float3 surfaceRgb = lerp(underwaterColor, reflectionColor, reflMix);
@@ -531,6 +651,9 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
         float contactLine = 1.0 - smoothstep(0.0, foamDepth * 0.26, waterDepth);
         float crestFoam = smoothstep(0.52, 0.96, waveHG.x) * 0.14 * saturate(waterDepth / 0.8);
         foamMask = saturate((shoreRim * brokenFoam + contactLine * (0.55 + 0.45 * nFoam) + crestFoam) * foamIntensity);
+    }
+    if (flowFoam > 1e-4) {
+        foamMask = saturate(foamMask + flowFoam * saturate(waterDepth / 0.15));
     }
 
     // Lit foam color incorporates scene directional/ambient brightness softly so it never glows unnaturally at night.

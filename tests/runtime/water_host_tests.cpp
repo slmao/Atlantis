@@ -1,5 +1,6 @@
 #include <atlantis/runtime/water_host.h>
 
+#include <atlantis/renderer/deferred_frame.h>
 #include <atlantis/renderer/planar_reflection.h>
 
 #include <cmath>
@@ -33,8 +34,9 @@ std::array<float, 16> makeIdentity() {
 }  // namespace
 
 TEST_CASE("WaterHost validates water surface commands atomically and enforces capacity", "[runtime][water]") {
-  static_assert(sizeof(WaterSurfaceGpuRecord) == 192);
-  static_assert(sizeof(WaterSurfacePushConstants) == 80);
+  static_assert(sizeof(WaterSurfaceGpuRecord) == 240);
+  static_assert(sizeof(WaterSurfacePushConstants) == 96);
+  static_assert(sizeof(atlantis::renderer::DeferredFrameConstants) == 128);
 
   WaterHost host;
   CHECK(!host.hasWaterSurfaces());
@@ -152,4 +154,96 @@ TEST_CASE("WaterHost composes surface transform, sorts by sortOrder, and frustum
   REQUIRE(visible.size() == 2u);
   CHECK(visible[0].surfaceToWorld[14] == Catch::Approx(-15.0f));
   CHECK(visible[1].surfaceToWorld[14] == Catch::Approx(-10.0f));
+}
+
+TEST_CASE("Spec 0332: WaterHost manages textures, batches, planar requests, and wetness bounds",
+          "[runtime][water][spec0332]") {
+  WaterHost host;
+  const std::array<std::uint8_t, 16> px2x2{
+      128, 128, 255, 255, 128, 128, 255, 255,
+      128, 128, 255, 255, 128, 128, 255, 255,
+  };
+  CHECK(!host.registerTextureRgba8(0u, 2u, px2x2).has_value());
+  CHECK(!host.registerTextureRgba8(2u, 2u, std::span<const std::uint8_t>(px2x2.data(), 8u)).has_value());
+
+  const auto h1 = host.registerTextureRgba8(2u, 2u, px2x2, true);
+  const auto h2 = host.registerTextureRgba8(2u, 2u, px2x2, false);
+  REQUIRE((h1.has_value() && h2.has_value()));
+  CHECK(host.isValidTextureHandle(*h1));
+  CHECK(host.liveTextureCount() == 2u);
+
+  // Stale handle invalidation & generation bump on slot reuse.
+  REQUIRE(host.releaseTexture(*h1));
+  CHECK(!host.isValidTextureHandle(*h1));
+  CHECK(!host.releaseTexture(*h1));
+  CHECK(host.liveTextureCount() == 1u);
+  const auto h1Reused = host.registerTextureRgba8(2u, 2u, px2x2, true);
+  REQUIRE(h1Reused.has_value());
+  CHECK(*h1Reused != *h1);
+
+  WaterSurfaceCommand base{};
+  base.position = {10.0f, 1.25f, -20.0f};
+  base.halfExtents = {15.0f, 30.0f};
+  base.normalMapTextureHandle = *h1Reused;
+  base.normalMapStrength = 0.45f;
+  base.planarReflectionStrength = 0.85f;
+  base.wetnessHeightMeters = 0.75f;
+  base.wetnessDarkening = 0.50f;
+  base.wetnessRoughnessCap = 0.14f;
+  base.causticsStrength = 0.30f;
+  REQUIRE(host.setWaterSurfaces(std::span(&base, 1)));
+
+  // Atomic validation rejects invalid Spec 0332 ranges & stale handles without clobbering active surfaces.
+  WaterSurfaceCommand bad = base;
+  bad.normalMapTextureHandle = *h1;  // released stale handle
+  CHECK(!host.setWaterSurfaces(std::span(&bad, 1)));
+  bad = base;
+  bad.normalMapStrength = 2.5f;
+  CHECK(!host.setWaterSurfaces(std::span(&bad, 1)));
+  bad = base;
+  bad.planarReflectionStrength = 1.2f;
+  CHECK(!host.setWaterSurfaces(std::span(&bad, 1)));
+  bad = base;
+  bad.wetnessDarkening = 0.95f;
+  CHECK(!host.setWaterSurfaces(std::span(&bad, 1)));
+  bad = base;
+  bad.wetnessRoughnessCap = 0.01f;
+  CHECK(!host.setWaterSurfaces(std::span(&bad, 1)));
+  CHECK(host.waterSurfaceCount() == 1u);
+
+  // Batch coalescing + planar/wetness selection (tilted surface skipped for planar reflection).
+  WaterSurfaceCommand sameTex = base;
+  sameTex.sortOrder = 1;
+  WaterSurfaceCommand diffFlow = base;
+  diffFlow.sortOrder = 2;
+  diffFlow.flowMapTextureHandle = *h2;
+  WaterSurfaceCommand tilted = base;
+  tilted.sortOrder = -5;
+  tilted.eulerRadians = {0.3f, 0.0f, 0.0f};
+  tilted.wetnessHeightMeters = 0.0f;
+  const std::array<WaterSurfaceCommand, 4> cmds{diffFlow, sameTex, tilted, base};
+  REQUIRE(host.setWaterSurfaces(cmds));
+
+  const auto cpu = host.buildPreparedBatches(std::nullopt);
+  REQUIRE(cpu.records.size() == 4u);
+  REQUIRE(cpu.batches.size() == 2u);  // tilted + base + sameTex share (h1Reused, 0); diffFlow has (h1Reused, h2)
+  CHECK(cpu.batches[0].firstInstance == 0u);
+  CHECK(cpu.batches[0].instanceCount == 3u);
+  CHECK(cpu.batches[1].firstInstance == 3u);
+  CHECK(cpu.batches[1].instanceCount == 1u);
+  CHECK(cpu.records[1].normalMapParams[1] == Catch::Approx(0.45f));
+  CHECK(cpu.records[1].flowMapParams[3] == Catch::Approx(0.30f));
+  CHECK(cpu.records[1].planarAndCausticsParams[0] == Catch::Approx(0.85f));
+
+  const auto planarReq = host.primaryPlanarRequest();
+  REQUIRE(planarReq.has_value());
+  CHECK(planarReq->waterLevelY == Catch::Approx(1.25f));
+
+  const auto wet = host.primaryWetnessState();
+  CHECK(wet.waterLevelY == Catch::Approx(1.25f));
+  CHECK(wet.heightMeters == Catch::Approx(0.75f));
+  CHECK(wet.minX == Catch::Approx(-5.0f));
+  CHECK(wet.maxX == Catch::Approx(25.0f));
+  CHECK(wet.minZ == Catch::Approx(-50.0f));
+  CHECK(wet.maxZ == Catch::Approx(10.0f));
 }

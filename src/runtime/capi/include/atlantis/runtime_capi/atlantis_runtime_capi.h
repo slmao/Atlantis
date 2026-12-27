@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 25u
+#define ATLANTIS_CAPI_VERSION_MINOR 26u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -914,6 +914,63 @@ typedef struct AtlantisContactShadowSettings {
 
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_contact_shadows(AtlantisRuntime* rt,
                                                           const AtlantisContactShadowSettings* settings);
+
+/* Realistic water surface descriptor: ripple normals, flowmap, planar reflection, shore wetness & caustics (C ABI v1.26, Spec 0332). */
+typedef struct AtlantisWaterSurfaceV3 {
+  uint32_t struct_size;
+  float position[3];
+  float euler_radians[3];
+  float half_extents[2];
+  float shallow_color[3];
+  float shallow_depth_meters;
+  float deep_color[3];
+  float max_opacity;
+  float foam_color[3];
+  float foam_intensity;
+  float depth_absorption;
+  float foam_depth_meters;
+  float foam_scale;
+  float shore_wash_speed;
+  float wave_scale;
+  float wave_strength;
+  float wave_speed;
+  float vertex_wave_amplitude;
+  float flow_direction[2];
+  float refraction_strength;
+  float fresnel_bias;
+  float roughness;
+  float sun_specular_strength;
+  float time_seconds;
+  float edge_fade_depth;
+  int32_t sort_order;
+  float reflection_strength;
+  float reflection_max_distance;
+  float reflection_thickness;
+  float reflection_distortion;
+  float normal_map_scale;
+  float normal_map_strength;
+  float normal_detail_scale;
+  float normal_flow_speed;
+  uint32_t normal_map_texture_handle;
+  uint32_t flow_map_texture_handle;
+  float flow_map_strength;
+  float flow_cycle_speed;
+  float flow_foam_boost;
+  float planar_reflection_strength;
+  float planar_reflection_distortion;
+  float wetness_height_meters;
+  float wetness_darkening;
+  float wetness_roughness_cap;
+  float caustics_strength;
+  float caustics_scale;
+} AtlantisWaterSurfaceV3;
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_water_surfaces_v3(AtlantisRuntime* rt,
+                                                            const AtlantisWaterSurfaceV3* surfaces, uint32_t count);
+ATLANTIS_CAPI_API int32_t atlantis_rt_register_water_texture_rgba8(AtlantisRuntime* rt, uint32_t width, uint32_t height,
+                                                                   const uint8_t* rgba_pixels, uint32_t byte_count,
+                                                                   uint32_t flags, uint32_t* out_handle);
+ATLANTIS_CAPI_API int32_t atlantis_rt_release_water_texture(AtlantisRuntime* rt, uint32_t handle);
 
 #ifdef __cplusplus
 }
