@@ -340,7 +340,9 @@ int main() {
   // No atlantis::platform::initialize() call -- this composition never
   // needs a window, a message pump, or any Platform symbol.
   auto deviceResult = vulkan_backend::createDevice(
-      {.applicationName = "Atlantis Headless Rendering Demo", .enableValidationLayers = true});
+      {.applicationName = "Atlantis Headless Rendering Demo",
+       .enableValidationLayers = true,
+       .enablePresentation = false});
   if (deviceResult.isErr()) {
     ATLANTIS_LOG_ERROR("createDevice() failed: {}", deviceCreateErrorToString(deviceResult.error()));
     return EXIT_FAILURE;

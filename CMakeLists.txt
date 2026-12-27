@@ -27,6 +27,10 @@ project(Atlantis VERSION 0.1.0 LANGUAGES CXX C)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+if(UNIX AND NOT APPLE)
+  # Static archives linked into libatlantis_runtime_capi.so require -fPIC on Linux x86_64.
+  set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
 
 option(ATLANTIS_BUILD_TESTS "Build Atlantis unit tests" ON)
 option(ATLANTIS_BUILD_EXAMPLES "Build Atlantis example programs" ON)
@@ -36,8 +40,14 @@ option(ATLANTIS_BUILD_EXAMPLES "Build Atlantis example programs" ON)
 # ATLANTIS_PROFILING_TRACY only has effect with ATLANTIS_PROFILING (ADR-0116).
 # GPU markers (VK_EXT_debug_utils names and labels, ADR-0115) are independent
 # of the profiler and default on for Windows. Android carries neither.
+# Spec 0327 / ADR 0361 D1/D5: desktop host builds (Windows and Stage 1 headless Linux).
+set(ATLANTIS_HOST_DESKTOP OFF)
+if(WIN32 OR (UNIX AND NOT ANDROID AND NOT APPLE))
+  set(ATLANTIS_HOST_DESKTOP ON)
+endif()
+
 set(_atlantis_gpu_markers_default OFF)
-if(WIN32)
+if(ATLANTIS_HOST_DESKTOP)
   set(_atlantis_gpu_markers_default ON)
 endif()
 option(ATLANTIS_PROFILING "Build the ATL_PROFILE_* instrumentation, recorder and GPU timestamps (Spec 0059)" OFF)
@@ -83,24 +93,24 @@ find_package(Vulkan REQUIRED)
 # or runtime; spirv-val is mandatory (ADR-0031), not optional.
 find_program(ATLANTIS_SLANGC_EXECUTABLE
   NAMES slangc
-  HINTS "$ENV{VULKAN_SDK}/Bin"
+  HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin"
 )
 if(NOT ATLANTIS_SLANGC_EXECUTABLE)
   message(FATAL_ERROR
     "slangc not found. It ships with the Vulkan SDK (confirmed present "
     "since SDK 1.3.296.0) -- verify VULKAN_SDK is set and points at an "
-    "SDK install whose Bin/ directory contains slangc.exe.")
+    "SDK install whose Bin/ or bin/ directory contains slangc.")
 endif()
 
 find_program(ATLANTIS_SPIRV_VAL_EXECUTABLE
   NAMES spirv-val
-  HINTS "$ENV{VULKAN_SDK}/Bin"
+  HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin"
 )
 if(NOT ATLANTIS_SPIRV_VAL_EXECUTABLE)
   message(FATAL_ERROR
     "spirv-val not found. It ships with the Vulkan SDK alongside slangc "
     "-- verify VULKAN_SDK is set and points at an SDK install whose "
-    "Bin/ directory contains spirv-val.exe. spirv-val is a MANDATORY "
+    "Bin/ or bin/ directory contains spirv-val. spirv-val is a MANDATORY "
     "build-time verification step (ADR-0031), not optional.")
 endif()
 
@@ -274,9 +284,11 @@ endif()
 # and fetches no package. Host-only, and only with C#. Last, so its tests
 # follow enable_testing() and its build follows every other C# target.
 if(NOT ANDROID)
-  option(ATLANTIS_BUILD_EDITOR_APP "Build Atlantis Editor App (Spec 0064 Phase 1; restores Avalonia from NuGet)" OFF)
-  if(ATLANTIS_BUILD_EDITOR_APP AND ATLANTIS_CSHARP_ENABLED)
+  option(ATLANTIS_BUILD_EDITOR_APP "Build Atlantis Editor App (Spec 0064 Phase 1; Windows-only in Stage 1)" OFF)
+  if(ATLANTIS_BUILD_EDITOR_APP AND WIN32 AND ATLANTIS_CSHARP_ENABLED)
     add_subdirectory(src/editor_app)
+  elseif(ATLANTIS_BUILD_EDITOR_APP AND NOT WIN32)
+    message(STATUS "Atlantis Editor App is not declared: Windows-only in Stage 1 (Spec 0327 / ADR 0361)")
   elseif(ATLANTIS_BUILD_EDITOR_APP)
     message(STATUS "Atlantis Editor App is not declared: no .NET 10.0.1xx SDK")
   endif()

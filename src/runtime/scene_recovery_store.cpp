@@ -1,7 +1,9 @@
 #include "scene_recovery_store.h"
+#include "sha256_internal.h"
 
 #include <atlantis/asset_system/guid_mint.h>
 
+#if defined(_WIN32)
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -522,3 +524,83 @@ std::optional<Error> SceneRecoveryStore::discard(const as::EntityGuid& id) {
 }
 
 }  // namespace atlantis::runtime
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace atlantis::runtime {
+
+struct SceneRecoveryStore::State {
+  std::filesystem::path source;
+  asset_system::AssetGuid scene{};
+};
+
+std::optional<std::string> digestSceneBytes(std::string_view bytes) {
+  constexpr std::size_t kEnvelopeOverhead = 1024;
+  if (bytes.size() > connection::authoring::kRecoveryMaxSourceBytes + kEnvelopeOverhead) return std::nullopt;
+  return detail::sha256Hex(bytes);
+}
+
+SceneRecoveryStore::SceneRecoveryStore(std::filesystem::path source, asset_system::AssetGuid scene)
+    : state_(std::make_unique<State>(State{std::move(source), scene})) {}
+
+SceneRecoveryStore::~SceneRecoveryStore() = default;
+
+void SceneRecoveryStore::opened() {}
+
+std::optional<std::string> SceneRecoveryStore::fingerprint(std::string_view bytes) const {
+  return digestSceneBytes(bytes);
+}
+
+std::optional<std::string> SceneRecoveryStore::readSource() const {
+  struct stat lst{};
+  if (::lstat(state_->source.c_str(), &lst) != 0 || S_ISLNK(lst.st_mode)) return std::nullopt;
+  const int fd = ::open(state_->source.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) return std::nullopt;
+  struct stat st{};
+  const bool okStat = (::fstat(fd, &st) == 0 && st.st_dev == lst.st_dev && st.st_ino == lst.st_ino &&
+                       S_ISREG(st.st_mode) && st.st_nlink == 1 && st.st_size >= 0 &&
+                       static_cast<std::uint64_t>(st.st_size) <= connection::authoring::kRecoveryMaxSourceBytes);
+  if (!okStat) {
+    ::close(fd);
+    return std::nullopt;
+  }
+  const auto expected = static_cast<std::size_t>(st.st_size);
+  std::string out(expected, '\0');
+  std::size_t done = 0;
+  while (done < expected) {
+    const ssize_t got = ::read(fd, out.data() + done, expected - done);
+    if (got <= 0) {
+      ::close(fd);
+      return std::nullopt;
+    }
+    done += static_cast<std::size_t>(got);
+  }
+  ::close(fd);
+  return out;
+}
+
+connection::authoring::RecoveryStatus SceneRecoveryStore::status() const {
+  return connection::authoring::RecoveryStatus{connection::authoring::RecoveryCapture::Unavailable, {}, {}, {}};
+}
+
+void SceneRecoveryStore::capture(std::uint64_t, std::string, std::string) {}
+void SceneRecoveryStore::retire() {}
+
+Result<authoring::RecoverySnapshot, connection::authoring::RecoveryError> SceneRecoveryStore::pending(
+    const asset_system::EntityGuid&) const {
+  return Result<authoring::RecoverySnapshot, connection::authoring::RecoveryError>::Err(
+      connection::authoring::RecoveryError::Unavailable);
+}
+
+void SceneRecoveryStore::adopted(std::uint64_t) {}
+
+std::optional<connection::authoring::RecoveryError> SceneRecoveryStore::discard(const asset_system::EntityGuid&) {
+  return connection::authoring::RecoveryError::Unavailable;
+}
+
+void SceneRecoveryStore::settle() {}
+
+}  // namespace atlantis::runtime
+#endif

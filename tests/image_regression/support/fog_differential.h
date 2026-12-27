@@ -80,7 +80,7 @@ template <typename Fixture>
 void setActiveCameraFog(Fixture& fixture, const atlantis::world::CameraFog& fog) {
   auto& scene = *fixture.scene;
   REQUIRE(scene.activeCamera.has_value());
-  const auto camera = scene.world.get<atlantis::world::Camera>(*scene.activeCamera);
+  const auto camera = scene.world.template get<atlantis::world::Camera>(*scene.activeCamera);
   REQUIRE(camera.isOk());
   atlantis::world::Camera updated = camera.value();
   updated.fog = fog;

@@ -240,7 +240,7 @@ TEST_CASE("the C# backend is deterministic, writes LF only, and names no byte of
         std::pair{atlantis::test::synthetic_schema::table(), syntheticCSharpOptions()}}) {
     const std::string text = generateCs(table, options);
     CHECK(generateCs(table, options) == text);
-    CHECK(text.find('') == std::string::npos);
+    CHECK(text.find('\r') == std::string::npos);
     CHECK(text.find("byteOffset") == std::string::npos);
     CHECK(text.find("atlantis::world::") == std::string::npos);
   }

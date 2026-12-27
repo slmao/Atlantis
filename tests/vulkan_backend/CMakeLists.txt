@@ -66,9 +66,9 @@ catch_discover_tests(atlantis_vulkan_backend_tests DISCOVERY_MODE PRE_TEST)
 # <cstdint> only), so this remains a pure include-path addition -- no
 # new Vulkan::Vulkan link is needed for it either.
 add_executable(atlantis_vulkan_backend_gpu_tests
-  vulkan_presentation_gpu_tests.cpp
-  frame_execution_gpu_tests.cpp
-  minimal_renderer_gpu_tests.cpp
+  $<$<BOOL:${WIN32}>:vulkan_presentation_gpu_tests.cpp>
+  $<$<BOOL:${WIN32}>:frame_execution_gpu_tests.cpp>
+  $<$<BOOL:${WIN32}>:minimal_renderer_gpu_tests.cpp>
   headless_rendering_gpu_tests.cpp
   texture_upload_gpu_tests.cpp
   descriptor_pool_growth_gpu_tests.cpp

@@ -17,7 +17,8 @@ TEST_CASE("Platform public API compiles and links", "[platform][compile]") {
   const auto kind = atlantis::platform::currentPlatform();
   REQUIRE((kind == atlantis::platform::PlatformKind::Windows ||
            kind == atlantis::platform::PlatformKind::Android ||
-           kind == atlantis::platform::PlatformKind::IOS));
+           kind == atlantis::platform::PlatformKind::IOS ||
+           kind == atlantis::platform::PlatformKind::Linux));
 
   // Taking each function's address (without calling it) proves the
   // declared interface exists and is linkable, without touching any

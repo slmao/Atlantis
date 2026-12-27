@@ -246,7 +246,8 @@ class RuntimeApplication {
   // swapchain's, or the Viewport's while an overlay is attached -- as last seen
   // by a frame that reached drawing; empty before the first such frame. Read-only.
   [[nodiscard]] std::optional<atlantis::rhi::Extent2D> presentationExtent() const noexcept {
-    return liveView_.lastSeenExtent;
+    if (liveView_.lastSeenExtent.has_value()) return liveView_.lastSeenExtent;
+    return headlessOffscreen_ ? std::optional(headlessExtent_) : std::nullopt;
   }
 
   // Spec 0064 / ADR-0126 D3: the window a frame's Presentation was created on
@@ -744,6 +745,10 @@ class RuntimeApplication {
   };
   std::optional<LookLutUpload> incompleteLookLutUpload_;
   std::unique_ptr<atlantis::rhi::Presentation> presentation_;  // lazy: constructed on first SurfaceCreated
+  std::unique_ptr<atlantis::rhi::OffscreenTarget> headlessOffscreen_;  // Spec 0327 / ADR 0361 D4
+  bool headlessMode_ = false;
+  atlantis::rhi::Format headlessColorFormat_ = atlantis::rhi::Format::Rgba8Unorm;
+  atlantis::rhi::Extent2D headlessExtent_{1280u, 720u};
   atlantis::rhi::PresentMode preferredPresentMode_ = atlantis::rhi::PresentMode::Fifo;
   RenderFrameStats lastRenderStats_{};
   // Plan 0025/M7: declared before borrowing Materials so reverse destruction

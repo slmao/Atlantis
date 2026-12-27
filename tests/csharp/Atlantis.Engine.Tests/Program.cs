@@ -8864,6 +8864,37 @@ internal static class Program
         ExpectConfigFailure(RenderPath.Default, DiffuseGiMode.Legacy, SpecularGiMode.Hybrid, "requires RenderPath.Deferred");
         ExpectConfigFailure(RenderPath.Forward, DiffuseGiMode.Legacy, SpecularGiMode.Hybrid, "requires RenderPath.Deferred");
 
+        // Spec 0327 R8: Headless GameHostOptions defaults and early invalid-config rejection.
+        Assert(!defaults.Headless && defaults.HeadlessWidth == 0u && defaults.HeadlessHeight == 0u,
+            "expected default Headless=false and 0x0 dimensions");
+        {
+            var opts = new GameHostOptions
+            {
+                CatalogPath = "nonexistent_catalog.txt",
+                SceneGuid = validScene,
+                Headless = true,
+                ParentWindowHandle = 1234ul,
+            };
+            using var err = new StringWriter();
+            int rc = GameHost.Run(module, opts, err);
+            Assert(rc == GameHost.ExitInitOrConfigError && err.ToString().Contains("ParentWindowHandle", StringComparison.Ordinal),
+                $"expected ParentWindowHandle headless rejection, got rc={rc} err={err}");
+        }
+        {
+            var opts = new GameHostOptions
+            {
+                CatalogPath = "nonexistent_catalog.txt",
+                SceneGuid = validScene,
+                Headless = true,
+                HeadlessWidth = 640u,
+                HeadlessHeight = 0u,
+            };
+            using var err = new StringWriter();
+            int rc = GameHost.Run(module, opts, err);
+            Assert(rc == GameHost.ExitInitOrConfigError && err.ToString().Contains("Headless dimensions", StringComparison.Ordinal),
+                $"expected Headless dimensions rejection, got rc={rc} err={err}");
+        }
+
         Console.WriteLine("PASS engine render-options");
     }
 

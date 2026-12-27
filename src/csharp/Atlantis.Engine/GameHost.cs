@@ -60,6 +60,18 @@ public static class GameHost
                 $"[Atlantis.GameHost] SpecularGiMode.{options.SpecularGiMode} requires RenderPath.Deferred (got RenderPath.{options.RenderPath}).");
             return ExitInitOrConfigError;
         }
+        if (options.Headless && options.ParentWindowHandle != 0ul)
+        {
+            err.WriteLine("[Atlantis.GameHost] Headless mode cannot be combined with ParentWindowHandle.");
+            return ExitInitOrConfigError;
+        }
+        if ((options.HeadlessWidth == 0u) != (options.HeadlessHeight == 0u) ||
+            options.HeadlessWidth > 16384u || options.HeadlessHeight > 16384u)
+        {
+            err.WriteLine(
+                $"[Atlantis.GameHost] Invalid Headless dimensions: {options.HeadlessWidth}x{options.HeadlessHeight}.");
+            return ExitInitOrConfigError;
+        }
 
         bool hasRecord = !string.IsNullOrWhiteSpace(options.RecordReplayPath);
         bool hasPlayback = !string.IsNullOrWhiteSpace(options.PlaybackReplayPath);

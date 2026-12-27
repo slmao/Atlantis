@@ -15,7 +15,8 @@
 # and atlantis_shader_compiler itself still transitively links only
 # Atlantis::ShaderSystem/Atlantis::Core, no RHI.
 add_library(atlantis_shader_compiler_lib STATIC
-  process_launch.cpp
+  $<$<BOOL:${WIN32}>:process_launch.cpp>
+  $<$<NOT:$<BOOL:${WIN32}>>:process_launch_posix.cpp>
   command_line_quoting.cpp
   compile_and_validate.cpp
 )

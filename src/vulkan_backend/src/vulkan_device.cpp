@@ -152,19 +152,20 @@ constexpr const char* kDynamicRenderingExtension = "VK_KHR_dynamic_rendering";
 // (Plan Section 7 item 2) -- a combined graphics+present family.
 // Separate-family fallback is not implemented, per the Plan's explicit
 // Phase 1 disposition.
-[[nodiscard]] std::optional<std::uint32_t> findCombinedGraphicsPresentQueueFamily(VkPhysicalDevice physicalDevice) {
+[[nodiscard]] std::optional<std::uint32_t> findCombinedGraphicsPresentQueueFamily(VkPhysicalDevice physicalDevice,
+                                                                                   bool enablePresentation) {
   const std::vector<VkQueueFamilyProperties> families = queryQueueFamilies(physicalDevice);
   for (std::uint32_t index = 0; index < families.size(); ++index) {
     const bool hasGraphics = (families[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0;
     const bool hasCompute = (families[index].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
+    if (!hasGraphics || !hasCompute) continue;
 #if defined(_WIN32)
-    if (hasGraphics && hasCompute && win32PresentationSupported(physicalDevice, index)) {
+    if (!enablePresentation || win32PresentationSupported(physicalDevice, index)) {
       return index;
     }
-#elif defined(__ANDROID__)
-    if (hasGraphics && hasCompute) {
-      return index;
-    }
+#else
+    (void)enablePresentation;
+    return index;
 #endif
   }
   return std::nullopt;
@@ -252,7 +253,8 @@ struct PhysicalDeviceSelectionResult {
 
 [[nodiscard]] PhysicalDeviceSelectionResult selectPhysicalDevice(
     const std::vector<VkPhysicalDevice>& physicalDevices, bool physicalDeviceProperties2ExtensionAvailable,
-    bool instanceRequestedApiVersionAtLeast1_3, PFN_vkGetPhysicalDeviceFeatures2KHR getPhysicalDeviceFeatures2KHR) {
+    bool instanceRequestedApiVersionAtLeast1_3, PFN_vkGetPhysicalDeviceFeatures2KHR getPhysicalDeviceFeatures2KHR,
+    bool enablePresentation) {
   PhysicalDeviceSelectionResult result;
   for (VkPhysicalDevice physicalDevice : physicalDevices) {
     VkPhysicalDeviceProperties properties{};
@@ -260,10 +262,11 @@ struct PhysicalDeviceSelectionResult {
     if (properties.apiVersion < VK_API_VERSION_1_0) {
       continue;
     }
-    if (!supportsSwapchainExtension(physicalDevice)) {
+    if (enablePresentation && !supportsSwapchainExtension(physicalDevice)) {
       continue;
     }
-    const std::optional<std::uint32_t> queueFamilyIndex = findCombinedGraphicsPresentQueueFamily(physicalDevice);
+    const std::optional<std::uint32_t> queueFamilyIndex =
+        findCombinedGraphicsPresentQueueFamily(physicalDevice, enablePresentation);
     if (!queueFamilyIndex.has_value()) {
       continue;
     }
@@ -2448,7 +2451,8 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Device>, DeviceCreateError> crea
   }
   const detail::PhysicalDeviceSelectionResult selectionResult = detail::selectPhysicalDevice(
       *physicalDevices, instanceResult.value().physicalDeviceProperties2ExtensionAvailable,
-      instanceResult.value().instanceRequestedApiVersionAtLeast1_3, instanceResult.value().getPhysicalDeviceFeatures2KHR);
+      instanceResult.value().instanceRequestedApiVersionAtLeast1_3,
+      instanceResult.value().getPhysicalDeviceFeatures2KHR, params.enablePresentation);
   if (!selectionResult.selection.has_value()) {
     return ResultT::Err(selectionResult.foundSuitableExceptDynamicRendering
                              ? DeviceCreateError::DynamicRenderingUnavailable
@@ -2479,8 +2483,10 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Device>, DeviceCreateError> crea
   // entry points resolved below). selection->dynamicRenderingPath is
   // never Unavailable here -- selectPhysicalDevice() only ever accepts a
   // candidate whose resolved path is Core or Extension.
+  const std::vector<std::string> requiredDeviceExtensions =
+      params.enablePresentation ? std::vector<std::string>{detail::kSwapchainExtension} : std::vector<std::string>{};
   const std::vector<std::string> deviceExtensionNames =
-      detail::buildDeviceExtensionList(selection->dynamicRenderingPath, {"VK_KHR_swapchain"});
+      detail::buildDeviceExtensionList(selection->dynamicRenderingPath, requiredDeviceExtensions);
   std::vector<const char*> deviceExtensions;
   deviceExtensions.reserve(deviceExtensionNames.size());
   for (const std::string& name : deviceExtensionNames) {
@@ -2628,6 +2634,7 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Device>, DeviceCreateError> crea
   // Spec 0059 / ADR-0115 D6: resolve VK_EXT_debug_utils' commands, if the instance enabled it.
   static_cast<detail::VulkanDevice&>(*vulkanDevice)
       .setDebugUtils(detail::DebugUtils::load(instanceGuard.get(), instanceResult.value().debugUtilsEnabled));
+  static_cast<detail::VulkanDevice&>(*vulkanDevice).setPresentationEnabled(params.enablePresentation);
   static_cast<detail::VulkanDevice&>(*vulkanDevice)
       .setTextureCompressionFeatures(textureCompressionBcEnabled, textureCompressionAstcLdrEnabled);
 

@@ -11,6 +11,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -51,7 +52,9 @@ constexpr const char* kNil = "00000000-0000-0000-0000-000000000000";
 
 // A scratch directory removed on destruction.
 struct Scratch {
-  fs::path path = fs::temp_directory_path() / "atlantis_guid_reference_tests";
+  fs::path path = fs::temp_directory_path() /
+                  ("atlantis_guid_reference_tests_" +
+                   std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   Scratch() {
     fs::remove_all(path);
     fs::create_directories(path);

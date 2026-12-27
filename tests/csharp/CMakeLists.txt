@@ -117,7 +117,8 @@ if(ATLANTIS_CSHARP_ENABLED)
     add_test(NAME "csharp: ${suite}"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_ui_tests_DLL}" ${suite}
               --fixtures "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Ui.Tests/Fixtures"
-              --cli-dll "${ATLANTIS_CSHARP_UI_CLI_DLL}")
+              --cli-dll "${ATLANTIS_CSHARP_UI_CLI_DLL}"
+      WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     set_tests_properties("csharp: ${suite}" PROPERTIES LABELS csharp TIMEOUT 120)
   endforeach()
 
@@ -133,7 +134,8 @@ if(ATLANTIS_CSHARP_ENABLED)
   foreach(suite IN ITEMS anim-a0-clock-events anim-a0-authoring anim-a1-library anim-a2-clip-events anim-a3-controller-pipeline anim-a4-continuous-locomotion anim-a5-layers-slots-sockets anim-a6-release-acceptance)
     add_test(NAME "csharp: ${suite}"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_animation_tests_DLL}" ${suite}
-              --cli-dll "${ATLANTIS_CSHARP_ANIMATION_CLI_DLL}")
+              --cli-dll "${ATLANTIS_CSHARP_ANIMATION_CLI_DLL}"
+      WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     set_tests_properties("csharp: ${suite}" PROPERTIES LABELS csharp TIMEOUT 120)
   endforeach()
 
@@ -148,7 +150,8 @@ if(ATLANTIS_CSHARP_ENABLED)
   foreach(suite IN ITEMS vfx-codec-sim vfx-session-guards vfx-review vfx-selective-undo vfx-loopback-cli)
     add_test(NAME "csharp: ${suite}"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_vfx_tests_DLL}" ${suite}
-              --cli-dll "${ATLANTIS_CSHARP_VFX_CLI_DLL}")
+              --cli-dll "${ATLANTIS_CSHARP_VFX_CLI_DLL}"
+      WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     set_tests_properties("csharp: ${suite}" PROPERTIES LABELS csharp TIMEOUT 120)
   endforeach()
 
@@ -187,14 +190,14 @@ if(ATLANTIS_CSHARP_ENABLED)
     COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" gameplay-bench --mode smoke)
   set_tests_properties("csharp: engine gameplay-bench-smoke" PROPERTIES LABELS csharp TIMEOUT 120)
 
-  if(WIN32 AND TARGET atlantis_runtime_capi)
+  if(ATLANTIS_HOST_DESKTOP AND TARGET atlantis_runtime_capi)
     add_custom_target(atlantis_csharp_engine_tests_native ALL
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "$<TARGET_FILE:atlantis_runtime_capi>"
-        "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/Atlantis.Engine.Tests/atlantis_runtime_capi.dll"
+        "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/Atlantis.Engine.Tests/$<TARGET_FILE_NAME:atlantis_runtime_capi>"
       DEPENDS atlantis_runtime_capi atlantis_csharp_engine_tests atlantis_asset_cooker atlantis_gltf_importer atlantis_runtime_shaders atlantis_asset_catalog
               ${ATLANTIS_ibl_studio_TARGET}
-      COMMENT "Staging atlantis_runtime_capi.dll for Atlantis.Engine.Tests")
+      COMMENT "Staging $<TARGET_FILE_NAME:atlantis_runtime_capi> for Atlantis.Engine.Tests")
     foreach(suite IN ITEMS live-clean live-exception live-update-exception live-batch-record live-replay-verify live-hud-audio live-ui-batches live-render-diagnostics live-lights-and-wind live-save-scene live-entity-lifecycle live-query-scheduler-events live-behaviour-profiler live-playtest-trace-polish live-touch-lifecycle)
       add_test(NAME "csharp: engine ${suite}"
         COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ${suite}
@@ -202,7 +205,8 @@ if(ATLANTIS_CSHARP_ENABLED)
                 --scene-guid "${ATLANTIS_integrated_showcase_demo_scene_GUID}"
                 --shader-manifest "${ATLANTIS_SHADER_MANIFEST_PATH}"
                 --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
-                --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
+                --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
       set_tests_properties("csharp: engine ${suite}" PROPERTIES LABELS "csharp;gpu" RUN_SERIAL TRUE TIMEOUT 300)
     endforeach()
 

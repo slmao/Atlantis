@@ -554,9 +554,19 @@ enum class CookCacheMode { Incremental, ForceRecookAndStamp, FreshNoStamp };
   return R::Ok(usedNoRestore);
 }
 
+#if defined(_WIN32)
+constexpr const char* kHostRid = "win-x64";
+constexpr const char* kHostExeSuffix = ".exe";
+constexpr const char* kHostCapiLibName = "atlantis_runtime_capi.dll";
+#else
+constexpr const char* kHostRid = "linux-x64";
+constexpr const char* kHostExeSuffix = "";
+constexpr const char* kHostCapiLibName = "libatlantis_runtime_capi.so";
+#endif
+
 [[nodiscard]] fs::path builtExecutablePath(const LoadedContext& ctx, std::string_view config) {
   const fs::path launcherDir = (ctx.projectRoot / fs::path(ctx.project.gameplay.launcherProject)).parent_path();
-  return launcherDir / "bin" / std::string(config) / "net10.0" / (ctx.project.name + ".exe");
+  return launcherDir / "bin" / std::string(config) / "net10.0" / (ctx.project.name + kHostExeSuffix);
 }
 
 [[nodiscard]] fs::path findBuiltGameLogicDll(const fs::path& projectRoot,
@@ -3076,7 +3086,8 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
   if (command.kind == CommandKind::Publish) {
     const bool isAndroid = (command.publishTarget == "android");
     fs::path outDir = command.outputDir.empty()
-                          ? (ctx.projectRoot / "dist" / (ctx.project.name + (isAndroid ? "-android-arm64" : "-win-x64")))
+                          ? (ctx.projectRoot / "dist" /
+                             (ctx.project.name + (isAndroid ? std::string("-android-arm64") : (std::string("-") + kHostRid))))
                           : command.outputDir;
     outDir = outDir.lexically_normal();
     if (outDir.filename().empty() && outDir.has_parent_path()) outDir = outDir.parent_path();
@@ -3389,7 +3400,7 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
                                         stagingDir.generic_string(), "--nologo"};
     if (command.selfContained) {
       pubArgs.push_back("-r");
-      pubArgs.push_back("win-x64");
+      pubArgs.push_back(kHostRid);
       pubArgs.push_back("--self-contained");
       pubArgs.push_back("true");
     } else {
@@ -3410,10 +3421,10 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
                          (compRes.isErr() ? compRes.error() : compRes.value().diagnosticsArray));
     }
 
-    // 3. Stage native C ABI DLL, shaders, fallback assets, and project/package manifests.
-    const fs::path capiSrc = ctx.sdkRoot / "bin" / "atlantis_runtime_capi.dll";
-    fs::copy_file(capiSrc, stagingDir / "atlantis_runtime_capi.dll", fs::copy_options::overwrite_existing, ec);
-    if (ec) return failPublish("failed to copy atlantis_runtime_capi.dll from SDK");
+    // 3. Stage native C ABI library, shaders, fallback assets, and project/package manifests.
+    const fs::path capiSrc = ctx.sdkRoot / "bin" / kHostCapiLibName;
+    fs::copy_file(capiSrc, stagingDir / kHostCapiLibName, fs::copy_options::overwrite_existing, ec);
+    if (ec) return failPublish(std::string("failed to copy ") + kHostCapiLibName + " from SDK");
     auto shadersCopied = copySdkShadersToPackage(ctx, stagingDir / "shaders");
     if (shadersCopied.isErr()) return failPublish(shadersCopied.error());
     const fs::path dstAssets = stagingDir / "assets";
@@ -3488,10 +3499,10 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
             << "  \"schemaVersion\": 1,\n"
             << "  \"name\": \"" << jsonEscape(ctx.project.name) << "\",\n"
             << "  \"engineVersion\": \"" << pm::toString(ctx.sdk.engineVersion) << "\",\n"
-            << "  \"platform\": \"win-x64\",\n"
+            << "  \"platform\": \"" << kHostRid << "\",\n"
             << "  \"configuration\": \"" << jsonEscape(command.config) << "\",\n"
             << "  \"selfContained\": " << (command.selfContained ? "true" : "false") << ",\n"
-            << "  \"executable\": \"" << jsonEscape(ctx.project.name) << ".exe\",\n"
+            << "  \"executable\": \"" << jsonEscape(ctx.project.name) << kHostExeSuffix << "\",\n"
             << "  \"entrySceneGuid\": \"" << as::toString(ctx.project.entrySceneGuid) << "\",\n"
             << "  \"catalog\": \"cooked/asset_catalog.txt\",\n"
             << "  \"shaderManifest\": \"shaders/shader_manifest.json\",\n"

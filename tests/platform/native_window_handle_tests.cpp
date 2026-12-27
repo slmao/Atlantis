@@ -25,4 +25,7 @@ TEST_CASE("NativeWindowHandle is trivially copyable (borrowed, non-owning)", "[p
   NativeWindowHandle original{PlatformKind::Android, nullptr, nullptr};
   NativeWindowHandle copy = original;
   REQUIRE(copy.kind == original.kind);
+
+  NativeWindowHandle linuxHandle{PlatformKind::Linux, nullptr, nullptr};
+  REQUIRE(linuxHandle.kind == PlatformKind::Linux);
 }

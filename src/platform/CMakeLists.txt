@@ -75,4 +75,7 @@ elseif(ANDROID)
   target_include_directories(atlantis_platform_android_entry INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/android
   )
+elseif(UNIX AND NOT APPLE)
+  # Spec 0327 / ADR 0361 D2: zero-display headless Linux Platform implementation.
+  target_sources(atlantis_platform PRIVATE src/linux/linux_headless_platform.cpp)
 endif()

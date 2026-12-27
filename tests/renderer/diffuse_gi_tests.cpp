@@ -279,7 +279,7 @@ TEST_CASE("Spec 0326 R1: SurfelDynamicBodyTracker promotion, delta/inverse math,
   CHECK(rPromo.hasNewlyPromoted);
   CHECK(tracker.slotForBody(77ULL) == 1U);
   body.objectToWorld = makeTr(7.0f, 0.0f, 0.0f, kHalfPi);
-  auto rTele = tracker.update(std::span(&body, 1), nearCenter, nearHalf, 1U);
+  [[maybe_unused]] auto rTele = tracker.update(std::span(&body, 1), nearCenter, nearHalf, 1U);
   CHECK(std::bit_cast<std::uint32_t>(tracker.table()[1].localBoundsMinAndFlags[3]) == kSurfelBodyFlagRecycled);
   CHECK(tracker.slotForBody(77ULL) == 0U);
 
@@ -291,7 +291,7 @@ TEST_CASE("Spec 0326 R1: SurfelDynamicBodyTracker promotion, delta/inverse math,
   const std::uint32_t slot2 = tracker.slotForBody(88ULL);
   REQUIRE(slot2 >= 1U);
   CHECK(rP2.hasNewlyPromoted);
-  auto rDesp = tracker.update({}, nearCenter, nearHalf, 1U);
+  [[maybe_unused]] auto rDesp = tracker.update({}, nearCenter, nearHalf, 1U);
   CHECK(std::bit_cast<std::uint32_t>(tracker.table()[slot2].localBoundsMinAndFlags[3]) == kSurfelBodyFlagRecycled);
   CHECK(tracker.slotForBody(88ULL) == 0U);
   auto rAfter = tracker.update({}, nearCenter, nearHalf, 1U);

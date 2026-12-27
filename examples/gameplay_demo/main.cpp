@@ -366,13 +366,19 @@ int main(int argc, char** argv) {
                  "  Gameplay SDK's operation loop. Assumes no other client resumes or steps the Runtime meanwhile.\n";
     return 2;
   }
+  std::optional<std::string> fromEnvironment;
+#ifdef _WIN32
   char* environment = nullptr;
   std::size_t length = 0;
-  std::optional<std::string> fromEnvironment;
   if (_dupenv_s(&environment, &length, "ATLANTIS_SESSION") == 0 && environment != nullptr) {
     fromEnvironment = environment;
     std::free(environment);
   }
+#else
+  if (const char* environment = std::getenv("ATLANTIS_SESSION"); environment != nullptr) {
+    fromEnvironment = environment;
+  }
+#endif
   const fs::path sessionPath = atlantis::remote::resolveSessionPath(
       arguments->session, fromEnvironment.has_value() ? fromEnvironment->c_str() : nullptr);
   const auto info = atlantis::remote::readSessionFile(sessionPath);

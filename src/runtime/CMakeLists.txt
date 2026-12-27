@@ -107,7 +107,7 @@ target_compile_options(atlantis_runtime_host PRIVATE
 # it is exactly what Milestone 5's atlantis_runtime_android will also
 # link. Deviation from Plan 0034's own sequencing, reported in the
 # implementing PR per AGENTS.md.
-if(WIN32)
+if(ATLANTIS_HOST_DESKTOP)
 # Plan 0056 P1/P6 (ADR-0108 D2; J4): editor_attachment.cpp is executable-
 # private like cli.cpp -- the adapter between Atlantis Editor and the frame's
 # overlay -- never added to atlantis_runtime_host, which does not link the
@@ -180,8 +180,8 @@ target_link_libraries(atlantis_runtime
     Atlantis::Editor
     # Plan 0065 P5 (ADR-0130 D2): the executable hosts Atlantis Authoring.
     Atlantis::Authoring
-    ole32
-    bcrypt
+    $<$<BOOL:${WIN32}>:ole32>
+    $<$<BOOL:${WIN32}>:bcrypt>
     atlantis_compiler_warnings
 )
 
@@ -315,12 +315,12 @@ if(ANDROID)
   target_link_libraries(atlantis_runtime_host PRIVATE aaudio)
 endif()
 
-if(WIN32)
+if(ATLANTIS_HOST_DESKTOP)
   target_compile_definitions(atlantis_runtime_host PUBLIC ATLANTIS_DEFERRED_FRAME)
 endif()
 
-if(WIN32 OR ANDROID)
-  # Spec 0205 / Spec 0235 / ADR 0246 / ADR 0276: pure-C11 shared library entry point inside Atlantis Runtime.
+if(ATLANTIS_HOST_DESKTOP OR ANDROID)
+  # Spec 0205 / Spec 0235 / Spec 0327 / ADR 0246 / ADR 0276 / ADR 0361: pure-C11 shared library entry point.
   add_subdirectory(capi)
 endif()
 

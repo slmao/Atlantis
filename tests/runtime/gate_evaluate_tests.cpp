@@ -82,7 +82,7 @@ TEST_CASE("an unchanged candidate passes with exit 0 and every gated metric ok",
 
 TEST_CASE("the verdict names the baseline and reports each metric's numbers", "[runtime][gate][evaluate]") {
   const auto verdict = run(withCenter("cpu_active_ms", 13.5));
-  const json::Value& cpu = metric(verdict, "cpu_active_ms");
+  const json::Value cpu = metric(verdict, "cpu_active_ms");
   CHECK(cpu.find("tier")->asString() == "cpu");
   CHECK(gate::numberOf(cpu.find("baseline")) == Approx(12.0));
   CHECK(gate::numberOf(cpu.find("candidate")) == Approx(13.5));
@@ -172,7 +172,7 @@ TEST_CASE("a counter is exact: one more draw call per frame fails the gate", "[r
   const auto verdict = run(withCenter("draw_calls", 4779.0));
   CHECK(verdict.result == "fail");
   CHECK(statusOf(verdict, "draw_calls") == "regressed");
-  const json::Value& entry = metric(verdict, "draw_calls");
+  const json::Value entry = metric(verdict, "draw_calls");
   CHECK(entry.find("tier")->asString() == "counter");
   CHECK(gate::numberOf(entry.find("tolerance")) == 0.0);
   CHECK(entry.find("tolerance_source")->asString() == "exact");

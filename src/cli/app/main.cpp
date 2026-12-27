@@ -42,11 +42,17 @@ class RemoteBatch final : public cli::QueryBatch {
 };
 
 [[nodiscard]] std::optional<std::string> environment(const char* name) {
+#ifdef _WIN32
   char* raw = nullptr;
   std::size_t length = 0;
   if (_dupenv_s(&raw, &length, name) != 0 || raw == nullptr) return std::nullopt;
   std::unique_ptr<char, decltype(&free)> owned(raw, &free);
   return std::string(owned.get());
+#else
+  const char* raw = std::getenv(name);
+  if (raw == nullptr) return std::nullopt;
+  return std::string(raw);
+#endif
 }
 
 [[nodiscard]] cli::CliError connectionError(std::string code, std::string message, json::Value facts) {

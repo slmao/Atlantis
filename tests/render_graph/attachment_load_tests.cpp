@@ -229,7 +229,7 @@ TEST_CASE("execute() reports each binding's end state: finalState, last usage, o
   RenderGraphBuilder builder;
   const auto color = builder.declareResource("color");
   const auto depth = builder.declareResource("depth");
-  const auto unused = builder.declareResource("unused");
+  [[maybe_unused]] const auto unused = builder.declareResource("unused");
   const auto pass = builder.declarePass("draw");
   builder.writes(pass, color, ResourceState::ColorAttachmentOutput);
   builder.writes(pass, depth, ResourceState::DepthAttachmentReadWrite);
@@ -337,7 +337,7 @@ TEST_CASE("Spec 0330: CompiledGraph lifetimes and greedy transient slot coloring
   const auto water = builder.declareResource("water");
   const auto blend = builder.declareResource("blend");
   const auto bloom = builder.declareResource("bloom");
-  const auto unused = builder.declareResource("unused");
+  [[maybe_unused]] const auto unused = builder.declareResource("unused");
 
   const auto pGbuf = builder.declarePass("gbuf");
   builder.writes(pGbuf, g0, ResourceState::ColorAttachmentOutput);

@@ -34,7 +34,7 @@ target_link_libraries(atlantis_cli
 # executable -- a machine client of an attachable Runtime. Windows-only, like
 # atlantis_runtime. It alone links Atlantis Remote's client half; the
 # atlantis_cli library above keeps linking Atlantis::Connection only.
-if(WIN32)
+if(ATLANTIS_HOST_DESKTOP)
   add_executable(atlantis_cli_app app/main.cpp)
   set_target_properties(atlantis_cli_app PROPERTIES OUTPUT_NAME atlantis)
   target_link_libraries(atlantis_cli_app

@@ -29,7 +29,7 @@ class AssetHost {
         const asset_system::StaticMeshAssetData&, const asset_system::MaterialAssetData&,
         const asset_system::TextureAssetData&, const asset_system::TextureAssetData*,
         const asset_system::TextureAssetData*, const asset_system::TextureAssetData*,
-        const asset_system::TextureAssetData*, bool)> renderPair{};
+        const asset_system::TextureAssetData*, bool)> renderPair;
   };
   explicit AssetHost(std::string catalogPath, AssetRebuildHost* rebuild = nullptr, PreviewProvider preview = {});
   ~AssetHost();

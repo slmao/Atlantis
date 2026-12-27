@@ -1,4 +1,5 @@
 #include <atlantis/assert.h>
+#include <atlantis/platform/platform.h>
 #include <atlantis/renderer/draw_item.h>
 #include <atlantis/renderer/material.h>
 #include <atlantis/renderer/mesh.h>
@@ -633,4 +634,36 @@ TEST_CASE("A compatible headless allocation returns exact receipt and refuses a 
   REQUIRE(refusedDepth.isErr());
   CHECK(refusedDepth.error() == rhi::TextureCreateError::BudgetExceeded);
   CHECK(depthLimit.committedBytes == 0);
+}
+
+TEST_CASE("Headless WSI-free createDevice omits presentation and refuses createPresentation",
+          "[gpu][headless][wsi-free]") {
+  auto deviceResult = atlantis::vulkan_backend::createDevice({
+      .applicationName = "Atlantis WSI-Free Headless Test",
+      .enableValidationLayers = true,
+      .enablePresentation = false,
+  });
+  REQUIRE(deviceResult.isOk());
+
+  auto offscreenResult = deviceResult.value()->createOffscreenTarget({
+      .extent = {64, 64},
+      .format = atlantis::rhi::Format::Rgba8Unorm,
+  });
+  REQUIRE(offscreenResult.isOk());
+
+  auto presResult = atlantis::vulkan_backend::createPresentation(
+      *deviceResult.value(),
+      atlantis::platform::NativeWindowHandle{atlantis::platform::currentPlatform(), nullptr, nullptr});
+  REQUIRE(presResult.isErr());
+  CHECK(presResult.error() == atlantis::vulkan_backend::PresentationCreateError::SurfaceCreationFailed);
+
+#if defined(__linux__) && !defined(__ANDROID__)
+  auto linuxPresDevice = atlantis::vulkan_backend::createDevice({
+      .applicationName = "Atlantis Linux Presentation Refusal Test",
+      .enableValidationLayers = true,
+      .enablePresentation = true,
+  });
+  REQUIRE(linuxPresDevice.isErr());
+  CHECK(linuxPresDevice.error() == atlantis::vulkan_backend::DeviceCreateError::InstanceCreationFailed);
+#endif
 }

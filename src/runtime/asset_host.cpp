@@ -24,6 +24,12 @@
 #include <optional>
 #include <utility>
 
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 namespace atlantis::runtime {
 namespace as = asset_system;
 namespace ac = connection::assets;
@@ -75,6 +81,24 @@ ac::ContentMetricRow inspectArtifact(const std::filesystem::path& root, const as
     return refused(E::UnreadableArtifact);
   const auto length = (std::uint64_t{before.nFileSizeHigh} << 32) | before.nFileSizeLow;
   const auto prefix = std::span<const std::byte>{bytes}.first(read);
+#else
+  struct Fd {
+    int fd = -1;
+    ~Fd() { if (fd >= 0) ::close(fd); }
+  } file{::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC)};
+  struct stat before{}, after{};
+  if (file.fd < 0 || ::fstat(file.fd, &before) != 0 || !S_ISREG(before.st_mode) || before.st_nlink != 1 ||
+      before.st_size < 0)
+    return refused(E::UnreadableArtifact);
+  std::array<std::byte, std::max(as::kMeshArtifactHeaderSizeBytes, as::kTextureArtifactHeaderSizeBytes)> bytes{};
+  const ssize_t read = ::pread(file.fd, bytes.data(), bytes.size(), 0);
+  if (read < 0 || ::fstat(file.fd, &after) != 0 || !static_groups::ordinaryPath(root, path) ||
+      before.st_dev != after.st_dev || before.st_ino != after.st_ino || before.st_size != after.st_size ||
+      before.st_mtim.tv_sec != after.st_mtim.tv_sec || before.st_mtim.tv_nsec != after.st_mtim.tv_nsec)
+    return refused(E::UnreadableArtifact);
+  const auto length = static_cast<std::uint64_t>(before.st_size);
+  const auto prefix = std::span<const std::byte>{bytes}.first(static_cast<std::size_t>(read));
+#endif
   if (mesh) {
     const auto header = as::inspectMeshContentHeader(prefix, length);
     if (header.isErr()) return refused(E::InvalidArtifact);
@@ -89,9 +113,6 @@ ac::ContentMetricRow inspectArtifact(const std::filesystem::path& root, const as
   return {record.guid, ac::TextureContentMetrics{h.summary.schemaVersion, h.summary.width, h.summary.height,
       h.layout == as::TextureDataLayout::Bc7 ? ac::ContentTextureLayout::Bc7 : ac::ContentTextureLayout::Rgba8,
       h.mipCount, h.pixelPayloadBytes}};
-#else
-  return refused(E::UnreadableArtifact);
-#endif
 }
 }
 

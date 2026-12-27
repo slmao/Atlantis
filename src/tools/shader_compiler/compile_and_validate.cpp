@@ -20,8 +20,12 @@
 
 #include "process_launch.h"
 
+#if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace atlantis::tools::shader_compiler {
 
@@ -77,7 +81,11 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
 
 [[nodiscard]] std::filesystem::path createUniqueTempDir(const std::filesystem::path& outputDir,
                                                          const std::string& name) {
-  const auto pid = GetCurrentProcessId();
+#if defined(_WIN32)
+  const auto pid = static_cast<unsigned long>(GetCurrentProcessId());
+#else
+  const auto pid = static_cast<unsigned long>(::getpid());
+#endif
   const auto counter = std::chrono::high_resolution_clock::now().time_since_epoch().count();
   std::filesystem::path tempDir =
       outputDir / (".tmp-" + name + "-" + std::to_string(pid) + "-" + std::to_string(counter));

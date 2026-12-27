@@ -1269,3 +1269,26 @@ TEST_CASE("parseCommandLine(): Spec 0289 --vfx-preview live and capture CLI vali
   requireError(parse({"--vfx-preview", "a.avfx", "--listen", "0"}), "--vfx-preview may not be combined");
   requireError(parse({"--vfx-preview", "a.avfx", "--editor"}), "--vfx-preview may not be combined");
 }
+
+TEST_CASE("parseCommandLine(): --headless flag and conflict rules (Spec 0327 R4)", "[runtime][cli]") {
+  const auto whitelist = makeFixtureWhitelist();
+  const auto parse = [&](std::initializer_list<std::string_view> args) {
+    FakeArgv fa{args};
+    return parseCommandLine(fa.argc(), fa.argv(), whitelist);
+  };
+  const auto ok = parse({"--headless", "--listen", "0"});
+  REQUIRE(ok.outcome == CommandLineOutcome::RunScene);
+  CHECK(ok.headless);
+  CHECK(ok.listenPort == std::optional<std::uint16_t>{static_cast<std::uint16_t>(0u)});
+
+  const auto withVfx = parse({"--headless", "--vfx-preview", "a.avfx", "--vfx-capture-dir", "out"});
+  REQUIRE(withVfx.outcome == CommandLineOutcome::RunScene);
+  CHECK(withVfx.headless);
+  REQUIRE(withVfx.vfxPreview.has_value());
+
+  requireError(parse({"--headless", "--headless"}), "--headless supplied more than once");
+  requireError(parse({"--headless", "--editor"}), "--headless may not be combined with --editor or --parent-window");
+  requireError(parse({"--headless", "--parent-window", "1234"}),
+               "--headless may not be combined with --editor or --parent-window");
+  requireError(parse({"--headless", "--benchmark", "integrated_showcase_demo"}), "--headless runs a scene");
+}

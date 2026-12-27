@@ -619,6 +619,11 @@ internal struct NativeLodStats
 }
 
 // 16-byte sequential layout matching AtlantisRenderOptions in atlantis_runtime_capi.h (Specs 0286/0317 / C ABI v1.18/v1.24).
+internal static class NativeRenderOptionFlags
+{
+    public const uint Headless = 1u << 0;
+}
+
 [StructLayout(LayoutKind.Sequential)]
 internal struct NativeRenderOptions
 {
@@ -626,6 +631,9 @@ internal struct NativeRenderOptions
     public uint RenderPath;
     public uint DiffuseGiMode;
     public uint SpecularGiMode;
+    public uint Flags;
+    public uint HeadlessWidth;
+    public uint HeadlessHeight;
 }
 
 internal enum NativeVfxCommandKind : uint

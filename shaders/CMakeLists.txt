@@ -1210,10 +1210,10 @@ foreach(spec IN LISTS _atlantis_pbr_variants)
 endforeach()
 
 # =============================================================================
-# 5. Windows-Only Diagnostics & Deferred Pipeline Shaders
+# 5. Desktop (Windows + Linux) Diagnostics & Deferred Pipeline Shaders
 # =============================================================================
 
-if(WIN32)
+if(ATLANTIS_HOST_DESKTOP)
   # 5a. Material diagnostics (zero accidental SSGI multiplication!)
   atlantis_declare_base_shader(
     ID diagnostic/base_color NAME base_color_diagnostic SUBDIR base_color_diagnostic
@@ -1816,7 +1816,7 @@ foreach(_legacy_name IN ITEMS
 )
   set(ATLANTIS_${_legacy_name}_SHADER_OUTPUT_DIR "${ATLANTIS_${_legacy_name}_SHADER_OUTPUT_DIR}" PARENT_SCOPE)
 endforeach()
-if(WIN32)
+if(ATLANTIS_HOST_DESKTOP)
   set(ATLANTIS_base_color_diagnostic_SHADER_OUTPUT_DIR "${ATLANTIS_base_color_diagnostic_SHADER_OUTPUT_DIR}" PARENT_SCOPE)
   set(ATLANTIS_glass_opacity_diagnostic_SHADER_OUTPUT_DIR "${ATLANTIS_glass_opacity_diagnostic_SHADER_OUTPUT_DIR}" PARENT_SCOPE)
   set(ATLANTIS_NORMAL_ROUGHNESS_SHADER_OUTPUT_DIR "${_atlantis_shader_out_root}/normal_roughness_diagnostic" PARENT_SCOPE)

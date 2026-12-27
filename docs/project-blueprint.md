@@ -266,7 +266,7 @@ flowchart TD
 | **Windows (x64)** | **Phase 01 primary platform:** precompiled Editor, C# templates, Vulkan Forward/Deferred Runtime, `atlantis_runtime_capi`, and standalone game packages. | Prioritize removing real onboarding, debugging, and packaging blockers observed by external developers. |
 | **Android** | **Secondary mobile platform (shipped native Vulkan baseline):** validate touch input, pause/resume, memory footprint, and APK packaging for sample gameplay. | Measure startup, frame times, and memory on target hardware before locking mobile visual presets. |
 | **iOS** | **Future target (not started):** graphics backend (MoltenVK vs. native Metal) remains undecided; managed three-assembly split stays runtime-agnostic across `.NET 11` CoreCLR (ReadyToRun + CoreCLR Interpreter, primary future candidate) and `.NET 10` Mono AOT + Interpreter (comparison baseline), with cold-start rollback and App Store §2.5.2/§3.3.1 B compliance evaluated separately ([ADR 0248](adr/0248-batched-capi-replay-contract-and-dotnet11-mobile-amendment.md)). | Defer design until Windows + Android game loop is proven; requires dedicated platform/graphics Spec + ADR. |
-| **Linux / Headless CI** | **Excluded in Phase 01** (per `AGENTS.md`). Candidate for **Phase 02** headless pure-logic testing and batch simulation only after an explicit governance amendment. | Do not add Linux source, CMake branches, or CI jobs ahead of a Phase 02 governance review. |
+| **Linux (`linux-x64`, Headless & AI Ecosystem)** | **Supported secondary platform (Stage 1, Spec 0327 / ADR 0361):** native C++20 build, Forward/Deferred/Compute offscreen Vulkan rendering (`lavapipe` & hardware ICDs, `VVL=0`), `atlantis_runtime --headless`, `libatlantis_runtime_capi.so`, CLI/tools, `.NET 10` SDK, `Atlantis.Mcp`, and `atlantis_linux_sdk_dist`. | Desktop windowing (X11/Wayland WSI), Linux audio backends, and Linux `Atlantis.Editor` remain deferred to follow-up Specs. |
 | **Web** | **Deferred future candidate:** lightweight glTF preview (Three.js) or full playtest (WebGPU + WASM + C#). | Evaluate bundle size, load time, and device coverage only when browser playability becomes an active milestone. |
 
 ### Three Open-Source Entry Points
@@ -296,7 +296,7 @@ rendering as isolated verifiable samples — never let unverified tech gate Phas
 The following must not be designed, scaffolded, or implicitly decided ahead of
 their own approved Spec and ADR:
 
-- **Linux support (source, build, or CI)** — excluded in Phase 01 per `AGENTS.md`; revisit only via a Phase 02 governance review.
+- **Linux desktop windowing (X11/Wayland WSI), Linux hardware audio backends, Linux `Atlantis.Editor`, and CI YAML workflows** — deferred beyond Stage 1 Linux Headless support ([Spec 0327](specs/0327-linux-headless-platform-and-ai-ecosystem.md) / [ADR 0361](adr/0361-linux-headless-platform-policy-and-wsi-free-runtime.md)) to dedicated Specs/ADRs.
 - **Direct3D 12, Metal, and WebGPU RHI backends** — Vulkan remains the sole Phase 01 RHI backend ([ADR-0037](adr/0037-long-term-device-backend-extensibility-without-phase1-scaffolding.md)).
 - **iOS graphics backend choice** (MoltenVK vs. native Metal) — explicitly undecided ([ADR-0005](adr/0005-platform-module-multi-os-windowing.md)).
 - **GPU-driven rendering, neural rendering/shading, 3D Gaussian Splatting, and Phase 03 world-model inference services** — must not shape Phase 01 abstractions beyond approved specs.

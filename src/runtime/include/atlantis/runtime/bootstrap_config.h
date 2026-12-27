@@ -220,6 +220,13 @@ struct BootstrapConfig {
   // (the default) means a top-level window, as ever. Only atlantis_runtime's
   // `--parent-window` sets it.
   std::optional<std::uint64_t> parentWindow;
+  // Spec 0327 / ADR 0361 D4: headless offscreen rendering mode (no OS window or swapchain); default true on Stage 1 Linux.
+#if defined(__linux__) && !defined(__ANDROID__)
+  bool headless = true;
+#else
+  bool headless = false;
+#endif
+  atlantis::rhi::Format headlessColorFormat = atlantis::rhi::Format::Rgba8Unorm;
   std::string pbrDirectLitMetallicRoughnessFragmentShaderSpirvPath;
   std::string pbrDirectLitNormalMapMetallicRoughnessFragmentShaderSpirvPath;
 };

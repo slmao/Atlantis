@@ -176,7 +176,19 @@ TEST_CASE("bakeScene: each entity carries exactly its node's authored components
 
     const auto light = reference.world.getLight(source);
     REQUIRE(baked.world.has<Light>(entity).value() == light.isOk());
-    if (light.isOk()) CHECK(bytesEqual(baked.world.get<Light>(entity).value(), light.value()));
+    if (light.isOk()) {
+      // Light includes alignment padding after bool shadowPcf; compare fields directly.
+      const Light actual = baked.world.get<Light>(entity).value();
+      const Light& expected = light.value();
+      CHECK(actual.kind == expected.kind);
+      CHECK(bytesEqual(actual.color, expected.color));
+      CHECK(actual.intensity == expected.intensity);
+      CHECK(actual.range == expected.range);
+      CHECK(actual.shadowDepthOffset == expected.shadowDepthOffset);
+      CHECK(actual.shadowWidth == expected.shadowWidth);
+      CHECK(actual.shadowPcf == expected.shadowPcf);
+      CHECK(actual.shadowCascadeDistance == expected.shadowCascadeDistance);
+    }
 
     const auto renderable = reference.world.getRenderable(source);
     REQUIRE(baked.world.has<Renderable>(entity).value() == renderable.isOk());

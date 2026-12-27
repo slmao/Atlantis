@@ -124,7 +124,7 @@ template <typename T>
 
 // A Point light with a WorldMatrix -- one extraction counts -- built through
 // the boundary in the order Correction J1 allows.
-void addPointLight(access::RuntimeWorldAccess& boundary, const EntityGuid& g) {
+[[maybe_unused]] void addPointLight(access::RuntimeWorldAccess& boundary, const EntityGuid& g) {
   using namespace atlantis::world;
   boundary.submit(access::CreateEntity{g});
   boundary.submit(access::AddComponent{g, typeOf<Light>()});

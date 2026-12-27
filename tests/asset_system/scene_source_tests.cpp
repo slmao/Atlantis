@@ -148,7 +148,7 @@ TEST_CASE("source8 names preserve exact text and source7 remains a strict unname
   const auto legacy = parseSceneSource(kValidTwoNodeSource);
   REQUIRE(legacy.isOk());
   CHECK(legacy.value().nodes[0].name.empty());
-  for (const std::string value : {std::string{}, std::string("  same  "), std::string("say \"hi\" \\ path"),
+  for (const std::string& value : {std::string{}, std::string("  same  "), std::string("say \"hi\" \\ path"),
                                  std::string("parent=none name=literal"), std::string("\xe4\xb8\xad\xf0\x9f\x98\x80"),
                                  std::string(255, 'x')}) {
     auto source = legacy.value();
@@ -183,7 +183,7 @@ TEST_CASE("source8 names preserve exact text and source7 remains a strict unname
   const auto danglingBack = parseSceneSource(danglingEscape);
   REQUIRE(danglingBack.isErr());
   CHECK(danglingBack.error() == SceneSourceParseError::InvalidNodeName);
-  for (const std::string replacement : {std::string("name=ok"), std::string("name=\"unterminated"),
+  for (const std::string& replacement : {std::string("name=ok"), std::string("name=\"unterminated"),
                                         std::string("name=\"bad\\q\""), std::string("name=\"x\" name=\"y\""),
                                         std::string("name=\"x\"parent=none"), std::string("name=\"\xc0\xaf\""),
                                         std::string("name=\"") + std::string(256, 'x') + '"'}) {

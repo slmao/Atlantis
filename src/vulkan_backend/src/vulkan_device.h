@@ -201,6 +201,8 @@ class VulkanDevice final : public atlantis::rhi::Device {
   [[nodiscard]] VkDevice device() const noexcept { return device_; }
   [[nodiscard]] VkQueue queue() const noexcept { return queue_; }
   [[nodiscard]] std::uint32_t queueFamilyIndex() const noexcept { return queueFamilyIndex_; }
+  void setPresentationEnabled(bool enabled) noexcept { presentationEnabled_ = enabled; }
+  [[nodiscard]] bool presentationEnabled() const noexcept { return presentationEnabled_; }
 
   // Never exposed on rhi::Device's own interface -- narrow, Vulkan-
   // Backend-internal accessors for VulkanCommandList (beginRendering()/
@@ -320,6 +322,7 @@ class VulkanDevice final : public atlantis::rhi::Device {
   std::array<DescriptorPoolEntry, kMaxDescriptorPoolCount> descriptorPools_{};
   std::size_t descriptorPoolCount_ = 0;
   atlantis::rhi::ComputeCapabilities computeCapabilities_{};
+  bool presentationEnabled_ = true;
   bool textureCompressionBcEnabled_ = false;
   bool textureCompressionAstcLdrEnabled_ = false;
 };

@@ -1,6 +1,7 @@
 #include "asset_rebuild_host.h"
 #include "material_authoring.h"
 
+#if defined(_WIN32)
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -4688,3 +4689,101 @@ ca::TextureImportStatusResult AssetRebuildHost::textureImportStatus(std::optiona
   return R::Ok(std::move(status));
 }
 }  // namespace atlantis::runtime
+#else
+namespace atlantis::runtime {
+
+struct AssetRebuildHost::State {
+  std::filesystem::path catalogPath;
+};
+
+AssetRebuildHost::AssetRebuildHost(std::unique_ptr<State> state) : state_(std::move(state)) {}
+AssetRebuildHost::~AssetRebuildHost() = default;
+
+Result<std::unique_ptr<AssetRebuildHost>, std::string> AssetRebuildHost::open(Config) {
+  return Result<std::unique_ptr<AssetRebuildHost>, std::string>::Err(
+      "AssetRebuildHost is Windows-only in Stage 1 Linux headless mode");
+}
+
+const std::filesystem::path& AssetRebuildHost::catalogPath() const noexcept { return state_->catalogPath; }
+std::filesystem::path AssetRebuildHost::importedSource(asset_system::AssetGuid) const { return {}; }
+std::optional<connection::assets::RebuildError> AssetRebuildHost::admissionError() const {
+  return connection::assets::RebuildError::Unsupported;
+}
+connection::assets::RebuildStartResult AssetRebuildHost::start(
+    asset_system::AssetGuid, std::shared_ptr<const asset_system::AssetCatalog>) {
+  return connection::assets::RebuildStartResult::Err(connection::assets::RebuildError::Unsupported);
+}
+connection::assets::RebuildStatusResult AssetRebuildHost::status(std::optional<connection::assets::RebuildId>) const {
+  return connection::assets::RebuildStatusResult::Err(connection::assets::RebuildError::Unsupported);
+}
+connection::assets::StaticGroupReviewResult AssetRebuildHost::reviewStaticGroup(
+    const connection::assets::StaticGroupReviewRequest&, std::shared_ptr<const asset_system::AssetCatalog>) {
+  return connection::assets::StaticGroupReviewResult::Err(connection::assets::RebuildError::Unsupported);
+}
+connection::assets::RebuildStartResult AssetRebuildHost::commitStaticGroup(const asset_system::AssetGuid&) {
+  return connection::assets::RebuildStartResult::Err(connection::assets::RebuildError::Unsupported);
+}
+std::optional<std::string> AssetRebuildHost::logicalPath(asset_system::AssetGuid) const { return std::nullopt; }
+std::optional<std::string> AssetRebuildHost::displayName(asset_system::AssetGuid) const { return std::nullopt; }
+connection::assets::RenameTextureResult AssetRebuildHost::renameTexture(
+    const connection::assets::RenameTextureRequest&, std::shared_ptr<const asset_system::AssetCatalog>) {
+  return connection::assets::RenameTextureResult::Err(connection::assets::RenameTextureError::Unsupported);
+}
+connection::assets::MoveTextureResult AssetRebuildHost::moveTexture(
+    const connection::assets::MoveTextureRequest&, std::shared_ptr<const asset_system::AssetCatalog>) {
+  return connection::assets::MoveTextureResult::Err(connection::assets::MoveTextureError::Unsupported);
+}
+connection::assets::TextureRemovalCheckResult AssetRebuildHost::checkTextureRemoval(
+    const connection::assets::TextureRemovalTarget&, std::shared_ptr<const asset_system::AssetCatalog>) {
+  return connection::assets::TextureRemovalCheckResult::Err(connection::assets::TextureRemovalError::Unsupported);
+}
+connection::assets::TextureRemovalCheckResult AssetRebuildHost::textureRemovalCheckStatus(
+    connection::assets::TextureRemovalCheckId) const {
+  return connection::assets::TextureRemovalCheckResult::Err(connection::assets::TextureRemovalError::Unsupported);
+}
+connection::assets::RemoveTextureResult AssetRebuildHost::removeTexture(
+    const connection::assets::TextureRemovalTarget&, connection::assets::TextureRemovalCheckId) {
+  return connection::assets::RemoveTextureResult::Err(connection::assets::TextureRemovalError::Unsupported);
+}
+std::filesystem::path AssetRebuildHost::generationCatalogSource() const { return {}; }
+connection::assets::ImportStartResult AssetRebuildHost::startImport(
+    std::string_view, connection::assets::ImportMode, std::shared_ptr<const asset_system::AssetCatalog>) {
+  return connection::assets::ImportStartResult::Err(connection::assets::ImportError::Unsupported);
+}
+connection::assets::ImportStatusResult AssetRebuildHost::importStatus(std::optional<connection::assets::ImportId>) const {
+  return connection::assets::ImportStatusResult::Err(connection::assets::ImportError::Unsupported);
+}
+connection::assets::TextureImportStartResult AssetRebuildHost::startTextureImport(
+    std::string_view, connection::assets::ImportMode, std::shared_ptr<const asset_system::AssetCatalog>, TextureKind) {
+  return connection::assets::TextureImportStartResult::Err(connection::assets::ImportError::Unsupported);
+}
+connection::assets::TextureImportStatusResult AssetRebuildHost::textureImportStatus(
+    std::optional<connection::assets::TextureImportId>, TextureKind) const {
+  return connection::assets::TextureImportStatusResult::Err(connection::assets::ImportError::Unsupported);
+}
+bool AssetRebuildHost::ownsMaterial(const asset_system::AssetGuid&) const { return false; }
+std::optional<connection::assets::GenerationId> AssetRebuildHost::activeGeneration() const { return std::nullopt; }
+std::optional<connection::assets::StaticGroup> AssetRebuildHost::frozenStaticGroup(const asset_system::AssetGuid&) const {
+  return std::nullopt;
+}
+connection::assets::MaterialSaveResult AssetRebuildHost::saveMaterial(
+    const connection::assets::MaterialSave&, std::shared_ptr<const asset_system::AssetCatalog>,
+    connection::assets::MaterialRecipeVersion) {
+  return connection::assets::MaterialSaveResult::Err(connection::assets::MaterialError::Unsupported);
+}
+connection::assets::MaterialStatusResult AssetRebuildHost::materialStatus(
+    std::optional<connection::assets::MaterialJobId>) const {
+  return connection::assets::MaterialStatusResult::Err(connection::assets::MaterialError::Unsupported);
+}
+bool AssetRebuildHost::hasProjectSources() const noexcept { return false; }
+connection::assets::ProjectScanResult AssetRebuildHost::scanProject(
+    connection::assets::ProjectScan, std::shared_ptr<const asset_system::AssetCatalog>, ProjectReader) {
+  return connection::assets::ProjectScanResult::Err(connection::assets::ProjectScanError::Unsupported);
+}
+connection::assets::ProjectScanResult AssetRebuildHost::projectScanStatus(const asset_system::AssetGuid&) const {
+  return connection::assets::ProjectScanResult::Err(connection::assets::ProjectScanError::Unsupported);
+}
+void AssetRebuildHost::stop() {}
+
+}  // namespace atlantis::runtime
+#endif
