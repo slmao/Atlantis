@@ -383,6 +383,12 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   using InitResult = Result<std::monostate, RuntimeInitError>;
   BootstrapConfig config = launch;
   renderPathRequest_ = config.renderPath;
+  giQualityTier_ = config.giQualityTier;
+  if (giQualityTier_.has_value()) {
+    const auto profile = renderer::giQualityProfile(*giQualityTier_);
+    config.diffuseGiMode = profile.diffuseMode;
+    config.specularGiMode = profile.specularMode;
+  }
   diffuseGiMode_ = config.diffuseGiMode;
   specularGiMode_ = config.specularGiMode;
   renderer::RenderPipelineShaderSet shaderSet{};
@@ -1758,7 +1764,9 @@ void RuntimeApplication::syncDynamicDiffuseGi(std::span<const RenderableExtracti
   const auto activeCenter = hasDiffuseGiRequestedCenter_ ? diffuseGiRequestedCenter_
                                                          : diffuseGiSurfaceCache_->config.volumeCenter;
   const auto activeHe = diffuseGiSurfaceCache_->config.effectiveHalfExtents();
-  const bool hasFar = diffuseGiVoxelCache_->hasFarCascade && diffuseGiSurfaceCache_->farCascade != nullptr;
+  const bool farTierEnabled =
+      renderer::giQualityProfile(giQualityTier_.value_or(GiQualityTier::High)).farCascadeEnabled;
+  const bool hasFar = farTierEnabled && diffuseGiVoxelCache_->hasFarCascade && diffuseGiSurfaceCache_->farCascade != nullptr;
   const std::array<float, 3> farCenter =
       hasFar ? (hasDiffuseGiFarRequestedCenter_ ? diffuseGiFarRequestedCenter_
                                                 : diffuseGiSurfaceCache_->farCascade->config.volumeCenter)
@@ -1833,7 +1841,9 @@ void RuntimeApplication::maybeScrollDiffuseGiVolume(const std::array<float, 16>&
 
   bool needFar = false;
   std::array<float, 3> farSnapped{0.0f, 0.0f, 0.0f};
-  if (diffuseGiVoxelCache_->hasFarCascade && diffuseGiSurfaceCache_->farCascade) {
+  const bool farTierEnabled =
+      renderer::giQualityProfile(giQualityTier_.value_or(GiQualityTier::High)).farCascadeEnabled;
+  if (farTierEnabled && diffuseGiVoxelCache_->hasFarCascade && diffuseGiSurfaceCache_->farCascade) {
     const float farSpacing = std::max(diffuseGiVoxelCache_->baseFarConfig.spacing, 1.0f);
     const auto& farRef = hasDiffuseGiFarRequestedCenter_ ? diffuseGiFarRequestedCenter_
                                                          : diffuseGiSurfaceCache_->farCascade->config.volumeCenter;
@@ -1905,7 +1915,7 @@ renderer::ViewCameraState RuntimeApplication::toRendererCameraState(
 renderer::ViewEffectsSettings RuntimeApplication::toRendererEffects(
     const world::Camera& camera, const rhi::SampledTexture* lookLutTexture, bool blackSkyBackground,
     DiffuseGiMode diffuseGiMode, SpecularGiMode specularGiMode,
-    const renderer::ViewContactShadowSettings& contactShadows) noexcept {
+    const renderer::ViewContactShadowSettings& contactShadows, GiQualityTier giQualityTier) noexcept {
   return {
       .exposureCompensationEv = camera.exposureCompensationEv,
       .bloom = {camera.bloom.strength, camera.bloom.threshold},
@@ -1917,6 +1927,7 @@ renderer::ViewEffectsSettings RuntimeApplication::toRendererEffects(
       .screenSpaceDiffuseGi = camera.screenSpaceDiffuseGi,
       .diffuseGiMode = diffuseGiMode,
       .specularGiMode = specularGiMode,
+      .giQualityTier = giQualityTier,
       .depthOfField = {camera.depthOfField.active(), camera.depthOfField.focusDistance,
                        camera.depthOfField.farTransition, camera.depthOfField.farBlurRadius},
       .lookLutStrength = camera.lookLutStrength,
@@ -2832,7 +2843,8 @@ void RuntimeApplication::runFrame() {
                                               lightHost_.contactShadows().lengthMeters,
                                               lightHost_.contactShadows().thicknessMeters,
                                               lightHost_.contactShadows().distanceScale,
-                                          });
+                                          },
+                                          giQualityTier_.value_or(GiQualityTier::High));
   prepareEffects.waterWetness = waterHost_.primaryWetnessState();
   std::uint64_t cameraIdentity = 0;
   if (activeCameraEntity_) {
@@ -4733,6 +4745,87 @@ void RuntimeApplication::clearContactShadows() noexcept { lightHost_.clearContac
 
 const ContactShadowSettings& RuntimeApplication::contactShadows() const noexcept {
   return lightHost_.contactShadows();
+}
+
+bool RuntimeApplication::ensureDiffuseGiSurfaceCacheReady() {
+  if (diffuseGiSurfaceCache_.has_value() && diffuseGiSurfaceCache_->refusal.empty() &&
+      !diffuseGiSurfaceCache_->bomWords.empty()) {
+    return true;
+  }
+  if (!scene_ || !renderPipeline_) return false;
+
+  const StaticVoxelMeshMap* geomSource = nullptr;
+  StaticVoxelMeshMap tempGeom;
+  if (pickGeometryRetained_ && !pickGeometry_.empty()) {
+    geomSource = &pickGeometry_;
+  } else {
+    const asset_system::AssetCatalog* catalog = sceneEnvironmentCatalog_.get();
+    std::optional<asset_system::AssetCatalog> loadedCatalog;
+    if (catalog == nullptr && !assetCatalogPath_.empty()) {
+      auto res = asset_system::loadAssetCatalog(assetCatalogPath_);
+      if (res.isOk()) {
+        loadedCatalog.emplace(std::move(res.value()));
+        catalog = &*loadedCatalog;
+      }
+    }
+    if (catalog == nullptr) return false;
+    const auto& layout = renderPipeline_->shaders().minimalMesh.layout;
+    for (const auto& [meshId, _] : meshResourceMap_) {
+      const auto* rec = catalog->find(meshId);
+      if (rec == nullptr || rec->type != asset_system::CatalogAssetType::Mesh) continue;
+      auto loaded = asset_system::loadStaticMeshAsset(rec->artifact, rec->metadata);
+      if (loaded.isErr()) continue;
+      const auto& md = loaded.value();
+      auto pick = md.indexType() == asset_system::MeshIndexType::Uint32
+                      ? detail::buildPickGeometry(layout, md.vertexBytes(), md.indices32())
+                      : detail::buildPickGeometry(layout, md.vertexBytes(), md.indices());
+      pick.assetGuid = rec->guid;
+      tempGeom.emplace(meshId, std::move(pick));
+    }
+    if (tempGeom.empty()) return false;
+    geomSource = &tempGeom;
+  }
+
+  StaticVoxelSceneCache scrollCache{};
+  auto built = detail::buildSceneSurfaceCacheUpload(*scene_, *geomSource, materialDataMap_, textureDataMap_,
+                                                    sceneGeneration_ + 1U, std::nullopt, &scrollCache,
+                                                    ++diffuseGiUploadRevision_);
+  if (!built.refusal.empty() || built.bomWords.empty()) return false;
+  scrollCache.meshes =
+      pickGeometryRetained_ ? std::make_shared<StaticVoxelMeshMap>(*geomSource)
+                            : std::make_shared<StaticVoxelMeshMap>(std::move(tempGeom));
+  diffuseGiSurfaceCache_.emplace(std::move(built));
+  diffuseGiVoxelCache_ = std::make_shared<const StaticVoxelSceneCache>(std::move(scrollCache));
+  if (diffuseGiScroller_) diffuseGiScroller_->invalidate(sceneGeneration_ + 1U);
+  hasDiffuseGiRequestedCenter_ = false;
+  hasDiffuseGiFarRequestedCenter_ = false;
+  diffuseGiFarUploadRevision_ = 1U;
+  return true;
+}
+
+bool RuntimeApplication::setGiQualityTier(GiQualityTier tier) {
+  const auto profile = renderer::giQualityProfile(tier);
+#if defined(__ANDROID__) || !defined(ATLANTIS_DEFERRED_FRAME)
+  if (tier != GiQualityTier::Off) return false;
+#else
+  if (tier != GiQualityTier::Off && renderPathRequest_ != RenderPath::Deferred) return false;
+#endif
+  if (giQualityTier_.has_value() && *giQualityTier_ == tier && diffuseGiMode_ == profile.diffuseMode &&
+      specularGiMode_ == profile.specularMode) {
+    return true;
+  }
+  if (tier != GiQualityTier::Off && !ensureDiffuseGiSurfaceCacheReady()) {
+    return false;
+  }
+  if (device_) {
+    // Drain in-flight frames before DeferredKey retires and reallocates GI GPU buffers on next runFrame().
+    (void)device_->waitIdle();
+  }
+  giQualityTier_ = tier;
+  diffuseGiMode_ = profile.diffuseMode;
+  specularGiMode_ = profile.specularMode;
+  lastDiffuseGiLighting_.reset();
+  return true;
 }
 
 bool RuntimeApplication::setGlobalWind(const GlobalWindState& state) noexcept {

@@ -12,6 +12,9 @@ static const uint kSpecFlagColorHistoryValid = 1u << 4u;
 static const uint kSpecFlagResetHistory      = 1u << 5u;
 static const uint kSpecFlagHasMotionVectors  = 1u << 6u;
 static const uint kSpecFlagDynamicLighting   = 1u << 7u;
+static const uint kSpecFlagQuarterRes        = 1u << 8u;
+
+static const uint kSpecFilterFlagSkipVarWrite = 1u << 0u;
 
 // Spec 0335 / ADR 0369: 16-byte push constant driving 2-pass variance-guided SVGF A-Trous filter.
 struct SpecularFilterPush {
@@ -73,9 +76,19 @@ float specularGiRoughnessWeight(float roughness, float maxRoughness) {
     return 1.0 - smoothstep(fadeStart, maxRoughness, roughness);
 }
 
-// Shared half-res sub-pixel offset ensuring trace, filter, and compose read identical G-buffer samples.
-int2 specTraceSubpixelOffset(float baseRough, uint frameIdx) {
-    return (baseRough < 0.12) ? int2(0, 0) : int2(int(frameIdx & 1u), int((frameIdx >> 1u) & 1u));
+int specTraceScale(uint flags) {
+    return ((flags & kSpecFlagQuarterRes) != 0u) ? 4 : 2;
+}
+
+// Shared sub-pixel offset ensuring trace, filter, and compose read identical G-buffer samples.
+int2 specTraceSubpixelOffset(float baseRough, uint frameIdx, int scale = 2) {
+    if (baseRough < 0.12) return int2(0, 0);
+    if (scale >= 4) {
+        uint x = ((frameIdx & 1u) << 1u) | ((frameIdx >> 2u) & 1u);
+        uint y = (((frameIdx >> 1u) & 1u) << 1u) | ((frameIdx >> 3u) & 1u);
+        return int2(int(x), int(y));
+    }
+    return int2(int(frameIdx & 1u), int((frameIdx >> 1u) & 1u));
 }
 
 float2 specHashR2(uint2 p, uint frameIdx) {

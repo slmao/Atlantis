@@ -376,14 +376,18 @@ void observePlatformEvent(const atlantis::platform::PlatformEvent& event, void* 
     std::optional<atlantis::runtime::RenderPath> requestedRenderPath;
     atlantis::runtime::DiffuseGiMode requestedDiffuseGi = atlantis::runtime::DiffuseGiMode::Legacy;
     atlantis::runtime::SpecularGiMode requestedSpecularGi = atlantis::runtime::SpecularGiMode::Off;
+    std::optional<atlantis::runtime::GiQualityTier> requestedGiQuality;
     bool requestedHeadless = false;
     uint32_t requestedHeadlessWidth = 0u;
     uint32_t requestedHeadlessHeight = 0u;
     if (render_options != nullptr) {
       constexpr uint32_t kRenderOptionsV124Size = static_cast<uint32_t>(offsetof(AtlantisRenderOptions, flags));
+      constexpr uint32_t kRenderOptionsV126Size =
+          static_cast<uint32_t>(offsetof(AtlantisRenderOptions, gi_quality_tier));
       const bool isV124 = render_options->struct_size == kRenderOptionsV124Size;
-      const bool isV126 = render_options->struct_size == sizeof(AtlantisRenderOptions);
-      if (!isV124 && !isV126) {
+      const bool isV126 = render_options->struct_size == kRenderOptionsV126Size;
+      const bool isV128 = render_options->struct_size == sizeof(AtlantisRenderOptions);
+      if (!isV124 && !isV126 && !isV128) {
         return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "render_options.struct_size mismatch");
       }
       switch (render_options->render_path) {
@@ -425,7 +429,7 @@ void observePlatformEvent(const atlantis::platform::PlatformEvent& event, void* 
         default:
           return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "render_options.specular_gi_mode out of range");
       }
-      if (isV126) {
+      if (isV126 || isV128) {
         if ((render_options->flags & ~ATLANTIS_RENDER_OPTION_HEADLESS) != 0u) {
           return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "render_options.flags contains unknown bits");
         }
@@ -437,15 +441,50 @@ void observePlatformEvent(const atlantis::platform::PlatformEvent& event, void* 
           return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "render_options headless dimensions out of range");
         }
       }
-      if (requestedDiffuseGi != atlantis::runtime::DiffuseGiMode::Legacy &&
-          requestedRenderPath != atlantis::runtime::RenderPath::Deferred) {
-        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
-                        "ProbeWorld/ProbeHybrid/ProbeSurfel diffuse GI requires ATLANTIS_RENDER_PATH_DEFERRED");
+      if (isV128) {
+        switch (render_options->gi_quality_tier) {
+          case ATLANTIS_GI_QUALITY_DEFAULT:
+            requestedGiQuality = std::nullopt;
+            break;
+          case ATLANTIS_GI_QUALITY_OFF:
+            requestedGiQuality = atlantis::runtime::GiQualityTier::Off;
+            break;
+          case ATLANTIS_GI_QUALITY_LOW:
+            requestedGiQuality = atlantis::runtime::GiQualityTier::Low;
+            break;
+          case ATLANTIS_GI_QUALITY_MEDIUM:
+            requestedGiQuality = atlantis::runtime::GiQualityTier::Medium;
+            break;
+          case ATLANTIS_GI_QUALITY_HIGH:
+            requestedGiQuality = atlantis::runtime::GiQualityTier::High;
+            break;
+          default:
+            return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "render_options.gi_quality_tier out of range");
+        }
+        if (requestedGiQuality.has_value()) {
+          if (requestedDiffuseGi != atlantis::runtime::DiffuseGiMode::Legacy ||
+              requestedSpecularGi != atlantis::runtime::SpecularGiMode::Off) {
+            return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                            "render_options.gi_quality_tier cannot be combined with explicit diffuse_gi_mode or specular_gi_mode");
+          }
+          if (*requestedGiQuality != atlantis::runtime::GiQualityTier::Off &&
+              requestedRenderPath != atlantis::runtime::RenderPath::Deferred) {
+            return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                            "GI quality tiers Low/Medium/High require ATLANTIS_RENDER_PATH_DEFERRED");
+          }
+        }
       }
-      if (requestedSpecularGi != atlantis::runtime::SpecularGiMode::Off &&
-          requestedRenderPath != atlantis::runtime::RenderPath::Deferred) {
-        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
-                        "Hybrid specular GI requires ATLANTIS_RENDER_PATH_DEFERRED");
+      if (!requestedGiQuality.has_value()) {
+        if (requestedDiffuseGi != atlantis::runtime::DiffuseGiMode::Legacy &&
+            requestedRenderPath != atlantis::runtime::RenderPath::Deferred) {
+          return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                          "ProbeWorld/ProbeHybrid/ProbeSurfel diffuse GI requires ATLANTIS_RENDER_PATH_DEFERRED");
+        }
+        if (requestedSpecularGi != atlantis::runtime::SpecularGiMode::Off &&
+            requestedRenderPath != atlantis::runtime::RenderPath::Deferred) {
+          return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                          "Hybrid specular GI requires ATLANTIS_RENDER_PATH_DEFERRED");
+        }
       }
     }
     if (!isNonEmpty(config->catalog_path)) {
@@ -474,8 +513,15 @@ void observePlatformEvent(const atlantis::platform::PlatformEvent& event, void* 
       return failWith(ATLANTIS_RESULT_INIT_FAILED, "unable to locate shaders/shader_manifest.json");
     }
     boot.renderPath = requestedRenderPath;
-    boot.diffuseGiMode = requestedDiffuseGi;
-    boot.specularGiMode = requestedSpecularGi;
+    boot.giQualityTier = requestedGiQuality;
+    if (requestedGiQuality.has_value()) {
+      const auto profile = atlantis::renderer::giQualityProfile(*requestedGiQuality);
+      boot.diffuseGiMode = profile.diffuseMode;
+      boot.specularGiMode = profile.specularMode;
+    } else {
+      boot.diffuseGiMode = requestedDiffuseGi;
+      boot.specularGiMode = requestedSpecularGi;
+    }
     boot.assetArtifactPath = resolveSdk(nullptr, "assets/minimal_cube.amesh");
     boot.assetMetadataPath = resolveSdk(nullptr, "assets/minimal_cube.amesh.meta");
     boot.assetCatalogPath = config->catalog_path;
@@ -3403,6 +3449,74 @@ int32_t atlantis_rt_release_water_texture(AtlantisRuntime* rt, uint32_t handle) 
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
   } catch (...) {
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_release_water_texture");
+  }
+}
+
+int32_t atlantis_rt_set_gi_quality_tier(AtlantisRuntime* rt, uint32_t gi_quality_tier) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    atlantis::runtime::GiQualityTier tier = atlantis::runtime::GiQualityTier::Off;
+    switch (gi_quality_tier) {
+      case ATLANTIS_GI_QUALITY_OFF:
+        tier = atlantis::runtime::GiQualityTier::Off;
+        break;
+      case ATLANTIS_GI_QUALITY_LOW:
+        tier = atlantis::runtime::GiQualityTier::Low;
+        break;
+      case ATLANTIS_GI_QUALITY_MEDIUM:
+        tier = atlantis::runtime::GiQualityTier::Medium;
+        break;
+      case ATLANTIS_GI_QUALITY_HIGH:
+        tier = atlantis::runtime::GiQualityTier::High;
+        break;
+      default:
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                        "gi_quality_tier must be ATLANTIS_GI_QUALITY_OFF..ATLANTIS_GI_QUALITY_HIGH");
+    }
+    if (!rt->app->setGiQualityTier(tier)) {
+      return failWith(ATLANTIS_RESULT_REFUSED,
+                      "GI quality tiers Low/Medium/High require Deferred render path and scene mesh geometry");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_gi_quality_tier");
+  }
+}
+
+int32_t atlantis_rt_get_gi_quality_tier(const AtlantisRuntime* rt, uint32_t* out_gi_quality_tier) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_gi_quality_tier == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_gi_quality_tier is null");
+    }
+    const auto active = rt->app->giQualityTier();
+    if (!active.has_value()) {
+      *out_gi_quality_tier = ATLANTIS_GI_QUALITY_DEFAULT;
+      return ATLANTIS_RESULT_OK;
+    }
+    switch (*active) {
+      case atlantis::runtime::GiQualityTier::Off:
+        *out_gi_quality_tier = ATLANTIS_GI_QUALITY_OFF;
+        break;
+      case atlantis::runtime::GiQualityTier::Low:
+        *out_gi_quality_tier = ATLANTIS_GI_QUALITY_LOW;
+        break;
+      case atlantis::runtime::GiQualityTier::Medium:
+        *out_gi_quality_tier = ATLANTIS_GI_QUALITY_MEDIUM;
+        break;
+      case atlantis::runtime::GiQualityTier::High:
+        *out_gi_quality_tier = ATLANTIS_GI_QUALITY_HIGH;
+        break;
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_gi_quality_tier");
   }
 }
 

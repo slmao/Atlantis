@@ -708,6 +708,7 @@ public sealed partial class MainWindow
             RenderPath = _options.RenderPath,
             DiffuseGiMode = _options.DiffuseGiMode,
             SpecularGiMode = _options.SpecularGiMode,
+            GiQualityTier = _options.GiQualityTier,
             AssetBuildProfile = _options.AssetBuildProfile, AssetGeneration = _options.AssetGeneration,
             AllowSceneSaveAs = _options.AllowSceneSaveAs,
             AllowPrefabRegistration = _options.AllowPrefabRegistration,

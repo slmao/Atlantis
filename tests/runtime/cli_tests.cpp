@@ -1228,6 +1228,50 @@ TEST_CASE("parseCommandLine(): Spec 0309 --specular-gi mode selection and valida
   requireError(parse({"--help", "--specular-gi", "off"}), "--specular-gi requires scene or benchmark mode");
 }
 
+TEST_CASE("parseCommandLine(): Spec 0338 --gi-quality tier selection and validation", "[runtime][cli]") {
+  const auto whitelist = makeFixtureWhitelist();
+  const auto parse = [&](std::initializer_list<std::string_view> args) {
+    FakeArgv fa{args};
+    return parseCommandLine(fa.argc(), fa.argv(), whitelist);
+  };
+
+  CHECK_FALSE(parse({}).giQualityTier.has_value());
+
+  const auto off = parse({"--gi-quality", "off"});
+  REQUIRE(off.outcome == CommandLineOutcome::RunScene);
+  CHECK(off.giQualityTier == std::optional<atlantis::runtime::GiQualityTier>{atlantis::runtime::GiQualityTier::Off});
+
+  const auto low = parse({"--render-path", "deferred", "--gi-quality", "low"});
+  REQUIRE(low.outcome == CommandLineOutcome::RunScene);
+  CHECK(low.giQualityTier == std::optional<atlantis::runtime::GiQualityTier>{atlantis::runtime::GiQualityTier::Low});
+
+  const auto med = parse({"--render-path", "deferred", "--gi-quality", "medium"});
+  REQUIRE(med.outcome == CommandLineOutcome::RunScene);
+  CHECK(med.giQualityTier == std::optional<atlantis::runtime::GiQualityTier>{atlantis::runtime::GiQualityTier::Medium});
+
+  const auto high = parse({"--render-path", "deferred", "--gi-quality", "high"});
+  REQUIRE(high.outcome == CommandLineOutcome::RunScene);
+  CHECK(high.giQualityTier == std::optional<atlantis::runtime::GiQualityTier>{atlantis::runtime::GiQualityTier::High});
+
+  const auto benchMed = parse({"--benchmark", "integrated_showcase_demo", "--render-path", "deferred", "--gi-quality", "medium"});
+  REQUIRE(benchMed.outcome == CommandLineOutcome::RunScene);
+  REQUIRE(benchMed.benchmark.has_value());
+  CHECK(benchMed.giQualityTier == std::optional<atlantis::runtime::GiQualityTier>{atlantis::runtime::GiQualityTier::Medium});
+
+  requireError(parse({"--gi-quality"}), "--gi-quality requires off, low, medium, or high");
+  requireError(parse({"--gi-quality", "ultra"}), "unrecognized --gi-quality value: ultra");
+  requireError(parse({"--render-path", "deferred", "--gi-quality", "low", "--gi-quality", "high"}),
+               "--gi-quality supplied more than once");
+  requireError(parse({"--gi-quality", "low"}), "--gi-quality low|medium|high requires --render-path deferred");
+  requireError(parse({"--render-path", "forward", "--gi-quality", "medium"}),
+               "--gi-quality low|medium|high requires --render-path deferred");
+  requireError(parse({"--render-path", "deferred", "--gi-quality", "high", "--diffuse-gi", "probe-world"}),
+               "--gi-quality may not be combined with --diffuse-gi or --specular-gi");
+  requireError(parse({"--render-path", "deferred", "--gi-quality", "medium", "--specular-gi", "hybrid"}),
+               "--gi-quality may not be combined with --diffuse-gi or --specular-gi");
+  requireError(parse({"--help", "--gi-quality", "off"}), "--gi-quality requires scene or benchmark mode");
+}
+
 TEST_CASE("parseCommandLine(): Spec 0289 --vfx-preview live and capture CLI validation", "[runtime][cli]") {
   const auto whitelist = makeFixtureWhitelist();
   const auto parse = [&](std::initializer_list<std::string_view> args) {

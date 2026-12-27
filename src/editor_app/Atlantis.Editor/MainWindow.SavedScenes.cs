@@ -521,7 +521,8 @@ public sealed partial class MainWindow
                 allowPrefabRegistration: _options.AllowPrefabRegistration, projectAssets: _options.ProjectAssets,
                 renderPath: _runtime?.Launch.RenderPath ?? _options.RenderPath, enableRenderDoc: _renderDocEnabled,
                 diffuseGiMode: _runtime?.Launch.DiffuseGiMode ?? _options.DiffuseGiMode,
-                specularGiMode: _runtime?.Launch.SpecularGiMode ?? _options.SpecularGiMode));
+                specularGiMode: _runtime?.Launch.SpecularGiMode ?? _options.SpecularGiMode,
+                giQualityTier: _runtime?.Launch.GiQualityTier ?? _options.GiQualityTier));
             child = opened.Child;
             if (opened.Refusal is { } refusal)
             {

@@ -54,7 +54,27 @@ public static class GameHost
             err.WriteLine($"[Atlantis.GameHost] Invalid options.SpecularGiMode value: {(uint)options.SpecularGiMode}.");
             return ExitInitOrConfigError;
         }
-        if (options.SpecularGiMode != SpecularGiMode.Off && options.RenderPath != RenderPath.Deferred)
+        if ((uint)options.GiQualityTier > (uint)GiQualityTier.High)
+        {
+            err.WriteLine($"[Atlantis.GameHost] Invalid options.GiQualityTier value: {(uint)options.GiQualityTier}.");
+            return ExitInitOrConfigError;
+        }
+        if (options.GiQualityTier != GiQualityTier.Default)
+        {
+            if (options.DiffuseGiMode != DiffuseGiMode.Legacy || options.SpecularGiMode != SpecularGiMode.Off)
+            {
+                err.WriteLine(
+                    $"[Atlantis.GameHost] GiQualityTier.{options.GiQualityTier} cannot be combined with explicit DiffuseGiMode/SpecularGiMode.");
+                return ExitInitOrConfigError;
+            }
+            if (options.GiQualityTier != GiQualityTier.Off && options.RenderPath != RenderPath.Deferred)
+            {
+                err.WriteLine(
+                    $"[Atlantis.GameHost] GiQualityTier.{options.GiQualityTier} requires RenderPath.Deferred (got RenderPath.{options.RenderPath}).");
+                return ExitInitOrConfigError;
+            }
+        }
+        else if (options.SpecularGiMode != SpecularGiMode.Off && options.RenderPath != RenderPath.Deferred)
         {
             err.WriteLine(
                 $"[Atlantis.GameHost] SpecularGiMode.{options.SpecularGiMode} requires RenderPath.Deferred (got RenderPath.{options.RenderPath}).");
@@ -1573,6 +1593,10 @@ public static class GameHost
             _preferredMode = mode;
             _bridge.SetPresentMode(mode);
         }
+
+        public GiQualityTier ActiveGiQualityTier => _bridge.GetGiQualityTier();
+
+        public bool SetGiQualityTier(GiQualityTier tier) => _bridge.TrySetGiQualityTier(tier);
 
         public bool CaptureFramePng(string outputPath, out uint width, out uint height)
         {
