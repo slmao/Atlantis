@@ -4,8 +4,13 @@
 
 #include "src/json_util.h"
 
+#if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#include <unistd.h>
+#endif
 
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
@@ -31,6 +36,7 @@ struct CheckResult {
 };
 
 [[nodiscard]] std::filesystem::path executableDirectory() {
+#if defined(_WIN32)
   std::wstring buf(MAX_PATH, L'\0');
   for (;;) {
     const DWORD len = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
@@ -41,9 +47,19 @@ struct CheckResult {
     }
     buf.resize(buf.size() * 2);
   }
+#elif defined(__linux__)
+  std::string buf(4096, '\0');
+  const ssize_t len = ::readlink("/proc/self/exe", buf.data(), buf.size() - 1);
+  if (len <= 0) return {};
+  buf.resize(static_cast<std::size_t>(len));
+  return std::filesystem::path(buf).parent_path();
+#else
+  return {};
+#endif
 }
 
 [[nodiscard]] std::optional<std::string> getEnvString(const char* name) {
+#if defined(_WIN32)
   char* raw = nullptr;
   std::size_t len = 0;
   if (_dupenv_s(&raw, &len, name) != 0 || raw == nullptr) return std::nullopt;
@@ -51,6 +67,11 @@ struct CheckResult {
   std::free(raw);
   if (val.empty()) return std::nullopt;
   return val;
+#else
+  const char* raw = std::getenv(name);
+  if (raw == nullptr || raw[0] == '\0') return std::nullopt;
+  return std::string(raw);
+#endif
 }
 
 [[nodiscard]] std::filesystem::path resolveSdkRoot(const std::optional<std::string>& explicitSdk) {
@@ -61,21 +82,29 @@ struct CheckResult {
   return {};
 }
 
-// Dynamically loads bin/atlantis_runtime_capi.dll and verifies ABI >= 1.7.0 (Spec 0233 R2).
+// Dynamically loads bin/atlantis_runtime_capi.{dll,so} and verifies ABI >= 1.8.0 (Spec 0233 R2 / Spec 0327 R7).
 [[nodiscard]] CheckResult checkRuntimeCapi(const std::filesystem::path& sdkRoot) {
+#if defined(_WIN32)
+  constexpr const char* kLibName = "atlantis_runtime_capi.dll";
+#else
+  constexpr const char* kLibName = "libatlantis_runtime_capi.so";
+#endif
   if (sdkRoot.empty()) {
-    return {"runtime_capi", false, "SDK root unresolved; cannot locate bin/atlantis_runtime_capi.dll",
+    return {"runtime_capi", false, std::string("SDK root unresolved; cannot locate bin/") + kLibName,
             "Pass --sdk <dir> or set ATLANTIS_SDK_ROOT."};
   }
-  const std::filesystem::path dllPath = sdkRoot / "bin" / "atlantis_runtime_capi.dll";
+  const std::filesystem::path libPath = sdkRoot / "bin" / kLibName;
   std::error_code ec;
-  if (!std::filesystem::is_regular_file(dllPath, ec)) {
-    return {"runtime_capi", false, "bin/atlantis_runtime_capi.dll not found in SDK root",
-            "Rebuild or re-extract the Atlantis Windows SDK distribution."};
+  if (!std::filesystem::is_regular_file(libPath, ec)) {
+    return {"runtime_capi", false, std::string("bin/") + kLibName + " not found in SDK root",
+            "Rebuild or re-extract the Atlantis SDK distribution."};
   }
-  const std::filesystem::path absPath = std::filesystem::absolute(dllPath, ec);
+  using AbiVersionFn = void (*)(std::uint32_t*, std::uint32_t*, std::uint32_t*);
+  AbiVersionFn getAbi = nullptr;
+#if defined(_WIN32)
+  const std::filesystem::path absPath = std::filesystem::absolute(libPath, ec);
   const UINT prevMode = SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
-  HMODULE lib = ec ? LoadLibraryW(dllPath.c_str())
+  HMODULE lib = ec ? LoadLibraryW(libPath.c_str())
                    : LoadLibraryExW(absPath.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
   SetErrorMode(prevMode);
   if (lib == nullptr) {
@@ -89,12 +118,26 @@ struct CheckResult {
       if (mod != nullptr) FreeLibrary(mod);
     }
   } guard{lib};
-
-  using AbiVersionFn = void (*)(std::uint32_t*, std::uint32_t*, std::uint32_t*);
-  auto getAbi = reinterpret_cast<AbiVersionFn>(GetProcAddress(lib, "atlantis_rt_abi_version"));
+  getAbi = reinterpret_cast<AbiVersionFn>(GetProcAddress(lib, "atlantis_rt_abi_version"));
+#else
+  void* lib = ::dlopen(libPath.c_str(), RTLD_NOW | RTLD_LOCAL);
+  if (lib == nullptr) {
+    const char* errMsg = ::dlerror();
+    return {"runtime_capi", false,
+            std::string("failed to load bin/") + kLibName + " (" + (errMsg ? errMsg : "dlopen failed") + ")",
+            "Verify libvulkan.so.1 and C++ runtime libraries are installed."};
+  }
+  struct LibGuard {
+    void* mod;
+    ~LibGuard() {
+      if (mod != nullptr) ::dlclose(mod);
+    }
+  } guard{lib};
+  getAbi = reinterpret_cast<AbiVersionFn>(::dlsym(lib, "atlantis_rt_abi_version"));
+#endif
   if (getAbi == nullptr) {
-    return {"runtime_capi", false, "atlantis_rt_abi_version export missing in atlantis_runtime_capi.dll",
-            "Reinstall a matching Atlantis Windows SDK."};
+    return {"runtime_capi", false, std::string("atlantis_rt_abi_version export missing in ") + kLibName,
+            "Reinstall a matching Atlantis SDK."};
   }
   std::uint32_t major = 0, minor = 0, patch = 0;
   getAbi(&major, &minor, &patch);
@@ -150,7 +193,11 @@ struct CheckResult {
 }
 
 [[nodiscard]] CheckResult checkDotnetAndroidWorkload() {
+#if defined(_WIN32)
   FILE* pipe = _popen("dotnet workload list 2>nul", "r");
+#else
+  FILE* pipe = ::popen("dotnet workload list 2>/dev/null", "r");
+#endif
   if (pipe == nullptr) {
     return {"dotnet_android", false, "failed to invoke dotnet workload list",
             "Run 'dotnet workload install android' from a directory outside Atlantis NuGet.config."};
@@ -158,7 +205,11 @@ struct CheckResult {
   std::string output;
   char chunk[256];
   while (std::fgets(chunk, sizeof(chunk), pipe) != nullptr) output.append(chunk);
+#if defined(_WIN32)
   const int rc = _pclose(pipe);
+#else
+  const int rc = ::pclose(pipe);
+#endif
   if (rc != 0 || output.find("android") == std::string::npos) {
     return {"dotnet_android", false, ".NET android workload not installed",
             "Run 'dotnet workload install android'."};
@@ -182,6 +233,8 @@ struct CheckResult {
 }
 
 [[nodiscard]] CheckResult checkVulkanRuntime() {
+  PFN_vkGetInstanceProcAddr getProc = nullptr;
+#if defined(_WIN32)
   HMODULE lib = LoadLibraryA("vulkan-1.dll");
   if (lib == nullptr) {
     return {"vulkan", false, "vulkan-1.dll could not be loaded", "Install a Vulkan 1.1+ GPU driver."};
@@ -192,11 +245,27 @@ struct CheckResult {
       if (mod != nullptr) FreeLibrary(mod);
     }
   } guard{lib};
-
-  auto getProc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(lib, "vkGetInstanceProcAddr"));
+  getProc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(lib, "vkGetInstanceProcAddr"));
   if (getProc == nullptr) {
     return {"vulkan", false, "vkGetInstanceProcAddr missing in vulkan-1.dll", "Reinstall GPU Vulkan drivers."};
   }
+#else
+  void* lib = ::dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+  if (lib == nullptr) {
+    return {"vulkan", false, "libvulkan.so.1 could not be loaded",
+            "Install libvulkan1 and a Vulkan ICD (e.g. mesa-vulkan-drivers for lavapipe)."};
+  }
+  struct LibGuard {
+    void* mod;
+    ~LibGuard() {
+      if (mod != nullptr) ::dlclose(mod);
+    }
+  } guard{lib};
+  getProc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(::dlsym(lib, "vkGetInstanceProcAddr"));
+  if (getProc == nullptr) {
+    return {"vulkan", false, "vkGetInstanceProcAddr missing in libvulkan.so.1", "Reinstall Vulkan loader packages."};
+  }
+#endif
 
   std::uint32_t apiVersion = VK_API_VERSION_1_0;
   if (auto enumVer = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(getProc(nullptr, "vkEnumerateInstanceVersion"))) {
@@ -249,14 +318,22 @@ struct CheckResult {
 }
 
 [[nodiscard]] CheckResult checkDotnetSdk(const SemVer& minVersion) {
+#if defined(_WIN32)
   FILE* pipe = _popen("dotnet --version 2>nul", "r");
+#else
+  FILE* pipe = ::popen("dotnet --version 2>/dev/null", "r");
+#endif
   if (pipe == nullptr) {
     return {"dotnet", false, "failed to launch dotnet", "Install the .NET " + toString(minVersion) + "+ SDK."};
   }
   std::string output;
   char chunk[128];
   while (std::fgets(chunk, sizeof(chunk), pipe) != nullptr) output.append(chunk);
+#if defined(_WIN32)
   const int rc = _pclose(pipe);
+#else
+  const int rc = ::pclose(pipe);
+#endif
 
   while (!output.empty() && (output.back() == '\r' || output.back() == '\n' || output.back() == ' ')) {
     output.pop_back();

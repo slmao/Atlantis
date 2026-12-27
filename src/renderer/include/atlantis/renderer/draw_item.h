@@ -28,6 +28,8 @@ struct DrawItem {
   // and starting SkinMatrix3x4 index inside FrameRenderParams::skinning->jointPaletteBuffer.
   const rhi::Buffer* skinBuffer = nullptr;
   std::uint32_t skinJointPaletteOffset = 0;
+  // Spec 0332 / ADR 0366: previous-frame SkinMatrix3x4 offset inside jointPaletteBuffer for skinned motion vectors.
+  std::uint32_t prevSkinJointPaletteOffset = 0;
   // Spec 0283 / ADR 0320 D1: optional Renderer-native screen-coverage MeshLodGroup and per-entity
   // 1-byte hysteresis slot (caller-owned; null keeps the static single-mesh fast path).
   const MeshLodGroup* lodGroup = nullptr;

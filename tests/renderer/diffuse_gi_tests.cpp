@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 using namespace atlantis::renderer;
@@ -279,7 +280,7 @@ TEST_CASE("Spec 0326 R1: SurfelDynamicBodyTracker promotion, delta/inverse math,
   CHECK(rPromo.hasNewlyPromoted);
   CHECK(tracker.slotForBody(77ULL) == 1U);
   body.objectToWorld = makeTr(7.0f, 0.0f, 0.0f, kHalfPi);
-  auto rTele = tracker.update(std::span(&body, 1), nearCenter, nearHalf, 1U);
+  [[maybe_unused]] auto rTele = tracker.update(std::span(&body, 1), nearCenter, nearHalf, 1U);
   CHECK(std::bit_cast<std::uint32_t>(tracker.table()[1].localBoundsMinAndFlags[3]) == kSurfelBodyFlagRecycled);
   CHECK(tracker.slotForBody(77ULL) == 0U);
 
@@ -291,9 +292,92 @@ TEST_CASE("Spec 0326 R1: SurfelDynamicBodyTracker promotion, delta/inverse math,
   const std::uint32_t slot2 = tracker.slotForBody(88ULL);
   REQUIRE(slot2 >= 1U);
   CHECK(rP2.hasNewlyPromoted);
-  auto rDesp = tracker.update({}, nearCenter, nearHalf, 1U);
+  [[maybe_unused]] auto rDesp = tracker.update({}, nearCenter, nearHalf, 1U);
   CHECK(std::bit_cast<std::uint32_t>(tracker.table()[slot2].localBoundsMinAndFlags[3]) == kSurfelBodyFlagRecycled);
   CHECK(tracker.slotForBody(88ULL) == 0U);
   auto rAfter = tracker.update({}, nearCenter, nearHalf, 1U);
   CHECK(rAfter.maxActiveSlot == 0U);
+}
+
+TEST_CASE("Spec 0332 R2/R3: MotionVectorTracker rigid/skinned/teleport/pause/scene-reset and 1080p budget",
+          "[renderer][diffuse_gi][motion_vectors]") {
+  static_assert(sizeof(MotionCameraUniformGpu) == 256);
+  static_assert(sizeof(MotionDrawPushConstants) == 128);
+  static_assert(sizeof(DeferredAmbientOcclusionConstants) == 128);
+  static_assert(sizeof(TemporalResolveConstants) == 112);
+
+  // Verify 1080p RG16F motion target (7.91 MiB) fits comfortably inside existing 72 MiB settled & 144 MiB peak budgets.
+  constexpr std::uint64_t kDepth1080 = 1920ULL * 1080ULL * 4ULL;
+  constexpr std::uint64_t kThreeGbuf1080 = 3ULL * 1920ULL * 1080ULL * 8ULL;
+  constexpr std::uint64_t kMotionRg16f1080 = 1920ULL * 1080ULL * 4ULL;
+  constexpr std::uint64_t kAoMain1080 = 3ULL * 1920ULL * 1080ULL * 4ULL;
+  constexpr std::uint64_t kTaa1080 = 2ULL * 1920ULL * 1080ULL * 8ULL;
+  constexpr std::uint64_t kDof1080 = 1920ULL * 1080ULL * 8ULL;
+  CHECK(kDepth1080 + kThreeGbuf1080 + kMotionRg16f1080 <= kDeferredSettledBudget + kDepth1080);
+  CHECK(kDepth1080 + kThreeGbuf1080 + kMotionRg16f1080 + kAoMain1080 + kTaa1080 + kDof1080 <= kDeferredPeakBudget);
+
+  // Create lightweight non-null sentinel pointers (MotionVectorTracker inspects only alphaMode / metadata).
+  Mesh dummyMesh(nullptr, nullptr, 3U);
+  Material opaqueMat(nullptr, MaterialPushConstantLayout::PbrDirectLit);
+  Material blendMat(nullptr, MaterialPushConstantLayout::PbrDirectLit, nullptr, nullptr, {1, 1, 1, 1}, 0.0f, 0.5f,
+                    MaterialEnvironmentBinding::None, nullptr, 0.0f, 0.0f, {0, 0, 0}, 0.0f, 0.0f, 0.0f, {0, 0, 0},
+                    MaterialAlphaMode::Blend);
+  const auto* fakeSkinBuf = reinterpret_cast<const atlantis::rhi::Buffer*>(std::uintptr_t{0x1000});
+
+  const std::array<float, 16> id{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  const auto makeTx = [](float x) -> std::array<float, 16> {
+    return {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1};
+  };
+
+  MotionVectorTracker mv;
+  std::array<float, 16> prevVp{};
+  std::vector<MotionTrackedCandidate> cands;
+
+  std::vector<DrawItem> items = {
+      {.mesh = &dummyMesh, .material = &opaqueMat, .objectToWorld = makeTx(0.0f), .dynamicBodyId = 10ULL},
+      {.mesh = &dummyMesh, .material = &opaqueMat, .objectToWorld = makeTx(2.0f),
+       .skinBuffer = fakeSkinBuf, .skinJointPaletteOffset = 0U, .prevSkinJointPaletteOffset = 0U, .dynamicBodyId = 20ULL},
+      {.mesh = &dummyMesh, .material = &blendMat, .objectToWorld = makeTx(0.0f), .dynamicBodyId = 30ULL},
+  };
+
+  // Frame 0: no history -> evaluate returns false, commit stores bodies (excluding Blend).
+  CHECK_FALSE(mv.evaluate(items, id, id, 1U, 1U, prevVp, cands));
+  CHECK(cands.empty());
+  mv.commit(items, id, id, id, 1U, 1U);
+  CHECK(mv.hasPrevCamera());
+  CHECK(mv.trackedBodyCount() == 2U);
+
+  // Frame 1 (static): zero movement -> valid history, 0 candidates (static fast path).
+  CHECK(mv.evaluate(items, id, id, 1U, 1U, prevVp, cands));
+  CHECK(cands.empty());
+  mv.commit(items, id, id, id, 1U, 1U);
+
+  // Frame 2: rigid moves +0.5 X, skinned advances palette offset 0 -> 4 (root unchanged), Blend moves (ignored).
+  items[0].objectToWorld = makeTx(0.5f);
+  items[1].skinJointPaletteOffset = 4U;
+  items[1].prevSkinJointPaletteOffset = 0U;
+  items[2].objectToWorld = makeTx(1.0f);
+  CHECK(mv.evaluate(items, id, id, 1U, 1U, prevVp, cands));
+  REQUIRE(cands.size() == 2U);
+  CHECK(cands[0].drawIndex == 0U);
+  CHECK(cands[0].prevObjectToWorld[12] == Catch::Approx(0.0f));
+  CHECK_FALSE(cands[0].teleported);
+  CHECK(cands[1].drawIndex == 1U);
+  CHECK(cands[1].prevJointBase == 0U);
+  CHECK(cands[1].currJointBase == 4U);
+  CHECK_FALSE(cands[1].teleported);
+  mv.commit(items, id, id, id, 1U, 1U);
+
+  // Frame 3: rigid teleports +10.0 m X (> 8 m) -> teleported flag set; skinned pauses -> omitted.
+  items[0].objectToWorld = makeTx(10.5f);
+  items[1].prevSkinJointPaletteOffset = 4U;
+  CHECK(mv.evaluate(items, id, id, 1U, 1U, prevVp, cands));
+  REQUIRE(cands.size() == 1U);
+  CHECK(cands[0].drawIndex == 0U);
+  CHECK(cands[0].teleported);
+  mv.commit(items, id, id, id, 1U, 1U);
+
+  // Scene generation change invalidates history cleanly.
+  CHECK_FALSE(mv.evaluate(items, id, id, 2U, 1U, prevVp, cands));
+  CHECK(cands.empty());
 }

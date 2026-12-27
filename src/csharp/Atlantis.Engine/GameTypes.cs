@@ -137,4 +137,8 @@ public sealed class GameHostOptions
     public RenderPath RenderPath { get; set; } = RenderPath.Default;
     public DiffuseGiMode DiffuseGiMode { get; set; } = DiffuseGiMode.Legacy;
     public SpecularGiMode SpecularGiMode { get; set; } = SpecularGiMode.Off;
+    // Headless offscreen rendering options (Spec 0327 / ADR 0361 D4; C ABI v1.26).
+    public bool Headless { get; set; }
+    public uint HeadlessWidth { get; set; }
+    public uint HeadlessHeight { get; set; }
 }

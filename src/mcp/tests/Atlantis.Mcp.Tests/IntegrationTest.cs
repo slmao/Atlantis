@@ -28,6 +28,17 @@ internal sealed class IntegrationTest
 
     private IntegrationTest(string work, CancellationToken token) { _work = work; _token = token; }
 
+    private static string FindBuildCatalog(string runtimePath)
+    {
+        for (DirectoryInfo? dir = new DirectoryInfo(Path.GetDirectoryName(Path.GetFullPath(runtimePath))!);
+             dir is not null; dir = dir.Parent)
+        {
+            string candidate = Path.Combine(dir.FullName, "asset_catalog.txt");
+            if (File.Exists(candidate)) return candidate;
+        }
+        return Path.GetFullPath(Path.Combine(Path.GetDirectoryName(runtimePath)!, "..", "..", "..", "asset_catalog.txt"));
+    }
+
     internal static async Task<int> Run(string runtimePath, string hostPath, string scene, string outputDirectory)
     {
         string work = Path.Combine(Path.GetFullPath(outputDirectory), Guid.NewGuid().ToString("N"));
@@ -37,7 +48,7 @@ internal sealed class IntegrationTest
         RuntimeProcess? runtime = null;
         try
         {
-            string catalog = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(runtimePath)!, "..", "..", "..", "asset_catalog.txt"));
+            string catalog = FindBuildCatalog(runtimePath);
             test._catalog = File.ReadLines(catalog).Where(line => line.StartsWith("record: ", StringComparison.Ordinal))
                 .Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
                 .ToDictionary(tokens => tokens[1]["guid=".Length..], StringComparer.Ordinal);
@@ -421,7 +432,16 @@ internal sealed class IntegrationTest
             if (!_process.HasExited)
             {
                 _process.Refresh();
-                _process.CloseMainWindow();
+                if (OperatingSystem.IsWindows())
+                {
+                    _process.CloseMainWindow();
+                }
+                else
+                {
+                    // Headless Linux has no window for CloseMainWindow(); send SIGTERM for graceful shutdown.
+                    using Process? term = Process.Start(new ProcessStartInfo("/bin/kill", $"-TERM {_process.Id}") { UseShellExecute = false });
+                    term?.WaitForExit(2000);
+                }
                 try { await _process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30)); }
                 catch (TimeoutException) { _process.Kill(entireProcessTree: true); }
             }

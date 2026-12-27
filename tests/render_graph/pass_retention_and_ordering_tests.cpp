@@ -81,7 +81,7 @@ TEST_CASE("A producer whose resource has no readers is retained", "[render_graph
 
 TEST_CASE("Every declared pass appears in the compiled order exactly once", "[render_graph][pass_retention_and_ordering]") {
   RenderGraphBuilder builder;
-  const PassHandle isolated = builder.declarePass("isolated");
+  [[maybe_unused]] const PassHandle isolated = builder.declarePass("isolated");
   const PassHandle producer = builder.declarePass("producer");
   const PassHandle reader = builder.declarePass("reader");
   const PassHandle producerNoReader = builder.declarePass("producerNoReader");

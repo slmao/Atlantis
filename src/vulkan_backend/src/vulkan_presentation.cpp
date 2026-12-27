@@ -734,17 +734,23 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Presentation>, PresentationCreat
   ATLANTIS_CHECK_MSG(vulkanDevice != nullptr,
                       "createPresentation() received a Device not produced by this module's own createDevice()");
 
-  // Plan 0034 Milestone 3: exactly one of these two compiles in for any
-  // given build -- the two result types are structurally identical
-  // ({VkResult result; VkSurfaceKHR surface;}), so every line after this
-  // block is already platform-agnostic.
+  if (!vulkanDevice->presentationEnabled()) {
+    return ResultT::Err(PresentationCreateError::SurfaceCreationFailed);
+  }
+
+  // Plan 0034 Milestone 3: exactly one platform WSI surface helper compiles in.
 #if defined(_WIN32)
   const detail::Win32SurfaceCreateResult surfaceResult =
       detail::createWin32Surface(vulkanDevice->instance(), windowHandle);
 #elif defined(__ANDROID__)
   const detail::AndroidSurfaceCreateResult surfaceResult =
       detail::createAndroidSurface(vulkanDevice->instance(), windowHandle);
+#else
+  (void)windowHandle;
+  (void)preferredPresentMode;
+  return ResultT::Err(PresentationCreateError::SurfaceCreationFailed);
 #endif
+#if defined(_WIN32) || defined(__ANDROID__)
   if (surfaceResult.result != VK_SUCCESS) {
     return ResultT::Err(PresentationCreateError::SurfaceCreationFailed);
   }
@@ -796,6 +802,7 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Presentation>, PresentationCreat
 #endif
 
   return ResultT::Ok(std::move(presentation));
+#endif
 }
 
 }  // namespace atlantis::vulkan_backend

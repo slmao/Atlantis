@@ -1031,7 +1031,64 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
   }
 
   view.deferredBlendGiDraws.clear();
+  view.deferredMotionDraws.clear();
   if (input.enableDeferredPath && deferredFrame) {
+    // Spec 0332 / ADR 0366: evaluate moving rigid & GPU-skinned motion draws before temporal consumers prepare params.
+    if (view.deferredLive.motion.ready()) {
+      const auto currUnjitteredVp =
+          cameraViewProjection(out.unjitteredCamera.view, out.unjitteredCamera.projection);
+      std::array<float, 16> prevUnjitteredVp{};
+      const bool validHistory = view.motionTracker.evaluate(
+          input.drawItems, out.unjitteredCamera.view, out.unjitteredCamera.worldMatrix, input.sceneGeneration,
+          input.cameraIdentity, prevUnjitteredVp, view.motionCandidatesScratch);
+      view.motionTracker.stage(input.drawItems, currUnjitteredVp, out.unjitteredCamera.view,
+                               out.unjitteredCamera.worldMatrix, input.sceneGeneration, input.cameraIdentity);
+      if (validHistory && !view.motionCandidatesScratch.empty()) {
+        const auto packRows = [](const std::array<float, 16>& m, std::array<float, 4>& r0, std::array<float, 4>& r1,
+                                 std::array<float, 4>& r2) noexcept {
+          r0 = {m[0], m[4], m[8], m[12]};
+          r1 = {m[1], m[5], m[9], m[13]};
+          r2 = {m[2], m[6], m[10], m[14]};
+        };
+        view.deferredMotionDraws.reserve(view.motionCandidatesScratch.size());
+        for (const MotionTrackedCandidate& cand : view.motionCandidatesScratch) {
+          const DrawItem& item = input.drawItems[cand.drawIndex];
+          rhi::Pipeline* pipe = resolveDeferredMotionPipeline(view.deferredLive.motion, item);
+          if (pipe == nullptr) continue;
+          const Material& mat = *item.material;
+          const bool alphaMask = mat.alphaMode() == MaterialAlphaMode::Mask && mat.sampledTexture() != nullptr &&
+                                 mat.sampler() != nullptr && item.mesh->uvOffsetBytes().has_value();
+          MotionDrawPushConstants push{};
+          packRows(item.objectToWorld, push.currObjRow0, push.currObjRow1, push.currObjRow2);
+          packRows(cand.prevObjectToWorld, push.prevObjRow0, push.prevObjRow1, push.prevObjRow2);
+          push.currJointBase = cand.currJointBase;
+          push.prevJointBase = cand.prevJointBase;
+          push.alphaCutoff = alphaMask ? mat.alphaCutoff() : 0.0f;
+          push.baseColorAlpha = mat.baseColorFactor()[3];
+          push.flags = (cand.teleported ? kMotionFlagTeleportReset : 0U) | (alphaMask ? kMotionFlagAlphaMask : 0U);
+          view.deferredMotionDraws.push_back(DeferredMotionDrawItem{
+              .mesh = item.mesh,
+              .material = item.material,
+              .pipeline = pipe,
+              .skinBuffer = item.skinBuffer,
+              .push = push,
+          });
+        }
+        if (!view.deferredMotionDraws.empty() && view.deferredLive.motion.cameraUniform->mappedData() != nullptr) {
+          const MotionCameraUniformGpu camUbo{
+              .currView = out.beautyCamera.view,
+              .currProjection = out.beautyCamera.projection,
+              .currUnjitteredViewProj = currUnjitteredVp,
+              .prevUnjitteredViewProj = prevUnjitteredVp,
+          };
+          std::memcpy(view.deferredLive.motion.cameraUniform->mappedData(), &camUbo, sizeof(camUbo));
+          out.deferredHasMotionVectors = true;
+        }
+      }
+    }
+    if (out.temporal) {
+      out.temporal->constants.motionValid = out.deferredHasMotionVectors ? 1U : 0U;
+    }
     if (view.deferredLive.ao.deferredFullRes && view.deferredLive.ao.halfImage) {
       auto& ao = view.deferredLive.ao;
       if (ao.scene != input.sceneGeneration || ao.cameraIdentity != input.cameraIdentity ||
@@ -1053,6 +1110,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
       out.ambientOcclusion.emplace(ambientOcclusionInput(
           ao, out.beautyCamera, input.extent, {}, view.deferredAoDraws.depthCasters,
           input.effects.ambientOcclusionParams, prevClipFromView, hasPrevAo));
+      out.ambientOcclusion->deferredConstants.motionValid = out.deferredHasMotionVectors ? 1U : 0U;
     }
     if (view.deferredLive.probeWorld.ready()) {
       auto& pw = view.deferredLive.probeWorld;
@@ -1085,7 +1143,8 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
         }
         pw.updateSurfelDynamicBodies(input.drawItems, input.sceneGeneration);
         pw.writeSurfelParams(pw.makeSurfelParams(out.beautyCamera.view, out.beautyCamera.projection,
-                                                 out.beautyCamera.worldPosition, input.sceneGeneration));
+                                                 out.beautyCamera.worldPosition, input.sceneGeneration, -1.0f, 1.0f,
+                                                 out.deferredHasMotionVectors));
       } else if (pw.screenProbeEnabled) {
         if (pw.lastSceneGeneration != input.sceneGeneration || pw.lastCameraIdentity != input.cameraIdentity ||
             (pw.hasPreviousViewProj &&
@@ -1167,7 +1226,8 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
       const bool hasPrevSpec = sg.hasPreviousViewProj && !sg.resetHistoryPending && sg.historyInitialized[1U - sg.next];
       sg.writeParams(sg.makeParams(out.beautyCamera.view, out.beautyCamera.projection, prevClipFromView,
                                    out.beautyCamera.worldPosition, std::exp2(input.effects.exposureCompensationEv),
-                                   hasWorldCache, hasFarCascade, hasSky, hasPrevSpec, hasPrevColor));
+                                   hasWorldCache, hasFarCascade, hasSky, hasPrevSpec, hasPrevColor, -1.0f,
+                                   out.deferredHasMotionVectors));
       out.deferredSpecularComposePush =
           sg.makeComposePush(out.beautyCamera.projection, input.hasEnvironment, out.ambientOcclusion.has_value(),
                              input.effects.blackSkyBackground, out.specularGiDebugMode);
@@ -1206,6 +1266,7 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
   std::optional<DeferredDiffuseGiInput> deferredGi;
   std::optional<DeferredProbeWorldGiInput> deferredProbeWorldGi;
   std::optional<DeferredSpecularGiInput> deferredSpecularGi;
+  std::optional<DeferredMotionVectorsInput> deferredMotion;
   std::optional<DeferredFrameInput> deferredBuilt;
   if (!bindings.deferredOverride && prepared.deferredActive && view.deferredLive.resolve) {
     if (prepared.deferredHasProbeWorldGi && view.deferredLive.probeWorld.ready()) {
@@ -1243,13 +1304,22 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
     rhi::HdrColorTarget* deferredBlendTarget =
         view.deferredLive.blend ? view.deferredLive.blend.get()
                                 : (view.deferredLive.hasBlend ? view.hdrColorTarget.get() : nullptr);
+    if (prepared.deferredHasMotionVectors && view.deferredLive.motion.ready() && !view.deferredMotionDraws.empty()) {
+      deferredMotion.emplace(DeferredMotionVectorsInput{
+          .target = *view.deferredLive.motion.target,
+          .cameraUniform = *view.deferredLive.motion.cameraUniform,
+          .jointPaletteBuffer = bindings.skinJointPaletteBuffer,
+          .draws = view.deferredMotionDraws,
+      });
+    }
     deferredBuilt.emplace(DeferredFrameInput{
         records, *view.deferredLive.resolve, *view.deferredLive.sampler, prepared.deferredConstants,
         deferredBlendTarget, view.deferredLive.copy.get(), true, receivers,
         deferredGi ? &*deferredGi : nullptr,
         deferredProbeWorldGi ? &*deferredProbeWorldGi : nullptr,
         deferredSpecularGi ? &*deferredSpecularGi : nullptr,
-        blendGi});
+        blendGi,
+        deferredMotion ? &*deferredMotion : nullptr});
   }
   const DeferredFrameInput* deferredInput =
       bindings.deferredOverride ? bindings.deferredOverride : (deferredBuilt ? &*deferredBuilt : nullptr);
@@ -1345,7 +1415,13 @@ void SceneRenderPipeline::commitLiveView(SceneRenderView& view, const PreparedLi
     view.deferredLive.gi.frameIndex = 0;
     view.deferredLive.probeWorld.resetScreenHistory();
     view.deferredLive.specularGi.resetHistory();
+    view.motionTracker.reset();
     return;
+  }
+  if (prepared.deferredActive && view.deferredLive.motion.ready()) {
+    view.motionTracker.commitStaged();
+  } else {
+    view.motionTracker.reset();
   }
   if (prepared.deferredActive && view.deferredLive.ao.deferredFullRes && view.deferredLive.ao.halfImage) {
     auto& ao = view.deferredLive.ao;
@@ -1415,6 +1491,8 @@ bool SceneRenderPipeline::resetViewForSceneReload(SceneRenderView& view, bool ha
   view.deferredLive.retire();
   view.deferredBlendGiPipelines.clear();
   view.deferredBlendGiDraws.clear();
+  view.motionTracker.reset();
+  view.deferredMotionDraws.clear();
   view.deferredKey.reset();
   view.deferredLiveBytes = 0;
   view.depthOfField = {};

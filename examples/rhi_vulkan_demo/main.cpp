@@ -47,6 +47,8 @@ namespace {
       return "NoSuitablePhysicalDevice";
     case DeviceCreateError::DeviceCreationFailed:
       return "DeviceCreationFailed";
+    case DeviceCreateError::DynamicRenderingUnavailable:
+      return "DynamicRenderingUnavailable";
   }
   return "(unrecognized DeviceCreateError)";
 }

@@ -1,4 +1,5 @@
 #include <atlantis/runtime/bootstrap_config.h>
+#include "../../src/runtime/sha256_internal.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -148,4 +149,22 @@ TEST_CASE("shaderManifestPath satisfies shadow, bloom, and environment shader bo
   CHECK(validateEnvironmentBootstrapConfig(config).isErr());
   config.environmentMetadataPath = "studio.meta";
   CHECK(validateEnvironmentBootstrapConfig(config).isOk());
+}
+
+TEST_CASE("BootstrapConfig headless defaults and FIPS 180-4 SHA-256 test vectors (Spec 0327 R4/R5)",
+          "[runtime][bootstrap][sha256]") {
+  BootstrapConfig config;
+#if defined(__linux__) && !defined(__ANDROID__)
+  CHECK(config.headless);
+#else
+  CHECK_FALSE(config.headless);
+#endif
+  CHECK(config.headlessColorFormat == atlantis::rhi::Format::Rgba8Unorm);
+
+  CHECK(atlantis::runtime::detail::sha256Hex("") ==
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  CHECK(atlantis::runtime::detail::sha256Hex("abc") ==
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  CHECK(atlantis::runtime::detail::sha256Hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") ==
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
 }

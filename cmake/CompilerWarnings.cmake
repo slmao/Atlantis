@@ -7,5 +7,10 @@ if(MSVC)
   # em dash in a comment) as an error under /WX.
   target_compile_options(atlantis_compiler_warnings INTERFACE /W4 /WX /utf-8)
 else()
-  target_compile_options(atlantis_compiler_warnings INTERFACE -Wall -Wextra -Werror)
+  # GCC -Wextra warns on C++20 designated initializers and emits -O3 std::optional false positives (GCC PR 80635).
+  target_compile_options(atlantis_compiler_warnings INTERFACE
+    -Wall -Wextra -Werror
+    $<$<CXX_COMPILER_ID:GNU>:-Wno-missing-field-initializers>
+    $<$<CXX_COMPILER_ID:GNU>:-Wno-maybe-uninitialized>
+  )
 endif()

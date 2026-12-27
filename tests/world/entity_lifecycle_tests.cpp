@@ -11,7 +11,6 @@
 
 using atlantis::AssertFailureInfo;
 using atlantis::world::EntityId;
-using atlantis::world::EntityLifecycleTestAccess;
 using atlantis::world::kInvalidEntityId;
 using atlantis::world::World;
 using atlantis::world::WorldError;
@@ -30,6 +29,8 @@ struct EntityLifecycleTestAccess {
   }
 };
 }  // namespace atlantis::world
+
+using atlantis::world::EntityLifecycleTestAccess;
 
 // V1
 TEST_CASE("createEntity() always succeeds and returns a valid handle; the first entity gets index 0, generation 0",
@@ -159,6 +160,8 @@ static_assert(!std::is_copy_constructible_v<World>);
 static_assert(!std::is_move_assignable_v<World>);
 static_assert(!std::is_copy_assignable_v<World>);
 }  // namespace atlantis::world
+
+using atlantis::world::EntityLifecycleTestAccess;
 
 // V13 (by-value access): every public getter returns a plain value, never a reference/pointer.
 static_assert(!std::is_reference_v<decltype(std::declval<const World&>().getLocalTransform(kInvalidEntityId))> &&

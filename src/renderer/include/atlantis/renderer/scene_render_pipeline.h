@@ -185,7 +185,7 @@ struct ViewContactShadowSettings {
   float distanceScale = 0.012f;
 };
 
-// Spec 0332 / ADR 0366: DeferredResolve shoreline wetness band parameters (heightMeters <= 0 disables).
+// Spec 0335 / ADR 0369: DeferredResolve shoreline wetness band parameters (heightMeters <= 0 disables).
 struct ViewWaterWetnessSettings {
   float waterLevelY = 0.0f;
   float heightMeters = 0.0f;
@@ -197,7 +197,7 @@ struct ViewWaterWetnessSettings {
   float maxZ = 0.0f;
 };
 
-// Spec 0332 / ADR 0366: horizontal water plane request driving water-only planar reflection.
+// Spec 0335 / ADR 0369: horizontal water plane request driving water-only planar reflection.
 struct WaterPlanarRequest {
   PlanarSurface surface{};
   std::array<float, 16> surfaceToWorld{};
@@ -391,6 +391,45 @@ struct DeferredAoDraws {
   DeferredAoDepth depthMode = DeferredAoDepth::None;
 };
 
+// Spec 0332 / ADR 0366: per-stride/mask/texture cache and RG16F target for selective DynamicMotionVectors.
+struct MotionPipelineKey {
+  std::uint32_t strideBytes = 0;
+  std::uint32_t uvOffsetBytes = 0;
+  bool skinned = false;
+  bool alphaMask = false;
+  const rhi::SampledTexture* texture = nullptr;
+  const rhi::Sampler* sampler = nullptr;
+  rhi::CullMode cullMode = rhi::CullMode::None;
+  friend bool operator==(const MotionPipelineKey&, const MotionPipelineKey&) = default;
+};
+
+struct MotionPipelineKeyHash {
+  std::size_t operator()(const MotionPipelineKey& k) const noexcept {
+    std::size_t h = static_cast<std::size_t>(k.strideBytes) ^ (static_cast<std::size_t>(k.uvOffsetBytes) << 16U);
+    h ^= (k.skinned ? 1U : 0U) | (k.alphaMask ? 2U : 0U) | (static_cast<std::size_t>(k.cullMode) << 2U);
+    h ^= std::hash<const void*>{}(k.texture) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+    h ^= std::hash<const void*>{}(k.sampler) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+    return h;
+  }
+};
+
+using MotionPipelineCache = std::unordered_map<MotionPipelineKey, std::unique_ptr<rhi::Pipeline>, MotionPipelineKeyHash>;
+
+struct DeferredMotionResources {
+  std::unique_ptr<rhi::HdrColorTarget> target;
+  std::unique_ptr<rhi::Buffer> cameraUniform;
+  MotionPipelineCache pipelines;
+  std::vector<std::uint32_t> rigidVertSpirv;
+  std::vector<std::uint32_t> rigidFragSpirv;
+  std::vector<std::uint32_t> maskFragSpirv;
+  std::vector<std::uint32_t> skinnedVertSpirv;
+  std::uint64_t bytes = 0;
+  bool shadersLoaded = false;
+
+  [[nodiscard]] bool ready() const noexcept { return target != nullptr && cameraUniform != nullptr; }
+  void retire() { *this = {}; }
+};
+
 struct DeferredTargets {
   std::array<std::unique_ptr<rhi::HdrColorTarget>, 3> records;
   std::unique_ptr<rhi::Texture> depth;
@@ -403,6 +442,7 @@ struct DeferredTargets {
   DeferredGiResources gi;
   ProbeWorldGiResources probeWorld;
   SpecularGiResources specularGi;
+  DeferredMotionResources motion;
   std::uint64_t imageBytes = 0;
   std::uint64_t depthBytes = 0;
 
@@ -410,6 +450,7 @@ struct DeferredTargets {
     ao.retire();
     probeWorld.retire();
     specularGi.retire();
+    motion.retire();
     *this = {};
   }
 };
@@ -587,6 +628,10 @@ struct SceneRenderView {
   std::vector<rhi::Pipeline*> skinnedMaskShadowPipelinesByDrawItem;
   // Spec 0330 / ADR 0364: extra full-res RGBA16F transient slot for Forward ping-pong aliasing.
   std::unique_ptr<rhi::HdrColorTarget> transientHdrExtra;
+  // Spec 0332 / ADR 0366: per-view motion vector history tracker and per-frame dynamic draw scratch.
+  MotionVectorTracker motionTracker;
+  std::vector<MotionTrackedCandidate> motionCandidatesScratch;
+  std::vector<DeferredMotionDrawItem> deferredMotionDraws;
 
   void retire() noexcept {
     bloomTargets.reset();
@@ -623,6 +668,9 @@ struct SceneRenderView {
     deferredLiveMaterials.clear();
     deferredBlendGiPipelines.clear();
     deferredBlendGiDraws.clear();
+    motionTracker.reset();
+    motionCandidatesScratch.clear();
+    deferredMotionDraws.clear();
     deferredLive.retire();
     deferredAoDraws = {};
     deferredKey.reset();
@@ -662,7 +710,7 @@ struct LiveViewPrepareInput {
   bool hasDirectionalLight = false;
   std::optional<ViewLocalShadowLight> localShadowLight;
   const PlanarSurface* planarSurface = nullptr;
-  // Spec 0332 / ADR 0366: optional water-only planar reflection request (ignored if planarSurface is active).
+  // Spec 0335 / ADR 0369: optional water-only planar reflection request (ignored if planarSurface is active).
   const WaterPlanarRequest* waterPlanar = nullptr;
   const LodCameraParams* lodCamera = nullptr;
   std::span<DrawItem> drawItems;
@@ -715,6 +763,7 @@ struct PreparedLiveView {
   SpecularGiDebugMode specularGiDebugMode = SpecularGiDebugMode::Final;
   SpecularComposePush deferredSpecularComposePush{};
   bool deferredHasSpecularGi = false;
+  bool deferredHasMotionVectors = false;
   std::optional<std::array<float, 16>> primaryFrustumClip;
 };
 
@@ -852,7 +901,9 @@ class SceneRenderPipeline {
 
   [[nodiscard]] std::string_view buildDeferredTargets(DeferredTargets& target, rhi::Extent2D extent, bool blend,
                                                       unsigned lighting, std::uint64_t room, bool isolated,
-                                                      DeferredAoDepth ao, std::uint64_t ordinaryDepthBytes);
+                                                      DeferredAoDepth ao, std::uint64_t ordinaryDepthBytes,
+                                                      bool wantsMotion = false);
+  [[nodiscard]] rhi::Pipeline* resolveDeferredMotionPipeline(DeferredMotionResources& motion, const DrawItem& item);
   [[nodiscard]] std::uint64_t prepareDeferredGi(DeferredGiResources& target, rhi::Extent2D extent, std::uint64_t room,
                                                 bool ao, bool isolated);
   static void classifyDeferredAo(DeferredAoDraws& draws, std::span<const DrawItem> items, const ViewCameraState& camera,

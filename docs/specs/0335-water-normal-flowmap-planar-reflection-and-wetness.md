@@ -1,11 +1,11 @@
-# Spec 0332: Realistic Water — Ripple Normals, Flowmap, Planar Reflection & Shore Wetness
+# Spec 0335: Realistic Water — Ripple Normals, Flowmap, Planar Reflection & Shore Wetness
 
-- **Status:** Approved (slmao, 2026-12-27) | **Author:** slmao | **Created:** 2026-12-27
-- **Plan:** [Plan 0332](../plans/0332-water-normal-flowmap-planar-reflection-and-wetness.md) | **ADR:** [ADR 0366](../adr/0366-water-planar-reflection-flowmap-normals-and-shore-wetness.md) (`Accepted`)
+- **Status:** Approved (slmao, 2026-12-27; renumbered from 0332/0366 on merge with `main`) | **Author:** slmao | **Created:** 2026-12-27
+- **Plan:** [Plan 0335](../plans/0335-water-normal-flowmap-planar-reflection-and-wetness.md) | **ADR:** [ADR 0369](../adr/0369-water-planar-reflection-flowmap-normals-and-shore-wetness.md) (`Accepted`)
 
 ## Summary
 
-Extends Atlantis water ([Spec 0281](0281-water-surface-rendering-pass.md), [0321](0321-water-surface-ssr-ibl-reflection-and-ripples.md), [0325](0325-water-and-transparent-surface-gi.md)) with: (1) mipmapped dual-layer ripple normal maps (built-in 256×256 tileable fallback) + Valve dual-phase flowmap advection & shallow caustics; (2) half-res oblique-clipped planar reflection reusing `planar_reflection`; (3) push-constant shoreline wetness band in `DeferredResolve`; and (4) additive C ABI `v1.26` + C# SDK bindings with zero legacy regression.
+Extends Atlantis water ([Spec 0281](0281-water-surface-shoreline-foam-and-animated-ripples.md), [0321](0321-water-surface-ssr-ibl-reflection-and-ripples.md), [0325](0325-water-and-transparent-surface-gi.md)) with: (1) mipmapped dual-layer ripple normal maps (built-in 256×256 tileable fallback) + Valve dual-phase flowmap advection & shallow caustics; (2) half-res oblique-clipped planar reflection reusing `planar_reflection`; (3) push-constant shoreline wetness band in `DeferredResolve`; and (4) additive C ABI `v1.27` + C# SDK bindings with zero legacy regression.
 
 ## Goals / Non-Goals
 
@@ -32,13 +32,13 @@ Extends Atlantis water ([Spec 0281](0281-water-surface-rendering-pass.md), [0321
 - **R5 — Shoreline Wetness (`DeferredResolve`):**
   - Expand `DeferredFrameConstants` `96 B → 128 B`: `waterWetnessParams` (`waterLevelY, heightMeters, darkening, roughnessCap`) + `waterWetnessBounds` (`minX, minZ, maxX, maxZ`), sourced from `WaterHost::primaryWetnessState()`.
   - Before lighting in `resolve.slang` (`heightMeters > 0`): compute smooth XZ containment × vertical band `1 - smoothstep(0, h, max(y - waterY, 0))` × breakup noise × `(1 - metallic)` × upward-slope factor; darken `baseColor` and cap-lerp `roughness`.
-- **R6 — Additive C ABI `v1.26` & C# SDK:**
-  - Bump `ATLANTIS_CAPI_VERSION_MINOR = 26u`; add `AtlantisWaterSurfaceV3`, `atlantis_rt_set_water_surfaces_v3`, `atlantis_rt_register_water_texture_rgba8`, `atlantis_rt_release_water_texture`.
+- **R6 — Additive C ABI `v1.27` & C# SDK:**
+  - Bump `ATLANTIS_CAPI_VERSION_MINOR = 27u`; add `AtlantisWaterSurfaceV3`, `atlantis_rt_set_water_surfaces_v3`, `atlantis_rt_register_water_texture_rgba8`, `atlantis_rt_release_water_texture`.
   - Extend `Atlantis.Engine.WaterSurface` (optional trailing defaults `0.0` / `0`), add `CreateRealisticRiver` preset, and add texture registration on `IWaterView`.
 
 ## Architectural Impact
 
-Extends water GPU structs/samplers, generalizes `PlanarReflectionInput` for water-only targets, fills `DeferredFrameConstants` to `128 B`, and adds C ABI `v1.26`. Rationale in [ADR 0366](../adr/0366-water-planar-reflection-flowmap-normals-and-shore-wetness.md).
+Extends water GPU structs/samplers, generalizes `PlanarReflectionInput` for water-only targets, fills `DeferredFrameConstants` to `128 B`, and adds C ABI `v1.27`. Rationale in [ADR 0369](../adr/0369-water-planar-reflection-flowmap-normals-and-shore-wetness.md).
 
 ## Verification & Risks
 

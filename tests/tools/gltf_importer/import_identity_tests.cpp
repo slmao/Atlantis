@@ -264,9 +264,12 @@ TEST_CASE("The real atlantis_gltf_importer produces byte-identical output across
                1);
 
   const auto run = [&](const fs::path& out) {
-    const std::string command = "\"\"" + std::string(ATLANTIS_GLTF_IMPORTER_EXECUTABLE) + "\" --input=\"" +
-                                input.string() + "\" --content-root=\"" + content.string() + "\" --output-dir=\"" +
-                                out.string() + "\" --name=t --catalog-source=\"" + catalog.string() + "\"\"";
+    std::string command = "\"" + std::string(ATLANTIS_GLTF_IMPORTER_EXECUTABLE) + "\" --input=\"" +
+                          input.string() + "\" --content-root=\"" + content.string() + "\" --output-dir=\"" +
+                          out.string() + "\" --name=t --catalog-source=\"" + catalog.string() + "\"";
+#ifdef _WIN32
+    command = "\"" + command + "\"";
+#endif
     return std::system(command.c_str());
   };
   REQUIRE(run(dir / "out_a") == 0);

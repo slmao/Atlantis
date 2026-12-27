@@ -73,7 +73,8 @@ struct Resources {
 };
 
 [[nodiscard]] std::optional<Resources> createResources() {
-  auto deviceResult = atlantis::vulkan_backend::createDevice({.applicationName = "Atlantis GPU canary"});
+  auto deviceResult = atlantis::vulkan_backend::createDevice(
+      {.applicationName = "Atlantis GPU canary", .enablePresentation = false});
   if (deviceResult.isErr()) {
     std::cerr << "atlantis_runtime: --canary: no Vulkan device could be created\n";
     return std::nullopt;

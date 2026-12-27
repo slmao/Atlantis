@@ -47,6 +47,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#elif defined(__linux__)
+#include <unistd.h>
 #endif
 
 // Plan 0013 Section D9: the four ATLANTIS_RUNTIME_* macros are supplied
@@ -102,6 +104,15 @@ namespace {
   const std::filesystem::path sdkRoot = std::filesystem::path(buf).parent_path().parent_path();
   std::error_code ec;
   if (std::filesystem::is_regular_file(sdkRoot / "sdk_manifest.json", ec)) return sdkRoot;
+#elif defined(__linux__)
+  std::string buf(4096, '\0');
+  const ssize_t len = ::readlink("/proc/self/exe", buf.data(), buf.size() - 1);
+  if (len > 0) {
+    buf.resize(static_cast<std::size_t>(len));
+    const std::filesystem::path sdkRoot = std::filesystem::path(buf).parent_path().parent_path();
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(sdkRoot / "sdk_manifest.json", ec)) return sdkRoot;
+  }
 #endif
   return std::nullopt;
 }
@@ -297,6 +308,15 @@ int main(int argc, char** argv) {
   if (cliResult.noPickGeometry) config.retainPickGeometry = false;
   // Spec 0064 / ADR-0126 D1, D2: the Runtime's window as a child of a host's.
   config.parentWindow = cliResult.parentWindow;
+  config.headless = cliResult.headless;
+#if defined(__linux__) && !defined(__ANDROID__)
+  // Stage 1 Linux builds are headless-only (Spec 0327 / ADR 0361 D4).
+  if (cliResult.editor || cliResult.parentWindow.has_value()) {
+    std::cerr << "atlantis_runtime: --editor and --parent-window are unsupported on Stage 1 headless Linux builds\n";
+    return toProcessExitCode(RuntimeExitReason::InitializationFailed);
+  }
+  config.headless = true;
+#endif
 
   // Spec 0059 / ADR-0117 D1: the benchmark owns its whole run, including the
   // application's creation, so it can set the window size before the window exists.

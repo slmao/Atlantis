@@ -6,8 +6,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <unordered_map>
+#include <vector>
 
 namespace atlantis::rhi {
+class Buffer;
 class HdrColorTarget;
 class Pipeline;
 class Sampler;
@@ -17,6 +20,9 @@ namespace atlantis::renderer {
 
 struct DeferredProbeWorldGiInput;
 struct DeferredSpecularGiInput;
+struct DrawItem;
+class Material;
+class Mesh;
 struct ScreenSpaceDiffuseGiConstants;
 
 enum class RenderPath { Forward, Deferred };
@@ -28,7 +34,7 @@ struct DeferredFrameConstants {
   std::uint32_t padding = 0;
   // Spec 0315 / ADR 0349: x=strength [0,1], y=lengthMeters, z=thicknessMeters, w=distanceScale.
   std::array<float, 4> contactShadowParams{0.0f, 0.8f, 0.25f, 0.012f};
-  // Spec 0332 / ADR 0366: shoreline wetness band (y <= 0 disables cleanly).
+  // Spec 0335 / ADR 0369: shoreline wetness band (y <= 0 disables cleanly).
   std::array<float, 4> waterWetnessParams{0.0f, 0.0f, 0.45f, 0.16f};
   std::array<float, 4> waterWetnessBounds{0.0f, 0.0f, 0.0f, 0.0f};
 };
@@ -62,6 +68,127 @@ struct DeferredDiffuseGiInput {
   const DeferredDiffuseGiConstants& constants;
 };
 
+// Spec 0332 / ADR 0366: Selective RG16F screen-space motion vectors for moving rigid & GPU-skinned meshes.
+inline constexpr std::uint32_t kMotionFlagTeleportReset = 1U << 0;
+inline constexpr std::uint32_t kMotionFlagAlphaMask = 1U << 1;
+
+struct MotionCameraUniformGpu {
+  std::array<float, 16> currView{};
+  std::array<float, 16> currProjection{};
+  std::array<float, 16> currUnjitteredViewProj{};
+  std::array<float, 16> prevUnjitteredViewProj{};
+};
+static_assert(sizeof(MotionCameraUniformGpu) == 256);
+
+struct MotionDrawPushConstants {
+  std::array<float, 4> currObjRow0{};
+  std::array<float, 4> currObjRow1{};
+  std::array<float, 4> currObjRow2{};
+  std::array<float, 4> prevObjRow0{};
+  std::array<float, 4> prevObjRow1{};
+  std::array<float, 4> prevObjRow2{};
+  std::uint32_t currJointBase = 0;
+  std::uint32_t prevJointBase = 0;
+  float alphaCutoff = 0.0f;
+  float baseColorAlpha = 1.0f;
+  std::uint32_t flags = 0;
+  std::array<std::uint32_t, 3> pad{};
+};
+static_assert(sizeof(MotionDrawPushConstants) == 128);
+
+struct DeferredMotionDrawItem {
+  const Mesh* mesh = nullptr;
+  const Material* material = nullptr;
+  rhi::Pipeline* pipeline = nullptr;
+  const rhi::Buffer* skinBuffer = nullptr;
+  MotionDrawPushConstants push{};
+};
+
+struct DeferredMotionVectorsInput {
+  rhi::HdrColorTarget& target;
+  rhi::Buffer& cameraUniform;
+  rhi::Buffer* jointPaletteBuffer = nullptr;
+  std::span<const DeferredMotionDrawItem> draws{};
+};
+
+struct MotionTrackedCandidate {
+  std::size_t drawIndex = 0;
+  std::array<float, 16> prevObjectToWorld{};
+  std::uint32_t currJointBase = 0;
+  std::uint32_t prevJointBase = 0;
+  bool teleported = false;
+};
+
+class MotionVectorTracker {
+ public:
+  void reset() noexcept {
+    prevBodies_.clear();
+    stagedBodies_.clear();
+    hasStaged_ = false;
+    hasPrevCamera_ = false;
+    tick_ = 0;
+  }
+
+  // Evaluates moving rigid/skinned opaque/Mask draws against last committed frame without mutating history.
+  [[nodiscard]] bool evaluate(std::span<const DrawItem> items,
+                              const std::array<float, 16>& currView,
+                              const std::array<float, 16>& currWorld,
+                              std::uint64_t sceneGeneration,
+                              std::uint64_t cameraIdentity,
+                              std::array<float, 16>& outPrevUnjitteredViewProj,
+                              std::vector<MotionTrackedCandidate>& outCandidates) const;
+
+  // Captures current frame transforms/camera for atomic commit once submission succeeds.
+  void stage(std::span<const DrawItem> items,
+             const std::array<float, 16>& currUnjitteredViewProj,
+             const std::array<float, 16>& currView,
+             const std::array<float, 16>& currWorld,
+             std::uint64_t sceneGeneration,
+             std::uint64_t cameraIdentity);
+
+  // Commits staged frame history after successful submit().
+  void commitStaged() noexcept;
+
+  // Direct stage + commit helper for unit tests and standalone callers.
+  void commit(std::span<const DrawItem> items,
+              const std::array<float, 16>& currUnjitteredViewProj,
+              const std::array<float, 16>& currView,
+              const std::array<float, 16>& currWorld,
+              std::uint64_t sceneGeneration,
+              std::uint64_t cameraIdentity) {
+    stage(items, currUnjitteredViewProj, currView, currWorld, sceneGeneration, cameraIdentity);
+    commitStaged();
+  }
+
+  [[nodiscard]] bool hasPrevCamera() const noexcept { return hasPrevCamera_; }
+  [[nodiscard]] std::size_t trackedBodyCount() const noexcept { return prevBodies_.size(); }
+
+ private:
+  struct PrevEntry {
+    std::array<float, 16> objectToWorld{};
+    std::uint64_t lastSeenTick = 0;
+  };
+  struct StagedBody {
+    std::uint64_t bodyId = 0;
+    std::array<float, 16> objectToWorld{};
+  };
+  std::unordered_map<std::uint64_t, PrevEntry> prevBodies_;
+  std::vector<StagedBody> stagedBodies_;
+  std::array<float, 16> stagedUnjitteredViewProj_{};
+  std::array<float, 16> stagedView_{};
+  std::array<float, 16> stagedWorld_{};
+  std::uint64_t stagedSceneGeneration_ = 0;
+  std::uint64_t stagedCameraIdentity_ = 0;
+  bool hasStaged_ = false;
+  std::array<float, 16> prevUnjitteredViewProj_{};
+  std::array<float, 16> prevView_{};
+  std::array<float, 16> prevWorld_{};
+  std::uint64_t sceneGeneration_ = 0;
+  std::uint64_t cameraIdentity_ = 0;
+  std::uint64_t tick_ = 0;
+  bool hasPrevCamera_ = false;
+};
+
 // Borrowed per-frame view into a prepared Deferred G-buffer and resolve state.
 // Renderer borrows these only during RenderGraph recording on the frame thread.
 struct DeferredFrameInput {
@@ -78,6 +205,8 @@ struct DeferredFrameInput {
   const DeferredSpecularGiInput* specularGi = nullptr;
   // Spec 0320 / ADR 0354: per-draw-item WorldProbe GI pipelines for eligible MaterialAlphaMode::Blend draws.
   std::span<rhi::Pipeline* const> blendGiPipelines{};
+  // Spec 0332 / ADR 0366: optional selective RG16F motion vectors pass (skipped when draws is empty).
+  const DeferredMotionVectorsInput* motionVectors = nullptr;
 };
 
 }  // namespace atlantis::renderer

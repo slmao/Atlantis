@@ -1,0 +1,20 @@
+{
+  "name": "tidefront-threejs-baseline",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "test": "node --experimental-strip-types tests/smoke.ts",
+    "export-bundle": "node --experimental-strip-types observer/export_bundle.ts"
+  },
+  "dependencies": {
+    "three": "0.174.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.13.10",
+    "@types/three": "0.174.0",
+    "typescript": "5.8.2"
+  }
+}

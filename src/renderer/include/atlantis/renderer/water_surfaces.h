@@ -34,7 +34,7 @@ struct WaterSurfaceGpuRecord {
   std::array<float, 4> lightingAndTime{0.08f, 1.35f, 0.0f, 0.14f};
   // x: reflectionStrength [0,1], y: reflectionMaxDistance (>0), z: reflectionThickness (>0), w: reflectionDistortion [0,1]
   std::array<float, 4> reflectionParams{0.0f, 60.0f, 1.2f, 0.35f};
-  // Spec 0332 / ADR 0366: ripple normal map, flowmap, planar reflection & shallow caustics.
+  // Spec 0335 / ADR 0369: ripple normal map, flowmap, planar reflection & shallow caustics.
   std::array<float, 4> normalMapParams{0.18f, 0.0f, 1.73f, 0.45f};         // scale, strength, detailScale, flowSpeed
   std::array<float, 4> flowMapParams{0.0f, 0.25f, 0.0f, 0.0f};             // flowStrength, cycleSpeed, foamBoost, causticsStrength
   std::array<float, 4> planarAndCausticsParams{0.0f, 0.035f, 0.45f, 0.0f}; // planarStrength, planarDistortion, causticsScale, pad
@@ -71,7 +71,7 @@ static_assert(offsetof(WaterSurfacePushConstants, inverseExtent) == 64);
 static_assert(offsetof(WaterSurfacePushConstants, firstInstance) == 72);
 static_assert(offsetof(WaterSurfacePushConstants, planarScreenToUv) == 80);
 
-// Contiguous water instance batch sharing one (normalMap, flowMap) descriptor set (Spec 0332 / ADR 0366).
+// Contiguous water instance batch sharing one (normalMap, flowMap) descriptor set (Spec 0335 / ADR 0369).
 struct WaterSurfaceBatch {
   std::uint32_t firstInstance = 0;
   std::uint32_t instanceCount = 0;
@@ -105,7 +105,7 @@ struct WaterSurfacesInput {
   std::uint32_t instanceCount = 0;
   // Spec 0325 / ADR 0359: optional GI-enabled water pipeline (fragmentStorageBufferCount = 3).
   rhi::Pipeline* waterGiPipeline = nullptr;
-  // Spec 0332 / ADR 0366: ripple normal map, flowmap, and planar reflection bindings (slots 4..6).
+  // Spec 0335 / ADR 0369: ripple normal map, flowmap, and planar reflection bindings (slots 4..6).
   const rhi::Sampler* repeatLinearSampler = nullptr;
   const rhi::SampledTexture* defaultNormalMap = nullptr;
   const rhi::SampledTexture* defaultFlowMap = nullptr;

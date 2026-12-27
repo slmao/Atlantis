@@ -494,9 +494,9 @@ bool AudioHost::playSfx(std::uint32_t clipId, float volume, float pitch, float p
   const auto it = impl_->clips.find(clipId);
   if (it == impl_->clips.end()) return false;
 
-  const float clampedVol = std::clamp(volume, 0.0f, 2.0f);
-  const float clampedPitch = std::clamp(pitch, 0.25f, 4.0f);
-  const float clampedPan = std::clamp(pan, -1.0f, 1.0f);
+  [[maybe_unused]] const float clampedVol = std::clamp(volume, 0.0f, 2.0f);
+  [[maybe_unused]] const float clampedPitch = std::clamp(pitch, 0.25f, 4.0f);
+  [[maybe_unused]] const float clampedPan = std::clamp(pan, -1.0f, 1.0f);
 #ifdef _WIN32
   if (impl_->hasHardwareDevice && impl_->xaudio != nullptr) {
     impl_->reapFinishedSfx();

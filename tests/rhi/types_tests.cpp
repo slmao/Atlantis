@@ -379,9 +379,16 @@ TEST_CASE("Spec 0256 RHI types: compute states, device-local RW storage, and fra
 
   const PipelineCreateParams pipeDefaults{};
   REQUIRE(pipeDefaults.fragmentStorageBufferCount == 0U);
+  REQUIRE(pipeDefaults.depthCompareOp == atlantis::rhi::DepthCompareOp::Less);
   REQUIRE(atlantis::rhi::kFragmentStorageBufferBaseBinding == 10U);
   REQUIRE(atlantis::rhi::kMaxFragmentStorageBuffers == 4U);
-  REQUIRE(atlantis::rhi::kMaxComputeBindings == 16U);
+  REQUIRE(atlantis::rhi::kMaxComputeBindings == 20U);
+
+  const atlantis::rhi::HdrColorTargetCreateParams hdrRgba{.extent = {64, 64}};
+  const atlantis::rhi::HdrColorTargetCreateParams hdrRg{.extent = {64, 64}, .format = atlantis::rhi::HdrFormat::Rg16Float};
+  REQUIRE(hdrRgba.format == atlantis::rhi::HdrFormat::Rgba16Float);
+  REQUIRE(hdrRg.format == atlantis::rhi::HdrFormat::Rg16Float);
+  REQUIRE_FALSE(hdrRgba == hdrRg);
 
   const ComputeCapabilities caps{};
   REQUIRE_FALSE(caps.supported);

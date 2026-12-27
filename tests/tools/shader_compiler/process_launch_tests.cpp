@@ -16,6 +16,7 @@ namespace {
 // Windows), never a plain "cmd.exe" left for launchProcess()'s own
 // std::filesystem::exists() check to reject -- COMSPEC already gives an
 // absolute path.
+#if defined(_WIN32)
 [[nodiscard]] std::filesystem::path resolveCmdExe() {
   char* rawValue = nullptr;
   std::size_t length = 0;
@@ -25,6 +26,7 @@ namespace {
   REQUIRE(owned != nullptr);
   return std::filesystem::path(owned.get());
 }
+#endif
 
 }  // namespace
 
@@ -73,29 +75,39 @@ TEST_CASE("quoteArgument() follows the standard Windows/MSVC argument-quoting co
 
 TEST_CASE("launchProcess() a genuinely nonexistent executable path is ExecutableNotFound",
           "[tools][shader_compiler][process_launch]") {
+#if defined(_WIN32)
   const auto result = launchProcess("Z:\\this\\path\\does\\not\\exist.exe", {});
+#else
+  const auto result = launchProcess("/nonexistent/atlantis/does_not_exist", {});
+#endif
   REQUIRE(result.isErr());
   REQUIRE(result.error() == ProcessLaunchError::ExecutableNotFound);
 }
 
-TEST_CASE("launchProcess() end-to-end happy path via cmd.exe", "[tools][shader_compiler][process_launch]") {
-  const auto cmdExe = resolveCmdExe();
+TEST_CASE("launchProcess() end-to-end happy path via host shell", "[tools][shader_compiler][process_launch]") {
+#if defined(_WIN32)
+  const auto shell = resolveCmdExe();
+  const std::string flag = "/c";
+#else
+  const std::filesystem::path shell{"/bin/sh"};
+  const std::string flag = "-c";
+#endif
 
   SECTION("a zero exit code is captured correctly") {
-    const auto result = launchProcess(cmdExe, {cmdExe.string(), "/c", "exit 0"});
+    const auto result = launchProcess(shell, {shell.string(), flag, "exit 0"});
     REQUIRE(result.isOk());
     REQUIRE(result.value().exitCode == 0);
   }
 
   SECTION("a nonzero exit code is captured correctly") {
-    const auto result = launchProcess(cmdExe, {cmdExe.string(), "/c", "exit 3"});
+    const auto result = launchProcess(shell, {shell.string(), flag, "exit 3"});
     REQUIRE(result.isOk());
     REQUIRE(result.value().exitCode == 3);
   }
 
   SECTION("stdout and stderr are both captured into the single combined diagnostics field") {
     const auto result =
-        launchProcess(cmdExe, {cmdExe.string(), "/c", "echo out-marker && echo err-marker 1>&2"});
+        launchProcess(shell, {shell.string(), flag, "echo out-marker && echo err-marker 1>&2"});
     REQUIRE(result.isOk());
     REQUIRE(result.value().diagnostics.find("out-marker") != std::string::npos);
     REQUIRE(result.value().diagnostics.find("err-marker") != std::string::npos);

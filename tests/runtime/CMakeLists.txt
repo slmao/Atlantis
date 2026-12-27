@@ -17,8 +17,8 @@ add_compile_definitions(ATLANTIS_ASSET_CATALOG_PATH="${ATLANTIS_ASSET_CATALOG_PA
 add_executable(atlantis_runtime_tests
   deferred_probe_math_tests.cpp
   asset_host_tests.cpp
-  asset_rebuild_host_tests.cpp
-  scene_recovery_store_tests.cpp
+  $<$<BOOL:${WIN32}>:asset_rebuild_host_tests.cpp>
+  $<$<BOOL:${WIN32}>:scene_recovery_store_tests.cpp>
   ../../src/runtime/scene_recovery_store.cpp
   ../../src/runtime/asset_host.cpp
   ../../src/runtime/asset_rebuild_host.cpp
@@ -99,8 +99,8 @@ target_link_libraries(atlantis_runtime_tests
     Atlantis::Authoring  # executable-private recovery store test seam
     Atlantis::Editor
     Catch2::Catch2WithMain
-    ole32
-    bcrypt
+    $<$<BOOL:${WIN32}>:ole32>
+    $<$<BOOL:${WIN32}>:bcrypt>
     atlantis_compiler_warnings
 )
 
@@ -164,7 +164,8 @@ catch_discover_tests(atlantis_runtime_tests DISCOVERY_MODE PRE_TEST)
 # ATLANTIS_RUNTIME_UNLIT_TEXTURED_SHADER_DIR/textured_quad_shaders wiring,
 # already declared below.
 add_executable(atlantis_runtime_gpu_tests
-  runtime_smoke_gpu_tests.cpp
+  headless_runtime_gpu_tests.cpp
+  $<$<BOOL:${WIN32}>:runtime_smoke_gpu_tests.cpp>
   # Plan 0056 M6 (J4): the executable-private editor adapter, compiled here as
   # atlantis_runtime compiles it -- the cli.cpp precedent.
   ../../src/runtime/editor_attachment.cpp
@@ -174,7 +175,7 @@ add_executable(atlantis_runtime_gpu_tests
   pbr_render_gpu_tests.cpp
   # Plan 0057 M5 (P7): the Gameplay SDK against a real Runtime -- the North
   # star, Bistro, batch equivalence and read isolation, fatal VVL.
-  gameplay_sdk_gpu_tests.cpp
+  $<$<BOOL:${WIN32}>:gameplay_sdk_gpu_tests.cpp>
   # Plan 0059 M9 (ADR-0117): runtime_smoke_gpu_tests.cpp's variant and whole-run tests,
   # with the benchmark sources compiled as atlantis_runtime compiles them.
   ../../src/runtime/cli.cpp
@@ -188,15 +189,15 @@ add_executable(atlantis_runtime_gpu_tests
   ../../src/runtime/gate_process_windows.cpp
   ../../src/runtime/gate_set.cpp
   ../../src/runtime/gate_store.cpp
-  gate_process_gpu_tests.cpp
+  $<$<BOOL:${WIN32}>:gate_process_gpu_tests.cpp>
   # Plan 0064 M1 (ADR-0126 D1-D3): the real executable as a child of another process's window.
-  child_window_gpu_tests.cpp
+  $<$<BOOL:${WIN32}>:child_window_gpu_tests.cpp>
   # Plan 0065 M4: the scene reload (ADR-0131).
-  scene_reload_gpu_tests.cpp
+  $<$<BOOL:${WIN32}>:scene_reload_gpu_tests.cpp>
   # Plan 0192 M2 (ADR-0233): live RenderDoc frame capture over atlantis_runtime.
-  renderdoc_capture_gpu_tests.cpp
+  $<$<BOOL:${WIN32}>:renderdoc_capture_gpu_tests.cpp>
   # Plan 0194 M4 (ADR-0235): dynamic --catalog / --scene-guid & paired authoring tests.
-  dynamic_catalog_gpu_tests.cpp
+  $<$<BOOL:${WIN32}>:dynamic_catalog_gpu_tests.cpp>
   # Review A1-A5: animation short-clip/reclamation/crowd-cache & capture sync/inactive-filter tests.
   animation_capture_correctness_gpu_tests.cpp
   # Spec 0289 / ADR 0326: dynamic Point/Spot lights, atmosphere override, and hardware-instanced wind sway GPU tests.
@@ -231,7 +232,7 @@ target_link_libraries(atlantis_runtime_gpu_tests
 # configuration-independent, no working-directory dependence.
 target_include_directories(atlantis_runtime_gpu_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/vulkan_backend/src)
 
-if(WIN32)
+if(ATLANTIS_HOST_DESKTOP)
   # Plan 0059 M9: the process-level benchmark test runs the real executable.
   target_compile_definitions(atlantis_runtime_gpu_tests PRIVATE ATLANTIS_RUNTIME_EXECUTABLE="$<TARGET_FILE:atlantis_runtime>"
     # Plan 0060 M5: the gate's process-level tests read the committed policy file.
@@ -342,6 +343,7 @@ endif()
 # document. A windowed RuntimeApplication is one per process, so the fresh
 # start is its own hidden test, run first as a CTest fixture, and the reload
 # test compares against what it recorded.
+if(WIN32)
 add_test(NAME "scene reload fixture: a fresh start on the edited default scene"
   COMMAND atlantis_runtime_gpu_tests "[.reload_fresh]"
   WORKING_DIRECTORY "$<TARGET_FILE_DIR:atlantis_runtime_gpu_tests>")
@@ -352,8 +354,9 @@ add_test(NAME "scene reload: a reload of an edited document equals a fresh start
   WORKING_DIRECTORY "$<TARGET_FILE_DIR:atlantis_runtime_gpu_tests>")
 set_tests_properties("scene reload: a reload of an edited document equals a fresh start on it; applying back releases"
   PROPERTIES FIXTURES_REQUIRED scene_reload_fresh LABELS "gpu")
+endif()
 
-# Spec 0205 / ADR 0246: pure-C11 conformance and live Vulkan tests for atlantis_runtime_capi.
-if(WIN32)
+# Spec 0205 / Spec 0327 / ADR 0246 / ADR 0361: pure-C11 conformance and live Vulkan tests for atlantis_runtime_capi.
+if(ATLANTIS_HOST_DESKTOP)
   add_subdirectory(capi)
 endif()

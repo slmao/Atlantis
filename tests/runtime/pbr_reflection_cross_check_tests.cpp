@@ -160,7 +160,11 @@ struct FieldLayout {
   // workaround: wrap the whole command in one MORE, redundant pair of
   // quotes, so cmd.exe strips that harmless outer pair instead, leaving
   // innerCommand's own quoting intact.
+#ifdef _WIN32
   const std::string command = "\"" + innerCommand + "\"";
+#else
+  const std::string command = innerCommand;
+#endif
   const int rc = std::system(command.c_str());
   return rc == 0 && fs::exists(outputJsonPath);
 }

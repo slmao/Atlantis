@@ -97,13 +97,13 @@ class StderrLogSink final : public atlantis::LogSink {
   return info;
 }
 
-[[nodiscard]] std::optional<std::string> readFile(const std::string& path) {
+[[maybe_unused]] [[nodiscard]] std::optional<std::string> readFile(const std::string& path) {
   std::ifstream in(path, std::ios::binary);
   if (!in) return std::nullopt;
   return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 
-bool writeFile(const std::string& path, const std::string& content) {
+[[maybe_unused]] bool writeFile(const std::string& path, const std::string& content) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   if (!out) return false;
   out << content;

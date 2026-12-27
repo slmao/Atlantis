@@ -123,7 +123,7 @@ public readonly record struct WaterSurface(
             ReflectionThickness: 1.4f,
             ReflectionDistortion: 0.28f);
 
-    // Spec 0332 preset: mipmapped dual-layer ripples, half-res planar reflection, shore wetness band & shallow caustics.
+    // Spec 0335 preset: mipmapped dual-layer ripples, half-res planar reflection, shore wetness band & shallow caustics.
     public static WaterSurface CreateRealisticRiver(
         Vector3 position,
         Vector2 halfExtents,
@@ -183,7 +183,7 @@ public readonly record struct WaterSurface(
             CausticsScale: 0.52f);
 }
 
-// Immediate-mode water surface submission surface exposed on IGameContext.Water (Spec 0281 / 0332).
+// Immediate-mode water surface submission surface exposed on IGameContext.Water (Spec 0281 / 0335).
 public interface IWaterView
 {
     int MaxWaterSurfaces => 16;

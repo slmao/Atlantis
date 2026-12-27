@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using System.Text;
 using Atlantis.Engine;
@@ -30,16 +31,27 @@ public sealed record SceneNodeRecord(
     EntityGuid Guid,
     int? ParentNodeId,
     TransformData LocalTransform,
-    AssetGuid? MeshGuid);
+    AssetGuid? MeshGuid,
+    string TrailingAttributes = "");
 
-// Minimal deterministic parser for atlantis_scene_source_version 7 used for static diff and headless seeding.
+// Strict parser for atlantis_scene_source_version 7 preserving all headers, attributes, and graph invariants.
 public sealed class ParsedSceneSource
 {
     private readonly Dictionary<int, SceneNodeRecord> _byId;
     private readonly Dictionary<EntityGuid, SceneNodeRecord> _byGuid;
 
-    private ParsedSceneSource(IReadOnlyList<SceneNodeRecord> nodes, string sha256)
+    private ParsedSceneSource(
+        int sourceVersion,
+        int declaredNodeCount,
+        int? activeCameraNodeId,
+        IReadOnlyList<string> nonNodeLines,
+        IReadOnlyList<SceneNodeRecord> nodes,
+        string sha256)
     {
+        SourceVersion = sourceVersion;
+        DeclaredNodeCount = declaredNodeCount;
+        ActiveCameraNodeId = activeCameraNodeId;
+        NonNodeLines = nonNodeLines;
         Nodes = nodes;
         Sha256Hex = sha256;
         _byId = new Dictionary<int, SceneNodeRecord>(nodes.Count);
@@ -51,6 +63,10 @@ public sealed class ParsedSceneSource
         }
     }
 
+    public int SourceVersion { get; }
+    public int DeclaredNodeCount { get; }
+    public int? ActiveCameraNodeId { get; }
+    public IReadOnlyList<string> NonNodeLines { get; }
     public IReadOnlyList<SceneNodeRecord> Nodes { get; }
     public string Sha256Hex { get; }
 
@@ -128,56 +144,132 @@ public sealed class ParsedSceneSource
     public static ParsedSceneSource Parse(string text)
     {
         string sha = TidefrontWaveSchedule.ComputeSha256Hex(Encoding.UTF8.GetBytes(text));
+        int? version = null;
+        int? declaredCount = null;
+        int? activeCamera = null;
+        var nonNodeLines = new List<string>();
         var nodes = new List<SceneNodeRecord>();
+        var seenIds = new HashSet<int>();
+        var seenGuids = new HashSet<EntityGuid>();
+
         using var sr = new StringReader(text);
         string? line;
         while ((line = sr.ReadLine()) is not null)
         {
             string trimmed = line.Trim();
-            if (!trimmed.StartsWith("node:", StringComparison.Ordinal)) continue;
+            if (trimmed.Length == 0) continue;
+            if (!trimmed.StartsWith("node:", StringComparison.Ordinal))
+            {
+                nonNodeLines.Add(trimmed);
+                if (trimmed.StartsWith("atlantis_scene_source_version:", StringComparison.Ordinal))
+                    version = int.Parse(trimmed["atlantis_scene_source_version:".Length..].Trim(), CultureInfo.InvariantCulture);
+                else if (trimmed.StartsWith("node_count:", StringComparison.Ordinal))
+                    declaredCount = int.Parse(trimmed["node_count:".Length..].Trim(), CultureInfo.InvariantCulture);
+                else if (trimmed.StartsWith("active_camera:", StringComparison.Ordinal))
+                    activeCamera = int.Parse(trimmed["active_camera:".Length..].Trim(), CultureInfo.InvariantCulture);
+                continue;
+            }
+
             string[] tokens = trimmed["node:".Length..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            int nodeId = 0;
+            var seenFields = new HashSet<string>(StringComparer.Ordinal);
+            int? nodeId = null;
             int? parent = null;
-            EntityGuid guid = default;
+            EntityGuid? guid = null;
             AssetGuid? mesh = null;
             Vector3 pos = Vector3.Zero, rot = Vector3.Zero, scl = Vector3.One;
+            var trailing = new List<string>();
 
             for (int i = 0; i < tokens.Length; ++i)
             {
                 string tok = tokens[i];
                 if (tok.StartsWith("node_id=", StringComparison.Ordinal))
+                {
+                    if (!seenFields.Add("node_id")) throw new InvalidDataException("[SC003] Duplicate node_id field.");
                     nodeId = int.Parse(tok["node_id=".Length..], CultureInfo.InvariantCulture);
+                }
                 else if (tok.StartsWith("guid=", StringComparison.Ordinal))
+                {
+                    if (!seenFields.Add("guid")) throw new InvalidDataException("[SC003] Duplicate guid field.");
                     guid = EntityGuid.Parse(tok["guid=".Length..]);
+                }
                 else if (tok.StartsWith("parent=", StringComparison.Ordinal))
                 {
+                    if (!seenFields.Add("parent")) throw new InvalidDataException("[SC003] Duplicate parent field.");
                     string pv = tok["parent=".Length..];
                     parent = pv == "none" ? null : int.Parse(pv, CultureInfo.InvariantCulture);
                 }
                 else if (tok.StartsWith("position=", StringComparison.Ordinal))
                 {
-                    pos = new Vector3(
-                        ParseF(tok["position=".Length..]), ParseF(tokens[++i]), ParseF(tokens[++i]));
+                    if (!seenFields.Add("position")) throw new InvalidDataException("[SC003] Duplicate position field.");
+                    pos = ParseVec3Strict(tokens, ref i, "position=");
                 }
                 else if (tok.StartsWith("rotation=", StringComparison.Ordinal))
                 {
-                    rot = new Vector3(
-                        ParseF(tok["rotation=".Length..]), ParseF(tokens[++i]), ParseF(tokens[++i]));
+                    if (!seenFields.Add("rotation")) throw new InvalidDataException("[SC003] Duplicate rotation field.");
+                    rot = ParseVec3Strict(tokens, ref i, "rotation=");
                 }
                 else if (tok.StartsWith("scale=", StringComparison.Ordinal))
                 {
-                    scl = new Vector3(
-                        ParseF(tok["scale=".Length..]), ParseF(tokens[++i]), ParseF(tokens[++i]));
+                    if (!seenFields.Add("scale")) throw new InvalidDataException("[SC003] Duplicate scale field.");
+                    scl = ParseVec3Strict(tokens, ref i, "scale=");
                 }
-                else if (tok.StartsWith("mesh=", StringComparison.Ordinal))
-                    mesh = AssetGuid.Parse(tok["mesh=".Length..]);
+                else
+                {
+                    if (tok.StartsWith("mesh=", StringComparison.Ordinal))
+                        mesh = AssetGuid.Parse(tok["mesh=".Length..]);
+                    trailing.Add(tok);
+                }
             }
-            nodes.Add(new SceneNodeRecord(nodeId, guid, parent, new TransformData(pos, rot, scl), mesh));
+
+            if (!nodeId.HasValue || !guid.HasValue)
+                throw new InvalidDataException("[SC000] Scene node missing required node_id or guid.");
+            if (!seenIds.Add(nodeId.Value))
+                throw new InvalidDataException($"[SC001] Duplicate node_id={nodeId.Value} in scene source.");
+            if (!seenGuids.Add(guid.Value))
+                throw new InvalidDataException($"[SC002] Duplicate guid={guid.Value} in scene source.");
+            nodes.Add(new SceneNodeRecord(nodeId.Value, guid.Value, parent, new TransformData(pos, rot, scl), mesh, string.Join(" ", trailing)));
         }
-        return new ParsedSceneSource(nodes, sha);
+
+        if (version != 7) throw new InvalidDataException($"[SC007] Expected atlantis_scene_source_version 7, got {version?.ToString() ?? "<missing>"}.");
+        if (!declaredCount.HasValue || declaredCount.Value != nodes.Count)
+            throw new InvalidDataException($"[SC008] Declared node_count={declaredCount?.ToString() ?? "<missing>"} != actual node count {nodes.Count}.");
+        if (activeCamera.HasValue && !seenIds.Contains(activeCamera.Value))
+            throw new InvalidDataException($"[SC009] active_camera={activeCamera.Value} does not refer to any node.");
+
+        // Validate every parent link exists and the hierarchy is acyclic.
+        var byId = nodes.ToDictionary(static n => n.NodeId);
+        foreach (SceneNodeRecord n in nodes)
+        {
+            var visited = new HashSet<int> { n.NodeId };
+            int? p = n.ParentNodeId;
+            while (p.HasValue)
+            {
+                if (!byId.TryGetValue(p.Value, out SceneNodeRecord? pNode))
+                    throw new InvalidDataException($"[SC005] Node {n.NodeId} references missing parent={p.Value}.");
+                if (!visited.Add(pNode.NodeId))
+                    throw new InvalidDataException($"[SC006] Cycle detected in scene parent chain at node {n.NodeId}.");
+                p = pNode.ParentNodeId;
+            }
+        }
+
+        return new ParsedSceneSource(version.Value, declaredCount.Value, activeCamera, nonNodeLines, nodes, sha);
     }
 
-    private static float ParseF(string s) => float.Parse(s, CultureInfo.InvariantCulture);
+    private static Vector3 ParseVec3Strict(string[] tokens, ref int i, string prefix)
+    {
+        if (i + 2 >= tokens.Length) throw new InvalidDataException($"[SC004] Truncated vector for '{prefix}'.");
+        float x = ParseFiniteF(tokens[i][prefix.Length..]);
+        float y = ParseFiniteF(tokens[++i]);
+        float z = ParseFiniteF(tokens[++i]);
+        return new Vector3(x, y, z);
+    }
+
+    private static float ParseFiniteF(string s)
+    {
+        if (!float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out float v) || !float.IsFinite(v))
+            throw new InvalidDataException($"[SC004] Non-finite or invalid float '{s}' in scene source.");
+        return v;
+    }
 }
 
 // Sealed SHA-256 input manifest binding candidate, baseline, replay/policy, and idempotency key.
@@ -197,12 +289,20 @@ public sealed record ExperimentManifest(
     ulong RngSeed,
     TidefrontPolicyKind Policy,
     string ReplaySha256,
-    string RequestKey)
+    string RequestKey,
+    int ConstraintVersion = 1)
 {
     public const string SchemaId = "tidefront.experiment_manifest/1";
 
     public string CandidatePayloadDigest => TidefrontWaveSchedule.ComputeSha256Hex(Encoding.UTF8.GetBytes(
         $"{CandidateWaveSha256}|{CandidateSceneSha256}|{CandidateComponentsSha256}|{CandidateProtectionSha256}"));
+
+    public bool HasMissingRequiredInputs =>
+        BaselineWaveSha256 == "missing" || BaselineSceneSha256 == "missing" ||
+        BaselineComponentsSha256 == "missing" || BaselineProtectionSha256 == "missing" ||
+        CandidateWaveSha256 == "missing" || CandidateSceneSha256 == "missing" ||
+        CandidateComponentsSha256 == "missing" || CandidateProtectionSha256 == "missing" ||
+        ReplaySha256 == "missing";
 
     public static ExperimentManifest Seal(
         string baselineWavePath,

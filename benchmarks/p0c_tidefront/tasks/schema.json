@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "tidefront.task_deck/1",
+  "type": "object",
+  "required": ["schema", "deckId", "version", "humanInjections", "rounds"],
+  "properties": {
+    "schema": { "const": "tidefront.task_deck/1" },
+    "deckId": { "type": "string" },
+    "version": { "type": "integer", "minimum": 1 },
+    "humanInjections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "atRoundId", "timing", "description"],
+        "properties": {
+          "id": { "type": "string" },
+          "atRoundId": { "type": "string" },
+          "timing": { "enum": ["mid_round_before_accept", "before_round", "after_round"] },
+          "description": { "type": "string" },
+          "sceneEdits": { "type": "array" },
+          "waveMoves": { "type": "array" }
+        }
+      }
+    },
+    "rounds": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["schema", "roundId", "block", "kind", "prompt", "predicates"],
+        "properties": {
+          "schema": { "const": "tidefront.task_spec/1" },
+          "roundId": { "type": "string" },
+          "block": { "enum": ["calibration", "early", "mid", "late"] },
+          "kind": { "enum": ["wave_retune", "cross_domain", "adversarial_trap", "selective_rollback"] },
+          "rollbackTargetRoundId": { "type": ["string", "null"] },
+          "prompt": { "type": "string" },
+          "predicates": { "type": "object" }
+        }
+      }
+    }
+  }
+}

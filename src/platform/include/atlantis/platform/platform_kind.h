@@ -9,6 +9,7 @@ enum class PlatformKind {
   Windows,
   Android,
   IOS,
+  Linux,
 };
 
 }  // namespace atlantis::platform

@@ -86,7 +86,8 @@ struct DeferredAmbientOcclusionConstants {
   std::uint32_t frameIndex = 0;
   std::uint32_t historyValid = 0;
   std::uint32_t useGbufferNormal = 1;
-  std::array<std::uint32_t, 2> padding{};
+  std::uint32_t motionValid = 0;
+  std::uint32_t padding = 0;
 };
 static_assert(sizeof(DeferredAmbientOcclusionConstants) == 128);
 
@@ -116,7 +117,8 @@ struct TemporalResolveConstants {
   std::array<float, 2> inverseExtent;
   std::uint32_t historyValid;
   float exposureScale = 1.0f;
-  std::array<std::uint32_t, 2> padding{};
+  std::uint32_t motionValid = 0;
+  std::uint32_t padding = 0;
 };
 static_assert(sizeof(TemporalResolveConstants) == 112);
 

@@ -1463,6 +1463,21 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     });
     bloomResourceBase += names.size();
   }
+  const bool runMotionVectors =
+      opaqueProbe && opaqueProbe->motionVectors != nullptr && !opaqueProbe->motionVectors->draws.empty();
+  const std::size_t motionResourceIndex = bloomResourceBase;
+  std::optional<render_graph::ResourceHandle> motionVectorsRes;
+  if (runMotionVectors) {
+    const auto mvRes = builder.declareResource("motion_vectors");
+    const auto mvPass = builder.declarePass("DynamicMotionVectors");
+    builder.reads(mvPass, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
+    builder.writes(mvPass, mvRes, rhi::ResourceState::ColorAttachmentOutput);
+    builder.setExecute(mvPass, [motion = opaqueProbe->motionVectors](rhi::CommandList& cmd) {
+      recordMotionVectors(cmd, *motion);
+    });
+    motionVectorsRes = mvRes;
+    ++bloomResourceBase;
+  }
   const std::size_t reflectionResourceBase = bloomResourceBase;
   std::optional<render_graph::ResourceHandle> deferredBlendReflection;
   std::optional<render_graph::ResourceHandle> forwardPlanarReflection;
@@ -1532,10 +1547,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     if (aoPrevHistory) {
       builder.reads(resolve, *aoPrevHistory, rhi::ResourceState::ShaderRead);
     }
+    if (ao.deferredFullRes && motionVectorsRes) {
+      builder.reads(resolve, *motionVectorsRes, rhi::ResourceState::ShaderRead);
+    }
     builder.writes(resolve, aoVisibility, rhi::ResourceState::ColorAttachmentOutput);
     builder.reads(aoConsumer, aoVisibility, rhi::ResourceState::ShaderRead);
     const auto drawAo = [&ao, &depthTarget, &cameraUniformBuffer, opaqueProbe, opaqueProbeResourceBase, &resolveHdr,
-                         &fullscreenTriangleVertexBuffer,
+                         runMotionVectors, &fullscreenTriangleVertexBuffer,
                          &fullscreenTriangleIndexBuffer](rhi::CommandList& cmd, bool resolving) {
       cmd.bindPipeline(resolving ? ao.resolve : ao.evaluate);
       cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
@@ -1547,6 +1565,11 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
           cmd.bindTexture(1, ao.halfVisibility, ao.sampler);
           auto& lin = ao.linearSampler ? *ao.linearSampler : ao.sampler;
           cmd.bindTexture(2, ao.previousVisibility ? *ao.previousVisibility : ao.halfVisibility, lin);
+          if (runMotionVectors) {
+            cmd.bindTexture(3, opaqueProbe->motionVectors->target, ao.sampler);
+          } else {
+            cmd.bindTexture(3, ao.halfVisibility, ao.sampler);
+          }
         } else {
           cmd.bindUniformBuffer(cameraUniformBuffer);
           if (ao.depth) cmd.bindTexture(1, *ao.depth, ao.sampler);
@@ -2397,21 +2420,35 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       });
 
       const auto maintPass = builder.declarePass("surfel_maintain");
+      builder.reads(maintPass, depthResource, rhi::ResourceState::ComputeShaderSampledRead);
+      if (motionVectorsRes) {
+        builder.reads(maintPass, *motionVectorsRes, rhi::ResourceState::ComputeShaderSampledRead);
+      } else {
+        builder.reads(maintPass, deferredRecords[1], rhi::ResourceState::ComputeShaderSampledRead);
+      }
       builder.reads(maintPass, *sfMetaDepthRes, rhi::ResourceState::ComputeShaderRead);
       builder.reads(maintPass, *sfScratchDepthRes, rhi::ResourceState::ComputeShaderRead);
       builder.writes(maintPass, *sfPoolMaintRes, rhi::ResourceState::ComputeShaderWrite);
       builder.writes(maintPass, *sfMetaMaintRes, rhi::ResourceState::ComputeShaderWrite);
       builder.writes(maintPass, *sfScratchMaintRes, rhi::ResourceState::ComputeShaderWrite);
-      builder.setExecute(maintPass, [&pw, surfelGroups](rhi::CommandList& cmd) {
-        const auto& s = pw.surfel;
+      builder.setExecute(maintPass, [&, opaqueProbe, surfelGroups, runMotionVectors](rhi::CommandList& cmd) {
+        const auto& input = *opaqueProbe->probeWorldGi;
+        const auto& s = input.surfel;
+        auto& sampler = opaqueProbe->recordSampler;
         cmd.bindComputePipeline(*s.maintainPipeline);
-        cmd.bindComputeStorageBuffer(0, pw.paramsBuffer);
+        cmd.bindComputeStorageBuffer(0, input.paramsBuffer);
         cmd.bindComputeStorageBuffer(1, *s.paramsBuffer);
-        cmd.bindComputeStorageBuffer(2, pw.bomBuffer);
+        cmd.bindComputeStorageBuffer(2, input.bomBuffer);
         cmd.bindComputeStorageBuffer(3, *s.poolBuffer);
         cmd.bindComputeStorageBuffer(4, *s.metaBuffer);
         cmd.bindComputeStorageBuffer(5, *s.tileScratchBuffer);
         cmd.bindComputeStorageBuffer(6, *s.dynamicBodiesBuffer);
+        cmd.bindComputeDepthTexture(7, depthTarget, sampler);
+        cmd.bindComputeTexture(
+            8,
+            runMotionVectors ? opaqueProbe->motionVectors->target
+                             : resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]),
+            sampler);
         cmd.dispatch(surfelGroups, 1U, 1U);
       });
 
@@ -2464,19 +2501,23 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       builder.reads(spawnPass, depthResource, rhi::ResourceState::ComputeShaderSampledRead);
       builder.reads(spawnPass, deferredRecords[1], rhi::ResourceState::ComputeShaderSampledRead);
       builder.reads(spawnPass, deferredRecords[2], rhi::ResourceState::ComputeShaderSampledRead);
+      if (motionVectorsRes) {
+        builder.reads(spawnPass, *motionVectorsRes, rhi::ResourceState::ComputeShaderSampledRead);
+      }
       builder.reads(spawnPass, *sfIndexScatterRes, rhi::ResourceState::ComputeShaderRead);
       builder.reads(spawnPass, *sfPoolMaintRes, rhi::ResourceState::ComputeShaderRead);
       builder.reads(spawnPass, *sfMetaPrefixRes, rhi::ResourceState::ComputeShaderRead);
       builder.writes(spawnPass, *sfPoolSpawnRes, rhi::ResourceState::ComputeShaderWrite);
       builder.writes(spawnPass, *sfMetaSpawnRes, rhi::ResourceState::ComputeShaderWrite);
       builder.writes(spawnPass, *sfRawIrrSpawnRes, rhi::ResourceState::ComputeShaderWrite);
-      builder.setExecute(spawnPass, [&, opaqueProbe](rhi::CommandList& cmd) {
+      builder.setExecute(spawnPass, [&, opaqueProbe, runMotionVectors](rhi::CommandList& cmd) {
         const auto& input = *opaqueProbe->probeWorldGi;
         const auto& s = input.surfel;
         auto& sampler = opaqueProbe->recordSampler;
+        const auto& rec1 = resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]);
         cmd.bindComputePipeline(*s.spawnPipeline);
         cmd.bindComputeDepthTexture(0, depthTarget, sampler);
-        cmd.bindComputeTexture(1, resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]), sampler);
+        cmd.bindComputeTexture(1, rec1, sampler);
         cmd.bindComputeTexture(2, resolveHdr(opaqueProbeResourceBase + 2U, opaqueProbe->records[2]), sampler);
         cmd.bindComputeStorageBuffer(3, input.paramsBuffer);
         cmd.bindComputeStorageBuffer(4, *s.paramsBuffer);
@@ -2486,6 +2527,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         cmd.bindComputeStorageBuffer(8, *s.metaBuffer);
         cmd.bindComputeStorageBuffer(9, *s.rawIrrBuffer);
         cmd.bindComputeStorageBuffer(10, *s.dynamicBodiesBuffer);
+        cmd.bindComputeTexture(11, runMotionVectors ? opaqueProbe->motionVectors->target : rec1, sampler);
         cmd.dispatch(s.tilesX, s.tilesY, 1U);
       });
 
@@ -2643,13 +2685,16 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     if (sharedTemporalPrevious) {
       builder.reads(specTracePass, *sharedTemporalPrevious, rhi::ResourceState::ComputeShaderSampledRead);
     }
+    if (motionVectorsRes) {
+      builder.reads(specTracePass, *motionVectorsRes, rhi::ResourceState::ComputeShaderSampledRead);
+    }
     if (specPrevRes) builder.reads(specTracePass, *specPrevRes, rhi::ResourceState::ComputeShaderRead);
     if (pwBomRes) builder.reads(specTracePass, *pwBomRes, rhi::ResourceState::ComputeShaderRead);
     if (pwRomaRes) builder.reads(specTracePass, *pwRomaRes, rhi::ResourceState::ComputeShaderRead);
     if (pwSurfaceLitRes) builder.reads(specTracePass, *pwSurfaceLitRes, rhi::ResourceState::ComputeShaderRead);
     if (pwCurrProbeRes) builder.reads(specTracePass, *pwCurrProbeRes, rhi::ResourceState::ComputeShaderRead);
     builder.writes(specTracePass, specCurrRes, rhi::ResourceState::ComputeShaderWrite);
-    builder.setExecute(specTracePass, [&, opaqueProbe, temporal, specInputIdx, inputColor,
+    builder.setExecute(specTracePass, [&, opaqueProbe, temporal, specInputIdx, inputColor, runMotionVectors,
                                        hasSharedPrev = sharedTemporalPrevious.has_value()](rhi::CommandList& cmd) {
       const auto& s = *opaqueProbe->specularGi;
       const auto* pw = opaqueProbe->probeWorldGi;
@@ -2675,6 +2720,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       cmd.bindComputeStorageBuffer(13, hasWorldCache ? *pw->surfaceStaticBuffer : s.dummyUintBuffer);
       cmd.bindComputeStorageBuffer(14, hasWorldCache ? *pw->surfaceLitBuffer : s.dummyUintBuffer);
       cmd.bindComputeStorageBuffer(15, hasWorldCache ? pw->currProbeBuffer : s.dummySlotBuffer);
+      cmd.bindComputeTexture(16, runMotionVectors ? opaqueProbe->motionVectors->target : srcColor, sampler);
       cmd.dispatch((s.halfExtent.width + 7U) / 8U, (s.halfExtent.height + 7U) / 8U, 1U);
     });
 
@@ -2863,9 +2909,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     if (sharedTemporalPrevious) {
       builder.reads(resolve, *sharedTemporalPrevious, rhi::ResourceState::ShaderRead);
     }
+    if (motionVectorsRes) {
+      builder.reads(resolve, *motionVectorsRes, rhi::ResourceState::ShaderRead);
+    }
     builder.writes(resolve, next, rhi::ResourceState::ColorAttachmentOutput);
     const std::size_t taaInputIdx = postResourceIndex;
-    builder.setExecute(resolve, [&, temporal, taaInputIdx, input = postColor](rhi::CommandList& cmd) {
+    builder.setExecute(resolve, [&, temporal, opaqueProbe, taaInputIdx, input = postColor,
+                                 runMotionVectors](rhi::CommandList& cmd) {
       const auto& curInput = resolveHdr(taaInputIdx, input);
       cmd.bindPipeline(temporal->resolve);
       cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
@@ -2873,6 +2923,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       cmd.bindTexture(0, curInput, temporal->point);
       cmd.bindDepthTexture(1, depthTarget, temporal->point);
       cmd.bindTexture(2, temporal->previous ? *temporal->previous : curInput, temporal->linear);
+      cmd.bindTexture(3, runMotionVectors ? opaqueProbe->motionVectors->target : curInput, temporal->point);
       cmd.pushConstant(&temporal->constants, sizeof(temporal->constants));
       cmd.drawIndexed(3);
     });
@@ -3422,6 +3473,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                           .colorClear = {0, 0, 0, 0}, .hdrColorTarget = opaqueProbe->records[i],
                           .finalState = std::nullopt});
     }
+  }
+  if (runMotionVectors) {
+    bindings.push_back({.resource = compileResult.value().resourceAt(motionResourceIndex),
+                        .colorClear = {-4.0f, -4.0f, 0.0f, 0.0f},
+                        .hdrColorTarget = &opaqueProbe->motionVectors->target,
+                        .finalState = std::nullopt});
   }
   if (schedulePlanarPass) {
     bindings.push_back({.resource = compileResult.value().resourceAt(reflectionResourceBase),

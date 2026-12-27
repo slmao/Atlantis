@@ -1,6 +1,6 @@
-# ADR 0366: Water Planar Reuse, Texture-Batched Ripples, and Push-Constant Shore Wetness
+# ADR 0369: Water Planar Reuse, Texture-Batched Ripples, and Push-Constant Shore Wetness
 
-- **Status:** Accepted | **Date:** 2026-12-27 | **Deciders:** slmao | **Spec:** [Spec 0332](../specs/0332-water-normal-flowmap-planar-reflection-and-wetness.md)
+- **Status:** Accepted | **Date:** 2026-12-27 | **Deciders:** slmao | **Spec:** [Spec 0335](../specs/0335-water-normal-flowmap-planar-reflection-and-wetness.md) (renumbered from 0332/0366 on merge with `main`)
 
 ## Context
 
@@ -11,7 +11,7 @@ Realistic RTS water needs mip-filtered ripple normals + flowmaps, unbroken overh
 1. **Reuse `planar_reflection` for water:** Make `PlanarReflectionInput::receiverPipeline` nullable (`waterOnly`). `SceneRenderPipeline` prepares a half-res oblique-clipped `PlanarView` (clamped to `kPlanarContextBudget = 8 MB`, LOD- and above-water-culled) feeding `water_surfaces@6` with no Deferred Blend dependency.
 2. **Mipmapped `WaterHost` textures + pipeline pool:** Add generational RGBA8 texture handles + deterministic built-in `256×256` 9-mip tileable ripple map; pool `waterPipelines_` / `waterGiPipelines_` per unique `(normal, flow)` batch to honor one-descriptor-set-per-`VulkanPipeline`. Widen `water_surface` to 6 samplers, `240 B` record, `96 B` push constants.
 3. **Push-constant shoreline wetness in `DeferredResolve`:** Use the final `32 B` of `DeferredFrameConstants` (`96 B → 128 B`) to pass `waterWetnessParams` + `waterWetnessBounds`, modulating `baseColor` and `roughness` pre-lighting (`0 B` VRAM, `0` extra passes).
-4. **Additive C ABI `v1.26`:** Add `AtlantisWaterSurfaceV3` + texture hooks while keeping `v1.15`/`v1.25` unchanged; default `0.0` weights keep legacy output bit-identical.
+4. **Additive C ABI `v1.27`:** Add `AtlantisWaterSurfaceV3` + texture hooks while keeping `v1.15`/`v1.25` unchanged; default `0.0` weights keep legacy output bit-identical.
 
 ## Consequences
 

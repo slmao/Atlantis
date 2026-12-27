@@ -5,6 +5,7 @@
 #include <atlantis/asset_system/asset_catalog.h>
 #include <atlantis/asset_system/guid_mint.h>
 
+#if defined(_WIN32)
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -449,3 +450,38 @@ Result<ca::CreatedScene, ca::CreateSceneError> publishSceneStarter(
 }
 
 }  // namespace atlantis::runtime
+#else
+namespace atlantis::runtime {
+
+connection::authoring::PrefabUpdateResult replacePrefabSource(
+    const std::filesystem::path&, const std::filesystem::path&, const std::filesystem::path&, std::string_view,
+    asset_system::AssetGuid, std::string_view, std::string_view, std::string, std::uint64_t,
+    const asset_system::AssetCatalog&) {
+  return connection::authoring::PrefabUpdateResult::Err(connection::authoring::SaveAsError::Unsupported);
+}
+
+bool runningFromSceneDevelopmentBuild(const std::filesystem::path&) { return false; }
+
+Result<connection::authoring::SavedScene, connection::authoring::SaveAsError> publishSceneCopy(
+    const std::filesystem::path&, const std::filesystem::path&, const std::filesystem::path&, std::string_view,
+    std::string, std::uint64_t) {
+  return Result<connection::authoring::SavedScene, connection::authoring::SaveAsError>::Err(
+      connection::authoring::SaveAsError::Unsupported);
+}
+
+Result<connection::authoring::CreatedScene, connection::authoring::CreateSceneError> publishSceneStarter(
+    const std::filesystem::path&, const std::filesystem::path&, const std::filesystem::path&, std::string_view,
+    asset_system::AssetGuid, std::string) {
+  return Result<connection::authoring::CreatedScene, connection::authoring::CreateSceneError>::Err(
+      connection::authoring::CreateSceneError::Unsupported);
+}
+
+Result<connection::authoring::PrefabRegistration, connection::authoring::SaveAsError> publishPrefab(
+    const std::filesystem::path&, const std::filesystem::path&, const std::filesystem::path&, std::string_view,
+    asset_system::AssetGuid, std::string, std::uint64_t, const asset_system::AssetCatalog&) {
+  return Result<connection::authoring::PrefabRegistration, connection::authoring::SaveAsError>::Err(
+      connection::authoring::SaveAsError::Unsupported);
+}
+
+}  // namespace atlantis::runtime
+#endif

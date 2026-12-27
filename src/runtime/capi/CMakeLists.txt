@@ -34,4 +34,5 @@ target_link_libraries(atlantis_runtime_capi
     $<$<BOOL:${ANDROID}>:log>
     $<$<BOOL:${ANDROID}>:android>
     $<$<BOOL:${ANDROID}>:aaudio>
+    $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${ANDROID}>>,$<NOT:$<BOOL:${APPLE}>>>:${CMAKE_DL_LIBS}>
 )

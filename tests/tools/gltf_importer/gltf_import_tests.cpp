@@ -568,10 +568,13 @@ TEST_CASE("Binary GLB with embedded PNG textures, skin, and animation imports an
         predictedGuids.value().end());
 
   // Execute unmodified atlantis_asset_cooker --kind=cook-manifest end to end.
-  std::string cmd = "\"\"" + std::string(ATLANTIS_ASSET_COOKER_EXECUTABLE) +
+  std::string cmd = "\"" + std::string(ATLANTIS_ASSET_COOKER_EXECUTABLE) +
                     "\" --kind=cook-manifest --import-dir=\"" + importDir.string() +
                     "\" --cooked-dir=\"" + cookedDir.string() +
-                    "\" --content-parent=\"" + dir.string() + "\"\"";
+                    "\" --content-parent=\"" + dir.string() + "\"";
+#ifdef _WIN32
+  cmd = "\"" + cmd + "\"";
+#endif
   REQUIRE(std::system(cmd.c_str()) == 0);
 
   std::ifstream catIn(importDir / "import.catalog.txt", std::ios::binary);

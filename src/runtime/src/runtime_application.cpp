@@ -955,15 +955,36 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     }
   }
 
-  // Step 3: Device.
-  auto deviceResult = atlantis::vulkan_backend::createDevice(
-      {.applicationName = config.applicationName, .enableValidationLayers = config.enableValidationLayers});
+  // Step 3: Device (Spec 0327 / ADR 0361 D4: omit WSI when headless).
+  headlessMode_ = config.headless;
+  headlessColorFormat_ = config.headlessColorFormat;
+  headlessExtent_ = {config.requestedClientWidth > 0 ? config.requestedClientWidth : 1280u,
+                     config.requestedClientHeight > 0 ? config.requestedClientHeight : 720u};
+  auto deviceResult = atlantis::vulkan_backend::createDevice({
+      .applicationName = config.applicationName,
+      .enableValidationLayers = config.enableValidationLayers,
+      .enablePresentation = !config.headless,
+  });
   if (deviceResult.isErr()) {
     ATLANTIS_LOG_ERROR("createDevice() failed: {}", deviceCreateErrorMessage(deviceResult.error()));
     lifecycle_.markFailed();
     return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::DeviceCreateFailed);
   }
   device_ = std::move(deviceResult.value());
+
+  if (headlessMode_) {
+    auto offscreenResult = device_->createOffscreenTarget({
+        .extent = headlessExtent_,
+        .format = headlessColorFormat_,
+        .debugName = ATL_DEBUG_NAME("headless_frame"),
+    });
+    if (offscreenResult.isErr()) {
+      ATLANTIS_LOG_ERROR("createOffscreenTarget() (headless) failed");
+      lifecycle_.markFailed();
+      return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::DeviceCreateFailed);
+    }
+    headlessOffscreen_ = std::move(offscreenResult.value());
+  }
 
   // Step 4: camera uniform Buffer. Plan 0019 Section P7: widened from
   // sizeof(float) * 32 (view + projection only) to also carry
@@ -1247,8 +1268,8 @@ atlantis::Result<RuntimeApplication, RuntimeInitError> createRuntimeApplication(
     windowOptions.requestedClientSize =
         atlantis::platform::ClientSize{config.requestedClientWidth, config.requestedClientHeight};
   }
-  // Spec 0064 / ADR-0126 D1: child-window mode under the given parent.
-  if (config.parentWindow.has_value()) {
+  // Spec 0064 / ADR-0126 D1: child-window mode under the given parent (ignored in headless mode).
+  if (!config.headless && config.parentWindow.has_value()) {
     windowOptions.parent = atlantis::platform::NativeWindowHandle{
         atlantis::platform::PlatformKind::Windows, reinterpret_cast<void*>(static_cast<std::uintptr_t>(*config.parentWindow)),
         nullptr};
@@ -2111,6 +2132,7 @@ void RuntimeApplication::runFrame() {
     if (overlay_) overlay_->onPlatformEvent(event);
     if (platformEventObserver_ != nullptr) platformEventObserver_(event, platformEventUserData_);
     if (const auto* created = std::get_if<platform::SurfaceCreated>(&event)) {
+      if (headlessMode_) continue;
       if (presentation_) {
         ATLANTIS_LOG_ERROR("SurfaceCreated observed while a Presentation already exists");
         lifecycle_.markFailed();
@@ -2189,29 +2211,49 @@ void RuntimeApplication::runFrame() {
     // Quit / FocusGained / FocusLost / TouchChanged: observed via platformEventObserver_.
   }
 
-  if (!presentation_ || closeRequested_ || lifecycle_.state() == RuntimeLifecycleState::Failed) {
+  if ((!presentation_ && !headlessOffscreen_) || closeRequested_ ||
+      lifecycle_.state() == RuntimeLifecycleState::Failed) {
     return;
   }
 
   ATL_PROFILE_SCOPE_NAMED(acquireZone, "Acquire");
   const auto acquireStartTime = std::chrono::steady_clock::now();
-  auto acquireResult = presentation_->acquireNextTarget();
+  std::unique_ptr<atlantis::rhi::RenderTarget> target;
+  atlantis::rhi::Format currentFormat = headlessColorFormat_;
+  if (headlessOffscreen_) {
+    // Mirror acquireNextTarget()'s Step 0 drain before rewriting host-visible frame uniforms (ADR 0361 D4).
+    if (auto drainResult = device_->waitIdle(); drainResult.isErr()) {
+      liveView_.temporal.valid = false;
+      ATLANTIS_LOG_ERROR("headless frame drain waitIdle() failed");
+      lifecycle_.markFailed();
+      return;
+    }
+    auto acquireResult = headlessOffscreen_->acquireTarget();
+    if (acquireResult.isErr()) {
+      liveView_.temporal.valid = false;
+      ATLANTIS_LOG_ERROR("headlessOffscreen_->acquireTarget() failed");
+      lifecycle_.markFailed();
+      return;
+    }
+    target = std::move(acquireResult.value());
+  } else {
+    auto acquireResult = presentation_->acquireNextTarget();
+    if (acquireResult.isErr()) {
+      liveView_.temporal.valid = false;
+      ATLANTIS_LOG_ERROR("acquireNextTarget() failed");
+      static_cast<void>(classifyPresentationError(acquireResult.error()));  // classification result: always Unrecoverable
+      lifecycle_.markFailed();
+      return;
+    }
+    if (acquireResult.value() == nullptr) {
+      liveView_.temporal.valid = false;
+      return;  // zero extent, or an internally-deferred out-of-date swapchain
+    }
+    target = std::move(acquireResult.value());
+    currentFormat = presentation_->metadata().format;
+  }
   const auto acquireEndTime = std::chrono::steady_clock::now();
   ATL_PROFILE_SCOPE_END(acquireZone);
-  if (acquireResult.isErr()) {
-    liveView_.temporal.valid = false;
-    ATLANTIS_LOG_ERROR("acquireNextTarget() failed");
-    static_cast<void>(classifyPresentationError(acquireResult.error()));  // classification result: always Unrecoverable
-    lifecycle_.markFailed();
-    return;
-  }
-  if (acquireResult.value() == nullptr) {
-    liveView_.temporal.valid = false;
-    return;  // zero extent, or an internally-deferred out-of-date swapchain
-  }
-  std::unique_ptr<atlantis::rhi::RenderTarget> target = std::move(acquireResult.value());
-
-  const atlantis::rhi::Format currentFormat = presentation_->metadata().format;
   std::optional<std::unique_ptr<atlantis::rhi::Pipeline>> pendingOutputTransformPipeline;
   bool formatRebuildFailedThisFrame = false;
   if (!lastSeenFormat_.has_value() || currentFormat != *lastSeenFormat_) {
@@ -2720,6 +2762,7 @@ void RuntimeApplication::runFrame() {
         const EntitySkinBinding skinBinding = animationHost_.skinBindingForEntity(renderable.entity);
         item.skinBuffer = skinBinding.skinBuffer;
         item.skinJointPaletteOffset = skinBinding.jointPaletteOffset;
+        item.prevSkinJointPaletteOffset = skinBinding.prevJointPaletteOffset;
       }
       if (lodHost_.hasGroups()) {
         lodHost_.attachToDrawItem(renderable.entity, renderable.renderable.meshAsset, item, /*trackHysteresis=*/true);
@@ -2727,8 +2770,7 @@ void RuntimeApplication::runFrame() {
       if (windHost_.hasProfiles()) {
         windHost_.attachToDrawItem(renderable.renderable.meshAsset, item, &lodHost_);
       }
-      if (item.skinBuffer == nullptr &&
-          resolvedMaterial->alphaMode() != renderer::MaterialAlphaMode::Blend &&
+      if (resolvedMaterial->alphaMode() != renderer::MaterialAlphaMode::Blend &&
           resolvedMaterial->alphaMode() != renderer::MaterialAlphaMode::Additive) {
         item.dynamicBodyId =
             (static_cast<std::uint64_t>(renderable.entity.generation() & 0xFFFFFFFFULL) << 32U) |
@@ -2885,7 +2927,9 @@ void RuntimeApplication::runFrame() {
   }
 
   const atlantis::rhi::ResourceState sceneFinalState =
-      overlay_ ? atlantis::rhi::ResourceState::ShaderRead : atlantis::rhi::ResourceState::PresentSource;
+      overlay_ ? atlantis::rhi::ResourceState::ShaderRead
+               : (headlessOffscreen_ ? atlantis::rhi::ResourceState::TransferSource
+                                     : atlantis::rhi::ResourceState::PresentSource);
   const std::optional<atlantis::renderer::ViewportOverlayDrawList> viewportOverlayList =
       !gameView && viewportOverlay_.has_value()
           ? viewportOverlayDrawList(*viewportOverlay_, currentFormat, filteredViewportDraw())
@@ -3108,15 +3152,23 @@ void RuntimeApplication::runFrame() {
   ATL_PROFILE_SCOPE_END(runtimeZone3);
   ATL_PROFILE_SCOPE_NAMED(presentZone, "Present");
   const auto presentStartTime = std::chrono::steady_clock::now();
-  auto presentResult = presentation_->present(std::move(target), std::move(submitResult.value()));
+  atlantis::rhi::PresentOutcome presentOutcome = atlantis::rhi::PresentOutcome::Accepted;
+  if (headlessOffscreen_) {
+    // Headless mode skips swapchain present; Device::submit()'s single-frame fence protects reuse (ADR 0361 D4).
+    target.reset();
+    submitResult.value().reset();
+  } else {
+    auto presentResult = presentation_->present(std::move(target), std::move(submitResult.value()));
+    if (presentResult.isErr()) {
+      ATLANTIS_LOG_ERROR("present() failed");
+      static_cast<void>(classifyPresentationError(presentResult.error()));
+      lifecycle_.markFailed();
+      return;
+    }
+    presentOutcome = presentResult.value();
+  }
   const auto presentEndTime = std::chrono::steady_clock::now();
   ATL_PROFILE_SCOPE_END(presentZone);
-  if (presentResult.isErr()) {
-    ATLANTIS_LOG_ERROR("present() failed");
-    static_cast<void>(classifyPresentationError(presentResult.error()));
-    lifecycle_.markFailed();
-    return;
-  }
   {
     const auto toMs = [](auto dt) noexcept -> float {
       return static_cast<float>(std::chrono::duration<double, std::milli>(dt).count());
@@ -3124,7 +3176,7 @@ void RuntimeApplication::runFrame() {
     ++lastRenderStats_.frameIndex;
     lastRenderStats_.viewportWidth = currentExtent.width;
     lastRenderStats_.viewportHeight = currentExtent.height;
-    lastRenderStats_.activePresentMode = presentation_->metadata().presentMode;
+    lastRenderStats_.activePresentMode = presentation_ ? presentation_->metadata().presentMode : preferredPresentMode_;
     lastRenderStats_.submittedDrawItems = static_cast<std::uint32_t>(drawItems.size());
     lastRenderStats_.mainPassDraws = sceneEnd.stats.mainPassDrawCalls;
     lastRenderStats_.mainPassCulled = sceneEnd.stats.primaryCulled;
@@ -3147,7 +3199,7 @@ void RuntimeApplication::runFrame() {
     }
   }
   if (viewportVisibilityEnabled_ && !gameView) presentedVisibility_ = visibilityStamp();
-  if (playtestFrame) settlePlaytest(*playtestFrame, presentResult.value());
+  if (playtestFrame) settlePlaytest(*playtestFrame, presentOutcome);
 }
 
 std::string_view toString(OverlayAttachError error) noexcept {
@@ -3256,7 +3308,7 @@ void RuntimeApplication::releaseOverlayResources() {
 Extent2D RuntimeApplication::overlayViewportExtent() {
   const Extent2D wanted = overlay_->viewportExtent();
   const Extent2D extent{std::max(wanted.width, 1u), std::max(wanted.height, 1u)};
-  const atlantis::rhi::Format format = presentation_->metadata().format;
+  const atlantis::rhi::Format format = presentation_ ? presentation_->metadata().format : headlessColorFormat_;
   if (!overlayViewport_ || !(overlayViewportExtent_ == extent) || overlayViewportFormat_ != format) {
     overlayViewportTarget_.reset();
     overlayViewport_.reset();
@@ -3852,8 +3904,9 @@ void RuntimeApplication::drawOverlayInto(atlantis::rhi::CommandList& commandList
       *overlayPipeline_, *overlayVertexBuffer_, *overlayIndexBuffer_, *overlayFontAtlas_, *overlayFontSampler_,
       *overlayViewportTarget_, *overlayViewportSampler_,
       renderer::SceneRenderPipeline::isSrgbFormat(target.format())};
-  renderPipeline_->renderer().drawOverlay(commandList, target, atlantis::rhi::ResourceState::PresentSource, list,
-                                          resources);
+  const atlantis::rhi::ResourceState overlayFinalState =
+      headlessOffscreen_ ? atlantis::rhi::ResourceState::TransferSource : atlantis::rhi::ResourceState::PresentSource;
+  renderPipeline_->renderer().drawOverlay(commandList, target, overlayFinalState, list, resources);
 }
 
 // Plan 0066 P4 (ADR-0132 D4; J11): only where the shaders are; nothing loads
@@ -4161,6 +4214,7 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   // shutdown()'s own explicit sequence previously omitted this line.
   environmentLightingResources_.reset();
   lastDiffuseGiLighting_.reset();
+  headlessOffscreen_.reset();
   presentation_.reset();
   device_.reset();
   // platformSession_ is deliberately NOT touched here -- its own

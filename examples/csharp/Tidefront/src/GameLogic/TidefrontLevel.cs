@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
@@ -85,34 +86,104 @@ public static class TidefrontLevel
 
     public static Vector3 ExtractTranslation(in Matrix4x4 world) => new(world.M41, world.M42, world.M43);
 
-    // Computes right-handed view-projection matrix for unoccluded fixed-camera frustum intersection.
-    public static Matrix4x4 BuildBaselineViewProjection(in TransformData camera)
+    // Matches Atlantis scene_extraction.cpp look-at basis and Vulkan right-handed Y-flipped [0, 1] projection.
+    public static Matrix4x4 BuildBaselineViewProjection(
+        in TransformData camera,
+        float fovYRadians = CameraFovYRadians,
+        float aspect = CameraAspect,
+        float nearZ = CameraNearZ,
+        float farZ = CameraFarZ)
     {
+        const float degenerateEps = 1e-6f;
         Matrix4x4 camWorld = ComposeTrs(camera);
-        if (!Matrix4x4.Invert(camWorld, out Matrix4x4 view)) view = Matrix4x4.Identity;
-        Matrix4x4 proj = Matrix4x4.CreatePerspectiveFieldOfView(CameraFovYRadians, CameraAspect, CameraNearZ, CameraFarZ);
+        // Column 2 of column-vector C++ cameraWorldMatrix == Row 3 of row-vector System.Numerics camWorld.
+        Vector3 negCol2 = new(-camWorld.M31, -camWorld.M32, -camWorld.M33);
+        float forwardLen = negCol2.Length();
+        if (!float.IsFinite(forwardLen) || forwardLen < degenerateEps)
+            throw new InvalidDataException("[TF007] Degenerate camera forward vector.");
+        Vector3 forward = negCol2 / forwardLen;
+        Vector3 eye = new(camWorld.M41, camWorld.M42, camWorld.M43);
+
+        Vector3 right = Vector3.Cross(forward, Vector3.UnitY);
+        float rightLen = right.Length();
+        if (!float.IsFinite(rightLen) || rightLen < degenerateEps)
+            throw new InvalidDataException("[TF008] Degenerate camera basis (forward parallel to world up).");
+        Vector3 s = right / rightLen;
+        Vector3 u = Vector3.Cross(s, forward);
+
+        Matrix4x4 view = new(
+            s.X, u.X, -forward.X, 0.0f,
+            s.Y, u.Y, -forward.Y, 0.0f,
+            s.Z, u.Z, -forward.Z, 0.0f,
+            -Vector3.Dot(s, eye), -Vector3.Dot(u, eye), Vector3.Dot(forward, eye), 1.0f);
+
+        float f = 1.0f / MathF.Tan(fovYRadians * 0.5f);
+        Matrix4x4 proj = new(
+            f / aspect, 0.0f, 0.0f, 0.0f,
+            0.0f, -f, 0.0f, 0.0f,
+            0.0f, 0.0f, farZ / (nearZ - farZ), -1.0f,
+            0.0f, 0.0f, (nearZ * farZ) / (nearZ - farZ), 0.0f);
         return view * proj;
     }
 
-    // Conservative 8-corner clip-space overlap test against standard NDC box [-w, w] x [-w, w] x [0, w].
+    // Matches Atlantis frustum_culling.cpp overlapsClipBox with Vulkan 6 half-spaces and -1e-4 support tolerance.
     public static bool IsAabbInFrustum(in Matrix4x4 viewProj, Vector3 center, Vector3 halfExtents)
     {
-        int outLeft = 0, outRight = 0, outBottom = 0, outTop = 0, outNear = 0, outFar = 0;
-        for (int i = 0; i < 8; ++i)
-        {
-            float sx = (i & 1) == 0 ? -halfExtents.X : halfExtents.X;
-            float sy = (i & 2) == 0 ? -halfExtents.Y : halfExtents.Y;
-            float sz = (i & 4) == 0 ? -halfExtents.Z : halfExtents.Z;
-            Vector4 clip = Vector4.Transform(new Vector4(center.X + sx, center.Y + sy, center.Z + sz, 1.0f), viewProj);
-            if (clip.X < -clip.W) outLeft++;
-            if (clip.X > clip.W) outRight++;
-            if (clip.Y < -clip.W) outBottom++;
-            if (clip.Y > clip.W) outTop++;
-            if (clip.Z < 0.0f) outNear++;
-            if (clip.Z > clip.W) outFar++;
-        }
-        return outLeft < 8 && outRight < 8 && outBottom < 8 && outTop < 8 && outNear < 8 && outFar < 8;
+        const float supportEps = -0.0001f;
+        if (!AllFinite(viewProj) || !AllFinite(center) || !AllFinite(halfExtents) ||
+            halfExtents.X < 0.0f || halfExtents.Y < 0.0f || halfExtents.Z < 0.0f)
+            return true;
+
+        Vector3 min = center - halfExtents;
+        Vector3 max = center + halfExtents;
+        // Row-vector clip = [x y z 1] * viewProj; plane support over [min, max] matches C++ overlapsClipBox.
+        return PlaneOverlaps(viewProj, 1f, 0f, 0f, 1f, min, max, supportEps)
+            && PlaneOverlaps(viewProj, -1f, 0f, 0f, 1f, min, max, supportEps)
+            && PlaneOverlaps(viewProj, 0f, 1f, 0f, 1f, min, max, supportEps)
+            && PlaneOverlaps(viewProj, 0f, -1f, 0f, 1f, min, max, supportEps)
+            && PlaneOverlaps(viewProj, 0f, 0f, 1f, 0f, min, max, supportEps)
+            && PlaneOverlaps(viewProj, 0f, 0f, -1f, 1f, min, max, supportEps);
     }
+
+    public static bool MatrixEqualWithin(in Matrix4x4 a, in Matrix4x4 b, float epsilon, out int firstElementIndex, out float actualValue, out float expectedValue)
+    {
+        Span<float> av = stackalloc float[16] { a.M11, a.M12, a.M13, a.M14, a.M21, a.M22, a.M23, a.M24, a.M31, a.M32, a.M33, a.M34, a.M41, a.M42, a.M43, a.M44 };
+        Span<float> bv = stackalloc float[16] { b.M11, b.M12, b.M13, b.M14, b.M21, b.M22, b.M23, b.M24, b.M31, b.M32, b.M33, b.M34, b.M41, b.M42, b.M43, b.M44 };
+        for (int i = 0; i < 16; ++i)
+        {
+            if (!float.IsFinite(av[i]) || !float.IsFinite(bv[i]) || MathF.Abs(av[i] - bv[i]) > epsilon)
+            {
+                firstElementIndex = i;
+                actualValue = av[i];
+                expectedValue = bv[i];
+                return false;
+            }
+        }
+        firstElementIndex = -1;
+        actualValue = 0f;
+        expectedValue = 0f;
+        return true;
+    }
+
+    private static bool PlaneOverlaps(in Matrix4x4 m, float px, float py, float pz, float pw, Vector3 min, Vector3 max, float eps)
+    {
+        float support = px * m.M41 + py * m.M42 + pz * m.M43 + pw * m.M44;
+        float cx = px * m.M11 + py * m.M12 + pz * m.M13 + pw * m.M14;
+        float cy = px * m.M21 + py * m.M22 + pz * m.M23 + pw * m.M24;
+        float cz = px * m.M31 + py * m.M32 + pz * m.M33 + pw * m.M34;
+        support += cx * (cx < 0.0f ? min.X : max.X);
+        support += cy * (cy < 0.0f ? min.Y : max.Y);
+        support += cz * (cz < 0.0f ? min.Z : max.Z);
+        return support >= eps;
+    }
+
+    private static bool AllFinite(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
+
+    private static bool AllFinite(in Matrix4x4 m) =>
+        float.IsFinite(m.M11) && float.IsFinite(m.M12) && float.IsFinite(m.M13) && float.IsFinite(m.M14) &&
+        float.IsFinite(m.M21) && float.IsFinite(m.M22) && float.IsFinite(m.M23) && float.IsFinite(m.M24) &&
+        float.IsFinite(m.M31) && float.IsFinite(m.M32) && float.IsFinite(m.M33) && float.IsFinite(m.M34) &&
+        float.IsFinite(m.M41) && float.IsFinite(m.M42) && float.IsFinite(m.M43) && float.IsFinite(m.M44);
 
     // Deterministic SplitMix64 keyed by (baseSeed, domain, logicalId) preventing cross-wave RNG bleed.
     public static ulong NextIsolatedRoll(ulong baseSeed, string domain, string logicalId, uint stepIndex)

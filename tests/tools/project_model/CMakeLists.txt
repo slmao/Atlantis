@@ -14,7 +14,7 @@ target_compile_definitions(atlantis_project_model_tests PRIVATE
   ATLANTIS_DOCTOR_EXECUTABLE="$<TARGET_FILE:atlantis_doctor>"
 )
 
-if(WIN32)
+if(ATLANTIS_HOST_DESKTOP)
   add_dependencies(atlantis_project_model_tests atlantis_doctor)
 endif()
 

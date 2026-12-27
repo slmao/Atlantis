@@ -20,6 +20,7 @@
 [[vk::binding(13, 0)]] StructuredBuffer<SurfaceVoxelStatic> surfaceStatic;
 [[vk::binding(14, 0)]] StructuredBuffer<uint> surfaceLitRadiance;
 [[vk::binding(15, 0)]] StructuredBuffer<WorldProbeSlot> prevWorldSlots;
+[[vk::binding(16, 0)]] Sampler2D<float2> motionVectors;
 
 static const float kSpecInvalidPrevDepth = -65504.0;
 
@@ -61,19 +62,35 @@ float specEdgeFade(float2 uv) {
 bool fetchSsrDonor(SpecularGiParams sp, int2 hitPx, float3 donorViewPos, float maxVal, out float3 outColor) {
     outColor = float3(0.0);
     if ((sp.frameAndFlags.z & kSpecFlagColorHistoryValid) != 0u) {
-        float4 prev = mul(sp.prevClipFromCurrentView, float4(donorViewPos, 1.0));
-        if (all(isfinite(prev)) && prev.w > 0.0 && prev.z >= 0.0 && prev.z < prev.w) {
-            float2 prevUv = (prev.xy / prev.w) * 0.5 + 0.5;
-            float2 invExt = 1.0 / float2(sp.extentAndHalf.xy);
-            if (all(prevUv >= 0.5 * invExt) && all(prevUv <= 1.0 - 0.5 * invExt)) {
-                int2 prevPx = clamp(int2(prevUv * float2(sp.extentAndHalf.xy)), int2(0), int2(sp.extentAndHalf.xy) - 1);
-                float4 prevCol = prevColorHistory.Load(int3(prevPx, 0));
-                float expectedLogZ = log2(prev.w);
-                if (isfinite(prevCol.a) && prevCol.a != kSpecInvalidPrevDepth &&
-                    abs(prevCol.a - expectedLogZ) < 0.14 && all(isfinite(prevCol.rgb))) {
-                    outColor = specClampRadianceHsv(prevCol.rgb, maxVal);
-                    return true;
-                }
+        float2 invExt = 1.0 / float2(sp.extentAndHalf.xy);
+        bool donorDynamic = false;
+        float2 prevUv = float2(-1.0, -1.0);
+        float expectedLogZ = log2(max(-donorViewPos.z, 0.05));
+        float zTol = 0.14;
+        if ((sp.frameAndFlags.z & kSpecFlagHasMotionVectors) != 0u) {
+            float2 hitMv = motionVectors.Load(int3(hitPx, 0));
+            if (isfinite(hitMv.x) && isfinite(hitMv.y) && hitMv.x > -2.5) {
+                donorDynamic = true;
+                prevUv = (float2(hitPx) + 0.5) * invExt - hitMv;
+                zTol = 0.35;
+            }
+        }
+        bool uvValid = donorDynamic;
+        if (!donorDynamic) {
+            float4 prev = mul(sp.prevClipFromCurrentView, float4(donorViewPos, 1.0));
+            if (all(isfinite(prev)) && prev.w > 0.0 && prev.z >= 0.0 && prev.z < prev.w) {
+                prevUv = (prev.xy / prev.w) * 0.5 + 0.5;
+                expectedLogZ = log2(prev.w);
+                uvValid = true;
+            }
+        }
+        if (uvValid && all(prevUv >= 0.5 * invExt) && all(prevUv <= 1.0 - 0.5 * invExt)) {
+            int2 prevPx = clamp(int2(prevUv * float2(sp.extentAndHalf.xy)), int2(0), int2(sp.extentAndHalf.xy) - 1);
+            float4 prevCol = prevColorHistory.Load(int3(prevPx, 0));
+            if (isfinite(prevCol.a) && prevCol.a != kSpecInvalidPrevDepth &&
+                abs(prevCol.a - expectedLogZ) < zTol && all(isfinite(prevCol.rgb))) {
+                outColor = specClampRadianceHsv(prevCol.rgb, maxVal);
+                return true;
             }
         }
     }
@@ -627,6 +644,13 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
     bool allowHistory = ((flags & kSpecFlagHistoryValid) != 0u) && ((flags & kSpecFlagResetHistory) == 0u) &&
                         (constOverride < 0.0);
     if (allowHistory) {
+        float2 surfMv = float2(-4.0, -4.0);
+        bool surfDynamic = false;
+        if ((flags & kSpecFlagHasMotionVectors) != 0u) {
+            surfMv = motionVectors.Load(int3(fullPx, 0));
+            surfDynamic = isfinite(surfMv.x) && isfinite(surfMv.y) && (surfMv.x > -2.5);
+        }
+
         float virtMix = 1.0 - smoothstep(0.06, 0.35, roughness);
         float3 reprojVirt = worldPos - worldV * (clamp(currHitDist, 0.05, 64.0) * virtMix);
         bool foundPrev = false;
@@ -637,34 +661,53 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         prev.age = 0u;
         prev.hitSource = kSpecHitSky;
 
-        for (int attempt = 0; attempt < 2; ++attempt) {
-            float3 rpWorld = (attempt == 0) ? reprojVirt : worldPos;
-            float4 prevClip = mul(sp.prevViewProj, float4(rpWorld, 1.0));
-            if (all(isfinite(prevClip)) && prevClip.w > 0.05 && prevClip.z >= 0.0 && prevClip.z < prevClip.w) {
-                float2 prevUv = (prevClip.xy / prevClip.w) * 0.5 + 0.5;
-                if (prevUv.x > 0.002 && prevUv.y > 0.002 && prevUv.x < 0.998 && prevUv.y < 0.998) {
-                    int2 prevHp = clamp(int2(prevUv * float2(halfW, halfH)), int2(0), int2(int(halfW) - 1, int(halfH) - 1));
-                    UnpackedSpecSample cand = unpackSpecSample(prevSpecHistory[uint(prevHp.y) * halfW + uint(prevHp.x)]);
-                    if (cand.age > 0u && cand.confidence > 0.01 && all(isfinite(cand.radiance))) {
-                        float distRel = abs(cand.hitDist - currHitDist) / max(max(cand.hitDist, currHitDist), 0.5);
-                        // Glossy VNDF cones (roughness >= 0.14) legitimately vary hit distance per ray; never reset history on distRel.
-                        bool distOk = (roughness >= 0.14) || (distRel < 0.45);
-                        if (distOk) {
-                            prev = cand;
-                            foundPrev = true;
-                            break;
-                        }
+        if (surfDynamic) {
+            // Spec 0332 R5: reproject moving/deforming reflectors via exact per-pixel surface velocity.
+            float2 surfUv = (float2(fullPx) + 0.5) / float2(sp.extentAndHalf.xy);
+            float2 prevUv = surfUv - surfMv;
+            if (prevUv.x > 0.002 && prevUv.y > 0.002 && prevUv.x < 0.998 && prevUv.y < 0.998) {
+                int2 prevHp = clamp(int2(prevUv * float2(halfW, halfH)), int2(0), int2(int(halfW) - 1, int(halfH) - 1));
+                UnpackedSpecSample cand = unpackSpecSample(prevSpecHistory[uint(prevHp.y) * halfW + uint(prevHp.x)]);
+                if (cand.age > 0u && cand.confidence > 0.01 && all(isfinite(cand.radiance))) {
+                    float distRel = abs(cand.hitDist - currHitDist) / max(max(cand.hitDist, currHitDist), 0.5);
+                    bool distOk = (roughness >= 0.14) || (distRel < 0.45);
+                    if (distOk) {
+                        prev = cand;
+                        foundPrev = true;
                     }
                 }
             }
-            if (virtMix < 0.01) break;
+        } else {
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                float3 rpWorld = (attempt == 0) ? reprojVirt : worldPos;
+                float4 prevClip = mul(sp.prevViewProj, float4(rpWorld, 1.0));
+                if (all(isfinite(prevClip)) && prevClip.w > 0.05 && prevClip.z >= 0.0 && prevClip.z < prevClip.w) {
+                    float2 prevUv = (prevClip.xy / prevClip.w) * 0.5 + 0.5;
+                    if (prevUv.x > 0.002 && prevUv.y > 0.002 && prevUv.x < 0.998 && prevUv.y < 0.998) {
+                        int2 prevHp = clamp(int2(prevUv * float2(halfW, halfH)), int2(0), int2(int(halfW) - 1, int(halfH) - 1));
+                        UnpackedSpecSample cand = unpackSpecSample(prevSpecHistory[uint(prevHp.y) * halfW + uint(prevHp.x)]);
+                        if (cand.age > 0u && cand.confidence > 0.01 && all(isfinite(cand.radiance))) {
+                            float distRel = abs(cand.hitDist - currHitDist) / max(max(cand.hitDist, currHitDist), 0.5);
+                            // Glossy VNDF cones (roughness >= 0.14) legitimately vary hit distance per ray; never reset history on distRel.
+                            bool distOk = (roughness >= 0.14) || (distRel < 0.45);
+                            if (distOk) {
+                                prev = cand;
+                                foundPrev = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (virtMix < 0.01) break;
+            }
         }
 
         if (foundPrev) {
             uint nextAge = min(prev.age + 1u, 48u);
             float minAlpha = lerp(0.18, 0.035, smoothstep(0.05, 0.28, roughness));
-            // Boost alpha on luminance or chroma jumps for smooth reflectors so moving objects do not ghost.
-            if (roughness < 0.14) {
+            if (surfDynamic) minAlpha = max(minAlpha, 0.16);
+            // Boost alpha on luminance or chroma jumps for smooth reflectors or moving surfaces so reflections never ghost.
+            if (roughness < 0.14 || surfDynamic) {
                 float3 diffC = abs(currRad - prev.radiance);
                 float maxDiff = max(diffC.r, max(diffC.g, diffC.b));
                 float maxRef = max(max(currRad.r, max(currRad.g, currRad.b)),

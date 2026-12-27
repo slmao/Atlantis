@@ -1,17 +1,17 @@
-# Plan 0332: Realistic Water — Ripple Normals, Flowmap, Planar Reflection & Shore Wetness
+# Plan 0335: Realistic Water — Ripple Normals, Flowmap, Planar Reflection & Shore Wetness
 
-- **Spec:** [Spec 0332](../specs/0332-water-normal-flowmap-planar-reflection-and-wetness.md) | **Status:** Approved (slmao, 2026-12-27) | **Author:** slmao
+- **Spec:** [Spec 0335](../specs/0335-water-normal-flowmap-planar-reflection-and-wetness.md) | **Status:** Approved (slmao, 2026-12-27; renumbered from 0332/0366 on merge with `main`) | **Author:** slmao
 
 ## Objective
 
-Ship Spec 0332 (mipmapped ripple normals + flowmap + caustics, water-only planar reflection, `DeferredResolve` shore wetness, C ABI `v1.26` + C# SDK) with clean VVL, unit/GPU/golden tests, and Tidefront V0.10 RenderDoc verification.
+Ship Spec 0335 (mipmapped ripple normals + flowmap + caustics, water-only planar reflection, `DeferredResolve` shore wetness, C ABI `v1.27` + C# SDK) with clean VVL, unit/GPU/golden tests, and Tidefront V0.10 RenderDoc verification.
 
 ## Milestones
 
 1. **Shaders (`shaders/` — R1, R3, R5):** Update `water_surface.slang` (6 samplers, `240 B` record, `96 B` push, dual-layer/flowmap normals, planar composite, caustics), `deferred_opaque_probe/resolve.slang` (`128 B` push, shore wetness), and `shaders/CMakeLists.txt`.
 2. **Renderer (`src/renderer/` — R1, R4, R5):** Update `water_surfaces.{h,cpp}`, `deferred_frame.h`, nullable `PlanarReflectionInput::receiverPipeline`, `WaterPlanarRequest` + LOD/above-water/budget culling in `view_effects.cpp` / `scene_render_pipeline.{h,cpp}`, and `renderer.cpp` RenderGraph edges.
 3. **Runtime (`src/runtime/` — R2, R4, R5):** Extend `WaterHost` (texture handles + mip upload, built-in 256×256 ripple map, batch pipeline pool, `primaryPlanarRequest`, `primaryWetnessState`) and wire into `RuntimeApplication`.
-4. **C ABI `v1.26` & C# SDK (`src/runtime/capi/`, `src/csharp/Atlantis.Engine/` — R6):** Add `AtlantisWaterSurfaceV3` + texture hooks, bump minor to `26`, update `WaterTypes.cs` / `NativeBridge.cs` / `GameHost.cs`.
+4. **C ABI `v1.27` & C# SDK (`src/runtime/capi/`, `src/csharp/Atlantis.Engine/` — R6):** Add `AtlantisWaterSurfaceV3` + texture hooks, bump minor to `27`, update `WaterTypes.cs` / `NativeBridge.cs` / `GameHost.cs`.
 5. **Verification & Tidefront Check:** Run unit, fatal-VVL GPU, 169 golden, and C# SDK tests; reinstall Windows SDK and verify Tidefront V0.10 VVL, RenderDoc, and visual screenshots.
 
 ## Files Touched (expected)

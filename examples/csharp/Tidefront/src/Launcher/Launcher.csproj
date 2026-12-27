@@ -12,21 +12,37 @@
 
   <ItemGroup>
     <ProjectReference Include="../GameLogic/GameLogic.csproj" />
-    <!-- Stage wave, protection, and scene-source provenance inputs into published packages without touching src/. -->
+    <!-- Stage wave, protection, and scene-source provenance inputs unconditionally so equal-mtime edits never stay stale. -->
     <Content Include="../../gameplay/waves/baseline.waves.json"
              Link="gameplay/waves/baseline.waves.json"
-             CopyToOutputDirectory="PreserveNewest" />
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
     <Content Include="../../gameplay/protection/baseline.protection.json"
              Link="gameplay/protection/baseline.protection.json"
-             CopyToOutputDirectory="PreserveNewest" />
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
     <Content Include="../../assets/scenes/tidefront_level.scene.txt"
              Link="assets/scenes/tidefront_level.scene.txt"
-             CopyToOutputDirectory="PreserveNewest" />
+             CopyToOutputDirectory="Always"
+             CopyToPublishDirectory="Always" />
   </ItemGroup>
 
   <Target Name="VerifyAtlantisSdkRoot" BeforeTargets="PrepareForBuild">
     <Error Condition="'$(ATLANTIS_SDK_ROOT)' == '' Or !Exists('$(ATLANTIS_SDK_ROOT)/sdk/dotnet/Atlantis.Sdk.props')"
            Text="ATLANTIS_SDK_ROOT must point to an extracted Atlantis Windows SDK directory containing sdk/dotnet/Atlantis.Sdk.props." />
+  </Target>
+
+  <!-- Force unconditional overwrite of tiny Tidefront data inputs on publish so equal-length equal-mtime edits never stay stale. -->
+  <Target Name="ForceCopyTidefrontDataOnPublish" AfterTargets="Publish">
+    <Copy SourceFiles="../../gameplay/waves/baseline.waves.json"
+          DestinationFiles="$(PublishDir)gameplay/waves/baseline.waves.json"
+          SkipUnchangedFiles="false" OverwriteReadOnlyFiles="true" />
+    <Copy SourceFiles="../../gameplay/protection/baseline.protection.json"
+          DestinationFiles="$(PublishDir)gameplay/protection/baseline.protection.json"
+          SkipUnchangedFiles="false" OverwriteReadOnlyFiles="true" />
+    <Copy SourceFiles="../../assets/scenes/tidefront_level.scene.txt"
+          DestinationFiles="$(PublishDir)assets/scenes/tidefront_level.scene.txt"
+          SkipUnchangedFiles="false" OverwriteReadOnlyFiles="true" />
   </Target>
 
 </Project>

@@ -914,7 +914,7 @@ atlantis_declare_fragment_variant(
   ID temporal_antialiasing/resolve NAME taa_resolve SUBDIR temporal_antialiasing
   SOURCE "${_atlantis_shader_src_root}/temporal_antialiasing/taa_resolve.slang"
   VERTEX_ID ambient_occlusion/ao
-  UNIFORM_STAGES none SAMPLER_COUNT 3 FRAGMENT_PUSH_BYTES 112
+  UNIFORM_STAGES none SAMPLER_COUNT 4 FRAGMENT_PUSH_BYTES 112
   GROUPS core runtime
 )
 
@@ -1210,10 +1210,10 @@ foreach(spec IN LISTS _atlantis_pbr_variants)
 endforeach()
 
 # =============================================================================
-# 5. Windows-Only Diagnostics & Deferred Pipeline Shaders
+# 5. Desktop (Windows + Linux) Diagnostics & Deferred Pipeline Shaders
 # =============================================================================
 
-if(WIN32)
+if(ATLANTIS_HOST_DESKTOP)
   # 5a. Material diagnostics (zero accidental SSGI multiplication!)
   atlantis_declare_base_shader(
     ID diagnostic/base_color NAME base_color_diagnostic SUBDIR base_color_diagnostic
@@ -1484,9 +1484,44 @@ if(WIN32)
     SOURCE "${_deferred_ao_src}"
     VERTEX_ID ambient_occlusion/ao
     DEFINES ATLANTIS_AO_RESOLVE=1
-    UNIFORM_STAGES none SAMPLER_COUNT 3 FRAGMENT_PUSH_BYTES 128
+    UNIFORM_STAGES none SAMPLER_COUNT 4 FRAGMENT_PUSH_BYTES 128
     SOURCE_DEPENDENCY ${_deferred_ao_deps}
     GROUPS windows_deferred runtime
+  )
+
+  # Spec 0332 / ADR 0366: Selective RG16F DynamicMotionVectors pass (+2 VS, +2 FS = +4 graphics SPIR-Vs).
+  set(_deferred_motion_src "${_deferred_src}/motion_vectors.slang")
+  atlantis_declare_base_shader(
+    ID deferred/motion_vectors_rigid NAME deferred_motion_vectors_rigid SUBDIR deferred_opaque_probe
+    SOURCE "${_deferred_motion_src}"
+    UNIFORM_STAGES vertex SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 128 FRAGMENT_PUSH_BYTES 128
+    GROUPS windows_deferred runtime
+  )
+  atlantis_declare_fragment_variant(
+    ID deferred/motion_vectors_rigid_mask NAME deferred_motion_vectors_rigid_mask SUBDIR deferred_opaque_probe
+    SOURCE "${_deferred_motion_src}"
+    VERTEX_ID deferred/motion_vectors_rigid
+    DEFINES ATLANTIS_MOTION_MASK=1
+    UNIFORM_STAGES vertex SAMPLER_COUNT 1 FRAGMENT_PUSH_BYTES 128
+    GROUPS windows_deferred runtime
+  )
+  atlantis_declare_vertex_variant(
+    ID deferred/motion_vectors_skinned NAME deferred_motion_vectors_skinned SUBDIR deferred_opaque_probe
+    SOURCE "${_deferred_motion_src}"
+    FRAGMENT_ID deferred/motion_vectors_rigid
+    DEFINES ATLANTIS_MOTION_SKINNED=1
+    UNIFORM_STAGES vertex SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 128 VERTEX_STORAGE_BUFFER
+    GROUPS windows_deferred runtime
+  )
+  set(_mv_skin_mask_groups windows_deferred runtime)
+  _atlantis_register_manifest_entry(
+    "deferred/motion_vectors_skinned_mask"
+    "deferred_motion_vectors_skinned_shaders"
+    "deferred_opaque_probe/deferred_motion_vectors_skinned.vert.spv"
+    "deferred_opaque_probe/deferred_motion_vectors_skinned.vert.refl.json"
+    "deferred_opaque_probe/deferred_motion_vectors_rigid_mask.frag.spv"
+    "deferred_opaque_probe/deferred_motion_vectors_rigid_mask.frag.refl.json"
+    _mv_skin_mask_groups
   )
 
   # 5e. Deferred passthrough materials (10 fragment-only variants sharing their base vertex)
@@ -1677,7 +1712,7 @@ if(WIN32)
     ID "diffuse_gi/surfel_maintain" NAME "diffuse_gi_surfel_maintain"
     SUBDIR diffuse_gi
     SOURCE "${_diffuse_gi_src}/surfel_maintain.comp.slang"
-    COMPUTE_BINDINGS "0:ro_ssbo,1:ro_ssbo,2:ro_ssbo,3:rw_ssbo,4:rw_ssbo,5:rw_ssbo,6:ro_ssbo"
+    COMPUTE_BINDINGS "0:ro_ssbo,1:ro_ssbo,2:ro_ssbo,3:rw_ssbo,4:rw_ssbo,5:rw_ssbo,6:ro_ssbo,7:sampler,8:sampler"
     SOURCE_DEPENDENCY
       "${_diffuse_gi_src}/roma_common.slang"
       "${_diffuse_gi_src}/roma_trace.slang"
@@ -1709,7 +1744,7 @@ if(WIN32)
     ID "diffuse_gi/surfel_spawn" NAME "diffuse_gi_surfel_spawn"
     SUBDIR diffuse_gi
     SOURCE "${_diffuse_gi_src}/surfel_spawn.comp.slang"
-    COMPUTE_BINDINGS "0:sampler,1:sampler,2:sampler,3:ro_ssbo,4:ro_ssbo,5:ro_ssbo,6:ro_ssbo,7:rw_ssbo,8:rw_ssbo,9:rw_ssbo,10:ro_ssbo"
+    COMPUTE_BINDINGS "0:sampler,1:sampler,2:sampler,3:ro_ssbo,4:ro_ssbo,5:ro_ssbo,6:ro_ssbo,7:rw_ssbo,8:rw_ssbo,9:rw_ssbo,10:ro_ssbo,11:sampler"
     SOURCE_DEPENDENCY
       "${_diffuse_gi_src}/roma_common.slang"
       "${_diffuse_gi_src}/roma_trace.slang"
@@ -1743,7 +1778,7 @@ if(WIN32)
     ID "diffuse_gi/specular_gi_trace" NAME "diffuse_gi_specular_gi_trace"
     SUBDIR diffuse_gi
     SOURCE "${_diffuse_gi_src}/specular_gi_trace.comp.slang"
-    COMPUTE_BINDINGS "0:sampler,1:sampler,2:sampler,3:sampler,4:sampler,5:ro_ssbo,6:ro_ssbo,7:rw_ssbo,8:ro_ssbo,9:ro_ssbo,10:ro_ssbo,11:ro_ssbo,12:ro_ssbo,13:ro_ssbo,14:ro_ssbo,15:ro_ssbo"
+    COMPUTE_BINDINGS "0:sampler,1:sampler,2:sampler,3:sampler,4:sampler,5:ro_ssbo,6:ro_ssbo,7:rw_ssbo,8:ro_ssbo,9:ro_ssbo,10:ro_ssbo,11:ro_ssbo,12:ro_ssbo,13:ro_ssbo,14:ro_ssbo,15:ro_ssbo,16:sampler"
     SOURCE_DEPENDENCY
       "${_atlantis_shader_src_root}/deferred_opaque_probe/records.slang"
       "${_diffuse_gi_src}/roma_common.slang"
@@ -1816,7 +1851,7 @@ foreach(_legacy_name IN ITEMS
 )
   set(ATLANTIS_${_legacy_name}_SHADER_OUTPUT_DIR "${ATLANTIS_${_legacy_name}_SHADER_OUTPUT_DIR}" PARENT_SCOPE)
 endforeach()
-if(WIN32)
+if(ATLANTIS_HOST_DESKTOP)
   set(ATLANTIS_base_color_diagnostic_SHADER_OUTPUT_DIR "${ATLANTIS_base_color_diagnostic_SHADER_OUTPUT_DIR}" PARENT_SCOPE)
   set(ATLANTIS_glass_opacity_diagnostic_SHADER_OUTPUT_DIR "${ATLANTIS_glass_opacity_diagnostic_SHADER_OUTPUT_DIR}" PARENT_SCOPE)
   set(ATLANTIS_NORMAL_ROUGHNESS_SHADER_OUTPUT_DIR "${_atlantis_shader_out_root}/normal_roughness_diagnostic" PARENT_SCOPE)

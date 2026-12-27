@@ -26,7 +26,7 @@ static_assert(sizeof(WorldMatrix) == 16 * sizeof(float), "no padding: the four c
 // copy, so the baked matrix is the authoring stage's matrix bit for bit.
 [[nodiscard]] inline WorldMatrix toWorldMatrix(const std::array<float, 16>& columnMajor) noexcept {
   WorldMatrix m;
-  std::memcpy(&m, columnMajor.data(), sizeof(WorldMatrix));
+  std::memcpy(static_cast<void*>(&m), columnMajor.data(), sizeof(WorldMatrix));
   return m;
 }
 

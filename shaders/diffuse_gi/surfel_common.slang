@@ -68,6 +68,7 @@ static const uint kSurfelBodyFlagMoved = 2u;
 static const uint kSurfelBodyFlagRecycled = 4u;
 static const uint kSurfelBodyFlagNewlyPromoted = 8u;
 static const uint kSurfelFrameFlagHasNewlyPromoted = 16u;
+static const uint kSurfelFrameFlagHasMotionVectors = 32u;
 
 struct SurfelDynamicBodyGpu {
     float4 deltaRow0;

@@ -2212,9 +2212,9 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     const std::string& path, const std::optional<connection::ViewportOverlay>& overlay) {
   using ResultT = atlantis::Result<connection::CapturedImage, connection::ControlError>;
   using atlantis::rhi::ResourceState;
-  if (!scene_ || !device_ || !presentation_ || !renderPipeline_ || !lastSeenFormat_.has_value() ||
-      !liveView_.lastSeenExtent.has_value() || !liveView_.depthTexture || !liveView_.hdrColorTarget ||
-      !fallbackMaterial_ || environmentData_.has_value()) {
+  if (!scene_ || !device_ || (!presentation_ && !headlessOffscreen_) || !renderPipeline_ ||
+      !lastSeenFormat_.has_value() || !liveView_.lastSeenExtent.has_value() || !liveView_.depthTexture ||
+      !liveView_.hdrColorTarget || !fallbackMaterial_ || environmentData_.has_value()) {
     return ResultT::Err(connection::ControlError::NotRendering);
   }
   atlantis::rhi::Pipeline* outputTransformPipeline = renderPipeline_->outputTransformPipelineFor(*lastSeenFormat_);

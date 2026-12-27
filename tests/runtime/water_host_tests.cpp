@@ -156,8 +156,8 @@ TEST_CASE("WaterHost composes surface transform, sorts by sortOrder, and frustum
   CHECK(visible[1].surfaceToWorld[14] == Catch::Approx(-10.0f));
 }
 
-TEST_CASE("Spec 0332: WaterHost manages textures, batches, planar requests, and wetness bounds",
-          "[runtime][water][spec0332]") {
+TEST_CASE("Spec 0335: WaterHost manages textures, batches, planar requests, and wetness bounds",
+          "[runtime][water][spec0335]") {
   WaterHost host;
   const std::array<std::uint8_t, 16> px2x2{
       128, 128, 255, 255, 128, 128, 255, 255,
@@ -193,7 +193,7 @@ TEST_CASE("Spec 0332: WaterHost manages textures, batches, planar requests, and 
   base.causticsStrength = 0.30f;
   REQUIRE(host.setWaterSurfaces(std::span(&base, 1)));
 
-  // Atomic validation rejects invalid Spec 0332 ranges & stale handles without clobbering active surfaces.
+  // Atomic validation rejects invalid Spec 0335 ranges & stale handles without clobbering active surfaces.
   WaterSurfaceCommand bad = base;
   bad.normalMapTextureHandle = *h1;  // released stale handle
   CHECK(!host.setWaterSurfaces(std::span(&bad, 1)));

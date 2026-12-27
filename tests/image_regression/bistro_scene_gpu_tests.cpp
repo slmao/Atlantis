@@ -49,7 +49,7 @@ using atlantis::image_regression::PixelBuffer;
 
 namespace {
 
-std::vector<std::string> nonEmptyLines(const fs::path& path) {
+[[maybe_unused]] std::vector<std::string> nonEmptyLines(const fs::path& path) {
   std::ifstream in(path, std::ios::binary);
   std::vector<std::string> out;
   for (std::string line; std::getline(in, line);) {
@@ -65,7 +65,7 @@ struct PeakMemory {
   double physicalGiB = 0.0;
 };
 
-PeakMemory processPeakMemory() {
+[[maybe_unused]] PeakMemory processPeakMemory() {
   PeakMemory peak;
 #if defined(_WIN32)
   PROCESS_MEMORY_COUNTERS counters{};
@@ -86,7 +86,7 @@ PeakMemory processPeakMemory() {
 fs::path importDirOfBuild() { return fs::path(ATLANTIS_BISTRO_SCENE_IMPORT_DIR); }
 #endif
 
-double secondsSince(std::chrono::steady_clock::time_point start) {
+[[maybe_unused]] double secondsSince(std::chrono::steady_clock::time_point start) {
   return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
 

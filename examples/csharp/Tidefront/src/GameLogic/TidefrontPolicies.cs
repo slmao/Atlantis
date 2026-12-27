@@ -12,6 +12,7 @@ public enum TidefrontPolicyKind : byte
 public sealed class TidefrontPolicyController
 {
     private readonly TidefrontPolicyKind _kind;
+    private readonly string _kindName;
     private readonly int _triggerThreshold;
     private readonly int _reactionDelayTicks;
     private int _pendingDelay;
@@ -19,6 +20,7 @@ public sealed class TidefrontPolicyController
     public TidefrontPolicyController(TidefrontPolicyKind kind)
     {
         _kind = kind;
+        _kindName = kind.ToString();
         (_triggerThreshold, _reactionDelayTicks) = kind switch
         {
             TidefrontPolicyKind.Weak => (4, 30),
@@ -44,7 +46,7 @@ public sealed class TidefrontPolicyController
         if (_pendingDelay < _reactionDelayTicks) return false;
         _pendingDelay = 0;
         // Deterministic tie-breaker kept isolated from combat and wave RNG streams.
-        ulong roll = TidefrontLevel.NextIsolatedRoll(rngSeed, "policy_decision", _kind.ToString(), (uint)tick);
+        ulong roll = TidefrontLevel.NextIsolatedRoll(rngSeed, "policy_decision", _kindName, (uint)tick);
         return (roll & 3UL) != 3UL || activeThreatCount >= _triggerThreshold + 1;
     }
 }

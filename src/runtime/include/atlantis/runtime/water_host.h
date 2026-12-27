@@ -21,7 +21,7 @@
 
 namespace atlantis::runtime {
 
-// Per-frame immediate-mode water surface command (Spec 0281 / 0321 / 0332).
+// Per-frame immediate-mode water surface command (Spec 0281 / 0321 / 0335).
 // `eulerRadians` follows world::Transform (pitch X, yaw Y, roll Z, composed as Ry * Rx * Rz).
 struct WaterSurfaceCommand {
   std::array<float, 3> position{};
@@ -54,7 +54,7 @@ struct WaterSurfaceCommand {
   float reflectionThickness = 1.2f;
   float reflectionDistortion = 0.35f;
   std::int32_t sortOrder = 0;
-  // Spec 0332 / ADR 0366: ripple normal map, flowmap, planar reflection, shore wetness & caustics.
+  // Spec 0335 / ADR 0369: ripple normal map, flowmap, planar reflection, shore wetness & caustics.
   float normalMapScale = 0.18f;
   float normalMapStrength = 0.0f;
   float normalDetailScale = 1.73f;
@@ -118,9 +118,9 @@ class WaterHost {
   [[nodiscard]] std::vector<atlantis::renderer::WaterSurfaceGpuRecord> buildPreparedRecords(
       const std::optional<std::array<float, 16>>& primaryFrustumClip = std::nullopt) const;
 
-  // Primary horizontal water plane requesting half-res planar reflection (Spec 0332 R4).
+  // Primary horizontal water plane requesting half-res planar reflection (Spec 0335 R4).
   [[nodiscard]] std::optional<atlantis::renderer::WaterPlanarRequest> primaryPlanarRequest() const noexcept;
-  // Primary shoreline wetness band parameters for DeferredResolve (Spec 0332 R5).
+  // Primary shoreline wetness band parameters for DeferredResolve (Spec 0335 R5).
   [[nodiscard]] atlantis::renderer::ViewWaterWetnessSettings primaryWetnessState() const noexcept;
 
   [[nodiscard]] std::optional<atlantis::renderer::WaterSurfacesInput> prepareForFrame(

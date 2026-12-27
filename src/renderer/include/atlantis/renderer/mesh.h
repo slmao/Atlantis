@@ -33,7 +33,8 @@ class Mesh {
  public:
   Mesh(std::unique_ptr<atlantis::rhi::Buffer> vertexBuffer, std::unique_ptr<atlantis::rhi::Buffer> indexBuffer,
        std::uint32_t indexCount, std::array<float, 3> localBoundsCentre = {0.0f, 0.0f, 0.0f},
-       std::optional<MeshLocalBounds> localBounds = {}, std::vector<MeshIndexBounds> indexBounds = {}) noexcept;
+       std::optional<MeshLocalBounds> localBounds = {}, std::vector<MeshIndexBounds> indexBounds = {},
+       std::uint32_t vertexStrideBytes = 0, std::optional<std::uint32_t> uvOffsetBytes = std::nullopt) noexcept;
   ~Mesh() = default;
 
   Mesh(const Mesh&) = delete;
@@ -50,6 +51,9 @@ class Mesh {
   [[nodiscard]] const std::array<float, 3>& localBoundsCentre() const noexcept { return localBoundsCentre_; }
   [[nodiscard]] const std::optional<MeshLocalBounds>& localBounds() const noexcept { return localBounds_; }
   [[nodiscard]] std::span<const MeshIndexBounds> indexBounds() const noexcept { return indexBounds_; }
+  // Spec 0332 / ADR 0366: creation-time vertex stride and optional location-1 UV byte offset for motion passes.
+  [[nodiscard]] std::uint32_t vertexStrideBytes() const noexcept { return vertexStrideBytes_; }
+  [[nodiscard]] std::optional<std::uint32_t> uvOffsetBytes() const noexcept { return uvOffsetBytes_; }
 
  private:
   std::unique_ptr<atlantis::rhi::Buffer> vertexBuffer_;
@@ -58,6 +62,8 @@ class Mesh {
   std::array<float, 3> localBoundsCentre_;
   std::optional<MeshLocalBounds> localBounds_;
   std::vector<MeshIndexBounds> indexBounds_;
+  std::uint32_t vertexStrideBytes_ = 0;
+  std::optional<std::uint32_t> uvOffsetBytes_{};
 };
 
 enum class CreateMeshError {

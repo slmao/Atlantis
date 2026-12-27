@@ -14,7 +14,7 @@ namespace {
 // message's own trailing usage block reuse this one constant.
 constexpr std::string_view kUsageText =
     "usage: atlantis_runtime [--scene <name>] [--exec <script|->] [--listen <port> [--session-file <path>]] "
-    "[--editor]\n"
+    "[--editor] [--headless]\n"
     "                        [--parent-window <handle>] [--no-pick-geometry]\n"
     "                        [--asset-build-profile <file> [--asset-generation <guid>]] [--allow-scene-save-as]\n"
     "                        [--allow-prefab-registration] [--project-assets]\n"
@@ -120,6 +120,7 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
   int listenCount = 0;
   int sessionFileCount = 0;
   int editorCount = 0;
+  int headlessCount = 0;       // Spec 0327 / ADR 0361 D4
   int parentWindowCount = 0;   // Spec 0064 / ADR-0126 D2
   int noPickGeometryCount = 0; // Spec 0064 / ADR-0128 D2
   std::string_view parentWindowText;
@@ -233,6 +234,8 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
       sessionFile = argv[++i];
     } else if (arg == "--editor") {
       if (++editorCount > 1) return makeError("--editor supplied more than once");
+    } else if (arg == "--headless") {
+      if (++headlessCount > 1) return makeError("--headless supplied more than once");
     } else if (arg == "--parent-window") {
       if (++parentWindowCount > 1) return makeError("--parent-window supplied more than once");
       if (i + 1 >= argc) return makeError("--parent-window requires a value");
@@ -478,6 +481,12 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
   if (allowPrefabRegistration && (benchmarkCount || gateCount || canaryCount || helpCount || listScenesCount))
     return makeError("--allow-prefab-registration is only available when running a scene");
   if (parentWindowCount > 0 && editorCount > 0) return makeError("--parent-window and --editor may not be combined");
+  if (headlessCount > 0 && (editorCount > 0 || parentWindowCount > 0)) {
+    return makeError("--headless may not be combined with --editor or --parent-window");
+  }
+  if (headlessCount > 0 && (benchmarkCount > 0 || gateCount > 0 || canaryCount > 0 || helpCount > 0 || listScenesCount > 0)) {
+    return makeError("--headless runs a scene; it may not be combined with --benchmark, --gate, --canary, --help or --list-scenes");
+  }
   if ((parentWindowCount > 0 || noPickGeometryCount > 0) &&
       (benchmarkCount > 0 || gateCount > 0 || canaryCount > 0 || helpCount > 0 || listScenesCount > 0)) {
     return makeError("--parent-window and --no-pick-geometry run a scene; they may not be combined with --benchmark, "
@@ -827,6 +836,7 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
   result.listenPort = port;
   if (sessionFileCount > 0) result.sessionFile = std::string(sessionFile);
   result.editor = editorCount > 0;
+  result.headless = headlessCount > 0;
   if (parentWindowCount > 0) {
     // A decimal handle value, non-zero.
     std::uint64_t value = 0;

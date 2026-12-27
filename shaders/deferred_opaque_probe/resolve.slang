@@ -9,7 +9,7 @@ struct ResolvePush {
     uint padding;
     // Spec 0315 / ADR 0349: x=strength [0,1], y=lengthMeters, z=thicknessMeters, w=distanceScale.
     float4 contactShadowParams;
-    // Spec 0332 / ADR 0366: shoreline wetness band (y <= 0 disables cleanly).
+    // Spec 0335 / ADR 0369: shoreline wetness band (y <= 0 disables cleanly).
     float4 waterWetnessParams; // x=waterLevelY, y=heightMeters, z=darkening, w=roughnessCap
     float4 waterWetnessBounds; // x=minX, y=minZ, z=maxX, w=maxZ
 };

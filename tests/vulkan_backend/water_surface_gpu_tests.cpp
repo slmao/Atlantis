@@ -1903,10 +1903,10 @@ TEST_CASE("Spec 0325: Water GI/SSR and Transparent Blend PBR WorldProbe GI",
   REQUIRE(gpu.waitIdle().isOk());
 }
 
-TEST_CASE("Spec 0332: Water ripple normal map, flowmap foam, Deferred planar reflection, and shoreline wetness",
-          "[vulkan_backend][gpu][water_surface][spec0332]") {
+TEST_CASE("Spec 0335: Water ripple normal map, flowmap foam, Deferred planar reflection, and shoreline wetness",
+          "[vulkan_backend][gpu][water_surface][spec0335]") {
   WaterGpuFixture fx;
-  fx.init("Atlantis Spec 0332 Realistic Water GPU Test");
+  fx.init("Atlantis Spec 0335 Realistic Water GPU Test");
 
   const auto regionMean = [](const std::vector<std::uint8_t>& rgba, int x0, int y0, int x1, int y1) {
     std::array<double, 3> sum{0.0, 0.0, 0.0};

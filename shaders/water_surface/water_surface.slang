@@ -32,7 +32,7 @@ struct WaterSurfaceGpuRecord {
     // Spec 0314 / ADR 0348: x: reflectionStrength [0,1], y: reflectionMaxDistance (>0),
     // z: reflectionThickness (>0), w: reflectionDistortion [0,1].
     float4 reflectionParams;
-    // Spec 0332 / ADR 0366: ripple normal map, flowmap, planar reflection & shallow caustics.
+    // Spec 0335 / ADR 0369: ripple normal map, flowmap, planar reflection & shallow caustics.
     float4 normalMapParams;         // x: scale, y: strength, z: detailScale, w: flowSpeed
     float4 flowMapParams;           // x: flowStrength, y: cycleSpeed, z: foamBoost, w: causticsStrength
     float4 planarAndCausticsParams; // x: planarStrength, y: planarDistortion, z: causticsScale, w: reserved

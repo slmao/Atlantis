@@ -8864,6 +8864,37 @@ internal static class Program
         ExpectConfigFailure(RenderPath.Default, DiffuseGiMode.Legacy, SpecularGiMode.Hybrid, "requires RenderPath.Deferred");
         ExpectConfigFailure(RenderPath.Forward, DiffuseGiMode.Legacy, SpecularGiMode.Hybrid, "requires RenderPath.Deferred");
 
+        // Spec 0327 R8: Headless GameHostOptions defaults and early invalid-config rejection.
+        Assert(!defaults.Headless && defaults.HeadlessWidth == 0u && defaults.HeadlessHeight == 0u,
+            "expected default Headless=false and 0x0 dimensions");
+        {
+            var opts = new GameHostOptions
+            {
+                CatalogPath = "nonexistent_catalog.txt",
+                SceneGuid = validScene,
+                Headless = true,
+                ParentWindowHandle = 1234ul,
+            };
+            using var err = new StringWriter();
+            int rc = GameHost.Run(module, opts, err);
+            Assert(rc == GameHost.ExitInitOrConfigError && err.ToString().Contains("ParentWindowHandle", StringComparison.Ordinal),
+                $"expected ParentWindowHandle headless rejection, got rc={rc} err={err}");
+        }
+        {
+            var opts = new GameHostOptions
+            {
+                CatalogPath = "nonexistent_catalog.txt",
+                SceneGuid = validScene,
+                Headless = true,
+                HeadlessWidth = 640u,
+                HeadlessHeight = 0u,
+            };
+            using var err = new StringWriter();
+            int rc = GameHost.Run(module, opts, err);
+            Assert(rc == GameHost.ExitInitOrConfigError && err.ToString().Contains("Headless dimensions", StringComparison.Ordinal),
+                $"expected Headless dimensions rejection, got rc={rc} err={err}");
+        }
+
         Console.WriteLine("PASS engine render-options");
     }
 
@@ -9639,10 +9670,10 @@ internal static class Program
         Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeMeshWindProfile") == 32, "NativeMeshWindProfile must be 32 bytes");
         Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeAnimationStats") == 72, "NativeAnimationStats must be 72 bytes (C ABI v1.23)");
         Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeWaterSurfaceV2") == 168, "NativeWaterSurfaceV2 must be 168 bytes (C ABI v1.25)");
-        Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeWaterSurfaceV3") == 232, "NativeWaterSurfaceV3 must be 232 bytes (C ABI v1.26)");
+        Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeWaterSurfaceV3") == 232, "NativeWaterSurfaceV3 must be 232 bytes (C ABI v1.27)");
         Assert(NativeSizeOf(engineAsm, "Atlantis.Engine.Native.NativeContactShadowSettings") == 24, "NativeContactShadowSettings must be 24 bytes (C ABI v1.25)");
 
-        // Spec 0314 R4 & Spec 0332 R6: WaterSurface presets, defaults & texture handles.
+        // Spec 0314 R4 & Spec 0335 R6: WaterSurface presets, defaults & texture handles.
         WaterSurface legacyEstuary = WaterSurface.CreateCoastalEstuary(Vector3.Zero, new Vector2(10f, 10f));
         Assert(legacyEstuary.ReflectionStrength == 0.0f && legacyEstuary.ReflectionMaxDistance == 60.0f &&
                legacyEstuary.NormalMapStrength == 0.0f && legacyEstuary.PlanarReflectionStrength == 0.0f &&
