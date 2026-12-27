@@ -69,12 +69,22 @@ public sealed partial class MainWindow
             RenderAssets();
             _assetSearch.Focus();
         };
+        var quickNewMat = new Button { Content = "+ Material", MinHeight = 24, Padding = new Thickness(7, 2) };
+        quickNewMat.Classes.Add("workspace-command");
+        AutomationProperties.SetName(quickNewMat, "Open Material Studio for new material");
+        ToolTip.SetTip(quickNewMat, "Create or edit materials in Material Studio");
+        var quickImportImg = new Button { Content = "+ Image", MinHeight = 24, Padding = new Thickness(7, 2) };
+        quickImportImg.Classes.Add("workspace-command");
+        AutomationProperties.SetName(quickImportImg, "Import texture image");
+        ToolTip.SetTip(quickImportImg, "Import PNG/JPG/DDS image directly into project assets/textures/");
+        var quickBar = EditorVisuals.Actions(quickNewMat, quickImportImg, reload);
         _assetsState.TextWrapping = TextWrapping.Wrap;
         var heading = EditorVisuals.Bar(EditorVisuals.Stack(5,
-            EditorVisuals.Columns("*,Auto", EditorVisuals.Heading("Asset catalog"), reload),
+            EditorVisuals.Columns("*,Auto", EditorVisuals.Heading("Asset catalog"), quickBar),
             EditorVisuals.Disclosure("Catalog directories", _runtimeDirectoryTree),
             search, EditorVisuals.Actions(types, _assetSort, _assetGroup, _assetClearFilters),
             _assetsState));
+        WireAssetsStudioEnhancements(quickNewMat, quickImportImg);
 
         EditorVisuals.ConfigureAssetList(_assetsList, thumbnails: true);
         ObserveAssetThumbnails();
