@@ -12,3 +12,7 @@ tests/csharp/conformance/*.jsonl text eol=lf
 # Plan 0058 M2 (ADR-0112 D3): the generated C# bindings are compared byte for
 # byte with the generator's LF output, on every checkout.
 *.g.cs text eol=lf
+
+# Spec 0333: keep Linux CI scripts and workflow YAML strictly LF across Windows checkouts.
+tools/ci/linux/*.sh text eol=lf
+.github/workflows/*.yml text eol=lf

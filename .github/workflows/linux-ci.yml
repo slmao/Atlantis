@@ -1,0 +1,284 @@
+name: Linux CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CCACHE_DIR: /tmp/atlantis-ccache
+  CCACHE_MAXSIZE: 2G
+  CCACHE_COMPRESS: 1
+
+jobs:
+  classify:
+    name: Classify Changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.filter.outputs.docs_only }}
+      base_ref: ${{ steps.filter.outputs.base_ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "docs_only=false" >> "${GITHUB_OUTPUT}"
+            echo "base_ref=" >> "${GITHUB_OUTPUT}"
+            echo "Non-PR event (${{ github.event_name }}): running full Linux CI."
+            exit 0
+          fi
+
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          echo "base_ref=${BASE_SHA}" >> "${GITHUB_OUTPUT}"
+          CHANGED="$(git diff --name-only "${BASE_SHA}...HEAD")"
+          echo "Changed files:"
+          echo "${CHANGED}"
+
+          if [[ -z "${CHANGED}" ]]; then
+            echo "docs_only=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          NON_DOCS="$(echo "${CHANGED}" | grep -Ev '^(docs/|.*\.md$|\.github/PULL_REQUEST_TEMPLATE\.md$)' || true)"
+          if [[ -z "${NON_DOCS}" ]]; then
+            echo "docs_only=true" >> "${GITHUB_OUTPUT}"
+            echo "Docs-only PR detected: skipping native/Vulkan build jobs."
+          else
+            echo "docs_only=false" >> "${GITHUB_OUTPUT}"
+            echo "Code/CI changes detected: running full Linux CI."
+          fi
+
+  docs-hygiene:
+    name: Docs & Script Hygiene
+    needs: classify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check whitespace, shell syntax, LF endings, and Markdown links
+        shell: bash
+        run: bash tools/ci/linux/check_docs_hygiene.sh "${{ needs.classify.outputs.base_ref }}"
+
+  linux-debug-verify:
+    name: Linux Debug (Tier 1 + Tier 2 Fatal VVL)
+    needs: classify
+    if: needs.classify.outputs.docs_only != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ubuntu 24.04 build & headless Vulkan dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            build-essential cmake ninja-build ccache pkg-config curl ca-certificates xz-utils \
+            libvulkan1 libvulkan-dev vulkan-tools mesa-vulkan-drivers libicu74 libssl3 python3
+
+      - name: Cache minimal LunarG Vulkan SDK 1.4.357.0
+        uses: actions/cache@v4
+        with:
+          path: /tmp/atlantis-vulkansdk
+          key: linux-vulkansdk-1.4.357.0-minimal-v1
+
+      - name: Install pinned minimal LunarG Vulkan SDK
+        shell: bash
+        run: bash tools/ci/linux/install_vulkan_sdk.sh /tmp/atlantis-vulkansdk
+
+      - name: Setup .NET 10 SDK (global.json)
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
+
+      - name: Cache CMake FetchContent sources (Debug)
+        uses: actions/cache@v4
+        with:
+          path: /tmp/atlantis-fetchcontent
+          key: linux-fetchcontent-debug-${{ hashFiles('cmake/Atlantis*.cmake') }}
+          restore-keys: |
+            linux-fetchcontent-debug-
+
+      - name: Cache ccache (Debug)
+        uses: actions/cache@v4
+        with:
+          path: /tmp/atlantis-ccache
+          key: linux-ccache-debug-gcc13-${{ github.sha }}
+          restore-keys: |
+            linux-ccache-debug-gcc13-
+
+      - name: Configure & Build Debug (GCC 13, -Werror)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ccache --zero-stats
+          cmake -S "${GITHUB_WORKSPACE}" -B /tmp/atlantis-build-debug -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DFETCHCONTENT_BASE_DIR=/tmp/atlantis-fetchcontent \
+            -DATLANTIS_BUILD_TESTS=ON \
+            -DATLANTIS_BUILD_EXAMPLES=ON \
+            -DATLANTIS_REQUIRE_CSHARP=ON \
+            -DATLANTIS_BUILD_MCP=ON
+          cmake --build /tmp/atlantis-build-debug -j "$(nproc)"
+          ccache --show-stats
+          df -h / /tmp
+
+      - name: Run Tier 1 (GPU-free unit, boundary, shader, tools, C#, MCP)
+        shell: bash
+        run: bash tools/ci/linux/run_tier1.sh /tmp/atlantis-build-debug
+
+      - name: Run Tier 2 (Headless Vulkan + Fatal VVL on Mesa lavapipe)
+        shell: bash
+        run: bash tools/ci/linux/run_tier2.sh /tmp/atlantis-build-debug /tmp/atlantis-artifacts/tier2
+
+      - name: Upload failure diagnostics (Debug / Tier 1 / Tier 2)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-debug-diagnostics
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            /tmp/atlantis-build-debug/Testing/Temporary/LastTest.log
+            /tmp/atlantis-build-debug/tests/image_regression/output
+            /tmp/atlantis-artifacts/tier2
+
+  linux-release-sdk:
+    name: Linux Release SDK (Tier 3 Relocated & Zero-SDK)
+    needs: classify
+    if: needs.classify.outputs.docs_only != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ubuntu 24.04 build & headless Vulkan dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            build-essential cmake ninja-build ccache pkg-config curl ca-certificates xz-utils \
+            libvulkan1 libvulkan-dev vulkan-tools mesa-vulkan-drivers libicu74 libssl3 python3
+
+      - name: Cache minimal LunarG Vulkan SDK 1.4.357.0
+        uses: actions/cache@v4
+        with:
+          path: /tmp/atlantis-vulkansdk
+          key: linux-vulkansdk-1.4.357.0-minimal-v1
+
+      - name: Install pinned minimal LunarG Vulkan SDK
+        shell: bash
+        run: bash tools/ci/linux/install_vulkan_sdk.sh /tmp/atlantis-vulkansdk
+
+      - name: Setup .NET 10 SDK (global.json)
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
+
+      - name: Cache CMake FetchContent sources (Release)
+        uses: actions/cache@v4
+        with:
+          path: /tmp/atlantis-fetchcontent
+          key: linux-fetchcontent-release-${{ hashFiles('cmake/Atlantis*.cmake') }}
+          restore-keys: |
+            linux-fetchcontent-release-
+
+      - name: Cache ccache (Release)
+        uses: actions/cache@v4
+        with:
+          path: /tmp/atlantis-ccache
+          key: linux-ccache-release-gcc13-${{ github.sha }}
+          restore-keys: |
+            linux-ccache-release-gcc13-
+
+      - name: Configure & Build Release SDK + MCP (GCC 13, -O3 -Werror)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ccache --zero-stats
+          cmake -S "${GITHUB_WORKSPACE}" -B /tmp/atlantis-build-release -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DFETCHCONTENT_BASE_DIR=/tmp/atlantis-fetchcontent \
+            -DATLANTIS_BUILD_TESTS=OFF \
+            -DATLANTIS_BUILD_EXAMPLES=OFF \
+            -DATLANTIS_REQUIRE_CSHARP=ON \
+            -DATLANTIS_BUILD_MCP=ON
+          cmake --build /tmp/atlantis-build-release --target atlantis_linux_sdk_dist atlantis_mcp -j "$(nproc)"
+          ccache --show-stats
+          df -h / /tmp
+
+      - name: Run Tier 3 (Relocated SDK, atlantis_doctor, replays, zero-SDK publish)
+        shell: bash
+        run: bash tools/ci/linux/run_tier3.sh /tmp/atlantis-build-release /tmp/atlantis-artifacts/tier3
+
+      - name: Upload failure diagnostics (Release SDK / Tier 3)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-release-sdk-diagnostics
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            /tmp/atlantis-artifacts/tier3
+
+  linux-ci-gate:
+    name: Linux CI Gate
+    needs: [classify, docs-hygiene, linux-debug-verify, linux-release-sdk]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Evaluate Linux CI Gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          DOCS_ONLY="${{ needs.classify.outputs.docs_only }}"
+          HYGIENE="${{ needs.docs-hygiene.result }}"
+          DEBUG_RES="${{ needs.linux-debug-verify.result }}"
+          RELEASE_RES="${{ needs.linux-release-sdk.result }}"
+          echo "classify.docs_only=${DOCS_ONLY}"
+          echo "docs-hygiene=${HYGIENE}"
+          echo "linux-debug-verify=${DEBUG_RES}"
+          echo "linux-release-sdk=${RELEASE_RES}"
+
+          if [[ "${HYGIENE}" != "success" ]]; then
+            echo "FAIL: docs-hygiene did not succeed (${HYGIENE})." >&2
+            exit 1
+          fi
+          if [[ "${DOCS_ONLY}" == "true" ]]; then
+            echo "PASS: docs-only PR verified by docs-hygiene."
+            exit 0
+          fi
+          if [[ "${DEBUG_RES}" != "success" || "${RELEASE_RES}" != "success" ]]; then
+            echo "FAIL: Linux build/verification jobs did not all succeed." >&2
+            exit 1
+          fi
+          echo "PASS: all Linux CI checks succeeded."

@@ -95,3 +95,17 @@ cmake --build ~/build/atlantis-linux-release --target atlantis_linux_sdk_dist -j
 # Tier 3: Verify staged Linux SDK with atlantis_doctor
 ~/build/atlantis-linux-release/dist/atlantis-sdk-linux-x64/bin/atlantis_doctor
 ```
+
+## 4. Running the Exact Linux CI Scripts Locally
+
+GitHub Actions (`.github/workflows/linux-ci.yml`, [Spec 0333](../specs/0333-linux-headless-ci-pipeline.md)) executes the shared scripts under `tools/ci/linux/`, which can be invoked directly on local Ubuntu 24.04 / WSL2:
+
+```bash
+# Install pinned minimal Vulkan SDK subset (optional; skips if already cached)
+bash tools/ci/linux/install_vulkan_sdk.sh "$HOME/vulkan-sdk"
+
+# Run the exact CI Tier 1, Tier 2 (Fatal VVL on lavapipe), and Tier 3 checks
+bash tools/ci/linux/run_tier1.sh ~/build/atlantis-linux-debug
+bash tools/ci/linux/run_tier2.sh ~/build/atlantis-linux-debug
+bash tools/ci/linux/run_tier3.sh ~/build/atlantis-linux-release
+```
