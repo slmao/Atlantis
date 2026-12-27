@@ -389,7 +389,7 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFa
             // a skipped light's term would be exactly +0, so the sum is bit-identical.
             if (NdotL > 0.0 && atten > 0.0) {
                 #ifdef ATLANTIS_LOCAL_SHADOW
-                atten *= pointShadowVisibility(camera._pad1.x, j, -toLight, camera.pointLights[j].range, NdotL);
+                atten *= pointShadowVisibility(camera._pad1.x, j, -toLight, N, camera.pointLights[j].range, NdotL);
                 #endif
                 float3 radiance = camera.pointLights[j].color * camera.pointLights[j].intensity * atten;
                 PbrDirectTerms brdfTerms =

@@ -71,7 +71,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
             if (atten <= 0.0) continue;
         }
         if (camera._pad1.x != 0u) {
-            atten *= pointShadowVisibility(camera._pad1.x, i, -toLight, pt.range, ndotl);
+            atten *= pointShadowVisibility(camera._pad1.x, i, -toLight, surfN, pt.range, ndotl);
         }
         directIrr += pt.color * (pt.intensity * atten * ndotl);
     }
