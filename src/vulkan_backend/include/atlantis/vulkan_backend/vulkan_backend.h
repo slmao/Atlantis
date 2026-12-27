@@ -21,6 +21,16 @@ struct DeviceCreateParams {
   // detail::effectiveValidationLayersEnabled(detail::IsDebugBuild,
   // enableValidationLayers) -- never this field read directly.
   bool enableValidationLayers = false;
+
+  // Enables WSI surface/swapchain extensions when supported by the target platform
+  // (Spec 0327 / ADR 0361 D3). Defaults to true on windowed platforms (Windows,
+  // Android) and false on Stage 1 headless-only Linux builds; callers creating
+  // headless devices on Windows may also set this to false to omit WSI completely.
+#if defined(__linux__) && !defined(__ANDROID__)
+  bool enablePresentation = false;
+#else
+  bool enablePresentation = true;
+#endif
 };
 
 enum class DeviceCreateError {

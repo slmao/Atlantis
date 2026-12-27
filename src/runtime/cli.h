@@ -186,6 +186,8 @@ struct CommandLineResult {
   // --exec, --help and --list-scenes. Meaningful only when outcome ==
   // RunScene.
   bool editor = false;
+  // Spec 0327 / ADR 0361 D4: run offscreen without an OS window or swapchain (default on Stage 1 Linux).
+  bool headless = false;
   // Spec 0064 / ADR-0126 D2: --parent-window <decimal handle> -- render inside
   // that foreign window as a Platform-owned child (not with --editor).
   std::optional<std::uint64_t> parentWindow;

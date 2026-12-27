@@ -187,14 +187,14 @@ if(ATLANTIS_CSHARP_ENABLED)
     COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" gameplay-bench --mode smoke)
   set_tests_properties("csharp: engine gameplay-bench-smoke" PROPERTIES LABELS csharp TIMEOUT 120)
 
-  if(WIN32 AND TARGET atlantis_runtime_capi)
+  if(ATLANTIS_HOST_DESKTOP AND TARGET atlantis_runtime_capi)
     add_custom_target(atlantis_csharp_engine_tests_native ALL
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "$<TARGET_FILE:atlantis_runtime_capi>"
-        "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/Atlantis.Engine.Tests/atlantis_runtime_capi.dll"
+        "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/Atlantis.Engine.Tests/$<TARGET_FILE_NAME:atlantis_runtime_capi>"
       DEPENDS atlantis_runtime_capi atlantis_csharp_engine_tests atlantis_asset_cooker atlantis_gltf_importer atlantis_runtime_shaders atlantis_asset_catalog
               ${ATLANTIS_ibl_studio_TARGET}
-      COMMENT "Staging atlantis_runtime_capi.dll for Atlantis.Engine.Tests")
+      COMMENT "Staging $<TARGET_FILE_NAME:atlantis_runtime_capi> for Atlantis.Engine.Tests")
     foreach(suite IN ITEMS live-clean live-exception live-update-exception live-batch-record live-replay-verify live-hud-audio live-ui-batches live-render-diagnostics live-lights-and-wind live-save-scene live-entity-lifecycle live-query-scheduler-events live-behaviour-profiler live-playtest-trace-polish live-touch-lifecycle)
       add_test(NAME "csharp: engine ${suite}"
         COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ${suite}
@@ -251,5 +251,39 @@ if(ATLANTIS_CSHARP_ENABLED)
               --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
               --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
     set_tests_properties("csharp: engine live-anim-sm-async-assets" PROPERTIES LABELS "csharp;gpu" RUN_SERIAL TRUE TIMEOUT 300)
+  endif()
+
+  # Spec 0328 (P0-A): Tidefront verification oracle and 10-case fault-injection suite (zero src/ edits).
+  atlantis_add_dotnet_project(
+    NAME atlantis_csharp_tidefront_oracle
+    PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/TidefrontOracle/TidefrontOracle.csproj"
+    SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/TidefrontOracle"
+                "${CMAKE_SOURCE_DIR}/examples/csharp/Tidefront/src/GameLogic"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Engine"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Engine.Generators"
+    DEPENDS atlantis_csharp_engine atlantis_csharp_engine_generators)
+  add_dependencies(atlantis_csharp_tidefront_oracle atlantis_csharp_engine_tests)
+
+  add_test(NAME "csharp: tidefront-oracle-headless"
+    COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_tidefront_oracle_DLL}" headless
+            --sample-dir "${CMAKE_SOURCE_DIR}/examples/csharp/Tidefront")
+  set_tests_properties("csharp: tidefront-oracle-headless" PROPERTIES LABELS csharp TIMEOUT 300)
+
+  if(WIN32 AND TARGET atlantis_runtime_capi)
+    add_custom_target(atlantis_csharp_tidefront_oracle_native ALL
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:atlantis_runtime_capi>"
+        "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/TidefrontOracle/atlantis_runtime_capi.dll"
+      DEPENDS atlantis_runtime_capi atlantis_csharp_tidefront_oracle atlantis_asset_cooker atlantis_runtime_shaders
+              ${ATLANTIS_ibl_studio_TARGET}
+      COMMENT "Staging atlantis_runtime_capi.dll for TidefrontOracle")
+    add_test(NAME "csharp: tidefront-oracle-live"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_tidefront_oracle_DLL}" live
+              --sample-dir "${CMAKE_SOURCE_DIR}/examples/csharp/Tidefront"
+              --cooker "$<TARGET_FILE:atlantis_asset_cooker>"
+              --shader-manifest "${ATLANTIS_SHADER_MANIFEST_PATH}"
+              --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
+              --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
+    set_tests_properties("csharp: tidefront-oracle-live" PROPERTIES LABELS "csharp;gpu" RUN_SERIAL TRUE TIMEOUT 300)
   endif()
 endif()

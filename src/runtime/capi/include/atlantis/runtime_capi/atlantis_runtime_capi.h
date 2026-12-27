@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 25u
+#define ATLANTIS_CAPI_VERSION_MINOR 26u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -564,11 +564,17 @@ typedef enum AtlantisSpecularGiMode {
   ATLANTIS_SPECULAR_GI_HYBRID = 1
 } AtlantisSpecularGiMode;
 
+/* Additive AtlantisRenderOptions::flags bits (C ABI v1.26, Spec 0327 / ADR 0361 D4). */
+#define ATLANTIS_RENDER_OPTION_HEADLESS (1u << 0)
+
 typedef struct AtlantisRenderOptions {
   uint32_t struct_size;
   uint32_t render_path;      /* AtlantisRenderPath */
   uint32_t diffuse_gi_mode;  /* AtlantisDiffuseGiMode */
   uint32_t specular_gi_mode; /* AtlantisSpecularGiMode (v1.24; 0 = Off) */
+  uint32_t flags;            /* ATLANTIS_RENDER_OPTION_* bitmask (v1.26; 0 = windowed) */
+  uint32_t headless_width;   /* 0 = default 1280 when headless (v1.26) */
+  uint32_t headless_height;  /* 0 = default 720 when headless (v1.26) */
 } AtlantisRenderOptions;
 
 ATLANTIS_CAPI_API void atlantis_rt_abi_version(uint32_t* out_major, uint32_t* out_minor, uint32_t* out_patch);

@@ -5,9 +5,15 @@
 
 #include <atlantis/asset_system/asset_catalog_source.h>
 
+#if defined(_WIN32)
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -22,6 +28,7 @@ namespace fs = std::filesystem;
 namespace as = asset_system;
 namespace ca = connection::assets;
 
+#if defined(_WIN32)
 struct Deleter { void operator()(void* value) const { CloseHandle(value); } };
 using Handle = std::unique_ptr<void, Deleter>;
 
@@ -84,7 +91,7 @@ inline std::vector<FileProof> pin(const fs::path& root) {
   return pins;
 }
 
-inline std::optional<std::string> read(const FileProof& file, DWORD limit) {
+inline std::optional<std::string> read(const FileProof& file, std::uint32_t limit) {
   if (file.info.nFileSizeHigh || file.info.nFileSizeLow > limit || file.info.nFileSizeLow == 0) return {};
   DWORD count = 0;
   std::string content(file.info.nFileSizeLow, '\0');
@@ -92,6 +99,83 @@ inline std::optional<std::string> read(const FileProof& file, DWORD limit) {
       count != file.info.nFileSizeLow) return {};
   return content;
 }
+#else
+struct FdGuard {
+  int fd = -1;
+  FdGuard() = default;
+  explicit FdGuard(int value) noexcept : fd(value) {}
+  ~FdGuard() { if (fd >= 0) ::close(fd); }
+  FdGuard(const FdGuard&) = delete;
+  FdGuard& operator=(const FdGuard&) = delete;
+  FdGuard(FdGuard&& other) noexcept : fd(other.fd) { other.fd = -1; }
+  FdGuard& operator=(FdGuard&& other) noexcept {
+    if (this != &other) {
+      if (fd >= 0) ::close(fd);
+      fd = other.fd;
+      other.fd = -1;
+    }
+    return *this;
+  }
+};
+
+inline std::string text(const fs::path& path) {
+  const auto bytes = path.generic_u8string();
+  return {bytes.begin(), bytes.end()};
+}
+
+struct FileProof {
+  FdGuard file;
+  struct stat st{};
+  std::string key() const {
+    return std::to_string(static_cast<unsigned long long>(st.st_dev)) + "/" +
+           std::to_string(static_cast<unsigned long long>(st.st_ino)) + "/" +
+           std::to_string(static_cast<long long>(st.st_mtim.tv_sec)) + "/" +
+           std::to_string(static_cast<long long>(st.st_mtim.tv_nsec)) + "/" +
+           std::to_string(static_cast<long long>(st.st_size));
+  }
+};
+
+inline std::optional<FileProof> checked(const fs::path& path, bool directory, bool /*reading*/ = false) {
+  struct stat lst{};
+  if (::lstat(path.c_str(), &lst) != 0 || S_ISLNK(lst.st_mode)) return {};
+  const int flags = O_RDONLY | O_NOFOLLOW | O_CLOEXEC | (directory ? O_DIRECTORY : 0);
+  const int fd = ::open(path.c_str(), flags);
+  if (fd < 0) return {};
+  FileProof out{FdGuard(fd), {}};
+  if (::fstat(fd, &out.st) != 0 || out.st.st_dev != lst.st_dev || out.st.st_ino != lst.st_ino ||
+      (S_ISDIR(out.st.st_mode) != directory) || (!directory && (!S_ISREG(out.st.st_mode) || out.st.st_nlink != 1))) {
+    return {};
+  }
+  return out;
+}
+
+inline std::vector<FileProof> pin(const fs::path& root) {
+  if (!root.is_absolute()) return {};
+  std::vector<FileProof> pins;
+  auto path = root.root_path();
+  for (const auto& part : root.relative_path()) {
+    if (part == "." || part == "..") return {};
+    path /= part;
+    auto proof = checked(path, true);
+    if (!proof) return {};
+    pins.push_back(std::move(*proof));
+  }
+  return pins;
+}
+
+inline std::optional<std::string> read(const FileProof& file, std::uint32_t limit) {
+  if (file.st.st_size <= 0 || static_cast<std::uint64_t>(file.st.st_size) > limit) return {};
+  const auto expected = static_cast<std::size_t>(file.st.st_size);
+  std::string content(expected, '\0');
+  std::size_t done = 0;
+  while (done < expected) {
+    const ssize_t got = ::pread(file.file.fd, content.data() + done, expected - done, static_cast<off_t>(done));
+    if (got <= 0) return {};
+    done += static_cast<std::size_t>(got);
+  }
+  return content;
+}
+#endif
 
 inline void incomplete(ca::ProjectRoot& root, std::string reason) {
   root.coverage = ca::ProjectCoverage::Incomplete;
@@ -175,7 +259,7 @@ using FrozenPrefabs = std::map<std::string, PrefabEvidence>;
 inline ca::ProjectRoot checkout(const fs::path& assetRoot, const FrozenPrefabs& frozen, std::size_t limit,
                                 const std::atomic<bool>& stop) {
   if (assetRoot.empty()) return {ca::ProjectRootKind::Prefabs, ca::ProjectCoverage::Unavailable, "Checkout root is unavailable.", {}};
-  const auto folder = assetRoot / L"prefabs";
+  const auto folder = assetRoot / "prefabs";
   const auto snapshot = [&](ca::ProjectSource& row, const fs::path& local, const FileProof& file) {
     const auto slash = row.path.find('/');
     if (slash == std::string::npos || !row.path.starts_with("prefab_") ||
@@ -183,7 +267,7 @@ inline ca::ProjectRoot checkout(const fs::path& assetRoot, const FrozenPrefabs& 
     row.kind = ca::ProjectSourceKind::Prefab;
     const auto name = row.path.substr(7, slash - 7);
     if (!connection::authoring::validSaveAsName(name)) return false;
-    const auto manifestPath = local.parent_path() / L"catalog-source.txt";
+    const auto manifestPath = local.parent_path() / "catalog-source.txt";
     const auto manifest = checked(manifestPath, false, true);
     const auto bytes = manifest ? read(*manifest, 512) : std::nullopt;
     const auto source = read(file, 64 * 1024);

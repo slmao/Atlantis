@@ -61,3 +61,13 @@ TEST_CASE("buildDeviceExtensionList: no duplicate names in either path's output"
     CHECK(unique.size() == result.size());
   }
 }
+
+TEST_CASE("buildDeviceExtensionList: headless empty required list omits VK_KHR_swapchain",
+          "[vulkan_backend][device_extension_list]") {
+  const std::vector<std::string> coreResult = buildDeviceExtensionList(DynamicRenderingPath::Core, {});
+  CHECK(coreResult.empty());
+
+  const std::vector<std::string> extResult = buildDeviceExtensionList(DynamicRenderingPath::Extension, {});
+  CHECK(std::find(extResult.begin(), extResult.end(), "VK_KHR_swapchain") == extResult.end());
+  CHECK(std::find(extResult.begin(), extResult.end(), "VK_KHR_dynamic_rendering") != extResult.end());
+}

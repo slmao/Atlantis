@@ -137,6 +137,26 @@ TEST_CASE("C11 header conformance and ABI validation errors", "[runtime_capi]") 
   surfelOutOfRange.diffuse_gi_mode = 4u;
   CHECK(atlantis_rt_create_ex(&missingCatalog, &surfelOutOfRange, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
 
+  // Spec 0327 R4 / ADR 0361 D4: C ABI v1.26 headless option validation and v1.24 16-byte struct compatibility.
+  AtlantisRenderOptions badFlags{};
+  badFlags.struct_size = sizeof(AtlantisRenderOptions);
+  badFlags.flags = 0x80u;
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &badFlags, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(std::string(atlantis_rt_last_error()).find("flags") != std::string::npos);
+
+  AtlantisRenderOptions badDims{};
+  badDims.struct_size = sizeof(AtlantisRenderOptions);
+  badDims.flags = ATLANTIS_RENDER_OPTION_HEADLESS;
+  badDims.headless_width = 640u;
+  badDims.headless_height = 0u;
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &badDims, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(std::string(atlantis_rt_last_error()).find("dimensions") != std::string::npos);
+
+  AtlantisRenderOptions legacyV124{};
+  legacyV124.struct_size = 16u;
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &legacyV124, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(std::string(atlantis_rt_last_error()).find("catalog_path") != std::string::npos);
+
   CHECK(atlantis_rt_should_continue(nullptr) == 0u);
   CHECK(atlantis_rt_apply_world_commands(nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_run_frame(nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
@@ -2214,4 +2234,48 @@ TEST_CASE("Spec 0317 C ABI v1.24 live Vulkan Deferred ProbeSurfel + SpecularGi H
           "[runtime_capi][gpu]") {
   verifyDeferredCreateAndCapture(ATLANTIS_DIFFUSE_GI_PROBE_SURFEL, "deferred_surfel_spec_hybrid",
                                  ATLANTIS_SPECULAR_GI_HYBRID);
+}
+
+TEST_CASE("Spec 0327 C ABI v1.26 live headless Vulkan creation, stepping, and PNG capture",
+          "[runtime_capi][gpu][headless]") {
+  AtlantisRuntimeConfig cfg{};
+  cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+  cfg.application_name = "CAPI Headless Smoke";
+  cfg.catalog_path = ATLANTIS_ASSET_CATALOG_PATH;
+  cfg.scene_guid = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
+  cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+  cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+  cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+  cfg.enable_validation_layers = 1u;
+
+  AtlantisRenderOptions opts{};
+  opts.struct_size = sizeof(AtlantisRenderOptions);
+  opts.render_path = ATLANTIS_RENDER_PATH_FORWARD;
+  opts.flags = ATLANTIS_RENDER_OPTION_HEADLESS;
+  opts.headless_width = 320u;
+  opts.headless_height = 180u;
+
+  AtlantisRuntime* rt = nullptr;
+  REQUIRE(atlantis_rt_create_ex(&cfg, &opts, &rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(rt != nullptr);
+  CHECK(atlantis_rt_should_continue(rt) == 1u);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  const auto capDir = std::filesystem::temp_directory_path() / "atlantis_capi_headless_v126";
+  std::error_code ec;
+  std::filesystem::remove_all(capDir, ec);
+  std::filesystem::create_directories(capDir, ec);
+  const auto outPng = (capDir / "frame.png").generic_string();
+  uint32_t outW = 0u, outH = 0u;
+  REQUIRE(atlantis_rt_capture_frame_png(rt, outPng.c_str(), &outW, &outH) == ATLANTIS_RESULT_OK);
+  CHECK(outW == 320u);
+  CHECK(outH == 180u);
+  CHECK(std::filesystem::is_regular_file(outPng, ec));
+  CHECK(std::filesystem::file_size(outPng, ec) > 64u);
+  std::filesystem::remove_all(capDir, ec);
+
+  REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
+  atlantis_rt_destroy(rt);
 }

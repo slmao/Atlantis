@@ -22,12 +22,13 @@ target_link_libraries(atlantis_project_model
     atlantis_compiler_warnings
 )
 
-if(WIN32)
+if(ATLANTIS_HOST_DESKTOP)
   add_executable(atlantis_doctor doctor_main.cpp)
   target_include_directories(atlantis_doctor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${Vulkan_INCLUDE_DIRS})
   target_link_libraries(atlantis_doctor
     PRIVATE
       Atlantis::ProjectModel
       atlantis_compiler_warnings
+      $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${ANDROID}>>,$<NOT:$<BOOL:${APPLE}>>>:${CMAKE_DL_LIBS}>
   )
 endif()

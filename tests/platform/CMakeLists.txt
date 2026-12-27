@@ -14,6 +14,8 @@ if(WIN32)
   # this is the only other file allowed to include <windows.h>, and must
   # not be built for Android or any future non-Windows target.
   target_sources(atlantis_platform_tests PRIVATE windows_platform_smoke_tests.cpp)
+elseif(UNIX AND NOT ANDROID AND NOT APPLE)
+  target_sources(atlantis_platform_tests PRIVATE linux_platform_tests.cpp)
 endif()
 
 # Plan 0034 Milestone 2: grants this whitebox test target visibility into

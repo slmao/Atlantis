@@ -44,6 +44,8 @@
 #include <android/native_window_jni.h>
 #include <android_external_host.h>
 #include "android_log_sink.h"
+#elif defined(__linux__) && !defined(__ANDROID__)
+#include <dlfcn.h>
 #endif
 
 namespace {
@@ -88,6 +90,15 @@ int32_t failWith(AtlantisResult code, std::string message) {
     buf.resize(buf.size() * 2);
   }
   return std::filesystem::path(buf).parent_path();
+#elif defined(__linux__) && !defined(__ANDROID__)
+  Dl_info info{};
+  if (dladdr(reinterpret_cast<const void*>(&detectDllDirectory), &info) == 0 || info.dli_fname == nullptr ||
+      info.dli_fname[0] == '\0') {
+    return std::nullopt;
+  }
+  std::error_code ec;
+  const std::filesystem::path soPath = std::filesystem::weakly_canonical(std::filesystem::path(info.dli_fname), ec);
+  return ec ? std::filesystem::path(info.dli_fname).parent_path() : soPath.parent_path();
 #else
   return std::nullopt;
 #endif
@@ -365,8 +376,14 @@ void observePlatformEvent(const atlantis::platform::PlatformEvent& event, void* 
     std::optional<atlantis::runtime::RenderPath> requestedRenderPath;
     atlantis::runtime::DiffuseGiMode requestedDiffuseGi = atlantis::runtime::DiffuseGiMode::Legacy;
     atlantis::runtime::SpecularGiMode requestedSpecularGi = atlantis::runtime::SpecularGiMode::Off;
+    bool requestedHeadless = false;
+    uint32_t requestedHeadlessWidth = 0u;
+    uint32_t requestedHeadlessHeight = 0u;
     if (render_options != nullptr) {
-      if (render_options->struct_size != sizeof(AtlantisRenderOptions)) {
+      constexpr uint32_t kRenderOptionsV124Size = static_cast<uint32_t>(offsetof(AtlantisRenderOptions, flags));
+      const bool isV124 = render_options->struct_size == kRenderOptionsV124Size;
+      const bool isV126 = render_options->struct_size == sizeof(AtlantisRenderOptions);
+      if (!isV124 && !isV126) {
         return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "render_options.struct_size mismatch");
       }
       switch (render_options->render_path) {
@@ -407,6 +424,18 @@ void observePlatformEvent(const atlantis::platform::PlatformEvent& event, void* 
           break;
         default:
           return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "render_options.specular_gi_mode out of range");
+      }
+      if (isV126) {
+        if ((render_options->flags & ~ATLANTIS_RENDER_OPTION_HEADLESS) != 0u) {
+          return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "render_options.flags contains unknown bits");
+        }
+        requestedHeadless = (render_options->flags & ATLANTIS_RENDER_OPTION_HEADLESS) != 0u;
+        requestedHeadlessWidth = render_options->headless_width;
+        requestedHeadlessHeight = render_options->headless_height;
+        if ((requestedHeadlessWidth == 0u) != (requestedHeadlessHeight == 0u) ||
+            requestedHeadlessWidth > 16384u || requestedHeadlessHeight > 16384u) {
+          return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "render_options headless dimensions out of range");
+        }
       }
       if (requestedDiffuseGi != atlantis::runtime::DiffuseGiMode::Legacy &&
           requestedRenderPath != atlantis::runtime::RenderPath::Deferred) {
@@ -466,6 +495,22 @@ void observePlatformEvent(const atlantis::platform::PlatformEvent& event, void* 
     }
     boot.enableValidationLayers = config->enable_validation_layers != 0u;
     if (config->parent_window_handle != 0u) boot.parentWindow = config->parent_window_handle;
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (config->parent_window_handle != 0u) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                      "parent_window_handle is unsupported on Stage 1 headless Linux builds");
+    }
+    requestedHeadless = true;
+#endif
+    if (requestedHeadless && config->parent_window_handle != 0u) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                      "ATLANTIS_RENDER_OPTION_HEADLESS may not be combined with parent_window_handle");
+    }
+    boot.headless = requestedHeadless;
+    if (requestedHeadless && requestedHeadlessWidth > 0u && requestedHeadlessHeight > 0u) {
+      boot.requestedClientWidth = requestedHeadlessWidth;
+      boot.requestedClientHeight = requestedHeadlessHeight;
+    }
     if (config->enable_remote != 0u) boot.retainPickGeometry = true;
 
     auto catalog = atlantis::asset_system::loadAssetCatalog(boot.assetCatalogPath);

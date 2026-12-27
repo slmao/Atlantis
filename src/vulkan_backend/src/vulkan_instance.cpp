@@ -16,7 +16,14 @@ namespace atlantis::vulkan_backend::detail {
 
 namespace {
 
+#if defined(_WIN32) || defined(__ANDROID__)
 constexpr const char* kSurfaceExtension = "VK_KHR_surface";
+#endif
+#if defined(_WIN32)
+constexpr const char* kPlatformSurfaceExtension = "VK_KHR_win32_surface";
+#elif defined(__ANDROID__)
+constexpr const char* kPlatformSurfaceExtension = "VK_KHR_android_surface";
+#endif
 // Plan 0034 Milestone 6: both now used only inside the
 // #if !defined(__ANDROID__) validation-layer-request blocks further
 // down this file (the layer is no longer requested at all on Android --
@@ -49,11 +56,7 @@ constexpr const char* kGetPhysicalDeviceProperties2Extension = "VK_KHR_get_physi
 // used unconditionally (confirmed at Plan-drafting time: this file had
 // never been compiled for any platform but Windows) -- this is the
 // first real platform branch this file has ever needed.
-#if defined(_WIN32)
-constexpr const char* kPlatformSurfaceExtension = "VK_KHR_win32_surface";
-#elif defined(__ANDROID__)
-constexpr const char* kPlatformSurfaceExtension = "VK_KHR_android_surface";
-#endif
+// Platform-surface extension constants declared above under _WIN32 / __ANDROID__.
 
 // Two-call idiom for vkEnumerateInstanceExtensionProperties (pLayerName ==
 // nullptr: the implementation's own extensions, not a specific layer's).
@@ -225,17 +228,24 @@ atlantis::Result<InstanceCreateResult, DeviceCreateError> createInstance(const D
         "(vkEnumerateInstanceExtensionProperties returned non-VK_SUCCESS)");
     return ResultT::Err(DeviceCreateError::InstanceCreationFailed);
   }
-  if (!containsExtension(*availableExtensions, kSurfaceExtension) ||
-      !containsExtension(*availableExtensions, kPlatformSurfaceExtension)) {
-    std::string missing;
-    if (!containsExtension(*availableExtensions, kSurfaceExtension)) missing += kSurfaceExtension;
-    if (!containsExtension(*availableExtensions, kPlatformSurfaceExtension)) {
-      if (!missing.empty()) missing += ", ";
-      missing += kPlatformSurfaceExtension;
+  if (params.enablePresentation) {
+#if defined(_WIN32) || defined(__ANDROID__)
+    if (!containsExtension(*availableExtensions, kSurfaceExtension) ||
+        !containsExtension(*availableExtensions, kPlatformSurfaceExtension)) {
+      std::string missing;
+      if (!containsExtension(*availableExtensions, kSurfaceExtension)) missing += kSurfaceExtension;
+      if (!containsExtension(*availableExtensions, kPlatformSurfaceExtension)) {
+        if (!missing.empty()) missing += ", ";
+        missing += kPlatformSurfaceExtension;
+      }
+      ATLANTIS_LOG_ERROR("createInstance(): required surface extension(s) unavailable: {} -- {} extension(s) reported: {}",
+                          missing, availableExtensions->size(), joinExtensionNames(*availableExtensions));
+      return ResultT::Err(DeviceCreateError::InstanceCreationFailed);
     }
-    ATLANTIS_LOG_ERROR("createInstance(): required surface extension(s) unavailable: {} -- {} extension(s) reported: {}",
-                        missing, availableExtensions->size(), joinExtensionNames(*availableExtensions));
+#else
+    ATLANTIS_LOG_ERROR("createInstance(): enablePresentation=true is unsupported on Stage 1 headless Linux builds (ADR 0361 D3)");
     return ResultT::Err(DeviceCreateError::InstanceCreationFailed);
+#endif
   }
   // Spec 0007 / ADR-0024 Section 8, step 1: computed exactly once, before
   // the instance exists at all -- an instance-wide fact, never re-queried
@@ -324,7 +334,13 @@ atlantis::Result<InstanceCreateResult, DeviceCreateError> createInstance(const D
   }
 #endif  // !defined(__ANDROID__)
 
-  std::vector<const char*> enabledExtensions{kSurfaceExtension, kPlatformSurfaceExtension};
+  std::vector<const char*> enabledExtensions;
+#if defined(_WIN32) || defined(__ANDROID__)
+  if (params.enablePresentation) {
+    enabledExtensions.push_back(kSurfaceExtension);
+    enabledExtensions.push_back(kPlatformSurfaceExtension);
+  }
+#endif
   std::vector<const char*> enabledLayers;
 #if !defined(__ANDROID__)
   if (validationEnabled) {

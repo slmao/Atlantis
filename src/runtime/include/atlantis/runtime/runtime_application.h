@@ -744,6 +744,10 @@ class RuntimeApplication {
   };
   std::optional<LookLutUpload> incompleteLookLutUpload_;
   std::unique_ptr<atlantis::rhi::Presentation> presentation_;  // lazy: constructed on first SurfaceCreated
+  std::unique_ptr<atlantis::rhi::OffscreenTarget> headlessOffscreen_;  // Spec 0327 / ADR 0361 D4
+  bool headlessMode_ = false;
+  atlantis::rhi::Format headlessColorFormat_ = atlantis::rhi::Format::Rgba8Unorm;
+  atlantis::rhi::Extent2D headlessExtent_{1280u, 720u};
   atlantis::rhi::PresentMode preferredPresentMode_ = atlantis::rhi::PresentMode::Fifo;
   RenderFrameStats lastRenderStats_{};
   // Plan 0025/M7: declared before borrowing Materials so reverse destruction
