@@ -1,6 +1,7 @@
 #include "mesh_preview.h"
 
 #include "frame_capture.h"
+#include "shader_manifest_bootstrap.h"
 
 #include <atlantis/assert.h>
 #include <atlantis/asset_system/load_environment.h>
@@ -228,7 +229,7 @@ void writePreviewLighting(MeshPreviewResources& resources, const FramedMeshPrevi
   std::memcpy(resources.light->mappedData(), &lightSpace, sizeof(lightSpace));
 }
 
-PreviewPngExecution renderPreviewPng(rhi::Device& device, const BootstrapConfig& config,
+PreviewPngExecution renderPreviewPng(rhi::Device& device, const BootstrapConfig& launchConfig,
                                       const as::StaticMeshAssetData& mesh, const PbrPreviewInputs* pbr,
                                       std::shared_ptr<MeshPreviewResources>& incompleteSubmission,
                                       PreviewCompletion complete, const MeshPreviewReadOnly* readOnly) {
@@ -247,6 +248,10 @@ PreviewPngExecution renderPreviewPng(rhi::Device& device, const BootstrapConfig&
   };
   const auto framed = frameMeshPreview(mesh);
   if (!framed) return {R::Err(E::InvalidMesh), false};
+
+  // Populate empty per-shader paths when callers configure shaders via shaderManifestPath.
+  BootstrapConfig config = launchConfig;
+  if (!resolveBootstrapPathsFromManifest(config)) return failed("shader manifest");
 
   const bool studioIbl = pbr && pbr->studioIbl;
   std::optional<as::EnvironmentAssetData> studioData;
