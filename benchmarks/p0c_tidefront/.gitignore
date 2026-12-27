@@ -1,0 +1,4 @@
+results/
+.p0c_tmp/
+__pycache__/
+*.pyc

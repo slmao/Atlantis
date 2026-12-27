@@ -10,7 +10,7 @@ public static class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("usage: TidefrontOracle <headless|live|publish-proof|verify-candidate> [...]");
+            Console.Error.WriteLine("usage: TidefrontOracle <headless|live|publish-proof|verify-candidate|verify-round> [...]");
             return 2;
         }
 
@@ -35,6 +35,11 @@ public static class Program
                         Require(opts, "--baseline-dir"),
                         Require(opts, "--candidate-dir"),
                         opts.TryGetValue("--request-key", out string? rk) ? rk : "verify-candidate");
+                case "verify-round":
+                    ValidateAllowedKeys(opts,
+                        "--arm", "--initial-baseline-dir", "--prev-state-dir", "--candidate-dir",
+                        "--task-spec", "--agent-decision", "--rollback-target-dir", "--report-out", "--request-key");
+                    return RoundAdjudicator.RunCli(opts);
                 case "live":
                     ValidateAllowedKeys(opts, "--sample-dir", "--cooker", "--shader-manifest", "--env", "--env-meta");
                     LiveAndPublishVerification.RunLiveTierB1AndB2(

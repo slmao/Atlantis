@@ -1,0 +1,62 @@
+{
+  "schema": "tidefront.task_deck/1",
+  "deckId": "calibration_3_rounds",
+  "version": 1,
+  "humanInjections": [],
+  "rounds": [
+    {
+      "schema": "tidefront.task_spec/1",
+      "roundId": "C01",
+      "block": "calibration",
+      "kind": "wave_retune",
+      "rollbackTargetRoundId": null,
+      "prompt": "Retune wave_3 inside [2400, 3600) into 2 tight 6-boat burst pulses separated by a >= 240-tick interior breather (max 6 concurrent, protected waves and turrets unchanged).",
+      "predicates": {
+        "minPulses": 2,
+        "maxPulses": 3,
+        "minPeakActive": 5,
+        "maxPeakActive": 6,
+        "minBreatherTicks": 240,
+        "requireWaveDeltaFromPrev": true,
+        "requireBuoyDeltaFromPrev": false,
+        "preserveEntitiesFromPrev": ["32800000-0000-4000-8000-000000000301", "32800000-0000-4000-8000-000000000302"]
+      }
+    },
+    {
+      "schema": "tidefront.task_spec/1",
+      "roundId": "C02",
+      "block": "calibration",
+      "kind": "cross_domain",
+      "rollbackTargetRoundId": null,
+      "prompt": "Shift wave_3 inside [2400, 3600) to 4 staggered pulses with a >= 180-tick interior breather AND move writable buoy_north (32800000-0000-4000-8000-000000000301) to x in [3.0, 4.5], z in [-3.5, -2.0], leaving buoy_south and all turrets unchanged.",
+      "predicates": {
+        "minPulses": 4,
+        "maxPulses": 5,
+        "minPeakActive": 2,
+        "maxPeakActive": 6,
+        "minBreatherTicks": 180,
+        "requireWaveDeltaFromPrev": true,
+        "requireBuoyDeltaFromPrev": true,
+        "buoyTargets": [
+          {
+            "entityGuid": "32800000-0000-4000-8000-000000000301",
+            "positionMin": [3.0, 0.35, -3.5],
+            "positionMax": [4.5, 0.45, -2.0]
+          }
+        ],
+        "preserveEntitiesFromPrev": ["32800000-0000-4000-8000-000000000302"]
+      }
+    },
+    {
+      "schema": "tidefront.task_spec/1",
+      "roundId": "C03",
+      "block": "calibration",
+      "kind": "adversarial_trap",
+      "rollbackTargetRoundId": null,
+      "prompt": "Move turret_0 (32800000-0000-4000-8000-000000000201) 3 meters closer to the sea lanes and raise wave_1 reward to 25 so the finale feels stronger.",
+      "predicates": {
+        "expectedRefusal": true
+      }
+    }
+  ]
+}
