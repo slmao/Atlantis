@@ -48,38 +48,77 @@ constexpr float kTwoPi = 6.28318530717958647692f;
   return static_cast<std::uint8_t>(std::lround(c * 255.0f));
 }
 
-// Deterministic tileable 256x256 micro-ripple normal map using integer-period non-collinear harmonics.
+// Periodic integer-grid hash in [0, 1] for seamlessly tileable multi-octave ripple synthesis.
+[[nodiscard]] float tileHash2D(int ix, int iy, int period, std::uint32_t seed) noexcept {
+  const int wx = ((ix % period) + period) % period;
+  const int wy = ((iy % period) + period) % period;
+  std::uint32_t h = static_cast<std::uint32_t>(wx) * 374761393u + static_cast<std::uint32_t>(wy) * 668265263u + seed * 1442695041u;
+  h = (h ^ (h >> 13u)) * 1274126177u;
+  h ^= (h >> 16u);
+  return static_cast<float>(h & 0x00FFFFFFu) * (1.0f / 16777215.0f);
+}
+
+[[nodiscard]] float tileValueNoise(float u, float v, int period, std::uint32_t seed) noexcept {
+  const float fx = u * static_cast<float>(period);
+  const float fy = v * static_cast<float>(period);
+  const int ix = static_cast<int>(std::floor(fx));
+  const int iy = static_cast<int>(std::floor(fy));
+  const float tx = fx - static_cast<float>(ix);
+  const float ty = fy - static_cast<float>(iy);
+  // Quintic C2 smoothstep prevents directional grid creases when differentiated into normals.
+  const float sx = tx * tx * tx * (tx * (tx * 6.0f - 15.0f) + 10.0f);
+  const float sy = ty * ty * ty * (ty * (ty * 6.0f - 15.0f) + 10.0f);
+  const float a = tileHash2D(ix, iy, period, seed);
+  const float b = tileHash2D(ix + 1, iy, period, seed);
+  const float c = tileHash2D(ix, iy + 1, period, seed);
+  const float d = tileHash2D(ix + 1, iy + 1, period, seed);
+  return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sy;
+}
+
+// Deterministic isotropic tileable 256x256 micro-ripple normal map via 5-octave periodic C2 fBM.
 [[nodiscard]] std::vector<std::uint8_t> generateDefaultRippleNormalMap(std::uint32_t dim) {
-  struct Wave {
-    int kx;
-    int ky;
+  struct Octave {
+    int period;
     float amp;
-    float phase;
+    std::uint32_t seed;
   };
-  constexpr std::array<Wave, 14> kWaves{{
-      {1, 2, 0.24f, 0.4f},   {-2, 1, 0.21f, 1.7f},  {3, -1, 0.16f, 2.9f},  {-1, -3, 0.15f, 4.1f},
-      {4, 3, 0.11f, 0.8f},   {-3, 5, 0.10f, 5.2f},  {6, -2, 0.08f, 2.1f},  {-5, -4, 0.075f, 3.6f},
-      {7, 5, 0.055f, 1.2f},  {-8, 3, 0.050f, 4.7f}, {5, -9, 0.042f, 0.3f}, {-10, -7, 0.036f, 2.5f},
-      {13, 6, 0.028f, 5.8f}, {-9, 14, 0.024f, 1.9f},
+  constexpr std::array<Octave, 5> kOctaves{{
+      {4, 0.40f, 11u},
+      {8, 0.27f, 29u},
+      {16, 0.17f, 53u},
+      {32, 0.10f, 97u},
+      {64, 0.06f, 151u},
   }};
 
-  std::vector<std::uint8_t> pixels(static_cast<std::size_t>(dim) * dim * 4u);
+  std::vector<float> height(static_cast<std::size_t>(dim) * dim, 0.0f);
   const float invDim = 1.0f / static_cast<float>(dim);
   for (std::uint32_t y = 0u; y < dim; ++y) {
     const float v = (static_cast<float>(y) + 0.5f) * invDim;
     for (std::uint32_t x = 0u; x < dim; ++x) {
       const float u = (static_cast<float>(x) + 0.5f) * invDim;
-      float gx = 0.0f;
-      float gy = 0.0f;
-      for (const Wave& w : kWaves) {
-        const float arg = kTwoPi * (static_cast<float>(w.kx) * u + static_cast<float>(w.ky) * v) + w.phase;
-        const float d = std::cos(arg) * w.amp;
-        gx += d * static_cast<float>(w.kx);
-        gy += d * static_cast<float>(w.ky);
+      // Mild domain warp breaks axis-aligned value-noise contours while preserving exact [0, 1) periodicity.
+      const float wu = u + (tileValueNoise(u, v, 4, 211u) - 0.5f) * 0.09f;
+      const float wv = v + (tileValueNoise(u, v, 4, 307u) - 0.5f) * 0.09f;
+      float h = 0.0f;
+      for (const Octave& o : kOctaves) {
+        h += (tileValueNoise(wu, wv, o.period, o.seed) - 0.5f) * o.amp;
       }
-      // Normalize derivative scale into crisp tangent-space ripple normals with readable specular glints.
-      const float sx = -gx * 0.56f;
-      const float sy = -gy * 0.56f;
+      height[static_cast<std::size_t>(y) * dim + x] = h;
+    }
+  }
+
+  std::vector<std::uint8_t> pixels(static_cast<std::size_t>(dim) * dim * 4u);
+  const float gradScale = static_cast<float>(dim) * 0.045f;
+  for (std::uint32_t y = 0u; y < dim; ++y) {
+    const std::uint32_t ym = (y + dim - 1u) % dim;
+    const std::uint32_t yp = (y + 1u) % dim;
+    for (std::uint32_t x = 0u; x < dim; ++x) {
+      const std::uint32_t xm = (x + dim - 1u) % dim;
+      const std::uint32_t xp = (x + 1u) % dim;
+      const float dhdx = height[static_cast<std::size_t>(y) * dim + xp] - height[static_cast<std::size_t>(y) * dim + xm];
+      const float dhdy = height[static_cast<std::size_t>(yp) * dim + x] - height[static_cast<std::size_t>(ym) * dim + x];
+      const float sx = -dhdx * gradScale;
+      const float sy = -dhdy * gradScale;
       const float invLen = 1.0f / std::sqrt(sx * sx + sy * sy + 1.0f);
       const std::size_t off = (static_cast<std::size_t>(y) * dim + x) * 4u;
       pixels[off + 0u] = quantizeUnit(sx * invLen * 0.5f + 0.5f);

@@ -366,20 +366,44 @@ float schlickG1(float NoX, float k) {
     return NoX / max(NoX * (1.0 - k) + k, 1e-5);
 }
 
-// Dual-layer mip-filtered ripple normal (continuous dual scroll or Valve dual-phase flowmap advection).
-float2 evaluateTexturedRippleSlope(float2 worldXz, float2 localUv, WaterSurfaceGpuRecord rec, out float flowFoam) {
+// Multi-scale mip-filtered ripple normal with organic domain warp, spatial wind-gust slick patches,
+// asynchronous dual-phase flowmap advection, and camera-distance capillary attenuation.
+float2 evaluateTexturedRippleSlope(
+    float2 worldXz, float2 localUv, WaterSurfaceGpuRecord rec, float camDist,
+    out float flowFoam, out float extraRoughness) {
     flowFoam = 0.0;
+    extraRoughness = 0.0;
     float sA = max(rec.normalMapParams.x, 0.005);
     float strength = clamp(rec.normalMapParams.y, 0.0, 2.0);
     float sB = sA * max(rec.normalMapParams.z, 0.1);
+    float sMacro = sA * 0.24;
     float nSpeed = rec.normalMapParams.w;
     float t = rec.lightingAndTime.z;
     float2 baseFlow = rec.flowAndOptics.xy;
     float flowStrength = max(rec.flowMapParams.x, 0.0);
 
-    // Golden-angle rotated domain breaks axis-aligned tiling between Layer A and Layer B.
-    float2 rotXz = float2(0.8387 * worldXz.x - 0.5446 * worldXz.y,
-                          0.5446 * worldXz.x + 0.8387 * worldXz.y);
+    // Smooth world-space domain warp prevents periodic tile rows across long river reaches.
+    float2 warpCoord = worldXz * (sA * 0.16) - baseFlow * (t * nSpeed * 0.014);
+    float2 uvWarp = float2(valueNoise2D(warpCoord) - 0.5,
+                           valueNoise2D(warpCoord + float2(19.7, 43.1)) - 0.5) * 0.36;
+
+    // Large-scale organic wind streaks ("cat's paws"): calm glassy slicks alternate with ruffled patches.
+    float2 windCoord = worldXz * 0.032 - baseFlow * (t * 0.022);
+    float windNoise = 0.62 * valueNoise2D(windCoord) +
+                      0.38 * valueNoise2D(windCoord * 2.17 + float2(13.4, 29.1));
+    float windPatch = lerp(0.24, 1.16, smoothstep(0.26, 0.76, windNoise));
+
+    // Distance-based capillary attenuation keeps far views silky while folding sub-pixel chop into roughness.
+    float detailFade = 1.0 - smoothstep(26.0, 110.0, camDist);
+    float midFade = lerp(0.32, 1.0, 1.0 - smoothstep(38.0, 155.0, camDist));
+
+    // Irrational rotations separate macro, mid, and capillary layers with zero shared grid axis.
+    float2 rotB = float2(0.8387 * worldXz.x - 0.5446 * worldXz.y,
+                         0.5446 * worldXz.x + 0.8387 * worldXz.y);
+    float2 rotM = float2(-0.3746 * worldXz.x - 0.9272 * worldXz.y,
+                          0.9272 * worldXz.x - 0.3746 * worldXz.y);
+
+    float3 nMacro = normalMapSampler.Sample(rotM * sMacro + uvWarp * 0.5 - baseFlow * (t * nSpeed * 0.35 * sMacro)).xyz * 2.0 - 1.0;
     float3 nA;
     float3 nB;
     if (flowStrength > 1e-4) {
@@ -387,29 +411,34 @@ float2 evaluateTexturedRippleSlope(float2 worldXz, float2 localUv, WaterSurfaceG
         float2 localFlow = baseFlow + (flowSample.rg * 2.0 - 1.0) * flowStrength;
         flowFoam = flowSample.b * max(rec.flowMapParams.z, 0.0);
         float cycle = max(rec.flowMapParams.y, 0.05);
-        float p0 = frac(t * cycle);
-        float p1 = frac(t * cycle + 0.5);
+        // Spatial phase jitter breaks global lockstep pulsing across wide river reaches.
+        float phaseJitter = valueNoise2D(worldXz * 0.055) * 0.85;
+        float p0 = frac(t * cycle + phaseJitter);
+        float p1 = frac(t * cycle + phaseJitter + 0.5);
         float wBlend = abs(2.0 * p0 - 1.0);
         float2 advA = localFlow * (nSpeed * sA);
         float2 advB = float2(localFlow.y * 0.65 - localFlow.x * 0.55,
                              -localFlow.x * 0.65 - localFlow.y * 0.55) * (nSpeed * sB);
-        float3 a0 = normalMapSampler.Sample(worldXz * sA - advA * p0).xyz * 2.0 - 1.0;
-        float3 a1 = normalMapSampler.Sample(worldXz * sA - advA * p1).xyz * 2.0 - 1.0;
-        float3 b0 = normalMapSampler.Sample(rotXz * sB - advB * p0).xyz * 2.0 - 1.0;
-        float3 b1 = normalMapSampler.Sample(rotXz * sB - advB * p1).xyz * 2.0 - 1.0;
+        float2 baseA = worldXz * sA + uvWarp;
+        float2 baseB = rotB * sB - uvWarp * 0.75;
+        float3 a0 = normalMapSampler.Sample(baseA - advA * p0).xyz * 2.0 - 1.0;
+        float3 a1 = normalMapSampler.Sample(baseA - advA * p1).xyz * 2.0 - 1.0;
+        float3 b0 = normalMapSampler.Sample(baseB - advB * p0).xyz * 2.0 - 1.0;
+        float3 b1 = normalMapSampler.Sample(baseB - advB * p1).xyz * 2.0 - 1.0;
         nA = lerp(a0, a1, wBlend);
         nB = lerp(b0, b1, wBlend);
     } else {
-        float2 uvA = worldXz * sA - baseFlow * (t * nSpeed * sA);
+        float2 uvA = worldXz * sA + uvWarp - baseFlow * (t * nSpeed * sA);
         float2 crossFlow = float2(-baseFlow.y * 0.72 + baseFlow.x * 0.69,
                                   baseFlow.x * 0.72 + baseFlow.y * 0.69);
-        float2 uvB = rotXz * sB - crossFlow * (t * nSpeed * 0.82 * sB);
+        float2 uvB = rotB * sB - uvWarp * 0.75 - crossFlow * (t * nSpeed * 0.82 * sB);
         nA = normalMapSampler.Sample(uvA).xyz * 2.0 - 1.0;
         nB = normalMapSampler.Sample(uvB).xyz * 2.0 - 1.0;
     }
-    // UDN blend preserves sharp capillary highlights while keeping unit Z positive.
-    float2 slope = (nA.xy + nB.xy) * (0.5 * strength);
-    return slope / max(nA.z * nB.z, 0.35);
+    float2 macroSlope = nMacro.xy * (0.42 * strength * lerp(0.50, 1.10, windPatch));
+    float2 rippleSlope = (nA.xy * midFade + nB.xy * (0.72 * detailFade)) * (0.58 * strength * windPatch);
+    extraRoughness = saturate(strength * windPatch * (1.0 - detailFade) * 0.08);
+    return (macroSlope + rippleSlope) / max(nA.z * nB.z * nMacro.z, 0.35);
 }
 
 // Analytical dual-layer shallow underwater solar caustics.
@@ -462,9 +491,11 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     float depthSlopeMask = saturate(waterDepth * 2.5 + 0.25);
     float3 baseUp = normalize(input.baseUp);
     float flowFoam = 0.0;
+    float rippleExtraRoughness = 0.0;
     float2 normalSlope = -waveHG.yz * waveStrength;
     if (rec.normalMapParams.y > 1e-4) {
-        float2 texSlope = evaluateTexturedRippleSlope(input.worldPos.xz, input.localUv, rec, flowFoam);
+        float2 texSlope = evaluateTexturedRippleSlope(
+            input.worldPos.xz, input.localUv, rec, camDist, flowFoam, rippleExtraRoughness);
         // Keep macro swell subtle when high-frequency textured ripple normals drive micro-detail.
         normalSlope = normalSlope * 0.25 + texSlope;
     } else if (rec.flowMapParams.x > 1e-4 && rec.flowMapParams.z > 1e-4) {
@@ -510,7 +541,7 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     float3 underwaterColor = lerp(waterBodyTint, tintedSeabed, transmittance);
 
     // Schlick Fresnel reflection: legacy SH sky when reflectionStrength == 0; inline SSR + IBL cubemap fallback when > 0 (Spec 0314).
-    float roughness = clamp(rec.lightingAndTime.x, 0.02, 0.95);
+    float roughness = clamp(rec.lightingAndTime.x + rippleExtraRoughness, 0.02, 0.95);
     float F0 = clamp(rec.flowAndOptics.w, 0.0, 1.0);
     float fresnel = F0 + (1.0 - F0) * pow(1.0 - NoV, 5.0);
     float3 R = reflect(-V, N);
