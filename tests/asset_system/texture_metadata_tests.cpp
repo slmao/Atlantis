@@ -61,6 +61,27 @@ TEST_CASE("serializeTextureMetadata round-trips the Unorm format value too", "[a
   CHECK(parsed.value().layout == TextureDataLayout::Rgba8);  // the default layout
 }
 
+TEST_CASE("Spec 0329: serializeTextureMetadata and parseTextureMetadata round-trip astc4x4 layout",
+          "[asset_system][spec0329]") {
+  TextureMetadata original;
+  original.assetGuid = parseAssetGuid("01234567-89ab-4def-8123-456789abcdef").value();
+  original.assetId = 0x1122334455667788ULL;
+  original.sourceLogicalPath = "textures/brick.png";
+  original.width = 512;
+  original.height = 512;
+  original.format = TextureColorSpace::Srgb;
+  original.layout = TextureDataLayout::Astc4x4;
+  original.mipCount = 10;
+  original.channelsInFile = 4;
+
+  const std::string text = serializeTextureMetadata(original);
+  CHECK(text.find("data_layout: astc4x4\n") != std::string::npos);
+  const auto parsed = parseTextureMetadata(text);
+  REQUIRE(parsed.isOk());
+  CHECK(parsed.value().layout == TextureDataLayout::Astc4x4);
+  CHECK(parsed.value().mipCount == 10);
+}
+
 TEST_CASE("parseTextureMetadata rejects a wrong line count", "[asset_system]") {
   const auto result = parseTextureMetadata("atlantis_texture_metadata_version: 4\nasset_guid: 01234567-89ab-4def-8123-456789abcdef\n");
   REQUIRE(result.isErr());

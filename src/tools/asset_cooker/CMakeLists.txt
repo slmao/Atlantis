@@ -12,6 +12,7 @@
 add_library(atlantis_asset_cooker_lib STATIC
   cook_command.cpp
   dds_parser.cpp
+  texture_processing.cpp
 )
 
 target_include_directories(atlantis_asset_cooker_lib
@@ -31,6 +32,8 @@ target_link_libraries(atlantis_asset_cooker_lib
     # linked into the same binary as
     # tests/image_regression/support/png_codec.cpp's own.
     Stb::Stb
+    Bc7Enc::Bc7Enc
+    AstcEnc::AstcEnc
 )
 
 # Plan 0015 Section D7/D2 (V27): real, compile-time enum-exhaustiveness

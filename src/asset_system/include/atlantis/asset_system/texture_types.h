@@ -28,6 +28,7 @@ enum class TextureDataLayout {
   Rgba8,
   Bc7,
   LookLutRgba16Float,
+  Astc4x4,  // Spec 0329: 4x4 ASTC LDR blocks (16 B/block, .atex schema v5)
 };
 
 // CPU-side result of loadTextureAsset() -- pixelBytes' packing depends

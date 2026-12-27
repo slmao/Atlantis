@@ -27,6 +27,8 @@ struct ElementLayout {
       return ElementLayout{8, 1};
     case atlantis::rhi::SampledTextureFormat::Bc7Unorm:
     case atlantis::rhi::SampledTextureFormat::Bc7Srgb:
+    case atlantis::rhi::SampledTextureFormat::Astc4x4Unorm:
+    case atlantis::rhi::SampledTextureFormat::Astc4x4Srgb:
       return ElementLayout{16, 4};
   }
   return ElementLayout{0, 0};

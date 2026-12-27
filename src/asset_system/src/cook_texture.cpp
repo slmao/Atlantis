@@ -139,6 +139,60 @@ atlantis::Result<std::monostate, TextureCookError> cookTextureBc7(
                              metadataOutputPath);
 }
 
+atlantis::Result<std::monostate, TextureCookError> cookTextureRgba8WithMips(
+    const std::uint8_t* pixelBytes, std::size_t pixelByteCount, std::uint32_t width, std::uint32_t height,
+    std::uint32_t mipCount, std::int32_t channelsInFile, TextureColorSpace colorSpace,
+    const std::string& logicalPathInput, const AssetGuid& assetGuid, const std::filesystem::path& artifactOutputPath,
+    const std::filesystem::path& metadataOutputPath) {
+  using ResultT = atlantis::Result<std::monostate, TextureCookError>;
+
+  const auto normalizedResult = normalizeLogicalPath(logicalPathInput);
+  if (normalizedResult.isErr()) return ResultT::Err(TextureCookError::LogicalPathInvalid);
+  if (width == 0 || height == 0) return ResultT::Err(TextureCookError::ZeroDimension);
+  if (width > kMaxTextureDimension || height > kMaxTextureDimension) {
+    return ResultT::Err(TextureCookError::DimensionExceedsMaximum);
+  }
+  if (mipCount == 0 || mipCount > fullMipChainLength(width, height)) {
+    return ResultT::Err(TextureCookError::InvalidMipCount);
+  }
+  const std::uint64_t expectedBytes = textureMipChainByteCount(width, height, TextureDataLayout::Rgba8, mipCount);
+  if (expectedBytes > static_cast<std::uint64_t>(std::numeric_limits<std::uint32_t>::max())) {
+    return ResultT::Err(TextureCookError::SourceOverflow);
+  }
+  if (static_cast<std::uint64_t>(pixelByteCount) != expectedBytes) {
+    return ResultT::Err(TextureCookError::BlockDataSizeMismatch);
+  }
+  return cookTextureInternal(pixelBytes, pixelByteCount, width, height, mipCount, channelsInFile, colorSpace,
+                             TextureDataLayout::Rgba8, normalizedResult.value(), assetGuid, artifactOutputPath,
+                             metadataOutputPath);
+}
+
+atlantis::Result<std::monostate, TextureCookError> cookTextureAstc4x4(
+    const std::uint8_t* blockBytes, std::size_t blockByteCount, std::uint32_t width, std::uint32_t height,
+    std::uint32_t mipCount, TextureColorSpace colorSpace, const std::string& logicalPathInput,
+    const AssetGuid& assetGuid, const std::filesystem::path& artifactOutputPath,
+    const std::filesystem::path& metadataOutputPath) {
+  using ResultT = atlantis::Result<std::monostate, TextureCookError>;
+
+  const auto normalizedResult = normalizeLogicalPath(logicalPathInput);
+  if (normalizedResult.isErr()) return ResultT::Err(TextureCookError::LogicalPathInvalid);
+  if (width == 0 || height == 0) return ResultT::Err(TextureCookError::ZeroDimension);
+  if (width > kMaxTextureDimension || height > kMaxTextureDimension) {
+    return ResultT::Err(TextureCookError::DimensionExceedsMaximum);
+  }
+  if (width % 4 != 0 || height % 4 != 0) return ResultT::Err(TextureCookError::NonAlignedDimensions);
+  if (mipCount == 0 || mipCount > fullMipChainLength(width, height)) {
+    return ResultT::Err(TextureCookError::InvalidMipCount);
+  }
+  if (static_cast<std::uint64_t>(blockByteCount) !=
+      textureMipChainByteCount(width, height, TextureDataLayout::Astc4x4, mipCount)) {
+    return ResultT::Err(TextureCookError::BlockDataSizeMismatch);
+  }
+  return cookTextureInternal(blockBytes, blockByteCount, width, height, mipCount, 4, colorSpace,
+                             TextureDataLayout::Astc4x4, normalizedResult.value(), assetGuid, artifactOutputPath,
+                             metadataOutputPath);
+}
+
 atlantis::Result<std::monostate, TextureCookError> cookTextureInternal(
     const std::uint8_t* pixelBytes, std::size_t pixelByteCount, std::uint32_t width, std::uint32_t height,
     std::uint32_t mipCount, std::int32_t channelsInFile, TextureColorSpace colorSpace, TextureDataLayout layout,

@@ -2008,6 +2008,18 @@ VulkanDevice::createSampledTexture(const atlantis::rhi::SampledTextureCreatePara
 
   ATLANTIS_CHECK(isValidSampledTextureCreateParams(params));
 
+  // Spec 0329 R1: refuse block-compressed formats if the logical device did not enable the core feature.
+  if ((params.format == atlantis::rhi::SampledTextureFormat::Bc7Unorm ||
+       params.format == atlantis::rhi::SampledTextureFormat::Bc7Srgb) &&
+      !textureCompressionBcEnabled_) {
+    return ResultT::Err(atlantis::rhi::SampledTextureCreateError::FormatFeaturesUnsupported);
+  }
+  if ((params.format == atlantis::rhi::SampledTextureFormat::Astc4x4Unorm ||
+       params.format == atlantis::rhi::SampledTextureFormat::Astc4x4Srgb) &&
+      !textureCompressionAstcLdrEnabled_) {
+    return ResultT::Err(atlantis::rhi::SampledTextureCreateError::FormatFeaturesUnsupported);
+  }
+
   const VkFormat vkFormat = toVkFormat(params.format);
 
   VkFormatProperties formatProperties{};
@@ -2490,24 +2502,27 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Device>, DeviceCreateError> crea
     featureChain = &dynamicRenderingFeatures;
   }
 
-  // Spec 0059 M6 (ADR-0115 D3): the optional pipeline-statistics query (fragment
-  // invocations, input-assembly primitives), enabled only in a profiling build
-  // and only where the device offers it. No other core feature is enabled.
+  // Spec 0059 M6 (pipelineStatisticsQuery when profiling) and Spec 0329 R1
+  // (conditionally enable core BC / ASTC LDR texture compression when supported).
+  VkPhysicalDeviceFeatures supportedFeatures{};
+  vkGetPhysicalDeviceFeatures(selection->physicalDevice, &supportedFeatures);
   VkPhysicalDeviceFeatures enabledFeatures{};
+  const bool textureCompressionBcEnabled = supportedFeatures.textureCompressionBC == VK_TRUE;
+  const bool textureCompressionAstcLdrEnabled = supportedFeatures.textureCompressionASTC_LDR == VK_TRUE;
+  enabledFeatures.textureCompressionBC = supportedFeatures.textureCompressionBC;
+  enabledFeatures.textureCompressionASTC_LDR = supportedFeatures.textureCompressionASTC_LDR;
   bool pipelineStatisticsEnabled = false;
 #if defined(ATLANTIS_PROFILING)
-  {
-    VkPhysicalDeviceFeatures supportedFeatures{};
-    vkGetPhysicalDeviceFeatures(selection->physicalDevice, &supportedFeatures);
-    pipelineStatisticsEnabled = supportedFeatures.pipelineStatisticsQuery == VK_TRUE;
-    enabledFeatures.pipelineStatisticsQuery = supportedFeatures.pipelineStatisticsQuery;
-  }
+  pipelineStatisticsEnabled = supportedFeatures.pipelineStatisticsQuery == VK_TRUE;
+  enabledFeatures.pipelineStatisticsQuery = supportedFeatures.pipelineStatisticsQuery;
 #endif
 
   VkDeviceCreateInfo deviceCreateInfo{};
   deviceCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
   deviceCreateInfo.pNext = featureChain;
-  if (pipelineStatisticsEnabled) deviceCreateInfo.pEnabledFeatures = &enabledFeatures;
+  if (pipelineStatisticsEnabled || textureCompressionBcEnabled || textureCompressionAstcLdrEnabled) {
+    deviceCreateInfo.pEnabledFeatures = &enabledFeatures;
+  }
   deviceCreateInfo.queueCreateInfoCount = 1;
   deviceCreateInfo.pQueueCreateInfos = &queueCreateInfo;
   deviceCreateInfo.enabledExtensionCount = static_cast<std::uint32_t>(deviceExtensions.size());
@@ -2613,6 +2628,8 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Device>, DeviceCreateError> crea
   // Spec 0059 / ADR-0115 D6: resolve VK_EXT_debug_utils' commands, if the instance enabled it.
   static_cast<detail::VulkanDevice&>(*vulkanDevice)
       .setDebugUtils(detail::DebugUtils::load(instanceGuard.get(), instanceResult.value().debugUtilsEnabled));
+  static_cast<detail::VulkanDevice&>(*vulkanDevice)
+      .setTextureCompressionFeatures(textureCompressionBcEnabled, textureCompressionAstcLdrEnabled);
 
   // Spec 0243 R2 / Spec 0059 M6: cache queue timestamp capability unconditionally
   // so opt-in frame GPU timing works in Release SDK builds (ATLANTIS_PROFILING=OFF).

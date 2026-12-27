@@ -22,6 +22,7 @@ constexpr std::size_t kExpectedLineCount = 10;
 constexpr std::string_view kDataLayoutPrefix = "data_layout: ";
 constexpr std::string_view kLayoutRgba8 = "rgba8";
 constexpr std::string_view kLayoutBc7 = "bc7";
+constexpr std::string_view kLayoutAstc4x4 = "astc4x4";
 constexpr std::string_view kMipCountPrefix = "mip_count: ";  // Spec 0045 (v3)
 
 constexpr std::string_view kFormatUnorm = "unorm";
@@ -126,6 +127,8 @@ atlantis::Result<TextureMetadata, MetadataParseError> parseTextureMetadata(std::
     metadata.layout = TextureDataLayout::Rgba8;
   } else if (value == kLayoutBc7) {
     metadata.layout = TextureDataLayout::Bc7;
+  } else if (value == kLayoutAstc4x4) {
+    metadata.layout = TextureDataLayout::Astc4x4;
   } else if (value == "LOOK_LUT_RGBA16_FLOAT") {
     metadata.layout = TextureDataLayout::LookLutRgba16Float;
   } else {
@@ -167,6 +170,7 @@ std::string serializeTextureMetadata(const TextureMetadata& metadata) {
   switch (metadata.layout) {
     case TextureDataLayout::Rgba8: out += kLayoutRgba8; break;
     case TextureDataLayout::Bc7: out += kLayoutBc7; break;
+    case TextureDataLayout::Astc4x4: out += kLayoutAstc4x4; break;
     case TextureDataLayout::LookLutRgba16Float: out += "LOOK_LUT_RGBA16_FLOAT"; break;
   }
   out += '\n';

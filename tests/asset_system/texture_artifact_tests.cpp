@@ -383,3 +383,40 @@ TEST_CASE("Content header validates the whole cooked mip length without reading 
   CHECK(inspectTextureContentHeader(prefix, cooked.size() + 1).isErr());
   CHECK(inspectTextureContentHeader(prefix.first(20), cooked.size()).isErr());
 }
+
+TEST_CASE("Spec 0329: .atex v5 ASTC 4x4 round-trips single/full mip chains and rejects malformed headers",
+          "[asset_system][mip][spec0329]") {
+  struct AstcCase {
+    std::uint32_t w;
+    std::uint32_t h;
+    std::uint32_t mips;
+  };
+  for (const AstcCase c : {AstcCase{16U, 8U, 5U}, AstcCase{8U, 8U, 1U}, AstcCase{256U, 128U, 9U}}) {
+    const auto chain = makeChainBytes(c.w, c.h, TextureDataLayout::Astc4x4, c.mips);
+    CHECK(chain.size() == textureMipChainByteCount(c.w, c.h, TextureDataLayout::Bc7, c.mips));
+    const auto encoded = encodeTextureArtifact(c.w, c.h, TextureColorSpace::Srgb, TextureDataLayout::Astc4x4, c.mips,
+                                               chain.data(), chain.size());
+    const auto peeked = peekTextureArtifactHeader(encoded);
+    REQUIRE(peeked.isOk());
+    CHECK(peeked.value().schemaVersion == kAstc4x4TextureArtifactSchemaVersion);
+    const auto decoded = decodeTextureArtifact(encoded);
+    REQUIRE(decoded.isOk());
+    CHECK(decoded.value().layout == TextureDataLayout::Astc4x4);
+    CHECK(decoded.value().mipCount == c.mips);
+    CHECK(decoded.value().pixelBytes == chain);
+  }
+
+  // Non-4-aligned base dimensions are rejected on decode.
+  const std::vector<std::uint8_t> dummy(16, 0xAB);
+  auto nonAligned = encodeTextureArtifact(6, 4, TextureColorSpace::Unorm, TextureDataLayout::Astc4x4, 1, dummy.data(), 16);
+  const auto badAlign = decodeTextureArtifact(nonAligned);
+  REQUIRE(badAlign.isErr());
+  CHECK(badAlign.error() == TextureArtifactDecodeError::NonAlignedDimensions);
+
+  // Schema v5 with mismatched data_layout != 3 is rejected.
+  auto badLayout = encodeTextureArtifact(4, 4, TextureColorSpace::Unorm, TextureDataLayout::Astc4x4, 1, dummy.data(), 16);
+  writeU32(badLayout, 36, 1);  // BC7 layout field inside v5 header
+  const auto badLayoutRes = decodeTextureArtifact(badLayout);
+  REQUIRE(badLayoutRes.isErr());
+  CHECK(badLayoutRes.error() == TextureArtifactDecodeError::UnknownDataLayout);
+}

@@ -49,6 +49,7 @@ namespace atlantis::asset_system {
 
 inline constexpr std::uint32_t kTextureArtifactSchemaVersion = 3;
 inline constexpr std::uint32_t kLookLutTextureArtifactSchemaVersion = 4;
+inline constexpr std::uint32_t kAstc4x4TextureArtifactSchemaVersion = 5;  // Spec 0329 / ADR 0363
 inline constexpr std::size_t kTextureArtifactHeaderSizeBytes = 40;
 inline constexpr std::uint32_t kMaxTextureDimension = 8192;  // 8192*8192*4 = 268,435,456, well within uint32_t
 

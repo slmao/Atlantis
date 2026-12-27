@@ -154,6 +154,7 @@ add_subdirectory(src/shader_system)
 # reported explicitly in the implementing PR, per AGENTS.md.
 if(NOT ANDROID)
   include(cmake/AtlantisCgltf.cmake)  # Plan 0037 M1: Cgltf::Cgltf for the host-only glTF importer
+  include(cmake/AtlantisTextureCodecs.cmake)  # Spec 0329 / ADR 0363: host-only BC7 & ASTC 4x4 encoders
   add_subdirectory(src/tools/shader_compiler)
   add_subdirectory(src/tools/asset_cooker)
   # Plan 0037 (ADR-0084, as-built correction 2026-09-19): the glTF
