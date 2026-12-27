@@ -21,8 +21,85 @@
 [[vk::binding(14, 0)]] StructuredBuffer<uint> surfaceLitRadiance;
 [[vk::binding(15, 0)]] StructuredBuffer<WorldProbeSlot> prevWorldSlots;
 [[vk::binding(16, 0)]] Sampler2D<float2> motionVectors;
+[[vk::binding(17, 0)]] StructuredBuffer<uint> prevVarianceBuf;
+[[vk::binding(18, 0)]] RWStructuredBuffer<uint> currVarianceBuf;
+
+groupshared uint gHalfVar[64];
 
 static const float kSpecInvalidPrevDepth = -65504.0;
+
+// Spec 0335 / ADR 0369: 2x2 bilinear disocclusion-aware history fetch (nearest for mirrors < 0.08 to keep sharp edges).
+bool fetchSpecHistorySample(uint halfW, uint halfH, float2 prevUv, float roughness, float currHitDist,
+                            out UnpackedSpecSample outPrev, out float outPrevVar) {
+    outPrev.radiance = float3(0.0);
+    outPrev.hitDist = 0.0;
+    outPrev.confidence = 0.0;
+    outPrev.age = 0u;
+    outPrev.hitSource = kSpecHitSky;
+    outPrevVar = 0.0;
+
+    if (prevUv.x <= 0.002 || prevUv.y <= 0.002 || prevUv.x >= 0.998 || prevUv.y >= 0.998) return false;
+    int2 maxHp = int2(int(halfW) - 1, int(halfH) - 1);
+
+    if (roughness < 0.08) {
+        int2 prevHp = clamp(int2(prevUv * float2(halfW, halfH)), int2(0), maxHp);
+        UnpackedSpecSample cand = unpackSpecSample(prevSpecHistory[uint(prevHp.y) * halfW + uint(prevHp.x)]);
+        if (cand.age == 0u || cand.confidence <= 0.01 || !all(isfinite(cand.radiance))) return false;
+        float distRel = abs(cand.hitDist - currHitDist) / max(max(cand.hitDist, currHitDist), 0.5);
+        if (distRel >= 0.45) return false;
+        outPrev = cand;
+        outPrevVar = loadSpecVariance(prevVarianceBuf, prevHp, halfW);
+        return true;
+    }
+
+    float2 hf = prevUv * float2(halfW, halfH) - 0.5;
+    int2 h0 = int2(floor(hf));
+    float2 f = saturate(hf - float2(h0));
+
+    float3 sumRad = float3(0.0);
+    float sumDist = 0.0;
+    float sumConf = 0.0;
+    float sumAge = 0.0;
+    float sumVar = 0.0;
+    float sumW = 0.0;
+    float bestTapW = -1.0;
+    uint bestSrc = kSpecHitSky;
+
+    [unroll]
+    for (int dy = 0; dy <= 1; ++dy) {
+        [unroll]
+        for (int dx = 0; dx <= 1; ++dx) {
+            int2 hp = clamp(h0 + int2(dx, dy), int2(0), maxHp);
+            UnpackedSpecSample cand = unpackSpecSample(prevSpecHistory[uint(hp.y) * halfW + uint(hp.x)]);
+            if (cand.age == 0u || cand.confidence <= 0.01 || !all(isfinite(cand.radiance))) continue;
+            if (roughness < 0.14) {
+                float distRel = abs(cand.hitDist - currHitDist) / max(max(cand.hitDist, currHitDist), 0.5);
+                if (distRel >= 0.45) continue;
+            }
+            float bw = ((dx == 0) ? (1.0 - f.x) : f.x) * ((dy == 0) ? (1.0 - f.y) : f.y);
+            float w = max(bw, 0.02) * cand.confidence;
+            sumRad += cand.radiance * w;
+            sumDist += cand.hitDist * w;
+            sumConf += cand.confidence * w;
+            sumAge += float(cand.age) * w;
+            sumVar += loadSpecVariance(prevVarianceBuf, hp, halfW) * w;
+            sumW += w;
+            if (w > bestTapW) {
+                bestTapW = w;
+                bestSrc = cand.hitSource;
+            }
+        }
+    }
+    if (sumW <= 1e-4) return false;
+    float invW = 1.0 / sumW;
+    outPrev.radiance = sumRad * invW;
+    outPrev.hitDist = sumDist * invW;
+    outPrev.confidence = saturate(sumConf * invW);
+    outPrev.age = max(uint(round(sumAge * invW)), 1u);
+    outPrev.hitSource = bestSrc;
+    outPrevVar = max(sumVar * invW, 0.0);
+    return true;
+}
 
 float specViewDepth(SpecularGiParams sp, float hwDepth) {
     return sp.projection.w / (hwDepth + sp.projection.z);
@@ -321,52 +398,55 @@ float4 evaluateSpecFarFallback(WorldProbeParams farParams, uint farSlotOffset, f
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void computeMain(uint3 tid : SV_DispatchThreadID) {
+void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID) {
     SpecularGiParams sp = specParamsBuf[0];
     uint halfW = sp.extentAndHalf.z;
     uint halfH = sp.extentAndHalf.w;
-    if (tid.x >= halfW || tid.y >= halfH) return;
-    uint outIdx = tid.y * halfW + tid.x;
+    bool inBounds = (tid.x < halfW && tid.y < halfH);
+    uint outIdx = inBounds ? (tid.y * halfW + tid.x) : 0u;
+    float outVar = 0.0;
 
     uint frameIdx = sp.frameAndFlags.x;
     uint flags = sp.frameAndFlags.z;
     int2 ext = int2(sp.extentAndHalf.xy);
     float maxRough = sp.viewRow1AndMaxRough.w;
 
-    // Probe base full-res pixel first: rough surfaces exit immediately before touching depth/payload/history.
-    int2 basePx = min(int2(tid.xy) * 2, ext - 1);
-    float baseRough = sceneShading.Load(int3(basePx, 0)).z;
-    int2 jitterOff = specTraceSubpixelOffset(baseRough, frameIdx);
-    int2 fullPx = min(int2(tid.xy) * 2 + jitterOff, ext - 1);
-    int3 addr = int3(fullPx, 0);
+    bool activePixel = false;
+    int2 fullPx = int2(0, 0);
+    float roughness = 1.0;
+    float viewZ = 0.0;
+    float3 worldN = float3(0.0, 1.0, 0.0);
 
-    float4 shading = sceneShading.Load(addr);
-    float roughness = clamp(shading.z, 0.0, 1.0);
-    if (roughness > maxRough) {
-        currSpecHistory[outIdx] = uint2(0u, 0u);
-        return;
+    if (inBounds) {
+        // Probe base full-res pixel first: rough surfaces skip depth/payload/history work cleanly.
+        int2 basePx = min(int2(tid.xy) * 2, ext - 1);
+        float baseRough = sceneShading.Load(int3(basePx, 0)).z;
+        int2 jitterOff = specTraceSubpixelOffset(baseRough, frameIdx);
+        fullPx = min(int2(tid.xy) * 2 + jitterOff, ext - 1);
+        int3 addr = int3(fullPx, 0);
+
+        float4 shading = sceneShading.Load(addr);
+        roughness = clamp(shading.z, 0.0, 1.0);
+        if (roughness <= maxRough) {
+            float hwDepth = sceneDepth.Load(addr);
+            float matClass = scenePayload.Load(addr).a;
+            bool validMat = (matClass == 1.0 || matClass == 2.0 || matClass == 4.0);
+            if (hwDepth < 1.0 && validMat) {
+                viewZ = specViewDepth(sp, hwDepth);
+                if (isfinite(viewZ) && viewZ > 0.0 && viewZ <= 65000.0) {
+                    worldN = decodeOctahedralNormal(shading.xy);
+                    if (all(isfinite(worldN)) && dot(worldN, worldN) >= 0.5) {
+                        activePixel = true;
+                    }
+                }
+            }
+        }
+        if (!activePixel) {
+            currSpecHistory[outIdx] = uint2(0u, 0u);
+        }
     }
 
-    float hwDepth = sceneDepth.Load(addr);
-    float matClass = scenePayload.Load(addr).a;
-    bool validMat = (matClass == 1.0 || matClass == 2.0 || matClass == 4.0);
-    if (hwDepth >= 1.0 || !validMat) {
-        currSpecHistory[outIdx] = uint2(0u, 0u);
-        return;
-    }
-
-    float viewZ = specViewDepth(sp, hwDepth);
-    if (!isfinite(viewZ) || viewZ <= 0.0 || viewZ > 65000.0) {
-        currSpecHistory[outIdx] = uint2(0u, 0u);
-        return;
-    }
-
-    float3 worldN = decodeOctahedralNormal(shading.xy);
-    if (!all(isfinite(worldN)) || dot(worldN, worldN) < 0.5) {
-        currSpecHistory[outIdx] = uint2(0u, 0u);
-        return;
-    }
-
+    if (activePixel) {
     float3 viewPos = specViewPos(sp, fullPx, viewZ);
     float3 worldRel = specViewToWorld(sp, viewPos);
     float3 worldPos = sp.camPosAndProjOffX.xyz + worldRel;
@@ -634,12 +714,14 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         }
     }
 
-    // 3. Parallax-aware virtual-hit temporal reprojection along outgoing view ray (-worldV), with surface fallback.
+    // 3. Parallax-aware virtual-hit bilinear temporal reprojection + Welford EMA variance (Spec 0335 / ADR 0369).
     float3 outRad = currRad;
     float outConf = currConf;
     float outDist = currHitDist;
     uint outAge = (currConf > 0.01) ? 1u : 0u;
     uint outSrc = currHitSrc;
+    float currLumInit = dot(currRad, float3(0.2126, 0.7152, 0.0722));
+    outVar = (currConf > 0.01) ? (currLumInit * currLumInit * 0.25 + 0.05) : 0.0;
 
     bool allowHistory = ((flags & kSpecFlagHistoryValid) != 0u) && ((flags & kSpecFlagResetHistory) == 0u) &&
                         (constOverride < 0.0);
@@ -660,42 +742,20 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         prev.confidence = 0.0;
         prev.age = 0u;
         prev.hitSource = kSpecHitSky;
+        float prevVar = 0.0;
 
         if (surfDynamic) {
-            // Spec 0332 R5: reproject moving/deforming reflectors via exact per-pixel surface velocity.
             float2 surfUv = (float2(fullPx) + 0.5) / float2(sp.extentAndHalf.xy);
-            float2 prevUv = surfUv - surfMv;
-            if (prevUv.x > 0.002 && prevUv.y > 0.002 && prevUv.x < 0.998 && prevUv.y < 0.998) {
-                int2 prevHp = clamp(int2(prevUv * float2(halfW, halfH)), int2(0), int2(int(halfW) - 1, int(halfH) - 1));
-                UnpackedSpecSample cand = unpackSpecSample(prevSpecHistory[uint(prevHp.y) * halfW + uint(prevHp.x)]);
-                if (cand.age > 0u && cand.confidence > 0.01 && all(isfinite(cand.radiance))) {
-                    float distRel = abs(cand.hitDist - currHitDist) / max(max(cand.hitDist, currHitDist), 0.5);
-                    bool distOk = (roughness >= 0.14) || (distRel < 0.45);
-                    if (distOk) {
-                        prev = cand;
-                        foundPrev = true;
-                    }
-                }
-            }
+            foundPrev = fetchSpecHistorySample(halfW, halfH, surfUv - surfMv, roughness, currHitDist, prev, prevVar);
         } else {
             for (int attempt = 0; attempt < 2; ++attempt) {
                 float3 rpWorld = (attempt == 0) ? reprojVirt : worldPos;
                 float4 prevClip = mul(sp.prevViewProj, float4(rpWorld, 1.0));
                 if (all(isfinite(prevClip)) && prevClip.w > 0.05 && prevClip.z >= 0.0 && prevClip.z < prevClip.w) {
                     float2 prevUv = (prevClip.xy / prevClip.w) * 0.5 + 0.5;
-                    if (prevUv.x > 0.002 && prevUv.y > 0.002 && prevUv.x < 0.998 && prevUv.y < 0.998) {
-                        int2 prevHp = clamp(int2(prevUv * float2(halfW, halfH)), int2(0), int2(int(halfW) - 1, int(halfH) - 1));
-                        UnpackedSpecSample cand = unpackSpecSample(prevSpecHistory[uint(prevHp.y) * halfW + uint(prevHp.x)]);
-                        if (cand.age > 0u && cand.confidence > 0.01 && all(isfinite(cand.radiance))) {
-                            float distRel = abs(cand.hitDist - currHitDist) / max(max(cand.hitDist, currHitDist), 0.5);
-                            // Glossy VNDF cones (roughness >= 0.14) legitimately vary hit distance per ray; never reset history on distRel.
-                            bool distOk = (roughness >= 0.14) || (distRel < 0.45);
-                            if (distOk) {
-                                prev = cand;
-                                foundPrev = true;
-                                break;
-                            }
-                        }
+                    if (fetchSpecHistorySample(halfW, halfH, prevUv, roughness, currHitDist, prev, prevVar)) {
+                        foundPrev = true;
+                        break;
                     }
                 }
                 if (virtMix < 0.01) break;
@@ -703,11 +763,14 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         }
 
         if (foundPrev) {
-            uint nextAge = min(prev.age + 1u, 48u);
+            bool dynLight = (flags & kSpecFlagDynamicLighting) != 0u;
+            uint maxAge = dynLight ? 10u : 48u;
+            uint nextAge = min(prev.age + 1u, maxAge);
             float minAlpha = lerp(0.18, 0.035, smoothstep(0.05, 0.28, roughness));
             if (surfDynamic) minAlpha = max(minAlpha, 0.16);
-            // Boost alpha on luminance or chroma jumps for smooth reflectors or moving surfaces so reflections never ghost.
-            if (roughness < 0.14 || surfDynamic) {
+            if (dynLight) minAlpha = max(minAlpha, 0.24);
+            // Boost alpha on luminance or chroma jumps for smooth reflectors, moving surfaces, or dynamic lights.
+            if (roughness < 0.14 || surfDynamic || dynLight) {
                 float3 diffC = abs(currRad - prev.radiance);
                 float maxDiff = max(diffC.r, max(diffC.g, diffC.b));
                 float maxRef = max(max(currRad.r, max(currRad.g, currRad.b)),
@@ -717,10 +780,9 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
             float alpha = max(1.0 / float(nextAge), minAlpha);
             if (currConf > 0.01) {
                 float3 blendRad = currRad;
-                // Softly compress isolated single-ray fireflies on glossy VNDF reflectors while preserving stable history.
-                if (roughness >= 0.12 && prev.age >= 4u) {
+                float prevLum = dot(prev.radiance, float3(0.2126, 0.7152, 0.0722));
+                if (roughness >= 0.12 && prev.age >= 4u && !dynLight) {
                     float currLum = dot(currRad, float3(0.2126, 0.7152, 0.0722));
-                    float prevLum = dot(prev.radiance, float3(0.2126, 0.7152, 0.0722));
                     float maxLum = prevLum * 2.4 + 0.30;
                     if (currLum > maxLum && currLum > 1e-5) {
                         float excess = currLum - maxLum;
@@ -728,17 +790,21 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                         blendRad *= (compLum / currLum);
                     }
                 }
+                float blendLum = dot(blendRad, float3(0.2126, 0.7152, 0.0722));
+                float diffL = blendLum - prevLum;
+                float alphaVar = max(alpha, 0.15);
+                outVar = (1.0 - alphaVar) * (prevVar + alphaVar * diffL * diffL);
                 outRad = lerp(prev.radiance, blendRad, alpha);
                 outConf = lerp(prev.confidence, currConf, alpha);
                 outDist = lerp(prev.hitDist, currHitDist, alpha);
                 outAge = nextAge;
             } else {
-                // Smoothly decay sky-miss confidence instead of halving age/conf (eliminates mixed sky/hit flicker).
                 outRad = prev.radiance;
                 outConf = lerp(prev.confidence, 0.0, max(alpha, 0.12));
                 outDist = prev.hitDist;
                 outAge = nextAge;
                 outSrc = prev.hitSource;
+                outVar = prevVar;
             }
         }
     }
@@ -746,6 +812,18 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
     if (!all(isfinite(outRad))) {
         outRad = float3(0.0);
         outConf = 0.0;
+        outVar = 0.0;
     }
     currSpecHistory[outIdx] = packSpecSample(outRad, outDist, outConf, outAge, outSrc);
+    }  // activePixel
+
+    // Race-free 8x8 LDS horizontal pair-pack store for 16-bit Welford luminance variance (ADR 0369 D1).
+    uint localLinear = gtid.y * 8u + gtid.x;
+    gHalfVar[localLinear] = encodeSpecVarianceHalf16(outVar);
+    GroupMemoryBarrierWithGroupSync();
+    if ((gtid.x & 1u) == 0u && inBounds) {
+        uint oddHalf = ((tid.x + 1u) < halfW) ? gHalfVar[localLinear + 1u] : 0u;
+        currVarianceBuf[tid.y * specVarianceStrideUints(halfW) + (tid.x >> 1u)] =
+            gHalfVar[localLinear] | (oddHalf << 16u);
+    }
 }

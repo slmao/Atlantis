@@ -1778,7 +1778,7 @@ if(ATLANTIS_HOST_DESKTOP)
     ID "diffuse_gi/specular_gi_trace" NAME "diffuse_gi_specular_gi_trace"
     SUBDIR diffuse_gi
     SOURCE "${_diffuse_gi_src}/specular_gi_trace.comp.slang"
-    COMPUTE_BINDINGS "0:sampler,1:sampler,2:sampler,3:sampler,4:sampler,5:ro_ssbo,6:ro_ssbo,7:rw_ssbo,8:ro_ssbo,9:ro_ssbo,10:ro_ssbo,11:ro_ssbo,12:ro_ssbo,13:ro_ssbo,14:ro_ssbo,15:ro_ssbo,16:sampler"
+    COMPUTE_BINDINGS "0:sampler,1:sampler,2:sampler,3:sampler,4:sampler,5:ro_ssbo,6:ro_ssbo,7:rw_ssbo,8:ro_ssbo,9:ro_ssbo,10:ro_ssbo,11:ro_ssbo,12:ro_ssbo,13:ro_ssbo,14:ro_ssbo,15:ro_ssbo,16:sampler,17:ro_ssbo,18:rw_ssbo"
     SOURCE_DEPENDENCY
       "${_atlantis_shader_src_root}/deferred_opaque_probe/records.slang"
       "${_diffuse_gi_src}/roma_common.slang"
@@ -1790,7 +1790,8 @@ if(ATLANTIS_HOST_DESKTOP)
     ID "diffuse_gi/specular_gi_filter" NAME "diffuse_gi_specular_gi_filter"
     SUBDIR diffuse_gi
     SOURCE "${_diffuse_gi_src}/specular_gi_filter.comp.slang"
-    COMPUTE_BINDINGS "0:sampler,1:sampler,2:ro_ssbo,3:ro_ssbo,4:rw_ssbo"
+    COMPUTE_BINDINGS "0:sampler,1:sampler,2:ro_ssbo,3:ro_ssbo,4:rw_ssbo,5:ro_ssbo,6:rw_ssbo"
+    COMPUTE_PUSH_BYTES 16
     SOURCE_DEPENDENCY
       "${_atlantis_shader_src_root}/deferred_opaque_probe/records.slang"
       "${_diffuse_gi_src}/roma_common.slang"

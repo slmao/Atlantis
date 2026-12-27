@@ -2660,9 +2660,19 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   const auto specularGiResourceBase = bloomResourceBase;
   if (opaqueProbe && opaqueProbe->specularGi) {
     const auto& sg = *opaqueProbe->specularGi;
+    const bool twoPassFilter = (sg.prevSpecBuffer != nullptr && sg.prevVarianceBuffer != nullptr);
     std::optional<render_graph::ResourceHandle> specPrevRes;
     if (sg.prevSpecBuffer != nullptr) specPrevRes = builder.declareResource("specular_gi_history_prev");
     const auto specCurrRes = builder.declareResource("specular_gi_history_curr");
+    std::optional<render_graph::ResourceHandle> specPrevVarRes;
+    if (sg.prevVarianceBuffer != nullptr) specPrevVarRes = builder.declareResource("specular_gi_variance_prev");
+    const auto specCurrVarRes = builder.declareResource("specular_gi_variance_curr");
+    std::optional<render_graph::ResourceHandle> specFilter0OutRes;
+    std::optional<render_graph::ResourceHandle> specFilter0VarRes;
+    if (twoPassFilter) {
+      specFilter0OutRes = builder.declareResource("specular_gi_filter0_out");
+      specFilter0VarRes = builder.declareResource("specular_gi_filter0_var");
+    }
     const auto specFilteredRes = builder.declareResource("specular_gi_filtered");
     const auto specComposeRes = builder.declareResource("specular_gi_composition");
     const std::size_t specInputIdx = postResourceIndex;
@@ -2680,11 +2690,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       builder.reads(specTracePass, *motionVectorsRes, rhi::ResourceState::ComputeShaderSampledRead);
     }
     if (specPrevRes) builder.reads(specTracePass, *specPrevRes, rhi::ResourceState::ComputeShaderRead);
+    if (specPrevVarRes) builder.reads(specTracePass, *specPrevVarRes, rhi::ResourceState::ComputeShaderRead);
     if (pwBomRes) builder.reads(specTracePass, *pwBomRes, rhi::ResourceState::ComputeShaderRead);
     if (pwRomaRes) builder.reads(specTracePass, *pwRomaRes, rhi::ResourceState::ComputeShaderRead);
     if (pwSurfaceLitRes) builder.reads(specTracePass, *pwSurfaceLitRes, rhi::ResourceState::ComputeShaderRead);
     if (pwCurrProbeRes) builder.reads(specTracePass, *pwCurrProbeRes, rhi::ResourceState::ComputeShaderRead);
     builder.writes(specTracePass, specCurrRes, rhi::ResourceState::ComputeShaderWrite);
+    builder.writes(specTracePass, specCurrVarRes, rhi::ResourceState::ComputeShaderWrite);
     builder.setExecute(specTracePass, [&, opaqueProbe, temporal, specInputIdx, inputColor, runMotionVectors,
                                        hasSharedPrev = sharedTemporalPrevious.has_value()](rhi::CommandList& cmd) {
       const auto& s = *opaqueProbe->specularGi;
@@ -2712,25 +2724,80 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       cmd.bindComputeStorageBuffer(14, hasWorldCache ? *pw->surfaceLitBuffer : s.dummyUintBuffer);
       cmd.bindComputeStorageBuffer(15, hasWorldCache ? pw->currProbeBuffer : s.dummySlotBuffer);
       cmd.bindComputeTexture(16, runMotionVectors ? opaqueProbe->motionVectors->target : srcColor, sampler);
+      cmd.bindComputeStorageBuffer(17, s.prevVarianceBuffer ? *s.prevVarianceBuffer : s.dummyUintBuffer);
+      cmd.bindComputeStorageBuffer(18, s.currVarianceBuffer);
       cmd.dispatch((s.halfExtent.width + 7U) / 8U, (s.halfExtent.height + 7U) / 8U, 1U);
     });
 
-    const auto specFilterPass = builder.declarePass("specular_gi_filter");
-    builder.reads(specFilterPass, depthResource, rhi::ResourceState::ComputeShaderSampledRead);
-    builder.reads(specFilterPass, deferredRecords[1], rhi::ResourceState::ComputeShaderSampledRead);
-    builder.reads(specFilterPass, specCurrRes, rhi::ResourceState::ComputeShaderRead);
-    builder.writes(specFilterPass, specFilteredRes, rhi::ResourceState::ComputeShaderWrite);
-    builder.setExecute(specFilterPass, [&, opaqueProbe](rhi::CommandList& cmd) {
-      const auto& s = *opaqueProbe->specularGi;
-      auto& sampler = opaqueProbe->recordSampler;
-      cmd.bindComputePipeline(s.filterPipeline);
-      cmd.bindComputeDepthTexture(0, depthTarget, sampler);
-      cmd.bindComputeTexture(1, resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]), sampler);
-      cmd.bindComputeStorageBuffer(2, s.paramsBuffer);
-      cmd.bindComputeStorageBuffer(3, s.currSpecBuffer);
-      cmd.bindComputeStorageBuffer(4, s.filteredSpecBuffer);
-      cmd.dispatch((s.halfExtent.width + 7U) / 8U, (s.halfExtent.height + 7U) / 8U, 1U);
-    });
+    // Spec 0335 / ADR 0369 D2: 2-pass variance-guided SVGF A-Trous reusing dead prevSpec/prevVar via SSA alias.
+    if (twoPassFilter) {
+      const auto specFilter0 = builder.declarePass("specular_gi_filter");
+      builder.reads(specFilter0, depthResource, rhi::ResourceState::ComputeShaderSampledRead);
+      builder.reads(specFilter0, deferredRecords[1], rhi::ResourceState::ComputeShaderSampledRead);
+      builder.reads(specFilter0, specCurrRes, rhi::ResourceState::ComputeShaderRead);
+      builder.reads(specFilter0, specCurrVarRes, rhi::ResourceState::ComputeShaderRead);
+      builder.writes(specFilter0, *specFilter0OutRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.writes(specFilter0, *specFilter0VarRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.setExecute(specFilter0, [&, opaqueProbe](rhi::CommandList& cmd) {
+        const auto& s = *opaqueProbe->specularGi;
+        auto& sampler = opaqueProbe->recordSampler;
+        const SpecularFilterPush push{.stepSize = 1U, .passIndex = 0U, .flags = 0U, .pad = 0U};
+        cmd.bindComputePipeline(s.filterPipeline);
+        cmd.bindComputeDepthTexture(0, depthTarget, sampler);
+        cmd.bindComputeTexture(1, resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]), sampler);
+        cmd.bindComputeStorageBuffer(2, s.paramsBuffer);
+        cmd.bindComputeStorageBuffer(3, s.currSpecBuffer);
+        cmd.bindComputeStorageBuffer(4, *s.prevSpecBuffer);
+        cmd.bindComputeStorageBuffer(5, s.currVarianceBuffer);
+        cmd.bindComputeStorageBuffer(6, *s.prevVarianceBuffer);
+        cmd.pushComputeConstant(&push, sizeof(push));
+        cmd.dispatch((s.halfExtent.width + 7U) / 8U, (s.halfExtent.height + 7U) / 8U, 1U);
+      });
+
+      const auto specFilter1 = builder.declarePass("specular_gi_filter_atrous");
+      builder.reads(specFilter1, depthResource, rhi::ResourceState::ComputeShaderSampledRead);
+      builder.reads(specFilter1, deferredRecords[1], rhi::ResourceState::ComputeShaderSampledRead);
+      builder.reads(specFilter1, *specFilter0OutRes, rhi::ResourceState::ComputeShaderRead);
+      builder.reads(specFilter1, *specFilter0VarRes, rhi::ResourceState::ComputeShaderRead);
+      builder.writes(specFilter1, specFilteredRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.setExecute(specFilter1, [&, opaqueProbe](rhi::CommandList& cmd) {
+        const auto& s = *opaqueProbe->specularGi;
+        auto& sampler = opaqueProbe->recordSampler;
+        const SpecularFilterPush push{.stepSize = 2U, .passIndex = 1U, .flags = 0U, .pad = 0U};
+        cmd.bindComputePipeline(s.filterPipeline);
+        cmd.bindComputeDepthTexture(0, depthTarget, sampler);
+        cmd.bindComputeTexture(1, resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]), sampler);
+        cmd.bindComputeStorageBuffer(2, s.paramsBuffer);
+        cmd.bindComputeStorageBuffer(3, *s.prevSpecBuffer);
+        cmd.bindComputeStorageBuffer(4, s.filteredSpecBuffer);
+        cmd.bindComputeStorageBuffer(5, *s.prevVarianceBuffer);
+        cmd.bindComputeStorageBuffer(6, s.dummyUintBuffer);
+        cmd.pushComputeConstant(&push, sizeof(push));
+        cmd.dispatch((s.halfExtent.width + 7U) / 8U, (s.halfExtent.height + 7U) / 8U, 1U);
+      });
+    } else {
+      const auto specFilterPass = builder.declarePass("specular_gi_filter");
+      builder.reads(specFilterPass, depthResource, rhi::ResourceState::ComputeShaderSampledRead);
+      builder.reads(specFilterPass, deferredRecords[1], rhi::ResourceState::ComputeShaderSampledRead);
+      builder.reads(specFilterPass, specCurrRes, rhi::ResourceState::ComputeShaderRead);
+      builder.reads(specFilterPass, specCurrVarRes, rhi::ResourceState::ComputeShaderRead);
+      builder.writes(specFilterPass, specFilteredRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.setExecute(specFilterPass, [&, opaqueProbe](rhi::CommandList& cmd) {
+        const auto& s = *opaqueProbe->specularGi;
+        auto& sampler = opaqueProbe->recordSampler;
+        const SpecularFilterPush push{.stepSize = 1U, .passIndex = 1U, .flags = 0U, .pad = 0U};
+        cmd.bindComputePipeline(s.filterPipeline);
+        cmd.bindComputeDepthTexture(0, depthTarget, sampler);
+        cmd.bindComputeTexture(1, resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]), sampler);
+        cmd.bindComputeStorageBuffer(2, s.paramsBuffer);
+        cmd.bindComputeStorageBuffer(3, s.currSpecBuffer);
+        cmd.bindComputeStorageBuffer(4, s.filteredSpecBuffer);
+        cmd.bindComputeStorageBuffer(5, s.currVarianceBuffer);
+        cmd.bindComputeStorageBuffer(6, s.dummyUintBuffer);
+        cmd.pushComputeConstant(&push, sizeof(push));
+        cmd.dispatch((s.halfExtent.width + 7U) / 8U, (s.halfExtent.height + 7U) / 8U, 1U);
+      });
+    }
 
     const auto specComposePass = builder.declarePass("specular_gi_compose");
     builder.reads(specComposePass, depthResource, rhi::ResourceState::ShaderRead);
@@ -2779,12 +2846,15 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       cmd.drawIndexed(3);
     });
 
+    const std::size_t specResCount = (sg.prevSpecBuffer != nullptr ? 1U : 0U) + 1U +
+                                     (sg.prevVarianceBuffer != nullptr ? 1U : 0U) + 1U +
+                                     (twoPassFilter ? 2U : 0U) + 2U;
     postResource = specComposeRes;
-    postResourceIndex = specularGiResourceBase + (sg.prevSpecBuffer != nullptr ? 3U : 2U);
+    postResourceIndex = specularGiResourceBase + (specResCount - 1U);
     postColor = &sg.composition;
     postIsPooledTransient = useHdrPool;
     transientHdrCandidates.push_back({postResourceIndex, std::nullopt, &sg.composition});
-    bloomResourceBase += sg.prevSpecBuffer != nullptr ? 4U : 3U;
+    bloomResourceBase += specResCount;
   }
   const auto decalResourceIndex = bloomResourceBase;
   if (projectedDecals) {
@@ -3673,6 +3743,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   }
   if (opaqueProbe && opaqueProbe->specularGi) {
     const auto& sg = *opaqueProbe->specularGi;
+    const bool twoPassFilter = (sg.prevSpecBuffer != nullptr && sg.prevVarianceBuffer != nullptr);
     std::size_t idx = specularGiResourceBase;
     if (sg.prevSpecBuffer != nullptr) {
       bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
@@ -3684,6 +3755,26 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                         .incomingState = sg.currSpecIncoming,
                         .finalState = rhi::ResourceState::ComputeShaderRead,
                         .buffer = &sg.currSpecBuffer});
+    if (sg.prevVarianceBuffer != nullptr) {
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = sg.prevVarianceIncoming,
+                          .finalState = std::nullopt,
+                          .buffer = sg.prevVarianceBuffer});
+    }
+    bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                        .incomingState = sg.currVarianceIncoming,
+                        .finalState = rhi::ResourceState::ComputeShaderRead,
+                        .buffer = &sg.currVarianceBuffer});
+    if (twoPassFilter) {
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = rhi::ResourceState::ComputeShaderRead,
+                          .finalState = rhi::ResourceState::ComputeShaderRead,
+                          .buffer = sg.prevSpecBuffer});
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = rhi::ResourceState::ComputeShaderRead,
+                          .finalState = rhi::ResourceState::ComputeShaderRead,
+                          .buffer = sg.prevVarianceBuffer});
+    }
     bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
                         .incomingState = sg.filteredSpecIncoming,
                         .finalState = rhi::ResourceState::ComputeShaderRead,

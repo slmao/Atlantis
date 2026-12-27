@@ -1106,12 +1106,16 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
           input.effects.ambientOcclusionParams, prevClipFromView, hasPrevAo));
       out.ambientOcclusion->deferredConstants.motionValid = out.deferredHasMotionVectors ? 1U : 0U;
     }
+    bool nearSurfaceCacheRefreshed = false;
     if (view.deferredLive.probeWorld.ready()) {
       auto& pw = view.deferredLive.probeWorld;
       const auto* farUpload = input.diffuseGiSurfaceCache ? input.diffuseGiSurfaceCache->farCascade.get() : nullptr;
       const bool nearDirty = input.diffuseGiSurfaceCache != nullptr && !input.diffuseGiSurfaceCache->bomWords.empty() &&
                              (pw.uploadedSceneGeneration != input.diffuseGiSurfaceCache->sceneGeneration ||
                               pw.uploadedRevision != input.diffuseGiSurfaceCache->uploadRevision);
+      const bool sameGenNearRefresh =
+          nearDirty && pw.bomUploaded && pw.uploadedSceneGeneration == input.diffuseGiSurfaceCache->sceneGeneration &&
+          pw.uploadedRevision != input.diffuseGiSurfaceCache->uploadRevision;
       const bool farDirty = pw.farCascadeEnabled && farUpload != nullptr && !farUpload->bomWords.empty() &&
                             (pw.farUploadedSceneGeneration != farUpload->sceneGeneration ||
                              pw.farUploadedRevision != farUpload->uploadRevision);
@@ -1119,10 +1123,16 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
         if (!pw.uploadSceneSurfaceCache(*device_, *input.diffuseGiSurfaceCache)) {
           ATLANTIS_LOG_WARN("ProbeWorld surface-cache upload failed for scene generation {}",
                             input.diffuseGiSurfaceCache->sceneGeneration);
+        } else if (sameGenNearRefresh) {
+          nearSurfaceCacheRefreshed = true;
         }
       }
       if (pw.useSurfaceCache) {
-        pw.applyLightingChange(input.diffuseGiLightingChange);
+        const auto pwLightChange =
+            (input.diffuseGiLightingChange == DiffuseGiLightingChange::None && nearSurfaceCacheRefreshed)
+                ? DiffuseGiLightingChange::Continuous
+                : input.diffuseGiLightingChange;
+        pw.applyLightingChange(pwLightChange);
         const bool hasSky = input.hasEnvironment && !input.effects.blackSkyBackground;
         const float worldBlend = pw.dynamicLightingActive ? 0.55f : 0.75f;
         const float farBlend = pw.dynamicLightingActive ? 0.55f : 0.80f;
@@ -1199,6 +1209,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     if (view.deferredLive.specularGi.ready()) {
       auto& sg = view.deferredLive.specularGi;
       sg.applyLightingChange(input.diffuseGiLightingChange);
+      if (nearSurfaceCacheRefreshed) sg.pulseDynamicLighting(6U);
       if (sg.lastSceneGeneration != input.sceneGeneration || sg.lastCameraIdentity != input.cameraIdentity ||
           (out.temporal && !view.temporal.valid) ||
           (sg.hasPreviousViewProj &&
