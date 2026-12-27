@@ -919,3 +919,71 @@ TEST_CASE("computeCookCacheStamp tracks sibling *.anim.gltf and computeAnimCache
   const std::string animStamp2 = pcli::computeAnimCacheStamp(sdkRoot, sdk, projRoot);
   CHECK(animStamp2 != animStamp1);
 }
+
+TEST_CASE("Spec 0329: resolveProjectTextureCookOptions routes Desktop to BC7, Mobile/Apple to ASTC 4x4, and keys cook stamp",
+          "[project_cli][spec0329]") {
+  pm::ProjectManifest proj;
+  proj.name = "TexProj";
+  proj.assetsRoot = "assets";
+  proj.catalogSource = "assets/asset_catalog.txt";
+  proj.cookedDir = ".atlantis/cooked";
+  CHECK(proj.textureCompression == "auto");
+  CHECK(proj.generateMipmaps == true);
+
+  for (const std::string_view desktop : {"windows", "linux"}) {
+    const auto opts = pcli::resolveProjectTextureCookOptions(proj, desktop);
+    REQUIRE(opts.isOk());
+    CHECK(opts.value().resolvedFormat == "bc7");
+    CHECK(opts.value().generateMipmaps == true);
+  }
+  for (const std::string_view mobileApple : {"android", "macos", "ios"}) {
+    const auto opts = pcli::resolveProjectTextureCookOptions(proj, mobileApple);
+    REQUIRE(opts.isOk());
+    CHECK(opts.value().resolvedFormat == "astc4x4");
+    CHECK(opts.value().generateMipmaps == true);
+  }
+
+  // Explicit CLI overrides supersede manifest defaults.
+  const auto overrideRgba = pcli::resolveProjectTextureCookOptions(proj, "windows", std::string("rgba8"), true);
+  REQUIRE(overrideRgba.isOk());
+  CHECK(overrideRgba.value().resolvedFormat == "rgba8");
+  CHECK(overrideRgba.value().generateMipmaps == false);
+
+  // CLI argument parser accepts --texture-format and --no-mipmaps on build and publish.
+  {
+    const std::array<std::string_view, 5> args{"build", "--texture-format", "astc4x4", "--no-mipmaps", "--force-cook"};
+    const auto parsed = pcli::parseProjectCliArgs(args);
+    REQUIRE(parsed.isOk());
+    REQUIRE(parsed.value().textureFormat.has_value());
+    CHECK(*parsed.value().textureFormat == "astc4x4");
+    CHECK(parsed.value().noMipmaps == true);
+  }
+  {
+    const std::array<std::string_view, 3> badArgs{"build", "--texture-format", "bc1"};
+    CHECK(pcli::parseProjectCliArgs(badArgs).isErr());
+  }
+
+  // Cook cache stamp changes when switching target platform / format / mipmaps.
+  TempDir tmp("tex_stamp");
+  const fs::path sdkRoot = tmp.path / "sdk";
+  const fs::path projRoot = tmp.path / "proj";
+  REQUIRE(writeFile(sdkRoot / "bin" / "atlantis_asset_cooker.exe", "c"));
+  REQUIRE(writeFile(sdkRoot / "bin" / "atlantis_gltf_importer.exe", "i"));
+  REQUIRE(writeFile(projRoot / "atlantis.project.json", "{}"));
+  REQUIRE(writeFile(projRoot / "assets" / "asset_catalog.txt", ""));
+  pm::SdkManifest sdk;
+  sdk.engineVersion = {0, 1, 0};
+  sdk.tools.assetCooker = "bin/atlantis_asset_cooker.exe";
+  sdk.tools.gltfImporter = "bin/atlantis_gltf_importer.exe";
+
+  const std::string stampWin = pcli::computeCookCacheStamp(
+      projRoot, proj, sdkRoot, sdk, {}, pcli::TextureCookOptions{"windows", "bc7", true});
+  const std::string stampAndroid = pcli::computeCookCacheStamp(
+      projRoot, proj, sdkRoot, sdk, {}, pcli::TextureCookOptions{"android", "astc4x4", true});
+  const std::string stampNoMips = pcli::computeCookCacheStamp(
+      projRoot, proj, sdkRoot, sdk, {}, pcli::TextureCookOptions{"windows", "bc7", false});
+  CHECK(stampWin != stampAndroid);
+  CHECK(stampWin != stampNoMips);
+  CHECK(stampWin.find("tex_format=bc7\n") != std::string::npos);
+  CHECK(stampAndroid.find("tex_format=astc4x4\n") != std::string::npos);
+}

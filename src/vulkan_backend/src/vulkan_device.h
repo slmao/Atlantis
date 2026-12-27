@@ -164,6 +164,14 @@ class VulkanDevice final : public atlantis::rhi::Device {
   [[nodiscard]] atlantis::Result<std::unique_ptr<atlantis::rhi::ShadowMap>, atlantis::rhi::ShadowMapCreateError>
   createShadowMap(const atlantis::rhi::ShadowMapCreateParams& params) override;
 
+  // Spec 0329: record conditionally enabled core block-compression device features.
+  void setTextureCompressionFeatures(bool bc, bool astcLdr) noexcept {
+    textureCompressionBcEnabled_ = bc;
+    textureCompressionAstcLdrEnabled_ = astcLdr;
+  }
+  [[nodiscard]] bool hasTextureCompressionBc() const noexcept { return textureCompressionBcEnabled_; }
+  [[nodiscard]] bool hasTextureCompressionAstcLdr() const noexcept { return textureCompressionAstcLdrEnabled_; }
+
   // Spec 0256 / ADR 0294: single-queue compute pipeline, capability query, and target-free submit.
   void setComputeCapabilities(atlantis::rhi::ComputeCapabilities caps) noexcept { computeCapabilities_ = caps; }
   [[nodiscard]] atlantis::rhi::ComputeCapabilities computeCapabilities() const noexcept override {
@@ -315,6 +323,8 @@ class VulkanDevice final : public atlantis::rhi::Device {
   std::size_t descriptorPoolCount_ = 0;
   atlantis::rhi::ComputeCapabilities computeCapabilities_{};
   bool presentationEnabled_ = true;
+  bool textureCompressionBcEnabled_ = false;
+  bool textureCompressionAstcLdrEnabled_ = false;
 };
 
 }  // namespace atlantis::vulkan_backend::detail

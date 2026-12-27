@@ -272,19 +272,39 @@ enum class CookCacheMode { Incremental, ForceRecookAndStamp, FreshNoStamp };
   return out;
 }
 
+[[nodiscard]] std::string_view hostDesktopPlatform() noexcept {
+#if defined(__APPLE__)
+  return "macos";
+#elif defined(__linux__)
+  return "linux";
+#else
+  return "windows";
+#endif
+}
+
+[[nodiscard]] bool looksLikeNormalMapPath(std::string_view logicalPath) {
+  std::string lower;
+  lower.reserve(logicalPath.size());
+  for (char c : logicalPath) lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+  return lower.find("_normal") != std::string::npos || lower.find("_nrm") != std::string::npos ||
+         lower.find("_norm") != std::string::npos || lower.find("normalgl") != std::string::npos ||
+         lower.find("_bump") != std::string::npos;
+}
+
 [[nodiscard]] atlantis::Result<CookResult, std::string> cookProjectAssets(
     const LoadedContext& ctx,
     const fs::path& cookedOutDir,
     bool captureOutput,
     std::string& capturedLog,
-    CookCacheMode cacheMode = CookCacheMode::FreshNoStamp) {
+    CookCacheMode cacheMode = CookCacheMode::FreshNoStamp,
+    const TextureCookOptions& textureOptions = {}) {
   using R = atlantis::Result<CookResult, std::string>;
   auto planRes = buildCookPlan(ctx.projectRoot, ctx.project);
   if (planRes.isErr()) return R::Err(planRes.error());
   const auto& steps = planRes.value();
 
   const std::string stamp =
-      computeCookCacheStamp(ctx.projectRoot, ctx.project, ctx.sdkRoot, ctx.sdk, steps);
+      computeCookCacheStamp(ctx.projectRoot, ctx.project, ctx.sdkRoot, ctx.sdk, steps, textureOptions);
   if (cacheMode == CookCacheMode::Incremental && isCookCacheFresh(cookedOutDir, stamp)) {
     return R::Ok(CookResult{steps.size(), true});
   }
@@ -373,6 +393,9 @@ enum class CookCacheMode { Incremental, ForceRecookAndStamp, FreshNoStamp };
           "--import-dir=" + importDir.generic_string(),
           "--cooked-dir=" + importCookedDir.generic_string(),
           "--content-parent=" + contentParent.generic_string(),
+          "--texture-format=" + textureOptions.resolvedFormat,
+          "--target-platform=" + textureOptions.targetPlatform,
+          std::string("--generate-mips=") + (textureOptions.generateMipmaps ? "on" : "off"),
       };
       const auto cmProc = detail::runChildProcess(cooker, cookManifestArgs, ctx.projectRoot, {}, captureOutput);
       capturedLog += cmProc.output;
@@ -394,6 +417,12 @@ enum class CookCacheMode { Incremental, ForceRecookAndStamp, FreshNoStamp };
         args.push_back("--stamp=" + (cookedOutDir / ("t-" + step.guid + ".stamp")).generic_string());
         if (!step.colorSpace.empty()) {
           args.push_back("--color-space=" + step.colorSpace);
+        }
+        args.push_back("--texture-format=" + textureOptions.resolvedFormat);
+        args.push_back("--target-platform=" + textureOptions.targetPlatform);
+        args.push_back(std::string("--generate-mips=") + (textureOptions.generateMipmaps ? "on" : "off"));
+        if (step.colorSpace == "unorm" && looksLikeNormalMapPath(step.logicalPath)) {
+          args.push_back("--texture-usage=normal");
         }
       } else if (step.kind == "environment") {
         args.push_back("--stamp=" + (cookedOutDir / ("e-" + step.guid + ".stamp")).generic_string());
@@ -1169,14 +1198,46 @@ void writeIterationReportIfRequested(const ParsedCommand& command, const Iterati
 
 }  // namespace
 
+atlantis::Result<TextureCookOptions, std::string> resolveProjectTextureCookOptions(
+    const pm::ProjectManifest& project, std::string_view targetPlatform,
+    const std::optional<std::string>& cliTextureFormat, bool cliNoMipmaps) {
+  using R = atlantis::Result<TextureCookOptions, std::string>;
+  std::string platform = targetPlatform.empty() ? std::string(hostDesktopPlatform()) : std::string(targetPlatform);
+  if (platform != "windows" && platform != "linux" && platform != "android" && platform != "macos" &&
+      platform != "ios") {
+    return R::Err("unsupported texture target platform: " + platform);
+  }
+  const std::string requested = cliTextureFormat.has_value() ? *cliTextureFormat : project.textureCompression;
+  std::string resolved;
+  if (requested == "none" || requested == "rgba8") {
+    resolved = "rgba8";
+  } else if (requested == "bc7") {
+    resolved = "bc7";
+  } else if (requested == "astc4x4") {
+    resolved = "astc4x4";
+  } else if (requested == "auto" || requested.empty()) {
+    resolved = (platform == "windows" || platform == "linux") ? "bc7" : "astc4x4";
+  } else {
+    return R::Err("unsupported texture format: " + requested + " (expected auto|bc7|astc4x4|rgba8|none)");
+  }
+  const bool genMips = cliNoMipmaps ? false : project.generateMipmaps;
+  return R::Ok(TextureCookOptions{.targetPlatform = std::move(platform),
+                                  .resolvedFormat = std::move(resolved),
+                                  .generateMipmaps = genMips});
+}
+
 std::string computeCookCacheStamp(const fs::path& projectRoot,
                                   const pm::ProjectManifest& project,
                                   const fs::path& sdkRoot,
                                   const pm::SdkManifest& sdk,
-                                  const std::vector<CookStep>& steps) {
+                                  const std::vector<CookStep>& steps,
+                                  const TextureCookOptions& textureOptions) {
   std::ostringstream ss;
-  ss << "cook_stamp_v1\n";
+  ss << "cook_stamp_v2\n";
   ss << "sdk=" << pm::toString(sdk.engineVersion) << '\n';
+  ss << "tex_platform=" << textureOptions.targetPlatform << '\n';
+  ss << "tex_format=" << textureOptions.resolvedFormat << '\n';
+  ss << "tex_mips=" << (textureOptions.generateMipmaps ? "on" : "off") << '\n';
   ss << "manifest=" << fileStampToken(projectRoot / "atlantis.project.json") << '\n';
   ss << "catalog=" << fileStampToken(projectRoot / fs::path(project.catalogSource)) << '\n';
   ss << "cooker=" << fileStampToken(sdkRoot / fs::path(sdk.tools.assetCooker)) << '\n';
@@ -1639,7 +1700,8 @@ std::string usageText() {
          "commands:\n"
          "  create <name> --out <dir> [--template blank_csharp] [--sdk <dir>]\n"
          "  build [--project <dir>] [--config Debug|Release] [--sdk <dir>]\n"
-         "        [--force-cook] [--iteration-timing-json <path>] [--json]\n"
+         "        [--force-cook] [--texture-format auto|bc7|astc4x4|rgba8] [--no-mipmaps]\n"
+         "        [--iteration-timing-json <path>] [--json]\n"
          "  run [--project <dir>] [--config Debug|Release] [--sdk <dir>]\n"
          "      [--max-frames <n>] [--remote-port <p>] [--session-file <path>]\n"
          "      [--record-replay <path> | --replay <path>] [--timing-json <path>]\n"
@@ -1802,6 +1864,19 @@ atlantis::Result<ParsedCommand, std::string> parseProjectCliArgs(std::span<const
     } else if (a == "--force-cook" &&
                (cmd.kind == CommandKind::Build || cmd.kind == CommandKind::Run || cmd.kind == CommandKind::Test)) {
       cmd.forceCook = true;
+    } else if (a == "--texture-format" &&
+               (cmd.kind == CommandKind::Build || cmd.kind == CommandKind::Run || cmd.kind == CommandKind::Test ||
+                cmd.kind == CommandKind::Publish || cmd.kind == CommandKind::ImportGltf)) {
+      auto v = needValue(idx, a);
+      if (v.isErr()) return R::Err(v.error());
+      if (v.value() != "auto" && v.value() != "bc7" && v.value() != "astc4x4" && v.value() != "rgba8") {
+        return R::Err("--texture-format must be auto, bc7, astc4x4, or rgba8");
+      }
+      cmd.textureFormat = std::string(v.value());
+    } else if (a == "--no-mipmaps" &&
+               (cmd.kind == CommandKind::Build || cmd.kind == CommandKind::Run || cmd.kind == CommandKind::Test ||
+                cmd.kind == CommandKind::Publish || cmd.kind == CommandKind::ImportGltf)) {
+      cmd.noMipmaps = true;
     } else if (a == "--json" &&
                (cmd.kind == CommandKind::Build || cmd.kind == CommandKind::Test || cmd.kind == CommandKind::ImportGltf ||
                 cmd.kind == CommandKind::Check)) {
@@ -2382,8 +2457,15 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       }
     }
 
+    auto texOpts = resolveProjectTextureCookOptions(ctx.project, hostDesktopPlatform(), command.textureFormat,
+                                                    command.noMipmaps);
+    if (texOpts.isErr()) {
+      err << "atlantis_project: " << texOpts.error() << '\n';
+      return kExitUsageOrConfigError;
+    }
     std::string cookLog;
-    auto cooked = cookProjectAssets(ctx, cookedDir, command.json, cookLog, CookCacheMode::ForceRecookAndStamp);
+    auto cooked =
+        cookProjectAssets(ctx, cookedDir, command.json, cookLog, CookCacheMode::ForceRecookAndStamp, texOpts.value());
     if (cooked.isErr()) {
       err << "atlantis_project: " << cooked.error() << '\n';
       if (!cookLog.empty()) err << cookLog;
@@ -2478,12 +2560,15 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       return ok ? kExitOk : kExitCommandFailed;
     };
 
+    auto texOpts = resolveProjectTextureCookOptions(ctx.project, hostDesktopPlatform(), command.textureFormat,
+                                                    command.noMipmaps);
+    if (texOpts.isErr()) return finishBuild(false, 0, texOpts.error());
     std::string cookLog;
     const fs::path cookedDir = ctx.projectRoot / fs::path(ctx.project.cookedDir);
     const CookCacheMode cacheMode =
         command.forceCook ? CookCacheMode::ForceRecookAndStamp : CookCacheMode::Incremental;
     const auto cookStart = Clock::now();
-    auto cooked = cookProjectAssets(ctx, cookedDir, command.json, cookLog, cacheMode);
+    auto cooked = cookProjectAssets(ctx, cookedDir, command.json, cookLog, cacheMode, texOpts.value());
     report.cookMs = elapsedMs(cookStart);
     if (cooked.isErr()) return finishBuild(false, 0, cooked.error());
     report.cookCached = cooked.value().cached;
@@ -2570,9 +2655,15 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
         command.forceCook ? CookCacheMode::ForceRecookAndStamp : CookCacheMode::Incremental;
     const fs::path cookedDir = ctx.projectRoot / fs::path(ctx.project.cookedDir);
     if (!command.skipBuild) {
+      auto texOpts = resolveProjectTextureCookOptions(ctx.project, hostDesktopPlatform(), command.textureFormat,
+                                                      command.noMipmaps);
+      if (texOpts.isErr()) {
+        err << "atlantis_project: " << texOpts.error() << '\n';
+        return kExitUsageOrConfigError;
+      }
       std::string cookLog;
       const auto cookStart = Clock::now();
-      auto cooked = cookProjectAssets(ctx, cookedDir, false, cookLog, cacheMode);
+      auto cooked = cookProjectAssets(ctx, cookedDir, false, cookLog, cacheMode, texOpts.value());
       report.cookMs = elapsedMs(cookStart);
       if (cooked.isErr()) {
         report.totalMs = elapsedMs(totalStart);
@@ -2809,12 +2900,20 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     stages.push_back({"doctor", true, "SDK, runtime C ABI, Vulkan, .NET, and project manifest healthy"});
 
     // Stage 2: cook
+    auto texOpts = resolveProjectTextureCookOptions(ctx.project, hostDesktopPlatform(), command.textureFormat,
+                                                    command.noMipmaps);
+    if (texOpts.isErr()) {
+      allOk = false;
+      stages.push_back({"cook", false, texOpts.error()});
+      emitSummary();
+      return kExitUsageOrConfigError;
+    }
     const CookCacheMode cacheMode =
         command.forceCook ? CookCacheMode::ForceRecookAndStamp : CookCacheMode::Incremental;
     std::string cookLog;
     const fs::path cookedDir = ctx.projectRoot / fs::path(ctx.project.cookedDir);
     const auto cookStart = Clock::now();
-    auto cooked = cookProjectAssets(ctx, cookedDir, true, cookLog, cacheMode);
+    auto cooked = cookProjectAssets(ctx, cookedDir, true, cookLog, cacheMode, texOpts.value());
     report.cookMs = elapsedMs(cookStart);
     if (cooked.isErr()) {
       allOk = false;
@@ -3036,9 +3135,13 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       fs::create_directories(appDir, ec);
       fs::create_directories(finalStage, ec);
 
-      // 1. Cook project assets fresh into assets_bundle/cooked/.
+      // 1. Cook project assets fresh into assets_bundle/cooked/ (Android -> ASTC 4x4 + mipmaps).
+      auto androidTexOpts = resolveProjectTextureCookOptions(ctx.project, "android", command.textureFormat,
+                                                             command.noMipmaps);
+      if (androidTexOpts.isErr()) return failPublish(androidTexOpts.error());
       std::string cookLog;
-      auto cooked = cookProjectAssets(ctx, assetsBundle / "cooked", false, cookLog, CookCacheMode::FreshNoStamp);
+      auto cooked = cookProjectAssets(ctx, assetsBundle / "cooked", false, cookLog, CookCacheMode::FreshNoStamp,
+                                      androidTexOpts.value());
       if (cooked.isErr()) return failPublish("android publish cook failed: " + cooked.error());
 
       // 2. Build unmodified GameLogic and validate component sidecars into assets_bundle/.
@@ -3282,9 +3385,13 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       return kExitOk;
     }
 
-    // 1. Cook project assets directly into <staging>/cooked/ (always fresh, no dev stamp).
+    // 1. Cook project assets directly into <staging>/cooked/ (Windows -> BC7 + mipmaps).
+    auto winTexOpts = resolveProjectTextureCookOptions(ctx.project, command.publishTarget, command.textureFormat,
+                                                       command.noMipmaps);
+    if (winTexOpts.isErr()) return failPublish(winTexOpts.error());
     std::string log;
-    auto cooked = cookProjectAssets(ctx, stagingDir / "cooked", false, log, CookCacheMode::FreshNoStamp);
+    auto cooked = cookProjectAssets(ctx, stagingDir / "cooked", false, log, CookCacheMode::FreshNoStamp,
+                                    winTexOpts.value());
     if (cooked.isErr()) return failPublish("publish cook failed: " + cooked.error());
 
     // 2. Publish managed Launcher + GameLogic + Atlantis.Engine + Atlantis.Gameplay.

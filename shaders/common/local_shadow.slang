@@ -2,11 +2,26 @@
 [[vk::binding(ATLANTIS_LOCAL_SHADOW_BINDING, 0)]]
 Sampler2D<float> pointShadowAtlas;
 
-float pointShadowVisibility(uint slot, uint lightIndex, float3 lightToReceiver, float range, float normalDotLight) {
+float pointShadowVisibility(uint slot, uint lightIndex, float3 lightToReceiver, float3 worldNormal,
+                            float range, float normalDotLight) {
     if (slot != lightIndex + 1 || range < 0.001) return 1.0;
 
-    float3 axis = abs(lightToReceiver);
-    float3 v = lightToReceiver;
+    float nearPlane = min(0.02, range / 64.0);
+    float3 absV = abs(lightToReceiver);
+    float initialForward = max(absV.x, max(absV.y, absV.z));
+    if (initialForward <= nearPlane) return 1.0;
+
+    // Offset receiver along the light-facing normal by ~1.5 shadow texels projected onto the face plane
+    // so 2x2 PCF clears grazing planar surfaces across cubemap seams without heavy axial depth bias.
+    float3 n = dot(worldNormal, lightToReceiver) > 0.0 ? -worldNormal : worldNormal;
+    float3 absN = abs(n);
+    float tangentProjection = absV.x >= absV.y && absV.x >= absV.z ? (absN.y + absN.z)
+                            : absV.y >= absV.z                     ? (absN.x + absN.z)
+                                                                   : (absN.x + absN.y);
+    float normalOffset = min((initialForward / 254.0) * (1.5 * tangentProjection), initialForward * 0.15);
+    float3 v = lightToReceiver + n * normalOffset;
+
+    float3 axis = abs(v);
     float forward;
     float2 facePosition;
     uint face;
@@ -23,10 +38,10 @@ float pointShadowVisibility(uint slot, uint lightIndex, float3 lightToReceiver, 
         facePosition = float2(v.z >= 0 ? v.x : -v.x, -v.y);
         forward = axis.z;
     }
-    float nearPlane = min(0.02, range / 64.0);
     if (forward <= nearPlane) return 1.0;
 
-    float bias = lerp(0.010, 0.002, saturate(normalDotLight));
+    float texelWorld = forward / 254.0;
+    float bias = max(0.0025, texelWorld * lerp(0.75, 0.35, saturate(normalDotLight)));
     float receiver = max(nearPlane, forward - bias);
     float reference = (1.0 - nearPlane / receiver) * (range / (range - nearPlane));
     float2 texel = 255.5 + (254.0 / forward) * facePosition;

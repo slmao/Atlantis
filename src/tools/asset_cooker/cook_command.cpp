@@ -1,6 +1,7 @@
 #include "cook_command.h"
 #include "dds_parser.h"
 #include "guid_mint.h"
+#include "texture_processing.h"
 
 #include <atlantis/asset_system/asset_catalog.h>
 #include <atlantis/asset_system/asset_catalog_source.h>
@@ -199,9 +200,9 @@ constexpr std::string_view kVfxAuthoringExtension = ".vfx.json";
     case TextureCookError::AtomicWriteFailed:
       return "atomic write failed";
     case TextureCookError::NonAlignedDimensions:
-      return "BC7 base-mip width/height not a multiple of 4";
+      return "compressed base-mip width/height not a multiple of 4";
     case TextureCookError::BlockDataSizeMismatch:
-      return "BC7 block byte count does not match the mip chain's byte count";
+      return "texture payload byte count does not match the mip chain's byte count";
     case TextureCookError::InvalidMipCount:
       return "mip count is 0 or exceeds the dimensions' full mip chain";
   }
@@ -640,7 +641,52 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
 // only the view format changes. Any other value, or none, leaves the file's
 // own tag in force.
 [[nodiscard]] int runCookTextureDdsMode(const CookCommandRequest& request) {
+  using atlantis::asset_system::cookTextureAstc4x4;
   using atlantis::asset_system::cookTextureBc7;
+
+  const auto targetFormatRes = resolveTextureTargetFormat(request.textureFormat, request.targetPlatform);
+  if (targetFormatRes.isErr()) {
+    std::cerr << "atlantis_asset_cooker: " << targetFormatRes.error() << "\n";
+    return 1;
+  }
+  if (targetFormatRes.value() == TextureTargetFormat::Astc4x4) {
+    // Spec 0329 R4: pre-compressed BC7 .dds sources cannot be transcoded to ASTC 4x4,
+    // except the importer's synthetic 4x4 white fallback texture which is synthesized cleanly.
+    if (request.catalogId.ends_with("#fallback/white")) {
+      const auto guid = resolveCookGuid(request, atlantis::asset_system::CatalogAssetType::Texture);
+      if (!guid) return 1;
+      const std::string relativePath = computeRelativePathString(request.sourcePath, request.assetRoot);
+      const std::string base = fs::path(request.stampPath).stem().string();
+      const fs::path artifactPath = fs::path(request.outputDir) / (base + ".atex");
+      const fs::path metadataPath = fs::path(request.outputDir) / (base + ".atex.meta.txt");
+      const std::array<std::uint8_t, 4 * 4 * 4> whiteRgba = [] {
+        std::array<std::uint8_t, 64> a{};
+        a.fill(255U);
+        return a;
+      }();
+      const auto chain = generateMipChainRgba8(whiteRgba.data(), 4U, 4U, TextureColorSpace::Srgb,
+                                               TextureUsage::Color, request.generateMips);
+      const auto encoded = encodeAstc4x4MipChain(chain, TextureColorSpace::Srgb, TextureUsage::Color);
+      if (encoded.isErr()) {
+        std::cerr << "atlantis_asset_cooker: ASTC 4x4 encode failed: " << encoded.error() << "\n";
+        return 1;
+      }
+      const auto cooked = cookTextureAstc4x4(encoded.value().data(), encoded.value().size(), 4U, 4U, chain.mipCount,
+                                             TextureColorSpace::Srgb, relativePath, *guid, artifactPath, metadataPath);
+      if (cooked.isErr()) {
+        std::cerr << "atlantis_asset_cooker: cook failed: " << textureCookErrorMessage(cooked.error()) << "\n";
+        return 1;
+      }
+      if (!writeCookFragment(request, CatalogAssetType::Texture, *guid, artifactPath, metadataPath,
+                             kAstc4x4TextureArtifactSchemaVersion, std::nullopt, {})) {
+        return 1;
+      }
+      return writeStamp(request.stampPath) ? 0 : 1;
+    }
+    std::cerr << "atlantis_asset_cooker: cannot cook pre-compressed BC7 .dds source for astc4x4 target: "
+              << request.sourcePath << " (supply an uncompressed PNG/JPG source instead)\n";
+    return 1;
+  }
 
   std::ifstream file(request.sourcePath, std::ios::binary);
   if (!file.is_open()) {
@@ -786,15 +832,89 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
     stbi_image_free(decoded);
     return 1;
   }
-  const auto result = cookTexture(decoded, static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height),
-                                   channelsInFile, colorSpace, relativePath, *guid, artifactPath, metadataPath);
-  stbi_image_free(decoded);
+
+  const auto targetFormatRes = resolveTextureTargetFormat(request.textureFormat, request.targetPlatform);
+  if (targetFormatRes.isErr()) {
+    stbi_image_free(decoded);
+    std::cerr << "atlantis_asset_cooker: " << targetFormatRes.error() << "\n";
+    return 1;
+  }
+  TextureTargetFormat effectiveFormat = targetFormatRes.value();
+
+  TextureUsage usage = (colorSpace == TextureColorSpace::Srgb) ? TextureUsage::Color : TextureUsage::Data;
+  if (!request.textureUsage.empty()) {
+    if (request.textureUsage == "color") {
+      usage = TextureUsage::Color;
+    } else if (request.textureUsage == "normal") {
+      usage = TextureUsage::Normal;
+    } else if (request.textureUsage == "data") {
+      usage = TextureUsage::Data;
+    } else {
+      stbi_image_free(decoded);
+      std::cerr << "atlantis_asset_cooker: unrecognized --texture-usage value: " << request.textureUsage << "\n";
+      return 1;
+    }
+  }
+
+  // Managed Editor textures and default standalone cooks (rgba8, mips=off) retain the exact legacy path.
+  const bool useLegacySingleMipRgba8 =
+      managed || sealedTexture || (!request.generateMips && effectiveFormat == TextureTargetFormat::Rgba8);
+
+  atlantis::Result<std::monostate, TextureCookError> result =
+      atlantis::Result<std::monostate, TextureCookError>::Ok(std::monostate{});
+  std::uint32_t artifactSchema = kTextureArtifactSchemaVersion;
+
+  if (useLegacySingleMipRgba8) {
+    result = cookTexture(decoded, static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height),
+                         channelsInFile, colorSpace, relativePath, *guid, artifactPath, metadataPath);
+    stbi_image_free(decoded);
+  } else {
+    const std::uint32_t uWidth = static_cast<std::uint32_t>(width);
+    const std::uint32_t uHeight = static_cast<std::uint32_t>(height);
+    if (effectiveFormat != TextureTargetFormat::Rgba8 &&
+        (uWidth < 4U || uHeight < 4U || (uWidth % 4U) != 0U || (uHeight % 4U) != 0U)) {
+      if (request.strictCompression) {
+        stbi_image_free(decoded);
+        std::cerr << "atlantis_asset_cooker: cook failed: "
+                  << textureCookErrorMessage(TextureCookError::NonAlignedDimensions) << " (" << uWidth << "x"
+                  << uHeight << "): " << request.sourcePath << "\n";
+        return 1;
+      }
+      std::cerr << "atlantis_asset_cooker: warning: non-4-aligned dimensions (" << uWidth << "x" << uHeight
+                << ") for " << request.sourcePath << "; falling back to rgba8\n";
+      effectiveFormat = TextureTargetFormat::Rgba8;
+    }
+
+    const MipChainRgba8 chain =
+        generateMipChainRgba8(decoded, uWidth, uHeight, colorSpace, usage, request.generateMips);
+    stbi_image_free(decoded);
+
+    if (effectiveFormat == TextureTargetFormat::Rgba8) {
+      result = cookTextureRgba8WithMips(chain.bytes.data(), chain.bytes.size(), chain.width, chain.height,
+                                        chain.mipCount, channelsInFile, colorSpace, relativePath, *guid, artifactPath,
+                                        metadataPath);
+    } else if (effectiveFormat == TextureTargetFormat::Bc7) {
+      const auto bc7Bytes = encodeBc7MipChain(chain, colorSpace, usage);
+      result = cookTextureBc7(bc7Bytes.data(), bc7Bytes.size(), chain.width, chain.height, chain.mipCount, colorSpace,
+                              relativePath, *guid, artifactPath, metadataPath);
+    } else {
+      const auto astcBytes = encodeAstc4x4MipChain(chain, colorSpace, usage);
+      if (astcBytes.isErr()) {
+        std::cerr << "atlantis_asset_cooker: ASTC 4x4 encode failed: " << astcBytes.error() << "\n";
+        return 1;
+      }
+      result = cookTextureAstc4x4(astcBytes.value().data(), astcBytes.value().size(), chain.width, chain.height,
+                                  chain.mipCount, colorSpace, relativePath, *guid, artifactPath, metadataPath);
+      artifactSchema = kAstc4x4TextureArtifactSchemaVersion;
+    }
+  }
+
   if (result.isErr()) {
     std::cerr << "atlantis_asset_cooker: cook failed: " << textureCookErrorMessage(result.error()) << "\n";
     return 1;
   }
-  if (!writeCookFragment(request, CatalogAssetType::Texture, *guid, artifactPath, metadataPath,
-                         kTextureArtifactSchemaVersion, std::nullopt, {})) {
+  if (!writeCookFragment(request, CatalogAssetType::Texture, *guid, artifactPath, metadataPath, artifactSchema,
+                         std::nullopt, {})) {
     return 1;
   }
 
@@ -1112,6 +1232,12 @@ bool validManifestDataMaps(const ParsedMaterialSource& material, const ManifestT
               expected.lexically_normal() != fs::path(lineRequest.sourcePath).lexically_normal()) return 1;
         }
       }
+    }
+    if (!seal && lineRequest.kind == AssetKind::Texture) {
+      if (lineRequest.textureFormat.empty()) lineRequest.textureFormat = request.textureFormat;
+      if (lineRequest.targetPlatform.empty()) lineRequest.targetPlatform = request.targetPlatform;
+      if (!lineRequest.generateMips) lineRequest.generateMips = request.generateMips;
+      if (!lineRequest.strictCompression) lineRequest.strictCompression = request.strictCompression;
     }
     const int result = lineRequest.kind == AssetKind::Material
         ? (seal ? runCookMaterialMode(lineRequest, &roles) : runCookMaterialMode(lineRequest, nullptr, &manifestTextures))
@@ -1459,6 +1585,40 @@ bool parseCookArguments(const std::vector<std::string>& args, CookCommandRequest
       }
     } else if (auto colorSpace = valueAfterEquals(arg, "--color-space=")) {
       request.colorSpace = *colorSpace;
+    } else if (auto textureFormat = valueAfterEquals(arg, "--texture-format=")) {
+      if (*textureFormat != "rgba8" && *textureFormat != "bc7" && *textureFormat != "astc4x4" &&
+          *textureFormat != "auto") {
+        err << "atlantis_asset_cooker: unrecognized --texture-format value: " << *textureFormat << "\n";
+        sawUnrecognized = true;
+      } else {
+        request.textureFormat = *textureFormat;
+      }
+    } else if (auto targetPlatform = valueAfterEquals(arg, "--target-platform=")) {
+      if (*targetPlatform != "windows" && *targetPlatform != "linux" && *targetPlatform != "android" &&
+          *targetPlatform != "macos" && *targetPlatform != "ios") {
+        err << "atlantis_asset_cooker: unrecognized --target-platform value: " << *targetPlatform << "\n";
+        sawUnrecognized = true;
+      } else {
+        request.targetPlatform = *targetPlatform;
+      }
+    } else if (auto genMips = valueAfterEquals(arg, "--generate-mips=")) {
+      if (*genMips == "on") {
+        request.generateMips = true;
+      } else if (*genMips == "off") {
+        request.generateMips = false;
+      } else {
+        err << "atlantis_asset_cooker: --generate-mips must be on or off: " << *genMips << "\n";
+        sawUnrecognized = true;
+      }
+    } else if (auto texUsage = valueAfterEquals(arg, "--texture-usage=")) {
+      if (*texUsage != "color" && *texUsage != "normal" && *texUsage != "data") {
+        err << "atlantis_asset_cooker: unrecognized --texture-usage value: " << *texUsage << "\n";
+        sawUnrecognized = true;
+      } else {
+        request.textureUsage = *texUsage;
+      }
+    } else if (arg == "--strict-compression") {
+      request.strictCompression = true;
     } else if (auto catalogSource = valueAfterEquals(arg, "--catalog-source=")) {
       request.catalogSourcePath = *catalogSource;
     } else if (auto declarations = valueAfterEquals(arg, "--declarations=")) {

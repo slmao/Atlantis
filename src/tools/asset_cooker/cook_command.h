@@ -61,6 +61,14 @@ struct CookCommandRequest {
   // conversion immediately before calling cookTexture().
   std::string colorSpace;
 
+  // Spec 0329 R3/R4: cook-time mipmap generation and platform-targeted block compression.
+  // Standalone defaults stay rgba8 + generateMips=false to keep existing goldens byte-identical.
+  std::string textureFormat;   // "" | "rgba8" | "bc7" | "astc4x4" | "auto"
+  std::string targetPlatform;  // "" | "windows" | "linux" | "android" | "macos" | "ios"
+  std::string textureUsage;    // "" | "color" | "normal" | "data"
+  bool generateMips = false;
+  bool strictCompression = false;
+
   // Plan 0046 Milestone 2 (Plan 0046 P8): --kind=cook-manifest's inputs.
   std::string importDir;
   std::string cookedDir;

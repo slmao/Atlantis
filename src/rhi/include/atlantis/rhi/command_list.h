@@ -155,6 +155,9 @@ class CommandList {
   // convention as the RenderTarget overload above.
   virtual void beginRendering(HdrColorTarget& color, Texture* depth, ClearColorValue colorClear,
                                float depthClear) = 0;
+  // Spec 0330 / ADR 0364: optional color-load variant for in-place HDR blending passes.
+  virtual void beginRendering(HdrColorTarget& color, Texture* depth, ClearColorValue colorClear,
+                               float depthClear, AttachmentLoad colorLoad);
 
   // A second bindTexture() overload, used only by the output-transform
   // pass to sample the HdrColorTarget -- same precondition as the
@@ -181,6 +184,8 @@ class CommandList {
   virtual void beginRenderingReadOnlyDepth(HdrColorTarget&, Texture&, ClearColorValue) {
     ATLANTIS_CHECK_MSG(false, "read-only depth is unsupported by this command list");
   }
+  virtual void beginRenderingReadOnlyDepth(HdrColorTarget& color, Texture& depth, ClearColorValue colorClear,
+                                           AttachmentLoad colorLoad);
 
   // Plan 0027 Milestone 2 (ADR-0072 D-4): a fifth transitionResource()
   // overload, alongside RenderTarget/depth-Texture/SampledTexture/
@@ -365,6 +370,20 @@ inline void CommandList::beginRendering(RenderTarget& color, Texture* depth, Cle
   ATLANTIS_CHECK_MSG(colorLoad == AttachmentLoad::Clear && (depth == nullptr || depthLoad == AttachmentLoad::Clear),
                      "beginRendering(): this CommandList cannot load an attachment (ADR-0133)");
   beginRendering(color, depth, colorClear, depthClear);
+}
+
+inline void CommandList::beginRendering(HdrColorTarget& color, Texture* depth, ClearColorValue colorClear,
+                                        float depthClear, AttachmentLoad colorLoad) {
+  ATLANTIS_CHECK_MSG(colorLoad == AttachmentLoad::Clear,
+                     "beginRendering(HdrColorTarget): this CommandList cannot load an HDR attachment (ADR 0364)");
+  beginRendering(color, depth, colorClear, depthClear);
+}
+
+inline void CommandList::beginRenderingReadOnlyDepth(HdrColorTarget& color, Texture& depth, ClearColorValue colorClear,
+                                                     AttachmentLoad colorLoad) {
+  ATLANTIS_CHECK_MSG(colorLoad == AttachmentLoad::Clear,
+                     "beginRenderingReadOnlyDepth(): this CommandList cannot load an HDR attachment (ADR 0364)");
+  beginRenderingReadOnlyDepth(color, depth, colorClear);
 }
 
 }  // namespace atlantis::rhi

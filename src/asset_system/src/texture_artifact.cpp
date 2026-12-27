@@ -37,8 +37,14 @@ void appendU32LE(std::vector<std::byte>& out, std::uint32_t value) {
       return 1;
     case TextureDataLayout::LookLutRgba16Float:
       return 2;
+    case TextureDataLayout::Astc4x4:
+      return 3;
   }
   return 0;
+}
+
+[[nodiscard]] bool isBlock4x4Layout(TextureDataLayout layout) noexcept {
+  return layout == TextureDataLayout::Bc7 || layout == TextureDataLayout::Astc4x4;
 }
 
 }  // namespace
@@ -66,7 +72,7 @@ std::vector<TextureMipLevel> textureMipLevels(std::uint32_t width, std::uint32_t
     level.width = std::max(1U, width >> i);
     level.height = std::max(1U, height >> i);
     level.offsetBytes = offset;
-    level.sizeBytes = layout == TextureDataLayout::Bc7
+    level.sizeBytes = isBlock4x4Layout(layout)
                           ? bc7BlockByteCount(level.width, level.height)
                           : static_cast<std::uint64_t>(level.width) * level.height *
                                 (layout == TextureDataLayout::LookLutRgba16Float ? 8ULL : 4ULL);
@@ -90,8 +96,11 @@ std::vector<std::byte> encodeTextureArtifact(std::uint32_t width, std::uint32_t 
   out.reserve(kTextureArtifactHeaderSizeBytes + pixelByteCount);
 
   for (char c : kMagic) out.push_back(static_cast<std::byte>(c));
-  appendU32LE(out, layout == TextureDataLayout::LookLutRgba16Float
-                       ? kLookLutTextureArtifactSchemaVersion : kTextureArtifactSchemaVersion);
+  const std::uint32_t schemaVersion =
+      layout == TextureDataLayout::LookLutRgba16Float ? kLookLutTextureArtifactSchemaVersion
+      : layout == TextureDataLayout::Astc4x4          ? kAstc4x4TextureArtifactSchemaVersion
+                                                      : kTextureArtifactSchemaVersion;
+  appendU32LE(out, schemaVersion);
   appendU32LE(out, width);
   appendU32LE(out, height);
   appendU32LE(out, colorSpaceToFormatField(colorSpace));
@@ -127,7 +136,8 @@ atlantis::Result<ValidatedTextureHeader, TextureArtifactDecodeError> validateTex
   }
 
   const std::uint32_t schemaVersion = readU32LE(bytes.data() + 8);
-  if (schemaVersion != kTextureArtifactSchemaVersion && schemaVersion != kLookLutTextureArtifactSchemaVersion) {
+  if (schemaVersion != kTextureArtifactSchemaVersion && schemaVersion != kLookLutTextureArtifactSchemaVersion &&
+      schemaVersion != kAstc4x4TextureArtifactSchemaVersion) {
     return ResultT::Err(TextureArtifactDecodeError::UnsupportedSchemaVersion);
   }
 
@@ -164,6 +174,11 @@ atlantis::Result<ValidatedTextureHeader, TextureArtifactDecodeError> validateTex
       return ResultT::Err(TextureArtifactDecodeError::UnknownDataLayout);
     }
     layout = TextureDataLayout::LookLutRgba16Float;
+  } else if (schemaVersion == kAstc4x4TextureArtifactSchemaVersion) {
+    if (dataLayoutField != 3) {
+      return ResultT::Err(TextureArtifactDecodeError::UnknownDataLayout);
+    }
+    layout = TextureDataLayout::Astc4x4;
   } else if (dataLayoutField == 0) {
     layout = TextureDataLayout::Rgba8;
   } else if (dataLayoutField == 1) {
@@ -172,10 +187,9 @@ atlantis::Result<ValidatedTextureHeader, TextureArtifactDecodeError> validateTex
     return ResultT::Err(TextureArtifactDecodeError::UnknownDataLayout);
   }
 
-  // A Bc7 base mip that is not a multiple of 4 cannot have an exact
-  // block count -- a recoverable decode rejection, never a silent pad
-  // (Spec 0038 Requirement 5).
-  if (layout == TextureDataLayout::Bc7 && (width % 4 != 0 || height % 4 != 0)) {
+  // A 4x4 block-compressed base mip that is not a multiple of 4 cannot have an exact
+  // block count -- a recoverable decode rejection, never a silent pad (Spec 0038 / 0329).
+  if (isBlock4x4Layout(layout) && (width % 4 != 0 || height % 4 != 0)) {
     return ResultT::Err(TextureArtifactDecodeError::NonAlignedDimensions);
   }
 

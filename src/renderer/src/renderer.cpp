@@ -12,6 +12,7 @@
 #include <cstring>
 #include <numeric>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <atlantis/assert.h>
@@ -1305,6 +1306,23 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   const auto finalColorResource = builder.declareResource("final_color");
   const auto shadowMapResource = builder.declareResource("shadow_map");
 
+  // Spec 0330 / ADR 0364: RenderGraph transient full-res RGBA16F pool tracking and late pointer resolution.
+  const bool useHdrPool = !params.transientHdrPool.empty();
+  struct TransientHdrCandidate {
+    std::size_t resourceIndex = 0;
+    std::optional<std::size_t> inPlaceOfResourceIndex;
+    rhi::HdrColorTarget* fallbackTarget = nullptr;
+  };
+  std::vector<TransientHdrCandidate> transientHdrCandidates;
+  std::vector<rhi::HdrColorTarget*> resolvedHdrTargets;
+  const auto resolveHdr = [&resolvedHdrTargets](std::size_t resIdx,
+                                                const rhi::HdrColorTarget* fallback) -> const rhi::HdrColorTarget& {
+    if (resIdx < resolvedHdrTargets.size() && resolvedHdrTargets[resIdx] != nullptr) {
+      return *resolvedHdrTargets[resIdx];
+    }
+    return *fallback;
+  };
+
   const auto shadowPass = builder.declarePass("shadow");
   builder.writes(shadowPass, shadowMapResource, atlantis::rhi::ResourceState::DepthAttachmentReadWrite);
   const auto& frameWind = params.wind;
@@ -1420,16 +1438,23 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       builder.writes(drawPass, resource, rhi::ResourceState::ColorAttachmentOutput);
       builder.reads(resolve, resource, rhi::ResourceState::ShaderRead);
       deferredRecords[index] = resource;
+      transientHdrCandidates.push_back({opaqueProbeResourceBase + index, std::nullopt, opaqueProbe->records[index]});
     }
     builder.reads(resolve, depthResource, rhi::ResourceState::ShaderRead);
     builder.reads(resolve, shadowMapResource, rhi::ResourceState::ShaderRead);
     if (opaqueProbeAtlas) builder.reads(resolve, *opaqueProbeAtlas, rhi::ResourceState::ShaderRead);
     builder.writes(resolve, hdrResource, rhi::ResourceState::ColorAttachmentOutput);
-    builder.setExecute(resolve, [&](rhi::CommandList& cmd) {
+    builder.setExecute(resolve, [&, opaqueProbeResourceBase](rhi::CommandList& cmd) {
+      const std::array<const rhi::HdrColorTarget*, 3> resolvedRecs{
+          &resolveHdr(opaqueProbeResourceBase + 0U, opaqueProbe->records[0]),
+          &resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]),
+          &resolveHdr(opaqueProbeResourceBase + 2U, opaqueProbe->records[2]),
+      };
       resolveOpaqueMaterials(cmd, *opaqueProbe, cameraUniformBuffer, depthTarget, shadowMap,
                              shadowMapSampler, localShadow, environmentLighting,
                              fullscreenTriangleVertexBuffer, fullscreenTriangleIndexBuffer,
-                             opaqueProbe->aoReceivers.empty() ? nullptr : ambientOcclusion, blackSkyBackground);
+                             opaqueProbe->aoReceivers.empty() ? nullptr : ambientOcclusion, blackSkyBackground,
+                             &resolvedRecs);
     });
     bloomResourceBase += names.size();
   }
@@ -1500,7 +1525,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     }
     builder.writes(resolve, aoVisibility, rhi::ResourceState::ColorAttachmentOutput);
     builder.reads(aoConsumer, aoVisibility, rhi::ResourceState::ShaderRead);
-    const auto drawAo = [&ao, &depthTarget, &cameraUniformBuffer, opaqueProbe, &fullscreenTriangleVertexBuffer,
+    const auto drawAo = [&ao, &depthTarget, &cameraUniformBuffer, opaqueProbe, opaqueProbeResourceBase, &resolveHdr,
+                         &fullscreenTriangleVertexBuffer,
                          &fullscreenTriangleIndexBuffer](rhi::CommandList& cmd, bool resolving) {
       cmd.bindPipeline(resolving ? ao.resolve : ao.evaluate);
       cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
@@ -1516,7 +1542,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
           cmd.bindUniformBuffer(cameraUniformBuffer);
           if (ao.depth) cmd.bindTexture(1, *ao.depth, ao.sampler);
           else cmd.bindDepthTexture(1, depthTarget, ao.sampler);
-          cmd.bindTexture(2, *opaqueProbe->records[1], opaqueProbe->recordSampler);
+          cmd.bindTexture(2, resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]),
+                          opaqueProbe->recordSampler);
         }
         cmd.pushConstant(&ao.deferredConstants, sizeof(ao.deferredConstants));
       } else {
@@ -1997,7 +2024,10 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   }
 
   auto postResource = hdrResource;
+  std::size_t postResourceIndex = 0U;
   auto* postColor = &hdrColorTarget;
+  bool postIsPooledTransient = useHdrPool;
+  transientHdrCandidates.push_back({0U, std::nullopt, &hdrColorTarget});
   const auto diffuseGiResourceBase = bloomResourceBase;
   if (diffuseGi) {
     const auto diffuseResponse = builder.declareResource("ssgi_diffuse_response");
@@ -2017,7 +2047,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
       cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
       cmd.bindDepthTexture(0, depthTarget, diffuseGi->sampler);
-      cmd.bindTexture(1, hdrColorTarget, diffuseGi->sampler);
+      cmd.bindTexture(1, resolveHdr(0U, &hdrColorTarget), diffuseGi->sampler);
       cmd.bindTexture(2, diffuseGi->fallback, diffuseGi->sampler);
       cmd.pushConstant(&diffuseGi->constants, sizeof(diffuseGi->constants));
       cmd.drawIndexed(3);
@@ -2038,7 +2068,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       cmd.bindPipeline(diffuseGi->compositionPipeline);
       cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
       cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
-      cmd.bindTexture(0, hdrColorTarget, diffuseGi->sampler);
+      cmd.bindTexture(0, resolveHdr(0U, &hdrColorTarget), diffuseGi->sampler);
       cmd.bindTexture(1, diffuseGi->response, diffuseGi->sampler);
       cmd.bindTexture(2, diffuseGi->fallback, diffuseGi->sampler);
       cmd.bindTexture(3, diffuseGi->trace, diffuseGi->sampler);
@@ -2052,7 +2082,9 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       }
     });
     postResource = composition;
+    postResourceIndex = diffuseGiResourceBase + 3U;
     postColor = &diffuseGi->composition;
+    postIsPooledTransient = false;
     bloomResourceBase += 4;
   }
   std::optional<render_graph::ResourceHandle> sharedTemporalPrevious;
@@ -2291,8 +2323,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         auto& sampler = opaqueProbe->recordSampler;
         cmd.bindComputePipeline(*input.screenProbeUpdatePipeline);
         cmd.bindComputeDepthTexture(0, depthTarget, sampler);
-        cmd.bindComputeTexture(1, *opaqueProbe->records[1], sampler);
-        cmd.bindComputeTexture(2, *opaqueProbe->records[2], sampler);
+        cmd.bindComputeTexture(1, resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]), sampler);
+        cmd.bindComputeTexture(2, resolveHdr(opaqueProbeResourceBase + 2U, opaqueProbe->records[2]), sampler);
         if (input.useSurfaceCache) {
           const auto& skyTex =
               environmentLighting ? environmentLighting->prefilteredEnvironment : *input.fallbackBlackCube;
@@ -2370,6 +2402,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         cmd.bindComputeStorageBuffer(3, *s.poolBuffer);
         cmd.bindComputeStorageBuffer(4, *s.metaBuffer);
         cmd.bindComputeStorageBuffer(5, *s.tileScratchBuffer);
+        cmd.bindComputeStorageBuffer(6, *s.dynamicBodiesBuffer);
         cmd.dispatch(surfelGroups, 1U, 1U);
       });
 
@@ -2434,8 +2467,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         auto& sampler = opaqueProbe->recordSampler;
         cmd.bindComputePipeline(*s.spawnPipeline);
         cmd.bindComputeDepthTexture(0, depthTarget, sampler);
-        cmd.bindComputeTexture(1, *opaqueProbe->records[1], sampler);
-        cmd.bindComputeTexture(2, *opaqueProbe->records[2], sampler);
+        cmd.bindComputeTexture(1, resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]), sampler);
+        cmd.bindComputeTexture(2, resolveHdr(opaqueProbeResourceBase + 2U, opaqueProbe->records[2]), sampler);
         cmd.bindComputeStorageBuffer(3, input.paramsBuffer);
         cmd.bindComputeStorageBuffer(4, *s.paramsBuffer);
         cmd.bindComputeStorageBuffer(5, input.bomBuffer);
@@ -2443,6 +2476,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         cmd.bindComputeStorageBuffer(7, *s.poolBuffer);
         cmd.bindComputeStorageBuffer(8, *s.metaBuffer);
         cmd.bindComputeStorageBuffer(9, *s.rawIrrBuffer);
+        cmd.bindComputeStorageBuffer(10, *s.dynamicBodiesBuffer);
         cmd.dispatch(s.tilesX, s.tilesY, 1U);
       });
 
@@ -2546,12 +2580,16 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       cmd.bindUniformBuffer(cameraUniformBuffer);
       cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
       cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+      const auto& hdrResolved = resolveHdr(0U, &hdrColorTarget);
+      const auto& rec0 = resolveHdr(opaqueProbeResourceBase + 0U, opaqueProbe->records[0]);
+      const auto& rec1 = resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]);
+      const auto& rec2 = resolveHdr(opaqueProbeResourceBase + 2U, opaqueProbe->records[2]);
       cmd.bindDepthTexture(1, depthTarget, sampler);
-      cmd.bindTexture(2, hdrColorTarget, sampler);
-      cmd.bindTexture(3, *opaqueProbe->records[1], sampler);
-      cmd.bindTexture(4, *opaqueProbe->records[2], sampler);
+      cmd.bindTexture(2, hdrResolved, sampler);
+      cmd.bindTexture(3, rec1, sampler);
+      cmd.bindTexture(4, rec2, sampler);
       if (composing) {
-        cmd.bindTexture(5, *opaqueProbe->records[0], sampler);
+        cmd.bindTexture(5, rec0, sampler);
         cmd.bindTexture(6, input.trace, sampler);
         std::uint32_t next = 7;
         if (ambientOcclusion) cmd.bindTexture(next++, ambientOcclusion->visibility, sampler);
@@ -2559,11 +2597,11 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         if (environmentLighting) {
           cmd.bindTexture(next, environmentLighting->dfgLut, environmentLighting->dfgSampler);
         } else {
-          cmd.bindTexture(next, *opaqueProbe->records[0], sampler);
+          cmd.bindTexture(next, rec0, sampler);
         }
       } else {
-        cmd.bindTexture(5, (input.previousColor && sharedTemporalPrevious) ? *input.previousColor : hdrColorTarget, linear);
-        cmd.bindTexture(6, input.previousTrace ? *input.previousTrace : hdrColorTarget, linear);
+        cmd.bindTexture(5, (input.previousColor && sharedTemporalPrevious) ? *input.previousColor : hdrResolved, linear);
+        cmd.bindTexture(6, input.previousTrace ? *input.previousTrace : hdrResolved, linear);
       }
       cmd.pushConstant(&input.constants, sizeof(input.constants));
       cmd.drawIndexed(3);
@@ -2571,7 +2609,10 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.setExecute(tracePass, [drawGi](rhi::CommandList& cmd) { drawGi(cmd, false); });
     builder.setExecute(compose, [drawGi](rhi::CommandList& cmd) { drawGi(cmd, true); });
     postResource = composeTarget;
+    postResourceIndex = deferredGiResourceBase + 1U;
     postColor = &gi.composition;
+    postIsPooledTransient = useHdrPool;
+    transientHdrCandidates.push_back({postResourceIndex, std::nullopt, &gi.composition});
     bloomResourceBase += gi.previousTrace ? 3 : 2;
   }
   const auto specularGiResourceBase = bloomResourceBase;
@@ -2582,6 +2623,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     const auto specCurrRes = builder.declareResource("specular_gi_history_curr");
     const auto specFilteredRes = builder.declareResource("specular_gi_filtered");
     const auto specComposeRes = builder.declareResource("specular_gi_composition");
+    const std::size_t specInputIdx = postResourceIndex;
     const auto* inputColor = postColor;
 
     const auto specTracePass = builder.declarePass("specular_gi_trace");
@@ -2598,19 +2640,20 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     if (pwSurfaceLitRes) builder.reads(specTracePass, *pwSurfaceLitRes, rhi::ResourceState::ComputeShaderRead);
     if (pwCurrProbeRes) builder.reads(specTracePass, *pwCurrProbeRes, rhi::ResourceState::ComputeShaderRead);
     builder.writes(specTracePass, specCurrRes, rhi::ResourceState::ComputeShaderWrite);
-    builder.setExecute(specTracePass, [&, opaqueProbe, temporal, inputColor,
+    builder.setExecute(specTracePass, [&, opaqueProbe, temporal, specInputIdx, inputColor,
                                        hasSharedPrev = sharedTemporalPrevious.has_value()](rhi::CommandList& cmd) {
       const auto& s = *opaqueProbe->specularGi;
       const auto* pw = opaqueProbe->probeWorldGi;
       const bool hasWorldCache = pw != nullptr && pw->useSurfaceCache && pw->columnOffsetsBuffer != nullptr &&
                                  pw->surfaceStaticBuffer != nullptr && pw->surfaceLitBuffer != nullptr;
       auto& sampler = opaqueProbe->recordSampler;
+      const auto& srcColor = resolveHdr(specInputIdx, inputColor);
       cmd.bindComputePipeline(s.tracePipeline);
       cmd.bindComputeDepthTexture(0, depthTarget, sampler);
-      cmd.bindComputeTexture(1, *opaqueProbe->records[1], sampler);
-      cmd.bindComputeTexture(2, *opaqueProbe->records[2], sampler);
-      cmd.bindComputeTexture(3, *inputColor, sampler);
-      cmd.bindComputeTexture(4, (hasSharedPrev && temporal && temporal->previous) ? *temporal->previous : *inputColor,
+      cmd.bindComputeTexture(1, resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]), sampler);
+      cmd.bindComputeTexture(2, resolveHdr(opaqueProbeResourceBase + 2U, opaqueProbe->records[2]), sampler);
+      cmd.bindComputeTexture(3, srcColor, sampler);
+      cmd.bindComputeTexture(4, (hasSharedPrev && temporal && temporal->previous) ? *temporal->previous : srcColor,
                              s.linearSampler);
       cmd.bindComputeStorageBuffer(5, s.paramsBuffer);
       cmd.bindComputeStorageBuffer(6, s.prevSpecBuffer ? *s.prevSpecBuffer : s.dummyUintBuffer);
@@ -2636,7 +2679,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       auto& sampler = opaqueProbe->recordSampler;
       cmd.bindComputePipeline(s.filterPipeline);
       cmd.bindComputeDepthTexture(0, depthTarget, sampler);
-      cmd.bindComputeTexture(1, *opaqueProbe->records[1], sampler);
+      cmd.bindComputeTexture(1, resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]), sampler);
       cmd.bindComputeStorageBuffer(2, s.paramsBuffer);
       cmd.bindComputeStorageBuffer(3, s.currSpecBuffer);
       cmd.bindComputeStorageBuffer(4, s.filteredSpecBuffer);
@@ -2653,9 +2696,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.reads(specComposePass, specFilteredRes, rhi::ResourceState::FragmentStorageRead);
     builder.writes(specComposePass, specComposeRes, rhi::ResourceState::ColorAttachmentOutput);
     builder.setExecute(specComposePass, [&, opaqueProbe, ambientOcclusion, environmentLighting, blackSkyBackground,
-                                         inputColor, hasAoVis = deferredGiVisibility.has_value()](rhi::CommandList& cmd) {
+                                         specInputIdx, inputColor, hasAoVis = deferredGiVisibility.has_value()](rhi::CommandList& cmd) {
       const auto& s = *opaqueProbe->specularGi;
       auto& sampler = opaqueProbe->recordSampler;
+      const auto& rec0 = resolveHdr(opaqueProbeResourceBase + 0U, opaqueProbe->records[0]);
+      const auto& rec1 = resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]);
+      const auto& rec2 = resolveHdr(opaqueProbeResourceBase + 2U, opaqueProbe->records[2]);
       const bool hasAo = ambientOcclusion != nullptr && hasAoVis && !opaqueProbe->aoReceivers.empty();
       const auto& envTex = environmentLighting ? environmentLighting->prefilteredEnvironment : s.fallbackBlackCube;
       const auto& envSmp = environmentLighting ? environmentLighting->environmentSampler : s.fallbackCubeSampler;
@@ -2664,20 +2710,20 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
       cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
       cmd.bindDepthTexture(1, depthTarget, sampler);
-      cmd.bindTexture(2, *inputColor, sampler);
-      cmd.bindTexture(3, *opaqueProbe->records[0], sampler);
-      cmd.bindTexture(4, *opaqueProbe->records[1], sampler);
-      cmd.bindTexture(5, *opaqueProbe->records[2], sampler);
+      cmd.bindTexture(2, resolveHdr(specInputIdx, inputColor), sampler);
+      cmd.bindTexture(3, rec0, sampler);
+      cmd.bindTexture(4, rec1, sampler);
+      cmd.bindTexture(5, rec2, sampler);
       cmd.bindTexture(6, envTex, envSmp);
       if (environmentLighting) {
         cmd.bindTexture(7, environmentLighting->dfgLut, environmentLighting->dfgSampler);
       } else {
-        cmd.bindTexture(7, *opaqueProbe->records[0], sampler);
+        cmd.bindTexture(7, rec0, sampler);
       }
       if (hasAo) {
         cmd.bindTexture(8, ambientOcclusion->visibility, ambientOcclusion->sampler);
       } else {
-        cmd.bindTexture(8, *opaqueProbe->records[0], sampler);
+        cmd.bindTexture(8, rec0, sampler);
       }
       cmd.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding, s.filteredSpecBuffer);
       auto push = s.composePush;
@@ -2688,7 +2734,10 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     });
 
     postResource = specComposeRes;
+    postResourceIndex = specularGiResourceBase + (sg.prevSpecBuffer != nullptr ? 3U : 2U);
     postColor = &sg.composition;
+    postIsPooledTransient = useHdrPool;
+    transientHdrCandidates.push_back({postResourceIndex, std::nullopt, &sg.composition});
     bloomResourceBase += sg.prevSpecBuffer != nullptr ? 4U : 3U;
   }
   const auto decalResourceIndex = bloomResourceBase;
@@ -2696,16 +2745,22 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     ATLANTIS_CHECK_MSG(depthTarget.isSampleable(), "projected_decals requires a sampleable main depthTarget");
     const auto decalHdr = builder.declareResource("projected_decal_hdr");
     const auto decalPass = builder.declarePass("projected_decals");
-    builder.reads(decalPass, postResource, rhi::ResourceState::ShaderRead);
+    const bool decalInPlace = useHdrPool && postIsPooledTransient;
+    if (decalInPlace) {
+      builder.reads(decalPass, postResource);
+    } else {
+      builder.reads(decalPass, postResource, rhi::ResourceState::ShaderRead);
+    }
     builder.reads(decalPass, depthResource, rhi::ResourceState::ShaderRead);
     builder.writes(decalPass, decalHdr, rhi::ResourceState::ColorAttachmentOutput);
-    builder.setExecute(decalPass, [&, projectedDecals, input = postColor](rhi::CommandList& cmd) {
-      {
+    const std::size_t decalInputIdx = postResourceIndex;
+    builder.setExecute(decalPass, [&, projectedDecals, decalInPlace, decalInputIdx, input = postColor](rhi::CommandList& cmd) {
+      if (!decalInPlace) {
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
         ATL_PROFILE_GPU_SCOPE(cmd, "Projected decals HDR copy");
 #endif
         cmd.bindPipeline(projectedDecals->copyPipeline);
-        cmd.bindTexture(0, *input, projectedDecals->depthSampler);
+        cmd.bindTexture(0, resolveHdr(decalInputIdx, input), projectedDecals->depthSampler);
         cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
         cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
         cmd.drawIndexed(3);
@@ -2716,9 +2771,14 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       drawStats.mainPassDrawCalls +=
           recordProjectedDecals(cmd, cameraUniformBuffer, depthTarget, *projectedDecals);
     });
+    transientHdrCandidates.push_back(
+        {decalResourceIndex, decalInPlace ? std::optional<std::size_t>{postResourceIndex} : std::nullopt,
+         &projectedDecals->hdrTarget});
     ++bloomResourceBase;
     postResource = decalHdr;
+    postResourceIndex = decalResourceIndex;
     postColor = &projectedDecals->hdrTarget;
+    postIsPooledTransient = useHdrPool;
   }
 
   const auto waterResourceIndex = bloomResourceBase;
@@ -2735,14 +2795,16 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       builder.reads(waterPass, *pwCurrProbeRes, rhi::ResourceState::FragmentStorageRead);
     }
     builder.writes(waterPass, waterHdr, rhi::ResourceState::ColorAttachmentOutput);
+    const std::size_t waterInputIdx = postResourceIndex;
     builder.setExecute(waterPass, [&, waterSurfaces, opaqueProbe, waterUseGi, waterHasProbe, waterHasSsr,
-                                   blackSkyBackground, input = postColor](rhi::CommandList& cmd) {
+                                   blackSkyBackground, waterInputIdx, input = postColor](rhi::CommandList& cmd) {
+      const auto& sceneHdr = resolveHdr(waterInputIdx, input);
       {
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
         ATL_PROFILE_GPU_SCOPE(cmd, "Water surfaces HDR copy");
 #endif
         cmd.bindPipeline(waterSurfaces->copyPipeline);
-        cmd.bindTexture(0, *input, waterSurfaces->depthSampler);
+        cmd.bindTexture(0, sceneHdr, waterSurfaces->depthSampler);
         cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
         cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
         cmd.drawIndexed(3);
@@ -2765,12 +2827,15 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         if (waterHasSsr) giFlags |= kWaterSurfaceFlagSpecularGi;
         if (blackSkyBackground) giFlags |= kWaterSurfaceFlagBlackSky;
       }
-      drawStats.mainPassDrawCalls += recordWaterSurfaces(cmd, cameraUniformBuffer, *input, depthTarget, *waterSurfaces,
+      drawStats.mainPassDrawCalls += recordWaterSurfaces(cmd, cameraUniformBuffer, sceneHdr, depthTarget, *waterSurfaces,
                                                          environmentLighting, giParams, giSlots, giFlags);
     });
+    transientHdrCandidates.push_back({waterResourceIndex, std::nullopt, &waterSurfaces->hdrTarget});
     ++bloomResourceBase;
     postResource = waterHdr;
+    postResourceIndex = waterResourceIndex;
     postColor = &waterSurfaces->hdrTarget;
+    postIsPooledTransient = useHdrPool;
   }
 
   const auto temporalResourceBase = bloomResourceBase;
@@ -2783,19 +2848,23 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       builder.reads(resolve, *sharedTemporalPrevious, rhi::ResourceState::ShaderRead);
     }
     builder.writes(resolve, next, rhi::ResourceState::ColorAttachmentOutput);
-    builder.setExecute(resolve, [&, temporal, input = postColor](rhi::CommandList& cmd) {
+    const std::size_t taaInputIdx = postResourceIndex;
+    builder.setExecute(resolve, [&, temporal, taaInputIdx, input = postColor](rhi::CommandList& cmd) {
+      const auto& curInput = resolveHdr(taaInputIdx, input);
       cmd.bindPipeline(temporal->resolve);
       cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
       cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
-      cmd.bindTexture(0, *input, temporal->point);
+      cmd.bindTexture(0, curInput, temporal->point);
       cmd.bindDepthTexture(1, depthTarget, temporal->point);
-      cmd.bindTexture(2, temporal->previous ? *temporal->previous : *input, temporal->linear);
+      cmd.bindTexture(2, temporal->previous ? *temporal->previous : curInput, temporal->linear);
       cmd.pushConstant(&temporal->constants, sizeof(temporal->constants));
       cmd.drawIndexed(3);
     });
     ++bloomResourceBase;
     postResource = next;
+    postResourceIndex = temporalResourceBase;
     postColor = &temporal->next;
+    postIsPooledTransient = false;  // Persistent TAA history must never be mutated in-place.
   }
 
   const auto depthOfFieldResource = bloomResourceBase;
@@ -2805,25 +2874,34 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.reads(gather, postResource, rhi::ResourceState::ShaderRead);
     builder.reads(gather, depthResource, rhi::ResourceState::ShaderRead);
     builder.writes(gather, blurred, rhi::ResourceState::ColorAttachmentOutput);
-    builder.setExecute(gather, [&, depthOfField, input = postColor](rhi::CommandList& cmd) {
+    const std::size_t dofInputIdx = postResourceIndex;
+    builder.setExecute(gather, [&, depthOfField, dofInputIdx, input = postColor](rhi::CommandList& cmd) {
       cmd.bindPipeline(depthOfField->gather);
       cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
       cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
-      cmd.bindTexture(0, *input, depthOfField->point);
+      cmd.bindTexture(0, resolveHdr(dofInputIdx, input), depthOfField->point);
       cmd.bindDepthTexture(1, depthTarget, depthOfField->point);
       cmd.pushConstant(&depthOfField->constants, sizeof(depthOfField->constants));
       cmd.drawIndexed(3);
     });
+    transientHdrCandidates.push_back({depthOfFieldResource, std::nullopt, &depthOfField->color});
     ++bloomResourceBase;
     postResource = blurred;
+    postResourceIndex = depthOfFieldResource;
     postColor = &depthOfField->color;
+    postIsPooledTransient = useHdrPool;
   }
 
   const auto deferredBlendResource = bloomResourceBase;
   if (opaqueProbe && opaqueProbe->blendTarget) {
     const auto afterBlend = builder.declareResource("deferred_blend_hdr");
     const auto blend = builder.declarePass("DeferredBlend");
-    builder.reads(blend, postResource, rhi::ResourceState::ShaderRead);
+    const bool deferredBlendInPlace = useHdrPool && postIsPooledTransient;
+    if (deferredBlendInPlace) {
+      builder.reads(blend, postResource);
+    } else {
+      builder.reads(blend, postResource, rhi::ResourceState::ShaderRead);
+    }
     builder.reads(blend, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
     builder.reads(blend, shadowMapResource, rhi::ResourceState::ShaderRead);
     if (opaqueProbeAtlas) builder.reads(blend, *opaqueProbeAtlas, rhi::ResourceState::ShaderRead);
@@ -2834,13 +2912,15 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.writes(blend, afterBlend, rhi::ResourceState::ColorAttachmentOutput);
     auto& copy = temporal ? temporal->composite : *opaqueProbe->blendCopy;
     auto& sampler = temporal ? temporal->point : opaqueProbe->recordSampler;
-    builder.setExecute(blend, [&, drawBlends, input = postColor, copy = &copy, sampler = &sampler](rhi::CommandList& cmd) {
-      {
+    const std::size_t blendInputIdx = postResourceIndex;
+    builder.setExecute(blend, [&, drawBlends, deferredBlendInPlace, blendInputIdx, input = postColor, copy = &copy,
+                               sampler = &sampler](rhi::CommandList& cmd) {
+      if (!deferredBlendInPlace) {
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
         ATL_PROFILE_GPU_SCOPE(cmd, "Deferred HDR copy");
 #endif
         cmd.bindPipeline(*copy);
-        cmd.bindTexture(0, *input, *sampler);
+        cmd.bindTexture(0, resolveHdr(blendInputIdx, input), *sampler);
         cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
         cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
         cmd.drawIndexed(3);
@@ -2850,8 +2930,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
 #endif
       drawBlends(cmd);
     });
+    transientHdrCandidates.push_back(
+        {deferredBlendResource, deferredBlendInPlace ? std::optional<std::size_t>{postResourceIndex} : std::nullopt,
+         opaqueProbe->blendTarget});
     postResource = afterBlend;
+    postResourceIndex = deferredBlendResource;
     postColor = opaqueProbe->blendTarget;
+    postIsPooledTransient = useHdrPool;
     ++bloomResourceBase;
   }
 
@@ -2892,7 +2977,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                 : waterBlendContinuation ? &waterSurfaces->depthSampler
                                          : &projectedDecals->depthSampler;
     const bool latePostBlendContinuation = waterBlendContinuation || decalBlendContinuation;
-    builder.reads(composite, postResource, rhi::ResourceState::ShaderRead);
+    const bool lateBlendInPlace = useHdrPool && postIsPooledTransient;
+    if (lateBlendInPlace) {
+      builder.reads(composite, postResource);
+    } else {
+      builder.reads(composite, postResource, rhi::ResourceState::ShaderRead);
+    }
     builder.reads(composite, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
     builder.reads(composite, shadowMapResource, rhi::ResourceState::ShaderRead);
     if (latePostBlendContinuation && opaqueProbeAtlas) {
@@ -2902,17 +2992,25 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       builder.reads(composite, *forwardPlanarReflection, rhi::ResourceState::ShaderRead);
     }
     builder.writes(composite, composed, rhi::ResourceState::ColorAttachmentOutput);
-    builder.setExecute(composite, [&, copy, point, input = postColor, drawBlends](rhi::CommandList& cmd) {
-      cmd.bindPipeline(*copy);
-      cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
-      cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
-      cmd.bindTexture(0, *input, *point);
-      cmd.drawIndexed(3);
+    const std::size_t compInputIdx = postResourceIndex;
+    builder.setExecute(composite, [&, copy, point, lateBlendInPlace, compInputIdx, input = postColor,
+                                   drawBlends](rhi::CommandList& cmd) {
+      if (!lateBlendInPlace) {
+        cmd.bindPipeline(*copy);
+        cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+        cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+        cmd.bindTexture(0, resolveHdr(compInputIdx, input), *point);
+        cmd.drawIndexed(3);
+      }
       drawBlends(cmd);
     });
+    transientHdrCandidates.push_back(
+        {blendResource, lateBlendInPlace ? std::optional<std::size_t>{postResourceIndex} : std::nullopt, blendTarget});
     ++bloomResourceBase;
     postResource = composed;
+    postResourceIndex = blendResource;
     postColor = blendTarget;
+    postIsPooledTransient = useHdrPool;
   }
 
   // Spec 0285 R3 / ADR 0322 D3: optional post-transparent Depth Soft Particles & Soft Ribbons pass.
@@ -2926,16 +3024,22 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                        "vfx_soft_particles requires softHdrTarget, softCopyPipeline, and depthSampler");
     const auto softHdr = builder.declareResource("vfx_soft_hdr");
     const auto softPass = builder.declarePass("vfx_soft_particles");
-    builder.reads(softPass, postResource, rhi::ResourceState::ShaderRead);
+    const bool softInPlace = useHdrPool && postIsPooledTransient;
+    if (softInPlace) {
+      builder.reads(softPass, postResource);
+    } else {
+      builder.reads(softPass, postResource, rhi::ResourceState::ShaderRead);
+    }
     builder.reads(softPass, depthResource, rhi::ResourceState::ShaderRead);
     builder.writes(softPass, softHdr, rhi::ResourceState::ColorAttachmentOutput);
-    builder.setExecute(softPass, [&, vfxParticles, input = postColor](rhi::CommandList& cmd) {
-      {
+    const std::size_t softInputIdx = postResourceIndex;
+    builder.setExecute(softPass, [&, vfxParticles, softInPlace, softInputIdx, input = postColor](rhi::CommandList& cmd) {
+      if (!softInPlace) {
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
         ATL_PROFILE_GPU_SCOPE(cmd, "VFX soft HDR copy");
 #endif
         cmd.bindPipeline(*vfxParticles->softCopyPipeline);
-        cmd.bindTexture(0, *input, *vfxParticles->depthSampler);
+        cmd.bindTexture(0, resolveHdr(softInputIdx, input), *vfxParticles->depthSampler);
         cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
         cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
         cmd.drawIndexed(3);
@@ -2945,9 +3049,14 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
 #endif
       drawStats.mainPassDrawCalls += recordVfxSoftPass(cmd, cameraUniformBuffer, depthTarget, *vfxParticles);
     });
+    transientHdrCandidates.push_back(
+        {vfxSoftResource, softInPlace ? std::optional<std::size_t>{postResourceIndex} : std::nullopt,
+         vfxParticles->softHdrTarget});
     ++bloomResourceBase;
     postResource = softHdr;
+    postResourceIndex = vfxSoftResource;
     postColor = vfxParticles->softHdrTarget;
+    postIsPooledTransient = useHdrPool;
   }
 
   // Spec 0291 R4 / Spec 0292 R2 / Spec 0302 R2 / ADR 0328-0329, 0337: optional GPU Compute particle
@@ -3005,18 +3114,24 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     });
 
     const auto gpuDrawPass = builder.declarePass("vfx_gpu_particles");
-    builder.reads(gpuDrawPass, postResource, rhi::ResourceState::ShaderRead);
+    const bool gpuVfxInPlace = useHdrPool && postIsPooledTransient;
+    if (gpuVfxInPlace) {
+      builder.reads(gpuDrawPass, postResource);
+    } else {
+      builder.reads(gpuDrawPass, postResource, rhi::ResourceState::ShaderRead);
+    }
     builder.reads(gpuDrawPass, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
     builder.reads(gpuDrawPass, gpuInstRes, rhi::ResourceState::VertexStorageRead);
     builder.reads(gpuDrawPass, gpuIndirectRes, rhi::ResourceState::IndirectArgumentRead);
     builder.writes(gpuDrawPass, gpuHdr, rhi::ResourceState::ColorAttachmentOutput);
-    builder.setExecute(gpuDrawPass, [&, vfxParticles, input = postColor](rhi::CommandList& cmd) {
-      {
+    const std::size_t gpuInputIdx = postResourceIndex;
+    builder.setExecute(gpuDrawPass, [&, vfxParticles, gpuVfxInPlace, gpuInputIdx, input = postColor](rhi::CommandList& cmd) {
+      if (!gpuVfxInPlace) {
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
         ATL_PROFILE_GPU_SCOPE(cmd, "VFX GPU HDR copy");
 #endif
         cmd.bindPipeline(*vfxParticles->gpuCopyPipeline);
-        cmd.bindTexture(0, *input, *vfxParticles->depthSampler);
+        cmd.bindTexture(0, resolveHdr(gpuInputIdx, input), *vfxParticles->depthSampler);
         cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
         cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
         cmd.drawIndexed(3);
@@ -3026,9 +3141,14 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
 #endif
       drawStats.mainPassDrawCalls += recordVfxGpuDrawPass(cmd, cameraUniformBuffer, *vfxParticles);
     });
+    transientHdrCandidates.push_back(
+        {vfxGpuResourceBase + 2U, gpuVfxInPlace ? std::optional<std::size_t>{postResourceIndex} : std::nullopt,
+         vfxParticles->gpuHdrTarget});
     bloomResourceBase += migrateGpuState ? 7U : 5U;
     postResource = gpuHdr;
+    postResourceIndex = vfxGpuResourceBase + 2U;
     postColor = vfxParticles->gpuHdrTarget;
+    postIsPooledTransient = useHdrPool;
   }
 
   // Plan 0044 Milestone 2 (ADR-0092): bloom's twelve-pass chain --
@@ -3040,12 +3160,17 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   std::vector<atlantis::render_graph::ResourceHandle> bloomDownRes;
   std::vector<atlantis::render_graph::ResourceHandle> bloomUpRes;
   atlantis::render_graph::ResourceHandle bloomCompositeRes{};
+  const std::size_t bloomCompositeResourceIndex = bloomResourceBase + 2 * kBloomLevelCount - 1;
+  const std::size_t bloomInputIdx = postResourceIndex;
   if (bloomOn) {
     for (std::size_t i = 0; i < kBloomLevelCount; ++i)
       bloomDownRes.push_back(builder.declareResource("bloom_d" + std::to_string(i + 1)));
     for (std::size_t i = 0; i < kBloomLevelCount - 1; ++i)
       bloomUpRes.push_back(builder.declareResource("bloom_u" + std::to_string(i + 1)));
     bloomCompositeRes = builder.declareResource("bloom_composite");
+    transientHdrCandidates.push_back(
+        {bloomCompositeResourceIndex, std::nullopt,
+         bloom->targets.hasCompositeTarget() ? &bloom->targets.compositeTarget() : nullptr});
 
     // Downsample: D1 reads hdr; Dk reads D(k-1).
     for (std::size_t level = 0; level < kBloomLevelCount; ++level) {
@@ -3057,7 +3182,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       builder.writes(pass, bloomDownRes[level], atlantis::rhi::ResourceState::ColorAttachmentOutput);
       const bool isFirst = level == 0;
       const float thresholdValue = bloom->threshold;
-      builder.setExecute(pass, [bloom, level, isFirst, thresholdValue, postColor,
+      builder.setExecute(pass, [bloom, level, isFirst, thresholdValue, bloomInputIdx, postColor, &resolveHdr,
                                 &fullscreenTriangleVertexBuffer,
                                 &fullscreenTriangleIndexBuffer](atlantis::rhi::CommandList& cmd) {
         cmd.bindPipeline(*bloom->pipelines[kBloomFirstDownsamplePipeline + level]);
@@ -3073,7 +3198,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         cmd.pushConstant(&payload, sizeof(payload));
         // Binding 0: the source texture. D1 reads the HDR target; Dk reads D(k-1).
         if (level == 0)
-          cmd.bindTexture(0, *postColor, bloom->targets.sampler());
+          cmd.bindTexture(0, resolveHdr(bloomInputIdx, postColor), bloom->targets.sampler());
         else
           cmd.bindTexture(0, bloom->targets.downsampleTarget(level - 1), bloom->targets.sampler());
         cmd.drawIndexed(3);
@@ -3117,7 +3242,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       const float u1W = static_cast<float>(bloomLevelExtents(bloom->targets.extent())[0].width);
       const float u1H = static_cast<float>(bloomLevelExtents(bloom->targets.extent())[0].height);
       const float strengthValue = bloom->strength;
-      builder.setExecute(pass, [bloom, u1W, u1H, strengthValue, postColor,
+      builder.setExecute(pass, [bloom, u1W, u1H, strengthValue, bloomInputIdx, postColor, &resolveHdr,
                                 &fullscreenTriangleVertexBuffer,
                                 &fullscreenTriangleIndexBuffer](atlantis::rhi::CommandList& cmd) {
         cmd.bindPipeline(*bloom->pipelines[kBloomCompositePipeline]);
@@ -3126,7 +3251,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         const BloomCompositePushConstants payload{{1.0f / u1W, 1.0f / u1H}, strengthValue,
                                                     1.0f / static_cast<float>(kBloomLevelCount)};
         cmd.pushConstant(&payload, sizeof(payload));
-        cmd.bindTexture(0, *postColor, bloom->targets.sampler());
+        cmd.bindTexture(0, resolveHdr(bloomInputIdx, postColor), bloom->targets.sampler());
         cmd.bindTexture(1, bloom->targets.upsampleTarget(0), bloom->targets.sampler());
         cmd.drawIndexed(3);
       });
@@ -3158,9 +3283,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
             }
           : std::array<float, 7>{0.0f, 1.0f, 1.0f, 0.0f, 0.0f, static_cast<float>(colorExtent.width),
                                  static_cast<float>(colorExtent.height)};
-  builder.setExecute(outputTransformPass, [postColor, &fullscreenTriangleVertexBuffer,
+  const std::size_t outputHdrIdx = bloomOn ? bloomCompositeResourceIndex : postResourceIndex;
+  const rhi::HdrColorTarget* outputHdrFallback =
+      bloomOn ? (bloom->targets.hasCompositeTarget() ? &bloom->targets.compositeTarget() : nullptr) : postColor;
+  builder.setExecute(outputTransformPass, [outputHdrIdx, outputHdrFallback, &resolveHdr, &fullscreenTriangleVertexBuffer,
                                             &fullscreenTriangleIndexBuffer, &outputTransformPipeline,
-                                            &outputTransformSampler, exposureMultiplier, bloom, bloomOn, shadowGrade,
+                                            &outputTransformSampler, exposureMultiplier, shadowGrade,
                                             lookLut, lensPayload](
                                                atlantis::rhi::CommandList& cmd) {
     if (lookLut) {
@@ -3196,16 +3324,54 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     }
     cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
     cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
-    if (bloomOn)
-      cmd.bindTexture(0, bloom->targets.compositeTarget(), outputTransformSampler);
-    else
-      cmd.bindTexture(0, *postColor, outputTransformSampler);
+    cmd.bindTexture(0, resolveHdr(outputHdrIdx, outputHdrFallback), outputTransformSampler);
     cmd.drawIndexed(3);
   });
 
   ATL_PROFILE_SCOPE("RenderGraph");
   auto compileResult = builder.compile();
   ATLANTIS_CHECK_MSG(compileResult.isOk(), "Renderer's fixed pass graph never fails to compile");
+
+  // Spec 0330 / ADR 0364: assign transient full-res RGBA16F pool slots via RenderGraph lifetime coloring.
+  std::unordered_set<std::size_t> inPlaceLoadResources;
+  if (useHdrPool && !transientHdrCandidates.empty()) {
+    const auto& compiled = compileResult.value();
+    resolvedHdrTargets.assign(compiled.resourceCount(), nullptr);
+    std::unordered_map<std::size_t, std::size_t> resToGroup;
+    std::vector<render_graph::CompiledResourceLifetime> groupLifetimes;
+    for (const auto& cand : transientHdrCandidates) {
+      const auto lt = compiled.resourceLifetime(compiled.resourceAt(cand.resourceIndex));
+      if (cand.inPlaceOfResourceIndex.has_value()) {
+        if (const auto it = resToGroup.find(*cand.inPlaceOfResourceIndex); it != resToGroup.end()) {
+          const std::size_t g = it->second;
+          resToGroup[cand.resourceIndex] = g;
+          if (lt.used) {
+            if (!groupLifetimes[g].used) {
+              groupLifetimes[g] = lt;
+            } else {
+              groupLifetimes[g].firstPass = std::min(groupLifetimes[g].firstPass, lt.firstPass);
+              groupLifetimes[g].lastPass = std::max(groupLifetimes[g].lastPass, lt.lastPass);
+            }
+          }
+          inPlaceLoadResources.insert(cand.resourceIndex);
+          continue;
+        }
+      }
+      const std::size_t g = groupLifetimes.size();
+      resToGroup[cand.resourceIndex] = g;
+      groupLifetimes.push_back(lt);
+    }
+    const auto slots = render_graph::assignTransientSlots(groupLifetimes);
+    std::size_t maxSlot = 0U;
+    for (std::size_t s : slots) maxSlot = std::max(maxSlot, s);
+    const bool poolSufficient = maxSlot < params.transientHdrPool.size();
+    ATLANTIS_CHECK_MSG(poolSufficient, "FrameRenderParams::transientHdrPool too small for RenderGraph peak demand");
+    if (poolSufficient) {
+      for (const auto& cand : transientHdrCandidates) {
+        resolvedHdrTargets[cand.resourceIndex] = params.transientHdrPool[slots[resToGroup[cand.resourceIndex]]];
+      }
+    }
+  }
 
   // Plan 0027 Milestone 9 (ADR-0072 D-4): 1.0f (max depth) is what makes
   // an empty shadowCasterDrawItems list and the first frame identical --
@@ -3545,7 +3711,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                           .finalState = std::nullopt});
     }
     bindings.push_back({.resource = compileResult.value().resourceAt(bloomResourceBase + 2 * kBloomLevelCount - 1),
-                        .hdrColorTarget = &bloom->targets.compositeTarget(),
+                        .hdrColorTarget = bloom->targets.hasCompositeTarget() ? &bloom->targets.compositeTarget()
+                                                                              : &hdrColorTarget,
                         .finalState = std::nullopt});
   }
   if (lookLut) {
@@ -3554,11 +3721,25 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                         .sampledTexture = &lookLut->texture, .incomingState = rhi::ResourceState::ShaderRead,
                         .finalState = std::nullopt});
   }
+  // Apply RenderGraph transient HDR pool physical bindings and in-place AttachmentLoad::Load flags.
+  if (!resolvedHdrTargets.empty()) {
+    for (auto& binding : bindings) {
+      const std::size_t idx = binding.resource.index();
+      if (idx < resolvedHdrTargets.size() && resolvedHdrTargets[idx] != nullptr) {
+        binding.hdrColorTarget = resolvedHdrTargets[idx];
+        if (inPlaceLoadResources.count(idx) != 0U) binding.load = rhi::AttachmentLoad::Load;
+      }
+    }
+  }
   // Plan 0066 P3 (ADR-0133 D3): bindings 2 and 1 are the colour target and
   // the depth Texture.
   const std::vector<atlantis::rhi::ResourceState> endStates =
       atlantis::render_graph::execute(compileResult.value(), bindings, commandList);
-  return FrameEndStates{.color = endStates[2], .depth = endStates[1], .stats = drawStats};
+  atlantis::rhi::HdrColorTarget* finalHdrPtr =
+      (outputHdrIdx < resolvedHdrTargets.size() && resolvedHdrTargets[outputHdrIdx] != nullptr)
+          ? resolvedHdrTargets[outputHdrIdx]
+          : const_cast<atlantis::rhi::HdrColorTarget*>(outputHdrFallback);
+  return FrameEndStates{.color = endStates[2], .depth = endStates[1], .stats = drawStats, .finalHdrColor = finalHdrPtr};
 }
 
 FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atlantis::rhi::RenderTarget& colorTarget,

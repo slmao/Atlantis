@@ -125,16 +125,23 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
                            atlantis::rhi::ResourceState after) override;
   void beginRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture* depth,
                        atlantis::rhi::ClearColorValue colorClear, float depthClear) override;
+  void beginRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture* depth,
+                       atlantis::rhi::ClearColorValue colorClear, float depthClear,
+                       atlantis::rhi::AttachmentLoad colorLoad) override;
   void bindDepthTexture(std::uint32_t binding, const atlantis::rhi::Texture& texture,
                         const atlantis::rhi::Sampler& sampler) override;
   void beginRenderingReadOnlyDepth(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture& depth,
                                     atlantis::rhi::ClearColorValue colorClear) override;
+  void beginRenderingReadOnlyDepth(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture& depth,
+                                    atlantis::rhi::ClearColorValue colorClear,
+                                    atlantis::rhi::AttachmentLoad colorLoad) override;
   void beginThreeColorRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::HdrColorTarget& response,
       atlantis::rhi::HdrColorTarget& fallback, atlantis::rhi::Texture& depth,
       atlantis::rhi::ClearColorValue colorClear, float depthClear) override;
   void beginHdrRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture* depth,
       atlantis::rhi::ClearColorValue colorClear, float depthClear, bool readOnly,
-      const VkRenderingAttachmentInfo* attachments = nullptr);
+      const VkRenderingAttachmentInfo* attachments = nullptr,
+      atlantis::rhi::AttachmentLoad colorLoad = atlantis::rhi::AttachmentLoad::Clear);
   void bindTexture(std::uint32_t binding, const atlantis::rhi::HdrColorTarget& texture,
                    const atlantis::rhi::Sampler& sampler) override;
 

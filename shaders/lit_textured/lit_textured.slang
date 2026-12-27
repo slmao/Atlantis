@@ -125,7 +125,7 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
         float atten = clamp(1.0 - dist / camera.pointLights[j].range, 0.0, 1.0);
         #ifdef ATLANTIS_LOCAL_SHADOW
         if (ndotl > 0.0 && atten > 0.0)
-            atten *= pointShadowVisibility(camera._pad1.x, j, -toLight, camera.pointLights[j].range, ndotl);
+            atten *= pointShadowVisibility(camera._pad1.x, j, -toLight, N, camera.pointLights[j].range, ndotl);
         #endif
         accumulated += camera.pointLights[j].color * camera.pointLights[j].intensity * ndotl * atten;
     }

@@ -31,6 +31,8 @@ target_compile_definitions(atlantis_asset_cooker_command_tests PRIVATE
   # Spec 0045: the committed 9-level BC7 DDS (256x128, 43,876 bytes) the
   # full-chain parse and cook tests read.
   ATLANTIS_STRINGLIGHTS_DDS_PATH="${CMAKE_SOURCE_DIR}/assets/textures/paris_stringlights_diff.dds"
+  # Spec 0329: committed 64x64 4-aligned PNG for BC7 / ASTC 4x4 + mipmap cook tests.
+  ATLANTIS_TEST_4ALIGNED_PNG_PATH="${CMAKE_SOURCE_DIR}/assets/textures/textured_quad_source_srgb.png"
 )
 
 catch_discover_tests(atlantis_asset_cooker_command_tests DISCOVERY_MODE PRE_TEST)

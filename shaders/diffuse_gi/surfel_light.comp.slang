@@ -193,7 +193,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
 
         uint state = gSurfel.geomAndState.y;
         uint prevSticky = (state >> 5u) & 7u;
-        uint prevSamples = (state >> 8u) & 0xFFu;
+        uint prevSamples = (state >> 8u) & kSurfelSampleMask;
         bool prevCosine = (state & kSurfelFlagCosineMode) != 0u;
         bool enableCosine = (sp.frameAndFlags.w & 4u) != 0u;
         bool highVar = (nValid >= 4u) && (maxRayLum > max(q75Lum * 2.5, 0.75));
@@ -261,7 +261,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                     ++dValid;
                 }
             }
-            float ddaKnee = (dValid >= 4u) ? max(ddaLums[(dValid * 3u) / 4u - 1u] * 6.0, 2.0) : 1e30;
+            float ddaKnee = (dValid >= 4u) ? max(ddaLums[(dValid * 3u) / 4u - 1u] * 5.0, 1.6) : 1e30;
             if (dValid >= 1u && dSumLum > 1e-5) maxRayShare = saturate(ddaLums[dValid - 1u] / dSumLum);
 
             float3 ddaSumRad = float3(0.0);
@@ -302,11 +302,21 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
         }
 
         uint state = gSurfel.geomAndState.y;
+        float safeOriginConf = saturate(unpackHalf2(gSurfel.irradianceAndStats.w).y);
+        // Preserve prior valid history (or defer brand-new surfel to WorldProbe) when origin is buried in lagging BOM.
+        if (constOverride < 0.0 && safeOriginConf <= 0.01) {
+            gSurfel.geomAndState.y = (state & ~kSurfelFlagDirty);
+            gSurfel.geomAndState.w = frameIdx;
+            surfelPool[gSurfelId] = gSurfel;
+            return;
+        }
         bool hasPrev = (state & kSurfelFlagHasValidIrr) != 0u;
         bool litVersionChanged = (asuint(gSurfel.originAndPad.w) != sp.frameAndFlags.y);
         bool dirty = (state & kSurfelFlagDirty) != 0u;
+        bool isDynamicBody = ((state >> 24u) & 0xFFu) != 0u;
+        bool nearDynamic = (state & kSurfelFlagNearDynamic) != 0u;
         bool modeChanged = (useCosine != prevCosine);
-        uint prevSamples = (state >> 8u) & 0xFFu;
+        uint prevSamples = (state >> 8u) & kSurfelSampleMask;
 
         // Preserve accumulated temporal history across ROMA <-> cosine transitions (blend smoothly instead of wiping to 1 sample).
         bool resetHistory = (!hasPrev) || litVersionChanged || (constOverride >= 0.0);
@@ -321,24 +331,34 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             float4 prevIrrRel = unpackHalf4(surfelRawIrr[gSurfelId]);
             float2 prevLum = unpackHalf2(gSurfel.irradianceAndStats.z);
 
-            // Fast luminance-jump detector applies to dynamic lighting or deterministic ROMA; static 16-ray cosine
-            // outliers stay 3-sigma clamped so shadowed surfaces converge cleanly without periodic resets.
+            // Fast luminance-jump detector applies to dynamic lighting or deterministic ROMA; static, moving-body,
+            // and near-dynamic surfels keep symmetric variance clamping for smooth convergence without polka-dots.
             bool dynamicLight = (sp.frameAndFlags.w & 8u) != 0u;
             float relJump = abs(currLum - prevLum.x) / max(max(currLum, prevLum.x), 0.15);
             bool romaJump = (!useCosine) && (relJump > 0.65);
             float minAlpha =
                 dirty ? 0.45
                       : (dynamicLight ? ((relJump > 0.65) ? 0.45 : 0.25)
-                                      : (romaJump ? 0.35
-                                                  : (modeChanged ? 0.25 : (useCosine ? 0.04 : 0.10))));
+                                      : ((isDynamicBody || nearDynamic)
+                                             ? (useCosine ? (nearDynamic ? 0.22 : 0.14) : 0.25)
+                                             : (romaJump ? 0.35
+                                                         : (modeChanged ? 0.22 : (useCosine ? 0.032 : 0.10)))));
             float alpha = max(1.0 / float(newSamples), minAlpha);
 
             if (useCosine && !dynamicLight && !dirty && prevSamples >= 4u && currLum > 1e-5) {
                 float sigma = sqrt(max(prevLum.y - prevLum.x * prevLum.x, 0.0));
-                float maxCurrLum = max(prevLum.x + 2.5 * sigma + 0.12, prevLum.x * 2.2 + 0.20);
+                float maxCurrLum = max(prevLum.x + 2.5 * sigma + 0.10, prevLum.x * 2.1 + 0.16);
                 if (currLum > maxCurrLum) {
                     currIrr *= (maxCurrLum / currLum);
                     currLum = maxCurrLum;
+                } else if (!nearDynamic && prevSamples >= 6u && prevLum.x > 0.02) {
+                    float minCurrLum = max(prevLum.x - 2.5 * sigma - 0.04, prevLum.x * 0.45);
+                    if (currLum < minCurrLum) {
+                        float3 clamped = (currLum > 1e-5) ? (currIrr * (minCurrLum / currLum))
+                                                          : (prevIrrRel.rgb * (minCurrLum / max(prevLum.x, 1e-5)));
+                        currIrr = clamped;
+                        currLum = minCurrLum;
+                    }
                 }
             }
             finalIrr = lerp(prevIrrRel.rgb, currIrr, alpha);
@@ -346,18 +366,17 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             meanLumSq = lerp(prevLum.y, currLum * currLum, alpha);
         }
 
-        float safeOriginConf = saturate(unpackHalf2(gSurfel.irradianceAndStats.w).y);
         float sampleRamp = saturate(float(newSamples) * 0.35 + 0.30);
         float reliability = saturate(coverage * safeOriginConf * sampleRamp);
         if (constOverride >= 0.0) reliability = 1.0;
 
-        uint sceneGenBits = state & 0x00FF0000u;
-        uint newState = (state & (kSurfelFlagActive | kSurfelFlagVisible)) |
+        uint sceneAndBodyBits = state & 0xFFFF0000u;
+        uint newState = (state & (kSurfelFlagActive | kSurfelFlagVisible | kSurfelFlagNearDynamic)) |
                         kSurfelFlagHasValidIrr |
                         (useCosine ? kSurfelFlagCosineMode : 0u) |
                         ((stickyCooldown & 7u) << 5u) |
-                        ((newSamples & 0xFFu) << 8u) |
-                        sceneGenBits;
+                        ((newSamples & kSurfelSampleMask) << 8u) |
+                        sceneAndBodyBits;
 
         uint2 packedIrr = packHalf4(float4(max(finalIrr, float3(0.0)), reliability));
         gSurfel.geomAndState.y = newState;

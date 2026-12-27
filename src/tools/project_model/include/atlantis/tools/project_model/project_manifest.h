@@ -31,6 +31,9 @@ struct ProjectManifest {
   std::string catalogSource;
   std::string cookedDir;
   ProjectGameplayConfig gameplay;
+  // Spec 0329 R5: optional texture cook settings ("auto"|"bc7"|"astc4x4"|"none", default "auto" + mips on).
+  std::string textureCompression = "auto";
+  bool generateMipmaps = true;
 };
 
 enum class ProjectManifestErrorCode {

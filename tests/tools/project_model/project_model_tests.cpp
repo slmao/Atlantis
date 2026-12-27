@@ -591,3 +591,39 @@ TEST_CASE("sdk_manifest parses optional tools.vfxTool cleanly (Spec 0310 R3)", "
   REQUIRE(parsed.value().tools.vfxTool.has_value());
   CHECK(*parsed.value().tools.vfxTool == "sdk/dotnet/vfx_tool/Atlantis.Vfx.Cli.dll");
 }
+
+TEST_CASE("Spec 0329: ProjectManifest parses optional textureCompression and generateMipmaps with safe defaults",
+          "[project_model][spec0329]") {
+  const std::string base = R"({
+    "schemaVersion": 1,
+    "name": "TexDemo",
+    "engineVersion": "0.1.0",
+    "entryScene": "assets/scenes/main.scene.txt",
+    "entrySceneGuid": "00000000-0000-4000-8000-000000000001",
+    "assetsRoot": "assets",
+    "catalogSource": "assets/asset_catalog.txt",
+    "cookedDir": ".atlantis/cooked",
+    "gameplay": {
+      "launcherProject": "src/Launcher/Launcher.csproj",
+      "logicProject": "src/GameLogic/GameLogic.csproj",
+      "logicAssembly": "GameLogic"
+    }
+  })";
+  const auto defParsed = parseProjectManifest(base);
+  REQUIRE(defParsed.isOk());
+  CHECK(defParsed.value().textureCompression == "auto");
+  CHECK(defParsed.value().generateMipmaps == true);
+
+  std::string withFields = base;
+  withFields.insert(withFields.rfind('}'), R"(, "textureCompression": "astc4x4", "generateMipmaps": false)");
+  const auto customParsed = parseProjectManifest(withFields);
+  REQUIRE(customParsed.isOk());
+  CHECK(customParsed.value().textureCompression == "astc4x4");
+  CHECK(customParsed.value().generateMipmaps == false);
+
+  std::string invalid = base;
+  invalid.insert(invalid.rfind('}'), R"(, "textureCompression": "etc2")");
+  const auto badParsed = parseProjectManifest(invalid);
+  REQUIRE(badParsed.isErr());
+  CHECK(badParsed.error().code == ProjectManifestErrorCode::InvalidField);
+}

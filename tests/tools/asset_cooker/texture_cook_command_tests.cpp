@@ -1,4 +1,5 @@
 #include <cook_command.h>
+#include <texture_processing.h>
 #include "test_catalog_source.h"
 
 #include <atlantis/asset_system/texture_artifact.h>
@@ -277,4 +278,142 @@ TEST_CASE("runCookCommand: --color-space=srgb overrides a DDS's DXGI 99 tag; uno
   CHECK(unorm.colorSpace == atlantis::asset_system::TextureColorSpace::Unorm);
   CHECK(none.colorSpace == atlantis::asset_system::TextureColorSpace::Unorm);
   CHECK(srgb.pixelBytes == none.pixelBytes);  // only the tag changes
+}
+
+TEST_CASE("Spec 0329: mipmap generator preserves sRGB linearity, normal unit length, and NPOT halving",
+          "[asset_cooker][texture][spec0329]") {
+  using atlantis::asset_system::TextureColorSpace;
+  using atlantis::tools::asset_cooker::generateMipChainRgba8;
+  using atlantis::tools::asset_cooker::TextureUsage;
+
+  // 1. sRGB checkerboard (0 and 255): linear average 0.5 encodes back to ~188 sRGB, never 128.
+  const std::array<std::uint8_t, 2 * 2 * 4> checker = {
+      0, 0, 0, 255,       255, 255, 255, 255,
+      255, 255, 255, 255, 0, 0, 0, 255,
+  };
+  const auto srgbChain = generateMipChainRgba8(checker.data(), 2, 2, TextureColorSpace::Srgb, TextureUsage::Color, true);
+  REQUIRE(srgbChain.mipCount == 2U);
+  const std::uint8_t* mip1 = srgbChain.bytes.data() + 16;
+  CHECK(mip1[0] >= 186U);
+  CHECK(mip1[0] <= 190U);
+  CHECK(mip1[3] == 255U);
+
+  // 2. Normal map: opposite X tilts (+0.8, 0, 0.6) and (-0.8, 0, 0.6) average to (0, 0, 0.6) -> renormalized (0, 0, 1).
+  const std::uint8_t nxPos = static_cast<std::uint8_t>(std::lround((0.8f * 0.5f + 0.5f) * 255.0f));
+  const std::uint8_t nxNeg = static_cast<std::uint8_t>(std::lround((-0.8f * 0.5f + 0.5f) * 255.0f));
+  const std::uint8_t nzVal = static_cast<std::uint8_t>(std::lround((0.6f * 0.5f + 0.5f) * 255.0f));
+  const std::array<std::uint8_t, 2 * 2 * 4> normals = {
+      nxPos, 128, nzVal, 255,  nxNeg, 128, nzVal, 255,
+      nxPos, 128, nzVal, 255,  nxNeg, 128, nzVal, 255,
+  };
+  const auto nrmChain = generateMipChainRgba8(normals.data(), 2, 2, TextureColorSpace::Unorm, TextureUsage::Normal, true);
+  REQUIRE(nrmChain.mipCount == 2U);
+  const std::uint8_t* nMip1 = nrmChain.bytes.data() + 16;
+  CHECK(nMip1[0] >= 127U);
+  CHECK(nMip1[0] <= 128U);
+  CHECK(nMip1[1] >= 127U);
+  CHECK(nMip1[1] <= 128U);
+  CHECK(nMip1[2] == 255U);  // renormalized Z = +1.0
+
+  // 3. NPOT 5x3 -> 5x3 (60 B), 2x1 (8 B), 1x1 (4 B) = 72 B total, 3 levels.
+  std::vector<std::uint8_t> npot(5 * 3 * 4, 200U);
+  const auto npotChain = generateMipChainRgba8(npot.data(), 5, 3, TextureColorSpace::Unorm, TextureUsage::Data, true);
+  CHECK(npotChain.mipCount == 3U);
+  CHECK(npotChain.bytes.size() == 72U);
+  CHECK(npotChain.bytes.back() == 200U);
+}
+
+TEST_CASE("Spec 0329: BC7 and ASTC 4x4 encoders are deterministic across thread counts",
+          "[asset_cooker][texture][spec0329]") {
+  using atlantis::asset_system::TextureColorSpace;
+  using atlantis::tools::asset_cooker::encodeAstc4x4MipChain;
+  using atlantis::tools::asset_cooker::encodeBc7MipChain;
+  using atlantis::tools::asset_cooker::generateMipChainRgba8;
+  using atlantis::tools::asset_cooker::TextureUsage;
+
+  std::vector<std::uint8_t> pixels(32 * 32 * 4);
+  for (std::size_t i = 0; i < pixels.size(); ++i) pixels[i] = static_cast<std::uint8_t>((i * 37 + 13) % 256);
+  const auto chain = generateMipChainRgba8(pixels.data(), 32, 32, TextureColorSpace::Srgb, TextureUsage::Color, true);
+  REQUIRE(chain.mipCount == 6U);
+
+  const auto bc7T1 = encodeBc7MipChain(chain, TextureColorSpace::Srgb, TextureUsage::Color, 1U);
+  const auto bc7T4 = encodeBc7MipChain(chain, TextureColorSpace::Srgb, TextureUsage::Color, 4U);
+  CHECK(bc7T1 == bc7T4);
+  CHECK(bc7T1.size() == atlantis::asset_system::textureMipChainByteCount(
+                            32, 32, atlantis::asset_system::TextureDataLayout::Bc7, 6U));
+
+  const auto astcT1 = encodeAstc4x4MipChain(chain, TextureColorSpace::Srgb, TextureUsage::Color, 1U);
+  const auto astcT4 = encodeAstc4x4MipChain(chain, TextureColorSpace::Srgb, TextureUsage::Color, 4U);
+  REQUIRE(astcT1.isOk());
+  REQUIRE(astcT4.isOk());
+  CHECK(astcT1.value() == astcT4.value());
+  CHECK(astcT1.value().size() == bc7T1.size());
+}
+
+TEST_CASE("Spec 0329: runCookCommand routes windows/linux to BC7, android/macos/ios to ASTC 4x4, handles fallback and DDS refusal",
+          "[asset_cooker][texture][spec0329]") {
+  using atlantis::asset_system::decodeTextureArtifact;
+  using atlantis::asset_system::kAstc4x4TextureArtifactSchemaVersion;
+  using atlantis::asset_system::kTextureArtifactSchemaVersion;
+  using atlantis::asset_system::parseTextureMetadata;
+  using atlantis::asset_system::peekTextureArtifactHeader;
+  using atlantis::asset_system::TextureDataLayout;
+
+  const fs::path png64 = ATLANTIS_TEST_4ALIGNED_PNG_PATH;
+  const auto cookAutoPlatform = [&](const std::string& platform) {
+    TempDirGuard dir("auto_" + platform);
+    CookCommandRequest req = makeTextureRequest(png64, dir.path / "out", "tex", "srgb");
+    req.textureFormat = "auto";
+    req.targetPlatform = platform;
+    req.generateMips = true;
+    REQUIRE(runCookCommand(req) == 0);
+    const std::string raw = readFileText(dir.path / "out" / "tex.atex");
+    std::vector<std::byte> bytes(raw.size());
+    for (std::size_t i = 0; i < raw.size(); ++i) bytes[i] = static_cast<std::byte>(static_cast<unsigned char>(raw[i]));
+    const auto peek = peekTextureArtifactHeader(bytes);
+    const auto dec = decodeTextureArtifact(bytes);
+    const auto meta = parseTextureMetadata(readFileText(dir.path / "out" / "tex.atex.meta.txt"));
+    REQUIRE(peek.isOk());
+    REQUIRE(dec.isOk());
+    REQUIRE(meta.isOk());
+    CHECK(dec.value().mipCount == 7U);  // 64x64 full chain
+    CHECK(meta.value().mipCount == 7U);
+    CHECK(meta.value().layout == dec.value().layout);
+    return std::pair{peek.value().schemaVersion, dec.value().layout};
+  };
+
+  for (const std::string desktop : {"windows", "linux"}) {
+    const auto [schema, layout] = cookAutoPlatform(desktop);
+    CHECK(schema == kTextureArtifactSchemaVersion);
+    CHECK(layout == TextureDataLayout::Bc7);
+  }
+  for (const std::string mobileApple : {"android", "macos", "ios"}) {
+    const auto [schema, layout] = cookAutoPlatform(mobileApple);
+    CHECK(schema == kAstc4x4TextureArtifactSchemaVersion);
+    CHECK(layout == TextureDataLayout::Astc4x4);
+  }
+
+  // Non-4-aligned 2x2 PNG falls back gracefully to multi-mip Rgba8 unless --strict-compression is set.
+  {
+    TempDirGuard dir("non_aligned_fallback");
+    CookCommandRequest req = makeTextureRequest(fixturePath("tiny_rgba.png"), dir.path / "out", "tiny", "srgb");
+    req.textureFormat = "bc7";
+    req.generateMips = true;
+    REQUIRE(runCookCommand(req) == 0);
+    const auto meta = parseTextureMetadata(readFileText(dir.path / "out" / "tiny.atex.meta.txt"));
+    REQUIRE(meta.isOk());
+    CHECK(meta.value().layout == TextureDataLayout::Rgba8);
+    CHECK(meta.value().mipCount == 2U);  // 2x2 -> 1x1
+
+    req.strictCompression = true;
+    CHECK(runCookCommand(req) != 0);
+  }
+
+  // Pre-compressed BC7 .dds refuses astc4x4 target cleanly.
+  {
+    TempDirGuard dir("dds_astc_refuse");
+    CookCommandRequest req = makeTextureRequest(ATLANTIS_STRINGLIGHTS_DDS_PATH, dir.path / "out", "sl", "srgb");
+    req.textureFormat = "astc4x4";
+    CHECK(runCookCommand(req) != 0);
+  }
 }

@@ -155,6 +155,27 @@ ResultType parseProjectManifest(std::string_view jsonText) {
     return ResultType::Err(err);
   }
 
+  // Spec 0329 R5: optional textureCompression ("auto"|"bc7"|"astc4x4"|"none"|"rgba8") and generateMipmaps (bool).
+  if (const JsonValue* tc = root.find("textureCompression"); tc != nullptr) {
+    if (!tc->isString()) {
+      return ResultType::Err(makeError(ProjectManifestErrorCode::InvalidField,
+                                       "textureCompression must be a string (auto|bc7|astc4x4|none)"));
+    }
+    const std::string& val = tc->asString();
+    if (val != "auto" && val != "bc7" && val != "astc4x4" && val != "none" && val != "rgba8") {
+      return ResultType::Err(makeError(ProjectManifestErrorCode::InvalidField,
+                                       "invalid textureCompression value: " + val));
+    }
+    manifest.textureCompression = val;
+  }
+  if (const JsonValue* gm = root.find("generateMipmaps"); gm != nullptr) {
+    if (!gm->isBool()) {
+      return ResultType::Err(makeError(ProjectManifestErrorCode::InvalidField,
+                                       "generateMipmaps must be a boolean"));
+    }
+    manifest.generateMipmaps = gm->asBool();
+  }
+
   return ResultType::Ok(std::move(manifest));
 }
 

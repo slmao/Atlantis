@@ -4,6 +4,7 @@
 #include <atlantis/profile.h>
 #include <atlantis/render_graph/execution.h>
 #include <atlantis/render_graph/render_graph_builder.h>
+#include <atlantis/renderer/draw_item.h>
 #include <atlantis/renderer/scene_render_pipeline.h>
 
 #include <algorithm>
@@ -43,7 +44,251 @@ std::array<float, 16> multiply4x4(const std::array<float, 16>& a, const std::arr
   return out;
 }
 
+bool invertAffine4x4(const std::array<float, 16>& m, std::array<float, 16>& out) noexcept {
+  const float a00 = m[0], a10 = m[1], a20 = m[2];
+  const float a01 = m[4], a11 = m[5], a21 = m[6];
+  const float a02 = m[8], a12 = m[9], a22 = m[10];
+  const float tx = m[12], ty = m[13], tz = m[14];
+
+  const float c00 = a11 * a22 - a12 * a21;
+  const float c01 = -(a10 * a22 - a12 * a20);
+  const float c02 = a10 * a21 - a11 * a20;
+  const float det = a00 * c00 + a01 * c01 + a02 * c02;
+  if (!std::isfinite(det) || std::fabs(det) < 1e-8f) return false;
+
+  const float invDet = 1.0f / det;
+  const float i00 = c00 * invDet;
+  const float i01 = -(a01 * a22 - a02 * a21) * invDet;
+  const float i02 = (a01 * a12 - a02 * a11) * invDet;
+  const float i10 = c01 * invDet;
+  const float i11 = (a00 * a22 - a02 * a20) * invDet;
+  const float i12 = -(a00 * a12 - a02 * a10) * invDet;
+  const float i20 = c02 * invDet;
+  const float i21 = -(a00 * a21 - a01 * a20) * invDet;
+  const float i22 = (a00 * a11 - a01 * a10) * invDet;
+
+  out = {
+      i00, i10, i20, 0.0f,
+      i01, i11, i21, 0.0f,
+      i02, i12, i22, 0.0f,
+      -(i00 * tx + i01 * ty + i02 * tz),
+      -(i10 * tx + i11 * ty + i12 * tz),
+      -(i20 * tx + i21 * ty + i22 * tz),
+      1.0f,
+  };
+  return true;
+}
+
+void writeAffineRows(const std::array<float, 16>& m, std::array<float, 4>& r0, std::array<float, 4>& r1,
+                     std::array<float, 4>& r2) noexcept {
+  r0 = {m[0], m[4], m[8], m[12]};
+  r1 = {m[1], m[5], m[9], m[13]};
+  r2 = {m[2], m[6], m[10], m[14]};
+}
+
 }  // namespace
+
+void SurfelDynamicBodyTracker::reset() noexcept {
+  prevTransforms_.clear();
+  bodyToSlot_.clear();
+  std::fill(slots_.begin(), slots_.end(), SlotState{});
+  std::fill(gpuTable_.begin(), gpuTable_.end(), SurfelDynamicBodyGpu{});
+  tick_ = 0;
+  prevMaxActiveSlot_ = 0;
+}
+
+std::uint32_t SurfelDynamicBodyTracker::slotForBody(std::uint64_t bodyId) const noexcept {
+  if (const auto it = bodyToSlot_.find(bodyId); it != bodyToSlot_.end()) return it->second;
+  return 0U;
+}
+
+SurfelDynamicBodyUpdateResult SurfelDynamicBodyTracker::update(std::span<const SurfelDynamicBodyInput> inputs,
+                                                               const std::array<float, 3>& nearCenter,
+                                                               const std::array<float, 3>& nearHalfExtents,
+                                                               std::uint64_t sceneGeneration) {
+  if (slots_.size() != kSurfelDynamicBodySlots) {
+    slots_.assign(kSurfelDynamicBodySlots, SlotState{});
+    gpuTable_.assign(kSurfelDynamicBodySlots, SurfelDynamicBodyGpu{});
+  }
+  SurfelDynamicBodyUpdateResult res{};
+  const std::uint32_t oldMax = prevMaxActiveSlot_;
+  if (sceneGeneration != lastSceneGeneration_) {
+    reset();
+    lastSceneGeneration_ = sceneGeneration;
+    if (oldMax > 0U) {
+      res.bufferDirty = true;
+      res.uploadSlotCount = oldMax + 1U;
+    }
+  }
+  ++tick_;
+
+  // Clear 1-frame pulses on all slots; preserve resting active slots until checked below.
+  for (std::uint32_t s = 1U; s < kSurfelDynamicBodySlots; ++s) {
+    slots_[s].recycledThisFrame = false;
+    if (slots_[s].bodyId == 0U) {
+      gpuTable_[s] = SurfelDynamicBodyGpu{};
+    }
+  }
+  gpuTable_[0] = SurfelDynamicBodyGpu{};
+
+  const auto writeSlotGpu = [&](std::uint32_t slot, const std::array<float, 16>& delta,
+                                const std::array<float, 16>& invCurr, const std::array<float, 3>& bMin,
+                                const std::array<float, 3>& bMax, std::uint32_t flags, float moveMag) {
+    auto& g = gpuTable_[slot];
+    writeAffineRows(delta, g.deltaRow0, g.deltaRow1, g.deltaRow2);
+    writeAffineRows(invCurr, g.worldToLocalRow0, g.worldToLocalRow1, g.worldToLocalRow2);
+    g.localBoundsMinAndFlags = {bMin[0], bMin[1], bMin[2], std::bit_cast<float>(flags)};
+    g.localBoundsMaxAndMoveMag = {bMax[0], bMax[1], bMax[2], moveMag};
+  };
+
+  const auto markRecycled = [&](std::uint32_t slot) {
+    if (slots_[slot].bodyId != 0U) {
+      bodyToSlot_.erase(slots_[slot].bodyId);
+      slots_[slot].bodyId = 0U;
+    }
+    slots_[slot].idleFrames = 0U;
+    slots_[slot].recycledThisFrame = true;
+    gpuTable_[slot] = SurfelDynamicBodyGpu{};
+    gpuTable_[slot].localBoundsMinAndFlags[3] = std::bit_cast<float>(kSurfelBodyFlagRecycled);
+  };
+
+  const auto allocSlot = [&]() -> std::uint32_t {
+    for (std::uint32_t s = 1U; s < kSurfelDynamicBodySlots; ++s) {
+      if (slots_[s].bodyId == 0U && !slots_[s].recycledThisFrame) return s;
+    }
+    std::uint32_t bestIdle = 0U;
+    std::uint32_t bestSlot = 0U;
+    for (std::uint32_t s = 1U; s < kSurfelDynamicBodySlots; ++s) {
+      if (slots_[s].bodyId != 0U && slots_[s].idleFrames > bestIdle) {
+        bestIdle = slots_[s].idleFrames;
+        bestSlot = s;
+      }
+    }
+    if (bestSlot != 0U) {
+      markRecycled(bestSlot);
+    }
+    return 0U;  // wait 1 frame so evicted slot's surfels see kSurfelBodyFlagRecycled cleanly
+  };
+
+  constexpr std::array<float, 16> kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  const float marginX = nearHalfExtents[0] + 2.0f;
+  const float marginY = nearHalfExtents[1] + 2.0f;
+  const float marginZ = nearHalfExtents[2] + 2.0f;
+
+  for (const auto& in : inputs) {
+    if (in.bodyId == 0U) continue;
+    const auto slotIt = bodyToSlot_.find(in.bodyId);
+    const std::uint32_t existingSlot = (slotIt != bodyToSlot_.end()) ? slotIt->second : 0U;
+
+    // Quick Near-volume AABB check for bodies not yet tracked in a slot.
+    const std::array<float, 3> lc{0.5f * (in.localMin[0] + in.localMax[0]),
+                                  0.5f * (in.localMin[1] + in.localMax[1]),
+                                  0.5f * (in.localMin[2] + in.localMax[2])};
+    const float wx = in.objectToWorld[0] * lc[0] + in.objectToWorld[4] * lc[1] + in.objectToWorld[8] * lc[2] + in.objectToWorld[12];
+    const float wy = in.objectToWorld[1] * lc[0] + in.objectToWorld[5] * lc[1] + in.objectToWorld[9] * lc[2] + in.objectToWorld[13];
+    const float wz = in.objectToWorld[2] * lc[0] + in.objectToWorld[6] * lc[1] + in.objectToWorld[10] * lc[2] + in.objectToWorld[14];
+    const bool insideNear = std::fabs(wx - nearCenter[0]) <= marginX && std::fabs(wy - nearCenter[1]) <= marginY &&
+                            std::fabs(wz - nearCenter[2]) <= marginZ;
+    if (!insideNear && existingSlot == 0U) continue;
+
+    auto prevIt = prevTransforms_.find(in.bodyId);
+    if (prevIt == prevTransforms_.end()) {
+      prevTransforms_.emplace(in.bodyId, PrevEntry{in.objectToWorld, tick_});
+      continue;
+    }
+
+    const std::array<float, 16> prevM = prevIt->second.objectToWorld;
+    prevIt->second.objectToWorld = in.objectToWorld;
+    prevIt->second.lastSeenTick = tick_;
+
+    float maxDiff = 0.0f;
+    for (std::size_t i = 0; i < 16; ++i) {
+      maxDiff = std::max(maxDiff, std::fabs(in.objectToWorld[i] - prevM[i]));
+    }
+    const float dx = in.objectToWorld[12] - prevM[12];
+    const float dy = in.objectToWorld[13] - prevM[13];
+    const float dz = in.objectToWorld[14] - prevM[14];
+    const float transDist = std::sqrt(dx * dx + dy * dy + dz * dz);
+    const bool moved = (maxDiff > 1e-4f);
+    const bool teleported = (transDist > kSurfelDynamicBodyTeleportMeters);
+
+    if (existingSlot != 0U) {
+      slots_[existingSlot].lastSeenTick = tick_;
+      if (teleported || !insideNear) {
+        markRecycled(existingSlot);
+        continue;
+      }
+      std::array<float, 16> invCurr{};
+      if (!invertAffine4x4(in.objectToWorld, invCurr)) {
+        markRecycled(existingSlot);
+        continue;
+      }
+      if (moved) {
+        std::array<float, 16> invPrev{};
+        if (!invertAffine4x4(prevM, invPrev)) {
+          markRecycled(existingSlot);
+          continue;
+        }
+        const auto delta = multiply4x4(in.objectToWorld, invPrev);
+        slots_[existingSlot].idleFrames = 0U;
+        writeSlotGpu(existingSlot, delta, invCurr, in.localMin, in.localMax,
+                     kSurfelBodyFlagActive | kSurfelBodyFlagMoved, std::max(transDist, maxDiff));
+      } else {
+        ++slots_[existingSlot].idleFrames;
+        if (slots_[existingSlot].idleFrames > kSurfelDynamicBodyIdleFrames) {
+          markRecycled(existingSlot);
+        } else {
+          writeSlotGpu(existingSlot, kIdentity, invCurr, in.localMin, in.localMax, kSurfelBodyFlagActive, 0.0f);
+        }
+      }
+    } else if (moved && !teleported) {
+      std::array<float, 16> invPrev{};
+      std::array<float, 16> invCurr{};
+      if (invertAffine4x4(prevM, invPrev) && invertAffine4x4(in.objectToWorld, invCurr)) {
+        const std::uint32_t slot = allocSlot();
+        if (slot != 0U) {
+          slots_[slot] = SlotState{.bodyId = in.bodyId, .lastSeenTick = tick_, .idleFrames = 0U, .recycledThisFrame = false};
+          bodyToSlot_[in.bodyId] = slot;
+          const auto delta = multiply4x4(in.objectToWorld, invPrev);
+          writeSlotGpu(slot, delta, invCurr, in.localMin, in.localMax,
+                       kSurfelBodyFlagActive | kSurfelBodyFlagMoved | kSurfelBodyFlagNewlyPromoted,
+                       std::max(transDist, maxDiff));
+          res.hasNewlyPromoted = true;
+        }
+      }
+    }
+  }
+
+  // Recycle any active body slot whose entity vanished/deactivated this frame.
+  for (std::uint32_t s = 1U; s < kSurfelDynamicBodySlots; ++s) {
+    if (slots_[s].bodyId != 0U && slots_[s].lastSeenTick != tick_) {
+      markRecycled(s);
+    }
+  }
+
+  // Prune unseen entities from prevTransforms_ so map stays bounded to live draw items.
+  for (auto it = prevTransforms_.begin(); it != prevTransforms_.end();) {
+    if (it->second.lastSeenTick != tick_) {
+      it = prevTransforms_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+
+  std::uint32_t maxSlot = 0U;
+  for (std::uint32_t s = 1U; s < kSurfelDynamicBodySlots; ++s) {
+    if (std::bit_cast<std::uint32_t>(gpuTable_[s].localBoundsMinAndFlags[3]) != 0U) {
+      maxSlot = s;
+    }
+  }
+  res.maxActiveSlot = maxSlot;
+  if (maxSlot > 0U || prevMaxActiveSlot_ > 0U) {
+    res.bufferDirty = true;
+    res.uploadSlotCount = std::max(maxSlot, prevMaxActiveSlot_) + 1U;
+  }
+  prevMaxActiveSlot_ = maxSlot;
+  return res;
+}
 
 std::uint64_t estimateProbeWorldBudgetBytes(rhi::Extent2D extent, const WorldProbeGridConfig& config,
                                             bool enableScreenProbe, const WorldProbeGridConfig* farConfig,
@@ -74,7 +319,9 @@ std::uint64_t estimateProbeWorldBudgetBytes(rhi::Extent2D extent, const WorldPro
         (std::uint64_t{kSurfelIndexHeaderUints} + 2ULL * totalTiles + kSurfelMaxTileEntries) * sizeof(std::uint32_t);
     const std::uint64_t tileScratchBytes = (6ULL * totalTiles + 256ULL) * sizeof(std::uint32_t);
     const std::uint64_t rawIrrBytes = std::uint64_t{kSurfelMaxCount} * 2ULL * sizeof(std::uint32_t);
-    total += poolBytes + metaBytes + tileIndexBytes + tileScratchBytes + rawIrrBytes + sizeof(SurfelParamsGpu);
+    const std::uint64_t dynBodyBytes = std::uint64_t{kSurfelDynamicBodySlots} * sizeof(SurfelDynamicBodyGpu);
+    total += poolBytes + metaBytes + tileIndexBytes + tileScratchBytes + rawIrrBytes + dynBodyBytes +
+             sizeof(SurfelParamsGpu);
   } else if (enableScreenProbe) {
     const std::uint64_t tilesX = (std::uint64_t{extent.width} + 15ULL) / 16ULL;
     const std::uint64_t tilesY = (std::uint64_t{extent.height} + 15ULL) / 16ULL;
@@ -332,13 +579,14 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
         {.binding = 2, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 3, .type = rhi::ComputeDescriptorType::StorageBuffer},
     }};
-    const std::array<rhi::ComputeBindingDesc, 6> maintBindings = {{
+    const std::array<rhi::ComputeBindingDesc, 7> maintBindings = {{
         {.binding = 0, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 1, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 2, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 3, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 4, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 5, .type = rhi::ComputeDescriptorType::StorageBuffer},
+        {.binding = 6, .type = rhi::ComputeDescriptorType::StorageBuffer},
     }};
     const std::array<rhi::ComputeBindingDesc, 4> prefixBindings = {{
         {.binding = 0, .type = rhi::ComputeDescriptorType::StorageBuffer},
@@ -352,7 +600,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
         {.binding = 2, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 3, .type = rhi::ComputeDescriptorType::StorageBuffer},
     }};
-    const std::array<rhi::ComputeBindingDesc, 10> spawnBindings = {{
+    const std::array<rhi::ComputeBindingDesc, 11> spawnBindings = {{
         {.binding = 0, .type = rhi::ComputeDescriptorType::SampledTexture},
         {.binding = 1, .type = rhi::ComputeDescriptorType::SampledTexture},
         {.binding = 2, .type = rhi::ComputeDescriptorType::SampledTexture},
@@ -363,6 +611,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
         {.binding = 7, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 8, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 9, .type = rhi::ComputeDescriptorType::StorageBuffer},
+        {.binding = 10, .type = rhi::ComputeDescriptorType::StorageBuffer},
     }};
     const std::array<rhi::ComputeBindingDesc, 13> lightBindings = {{
         {.binding = 0, .type = rhi::ComputeDescriptorType::SampledTexture},
@@ -634,6 +883,10 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
       err = allocBuf(surfelParamsBuffer, rhi::BufferPurpose::Storage, rhi::BufferMemoryUsage::HostVisible,
                      sizeof(SurfelParamsGpu), "surfel_params");
     }
+    if (err.empty()) {
+      err = allocBuf(surfelDynamicBodiesBuffer, rhi::BufferPurpose::Storage, rhi::BufferMemoryUsage::HostVisible,
+                     std::size_t{kSurfelDynamicBodySlots} * sizeof(SurfelDynamicBodyGpu), "surfel_dynamic_bodies");
+    }
   }
 
   if (!err.empty()) {
@@ -667,6 +920,9 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
     zeroSurfel.projectionOffsetScale = {0.0f, 0.0f, 1.0f, -1.0f};
     zeroSurfel.lifecycleAndCoverage = {180.0f, 24.0f, 4.0f, 0.0f};
     writeSurfelParams(zeroSurfel);
+    if (surfelDynamicBodiesBuffer && surfelDynamicBodiesBuffer->mappedData() != nullptr) {
+      std::memset(surfelDynamicBodiesBuffer->mappedData(), 0, surfelDynamicBodiesBuffer->sizeBytes());
+    }
   }
 
   auto cmd = device.createCommandList();
@@ -1177,6 +1433,7 @@ bool ProbeWorldGiResources::uploadSceneSurfaceCache(rhi::Device& device, const S
     if (nearCarryOver) {
       pendingCarryOverRefresh = true;
       pendingScrollShift = scrollShift;
+      worldProbeFastFrames = std::max(worldProbeFastFrames, 4U);
     } else {
       pendingCarryOverRefresh = false;
       pendingScrollShift = {0, 0, 0};
@@ -1257,6 +1514,41 @@ void ProbeWorldGiResources::applyLightingChange(DiffuseGiLightingChange change) 
   }
 }
 
+void ProbeWorldGiResources::updateSurfelDynamicBodies(std::span<const DrawItem> drawItems,
+                                                      std::uint64_t sceneGeneration) {
+  if (!surfelEnabled || !surfelDynamicBodiesBuffer) return;
+  surfelDynamicInputsScratch.clear();
+  for (const DrawItem& item : drawItems) {
+    if (item.dynamicBodyId == 0U || item.skinBuffer != nullptr || item.mesh == nullptr || item.material == nullptr) {
+      continue;
+    }
+    if (item.material->alphaMode() == MaterialAlphaMode::Blend ||
+        item.material->alphaMode() == MaterialAlphaMode::Additive) {
+      continue;
+    }
+    const auto& lb = item.mesh->localBounds();
+    if (!lb.has_value()) continue;
+    surfelDynamicInputsScratch.push_back(SurfelDynamicBodyInput{
+        .bodyId = item.dynamicBodyId,
+        .objectToWorld = item.objectToWorld,
+        .localMin = lb->minimum,
+        .localMax = lb->maximum,
+    });
+  }
+  const auto res = surfelDynamicBodies.update(surfelDynamicInputsScratch, config.volumeCenter,
+                                              config.effectiveHalfExtents(), sceneGeneration);
+  surfelDynamicMaxSlot = res.maxActiveSlot;
+  surfelHasNewlyPromotedBodies = res.hasNewlyPromoted;
+  if (res.bufferDirty && surfelDynamicBodiesBuffer->mappedData() != nullptr && res.uploadSlotCount > 0U) {
+    const auto tableSpan = surfelDynamicBodies.table();
+    const std::size_t copyBytes =
+        std::min<std::size_t>(res.uploadSlotCount, tableSpan.size()) * sizeof(SurfelDynamicBodyGpu);
+    if (copyBytes > 0U) {
+      std::memcpy(surfelDynamicBodiesBuffer->mappedData(), tableSpan.data(), copyBytes);
+    }
+  }
+}
+
 SurfelParamsGpu ProbeWorldGiResources::makeSurfelParams(const std::array<float, 16>& view,
                                                         const std::array<float, 16>& projection,
                                                         const std::array<float, 3>& camWorldPos,
@@ -1273,6 +1565,7 @@ SurfelParamsGpu ProbeWorldGiResources::makeSurfelParams(const std::array<float, 
       initialWarmup ? maxUpdates : (relightBoost ? 512U : ((maxUpdates * 3U) / 4U));
   const std::uint32_t flags = (surfelResetPending ? 1U : 0U) | (surfelFreezeSpawn ? 2U : 0U) |
                               (surfelCosineSupplement ? 4U : 0U) | (dynamicLightingActive ? 8U : 0U) |
+                              (surfelHasNewlyPromotedBodies ? 16U : 0U) |
                               (static_cast<std::uint32_t>(sceneGeneration & 0xFFULL) << 8U);
   return SurfelParamsGpu{
       .viewProj = multiply4x4(projection, view),
@@ -1284,7 +1577,7 @@ SurfelParamsGpu ProbeWorldGiResources::makeSurfelParams(const std::array<float, 
       .frameAndFlags = {frameIndex, lightingVersion, static_cast<std::uint32_t>(uploadedRevision), flags},
       .tuning = {12.5f, 0.08f, 0.60f, 0.26f},
       .projectionOffsetScale = {projection[8], projection[9], surfelBlendScale, constantOverride},
-      .lifecycleAndCoverage = {180.0f, 24.0f, 4.0f, 0.0f},
+      .lifecycleAndCoverage = {180.0f, 24.0f, 4.0f, std::bit_cast<float>(surfelDynamicMaxSlot)},
   };
 }
 
@@ -1447,6 +1740,7 @@ DeferredProbeWorldGiInput ProbeWorldGiResources::makeFrameInput(WorldProbeDebugM
         .tileIndexBuffer = surfelTileIndexBuffer.get(),
         .tileScratchBuffer = surfelTileScratchBuffer.get(),
         .rawIrrBuffer = surfelRawIrrBuffer.get(),
+        .dynamicBodiesBuffer = surfelDynamicBodiesBuffer.get(),
         .poolIncoming = surfelState,
         .metaIncoming = surfelState,
         .tileIndexIncoming = surfelState,

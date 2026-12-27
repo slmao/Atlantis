@@ -202,6 +202,8 @@ enum class SampledTextureFormat {
   Rg16Float,
   Bc7Unorm,
   Bc7Srgb,
+  Astc4x4Unorm,  // Spec 0329: 4x4 ASTC LDR block-compressed (mobile / Apple)
+  Astc4x4Srgb,
 };
 
 enum class SampledTextureDimension {

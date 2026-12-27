@@ -218,7 +218,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
                 }
                 if (ndotl > 0.0 && attenuation > 0.0) {
 #if PROBE_LOCAL_SHADOW
-                    attenuation *= pointShadowVisibility(camera._pad1.x, index, -toLight, point.range, ndotl);
+                    attenuation *= pointShadowVisibility(camera._pad1.x, index, -toLight, normal, point.range, ndotl);
 #endif
                     float3 radiance = point.color * point.intensity * attenuation;
                     float3 brdf = evaluatePbrDirect(surface, view, light, ndotl, alpha, f0, diffuseColor, energyComp);

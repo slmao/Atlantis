@@ -282,6 +282,101 @@ Mesh buildQuadMesh(Device& device, Vec3 p0, Vec3 p1, Vec3 p2, Vec3 p3, Vec3 norm
   return Mesh(std::move(vb.value()), std::move(ib.value()), 6U, {0, 0, 0}, MeshLocalBounds{{-6, -4, -6}, {6, 4, 6}});
 }
 
+Mesh buildUnitCubeMesh(Device& device) {
+  struct FaceSpec {
+    std::array<Vec3, 4> p;
+    Vec3 n;
+    Vec3 t;
+  };
+  constexpr double h = 0.5;
+  const std::array<FaceSpec, 6> faces{{
+      {{Vec3{-h, -h, h}, Vec3{h, -h, h}, Vec3{h, h, h}, Vec3{-h, h, h}}, {0, 0, 1}, {1, 0, 0}},
+      {{Vec3{h, -h, -h}, Vec3{-h, -h, -h}, Vec3{-h, h, -h}, Vec3{h, h, -h}}, {0, 0, -1}, {-1, 0, 0}},
+      {{Vec3{h, -h, h}, Vec3{h, -h, -h}, Vec3{h, h, -h}, Vec3{h, h, h}}, {1, 0, 0}, {0, 0, -1}},
+      {{Vec3{-h, -h, -h}, Vec3{-h, -h, h}, Vec3{-h, h, h}, Vec3{-h, h, -h}}, {-1, 0, 0}, {0, 0, 1}},
+      {{Vec3{-h, h, h}, Vec3{h, h, h}, Vec3{h, h, -h}, Vec3{-h, h, -h}}, {0, 1, 0}, {1, 0, 0}},
+      {{Vec3{-h, -h, -h}, Vec3{h, -h, -h}, Vec3{h, -h, h}, Vec3{-h, -h, h}}, {0, -1, 0}, {1, 0, 0}},
+  }};
+  std::array<MeshVertex60, 24> v{};
+  std::array<std::uint16_t, 36> idx{};
+  const std::array<std::array<float, 2>, 4> uvs{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
+  for (std::size_t f = 0; f < 6; ++f) {
+    for (std::size_t i = 0; i < 4; ++i) {
+      const Vec3 pt = faces[f].p[i];
+      v[f * 4 + i] = MeshVertex60{{float(pt.x), float(pt.y), float(pt.z)},
+                                  {1, 1, 1},
+                                  {uvs[i][0], uvs[i][1]},
+                                  {float(faces[f].n.x), float(faces[f].n.y), float(faces[f].n.z)},
+                                  {float(faces[f].t.x), float(faces[f].t.y), float(faces[f].t.z), 1.0f}};
+    }
+    const auto base = static_cast<std::uint16_t>(f * 4);
+    idx[f * 6 + 0] = base + 0;
+    idx[f * 6 + 1] = base + 1;
+    idx[f * 6 + 2] = base + 2;
+    idx[f * 6 + 3] = base + 0;
+    idx[f * 6 + 4] = base + 2;
+    idx[f * 6 + 5] = base + 3;
+  }
+  auto vb = device.createBuffer({.purpose = BufferPurpose::Vertex, .sizeBytes = sizeof(v)});
+  auto ib = device.createBuffer({.purpose = BufferPurpose::Index, .sizeBytes = sizeof(idx), .indexType = IndexType::Uint16});
+  REQUIRE((vb.isOk() && ib.isOk()));
+  std::memcpy(vb.value()->mappedData(), v.data(), sizeof(v));
+  std::memcpy(ib.value()->mappedData(), idx.data(), sizeof(idx));
+  return Mesh(std::move(vb.value()), std::move(ib.value()), 36U, {0, 0, 0},
+              MeshLocalBounds{{-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}});
+}
+
+std::array<float, 16> makeTranslateRotateY(float tx, float ty, float tz, float yawRad) noexcept {
+  const float c = std::cos(yawRad);
+  const float s = std::sin(yawRad);
+  return {c, 0.0f, -s, 0.0f,
+          0.0f, 1.0f, 0.0f, 0.0f,
+          s, 0.0f, c, 0.0f,
+          tx, ty, tz, 1.0f};
+}
+
+struct ReadbackSurfel {
+  std::array<float, 3> pos{};
+  float radius = 0.0f;
+  std::uint32_t octNormal = 0U;
+  std::uint32_t state = 0U;
+  std::uint32_t lastVisibleFrame = 0U;
+  std::uint32_t lastLitFrame = 0U;
+};
+
+std::vector<ReadbackSurfel> readbackSurfelPool(Device& device, Buffer& poolBuf, std::uint32_t count) {
+  const std::size_t bytes = std::size_t{count} * 64U;
+  auto rb = device.createBuffer({.purpose = BufferPurpose::Readback, .sizeBytes = bytes});
+  auto cmd = device.createCommandList();
+  REQUIRE((rb.isOk() && cmd.isOk()));
+  RenderGraphBuilder g;
+  const auto rSrc = g.declareResource("surfel_pool_src");
+  const auto pCopy = g.declarePass("surfel_pool_copy");
+  g.reads(pCopy, rSrc, ResourceState::TransferSource);
+  g.setExecute(pCopy, [&](CommandList& c) { c.copyBuffer(poolBuf, *rb.value(), bytes, 0U, 0U); });
+  const auto compiled = g.compile();
+  REQUIRE(compiled.isOk());
+  execute(compiled.value(),
+          {{.resource = compiled.value().resourceAt(0),
+            .incomingState = ResourceState::ComputeShaderRead,
+            .finalState = ResourceState::ComputeShaderRead,
+            .buffer = &poolBuf}},
+          *cmd.value());
+  REQUIRE((device.submitCompute(std::move(cmd.value())).isOk() && device.waitIdle().isOk()));
+  const auto* raw = static_cast<const std::uint8_t*>(rb.value()->mappedData());
+  std::vector<ReadbackSurfel> out(count);
+  for (std::uint32_t i = 0U; i < count; ++i) {
+    const auto* p = raw + std::size_t{i} * 64U;
+    std::memcpy(out[i].pos.data(), p + 0U, 12U);
+    std::memcpy(&out[i].radius, p + 12U, 4U);
+    std::memcpy(&out[i].octNormal, p + 16U, 4U);
+    std::memcpy(&out[i].state, p + 20U, 4U);
+    std::memcpy(&out[i].lastVisibleFrame, p + 24U, 4U);
+    std::memcpy(&out[i].lastLitFrame, p + 28U, 4U);
+  }
+  return out;
+}
+
 std::unique_ptr<SampledTexture> uploadSolid2d(Device& device, std::array<std::uint8_t, 4> px,
                                               SampledTextureFormat fmt = SampledTextureFormat::Rgba8Srgb) {
   auto tex = device.createSampledTexture({.extent = {1, 1}, .format = fmt, .mipLevelCount = 1});
@@ -934,6 +1029,149 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
     REQUIRE(activeVisHigh >= 32U);
     CHECK(double(relit) / double(activeVis) >= 0.75);
     CHECK(double(relitHigh) / double(activeVisHigh) >= 0.65);
+  }
+
+  // 8. Spec 0326 R1-R4: Dynamic rigid-body Surfel attachment, rigid reprojection, despawn & empty-air eviction.
+  {
+    const std::array<RoomBox, 6> dynSlabs{{
+        {.bmin = {-3.1f, -2.15f, -3.1f}, .bmax = {3.1f, -1.95f, 3.1f}, .normal = {0, 1, 0}, .albedo = {0.75f, 0.75f, 0.75f}},
+        {.bmin = {-3.1f, -2.0f, -3.15f}, .bmax = {3.1f, 2.0f, -2.95f}, .normal = {0, 0, 1}, .albedo = {0.75f, 0.75f, 0.75f}},
+        {.bmin = {-3.15f, -2.0f, -3.1f}, .bmax = {-2.95f, 2.0f, 3.1f}, .normal = {1, 0, 0}, .albedo = {0.90f, 0.04f, 0.04f}},
+        {.bmin = {2.95f, -2.0f, -3.1f}, .bmax = {3.15f, 2.0f, 3.1f}, .normal = {-1, 0, 0}, .albedo = {0.04f, 0.90f, 0.04f}},
+        {.bmin = {-3.15f, -1.8f, -2.8f}, .bmax = {-2.90f, 1.8f, 2.8f}, .normal = {1, 0, 0},
+         .albedo = {0.90f, 0.04f, 0.04f}, .emissive = {4.0f, 0.05f, 0.05f}},
+        {.bmin = {2.90f, -1.8f, -2.8f}, .bmax = {3.15f, 1.8f, 2.8f}, .normal = {-1, 0, 0},
+         .albedo = {0.04f, 0.90f, 0.04f}, .emissive = {0.05f, 4.0f, 0.05f}},
+    }};
+    const auto dynUpload = buildRoomSurfaceCache(cfg, dynSlabs, 5U, 6U);
+    Mesh crateMesh = buildUnitCubeMesh(gpu);
+
+    auto makeRoomWithCrate = [&](const std::array<float, 16>& crateXform, std::uint64_t bodyId) {
+      return std::vector<DrawItem>{
+          {.mesh = &floorMesh, .material = &whiteMat, .objectToWorld = idMat},
+          {.mesh = &backMesh, .material = &whiteMat, .objectToWorld = idMat},
+          {.mesh = &leftMesh, .material = &redMat, .objectToWorld = idMat},
+          {.mesh = &rightMesh, .material = &greenMat, .objectToWorld = idMat},
+          {.mesh = &crateMesh, .material = &whiteMat, .objectToWorld = crateXform, .dynamicBodyId = bodyId},
+      };
+    };
+
+    // 8a: Crate resting on floor (y = -1.5, bottom face touching y = -2.0) spawns surfels while static,
+    // then translates +0.35 m X & rotates +20 deg Y -> adopts crate surfels, zero floor theft.
+    const std::array<float, 16> crateStart = makeTranslateRotateY(-1.20f, -1.50f, 0.20f, 0.0f);
+    auto drawsStart = makeRoomWithCrate(crateStart, 42ULL);
+    const auto redStartGi = runSurfelFrames(dynUpload, drawsStart, camFront, 5U, 6, lightsOff, WorldProbeDebugMode::GiOnly);
+    const auto crateStartRed = regionMean(redStartGi, kExt, 30, 88, 52, 110);
+    CHECK(crateStartRed[0] > crateStartRed[1] * 1.3f);  // Near red left wall -> red-dominant bounce
+
+    const std::array<float, 16> crateStep1 = makeTranslateRotateY(-0.85f, -1.50f, 0.20f, 0.34906585f);
+    auto drawsStep1 = makeRoomWithCrate(crateStep1, 42ULL);
+    static_cast<void>(runSurfelFrames(dynUpload, drawsStep1, camFront, 5U, 1, lightsOff, WorldProbeDebugMode::GiOnly));
+
+    const std::uint32_t crateSlot = view.deferredLive.probeWorld.surfelDynamicBodies.slotForBody(42ULL);
+    REQUIRE(crateSlot > 0U);
+    {
+      const auto pool = readbackSurfelPool(gpu, *view.deferredLive.probeWorld.surfelPoolBuffer, 2048U);
+      std::uint32_t attachedCount = 0U;
+      std::uint32_t floorStolenCount = 0U;
+      std::uint32_t staticFloorCount = 0U;
+      const float c = std::cos(-0.34906585f);
+      const float s = std::sin(-0.34906585f);
+      for (const auto& sf : pool) {
+        if (sf.radius <= 0.0f || (sf.state & 1U) == 0U) continue;
+        const std::uint32_t slot = (sf.state >> 24U) & 0xFFU;
+        if (slot == crateSlot) {
+          ++attachedCount;
+          // Verify rigidly reprojected surfel lies inside new crate OBB (within 0.04 m tolerance).
+          const float dx = sf.pos[0] - (-0.85f);
+          const float dy = sf.pos[1] - (-1.50f);
+          const float dz = sf.pos[2] - 0.20f;
+          const float lx = c * dx + s * dz;
+          const float lz = -s * dx + c * dz;
+          CHECK(std::abs(lx) <= 0.56f);
+          CHECK(std::abs(dy) <= 0.56f);
+          CHECK(std::abs(lz) <= 0.56f);
+          if (sf.pos[1] < -1.97f) ++floorStolenCount;
+        } else if (slot == 0U && sf.pos[1] < -1.95f) {
+          ++staticFloorCount;
+        }
+      }
+      CHECK(attachedCount >= 8U);
+      CHECK(floorStolenCount == 0U);
+      CHECK(staticFloorCount >= 10U);
+    }
+
+    // 8b: Smoothly slide & rotate crate across room toward green right wall (x = +1.05, yaw = +45 deg)
+    // -> rotated +Z face points toward green wall, color adapts & 0 mid-air ghosts remain along path.
+    std::vector<std::array<float, 4>> endGi;
+    for (int step = 1; step <= 10; ++step) {
+      const float t = float(step) / 10.0f;
+      const float tx = -0.85f + t * 1.90f;
+      const float yaw = 0.34906585f + t * 0.43633231f;
+      auto drawsSlide = makeRoomWithCrate(makeTranslateRotateY(tx, -1.50f, 0.20f, yaw), 42ULL);
+      endGi = runSurfelFrames(dynUpload, drawsSlide, camFront, 5U, 1, lightsOff, WorldProbeDebugMode::GiOnly);
+    }
+    auto drawsEnd = makeRoomWithCrate(makeTranslateRotateY(1.05f, -1.50f, 0.20f, 0.78539816f), 42ULL);
+    endGi = runSurfelFrames(dynUpload, drawsEnd, camFront, 5U, 4, lightsOff, WorldProbeDebugMode::GiOnly);
+    const auto crateEndGreen = regionMean(endGi, kExt, 125, 98, 136, 114);
+    CHECK(crateEndGreen[1] > crateEndGreen[0] * 1.3f);  // Rotated +Z face near green wall -> green-dominant bounce
+    {
+      const auto pool = readbackSurfelPool(gpu, *view.deferredLive.probeWorld.surfelPoolBuffer, 2048U);
+      std::uint32_t attachedAtDest = 0U;
+      std::uint32_t midAirGhosts = 0U;
+      for (const auto& sf : pool) {
+        if (sf.radius <= 0.0f || (sf.state & 1U) == 0U) continue;
+        const std::uint32_t slot = (sf.state >> 24U) & 0xFFU;
+        if (slot == crateSlot) {
+          ++attachedAtDest;
+        } else if (slot == 0U && sf.pos[0] > -1.8f && sf.pos[0] < 0.3f && sf.pos[1] > -1.90f && sf.pos[1] < -0.90f &&
+                   sf.pos[2] > -0.5f && sf.pos[2] < 0.9f) {
+          ++midAirGhosts;
+        }
+      }
+      CHECK(attachedAtDest >= 8U);
+      CHECK(midAirGhosts == 0U);
+    }
+
+    // 8c: Despawn dynamic crate -> 0 surfels remain with bodySlot == crateSlot on exact next frame.
+    static_cast<void>(runSurfelFrames(dynUpload, drawsNoBaffle, camFront, 5U, 1, lightsOff, WorldProbeDebugMode::GiOnly));
+    {
+      const auto pool = readbackSurfelPool(gpu, *view.deferredLive.probeWorld.surfelPoolBuffer, 2048U);
+      std::uint32_t staleAttached = 0U;
+      for (const auto& sf : pool) {
+        if (sf.radius > 0.0f && (sf.state & 1U) != 0U && ((sf.state >> 24U) & 0xFFU) == crateSlot) {
+          ++staleAttached;
+        }
+      }
+      const auto despawnMeta = readbackSurfelMetaHeader(gpu, *view.deferredLive.probeWorld.surfelMetaBuffer);
+      CHECK(staleAttached == 0U);
+      CHECK(despawnMeta[0] + despawnMeta[5] == kSurfelMaxCount);
+      CHECK(despawnMeta[12] == 0U);
+    }
+
+    // 8d: Unattached (dynamicBodyId = 0, skinned/deforming proxy) mid-air box vanishes WITHOUT BOM revision change
+    // -> center-tile empty-air eviction clears mid-air surfels within 2 frames while preserving static room surfels.
+    const std::array<float, 16> midAirXform = makeTranslateRotateY(0.0f, 0.0f, 0.20f, 0.0f);
+    auto drawsMidAir = makeRoomWithCrate(midAirXform, 0ULL);
+    static_cast<void>(runSurfelFrames(dynUpload, drawsMidAir, camFront, 5U, 5, lightsOff, WorldProbeDebugMode::GiOnly));
+    auto countMidAirSurfels = [&]() {
+      const auto pool = readbackSurfelPool(gpu, *view.deferredLive.probeWorld.surfelPoolBuffer, 2048U);
+      std::uint32_t n = 0U;
+      for (const auto& sf : pool) {
+        if (sf.radius <= 0.0f || (sf.state & 1U) == 0U) continue;
+        if (std::abs(sf.pos[0]) < 0.65f && std::abs(sf.pos[1]) < 0.65f && sf.pos[2] > -0.45f && sf.pos[2] < 0.85f) {
+          ++n;
+        }
+      }
+      return n;
+    };
+    CHECK(countMidAirSurfels() >= 8U);
+
+    static_cast<void>(runSurfelFrames(dynUpload, drawsNoBaffle, camFront, 5U, 2, lightsOff, WorldProbeDebugMode::GiOnly));
+    const auto evictMeta = readbackSurfelMetaHeader(gpu, *view.deferredLive.probeWorld.surfelMetaBuffer);
+    CHECK(countMidAirSurfels() == 0U);
+    CHECK(evictMeta[0] + evictMeta[5] == kSurfelMaxCount);
+    CHECK(evictMeta[12] == 0U);
   }
 
   // Clean GPU teardown.

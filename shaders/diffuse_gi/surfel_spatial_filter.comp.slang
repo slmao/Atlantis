@@ -89,8 +89,15 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
 
     float3 selfN = unpackOctNormal16(gs.x);
     float selfR = posRad.w;
+    uint selfBodySlot = (gs.y >> 24u) & 0xFFu;
+    bool nearDynamic = (gs.y & kSurfelFlagNearDynamic) != 0u;
     uint selfLitVer = asuint(surfelPool[id].originAndPad.w);
-    float filterDepthHalf = computeSurfelDiskHalfDepth(sp, selfN, min(3.2 * selfR, 0.85));
+    bool forceWide = (selfBodySlot > 0u) || nearDynamic;
+    bool useWide = forceWide || (zView < 6.0);
+    int tileRad = useWide ? 2 : 1;
+    float filterScale = forceWide ? 4.4 : (useWide ? 3.8 : 3.2);
+    float filterCap = forceWide ? 1.05 : (useWide ? 0.95 : 0.85);
+    float filterDepthHalf = computeSurfelDiskHalfDepth(sp, selfN, min(filterScale * selfR, filterCap));
     uint selfZMinQ = encodeSurfelLogDepth8(zView - filterDepthHalf, false);
     uint selfZMaxQ = encodeSurfelLogDepth8(zView + filterDepthHalf, true);
 
@@ -98,25 +105,27 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
     float nbSumW = 0.0;
     uint nbCount = 0u;
 
-    // 3x3 cross-tile coplanar neighborhood search with home-tile deduplication (covers full 2.8x filterR).
+    // 5x5 cross-tile search for close foreground surfaces (< 6m) and dynamic/near-dynamic surfels;
+    // mid/far surfaces (>= 6m, e.g. Bistro streets/facades) keep 3x3 with zero discontinuity across neighbors.
     [loop]
-    for (int oy = -1; oy <= 1; ++oy) {
+    for (int oy = -tileRad; oy <= tileRad; ++oy) {
         int nty = ty + oy;
         if (nty < 0 || nty > maxTy) continue;
         uint rowBase = uint(nty) * tilesX;
         [loop]
-        for (int ox = -1; ox <= 1; ++ox) {
+        for (int ox = -tileRad; ox <= tileRad; ++ox) {
             int ntx = tx + ox;
             if (ntx < 0 || ntx > maxTx) continue;
             uint tileIdx = rowBase + uint(ntx);
             uint offset = surfelTileIndex[kSurfelIndexHeaderUints + tileIdx * 2u];
             uint count = min(surfelTileIndex[kSurfelIndexHeaderUints + tileIdx * 2u + 1u] & 0x7FFFFFFFu, kSurfelMaxPerTile);
             if (count == 0u || offset >= maxEntries) continue;
-            count = min(min(count, maxEntries - offset), (ox == 0 && oy == 0) ? 20u : 10u);
+            uint perTileCap = (ox == 0 && oy == 0) ? 20u : ((abs(ox) <= 1 && abs(oy) <= 1) ? 10u : 6u);
+            count = min(min(count, maxEntries - offset), perTileCap);
 
             [loop]
             for (uint k = 0u; k < count; ++k) {
-                if (nbCount >= 24u) break;
+                if (nbCount >= 28u) break;
                 uint entry = surfelTileIndex[listBase + offset + k];
                 uint zMinQ = (entry >> 16u) & 0xFFu;
                 uint zMaxQ = (entry >> 24u) & 0xFFu;
@@ -131,13 +140,14 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 float3 d = nPosRad.xyz - posRad.xyz;
                 float d2 = dot(d, d);
                 float maxR = max(selfR, nR);
-                float filterR = min(3.2 * maxR, 0.85);
+                float filterR = min(filterScale * maxR, filterCap);
                 if (d2 >= filterR * filterR) continue;
 
                 uint4 nGs = surfelPool[nid].geomAndState;
                 if ((nGs.y & (kSurfelFlagActive | kSurfelFlagHasValidIrr)) != (kSurfelFlagActive | kSurfelFlagHasValidIrr)) {
                     continue;
                 }
+                if (((nGs.y >> 24u) & 0xFFu) != selfBodySlot) continue;
                 if (asuint(surfelPool[nid].originAndPad.w) != selfLitVer) continue;
 
                 float3 nN = unpackOctNormal16(nGs.x);
@@ -148,13 +158,13 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 float planeTol = max(0.16 * maxR, 0.02);
                 if (planeErr >= planeTol) continue;
 
-                // Deduplicate surfels binned across adjacent tiles in the 3x3 window via projected home tile.
+                // Deduplicate surfels binned across adjacent tiles in the search window via projected home tile.
                 float4 nClip = mul(sp.viewProj, float4(nPosRad.xyz, 1.0));
                 if (nClip.w > 0.05) {
                     float2 nUv = (nClip.xy / nClip.w) * 0.5 + 0.5;
                     int htx = clamp(int(floor(nUv.x * extentF.x * (1.0 / 16.0))), 0, maxTx);
                     int hty = clamp(int(floor(nUv.y * extentF.y * (1.0 / 16.0))), 0, maxTy);
-                    if (abs(htx - tx) <= 1 && abs(hty - ty) <= 1 && (htx != ntx || hty != nty)) continue;
+                    if (abs(htx - tx) <= tileRad && abs(hty - ty) <= tileRad && (htx != ntx || hty != nty)) continue;
                 }
 
                 float4 nIrrRel = unpackHalf4(surfelRawIrr[nid]);
@@ -163,11 +173,11 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
 
                 float h = dot(d, selfN);
                 float tang2 = max(d2 - h * h, 0.0);
-                float spW = exp(-0.95 * tang2 / max(filterR * filterR, 1e-6));
+                float spW = exp(-0.65 * tang2 / max(filterR * filterR, 1e-6));
                 float nW = smoothstep(0.86, 0.97, nDot);
                 float pW = smoothstep(planeTol, 0.25 * planeTol, planeErr);
-                float nSamp = float((nGs.y >> 8u) & 0xFFu);
-                float confW = nRel * (0.40 + 0.60 * saturate(nSamp * 0.125));
+                float nSamp = float((nGs.y >> 8u) & kSurfelSampleMask);
+                float confW = nRel * (0.35 + 0.65 * saturate(nSamp * 0.08));
                 float w = spW * nW * pW * confW;
                 if (w <= 1e-5) continue;
 
@@ -175,9 +185,9 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 nbSumW += w;
                 ++nbCount;
             }
-            if (nbCount >= 24u) break;
+            if (nbCount >= 28u) break;
         }
-        if (nbCount >= 24u) break;
+        if (nbCount >= 28u) break;
     }
 
     float3 outIrr = selfIrr;
@@ -185,15 +195,15 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         float3 nbMean = nbSumIrr / nbSumW;
         float selfLum = dot(selfIrr, float3(0.2126, 0.7152, 0.0722));
         float nbLum = dot(nbMean, float3(0.2126, 0.7152, 0.0722));
-        float selfSamp = float((gs.y >> 8u) & 0xFFu);
-        float selfW = max(selfRel, 0.15) * (0.30 + 0.55 * saturate(selfSamp * 0.125));
+        float selfSamp = float((gs.y >> 8u) & kSurfelSampleMask);
+        float selfW = max(selfRel, 0.15) * (0.18 + 0.55 * saturate(selfSamp * 0.08));
         float3 clampedSelf = selfIrr;
         // Damp isolated bright fireflies or dark Monte Carlo misses on coplanar flat surfaces.
         if (nbCount >= 2u) {
-            if (selfLum > nbLum * 1.80 + 0.08 && selfLum > 1e-5) {
-                float targetLum = nbLum * 1.45 + 0.05;
+            if (selfLum > nbLum * 1.48 + 0.05 && selfLum > 1e-5) {
+                float targetLum = nbLum * 1.28 + 0.04;
                 clampedSelf = selfIrr * (targetLum / selfLum);
-            } else if (nbLum > 0.004 && selfLum < nbLum * 0.60) {
+            } else if (nbLum > 0.003 && selfLum < nbLum * 0.72) {
                 clampedSelf = lerp(selfIrr, nbMean, 0.85);
             }
         }

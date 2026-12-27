@@ -545,14 +545,20 @@ atlantis::Result<std::monostate, GltfImportError> writeMaterials(const cgltf_dat
     atlantis::asset_system::AssetGuid guid;
     std::string typedKey{};
     std::string explicitSubKey{};
+    bool isNormal = false;
   };
   std::vector<TextureEntry> textures;
   std::map<std::string, std::size_t> textureIndex;
   auto addTexture = [&](TextureEntry entry) {
-    if (textureIndex.emplace(entry.logicalPath, textures.size()).second) textures.push_back(std::move(entry));
+    const auto [it, inserted] = textureIndex.emplace(entry.logicalPath, textures.size());
+    if (inserted) {
+      textures.push_back(std::move(entry));
+    } else if (!entry.isNormal) {
+      textures[it->second].isNormal = false;
+    }
   };
   std::set<std::size_t> writtenEmbeddedImages;
-  auto bindResolvedTexture = [&](const ResolvedTexture& resolved, TextureUsage usage)
+  auto bindResolvedTexture = [&](const ResolvedTexture& resolved, TextureUsage usage, bool isNormal = false)
       -> atlantis::Result<atlantis::asset_system::AssetGuid, GltfImportError> {
     using GuidResult = atlantis::Result<atlantis::asset_system::AssetGuid, GltfImportError>;
     if (resolved.embeddedImageIndex.has_value()) {
@@ -569,13 +575,15 @@ atlantis::Result<std::monostate, GltfImportError> writeMaterials(const cgltf_dat
           return GuidResult::Err(GltfImportError::OutputWriteFailed);
         }
       }
-      addTexture({logical, "{import_dir}/" + logical, "{import_dir}", false, usage, guid.value(), {}, subKey});
+      addTexture({logical, "{import_dir}/" + logical, "{import_dir}", false, usage, guid.value(), {}, subKey,
+                  isNormal});
       return GuidResult::Ok(guid.value());
     }
     const std::string logical = textureLogicalPath(contentRoot, resolved.uri);
     const auto guid = textureAssetGuid(contentRoot, logical, importRoot);
     if (guid.isErr()) return GuidResult::Err(guid.error());
-    addTexture({logical, "{content_parent}/" + logical, "{content_parent}", resolved.isDds, usage, guid.value()});
+    addTexture({logical, "{content_parent}/" + logical, "{content_parent}", resolved.isDds, usage, guid.value(), {},
+                {}, isNormal});
     return GuidResult::Ok(guid.value());
   };
 
@@ -685,7 +693,7 @@ atlantis::Result<std::monostate, GltfImportError> writeMaterials(const cgltf_dat
       source.normalMapAsset = addTypedTexture(*used.normal, 1);
     } else if (used.normal != nullptr) {
       const ResolvedTexture resolved = *resolveTexture(data, *used.normal->texture);
-      const auto guid = bindResolvedTexture(resolved, TextureUsage::Data);
+      const auto guid = bindResolvedTexture(resolved, TextureUsage::Data, /*isNormal=*/true);
       if (guid.isErr()) return CheckResult::Err(guid.error());
       source.normalMapAsset = guid.value();
       if (sampler == nullptr) sampler = resolved.sampler;
@@ -856,6 +864,7 @@ atlantis::Result<std::monostate, GltfImportError> writeMaterials(const cgltf_dat
                        " --output-dir={cooked_dir} --stamp={cooked_dir}/" + stamp + ".stamp";
     if (!t.isDds) {
       line += t.usage == TextureUsage::Color ? " --color-space=srgb" : " --color-space=unorm";
+      if (t.isNormal) line += " --texture-usage=normal";
     } else if (t.usage == TextureUsage::Color) {
       line += " --color-space=srgb";  // Spec 0046 Q8: overrides a DXGI 99 tag
     }

@@ -64,6 +64,20 @@ namespace atlantis::asset_system {
     const AssetGuid& assetGuid, const std::filesystem::path& artifactOutputPath,
     const std::filesystem::path& metadataOutputPath);
 
+// Spec 0329 R2: multi-mip RGBA8 sibling of cookTexture(); pixelBytes holds levels 0..mipCount-1 contiguously.
+[[nodiscard]] atlantis::Result<std::monostate, TextureCookError> cookTextureRgba8WithMips(
+    const std::uint8_t* pixelBytes, std::size_t pixelByteCount, std::uint32_t width, std::uint32_t height,
+    std::uint32_t mipCount, std::int32_t channelsInFile, TextureColorSpace colorSpace,
+    const std::string& logicalPathInput, const AssetGuid& assetGuid, const std::filesystem::path& artifactOutputPath,
+    const std::filesystem::path& metadataOutputPath);
+
+// Spec 0329 R2: ASTC 4x4 block-compressed texture cooker (.atex schema v5, 16 B/4x4 block, 4-aligned base mip).
+[[nodiscard]] atlantis::Result<std::monostate, TextureCookError> cookTextureAstc4x4(
+    const std::uint8_t* blockBytes, std::size_t blockByteCount, std::uint32_t width, std::uint32_t height,
+    std::uint32_t mipCount, TextureColorSpace colorSpace, const std::string& logicalPathInput,
+    const AssetGuid& assetGuid, const std::filesystem::path& artifactOutputPath,
+    const std::filesystem::path& metadataOutputPath);
+
 // Cook the fixed-size, unit-domain display-linear table of Spec 0172.
 [[nodiscard]] Result<std::monostate, TextureCookError> cookLookLut(
     std::string_view source, const std::string& logicalPath, const AssetGuid& assetGuid,

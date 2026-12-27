@@ -512,7 +512,7 @@ bool DecalHost::ensureInstanceBuffer(atlantis::rhi::Device& device, std::size_t 
 std::optional<atlantis::renderer::ProjectedDecalsInput> DecalHost::prepareForFrame(
     atlantis::rhi::Device& device, atlantis::rhi::Extent2D extent, const std::array<float, 16>& cameraView,
     const std::array<float, 16>& cameraProjection, const std::optional<std::array<float, 16>>& primaryFrustumClip,
-    bool needBlendContinuation) {
+    bool needBlendContinuation, atlantis::rhi::HdrColorTarget* externalTransientHdr) {
   if (commands_.empty() || initFailed_ || extent.width == 0u || extent.height == 0u) return std::nullopt;
 
   const PreparedDecalCpuData cpu = buildPreparedBatches(primaryFrustumClip);
@@ -541,7 +541,7 @@ std::optional<atlantis::renderer::ProjectedDecalsInput> DecalHost::prepareForFra
     else ++alphaBatches;
   }
   if (!ensurePipelinePools(device, alphaBatches, additiveBatches) ||
-      !ensureTargets(device, extent, needBlendContinuation) ||
+      (externalTransientHdr == nullptr && !ensureTargets(device, extent, needBlendContinuation)) ||
       !ensureInstanceBuffer(device, cpu.records.size())) {
     return std::nullopt;
   }
@@ -576,9 +576,13 @@ std::optional<atlantis::renderer::ProjectedDecalsInput> DecalHost::prepareForFra
     });
   }
 
+  atlantis::rhi::HdrColorTarget* hdrPtr = externalTransientHdr != nullptr ? externalTransientHdr : decalHdrTarget_.get();
+  atlantis::rhi::HdrColorTarget* contPtr =
+      needBlendContinuation ? (externalTransientHdr != nullptr ? externalTransientHdr : blendContinuationTarget_.get())
+                            : nullptr;
   return atlantis::renderer::ProjectedDecalsInput{
-      .hdrTarget = *decalHdrTarget_,
-      .blendContinuation = needBlendContinuation ? blendContinuationTarget_.get() : nullptr,
+      .hdrTarget = *hdrPtr,
+      .blendContinuation = contPtr,
       .copyPipeline = *copyPipeline_,
       .blendCopyPipeline = needBlendContinuation ? blendCopyPipeline_.get() : nullptr,
       .alphaPipeline = *alphaPipelines_[0],

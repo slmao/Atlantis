@@ -36,13 +36,13 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
             gZ[i] = -1.0;
             gNormRough[i] = float4(0.0, 0.0, 0.0, 1.0);
         } else {
-            // Speculatively load jittered subpixel (matches 99% glossy pixels in 1 fetch; mirror <0.06 reloads base).
+            // Speculatively load jittered subpixel (matches specTraceSubpixelOffset's roughness < 0.12 cutoff).
             int2 fullPx = min(hp * 2 + jitterOff, ext - 1);
             float4 sh = sceneShading.Load(int3(fullPx, 0));
-            if (hasJitter && sh.z < 0.06) {
+            if (hasJitter && sh.z < 0.12) {
                 int2 basePx = min(hp * 2, ext - 1);
                 float4 baseSh = sceneShading.Load(int3(basePx, 0));
-                if (baseSh.z < 0.06) {
+                if (baseSh.z < 0.12) {
                     fullPx = basePx;
                     sh = baseSh;
                 }
@@ -123,14 +123,14 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
         return;
     }
 
-    // Contact-hardening & roughness-adaptive LDS filter (3x3 for mid-gloss, 12-tap diamond r<=2 for rough >=0.16).
-    float contactScale = saturate((self.hitDist - 0.15) / 1.4);
-    float roughScale = smoothstep(0.07, 0.32, selfRough);
-    float blurStrength = roughScale * (0.35 + 0.65 * contactScale);
+    // Contact-hardening & roughness-adaptive LDS filter (3x3 for mid-gloss, 12-tap diamond r<=2 for rough >= 0.16).
+    float contactScale = saturate((self.hitDist - 0.12) / 1.2);
+    float roughScale = smoothstep(0.07, 0.30, selfRough);
+    float blurStrength = roughScale * (0.45 + 0.55 * contactScale);
     bool wideKernel = (selfRough >= 0.16);
-    float sigma2 = max((wideKernel ? 3.2 : 1.4) * max(blurStrength, 0.25), 0.40);
-    float minNDot = lerp(0.88, 0.62, smoothstep(0.08, 0.35, selfRough));
-    float maxZRel = lerp(0.09, 0.15, smoothstep(0.08, 0.35, selfRough));
+    float sigma2 = max((wideKernel ? 4.4 : 1.6) * max(blurStrength, 0.30), 0.55);
+    float minNDot = lerp(0.86, 0.50, smoothstep(0.08, 0.32, selfRough));
+    float maxZRel = lerp(0.09, 0.16, smoothstep(0.08, 0.32, selfRough));
 
     float centerW = max(self.confidence, 0.15);
     float3 sumRad = self.radiance * centerW;
@@ -185,14 +185,16 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
     float3 outRad = (sumW > 1e-5) ? (sumRad / sumW) : self.radiance;
     float outConf = (sumW > 1e-5) ? saturate(sumConf / sumW) : self.confidence;
 
-    // Suppress isolated single-texel glossy fireflies while preserving broad legitimate highlights.
+    // Suppress isolated single-texel glossy bright fireflies & dark speckles while preserving broad highlights.
     if (nbCount >= 3u && nbOnlyW > 1e-5) {
         float3 nbMean = nbOnlySum / nbOnlyW;
         float selfLum = dot(outRad, float3(0.2126, 0.7152, 0.0722));
         float nbLum = dot(nbMean, float3(0.2126, 0.7152, 0.0722));
-        float maxLum = nbLum * 2.5 + 0.20;
+        float maxLum = nbLum * 1.85 + 0.12;
         if (selfLum > maxLum && selfLum > 1e-5) {
             outRad *= (maxLum / selfLum);
+        } else if (selfRough >= 0.14 && nbLum > 0.02 && selfLum < nbLum * 0.42) {
+            outRad = lerp(outRad, nbMean, 0.75);
         }
     }
 

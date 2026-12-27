@@ -263,14 +263,16 @@ void resolveOpaqueMaterials(rhi::CommandList& commands, const DeferredFrameInput
                             rhi::Sampler& shadowSampler, const LocalShadowInput* local,
                             const EnvironmentLighting* environment, rhi::Buffer& triangleVertices,
                             rhi::Buffer& triangleIndices, const AmbientOcclusionInput* ambientOcclusion,
-                            bool blackSkyBackground) {
+                            bool blackSkyBackground,
+                            const std::array<const rhi::HdrColorTarget*, 3>* resolvedRecords) {
   const auto* pw = deferred.probeWorldGi;
   commands.bindPipeline(pw ? pw->resolvePipeline : deferred.resolve);
   commands.bindUniformBuffer(camera);
   commands.bindVertexBuffer(triangleVertices);
   commands.bindIndexBuffer(triangleIndices);
   for (std::uint32_t slot = 0; slot < deferred.records.size(); ++slot) {
-    commands.bindTexture(slot + 1, *deferred.records[slot], deferred.recordSampler);
+    const rhi::HdrColorTarget* rec = resolvedRecords ? (*resolvedRecords)[slot] : deferred.records[slot];
+    commands.bindTexture(slot + 1, *rec, deferred.recordSampler);
   }
   commands.bindDepthTexture(4, depth, deferred.recordSampler);
   commands.bindTexture(5, shadow, shadowSampler);
@@ -428,8 +430,12 @@ std::string_view SceneRenderPipeline::buildDeferredTargets(DeferredTargets& targ
   charge();
   target.depth = std::move(depth.value());
 
+  // Spec 0330 / ADR 0364: live Deferred views alias DeferredBlend into the shared transient HDR pool
+  // instead of allocating a dedicated deferred_blend_hdr image (isolated captures keep their own target).
+  target.hasBlend = blend;
   constexpr std::array names{"opaque_surface", "opaque_shading", "opaque_payload", "deferred_blend_hdr"};
-  for (std::size_t slot = 0; slot < (blend ? names.size() : target.records.size()); ++slot) {
+  const std::size_t targetCount = (blend && isolated) ? names.size() : target.records.size();
+  for (std::size_t slot = 0; slot < targetCount; ++slot) {
     auto result = device_->createHdrColorTarget(
         {.extent = extent, .debugName = ATL_DEBUG_NAME(names[slot]), .allocation = &budget});
     if (result.isErr()) {

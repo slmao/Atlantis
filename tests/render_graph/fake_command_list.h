@@ -261,6 +261,8 @@ struct RecordedBeginRenderingHdr {
   const atlantis::rhi::Texture* depth;
   atlantis::rhi::ClearColorValue colorClear;
   float depthClear;
+  atlantis::rhi::AttachmentLoad colorLoad = atlantis::rhi::AttachmentLoad::Clear;
+  bool readOnlyDepth = false;
 };
 
 // Plan 0027 Milestone 2 (ADR-0072 D-4) -- genuinely depth-only, unlike
@@ -316,6 +318,13 @@ class FakeCommandList final : public atlantis::rhi::CommandList {
                                     atlantis::rhi::ClearColorValue clear) override {
     readOnlyDepth = &depth;
     beginRendering(color, &depth, clear, 1.0f);
+  }
+  void beginRenderingReadOnlyDepth(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture& depth,
+                                    atlantis::rhi::ClearColorValue clear,
+                                    atlantis::rhi::AttachmentLoad colorLoad) override {
+    readOnlyDepth = &depth;
+    beginRenderingHdrCalls.push_back(RecordedBeginRenderingHdr{&color, &depth, clear, 1.0f, colorLoad, true});
+    events.push_back(EventKind::BeginRenderingHdr);
   }
 
   atlantis::rhi::Texture* readOnlyDepth = nullptr;
@@ -376,10 +385,16 @@ class FakeCommandList final : public atlantis::rhi::CommandList {
     events.push_back(EventKind::BeginRendering);
   }
 
-  // Plan 0024 Milestone 2.
+  // Plan 0024 Milestone 2; widened by Spec 0330 for HdrColorTarget AttachmentLoad::Load.
   void beginRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture* depth,
                        atlantis::rhi::ClearColorValue colorClear, float depthClear) override {
     beginRenderingHdrCalls.push_back(RecordedBeginRenderingHdr{&color, depth, colorClear, depthClear});
+    events.push_back(EventKind::BeginRenderingHdr);
+  }
+  void beginRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture* depth,
+                       atlantis::rhi::ClearColorValue colorClear, float depthClear,
+                       atlantis::rhi::AttachmentLoad colorLoad) override {
+    beginRenderingHdrCalls.push_back(RecordedBeginRenderingHdr{&color, depth, colorClear, depthClear, colorLoad, false});
     events.push_back(EventKind::BeginRenderingHdr);
   }
 

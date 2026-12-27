@@ -417,14 +417,14 @@ bool WaterHost::ensureTargets(atlantis::rhi::Device& device, atlantis::rhi::Exte
 std::optional<atlantis::renderer::WaterSurfacesInput> WaterHost::prepareForFrame(
     atlantis::rhi::Device& device, atlantis::rhi::Extent2D extent, const std::array<float, 16>& cameraView,
     const std::array<float, 16>& cameraProjection, const std::optional<std::array<float, 16>>& primaryFrustumClip,
-    bool needBlendContinuation) {
+    bool needBlendContinuation, atlantis::rhi::HdrColorTarget* externalTransientHdr) {
   if (commands_.empty() || initFailed_ || extent.width == 0u || extent.height == 0u) return std::nullopt;
 
   const std::vector<atlantis::renderer::WaterSurfaceGpuRecord> records = buildPreparedRecords(primaryFrustumClip);
   if (records.empty()) return std::nullopt;
 
   if (!ensureBaseGpuResources(device)) return std::nullopt;
-  if (!ensureTargets(device, extent, needBlendContinuation)) return std::nullopt;
+  if (externalTransientHdr == nullptr && !ensureTargets(device, extent, needBlendContinuation)) return std::nullopt;
 
   std::memcpy(instanceBuffer_->mappedData(), records.data(),
               records.size() * sizeof(atlantis::renderer::WaterSurfaceGpuRecord));
@@ -435,9 +435,13 @@ std::optional<atlantis::renderer::WaterSurfacesInput> WaterHost::prepareForFrame
   push.firstInstance = 0u;
   push.flags = 0u;
 
+  atlantis::rhi::HdrColorTarget* hdrPtr = externalTransientHdr != nullptr ? externalTransientHdr : waterHdrTarget_.get();
+  atlantis::rhi::HdrColorTarget* contPtr =
+      needBlendContinuation ? (externalTransientHdr != nullptr ? externalTransientHdr : blendContinuationTarget_.get())
+                            : nullptr;
   return atlantis::renderer::WaterSurfacesInput{
-      .hdrTarget = *waterHdrTarget_,
-      .blendContinuation = needBlendContinuation ? blendContinuationTarget_.get() : nullptr,
+      .hdrTarget = *hdrPtr,
+      .blendContinuation = contPtr,
       .copyPipeline = *copyPipeline_,
       .blendCopyPipeline = needBlendContinuation ? blendCopyPipeline_.get() : nullptr,
       .waterPipeline = *waterPipeline_,

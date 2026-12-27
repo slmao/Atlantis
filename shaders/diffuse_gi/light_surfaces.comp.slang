@@ -40,6 +40,10 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
     float3 emissive = unpackRgb9e5(st.emissiveRgb9e5);
 
     float3 directIrr = float3(0.0);
+    // Offset shadow lookups along the surface normal by 0.75 voxel so quantized voxel centers
+    // (up to 0.5 voxel behind the triangle plane) never self-shadow in CSM or point-shadow atlases.
+    float3 cellSize = (2.0 * halfExtents) / float(n);
+    float voxelH = max(dot(abs(surfN), cellSize), 1e-3);
 
     // 1. Directional sun/fill light with derivative-free 4-cascade CSM shadow.
     if (camera.directionalLightCount > 0u) {
@@ -48,7 +52,8 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         float ndotl = doubleSided ? abs(rawDot) : max(rawDot, 0.0);
         if (ndotl > 0.0) {
             float3 shadowN = (doubleSided && rawDot < 0.0) ? -surfN : surfN;
-            float vis = computeShadowFactorNoDeriv(worldPos, shadowN, ndotl);
+            float3 shadowPos = worldPos + shadowN * (0.75 * voxelH);
+            float vis = computeShadowFactorNoDeriv(shadowPos, shadowN, ndotl);
             directIrr += camera.directionalLights[0].color * camera.directionalLights[0].intensity * (ndotl * vis);
         }
     }
@@ -71,7 +76,9 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
             if (atten <= 0.0) continue;
         }
         if (camera._pad1.x != 0u) {
-            atten *= pointShadowVisibility(camera._pad1.x, i, -toLight, pt.range, ndotl);
+            float3 shadowN = (doubleSided && rawDot < 0.0) ? -surfN : surfN;
+            float3 shadowPos = worldPos + shadowN * (0.75 * voxelH);
+            atten *= pointShadowVisibility(camera._pad1.x, i, shadowPos - pt.position, shadowN, pt.range, ndotl);
         }
         directIrr += pt.color * (pt.intensity * atten * ndotl);
     }

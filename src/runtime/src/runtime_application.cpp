@@ -1499,7 +1499,7 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
   }
   std::optional<atlantis::renderer::BloomTargets> newBloomTargets;
   if (wantsBloom && !liveView_.bloomTargets.has_value() && liveView_.lastSeenExtent.has_value()) {
-    auto created = atlantis::renderer::createBloomTargets(*device_, *liveView_.lastSeenExtent);
+    auto created = atlantis::renderer::createBloomTargets(*device_, *liveView_.lastSeenExtent, nullptr, false);
     if (created.isErr()) {
       return failed(connection::authoring::ReloadError::RenderPreparationFailed, "createBloomTargets() failed");
     }
@@ -1737,10 +1737,14 @@ void RuntimeApplication::syncDynamicDiffuseGi(std::span<const RenderableExtracti
              : std::array<float, 3>{0.0f, 0.0f, 0.0f};
   const std::array<float, 3> farHe =
       hasFar ? diffuseGiSurfaceCache_->farCascade->config.effectiveHalfExtents() : std::array<float, 3>{0.0f, 0.0f, 0.0f};
+  const float nearVoxelH =
+      (2.0f * diffuseGiSurfaceCache_->config.maxHalfExtent()) /
+      static_cast<float>(std::max(diffuseGiSurfaceCache_->config.romaResolution, 1U));
+  const float nearMoveThreshold = std::clamp(nearVoxelH, 0.08f, 0.25f);
   const StaticVoxelMeshMap* extraMeshes = pickGeometryRetained_ ? &pickGeometry_ : &diffuseGiExtraMeshes_;
   auto synced = detail::syncDynamicVoxelScene(*diffuseGiVoxelCache_, diffuseGiSyncScratch_, activeCenter, activeHe,
                                               hasFar ? &farCenter : nullptr, hasFar ? &farHe : nullptr, extraMeshes,
-                                              &diffuseGiSeenScratch_, 0.25f, 1.0f);
+                                              &diffuseGiSeenScratch_, nearMoveThreshold, 1.0f);
   if (synced.nextCache && (synced.nearDirty || synced.farDirty)) {
     diffuseGiVoxelCache_ = std::move(synced.nextCache);
     if (!diffuseGiScroller_) diffuseGiScroller_ = std::make_shared<detail::AsyncDiffuseGiScroller>();
@@ -2765,6 +2769,13 @@ void RuntimeApplication::runFrame() {
       if (windHost_.hasProfiles()) {
         windHost_.attachToDrawItem(renderable.renderable.meshAsset, item, &lodHost_);
       }
+      if (item.skinBuffer == nullptr &&
+          resolvedMaterial->alphaMode() != renderer::MaterialAlphaMode::Blend &&
+          resolvedMaterial->alphaMode() != renderer::MaterialAlphaMode::Additive) {
+        item.dynamicBodyId =
+            (static_cast<std::uint64_t>(renderable.entity.generation() & 0xFFFFFFFFULL) << 32U) |
+            (static_cast<std::uint64_t>(renderable.entity.index()) + 1ULL);
+      }
       if constexpr (selectReceiver) item.planarReceiver = isPlanarReceiver(renderable);
       drawItems.push_back(item);
     }
@@ -2926,7 +2937,7 @@ void RuntimeApplication::runFrame() {
     if (waterHost_.hasWaterSurfaces()) {
       if (auto w = waterHost_.prepareForFrame(*device_, currentExtent, prepared.beautyCamera.view,
                                               prepared.beautyCamera.projection, prepared.primaryFrustumClip,
-                                              needLateBlend)) {
+                                              needLateBlend, liveView_.hdrColorTarget.get())) {
         preparedWater.emplace(*w);
       }
     }
@@ -2934,7 +2945,7 @@ void RuntimeApplication::runFrame() {
       const bool decalBlendCont = needLateBlend && !preparedWater.has_value();
       if (auto d = decalHost_.prepareForFrame(*device_, currentExtent, prepared.beautyCamera.view,
                                               prepared.beautyCamera.projection, prepared.primaryFrustumClip,
-                                              decalBlendCont)) {
+                                              decalBlendCont, liveView_.hdrColorTarget.get())) {
         preparedDecals.emplace(*d);
       }
     }
@@ -2943,7 +2954,8 @@ void RuntimeApplication::runFrame() {
   std::optional<renderer::VfxRenderInput> preparedVfx;
   if (vfxHost_.hasVisibleParticles()) {
     if (auto v = vfxHost_.prepareForFrame(*device_, prepared.unjitteredCamera.worldPosition,
-                                          prepared.primaryFrustumClip, currentExtent, sampleableLiveDepth)) {
+                                          prepared.primaryFrustumClip, currentExtent, sampleableLiveDepth,
+                                          liveView_.hdrColorTarget.get())) {
       preparedVfx.emplace(*v);
     }
   }

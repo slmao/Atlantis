@@ -229,7 +229,7 @@ TEST_CASE("execute() reports each binding's end state: finalState, last usage, o
   RenderGraphBuilder builder;
   const auto color = builder.declareResource("color");
   const auto depth = builder.declareResource("depth");
-  const auto unused = builder.declareResource("unused");
+  [[maybe_unused]] const auto unused = builder.declareResource("unused");
   const auto pass = builder.declarePass("draw");
   builder.writes(pass, color, ResourceState::ColorAttachmentOutput);
   builder.writes(pass, depth, ResourceState::DepthAttachmentReadWrite);
@@ -277,7 +277,7 @@ TEST_CASE("a Load binding entering Undefined is refused -- there is nothing to l
   CHECK(anyMessageContains(failures, "nothing to load"));
 }
 
-TEST_CASE("only a target or depthTexture binding loads; an HdrColorTarget scope cannot load its depth",
+TEST_CASE("HdrColorTarget can load color (Spec 0330); HdrColorTarget scope still cannot load its depth",
           "[render_graph][execution][attachment_load]") {
   RenderGraphBuilder builder;
   const auto color = builder.declareResource("hdr");
@@ -301,7 +301,12 @@ TEST_CASE("only a target or depthTexture binding loads; an HdrColorTarget scope 
                                 .load = AttachmentLoad::Load},
                                {.resource = compiled.value().resourceAt(1), .depthTexture = &depthTexture}},
                               commandList));
-    CHECK(anyMessageContains(failures, "only a target or depthTexture binding can load"));
+    CHECK(failures.empty());
+    REQUIRE(commandList.hdrColorTargetTransitions.size() == 1);
+    CHECK(commandList.hdrColorTargetTransitions[0].before == ResourceState::ColorAttachmentOutput);
+    CHECK(commandList.hdrColorTargetTransitions[0].after == ResourceState::ColorAttachmentOutput);
+    REQUIRE(commandList.beginRenderingHdrCalls.size() == 1);
+    CHECK(commandList.beginRenderingHdrCalls[0].colorLoad == AttachmentLoad::Load);
   }
   {
     FakeCommandList commandList;
@@ -316,6 +321,164 @@ TEST_CASE("only a target or depthTexture binding loads; an HdrColorTarget scope 
                               commandList));
     CHECK(anyMessageContains(failures, "cannot load its depth attachment"));
   }
+}
+
+TEST_CASE("Spec 0330: CompiledGraph lifetimes and greedy transient slot coloring reuse dead GBuffer + ping-pong slots",
+          "[render_graph][aliasing]") {
+  using atlantis::render_graph::CompiledResourceId;
+  using atlantis::render_graph::CompiledResourceLifetime;
+  using atlantis::render_graph::assignTransientSlots;
+
+  RenderGraphBuilder builder;
+  const auto g0 = builder.declareResource("g0");
+  const auto g1 = builder.declareResource("g1");
+  const auto g2 = builder.declareResource("g2");
+  const auto hdr = builder.declareResource("hdr");
+  const auto water = builder.declareResource("water");
+  const auto blend = builder.declareResource("blend");
+  const auto bloom = builder.declareResource("bloom");
+  [[maybe_unused]] const auto unused = builder.declareResource("unused");
+
+  const auto pGbuf = builder.declarePass("gbuf");
+  builder.writes(pGbuf, g0, ResourceState::ColorAttachmentOutput);
+  builder.writes(pGbuf, g1, ResourceState::ColorAttachmentOutput);
+  builder.writes(pGbuf, g2, ResourceState::ColorAttachmentOutput);
+
+  const auto pResolve = builder.declarePass("resolve");
+  builder.reads(pResolve, g0, ResourceState::ShaderRead);
+  builder.reads(pResolve, g1, ResourceState::ShaderRead);
+  builder.reads(pResolve, g2, ResourceState::ShaderRead);
+  builder.writes(pResolve, hdr, ResourceState::ColorAttachmentOutput);
+
+  const auto pWater = builder.declarePass("water");
+  builder.reads(pWater, hdr, ResourceState::ShaderRead);
+  builder.writes(pWater, water, ResourceState::ColorAttachmentOutput);
+
+  const auto pBlend = builder.declarePass("blend");
+  builder.reads(pBlend, water, ResourceState::ShaderRead);
+  builder.writes(pBlend, blend, ResourceState::ColorAttachmentOutput);
+
+  const auto pBloom = builder.declarePass("bloom");
+  builder.reads(pBloom, blend, ResourceState::ShaderRead);
+  builder.writes(pBloom, bloom, ResourceState::ColorAttachmentOutput);
+
+  const auto pFinal = builder.declarePass("final");
+  builder.reads(pFinal, bloom, ResourceState::ShaderRead);
+
+  const auto compiled = builder.compile();
+  REQUIRE(compiled.isOk());
+  const auto& g = compiled.value();
+
+  CHECK(g.resourceLifetime(g.resourceAt(0)).firstPass == 0);
+  CHECK(g.resourceLifetime(g.resourceAt(0)).lastPass == 1);
+  CHECK(g.resourceLifetime(g.resourceAt(3)).firstPass == 1);
+  CHECK(g.resourceLifetime(g.resourceAt(3)).lastPass == 2);
+  CHECK_FALSE(g.resourceLifetime(g.resourceAt(7)).used);
+
+  const std::vector<CompiledResourceId> cands{
+      g.resourceAt(0), g.resourceAt(1), g.resourceAt(2), g.resourceAt(3),
+      g.resourceAt(4), g.resourceAt(5), g.resourceAt(6), g.resourceAt(7),
+  };
+  const auto slots = assignTransientSlots(g, cands);
+  REQUIRE(slots.size() == cands.size());
+  // Peak simultaneously live is 4 at resolve (g0,g1,g2,hdr); water/blend/bloom reuse dead GBuffer slots!
+  std::size_t maxSlot = 0;
+  for (std::size_t i = 0; i < 7; ++i) maxSlot = std::max(maxSlot, slots[i]);
+  CHECK(maxSlot == 3);
+  CHECK(slots[4] != slots[3]);  // water reads hdr -> must differ
+  CHECK(slots[5] != slots[4]);  // blend reads water -> must differ
+  CHECK(slots[6] != slots[5]);  // bloom reads blend -> must differ
+  CHECK(slots[7] == 0);         // unused
+}
+
+TEST_CASE("Spec 0330: physical HdrColorTarget disjoint aliasing and intra-graph in-place Load emit exact barriers",
+          "[render_graph][execution][aliasing]") {
+  RenderGraphBuilder builder;
+  const auto r0 = builder.declareResource("hdr0");
+  const auto r1 = builder.declareResource("decal_inplace");
+  const auto r2 = builder.declareResource("water");
+  const auto r3 = builder.declareResource("bloom_reusing_hdr0");
+
+  const auto p0 = builder.declarePass("resolve");
+  builder.writes(p0, r0, ResourceState::ColorAttachmentOutput);
+
+  // In-place load: untagged ordering read on r0, write r1 onto same physical HdrColorTarget with Load.
+  const auto p1 = builder.declarePass("decals");
+  builder.reads(p1, r0);
+  builder.writes(p1, r1, ResourceState::ColorAttachmentOutput);
+
+  const auto p2 = builder.declarePass("water");
+  builder.reads(p2, r1, ResourceState::ShaderRead);
+  builder.writes(p2, r2, ResourceState::ColorAttachmentOutput);
+
+  // Disjoint reuse: r1 died at p2; r3 writes to slotA at p3 (Clear).
+  const auto p3 = builder.declarePass("bloom");
+  builder.reads(p3, r2, ResourceState::ShaderRead);
+  builder.writes(p3, r3, ResourceState::ColorAttachmentOutput);
+
+  const auto compiled = builder.compile();
+  REQUIRE(compiled.isOk());
+
+  FakeHdrColorTarget slotA{"slotA"};
+  FakeHdrColorTarget slotB{"slotB"};
+  FakeCommandList commandList;
+  std::vector<RecordedFailure> failures;
+  ScopedFailureHandler handler(failures);
+
+  static_cast<void>(execute(compiled.value(),
+                            {{.resource = compiled.value().resourceAt(0), .hdrColorTarget = &slotA},
+                             {.resource = compiled.value().resourceAt(1),
+                              .hdrColorTarget = &slotA,
+                              .load = AttachmentLoad::Load},
+                             {.resource = compiled.value().resourceAt(2), .hdrColorTarget = &slotB},
+                             {.resource = compiled.value().resourceAt(3), .hdrColorTarget = &slotA}},
+                            commandList));
+
+  CHECK(failures.empty());
+  REQUIRE(commandList.beginRenderingHdrCalls.size() == 4);
+  CHECK(commandList.beginRenderingHdrCalls[0].color == &slotA);
+  CHECK(commandList.beginRenderingHdrCalls[0].colorLoad == AttachmentLoad::Clear);
+  CHECK(commandList.beginRenderingHdrCalls[1].color == &slotA);
+  CHECK(commandList.beginRenderingHdrCalls[1].colorLoad == AttachmentLoad::Load);
+  CHECK(commandList.beginRenderingHdrCalls[2].color == &slotB);
+  CHECK(commandList.beginRenderingHdrCalls[2].colorLoad == AttachmentLoad::Clear);
+  CHECK(commandList.beginRenderingHdrCalls[3].color == &slotA);
+  CHECK(commandList.beginRenderingHdrCalls[3].colorLoad == AttachmentLoad::Clear);
+
+  // Verify slotA transitions: Undefined->Color, Color->Color (in-place load), Color->ShaderRead, ShaderRead->Color!
+  std::vector<std::pair<ResourceState, ResourceState>> slotATrans;
+  for (const auto& t : commandList.hdrColorTargetTransitions) {
+    if (t.target == &slotA) slotATrans.emplace_back(t.before, t.after);
+  }
+  REQUIRE(slotATrans.size() == 4);
+  CHECK(slotATrans[0] == std::pair{ResourceState::Undefined, ResourceState::ColorAttachmentOutput});
+  CHECK(slotATrans[1] == std::pair{ResourceState::ColorAttachmentOutput, ResourceState::ColorAttachmentOutput});
+  CHECK(slotATrans[2] == std::pair{ResourceState::ColorAttachmentOutput, ResourceState::ShaderRead});
+  CHECK(slotATrans[3] == std::pair{ResourceState::ShaderRead, ResourceState::ColorAttachmentOutput});
+}
+
+TEST_CASE("Spec 0330: overlapping physical HdrColorTarget aliasing is rejected by Guard 4",
+          "[render_graph][execution][aliasing]") {
+  RenderGraphBuilder builder;
+  const auto r0 = builder.declareResource("r0");
+  const auto r1 = builder.declareResource("r1");
+  const auto p0 = builder.declarePass("p0");
+  builder.writes(p0, r0, ResourceState::ColorAttachmentOutput);
+  const auto p1 = builder.declarePass("p1");
+  builder.reads(p1, r0, ResourceState::ShaderRead);
+  builder.writes(p1, r1, ResourceState::ColorAttachmentOutput);
+  const auto compiled = builder.compile();
+  REQUIRE(compiled.isOk());
+
+  FakeHdrColorTarget shared{"shared"};
+  FakeCommandList commandList;
+  std::vector<RecordedFailure> failures;
+  ScopedFailureHandler handler(failures);
+  static_cast<void>(execute(compiled.value(),
+                            {{.resource = compiled.value().resourceAt(0), .hdrColorTarget = &shared},
+                             {.resource = compiled.value().resourceAt(1), .hdrColorTarget = &shared}},
+                            commandList));
+  CHECK(anyMessageContains(failures, "overlapping lifetimes on aliased HdrColorTarget"));
 }
 
 // ADR-0133 D1: the overload is not pure. A CommandList that implements only the
