@@ -14,12 +14,14 @@
 [[vk::binding(8, 0)]] RWStructuredBuffer<uint> surfelMeta;
 [[vk::binding(9, 0)]] RWStructuredBuffer<uint2> surfelRawIrr;
 [[vk::binding(10, 0)]] StructuredBuffer<SurfelDynamicBodyGpu> dynamicBodies;
+[[vk::binding(11, 0)]] Sampler2D<float2> motionVectors;
 
 groupshared uint gBestKey[64];
 groupshared uint gBestIdx[64];
 groupshared float4 gCandPosDepth[64];
 groupshared float4 gCandGeoNRadius[64];
 groupshared float4 gCandSeedIrrW[64];
+groupshared uint gCandDynMotion[64];
 
 bool isValidSurfelReceiver(float hwDepth, float materialClass, float metallic, float viewDepth) {
     bool standard = materialClass == 1.0 || materialClass == 2.0 || materialClass == 4.0;
@@ -145,7 +147,8 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     // 4-phase 2x2 staggering preserves blue-noise spacing & seeded smoothness on static scenes;
     // when dynamic rigid bodies are active, allow 2-phase checkerboard fast-fill strictly on uncovered holes (cov < 0.05).
     bool inQuadPhase = ((tileX & 1u) == (frameIdx & 1u)) && ((tileY & 1u) == ((frameIdx >> 1u) & 1u));
-    bool hasDynamicBodies = asuint(sp.lifecycleAndCoverage.w) > 0u;
+    bool hasMotionVectors = (sp.frameAndFlags.w & kSurfelFrameFlagHasMotionVectors) != 0u;
+    bool hasDynamicBodies = asuint(sp.lifecycleAndCoverage.w) > 0u || hasMotionVectors;
     if (hasDynamicBodies) {
         if (((tileX + tileY) & 1u) != (frameIdx & 1u)) return;
     } else if (!inQuadPhase) {
@@ -169,8 +172,15 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     float worldRadius = 0.0;
     float3 seedIrr = float3(0.0);
     float seedW = 0.0;
+    uint pixDynMotion = 0u;
 
     int3 addr = int3(px, 0);
+    if (hasMotionVectors) {
+        float2 mv = motionVectors.Load(addr);
+        if (isfinite(mv.x) && isfinite(mv.y) && mv.x > -2.5) {
+            pixDynMotion = 1u;
+        }
+    }
     float hwDepth = sceneDepth.Load(addr);
     if (hwDepth < 1.0) {
         depth = sp.projection.w / (hwDepth + sp.projection.z);
@@ -269,6 +279,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
     gCandPosDepth[tid] = float4(worldPos, depth);
     gCandGeoNRadius[tid] = float4(geoN, worldRadius);
     gCandSeedIrrW[tid] = float4(seedIrr, seedW);
+    gCandDynMotion[tid] = pixDynMotion;
     GroupMemoryBarrierWithGroupSync();
 
     for (uint stride = 32u; stride > 0u; stride >>= 1u) {
@@ -307,6 +318,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                 bool nearDynMoved = false;
                 bool nearDynStatic = (bodySlot == 0u && maxDynSlot > 0u) &&
                                      isPointNearDynamicBody(dynamicBodies, maxDynSlot, wPos, 0.95, false, nearDynMoved);
+                if (bodySlot == 0u && gCandDynMotion[win] != 0u) nearDynStatic = true;
                 float4 safeOrigin = (sp.projectionOffsetScale.w >= 0.0)
                     ? float4(wPos + wGeoN * sp.camWorldPosAndBias.w, 1.0)
                     : computeSurfelSafeOrigin(wp, wPos, wGeoN, sp.camWorldPosAndBias.w,

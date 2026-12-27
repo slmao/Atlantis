@@ -12,6 +12,7 @@
 #include "pbr_terrain_splat_push_constants.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <unordered_map>
@@ -258,6 +259,131 @@ std::uint32_t recordOpaqueMaterials(rhi::CommandList& commands, rhi::Buffer& cam
   return drawCalls;
 }
 
+bool MotionVectorTracker::evaluate(std::span<const DrawItem> items,
+                                   const std::array<float, 16>& currView,
+                                   const std::array<float, 16>& currWorld,
+                                   std::uint64_t sceneGeneration,
+                                   std::uint64_t cameraIdentity,
+                                   std::array<float, 16>& outPrevUnjitteredViewProj,
+                                   std::vector<MotionTrackedCandidate>& outCandidates) const {
+  outCandidates.clear();
+  if (!hasPrevCamera_ || sceneGeneration != sceneGeneration_ || cameraIdentity != cameraIdentity_ ||
+      temporalCut(prevWorld_, currWorld, prevView_, currView)) {
+    return false;
+  }
+  outPrevUnjitteredViewProj = prevUnjitteredViewProj_;
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    const DrawItem& item = items[i];
+    if (item.mesh == nullptr || item.material == nullptr || isTransparentAlphaMode(item.material->alphaMode())) {
+      continue;
+    }
+    if (item.dynamicBodyId == 0U && item.skinBuffer == nullptr) continue;
+
+    bool prevFound = false;
+    std::array<float, 16> prevM = item.objectToWorld;
+    if (item.dynamicBodyId != 0U) {
+      if (const auto it = prevBodies_.find(item.dynamicBodyId); it != prevBodies_.end()) {
+        prevFound = true;
+        prevM = it->second.objectToWorld;
+      }
+    }
+    bool rigidMoved = false;
+    if (prevFound) {
+      for (std::size_t k = 0; k < 16U; ++k) {
+        if (std::fabs(item.objectToWorld[k] - prevM[k]) > 1e-5f) {
+          rigidMoved = true;
+          break;
+        }
+      }
+    }
+    const bool skinMoved =
+        item.skinBuffer != nullptr && item.prevSkinJointPaletteOffset != item.skinJointPaletteOffset;
+    if (!rigidMoved && !skinMoved) continue;
+
+    bool teleported = false;
+    if (rigidMoved) {
+      const float dx = item.objectToWorld[12] - prevM[12];
+      const float dy = item.objectToWorld[13] - prevM[13];
+      const float dz = item.objectToWorld[14] - prevM[14];
+      teleported = (dx * dx + dy * dy + dz * dz) > 64.0f;  // > 8.0 m single-frame jump
+    }
+    outCandidates.push_back(MotionTrackedCandidate{
+        .drawIndex = i,
+        .prevObjectToWorld = prevM,
+        .currJointBase = item.skinJointPaletteOffset,
+        .prevJointBase = item.prevSkinJointPaletteOffset,
+        .teleported = teleported,
+    });
+  }
+  return true;
+}
+
+void MotionVectorTracker::stage(std::span<const DrawItem> items,
+                                const std::array<float, 16>& currUnjitteredViewProj,
+                                const std::array<float, 16>& currView,
+                                const std::array<float, 16>& currWorld,
+                                std::uint64_t sceneGeneration,
+                                std::uint64_t cameraIdentity) {
+  stagedBodies_.clear();
+  for (const DrawItem& item : items) {
+    if (item.dynamicBodyId == 0U || item.mesh == nullptr || item.material == nullptr ||
+        isTransparentAlphaMode(item.material->alphaMode())) {
+      continue;
+    }
+    stagedBodies_.push_back(StagedBody{item.dynamicBodyId, item.objectToWorld});
+  }
+  stagedUnjitteredViewProj_ = currUnjitteredViewProj;
+  stagedView_ = currView;
+  stagedWorld_ = currWorld;
+  stagedSceneGeneration_ = sceneGeneration;
+  stagedCameraIdentity_ = cameraIdentity;
+  hasStaged_ = true;
+}
+
+void MotionVectorTracker::commitStaged() noexcept {
+  if (!hasStaged_) return;
+  if (stagedSceneGeneration_ != sceneGeneration_) {
+    prevBodies_.clear();
+    tick_ = 0;
+  }
+  ++tick_;
+  for (const StagedBody& b : stagedBodies_) {
+    prevBodies_[b.bodyId] = PrevEntry{b.objectToWorld, tick_};
+  }
+  std::erase_if(prevBodies_, [curTick = tick_](const auto& kv) { return kv.second.lastSeenTick < curTick; });
+  prevUnjitteredViewProj_ = stagedUnjitteredViewProj_;
+  prevView_ = stagedView_;
+  prevWorld_ = stagedWorld_;
+  sceneGeneration_ = stagedSceneGeneration_;
+  cameraIdentity_ = stagedCameraIdentity_;
+  hasPrevCamera_ = true;
+  hasStaged_ = false;
+}
+
+std::uint32_t recordMotionVectors(rhi::CommandList& commands, const DeferredMotionVectorsInput& motion) {
+  std::uint32_t drawCalls = 0;
+  for (const DeferredMotionDrawItem& draw : motion.draws) {
+    if (draw.mesh == nullptr || draw.material == nullptr || draw.pipeline == nullptr) continue;
+    if (draw.skinBuffer != nullptr && motion.jointPaletteBuffer == nullptr) continue;
+    commands.bindPipeline(*draw.pipeline);
+    commands.bindUniformBuffer(motion.cameraUniform);
+    if (draw.skinBuffer != nullptr) {
+      commands.bindStorageBuffer(*motion.jointPaletteBuffer);
+      commands.bindSecondaryVertexBuffer(*const_cast<rhi::Buffer*>(draw.skinBuffer));
+    }
+    if ((draw.push.flags & kMotionFlagAlphaMask) != 0U && draw.material->sampledTexture() != nullptr &&
+        draw.material->sampler() != nullptr) {
+      commands.bindTexture(1, *draw.material->sampledTexture(), *draw.material->sampler());
+    }
+    commands.bindVertexBuffer(draw.mesh->vertexBuffer());
+    commands.bindIndexBuffer(draw.mesh->indexBuffer());
+    commands.pushConstant(&draw.push, sizeof(draw.push));
+    commands.drawIndexed(draw.mesh->indexCount());
+    ++drawCalls;
+  }
+  return drawCalls;
+}
+
 void resolveOpaqueMaterials(rhi::CommandList& commands, const DeferredFrameInput& deferred,
                             rhi::Buffer& camera, rhi::Texture& depth, rhi::ShadowMap& shadow,
                             rhi::Sampler& shadowSampler, const LocalShadowInput* local,
@@ -411,7 +537,8 @@ void SceneRenderPipeline::classifyDeferredAo(DeferredAoDraws& draws, std::span<c
 
 std::string_view SceneRenderPipeline::buildDeferredTargets(DeferredTargets& target, rhi::Extent2D extent, bool blend,
                                                            unsigned lighting, std::uint64_t room, bool isolated,
-                                                           DeferredAoDepth ao, std::uint64_t ordinaryDepthBytes) {
+                                                           DeferredAoDepth ao, std::uint64_t ordinaryDepthBytes,
+                                                           bool wantsMotion) {
   const auto aoBudget =
       (ao == DeferredAoDepth::Filtered ? 38ULL : ao == DeferredAoDepth::Main ? 27ULL : 0ULL) * 1024 * 1024;
   rhi::AllocationLimit budget{isolated ? room : std::min(room, kDeferredSettledBudget + ordinaryDepthBytes)};
@@ -453,6 +580,32 @@ std::string_view SceneRenderPipeline::buildDeferredTargets(DeferredTargets& targ
   auto sampler = device_->createSampler({});
   if (sampler.isErr()) return "allocation";
   target.sampler = std::move(sampler.value());
+
+  // Spec 0332 / ADR 0366: allocate RG16F motion vectors target (7.91 MiB @ 1080p) inside existing settled budget.
+  // Soft fallback if shaders or budget are unavailable: Deferred continues with motionValid = 0.
+  if (!isolated && wantsMotion && shaders_.findArtifact("deferred/motion_vectors_rigid") != nullptr &&
+      shaders_.findArtifact("deferred/motion_vectors_rigid_mask") != nullptr &&
+      shaders_.findArtifact("deferred/motion_vectors_skinned") != nullptr) {
+    auto mvTarget = device_->createHdrColorTarget({.extent = extent,
+                                                   .format = rhi::HdrFormat::Rg16Float,
+                                                   .debugName = ATL_DEBUG_NAME("deferred_motion_vectors"),
+                                                   .allocation = &budget});
+    if (mvTarget.isOk()) {
+      const std::uint64_t mvTargetBytes = budget.committedBytes;
+      charge();
+      auto mvUbo = device_->createBuffer({.purpose = rhi::BufferPurpose::Uniform,
+                                          .sizeBytes = sizeof(MotionCameraUniformGpu),
+                                          .debugName = ATL_DEBUG_NAME("deferred_motion_camera_ubo"),
+                                          .allocation = &budget});
+      if (mvUbo.isOk()) {
+        const std::uint64_t mvUboBytes = budget.committedBytes;
+        charge();
+        target.motion.target = std::move(mvTarget.value());
+        target.motion.cameraUniform = std::move(mvUbo.value());
+        target.motion.bytes = mvTargetBytes + mvUboBytes;
+      }
+    }
+  }
 
   if (ao != DeferredAoDepth::None) {
     const auto aoRoom = std::min<std::uint64_t>(aoBudget, room - target.imageBytes);
@@ -501,6 +654,115 @@ std::string_view SceneRenderPipeline::buildDeferredTargets(DeferredTargets& targ
     if (!target.copy) return "variant-copy";
   }
   return "";
+}
+
+rhi::Pipeline* SceneRenderPipeline::resolveDeferredMotionPipeline(DeferredMotionResources& motion,
+                                                                  const DrawItem& item) {
+  if (!motion.ready() || item.mesh == nullptr || item.material == nullptr) return nullptr;
+  if (!motion.shadersLoaded) {
+    motion.shadersLoaded = true;
+    const auto* rigidArt = shaders_.findArtifact("deferred/motion_vectors_rigid");
+    const auto* maskArt = shaders_.findArtifact("deferred/motion_vectors_rigid_mask");
+    const auto* skinArt = shaders_.findArtifact("deferred/motion_vectors_skinned");
+    if (!rigidArt || !maskArt || !skinArt) return nullptr;
+    motion.rigidVertSpirv = readShaderWords(rigidArt->vertexSpirv);
+    motion.rigidFragSpirv = readShaderWords(rigidArt->fragmentSpirv);
+    motion.maskFragSpirv = readShaderWords(maskArt->fragmentSpirv);
+    motion.skinnedVertSpirv = readShaderWords(skinArt->vertexSpirv);
+  }
+  const bool skinned = item.skinBuffer != nullptr;
+  const auto& vertWords = skinned ? motion.skinnedVertSpirv : motion.rigidVertSpirv;
+  if (vertWords.empty() || motion.rigidFragSpirv.empty()) return nullptr;
+
+  const Material& mat = *item.material;
+  const std::optional<std::uint32_t> uvOff = item.mesh->uvOffsetBytes();
+  const bool alphaMask = mat.alphaMode() == MaterialAlphaMode::Mask && mat.sampledTexture() != nullptr &&
+                         mat.sampler() != nullptr && uvOff.has_value() && !motion.maskFragSpirv.empty();
+  const auto& fragWords = alphaMask ? motion.maskFragSpirv : motion.rigidFragSpirv;
+
+  std::uint32_t stride = item.mesh->vertexStrideBytes();
+  if (stride == 0U) {
+    switch (mat.pushConstantLayout()) {
+      case MaterialPushConstantLayout::ObjectToWorldOnly:
+        stride = mat.isLitTextured()
+                     ? shaders_.litTextured.layout.strideBytes
+                     : (mat.sampledTexture() ? shaders_.unlitTextured.layout.strideBytes
+                                             : shaders_.minimalMesh.layout.strideBytes);
+        break;
+      case MaterialPushConstantLayout::PbrDirectLit:
+        stride = mat.normalMapTexture()
+                     ? shaders_.pbrIblNormalMap.layout.strideBytes
+                     : (shaders_.pbrIbl.layout.strideBytes ? shaders_.pbrIbl.layout.strideBytes
+                                                           : shaders_.pbrDirectLit.layout.strideBytes);
+        break;
+      case MaterialPushConstantLayout::PbrClearcoat:
+        stride = mat.normalMapTexture() ? shaders_.pbrClearcoatIblNormalMap.layout.strideBytes
+                                        : shaders_.pbrClearcoatIbl.layout.strideBytes;
+        break;
+      case MaterialPushConstantLayout::PbrSheen:
+        stride = mat.normalMapTexture() ? shaders_.pbrSheenIblNormalMap.layout.strideBytes
+                                        : shaders_.pbrSheenIbl.layout.strideBytes;
+        break;
+      case MaterialPushConstantLayout::PbrAnisotropic:
+        stride = mat.normalMapTexture() ? shaders_.pbrAnisotropicIblNormalMap.layout.strideBytes
+                                        : shaders_.pbrAnisotropicIbl.layout.strideBytes;
+        break;
+      case MaterialPushConstantLayout::PbrTerrainSplat:
+        stride = shaders_.pbrTerrainSplatIbl.layout.strideBytes;
+        break;
+    }
+  }
+  if (stride < 3U * sizeof(float)) return nullptr;
+  const std::uint32_t uvOffset = uvOff.value_or(0U);
+
+  const MotionPipelineKey key{
+      .strideBytes = stride,
+      .uvOffsetBytes = uvOffset,
+      .skinned = skinned,
+      .alphaMask = alphaMask,
+      .texture = alphaMask ? mat.sampledTexture() : nullptr,
+      .sampler = alphaMask ? mat.sampler() : nullptr,
+      .cullMode = rhi::CullMode::None,
+  };
+  auto [it, inserted] = motion.pipelines.try_emplace(key);
+  if (inserted) {
+    rhi::VertexInputLayout layout{
+        .strideBytes = stride,
+        .attributes =
+            {
+                {.location = 0, .offsetBytes = 0, .format = rhi::VertexAttributeFormat::Float3},
+                {.location = 1, .offsetBytes = uvOffset, .format = rhi::VertexAttributeFormat::Float2},
+            },
+    };
+    if (skinned) {
+      layout.secondaryVertexStrideBytes = 24U;
+      layout.secondaryVertexAttributes = {
+          {.location = 9, .offsetBytes = 0, .format = rhi::VertexAttributeFormat::Uint16x4},
+          {.location = 10, .offsetBytes = 8, .format = rhi::VertexAttributeFormat::Float4},
+      };
+    }
+    auto created = device_->createPipeline({
+        .vertexShader = {vertWords.data(), vertWords.size()},
+        .fragmentShader = {fragWords.data(), fragWords.size()},
+        .vertexInputLayout = layout,
+        .colorFormat = rhi::HdrFormat::Rg16Float,
+        .depthFormat = rhi::DepthFormat::D32Sfloat,
+        .pushConstantSizeBytes = sizeof(MotionDrawPushConstants),
+        .sampledTextureBindingCount = alphaMask ? 1U : 0U,
+        .hasCameraUniformBinding = true,
+        .hasDepthAttachment = true,
+        .depthWriteEnabled = false,
+        .depthTestEnabled = true,
+        .depthCompareOp = rhi::DepthCompareOp::LessOrEqual,
+        .colorBlendMode = rhi::ColorBlendMode::Disabled,
+        .cullMode = rhi::CullMode::None,
+        .hasVertexStorageBuffer = skinned,
+        .debugName = ATL_DEBUG_NAME(skinned ? (alphaMask ? "deferred_motion_skinned_mask" : "deferred_motion_skinned")
+                                            : (alphaMask ? "deferred_motion_rigid_mask" : "deferred_motion_rigid")),
+    });
+    if (created.isOk()) it->second = std::move(created.value());
+  }
+  return it->second.get();
 }
 
 bool SceneRenderPipeline::restoreForwardMaterials(SceneRenderView& view) {
@@ -695,8 +957,10 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
     }
     DeferredTargets candidate;
     const auto candidateRoom = kDeferredPeakBudget - std::min(retainedDepthBytes, kDeferredPeakBudget);
+    const bool wantsMotion = effects.temporalAntialiasing || ao != DeferredAoDepth::None || wantsSpecularGi ||
+                             wantsProbeSurfel;
     refusal = buildDeferredTargets(candidate, extent, blend, lighting, candidateRoom, false, ao,
-                                   view.ordinaryDepthBytes);
+                                   view.ordinaryDepthBytes, wantsMotion);
     TemporalResources candidateTemporal;
     if (refusal.empty() && effects.temporalAntialiasing) {
       const auto room = std::min(kDeferredTemporalBudget, candidateRoom - candidate.imageBytes);

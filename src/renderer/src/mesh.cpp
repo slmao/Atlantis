@@ -14,11 +14,26 @@ namespace atlantis::renderer {
 
 Mesh::Mesh(std::unique_ptr<atlantis::rhi::Buffer> vertexBuffer, std::unique_ptr<atlantis::rhi::Buffer> indexBuffer,
            std::uint32_t indexCount, std::array<float, 3> localBoundsCentre,
-           std::optional<MeshLocalBounds> localBounds, std::vector<MeshIndexBounds> indexBounds) noexcept
+           std::optional<MeshLocalBounds> localBounds, std::vector<MeshIndexBounds> indexBounds,
+           std::uint32_t vertexStrideBytes, std::optional<std::uint32_t> uvOffsetBytes) noexcept
     : vertexBuffer_(std::move(vertexBuffer)),
       indexBuffer_(std::move(indexBuffer)),
       indexCount_(indexCount),
-      localBoundsCentre_(localBoundsCentre), localBounds_(localBounds), indexBounds_(std::move(indexBounds)) {}
+      localBoundsCentre_(localBoundsCentre),
+      localBounds_(localBounds),
+      indexBounds_(std::move(indexBounds)),
+      vertexStrideBytes_(vertexStrideBytes),
+      uvOffsetBytes_(uvOffsetBytes) {}
+
+static std::optional<std::uint32_t> extractUvOffsetBytes(const atlantis::rhi::VertexInputLayout& layout) noexcept {
+  for (const auto& attr : layout.attributes) {
+    if (attr.location == 1U && attr.format == atlantis::rhi::VertexAttributeFormat::Float2 &&
+        attr.offsetBytes + 2U * sizeof(float) <= layout.strideBytes) {
+      return attr.offsetBytes;
+    }
+  }
+  return std::nullopt;
+}
 
 static std::optional<MeshLocalBounds> computeLocalBounds(const atlantis::rhi::VertexInputLayout& layout,
                                                         const void* vertexData, std::size_t vertexDataSizeBytes) {
@@ -139,7 +154,8 @@ atlantis::Result<Mesh, CreateMeshError> createMesh(atlantis::rhi::Device& device
   std::memcpy(indexBuffer->mappedData(), indices, indexDataSizeBytes);
 
   return ResultT::Ok(Mesh(std::move(vertexBuffer), std::move(indexBuffer), indexCount, centre(localBounds), localBounds,
-      buildIndexBounds(layout, vertexData, vertexDataSizeBytes, indices, indexCount, localBounds)));
+      buildIndexBounds(layout, vertexData, vertexDataSizeBytes, indices, indexCount, localBounds),
+      layout.strideBytes, extractUvOffsetBytes(layout)));
 }
 
 
@@ -183,7 +199,8 @@ atlantis::Result<Mesh, CreateMeshError> createMesh(atlantis::rhi::Device& device
   std::memcpy(indexBuffer->mappedData(), indices, indexDataSizeBytes);
 
   return ResultT::Ok(Mesh(std::move(vertexBuffer), std::move(indexBuffer), indexCount, centre(localBounds), localBounds,
-      buildIndexBounds(layout, vertexData, vertexDataSizeBytes, indices, indexCount, localBounds)));
+      buildIndexBounds(layout, vertexData, vertexDataSizeBytes, indices, indexCount, localBounds),
+      layout.strideBytes, extractUvOffsetBytes(layout)));
 }
 
 }  // namespace atlantis::renderer

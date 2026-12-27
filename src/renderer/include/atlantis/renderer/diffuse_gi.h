@@ -669,7 +669,8 @@ struct ProbeWorldGiResources {
                                                  const std::array<float, 3>& camWorldPos,
                                                  std::uint64_t sceneGeneration = 0,
                                                  float constantOverride = -1.0f,
-                                                 float surfelBlendScale = 1.0f) const noexcept;
+                                                 float surfelBlendScale = 1.0f,
+                                                 bool hasMotionVectors = false) const noexcept;
   [[nodiscard]] WorldProbeParamsGpu makeSceneParams(bool hasSkyEnv, float temporalBlend = 0.75f,
                                                     float constantOverride = -1.0f) const noexcept;
   [[nodiscard]] WorldProbeParamsGpu makeFarSceneParams(bool hasSkyEnv, float temporalBlend = 0.80f,
@@ -828,7 +829,8 @@ struct SpecularGiResources {
                                                const std::array<float, 3>& camWorldPos, float exposureScale,
                                                bool hasSurfaceCache, bool hasFarCascade, bool hasSkyEnv,
                                                bool historyValid, bool colorHistoryValid,
-                                               float constantOverride = -1.0f) const noexcept;
+                                               float constantOverride = -1.0f,
+                                               bool hasMotionVectors = false) const noexcept;
 
   [[nodiscard]] SpecularComposePush makeComposePush(const std::array<float, 16>& projection, bool hasEnv, bool hasAo,
                                                     bool blackSky,

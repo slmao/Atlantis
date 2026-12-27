@@ -220,6 +220,9 @@ void AnimationHost::clear() noexcept {
   lastSharedPalettePartCount_ = 0;
   jointPaletteBuffer_.reset();
   jointPaletteCapacityJoints_ = 0;
+  dynamicHalfCapacityJoints_ = 0;
+  dynamicHalfIndex_ = 0;
+  prevPaletteOffsetsSynced_ = true;
 }
 
 void AnimationHost::removeEntity(atlantis::world::ecs::EntityId entity) noexcept {
@@ -1822,9 +1825,35 @@ void AnimationHost::stepAnimations(atlantis::world::BakedScene& scene, float del
 }
 
 atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& device) {
-  if (staticPaletteNeedsCompaction_) compactStaticPalette();
+  bool historyInvalidated = false;
+  if (staticPaletteNeedsCompaction_) {
+    compactStaticPalette();
+    historyInvalidated = true;
+  }
   if (animators_.empty() && previewOverrides_.empty()) return nullptr;
-  if (!paletteDirty_ && jointPaletteBuffer_ != nullptr) return jointPaletteBuffer_.get();
+  if (!paletteDirty_ && jointPaletteBuffer_ != nullptr) {
+    if (!prevPaletteOffsetsSynced_) {
+      for (auto& [_, anim] : animators_) {
+        anim.prevResolvedJointBase = anim.resolvedJointBase;
+        anim.hasPrevResolvedJointBase = true;
+      }
+      for (auto& [_, pv] : previewOverrides_) {
+        pv.prevResolvedJointBase = pv.resolvedJointBase;
+        pv.hasPrevResolvedJointBase = true;
+      }
+      for (auto& [_, rig] : characterRigs_) {
+        for (auto& part : rig.parts) {
+          part.prevResolvedJointBase = part.resolvedJointBase;
+          part.hasPrevResolvedJointBase = true;
+        }
+      }
+      for (auto& [_, entry] : partSkinBindings_) {
+        entry.prevResolvedJointBase = entry.resolvedJointBase;
+      }
+      prevPaletteOffsetsSynced_ = true;
+    }
+    return jointPaletteBuffer_.get();
+  }
 
   for (auto& [meshAsset, counts] : scratchMeshCounts_) {
     counts = {};
@@ -1897,7 +1926,14 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
   }
 
   const std::uint32_t staticJointCount = static_cast<std::uint32_t>(staticPaletteHost_.size());
-  const std::uint32_t totalJointsNeeded = staticJointCount + dynamicJointsNeeded;
+  if (staticPaletteDirty_) historyInvalidated = true;
+  if (dynamicJointsNeeded > dynamicHalfCapacityJoints_) {
+    std::uint32_t nextHalf = dynamicHalfCapacityJoints_ > 0U ? dynamicHalfCapacityJoints_ : 256U;
+    while (nextHalf < dynamicJointsNeeded) nextHalf *= 2U;
+    dynamicHalfCapacityJoints_ = nextHalf;
+    historyInvalidated = true;
+  }
+  const std::uint32_t totalJointsNeeded = staticJointCount + 2U * dynamicHalfCapacityJoints_;
   if (totalJointsNeeded == 0) {
     paletteDirty_ = false;
     return jointPaletteBuffer_.get();
@@ -1916,12 +1952,24 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
     jointPaletteBuffer_ = std::move(created.value());
     jointPaletteCapacityJoints_ = newCap;
     if (staticJointCount > 0) staticPaletteDirty_ = true;
+    historyInvalidated = true;
   }
 
   auto* mapped = static_cast<SkinMatrix3x4*>(jointPaletteBuffer_->mappedData());
   if (staticPaletteDirty_ && staticJointCount > 0) {
     std::memcpy(mapped, staticPaletteHost_.data(), static_cast<std::size_t>(staticJointCount) * sizeof(SkinMatrix3x4));
     staticPaletteDirty_ = false;
+  }
+
+  if (historyInvalidated) {
+    dynamicHalfIndex_ = 0U;
+    for (auto& [_, anim] : animators_) anim.hasPrevResolvedJointBase = false;
+    for (auto& [_, pv] : previewOverrides_) pv.hasPrevResolvedJointBase = false;
+    for (auto& [_, rig] : characterRigs_) {
+      for (auto& part : rig.parts) part.hasPrevResolvedJointBase = false;
+    }
+  } else {
+    dynamicHalfIndex_ = 1U - dynamicHalfIndex_;
   }
 
   ++partBindingGeneration_;
@@ -1933,13 +1981,15 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
   lastCrowdCachedEntityCount_ = 0;
   lastSharedPalettePartCount_ = 0;
 
-  std::uint32_t dynamicCursor = staticJointCount;
-  auto writeRigParts = [&](CharacterRig& rig, std::uint32_t primaryBase,
+  std::uint32_t dynamicCursor = staticJointCount + dynamicHalfIndex_ * dynamicHalfCapacityJoints_;
+  auto writeRigParts = [&](CharacterRig& rig, std::uint32_t primaryBase, std::uint32_t primaryPrevBase,
                            std::span<const std::array<float, 16>> primaryGlobals) {
     for (CharacterRigPart& part : rig.parts) {
       if (part.sharePrimaryPalette) {
+        part.prevResolvedJointBase = primaryPrevBase;
         part.resolvedJointBase = primaryBase;
-        partSkinBindings_[part.entity] = {part.meshAsset, primaryBase, partBindingGeneration_};
+        part.hasPrevResolvedJointBase = true;
+        partSkinBindings_[part.entity] = {part.meshAsset, primaryBase, primaryPrevBase, partBindingGeneration_};
         ++lastSharedPalettePartCount_;
       } else if (const auto pResIt = meshResources_.find(part.meshAsset);
                  pResIt != meshResources_.end() && pResIt->second.skin.has_value()) {
@@ -1957,8 +2007,12 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
             dst[j] = SkinMatrix3x4{};
           }
         }
+        const std::uint32_t prevPartBase =
+            (part.hasPrevResolvedJointBase && !historyInvalidated) ? part.resolvedJointBase : dynamicCursor;
+        part.prevResolvedJointBase = prevPartBase;
         part.resolvedJointBase = dynamicCursor;
-        partSkinBindings_[part.entity] = {part.meshAsset, dynamicCursor, partBindingGeneration_};
+        part.hasPrevResolvedJointBase = true;
+        partSkinBindings_[part.entity] = {part.meshAsset, dynamicCursor, prevPartBase, partBindingGeneration_};
         dynamicCursor += pJoints;
       }
     }
@@ -1980,9 +2034,13 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
       if (globals != nullptr) {
         writeSkinPaletteFromGlobals(*res.skin, *globals, mapped + primaryBase);
         ++lastActiveRootCount_;
+        const std::uint32_t prevBase =
+            (anim.hasPrevResolvedJointBase && !historyInvalidated) ? anim.resolvedJointBase : primaryBase;
+        anim.prevResolvedJointBase = prevBase;
         anim.resolvedJointBase = primaryBase;
+        anim.hasPrevResolvedJointBase = true;
         dynamicCursor += primaryJointCount;
-        writeRigParts(rigIt->second, primaryBase, *globals);
+        writeRigParts(rigIt->second, primaryBase, prevBase, *globals);
       }
       continue;
     }
@@ -1997,7 +2055,11 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
           (range.frameCount > 1U) ? static_cast<std::uint32_t>(std::lround(u * static_cast<float>(range.frameCount - 1U)))
                                   : 0U;
       if (frameIdx >= range.frameCount) frameIdx = range.frameCount - 1U;
-      anim.resolvedJointBase = range.baseJointOffset + frameIdx * res.crowdCache.jointCount;
+      const std::uint32_t newBase = range.baseJointOffset + frameIdx * res.crowdCache.jointCount;
+      anim.prevResolvedJointBase =
+          (anim.hasPrevResolvedJointBase && !historyInvalidated) ? anim.resolvedJointBase : newBase;
+      anim.resolvedJointBase = newBase;
+      anim.hasPrevResolvedJointBase = true;
       ++lastCrowdCachedEntityCount_;
     } else {
       const std::uint32_t jCount = static_cast<std::uint32_t>(res.skin->joints.size());
@@ -2005,7 +2067,10 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
       if (globals != nullptr) {
         writeSkinPaletteFromGlobals(*res.skin, *globals, mapped + dynamicCursor);
         ++lastActiveRootCount_;
+        anim.prevResolvedJointBase =
+            (anim.hasPrevResolvedJointBase && !historyInvalidated) ? anim.resolvedJointBase : dynamicCursor;
         anim.resolvedJointBase = dynamicCursor;
+        anim.hasPrevResolvedJointBase = true;
         dynamicCursor += jCount;
       }
     }
@@ -2023,14 +2088,19 @@ atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& d
     const std::uint32_t primaryBase = dynamicCursor;
     writeSkinPaletteFromGlobals(*res.skin, *globals, mapped + primaryBase);
     ++lastActiveRootCount_;
+    const std::uint32_t prevBase =
+        (pv.hasPrevResolvedJointBase && !historyInvalidated) ? pv.resolvedJointBase : primaryBase;
+    pv.prevResolvedJointBase = prevBase;
     pv.resolvedJointBase = primaryBase;
+    pv.hasPrevResolvedJointBase = true;
     dynamicCursor += primaryJointCount;
     if (const auto rigIt = characterRigs_.find(entity); rigIt != characterRigs_.end()) {
-      writeRigParts(rigIt->second, primaryBase, *globals);
+      writeRigParts(rigIt->second, primaryBase, prevBase, *globals);
     }
   }
 
   paletteDirty_ = false;
+  prevPaletteOffsetsSynced_ = false;
   frameStatsExplicitlyStarted_ = false;
   paletteCompletedSinceReset_ = true;
   return jointPaletteBuffer_.get();

@@ -2762,6 +2762,7 @@ void RuntimeApplication::runFrame() {
         const EntitySkinBinding skinBinding = animationHost_.skinBindingForEntity(renderable.entity);
         item.skinBuffer = skinBinding.skinBuffer;
         item.skinJointPaletteOffset = skinBinding.jointPaletteOffset;
+        item.prevSkinJointPaletteOffset = skinBinding.prevJointPaletteOffset;
       }
       if (lodHost_.hasGroups()) {
         lodHost_.attachToDrawItem(renderable.entity, renderable.renderable.meshAsset, item, /*trackHysteresis=*/true);
@@ -2769,8 +2770,7 @@ void RuntimeApplication::runFrame() {
       if (windHost_.hasProfiles()) {
         windHost_.attachToDrawItem(renderable.renderable.meshAsset, item, &lodHost_);
       }
-      if (item.skinBuffer == nullptr &&
-          resolvedMaterial->alphaMode() != renderer::MaterialAlphaMode::Blend &&
+      if (resolvedMaterial->alphaMode() != renderer::MaterialAlphaMode::Blend &&
           resolvedMaterial->alphaMode() != renderer::MaterialAlphaMode::Additive) {
         item.dynamicBodyId =
             (static_cast<std::uint64_t>(renderable.entity.generation() & 0xFFFFFFFFULL) << 32U) |

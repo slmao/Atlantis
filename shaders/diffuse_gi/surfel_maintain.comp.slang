@@ -9,6 +9,12 @@
 [[vk::binding(4, 0)]] RWStructuredBuffer<uint> surfelMeta;
 [[vk::binding(5, 0)]] RWStructuredBuffer<uint> surfelTileScratch;
 [[vk::binding(6, 0)]] StructuredBuffer<SurfelDynamicBodyGpu> dynamicBodies;
+[[vk::binding(7, 0)]] Sampler2D<float> sceneDepth;
+[[vk::binding(8, 0)]] Sampler2D<float2> motionVectors;
+
+float surfelLinearViewDepth(SurfelParams sp, float hwDepth) {
+    return sp.projection.w / (hwDepth + sp.projection.z);
+}
 
 float4 computeMaintainSafeOrigin(WorldProbeParams wp, float3 anchorPos, float3 geoN, float maxBias,
                                  bool isDynamicBody) {
@@ -296,19 +302,58 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 }
             }
 
-            // Spec 0326 R3: Immediately recycle unattached front-facing surfels floating in empty air strictly in front
-            // of their center tile's nearest opaque depth (or sky), without touching occluded behind-wall surfels.
-            if (bodySlot == 0u && !anyDepthTile && tilesX > 0u && tilesY > 0u) {
-                uint cTx = min(uint(max(centerPx.x, 0.0)) >> 4u, tilesX - 1u);
-                uint cTy = min(uint(max(centerPx.y, 0.0)) >> 4u, tilesY - 1u);
-                uint cDb = depthBase + (cTy * tilesX + cTx) * 4u;
-                uint cValid = surfelTileScratch[cDb + 3u];
-                float cZMin = asfloat(surfelTileScratch[cDb + 0u]);
+            // Spec 0326 R3 + Spec 0332 R5: Recycle unattached front-facing surfels floating in empty air or on
+            // strongly deforming skinned surfaces (per-pixel 3x3 depth + motion catches intra-tile limb motion).
+            if (bodySlot == 0u && tilesX > 0u && tilesY > 0u) {
                 float3 toCam = sp.camWorldPosAndBias.xyz - s.posAndRadius.xyz;
                 float camDist = length(toCam);
                 bool frontFacing = dot(sN, toCam) > (0.20 * camDist);
                 float emptyMargin = max(0.08 * zView, 0.08);
-                if (frontFacing && (cValid == 0u || (zView + halfDepth + emptyMargin) < cZMin)) {
+                bool recycleDynamicEmpty = false;
+                if (!anyDepthTile && frontFacing) {
+                    uint cTx = min(uint(max(centerPx.x, 0.0)) >> 4u, tilesX - 1u);
+                    uint cTy = min(uint(max(centerPx.y, 0.0)) >> 4u, tilesY - 1u);
+                    uint cDb = depthBase + (cTy * tilesX + cTx) * 4u;
+                    uint cValid = surfelTileScratch[cDb + 3u];
+                    float cZMin = asfloat(surfelTileScratch[cDb + 0u]);
+                    recycleDynamicEmpty = (cValid == 0u) || ((zView + halfDepth + emptyMargin) < cZMin);
+                }
+                if (!recycleDynamicEmpty && (flags & kSurfelFrameFlagHasMotionVectors) != 0u && frontFacing) {
+                    int2 ext = int2(sp.screenAndTiles.xy);
+                    int2 px = clamp(int2(centerPx), int2(0), ext - 1);
+                    float minZ3x3 = 1e9;
+                    [unroll] for (int dy = -1; dy <= 1; ++dy) {
+                        [unroll] for (int dx = -1; dx <= 1; ++dx) {
+                            int2 q = clamp(px + int2(dx, dy), int2(0), ext - 1);
+                            float qd = sceneDepth.Load(int3(q, 0));
+                            if (qd < 1.0) {
+                                float qz = surfelLinearViewDepth(sp, qd);
+                                if (isfinite(qz) && qz > 0.0) minZ3x3 = min(minZ3x3, qz);
+                            }
+                        }
+                    }
+                    if ((zView + halfDepth + emptyMargin) < minZ3x3) {
+                        recycleDynamicEmpty = true;
+                    } else {
+                        float2 mv = motionVectors.Load(int3(px, 0));
+                        if (isfinite(mv.x) && isfinite(mv.y) && mv.x > -2.5) {
+                            float cd = sceneDepth.Load(int3(px, 0));
+                            float cz = (cd < 1.0) ? surfelLinearViewDepth(sp, cd) : 1e9;
+                            if (abs(zView - cz) <= emptyMargin + halfDepth) {
+                                float mvPx = length(mv * float2(ext));
+                                if (mvPx > 3.5) {
+                                    recycleDynamicEmpty = true;
+                                } else if (mvPx > 1.0) {
+                                    state |= kSurfelFlagNearDynamic;
+                                    nearDynamic = true;
+                                    needsUpdate = true;
+                                    queueUrgent = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if (recycleDynamicEmpty) {
                     s.posAndRadius.w = 0.0;
                     s.geomAndState.y = 0u;
                     surfelPool[id] = s;

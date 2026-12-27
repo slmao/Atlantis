@@ -64,7 +64,7 @@ bool SpecularGiResources::prepare(rhi::Device& device, const RenderPipelineShade
 
   const auto caps = device.computeCapabilities();
   if (!caps.supported || caps.maxPerStageDescriptorStorageBuffers < 11U ||
-      caps.maxPerStageDescriptorSampledImages < 5U) {
+      caps.maxPerStageDescriptorSampledImages < 6U) {
     refusal = "specular-gi-unsupported";
     return false;
   }
@@ -86,7 +86,7 @@ bool SpecularGiResources::prepare(rhi::Device& device, const RenderPipelineShade
     return false;
   }
 
-  const std::array<rhi::ComputeBindingDesc, 16> traceBindings = {{
+  const std::array<rhi::ComputeBindingDesc, 17> traceBindings = {{
       {.binding = 0, .type = rhi::ComputeDescriptorType::SampledTexture},
       {.binding = 1, .type = rhi::ComputeDescriptorType::SampledTexture},
       {.binding = 2, .type = rhi::ComputeDescriptorType::SampledTexture},
@@ -103,6 +103,7 @@ bool SpecularGiResources::prepare(rhi::Device& device, const RenderPipelineShade
       {.binding = 13, .type = rhi::ComputeDescriptorType::StorageBuffer},
       {.binding = 14, .type = rhi::ComputeDescriptorType::StorageBuffer},
       {.binding = 15, .type = rhi::ComputeDescriptorType::StorageBuffer},
+      {.binding = 16, .type = rhi::ComputeDescriptorType::SampledTexture},
   }};
   auto trPipe = device.createComputePipeline({
       .computeShader = {.spirvWords = traceWords.data(), .wordCount = traceWords.size()},
@@ -339,14 +340,15 @@ SpecularGiParamsGpu SpecularGiResources::makeParams(const std::array<float, 16>&
                                                     const std::array<float, 3>& camWorldPos, float exposureScale,
                                                     bool hasSurfaceCache, bool hasFarCascade, bool hasSkyEnv,
                                                     bool historyValid, bool colorHistoryValid,
-                                                    float constantOverride) const noexcept {
+                                                    float constantOverride, bool hasMotionVectors) const noexcept {
   const bool effectiveHistory = historyValid && hasPreviousViewProj && !resetHistoryPending;
   const std::uint32_t flags = (hasSurfaceCache ? (1U << 0U) : 0U) |
                               (hasFarCascade ? (1U << 1U) : 0U) |
                               (hasSkyEnv ? (1U << 2U) : 0U) |
                               (effectiveHistory ? (1U << 3U) : 0U) |
                               (colorHistoryValid ? (1U << 4U) : 0U) |
-                              (resetHistoryPending ? (1U << 5U) : 0U);
+                              (resetHistoryPending ? (1U << 5U) : 0U) |
+                              (hasMotionVectors ? (1U << 6U) : 0U);
   return SpecularGiParamsGpu{
       .prevViewProj = hasPreviousViewProj ? previousViewProj : multiply4x4(proj, view),
       .prevClipFromCurrentView = prevClipFromCurrView,

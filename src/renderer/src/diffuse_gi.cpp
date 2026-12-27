@@ -579,7 +579,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
         {.binding = 2, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 3, .type = rhi::ComputeDescriptorType::StorageBuffer},
     }};
-    const std::array<rhi::ComputeBindingDesc, 7> maintBindings = {{
+    const std::array<rhi::ComputeBindingDesc, 9> maintBindings = {{
         {.binding = 0, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 1, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 2, .type = rhi::ComputeDescriptorType::StorageBuffer},
@@ -587,6 +587,8 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
         {.binding = 4, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 5, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 6, .type = rhi::ComputeDescriptorType::StorageBuffer},
+        {.binding = 7, .type = rhi::ComputeDescriptorType::SampledTexture},
+        {.binding = 8, .type = rhi::ComputeDescriptorType::SampledTexture},
     }};
     const std::array<rhi::ComputeBindingDesc, 4> prefixBindings = {{
         {.binding = 0, .type = rhi::ComputeDescriptorType::StorageBuffer},
@@ -600,7 +602,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
         {.binding = 2, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 3, .type = rhi::ComputeDescriptorType::StorageBuffer},
     }};
-    const std::array<rhi::ComputeBindingDesc, 11> spawnBindings = {{
+    const std::array<rhi::ComputeBindingDesc, 12> spawnBindings = {{
         {.binding = 0, .type = rhi::ComputeDescriptorType::SampledTexture},
         {.binding = 1, .type = rhi::ComputeDescriptorType::SampledTexture},
         {.binding = 2, .type = rhi::ComputeDescriptorType::SampledTexture},
@@ -612,6 +614,7 @@ bool ProbeWorldGiResources::prepare(rhi::Device& device, const RenderPipelineSha
         {.binding = 8, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 9, .type = rhi::ComputeDescriptorType::StorageBuffer},
         {.binding = 10, .type = rhi::ComputeDescriptorType::StorageBuffer},
+        {.binding = 11, .type = rhi::ComputeDescriptorType::SampledTexture},
     }};
     const std::array<rhi::ComputeBindingDesc, 13> lightBindings = {{
         {.binding = 0, .type = rhi::ComputeDescriptorType::SampledTexture},
@@ -1553,7 +1556,7 @@ SurfelParamsGpu ProbeWorldGiResources::makeSurfelParams(const std::array<float, 
                                                         const std::array<float, 16>& projection,
                                                         const std::array<float, 3>& camWorldPos,
                                                         std::uint64_t sceneGeneration, float constantOverride,
-                                                        float surfelBlendScale) const noexcept {
+                                                        float surfelBlendScale, bool hasMotionVectors) const noexcept {
   const float voxelH = (2.0f * config.maxHalfExtent()) / static_cast<float>(std::max(config.romaResolution, 1U));
   const bool initialWarmup = surfelResetPending || frameIndex < 4U;
   const bool relightBoost = !initialWarmup && surfelRelightBoostFrames > 0U;
@@ -1565,7 +1568,7 @@ SurfelParamsGpu ProbeWorldGiResources::makeSurfelParams(const std::array<float, 
       initialWarmup ? maxUpdates : (relightBoost ? 512U : ((maxUpdates * 3U) / 4U));
   const std::uint32_t flags = (surfelResetPending ? 1U : 0U) | (surfelFreezeSpawn ? 2U : 0U) |
                               (surfelCosineSupplement ? 4U : 0U) | (dynamicLightingActive ? 8U : 0U) |
-                              (surfelHasNewlyPromotedBodies ? 16U : 0U) |
+                              (surfelHasNewlyPromotedBodies ? 16U : 0U) | (hasMotionVectors ? 32U : 0U) |
                               (static_cast<std::uint32_t>(sceneGeneration & 0xFFULL) << 8U);
   return SurfelParamsGpu{
       .viewProj = multiply4x4(projection, view),
