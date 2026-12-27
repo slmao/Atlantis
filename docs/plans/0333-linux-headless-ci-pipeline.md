@@ -59,9 +59,9 @@ Implement Atlantis's automated Linux headless GitHub Actions CI pipeline (`.gith
 
 ## Verification Checklist
 
-- [ ] **R1 Governance & Docs:** `tools/ci/linux/check_docs_hygiene.sh` passes (`git diff --check`, `bash -n`, relative Markdown links); `atlantis_runtime --gate --applies` confirms `applies: false`.
-- [ ] **R2 Local WSL2 Script Parity:** `install_vulkan_sdk.sh` (temp prefix SHA-256 test), `run_tier1.sh`, `run_tier2.sh` (`VVL = 0`), and `run_tier3.sh` (`VVL = 0`, zero-SDK execution) all exit `0` on WSL2 Ubuntu 24.04 with `DISPLAY`/`WAYLAND_DISPLAY` unset.
-- [ ] **R3 Live GitHub Actions Green:** `.github/workflows/linux-ci.yml` passes all jobs (`classify`, `docs-hygiene`, `linux-debug-verify`, `linux-release-sdk`, `linux-ci-gate`) on GitHub-hosted `ubuntu-24.04` with `ATLANTIS_VVL_FATAL=1` (`VVL = 0`), verifying `ccache` + `FetchContent` + Vulkan SDK cache save/restore and runner disk headroom.
+- [x] **R1 Governance & Docs:** `tools/ci/linux/check_docs_hygiene.sh` passed live in GitHub Actions `Docs & Script Hygiene` (`12 s`, `git diff --check`, `bash -n`, LF-only check, relative Markdown links); `atlantis_runtime --gate --applies` confirmed `{"applies":false,"matched":[]}`.
+- [x] **R2 Local WSL2 Script Parity:** Verified `install_vulkan_sdk.sh` (cache-hit path), `run_tier2.sh` (`vulkan_backend_gpu`, `runtime_gpu`, `runtime_capi` 12/12, live CLI PNG self-replay SHA-256 `8ba8be12...`, `--vfx-preview`, `VVL = 0`), and `run_tier3.sh` verbatim (`VVL = 0`, zero-SDK execution) on WSL2 Ubuntu 24.04 (`DISPLAY`/`WAYLAND_DISPLAY` unset).
+- [x] **R3 Live GitHub Actions Green:** `.github/workflows/linux-ci.yml` passed all 5 jobs on GitHub-hosted `ubuntu-24.04` ([Run 52079724797](https://github.com/slmao/Atlantis/actions/runs/52079724797), `7m48s` wall time, `84 GB` free disk): `Classify Changes` (`8 s`), `Docs & Script Hygiene` (`12 s`), `Linux Debug (Tier 1 + Tier 2 Fatal VVL)` (`7m23s`: 2,558/2,558 Tier 1 + 10/10 `vulkan_backend_gpu` + 9/9 `runtime_gpu` + 12/12 `runtime_capi` + live CLI self-replay + VFX preview + 16/16 `image_regression *byte-identical*` + 8/8 C# Engine live, `VVL = 0` on `llvmpipe (LLVM 20.1.2, 256 bits)`), `Linux Release SDK (Tier 3 Relocated & Zero-SDK)` (`6m03s`: relocated `atlantis_doctor` `ok: true` / `1.26.0` / `dotnet 10.0.115`, `LinuxBlank`, `RuinsAdventure`, `TimedRacing`, zero-SDK execution, `VVL = 0`), and `Linux CI Gate` (`3 s`).
 
 ## Rollback Plan
 
