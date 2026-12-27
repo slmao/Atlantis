@@ -94,7 +94,7 @@ bool traceScreenSpaceSpecular(SpecularGiParams sp, int2 startPx, float3 centerVi
     float maxDist = max(sp.tuningAndProjOffY.x, 4.0);
     int baseSteps = int(clamp(sp.frameAndFlags.w, 8u, 24u));
     int kSteps = (roughness < 0.22) ? baseSteps : ((roughness < 0.38) ? min(baseSteps, 14) : min(baseSteps, 10));
-    int kBisect = (roughness < 0.22) ? 3 : 2;
+    int kBisect = (roughness < 0.08) ? 4 : ((roughness < 0.22) ? 3 : 2);
 
     float3 Vrec = normalize(-centerView);
     float ndvRec = max(dot(viewN, Vrec), 0.12);
@@ -114,7 +114,10 @@ bool traceScreenSpaceSpecular(SpecularGiParams sp, int2 startPx, float3 centerVi
     float duvLen = length(duv);
     if (duvLen < 1e-5) return false;
 
-    float maxUv = lerp(0.82, 0.14, smoothstep(0.0, 0.25, viewDir.z));
+    // Allow camera-facing smooth mirror rays to reach valid on-screen foreground/ceiling/floor reflections;
+    // rougher glossy rays keep tighter camera-facing UV bounds to preserve fast Bistro SSR cost.
+    float maxUv = (roughness < 0.14) ? lerp(0.92, 0.52, smoothstep(0.18, 0.80, viewDir.z))
+                                     : lerp(0.82, 0.18, smoothstep(0.0, 0.30, viewDir.z));
     float tClip = min(1.0, maxUv / duvLen);
     if (abs(duv.x) > 1e-6) {
         float tx = duv.x > 0.0 ? (0.998 - uv0.x) / duv.x : (0.002 - uv0.x) / duv.x;
@@ -173,7 +176,19 @@ bool traceScreenSpaceSpecular(SpecularGiParams sp, int2 startPx, float3 centerVi
             prevS = s;
             continue;
         }
-        if (prevBehind) break;
+        if (prevBehind) {
+            // Re-entry past a foreground silhouette (e.g. box in front of wall): require tight thickness and front-facing donor.
+            if (gap > fineThick) {
+                prevS = s;
+                continue;
+            }
+            float3 dN = decodeOctahedralNormal(sceneShading.Load(int3(px, 0)).xy);
+            if (!all(isfinite(dN)) || dot(specWorldToView(sp, dN), -viewDir) <= 0.05) {
+                prevS = s;
+                continue;
+            }
+            prevBehind = false;
+        }
 
         float lo = prevS;
         float hi = s;
@@ -365,7 +380,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         float ssrConf = 0.0;
         float ssrDist = sp.tuningAndProjOffY.x;
         if (ssrRoughGate > 0.02) {
-            float stepJitter = (roughness < 0.06) ? 0.0 : (frac(xi.x * 1.6180339 + xi.y * 2.7182818) - 0.5);
+            float stepJitter = (roughness < 0.12) ? 0.0 : (frac(xi.x * 1.6180339 + xi.y * 2.7182818) - 0.5);
             if (traceScreenSpaceSpecular(sp, fullPx, viewPos, viewN, viewR, roughness, maxVal, stepJitter,
                                          ssrRad, ssrConf, ssrDist)) {
                 ssrConf *= ssrRoughGate;
@@ -393,10 +408,33 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
             float hitT = 0.0;
 
             // Exact continuous per-ray bounded BOM-DDA for smooth/glossy off-screen reflections (roughness < 0.26)
-            // eliminates 16-axis ROMA directional Voronoi faceting on curved mirrors, falling back to ROMA-2Z on maxSteps.
+            // eliminates 16-axis ROMA directional Voronoi faceting on mirrors & brushed metals without slowing rough Bistro roads.
+            float3 cellSize = (2.0 * nearHalf) / float(n);
+            float cellH = max(max(cellSize.x, cellSize.y), cellSize.z);
             if (roughness < 0.26) {
                 RomaTraceHit ddaHit = traceBomDdaBounded(bomWords, nearCenter, nearHalf, n, wpc,
                                                          safeOrigin, worldR, 96u);
+                // Skip immediate curved-surface self-voxel hits (back-facing or same-surface pure-metal shell).
+                if (ddaHit.status == kTraceHit && ddaHit.tWorld < 1.6 * cellH && wp.surfaceCacheInfo.x > 0u) {
+                    float3 selfHitN;
+                    float4 selfProbe = lookupSurfaceCacheVoxelWithNormal(bomWords, columnOffsets, surfaceStatic,
+                                                                         surfaceLitRadiance, ddaHit.cell, n, wpc,
+                                                                         wp.surfaceCacheInfo.x, worldR, selfHitN);
+                    bool isSelfShell = (dot(selfHitN, -worldR) < -0.15) ||
+                                       (ddaHit.tWorld < 1.35 * cellH && dot(selfHitN, worldN) > 0.35);
+                    if (selfProbe.a > 0.01 && isSelfShell) {
+                        float3 skipOrig = safeOrigin + worldR * (ddaHit.tWorld + 0.75 * cellH);
+                        RomaTraceHit retryHit = traceBomDdaBounded(bomWords, nearCenter, nearHalf, n, wpc,
+                                                                   skipOrig, worldR, 72u);
+                        if (retryHit.status == kTraceHit) {
+                            float prevT = ddaHit.tWorld;
+                            ddaHit = retryHit;
+                            ddaHit.tWorld += prevT + 0.75 * cellH;
+                        } else if (retryHit.status == kTraceEscape || retryHit.status == kTraceOutside) {
+                            ddaHit = retryHit;
+                        }
+                    }
+                }
                 if (ddaHit.status == kTraceHit) {
                     hitVoxel = ddaHit.cell;
                     hitT = ddaHit.tWorld;
@@ -440,15 +478,34 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 }
             }
 
-            // Unified Surface Cache lookup with coplanar 2x2 sub-voxel tangent filtering on BOM-DDA mirror hits.
+            // Unified Surface Cache lookup with cone-adaptive coplanar tangent filtering on BOM-DDA hits.
             if (hasHitVoxel && wp.surfaceCacheInfo.x > 0u) {
                 float3 hitN;
                 float4 s = lookupSurfaceCacheVoxelWithNormal(bomWords, columnOffsets, surfaceStatic, surfaceLitRadiance,
                                                              hitVoxel, n, wpc, wp.surfaceCacheInfo.x, worldR, hitN);
                 if (s.a > 0.01) {
                     float3 filtRad = s.rgb;
-                    if (nearResolved && roughness < 0.26 && all(isfinite(hitN)) && dot(hitN, hitN) > 0.5) {
-                        float3 cellSize = (2.0 * nearHalf) / float(n);
+                    // On smooth mirror oblique 90-degree box-corner voxels (-0.55..-0.15), try front-facing neighbors.
+                    float hitFacing = dot(hitN, -worldR);
+                    if (roughness < 0.10 && hitFacing < -0.15 && hitFacing > -0.55) {
+                        float3 recSum = float3(0.0);
+                        float recW = 0.0;
+                        int3 cOffs[6] = { int3(1,0,0), int3(-1,0,0), int3(0,1,0), int3(0,-1,0), int3(0,0,1), int3(0,0,-1) };
+                        [unroll]
+                        for (int ci = 0; ci < 6; ++ci) {
+                            float3 cn;
+                            float4 cs = lookupSurfaceCacheVoxelWithNormal(bomWords, columnOffsets, surfaceStatic,
+                                                                          surfaceLitRadiance, hitVoxel + cOffs[ci],
+                                                                          n, wpc, wp.surfaceCacheInfo.x, worldR, cn);
+                            if (cs.a > 0.01 && dot(cn, -worldR) >= -0.10) {
+                                recSum += cs.rgb * cs.a;
+                                recW += cs.a;
+                            }
+                        }
+                        if (recW > 1e-4) filtRad = recSum / recW;
+                    }
+                    if (nearResolved && roughness < 0.26 && all(isfinite(hitN)) && dot(hitN, hitN) > 0.5 &&
+                        hitFacing >= -0.15) {
                         float3 hitPos = safeOrigin + worldR * hitT;
                         float3 g = (hitPos - (nearCenter - nearHalf)) / cellSize - 0.5;
                         float3 absN = abs(hitN);
@@ -464,28 +521,48 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                             axisA = int3(1, 0, 0); axisB = int3(0, 1, 0);
                             dA = g.x - float(hitVoxel.x); dB = g.y - float(hitVoxel.y);
                         }
-                        int sA = (dA >= 0.0) ? 1 : -1;
-                        int sB = (dB >= 0.0) ? 1 : -1;
-                        float wA = clamp(abs(dA), 0.0, 0.5);
-                        float wB = clamp(abs(dB), 0.0, 0.5);
-                        float w00 = (1.0 - wA) * (1.0 - wB);
-                        float3 sumR = s.rgb * w00;
-                        float sumW = w00;
-                        for (int tap = 1; tap < 4; ++tap) {
-                            int3 nbV = hitVoxel + ((tap & 1) != 0 ? axisA * sA : int3(0)) +
-                                                  ((tap & 2) != 0 ? axisB * sB : int3(0));
-                            float tw = ((tap & 1) != 0 ? wA : (1.0 - wA)) * ((tap & 2) != 0 ? wB : (1.0 - wB));
-                            if (tw <= 1e-4) continue;
-                            float3 nbN;
-                            float4 nbS = lookupSurfaceCacheVoxelWithNormal(bomWords, columnOffsets, surfaceStatic,
-                                                                           surfaceLitRadiance, nbV, n, wpc,
-                                                                           wp.surfaceCacheInfo.x, worldR, nbN);
-                            if (nbS.a > 0.01 && dot(nbN, hitN) > 0.70) {
-                                sumR += nbS.rgb * (tw * nbS.a);
-                                sumW += tw * nbS.a;
+                        if (roughness >= 0.12) {
+                            // Cone-radius 4-tap coplanar prefilter suppresses single-voxel variance on brushed/glossy reflectors.
+                            int stepV = clamp(int(round(hitT * roughness * 0.45 / max(cellH, 1e-3))), 1, 3);
+                            float3 sumR = s.rgb * 1.4;
+                            float sumW = 1.4;
+                            int3 offs[4] = { axisA * stepV, -axisA * stepV, axisB * stepV, -axisB * stepV };
+                            [unroll]
+                            for (int tap = 0; tap < 4; ++tap) {
+                                float3 nbN;
+                                float4 nbS = lookupSurfaceCacheVoxelWithNormal(bomWords, columnOffsets, surfaceStatic,
+                                                                               surfaceLitRadiance, hitVoxel + offs[tap],
+                                                                               n, wpc, wp.surfaceCacheInfo.x, worldR, nbN);
+                                if (nbS.a > 0.01 && dot(nbN, hitN) > 0.70) {
+                                    sumR += nbS.rgb * nbS.a;
+                                    sumW += nbS.a;
+                                }
                             }
+                            if (sumW > 1e-5) filtRad = sumR / sumW;
+                        } else {
+                            int sA = (dA >= 0.0) ? 1 : -1;
+                            int sB = (dB >= 0.0) ? 1 : -1;
+                            float wA = clamp(abs(dA), 0.0, 0.5);
+                            float wB = clamp(abs(dB), 0.0, 0.5);
+                            float w00 = (1.0 - wA) * (1.0 - wB);
+                            float3 sumR = s.rgb * w00;
+                            float sumW = w00;
+                            for (int tap = 1; tap < 4; ++tap) {
+                                int3 nbV = hitVoxel + ((tap & 1) != 0 ? axisA * sA : int3(0)) +
+                                                      ((tap & 2) != 0 ? axisB * sB : int3(0));
+                                float tw = ((tap & 1) != 0 ? wA : (1.0 - wA)) * ((tap & 2) != 0 ? wB : (1.0 - wB));
+                                if (tw <= 1e-4) continue;
+                                float3 nbN;
+                                float4 nbS = lookupSurfaceCacheVoxelWithNormal(bomWords, columnOffsets, surfaceStatic,
+                                                                               surfaceLitRadiance, nbV, n, wpc,
+                                                                               wp.surfaceCacheInfo.x, worldR, nbN);
+                                if (nbS.a > 0.01 && dot(nbN, hitN) > 0.70) {
+                                    sumR += nbS.rgb * (tw * nbS.a);
+                                    sumW += tw * nbS.a;
+                                }
+                            }
+                            if (sumW > 1e-5) filtRad = sumR / sumW;
                         }
-                        if (sumW > 1e-5) filtRad = sumR / sumW;
                     }
                     worldRad = specClampRadianceHsv(filtRad, maxVal);
                     worldConf = saturate(s.a);
@@ -507,6 +584,12 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                         worldSrc = kSpecHitFar;
                     }
                 }
+            }
+            // Indoor / black-sky scenes: escaped rays see true black rather than leaking studio sky IBL cubemaps.
+            if (worldSrc == kSpecHitSky && (flags & kSpecFlagHasSkyEnv) == 0u && nearResolved) {
+                worldRad = float3(0.0);
+                worldConf = 1.0;
+                worldDist = max(wp.volumeCenterAndHalf.w, 8.0);
             }
         }
 
@@ -564,7 +647,8 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                     UnpackedSpecSample cand = unpackSpecSample(prevSpecHistory[uint(prevHp.y) * halfW + uint(prevHp.x)]);
                     if (cand.age > 0u && cand.confidence > 0.01 && all(isfinite(cand.radiance))) {
                         float distRel = abs(cand.hitDist - currHitDist) / max(max(cand.hitDist, currHitDist), 0.5);
-                        bool distOk = (roughness >= 0.20) || (distRel < 0.45);
+                        // Glossy VNDF cones (roughness >= 0.14) legitimately vary hit distance per ray; never reset history on distRel.
+                        bool distOk = (roughness >= 0.14) || (distRel < 0.45);
                         if (distOk) {
                             prev = cand;
                             foundPrev = true;
@@ -577,26 +661,40 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         }
 
         if (foundPrev) {
-            uint nextAge = min(prev.age + 1u, 32u);
-            float minAlpha = lerp(0.18, 0.06, smoothstep(0.04, 0.30, roughness));
-            // Only boost alpha on sudden brightness jumps for deterministic mirrors; keep glossy Monte Carlo accumulation intact.
-            if (roughness < 0.10) {
-                float currLum = dot(currRad, float3(0.2126, 0.7152, 0.0722));
-                float prevLum = dot(prev.radiance, float3(0.2126, 0.7152, 0.0722));
-                float lumJump = abs(currLum - prevLum) / max(max(currLum, prevLum), 0.15);
-                if (lumJump > 0.65) minAlpha = max(minAlpha, 0.40);
+            uint nextAge = min(prev.age + 1u, 48u);
+            float minAlpha = lerp(0.18, 0.035, smoothstep(0.05, 0.28, roughness));
+            // Boost alpha on luminance or chroma jumps for smooth reflectors so moving objects do not ghost.
+            if (roughness < 0.14) {
+                float3 diffC = abs(currRad - prev.radiance);
+                float maxDiff = max(diffC.r, max(diffC.g, diffC.b));
+                float maxRef = max(max(currRad.r, max(currRad.g, currRad.b)),
+                                   max(prev.radiance.r, max(prev.radiance.g, prev.radiance.b)));
+                if (maxDiff / max(maxRef, 0.15) > 0.55) minAlpha = max(minAlpha, 0.45);
             }
             float alpha = max(1.0 / float(nextAge), minAlpha);
             if (currConf > 0.01) {
-                outRad = lerp(prev.radiance, currRad, alpha);
+                float3 blendRad = currRad;
+                // Softly compress isolated single-ray fireflies on glossy VNDF reflectors while preserving stable history.
+                if (roughness >= 0.12 && prev.age >= 4u) {
+                    float currLum = dot(currRad, float3(0.2126, 0.7152, 0.0722));
+                    float prevLum = dot(prev.radiance, float3(0.2126, 0.7152, 0.0722));
+                    float maxLum = prevLum * 2.4 + 0.30;
+                    if (currLum > maxLum && currLum > 1e-5) {
+                        float excess = currLum - maxLum;
+                        float compLum = maxLum + excess / (1.0 + excess / max(maxLum, 0.1));
+                        blendRad *= (compLum / currLum);
+                    }
+                }
+                outRad = lerp(prev.radiance, blendRad, alpha);
                 outConf = lerp(prev.confidence, currConf, alpha);
                 outDist = lerp(prev.hitDist, currHitDist, alpha);
                 outAge = nextAge;
             } else {
+                // Smoothly decay sky-miss confidence instead of halving age/conf (eliminates mixed sky/hit flicker).
                 outRad = prev.radiance;
-                outConf = prev.confidence * 0.5;
+                outConf = lerp(prev.confidence, 0.0, max(alpha, 0.12));
                 outDist = prev.hitDist;
-                outAge = max(prev.age / 2u, 1u);
+                outAge = nextAge;
                 outSrc = prev.hitSource;
             }
         }

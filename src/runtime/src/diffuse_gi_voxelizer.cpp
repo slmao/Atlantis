@@ -721,7 +721,7 @@ DynamicVoxelSyncResult syncDynamicVoxelScene(
       const float transSq = dx * dx + dy * dy + dz * dz;
       bool rotScaleChanged = false;
       for (std::size_t k = 0; k < 12U; ++k) {
-        if (std::abs(in.worldMatrix[k] - cur.worldMatrix[k]) >= 0.05f) {
+        if (std::abs(in.worldMatrix[k] - cur.worldMatrix[k]) >= 0.025f) {
           rotScaleChanged = true;
           break;
         }

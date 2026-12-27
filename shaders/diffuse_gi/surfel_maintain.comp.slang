@@ -29,25 +29,23 @@ float4 computeMaintainSafeOrigin(WorldProbeParams wp, float3 anchorPos, float3 g
     }
     float chosen = min(0.5 * h, cap);
     float conf = 0.5;
-    if (!occ[1] && !occ[2]) { chosen = offs[2]; conf = 1.0; }
-    else if (!occ[1]) { chosen = offs[1]; conf = 0.9; }
-    else if (!isDynamicBody) {
-        if (!occ[0]) { chosen = offs[0]; conf = 0.85; }
+    if (!isDynamicBody) {
+        if (!occ[1] && !occ[2]) { chosen = offs[2]; conf = 1.0; }
+        else if (!occ[1]) { chosen = offs[1]; conf = 0.9; }
+        else if (!occ[0]) { chosen = offs[0]; conf = 0.85; }
         else if (!occ[2]) { chosen = offs[2]; conf = 1.0; }
         else if (!occ[3]) { chosen = offs[3]; conf = 1.0; }
     } else {
-        // Dynamic rigid body trailing face may briefly overlap a lagging async BOM copy; step past it only into
-        // two consecutive open voxels, otherwise signal conf=0 so surfel_light preserves prior valid irradiance.
+        // Hollow-shell-safe lagging-BOM step: check occ[1..3] before accepting offs[2] so a lagging outer shell
+        // at offs[3] (1.45h) never traps safeOrigin inside the hollow crate interior.
         float e1 = 2.0 * h;
         float e2 = 2.75 * h;
-        float e3 = 3.5 * h;
         bool occE1 = bomPointToVoxel(bomWords, anchorPos + geoN * e1, center, halfExtents, n, wpc, tmpVoxel);
         bool occE2 = bomPointToVoxel(bomWords, anchorPos + geoN * e2, center, halfExtents, n, wpc, tmpVoxel);
-        bool occE3 = bomPointToVoxel(bomWords, anchorPos + geoN * e3, center, halfExtents, n, wpc, tmpVoxel);
-        if (!occ[2] && !occ[3]) { chosen = offs[3]; conf = 0.95; }
-        else if (!occ[3] && !occE1) { chosen = e1; conf = 0.90; }
-        else if (!occE1 && !occE2) { chosen = e1; conf = 0.85; }
-        else if (!occE2 && !occE3) { chosen = e2; conf = 0.80; }
+        if (!occ[1] && !occ[2] && !occ[3]) { chosen = offs[2]; conf = 1.0; }
+        else if (occ[1] && !occ[2] && !occ[3]) { chosen = offs[2]; conf = 0.95; }
+        else if (occ[2] && !occ[3] && !occE1) { chosen = offs[3]; conf = 0.95; }
+        else if (occ[3] && !occE1 && !occE2) { chosen = e1; conf = 0.90; }
         else { chosen = offs[2]; conf = 0.0; }
     }
     return float4(anchorPos + geoN * chosen, conf);
@@ -189,6 +187,29 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
     uint ageSinceVisible = (frameIdx >= s.geomAndState.z) ? (frameIdx - s.geomAndState.z) : 0u;
     bool expired = ageSinceVisible > maxOffscreen;
 
+    // Detect static surfels strictly inside a moving body's immediate contact/shadow belt (<= 0.95m):
+    // refresh their safeOrigin against the current BOM and route via rotateBudget so dynamic bodies never starve.
+    bool nearDynamic = false;
+    bool anyDynamicMoved = false;
+    if (bodySlot == 0u && maxDynSlot > 0u && !outOfVolume && !expired && !floating) {
+        nearDynamic = isPointNearDynamicBody(dynamicBodies, maxDynSlot, s.posAndRadius.xyz, 0.95,
+                                             bomRevChanged, anyDynamicMoved);
+        if (nearDynamic) {
+            state |= kSurfelFlagNearDynamic;
+            float3 geoN = unpackOctNormal16(s.geomAndState.x);
+            float4 safeOrig = (sp.projectionOffsetScale.w >= 0.0)
+                ? float4(s.posAndRadius.xyz + geoN * sp.camWorldPosAndBias.w, 1.0)
+                : computeMaintainSafeOrigin(wp, s.posAndRadius.xyz, geoN, sp.camWorldPosAndBias.w, true);
+            s.originAndPad.xyz = safeOrig.xyz;
+            float2 prevSc = unpackHalf2(s.irradianceAndStats.w);
+            s.irradianceAndStats.w = packHalf2(float2(prevSc.x, saturate(safeOrig.w)));
+        } else {
+            state &= ~kSurfelFlagNearDynamic;
+        }
+    } else {
+        state &= ~kSurfelFlagNearDynamic;
+    }
+
     if (!outOfVolume && !expired && !floating && bomRevChanged) {
         if (bodySlot > 0u) {
             float3 geoN = unpackOctNormal16(s.geomAndState.x);
@@ -213,7 +234,14 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
             if (!occAt && !occBack && !occBack2) {
                 floating = true;
             } else {
-                queueUrgent = true;
+                // Recompute static safeOrigin when BOM changes so previously shadowed/covered surfels recover cleanly.
+                float4 safeOrig = (sp.projectionOffsetScale.w >= 0.0)
+                    ? float4(s.posAndRadius.xyz + geoN * sp.camWorldPosAndBias.w, 1.0)
+                    : computeMaintainSafeOrigin(wp, s.posAndRadius.xyz, geoN, sp.camWorldPosAndBias.w, nearDynamic);
+                s.originAndPad.xyz = safeOrig.xyz;
+                float2 prevSc = unpackHalf2(s.irradianceAndStats.w);
+                s.irradianceAndStats.w = packHalf2(float2(prevSc.x, saturate(safeOrig.w)));
+                if (maxDynSlot == 0u) queueUrgent = true;
             }
         }
     }
@@ -311,12 +339,14 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         uint maintPrioBudget = priorityBudget - spawnBudget;
         uint rotateBudget = maxUpdates - priorityBudget;
         uint stickyCd = (state >> 5u) & 7u;
-        uint samples = (state >> 8u) & 0xFFu;
+        uint samples = (state >> 8u) & kSurfelSampleMask;
         uint ageSinceLit = (frameIdx >= s.geomAndState.w) ? (frameIdx - s.geomAndState.w) : 0u;
 
         bool isUrgent = (!hasValidIrr) || needsUpdate || queueUrgent;
         bool isWarmup = samples < 4u;
-        bool isWarmOrSticky = (samples < 6u) || ((stickyCd > 0u) && (ageSinceLit >= 2u));
+        bool isWarmOrSticky = (samples < 6u) ||
+                              (((samples < 20u && rotateBudget >= 128u) || nearDynamic) && (ageSinceLit >= 2u)) ||
+                              ((stickyCd > 0u) && (ageSinceLit >= 2u));
         bool dynamicLight = (flags & 8u) != 0u;
         uint rotateMask = dynamicLight ? 3u : 7u;
         uint rotateAge = dynamicLight ? 3u : 8u;

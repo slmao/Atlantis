@@ -93,14 +93,14 @@ float4 computeSurfelSafeOrigin(WorldProbeParams wp, float3 anchorPos, float3 geo
 
     float chosen = min(0.5 * h, cap);
     float conf = 0.5;
-    if (!occ[1] && !occ[2]) {
-        chosen = offs[2];
-        conf = 1.0;
-    } else if (!occ[1]) {
-        chosen = offs[1];
-        conf = 0.9;
-    } else if (!isDynamicBody) {
-        if (!occ[0]) {
+    if (!isDynamicBody) {
+        if (!occ[1] && !occ[2]) {
+            chosen = offs[2];
+            conf = 1.0;
+        } else if (!occ[1]) {
+            chosen = offs[1];
+            conf = 0.9;
+        } else if (!occ[0]) {
             chosen = offs[0];
             conf = 0.85;
         } else if (!occ[2]) {
@@ -113,14 +113,12 @@ float4 computeSurfelSafeOrigin(WorldProbeParams wp, float3 anchorPos, float3 geo
     } else {
         float e1 = 2.0 * h;
         float e2 = 2.75 * h;
-        float e3 = 3.5 * h;
         bool occE1 = bomPointToVoxel(bomWords, anchorPos + geoN * e1, center, halfExtents, n, wpc, tmpVoxel);
         bool occE2 = bomPointToVoxel(bomWords, anchorPos + geoN * e2, center, halfExtents, n, wpc, tmpVoxel);
-        bool occE3 = bomPointToVoxel(bomWords, anchorPos + geoN * e3, center, halfExtents, n, wpc, tmpVoxel);
-        if (!occ[2] && !occ[3]) { chosen = offs[3]; conf = 0.95; }
-        else if (!occ[3] && !occE1) { chosen = e1; conf = 0.90; }
-        else if (!occE1 && !occE2) { chosen = e1; conf = 0.85; }
-        else if (!occE2 && !occE3) { chosen = e2; conf = 0.80; }
+        if (!occ[1] && !occ[2] && !occ[3]) { chosen = offs[2]; conf = 1.0; }
+        else if (occ[1] && !occ[2] && !occ[3]) { chosen = offs[2]; conf = 0.95; }
+        else if (occ[2] && !occ[3] && !occE1) { chosen = offs[3]; conf = 0.95; }
+        else if (occ[3] && !occE1 && !occE2) { chosen = e1; conf = 0.90; }
         else { chosen = offs[2]; conf = 0.0; }
     }
     return float4(anchorPos + geoN * chosen, conf);
@@ -144,8 +142,15 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
 
     uint tid = localId.y * 8u + localId.x;
     uint frameIdx = sp.frameAndFlags.x;
-    // 4-phase 2x2 tile staggering guarantees >= 16 px separation between simultaneous spawns (zero adjacent duplicates).
-    if (((tileX & 1u) != (frameIdx & 1u)) || ((tileY & 1u) != ((frameIdx >> 1u) & 1u))) return;
+    // 4-phase 2x2 staggering preserves blue-noise spacing & seeded smoothness on static scenes;
+    // when dynamic rigid bodies are active, allow 2-phase checkerboard fast-fill strictly on uncovered holes (cov < 0.05).
+    bool inQuadPhase = ((tileX & 1u) == (frameIdx & 1u)) && ((tileY & 1u) == ((frameIdx >> 1u) & 1u));
+    bool hasDynamicBodies = asuint(sp.lifecycleAndCoverage.w) > 0u;
+    if (hasDynamicBodies) {
+        if (((tileX + tileY) & 1u) != (frameIdx & 1u)) return;
+    } else if (!inQuadPhase) {
+        return;
+    }
 
     // Workgroup-uniform per-tile cap stops sub-pixel clutter (foliage/bottles/railings) from saturating the pool.
     uint tileIdx = tileY * sp.screenAndTiles.z + tileX;
@@ -238,7 +243,8 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                     }
 
                     float spawnThreshold = max(sp.tuning.w, 0.15);
-                    if (cov < spawnThreshold && !(nearEdge && tileCount >= 10u && cov > 0.01)) {
+                    bool allowSpawn = inQuadPhase ? (cov < spawnThreshold) : (cov < 0.05);
+                    if (allowSpawn && !(nearEdge && tileCount >= 10u && cov > 0.01)) {
                         float tanHalfFovY = max(abs(sp.projection.y), 0.1);
                         float radiusPx = max(sp.tuning.x, 4.0);
                         float3 toCam = sp.camWorldPosAndBias.xyz - worldPos;
@@ -298,11 +304,16 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                 uint sceneGenLow8 = (sp.frameAndFlags.w >> 8u) & 0xFFu;
                 uint maxDynSlot = min(asuint(sp.lifecycleAndCoverage.w), kSurfelMaxDynamicBodies);
                 uint bodySlot = (maxDynSlot > 0u) ? findTightestDynamicBody(dynamicBodies, maxDynSlot, wPos, wGeoN) : 0u;
+                bool nearDynMoved = false;
+                bool nearDynStatic = (bodySlot == 0u && maxDynSlot > 0u) &&
+                                     isPointNearDynamicBody(dynamicBodies, maxDynSlot, wPos, 0.95, false, nearDynMoved);
                 float4 safeOrigin = (sp.projectionOffsetScale.w >= 0.0)
                     ? float4(wPos + wGeoN * sp.camWorldPosAndBias.w, 1.0)
-                    : computeSurfelSafeOrigin(wp, wPos, wGeoN, sp.camWorldPosAndBias.w, bodySlot > 0u);
+                    : computeSurfelSafeOrigin(wp, wPos, wGeoN, sp.camWorldPosAndBias.w,
+                                              (bodySlot > 0u) || nearDynStatic);
 
                 uint highMetaBits = (sceneGenLow8 << 16u) | (bodySlot << 24u);
+                uint nearDynBit = nearDynStatic ? kSurfelFlagNearDynamic : 0u;
                 float4 winSeed = gCandSeedIrrW[win];
                 bool useSeed = (winSeed.w >= 0.15) && (sp.projectionOffsetScale.w < 0.0) && all(isfinite(winSeed.rgb));
                 SurfelGpu ns;
@@ -312,10 +323,11 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                     uint2 packedSeed = packHalf4(float4(max(winSeed.rgb, float3(0.0)), initRel));
                     float sLum = dot(winSeed.rgb, float3(0.2126, 0.7152, 0.0722));
                     uint validBit = (winSeed.w >= 0.20) ? kSurfelFlagHasValidIrr : 0u;
+                    // Omit kSurfelFlagDirty on seeded spawns: dedicated spawn queue still lights it this frame,
+                    // while keeping smooth EMA & outlier clamping active so moving/uncovered surfaces never pop.
                     ns.geomAndState = uint4(
                         packOctNormal16(wGeoN),
-                        kSurfelFlagActive | kSurfelFlagDirty | kSurfelFlagVisible | validBit | (1u << 8u) |
-                            highMetaBits,
+                        kSurfelFlagActive | kSurfelFlagVisible | validBit | (1u << 8u) | nearDynBit | highMetaBits,
                         frameIdx,
                         frameIdx);
                     ns.irradianceAndStats = uint4(
@@ -327,7 +339,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                 } else {
                     ns.geomAndState = uint4(
                         packOctNormal16(wGeoN),
-                        kSurfelFlagActive | kSurfelFlagDirty | kSurfelFlagVisible | highMetaBits,
+                        kSurfelFlagActive | kSurfelFlagDirty | kSurfelFlagVisible | nearDynBit | highMetaBits,
                         frameIdx,
                         frameIdx);
                     ns.irradianceAndStats = uint4(0u, 0u, 0u, packHalf2(float2(0.0, saturate(safeOrigin.w))));
