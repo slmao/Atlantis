@@ -45,11 +45,12 @@ std::uint64_t estimateSpecularGiBudgetBytes(rhi::Extent2D extent) noexcept {
   const std::uint64_t h = std::max<std::uint64_t>(extent.height, 1ULL);
   const std::uint64_t hw = (w + 1ULL) / 2ULL;
   const std::uint64_t hh = (h + 1ULL) / 2ULL;
-  const std::uint64_t halfSsboBytes = hw * hh * 8ULL;        // uint2 RGB9E5 + meta
-  const std::uint64_t composeTargetBytes = w * h * 8ULL;     // RGBA16F full-res HDR
+  const std::uint64_t halfSsboBytes = hw * hh * 8ULL;                    // uint2 RGB9E5 + meta
+  const std::uint64_t halfVarBytes = ((hw + 1ULL) / 2ULL) * hh * 4ULL;   // pair-packed fp16 Welford variance
+  const std::uint64_t composeTargetBytes = w * h * 8ULL;                 // RGBA16F full-res HDR
   const std::uint64_t smallBytes = sizeof(SpecularGiParamsGpu) + 2ULL * sizeof(WorldProbeParamsGpu) +
                                    16ULL * sizeof(RomaAxisGpu) + sizeof(WorldProbeSlotGpu) + 64ULL;
-  return 3ULL * halfSsboBytes + composeTargetBytes + smallBytes;
+  return 3ULL * halfSsboBytes + 2ULL * halfVarBytes + composeTargetBytes + smallBytes;
 }
 
 bool SpecularGiResources::prepare(rhi::Device& device, const RenderPipelineShaderSet& shaders, rhi::Extent2D ext,
@@ -63,7 +64,7 @@ bool SpecularGiResources::prepare(rhi::Device& device, const RenderPipelineShade
   halfExtent = {(ext.width + 1U) / 2U, (ext.height + 1U) / 2U};
 
   const auto caps = device.computeCapabilities();
-  if (!caps.supported || caps.maxPerStageDescriptorStorageBuffers < 11U ||
+  if (!caps.supported || caps.maxPerStageDescriptorStorageBuffers < 13U ||
       caps.maxPerStageDescriptorSampledImages < 6U) {
     refusal = "specular-gi-unsupported";
     return false;
@@ -86,7 +87,7 @@ bool SpecularGiResources::prepare(rhi::Device& device, const RenderPipelineShade
     return false;
   }
 
-  const std::array<rhi::ComputeBindingDesc, 17> traceBindings = {{
+  const std::array<rhi::ComputeBindingDesc, 19> traceBindings = {{
       {.binding = 0, .type = rhi::ComputeDescriptorType::SampledTexture},
       {.binding = 1, .type = rhi::ComputeDescriptorType::SampledTexture},
       {.binding = 2, .type = rhi::ComputeDescriptorType::SampledTexture},
@@ -104,6 +105,8 @@ bool SpecularGiResources::prepare(rhi::Device& device, const RenderPipelineShade
       {.binding = 14, .type = rhi::ComputeDescriptorType::StorageBuffer},
       {.binding = 15, .type = rhi::ComputeDescriptorType::StorageBuffer},
       {.binding = 16, .type = rhi::ComputeDescriptorType::SampledTexture},
+      {.binding = 17, .type = rhi::ComputeDescriptorType::StorageBuffer},
+      {.binding = 18, .type = rhi::ComputeDescriptorType::StorageBuffer},
   }};
   auto trPipe = device.createComputePipeline({
       .computeShader = {.spirvWords = traceWords.data(), .wordCount = traceWords.size()},
@@ -112,17 +115,19 @@ bool SpecularGiResources::prepare(rhi::Device& device, const RenderPipelineShade
       .debugName = ATL_DEBUG_NAME("diffuse_gi_specular_gi_trace"),
   });
 
-  const std::array<rhi::ComputeBindingDesc, 5> filterBindings = {{
+  const std::array<rhi::ComputeBindingDesc, 7> filterBindings = {{
       {.binding = 0, .type = rhi::ComputeDescriptorType::SampledTexture},
       {.binding = 1, .type = rhi::ComputeDescriptorType::SampledTexture},
       {.binding = 2, .type = rhi::ComputeDescriptorType::StorageBuffer},
       {.binding = 3, .type = rhi::ComputeDescriptorType::StorageBuffer},
       {.binding = 4, .type = rhi::ComputeDescriptorType::StorageBuffer},
+      {.binding = 5, .type = rhi::ComputeDescriptorType::StorageBuffer},
+      {.binding = 6, .type = rhi::ComputeDescriptorType::StorageBuffer},
   }};
   auto fltPipe = device.createComputePipeline({
       .computeShader = {.spirvWords = filterWords.data(), .wordCount = filterWords.size()},
       .bindings = filterBindings,
-      .pushConstantSizeBytes = 0,
+      .pushConstantSizeBytes = sizeof(SpecularFilterPush),
       .debugName = ATL_DEBUG_NAME("diffuse_gi_specular_gi_filter"),
   });
 
@@ -170,11 +175,20 @@ bool SpecularGiResources::prepare(rhi::Device& device, const RenderPipelineShade
   };
 
   const std::size_t halfSsboBytes = std::size_t{halfExtent.width} * halfExtent.height * 8U;
+  const std::size_t halfVarBytes = std::size_t{(halfExtent.width + 1U) / 2U} * halfExtent.height * 4U;
   std::string_view err = allocBuf(historyBuffers[0], rhi::BufferPurpose::StorageReadWrite,
                                   rhi::BufferMemoryUsage::DeviceLocal, halfSsboBytes, "specular_gi_history_0");
   if (err.empty()) {
     err = allocBuf(historyBuffers[1], rhi::BufferPurpose::StorageReadWrite,
                    rhi::BufferMemoryUsage::DeviceLocal, halfSsboBytes, "specular_gi_history_1");
+  }
+  if (err.empty()) {
+    err = allocBuf(varianceBuffers[0], rhi::BufferPurpose::StorageReadWrite,
+                   rhi::BufferMemoryUsage::DeviceLocal, halfVarBytes, "specular_gi_variance_0");
+  }
+  if (err.empty()) {
+    err = allocBuf(varianceBuffers[1], rhi::BufferPurpose::StorageReadWrite,
+                   rhi::BufferMemoryUsage::DeviceLocal, halfVarBytes, "specular_gi_variance_1");
   }
   if (err.empty()) {
     err = allocBuf(filteredBuffer, rhi::BufferPurpose::StorageReadWrite,
@@ -264,16 +278,22 @@ bool SpecularGiResources::prepare(rhi::Device& device, const RenderPipelineShade
   render_graph::RenderGraphBuilder g;
   const auto rH0 = g.declareResource("spec_init_h0");
   const auto rH1 = g.declareResource("spec_init_h1");
+  const auto rV0 = g.declareResource("spec_init_v0");
+  const auto rV1 = g.declareResource("spec_init_v1");
   const auto rFlt = g.declareResource("spec_init_flt");
   const auto rCube = g.declareResource("spec_init_cube");
   const auto pClear = g.declarePass("specular_gi_clear");
   g.writes(pClear, rH0, rhi::ResourceState::TransferDestination);
   g.writes(pClear, rH1, rhi::ResourceState::TransferDestination);
+  g.writes(pClear, rV0, rhi::ResourceState::TransferDestination);
+  g.writes(pClear, rV1, rhi::ResourceState::TransferDestination);
   g.writes(pClear, rFlt, rhi::ResourceState::TransferDestination);
   g.writes(pClear, rCube, rhi::ResourceState::TransferDestination);
   g.setExecute(pClear, [&](rhi::CommandList& c) {
     c.fillBuffer(*historyBuffers[0], 0, historyBuffers[0]->sizeBytes(), 0U);
     c.fillBuffer(*historyBuffers[1], 0, historyBuffers[1]->sizeBytes(), 0U);
+    c.fillBuffer(*varianceBuffers[0], 0, varianceBuffers[0]->sizeBytes(), 0U);
+    c.fillBuffer(*varianceBuffers[1], 0, varianceBuffers[1]->sizeBytes(), 0U);
     c.fillBuffer(*filteredBuffer, 0, filteredBuffer->sizeBytes(), 0U);
     std::array<rhi::SampledTextureUploadRegion, 6> regions{};
     for (std::uint32_t layer = 0; layer < 6U; ++layer) {
@@ -302,8 +322,16 @@ bool SpecularGiResources::prepare(rhi::Device& device, const RenderPipelineShade
       {.resource = compiled.value().resourceAt(2),
        .incomingState = rhi::ResourceState::Undefined,
        .finalState = rhi::ResourceState::ComputeShaderRead,
-       .buffer = filteredBuffer.get()},
+       .buffer = varianceBuffers[0].get()},
       {.resource = compiled.value().resourceAt(3),
+       .incomingState = rhi::ResourceState::Undefined,
+       .finalState = rhi::ResourceState::ComputeShaderRead,
+       .buffer = varianceBuffers[1].get()},
+      {.resource = compiled.value().resourceAt(4),
+       .incomingState = rhi::ResourceState::Undefined,
+       .finalState = rhi::ResourceState::ComputeShaderRead,
+       .buffer = filteredBuffer.get()},
+      {.resource = compiled.value().resourceAt(5),
        .sampledTexture = fallbackBlackCube.get(),
        .incomingState = rhi::ResourceState::Undefined,
        .finalState = rhi::ResourceState::ShaderRead},
@@ -315,6 +343,7 @@ bool SpecularGiResources::prepare(rhi::Device& device, const RenderPipelineShade
     return false;
   }
   historyInitialized = {true, true};
+  varianceInitialized = {true, true};
   filteredInitialized = true;
   resetHistoryPending = true;
   return true;
@@ -331,6 +360,9 @@ void SpecularGiResources::applyLightingChange(DiffuseGiLightingChange change) no
     ++lightingVersion;
     if (lightingVersion == 0U) lightingVersion = 1U;
     resetHistoryPending = true;
+    dynamicLightingFramesLeft = 0U;
+  } else if (change == DiffuseGiLightingChange::Continuous) {
+    pulseDynamicLighting(6U);
   }
 }
 
@@ -348,7 +380,8 @@ SpecularGiParamsGpu SpecularGiResources::makeParams(const std::array<float, 16>&
                               (effectiveHistory ? (1U << 3U) : 0U) |
                               (colorHistoryValid ? (1U << 4U) : 0U) |
                               (resetHistoryPending ? (1U << 5U) : 0U) |
-                              (hasMotionVectors ? (1U << 6U) : 0U);
+                              (hasMotionVectors ? (1U << 6U) : 0U) |
+                              (dynamicLightingFramesLeft > 0U ? (1U << 7U) : 0U);
   return SpecularGiParamsGpu{
       .prevViewProj = hasPreviousViewProj ? previousViewProj : multiply4x4(proj, view),
       .prevClipFromCurrentView = prevClipFromCurrView,
@@ -386,6 +419,8 @@ DeferredSpecularGiInput SpecularGiResources::makeFrameInput(const SpecularCompos
       .prevSpecBuffer = historyBuffers[prev].get(),
       .currSpecBuffer = *historyBuffers[curr],
       .filteredSpecBuffer = *filteredBuffer,
+      .prevVarianceBuffer = varianceBuffers[prev].get(),
+      .currVarianceBuffer = *varianceBuffers[curr],
       .dummyWorldParamsBuffer = *dummyWorldParamsBuffer,
       .dummyAxisBuffer = *dummyAxisBuffer,
       .dummyUintBuffer = *dummyUintBuffer,
@@ -400,6 +435,10 @@ DeferredSpecularGiInput SpecularGiResources::makeFrameInput(const SpecularCompos
                                                    : rhi::ResourceState::Undefined,
       .filteredSpecIncoming = filteredInitialized ? rhi::ResourceState::ComputeShaderRead
                                                   : rhi::ResourceState::Undefined,
+      .prevVarianceIncoming = varianceInitialized[prev] ? rhi::ResourceState::ComputeShaderRead
+                                                        : rhi::ResourceState::Undefined,
+      .currVarianceIncoming = varianceInitialized[curr] ? rhi::ResourceState::ComputeShaderRead
+                                                        : rhi::ResourceState::Undefined,
       .halfExtent = halfExtent,
       .composePush = lastComposePush,
   };
@@ -407,8 +446,10 @@ DeferredSpecularGiInput SpecularGiResources::makeFrameInput(const SpecularCompos
 
 void SpecularGiResources::advanceFrame() noexcept {
   historyInitialized[next] = true;
+  varianceInitialized[next] = true;
   filteredInitialized = true;
   resetHistoryPending = false;
+  if (dynamicLightingFramesLeft > 0U) --dynamicLightingFramesLeft;
   next = 1U - next;
   ++frameIndex;
 }

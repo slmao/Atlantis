@@ -11,6 +11,15 @@ static const uint kSpecFlagHistoryValid      = 1u << 3u;
 static const uint kSpecFlagColorHistoryValid = 1u << 4u;
 static const uint kSpecFlagResetHistory      = 1u << 5u;
 static const uint kSpecFlagHasMotionVectors  = 1u << 6u;
+static const uint kSpecFlagDynamicLighting   = 1u << 7u;
+
+// Spec 0335 / ADR 0369: 16-byte push constant driving 2-pass variance-guided SVGF A-Trous filter.
+struct SpecularFilterPush {
+    uint stepSize;
+    uint passIndex;
+    uint flags;
+    uint pad;
+};
 
 static const uint kSpecHitSky   = 0u;
 static const uint kSpecHitSsr   = 1u;
@@ -113,6 +122,22 @@ float3 specClampRadianceHsv(float3 color, float maxVal) {
     float v = max(c.r, max(c.g, c.b));
     if (v > maxVal && v > 1e-6) c *= (maxVal / v);
     return c;
+}
+
+uint specVarianceStrideUints(uint halfW) {
+    return (halfW + 1u) >> 1u;
+}
+
+float loadSpecVariance(StructuredBuffer<uint> varBuf, int2 hp, uint halfW) {
+    uint word = varBuf[uint(hp.y) * specVarianceStrideUints(halfW) + (uint(hp.x) >> 1u)];
+    float2 pair = unpackHalf2(word);
+    float v = ((uint(hp.x) & 1u) == 0u) ? pair.x : pair.y;
+    return isfinite(v) ? max(v, 0.0) : 0.0;
+}
+
+uint encodeSpecVarianceHalf16(float v) {
+    float clamped = isfinite(v) ? clamp(v, 0.0, 65000.0) : 0.0;
+    return packHalf2(float2(clamped, 0.0)) & 0xFFFFu;
 }
 
 #endif

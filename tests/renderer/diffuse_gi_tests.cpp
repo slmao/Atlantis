@@ -195,8 +195,7 @@ TEST_CASE("Spec 0260 R1/R5: DiffuseGiMode defaults, GPU struct layouts, and 26 M
   static_assert(sizeof(SpecularGiParamsGpu) == 256);
   static_assert(sizeof(SpecularComposePush) == 64);
   const std::uint64_t estSpec1080p = estimateSpecularGiBudgetBytes({1920, 1080});
-  CHECK(estSpec1080p < 29ULL * 1024ULL * 1024ULL);  // ~27.69 MiB at 1080p
-  CHECK(estSpec1080p <= kDeferredSpecularGiBudget);  // <= 30 MiB ceiling
+  CHECK(estSpec1080p <= kDeferredSpecularGiBudget);  // ~29.67 MiB at 1080p (Spec 0335 variance + history <= 30 MiB)
   emptySpec.resetHistoryPending = false;
   emptySpec.applyLightingChange(DiffuseGiLightingChange::Continuous);
   CHECK(emptySpec.lightingVersion == 1U);
@@ -380,4 +379,26 @@ TEST_CASE("Spec 0332 R2/R3: MotionVectorTracker rigid/skinned/teleport/pause/sce
   // Scene generation change invalidates history cleanly.
   CHECK_FALSE(mv.evaluate(items, id, id, 2U, 1U, prevVp, cands));
   CHECK(cands.empty());
+}
+
+TEST_CASE("Spec 0335 R1/R3: SpecularGiResources 1080p pair-packed variance budget and Continuous hold decay",
+          "[renderer][diffuse_gi][specular_gi]") {
+  static_assert(sizeof(SpecularFilterPush) == 16);
+  const std::uint64_t est1080p = estimateSpecularGiBudgetBytes({1920, 1080});
+  CHECK(est1080p > 29ULL * 1024ULL * 1024ULL);  // Includes 2x pair-packed fp16 variance buffers (1.98 MiB)
+  CHECK(est1080p <= kDeferredSpecularGiBudget); // Strictly within existing 30 MiB ceiling (ADR 0369 D1)
+
+  SpecularGiResources sg{};
+  sg.extent = {160, 128};
+  sg.halfExtent = {80, 64};
+  const std::array<float, 16> id{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  CHECK(sg.dynamicLightingFramesLeft == 0U);
+  sg.applyLightingChange(DiffuseGiLightingChange::Continuous);
+  CHECK(sg.dynamicLightingFramesLeft == 6U);
+  const auto pActive = sg.makeParams(id, id, id, {0, 0, 0}, 1.0f, true, false, false, true, false);
+  CHECK((pActive.frameAndFlags[2] & (1U << 7U)) != 0U);  // kSpecFlagDynamicLighting set
+  for (int i = 0; i < 6; ++i) sg.advanceFrame();
+  CHECK(sg.dynamicLightingFramesLeft == 0U);
+  const auto pDecayed = sg.makeParams(id, id, id, {0, 0, 0}, 1.0f, true, false, false, true, false);
+  CHECK((pDecayed.frameAndFlags[2] & (1U << 7U)) == 0U);
 }

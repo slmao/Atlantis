@@ -735,6 +735,15 @@ struct SpecularComposePush {
 };
 static_assert(sizeof(SpecularComposePush) == 64);
 
+// Spec 0335 / ADR 0369: 16-byte push constant driving 2-pass variance-guided SVGF A-Trous filter.
+struct SpecularFilterPush {
+  std::uint32_t stepSize = 1;
+  std::uint32_t passIndex = 0;
+  std::uint32_t flags = 0;
+  std::uint32_t pad = 0;
+};
+static_assert(sizeof(SpecularFilterPush) == 16);
+
 struct DeferredSpecularGiInput {
   rhi::ComputePipeline& tracePipeline;
   rhi::ComputePipeline& filterPipeline;
@@ -743,6 +752,8 @@ struct DeferredSpecularGiInput {
   rhi::Buffer* prevSpecBuffer = nullptr;
   rhi::Buffer& currSpecBuffer;
   rhi::Buffer& filteredSpecBuffer;
+  rhi::Buffer* prevVarianceBuffer = nullptr;
+  rhi::Buffer& currVarianceBuffer;
   rhi::Buffer& dummyWorldParamsBuffer;
   rhi::Buffer& dummyAxisBuffer;
   rhi::Buffer& dummyUintBuffer;
@@ -754,6 +765,8 @@ struct DeferredSpecularGiInput {
   rhi::ResourceState prevSpecIncoming = rhi::ResourceState::ComputeShaderRead;
   rhi::ResourceState currSpecIncoming = rhi::ResourceState::Undefined;
   rhi::ResourceState filteredSpecIncoming = rhi::ResourceState::Undefined;
+  rhi::ResourceState prevVarianceIncoming = rhi::ResourceState::ComputeShaderRead;
+  rhi::ResourceState currVarianceIncoming = rhi::ResourceState::Undefined;
   rhi::Extent2D halfExtent{};
   SpecularComposePush composePush{};
 };
@@ -767,6 +780,7 @@ struct SpecularGiResources {
   std::unique_ptr<rhi::ComputePipeline> filterPipeline;
   std::unique_ptr<rhi::Pipeline> composePipeline;
   std::array<std::unique_ptr<rhi::Buffer>, 2> historyBuffers;
+  std::array<std::unique_ptr<rhi::Buffer>, 2> varianceBuffers;
   std::unique_ptr<rhi::Buffer> filteredBuffer;
   std::unique_ptr<rhi::Buffer> paramsBuffer;
   std::unique_ptr<rhi::Buffer> dummyWorldParamsBuffer;
@@ -778,10 +792,12 @@ struct SpecularGiResources {
   std::unique_ptr<rhi::Sampler> fallbackCubeSampler;
   std::unique_ptr<rhi::Sampler> linearSampler;
   std::array<bool, 2> historyInitialized{};
+  std::array<bool, 2> varianceInitialized{};
   bool filteredInitialized = false;
   std::uint32_t next = 0;
   std::uint32_t frameIndex = 0;
   std::uint32_t lightingVersion = 1;
+  std::uint32_t dynamicLightingFramesLeft = 0;
   bool resetHistoryPending = true;
   bool hasPreviousViewProj = false;
   std::array<float, 16> previousViewProj{};
@@ -797,8 +813,9 @@ struct SpecularGiResources {
 
   [[nodiscard]] bool ready() const noexcept {
     return tracePipeline && filterPipeline && composePipeline && historyBuffers[0] && historyBuffers[1] &&
-           filteredBuffer && paramsBuffer && dummyWorldParamsBuffer && dummyAxisBuffer && dummyUintBuffer &&
-           dummySlotBuffer && composition && fallbackBlackCube && fallbackCubeSampler && linearSampler;
+           varianceBuffers[0] && varianceBuffers[1] && filteredBuffer && paramsBuffer && dummyWorldParamsBuffer &&
+           dummyAxisBuffer && dummyUintBuffer && dummySlotBuffer && composition && fallbackBlackCube &&
+           fallbackCubeSampler && linearSampler;
   }
 
   void retire() { *this = {}; }
@@ -808,6 +825,9 @@ struct SpecularGiResources {
 
   void writeParams(const SpecularGiParamsGpu& params) noexcept;
   void applyLightingChange(DiffuseGiLightingChange change) noexcept;
+  void pulseDynamicLighting(std::uint32_t frames = 6U) noexcept {
+    if (frames > dynamicLightingFramesLeft) dynamicLightingFramesLeft = frames;
+  }
   void resetHistory() noexcept {
     hasPreviousViewProj = false;
     resetHistoryPending = true;

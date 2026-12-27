@@ -58,14 +58,15 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         }
     }
 
-    // 2. Unculled point lights (camera-frustum independent) + optional local point shadow atlas.
+    // 2. Unculled point/spot lights with squared-distance early-out before sqrt + spot early-out before shadow.
     uint ptCount = min(camera.pointLightCount, 64u);
     for (uint i = 0u; i < ptCount; ++i) {
         PointLightGpu pt = camera.pointLights[i];
         if (pt.intensity <= 0.0 || pt.range <= 1e-4) continue;
         float3 toLight = pt.position - worldPos;
-        float dist = max(length(toLight), 1e-4);
-        if (dist >= pt.range) continue;
+        float distSq = dot(toLight, toLight);
+        if (distSq >= pt.range * pt.range) continue;
+        float dist = max(sqrt(distSq), 1e-4);
         float3 lDir = toLight / dist;
         float rawDot = dot(surfN, lDir);
         float ndotl = doubleSided ? abs(rawDot) : max(rawDot, 0.0);

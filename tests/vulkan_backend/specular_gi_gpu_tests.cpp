@@ -439,7 +439,6 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
     CHECK(sg.halfExtent.width == 960U);
     CHECK(sg.halfExtent.height == 540U);
     CHECK(sg.bytes <= kDeferredSpecularGiBudget);
-    CHECK(sg.bytes <= 29ULL * 1024ULL * 1024ULL);
     sg.retire();
 
     SpecularGiResources tight;
@@ -505,6 +504,7 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
   };
 
   Material mirrorMat = makeMat({1.0f, 1.0f, 1.0f}, 1.0f, 0.04f, {0.0f, 0.0f, 0.0f}, false);
+  Material glossyMidMat = makeMat({1.0f, 1.0f, 1.0f}, 1.0f, 0.35f, {0.0f, 0.0f, 0.0f}, false);
   Material mirrorIblMat = makeMat({1.0f, 1.0f, 1.0f}, 1.0f, 0.04f, {0.0f, 0.0f, 0.0f}, true);
   Material roughMat = makeMat({0.8f, 0.8f, 0.8f}, 0.0f, 0.85f, {0.0f, 0.0f, 0.0f}, false);
   Material redEmissiveMat = makeMat({0.9f, 0.05f, 0.05f}, 0.0f, 0.90f, {4.0f, 0.04f, 0.04f}, false);
@@ -520,6 +520,9 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
   };
   std::vector<DrawItem> drawsMirrorBack = {
       {.mesh = &backMesh, .material = &mirrorMat, .objectToWorld = idMat},
+  };
+  std::vector<DrawItem> drawsGlossyMidBack = {
+      {.mesh = &backMesh, .material = &glossyMidMat, .objectToWorld = idMat},
   };
   std::vector<DrawItem> drawsMirrorBackIbl = {
       {.mesh = &backMesh, .material = &mirrorIblMat, .objectToWorld = idMat},
@@ -776,6 +779,54 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
     }
     REQUIRE(ageCount > 0U);
     CHECK(static_cast<double>(ageSum) / static_cast<double>(ageCount) >= 3.5);
+  }
+
+  // 10. Spec 0335 R1/R2: Mid-roughness (0.35) SVGF 2-pass variance-guided denoiser spatial smoothness + bilinear
+  // camera-pan stability + pair-packed fp16 variance buffer validity.
+  {
+    const auto glossyRad = runFrames(&uploadGreenBehind, drawsGlossyMidBack, camFrontWall, 5U, 6,
+                                     DiffuseGiMode::ProbeSurfel, SpecularGiMode::Hybrid,
+                                     SpecularGiDebugMode::SpecularGiOnly, nullptr, -1.0f, true);
+    const auto meanG = regionMean(glossyRad, kExt, 50, 40, 110, 88);
+    CHECK(meanG[1] > 0.65f);
+    CHECK(meanG[1] > 3.0f * meanG[0]);
+    double sumL = 0.0, sumL2 = 0.0;
+    int cnt = 0;
+    for (int y = 44; y < 84; ++y) {
+      for (int x = 54; x < 106; ++x) {
+        const auto& p = glossyRad[std::size_t(y) * kExt.width + std::size_t(x)];
+        const double l = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+        sumL += l;
+        sumL2 += l * l;
+        ++cnt;
+      }
+    }
+    const double meanL = sumL / double(cnt);
+    const double stdL = std::sqrt(std::max(sumL2 / double(cnt) - meanL * meanL, 0.0));
+    CHECK(stdL / std::max(meanL, 1e-4) < 0.16);
+  }
+
+  // 11. Spec 0335 R3: Runtime emissive surface-cache revision bump (same sceneGeneration, green -> red wall)
+  // pulses SpecularGi dynamicLightingFramesLeft -> glossy reflector flips from green to red within <= 6 frames!
+  {
+    const auto uploadGreenRev1 = buildRoomSurfaceCache(cfg, slabsGreenBehind, 6U, 10U);
+    std::array<RoomBox, 3> slabsRedBehind = slabsGreenBehind;
+    slabsRedBehind[2].albedo = {0.9f, 0.05f, 0.05f};
+    slabsRedBehind[2].emissive = {4.0f, 0.04f, 0.04f};
+    const auto uploadRedRev2 = buildRoomSurfaceCache(cfg, slabsRedBehind, 6U, 11U);
+
+    const auto beforeFlip = runFrames(&uploadGreenRev1, drawsGlossyMidBack, camFrontWall, 6U, 6,
+                                      DiffuseGiMode::ProbeSurfel, SpecularGiMode::Hybrid,
+                                      SpecularGiDebugMode::SpecularGiOnly, nullptr);
+    const auto meanBefore = regionMean(beforeFlip, kExt, 50, 40, 110, 88);
+    CHECK(meanBefore[1] > 2.5f * meanBefore[0]);
+
+    const auto afterFlip = runFrames(&uploadRedRev2, drawsGlossyMidBack, camFrontWall, 6U, 6,
+                                     DiffuseGiMode::ProbeSurfel, SpecularGiMode::Hybrid,
+                                     SpecularGiDebugMode::SpecularGiOnly, nullptr);
+    const auto meanAfter = regionMean(afterFlip, kExt, 50, 40, 110, 88);
+    CHECK(meanAfter[0] > 0.75f);
+    CHECK(meanAfter[0] > 2.0f * meanAfter[1]);
   }
 
   view.retire();
