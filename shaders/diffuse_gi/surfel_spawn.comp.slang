@@ -67,7 +67,8 @@ float3 reconstructGeoNormalAndEdge(SurfelParams sp, int2 px, int2 extent,
     return (dot(geoN, shadingN) >= 0.35) ? geoN : shadingN;
 }
 
-float4 computeSurfelSafeOrigin(WorldProbeParams wp, float3 anchorPos, float3 geoN, float maxBias) {
+float4 computeSurfelSafeOrigin(WorldProbeParams wp, float3 anchorPos, float3 geoN, float maxBias,
+                               bool isDynamicBody) {
     uint n = max(wp.romaInfo.x, 1u);
     uint wpc = max(wp.romaInfo.y, 1u);
     float3 center = wp.volumeCenterAndHalf.xyz;
@@ -98,15 +99,29 @@ float4 computeSurfelSafeOrigin(WorldProbeParams wp, float3 anchorPos, float3 geo
     } else if (!occ[1]) {
         chosen = offs[1];
         conf = 0.9;
-    } else if (!occ[0]) {
-        chosen = offs[0];
-        conf = 0.85;
-    } else if (!occ[2]) {
-        chosen = offs[2];
-        conf = 1.0;
-    } else if (!occ[3]) {
-        chosen = offs[3];
-        conf = 1.0;
+    } else if (!isDynamicBody) {
+        if (!occ[0]) {
+            chosen = offs[0];
+            conf = 0.85;
+        } else if (!occ[2]) {
+            chosen = offs[2];
+            conf = 1.0;
+        } else if (!occ[3]) {
+            chosen = offs[3];
+            conf = 1.0;
+        }
+    } else {
+        float e1 = 2.0 * h;
+        float e2 = 2.75 * h;
+        float e3 = 3.5 * h;
+        bool occE1 = bomPointToVoxel(bomWords, anchorPos + geoN * e1, center, halfExtents, n, wpc, tmpVoxel);
+        bool occE2 = bomPointToVoxel(bomWords, anchorPos + geoN * e2, center, halfExtents, n, wpc, tmpVoxel);
+        bool occE3 = bomPointToVoxel(bomWords, anchorPos + geoN * e3, center, halfExtents, n, wpc, tmpVoxel);
+        if (!occ[2] && !occ[3]) { chosen = offs[3]; conf = 0.95; }
+        else if (!occ[3] && !occE1) { chosen = e1; conf = 0.90; }
+        else if (!occE1 && !occE2) { chosen = e1; conf = 0.85; }
+        else if (!occE2 && !occE3) { chosen = e2; conf = 0.80; }
+        else { chosen = offs[2]; conf = 0.0; }
     }
     return float4(anchorPos + geoN * chosen, conf);
 }
@@ -280,13 +295,13 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                 float wRad = gCandGeoNRadius[win].w;
 
                 WorldProbeParams wp = worldParamsBuf[0];
-                float4 safeOrigin = (sp.projectionOffsetScale.w >= 0.0)
-                    ? float4(wPos + wGeoN * sp.camWorldPosAndBias.w, 1.0)
-                    : computeSurfelSafeOrigin(wp, wPos, wGeoN, sp.camWorldPosAndBias.w);
-
                 uint sceneGenLow8 = (sp.frameAndFlags.w >> 8u) & 0xFFu;
                 uint maxDynSlot = min(asuint(sp.lifecycleAndCoverage.w), kSurfelMaxDynamicBodies);
                 uint bodySlot = (maxDynSlot > 0u) ? findTightestDynamicBody(dynamicBodies, maxDynSlot, wPos, wGeoN) : 0u;
+                float4 safeOrigin = (sp.projectionOffsetScale.w >= 0.0)
+                    ? float4(wPos + wGeoN * sp.camWorldPosAndBias.w, 1.0)
+                    : computeSurfelSafeOrigin(wp, wPos, wGeoN, sp.camWorldPosAndBias.w, bodySlot > 0u);
+
                 uint highMetaBits = (sceneGenLow8 << 16u) | (bodySlot << 24u);
                 float4 winSeed = gCandSeedIrrW[win];
                 bool useSeed = (winSeed.w >= 0.15) && (sp.projectionOffsetScale.w < 0.0) && all(isfinite(winSeed.rgb));

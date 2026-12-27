@@ -10,7 +10,8 @@
 [[vk::binding(5, 0)]] RWStructuredBuffer<uint> surfelTileScratch;
 [[vk::binding(6, 0)]] StructuredBuffer<SurfelDynamicBodyGpu> dynamicBodies;
 
-float4 computeMaintainSafeOrigin(WorldProbeParams wp, float3 anchorPos, float3 geoN, float maxBias) {
+float4 computeMaintainSafeOrigin(WorldProbeParams wp, float3 anchorPos, float3 geoN, float maxBias,
+                                 bool isDynamicBody) {
     uint n = max(wp.romaInfo.x, 1u);
     uint wpc = max(wp.romaInfo.y, 1u);
     float3 center = wp.volumeCenterAndHalf.xyz;
@@ -30,9 +31,25 @@ float4 computeMaintainSafeOrigin(WorldProbeParams wp, float3 anchorPos, float3 g
     float conf = 0.5;
     if (!occ[1] && !occ[2]) { chosen = offs[2]; conf = 1.0; }
     else if (!occ[1]) { chosen = offs[1]; conf = 0.9; }
-    else if (!occ[0]) { chosen = offs[0]; conf = 0.85; }
-    else if (!occ[2]) { chosen = offs[2]; conf = 1.0; }
-    else if (!occ[3]) { chosen = offs[3]; conf = 1.0; }
+    else if (!isDynamicBody) {
+        if (!occ[0]) { chosen = offs[0]; conf = 0.85; }
+        else if (!occ[2]) { chosen = offs[2]; conf = 1.0; }
+        else if (!occ[3]) { chosen = offs[3]; conf = 1.0; }
+    } else {
+        // Dynamic rigid body trailing face may briefly overlap a lagging async BOM copy; step past it only into
+        // two consecutive open voxels, otherwise signal conf=0 so surfel_light preserves prior valid irradiance.
+        float e1 = 2.0 * h;
+        float e2 = 2.75 * h;
+        float e3 = 3.5 * h;
+        bool occE1 = bomPointToVoxel(bomWords, anchorPos + geoN * e1, center, halfExtents, n, wpc, tmpVoxel);
+        bool occE2 = bomPointToVoxel(bomWords, anchorPos + geoN * e2, center, halfExtents, n, wpc, tmpVoxel);
+        bool occE3 = bomPointToVoxel(bomWords, anchorPos + geoN * e3, center, halfExtents, n, wpc, tmpVoxel);
+        if (!occ[2] && !occ[3]) { chosen = offs[3]; conf = 0.95; }
+        else if (!occ[3] && !occE1) { chosen = e1; conf = 0.90; }
+        else if (!occE1 && !occE2) { chosen = e1; conf = 0.85; }
+        else if (!occE2 && !occE3) { chosen = e2; conf = 0.80; }
+        else { chosen = offs[2]; conf = 0.0; }
+    }
     return float4(anchorPos + geoN * chosen, conf);
 }
 
@@ -101,6 +118,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
     bool floating = false;
     bool litVerChanged = (asuint(s.originAndPad.w) != sp.frameAndFlags.y);
     bool needsUpdate = (state & kSurfelFlagDirty) != 0u || litVerChanged;
+    bool queueUrgent = false;
 
     // Spec 0326 / ADR 0360: Dynamic rigid-body attachment adoption, rigid reprojection, and despawn/teleport recycle.
     if (bodySlot > 0u) {
@@ -119,11 +137,11 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 s.geomAndState.x = packOctNormal16(newN);
                 float4 safeOrig = (sp.projectionOffsetScale.w >= 0.0)
                     ? float4(newPos + newN * sp.camWorldPosAndBias.w, 1.0)
-                    : computeMaintainSafeOrigin(wp, newPos, newN, sp.camWorldPosAndBias.w);
+                    : computeMaintainSafeOrigin(wp, newPos, newN, sp.camWorldPosAndBias.w, true);
                 s.originAndPad.xyz = safeOrig.xyz;
                 float2 prevSc = unpackHalf2(s.irradianceAndStats.w);
                 s.irradianceAndStats.w = packHalf2(float2(prevSc.x, saturate(safeOrig.w)));
-                needsUpdate = true;
+                queueUrgent = true;
             }
         }
     } else if (maxDynSlot > 0u && (flags & kSurfelFrameFlagHasNewlyPromoted) != 0u) {
@@ -159,11 +177,11 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
             s.geomAndState.x = packOctNormal16(bestN);
             float4 safeOrig = (sp.projectionOffsetScale.w >= 0.0)
                 ? float4(bestPos + bestN * sp.camWorldPosAndBias.w, 1.0)
-                : computeMaintainSafeOrigin(wp, bestPos, bestN, sp.camWorldPosAndBias.w);
+                : computeMaintainSafeOrigin(wp, bestPos, bestN, sp.camWorldPosAndBias.w, true);
             s.originAndPad.xyz = safeOrig.xyz;
             float2 prevSc = unpackHalf2(s.irradianceAndStats.w);
             s.irradianceAndStats.w = packHalf2(float2(prevSc.x, saturate(safeOrig.w)));
-            needsUpdate = true;
+            queueUrgent = true;
         }
     }
 
@@ -176,9 +194,11 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
             float3 geoN = unpackOctNormal16(s.geomAndState.x);
             float4 safeOrig = (sp.projectionOffsetScale.w >= 0.0)
                 ? float4(s.posAndRadius.xyz + geoN * sp.camWorldPosAndBias.w, 1.0)
-                : computeMaintainSafeOrigin(wp, s.posAndRadius.xyz, geoN, sp.camWorldPosAndBias.w);
+                : computeMaintainSafeOrigin(wp, s.posAndRadius.xyz, geoN, sp.camWorldPosAndBias.w, true);
             s.originAndPad.xyz = safeOrig.xyz;
-            needsUpdate = true;
+            float2 prevSc = unpackHalf2(s.irradianceAndStats.w);
+            s.irradianceAndStats.w = packHalf2(float2(prevSc.x, saturate(safeOrig.w)));
+            queueUrgent = true;
         } else {
             // Verify backing geometry still exists in updated BOM; recycle floating static surfels immediately.
             uint n = max(wp.romaInfo.x, 1u);
@@ -193,7 +213,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
             if (!occAt && !occBack && !occBack2) {
                 floating = true;
             } else {
-                needsUpdate = true;
+                queueUrgent = true;
             }
         }
     }
@@ -294,7 +314,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         uint samples = (state >> 8u) & 0xFFu;
         uint ageSinceLit = (frameIdx >= s.geomAndState.w) ? (frameIdx - s.geomAndState.w) : 0u;
 
-        bool isUrgent = (!hasValidIrr) || needsUpdate;
+        bool isUrgent = (!hasValidIrr) || needsUpdate || queueUrgent;
         bool isWarmup = samples < 4u;
         bool isWarmOrSticky = (samples < 6u) || ((stickyCd > 0u) && (ageSinceLit >= 2u));
         bool dynamicLight = (flags & 8u) != 0u;

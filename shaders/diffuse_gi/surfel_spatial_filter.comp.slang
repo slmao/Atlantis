@@ -91,7 +91,10 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
     float selfR = posRad.w;
     uint selfBodySlot = (gs.y >> 24u) & 0xFFu;
     uint selfLitVer = asuint(surfelPool[id].originAndPad.w);
-    float filterDepthHalf = computeSurfelDiskHalfDepth(sp, selfN, min(3.2 * selfR, 0.85));
+    int tileRad = (selfBodySlot > 0u) ? 2 : 1;
+    float filterScale = (selfBodySlot > 0u) ? 4.2 : 3.2;
+    float filterCap = (selfBodySlot > 0u) ? 0.95 : 0.85;
+    float filterDepthHalf = computeSurfelDiskHalfDepth(sp, selfN, min(filterScale * selfR, filterCap));
     uint selfZMinQ = encodeSurfelLogDepth8(zView - filterDepthHalf, false);
     uint selfZMaxQ = encodeSurfelLogDepth8(zView + filterDepthHalf, true);
 
@@ -99,14 +102,15 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
     float nbSumW = 0.0;
     uint nbCount = 0u;
 
-    // 3x3 cross-tile coplanar neighborhood search with home-tile deduplication (covers full 2.8x filterR).
+    // 3x3 cross-tile search for static surfels (zero Bistro overhead); 5x5 for foreground dynamic rigid bodies so
+    // close-up moving faces always reach coplanar neighbors across wider screen-space surfel spacing.
     [loop]
-    for (int oy = -1; oy <= 1; ++oy) {
+    for (int oy = -tileRad; oy <= tileRad; ++oy) {
         int nty = ty + oy;
         if (nty < 0 || nty > maxTy) continue;
         uint rowBase = uint(nty) * tilesX;
         [loop]
-        for (int ox = -1; ox <= 1; ++ox) {
+        for (int ox = -tileRad; ox <= tileRad; ++ox) {
             int ntx = tx + ox;
             if (ntx < 0 || ntx > maxTx) continue;
             uint tileIdx = rowBase + uint(ntx);
@@ -132,7 +136,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 float3 d = nPosRad.xyz - posRad.xyz;
                 float d2 = dot(d, d);
                 float maxR = max(selfR, nR);
-                float filterR = min(3.2 * maxR, 0.85);
+                float filterR = min(filterScale * maxR, filterCap);
                 if (d2 >= filterR * filterR) continue;
 
                 uint4 nGs = surfelPool[nid].geomAndState;
@@ -150,13 +154,13 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
                 float planeTol = max(0.16 * maxR, 0.02);
                 if (planeErr >= planeTol) continue;
 
-                // Deduplicate surfels binned across adjacent tiles in the 3x3 window via projected home tile.
+                // Deduplicate surfels binned across adjacent tiles in the search window via projected home tile.
                 float4 nClip = mul(sp.viewProj, float4(nPosRad.xyz, 1.0));
                 if (nClip.w > 0.05) {
                     float2 nUv = (nClip.xy / nClip.w) * 0.5 + 0.5;
                     int htx = clamp(int(floor(nUv.x * extentF.x * (1.0 / 16.0))), 0, maxTx);
                     int hty = clamp(int(floor(nUv.y * extentF.y * (1.0 / 16.0))), 0, maxTy);
-                    if (abs(htx - tx) <= 1 && abs(hty - ty) <= 1 && (htx != ntx || hty != nty)) continue;
+                    if (abs(htx - tx) <= tileRad && abs(hty - ty) <= tileRad && (htx != ntx || hty != nty)) continue;
                 }
 
                 float4 nIrrRel = unpackHalf4(surfelRawIrr[nid]);
