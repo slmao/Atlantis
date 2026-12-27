@@ -22,7 +22,8 @@ CHECKPOINT_ROUNDS = {"R10", "R20", "R30"}
 
 
 def verify_deck_seal(deck_path: Path) -> tuple[dict[str, Any], str]:
-    raw = deck_path.read_bytes()
+    # Normalize CRLF -> LF before hashing so SHA-256 seals remain identical across git core.autocrlf settings.
+    raw = deck_path.read_bytes().replace(b"\r\n", b"\n")
     actual = hashlib.sha256(raw).hexdigest()
     seal_path = Path(str(deck_path) + ".sha256")
     if seal_path.exists():
