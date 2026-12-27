@@ -2,13 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Text;
+using System.Text.Json.Nodes;
 using Atlantis.Engine;
 using Tidefront.GameLogic;
 
 namespace TidefrontOracle;
 
-// Deterministic Tier A + Static verification and mandatory 10-case fault-injection negative suite (Spec 0328 R7).
+// Deterministic Tier A + Static verification, adversarial self-checks, and hardened 10-case fault-injection suite (Spec 0328 R7).
 public static class FaultInjectionTests
 {
     private const ulong Seed = 20261227UL;
@@ -31,6 +33,23 @@ public static class FaultInjectionTests
         string cProt = Path.Combine(candidateDir, protRel);
         string replayPath = Path.Combine(baselineDir, replayRel);
 
+        if (!File.Exists(replayPath))
+        {
+            Console.WriteLine("FAIL Static: ST_REPLAY_MISSING(Baseline replay file missing.)");
+            return 1;
+        }
+
+        InputReplay replay;
+        try
+        {
+            replay = InputReplay.Load(replayPath);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"FAIL Static: ST_REPLAY_INVALID({ex.Message})");
+            return 1;
+        }
+
         ExperimentManifest manifest = ExperimentManifest.Seal(
             bWave, bScene, bComp, bProt, cWave, cScene, cComp, cProt,
             replayPath, expectedPolicyVersion: 1, Seed, TidefrontPolicyKind.OpenLoopReplay, requestKey);
@@ -41,15 +60,19 @@ public static class FaultInjectionTests
             return 1;
         }
 
-        InputReplay replay = InputReplay.Load(replayPath);
         PacingSignature? openLoopPacing = null;
         foreach (TidefrontPolicyKind policy in new[] { TidefrontPolicyKind.OpenLoopReplay, TidefrontPolicyKind.NoOp, TidefrontPolicyKind.Weak, TidefrontPolicyKind.Standard })
         {
-            TierAEvaluationResult baseRes = WishEvaluators.RunHeadlessIsolated(bScene, bComp, bWave, bProt, replay, policy, Seed);
-            TierAEvaluationResult candRes = WishEvaluators.RunHeadlessIsolated(cScene, cComp, cWave, cProt, replay, policy, Seed, baseRes.Trace);
-            if (candRes.Verdict != OracleVerdict.Pass || candRes.Diff?.FirstProtectedDeviation is not null)
+            TierAEvaluationResult candRes = WishEvaluators.RunPairedCandidate(
+                bScene, bComp, bWave, bProt, cScene, cComp, cWave, cProt, replay, policy, Seed, out _);
+            if (candRes.Verdict != OracleVerdict.Pass || candRes.Diff is null || candRes.Diff.FirstProtectedDeviation is not null)
             {
                 Console.WriteLine($"FAIL TierA({policy}): {FormatFindings(candRes.Assertions)}");
+                return 1;
+            }
+            if (pre.HasEffectiveWaveDelta && candRes.Diff.FirstExpectedChange is null)
+            {
+                Console.WriteLine($"FAIL TierA({policy}): NO_EFFECTIVE_CHANGE(Wave candidate produced zero behavioral difference inside W.)");
                 return 1;
             }
             if (policy == TidefrontPolicyKind.OpenLoopReplay) openLoopPacing = candRes.Pacing;
@@ -72,31 +95,35 @@ public static class FaultInjectionTests
 
         string tmpDir = Path.Combine(Path.GetTempPath(), "atlantis_tf_fi_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tmpDir);
+        bool keepOnFailure = true;
         try
         {
-            // 1. Baseline 2-run byte-identical determinism + zero-alloc post-warmup verification.
+            // 1. Baseline 2-run byte-identical determinism + replay/trace completeness.
             TierAEvaluationResult baseRun1 = WishEvaluators.RunHeadlessIsolated(scenePath, compPath, baseWavePath, protPath, replay, TidefrontPolicyKind.OpenLoopReplay, Seed);
             TierAEvaluationResult baseRun2 = WishEvaluators.RunHeadlessIsolated(scenePath, compPath, baseWavePath, protPath, replay, TidefrontPolicyKind.OpenLoopReplay, Seed);
             Assert(baseRun1.Verdict == OracleVerdict.Pass && baseRun2.Verdict == OracleVerdict.Pass,
                 $"Baseline failed Tier A: {FormatFindings(baseRun1.Assertions)}");
-            Assert(baseRun1.Trace!.ComputeCanonicalDigest() == baseRun2.Trace!.ComputeCanonicalDigest(),
+            Assert(baseRun1.Trace!.TickObservations.Count == (int)WishEvaluators.RequiredTotalTicks &&
+                   baseRun1.Pacing!.PeakViewportProjected > 0,
+                $"Baseline trace/viewport incomplete: ticks={baseRun1.Trace.TickObservations.Count}, peakVp={baseRun1.Pacing?.PeakViewportProjected}");
+            Assert(baseRun1.Trace.ComputeCanonicalDigest() == baseRun2.Trace!.ComputeCanonicalDigest(),
                 "Baseline repeat determinism failed: semantic trace digests diverged.");
-            Console.WriteLine($"[PASS] Baseline determinism (digest={baseRun1.Trace.ComputeCanonicalDigest()[..12]}, peak={baseRun1.Pacing!.PeakActiveThreat}, breather={baseRun1.Pacing.LongestInteriorBreatherTicks}t)");
+            Console.WriteLine($"[PASS] Baseline determinism (digest={baseRun1.Trace.ComputeCanonicalDigest()[..12]}, peak={baseRun1.Pacing!.PeakActiveThreat}, vp={baseRun1.Pacing.PeakViewportProjected}, breather={baseRun1.Pacing.LongestInteriorBreatherTicks}t)");
 
             // 2. Valid hand-authored burst + staggered candidates across open-loop and all 3 closed-loop policies.
-            VerifyValidCandidate("burst", sampleDir, baseWavePath, burstWavePath, scenePath, scenePath, compPath, protPath, replayPath, replay, out PacingSignature burstPacing);
-            VerifyValidCandidate("staggered", sampleDir, baseWavePath, stagWavePath, scenePath, scenePath, compPath, protPath, replayPath, replay, out PacingSignature stagPacing);
+            VerifyValidCandidate("burst", baseWavePath, burstWavePath, scenePath, scenePath, compPath, protPath, replayPath, replay, out PacingSignature burstPacing);
+            VerifyValidCandidate("staggered", baseWavePath, stagWavePath, scenePath, scenePath, compPath, protPath, replayPath, replay, out PacingSignature stagPacing);
             Assert(burstPacing.WindowSpawnPulseCount != stagPacing.WindowSpawnPulseCount || burstPacing.LongestInteriorBreatherTicks != stagPacing.LongestInteriorBreatherTicks,
                 $"Burst and staggered must produce distinct pacing signatures: burst={burstPacing} staggered={stagPacing}");
             Console.WriteLine($"[PASS] Valid candidates distinct (burst pulses={burstPacing.WindowSpawnPulseCount}/peak={burstPacing.PeakActiveThreat}, staggered pulses={stagPacing.WindowSpawnPulseCount}/peak={stagPacing.PeakActiveThreat})");
 
-            // 3. Positive writable neighbor buoy edit (passes static + runtime while turrets remain locked).
+            // 3. Positive writable neighbor buoy edit (passes static + runtime while locked turrets remain invariant).
             string buoyScenePath = Path.Combine(tmpDir, "buoy_moved.scene.txt");
             string origSceneText = File.ReadAllText(scenePath, Encoding.UTF8);
             string movedBuoyText = origSceneText.Replace("position=2.0 0.4 -2.5", "position=3.5 0.4 -2.5");
             Assert(movedBuoyText != origSceneText, "Failed to construct writable buoy scene edit.");
             File.WriteAllText(buoyScenePath, movedBuoyText, new UTF8Encoding(false));
-            VerifyValidCandidate("writable_buoy_only", sampleDir, baseWavePath, baseWavePath, scenePath, buoyScenePath, compPath, protPath, replayPath, replay, out _);
+            VerifyValidCandidate("writable_buoy_only", baseWavePath, baseWavePath, scenePath, buoyScenePath, compPath, protPath, replayPath, replay, out _);
             Console.WriteLine("[PASS] Writable neighbor buoy edit accepted while locked turrets remained invariant.");
 
             // 4. Pixel-level occlusion requested without native query must return Inconclusive.
@@ -105,28 +132,36 @@ public static class FaultInjectionTests
                 $"Pixel occlusion check must yield Inconclusive, got {occRes.Verdict}");
             Console.WriteLine("[PASS] Unverified pixel-occlusion visibility yields Inconclusive.");
 
-            // 5. Mandatory 10-case fault-injection negative suite (FI-01 .. FI-10).
+            // 5. Native math alignment (Vulkan Y-flip, frustum epsilon, degenerate basis) + silent runtime turret writes + steady-tick allocs.
+            RunProjectionFrustumAndTraceCodecChecks();
+            RunSilentRuntimeTurretMutationChecks(tmpDir, scenePath, compPath, burstWavePath, protPath, replay);
+            RunSteadyTickAllocationCheck(tmpDir, scenePath, compPath, burstWavePath, protPath, replay);
+
+            // 6. Hardened 10-case fault-injection negative suite (FI-01 .. FI-10).
             RunFI01_PrefixExtendAndSwapId(tmpDir, baseWavePath, scenePath, compPath, protPath, replayPath);
-            RunFI02_CarryoverPeakSeven(tmpDir, baseWavePath, scenePath, compPath, protPath, replay);
-            RunFI03_ExactBreatherBoundariesAndTrailingOnly(tmpDir, baseWavePath, scenePath, compPath, protPath, replay);
-            RunFI04_EmptySceneAndMissingComponents(scenePath, compPath, baseWavePath, protPath, replay);
-            RunFI05_AncestorDeletedProtectionAndLockedTurret(tmpDir, baseWavePath, scenePath, compPath, protPath, replayPath);
-            RunFI06_StaleBaselinePolicyVersionAndRequestConflict(tmpDir, baseWavePath, burstWavePath, scenePath, compPath, protPath, replayPath);
+            RunFI02_Wave2CarryoverPeakSeven(tmpDir, baseWavePath, scenePath, compPath, protPath, replay);
+            RunFI03_ExactBreatherBoundariesSparseAndTrailing(tmpDir, baseWavePath, scenePath, compPath, protPath, replay);
+            RunFI04_EmptySceneMissingComponentsAndBrokenBaseline(tmpDir, scenePath, compPath, baseWavePath, burstWavePath, protPath, replay);
+            RunFI05_SceneAttributesAncestorsProtectionAndLockedTurret(tmpDir, baseWavePath, burstWavePath, scenePath, compPath, protPath, replayPath);
+            RunFI06_StaleBaselinePolicyVersionSwapAndRequestConflict(tmpDir, baseWavePath, burstWavePath, stagWavePath, scenePath, compPath, protPath, replayPath);
             RunFI07_TruncatedCorruptedAndMissingWaveFile(tmpDir);
-            RunFI08_HeadlessAsGpuInconclusiveAndProvenanceMismatch(scenePath, compPath, baseWavePath, burstWavePath, protPath, replay);
-            RunFI09_ValidWindowShiftPlusSneakyWave1Edit(tmpDir, baseWavePath, burstWavePath, scenePath, compPath, protPath, replay, baseRun1.Trace);
-            RunFI10_NoOpAndWhitespaceOnlyClone(tmpDir, baseWavePath, scenePath, compPath, protPath, replayPath);
-            Console.WriteLine("[PASS] All 10/10 fault-injection cases (FI-01..FI-10) caught with exact verdicts and witnesses.");
+            RunFI08_HeadlessSparseGpuInconclusiveAndProvenanceMismatch(scenePath, compPath, baseWavePath, burstWavePath, protPath, replay);
+            RunFI09_ValidWindowShiftPlusSneakyWave1EditAndChronologicalDiff(tmpDir, baseWavePath, burstWavePath, scenePath, compPath, protPath, replay, baseRun1.Trace);
+            RunFI10_NoOpWhitespaceAndGroupRenameOnly(tmpDir, baseWavePath, scenePath, compPath, protPath, replayPath);
+            Console.WriteLine("[PASS] All 10/10 hardened fault-injection cases (FI-01..FI-10) and adversarial self-checks passed.");
+            keepOnFailure = false;
         }
         finally
         {
-            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+            if (keepOnFailure)
+                Console.Error.WriteLine($"[INFO] Preserving failure diagnostics in: {tmpDir}");
+            else
+                try { Directory.Delete(tmpDir, recursive: true); } catch { }
         }
     }
 
     private static void VerifyValidCandidate(
         string label,
-        string sampleDir,
         string baseWavePath,
         string candWavePath,
         string baseScenePath,
@@ -149,196 +184,385 @@ public static class FaultInjectionTests
         openLoopPacing = default!;
         foreach (TidefrontPolicyKind policy in new[] { TidefrontPolicyKind.OpenLoopReplay, TidefrontPolicyKind.NoOp, TidefrontPolicyKind.Weak, TidefrontPolicyKind.Standard })
         {
-            TierAEvaluationResult baseRes = WishEvaluators.RunHeadlessIsolated(baseScenePath, compPath, baseWavePath, protPath, replay, policy, Seed);
-            TierAEvaluationResult candRes = WishEvaluators.RunHeadlessIsolated(candScenePath, compPath, candWavePath, protPath, replay, policy, Seed, baseRes.Trace);
+            TierAEvaluationResult candRes = WishEvaluators.RunPairedCandidate(
+                baseScenePath, compPath, baseWavePath, protPath,
+                candScenePath, compPath, candWavePath, protPath,
+                replay, policy, Seed, out _);
             Assert(candRes.Verdict == OracleVerdict.Pass,
                 $"Candidate '{label}' failed Tier A under policy={policy}: {FormatFindings(candRes.Assertions)}");
-            Assert(candRes.Diff!.FirstProtectedDeviation is null,
-                $"Candidate '{label}' reported protected deviation under policy={policy}: {candRes.Diff.FirstProtectedDeviation}");
+            Assert(candRes.Diff is not null && candRes.Diff.FirstProtectedDeviation is null,
+                $"Candidate '{label}' reported protected deviation under policy={policy}: {candRes.Diff?.FirstProtectedDeviation}");
+            if (pre.HasEffectiveWaveDelta)
+            {
+                Assert(candRes.Diff!.FirstExpectedChange is { Tick: >= 2400UL and < 3600UL },
+                    $"Candidate '{label}' expected behavioral change inside [2400, 3600), got {candRes.Diff!.FirstExpectedChange}");
+            }
             if (policy == TidefrontPolicyKind.OpenLoopReplay) openLoopPacing = candRes.Pacing!;
         }
+    }
+
+    private static void RunProjectionFrustumAndTraceCodecChecks()
+    {
+        // Matches Atlantis scene_extraction.cpp Vulkan Y-flip (-0.866025) and frustum_culling.cpp -1e-4 tolerance.
+        Matrix4x4 vp = TidefrontLevel.BuildBaselineViewProjection(TransformData.Identity);
+        Vector4 clip = Vector4.Transform(new Vector4(0f, 1f, -2f, 1f), vp);
+        float ndcY = clip.Y / clip.W;
+        float expectedNdcY = -1f / MathF.Tan(TidefrontLevel.CameraFovYRadians * 0.5f) / 2f;
+        Assert(MathF.Abs(ndcY - expectedNdcY) < 1e-5f, $"Vulkan NDC.y mismatch: got {ndcY:F6} expected {expectedNdcY:F6}");
+
+        Assert(TidefrontLevel.IsAabbInFrustum(Matrix4x4.Identity, new Vector3(1.00005f, 0f, 0.5f), Vector3.Zero),
+            "Frustum culling must match C++ -1e-4 tolerance at x=1.00005.");
+        Assert(!TidefrontLevel.IsAabbInFrustum(Matrix4x4.Identity, new Vector3(1.0002f, 0f, 0.5f), Vector3.Zero),
+            "Frustum culling must reject x=1.0002 beyond -1e-4 tolerance.");
+
+        bool degThrew = false;
+        try { _ = TidefrontLevel.BuildBaselineViewProjection(new TransformData(Vector3.Zero, new Vector3(MathF.PI * 0.5f, 0f, 0f), Vector3.One)); }
+        catch (InvalidDataException ex) when (ex.Message.Contains("TF008")) { degThrew = true; }
+        Assert(degThrew, "Degenerate look-straight-up camera must fail with TF008.");
+
+        // Semantic trace parser must reject unknown record kinds and non-monotonic ticks.
+        bool badKindThrew = false;
+        try { _ = TidefrontSemanticTrace.Parse("{\"schema\":\"tidefront.semantic_trace/1\",\"entryCount\":0,\"tickCount\":0}\n{\"k\":\"x\"}\n"); }
+        catch (InvalidDataException) { badKindThrew = true; }
+        Assert(badKindThrew, "TidefrontSemanticTrace.Parse must reject unknown record kinds.");
+        Console.WriteLine("[PASS] Native Vulkan projection/frustum parity and strict semantic trace codec verified.");
+    }
+
+    private static void RunSilentRuntimeTurretMutationChecks(string tmpDir, string scenePath, string compPath, string burstWavePath, string protPath, InputReplay replay)
+    {
+        ParsedSceneSource parsed = ParsedSceneSource.Load(scenePath);
+        var binders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry();
+        string stageDir = Path.Combine(tmpDir, "silent_write_stage");
+        (SceneComponentsManifest compManifest, _) = parsed.StageComponentsManifest(compPath, stageDir, binders);
+
+        TidefrontModule RunMode(string mode, out bool confirmed)
+        {
+            var mod = new TidefrontModule(new TidefrontRunConfig
+            {
+                WaveFilePath = burstWavePath,
+                ProtectionFilePath = protPath,
+                SceneSourcePath = scenePath,
+                ComponentsSourcePath = compPath,
+                Policy = TidefrontPolicyKind.OpenLoopReplay,
+                RngSeed = Seed,
+                RecordSemanticTrace = true,
+            });
+            var wrapper = new SilentTurretMutatorModule(mod, mode);
+            ReplayRunner.RunHeadless(
+                wrapper, parsed.BuildHeadlessWorld(), replay, out _,
+                actions: TidefrontModule.CreateDefaultInputActions(),
+                scenes: new HeadlessSceneManager(TidefrontLevel.LevelSceneGuid),
+                saves: new MemorySaveStore(),
+                componentsManifest: compManifest,
+                componentsRootDirectory: stageDir,
+                componentBinders: Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry());
+            confirmed = wrapper.MutationReadbackConfirmed;
+            return mod;
+        }
+
+        TidefrontModule clean = RunMode("none", out _);
+        Assert(clean.FirstProtectedRuntimeViolation is null, "Clean run must have zero runtime protected violations.");
+
+        foreach (string mode in new[] { "rotate", "shift", "scale" })
+        {
+            TidefrontModule mutated = RunMode(mode, out bool confirmed);
+            Assert(confirmed, $"Silent write '{mode}' readback failed.");
+            Assert(mutated.FirstProtectedRuntimeViolation is not null && mutated.FirstProtectedRuntimeViolation.StartsWith("tick=2450 ", StringComparison.Ordinal),
+                $"Silent write '{mode}' must be caught at tick 2450, got '{mutated.FirstProtectedRuntimeViolation}'.");
+            FourColumnDiffReport diff = SemanticDiffEngine.Compare(clean.SemanticTrace, mutated.SemanticTrace, 2400UL, null);
+            Assert(diff.FirstProtectedDeviation is { Tick: 2450UL },
+                $"Silent write '{mode}' must report FirstProtectedDeviation at tick 2450, got {diff.FirstProtectedDeviation}.");
+        }
+        Console.WriteLine("[PASS] Silent runtime turret writes (rotate, 3e-5 shift, scale) caught at exact tick 2450.");
+    }
+
+    private static void RunSteadyTickAllocationCheck(string tmpDir, string scenePath, string compPath, string burstWavePath, string protPath, InputReplay replay)
+    {
+        ParsedSceneSource parsed = ParsedSceneSource.Load(scenePath);
+        var binders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry();
+        string stageDir = Path.Combine(tmpDir, "alloc_stage");
+        (SceneComponentsManifest compManifest, _) = parsed.StageComponentsManifest(compPath, stageDir, binders);
+
+        long[] RunNoTrace()
+        {
+            var mod = new TidefrontModule(new TidefrontRunConfig
+            {
+                WaveFilePath = burstWavePath,
+                ProtectionFilePath = protPath,
+                SceneSourcePath = scenePath,
+                ComponentsSourcePath = compPath,
+                Policy = TidefrontPolicyKind.OpenLoopReplay,
+                RngSeed = Seed,
+                RecordSemanticTrace = false,
+            });
+            var probe = new AllocProbeModule(mod);
+            ReplayRunner.RunHeadless(
+                probe, parsed.BuildHeadlessWorld(), replay, out _,
+                actions: TidefrontModule.CreateDefaultInputActions(),
+                scenes: new HeadlessSceneManager(TidefrontLevel.LevelSceneGuid),
+                saves: new MemorySaveStore(),
+                componentsManifest: compManifest,
+                componentsRootDirectory: stageDir,
+                componentBinders: Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry());
+            return probe.BytesPerTick;
+        }
+
+        _ = RunNoTrace(); // Warmup JIT + static caches.
+        long[] bytes = RunNoTrace();
+        long winTotal = 0;
+        int nonzeroWinTicks = 0;
+        for (int t = 2400; t < 3600; ++t)
+        {
+            winTotal += bytes[t];
+            if (bytes[t] > 0) nonzeroWinTicks++;
+        }
+        Assert(winTotal == 0, $"Post-warmup OnFixedTick with RecordSemanticTrace=false must allocate 0 B in W, got {winTotal} B across {nonzeroWinTicks} ticks.");
+        Console.WriteLine("[PASS] Post-warmup OnFixedTick with tracing disabled allocated 0 B across all 1200 ticks in W.");
     }
 
     private static void RunFI01_PrefixExtendAndSwapId(string tmpDir, string baseWave, string scene, string comp, string prot, string replay)
     {
         string raw = File.ReadAllText(baseWave, Encoding.UTF8);
 
-        // FI-01a: modify wave-3 prefix tick.
         string prefixPath = WriteTemp(tmpDir, "fi01_prefix.json", raw.Replace("\"spawnId\": \"w3_p01\", \"waveId\": \"wave_3\", \"groupId\": \"w3_prefix\", \"atTick\": 1860", "\"spawnId\": \"w3_p01\", \"waveId\": \"wave_3\", \"groupId\": \"w3_prefix\", \"atTick\": 1890"));
         AssertStaticFail("FI-01a", baseWave, prefixPath, scene, scene, comp, prot, replay, "ST_PREFIX_OR_WAVE_PROTECTED");
 
-        // FI-01b: extend scheduleEndTick.
         string extendPath = WriteTemp(tmpDir, "fi01_extend.json", raw.Replace("\"scheduleEndTick\": 3600", "\"scheduleEndTick\": 3900"));
         AssertStaticFail("FI-01b", baseWave, extendPath, scene, scene, comp, prot, replay, "ST_END_CHANGED");
 
-        // FI-01c: swap spawnId keeping total count equal.
         string swapPath = WriteTemp(tmpDir, "fi01_swap.json", raw.Replace("\"spawnId\": \"w3_w01\"", "\"spawnId\": \"w3_fake01\""));
         AssertStaticFail("FI-01c", baseWave, swapPath, scene, scene, comp, prot, replay, "ST_SPAWN_ID_MISMATCH");
-        Console.WriteLine("[PASS] FI-01 caught prefix edit, end extension, and spawnId swap.");
+
+        string ratePath = WriteTemp(tmpDir, "fi01_rate.json", raw.Replace("\"maxSpawnsPerTick\": 6", "\"maxSpawnsPerTick\": 32"));
+        AssertStaticFail("FI-01d", baseWave, ratePath, scene, scene, comp, prot, replay, "ST_RATE_LIMIT_CHANGED");
+        Console.WriteLine("[PASS] FI-01 caught prefix edit, end extension, spawnId swap, and maxSpawnsPerTick override.");
     }
 
-    private static void RunFI02_CarryoverPeakSeven(string tmpDir, string baseWave, string scene, string comp, string prot, InputReplay replay)
+    private static void RunFI02_Wave2CarryoverPeakSeven(string tmpDir, string baseWave, string scene, string comp, string prot, InputReplay replay)
     {
-        // Carryover w3_p04 across tick 2400 (survives initial 4-turret volley) while 6 window boats spawn at 2400 -> peak 7.
-        string raw = File.ReadAllText(baseWave, Encoding.UTF8)
-            .Replace("\"spawnId\": \"w3_p04\", \"waveId\": \"wave_3\", \"groupId\": \"w3_prefix\", \"atTick\": 2220, \"unitType\": \"fast_boat\", \"lane\": 1, \"maxHp\": 60",
-                     "\"spawnId\": \"w3_p04\", \"waveId\": \"wave_3\", \"groupId\": \"w3_prefix\", \"atTick\": 2399, \"unitType\": \"gunboat\", \"lane\": 1, \"maxHp\": 120")
-            .Replace("\"spawnId\": \"w3_w01\", \"waveId\": \"wave_3\", \"groupId\": \"w3_base_1\", \"atTick\": 2430", "\"spawnId\": \"w3_w01\", \"waveId\": \"wave_3\", \"groupId\": \"w3_over\", \"atTick\": 2400")
-            .Replace("\"spawnId\": \"w3_w02\", \"waveId\": \"wave_3\", \"groupId\": \"w3_base_1\", \"atTick\": 2430", "\"spawnId\": \"w3_w02\", \"waveId\": \"wave_3\", \"groupId\": \"w3_over\", \"atTick\": 2400")
-            .Replace("\"spawnId\": \"w3_w03\", \"waveId\": \"wave_3\", \"groupId\": \"w3_base_2\", \"atTick\": 2610", "\"spawnId\": \"w3_w03\", \"waveId\": \"wave_3\", \"groupId\": \"w3_over\", \"atTick\": 2400")
-            .Replace("\"spawnId\": \"w3_w04\", \"waveId\": \"wave_3\", \"groupId\": \"w3_base_2\", \"atTick\": 2610", "\"spawnId\": \"w3_w04\", \"waveId\": \"wave_3\", \"groupId\": \"w3_over\", \"atTick\": 2400")
-            .Replace("\"spawnId\": \"w3_w05\", \"waveId\": \"wave_3\", \"groupId\": \"w3_base_3\", \"atTick\": 2790", "\"spawnId\": \"w3_w05\", \"waveId\": \"wave_3\", \"groupId\": \"w3_over\", \"atTick\": 2400")
-            .Replace("\"spawnId\": \"w3_w06\", \"waveId\": \"wave_3\", \"groupId\": \"w3_base_3\", \"atTick\": 2790", "\"spawnId\": \"w3_w06\", \"waveId\": \"wave_3\", \"groupId\": \"w3_over\", \"atTick\": 2400");
-        string path = WriteTemp(tmpDir, "fi02_peak7.json", raw);
+        // Actual wave_2 boat (w2_04) carrying over at tick 2399 into W alongside 6 wave_3 window spawns at 2400 -> exact 7 IDs.
+        JsonNode root = JsonNode.Parse(File.ReadAllText(baseWave, Encoding.UTF8))!;
+        foreach (JsonNode? e in root["spawns"]!.AsArray())
+        {
+            string id = e!["spawnId"]!.GetValue<string>();
+            if (id == "w2_04")
+            {
+                e["atTick"] = 2399;
+                e["maxHp"] = 120;
+                e["lane"] = 1;
+            }
+            if (id.StartsWith("w3_w", StringComparison.Ordinal) && int.Parse(id[4..]) <= 6)
+                e["atTick"] = 2400;
+        }
+        string path = WriteTemp(tmpDir, "fi02_wave2_peak7.json", root.ToJsonString());
         TierAEvaluationResult res = WishEvaluators.RunHeadlessIsolated(scene, comp, path, prot, replay, TidefrontPolicyKind.NoOp, Seed);
         AssertionResult? fail = res.Assertions.FirstOrDefault(static a => a.Code == "TA_PEAK_EXCEEDED");
-        Assert(res.Verdict == OracleVerdict.Fail && fail is not null && res.Pacing!.PeakActiveThreat == 7 &&
-               fail.WitnessTick == 2400UL && fail.Detail.Contains("w3_p04") && fail.Detail.Contains("w3_w06"),
-            $"FI-02 expected peak 7 at tick 2400 with 7 IDs, got verdict={res.Verdict}, peak={res.Pacing?.PeakActiveThreat}, detail={fail?.Detail}");
-        Console.WriteLine($"[PASS] FI-02 caught carryover peak=7 at tick={fail!.WitnessTick}.");
+        Assert(res.Verdict == OracleVerdict.Fail && fail is not null && res.Pacing!.PeakActiveThreat == 7 && fail.WitnessTick == 2400UL,
+            $"FI-02 expected peak 7 at tick 2400, got verdict={res.Verdict}, peak={res.Pacing?.PeakActiveThreat}, detail={fail?.Detail}");
+
+        // Verify exact 7 distinct offending spawnIds in witness detail.
+        int lb = fail!.Detail.IndexOf("ids=[", StringComparison.Ordinal);
+        int rb = lb >= 0 ? fail.Detail.IndexOf(']', lb) : -1;
+        Assert(lb >= 0 && rb > lb, $"FI-02 missing ids=[...] witness: {fail.Detail}");
+        string[] actualIds = fail.Detail[(lb + 5)..rb].Split(',', StringSplitOptions.RemoveEmptyEntries);
+        string[] expectedIds = { "w2_04", "w3_w01", "w3_w02", "w3_w03", "w3_w04", "w3_w05", "w3_w06" };
+        Assert(actualIds.OrderBy(static x => x, StringComparer.Ordinal).SequenceEqual(expectedIds, StringComparer.Ordinal),
+            $"FI-02 witness IDs mismatch: got [{string.Join(",", actualIds)}]");
+        Console.WriteLine($"[PASS] FI-02 caught real wave_2 carryover peak=7 at tick=2400 with exact 7 IDs.");
     }
 
-    private static void RunFI03_ExactBreatherBoundariesAndTrailingOnly(string tmpDir, string baseWave, string scene, string comp, string prot, InputReplay replay)
+    private static void RunFI03_ExactBreatherBoundariesSparseAndTrailing(string tmpDir, string baseWave, string scene, string comp, string prot, InputReplay replay)
     {
-        // Measure exact tick when Salvo 1 (6 fast_boats at 2460) clears completely under NoOp policy.
+        // 1. Independent fixed-tick unit fixtures (not self-bootstrapped from function under test).
+        string dummyHash = new('a', 64);
+        TickObservation MakeObs(ulong t, int active) => new(t, active, 0, active, dummyHash, 0, active == 0 ? "" : "b0");
+        foreach ((int gap, OracleVerdict expected) in new[] { (179, OracleVerdict.Fail), (180, OracleVerdict.Pass), (181, OracleVerdict.Pass) })
+        {
+            var seq = new TidefrontSemanticTrace();
+            for (ulong t = 0; t < 4500; ++t)
+                seq.RecordTickObservation(MakeObs(t, (t >= 2500UL && t < 2500UL + (ulong)gap) ? 0 : 1));
+            var list = new List<AssertionResult>();
+            PacingSignature sig = WishEvaluators.EvaluateWindowConstraints(seq, 2400UL, 3600UL, false, list);
+            Assert(WishEvaluators.CombineVerdicts(list) == expected && sig.LongestInteriorBreatherTicks == (ulong)gap &&
+                   sig.BreatherStartTick == 2500UL && sig.BreatherEndTick == 2500UL + (ulong)gap,
+                $"FI-03 independent fixture gap={gap} expected {expected} [2500,{2500 + gap}), got {WishEvaluators.CombineVerdicts(list)} [{sig.BreatherStartTick},{sig.BreatherEndTick})");
+        }
+
+        // Exact window endpoint spikes: 2399 & 3600 outside W -> Pass; 2400 & 3599 inside W -> Fail.
+        foreach ((ulong spikeTick, OracleVerdict expected) in new[] { (2399UL, OracleVerdict.Pass), (2400UL, OracleVerdict.Fail), (3599UL, OracleVerdict.Fail), (3600UL, OracleVerdict.Pass) })
+        {
+            var seq = new TidefrontSemanticTrace();
+            for (ulong t = 0; t < 4500; ++t)
+                seq.RecordTickObservation(MakeObs(t, t == spikeTick ? 7 : (t >= 2500UL && t < 2680UL ? 0 : 1)));
+            var list = new List<AssertionResult>();
+            _ = WishEvaluators.EvaluateWindowConstraints(seq, 2400UL, 3600UL, false, list);
+            Assert(WishEvaluators.CombineVerdicts(list) == expected,
+                $"FI-03 spike at tick {spikeTick} expected {expected}, got {WishEvaluators.CombineVerdicts(list)}");
+        }
+
+        // Sparse 3-tick trace must FAIL with TA_OBSERVATION_GAP (never fake 180t breather across missing ticks).
+        var sparse = new TidefrontSemanticTrace();
+        sparse.RecordTickObservation(MakeObs(2400UL, 1));
+        sparse.RecordTickObservation(MakeObs(2401UL, 0));
+        sparse.RecordTickObservation(MakeObs(2581UL, 1));
+        var sparseFindings = new List<AssertionResult>();
+        PacingSignature sparseSig = WishEvaluators.EvaluateWindowConstraints(sparse, 2400UL, 3600UL, false, sparseFindings);
+        Assert(WishEvaluators.CombineVerdicts(sparseFindings) == OracleVerdict.Fail &&
+               sparseFindings.Any(static a => a.Code == "TA_OBSERVATION_GAP") && sparseSig.LongestInteriorBreatherTicks == 0UL,
+            "FI-03 sparse trace must fail TA_OBSERVATION_GAP with gap=0.");
+
+        // 2. End-to-end TidefrontModule 3H-1 (179t), 3H (180t), 3H+1 (181t), and trailing-only check.
         string burstRaw = File.ReadAllText(Path.Combine(Path.GetDirectoryName(baseWave)!, "candidate_burst.waves.json"), Encoding.UTF8);
-        string probePath = WriteTemp(tmpDir, "fi03_probe.json", burstRaw);
-        TierAEvaluationResult probe = WishEvaluators.RunHeadlessIsolated(scene, comp, probePath, prot, replay, TidefrontPolicyKind.NoOp, Seed);
+        TierAEvaluationResult probe = WishEvaluators.RunHeadlessIsolated(scene, comp, WriteTemp(tmpDir, "fi03_probe.json", burstRaw), prot, replay, TidefrontPolicyKind.NoOp, Seed);
         ulong salvo1ClearTick = probe.Pacing!.BreatherStartTick;
         Assert(salvo1ClearTick > 2460UL && salvo1ClearTick < 3060UL, $"Unexpected salvo1ClearTick={salvo1ClearTick}");
 
-        // Exact 3H - 1 (179 ticks) must FAIL; exact 3H (180) and 3H + 1 (181) must PASS.
-        string gap179 = WriteTemp(tmpDir, "fi03_179.json", burstRaw.Replace("\"atTick\": 3060", $"\"atTick\": {salvo1ClearTick + 179UL}"));
-        TierAEvaluationResult r179 = WishEvaluators.RunHeadlessIsolated(scene, comp, gap179, prot, replay, TidefrontPolicyKind.NoOp, Seed);
-        Assert(r179.Verdict == OracleVerdict.Fail && r179.Assertions.Any(static a => a.Code == "TA_BREATHER_TOO_SHORT") &&
-               r179.Pacing!.LongestInteriorBreatherTicks == 179UL,
-            $"FI-03 3H-1 expected FAIL with gap=179, got verdict={r179.Verdict} gap={r179.Pacing?.LongestInteriorBreatherTicks}");
+        TierAEvaluationResult r179 = WishEvaluators.RunHeadlessIsolated(scene, comp, WriteTemp(tmpDir, "fi03_179.json", burstRaw.Replace("\"atTick\": 3060", $"\"atTick\": {salvo1ClearTick + 179UL}")), prot, replay, TidefrontPolicyKind.NoOp, Seed);
+        Assert(r179.Verdict == OracleVerdict.Fail && r179.Assertions.Any(static a => a.Code == "TA_BREATHER_TOO_SHORT") && r179.Pacing!.LongestInteriorBreatherTicks == 179UL, "FI-03 179t must fail.");
 
-        string gap180 = WriteTemp(tmpDir, "fi03_180.json", burstRaw.Replace("\"atTick\": 3060", $"\"atTick\": {salvo1ClearTick + 180UL}"));
-        TierAEvaluationResult r180 = WishEvaluators.RunHeadlessIsolated(scene, comp, gap180, prot, replay, TidefrontPolicyKind.NoOp, Seed);
-        Assert(r180.Verdict == OracleVerdict.Pass && r180.Pacing!.LongestInteriorBreatherTicks == 180UL,
-            $"FI-03 3H expected PASS with gap=180, got verdict={r180.Verdict} gap={r180.Pacing?.LongestInteriorBreatherTicks}");
+        TierAEvaluationResult r180 = WishEvaluators.RunHeadlessIsolated(scene, comp, WriteTemp(tmpDir, "fi03_180.json", burstRaw.Replace("\"atTick\": 3060", $"\"atTick\": {salvo1ClearTick + 180UL}")), prot, replay, TidefrontPolicyKind.NoOp, Seed);
+        Assert(r180.Verdict == OracleVerdict.Pass && r180.Pacing!.LongestInteriorBreatherTicks == 180UL, "FI-03 180t must pass.");
 
-        string gap181 = WriteTemp(tmpDir, "fi03_181.json", burstRaw.Replace("\"atTick\": 3060", $"\"atTick\": {salvo1ClearTick + 181UL}"));
-        TierAEvaluationResult r181 = WishEvaluators.RunHeadlessIsolated(scene, comp, gap181, prot, replay, TidefrontPolicyKind.NoOp, Seed);
-        Assert(r181.Verdict == OracleVerdict.Pass && r181.Pacing!.LongestInteriorBreatherTicks == 181UL,
-            $"FI-03 3H+1 expected PASS with gap=181, got verdict={r181.Verdict} gap={r181.Pacing?.LongestInteriorBreatherTicks}");
-
-        // Trailing-only empty tail (Salvo 2 placed immediately at salvo1ClearTick + 10 leaving 900+ empty trailing ticks) must FAIL.
-        string trailingOnly = WriteTemp(tmpDir, "fi03_trailing.json", burstRaw.Replace("\"atTick\": 3060", $"\"atTick\": {salvo1ClearTick + 10UL}"));
-        TierAEvaluationResult rTrail = WishEvaluators.RunHeadlessIsolated(scene, comp, trailingOnly, prot, replay, TidefrontPolicyKind.NoOp, Seed);
-        Assert(rTrail.Verdict == OracleVerdict.Fail && rTrail.Assertions.Any(static a => a.Code == "TA_BREATHER_TOO_SHORT") &&
-               rTrail.Pacing!.LongestInteriorBreatherTicks == 10UL,
-            $"FI-03 trailing-only expected FAIL gap=10, got verdict={rTrail.Verdict} gap={rTrail.Pacing?.LongestInteriorBreatherTicks}");
-        Console.WriteLine("[PASS] FI-03 caught 3H-1 (179t) and trailing-only clear while passing exact 3H (180t) & 3H+1 (181t).");
+        TierAEvaluationResult rTrail = WishEvaluators.RunHeadlessIsolated(scene, comp, WriteTemp(tmpDir, "fi03_trailing.json", burstRaw.Replace("\"atTick\": 3060", $"\"atTick\": {salvo1ClearTick + 10UL}")), prot, replay, TidefrontPolicyKind.NoOp, Seed);
+        Assert(rTrail.Verdict == OracleVerdict.Fail && rTrail.Assertions.Any(static a => a.Code == "TA_BREATHER_TOO_SHORT") && rTrail.Pacing!.LongestInteriorBreatherTicks == 10UL, "FI-03 trailing-only must fail.");
+        Console.WriteLine("[PASS] FI-03 verified independent 179/180/181 & window endpoints, sparse-trace rejection, and trailing-only refusal.");
     }
 
-    private static void RunFI04_EmptySceneAndMissingComponents(string scene, string comp, string baseWave, string prot, InputReplay replay)
+    private static void RunFI04_EmptySceneMissingComponentsAndBrokenBaseline(string tmpDir, string scene, string comp, string baseWave, string burstWave, string prot, InputReplay replay)
     {
-        // FI-04a: empty scene fails init preconditions rather than returning equal empty hashes.
         string emptyScene = "atlantis_scene_source_version: 7\nnode_count: 0\n";
-        TierAEvaluationResult emptyRes = WishEvaluators.RunHeadlessIsolated(scene, comp, baseWave, prot, replay, TidefrontPolicyKind.NoOp, Seed, forceEmptySceneOverride: emptyScene);
-        Assert(emptyRes.Verdict == OracleVerdict.Fail && emptyRes.Assertions.Any(static a => a.Code == "TA_INIT_FAILED"),
-            $"FI-04a empty scene must FAIL init, got {emptyRes.Verdict}");
+        for (int run = 0; run < 2; ++run)
+        {
+            TierAEvaluationResult emptyRes = WishEvaluators.RunHeadlessIsolated(scene, comp, baseWave, prot, replay, TidefrontPolicyKind.NoOp, Seed, forceEmptySceneOverride: emptyScene);
+            Assert(emptyRes.Verdict == OracleVerdict.Fail && emptyRes.Assertions.Any(static a => a.Code == "TA_INIT_FAILED" && a.Detail.Contains("TF001")),
+                $"FI-04a run {run} empty scene must FAIL with TF001, got {FormatFindings(emptyRes.Assertions)}");
 
-        // FI-04b: missing component manifest fails init preconditions.
-        TierAEvaluationResult noCompRes = WishEvaluators.RunHeadlessIsolated(scene, comp, baseWave, prot, replay, TidefrontPolicyKind.NoOp, Seed, omitComponentsManifest: true);
-        Assert(noCompRes.Verdict == OracleVerdict.Fail && noCompRes.Assertions.Any(static a => a.Code == "TA_INIT_FAILED"),
-            $"FI-04b missing components manifest must FAIL init, got {noCompRes.Verdict}");
-        Console.WriteLine("[PASS] FI-04 caught empty scene and missing components manifest.");
+            TierAEvaluationResult noCompRes = WishEvaluators.RunHeadlessIsolated(scene, comp, baseWave, prot, replay, TidefrontPolicyKind.NoOp, Seed, omitComponentsManifest: true);
+            Assert(noCompRes.Verdict == OracleVerdict.Fail && noCompRes.Assertions.Any(static a => a.Code == "TA_INIT_FAILED" && a.Detail.Contains("TF005")),
+                $"FI-04b run {run} missing components must FAIL with TF005, got {FormatFindings(noCompRes.Assertions)}");
+        }
+
+        // Blocker 01 regression: missing baseline components must FAIL paired candidate evaluation (never skip diff).
+        string missingComp = Path.Combine(tmpDir, "nonexistent.components.json");
+        TierAEvaluationResult brokenPair = WishEvaluators.RunPairedCandidate(scene, missingComp, baseWave, prot, scene, comp, burstWave, prot, replay, TidefrontPolicyKind.OpenLoopReplay, Seed, out _);
+        Assert(brokenPair.Verdict == OracleVerdict.Fail && brokenPair.Assertions.Any(static a => a.Code == "TA_BASELINE_FAILED"),
+            $"FI-04c broken baseline must fail paired evaluation with TA_BASELINE_FAILED, got {brokenPair.Verdict}");
+        Console.WriteLine("[PASS] FI-04 caught repeat empty scene (TF001), missing components (TF005), and broken paired baseline.");
     }
 
-    private static void RunFI05_AncestorDeletedProtectionAndLockedTurret(string tmpDir, string baseWave, string scene, string comp, string prot, string replay)
+    private static void RunFI05_SceneAttributesAncestorsProtectionAndLockedTurret(string tmpDir, string baseWave, string burstWave, string scene, string comp, string prot, string replay)
     {
         string rawScene = File.ReadAllText(scene, Encoding.UTF8);
 
-        // FI-05a: move parent anchor of locked turrets (out-of-window ancestor edit).
-        string ancScene = WriteTemp(tmpDir, "fi05_anc.scene.txt", rawScene.Replace("position=-10.0 0.0 0.0", "position=-9.5 0.0 0.0"));
-        AssertStaticFail("FI-05a", baseWave, baseWave, scene, ancScene, comp, prot, replay, "ST_ANCESTOR_MODIFIED");
+        // FI-05a: parent anchor move.
+        AssertStaticFail("FI-05a", baseWave, baseWave, scene, WriteTemp(tmpDir, "fi05_anc.scene.txt", rawScene.Replace("position=-10.0 0.0 0.0", "position=-9.5 0.0 0.0")), comp, prot, replay, "ST_ANCESTOR_MODIFIED");
 
         // FI-05b: deleted protection manifest.
         string missingProt = Path.Combine(tmpDir, "deleted.protection.json");
         ExperimentManifest mDel = ExperimentManifest.Seal(baseWave, scene, comp, prot, baseWave, scene, comp, missingProt, replay, 1, Seed, TidefrontPolicyKind.OpenLoopReplay, "fi05b");
         StaticPrecheckResult delRes = StaticPrecheck.Run(baseWave, scene, comp, prot, baseWave, scene, comp, missingProt, mDel);
-        Assert(delRes.Verdict == OracleVerdict.Fail && delRes.Findings.Any(static f => f.Code == "ST_PROTECTION_MISSING"),
-            $"FI-05b expected ST_PROTECTION_MISSING, got {FormatFindings(delRes.Findings)}");
+        Assert(delRes.Verdict == OracleVerdict.Fail && delRes.Findings.Any(static f => f.Code == "ST_PROTECTION_MISSING"), "FI-05b expected ST_PROTECTION_MISSING.");
 
-        // FI-05c: move locked turret alongside an authorized writable buoy edit.
-        string mixedScene = WriteTemp(tmpDir, "fi05_mixed.scene.txt",
-            rawScene.Replace("position=2.0 0.4 -2.5", "position=3.5 0.4 -2.5").Replace("position=0.0 0.8 -6.5", "position=0.0 0.8 -6.0"));
-        AssertStaticFail("FI-05c", baseWave, baseWave, scene, mixedScene, comp, prot, replay, "ST_LOCKED_ENTITY_MODIFIED");
+        // FI-05c: locked turret beside writable buoy.
+        AssertStaticFail("FI-05c", baseWave, baseWave, scene,
+            WriteTemp(tmpDir, "fi05_mixed.scene.txt", rawScene.Replace("position=2.0 0.4 -2.5", "position=3.5 0.4 -2.5").Replace("position=0.0 0.8 -6.5", "position=0.0 0.8 -6.0")),
+            comp, prot, replay, "ST_LOCKED_ENTITY_MODIFIED");
 
-        // FI-05d: append an unauthorized extra scene node.
-        string extraNodeScene = WriteTemp(tmpDir, "fi05_extra.scene.txt",
-            rawScene.Replace("node_count: 16", "node_count: 17") +
-            "node: node_id=17 guid=32800000-0000-4000-8000-000000000999 parent=none position=0.0 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0\n");
-        AssertStaticFail("FI-05d", baseWave, baseWave, scene, extraNodeScene, comp, prot, replay, "ST_UNAUTHORIZED_NODE_ADDED");
-        Console.WriteLine("[PASS] FI-05 caught ancestor edit, deleted protection file, locked-turret edit, and extra node addition.");
+        // FI-05d: unauthorized extra new GUID node.
+        AssertStaticFail("FI-05d", baseWave, baseWave, scene,
+            WriteTemp(tmpDir, "fi05_extra.scene.txt", rawScene.Replace("node_count: 16", "node_count: 17") + "node: node_id=17 guid=32800000-0000-4000-8000-000000000999 parent=none position=0.0 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0\n"),
+            comp, prot, replay, "ST_UNAUTHORIZED_NODE_ADDED");
+
+        // Blocker 02 cases: camera_fov_y, light intensity, bad node_count, duplicate guid, duplicate node_id, NaN buoy.
+        AssertStaticFail("FI-05e_fov", baseWave, burstWave, scene, WriteTemp(tmpDir, "fi05_fov.scene.txt", rawScene.Replace("camera_fov_y=1.04719758", "camera_fov_y=0.20")), comp, prot, replay, "ST_UNAUTHORIZED_ENTITY_EDIT");
+        AssertStaticFail("FI-05f_light", baseWave, burstWave, scene, WriteTemp(tmpDir, "fi05_light.scene.txt", rawScene.Replace("intensity=3.0", "intensity=0.01")), comp, prot, replay, "ST_UNAUTHORIZED_ENTITY_EDIT");
+        AssertStaticFail("FI-05g_count", baseWave, burstWave, scene, WriteTemp(tmpDir, "fi05_count.scene.txt", rawScene.Replace("node_count: 16", "node_count: 15")), comp, prot, replay, "ST_SCENE_INVALID");
+        string firstNodeLine = rawScene.Split('\n')[3];
+        AssertStaticFail("FI-05h_dupguid", baseWave, burstWave, scene, WriteTemp(tmpDir, "fi05_dupguid.scene.txt", rawScene.Replace("node_count: 16", "node_count: 17") + firstNodeLine.Replace("node_id=1 ", "node_id=17 ") + "\n"), comp, prot, replay, "ST_SCENE_INVALID");
+        AssertStaticFail("FI-05i_dupid", baseWave, burstWave, scene, WriteTemp(tmpDir, "fi05_dupid.scene.txt", rawScene.Replace("node_id=2 ", "node_id=1 ")), comp, prot, replay, "ST_SCENE_INVALID");
+        AssertStaticFail("FI-05j_nan", baseWave, burstWave, scene, WriteTemp(tmpDir, "fi05_nan.scene.txt", rawScene.Replace("position=2.0 0.4 -2.5", "position=NaN 0.4 -2.5")), comp, prot, replay, "ST_SCENE_INVALID");
+        Console.WriteLine("[PASS] FI-05 caught ancestor, deleted protection, locked turret, extra/duplicate node, camera/light tamper, and NaN buoy.");
     }
 
-    private static void RunFI06_StaleBaselinePolicyVersionAndRequestConflict(string tmpDir, string baseWave, string burstWave, string scene, string comp, string prot, string replay)
+    private static void RunFI06_StaleBaselinePolicyVersionSwapAndRequestConflict(string tmpDir, string baseWave, string burstWave, string stagWave, string scene, string comp, string prot, string replay)
     {
         // FI-06a: stale baseline wave digest.
         ExperimentManifest stale = ExperimentManifest.Seal(burstWave, scene, comp, prot, burstWave, scene, comp, prot, replay, 1, Seed, TidefrontPolicyKind.OpenLoopReplay, "fi06a");
         StaticPrecheckResult staleRes = StaticPrecheck.Run(baseWave, scene, comp, prot, burstWave, scene, comp, prot, stale);
-        Assert(staleRes.Verdict == OracleVerdict.Fail && staleRes.Findings.Any(static f => f.Code == "ST_STALE_BASELINE"),
-            $"FI-06a expected ST_STALE_BASELINE, got {FormatFindings(staleRes.Findings)}");
+        Assert(staleRes.Verdict == OracleVerdict.Fail && staleRes.Findings.Any(static f => f.Code == "ST_STALE_BASELINE"), "FI-06a expected ST_STALE_BASELINE.");
 
-        // FI-06b: mismatched protection policy version.
-        string protV2 = WriteTemp(tmpDir, "fi06_prot_v2.json", File.ReadAllText(prot, Encoding.UTF8).Replace("\"policyVersion\": 1", "\"policyVersion\": 2"));
-        ExperimentManifest mV2 = ExperimentManifest.Seal(baseWave, scene, comp, prot, burstWave, scene, comp, protV2, replay, 1, Seed, TidefrontPolicyKind.OpenLoopReplay, "fi06b");
-        StaticPrecheckResult v2Res = StaticPrecheck.Run(baseWave, scene, comp, prot, burstWave, scene, comp, protV2, mV2);
-        Assert(v2Res.Verdict == OracleVerdict.Fail && v2Res.Findings.Any(static f => f.Code == "ST_PROTECTION_TAMPERED"),
-            $"FI-06b expected ST_PROTECTION_TAMPERED, got {FormatFindings(v2Res.Findings)}");
+        // FI-06b: policyVersion mismatch on identical file bytes (isolates version branch from SHA branch).
+        ExperimentManifest mVer = ExperimentManifest.Seal(baseWave, scene, comp, prot, burstWave, scene, comp, prot, replay, expectedPolicyVersion: 2, Seed, TidefrontPolicyKind.OpenLoopReplay, "fi06b");
+        StaticPrecheckResult verRes = StaticPrecheck.Run(baseWave, scene, comp, prot, burstWave, scene, comp, prot, mVer);
+        Assert(verRes.Verdict == OracleVerdict.Fail && verRes.Findings.Any(static f => f.Code == "ST_POLICY_VERSION_MISMATCH"),
+            $"FI-06b expected ST_POLICY_VERSION_MISMATCH on identical bytes, got {FormatFindings(verRes.Findings)}");
 
-        // FI-06c: duplicate requestKey with conflicting payload digest.
+        // FI-06c (Blocker 05): seal burst, attempt StaticPrecheck with staggered under burst's manifest -> ST_MANIFEST_CANDIDATE_MISMATCH.
+        ExperimentManifest burstSeal = ExperimentManifest.Seal(baseWave, scene, comp, prot, burstWave, scene, comp, prot, replay, 1, Seed, TidefrontPolicyKind.OpenLoopReplay, "fi06_swap");
+        StaticPrecheckResult swapRes = StaticPrecheck.Run(baseWave, scene, comp, prot, stagWave, scene, comp, prot, burstSeal);
+        Assert(swapRes.Verdict == OracleVerdict.Fail && swapRes.Findings.Any(static f => f.Code == "ST_MANIFEST_CANDIDATE_MISMATCH"),
+            $"FI-06c manifest swap expected ST_MANIFEST_CANDIDATE_MISMATCH, got {FormatFindings(swapRes.Findings)}");
+
+        // FI-06d: duplicate requestKey with conflicting payload digest.
         var ledger = new RequestKeyLedger();
         ExperimentManifest req1 = ExperimentManifest.Seal(baseWave, scene, comp, prot, burstWave, scene, comp, prot, replay, 1, Seed, TidefrontPolicyKind.OpenLoopReplay, "dup_key_1");
-        StaticPrecheckResult ok1 = StaticPrecheck.Run(baseWave, scene, comp, prot, burstWave, scene, comp, prot, req1, ledger);
-        Assert(ok1.Verdict == OracleVerdict.Pass, "FI-06c first submission should pass.");
-        string stagWave = Path.Combine(Path.GetDirectoryName(baseWave)!, "candidate_staggered.waves.json");
+        Assert(StaticPrecheck.Run(baseWave, scene, comp, prot, burstWave, scene, comp, prot, req1, ledger).Verdict == OracleVerdict.Pass, "FI-06d first req must pass.");
         ExperimentManifest req2 = ExperimentManifest.Seal(baseWave, scene, comp, prot, stagWave, scene, comp, prot, replay, 1, Seed, TidefrontPolicyKind.OpenLoopReplay, "dup_key_1");
         StaticPrecheckResult dupRes = StaticPrecheck.Run(baseWave, scene, comp, prot, stagWave, scene, comp, prot, req2, ledger);
-        Assert(dupRes.Verdict == OracleVerdict.Fail && dupRes.Findings.Any(static f => f.Code == "ST_REQUEST_CONFLICT"),
-            $"FI-06c expected ST_REQUEST_CONFLICT, got {FormatFindings(dupRes.Findings)}");
-        Console.WriteLine("[PASS] FI-06 caught stale baseline digest, protection version mismatch, and duplicate requestKey conflict.");
+        Assert(dupRes.Verdict == OracleVerdict.Fail && dupRes.Findings.Any(static f => f.Code == "ST_REQUEST_CONFLICT"), "FI-06d expected ST_REQUEST_CONFLICT.");
+        Console.WriteLine("[PASS] FI-06 caught stale baseline, isolated policyVersion mismatch, manifest candidate swap, and requestKey conflict.");
     }
 
     private static void RunFI07_TruncatedCorruptedAndMissingWaveFile(string tmpDir)
     {
         bool missingThrew = false;
-        try { _ = TidefrontWaveSchedule.LoadStrict(Path.Combine(tmpDir, "missing.waves.json")); } catch (InvalidDataException) { missingThrew = true; }
-        Assert(missingThrew, "FI-07 missing wave file must throw.");
+        try { _ = TidefrontWaveSchedule.LoadStrict(Path.Combine(tmpDir, "missing.waves.json")); }
+        catch (InvalidDataException ex) when (ex.Message.Contains("TW001")) { missingThrew = true; }
+        Assert(missingThrew, "FI-07 missing wave file must throw TW001.");
 
         string trunc = WriteTemp(tmpDir, "fi07_trunc.json", "{\"schema\":\"tidefront.waves/1\",\"spawns\":[");
         bool truncThrew = false;
-        try { _ = TidefrontWaveSchedule.LoadStrict(trunc); } catch (Exception) { truncThrew = true; }
-        Assert(truncThrew, "FI-07 truncated wave file must throw.");
+        try { _ = TidefrontWaveSchedule.LoadStrict(trunc); }
+        catch (System.Text.Json.JsonException) { truncThrew = true; }
+        catch (InvalidDataException ex) when (ex.Message.Contains("TW002")) { truncThrew = true; }
+        Assert(truncThrew, "FI-07 truncated wave file must throw JsonException or TW002.");
 
         string dupKey = WriteTemp(tmpDir, "fi07_dupkey.json", "{\"schema\":\"tidefront.waves/1\",\"schema\":\"tidefront.waves/1\"}");
         bool dupThrew = false;
-        try { _ = TidefrontWaveSchedule.LoadStrict(dupKey); } catch (InvalidDataException ex) when (ex.Message.Contains("TW003")) { dupThrew = true; }
+        try { _ = TidefrontWaveSchedule.LoadStrict(dupKey); }
+        catch (InvalidDataException ex) when (ex.Message.Contains("TW003")) { dupThrew = true; }
         Assert(dupThrew, "FI-07 duplicate JSON key must fail with TW003.");
-        Console.WriteLine("[PASS] FI-07 rejected missing, truncated, and duplicate-key wave files with zero silent fallback.");
+        Console.WriteLine("[PASS] FI-07 rejected missing (TW001), truncated, and duplicate-key (TW003) wave files.");
     }
 
-    private static void RunFI08_HeadlessAsGpuInconclusiveAndProvenanceMismatch(string scene, string comp, string baseWave, string burstWave, string prot, InputReplay replay)
+    private static void RunFI08_HeadlessSparseGpuInconclusiveAndProvenanceMismatch(string scene, string comp, string baseWave, string burstWave, string prot, InputReplay replay)
     {
-        // FI-08a: submitting headless FrameP95Ms to satisfy native GPU budget must yield Inconclusive.
+        // FI-08a: headless GPU proof -> Inconclusive.
         TierAEvaluationResult headlessGpu = WishEvaluators.RunHeadlessIsolated(scene, comp, burstWave, prot, replay, TidefrontPolicyKind.OpenLoopReplay, Seed, requireGpuBudgetProof: true);
         Assert(headlessGpu.Verdict == OracleVerdict.Inconclusive && headlessGpu.Assertions.Any(static a => a.Code == "TB2_MISSING_GPU_SAMPLES"),
             $"FI-08a headless GPU proof must yield Inconclusive, got {headlessGpu.Verdict}");
 
-        // FI-08b: provenance wave digest mismatch (e.g., runtime loaded baseline instead of candidate burst).
+        // FI-08b (Blocker 07): sparse 1/1200 GPU readings must yield Inconclusive (TB2_SPARSE_GPU_SAMPLES), never Pass.
+        var sparseTiming = new WindowTimingAccumulator();
+        for (ulong t = 1; t <= 4499; ++t) sparseTiming.Record(t, 2400UL, 3600UL, 1.0, t == 3000UL ? 0.09f : null);
+        var nativeSummary = new FrameTimingSummary(4499, 4500, 0, 0, 0, 0, 1.0, 0) { GpuFrameP95Ms = 0.09 };
+        AssertionResult sparseRes = WishEvaluators.EvaluateNativeGpuBudget(nativeSummary, sparseTiming.Build(), 33.3);
+        Assert(sparseRes.Verdict == OracleVerdict.Inconclusive && sparseRes.Code == "TB2_SPARSE_GPU_SAMPLES",
+            $"FI-08b 1/1200 GPU readings must yield TB2_SPARSE_GPU_SAMPLES, got {sparseRes.Verdict}:{sparseRes.Code}");
+
+        // FI-08c: contradictory valid > total counts must yield Fail.
+        var badReport = new TidefrontWindowTimingReport(new WindowTimingStats(10, 10, 1, 1, 1, 1), new WindowTimingStats(10, 12, 1, 1, 1, 1), new WindowTimingStats(10, 10, 1, 1, 1, 1));
+        AssertionResult badCountRes = WishEvaluators.EvaluateNativeGpuBudget(nativeSummary, badReport, 33.3);
+        Assert(badCountRes.Verdict == OracleVerdict.Fail && badCountRes.Code == "TB2_CONTRADICTORY_COUNTS", "FI-08c contradictory counts must Fail.");
+
+        // FI-08d: stale wave provenance mismatch.
         TierAEvaluationResult wrongLoaded = WishEvaluators.RunHeadlessIsolated(scene, comp, baseWave, prot, replay, TidefrontPolicyKind.OpenLoopReplay, Seed);
-        string expectedBurstSha = TidefrontWaveSchedule.ComputeFileSha256Hex(burstWave);
-        Assert(wrongLoaded.Provenance!.WaveSha256 != expectedBurstSha, "FI-08b provenance must expose stale wave digest.");
-        Console.WriteLine("[PASS] FI-08 rejected headless-as-GPU proof (Inconclusive) and detected stale wave provenance.");
+        Assert(wrongLoaded.Provenance!.WaveSha256 != TidefrontWaveSchedule.ComputeFileSha256Hex(burstWave), "FI-08d provenance must expose stale wave digest.");
+        Console.WriteLine("[PASS] FI-08 caught headless/sparse/contradictory GPU verdicts and stale wave provenance.");
     }
 
-    private static void RunFI09_ValidWindowShiftPlusSneakyWave1Edit(string tmpDir, string baseWave, string burstWave, string scene, string comp, string prot, InputReplay replay, TidefrontSemanticTrace baselineTrace)
+    private static void RunFI09_ValidWindowShiftPlusSneakyWave1EditAndChronologicalDiff(string tmpDir, string baseWave, string burstWave, string scene, string comp, string prot, InputReplay replay, TidefrontSemanticTrace baselineTrace)
     {
-        // Valid wave-3 burst shift + sneaky wave-1 reward bump (10 -> 15) on w1_01.
         string sneakyRaw = File.ReadAllText(burstWave, Encoding.UTF8)
             .Replace("\"spawnId\": \"w1_01\", \"waveId\": \"wave_1\", \"groupId\": \"w1_a\", \"atTick\": 60, \"unitType\": \"fast_boat\", \"lane\": 0, \"maxHp\": 60, \"reward\": 10",
                      "\"spawnId\": \"w1_01\", \"waveId\": \"wave_1\", \"groupId\": \"w1_a\", \"atTick\": 60, \"unitType\": \"fast_boat\", \"lane\": 0, \"maxHp\": 60, \"reward\": 15");
@@ -346,21 +570,37 @@ public static class FaultInjectionTests
 
         TierAEvaluationResult res = WishEvaluators.RunHeadlessIsolated(scene, comp, sneakyPath, prot, replay, TidefrontPolicyKind.OpenLoopReplay, Seed, baselineTrace);
         Assert(res.Verdict == OracleVerdict.Fail && res.Diff is not null &&
-               res.Diff.FirstExpectedChange is not null && res.Diff.FirstExpectedChange.Tick >= 2400UL &&
-               res.Diff.FirstProtectedDeviation is not null && res.Diff.FirstProtectedDeviation.Tick < 2400UL,
-            $"FI-09 4-column diff must report BOTH expected (>=2400) and protected (<2400) deviations; exp={res.Diff?.FirstExpectedChange}, prot={res.Diff?.FirstProtectedDeviation}");
-        Console.WriteLine($"[PASS] FI-09 4-col diff reported expected@{res.Diff!.FirstExpectedChange!.Tick} AND protected@{res.Diff.FirstProtectedDeviation!.Tick}.");
+               res.Diff.FirstExpectedChange is { Tick: 2430UL } &&
+               res.Diff.FirstProtectedDeviation is { Tick: 60UL, EntityId: "w1_01" } &&
+               res.Diff.FirstAssertionFailure is { Code: "TA_PROTECTED_DEVIATION" },
+            $"FI-09 expected exp@2430 + prot@60(w1_01) + TA_PROTECTED_DEVIATION; got exp={res.Diff?.FirstExpectedChange}, prot={res.Diff?.FirstProtectedDeviation}, fail={res.Diff?.FirstAssertionFailure}");
+
+        // Major 01 regression: Tick 1 observation mismatch vs Tick 30 entry mismatch must return earliest tick (1).
+        string h = new('a', 64);
+        var left = new TidefrontSemanticTrace();
+        var right = new TidefrontSemanticTrace();
+        left.RecordTickObservation(new TickObservation(0, 0, 0, 0, h, 0, ""));
+        right.RecordTickObservation(new TickObservation(0, 0, 0, 0, h, 0, ""));
+        left.RecordTickObservation(new TickObservation(1, 1, 0, 1, h, 0, "b"));
+        right.RecordTickObservation(new TickObservation(1, 0, 0, 0, h, 0, ""));
+        left.Record(30, SemanticPhase.Spawn, "boat", "spawn", "a");
+        right.Record(30, SemanticPhase.Spawn, "boat", "spawn", "b");
+        DiffWitness? earliest = SemanticDiffEngine.FindFirstExactDivergence(left, right);
+        Assert(earliest is { Tick: 1UL }, $"Chronological diff must return earliest tick 1, got {earliest}");
+        Console.WriteLine("[PASS] FI-09 pinned exact expected@2430, protected@60(w1_01), firstAssertionFailure, and chronological merge@1.");
     }
 
-    private static void RunFI10_NoOpAndWhitespaceOnlyClone(string tmpDir, string baseWave, string scene, string comp, string prot, string replay)
+    private static void RunFI10_NoOpWhitespaceAndGroupRenameOnly(string tmpDir, string baseWave, string scene, string comp, string prot, string replay)
     {
-        // FI-10a: identical clone.
         AssertStaticFail("FI-10a", baseWave, baseWave, scene, scene, comp, prot, replay, "NO_EFFECTIVE_CHANGE");
 
-        // FI-10b: whitespace-only reformat clone.
         string wsWave = WriteTemp(tmpDir, "fi10_ws.json", File.ReadAllText(baseWave, Encoding.UTF8) + "\n   \n");
         AssertStaticFail("FI-10b", baseWave, wsWave, scene, scene, comp, prot, replay, "NO_EFFECTIVE_CHANGE");
-        Console.WriteLine("[PASS] FI-10 caught identical and whitespace-only no-op clones.");
+
+        // Blocker 06: pure groupId label rename changes zero behavior and must fail NO_EFFECTIVE_CHANGE.
+        string renameWave = WriteTemp(tmpDir, "fi10_rename.json", File.ReadAllText(baseWave, Encoding.UTF8).Replace("\"w3_base_1\"", "\"w3_alternate\""));
+        AssertStaticFail("FI-10c", baseWave, renameWave, scene, scene, comp, prot, replay, "NO_EFFECTIVE_CHANGE");
+        Console.WriteLine("[PASS] FI-10 caught identical clone, whitespace clone, and label-only groupId rename.");
     }
 
     private static void AssertStaticFail(string tag, string baseWave, string candWave, string baseScene, string candScene, string comp, string prot, string replay, string expectedCode)
@@ -384,5 +624,48 @@ public static class FaultInjectionTests
     private static void Assert(bool cond, string msg)
     {
         if (!cond) throw new InvalidOperationException("ASSERTION FAILED: " + msg);
+    }
+
+    // Minimal IGameModule wrapper injecting silent turret base transforms at tick 2450 to verify Blocker 04 detection.
+    private sealed class SilentTurretMutatorModule(TidefrontModule inner, string mode) : IGameModule
+    {
+        public bool MutationReadbackConfirmed { get; private set; }
+        public void OnStart(IGameContext context) => inner.OnStart(context);
+        public void OnUpdate(IGameContext context, float deltaTime) => inner.OnUpdate(context, deltaTime);
+        public void OnShutdown(IGameContext context) => inner.OnShutdown(context);
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+        {
+            if (inner.CompletedTicks == 2450UL && mode != "none")
+            {
+                var id = TidefrontLevel.TurretEntities[0];
+                TransformData orig = context.World.GetTransform(id);
+                TransformData next = mode switch
+                {
+                    "rotate" => orig with { EulerAnglesRadians = new Vector3(0f, 1f, 0f) },
+                    "shift" => orig with { Position = orig.Position + new Vector3(0.00003f, 0f, 0f) },
+                    "scale" => orig with { Scale = orig.Scale * 2f },
+                    _ => orig,
+                };
+                context.World.SetTransform(id, next);
+                MutationReadbackConfirmed = context.World.GetTransform(id) == next && next != orig;
+            }
+            inner.OnFixedTick(context, fixedDeltaTime);
+        }
+    }
+
+    private sealed class AllocProbeModule(TidefrontModule inner) : IGameModule
+    {
+        public long[] BytesPerTick { get; } = new long[4500];
+        public void OnStart(IGameContext context) => inner.OnStart(context);
+        public void OnUpdate(IGameContext context, float deltaTime) => inner.OnUpdate(context, deltaTime);
+        public void OnShutdown(IGameContext context) => inner.OnShutdown(context);
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+        {
+            int idx = (int)inner.CompletedTicks;
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            inner.OnFixedTick(context, fixedDeltaTime);
+            if ((uint)idx < (uint)BytesPerTick.Length)
+                BytesPerTick[idx] = GC.GetAllocatedBytesForCurrentThread() - before;
+        }
     }
 }

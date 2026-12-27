@@ -82,6 +82,9 @@ public sealed class SceneSourceDocument
     {
         var lines = new List<string>();
         var nodes = new List<SceneNodeView>();
+        var seenIds = new HashSet<int>();
+        var seenGuids = new HashSet<EntityGuid>();
+        int? declaredCount = null;
         using var sr = new StringReader(text);
         string? raw;
         while ((raw = sr.ReadLine()) is not null)
@@ -89,12 +92,17 @@ public sealed class SceneSourceDocument
             int idx = lines.Count;
             lines.Add(raw);
             string trimmed = raw.Trim();
+            if (trimmed.StartsWith("node_count:", StringComparison.Ordinal))
+            {
+                declaredCount = int.Parse(trimmed["node_count:".Length..].Trim(), CultureInfo.InvariantCulture);
+                continue;
+            }
             if (!trimmed.StartsWith("node:", StringComparison.Ordinal)) continue;
 
             string[] tokens = trimmed["node:".Length..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            int nodeId = 0;
+            int? nodeId = null;
             int? parent = null;
-            EntityGuid guid = default;
+            EntityGuid? guid = null;
             float[] pos = { 0f, 0f, 0f }, rot = { 0f, 0f, 0f }, scl = { 1f, 1f, 1f };
             string? mesh = null;
             var trailing = new List<string>();
@@ -123,8 +131,16 @@ public sealed class SceneSourceDocument
                     trailing.Add(tok);
                 }
             }
-            nodes.Add(new SceneNodeView(idx, nodeId, guid, parent, pos, rot, scl, mesh, string.Join(" ", trailing)));
+            if (!nodeId.HasValue || !guid.HasValue)
+                throw new InvalidDataException("[SC000] Scene node missing required node_id or guid.");
+            if (!seenIds.Add(nodeId.Value))
+                throw new InvalidDataException($"[SC001] Duplicate node_id={nodeId.Value} in scene source.");
+            if (!seenGuids.Add(guid.Value))
+                throw new InvalidDataException($"[SC002] Duplicate guid={guid.Value} in scene source.");
+            nodes.Add(new SceneNodeView(idx, nodeId.Value, guid.Value, parent, pos, rot, scl, mesh, string.Join(" ", trailing)));
         }
+        if (declaredCount.HasValue && declaredCount.Value != nodes.Count)
+            throw new InvalidDataException($"[SC008] Declared node_count={declaredCount.Value} != actual {nodes.Count}.");
         return new SceneSourceDocument(lines, nodes);
     }
 
@@ -134,7 +150,12 @@ public sealed class SceneSourceDocument
     public static bool VecFinite(float[]? v) =>
         v is { Length: 3 } && float.IsFinite(v[0]) && float.IsFinite(v[1]) && float.IsFinite(v[2]);
 
-    private static float ParseF(string s) => float.Parse(s, CultureInfo.InvariantCulture);
+    private static float ParseF(string s)
+    {
+        float v = float.Parse(s, CultureInfo.InvariantCulture);
+        if (!float.IsFinite(v)) throw new InvalidDataException($"[SC004] Non-finite float '{s}' in scene source.");
+        return v;
+    }
 
     private static string Fmt(float f)
     {

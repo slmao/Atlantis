@@ -6,7 +6,7 @@ namespace TidefrontOracle;
 
 public sealed record DiffWitness(ulong Tick, SemanticPhase Phase, string EntityId, string Summary);
 
-// Four-column sequential diff preventing expected window edits from masking protected deviations.
+// Four-column chronological diff preventing expected window edits from masking protected deviations.
 public sealed record FourColumnDiffReport(
     DiffWitness? FirstExpectedChange,
     DiffWitness? FirstProtectedDeviation,
@@ -20,43 +20,36 @@ public static class SemanticDiffEngine
         TidefrontSemanticTrace candidate,
         ulong windowStartTick,
         AssertionResult? firstAssertionFailure,
-        TidefrontSemanticTrace? crossHostTrace = null)
+        TidefrontSemanticTrace? crossHostTrace = null,
+        ulong windowEndTick = TidefrontLevel.DefaultScheduleEndTick)
     {
         DiffWitness? firstProtected = FindFirstProtectedDeviation(baseline, candidate, windowStartTick);
-        DiffWitness? firstExpected = FindFirstExpectedChange(baseline, candidate, windowStartTick);
+        DiffWitness? firstExpected = FindFirstExpectedChange(baseline, candidate, windowStartTick, windowEndTick);
         DiffWitness? firstCrossHost = crossHostTrace is null ? null : FindFirstExactDivergence(candidate, crossHostTrace);
         return new FourColumnDiffReport(firstExpected, firstProtected, firstAssertionFailure, firstCrossHost);
     }
 
+    // Compares event and tick-observation streams in chronological tick order (entries at tick t, then observation at tick t).
     public static DiffWitness? FindFirstExactDivergence(TidefrontSemanticTrace left, TidefrontSemanticTrace right)
     {
-        int n = Math.Min(left.Entries.Count, right.Entries.Count);
-        for (int i = 0; i < n; ++i)
-        {
-            SemanticTraceEntry a = left.Entries[i];
-            SemanticTraceEntry b = right.Entries[i];
-            if (a != b)
-                return new DiffWitness(Math.Min(a.Tick, b.Tick), a.Phase, a.LogicalEntityId,
-                    $"Entry[{i}] mismatch: left=({a.Tick},{a.Phase},{a.LogicalEntityId},{a.EventKind},{a.CanonicalPayload}) vs right=({b.Tick},{b.Phase},{b.LogicalEntityId},{b.EventKind},{b.CanonicalPayload})");
-        }
-        if (left.Entries.Count != right.Entries.Count)
-        {
-            ulong t = left.Entries.Count > right.Entries.Count ? left.Entries[n].Tick : right.Entries[n].Tick;
-            return new DiffWitness(t, SemanticPhase.TickEnd, "<trace>", $"Entry count mismatch: {left.Entries.Count} vs {right.Entries.Count}");
-        }
+        var lEntries = GroupByTick(left.Entries);
+        var rEntries = GroupByTick(right.Entries);
+        var lObs = IndexObservations(left.TickObservations);
+        var rObs = IndexObservations(right.TickObservations);
 
-        int m = Math.Min(left.TickObservations.Count, right.TickObservations.Count);
-        for (int i = 0; i < m; ++i)
+        foreach (ulong tick in SortedUnionTicks(lEntries, rEntries, lObs, rObs))
         {
-            TickObservation a = left.TickObservations[i];
-            TickObservation b = right.TickObservations[i];
-            if (a != b)
-                return new DiffWitness(a.Tick, SemanticPhase.TickEnd, "<tick>",
-                    $"Tick[{a.Tick}] mismatch: left=({a.ActiveThreatCount},{a.ViewportProjectedCount},{a.ProtectedStateDigest[..8]}) vs right=({b.ActiveThreatCount},{b.ViewportProjectedCount},{b.ProtectedStateDigest[..8]})");
+            if (CompareEntryListsAtTick(tick, lEntries, rEntries, out DiffWitness? entryDiff))
+                return entryDiff;
+
+            bool hasL = lObs.TryGetValue(tick, out TickObservation a);
+            bool hasR = rObs.TryGetValue(tick, out TickObservation b);
+            if (hasL != hasR)
+                return new DiffWitness(tick, SemanticPhase.TickEnd, "<tick>", $"Tick[{tick}] observation missing on one side.");
+            if (hasL && a != b)
+                return new DiffWitness(tick, SemanticPhase.TickEnd, "<tick>",
+                    $"Tick[{tick}] mismatch: left=({a.ActiveThreatCount},{a.ActiveHostileProjectiles},{a.ViewportProjectedCount},{a.Score},{a.ProtectedStateDigest[..Math.Min(8, a.ProtectedStateDigest.Length)]}) vs right=({b.ActiveThreatCount},{b.ActiveHostileProjectiles},{b.ViewportProjectedCount},{b.Score},{b.ProtectedStateDigest[..Math.Min(8, b.ProtectedStateDigest.Length)]})");
         }
-        if (left.TickObservations.Count != right.TickObservations.Count)
-            return new DiffWitness((ulong)m, SemanticPhase.TickEnd, "<tick>",
-                $"TickObservation count mismatch: {left.TickObservations.Count} vs {right.TickObservations.Count}");
         return null;
     }
 
@@ -65,79 +58,181 @@ public static class SemanticDiffEngine
         TidefrontSemanticTrace candidate,
         ulong windowStartTick)
     {
-        // Check prefix [0, windowStartTick) semantic events sequentially for any unauthorized divergence.
-        var bPrefix = new List<SemanticTraceEntry>();
-        var cPrefix = new List<SemanticTraceEntry>();
-        foreach (SemanticTraceEntry e in baseline.Entries)
-            if (e.Tick < windowStartTick) bPrefix.Add(e);
-        foreach (SemanticTraceEntry e in candidate.Entries)
-            if (e.Tick < windowStartTick) cPrefix.Add(e);
+        var bEntries = GroupByTick(baseline.Entries);
+        var cEntries = GroupByTick(candidate.Entries);
+        var bObs = IndexObservations(baseline.TickObservations);
+        var cObs = IndexObservations(candidate.TickObservations);
 
-        int n = Math.Min(bPrefix.Count, cPrefix.Count);
-        for (int i = 0; i < n; ++i)
+        foreach (ulong tick in SortedUnionTicks(bEntries, cEntries, bObs, cObs))
         {
-            if (bPrefix[i] != cPrefix[i])
+            // Prefix [0, windowStartTick): every event and every tick-observation field must match identically.
+            if (tick < windowStartTick)
             {
-                SemanticTraceEntry a = bPrefix[i], b = cPrefix[i];
-                return new DiffWitness(Math.Min(a.Tick, b.Tick), a.Phase, a.LogicalEntityId,
-                    $"Prefix event mismatch: base=({a.EventKind}:{a.CanonicalPayload}) vs cand=({b.EventKind}:{b.CanonicalPayload})");
-            }
-        }
-        if (bPrefix.Count != cPrefix.Count)
-        {
-            SemanticTraceEntry extra = bPrefix.Count > cPrefix.Count ? bPrefix[n] : cPrefix[n];
-            return new DiffWitness(extra.Tick, extra.Phase, extra.LogicalEntityId,
-                $"Prefix event count mismatch ({bPrefix.Count} vs {cPrefix.Count}).");
-        }
+                if (CompareEntryListsAtTick(tick, bEntries, cEntries, out DiffWitness? entryDiff))
+                    return entryDiff;
 
-        // Check end-of-tick protected-state digest across ALL ticks (catches silent turret or wave-1/2 writes).
-        int m = Math.Min(baseline.TickObservations.Count, candidate.TickObservations.Count);
-        for (int i = 0; i < m; ++i)
-        {
-            TickObservation a = baseline.TickObservations[i];
-            TickObservation b = candidate.TickObservations[i];
-            if (a.ProtectedStateDigest != b.ProtectedStateDigest)
-            {
-                return new DiffWitness(a.Tick, SemanticPhase.TickEnd, "<protected_state>",
-                    $"ProtectedStateDigest diverged at tick {a.Tick}: base={a.ProtectedStateDigest[..10]} vs cand={b.ProtectedStateDigest[..10]}");
+                bool hasB = bObs.TryGetValue(tick, out TickObservation a);
+                bool hasC = cObs.TryGetValue(tick, out TickObservation b);
+                if (hasB != hasC)
+                    return new DiffWitness(tick, SemanticPhase.TickEnd, "<prefix_state>", $"Prefix observation missing at tick {tick}.");
+                if (hasB && a != b)
+                    return new DiffWitness(tick, SemanticPhase.TickEnd, "<prefix_state>",
+                        $"Prefix tick state diverged at tick {tick}: threats {a.ActiveThreatCount}->{b.ActiveThreatCount}, proj {a.ActiveHostileProjectiles}->{b.ActiveHostileProjectiles}, vp {a.ViewportProjectedCount}->{b.ViewportProjectedCount}, score {a.Score}->{b.Score}, ids [{a.ActiveSpawnIdsCsv}]->[{b.ActiveSpawnIdsCsv}].");
             }
-            if (a.Tick < windowStartTick && (a.ActiveThreatCount != b.ActiveThreatCount || a.Score != b.Score))
+            else
             {
-                return new DiffWitness(a.Tick, SemanticPhase.TickEnd, "<prefix_state>",
-                    $"Prefix tick state diverged at tick {a.Tick}: threats {a.ActiveThreatCount}->{b.ActiveThreatCount}, score {a.Score}->{b.Score}");
+                // Inside W and tail: protected-state digest (locked turrets, ancestors, components, wave 1-2 scores) must never diverge.
+                bool hasB = bObs.TryGetValue(tick, out TickObservation a);
+                bool hasC = cObs.TryGetValue(tick, out TickObservation b);
+                if (hasB != hasC)
+                    return new DiffWitness(tick, SemanticPhase.TickEnd, "<protected_state>", $"Observation coverage diverged at tick {tick}.");
+                if (hasB && a.ProtectedStateDigest != b.ProtectedStateDigest)
+                    return new DiffWitness(tick, SemanticPhase.TickEnd, "<protected_state>",
+                        $"ProtectedStateDigest diverged at tick {tick}: base={a.ProtectedStateDigest[..Math.Min(10, a.ProtectedStateDigest.Length)]} vs cand={b.ProtectedStateDigest[..Math.Min(10, b.ProtectedStateDigest.Length)]}");
             }
         }
         return null;
     }
 
+    // Detects the earliest behavioral change strictly inside editable window [windowStartTick, windowEndTick), ignoring pure groupId label text.
     private static DiffWitness? FindFirstExpectedChange(
         TidefrontSemanticTrace baseline,
         TidefrontSemanticTrace candidate,
-        ulong windowStartTick)
+        ulong windowStartTick,
+        ulong windowEndTick)
     {
-        var bWin = new List<SemanticTraceEntry>();
-        var cWin = new List<SemanticTraceEntry>();
-        foreach (SemanticTraceEntry e in baseline.Entries)
-            if (e.Tick >= windowStartTick) bWin.Add(e);
-        foreach (SemanticTraceEntry e in candidate.Entries)
-            if (e.Tick >= windowStartTick) cWin.Add(e);
+        var bEntries = GroupByTick(baseline.Entries);
+        var cEntries = GroupByTick(candidate.Entries);
+        var bObs = IndexObservations(baseline.TickObservations);
+        var cObs = IndexObservations(candidate.TickObservations);
 
-        int n = Math.Min(bWin.Count, cWin.Count);
-        for (int i = 0; i < n; ++i)
+        foreach (ulong tick in SortedUnionTicks(bEntries, cEntries, bObs, cObs))
         {
-            if (bWin[i] != cWin[i])
+            if (tick < windowStartTick || tick >= windowEndTick) continue;
+
+            bEntries.TryGetValue(tick, out List<SemanticTraceEntry>? bl);
+            cEntries.TryGetValue(tick, out List<SemanticTraceEntry>? cl);
+            int bn = bl?.Count ?? 0;
+            int cn = cl?.Count ?? 0;
+            int min = Math.Min(bn, cn);
+            for (int i = 0; i < min; ++i)
             {
-                SemanticTraceEntry a = bWin[i], b = cWin[i];
-                return new DiffWitness(Math.Min(a.Tick, b.Tick), b.Phase, b.LogicalEntityId,
-                    $"Window change: base=({a.Tick},{a.LogicalEntityId},{a.EventKind}) vs cand=({b.Tick},{b.LogicalEntityId},{b.EventKind})");
+                if (!SameBehavioralEntry(bl![i], cl![i]))
+                {
+                    SemanticTraceEntry a = bl[i], b = cl[i];
+                    return new DiffWitness(tick, b.Phase, b.LogicalEntityId,
+                        $"Window change: base=({a.Tick},{a.LogicalEntityId},{a.EventKind}) vs cand=({b.Tick},{b.LogicalEntityId},{b.EventKind})");
+                }
+            }
+            if (bn != cn)
+            {
+                SemanticTraceEntry extra = bn > cn ? bl![min] : cl![min];
+                return new DiffWitness(tick, extra.Phase, extra.LogicalEntityId,
+                    $"Window event count delta at tick {tick} ({bn} vs {cn}).");
+            }
+
+            if (bObs.TryGetValue(tick, out TickObservation bo) && cObs.TryGetValue(tick, out TickObservation co))
+            {
+                int prevBScore = tick > 0 && bObs.TryGetValue(tick - 1UL, out TickObservation pb) ? pb.Score : 0;
+                int prevCScore = tick > 0 && cObs.TryGetValue(tick - 1UL, out TickObservation pc) ? pc.Score : 0;
+                int bScoreDelta = bo.Score - prevBScore;
+                int cScoreDelta = co.Score - prevCScore;
+                if (bo.ActiveThreatCount != co.ActiveThreatCount ||
+                    bo.ActiveHostileProjectiles != co.ActiveHostileProjectiles ||
+                    bo.ViewportProjectedCount != co.ViewportProjectedCount ||
+                    bScoreDelta != cScoreDelta ||
+                    !string.Equals(bo.ActiveSpawnIdsCsv, co.ActiveSpawnIdsCsv, StringComparison.Ordinal))
+                {
+                    return new DiffWitness(tick, SemanticPhase.TickEnd, "<window_obs>",
+                        $"Window observation delta at tick {tick}: threats {bo.ActiveThreatCount}->{co.ActiveThreatCount}, scoreDelta {bScoreDelta}->{cScoreDelta}");
+                }
             }
         }
-        if (bWin.Count != cWin.Count)
-        {
-            SemanticTraceEntry extra = bWin.Count > cWin.Count ? bWin[n] : cWin[n];
-            return new DiffWitness(extra.Tick, extra.Phase, extra.LogicalEntityId,
-                $"Window event count delta ({bWin.Count} vs {cWin.Count}).");
-        }
         return null;
+    }
+
+    private static bool SameBehavioralEntry(in SemanticTraceEntry a, in SemanticTraceEntry b)
+    {
+        if (a.Tick != b.Tick || a.Phase != b.Phase || a.SeqInPhase != b.SeqInPhase ||
+            a.LogicalEntityId != b.LogicalEntityId || a.EventKind != b.EventKind)
+            return false;
+        if (a.EventKind == "spawn")
+            return StripSpawnGroupLabel(a.CanonicalPayload) == StripSpawnGroupLabel(b.CanonicalPayload);
+        return a.CanonicalPayload == b.CanonicalPayload;
+    }
+
+    // Spawn payload format is "waveId:groupId:lane"; strip label-only groupId when checking behavioral delta.
+    private static string StripSpawnGroupLabel(string payload)
+    {
+        int first = payload.IndexOf(':');
+        int last = payload.LastIndexOf(':');
+        return first >= 0 && last > first ? payload[..first] + payload[last..] : payload;
+    }
+
+    private static bool CompareEntryListsAtTick(
+        ulong tick,
+        Dictionary<ulong, List<SemanticTraceEntry>> left,
+        Dictionary<ulong, List<SemanticTraceEntry>> right,
+        out DiffWitness? diff)
+    {
+        left.TryGetValue(tick, out List<SemanticTraceEntry>? ll);
+        right.TryGetValue(tick, out List<SemanticTraceEntry>? rl);
+        int ln = ll?.Count ?? 0;
+        int rn = rl?.Count ?? 0;
+        int n = Math.Min(ln, rn);
+        for (int i = 0; i < n; ++i)
+        {
+            if (ll![i] != rl![i])
+            {
+                SemanticTraceEntry a = ll[i], b = rl[i];
+                diff = new DiffWitness(tick, a.Phase, a.LogicalEntityId,
+                    $"Entry mismatch at tick {tick}: left=({a.Phase},{a.LogicalEntityId},{a.EventKind},{a.CanonicalPayload}) vs right=({b.Phase},{b.LogicalEntityId},{b.EventKind},{b.CanonicalPayload})");
+                return true;
+            }
+        }
+        if (ln != rn)
+        {
+            SemanticTraceEntry extra = ln > rn ? ll![n] : rl![n];
+            diff = new DiffWitness(tick, extra.Phase, extra.LogicalEntityId,
+                $"Entry count mismatch at tick {tick}: {ln} vs {rn}.");
+            return true;
+        }
+        diff = null;
+        return false;
+    }
+
+    private static Dictionary<ulong, List<SemanticTraceEntry>> GroupByTick(IReadOnlyList<SemanticTraceEntry> entries)
+    {
+        var map = new Dictionary<ulong, List<SemanticTraceEntry>>();
+        foreach (SemanticTraceEntry e in entries)
+        {
+            if (!map.TryGetValue(e.Tick, out List<SemanticTraceEntry>? list))
+                map[e.Tick] = list = new List<SemanticTraceEntry>(4);
+            list.Add(e);
+        }
+        return map;
+    }
+
+    private static Dictionary<ulong, TickObservation> IndexObservations(IReadOnlyList<TickObservation> obs)
+    {
+        var map = new Dictionary<ulong, TickObservation>(obs.Count);
+        foreach (TickObservation o in obs) map[o.Tick] = o;
+        return map;
+    }
+
+    private static List<ulong> SortedUnionTicks(
+        Dictionary<ulong, List<SemanticTraceEntry>> a,
+        Dictionary<ulong, List<SemanticTraceEntry>> b,
+        Dictionary<ulong, TickObservation> c,
+        Dictionary<ulong, TickObservation> d)
+    {
+        var set = new HashSet<ulong>(a.Count + b.Count + c.Count + d.Count);
+        foreach (ulong t in a.Keys) set.Add(t);
+        foreach (ulong t in b.Keys) set.Add(t);
+        foreach (ulong t in c.Keys) set.Add(t);
+        foreach (ulong t in d.Keys) set.Add(t);
+        var list = new List<ulong>(set);
+        list.Sort();
+        return list;
     }
 }

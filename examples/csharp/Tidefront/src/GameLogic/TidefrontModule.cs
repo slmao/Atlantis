@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Numerics;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Atlantis.Engine;
@@ -29,7 +28,7 @@ public sealed class TidefrontRunConfig
     public IReadOnlyList<ulong>? CaptureTicks { get; init; }
 }
 
-// Deterministic public-SDK naval defense module enforcing strict artifact loading and zero-alloc steady ticks.
+// Deterministic public-SDK naval defense module enforcing strict artifact binding and zero-alloc steady ticks.
 public sealed class TidefrontModule : IGameModule
 {
     private const int MaxBoats = 32;
@@ -38,13 +37,19 @@ public sealed class TidefrontModule : IGameModule
     private const int BarrageDamage = 30;
     private const ulong HostileFireInterval = 90UL;
     private const ulong HostileProjLife = 12UL;
+    private const float ProtectedMatrixEpsilon = 1e-5f;
+
+    private static readonly string[] TurretKillerTags = { "t0", "t1", "t2", "t3" };
+    private static readonly string[] HostileProjTags = BuildHostileProjTags();
 
     private struct BoatSlot
     {
         public bool Active;
         public int SpawnIndex;
+        public int LogicalRank;
         public EntityGuid Entity;
         public ulong SpawnTick;
+        public bool SpawnPoseVerified;
         public int Hp;
         public float X;
         public float Z;
@@ -74,16 +79,22 @@ public sealed class TidefrontModule : IGameModule
     private readonly BoatSlot[] _boats = new BoatSlot[MaxBoats];
     private readonly HostileProjectileSlot[] _hostileProjs = new HostileProjectileSlot[MaxHostileProj];
     private readonly TurretRuntime[] _turrets = new TurretRuntime[4];
+    private readonly Matrix4x4[] _initialTurretWorld = new Matrix4x4[4];
+    private readonly DefenseTurretConfig[] _initialTurretConfigs = new DefenseTurretConfig[4];
     private readonly Vector3[] _buoyPositions = new Vector3[2];
     private readonly float[] _buoyRadii = new float[2];
     private readonly EntityGuid[] _syncGuids = new EntityGuid[MaxBoats + 4];
     private readonly TransformData[] _syncTransforms = new TransformData[MaxBoats + 4];
     private readonly int[] _activeOrder = new int[MaxBoats];
     private readonly StringBuilder _idCsvScratch = new(128);
-    private readonly StringBuilder _digestScratch = new(256);
+    private readonly StringBuilder _digestScratch = new(512);
 
     private TidefrontWaveSchedule? _schedule;
     private TidefrontProtectionPolicy? _protection;
+    private EntityGuid[] _spawnEntityGuids = Array.Empty<EntityGuid>();
+    private int[] _logicalRankBySpawnIndex = Array.Empty<int>();
+    private Matrix4x4 _initialAnchorMatrix;
+    private string _initialProtectedBaseSignature = string.Empty;
     private Matrix4x4 _baselineViewProj;
     private int _spawnCursor;
     private ulong _simTick;
@@ -94,6 +105,9 @@ public sealed class TidefrontModule : IGameModule
     private int _harborBreaches;
     private int _invalidatedInputs;
     private int _captureCursor;
+    private ulong _lastRecordedFrameIndex;
+    private ulong _lastRenderedTick;
+    private bool _hasRenderedTick;
     private bool _started;
 
     public TidefrontModule(TidefrontRunConfig config)
@@ -107,6 +121,7 @@ public sealed class TidefrontModule : IGameModule
     public TidefrontWaveSchedule? LoadedSchedule => _schedule;
     public TidefrontProtectionPolicy? LoadedProtection => _protection;
     public TidefrontWindowTimingReport WindowTimingReport => _windowTiming.Build();
+    public string? FirstProtectedRuntimeViolation { get; private set; }
     public int Score => _score;
     public int Wave1Score => _wave1Score;
     public int Wave2Score => _wave2Score;
@@ -124,7 +139,11 @@ public sealed class TidefrontModule : IGameModule
         // Bind data artifacts strictly before world ticks start; never fall back to compiled defaults.
         _schedule = TidefrontWaveSchedule.LoadStrict(_config.WaveFilePath);
         _protection = TidefrontProtectionPolicy.LoadStrict(_config.ProtectionFilePath);
+        if (_protection.SceneGuid != TidefrontLevel.LevelSceneGuid)
+            throw new InvalidDataException($"[TF000] Protection sceneGuid {_protection.SceneGuid} != expected {TidefrontLevel.LevelSceneGuid}.");
+
         VerifyScenePreconditions(context);
+        PrecomputeSpawnLookups(_schedule.Spawns);
 
         Provenance = BuildProvenance();
         if (!string.IsNullOrWhiteSpace(_config.ProvenanceOutPath))
@@ -141,6 +160,7 @@ public sealed class TidefrontModule : IGameModule
         Array.Clear(_hostileProjs);
         _policy.Reset();
         _trace.Reset();
+        FirstProtectedRuntimeViolation = null;
         _spawnCursor = 0;
         _simTick = 0;
         _barrageCooldown = 0;
@@ -150,6 +170,9 @@ public sealed class TidefrontModule : IGameModule
         _harborBreaches = 0;
         _invalidatedInputs = 0;
         _captureCursor = 0;
+        _lastRecordedFrameIndex = 0;
+        _lastRenderedTick = 0;
+        _hasRenderedTick = false;
         _started = true;
     }
 
@@ -176,17 +199,36 @@ public sealed class TidefrontModule : IGameModule
         if (_config.RecordWindowTiming)
         {
             RenderFrameStats stats = context.Diagnostics.LastFrameStats;
-            ulong winStart = _schedule.ScheduleEndTick - TidefrontLevel.DefaultWindowLengthTicks;
-            _windowTiming.Record(_simTick, winStart, _schedule.ScheduleEndTick, stats.CpuFrameMs, stats.GpuTimingValid ? stats.GpuFrameMs : null);
+            // Attribute LastFrameStats (produced after previous render) to its rendered tick and drop initial/unchanged frames.
+            if (stats.FrameIndex > 0 && stats.FrameIndex != _lastRecordedFrameIndex && _hasRenderedTick)
+            {
+                _lastRecordedFrameIndex = stats.FrameIndex;
+                ulong winStart = _schedule.ScheduleEndTick - TidefrontLevel.DefaultWindowLengthTicks;
+                _windowTiming.SetMetadata(stats.ViewportWidth, stats.ViewportHeight, stats.ActivePresentMode.ToString());
+                _windowTiming.Record(_lastRenderedTick, winStart, _schedule.ScheduleEndTick, stats.CpuFrameMs, stats.GpuTimingValid ? stats.GpuFrameMs : null);
+            }
+            else if (stats.FrameIndex > 0 && stats.FrameIndex == _lastRecordedFrameIndex)
+            {
+                _windowTiming.RecordSkippedUnchanged();
+            }
+            if (_simTick > 0)
+            {
+                _lastRenderedTick = _simTick - 1UL;
+                _hasRenderedTick = true;
+            }
         }
-        // Dedicated non-timed capture path for Tier B1 fixed ticks only.
+
+        // Dedicated non-timed capture path for Tier B1 fixed ticks only; captures once target tick has been stepped.
         if (_config.CaptureTicks is { Count: > 0 } capTicks && !string.IsNullOrWhiteSpace(_config.CaptureDir) && _captureCursor < capTicks.Count)
         {
-            if (_simTick >= capTicks[_captureCursor])
+            ulong target = capTicks[_captureCursor];
+            if (_simTick > target)
             {
-                ulong target = capTicks[_captureCursor++];
+                _captureCursor++;
                 Directory.CreateDirectory(_config.CaptureDir);
-                context.Diagnostics.CaptureFramePng(Path.Combine(_config.CaptureDir, $"tick_{target}.png"));
+                string pngPath = Path.Combine(_config.CaptureDir, $"tick_{target}.png");
+                if (!context.Diagnostics.CaptureFramePng(pngPath, out uint cw, out uint ch) || cw == 0 || ch == 0)
+                    throw new IOException($"[TF020] CaptureFramePng failed for tick {target} at '{pngPath}'.");
             }
         }
     }
@@ -203,6 +245,22 @@ public sealed class TidefrontModule : IGameModule
         }
     }
 
+    private void PrecomputeSpawnLookups(IReadOnlyList<TidefrontSpawnEntry> spawns)
+    {
+        int count = spawns.Count;
+        _spawnEntityGuids = new EntityGuid[count];
+        _logicalRankBySpawnIndex = new int[count];
+        var order = new int[count];
+        for (int i = 0; i < count; ++i)
+        {
+            _spawnEntityGuids[i] = TidefrontLevel.DeriveSpawnEntityGuid(spawns[i].SpawnId);
+            order[i] = i;
+        }
+        // Rank spawns strictly by logical spawnId so iteration order is independent of atTick.
+        Array.Sort(order, (a, b) => string.CompareOrdinal(spawns[a].SpawnId, spawns[b].SpawnId));
+        for (int rank = 0; rank < count; ++rank) _logicalRankBySpawnIndex[order[rank]] = rank;
+    }
+
     private void VerifyScenePreconditions(IGameContext context)
     {
         if (!context.World.Exists(TidefrontLevel.CameraEntity))
@@ -213,6 +271,10 @@ public sealed class TidefrontModule : IGameModule
             throw new InvalidDataException("[TF003] Missing harbor goal entity in scene.");
 
         TransformData anchor = context.World.GetTransform(TidefrontLevel.TurretAnchorEntity);
+        _initialAnchorMatrix = TidefrontLevel.ComposeTrs(anchor);
+
+        var sig = new StringBuilder(512);
+        AppendMatrixSignature(sig, "anc", _initialAnchorMatrix);
         for (int i = 0; i < 4; ++i)
         {
             EntityGuid tGuid = TidefrontLevel.TurretEntities[i];
@@ -222,6 +284,13 @@ public sealed class TidefrontModule : IGameModule
             if (!context.Components.TryGet(tGuid, out DefenseTurretConfig cfg))
                 throw new InvalidDataException($"[TF005] Missing DefenseTurretConfig component on turret slot {i} (empty/missing components manifest).");
             Matrix4x4 worldMat = TidefrontLevel.ComposeWorld(anchor, context.World.GetTransform(tGuid));
+            _initialTurretWorld[i] = worldMat;
+            _initialTurretConfigs[i] = cfg;
+            AppendMatrixSignature(sig, TurretKillerTags[i], worldMat);
+            sig.Append('|').Append(cfg.TurretSlot.ToString(CultureInfo.InvariantCulture))
+               .Append(',').Append(cfg.Damage.ToString(CultureInfo.InvariantCulture))
+               .Append(',').Append(cfg.CooldownTicks.ToString(CultureInfo.InvariantCulture))
+               .Append(',').Append(MathF.Round(cfg.Range, 5).ToString("F5", CultureInfo.InvariantCulture));
             _turrets[i] = new TurretRuntime
             {
                 Config = cfg,
@@ -230,13 +299,23 @@ public sealed class TidefrontModule : IGameModule
                 BarrelYaw = 0.0f,
             };
         }
+        _initialProtectedBaseSignature = sig.ToString();
+
+        foreach (ProtectedEntityRule rule in _protection!.ProtectedEntities)
+        {
+            if (!context.World.Exists(rule.EntityGuid))
+                throw new InvalidDataException($"[TF004] Protected entity '{rule.Label}' ({rule.EntityGuid}) missing from world.");
+        }
 
         for (int i = 0; i < 2; ++i)
         {
             EntityGuid buoyGuid = TidefrontLevel.WritableBuoyEntities[i];
             if (!context.World.Exists(buoyGuid) || !context.Components.TryGet(buoyGuid, out ChannelBuoyConfig bcfg))
                 throw new InvalidDataException($"[TF006] Missing writable buoy entity or ChannelBuoyConfig at index {i}.");
-            _buoyPositions[i] = context.World.GetTransform(buoyGuid).Position;
+            TransformData bt = context.World.GetTransform(buoyGuid);
+            if (!float.IsFinite(bt.Position.X) || !float.IsFinite(bt.Position.Y) || !float.IsFinite(bt.Position.Z))
+                throw new InvalidDataException($"[TF006] Non-finite writable buoy transform at index {i}.");
+            _buoyPositions[i] = bt.Position;
             _buoyRadii[i] = bcfg.SlowRadius;
         }
     }
@@ -253,14 +332,14 @@ public sealed class TidefrontModule : IGameModule
         if (_barrageCooldown > 0)
         {
             _invalidatedInputs++;
-            RecordEvent(tick, SemanticPhase.FixedStart, "player", "input_invalidated", "cooldown_active");
+            if (_config.RecordSemanticTrace) _trace.Record(tick, SemanticPhase.FixedStart, "player", "input_invalidated", "cooldown_active");
             return;
         }
         int targetIdx = FindClosestBoatIndex(new Vector3(TidefrontLevel.HarborX, 0.5f, 0.0f), 100.0f);
         if (targetIdx < 0)
         {
             _invalidatedInputs++;
-            RecordEvent(tick, SemanticPhase.FixedStart, "player", "input_invalidated", "no_active_target");
+            if (_config.RecordSemanticTrace) _trace.Record(tick, SemanticPhase.FixedStart, "player", "input_invalidated", "no_active_target");
             return;
         }
 
@@ -268,7 +347,7 @@ public sealed class TidefrontModule : IGameModule
         ref BoatSlot b = ref _boats[targetIdx];
         TidefrontSpawnEntry entry = _schedule!.Spawns[b.SpawnIndex];
         b.Hp -= BarrageDamage;
-        RecordEvent(tick, SemanticPhase.FixedStart, entry.SpawnId, "barrage_hit", b.Hp.ToString(CultureInfo.InvariantCulture));
+        if (_config.RecordSemanticTrace) _trace.Record(tick, SemanticPhase.FixedStart, entry.SpawnId, "barrage_hit", b.Hp.ToString(CultureInfo.InvariantCulture));
         if (b.Hp <= 0) KillBoat(context, tick, targetIdx, "barrage");
     }
 
@@ -282,7 +361,7 @@ public sealed class TidefrontModule : IGameModule
             int slot = AllocateBoatSlot();
             if (slot < 0) throw new InvalidOperationException($"[TF010] Boat pool capacity ({MaxBoats}) exceeded at tick {tick}.");
 
-            EntityGuid entity = TidefrontLevel.DeriveSpawnEntityGuid(entry.SpawnId);
+            EntityGuid entity = _spawnEntityGuids[spawnIdx];
             float z = TidefrontLevel.LaneZ[entry.Lane];
             var tr = new TransformData(new Vector3(TidefrontLevel.SpawnX, 0.5f, z), Vector3.Zero, new Vector3(1.1f, 0.7f, 0.7f));
             context.Commands.Spawn(entity, tr, TidefrontLevel.BlockMeshGuid, active: true);
@@ -291,8 +370,10 @@ public sealed class TidefrontModule : IGameModule
             {
                 Active = true,
                 SpawnIndex = spawnIdx,
+                LogicalRank = _logicalRankBySpawnIndex[spawnIdx],
                 Entity = entity,
                 SpawnTick = tick,
+                SpawnPoseVerified = false,
                 Hp = entry.MaxHp,
                 X = TidefrontLevel.SpawnX,
                 Z = z,
@@ -300,7 +381,8 @@ public sealed class TidefrontModule : IGameModule
                 MaxDwellTicks = entry.MaxDwellTicks,
                 NextHostileFireTick = tick + HostileFireInterval,
             };
-            RecordEvent(tick, SemanticPhase.Spawn, entry.SpawnId, "spawn", $"{entry.WaveId}:{entry.GroupId}:{entry.Lane}");
+            if (_config.RecordSemanticTrace)
+                _trace.Record(tick, SemanticPhase.Spawn, entry.SpawnId, "spawn", $"{entry.WaveId}:{entry.GroupId}:{entry.Lane}");
         }
     }
 
@@ -311,7 +393,7 @@ public sealed class TidefrontModule : IGameModule
             if (_hostileProjs[i].Active && tick >= _hostileProjs[i].ExpireTick)
             {
                 _hostileProjs[i].Active = false;
-                RecordEvent(tick, SemanticPhase.Combat, $"hproj_{i}", "hostile_proj_end", "expired");
+                if (_config.RecordSemanticTrace) _trace.Record(tick, SemanticPhase.Combat, HostileProjTags[i], "hostile_proj_end", "expired");
             }
         }
 
@@ -330,11 +412,11 @@ public sealed class TidefrontModule : IGameModule
             tr.CooldownRemaining = tr.Config.CooldownTicks;
             TidefrontSpawnEntry entry = _schedule!.Spawns[b.SpawnIndex];
             b.Hp -= tr.Config.Damage;
-            RecordEvent(tick, SemanticPhase.Combat, entry.SpawnId, "turret_hit", $"t{t}:hp={b.Hp}");
-            if (b.Hp <= 0) KillBoat(context, tick, targetIdx, $"t{t}");
+            if (_config.RecordSemanticTrace) _trace.Record(tick, SemanticPhase.Combat, entry.SpawnId, "turret_hit", $"{TurretKillerTags[t]}:hp={b.Hp}");
+            if (b.Hp <= 0) KillBoat(context, tick, targetIdx, TurretKillerTags[t]);
         }
 
-        // Surviving boats fire periodic hostile projectiles in deterministic spawnId order.
+        // Surviving boats fire periodic hostile projectiles in strict ascending logical spawnId order.
         int n = CollectActiveBoatsSorted();
         for (int i = 0; i < n; ++i)
         {
@@ -345,7 +427,7 @@ public sealed class TidefrontModule : IGameModule
             if (pSlot >= 0)
             {
                 _hostileProjs[pSlot] = new HostileProjectileSlot { Active = true, ExpireTick = tick + HostileProjLife };
-                RecordEvent(tick, SemanticPhase.Combat, _schedule!.Spawns[b.SpawnIndex].SpawnId, "hostile_fire", $"hproj_{pSlot}");
+                if (_config.RecordSemanticTrace) _trace.Record(tick, SemanticPhase.Combat, _schedule!.Spawns[b.SpawnIndex].SpawnId, "hostile_fire", HostileProjTags[pSlot]);
             }
         }
     }
@@ -366,6 +448,18 @@ public sealed class TidefrontModule : IGameModule
             int slot = _activeOrder[i];
             ref BoatSlot b = ref _boats[slot];
             if (!b.Active) continue;
+
+            // Hold SpawnX on birth tick so logical pose matches the queued Spawn command identically.
+            if (tick == b.SpawnTick) continue;
+
+            // Verify engine materialized Spawn command at expected pose on the tick immediately after spawn.
+            if (!b.SpawnPoseVerified && context.World.Exists(b.Entity))
+            {
+                Vector3 livePos = context.World.GetTransform(b.Entity).Position;
+                if (MathF.Abs(livePos.X - b.X) > 1e-3f || MathF.Abs(livePos.Z - b.Z) > 1e-3f)
+                    throw new InvalidOperationException($"[TF011] Spawn pose readback mismatch for '{_schedule!.Spawns[b.SpawnIndex].SpawnId}': live=({livePos.X},{livePos.Z}) vs logical=({b.X},{b.Z}).");
+                b.SpawnPoseVerified = true;
+            }
 
             float speed = b.SpeedPerTick;
             // Writable sea buoys apply a deterministic speed reduction inside SlowRadius.
@@ -388,14 +482,14 @@ public sealed class TidefrontModule : IGameModule
                 TidefrontSpawnEntry entry = _schedule!.Spawns[b.SpawnIndex];
                 b.Active = false;
                 context.Commands.Destroy(b.Entity);
-                RecordEvent(tick, SemanticPhase.Movement, entry.SpawnId, "harbor_breach", entry.WaveId);
+                if (_config.RecordSemanticTrace) _trace.Record(tick, SemanticPhase.Movement, entry.SpawnId, "harbor_breach", entry.WaveId);
             }
             else if (age >= b.MaxDwellTicks)
             {
                 TidefrontSpawnEntry entry = _schedule!.Spawns[b.SpawnIndex];
                 b.Active = false;
                 context.Commands.Destroy(b.Entity);
-                RecordEvent(tick, SemanticPhase.Movement, entry.SpawnId, "dwell_exit", entry.WaveId);
+                if (_config.RecordSemanticTrace) _trace.Record(tick, SemanticPhase.Movement, entry.SpawnId, "dwell_exit", entry.WaveId);
             }
             else if (context.World.Exists(b.Entity))
             {
@@ -429,22 +523,61 @@ public sealed class TidefrontModule : IGameModule
         for (int i = 0; i < MaxHostileProj; ++i)
             if (_hostileProjs[i].Active) hostileProjCount++;
 
-        // Digest captures locked turret world bases plus wave 1-2 reward state against silent writes.
-        TransformData anchor = context.World.GetTransform(TidefrontLevel.TurretAnchorEntity);
+        // Verify full 16-element world matrices (<= 1e-5) and exact component state for anchor and all 4 locked turrets.
         _digestScratch.Clear();
         _digestScratch.Append(_wave1Score.ToString(CultureInfo.InvariantCulture)).Append('|')
-                      .Append(_wave2Score.ToString(CultureInfo.InvariantCulture));
-        for (int i = 0; i < 4; ++i)
+                      .Append(_wave2Score.ToString(CultureInfo.InvariantCulture)).Append('|')
+                      .Append(_initialProtectedBaseSignature);
+
+        if (!context.World.Exists(TidefrontLevel.TurretAnchorEntity))
         {
-            Matrix4x4 w = TidefrontLevel.ComposeWorld(anchor, context.World.GetTransform(TidefrontLevel.TurretEntities[i]));
-            Vector3 p = TidefrontLevel.ExtractTranslation(w);
-            _digestScratch.Append('|')
-                .Append(MathF.Round(p.X, 4).ToString("F4", CultureInfo.InvariantCulture)).Append(',')
-                .Append(MathF.Round(p.Y, 4).ToString("F4", CultureInfo.InvariantCulture)).Append(',')
-                .Append(MathF.Round(p.Z, 4).ToString("F4", CultureInfo.InvariantCulture));
+            RecordProtectedViolation(tick, "turret_anchor", "deleted", 0f, 1f);
         }
+        else
+        {
+            TransformData liveAnchorTr = context.World.GetTransform(TidefrontLevel.TurretAnchorEntity);
+            Matrix4x4 liveAnchor = TidefrontLevel.ComposeTrs(liveAnchorTr);
+            if (!TidefrontLevel.MatrixEqualWithin(liveAnchor, _initialAnchorMatrix, ProtectedMatrixEpsilon, out int aIdx, out float aAct, out float aExp))
+                RecordProtectedViolation(tick, "turret_anchor", $"m{aIdx}", aAct, aExp);
+
+            for (int i = 0; i < 4; ++i)
+            {
+                EntityGuid tGuid = TidefrontLevel.TurretEntities[i];
+                if (!context.World.Exists(tGuid))
+                {
+                    RecordProtectedViolation(tick, TurretKillerTags[i], "deleted", 0f, 1f);
+                    continue;
+                }
+                Matrix4x4 liveW = TidefrontLevel.ComposeWorld(liveAnchorTr, context.World.GetTransform(tGuid));
+                if (!TidefrontLevel.MatrixEqualWithin(liveW, _initialTurretWorld[i], ProtectedMatrixEpsilon, out int eIdx, out float act, out float exp))
+                    RecordProtectedViolation(tick, TurretKillerTags[i], $"m{eIdx}", act, exp);
+
+                if (!context.Components.TryGet(tGuid, out DefenseTurretConfig liveCfg))
+                {
+                    RecordProtectedViolation(tick, TurretKillerTags[i], "component_missing", 0f, 1f);
+                }
+                else
+                {
+                    DefenseTurretConfig orig = _initialTurretConfigs[i];
+                    if (liveCfg.TurretSlot != orig.TurretSlot || liveCfg.Damage != orig.Damage ||
+                        liveCfg.CooldownTicks != orig.CooldownTicks ||
+                        !float.IsFinite(liveCfg.Range) || MathF.Abs(liveCfg.Range - orig.Range) > ProtectedMatrixEpsilon)
+                    {
+                        RecordProtectedViolation(tick, TurretKillerTags[i], "component_mutated", liveCfg.Damage, orig.Damage);
+                    }
+                }
+            }
+        }
+
         string protDigest = TidefrontWaveSchedule.ComputeSha256Hex(Encoding.UTF8.GetBytes(_digestScratch.ToString()));
         _trace.RecordTickObservation(new TickObservation(tick, n, hostileProjCount, viewportCount, protDigest, _score, _idCsvScratch.ToString()));
+    }
+
+    private void RecordProtectedViolation(ulong tick, string entityTag, string field, float actual, float expected)
+    {
+        string token = $"{entityTag}:{field}:{actual.ToString("G9", CultureInfo.InvariantCulture)}!={expected.ToString("G9", CultureInfo.InvariantCulture)}";
+        _digestScratch.Append("|VIOL:").Append(token);
+        FirstProtectedRuntimeViolation ??= $"tick={tick} {token}";
     }
 
     private void KillBoat(IGameContext context, ulong tick, int slot, string killer)
@@ -460,7 +593,7 @@ public sealed class TidefrontModule : IGameModule
         _score += totalReward;
         if (entry.WaveId == "wave_1") _wave1Score += totalReward;
         else if (entry.WaveId == "wave_2") _wave2Score += totalReward;
-        RecordEvent(tick, SemanticPhase.Combat, entry.SpawnId, "enemy_killed", $"{killer}:reward={totalReward}");
+        if (_config.RecordSemanticTrace) _trace.Record(tick, SemanticPhase.Combat, entry.SpawnId, "enemy_killed", $"{killer}:reward={totalReward}");
     }
 
     private int CountActiveBoats()
@@ -471,6 +604,7 @@ public sealed class TidefrontModule : IGameModule
         return count;
     }
 
+    // Sorts active boat slots strictly by precomputed logical spawnId rank (independent of spawn tick).
     private int CollectActiveBoatsSorted()
     {
         int n = 0;
@@ -479,9 +613,9 @@ public sealed class TidefrontModule : IGameModule
         for (int i = 1; i < n; ++i)
         {
             int key = _activeOrder[i];
-            int keySpawn = _boats[key].SpawnIndex;
+            int keyRank = _boats[key].LogicalRank;
             int j = i - 1;
-            while (j >= 0 && _boats[_activeOrder[j]].SpawnIndex > keySpawn)
+            while (j >= 0 && _boats[_activeOrder[j]].LogicalRank > keyRank)
             {
                 _activeOrder[j + 1] = _activeOrder[j];
                 j--;
@@ -529,9 +663,24 @@ public sealed class TidefrontModule : IGameModule
         return -1;
     }
 
-    private void RecordEvent(ulong tick, SemanticPhase phase, string entityId, string kind, string payload)
+    private static void AppendMatrixSignature(StringBuilder sb, string label, in Matrix4x4 m)
     {
-        if (_config.RecordSemanticTrace) _trace.Record(tick, phase, entityId, kind, payload);
+        Span<float> vals = stackalloc float[16] { m.M11, m.M12, m.M13, m.M14, m.M21, m.M22, m.M23, m.M24, m.M31, m.M32, m.M33, m.M34, m.M41, m.M42, m.M43, m.M44 };
+        sb.Append('|').Append(label).Append(':');
+        for (int i = 0; i < 16; ++i)
+        {
+            if (i > 0) sb.Append(',');
+            float v = MathF.Round(vals[i], 5);
+            if (v == 0f) v = 0f;
+            sb.Append(v.ToString("F5", CultureInfo.InvariantCulture));
+        }
+    }
+
+    private static string[] BuildHostileProjTags()
+    {
+        var arr = new string[MaxHostileProj];
+        for (int i = 0; i < MaxHostileProj; ++i) arr[i] = $"hproj_{i}";
+        return arr;
     }
 
     private TidefrontProvenanceRecord BuildProvenance()

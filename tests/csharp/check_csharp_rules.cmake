@@ -38,7 +38,9 @@ endif()
 file(GLOB_RECURSE _sources
   "${ATLANTIS_SOURCE_DIR}/src/csharp/*.cs"
   "${ATLANTIS_SOURCE_DIR}/examples/csharp/*.cs"
-  "${ATLANTIS_SOURCE_DIR}/templates/blank_csharp/src/*.cs")
+  "${ATLANTIS_SOURCE_DIR}/templates/blank_csharp/src/*.cs"
+  "${ATLANTIS_SOURCE_DIR}/tests/csharp/TidefrontOracle/*.cs"
+  "${ATLANTIS_SOURCE_DIR}/tests/csharp/Atlantis.Experiment.Tests/*.cs")
 list(FILTER _sources EXCLUDE REGEX "/(bin|obj)/")
 list(FILTER _sources EXCLUDE REGEX "/src/csharp/Atlantis\\.Engine/Native/[^/]+\\.cs$")
 list(LENGTH _sources _source_count)
