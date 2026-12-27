@@ -1253,7 +1253,7 @@ TEST_CASE("Spec 0261: Additive blend commutativity and transparent hardware inst
     REQUIRE(prepared.deferredActive == useDeferred);
     if (useDeferred) {
       REQUIRE(view.deferredLive.resolve != nullptr);
-      REQUIRE(view.deferredLive.blend != nullptr);
+      REQUIRE(view.deferredLive.hasBlend);
     }
 
     std::vector<std::uint8_t> instPixels;
@@ -1281,12 +1281,14 @@ TEST_CASE("Spec 0261: Additive blend commutativity and transparent hardware inst
     }
 
     std::array<atlantis::rhi::HdrColorTarget*, 3> records{};
+    std::array<atlantis::rhi::HdrColorTarget*, 4> pool{};
     std::optional<atlantis::renderer::DeferredFrameInput> deferredRef;
     if (useDeferred) {
       records = {view.deferredLive.records[0].get(), view.deferredLive.records[1].get(), view.deferredLive.records[2].get()};
+      pool = {records[0], records[1], records[2], view.hdrColorTarget.get()};
       deferredRef.emplace(atlantis::renderer::DeferredFrameInput{
           records, *view.deferredLive.resolve, *view.deferredLive.sampler, prepared.deferredConstants,
-          view.deferredLive.blend.get(), view.deferredLive.copy.get(), true});
+          view.deferredLive.hasBlend ? view.hdrColorTarget.get() : nullptr, view.deferredLive.copy.get(), true});
     }
     std::vector<std::uint8_t> refPixels;
     {
@@ -1313,6 +1315,8 @@ TEST_CASE("Spec 0261: Additive blend commutativity and transparent hardware inst
           .cameraWorldPosition = prepared.unjitteredCamera.worldPosition,
           .deferred = deferredRef ? &*deferredRef : nullptr,
           .instancing = nullptr,
+          .transientHdrPool = useDeferred ? std::span<atlantis::rhi::HdrColorTarget* const>{pool}
+                                          : std::span<atlantis::rhi::HdrColorTarget* const>{},
       });
       REQUIRE(device->submit(std::move(cmd.value()), *target.value()).isOk());
       REQUIRE(device->waitIdle().isOk());

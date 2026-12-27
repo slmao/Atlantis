@@ -87,7 +87,8 @@ class WaterHost {
   [[nodiscard]] std::optional<atlantis::renderer::WaterSurfacesInput> prepareForFrame(
       atlantis::rhi::Device& device, atlantis::rhi::Extent2D extent, const std::array<float, 16>& cameraView,
       const std::array<float, 16>& cameraProjection,
-      const std::optional<std::array<float, 16>>& primaryFrustumClip, bool needBlendContinuation);
+      const std::optional<std::array<float, 16>>& primaryFrustumClip, bool needBlendContinuation,
+      atlantis::rhi::HdrColorTarget* externalTransientHdr = nullptr);
 
   void releaseGpuResources(atlantis::rhi::Device* device = nullptr) noexcept;
 

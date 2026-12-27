@@ -375,6 +375,7 @@ struct DeferredTargets {
   std::array<std::unique_ptr<rhi::HdrColorTarget>, 3> records;
   std::unique_ptr<rhi::Texture> depth;
   std::unique_ptr<rhi::HdrColorTarget> blend;
+  bool hasBlend = false;  // Spec 0330: blend HDR comes from TransientHdrPool when live.
   std::unique_ptr<rhi::Pipeline> resolve;
   std::unique_ptr<rhi::Pipeline> copy;
   std::unique_ptr<rhi::Sampler> sampler;
@@ -564,6 +565,8 @@ struct SceneRenderView {
   std::vector<rhi::Pipeline*> skinnedMainPipelinesByDrawItem;
   MaskShadowCasterCache skinnedMaskShadowCasters;
   std::vector<rhi::Pipeline*> skinnedMaskShadowPipelinesByDrawItem;
+  // Spec 0330 / ADR 0364: extra full-res RGBA16F transient slot for Forward ping-pong aliasing.
+  std::unique_ptr<rhi::HdrColorTarget> transientHdrExtra;
 
   void retire() noexcept {
     bloomTargets.reset();
@@ -606,6 +609,7 @@ struct SceneRenderView {
     deferredLiveBytes = 0;
     deferredFallbackDepthBytes = 0;
     hdrColorTarget.reset();
+    transientHdrExtra.reset();
     depthTexture.reset();
     lastSeenExtent.reset();
     ordinaryDepthBytes = 0;

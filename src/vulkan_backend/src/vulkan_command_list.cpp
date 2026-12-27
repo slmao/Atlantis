@@ -354,9 +354,21 @@ void VulkanCommandList::beginRendering(atlantis::rhi::HdrColorTarget& color, atl
   beginHdrRendering(color, depth, colorClear, depthClear, false);
 }
 
+void VulkanCommandList::beginRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture* depth,
+                                        atlantis::rhi::ClearColorValue colorClear, float depthClear,
+                                        atlantis::rhi::AttachmentLoad colorLoad) {
+  beginHdrRendering(color, depth, colorClear, depthClear, false, nullptr, colorLoad);
+}
+
 void VulkanCommandList::beginRenderingReadOnlyDepth(atlantis::rhi::HdrColorTarget& color,
     atlantis::rhi::Texture& depth, atlantis::rhi::ClearColorValue colorClear) {
   beginHdrRendering(color, &depth, colorClear, 1.0f, true);
+}
+
+void VulkanCommandList::beginRenderingReadOnlyDepth(atlantis::rhi::HdrColorTarget& color,
+    atlantis::rhi::Texture& depth, atlantis::rhi::ClearColorValue colorClear,
+    atlantis::rhi::AttachmentLoad colorLoad) {
+  beginHdrRendering(color, &depth, colorClear, 1.0f, true, nullptr, colorLoad);
 }
 
 void VulkanCommandList::beginThreeColorRendering(atlantis::rhi::HdrColorTarget& color,
@@ -389,14 +401,15 @@ void VulkanCommandList::beginThreeColorRendering(atlantis::rhi::HdrColorTarget& 
 
 void VulkanCommandList::beginHdrRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture* depth,
     atlantis::rhi::ClearColorValue colorClear, float depthClear, bool readOnly,
-    const VkRenderingAttachmentInfo* attachments) {
+    const VkRenderingAttachmentInfo* attachments, atlantis::rhi::AttachmentLoad colorLoad) {
   auto& vulkanHdrColorTarget = static_cast<VulkanHdrColorTarget&>(color);
 
   VkRenderingAttachmentInfo colorAttachment{};
   colorAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
   colorAttachment.imageView = vulkanHdrColorTarget.imageView();
   colorAttachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-  colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+  colorAttachment.loadOp =
+      colorLoad == atlantis::rhi::AttachmentLoad::Load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
   colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
   colorAttachment.clearValue.color = VkClearColorValue{.float32 = {colorClear.r, colorClear.g, colorClear.b, colorClear.a}};
 

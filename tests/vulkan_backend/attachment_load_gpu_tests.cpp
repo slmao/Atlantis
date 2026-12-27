@@ -1,10 +1,13 @@
+#include <atlantis/render_graph/compiled_graph.h>
 #include <atlantis/render_graph/execution.h>
 #include <atlantis/render_graph/render_graph_builder.h>
 #include <atlantis/rhi/buffer.h>
 #include <atlantis/rhi/command_list.h>
 #include <atlantis/rhi/device.h>
+#include <atlantis/rhi/hdr_color_target.h>
 #include <atlantis/rhi/offscreen_target.h>
 #include <atlantis/rhi/pipeline.h>
+#include <atlantis/rhi/sampler.h>
 #include <atlantis/rhi/texture.h>
 #include <atlantis/rhi/types.h>
 #include <atlantis/shader_system/reflection_loader.h>
@@ -315,4 +318,199 @@ TEST_CASE("a loaded depth hides what lies behind the earlier graph's draw; a cle
     f.offscreenTarget.reset();
     REQUIRE(f.device->waitIdle().isOk());
   }
+}
+
+TEST_CASE("Spec 0330: HdrColorTarget intra-graph AttachmentLoad::Load preserves pixels and aliases disjoint lifetimes",
+          "[vulkan_backend][gpu][attachment_load][spec0330]") {
+  Fixture f;
+
+  const auto vertexSpirv = loadSpirvFile("shaders/minimal_mesh.vert.spv");
+  const auto fragmentSpirv = loadSpirvFile("shaders/minimal_mesh.frag.spv");
+  const auto vertexReflection = loadReflectionMetadata("shaders/minimal_mesh.vert.refl.json");
+  REQUIRE(vertexSpirv.has_value());
+  REQUIRE(fragmentSpirv.has_value());
+  REQUIRE(vertexReflection.isOk());
+  const auto meshLayout = minimalMeshVertexLayout(vertexReflection.value());
+  REQUIRE(meshLayout.has_value());
+
+  auto hdrPipelineResult = f.device->createPipeline(
+      {.vertexShader = {.spirvWords = vertexSpirv->data(), .wordCount = vertexSpirv->size()},
+       .fragmentShader = {.spirvWords = fragmentSpirv->data(), .wordCount = fragmentSpirv->size()},
+       .vertexInputLayout = *meshLayout,
+       .colorFormat = atlantis::rhi::HdrFormat::Rgba16Float,
+       .pushConstantSizeBytes = sizeof(float) * 16,
+       .hasDepthAttachment = false});
+  REQUIRE(hdrPipelineResult.isOk());
+  auto hdrPipeline = std::move(hdrPipelineResult.value());
+
+  const auto outVertSpirv = loadSpirvFile("shaders/output_transform_unorm.vert.spv");
+  const auto outFragSpirv = loadSpirvFile("shaders/output_transform_unorm.frag.spv");
+  const auto outVertRefl = loadReflectionMetadata("shaders/output_transform_unorm.vert.refl.json");
+  REQUIRE(outVertSpirv.has_value());
+  REQUIRE(outFragSpirv.has_value());
+  REQUIRE(outVertRefl.isOk());
+  const auto outLayout = toVertexInputLayout(
+      outVertRefl.value(), {MeshVertexAttributeSchema{.location = 0, .offsetBytes = 0}}, sizeof(float) * 2);
+  REQUIRE(outLayout.isOk());
+
+  auto outputPipelineResult = f.device->createPipeline(
+      {.vertexShader = {.spirvWords = outVertSpirv->data(), .wordCount = outVertSpirv->size()},
+       .fragmentShader = {.spirvWords = outFragSpirv->data(), .wordCount = outFragSpirv->size()},
+       .vertexInputLayout = outLayout.value(),
+       .colorFormat = kColorFormat,
+       .pushConstantSizeBytes = 32,
+       .sampledTextureBindingCount = 1,
+       .hasCameraUniformBinding = false,
+       .hasDepthAttachment = false});
+  REQUIRE(outputPipelineResult.isOk());
+  auto outputPipeline = std::move(outputPipelineResult.value());
+
+  auto samplerResult = f.device->createSampler(
+      {.filter = atlantis::rhi::Filter::Nearest, .addressMode = atlantis::rhi::AddressMode::ClampToEdge});
+  REQUIRE(samplerResult.isOk());
+  auto sampler = std::move(samplerResult.value());
+
+  const float fsVerts[6] = {-1.0f, -1.0f, 3.0f, -1.0f, -1.0f, 3.0f};
+  const std::uint16_t fsIndices[3] = {0, 1, 2};
+  auto fsVb = f.device->createBuffer({.purpose = BufferPurpose::Vertex, .sizeBytes = sizeof(fsVerts)});
+  auto fsIb = f.device->createBuffer({.purpose = BufferPurpose::Index, .sizeBytes = sizeof(fsIndices)});
+  REQUIRE(fsVb.isOk());
+  REQUIRE(fsIb.isOk());
+  std::memcpy(fsVb.value()->mappedData(), fsVerts, sizeof(fsVerts));
+  std::memcpy(fsIb.value()->mappedData(), fsIndices, sizeof(fsIndices));
+
+  // Two physical pool slots serve four logical HDR resources across disjoint lifetimes + in-place Load.
+  auto slot0Result = f.device->createHdrColorTarget({.extent = kExtent});
+  auto slot1Result = f.device->createHdrColorTarget({.extent = kExtent});
+  REQUIRE(slot0Result.isOk());
+  REQUIRE(slot1Result.isOk());
+  std::array<atlantis::rhi::HdrColorTarget*, 2> pool{slot0Result.value().get(), slot1Result.value().get()};
+
+  const auto leftGreen = createQuad(*f.device, makeQuad(-1.0f, -0.2f, 0.5f, 0.0f, 1.0f, 0.0f));
+  const auto centerBlue = createQuad(*f.device, makeQuad(-0.2f, 0.2f, 0.5f, 0.0f, 0.0f, 1.0f));
+  REQUIRE(leftGreen.has_value());
+  REQUIRE(centerBlue.has_value());
+
+  auto acquire = f.offscreenTarget->acquireTarget();
+  REQUIRE(acquire.isOk());
+  std::unique_ptr<RenderTarget> colorTarget = std::move(acquire.value());
+  auto cmdResult = f.device->createCommandList();
+  REQUIRE(cmdResult.isOk());
+  std::unique_ptr<CommandList> cmd = std::move(cmdResult.value());
+
+  atlantis::render_graph::RenderGraphBuilder builder;
+  const auto scratch = builder.declareResource("gbuf-scratch");
+  const auto hdrMid = builder.declareResource("hdr-mid");
+  const auto hdrOut = builder.declareResource("hdr-out");
+  const auto hdrInPlace = builder.declareResource("hdr-inplace");
+  const auto backbuffer = builder.declareResource("backbuffer");
+
+  const auto p0 = builder.declarePass("write-scratch");
+  builder.writes(p0, scratch, ResourceState::ColorAttachmentOutput);
+  builder.setExecute(p0, [](CommandList&) {});
+
+  const auto p1 = builder.declarePass("consume-scratch");
+  builder.reads(p1, scratch, ResourceState::ShaderRead);
+  builder.writes(p1, hdrMid, ResourceState::ColorAttachmentOutput);
+  builder.setExecute(p1, [](CommandList&) {});
+
+  const auto p2 = builder.declarePass("aliased-hdr-draw");
+  builder.reads(p2, hdrMid, ResourceState::ShaderRead);
+  builder.writes(p2, hdrOut, ResourceState::ColorAttachmentOutput);
+  builder.setExecute(p2, [&](CommandList& c) { drawQuad(c, *hdrPipeline, *leftGreen, *f.cameraBuffer); });
+
+  const auto p3 = builder.declarePass("inplace-load-overlay");
+  builder.reads(p3, hdrOut);  // Ordering dependency only; hdrInPlace aliases hdrOut with AttachmentLoad::Load.
+  builder.writes(p3, hdrInPlace, ResourceState::ColorAttachmentOutput);
+  builder.setExecute(p3, [&](CommandList& c) { drawQuad(c, *hdrPipeline, *centerBlue, *f.cameraBuffer); });
+
+  const auto p4 = builder.declarePass("output-transform");
+  builder.reads(p4, hdrInPlace, ResourceState::ShaderRead);
+  builder.writes(p4, backbuffer, ResourceState::ColorAttachmentOutput);
+  atlantis::rhi::HdrColorTarget* finalHdr = nullptr;
+  builder.setExecute(p4, [&](CommandList& c) {
+    c.bindPipeline(*outputPipeline);
+    c.bindVertexBuffer(*fsVb.value());
+    c.bindIndexBuffer(*fsIb.value());
+    c.bindTexture(0, *finalHdr, *sampler);
+    const std::array<float, 8> push{1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    c.pushConstant(push.data(), sizeof(push));
+    c.drawIndexed(3);
+  });
+
+  auto compiledResult = builder.compile();
+  REQUIRE(compiledResult.isOk());
+  const auto& compiled = compiledResult.value();
+
+  // Assign physical slots via interval coloring (merging hdrOut + hdrInPlace as one in-place group).
+  const auto lScratch = compiled.resourceLifetime(compiled.resourceAt(0));
+  const auto lMid = compiled.resourceLifetime(compiled.resourceAt(1));
+  const auto lOut = compiled.resourceLifetime(compiled.resourceAt(2));
+  const auto lInPlace = compiled.resourceLifetime(compiled.resourceAt(3));
+  const std::array<atlantis::render_graph::CompiledResourceLifetime, 3> groupLifetimes{{
+      lScratch,
+      lMid,
+      {.firstPass = lOut.firstPass, .lastPass = lInPlace.lastPass, .used = true},
+  }};
+  const auto slots = atlantis::render_graph::assignTransientSlots(groupLifetimes);
+  REQUIRE(slots.size() == 3U);
+  REQUIRE(slots[0] == slots[2]);
+  REQUIRE(slots[0] != slots[1]);
+  REQUIRE(slots[0] < pool.size());
+  REQUIRE(slots[1] < pool.size());
+  finalHdr = pool[slots[2]];
+
+  static_cast<void>(atlantis::render_graph::execute(
+      compiled,
+      {{.resource = compiled.resourceAt(0),
+        .colorClear = {0.0f, 0.0f, 1.0f, 1.0f},
+        .hdrColorTarget = pool[slots[0]]},
+       {.resource = compiled.resourceAt(1),
+        .colorClear = {0.0f, 0.0f, 0.0f, 1.0f},
+        .hdrColorTarget = pool[slots[1]]},
+       {.resource = compiled.resourceAt(2),
+        .colorClear = {1.0f, 0.0f, 0.0f, 1.0f},
+        .hdrColorTarget = pool[slots[2]]},
+       {.resource = compiled.resourceAt(3),
+        .colorClear = {0.0f, 0.0f, 1.0f, 1.0f},  // Ignored because AttachmentLoad::Load preserves p2's red/green pixels.
+        .hdrColorTarget = pool[slots[2]],
+        .load = AttachmentLoad::Load},
+       {.resource = compiled.resourceAt(4),
+        .target = colorTarget.get(),
+        .finalState = ResourceState::TransferSource}},
+      *cmd));
+
+  atlantis::render_graph::RenderGraphBuilder copy;
+  const auto copyRes = copy.declareResource("copy");
+  const auto copyPass = copy.declarePass("copy-to-buffer");
+  copy.writes(copyPass, copyRes, ResourceState::TransferSource);
+  copy.setExecute(copyPass, [&](CommandList& c) { c.copyRenderTargetToBuffer(*colorTarget, *f.readbackBuffer); });
+  auto copyCompiled = copy.compile();
+  REQUIRE(copyCompiled.isOk());
+  static_cast<void>(atlantis::render_graph::execute(
+      copyCompiled.value(),
+      {{.resource = copyCompiled.value().resourceAt(0),
+        .target = colorTarget.get(),
+        .incomingState = ResourceState::TransferSource}},
+      *cmd));
+
+  REQUIRE(f.device->submit(std::move(cmd), *colorTarget).isOk());
+  REQUIRE(f.device->waitIdle().isOk());
+  colorTarget.reset();
+
+  const Pixel left = f.pixelAt(kLeftColumn, 32);
+  const Pixel middle = f.pixelAt(kMiddleColumn, 32);
+  const Pixel right = f.pixelAt(kRightColumn, 32);
+  CHECK(left[1] > 150);   // p2 green quad preserved across p3 Load
+  CHECK(left[0] < 40);
+  CHECK(left[2] < 40);
+  CHECK(middle[2] > 150);  // p3 blue quad drawn on top
+  CHECK(middle[0] < 40);
+  CHECK(middle[1] < 40);
+  CHECK(right[0] > 150);   // p2 red clear preserved across p3 Load (not p0/p3 blue clear)
+  CHECK(right[1] < 40);
+  CHECK(right[2] < 40);
+
+  f.offscreenTarget.reset();
+  REQUIRE(f.device->waitIdle().isOk());
 }

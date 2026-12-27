@@ -1274,7 +1274,7 @@ bool VfxHost::ensurePipelinePools(rhi::Device& device, std::size_t blendCount, s
 }
 
 bool VfxHost::ensureSoftPipelinePools(rhi::Device& device, rhi::Extent2D extent, std::size_t softBlendCount,
-                                      std::size_t softAdditiveCount) {
+                                      std::size_t softAdditiveCount, bool allocateHdrTarget) {
   if (softInitFailed_ || extent.width == 0U || extent.height == 0U) return false;
 
   if (softVertexSpirv_.empty() || softFragmentSpirv_.empty() || copyVertexSpirv_.empty() || copyFragmentSpirv_.empty()) {
@@ -1318,7 +1318,8 @@ bool VfxHost::ensureSoftPipelinePools(rhi::Device& device, rhi::Extent2D extent,
     softCopyPipeline_ = std::move(cp.value());
   }
 
-  if (!softHdrTarget_ || softTargetExtent_.width != extent.width || softTargetExtent_.height != extent.height) {
+  if (allocateHdrTarget &&
+      (!softHdrTarget_ || softTargetExtent_.width != extent.width || softTargetExtent_.height != extent.height)) {
     if (softHdrTarget_) static_cast<void>(device.waitIdle());
     auto tgt = device.createHdrColorTarget({
         .extent = extent,
@@ -1625,7 +1626,7 @@ bool VfxHost::ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D exten
                                         std::uint32_t totalSlots, std::size_t blendTexCount, std::size_t addTexCount,
                                         std::uint32_t survivingHighWater, rhi::Buffer*& outPrevStateBuffer,
                                         rhi::ResourceState& outPrevStateIncoming, std::size_t& outMigrateBytes,
-                                        bool& outBuffersRecreated) {
+                                        bool& outBuffersRecreated, bool allocateHdrTarget) {
   outPrevStateBuffer = nullptr;
   outPrevStateIncoming = rhi::ResourceState::Undefined;
   outMigrateBytes = 0U;
@@ -1705,7 +1706,8 @@ bool VfxHost::ensureGpuComputeResources(rhi::Device& device, rhi::Extent2D exten
     gpuCopyPipeline_ = std::move(cp.value());
   }
 
-  if (!gpuHdrTarget_ || gpuTargetExtent_.width != extent.width || gpuTargetExtent_.height != extent.height) {
+  if (allocateHdrTarget &&
+      (!gpuHdrTarget_ || gpuTargetExtent_.width != extent.width || gpuTargetExtent_.height != extent.height)) {
     if (gpuHdrTarget_) static_cast<void>(device.waitIdle());
     auto tgt = device.createHdrColorTarget({
         .extent = extent,
@@ -1911,7 +1913,7 @@ bool VfxHost::ensureRibbonBuffers(rhi::Device& device, std::size_t vertexCount, 
 std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
     rhi::Device& device, const std::array<float, 3>& cameraWorldPosition,
     const std::optional<std::array<float, 16>>& primaryFrustumClip, rhi::Extent2D renderExtent,
-    bool depthSampleable) {
+    bool depthSampleable, rhi::HdrColorTarget* externalTransientHdr) {
   ATL_PROFILE_SCOPE("VfxHost::prepareForFrame");
   if (!retiredTextures_.empty() || retiredGpuStateBuffer_ != nullptr) {
     static_cast<void>(device.waitIdle());
@@ -2003,7 +2005,8 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
   const bool needsSoftPass = !cpu.softBlendEntries.empty() || !cpu.softAdditiveBatches.empty() ||
                              !cpu.softBlendRibbonBatches.empty() || !cpu.softAdditiveRibbonBatches.empty();
   if (needsSoftPass) {
-    if (!ensureSoftPipelinePools(device, renderExtent, softBlendPipeSlot.size(), softAddPipeSlot.size())) {
+    if (!ensureSoftPipelinePools(device, renderExtent, softBlendPipeSlot.size(), softAddPipeSlot.size(),
+                                 externalTransientHdr == nullptr)) {
       return std::nullopt;
     }
   }
@@ -2294,7 +2297,7 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
       if (ensureGpuComputeResources(device, renderExtent, allocatedGpuEmitters, gpuPool_.highWater(),
                                     gpuBlendTexSlots.size(), gpuAddTexSlots.size(), survivingHighWater,
                                     migratedPrevStateBuffer, migratedPrevStateIncoming, migratedStateBytes,
-                                    buffersRecreated)) {
+                                    buffersRecreated, externalTransientHdr == nullptr)) {
         if (buffersRecreated && migratedStateBytes == 0U) {
           gpuPool_.markAllForceReset();
         }
@@ -2359,7 +2362,8 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
         // Spec 0302 R5: automatic immediate CPU fallback on shader/pipeline initialization failure.
         evaluator_.fallbackGpuEmittersToCpu();
         gpuPool_.clear();
-        return prepareForFrame(device, cameraWorldPosition, primaryFrustumClip, renderExtent, depthSampleable);
+        return prepareForFrame(device, cameraWorldPosition, primaryFrustumClip, renderExtent, depthSampleable,
+                               externalTransientHdr);
       } else if (cpu.instances.empty() && !hasRibbons && !hasMeshes) {
         return std::nullopt;
       }
@@ -2385,7 +2389,7 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
       .meshInstanceBuffer = hasMeshes ? meshInstanceBuffer_.get() : nullptr,
       .blendMeshBatches = scratchBlendMeshBatches_,
       .additiveMeshBatches = scratchAdditiveMeshBatches_,
-      .softHdrTarget = needsSoftPass ? softHdrTarget_.get() : nullptr,
+      .softHdrTarget = needsSoftPass ? (externalTransientHdr ? externalTransientHdr : softHdrTarget_.get()) : nullptr,
       .softCopyPipeline = needsSoftPass ? softCopyPipeline_.get() : nullptr,
       .depthSampler = (needsSoftPass || gpuActive) ? nearestSampler_.get() : nullptr,
       .softBlendPipeline = needsSoftPass ? softBlendPipelines_[0].get() : nullptr,
@@ -2406,7 +2410,7 @@ std::optional<renderer::VfxRenderInput> VfxHost::prepareForFrame(
       .gpuPrevStateBuffer = gpuActive ? migratedPrevStateBuffer : nullptr,
       .gpuPrevStateIncoming = gpuActive ? migratedPrevStateIncoming : rhi::ResourceState::Undefined,
       .gpuStateMigrateBytes = gpuActive ? migratedStateBytes : 0U,
-      .gpuHdrTarget = gpuActive ? gpuHdrTarget_.get() : nullptr,
+      .gpuHdrTarget = gpuActive ? (externalTransientHdr ? externalTransientHdr : gpuHdrTarget_.get()) : nullptr,
       .gpuCopyPipeline = gpuActive ? gpuCopyPipeline_.get() : nullptr,
       .gpuBlendPipeline = gpuActive ? gpuBlendPipelines_[0].get() : nullptr,
       .gpuAdditivePipeline = gpuActive ? gpuAdditivePipelines_[0].get() : nullptr,
