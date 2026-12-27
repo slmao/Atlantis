@@ -238,6 +238,19 @@ internal static partial class Program
             string host = idx >= 0 && idx + 1 < args.Length ? args[idx + 1] : typeof(ToolRegistry).Assembly.Location;
             return await VfxMcpTests.Run(host);
         }
+        if (args.Contains("--experiment-mcp"))
+        {
+            string? Arg(string name)
+            {
+                int idx = Array.IndexOf(args, name);
+                return idx >= 0 && idx + 1 < args.Length ? args[idx + 1] : null;
+            }
+            return await ExperimentMcpTests.Run(
+                Arg("--host") ?? typeof(ToolRegistry).Assembly.Location,
+                Arg("--sample-dir") ?? Path.Combine(Directory.GetCurrentDirectory(), "examples", "csharp", "Tidefront"),
+                Arg("--cli-dll") ?? throw new ArgumentException("--experiment-mcp requires --cli-dll"),
+                Arg("--oracle-dll") ?? throw new ArgumentException("--experiment-mcp requires --oracle-dll"));
+        }
         if (args.Contains("--integration"))
         {
             string? Argument(string name)

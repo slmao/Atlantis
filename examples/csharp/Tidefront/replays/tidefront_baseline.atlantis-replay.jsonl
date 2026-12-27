@@ -1,0 +1,11 @@
+{"schema":"atlantis.input_replay/1","sceneGuid":"32800000-0000-4000-8000-000000000001","fixedDeltaTime":0.0166666675,"tickCount":4500}
+{"tick":80,"keysDown":[4096,0],"keysPressed":[4096,0],"keysReleased":[0,0],"pointer":[0,0,0,0],"wheel":[0,0],"buttons":0,"focused":true}
+{"tick":81,"keysDown":[0,0],"keysPressed":[0,0],"keysReleased":[4096,0],"pointer":[0,0,0,0],"wheel":[0,0],"buttons":0,"focused":true}
+{"tick":980,"keysDown":[4096,0],"keysPressed":[4096,0],"keysReleased":[0,0],"pointer":[0,0,0,0],"wheel":[0,0],"buttons":0,"focused":true}
+{"tick":981,"keysDown":[0,0],"keysPressed":[0,0],"keysReleased":[4096,0],"pointer":[0,0,0,0],"wheel":[0,0],"buttons":0,"focused":true}
+{"tick":1880,"keysDown":[4096,0],"keysPressed":[4096,0],"keysReleased":[0,0],"pointer":[0,0,0,0],"wheel":[0,0],"buttons":0,"focused":true}
+{"tick":1881,"keysDown":[0,0],"keysPressed":[0,0],"keysReleased":[4096,0],"pointer":[0,0,0,0],"wheel":[0,0],"buttons":0,"focused":true}
+{"tick":2480,"keysDown":[4096,0],"keysPressed":[4096,0],"keysReleased":[0,0],"pointer":[0,0,0,0],"wheel":[0,0],"buttons":0,"focused":true}
+{"tick":2481,"keysDown":[0,0],"keysPressed":[0,0],"keysReleased":[4096,0],"pointer":[0,0,0,0],"wheel":[0,0],"buttons":0,"focused":true}
+{"tick":3080,"keysDown":[4096,0],"keysPressed":[4096,0],"keysReleased":[0,0],"pointer":[0,0,0,0],"wheel":[0,0],"buttons":0,"focused":true}
+{"tick":3081,"keysDown":[0,0],"keysPressed":[0,0],"keysReleased":[4096,0],"pointer":[0,0,0,0],"wheel":[0,0],"buttons":0,"focused":true}

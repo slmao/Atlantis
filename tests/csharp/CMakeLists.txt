@@ -256,4 +256,56 @@ if(ATLANTIS_CSHARP_ENABLED)
               --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
     set_tests_properties("csharp: engine live-anim-sm-async-assets" PROPERTIES LABELS "csharp;gpu" RUN_SERIAL TRUE TIMEOUT 300)
   endif()
+
+  # Spec 0328 (P0-A): Tidefront vertical slice verification oracle (Static, Tier A, FI-01..FI-10, Tier B1/B2).
+  atlantis_add_dotnet_project(
+    NAME atlantis_csharp_tidefront_oracle
+    PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/TidefrontOracle/TidefrontOracle.csproj"
+    SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/TidefrontOracle"
+                "${CMAKE_SOURCE_DIR}/examples/csharp/Tidefront/src/GameLogic"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Engine"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Gameplay"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Ui.Core"
+    DEPENDS atlantis_csharp_engine atlantis_csharp_engine_generators)
+  set(ATLANTIS_CSHARP_TIDEFRONT_ORACLE_DLL "${atlantis_csharp_tidefront_oracle_DLL}" CACHE INTERNAL "TidefrontOracle built dll")
+
+  add_test(NAME "csharp: tidefront-oracle-headless"
+    COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_tidefront_oracle_DLL}" headless
+            --sample-dir "${CMAKE_SOURCE_DIR}/examples/csharp/Tidefront")
+  set_tests_properties("csharp: tidefront-oracle-headless" PROPERTIES LABELS csharp TIMEOUT 180)
+
+  if(WIN32 AND TARGET atlantis_runtime_capi)
+    add_custom_target(atlantis_csharp_tidefront_oracle_native ALL
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:atlantis_runtime_capi>"
+        "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/TidefrontOracle/atlantis_runtime_capi.dll"
+      DEPENDS atlantis_runtime_capi atlantis_csharp_tidefront_oracle atlantis_asset_cooker atlantis_runtime_shaders
+              ${ATLANTIS_ibl_studio_TARGET}
+      COMMENT "Staging atlantis_runtime_capi.dll for TidefrontOracle")
+
+    add_test(NAME "csharp: tidefront-oracle-live"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_tidefront_oracle_DLL}" live
+              --sample-dir "${CMAKE_SOURCE_DIR}/examples/csharp/Tidefront"
+              --cooker "$<TARGET_FILE:atlantis_asset_cooker>"
+              --shader-manifest "${ATLANTIS_SHADER_MANIFEST_PATH}"
+              --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
+              --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
+    set_tests_properties("csharp: tidefront-oracle-live" PROPERTIES LABELS "csharp;gpu" RUN_SERIAL TRUE TIMEOUT 300)
+  endif()
+
+  # Spec 0331 (P0-B): offline immutable snapshot workspace resilience & CLI parity test suite (EX-01..EX-06).
+  atlantis_add_dotnet_project(
+    NAME atlantis_csharp_experiment_tests
+    PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Experiment.Tests/Atlantis.Experiment.Tests.csproj"
+    SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Experiment.Tests"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Experiment.Authoring"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Gameplay"
+    DEPENDS atlantis_csharp_experiment_authoring atlantis_csharp_experiment_cli atlantis_csharp_tidefront_oracle)
+
+  add_test(NAME "csharp: experiment-workspace"
+    COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_experiment_tests_DLL}"
+            --sample-dir "${CMAKE_SOURCE_DIR}/examples/csharp/Tidefront"
+            --cli-dll "${ATLANTIS_CSHARP_EXPERIMENT_CLI_DLL}"
+            --oracle-dll "${atlantis_csharp_tidefront_oracle_DLL}")
+  set_tests_properties("csharp: experiment-workspace" PROPERTIES LABELS csharp TIMEOUT 180)
 endif()

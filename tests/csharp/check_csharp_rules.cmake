@@ -68,8 +68,8 @@ file(GLOB_RECURSE _runtime_projects
   "${ATLANTIS_SOURCE_DIR}/templates/blank_csharp/*.csproj")
 foreach(_file IN LISTS _runtime_projects)
   file(READ "${_file}" _text)
-  if(_text MATCHES "Atlantis\\.(Ui|Animation|Vfx)\\.(Authoring|Cli)")
-    string(APPEND _failures "  ${_file}: forbidden authoring reference in runtime/game project (ADR 0278 / ADR 0308 / ADR 0315)\n")
+  if(_text MATCHES "Atlantis\\.(Ui|Animation|Vfx|Experiment)\\.(Authoring|Cli)")
+    string(APPEND _failures "  ${_file}: forbidden authoring reference in runtime/game project (ADR 0278 / ADR 0308 / ADR 0315 / ADR 0365)\n")
   endif()
 endforeach()
 
