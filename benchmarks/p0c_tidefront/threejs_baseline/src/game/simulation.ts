@@ -302,6 +302,7 @@ export class TidefrontSimulation {
       if (slot < 0) throw new Error(`[TF010] Boat pool capacity exceeded at tick ${tick}.`);
       const z = LANE_Z[entry.lane];
       const mesh = new THREE.Mesh(this.boatGeo, this.boatMat);
+      mesh.userData = { isDynamicBoat: true, spawnId: entry.spawnId };
       mesh.position.set(SPAWN_X, 0.5, z);
       this.builtScene.scene.add(mesh);
 

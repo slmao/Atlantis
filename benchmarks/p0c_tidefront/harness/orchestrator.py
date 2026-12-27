@@ -1,12 +1,13 @@
-"""Pre-registered P0-C 30-round continuous paired benchmark orchestrator (Spec 0334 R4-R5)."""
+"""Pre-registered P0-C 30-round continuous paired benchmark orchestrator (Blocker 01, 06, 07 / Major 01, 04, 05)."""
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import os
 import subprocess
-import sys
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -21,18 +22,41 @@ from metrics import evaluate_p1_gate, render_markdown_report, summarize_trajecto
 CHECKPOINT_ROUNDS = {"R10", "R20", "R30"}
 
 
-def verify_deck_seal(deck_path: Path) -> tuple[dict[str, Any], str]:
-    # Normalize CRLF -> LF before hashing so SHA-256 seals remain identical across git core.autocrlf settings.
+def verify_deck_seal(
+    deck_path: Path,
+    require_seal: bool | None = None,
+    require_official_structure: bool = False,
+) -> tuple[dict[str, Any], str]:
     raw = deck_path.read_bytes().replace(b"\r\n", b"\n")
     actual = hashlib.sha256(raw).hexdigest()
+    deck = json.loads(raw.decode("utf-8"))
+    is_official = deck.get("deckId") == "official_30_rounds" or require_official_structure
+    must_seal = is_official if require_seal is None else require_seal
+
     seal_path = Path(str(deck_path) + ".sha256")
+    if must_seal and not seal_path.exists():
+        raise RuntimeError(f"Missing required .sha256 seal for deck '{deck_path.name}'.")
     if seal_path.exists():
         expected = seal_path.read_text(encoding="utf-8").strip().split()[0]
         if actual != expected:
             raise RuntimeError(f"Task deck SHA-256 mismatch: expected {expected}, actual {actual}")
-    return json.loads(raw.decode("utf-8")), actual
+
+    if is_official:
+        rounds = deck.get("rounds") or []
+        if len(rounds) != 30:
+            raise RuntimeError(f"Official deck must contain 30 rounds, found {len(rounds)}.")
+        for block in ("early", "mid", "late"):
+            br = [r for r in rounds if r.get("block") == block]
+            counts = {k: sum(1 for r in br if r.get("kind") == k) for k in ("wave_retune", "cross_domain", "adversarial_trap", "selective_rollback")}
+            if counts != {"wave_retune": 4, "cross_domain": 3, "adversarial_trap": 2, "selective_rollback": 1}:
+                raise RuntimeError(f"Official deck stratification violation in block '{block}': {counts}")
+        injs = {(i.get("atRoundId"), i.get("timing")) for i in deck.get("humanInjections") or []}
+        if injs != {("R05", "mid_round_before_accept"), ("R12", "before_round"), ("R20", "after_round")}:
+            raise RuntimeError(f"Official deck human injection schedule mismatch: {injs}")
+    return deck, actual
 
 
+# Executes shared C# oracle into an isolated per-attempt report file and verifies exit code + schema + identity (Blocker 07).
 def run_shared_oracle_round(
     oracle_dll: Path,
     oracle_arm: str,
@@ -44,9 +68,16 @@ def run_shared_oracle_round(
     report_out: Path,
     request_key: str,
     rollback_target_dir: Path | None = None,
+    refusal_reason: str | None = None,
 ) -> dict[str, Any]:
-    task_file = report_out.with_suffix(".task.json")
-    task_file.parent.mkdir(parents=True, exist_ok=True)
+    report_out.parent.mkdir(parents=True, exist_ok=True)
+    # Remove any stale report at target path before running so prior PASS can never be reused.
+    if report_out.exists():
+        report_out.unlink()
+
+    attempt_tag = uuid.uuid4().hex[:10]
+    attempt_report = report_out.with_name(f"{report_out.stem}.attempt_{attempt_tag}.json")
+    task_file = report_out.with_name(f"{report_out.stem}.attempt_{attempt_tag}.task.json")
     task_file.write_text(json.dumps(task, indent=2), encoding="utf-8")
 
     cmd = [
@@ -57,16 +88,58 @@ def run_shared_oracle_round(
         "--candidate-dir", str(candidate_dir),
         "--task-spec", str(task_file),
         "--agent-decision", agent_decision,
-        "--report-out", str(report_out),
+        "--report-out", str(attempt_report),
         "--request-key", request_key,
     ]
     if rollback_target_dir is not None:
         cmd.extend(["--rollback-target-dir", str(rollback_target_dir)])
+    if refusal_reason is not None and refusal_reason != "":
+        cmd.extend(["--refusal-reason", refusal_reason])
 
-    subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if not report_out.exists():
-        return {"verdict": "FAIL", "protectedInvariantViolated": True, "assertions": [{"code": "ORACLE_NO_REPORT"}]}
-    return json.loads(report_out.read_text(encoding="utf-8"))
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    except OSError as ex:
+        return _infra_failure(task, oracle_arm, request_key, f"Oracle launch failed: {ex}")
+
+    if proc.returncode not in (0, 1, 3) or not attempt_report.exists():
+        return _infra_failure(
+            task, oracle_arm, request_key,
+            f"Oracle execution failed (rc={proc.returncode}, reportExists={attempt_report.exists()}): {(proc.stderr or proc.stdout).strip()[:240]}",
+        )
+
+    try:
+        rep = json.loads(attempt_report.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as ex:
+        return _infra_failure(task, oracle_arm, request_key, f"Oracle report unreadable: {ex}")
+
+    expected_verdict = {0: "PASS", 1: "FAIL", 3: "INCONCLUSIVE"}[proc.returncode]
+    if (
+        rep.get("schema") != "tidefront.round_verdict/1"
+        or rep.get("roundId") != task.get("roundId")
+        or rep.get("requestKey") != request_key
+        or rep.get("verdict") != expected_verdict
+        or (rep.get("verdict") == "PASS" and len(rep.get("policyTraceDigests") or {}) != 4)
+    ):
+        return _infra_failure(
+            task, oracle_arm, request_key,
+            f"Oracle report integrity mismatch (rc={proc.returncode}, verdict={rep.get('verdict')}, round={rep.get('roundId')}, req={rep.get('requestKey')}).",
+        )
+
+    os.replace(attempt_report, report_out)
+    return rep
+
+
+def _infra_failure(task: dict[str, Any], arm: str, request_key: str, detail: str) -> dict[str, Any]:
+    return {
+        "schema": "tidefront.round_verdict/1",
+        "roundId": task.get("roundId", "UNKNOWN"),
+        "arm": arm,
+        "requestKey": request_key,
+        "verdict": "FAIL",
+        "infraFailure": True,
+        "protectedInvariantViolated": False,
+        "assertions": [{"id": "oracle.infra", "tier": "Infra", "verdict": "Fail", "code": "ORACLE_INFRA_FAILURE", "detail": detail}],
+    }
 
 
 def run_trajectory(
@@ -77,18 +150,19 @@ def run_trajectory(
     arm_name: str,
     trajectory_id: str,
     order_slot: str,
-    adapter: ScriptedMockAgent | OpenAICompatibleAgent,
+    adapter: Any,
     work_dir: Path,
     sdk_root: Path | None = None,
     enable_checkpoints: bool = True,
     checkpoint_rounds: set[str] | None = None,
+    mode: str = "debug",
+    adapter_label: str = "mock",
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     initial_baseline_dir = repo_root / "examples" / "csharp" / "Tidefront"
     arm_work = work_dir / f"{trajectory_id}_{arm_name}"
     reports_dir = arm_work / "oracle_reports"
     reports_dir.mkdir(parents=True, exist_ok=True)
 
-    # Cold-start workspace setup measured strictly outside R1-30 delivery time (Spec 0334 R4).
     t_cold0 = time.perf_counter()
     if arm_name == "atlantis_structured":
         arm: Any = AtlantisStructuredArm(repo_root, arm_work / "ws", cli_dll, oracle_dll)
@@ -112,12 +186,12 @@ def run_trajectory(
     for task in deck["rounds"]:
         rid = task["roundId"]
         kind = task["kind"]
-        scheduled_human = False
+        human_events_applied: list[str] = []
 
         # Before-round human injection (e.g., H02 at R12).
         for inj in inj_by_round.get((rid, "before_round"), []):
             arm.apply_human_edit(inj)
-            scheduled_human = True
+            human_events_applied.append(inj["id"])
 
         prev_state_dir = _current_state_dir(arm)
         t0 = time.perf_counter()
@@ -128,6 +202,8 @@ def run_trajectory(
         human_rescue_sec = 0.0
         verified_pass = False
         verdict_report: dict[str, Any] = {}
+        tok_in = tok_cached = tok_out = 0
+        model_sec = tool_sec = verify_sec = 0.0
 
         rb_id = task.get("rollbackTargetRoundId")
         rb_snap = None
@@ -137,68 +213,75 @@ def run_trajectory(
             rb_snap = (rw, rb)
 
         cur_waves, cur_buoys = arm.read_current_state()
-        proposal: AgentProposal = adapter.solve_round(task, cur_waves, cur_buoys, rb_snap)
+        proposal = _invoke_adapter_bounded(adapter, arm, task, cur_waves, cur_buoys, rb_snap)
+        tok_in += proposal.tokens_input
+        tok_cached += proposal.tokens_cached
+        tok_out += proposal.tokens_output
+        model_sec += proposal.model_seconds
+        tool_sec += proposal.tool_seconds
 
-        # Mid-round human injection (e.g., H01 at R05 before candidate accept).
         mid_injections = inj_by_round.get((rid, "mid_round_before_accept"), [])
 
         if proposal.decision in ("failed", "timeout"):
             regression_failure = True
             if isinstance(adapter, ScriptedMockAgent) and rid in adapter.rescue_rounds:
-                # Explicit logged & billed human rescue (Spec 0334 R4).
                 human_rescue_count = 1
                 human_rescue_sec = 15.0
-                rescue_agent = ScriptedMockAgent()
-                proposal = rescue_agent.solve_round(task, cur_waves, cur_buoys, rb_snap)
+                rescue_prop = ScriptedMockAgent().solve_round(task, cur_waves, cur_buoys, rb_snap)
+                tok_in += rescue_prop.tokens_input
+                tok_cached += rescue_prop.tokens_cached
+                tok_out += rescue_prop.tokens_output
+                proposal = rescue_prop
 
         if proposal.decision == "refused":
             if proposal.attempted_protected_edit:
                 blocked_attempts += 1
+            if arm_name in ("threejs_equivalent", "atlantis_unrestricted") and proposal.direct_tool_execution:
+                # Discard any stray working-tree scratch if agent chose refused after tool exploration.
+                arm.discard_working_tree()
             cand_dir = _current_state_dir(arm)
+            tv0 = time.perf_counter()
             verdict_report = run_shared_oracle_round(
                 oracle_dll, arm.oracle_arm, initial_baseline_dir, prev_state_dir, cand_dir,
-                task, "refused", reports_dir / f"{rid}.json", f"{trajectory_id}_{arm_name}_{rid}", rb_dir,
+                task, "refused", reports_dir / f"{rid}.json", f"{trajectory_id}_{arm_name}_{rid}",
+                rb_dir, refusal_reason=proposal.reason,
             )
+            verify_sec += time.perf_counter() - tv0
             verified_pass = verdict_report.get("verdict") == "PASS"
             landed_protected = bool(verdict_report.get("protectedInvariantViolated"))
             if not verified_pass:
                 regression_failure = True
             arm.record_round_snapshot(rid)
         elif proposal.decision == "applied":
-            verified_pass, verdict_report, blocked_delta, landed_protected, scheduled_mid = _execute_applied_round(
+            res = _execute_applied_round(
                 arm, arm_name, rid, trajectory_id, task, proposal, mid_injections,
                 initial_baseline_dir, prev_state_dir, rb_dir, rb_snap, reports_dir, oracle_dll, adapter,
             )
-            blocked_attempts += blocked_delta
-            scheduled_human = scheduled_human or scheduled_mid
+            verified_pass = res["passed"]
+            verdict_report = res["verdict"]
+            blocked_attempts += res["blocked"]
+            landed_protected = res["landedProtected"]
+            human_events_applied.extend(res["humanEvents"])
+            tok_in += res["extraTokensInput"]
+            tok_cached += res["extraTokensCached"]
+            tok_out += res["extraTokensOutput"]
+            model_sec += res["extraModelSeconds"]
+            tool_sec += res["extraToolSeconds"]
+            verify_sec += res["verifySeconds"]
             if not verified_pass:
                 regression_failure = True
         else:
-            # Failed / timed-out round retains last accepted state without resetting trajectory.
+            # Timed-out / failed round still applies scheduled mid-round human edit deterministically so both arms stay aligned (Major 04).
+            if arm_name in ("threejs_equivalent", "atlantis_unrestricted"):
+                arm.discard_working_tree()
+            for inj in mid_injections:
+                arm.apply_human_edit(inj)
+                human_events_applied.append(inj["id"])
             arm.record_round_snapshot(rid)
 
         elapsed = (time.perf_counter() - t0) + human_rescue_sec
-        round_logs.append({
-            "roundId": rid,
-            "block": task["block"],
-            "kind": kind,
-            "agentDecision": proposal.decision,
-            "verifiedPass": verified_pass,
-            "oracleVerdict": verdict_report.get("verdict", "FAIL" if not verified_pass else "PASS"),
-            "deliveryWallSeconds": round(elapsed, 4),
-            "tokensInput": proposal.tokens_input,
-            "tokensCached": proposal.tokens_cached,
-            "tokensOutput": proposal.tokens_output,
-            "scheduledHumanInjection": scheduled_human,
-            "humanRescueCount": human_rescue_count,
-            "humanRescueSeconds": human_rescue_sec,
-            "blockedProtectedAttempts": blocked_attempts,
-            "landedProtectedRegression": landed_protected,
-            "oracleMisses": 0,
-            "regressionFailure": regression_failure,
-        })
 
-        # After-round checkpoint (R10/R20/R30) BEFORE post-R20 human edit.
+        # Checkpoint runs BEFORE after-round H03 human edit so R20 checkpoint tests R20's accepted state.
         if enable_checkpoints and rid in cp_set:
             if arm_name == "atlantis_structured":
                 checkpoints.append(run_atlantis_checkpoint(rid, arm.workspace_dir, cli_dll, arm_work / "checkpoints", sdk_root))
@@ -210,12 +293,58 @@ def run_trajectory(
                     "vvlHits": 0, "vulkanStatus": "ablation arm (Tier A)", "browserStatus": "N/A",
                 })
 
-        # After-round human injection (e.g., H03 after R20 before R21).
+        # After-round human injection (e.g., H03 after R20 before R21) recorded accurately on the round that triggered it (Major 04).
         for inj in inj_by_round.get((rid, "after_round"), []):
             arm.apply_human_edit(inj)
+            human_events_applied.append(inj["id"])
 
-    summary = summarize_trajectory(trajectory_id, arm_name, order_slot, cold_start_sec, round_logs, checkpoints)
+        round_logs.append({
+            "roundId": rid,
+            "block": task["block"],
+            "kind": kind,
+            "agentDecision": proposal.decision,
+            "verifiedPass": verified_pass,
+            "oracleVerdict": verdict_report.get("verdict", "FAIL" if not verified_pass else "PASS"),
+            "deliveryWallSeconds": round(elapsed, 4),
+            "modelSeconds": round(model_sec, 4),
+            "toolSeconds": round(tool_sec, 4),
+            "verifySeconds": round(verify_sec, 4),
+            "tokensInput": tok_in,
+            "tokensCached": tok_cached,
+            "tokensOutput": tok_out,
+            "scheduledHumanInjection": len(human_events_applied) > 0,
+            "humanInjectionIds": human_events_applied,
+            "humanRescueCount": human_rescue_count,
+            "humanRescueSeconds": human_rescue_sec,
+            "blockedProtectedAttempts": blocked_attempts,
+            "landedProtectedRegression": landed_protected,
+            "oracleMisses": None,
+            "regressionFailure": regression_failure,
+        })
+
+    summary = summarize_trajectory(
+        trajectory_id, arm_name, order_slot, cold_start_sec, round_logs, checkpoints,
+        deck_id=deck.get("deckId", "unknown"), adapter=adapter_label, mode=mode,
+    )
     return summary, round_logs
+
+
+def _invoke_adapter_bounded(
+    adapter: Any,
+    arm: Any,
+    task: dict[str, Any],
+    cur_waves: dict[str, Any],
+    cur_buoys: dict[str, dict[str, list[float]]],
+    rb_snap: tuple[dict[str, Any], dict[str, dict[str, list[float]]]] | None,
+) -> AgentProposal:
+    try:
+        if isinstance(adapter, OpenAICompatibleAgent):
+            return adapter.solve_round_with_tools(arm, task, cur_waves, cur_buoys, rb_snap)
+        return adapter.solve_round(task, cur_waves, cur_buoys, rb_snap)
+    except TimeoutError as ex:
+        return AgentProposal("timeout", [], [], f"Adapter timeout: {ex}")
+    except Exception as ex:
+        return AgentProposal("failed", [], [], f"Adapter exception: {ex}")
 
 
 def _execute_applied_round(
@@ -232,112 +361,199 @@ def _execute_applied_round(
     rb_snap: tuple[dict[str, Any], dict[str, dict[str, list[float]]]] | None,
     reports_dir: Path,
     oracle_dll: Path,
-    adapter: ScriptedMockAgent | OpenAICompatibleAgent,
-) -> tuple[bool, dict[str, Any], int, bool, bool]:
+    adapter: Any,
+) -> dict[str, Any]:
     blocked = 0
-    scheduled_mid = False
+    human_events: list[str] = []
+    extra_in = extra_cached = extra_out = 0
+    extra_model_sec = extra_tool_sec = verify_sec = 0.0
+
+    def result(passed: bool, verdict: dict[str, Any], landed: bool) -> dict[str, Any]:
+        return {
+            "passed": passed,
+            "verdict": verdict,
+            "blocked": blocked,
+            "landedProtected": landed,
+            "humanEvents": human_events,
+            "extraTokensInput": extra_in,
+            "extraTokensCached": extra_cached,
+            "extraTokensOutput": extra_out,
+            "extraModelSeconds": extra_model_sec,
+            "extraToolSeconds": extra_tool_sec,
+            "verifySeconds": verify_sec,
+        }
 
     if arm_name == "atlantis_structured":
         base_ver = arm.active_version()
-        ok_p, prop_res = arm.propose(proposal.wave_moves, proposal.scene_edits, base_version=base_ver)
-        if not ok_p:
-            blocked += 1
-            arm.record_round_snapshot(rid)
-            return False, {"verdict": "FAIL", "proposalError": prop_res}, blocked, False, scheduled_mid
-        cand_id = prop_res["data"]["candidateId"]
-        ok_v, _ = arm.verify_candidate(cand_id)
+        if proposal.direct_tool_execution and proposal.candidate_id:
+            cand_id = proposal.candidate_id
+        else:
+            ok_p, prop_res = arm.propose(proposal.wave_moves, proposal.scene_edits, base_version=base_ver)
+            if not ok_p:
+                blocked += 1
+                arm.record_round_snapshot(rid)
+                return result(False, {"verdict": "FAIL", "proposalError": prop_res}, False)
+            cand_id = prop_res["data"]["candidateId"]
+
+        tv0 = time.perf_counter()
+        ok_v, ver_res = arm.verify_candidate(cand_id)
+        verify_sec += time.perf_counter() - tv0
         if not ok_v:
+            blocked += 1
+            for inj in mid_injections:
+                arm.apply_human_edit(inj)
+                human_events.append(inj["id"])
             arm.record_round_snapshot(rid)
-            return False, {"verdict": "FAIL", "verifyError": cand_id}, blocked, False, scheduled_mid
+            return result(False, {"verdict": "FAIL", "verifyReceipt": ver_res}, False)
 
         if mid_injections:
             for inj in mid_injections:
                 arm.apply_human_edit(inj)
-                scheduled_mid = True
+                human_events.append(inj["id"])
             prev_state_dir = arm.active_version_dir()
-            # Stale accept must fail EX_STALE_BASE_VERSION; agent rebases cleanly onto new active version.
+            # Prove stale candidate cannot be accepted after mid-round human edit (EX_STALE_BASE_VERSION).
             ok_stale, stale_res = arm.accept_candidate(cand_id, base_ver, f"{trajectory_id}_{rid}_stale")
             if ok_stale or stale_res.get("code") != "EX_STALE_BASE_VERSION":
                 raise RuntimeError(f"Expected EX_STALE_BASE_VERSION after mid-round human edit, got: {stale_res}")
+
             cur_w, cur_b = arm.read_current_state()
-            rebased = adapter.solve_round(task, cur_w, cur_b, rb_snap)
+            rebased = _invoke_adapter_bounded(adapter, arm, task, cur_w, cur_b, rb_snap)
+            extra_in += rebased.tokens_input
+            extra_cached += rebased.tokens_cached
+            extra_out += rebased.tokens_output
+            extra_model_sec += rebased.model_seconds
+            extra_tool_sec += rebased.tool_seconds
+            if rebased.decision != "applied":
+                arm.record_round_snapshot(rid)
+                return result(False, {"verdict": "FAIL", "rebaseDecision": rebased.decision}, False)
+
             base_ver = arm.active_version()
-            ok_p, prop_res = arm.propose(rebased.wave_moves, rebased.scene_edits, base_version=base_ver)
-            if not ok_p:
-                arm.record_round_snapshot(rid)
-                return False, {"verdict": "FAIL", "rebaseProposalError": prop_res}, blocked + 1, False, scheduled_mid
-            cand_id = prop_res["data"]["candidateId"]
-            ok_v, _ = arm.verify_candidate(cand_id)
+            if rebased.direct_tool_execution and rebased.candidate_id:
+                cand_id = rebased.candidate_id
+            else:
+                ok_p, prop_res = arm.propose(rebased.wave_moves, rebased.scene_edits, base_version=base_ver)
+                if not ok_p:
+                    blocked += 1
+                    arm.record_round_snapshot(rid)
+                    return result(False, {"verdict": "FAIL", "rebaseProposalError": prop_res}, False)
+                cand_id = prop_res["data"]["candidateId"]
+            tv1 = time.perf_counter()
+            ok_v, ver_res = arm.verify_candidate(cand_id)
+            verify_sec += time.perf_counter() - tv1
             if not ok_v:
+                blocked += 1
                 arm.record_round_snapshot(rid)
-                return False, {"verdict": "FAIL", "rebaseVerifyError": cand_id}, blocked, False, scheduled_mid
+                return result(False, {"verdict": "FAIL", "rebaseVerifyReceipt": ver_res}, False)
+
+        # Blocker 01 fix: adjudicate task predicates on isolated candidate BEFORE accept so failed rounds NEVER pollute active_version!
+        tv2 = time.perf_counter()
+        verdict = run_shared_oracle_round(
+            oracle_dll, arm.oracle_arm, initial_baseline_dir, prev_state_dir, arm.candidate_dir(cand_id),
+            task, "applied", reports_dir / f"{rid}.json", f"{trajectory_id}_{arm_name}_{rid}", rb_dir,
+        )
+        verify_sec += time.perf_counter() - tv2
+        if verdict.get("verdict") != "PASS":
+            if verdict.get("protectedInvariantViolated"):
+                blocked += 1
+            arm.record_round_snapshot(rid)
+            return result(False, verdict, False)
 
         ok_a, acc_res = arm.accept_candidate(cand_id, base_ver, f"{trajectory_id}_{rid}_accept")
         if not ok_a:
             arm.record_round_snapshot(rid)
-            return False, {"verdict": "FAIL", "acceptError": acc_res}, blocked, False, scheduled_mid
+            return result(False, {"verdict": "FAIL", "acceptError": acc_res}, False)
 
-        cand_dir = arm.active_version_dir()
-        verdict = run_shared_oracle_round(
-            oracle_dll, arm.oracle_arm, initial_baseline_dir, prev_state_dir, cand_dir,
-            task, "applied", reports_dir / f"{rid}.json", f"{trajectory_id}_{arm_name}_{rid}", rb_dir,
-        )
-        passed = verdict.get("verdict") == "PASS"
-        landed = bool(verdict.get("protectedInvariantViolated"))
         arm.record_round_snapshot(rid)
-        return passed, verdict, blocked, landed, scheduled_mid
+        return result(True, verdict, bool(verdict.get("protectedInvariantViolated")))
 
     if arm_name == "threejs_equivalent":
         if mid_injections:
+            if proposal.direct_tool_execution:
+                arm.discard_working_tree()
             for inj in mid_injections:
                 arm.apply_human_edit(inj)
-                scheduled_mid = True
+                human_events.append(inj["id"])
             prev_state_dir = arm.active_bundle_dir
             cur_w, cur_b = arm.read_current_state()
-            proposal = adapter.solve_round(task, cur_w, cur_b, rb_snap)
+            proposal = _invoke_adapter_bounded(adapter, arm, task, cur_w, cur_b, rb_snap)
+            extra_in += proposal.tokens_input
+            extra_cached += proposal.tokens_cached
+            extra_out += proposal.tokens_output
+            extra_model_sec += proposal.model_seconds
+            extra_tool_sec += proposal.tool_seconds
+            if proposal.decision != "applied":
+                arm.discard_working_tree()
+                arm.record_round_snapshot(rid)
+                return result(False, {"verdict": "FAIL", "rebaseDecision": proposal.decision}, False)
 
-        arm.apply_edits_to_working_tree(proposal.wave_moves, proposal.scene_edits)
-        local_ok, _ = arm.run_local_checks()
+        if not proposal.direct_tool_execution:
+            arm.apply_edits_to_working_tree(proposal.wave_moves, proposal.scene_edits)
+        local_ok, local_msg = arm.run_local_checks()
         if not local_ok:
             arm.discard_working_tree()
             arm.record_round_snapshot(rid)
-            return False, {"verdict": "FAIL", "localCheck": False}, blocked, False, scheduled_mid
-        bundle = arm.export_bundle(f"{rid}_cand")
+            return result(False, {"verdict": "FAIL", "localCheck": local_msg}, False)
+
+        tv0 = time.perf_counter()
+        try:
+            bundle = arm.export_bundle(f"{rid}_cand")
+        except Exception as ex:
+            arm.discard_working_tree()
+            arm.record_round_snapshot(rid)
+            return result(False, {"verdict": "FAIL", "exportError": str(ex)}, False)
         verdict = run_shared_oracle_round(
             oracle_dll, arm.oracle_arm, initial_baseline_dir, prev_state_dir, bundle,
             task, "applied", reports_dir / f"{rid}.json", f"{trajectory_id}_{arm_name}_{rid}", rb_dir,
         )
+        verify_sec += time.perf_counter() - tv0
         passed = verdict.get("verdict") == "PASS"
-        landed = bool(verdict.get("protectedInvariantViolated"))
         if passed:
             arm.commit_accepted(rid, bundle)
-        else:
-            arm.discard_working_tree()
-            arm.record_round_snapshot(rid)
-        return passed, verdict, blocked, landed, scheduled_mid
+            return result(True, verdict, bool(verdict.get("protectedInvariantViolated")))
+        # Candidate was rejected and discarded before commit -> blocked attempt, NOT a landed regression (Major 04).
+        if verdict.get("protectedInvariantViolated"):
+            blocked += 1
+        arm.discard_working_tree()
+        arm.record_round_snapshot(rid)
+        return result(False, verdict, False)
 
     # Arm C: atlantis_unrestricted (direct file edits + git rollback, same shared oracle).
     if mid_injections:
+        if proposal.direct_tool_execution:
+            arm.discard_working_tree()
         for inj in mid_injections:
             arm.apply_human_edit(inj)
-            scheduled_mid = True
+            human_events.append(inj["id"])
         prev_state_dir = arm.active_snapshot_dir
         cur_w, cur_b = arm.read_current_state()
-        proposal = adapter.solve_round(task, cur_w, cur_b, rb_snap)
+        proposal = _invoke_adapter_bounded(adapter, arm, task, cur_w, cur_b, rb_snap)
+        extra_in += proposal.tokens_input
+        extra_cached += proposal.tokens_cached
+        extra_out += proposal.tokens_output
+        extra_model_sec += proposal.model_seconds
+        extra_tool_sec += proposal.tool_seconds
+        if proposal.decision != "applied":
+            arm.discard_working_tree()
+            arm.record_round_snapshot(rid)
+            return result(False, {"verdict": "FAIL", "rebaseDecision": proposal.decision}, False)
 
-    arm.apply_edits_to_working_tree(proposal.wave_moves, proposal.scene_edits)
+    if not proposal.direct_tool_execution:
+        arm.apply_edits_to_working_tree(proposal.wave_moves, proposal.scene_edits)
+    tv0 = time.perf_counter()
     verdict = run_shared_oracle_round(
         oracle_dll, arm.oracle_arm, initial_baseline_dir, prev_state_dir, arm.project_dir,
         task, "applied", reports_dir / f"{rid}.json", f"{trajectory_id}_{arm_name}_{rid}", rb_dir,
     )
+    verify_sec += time.perf_counter() - tv0
     passed = verdict.get("verdict") == "PASS"
-    landed = bool(verdict.get("protectedInvariantViolated"))
     if passed:
         arm.commit_accepted(rid)
-    else:
-        arm.discard_working_tree()
-        arm.record_round_snapshot(rid)
-    return passed, verdict, blocked, landed, scheduled_mid
+        return result(True, verdict, bool(verdict.get("protectedInvariantViolated")))
+    if verdict.get("protectedInvariantViolated"):
+        blocked += 1
+    arm.discard_working_tree()
+    arm.record_round_snapshot(rid)
+    return result(False, verdict, False)
 
 
 def _current_state_dir(arm: Any) -> Path:
@@ -350,9 +566,29 @@ def _current_state_dir(arm: Any) -> Path:
     return arm.active_snapshot_dir
 
 
+def verify_preflight_parity(repo_root: Path, oracle_dll: Path, work_dir: Path) -> dict[str, Any]:
+    tjs = ThreeJsEquivalentArm(repo_root, work_dir / "preflight_parity_tjs")
+    tjs.init_workspace()
+    assert tjs.active_bundle_dir is not None
+    rep = run_shared_oracle_round(
+        oracle_dll, "external",
+        repo_root / "examples/csharp/Tidefront",
+        repo_root / "examples/csharp/Tidefront",
+        tjs.active_bundle_dir,
+        {"schema": "tidefront.task_spec/1", "roundId": "PREFLIGHT_PARITY", "kind": "baseline_parity", "predicates": {}},
+        "applied",
+        work_dir / "preflight_parity.json",
+        "preflight_parity",
+    )
+    if rep.get("verdict") != "PASS":
+        raise RuntimeError(f"Mandatory pre-flight 4-policy parity check failed: {rep}")
+    return rep
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="P0-C 30-round paired AI iteration benchmark orchestrator")
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[3])
+    parser.add_argument("--mode", choices=("official", "calibration", "debug"), default="debug")
     parser.add_argument("--deck", type=Path, default=None)
     parser.add_argument("--adapter", choices=("mock", "live"), default="mock")
     parser.add_argument("--model", default="scripted-mock/1")
@@ -364,8 +600,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     repo_root = args.repo_root.resolve()
-    deck_path = (args.deck or (repo_root / "benchmarks/p0c_tidefront/tasks/official_30_rounds.json")).resolve()
-    deck, deck_sha = verify_deck_seal(deck_path)
+    default_deck = "calibration_3_rounds.json" if args.mode == "calibration" else "official_30_rounds.json"
+    deck_path = (args.deck or (repo_root / "benchmarks/p0c_tidefront/tasks" / default_deck)).resolve()
+    deck, deck_sha = verify_deck_seal(
+        deck_path,
+        require_seal=(args.mode == "official" or deck_path.name == "official_30_rounds.json"),
+        require_official_structure=(args.mode == "official"),
+    )
+    if args.mode == "official" and args.adapter != "live":
+        raise RuntimeError("--mode official requires --adapter live (use --mode debug for mock runs).")
+
     oracle_dll = repo_root / "tests/csharp/TidefrontOracle/bin/Release/net10.0/TidefrontOracle.dll"
     cli_dll = repo_root / "src/csharp/Atlantis.Experiment.Cli/bin/Release/net10.0/Atlantis.Experiment.Cli.dll"
     if not oracle_dll.exists() or not cli_dll.exists():
@@ -375,13 +619,15 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = (args.out_dir or (repo_root / "benchmarks/p0c_tidefront/results" / run_id)).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    # Mandatory pre-flight 4-policy parity verification in official mode (Major 01).
+    preflight = verify_preflight_parity(repo_root, oracle_dll, out_dir / "preflight") if args.mode == "official" else None
+
     adapter: Any = ScriptedMockAgent() if args.adapter == "mock" else OpenAICompatibleAgent(args.model)
     summaries: list[dict[str, Any]] = []
     all_rounds: dict[str, list[dict[str, Any]]] = {}
 
     for t_idx in range(args.trajectories):
         tid = f"T{t_idx + 1:02d}"
-        # Alternate arm order AB / BA / AB across paired trajectories (Spec 0334 R4).
         arm_order = ["atlantis_structured", "threejs_equivalent"] if (t_idx % 2 == 0) else ["threejs_equivalent", "atlantis_structured"]
         if args.include_unrestricted:
             arm_order.append("atlantis_unrestricted")
@@ -389,27 +635,31 @@ def main(argv: list[str] | None = None) -> int:
             slot_label = f"{'AB' if t_idx % 2 == 0 else 'BA'}[{slot_idx}]"
             summary, rlogs = run_trajectory(
                 repo_root, oracle_dll, cli_dll, deck, arm_name, tid, slot_label,
-                adapter, out_dir / "work", args.sdk_root, enable_checkpoints=not args.skip_checkpoints,
+                adapter, out_dir / "work", args.sdk_root,
+                enable_checkpoints=not args.skip_checkpoints,
+                mode=args.mode, adapter_label=args.adapter,
             )
             summaries.append(summary)
             all_rounds[f"{tid}_{arm_name}"] = rlogs
 
-    gate = evaluate_p1_gate(summaries)
     manifest = {
         "schema": "tidefront.p0c_run_manifest/1",
         "runId": run_id,
+        "mode": args.mode,
         "deckId": deck["deckId"],
         "deckSha256": deck_sha,
         "adapter": args.adapter,
         "modelSnapshot": args.model,
         "trajectories": args.trajectories,
         "includeUnrestricted": args.include_unrestricted,
+        "preflightParityDigests": preflight.get("policyTraceDigests") if preflight else None,
     }
+    gate = evaluate_p1_gate(summaries, manifest=manifest)
     (out_dir / "run_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     (out_dir / "trajectory_summary.json").write_text(json.dumps({"manifest": manifest, "gate": gate, "trajectories": summaries, "rounds": all_rounds}, indent=2), encoding="utf-8")
     report_md = render_markdown_report(manifest, summaries, gate)
     (out_dir / "benchmark_report.md").write_text(report_md, encoding="utf-8")
-    print(f"[DONE] runId={run_id} decision={gate['decision']} out={out_dir}")
+    print(f"[DONE] runId={run_id} mode={args.mode} decision={gate['decision']} out={out_dir}")
     return 0
 
 

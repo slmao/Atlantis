@@ -3,11 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <title>Tidefront Three.js Baseline (P0-C)</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./node_modules/three/build/three.module.js"
+      }
+    }
+  </script>
 </head>
 <body style="margin:0;background:#0d1b2a;overflow:hidden;">
   <script type="module">
     import { startBrowserTimingPreview } from "./dist/src/browser/main.js";
-    startBrowserTimingPreview();
+    void startBrowserTimingPreview();
   </script>
 </body>
 </html>

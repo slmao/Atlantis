@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -37,7 +38,9 @@ public sealed record WorkspaceManifest(
     string ProtectionRelativePath,
     string ReplayRelativePath,
     int HandlerRegistryVersion,
-    int PolicyVersion)
+    int PolicyVersion,
+    IReadOnlyDictionary<string, string>? FrozenTemplateFiles = null,
+    string TemplateTreeDigest = "")
 {
     public const string SchemaId = "atlantis.experiment_workspace/1";
 }
@@ -104,7 +107,8 @@ public sealed record VerificationReceipt(
     string CandidateDigest,
     string Verdict,
     int OracleExitCode,
-    string Detail);
+    string Detail,
+    string OracleSha256 = "");
 
 public sealed record WorkspaceStatus(
     string WorkspaceRoot,
@@ -204,6 +208,85 @@ internal static class WorkspaceIO
 
     public static string CombineContentDigest(string waveSha, string sceneSha, string compSha, string protSha) =>
         Sha256Text($"{waveSha}|{sceneSha}|{compSha}|{protSha}");
+
+    private static readonly HashSet<string> MetadataFileNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "snapshot_digest.json",
+        "candidate_manifest.json",
+        "verification_receipt.json",
+    };
+
+    // Captures relative path -> SHA-256 for every non-data file in a frozen project snapshot (code, replays, assets, csproj).
+    public static (Dictionary<string, string> Files, string TreeDigest) CaptureFrozenTemplateFiles(
+        string projectDir,
+        IEnumerable<string> excludedDataRelativePaths)
+    {
+        var excluded = new HashSet<string>(
+            excludedDataRelativePaths.Select(static p => p.Replace('\\', '/')),
+            StringComparer.OrdinalIgnoreCase);
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        WalkProjectFiles(projectDir, projectDir, excluded, map);
+        var sb = new StringBuilder(map.Count * 96);
+        foreach (KeyValuePair<string, string> kv in map.OrderBy(static k => k.Key, StringComparer.Ordinal))
+            sb.Append(kv.Key).Append('=').Append(kv.Value).Append('\n');
+        return (map, Sha256Text(sb.ToString()));
+    }
+
+    // Verifies a snapshot or candidate directory matches the exact frozen template file set and SHA-256 digests.
+    public static bool VerifyFrozenTemplateFiles(
+        string projectDir,
+        IReadOnlyDictionary<string, string>? expectedFiles,
+        IEnumerable<string> excludedDataRelativePaths,
+        out string? detail)
+    {
+        detail = null;
+        if (expectedFiles is null || expectedFiles.Count == 0) return true;
+        var (actual, _) = CaptureFrozenTemplateFiles(projectDir, excludedDataRelativePaths);
+        foreach (KeyValuePair<string, string> kv in expectedFiles)
+        {
+            if (!actual.TryGetValue(kv.Key, out string? actSha))
+            {
+                detail = $"Missing frozen project file '{kv.Key}'.";
+                return false;
+            }
+            if (!string.Equals(actSha, kv.Value, StringComparison.Ordinal))
+            {
+                detail = $"Tampered frozen project file '{kv.Key}' ({actSha[..12]} != {kv.Value[..12]}).";
+                return false;
+            }
+        }
+        foreach (string extra in actual.Keys)
+        {
+            if (!expectedFiles.ContainsKey(extra))
+            {
+                detail = $"Unauthorized extra project file '{extra}'.";
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static void WalkProjectFiles(
+        string rootDir,
+        string currentDir,
+        HashSet<string> excludedRel,
+        Dictionary<string, string> output)
+    {
+        foreach (string file in Directory.EnumerateFiles(currentDir))
+        {
+            string name = Path.GetFileName(file);
+            if (MetadataFileNames.Contains(name)) continue;
+            string rel = Path.GetRelativePath(rootDir, file).Replace('\\', '/');
+            if (excludedRel.Contains(rel)) continue;
+            output[rel] = Sha256File(file);
+        }
+        foreach (string dir in Directory.EnumerateDirectories(currentDir))
+        {
+            string name = Path.GetFileName(dir);
+            if (name is "bin" or "obj" or ".atlantis" or "dist") continue;
+            WalkProjectFiles(rootDir, dir, excludedRel, output);
+        }
+    }
 }
 
 // Strict request parser and JSON serializer shared by Atlantis.Experiment.Cli and Atlantis.Mcp.

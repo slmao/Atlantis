@@ -1,13 +1,13 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_SEED } from "../src/game/level.ts";
 import {
-  DEFAULT_SEED,
   loadComponents,
   loadProtection,
   loadReplayPressTicks,
   loadSceneLayout,
   loadWavesStrict,
-} from "../src/game/level.ts";
+} from "../src/game/node_io.ts";
 import { TidefrontSimulation } from "../src/game/simulation.ts";
 
 // Local developer smoke test for the Three.js Tidefront baseline (anti-strawman engineering workflow).

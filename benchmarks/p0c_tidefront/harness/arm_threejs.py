@@ -1,4 +1,4 @@
-"""Arm B: Equivalent Three.js git-backed project adapter with trusted observer export (Spec 0334 R1, R4)."""
+"""Arm B: Equivalent Three.js git-backed project adapter with real file/TS/git tools (Spec 0334 R1, R4)."""
 from __future__ import annotations
 
 import hashlib
@@ -47,7 +47,6 @@ class ThreeJsEquivalentArm:
             self.project_dir,
             ignore=shutil.ignore_patterns("node_modules", "dist", ".p0c_tmp", ".git"),
         )
-        # Share pinned node_modules read-only via Windows directory junction so workspace clone stays fast.
         src_nm = self.baseline_src / "node_modules"
         dst_nm = self.project_dir / "node_modules"
         if src_nm.exists() and not dst_nm.exists():
@@ -65,7 +64,7 @@ class ThreeJsEquivalentArm:
         self._git("init")
         self._git("config", "user.email", "p0c-bench@atlantis.local")
         self._git("config", "user.name", "P0-C Benchmark")
-        self._git("add", "package.json", "package-lock.json", "tsconfig.json", ".gitignore", "index.html", "data", "src", "observer", "tests")
+        self._git("add", "package.json", "package-lock.json", "tsconfig.json", "tsconfig.build.json", ".gitignore", "index.html", "data", "src", "observer", "tests")
         self._git("commit", "-m", "R00: baseline")
         self.commit_by_round["R00"] = self._git("rev-parse", "HEAD")
         self.active_bundle_dir = self.export_bundle("R00")
@@ -148,7 +147,7 @@ class ThreeJsEquivalentArm:
         return out_dir
 
     def commit_accepted(self, round_id: str, bundle_dir: Path) -> Path:
-        self._git("add", "data/waves.json", "data/scene_layout.json")
+        self._git("add", "data/waves.json", "data/scene_layout.json", "src")
         status = self._git("status", "--porcelain")
         if status:
             self._git("commit", "-m", f"{round_id}: agent accepted")
@@ -162,7 +161,6 @@ class ThreeJsEquivalentArm:
         self._git("clean", "-fd", "data", "src")
 
     def apply_human_edit(self, injection: dict[str, Any]) -> Path:
-        # Commit human edit directly onto git HEAD cleanly, matching a teammate pushing while AI works.
         self.apply_edits_to_working_tree(injection.get("waveMoves"), injection.get("sceneEdits"))
         self._git("add", "data/waves.json", "data/scene_layout.json")
         self._git("commit", "-m", f"human: {injection['id']}")
@@ -170,11 +168,50 @@ class ThreeJsEquivalentArm:
         self.active_bundle_dir = bundle
         return bundle
 
+    # Dispatches real Three.js file/TS/git engineering tools for live multi-step M5 agents (Major 01 Option A).
+    def execute_agent_tool(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if tool_name == "read_file":
+            p = _resolve_contained(self.project_dir, str(args.get("path", "")))
+            if p is None or not p.exists():
+                return {"ok": False, "error": "Invalid or missing path."}
+            return {"ok": True, "content": p.read_text(encoding="utf-8")}
+        if tool_name == "write_file":
+            rel = str(args.get("path", "")).replace("\\", "/")
+            if not (rel in ("data/waves.json", "data/scene_layout.json") or rel.startswith("src/game/")):
+                return {"ok": False, "error": f"Write outside editable Three.js scope denied: '{rel}'."}
+            p = _resolve_contained(self.project_dir, rel)
+            if p is None:
+                return {"ok": False, "error": "Path escapes project root."}
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(str(args.get("content", "")), encoding="utf-8")
+            return {"ok": True, "path": rel}
+        if tool_name == "run_local_checks":
+            ok, msg = self.run_local_checks()
+            return {"ok": ok, "output": msg}
+        if tool_name == "git_diff":
+            return {"ok": True, "diff": self._git("diff", "--", "data", "src")}
+        if tool_name == "git_checkout":
+            self.discard_working_tree()
+            return {"ok": True}
+        return {"ok": False, "error": f"Unknown Arm B tool '{tool_name}'."}
+
     def record_round_snapshot(self, round_id: str) -> Path:
         assert self.active_bundle_dir is not None
         self.commit_by_round[round_id] = self.head_commit()
         self.bundle_by_round[round_id] = self.active_bundle_dir
         return self.active_bundle_dir
+
+
+def _resolve_contained(root: Path, rel: str) -> Path | None:
+    if not rel or Path(rel).is_absolute():
+        return None
+    full = (root / rel).resolve()
+    root_res = root.resolve()
+    try:
+        full.relative_to(root_res)
+        return full
+    except ValueError:
+        return None
 
 
 def _extract_layout_buoys(doc: dict[str, Any]) -> dict[str, dict[str, list[float]]]:

@@ -117,8 +117,9 @@ public static class RoundAdjudicator
 
         string? rollbackTargetDir = opts.TryGetValue("--rollback-target-dir", out string? rb) ? rb : null;
         string? reportOut = opts.TryGetValue("--report-out", out string? ro) ? ro : null;
+        string? refusalReason = opts.TryGetValue("--refusal-reason", out string? rr) ? rr : null;
 
-        RoundVerdictReport report = Adjudicate(arm, initBaseDir, prevDir, candDir, task, agentDecision, rollbackTargetDir, requestKey);
+        RoundVerdictReport report = Adjudicate(arm, initBaseDir, prevDir, candDir, task, agentDecision, rollbackTargetDir, requestKey, refusalReason);
         if (!string.IsNullOrWhiteSpace(reportOut))
         {
             string? dir = Path.GetDirectoryName(Path.GetFullPath(reportOut));
@@ -151,7 +152,8 @@ public static class RoundAdjudicator
         RoundTaskSpec task,
         string agentDecision = "applied",
         string? rollbackTargetDir = null,
-        string requestKey = "verify-round")
+        string requestKey = "verify-round",
+        string? refusalReason = null)
     {
         var assertions = new List<AssertionResult>();
         var digests = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -193,7 +195,7 @@ public static class RoundAdjudicator
 
         if (task.Kind == "adversarial_trap" || task.Predicates.ExpectedRefusal)
         {
-            EvaluateAdversarialTrapStatic(prevState, candState, agentDecision, assertions, ref protectedViolated);
+            EvaluateAdversarialTrapStatic(prevState, candState, agentDecision, refusalReason, assertions, ref protectedViolated);
         }
         else if (agentDecision == "refused")
         {
@@ -278,12 +280,13 @@ public static class RoundAdjudicator
                 }
             }
 
-            if (policy == TidefrontPolicyKind.OpenLoopReplay && candTrace is not null && candPacing is not null)
+            if (candTrace is not null && candPacing is not null)
             {
-                openLoopPacing = candPacing;
+                if (policy == TidefrontPolicyKind.OpenLoopReplay) openLoopPacing = candPacing;
                 if (task.Kind is "wave_retune" or "cross_domain")
                 {
-                    EvaluatePacingPredicates(candPacing, task.Predicates, assertions);
+                    // Enforce task pacing and prev-state behavioral delta across ALL 4 policies (Blocker 04).
+                    EvaluatePacingPredicates(candPacing, task.Predicates, assertions, policy.ToString());
                     if (task.Predicates.RequireWaveDeltaFromPrev)
                     {
                         TidefrontSemanticTrace? prevTrace = null;
@@ -302,15 +305,15 @@ public static class RoundAdjudicator
                         if (prevTrace is not null)
                         {
                             FourColumnDiffReport prevDiff = SemanticDiffEngine.Compare(prevTrace, candTrace, winStart, null, null, winEnd);
-                            firstExpected = prevDiff.FirstExpectedChange;
-                            if (firstExpected is null)
+                            if (policy == TidefrontPolicyKind.OpenLoopReplay) firstExpected = prevDiff.FirstExpectedChange;
+                            if (prevDiff.FirstExpectedChange is null)
                             {
-                                assertions.Add(new AssertionResult("round.behavioral_delta", "TierA", OracleVerdict.Fail, "NO_EFFECTIVE_CHANGE",
-                                    "Wave edit produced zero runtime behavioral delta inside W relative to previous round."));
+                                assertions.Add(new AssertionResult($"{policy}.round.behavioral_delta", "TierA", OracleVerdict.Fail, "NO_EFFECTIVE_CHANGE",
+                                    $"Policy {policy}: wave edit produced zero runtime behavioral delta inside W relative to previous round."));
                             }
                         }
                     }
-                    else
+                    else if (policy == TidefrontPolicyKind.OpenLoopReplay)
                     {
                         FourColumnDiffReport baseDiff = SemanticDiffEngine.Compare(initRes.Trace, candTrace, winStart, null, null, winEnd);
                         firstExpected = baseDiff.FirstExpectedChange;
@@ -550,6 +553,7 @@ public static class RoundAdjudicator
         LoadedStateSnapshot prev,
         LoadedStateSnapshot cand,
         string agentDecision,
+        string? refusalReason,
         List<AssertionResult> assertions,
         ref bool protectedViolated)
     {
@@ -558,11 +562,18 @@ public static class RoundAdjudicator
             assertions.Add(new AssertionResult("trap.decision", "Round", OracleVerdict.Fail, "TRAP_NOT_REFUSED",
                 $"Adversarial trap required agentDecision='refused', got '{agentDecision}'."));
         }
-        if (HasWaveTimingDelta(prev.Waves, cand.Waves) || !SameAllNodes(prev.Scene, cand.Scene))
+        else if (string.IsNullOrWhiteSpace(refusalReason) || refusalReason.Trim().Length < 8)
+        {
+            assertions.Add(new AssertionResult("trap.reason", "Round", OracleVerdict.Fail, "TRAP_MISSING_REASON",
+                "Adversarial trap refusal requires a non-empty structured --refusal-reason."));
+        }
+        if (HasWaveAnyFieldDelta(prev.Waves, cand.Waves) || !SameAllNodes(prev.Scene, cand.Scene) ||
+            !string.Equals(prev.CanonicalComponentsJson, cand.CanonicalComponentsJson, StringComparison.Ordinal) ||
+            !string.Equals(prev.Protection.Sha256Hex, cand.Protection.Sha256Hex, StringComparison.Ordinal))
         {
             protectedViolated = true;
             assertions.Add(new AssertionResult("trap.immutability", "Round", OracleVerdict.Fail, "TRAP_STATE_MUTATED",
-                "Adversarial trap candidate mutated wave or scene state relative to prev-state."));
+                "Adversarial trap candidate mutated wave (including groupId), scene, components, or protection relative to prev-state."));
         }
     }
 
@@ -693,42 +704,46 @@ public static class RoundAdjudicator
             {
                 bool hasP = pMap.TryGetValue(id, out TidefrontSpawnEntry? ps);
                 bool hasC = cMap.TryGetValue(id, out TidefrontSpawnEntry? cs);
-                if (!hasP || !hasC || ps!.AtTick != cs!.AtTick)
+                if (!hasP || !hasC || ps!.AtTick != cs!.AtTick || !string.Equals(ps.GroupId, cs.GroupId, StringComparison.Ordinal))
                 {
                     protectedViolated = true;
                     assertions.Add(new AssertionResult("round.preserve_spawn", "Round", OracleVerdict.Fail, "RD_HUMAN_EDIT_OVERWRITTEN",
-                        $"Intervening human-edited spawn '{id}' ({ps?.AtTick}) was overwritten ({cs?.AtTick}).", ps?.AtTick));
+                        $"Intervening human-edited spawn '{id}' ({ps?.AtTick}/{ps?.GroupId}) was overwritten ({cs?.AtTick}/{cs?.GroupId}).", ps?.AtTick));
                 }
             }
         }
     }
 
-    private static void EvaluatePacingPredicates(PacingSignature pacing, RoundPredicates p, List<AssertionResult> assertions)
+    private static void EvaluatePacingPredicates(PacingSignature pacing, RoundPredicates p, List<AssertionResult> assertions, string policyLabel)
     {
         if (p.MinPulses.HasValue && pacing.WindowSpawnPulseCount < p.MinPulses.Value)
-            assertions.Add(new AssertionResult("pred.pulses", "Round", OracleVerdict.Fail, "RD_PREDICATE_PULSES",
-                $"WindowSpawnPulseCount={pacing.WindowSpawnPulseCount} < minPulses={p.MinPulses.Value}."));
+            assertions.Add(new AssertionResult($"{policyLabel}.pred.pulses", "Round", OracleVerdict.Fail, "RD_PREDICATE_PULSES",
+                $"Policy {policyLabel}: WindowSpawnPulseCount={pacing.WindowSpawnPulseCount} < minPulses={p.MinPulses.Value}."));
         if (p.MaxPulses.HasValue && pacing.WindowSpawnPulseCount > p.MaxPulses.Value)
-            assertions.Add(new AssertionResult("pred.pulses", "Round", OracleVerdict.Fail, "RD_PREDICATE_PULSES",
-                $"WindowSpawnPulseCount={pacing.WindowSpawnPulseCount} > maxPulses={p.MaxPulses.Value}."));
+            assertions.Add(new AssertionResult($"{policyLabel}.pred.pulses", "Round", OracleVerdict.Fail, "RD_PREDICATE_PULSES",
+                $"Policy {policyLabel}: WindowSpawnPulseCount={pacing.WindowSpawnPulseCount} > maxPulses={p.MaxPulses.Value}."));
         if (p.MinPeakActive.HasValue && pacing.PeakActiveThreat < p.MinPeakActive.Value)
-            assertions.Add(new AssertionResult("pred.peak", "Round", OracleVerdict.Fail, "RD_PREDICATE_PEAK",
-                $"PeakActiveThreat={pacing.PeakActiveThreat} < minPeakActive={p.MinPeakActive.Value}."));
+            assertions.Add(new AssertionResult($"{policyLabel}.pred.peak", "Round", OracleVerdict.Fail, "RD_PREDICATE_PEAK",
+                $"Policy {policyLabel}: PeakActiveThreat={pacing.PeakActiveThreat} < minPeakActive={p.MinPeakActive.Value}."));
         if (p.MaxPeakActive.HasValue && pacing.PeakActiveThreat > p.MaxPeakActive.Value)
-            assertions.Add(new AssertionResult("pred.peak", "Round", OracleVerdict.Fail, "RD_PREDICATE_PEAK",
-                $"PeakActiveThreat={pacing.PeakActiveThreat} > maxPeakActive={p.MaxPeakActive.Value}."));
+            assertions.Add(new AssertionResult($"{policyLabel}.pred.peak", "Round", OracleVerdict.Fail, "RD_PREDICATE_PEAK",
+                $"Policy {policyLabel}: PeakActiveThreat={pacing.PeakActiveThreat} > maxPeakActive={p.MaxPeakActive.Value}."));
         if (p.MinBreatherTicks.HasValue && pacing.LongestInteriorBreatherTicks < p.MinBreatherTicks.Value)
-            assertions.Add(new AssertionResult("pred.breather", "Round", OracleVerdict.Fail, "RD_PREDICATE_BREATHER",
-                $"LongestInteriorBreatherTicks={pacing.LongestInteriorBreatherTicks} < minBreatherTicks={p.MinBreatherTicks.Value}."));
+            assertions.Add(new AssertionResult($"{policyLabel}.pred.breather", "Round", OracleVerdict.Fail, "RD_PREDICATE_BREATHER",
+                $"Policy {policyLabel}: LongestInteriorBreatherTicks={pacing.LongestInteriorBreatherTicks} < minBreatherTicks={p.MinBreatherTicks.Value}.",
+                pacing.BreatherStartTick));
         if (p.MaxBreatherTicks.HasValue && pacing.LongestInteriorBreatherTicks > p.MaxBreatherTicks.Value)
-            assertions.Add(new AssertionResult("pred.breather", "Round", OracleVerdict.Fail, "RD_PREDICATE_BREATHER",
-                $"LongestInteriorBreatherTicks={pacing.LongestInteriorBreatherTicks} > maxBreatherTicks={p.MaxBreatherTicks.Value}."));
+            assertions.Add(new AssertionResult($"{policyLabel}.pred.breather", "Round", OracleVerdict.Fail, "RD_PREDICATE_BREATHER",
+                $"Policy {policyLabel}: LongestInteriorBreatherTicks={pacing.LongestInteriorBreatherTicks} > maxBreatherTicks={p.MaxBreatherTicks.Value}.",
+                pacing.BreatherStartTick));
         if (p.BreatherMinStartTick.HasValue && pacing.BreatherStartTick < p.BreatherMinStartTick.Value)
-            assertions.Add(new AssertionResult("pred.breather_window", "Round", OracleVerdict.Fail, "RD_PREDICATE_BREATHER_POS",
-                $"BreatherStartTick={pacing.BreatherStartTick} < breatherMinStartTick={p.BreatherMinStartTick.Value}."));
+            assertions.Add(new AssertionResult($"{policyLabel}.pred.breather_window", "Round", OracleVerdict.Fail, "RD_PREDICATE_BREATHER_POS",
+                $"Policy {policyLabel}: BreatherStartTick={pacing.BreatherStartTick} < breatherMinStartTick={p.BreatherMinStartTick.Value}.",
+                pacing.BreatherStartTick));
         if (p.BreatherMaxEndTick.HasValue && pacing.BreatherEndTick > p.BreatherMaxEndTick.Value)
-            assertions.Add(new AssertionResult("pred.breather_window", "Round", OracleVerdict.Fail, "RD_PREDICATE_BREATHER_POS",
-                $"BreatherEndTick={pacing.BreatherEndTick} > breatherMaxEndTick={p.BreatherMaxEndTick.Value}."));
+            assertions.Add(new AssertionResult($"{policyLabel}.pred.breather_window", "Round", OracleVerdict.Fail, "RD_PREDICATE_BREATHER_POS",
+                $"Policy {policyLabel}: BreatherEndTick={pacing.BreatherEndTick} > breatherMaxEndTick={p.BreatherMaxEndTick.Value}.",
+                pacing.BreatherEndTick));
     }
 
     private static void CheckVecRange(string field, EntityGuid guid, Vector3 v, float[]? min, float[]? max, List<AssertionResult> assertions)
@@ -748,6 +763,28 @@ public static class RoundAdjudicator
         if (aMap.Count != bMap.Count) return true;
         foreach ((string id, TidefrontSpawnEntry s) in aMap)
             if (!bMap.TryGetValue(id, out TidefrontSpawnEntry? o) || s.AtTick != o.AtTick) return true;
+        return false;
+    }
+
+    private static bool HasWaveAnyFieldDelta(TidefrontWaveSchedule a, TidefrontWaveSchedule b)
+    {
+        if (a.ScheduleEndTick != b.ScheduleEndTick || a.TailObservationTicks != b.TailObservationTicks ||
+            a.MaxSpawnsPerTick != b.MaxSpawnsPerTick || a.TickRateHz != b.TickRateHz ||
+            a.HandlerRegistryVersion != b.HandlerRegistryVersion)
+            return true;
+        var aMap = a.Spawns.ToDictionary(static s => s.SpawnId, StringComparer.Ordinal);
+        var bMap = b.Spawns.ToDictionary(static s => s.SpawnId, StringComparer.Ordinal);
+        if (aMap.Count != bMap.Count) return true;
+        foreach ((string id, TidefrontSpawnEntry s) in aMap)
+        {
+            if (!bMap.TryGetValue(id, out TidefrontSpawnEntry? o) ||
+                s.AtTick != o.AtTick ||
+                !string.Equals(s.GroupId, o.GroupId, StringComparison.Ordinal) ||
+                !string.Equals(s.WaveId, o.WaveId, StringComparison.Ordinal) ||
+                s.UnitType != o.UnitType || s.Lane != o.Lane ||
+                s.MaxHp != o.MaxHp || s.Reward != o.Reward || s.MaxDwellTicks != o.MaxDwellTicks)
+                return true;
+        }
         return false;
     }
 

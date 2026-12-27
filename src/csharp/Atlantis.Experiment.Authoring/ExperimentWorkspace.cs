@@ -64,13 +64,16 @@ public sealed class ExperimentWorkspace
 
         string v1Dir = Path.Combine(dst, "versions", "v0001");
         WorkspaceIO.CopyProjectTree(src, v1Dir);
+        string[] dataRelPaths = { waveRel, sceneRel, compRel, protRel };
+        var (frozenTemplate, templateDigest) = WorkspaceIO.CaptureFrozenTemplateFiles(v1Dir, dataRelPaths);
         SnapshotDigest digest = ComputeSnapshotDigest(v1Dir, waveRel, sceneRel, compRel, protRel, waves.HandlerRegistryVersion, prot.PolicyVersion);
         WorkspaceIO.WriteJsonAtomic(Path.Combine(v1Dir, "snapshot_digest.json"), digest);
 
         var manifest = new WorkspaceManifest(
             WorkspaceManifest.SchemaId, "Tidefront", src, prot.SceneGuid,
             sceneRel, compRel, waveRel, protRel, replayRel,
-            waves.HandlerRegistryVersion, prot.PolicyVersion);
+            waves.HandlerRegistryVersion, prot.PolicyVersion,
+            frozenTemplate, templateDigest);
         WorkspaceIO.WriteJsonAtomic(Path.Combine(dst, ManifestFile), manifest);
 
         string receiptId = "rcpt_v0001_init";
@@ -91,7 +94,7 @@ public sealed class ExperimentWorkspace
         if (!File.Exists(Path.Combine(_root, ManifestFile)) || !File.Exists(Path.Combine(_root, ActiveFile)))
             return WorkspaceResult<WorkspaceStatus>.Fail("EX_WORKSPACE_UNINITIALIZED", $"Workspace '{_root}' is not initialized.");
 
-        TryRecoverOrphanStagingDirs();
+        TryRecoverWorkspaceOnOpen();
         ActiveVersionPointer active = LoadActive();
         int versions = Directory.GetDirectories(Path.Combine(_root, "versions"), "v*").Count(static d => !d.EndsWith(".staging", StringComparison.OrdinalIgnoreCase));
         int cands = Directory.Exists(Path.Combine(_root, "candidates")) ? Directory.GetDirectories(Path.Combine(_root, "candidates")).Length : 0;
@@ -185,8 +188,8 @@ public sealed class ExperimentWorkspace
         return WorkspaceResult<CandidateManifest>.Success(candManifest, "Candidate proposed.");
     }
 
-    // Records an oracle verification receipt bound to the candidate's current on-disk content digest.
-    public WorkspaceResult<VerificationReceipt> RecordVerification(string candidateId, string verdict, int oracleExitCode, string detail)
+    // Records an oracle verification receipt bound to the candidate's data digest AND frozen template closure.
+    public WorkspaceResult<VerificationReceipt> RecordVerification(string candidateId, string verdict, int oracleExitCode, string detail, string oracleSha256 = "manual")
     {
         string candDir = Path.Combine(_root, "candidates", candidateId);
         string cmPath = Path.Combine(candDir, "candidate_manifest.json");
@@ -195,11 +198,14 @@ public sealed class ExperimentWorkspace
 
         WorkspaceManifest m = LoadManifest();
         CandidateManifest cm = WorkspaceIO.ReadJsonShared<CandidateManifest>(cmPath);
+        if (!WorkspaceIO.VerifyFrozenTemplateFiles(candDir, m.FrozenTemplateFiles, DataRelPaths(m), out string? tplErr))
+            return WorkspaceResult<VerificationReceipt>.Fail("EX_UNVERIFIED_OR_TAMPERED", $"Candidate project template tampered: {tplErr}");
+
         SnapshotDigest actual = ComputeSnapshotDigest(candDir, m.WaveRelativePath, m.SceneRelativePath, m.ComponentsRelativePath, m.ProtectionRelativePath, m.HandlerRegistryVersion, m.PolicyVersion);
         if (actual.ContentDigest != cm.CandidateDigest)
             return WorkspaceResult<VerificationReceipt>.Fail("EX_UNVERIFIED_OR_TAMPERED", "Candidate files modified before verification receipt could be sealed.");
 
-        var receipt = new VerificationReceipt(candidateId, cm.BaseDigest, cm.CandidateDigest, verdict.ToUpperInvariant(), oracleExitCode, detail);
+        var receipt = new VerificationReceipt(candidateId, cm.BaseDigest, cm.CandidateDigest, verdict.ToUpperInvariant(), oracleExitCode, detail, oracleSha256);
         WorkspaceIO.WriteJsonAtomic(Path.Combine(candDir, "verification_receipt.json"), receipt);
         WorkspaceIO.WriteJsonAtomic(cmPath, cm with { VerificationStatus = receipt.Verdict });
         return WorkspaceResult<VerificationReceipt>.Success(receipt);
@@ -217,6 +223,7 @@ public sealed class ExperimentWorkspace
         WorkspaceManifest m = LoadManifest();
         CandidateManifest cm = WorkspaceIO.ReadJsonShared<CandidateManifest>(Path.Combine(candDir, "candidate_manifest.json"));
         string baseDir = Path.Combine(_root, "versions", $"v{cm.BaseVersion:D4}");
+        string oracleSha = WorkspaceIO.Sha256File(oracleDllPath);
 
         int rc = RunChild("dotnet", new[]
         {
@@ -227,7 +234,7 @@ public sealed class ExperimentWorkspace
         }, Path.GetDirectoryName(oracleDllPath)!, clearSdkRoot: false, out string output);
 
         string verdict = rc == 0 ? "PASS" : "FAIL";
-        return RecordVerification(candidateId, verdict, rc, output.Trim());
+        return RecordVerification(candidateId, verdict, rc, output.Trim(), oracleSha);
     }
 
     public WorkspaceResult<ActiveVersionPointer> AcceptCandidate(string candidateId, int expectedVersion, string requestKey)
@@ -236,10 +243,8 @@ public sealed class ExperimentWorkspace
             return WorkspaceResult<ActiveVersionPointer>.Fail("EX_REQUEST_KEY_REQUIRED", "requestKey is required for accept.");
 
         using FileStream _ = AcquireWriteLock();
-        CleanupIncompleteStagingDirs();
         WorkspaceManifest m = LoadManifest();
-        ActiveVersionPointer active = LoadActive();
-        List<LedgerEntry> ledger = LoadLedger();
+        (ActiveVersionPointer active, List<LedgerEntry> ledger) = RecoverLocked(m);
 
         string candDir = Path.Combine(_root, "candidates", candidateId);
         string cmPath = Path.Combine(candDir, "candidate_manifest.json");
@@ -247,7 +252,7 @@ public sealed class ExperimentWorkspace
             return WorkspaceResult<ActiveVersionPointer>.Fail("EX_CANDIDATE_NOT_FOUND", $"Candidate '{candidateId}' not found.");
         CandidateManifest cm = WorkspaceIO.ReadJsonShared<CandidateManifest>(cmPath);
 
-        // Durable requestKey idempotency check before version checks so crash retries return exact prior receipt.
+        // Durable requestKey idempotency check after crash recovery ensures active_version.json is consistent.
         LedgerEntry? prior = ledger.FirstOrDefault(e => string.Equals(e.RequestKey, requestKey, StringComparison.Ordinal));
         if (prior is not null)
         {
@@ -265,10 +270,21 @@ public sealed class ExperimentWorkspace
         if (!File.Exists(recPath))
             return WorkspaceResult<ActiveVersionPointer>.Fail("EX_UNVERIFIED_OR_TAMPERED", "Candidate has no verification_receipt.json.");
         VerificationReceipt receipt = WorkspaceIO.ReadJsonShared<VerificationReceipt>(recPath);
+        if (!WorkspaceIO.VerifyFrozenTemplateFiles(candDir, m.FrozenTemplateFiles, DataRelPaths(m), out string? tplErr))
+            return WorkspaceResult<ActiveVersionPointer>.Fail("EX_UNVERIFIED_OR_TAMPERED", $"Candidate frozen project files tampered post-verify: {tplErr}");
+
         SnapshotDigest rehashed = ComputeSnapshotDigest(candDir, m.WaveRelativePath, m.SceneRelativePath, m.ComponentsRelativePath, m.ProtectionRelativePath, m.HandlerRegistryVersion, m.PolicyVersion);
-        if (receipt.Verdict != "PASS" || receipt.CandidateDigest != cm.CandidateDigest || rehashed.ContentDigest != cm.CandidateDigest)
+        if (!string.Equals(receipt.CandidateId, candidateId, StringComparison.Ordinal) ||
+            !string.Equals(receipt.BaseDigest, cm.BaseDigest, StringComparison.Ordinal) ||
+            !string.Equals(receipt.CandidateDigest, cm.CandidateDigest, StringComparison.Ordinal) ||
+            receipt.Verdict != "PASS" ||
+            receipt.OracleExitCode != 0 ||
+            string.IsNullOrWhiteSpace(receipt.OracleSha256) ||
+            rehashed.ContentDigest != cm.CandidateDigest)
+        {
             return WorkspaceResult<ActiveVersionPointer>.Fail("EX_UNVERIFIED_OR_TAMPERED",
-                $"Candidate failed verification or was tampered post-verify (verdict={receipt.Verdict}, digestMatch={rehashed.ContentDigest == cm.CandidateDigest}).");
+                $"Candidate failed verification or was tampered post-verify (verdict={receipt.Verdict}, exit={receipt.OracleExitCode}, digestMatch={rehashed.ContentDigest == cm.CandidateDigest}).");
+        }
 
         return CommitNewVersionLocked(m, active, ledger, candDir, rehashed, requestKey, "accept", "agent", cm.BaseVersion, cm.TouchedTargets);
     }
@@ -286,10 +302,8 @@ public sealed class ExperimentWorkspace
             return WorkspaceResult<ActiveVersionPointer>.Fail("NO_EFFECTIVE_CHANGE", "Human edit requires sceneEdits or waveMoves.");
 
         using FileStream _ = AcquireWriteLock();
-        CleanupIncompleteStagingDirs();
         WorkspaceManifest m = LoadManifest();
-        ActiveVersionPointer active = LoadActive();
-        List<LedgerEntry> ledger = LoadLedger();
+        (ActiveVersionPointer active, List<LedgerEntry> ledger) = RecoverLocked(m);
 
         LedgerEntry? prior = ledger.FirstOrDefault(e => string.Equals(e.RequestKey, requestKey, StringComparison.Ordinal));
         int sourceVersion = prior is not null ? prior.SourceVersion : expectedVersion;
@@ -340,17 +354,15 @@ public sealed class ExperimentWorkspace
         }
     }
 
-    // Creates a monotonic vN+1 matching targetVersion, refusing if intervening human edits overlap rollback scope.
+    // Creates a monotonic vN+1 matching targetVersion, refusing only if actual rollback diff overlaps intervening human edits.
     public WorkspaceResult<ActiveVersionPointer> RollbackTo(int targetVersion, int expectedVersion, string requestKey)
     {
         if (string.IsNullOrWhiteSpace(requestKey))
             return WorkspaceResult<ActiveVersionPointer>.Fail("EX_REQUEST_KEY_REQUIRED", "requestKey is required.");
 
         using FileStream _ = AcquireWriteLock();
-        CleanupIncompleteStagingDirs();
         WorkspaceManifest m = LoadManifest();
-        ActiveVersionPointer active = LoadActive();
-        List<LedgerEntry> ledger = LoadLedger();
+        (ActiveVersionPointer active, List<LedgerEntry> ledger) = RecoverLocked(m);
 
         string targetDir = Path.Combine(_root, "versions", $"v{targetVersion:D4}");
         if (targetVersion < 1 || targetVersion >= active.ActiveVersion || !Directory.Exists(targetDir))
@@ -358,6 +370,15 @@ public sealed class ExperimentWorkspace
                 $"Target version v{targetVersion:D4} invalid for activeVersion=v{active.ActiveVersion:D4}.");
 
         SnapshotDigest targetDigest = WorkspaceIO.ReadJsonShared<SnapshotDigest>(Path.Combine(targetDir, "snapshot_digest.json"));
+        SnapshotDigest targetRehashed = ComputeSnapshotDigest(targetDir, m.WaveRelativePath, m.SceneRelativePath, m.ComponentsRelativePath, m.ProtectionRelativePath, m.HandlerRegistryVersion, m.PolicyVersion);
+        string? tplErr = null;
+        if (targetRehashed.ContentDigest != targetDigest.ContentDigest ||
+            !WorkspaceIO.VerifyFrozenTemplateFiles(targetDir, m.FrozenTemplateFiles, DataRelPaths(m), out tplErr))
+        {
+            return WorkspaceResult<ActiveVersionPointer>.Fail("EX_TARGET_CORRUPTED",
+                $"Rollback target v{targetVersion:D4} failed on-disk integrity check: {tplErr ?? "digest mismatch"}.");
+        }
+
         LedgerEntry? prior = ledger.FirstOrDefault(e => string.Equals(e.RequestKey, requestKey, StringComparison.Ordinal));
         if (prior is not null)
         {
@@ -372,10 +393,12 @@ public sealed class ExperimentWorkspace
         if (targetDigest.HandlerRegistryVersion != m.HandlerRegistryVersion)
             return WorkspaceResult<ActiveVersionPointer>.Fail("EX_HANDLER_INCOMPATIBLE", "Target snapshot handler version mismatch.");
 
-        // Refuse rollback if any intervening human commit touched targets that differ from targetVersion.
+        // Compute actual target diff between active and targetVersion so restored/non-overlapping human edits are not false-rejected.
+        HashSet<string> actualDiffTargets = ComputeActualDiffTargets(ResolveActiveDir(active), targetDir, m);
         var humanConflicts = ledger
             .Where(e => e.Version > targetVersion && e.Version <= active.ActiveVersion && e.Actor == "human")
             .SelectMany(static e => e.TouchedTargets)
+            .Where(t => actualDiffTargets.Contains(t))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
         if (humanConflicts.Count > 0)
@@ -384,26 +407,26 @@ public sealed class ExperimentWorkspace
                 $"Rollback to v{targetVersion:D4} would overwrite intervening human edits: [{string.Join(", ", humanConflicts)}].");
         }
 
-        var rolledTargets = ledger
-            .Where(e => e.Version > targetVersion && e.Version <= active.ActiveVersion)
-            .SelectMany(static e => e.TouchedTargets)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        return CommitNewVersionLocked(m, active, ledger, targetDir, targetDigest, requestKey, "rollback", "agent", targetVersion, rolledTargets);
+        return CommitNewVersionLocked(m, active, ledger, targetDir, targetDigest, requestKey, "rollback", "agent", targetVersion, actualDiffTargets.ToList());
     }
 
-    // Publishes the active snapshot via atlantis_project publish --target windows and verifies digests & closure.
+    // Publishes the active snapshot via atlantis_project publish --target windows and runs relocated zero-SDK verification.
     public WorkspaceResult<PublishActiveReport> PublishActiveWindows(string outDir, string sdkRoot, bool runReplayCheck = true)
     {
         WorkspaceManifest m = LoadManifest();
+        TryRecoverWorkspaceOnOpen();
         ActiveVersionPointer active = LoadActive();
         string activeDir = ResolveActiveDir(active);
+        if (!WorkspaceIO.VerifyFrozenTemplateFiles(activeDir, m.FrozenTemplateFiles, DataRelPaths(m), out string? tplErr))
+            return WorkspaceResult<PublishActiveReport>.Fail("EX_ACTIVE_CORRUPTED", $"Active snapshot failed template integrity check: {tplErr}");
+
         string projectCli = Path.Combine(sdkRoot, "bin", "atlantis_project.exe");
         if (!File.Exists(projectCli))
             return WorkspaceResult<PublishActiveReport>.Fail("EX_SDK_INVALID", $"atlantis_project.exe missing at '{projectCli}'.");
 
         string tmpBuild = Path.Combine(Path.GetTempPath(), $"atlantis_ex_pub_{Guid.NewGuid():N}");
         string projCopy = Path.Combine(tmpBuild, "ProjectSnapshot");
+        string relocRunDir = Path.Combine(tmpBuild, "RelocatedRun");
         Directory.CreateDirectory(tmpBuild);
         try
         {
@@ -424,15 +447,18 @@ public sealed class ExperimentWorkspace
             bool provVerified = false;
             if (runReplayCheck)
             {
-                string exe = Path.Combine(absOut, $"{m.ProjectName}.exe");
-                string replay = Path.Combine(activeDir, m.ReplayRelativePath);
+                // Relocate published output into an independent directory with isolated replay copy before executing.
+                WorkspaceIO.CopyProjectTree(absOut, relocRunDir);
+                string isolatedReplay = Path.Combine(tmpBuild, "isolated_replay.jsonl");
+                File.Copy(Path.Combine(activeDir, m.ReplayRelativePath), isolatedReplay, overwrite: true);
+                string exe = Path.Combine(relocRunDir, $"{m.ProjectName}.exe");
                 string provOut = Path.Combine(tmpBuild, "pub_prov.json");
                 int runRc = RunChild(exe, new[]
                 {
-                    "--replay", replay, "--present-mode", "immediate",
+                    "--replay", isolatedReplay, "--present-mode", "immediate",
                     "--save-dir", Path.Combine(tmpBuild, "saves"),
                     "--provenance-out", provOut,
-                }, absOut, clearSdkRoot: true, out string runLog);
+                }, relocRunDir, clearSdkRoot: true, out string runLog);
                 if (runRc != 0 || runLog.Contains("VUID-") || runLog.Contains("Validation Error"))
                     return WorkspaceResult<PublishActiveReport>.Fail("EX_PUBLISHED_RUN_FAILED", $"Published run failed (rc={runRc}): {runLog}");
 
@@ -461,7 +487,7 @@ public sealed class ExperimentWorkspace
         WorkspaceManifest m,
         ActiveVersionPointer active,
         List<LedgerEntry> ledger,
-        string sourceSnapshotDir,
+        string sourceDataDir,
         SnapshotDigest digest,
         string requestKey,
         string kind,
@@ -477,7 +503,29 @@ public sealed class ExperimentWorkspace
         if (Directory.Exists(finalDir))
             return WorkspaceResult<ActiveVersionPointer>.Fail("EX_VERSION_COLLISION", $"Version directory '{verName}' already exists.");
 
-        WorkspaceIO.CopyProjectTree(sourceSnapshotDir, stageDir);
+        // Always rebuild staging from immutable v0001 template and overlay only the 4 approved data files (Blocker 03).
+        string v1Dir = Path.Combine(_root, "versions", "v0001");
+        if (!WorkspaceIO.VerifyFrozenTemplateFiles(v1Dir, m.FrozenTemplateFiles, DataRelPaths(m), out string? tplErr))
+            return WorkspaceResult<ActiveVersionPointer>.Fail("EX_TEMPLATE_CORRUPTED", $"Immutable v0001 template corrupted: {tplErr}");
+
+        WorkspaceIO.CopyProjectTree(v1Dir, stageDir);
+        foreach (string rel in DataRelPaths(m))
+        {
+            string dstFile = Path.Combine(stageDir, rel);
+            string? parent = Path.GetDirectoryName(dstFile);
+            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+            File.Copy(Path.Combine(sourceDataDir, rel), dstFile, overwrite: true);
+        }
+
+        SnapshotDigest stagedDigest = ComputeSnapshotDigest(stageDir, m.WaveRelativePath, m.SceneRelativePath, m.ComponentsRelativePath, m.ProtectionRelativePath, m.HandlerRegistryVersion, m.PolicyVersion);
+        string? stgErr = null;
+        if (stagedDigest.ContentDigest != digest.ContentDigest ||
+            !WorkspaceIO.VerifyFrozenTemplateFiles(stageDir, m.FrozenTemplateFiles, DataRelPaths(m), out stgErr))
+        {
+            try { Directory.Delete(stageDir, recursive: true); } catch { }
+            return WorkspaceResult<ActiveVersionPointer>.Fail("EX_STAGING_INTEGRITY_FAILED", $"Staged version integrity failure: {stgErr ?? "digest mismatch"}.");
+        }
+
         WorkspaceIO.WriteJsonAtomic(Path.Combine(stageDir, "snapshot_digest.json"), digest);
         Directory.Move(stageDir, finalDir);
 
@@ -487,6 +535,7 @@ public sealed class ExperimentWorkspace
             digest.WaveSha256, digest.SceneSha256, digest.ComponentsSha256, digest.ProtectionSha256,
             receiptId, "ACCEPTED_PENDING_NEXT_MATCH");
 
+        // Unique durable commit point is ledger.jsonl; RecoverLocked rolls active_version.json forward if interrupted after this write.
         var entry = new LedgerEntry(ledger.Count + 1, requestKey, digest.ContentDigest, nextVer, kind, actor, receiptId, sourceVersion, touchedTargets);
         AppendLedgerLocked(entry);
         WorkspaceIO.WriteJsonAtomic(Path.Combine(_root, ActiveFile), nextActive);
@@ -510,19 +559,103 @@ public sealed class ExperimentWorkspace
         throw new IOException($"Unable to acquire exclusive workspace lock '{lockPath}'.");
     }
 
-    private void TryRecoverOrphanStagingDirs()
+    private void TryRecoverWorkspaceOnOpen()
     {
-        string versionsDir = Path.Combine(_root, "versions");
-        if (!Directory.Exists(versionsDir) || Directory.GetDirectories(versionsDir, "*.staging").Length == 0) return;
         try
         {
             using var _ = new FileStream(Path.Combine(_root, LockFile), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-            CleanupIncompleteStagingDirs();
+            WorkspaceManifest m = LoadManifest();
+            RecoverLocked(m);
         }
         catch (IOException)
         {
-            // Another writer currently holds workspace.lock; leave its active staging untouched.
+            // Another writer currently holds workspace.lock; leave its active commit untouched.
         }
+    }
+
+    // Two-phase crash recovery inside workspace.lock: clean staging, roll forward committed ledger entries, quarantine uncommitted version dirs.
+    private (ActiveVersionPointer Active, List<LedgerEntry> Ledger) RecoverLocked(WorkspaceManifest m)
+    {
+        CleanupIncompleteStagingDirs();
+        List<LedgerEntry> ledger = LoadLedger();
+        ActiveVersionPointer active = LoadActive();
+        LedgerEntry? maxCommitted = ledger.OrderByDescending(static e => e.Version).FirstOrDefault();
+        int maxCommittedVer = maxCommitted?.Version ?? active.ActiveVersion;
+
+        // Roll forward active_version.json if crash occurred between ledger.jsonl commit and active pointer swap.
+        if (maxCommitted is not null && maxCommitted.Version > active.ActiveVersion)
+        {
+            string committedDir = Path.Combine(_root, "versions", $"v{maxCommitted.Version:D4}");
+            if (Directory.Exists(committedDir))
+            {
+                SnapshotDigest actual = ComputeSnapshotDigest(committedDir, m.WaveRelativePath, m.SceneRelativePath, m.ComponentsRelativePath, m.ProtectionRelativePath, m.HandlerRegistryVersion, m.PolicyVersion);
+                if (actual.ContentDigest == maxCommitted.PayloadDigest &&
+                    WorkspaceIO.VerifyFrozenTemplateFiles(committedDir, m.FrozenTemplateFiles, DataRelPaths(m), out _))
+                {
+                    active = LoadVersionPointerFromDisk(maxCommitted.Version, maxCommitted.ReceiptId);
+                    WorkspaceIO.WriteJsonAtomic(Path.Combine(_root, ActiveFile), active);
+                }
+            }
+        }
+
+        // Remove uncommitted orphan versions/vNNNN directories left by a crash between Directory.Move and ledger commit.
+        string versionsDir = Path.Combine(_root, "versions");
+        if (Directory.Exists(versionsDir))
+        {
+            foreach (string dir in Directory.GetDirectories(versionsDir, "v*"))
+            {
+                string name = Path.GetFileName(dir);
+                if (name.Length == 5 && name[0] == 'v' && int.TryParse(name[1..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int ver))
+                {
+                    if (ver > maxCommittedVer)
+                    {
+                        try { Directory.Delete(dir, recursive: true); } catch { }
+                    }
+                }
+            }
+        }
+        return (active, ledger);
+    }
+
+    private static string[] DataRelPaths(WorkspaceManifest m) =>
+        new[] { m.WaveRelativePath, m.SceneRelativePath, m.ComponentsRelativePath, m.ProtectionRelativePath };
+
+    private static HashSet<string> ComputeActualDiffTargets(string leftDir, string rightDir, WorkspaceManifest m)
+    {
+        var diff = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        WaveDocument lw = WavePatchValidator.LoadWaves(Path.Combine(leftDir, m.WaveRelativePath));
+        WaveDocument rw = WavePatchValidator.LoadWaves(Path.Combine(rightDir, m.WaveRelativePath));
+        var rById = rw.Spawns.ToDictionary(static s => s.SpawnId, StringComparer.Ordinal);
+        foreach (WaveSpawnItem ls in lw.Spawns)
+        {
+            if (!rById.TryGetValue(ls.SpawnId, out WaveSpawnItem? rs) ||
+                ls.AtTick != rs.AtTick ||
+                !string.Equals(ls.GroupId, rs.GroupId, StringComparison.Ordinal))
+            {
+                diff.Add($"spawn:{ls.SpawnId}");
+            }
+        }
+        SceneSourceDocument lsc = SceneSourceDocument.Load(Path.Combine(leftDir, m.SceneRelativePath));
+        SceneSourceDocument rsc = SceneSourceDocument.Load(Path.Combine(rightDir, m.SceneRelativePath));
+        foreach (SceneNodeView ln in lsc.Nodes)
+        {
+            if (!rsc.TryGetByGuid(ln.Guid, out SceneNodeView? rn) ||
+                !FloatArrayEqual(ln.Position, rn!.Position) ||
+                !FloatArrayEqual(ln.Rotation, rn.Rotation) ||
+                !FloatArrayEqual(ln.Scale, rn.Scale))
+            {
+                diff.Add($"entity:{ln.Guid}");
+            }
+        }
+        return diff;
+    }
+
+    private static bool FloatArrayEqual(float[] a, float[] b)
+    {
+        if (a.Length != b.Length) return false;
+        for (int i = 0; i < a.Length; ++i)
+            if (MathF.Abs(a[i] - b[i]) > 1e-6f) return false;
+        return true;
     }
 
     private void CleanupIncompleteStagingDirs()

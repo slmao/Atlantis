@@ -1,19 +1,19 @@
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import * as THREE from "three";
+import { DEFAULT_SEED, sha256Hex, type SceneLayoutNode } from "../src/game/level.ts";
 import {
-  DEFAULT_SEED,
   loadComponents,
   loadProtection,
   loadReplayPressTicks,
   loadSceneLayout,
   loadWavesStrict,
-  sha256Hex,
-} from "../src/game/level.ts";
+} from "../src/game/node_io.ts";
 import { ALL_POLICIES } from "../src/game/policies.ts";
 import { TidefrontSimulation } from "../src/game/simulation.ts";
 
-// Trusted read-only harness observer exporting tidefront.external_bundle/1 for TidefrontOracle verify-round.
+// Trusted read-only harness observer enumerating live THREE.Scene graph directly (Blocker 04).
 function parseArgs(argv: string[]): Map<string, string> {
   const map = new Map<string, string>();
   for (let i = 0; i + 1 < argv.length; i += 2) map.set(argv[i], argv[i + 1]);
@@ -58,28 +58,73 @@ copyFileSync(wavesPath, join(outDir, "waves.json"));
 copyFileSync(protPath, join(outDir, "protection.json"));
 copyFileSync(compPath, join(outDir, "components.json"));
 
+const layoutByGuid = new Map<string, SceneLayoutNode>();
+for (const n of layout.nodes) layoutByGuid.set(n.guid.toLowerCase(), n);
+
+function captureLiveSceneNodes(scene: THREE.Scene): Array<Record<string, unknown>> {
+  scene.updateMatrixWorld(true);
+  const liveObjects: THREE.Object3D[] = [];
+  scene.traverse((obj) => {
+    if (obj === scene) return;
+    if (obj.userData && obj.userData.isDynamicBoat === true) return;
+    liveObjects.push(obj);
+  });
+
+  // Assign unique nodeIds/guids to unregistered or duplicate cloned objects so the oracle rejects them.
+  const objToAssignedId = new Map<THREE.Object3D, number>();
+  const seenIds = new Set<number>();
+  const seenGuids = new Set<string>();
+  let extraCounter = 0;
+
+  const assigned = liveObjects.map((obj) => {
+    const rawId = typeof obj.userData?.nodeId === "number" ? obj.userData.nodeId : null;
+    const rawGuid = typeof obj.userData?.guid === "string" ? obj.userData.guid.toLowerCase() : null;
+    const isDuplicateOrUnknown =
+      rawId === null || rawGuid === null || seenIds.has(rawId) || seenGuids.has(rawGuid);
+    let nodeId: number;
+    let guid: string;
+    if (isDuplicateOrUnknown) {
+      extraCounter++;
+      nodeId = 9000 + extraCounter;
+      guid = `32800000-0000-4000-8000-99990000${String(extraCounter).padStart(4, "0")}`;
+    } else {
+      nodeId = rawId;
+      guid = rawGuid;
+      seenIds.add(nodeId);
+      seenGuids.add(guid);
+    }
+    objToAssignedId.set(obj, nodeId);
+    return { obj, nodeId, guid, isExtra: isDuplicateOrUnknown };
+  });
+
+  const euler = new THREE.Euler(0, 0, 0, "YXZ");
+  return assigned.map(({ obj, nodeId, guid, isExtra }) => {
+    const parentNodeId =
+      obj.parent && obj.parent !== scene ? (objToAssignedId.get(obj.parent) ?? null) : null;
+    euler.setFromQuaternion(obj.quaternion, "YXZ");
+    const declared = isExtra ? undefined : layoutByGuid.get(guid);
+    const wm = Array.from(obj.matrixWorld.elements, (v) => Math.fround(v));
+    return {
+      nodeId,
+      guid,
+      parentNodeId,
+      position: [Math.fround(obj.position.x), Math.fround(obj.position.y), Math.fround(obj.position.z)],
+      rotation: [Math.fround(euler.x), Math.fround(euler.y), Math.fround(euler.z)],
+      scale: [Math.fround(obj.scale.x), Math.fround(obj.scale.y), Math.fround(obj.scale.z)],
+      worldMatrix: wm,
+      meshGuid: declared?.meshGuid ?? null,
+      trailingAttributes: declared?.trailingAttributes ?? (isExtra ? "unregistered_live_object" : ""),
+    };
+  });
+}
+
 const traceMap: Record<string, string> = {};
 let snapshotNodes: Array<Record<string, unknown>> = [];
 
 for (const policy of ALL_POLICIES) {
   const sim = new TidefrontSimulation(layout, components, waves, protection, replayPressTicks, policy, DEFAULT_SEED);
   if (policy === "OpenLoopReplay") {
-    sim.builtScene.scene.updateMatrixWorld(true);
-    snapshotNodes = layout.nodes.map((n) => {
-      const obj = sim.builtScene.nodesByGuid.get(n.guid.toLowerCase());
-      const wm = obj ? Array.from(obj.matrixWorld.elements, (v) => Math.fround(v)) : new Array(16).fill(0);
-      return {
-        nodeId: n.nodeId,
-        guid: n.guid,
-        parentNodeId: n.parentNodeId,
-        position: n.position,
-        rotation: n.rotation,
-        scale: n.scale,
-        worldMatrix: wm,
-        meshGuid: n.meshGuid,
-        trailingAttributes: n.trailingAttributes,
-      };
-    });
+    snapshotNodes = captureLiveSceneNodes(sim.builtScene.scene);
   }
   sim.runToCompletion();
   const rel = `traces/${policy}.jsonl`;
@@ -121,4 +166,4 @@ writeFileSync(
   "utf8",
 );
 
-console.log(`EXPORTED bundle=${outDir} policies=${ALL_POLICIES.length} tampered=${harnessTampered}`);
+console.log(`EXPORTED bundle=${outDir} policies=${ALL_POLICIES.length} liveNodes=${snapshotNodes.length} tampered=${harnessTampered}`);

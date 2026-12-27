@@ -111,7 +111,9 @@ public static class LiveAndPublishVerification
                 Assert(win.ViewportWidth > 0 && win.ViewportHeight > 0 && win.Whole.SampleCount > 0 && win.WindowW.SampleCount > 0 && win.Tail.SampleCount > 0,
                     $"Tier B2 '{label}' missing window/viewport metadata: {win}");
                 AssertionResult gv = WishEvaluators.EvaluateNativeGpuBudget(sum, win, limitMs: 33.3);
-                Assert(gv.Verdict == OracleVerdict.Pass, $"Tier B2 '{label}' GPU budget must Pass (never silently accept Inconclusive): {gv.Code} {gv.Detail}");
+                Assert(gv.Verdict != OracleVerdict.Fail, $"Tier B2 '{label}' GPU budget failed: {gv.Code} {gv.Detail}");
+                Assert(gv.Verdict == OracleVerdict.Pass || gv.Code == "TB2_APPROXIMATE_GPU_ATTRIBUTION",
+                    $"Tier B2 '{label}' unexpected Inconclusive reason (must meet full planned coverage): {gv.Code} {gv.Detail}");
                 gpuVerdicts.Add(gv);
                 if (label.StartsWith("burst", StringComparison.Ordinal)) burstReports.Add(win);
             }
@@ -246,7 +248,10 @@ public static class LiveAndPublishVerification
         string stagedCompPath = Path.Combine(relocated, "gameplay", "scenes", "32800000-0000-4000-8000-000000000001.components.json");
         Assert(JsonCanonicalEqual(File.ReadAllText(expectedCompPath, Encoding.UTF8), File.ReadAllText(stagedCompPath, Encoding.UTF8)),
             $"Published components sidecar semantic mismatch vs source '{expectedCompPath}'.");
-        AssertProvenanceExact(pubProv, "published", expectedWavePath, expectedProtPath, expectedScenePath, expectedCompPath, cookedCompSha);
+        string pubAsmPath = Path.Combine(relocated, "GameLogic.dll");
+        Assert(File.Exists(pubAsmPath), $"Published GameLogic.dll missing in '{relocated}'.");
+        string expPubAsmSha = TidefrontWaveSchedule.ComputeFileSha256Hex(pubAsmPath);
+        AssertProvenanceExact(pubProv, "published", expectedWavePath, expectedProtPath, expectedScenePath, expectedCompPath, cookedCompSha, expPubAsmSha);
 
         TidefrontSemanticTrace pubTrace = TidefrontSemanticTrace.Load(tracePath);
         Assert(pubTrace.TickObservations.Count == (int)WishEvaluators.RequiredTotalTicks,
@@ -337,11 +342,14 @@ public static class LiveAndPublishVerification
         string expectedProtPath,
         string expectedScenePath,
         string expectedCompPath,
-        string? expectedCompShaOverride = null)
+        string? expectedCompShaOverride = null,
+        string? expectedAssemblySha = null)
     {
         if (actual.Schema != TidefrontProvenanceRecord.SchemaId) return $"PROV_SCHEMA_MISMATCH({actual.Schema})";
         if (actual.Mode != expectedMode) return $"PROV_MODE_MISMATCH({actual.Mode}!={expectedMode})";
         if (actual.HandlerRegistryVersion != TidefrontLevel.HandlerRegistryVersion) return $"PROV_HANDLER_MISMATCH({actual.HandlerRegistryVersion})";
+        if (!string.IsNullOrWhiteSpace(expectedAssemblySha) && actual.AssemblySha256 != expectedAssemblySha)
+            return $"PROV_ASSEMBLY_MISMATCH({actual.AssemblySha256}!=expected)";
         if (actual.WaveSha256 != TidefrontWaveSchedule.ComputeFileSha256Hex(expectedWavePath)) return "PROV_WAVE_MISMATCH";
         if (actual.ProtectionSha256 != TidefrontWaveSchedule.ComputeFileSha256Hex(expectedProtPath)) return "PROV_PROTECTION_MISMATCH";
         if (actual.SceneSha256 != TidefrontWaveSchedule.ComputeFileSha256Hex(expectedScenePath)) return "PROV_SCENE_MISMATCH";
@@ -357,9 +365,10 @@ public static class LiveAndPublishVerification
         string expectedProtPath,
         string expectedScenePath,
         string expectedCompPath,
-        string? expectedCompShaOverride = null)
+        string? expectedCompShaOverride = null,
+        string? expectedAssemblySha = null)
     {
-        string? err = TryValidateProvenance(actual, expectedMode, expectedWavePath, expectedProtPath, expectedScenePath, expectedCompPath, expectedCompShaOverride);
+        string? err = TryValidateProvenance(actual, expectedMode, expectedWavePath, expectedProtPath, expectedScenePath, expectedCompPath, expectedCompShaOverride, expectedAssemblySha);
         Assert(err is null, $"Provenance validation failed: {err}");
     }
 

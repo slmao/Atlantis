@@ -1,6 +1,5 @@
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import type { Vec3 } from "./math_f32.ts";
+export { sha256Hex } from "./sha256.ts";
 
 export const TICK_RATE_HZ = 60;
 export const HANDLER_REGISTRY_VERSION = 1;
@@ -106,12 +105,8 @@ export interface ProtectionDocument {
   editableWindow: { waveId: string; startTick: number; endTick: number; allowedSpawnFields: string[] };
 }
 
-export function sha256Hex(text: string): string {
-  return createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
-}
-
-export function loadWavesStrict(path: string): WaveSchedule {
-  const raw = JSON.parse(readFileSync(path, "utf8")) as WaveSchedule;
+export function parseWavesStrict(jsonText: string): WaveSchedule {
+  const raw = JSON.parse(jsonText) as WaveSchedule;
   if (raw.schema !== "tidefront.waves/1") throw new Error(`[TW004] Unsupported waves schema '${raw.schema}'.`);
   if (!Number.isInteger(raw.tickRateHz) || raw.tickRateHz !== TICK_RATE_HZ)
     throw new Error(`[TW005] Expected tickRateHz=${TICK_RATE_HZ}, got ${raw.tickRateHz}.`);
@@ -119,30 +114,29 @@ export function loadWavesStrict(path: string): WaveSchedule {
   return { ...raw, spawns: sorted };
 }
 
-export function loadSceneLayout(path: string): SceneLayoutDocument {
-  const raw = JSON.parse(readFileSync(path, "utf8")) as SceneLayoutDocument;
+export function parseSceneLayout(jsonText: string): SceneLayoutDocument {
+  const raw = JSON.parse(jsonText) as SceneLayoutDocument;
   if (raw.schema !== "tidefront.threejs_scene_layout/1")
     throw new Error(`[SC007] Unsupported Three.js scene layout schema '${raw.schema}'.`);
   return raw;
 }
 
-export function loadComponents(path: string): ComponentsDocument {
-  const raw = JSON.parse(readFileSync(path, "utf8")) as ComponentsDocument;
+export function parseComponents(jsonText: string): ComponentsDocument {
+  const raw = JSON.parse(jsonText) as ComponentsDocument;
   if (raw.schema !== "atlantis.scene_components/1")
     throw new Error(`[SC010] Unsupported components schema '${raw.schema}'.`);
   return raw;
 }
 
-export function loadProtection(path: string): ProtectionDocument {
-  const raw = JSON.parse(readFileSync(path, "utf8")) as ProtectionDocument;
+export function parseProtection(jsonText: string): ProtectionDocument {
+  const raw = JSON.parse(jsonText) as ProtectionDocument;
   if (raw.schema !== "tidefront.protection/1")
     throw new Error(`[TP001] Unsupported protection schema '${raw.schema}'.`);
   return raw;
 }
 
-// Parses atlantis.input_replay/1 JSONL extracting ticks where KeyCode.Space (bit 12 = 4096) was pressed.
-export function loadReplayPressTicks(path: string): Set<number> {
-  const lines = readFileSync(path, "utf8").split(/\r?\n/).filter((l) => l.trim().length > 0);
+export function parseReplayPressTicks(jsonlText: string): Set<number> {
+  const lines = jsonlText.split(/\r?\n/).filter((l) => l.trim().length > 0);
   if (lines.length === 0) throw new Error("[RP001] Empty replay file.");
   const header = JSON.parse(lines[0]) as { schema: string; sceneGuid: string; tickCount: number };
   if (header.schema !== "atlantis.input_replay/1")

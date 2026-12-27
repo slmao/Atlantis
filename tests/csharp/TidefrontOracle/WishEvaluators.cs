@@ -375,7 +375,7 @@ public static class WishEvaluators
         return new PacingSignature(peakActive, peakViewport, firstPeakTick, bestGap, bestStart, bestEnd, tailCarryover, distinctSpawnTicks.Count);
     }
 
-    // Strict Tier B2 GPU budget gate: rejects sparse/missing/non-finite GPU coverage as Inconclusive or Fail.
+    // Strict Tier B2 GPU budget gate: enforces planned Window W/Whole coverage, GPU ratio, and exact frame attribution (Major 02).
     public static AssertionResult EvaluateNativeGpuBudget(
         in FrameTimingSummary summary,
         TidefrontWindowTimingReport? windowTiming,
@@ -395,10 +395,18 @@ public static class WishEvaluators
                 "Window W timing sample breakdown unavailable.");
         }
         WindowTimingStats w = windowTiming.WindowW;
-        if (w.ValidGpuSampleCount < 0 || w.ValidGpuSampleCount > w.SampleCount)
+        if (w.ValidGpuSampleCount < 0 || w.ValidGpuSampleCount > w.SampleCount ||
+            windowTiming.Whole.SampleCount < w.SampleCount)
         {
             return new AssertionResult("tierB2.gpu_budget", "TierB2", OracleVerdict.Fail, "TB2_CONTRADICTORY_COUNTS",
-                $"Contradictory GPU counts in Window W: valid={w.ValidGpuSampleCount} > total={w.SampleCount}.");
+                $"Contradictory timing counts: W.valid={w.ValidGpuSampleCount}, W.total={w.SampleCount}, Whole.total={windowTiming.Whole.SampleCount}.");
+        }
+        int minPlannedWindowSamples = (int)Math.Ceiling(TidefrontLevel.DefaultWindowLengthTicks * MinGpuSampleCoverageRatio);
+        int minPlannedWholeSamples = (int)Math.Ceiling(RequiredTotalTicks * MinGpuSampleCoverageRatio);
+        if (w.SampleCount < minPlannedWindowSamples || windowTiming.Whole.SampleCount < minPlannedWholeSamples)
+        {
+            return new AssertionResult("tierB2.gpu_budget", "TierB2", OracleVerdict.Inconclusive, "TB2_INCOMPLETE_WINDOW_COVERAGE",
+                $"Planned tick coverage incomplete: W={w.SampleCount}/{TidefrontLevel.DefaultWindowLengthTicks} (min {minPlannedWindowSamples}), Whole={windowTiming.Whole.SampleCount}/{RequiredTotalTicks} (min {minPlannedWholeSamples}).");
         }
         if (w.ValidGpuSampleCount == 0 || !w.GpuP95Ms.HasValue || !double.IsFinite(w.GpuP95Ms.Value))
         {
@@ -412,11 +420,18 @@ public static class WishEvaluators
                 $"Window W GPU coverage {w.ValidGpuSampleCount}/{w.SampleCount} ({coverage:P1}) < required {MinGpuSampleCoverageRatio:P0}.");
         }
         double winGpu95 = w.GpuP95Ms.Value;
-        return winGpu95 <= limitMs
-            ? new AssertionResult("tierB2.gpu_budget", "TierB2", OracleVerdict.Pass, "OK",
-                $"Window W GPU P95={winGpu95:F2}ms <= {limitMs:F2}ms (coverage={w.ValidGpuSampleCount}/{w.SampleCount}, Whole={summary.GpuFrameP95Ms.Value:F2}ms).")
-            : new AssertionResult("tierB2.gpu_budget", "TierB2", OracleVerdict.Fail, "TB2_GPU_BUDGET_EXCEEDED",
+        if (winGpu95 > limitMs)
+        {
+            return new AssertionResult("tierB2.gpu_budget", "TierB2", OracleVerdict.Fail, "TB2_GPU_BUDGET_EXCEEDED",
                 $"Window W GPU P95={winGpu95:F2}ms exceeded {limitMs:F2}ms.");
+        }
+        if (!windowTiming.GpuFrameAttributionExact)
+        {
+            return new AssertionResult("tierB2.gpu_budget", "TierB2", OracleVerdict.Inconclusive, "TB2_APPROXIMATE_GPU_ATTRIBUTION",
+                $"Approx Window W GPU P95={winGpu95:F2}ms <= {limitMs:F2}ms (coverage={w.ValidGpuSampleCount}/{w.SampleCount}, Whole={summary.GpuFrameP95Ms.Value:F2}ms), but GpuFrameAttributionExact=false prevents hard Pass.");
+        }
+        return new AssertionResult("tierB2.gpu_budget", "TierB2", OracleVerdict.Pass, "OK",
+            $"Window W GPU P95={winGpu95:F2}ms <= {limitMs:F2}ms (coverage={w.ValidGpuSampleCount}/{w.SampleCount}, Whole={summary.GpuFrameP95Ms.Value:F2}ms).");
     }
 
     public static OracleVerdict CombineVerdicts(IReadOnlyList<AssertionResult> assertions)

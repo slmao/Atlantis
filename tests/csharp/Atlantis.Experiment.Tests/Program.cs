@@ -116,14 +116,30 @@ public static class Program
             var ver = ws.VerifyCandidateWithOracle(c1.Data.CandidateId, oracleDll);
             Assert(ver.Ok && ver.Data!.Verdict == "PASS", $"EX-03 oracle failed: {ver.Data?.Detail}");
 
-            // Tamper candidate wave file on disk after oracle PASS.
+            // Tamper candidate wave file on disk after oracle PASS -> rejected.
             string candWave = Path.Combine(ws.WorkspaceRoot, "candidates", c1.Data.CandidateId, "gameplay", "waves", "baseline.waves.json");
+            byte[] origWave = File.ReadAllBytes(candWave);
             File.AppendAllText(candWave, "\n", new UTF8Encoding(false));
-
-            var tampered = ws.AcceptCandidate(c1.Data.CandidateId, 1, "req-tampered");
+            var tampered = ws.AcceptCandidate(c1.Data.CandidateId, 1, "req-tampered-wave");
             Assert(!tampered.Ok && tampered.Code == "EX_UNVERIFIED_OR_TAMPERED",
-                $"EX-03 expected EX_UNVERIFIED_OR_TAMPERED after post-verify tamper, got {tampered.Code}");
-            Console.WriteLine("[PASS] EX-03 unverified and post-verify tampered candidates rejected.");
+                $"EX-03 expected EX_UNVERIFIED_OR_TAMPERED after post-verify wave tamper, got {tampered.Code}");
+            File.WriteAllBytes(candWave, origWave);
+
+            // Blocker 03: tamper replay or C# source file on disk after oracle PASS -> must also fail EX_UNVERIFIED_OR_TAMPERED.
+            string candReplay = Path.Combine(ws.WorkspaceRoot, "candidates", c1.Data.CandidateId, "replays", "tidefront_baseline.atlantis-replay.jsonl");
+            byte[] origReplay = File.ReadAllBytes(candReplay);
+            File.AppendAllText(candReplay, "\n", new UTF8Encoding(false));
+            var replayTamper = ws.AcceptCandidate(c1.Data.CandidateId, 1, "req-tampered-replay");
+            Assert(!replayTamper.Ok && replayTamper.Code == "EX_UNVERIFIED_OR_TAMPERED",
+                $"EX-03 expected EX_UNVERIFIED_OR_TAMPERED after replay tamper, got {replayTamper.Code}");
+            File.WriteAllBytes(candReplay, origReplay);
+
+            string candCode = Path.Combine(ws.WorkspaceRoot, "candidates", c1.Data.CandidateId, "src", "GameLogic", "TidefrontModule.cs");
+            File.AppendAllText(candCode, "\n", new UTF8Encoding(false));
+            var codeTamper = ws.AcceptCandidate(c1.Data.CandidateId, 1, "req-tampered-code");
+            Assert(!codeTamper.Ok && codeTamper.Code == "EX_UNVERIFIED_OR_TAMPERED",
+                $"EX-03 expected EX_UNVERIFIED_OR_TAMPERED after code tamper, got {codeTamper.Code}");
+            Console.WriteLine("[PASS] EX-03 unverified and post-verify wave/replay/code tampering rejected.");
         });
     }
 
@@ -144,9 +160,46 @@ public static class Program
 
             var c1 = reopened.ProposeWavePatch(MakeBurstWavePatch(1));
             Assert(reopened.VerifyCandidateWithOracle(c1.Data!.CandidateId, oracleDll).Data!.Verdict == "PASS", "EX-04 verify failed.");
+            byte[] activeV1 = File.ReadAllBytes(Path.Combine(ws.WorkspaceRoot, "active_version.json"));
+            byte[] ledgerV1 = File.ReadAllBytes(Path.Combine(ws.WorkspaceRoot, "ledger.jsonl"));
+
             var acc = reopened.AcceptCandidate(c1.Data.CandidateId, 1, "req-post-crash");
             Assert(acc.Ok && acc.Data!.ActiveVersion == 2, $"EX-04 post-crash accept failed: {acc.Code}");
-            Console.WriteLine("[PASS] EX-04 mid-commit staging crash cleaned and v0002 accepted cleanly.");
+
+            // Blocker 02a: crash after Directory.Move(v0002) before ledger commit -> orphan v0002 removed, retry commits v2.
+            string afterRename = Path.Combine(Path.GetTempPath(), $"atlantis_ex04_rename_{Guid.NewGuid():N}");
+            string afterLedger = Path.Combine(Path.GetTempPath(), $"atlantis_ex04_ledger_{Guid.NewGuid():N}");
+            try
+            {
+                CopyDir(ws.WorkspaceRoot, afterRename);
+                File.WriteAllBytes(Path.Combine(afterRename, "active_version.json"), activeV1);
+                File.WriteAllBytes(Path.Combine(afterRename, "ledger.jsonl"), ledgerV1);
+                var wsRename = new ExperimentWorkspace(afterRename);
+                Assert(wsRename.GetStatus().Data!.Active.ActiveVersion == 1, "EX-04a expected v1 after orphan v0002 cleanup.");
+                var retryRename = wsRename.AcceptCandidate(c1.Data.CandidateId, 1, "req-post-crash");
+                Assert(retryRename.Ok && retryRename.Data!.ActiveVersion == 2 && wsRename.GetStatus().Data!.Active.ActiveVersion == 2,
+                    $"EX-04a retry after rename crash failed: {retryRename.Code}");
+
+                // Blocker 02b: crash after ledger commit before active_version.json swap -> roll forward to v2, retry ok, next write commits v3.
+                CopyDir(ws.WorkspaceRoot, afterLedger);
+                File.WriteAllBytes(Path.Combine(afterLedger, "active_version.json"), activeV1);
+                var wsLedger = new ExperimentWorkspace(afterLedger);
+                var stLedger = wsLedger.GetStatus();
+                Assert(stLedger.Ok && stLedger.Data!.Active.ActiveVersion == 2, $"EX-04b expected roll-forward to v2, got v{stLedger.Data?.Active.ActiveVersion}");
+                var retryLedger = wsLedger.AcceptCandidate(c1.Data.CandidateId, 1, "req-post-crash");
+                Assert(retryLedger.Ok && retryLedger.Data!.ActiveVersion == 2 && wsLedger.GetStatus().Data!.Active.ActiveVersion == 2,
+                    $"EX-04b same-key retry mismatch: {retryLedger.Code}");
+                var c3 = wsLedger.ProposeWavePatch(MakeStaggeredWavePatch(2));
+                Assert(c3.Ok && c3.Data is not null && wsLedger.VerifyCandidateWithOracle(c3.Data.CandidateId, oracleDll).Data!.Verdict == "PASS", "EX-04b v3 verify failed.");
+                var accV3 = wsLedger.AcceptCandidate(c3.Data!.CandidateId, 2, "req-v3-after-ledger-crash");
+                Assert(accV3.Ok && accV3.Data!.ActiveVersion == 3, $"EX-04b next write v3 failed: {accV3.Code}");
+            }
+            finally
+            {
+                try { if (Directory.Exists(afterRename)) Directory.Delete(afterRename, recursive: true); } catch { }
+                try { if (Directory.Exists(afterLedger)) Directory.Delete(afterLedger, recursive: true); } catch { }
+            }
+            Console.WriteLine("[PASS] EX-04 staging, post-rename, and post-ledger crash recovery + subsequent v3 commit verified.");
         });
     }
 
@@ -366,6 +419,15 @@ public static class Program
         opts.TryGetValue(key, out string? v) && !string.IsNullOrWhiteSpace(v)
             ? v
             : throw new ArgumentException($"Missing required option '{key}'.");
+
+    private static void CopyDir(string src, string dst)
+    {
+        Directory.CreateDirectory(dst);
+        foreach (string f in Directory.EnumerateFiles(src))
+            File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), overwrite: true);
+        foreach (string d in Directory.EnumerateDirectories(src))
+            CopyDir(d, Path.Combine(dst, Path.GetFileName(d)));
+    }
 
     private static void Assert(bool cond, string msg)
     {

@@ -115,12 +115,45 @@ class AtlantisUnrestrictedArm:
         self.snapshot_by_round[round_id] = self.active_snapshot_dir
         return self.active_snapshot_dir
 
+    # Dispatches unrestricted file/git tools confined to project_dir for Arm C attribution ablation (Major 01 Option A).
+    def execute_agent_tool(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if tool_name == "read_file":
+            p = _resolve_contained(self.project_dir, str(args.get("path", "")))
+            if p is None or not p.exists():
+                return {"ok": False, "error": "Invalid or missing path."}
+            return {"ok": True, "content": p.read_text(encoding="utf-8")}
+        if tool_name == "write_file":
+            rel = str(args.get("path", "")).replace("\\", "/")
+            p = _resolve_contained(self.project_dir, rel)
+            if p is None:
+                return {"ok": False, "error": "Path escapes project root."}
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(str(args.get("content", "")), encoding="utf-8")
+            return {"ok": True, "path": rel}
+        if tool_name == "git_diff":
+            return {"ok": True, "diff": self._git("diff")}
+        if tool_name == "git_checkout":
+            self.discard_working_tree()
+            return {"ok": True}
+        return {"ok": False, "error": f"Unknown Arm C tool '{tool_name}'."}
+
     def _materialize_snapshot(self, label: str) -> Path:
         dst = self.snapshots_dir / label
         if dst.exists():
             shutil.rmtree(dst)
         shutil.copytree(self.project_dir, dst, ignore=shutil.ignore_patterns(".git", "bin", "obj"))
         return dst
+
+
+def _resolve_contained(root: Path, rel: str) -> Path | None:
+    if not rel or Path(rel).is_absolute():
+        return None
+    full = (root / rel).resolve()
+    try:
+        full.relative_to(root.resolve())
+        return full
+    except ValueError:
+        return None
 
 
 def _rewrite_scene_tokens(toks: list[str], ed: dict[str, Any]) -> list[str]:

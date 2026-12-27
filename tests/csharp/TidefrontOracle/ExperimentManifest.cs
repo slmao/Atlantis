@@ -290,7 +290,11 @@ public sealed record ExperimentManifest(
     TidefrontPolicyKind Policy,
     string ReplaySha256,
     string RequestKey,
-    int ConstraintVersion = 1)
+    int ConstraintVersion = 1,
+    string AssemblySha256 = "",
+    string InputMapId = "FocusBarrage:Space",
+    string CameraSpec = "fov=1.04719758,aspect=16:9,near=0.5,far=140.0",
+    string InitialSaveDigest = "empty")
 {
     public const string SchemaId = "tidefront.experiment_manifest/1";
 
@@ -323,6 +327,11 @@ public sealed record ExperimentManifest(
             ? TidefrontWaveSchedule.ComputeFileSha256Hex(p)
             : "missing";
 
+        string asmPath = typeof(TidefrontModule).Assembly.Location;
+        string asmSha = !string.IsNullOrWhiteSpace(asmPath) && File.Exists(asmPath)
+            ? TidefrontWaveSchedule.ComputeFileSha256Hex(asmPath)
+            : "in-memory";
+
         return new ExperimentManifest(
             SchemaId,
             SafeHash(baselineWavePath),
@@ -339,6 +348,8 @@ public sealed record ExperimentManifest(
             rngSeed,
             policy,
             SafeHash(replayPath),
-            requestKey);
+            requestKey,
+            ConstraintVersion: 1,
+            AssemblySha256: asmSha);
     }
 }

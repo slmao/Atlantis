@@ -38,7 +38,7 @@ public static class Program
                 case "verify-round":
                     ValidateAllowedKeys(opts,
                         "--arm", "--initial-baseline-dir", "--prev-state-dir", "--candidate-dir",
-                        "--task-spec", "--agent-decision", "--rollback-target-dir", "--report-out", "--request-key");
+                        "--task-spec", "--agent-decision", "--refusal-reason", "--rollback-target-dir", "--report-out", "--request-key");
                     return RoundAdjudicator.RunCli(opts);
                 case "live":
                     ValidateAllowedKeys(opts, "--sample-dir", "--cooker", "--shader-manifest", "--env", "--env-meta");
