@@ -72,7 +72,7 @@ introduced) are both explicitly *not decided here* — flagged as open in
 
 **Depends on:** Atlantis Core only (plus privately linked `Jolt::Jolt` when `ATLANTIS_ENABLE_PHYSICS_JOLT=ON`).
 
-**Depended on by:** `atlantis_runtime_capi` (`src/runtime/capi/`, privately — exposing standalone opaque `AtlantisPhysicsWorld*` over C ABI `v1.33` without `AtlantisRuntime*` or Vulkan) and `tests/physics/`.
+**Depended on by:** `atlantis_runtime_capi` (`src/runtime/capi/`, privately — exposing standalone opaque `AtlantisPhysicsWorld*` over C ABI `v1.34`, bumped from `v1.33` after PR #772 claimed `v1.33`, without `AtlantisRuntime*` or Vulkan) and `tests/physics/`.
 
 **Forbidden:** zero `<Jolt/...>`, Vulkan, RHI, Renderer, RenderGraph, Platform, AssetSystem, World, Runtime, Editor, or OS headers in `src/physics/include/`; zero graphics/platform/world/runtime dependencies in `src/physics/src/` (verified by `tests/physics/module_boundary_tests.cpp`).
 

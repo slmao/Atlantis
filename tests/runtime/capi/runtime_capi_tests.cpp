@@ -115,10 +115,17 @@ TEST_CASE("C11 header conformance and ABI validation errors", "[runtime_capi]") 
   CHECK(atlantis_rt_create_ex(&missingCatalog, &tierConflictSpec, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(std::string(atlantis_rt_last_error()).find("cannot be combined") != std::string::npos);
 
+  AtlantisRenderOptions lowOnForward{};
+  lowOnForward.struct_size = sizeof(AtlantisRenderOptions);
+  lowOnForward.render_path = ATLANTIS_RENDER_PATH_FORWARD;
+  lowOnForward.gi_quality_tier = ATLANTIS_GI_QUALITY_LOW;
+  CHECK(atlantis_rt_create_ex(&missingCatalog, &lowOnForward, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(std::string(atlantis_rt_last_error()).find("catalog_path") != std::string::npos);
+
   AtlantisRenderOptions tierOnForward{};
   tierOnForward.struct_size = sizeof(AtlantisRenderOptions);
   tierOnForward.render_path = ATLANTIS_RENDER_PATH_FORWARD;
-  tierOnForward.gi_quality_tier = ATLANTIS_GI_QUALITY_LOW;
+  tierOnForward.gi_quality_tier = ATLANTIS_GI_QUALITY_MEDIUM;
   CHECK(atlantis_rt_create_ex(&missingCatalog, &tierOnForward, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(std::string(atlantis_rt_last_error()).find("DEFERRED") != std::string::npos);
 
@@ -149,7 +156,7 @@ TEST_CASE("C11 header conformance and ABI validation errors", "[runtime_capi]") 
   giOnDefault.render_path = ATLANTIS_RENDER_PATH_DEFAULT;
   giOnDefault.diffuse_gi_mode = ATLANTIS_DIFFUSE_GI_PROBE_WORLD;
   CHECK(atlantis_rt_create_ex(&missingCatalog, &giOnDefault, &rt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
-  CHECK(std::string(atlantis_rt_last_error()).find("DEFERRED") != std::string::npos);
+  CHECK(std::string(atlantis_rt_last_error()).find("catalog_path") != std::string::npos);
 
   AtlantisRenderOptions giOnForward{};
   giOnForward.struct_size = sizeof(AtlantisRenderOptions);
@@ -2386,11 +2393,11 @@ TEST_CASE("Spec 0338 C ABI v1.28 live headless Deferred GI quality tier switchin
   atlantis_rt_destroy(rt);
 }
 
-TEST_CASE("Spec 0338 C ABI v1.28 Forward headless runtime refuses Low..High GI quality tiers",
+TEST_CASE("Spec 0345 C ABI Forward headless runtime admits Low ProbeWorld GI, live Off<->Low switching & refuses Medium..High",
           "[runtime_capi][gpu][headless]") {
   AtlantisRuntimeConfig cfg{};
   cfg.struct_size = sizeof(AtlantisRuntimeConfig);
-  cfg.application_name = "CAPI GI Forward Refusal";
+  cfg.application_name = "CAPI GI Forward Low";
   cfg.catalog_path = ATLANTIS_ASSET_CATALOG_PATH;
   cfg.scene_guid = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
   cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
@@ -2410,11 +2417,91 @@ TEST_CASE("Spec 0338 C ABI v1.28 Forward headless runtime refuses Low..High GI q
   REQUIRE(atlantis_rt_create_ex(&cfg, &opts, &fwd) == ATLANTIS_RESULT_OK);
   REQUIRE(fwd != nullptr);
   CHECK(atlantis_rt_set_gi_quality_tier(fwd, ATLANTIS_GI_QUALITY_OFF) == ATLANTIS_RESULT_OK);
-  CHECK(atlantis_rt_set_gi_quality_tier(fwd, ATLANTIS_GI_QUALITY_LOW) == ATLANTIS_RESULT_REFUSED);
+  for (int i = 0; i < 2; ++i) REQUIRE(atlantis_rt_run_frame(fwd) == ATLANTIS_RESULT_OK);
+  const auto offPng = std::filesystem::temp_directory_path() / "atlantis_capi_fwd_gi_off.png";
+  const auto lowPng = std::filesystem::temp_directory_path() / "atlantis_capi_fwd_gi_low.png";
+  std::error_code ec;
+  std::filesystem::remove(offPng, ec);
+  std::filesystem::remove(lowPng, ec);
+  uint32_t outW = 0u, outH = 0u;
+  REQUIRE(atlantis_rt_capture_frame_png(fwd, offPng.string().c_str(), &outW, &outH) == ATLANTIS_RESULT_OK);
+  CHECK((outW == 320u && outH == 180u));
+
+  // Spec 0345 R3: live Off -> Low switch succeeds on Forward; Medium/High remain refused.
+  REQUIRE(atlantis_rt_set_gi_quality_tier(fwd, ATLANTIS_GI_QUALITY_LOW) == ATLANTIS_RESULT_OK);
+  uint32_t activeTier = 0u;
+  REQUIRE(atlantis_rt_get_gi_quality_tier(fwd, &activeTier) == ATLANTIS_RESULT_OK);
+  CHECK(activeTier == ATLANTIS_GI_QUALITY_LOW);
+  // Warm green emissive card drives unmistakable Forward ProbeWorld GI bounce.
+  AtlantisAreaLight card{};
+  card.struct_size = sizeof(AtlantisAreaLight);
+  card.flags = ATLANTIS_AREA_LIGHT_FLAG_AFFECT_GI | ATLANTIS_AREA_LIGHT_FLAG_TWO_SIDED;
+  card.position[0] = 0.0f;
+  card.position[1] = 1.2f;
+  card.position[2] = 0.0f;
+  card.range = 8.0f;
+  card.right[0] = 1.0f;
+  card.half_width = 1.5f;
+  card.up[2] = 1.0f;
+  card.half_height = 1.5f;
+  card.color[0] = 0.1f;
+  card.color[1] = 1.0f;
+  card.color[2] = 0.1f;
+  card.intensity = 14.0f;
+  REQUIRE(atlantis_rt_set_area_lights(fwd, &card, 1u) == ATLANTIS_RESULT_OK);
+  for (int i = 0; i < 8; ++i) REQUIRE(atlantis_rt_run_frame(fwd) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_capture_frame_png(fwd, lowPng.string().c_str(), &outW, &outH) == ATLANTIS_RESULT_OK);
+  CHECK((outW == 320u && outH == 180u));
+  CHECK(std::filesystem::file_size(offPng) > 100U);
+  CHECK(std::filesystem::file_size(lowPng) > 100U);
+  {
+    std::ifstream fOff(offPng, std::ios::binary);
+    std::ifstream fLow(lowPng, std::ios::binary);
+    std::vector<char> bOff((std::istreambuf_iterator<char>(fOff)), {});
+    std::vector<char> bLow((std::istreambuf_iterator<char>(fLow)), {});
+    CHECK(bOff != bLow);
+  }
+  CHECK(atlantis_rt_set_gi_quality_tier(fwd, ATLANTIS_GI_QUALITY_MEDIUM) == ATLANTIS_RESULT_REFUSED);
   CHECK(atlantis_rt_set_gi_quality_tier(fwd, ATLANTIS_GI_QUALITY_HIGH) == ATLANTIS_RESULT_REFUSED);
+  CHECK(atlantis_rt_set_gi_quality_tier(fwd, ATLANTIS_GI_QUALITY_OFF) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(fwd) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_request_close(fwd) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_shutdown(fwd) == ATLANTIS_RESULT_OK);
   atlantis_rt_destroy(fwd);
+  std::filesystem::remove(offPng, ec);
+  std::filesystem::remove(lowPng, ec);
+}
+
+TEST_CASE("Spec 0345 C ABI Forward headless runtime direct startup with Low ProbeWorld GI",
+          "[runtime_capi][gpu][headless]") {
+  AtlantisRuntimeConfig cfg{};
+  cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+  cfg.application_name = "CAPI GI Forward Direct Low";
+  cfg.catalog_path = ATLANTIS_ASSET_CATALOG_PATH;
+  cfg.scene_guid = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
+  cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+  cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+  cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+  cfg.enable_validation_layers = 1u;
+
+  AtlantisRenderOptions opts{};
+  opts.struct_size = sizeof(AtlantisRenderOptions);
+  opts.render_path = ATLANTIS_RENDER_PATH_FORWARD;
+  opts.flags = ATLANTIS_RENDER_OPTION_HEADLESS;
+  opts.headless_width = 320u;
+  opts.headless_height = 180u;
+  opts.gi_quality_tier = ATLANTIS_GI_QUALITY_LOW;
+
+  AtlantisRuntime* fwdDirect = nullptr;
+  REQUIRE(atlantis_rt_create_ex(&cfg, &opts, &fwdDirect) == ATLANTIS_RESULT_OK);
+  REQUIRE(fwdDirect != nullptr);
+  uint32_t activeTier = 0u;
+  REQUIRE(atlantis_rt_get_gi_quality_tier(fwdDirect, &activeTier) == ATLANTIS_RESULT_OK);
+  CHECK(activeTier == ATLANTIS_GI_QUALITY_LOW);
+  for (int i = 0; i < 3; ++i) REQUIRE(atlantis_rt_run_frame(fwdDirect) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_request_close(fwdDirect) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_shutdown(fwdDirect) == ATLANTIS_RESULT_OK);
+  atlantis_rt_destroy(fwdDirect);
 }
 
 TEST_CASE("Spec 0340 C ABI v1.30 runtime per-entity emissive override & incremental GI",
@@ -2643,7 +2730,7 @@ TEST_CASE("Spec 0342 C ABI v1.32 local Area Lights & pure GI Emissive Cards live
   atlantis_rt_destroy(rt);
 }
 
-TEST_CASE("Standalone C ABI v1.33 3D physics world runs zero-GPU with atomic faults and buffer reread",
+TEST_CASE("Standalone C ABI v1.34 3D physics world runs zero-GPU with atomic faults and buffer reread",
           "[runtime_capi][physics3d]") {
   REQUIRE(atlantis_physics_is_available() == 1u);
 

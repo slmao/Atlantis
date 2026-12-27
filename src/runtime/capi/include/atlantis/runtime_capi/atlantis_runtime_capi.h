@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 33u
+#define ATLANTIS_CAPI_VERSION_MINOR 34u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -1086,7 +1086,34 @@ typedef struct AtlantisAreaLight {
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_area_lights(AtlantisRuntime* rt, const AtlantisAreaLight* lights,
                                                       uint32_t count);
 
-/* Standalone 3D Physics World C ABI (v1.33, Spec 0344 R3 / ADR 0378 D3). */
+/* Spec 0343 / ADR 0377 (ABI v1.33): Filmic tone mapping, analytical color grading & fog sun in-scattering. */
+typedef enum AtlantisToneMapOperator {
+  ATLANTIS_TONEMAP_REINHARD = 0,
+  ATLANTIS_TONEMAP_ACES_FITTED = 1,
+  ATLANTIS_TONEMAP_AGX = 2,
+} AtlantisToneMapOperator;
+
+typedef struct AtlantisColorGradingV1 {
+  uint32_t struct_size;
+  uint32_t tone_map_operator; /* AtlantisToneMapOperator */
+  float exposure_bias_ev;     /* [-8, +8], default 0.0 */
+  float contrast;             /* [0.25, 2.5], default 1.0 */
+  float saturation;           /* [0.0, 2.0], default 1.0 */
+  float temperature;          /* [-1.0, 1.0], default 0.0 */
+  float tint;                 /* [-1.0, 1.0], default 0.0 */
+  float agx_punchy;           /* [0.0, 1.0], default 0.0 */
+  float lift_rgb[3];          /* [-0.5, 0.5], default {0,0,0} */
+  float fog_sun_inscatter;    /* [0.0, 4.0], default 0.0 */
+  float gamma_rgb[3];         /* [0.25, 4.0], default {1,1,1} */
+  uint32_t flags;             /* reserved = 0 */
+  float gain_rgb[3];          /* [0.0, 4.0], default {1,1,1} */
+  uint32_t reserved;          /* reserved = 0 */
+} AtlantisColorGradingV1;
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_color_grading(AtlantisRuntime* rt, const AtlantisColorGradingV1* settings);
+ATLANTIS_CAPI_API int32_t atlantis_rt_clear_color_grading(AtlantisRuntime* rt);
+
+/* Standalone 3D Physics World C ABI (v1.34, Spec 0344 R3 / ADR 0378 D3). */
 typedef struct AtlantisPhysicsWorld AtlantisPhysicsWorld;
 
 typedef enum AtlantisPhysicsMotionType {

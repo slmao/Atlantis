@@ -196,6 +196,9 @@ internal static class Program
                 case "foliage-scatter":
                     TestFoliageScatterHeadless();
                     break;
+                case "color-grading":
+                    TestColorGradingHeadless();
+                    break;
                 case "live-lights-and-wind":
                     TestLiveLightsAndWind(opts);
                     break;
@@ -8870,10 +8873,33 @@ internal static class Program
                 $"expected '{expectedSubstring}' in error output, got: {err}");
         }
 
+        void ExpectAdmittedConfig(RenderPath rp, DiffuseGiMode gi, SpecularGiMode specGi, GiQualityTier tier)
+        {
+            var opts = new GameHostOptions
+            {
+                CatalogPath = "nonexistent_catalog.txt",
+                SceneGuid = validScene,
+                RenderPath = rp,
+                DiffuseGiMode = gi,
+                SpecularGiMode = specGi,
+                GiQualityTier = tier,
+                PlaybackReplayPath = "nonexistent_replay_after_validation.bin",
+            };
+            using var err = new StringWriter();
+            int rc = GameHost.Run(module, opts, err);
+            Assert(rc == GameHost.ExitInitOrConfigError,
+                $"expected ExitInitOrConfigError for admitted ({rp}, {gi}, {specGi}, {tier}), got {rc}");
+            Assert(err.ToString().Contains("Failed to load replay 'nonexistent_replay_after_validation.bin'",
+                StringComparison.Ordinal),
+                $"expected admitted options ({rp}, {gi}, {specGi}, {tier}) to pass validation and reach replay load, got: {err}");
+        }
+
         ExpectConfigFailure((RenderPath)99u, DiffuseGiMode.Legacy, SpecularGiMode.Off, "Invalid options.RenderPath");
         ExpectConfigFailure(RenderPath.Deferred, (DiffuseGiMode)99u, SpecularGiMode.Off, "Invalid options.DiffuseGiMode");
         ExpectConfigFailure(RenderPath.Deferred, (DiffuseGiMode)4u, SpecularGiMode.Off, "Invalid options.DiffuseGiMode");
-        ExpectConfigFailure(RenderPath.Default, DiffuseGiMode.ProbeWorld, SpecularGiMode.Off, "requires RenderPath.Deferred");
+        // Spec 0345 R3: ProbeWorld (Low) is admitted on Forward/Default; ProbeHybrid/ProbeSurfel/SpecularHybrid require Deferred.
+        ExpectAdmittedConfig(RenderPath.Default, DiffuseGiMode.ProbeWorld, SpecularGiMode.Off, GiQualityTier.Default);
+        ExpectAdmittedConfig(RenderPath.Forward, DiffuseGiMode.ProbeWorld, SpecularGiMode.Off, GiQualityTier.Default);
         ExpectConfigFailure(RenderPath.Forward, DiffuseGiMode.ProbeHybrid, SpecularGiMode.Off, "requires RenderPath.Deferred");
         ExpectConfigFailure(RenderPath.Default, DiffuseGiMode.ProbeSurfel, SpecularGiMode.Off, "requires RenderPath.Deferred");
         ExpectConfigFailure(RenderPath.Forward, DiffuseGiMode.ProbeSurfel, SpecularGiMode.Off, "requires RenderPath.Deferred");
@@ -8910,7 +8936,9 @@ internal static class Program
         }
         ExpectTierFailure(RenderPath.Deferred, DiffuseGiMode.Legacy, SpecularGiMode.Off, (GiQualityTier)5u,
             "Invalid options.GiQualityTier");
-        ExpectTierFailure(RenderPath.Default, DiffuseGiMode.Legacy, SpecularGiMode.Off, GiQualityTier.Low,
+        ExpectAdmittedConfig(RenderPath.Default, DiffuseGiMode.Legacy, SpecularGiMode.Off, GiQualityTier.Low);
+        ExpectAdmittedConfig(RenderPath.Forward, DiffuseGiMode.Legacy, SpecularGiMode.Off, GiQualityTier.Low);
+        ExpectTierFailure(RenderPath.Default, DiffuseGiMode.Legacy, SpecularGiMode.Off, GiQualityTier.Medium,
             "requires RenderPath.Deferred");
         ExpectTierFailure(RenderPath.Forward, DiffuseGiMode.Legacy, SpecularGiMode.Off, GiQualityTier.High,
             "requires RenderPath.Deferred");
@@ -10054,6 +10082,37 @@ internal static class Program
         view.Clear();
         Assert(!view.IsActive, "Expected cleared foliage field");
         Console.WriteLine("PASS engine foliage-scatter (0 B steady-state alloc across 1,000 field updates)");
+    }
+
+    private static void TestColorGradingHeadless()
+    {
+        var view = new HeadlessLightView();
+        Assert(view.CurrentColorGrading == ColorGradingSettings.Default, "Expected Reinhard default grading");
+        ColorGradingSettings aces = ColorGradingSettings.FilmicAces with
+        {
+            Temperature = 0.15f,
+            FogSunInscatter = 0.55f,
+            LiftRgb = new Vector3(-0.02f, 0.0f, 0.02f),
+        };
+        view.SetColorGrading(in aces);
+        Assert(view.CurrentColorGrading.ToneMapOperator == ToneMapOperator.AcesFitted, "Expected ACES");
+        Assert(MathF.Abs(view.CurrentColorGrading.FogSunInscatter - 0.55f) < 1e-5f, "Expected fog sun inscatter");
+
+        ColorGradingSettings agx = ColorGradingSettings.FilmicAgx;
+        long allocStart = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 1000; ++i)
+        {
+            view.SetColorGrading(in agx);
+        }
+        long allocBytes = GC.GetAllocatedBytesForCurrentThread() - allocStart;
+        Assert(allocBytes == 0L, $"Expected 0 B steady-state alloc in HeadlessLightView.SetColorGrading, got {allocBytes} B");
+
+        view.ClearColorGrading();
+        Assert(view.CurrentColorGrading == ColorGradingSettings.Default, "Expected reset to Default");
+        view.SetColorGrading(in aces);
+        view.ClearAll();
+        Assert(view.CurrentColorGrading == ColorGradingSettings.Default, "Expected ClearAll to reset ColorGrading");
+        Console.WriteLine("PASS engine color-grading (0 B steady-state alloc across 1,000 updates)");
     }
 
     private sealed class MockEmissiveWorld : IWorldView

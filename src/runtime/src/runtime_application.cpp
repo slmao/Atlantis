@@ -1676,10 +1676,16 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
   if (newSceneGuid) sceneGuid_ = *newSceneGuid;
   ++sceneGeneration_;
   if (diffuseGiMode_ != DiffuseGiMode::Legacy && scene_) {
+#if defined(__ANDROID__)
+    constexpr bool kAndroidMobileGi = true;
+#else
+    constexpr bool kAndroidMobileGi = false;
+#endif
+    const bool mobileGiPreset = kAndroidMobileGi || renderPathRequest_ == RenderPath::Forward;
     StaticVoxelSceneCache scrollCache{};
     diffuseGiSurfaceCache_.emplace(detail::buildSceneSurfaceCacheUpload(
         *scene_, pickGeometry_, materialDataMap_, textureDataMap_, sceneGeneration_ + 1U, std::nullopt, &scrollCache,
-        ++diffuseGiUploadRevision_));
+        ++diffuseGiUploadRevision_, mobileGiPreset));
     if (diffuseGiSurfaceCache_->refusal.empty()) {
       if (pickGeometryRetained_) {
         scrollCache.meshes = std::make_shared<StaticVoxelMeshMap>(pickGeometry_);
@@ -2977,6 +2983,19 @@ void RuntimeApplication::runFrame() {
                                           },
                                           giQualityTier_.value_or(GiQualityTier::High));
   prepareEffects.waterWetness = waterHost_.primaryWetnessState();
+  const ColorGradingSettings& cg = lightHost_.colorGrading();
+  prepareEffects.colorGrading = renderer::ViewColorGradingSettings{
+      .toneMapOperator = static_cast<renderer::ToneMapOperator>(cg.toneMapOperator),
+      .exposureBiasEv = cg.exposureBiasEv,
+      .contrast = cg.contrast,
+      .saturation = cg.saturation,
+      .temperature = cg.temperature,
+      .tint = cg.tint,
+      .agxPunchy = cg.agxPunchy,
+      .liftRgb = cg.liftRgb,
+      .gammaRgb = cg.gammaRgb,
+      .gainRgb = cg.gainRgb,
+  };
   std::uint64_t cameraIdentity = 0;
   if (activeCameraEntity_) {
     cameraIdentity = 14695981039346656037ULL;
@@ -4941,6 +4960,16 @@ const ContactShadowSettings& RuntimeApplication::contactShadows() const noexcept
   return lightHost_.contactShadows();
 }
 
+bool RuntimeApplication::setColorGrading(const ColorGradingSettings& settings) noexcept {
+  return lightHost_.setColorGrading(settings);
+}
+
+void RuntimeApplication::clearColorGrading() noexcept { lightHost_.clearColorGrading(); }
+
+const ColorGradingSettings& RuntimeApplication::colorGrading() const noexcept {
+  return lightHost_.colorGrading();
+}
+
 bool RuntimeApplication::ensureDiffuseGiSurfaceCacheReady() {
   if (diffuseGiSurfaceCache_.has_value() && diffuseGiSurfaceCache_->refusal.empty() &&
       !diffuseGiSurfaceCache_->bomWords.empty()) {
@@ -4980,10 +5009,16 @@ bool RuntimeApplication::ensureDiffuseGiSurfaceCacheReady() {
     geomSource = &tempGeom;
   }
 
+#if defined(__ANDROID__)
+  constexpr bool kAndroidMobileGi = true;
+#else
+  constexpr bool kAndroidMobileGi = false;
+#endif
+  const bool mobileGiPreset = kAndroidMobileGi || renderPathRequest_ == RenderPath::Forward;
   StaticVoxelSceneCache scrollCache{};
   auto built = detail::buildSceneSurfaceCacheUpload(*scene_, *geomSource, materialDataMap_, textureDataMap_,
                                                     sceneGeneration_ + 1U, std::nullopt, &scrollCache,
-                                                    ++diffuseGiUploadRevision_);
+                                                    ++diffuseGiUploadRevision_, mobileGiPreset);
   if (!built.refusal.empty() || built.bomWords.empty()) return false;
   scrollCache.meshes =
       pickGeometryRetained_ ? std::make_shared<StaticVoxelMeshMap>(*geomSource)
@@ -5002,10 +5037,12 @@ bool RuntimeApplication::ensureDiffuseGiSurfaceCacheReady() {
 
 bool RuntimeApplication::setGiQualityTier(GiQualityTier tier) {
   const auto profile = renderer::giQualityProfile(tier);
+  // Spec 0345 / ADR 0379 D1: Off & Low (Near-only ProbeWorld) run on Forward & Android; Medium/High require Deferred.
+  const bool requiresDeferred = (tier == GiQualityTier::Medium || tier == GiQualityTier::High);
 #if defined(__ANDROID__) || !defined(ATLANTIS_DEFERRED_FRAME)
-  if (tier != GiQualityTier::Off) return false;
+  if (requiresDeferred) return false;
 #else
-  if (tier != GiQualityTier::Off && renderPathRequest_ != RenderPath::Deferred) return false;
+  if (requiresDeferred && renderPathRequest_ != RenderPath::Deferred) return false;
 #endif
   if (giQualityTier_.has_value() && *giQualityTier_ == tier && diffuseGiMode_ == profile.diffuseMode &&
       specularGiMode_ == profile.specularMode) {

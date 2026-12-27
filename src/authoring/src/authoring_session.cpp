@@ -1192,9 +1192,11 @@ class InProcessAuthoringConnection final : public connection::AuthoringConnectio
     camera.entityGuid = asset_system::mintEntityGuid();
     camera.name = "Camera";
     camera.transform.positionZ = 5.0f;
-    camera.camera = asset_system::DecodedCamera{.fovYRadians = std::numbers::pi_v<float> / 3.0f,
-                                               .nearZ = 0.1f, .farZ = 100.0f, .fog = {}, .bloom = {},
-                                               .shadowGrade = {}, .lookLutAsset = {}, .depthOfField = {}};
+    asset_system::DecodedCamera starterCam{};
+    starterCam.fovYRadians = std::numbers::pi_v<float> / 3.0f;
+    starterCam.nearZ = 0.1f;
+    starterCam.farZ = 100.0f;
+    camera.camera = starterCam;
     starter.activeCameraNodeId = camera.nodeId;
     auto source = asset_system::serializeSceneSource(starter);
     if (asset_system::cookSceneSource(source, sceneGuid).isErr()) return R::Err(E::WriteFailed);

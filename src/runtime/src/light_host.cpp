@@ -99,6 +99,24 @@ bool DynamicLightHost::validateContactShadows(const ContactShadowSettings& setti
   return true;
 }
 
+bool DynamicLightHost::validateColorGrading(const ColorGradingSettings& s) noexcept {
+  const auto op = static_cast<std::uint32_t>(s.toneMapOperator);
+  if (op > static_cast<std::uint32_t>(RuntimeToneMapOperator::AgX)) return false;
+  if (!std::isfinite(s.exposureBiasEv) || s.exposureBiasEv < -8.0f || s.exposureBiasEv > 8.0f) return false;
+  if (!std::isfinite(s.contrast) || s.contrast < 0.25f || s.contrast > 2.5f) return false;
+  if (!std::isfinite(s.saturation) || s.saturation < 0.0f || s.saturation > 2.0f) return false;
+  if (!std::isfinite(s.temperature) || s.temperature < -1.0f || s.temperature > 1.0f) return false;
+  if (!std::isfinite(s.tint) || s.tint < -1.0f || s.tint > 1.0f) return false;
+  if (!std::isfinite(s.agxPunchy) || s.agxPunchy < 0.0f || s.agxPunchy > 1.0f) return false;
+  if (!std::isfinite(s.fogSunInscatter) || s.fogSunInscatter < 0.0f || s.fogSunInscatter > 4.0f) return false;
+  for (int i = 0; i < 3; ++i) {
+    if (!std::isfinite(s.liftRgb[i]) || s.liftRgb[i] < -0.5f || s.liftRgb[i] > 0.5f) return false;
+    if (!std::isfinite(s.gammaRgb[i]) || s.gammaRgb[i] < 0.25f || s.gammaRgb[i] > 4.0f) return false;
+    if (!std::isfinite(s.gainRgb[i]) || s.gainRgb[i] < 0.0f || s.gainRgb[i] > 4.0f) return false;
+  }
+  return true;
+}
+
 bool DynamicLightHost::setDynamicLights(std::span<const DynamicLightCommand> lights) {
   if (lights.size() > kMaxDynamicLights) return false;
   for (const auto& cmd : lights) {
@@ -173,11 +191,20 @@ bool DynamicLightHost::setContactShadows(const ContactShadowSettings& settings) 
 
 void DynamicLightHost::clearContactShadows() noexcept { contactShadows_ = ContactShadowSettings{}; }
 
+bool DynamicLightHost::setColorGrading(const ColorGradingSettings& settings) noexcept {
+  if (!validateColorGrading(settings)) return false;
+  colorGrading_ = settings;
+  return true;
+}
+
+void DynamicLightHost::clearColorGrading() noexcept { colorGrading_ = ColorGradingSettings{}; }
+
 void DynamicLightHost::clearAll() noexcept {
   lights_.clear();
   areaLights_.clear();
   atmosphereOverride_.reset();
   contactShadows_ = ContactShadowSettings{};
+  colorGrading_ = ColorGradingSettings{};
 }
 
 void DynamicLightHost::mergeIntoFrameLighting(FrameLightingData& lighting, LocalLightSpotData& spotData,
@@ -238,6 +265,9 @@ void DynamicLightHost::mergeIntoFrameLighting(FrameLightingData& lighting, Local
 }
 
 void DynamicLightHost::applyAtmosphereOverride(FrameLightingData& lighting, FogData& fog) const noexcept {
+  if (colorGrading_.fogSunInscatter > 0.0f) {
+    fog.sunInscatter = colorGrading_.fogSunInscatter;
+  }
   if (!atmosphereOverride_.has_value()) return;
   const AtmosphereOverrideCommand& ov = *atmosphereOverride_;
 

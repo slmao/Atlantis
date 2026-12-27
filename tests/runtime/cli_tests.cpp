@@ -1258,13 +1258,22 @@ TEST_CASE("parseCommandLine(): Spec 0338 --gi-quality tier selection and validat
   REQUIRE(benchMed.benchmark.has_value());
   CHECK(benchMed.giQualityTier == std::optional<atlantis::runtime::GiQualityTier>{atlantis::runtime::GiQualityTier::Medium});
 
+  const auto fwdLow = parse({"--render-path", "forward", "--gi-quality", "low"});
+  REQUIRE(fwdLow.outcome == CommandLineOutcome::RunScene);
+  CHECK(fwdLow.giQualityTier == std::optional<atlantis::runtime::GiQualityTier>{atlantis::runtime::GiQualityTier::Low});
+
+  const auto defaultLow = parse({"--gi-quality", "low"});
+  REQUIRE(defaultLow.outcome == CommandLineOutcome::RunScene);
+  CHECK(defaultLow.giQualityTier ==
+        std::optional<atlantis::runtime::GiQualityTier>{atlantis::runtime::GiQualityTier::Low});
+
   requireError(parse({"--gi-quality"}), "--gi-quality requires off, low, medium, or high");
   requireError(parse({"--gi-quality", "ultra"}), "unrecognized --gi-quality value: ultra");
   requireError(parse({"--render-path", "deferred", "--gi-quality", "low", "--gi-quality", "high"}),
                "--gi-quality supplied more than once");
-  requireError(parse({"--gi-quality", "low"}), "--gi-quality low|medium|high requires --render-path deferred");
+  requireError(parse({"--gi-quality", "high"}), "--gi-quality medium|high requires --render-path deferred");
   requireError(parse({"--render-path", "forward", "--gi-quality", "medium"}),
-               "--gi-quality low|medium|high requires --render-path deferred");
+               "--gi-quality medium|high requires --render-path deferred");
   requireError(parse({"--render-path", "deferred", "--gi-quality", "high", "--diffuse-gi", "probe-world"}),
                "--gi-quality may not be combined with --diffuse-gi or --specular-gi");
   requireError(parse({"--render-path", "deferred", "--gi-quality", "medium", "--specular-gi", "hybrid"}),

@@ -18,7 +18,7 @@ internal static class Physics3DTests
 {
     internal static void TestLayoutAndScheduling(Dictionary<string, string> opts)
     {
-        // 1. C# unmanaged struct size & field offset parity against C ABI v1.33 (Spec 0344 R3).
+        // 1. C# unmanaged struct size & field offset parity against C ABI v1.34 (Spec 0344 R3).
         Physics3DMath.VerifyNativeLayoutParity();
 
         // 2. ADR-0050 Euler <-> Quaternion matrix equivalence across general and gimbal-lock angles.

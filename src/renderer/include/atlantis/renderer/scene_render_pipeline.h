@@ -207,6 +207,29 @@ struct WaterPlanarRequest {
   float waterLevelY = 0.0f;
 };
 
+// Spec 0342 / ADR 0376: Opt-in filmic tone mapping & color grading settings (default = Reinhard identity).
+struct ViewColorGradingSettings {
+  ToneMapOperator toneMapOperator = ToneMapOperator::Reinhard;
+  float exposureBiasEv = 0.0f;
+  float contrast = 1.0f;
+  float saturation = 1.0f;
+  float temperature = 0.0f;
+  float tint = 0.0f;
+  float agxPunchy = 0.0f;
+  std::array<float, 3> liftRgb{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> gammaRgb{1.0f, 1.0f, 1.0f};
+  std::array<float, 3> gainRgb{1.0f, 1.0f, 1.0f};
+
+  [[nodiscard]] bool isDefault() const noexcept {
+    return toneMapOperator == ToneMapOperator::Reinhard && exposureBiasEv == 0.0f && contrast == 1.0f &&
+           saturation == 1.0f && temperature == 0.0f && tint == 0.0f && agxPunchy == 0.0f &&
+           liftRgb[0] == 0.0f && liftRgb[1] == 0.0f && liftRgb[2] == 0.0f &&
+           gammaRgb[0] == 1.0f && gammaRgb[1] == 1.0f && gammaRgb[2] == 1.0f &&
+           gainRgb[0] == 1.0f && gainRgb[1] == 1.0f && gainRgb[2] == 1.0f;
+  }
+  [[nodiscard]] bool active() const noexcept { return !isDefault(); }
+};
+
 struct ViewEffectsSettings {
   float exposureCompensationEv = 0.0f;
   ViewBloomSettings bloom{};
@@ -225,6 +248,7 @@ struct ViewEffectsSettings {
   ViewLensSettings lens{};
   ViewContactShadowSettings contactShadows{};
   ViewWaterWetnessSettings waterWetness{};
+  ViewColorGradingSettings colorGrading{};
 };
 
 struct ViewLocalShadowLight {
@@ -580,6 +604,11 @@ struct SceneRenderView {
   DeferredAoDraws deferredAoDraws;
   BlendGiPipelineCache deferredBlendGiPipelines;
   std::vector<rhi::Pipeline*> deferredBlendGiDraws;
+  // Spec 0345 / ADR 0379: Forward-path Near-only ProbeWorld GI resources & per-material pipeline cache (0 B when Off).
+  ProbeWorldGiResources forwardProbeWorld;
+  BlendGiPipelineCache forwardProbeGiPipelines;
+  std::vector<rhi::Pipeline*> forwardProbeGiDraws;
+  bool forwardProbeWorldAttempted = false;
   std::vector<Material*> deferredLiveMaterials;
   std::uint64_t deferredLiveBytes = 0;
   std::uint64_t deferredFallbackDepthBytes = 0;
@@ -673,6 +702,10 @@ struct SceneRenderView {
     deferredLiveMaterials.clear();
     deferredBlendGiPipelines.clear();
     deferredBlendGiDraws.clear();
+    forwardProbeWorld.retire();
+    forwardProbeGiPipelines.clear();
+    forwardProbeGiDraws.clear();
+    forwardProbeWorldAttempted = false;
     motionTracker.reset();
     motionCandidatesScratch.clear();
     deferredMotionDraws.clear();
@@ -761,12 +794,14 @@ struct PreparedLiveView {
   std::optional<ShadowGradeOutput> shadowGrade;
   std::optional<LookLutOutput> lookLut;
   std::optional<LensOutput> lens;
+  std::optional<FilmicOutput> filmicOutput;
   rhi::Pipeline* lensOutputPipeline = nullptr;
   DeferredFrameConstants deferredConstants{};
   DeferredDiffuseGiConstants deferredGiConstants{};
   bool deferredHasGi = false;
   WorldProbeDebugMode probeWorldDebugMode = WorldProbeDebugMode::Final;
   bool deferredHasProbeWorldGi = false;
+  bool forwardHasProbeWorldGi = false;
   SpecularGiDebugMode specularGiDebugMode = SpecularGiDebugMode::Final;
   SpecularComposePush deferredSpecularComposePush{};
   bool deferredHasSpecularGi = false;
@@ -880,6 +915,10 @@ class SceneRenderPipeline {
                                                                   const rhi::SampledTexture& texture, float strength,
                                                                   bool shadowGradeActive, bool lensActive = false);
   [[nodiscard]] rhi::Pipeline* prepareLensOutputPipeline(rhi::Format format);
+  [[nodiscard]] std::optional<FilmicOutput> prepareFilmicOutput(rhi::Format format,
+                                                                const ViewColorGradingSettings& grading,
+                                                                bool shadowGradeActive, bool lookLutActive,
+                                                                bool lensActive = false);
   [[nodiscard]] std::optional<BloomPipelineArray> createBloomPipelinesFromBlobs(const ShaderPairBlob& downsample,
                                                                                 const ShaderPairBlob& upsample,
                                                                                 const ShaderPairBlob& composite,
@@ -1015,6 +1054,8 @@ class SceneRenderPipeline {
   std::map<rhi::Format, std::unique_ptr<rhi::Pipeline>> outputTransformLensPipelines_;
   std::map<std::pair<rhi::Format, bool>, std::unique_ptr<rhi::Pipeline>> shadowGradePipelines_;
   std::map<std::tuple<rhi::Format, bool, bool>, std::unique_ptr<rhi::Pipeline>> lookLutPipelines_;
+  std::map<std::tuple<rhi::Format, std::uint32_t, bool, bool, bool>, std::unique_ptr<rhi::Pipeline>>
+      filmicOutputPipelines_;
 
   std::unique_ptr<rhi::Pipeline> skyPipeline_;
   std::unique_ptr<rhi::ShadowMap> shadowMap_;

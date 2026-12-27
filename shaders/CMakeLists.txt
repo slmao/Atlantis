@@ -12,6 +12,8 @@ set(_atlantis_common_ls "${_atlantis_shader_src_root}/common/local_shadow.slang"
 set(_atlantis_common_planar "${_atlantis_shader_src_root}/common/planar_reflection.slang")
 set(_atlantis_common_grade "${_atlantis_shader_src_root}/common/shadow_grade.slang")
 set(_atlantis_common_lut "${_atlantis_shader_src_root}/common/look_lut.slang")
+set(_atlantis_common_filmic "${_atlantis_shader_src_root}/common/filmic_tonemap.slang")
+set(_atlantis_common_aerial_fog "${_atlantis_shader_src_root}/common/aerial_fog.slang")
 set(_atlantis_common_spot "${_atlantis_shader_src_root}/common/local_light_spot.slang")
 set(_atlantis_common_wind "${_atlantis_shader_src_root}/common/vegetation_wind.slang")
 set(_atlantis_common_terrain_splat "${_atlantis_shader_src_root}/common/terrain_splat.slang")
@@ -861,6 +863,16 @@ atlantis_declare_fragment_variant(
   GROUPS core runtime android
 )
 
+atlantis_declare_fragment_variant(
+  ID output_transform_filmic NAME output_transform_filmic SUBDIR output_transform
+  SOURCE "${_atlantis_output_transform_src}"
+  VERTEX_ID output_transform_unorm
+  DEFINES ATLANTIS_FILMIC_GRADE=1
+  UNIFORM_STAGES none SAMPLER_COUNT 2 FRAGMENT_PUSH_BYTES 112
+  SOURCE_DEPENDENCY "${_atlantis_common_grade}" "${_atlantis_common_lut}" "${_atlantis_common_filmic}"
+  GROUPS core runtime android
+)
+
 atlantis_declare_base_shader(
   ID bloom_downsample NAME bloom_downsample SUBDIR bloom_downsample
   SOURCE "${_atlantis_shader_src_root}/bloom_downsample/bloom_downsample.slang"
@@ -1568,7 +1580,7 @@ if(ATLANTIS_HOST_DESKTOP)
       SOURCE_DEPENDENCY
         "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}"
         "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_shader_src_root}/diffuse_gi/roma_common.slang"
-      GROUPS windows_deferred runtime
+      GROUPS windows_deferred runtime android
     )
     atlantis_declare_fragment_variant(
       ID "deferred/probe_gi/local_shadow/${stem}" NAME "deferred_probe_gi_local_shadow_${stem}" SUBDIR deferred_opaque_probe
@@ -1578,7 +1590,7 @@ if(ATLANTIS_HOST_DESKTOP)
       SOURCE_DEPENDENCY
         "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_ls}"
         "${_atlantis_common_spot}" "${_atlantis_common_wind}" "${_atlantis_shader_src_root}/diffuse_gi/roma_common.slang"
-      GROUPS windows_deferred runtime
+      GROUPS windows_deferred runtime android
     )
   endforeach()
 
@@ -1739,7 +1751,7 @@ if(ATLANTIS_HOST_DESKTOP)
     COMPUTE_BINDINGS "0:ro_ssbo,1:ro_ssbo,2:rw_ssbo"
     COMPUTE_PUSH_BYTES 64
     SOURCE_DEPENDENCY "${_diffuse_gi_src}/roma_common.slang"
-    GROUPS windows_compute runtime
+    GROUPS windows_compute runtime android
   )
   atlantis_declare_compute_shader(
     ID "diffuse_gi/world_probe_update" NAME "diffuse_gi_world_probe_update"
@@ -1781,7 +1793,7 @@ if(ATLANTIS_HOST_DESKTOP)
       "${_atlantis_common_ls}"
       "${_atlantis_common_spot}"
       "${_atlantis_common_wind}"
-    GROUPS windows_compute runtime
+    GROUPS windows_compute runtime android
   )
   atlantis_declare_compute_shader(
     ID "diffuse_gi/world_probe_update_scene" NAME "diffuse_gi_world_probe_update_scene"
@@ -1792,7 +1804,7 @@ if(ATLANTIS_HOST_DESKTOP)
     SOURCE_DEPENDENCY
       "${_diffuse_gi_src}/roma_common.slang"
       "${_diffuse_gi_src}/roma_trace.slang"
-    GROUPS windows_compute runtime
+    GROUPS windows_compute runtime android
   )
   atlantis_declare_compute_shader(
     ID "diffuse_gi/screen_probe_update_scene" NAME "diffuse_gi_screen_probe_update_scene"

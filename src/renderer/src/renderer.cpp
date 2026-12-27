@@ -1712,11 +1712,19 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.setExecute(resolve, [drawAo](rhi::CommandList& cmd) { drawAo(cmd, true); });
     bloomResourceBase += (ao.depth ? 3 : 2) + (aoPrevHistory ? 1 : 0);
   }
+  const DeferredProbeWorldGiInput* activeProbeWorldGi =
+      (opaqueProbe && opaqueProbe->probeWorldGi) ? opaqueProbe->probeWorldGi
+                                                 : (!opaqueProbe ? params.forwardProbeWorldGi : nullptr);
+  const std::span<rhi::Pipeline* const> activeProbeGiPipelines =
+      (opaqueProbe && opaqueProbe->probeWorldGi) ? opaqueProbe->blendGiPipelines
+                                                 : (!opaqueProbe ? params.forwardProbeGiPipelines
+                                                                 : std::span<rhi::Pipeline* const>{});
   const auto recordScene = [&cameraUniformBuffer, drawItems, &drawOrder,
                                 environmentLighting, skyPipeline, blackSkyBackground, &fullscreenTriangleVertexBuffer,
                                 &fullscreenTriangleIndexBuffer, &shadowMap,
                                 &shadowMapSampler, localShadow, meshPlanar, ambientOcclusion, diffuseGi, instancing,
-                                &instanceCursor, skinning, &skinCursor, &drawStats]
+                                &instanceCursor, skinning, &skinCursor, &drawStats,
+                                activeProbeWorldGi, activeProbeGiPipelines]
       <bool opaqueOnly, bool withGi = false>(atlantis::rhi::CommandList& cmd) {
     // Plan 0026 Milestone 2 (ADR-0071 P5, Proposed Correction): the sky
     // draws strictly before every DrawItem below -- a correctness
@@ -1814,9 +1822,14 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
             continue;
           }
         }
+        rhi::Pipeline* fwdProbeGiPipe =
+            (!receivesPlanar && !withGi && !useAo && item.skinBuffer == nullptr && activeProbeWorldGi != nullptr &&
+             index < activeProbeGiPipelines.size())
+                ? activeProbeGiPipelines[index]
+                : nullptr;
         rhi::Pipeline* instPipeline =
-            (!receivesPlanar && !withGi && item.skinBuffer == nullptr && !item.hasEmissiveOverride && instancing &&
-             index < instancing->mainPipelinesByDrawItem.size())
+            (!receivesPlanar && !withGi && fwdProbeGiPipe == nullptr && item.skinBuffer == nullptr &&
+             !item.hasEmissiveOverride && instancing && index < instancing->mainPipelinesByDrawItem.size())
                 ? instancing->mainPipelinesByDrawItem[index]
                 : nullptr;
         if (instPipeline != nullptr) {
@@ -1859,6 +1872,14 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
             continue;
           }
         }
+        if (fwdProbeGiPipe != nullptr) {
+          drawOne<DrawView::Main>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
+                                  localShadow, nullptr, nullptr,
+                                  BlendProbeGiBinding{fwdProbeGiPipe, activeProbeWorldGi});
+          ++drawStats.mainPassDrawCalls;
+          ++cursor;
+          continue;
+        }
         auto* giPipeline = withGi ? diffuseGi->materialPipelines[index] : nullptr;
         if constexpr (useAo) {
           drawOne<view, withGi>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
@@ -1894,9 +1915,9 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       const DrawItem& item = drawItems[index];
       const bool receivesPlanar = (planar != nullptr) && item.planarReceiver;
       rhi::Pipeline* blendGiPipe =
-          (!receivesPlanar && item.skinBuffer == nullptr && opaqueProbe && opaqueProbe->probeWorldGi &&
-           index < opaqueProbe->blendGiPipelines.size())
-              ? opaqueProbe->blendGiPipelines[index]
+          (!receivesPlanar && item.skinBuffer == nullptr && activeProbeWorldGi != nullptr &&
+           index < activeProbeGiPipelines.size())
+              ? activeProbeGiPipelines[index]
               : nullptr;
       rhi::Pipeline* instPipeline =
           (!receivesPlanar && blendGiPipe == nullptr && item.skinBuffer == nullptr && instancing &&
@@ -1939,7 +1960,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       if (blendGiPipe != nullptr)
         drawOne<DrawView::Main>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
                                 localShadow, nullptr, nullptr,
-                                BlendProbeGiBinding{blendGiPipe, opaqueProbe->probeWorldGi});
+                                BlendProbeGiBinding{blendGiPipe, activeProbeWorldGi});
       else if (planar)
         drawOne<DrawView::MainWithPlanar>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
                                           shadowMapSampler, localShadow, planar, nullptr);
@@ -2083,8 +2104,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
             }
           }
           rhi::Pipeline* instPipeline =
-              (layout == MaterialPushConstantLayout::PbrDirectLit && item.skinBuffer == nullptr && instancing &&
-               index < instancing->mainPipelinesByDrawItem.size())
+              (layout == MaterialPushConstantLayout::PbrDirectLit && item.skinBuffer == nullptr &&
+               !item.hasEmissiveOverride && instancing && index < instancing->mainPipelinesByDrawItem.size())
                   ? instancing->mainPipelinesByDrawItem[index]
                   : nullptr;
           if (instPipeline != nullptr) {
@@ -2092,7 +2113,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
             while (runEnd < drawOrder.size()) {
               const auto nextIdx = drawOrder[runEnd];
               const auto& nextItem = drawItems[nextIdx];
-              if (isBlended(nextItem) || nextItem.skinBuffer != nullptr) break;
+              if (isBlended(nextItem) || nextItem.skinBuffer != nullptr || nextItem.hasEmissiveOverride) break;
               if (nextItem.material->pushConstantLayout() != MaterialPushConstantLayout::PbrDirectLit) break;
               const bool nextExcluded = !opaqueProbe->aoReceivers.empty() && !opaqueProbe->aoReceivers[nextIdx];
               if (nextExcluded != excluded) break;
@@ -2152,8 +2173,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
             }
           }
           rhi::Pipeline* instPipeline =
-              (layout == MaterialPushConstantLayout::PbrDirectLit && item.skinBuffer == nullptr && instancing &&
-               index < instancing->mainPipelinesByDrawItem.size())
+              (layout == MaterialPushConstantLayout::PbrDirectLit && item.skinBuffer == nullptr &&
+               !item.hasEmissiveOverride && instancing && index < instancing->mainPipelinesByDrawItem.size())
                   ? instancing->mainPipelinesByDrawItem[index]
                   : nullptr;
           if (instPipeline != nullptr) {
@@ -2161,7 +2182,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
             while (runEnd < drawOrder.size()) {
               const auto nextIdx = drawOrder[runEnd];
               const auto& nextItem = drawItems[nextIdx];
-              if (isBlended(nextItem) || nextItem.skinBuffer != nullptr) break;
+              if (isBlended(nextItem) || nextItem.skinBuffer != nullptr || nextItem.hasEmissiveOverride) break;
               if (nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit ||
                   nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat ||
                   nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplatArray) break;
@@ -2289,9 +2310,10 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   std::optional<render_graph::ResourceHandle> pwRomaRes;
   std::optional<render_graph::ResourceHandle> pwSurfaceLitRes;
   std::optional<render_graph::ResourceHandle> pwCurrProbeRes;
-  if (opaqueProbe && opaqueProbe->probeWorldGi) {
-    ATLANTIS_CHECK_MSG(opaqueProbe->diffuseGi == nullptr, "Deferred SSGI and ProbeWorld GI are mutually exclusive");
-    const auto& pw = *opaqueProbe->probeWorldGi;
+  if (activeProbeWorldGi != nullptr) {
+    ATLANTIS_CHECK_MSG(!(opaqueProbe && opaqueProbe->diffuseGi != nullptr),
+                       "Deferred SSGI and ProbeWorld GI are mutually exclusive");
+    const auto& pw = *activeProbeWorldGi;
     const auto& nu = pw.nearUpload;
     const bool runNearUpload = pw.useSurfaceCache && nu.stagingBuffer != nullptr &&
                                (nu.bomSizeBytes > 0U || nu.colOffsetsSizeBytes > 0U || nu.surfaceStaticSizeBytes > 0U ||
@@ -2435,8 +2457,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       if (nuLit) builder.reads(lgtPass, *nearUpLitRes, rhi::ResourceState::ComputeShaderRead);
       builder.reads(lgtPass, prevProbeRes, rhi::ResourceState::ComputeShaderRead);
       builder.writes(lgtPass, *surfaceLitRes, rhi::ResourceState::ComputeShaderWrite);
-      builder.setExecute(lgtPass, [&, opaqueProbe, localShadow](rhi::CommandList& cmd) {
-        const auto& input = *opaqueProbe->probeWorldGi;
+      builder.setExecute(lgtPass, [&, activeProbeWorldGi, localShadow](rhi::CommandList& cmd) {
+        const auto& input = *activeProbeWorldGi;
         cmd.bindComputePipeline(*input.lightSurfacesPipeline);
         cmd.bindComputeUniformBuffer(0, cameraUniformBuffer);
         cmd.bindComputeTexture(1, shadowMap, shadowMapSampler);
@@ -2475,8 +2497,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       if (opaqueProbeAtlas) builder.reads(farLgtPass, *opaqueProbeAtlas, rhi::ResourceState::ComputeShaderSampledRead);
       builder.reads(farLgtPass, prevProbeRes, rhi::ResourceState::ComputeShaderRead);
       builder.writes(farLgtPass, *farSurfaceLitRes, rhi::ResourceState::ComputeShaderWrite);
-      builder.setExecute(farLgtPass, [&, opaqueProbe, localShadow](rhi::CommandList& cmd) {
-        const auto& input = *opaqueProbe->probeWorldGi;
+      builder.setExecute(farLgtPass, [&, activeProbeWorldGi, localShadow](rhi::CommandList& cmd) {
+        const auto& input = *activeProbeWorldGi;
         const auto& f = input.farCascade;
         cmd.bindComputePipeline(*input.lightSurfacesPipeline);
         cmd.bindComputeUniformBuffer(0, cameraUniformBuffer);
@@ -2801,15 +2823,18 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       });
     }
 
-    // Spec 0269 / ADR 0306 D1: GI composition is merged into DeferredResolve (zero extra compose pass/target).
-    builder.reads(*deferredResolvePass, currProbeRes, rhi::ResourceState::FragmentStorageRead);
-    if (runSurfel) {
-      builder.reads(*deferredResolvePass, *sfIndexScatterRes, rhi::ResourceState::FragmentStorageRead);
-      builder.reads(*deferredResolvePass, *sfPoolFilterRes, rhi::ResourceState::FragmentStorageRead);
-    } else if (runFilter) {
-      builder.reads(*deferredResolvePass, *filteredScreenRes, rhi::ResourceState::FragmentStorageRead);
-    } else if (runScreen) {
-      builder.reads(*deferredResolvePass, *currScreenRes, rhi::ResourceState::FragmentStorageRead);
+    // Spec 0269 / ADR 0306 D1 & Spec 0345 / ADR 0379 D1: bind ProbeWorld to DeferredResolve or Forward drawPass.
+    const auto probeConsumer = deferredResolvePass.value_or(drawPass);
+    builder.reads(probeConsumer, currProbeRes, rhi::ResourceState::FragmentStorageRead);
+    if (deferredResolvePass.has_value()) {
+      if (runSurfel) {
+        builder.reads(*deferredResolvePass, *sfIndexScatterRes, rhi::ResourceState::FragmentStorageRead);
+        builder.reads(*deferredResolvePass, *sfPoolFilterRes, rhi::ResourceState::FragmentStorageRead);
+      } else if (runFilter) {
+        builder.reads(*deferredResolvePass, *filteredScreenRes, rhi::ResourceState::FragmentStorageRead);
+      } else if (runScreen) {
+        builder.reads(*deferredResolvePass, *currScreenRes, rhi::ResourceState::FragmentStorageRead);
+      }
     }
     bloomResourceBase += 3U + ((runRotate || nuBom) ? 1U : 0U) + (nuCol ? 1U : 0U) + (nuStat ? 1U : 0U) +
                          (nuLit ? 1U : 0U) + (nuCurrProbe ? 1U : 0U) + (runLight ? 1U : 0U) + (runScreen ? 2U : 0U) +
@@ -3349,6 +3374,9 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     if (latePostBlendContinuation && forwardPlanarReflection) {
       builder.reads(composite, *forwardPlanarReflection, rhi::ResourceState::ShaderRead);
     }
+    if (!opaqueProbe && pwCurrProbeRes && !activeProbeGiPipelines.empty()) {
+      builder.reads(composite, *pwCurrProbeRes, rhi::ResourceState::FragmentStorageRead);
+    }
     builder.writes(composite, composed, rhi::ResourceState::ColorAttachmentOutput);
     const std::size_t compInputIdx = postResourceIndex;
     builder.setExecute(composite, [&, copy, point, lateBlendInPlace, compInputIdx, input = postColor,
@@ -3660,12 +3688,48 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   const std::size_t outputHdrIdx = bloomOn ? bloomCompositeResourceIndex : postResourceIndex;
   const rhi::HdrColorTarget* outputHdrFallback =
       bloomOn ? (bloom->targets.hasCompositeTarget() ? &bloom->targets.compositeTarget() : nullptr) : postColor;
+  const FilmicOutput* filmicOutput = params.filmicOutput;
+  const float filmicExposureMultiplier =
+      filmicOutput
+          ? computeExposureMultiplier(std::clamp(outputTransformExposureCompensationEv + filmicOutput->exposureBiasEv,
+                                                 kExposureCompensationEvMin, kExposureCompensationEvMax))
+          : exposureMultiplier;
   builder.setExecute(outputTransformPass, [outputHdrIdx, outputHdrFallback, &resolveHdr, &fullscreenTriangleVertexBuffer,
                                             &fullscreenTriangleIndexBuffer, &outputTransformPipeline,
-                                            &outputTransformSampler, exposureMultiplier, shadowGrade,
-                                            lookLut, lensPayload](
+                                            &outputTransformSampler, exposureMultiplier, filmicExposureMultiplier,
+                                            shadowGrade, lookLut, filmicOutput, lensPayload](
                                                atlantis::rhi::CommandList& cmd) {
-    if (lookLut) {
+    auto& hdrInput = resolveHdr(outputHdrIdx, outputHdrFallback);
+    if (filmicOutput) {
+      cmd.bindPipeline(filmicOutput->pipeline);
+      const std::array<float, 28> payload{
+          filmicExposureMultiplier,
+          shadowGrade ? shadowGrade->strength : 0.0f,
+          shadowGrade ? shadowGrade->lower : 0.0f,
+          shadowGrade ? shadowGrade->upper : 0.0f,
+          lookLut ? lookLut->strength : 0.0f,
+          lensPayload[0], lensPayload[1], lensPayload[2], lensPayload[3],
+          lensPayload[4], lensPayload[5], lensPayload[6],
+          filmicOutput->contrast,
+          filmicOutput->saturation,
+          filmicOutput->temperature,
+          filmicOutput->tint,
+          filmicOutput->liftRgb[0], filmicOutput->liftRgb[1], filmicOutput->liftRgb[2], 0.0f,
+          1.0f / std::max(filmicOutput->gammaRgb[0], 0.01f),
+          1.0f / std::max(filmicOutput->gammaRgb[1], 0.01f),
+          1.0f / std::max(filmicOutput->gammaRgb[2], 0.01f), 0.0f,
+          filmicOutput->gainRgb[0], filmicOutput->gainRgb[1], filmicOutput->gainRgb[2],
+          filmicOutput->agxPunchy,
+      };
+      static_assert(sizeof(payload) == 112U);
+      cmd.pushConstant(payload.data(), sizeof(payload));
+      if (lookLut) {
+        cmd.bindTexture(1, lookLut->texture, outputTransformSampler);
+      } else {
+        // Satisfy descriptor completeness for unused binding 1 when kApplyLookLut == false.
+        cmd.bindTexture(1, hdrInput, outputTransformSampler);
+      }
+    } else if (lookLut) {
       cmd.bindPipeline(lookLut->pipeline);
       const std::array<float, 12> payload{
           exposureMultiplier,
@@ -3698,7 +3762,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     }
     cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
     cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
-    cmd.bindTexture(0, resolveHdr(outputHdrIdx, outputHdrFallback), outputTransformSampler);
+    cmd.bindTexture(0, hdrInput, outputTransformSampler);
     cmd.drawIndexed(3);
   });
 
@@ -3850,8 +3914,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                         .hdrColorTarget = temporal->previous, .incomingState = rhi::ResourceState::ShaderRead,
                         .finalState = std::nullopt});
   }
-  if (opaqueProbe && opaqueProbe->probeWorldGi) {
-    const auto& pw = *opaqueProbe->probeWorldGi;
+  if (activeProbeWorldGi != nullptr) {
+    const auto& pw = *activeProbeWorldGi;
     const auto& nu = pw.nearUpload;
     const bool runNearUpload = pw.useSurfaceCache && nu.stagingBuffer != nullptr &&
                                (nu.bomSizeBytes > 0U || nu.colOffsetsSizeBytes > 0U || nu.surfaceStaticSizeBytes > 0U ||

@@ -4,6 +4,7 @@
 - **Status:** Approved
 - **Author:** AI Agent
 - **Joint Human Review:** Approved by human reviewer (slmao, 2026-12-28, [PR #771](https://github.com/slmao/Atlantis/pull/771) merged; M1–M7 implementation authorized)
+- **Sync Note (2026-12-28):** After syncing with `origin/main` (PR #772 claimed C ABI `v1.33` for Spec 0343 filmic tone mapping; PR #770 fixed Android `-Werror`), the additive 3D physics C ABI minor version bumped from `v1.33` to `v1.34` with zero struct or behavioral change.
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 Link [Spec 0344](../specs/0344-physics3d-jolt-p0-foundation.md) requirements and [ADR 0378](../adr/0378-jolt-physics3d-module-capi-and-linux-stage1-amendment.md) decisions rather than restating them.
@@ -63,8 +64,8 @@ Implement P0 of Atlantis's Jolt 3D physics integration: pinned CPU-only Jolt `v5
 - [x] **T3 — Fixed-step scheduling & lifecycle:** Plain `IGameModule`, `SystemGameModule` (normal + Profiler), `0/1/4` steps/frame, pause/resume, scene switch/rollback, restart/exception verified with exact tick counts and post-physics pose visibility.
 - [x] **T4 — Live vs zero-GPU replay parity:** `PhysicsPlayground` 600-tick replay (`stack_impulse.atlantis-replay.jsonl`) matches identically across 3x zero-GPU `ReplayRunner` runs and Live Vulkan `GameHost.Run` (`ATLANTIS_VVL_FATAL=1`, `VVL = 0`).
 - [x] **T5 — 1,000-box stress benchmark:** `10 × 10 × 10` stack reports warmup/fall/sleep `p50/p95/p99` timings, active counts, memory, boundary crossings, and `0 B/tick` steady-state managed allocations after warmup.
-- [x] **T9 — Legacy preservation & governance:** `csharp: rules`, `project_model` (`1.33.`), `RuinsPrototype`, `RuinsAdventure`, `TimedRacing` headless, and `Tidefront` headless suites pass without modifying legacy replay baselines; legacy modules require no Jolt library load (`timed-racing-live` reproduces identically as a pre-existing base failure on unmodified `main`).
-- [x] **Multi-platform & packaging:** Windows Debug/Release + relocated SDK (`third_party/JoltPhysics/LICENSE`) + zero-SDK publish pass; Android `arm64-v8a` NDK compile of `libJolt.a`/`libatlantis_physics.a`/`physics_capi.cpp.o` passes (full `.so` link blocked by pre-existing `water_host.cpp:467` unused parameter; on-device execution pending hardware); Linux x64 GCC 13 + Mesa `lavapipe` Fatal-VVL passes locally in WSL2 and gated on GitHub Actions CI; performance gate & docs hygiene verified.
+- [x] **T9 — Legacy preservation & governance:** `csharp: rules`, `project_model` (`1.34.`), `RuinsPrototype`, `RuinsAdventure`, `TimedRacing` headless, and `Tidefront` headless suites pass without modifying legacy replay baselines; legacy modules require no Jolt library load (`timed-racing-live` reproduces identically as a pre-existing base failure on unmodified `main`).
+- [x] **Multi-platform & packaging:** Windows Debug/Release + relocated SDK (`third_party/JoltPhysics/LICENSE`) + zero-SDK publish pass; Android `arm64-v8a` NDK full build & link of `libatlantis_runtime_capi.so` (all 7 `atlantis_physics_*` symbols exported) passes with 0 warnings/errors (on-device execution pending hardware); Linux x64 GCC 13 + Mesa `lavapipe` Fatal-VVL passes locally in WSL2 and gated on GitHub Actions CI; performance gate & docs hygiene verified.
 
 ## Rollback Plan
 

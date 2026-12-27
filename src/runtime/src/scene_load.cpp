@@ -731,9 +731,16 @@ atlantis::Result<SceneLoadOutcome, RuntimeInitError> loadAndBakeScene(
   std::optional<atlantis::renderer::SceneSurfaceCacheUpload> giCache;
   std::optional<StaticVoxelSceneCache> voxelCache;
   if (config.diffuseGiMode != DiffuseGiMode::Legacy) {
+#if defined(__ANDROID__)
+    constexpr bool kAndroidMobileGi = true;
+#else
+    constexpr bool kAndroidMobileGi = false;
+#endif
+    const bool mobileGiPreset = kAndroidMobileGi || config.renderPath == RenderPath::Forward;
     StaticVoxelSceneCache scrollCache{};
     giCache.emplace(detail::buildSceneSurfaceCacheUpload(baked, parts.pickGeometry, parts.materialDataMap,
-                                                         parts.textureDataMap, 1U, std::nullopt, &scrollCache, 1U));
+                                                         parts.textureDataMap, 1U, std::nullopt, &scrollCache, 1U,
+                                                         mobileGiPreset));
     if (giCache->refusal.empty()) {
       if (config.retainPickGeometry) {
         scrollCache.meshes = std::make_shared<StaticVoxelMeshMap>(parts.pickGeometry);

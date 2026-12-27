@@ -213,10 +213,10 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
     uniqueFragmentSpirv.insert(entry.fragmentSpirv);
   }
 
-  // Spec 0197/0247/0251/0260/0263/0269/0274/0281/0291-0296/0309/0320/0325/0332/0336/0339/0340 artifact budgets:
-  // <= 66 unique vertex SPIR-Vs (+1 foliage scatter VS), <= 272 total graphics SPIR-Vs (+3 Spec 0340).
+  // Spec 0197..0343 artifact budgets:
+  // <= 66 unique vertex SPIR-Vs, <= 273 total graphics SPIR-Vs (+1 output_transform_filmic FS).
   CHECK(uniqueVertexSpirv.size() <= 66);
-  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 272);
+  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 273);
 
   // Spec 0247 / ADR 0288 D3: all 7 canonical instanced vertex-only variants exist and reuse canonical fragments.
   for (const char* id : {"instanced/minimal_mesh", "instanced/unlit_textured", "instanced/lit_pbr",
@@ -245,14 +245,25 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
   // Specs 0291-0295 add 5 Android VFX shaders (vfx_particle, vfx_particle_soft, vfx_ribbon, vfx_ribbon_soft, vfx_mesh; 58 -> 63; vfx_gpu_particle stays Windows-only with vfx/gpu_sim).
   // Spec 0313 adds 2 Android terrain splat shaders (pbr_terrain_splat_ibl, pbr_terrain_splat_direct_lit; 63 -> 65; deferred/terrain_splat stays Windows-only).
   // Spec 0339 adds 2 Android terrain array shaders (pbr_terrain_splat_array_ibl, pbr_terrain_splat_array_direct_lit; 65 -> 67; deferred/terrain_splat_array & terrain_base_blend stay desktop-only).
+  // Spec 0343 adds 1 Android filmic output transform fragment shader (output_transform_filmic; 67 -> 68).
+  // Spec 0345 adds 20 existing Forward PBR ProbeWorld GI fragment variants (deferred/probe_gi/*; 68 -> 88, +0 VS) and
+  // 3 existing ProbeWorld compute shaders (roma_rotate, light_surfaces, world_probe_update_scene; 0 -> 3) to "android".
   const auto androidEntries = manifest.entriesInGroup("android");
-  CHECK(androidEntries.size() == 67);
+  CHECK(androidEntries.size() == 88);
+  CHECK(manifest.find("output_transform_filmic") != nullptr);
+  std::size_t androidProbeGiCount = 0;
   for (const auto* entry : androidEntries) {
-    CHECK(entry->id.find("deferred/") == std::string::npos);
+    const bool isForwardProbeGi = entry->id.rfind("deferred/probe_gi/", 0) == 0;
+    if (isForwardProbeGi) {
+      ++androidProbeGiCount;
+    } else {
+      CHECK(entry->id.find("deferred/") == std::string::npos);
+    }
     CHECK(entry->id.find("diagnostic/") == std::string::npos);
   }
+  CHECK(androidProbeGiCount == 20);
 
-  // Spec 0256 / ADR 0294: audit additive computeEntries (Windows-only, zero Android impact).
+  // Spec 0256 / ADR 0294 + Spec 0345 / ADR 0379: audit additive computeEntries and Android's 3 ProbeWorld compute shaders.
   std::set<std::string> uniqueComputeSpirv;
   for (const auto& entry : manifest.computeEntries) {
     const auto cSpv = manifest.resolveComputeSpirv(entry.id);
@@ -263,7 +274,12 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
     CHECK(std::filesystem::exists(*cRefl));
     uniqueComputeSpirv.insert(entry.computeSpirv);
   }
-  CHECK(manifest.computeEntriesInGroup("android").empty());
+  const auto androidComputeEntries = manifest.computeEntriesInGroup("android");
+  CHECK(androidComputeEntries.size() == 3);
+  std::set<std::string> androidComputeIds;
+  for (const auto* entry : androidComputeEntries) androidComputeIds.insert(entry->id);
+  CHECK(androidComputeIds ==
+        std::set<std::string>{"diffuse_gi/roma_rotate", "diffuse_gi/light_surfaces", "diffuse_gi/world_probe_update_scene"});
   CHECK(uniqueComputeSpirv.size() <= 19);
 #ifdef _WIN32
   CHECK(manifest.findCompute("compute/smoke_buffer_add") != nullptr);

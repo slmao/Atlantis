@@ -14,11 +14,16 @@
 
 [[vk::constant_id(0)]] const bool kEncodeSrgb = (ATLANTIS_OUTPUT_ENCODE_SRGB_DEFAULT != 0);
 
-#if defined(ATLANTIS_LOOK_LUT)
+#if defined(ATLANTIS_LOOK_LUT) || defined(ATLANTIS_FILMIC_GRADE)
 [[vk::constant_id(1)]] const bool kApplyShadowGrade = false;
 #endif
 
 [[vk::constant_id(2)]] const bool kApplyLens = false;
+
+#if defined(ATLANTIS_FILMIC_GRADE)
+[[vk::constant_id(3)]] const uint kToneMapOperator = 0u;
+[[vk::constant_id(4)]] const bool kApplyLookLut = false;
+#endif
 
 struct Varying {
     float4 position : SV_Position;
@@ -32,22 +37,26 @@ struct VertexInput {
 [[vk::binding(0, 0)]]
 Sampler2D hdrColorSampler;
 
-#if defined(ATLANTIS_SHADOW_GRADE) || defined(ATLANTIS_LOOK_LUT)
+#if defined(ATLANTIS_SHADOW_GRADE) || defined(ATLANTIS_LOOK_LUT) || defined(ATLANTIS_FILMIC_GRADE)
 #include "../common/shadow_grade.slang"
 #endif
 
-#if defined(ATLANTIS_LOOK_LUT)
+#if defined(ATLANTIS_LOOK_LUT) || defined(ATLANTIS_FILMIC_GRADE)
 #include "../common/look_lut.slang"
+#endif
+
+#if defined(ATLANTIS_FILMIC_GRADE)
+#include "../common/filmic_tonemap.slang"
 #endif
 
 struct ExposurePushConstants {
     float exposureMultiplier;
-#if defined(ATLANTIS_SHADOW_GRADE) || defined(ATLANTIS_LOOK_LUT)
+#if defined(ATLANTIS_SHADOW_GRADE) || defined(ATLANTIS_LOOK_LUT) || defined(ATLANTIS_FILMIC_GRADE)
     float strength;
     float lower;
     float upper;
 #endif
-#if defined(ATLANTIS_LOOK_LUT)
+#if defined(ATLANTIS_LOOK_LUT) || defined(ATLANTIS_FILMIC_GRADE)
     float lookLutStrength;
 #endif
     float vignetteK;
@@ -57,6 +66,15 @@ struct ExposurePushConstants {
     float caAmount;
     float screenWidth;
     float screenHeight;
+#if defined(ATLANTIS_FILMIC_GRADE)
+    float contrast;
+    float saturation;
+    float temperature;
+    float tint;
+    float4 liftAndPad;
+    float4 invGammaAndPad;
+    float4 gainAndAgxPunchy;
+#endif
 };
 [[vk::push_constant]]
 ConstantBuffer<ExposurePushConstants> exposurePushConstants;
@@ -106,6 +124,22 @@ float4 fragmentMain(Varying input) : SV_Target {
         }
     }
     float3 exposedColor = linearColor * exposurePushConstants.exposureMultiplier;
+#if defined(ATLANTIS_FILMIC_GRADE)
+    exposedColor = applyWhiteBalance(exposedColor, exposurePushConstants.temperature, exposurePushConstants.tint);
+    exposedColor = applyLinearContrast(exposedColor, exposurePushConstants.contrast);
+    float3 tonemapped = applyToneMapOperator(exposedColor, kToneMapOperator, exposurePushConstants.gainAndAgxPunchy.w);
+    tonemapped = applyPostTonemapGrade(tonemapped, exposurePushConstants.saturation,
+                                       exposurePushConstants.liftAndPad.xyz,
+                                       exposurePushConstants.invGammaAndPad.xyz,
+                                       exposurePushConstants.gainAndAgxPunchy.xyz);
+    if (kApplyShadowGrade) {
+        tonemapped = applyShadowGrade(tonemapped, exposurePushConstants.strength,
+                                      exposurePushConstants.lower, exposurePushConstants.upper);
+    }
+    if (kApplyLookLut) {
+        tonemapped = applyLookLut(tonemapped, exposurePushConstants.lookLutStrength);
+    }
+#else
     float3 tonemapped = exposedColor / (float3(1.0, 1.0, 1.0) + exposedColor);
 #if defined(ATLANTIS_LOOK_LUT)
     if (kApplyShadowGrade) {
@@ -116,6 +150,7 @@ float4 fragmentMain(Varying input) : SV_Target {
 #elif defined(ATLANTIS_SHADOW_GRADE)
     tonemapped = applyShadowGrade(tonemapped, exposurePushConstants.strength,
                                   exposurePushConstants.lower, exposurePushConstants.upper);
+#endif
 #endif
 
     float3 outputRgb = tonemapped;

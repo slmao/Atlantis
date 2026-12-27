@@ -1347,7 +1347,7 @@ TEST_CASE("extractFogData(): copies every fog field into FogData, leaving the ex
   CHECK(result.height == -1.5f);
   CHECK(result.heightFalloff == 0.25f);
   CHECK(result.maxOpacity == 0.9f);
-  CHECK(result._pad == 0.0f);
+  CHECK(result.sunInscatter == 0.0f);
 }
 
 TEST_CASE("extractFogData(): a default camera gives FogData{} -- density 0, fog off",

@@ -442,6 +442,11 @@ void observePlatformEvent(const atlantis::platform::PlatformEvent& event, void* 
           return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "render_options headless dimensions out of range");
         }
       }
+#if defined(__ANDROID__) || !defined(ATLANTIS_DEFERRED_FRAME)
+      const bool deferredSupported = false;
+#else
+      const bool deferredSupported = (requestedRenderPath == atlantis::runtime::RenderPath::Deferred);
+#endif
       if (isV128) {
         switch (render_options->gi_quality_tier) {
           case ATLANTIS_GI_QUALITY_DEFAULT:
@@ -468,21 +473,23 @@ void observePlatformEvent(const atlantis::platform::PlatformEvent& event, void* 
             return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
                             "render_options.gi_quality_tier cannot be combined with explicit diffuse_gi_mode or specular_gi_mode");
           }
-          if (*requestedGiQuality != atlantis::runtime::GiQualityTier::Off &&
-              requestedRenderPath != atlantis::runtime::RenderPath::Deferred) {
+          if ((*requestedGiQuality == atlantis::runtime::GiQualityTier::Medium ||
+               *requestedGiQuality == atlantis::runtime::GiQualityTier::High) &&
+              !deferredSupported) {
             return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
-                            "GI quality tiers Low/Medium/High require ATLANTIS_RENDER_PATH_DEFERRED");
+                            "GI quality tiers Medium/High require ATLANTIS_RENDER_PATH_DEFERRED");
           }
         }
       }
       if (!requestedGiQuality.has_value()) {
-        if (requestedDiffuseGi != atlantis::runtime::DiffuseGiMode::Legacy &&
-            requestedRenderPath != atlantis::runtime::RenderPath::Deferred) {
+        if ((requestedDiffuseGi == atlantis::runtime::DiffuseGiMode::ProbeHybrid ||
+             requestedDiffuseGi == atlantis::runtime::DiffuseGiMode::ProbeSurfel) &&
+            !deferredSupported) {
           return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
-                          "ProbeWorld/ProbeHybrid/ProbeSurfel diffuse GI requires ATLANTIS_RENDER_PATH_DEFERRED");
+                          "ProbeHybrid/ProbeSurfel diffuse GI requires ATLANTIS_RENDER_PATH_DEFERRED");
         }
         if (requestedSpecularGi != atlantis::runtime::SpecularGiMode::Off &&
-            requestedRenderPath != atlantis::runtime::RenderPath::Deferred) {
+            !deferredSupported) {
           return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
                           "Hybrid specular GI requires ATLANTIS_RENDER_PATH_DEFERRED");
         }
@@ -3774,6 +3781,58 @@ int32_t atlantis_rt_set_area_lights(AtlantisRuntime* rt, const AtlantisAreaLight
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
   } catch (...) {
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_area_lights");
+  }
+}
+
+int32_t atlantis_rt_set_color_grading(AtlantisRuntime* rt, const AtlantisColorGradingV1* settings) {
+  clearLastError();
+  try {
+    static_assert(sizeof(AtlantisColorGradingV1) == 80u);
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (settings == nullptr) {
+      rt->app->clearColorGrading();
+      return ATLANTIS_RESULT_OK;
+    }
+    if (settings->struct_size != sizeof(AtlantisColorGradingV1)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisColorGradingV1::struct_size mismatch");
+    }
+    if (settings->flags != 0u || settings->reserved != 0u) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisColorGradingV1 reserved flags must be 0");
+    }
+    const atlantis::runtime::ColorGradingSettings hostSettings{
+        .toneMapOperator = static_cast<atlantis::runtime::RuntimeToneMapOperator>(settings->tone_map_operator),
+        .exposureBiasEv = settings->exposure_bias_ev,
+        .contrast = settings->contrast,
+        .saturation = settings->saturation,
+        .temperature = settings->temperature,
+        .tint = settings->tint,
+        .agxPunchy = settings->agx_punchy,
+        .liftRgb = {settings->lift_rgb[0], settings->lift_rgb[1], settings->lift_rgb[2]},
+        .fogSunInscatter = settings->fog_sun_inscatter,
+        .gammaRgb = {settings->gamma_rgb[0], settings->gamma_rgb[1], settings->gamma_rgb[2]},
+        .gainRgb = {settings->gain_rgb[0], settings->gain_rgb[1], settings->gain_rgb[2]},
+    };
+    if (!rt->app->setColorGrading(hostSettings)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "color grading parameters out of range");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_color_grading");
+  }
+}
+
+int32_t atlantis_rt_clear_color_grading(AtlantisRuntime* rt) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    rt->app->clearColorGrading();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_clear_color_grading");
   }
 }
 

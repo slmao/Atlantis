@@ -2,11 +2,11 @@ using System.Runtime.InteropServices;
 
 namespace Atlantis.Engine.Native;
 
-// Blittable C ABI v1.33 3D physics structs matching atlantis_runtime_capi.h byte-for-byte (Spec 0344 R3).
+// Blittable C ABI v1.34 3D physics structs matching atlantis_runtime_capi.h byte-for-byte (Spec 0344 R3).
 
 internal static class NativePhysicsConstants
 {
-    internal const uint RequiredAbiMinor = 33u;
+    internal const uint RequiredAbiMinor = 34u;
     internal const uint CmdCreateBoxBody = 1u;
     internal const uint CmdDestroyBody = 2u;
     internal const uint CmdSetBodyEnabled = 3u;

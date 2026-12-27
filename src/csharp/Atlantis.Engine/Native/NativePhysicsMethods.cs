@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace Atlantis.Engine.Native;
 
-// Quarantined [LibraryImport] declarations for standalone C ABI v1.33 3D physics (Spec 0344 R3 / ADR 0378 D3).
+// Quarantined [LibraryImport] declarations for standalone C ABI v1.34 3D physics (Spec 0344 R3 / ADR 0378 D3).
 internal static unsafe partial class NativePhysicsMethods
 {
     private const string LibraryName = NativeMethods.LibraryName;

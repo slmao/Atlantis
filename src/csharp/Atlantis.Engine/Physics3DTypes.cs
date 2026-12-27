@@ -4,7 +4,7 @@ using Atlantis.Gameplay;
 
 namespace Atlantis.Engine;
 
-// Pure-managed public 3D physics types and interfaces backed by Jolt Physics via C ABI v1.33 (Spec 0344 R4).
+// Pure-managed public 3D physics types and interfaces backed by Jolt Physics via C ABI v1.34 (Spec 0344 R4).
 
 public enum Physics3DMotionType : byte
 {
@@ -146,7 +146,7 @@ public interface IPhysics3DPostStep
 // ADR-0050 (Ry * Rx * Rz) Euler <-> Quaternion conversion helpers for render-world writeback (Spec 0344 R4).
 public static class Physics3DMath
 {
-    // Verifies C# unmanaged struct sizes and field offsets match C ABI v1.33 byte-for-byte (Spec 0344 R3).
+    // Verifies C# unmanaged struct sizes and field offsets match C ABI v1.34 byte-for-byte (Spec 0344 R3).
     public static void VerifyNativeLayoutParity() => Native.NativePhysicsBridge.VerifyLayoutParity();
 
     public static Quaternion Adr0050EulerToQuaternion(Vector3 eulerRadians)

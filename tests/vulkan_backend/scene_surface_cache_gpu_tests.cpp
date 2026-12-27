@@ -1106,6 +1106,130 @@ TEST_CASE("Spec 0265: 96^3 non-cubic surface-cache GI budget, CSM/point relighti
     CHECK(contScreen.r > contScreen.b * 3.0);
   }
 
+  // Sub-check N (Spec 0345 / ADR 0379): Mobile Forward-path Near-only ProbeWorld GI (mobileLocal64, <= 3.0 MiB VRAM,
+  // 0 G-buffers, opaque depth-write preservation, multi-bounce red bleed, Off retirement, and missing-shader fallback).
+  {
+    const WorldProbeGridConfig mobileCfg = WorldProbeGridConfig::mobileLocal64();
+    const auto mobileUpload = buildRoomSurfaceCache(mobileCfg, roomSlabs, 11U, 110U);
+    SceneRenderView fwdView;
+    pipeline.ensureLiveAttachments(fwdView, kExt, false, RenderPath::Forward, false);
+
+    // Foreground opaque blue occluder in front of the white back wall verifies opaque depthWriteEnabled == true.
+    auto bluePipe = gpu.createPipeline({
+        .vertexShader = {shaders.pbrDirectLit.vertexSpirv.data(), shaders.pbrDirectLit.vertexSpirv.size()},
+        .fragmentShader = {shaders.pbrDirectLit.fragmentSpirv.data(), shaders.pbrDirectLit.fragmentSpirv.size()},
+        .vertexInputLayout = pbrLayout60(),
+        .colorFormat = HdrFormat::Rgba16Float,
+        .depthFormat = DepthFormat::D32Sfloat,
+        .pushConstantSizeBytes = 128,
+        .sampledTextureBindingCount = 3,
+    });
+    REQUIRE(bluePipe.isOk());
+    Material blueMat(std::move(bluePipe.value()), MaterialPushConstantLayout::PbrDirectLit, whiteTex.get(),
+                     matSampler.value().get(), {0.04f, 0.08f, 0.90f, 1.0f}, 0.0f, 1.0f,
+                     MaterialEnvironmentBinding::None, nullptr, 0.0f, 0.0f, {0.0f, 0.0f, 0.0f}, 0.0f, 0.0f, 0.0f,
+                     {0.0f, 0.05f, 1.5f}, MaterialAlphaMode::Opaque, 0.0f, whiteTex.get());
+    Mesh fgOccluder = buildQuadMesh(gpu, {-2.5, -1.8, -0.5}, {-0.6, -1.8, -0.5}, {-0.6, 0.4, -0.5}, {-2.5, 0.4, -0.5},
+                                    {0, 0, 1}, {1, 0, 0});
+    // Place back wall AFTER foreground occluder so missing depth writes would let the white back wall overwrite blue!
+    std::vector<DrawItem> fwdDraws = {
+        {.mesh = &fgOccluder, .material = &blueMat, .objectToWorld = idMat},
+        {.mesh = &floorMesh, .material = &whiteMat, .objectToWorld = idMat},
+        {.mesh = &backMesh, .material = &whiteMat, .objectToWorld = idMat},
+        {.mesh = &leftMesh, .material = &redMat, .objectToWorld = idMat},
+    };
+    writeCameraAndLights(*camBuf.value(), pipeline.shadowLightSpaceBuffer(), cam, aspect, dirLight);
+    for (int f = 0; f < 8; ++f) {
+      ViewEffectsSettings fx{};
+      fx.diffuseGiMode = DiffuseGiMode::ProbeWorld;
+      fx.giQualityTier = GiQualityTier::Low;
+      fx.blackSkyBackground = true;
+      auto prep = pipeline.prepareLiveView(fwdView, LiveViewPrepareInput{
+                                                        .extent = kExt,
+                                                        .targetFormat = Format::Rgba8Unorm,
+                                                        .renderPathRequest = RenderPath::Forward,
+                                                        .camera = camState,
+                                                        .effects = fx,
+                                                        .hasEnvironment = false,
+                                                        .hasDirectionalLight = true,
+                                                        .drawItems = fwdDraws,
+                                                        .materialsAddedThisFrame = (f == 0),
+                                                        .sceneGeneration = 11U,
+                                                        .cameraIdentity = 1,
+                                                        .enableDeferredPath = false,
+                                                        .diffuseGiSurfaceCache = &mobileUpload,
+                                                    });
+      REQUIRE_FALSE(prep.deferredActive);
+      REQUIRE(prep.forwardHasProbeWorldGi);
+      REQUIRE(fwdView.forwardProbeWorld.ready());
+      CHECK(fwdView.forwardProbeWorld.forwardOnly);
+      CHECK(fwdView.forwardProbeWorld.bytes < 3ULL * 1024ULL * 1024ULL);
+      fwdView.forwardProbeWorld.staggeredStride = 1U;
+      fwdView.forwardProbeWorld.writeParams(fwdView.forwardProbeWorld.makeSceneParams(false, f == 0 ? 0.0f : 0.75f, -1.0f));
+
+      auto target = offscreen.value()->acquireTarget();
+      auto cmd = gpu.createCommandList();
+      REQUIRE((target.isOk() && cmd.isOk()));
+      static_cast<void>(pipeline.recordLiveView(
+          fwdView, prep, *cmd.value(), *target.value(),
+          LiveViewRecordBindings{
+              .cameraUniformBuffer = *camBuf.value(),
+              .outputTransformPipeline = *outPipePtr,
+              .drawItems = fwdDraws,
+              .shadowCasterDrawItems = {},
+              .environmentLighting = nullptr,
+              .finalColorState = ResourceState::TransferSource,
+              .blackSkyBackground = true,
+          }));
+      REQUIRE((gpu.submit(std::move(cmd.value()), *target.value()).isOk() && gpu.waitIdle().isOk()));
+      pipeline.commitLiveView(fwdView, prep, true);
+    }
+    const auto fwdImg = readbackLinearHdr(gpu, *rbPipe.value(), *fwdView.hdrColorTarget, *matSampler.value(), kExt);
+    const auto fwdOccluder = summarizeRegion(fwdImg, kExt, 35, 60, 58, 86);
+    CHECK(fwdOccluder.nonFinite == 0U);
+    CHECK(fwdOccluder.b > 0.50);
+    CHECK(fwdOccluder.b > 3.0 * fwdOccluder.r);
+    const auto fwdBackWall = summarizeRegion(fwdImg, kExt, 88, 128, 42, 88);
+    CHECK(fwdBackWall.nonFinite == 0U);
+    CHECK(fwdBackWall.r > 0.012);
+    CHECK(fwdBackWall.r > 1.35 * fwdBackWall.g);
+    CHECK(fwdBackWall.r > 1.35 * fwdBackWall.b);
+
+    // Turning Forward GI Off retires all ProbeWorld GPU buffers to 0 B cleanly.
+    {
+      ViewEffectsSettings fxOff{};
+      fxOff.diffuseGiMode = DiffuseGiMode::Legacy;
+      fxOff.giQualityTier = GiQualityTier::Off;
+      fxOff.blackSkyBackground = true;
+      auto prepOff = pipeline.prepareLiveView(fwdView, LiveViewPrepareInput{
+                                                           .extent = kExt,
+                                                           .targetFormat = Format::Rgba8Unorm,
+                                                           .renderPathRequest = RenderPath::Forward,
+                                                           .camera = camState,
+                                                           .effects = fxOff,
+                                                           .hasEnvironment = false,
+                                                           .hasDirectionalLight = true,
+                                                           .drawItems = fwdDraws,
+                                                           .sceneGeneration = 11U,
+                                                           .cameraIdentity = 1,
+                                                           .enableDeferredPath = false,
+                                                           .diffuseGiSurfaceCache = &mobileUpload,
+                                                       });
+      CHECK_FALSE(prepOff.forwardHasProbeWorldGi);
+      CHECK_FALSE(fwdView.forwardProbeWorld.ready());
+      CHECK(fwdView.forwardProbeWorld.bytes == 0ULL);
+    }
+
+    // Soft-fallback guard: missing compute shaders return probe-world-shader cleanly in forwardOnly mode.
+    RenderPipelineShaderSet emptyShaders{};
+    ProbeWorldGiResources missingProbe;
+    CHECK_FALSE(missingProbe.prepare(gpu, emptyShaders, kExt, mobileCfg, 0U, false, kDeferredGiBudget, false, false,
+                                     nullptr, false, 0U, 0U, true));
+    CHECK(missingProbe.refusal == "probe-world-shader");
+
+    pipeline.retireView(fwdView);
+  }
+
   pipeline.retireView(view);
   pipeline.shutdown();
   REQUIRE(gpu.waitIdle().isOk());
