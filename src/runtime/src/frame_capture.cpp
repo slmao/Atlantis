@@ -2328,9 +2328,14 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   };
 
 #ifdef ATLANTIS_DEFERRED_FRAME
-  if (renderPathRequest_ == RenderPath::Deferred &&
-      (diffuseGiMode_ != DiffuseGiMode::Legacy || specularGiMode_ != SpecularGiMode::Off)) {
-    // Spec 0269 / ADR 0306 D4: reuse liveView_'s Deferred + Probe GI resources directly (0 B duplicate G-buffer).
+  const bool allowDeferredGiCapture = (renderPathRequest_ == RenderPath::Deferred);
+#else
+  const bool allowDeferredGiCapture = false;
+#endif
+  if ((allowDeferredGiCapture &&
+       (diffuseGiMode_ != DiffuseGiMode::Legacy || specularGiMode_ != SpecularGiMode::Off)) ||
+      (!allowDeferredGiCapture && diffuseGiMode_ == DiffuseGiMode::ProbeWorld)) {
+    // Spec 0269 / ADR 0306 D4 & Spec 0345: reuse liveView_'s Deferred/Forward Probe GI resources directly.
     if (device_->waitIdle().isErr()) {
       lifecycle_.markFailed();
       return ResultT::Err(connection::ControlError::CaptureFailed);
@@ -2385,7 +2390,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     const renderer::LiveViewPrepareInput prepInput{
         .extent = extent,
         .targetFormat = *lastSeenFormat_,
-        .renderPathRequest = RenderPath::Deferred,
+        .renderPathRequest = renderPathRequest_,
         .camera = toRendererCameraState(camera.value(), activeCamera->worldMatrix, camWorldPos),
         .effects = captureEffects,
         .hasEnvironment = captureHasEnv,
@@ -2395,7 +2400,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
         .drawItems = drawItems,
         .sceneGeneration = sceneGeneration_,
         .cameraIdentity = cameraIdentity,
-        .enableDeferredPath = true,
+        .enableDeferredPath = allowDeferredGiCapture,
         .allowPlanar = true,
         .preserveSampleableDepth = decalHost_.hasDecals() || waterHost_.hasWaterSurfaces() || vfxHost_.needsSampleableDepth(),
         .diffuseGiSurfaceCache = (diffuseGiSurfaceCache_ && !diffuseGiSurfaceCache_->bomWords.empty())
@@ -2611,6 +2616,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     }
     return ResultT::Ok(connection::CapturedImage{path, extent.width, extent.height});
   }
+#ifdef ATLANTIS_DEFERRED_FRAME
   if (renderPathRequest_ == RenderPath::Deferred) {
     if (device_->waitIdle().isErr()) {
       lifecycle_.markFailed();

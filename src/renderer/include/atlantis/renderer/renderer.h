@@ -366,8 +366,11 @@ struct FrameRenderParams {
   std::span<atlantis::rhi::HdrColorTarget* const> transientHdrPool{};
   // Spec 0341 / ADR 0375: optional GPU-instanced procedural foliage scatter (Deferred + Forward).
   const DeferredFoliageScatterInput* foliageScatter = nullptr;
-  // Spec 0342 / ADR 0376: optional filmic tone mapping & analytical color grading output transform.
+  // Spec 0343 / ADR 0377: optional filmic tone mapping & analytical color grading output transform.
   const FilmicOutput* filmicOutput = nullptr;
+  // Spec 0345 / ADR 0379: optional Forward-path Near-only ProbeWorld GI (mobile & Forward Low).
+  const DeferredProbeWorldGiInput* forwardProbeWorldGi = nullptr;
+  std::span<rhi::Pipeline* const> forwardProbeGiPipelines{};
 };
 
 [[nodiscard]] bool intersectsPointLightRange(const DrawItem& item, const std::array<float, 3>& position,

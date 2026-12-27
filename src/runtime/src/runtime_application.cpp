@@ -1676,10 +1676,16 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
   if (newSceneGuid) sceneGuid_ = *newSceneGuid;
   ++sceneGeneration_;
   if (diffuseGiMode_ != DiffuseGiMode::Legacy && scene_) {
+#if defined(__ANDROID__)
+    constexpr bool kAndroidMobileGi = true;
+#else
+    constexpr bool kAndroidMobileGi = false;
+#endif
+    const bool mobileGiPreset = kAndroidMobileGi || renderPathRequest_ == RenderPath::Forward;
     StaticVoxelSceneCache scrollCache{};
     diffuseGiSurfaceCache_.emplace(detail::buildSceneSurfaceCacheUpload(
         *scene_, pickGeometry_, materialDataMap_, textureDataMap_, sceneGeneration_ + 1U, std::nullopt, &scrollCache,
-        ++diffuseGiUploadRevision_));
+        ++diffuseGiUploadRevision_, mobileGiPreset));
     if (diffuseGiSurfaceCache_->refusal.empty()) {
       if (pickGeometryRetained_) {
         scrollCache.meshes = std::make_shared<StaticVoxelMeshMap>(pickGeometry_);
@@ -5003,10 +5009,16 @@ bool RuntimeApplication::ensureDiffuseGiSurfaceCacheReady() {
     geomSource = &tempGeom;
   }
 
+#if defined(__ANDROID__)
+  constexpr bool kAndroidMobileGi = true;
+#else
+  constexpr bool kAndroidMobileGi = false;
+#endif
+  const bool mobileGiPreset = kAndroidMobileGi || renderPathRequest_ == RenderPath::Forward;
   StaticVoxelSceneCache scrollCache{};
   auto built = detail::buildSceneSurfaceCacheUpload(*scene_, *geomSource, materialDataMap_, textureDataMap_,
                                                     sceneGeneration_ + 1U, std::nullopt, &scrollCache,
-                                                    ++diffuseGiUploadRevision_);
+                                                    ++diffuseGiUploadRevision_, mobileGiPreset);
   if (!built.refusal.empty() || built.bomWords.empty()) return false;
   scrollCache.meshes =
       pickGeometryRetained_ ? std::make_shared<StaticVoxelMeshMap>(*geomSource)
@@ -5025,10 +5037,12 @@ bool RuntimeApplication::ensureDiffuseGiSurfaceCacheReady() {
 
 bool RuntimeApplication::setGiQualityTier(GiQualityTier tier) {
   const auto profile = renderer::giQualityProfile(tier);
+  // Spec 0345 / ADR 0379 D1: Off & Low (Near-only ProbeWorld) run on Forward & Android; Medium/High require Deferred.
+  const bool requiresDeferred = (tier == GiQualityTier::Medium || tier == GiQualityTier::High);
 #if defined(__ANDROID__) || !defined(ATLANTIS_DEFERRED_FRAME)
-  if (tier != GiQualityTier::Off) return false;
+  if (requiresDeferred) return false;
 #else
-  if (tier != GiQualityTier::Off && renderPathRequest_ != RenderPath::Deferred) return false;
+  if (requiresDeferred && renderPathRequest_ != RenderPath::Deferred) return false;
 #endif
   if (giQualityTier_.has_value() && *giQualityTier_ == tier && diffuseGiMode_ == profile.diffuseMode &&
       specularGiMode_ == profile.specularMode) {

@@ -17,8 +17,6 @@ namespace atlantis::runtime {
 
 namespace {
 
-constexpr float kTwoPi = 6.28318530717958647692f;
-
 [[nodiscard]] std::vector<std::uint32_t> loadSpirvWords(const std::string& path) {
   if (path.empty()) return {};
   std::ifstream in(path, std::ios::binary | std::ios::ate);
@@ -466,6 +464,7 @@ bool WaterHost::uploadLinearTexture(atlantis::rhi::Device& device, std::uint32_t
                                     std::span<const std::uint8_t> rgbaPixels, bool generateMips,
                                     bool renormalizeNormals, const char* debugName,
                                     std::unique_ptr<atlantis::rhi::SampledTexture>& outTexture) {
+  (void)debugName;  // ATL_DEBUG_NAME drops debugName when ATLANTIS_GPU_MARKERS=OFF (Android).
   const std::uint32_t mipCount = generateMips ? computeMipCount(width, height) : 1u;
   std::vector<std::vector<std::uint8_t>> mipData;
   mipData.reserve(mipCount);

@@ -1259,7 +1259,7 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
     const std::unordered_map<atlantis::asset_system::AssetId, MaterialAssetData>& materials,
     const std::unordered_map<atlantis::asset_system::AssetId, TextureAssetData>& textures,
     std::uint64_t sceneGeneration, std::optional<WorldProbeGridConfig> explicitConfig,
-    StaticVoxelSceneCache* outScrollCache, std::uint64_t uploadRevision) {
+    StaticVoxelSceneCache* outScrollCache, std::uint64_t uploadRevision, bool mobilePreset) {
   std::unordered_map<atlantis::asset_system::AssetId, std::array<float, 3>> texColorCache;
   auto resolveTexColor = [&](atlantis::asset_system::AssetId texId) -> std::array<float, 3> {
     if (texId == 0) return {1.0f, 1.0f, 1.0f};
@@ -1346,13 +1346,45 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
     instances.push_back(inst);
   }
 
-  WorldProbeGridConfig cfg = explicitConfig.value_or(WorldProbeGridConfig::bistroLocal128());
+  WorldProbeGridConfig cfg =
+      explicitConfig.value_or(mobilePreset ? WorldProbeGridConfig::mobileLocal64()
+                                           : WorldProbeGridConfig::bistroLocal128());
   WorldProbeGridConfig farCfg{};
   bool scrollable = false;
   bool hasFarCascade = false;
   if (!explicitConfig.has_value()) {
     const Vec3f span = hasBounds ? (sceneMax - sceneMin) : Vec3f{16.0f, 8.0f, 16.0f};
-    if (hasBounds && span.x <= 12.0f && span.y <= 8.0f && span.z <= 12.0f) {
+    if (mobilePreset) {
+      // Spec 0345 / ADR 0379 D2: Near-only mobileLocal64() (~2.82 MiB VRAM, 12x6x12 probes, 64^3 ROMA-2Z).
+      cfg = WorldProbeGridConfig::mobileLocal64();
+      if (hasBounds && span.x <= 12.0f && span.y <= 8.0f && span.z <= 12.0f) {
+        const Vec3f c = (sceneMin + sceneMax) * 0.5f;
+        const Vec3f he{std::max(0.5f * span.x + 0.5f, 2.0f), std::max(0.5f * span.y + 0.5f, 2.0f),
+                       std::max(0.5f * span.z + 0.5f, 2.0f)};
+        cfg.volumeCenter = {c.x, c.y, c.z};
+        cfg.volumeHalfExtents = {he.x, he.y, he.z};
+        cfg.volumeHalfExtent = std::max({he.x, he.y, he.z});
+        cfg.spacing = std::max({(2.0f * he.x) / static_cast<float>(cfg.gridDims[0]),
+                                (2.0f * he.y) / static_cast<float>(cfg.gridDims[1]),
+                                (2.0f * he.z) / static_cast<float>(cfg.gridDims[2])});
+        cfg.gridOrigin = {c.x - 0.5f * static_cast<float>(cfg.gridDims[0] - 1U) * cfg.spacing,
+                          c.y - 0.5f * static_cast<float>(cfg.gridDims[1] - 1U) * cfg.spacing,
+                          c.z - 0.5f * static_cast<float>(cfg.gridDims[2] - 1U) * cfg.spacing};
+        cfg.dMax = 2.0f * cfg.spacing;
+      } else {
+        scrollable = true;
+        std::array<float, 3> focus{0.0f, 2.0f, 0.0f};
+        if (const auto cam = collectActiveCamera(baked); cam.has_value()) {
+          focus = computeDiffuseGiFocus(cam->worldMatrix);
+        }
+        const float spacing = std::max(cfg.spacing, 1e-3f);
+        const auto snap = [spacing](float v) { return std::round(v / spacing) * spacing; };
+        cfg.volumeCenter = {snap(focus[0]), snap(focus[1]), snap(focus[2])};
+        cfg.gridOrigin = {cfg.volumeCenter[0] - 0.5f * static_cast<float>(cfg.gridDims[0] - 1U) * cfg.spacing,
+                          cfg.volumeCenter[1] - 0.5f * static_cast<float>(cfg.gridDims[1] - 1U) * cfg.spacing,
+                          cfg.volumeCenter[2] - 0.5f * static_cast<float>(cfg.gridDims[2] - 1U) * cfg.spacing};
+      }
+    } else if (hasBounds && span.x <= 12.0f && span.y <= 8.0f && span.z <= 12.0f) {
       // Small scene: tightly clamp local box around scene bounds (no scrolling needed).
       cfg = WorldProbeGridConfig::bistroLocal96();
       const Vec3f c = (sceneMin + sceneMax) * 0.5f;

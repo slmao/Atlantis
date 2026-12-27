@@ -486,8 +486,9 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
     return makeError("--gi-quality requires scene or benchmark mode");
   if (giQualityTier && (diffuseGiMode || specularGiMode))
     return makeError("--gi-quality may not be combined with --diffuse-gi or --specular-gi");
-  if (giQualityTier && *giQualityTier != GiQualityTier::Off && renderPath != RenderPath::Deferred)
-    return makeError("--gi-quality low|medium|high requires --render-path deferred");
+  if (giQualityTier && (*giQualityTier == GiQualityTier::Medium || *giQualityTier == GiQualityTier::High) &&
+      renderPath != RenderPath::Deferred)
+    return makeError("--gi-quality medium|high requires --render-path deferred");
   if (assetBuildProfile && (benchmarkCount || gateCount || canaryCount || helpCount || listScenesCount))
     return makeError("--asset-build-profile is only available when running a scene");
   if (allowSceneSaveAs && (benchmarkCount || gateCount || canaryCount || helpCount || listScenesCount))
