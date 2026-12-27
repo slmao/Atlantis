@@ -49,8 +49,10 @@ internal sealed class IntegrationTest
         try
         {
             string catalog = FindBuildCatalog(runtimePath);
+            // AssetHost omits type=vfx so atlantis.remote/1 stays unchanged.
             test._catalog = File.ReadLines(catalog).Where(line => line.StartsWith("record: ", StringComparison.Ordinal))
                 .Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                .Where(tokens => !tokens.Contains("type=vfx", StringComparer.Ordinal))
                 .ToDictionary(tokens => tokens[1]["guid=".Length..], StringComparer.Ordinal);
             runtime = new RuntimeProcess(Path.GetFullPath(runtimePath), scene, work);
             await runtime.WaitForSession(deadline.Token);

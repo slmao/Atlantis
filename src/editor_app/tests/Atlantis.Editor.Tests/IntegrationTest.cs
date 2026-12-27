@@ -190,8 +190,11 @@ public static class IntegrationTest
         // Spec 0081: complete cooked catalog, observed only through the shared surface.
         var catalog = session.Assets.ListAssets();
         Check("assets: complete list available", catalog.IsOk && catalog.Value.Count > 0);
+        // AssetHost omits type=vfx so atlantis.remote/1 stays unchanged.
         var records = File.ReadLines(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(cli)!, "..", "..", "..", "asset_catalog.txt")))
-            .Where(line => line.StartsWith("record: ", StringComparison.Ordinal)).Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToList();
+            .Where(line => line.StartsWith("record: ", StringComparison.Ordinal))
+            .Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            .Where(tokens => !tokens.Contains("type=vfx", StringComparer.Ordinal)).ToList();
         Check("assets: assembled record count agrees", catalog.Value.Count == records.Count, records.Count.ToString());
         bool allFacts = true;
         int largestReply = 0;
