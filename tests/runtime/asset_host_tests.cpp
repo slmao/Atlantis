@@ -272,8 +272,16 @@ TEST_CASE("assets: the assembled build catalog is projected completely without l
   atlantis::runtime::AssetHost host(ATLANTIS_ASSET_CATALOG_PATH);
   auto connection = host.connect();
   auto list = connection->listAssets(); REQUIRE(list.isOk());
-  REQUIRE(list.value().size() == catalog.value().records().size());
+  // AssetHost skips CatalogAssetType::Vfx so atlantis.remote/1 stays unchanged (Spec 0285 / asset_host.cpp).
+  std::size_t expectedProjected = 0;
   for (const auto& r : catalog.value().records()) {
+    if (r.type == as::CatalogAssetType::Vfx) {
+      const auto skipped = connection->getAsset(r.guid);
+      REQUIRE(skipped.isErr());
+      CHECK(skipped.error() == ac::AssetError::UnknownAsset);
+      continue;
+    }
+    ++expectedProjected;
     auto d = connection->getAsset(r.guid); REQUIRE(d.isOk());
     CHECK(ac::toString(d.value().type) == as::toString(r.type));
     CHECK(d.value().source == as::toString(r.source));
@@ -285,6 +293,7 @@ TEST_CASE("assets: the assembled build catalog is projected completely without l
     REQUIRE(s != list.value().end());
     CHECK(*s == ac::AssetSummary{d.value().guid, d.value().type, d.value().source});
   }
+  REQUIRE(list.value().size() == expectedProjected);
 }
 
 TEST_CASE("assets preview shares the first catalog snapshot across connections without rebuild", "[runtime][assets][preview]") {
