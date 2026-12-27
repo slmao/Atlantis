@@ -14,6 +14,7 @@ constexpr std::string_view kMappedVersionLine = "atlantis_material_metadata_vers
 constexpr std::string_view kMirrorVersionLine = "atlantis_material_metadata_version: 13";
 constexpr std::string_view kMappedMirrorVersionLine = "atlantis_material_metadata_version: 14";
 constexpr std::string_view kTerrainSplatVersionLine = "atlantis_material_metadata_version: 15";
+constexpr std::string_view kTerrainSplatArrayVersionLine = "atlantis_material_metadata_version: 16";
 constexpr std::string_view kMirrorLine = "backface_normal: mirror";
 constexpr std::string_view kCombinedVersionLine = "atlantis_material_metadata_version: 12";
 constexpr std::string_view kOcclusionVersionLine = "atlantis_material_metadata_version: 11";
@@ -62,6 +63,16 @@ constexpr std::string_view kHeightContrastPrefix = "height_contrast: ";
 constexpr std::string_view kMacroStrengthPrefix = "macro_strength: ";
 constexpr std::string_view kNormalStrengthPrefix = "normal_strength: ";
 constexpr std::string_view kTilingSpacePrefix = "tiling_space: ";
+// Spec 0336 / ADR 0370: metadata v16 trailing fields for pbr_terrain_splat_array.
+constexpr std::string_view kSplatWeightMap1Prefix = "splat_weight_map_1: ";
+constexpr std::string_view kLayerAlbedoHeightArrayPrefix = "layer_albedo_height_array: ";
+constexpr std::string_view kLayerNormalArrayPrefix = "layer_normal_array: ";
+constexpr std::string_view kLayerArmArrayPrefix = "layer_arm_array: ";
+constexpr std::string_view kLayerCountPrefix = "layer_count: ";
+constexpr std::string_view kAntiTileStrengthPrefix = "anti_tile_strength: ";
+constexpr std::string_view kSlopeTriplanarStrengthPrefix = "slope_triplanar_strength: ";
+constexpr std::string_view kSlopeTriplanarThresholdPrefix = "slope_triplanar_threshold: ";
+constexpr std::string_view kSlopeLayerIndexPrefix = "slope_layer_index: ";
 constexpr std::string_view kTilingSpaceWorldXz = "world_xz";
 constexpr std::string_view kTilingSpaceMeshUv = "mesh_uv";
 constexpr std::string_view kAlphaModeOpaque = "opaque";
@@ -111,6 +122,8 @@ constexpr std::string_view kKindPbrSheen = "pbr_sheen";
 constexpr std::string_view kKindPbrAnisotropic = "pbr_anisotropic";
 // Spec 0313 / ADR 0347: MaterialKind's seventh enumerator.
 constexpr std::string_view kKindPbrTerrainSplat = "pbr_terrain_splat";
+// Spec 0336 / ADR 0370: MaterialKind's eighth enumerator.
+constexpr std::string_view kKindPbrTerrainSplatArray = "pbr_terrain_splat_array";
 
 // Duplicated from texture_metadata.cpp's own identical helpers rather
 // than shared, matching that file's own file-local, not-exported
@@ -173,6 +186,12 @@ constexpr std::string_view kKindPbrTerrainSplat = "pbr_terrain_splat";
   return result.ec == std::errc{} && result.ptr == token.data() + token.size();
 }
 
+[[nodiscard]] bool parseUnsignedToken(std::string_view token, std::uint32_t& out) {
+  if (token.empty()) return false;
+  const auto result = std::from_chars(token.data(), token.data() + token.size(), out);
+  return result.ec == std::errc{} && result.ptr == token.data() + token.size();
+}
+
 // Real, disclosed fix (found during Plan 0023's own final review):
 // std::to_string(float) formats with a fixed 6 digits after the
 // decimal point, which does NOT round-trip every float32 value back
@@ -200,10 +219,16 @@ atlantis::Result<MaterialMetadata, MetadataParseError> parseMaterialMetadata(std
   const bool mirror = !lines.empty() && lines.front() == kMirrorVersionLine;
   const bool mappedMirror = !lines.empty() && lines.front() == kMappedMirrorVersionLine;
   const bool terrainSplat = !lines.empty() && lines.front() == kTerrainSplatVersionLine;
+  const bool terrainSplatArray = !lines.empty() && lines.front() == kTerrainSplatArrayVersionLine;
   AssetId mappedMirrorPacked = 0;
   AssetId mappedMirrorOcclusion = 0;
   std::vector<std::string_view> terrainTail;
-  if (terrainSplat) {
+  if (terrainSplatArray) {
+    if (lines.size() != kExpectedLineCount + 15) return ResultT::Err(MetadataParseError::WrongLineCount);
+    terrainTail.assign(lines.begin() + static_cast<std::ptrdiff_t>(kExpectedLineCount), lines.end());
+    lines.resize(kExpectedLineCount);
+    lines.front() = kVersionLine;
+  } else if (terrainSplat) {
     if (lines.size() != kExpectedLineCount + 9) return ResultT::Err(MetadataParseError::WrongLineCount);
     terrainTail.assign(lines.begin() + static_cast<std::ptrdiff_t>(kExpectedLineCount), lines.end());
     lines.resize(kExpectedLineCount);
@@ -273,6 +298,8 @@ atlantis::Result<MaterialMetadata, MetadataParseError> parseMaterialMetadata(std
     metadata.kind = MaterialKind::PbrAnisotropic;
   } else if (value == kKindPbrTerrainSplat) {
     metadata.kind = MaterialKind::PbrTerrainSplat;
+  } else if (value == kKindPbrTerrainSplatArray) {
+    metadata.kind = MaterialKind::PbrTerrainSplatArray;
   } else {
     return ResultT::Err(MetadataParseError::MalformedValue);
   }
@@ -425,7 +452,81 @@ atlantis::Result<MaterialMetadata, MetadataParseError> parseMaterialMetadata(std
     } else {
       return ResultT::Err(MetadataParseError::MalformedValue);
     }
-  } else if (metadata.kind == MaterialKind::PbrTerrainSplat) {
+  } else if (terrainSplatArray) {
+    if (metadata.kind != MaterialKind::PbrTerrainSplatArray) return ResultT::Err(MetadataParseError::MalformedValue);
+    if (!matchField(terrainTail[0], kSplatWeightMap1Prefix, value) ||
+        !parseAssetIdHex(value, metadata.splatWeightMap1)) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    if (!matchField(terrainTail[1], kMacroTintMapPrefix, value) || !parseAssetIdHex(value, metadata.macroTintMap) ||
+        metadata.macroTintMap == 0) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    if (!matchField(terrainTail[2], kLayerAlbedoHeightArrayPrefix, value) ||
+        !parseAssetIdHex(value, metadata.layerAlbedoHeightArray) || metadata.layerAlbedoHeightArray == 0) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    if (!matchField(terrainTail[3], kLayerNormalArrayPrefix, value) ||
+        !parseAssetIdHex(value, metadata.layerNormalArray) || metadata.layerNormalArray == 0) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    if (!matchField(terrainTail[4], kLayerArmArrayPrefix, value) ||
+        !parseAssetIdHex(value, metadata.layerArmArray) || metadata.layerArmArray == 0) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    if (!matchField(terrainTail[5], kLayerCountPrefix, value) || !parseUnsignedToken(value, metadata.layerCount) ||
+        metadata.layerCount == 0 || metadata.layerCount > 8u) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    if (!matchField(terrainTail[6], kLayerTilingPrefix, value)) {
+      return ResultT::Err(MetadataParseError::FieldNameMismatch);
+    }
+    const std::vector<std::string_view> tilingTokens = splitOnSpace(value);
+    if (tilingTokens.size() != 8) return ResultT::Err(MetadataParseError::MalformedValue);
+    for (std::size_t i = 0; i < 4; ++i) {
+      if (!parseFloatToken(tilingTokens[i], metadata.layerTiling[i]) ||
+          !parseFloatToken(tilingTokens[4 + i], metadata.layerTilingHigh[i])) {
+        return ResultT::Err(MetadataParseError::MalformedValue);
+      }
+    }
+    if (!matchField(terrainTail[7], kHeightContrastPrefix, value) ||
+        !parseFloatToken(value, metadata.heightContrast)) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    if (!matchField(terrainTail[8], kMacroStrengthPrefix, value) || !parseFloatToken(value, metadata.macroStrength)) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    if (!matchField(terrainTail[9], kNormalStrengthPrefix, value) ||
+        !parseFloatToken(value, metadata.normalStrength)) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    if (!matchField(terrainTail[10], kAntiTileStrengthPrefix, value) ||
+        !parseFloatToken(value, metadata.antiTileStrength)) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    if (!matchField(terrainTail[11], kSlopeTriplanarStrengthPrefix, value) ||
+        !parseFloatToken(value, metadata.slopeTriplanarStrength)) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    if (!matchField(terrainTail[12], kSlopeTriplanarThresholdPrefix, value) ||
+        !parseFloatToken(value, metadata.slopeTriplanarThreshold)) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    if (!matchField(terrainTail[13], kSlopeLayerIndexPrefix, value) ||
+        !parseUnsignedToken(value, metadata.slopeLayerIndex) || metadata.slopeLayerIndex >= metadata.layerCount) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    if (!matchField(terrainTail[14], kTilingSpacePrefix, value)) {
+      return ResultT::Err(MetadataParseError::FieldNameMismatch);
+    }
+    if (value == kTilingSpaceWorldXz) {
+      metadata.tilingSpace = MaterialTerrainTilingSpace::WorldXz;
+    } else if (value == kTilingSpaceMeshUv) {
+      metadata.tilingSpace = MaterialTerrainTilingSpace::MeshUv;
+    } else {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+  } else if (metadata.kind == MaterialKind::PbrTerrainSplat || metadata.kind == MaterialKind::PbrTerrainSplatArray) {
     return ResultT::Err(MetadataParseError::MalformedValue);
   }
   return ResultT::Ok(std::move(metadata));
@@ -434,11 +535,14 @@ atlantis::Result<MaterialMetadata, MetadataParseError> parseMaterialMetadata(std
 std::string serializeMaterialMetadata(const MaterialMetadata& metadata) {
   std::string out;
   const bool terrainSplat = metadata.kind == MaterialKind::PbrTerrainSplat;
-  const bool mappedMirror = !terrainSplat && metadata.mirrorBackfaceNormal &&
+  const bool terrainSplatArray = metadata.kind == MaterialKind::PbrTerrainSplatArray;
+  const bool anyTerrain = terrainSplat || terrainSplatArray;
+  const bool mappedMirror = !anyTerrain && metadata.mirrorBackfaceNormal &&
                             (metadata.metallicRoughnessMap || metadata.occlusionMap);
-  const bool combined = !terrainSplat && metadata.occlusionMap &&
+  const bool combined = !anyTerrain && metadata.occlusionMap &&
                         (metadata.normalMapTexture || metadata.metallicRoughnessMap);
-  out += terrainSplat ? kTerrainSplatVersionLine
+  out += terrainSplatArray ? kTerrainSplatArrayVersionLine
+      : terrainSplat ? kTerrainSplatVersionLine
       : mappedMirror ? kMappedMirrorVersionLine
       : metadata.mirrorBackfaceNormal ? kMirrorVersionLine
       : combined ? kCombinedVersionLine
@@ -468,8 +572,10 @@ std::string serializeMaterialMetadata(const MaterialMetadata& metadata) {
     out += kKindPbrSheen;
   } else if (metadata.kind == MaterialKind::PbrAnisotropic) {
     out += kKindPbrAnisotropic;
-  } else {
+  } else if (metadata.kind == MaterialKind::PbrTerrainSplat) {
     out += kKindPbrTerrainSplat;
+  } else {
+    out += kKindPbrTerrainSplatArray;
   }
   out += '\n';
   out += kTextureAssetPrefix;
@@ -561,6 +667,59 @@ std::string serializeMaterialMetadata(const MaterialMetadata& metadata) {
     out += '\n';
     out += kNormalStrengthPrefix;
     out += formatFloat(metadata.normalStrength);
+    out += '\n';
+    out += kTilingSpacePrefix;
+    out += (metadata.tilingSpace == MaterialTerrainTilingSpace::MeshUv ? kTilingSpaceMeshUv : kTilingSpaceWorldXz);
+    out += '\n';
+  } else if (terrainSplatArray) {
+    out += kSplatWeightMap1Prefix;
+    out += toHexString(metadata.splatWeightMap1);
+    out += '\n';
+    out += kMacroTintMapPrefix;
+    out += toHexString(metadata.macroTintMap);
+    out += '\n';
+    out += kLayerAlbedoHeightArrayPrefix;
+    out += toHexString(metadata.layerAlbedoHeightArray);
+    out += '\n';
+    out += kLayerNormalArrayPrefix;
+    out += toHexString(metadata.layerNormalArray);
+    out += '\n';
+    out += kLayerArmArrayPrefix;
+    out += toHexString(metadata.layerArmArray);
+    out += '\n';
+    out += kLayerCountPrefix;
+    out += std::to_string(metadata.layerCount);
+    out += '\n';
+    out += kLayerTilingPrefix;
+    for (std::size_t i = 0; i < 4; ++i) {
+      if (i != 0) out += ' ';
+      out += formatFloat(metadata.layerTiling[i]);
+    }
+    for (std::size_t i = 0; i < 4; ++i) {
+      out += ' ';
+      out += formatFloat(metadata.layerTilingHigh[i]);
+    }
+    out += '\n';
+    out += kHeightContrastPrefix;
+    out += formatFloat(metadata.heightContrast);
+    out += '\n';
+    out += kMacroStrengthPrefix;
+    out += formatFloat(metadata.macroStrength);
+    out += '\n';
+    out += kNormalStrengthPrefix;
+    out += formatFloat(metadata.normalStrength);
+    out += '\n';
+    out += kAntiTileStrengthPrefix;
+    out += formatFloat(metadata.antiTileStrength);
+    out += '\n';
+    out += kSlopeTriplanarStrengthPrefix;
+    out += formatFloat(metadata.slopeTriplanarStrength);
+    out += '\n';
+    out += kSlopeTriplanarThresholdPrefix;
+    out += formatFloat(metadata.slopeTriplanarThreshold);
+    out += '\n';
+    out += kSlopeLayerIndexPrefix;
+    out += std::to_string(metadata.slopeLayerIndex);
     out += '\n';
     out += kTilingSpacePrefix;
     out += (metadata.tilingSpace == MaterialTerrainTilingSpace::MeshUv ? kTilingSpaceMeshUv : kTilingSpaceWorldXz);

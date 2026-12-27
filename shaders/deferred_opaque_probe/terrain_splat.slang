@@ -32,6 +32,6 @@ OpaqueRecords fragmentMain(Varying input) {
     return {
         float4(s.baseColor, s.ao),
         float4(encodeOctahedralNormal(s.normal), s.roughness, s.metallic),
-        float4(0.0, 0.0, 0.0, material.splatParams.w),
+        float4(0.0, 0.0, 0.0, material.splatParams.w + 8.0),
     };
 }

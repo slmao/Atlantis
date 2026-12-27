@@ -47,8 +47,16 @@ struct ElementLayout {
 
 bool isValidSampledTextureCreateParams(const atlantis::rhi::SampledTextureCreateParams& params) noexcept {
   if (params.extent.width == 0 || params.extent.height == 0 || params.mipLevelCount == 0) return false;
+  if (params.dimension == atlantis::rhi::SampledTextureDimension::Texture2D && params.arrayLayerCount != 1u) {
+    return false;
+  }
   if (params.dimension == atlantis::rhi::SampledTextureDimension::TextureCube &&
-      params.extent.width != params.extent.height) {
+      (params.extent.width != params.extent.height ||
+       (params.arrayLayerCount != 1u && params.arrayLayerCount != 6u))) {
+    return false;
+  }
+  if (params.dimension == atlantis::rhi::SampledTextureDimension::Texture2DArray &&
+      (params.arrayLayerCount == 0u || params.arrayLayerCount > atlantis::rhi::kMaxSampledTextureArrayLayers)) {
     return false;
   }
   // Spec 0038 Requirement 5: a block-compressed base mip whose width or
@@ -69,9 +77,12 @@ bool isValidSampledTextureCreateParams(const atlantis::rhi::SampledTextureCreate
 bool isValidSampledTextureUploadRegion(
     atlantis::rhi::Extent2D textureExtent, atlantis::rhi::SampledTextureFormat format,
     atlantis::rhi::SampledTextureDimension dimension, std::uint32_t mipLevelCount,
-    std::size_t sourceSizeBytes, const atlantis::rhi::SampledTextureUploadRegion& region) noexcept {
+    std::size_t sourceSizeBytes, const atlantis::rhi::SampledTextureUploadRegion& region,
+    std::uint32_t arrayLayerCount) noexcept {
   const std::uint32_t layerCount =
-      dimension == atlantis::rhi::SampledTextureDimension::TextureCube ? 6U : 1U;
+      dimension == atlantis::rhi::SampledTextureDimension::TextureCube
+          ? 6U
+          : (dimension == atlantis::rhi::SampledTextureDimension::Texture2DArray ? arrayLayerCount : 1U);
   if (region.mipLevel >= mipLevelCount || region.arrayLayer >= layerCount || region.extent.width == 0 ||
       region.extent.height == 0) {
     return false;
@@ -109,7 +120,7 @@ VulkanSampledTexture::VulkanSampledTexture(VkDevice device, VkImage image, VkDev
                                             VkImageView imageView, atlantis::rhi::Extent2D extent,
                                             atlantis::rhi::SampledTextureFormat format,
                                             atlantis::rhi::SampledTextureDimension dimension,
-                                            std::uint32_t mipLevelCount)
+                                            std::uint32_t mipLevelCount, std::uint32_t arrayLayerCount)
     : device_(device),
       image_(image),
       memory_(memory),
@@ -117,7 +128,8 @@ VulkanSampledTexture::VulkanSampledTexture(VkDevice device, VkImage image, VkDev
       extent_(extent),
       format_(format),
       dimension_(dimension),
-      mipLevelCount_(mipLevelCount) {}
+      mipLevelCount_(mipLevelCount),
+      arrayLayerCount_(dimension == atlantis::rhi::SampledTextureDimension::TextureCube ? 6U : arrayLayerCount) {}
 
 VulkanSampledTexture::~VulkanSampledTexture() {
   vkDestroyImageView(device_, imageView_, nullptr);

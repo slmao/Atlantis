@@ -17,7 +17,8 @@ namespace atlantis::vulkan_backend::detail {
 [[nodiscard]] bool isValidSampledTextureUploadRegion(
     atlantis::rhi::Extent2D textureExtent, atlantis::rhi::SampledTextureFormat format,
     atlantis::rhi::SampledTextureDimension dimension, std::uint32_t mipLevelCount,
-    std::size_t sourceSizeBytes, const atlantis::rhi::SampledTextureUploadRegion& region) noexcept;
+    std::size_t sourceSizeBytes, const atlantis::rhi::SampledTextureUploadRegion& region,
+    std::uint32_t arrayLayerCount = 1u) noexcept;
 
 // Exclusively owns its VkImage, its own individual VkDeviceMemory
 // allocation (device-local, manual -- no VMA, matching every other RHI
@@ -35,7 +36,8 @@ class VulkanSampledTexture final : public atlantis::rhi::SampledTexture {
  public:
   VulkanSampledTexture(VkDevice device, VkImage image, VkDeviceMemory memory, VkImageView imageView,
                         atlantis::rhi::Extent2D extent, atlantis::rhi::SampledTextureFormat format,
-                        atlantis::rhi::SampledTextureDimension dimension, std::uint32_t mipLevelCount);
+                        atlantis::rhi::SampledTextureDimension dimension, std::uint32_t mipLevelCount,
+                        std::uint32_t arrayLayerCount = 1u);
   ~VulkanSampledTexture() override;
 
   VulkanSampledTexture(const VulkanSampledTexture&) = delete;
@@ -47,6 +49,7 @@ class VulkanSampledTexture final : public atlantis::rhi::SampledTexture {
   [[nodiscard]] atlantis::rhi::SampledTextureFormat format() const override { return format_; }
   [[nodiscard]] atlantis::rhi::SampledTextureDimension dimension() const override { return dimension_; }
   [[nodiscard]] std::uint32_t mipLevelCount() const override { return mipLevelCount_; }
+  [[nodiscard]] std::uint32_t arrayLayerCount() const override { return arrayLayerCount_; }
 
   // Exist solely for VulkanCommandList's copyBufferToTexture()/
   // transitionResource()/bindTexture() bodies -- never reached from
@@ -63,6 +66,7 @@ class VulkanSampledTexture final : public atlantis::rhi::SampledTexture {
   atlantis::rhi::SampledTextureFormat format_;
   atlantis::rhi::SampledTextureDimension dimension_;
   std::uint32_t mipLevelCount_;
+  std::uint32_t arrayLayerCount_;
 };
 
 }  // namespace atlantis::vulkan_backend::detail

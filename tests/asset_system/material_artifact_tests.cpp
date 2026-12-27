@@ -180,7 +180,7 @@ TEST_CASE("decodeMaterialArtifact rejects an unknown kind value", "[asset_system
   auto bytes =
       encodeMaterialArtifact(MaterialKind::UnlitTextured, 1ULL, MaterialSamplerFilter::Linear,
                               MaterialSamplerAddressMode::Repeat, kDefaultBaseColorFactor, 1.0f, 1.0f, 0ULL, 0.0f, 0.0f, kDefaultSheenColor, 0.0f, 0.0f, 0.0f);
-  bytes[12] = std::byte{0x07};  // kind's low byte, offset 12: 0 -> 7 (unknown; 6 is PbrTerrainSplat)
+  bytes[12] = std::byte{0x08};  // kind's low byte, offset 12: 0 -> 8 (unknown; 7 is PbrTerrainSplatArray)
   const auto result = decodeMaterialArtifact(bytes);
   REQUIRE(result.isErr());
   CHECK(result.error() == MaterialArtifactDecodeError::UnknownMaterialKind);
@@ -253,6 +253,43 @@ TEST_CASE("kindToField()'s own C4062 protection: each MaterialKind decodes to it
   CHECK(decodedTerrain.value().layerTiling[0] == 0.18f);
   CHECK(decodedTerrain.value().layerTiling[2] == 0.35f);
   CHECK(decodedTerrain.value().heightContrast == 0.2f);
+
+  // Spec 0336: PbrTerrainSplatArray (schema 16, 232 B) round-trip + invalid range rejection.
+  atlantis::asset_system::MaterialAssetData arrMat;
+  arrMat.kind = MaterialKind::PbrTerrainSplatArray;
+  arrMat.textureAsset = 11ULL;
+  arrMat.splatWeightMap1 = 12ULL;
+  arrMat.macroTintMap = 13ULL;
+  arrMat.layerAlbedoHeightArray = 14ULL;
+  arrMat.layerNormalArray = 15ULL;
+  arrMat.layerArmArray = 16ULL;
+  arrMat.layerTiling[0] = 0.15f;
+  arrMat.layerTilingHigh[3] = 0.45f;
+  arrMat.layerCount = 8u;
+  arrMat.heightContrast = 0.18f;
+  arrMat.macroStrength = 0.85f;
+  arrMat.normalStrength = 1.2f;
+  arrMat.antiTileStrength = 0.65f;
+  arrMat.slopeTriplanarStrength = 0.9f;
+  arrMat.slopeTriplanarThreshold = 0.7f;
+  arrMat.slopeLayerIndex = 7u;
+  arrMat.tilingSpace = MaterialTerrainTilingSpace::WorldXz;
+  const auto arrBytes = encodeMaterialArtifact(arrMat);
+  REQUIRE(arrBytes.size() == atlantis::asset_system::kTerrainSplatArrayMaterialArtifactSizeBytes);
+  CHECK(arrBytes[12] == std::byte{0x07});
+  const auto decodedArr = decodeMaterialArtifact(arrBytes);
+  REQUIRE(decodedArr.isOk());
+  CHECK(decodedArr.value().schemaVersion == atlantis::asset_system::kTerrainSplatArrayMaterialArtifactSchemaVersion);
+  CHECK(decodedArr.value().kind == MaterialKind::PbrTerrainSplatArray);
+  CHECK(decodedArr.value().splatWeightMap1 == 12ULL);
+  CHECK(decodedArr.value().layerAlbedoHeightArray == 14ULL);
+  CHECK(decodedArr.value().layerTilingHigh[3] == 0.45f);
+  CHECK(decodedArr.value().layerCount == 8u);
+  CHECK(decodedArr.value().antiTileStrength == 0.65f);
+  CHECK(decodedArr.value().slopeTriplanarStrength == 0.9f);
+  CHECK(decodedArr.value().slopeLayerIndex == 7u);
+  arrMat.slopeLayerIndex = 8u;  // >= layerCount must fail decode
+  CHECK(decodeMaterialArtifact(encodeMaterialArtifact(arrMat)).isErr());
   CHECK(decodedTerrain.value().macroStrength == 0.85f);
   CHECK(decodedTerrain.value().normalStrength == 1.15f);
   CHECK(decodedTerrain.value().tilingSpace == MaterialTerrainTilingSpace::WorldXz);

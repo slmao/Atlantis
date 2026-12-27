@@ -39,10 +39,12 @@ bool receivesAmbientOcclusion(const DrawItem& item, bool localShadow) noexcept {
   if (isTransparentAlphaMode(material.alphaMode()) ||
       material.environmentBinding() != MaterialEnvironmentBinding::Ibl ||
       (material.pushConstantLayout() != MaterialPushConstantLayout::PbrDirectLit &&
-       material.pushConstantLayout() != MaterialPushConstantLayout::PbrTerrainSplat)) {
+       material.pushConstantLayout() != MaterialPushConstantLayout::PbrTerrainSplat &&
+       material.pushConstantLayout() != MaterialPushConstantLayout::PbrTerrainSplatArray)) {
     return false;
   }
-  if (material.pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat) {
+  if (material.pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat ||
+      material.pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplatArray) {
     return true;
   }
   const bool packed = material.metallicRoughnessMap() != nullptr;
@@ -91,6 +93,40 @@ void recordOpaqueMaterial(rhi::CommandList& commands, rhi::Buffer& camera, const
     constants.pbrFactors[1] = material.roughnessFactor();
     constants.pbrFactors[2] = terrain->meshUvTiling ? 1.0f : 0.0f;
     constants.pbrFactors[3] = 0.0f;
+    commands.pushConstant(&constants, sizeof(constants));
+    commands.drawIndexed(item.mesh->indexCount());
+    return;
+  }
+
+  if (material.pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplatArray) {
+    const auto* terrain = material.terrainSplatArray();
+    ATLANTIS_CHECK(terrain != nullptr);
+    commands.bindTexture(1, *material.sampledTexture(), *material.sampler());
+    commands.bindTexture(2, *terrain->splatWeightMap1, *material.sampler());
+    commands.bindTexture(3, *terrain->macroTintMap, *material.sampler());
+    commands.bindTexture(4, *terrain->layerAlbedoHeightArray, *material.sampler());
+    commands.bindTexture(5, *terrain->layerNormalArray, *material.sampler());
+    commands.bindTexture(6, *terrain->layerArmArray, *material.sampler());
+
+    PbrTerrainSplatArrayPushConstants constants{};
+    std::ranges::copy(item.objectToWorld, constants.objectToWorld);
+    packTerrainTilingHalves(terrain->layerTiling, constants.layerTilingHalfPacked);
+    float materialClass = 1.0f;
+    if (material.environmentBinding() == MaterialEnvironmentBinding::Ibl) {
+      materialClass = excludesAmbientOcclusion ? 4.0f : 2.0f;
+    }
+    constants.splatParams[0] = terrain->heightContrast;
+    constants.splatParams[1] = terrain->macroStrength;
+    constants.splatParams[2] = terrain->normalStrength;
+    constants.splatParams[3] = materialClass;
+    constants.terrainFeatures[0] = terrain->antiTileStrength;
+    constants.terrainFeatures[1] = terrain->slopeTriplanarStrength;
+    constants.terrainFeatures[2] = terrain->slopeTriplanarThreshold;
+    constants.terrainFeatures[3] = static_cast<float>(terrain->slopeLayerIndex);
+    constants.pbrFactors[0] = material.metallicFactor();
+    constants.pbrFactors[1] = material.roughnessFactor();
+    constants.pbrFactors[2] = terrain->meshUvTiling ? 1.0f : 0.0f;
+    constants.pbrFactors[3] = static_cast<float>(terrain->layerCount);
     commands.pushConstant(&constants, sizeof(constants));
     commands.drawIndexed(item.mesh->indexCount());
     return;
@@ -463,7 +499,8 @@ bool SceneRenderPipeline::supportsDeferredGi(std::span<const DrawItem> items) no
   return std::ranges::any_of(items, [](const auto& item) {
     return !isTransparentAlphaMode(item.material->alphaMode()) &&
            (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit ||
-            item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat);
+            item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat ||
+            item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplatArray);
   });
 }
 
@@ -479,6 +516,8 @@ std::string SceneRenderPipeline::deferredMaterialShader(const Material& material
     }
     case Layout::PbrTerrainSplat:
       return "deferred/terrain_splat";
+    case Layout::PbrTerrainSplatArray:
+      return "deferred/terrain_splat_array";
     case Layout::ObjectToWorldOnly:
       if (material.isLitTextured()) {
         name = pointReceiver ? "local_shadow/lit_textured" : "lit_textured";
@@ -528,6 +567,7 @@ void SceneRenderPipeline::classifyDeferredAo(DeferredAoDraws& draws, std::span<c
     // alpha-tested geometry, so only visible non-PbrDirectLit passthrough draws need Filtered.
     if (material.pushConstantLayout() != MaterialPushConstantLayout::PbrDirectLit &&
         material.pushConstantLayout() != MaterialPushConstantLayout::PbrTerrainSplat &&
+        material.pushConstantLayout() != MaterialPushConstantLayout::PbrTerrainSplatArray &&
         mayContributeCameraDepth(item, clip)) {
       filteredDepth = true;
     }
@@ -719,6 +759,9 @@ rhi::Pipeline* SceneRenderPipeline::resolveDeferredMotionPipeline(DeferredMotion
         break;
       case MaterialPushConstantLayout::PbrTerrainSplat:
         stride = shaders_.pbrTerrainSplatIbl.layout.strideBytes;
+        break;
+      case MaterialPushConstantLayout::PbrTerrainSplatArray:
+        stride = shaders_.pbrTerrainSplatArrayIbl.layout.strideBytes;
         break;
     }
   }

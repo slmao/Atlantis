@@ -21,14 +21,21 @@ float3 decodeOctahedralNormal(float2 encoded) {
     return normalize(normal);
 }
 
+// Spec 0339 / ADR 0373: bit 3 (+8.0) tags terrain pixels for TerrainBaseBlend while keeping bits 0..2 orthogonal.
+bool isDeferredTerrainClass(float materialClass) {
+    return (uint(materialClass + 0.5) & 8u) != 0u;
+}
+
 // Spec 0336 / ADR 0370 D1: materialClass 5/6/7 encode double-sided thin foliage for base classes 1/2/4.
 bool isDeferredFoliageClass(float materialClass) {
-    return materialClass >= 4.5;
+    uint cls = uint(materialClass + 0.5) & 7u;
+    return cls >= 5u;
 }
 
 float baseDeferredMaterialClass(float materialClass) {
-    if (materialClass == 5.0) return 1.0;
-    if (materialClass == 6.0) return 2.0;
-    if (materialClass == 7.0) return 4.0;
-    return materialClass;
+    uint cls = uint(materialClass + 0.5) & 7u;
+    if (cls == 5u) return 1.0;
+    if (cls == 6u) return 2.0;
+    if (cls == 7u) return 4.0;
+    return float(cls);
 }

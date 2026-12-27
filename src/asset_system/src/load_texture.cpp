@@ -57,7 +57,8 @@ atlantis::Result<TextureAssetData, TextureLoadError> decodeLoadedTexture(
   }
   if (artifact.width != metadata.width || artifact.height != metadata.height ||
       artifact.colorSpace != metadata.format || artifact.layout != metadata.layout ||
-      artifact.mipCount != metadata.mipCount) {
+      artifact.mipCount != metadata.mipCount || artifact.isArray != metadata.isArray ||
+      artifact.arrayLayers != metadata.arrayLayers) {
     return ResultT::Err(TextureLoadError::MetadataArtifactMismatch);
   }
 
@@ -74,6 +75,8 @@ atlantis::Result<TextureAssetData, TextureLoadError> decodeLoadedTexture(
   data.colorSpace = artifact.colorSpace;
   data.layout = artifact.layout;
   data.mipCount = artifact.mipCount;
+  data.isArray = artifact.isArray;
+  data.arrayLayers = artifact.arrayLayers;
   data.pixelBytes = std::move(artifact.pixelBytes);
   return ResultT::Ok(std::move(data));
 }

@@ -111,10 +111,42 @@ TEST_CASE("parseTextureMetadata rejects the retired v1 and v2 versions", "[asset
 
 TEST_CASE("parseTextureMetadata rejects an unknown metadata version", "[asset_system]") {
   std::string text = makeV3Text();
-  text.replace(text.find("version: 4"), sizeof("version: 4") - 1, "version: 5");
+  text.replace(text.find("version: 4"), sizeof("version: 4") - 1, "version: 6");
   const auto result = parseTextureMetadata(text);
   REQUIRE(result.isErr());
   CHECK(result.error() == MetadataParseError::UnknownMetadataVersion);
+}
+
+TEST_CASE("TextureMetadata v5 array round-trips array_layers and rejects invalid bounds", "[asset_system][array]") {
+  TextureMetadata meta{};
+  meta.assetGuid = parseAssetGuid("01234567-89ab-4def-8123-456789abcdef").value();
+  meta.assetId = AssetId{1};
+  meta.sourceLogicalPath = "textures/terrain_array.texarray.txt";
+  meta.width = 64;
+  meta.height = 64;
+  meta.format = TextureColorSpace::Srgb;
+  meta.layout = TextureDataLayout::Bc7;
+  meta.mipCount = 7;
+  meta.channelsInFile = 4;
+  meta.arrayLayers = 8;
+
+  const std::string text = serializeTextureMetadata(meta);
+  CHECK(text.find("atlantis_texture_metadata_version: 5\n") == 0);
+  CHECK(text.find("array_layers: 8\n") != std::string::npos);
+
+  const auto parsed = parseTextureMetadata(text);
+  REQUIRE(parsed.isOk());
+  CHECK(parsed.value().arrayLayers == 8);
+  CHECK(parsed.value().layout == TextureDataLayout::Bc7);
+  CHECK(parsed.value().mipCount == 7);
+
+  std::string badZero = text;
+  badZero.replace(badZero.find("array_layers: 8"), sizeof("array_layers: 8") - 1, "array_layers: 0");
+  CHECK(parseTextureMetadata(badZero).isErr());
+
+  std::string badOver = text;
+  badOver.replace(badOver.find("array_layers: 8"), sizeof("array_layers: 8") - 1, "array_layers: 65");
+  CHECK(parseTextureMetadata(badOver).isErr());
 }
 
 TEST_CASE("parseTextureMetadata rejects a field name mismatch", "[asset_system]") {

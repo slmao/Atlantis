@@ -417,3 +417,51 @@ TEST_CASE("Spec 0329: runCookCommand routes windows/linux to BC7, android/macos/
     CHECK(runCookCommand(req) != 0);
   }
 }
+
+TEST_CASE("Spec 0336: cook-texture-array packs uniform slices into .atex v6 + metadata v5 and rejects mismatched sizes",
+          "[asset_cooker][texture][spec0336]") {
+  using atlantis::asset_system::decodeTextureArtifact;
+  using atlantis::asset_system::kArrayTextureArtifactSchemaVersion;
+  using atlantis::asset_system::parseTextureMetadata;
+  using atlantis::asset_system::peekTextureArtifactHeader;
+  using atlantis::asset_system::TextureDataLayout;
+  using atlantis::tools::asset_cooker::parseCookArguments;
+
+  const fs::path png64 = ATLANTIS_TEST_4ALIGNED_PNG_PATH;
+  const fs::path png2 = fixturePath("tiny_rgba.png");
+  TempDirGuard dir("cook_tex_array");
+  const fs::path outAtex = dir.path / "terrain.atex";
+  const fs::path outMeta = dir.path / "terrain.atex.meta.txt";
+
+  CookCommandRequest req;
+  std::ostringstream err;
+  const std::string inputs = png64.generic_string() + "," + png64.generic_string() + "," + png64.generic_string();
+  REQUIRE(parseCookArguments({"cook-texture-array", "--inputs", inputs, "--color-space", "srgb", "--texture-format",
+                              "bc7", "--generate-mips", "on", "--guid", "11111111-1111-4111-8111-111111111111",
+                              "--logical-path", "textures/terrain_array.texarray.txt", "--out-artifact",
+                              outAtex.generic_string(), "--out-meta", outMeta.generic_string()},
+                             req, err));
+  REQUIRE(runCookCommand(req) == 0);
+
+  const std::string raw = readFileText(outAtex);
+  std::vector<std::byte> bytes(raw.size());
+  for (std::size_t i = 0; i < raw.size(); ++i) bytes[i] = static_cast<std::byte>(static_cast<unsigned char>(raw[i]));
+  const auto peek = peekTextureArtifactHeader(bytes);
+  const auto dec = decodeTextureArtifact(bytes);
+  const auto meta = parseTextureMetadata(readFileText(outMeta));
+  REQUIRE(peek.isOk());
+  REQUIRE(dec.isOk());
+  REQUIRE(meta.isOk());
+  CHECK(peek.value().schemaVersion == kArrayTextureArtifactSchemaVersion);
+  CHECK(dec.value().isArray);
+  CHECK(dec.value().arrayLayers == 3U);
+  CHECK(dec.value().layout == TextureDataLayout::Bc7);
+  CHECK(dec.value().mipCount == 7U);
+  CHECK(meta.value().isArray);
+  CHECK(meta.value().arrayLayers == 3U);
+
+  // Mismatched slice dimensions must fail cleanly.
+  CookCommandRequest badReq = req;
+  badReq.arrayInputs = {png64.generic_string(), png2.generic_string()};
+  CHECK(runCookCommand(badReq) != 0);
+}

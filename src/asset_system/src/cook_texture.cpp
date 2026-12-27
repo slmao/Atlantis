@@ -71,7 +71,7 @@ namespace fs = std::filesystem;
     const std::uint8_t* pixelBytes, std::size_t pixelByteCount, std::uint32_t width, std::uint32_t height,
     std::uint32_t mipCount, std::int32_t channelsInFile, TextureColorSpace colorSpace, TextureDataLayout layout,
     const std::string& normalizedLogicalPath, const AssetGuid& assetGuid, const fs::path& artifactOutputPath,
-    const fs::path& metadataOutputPath);
+    const fs::path& metadataOutputPath, bool isArray = false, std::uint32_t arrayLayers = 1);
 
 atlantis::Result<std::monostate, TextureCookError> cookTexture(const std::uint8_t* pixelBytes, std::uint32_t width,
                                                                  std::uint32_t height, std::int32_t channelsInFile,
@@ -193,17 +193,61 @@ atlantis::Result<std::monostate, TextureCookError> cookTextureAstc4x4(
                              metadataOutputPath);
 }
 
+atlantis::Result<std::monostate, TextureCookError> cookTextureArray(
+    const std::uint8_t* pixelBytes, std::size_t pixelByteCount, std::uint32_t width, std::uint32_t height,
+    std::uint32_t arrayLayers, std::uint32_t mipCount, std::int32_t channelsInFile, TextureColorSpace colorSpace,
+    TextureDataLayout layout, const std::string& logicalPathInput, const AssetGuid& assetGuid,
+    const std::filesystem::path& artifactOutputPath, const std::filesystem::path& metadataOutputPath) {
+  using ResultT = atlantis::Result<std::monostate, TextureCookError>;
+
+  const auto normalizedResult = normalizeLogicalPath(logicalPathInput);
+  if (normalizedResult.isErr()) return ResultT::Err(TextureCookError::LogicalPathInvalid);
+  if (width == 0 || height == 0) return ResultT::Err(TextureCookError::ZeroDimension);
+  if (width > kMaxTextureDimension || height > kMaxTextureDimension) {
+    return ResultT::Err(TextureCookError::DimensionExceedsMaximum);
+  }
+  if (arrayLayers == 0 || arrayLayers > kMaxTextureArrayLayers) {
+    return ResultT::Err(TextureCookError::InvalidArrayLayerCount);
+  }
+  if (layout == TextureDataLayout::LookLutRgba16Float) {
+    return ResultT::Err(TextureCookError::InvalidLookLut);
+  }
+  if ((layout == TextureDataLayout::Bc7 || layout == TextureDataLayout::Astc4x4) &&
+      (width % 4 != 0 || height % 4 != 0)) {
+    return ResultT::Err(TextureCookError::NonAlignedDimensions);
+  }
+  if (mipCount == 0 || mipCount > fullMipChainLength(width, height)) {
+    return ResultT::Err(TextureCookError::InvalidMipCount);
+  }
+  const std::uint64_t perLayerBytes = textureMipChainByteCount(width, height, layout, mipCount);
+  if (perLayerBytes > std::numeric_limits<std::uint64_t>::max() / arrayLayers) {
+    return ResultT::Err(TextureCookError::SourceOverflow);
+  }
+  const std::uint64_t expectedBytes = perLayerBytes * arrayLayers;
+  if (expectedBytes > static_cast<std::uint64_t>(std::numeric_limits<std::uint32_t>::max())) {
+    return ResultT::Err(TextureCookError::SourceOverflow);
+  }
+  if (static_cast<std::uint64_t>(pixelByteCount) != expectedBytes) {
+    return ResultT::Err(TextureCookError::BlockDataSizeMismatch);
+  }
+  return cookTextureInternal(pixelBytes, pixelByteCount, width, height, mipCount, channelsInFile, colorSpace, layout,
+                             normalizedResult.value(), assetGuid, artifactOutputPath, metadataOutputPath, true,
+                             arrayLayers);
+}
+
 atlantis::Result<std::monostate, TextureCookError> cookTextureInternal(
     const std::uint8_t* pixelBytes, std::size_t pixelByteCount, std::uint32_t width, std::uint32_t height,
     std::uint32_t mipCount, std::int32_t channelsInFile, TextureColorSpace colorSpace, TextureDataLayout layout,
     const std::string& normalizedLogicalPath, const AssetGuid& assetGuid, const fs::path& artifactOutputPath,
-    const fs::path& metadataOutputPath) {
+    const fs::path& metadataOutputPath, bool isArray, std::uint32_t arrayLayers) {
   using ResultT = atlantis::Result<std::monostate, TextureCookError>;
   ATLANTIS_CHECK_MSG(assetGuid != AssetGuid{}, "cookTexture(): the asset GUID must not be nil");
 
   const AssetId assetId = assetKey(assetGuid);
   const std::vector<std::byte> artifactBytes =
-      encodeTextureArtifact(width, height, colorSpace, layout, mipCount, pixelBytes, pixelByteCount);
+      isArray ? encodeTextureArrayArtifact(width, height, arrayLayers, colorSpace, layout, mipCount, pixelBytes,
+                                           pixelByteCount)
+              : encodeTextureArtifact(width, height, colorSpace, layout, mipCount, pixelBytes, pixelByteCount);
 
   TextureMetadata metadata;
   metadata.assetGuid = assetGuid;
@@ -215,6 +259,8 @@ atlantis::Result<std::monostate, TextureCookError> cookTextureInternal(
   metadata.layout = layout;
   metadata.mipCount = mipCount;
   metadata.channelsInFile = channelsInFile;
+  metadata.isArray = isArray;
+  metadata.arrayLayers = isArray ? arrayLayers : 1;
   const std::string metadataText = serializeTextureMetadata(metadata);
 
   if (!writeBytesAtomically(artifactOutputPath, reinterpret_cast<const char*>(artifactBytes.data()),

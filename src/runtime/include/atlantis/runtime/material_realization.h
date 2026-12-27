@@ -114,16 +114,25 @@ struct RealizedMaterialCandidate {
   std::unique_ptr<atlantis::rhi::SampledTexture> newLayerArmTexture;
   std::optional<std::unique_ptr<atlantis::rhi::Buffer>> layerArmStagingBuffer;
   std::vector<atlantis::rhi::SampledTextureUploadRegion> layerArmUploadRegions;
+  // Spec 0336: optional second 4-channel weight map (layers 4..7) for PbrTerrainSplatArray.
+  atlantis::asset_system::AssetId splatWeight1TextureAssetId = 0;
+  std::unique_ptr<atlantis::rhi::SampledTexture> newSplatWeight1Texture;
+  std::optional<std::unique_ptr<atlantis::rhi::Buffer>> splatWeight1StagingBuffer;
+  std::vector<atlantis::rhi::SampledTextureUploadRegion> splatWeight1UploadRegions;
   std::unique_ptr<atlantis::rhi::Sampler> sampler;                       // always new -- keyed per material
   std::unique_ptr<atlantis::renderer::Material> material;                // always new -- keyed per material
 };
 
-// Spec 0313 / ADR 0347: optional terrain splat shader bundle threaded to material realization.
+// Spec 0313 / 0336: optional terrain splat shader bundle threaded to material realization.
 struct TerrainSplatShaderSet {
   const atlantis::rhi::VertexInputLayout* vertexInputLayout = nullptr;
   const std::vector<std::uint32_t>* vertexSpirv = nullptr;
   const std::vector<std::uint32_t>* iblFragmentSpirv = nullptr;
   const std::vector<std::uint32_t>* directLitFragmentSpirv = nullptr;
+  const atlantis::rhi::VertexInputLayout* arrayVertexInputLayout = nullptr;
+  const std::vector<std::uint32_t>* arrayVertexSpirv = nullptr;
+  const std::vector<std::uint32_t>* arrayIblFragmentSpirv = nullptr;
+  const std::vector<std::uint32_t>* arrayDirectLitFragmentSpirv = nullptr;
 };
 
 // Step 2 of Spec 0018 D8: attempts one material's own full realization
@@ -264,7 +273,8 @@ struct TerrainSplatShaderSet {
     const atlantis::asset_system::TextureAssetData* macroTintTextureData = nullptr,
     const atlantis::asset_system::TextureAssetData* layerAlbedoHeightTextureData = nullptr,
     const atlantis::asset_system::TextureAssetData* layerNormalTextureData = nullptr,
-    const atlantis::asset_system::TextureAssetData* layerArmTextureData = nullptr
+    const atlantis::asset_system::TextureAssetData* layerArmTextureData = nullptr,
+    const atlantis::asset_system::TextureAssetData* splatWeight1TextureData = nullptr
     );
 
 // Step 1 of Spec 0018 D8: the pending set is a pure function of current

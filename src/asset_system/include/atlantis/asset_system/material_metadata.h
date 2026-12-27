@@ -73,6 +73,17 @@ struct MaterialMetadata {
   float macroStrength = 1.0f;
   float normalStrength = 1.0f;
   MaterialTerrainTilingSpace tilingSpace = MaterialTerrainTilingSpace::WorldXz;
+  // Spec 0336 / ADR 0370: PbrTerrainSplatArray metadata fields (metadata v16, inert on v9..v15).
+  AssetId splatWeightMap1 = 0;
+  AssetId layerAlbedoHeightArray = 0;
+  AssetId layerNormalArray = 0;
+  AssetId layerArmArray = 0;
+  float layerTilingHigh[4] = {0.2f, 0.2f, 0.2f, 0.2f};
+  std::uint32_t layerCount = 4;
+  float antiTileStrength = 0.0f;
+  float slopeTriplanarStrength = 0.0f;
+  float slopeTriplanarThreshold = 0.72f;
+  std::uint32_t slopeLayerIndex = 0;
 };
 
 [[nodiscard]] atlantis::Result<MaterialMetadata, MetadataParseError> parseMaterialMetadata(std::string_view text);

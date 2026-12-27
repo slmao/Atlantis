@@ -216,7 +216,10 @@ enum class SampledTextureFormat {
 enum class SampledTextureDimension {
   Texture2D,
   TextureCube,
+  Texture2DArray,  // Spec 0336 / ADR 0370: hardware 2D array with per-slice mip chains.
 };
+
+inline constexpr std::uint32_t kMaxSampledTextureArrayLayers = 64u;
 
 // Minification/magnification filter. MipFilter below independently
 // selects filtering between mip levels (Spec 0025/P2).
@@ -285,6 +288,7 @@ struct SampledTextureCreateParams {
   SampledTextureFormat format = SampledTextureFormat::Rgba8Unorm;
   SampledTextureDimension dimension = SampledTextureDimension::Texture2D;
   std::uint32_t mipLevelCount = 1;
+  std::uint32_t arrayLayerCount = 1;  // Spec 0336: active layer count for Texture2DArray (1..64).
   // Spec 0059 / ADR-0115 D5: a human-readable name for debuggers (RenderDoc) and
   // validation messages. Diagnostic only: copied by the backend at creation, ignored
   // when empty or when the backend has no debug naming, and not part of operator==

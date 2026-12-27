@@ -420,3 +420,39 @@ TEST_CASE("Spec 0329: .atex v5 ASTC 4x4 round-trips single/full mip chains and r
   REQUIRE(badLayoutRes.isErr());
   CHECK(badLayoutRes.error() == TextureArtifactDecodeError::UnknownDataLayout);
 }
+
+TEST_CASE("Spec 0336: .atex schema v6 Texture2DArray round-trips RGBA8, BC7, and ASTC4x4 slices",
+          "[asset_system][texture][spec0336]") {
+  for (const TextureDataLayout layout :
+       {TextureDataLayout::Rgba8, TextureDataLayout::Bc7, TextureDataLayout::Astc4x4}) {
+    const std::uint32_t w = 8U, h = 8U, mips = 4U, layers = 8U;
+    const auto slice = makeChainBytes(w, h, layout, mips);
+    std::vector<std::uint8_t> all;
+    all.reserve(slice.size() * layers);
+    for (std::uint32_t l = 0; l < layers; ++l) {
+      for (std::uint8_t b : slice) all.push_back(static_cast<std::uint8_t>(b ^ l));
+    }
+    const auto encoded = encodeTextureArrayArtifact(w, h, layers, TextureColorSpace::Srgb, layout, mips, all.data(),
+                                                    all.size());
+    REQUIRE(encoded.size() == atlantis::asset_system::kArrayTextureArtifactHeaderSizeBytes + all.size());
+    const auto peeked = peekTextureArtifactHeader(encoded);
+    REQUIRE(peeked.isOk());
+    CHECK(peeked.value().schemaVersion == atlantis::asset_system::kArrayTextureArtifactSchemaVersion);
+    const auto decoded = decodeTextureArtifact(encoded);
+    REQUIRE(decoded.isOk());
+    CHECK(decoded.value().isArray);
+    CHECK(decoded.value().arrayLayers == layers);
+    CHECK(decoded.value().layout == layout);
+    CHECK(decoded.value().mipCount == mips);
+    CHECK(decoded.value().pixelBytes == all);
+  }
+
+  // Reject array_layers = 0 and > 64.
+  const std::vector<std::uint8_t> onePx(4 * 4 * 4, 0x55);
+  auto badZero = encodeTextureArrayArtifact(4, 4, 1, TextureColorSpace::Unorm, TextureDataLayout::Rgba8, 1,
+                                            onePx.data(), onePx.size());
+  writeU32(badZero, 40, 0);
+  CHECK(decodeTextureArtifact(badZero).error() == TextureArtifactDecodeError::UnsupportedArrayLayerCount);
+  writeU32(badZero, 40, 65);
+  CHECK(decodeTextureArtifact(badZero).error() == TextureArtifactDecodeError::UnsupportedArrayLayerCount);
+}

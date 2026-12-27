@@ -108,6 +108,18 @@ constexpr std::array kMaterialFields{
     primitive(kMaterial, "macroStrength", PrimitiveKind::Float32, kData, offsetof(M, macroStrength)),
     primitive(kMaterial, "normalStrength", PrimitiveKind::Float32, kData, offsetof(M, normalStrength)),
     enumField(kMaterial, "tilingSpace", kTerrainTilingSpace, offsetof(M, tilingSpace)),
+    primitive(kMaterial, "splatWeightMap1", PrimitiveKind::UInt64, kAssetRef, offsetof(M, splatWeightMap1)),
+    primitive(kMaterial, "layerAlbedoHeightArray", PrimitiveKind::UInt64, kAssetRef,
+              offsetof(M, layerAlbedoHeightArray)),
+    primitive(kMaterial, "layerNormalArray", PrimitiveKind::UInt64, kAssetRef, offsetof(M, layerNormalArray)),
+    primitive(kMaterial, "layerArmArray", PrimitiveKind::UInt64, kAssetRef, offsetof(M, layerArmArray)),
+    primitive(kMaterial, "layerTilingHigh", PrimitiveKind::Vec4Float32, kData, offsetof(M, layerTilingHigh)),
+    primitive(kMaterial, "layerCount", PrimitiveKind::UInt64, kData, offsetof(M, layerCount)),
+    primitive(kMaterial, "antiTileStrength", PrimitiveKind::Float32, kData, offsetof(M, antiTileStrength)),
+    primitive(kMaterial, "slopeTriplanarStrength", PrimitiveKind::Float32, kData, offsetof(M, slopeTriplanarStrength)),
+    primitive(kMaterial, "slopeTriplanarThreshold", PrimitiveKind::Float32, kData,
+              offsetof(M, slopeTriplanarThreshold)),
+    primitive(kMaterial, "slopeLayerIndex", PrimitiveKind::UInt64, kData, offsetof(M, slopeLayerIndex)),
 };
 
 constexpr std::array kMaterialKindConstants{
@@ -115,6 +127,7 @@ constexpr std::array kMaterialKindConstants{
     constant("PbrDirectLit", MaterialKind::PbrDirectLit),   constant("PbrClearcoat", MaterialKind::PbrClearcoat),
     constant("PbrSheen", MaterialKind::PbrSheen),           constant("PbrAnisotropic", MaterialKind::PbrAnisotropic),
     constant("PbrTerrainSplat", MaterialKind::PbrTerrainSplat),
+    constant("PbrTerrainSplatArray", MaterialKind::PbrTerrainSplatArray),
 };
 
 constexpr std::array kTerrainTilingSpaceConstants{
@@ -321,7 +334,7 @@ constexpr std::array kShadowPcfSwitchConstants{
 };
 
 constexpr std::array kAssetSystemSchema{
-    structType(kMaterial, kMaterialFields, 3),
+    structType(kMaterial, kMaterialFields, 4),
     enumType(kMaterialKind, kMaterialKindConstants),
     enumType(kAlphaMode, kAlphaModeConstants),
     enumType(kSamplerFilter, kSamplerFilterConstants),

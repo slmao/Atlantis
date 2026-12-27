@@ -78,6 +78,13 @@ namespace atlantis::asset_system {
     const AssetGuid& assetGuid, const std::filesystem::path& artifactOutputPath,
     const std::filesystem::path& metadataOutputPath);
 
+// Spec 0336 R2: Texture2DArray cooker (.atex schema v6, 1..64 slices stored contiguously).
+[[nodiscard]] atlantis::Result<std::monostate, TextureCookError> cookTextureArray(
+    const std::uint8_t* pixelBytes, std::size_t pixelByteCount, std::uint32_t width, std::uint32_t height,
+    std::uint32_t arrayLayers, std::uint32_t mipCount, std::int32_t channelsInFile, TextureColorSpace colorSpace,
+    TextureDataLayout layout, const std::string& logicalPathInput, const AssetGuid& assetGuid,
+    const std::filesystem::path& artifactOutputPath, const std::filesystem::path& metadataOutputPath);
+
 // Cook the fixed-size, unit-domain display-linear table of Spec 0172.
 [[nodiscard]] Result<std::monostate, TextureCookError> cookLookLut(
     std::string_view source, const std::string& logicalPath, const AssetGuid& assetGuid,

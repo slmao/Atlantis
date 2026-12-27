@@ -772,7 +772,8 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
   // distinguished only by environmentBinding() (None vs Ibl), which
   // already drove the texture(2)/texture(3) binds immediately above.
   if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit ||
-      item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat) {
+      item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat ||
+      item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplatArray) {
     const std::uint32_t shadowBinding =
         item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 4U : 2U;
     cmd.bindTexture(shadowBinding, shadowMap, shadowMapSampler);
@@ -784,6 +785,15 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
     cmd.bindTexture(baseBinding + 1U, *terrain->layerAlbedoHeightAtlas, *item.material->sampler());
     cmd.bindTexture(baseBinding + 2U, *terrain->layerNormalAtlas, *item.material->sampler());
     cmd.bindTexture(baseBinding + 3U, *terrain->layerArmAtlas, *item.material->sampler());
+  }
+  if (const auto* terrainArr = item.material->terrainSplatArray()) {
+    const std::uint32_t baseBinding =
+        item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 5U : 3U;
+    cmd.bindTexture(baseBinding + 0U, *terrainArr->splatWeightMap1, *item.material->sampler());
+    cmd.bindTexture(baseBinding + 1U, *terrainArr->macroTintMap, *item.material->sampler());
+    cmd.bindTexture(baseBinding + 2U, *terrainArr->layerAlbedoHeightArray, *item.material->sampler());
+    cmd.bindTexture(baseBinding + 3U, *terrainArr->layerNormalArray, *item.material->sampler());
+    cmd.bindTexture(baseBinding + 4U, *terrainArr->layerArmArray, *item.material->sampler());
   }
   // Plan 0029 Section P14 (ADR-0074 Section 2): the normal-map
   // binding, at the same conditional-index pattern the shadow map
@@ -940,6 +950,28 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
       cmd.pushConstant(&payload, sizeof(payload));
       break;
     }
+    case MaterialPushConstantLayout::PbrTerrainSplatArray: {
+      const auto* terrain = item.material->terrainSplatArray();
+      ATLANTIS_CHECK(terrain != nullptr);
+      PbrTerrainSplatArrayPushConstants payload{};
+      std::copy(item.objectToWorld.begin(), item.objectToWorld.end(), std::begin(payload.objectToWorld));
+      packTerrainTilingHalves(terrain->layerTiling, payload.layerTilingHalfPacked);
+      payload.splatParams[0] = terrain->heightContrast;
+      payload.splatParams[1] = terrain->macroStrength;
+      payload.splatParams[2] = terrain->normalStrength;
+      payload.splatParams[3] =
+          item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 2.0f : 1.0f;
+      payload.terrainFeatures[0] = terrain->antiTileStrength;
+      payload.terrainFeatures[1] = terrain->slopeTriplanarStrength;
+      payload.terrainFeatures[2] = terrain->slopeTriplanarThreshold;
+      payload.terrainFeatures[3] = static_cast<float>(terrain->slopeLayerIndex);
+      payload.pbrFactors[0] = item.material->metallicFactor();
+      payload.pbrFactors[1] = item.material->roughnessFactor();
+      payload.pbrFactors[2] = terrain->meshUvTiling ? 1.0f : 0.0f;
+      payload.pbrFactors[3] = static_cast<float>(terrain->layerCount);
+      cmd.pushConstant(&payload, sizeof(payload));
+      break;
+    }
   }
   cmd.drawIndexed(item.mesh->indexCount());
 }
@@ -990,7 +1022,8 @@ void drawInstancedBatch(rhi::CommandList& cmd, rhi::Pipeline& instancedPipeline,
       break;
   }
   if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit ||
-      item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat) {
+      item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat ||
+      item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplatArray) {
     const std::uint32_t shadowBinding =
         item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 4U : 2U;
     cmd.bindTexture(shadowBinding, shadowMap, shadowMapSampler);
@@ -1002,6 +1035,15 @@ void drawInstancedBatch(rhi::CommandList& cmd, rhi::Pipeline& instancedPipeline,
     cmd.bindTexture(baseBinding + 1U, *terrain->layerAlbedoHeightAtlas, *item.material->sampler());
     cmd.bindTexture(baseBinding + 2U, *terrain->layerNormalAtlas, *item.material->sampler());
     cmd.bindTexture(baseBinding + 3U, *terrain->layerArmAtlas, *item.material->sampler());
+  }
+  if (const auto* terrainArr = item.material->terrainSplatArray()) {
+    const std::uint32_t baseBinding =
+        item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 5U : 3U;
+    cmd.bindTexture(baseBinding + 0U, *terrainArr->splatWeightMap1, *item.material->sampler());
+    cmd.bindTexture(baseBinding + 1U, *terrainArr->macroTintMap, *item.material->sampler());
+    cmd.bindTexture(baseBinding + 2U, *terrainArr->layerAlbedoHeightArray, *item.material->sampler());
+    cmd.bindTexture(baseBinding + 3U, *terrainArr->layerNormalArray, *item.material->sampler());
+    cmd.bindTexture(baseBinding + 4U, *terrainArr->layerArmArray, *item.material->sampler());
   }
   if (item.material->normalMapTexture() != nullptr) {
     std::uint32_t normalMapBinding = 0;
@@ -1118,6 +1160,7 @@ void drawInstancedBatch(rhi::CommandList& cmd, rhi::Pipeline& instancedPipeline,
       break;
     }
     case MaterialPushConstantLayout::PbrTerrainSplat:
+    case MaterialPushConstantLayout::PbrTerrainSplatArray:
       ATLANTIS_CHECK_MSG(false, "PbrTerrainSplat materials are never instanced or skinned");
       break;
   }
@@ -1433,6 +1476,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   const std::size_t opaqueProbeResourceBase = bloomResourceBase;
   std::array<render_graph::ResourceHandle, 3> deferredRecords{};
   std::optional<render_graph::PassHandle> deferredResolvePass;
+  std::optional<std::size_t> terrainBaseBlendResourceIndex;
+  std::size_t resolvedSurfaceRecordIdx = opaqueProbeResourceBase + 0U;
   if (opaqueProbe) {
     const auto resolve = builder.declarePass("DeferredResolve");
     deferredResolvePass = resolve;
@@ -1441,17 +1486,51 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     for (std::size_t index = 0; index < names.size(); ++index) {
       const auto resource = builder.declareResource(names[index]);
       builder.writes(drawPass, resource, rhi::ResourceState::ColorAttachmentOutput);
-      builder.reads(resolve, resource, rhi::ResourceState::ShaderRead);
       deferredRecords[index] = resource;
       transientHdrCandidates.push_back({opaqueProbeResourceBase + index, std::nullopt, opaqueProbe->records[index]});
+    }
+    bloomResourceBase += names.size();
+
+    if (opaqueProbe->terrainBaseBlend != nullptr) {
+      const std::size_t blendedIdx = bloomResourceBase++;
+      terrainBaseBlendResourceIndex = blendedIdx;
+      resolvedSurfaceRecordIdx = blendedIdx;
+      const auto blendedSurface = builder.declareResource("opaque_surface_blended");
+      const auto blendPass = builder.declarePass("TerrainBaseBlend");
+      // Untagged ordering edge onto opaque_surface enables in-place AttachmentLoad::Load + AlphaBlend.
+      builder.reads(blendPass, deferredRecords[0]);
+      builder.reads(blendPass, depthResource, rhi::ResourceState::ShaderRead);
+      builder.reads(blendPass, deferredRecords[1], rhi::ResourceState::ShaderRead);
+      builder.reads(blendPass, deferredRecords[2], rhi::ResourceState::ShaderRead);
+      builder.writes(blendPass, blendedSurface, rhi::ResourceState::ColorAttachmentOutput);
+      const auto* tb = opaqueProbe->terrainBaseBlend;
+      builder.setExecute(blendPass, [&, tb, opaqueProbeResourceBase](rhi::CommandList& cmd) {
+        cmd.bindPipeline(tb->pipeline);
+        cmd.bindUniformBuffer(cameraUniformBuffer);
+        cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+        cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+        cmd.bindDepthTexture(1, depthTarget, opaqueProbe->recordSampler);
+        cmd.bindTexture(2, resolveHdr(opaqueProbeResourceBase + 2U, opaqueProbe->records[2]), opaqueProbe->recordSampler);
+        cmd.bindTexture(3, resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]), opaqueProbe->recordSampler);
+        cmd.bindTexture(4, tb->heightMap, tb->linearSampler);
+        cmd.bindTexture(5, tb->albedoMap, tb->linearSampler);
+        cmd.pushConstant(&tb->constants, sizeof(tb->constants));
+        cmd.drawIndexed(3);
+      });
+      transientHdrCandidates.push_back({blendedIdx, opaqueProbeResourceBase + 0U, opaqueProbe->records[0]});
+      deferredRecords[0] = blendedSurface;
+    }
+
+    for (std::size_t index = 0; index < deferredRecords.size(); ++index) {
+      builder.reads(resolve, deferredRecords[index], rhi::ResourceState::ShaderRead);
     }
     builder.reads(resolve, depthResource, rhi::ResourceState::ShaderRead);
     builder.reads(resolve, shadowMapResource, rhi::ResourceState::ShaderRead);
     if (opaqueProbeAtlas) builder.reads(resolve, *opaqueProbeAtlas, rhi::ResourceState::ShaderRead);
     builder.writes(resolve, hdrResource, rhi::ResourceState::ColorAttachmentOutput);
-    builder.setExecute(resolve, [&, opaqueProbeResourceBase](rhi::CommandList& cmd) {
+    builder.setExecute(resolve, [&, opaqueProbeResourceBase, resolvedSurfaceRecordIdx](rhi::CommandList& cmd) {
       const std::array<const rhi::HdrColorTarget*, 3> resolvedRecs{
-          &resolveHdr(opaqueProbeResourceBase + 0U, opaqueProbe->records[0]),
+          &resolveHdr(resolvedSurfaceRecordIdx, opaqueProbe->records[0]),
           &resolveHdr(opaqueProbeResourceBase + 1U, opaqueProbe->records[1]),
           &resolveHdr(opaqueProbeResourceBase + 2U, opaqueProbe->records[2]),
       };
@@ -1461,7 +1540,6 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                              opaqueProbe->aoReceivers.empty() ? nullptr : ambientOcclusion, blackSkyBackground,
                              &resolvedRecs);
     });
-    bloomResourceBase += names.size();
   }
   const bool runMotionVectors =
       opaqueProbe && opaqueProbe->motionVectors != nullptr && !opaqueProbe->motionVectors->draws.empty();
@@ -1908,7 +1986,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         if (isBlended(item)) break;
         const auto layout = item.material->pushConstantLayout();
         if (layout == MaterialPushConstantLayout::PbrDirectLit ||
-            layout == MaterialPushConstantLayout::PbrTerrainSplat) {
+            layout == MaterialPushConstantLayout::PbrTerrainSplat ||
+            layout == MaterialPushConstantLayout::PbrTerrainSplatArray) {
           const bool excluded = !opaqueProbe->aoReceivers.empty() && !opaqueProbe->aoReceivers[index];
           rhi::Pipeline* skinPipeline =
               (layout == MaterialPushConstantLayout::PbrDirectLit && item.skinBuffer != nullptr && skinning &&
@@ -1990,7 +2069,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
               const auto& nextItem = drawItems[nextIdx];
               if (isBlended(nextItem)) break;
               if (nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit ||
-                  nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat) break;
+                  nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat ||
+                  nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplatArray) break;
               if (nextIdx >= skinning->mainPipelinesByDrawItem.size() ||
                   skinning->mainPipelinesByDrawItem[nextIdx] != skinPipeline) {
                 break;
@@ -2024,7 +2104,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
               const auto& nextItem = drawItems[nextIdx];
               if (isBlended(nextItem) || nextItem.skinBuffer != nullptr) break;
               if (nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit ||
-                  nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat) break;
+                  nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplat ||
+                  nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrTerrainSplatArray) break;
               if (nextIdx >= instancing->mainPipelinesByDrawItem.size() ||
                   instancing->mainPipelinesByDrawItem[nextIdx] != instPipeline) {
                 break;
@@ -3568,6 +3649,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       bindings.push_back({.resource = compileResult.value().resourceAt(opaqueProbeResourceBase + i),
                           .colorClear = {0, 0, 0, 0}, .hdrColorTarget = opaqueProbe->records[i],
                           .finalState = std::nullopt});
+    }
+    if (terrainBaseBlendResourceIndex.has_value()) {
+      bindings.push_back({.resource = compileResult.value().resourceAt(*terrainBaseBlendResourceIndex),
+                          .hdrColorTarget = opaqueProbe->records[0],
+                          .finalState = std::nullopt,
+                          .load = rhi::AttachmentLoad::Load});
     }
   }
   if (runMotionVectors) {
