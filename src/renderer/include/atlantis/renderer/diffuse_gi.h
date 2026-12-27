@@ -190,10 +190,12 @@ struct RomaRotatePush {
   std::uint32_t resolution = 128;
   std::uint32_t wordsPerColumn = 4;
   std::uint32_t axisMask = 0xFFFFU;
-  std::uint32_t flags = 1U;  // bit 0: dualZ (ROMA-2Z)
+  std::uint32_t flags = 1U;  // bit 0: dualZ (ROMA-2Z), bit 1: dirtyAabbActive (Spec 0339)
   std::array<float, 4> halfExtentsAndPad{0.0f, 0.0f, 0.0f, 0.0f};
+  std::array<float, 4> dirtyMinAndPad{0.0f, 0.0f, 0.0f, 0.0f};
+  std::array<float, 4> dirtyMaxAndPad{0.0f, 0.0f, 0.0f, 0.0f};
 };
-static_assert(sizeof(RomaRotatePush) == 32);
+static_assert(sizeof(RomaRotatePush) == 64);
 
 struct CornellRectGpu {
   std::array<float, 4> centerAndHalfU{};
@@ -482,6 +484,13 @@ struct WorldProbeGridConfig {
   }
 };
 
+// Spec 0339 / ADR 0373: incremental delta classification for same-generation Near Surface Cache updates.
+enum class SurfaceCacheUpdateKind : std::uint8_t {
+  Full = 0,
+  IncrementalGeometry = 1,
+  MaterialOnly = 2,
+};
+
 // CPU-built static scene voxel & compact surface-cache payload uploaded from Runtime to Renderer (Spec 0265).
 struct SceneSurfaceCacheUpload {
   WorldProbeGridConfig config{};
@@ -494,6 +503,12 @@ struct SceneSurfaceCacheUpload {
   std::uint64_t uploadRevision = 0;
   std::string_view refusal;
   std::shared_ptr<SceneSurfaceCacheUpload> farCascade;  // Spec 0284: optional far-field 64x32x64 m cascade
+  // Spec 0339 / ADR 0373: optional incremental Near update metadata (defaults to Full for backward compatibility).
+  SurfaceCacheUpdateKind updateKind = SurfaceCacheUpdateKind::Full;
+  std::array<float, 3> dirtyWorldMin{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> dirtyWorldMax{0.0f, 0.0f, 0.0f};
+  std::uint32_t dirtyRecordOffset = 0;
+  std::uint32_t dirtyRecordCount = 0;
 };
 
 // Per-frame borrowed inputs passed through DeferredFrameInput into Renderer::drawFrame().
@@ -538,6 +553,24 @@ struct DeferredProbeWorldGiInput {
   rhi::Sampler* fallbackCubeSampler = nullptr;
   rhi::ResourceState surfaceLitIncoming = rhi::ResourceState::ComputeShaderRead;
   std::uint32_t surfaceRecordCount = 0;
+  // Spec 0339 / ADR 0373: zero-waitIdle in-frame Near Surface Cache transfer spans recorded in RenderGraph.
+  struct NearUploadInput {
+    rhi::Buffer* stagingBuffer = nullptr;
+    std::size_t bomSrcOffset = 0;
+    std::size_t bomSizeBytes = 0;
+    std::size_t colOffsetsSrcOffset = 0;
+    std::size_t colOffsetsSizeBytes = 0;
+    std::size_t surfaceStaticSrcOffset = 0;
+    std::size_t surfaceStaticDstOffset = 0;
+    std::size_t surfaceStaticSizeBytes = 0;
+    std::size_t probesSrcOffset = 0;
+    std::size_t probesSizeBytes = 0;
+    bool writeBothProbeBuffers = false;
+    bool clearSurfaceLit = false;
+    std::size_t clearSurfaceLitOffset = 0;
+    std::size_t clearSurfaceLitSizeBytes = 0;
+  };
+  NearUploadInput nearUpload{};
   // Spec 0284 / ADR 0321: optional far-field Cascade 1 compute inputs (disjoint slots [probeSlotCount..+farSlots-1]).
   struct FarCascadeInput {
     rhi::ComputePipeline* romaRotatePipeline = nullptr;  // nullptr or rotatePush.axisMask==0 skips rotation
@@ -659,6 +692,13 @@ struct ProbeWorldGiResources {
   std::uint64_t lastCameraIdentity = 0;
   std::uint32_t next = 0;
   std::uint32_t dirtyAxisMask = 0xFFFFU;
+  // Spec 0339 / ADR 0373: dirty world AABB for incremental roma_rotate culling & lazy in-frame Near staging.
+  bool romaDirtyAabbActive = false;
+  std::array<float, 3> romaDirtyMin{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> romaDirtyMax{0.0f, 0.0f, 0.0f};
+  std::unique_ptr<rhi::Buffer> nearStagingBuffer;
+  std::uint64_t nearStagingBudgetRoom = 0;
+  DeferredProbeWorldGiInput::NearUploadInput pendingNearUpload{};
   std::uint32_t frameIndex = 0;
   std::uint32_t lightingVersion = 1;
   std::uint32_t surfelRelightBoostFrames = 0;
@@ -760,6 +800,8 @@ struct ProbeWorldGiResources {
 
   // Real-scene compact surface-cache upload (Spec 0265 / ADR 0302).
   [[nodiscard]] bool uploadSceneSurfaceCache(rhi::Device& device, const SceneSurfaceCacheUpload& upload);
+  // Spec 0339 / ADR 0373: zero-waitIdle in-frame Near upload via lazy staging buffer + RenderGraph transfer pass.
+  [[nodiscard]] bool stageInFrameNearUpload(rhi::Device& device, const SceneSurfaceCacheUpload& upload);
 
   void writeParams(const WorldProbeParamsGpu& params) noexcept;
   void writeFarParams(const WorldProbeParamsGpu& params) noexcept;

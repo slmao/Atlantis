@@ -40,6 +40,9 @@ struct DrawItem {
   float windFrequency = 1.0f;
   // Spec 0326 / ADR 0360: stable non-zero rigid-body identity for ProbeSurfel dynamic attachment (0 = static/skinned).
   std::uint64_t dynamicBodyId = 0;
+  // Spec 0339 / ADR 0373: optional per-entity linear emissive RGB override without mutating immutable Material.
+  std::array<float, 3> emissiveOverride{0.0f, 0.0f, 0.0f};
+  bool hasEmissiveOverride = false;
 };
 
 }  // namespace atlantis::renderer

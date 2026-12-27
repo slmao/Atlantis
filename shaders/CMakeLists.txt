@@ -1684,7 +1684,7 @@ if(ATLANTIS_HOST_DESKTOP)
     SUBDIR diffuse_gi
     SOURCE "${_diffuse_gi_src}/roma_rotate.comp.slang"
     COMPUTE_BINDINGS "0:ro_ssbo,1:ro_ssbo,2:rw_ssbo"
-    COMPUTE_PUSH_BYTES 32
+    COMPUTE_PUSH_BYTES 64
     SOURCE_DEPENDENCY "${_diffuse_gi_src}/roma_common.slang"
     GROUPS windows_compute runtime
   )

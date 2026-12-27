@@ -47,8 +47,20 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
     bool dualZ = (push.flags & 1u) != 0u;
     float3 dzOff = w * (0.25 * dw);
 
-    uint outWord = 0u;
     uint zBase = wordIdx * 32u;
+    if ((push.flags & 2u) != 0u) {
+        uint zLast = min(zBase + 31u, n - 1u);
+        float3 p0 = xy + w * ((float(zBase) + 0.5 - halfN) * dw);
+        float3 p1 = xy + w * ((float(zLast) + 0.5 - halfN) * dw);
+        float3 segPad = dualZ ? abs(dzOff) : float3(0.0);
+        float3 segMin = min(p0, p1) - segPad;
+        float3 segMax = max(p0, p1) + segPad;
+        if (any(segMax < push.dirtyMinAndPad.xyz) || any(segMin > push.dirtyMaxAndPad.xyz)) {
+            return;
+        }
+    }
+
+    uint outWord = 0u;
     for (uint bit = 0u; bit < 32u; ++bit) {
         uint z = zBase + bit;
         if (z >= n) break;

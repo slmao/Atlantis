@@ -901,6 +901,8 @@ public static class GameHost
         public bool IsAlive(EntityRef entity) => entity.IsValid && _bridge.GetEntityGeneration(entity.Guid) == entity.Generation;
         public bool IsActive(EntityGuid entity) => _bridge.IsEntityActive(entity);
         public bool IsActive(EntityRef entity) => IsAlive(entity) && _bridge.IsEntityActive(entity.Guid);
+        public void SetEntityEmissive(EntityGuid entity, Vector3? linearRgb) => _bridge.SetEntityEmissive(entity, linearRgb);
+        public Vector3? GetEntityEmissive(EntityGuid entity) => _bridge.GetEntityEmissive(entity);
         bool IEntityLifecycleBackend.SupportsBatchLifecycle => true;
         void IEntityLifecycleBackend.ExecuteLifecycleBatch(ReadOnlySpan<LifecycleBatchItem> items, Span<byte> outApplied) =>
             _bridge.ExecuteLifecycleBatch(items, outApplied);

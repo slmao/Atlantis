@@ -63,6 +63,9 @@ public interface IWorldView
     bool IsAlive(EntityRef entity) => entity.IsValid && GetGeneration(entity.Guid) == entity.Generation;
     bool IsActive(EntityGuid entity) => Exists(entity);
     bool IsActive(EntityRef entity) => IsAlive(entity) && IsActive(entity.Guid);
+    // Per-entity runtime linear emissive RGB override feeding rendering & incremental GI (Spec 0339 R3 / C ABI v1.29).
+    void SetEntityEmissive(EntityGuid entity, Vector3? linearRgb) { }
+    Vector3? GetEntityEmissive(EntityGuid entity) => null;
 }
 
 public interface IInputState

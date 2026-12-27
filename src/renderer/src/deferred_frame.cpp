@@ -117,7 +117,8 @@ void recordOpaqueMaterial(rhi::CommandList& commands, rhi::Buffer& camera, const
                             : (constants.materialClass == 2.0f) ? 6.0f
                                                                 : 7.0f;
   }
-  std::ranges::copy(material.emissiveFactor(), constants.emissiveFactor);
+  const auto& emissive = item.hasEmissiveOverride ? item.emissiveOverride : material.emissiveFactor();
+  std::ranges::copy(emissive, constants.emissiveFactor);
   constants.alphaCutoff = material.alphaCutoff();
   constants.windAmplitude = item.windAmplitude;
   constants.windHeightAnchor = item.windHeightAnchor;
@@ -222,7 +223,7 @@ std::uint32_t recordOpaqueMaterials(rhi::CommandList& commands, rhi::Buffer& cam
     }
 
     rhi::Pipeline* instPipeline =
-        (item.skinBuffer == nullptr && instancing && instancing->instanceBuffer &&
+        (item.skinBuffer == nullptr && !item.hasEmissiveOverride && instancing && instancing->instanceBuffer &&
          instancing->instanceBuffer->mappedData() && instanceCursor &&
          index < instancing->mainPipelinesByDrawItem.size())
             ? instancing->mainPipelinesByDrawItem[index]
@@ -232,7 +233,10 @@ std::uint32_t recordOpaqueMaterials(rhi::CommandList& commands, rhi::Buffer& cam
       while (runEnd < drawOrder.size()) {
         const std::uint32_t nextIdx = drawOrder[runEnd];
         const auto& nextItem = items[nextIdx];
-        if (isTransparentAlphaMode(nextItem.material->alphaMode()) || nextItem.skinBuffer != nullptr) break;
+        if (isTransparentAlphaMode(nextItem.material->alphaMode()) || nextItem.skinBuffer != nullptr ||
+            nextItem.hasEmissiveOverride) {
+          break;
+        }
         if (nextIdx >= instancing->mainPipelinesByDrawItem.size() ||
             instancing->mainPipelinesByDrawItem[nextIdx] != instPipeline) {
           break;

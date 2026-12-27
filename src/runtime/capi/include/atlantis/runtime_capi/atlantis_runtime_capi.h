@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 28u
+#define ATLANTIS_CAPI_VERSION_MINOR 29u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -991,6 +991,13 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_release_water_texture(AtlantisRuntime* rt,
 /* Live GI quality tier switching & query C ABI v1.28 hooks (Spec 0338 / ADR 0372 D2). */
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_gi_quality_tier(AtlantisRuntime* rt, uint32_t gi_quality_tier);
 ATLANTIS_CAPI_API int32_t atlantis_rt_get_gi_quality_tier(const AtlantisRuntime* rt, uint32_t* out_gi_quality_tier);
+
+/* Per-entity runtime linear emissive RGB override feeding both G-buffer/Forward shading and incremental GI
+   Surface Cache updates (C ABI v1.29, Spec 0339 R3 / ADR 0373 D3). Pass linear_rgb3_or_null = NULL to clear. */
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_entity_emissive(AtlantisRuntime* rt, const AtlantisGuid* entity_guid,
+                                                          const float* linear_rgb3_or_null);
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_entity_emissive(const AtlantisRuntime* rt, const AtlantisGuid* entity_guid,
+                                                          uint8_t* out_has_override, float* out_linear_rgb3);
 
 #ifdef __cplusplus
 }

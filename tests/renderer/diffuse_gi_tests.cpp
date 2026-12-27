@@ -37,9 +37,9 @@ TEST_CASE("Spec 0260 R1/R5: DiffuseGiMode defaults, GPU struct layouts, and 26 M
   CHECK(estHybrid1080p - est1080p == 3ULL * 120ULL * 68ULL * 48ULL + 224ULL);
   CHECK(estHybrid1080p < kDeferredGiBudget);
 
-  // Spec 0265 / Spec 0269: Bistro 96^3 & 128^3 1080p ProbeHybrid fit far under 26 MiB without standalone compose target.
+  // Spec 0265 / Spec 0269 / Spec 0339: Bistro 96^3 & 128^3 1080p ProbeHybrid fit far under 26 MiB; RomaRotatePush is 64 B.
   static_assert(sizeof(SurfaceVoxelStaticGpu) == 16);
-  static_assert(sizeof(RomaRotatePush) == 32);
+  static_assert(sizeof(RomaRotatePush) == 64);
   static_assert(sizeof(WorldProbeParamsGpu) == 192);
   const WorldProbeGridConfig bistro96 = WorldProbeGridConfig::bistroLocal96();
   CHECK(bistro96.useSurfaceCache);

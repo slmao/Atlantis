@@ -752,3 +752,147 @@ TEST_CASE("Spec 0287 R2: syncDynamicVoxelScene handles spawn, despawn, material/
   CHECK_FALSE(firstSpawn.farDirty);
   CHECK(firstSpawn.nextCache->instances.size() == 1U);
 }
+
+TEST_CASE("Spec 0339 R1: dirty-column incremental voxelization matches full rebuild bit-for-bit",
+          "[runtime][diffuse_gi]") {
+  using namespace atlantis::renderer;
+  using namespace atlantis::runtime;
+  using namespace atlantis::runtime::detail;
+
+  PickMeshGeometry cube{};
+  cube.positions = {{-0.5f, -0.5f, -0.5f}, {0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, -0.5f}, {-0.5f, 0.5f, -0.5f},
+                    {-0.5f, -0.5f, 0.5f},  {0.5f, -0.5f, 0.5f},  {0.5f, 0.5f, 0.5f},  {-0.5f, 0.5f, 0.5f}};
+  cube.indices = {0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+                  2, 3, 7, 2, 7, 6, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5};
+  cube.localMin = {-0.5f, -0.5f, -0.5f};
+  cube.localMax = {0.5f, 0.5f, 0.5f};
+  const auto meshes = std::make_shared<StaticVoxelMeshMap>();
+  meshes->emplace(1U, cube);
+
+  atlantis::world::ecs::World w;
+  auto makeMat = [](float tx, float ty, float tz, float sx, float sy, float sz) {
+    return std::array<float, 16>{sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, sz, 0, tx, ty, tz, 1};
+  };
+  auto makeInst = [&](atlantis::world::ecs::EntityId e, float tx, float ty, float tz, float sx, float sy, float sz,
+                      std::array<float, 3> albedo, std::array<float, 3> emissive) {
+    StaticVoxelInstance s{};
+    s.entity = e;
+    s.meshAsset = 1U;
+    s.worldMatrix = makeMat(tx, ty, tz, sx, sy, sz);
+    s.worldMin = {tx - 0.5f * sx, ty - 0.5f * sy, tz - 0.5f * sz};
+    s.worldMax = {tx + 0.5f * sx, ty + 0.5f * sy, tz + 0.5f * sz};
+    s.linearAlbedo = albedo;
+    s.linearEmissive = emissive;
+    return s;
+  };
+
+  StaticVoxelSceneCache cache{};
+  cache.scrollable = true;
+  cache.baseConfig = WorldProbeGridConfig::bistroLocal128();
+  cache.baseConfig.romaResolution = 64U;
+  cache.baseConfig.maxSurfaceRecords = 65536U;
+  cache.meshes = meshes;
+  cache.instances = {
+      makeInst(w.createEntity(), 0.0f, -1.5f, 0.0f, 10.0f, 0.4f, 10.0f, {0.7f, 0.7f, 0.7f}, {0.0f, 0.0f, 0.0f}),  // floor
+      makeInst(w.createEntity(), -3.5f, 0.5f, 0.0f, 0.4f, 3.0f, 4.0f, {0.8f, 0.2f, 0.2f}, {0.0f, 0.0f, 0.0f}),    // left wall
+      makeInst(w.createEntity(), 0.0f, 0.5f, -1.5f, 1.2f, 2.0f, 0.4f, {0.6f, 0.6f, 0.6f}, {0.0f, 0.0f, 0.0f}),    // sliding door
+      makeInst(w.createEntity(), 2.5f, 0.8f, 0.5f, 0.6f, 0.8f, 0.6f, {0.2f, 0.8f, 0.2f}, {0.0f, 0.0f, 0.0f}),     // emissive panel
+  };
+  for (std::size_t i = 0; i < cache.instances.size(); ++i) {
+    cache.entityToIndex.emplace((static_cast<std::uint64_t>(cache.instances[i].entity.generation()) << 32U) |
+                                    cache.instances[i].entity.index(),
+                                i);
+  }
+
+  const std::array<float, 3> center{0.0f, 0.0f, 0.0f};
+  const auto he = cache.baseConfig.effectiveHalfExtents();
+  const auto initial = recenterVoxelScene(cache, center, 10U, 1U, false);
+  REQUIRE(initial.refusal.empty());
+  IncrementalNearVoxelState state{};
+  state.captureFrom(initial);
+
+  auto verifyBitParity = [](const SceneSurfaceCacheUpload& inc, const SceneSurfaceCacheUpload& full) {
+    REQUIRE(inc.refusal.empty());
+    REQUIRE(full.refusal.empty());
+    CHECK(inc.bomWords == full.bomWords);
+    CHECK(inc.columnOffsets == full.columnOffsets);
+    REQUIRE(inc.surfaceStatic.size() == full.surfaceStatic.size());
+    for (std::size_t i = 0; i < inc.surfaceStatic.size(); ++i) {
+      CHECK(inc.surfaceStatic[i].octNormal == full.surfaceStatic[i].octNormal);
+      CHECK(inc.surfaceStatic[i].albedoAndFlags == full.surfaceStatic[i].albedoAndFlags);
+      CHECK(inc.surfaceStatic[i].emissiveRgb9e5 == full.surfaceStatic[i].emissiveRgb9e5);
+      CHECK(inc.surfaceStatic[i].packedVoxelCoord == full.surfaceStatic[i].packedVoxelCoord);
+    }
+    REQUIRE(inc.initialSlots.size() == full.initialSlots.size());
+    for (std::size_t i = 0; i < inc.initialSlots.size(); ++i) {
+      CHECK(inc.initialSlots[i].posAndFlags == full.initialSlots[i].posAndFlags);
+    }
+  };
+
+  // 1. MaterialOnly fast path: flip panel emissive without moving geometry -> exact bit-parity vs full rebuild.
+  auto live = cache.instances;
+  live[3].linearEmissive = {6.0f, 0.2f, 0.1f};
+  std::vector<std::uint8_t> seenScratch;
+  const auto syncMat = syncDynamicVoxelScene(cache, live, center, he, nullptr, nullptr, nullptr, &seenScratch, 0.125f);
+  REQUIRE(syncMat.nextCache != nullptr);
+  CHECK(syncMat.nearDirty);
+  CHECK_FALSE(syncMat.nearGeometryDirty);
+  CHECK(syncMat.nearMaterialDirty);
+  CHECK(syncMat.hasNearDirtyBounds);
+
+  const auto incMat = updateIncrementalNearVoxelScene(
+      state, *syncMat.nextCache, center, false, 10U, 2U, syncMat.nearGeometryDirty, syncMat.nearMaterialDirty,
+      syncMat.nearDirtyMin, syncMat.nearDirtyMax);
+  const auto fullMat = recenterVoxelScene(*syncMat.nextCache, center, 10U, 2U, false);
+  CHECK(incMat.updateKind == SurfaceCacheUpdateKind::MaterialOnly);
+  CHECK(incMat.dirtyRecordCount > 0U);
+  verifyBitParity(incMat, fullMat);
+
+  // 2. IncrementalGeometry fast path: slide door by +1.5 m -> exact bit-parity in BOM, offsets, records & probes.
+  live[2].worldMatrix[12] = 1.5f;
+  const auto syncGeom =
+      syncDynamicVoxelScene(*syncMat.nextCache, live, center, he, nullptr, nullptr, nullptr, &seenScratch, 0.125f);
+  REQUIRE(syncGeom.nextCache != nullptr);
+  CHECK(syncGeom.nearDirty);
+  CHECK(syncGeom.nearGeometryDirty);
+  CHECK(syncGeom.hasNearDirtyBounds);
+
+  const auto incGeom = updateIncrementalNearVoxelScene(
+      state, *syncGeom.nextCache, center, false, 10U, 3U, syncGeom.nearGeometryDirty, syncGeom.nearMaterialDirty,
+      syncGeom.nearDirtyMin, syncGeom.nearDirtyMax);
+  const auto fullGeom = recenterVoxelScene(*syncGeom.nextCache, center, 10U, 3U, false);
+  CHECK(incGeom.updateKind == SurfaceCacheUpdateKind::IncrementalGeometry);
+  CHECK(incGeom.dirtyRecordCount > 0U);
+  verifyBitParity(incGeom, fullGeom);
+
+  // 3. > 50% dirty coverage falls back cleanly to Full while staying bit-identical.
+  const std::array<float, 3> fullMin{-he[0], -he[1], -he[2]};
+  const std::array<float, 3> fullMax{he[0], he[1], he[2]};
+  const auto fallback =
+      updateIncrementalNearVoxelScene(state, *syncGeom.nextCache, center, false, 10U, 4U, true, false, fullMin, fullMax);
+  CHECK(fallback.updateKind == SurfaceCacheUpdateKind::Full);
+  verifyBitParity(fallback, fullGeom);
+
+  // 4. AsyncDiffuseGiScroller retains seeded Near state and propagates MaterialOnly / IncrementalGeometry cleanly.
+  AsyncDiffuseGiScroller scroller;
+  scroller.seedNearState(initial);
+  {
+    AsyncDiffuseGiScroller::CascadeRequest req{};
+    req.cache = syncMat.nextCache;
+    req.sceneGeneration = 10U;
+    req.updateNear = true;
+    req.nearTargetCenter = center;
+    req.nearSnapCenter = false;
+    req.nearUploadRevision = 5U;
+    req.nearGeometryDirty = syncMat.nearGeometryDirty;
+    req.nearMaterialDirty = syncMat.nearMaterialDirty;
+    req.hasNearDirtyBounds = syncMat.hasNearDirtyBounds;
+    req.nearDirtyMin = syncMat.nearDirtyMin;
+    req.nearDirtyMax = syncMat.nearDirtyMax;
+    scroller.requestCascades(std::move(req));
+    const auto done = scroller.waitAndTake(10U);
+    REQUIRE(done.has_value());
+    CHECK(done->updateKind == SurfaceCacheUpdateKind::MaterialOnly);
+    verifyBitParity(*done, fullMat);
+  }
+}

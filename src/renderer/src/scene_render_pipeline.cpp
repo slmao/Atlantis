@@ -1126,7 +1126,16 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
                             (pw.farUploadedSceneGeneration != farUpload->sceneGeneration ||
                              pw.farUploadedRevision != farUpload->uploadRevision);
       if (pw.useSurfaceCache && (nearDirty || farDirty)) {
-        if (!pw.uploadSceneSurfaceCache(*device_, *input.diffuseGiSurfaceCache)) {
+        bool uploaded = false;
+        // Spec 0339 / ADR 0373: prefer zero-waitIdle in-frame RenderGraph Near upload on same-generation refreshes.
+        if (sameGenNearRefresh && !farDirty &&
+            pw.config.romaResolution == input.diffuseGiSurfaceCache->config.romaResolution) {
+          uploaded = pw.stageInFrameNearUpload(*device_, *input.diffuseGiSurfaceCache);
+        }
+        if (!uploaded) {
+          uploaded = pw.uploadSceneSurfaceCache(*device_, *input.diffuseGiSurfaceCache);
+        }
+        if (!uploaded) {
           ATLANTIS_LOG_WARN("ProbeWorld surface-cache upload failed for scene generation {}",
                             input.diffuseGiSurfaceCache->sceneGeneration);
         } else if (sameGenNearRefresh) {

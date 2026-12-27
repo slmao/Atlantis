@@ -67,7 +67,47 @@ struct DynamicVoxelSyncResult {
   std::shared_ptr<StaticVoxelSceneCache> nextCache;
   bool nearDirty = false;
   bool farDirty = false;
+  // Spec 0339 / ADR 0373: incremental dirty classification & world-space dirty union for Near cascade.
+  bool nearGeometryDirty = false;
+  bool nearMaterialDirty = false;
+  bool farGeometryDirty = false;
+  bool farMaterialDirty = false;
+  bool hasNearDirtyBounds = false;
+  std::array<float, 3> nearDirtyMin{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> nearDirtyMax{0.0f, 0.0f, 0.0f};
 };
+
+// Spec 0339 / ADR 0373: worker-retained Near Surface Cache snapshot enabling dirty-column incremental rebuilds.
+struct IncrementalNearVoxelState {
+  std::uint64_t sceneGeneration = 0;
+  atlantis::renderer::WorldProbeGridConfig config{};
+  std::vector<std::uint32_t> bomWords;
+  std::vector<atlantis::renderer::RomaAxisGpu> axes;
+  std::vector<std::uint32_t> columnOffsets;
+  std::vector<atlantis::renderer::SurfaceVoxelStaticGpu> surfaceStatic;
+  std::vector<atlantis::renderer::WorldProbeSlotGpu> initialSlots;
+
+  [[nodiscard]] bool valid() const noexcept {
+    return !bomWords.empty() && !columnOffsets.empty() && !axes.empty() && !initialSlots.empty();
+  }
+  void captureFrom(const atlantis::renderer::SceneSurfaceCacheUpload& upload) {
+    sceneGeneration = upload.sceneGeneration;
+    config = upload.config;
+    bomWords = upload.bomWords;
+    axes = upload.axes;
+    columnOffsets = upload.columnOffsets;
+    surfaceStatic = upload.surfaceStatic;
+    initialSlots = upload.initialSlots;
+  }
+  void reset() noexcept { *this = {}; }
+};
+
+// Updates only dirty XY columns of `state` when the Near volume center/config is unchanged and dirty coverage <= 50%,
+// emitting bit-identical MaterialOnly or IncrementalGeometry payloads; falls back cleanly to Full recenterVoxelScene().
+[[nodiscard]] atlantis::renderer::SceneSurfaceCacheUpload updateIncrementalNearVoxelScene(
+    IncrementalNearVoxelState& state, const StaticVoxelSceneCache& cache, const std::array<float, 3>& targetCenter,
+    bool snapCenter, std::uint64_t sceneGeneration, std::uint64_t uploadRevision, bool geometryDirty,
+    bool materialDirty, const std::array<float, 3>& dirtyMin, const std::array<float, 3>& dirtyMax);
 
 // Spec 0287 / ADR 0324 D2: single-pass Near+Far dynamic sync covering spawn, despawn/inactive, transform,
 // mesh/material swap, transparent alpha flips (omitted from `liveInputs`), and albedo/emissive/metallic edits.
