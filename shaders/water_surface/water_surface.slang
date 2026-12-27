@@ -709,7 +709,10 @@ float4 fragmentMain(Varying input, float4 fragCoord : SV_Position) : SV_Target {
     // Apply scene height/exponential fog matching deferred resolve.slang.
     if (camera.fog.density > 0.0) {
         float fog = heightFogAmount(input.worldPos);
-        float3 fogColor = camera.fog.color;
+        float3 fogColor = applyFogSunInscattering(
+            camera.fog.color, input.worldPos, camera.cameraWorldPosition,
+            camera.directionalLightCount, camera.directionalLights[0].direction,
+            camera.directionalLights[0].color, camera.fog.sunInscatter);
 #ifdef ATLANTIS_WATER_GI
         if ((push.flags & kWaterFlagProbeGi) != 0u) {
             float3 fogSkyAmb = ((push.flags & kWaterFlagBlackSky) == 0u)

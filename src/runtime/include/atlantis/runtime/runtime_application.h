@@ -583,6 +583,10 @@ class RuntimeApplication {
   [[nodiscard]] bool setContactShadows(const ContactShadowSettings& settings) noexcept;
   void clearContactShadows() noexcept;
   [[nodiscard]] const ContactShadowSettings& contactShadows() const noexcept;
+  // Filmic tone mapping, color grading, and fog sun in-scattering (Spec 0342 / ADR 0376).
+  [[nodiscard]] bool setColorGrading(const ColorGradingSettings& settings) noexcept;
+  void clearColorGrading() noexcept;
+  [[nodiscard]] const ColorGradingSettings& colorGrading() const noexcept;
   // Live GI quality tier switching & query (Spec 0338 R3 / ADR 0372 D2).
   [[nodiscard]] bool setGiQualityTier(GiQualityTier tier);
   [[nodiscard]] std::optional<GiQualityTier> giQualityTier() const noexcept { return giQualityTier_; }

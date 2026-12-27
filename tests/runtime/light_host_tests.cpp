@@ -357,3 +357,58 @@ TEST_CASE("Spec 0315: DynamicLightHost validates and stores ContactShadowSetting
   host.clearAll();
   CHECK_FALSE(host.hasContactShadows());
 }
+
+TEST_CASE("Spec 0342: DynamicLightHost validates ColorGradingSettings and propagates FogData::sunInscatter",
+          "[runtime][light_host][spec0342]") {
+  const float kNaN = std::numeric_limits<float>::quiet_NaN();
+  DynamicLightHost host;
+  CHECK_FALSE(host.hasColorGrading());
+  CHECK(host.colorGrading().isDefault());
+
+  atlantis::runtime::ColorGradingSettings valid{};
+  valid.toneMapOperator = atlantis::runtime::RuntimeToneMapOperator::AcesFitted;
+  valid.exposureBiasEv = 0.25f;
+  valid.contrast = 1.12f;
+  valid.saturation = 1.06f;
+  valid.temperature = 0.18f;
+  valid.tint = -0.05f;
+  valid.agxPunchy = 0.35f;
+  valid.liftRgb = {-0.02f, 0.0f, 0.02f};
+  valid.fogSunInscatter = 0.65f;
+  valid.gammaRgb = {1.0f, 0.98f, 0.96f};
+  valid.gainRgb = {1.05f, 1.02f, 0.98f};
+  REQUIRE(host.setColorGrading(valid));
+  CHECK(host.hasColorGrading());
+
+  // Propagates fogSunInscatter even when AtmosphereOverride is unset.
+  FrameLightingData lighting{};
+  FogData fog{};
+  host.applyAtmosphereOverride(lighting, fog);
+  CHECK(fog.sunInscatter == Catch::Approx(0.65f));
+
+  // Invalid inputs fail atomically without mutating prior settings.
+  auto bad = valid;
+  bad.toneMapOperator = static_cast<atlantis::runtime::RuntimeToneMapOperator>(9u);
+  CHECK_FALSE(host.setColorGrading(bad));
+  bad = valid;
+  bad.contrast = 0.1f;
+  CHECK_FALSE(host.setColorGrading(bad));
+  bad = valid;
+  bad.fogSunInscatter = -0.1f;
+  CHECK_FALSE(host.setColorGrading(bad));
+  bad = valid;
+  bad.gammaRgb[0] = 0.1f;
+  CHECK_FALSE(host.setColorGrading(bad));
+  bad = valid;
+  bad.temperature = kNaN;
+  CHECK_FALSE(host.setColorGrading(bad));
+  CHECK(host.colorGrading().fogSunInscatter == Catch::Approx(0.65f));
+
+  host.clearColorGrading();
+  CHECK_FALSE(host.hasColorGrading());
+  CHECK(host.colorGrading().isDefault());
+
+  REQUIRE(host.setColorGrading(valid));
+  host.clearAll();
+  CHECK_FALSE(host.hasColorGrading());
+}

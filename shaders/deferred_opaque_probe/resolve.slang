@@ -436,7 +436,10 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     float3 color = accumulated + surface.emissive;
     if (camera.fog.density > 0.0) {
         float fog = heightFogAmount(worldPosition);
-        float3 fogColor = camera.fog.color;
+        float3 fogColor = applyFogSunInscattering(
+            camera.fog.color, worldPosition, camera.cameraWorldPosition,
+            camera.directionalLightCount, camera.directionalLights[0].direction,
+            camera.directionalLights[0].color, camera.fog.sunInscatter);
 #if PROBE_DIFFUSE_GI
         float3 fogSkyAmb = (resolve.blackSkyBackground == 0u)
                                ? (max(camera.irradianceSh[0].rgb * 0.282095, float3(0.0)) / kRomaPi)

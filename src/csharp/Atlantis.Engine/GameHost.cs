@@ -1586,6 +1586,10 @@ public static class GameHost
 
         public void ClearContactShadows() => _bridge.ClearContactShadows();
 
+        public void SetColorGrading(in ColorGradingSettings settings) => _bridge.SetColorGrading(in settings);
+
+        public void ClearColorGrading() => _bridge.ClearColorGrading();
+
         internal void ResetAfterSceneTransition()
         {
             _count = 0;

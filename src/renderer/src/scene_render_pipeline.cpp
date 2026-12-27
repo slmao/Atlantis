@@ -269,6 +269,67 @@ rhi::Pipeline* SceneRenderPipeline::prepareLensOutputPipeline(rhi::Format format
   return entry->second.get();
 }
 
+std::optional<FilmicOutput> SceneRenderPipeline::prepareFilmicOutput(
+    rhi::Format format, const ViewColorGradingSettings& grading, bool shadowGradeActive, bool lookLutActive,
+    bool lensActive) {
+  const std::uint32_t op = static_cast<std::uint32_t>(grading.toneMapOperator);
+  const auto key = std::tuple{format, op, shadowGradeActive, lookLutActive, lensActive};
+  auto [entry, inserted] = filmicOutputPipelines_.try_emplace(key);
+  if (inserted) {
+    const bool srgb = isSrgbFormat(format);
+    const auto* artifact = shaders_.findArtifact("output_transform_filmic");
+    std::optional<std::vector<std::uint32_t>> fragment;
+    if (artifact) {
+      fragment = readSpirvFile(artifact->fragmentSpirv);
+    } else if (!shaders_.shadowGradeUnormFragmentSpirvPath.empty()) {
+      const auto fallbackPath =
+          std::filesystem::path(shaders_.shadowGradeUnormFragmentSpirvPath).parent_path() /
+          "output_transform_filmic.frag.spv";
+      fragment = readSpirvFile(fallbackPath);
+    }
+    if (fragment) {
+      const ShaderPairBlob& outPair = srgb ? shaders_.outputTransformSrgb : shaders_.outputTransformUnorm;
+      const std::array<rhi::SpecializationConstant, 5> spec = {
+          rhi::SpecializationConstant{.constantId = 0, .value = srgb ? 0U : 1U},
+          rhi::SpecializationConstant{.constantId = 1, .value = shadowGradeActive ? 1U : 0U},
+          rhi::SpecializationConstant{.constantId = 2, .value = lensActive ? 1U : 0U},
+          rhi::SpecializationConstant{.constantId = 3, .value = op},
+          rhi::SpecializationConstant{.constantId = 4, .value = lookLutActive ? 1U : 0U},
+      };
+      auto pipeline = device_->createPipeline({
+          .vertexShader = {outPair.vertexSpirv.data(), outPair.vertexSpirv.size()},
+          .fragmentShader = {fragment->data(), fragment->size()},
+          .vertexInputLayout = outPair.layout,
+          .colorFormat = format,
+          .pushConstantSizeBytes = 112U,
+          .sampledTextureBindingCount = 2,
+          .hasCameraUniformBinding = false,
+          .hasDepthAttachment = false,
+          .fragmentSpecializationConstants = spec,
+          .debugName = ATL_DEBUG_NAME("pipeline:output_transform:filmic"),
+      });
+      if (pipeline.isOk()) {
+        entry->second = std::move(pipeline.value());
+      } else {
+        ATLANTIS_LOG_ERROR("Failed to create filmic output-transform pipeline");
+      }
+    }
+  }
+  if (!entry->second) return std::nullopt;
+  return FilmicOutput{
+      .pipeline = *entry->second,
+      .exposureBiasEv = grading.exposureBiasEv,
+      .contrast = grading.contrast,
+      .saturation = grading.saturation,
+      .temperature = grading.temperature,
+      .tint = grading.tint,
+      .agxPunchy = grading.agxPunchy,
+      .liftRgb = grading.liftRgb,
+      .gammaRgb = grading.gammaRgb,
+      .gainRgb = grading.gainRgb,
+  };
+}
+
 std::optional<ShadowGradeOutput> SceneRenderPipeline::prepareShadowGradeOutput(
     rhi::Format format, const ViewShadowGradeSettings& grade, bool lensActive) {
   const auto key = std::pair{format, lensActive};
@@ -1038,7 +1099,13 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
       out.lookLut.emplace(*prepared);
     }
   }
-  if (lensActive && !out.lookLut && !out.shadowGrade) {
+  if (input.effects.colorGrading.active()) {
+    if (auto prepared = prepareFilmicOutput(input.targetFormat, input.effects.colorGrading, out.shadowGrade.has_value(),
+                                            out.lookLut.has_value(), lensActive)) {
+      out.filmicOutput.emplace(*prepared);
+    }
+  }
+  if (lensActive && !out.filmicOutput && !out.lookLut && !out.shadowGrade) {
     out.lensOutputPipeline = prepareLensOutputPipeline(input.targetFormat);
   }
 
@@ -1444,6 +1511,7 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
               ? std::span<rhi::HdrColorTarget* const>(transientPoolSlots.data(), transientPoolCount)
               : std::span<rhi::HdrColorTarget* const>{},
       .foliageScatter = bindings.foliageScatter,
+      .filmicOutput = prepared.filmicOutput ? &*prepared.filmicOutput : nullptr,
   });
 }
 
@@ -1575,6 +1643,7 @@ bool SceneRenderPipeline::resetViewForSceneReload(SceneRenderView& view, bool ha
 
 void SceneRenderPipeline::shutdown() noexcept {
   for (auto& pipeline : bloomPipelines_) pipeline.reset();
+  filmicOutputPipelines_.clear();
   lookLutPipelines_.clear();
   shadowGradePipelines_.clear();
   outputTransformSrgbPipeline_.reset();

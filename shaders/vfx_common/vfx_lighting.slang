@@ -22,7 +22,10 @@ float3 evaluateVfxAmbientSh(float3 N) {
 }
 
 float3 evaluateVfxFogColor(float3 worldPos) {
-    float3 fogColor = camera.fog.color;
+    float3 fogColor = applyFogSunInscattering(
+        camera.fog.color, worldPos, camera.cameraWorldPosition,
+        camera.directionalLightCount, camera.directionalLights[0].direction,
+        camera.directionalLights[0].color, camera.fog.sunInscatter);
 #ifdef ATLANTIS_VFX_GI
     float3 fogSkyAmb = max(camera.irradianceSh[0].rgb * 0.282095, float3(0.0)) / kRomaPi;
     fogColor = evaluateWorldProbeFogColor(probeParamsBuf, probeSlots, camera.cameraWorldPosition,

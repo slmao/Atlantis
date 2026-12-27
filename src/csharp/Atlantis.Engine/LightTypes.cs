@@ -86,6 +86,41 @@ public readonly record struct ContactShadowSettings(
     public static ContactShadowSettings TacticalOutdoor => new(0.72f, 0.85f, 0.28f, 0.014f);
 }
 
+// Filmic tone-mapping operators (Spec 0342 / ADR 0376 / C ABI v1.32).
+public enum ToneMapOperator : uint
+{
+    Reinhard = 0,
+    AcesFitted = 1,
+    AgX = 2,
+}
+
+// Opt-in filmic tone mapping, analytical color grading, and fog sun in-scattering (Spec 0342 / C ABI v1.32).
+public readonly record struct ColorGradingSettings(
+    ToneMapOperator ToneMapOperator = ToneMapOperator.Reinhard,
+    float ExposureBiasEv = 0.0f,
+    float Contrast = 1.0f,
+    float Saturation = 1.0f,
+    float Temperature = 0.0f,
+    float Tint = 0.0f,
+    float AgxPunchy = 0.0f,
+    Vector3 LiftRgb = default,
+    float FogSunInscatter = 0.0f,
+    Vector3 GammaRgb = default,
+    Vector3 GainRgb = default)
+{
+    public static ColorGradingSettings Default => new(
+        ToneMapOperator.Reinhard, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f,
+        Vector3.Zero, 0.0f, Vector3.One, Vector3.One);
+
+    public static ColorGradingSettings FilmicAces => new(
+        ToneMapOperator.AcesFitted, 0.0f, 1.05f, 1.02f, 0.0f, 0.0f, 0.0f,
+        Vector3.Zero, 0.35f, Vector3.One, Vector3.One);
+
+    public static ColorGradingSettings FilmicAgx => new(
+        ToneMapOperator.AgX, 0.0f, 1.04f, 1.00f, 0.0f, 0.0f, 0.25f,
+        Vector3.Zero, 0.35f, Vector3.One, Vector3.One);
+}
+
 // Immediate-mode dynamic local light and atmosphere override surface exposed on IGameContext.Lights (Spec 0289 R5).
 public interface ILightView
 {
@@ -97,6 +132,8 @@ public interface ILightView
     void ClearAtmosphereOverride();
     void SetContactShadows(in ContactShadowSettings settings) { }
     void ClearContactShadows() { }
+    void SetColorGrading(in ColorGradingSettings settings) { }
+    void ClearColorGrading() { }
 }
 
 public sealed class EmptyLightView : ILightView
@@ -111,6 +148,8 @@ public sealed class EmptyLightView : ILightView
     public void ClearAtmosphereOverride() { }
     public void SetContactShadows(in ContactShadowSettings settings) { }
     public void ClearContactShadows() { }
+    public void SetColorGrading(in ColorGradingSettings settings) { }
+    public void ClearColorGrading() { }
 }
 
 // Pure-managed deterministic recorder for ReplayRunner and headless unit tests (Spec 0289 R5).
@@ -119,11 +158,13 @@ public sealed class HeadlessLightView : ILightView
     private readonly List<DynamicLight> _lights = new(64);
     private AtmosphereOverride? _atmosphereOverride;
     private ContactShadowSettings _contactShadows = ContactShadowSettings.Off;
+    private ColorGradingSettings _colorGrading = ColorGradingSettings.Default;
 
     public int Count => _lights.Count;
     public IReadOnlyList<DynamicLight> Lights => _lights;
     public AtmosphereOverride? CurrentAtmosphereOverride => _atmosphereOverride;
     public ContactShadowSettings CurrentContactShadows => _contactShadows;
+    public ColorGradingSettings CurrentColorGrading => _colorGrading;
 
     public void Clear() => _lights.Clear();
 
@@ -141,10 +182,15 @@ public sealed class HeadlessLightView : ILightView
 
     public void ClearContactShadows() => _contactShadows = ContactShadowSettings.Off;
 
+    public void SetColorGrading(in ColorGradingSettings settings) => _colorGrading = settings;
+
+    public void ClearColorGrading() => _colorGrading = ColorGradingSettings.Default;
+
     public void ClearAll()
     {
         _lights.Clear();
         _atmosphereOverride = null;
         _contactShadows = ContactShadowSettings.Off;
+        _colorGrading = ColorGradingSettings.Default;
     }
 }

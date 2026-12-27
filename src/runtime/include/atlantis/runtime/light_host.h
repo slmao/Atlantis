@@ -53,6 +53,35 @@ struct ContactShadowSettings {
   float distanceScale = 0.012f;
 };
 
+// Spec 0342 / ADR 0376: opt-in filmic tone mapping, analytical color grading, and fog sun in-scattering.
+enum class RuntimeToneMapOperator : std::uint32_t {
+  Reinhard = 0,
+  AcesFitted = 1,
+  AgX = 2,
+};
+
+struct ColorGradingSettings {
+  RuntimeToneMapOperator toneMapOperator = RuntimeToneMapOperator::Reinhard;
+  float exposureBiasEv = 0.0f;
+  float contrast = 1.0f;
+  float saturation = 1.0f;
+  float temperature = 0.0f;
+  float tint = 0.0f;
+  float agxPunchy = 0.0f;
+  std::array<float, 3> liftRgb{0.0f, 0.0f, 0.0f};
+  float fogSunInscatter = 0.0f;
+  std::array<float, 3> gammaRgb{1.0f, 1.0f, 1.0f};
+  std::array<float, 3> gainRgb{1.0f, 1.0f, 1.0f};
+
+  [[nodiscard]] bool isDefault() const noexcept {
+    return toneMapOperator == RuntimeToneMapOperator::Reinhard && exposureBiasEv == 0.0f && contrast == 1.0f &&
+           saturation == 1.0f && temperature == 0.0f && tint == 0.0f && agxPunchy == 0.0f &&
+           fogSunInscatter == 0.0f && liftRgb[0] == 0.0f && liftRgb[1] == 0.0f && liftRgb[2] == 0.0f &&
+           gammaRgb[0] == 1.0f && gammaRgb[1] == 1.0f && gammaRgb[2] == 1.0f &&
+           gainRgb[0] == 1.0f && gainRgb[1] == 1.0f && gainRgb[2] == 1.0f;
+  }
+};
+
 // Pure-CPU, zero-GPU-allocation Runtime host for dynamic Point/Spot lights and live atmosphere overrides.
 // Frame-thread-only; not thread-safe.
 class DynamicLightHost {
@@ -62,6 +91,7 @@ class DynamicLightHost {
   [[nodiscard]] static bool validateLight(const DynamicLightCommand& cmd) noexcept;
   [[nodiscard]] static bool validateAtmosphereOverride(const AtmosphereOverrideCommand& cmd) noexcept;
   [[nodiscard]] static bool validateContactShadows(const ContactShadowSettings& settings) noexcept;
+  [[nodiscard]] static bool validateColorGrading(const ColorGradingSettings& settings) noexcept;
 
   // Atomically validates and replaces active dynamic lights; leaves prior list untouched on failure.
   [[nodiscard]] bool setDynamicLights(std::span<const DynamicLightCommand> lights);
@@ -76,6 +106,12 @@ class DynamicLightHost {
   void clearContactShadows() noexcept;
   [[nodiscard]] const ContactShadowSettings& contactShadows() const noexcept { return contactShadows_; }
   [[nodiscard]] bool hasContactShadows() const noexcept { return contactShadows_.strength > 0.0f; }
+
+  // Atomically validates and updates filmic tone-mapping & color-grading controls; clear resets to Reinhard identity.
+  [[nodiscard]] bool setColorGrading(const ColorGradingSettings& settings) noexcept;
+  void clearColorGrading() noexcept;
+  [[nodiscard]] const ColorGradingSettings& colorGrading() const noexcept { return colorGrading_; }
+  [[nodiscard]] bool hasColorGrading() const noexcept { return !colorGrading_.isDefault(); }
 
   void clearAll() noexcept;
 
@@ -99,6 +135,7 @@ class DynamicLightHost {
   std::vector<DynamicLightCommand> lights_;
   std::optional<AtmosphereOverrideCommand> atmosphereOverride_;
   ContactShadowSettings contactShadows_{};
+  ColorGradingSettings colorGrading_{};
 };
 
 }  // namespace atlantis::runtime

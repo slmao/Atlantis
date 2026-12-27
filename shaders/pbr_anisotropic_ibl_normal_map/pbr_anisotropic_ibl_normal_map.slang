@@ -45,13 +45,14 @@ struct PointLightGpu {
 // Plan 0043 Milestone 2 (Spec 0043 R4, ADR-0091 Decision 3): the camera
 // uniform's last region, mirroring scene_extraction.h's FogData --
 // density shares color's 16-byte slot; 32 bytes at offset 2512.
+#include "../common/aerial_fog.slang"
 struct FogData {
     float3 color;
     float density;
     float height;
     float heightFalloff;
     float maxOpacity;
-    float _pad;
+    float sunInscatter;
 };
 
 struct CameraUniform {
@@ -216,7 +217,11 @@ float3 applyHeightFog(float3 lit, float3 worldPosition, float scatter) {
     float tau = camera.fog.density * length(toPoint) * exp(-camera.fog.heightFalloff * h) *
                 fogHeightIntegral(camera.fog.heightFalloff * toPoint.y);
     float f = min(1.0 - exp(-tau), camera.fog.maxOpacity);
-    return lit * (1.0 - f) + camera.fog.color * (f * scatter);
+    float3 fogColor = applyFogSunInscattering(
+        camera.fog.color, worldPosition, camera.cameraWorldPosition,
+        camera.directionalLightCount, camera.directionalLights[0].direction,
+        camera.directionalLights[0].color, camera.fog.sunInscatter);
+    return lit * (1.0 - f) + fogColor * (f * scatter);
 }
 
 #include "../common/diffuse_gi_output.slang"

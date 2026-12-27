@@ -101,6 +101,7 @@ add_executable(atlantis_vulkan_backend_gpu_tests
   water_surface_gpu_tests.cpp
   terrain_splat_gpu_tests.cpp
   foliage_scatter_gpu_tests.cpp
+  filmic_tonemap_gpu_tests.cpp
   contact_shadow_gpu_tests.cpp
   mesh_lod_gpu_tests.cpp
   vfx_particle_gpu_tests.cpp
