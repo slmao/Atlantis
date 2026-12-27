@@ -391,3 +391,65 @@ TEST_CASE("33 cube look LUT packs red-fastest source data into validated linear 
   CHECK(cook(header + "1.1 0 0\n" + payload.substr(6)).error() == TextureCookError::InvalidLookLut);
   CHECK(cook(header + "0 0 0\n").error() == TextureCookError::InvalidLookLut);
 }
+
+TEST_CASE("Spec 0329: cookTextureRgba8WithMips and cookTextureAstc4x4 round-trip and reject invalid inputs",
+          "[asset_system][mip][spec0329]") {
+  TempDirGuard dir("spec0329_cook");
+
+  // Multi-mip RGBA8 (8x4 -> 8x4, 4x2, 2x1, 1x1 = 128 + 32 + 8 + 4 = 172 bytes).
+  const std::size_t rgbaBytes = static_cast<std::size_t>(textureMipChainByteCount(8, 4, TextureDataLayout::Rgba8, 4));
+  REQUIRE(rgbaBytes == 172U);
+  std::vector<std::uint8_t> rgbaChain(rgbaBytes);
+  for (std::size_t i = 0; i < rgbaBytes; ++i) rgbaChain[i] = static_cast<std::uint8_t>((i * 7 + 3) % 256);
+  REQUIRE(cookTextureRgba8WithMips(rgbaChain.data(), rgbaChain.size(), 8, 4, 4, 4, TextureColorSpace::Srgb,
+                                   "t/rgba_mips.png", testAssetGuid("t/rgba_mips.png"), dir.path / "r.atex",
+                                   dir.path / "r.atex.meta.txt")
+              .isOk());
+  {
+    const std::string raw = readFile(dir.path / "r.atex");
+    std::vector<std::byte> b(raw.size());
+    for (std::size_t i = 0; i < raw.size(); ++i) b[i] = static_cast<std::byte>(static_cast<unsigned char>(raw[i]));
+    const auto dec = decodeTextureArtifact(b);
+    REQUIRE(dec.isOk());
+    CHECK(dec.value().layout == TextureDataLayout::Rgba8);
+    CHECK(dec.value().mipCount == 4U);
+    CHECK(dec.value().pixelBytes == rgbaChain);
+    const auto meta = parseTextureMetadata(readFile(dir.path / "r.atex.meta.txt"));
+    REQUIRE(meta.isOk());
+    CHECK(meta.value().layout == TextureDataLayout::Rgba8);
+    CHECK(meta.value().mipCount == 4U);
+  }
+  CHECK(cookTextureRgba8WithMips(rgbaChain.data(), rgbaChain.size() - 1, 8, 4, 4, 4, TextureColorSpace::Unorm,
+                                 "t/bad.png", testAssetGuid("t/bad.png"), dir.path / "bad.atex",
+                                 dir.path / "bad.atex.meta.txt")
+            .error() == TextureCookError::BlockDataSizeMismatch);
+
+  // Full-mip ASTC 4x4 (16x8 -> 5 levels = 208 bytes, schema v5).
+  const std::size_t astcBytes = static_cast<std::size_t>(textureMipChainByteCount(16, 8, TextureDataLayout::Astc4x4, 5));
+  REQUIRE(astcBytes == 208U);
+  std::vector<std::uint8_t> astcChain(astcBytes);
+  for (std::size_t i = 0; i < astcBytes; ++i) astcChain[i] = static_cast<std::uint8_t>((i * 11 + 5) % 256);
+  REQUIRE(cookTextureAstc4x4(astcChain.data(), astcChain.size(), 16, 8, 5, TextureColorSpace::Srgb, "t/astc.png",
+                            testAssetGuid("t/astc.png"), dir.path / "a.atex", dir.path / "a.atex.meta.txt")
+              .isOk());
+  {
+    const std::string raw = readFile(dir.path / "a.atex");
+    std::vector<std::byte> b(raw.size());
+    for (std::size_t i = 0; i < raw.size(); ++i) b[i] = static_cast<std::byte>(static_cast<unsigned char>(raw[i]));
+    const auto peek = peekTextureArtifactHeader(b);
+    REQUIRE(peek.isOk());
+    CHECK(peek.value().schemaVersion == kAstc4x4TextureArtifactSchemaVersion);
+    const auto dec = decodeTextureArtifact(b);
+    REQUIRE(dec.isOk());
+    CHECK(dec.value().layout == TextureDataLayout::Astc4x4);
+    CHECK(dec.value().mipCount == 5U);
+    CHECK(dec.value().pixelBytes == astcChain);
+    const auto meta = parseTextureMetadata(readFile(dir.path / "a.atex.meta.txt"));
+    REQUIRE(meta.isOk());
+    CHECK(meta.value().layout == TextureDataLayout::Astc4x4);
+    CHECK(meta.value().mipCount == 5U);
+  }
+  CHECK(cookTextureAstc4x4(astcChain.data(), 16, 6, 4, 1, TextureColorSpace::Unorm, "t/nonalign.png",
+                           testAssetGuid("t/nonalign.png"), dir.path / "na.atex", dir.path / "na.atex.meta.txt")
+            .error() == TextureCookError::NonAlignedDimensions);
+}

@@ -407,6 +407,7 @@ target_compile_definitions(atlantis_image_regression_gpu_tests PRIVATE
   ATLANTIS_PBR_MATERIALS_SHOWCASE_ENVIRONMENT_METADATA_PATH="${ATLANTIS_warehouse_interior_METADATA_PATH}"
   ATLANTIS_UI_BATCH_SHADER_DIR="${ATLANTIS_ui_batch_SHADER_OUTPUT_DIR}"
   ATLANTIS_TEST_SHADER_MANIFEST_PATH="${ATLANTIS_SHADER_MANIFEST_PATH}"
+  ATLANTIS_ASSET_COOKER_EXECUTABLE="$<TARGET_FILE:atlantis_asset_cooker>"
 )
 
 # Plan 0012 Step 6: the asset-sourced GPU test case needs

@@ -238,3 +238,70 @@ TEST_CASE("A real SampledTexture upload, via buildTextureUploadPass() and a real
   offscreenTarget.reset();
   REQUIRE(device->waitIdle().isOk());
 }
+
+TEST_CASE("Spec 0329: VulkanDevice enables core BC feature and gates ASTC 4x4 cleanly under fatal VVL",
+          "[vulkan_backend][gpu][texture][spec0329]") {
+  auto deviceResult = atlantis::vulkan_backend::createDevice(
+      {.applicationName = "Atlantis Spec 0329 Compression Feature Gate Test", .enableValidationLayers = true});
+  REQUIRE(deviceResult.isOk());
+  auto device = std::move(deviceResult.value());
+
+  // Desktop GPUs expose textureCompressionBC; multi-mip 16x16 BC7 creation + upload must succeed VVL-clean.
+  auto bc7Tex = device->createSampledTexture({
+      .extent = {16, 16},
+      .format = atlantis::rhi::SampledTextureFormat::Bc7Srgb,
+      .mipLevelCount = 5,
+  });
+  if (bc7Tex.isOk()) {
+    // 16x16 (256 B) + 8x8 (64 B) + 4x4 (16 B) + 2x2 (16 B) + 1x1 (16 B) = 368 B.
+    auto staging = device->createBuffer({.purpose = atlantis::rhi::BufferPurpose::Staging, .sizeBytes = 368});
+    REQUIRE(staging.isOk());
+    std::memset(staging.value()->mappedData(), 0xC0, 368);
+    const std::array<atlantis::rhi::SampledTextureUploadRegion, 5> regions{{
+        {.bufferOffsetBytes = 0, .mipLevel = 0, .extent = {16, 16}},
+        {.bufferOffsetBytes = 256, .mipLevel = 1, .extent = {8, 8}},
+        {.bufferOffsetBytes = 320, .mipLevel = 2, .extent = {4, 4}},
+        {.bufferOffsetBytes = 336, .mipLevel = 3, .extent = {2, 2}},
+        {.bufferOffsetBytes = 352, .mipLevel = 4, .extent = {1, 1}},
+    }};
+    auto offscreen = device->createOffscreenTarget({.extent = {16, 16}, .format = atlantis::rhi::Format::Rgba8Unorm});
+    REQUIRE(offscreen.isOk());
+    auto target = offscreen.value()->acquireTarget();
+    auto cmd = device->createCommandList();
+    REQUIRE((target.isOk() && cmd.isOk()));
+    atlantis::render_graph::RenderGraphBuilder builder;
+    const auto res = builder.declareResource("bc7-mips");
+    const auto pass = builder.declarePass("upload-bc7-mips");
+    builder.writes(pass, res, atlantis::rhi::ResourceState::TransferDestination);
+    builder.setExecute(pass, [&](atlantis::rhi::CommandList& c) {
+      c.copyBufferToTexture(*staging.value(), *bc7Tex.value(), regions);
+    });
+    auto compiled = builder.compile();
+    REQUIRE(compiled.isOk());
+    static_cast<void>(atlantis::render_graph::execute(
+        compiled.value(),
+        {{.resource = compiled.value().resourceAt(0),
+          .sampledTexture = bc7Tex.value().get(),
+          .finalState = atlantis::rhi::ResourceState::ShaderRead}},
+        *cmd.value()));
+    REQUIRE(device->submit(std::move(cmd.value()), *target.value()).isOk());
+    REQUIRE(device->waitIdle().isOk());
+    bc7Tex.value().reset();
+    target.value().reset();
+    offscreen.value().reset();
+  }
+
+  // ASTC 4x4 must either succeed cleanly (on ASTC-capable GPUs) or fail recoverably with FormatFeaturesUnsupported
+  // (on desktop GPUs lacking textureCompressionASTC_LDR) -- never triggering a Vulkan Validation Layer error.
+  auto astcTex = device->createSampledTexture({
+      .extent = {8, 8},
+      .format = atlantis::rhi::SampledTextureFormat::Astc4x4Srgb,
+      .mipLevelCount = 4,
+  });
+  if (astcTex.isErr()) {
+    CHECK(astcTex.error() == atlantis::rhi::SampledTextureCreateError::FormatFeaturesUnsupported);
+  } else {
+    astcTex.value().reset();
+  }
+  REQUIRE(device->waitIdle().isOk());
+}

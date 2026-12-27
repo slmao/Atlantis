@@ -2,15 +2,20 @@
 #include "fixture/textured_quad_fixture.h"
 #include "support/golden_validity.h"
 #include "support/pixel_diff.h"
+#include "support/png_codec.h"
 
+#include <atlantis/asset_system/load_texture.h>
 #include <atlantis/rhi/types.h>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <string>
 #include <utility>
@@ -190,4 +195,67 @@ TEST_CASE("The mip_chain_demo frame sampled base-mip only (maxLod 0) fails compa
   (void)atlantis::image_regression::writeFailureArtifacts(
       ATLANTIS_IMAGE_REGRESSION_OUTPUT_DIR, std::string(kMipChainDemoGoldenSlug) + "_base_mip_only", baseMipOnly,
       golden.pixels);
+}
+
+TEST_CASE("Spec 0329: PNG cooked to BC7 with full mip chain uploads and samples non-base mip cleanly on Vulkan GPU",
+          "[image_regression][gpu][mip][spec0329]") {
+  namespace fs = std::filesystem;
+  const fs::path workDir = fs::temp_directory_path() / "atlantis_spec0329_png_bc7_gpu";
+  std::error_code ec;
+  fs::remove_all(workDir, ec);
+  fs::create_directories(workDir / "assets" / "textures", ec);
+  fs::create_directories(workDir / "cooked", ec);
+
+  // Author a 512x512 1px sRGB checkerboard PNG (0 / 255): mip 1+ averages to linear 0.5 (~188 sRGB).
+  PixelBuffer checker{};
+  checker.width = 512;
+  checker.height = 512;
+  checker.rgba8.resize(512U * 512U * 4U);
+  for (std::uint32_t y = 0; y < 512; ++y) {
+    for (std::uint32_t x = 0; x < 512; ++x) {
+      const std::uint8_t v = ((x ^ y) & 1U) ? 255U : 0U;
+      const std::size_t o = (static_cast<std::size_t>(y) * 512U + x) * 4U;
+      checker.rgba8[o + 0] = v;
+      checker.rgba8[o + 1] = v;
+      checker.rgba8[o + 2] = v;
+      checker.rgba8[o + 3] = 255U;
+    }
+  }
+  const fs::path pngPath = workDir / "assets" / "textures" / "checker512.png";
+  REQUIRE(atlantis::image_regression::encodePng(pngPath, checker).isOk());
+
+  const fs::path catalogSrc = workDir / "assets" / "asset_catalog.txt";
+  {
+    std::ofstream out(catalogSrc, std::ios::binary);
+    REQUIRE(out.is_open());
+    out << "atlantis_asset_catalog_source_version: 1\n"
+        << "entry_count: 1\n"
+        << "asset: guid=32900000-0000-4000-8000-000000000001 type=texture root=assets path=textures/checker512.png\n";
+  }
+
+  const fs::path stampPath = workDir / "cooked" / "checker512.stamp";
+  const std::string cmd = std::string("\"\"") + ATLANTIS_ASSET_COOKER_EXECUTABLE +
+                          "\" --kind=texture --source=\"" + pngPath.string() + "\" --asset-root=\"" +
+                          (workDir / "assets").string() + "\" --output-dir=\"" + (workDir / "cooked").string() +
+                          "\" --stamp=\"" + stampPath.string() + "\" --catalog-source=\"" + catalogSrc.string() +
+                          "\" --color-space=srgb --texture-format=bc7 --generate-mips=on\"";
+  REQUIRE(std::system(cmd.c_str()) == 0);
+
+  const fs::path atexPath = workDir / "cooked" / "checker512.atex";
+  const fs::path metaPath = workDir / "cooked" / "checker512.atex.meta.txt";
+  const auto loaded = atlantis::asset_system::loadTextureAsset(atexPath, metaPath);
+  REQUIRE(loaded.isOk());
+  CHECK(loaded.value().layout == atlantis::asset_system::TextureDataLayout::Bc7);
+  CHECK(loaded.value().mipCount == 10U);  // 512 -> 1
+
+  const CookedMipTestTexture cooked{atexPath, metaPath};
+  const PixelBuffer mipSampled = renderOnBothQuads(cooked);
+  const auto rightPx = pixelAt(mipSampled, kRightCentreX, kCentreY);
+  // 512x512 on 204.8x256 quad samples mip 1 (linear 0.5 -> sRGB ~188 after output transform; non-black & non-white).
+  CHECK(rightPx[0] > 80U);
+  CHECK(rightPx[0] < 235U);
+  CHECK(std::abs(static_cast<int>(rightPx[0]) - static_cast<int>(rightPx[1])) <= 8);
+  CHECK(std::abs(static_cast<int>(rightPx[0]) - static_cast<int>(rightPx[2])) <= 8);
+
+  fs::remove_all(workDir, ec);
 }

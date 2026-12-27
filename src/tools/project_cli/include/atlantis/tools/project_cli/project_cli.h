@@ -43,14 +43,29 @@ struct ParsedCommand {
   std::optional<std::filesystem::path> saveDir;
   std::optional<std::string> presentMode;
   std::optional<std::string> impactQuery;
+  std::optional<std::string> textureFormat;  // Spec 0329 R5: CLI override (auto|bc7|astc4x4|rgba8)
   bool noValidation = false;
   bool failOnAssertion = false;
   bool skipBuild = false;
   bool forceCook = false;
+  bool noMipmaps = false;  // Spec 0329 R5: CLI override disabling cook-time mipmaps
   bool json = false;
   bool selfContained = false;
   bool reimport = false;
 };
+
+// Spec 0329 R5: resolved per-target texture cook configuration forwarded to atlantis_asset_cooker.
+struct TextureCookOptions {
+  std::string targetPlatform = "windows";  // "windows" | "linux" | "android" | "macos" | "ios"
+  std::string resolvedFormat = "bc7";      // "bc7" | "astc4x4" | "rgba8"
+  bool generateMipmaps = true;
+};
+
+// Resolves effective texture format for a project and target platform:
+// "auto": windows|linux -> "bc7", android|macos|ios -> "astc4x4" (Spec 0329 R5).
+[[nodiscard]] atlantis::Result<TextureCookOptions, std::string> resolveProjectTextureCookOptions(
+    const atlantis::tools::project_model::ProjectManifest& project, std::string_view targetPlatform,
+    const std::optional<std::string>& cliTextureFormat = std::nullopt, bool cliNoMipmaps = false);
 
 struct CookStep {
   std::string kind;
@@ -114,7 +129,7 @@ struct IterationTimingReport {
 [[nodiscard]] std::string computeCookCacheStamp(
     const std::filesystem::path& projectRoot, const atlantis::tools::project_model::ProjectManifest& project,
     const std::filesystem::path& sdkRoot, const atlantis::tools::project_model::SdkManifest& sdk,
-    const std::vector<CookStep>& steps);
+    const std::vector<CookStep>& steps, const TextureCookOptions& textureOptions = {});
 [[nodiscard]] bool isCookCacheFresh(const std::filesystem::path& cookedOutDir, std::string_view expectedStamp);
 [[nodiscard]] bool isNoRestoreEligible(const std::filesystem::path& projectRoot,
                                        const atlantis::tools::project_model::ProjectManifest& project,

@@ -18,6 +18,10 @@ VkFormat toVkFormat(atlantis::rhi::SampledTextureFormat format) noexcept {
       return VK_FORMAT_BC7_UNORM_BLOCK;
     case atlantis::rhi::SampledTextureFormat::Bc7Srgb:
       return VK_FORMAT_BC7_SRGB_BLOCK;
+    case atlantis::rhi::SampledTextureFormat::Astc4x4Unorm:
+      return VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
+    case atlantis::rhi::SampledTextureFormat::Astc4x4Srgb:
+      return VK_FORMAT_ASTC_4x4_SRGB_BLOCK;
   }
   ATLANTIS_CHECK_MSG(false, "toVkFormat(SampledTextureFormat) called with an unhandled enumerator");
   return VK_FORMAT_UNDEFINED;

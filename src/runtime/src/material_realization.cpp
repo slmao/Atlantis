@@ -49,6 +49,8 @@ using atlantis::rhi::SamplerCreateParams;
       return srgb ? SampledTextureFormat::Rgba8Srgb : SampledTextureFormat::Rgba8Unorm;
     case TextureDataLayout::Bc7:
       return srgb ? SampledTextureFormat::Bc7Srgb : SampledTextureFormat::Bc7Unorm;
+    case TextureDataLayout::Astc4x4:
+      return srgb ? SampledTextureFormat::Astc4x4Srgb : SampledTextureFormat::Astc4x4Unorm;
     case TextureDataLayout::LookLutRgba16Float:
       return SampledTextureFormat::Rgba16Float;
   }

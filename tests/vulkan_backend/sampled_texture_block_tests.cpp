@@ -159,3 +159,25 @@ TEST_CASE("BC7 unaligned regions short of the level's edge stay rejected", "[vul
   CHECK_FALSE(isValidSampledTextureUploadRegion(Extent2D{8, 8}, format, dim, 4, 16,
                                                 SampledTextureUploadRegion{.mipLevel = 3, .extent = {2, 2}}));
 }
+
+TEST_CASE("Spec 0329: ASTC 4x4 format mapping, alignment, and sub-block mip validation", "[vulkan][sampled-texture][spec0329]") {
+  CHECK(toVkFormat(SampledTextureFormat::Astc4x4Unorm) == VK_FORMAT_ASTC_4x4_UNORM_BLOCK);
+  CHECK(toVkFormat(SampledTextureFormat::Astc4x4Srgb) == VK_FORMAT_ASTC_4x4_SRGB_BLOCK);
+
+  CHECK(isValidSampledTextureCreateParams(makeCreateParams(4, 4, SampledTextureFormat::Astc4x4Unorm)));
+  CHECK(isValidSampledTextureCreateParams(makeCreateParams(64, 32, SampledTextureFormat::Astc4x4Srgb)));
+  CHECK_FALSE(isValidSampledTextureCreateParams(makeCreateParams(5, 4, SampledTextureFormat::Astc4x4Unorm)));
+  CHECK_FALSE(isValidSampledTextureCreateParams(makeCreateParams(4, 6, SampledTextureFormat::Astc4x4Srgb)));
+
+  const auto dim = SampledTextureDimension::Texture2D;
+  CHECK(isValidSampledTextureUploadRegion(Extent2D{8, 8}, SampledTextureFormat::Astc4x4Srgb, dim, 4, 64,
+                                          SampledTextureUploadRegion{.mipLevel = 0, .extent = {8, 8}}));
+  CHECK(isValidSampledTextureUploadRegion(Extent2D{8, 8}, SampledTextureFormat::Astc4x4Unorm, dim, 4, 16,
+                                          SampledTextureUploadRegion{.mipLevel = 2, .extent = {2, 2}}));
+  CHECK(isValidSampledTextureUploadRegion(Extent2D{8, 8}, SampledTextureFormat::Astc4x4Unorm, dim, 4, 16,
+                                          SampledTextureUploadRegion{.mipLevel = 3, .extent = {1, 1}}));
+  CHECK_FALSE(isValidSampledTextureUploadRegion(Extent2D{16, 16}, SampledTextureFormat::Astc4x4Srgb, dim, 5, 16,
+                                                SampledTextureUploadRegion{.mipLevel = 2, .extent = {2, 2}}));
+  CHECK_FALSE(isValidSampledTextureUploadRegion(Extent2D{8, 8}, SampledTextureFormat::Astc4x4Unorm, dim, 1, 80,
+                                                SampledTextureUploadRegion{.bufferOffsetBytes = 8, .extent = {8, 8}}));
+}

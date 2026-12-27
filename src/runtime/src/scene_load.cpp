@@ -45,7 +45,8 @@ using atlantis::asset_system::CatalogAssetType;
              schema == atlantis::asset_system::kMeshArtifactSchemaVersionU32;
     case CatalogAssetType::Texture:
       return schema == atlantis::asset_system::kTextureArtifactSchemaVersion ||
-             schema == atlantis::asset_system::kLookLutTextureArtifactSchemaVersion;
+             schema == atlantis::asset_system::kLookLutTextureArtifactSchemaVersion ||
+             schema == atlantis::asset_system::kAstc4x4TextureArtifactSchemaVersion;
     case CatalogAssetType::Material:
       return schema == atlantis::asset_system::kMaterialArtifactSchemaVersion ||
              schema == atlantis::asset_system::kMappedMaterialArtifactSchemaVersion ||
