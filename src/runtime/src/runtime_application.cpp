@@ -1692,7 +1692,12 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
       diffuseGiVoxelCache_.reset();
       if (!pickGeometryRetained_) pickGeometry_.clear();
     }
-    if (diffuseGiScroller_) diffuseGiScroller_->invalidate(sceneGeneration_ + 1U);
+    if (diffuseGiScroller_) {
+      diffuseGiScroller_->invalidate(sceneGeneration_ + 1U);
+      if (diffuseGiSurfaceCache_ && diffuseGiSurfaceCache_->refusal.empty()) {
+        diffuseGiScroller_->seedNearState(*diffuseGiSurfaceCache_);
+      }
+    }
     hasDiffuseGiRequestedCenter_ = false;
     hasDiffuseGiFarRequestedCenter_ = false;
     diffuseGiFarUploadRevision_ = 1U;
@@ -1768,23 +1773,32 @@ void RuntimeApplication::syncDynamicDiffuseGi(std::span<const RenderableExtracti
             m.alphaMode == asset_system::MaterialAlphaMode::Additive) {
           continue;
         }
-        std::array<float, 3> texC{1.0f, 1.0f, 1.0f};
-        if (m.textureAsset != 0) {
-          if (const auto cit = diffuseGiTexColorCache_.find(m.textureAsset); cit != diffuseGiTexColorCache_.end()) {
-            texC = cit->second;
-          } else {
-            if (const auto tit = textureDataMap_.find(m.textureAsset); tit != textureDataMap_.end()) {
-              texC = detail::decodeRepresentativeTextureColor(tit->second);
-            }
-            diffuseGiTexColorCache_.emplace(m.textureAsset, texC);
+        auto resolveTexColor = [&](asset_system::AssetId texId) -> std::array<float, 3> {
+          if (texId == 0) return {1.0f, 1.0f, 1.0f};
+          if (const auto cit = diffuseGiTexColorCache_.find(texId); cit != diffuseGiTexColorCache_.end()) {
+            return cit->second;
           }
-        }
+          std::array<float, 3> c{1.0f, 1.0f, 1.0f};
+          if (const auto tit = textureDataMap_.find(texId); tit != textureDataMap_.end()) {
+            c = detail::decodeRepresentativeTextureColor(tit->second);
+          }
+          diffuseGiTexColorCache_.emplace(texId, c);
+          return c;
+        };
+        const auto texC = resolveTexColor(m.textureAsset);
+        const auto emissiveTexC = resolveTexColor(m.emissiveTexture);
         const float metal = std::clamp(m.metallicFactor, 0.0f, 1.0f);
         inst.pureMetal = (metal > 0.95f);
         const float diffScale = 1.0f - metal;
         inst.linearAlbedo = {m.baseColorFactor[0] * texC[0] * diffScale, m.baseColorFactor[1] * texC[1] * diffScale,
                              m.baseColorFactor[2] * texC[2] * diffScale};
-        inst.linearEmissive = {m.emissiveFactor[0], m.emissiveFactor[1], m.emissiveFactor[2]};
+        inst.linearEmissive = {m.emissiveFactor[0] * emissiveTexC[0], m.emissiveFactor[1] * emissiveTexC[1],
+                               m.emissiveFactor[2] * emissiveTexC[2]};
+      }
+    }
+    if (!entityEmissiveOverrides_.empty()) {
+      if (const auto oit = entityEmissiveOverrides_.find(r.entity); oit != entityEmissiveOverrides_.end()) {
+        inst.linearEmissive = oit->second;
       }
     }
     diffuseGiSyncScratch_.push_back(inst);
@@ -1812,13 +1826,21 @@ void RuntimeApplication::syncDynamicDiffuseGi(std::span<const RenderableExtracti
                                               &diffuseGiSeenScratch_, nearMoveThreshold, 1.0f);
   if (synced.nextCache && (synced.nearDirty || synced.farDirty)) {
     diffuseGiVoxelCache_ = std::move(synced.nextCache);
-    if (!diffuseGiScroller_) diffuseGiScroller_ = std::make_shared<detail::AsyncDiffuseGiScroller>();
+    if (!diffuseGiScroller_) {
+      diffuseGiScroller_ = std::make_shared<detail::AsyncDiffuseGiScroller>();
+      diffuseGiScroller_->seedNearState(*diffuseGiSurfaceCache_);
+    }
     detail::AsyncDiffuseGiScroller::CascadeRequest req{};
     req.cache = diffuseGiVoxelCache_;
     req.sceneGeneration = sceneGeneration_ + 1U;
     req.updateNear = synced.nearDirty;
     req.nearTargetCenter = activeCenter;
     req.nearSnapCenter = false;
+    req.nearGeometryDirty = synced.nearGeometryDirty;
+    req.nearMaterialDirty = synced.nearMaterialDirty;
+    req.hasNearDirtyBounds = synced.hasNearDirtyBounds;
+    req.nearDirtyMin = synced.nearDirtyMin;
+    req.nearDirtyMax = synced.nearDirtyMax;
     if (req.updateNear) req.nearUploadRevision = ++diffuseGiUploadRevision_;
     req.updateFar = synced.farDirty;
     req.farTargetCenter = farCenter;
@@ -2851,6 +2873,12 @@ void RuntimeApplication::runFrame() {
         item.dynamicBodyId =
             (static_cast<std::uint64_t>(renderable.entity.generation() & 0xFFFFFFFFULL) << 32U) |
             (static_cast<std::uint64_t>(renderable.entity.index()) + 1ULL);
+      }
+      if (!entityEmissiveOverrides_.empty()) {
+        if (const auto oit = entityEmissiveOverrides_.find(renderable.entity); oit != entityEmissiveOverrides_.end()) {
+          item.emissiveOverride = oit->second;
+          item.hasEmissiveOverride = true;
+        }
       }
       if constexpr (selectReceiver) item.planarReceiver = isPlanarReceiver(renderable);
       drawItems.push_back(item);
@@ -4871,7 +4899,10 @@ bool RuntimeApplication::ensureDiffuseGiSurfaceCacheReady() {
                             : std::make_shared<StaticVoxelMeshMap>(std::move(tempGeom));
   diffuseGiSurfaceCache_.emplace(std::move(built));
   diffuseGiVoxelCache_ = std::make_shared<const StaticVoxelSceneCache>(std::move(scrollCache));
-  if (diffuseGiScroller_) diffuseGiScroller_->invalidate(sceneGeneration_ + 1U);
+  if (diffuseGiScroller_) {
+    diffuseGiScroller_->invalidate(sceneGeneration_ + 1U);
+    diffuseGiScroller_->seedNearState(*diffuseGiSurfaceCache_);
+  }
   hasDiffuseGiRequestedCenter_ = false;
   hasDiffuseGiFarRequestedCenter_ = false;
   diffuseGiFarUploadRevision_ = 1U;
@@ -4901,6 +4932,40 @@ bool RuntimeApplication::setGiQualityTier(GiQualityTier tier) {
   specularGiMode_ = profile.specularMode;
   lastDiffuseGiLighting_.reset();
   return true;
+}
+
+Result<std::monostate, EntityLifecycleError> RuntimeApplication::setEntityEmissive(
+    const asset_system::EntityGuid& guid, std::optional<std::array<float, 3>> linearRgb) {
+  using R = Result<std::monostate, EntityLifecycleError>;
+  if (guid == asset_system::EntityGuid{}) return R::Err(EntityLifecycleError::InvalidArgument);
+  if (linearRgb.has_value()) {
+    for (float c : *linearRgb) {
+      if (!std::isfinite(c) || c < 0.0f || c > 1000.0f) return R::Err(EntityLifecycleError::InvalidArgument);
+    }
+  }
+  if (!scene_) return R::Err(EntityLifecycleError::RuntimeError);
+  if (worldAccess_ && worldAccess_->hasPending()) applyPendingWorldCommands();
+  const auto it = entityLifecycle_.find(guid);
+  if (it == entityLifecycle_.end()) return R::Err(EntityLifecycleError::NotFound);
+  if (linearRgb.has_value()) {
+    entityEmissiveOverrides_[it->second.entityId] = *linearRgb;
+  } else {
+    entityEmissiveOverrides_.erase(it->second.entityId);
+  }
+  return R::Ok(std::monostate{});
+}
+
+Result<std::optional<std::array<float, 3>>, EntityLifecycleError> RuntimeApplication::entityEmissive(
+    const asset_system::EntityGuid& guid) const {
+  using R = Result<std::optional<std::array<float, 3>>, EntityLifecycleError>;
+  if (guid == asset_system::EntityGuid{}) return R::Err(EntityLifecycleError::InvalidArgument);
+  if (!scene_) return R::Err(EntityLifecycleError::RuntimeError);
+  const auto it = entityLifecycle_.find(guid);
+  if (it == entityLifecycle_.end()) return R::Err(EntityLifecycleError::NotFound);
+  if (const auto oit = entityEmissiveOverrides_.find(it->second.entityId); oit != entityEmissiveOverrides_.end()) {
+    return R::Ok(std::optional<std::array<float, 3>>{oit->second});
+  }
+  return R::Ok(std::optional<std::array<float, 3>>{std::nullopt});
 }
 
 bool RuntimeApplication::setGlobalWind(const GlobalWindState& state) noexcept {
@@ -4985,6 +5050,7 @@ namespace {
 void RuntimeApplication::seedEntityLifecycleState() {
   entityLifecycle_.clear();
   inactiveEntities_.clear();
+  entityEmissiveOverrides_.clear();
   if (!scene_) return;
   const auto rawEntries = scene_->entities.entries();
   std::vector<std::pair<atlantis::asset_system::EntityGuid, atlantis::world::ecs::EntityId>> entries(
@@ -5208,6 +5274,7 @@ Result<std::monostate, EntityLifecycleError> RuntimeApplication::destroyEntity(
   lodHost_.removeEntity(entityId);
   animationHost_.removeEntity(entityId);
   inactiveEntities_.erase(entityId);
+  entityEmissiveOverrides_.erase(entityId);
   entityLifecycle_.erase(it);
   (void)scene_->world.destroyEntity(entityId);
   worldAccess_->unregisterOwnerEntities(std::span<const asset_system::EntityGuid>{&guid, 1});
@@ -5394,6 +5461,7 @@ Result<std::monostate, EntityLifecycleError> RuntimeApplication::executeLifecycl
           lodHost_.removeEntity(id);
           animationHost_.removeEntity(id);
           inactiveEntities_.erase(id);
+          entityEmissiveOverrides_.erase(id);
           (void)scene_->world.destroyEntity(id);
         }
         worldAccess_->unregisterOwnerEntities(batchGuids);

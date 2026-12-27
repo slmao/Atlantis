@@ -586,6 +586,11 @@ class RuntimeApplication {
   // Live GI quality tier switching & query (Spec 0338 R3 / ADR 0372 D2).
   [[nodiscard]] bool setGiQualityTier(GiQualityTier tier);
   [[nodiscard]] std::optional<GiQualityTier> giQualityTier() const noexcept { return giQualityTier_; }
+  // Per-entity runtime linear emissive RGB override without mutating immutable Material (Spec 0340 R3 / ADR 0373 D3).
+  [[nodiscard]] Result<std::monostate, EntityLifecycleError> setEntityEmissive(
+      const asset_system::EntityGuid& guid, std::optional<std::array<float, 3>> linearRgb);
+  [[nodiscard]] Result<std::optional<std::array<float, 3>>, EntityLifecycleError> entityEmissive(
+      const asset_system::EntityGuid& guid) const;
   // Hardware-instanced vegetation wind sway (Spec 0298 R3 / ADR 0333 D3).
   [[nodiscard]] bool setGlobalWind(const GlobalWindState& state) noexcept;
   [[nodiscard]] GlobalWindState globalWind() const noexcept;
@@ -1107,6 +1112,7 @@ class RuntimeApplication {
       const atlantis::asset_system::AssetGuid& materialGuid);
   std::unordered_map<atlantis::asset_system::EntityGuid, EntityLifecycleRecord, EntityGuidHash> entityLifecycle_;
   std::unordered_set<atlantis::world::ecs::EntityId, EntityIdHash> inactiveEntities_;
+  std::unordered_map<atlantis::world::ecs::EntityId, std::array<float, 3>, EntityIdHash> entityEmissiveOverrides_;
   std::vector<std::optional<atlantis::world::ecs::EntityId>> playAnimationBatchResolvedScratch_;
   std::uint64_t nextEntityGeneration_ = 1;
   std::size_t lastDrawItemCount_ = 0;

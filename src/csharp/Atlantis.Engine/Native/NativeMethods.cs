@@ -414,6 +414,13 @@ internal static unsafe partial class NativeMethods
     internal static partial int atlantis_rt_clear_terrain_base_blend(nint runtime);
 
     [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_entity_emissive(nint runtime, in NativeGuid entity, float* linearRgb3OrNull);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_get_entity_emissive(nint runtime, in NativeGuid entity,
+                                                                out byte outHasOverride, float* outLinearRgb3);
+
+    [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_set_foliage_field(nint runtime, in NativeFoliageFieldV1 config);
 
     [LibraryImport(LibraryName)]

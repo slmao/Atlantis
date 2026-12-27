@@ -2416,3 +2416,118 @@ TEST_CASE("Spec 0338 C ABI v1.28 Forward headless runtime refuses Low..High GI q
   REQUIRE(atlantis_rt_shutdown(fwd) == ATLANTIS_RESULT_OK);
   atlantis_rt_destroy(fwd);
 }
+
+TEST_CASE("Spec 0340 C ABI v1.30 runtime per-entity emissive override & incremental GI",
+          "[runtime_capi][gpu][headless]") {
+  const AtlantisGuid cubeGuid = makeGuid("05a37f62-c177-43db-a171-5a974592ae42");
+  const AtlantisGuid missingGuid = makeGuid("99999999-9999-4999-8999-999999999999");
+  const AtlantisGuid nilGuid{};
+  const float redEmissive[3] = {12.0f, 0.2f, 0.2f};
+  uint8_t hasOverride = 99u;
+  float outRgb[3] = {-1.0f, -1.0f, -1.0f};
+
+  // Null runtime handle checks.
+  CHECK(atlantis_rt_set_entity_emissive(nullptr, &cubeGuid, redEmissive) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_get_entity_emissive(nullptr, &cubeGuid, &hasOverride, outRgb) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  AtlantisRuntimeConfig cfg{};
+  cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+  cfg.application_name = "CAPI Dynamic Emissive GI";
+  cfg.catalog_path = ATLANTIS_ASSET_CATALOG_PATH;
+  cfg.scene_guid = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
+  cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+  cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+  cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+  cfg.enable_validation_layers = 1u;
+
+  AtlantisRenderOptions opts{};
+  opts.struct_size = sizeof(AtlantisRenderOptions);
+  opts.render_path = ATLANTIS_RENDER_PATH_DEFERRED;
+  opts.flags = ATLANTIS_RENDER_OPTION_HEADLESS;
+  opts.headless_width = 320u;
+  opts.headless_height = 180u;
+  opts.gi_quality_tier = ATLANTIS_GI_QUALITY_HIGH;
+
+  AtlantisRuntime* rt = nullptr;
+  REQUIRE(atlantis_rt_create_ex(&cfg, &opts, &rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(rt != nullptr);
+
+  // Validation checks: nil GUID, NaN, negative, > 1000, missing GUID.
+  CHECK(atlantis_rt_set_entity_emissive(rt, nullptr, redEmissive) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_set_entity_emissive(rt, &nilGuid, redEmissive) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  const float nanRgb[3] = {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f};
+  const float negRgb[3] = {-0.1f, 0.0f, 0.0f};
+  const float hugeRgb[3] = {1000.5f, 0.0f, 0.0f};
+  CHECK(atlantis_rt_set_entity_emissive(rt, &cubeGuid, nanRgb) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_set_entity_emissive(rt, &cubeGuid, negRgb) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_set_entity_emissive(rt, &cubeGuid, hugeRgb) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_set_entity_emissive(rt, &missingGuid, redEmissive) == ATLANTIS_RESULT_NOT_FOUND);
+  CHECK(atlantis_rt_get_entity_emissive(rt, &missingGuid, &hasOverride, outRgb) == ATLANTIS_RESULT_NOT_FOUND);
+
+  // Initial state: no override.
+  REQUIRE(atlantis_rt_get_entity_emissive(rt, &cubeGuid, &hasOverride, outRgb) == ATLANTIS_RESULT_OK);
+  CHECK(hasOverride == 0u);
+  CHECK(outRgb[0] == Catch::Approx(0.0f));
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  const auto capDir = std::filesystem::temp_directory_path() / "atlantis_capi_emissive_gi_v130";
+  std::error_code ec;
+  std::filesystem::remove_all(capDir, ec);
+  std::filesystem::create_directories(capDir, ec);
+
+  auto readBytes = [](const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    REQUIRE(in.good());
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+
+  // Set bright red emissive override (exercises MaterialOnly incremental surface cache upload + in-frame Transfer).
+  REQUIRE(atlantis_rt_set_entity_emissive(rt, &cubeGuid, redEmissive) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_entity_emissive(rt, &cubeGuid, &hasOverride, outRgb) == ATLANTIS_RESULT_OK);
+  CHECK(hasOverride == 1u);
+  CHECK(outRgb[0] == Catch::Approx(12.0f));
+  CHECK(outRgb[1] == Catch::Approx(0.2f));
+  CHECK(outRgb[2] == Catch::Approx(0.2f));
+  for (int i = 0; i < 6; ++i) REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  const auto pngOn = capDir / "emissive_on.png";
+  uint32_t wOn = 0u, hOn = 0u;
+  REQUIRE(atlantis_rt_capture_frame_png(rt, pngOn.generic_string().c_str(), &wOn, &hOn) == ATLANTIS_RESULT_OK);
+  CHECK(wOn == 320u);
+  CHECK(hOn == 180u);
+
+  // Move cube slightly (exercises IncrementalGeometry dirty-column voxelizer + dirty-AABB roma_rotate under VVL).
+  AtlantisTransform tr{};
+  tr.struct_size = sizeof(AtlantisTransform);
+  REQUIRE(atlantis_rt_get_entity_transform(rt, &cubeGuid, &tr) == ATLANTIS_RESULT_OK);
+  tr.position[0] += 0.35f;
+  REQUIRE(atlantis_rt_set_entity_transform(rt, &cubeGuid, &tr) == ATLANTIS_RESULT_OK);
+  for (int i = 0; i < 6; ++i) REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  // Clear emissive override (nullptr), verify getter & PNG delta.
+  REQUIRE(atlantis_rt_set_entity_emissive(rt, &cubeGuid, nullptr) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_entity_emissive(rt, &cubeGuid, &hasOverride, outRgb) == ATLANTIS_RESULT_OK);
+  CHECK(hasOverride == 0u);
+  CHECK(outRgb[0] == Catch::Approx(0.0f));
+  for (int i = 0; i < 6; ++i) REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  const auto pngOff = capDir / "emissive_off.png";
+  uint32_t wOff = 0u, hOff = 0u;
+  REQUIRE(atlantis_rt_capture_frame_png(rt, pngOff.generic_string().c_str(), &wOff, &hOff) == ATLANTIS_RESULT_OK);
+  CHECK(wOff == 320u);
+  CHECK(hOff == 180u);
+  CHECK(readBytes(pngOn) != readBytes(pngOff));
+
+  // Scene reload clears per-entity emissive overrides.
+  REQUIRE(atlantis_rt_set_entity_emissive(rt, &cubeGuid, redEmissive) == ATLANTIS_RESULT_OK);
+  const AtlantisGuid sceneGuid = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
+  REQUIRE(atlantis_rt_load_scene(rt, &sceneGuid) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_entity_emissive(rt, &cubeGuid, &hasOverride, outRgb) == ATLANTIS_RESULT_OK);
+  CHECK(hasOverride == 0u);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  std::filesystem::remove_all(capDir, ec);
+  REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
+  atlantis_rt_destroy(rt);
+}

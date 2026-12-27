@@ -1013,6 +1013,13 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_set_terrain_base_blend(AtlantisRuntime* rt
                                                              const AtlantisTerrainBaseBlendV1* config);
 ATLANTIS_CAPI_API int32_t atlantis_rt_clear_terrain_base_blend(AtlantisRuntime* rt);
 
+/* Per-entity runtime linear emissive RGB override feeding both G-buffer/Forward shading and incremental GI
+   Surface Cache updates (C ABI v1.30, Spec 0340 R3 / ADR 0374 D3). Pass linear_rgb3_or_null = NULL to clear. */
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_entity_emissive(AtlantisRuntime* rt, const AtlantisGuid* entity_guid,
+                                                          const float* linear_rgb3_or_null);
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_entity_emissive(const AtlantisRuntime* rt, const AtlantisGuid* entity_guid,
+                                                          uint8_t* out_has_override, float* out_linear_rgb3);
+
 /* Spec 0341 / ADR 0375 (ABI v1.31): GPU-instanced procedural multi-blade foliage scatter. */
 typedef struct AtlantisFoliageSpeciesV1 {
   float width_meters;

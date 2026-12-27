@@ -509,6 +509,402 @@ SceneSurfaceCacheUpload voxelizeStaticScene(std::span<const VoxelMeshInstance> i
   return out;
 }
 
+SceneSurfaceCacheUpload updateIncrementalNearVoxelScene(
+    IncrementalNearVoxelState& state, const StaticVoxelSceneCache& cache, const std::array<float, 3>& targetCenter,
+    bool snapCenter, std::uint64_t sceneGeneration, std::uint64_t uploadRevision, bool geometryDirty,
+    bool materialDirty, const std::array<float, 3>& dirtyMin, const std::array<float, 3>& dirtyMax) {
+  ATL_PROFILE_SCOPE("DiffuseGiVoxelizeIncremental");
+  WorldProbeGridConfig cfg = cache.baseConfig;
+  const float spacing = std::max(cfg.spacing, 1e-3f);
+  if (snapCenter && cache.scrollable) {
+    const auto snap = [spacing](float v) { return std::round(v / spacing) * spacing; };
+    cfg.volumeCenter = {snap(targetCenter[0]), snap(targetCenter[1]), snap(targetCenter[2])};
+  } else {
+    cfg.volumeCenter = targetCenter;
+  }
+  cfg.gridOrigin = {
+      cfg.volumeCenter[0] - 0.5f * static_cast<float>(cfg.gridDims[0] - 1U) * cfg.spacing,
+      cfg.volumeCenter[1] - 0.5f * static_cast<float>(cfg.gridDims[1] - 1U) * cfg.spacing,
+      cfg.volumeCenter[2] - 0.5f * static_cast<float>(cfg.gridDims[2] - 1U) * cfg.spacing,
+  };
+
+  auto fullFallback = [&]() -> SceneSurfaceCacheUpload {
+    auto full = recenterVoxelScene(cache, targetCenter, sceneGeneration, uploadRevision, snapCenter);
+    if (full.refusal.empty() && !full.bomWords.empty()) state.captureFrom(full);
+    return full;
+  };
+
+  const auto sameVec3 = [](const std::array<float, 3>& a, const std::array<float, 3>& b) noexcept {
+    return std::fabs(a[0] - b[0]) <= 1e-4f && std::fabs(a[1] - b[1]) <= 1e-4f && std::fabs(a[2] - b[2]) <= 1e-4f;
+  };
+  const auto he = cfg.effectiveHalfExtents();
+  const bool validDirtyBox = dirtyMin[0] <= dirtyMax[0] && dirtyMin[1] <= dirtyMax[1] && dirtyMin[2] <= dirtyMax[2];
+  if (!state.valid() || !cache.meshes || !validDirtyBox || state.sceneGeneration != sceneGeneration ||
+      state.config.romaResolution != cfg.romaResolution || state.config.gridDims != cfg.gridDims ||
+      std::fabs(state.config.spacing - cfg.spacing) > 1e-4f || !sameVec3(state.config.volumeCenter, cfg.volumeCenter) ||
+      !sameVec3(state.config.effectiveHalfExtents(), he)) {
+    return fullFallback();
+  }
+
+  const std::uint32_t n = state.config.romaResolution;
+  const std::uint32_t wpc = state.config.wordsPerColumn();
+  const Vec3f volCenter{state.config.volumeCenter[0], state.config.volumeCenter[1], state.config.volumeCenter[2]};
+  const Vec3f volHalf{he[0], he[1], he[2]};
+  const Vec3f volMin = volCenter - volHalf;
+  const Vec3f volMax = volCenter + volHalf;
+  const Vec3f cellSize{(2.0f * volHalf.x) / static_cast<float>(n), (2.0f * volHalf.y) / static_cast<float>(n),
+                       (2.0f * volHalf.z) / static_cast<float>(n)};
+  const Vec3f cellHalf = cellSize * 0.5f;
+  const Vec3f invCell{1.0f / cellSize.x, 1.0f / cellSize.y, 1.0f / cellSize.z};
+
+  const int pad = geometryDirty ? 1 : 0;
+  const int colX0 = std::clamp(static_cast<int>(std::floor((dirtyMin[0] - volMin.x) * invCell.x)) - pad, 0,
+                               static_cast<int>(n) - 1);
+  const int colX1 = std::clamp(static_cast<int>(std::floor((dirtyMax[0] - volMin.x) * invCell.x)) + pad, 0,
+                               static_cast<int>(n) - 1);
+  const int colY0 = std::clamp(static_cast<int>(std::floor((dirtyMin[1] - volMin.y) * invCell.y)) - pad, 0,
+                               static_cast<int>(n) - 1);
+  const int colY1 = std::clamp(static_cast<int>(std::floor((dirtyMax[1] - volMin.y) * invCell.y)) + pad, 0,
+                               static_cast<int>(n) - 1);
+  const std::uint32_t dW = static_cast<std::uint32_t>(colX1 - colX0 + 1);
+  const std::uint32_t dH = static_cast<std::uint32_t>(colY1 - colY0 + 1);
+  if (static_cast<std::size_t>(dW) * dH > (std::size_t{n} * n) / 2U) {
+    return fullFallback();
+  }
+
+  // Dirty XY slab spanning full Z so every dirty column matches full voxelizeStaticScene() bit-for-bit.
+  const std::array<float, 3> slabMin{volMin.x + static_cast<float>(colX0) * cellSize.x,
+                                     volMin.y + static_cast<float>(colY0) * cellSize.y, volMin.z};
+  const std::array<float, 3> slabMax{volMin.x + static_cast<float>(colX1 + 1) * cellSize.x,
+                                     volMin.y + static_cast<float>(colY1 + 1) * cellSize.y, volMax.z};
+
+  std::vector<std::uint32_t> dirtyBom(std::size_t{dW} * dH * wpc, 0U);
+  std::vector<std::int32_t> localVoxelToAccum(std::size_t{dW} * dH * n, -1);
+  std::vector<VoxelAccum> localAccums;
+  localAccums.reserve(std::min<std::size_t>(std::size_t{dW} * dH * 8U, 16384U));
+
+  for (const auto& inst : cache.instances) {
+    if (inst.worldMax[0] < slabMin[0] || inst.worldMin[0] > slabMax[0] || inst.worldMax[1] < slabMin[1] ||
+        inst.worldMin[1] > slabMax[1] || inst.worldMax[2] < slabMin[2] || inst.worldMin[2] > slabMax[2]) {
+      continue;
+    }
+    const auto git = cache.meshes->find(inst.meshAsset);
+    if (git == cache.meshes->end() || git->second.positions.empty() || git->second.indices.size() < 3U) continue;
+
+    const Vec3f matAlbedo = inst.pureMetal ? Vec3f{0.0f, 0.0f, 0.0f}
+                                           : Vec3f{std::clamp(inst.linearAlbedo[0], 0.0f, 0.95f),
+                                                   std::clamp(inst.linearAlbedo[1], 0.0f, 0.95f),
+                                                   std::clamp(inst.linearAlbedo[2], 0.0f, 0.95f)};
+    const Vec3f matEmissive{std::max(inst.linearEmissive[0], 0.0f), std::max(inst.linearEmissive[1], 0.0f),
+                            std::max(inst.linearEmissive[2], 0.0f)};
+    const auto& pos = git->second.positions;
+    const auto& idx = git->second.indices;
+    const std::size_t triCount = idx.size() / 3U;
+    for (std::size_t t = 0; t < triCount; ++t) {
+      const std::uint32_t i0 = idx[t * 3U + 0U];
+      const std::uint32_t i1 = idx[t * 3U + 1U];
+      const std::uint32_t i2 = idx[t * 3U + 2U];
+      if (i0 >= pos.size() || i1 >= pos.size() || i2 >= pos.size()) continue;
+      const Vec3f v0 = transformPoint(inst.worldMatrix, pos[i0]);
+      const Vec3f v1 = transformPoint(inst.worldMatrix, pos[i1]);
+      const Vec3f v2 = transformPoint(inst.worldMatrix, pos[i2]);
+
+      const Vec3f triMin{std::min({v0.x, v1.x, v2.x}), std::min({v0.y, v1.y, v2.y}), std::min({v0.z, v1.z, v2.z})};
+      const Vec3f triMax{std::max({v0.x, v1.x, v2.x}), std::max({v0.y, v1.y, v2.y}), std::max({v0.z, v1.z, v2.z})};
+      if (triMax.x < slabMin[0] || triMin.x > slabMax[0] || triMax.y < slabMin[1] || triMin.y > slabMax[1] ||
+          triMax.z < slabMin[2] || triMin.z > slabMax[2]) {
+        continue;
+      }
+
+      const Vec3f rawN = cross(v1 - v0, v2 - v0);
+      const float dblArea = length(rawN);
+      if (dblArea < 1e-8f) continue;
+      const float area = 0.5f * dblArea;
+      const Vec3f unitN = rawN * (1.0f / dblArea);
+
+      const int x0 = std::max(colX0, std::clamp(static_cast<int>(std::floor((triMin.x - volMin.x) * invCell.x)), 0,
+                                                static_cast<int>(n) - 1));
+      const int x1 = std::min(colX1, std::clamp(static_cast<int>(std::floor((triMax.x - volMin.x) * invCell.x)), 0,
+                                                static_cast<int>(n) - 1));
+      const int y0 = std::max(colY0, std::clamp(static_cast<int>(std::floor((triMin.y - volMin.y) * invCell.y)), 0,
+                                                static_cast<int>(n) - 1));
+      const int y1 = std::min(colY1, std::clamp(static_cast<int>(std::floor((triMax.y - volMin.y) * invCell.y)), 0,
+                                                static_cast<int>(n) - 1));
+      const int z0 =
+          std::clamp(static_cast<int>(std::floor((triMin.z - volMin.z) * invCell.z)), 0, static_cast<int>(n) - 1);
+      const int z1 =
+          std::clamp(static_cast<int>(std::floor((triMax.z - volMin.z) * invCell.z)), 0, static_cast<int>(n) - 1);
+
+      for (int y = y0; y <= y1; ++y) {
+        const float cy = volMin.y + (static_cast<float>(y) + 0.5f) * cellSize.y;
+        const std::size_t ly = static_cast<std::size_t>(y - colY0);
+        for (int x = x0; x <= x1; ++x) {
+          const float cx = volMin.x + (static_cast<float>(x) + 0.5f) * cellSize.x;
+          const std::size_t lx = static_cast<std::size_t>(x - colX0);
+          const std::size_t localCol = lx + dW * ly;
+          const std::size_t localBomBase = localCol * wpc;
+          for (int z = z0; z <= z1; ++z) {
+            const float cz = volMin.z + (static_cast<float>(z) + 0.5f) * cellSize.z;
+            if (!triangleOverlapsBox(v0, v1, v2, {cx, cy, cz}, cellHalf)) continue;
+            dirtyBom[localBomBase + (static_cast<std::size_t>(z) >> 5U)] |=
+                (1U << (static_cast<std::uint32_t>(z) & 31U));
+            const std::size_t localFlat = localCol * n + static_cast<std::size_t>(z);
+            std::int32_t slot = localVoxelToAccum[localFlat];
+            if (slot < 0) {
+              slot = static_cast<std::int32_t>(localAccums.size());
+              localVoxelToAccum[localFlat] = slot;
+              localAccums.push_back(VoxelAccum{});
+            }
+            VoxelAccum& acc = localAccums[static_cast<std::size_t>(slot)];
+            if (acc.areaSum > 0.0f && dot(normalize(acc.normalSum), unitN) < -0.25f) {
+              acc.flags |= 3U;
+            }
+            acc.normalSum = acc.normalSum + unitN * area;
+            acc.albedoSum = acc.albedoSum + matAlbedo * area;
+            acc.emissiveSum = acc.emissiveSum + matEmissive * area;
+            acc.areaSum += area;
+          }
+        }
+      }
+    }
+  }
+
+  auto packRecord = [&](std::uint32_t x, std::uint32_t y, std::uint32_t z, const VoxelAccum& acc) noexcept {
+    const float invA = acc.areaSum > 1e-8f ? (1.0f / acc.areaSum) : 1.0f;
+    const Vec3f avgAlbedo = acc.albedoSum * invA;
+    const Vec3f avgEmissive = acc.emissiveSum * invA;
+    const std::uint32_t r8 = static_cast<std::uint32_t>(std::lround(std::clamp(avgAlbedo.x, 0.0f, 1.0f) * 255.0f));
+    const std::uint32_t g8 = static_cast<std::uint32_t>(std::lround(std::clamp(avgAlbedo.y, 0.0f, 1.0f) * 255.0f));
+    const std::uint32_t b8 = static_cast<std::uint32_t>(std::lround(std::clamp(avgAlbedo.z, 0.0f, 1.0f) * 255.0f));
+    const std::uint32_t conf8 = (acc.flags & 2U) ? 153U : 255U;
+    return SurfaceVoxelStaticGpu{
+        .octNormal = packOctNormal16Cpu(acc.normalSum),
+        .albedoAndFlags = r8 | (g8 << 8U) | (b8 << 16U) | (static_cast<std::uint32_t>(acc.flags) << 24U),
+        .emissiveRgb9e5 = packRgb9e5Cpu(avgEmissive),
+        .packedVoxelCoord = x | (y << 8U) | (z << 16U) | (conf8 << 24U),
+    };
+  };
+
+  bool bomIdentical = !geometryDirty && materialDirty;
+  if (bomIdentical) {
+    for (int y = colY0; bomIdentical && y <= colY1; ++y) {
+      const std::size_t ly = static_cast<std::size_t>(y - colY0);
+      for (int x = colX0; bomIdentical && x <= colX1; ++x) {
+        const std::size_t lx = static_cast<std::size_t>(x - colX0);
+        const std::size_t localBase = (lx + dW * ly) * wpc;
+        const std::size_t globalBase = (static_cast<std::size_t>(x) + n * static_cast<std::size_t>(y)) * wpc;
+        for (std::uint32_t w = 0; w < wpc; ++w) {
+          if (dirtyBom[localBase + w] != state.bomWords[globalBase + w]) {
+            bomIdentical = false;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  const std::array<float, 3> paddedDirtyMin{
+      std::max(volMin.x, dirtyMin[0] - cellSize.x),
+      std::max(volMin.y, dirtyMin[1] - cellSize.y),
+      std::max(volMin.z, dirtyMin[2] - cellSize.z),
+  };
+  const std::array<float, 3> paddedDirtyMax{
+      std::min(volMax.x, dirtyMax[0] + cellSize.x),
+      std::min(volMax.y, dirtyMax[1] + cellSize.y),
+      std::min(volMax.z, dirtyMax[2] + cellSize.z),
+  };
+
+  if (bomIdentical) {
+    std::uint32_t firstRec = static_cast<std::uint32_t>(state.surfaceStatic.size());
+    std::uint32_t lastRec = 0U;
+    bool anyRec = false;
+    for (int y = colY0; y <= colY1; ++y) {
+      const std::size_t ly = static_cast<std::size_t>(y - colY0);
+      for (int x = colX0; x <= colX1; ++x) {
+        const std::size_t lx = static_cast<std::size_t>(x - colX0);
+        const std::size_t localCol = lx + dW * ly;
+        const std::size_t globalCol = static_cast<std::size_t>(x) + n * static_cast<std::size_t>(y);
+        const std::size_t localBomBase = localCol * wpc;
+        std::uint32_t recIdx = state.columnOffsets[globalCol];
+        for (std::uint32_t z = 0; z < n; ++z) {
+          if (((dirtyBom[localBomBase + (z >> 5U)] >> (z & 31U)) & 1U) == 0U) continue;
+          const std::int32_t slot = localVoxelToAccum[localCol * n + z];
+          if (slot >= 0 && recIdx < state.surfaceStatic.size()) {
+            state.surfaceStatic[recIdx] =
+                packRecord(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y), z,
+                           localAccums[static_cast<std::size_t>(slot)]);
+            firstRec = std::min(firstRec, recIdx);
+            lastRec = std::max(lastRec, recIdx);
+            anyRec = true;
+          }
+          ++recIdx;
+        }
+      }
+    }
+    SceneSurfaceCacheUpload out{};
+    out.config = state.config;
+    out.bomWords = state.bomWords;
+    out.axes = state.axes;
+    out.columnOffsets = state.columnOffsets;
+    out.surfaceStatic = state.surfaceStatic;
+    out.initialSlots = state.initialSlots;
+    out.sceneGeneration = sceneGeneration;
+    out.uploadRevision = uploadRevision;
+    out.updateKind = renderer::SurfaceCacheUpdateKind::MaterialOnly;
+    out.dirtyWorldMin = paddedDirtyMin;
+    out.dirtyWorldMax = paddedDirtyMax;
+    out.dirtyRecordOffset = anyRec ? firstRec : 0U;
+    out.dirtyRecordCount = anyRec ? (lastRec - firstRec + 1U) : 0U;
+    return out;
+  }
+
+  // IncrementalGeometry: splice dirty columns into BOM, columnOffsets, and surfaceStatic; re-nudge local probes.
+  const std::size_t totalCols = std::size_t{n} * n;
+  const std::size_t firstDirtyCol = static_cast<std::size_t>(colX0) + n * static_cast<std::size_t>(colY0);
+  const std::uint32_t firstDirtyRec = state.columnOffsets[firstDirtyCol];
+
+  std::size_t oldDirtyRecs = 0U;
+  for (int y = colY0; y <= colY1; ++y) {
+    for (int x = colX0; x <= colX1; ++x) {
+      const std::size_t col = static_cast<std::size_t>(x) + n * static_cast<std::size_t>(y);
+      const std::uint32_t start = state.columnOffsets[col];
+      const std::uint32_t end =
+          (col + 1U < totalCols) ? state.columnOffsets[col + 1U] : static_cast<std::uint32_t>(state.surfaceStatic.size());
+      oldDirtyRecs += static_cast<std::size_t>(end - start);
+    }
+  }
+  const std::size_t newTotalRecs = state.surfaceStatic.size() - oldDirtyRecs + localAccums.size();
+  if (newTotalRecs > state.config.maxSurfaceRecords) {
+    return fullFallback();
+  }
+
+  for (int y = colY0; y <= colY1; ++y) {
+    const std::size_t ly = static_cast<std::size_t>(y - colY0);
+    for (int x = colX0; x <= colX1; ++x) {
+      const std::size_t lx = static_cast<std::size_t>(x - colX0);
+      const std::size_t localBase = (lx + dW * ly) * wpc;
+      const std::size_t globalBase = (static_cast<std::size_t>(x) + n * static_cast<std::size_t>(y)) * wpc;
+      for (std::uint32_t w = 0; w < wpc; ++w) state.bomWords[globalBase + w] = dirtyBom[localBase + w];
+    }
+  }
+
+  std::vector<SurfaceVoxelStaticGpu> nextStatic;
+  nextStatic.reserve(newTotalRecs);
+  nextStatic.insert(nextStatic.end(), state.surfaceStatic.begin(), state.surfaceStatic.begin() + firstDirtyRec);
+  std::vector<std::uint32_t> nextOffsets = state.columnOffsets;
+
+  const std::size_t afterDirtyRowCol = static_cast<std::size_t>(colY1 + 1) * n;
+  for (std::size_t col = firstDirtyCol; col < std::min(afterDirtyRowCol, totalCols); ++col) {
+    nextOffsets[col] = static_cast<std::uint32_t>(nextStatic.size());
+    const int x = static_cast<int>(col % n);
+    const int y = static_cast<int>(col / n);
+    if (x >= colX0 && x <= colX1 && y >= colY0 && y <= colY1) {
+      const std::size_t localCol = static_cast<std::size_t>(x - colX0) + dW * static_cast<std::size_t>(y - colY0);
+      const std::size_t localBomBase = localCol * wpc;
+      for (std::uint32_t z = 0; z < n; ++z) {
+        if (((dirtyBom[localBomBase + (z >> 5U)] >> (z & 31U)) & 1U) == 0U) continue;
+        const std::int32_t slot = localVoxelToAccum[localCol * n + z];
+        nextStatic.push_back(packRecord(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y), z,
+                                        localAccums[static_cast<std::size_t>(slot)]));
+      }
+    } else {
+      const std::uint32_t start = state.columnOffsets[col];
+      const std::uint32_t end =
+          (col + 1U < totalCols) ? state.columnOffsets[col + 1U] : static_cast<std::uint32_t>(state.surfaceStatic.size());
+      nextStatic.insert(nextStatic.end(), state.surfaceStatic.begin() + start, state.surfaceStatic.begin() + end);
+    }
+  }
+  if (afterDirtyRowCol < totalCols) {
+    const std::uint32_t oldTailStart = state.columnOffsets[afterDirtyRowCol];
+    const std::int64_t delta = static_cast<std::int64_t>(nextStatic.size()) - static_cast<std::int64_t>(oldTailStart);
+    for (std::size_t col = afterDirtyRowCol; col < totalCols; ++col) {
+      nextOffsets[col] = static_cast<std::uint32_t>(static_cast<std::int64_t>(state.columnOffsets[col]) + delta);
+    }
+    nextStatic.insert(nextStatic.end(), state.surfaceStatic.begin() + oldTailStart, state.surfaceStatic.end());
+  }
+  state.columnOffsets = std::move(nextOffsets);
+  state.surfaceStatic = std::move(nextStatic);
+
+  // Re-nudge only probe slots whose voxel or 6-neighbors touch the dirty world AABB.
+  auto isOccupied = [&](int vx, int vy, int vz) noexcept -> bool {
+    if (vx < 0 || vx >= static_cast<int>(n) || vy < 0 || vy >= static_cast<int>(n) || vz < 0 ||
+        vz >= static_cast<int>(n)) {
+      return false;
+    }
+    const std::size_t colBase = (static_cast<std::size_t>(vx) + n * static_cast<std::size_t>(vy)) * wpc;
+    return ((state.bomWords[colBase + (static_cast<std::size_t>(vz) >> 5U)] >> (static_cast<std::uint32_t>(vz) & 31U)) &
+            1U) != 0U;
+  };
+  const float invSp = 1.0f / std::max(state.config.spacing, 1e-4f);
+  const float probeMargin = std::max({cellSize.x, cellSize.y, cellSize.z}) * 2.0f + state.config.spacing * 0.5f;
+  const int gx0 = std::clamp(
+      static_cast<int>(std::floor((paddedDirtyMin[0] - probeMargin - state.config.gridOrigin[0]) * invSp)), 0,
+      static_cast<int>(state.config.gridDims[0]) - 1);
+  const int gx1 = std::clamp(
+      static_cast<int>(std::ceil((paddedDirtyMax[0] + probeMargin - state.config.gridOrigin[0]) * invSp)), 0,
+      static_cast<int>(state.config.gridDims[0]) - 1);
+  const int gy0 = std::clamp(
+      static_cast<int>(std::floor((paddedDirtyMin[1] - probeMargin - state.config.gridOrigin[1]) * invSp)), 0,
+      static_cast<int>(state.config.gridDims[1]) - 1);
+  const int gy1 = std::clamp(
+      static_cast<int>(std::ceil((paddedDirtyMax[1] + probeMargin - state.config.gridOrigin[1]) * invSp)), 0,
+      static_cast<int>(state.config.gridDims[1]) - 1);
+  const int gz0 = std::clamp(
+      static_cast<int>(std::floor((paddedDirtyMin[2] - probeMargin - state.config.gridOrigin[2]) * invSp)), 0,
+      static_cast<int>(state.config.gridDims[2]) - 1);
+  const int gz1 = std::clamp(
+      static_cast<int>(std::ceil((paddedDirtyMax[2] + probeMargin - state.config.gridOrigin[2]) * invSp)), 0,
+      static_cast<int>(state.config.gridDims[2]) - 1);
+  const float maxNudge = 0.25f * state.config.spacing;
+  for (int gz = gz0; gz <= gz1; ++gz) {
+    for (int gy = gy0; gy <= gy1; ++gy) {
+      for (int gx = gx0; gx <= gx1; ++gx) {
+        const std::uint32_t idx =
+            static_cast<std::uint32_t>(gx) +
+            state.config.gridDims[0] * (static_cast<std::uint32_t>(gy) + state.config.gridDims[1] * static_cast<std::uint32_t>(gz));
+        Vec3f pos{state.config.gridOrigin[0] + static_cast<float>(gx) * state.config.spacing,
+                  state.config.gridOrigin[1] + static_cast<float>(gy) * state.config.spacing,
+                  state.config.gridOrigin[2] + static_cast<float>(gz) * state.config.spacing};
+        const int vx = std::clamp(static_cast<int>(std::floor((pos.x - volMin.x) * invCell.x)), 0, static_cast<int>(n) - 1);
+        const int vy = std::clamp(static_cast<int>(std::floor((pos.y - volMin.y) * invCell.y)), 0, static_cast<int>(n) - 1);
+        const int vz = std::clamp(static_cast<int>(std::floor((pos.z - volMin.z) * invCell.z)), 0, static_cast<int>(n) - 1);
+        bool active = !isOccupied(vx, vy, vz);
+        if (!active) {
+          static constexpr std::array<std::array<int, 3>, 6> kDirs{{
+              {0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0},
+          }};
+          for (const auto& d : kDirs) {
+            if (!isOccupied(vx + d[0], vy + d[1], vz + d[2])) {
+              pos.x += std::clamp(static_cast<float>(d[0]) * cellSize.x, -maxNudge, maxNudge);
+              pos.y += std::clamp(static_cast<float>(d[1]) * cellSize.y, -maxNudge, maxNudge);
+              pos.z += std::clamp(static_cast<float>(d[2]) * cellSize.z, -maxNudge, maxNudge);
+              active = true;
+              break;
+            }
+          }
+        }
+        state.initialSlots[idx].posAndFlags = {pos.x, pos.y, pos.z, std::bit_cast<float>(active ? 1U : 0U)};
+      }
+    }
+  }
+
+  SceneSurfaceCacheUpload out{};
+  out.config = state.config;
+  out.bomWords = state.bomWords;
+  out.axes = state.axes;
+  out.columnOffsets = state.columnOffsets;
+  out.surfaceStatic = state.surfaceStatic;
+  out.initialSlots = state.initialSlots;
+  out.sceneGeneration = sceneGeneration;
+  out.uploadRevision = uploadRevision;
+  out.updateKind = renderer::SurfaceCacheUpdateKind::IncrementalGeometry;
+  out.dirtyWorldMin = paddedDirtyMin;
+  out.dirtyWorldMax = paddedDirtyMax;
+  out.dirtyRecordOffset = firstDirtyRec;
+  out.dirtyRecordCount = static_cast<std::uint32_t>(state.surfaceStatic.size() - firstDirtyRec);
+  return out;
+}
+
 namespace {
 [[nodiscard]] std::uint64_t voxelEntityKey(atlantis::world::ecs::EntityId e) noexcept {
   return (static_cast<std::uint64_t>(e.generation()) << 32U) | static_cast<std::uint64_t>(e.index());
@@ -700,6 +1096,24 @@ DynamicVoxelSyncResult syncDynamicVoxelScene(
     out.nextCache->meshes = clonedMeshes;
   };
 
+  auto expandNearDirtyBounds = [&](const std::array<float, 3>& bMin, const std::array<float, 3>& bMax) noexcept {
+    if (!aabbOverlaps(bMin, bMax, nearMin, nearMax)) return;
+    const std::array<float, 3> cMin{std::max(bMin[0], nearMin[0]), std::max(bMin[1], nearMin[1]),
+                                    std::max(bMin[2], nearMin[2])};
+    const std::array<float, 3> cMax{std::min(bMax[0], nearMax[0]), std::min(bMax[1], nearMax[1]),
+                                    std::min(bMax[2], nearMax[2])};
+    if (!out.hasNearDirtyBounds) {
+      out.nearDirtyMin = cMin;
+      out.nearDirtyMax = cMax;
+      out.hasNearDirtyBounds = true;
+    } else {
+      for (std::size_t a = 0; a < 3U; ++a) {
+        out.nearDirtyMin[a] = std::min(out.nearDirtyMin[a], cMin[a]);
+        out.nearDirtyMax[a] = std::max(out.nearDirtyMax[a], cMax[a]);
+      }
+    }
+  };
+
   for (const auto& in : liveInputs) {
     const std::uint64_t key = voxelEntityKey(in.entity);
     const auto idxIt = current.entityToIndex.find(key);
@@ -726,8 +1140,10 @@ DynamicVoxelSyncResult syncDynamicVoxelScene(
           break;
         }
       }
-      const bool nearDelta = meshChanged || matChanged || rotScaleChanged || (transSq >= nearThreshSq);
-      const bool farDelta = hasFar && (meshChanged || matChanged || rotScaleChanged || (transSq >= farThreshSq));
+      const bool nearGeomDelta = meshChanged || rotScaleChanged || (transSq >= nearThreshSq);
+      const bool farGeomDelta = hasFar && (meshChanged || rotScaleChanged || (transSq >= farThreshSq));
+      const bool nearDelta = nearGeomDelta || matChanged;
+      const bool farDelta = farGeomDelta || (hasFar && matChanged);
       if (!nearDelta && !farDelta) continue;
 
       std::array<float, 3> newMin = cur.worldMin;
@@ -759,6 +1175,16 @@ DynamicVoxelSyncResult syncDynamicVoxelScene(
       dst.pureMetal = in.pureMetal;
       out.nearDirty |= nearHit;
       out.farDirty |= farHit;
+      if (nearHit) {
+        out.nearGeometryDirty |= nearGeomDelta;
+        out.nearMaterialDirty |= matChanged;
+        expandNearDirtyBounds(cur.worldMin, cur.worldMax);
+        expandNearDirtyBounds(newMin, newMax);
+      }
+      if (farHit) {
+        out.farGeometryDirty |= farGeomDelta;
+        out.farMaterialDirty |= matChanged;
+      }
     } else {
       const PickMeshGeometry* geom = findGeometry(in.meshAsset);
       if (geom == nullptr) continue;
@@ -779,6 +1205,11 @@ DynamicVoxelSyncResult syncDynamicVoxelScene(
       out.nextCache->entityToIndex.emplace(key, newIdx);
       out.nearDirty |= nearHit;
       out.farDirty |= farHit;
+      if (nearHit) {
+        out.nearGeometryDirty = true;
+        expandNearDirtyBounds(newMin, newMax);
+      }
+      if (farHit) out.farGeometryDirty = true;
     }
   }
 
@@ -794,6 +1225,11 @@ DynamicVoxelSyncResult syncDynamicVoxelScene(
     anyRemoved = true;
     out.nearDirty |= nearHit;
     out.farDirty |= farHit;
+    if (nearHit) {
+      out.nearGeometryDirty = true;
+      expandNearDirtyBounds(cur.worldMin, cur.worldMax);
+    }
+    if (farHit) out.farGeometryDirty = true;
   }
 
   if (anyRemoved && out.nextCache) {
@@ -860,7 +1296,9 @@ SceneSurfaceCacheUpload buildSceneSurfaceCacheUpload(
         const float diffScale = 1.0f - metal;
         inst.linearAlbedo = {m.baseColorFactor[0] * texC[0] * diffScale, m.baseColorFactor[1] * texC[1] * diffScale,
                              m.baseColorFactor[2] * texC[2] * diffScale};
-        inst.linearEmissive = {m.emissiveFactor[0], m.emissiveFactor[1], m.emissiveFactor[2]};
+        const auto emissiveTexC = resolveTexColor(m.emissiveTexture);
+        inst.linearEmissive = {m.emissiveFactor[0] * emissiveTexC[0], m.emissiveFactor[1] * emissiveTexC[1],
+                               m.emissiveFactor[2] * emissiveTexC[2]};
       }
     }
     Vec3f iMin{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),

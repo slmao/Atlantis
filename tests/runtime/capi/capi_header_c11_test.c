@@ -220,10 +220,12 @@ int atlantis_capi_c11_check_abi_header(void) {
   CAPI_REQUIRE_FN(atlantis_rt_get_gi_quality_tier, 199);
   CAPI_REQUIRE_FN(atlantis_rt_set_terrain_base_blend, 200);
   CAPI_REQUIRE_FN(atlantis_rt_clear_terrain_base_blend, 201);
-  if (sizeof(AtlantisFoliageSpeciesV1) != 64u) return 202;
-  if (offsetof(AtlantisFoliageFieldV1, struct_size) != 0u) return 203;
-  CAPI_REQUIRE_FN(atlantis_rt_set_foliage_field, 204);
-  CAPI_REQUIRE_FN(atlantis_rt_clear_foliage_field, 205);
+  CAPI_REQUIRE_FN(atlantis_rt_set_entity_emissive, 202);
+  CAPI_REQUIRE_FN(atlantis_rt_get_entity_emissive, 203);
+  if (sizeof(AtlantisFoliageSpeciesV1) != 64u) return 204;
+  if (offsetof(AtlantisFoliageFieldV1, struct_size) != 0u) return 205;
+  CAPI_REQUIRE_FN(atlantis_rt_set_foliage_field, 206);
+  CAPI_REQUIRE_FN(atlantis_rt_clear_foliage_field, 207);
 #undef CAPI_REQUIRE_FN
   return 0;
 }

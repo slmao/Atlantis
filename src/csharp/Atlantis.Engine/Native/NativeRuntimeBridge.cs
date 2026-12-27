@@ -48,6 +48,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     internal bool SupportsWaterV3 => _abiMinor >= 27u;
     internal bool SupportsGiQualityTiers => _abiMinor >= 28u;
     internal bool SupportsTerrainBaseBlend => _abiMinor >= 29u;
+    internal bool SupportsEntityEmissiveOverride => _abiMinor >= 30u;
     internal bool SupportsFoliageScatter => _abiMinor >= 31u;
 
     internal static nint ActiveHandle
@@ -1267,6 +1268,39 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         if (tier < GiQualityTier.Off || tier > GiQualityTier.High) return false;
         int rc = NativeMethods.atlantis_rt_set_gi_quality_tier(_handle, (uint)tier);
         return rc == (int)NativeResult.Ok;
+    }
+
+    internal void SetEntityEmissive(EntityGuid entity, Vector3? linearRgb)
+    {
+        if (!SupportsEntityEmissiveOverride || _handle == nint.Zero) return;
+        var guid = NativeGuid.FromEntity(entity);
+        int rc;
+        if (linearRgb.HasValue)
+        {
+            Vector3 rgb = linearRgb.Value;
+            float* buf = stackalloc float[3];
+            buf[0] = rgb.X;
+            buf[1] = rgb.Y;
+            buf[2] = rgb.Z;
+            rc = NativeMethods.atlantis_rt_set_entity_emissive(_handle, in guid, buf);
+        }
+        else
+        {
+            rc = NativeMethods.atlantis_rt_set_entity_emissive(_handle, in guid, null);
+        }
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetEntityEmissive({entity}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal Vector3? GetEntityEmissive(EntityGuid entity)
+    {
+        if (!SupportsEntityEmissiveOverride || _handle == nint.Zero) return null;
+        var guid = NativeGuid.FromEntity(entity);
+        float* buf = stackalloc float[3];
+        int rc = NativeMethods.atlantis_rt_get_entity_emissive(_handle, in guid, out byte hasOverride, buf);
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"GetEntityEmissive({entity}) failed ({(NativeResult)rc}): {LastError()}");
+        return hasOverride != 0 ? new Vector3(buf[0], buf[1], buf[2]) : null;
     }
 
     internal void SetGpuTimingEnabled(bool enabled)

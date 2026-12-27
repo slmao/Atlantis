@@ -565,7 +565,7 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
                        std::uint64_t sceneGen, int count, DiffuseGiMode diffMode, SpecularGiMode specMode,
                        SpecularGiDebugMode specDebug, const EnvironmentLighting* env,
                        float specConstOverride = -1.0f, bool translateCamera = false,
-                       GiQualityTier giTier = GiQualityTier::High) {
+                       GiQualityTier giTier = GiQualityTier::High, bool materialsAdded = true) {
     HdrColorTarget* lastFinalHdr = nullptr;
     for (int f = 0; f < count; ++f) {
       CornellCamera frameCam = cam;
@@ -593,7 +593,7 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
                                                      .effects = fx,
                                                      .hasEnvironment = (env != nullptr),
                                                      .drawItems = draws,
-                                                     .materialsAddedThisFrame = (f == 0),
+                                                     .materialsAddedThisFrame = (materialsAdded && f == 0),
                                                      .sceneGeneration = sceneGen,
                                                      .cameraIdentity = 1,
                                                      .diffuseGiSurfaceCache = upload,
@@ -877,6 +877,110 @@ TEST_CASE("Spec 0309 GPU R1-R5: Hybrid Specular GI budget, furnace, SSR, ROMA fa
     CHECK_FALSE(view.deferredLive.probeWorld.surfelEnabled);
     CHECK_FALSE(view.deferredLive.specularGi.ready());
     CHECK(lowDiffBytes < medDiffBytes);
+  }
+
+  // 13. Spec 0340 R2: Zero-waitIdle in-frame MaterialOnly (0 roma_rotate) + IncrementalGeometry dirty-AABB roma_rotate
+  // bit-exact parity across all 16 axes + live dynamic occluder blocking reflection.
+  {
+    const auto uploadGreen = buildRoomSurfaceCache(cfg, slabsGreenBehind, 8U, 30U);
+    const auto greenRad = runFrames(&uploadGreen, drawsGlossyMidBack, camFrontWall, 8U, 6,
+                                    DiffuseGiMode::ProbeSurfel, SpecularGiMode::Hybrid,
+                                    SpecularGiDebugMode::SpecularGiOnly, nullptr, -1.0f, false, GiQualityTier::High);
+    CHECK(view.deferredLive.probeWorld.nearStagingBuffer == nullptr);  // +0 B static staging overhead
+    const auto meanGreen = regionMean(greenRad, kExt, 50, 40, 110, 88);
+    CHECK(meanGreen[1] > 2.5f * meanGreen[0]);
+
+    // 13a. MaterialOnly same-generation refresh -> lazy staging allocated, dirtyAxisMask == 0 (0 roma_rotate), flips red.
+    std::array<RoomBox, 3> slabsRedBehind = slabsGreenBehind;
+    slabsRedBehind[2].albedo = {0.9f, 0.05f, 0.05f};
+    slabsRedBehind[2].emissive = {4.0f, 0.04f, 0.04f};
+    auto uploadRedMatOnly = buildRoomSurfaceCache(cfg, slabsRedBehind, 8U, 31U);
+    uploadRedMatOnly.updateKind = SurfaceCacheUpdateKind::MaterialOnly;
+    uploadRedMatOnly.dirtyRecordOffset = 0U;
+    uploadRedMatOnly.dirtyRecordCount = static_cast<std::uint32_t>(uploadRedMatOnly.surfaceStatic.size());
+    uploadRedMatOnly.dirtyWorldMin = {-3.5f, -0.5f, 2.5f};
+    uploadRedMatOnly.dirtyWorldMax = {3.5f, 3.5f, 4.5f};
+
+    const auto redRad = runFrames(&uploadRedMatOnly, drawsGlossyMidBack, camFrontWall, 8U, 6,
+                                  DiffuseGiMode::ProbeSurfel, SpecularGiMode::Hybrid,
+                                  SpecularGiDebugMode::SpecularGiOnly, nullptr, -1.0f, false, GiQualityTier::High, false);
+    CHECK(view.deferredLive.probeWorld.nearStagingBuffer != nullptr);
+    const auto meanRed = regionMean(redRad, kExt, 50, 40, 110, 88);
+    CHECK(meanRed[0] > 0.70f);
+    CHECK(meanRed[0] > 2.0f * meanRed[1]);
+
+    // 13b. IncrementalGeometry: insert dark occluder slab in front of red back wall -> dirty-AABB roma_rotate must match
+    // full roma_rotate bit-for-bit across all 16 axes AND darken the reflection cleanly!
+    const std::array<RoomBox, 4> slabsOccluded{{
+        slabsRedBehind[0],
+        slabsRedBehind[1],
+        slabsRedBehind[2],
+        {.bmin = {-3.2f, -2.0f, 2.15f},
+         .bmax = {3.2f, 2.0f, 2.45f},
+         .normal = {0, 0, -1},
+         .albedo = {0.03f, 0.03f, 0.03f},
+         .emissive = {0.0f, 0.0f, 0.0f},
+         .flags = 1U},
+    }};
+    auto uploadOccInc = buildRoomSurfaceCache(cfg, slabsOccluded, 8U, 32U);
+    uploadOccInc.updateKind = SurfaceCacheUpdateKind::IncrementalGeometry;
+    const auto he = cfg.effectiveHalfExtents();
+    const float cellX = (2.0f * he[0]) / static_cast<float>(cfg.romaResolution);
+    const float cellY = (2.0f * he[1]) / static_cast<float>(cfg.romaResolution);
+    const float cellZ = (2.0f * he[2]) / static_cast<float>(cfg.romaResolution);
+    uploadOccInc.dirtyWorldMin = {-3.2f - cellX, -2.0f - cellY, 2.15f - cellZ};
+    uploadOccInc.dirtyWorldMax = {3.2f + cellX, 2.0f + cellY, 2.45f + cellZ};
+    uploadOccInc.dirtyRecordOffset = 0U;
+    uploadOccInc.dirtyRecordCount = static_cast<std::uint32_t>(uploadOccInc.surfaceStatic.size());
+
+    const auto occRad = runFrames(&uploadOccInc, drawsGlossyMidBack, camFrontWall, 8U, 6,
+                                  DiffuseGiMode::ProbeSurfel, SpecularGiMode::Hybrid,
+                                  SpecularGiDebugMode::SpecularGiOnly, nullptr, -1.0f, false, GiQualityTier::High, false);
+    const auto meanOcc = regionMean(occRad, kExt, 50, 40, 110, 88);
+    CHECK(meanOcc[0] < 0.35f * meanRed[0]);
+
+    auto readRomaWords = [&]() {
+      const std::size_t romaBytes = view.deferredLive.probeWorld.romaBuffer->sizeBytes();
+      auto rb = gpu.createBuffer({.purpose = BufferPurpose::Readback, .sizeBytes = romaBytes});
+      REQUIRE(rb.isOk());
+      auto cmd = gpu.createCommandList();
+      REQUIRE(cmd.isOk());
+      RenderGraphBuilder g;
+      const auto rRoma = g.declareResource("roma");
+      const auto pCopy = g.declarePass("readback_roma");
+      g.reads(pCopy, rRoma, ResourceState::TransferSource);
+      g.setExecute(pCopy, [&](CommandList& c) {
+        c.copyBuffer(*view.deferredLive.probeWorld.romaBuffer, *rb.value(), romaBytes);
+      });
+      const auto compiled = g.compile();
+      REQUIRE(compiled.isOk());
+      execute(compiled.value(),
+              {{.resource = compiled.value().resourceAt(0),
+                .incomingState = ResourceState::ComputeShaderWrite,
+                .buffer = view.deferredLive.probeWorld.romaBuffer.get()}},
+              *cmd.value());
+      REQUIRE(gpu.submitCompute(std::move(cmd.value())).isOk());
+      REQUIRE(gpu.waitIdle().isOk());
+      std::vector<std::uint32_t> words(romaBytes / sizeof(std::uint32_t));
+      std::memcpy(words.data(), rb.value()->mappedData(), romaBytes);
+      return words;
+    };
+    const auto romaAfterIncremental = readRomaWords();
+
+    // Run full rotation on the exact same occluded BOM (new revision 33 with updateKind=Full) and compare bit-for-bit!
+    auto uploadOccFull = uploadOccInc;
+    uploadOccFull.uploadRevision = 33U;
+    uploadOccFull.updateKind = SurfaceCacheUpdateKind::Full;
+    (void)runFrames(&uploadOccFull, drawsGlossyMidBack, camFrontWall, 8U, 1,
+                    DiffuseGiMode::ProbeSurfel, SpecularGiMode::Hybrid,
+                    SpecularGiDebugMode::SpecularGiOnly, nullptr, -1.0f, false, GiQualityTier::High, false);
+    const auto romaAfterFull = readRomaWords();
+    REQUIRE(romaAfterIncremental.size() == romaAfterFull.size());
+    std::size_t romaMismatches = 0;
+    for (std::size_t i = 0; i < romaAfterFull.size(); ++i) {
+      if (romaAfterIncremental[i] != romaAfterFull[i]) ++romaMismatches;
+    }
+    CHECK(romaMismatches == 0U);
   }
 
   view.retire();
