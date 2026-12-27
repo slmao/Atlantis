@@ -127,6 +127,7 @@ void expectField(const TypeDescriptor& owner, const Probe<Scope, Member>& probe,
     case MaterialKind::PbrSheen: return ATLANTIS_SCHEMA_PROBE(MaterialKind, PbrSheen);
     case MaterialKind::PbrAnisotropic: return ATLANTIS_SCHEMA_PROBE(MaterialKind, PbrAnisotropic);
     case MaterialKind::PbrTerrainSplat: return ATLANTIS_SCHEMA_PROBE(MaterialKind, PbrTerrainSplat);
+    case MaterialKind::PbrTerrainSplatArray: return ATLANTIS_SCHEMA_PROBE(MaterialKind, PbrTerrainSplatArray);
   }
   return {};
 }
@@ -217,7 +218,7 @@ TEST_CASE("asset system schema: listing order and table check", "[asset_system][
     const auto name = schema[i].name;
     const auto version = name == "asset_system::scene::Camera" ? 7U :
         name == "asset_system::scene::Light" ? 5U :
-        name == "asset_system::MaterialAssetData" ? 3U :
+        name == "asset_system::MaterialAssetData" ? 4U :
         name == "asset_system::scene::Renderable" ? 2U : 1U;
     CHECK(schema[i].schemaVersion == version);
   }
@@ -231,9 +232,11 @@ TEST_CASE("asset system schema: MaterialAssetData", "[asset_system][schema]") {
                                 alphaCutoff, emissiveTexture, metallicRoughnessMap, occlusionMap,
                                 mirrorBackfaceNormal, macroTintMap, layerAlbedoHeightAtlas, layerNormalAtlas,
                                 layerArmAtlas, layerTiling, heightContrast, macroStrength, normalStrength,
-                                tilingSpace] = MaterialAssetData{};
+                                tilingSpace, splatWeightMap1, layerAlbedoHeightArray, layerNormalArray, layerArmArray,
+                                layerTilingHigh, layerCount, antiTileStrength, slopeTriplanarStrength,
+                                slopeTriplanarThreshold, slopeLayerIndex] = MaterialAssetData{};
   const TypeDescriptor& type = requireType("asset_system::MaterialAssetData");
-  CHECK(type.fields.size() == 30);
+  CHECK(type.fields.size() == 40);
   expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, kind), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, textureAsset), kAssetRef);
   expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, filter), kData);
@@ -264,6 +267,16 @@ TEST_CASE("asset system schema: MaterialAssetData", "[asset_system][schema]") {
   expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, macroStrength), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, normalStrength), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, tilingSpace), kData);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, splatWeightMap1), kAssetRef);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, layerAlbedoHeightArray), kAssetRef);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, layerNormalArray), kAssetRef);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, layerArmArray), kAssetRef);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, layerTilingHigh), kData);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, layerCount), kData);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, antiTileStrength), kData);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, slopeTriplanarStrength), kData);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, slopeTriplanarThreshold), kData);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, slopeLayerIndex), kData);
   const auto& mirror = requireType(kQualifiedName<MirrorBackfaceSwitch>);
   REQUIRE(mirror.constants.size() == 2);
   CHECK(mirror.constants[0].name == "Off");

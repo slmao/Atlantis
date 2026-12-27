@@ -187,8 +187,7 @@ void VulkanCommandList::transitionResource(atlantis::rhi::SampledTexture& target
       .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
       .image = vulkanTexture.image(),
       .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, vulkanTexture.mipLevelCount(), 0,
-                           vulkanTexture.dimension() == atlantis::rhi::SampledTextureDimension::TextureCube ? 6U
-                                                                                                            : 1U},
+                           vulkanTexture.arrayLayerCount()},
   };
 
   vkCmdPipelineBarrier(commandBuffer_, plan.srcStage, plan.dstStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
@@ -1488,7 +1487,8 @@ void VulkanCommandList::copyBufferToTexture(
   for (const atlantis::rhi::SampledTextureUploadRegion& sourceRegion : regions) {
     ATLANTIS_CHECK(isValidSampledTextureUploadRegion(destination.extent(), destination.format(),
                                                      destination.dimension(), destination.mipLevelCount(),
-                                                     source.sizeBytes(), sourceRegion));
+                                                     source.sizeBytes(), sourceRegion,
+                                                     destination.arrayLayerCount()));
     VkBufferImageCopy region{};
     region.bufferOffset = sourceRegion.bufferOffsetBytes;
     region.bufferRowLength = 0;

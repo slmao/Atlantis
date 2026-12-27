@@ -158,6 +158,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     int3 address = int3(int2(position.xy), 0);
     float2 ndc = position.xy * resolve.inverseExtent * 2.0 - 1.0;
     float4 payload = payloadImage.Load(address);
+    uint materialClass = uint(payload.a + 0.5) & 7u;
     if (payload.a == 0.0) {
 #if PROBE_DIFFUSE_GI
         if (resolve.padding != 0u) return float4(0.0, 0.0, 0.0, 1.0);
@@ -172,7 +173,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
 #endif
     }
 
-    if (payload.a == 3.0) {
+    if (materialClass == 3u) {
 #if PROBE_DIFFUSE_GI
         if (resolve.padding != 0u) return float4(0.0, 0.0, 0.0, 1.0);
 #endif
@@ -204,9 +205,9 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     float3 view = normalize(-relativePosition);
     float ndotv = max(dot(normal, view), kMinDot);
 #if PROBE_ENVIRONMENT
-    bool hasIbl = payload.a == 2.0
+    bool hasIbl = materialClass == 2u
 #if PROBE_SCREEN_AO
-        || payload.a == 4.0
+        || materialClass == 4u
 #endif
         ;
     float2 dfg = hasIbl ? dfgLutSampler.SampleLevel(float2(ndotv, surface.roughness), 0.0).rg : float2(0.0);
@@ -263,7 +264,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
         }
     }
 #if PROBE_DIFFUSE_GI
-    bool receivesGi = depth < 1.0 && (payload.a == 1.0 || payload.a == 2.0 || payload.a == 4.0) &&
+    bool receivesGi = depth < 1.0 && (materialClass == 1u || materialClass == 2u || materialClass == 4u) &&
                       surface.metallic <= 0.95 && isfinite(viewDistance) && viewDistance > 0.0 &&
                       viewDistance <= 65000.0 && all(isfinite(normal)) && dot(normal, normal) >= 0.5;
     float ws = 0.0;
@@ -355,7 +356,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
             float3 kdDbg = evaluatePbrDiffuseIblWeight(specAlbedoDbg, surface.metallic);
             float3 diffVisDbg = float3(surface.materialVisibility);
 #if PROBE_SCREEN_AO
-            if (payload.a == 2.0) {
+            if (materialClass == 2u) {
                 diffVisDbg = DEFERRED_DIFFUSE_VISIBILITY(surface.materialVisibility,
                                                          visibilitySampler.Load(address).r, surface.baseColor);
             }
@@ -380,7 +381,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
         float3 diffuseVis = float3(surface.materialVisibility);
         float specularVis = surface.materialVisibility;
 #if PROBE_SCREEN_AO
-        if (payload.a == 2.0) {
+        if (materialClass == 2u) {
             float visibility = visibilitySampler.Load(address).r;
             float aoVis = lerp(1.0, visibility, ATLANTIS_SCREEN_AO_STRENGTH);
             diffuseVis = min(float3(surface.materialVisibility), evaluatePbrMultiBounceAo(aoVis, surface.baseColor));
@@ -396,7 +397,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
 #else
         float3 indirect = surface.materialVisibility * (diffuse + specIbl);
 #if PROBE_SCREEN_AO
-        if (payload.a == 2.0) {
+        if (materialClass == 2u) {
             // Full-resolution visibility shares the GBuffer's pixel grid. Use its
             // integer address so AO sampling does not change NDC rounding.
             float visibility = visibilitySampler.Load(address).r;

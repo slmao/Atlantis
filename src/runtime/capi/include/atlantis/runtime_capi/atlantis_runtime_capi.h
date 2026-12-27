@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 27u
+#define ATLANTIS_CAPI_VERSION_MINOR 28u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -977,6 +977,27 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_register_water_texture_rgba8(AtlantisRunti
                                                                    const uint8_t* rgba_pixels, uint32_t byte_count,
                                                                    uint32_t flags, uint32_t* out_handle);
 ATLANTIS_CAPI_API int32_t atlantis_rt_release_water_texture(AtlantisRuntime* rt, uint32_t handle);
+
+/* Spec 0336 / ADR 0370 (ABI v1.28): Deferred mesh-to-terrain base blending. */
+typedef struct AtlantisTerrainBaseBlendV1 {
+  uint32_t struct_size;
+  float bounds_min_xz[2];
+  float bounds_max_xz[2];
+  float height_min_y;
+  float height_max_y;
+  float blend_height_meters;
+  float blend_strength;
+  float noise_scale;
+  float contact_darkening;
+  uint32_t width;
+  uint32_t height;
+  const uint8_t* height_mask_rgba8;
+  const uint8_t* albedo_srgb_rgba8;
+} AtlantisTerrainBaseBlendV1;
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_terrain_base_blend(AtlantisRuntime* rt,
+                                                             const AtlantisTerrainBaseBlendV1* config);
+ATLANTIS_CAPI_API int32_t atlantis_rt_clear_terrain_base_blend(AtlantisRuntime* rt);
 
 #ifdef __cplusplus
 }

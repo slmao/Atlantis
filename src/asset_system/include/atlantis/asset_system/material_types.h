@@ -51,6 +51,7 @@ enum class MaterialKind {
   PbrSheen,
   PbrAnisotropic,
   PbrTerrainSplat,
+  PbrTerrainSplatArray,
 };
 
 // Spec 0313 / ADR 0347: coordinate domain for PbrTerrainSplat per-layer tiling.
@@ -155,6 +156,17 @@ struct MaterialAssetData {
   float macroStrength = 1.0f;
   float normalStrength = 1.0f;
   MaterialTerrainTilingSpace tilingSpace = MaterialTerrainTilingSpace::WorldXz;
+  // Spec 0336 / ADR 0370: trailing PbrTerrainSplatArray fields (inert for every other kind).
+  AssetId splatWeightMap1 = 0;
+  AssetId layerAlbedoHeightArray = 0;
+  AssetId layerNormalArray = 0;
+  AssetId layerArmArray = 0;
+  float layerTilingHigh[4] = {0.2f, 0.2f, 0.2f, 0.2f};
+  std::uint64_t layerCount = 4;
+  float antiTileStrength = 0.0f;
+  float slopeTriplanarStrength = 0.0f;
+  float slopeTriplanarThreshold = 0.72f;
+  std::uint64_t slopeLayerIndex = 0;
 };
 
 }  // namespace atlantis::asset_system

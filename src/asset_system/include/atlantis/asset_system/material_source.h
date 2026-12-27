@@ -16,6 +16,8 @@ inline constexpr std::uint32_t kMirrorMaterialSourceSchemaVersion = 14;
 inline constexpr std::uint32_t kMappedMirrorMaterialSourceSchemaVersion = 15;
 // Spec 0313 / ADR 0347: additive v16 source schema for kind: pbr_terrain_splat.
 inline constexpr std::uint32_t kTerrainSplatMaterialSourceSchemaVersion = 16;
+// Spec 0336 / ADR 0370: additive v17 source schema for kind: pbr_terrain_splat_array.
+inline constexpr std::uint32_t kTerrainSplatArrayMaterialSourceSchemaVersion = 17;
 
 // Plan 0018 Section P4: the authoring-facing, not-yet-cooked
 // representation of one material -- textureLogicalPath is still a
@@ -104,6 +106,17 @@ struct ParsedMaterialSource {
   float macroStrength = 1.0f;
   float normalStrength = 1.0f;
   MaterialTerrainTilingSpace tilingSpace = MaterialTerrainTilingSpace::WorldXz;
+  // Spec 0336 / ADR 0370: PbrTerrainSplatArray v17 fields (inert for every other kind).
+  std::optional<AssetGuid> splatWeightMap1Asset;
+  std::optional<AssetGuid> layerAlbedoHeightArrayAsset;
+  std::optional<AssetGuid> layerNormalArrayAsset;
+  std::optional<AssetGuid> layerArmArrayAsset;
+  float layerTilingHigh[4] = {0.2f, 0.2f, 0.2f, 0.2f};
+  std::uint32_t layerCount = 4;
+  float antiTileStrength = 0.0f;
+  float slopeTriplanarStrength = 0.0f;
+  float slopeTriplanarThreshold = 0.72f;
+  std::uint32_t slopeLayerIndex = 0;
 };
 
 // Plan 0018 Section P2/P4: parse/decode-error conditions specific to the

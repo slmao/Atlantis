@@ -594,3 +594,359 @@ TEST_CASE("Spec 0313: PbrTerrainSplat renders 4-layer splat, height-blend domina
   pipeline.shutdown();
   REQUIRE(device->waitIdle().isOk());
 }
+
+TEST_CASE("Spec 0336: Texture2DArray 8-layer PbrTerrainSplatArray (height blend, anti-tiling, slope triplanar) and Deferred TerrainBaseBlend pass Fatal VVL",
+          "[vulkan_backend][gpu][terrain_splat][spec0336]") {
+  constexpr Extent2D kExtent{256, 256};
+
+  auto manifestResult = loadShaderManifest(ATLANTIS_TEST_SHADER_MANIFEST_PATH);
+  REQUIRE(manifestResult.isOk());
+  const ShaderManifest& manifest = manifestResult.value();
+
+  auto deviceResult = atlantis::vulkan_backend::createDevice(
+      {.applicationName = "Atlantis Terrain Array & Base Blend GPU Test", .enableValidationLayers = true});
+  REQUIRE(deviceResult.isOk());
+  std::unique_ptr<Device> device = std::move(deviceResult.value());
+
+  RenderPipelineShaderSet shaders{};
+  for (const auto& entry : manifest.entries) {
+    shaders.artifacts[entry.id] = {manifest.rootDirectory / entry.vertexSpirv,
+                                   manifest.rootDirectory / entry.fragmentSpirv};
+  }
+  const auto loadPair = [&](const char* id, const VertexInputLayout& layout) -> ShaderPairBlob {
+    return {layout, readSpirv(*manifest.resolveVertexSpirv(id)), readSpirv(*manifest.resolveFragmentSpirv(id))};
+  };
+  const VertexInputLayout pbrBasicLayout{sizeof(TerrainVertex),
+                                         {{0, offsetof(TerrainVertex, pos), VertexAttributeFormat::Float3},
+                                          {1, offsetof(TerrainVertex, uv), VertexAttributeFormat::Float2},
+                                          {2, offsetof(TerrainVertex, normal), VertexAttributeFormat::Float3}}};
+  shaders.pbrIbl = loadPair("pbr_ibl", pbrBasicLayout);
+  shaders.pbrDirectLit = loadPair("pbr_direct_lit", pbrBasicLayout);
+  shaders.pbrDirectLitNormalMap = loadPair("pbr_direct_lit_normal_map", terrainVertexLayout());
+  shaders.pbrTerrainSplatIbl = loadPair("pbr_terrain_splat_ibl", terrainVertexLayout());
+  shaders.pbrTerrainSplatDirectLit = loadPair("pbr_terrain_splat_direct_lit", terrainVertexLayout());
+  shaders.pbrTerrainSplatArrayIbl = loadPair("pbr_terrain_splat_array_ibl", terrainVertexLayout());
+  shaders.pbrTerrainSplatArrayDirectLit = loadPair("pbr_terrain_splat_array_direct_lit", terrainVertexLayout());
+  shaders.unlitTextured = loadPair("textured_quad", unlitUvLayout());
+  shaders.shadowCast = loadPair("shadow_cast", shadowPosLayout());
+  shaders.outputTransformUnorm = loadPair("output_transform_unorm", fullscreenLayout());
+  shaders.outputTransformSrgb = loadPair("output_transform_srgb", fullscreenLayout());
+  shaders.cameraUniformBufferBytes = kCameraUniformBytes;
+
+  auto pipelineRes = SceneRenderPipeline::create(*device, std::move(shaders), false);
+  REQUIRE(pipelineRes.isOk());
+  SceneRenderPipeline pipeline = std::move(pipelineRes.value());
+  auto outPipe = pipeline.createOutputTransformPipeline(Format::Rgba8Unorm);
+  REQUIRE(outPipe != nullptr);
+  pipeline.commitOutputTransformPipeline(Format::Rgba8Unorm, std::move(outPipe));
+
+  SceneRenderView view;
+  pipeline.ensureLiveAttachments(view, kExtent, false, std::nullopt, false);
+  auto offscreen = device->createOffscreenTarget({.extent = kExtent, .format = Format::Rgba8Unorm});
+  REQUIRE(offscreen.isOk());
+  auto cameraBuf = device->createBuffer({.purpose = BufferPurpose::Uniform, .sizeBytes = kCameraUniformBytes});
+  REQUIRE(cameraBuf.isOk());
+
+  // Upload 8-slice Texture2DArray for Albedo+Height, Normal, and ARM.
+  const auto uploadArray8 = [&](SampledTextureFormat fmt, const std::array<std::array<std::uint8_t, 4>, 8>& colors) {
+    constexpr std::uint32_t kDim = 8u;
+    auto tex = device->createSampledTexture({
+        .extent = {kDim, kDim},
+        .format = fmt,
+        .dimension = SampledTextureDimension::Texture2DArray,
+        .mipLevelCount = 1u,
+        .arrayLayerCount = 8u,
+    });
+    REQUIRE(tex.isOk());
+    CHECK(tex.value()->arrayLayerCount() == 8u);
+    const std::size_t sliceBytes = kDim * kDim * 4u;
+    std::vector<std::uint8_t> pixels(sliceBytes * 8u);
+    std::array<SampledTextureUploadRegion, 8> regions{};
+    for (std::uint32_t l = 0; l < 8u; ++l) {
+      for (std::uint32_t i = 0; i < kDim * kDim; ++i) {
+        std::memcpy(pixels.data() + l * sliceBytes + i * 4u, colors[l].data(), 4u);
+      }
+      regions[l] = {.bufferOffsetBytes = l * sliceBytes, .mipLevel = 0u, .arrayLayer = l, .extent = {kDim, kDim}};
+    }
+    auto staging = device->createBuffer({.purpose = BufferPurpose::Staging, .sizeBytes = pixels.size()});
+    REQUIRE(staging.isOk());
+    std::memcpy(staging.value()->mappedData(), pixels.data(), pixels.size());
+    auto tmpTarget = device->createOffscreenTarget({.extent = {4, 4}, .format = Format::Rgba8Unorm});
+    REQUIRE(tmpTarget.isOk());
+    auto acquired = tmpTarget.value()->acquireTarget();
+    REQUIRE(acquired.isOk());
+    auto cmd = device->createCommandList();
+    REQUIRE(cmd.isOk());
+    atlantis::render_graph::RenderGraphBuilder builder;
+    const auto res = builder.declareResource("arr");
+    const auto pass = builder.declarePass("upload-arr");
+    builder.writes(pass, res, ResourceState::TransferDestination);
+    builder.setExecute(pass, [&](atlantis::rhi::CommandList& c) {
+      c.copyBufferToTexture(*staging.value(), *tex.value(), regions);
+    });
+    const auto compiled = builder.compile();
+    REQUIRE(compiled.isOk());
+    atlantis::render_graph::execute(compiled.value(),
+                                    {{.resource = compiled.value().resourceAt(0),
+                                      .sampledTexture = tex.value().get(),
+                                      .incomingState = ResourceState::Undefined,
+                                      .finalState = ResourceState::ShaderRead}},
+                                    *cmd.value());
+    REQUIRE(device->submit(std::move(cmd.value()), *acquired.value()).isOk());
+    REQUIRE(device->waitIdle().isOk());
+    return std::move(tex.value());
+  };
+
+  // Distinct RGB colors across 8 slices; slice 5 (bright cyan) + slice 7 (warm orange) test weight1!
+  const std::array<std::array<std::uint8_t, 4>, 8> kSliceAlbedos{{
+      {210, 30, 30, 80},    // 0: Red (low height)
+      {30, 210, 30, 220},   // 1: Green (high height)
+      {30, 40, 220, 128},   // 2: Blue
+      {220, 220, 30, 128},  // 3: Yellow
+      {200, 40, 210, 128},  // 4: Magenta
+      {30, 220, 220, 128},  // 5: Cyan
+      {220, 220, 220, 128}, // 6: Light Gray
+      {235, 130, 25, 200},  // 7: Orange (steep slope layer)
+  }};
+  const std::array<std::array<std::uint8_t, 4>, 8> kFlatNormals{{
+      {128, 128, 255, 255}, {128, 128, 255, 255}, {128, 128, 255, 255}, {128, 128, 255, 255},
+      {128, 128, 255, 255}, {128, 128, 255, 255}, {128, 128, 255, 255}, {128, 128, 255, 255},
+  }};
+  const std::array<std::array<std::uint8_t, 4>, 8> kArms{{
+      {255, 215, 0, 255}, {255, 215, 0, 255}, {255, 215, 0, 255}, {255, 215, 0, 255},
+      {255, 215, 0, 255}, {255, 215, 0, 255}, {255, 215, 0, 255}, {255, 215, 0, 255},
+  }};
+
+  auto albedoArr = uploadArray8(SampledTextureFormat::Rgba8Srgb, kSliceAlbedos);
+  auto normalArr = uploadArray8(SampledTextureFormat::Rgba8Unorm, kFlatNormals);
+  auto armArr = uploadArray8(SampledTextureFormat::Rgba8Unorm, kArms);
+
+  // Left half: weight0 = layer 1 (Green); Right half: weight1 = layer 5 (Cyan) & layer 7 (Orange).
+  constexpr std::uint32_t kWDim = 16u;
+  std::vector<std::uint8_t> w0Px(kWDim * kWDim * 4u, 0u);
+  std::vector<std::uint8_t> w1Px(kWDim * kWDim * 4u, 0u);
+  for (std::uint32_t y = 0; y < kWDim; ++y) {
+    for (std::uint32_t x = 0; x < kWDim; ++x) {
+      const std::size_t off = (y * kWDim + x) * 4u;
+      if (x < kWDim / 2u) {
+        w0Px[off + 1] = 255u;  // Layer 1 (Green)
+      } else if (y < kWDim / 2u) {
+        w1Px[off + 1] = 255u;  // Layer 5 (Cyan)
+      } else {
+        w1Px[off + 3] = 255u;  // Layer 7 (Orange)
+      }
+    }
+  }
+  auto w0Tex = uploadTexture(*device, SampledTextureFormat::Rgba8Unorm, {kWDim, kWDim}, w0Px);
+  auto w1Tex = uploadTexture(*device, SampledTextureFormat::Rgba8Unorm, {kWDim, kWDim}, w1Px);
+  const std::array<std::uint8_t, 4> neutralMacro{188, 188, 188, 255};
+  auto macroTex = uploadTexture(*device, SampledTextureFormat::Rgba8Srgb, {1, 1}, neutralMacro);
+
+  auto repeatSampler = device->createSampler({.filter = Filter::Linear, .addressMode = AddressMode::Repeat});
+  auto clampSampler = device->createSampler({.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge});
+  REQUIRE(repeatSampler.isOk());
+  REQUIRE(clampSampler.isOk());
+
+  auto envCube = uploadSolidCubemap(*device, {110, 110, 110, 255});
+  const std::array<std::uint8_t, 4> dfgPx{220, 40, 0, 255};
+  auto dfgTex = uploadTexture(*device, SampledTextureFormat::Rgba8Unorm, {1, 1}, dfgPx);
+  const EnvironmentLighting env{
+      .prefilteredEnvironment = *envCube,
+      .environmentSampler = *clampSampler.value(),
+      .dfgLut = *dfgTex,
+      .dfgSampler = *clampSampler.value(),
+  };
+
+  const auto arrVert = readSpirv(*manifest.resolveVertexSpirv("pbr_terrain_splat_array_ibl"));
+  const auto arrFragIbl = readSpirv(*manifest.resolveFragmentSpirv("pbr_terrain_splat_array_ibl"));
+  auto arrPipe = device->createPipeline({
+      .vertexShader = {arrVert.data(), arrVert.size()},
+      .fragmentShader = {arrFragIbl.data(), arrFragIbl.size()},
+      .vertexInputLayout = terrainVertexLayout(),
+      .colorFormat = HdrFormat::Rgba16Float,
+      .depthFormat = DepthFormat::D32Sfloat,
+      .pushConstantSizeBytes = 128,
+      .sampledTextureBindingCount = 9,
+  });
+  REQUIRE(arrPipe.isOk());
+
+  atlantis::renderer::TerrainSplatArrayBinding arrBind{};
+  arrBind.splatWeightMap1 = w1Tex.get();
+  arrBind.macroTintMap = macroTex.get();
+  arrBind.layerAlbedoHeightArray = albedoArr.get();
+  arrBind.layerNormalArray = normalArr.get();
+  arrBind.layerArmArray = armArr.get();
+  arrBind.layerTiling = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+  arrBind.layerCount = 8u;
+  arrBind.heightContrast = 0.15f;
+  arrBind.macroStrength = 1.0f;
+  arrBind.normalStrength = 1.0f;
+  arrBind.antiTileStrength = 0.6f;
+  arrBind.slopeTriplanarStrength = 0.85f;
+  arrBind.slopeTriplanarThreshold = 0.72f;
+  arrBind.slopeLayerIndex = 7u;
+
+  auto terrainMat = std::make_unique<Material>(
+      std::move(arrPipe.value()), MaterialPushConstantLayout::PbrTerrainSplatArray, w0Tex.get(),
+      repeatSampler.value().get(), std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f}, 0.0f, 1.0f,
+      MaterialEnvironmentBinding::Ibl, nullptr, 0.0f, 0.0f, std::array<float, 3>{0, 0, 0}, 0.0f, 0.0f, 0.0f,
+      std::array<float, 3>{0, 0, 0}, MaterialAlphaMode::Opaque, 0.0f, nullptr, nullptr, nullptr, false, std::nullopt,
+      arrBind);
+  Mesh terrainMesh = createTerrainQuad(*device, 4.0f);
+
+  // Bright white non-terrain box sitting at y=[0.0, 0.4] on top of the green left side of the terrain.
+  const std::array<std::uint8_t, 4> whitePx{240, 240, 240, 255};
+  auto whiteTex = uploadTexture(*device, SampledTextureFormat::Rgba8Srgb, {1, 1}, whitePx);
+  const auto pbrVert = readSpirv(*manifest.resolveVertexSpirv("pbr_ibl"));
+  const auto pbrFrag = readSpirv(*manifest.resolveFragmentSpirv("pbr_ibl"));
+  auto boxPipe = device->createPipeline({
+      .vertexShader = {pbrVert.data(), pbrVert.size()},
+      .fragmentShader = {pbrFrag.data(), pbrFrag.size()},
+      .vertexInputLayout = {sizeof(TerrainVertex),
+                            {{0, offsetof(TerrainVertex, pos), VertexAttributeFormat::Float3},
+                             {1, offsetof(TerrainVertex, uv), VertexAttributeFormat::Float2},
+                             {2, offsetof(TerrainVertex, normal), VertexAttributeFormat::Float3}}},
+      .colorFormat = HdrFormat::Rgba16Float,
+      .depthFormat = DepthFormat::D32Sfloat,
+      .pushConstantSizeBytes = 128,
+      .sampledTextureBindingCount = 5,
+  });
+  REQUIRE(boxPipe.isOk());
+  auto whiteMat = std::make_unique<Material>(
+      std::move(boxPipe.value()), MaterialPushConstantLayout::PbrDirectLit, whiteTex.get(), clampSampler.value().get(),
+      std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f}, 0.0f, 0.9f, MaterialEnvironmentBinding::Ibl, nullptr, 0.0f, 0.0f,
+      std::array<float, 3>{0, 0, 0}, 0.0f, 0.0f, 0.0f, std::array<float, 3>{0, 0, 0}, MaterialAlphaMode::Opaque, 0.0f,
+      whiteTex.get());
+  Mesh propQuad = createTerrainQuad(*device, 0.9f);
+  std::array<float, 16> propXform = makeIdentity();
+  propXform[12] = -2.0f;
+  propXform[13] = 0.08f;  // 8 cm above terrainY=0 -> inside blendHeightMeters=0.8m!
+  propXform[14] = 0.0f;
+
+  // Build TerrainBaseBlend pipeline + height(y=0) + dark green terrain albedo map.
+  const auto tbVert = readSpirv(*manifest.resolveVertexSpirv("deferred/terrain_base_blend"));
+  const auto tbFrag = readSpirv(*manifest.resolveFragmentSpirv("deferred/terrain_base_blend"));
+  auto tbPipe = device->createPipeline({
+      .vertexShader = {tbVert.data(), tbVert.size()},
+      .fragmentShader = {tbFrag.data(), tbFrag.size()},
+      .vertexInputLayout = fullscreenLayout(),
+      .colorFormat = HdrFormat::Rgba16Float,
+      .pushConstantSizeBytes = sizeof(atlantis::renderer::TerrainBaseBlendPushConstants),
+      .sampledTextureBindingCount = 5,
+      .hasCameraUniformBinding = true,
+      .hasDepthAttachment = false,
+      .depthWriteEnabled = false,
+      .depthTestEnabled = false,
+      .colorBlendMode = atlantis::rhi::ColorBlendMode::AlphaBlend,
+      .cullMode = atlantis::rhi::CullMode::None,
+  });
+  REQUIRE(tbPipe.isOk());
+  // 4x4 height map: heightNorm = 0.5 -> terrainY = 0.0 for heightMinY=-2, heightMaxY=2; mask = 255.
+  std::vector<std::uint8_t> tbH(4 * 4 * 4);
+  std::vector<std::uint8_t> tbA(4 * 4 * 4);
+  for (std::size_t i = 0; i < 16; ++i) {
+    tbH[i * 4 + 0] = 128u;
+    tbH[i * 4 + 1] = 0u;
+    tbH[i * 4 + 2] = 0u;
+    tbH[i * 4 + 3] = 255u;
+    tbA[i * 4 + 0] = 20u;
+    tbA[i * 4 + 1] = 180u;
+    tbA[i * 4 + 2] = 20u;
+    tbA[i * 4 + 3] = 255u;
+  }
+  auto tbHTex = uploadTexture(*device, SampledTextureFormat::Rgba8Unorm, {4, 4}, tbH);
+  auto tbATex = uploadTexture(*device, SampledTextureFormat::Rgba8Srgb, {4, 4}, tbA);
+
+  const CameraRig cam = makeLookAt({0.0f, 8.0f, 0.01f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
+  const auto proj = makePerspective(1.05f, 1.0f, 0.2f, 40.0f);
+  const auto lightView = makeLookAt({0.0f, 12.0f, 0.1f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}).view;
+  const auto lightProj = makeOrtho(8.0f, 8.0f, 1.0f, 30.0f);
+  writeCameraAndLightUniform(*cameraBuf.value(), pipeline.shadowLightSpaceBuffer(), cam, proj, lightView, lightProj);
+
+  std::vector<DrawItem> items{
+      {.mesh = &terrainMesh, .material = terrainMat.get(), .objectToWorld = makeIdentity()},
+      {.mesh = &propQuad, .material = whiteMat.get(), .objectToWorld = propXform},
+  };
+
+  const auto renderFrame = [&](RenderPath path, bool enableBaseBlend) {
+    const PreparedLiveView prepared = pipeline.prepareLiveView(
+        view, LiveViewPrepareInput{
+                  .extent = kExtent,
+                  .targetFormat = Format::Rgba8Unorm,
+                  .renderPathRequest = path,
+                  .camera = {.view = cam.view, .projection = proj, .worldMatrix = cam.world, .worldPosition = cam.position},
+                  .hasEnvironment = true,
+                  .hasDirectionalLight = true,
+                  .drawItems = items,
+                  .materialsAddedThisFrame = true,
+                  .sceneGeneration = 2,
+                  .enableDeferredPath = true,
+              });
+    if (path == RenderPath::Deferred) REQUIRE(prepared.deferredActive);
+    std::optional<atlantis::renderer::DeferredTerrainBaseBlendInput> tbInput;
+    if (enableBaseBlend) {
+      atlantis::renderer::TerrainBaseBlendPushConstants push{};
+      push.heightMinY = -2.0f;
+      push.heightMaxY = 2.0f;
+      push.boundsMinMaxXZ = {-4.0f, -4.0f, 4.0f, 4.0f};
+      push.blendParams = {0.8f, 0.95f, 0.0f, 0.15f};
+      tbInput.emplace(atlantis::renderer::DeferredTerrainBaseBlendInput{
+          .pipeline = *tbPipe.value(),
+          .heightMap = *tbHTex,
+          .albedoMap = *tbATex,
+          .linearSampler = *clampSampler.value(),
+          .constants = push,
+      });
+    }
+    auto target = offscreen.value()->acquireTarget();
+    REQUIRE(target.isOk());
+    auto cmd = device->createCommandList();
+    REQUIRE(cmd.isOk());
+    (void)pipeline.recordLiveView(
+        view, prepared, *cmd.value(), *target.value(),
+        LiveViewRecordBindings{
+            .cameraUniformBuffer = *cameraBuf.value(),
+            .outputTransformPipeline = *pipeline.outputTransformPipelineFor(Format::Rgba8Unorm),
+            .drawItems = items,
+            .shadowCasterDrawItems = items,
+            .environmentLighting = &env,
+            .finalColorState = ResourceState::TransferSource,
+            .terrainBaseBlend = tbInput ? &*tbInput : nullptr,
+        });
+    REQUIRE(device->submit(std::move(cmd.value()), *target.value()).isOk());
+    REQUIRE(device->waitIdle().isOk());
+    return readbackTarget(*device, *target.value(), kExtent);
+  };
+
+  const auto [pGreenX, pGreenY] = projectToPixel(cam, proj, kExtent, {-2.5f, 0.0f, -2.5f});  // Layer 1 (Green)
+  const auto [pCyanX, pCyanY] = projectToPixel(cam, proj, kExtent, {2.0f, 0.0f, -2.0f});     // Layer 5 (Cyan)
+  const auto [pOrgX, pOrgY] = projectToPixel(cam, proj, kExtent, {2.0f, 0.0f, 2.0f});        // Layer 7 (Orange)
+  const auto [pPropX, pPropY] = projectToPixel(cam, proj, kExtent, {-2.0f, 0.08f, 0.0f});    // White prop base
+
+  for (const RenderPath path : {RenderPath::Forward, RenderPath::Deferred}) {
+    const auto rgba = renderFrame(path, false);
+    const auto qG = samplePixel(rgba, kExtent, pGreenX, pGreenY);
+    const auto qC = samplePixel(rgba, kExtent, pCyanX, pCyanY);
+    const auto qO = samplePixel(rgba, kExtent, pOrgX, pOrgY);
+    CHECK(static_cast<int>(qG[1]) > static_cast<int>(qG[0]) + 60);  // Layer 1 green
+    CHECK(static_cast<int>(qC[1]) > static_cast<int>(qC[0]) + 60);  // Layer 5 cyan (weight1!)
+    CHECK(static_cast<int>(qC[2]) > static_cast<int>(qC[0]) + 60);
+    CHECK(static_cast<int>(qO[0]) > static_cast<int>(qO[2]) + 80);  // Layer 7 orange (weight1!)
+  }
+
+  // Deferred TerrainBaseBlend: white prop at dh=0.08m shifts strongly green while orange terrain stays untouched!
+  const auto noBlend = renderFrame(RenderPath::Deferred, false);
+  const auto withBlend = renderFrame(RenderPath::Deferred, true);
+  const auto propBefore = samplePixel(noBlend, kExtent, pPropX, pPropY);
+  const auto propAfter = samplePixel(withBlend, kExtent, pPropX, pPropY);
+  const auto terrBefore = samplePixel(noBlend, kExtent, pOrgX, pOrgY);
+  const auto terrAfter = samplePixel(withBlend, kExtent, pOrgX, pOrgY);
+  CHECK(static_cast<int>(propBefore[0]) > 140);  // bright white before
+  CHECK(static_cast<int>(propAfter[1]) > static_cast<int>(propAfter[0]) + 35);  // grounded green after
+  CHECK(std::abs(static_cast<int>(terrBefore[0]) - static_cast<int>(terrAfter[0])) <= 2);  // terrain skipped!
+  CHECK(std::abs(static_cast<int>(terrBefore[1]) - static_cast<int>(terrAfter[1])) <= 2);
+
+  view.retire();
+  pipeline.shutdown();
+  REQUIRE(device->waitIdle().isOk());
+}

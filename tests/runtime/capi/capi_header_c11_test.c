@@ -7,7 +7,7 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 26u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 28u) return 6;
   if (ATLANTIS_DYNAMIC_LIGHT_MAX_COUNT != 64u) return 145;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
@@ -126,6 +126,11 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (offsetof(AtlantisAnimationStats, active_roots) != 4u) return 182;
   if (offsetof(AtlantisAnimationStats, crowd_bake_count) != 40u) return 183;
   if (offsetof(AtlantisAnimationStats, palette_capacity_bytes) != 64u) return 184;
+  /* Spec 0336 R5 / C ABI v1.28 terrain base blend layout check. */
+  if (offsetof(AtlantisTerrainBaseBlendV1, struct_size) != 0u) return 192;
+  if (offsetof(AtlantisTerrainBaseBlendV1, bounds_min_xz) != 4u) return 193;
+  if (offsetof(AtlantisTerrainBaseBlendV1, height_min_y) != 20u) return 194;
+  if (offsetof(AtlantisTerrainBaseBlendV1, width) != 44u) return 195;
   /* Reference v1.1-v1.8 function pointers for C11 linkage verification (volatile uintptr_t avoids GCC -Werror=address). */
 #define CAPI_REQUIRE_FN(fn, rc)          \
   do {                                   \
@@ -205,6 +210,8 @@ int atlantis_capi_c11_check_abi_header(void) {
   CAPI_REQUIRE_FN(atlantis_rt_wind_unregister_mesh_profile, 177);
   CAPI_REQUIRE_FN(atlantis_rt_animation_get_clip_identity, 178);
   CAPI_REQUIRE_FN(atlantis_rt_animation_get_stats, 185);
+  CAPI_REQUIRE_FN(atlantis_rt_set_terrain_base_blend, 196);
+  CAPI_REQUIRE_FN(atlantis_rt_clear_terrain_base_blend, 197);
 #undef CAPI_REQUIRE_FN
   return 0;
 }

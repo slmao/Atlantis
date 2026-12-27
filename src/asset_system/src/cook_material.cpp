@@ -123,6 +123,14 @@ atlantis::Result<std::monostate, MaterialCookError> cookMaterial(const std::stri
   const AssetId layerNormalAtlasAssetId =
       parsed.layerNormalAtlasAsset.has_value() ? assetKey(*parsed.layerNormalAtlasAsset) : 0;
   const AssetId layerArmAtlasAssetId = parsed.layerArmAtlasAsset.has_value() ? assetKey(*parsed.layerArmAtlasAsset) : 0;
+  const AssetId splatWeightMap1AssetId =
+      parsed.splatWeightMap1Asset.has_value() ? assetKey(*parsed.splatWeightMap1Asset) : 0;
+  const AssetId layerAlbedoHeightArrayAssetId =
+      parsed.layerAlbedoHeightArrayAsset.has_value() ? assetKey(*parsed.layerAlbedoHeightArrayAsset) : 0;
+  const AssetId layerNormalArrayAssetId =
+      parsed.layerNormalArrayAsset.has_value() ? assetKey(*parsed.layerNormalArrayAsset) : 0;
+  const AssetId layerArmArrayAssetId =
+      parsed.layerArmArrayAsset.has_value() ? assetKey(*parsed.layerArmArrayAsset) : 0;
 
   // Step 3.5 (Plan 0023 Milestone 1, ADR-0066 item 5; Plan 0035
   // Milestone 2/ADR-0081 widening): value-range validation, both
@@ -188,15 +196,75 @@ atlantis::Result<std::monostate, MaterialCookError> cookMaterial(const std::stri
     }
   }
 
+  // Spec 0336 / ADR 0370: PbrTerrainSplatArray range validation.
+  if (parsed.kind == MaterialKind::PbrTerrainSplatArray) {
+    if (macroTintMapAssetId == 0 || layerAlbedoHeightArrayAssetId == 0 || layerNormalArrayAssetId == 0 ||
+        layerArmArrayAssetId == 0) {
+      return ResultT::Err(MaterialCookError::MaterialFactorOutOfRange);
+    }
+    if (parsed.layerCount == 0 || parsed.layerCount > 8u || parsed.slopeLayerIndex >= parsed.layerCount) {
+      return ResultT::Err(MaterialCookError::MaterialFactorOutOfRange);
+    }
+    for (std::size_t i = 0; i < 4; ++i) {
+      const float lo = parsed.layerTiling[i];
+      const float hi = parsed.layerTilingHigh[i];
+      if (!std::isfinite(lo) || lo <= 0.0f || lo > 65504.0f || !std::isfinite(hi) || hi <= 0.0f || hi > 65504.0f) {
+        return ResultT::Err(MaterialCookError::MaterialFactorOutOfRange);
+      }
+    }
+    if (!std::isfinite(parsed.heightContrast) || parsed.heightContrast < 0.01f || parsed.heightContrast > 1.0f ||
+        !isValidFactor(parsed.macroStrength) || !std::isfinite(parsed.normalStrength) ||
+        parsed.normalStrength < 0.0f || parsed.normalStrength > 2.0f || !isValidFactor(parsed.antiTileStrength) ||
+        !isValidFactor(parsed.slopeTriplanarStrength) || !std::isfinite(parsed.slopeTriplanarThreshold) ||
+        parsed.slopeTriplanarThreshold < 0.1f || parsed.slopeTriplanarThreshold > 0.95f) {
+      return ResultT::Err(MaterialCookError::MaterialFactorOutOfRange);
+    }
+  }
+
   // Step 4: encode + atomic write.
-  const std::vector<std::byte> artifactBytes = encodeMaterialArtifact(
-      parsed.kind, textureAssetId, parsed.filter, parsed.addressMode, parsed.baseColorFactor, parsed.metallicFactor,
-      parsed.roughnessFactor, normalMapTextureAssetId, parsed.clearcoatFactor, parsed.clearcoatRoughness,
-      parsed.sheenColor, parsed.sheenRoughness, parsed.anisotropyFactor, parsed.anisotropyRotation,
-      parsed.emissiveFactor, parsed.alphaMode, parsed.alphaCutoff, emissiveTextureAssetId, packedMap, occlusionMap,
-      parsed.mirrorBackfaceNormal, macroTintMapAssetId, layerAlbedoHeightAtlasAssetId, layerNormalAtlasAssetId,
-      layerArmAtlasAssetId, parsed.layerTiling, parsed.heightContrast, parsed.macroStrength, parsed.normalStrength,
-      parsed.tilingSpace);
+  MaterialAssetData cookedData;
+  cookedData.kind = parsed.kind;
+  cookedData.textureAsset = textureAssetId;
+  cookedData.filter = parsed.filter;
+  cookedData.addressMode = parsed.addressMode;
+  for (std::size_t i = 0; i < 4; ++i) cookedData.baseColorFactor[i] = parsed.baseColorFactor[i];
+  cookedData.metallicFactor = parsed.metallicFactor;
+  cookedData.roughnessFactor = parsed.roughnessFactor;
+  cookedData.normalMapTexture = normalMapTextureAssetId;
+  cookedData.clearcoatFactor = parsed.clearcoatFactor;
+  cookedData.clearcoatRoughness = parsed.clearcoatRoughness;
+  for (std::size_t i = 0; i < 3; ++i) cookedData.sheenColor[i] = parsed.sheenColor[i];
+  cookedData.sheenRoughness = parsed.sheenRoughness;
+  cookedData.anisotropyFactor = parsed.anisotropyFactor;
+  cookedData.anisotropyRotation = parsed.anisotropyRotation;
+  for (std::size_t i = 0; i < 3; ++i) cookedData.emissiveFactor[i] = parsed.emissiveFactor[i];
+  cookedData.alphaMode = parsed.alphaMode;
+  cookedData.alphaCutoff = parsed.alphaCutoff;
+  cookedData.emissiveTexture = emissiveTextureAssetId;
+  cookedData.metallicRoughnessMap = packedMap;
+  cookedData.occlusionMap = occlusionMap;
+  cookedData.mirrorBackfaceNormal =
+      parsed.mirrorBackfaceNormal ? MirrorBackfaceSwitch::On : MirrorBackfaceSwitch::Off;
+  cookedData.macroTintMap = macroTintMapAssetId;
+  cookedData.layerAlbedoHeightAtlas = layerAlbedoHeightAtlasAssetId;
+  cookedData.layerNormalAtlas = layerNormalAtlasAssetId;
+  cookedData.layerArmAtlas = layerArmAtlasAssetId;
+  for (std::size_t i = 0; i < 4; ++i) cookedData.layerTiling[i] = parsed.layerTiling[i];
+  cookedData.heightContrast = parsed.heightContrast;
+  cookedData.macroStrength = parsed.macroStrength;
+  cookedData.normalStrength = parsed.normalStrength;
+  cookedData.tilingSpace = parsed.tilingSpace;
+  cookedData.splatWeightMap1 = splatWeightMap1AssetId;
+  cookedData.layerAlbedoHeightArray = layerAlbedoHeightArrayAssetId;
+  cookedData.layerNormalArray = layerNormalArrayAssetId;
+  cookedData.layerArmArray = layerArmArrayAssetId;
+  for (std::size_t i = 0; i < 4; ++i) cookedData.layerTilingHigh[i] = parsed.layerTilingHigh[i];
+  cookedData.layerCount = parsed.layerCount;
+  cookedData.antiTileStrength = parsed.antiTileStrength;
+  cookedData.slopeTriplanarStrength = parsed.slopeTriplanarStrength;
+  cookedData.slopeTriplanarThreshold = parsed.slopeTriplanarThreshold;
+  cookedData.slopeLayerIndex = parsed.slopeLayerIndex;
+  const std::vector<std::byte> artifactBytes = encodeMaterialArtifact(cookedData);
 
   MaterialMetadata metadata;
   metadata.assetGuid = assetGuid;
@@ -230,6 +298,16 @@ atlantis::Result<std::monostate, MaterialCookError> cookMaterial(const std::stri
   metadata.macroStrength = parsed.macroStrength;
   metadata.normalStrength = parsed.normalStrength;
   metadata.tilingSpace = parsed.tilingSpace;
+  metadata.splatWeightMap1 = splatWeightMap1AssetId;
+  metadata.layerAlbedoHeightArray = layerAlbedoHeightArrayAssetId;
+  metadata.layerNormalArray = layerNormalArrayAssetId;
+  metadata.layerArmArray = layerArmArrayAssetId;
+  for (std::size_t i = 0; i < 4; ++i) metadata.layerTilingHigh[i] = parsed.layerTilingHigh[i];
+  metadata.layerCount = parsed.layerCount;
+  metadata.antiTileStrength = parsed.antiTileStrength;
+  metadata.slopeTriplanarStrength = parsed.slopeTriplanarStrength;
+  metadata.slopeTriplanarThreshold = parsed.slopeTriplanarThreshold;
+  metadata.slopeLayerIndex = parsed.slopeLayerIndex;
   const std::string metadataText = serializeMaterialMetadata(metadata);
 
   if (!writeBytesAtomically(artifactOutputPath, reinterpret_cast<const char*>(artifactBytes.data()),

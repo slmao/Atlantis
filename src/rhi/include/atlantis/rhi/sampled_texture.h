@@ -20,6 +20,9 @@ class SampledTexture {
   [[nodiscard]] virtual SampledTextureFormat format() const = 0;
   [[nodiscard]] virtual SampledTextureDimension dimension() const = 0;
   [[nodiscard]] virtual std::uint32_t mipLevelCount() const = 0;
+  [[nodiscard]] virtual std::uint32_t arrayLayerCount() const {
+    return dimension() == SampledTextureDimension::TextureCube ? 6u : 1u;
+  }
 };
 
 }  // namespace atlantis::rhi

@@ -87,6 +87,9 @@ struct RenderPipelineShaderSet {
   // Spec 0313 / ADR 0347: 4-layer height-blended terrain splatting shaders (Forward IBL + DirectLit).
   ShaderPairBlob pbrTerrainSplatIbl;
   ShaderPairBlob pbrTerrainSplatDirectLit;
+  // Spec 0336 / ADR 0370: 8-layer Texture2DArray terrain splatting shaders (Forward IBL + DirectLit).
+  ShaderPairBlob pbrTerrainSplatArrayIbl;
+  ShaderPairBlob pbrTerrainSplatArrayDirectLit;
 
   std::vector<std::uint32_t> packedFragmentSpirv;
   std::vector<std::uint32_t> packedNormalFragmentSpirv;
@@ -793,6 +796,8 @@ struct LiveViewRecordBindings {
   const VfxRenderInput* vfxParticles = nullptr;
   // Spec 0298 / ADR 0333 D3: optional global wind parameters for synchronized CSM shadow casters.
   std::optional<FrameWindParams> wind = std::nullopt;
+  // Spec 0336 / ADR 0370: optional pre-resolve Deferred mesh-to-terrain base blend input.
+  const DeferredTerrainBaseBlendInput* terrainBaseBlend = nullptr;
 };
 
 // Concrete, move-only, frame-thread-only rendering pipeline orchestrator (Spec 0196 / ADR 0237).

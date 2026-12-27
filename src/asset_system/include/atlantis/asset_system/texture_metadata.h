@@ -39,6 +39,8 @@ struct TextureMetadata {
   TextureDataLayout layout = TextureDataLayout::Rgba8;  // Spec 0038 (metadata v2)
   std::uint32_t mipCount = 1;                            // Spec 0045 (metadata v3)
   std::int32_t channelsInFile = 0;
+  bool isArray = false;                                  // Spec 0336 (metadata v5)
+  std::uint32_t arrayLayers = 1;
 };
 
 [[nodiscard]] atlantis::Result<TextureMetadata, MetadataParseError> parseTextureMetadata(std::string_view text);

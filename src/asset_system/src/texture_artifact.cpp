@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 
 namespace atlantis::asset_system {
 
@@ -114,6 +115,29 @@ std::vector<std::byte> encodeTextureArtifact(std::uint32_t width, std::uint32_t 
   return out;
 }
 
+std::vector<std::byte> encodeTextureArrayArtifact(std::uint32_t width, std::uint32_t height, std::uint32_t arrayLayers,
+                                                   TextureColorSpace colorSpace, TextureDataLayout layout,
+                                                   std::uint32_t mipCount, const std::uint8_t* pixelBytes,
+                                                   std::size_t pixelByteCount) {
+  std::vector<std::byte> out;
+  out.reserve(kArrayTextureArtifactHeaderSizeBytes + pixelByteCount);
+
+  for (char c : kMagic) out.push_back(static_cast<std::byte>(c));
+  appendU32LE(out, kArrayTextureArtifactSchemaVersion);
+  appendU32LE(out, width);
+  appendU32LE(out, height);
+  appendU32LE(out, colorSpaceToFormatField(colorSpace));
+  appendU32LE(out, mipCount);
+  appendU32LE(out, static_cast<std::uint32_t>(kArrayTextureArtifactHeaderSizeBytes));
+  appendU32LE(out, static_cast<std::uint32_t>(pixelByteCount));
+  appendU32LE(out, layoutToDataLayoutField(layout));
+  appendU32LE(out, arrayLayers);
+
+  for (std::size_t i = 0; i < pixelByteCount; ++i) out.push_back(static_cast<std::byte>(pixelBytes[i]));
+
+  return out;
+}
+
 namespace {
 
 struct ValidatedTextureHeader {
@@ -121,6 +145,8 @@ struct ValidatedTextureHeader {
   TextureColorSpace colorSpace;
   TextureDataLayout layout;
   std::uint32_t mipCount;
+  bool isArray = false;
+  std::uint32_t arrayLayers = 1;
   std::uint32_t pixelDataOffset;
   std::uint32_t pixelDataSizeBytes;
 };
@@ -136,9 +162,13 @@ atlantis::Result<ValidatedTextureHeader, TextureArtifactDecodeError> validateTex
   }
 
   const std::uint32_t schemaVersion = readU32LE(bytes.data() + 8);
+  const bool isArray = schemaVersion == kArrayTextureArtifactSchemaVersion;
   if (schemaVersion != kTextureArtifactSchemaVersion && schemaVersion != kLookLutTextureArtifactSchemaVersion &&
-      schemaVersion != kAstc4x4TextureArtifactSchemaVersion) {
+      schemaVersion != kAstc4x4TextureArtifactSchemaVersion && !isArray) {
     return ResultT::Err(TextureArtifactDecodeError::UnsupportedSchemaVersion);
+  }
+  if (isArray && bytes.size() < kArrayTextureArtifactHeaderSizeBytes) {
+    return ResultT::Err(TextureArtifactDecodeError::TruncatedHeader);
   }
 
   const std::uint32_t width = readU32LE(bytes.data() + 12);
@@ -168,7 +198,22 @@ atlantis::Result<ValidatedTextureHeader, TextureArtifactDecodeError> validateTex
 
   const std::uint32_t dataLayoutField = readU32LE(bytes.data() + 36);
   TextureDataLayout layout = TextureDataLayout::Rgba8;
-  if (schemaVersion == kLookLutTextureArtifactSchemaVersion) {
+  std::uint32_t arrayLayers = 1;
+  if (isArray) {
+    arrayLayers = readU32LE(bytes.data() + 40);
+    if (arrayLayers == 0 || arrayLayers > kMaxTextureArrayLayers) {
+      return ResultT::Err(TextureArtifactDecodeError::UnsupportedArrayLayerCount);
+    }
+    if (dataLayoutField == 0) {
+      layout = TextureDataLayout::Rgba8;
+    } else if (dataLayoutField == 1) {
+      layout = TextureDataLayout::Bc7;
+    } else if (dataLayoutField == 3) {
+      layout = TextureDataLayout::Astc4x4;
+    } else {
+      return ResultT::Err(TextureArtifactDecodeError::UnknownDataLayout);
+    }
+  } else if (schemaVersion == kLookLutTextureArtifactSchemaVersion) {
     if (dataLayoutField != 2 || width != kLookLutAtlasWidth || height != kLookLutSize ||
         mipCount != 1 || colorSpace != TextureColorSpace::Unorm) {
       return ResultT::Err(TextureArtifactDecodeError::UnknownDataLayout);
@@ -193,13 +238,16 @@ atlantis::Result<ValidatedTextureHeader, TextureArtifactDecodeError> validateTex
     return ResultT::Err(TextureArtifactDecodeError::NonAlignedDimensions);
   }
 
-  // Every size computed in uint64_t before comparison, so a header
-  // crafted to overflow a 32-bit product cannot drive an oversized or
-  // wrapped-around allocation -- width/height are already bounded above,
-  // so these products cannot themselves overflow uint64_t. The expected
-  // size is the whole chain (Spec 0045), from the one layout authority.
-  const auto expectedPixelDataOffset = static_cast<std::uint64_t>(kTextureArtifactHeaderSizeBytes);
-  const std::uint64_t expectedPixelDataSizeBytes = textureMipChainByteCount(width, height, layout, mipCount);
+  const auto expectedPixelDataOffset =
+      static_cast<std::uint64_t>(isArray ? kArrayTextureArtifactHeaderSizeBytes : kTextureArtifactHeaderSizeBytes);
+  const std::uint64_t perLayerBytes = textureMipChainByteCount(width, height, layout, mipCount);
+  if (perLayerBytes > std::numeric_limits<std::uint64_t>::max() / arrayLayers) {
+    return ResultT::Err(TextureArtifactDecodeError::InconsistentPixelDataSize);
+  }
+  const std::uint64_t expectedPixelDataSizeBytes = perLayerBytes * arrayLayers;
+  if (expectedPixelDataSizeBytes > std::numeric_limits<std::uint32_t>::max()) {
+    return ResultT::Err(TextureArtifactDecodeError::InconsistentPixelDataSize);
+  }
 
   if (static_cast<std::uint64_t>(pixelDataOffset) != expectedPixelDataOffset ||
       static_cast<std::uint64_t>(pixelDataSizeBytes) != expectedPixelDataSizeBytes) {
@@ -211,7 +259,7 @@ atlantis::Result<ValidatedTextureHeader, TextureArtifactDecodeError> validateTex
     return ResultT::Err(TextureArtifactDecodeError::InconsistentPixelDataSize);
   }
 
-  return ResultT::Ok({{schemaVersion, width, height}, colorSpace, layout, mipCount,
+  return ResultT::Ok({{schemaVersion, width, height}, colorSpace, layout, mipCount, isArray, arrayLayers,
                       pixelDataOffset, pixelDataSizeBytes});
 }
 
@@ -223,7 +271,7 @@ Result<TextureContentHeader, TextureArtifactDecodeError> inspectTextureContentHe
   const auto header = validateTextureHeader(prefix, length);
   if (header.isErr()) return R::Err(header.error());
   const auto& h = header.value();
-  return R::Ok({h.summary, h.layout, h.mipCount, h.pixelDataSizeBytes});
+  return R::Ok({h.summary, h.layout, h.mipCount, h.pixelDataSizeBytes, h.isArray, h.arrayLayers});
 }
 
 atlantis::Result<TextureArtifactHeader, TextureArtifactDecodeError> peekTextureArtifactHeader(
@@ -246,6 +294,8 @@ atlantis::Result<DecodedTextureArtifact, TextureArtifactDecodeError> decodeTextu
   decoded.colorSpace = h.colorSpace;
   decoded.layout = h.layout;
   decoded.mipCount = h.mipCount;
+  decoded.isArray = h.isArray;
+  decoded.arrayLayers = h.arrayLayers;
   if (h.layout == TextureDataLayout::LookLutRgba16Float) {
     for (std::uint32_t i = 0; i < h.pixelDataSizeBytes; i += 2U) {
       const auto lo = static_cast<std::uint32_t>(bytes[h.pixelDataOffset + i]);

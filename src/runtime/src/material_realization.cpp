@@ -82,12 +82,20 @@ using atlantis::rhi::SamplerCreateParams;
 // layout authority -- gives for the chain in pixelBytes.
 [[nodiscard]] std::vector<atlantis::rhi::SampledTextureUploadRegion> textureUploadRegions(
     const atlantis::asset_system::TextureAssetData& data) {
+  const auto levels = atlantis::asset_system::textureMipLevels(data.width, data.height, data.layout, data.mipCount);
+  const std::uint64_t perLayerBytes =
+      atlantis::asset_system::textureMipChainByteCount(data.width, data.height, data.layout, data.mipCount);
+  const std::uint32_t layers = data.isArray ? data.arrayLayers : 1U;
   std::vector<atlantis::rhi::SampledTextureUploadRegion> regions;
-  for (const auto& level : atlantis::asset_system::textureMipLevels(data.width, data.height, data.layout,
-                                                                     data.mipCount)) {
-    regions.push_back({.bufferOffsetBytes = static_cast<std::size_t>(level.offsetBytes),
-                       .mipLevel = static_cast<std::uint32_t>(regions.size()),
-                       .extent = Extent2D{level.width, level.height}});
+  regions.reserve(static_cast<std::size_t>(layers) * levels.size());
+  for (std::uint32_t layer = 0; layer < layers; ++layer) {
+    const std::uint64_t layerOffset = static_cast<std::uint64_t>(layer) * perLayerBytes;
+    for (std::uint32_t mip = 0; mip < levels.size(); ++mip) {
+      regions.push_back({.bufferOffsetBytes = static_cast<std::size_t>(layerOffset + levels[mip].offsetBytes),
+                         .mipLevel = mip,
+                         .arrayLayer = layer,
+                         .extent = Extent2D{levels[mip].width, levels[mip].height}});
+    }
   }
   return regions;
 }
@@ -119,7 +127,10 @@ void buildTextureUploadPass(atlantis::render_graph::RenderGraphBuilder& builder,
   auto texture = device.createSampledTexture(SampledTextureCreateParams{
       .extent = Extent2D{data.width, data.height},
       .format = toSampledTextureFormat(data.colorSpace, data.layout),
+      .dimension = data.isArray ? atlantis::rhi::SampledTextureDimension::Texture2DArray
+                                : atlantis::rhi::SampledTextureDimension::Texture2D,
       .mipLevelCount = data.mipCount,
+      .arrayLayerCount = data.isArray ? data.arrayLayers : 1U,
       .debugName = ATL_DEBUG_NAME("texture:" + atlantis::asset_system::toHexString(candidate.textureAssetId))});
   if (texture.isErr()) return MaterialRealizationError::SampledTextureCreateFailed;
   candidate.newSampledTexture = std::move(texture.value());
@@ -141,9 +152,10 @@ void buildTextureUploadPass(atlantis::render_graph::RenderGraphBuilder& builder,
                                          [[maybe_unused]] const RealizedMaterialCandidate& candidate,
                                          std::uint32_t deepestMipLevel) {
   const Filter filter = toFilter(data.filter);
-  const AddressMode addressMode = data.kind == atlantis::asset_system::MaterialKind::PbrTerrainSplat
-                                      ? AddressMode::ClampToEdge
-                                      : toAddressMode(data.addressMode);
+  const AddressMode addressMode =
+      data.kind == atlantis::asset_system::MaterialKind::PbrTerrainSplat      ? AddressMode::ClampToEdge
+      : data.kind == atlantis::asset_system::MaterialKind::PbrTerrainSplatArray ? AddressMode::Repeat
+                                                                                : toAddressMode(data.addressMode);
   return device.createSampler(SamplerCreateParams{
       .filter = filter,
       .addressMode = addressMode,
@@ -283,7 +295,8 @@ struct ShaderPairRef {
       }
       return {&pbrAnisotropicIblVertexInputLayout, &pbrAnisotropicIblVertexSpirv, &pbrAnisotropicIblFragmentSpirv};
     case atlantis::asset_system::MaterialKind::PbrTerrainSplat:
-      ATLANTIS_CHECK_MSG(false, "selectShaderPair(): PbrTerrainSplat is resolved via TerrainSplatShaderSet");
+    case atlantis::asset_system::MaterialKind::PbrTerrainSplatArray:
+      ATLANTIS_CHECK_MSG(false, "selectShaderPair(): PbrTerrainSplat/Array is resolved via TerrainSplatShaderSet");
       break;
   }
   ATLANTIS_CHECK_MSG(false, "selectShaderPair(): unreachable -- MaterialKind's own closed switch above is exhaustive");
@@ -313,6 +326,8 @@ struct ShaderPairRef {
       return atlantis::renderer::MaterialPushConstantLayout::PbrAnisotropic;
     case atlantis::asset_system::MaterialKind::PbrTerrainSplat:
       return atlantis::renderer::MaterialPushConstantLayout::PbrTerrainSplat;
+    case atlantis::asset_system::MaterialKind::PbrTerrainSplatArray:
+      return atlantis::renderer::MaterialPushConstantLayout::PbrTerrainSplatArray;
   }
   ATLANTIS_CHECK_MSG(false, "pushConstantLayoutFor(): unreachable -- MaterialKind's own closed switch above is exhaustive");
   return atlantis::renderer::MaterialPushConstantLayout::ObjectToWorldOnly;  // never reached
@@ -364,6 +379,7 @@ struct ShaderPairRef {
     case atlantis::asset_system::MaterialKind::PbrAnisotropic:
       return 112;
     case atlantis::asset_system::MaterialKind::PbrTerrainSplat:
+    case atlantis::asset_system::MaterialKind::PbrTerrainSplatArray:
       return 128;
   }
   ATLANTIS_CHECK_MSG(false,
@@ -439,7 +455,8 @@ atlantis::Result<RealizedMaterialCandidate, MaterialRealizationError> realizeOne
     const atlantis::asset_system::TextureAssetData* macroTintTextureData,
     const atlantis::asset_system::TextureAssetData* layerAlbedoHeightTextureData,
     const atlantis::asset_system::TextureAssetData* layerNormalTextureData,
-    const atlantis::asset_system::TextureAssetData* layerArmTextureData
+    const atlantis::asset_system::TextureAssetData* layerArmTextureData,
+    const atlantis::asset_system::TextureAssetData* splatWeight1TextureData
     ) {
   using ResultT = atlantis::Result<RealizedMaterialCandidate, MaterialRealizationError>;
   const bool hasNormalMap = materialData.normalMapTexture != 0;
@@ -583,6 +600,75 @@ atlantis::Result<RealizedMaterialCandidate, MaterialRealizationError> realizeOne
   };
 
   std::optional<atlantis::renderer::TerrainSplatBinding> terrainSplatBinding;
+  std::optional<atlantis::renderer::TerrainSplatArrayBinding> terrainSplatArrayBinding;
+  if (materialData.kind == atlantis::asset_system::MaterialKind::PbrTerrainSplatArray) {
+    if (!macroTintTextureData || !layerAlbedoHeightTextureData || !layerNormalTextureData || !layerArmTextureData) {
+      return ResultT::Err(MaterialRealizationError::MaterialCreateFailed);
+    }
+    const atlantis::rhi::SampledTexture* weight1Ptr = &defaultEmissiveTexture;
+    if (materialData.splatWeightMap1 != 0) {
+      if (!splatWeight1TextureData) return ResultT::Err(MaterialRealizationError::MaterialCreateFailed);
+      candidate.splatWeight1TextureAssetId = materialData.splatWeightMap1;
+      if (candidate.splatWeight1TextureAssetId == candidate.textureAssetId) {
+        weight1Ptr = sampledTexturePtr;
+      } else if (const auto err = loadMap(splatWeight1TextureData, candidate.splatWeight1TextureAssetId,
+                                          candidate.newSplatWeight1Texture, candidate.splatWeight1StagingBuffer,
+                                          candidate.splatWeight1UploadRegions, weight1Ptr)) {
+        return ResultT::Err(*err);
+      }
+    }
+    const atlantis::rhi::SampledTexture* macroPtr = nullptr;
+    const atlantis::rhi::SampledTexture* albedoHeightPtr = nullptr;
+    const atlantis::rhi::SampledTexture* normalArrayPtr = nullptr;
+    const atlantis::rhi::SampledTexture* armArrayPtr = nullptr;
+    candidate.macroTintTextureAssetId = materialData.macroTintMap;
+    candidate.layerAlbedoHeightTextureAssetId = materialData.layerAlbedoHeightArray;
+    candidate.layerNormalTextureAssetId = materialData.layerNormalArray;
+    candidate.layerArmTextureAssetId = materialData.layerArmArray;
+    if (const auto err = loadMap(macroTintTextureData, candidate.macroTintTextureAssetId, candidate.newMacroTintTexture,
+                                 candidate.macroTintStagingBuffer, candidate.macroTintUploadRegions, macroPtr)) {
+      return ResultT::Err(*err);
+    }
+    if (const auto err = loadMap(layerAlbedoHeightTextureData, candidate.layerAlbedoHeightTextureAssetId,
+                                 candidate.newLayerAlbedoHeightTexture, candidate.layerAlbedoHeightStagingBuffer,
+                                 candidate.layerAlbedoHeightUploadRegions, albedoHeightPtr)) {
+      return ResultT::Err(*err);
+    }
+    if (const auto err = loadMap(layerNormalTextureData, candidate.layerNormalTextureAssetId,
+                                 candidate.newLayerNormalTexture, candidate.layerNormalStagingBuffer,
+                                 candidate.layerNormalUploadRegions, normalArrayPtr)) {
+      return ResultT::Err(*err);
+    }
+    if (const auto err = loadMap(layerArmTextureData, candidate.layerArmTextureAssetId, candidate.newLayerArmTexture,
+                                 candidate.layerArmStagingBuffer, candidate.layerArmUploadRegions, armArrayPtr)) {
+      return ResultT::Err(*err);
+    }
+    deepestMipLevel = std::max({deepestMipLevel, weight1Ptr->mipLevelCount() - 1, macroPtr->mipLevelCount() - 1,
+                                albedoHeightPtr->mipLevelCount() - 1, normalArrayPtr->mipLevelCount() - 1,
+                                armArrayPtr->mipLevelCount() - 1});
+    const std::uint32_t rawLayerCount = static_cast<std::uint32_t>(materialData.layerCount);
+    const std::uint32_t effectiveLayers =
+        materialData.splatWeightMap1 == 0 ? std::min(rawLayerCount, 4u) : rawLayerCount;
+    terrainSplatArrayBinding.emplace(atlantis::renderer::TerrainSplatArrayBinding{
+        .splatWeightMap1 = weight1Ptr,
+        .macroTintMap = macroPtr,
+        .layerAlbedoHeightArray = albedoHeightPtr,
+        .layerNormalArray = normalArrayPtr,
+        .layerArmArray = armArrayPtr,
+        .layerTiling = {materialData.layerTiling[0], materialData.layerTiling[1], materialData.layerTiling[2],
+                        materialData.layerTiling[3], materialData.layerTilingHigh[0], materialData.layerTilingHigh[1],
+                        materialData.layerTilingHigh[2], materialData.layerTilingHigh[3]},
+        .layerCount = effectiveLayers,
+        .heightContrast = materialData.heightContrast,
+        .macroStrength = materialData.macroStrength,
+        .normalStrength = materialData.normalStrength,
+        .antiTileStrength = materialData.antiTileStrength,
+        .slopeTriplanarStrength = materialData.slopeTriplanarStrength,
+        .slopeTriplanarThreshold = materialData.slopeTriplanarThreshold,
+        .slopeLayerIndex = std::min(static_cast<std::uint32_t>(materialData.slopeLayerIndex), effectiveLayers - 1u),
+        .meshUvTiling = materialData.tilingSpace == atlantis::asset_system::MaterialTerrainTilingSpace::MeshUv,
+    });
+  }
   if (materialData.kind == atlantis::asset_system::MaterialKind::PbrTerrainSplat) {
     if (!macroTintTextureData || !layerAlbedoHeightTextureData || !layerNormalTextureData || !layerArmTextureData) {
       return ResultT::Err(MaterialRealizationError::MaterialCreateFailed);
@@ -680,6 +766,16 @@ atlantis::Result<RealizedMaterialCandidate, MaterialRealizationError> realizeOne
       return ResultT::Err(MaterialRealizationError::MaterialCreateFailed);
     }
     shaderPair = {terrainSplatShaders->vertexInputLayout, terrainSplatShaders->vertexSpirv, chosenFrag};
+  } else if (materialData.kind == atlantis::asset_system::MaterialKind::PbrTerrainSplatArray) {
+    const std::vector<std::uint32_t>* chosenFrag =
+        terrainSplatShaders ? (environmentEnabled ? terrainSplatShaders->arrayIblFragmentSpirv
+                                                  : terrainSplatShaders->arrayDirectLitFragmentSpirv)
+                            : nullptr;
+    if (!terrainSplatShaders || !terrainSplatShaders->arrayVertexInputLayout || !terrainSplatShaders->arrayVertexSpirv ||
+        terrainSplatShaders->arrayVertexSpirv->empty() || !chosenFrag || chosenFrag->empty()) {
+      return ResultT::Err(MaterialRealizationError::MaterialCreateFailed);
+    }
+    shaderPair = {terrainSplatShaders->arrayVertexInputLayout, terrainSplatShaders->arrayVertexSpirv, chosenFrag};
   } else {
     shaderPair =
         selectShaderPair(materialData.kind, unlitTexturedVertexInputLayout, unlitTexturedVertexSpirv,
@@ -763,7 +859,8 @@ atlantis::Result<RealizedMaterialCandidate, MaterialRealizationError> realizeOne
        materialData.kind == atlantis::asset_system::MaterialKind::PbrClearcoat ||
        materialData.kind == atlantis::asset_system::MaterialKind::PbrSheen ||
        materialData.kind == atlantis::asset_system::MaterialKind::PbrAnisotropic ||
-       materialData.kind == atlantis::asset_system::MaterialKind::PbrTerrainSplat) &&
+       materialData.kind == atlantis::asset_system::MaterialKind::PbrTerrainSplat ||
+       materialData.kind == atlantis::asset_system::MaterialKind::PbrTerrainSplatArray) &&
               environmentEnabled
           ? atlantis::renderer::MaterialEnvironmentBinding::Ibl
           : atlantis::renderer::MaterialEnvironmentBinding::None,
@@ -777,7 +874,7 @@ atlantis::Result<RealizedMaterialCandidate, MaterialRealizationError> realizeOne
       materialData.alphaMode == atlantis::asset_system::MaterialAlphaMode::Mask ? materialData.alphaCutoff : 0.0f,
       emissiveTexturePtr, packedTexture, occlusionTexture,
       materialData.mirrorBackfaceNormal == atlantis::asset_system::MirrorBackfaceSwitch::On,
-      std::move(terrainSplatBinding));
+      std::move(terrainSplatBinding), std::move(terrainSplatArrayBinding));
   if (materialResult.isErr()) return ResultT::Err(MaterialRealizationError::MaterialCreateFailed);
   candidate.material = std::make_unique<atlantis::renderer::Material>(std::move(materialResult.value()));
   if (materialData.kind == atlantis::asset_system::MaterialKind::LitTextured) candidate.material->setLitTextured();
@@ -945,11 +1042,20 @@ std::unordered_map<atlantis::asset_system::AssetId, RealizedMaterialCandidate> r
     const atlantis::asset_system::TextureAssetData* layerAlbedoHeightData = nullptr;
     const atlantis::asset_system::TextureAssetData* layerNormalData = nullptr;
     const atlantis::asset_system::TextureAssetData* layerArmData = nullptr;
+    const atlantis::asset_system::TextureAssetData* splatWeight1Data = nullptr;
     if (materialIt->second.kind == atlantis::asset_system::MaterialKind::PbrTerrainSplat) {
       macroTintData = &textureDataMap.at(materialIt->second.macroTintMap);
       layerAlbedoHeightData = &textureDataMap.at(materialIt->second.layerAlbedoHeightAtlas);
       layerNormalData = &textureDataMap.at(materialIt->second.layerNormalAtlas);
       layerArmData = &textureDataMap.at(materialIt->second.layerArmAtlas);
+    } else if (materialIt->second.kind == atlantis::asset_system::MaterialKind::PbrTerrainSplatArray) {
+      if (materialIt->second.splatWeightMap1 != 0) {
+        splatWeight1Data = &textureDataMap.at(materialIt->second.splatWeightMap1);
+      }
+      macroTintData = &textureDataMap.at(materialIt->second.macroTintMap);
+      layerAlbedoHeightData = &textureDataMap.at(materialIt->second.layerAlbedoHeightArray);
+      layerNormalData = &textureDataMap.at(materialIt->second.layerNormalArray);
+      layerArmData = &textureDataMap.at(materialIt->second.layerArmArray);
     }
     auto candidateResult = realizeOneMaterialCandidate(
         device, unlitTexturedVertexInputLayout, unlitTexturedVertexSpirv, unlitTexturedFragmentSpirv,
@@ -972,7 +1078,7 @@ std::unordered_map<atlantis::asset_system::AssetId, RealizedMaterialCandidate> r
 #ifdef ATLANTIS_OPAQUE_PROBE
         , useOpaqueRecord ? &(*opaqueRecordShaders)[recordVariant] : nullptr
 #endif
-        , terrainSplatShaders, macroTintData, layerAlbedoHeightData, layerNormalData, layerArmData
+        , terrainSplatShaders, macroTintData, layerAlbedoHeightData, layerNormalData, layerArmData, splatWeight1Data
         );
     if (candidateResult.isErr()) {
       ATLANTIS_LOG_ERROR("realizeOneMaterialCandidate() failed -- material stays pending, retried next frame");
@@ -1034,6 +1140,12 @@ std::unordered_map<atlantis::asset_system::AssetId, RealizedMaterialCandidate> r
                              candidate.layerArmUploadRegions);
       effectiveSampledTextures.emplace(candidate.layerArmTextureAssetId, candidate.newLayerArmTexture.get());
       uploadedTextures.push_back(candidate.newLayerArmTexture.get());
+    }
+    if (candidate.newSplatWeight1Texture) {
+      buildTextureUploadPass(uploadBuilder, **candidate.splatWeight1StagingBuffer, *candidate.newSplatWeight1Texture,
+                             candidate.splatWeight1UploadRegions);
+      effectiveSampledTextures.emplace(candidate.splatWeight1TextureAssetId, candidate.newSplatWeight1Texture.get());
+      uploadedTextures.push_back(candidate.newSplatWeight1Texture.get());
     }
     realized.emplace(id, std::move(candidate));
   }
@@ -1302,6 +1414,8 @@ std::uint32_t sampledTextureBindingCountFor(atlantis::asset_system::MaterialKind
       return environmentEnabled ? 4U : 3U;
     case atlantis::asset_system::MaterialKind::PbrTerrainSplat:
       return environmentEnabled ? 8U : 6U;
+    case atlantis::asset_system::MaterialKind::PbrTerrainSplatArray:
+      return environmentEnabled ? 9U : 7U;
   }
   ATLANTIS_CHECK_MSG(
       false, "sampledTextureBindingCountFor(): unreachable -- MaterialKind's own closed switch above is exhaustive");

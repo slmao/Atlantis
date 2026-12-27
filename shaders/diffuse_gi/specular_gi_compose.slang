@@ -46,8 +46,8 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     }
 
     float hwDepth = sceneDepth.Load(addr);
-    float matClass = scenePayload.Load(addr).a;
-    bool validMat = (matClass == 1.0 || matClass == 2.0 || matClass == 4.0);
+    uint matClass = uint(scenePayload.Load(addr).a + 0.5) & 7u;
+    bool validMat = (matClass == 1u || matClass == 2u || matClass == 4u);
     if (hwDepth >= 1.0 || !validMat) {
         return (debugMode != 0u) ? float4(0.0, 0.0, 0.0, 1.0) : base;
     }
@@ -168,7 +168,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     uint flags = push.flagsAndDebug.x;
     bool hasEnv = (flags & 1u) != 0u;
     bool hasAo = (flags & 2u) != 0u;
-    bool hasIbl = hasEnv && (matClass == 2.0 || matClass == 4.0);
+    bool hasIbl = hasEnv && (matClass == 2u || matClass == 4u);
 
     float3 specAlbedo;
     float3 oldSpecIbl = float3(0.0);
@@ -181,7 +181,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
         float lod = evaluatePbrEnvironmentMipLevel(roughness, 8.0);
         float3 dominantDir = evaluatePbrSpecularDominantDirection(worldN, worldV, roughness);
         oldSpecIbl = environmentSampler.SampleLevel(dominantDir, lod).rgb * specAlbedo;
-        if (hasAo && matClass == 2.0) {
+        if (hasAo && matClass == 2u) {
             float aoVis = visibilitySampler.Load(addr).r;
             specularVis = min(matVis, evaluatePbrSpecularOcclusion(ndotv, aoVis, roughness));
         }

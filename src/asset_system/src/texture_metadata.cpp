@@ -10,6 +10,7 @@ namespace atlantis::asset_system {
 namespace {
 
 constexpr std::string_view kVersionLine = "atlantis_texture_metadata_version: 4";
+constexpr std::string_view kArrayVersionLine = "atlantis_texture_metadata_version: 5";
 constexpr std::string_view kAssetGuidPrefix = "asset_guid: ";
 constexpr std::string_view kAssetIdPrefix = "asset_id: ";
 constexpr std::string_view kSourceLogicalPathPrefix = "source_logical_path: ";
@@ -17,6 +18,7 @@ constexpr std::string_view kWidthPrefix = "width: ";
 constexpr std::string_view kHeightPrefix = "height: ";
 constexpr std::string_view kFormatPrefix = "format: ";
 constexpr std::string_view kChannelsInFilePrefix = "channels_in_file: ";
+constexpr std::string_view kArrayLayersPrefix = "array_layers: ";
 constexpr std::size_t kExpectedLineCount = 10;
 
 constexpr std::string_view kDataLayoutPrefix = "data_layout: ";
@@ -86,9 +88,11 @@ atlantis::Result<TextureMetadata, MetadataParseError> parseTextureMetadata(std::
   using ResultT = atlantis::Result<TextureMetadata, MetadataParseError>;
 
   const std::vector<std::string_view> lines = splitLines(text);
-  if (lines.size() != kExpectedLineCount) return ResultT::Err(MetadataParseError::WrongLineCount);
+  const bool isArrayVersion = !lines.empty() && lines[0] == kArrayVersionLine;
+  const std::size_t expectedLines = isArrayVersion ? (kExpectedLineCount + 1) : kExpectedLineCount;
+  if (lines.size() != expectedLines) return ResultT::Err(MetadataParseError::WrongLineCount);
 
-  if (lines[0] != kVersionLine) return ResultT::Err(MetadataParseError::UnknownMetadataVersion);
+  if (!isArrayVersion && lines[0] != kVersionLine) return ResultT::Err(MetadataParseError::UnknownMetadataVersion);
 
   TextureMetadata metadata;
   std::string_view value;
@@ -141,12 +145,22 @@ atlantis::Result<TextureMetadata, MetadataParseError> parseTextureMetadata(std::
   if (!matchField(lines[9], kChannelsInFilePrefix, value)) return ResultT::Err(MetadataParseError::FieldNameMismatch);
   if (!parseSigned(value, metadata.channelsInFile)) return ResultT::Err(MetadataParseError::MalformedValue);
 
+  if (isArrayVersion) {
+    if (!matchField(lines[10], kArrayLayersPrefix, value)) return ResultT::Err(MetadataParseError::FieldNameMismatch);
+    if (!parseUnsigned(value, metadata.arrayLayers) || metadata.arrayLayers == 0 ||
+        metadata.arrayLayers > kMaxTextureArrayLayers) {
+      return ResultT::Err(MetadataParseError::MalformedValue);
+    }
+    metadata.isArray = true;
+  }
+
   return ResultT::Ok(std::move(metadata));
 }
 
 std::string serializeTextureMetadata(const TextureMetadata& metadata) {
+  const bool emitArray = metadata.isArray || metadata.arrayLayers > 1;
   std::string out;
-  out += kVersionLine;
+  out += emitArray ? kArrayVersionLine : kVersionLine;
   out += '\n';
   out += kAssetGuidPrefix;
   out += toString(metadata.assetGuid);
@@ -180,6 +194,11 @@ std::string serializeTextureMetadata(const TextureMetadata& metadata) {
   out += kChannelsInFilePrefix;
   out += std::to_string(metadata.channelsInFile);
   out += '\n';
+  if (emitArray) {
+    out += kArrayLayersPrefix;
+    out += std::to_string(metadata.arrayLayers);
+    out += '\n';
+  }
   return out;
 }
 

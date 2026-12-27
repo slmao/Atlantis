@@ -429,8 +429,8 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
         roughness = clamp(shading.z, 0.0, 1.0);
         if (roughness <= maxRough) {
             float hwDepth = sceneDepth.Load(addr);
-            float matClass = scenePayload.Load(addr).a;
-            bool validMat = (matClass == 1.0 || matClass == 2.0 || matClass == 4.0);
+            uint matClass = uint(scenePayload.Load(addr).a + 0.5) & 7u;
+            bool validMat = (matClass == 1u || matClass == 2u || matClass == 4u);
             if (hwDepth < 1.0 && validMat) {
                 viewZ = specViewDepth(sp, hwDepth);
                 if (isfinite(viewZ) && viewZ > 0.0 && viewZ <= 65000.0) {

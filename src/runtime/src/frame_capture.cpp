@@ -2453,6 +2453,9 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
         captureGiVfx.emplace(*v);
       }
     }
+    const std::optional<renderer::DeferredTerrainBaseBlendInput> captureGiTerrainBlend =
+        (prepared.deferredActive && terrainBlendHost_.hasBaseBlend()) ? terrainBlendHost_.prepareForFrame(*device_)
+                                                                      : std::nullopt;
     const auto sceneEnd = renderPipeline_->recordLiveView(
         liveView_, prepared, *commandList.value(), *target,
         renderer::LiveViewRecordBindings{
@@ -2478,6 +2481,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                              : std::nullopt,
             .vfxParticles = captureGiVfx ? &*captureGiVfx : nullptr,
             .wind = screenshotFrameWind,
+            .terrainBaseBlend = captureGiTerrainBlend ? &*captureGiTerrainBlend : nullptr,
         });
     if (overlayList) {
       static_cast<void>(drawViewportOverlayInto(

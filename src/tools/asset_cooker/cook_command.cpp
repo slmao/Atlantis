@@ -205,6 +205,8 @@ constexpr std::string_view kVfxAuthoringExtension = ".vfx.json";
       return "texture payload byte count does not match the mip chain's byte count";
     case TextureCookError::InvalidMipCount:
       return "mip count is 0 or exceeds the dimensions' full mip chain";
+    case TextureCookError::InvalidArrayLayerCount:
+      return "array layer count must be in 1..64";
   }
   return "unknown texture cook error";
 }
@@ -407,6 +409,10 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
       (!material.layerAlbedoHeightAtlasAsset || !reserved(*material.layerAlbedoHeightAtlasAsset)) &&
       (!material.layerNormalAtlasAsset || !reserved(*material.layerNormalAtlasAsset)) &&
       (!material.layerArmAtlasAsset || !reserved(*material.layerArmAtlasAsset)) &&
+      (!material.splatWeightMap1Asset || !reserved(*material.splatWeightMap1Asset)) &&
+      (!material.layerAlbedoHeightArrayAsset || !reserved(*material.layerAlbedoHeightArrayAsset)) &&
+      (!material.layerNormalArrayAsset || !reserved(*material.layerNormalArrayAsset)) &&
+      (!material.layerArmArrayAsset || !reserved(*material.layerArmArrayAsset)) &&
       (!material.metallicRoughnessMapAsset ||
        validDataMap(*material.metallicRoughnessMapAsset,
                     [](CatalogRoot r, std::string_view p, std::string_view s) {
@@ -432,6 +438,7 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
     case AssetKind::Material:
       return outputDir / (stripAuthoringExtension(relativePath, kMaterialAuthoringExtension) + ".amaterial");
     case AssetKind::Texture:
+    case AssetKind::TextureArray:
       return outputDir / (fs::path(request.stampPath).stem().string() + ".atex");
     case AssetKind::Environment:
       return outputDir / (fs::path(request.stampPath).stem().string() + ".aenv");
@@ -738,12 +745,203 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
   return 0;
 }
 
+[[nodiscard]] int cookTextureArrayFromSlicePaths(const CookCommandRequest& request,
+                                                 const std::vector<fs::path>& slicePaths,
+                                                 const std::string& logicalPath, const AssetGuid& guid,
+                                                 const fs::path& artifactPath, const fs::path& metadataPath,
+                                                 bool writeFragmentAndStamp) {
+  using atlantis::asset_system::cookTextureArray;
+  using atlantis::asset_system::TextureColorSpace;
+  using atlantis::asset_system::TextureDataLayout;
+
+  if (slicePaths.empty() || slicePaths.size() > kMaxTextureArrayLayers) {
+    std::cerr << "atlantis_asset_cooker: texture array requires 1.." << kMaxTextureArrayLayers << " slices (got "
+              << slicePaths.size() << ")\n";
+    return 1;
+  }
+
+  TextureColorSpace colorSpace = TextureColorSpace::Unorm;
+  if (request.colorSpace == "srgb") {
+    colorSpace = TextureColorSpace::Srgb;
+  } else if (request.colorSpace == "unorm") {
+    colorSpace = TextureColorSpace::Unorm;
+  } else {
+    std::cerr << "atlantis_asset_cooker: unrecognized --color-space value: " << request.colorSpace << "\n";
+    return 1;
+  }
+
+  const auto targetFormatRes = resolveTextureTargetFormat(request.textureFormat, request.targetPlatform);
+  if (targetFormatRes.isErr()) {
+    std::cerr << "atlantis_asset_cooker: " << targetFormatRes.error() << "\n";
+    return 1;
+  }
+  TextureTargetFormat effectiveFormat = targetFormatRes.value();
+
+  TextureUsage usage = (colorSpace == TextureColorSpace::Srgb) ? TextureUsage::Color : TextureUsage::Data;
+  if (!request.textureUsage.empty()) {
+    if (request.textureUsage == "color") {
+      usage = TextureUsage::Color;
+    } else if (request.textureUsage == "normal") {
+      usage = TextureUsage::Normal;
+    } else if (request.textureUsage == "data") {
+      usage = TextureUsage::Data;
+    } else {
+      std::cerr << "atlantis_asset_cooker: unrecognized --texture-usage value: " << request.textureUsage << "\n";
+      return 1;
+    }
+  }
+
+  std::uint32_t expectedWidth = 0;
+  std::uint32_t expectedHeight = 0;
+  std::uint32_t expectedMipCount = 1;
+  std::int32_t firstChannelsInFile = 4;
+  std::vector<std::uint8_t> combinedBytes;
+
+  for (std::size_t sliceIdx = 0; sliceIdx < slicePaths.size(); ++sliceIdx) {
+    int width = 0;
+    int height = 0;
+    int channelsInFile = 0;
+    unsigned char* decoded = stbi_load(slicePaths[sliceIdx].string().c_str(), &width, &height, &channelsInFile, 4);
+    if (decoded == nullptr) {
+      std::cerr << "atlantis_asset_cooker: failed to decode slice " << sliceIdx << ": "
+                << slicePaths[sliceIdx].string() << "\n";
+      return 1;
+    }
+    const auto uWidth = static_cast<std::uint32_t>(width);
+    const auto uHeight = static_cast<std::uint32_t>(height);
+    if (sliceIdx == 0) {
+      expectedWidth = uWidth;
+      expectedHeight = uHeight;
+      firstChannelsInFile = channelsInFile;
+      if (effectiveFormat != TextureTargetFormat::Rgba8 &&
+          (uWidth < 4U || uHeight < 4U || (uWidth % 4U) != 0U || (uHeight % 4U) != 0U)) {
+        if (request.strictCompression) {
+          stbi_image_free(decoded);
+          std::cerr << "atlantis_asset_cooker: cook failed: "
+                    << textureCookErrorMessage(TextureCookError::NonAlignedDimensions) << " (" << uWidth << "x"
+                    << uHeight << ")\n";
+          return 1;
+        }
+        std::cerr << "atlantis_asset_cooker: warning: non-4-aligned dimensions (" << uWidth << "x" << uHeight
+                  << "); falling back to rgba8\n";
+        effectiveFormat = TextureTargetFormat::Rgba8;
+      }
+    } else if (uWidth != expectedWidth || uHeight != expectedHeight) {
+      stbi_image_free(decoded);
+      std::cerr << "atlantis_asset_cooker: texture array slice " << sliceIdx << " dimensions (" << uWidth << "x"
+                << uHeight << ") mismatch slice 0 (" << expectedWidth << "x" << expectedHeight << "): "
+                << slicePaths[sliceIdx].string() << "\n";
+      return 1;
+    }
+
+    const MipChainRgba8 chain =
+        generateMipChainRgba8(decoded, uWidth, uHeight, colorSpace, usage, request.generateMips);
+    stbi_image_free(decoded);
+    if (sliceIdx == 0) expectedMipCount = chain.mipCount;
+
+    if (effectiveFormat == TextureTargetFormat::Rgba8) {
+      combinedBytes.insert(combinedBytes.end(), chain.bytes.begin(), chain.bytes.end());
+    } else if (effectiveFormat == TextureTargetFormat::Bc7) {
+      const auto bc7 = encodeBc7MipChain(chain, colorSpace, usage);
+      combinedBytes.insert(combinedBytes.end(), bc7.begin(), bc7.end());
+    } else {
+      const auto astc = encodeAstc4x4MipChain(chain, colorSpace, usage);
+      if (astc.isErr()) {
+        std::cerr << "atlantis_asset_cooker: ASTC 4x4 encode failed on slice " << sliceIdx << ": " << astc.error()
+                  << "\n";
+        return 1;
+      }
+      combinedBytes.insert(combinedBytes.end(), astc.value().begin(), astc.value().end());
+    }
+  }
+
+  const TextureDataLayout layout = effectiveFormat == TextureTargetFormat::Bc7      ? TextureDataLayout::Bc7
+                                   : effectiveFormat == TextureTargetFormat::Astc4x4 ? TextureDataLayout::Astc4x4
+                                                                                     : TextureDataLayout::Rgba8;
+  const std::int32_t channels = (layout == TextureDataLayout::Rgba8) ? firstChannelsInFile : 4;
+  const auto cooked = cookTextureArray(
+      combinedBytes.data(), combinedBytes.size(), expectedWidth, expectedHeight,
+      static_cast<std::uint32_t>(slicePaths.size()), expectedMipCount, channels, colorSpace, layout, logicalPath, guid,
+      artifactPath, metadataPath);
+  if (cooked.isErr()) {
+    std::cerr << "atlantis_asset_cooker: cook-texture-array failed: " << textureCookErrorMessage(cooked.error())
+              << "\n";
+    return 1;
+  }
+
+  if (writeFragmentAndStamp) {
+    if (!writeCookFragment(request, CatalogAssetType::Texture, guid, artifactPath, metadataPath,
+                           kArrayTextureArtifactSchemaVersion, std::nullopt, {})) {
+      return 1;
+    }
+    if (!writeStamp(request.stampPath)) {
+      std::cerr << "atlantis_asset_cooker: failed to write stamp file: " << request.stampPath << "\n";
+      return 1;
+    }
+  }
+  return 0;
+}
+
+[[nodiscard]] int runCookTextureArrayMode(const CookCommandRequest& request) {
+  std::vector<fs::path> slicePaths;
+  slicePaths.reserve(request.arrayInputs.size());
+  for (const std::string& p : request.arrayInputs) slicePaths.emplace_back(p);
+
+  const bool directOut = !request.outArtifactPath.empty() && !request.outMetaPath.empty();
+  const std::string logicalPath = !request.logicalPath.empty()
+                                      ? request.logicalPath
+                                      : (!request.sourcePath.empty()
+                                             ? computeRelativePathString(request.sourcePath, request.assetRoot)
+                                             : fs::path(request.outArtifactPath).filename().generic_string());
+  const auto guid = resolveCookGuid(request, CatalogAssetType::Texture);
+  if (!guid) return 1;
+
+  const fs::path artifactPath =
+      directOut ? fs::path(request.outArtifactPath)
+                : fs::path(request.outputDir) / (fs::path(request.stampPath).stem().string() + ".atex");
+  const fs::path metadataPath =
+      directOut ? fs::path(request.outMetaPath)
+                : fs::path(request.outputDir) / (fs::path(request.stampPath).stem().string() + ".atex.meta.txt");
+
+  return cookTextureArrayFromSlicePaths(request, slicePaths, logicalPath, *guid, artifactPath, metadataPath,
+                                        !directOut);
+}
+
 [[nodiscard]] int runCookTextureMode(const CookCommandRequest& request, bool sealedTexture = false) {
   using atlantis::asset_system::cookTexture;
   using atlantis::asset_system::TextureColorSpace;
 
   if (fs::path(request.sourcePath).extension() == ".dds") {
     return runCookTextureDdsMode(request);
+  }
+  if (request.sourcePath.ends_with(".texarray.txt")) {
+    if (sealedTexture) {
+      std::cerr << "atlantis_asset_cooker: .texarray.txt is not supported for sealed glTF textures\n";
+      return 1;
+    }
+    const auto text = readTextFile(request.sourcePath);
+    if (!text) {
+      std::cerr << "atlantis_asset_cooker: cannot read texture array list: " << request.sourcePath << "\n";
+      return 1;
+    }
+    const fs::path baseDir = fs::path(request.sourcePath).parent_path();
+    std::vector<fs::path> slicePaths;
+    std::istringstream iss(*text);
+    for (std::string line; std::getline(iss, line);) {
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      const auto first = line.find_first_not_of(" \t");
+      if (first == std::string::npos || line[first] == '#') continue;
+      const auto last = line.find_last_not_of(" \t");
+      const fs::path raw(line.substr(first, last - first + 1));
+      slicePaths.push_back(raw.is_absolute() ? raw : (baseDir / raw));
+    }
+    const auto guid = resolveCookGuid(request, CatalogAssetType::Texture);
+    if (!guid) return 1;
+    const std::string relativePath = computeRelativePathString(request.sourcePath, request.assetRoot);
+    const std::string base = fs::path(request.stampPath).stem().string();
+    const fs::path artifactPath = fs::path(request.outputDir) / (base + ".atex");
+    const fs::path metadataPath = fs::path(request.outputDir) / (base + ".atex.meta.txt");
+    return cookTextureArrayFromSlicePaths(request, slicePaths, relativePath, *guid, artifactPath, metadataPath, true);
   }
   if (fs::path(request.sourcePath).extension() == ".cube") {
     constexpr std::streamoff kMaxCubeBytes = 8 * 1024 * 1024;
@@ -1066,7 +1264,12 @@ bool validManifestDataMaps(const ParsedMaterialSource& material, const ManifestT
          (material.kind != MaterialKind::PbrTerrainSplat ||
           (isUnorm(material.textureAsset) &&
            (!material.layerNormalAtlasAsset || isUnorm(*material.layerNormalAtlasAsset)) &&
-           (!material.layerArmAtlasAsset || isUnorm(*material.layerArmAtlasAsset))));
+           (!material.layerArmAtlasAsset || isUnorm(*material.layerArmAtlasAsset)))) &&
+         (material.kind != MaterialKind::PbrTerrainSplatArray ||
+          (isUnorm(material.textureAsset) &&
+           (!material.splatWeightMap1Asset || isUnorm(*material.splatWeightMap1Asset)) &&
+           (!material.layerNormalArrayAsset || isUnorm(*material.layerNormalArrayAsset)) &&
+           (!material.layerArmArrayAsset || isUnorm(*material.layerArmArrayAsset))));
 }
 
 [[nodiscard]] int runCookMaterialMode(const CookCommandRequest& request, const CookedGltfRoles* roles = nullptr,
@@ -1104,21 +1307,29 @@ bool validManifestDataMaps(const ParsedMaterialSource& material, const ManifestT
   if (material->layerAlbedoHeightAtlasAsset) addDependency(*material->layerAlbedoHeightAtlasAsset);
   if (material->layerNormalAtlasAsset) addDependency(*material->layerNormalAtlasAsset);
   if (material->layerArmAtlasAsset) addDependency(*material->layerArmAtlasAsset);
+  if (material->splatWeightMap1Asset) addDependency(*material->splatWeightMap1Asset);
+  if (material->layerAlbedoHeightArrayAsset) addDependency(*material->layerAlbedoHeightArrayAsset);
+  if (material->layerNormalArrayAsset) addDependency(*material->layerNormalArrayAsset);
+  if (material->layerArmArrayAsset) addDependency(*material->layerArmArrayAsset);
   const bool terrainSplat = material->kind == MaterialKind::PbrTerrainSplat;
+  const bool terrainSplatArray = material->kind == MaterialKind::PbrTerrainSplatArray;
+  const bool anyTerrain = terrainSplat || terrainSplatArray;
   const bool mapped = material->metallicRoughnessMapAsset.has_value();
   if (mapped) addDependency(*material->metallicRoughnessMapAsset);
   const bool occluded = material->occlusionMapAsset.has_value();
   if (occluded) addDependency(*material->occlusionMapAsset);
-  const bool mappedMirror = !terrainSplat && material->mirrorBackfaceNormal && (mapped || occluded);
-  const bool combined = !terrainSplat && !mappedMirror && occluded && (mapped || material->normalMapAsset);
-  const std::uint32_t artifactSchema = terrainSplat ? kTerrainSplatMaterialArtifactSchemaVersion
+  const bool mappedMirror = !anyTerrain && material->mirrorBackfaceNormal && (mapped || occluded);
+  const bool combined = !anyTerrain && !mappedMirror && occluded && (mapped || material->normalMapAsset);
+  const std::uint32_t artifactSchema = terrainSplatArray ? kTerrainSplatArrayMaterialArtifactSchemaVersion
+      : terrainSplat ? kTerrainSplatMaterialArtifactSchemaVersion
       : mappedMirror ? kMappedMirrorMaterialArtifactSchemaVersion
       : material->mirrorBackfaceNormal ? kMirrorMaterialArtifactSchemaVersion
       : combined ? kCombinedMaterialArtifactSchemaVersion
       : occluded ? kOcclusionMaterialArtifactSchemaVersion
       : mapped ? kMappedMaterialArtifactSchemaVersion
       : kMaterialArtifactSchemaVersion;
-  const std::uint32_t sourceSchema = terrainSplat ? kTerrainSplatMaterialSourceSchemaVersion
+  const std::uint32_t sourceSchema = terrainSplatArray ? kTerrainSplatArrayMaterialSourceSchemaVersion
+      : terrainSplat ? kTerrainSplatMaterialSourceSchemaVersion
       : mappedMirror ? kMappedMirrorMaterialSourceSchemaVersion
       : material->mirrorBackfaceNormal ? kMirrorMaterialSourceSchemaVersion
       : combined ? kCombinedMaterialSourceSchemaVersion
@@ -1539,11 +1750,39 @@ bool parseCookArguments(const std::vector<std::string>& args, CookCommandRequest
     return std::string(arg.substr(flag.size()));
   };
 
-  for (const std::string& argString : args) {
-    const std::string_view arg = argString;
+  for (std::size_t argIndex = 0; argIndex < args.size(); ++argIndex) {
+    std::string normalizedArg = args[argIndex];
+    if (argIndex == 0 && normalizedArg == "cook-texture-array") {
+      request.kind = AssetKind::TextureArray;
+      continue;
+    }
+    // Support "--flag value" space-separated form for cook-texture-array subcommand.
+    if (request.kind == AssetKind::TextureArray && normalizedArg.starts_with("--") &&
+        normalizedArg.find('=') == std::string::npos && normalizedArg != "--strict-compression" &&
+        argIndex + 1 < args.size()) {
+      normalizedArg += "=";
+      normalizedArg += args[++argIndex];
+    }
+    const std::string_view arg = normalizedArg;
     if (auto sourcePath = valueAfterEquals(arg, "--source=")) {
       request.sourcePath = *sourcePath;
       sawSource = true;
+    } else if (auto inputsCsv = valueAfterEquals(arg, "--inputs=")) {
+      std::size_t pos = 0;
+      while (pos <= inputsCsv->size()) {
+        const std::size_t comma = inputsCsv->find(',', pos);
+        const std::string token =
+            inputsCsv->substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+        if (!token.empty()) request.arrayInputs.push_back(token);
+        if (comma == std::string::npos) break;
+        pos = comma + 1;
+      }
+    } else if (auto logicalPath = valueAfterEquals(arg, "--logical-path=")) {
+      request.logicalPath = *logicalPath;
+    } else if (auto outArtifact = valueAfterEquals(arg, "--out-artifact=")) {
+      request.outArtifactPath = *outArtifact;
+    } else if (auto outMeta = valueAfterEquals(arg, "--out-meta=")) {
+      request.outMetaPath = *outMeta;
     } else if (auto assetRoot = valueAfterEquals(arg, "--asset-root=")) {
       request.assetRoot = *assetRoot;
       sawAssetRoot = true;
@@ -1565,6 +1804,8 @@ bool parseCookArguments(const std::vector<std::string>& args, CookCommandRequest
         request.kind = AssetKind::Scene;
       } else if (*kind == "texture") {
         request.kind = AssetKind::Texture;
+      } else if (*kind == "texture-array") {
+        request.kind = AssetKind::TextureArray;
       } else if (*kind == "material") {
         request.kind = AssetKind::Material;
       } else if (*kind == "environment") {
@@ -1671,6 +1912,10 @@ bool parseCookArguments(const std::vector<std::string>& args, CookCommandRequest
                         !request.fragmentListPath.empty() && !request.outPath.empty();
   } else if (request.kind == AssetKind::CookManifest) {
     haveRequiredFlags = !request.importDir.empty() && !request.cookedDir.empty() && !request.contentParent.empty();
+  } else if (request.kind == AssetKind::TextureArray) {
+    const bool directOut = !request.outArtifactPath.empty() && !request.outMetaPath.empty() && !request.guid.empty();
+    const bool catalogOut = sawSource && sawAssetRoot && sawOutputDir && !request.stampPath.empty();
+    haveRequiredFlags = !request.arrayInputs.empty() && !request.colorSpace.empty() && (directOut || catalogOut);
   } else {
     haveRequiredFlags = sawSource && sawAssetRoot && sawOutputDir;
   }
@@ -1680,12 +1925,15 @@ bool parseCookArguments(const std::vector<std::string>& args, CookCommandRequest
   const bool isCookKind = request.kind == AssetKind::StaticMesh || request.kind == AssetKind::Scene ||
                           request.kind == AssetKind::Texture || request.kind == AssetKind::Material ||
                           request.kind == AssetKind::Environment || request.kind == AssetKind::Vfx;
-  if (!request.guid.empty() && request.kind != AssetKind::Lookup &&
-      !(isCookKind && source == CookArgumentSource::CookManifestLine)) {
-    err << "atlantis_asset_cooker: --guid= is accepted only with --kind=lookup or on a cook-manifest line\n";
+  const bool isDirectTextureArray =
+      request.kind == AssetKind::TextureArray && !request.outArtifactPath.empty() && !request.outMetaPath.empty();
+  if (!request.guid.empty() && request.kind != AssetKind::Lookup && !isDirectTextureArray &&
+      !((isCookKind || request.kind == AssetKind::TextureArray) && source == CookArgumentSource::CookManifestLine)) {
+    err << "atlantis_asset_cooker: --guid= is accepted only with --kind=lookup, cook-texture-array direct output, or on a cook-manifest line\n";
     return false;
   }
-  if (isCookKind && source == CookArgumentSource::CommandLine && request.catalogSourcePath.empty()) {
+  if ((isCookKind || (request.kind == AssetKind::TextureArray && !isDirectTextureArray)) &&
+      source == CookArgumentSource::CommandLine && request.catalogSourcePath.empty()) {
     err << "atlantis_asset_cooker: a cook needs --catalog-source=<path>\n";
     return false;
   }
@@ -1737,6 +1985,8 @@ int runCookCommand(const CookCommandRequest& request) {
       return runCookSceneMode(request);
     case AssetKind::Texture:
       return runCookTextureMode(request);
+    case AssetKind::TextureArray:
+      return runCookTextureArrayMode(request);
     case AssetKind::Material:
       return runCookMaterialMode(request);
     case AssetKind::Environment:

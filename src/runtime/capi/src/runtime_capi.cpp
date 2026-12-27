@@ -3406,4 +3406,61 @@ int32_t atlantis_rt_release_water_texture(AtlantisRuntime* rt, uint32_t handle) 
   }
 }
 
+int32_t atlantis_rt_set_terrain_base_blend(AtlantisRuntime* rt, const AtlantisTerrainBaseBlendV1* config) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (config == nullptr) {
+      rt->app->clearTerrainBaseBlend();
+      return ATLANTIS_RESULT_OK;
+    }
+    if (config->struct_size != sizeof(AtlantisTerrainBaseBlendV1)) {
+      return failWith(ATLANTIS_RESULT_ABI_MISMATCH, "AtlantisTerrainBaseBlendV1 struct_size mismatch");
+    }
+    if (config->height_mask_rgba8 == nullptr || config->albedo_srgb_rgba8 == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "terrain base blend height/albedo buffer is null");
+    }
+    if (config->width < 2u || config->height < 2u || config->width > atlantis::runtime::TerrainBlendHost::kMaxDimension ||
+        config->height > atlantis::runtime::TerrainBlendHost::kMaxDimension) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "terrain base blend map dimensions out of range");
+    }
+    const std::size_t byteCount =
+        static_cast<std::size_t>(config->width) * static_cast<std::size_t>(config->height) * 4u;
+    const atlantis::runtime::TerrainBaseBlendConfig hostCfg{
+        .boundsMinXZ = {config->bounds_min_xz[0], config->bounds_min_xz[1]},
+        .boundsMaxXZ = {config->bounds_max_xz[0], config->bounds_max_xz[1]},
+        .heightMinY = config->height_min_y,
+        .heightMaxY = config->height_max_y,
+        .blendHeightMeters = config->blend_height_meters,
+        .blendStrength = config->blend_strength,
+        .noiseScale = config->noise_scale,
+        .contactDarkening = config->contact_darkening,
+        .width = config->width,
+        .height = config->height,
+    };
+    if (!rt->app->setTerrainBaseBlend(hostCfg, std::span<const std::uint8_t>(config->height_mask_rgba8, byteCount),
+                                      std::span<const std::uint8_t>(config->albedo_srgb_rgba8, byteCount))) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "terrain base blend parameters invalid");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_terrain_base_blend");
+  }
+}
+
+int32_t atlantis_rt_clear_terrain_base_blend(AtlantisRuntime* rt) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    rt->app->clearTerrainBaseBlend();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_clear_terrain_base_blend");
+  }
+}
+
 }  // extern "C"

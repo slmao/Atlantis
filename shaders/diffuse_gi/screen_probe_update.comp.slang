@@ -45,7 +45,8 @@ groupshared uint gPrevStickyMeta;              // bits[0..2] = prevCooldown, bit
 #endif
 
 bool isValidScreenReceiver(float hwDepth, float materialClass, float metallic, float viewDepth) {
-    bool standard = materialClass == 1.0 || materialClass == 2.0 || materialClass == 4.0;
+    uint cls = uint(materialClass + 0.5) & 7u;
+    bool standard = cls == 1u || cls == 2u || cls == 4u;
     return hwDepth < 1.0 && standard && metallic <= 0.95 && isfinite(viewDepth) && viewDepth > 0.0 &&
            viewDepth <= 65000.0;
 }

@@ -1146,6 +1146,24 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
         sh.pbrTerrainSplatDirectLit = {sh.pbrDirectLitNormalMap.layout, std::move(*vs), std::move(*fs)};
       }
     }
+    // Spec 0336 / ADR 0370: load 8-layer Texture2DArray terrain splatting shaders and base-blend shader.
+    if (const auto* arrIblArt = sh.findArtifact("pbr_terrain_splat_array_ibl")) {
+      auto vs = loadSpirvFile(arrIblArt->vertexSpirv.string());
+      auto fs = loadSpirvFile(arrIblArt->fragmentSpirv.string());
+      if (vs.has_value() && fs.has_value()) {
+        sh.pbrTerrainSplatArrayIbl = {sh.pbrDirectLitNormalMap.layout, std::move(*vs), std::move(*fs)};
+      }
+    }
+    if (const auto* arrDirectArt = sh.findArtifact("pbr_terrain_splat_array_direct_lit")) {
+      auto vs = loadSpirvFile(arrDirectArt->vertexSpirv.string());
+      auto fs = loadSpirvFile(arrDirectArt->fragmentSpirv.string());
+      if (vs.has_value() && fs.has_value()) {
+        sh.pbrTerrainSplatArrayDirectLit = {sh.pbrDirectLitNormalMap.layout, std::move(*vs), std::move(*fs)};
+      }
+    }
+    if (const auto* tbArt = sh.findArtifact("deferred/terrain_base_blend")) {
+      terrainBlendHost_.setShaderPaths(tbArt->vertexSpirv.string(), tbArt->fragmentSpirv.string());
+    }
   }
   if (!config.shaderManifestPath.empty()) {
     if (auto manifest = atlantis::shader_system::loadShaderManifest(config.shaderManifestPath); manifest.isOk()) {
@@ -1579,6 +1597,7 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
     uiRenderHost_.clearBatches();
     decalHost_.clearDecals();
     waterHost_.clearWaterSurfaces();
+    terrainBlendHost_.clearBaseBlend();
     vfxEntityAttachments_.clear();
     vfxHost_.setSceneGeneration(sceneGeneration_ + 1U);
     windHost_.clearAll();
@@ -2606,6 +2625,12 @@ void RuntimeApplication::runFrame() {
         .vertexSpirv = &sh.pbrTerrainSplatIbl.vertexSpirv,
         .iblFragmentSpirv = &sh.pbrTerrainSplatIbl.fragmentSpirv,
         .directLitFragmentSpirv = &sh.pbrTerrainSplatDirectLit.fragmentSpirv,
+        .arrayVertexInputLayout = sh.pbrTerrainSplatArrayIbl.populated() ? &sh.pbrTerrainSplatArrayIbl.layout : nullptr,
+        .arrayVertexSpirv = sh.pbrTerrainSplatArrayIbl.populated() ? &sh.pbrTerrainSplatArrayIbl.vertexSpirv : nullptr,
+        .arrayIblFragmentSpirv =
+            sh.pbrTerrainSplatArrayIbl.populated() ? &sh.pbrTerrainSplatArrayIbl.fragmentSpirv : nullptr,
+        .arrayDirectLitFragmentSpirv =
+            sh.pbrTerrainSplatArrayDirectLit.populated() ? &sh.pbrTerrainSplatArrayDirectLit.fragmentSpirv : nullptr,
     };
     realizedCandidates =
         realizePendingMaterials(*device_, *commandList, sh.unlitTextured.layout, sh.unlitTextured.vertexSpirv,
@@ -2632,7 +2657,9 @@ void RuntimeApplication::runFrame() {
 #ifdef ATLANTIS_OPAQUE_PROBE
                                 , probeDeferred_ ? &probeWriterShaders_ : nullptr
 #endif
-                                , sh.pbrTerrainSplatIbl.populated() ? &terrainShaders : nullptr
+                                , (sh.pbrTerrainSplatIbl.populated() || sh.pbrTerrainSplatArrayIbl.populated())
+                                      ? &terrainShaders
+                                      : nullptr
                                 );
 #ifdef ATLANTIS_OPAQUE_PROBE
     if (realizedCandidates.size() != pendingMaterialIds.size()) {
@@ -2998,6 +3025,9 @@ void RuntimeApplication::runFrame() {
     return;
   }
 #endif
+  const std::optional<renderer::DeferredTerrainBaseBlendInput> preparedTerrainBlend =
+      (prepared.deferredActive && terrainBlendHost_.hasBaseBlend()) ? terrainBlendHost_.prepareForFrame(*device_)
+                                                                    : std::nullopt;
   commandList->beginFrameTiming();
   const atlantis::renderer::FrameEndStates sceneEnd = renderPipeline_->recordLiveView(
       liveView_, prepared, *commandList, overlay_ ? overlayViewportTarget() : *target,
@@ -3032,6 +3062,7 @@ void RuntimeApplication::runFrame() {
                            : std::nullopt,
           .vfxParticles = preparedVfx ? &*preparedVfx : nullptr,
           .wind = windHost_.isWindActive() ? std::optional(windHost_.toFrameWindParams()) : std::nullopt,
+          .terrainBaseBlend = preparedTerrainBlend ? &*preparedTerrainBlend : nullptr,
       });
   lodHost_.recordFrameStats(sceneEnd.stats);
   ATL_PROFILE_VALUE("renderables_drawn", sceneEnd.stats.primaryDrawn);
@@ -3140,6 +3171,10 @@ void RuntimeApplication::runFrame() {
       }
       if (candidate.newLayerArmTexture) {
         sampledTextureResourceMap_.emplace(candidate.layerArmTextureAssetId, std::move(candidate.newLayerArmTexture));
+      }
+      if (candidate.newSplatWeight1Texture) {
+        sampledTextureResourceMap_.emplace(candidate.splatWeight1TextureAssetId,
+                                           std::move(candidate.newSplatWeight1Texture));
       }
       samplerResourceMap_.emplace(assetId, std::move(candidate.sampler));
       materialResourceMap_.emplace(assetId, std::move(candidate.material));
@@ -4201,6 +4236,7 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   cameraBuffer_.reset();
   audioHost_.shutdown();
   waterHost_.releaseGpuResources(device_.get());
+  terrainBlendHost_.releaseGpuResources(device_.get());
   decalHost_.releaseGpuResources(device_.get());
   vfxHost_.releaseGpuResources(device_.get());
   uiRenderHost_.releaseGpuResources(device_.get());
@@ -4436,6 +4472,16 @@ bool RuntimeApplication::setWaterSurfaces(std::span<const WaterSurfaceCommand> s
 void RuntimeApplication::clearWaterSurfaces() noexcept { waterHost_.clearWaterSurfaces(); }
 
 std::size_t RuntimeApplication::waterSurfaceCount() const noexcept { return waterHost_.waterSurfaceCount(); }
+
+bool RuntimeApplication::setTerrainBaseBlend(const TerrainBaseBlendConfig& config,
+                                             std::span<const std::uint8_t> heightMaskRgba8,
+                                             std::span<const std::uint8_t> albedoSrgbRgba8) {
+  return terrainBlendHost_.setBaseBlend(config, heightMaskRgba8, albedoSrgbRgba8);
+}
+
+void RuntimeApplication::clearTerrainBaseBlend() noexcept { terrainBlendHost_.clearBaseBlend(); }
+
+bool RuntimeApplication::hasTerrainBaseBlend() const noexcept { return terrainBlendHost_.hasBaseBlend(); }
 
 Result<std::monostate, EntityLifecycleError> RuntimeApplication::registerMeshLodGroup(
     const MeshLodGroupRegistration& registration) {
@@ -5229,8 +5275,11 @@ Result<std::monostate, EntityLifecycleError> RuntimeApplication::executeLifecycl
 }
 
 void RuntimeApplication::pinMaterialTextures(const asset_system::MaterialAssetData& mat, AsyncAssetRequestRecord& rec) {
-  const std::array<asset_system::AssetId, 5> slots{
-      mat.textureAsset, mat.normalMapTexture, mat.emissiveTexture, mat.metallicRoughnessMap, mat.occlusionMap};
+  const std::array<asset_system::AssetId, 13> slots{
+      mat.textureAsset,      mat.normalMapTexture,     mat.emissiveTexture,     mat.metallicRoughnessMap,
+      mat.occlusionMap,      mat.macroTintMap,         mat.layerAlbedoHeightAtlas, mat.layerNormalAtlas,
+      mat.layerArmAtlas,     mat.splatWeightMap1,      mat.layerAlbedoHeightArray, mat.layerNormalArray,
+      mat.layerArmArray};
   std::unordered_set<asset_system::AssetId> seen;
   for (const asset_system::AssetId texId : slots) {
     if (texId == 0 || !seen.insert(texId).second) continue;
