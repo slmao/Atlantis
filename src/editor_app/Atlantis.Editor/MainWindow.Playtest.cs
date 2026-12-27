@@ -106,6 +106,7 @@ public sealed partial class MainWindow
         }
         CancelAxisScrub();
         CloseWorkspaceMenus();
+        CloseCommandPalette();
         CancelViewportNavigation();
         _playtestDraft = CurrentSceneInput();
         _pendingInspectorBlur = null;

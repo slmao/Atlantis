@@ -207,7 +207,7 @@ public sealed partial class MainWindow
         if (_activeInspectorFlyout?.IsOpen == true) _activeInspectorFlyout.Hide();
         _activeInspectorFlyout = null;
         CloseSceneFileModal();
-        CloseCommandPalette();
+        CloseCommandPaletteIfInactive();
         CloseHierarchyContextMenu();
     }
 
@@ -1085,6 +1085,12 @@ public sealed partial class MainWindow
 
     private void OnPointer(ViewportPointerEvent e)
     {
+        if (_commandPaletteOpen)
+        {
+            if (e.Kind is ViewportPointer.LeftDown or ViewportPointer.RightDown or ViewportPointer.MiddleDown)
+                CloseCommandPalette();
+            return;
+        }
         if (MarqueePointer(e)) return;
         if (SyncOperations().BlocksViewportInput()) return;
         if (_recorder is not null && MeasureDrag(e)) return;
