@@ -10,6 +10,7 @@ static const uint kSpecFlagHasSkyEnv         = 1u << 2u;
 static const uint kSpecFlagHistoryValid      = 1u << 3u;
 static const uint kSpecFlagColorHistoryValid = 1u << 4u;
 static const uint kSpecFlagResetHistory      = 1u << 5u;
+static const uint kSpecFlagHasMotionVectors  = 1u << 6u;
 
 static const uint kSpecHitSky   = 0u;
 static const uint kSpecHitSsr   = 1u;

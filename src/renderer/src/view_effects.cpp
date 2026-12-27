@@ -501,7 +501,7 @@ bool SceneRenderPipeline::prepareTemporalResources(TemporalResources& resources,
     return allocation->committedBytes;
   };
   if (!temporalResolve_) {
-    auto resolve = createFullscreenHdrPipeline("temporal_antialiasing/resolve", "taa_resolve", 3,
+    auto resolve = createFullscreenHdrPipeline("temporal_antialiasing/resolve", "taa_resolve", 4,
                                                sizeof(TemporalResolveConstants), false);
     auto linear = device_->createSampler({.filter = rhi::Filter::Linear, .debugName = ATL_DEBUG_NAME("taa_linear")});
     if (!resolve || linear.isErr()) return fallback("taa-pipeline");
@@ -880,7 +880,7 @@ std::string_view SceneRenderPipeline::prepareDeferredAmbientOcclusionTargets(Amb
   };
 
   auto evalPipe = makePipeline("deferred/ao_evaluate", "deferred_ao_evaluate", 2, true);
-  auto resolvePipe = makePipeline("deferred/ao_resolve", "deferred_ao_resolve", 3, false);
+  auto resolvePipe = makePipeline("deferred/ao_resolve", "deferred_ao_resolve", 4, false);
   auto linearSampler =
       device_->createSampler({.filter = rhi::Filter::Linear, .debugName = ATL_DEBUG_NAME("deferred_ao_linear")});
   if (!evalPipe || !resolvePipe || linearSampler.isErr()) return "ao-variant";

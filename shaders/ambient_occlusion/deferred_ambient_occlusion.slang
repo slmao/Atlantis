@@ -13,6 +13,8 @@ Sampler2D<float> cameraDepth;
 Sampler2D<float4> rawAoImage;
 [[vk::binding(2, 0)]]
 Sampler2D<float4> previousHistory;
+[[vk::binding(3, 0)]]
+Sampler2D<float2> motionVectors;
 #endif
 
 struct Constants {
@@ -26,7 +28,8 @@ struct Constants {
     uint frameIndex;
     uint historyValid;
     uint useGbufferNormal;
-    uint2 padding;
+    uint motionValid;
+    uint padding;
 };
 [[vk::push_constant]]
 ConstantBuffer<Constants> constants;
@@ -288,19 +291,32 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
         float2 ndc = rasterUv * 2.0 - 1.0;
         float3 viewPos = float3((ndc + constants.projectionOffset) * constants.projection.xy, -1.0) * centerZ;
         float4 prevClip = mul(constants.previousClipFromCurrentView, float4(viewPos, 1.0));
-        if (all(isfinite(prevClip)) && prevClip.w > 0.0 && prevClip.z >= 0.0 && prevClip.z < prevClip.w) {
-            float2 historyUv = (prevClip.xy / prevClip.w) * 0.5 + 0.5;
+        bool camValid = all(isfinite(prevClip)) && prevClip.w > 0.0 && prevClip.z >= 0.0 && prevClip.z < prevClip.w;
+        float2 camUv = camValid ? ((prevClip.xy / prevClip.w) * 0.5 + 0.5) : uv;
+        bool isDynamic = false;
+        float2 dynMv = float2(0.0, 0.0);
+        if (constants.motionValid != 0u) {
+            float2 sampledMv = motionVectors.Load(int3(pixel, 0));
+            if (isfinite(sampledMv.x) && isfinite(sampledMv.y) && sampledMv.x > -2.5) {
+                isDynamic = true;
+                dynMv = sampledMv;
+            }
+        }
+        if (isDynamic || camValid) {
+            float2 historyUv = isDynamic ? (uv - dynMv) : camUv;
             if (all(historyUv >= halfTexel) && all(historyUv <= 1.0 - halfTexel)) {
                 float2 nearestUv = (floor(historyUv * float2(constants.extent)) + 0.5) * invExtent;
                 float prevVis = previousHistory.SampleLevel(historyUv, 0).g;
                 float4 prevNear = previousHistory.SampleLevel(nearestUv, 0);
                 float prevZ = decodeDepth16(prevNear.ba);
 
-                float relZDiff = abs(prevZ - prevClip.w) / max(prevClip.w, 0.1);
-                float depthSim = saturate(1.0 - relZDiff / 0.05);
+                float refZ = isDynamic ? centerZ : prevClip.w;
+                float relZDiff = abs(prevZ - refZ) / max(refZ, 0.1);
+                float depthSim = saturate(1.0 - relZDiff / (isDynamic ? 0.16 : 0.05));
 
                 float mvPx = length((historyUv - uv) * float2(constants.extent));
-                float motionWeight = saturate(mvPx * 0.05);
+                float objMvPx = isDynamic ? length((dynMv - (uv - camUv)) * float2(constants.extent)) : 0.0;
+                float motionWeight = saturate(max(mvPx, objMvPx * 1.5) * 0.05);
 
                 float avgNb = cntNb > 0.0 ? sumNb / cntNb : currVis;
                 float nudge = lerp(2.625, 0.25, motionWeight) * abs(avgNb - currVis);

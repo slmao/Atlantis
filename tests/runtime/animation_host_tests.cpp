@@ -1563,3 +1563,97 @@ TEST_CASE("AnimationHost composes rigid-body child animations with live parent W
   CHECK(wm[13] == Catch::Approx(-2.4f).margin(1e-3f));
   CHECK(wm[14] == Catch::Approx(18.0f).margin(1e-3f));
 }
+
+TEST_CASE("Spec 0332 R2: AnimationHost dual-half prevJointPaletteOffset advance, pause sync, rig parts & zero allocs",
+          "[runtime][animation_host][motion_vectors]") {
+  InMemoryDevice device;
+  constexpr as::AssetId kPrimaryMesh = 33201u;
+  constexpr as::AssetId kPartMesh = 33202u;
+
+  as::SkinAssetData skin;
+  as::SkinJoint j0{};
+  j0.name = "Root";
+  j0.parentIndex = -1;
+  as::SkinJoint j1{};
+  j1.name = "Tip";
+  j1.parentIndex = 0;
+  skin.joints = {j0, j1};
+  skin.vertices.push_back(as::SkinVertexInfluence{.joints = {1, 0, 0, 0}, .weights = {1.0f, 0.0f, 0.0f, 0.0f}});
+
+  as::AnimationClipSet clips;
+  clips.clips.push_back(as::AnimationClip{
+      .name = "Run",
+      .durationSeconds = 1.0f,
+      .channels = {as::AnimationChannel{
+          .targetKind = as::AnimationTargetKind::SkinJoint,
+          .targetJointIndex = 1u,
+          .property = as::AnimationProperty::Translation,
+          .interpolation = as::AnimationInterpolation::Linear,
+          .times = {0.0f, 1.0f},
+          .values = {0.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f},
+      }},
+  });
+
+  rt::AnimationHost host;
+  host.registerMeshResource(kPrimaryMesh, skin, std::nullopt, clips);
+  host.registerMeshResource(kPartMesh, skin, std::nullopt, {});
+
+  world::BakedScene scene;
+  const as::EntityGuid rootGuid = makeGuid(33210u);
+  const as::EntityGuid partGuid = makeGuid(33211u);
+  auto created = ecs::createEntities(scene.world, std::array<as::EntityGuid, 2>{rootGuid, partGuid});
+  REQUIRE(created.isOk());
+  scene.entities = std::move(created.value());
+  const ecs::EntityId root = scene.entities.find(rootGuid).value();
+  const ecs::EntityId part = scene.entities.find(partGuid).value();
+
+  REQUIRE(scene.world.add<world::Transform>(root, world::Transform{}).isOk());
+  REQUIRE(scene.world.add<world::WorldMatrix>(root, world::WorldMatrix{}).isOk());
+  REQUIRE(scene.world.add<world::Transform>(part, world::Transform{}).isOk());
+  REQUIRE(scene.world.add<world::WorldMatrix>(part, world::WorldMatrix{}).isOk());
+  REQUIRE(scene.world.add<world::Renderable>(root, world::Renderable{kPrimaryMesh, std::nullopt}).isOk());
+  REQUIRE(scene.world.add<world::Renderable>(part, world::Renderable{kPartMesh, std::nullopt}).isOk());
+
+  const std::array<ecs::EntityId, 1> rigParts{part};
+  REQUIRE(host.bindCharacterRig(scene, root, rigParts));
+  REQUIRE(host.playAnimation(scene, device, rootGuid, "Run", true, 1.0f, 0.0f, root));
+
+  // Frame 0 (first allocation): history invalidated -> prev == curr.
+  auto* buf = host.prepareGpuPalette(device);
+  REQUIRE(buf != nullptr);
+  const auto b0 = host.skinBindingForEntity(root);
+  const auto p0 = host.skinBindingForEntity(part);
+  REQUIRE(b0.skinBuffer != nullptr);
+  REQUIRE(p0.skinBuffer != nullptr);
+  CHECK(b0.prevJointPaletteOffset == b0.jointPaletteOffset);
+  CHECK(p0.prevJointPaletteOffset == p0.jointPaletteOffset);
+
+  // Frame 1 (advance): flips dynamic half -> prev points to Frame 0's exact untouched matrices, curr != prev!
+  host.stepAnimations(scene, 0.25f);
+  std::size_t steadyAllocs = 0u;
+  {
+    ScopedHeapAllocCounter counter;
+    REQUIRE(host.prepareGpuPalette(device) == buf);
+    steadyAllocs = counter.count();
+  }
+  CHECK(steadyAllocs == 0u);
+  const auto b1 = host.skinBindingForEntity(root);
+  const auto p1 = host.skinBindingForEntity(part);
+  CHECK(b1.prevJointPaletteOffset == b0.jointPaletteOffset);
+  CHECK(b1.jointPaletteOffset != b1.prevJointPaletteOffset);
+  CHECK(p1.prevJointPaletteOffset == p0.jointPaletteOffset);
+  CHECK(p1.jointPaletteOffset == b1.jointPaletteOffset);
+
+  // Verify Frame 0 matrix still resides intact at b1.prevJointPaletteOffset while Frame 1 resides at b1.jointPaletteOffset.
+  const auto* mats = static_cast<const rt::SkinMatrix3x4*>(buf->mappedData());
+  REQUIRE(mats != nullptr);
+  CHECK(mats[b1.prevJointPaletteOffset + 1u].row0[3] == Catch::Approx(0.0f).margin(1e-3f));
+  CHECK(mats[b1.jointPaletteOffset + 1u].row0[3] == Catch::Approx(0.5f).margin(1e-3f));
+
+  // Frame 2 (paused, no stepAnimations): prepareGpuPalette syncs prev == curr so paused character emits zero velocity!
+  REQUIRE(host.prepareGpuPalette(device) == buf);
+  const auto b2 = host.skinBindingForEntity(root);
+  const auto p2 = host.skinBindingForEntity(part);
+  CHECK(b2.prevJointPaletteOffset == b2.jointPaletteOffset);
+  CHECK(p2.prevJointPaletteOffset == p2.jointPaletteOffset);
+}

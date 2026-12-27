@@ -8,6 +8,7 @@ float4 vertexMain(VertexInput input) : SV_Position {
 [[vk::binding(0, 0)]] Sampler2D<float4> currentColor;
 [[vk::binding(1, 0)]] Sampler2D<float> currentDepth;
 [[vk::binding(2, 0)]] Sampler2D<float4> previousHistory;
+[[vk::binding(3, 0)]] Sampler2D<float2> motionVectors;
 
 struct Constants {
     float4x4 previousClipFromCurrentView;
@@ -16,7 +17,8 @@ struct Constants {
     float2 inverseExtent;
     uint historyValid;
     float exposureScale;
-    uint2 padding;
+    uint motionValid;
+    uint padding;
 };
 [[vk::push_constant]] ConstantBuffer<Constants> config;
 
@@ -114,21 +116,59 @@ float4 fragmentMain(float4 pixel : SV_Position) : SV_Target {
 
     // History pixels live on the unjittered grid. Project the current grid point into the jittered depth image.
     // All 8 Halton (2,3) phases stay within +/-0.43 px (< 0.5 px), keeping lookup on the current raster texel.
-    float2 rasterUv = uv - 0.5 * config.projectionOffset;
-    float2 ndc = rasterUv * 2.0 - 1.0;
-    float3 viewPosition = float3((ndc + config.projectionOffset) * config.projection.xy, -1.0) * distance;
-    float4 previous = mul(config.previousClipFromCurrentView, float4(viewPosition, 1.0));
-    if (!all(isfinite(previous)) || previous.w <= 0.0 || previous.z < 0.0 || previous.z >= previous.w)
-        return float4(color, encodedDepth);
-    float2 historyUv = (previous.xy / previous.w) * 0.5 + 0.5;
-    if (any(historyUv < halfTexel) || any(historyUv > 1.0 - halfTexel)) return float4(color, encodedDepth);
-    float2 nearestUv = (floor(historyUv / config.inverseExtent) + 0.5) * config.inverseExtent;
-    float historyDepth = previousHistory.SampleLevel(nearestUv, 0).a;
-    float expectedDepth = log2(previous.w);
-    float motion = length((historyUv - uv) / config.inverseExtent);
-    const bool differentDepth = abs(historyDepth - expectedDepth) > 0.032 + 0.001 * abs(expectedDepth);
-    if (!isfinite(historyDepth) || historyDepth == invalidDepth || (differentDepth && motion > 0.8))
-        return float4(color, encodedDepth);
+    bool isDynamic = false;
+    float2 dynMv = float2(0.0, 0.0);
+    if (config.motionValid != 0u) {
+        // Spec 0332 R4: 3x3 closest-depth velocity dilation so moving silhouettes keep sharp foreground motion.
+        float bestD = 1.0;
+        float2 bestUv = uv;
+        [unroll] for (int dy = -1; dy <= 1; ++dy) {
+            [unroll] for (int dx = -1; dx <= 1; ++dx) {
+                float2 tap = clamp(uv + float2(dx, dy) * config.inverseExtent, halfTexel, 1.0 - halfTexel);
+                float td = currentDepth.SampleLevel(tap, 0);
+                if (td < bestD) {
+                    bestD = td;
+                    bestUv = tap;
+                }
+            }
+        }
+        float2 sampledMv = motionVectors.SampleLevel(bestUv, 0).xy;
+        if (isfinite(sampledMv.x) && isfinite(sampledMv.y) && sampledMv.x > -2.5) {
+            isDynamic = true;
+            dynMv = sampledMv;
+        }
+    }
+
+    float2 historyUv;
+    float motion;
+    if (isDynamic) {
+        historyUv = uv - dynMv;
+        if (any(historyUv < halfTexel) || any(historyUv > 1.0 - halfTexel)) return float4(color, encodedDepth);
+        float2 nearestUv = (floor(historyUv / config.inverseExtent) + 0.5) * config.inverseExtent;
+        float historyDepth = previousHistory.SampleLevel(nearestUv, 0).a;
+        motion = length(dynMv / config.inverseExtent);
+        if (!isfinite(historyDepth) || historyDepth == invalidDepth || abs(historyDepth - encodedDepth) > 0.35)
+            return float4(color, encodedDepth);
+    } else {
+        float2 rasterUv = uv - 0.5 * config.projectionOffset;
+        float2 ndc = rasterUv * 2.0 - 1.0;
+        float3 viewPosition = float3((ndc + config.projectionOffset) * config.projection.xy, -1.0) * distance;
+        float4 previous = mul(config.previousClipFromCurrentView, float4(viewPosition, 1.0));
+        if (!all(isfinite(previous)) || previous.w <= 0.0 || previous.z < 0.0 || previous.z >= previous.w)
+            return float4(color, encodedDepth);
+        historyUv = (previous.xy / previous.w) * 0.5 + 0.5;
+        if (any(historyUv < halfTexel) || any(historyUv > 1.0 - halfTexel)) return float4(color, encodedDepth);
+        float2 nearestUv = (floor(historyUv / config.inverseExtent) + 0.5) * config.inverseExtent;
+        float historyDepth = previousHistory.SampleLevel(nearestUv, 0).a;
+        float expectedDepth = log2(previous.w);
+        motion = length((historyUv - uv) / config.inverseExtent);
+        const bool differentDepth = abs(historyDepth - expectedDepth) > 0.032 + 0.001 * abs(expectedDepth);
+        // Reject stale foreground history on newly uncovered static background even under a stationary camera.
+        const bool foregroundDeparted = (config.motionValid != 0u) && (historyDepth < encodedDepth - 0.08);
+        if (!isfinite(historyDepth) || historyDepth == invalidDepth || (differentDepth && motion > 0.8) ||
+            foregroundDeparted)
+            return float4(color, encodedDepth);
+    }
 
     float3 histRgb = sampleHistoryBicubic5Tap(historyUv, config.inverseExtent, halfTexel, 0.35);
     if (!all(isfinite(histRgb))) return float4(color, encodedDepth);

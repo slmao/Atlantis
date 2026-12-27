@@ -940,6 +940,8 @@ namespace {
   switch (format) {
     case atlantis::rhi::HdrFormat::Rgba16Float:
       return VK_FORMAT_R16G16B16A16_SFLOAT;
+    case atlantis::rhi::HdrFormat::Rg16Float:
+      return VK_FORMAT_R16G16_SFLOAT;
   }
   ATLANTIS_CHECK_MSG(false, "toVkFormat(HdrFormat) called with an unhandled enumerator");
   return VK_FORMAT_UNDEFINED;
@@ -1636,7 +1638,9 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
   depthStencilState.depthTestEnable = (params.hasDepthAttachment && params.depthTestEnabled) ? VK_TRUE : VK_FALSE;
   depthStencilState.depthWriteEnable =
       (params.hasDepthAttachment && params.depthWriteEnabled) ? VK_TRUE : VK_FALSE;
-  depthStencilState.depthCompareOp = VK_COMPARE_OP_LESS;
+  depthStencilState.depthCompareOp =
+      params.depthCompareOp == atlantis::rhi::DepthCompareOp::LessOrEqual ? VK_COMPARE_OP_LESS_OR_EQUAL
+                                                                          : VK_COMPARE_OP_LESS;
 
   VkPipelineColorBlendAttachmentState colorBlendAttachment{};
   colorBlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |

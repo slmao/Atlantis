@@ -1172,6 +1172,104 @@ TEST_CASE("Spec 0290 GPU R1-R5: ProbeSurfel budgets, energy, multi-surface, offs
     CHECK(countMidAirSurfels() == 0U);
     CHECK(evictMeta[0] + evictMeta[5] == kSurfelMaxCount);
     CHECK(evictMeta[12] == 0U);
+
+    // 8e (Spec 0332 R5): Unattached moving/deforming mesh (`dynamicBodyId != 0` with `skinBuffer != nullptr` ->
+    // bodySlot == 0!) sliding sideways emits RG16F motion vectors, triggers per-pixel 3x3 depth & motion eviction
+    // even inside partially covered 16x16 tiles, and fast-fills new pose cleanly.
+    struct GpuSkinVertexLocal {
+      std::uint16_t joints[4]{0, 0, 0, 0};
+      float weights[4]{1.0f, 0.0f, 0.0f, 0.0f};
+    };
+    struct SkinMatLocal {
+      float row0[4]{1, 0, 0, 0};
+      float row1[4]{0, 1, 0, 0};
+      float row2[4]{0, 0, 1, 0};
+    };
+    auto skinVb = gpu.createBuffer({.purpose = BufferPurpose::Vertex, .sizeBytes = 24U * sizeof(GpuSkinVertexLocal)});
+    auto skinPal = gpu.createBuffer({.purpose = BufferPurpose::Storage, .sizeBytes = 4U * sizeof(SkinMatLocal)});
+    REQUIRE((skinVb.isOk() && skinPal.isOk()));
+    std::vector<GpuSkinVertexLocal> sVerts(24U);
+    std::memcpy(skinVb.value()->mappedData(), sVerts.data(), sVerts.size() * sizeof(GpuSkinVertexLocal));
+    std::array<SkinMatLocal, 4> sPal{};
+    sPal[0] = SkinMatLocal{};
+    sPal[2] = SkinMatLocal{.row0 = {1, 0, 0, 0.90f}, .row1 = {0, 1, 0, 0}, .row2 = {0, 0, 1, 0}};
+    std::memcpy(skinPal.value()->mappedData(), sPal.data(), sizeof(sPal));
+
+    auto runSkinnedSurfelFrame = [&](std::vector<DrawItem>& draws, bool matsAdded) {
+      const auto viewM = camFront.viewMatrix();
+      const auto projM = camFront.projectionMatrix(aspect);
+      const ViewCameraState camState{viewM, projM, cameraWorldFromView(viewM, camFront.eye),
+                                     {float(camFront.eye.x), float(camFront.eye.y), float(camFront.eye.z)}};
+      writeCameraAndLights(*camBuf.value(), pipeline.shadowLightSpaceBuffer(), camFront, aspect, lightsOff);
+      ViewEffectsSettings fx{};
+      fx.diffuseGiMode = DiffuseGiMode::ProbeSurfel;
+      fx.blackSkyBackground = true;
+      auto prep = pipeline.prepareLiveView(view, LiveViewPrepareInput{
+                                                     .extent = kExt,
+                                                     .targetFormat = Format::Rgba8Unorm,
+                                                     .renderPathRequest = RenderPath::Deferred,
+                                                     .camera = camState,
+                                                     .effects = fx,
+                                                     .hasEnvironment = false,
+                                                     .drawItems = draws,
+                                                     .materialsAddedThisFrame = matsAdded,
+                                                     .sceneGeneration = 6U,
+                                                     .cameraIdentity = 1,
+                                                     .diffuseGiSurfaceCache = &dynUpload,
+                                                 });
+      REQUIRE(prep.deferredActive);
+      auto acq = offscreen.value()->acquireTarget();
+      auto cmd = gpu.createCommandList();
+      REQUIRE((acq.isOk() && cmd.isOk()));
+      static_cast<void>(pipeline.recordLiveView(
+          view, prep, *cmd.value(), *acq.value(),
+          LiveViewRecordBindings{.cameraUniformBuffer = *camBuf.value(),
+                                 .outputTransformPipeline = *pipeline.outputTransformPipelineFor(Format::Rgba8Unorm),
+                                 .drawItems = draws,
+                                 .shadowCasterDrawItems = draws,
+                                 .finalColorState = ResourceState::TransferSource,
+                                 .blackSkyBackground = true,
+                                 .skinJointPaletteBuffer = skinPal.value().get()}));
+      REQUIRE((gpu.submit(std::move(cmd.value()), *acq.value()).isOk() && gpu.waitIdle().isOk()));
+      pipeline.commitLiveView(view, prep, true);
+      return prep.deferredHasMotionVectors;
+    };
+
+    std::vector<DrawItem> drawsSkinned = {
+        {.mesh = &floorMesh, .material = &whiteMat, .objectToWorld = idMat, .dynamicBodyId = 1ULL},
+        {.mesh = &backMesh, .material = &whiteMat, .objectToWorld = idMat, .dynamicBodyId = 2ULL},
+        {.mesh = &leftMesh, .material = &redMat, .objectToWorld = idMat, .dynamicBodyId = 3ULL},
+        {.mesh = &rightMesh, .material = &greenMat, .objectToWorld = idMat, .dynamicBodyId = 4ULL},
+        {.mesh = &crateMesh, .material = &whiteMat, .objectToWorld = makeTranslateRotateY(-0.45f, 0.0f, 0.20f, 0.0f),
+         .skinBuffer = skinVb.value().get(), .skinJointPaletteOffset = 0U, .prevSkinJointPaletteOffset = 0U,
+         .dynamicBodyId = 99ULL},
+    };
+    for (int f = 0; f < 5; ++f) static_cast<void>(runSkinnedSurfelFrame(drawsSkinned, f == 0));
+    auto countBoxSurfelsAtX = [&](float cx) {
+      const auto pool = readbackSurfelPool(gpu, *view.deferredLive.probeWorld.surfelPoolBuffer, 2048U);
+      std::uint32_t n = 0U;
+      for (const auto& sf : pool) {
+        if (sf.radius <= 0.0f || (sf.state & 1U) == 0U) continue;
+        if (std::abs(sf.pos[0] - cx) < 0.42f && std::abs(sf.pos[1]) < 0.55f && sf.pos[2] > -0.45f && sf.pos[2] < 0.85f) {
+          ++n;
+        }
+      }
+      return n;
+    };
+    CHECK(countBoxSurfelsAtX(-0.45f) >= 4U);
+
+    // Deform skinned crate +0.90 m X via bone palette 0 -> 2 (bodySlot remains 0; motion vectors trigger).
+    drawsSkinned[4].skinJointPaletteOffset = 2U;
+    drawsSkinned[4].prevSkinJointPaletteOffset = 0U;
+    CHECK(runSkinnedSurfelFrame(drawsSkinned, false));
+    // Hold at new pose 3 frames -> old pose evicted cleanly and new pose populated!
+    drawsSkinned[4].prevSkinJointPaletteOffset = 2U;
+    for (int f = 0; f < 3; ++f) static_cast<void>(runSkinnedSurfelFrame(drawsSkinned, false));
+    CHECK(countBoxSurfelsAtX(-0.45f) == 0U);
+    CHECK(countBoxSurfelsAtX(0.45f) >= 4U);
+    const auto skinMeta = readbackSurfelMetaHeader(gpu, *view.deferredLive.probeWorld.surfelMetaBuffer);
+    CHECK(skinMeta[0] + skinMeta[5] == kSurfelMaxCount);
+    CHECK(skinMeta[12] == 0U);
   }
 
   // Clean GPU teardown.

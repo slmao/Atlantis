@@ -62,6 +62,7 @@ static_assert(sizeof(SkinMatrix3x4) == 48);
 struct EntitySkinBinding {
   const atlantis::rhi::Buffer* skinBuffer = nullptr;
   std::uint32_t jointPaletteOffset = 0;
+  std::uint32_t prevJointPaletteOffset = 0;
 };
 
 // Spec 0251 R5 / ADR 0291 D5: batched animation playback item (C ABI v1.11).
@@ -346,7 +347,7 @@ class AnimationHost {
           pit != partSkinBindings_.end() && pit->second.generation == partBindingGeneration_) {
         const auto resIt = meshResources_.find(pit->second.meshAsset);
         if (resIt != meshResources_.end() && resIt->second.skinBuffer) {
-          return {resIt->second.skinBuffer.get(), pit->second.resolvedJointBase};
+          return {resIt->second.skinBuffer.get(), pit->second.resolvedJointBase, pit->second.prevResolvedJointBase};
         }
       }
     }
@@ -354,7 +355,7 @@ class AnimationHost {
       if (const auto pvIt = previewOverrides_.find(entity); pvIt != previewOverrides_.end() && pvIt->second.hasSkinBuffer) {
         const auto resIt = meshResources_.find(pvIt->second.meshAsset);
         if (resIt != meshResources_.end() && resIt->second.skinBuffer) {
-          return {resIt->second.skinBuffer.get(), pvIt->second.resolvedJointBase};
+          return {resIt->second.skinBuffer.get(), pvIt->second.resolvedJointBase, pvIt->second.prevResolvedJointBase};
         }
       }
     }
@@ -363,7 +364,7 @@ class AnimationHost {
     if (it == animators_.end() || !it->second.hasSkinBuffer) return {};
     const auto resIt = meshResources_.find(it->second.meshAsset);
     if (resIt == meshResources_.end() || !resIt->second.skinBuffer) return {};
-    return {resIt->second.skinBuffer.get(), it->second.resolvedJointBase};
+    return {resIt->second.skinBuffer.get(), it->second.resolvedJointBase, it->second.prevResolvedJointBase};
   }
 
   [[nodiscard]] bool hasSkinnedAnimators() const noexcept;
@@ -412,6 +413,8 @@ class AnimationHost {
     bool sharePrimaryPalette = false;
     std::vector<std::int32_t> partToPrimaryJoint;
     std::uint32_t resolvedJointBase = 0;
+    std::uint32_t prevResolvedJointBase = 0;
+    bool hasPrevResolvedJointBase = false;
   };
 
   struct CharacterRig {
@@ -424,6 +427,7 @@ class AnimationHost {
   struct PartSkinBindingEntry {
     atlantis::asset_system::AssetId meshAsset = 0;
     std::uint32_t resolvedJointBase = 0;
+    std::uint32_t prevResolvedJointBase = 0;
     std::uint64_t generation = 0;
   };
 
@@ -437,6 +441,8 @@ class AnimationHost {
     bool playing = false;
     bool hasSkinBuffer = false;
     std::uint32_t resolvedJointBase = 0;
+    std::uint32_t prevResolvedJointBase = 0;
+    bool hasPrevResolvedJointBase = false;
     bool hasPrevClip = false;
     std::uint32_t prevClipIndex = 0;
     float prevTimeSeconds = 0.0f;
@@ -509,6 +515,8 @@ class AnimationHost {
     bool bindPose = false;
     bool hasSkinBuffer = false;
     std::uint32_t resolvedJointBase = 0;
+    std::uint32_t prevResolvedJointBase = 0;
+    bool hasPrevResolvedJointBase = false;
     std::uint64_t sessionId = 0;
     std::uint64_t documentRevision = 0;
     std::uint64_t requestSeq = 0;
@@ -614,6 +622,10 @@ class AnimationHost {
   std::uint32_t lastSharedPalettePartCount_ = 0;
   std::unique_ptr<atlantis::rhi::Buffer> jointPaletteBuffer_;
   std::uint32_t jointPaletteCapacityJoints_ = 0;
+  // Spec 0332 / ADR 0366: dual-half dynamic ping-pong inside jointPaletteBuffer_ for previous-frame skin matrices.
+  std::uint32_t dynamicHalfCapacityJoints_ = 0;
+  std::uint32_t dynamicHalfIndex_ = 0;
+  bool prevPaletteOffsetsSynced_ = true;
 
   // Reusable zero-allocation scratch buffers for pose evaluation.
   std::vector<atlantis::asset_system::JointPoseTrs> scratchPose_;

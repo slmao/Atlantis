@@ -55,6 +55,7 @@ enum class Format {
 // vocabularies stay structurally distinct.
 enum class HdrFormat {
   Rgba16Float,  // VK_FORMAT_R16G16B16A16_SFLOAT
+  Rg16Float,    // VK_FORMAT_R16G16_SFLOAT (Spec 0332 / ADR 0366)
 };
 
 // Backend-agnostic swapchain presentation policy (Spec 0243 R1 / ADR 0284).
@@ -137,6 +138,12 @@ enum class CullMode {
   None,
   Back,
   Front,
+};
+
+// Spec 0332 / ADR 0366: optional depth compare op (Less default; LessOrEqual for post-depth passes).
+enum class DepthCompareOp : std::uint8_t {
+  Less,
+  LessOrEqual,
 };
 
 // Spec 0007's vertex attributes (position, one per-vertex color attribute
@@ -388,7 +395,7 @@ inline constexpr std::uint32_t kVertexStorageBufferBinding = 9U;
 // Spec 0256 / ADR 0294 D2: sparse fragment-stage read-only storage buffer slots on set 0 (bindings 10..13).
 inline constexpr std::uint32_t kFragmentStorageBufferBaseBinding = 10U;
 inline constexpr std::uint32_t kMaxFragmentStorageBuffers = 4U;
-inline constexpr std::uint32_t kMaxComputeBindings = 16U;
+inline constexpr std::uint32_t kMaxComputeBindings = 20U;
 
 [[nodiscard]] bool operator==(const VertexInputLayout& lhs, const VertexInputLayout& rhs);
 
@@ -499,6 +506,7 @@ struct PipelineCreateParams {
   // any existing call site.
   bool depthWriteEnabled = true;
   bool depthTestEnabled = true;
+  DepthCompareOp depthCompareOp = DepthCompareOp::Less;
   // Plan 0027 Milestone 1 (ADR-0072 D-2): independent of hasDepthAttachment
   // above -- the shadow-casting Pipeline needs a depth attachment but no
   // color attachment at all, a combination hasDepthAttachment's own

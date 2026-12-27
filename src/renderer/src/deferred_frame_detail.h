@@ -36,6 +36,7 @@ std::uint32_t recordOpaqueMaterials(rhi::CommandList& commands, rhi::Buffer& cam
                                     std::uint32_t* instanceCursor = nullptr,
                                     const SkinningInput* skinning = nullptr,
                                     std::uint32_t* skinCursor = nullptr);
+std::uint32_t recordMotionVectors(rhi::CommandList& commands, const DeferredMotionVectorsInput& motion);
 void resolveOpaqueMaterials(rhi::CommandList& commands, const DeferredFrameInput& deferred,
                             rhi::Buffer& camera, rhi::Texture& depth, rhi::ShadowMap& shadow,
                             rhi::Sampler& shadowSampler, const LocalShadowInput* local,
