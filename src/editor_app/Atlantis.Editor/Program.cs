@@ -37,8 +37,10 @@ using System.Collections.Generic;
 using System.IO;
 using Atlantis.Animation.Authoring;
 using Atlantis.Editor.AnimationEditor;
+using Atlantis.Editor.MaterialEditor;
 using Atlantis.Editor.Model;
 using Atlantis.Editor.Model.AnimationEditor;
+using Atlantis.Editor.Model.MaterialEditor;
 using Atlantis.Editor.Model.UiEditor;
 using Atlantis.Editor.Model.VfxEditor;
 using Atlantis.Editor.UiEditor;
@@ -77,7 +79,10 @@ public static class Program
         bool VfxMode = false,
         bool VfxSmoke = false,
         string? VfxTarget = null,
-        VfxWorkspaceMode VfxInitialMode = VfxWorkspaceMode.Author);
+        VfxWorkspaceMode VfxInitialMode = VfxWorkspaceMode.Author,
+        bool MaterialMode = false,
+        bool MaterialSmoke = false,
+        string? MaterialTarget = null);
 
     internal static ParsedArgs ParseArgs(string[] args, string? defaultRuntime = null, string? processPath = null)
     {
@@ -117,6 +122,9 @@ public static class Program
         bool vfxSmoke = false;
         string? vfxTarget = null;
         VfxWorkspaceMode vfxInitialMode = VfxWorkspaceMode.Author;
+        bool materialMode = false;
+        bool materialSmoke = false;
+        string? materialTarget = null;
         string? attach = null;
         int drive = 0;
         bool exitAfter = false;
@@ -294,8 +302,24 @@ public static class Program
                     vfxMode = true;
                     vfxSmoke = true;
                     break;
+                case "--material":
+                    materialMode = true;
+                    if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        materialTarget = args[++i];
+                    break;
+                case "--material-smoke":
+                    materialMode = true;
+                    materialSmoke = true;
+                    break;
                 default: return Err("unknown argument " + arg);
             }
+        }
+
+        if (materialMode)
+        {
+            return new(null, null, outPath, sessionPath, 0, false, false, scene, "",
+                MaterialMode: true, MaterialSmoke: materialSmoke,
+                MaterialTarget: materialTarget is null ? null : Path.GetFullPath(materialTarget));
         }
 
         if (vfxMode)
@@ -487,6 +511,12 @@ public static class Program
         if (parsed.VfxMode)
         {
             return AppBuilder.Configure(() => new VfxEditorApplication(parsed.VfxTarget, parsed.VfxInitialMode, parsed.VfxSmoke))
+                .UsePlatformDetect()
+                .StartWithClassicDesktopLifetime(Array.Empty<string>());
+        }
+        if (parsed.MaterialMode)
+        {
+            return AppBuilder.Configure(() => new MaterialStudioApplication(parsed.MaterialTarget, parsed.MaterialSmoke))
                 .UsePlatformDetect()
                 .StartWithClassicDesktopLifetime(Array.Empty<string>());
         }
@@ -885,6 +915,56 @@ public sealed class VfxEditorApplication : Application
                     win.SwitchWorkspaceMode(VfxWorkspaceMode.Audit);
                     ws.RunLocalTemplateAudit();
                     win.SwitchWorkspaceMode(VfxWorkspaceMode.Author);
+                    Dispatcher.UIThread.Post(() => win.Close(), DispatcherPriority.Background);
+                };
+            }
+        }
+        base.OnFrameworkInitializationCompleted();
+    }
+}
+
+// Standalone Material Studio launch (--material / --material-smoke) without Vulkan runtime (Spec 0337 R3).
+public sealed class MaterialStudioApplication : Application
+{
+    private readonly string? _target;
+    private readonly bool _smoke;
+
+    public MaterialStudioApplication(string? target, bool smoke)
+    {
+        _target = target;
+        _smoke = smoke;
+    }
+
+    public override void Initialize()
+    {
+        Styles.Add(new FluentTheme());
+        EditorVisuals.Install(this);
+    }
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            var model = new MaterialStudioWorkspaceModel();
+            var root = MaterialStudioWorkspaceModel.DiscoverRoot(null, null, null, _target, _target);
+            model.ConfigureWorkspace(root);
+            if (!string.IsNullOrWhiteSpace(_target) && File.Exists(_target) &&
+                _target.EndsWith(".material.txt", StringComparison.OrdinalIgnoreCase))
+                model.OpenFile(_target);
+            else
+                model.NewMaterial("studio_material");
+
+            var win = new MaterialStudioWindow(model);
+            desktop.MainWindow = win;
+            if (_smoke)
+            {
+                win.Opened += (_, _) =>
+                {
+                    model.ApplyPreset(MaterialPresets.All[1]);
+                    model.ApplyPreset(MaterialPresets.All[2]);
+                    model.ApplyEdit(d => d.WithAlphaMode(MaterialAlphaState.Mask));
+                    model.Undo();
+                    model.Redo();
                     Dispatcher.UIThread.Post(() => win.Close(), DispatcherPriority.Background);
                 };
             }

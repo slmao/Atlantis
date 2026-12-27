@@ -131,6 +131,9 @@ public sealed partial class MainWindow
         AddMenuAction(scene, "Rendering & Post Processing",
             () => Connected() && !PlaytestActive,
             OpenRenderingAndPostProcessing, preserveFocus: true, icon: EditorVisuals.Sparkles, iconForeground: EditorVisuals.Accent);
+        AddMenuAction(scene, "Scene Environment…",
+            () => Connected() && !PlaytestActive,
+            ShowSceneEnvironment, preserveFocus: true, icon: EditorVisuals.Environment, iconForeground: EditorVisuals.TypeEnvironment);
         scene.Children.Add(new Separator());
         AddMenuAction(scene, "Use selected Camera as Play Start",
             () => Connected() && !PlaytestActive && SelectedPlaytestCamera() is not null,
@@ -200,6 +203,9 @@ public sealed partial class MainWindow
         view.Children.Add(new Separator());
         AddToggle(view, "Viewport guides", _viewportGuides, EditorVisuals.Compass);
         view.Children.Add(new Separator());
+        AddMenuAction(view, "Command Palette…", () => !PlaytestActive && !_leaveInProgress && !_recoveryDecision,
+            OpenCommandPalette, preserveFocus: true, icon: EditorVisuals.Search, shortcut: "Ctrl+K", iconForeground: EditorVisuals.Accent);
+        view.Children.Add(new Separator());
         AddMenuAction(view, "Capture RenderDoc Frame", CanTriggerRenderDocCapture, TriggerRenderDocCapture,
             preserveFocus: true, source: _renderDocCapture, icon: EditorVisuals.RenderDocCapture, shortcut: "Ctrl+Shift+C",
             iconForeground: EditorVisuals.Success);
@@ -209,6 +215,8 @@ public sealed partial class MainWindow
         AddTab(window, "Inspector", WorkspaceTab.Inspector, EditorVisuals.Sliders);
         AddTab(window, "Assets", WorkspaceTab.Assets, EditorVisuals.Catalog);
         AddTab(window, "Saved Scenes", WorkspaceTab.SavedScenes, EditorVisuals.File);
+        AddMenuAction(window, "Material Studio", () => !_leaveInProgress && !_shuttingDown,
+            () => OpenMaterialStudioWindow(createNew: false), icon: EditorVisuals.Material, iconForeground: EditorVisuals.TypeMaterial);
         AddMenuAction(window, "UI Editor", () => !_leaveInProgress && !_shuttingDown, OpenUiEditorWindow, icon: EditorVisuals.Layout);
         AddMenuAction(window, "Animation Editor", () => !_leaveInProgress && !_shuttingDown, OpenAnimationEditorWindow, icon: EditorVisuals.Sparkles);
         AddMenuAction(window, "VFX Editor", () => !_leaveInProgress && !_shuttingDown, OpenVfxEditorWindow, icon: EditorVisuals.Sparkles);
@@ -699,6 +707,9 @@ public sealed partial class MainWindow
             () => null,
             () => { if (_visibilityUnknown) CheckViewportVisibility(); else ChangeVisibility(VisibilityAction.Restore); },
             EditorVisuals.Eye);
+        menu.Items.Add(new Separator());
+        AddItem(() => "Collapse all", () => _hierarchyRows.Count > 0, () => null, CollapseAllHierarchy, EditorVisuals.ChevronRight);
+        AddItem(() => "Expand all", () => _hierarchyFold.CollapsedCount > 0, () => null, ExpandAllHierarchy, EditorVisuals.Branch);
 
         _refreshHierarchyRowMenu = () =>
         {
@@ -754,6 +765,14 @@ public sealed partial class MainWindow
         };
         menu.Items.Add(restoreItem);
         refreshers.Add(() => restoreItem.IsEnabled = _restoreViewport.IsEffectivelyEnabled);
+        var collapseAllItem = new MenuItem { Header = "Collapse all" };
+        collapseAllItem.Click += (_, _) => { CloseHierarchyContextMenu(); CollapseAllHierarchy(); };
+        var expandAllItem = new MenuItem { Header = "Expand all" };
+        expandAllItem.Click += (_, _) => { CloseHierarchyContextMenu(); ExpandAllHierarchy(); };
+        menu.Items.Add(new Separator());
+        menu.Items.Add(collapseAllItem);
+        menu.Items.Add(expandAllItem);
+        refreshers.Add(() => { collapseAllItem.IsEnabled = _hierarchyRows.Count > 0; expandAllItem.IsEnabled = _hierarchyFold.CollapsedCount > 0; });
 
         _refreshHierarchyEmptyMenu = () =>
         {

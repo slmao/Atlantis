@@ -15,6 +15,7 @@ public enum EditorShortcutKey
     X,
     V,
     F,
+    K,
     Z,
     Y,
     Delete,
@@ -50,6 +51,7 @@ public enum EditorShortcutCommand
     Undo,
     Redo,
     Cancel,
+    CommandPalette,
 }
 
 public readonly record struct EditorShortcutContext(
@@ -78,6 +80,7 @@ public static class EditorShortcuts
         0x58 => EditorShortcutKey.X,
         0x56 => EditorShortcutKey.V,
         0x46 => EditorShortcutKey.F,
+        0x4B => EditorShortcutKey.K,
         0x5A => EditorShortcutKey.Z,
         0x59 => EditorShortcutKey.Y,
         0x2E => EditorShortcutKey.Delete,
@@ -129,6 +132,7 @@ public static class EditorShortcuts
                 EditorShortcutKey.Z when shift => EditorShortcutCommand.Redo,
                 EditorShortcutKey.Y when !shift => EditorShortcutCommand.Redo,
                 EditorShortcutKey.D when !shift => EditorShortcutCommand.Duplicate,
+                EditorShortcutKey.K when !shift => EditorShortcutCommand.CommandPalette,
                 _ => EditorShortcutCommand.None,
             };
         }

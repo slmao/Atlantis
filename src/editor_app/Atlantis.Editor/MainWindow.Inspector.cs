@@ -252,6 +252,7 @@ public sealed partial class MainWindow
     private void BuildInspector(InspectorSnapshot snapshot)
     {
         if (_axisScrub is not null) CancelAxisScrub(restorePreview: false);
+        CancelScalarScrub();
         if (_activeInspectorFlyout?.IsOpen == true) _activeInspectorFlyout.Hide();
         _activeInspectorFlyout = null;
         if (!_leaveInProgress) _sceneInput = null;
@@ -949,9 +950,12 @@ public sealed partial class MainWindow
 
                 var (refIcon, refTint) = name == "Mesh" ? (EditorVisuals.Cube, EditorVisuals.TypeMesh) :
                     name == "Material" ? (EditorVisuals.Material, EditorVisuals.TypeMaterial) : (EditorVisuals.File, EditorVisuals.Muted);
-                var wellCols = inlineClear is not null
-                    ? EditorVisuals.Columns("Auto,*,Auto,Auto", EditorVisuals.WorkspaceIcon(refIcon, refTint, 13.5), value, choose, inlineClear)
-                    : EditorVisuals.Columns("Auto,*,Auto", EditorVisuals.WorkspaceIcon(refIcon, refTint, 13.5), value, choose);
+                Button? editMat = BuildInlineEditMaterialButton(field, sourceSubject);
+                var trailing = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 1 };
+                if (editMat is not null) trailing.Children.Add(editMat);
+                trailing.Children.Add(choose);
+                if (inlineClear is not null) trailing.Children.Add(inlineClear);
+                var wellCols = EditorVisuals.Columns("Auto,*,Auto", EditorVisuals.WorkspaceIcon(refIcon, refTint, 13.5), value, trailing);
                 var valueWell = new Border
                 {
                     Height = 28,
@@ -1407,7 +1411,11 @@ public sealed partial class MainWindow
                 colorGrid.ColumnSpacing = 6;
                 editor = colorGrid;
             }
-            else editor = box;
+            else
+            {
+                AttachScalarLabelScrub(label, field, box, Commit);
+                editor = box;
+            }
         }
         if (!vector && AutomationProperties.GetName(editor) is null)
             AutomationProperties.SetName(editor, name);

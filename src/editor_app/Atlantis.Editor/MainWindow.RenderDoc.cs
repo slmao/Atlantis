@@ -342,6 +342,34 @@ public sealed partial class MainWindow
         return restarted;
     }
 
+    internal async Task<bool> ReloadRuntimeAfterAssetCookAsync(string progressMessage)
+    {
+        if (_runtime is not { HasExited: false } || _worker is null || _shuttingDown ||
+            _referenceSessionFailed || _leaveInProgress || _recoveryDecision || PlaytestActive ||
+            _renderDocRestarting || _renderDocBusy)
+            return false;
+
+        EditorCamera? savedCamera = _sceneProjection is null && _cameraInitialized ? _camera.Copy() : null;
+        bool restarted = false;
+        await AskToLeave(
+            reopen: false,
+            transfer: null,
+            onRenderDocRestart: async origin =>
+            {
+                restarted = await RestartOwnedRuntimeAsync(
+                    origin,
+                    savedCamera,
+                    launch => launch,
+                    progressMessage,
+                    "Could not reload Runtime: ",
+                    "material-reload",
+                    requireRenderDocReady: false);
+                return restarted;
+            },
+            restartConsequence: "Reloading the Runtime refreshes cooked materials and textures in the Viewport.");
+        return restarted;
+    }
+
     private async Task<bool> RestartOwnedRuntimeAsync(
         EditorWorker origin,
         EditorCamera? savedCamera,

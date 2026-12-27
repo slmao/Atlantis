@@ -302,6 +302,7 @@ public sealed partial class MainWindow : Window
     private const string HiddenBatchReason = "Selected nodes are hidden. Locate selection to edit them.";
     private HierarchyFilter _hierarchyFilter = HierarchyFilter.Empty;
     private HierarchyProjection _hierarchyProjection = HierarchyFilter.Empty.Project(Array.Empty<HierarchyRow>());
+    private readonly HierarchyFoldState _hierarchyFold = new();
     private HierarchyScrollAnchor? _hierarchyBeforeFilter;
     private ulong? _hierarchyViewGeneration;
     private ulong _hierarchyViewLightRevision;
@@ -840,6 +841,7 @@ public sealed partial class MainWindow : Window
         _pause.Click += (_, _) => _worker?.Pause();
         _step.Click += (_, _) => _worker?.StepFrame();
         Deactivated += (_, _) => CancelAxisScrub();
+        Deactivated += (_, _) => CancelScalarScrub();
         Deactivated += (_, _) => CancelGizmoGesture();
         Deactivated += (_, _) => CancelMarquee();
         Deactivated += (_, _) => CancelGroupGesture();
@@ -1300,6 +1302,10 @@ public sealed partial class MainWindow : Window
         Grid.SetRow(_sceneFileModal, 1);
         Grid.SetRowSpan(_sceneFileModal, rows.Count - 1);
         root.Children.Add(_sceneFileModal);
+        Control paletteOverlay = BuildCommandPaletteOverlay();
+        Grid.SetRow(paletteOverlay, 1);
+        Grid.SetRowSpan(paletteOverlay, rows.Count - 1);
+        root.Children.Add(paletteOverlay);
         return root;
     }
 
@@ -1329,6 +1335,7 @@ public sealed partial class MainWindow : Window
         _uiTicker.Stop();
         _texturePoll.Stop();
         _materialPoll.Stop(); _materialWindow?.Close(); _materialWindow = null;
+        _materialStudioWindow?.Close(); _materialStudioWindow = null;
         _importPoll.Stop();
         _rebuildPoll.Stop();
         ++_referenceLaunch; _referenceWindow?.Close(); _referenceWindow = null;

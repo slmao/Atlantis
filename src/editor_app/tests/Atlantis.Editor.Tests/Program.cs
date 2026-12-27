@@ -261,6 +261,9 @@ public static partial class Program
             AnimationEditorChecks();
             // Spec 0278 F0/F1+: headless VFX Co-Editing workspace, Table 8.1 A/B sim, scope guard, selective undo & loopback server.
             VfxEditorChecks();
+            // Spec 0337: Material Studio codecs/model & Scene Editor UX models.
+            MaterialStudioChecks(repo);
+            SceneEditorUxChecks();
         }
         catch (Exception e)
         {
